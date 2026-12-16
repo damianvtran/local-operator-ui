@@ -167,6 +167,7 @@ const DESCRIPTION_KEYS = new Map<string, PluginDescriptionKey>([
 	["notion", "ui.plugins.descriptions.notion"],
 	["pagerduty", "ui.plugins.descriptions.pagerduty"],
 	["paypal", "ui.plugins.descriptions.paypal"],
+	["pergamon", "ui.plugins.descriptions.pergamon"],
 	["plaid", "ui.plugins.descriptions.plaid"],
 	["posthog", "ui.plugins.descriptions.posthog"],
 	["salesforce", "ui.plugins.descriptions.salesforce"],
@@ -235,6 +236,7 @@ const ALIASES = new Map([
 	["snowflake", "sql data warehouse cortex analytics"],
 	["databricks", "spark sql lakehouse genie delta"],
 	["amplitude", "product analytics charts cohorts funnels events"],
+	["pergamon", "datasets releases webhooks api keys public records bulk data"],
 ]);
 
 export type PluginFilters = {
@@ -330,6 +332,8 @@ const MCP_HOSTS = new Map([
 	["mcp.pagerduty.com", "pagerduty"],
 	["mcp.eu.pagerduty.com", "pagerduty"],
 	["mcp.amplitude.com", "amplitude"],
+	["mcp.pergamonhq.com", "pergamon"],
+	["mcp.qa.pergamonhq.com", "pergamon"],
 ]);
 
 // Only exact provider spellings and explicit aliases, not the search terms
@@ -344,6 +348,7 @@ const MCP_NAMES = new Map([
 		"databricks",
 	].map((id) => [id, id] as const),
 	["minerva-qa", "minerva"],
+	["pergamon-qa", "pergamon"],
 	["googleworkspace", "google-workspace"],
 	["workspace-mcp", "google-workspace"],
 	["microsoft365", "microsoft-365"],

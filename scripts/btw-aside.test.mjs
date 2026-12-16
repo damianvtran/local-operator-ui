@@ -478,9 +478,9 @@ const RE_PANEL_REASON_ID = /<p id=\{blockedId\}/;
  * term mandatory.
  */
 const RE_SEND_VERB =
-	/content=\{\s*(?:\/\*[\s\S]*?\*\/\s*)?aside !== null && !awaitingAnswer\s*\?\s*t\("ui\.chat\.composer\.ask_aside"\)\s*:\s*slotB\.role === "steer"\s*\?\s*(?:\/\*[\s\S]*?\*\/\s*)?\(?\s*(?:controlHints\?\.steer \?\?\s*)?t\(steerHintKey\(busyDefaultMode\)\)\s*\)?\s*:\s*t\("ui\.chat\.composer\.send_message"\)\s*\}/;
+	/content=\{\s*(?:\/\*[\s\S]*?\*\/\s*)?inline\.preferences\s*\?\s*t\(\s*"ui\.chat\.canonical\.inline_ui\.reply\.send_answers",?\s*\)\s*:\s*aside !== null && !awaitingAnswer\s*\?\s*t\("ui\.chat\.composer\.ask_aside"\)\s*:\s*slotB\.role === "steer"\s*\?\s*(?:\/\*[\s\S]*?\*\/\s*)?\(?\s*(?:controlHints\?\.steer \?\?\s*)?t\(steerHintKey\(busyDefaultMode\)\)\s*\)?\s*:\s*t\("ui\.chat\.composer\.send_message"\)\s*\}/;
 const RE_SEND_LABEL =
-	/aria-label=\{\s*aside !== null && !awaitingAnswer\s*\?\s*t\("ui\.chat\.composer\.ask_aside"\)\s*:\s*t\("ui\.chat\.composer\.send_message"\)\s*\}/;
+	/aria-label=\{\s*inline\.preferences\s*\?\s*t\(\s*"ui\.chat\.canonical\.inline_ui\.reply\.send_answers",?\s*\)\s*:\s*aside !== null && !awaitingAnswer\s*\?\s*t\("ui\.chat\.composer\.ask_aside"\)\s*:\s*t\("ui\.chat\.composer\.send_message"\)\s*\}/;
 /*
  * The cap counts the question's MEASURED box and the gap under it (design round 4,
  * D16). `Q` is a number the panel measures, not an assumption about how many lines a

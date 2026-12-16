@@ -85,6 +85,17 @@ const RE_TODO_FOCUS_VISIBLE_INK_MUTED = /focus-visible:text-ink-muted/;
 const RE_DATA_ACTIVE_TRUE = /data-active="true"/;
 const RE_CHEVRON_DISABLED =
 	/text-ink-disabled group-hover\/toolgroup:text-ink-dim group-focus-visible\/toolgroup:text-ink-dim/;
+const RE_LEADING_16 = /\bleading-\[1\.6\]/;
+const RE_TB_BODY_LINE_HEIGHT_16 =
+	/\.lo-markdown\.team-bridge-message-body\s*\{\s*--md-line-height:\s*1\.6;\s*\}/;
+const RE_TB_COMPOSER_LINE_HEIGHT_16 =
+	/className="[^"]*\btext-body-sm\b[^"]*\bleading-\[1\.6\]/;
+const RE_TB_COMPOSER_NO_LEADING_NORMAL = /\bleading-normal\b/;
+const RE_TB_EDITOR_TEXTAREA_16 =
+	/className="min-h-16 resize-none text-body-sm leading-\[1\.6\]"/;
+const RE_TB_EDITOR_CONFLICT_16 =
+	/<blockquote className="m-0 whitespace-pre-wrap break-words text-body-sm leading-\[1\.6\] text-ink-muted">/;
+const RE_ASK_ANSWER_TEXTAREA_16 = /text-body-sm leading-\[1\.6\]/;
 
 const dom = new JSDOM("<!doctype html>", {
 	url: "http://localhost/",
@@ -124,6 +135,8 @@ globalThis.Audio = FakeAudio;
 const originals = new Map();
 const pendingRafs = new Set();
 const shims = {
+	// JSDOM lacks CSS.escape; checkpoint ids here are selector-safe.
+	CSS: window.CSS ?? { escape: String },
 	window,
 	document: window.document,
 	HTMLElement: window.HTMLElement,
@@ -209,6 +222,7 @@ const bundle = await build({
 		contents: `
 			export { MemoryRouter } from "react-router-dom";
 			export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";
+			export { applyEvent, applyHistoryPage, appendPendingUser, EMPTY_TRANSCRIPT, removeLocalRecord } from "./src/renderer/src/features/chat/canonical/transcript-reducer";
 			export {
 				buildRows,
 				hasVisibleProse,
@@ -223,6 +237,7 @@ const bundle = await build({
 			export { IntentShimmer } from "./src/renderer/src/features/chat/components/trace/intent-shimmer";
 			export { TurnSummary } from "./src/renderer/src/features/chat/components/trace/turn-summary";
 			export { ToolRow } from "./src/renderer/src/features/chat/components/trace/tool-row";
+			export { composerTextBox } from "./src/renderer/src/features/chat/components/credential-overlay";
 			export { notificationKeys } from "./src/renderer/src/features/notifications/notifications-api";
 			export { desktopKeys } from "./src/renderer/src/shared/api/local-operator/desktop-hooks";
 		`,
@@ -259,6 +274,11 @@ await writeFile(bundlePath, bundle.outputFiles[0].text);
 const {
 	MemoryRouter,
 	CanonicalTranscript,
+	applyEvent,
+	applyHistoryPage,
+	appendPendingUser,
+	EMPTY_TRANSCRIPT,
+	removeLocalRecord,
 	buildRows,
 	hasVisibleProse,
 	prominentProseIds,
@@ -269,6 +289,7 @@ const {
 	IntentShimmer,
 	TurnSummary,
 	ToolRow,
+	composerTextBox,
 	notificationKeys,
 	desktopKeys,
 } = await import(bundlePath.href);
@@ -339,7 +360,9 @@ const mountTranscript = async (t, records, options = {}) => {
 		const transcriptNode = h(CanonicalTranscript, {
 			frontend: sessionId ? { session_id: sessionId, streaming: false } : null,
 			remote: Boolean(sessionId),
-			transcript: transcriptOf(nextRecords),
+			transcript: Array.isArray(nextRecords)
+				? transcriptOf(nextRecords)
+				: nextRecords,
 			gate: null,
 			waiting: false,
 			loadingOlder: false,
@@ -528,6 +551,153 @@ const assertMutedCommentary = (el, label) => {
 		`${label} drops text-ink once muted`,
 	);
 };
+
+const forkEntry = (id, ts) => ({
+	id,
+	ts,
+	type: "message",
+	payload: {
+		kind: "message",
+		role: "user",
+		content: [{ type: "text", text: id }],
+	},
+});
+const forkPage = (entries, overrides = {}) => ({
+	entries,
+	forked_at: 100.0002,
+	cursor_missing: false,
+	has_more: false,
+	...overrides,
+});
+
+test("fork point belongs to the same user row through echo, delivery and replay", async (t) => {
+	// Parent and child both display at 100000ms. Only the raw journal knows which side.
+	const inherited = forkEntry("parent", 100.0001);
+	const first = forkEntry("child", 100.0003);
+	const later = forkEntry("later", 101);
+	const before = applyHistoryPage(EMPTY_TRANSCRIPT, forkPage([inherited]));
+	const { container, render } = await mountTranscript(t, before);
+	const markers = () => [...container.querySelectorAll("[data-lo-fork-point]")];
+	assert.equal(markers().length, 0);
+	const echo = appendPendingUser(before, first.id, first.id, [], 100000);
+	await render(echo);
+	const [mark] = markers();
+	assert.ok(mark);
+	assert.equal(mark.parentElement.dataset.recordId, first.id);
+	assert.equal(mark.querySelector("svg").getAttribute("aria-hidden"), "true");
+	assert.ok(
+		mark.nextElementSibling.querySelector("[data-user-bubble]") ||
+			mark.nextElementSibling.matches("[data-user-bubble]"),
+	);
+	const live = applyEvent(
+		echo,
+		{ type: "message_start", message: { id: first.id, ...first.payload } },
+		100001,
+	);
+	await render(live);
+	assert.equal(markers()[0], mark);
+	const page = forkPage([inherited, first, later]);
+	for (const initial of [live, EMPTY_TRANSCRIPT]) {
+		const state = applyHistoryPage(initial, page);
+		await render(state);
+		assert.deepEqual(
+			markers().map((m) => m.parentElement.dataset.recordId),
+			[first.id],
+		);
+		assert.deepEqual(
+			state.records.map((r) => r.id),
+			[inherited.id, first.id, later.id],
+		);
+	}
+	await render(removeLocalRecord(echo, first.id));
+	assert.equal(markers().length, 0);
+});
+
+test("fork point waits for page coverage, skips hidden metadata and uses only this fork", () => {
+	const targets = (s) =>
+		projectTranscriptRows(
+			s.records,
+			null,
+			undefined,
+			s.fork?.reached ? s.fork.at : undefined,
+		)
+			.rows.filter((row) => row.forkPoint)
+			.map((row) => row.record.id);
+	const first = forkEntry("child", 101);
+	const later = forkEntry("later", 103);
+	const entries = [first, later];
+	for (const forked_at of [
+		undefined,
+		null,
+		Number.NaN,
+		Number.POSITIVE_INFINITY,
+		-1,
+		0,
+		"100",
+	]) {
+		assert.deepEqual(
+			targets(
+				applyHistoryPage(EMPTY_TRANSCRIPT, forkPage(entries, { forked_at })),
+			),
+			[],
+		);
+	}
+	const tail = applyHistoryPage(
+		EMPTY_TRANSCRIPT,
+		forkPage([later], { has_more: true }),
+	);
+	assert.deepEqual(targets(tail), []);
+	const childOnly = applyHistoryPage(
+		tail,
+		forkPage([first], { has_more: true }),
+		{ pagedBefore: later.id },
+	);
+	assert.deepEqual(targets(childOnly), []);
+	const silent = {
+		id: "silent",
+		type: "custom",
+		ts: 99,
+		payload: { custom_type: "session_spend.v1" },
+	};
+	const older = applyHistoryPage(
+		childOnly,
+		forkPage([silent], { has_more: true }),
+		{ pagedBefore: first.id },
+	);
+	assert.deepEqual(targets(older), [first.id]);
+	assert.deepEqual(
+		targets(applyHistoryPage(EMPTY_TRANSCRIPT, forkPage(entries))),
+		[first.id],
+	);
+	const served = { ...forkEntry("parent", 102), ts_source: "served" };
+	assert.deepEqual(
+		targets(applyHistoryPage(EMPTY_TRANSCRIPT, forkPage([served]))),
+		[],
+	);
+	assert.deepEqual(
+		targets(
+			applyHistoryPage(older, forkPage(entries, { forked_at: undefined }), {
+				replace: true,
+			}),
+		),
+		[],
+	);
+	const nested = forkPage(
+		entries.map((entry, journal_seq) => ({ ...entry, journal_seq })),
+		{
+			forked_at: 102,
+			condensed: true,
+			journal_generation: "generation",
+			journal_order_state: "ready",
+		},
+	);
+	assert.deepEqual(
+		targets(
+			applyHistoryPage(EMPTY_TRANSCRIPT, nested, { authoritative: true }),
+		),
+		[later.id],
+	);
+});
 
 test("latest agent prose stays full contrast across trailing tools, empty/whitespace deltas, and collapsed segments, then smoothly dims once newer visible prose arrives", async (t) => {
 	const u1 = userRow("u-1", 1000, "Inspect the layout");
@@ -1363,4 +1533,59 @@ test("--lo-activity-ink OKLab mix clears WCAG AA (>= 4.5:1) across all 59 palett
 		[],
 		`--lo-activity-ink must clear WCAG AA (4.5:1) across all 59 palettes and preset grounds; failures:\n${failures.join("\n")}`,
 	);
+});
+
+test("chat composer, Ask input, TeamBridge messages, and TeamBridge composers/editors unify on 1.6 leading", () => {
+	// Runtime check through `cn` / `tailwind-merge` so neither `text-body-sm`
+	// nor `leading-[1.6]` is stripped when shared by the textarea and mirrors.
+	for (const isSmallView of [false, true]) {
+		const boxClasses = composerTextBox(isSmallView);
+		assert.match(
+			boxClasses,
+			RE_TEXT_BODY_SM,
+			`composerTextBox(${isSmallView}) must keep text-body-sm`,
+		);
+		assert.match(
+			boxClasses,
+			RE_LEADING_16,
+			`composerTextBox(${isSmallView}) must keep leading-[1.6]`,
+		);
+	}
+
+	const indexCss = readFileSync("src/renderer/src/styles/index.css", "utf8");
+	assert.match(
+		indexCss,
+		RE_TB_BODY_LINE_HEIGHT_16,
+		"TeamBridge message body must set --md-line-height: 1.6 to match chat prose",
+	);
+
+	const askField = readFileSync(
+		"src/renderer/src/features/chat/components/asks/ask-answer-field.tsx",
+		"utf8",
+	);
+	assert.match(askField, RE_ASK_ANSWER_TEXTAREA_16);
+
+	const tbComposer = readFileSync(
+		"src/renderer/src/features/team-bridge/team-bridge-composer.tsx",
+		"utf8",
+	);
+	assert.match(tbComposer, RE_TB_COMPOSER_LINE_HEIGHT_16);
+	assert.doesNotMatch(
+		tbComposer,
+		RE_TB_COMPOSER_NO_LEADING_NORMAL,
+		"TeamBridge composer must not revert to leading-normal",
+	);
+
+	const tbThread = readFileSync(
+		"src/renderer/src/features/team-bridge/team-bridge-thread-pane.tsx",
+		"utf8",
+	);
+	assert.match(tbThread, RE_TB_COMPOSER_LINE_HEIGHT_16);
+
+	const tbEditor = readFileSync(
+		"src/renderer/src/features/team-bridge/team-bridge-message-editor.tsx",
+		"utf8",
+	);
+	assert.match(tbEditor, RE_TB_EDITOR_TEXTAREA_16);
+	assert.match(tbEditor, RE_TB_EDITOR_CONFLICT_16);
 });

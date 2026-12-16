@@ -1588,6 +1588,24 @@ test("control catalogues, lifecycle, MCP and Radient use closed main-owned trans
 				request_id: requestId,
 				payload: { enabled: false },
 			},
+			{
+				operation: "org_auto_sync.get",
+				account_id: "account-fixture",
+				tenant_id: "tenant-fixture",
+			},
+			{
+				operation: "org_auto_sync.set",
+				account_id: "account-fixture",
+				tenant_id: "tenant-fixture",
+				request_id: requestId,
+				payload: {
+					team: false,
+					agent: true,
+					skill: true,
+					subscribe: true,
+					expected: { team: true, agent: true, skill: true, subscribe: false },
+				},
+			},
 		].map((control) => [
 			{ op: "radient.request", control },
 			"/v1/desktop/radient",
@@ -1817,7 +1835,43 @@ test("subscription operations require the displayed account, tenant and exact in
 		request_id: requestId,
 		payload: { enabled: true },
 	};
+	const readSync = { ...get, operation: "org_auto_sync.get" };
+	const expected = { team: true, agent: true, skill: true, subscribe: false };
+	const sync = {
+		...set,
+		operation: "org_auto_sync.set",
+		payload: { ...expected, skill: false, expected },
+	};
 	for (const control of [
+		{ ...readSync, account_id: undefined },
+		{ ...readSync, tenant_id: undefined },
+		{ ...readSync, payload: sync.payload },
+		{ ...readSync, request_id: requestId },
+		{ ...sync, account_id: undefined },
+		{ ...sync, tenant_id: undefined },
+		{ ...sync, request_id: undefined },
+		{ ...sync, confirmed: true },
+		{ ...sync, payload: set.payload },
+		{ ...set, payload: sync.payload },
+		{ ...sync, payload: { team: true, agent: true, skill: false } },
+		{ ...sync, payload: expected },
+		{ ...sync, payload: { ...sync.payload, subscribe: undefined } },
+		{ ...sync, payload: { ...sync.payload, subscribe: "true" } },
+		...[
+			{ team: true, agent: true, skill: true },
+			{ ...expected, team: null },
+			{ ...expected, agent: 1 },
+			{ ...expected, skill: "true" },
+			{ ...expected, subscribe: 0 },
+			{ ...expected, extra: false },
+		].map((invalid) => ({
+			...sync,
+			payload: { ...sync.payload, expected: invalid },
+		})),
+		{ ...sync, payload: { ...sync.payload, team: 1 } },
+		{ ...sync, payload: { ...sync.payload, skill: "false" } },
+		{ ...sync, payload: { ...sync.payload, agent: null } },
+		{ ...sync, payload: { ...sync.payload, extra: true } },
 		{ ...get, account_id: undefined },
 		{ ...get, account_id: 1 },
 		{ ...get, tenant_id: undefined },
@@ -2136,6 +2190,69 @@ test("a second admitted window passes the gate, and only on its own document", a
 		calls.length,
 		1,
 		"neither refusal reached the transport, so nothing was answered behind the gate",
+	);
+});
+
+test("chat dictation probes and uploads on the paired plane; prompts carry only receipt IDs", async () => {
+	await requestDesktop({ op: "stt.paths" }, url, token);
+	assert.equal(seen.at(-1).path, "/v1/stt/paths?composer=true");
+	assert.equal(seen.at(-1).authorization, `Bearer ${token}`);
+	const sessionId = "123456789abc";
+	const take = {
+		op: "stt.transcribe",
+		fileName: "take.webm",
+		mimeType: "audio/webm",
+		fields: {
+			composer: "true",
+			session_id: sessionId,
+			audio_duration_s: "1.125",
+		},
+	};
+	const bytes = new Uint8Array([1, 2, 3]);
+	const count = seen.length;
+	const invalid = await requestDesktopMediaOutcome(
+		{ ...take, fields: { ...take.fields, amount_micro: "1" } },
+		bytes,
+		url,
+		token,
+	);
+	assert.equal(invalid.response.kind, "error");
+	const blocked = await requestDesktopMediaOutcome(take, bytes, url, null);
+	assert.equal(blocked.response.kind, "error");
+	assert.equal(seen.length, count);
+	const { response } = await requestDesktopMediaOutcome(
+		take,
+		bytes,
+		url,
+		token,
+	);
+	assert.equal(response.status, 200);
+	const wire = seen.at(-1);
+	assert.equal(wire.path, "/v1/stt/transcriptions");
+	assert.equal(wire.authorization, `Bearer ${token}`);
+	assert.equal(wire.method, "POST");
+	for (const [name, value] of Object.entries(take.fields))
+		assert.ok(wire.body.includes(`name="${name}"\r\n\r\n${value}\r\n`));
+	assert.match(wire.body, /filename="take.webm"/);
+	const prompt = {
+		op: "sessions.message",
+		sessionId,
+		text: "hello",
+		requestId: crypto.randomUUID(),
+	};
+	const ids = [crypto.randomUUID().replaceAll("-", "")];
+	for (const sttReceiptIds of [undefined, [], ids]) {
+		const parsed = desktopRequestSchema.parse({ ...prompt, sttReceiptIds });
+		const { body } = desktopEndpoint(parsed);
+		if (sttReceiptIds?.length) assert.deepEqual(body.stt_receipt_ids, ids);
+		else assert.ok(!("stt_receipt_ids" in body));
+	}
+	assert.equal(
+		desktopRequestSchema.safeParse({
+			...prompt,
+			sttReceiptIds: [{ amount_micro: 1 }],
+		}).success,
+		false,
 	);
 });
 

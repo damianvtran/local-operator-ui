@@ -32,6 +32,7 @@ import {
 	LINK_PREVIEW_MAX_URL_CHARS,
 	type LinkPreviewBridge,
 } from "./link-preview";
+import { orgAutoSyncWriteSchema } from "./org-auto-sync";
 import type {
 	TeamBridgeNotificationSender,
 	TeamBridgeNotifyAuthority,
@@ -1909,6 +1910,7 @@ export const COMMUNITY_OPS = [
 const desktopRequestUnion = z.discriminatedUnion("op", [
 	...communityRequestMembers,
 	z.object({ op: z.literal("capabilities") }).strict(),
+	z.object({ op: z.literal("stt.paths") }).strict(),
 	/*
 	 * THE MACHINE'S RUNTIME ROSTER, read for the straggler census a completed
 	 * server update reports (`GET /v1/desktop/runtimes`). A GET with a fixed
@@ -3046,6 +3048,8 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 	z
 		.object({
 			op: z.literal("sessions.message"),
+			// Opaque claims only. Core owns their prices and validates ownership.
+			sttReceiptIds: z.array(z.string().min(1)).optional(),
 			inlineUi: z.boolean().optional(),
 			sessionId,
 			requestId,
@@ -4618,6 +4622,8 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 						"org_teams.list",
 						"org_team_subscription.get",
 						"org_team_subscription.set",
+						"org_auto_sync.get",
+						"org_auto_sync.set",
 						"org_skills.list",
 						"org_skill.get",
 						/*
@@ -4656,22 +4662,25 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 				.superRefine(({ operation, ...fields }, ctx) => {
 					// Subscription consent is for the displayed person and tenant.
 					// Neither may default, and reads may not carry write fields.
+					const read =
+						operation === "org_team_subscription.get" ||
+						operation === "org_auto_sync.get";
 					if (
-						operation !== "org_team_subscription.get" &&
-						operation !== "org_team_subscription.set"
+						!read &&
+						operation !== "org_team_subscription.set" &&
+						operation !== "org_auto_sync.set"
 					)
 						return;
-					const shape =
-						operation === "org_team_subscription.get"
-							? z.object({ account_id: id, tenant_id: id }).strict()
-							: z
-									.object({
-										account_id: id,
-										tenant_id: id,
-										request_id: requestId,
-										payload: z.object({ enabled: z.boolean() }).strict(),
-									})
-									.strict();
+					const scope = z.object({ account_id: id, tenant_id: id }).strict();
+					const shape = read
+						? scope
+						: scope.extend({
+								request_id: requestId,
+								payload:
+									operation === "org_auto_sync.set"
+										? orgAutoSyncWriteSchema
+										: z.object({ enabled: z.boolean() }).strict(),
+							});
 					const result = shape.safeParse(fields);
 					if (!result.success)
 						for (const issue of result.error.issues) ctx.addIssue(issue);
@@ -5329,10 +5338,10 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			body: z.string(),
 			send_at: z.string().datetime({ offset: true }),
 			attachment_ids: teamBridgeAttachmentIds.optional(),
-			/* A scheduled REPLY. The core route carried this and the renderer's
-			   strict model did not, so scheduling a reply was unreachable (round
-			   12, minor c). Forwarded only when set, like a normal send. */
+			/* A scheduled reply has the same author fence as a send-now reply.
+			   Required together by the union refinement below. */
 			thread_root_id: id.optional(),
+			expected_account_id: id.optional(),
 		})
 		.strict(),
 	z
@@ -6992,7 +7001,8 @@ export const desktopRequestSchema = desktopRequestUnion.superRefine(
 		 * invalid, while an optional field alone would let a caller forget the
 		 * account receipt and dispatch a reply as whoever signs in next. */
 		if (
-			request.op === "team_bridge.messages.send" &&
+			(request.op === "team_bridge.messages.send" ||
+				request.op === "team_bridge.scheduled.create") &&
 			request.thread_root_id !== undefined &&
 			!request.expected_account_id
 		) {
@@ -9433,6 +9443,7 @@ export const DESKTOP_FOREGROUND_REQUIRED_MESSAGE =
  */
 const READ_ONLY_OPS: ReadonlySet<string> = new Set([
 	"capabilities",
+	"stt.paths",
 	"agent_messages.status",
 	"agent_messages.settings",
 	"agent_messages.allowlist.get",
@@ -9884,7 +9895,7 @@ export type DesktopMediaRequest =
 	| { op: "speech.create"; request: Record<string, unknown> }
 	| { op: "speech.agent"; agentId: string; request: Record<string, unknown> }
 	| {
-			op: "transcription.create";
+			op: "transcription.create" | "stt.transcribe";
 			fileName: string;
 			mimeType: string;
 			fields: Record<string, string>;
@@ -10127,6 +10138,47 @@ export type DesktopMediaRequest =
 				| { kind: "phrase"; key: string };
 			segment: number;
 			provider?: "elevenlabs";
+	  }
+	/*
+	 * RADIENT VOICE LOCK (Stage A RFC §5.2, §10.2). Biometric enrollment,
+	 * calibration sample upload, and mic verification carry raw audio bytes and
+	 * require the managed backend bearer, so every proxy route stays on this
+	 * closed media relay rather than exposing a URL or bearer to the renderer.
+	 */
+	| { op: "voice_profile.consent" }
+	| { op: "voice_profile.list" }
+	| {
+			op: "voice_profile.create";
+			/** Exact byte slices packed into the IPC `bytes` buffer (1–2 clips). */
+			parts: Array<{ fileName: string; mimeType: string; byteLength: number }>;
+			consentAccepted: true;
+			consentVersion: string;
+			label?: string;
+			sensitivity?: "relaxed" | "standard" | "strict";
+			isDefault?: boolean;
+	  }
+	| {
+			op: "voice_profile.update";
+			profileId: string;
+			fields: {
+				label?: string;
+				sensitivity?: "relaxed" | "standard" | "strict";
+				is_default?: boolean;
+			};
+	  }
+	| { op: "voice_profile.delete"; profileId: string }
+	| {
+			op: "voice_profile.add_sample";
+			profileId: string;
+			fileName: string;
+			mimeType: string;
+	  }
+	| {
+			op: "voice_profile.test";
+			profileId: string;
+			fileName: string;
+			mimeType: string;
+			sensitivity?: "relaxed" | "standard" | "strict";
 	  };
 
 /**
@@ -12536,6 +12588,9 @@ export function desktopEndpoint(request: DesktopRequest): {
 					images: request.images ?? [],
 					...(request.files?.length ? { files: request.files } : {}),
 					mode: request.mode ?? "prompt",
+					...(request.sttReceiptIds?.length
+						? { stt_receipt_ids: request.sttReceiptIds }
+						: {}),
 					...(request.inlineUi === true ? { inline_ui: true } : {}),
 					/*
 					 * ABSENT, not empty, when the app has nothing to say: an older harness
@@ -13952,6 +14007,9 @@ export function desktopEndpoint(request: DesktopRequest): {
 					client_ref: request.client_ref,
 					body: request.body,
 					send_at: request.send_at,
+					...(request.expected_account_id
+						? { expected_account_id: request.expected_account_id }
+						: {}),
 					...(request.attachment_ids?.length
 						? { attachment_ids: request.attachment_ids }
 						: {}),
@@ -14230,6 +14288,8 @@ export function desktopEndpoint(request: DesktopRequest): {
 		 * layer (the daemon withdrew the TTL: availability is a statement about a
 		 * credential the user may have just removed).
 		 */
+		case "stt.paths":
+			return { path: "/v1/stt/paths?composer=true", method: "GET" };
 		case "tts.paths":
 			return { path: "/v1/tts/paths", method: "GET" };
 		case "notification_sounds.list":

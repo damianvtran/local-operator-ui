@@ -744,12 +744,17 @@ test("the guard ramp is the one opacity (0.72), above the 0.6 that fell under 3:
 	assert.ok((ROW_SOURCE.match(/opacity-72/g) ?? []).length >= 4);
 });
 
+const RE_VISIBLE_TEXT =
+	/const visibleText = inline\.active \? inline\.text : newMessage;/;
+const RE_TEXTAREA_VALUE = /value=\{visibleText\}/;
+const RE_AUTOSIZE_INPUTS =
+	/\}, \[\s*conversationId,\s*emptyIdle,\s*visibleText,\s*textareaRef,\s*isRecording,\s*isTranscribing,\s*isPreparing,\s*fontFamily,\s*fontScale,?\s*\]\);/;
+
 test("the field re-measures in the commit that opens the lane, so one press is one height change (design D14)", () => {
 	// Includes `conversationId`, `emptyIdle`, `fontFamily`, and `fontScale` so
 	// conversation switches, idle-state flips, and typography changes re-measure
 	// alongside recording/preparing transitions.
-	assert.match(
-		ROW_SOURCE,
-		/\}, \[\s*conversationId,\s*emptyIdle,\s*newMessage,\s*textareaRef,\s*isRecording,\s*isTranscribing,\s*isPreparing,\s*fontFamily,\s*fontScale,?\s*\]\);/,
-	);
+	assert.match(ROW_SOURCE, RE_VISIBLE_TEXT);
+	assert.match(ROW_SOURCE, RE_TEXTAREA_VALUE);
+	assert.match(ROW_SOURCE, RE_AUTOSIZE_INPUTS);
 });

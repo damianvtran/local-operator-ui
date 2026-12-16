@@ -70,6 +70,8 @@ export type RadientOperation =
 	| "org_teams.list"
 	| "org_team_subscription.get"
 	| "org_team_subscription.set"
+	| "org_auto_sync.get"
+	| "org_auto_sync.set"
 	| "org_skills.list"
 	| "org_skill.get"
 	/*
@@ -135,15 +137,21 @@ function control(args: RadientProxyArgs) {
 	};
 }
 
-/** Full upstream envelope, for callers that keep the `{msg, result}` shape. */
-export async function radientProxyEnvelope<T>(
-	args: RadientProxyArgs,
-): Promise<ProxyEnvelope<T>> {
-	const response = await desktopResult<{ data: ProxyEnvelope<T> }>({
+/** Local preferences return data directly. Don't unwrap a stray nested
+ * `result` as an acknowledgment of a device preference write. */
+export async function radientProxyData<T>(args: RadientProxyArgs): Promise<T> {
+	const response = await desktopResult<{ data: T }>({
 		op: "radient.request",
 		control: control(args),
 	});
 	return response.data;
+}
+
+/** Full upstream envelope, for callers that keep the `{msg, result}` shape. */
+export function radientProxyEnvelope<T>(
+	args: RadientProxyArgs,
+): Promise<ProxyEnvelope<T>> {
+	return radientProxyData<ProxyEnvelope<T>>(args);
 }
 
 /**

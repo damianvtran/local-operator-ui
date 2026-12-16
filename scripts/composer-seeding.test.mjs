@@ -170,18 +170,11 @@ test("a boundary either side already carried is not doubled", () => {
 	assert.equal(joinTranscript("", "fresh"), "fresh");
 });
 
-test("the transcript writer goes through that rule, not through `+`", () => {
-	const hook = code(HOOK);
-	assert.match(
-		hook,
-		/handleChange\(joinTranscript\(getCurrentInput\(conversationId\), text\)\)/,
-		"the row's write adds the boundary",
-	);
-	assert.match(
-		hook,
-		/setInputValue\(\(current\) => joinTranscript\(current, text\)\)/,
-		"the masked capture's write adds it too",
-	);
+// The actual current, away and masked writes are exercised through the mounted
+// hook in composer-text-authority.test.mjs, not pinned to a particular call shape.
+test("the transcript boundary preserves existing whitespace on both sides", () => {
+	assert.equal(joinTranscript("draft\n", "\twords"), "draft\n\twords");
+	assert.equal(joinTranscript("draft\u00a0", "words"), "draft\u00a0words");
 });
 
 /* ------------------------------------------------------------------ */

@@ -40,7 +40,7 @@ export function createScrollLayoutCoordinator(options: {
 	captureMutation?: ScrollLayoutCoordinator["captureMutation"];
 	held: () => AnchorSample | null;
 	sample: () => AnchorSample | null;
-	measure: (id: string) => AnchorSample | null;
+	measure: (id: string, point?: AnchorSample["point"]) => AnchorSample | null;
 	inputRevision: () => number;
 	following: () => boolean;
 	write: (drift: number | "tail") => void;
@@ -106,7 +106,9 @@ export function createScrollLayoutCoordinator(options: {
 				transaction = null;
 				return true;
 			}
-			const after = current.sample ? options.measure(current.sample.id) : null;
+			const after = current.sample
+				? options.measure(current.sample.id, current.sample.point)
+				: null;
 			const drift = layoutTransactionDrift(
 				current.sample,
 				after,

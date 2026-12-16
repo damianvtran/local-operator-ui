@@ -1,4 +1,8 @@
 import {
+	sameComputerPermissionHandoffDetails,
+	sanitizeComputerPermissionHandoffDetails,
+} from "../../../../../../shared/computer-use";
+import {
 	profileDisclosure,
 	profileQueuedReceipt,
 	profileSavedRecord,
@@ -114,9 +118,23 @@ export function preferToolResultDetails(
 	toolName: string,
 	details: unknown,
 	previous: Record<string, unknown> | null | undefined,
+	options?: { isError?: boolean },
 ): Record<string, unknown> | null {
 	if (details && typeof details === "object" && !Array.isArray(details)) {
 		const raw = details as Record<string, unknown>;
+		// Bounded, allowlisted `computer` tool error handoff receipt (live +
+		// cold history reload). Non-approvable refusals (`hard_denied_surface`,
+		// generic errors, non-error calls, foreign tools, oversized payloads)
+		// fail closed and never enter the transcript record.
+		if (toolName === "computer" && options?.isError !== false) {
+			const handoff = sanitizeComputerPermissionHandoffDetails(raw);
+			if (handoff) {
+				if (sameComputerPermissionHandoffDetails(handoff, previous)) {
+					return previous ?? (handoff as unknown as Record<string, unknown>);
+				}
+				return handoff as unknown as Record<string, unknown>;
+			}
+		}
 		// End-only events and child history can lack the original arguments.
 		// Retain only the result's target, never the entire diff or invented args.
 		if (isFileTool(toolName)) {

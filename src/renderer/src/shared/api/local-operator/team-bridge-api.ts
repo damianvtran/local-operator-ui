@@ -142,7 +142,10 @@ export const TeamBridgeApi = {
 		/* Staged ids the schedule RESERVES until delivery (D2: send_at + 7 d). */
 		attachment_ids?: string[];
 		thread_root_id?: string;
+		expected_account_id?: string;
 	}) {
+		if (input.thread_root_id !== undefined)
+			requireBridgeWriteAccount(input.expected_account_id);
 		return teamBridgeScheduledMessageSchema.parse(
 			await desktopResult<unknown>({
 				op: "team_bridge.scheduled.create",

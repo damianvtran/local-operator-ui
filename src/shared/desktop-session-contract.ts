@@ -2224,6 +2224,8 @@ export type DesktopHistorySpanPage = {
 	inline_ui?: unknown;
 };
 export type DesktopHistoryPage = {
+	/** This session's fork instant in Unix seconds, absent for originals and older cores. */
+	forked_at?: number;
 	/** Optional inline-ui-v1 overlay; validate against each folded row's prose. */
 	inline_ui?: unknown;
 	/** Opaque equality domain; never publication seq or a sortable UUID. */

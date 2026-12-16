@@ -2,8 +2,17 @@ import {
 	type BackendSettings,
 	desktopResult,
 } from "@shared/api/local-operator/desktop-api";
+import {
+	DEFAULT_VOICE_LOCK_CONFIG,
+	type VoiceLockConfig,
+	evaluateTranscriptionVoiceLock,
+	voiceLockConfigFromSettings,
+} from "@shared/lib/voice-lock-dictation";
 import { useCallback, useEffect, useRef } from "react";
 import { isClearedShortcut } from "../../../../shared/recording-shortcut";
+
+export { evaluateTranscriptionVoiceLock };
+export type { VoiceLockConfig };
 
 /**
  * Priority levels for speech-to-text handlers
@@ -174,6 +183,47 @@ let resolvedPushToTalk: PushToTalkBinding | null | undefined = undefined;
 let bindingGeneration = 0;
 
 /**
+ * Live Voice Lock config resolved from the daemon settings registry beside
+ * `keymap.push_to_talk`, with its own generation fence so Settings writes
+ * apply immediately on the next dictation take without a stale read reverting
+ * them.
+ */
+let resolvedVoiceLockConfig: VoiceLockConfig = { ...DEFAULT_VOICE_LOCK_CONFIG };
+let voiceLockConfigGeneration = 0;
+let voiceLockConfigHydrated = false;
+
+/** Read the current cached Voice Lock dictation config. */
+export const getVoiceLockConfig = (): VoiceLockConfig =>
+	resolvedVoiceLockConfig;
+
+/** Whether the Voice Lock config has been hydrated from daemon settings or a local write. */
+export const hasHydratedVoiceLockConfig = (): boolean =>
+	voiceLockConfigHydrated;
+
+/** Apply a freshly persisted Voice Lock config update immediately. */
+export const setVoiceLockConfig = (
+	update: Partial<VoiceLockConfig>,
+): VoiceLockConfig => {
+	voiceLockConfigGeneration += 1;
+	voiceLockConfigHydrated = true;
+	resolvedVoiceLockConfig = {
+		...resolvedVoiceLockConfig,
+		...update,
+	};
+	return resolvedVoiceLockConfig;
+};
+
+/**
+ * Reset the cached Voice Lock config to its unhydrated cold-start default.
+ * Test seam only — production callers rely on `refreshPushToTalkBinding`.
+ */
+export const resetVoiceLockConfigForTest = (): void => {
+	voiceLockConfigGeneration += 1;
+	voiceLockConfigHydrated = false;
+	resolvedVoiceLockConfig = { ...DEFAULT_VOICE_LOCK_CONFIG };
+};
+
+/**
  * The live binding: `null` when the row is explicitly cleared (no door);
  * otherwise the last resolved binding, or the platform default. TypeScript
  * sees the `| null` so every consumer must handle the cleared door, never
@@ -245,15 +295,25 @@ export const refreshPushToTalkBinding = async (): Promise<void> => {
 			do {
 				pushToTalkRefreshAgain = false;
 				const generation = bindingGeneration;
+				const voiceLockGen = voiceLockConfigGeneration;
 				try {
 					const settings = await desktopResult<BackendSettings>({
 						op: "settings.list",
 					});
-					const row = settings.settings.find(
-						(setting) => setting.key === "keymap.push_to_talk",
-					);
-					if (generation === bindingGeneration) {
-						applyPushToTalkValue(row?.value);
+					const rows = Array.isArray(settings?.settings)
+						? settings.settings
+						: null;
+					if (rows) {
+						const row = rows.find(
+							(setting) => setting.key === "keymap.push_to_talk",
+						);
+						if (generation === bindingGeneration) {
+							applyPushToTalkValue(row?.value);
+						}
+						if (voiceLockGen === voiceLockConfigGeneration) {
+							resolvedVoiceLockConfig = voiceLockConfigFromSettings(rows);
+							voiceLockConfigHydrated = true;
+						}
 					}
 				} catch {
 					/* Keep the last resolution (see the doc above). */

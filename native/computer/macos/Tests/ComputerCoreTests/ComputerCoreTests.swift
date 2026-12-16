@@ -1,0 +1,1920 @@
+import CoreGraphics
+import Foundation
+import Testing
+@testable import ComputerCore
+
+// MARK: - Mock Handler Recording Side Effects for HTTP Server Tests
+
+private final class MockComputerHostHandler: ComputerHostHandler, @unchecked Sendable {
+    private let lock = NSLock()
+    var hudShowCalls = 0
+    var hudHideCalls = 0
+    var hudDisplayCalls = 0
+    var voiceToggleCalls = 0
+    var shortcutConfigureCalls = 0
+    var shortcutTestCalls = 0
+    var directEventsCalls = 0
+    var directAckCalls = 0
+    var cursorStateCalls = 0
+    var lastCursorParams: CursorStateParams?
+    var restartCalls = 0
+    var restartFlushCalls = 0
+    var lastRestartRespawnSelf: Bool?
+    var permissionsGuideOpenCalls = 0
+    var permissionsGuideReadCalls = 0
+    var eventQueue: DirectEventQueue?
+    private let waitQueue = DispatchQueue(label: "com.local-operator.computer.test-wait", attributes: .concurrent)
+
+    func isReady() async -> Bool { true }
+
+    func handleStatus(context: AuthenticatedRequestContext, params: StatusParams) async throws -> StatusResult {
+        StatusResult(
+            platform: "darwin",
+            arch: "arm64",
+            appVersion: "0.1.0",
+            capabilities: ComputerProtocol.defaultCapabilities,
+            permissions: PermissionsSnapshot(
+                accessibility: .granted,
+                screenRecording: .denied,
+                microphone: .notDetermined,
+                input: .granted
+            ),
+            frontmostAppId: "com.apple.Finder",
+            displays: [
+                Display(
+                    displayId: "1",
+                    bounds: Rect(x: 0, y: 0, width: 1512, height: 982),
+                    nativeWidth: 3024,
+                    nativeHeight: 1964,
+                    scaleX: 2.0,
+                    scaleY: 2.0
+                ),
+            ],
+            activeLease: nil,
+            listening: false,
+            captureTier: 0
+        )
+    }
+
+    func handleApps(context: AuthenticatedRequestContext, params: AppsParams) async throws -> AppsResult {
+        AppsResult(apps: [], focusedWindowId: nil)
+    }
+
+    func handleObserve(context: AuthenticatedRequestContext, params: ObserveParams) async throws -> ObservationResult {
+        ObservationResult(
+            observationId: "obs_mock",
+            target: params.target,
+            capturedAt: 1797350000.0,
+            mode: params.mode,
+            tree: AXTree(kind: .full, baseObservationId: nil, nodes: [], removed: [], truncated: false),
+            frame: nil,
+            windowTitle: "Mock Window",
+            secureInput: false
+        )
+    }
+
+    func handleAct(context: AuthenticatedRequestContext, params: ActParams) async throws -> ActionReceipt {
+        let postObs: ObservationResult? = (params.returnDiff == true)
+            ? ObservationResult(
+                observationId: "obs_post",
+                target: params.target ?? Target(appId: "com.apple.TextEdit"),
+                capturedAt: 1797350001.0,
+                mode: .axDiff,
+                tree: AXTree(kind: .diff, baseObservationId: params.action.observationId, nodes: [], removed: [], truncated: false),
+                frame: nil,
+                windowTitle: "Mock Window",
+                secureInput: false
+            )
+            : nil
+        return ActionReceipt(
+            actionKind: params.action.kind,
+            observationId: params.action.observationId,
+            ok: true,
+            elapsedMs: 1.5,
+            executedAt: 1797350000.0,
+            settled: (params.settle ?? .none) != .none,
+            newObservationId: postObs?.observationId,
+            postObservation: postObs
+        )
+    }
+
+    func handleBatch(context: AuthenticatedRequestContext, params: BatchParams) async throws -> BatchResult {
+        if params.actions.count >= 2 {
+            // Simulate partial failure at index 1 to test locked error envelope shape.
+            let first = ActionReceipt(
+                actionKind: params.actions[0].kind,
+                observationId: params.actions[0].observationId,
+                executedAt: 1797350000.0
+            )
+            let receiptsJSON = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode([first]))
+            throw ComputerAPIError(
+                httpStatus: 409,
+                code: "user_interrupted",
+                message: "User moved mouse before action 1.",
+                retryable: false,
+                details: [
+                    "receipts": receiptsJSON,
+                    "completed": .integer(1),
+                    "failed_index": .integer(1),
+                    "remaining": .integer(params.actions.count - 1),
+                ]
+            )
+        }
+        return BatchResult(receipts: [], completed: 0, failedIndex: nil, remaining: 0)
+    }
+
+    func handleLease(context: AuthenticatedRequestContext, params: LeaseParams) async throws -> LeaseResult {
+        LeaseResult(leaseId: "lease_mock", lease: nil)
+    }
+
+    func handlePermissionsGuide(
+        context: AuthenticatedRequestContext,
+        params: PermissionsGuideParams
+    ) async throws -> PermissionsGuideResult {
+        lock.withLock {
+            if params.open {
+                permissionsGuideOpenCalls += 1
+            } else {
+                permissionsGuideReadCalls += 1
+            }
+        }
+        return PermissionsGuideResult(
+            permission: params.permission,
+            state: .denied,
+            opened: params.open,
+            restartRequired: params.permission == .screenRecording,
+            instructions: "Open System Settings."
+        )
+    }
+
+    func handleHUDShow(context: AuthenticatedRequestContext, params: HUDShowParams) async throws -> HUDVisibilityResult {
+        lock.withLock { hudShowCalls += 1 }
+        return HUDVisibilityResult(visible: true)
+    }
+
+    func handleHUDHide(context: AuthenticatedRequestContext, params: HUDHideParams) async throws -> HUDVisibilityResult {
+        lock.withLock { hudHideCalls += 1 }
+        return HUDVisibilityResult(visible: false)
+    }
+
+    func handleHUDDisplay(context: AuthenticatedRequestContext, params: HUDDisplayParams) async throws -> HUDDisplayResult {
+        lock.withLock { hudDisplayCalls += 1 }
+        return HUDDisplayResult(displayed: true)
+    }
+
+    func handleVoiceToggle(context: AuthenticatedRequestContext, params: VoiceToggleParams) async throws -> VoiceToggleResult {
+        lock.withLock { voiceToggleCalls += 1 }
+        return VoiceToggleResult(enabled: params.enabled, sessionId: context.sessionId)
+    }
+
+    func handleShortcutConfigure(context: AuthenticatedRequestContext, params: ShortcutConfigureParams) async throws -> ShortcutConfigureResult {
+        lock.withLock { shortcutConfigureCalls += 1 }
+        return ShortcutConfigureResult(
+            ok: true,
+            registered: params.enabled && !params.shortcut.isEmpty,
+            shortcut: params.shortcut,
+            enabled: params.enabled,
+            error: nil
+        )
+    }
+
+    func handleShortcutTest(context: AuthenticatedRequestContext, params: ShortcutTestParams) async throws -> ShortcutTestResult {
+        lock.withLock { shortcutTestCalls += 1 }
+        return ShortcutTestResult(
+            ok: true,
+            armed: params.mode == .arm,
+            registered: true,
+            shortcut: "alt+space",
+            deliveryCount: 1,
+            lastDeliveredAt: 1797350000.0
+        )
+    }
+
+    func handleDirectEvents(context: AuthenticatedRequestContext, params: DirectEventsParams) async throws -> DirectEventsResult {
+        lock.withLock { directEventsCalls += 1 }
+        guard let queue = eventQueue else {
+            return DirectEventsResult(events: [], latestSeq: 0)
+        }
+        let waitMs = params.clampedWaitMs
+        if waitMs == 0 {
+            return queue.poll(afterSeq: params.afterSeq, ackSeq: params.ackSeq)
+        }
+        return await withCheckedContinuation { continuation in
+            waitQueue.async {
+                let result = queue.waitForEvents(afterSeq: params.afterSeq, ackSeq: params.ackSeq, waitMs: waitMs)
+                continuation.resume(returning: result)
+            }
+        }
+    }
+
+    func handleDirectAck(context: AuthenticatedRequestContext, params: DirectAckParams) async throws -> DirectAckResult {
+        lock.withLock { directAckCalls += 1 }
+        return DirectAckResult(ok: true, requestId: params.requestId)
+    }
+
+    func handleCursorState(context: AuthenticatedRequestContext, params: CursorStateParams) async throws -> CursorStateResult {
+        lock.withLock {
+            cursorStateCalls += 1
+            lastCursorParams = params
+        }
+        return CursorStateResult(ok: true, visible: params.mode != .hidden, mode: params.mode)
+    }
+
+    func serverDidStop() {
+        eventQueue?.shutdown()
+    }
+
+    func handleRestart(context: AuthenticatedRequestContext, params: RestartParams) async throws -> RestartResult {
+        lock.withLock {
+            restartCalls += 1
+            lastRestartRespawnSelf = params.respawnSelf
+        }
+        return RestartResult(accepted: true, oldInstanceId: "old-inst")
+    }
+
+    func didFlushRestartResponse(params: RestartParams) {
+        lock.withLock {
+            restartFlushCalls += 1
+        }
+    }
+
+    var totalDirectSideEffectCalls: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return hudShowCalls
+            + hudHideCalls
+            + hudDisplayCalls
+            + voiceToggleCalls
+            + shortcutConfigureCalls
+            + shortcutTestCalls
+            + directEventsCalls
+            + directAckCalls
+            + restartCalls
+            + permissionsGuideOpenCalls
+    }
+}
+
+/// Thread-safe mutable clock for deterministic lease TTL/expiry unit tests.
+private final class ManualClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var time: Double
+
+    init(_ start: Double) {
+        self.time = start
+    }
+
+    var now: Double {
+        lock.lock()
+        defer { lock.unlock() }
+        return time
+    }
+
+    func set(_ newTime: Double) {
+        lock.lock()
+        time = newTime
+        lock.unlock()
+    }
+}
+
+/// Thread-safe revocation event recorder for lease tests.
+private final class RevocationLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var entries: [(String, String)] = []
+
+    func append(_ leaseId: String, _ reason: String) {
+        lock.lock()
+        entries.append((leaseId, reason))
+        lock.unlock()
+    }
+
+    var snapshot: [(String, String)] {
+        lock.lock()
+        defer { lock.unlock() }
+        return entries
+    }
+}
+
+// MARK: - Swift Testing Suite
+
+@Suite("ComputerCore Contract & Safety Tests")
+struct ComputerCoreTests {
+
+    // MARK: 1. FrameGeometry Exact Golden Vectors
+
+    @Test("FrameGeometry maps golden vectors including (799,499)->(1599,999) and rejects out-of-bounds")
+    func frameGeometryGoldenVectorsAndBounds() throws {
+        let geom = FrameGeometry(
+            native: try FrameSize(width: 1600, height: 1000),
+            modelVisible: try FrameSize(width: 800, height: 500)
+        )
+
+        #expect(try geom.modelToNative(x: 0, y: 0) == PixelPoint(x: 0, y: 0))
+        #expect(try geom.modelToNative(x: 400, y: 250) == PixelPoint(x: 800, y: 500))
+        #expect(try geom.modelToNative(x: 798, y: 498) == PixelPoint(x: 1596, y: 996))
+        // Critical golden vector: max index maps to exact native max index!
+        #expect(try geom.modelToNative(x: 799, y: 499) == PixelPoint(x: 1599, y: 999))
+
+        // Reject out-of-bounds (<0 or >= mv)
+        #expect(throws: FrameGeometryError.coordinateOutOfBounds(x: -1, y: 0, width: 800, height: 500)) {
+            try geom.modelToNative(x: -1, y: 0)
+        }
+        #expect(throws: FrameGeometryError.coordinateOutOfBounds(x: 800, y: 250, width: 800, height: 500)) {
+            try geom.modelToNative(x: 800, y: 250)
+        }
+        #expect(throws: FrameGeometryError.coordinateOutOfBounds(x: 10, y: 500, width: 800, height: 500)) {
+            try geom.modelToNative(x: 10, y: 500)
+        }
+
+        // Non-integer scale ratio floor check: 3 -> 10: c=0->0, c=1->floor(10/3)=3, c=2->9
+        let oddGeom = FrameGeometry(
+            native: try FrameSize(width: 10, height: 7),
+            modelVisible: try FrameSize(width: 3, height: 3)
+        )
+        #expect(try oddGeom.modelToNative(x: 0, y: 0) == PixelPoint(x: 0, y: 0))
+        #expect(try oddGeom.modelToNative(x: 1, y: 1) == PixelPoint(x: 3, y: 2))
+        #expect(try oddGeom.modelToNative(x: 2, y: 2) == PixelPoint(x: 9, y: 6))
+    }
+
+    // MARK: 2. AXDiffEngine Monotonic Refs, Diff, Removal, Fallback
+
+    @Test("AXDiffEngine emits monotonic e1..eN refs, applies diffs, never reuses retired refs, and falls back to full")
+    func axDiffEngineFullDiffRemovalAndFallback() {
+        let engine = AXDiffEngine()
+        let target = Target(appId: "com.apple.TextEdit", windowId: "101")
+
+        let raw1 = [
+            RawAXNode(identityKey: "win", parentIdentityKey: nil, index: 0, role: "AXWindow", name: "Doc", value: nil, enabled: true, focused: true, bounds: Rect(x: 0, y: 0, width: 800, height: 600), actions: []),
+            RawAXNode(identityKey: "btnA", parentIdentityKey: "win", index: 0, role: "AXButton", name: "Save", value: nil, enabled: true, focused: false, bounds: Rect(x: 10, y: 10, width: 80, height: 30), actions: ["AXPress"]),
+            RawAXNode(identityKey: "btnB", parentIdentityKey: "win", index: 1, role: "AXButton", name: "Cancel", value: nil, enabled: true, focused: false, bounds: Rect(x: 100, y: 10, width: 80, height: 30), actions: ["AXPress"]),
+        ]
+
+        let (tree1, _) = engine.buildTree(
+            target: target,
+            observationId: "obs1",
+            rawNodes: raw1,
+            requestedDiff: false,
+            baseObservationId: nil,
+            lineBudget: nil,
+            truncated: false
+        )
+        #expect(tree1.kind == .full)
+        #expect(tree1.baseObservationId == nil)
+        #expect(tree1.nodes.map(\.ref) == ["e1", "e2", "e3"])
+        #expect(tree1.nodes.allSatisfy { !$0.ref.hasPrefix("@") })
+        #expect(tree1.nodes[1].parent == "e1")
+
+        // Mutation: btnB removed, btnA name changed, btnC added.
+        let raw2 = [
+            raw1[0],
+            RawAXNode(identityKey: "btnA", parentIdentityKey: "win", index: 0, role: "AXButton", name: "Saved!", value: nil, enabled: true, focused: false, bounds: Rect(x: 10, y: 10, width: 80, height: 30), actions: ["AXPress"]),
+            RawAXNode(identityKey: "btnC", parentIdentityKey: "win", index: 1, role: "AXButton", name: "Share", value: nil, enabled: true, focused: false, bounds: Rect(x: 100, y: 10, width: 80, height: 30), actions: ["AXPress"]),
+        ]
+
+        let (tree2, _) = engine.buildTree(
+            target: target,
+            observationId: "obs2",
+            rawNodes: raw2,
+            requestedDiff: true,
+            baseObservationId: "obs1",
+            lineBudget: 50,
+            truncated: false
+        )
+        #expect(tree2.kind == .diff)
+        #expect(tree2.baseObservationId == "obs1")
+        #expect(tree2.removed == ["e3"])
+        // Retired "e3" MUST NOT be reused; btnC gets "e4"!
+        #expect(tree2.nodes.map(\.ref) == ["e2", "e4"])
+
+        // Verify client-side diff application reproduces exact full state.
+        let client1 = AXDiffEngine.apply(tree: tree1, onto: [:])
+        let client2 = AXDiffEngine.apply(tree: tree2, onto: client1)
+        #expect(Set(client2.keys) == ["e1", "e2", "e4"])
+        #expect(client2["e2"]?.name == "Saved!")
+        #expect(client2["e4"]?.name == "Share")
+
+        // Cache miss -> fallback to full with baseObservationId == nil.
+        let (tree3, _) = engine.buildTree(
+            target: target,
+            observationId: "obs3",
+            rawNodes: raw2,
+            requestedDiff: true,
+            baseObservationId: "nonexistent_obs",
+            lineBudget: nil,
+            truncated: false
+        )
+        #expect(tree3.kind == .full)
+        #expect(tree3.baseObservationId == nil)
+
+        // Oversized diff exceeding lineBudget -> fallback to full + truncated.
+        let raw4 = [
+            RawAXNode(identityKey: "new1", parentIdentityKey: nil, index: 0, role: "AXWindow", name: "W", value: nil, enabled: true, focused: true, bounds: nil, actions: []),
+            RawAXNode(identityKey: "new2", parentIdentityKey: "new1", index: 0, role: "AXButton", name: "1", value: nil, enabled: true, focused: false, bounds: nil, actions: []),
+            RawAXNode(identityKey: "new3", parentIdentityKey: "new1", index: 1, role: "AXButton", name: "2", value: nil, enabled: true, focused: false, bounds: nil, actions: []),
+        ]
+        let (tree4, _) = engine.buildTree(
+            target: target,
+            observationId: "obs4",
+            rawNodes: raw4,
+            requestedDiff: true,
+            baseObservationId: "obs3",
+            lineBudget: 2,
+            truncated: false
+        )
+        #expect(tree4.kind == .full)
+        #expect(tree4.baseObservationId == nil)
+        #expect(tree4.truncated == true)
+        #expect(tree4.nodes.count == 2)
+        // Refs keep advancing monotonically (e5, e6) even after full turnover!
+        #expect(tree4.nodes.map(\.ref) == ["e5", "e6"])
+    }
+
+    // MARK: 3. PolicyEngine Hard Deny-List & Secure Input
+
+    @Test("PolicyEngine enforces hard deny-list, System Settings refusal, Secure Input, and AXSecureTextField redaction")
+    func policyEngineHardDenyListAndSecureFieldRedaction() {
+        let policy = PolicyEngine()
+
+        // Hard-denied OS security / auth / keychain / self bundles.
+        for blocked in [
+            "com.apple.SecurityAgent",
+            "com.apple.LocalAuthentication.UIAgent",
+            "com.apple.keychainaccess",
+            "com.apple.UserNotificationCenter",
+            "com.local-operator.computer",
+        ] {
+            let obsDecision = policy.evaluateObservation(bundleId: blocked, windowTitle: nil)
+            let inputDecision = policy.evaluateInput(bundleId: blocked, windowTitle: nil)
+            #expect(obsDecision != .allow, "Expected observation denial for \(blocked)")
+            #expect(inputDecision != .allow, "Expected input denial for \(blocked)")
+        }
+
+        // System Settings input is ALWAYS denied (agents must never toggle TCC consent switches).
+        #expect(policy.evaluateInput(bundleId: "com.apple.systempreferences", windowTitle: "Privacy & Security") != .allow)
+
+        // Default-denied password manager.
+        #expect(policy.evaluateInput(bundleId: "com.1password.1password", windowTitle: "Vault") != .allow)
+
+        // Secure Input active refuses keyboard injection.
+        #expect(
+            policy.evaluateInput(
+                bundleId: "com.google.Chrome",
+                windowTitle: "Login",
+                focusedRole: "AXTextField",
+                focusedSubrole: nil,
+                secureInputActive: true
+            ) != .allow
+        )
+
+        // AXSecureTextField refuses keyboard injection and redacts value/actions in AX node.
+        #expect(
+            policy.evaluateInput(
+                bundleId: "com.google.Chrome",
+                windowTitle: "Login",
+                focusedRole: "AXTextField",
+                focusedSubrole: "AXSecureTextField",
+                secureInputActive: false
+            ) != .allow
+        )
+
+        let sanitized = policy.sanitizeAXNode(
+            identityKey: "pw",
+            parentIdentityKey: "form",
+            index: 0,
+            role: "AXTextField",
+            subrole: "AXSecureTextField",
+            name: "Password",
+            value: "super-secret-123",
+            enabled: true,
+            focused: true,
+            bounds: nil,
+            actions: ["AXPress", "AXConfirm"]
+        )
+        #expect(sanitized.redacted == true)
+        #expect(sanitized.value == nil)
+        #expect(sanitized.actions.isEmpty)
+
+        // Ordinary app is allowed under default config.
+        #expect(policy.evaluateInput(bundleId: "com.apple.TextEdit", windowTitle: "Notes.txt") == .allow)
+    }
+
+    // MARK: 4. LeaseManager Exclusivity, TTL, Expiry, and Human-First Yield
+
+    @Test("LeaseManager enforces single-writer exclusivity, TTL cap, expiry teardown, and human-first yield")
+    func leaseManagerExclusivityTTLAndUserInterruption() throws {
+        let clock = ManualClock(1_000.0)
+        let mgr = LeaseManager(clock: { clock.now })
+        let target = Target(appId: "com.apple.TextEdit")
+
+        let log = RevocationLog()
+        mgr.setRevocationHandler { lease, reason in
+            log.append(lease.leaseId, reason)
+        }
+
+        // Reject TTL > 300s
+        #expect(throws: LeaseError.invalidTTL(requested: 301, min: 5, max: 300)) {
+            try mgr.acquire(sessionId: "s1", turnId: "t1", workerId: nil, mode: .stream, target: target, ttlSeconds: 301)
+        }
+
+        // Acquire input lease
+        let lease1 = try mgr.acquire(sessionId: "s1", turnId: "t1", workerId: nil, mode: .input, target: target, ttlSeconds: 30)
+        #expect(lease1.expiresAt == 1_030.0)
+
+        // Second session receives desktop_busy
+        do {
+            _ = try mgr.acquire(sessionId: "s2", turnId: "t2", workerId: nil, mode: .input, target: target, ttlSeconds: 30)
+            Issue.record("Expected desktopBusy for second session")
+        } catch let LeaseError.desktopBusy(holder, remaining) {
+            #expect(holder.sessionId == "s1")
+            #expect(abs(remaining - 30.0) < 0.01)
+        }
+
+        // Human-first yield: physical input revokes lease immediately and never auto-resumes.
+        let yielded = mgr.interruptByUser(reason: "Mouse moved")
+        #expect(yielded?.leaseId == lease1.leaseId)
+        #expect(mgr.currentLease() == nil)
+
+        // Subsequent validation on yielded lease reports user_interrupted.
+        #expect(throws: LeaseError.userInterrupted(reason: "Mouse moved")) {
+            try mgr.validateActiveLease(leaseId: lease1.leaseId, sessionId: "s1", requiredMode: .input)
+        }
+
+        let snap1 = log.snapshot
+        #expect(snap1.count == 1)
+        #expect(snap1[0].1 == "user_interrupted")
+
+        // Stream lease defaults to 60s TTL and expires cleanly when clock advances.
+        let streamLease = try mgr.acquire(sessionId: "s2", turnId: nil, workerId: nil, mode: .stream, target: target, ttlSeconds: nil)
+        #expect(streamLease.expiresAt - streamLease.acquiredAt == 60.0)
+        clock.set(1_061.0)
+        #expect(mgr.currentLease() == nil)
+
+        let snap2 = log.snapshot
+        #expect(snap2.count == 2)
+        #expect(snap2[1].1 == "expired")
+    }
+
+    // MARK: 5. Canonical Key Validation & Strict JSON Validation
+
+    @Test("CanonicalKeys rejects cmd/command/duplicates and StrictJSONValidator rejects duplicate keys and NaN/Infinity")
+    func canonicalKeyValidationAndStrictJSON() throws {
+        // Reject cmd / command; accept meta, enter, f24, single ASCII.
+        #expect(throws: CanonicalKeyError.self) {
+            try CanonicalKeys.normalizeChord(["cmd", "c"])
+        }
+        #expect(throws: CanonicalKeyError.self) {
+            try CanonicalKeys.normalizeChord(["command", "v"])
+        }
+        #expect(throws: CanonicalKeyError.self) {
+            try CanonicalKeys.normalizeChord(["meta", "meta"])
+        }
+        #expect(try CanonicalKeys.normalizeChord(["meta", "c"]) == ["meta", "c"])
+        #expect(try CanonicalKeys.normalizeChord(["CTRL", "SHIFT", "F24"]) == ["ctrl", "shift", "f24"])
+
+        // Strict JSON rejects duplicate keys and non-finite tokens.
+        #expect(throws: StrictJSONError.duplicateKey("a")) {
+            try StrictJSONValidator.validate(Data("{\"a\":1,\"a\":2}".utf8))
+        }
+        #expect(throws: StrictJSONError.self) {
+            try StrictJSONValidator.validate(Data("{\"a\":NaN}".utf8))
+        }
+        #expect(throws: StrictJSONError.self) {
+            try StrictJSONValidator.validate(Data("{\"a\":Infinity}".utf8))
+        }
+        try StrictJSONValidator.validate(Data("{\"a\":1,\"b\":\"ok\"}".utf8))
+
+        // Action union strict decoding: reject `@e1`, reject zero scroll, reject non-overwrite paste_text, reject cmd.
+        let badRef = try JSONDecoder().decode(JSONValue.self, from: Data(#"{"kind":"ax_action","observation_id":"o1","ref":"@e1","ax_op":"press"}"#.utf8))
+        #expect(throws: RequestValidationError.self) { _ = try ComputerAction.decode(from: badRef) }
+
+        let goodRef = try JSONDecoder().decode(JSONValue.self, from: Data(#"{"kind":"ax_action","observation_id":"o1","ref":"e12","ax_op":"press"}"#.utf8))
+        let decodedAX = try ComputerAction.decode(from: goodRef)
+        #expect(decodedAX == .axAction(observationId: "o1", ref: "e12", axOp: .press, value: nil))
+
+        let zeroScroll = try JSONDecoder().decode(JSONValue.self, from: Data(#"{"kind":"scroll","observation_id":"o1","frame_id":"f1","x":10,"y":10,"delta_x":0,"delta_y":0}"#.utf8))
+        #expect(throws: RequestValidationError.self) { _ = try ComputerAction.decode(from: zeroScroll) }
+
+        let badCmdKey = try JSONDecoder().decode(JSONValue.self, from: Data(#"{"kind":"key","observation_id":"o1","keys":["cmd","c"]}"#.utf8))
+        #expect(throws: CanonicalKeyError.self) { _ = try ComputerAction.decode(from: badCmdKey) }
+
+        let badPaste = try JSONDecoder().decode(JSONValue.self, from: Data(#"{"kind":"paste_text","observation_id":"o1","text":"hi","keys":["meta","v"],"clipboard_policy":"preserve"}"#.utf8))
+        #expect(throws: RequestValidationError.self) { _ = try ComputerAction.decode(from: badPaste) }
+    }
+
+    // MARK: 6. DiscoveryStore Atomic Permissions (0700 / 0600) & Wizard Checkpoint
+
+    @Test("DiscoveryStore writes atomic 0700/0600 host.json and one-shot wizard checkpoint")
+    func discoveryStorePermissionsAndCheckpoint() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lop-computer-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let store = DiscoveryStore(configDir: tmpDir)
+        let key = DiscoveryStore.generateHexKey()
+        #expect(key.count == 64)
+
+        let record = DiscoveryRecord(
+            instanceId: "inst-1",
+            pid: 12345,
+            port: 54321,
+            sessionKey: key,
+            platform: "darwin",
+            arch: "arm64",
+            appVersion: "0.1.0",
+            startedAt: 100.0,
+            heartbeatAt: 100.0
+        )
+        try store.publish(record: record)
+
+        let dirPerms = try FileManager.default.attributesOfItem(atPath: store.runDir.path)[.posixPermissions] as? Int
+        let filePerms = try FileManager.default.attributesOfItem(atPath: store.hostFileURL.path)[.posixPermissions] as? Int
+        #expect(dirPerms == 0o700)
+        #expect(filePerms == 0o600)
+
+        let decoded = try store.readHostRecord()
+        #expect(decoded.instanceId == "inst-1")
+        #expect(decoded.sessionKey == key)
+
+        try store.saveWizardCheckpoint(step: "screen_recording")
+        let cp1 = store.consumeWizardCheckpoint()
+        #expect(cp1?.step == "screen_recording")
+        #expect(store.consumeWizardCheckpoint() == nil) // One-shot consume!
+
+        store.removeIfOwned(instanceId: "inst-1")
+        #expect(!FileManager.default.fileExists(atPath: store.hostFileURL.path))
+    }
+
+    // MARK: 7. HTTPServer Auth, Constant-Time Compare, Private Direct-Control Gate, Zero HUD for agent_tool
+
+    @Test("ComputerHTTPServer enforces constant-time auth, instance pinning, strict JSON, and 403 source_forbidden with zero HUD side effects")
+    func httpServerAuthAndSourceForbiddenEnforcesZeroHUD() async throws {
+        #expect(constantTimeEquals("abcdef", "abcdef") == true)
+        #expect(constantTimeEquals("abcdef", "abcdeg") == false)
+        #expect(constantTimeEquals("abcdef", "abcde") == false)
+
+        let instanceId = "inst-\(UUID().uuidString.lowercased())"
+        let sessionKey = DiscoveryStore.generateHexKey()
+        let controlKey = DiscoveryStore.generateHexKey()
+        let mock = MockComputerHostHandler()
+
+        let server = ComputerHTTPServer(
+            instanceId: instanceId,
+            sessionKey: sessionKey,
+            controlKey: controlKey,
+            handler: mock
+        )
+        let port = try await server.start()
+        defer { server.stop() }
+
+        let baseURL = URL(string: "http://127.0.0.1:\(port)")!
+        let session = URLSession(configuration: .ephemeral)
+
+        // 1. GET /health without key -> 401
+        let (_, healthNoAuthResp) = try await session.data(from: baseURL.appendingPathComponent("health"))
+        #expect((healthNoAuthResp as? HTTPURLResponse)?.statusCode == 401)
+
+        // 2. GET /health with valid key -> 200 bare JSON with instance_id
+        var healthReq = URLRequest(url: baseURL.appendingPathComponent("health"))
+        healthReq.setValue(sessionKey, forHTTPHeaderField: ComputerProtocol.keyHeader)
+        let (healthData, healthResp) = try await session.data(for: healthReq)
+        #expect((healthResp as? HTTPURLResponse)?.statusCode == 200)
+        let health = try JSONDecoder().decode(HealthResponse.self, from: healthData)
+        #expect(health.instanceId == instanceId)
+        #expect(health.ready == true)
+
+        func post(
+            path: String,
+            body: String,
+            key: String? = sessionKey,
+            inst: String? = instanceId,
+            ctrlKey: String? = nil
+        ) async throws -> (Int, Data) {
+            var req = URLRequest(url: baseURL.appendingPathComponent(path))
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            if let key { req.setValue(key, forHTTPHeaderField: ComputerProtocol.keyHeader) }
+            if let inst { req.setValue(inst, forHTTPHeaderField: ComputerProtocol.instanceHeader) }
+            if let ctrlKey { req.setValue(ctrlKey, forHTTPHeaderField: ComputerProtocol.controlKeyHeader) }
+            req.httpBody = Data(body.utf8)
+            let (data, resp) = try await session.data(for: req)
+            return ((resp as? HTTPURLResponse)?.statusCode ?? 0, data)
+        }
+
+        // 3. Wrong session key -> 401 unauthorized; wrong instance header -> 409 instance_mismatch (retryable)
+        let statusBody = """
+        {"proto":1,"request_id":"r1","invocation_source":"agent_tool","session_id":"s1","turn_id":null,"worker_id":null,"lease_id":null,"params":{}}
+        """
+        let (wrongKeyStatus, wrongKeyData) = try await post(path: "status", body: statusBody, key: "deadbeef")
+        #expect(wrongKeyStatus == 401)
+        let wrongKeyErr = try JSONDecoder().decode(ErrorEnvelope.self, from: wrongKeyData)
+        #expect(wrongKeyErr.error.code == "unauthorized")
+
+        let (wrongInstStatus, wrongInstData) = try await post(path: "status", body: statusBody, inst: "wrong-instance")
+        #expect(wrongInstStatus == 409)
+        let wrongInstErr = try JSONDecoder().decode(ErrorEnvelope.self, from: wrongInstData)
+        #expect(wrongInstErr.error.code == "instance_mismatch")
+        #expect(wrongInstErr.error.retryable == true)
+
+        // 4. Valid agent_tool /status -> 200 (and explicit JSON null for active_lease)
+        let (okStatus, okData) = try await post(path: "status", body: statusBody)
+        #expect(okStatus == 200)
+        let okJSON = try #require(String(data: okData, encoding: .utf8))
+        #expect(okJSON.contains("\"active_lease\":null"))
+        let decodedStatus = try JSONDecoder().decode(SuccessEnvelope<StatusResult>.self, from: okData)
+        #expect(decodedStatus.ok == true)
+        #expect(decodedStatus.result.captureTier == 0)
+
+        // 5. Unknown top-level field & duplicate key -> 400
+        let unknownFieldBody = """
+        {"proto":1,"request_id":"r2","invocation_source":"agent_tool","session_id":"s1","turn_id":null,"worker_id":null,"lease_id":null,"extra":true,"params":{}}
+        """
+        let (unknownCode, _) = try await post(path: "status", body: unknownFieldBody)
+        #expect(unknownCode == 400)
+
+        let dupKeyBody = """
+        {"proto":1,"proto":1,"request_id":"r3","invocation_source":"agent_tool","session_id":"s1","turn_id":null,"worker_id":null,"lease_id":null,"params":{}}
+        """
+        let (dupCode, _) = try await post(path: "status", body: dupKeyBody)
+        #expect(dupCode == 400)
+
+        // 6. Private direct-control endpoints MUST return 403 `source_forbidden` for `agent_tool`
+        //    (even if control key were supplied!) AND for `direct_ui` without valid control key —
+        //    and MUST invoke ZERO handler side effects!
+        let protectedCases: [(String, String)] = [
+            ("hud/show", #"{"binding_id":"b1"}"#),
+            ("hud/hide", #"{"binding_id":"b1"}"#),
+            ("hud/display", #"{"binding_id":"b1","message_id":"m1","text":"hi"}"#),
+            ("voice/toggle", #"{"enabled":true,"binding_id":"b1"}"#),
+            ("shortcut/configure", #"{"shortcut":"alt+space","enabled":true}"#),
+            ("shortcut/test", #"{"mode":"arm"}"#),
+            ("direct/events", #"{"after_seq":0,"ack_seq":0}"#),
+            ("direct/ack", #"{"request_id":"11111111-1111-4111-8111-111111111111","accepted":true,"error":null,"partial_transcript":null}"#),
+            ("restart", #"{"reason":"after_tcc_restart"}"#),
+            ("permissions/guide", #"{"permission":"accessibility","open":true}"#),
+        ]
+
+        for (path, paramsJSON) in protectedCases {
+            // (a) agent_tool (even with control key!) -> 403 source_forbidden
+            let agentPayload = """
+            {"proto":1,"request_id":"req-\(path)-a","invocation_source":"agent_tool","session_id":"s1","turn_id":null,"worker_id":null,"lease_id":null,"params":\(paramsJSON)}
+            """
+            let (stA, dataA) = try await post(path: path, body: agentPayload, ctrlKey: controlKey)
+            #expect(stA == 403, "Expected 403 for agent_tool on /\(path)")
+            let errA = try JSONDecoder().decode(ErrorEnvelope.self, from: dataA)
+            #expect(errA.error.code == "source_forbidden")
+
+            // (b) direct_ui with wrong control key -> 403 source_forbidden
+            let directPayload = """
+            {"proto":1,"request_id":"req-\(path)-b","invocation_source":"direct_ui","session_id":"s1","turn_id":null,"worker_id":null,"lease_id":null,"params":\(paramsJSON)}
+            """
+            let (stB, dataB) = try await post(path: path, body: directPayload, ctrlKey: "wrong-control-key")
+            #expect(stB == 403, "Expected 403 for wrong control key on /\(path)")
+            let errB = try JSONDecoder().decode(ErrorEnvelope.self, from: dataB)
+            #expect(errB.error.code == "source_forbidden")
+        }
+
+        // Verify ZERO HUD/voice/restart/open side effects occurred from any rejected call!
+        #expect(mock.totalDirectSideEffectCalls == 0)
+
+        // 7. Read-only /permissions/guide (open:false) IS allowed for agent_tool (zero UI).
+        let readPermPayload = """
+        {"proto":1,"request_id":"req-perm-read","invocation_source":"agent_tool","session_id":"s1","turn_id":null,"worker_id":null,"lease_id":null,"params":{"permission":"accessibility","open":false}}
+        """
+        let (permReadSt, _) = try await post(path: "permissions/guide", body: readPermPayload)
+        #expect(permReadSt == 200)
+        #expect(mock.permissionsGuideReadCalls == 1)
+        #expect(mock.permissionsGuideOpenCalls == 0)
+
+        // 8. Valid direct_ui + valid control key succeeds on /hud/show!
+        let directShowPayload = """
+        {"proto":1,"request_id":"req-show-ok","invocation_source":"direct_ui","session_id":"s1","turn_id":null,"worker_id":null,"lease_id":null,"params":{"binding_id":"b1"}}
+        """
+        let (showOkSt, _) = try await post(path: "hud/show", body: directShowPayload, ctrlKey: controlKey)
+        #expect(showOkSt == 200)
+        #expect(mock.hudShowCalls == 1)
+
+        // 10. All 4 new direct_ui endpoints + /restart succeed with direct_ui + controlKey.
+        let cfgPayload = """
+        {"proto":1,"request_id":"req-sc-cfg","invocation_source":"direct_ui","session_id":"s1","turn_id":null,"worker_id":null,"lease_id":null,"params":{"shortcut":"alt+space","enabled":true}}
+        """
+        let (cfgSt, cfgData) = try await post(path: "shortcut/configure", body: cfgPayload, ctrlKey: controlKey)
+        #expect(cfgSt == 200)
+        let cfgRes = try JSONDecoder().decode(SuccessEnvelope<ShortcutConfigureResult>.self, from: cfgData)
+        #expect(cfgRes.result.registered == true)
+        #expect(cfgRes.result.shortcut == "alt+space")
+
+        let testPayload = """
+        {"proto":1,"request_id":"req-sc-test","invocation_source":"direct_ui","session_id":"s1","turn_id":null,"worker_id":null,"lease_id":null,"params":{"mode":"arm"}}
+        """
+        let (testSt, testData) = try await post(path: "shortcut/test", body: testPayload, ctrlKey: controlKey)
+        #expect(testSt == 200)
+        let testRes = try JSONDecoder().decode(SuccessEnvelope<ShortcutTestResult>.self, from: testData)
+        #expect(testRes.result.armed == true)
+        #expect(testRes.result.deliveryCount == 1)
+
+        let eventsPayload = """
+        {"proto":1,"request_id":"req-ev","invocation_source":"direct_ui","session_id":"s1","turn_id":null,"worker_id":null,"lease_id":null,"params":{"after_seq":0,"ack_seq":0}}
+        """
+        let (evSt, _) = try await post(path: "direct/events", body: eventsPayload, ctrlKey: controlKey)
+        #expect(evSt == 200)
+
+        let ackPayload = """
+        {"proto":1,"request_id":"req-ack","invocation_source":"direct_ui","session_id":"s1","turn_id":null,"worker_id":null,"lease_id":null,"params":{"request_id":"11111111-1111-4111-8111-111111111111","accepted":true,"error":null,"partial_transcript":"hi"}}
+        """
+        let (ackSt, ackData) = try await post(path: "direct/ack", body: ackPayload, ctrlKey: controlKey)
+        #expect(ackSt == 200)
+        let ackRes = try JSONDecoder().decode(SuccessEnvelope<DirectAckResult>.self, from: ackData)
+        #expect(ackRes.result.requestId == "11111111-1111-4111-8111-111111111111")
+
+        // /restart defaults respawn_self to false and flushes response before post-flush callback.
+        let restartPayload = """
+        {"proto":1,"request_id":"req-restart","invocation_source":"direct_ui","session_id":"s1","turn_id":null,"worker_id":null,"lease_id":null,"params":{"reason":"after_tcc_restart"}}
+        """
+        let (restartSt, restartData) = try await post(path: "restart", body: restartPayload, ctrlKey: controlKey)
+        #expect(restartSt == 200)
+        let restartRes = try JSONDecoder().decode(SuccessEnvelope<RestartResult>.self, from: restartData)
+        #expect(restartRes.result.accepted == true)
+        #expect(mock.lastRestartRespawnSelf == false)
+    }
+
+    // MARK: 8. Exact proto: 1 Wire-Contract JSON Schema Assertions (B1)
+
+    @Test("proto: 1 LeaseInfo, ObservationResult, FramePayload, Receipt, and BatchResult emit exact locked keys with zero drifted fields")
+    func proto1WireContractRoundTrip() throws {
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+
+        func jsonKeys<T: Encodable>(_ value: T) throws -> Set<String> {
+            let data = try encoder.encode(value)
+            let obj = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+            return Set(obj.keys)
+        }
+
+        // 1. LeaseInfo: exact 9 keys, NO `state`, NO `ttl_s`, NO `generation`.
+        let lease = LeaseInfo(
+            leaseId: "l-1",
+            mode: .input,
+            sessionId: "s-1",
+            turnId: "t-1",
+            workerId: "w-1",
+            target: Target(appId: "com.apple.TextEdit", windowId: "42"),
+            acquiredAt: 1000.0,
+            expiresAt: 1030.0,
+            interrupted: false
+        )
+        let leaseKeys = try jsonKeys(lease)
+        #expect(leaseKeys == ["lease_id", "mode", "session_id", "turn_id", "worker_id", "target", "acquired_at", "expires_at", "interrupted"])
+        #expect(!leaseKeys.contains("state"))
+        #expect(!leaseKeys.contains("ttl_s"))
+        #expect(!leaseKeys.contains("generation"))
+        let leaseRT = try decoder.decode(LeaseInfo.self, from: encoder.encode(lease))
+        #expect(leaseRT == lease)
+
+        // 2. FramePayload: exact keys, NO `media_type`, NO `data_base64`, NO `window_bounds`, NO `byte_count`.
+        let geom = FrameGeometry(
+            native: try FrameSize(width: 1600, height: 1000),
+            modelVisible: try FrameSize(width: 800, height: 500)
+        )
+        let frame = FramePayload(
+            frameId: "f-1",
+            mimeType: "image/png",
+            dataB64: "iVBORw0KGgo=",
+            artifactPath: nil,
+            sha256: "abc123",
+            geometry: geom
+        )
+        let frameKeys = try jsonKeys(frame)
+        #expect(frameKeys == ["frame_id", "mime_type", "data_b64", "sha256", "geometry"])
+        #expect(!frameKeys.contains("media_type"))
+        #expect(!frameKeys.contains("data_base64"))
+        #expect(!frameKeys.contains("window_bounds"))
+        #expect(!frameKeys.contains("byte_count"))
+        let frameRT = try decoder.decode(FramePayload.self, from: encoder.encode(frame))
+        #expect(frameRT == frame)
+
+        // 3. ObservationResult: exact keys, NO `timestamp`, NO `capture_tier`, NO `window_bounds`.
+        let obs = ObservationResult(
+            observationId: "obs_123",
+            target: Target(appId: "com.apple.TextEdit"),
+            capturedAt: 1797350000.5,
+            mode: .windowScreenshot,
+            tree: nil,
+            frame: frame,
+            windowTitle: "Untitled",
+            secureInput: false
+        )
+        let obsKeys = try jsonKeys(obs)
+        #expect(obsKeys == ["observation_id", "target", "captured_at", "mode", "frame", "window_title", "secure_input"])
+        #expect(!obsKeys.contains("timestamp"))
+        #expect(!obsKeys.contains("capture_tier"))
+        #expect(!obsKeys.contains("window_bounds"))
+        let obsRT = try decoder.decode(ObservationResult.self, from: encoder.encode(obs))
+        #expect(obsRT == obs)
+
+        // 4. Receipt (standard, without return_diff): exact keys, NO `kind`, NO `mapped_point`, NO `post_observation`.
+        let receipt = Receipt(
+            actionKind: "click",
+            observationId: "obs_123",
+            ok: true,
+            elapsedMs: 4.25,
+            settled: true,
+            newObservationId: nil,
+            details: ["ref": .string("e1")]
+        )
+        let receiptKeys = try jsonKeys(receipt)
+        #expect(receiptKeys == ["action_kind", "observation_id", "ok", "elapsed_ms", "settled", "details"])
+        #expect(!receiptKeys.contains("kind"))
+        #expect(!receiptKeys.contains("mapped_point"))
+        #expect(!receiptKeys.contains("post_observation"))
+        let receiptRT = try decoder.decode(Receipt.self, from: encoder.encode(receipt))
+        #expect(receiptRT == receipt)
+
+        // 5. Receipt with return_diff: includes `new_observation_id` and `post_observation`.
+        let diffReceipt = Receipt(
+            actionKind: "type",
+            observationId: "obs_123",
+            ok: true,
+            elapsedMs: 12.0,
+            settled: true,
+            newObservationId: obs.observationId,
+            details: [:],
+            postObservation: obs
+        )
+        let diffReceiptKeys = try jsonKeys(diffReceipt)
+        #expect(diffReceiptKeys.contains("post_observation"))
+        #expect(diffReceiptKeys.contains("new_observation_id"))
+
+        // 6. ActParams & BatchParams decode optional `target` and `return_diff`.
+        let actJSON = Data(#"{"action":{"kind":"wait","observation_id":"obs_1","duration_ms":10},"settle":"change","target":{"app_id":"com.apple.TextEdit"},"return_diff":true}"#.utf8)
+        let actParams = try decoder.decode(ActParams.self, from: actJSON)
+        #expect(actParams.target?.appId == "com.apple.TextEdit")
+        #expect(actParams.returnDiff == true)
+
+        let batchJSON = Data(#"{"actions":[{"kind":"wait","observation_id":"obs_1","duration_ms":10}],"target":{"app_id":"com.apple.TextEdit","window_id":"7"},"return_diff":true}"#.utf8)
+        let batchParams = try decoder.decode(BatchParams.self, from: batchJSON)
+        #expect(batchParams.target == Target(appId: "com.apple.TextEdit", windowId: "7"))
+        #expect(batchParams.returnDiff == true)
+    }
+
+    // MARK: 9. HTTP/1.1 Keep-Alive Persistent Socket Reuse (M1)
+
+    @Test("ComputerHTTPServer reuses a single TCP connection across sequential HTTP/1.1 keep-alive requests")
+    func httpServerKeepAliveReusesSocket() async throws {
+        let instanceId = "inst-ka-\(UUID().uuidString.lowercased())"
+        let sessionKey = DiscoveryStore.generateHexKey()
+        let controlKey = DiscoveryStore.generateHexKey()
+        let mock = MockComputerHostHandler()
+
+        let server = ComputerHTTPServer(
+            instanceId: instanceId,
+            sessionKey: sessionKey,
+            controlKey: controlKey,
+            handler: mock
+        )
+        let port = try await server.start()
+        defer { server.stop() }
+
+        // Open ONE raw POSIX TCP socket to 127.0.0.1:<port> and issue 5 sequential requests!
+        let sock = socket(AF_INET, SOCK_STREAM, 0)
+        #expect(sock >= 0)
+        defer { close(sock) }
+
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = port.bigEndian
+        inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr)
+
+        let connectRes = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                Darwin.connect(sock, sockPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        #expect(connectRes == 0)
+
+        func readOneHTTPResponse(fd: Int32, carry: inout Data) throws -> (headers: String, body: Data) {
+            let delim = Data([0x0D, 0x0A, 0x0D, 0x0A])
+            var buf = [UInt8](repeating: 0, count: 8192)
+            while carry.range(of: delim) == nil {
+                let n = Darwin.read(fd, &buf, buf.count)
+                #expect(n > 0)
+                if n <= 0 { break }
+                carry.append(contentsOf: buf[0..<n])
+            }
+            let range = try #require(carry.range(of: delim))
+            let headerStr = try #require(String(data: carry[..<range.lowerBound], encoding: .utf8))
+            var contentLen = 0
+            for line in headerStr.components(separatedBy: "\r\n") {
+                if line.lowercased().hasPrefix("content-length:") {
+                    contentLen = Int(line.split(separator: ":")[1].trimmingCharacters(in: .whitespaces)) ?? 0
+                }
+            }
+            let totalNeeded = range.upperBound + contentLen
+            while carry.count < totalNeeded {
+                let n = Darwin.read(fd, &buf, buf.count)
+                #expect(n > 0)
+                if n <= 0 { break }
+                carry.append(contentsOf: buf[0..<n])
+            }
+            let body = Data(carry[range.upperBound..<totalNeeded])
+            carry = Data(carry[totalNeeded...])
+            return (headerStr, body)
+        }
+
+        var carry = Data()
+        for i in 1...5 {
+            let bodyStr = """
+            {"proto":1,"request_id":"ka-\(i)","invocation_source":"agent_tool","session_id":"s1","turn_id":null,"worker_id":null,"lease_id":null,"params":{}}
+            """
+            let connHeader = (i == 5) ? "close" : "keep-alive"
+            let rawReq = [
+                "POST /status HTTP/1.1",
+                "Host: 127.0.0.1:\(port)",
+                "Content-Type: application/json",
+                "Content-Length: \(bodyStr.utf8.count)",
+                "\(ComputerProtocol.keyHeader): \(sessionKey)",
+                "\(ComputerProtocol.instanceHeader): \(instanceId)",
+                "Connection: \(connHeader)",
+                "",
+                bodyStr,
+            ].joined(separator: "\r\n")
+
+            let reqBytes = Array(rawReq.utf8)
+            let sent = Darwin.write(sock, reqBytes, reqBytes.count)
+            #expect(sent == reqBytes.count)
+
+            let (respHeaders, respBody) = try readOneHTTPResponse(fd: sock, carry: &carry)
+            #expect(respHeaders.contains("HTTP/1.1 200 OK"))
+            if i < 5 {
+                #expect(respHeaders.lowercased().contains("connection: keep-alive"))
+            } else {
+                #expect(respHeaders.lowercased().contains("connection: close"))
+            }
+            let env = try JSONDecoder().decode(SuccessEnvelope<StatusResult>.self, from: respBody)
+            #expect(env.requestId == "ka-\(i)")
+        }
+    }
+
+    // MARK: 10. DirectEventQueue & Restart Checkpoint / One-Shot Control Token (U1, U4, M6)
+
+    @Test("DirectEventQueue enforces monotonic seq, after_seq filtering, ack_seq pruning, and bounded capacity")
+    func directEventQueueOrderingAndPruning() throws {
+        let queue = DirectEventQueue(maxCapacity: 16)
+        let e1 = queue.enqueue(kind: .directSubmit, requestId: "req-1", bindingId: "b1", text: "Hello")
+        let e2 = queue.enqueue(kind: .voiceUtterance, requestId: "req-2", bindingId: "b1", audioB64: "UklGRg==", sampleRate: 16_000)
+        let e3 = queue.enqueue(kind: .shortcutDelivered, shortcut: "alt+space", deliveryCount: 1)
+
+        #expect(e1.seq == 1)
+        #expect(e2.seq == 2)
+        #expect(e3.seq == 3)
+        #expect(queue.latestSeq == 3)
+
+        let poll1 = queue.poll(afterSeq: 1, ackSeq: 0)
+        #expect(poll1.events.map(\.seq) == [2, 3])
+        #expect(poll1.latestSeq == 3)
+
+        // Ack through seq 2 prunes e1 and e2 (releasing audio buffers from RAM immediately).
+        let poll2 = queue.poll(afterSeq: 0, ackSeq: 2)
+        #expect(poll2.events.map(\.seq) == [3])
+        #expect(queue.bufferedCount == 1)
+    }
+
+    @Test("DiscoveryStore writes 0600 restart-checkpoint.json, shortcut.json, and one-shot control token")
+    func discoveryStoreRestartCheckpointAndControlToken() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lop-computer-cp-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let store = DiscoveryStore(configDir: tmpDir)
+        try store.saveRestartCheckpoint(step: "screen_recording", reason: "after_tcc_restart")
+        let cpPerms = try FileManager.default.attributesOfItem(atPath: store.restartCheckpointURL.path)[.posixPermissions] as? Int
+        #expect(cpPerms == 0o600)
+
+        let cp = store.consumeRestartCheckpoint()
+        #expect(cp?.step == "screen_recording")
+        #expect(cp?.reason == "after_tcc_restart")
+        #expect(store.consumeRestartCheckpoint() == nil)
+
+        try store.saveShortcutConfig(.init(shortcut: "ctrl+space", enabled: true))
+        let loaded = store.loadShortcutConfig()
+        #expect(loaded == .init(shortcut: "ctrl+space", enabled: true))
+
+        let tokenURL = try store.writeOneShotControlToken("secret-control-key-abc")
+        let tokPerms = try FileManager.default.attributesOfItem(atPath: tokenURL.path)[.posixPermissions] as? Int
+        #expect(tokPerms == 0o600)
+        let consumed = DiscoveryStore.consumeOneShotControlToken(atPath: tokenURL.path)
+        #expect(consumed == "secret-control-key-abc")
+        #expect(!FileManager.default.fileExists(atPath: tokenURL.path))
+
+        // U4: Durable 0600 restart-intent.json writes atomically and is consumed strictly once.
+        try store.saveRestartIntent(reason: "after_tcc_restart", oldInstanceId: "inst-old-123", requestedAt: 1797350000.0)
+        let intentPerms = try FileManager.default.attributesOfItem(atPath: store.restartIntentURL.path)[.posixPermissions] as? Int
+        #expect(intentPerms == 0o600)
+        let intent = store.consumeRestartIntent()
+        #expect(intent?.reason == "after_tcc_restart")
+        #expect(intent?.oldInstanceId == "inst-old-123")
+        #expect(intent?.requestedAt == 1797350000.0)
+        #expect(store.consumeRestartIntent() == nil)
+        #expect(!FileManager.default.fileExists(atPath: store.restartIntentURL.path))
+    }
+
+    // MARK: 11. DirectEventQueue Instant Long-Poll & Clean Shutdown Unblock
+
+    @Test("DirectEventQueue long-poll wakes in < 5 ms on enqueue, returns immediately on waitMs=0, and unblocks cleanly on shutdown()")
+    func directEventQueueLongPollWakeAndShutdown() throws {
+        // 1. Immediate return on waitMs = 0 (backwards-compatible)
+        let queue = DirectEventQueue(maxCapacity: 32)
+        let t0 = ProcessInfo.processInfo.systemUptime
+        let empty = queue.waitForEvents(afterSeq: 0, ackSeq: 0, waitMs: 0)
+        let immediateMs = (ProcessInfo.processInfo.systemUptime - t0) * 1000.0
+        #expect(empty.events.isEmpty)
+        #expect(immediateMs < 5.0)
+
+        // 2. Wake latency when another thread enqueues while long-polling (must be < 5 ms!)
+        let wakeQueue = DirectEventQueue(maxCapacity: 32)
+        let startedSem = DispatchSemaphore(value: 0)
+        let doneSem = DispatchSemaphore(value: 0)
+        let resultBox = LockedResultBox<DirectEventsResult>()
+        let wakeTimeBox = LockedResultBox<TimeInterval>()
+
+        DispatchQueue.global(qos: .userInteractive).async {
+            startedSem.signal()
+            let res = wakeQueue.waitForEvents(afterSeq: 0, ackSeq: 0, waitMs: 5_000)
+            wakeTimeBox.set(ProcessInfo.processInfo.systemUptime)
+            resultBox.set(res)
+            doneSem.signal()
+        }
+
+        startedSem.wait()
+        // Allow the waiter thread to enter NSCondition.wait.
+        usleep(15_000)
+
+        let metrics = VoiceLatencyMetrics(
+            onsetDetectMs: 10.0,
+            eosDetectMs: 260.0,
+            trimSavedMs: 200.0,
+            queueWaitMs: nil,
+            audioDurationMs: 1_100.0
+        )
+        let enqueueUptime = ProcessInfo.processInfo.systemUptime
+        _ = wakeQueue.enqueue(
+            kind: .voiceUtterance,
+            requestId: "req-lp-1",
+            bindingId: "bind-1",
+            audioB64: "UklGRg==",
+            sampleRate: 16_000,
+            voiceMetrics: metrics
+        )
+
+        #expect(doneSem.wait(timeout: .now() + .seconds(2)) == .success)
+        let wakeUptime = try #require(wakeTimeBox.get())
+        let wakeLatencyMs = (wakeUptime - enqueueUptime) * 1000.0
+        let delivered = try #require(resultBox.get())
+
+        #expect(delivered.events.count == 1)
+        #expect(delivered.events[0].kind == .voiceUtterance)
+        #expect(delivered.events[0].requestId == "req-lp-1")
+        #expect(wakeLatencyMs < 5.0, "Expected NSCondition wake latency < 5 ms, measured \(wakeLatencyMs) ms")
+        let queueWaitMs = try #require(delivered.events[0].voiceMetrics?.queueWaitMs)
+        #expect(queueWaitMs >= 0.0 && queueWaitMs < 5.0, "Expected stamped queue_wait_ms < 5 ms, measured \(queueWaitMs) ms")
+
+        // 3. Clean unblock on shutdown() in < 5 ms while waiting on a 10s long-poll
+        let shutQueue = DirectEventQueue(maxCapacity: 32)
+        let shutStarted = DispatchSemaphore(value: 0)
+        let shutDone = DispatchSemaphore(value: 0)
+        let shutWakeBox = LockedResultBox<TimeInterval>()
+        let shutResBox = LockedResultBox<DirectEventsResult>()
+
+        DispatchQueue.global(qos: .userInteractive).async {
+            shutStarted.signal()
+            let res = shutQueue.waitForEvents(afterSeq: 0, ackSeq: 0, waitMs: 10_000)
+            shutWakeBox.set(ProcessInfo.processInfo.systemUptime)
+            shutResBox.set(res)
+            shutDone.signal()
+        }
+
+        shutStarted.wait()
+        usleep(15_000)
+
+        let shutStart = ProcessInfo.processInfo.systemUptime
+        shutQueue.shutdown()
+        #expect(shutDone.wait(timeout: .now() + .seconds(2)) == .success)
+        let shutElapsedMs = (try #require(shutWakeBox.get()) - shutStart) * 1000.0
+        #expect(shutElapsedMs < 5.0, "Expected shutdown() unblock < 5 ms, measured \(shutElapsedMs) ms")
+        #expect(shutResBox.get()?.events.isEmpty == true)
+    }
+
+    // MARK: 12. VoiceVADEngine Pre-Roll, Noise-Floor Adaptation, Dual Hangover & Trim Benchmark
+
+    @Test("VoiceVADEngine preserves 250 ms pre-speech ring buffer verbatim with zero clipped opening syllables")
+    func voiceVADPreRollPreservesOpeningSyllables() throws {
+        let vad = VoiceVADEngine()
+        let sampleRate = 16_000
+
+        // 400 ms (6,400 samples) of uniquely tagged very-low-amplitude lead-in (-40..+40 -> RMS < 0.001)
+        // so we can verify exact sample-for-sample preservation of the trailing 250 ms (4,000 samples).
+        let leadInCount = 6_400
+        var leadIn = [Int16](repeating: 0, count: leadInCount)
+        for i in 0..<leadInCount {
+            leadIn[i] = Int16((i % 79) - 39)
+        }
+        let expectedPreRoll = Array(leadIn[(leadInCount - 4_000)..<leadInCount])
+
+        // 600 ms of speech (440 Hz tone, amplitude ~0.18 -> RMS ~0.127, triggers on first 10 ms strong frame!)
+        let speechCount = 9_600
+        var speech = [Int16](repeating: 0, count: speechCount)
+        for i in 0..<speechCount {
+            let phase = 2.0 * Double.pi * 440.0 * Double(i) / Double(sampleRate)
+            speech[i] = Int16(sin(phase) * 0.18 * 32767.0)
+        }
+
+        // 400 ms of trailing silence
+        let trailingSilence = [Int16](repeating: 0, count: 6_400)
+
+        var allEvents: [VoiceVADEngine.Event] = []
+        // Feed in realistic 170-sample (~10.6 ms) non-aligned hardware resampler chunks!
+        let stream = leadIn + speech + trailingSilence
+        var idx = 0
+        while idx < stream.count {
+            let end = min(stream.count, idx + 170)
+            allEvents.append(contentsOf: vad.process(Array(stream[idx..<end])))
+            idx = end
+        }
+
+        let onsets = allEvents.compactMap { ev -> Double? in
+            if case let .speechOnset(ms) = ev { return ms }
+            return nil
+        }
+        let utterances = allEvents.compactMap { ev -> VoiceVADEngine.Utterance? in
+            if case let .utterance(u) = ev { return u }
+            return nil
+        }
+
+        #expect(onsets == [10.0], "Strong speech onset should trigger in 10 ms, got \(onsets)")
+        #expect(utterances.count == 1)
+        let u = try #require(utterances.first)
+
+        // Exact 4,000-sample (250 ms) pre-roll must match leadIn's last 4,000 samples bit-for-bit!
+        #expect(u.pcm16.count >= 4_000 + speechCount)
+        #expect(Array(u.pcm16.prefix(4_000)) == expectedPreRoll)
+        // First 160 samples of actual speech must follow immediately with zero gap or overlap!
+        #expect(Array(u.pcm16[4_000..<(4_000 + 160)]) == Array(speech.prefix(160)))
+        // Verify RIFF/WAVE header integrity
+        #expect(u.wavData.count == 44 + u.pcm16.count * 2)
+        #expect(String(data: u.wavData.prefix(4), encoding: .ascii) == "RIFF")
+    }
+
+    @Test("VoiceVADEngine adapts noise-floor EMA so steady fan noise & isolated clicks never false-trigger")
+    func voiceVADNoiseFloorAdaptationAndClickRejection() throws {
+        let vad = VoiceVADEngine()
+        let sampleRate = 16_000
+
+        // 2.0 s of steady background fan hum (amplitude 0.017 -> RMS ~0.012)
+        var fanNoise = [Int16](repeating: 0, count: sampleRate * 2)
+        for i in 0..<fanNoise.count {
+            let phase = 2.0 * Double.pi * 120.0 * Double(i) / Double(sampleRate)
+            fanNoise[i] = Int16(sin(phase) * 0.017 * 32767.0)
+        }
+        // Inject 3 isolated 10 ms keyboard clicks (RMS ~0.025, below adapted strong threshold ~0.048)
+        for clickStart in [4_800, 12_800, 22_400] {
+            for j in 0..<160 {
+                let sign: Double = (j % 2 == 0) ? 1.0 : -1.0
+                fanNoise[clickStart + j] = Int16(sign * 0.025 * 32767.0)
+            }
+        }
+
+        let noiseEvents = vad.process(fanNoise)
+        #expect(noiseEvents.isEmpty, "Steady background noise + isolated 10 ms clicks must NOT false-trigger VAD")
+        #expect(vad.currentNoiseFloor >= 0.009 && vad.currentNoiseFloor <= 0.015)
+
+        // Now speak clearly above the adapted threshold (RMS ~0.085) for 500 ms + 400 ms background fan noise.
+        var speech = [Int16](repeating: 0, count: 8_000)
+        for i in 0..<speech.count {
+            let phase = 2.0 * Double.pi * 300.0 * Double(i) / Double(sampleRate)
+            speech[i] = Int16(sin(phase) * 0.12 * 32767.0)
+        }
+        let trailingFan = Array(fanNoise.prefix(6_400))
+        let speechEvents = vad.process(speech + trailingFan)
+        let utterances = speechEvents.compactMap { ev -> VoiceVADEngine.Utterance? in
+            if case let .utterance(u) = ev { return u }
+            return nil
+        }
+        #expect(utterances.count == 1)
+    }
+
+    @Test("VoiceVADEngine delivers 260 ms short / 340 ms long adaptive endpointing + 60 ms trailing WAV trim")
+    func voiceVADDualHangoverTrimAndLatencyBenchmark() throws {
+        let sampleRate = 16_000
+
+        func synthTone(ms: Int, rmsTarget: Double) -> [Int16] {
+            let count = (sampleRate * ms) / 1000
+            let amp = min(0.95, rmsTarget * sqrt(2.0))
+            return (0..<count).map { i in
+                let phase = 2.0 * Double.pi * 380.0 * Double(i) / Double(sampleRate)
+                return Int16(sin(phase) * amp * 32767.0)
+            }
+        }
+
+        // Case A: Short crisp command (normal speech RMS 0.022 -> 2-frame 20 ms onset, 700 ms speech -> 260 ms EOS)
+        let vadShort = VoiceVADEngine()
+        let shortPre = [Int16](repeating: 0, count: 4_000) // 250 ms pre-roll
+        let shortSpeech = synthTone(ms: 700, rmsTarget: 0.022)
+        let shortTail = [Int16](repeating: 0, count: 6_400) // 400 ms silence
+
+        let shortEvents = vadShort.process(shortPre + shortSpeech + shortTail)
+        let shortUtterance = try #require(shortEvents.compactMap { ev -> VoiceVADEngine.Utterance? in
+            if case let .utterance(u) = ev { return u }
+            return nil
+        }.first)
+
+        #expect(shortUtterance.metrics.onsetDetectMs == 20.0)
+        #expect(shortUtterance.metrics.eosDetectMs == 260.0)
+        #expect(shortUtterance.metrics.trimSavedMs == 200.0)
+        // Untrimmed short utterance would be 250 + 700 + 260 = 1210 ms; trimmed = 250 + 700 + 60 = 1010 ms.
+        #expect(shortUtterance.metrics.audioDurationMs == 1_010.0)
+
+        // Compare WAV payload vs legacy 700 ms untrimmed WAV (700 ms speech + 700 ms dead air = 1,400 ms)
+        let legacyShortWavBytes = 44 + ((700 + 700) * sampleRate / 1000) * 2
+        let newShortWavBytes = shortUtterance.wavData.count
+        #expect(newShortWavBytes < legacyShortWavBytes)
+
+        // Case B: Multi-clause utterance (2,400 ms total speech with a natural 220 ms mid-sentence breath -> must NOT split, endpoints at 340 ms!)
+        let vadLong = VoiceVADEngine()
+        let clause1 = synthTone(ms: 1_200, rmsTarget: 0.08)
+        let midBreath = [Int16](repeating: 0, count: (sampleRate * 220) / 1000)
+        let clause2 = synthTone(ms: 1_200, rmsTarget: 0.08)
+        let longTail = [Int16](repeating: 0, count: (sampleRate * 500) / 1000)
+
+        let longEvents = vadLong.process(shortPre + clause1 + midBreath + clause2 + longTail)
+        let longUtterances = longEvents.compactMap { ev -> VoiceVADEngine.Utterance? in
+            if case let .utterance(u) = ev { return u }
+            return nil
+        }
+
+        #expect(longUtterances.count == 1, "220 ms mid-sentence breath must stay in one multi-clause utterance")
+        let longU = try #require(longUtterances.first)
+        #expect(longU.metrics.onsetDetectMs == 10.0)
+        #expect(longU.metrics.eosDetectMs == 340.0)
+        #expect(longU.metrics.trimSavedMs == 280.0)
+        // Untrimmed: 250 + 1200 + 220 + 1200 + 340 = 3210 ms; trimmed: 2930 ms.
+        #expect(longU.metrics.audioDurationMs == 2_930.0)
+    }
+
+    // MARK: 13. CursorStateParams, POST /cursor/state, DirectEventsParams(wait_ms) & HTTPServer Long-Poll Stop
+
+    @Test("CursorStateParams, VoiceLatencyMetrics, DirectEvent(voice_onset), and DirectEventsParams(wait_ms) wire contracts")
+    func cursorAndVoicePhase2ProtocolContracts() throws {
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+
+        // 1. All 10 CursorMode values round-trip cleanly.
+        for mode in CursorMode.allCases {
+            let params = CursorStateParams(
+                mode: mode,
+                x: 640.5,
+                y: 360.0,
+                displayId: "1",
+                label: mode == .pointer ? "Clicking Send" : nil,
+                ttlMs: 4_000
+            )
+            let data = try encoder.encode(params)
+            let decoded = try decoder.decode(CursorStateParams.self, from: data)
+            #expect(decoded == params)
+        }
+
+        // Integer x/y JSON decodes into Double? cleanly.
+        let intCoordJSON = Data(#"{"mode":"click","x":120,"y":240,"ttl_ms":2500}"#.utf8)
+        let parsedInt = try decoder.decode(CursorStateParams.self, from: intCoordJSON)
+        #expect(parsedInt.mode == .click)
+        #expect(parsedInt.x == 120.0 && parsedInt.y == 240.0)
+        #expect(parsedInt.ttlMs == 2500)
+
+        // Unknown field rejected strictly.
+        let badCursorJSON = Data(#"{"mode":"pointer","bogus":true}"#.utf8)
+        #expect(throws: Error.self) {
+            _ = try decoder.decode(CursorStateParams.self, from: badCursorJSON)
+        }
+
+        // 2. DirectEventsParams wait_ms clamping (0...30_000) and backwards-compat when omitted.
+        let omittedWait = try decoder.decode(DirectEventsParams.self, from: Data(#"{"after_seq":4,"ack_seq":3}"#.utf8))
+        #expect(omittedWait.waitMs == nil)
+        #expect(omittedWait.clampedWaitMs == 0)
+
+        let hugeWait = try decoder.decode(DirectEventsParams.self, from: Data(#"{"after_seq":0,"ack_seq":0,"wait_ms":999999}"#.utf8))
+        #expect(hugeWait.waitMs == 30_000)
+        #expect(hugeWait.clampedWaitMs == 30_000)
+
+        let negWait = Data(#"{"after_seq":0,"ack_seq":0,"wait_ms":-5}"#.utf8)
+        #expect(throws: Error.self) {
+            _ = try decoder.decode(DirectEventsParams.self, from: negWait)
+        }
+
+        // 3. DirectEvent voice_onset & voice_metrics backwards-compatible encoding.
+        let onsetEvent = DirectEvent(seq: 7, kind: .voiceOnset, bindingId: "b-1", timestamp: 1797350000.0)
+        let onsetData = try encoder.encode(onsetEvent)
+        let onsetObj = try #require(try JSONSerialization.jsonObject(with: onsetData) as? [String: Any])
+        #expect(onsetObj["kind"] as? String == "voice_onset")
+        #expect(onsetObj["voice_metrics"] == nil) // omitted when nil
+
+        let metrics = VoiceLatencyMetrics(
+            onsetDetectMs: 10.0,
+            eosDetectMs: 260.0,
+            trimSavedMs: 200.0,
+            queueWaitMs: 0.4,
+            audioDurationMs: 1_010.0
+        )
+        let uttEvent = DirectEvent(
+            seq: 8,
+            kind: .voiceUtterance,
+            requestId: "r-8",
+            bindingId: "b-1",
+            audioB64: "UklGRg==",
+            sampleRate: 16_000,
+            timestamp: 1797350001.0,
+            voiceMetrics: metrics
+        )
+        let decodedUtt = try decoder.decode(DirectEvent.self, from: try encoder.encode(uttEvent))
+        #expect(decodedUtt.voiceMetrics == metrics)
+    }
+
+    @Test("POST /cursor/state accepts any valid session key (agent_tool & direct_ui) and HTTPServer.stop() unblocks long-poll")
+    func httpServerCursorStateAndLongPollStop() async throws {
+        let mock = MockComputerHostHandler()
+        let eventQueue = DirectEventQueue()
+        mock.eventQueue = eventQueue
+
+        let instanceId = "inst-phase2-test"
+        let sessionKey = "sess-key-phase2"
+        let controlKey = "ctrl-key-phase2"
+        let server = ComputerHTTPServer(
+            instanceId: instanceId,
+            sessionKey: sessionKey,
+            controlKey: controlKey,
+            handler: mock,
+            directEventQueue: eventQueue
+        )
+        let port = try await server.start()
+
+        let urlSession = URLSession(configuration: .ephemeral)
+        defer { urlSession.invalidateAndCancel() }
+
+        func post(path: String, body: String, key: String? = sessionKey, ctrlKey: String? = nil) async throws -> (Int, Data) {
+            var req = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/\(path)")!)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            if let key { req.setValue(key, forHTTPHeaderField: ComputerProtocol.keyHeader) }
+            req.setValue(instanceId, forHTTPHeaderField: ComputerProtocol.instanceHeader)
+            if let ctrlKey { req.setValue(ctrlKey, forHTTPHeaderField: ComputerProtocol.controlKeyHeader) }
+            req.httpBody = Data(body.utf8)
+            let (data, resp) = try await urlSession.data(for: req)
+            return ((resp as! HTTPURLResponse).statusCode, data)
+        }
+
+        // 1. agent_tool (NO control key!) succeeds on POST /cursor/state.
+        let agentCursorBody = """
+        {"proto":1,"request_id":"cur-1","invocation_source":"agent_tool","session_id":"s1","turn_id":null,"worker_id":null,"lease_id":null,"params":{"mode":"click","x":420,"y":310,"label":"Clicking Send","ttl_ms":3000}}
+        """
+        let (st1, data1) = try await post(path: "cursor/state", body: agentCursorBody)
+        #expect(st1 == 200)
+        let res1 = try JSONDecoder().decode(SuccessEnvelope<CursorStateResult>.self, from: data1)
+        #expect(res1.result.ok == true)
+        #expect(res1.result.visible == true)
+        #expect(res1.result.mode == .click)
+        #expect(mock.lastCursorParams?.x == 420.0 && mock.lastCursorParams?.y == 310.0)
+        #expect(mock.lastCursorParams?.label == "Clicking Send")
+
+        // 2. direct_ui also succeeds on POST /cursor/state (hiding cursor).
+        let directHideBody = """
+        {"proto":1,"request_id":"cur-2","invocation_source":"direct_ui","session_id":"s1","turn_id":null,"worker_id":null,"lease_id":null,"params":{"mode":"hidden"}}
+        """
+        let (st2, data2) = try await post(path: "cursor/state", body: directHideBody, ctrlKey: controlKey)
+        #expect(st2 == 200)
+        let res2 = try JSONDecoder().decode(SuccessEnvelope<CursorStateResult>.self, from: data2)
+        #expect(res2.result.visible == false && res2.result.mode == .hidden)
+
+        // 3. Wrong session key returns 401 unauthorized; invalid mode returns 400 invalid_params.
+        let (stUnauth, _) = try await post(path: "cursor/state", body: agentCursorBody, key: "wrong-key")
+        #expect(stUnauth == 401)
+        let badModeBody = """
+        {"proto":1,"request_id":"cur-3","invocation_source":"agent_tool","session_id":"s1","turn_id":null,"worker_id":null,"lease_id":null,"params":{"mode":"laser_beam"}}
+        """
+        let (stBadMode, _) = try await post(path: "cursor/state", body: badModeBody)
+        #expect(stBadMode == 400)
+
+        // 4. Real HTTP long-poll on /direct/events wakes instantly when voice_onset is enqueued!
+        let lpBody = """
+        {"proto":1,"request_id":"lp-1","invocation_source":"direct_ui","session_id":"s1","turn_id":null,"worker_id":null,"lease_id":null,"params":{"after_seq":0,"ack_seq":0,"wait_ms":5000}}
+        """
+        let lpTask = Task {
+            try await post(path: "direct/events", body: lpBody, ctrlKey: controlKey)
+        }
+        try await Task.sleep(nanoseconds: 30_000_000) // 30 ms so HTTP request reaches server wait
+        let pushTime = ProcessInfo.processInfo.systemUptime
+        _ = eventQueue.enqueue(kind: .voiceOnset, bindingId: "b-live")
+        let (lpStatus, lpData) = try await lpTask.value
+        let roundTripMs = (ProcessInfo.processInfo.systemUptime - pushTime) * 1000.0
+        #expect(lpStatus == 200)
+        let lpRes = try JSONDecoder().decode(SuccessEnvelope<DirectEventsResult>.self, from: lpData)
+        #expect(lpRes.result.events.count == 1)
+        #expect(lpRes.result.events[0].kind == .voiceOnset)
+        #expect(roundTripMs < 50.0, "Expected HTTP loopback long-poll wake < 50 ms, measured \(roundTripMs) ms")
+
+        // 5. HTTPServer.stop() unblocks an in-flight long-poll cleanly in < 50 ms!
+        let lpStopBody = """
+        {"proto":1,"request_id":"lp-stop","invocation_source":"direct_ui","session_id":"s1","turn_id":null,"worker_id":null,"lease_id":null,"params":{"after_seq":1,"ack_seq":1,"wait_ms":10000}}
+        """
+        let stopWaitTask = Task { () -> Bool in
+            _ = try? await post(path: "direct/events", body: lpStopBody, ctrlKey: controlKey)
+            return true
+        }
+        try await Task.sleep(nanoseconds: 30_000_000)
+        let stopStart = ProcessInfo.processInfo.systemUptime
+        server.stop()
+        _ = await stopWaitTask.value
+        let stopElapsedMs = (ProcessInfo.processInfo.systemUptime - stopStart) * 1000.0
+        #expect(stopElapsedMs < 200.0, "Expected server.stop() to unblock in-flight long-poll quickly, took \(stopElapsedMs) ms")
+    }
+
+    // MARK: 15. Deterministic Voice Turnaround & Long-Poll Latency Benchmark
+
+    @Test("Benchmark: deterministic VAD + trim + NSCondition long-poll turnaround latency vs legacy baseline")
+    func voiceLatencyAndLongPollBenchmark() throws {
+        let sampleRate = 16_000
+        func sine(ms: Int, amp: Float) -> [Int16] {
+            let n = (sampleRate * ms) / 1000
+            return (0..<n).map { i in
+                Int16(sin(2.0 * .pi * 440.0 * Double(i) / Double(sampleRate)) * Double(amp) * 32767.0)
+            }
+        }
+        let silence400 = [Int16](repeating: 0, count: (sampleRate * 400) / 1000)
+        let silence800 = [Int16](repeating: 0, count: (sampleRate * 800) / 1000)
+
+        // Short command (800 ms voiced)
+        let shortVAD = VoiceVADEngine()
+        let shortOut = shortVAD.process(silence400 + sine(ms: 800, amp: 0.14) + silence800)
+        let shortUtterance = try #require(shortOut.compactMap { ev -> VoiceVADEngine.Utterance? in
+            if case let .utterance(u) = ev { return u }
+            return nil
+        }.first)
+
+        // Long multi-clause utterance (2,400 ms voiced)
+        let longVAD = VoiceVADEngine()
+        let longOut = longVAD.process(silence400 + sine(ms: 2_400, amp: 0.14) + silence800)
+        let longUtterance = try #require(longOut.compactMap { ev -> VoiceVADEngine.Utterance? in
+            if case let .utterance(u) = ev { return u }
+            return nil
+        }.first)
+
+        // Measure 20 real multi-threaded NSCondition long-poll wake latencies.
+        var wakeSamplesMs: [Double] = []
+        wakeSamplesMs.reserveCapacity(20)
+        let q = DirectEventQueue(maxCapacity: 64)
+        var seq = 0
+        for iter in 0..<20 {
+            let ready = DispatchSemaphore(value: 0)
+            let done = DispatchSemaphore(value: 0)
+            let wakeTime = LockedResultBox<TimeInterval>()
+            let afterSeq = seq
+            DispatchQueue.global(qos: .userInteractive).async {
+                ready.signal()
+                _ = q.waitForEvents(afterSeq: afterSeq, ackSeq: afterSeq, waitMs: 5_000)
+                wakeTime.set(ProcessInfo.processInfo.systemUptime)
+                done.signal()
+            }
+            ready.wait()
+            usleep(2_000)
+            let tPush = ProcessInfo.processInfo.systemUptime
+            let ev = q.enqueue(kind: .voiceUtterance, requestId: "bench-\(iter)", bindingId: "b1")
+            seq = ev.seq
+            #expect(done.wait(timeout: .now() + .seconds(1)) == .success)
+            let elapsedMs = (try #require(wakeTime.get()) - tPush) * 1000.0
+            wakeSamplesMs.append(elapsedMs)
+        }
+        wakeSamplesMs.sort()
+        let medianWakeMs = wakeSamplesMs[wakeSamplesMs.count / 2]
+        let maxWakeMs = wakeSamplesMs.last ?? 0.0
+
+        // Uncompressed pre-trim WAV payload for short command vs trimmed WAV
+        let untrimmedShortSamples = 4_000 + 12_800 + 4_160 // 250ms pre + 800ms speech + 260ms silence
+        let untrimmedShortBytes = 44 + untrimmedShortSamples * 2
+        let legacyShortBytes = 44 + (12_800 + 11_200) * 2 // 800ms speech + 700ms trailing dead air
+        let wavTrimRatioPct = (1.0 - Double(shortUtterance.wavData.count) / Double(untrimmedShortBytes)) * 100.0
+
+        // Total native passive-voice turnaround before STT: tap (~10.6 ms) + EOS hangover + queue wake
+        let legacyTurnaroundMs = 21.3 + 700.0 + 150.0 // 1024-frame tap @ 48kHz + 700ms fixed EOS + ~150ms poll avg
+        let phase2ShortTurnaroundMs = 10.67 + shortUtterance.metrics.eosDetectMs + medianWakeMs
+        let phase2LongTurnaroundMs = 10.67 + longUtterance.metrics.eosDetectMs + medianWakeMs
+
+        print(String(
+            format: "VOICE_BENCHMARK short_onset=%.1fms short_eos=%.1fms long_eos=%.1fms trim_saved_short=%.1fms trim_saved_long=%.1fms wav_bytes=%d untrimmed=%d legacy_wav=%d trim_pct=%.1f%% wake_median=%.3fms wake_max=%.3fms total_legacy=%.1fms total_short=%.1fms total_long=%.1fms",
+            shortUtterance.metrics.onsetDetectMs,
+            shortUtterance.metrics.eosDetectMs,
+            longUtterance.metrics.eosDetectMs,
+            shortUtterance.metrics.trimSavedMs,
+            longUtterance.metrics.trimSavedMs,
+            shortUtterance.wavData.count,
+            untrimmedShortBytes,
+            legacyShortBytes,
+            wavTrimRatioPct,
+            medianWakeMs,
+            maxWakeMs,
+            legacyTurnaroundMs,
+            phase2ShortTurnaroundMs,
+            phase2LongTurnaroundMs
+        ))
+
+        #expect(shortUtterance.metrics.onsetDetectMs <= 20.0)
+        #expect(shortUtterance.metrics.eosDetectMs == 260.0)
+        #expect(longUtterance.metrics.eosDetectMs == 340.0)
+        #expect(medianWakeMs < 1.0)
+        #expect(maxWakeMs < 5.0)
+        #expect(phase2ShortTurnaroundMs < 300.0)
+        #expect(phase2LongTurnaroundMs < 380.0)
+    }
+
+    // MARK: 16. R5 Cursor Generation Safety & Lease-Scoped Suppression, D4 Caret Resolution, R7 Voice Binding Reset
+
+    @Test("R5a: hide() called before a queued present() executes on main queue drops the stale presentation")
+    func cursorOverlayHideBeforeQueuedPresentDropsStalePresentation() throws {
+        let gate = CursorOverlayStateGate()
+        let queue = DeferredDispatcher()
+        let presented = LockedArrayBox<CursorMode>()
+
+        // Queue a presentation (generation 1) without draining the main queue yet.
+        let t1 = try #require(gate.beginPresentation(
+            mode: .click,
+            cgPoint: CGPoint(x: 300, y: 200),
+            label: "Click",
+            now: 10.0
+        ))
+        gate.dispatchGated(expectedGen: t1.generation, via: queue.dispatch) {
+            presented.append(t1.snapshot.mode)
+        }
+
+        // Human input / lease release invokes hide() synchronously BEFORE main queue drains (generation 2).
+        let hideGen = gate.beginImmediateHide()
+        #expect(hideGen > t1.generation)
+        #expect(gate.snapshot.visible == false)
+        #expect(gate.snapshot.mode == .hidden)
+
+        // Now drain the deferred main queue — stale gen-1 presentation MUST be dropped!
+        queue.drainAll()
+        #expect(presented.values().isEmpty, "Stale queued presentation must NEVER render after synchronous hide()")
+        #expect(gate.snapshot.visible == false && gate.snapshot.mode == .hidden)
+
+        // Also verify present(3) -> hide(4) -> present(5): only gen-5 executes when queue drains.
+        let t3 = try #require(gate.beginPresentation(mode: .hover, cgPoint: CGPoint(x: 10, y: 10), label: nil, now: 10.1))
+        gate.dispatchGated(expectedGen: t3.generation, via: queue.dispatch) {
+            presented.append(.hover)
+        }
+        let hideGen4 = gate.beginImmediateHide()
+        gate.dispatchGated(expectedGen: hideGen4, via: queue.dispatch) {
+            presented.append(.hidden)
+        }
+        let t5 = try #require(gate.beginPresentation(mode: .dragClosed, cgPoint: CGPoint(x: 50, y: 60), label: nil, now: 10.2))
+        gate.dispatchGated(expectedGen: t5.generation, via: queue.dispatch) {
+            presented.append(.dragClosed)
+        }
+        queue.drainAll()
+        #expect(presented.values() == [.dragClosed], "Only latest generation should execute; stale present and superseded hide must be skipped")
+    }
+
+    @Test("R5b: lease invalidation before post-drag .pointer suppresses cursor reappearance")
+    func leaseInvalidationBeforePostDragPointerSuppressesReappearance() throws {
+        let fixedNow: Double = 1_000.0
+        let leaseManager = LeaseManager(clock: { fixedNow })
+        let gate = CursorOverlayStateGate()
+        let queue = DeferredDispatcher()
+        let presented = LockedArrayBox<CursorMode>()
+
+        leaseManager.setRevocationHandler { _, _ in
+            _ = gate.beginImmediateHide()
+        }
+
+        let target = Target(appId: "com.apple.TextEdit", windowId: "w-1")
+        let lease = try leaseManager.acquire(
+            sessionId: "sess-drag",
+            turnId: "turn-1",
+            workerId: nil,
+            mode: .input,
+            target: target,
+            ttlSeconds: 30
+        )
+
+        // 1. Mid-drag update while lease is valid emits .dragClosed cleanly.
+        let emittedMidDrag = LeaseBoundCursorEmitter.emitIfLeaseValid(
+            leaseManager: leaseManager,
+            lease: lease,
+            requiredMode: .input
+        ) { leaseGuard in
+            if let t = gate.beginPresentation(mode: .dragClosed, cgPoint: CGPoint(x: 200, y: 200), label: nil, now: 1.0, leaseCheck: leaseGuard) {
+                gate.dispatchGated(expectedGen: t.generation, via: queue.dispatch, leaseCheck: leaseGuard) {
+                    presented.append(.dragClosed)
+                }
+            }
+        }
+        #expect(emittedMidDrag == true)
+        queue.drainAll()
+        #expect(presented.values() == [.dragClosed])
+
+        // 2. Simulate user physical interruption during the final drag sleep -> revokes lease & hides cursor.
+        _ = leaseManager.interruptByUser(reason: "Human moved mouse during final drag sleep")
+        #expect(gate.snapshot.visible == false && gate.snapshot.mode == .hidden)
+
+        // Post-drag validation throws userInterrupted AND post-drag .pointer emission is suppressed!
+        #expect(throws: LeaseError.self) {
+            _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: .input)
+        }
+        let emittedPostInterrupt = LeaseBoundCursorEmitter.emitIfLeaseValid(
+            leaseManager: leaseManager,
+            lease: lease,
+            requiredMode: .input
+        ) { leaseGuard in
+            if let t = gate.beginPresentation(mode: .pointer, cgPoint: CGPoint(x: 400, y: 400), label: nil, now: 1.2, leaseCheck: leaseGuard) {
+                gate.dispatchGated(expectedGen: t.generation, via: queue.dispatch, leaseCheck: leaseGuard) {
+                    presented.append(.pointer)
+                }
+            }
+        }
+        queue.drainAll()
+        #expect(emittedPostInterrupt == false)
+        #expect(presented.values() == [.dragClosed], "Post-drag .pointer MUST NOT reappear after user interruption")
+        #expect(gate.snapshot.visible == false && gate.snapshot.mode == .hidden)
+
+        // 3. Also test explicit lease release right after queuing .pointer before main queue drains!
+        let lease2 = try leaseManager.acquire(
+            sessionId: "sess-drag-2",
+            turnId: "turn-2",
+            workerId: nil,
+            mode: .input,
+            target: target,
+            ttlSeconds: 30
+        )
+        let emittedBeforeRelease = LeaseBoundCursorEmitter.emitIfLeaseValid(
+            leaseManager: leaseManager,
+            lease: lease2,
+            requiredMode: .input
+        ) { leaseGuard in
+            if let t = gate.beginPresentation(mode: .pointer, cgPoint: CGPoint(x: 450, y: 450), label: nil, now: 2.0, leaseCheck: leaseGuard) {
+                gate.dispatchGated(expectedGen: t.generation, via: queue.dispatch, leaseCheck: leaseGuard) {
+                    presented.append(.pointer)
+                }
+            }
+        }
+        #expect(emittedBeforeRelease == true)
+        _ = try leaseManager.release(leaseId: lease2.leaseId, sessionId: lease2.sessionId)
+        queue.drainAll()
+        #expect(presented.values() == [.dragClosed], "Queued .pointer MUST be suppressed if lease is released before main queue drains")
+        #expect(gate.snapshot.visible == false && gate.snapshot.mode == .hidden)
+    }
+
+    @Test("D4: resolveInsertionPoint targets distinct caret bounds inside same 800x600 field and falls back only when caret bounds are nil/empty")
+    func typingInsertionPointTargetsCaretBoundsBeforeElementCenter() throws {
+        let field800x600 = CGRect(x: 100, y: 80, width: 800, height: 600)
+
+        // Caret position #1 near top-left of the 800x600 editor (0-width macOS vertical caret rect).
+        let caretRect1 = CGRect(x: 142, y: 112, width: 0, height: 18)
+        // Caret position #2 near bottom-right of the SAME 800x600 editor (2pt-wide caret/selection rect).
+        let caretRect2 = CGRect(x: 780, y: 610, width: 2, height: 18)
+
+        let pt1 = try #require(CursorCaretGeometry.resolveInsertionPoint(caretBounds: caretRect1, elementBounds: field800x600))
+        let pt2 = try #require(CursorCaretGeometry.resolveInsertionPoint(caretBounds: caretRect2, elementBounds: field800x600))
+
+        #expect(pt1 == CGPoint(x: 142, y: 121))
+        #expect(pt2 == CGPoint(x: 781, y: 619))
+        #expect(pt1 != pt2, "Two distinct caret positions in the same 800x600 field MUST produce two distinct points")
+
+        // Fallback to element midpoint (500, 380) ONLY when caretBounds is nil, zero, null, or zero-height!
+        let expectedCenter = CGPoint(x: 500, y: 380)
+        #expect(CursorCaretGeometry.resolveInsertionPoint(caretBounds: nil, elementBounds: field800x600) == expectedCenter)
+        #expect(CursorCaretGeometry.resolveInsertionPoint(caretBounds: .zero, elementBounds: field800x600) == expectedCenter)
+        #expect(CursorCaretGeometry.resolveInsertionPoint(caretBounds: .null, elementBounds: field800x600) == expectedCenter)
+        #expect(CursorCaretGeometry.resolveInsertionPoint(caretBounds: CGRect(x: 200, y: 200, width: 4, height: 0), elementBounds: field800x600) == expectedCenter)
+
+        // Both nil -> nil
+        #expect(CursorCaretGeometry.resolveInsertionPoint(caretBounds: nil, elementBounds: nil) == nil)
+    }
+
+    @Test("R7: switching voice binding wipes pre-roll ring, pending-onset frames, and active speech so ZERO samples from A leak into B")
+    func voiceVADBindingSwitchWipesPreRollAndPendingOnsetWithZeroLeak() throws {
+        let vad = VoiceVADEngine()
+        let sampleRate = 16_000
+
+        // Establish binding A.
+        vad.transitionBinding(to: "binding-A")
+        #expect(vad.activeBindingId == "binding-A")
+
+        // 1. Feed 300 ms (4,800 samples) of uniquely tagged negative idle pre-roll under binding A
+        //    (amplitude -35 -> RMS ~0.001, stays in pre-roll ring without triggering onset).
+        let bindingAPreRoll = [Int16](repeating: -35, count: 4_800)
+        let preEvents = vad.process(bindingAPreRoll)
+        #expect(preEvents.isEmpty)
+
+        // 2. Feed 1 single pending-onset frame (160 samples, RMS ~0.022 -> above minOnset 0.016,
+        //    below minStrongOnset 0.030, so held in pendingOnsetFrames awaiting 2nd consecutive frame!)
+        //    plus 43 residual sub-frame samples tagged -777.
+        let bindingAPendingOnset = [Int16](repeating: -720, count: 160) // 720 / 32767 = 0.02197 RMS
+        let bindingAResidual = [Int16](repeating: -777, count: 43)
+        let pendingEvents = vad.process(bindingAPendingOnset + bindingAResidual)
+        #expect(pendingEvents.isEmpty, "Single moderate frame must remain pending without firing onset")
+        #expect(!vad.isInSpeech)
+
+        // 3. Switch binding A -> binding B (same transition invoked by VoiceCaptureManager.enable(bindingId:)).
+        let (didReset, wasInSpeech) = vad.transitionBinding(to: "binding-B")
+        #expect(didReset == true)
+        #expect(wasInSpeech == false)
+        #expect(vad.activeBindingId == "binding-B")
+
+        // 4. Feed distinguishable strictly-positive binding B audio (100 ms low-level positive lead-in +
+        //    500 ms strong positive-offset speech + 400 ms zero silence).
+        //    Every non-zero sample in B is strictly > 0, whereas EVERY sample in A was strictly < 0!
+        let bindingBLeadIn = [Int16](repeating: 25, count: 1_600)
+        let bindingBSpeech = [Int16](repeating: 6_000, count: 8_000) // RMS ~0.183 -> immediate onset
+        let silence = [Int16](repeating: 0, count: 6_400)
+
+        let eventsB = vad.process(bindingBLeadIn + bindingBSpeech + silence)
+        let utterancesB = eventsB.compactMap { ev -> VoiceVADEngine.Utterance? in
+            if case let .utterance(u) = ev { return u }
+            return nil
+        }
+        #expect(utterancesB.count == 1)
+        let firstB = try #require(utterancesB.first)
+
+        // Prove ZERO negative samples (from binding A's pre-roll -35, pending onset -720, or residual -777) exist in B!
+        let leakedFromA = firstB.pcm16.filter { $0 < 0 }
+        #expect(leakedFromA.isEmpty, "Found \(leakedFromA.count) leaked samples from binding A in binding B's first utterance!")
+        #expect(Array(firstB.pcm16.prefix(1_600)) == bindingBLeadIn)
+        #expect(Array(firstB.pcm16[1_600..<(1_600 + 160)]) == Array(bindingBSpeech.prefix(160)))
+
+        // 5. Also verify binding switch while MID-SPEECH clears inSpeech and leaks zero samples into binding C.
+        _ = vad.process([Int16](repeating: -9_000, count: 3_200)) // triggers active speech under binding B
+        #expect(vad.isInSpeech == true)
+        let (didResetC, wasInSpeechC) = vad.transitionBinding(to: "binding-C")
+        #expect(didResetC == true && wasInSpeechC == true && !vad.isInSpeech)
+
+        let bindingCSpeech = [Int16](repeating: 7_000, count: 8_000)
+        let eventsC = vad.process(bindingCSpeech + silence)
+        let firstC = try #require(eventsC.compactMap { ev -> VoiceVADEngine.Utterance? in
+            if case let .utterance(u) = ev { return u }
+            return nil
+        }.first)
+        #expect(firstC.pcm16.allSatisfy { $0 >= 0 }, "Binding C must contain ZERO negative mid-speech samples from binding B")
+        _ = sampleRate
+    }
+}
+
+private final class DeferredDispatcher: @unchecked Sendable {
+    private let lock = NSLock()
+    private var blocks: [@Sendable () -> Void] = []
+
+    var dispatch: CursorOverlayStateGate.Dispatcher {
+        { [weak self] block in
+            self?.lock.withLock {
+                self?.blocks.append(block)
+            }
+        }
+    }
+
+    func drainAll() {
+        while true {
+            let batch = lock.withLock { () -> [@Sendable () -> Void] in
+                let copy = blocks
+                blocks.removeAll()
+                return copy
+            }
+            if batch.isEmpty { break }
+            for block in batch {
+                block()
+            }
+        }
+    }
+}
+
+private final class LockedArrayBox<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [T] = []
+
+    func append(_ value: T) {
+        lock.withLock { items.append(value) }
+    }
+
+    func values() -> [T] {
+        lock.withLock { items }
+    }
+}
+
+private final class LockedResultBox<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: T?
+
+    func set(_ newValue: T) {
+        lock.lock()
+        value = newValue
+        lock.unlock()
+    }
+
+    func get() -> T? {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+}

@@ -49,6 +49,10 @@ import {
 	type AidaWakeStatusProps,
 } from "@features/aida/aida-wake-status";
 import {
+	ComputerPermissionHandoffCard,
+	extractComputerPermissionHandoff,
+} from "@features/computer/components/computer-permission-handoff-card";
+import {
 	FlagLine,
 	FlagLinesProvider,
 	useFlaggedItem,
@@ -102,7 +106,7 @@ import {
 import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
 import { formatCalendarDateTime } from "@shared/utils/date-utils";
 import { showErrorToast, showInfoToast } from "@shared/utils/toast-manager";
-import { Clock, MessageCircleQuestion } from "lucide-react";
+import { Clock, GitFork, MessageCircleQuestion } from "lucide-react";
 import {
 	type FC,
 	type FocusEvent,
@@ -270,6 +274,7 @@ import {
 	inlineAskQuestions,
 	projectInlineAsks,
 } from "./inline-asks";
+import { InlineReplyNavigation } from "./inline-reply-navigation";
 import type { TodoSpan } from "./inline-todo-model";
 import {
 	InlineTodoList,
@@ -278,7 +283,11 @@ import {
 	TodoProgress,
 	useInlineTodos,
 } from "./inline-todos";
-import { InlineUiProvider } from "./inline-ui-context";
+import {
+	type ComposeInlineReply,
+	InlineUiProvider,
+	inlineCardSlot,
+} from "./inline-ui-context";
 import { InlineUiHost } from "./inline-ui-host";
 import { LinkToolkit } from "./link-toolkit";
 import type { LoadOlderOutcome } from "./load-older";
@@ -754,12 +763,9 @@ export type CanonicalTranscriptProps = {
 	 */
 	aidaWake?: Omit<AidaWakeStatusProps, "footWorking"> | null;
 	/**
-	 * Send handler for interactive inline generative UI cards (`actions` prompt
-	 * tiles and `preferences` cards). Omitted on read-only or unavailable panes.
+	 * Stages an editable reply. Omitted on read-only or unavailable panes.
 	 */
-	onSendPrompt?: (
-		text: string,
-	) => Promise<boolean | undefined> | Promise<void> | boolean | void;
+	onComposeReply?: ComposeInlineReply;
 	frontend?: CanonicalFrontendState | null;
 	transcript: TranscriptState;
 	/** The active conversation's public queue projection, never the drawer's draft state. */
@@ -2301,11 +2307,13 @@ const AssistantRow = memo(function AssistantRow({
 		if (!record.inlineUi || record.inlineUi.text !== record.text) return;
 		// The wire addresses untrimmed prose. Quotes and surrounding whitespace
 		// do not paint in this Markdown container; neither changes the stored text.
-		return record.inlineUi.widgets.map(({ offset, value }) => ({
+		return record.inlineUi.widgets.map(({ offset, value }, ordinal) => ({
 			offset: Math.max(0, Math.min(offset - bodyStart, bodyContent.length)),
-			node: <InlineUiHost value={value} />,
+			node: (
+				<InlineUiHost value={value} slot={inlineCardSlot(record.id, ordinal)} />
+			),
 		}));
-	}, [record.inlineUi, record.text, bodyStart, bodyContent.length]);
+	}, [record.id, record.inlineUi, record.text, bodyStart, bodyContent.length]);
 	/*
 	 * NO RELEASE POLICY BETWEEN THE RECORD AND THE RENDERER. The streaming
 	 * renderer is handed `bodyContent` as received: every received character is in
@@ -3187,6 +3195,10 @@ const ToolRow = memo(function ToolRow({
 				)}
 			</div>
 		) : undefined;
+	const computerHandoff =
+		record.toolName === "computer" && record.isError && !record.stopped
+			? extractComputerPermissionHandoff(record.details)
+			: null;
 	return (
 		<MessageContainer isUser={false} isSmallView={isSmallView}>
 			<ToolLedgerRow
@@ -3261,6 +3273,21 @@ const ToolRow = memo(function ToolRow({
 				details={details}
 				media={media}
 			/>
+			{computerHandoff ? (
+				<div className="mt-2 ms-5 max-w-xl min-w-0">
+					<ComputerPermissionHandoffCard
+						appId={computerHandoff.appId}
+						appName={computerHandoff.appName}
+						taskLabel={computerHandoff.taskLabel}
+						actionLabel={computerHandoff.actionLabel}
+						sessionId={computerHandoff.sessionId ?? scope?.sessionId ?? null}
+						scope={computerHandoff.scope}
+						reason={computerHandoff.reason}
+						requiredPermissions={computerHandoff.requiredPermissions}
+						initialMissingPermissions={computerHandoff.missingPermissions}
+					/>
+				</div>
+			) : null}
 		</MessageContainer>
 	);
 });
@@ -4340,6 +4367,22 @@ const DeferredTranscriptRows = ({ render }: { render: () => ReactNode }) => (
 	<>{render()}</>
 );
 
+function ForkPoint() {
+	return (
+		<div
+			data-lo-fork-point=""
+			className="mb-4 flex items-center gap-3 text-ink-dim text-meta"
+		>
+			<span className="h-px flex-1 bg-hairline" />
+			<span className="flex min-w-0 items-center gap-1.5 text-center [overflow-wrap:anywhere]">
+				<GitFork aria-hidden="true" className="size-3.5 shrink-0" />
+				{t("ui.chat.fork_point.label")}
+			</span>
+			<span className="h-px flex-1 bg-hairline" />
+		</div>
+	);
+}
+
 const TranscriptRow = memo(function TranscriptRow({
 	row,
 	sessionCwd,
@@ -4785,6 +4828,7 @@ const TranscriptRow = memo(function TranscriptRow({
 				 * every line in the row, which is the gutter D11 measured and deleted.
 				 * Same wrapper, so the 32px turn gap still sits above the mark.
 				 */}
+				{row.forkPoint && <ForkPoint />}
 				{opensTurn && agentMark ? (
 					<MessageAvatar mark={agentMark} name={agentName} />
 				) : null}
@@ -5465,7 +5509,7 @@ export const CanonicalTranscript: FC<CanonicalTranscriptProps> = memo(
 
 const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	aidaWake = null,
-	onSendPrompt,
+	onComposeReply,
 	frontend,
 	transcript,
 	inlineAskFeed,
@@ -5771,13 +5815,19 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		accepted.viewEpoch === transcript.viewEpoch
 			? accepted
 			: undefined;
+	const forkedAt = transcript.fork?.reached ? transcript.fork.at : undefined;
 	const previousRows = useRef<TranscriptRows | null>(null);
 	const { projection, previous } = useMemo(() => {
 		const previous = previousRows.current;
-		const projection = projectTranscriptRows(visibleJournal, previous, sentAsk);
+		const projection = projectTranscriptRows(
+			visibleJournal,
+			previous,
+			sentAsk,
+			forkedAt,
+		);
 		previousRows.current = projection;
 		return { projection, previous };
-	}, [visibleJournal, sentAsk]);
+	}, [visibleJournal, sentAsk, forkedAt]);
 	const { rows, shown: shownRecords } = projection;
 	// Use the full loaded history, before paging or relocating a live Ask card:
 	// its durable receipt still belongs to the original exchange.
@@ -8130,6 +8180,18 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			 * gate advancing on its own schedule may claim focus for its next
 			 * question, the same as after a press into the empty box.
 			 */
+			// A click on a choice card's heading/legend is a request to use
+			// that card. Keep the existing hand-off for ordinary transcript prose.
+			if (
+				verdict === "focus" &&
+				event.target instanceof Element &&
+				event.target
+					.closest("[data-inline-card]")
+					?.querySelector("[data-inline-choices]")
+			) {
+				event.currentTarget.focus({ preventScroll: true });
+				return;
+			}
 			if (verdict === "focus") focusComposer(conversationId);
 		},
 		[selectionInsideTranscript, conversationId],
@@ -10388,6 +10450,15 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		});
 	};
 
+	const composeCard =
+		gate ||
+		collapsed ||
+		holdPlaceholder ||
+		paneUnavailable ||
+		stale ||
+		(sessionId && sessionId !== conversation)
+			? undefined
+			: onComposeReply;
 	const transcriptColumn = (
 		/*
 		 * The pane COLUMN, and the scroll box is one child of it.
@@ -11556,6 +11627,14 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					</div>
 				</div>
 			</div>
+			{composeCard && (
+				<InlineReplyNavigation
+					key={conversation}
+					records={shownRecords}
+					containerRef={containerRef}
+					onReveal={jumpToSearchHit}
+				/>
+			)}
 			{/*
 			 * The in-thread search overlay (`⌘F`), mounted HERE rather than in the
 			 * scroller: it floats over the transcript and must not scroll with it,
@@ -11586,7 +11665,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 */
 	return (
 		<FlagLinesProvider sessionId={sessionId}>
-			<InlineUiProvider onSendPrompt={onSendPrompt}>
+			<InlineUiProvider
+				conversation={conversation}
+				onComposeReply={composeCard}
+			>
 				<ChecklistContext.Provider value={checklist}>
 					<ToolFileCanvas.Provider value={toolCanvas}>
 						{transcriptColumn}

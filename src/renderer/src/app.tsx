@@ -79,7 +79,10 @@ import { SessionSwitcher } from "@features/session-switcher/components/session-s
 import { useSyncRecordingClaims } from "@features/settings/components/keyboard-shortcuts-section";
 import { LanguageDialog } from "@features/settings/components/language-dialog";
 import { useLanguageDialogStore } from "@features/settings/components/language-dialog-store";
-import { useSettingsDialogStore } from "@features/settings/settings-dialog-store";
+import {
+	openSettings,
+	useSettingsDialogStore,
+} from "@features/settings/settings-dialog-store";
 import { TeamBridgeAuthorizeNotices } from "@features/team-bridge/team-bridge-approval-notice";
 import { TeamBridgeEarlyColumn } from "@features/team-bridge/team-bridge-route-column";
 import { useTeamBridgeNotificationOpen } from "@features/team-bridge/use-team-bridge-notification-open";
@@ -726,6 +729,19 @@ const App: FC = () => {
 	 * `@shared/navigation-gesture`).
 	 */
 	useNavigationGestures();
+
+	/*
+	 * Local Operator Computer menu actions (Settings › Shortcuts reachable from
+	 * the app menu even when no global shortcut is opted in — U1).
+	 */
+	useEffect(() => {
+		const unsubscribe = window.api?.computer?.onMenuAction?.((action) => {
+			if (action === "shortcuts" || action === "permissions") {
+				openSettings({ panel: "shortcuts" });
+			}
+		});
+		return () => unsubscribe?.();
+	}, []);
 
 	/*
 	 * The console's blip, watched where the WINDOW is (design 12.2). R14's whole case

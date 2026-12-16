@@ -623,5 +623,18 @@
 	"ui.chat.canonical.inline_ui.preferences.edit": "संपादित करें",
 	"ui.chat.canonical.inline_ui.preferences.empty_hint": "आगे बढ़ने के लिए कम से कम एक फ़ील्ड का जवाब दें।",
 	"ui.chat.canonical.inline_ui.preferences.text_placeholder": "अपना जवाब टाइप करें…",
-	"ui.chat.canonical.inline_ui.preferences.send_unavailable": "इस व्यू में प्राथमिकताएँ सहेजना उपलब्ध नहीं है।"
+	"ui.chat.canonical.inline_ui.preferences.send_unavailable": "इस व्यू में प्राथमिकताएँ सहेजना उपलब्ध नहीं है।",
+	"ui.chat.canonical.inline_ui.reply.add_answer": "जवाब जोड़ें",
+	"ui.chat.canonical.inline_ui.reply.change_answer": "जवाब बदलें",
+	"ui.chat.canonical.inline_ui.reply.update_answers": "जवाब अपडेट करें",
+	"ui.chat.canonical.inline_ui.reply.review_answers": "जवाब देख लें",
+	"ui.chat.canonical.inline_ui.reply.send_answers": "जवाब भेजें",
+	"ui.chat.canonical.inline_ui.reply.cancel": "जवाब रद्द करें",
+	"ui.chat.canonical.inline_ui.reply.replying_to": "“{label}” का जवाब",
+	"ui.chat.canonical.inline_ui.reply.busy": "जवाब देने से पहले अपना संदेश पूरा करें या कंपोज़र खाली करें।",
+	"ui.chat.canonical.inline_ui.reply.dismiss_card": "कार्ड छिपाएँ",
+	"ui.chat.canonical.inline_ui.reply.resume_card": "कार्ड फिर से खोलें",
+	"ui.chat.canonical.inline_ui.reply.unanswered": "बिना जवाब वाले कार्ड",
+	"ui.chat.canonical.inline_ui.reply.previous_card": "बिना जवाब वाला पिछला कार्ड",
+	"ui.chat.canonical.inline_ui.reply.next_card": "बिना जवाब वाला अगला कार्ड"
 }

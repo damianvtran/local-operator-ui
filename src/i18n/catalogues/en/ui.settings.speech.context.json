@@ -116,5 +116,173 @@
 			"count": "How many settings are missing; selects the singular or plural arm.",
 			"rows": "Comma-separated technical setting keys such as speech.voice.language; insert verbatim."
 		}
+	},
+	"ui.settings.speech.voice_lock.title": {
+		"role": "Card heading in Settings → Speech",
+		"tone": "Product feature name, title case.",
+		"length": "Heading; one line. English is 10 characters.",
+		"note": "Keep \"Voice Lock\" as the product feature name."
+	},
+	"ui.settings.speech.voice_lock.description": {
+		"role": "Subtitle under the Voice Lock card heading",
+		"tone": "Plain, honest product explanation.",
+		"length": "Wrapping helper paragraph in the settings column. English is 106 characters.",
+		"note": "Explains both what Voice Lock does and that it is never an authentication factor."
+	},
+	"ui.settings.speech.voice_lock.mode_label": {
+		"role": "Fieldset legend for the Voice Lock mode radio group",
+		"tone": "Neutral noun phrase.",
+		"length": "Field label; one line. English is 15 characters.",
+		"note": "Labels the Off / First Speaker / My Voice Only radio group."
+	},
+	"ui.settings.speech.voice_lock.mode_option": {
+		"role": "Radio option label for Voice Lock mode",
+		"tone": "Concise product option label.",
+		"length": "One line beside a radio button.",
+		"note": "Keep \"Radient Voice Lock\" as the product name on the voiceprint option.",
+		"placeholders": {
+			"mode": "Mode selector token: off, first_speaker, or voiceprint."
+		}
+	},
+	"ui.settings.speech.voice_lock.sensitivity_label": {
+		"role": "Fieldset legend for Voice Lock sensitivity presets",
+		"tone": "Neutral noun phrase.",
+		"length": "Field label; one line. English is 11 characters.",
+		"note": "Labels the Relaxed / Standard / Strict sensitivity selector."
+	},
+	"ui.settings.speech.voice_lock.sensitivity_option": {
+		"role": "Button/radio option label for Voice Lock sensitivity preset",
+		"tone": "Single concise adjective.",
+		"length": "Short segmented button label; one word.",
+		"note": "Controls how strictly background speakers are rejected.",
+		"placeholders": {
+			"preset": "Preset token: relaxed, standard, or strict."
+		}
+	},
+	"ui.settings.speech.voice_lock.fail_mode_label": {
+		"role": "Fieldset legend for Voice Lock fail-closed vs pass-through toggle",
+		"tone": "Neutral conditional label.",
+		"length": "Field label; one line. English is 30 characters.",
+		"note": "Labels the setting that decides what dictation does if Voice Lock is unreachable."
+	},
+	"ui.settings.speech.voice_lock.fail_mode_closed": {
+		"role": "Radio option label for fail-closed Voice Lock mode",
+		"tone": "Plain, trustworthy recommendation.",
+		"length": "One line beside a radio button. English is 25 characters.",
+		"note": "Default safe option: refuses unfiltered dictation when Voice Lock cannot verify."
+	},
+	"ui.settings.speech.voice_lock.fail_mode_passthrough": {
+		"role": "Radio option label for attended degraded passthrough mode",
+		"tone": "Plain, explicit about scope limit.",
+		"length": "One line beside a radio button. English is 45 characters.",
+		"note": "Opt-in option that shows a warning banner before inserting unfiltered text on attended human composers only."
+	},
+	"ui.settings.speech.voice_lock.profile_summary": {
+		"role": "Active voice profile metadata summary line",
+		"tone": "Compact metadata readout.",
+		"length": "Single wrapping metadata line inside the Voice Lock card.",
+		"note": "Shows profile label, sample count (up to 4), and formatted calibration date. Plural: supply every arm your language requires and keep # where the number belongs.",
+		"placeholders": {
+			"label": "User-chosen profile name (e.g. My Voice).",
+			"samples": "Count of calibration audio vectors stored on the profile.",
+			"date": "Formatted last calibration date."
+		}
+	},
+	"ui.settings.speech.voice_lock.no_profile": {
+		"role": "Empty state note when no voice profile is enrolled yet",
+		"tone": "Calm, factual.",
+		"length": "Single helper line. English is 32 characters.",
+		"note": "Shown in the Voice Lock card before the user completes 2-step calibration."
+	},
+	"ui.settings.speech.voice_lock.calibrate": {
+		"role": "Primary button to start 2-step voice calibration",
+		"tone": "Plain imperative.",
+		"length": "Button label; one line. English is 15 characters.",
+		"note": "Opens the 2-step consent-bound calibration dialog."
+	},
+	"ui.settings.speech.voice_lock.recalibrate": {
+		"role": "Secondary button to re-run 2-step voice calibration",
+		"tone": "Plain imperative.",
+		"length": "Button label; one line. English is 12 characters.",
+		"note": "Opens the calibration modal to enroll a fresh voiceprint."
+	},
+	"ui.settings.speech.voice_lock.add_sample": {
+		"role": "Secondary button to append an additional microphone sample",
+		"tone": "Plain imperative.",
+		"length": "Button label; one line. English is 14 characters.",
+		"note": "Adds another mic/environment sample (e.g. AirPods) up to the 4-sample cap."
+	},
+	"ui.settings.speech.voice_lock.delete_profile": {
+		"role": "Destructive button to hard-delete the active voice profile",
+		"tone": "Plain imperative.",
+		"length": "Button label; one line. English is 14 characters.",
+		"note": "Hard-deletes the enrolled voice profile and encrypted vectors immediately."
+	},
+	"ui.settings.speech.voice_lock.consent_checkbox": {
+		"role": "Explicit biometric consent checkbox label in the calibration modal",
+		"tone": "Clear, formal opt-in statement.",
+		"length": "Checkbox label; wraps beside the checkbox.",
+		"note": "Must stay bound to the server-issued consent version token.",
+		"placeholders": {
+			"version": "Server-issued consent_version token (e.g. voice-lock-consent@2026-12-15)."
+		}
+	},
+	"ui.settings.speech.voice_lock.step_prompt": {
+		"role": "Reading prompt shown during voice calibration steps",
+		"tone": "Calm instruction plus a natural sample sentence to read aloud.",
+		"length": "Instructional prompt box inside the calibration modal.",
+		"note": "Translate both the step instruction and the sample sentence naturally so a speaker can read it smoothly for 5–8 seconds.",
+		"placeholders": {
+			"step": "Calibration step token: normal, quiet, or sample."
+		}
+	},
+	"ui.settings.speech.voice_lock.enrollment_error": {
+		"role": "Friendly retry prompt when a calibration audio sample or consent check is rejected",
+		"tone": "Helpful, non-blaming guidance naming the exact fix.",
+		"length": "Alert body inside the calibration modal.",
+		"note": "Maps backend Voice Lock enrollment error codes to actionable retry prompts.",
+		"placeholders": {
+			"code": "Backend refusal code such as enrollment_too_short, enrollment_low_snr, enrollment_clipped, enrollment_multi_speaker_detected, consent_version_stale, or personal_auth_required."
+		}
+	},
+	"ui.settings.speech.voice_lock.test_mic": {
+		"role": "Button starting a 3–5s live microphone match check",
+		"tone": "Plain imperative.",
+		"length": "Button label; one line. English is 8 characters.",
+		"note": "Records a short test clip and scores it against the enrolled voice profile."
+	},
+	"ui.settings.speech.voice_lock.mic_input_level": {
+		"role": "Label and accessible name for the live WebAudio RMS microphone level meter shown while recording a Test Mic take",
+		"tone": "Plain technical label.",
+		"length": "Short label above a compact level meter; one line. English is 22 characters.",
+		"note": "Describes real-time microphone input loudness (RMS), distinct from the post-stop voiceprint similarity score."
+	},
+	"ui.settings.speech.voice_lock.test_result": {
+		"role": "Result readout beneath the live Test Mic match bar",
+		"tone": "Compact technical readout.",
+		"length": "Single readout line beneath the match progress bar.",
+		"note": "Shows Matched or Ignored verdict along with cosine similarity score, active threshold, and signal-to-noise ratio in dB.",
+		"placeholders": {
+			"verdict": "Match verdict token: matched or ignored.",
+			"score": "Formatted cosine similarity score (e.g. 0.84).",
+			"threshold": "Formatted active sensitivity threshold (e.g. 0.45).",
+			"snr": "Formatted signal-to-noise ratio in decibels (e.g. 22.4)."
+		}
+	},
+	"ui.settings.speech.voice_lock.save_voiceprint": {
+		"role": "Primary submit button in the 2-step calibration modal",
+		"tone": "Plain imperative.",
+		"length": "Button label; one line. English is 15 characters.",
+		"note": "Submits the recorded calibration sample(s) and consent to create the voice profile."
+	},
+	"ui.settings.speech.voice_lock.modal_status": {
+		"role": "Compact live status readout in the Voice Lock calibration modal and Test Mic panel",
+		"tone": "Neutral state text.",
+		"length": "Short inline status line.",
+		"note": "Displays loading, live recording timer, recorded clip duration, saving, or testing progress.",
+		"placeholders": {
+			"status": "Status token: loading_consent, recording, recorded, saving, or testing.",
+			"seconds": "Formatted elapsed or recorded duration in seconds (e.g. 5.4)."
+		}
 	}
 }

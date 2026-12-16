@@ -28,6 +28,7 @@
 	"ui.plugins.descriptions.notion": "Tìm trang, cơ sở dữ liệu và wiki của nhóm.",
 	"ui.plugins.descriptions.pagerduty": "Kiểm tra sự cố, lịch trực và cảnh báo ca trực PagerDuty.",
 	"ui.plugins.descriptions.paypal": "Tra cứu giao dịch, hóa đơn và đơn hàng PayPal.",
+	"ui.plugins.descriptions.pergamon": "Truy vấn tập dữ liệu, bản phát hành, webhook, ứng dụng và khóa API trên Pergamon.",
 	"ui.plugins.descriptions.plaid": "Kiểm tra lượng sử dụng API Plaid, chẩn đoán và công cụ sandbox.",
 	"ui.plugins.descriptions.posthog": "Truy vấn dữ liệu phân tích sản phẩm, phễu và thử nghiệm.",
 	"ui.plugins.descriptions.salesforce": "Truy vấn bản ghi CRM, tài khoản và quy trình bán hàng.",

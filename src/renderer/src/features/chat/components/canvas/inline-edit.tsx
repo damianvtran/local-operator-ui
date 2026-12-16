@@ -1,7 +1,6 @@
 import { createLocalOperatorClient } from "@shared/api/local-operator";
 import { TranscriptionApi } from "@shared/api/local-operator/transcription-api";
 import {
-	emptyTranscriptionMessage,
 	isTransientTranscriptionFailure,
 	transcriptionFailureMessage,
 	transcriptionFailureRowMessage,
@@ -20,6 +19,9 @@ import { joinTranscript } from "@shared/hooks/use-message-input";
 import { useRecordingShortcutLabel } from "@shared/hooks/use-recording-shortcut";
 import {
 	SpeechToTextPriority,
+	getVoiceLockConfig,
+	hasHydratedVoiceLockConfig,
+	refreshPushToTalkBinding,
 	resolvePushToTalkBinding,
 	setDictationActive,
 	useSpeechToTextManager,
@@ -29,6 +31,12 @@ import { ShortcutText } from "@shared/i18n/shortcut-text";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { speechUnavailableReason } from "@shared/lib/speech-gate";
 import { cn } from "@shared/lib/utils";
+import {
+	VOICE_LOCK_AUDIO_CONSTRAINTS,
+	type VoiceLockNotice,
+	evaluateTranscriptionVoiceLock,
+	waitForWarningPaint,
+} from "@shared/lib/voice-lock-dictation";
 import { useAgentSelectionStore } from "@shared/store/agent-selection-store";
 import type { Attachment } from "@shared/store/conversation-input-store";
 import { normalizePath } from "@shared/utils/path-utils";
@@ -36,6 +44,7 @@ import {
 	showErrorToast,
 	showInfoToast,
 	showSuccessToast,
+	showWarningToast,
 } from "@shared/utils/toast-manager";
 import {
 	Check,
@@ -176,6 +185,8 @@ export const InlineEdit: FC<InlineEditProps> = ({
 	 * reason: two send paths drifted into two retry bursts on the #1087 rig.
 	 */
 	const [dictationFailure, setDictationFailure] = useState<string | null>(null);
+	const [voiceLockNotice, setVoiceLockNotice] =
+		useState<VoiceLockNotice | null>(null);
 	const [dictationRetry, setDictationRetry] = useState(0);
 	/*
 	 * THE BURST BELONGS TO THIS POPOVER (#1087 review round 1, F4). Closing the
@@ -365,7 +376,7 @@ export const InlineEdit: FC<InlineEditProps> = ({
 			let granted: MediaStream | undefined;
 			try {
 				const stream = await navigator.mediaDevices.getUserMedia({
-					audio: true,
+					audio: VOICE_LOCK_AUDIO_CONSTRAINTS,
 				});
 				if (recordingAttemptRef.current !== attempt) {
 					for (const track of stream.getTracks()) track.stop();
@@ -482,6 +493,7 @@ export const InlineEdit: FC<InlineEditProps> = ({
 			const response = await TranscriptionApi.createTranscriptionWithRetry(
 				apiConfig.baseUrl,
 				{
+					composer: true,
 					file: new File([audioBlob], "recording.webm", {
 						type: "audio/webm",
 					}),
@@ -496,8 +508,46 @@ export const InlineEdit: FC<InlineEditProps> = ({
 					},
 				},
 			);
-			if (response.result?.text) {
-				const newText = response.result?.text || "";
+			if (controller.signal.aborted) return;
+			if (!hasHydratedVoiceLockConfig()) {
+				await refreshPushToTalkBinding();
+				if (controller.signal.aborted) return;
+			}
+			const verdict = evaluateTranscriptionVoiceLock(
+				response.result,
+				getVoiceLockConfig(),
+				"attended_composer",
+			);
+			if (verdict.kind === "reject") {
+				setVoiceLockNotice(null);
+				setAudioBlob(null);
+				setDictationFailure(null);
+				showErrorToast(verdict.message);
+				return;
+			}
+			if (verdict.kind === "insert") {
+				const newText = verdict.text;
+				if (verdict.degradedWarning !== null) {
+					// Paint the persistent warning banner FIRST on frame N before
+					// inserting unfiltered text on frame N+1 if still mounted (D3).
+					setVoiceLockNotice({
+						kind: "warning",
+						message: verdict.degradedWarning,
+					});
+					showWarningToast(verdict.degradedWarning);
+					setAudioBlob(null);
+					setDictationFailure(null);
+					setIsTranscribing(false);
+					const painted = await waitForWarningPaint(controller.signal);
+					if (!painted || controller.signal.aborted) return;
+					setPrompt((p) => joinTranscript(p, newText));
+					return;
+				}
+				if (verdict.hint !== null) {
+					setVoiceLockNotice({ kind: "info", message: verdict.hint });
+				} else {
+					setVoiceLockNotice(null);
+				}
 				/*
 				 * The same boundary rule the composer's transcript writer uses (design
 				 * round 1, D2): plain concatenation landed the words flush against a
@@ -505,9 +555,9 @@ export const InlineEdit: FC<InlineEditProps> = ({
 				 */
 				setPrompt((p) => joinTranscript(p, newText));
 			} else {
-				// A successful, empty transcript is said out loud rather than silently
-				// dropping the take (UX round 1, U3).
-				showInfoToast(emptyTranscriptionMessage());
+				// Quiet transient info hint (including Voice Lock no_target_speech / insufficient_audio).
+				setVoiceLockNotice(null);
+				showInfoToast(verdict.hint);
 			}
 			setAudioBlob(null); // Clear the blob after sending
 			// A take that went through puts the offer away, so a stale sentence cannot
@@ -990,6 +1040,38 @@ export const InlineEdit: FC<InlineEditProps> = ({
 					 * spend (`audioBlob`): the composer gates on both, and a refusal has no
 					 * retry that could change its answer.
 					 */}
+					{voiceLockNotice !== null &&
+						(voiceLockNotice.kind === "warning" || !isTranscribing) && (
+							<div
+								data-voice-lock-notice={voiceLockNotice.kind}
+								role={voiceLockNotice.kind === "warning" ? "alert" : "status"}
+								className={cn(
+									"flex items-center gap-2 rounded-md px-1.5 py-1 text-body-sm",
+									voiceLockNotice.kind === "warning"
+										? "border border-warning-border bg-warning-wash text-ink"
+										: "text-ink-muted",
+								)}
+							>
+								{voiceLockNotice.kind === "warning" && (
+									<CircleAlert
+										aria-hidden="true"
+										className="size-3.5 shrink-0 text-warning"
+									/>
+								)}
+								<span className="min-w-0 flex-1">
+									{voiceLockNotice.message}
+								</span>
+								<Button
+									type="button"
+									variant="ghost"
+									size="icon-sm"
+									aria-label={t("ui.common.actions.dismiss")}
+									onClick={() => setVoiceLockNotice(null)}
+								>
+									<X aria-hidden="true" className="size-3.5" />
+								</Button>
+							</div>
+						)}
 					{dictationFailure !== null &&
 						!isTranscribing &&
 						audioBlob !== null && (

@@ -372,6 +372,8 @@ export function formatCost(cost: number): string {
 
 /* ---- channels: the published object, as the strip renders it ------------ */
 
+const EXTRA_DECIMAL_ZEROS = /(\.\d{2,}?)0+$/;
+
 /**
  * Integer micro-USD through the module's ONE dollar ladder.
  *
@@ -380,14 +382,18 @@ export function formatCost(cost: number): string {
  * tests pin that), and a second ladder is how two surfaces start disagreeing.
  * The division happens HERE, at the display edge, never in arithmetic.
  */
-function microUsdText(micro: number): string {
+export function microUsdText(micro: number, precise = false): string {
+	// An individual take can cost a fraction of a cent; keep every reported
+	// digit so itemized receipts add up. Session totals retain the TUI ladder.
+	if (precise)
+		return `$${pyFixed(micro / 1_000_000, 6).replace(EXTRA_DECIMAL_ZEROS, "$1")}`;
 	// A priced, non-zero record must not look free below the last display rung.
 	if (micro > 0 && micro < 100) return `$${pyFixed(micro / 1_000_000, 6)}`;
 	return formatCost(micro / 1_000_000);
 }
 
 // Display in funding order, not by provider or the order in which calls ran.
-const FUNDING_SOURCES = [
+export const FUNDING_SOURCES = [
 	"subscription",
 	"extra_credits",
 	"api_key",
@@ -664,7 +670,7 @@ function rowAmountText(row: CanonicalSpendChannelRow): {
 	if (amount === null) return { text: priceUnknownText(), unknown: true };
 	const floor = isFloorKnowledge(rung(row.knowledge));
 	return {
-		text: `${floor ? FLOOR_MARK : ""}${microUsdText(amount)}`,
+		text: `${floor ? FLOOR_MARK : ""}${microUsdText(amount, row.channel === "stt")}`,
 		unknown: false,
 	};
 }

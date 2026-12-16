@@ -470,6 +470,8 @@ export type DesktopFeature =
 	| "radient_org"
 	/** Tenant-scoped automatic import of newly published private Hub teams. */
 	| "org_team_subscription"
+	/** Complete private Hub selection, independent of the teams-only API. */
+	| "org_auto_sync"
 	/**
 	 * The hub auto-update plane (`GET /v1/desktop/hub/updates` and its five
 	 * mutations). ITS OWN KEY so a backend that predates it is never asked: an
@@ -1246,6 +1248,8 @@ export type DesktopFeature =
 	 * "this backend does not serve the voicing surface" state and fires no read at
 	 * all, which is the pre-voicing behaviour rather than a degraded one.
 	 */
+	| "stt"
+	| "stt_receipts"
 	| "tts"
 	/**
 	 * NOTIFICATION SOUNDS (`features.notification_sounds`, core

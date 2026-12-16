@@ -623,5 +623,18 @@
 	"ui.chat.canonical.inline_ui.preferences.edit": "Edit",
 	"ui.chat.canonical.inline_ui.preferences.empty_hint": "Answer at least one field to continue.",
 	"ui.chat.canonical.inline_ui.preferences.text_placeholder": "Type your answer…",
-	"ui.chat.canonical.inline_ui.preferences.send_unavailable": "Saving preferences is unavailable in this view."
+	"ui.chat.canonical.inline_ui.preferences.send_unavailable": "Saving preferences is unavailable in this view.",
+	"ui.chat.canonical.inline_ui.reply.add_answer": "Add answer",
+	"ui.chat.canonical.inline_ui.reply.change_answer": "Change answer",
+	"ui.chat.canonical.inline_ui.reply.update_answers": "Update answers",
+	"ui.chat.canonical.inline_ui.reply.review_answers": "Review answers",
+	"ui.chat.canonical.inline_ui.reply.send_answers": "Send answers",
+	"ui.chat.canonical.inline_ui.reply.cancel": "Cancel reply",
+	"ui.chat.canonical.inline_ui.reply.replying_to": "Replying to {label}",
+	"ui.chat.canonical.inline_ui.reply.busy": "Finish or clear what’s in the composer before replying.",
+	"ui.chat.canonical.inline_ui.reply.dismiss_card": "Dismiss card",
+	"ui.chat.canonical.inline_ui.reply.resume_card": "Reopen card",
+	"ui.chat.canonical.inline_ui.reply.unanswered": "Unanswered cards",
+	"ui.chat.canonical.inline_ui.reply.previous_card": "Previous unanswered card",
+	"ui.chat.canonical.inline_ui.reply.next_card": "Next unanswered card"
 }

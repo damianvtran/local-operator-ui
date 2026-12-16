@@ -549,6 +549,10 @@ test("the resolved-no-model state keeps its own control", () => {
 	assert.doesNotMatch(html, /Retrying|Resolving the model/);
 });
 
+const SHELF_STATUS_SOURCE =
+	/const shelfStatus(?:\s*:[^=]+)?\s*=\s*sessionStatus\s*\?\?/;
+const SHELF_RESOLUTION = /draftResolution={shelfStatus\.draftResolution}/;
+
 test("the pane's resolution state is wired to the strip, not merely supported by it", () => {
 	/*
 	 * The component renders these states only when it is handed one, and the strip
@@ -574,7 +578,12 @@ test("the pane's resolution state is wired to the strip, not merely supported by
 		/preview\.isError[\s\S]{0,120}status: "failed", retry:/,
 		"a failed resolution carries the retry, which is the only route back",
 	);
-	assert.match(composer, /draftResolution={sessionStatus\.draftResolution}/);
+	assert.match(
+		composer,
+		SHELF_STATUS_SOURCE,
+		"the receipt fallback never supersedes the pane's resolution state",
+	);
+	assert.match(composer, SHELF_RESOLUTION);
 	/*
 	 * The no-snapshot branch: `frontend: null` and `draft: true` (the strip is told
 	 * WHY there is no cluster), the resolution that names the state, and - since UX

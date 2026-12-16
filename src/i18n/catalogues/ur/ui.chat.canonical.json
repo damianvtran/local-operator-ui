@@ -623,5 +623,18 @@
 	"ui.chat.canonical.inline_ui.preferences.edit": "ترمیم کریں",
 	"ui.chat.canonical.inline_ui.preferences.empty_hint": "جاری رکھنے کے لیے کم از کم ایک خانے کا جواب دیں۔",
 	"ui.chat.canonical.inline_ui.preferences.text_placeholder": "اپنا جواب لکھیں…",
-	"ui.chat.canonical.inline_ui.preferences.send_unavailable": "اس منظر میں ترجیحات محفوظ کرنا دستیاب نہیں ہے۔"
+	"ui.chat.canonical.inline_ui.preferences.send_unavailable": "اس منظر میں ترجیحات محفوظ کرنا دستیاب نہیں ہے۔",
+	"ui.chat.canonical.inline_ui.reply.add_answer": "جواب شامل کریں",
+	"ui.chat.canonical.inline_ui.reply.change_answer": "جواب بدلیں",
+	"ui.chat.canonical.inline_ui.reply.update_answers": "جوابات اپ ڈیٹ کریں",
+	"ui.chat.canonical.inline_ui.reply.review_answers": "جوابات کا جائزہ لیں",
+	"ui.chat.canonical.inline_ui.reply.send_answers": "جوابات بھیجیں",
+	"ui.chat.canonical.inline_ui.reply.cancel": "جواب منسوخ کریں",
+	"ui.chat.canonical.inline_ui.reply.replying_to": "“{label}” کے جواب میں",
+	"ui.chat.canonical.inline_ui.reply.busy": "جواب دینے سے پہلے اپنا پیغام مکمل کریں یا کمپوزر خالی کریں۔",
+	"ui.chat.canonical.inline_ui.reply.dismiss_card": "کارڈ چھپائیں",
+	"ui.chat.canonical.inline_ui.reply.resume_card": "کارڈ دوبارہ کھولیں",
+	"ui.chat.canonical.inline_ui.reply.unanswered": "بے جواب کارڈز",
+	"ui.chat.canonical.inline_ui.reply.previous_card": "پچھلا بے جواب کارڈ",
+	"ui.chat.canonical.inline_ui.reply.next_card": "اگلا بے جواب کارڈ"
 }

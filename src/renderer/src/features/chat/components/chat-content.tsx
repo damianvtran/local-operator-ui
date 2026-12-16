@@ -139,6 +139,10 @@ import {
 	inlineAsks,
 	matchesInlineAsk,
 } from "../canonical/inline-asks";
+import type {
+	ChatSendOptions,
+	ComposeInlineReply,
+} from "../canonical/inline-ui-context";
 import { LiveUpdatesPausedBanner } from "../canonical/live-updates-paused-banner";
 import {
 	type MediaJobsLive,
@@ -190,6 +194,7 @@ import type { SessionAskFrame } from "../session-asks";
 import type { SettingsIntentsBand } from "../session-status/settings-intent-chips";
 import type { Message } from "../types/message";
 import { useAskOpenPolicy } from "../use-ask-open-policy";
+import { useChatDictation } from "../use-chat-dictation";
 import { openPathInCanvas } from "../utils/open-in-canvas";
 import { AskBar } from "./asks/ask-bar";
 import { buildAskSteps } from "./asks/ask-bar-model";
@@ -358,6 +363,7 @@ type ChatContentProps = {
 	messagesContainerRef: React.RefObject<HTMLDivElement>;
 	scrollToBottom: () => void;
 	rawInfoContent: string;
+	inlineReplyEndpoint?: React.RefObject<ComposeInlineReply>;
 	onSendMessage: (
 		content: string,
 		attachments: string[],
@@ -387,7 +393,7 @@ type ChatContentProps = {
 		 * that is not the user's press in this pane (`originBound`). The SEVENTH
 		 * argument, so the delivery mode below must follow it.
 		 */
-		options?: { originBound?: boolean },
+		options?: ChatSendOptions,
 		/**
 		 * See `MessageInputProps.onSendMessage`: which delivery mode the press
 		 * selected (`null` for plain Enter). Forwarded verbatim to the page's
@@ -1145,6 +1151,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		messagesContainerRef,
 		scrollToBottom,
 		rawInfoContent,
+		inlineReplyEndpoint,
 		onSendMessage,
 		admissionSeamHonoured = false,
 		dictatedAwayDelivery = false,
@@ -1328,6 +1335,12 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		 * conversation to archive or delete, so every one of these is inert there.
 		 */
 		const capabilities = useDesktopCapabilities();
+		const chatDictation = useChatDictation(
+			agentId,
+			sessionId,
+			desktopFeatureEnabled(capabilities.data, "stt"),
+			recordingProbe,
+		);
 		// Whether to tell the user to connect a provider before they type; see
 		// `useProviderStatus` for why this is false whenever it is not KNOWN.
 		/*
@@ -2880,12 +2893,16 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			/>
 		);
 
-		const inlineUiSendPrompt = useMemo(
-			() =>
-				!guardWork.readOnly && !conversationUnavailable
-					? async (text: string) => (await onSendMessage(text, [])) !== false
-					: undefined,
-			[conversationUnavailable, guardWork.readOnly, onSendMessage],
+		const localReplyRef = useRef<ComposeInlineReply>(null);
+		const inlineReplyRef = inlineReplyEndpoint ?? localReplyRef;
+		const canComposeReply =
+			showComposer &&
+			!conversationUnavailable &&
+			!gate &&
+			openAskRows.length === 0;
+		const composeInlineReply = useCallback<ComposeInlineReply>(
+			(reply) => inlineReplyRef.current?.(reply) ?? false,
+			[inlineReplyRef],
 		);
 		const aidaWakeActive = Boolean(
 			aidaWake &&
@@ -3135,7 +3152,9 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 											<CanonicalTranscript
 												providerRecovery={providerRecovery}
 												aidaWake={aidaWake}
-												onSendPrompt={inlineUiSendPrompt}
+												onComposeReply={
+													canComposeReply ? composeInlineReply : undefined
+												}
 												pagingSessionId={sessionId ?? null}
 												pagingNewSession={createdHere}
 												frontend={canonical.view.frontend}
@@ -3567,6 +3586,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 							{showComposer && (
 								<MessageInput
 									ref={messageInputRef}
+									inlineReplyRef={canComposeReply ? inlineReplyRef : undefined}
 									onSendMessage={onSendMessage}
 									admissionSeamHonoured={admissionSeamHonoured}
 									dictatedAwayDelivery={dictatedAwayDelivery}
@@ -3608,6 +3628,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 									 */
 									onCredentialsStored={invalidateStoredCredentials}
 									recordingProbe={recordingProbe}
+									chatDictation={chatDictation}
 									isLoading={
 										canonical
 											? Boolean(canonical.admitting || canonical.starting)
@@ -3801,6 +3822,13 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 									stopConfirmation={soundStopConfirmation}
 									sessionStatus={sessionStatus}
 									openingPreview={waitingForSnapshot ? preview.current : null}
+									openingRequestId={
+										opening &&
+										!canonical.view.missing &&
+										!canonical.view.failure
+											? canonical.startingAfterId
+											: null
+									}
 									deferReconnectNotice={deferReconnectNotice}
 									onSlashCommand={onSlashCommand}
 									onSlashNote={onSlashNote}

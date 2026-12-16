@@ -46,9 +46,16 @@ import { sendChordBindings, sendKeyOf } from "@features/chat/composer-send-key";
  */
 import type { MessageKey } from "@shared/i18n";
 import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 import type { KeyboardEvent } from "react";
 import { t } from "../../../../i18n/messages";
+import { joinTranscript } from "../lib/join-transcript";
 // The chip objects this module writes back when a refusal hands a payload over
 // are minted here rather than carried from the send, exactly as the composer's
 // own restore writes them (`message-input.tsx`'s `addAttachment(conversationId,
@@ -265,24 +272,8 @@ export const retireDraftApplies = (
  */
 export const historyRecallEngages = (value: string): boolean => value === "";
 
-/**
- * The boundary between a draft and a transcript that lands on it (design round
- * 1, D2; UX round 1, U2). Plain concatenation glued "overhaul" to "dictated"
- * on the exact landing path this change re-publishes, and the joined word
- * shipped as the sent message; the baseline records show it carried, which is
- * why it is fixed HERE rather than deferred - this PR is the path's owner now.
- *
- * One space is added when the two sides would otherwise touch: the draft is
- * non-empty and does not end in whitespace, and the transcript does not begin
- * with it. Nothing changes when either side already had a boundary, so a draft
- * ending in a space and a transcript starting with one both join exactly as
- * before.
- */
-export const joinTranscript = (draft: string, text: string): string => {
-	if (!draft) return text;
-	if (/\s$/.test(draft) || /^\s/.test(text)) return draft + text;
-	return `${draft} ${text}`;
-};
+// Preserve the existing chat import while thread replies use the pure helper.
+export { joinTranscript };
 
 /*
  * THE BOX'S ONE SENTENCE PER STATE (chat redesign §G1/§G3).
@@ -1039,44 +1030,59 @@ export const useMessageInput = ({
 	 * write. The waiting text is attached to the SEND's clear and to nothing else, so
 	 * it cannot outlive it.
 	 */
-	const pendingTranscriptRef = useRef("");
+	// The upload and a send's clear can both outlive their render. Keep the
+	// destination on each write, but use the committed writer at landing so a
+	// promoted draft appends to the latest typing (and respects a live mask).
+	const writer = useRef({ conversationId, draftHeld, handleChange });
+	useLayoutEffect(() => {
+		writer.current = { conversationId, draftHeld, handleChange };
+	}, [conversationId, draftHeld, handleChange]);
+	const pendingTranscriptRef = useRef<
+		{ destination: string; text: string; follow: boolean }[]
+	>([]);
+	const transcriptTail = useRef<{
+		conversationId: string;
+		value: string;
+	} | null>(null);
 	const sendClearPendingRef = useRef(false);
 
-	/**
-	 * Append `text` to the draft through the same writer a keystroke uses, so the
-	 * row and the box move together. Kept separate from `appendTranscriptText`
-	 * because `clearOnce` needs the raw append without the waiting rule.
-	 */
-	const appendToDraft = useCallback(
-		(text: string) => {
-			if (!conversationId || !text) return;
-			if (draftHeld) {
-				// The masked capture owns the box: append to it without touching the row,
-				// exactly as a keystroke inside the capture does (§6). The capture's own
-				// write at its end is what reconciles the merged value.
+	const flushTranscripts = useCallback(() => {
+		const pending = pendingTranscriptRef.current;
+		pendingTranscriptRef.current = [];
+		const live = writer.current;
+		for (const { destination, text, follow } of pending) {
+			if (live.conversationId !== destination) {
+				// An unrelated navigation must not overwrite the new box. The
+				// original row still owns the words, as on an away send.
+				useConversationInputStore
+					.getState()
+					.setComposerText(
+						destination,
+						joinTranscript(getCurrentInput(destination), text),
+					);
+				continue;
+			}
+			if (live.draftHeld) {
+				// A masked capture owns the box; never persist its keystrokes.
 				setInputValue((current) => joinTranscript(current, text));
-				return;
+				continue;
 			}
-			handleChange(joinTranscript(getCurrentInput(conversationId), text));
-		},
-		[conversationId, draftHeld, getCurrentInput, handleChange],
-	);
+			const value = joinTranscript(getCurrentInput(destination), text);
+			if (follow)
+				transcriptTail.current = { conversationId: destination, value };
+			live.handleChange(value);
+		}
+	}, [getCurrentInput]);
 
-	/**
-	 * The transcription path's writer: a transcript either joins the box now or
-	 * waits for the send's own clear - never both, and never against a stale copy
-	 * of the box (see the refs above for the window and its two defects).
-	 */
+	// Only speech marks its write for reveal; the failover shortcut also
+	// appends text. An outstanding clear drains the same queue exactly once.
 	const appendTranscriptText = useCallback(
-		(text: string) => {
-			if (!text) return;
-			if (sendClearPendingRef.current) {
-				pendingTranscriptRef.current += text;
-				return;
-			}
-			appendToDraft(text);
+		(text: string, follow = false, destination = conversationId) => {
+			if (!destination || !text) return;
+			pendingTranscriptRef.current.push({ destination, text, follow });
+			if (!sendClearPendingRef.current) flushTranscripts();
 		},
-		[appendToDraft],
+		[conversationId, flushTranscripts],
 	);
 	/*
 	 * A SEND THIS COMPOSER MADE IS STILL UNACKNOWLEDGED, which is a state the
@@ -1255,8 +1261,6 @@ export const useMessageInput = ({
 				 * each other's work back; written together, the box ends up holding
 				 * exactly the transcript beside whatever the clear kept.
 				 */
-				const pendingTranscript = pendingTranscriptRef.current;
-				if (pendingTranscript) pendingTranscriptRef.current = "";
 				sendClearPendingRef.current = false;
 				/*
 				 * A TRANSCRIPTLESS HOST'S BOX IS THE ONLY COPY OF WHAT IT SENT (UX
@@ -1278,7 +1282,7 @@ export const useMessageInput = ({
 					// This composer never took charge of the row, so it has nothing to
 					// clear - but the row is still the transcript's home and the next
 					// mount paints from it.
-					if (pendingTranscript) appendToDraft(pendingTranscript);
+					flushTranscripts();
 					return;
 				}
 				setInputValue((current) => clearSubmittedText(current, submitted));
@@ -1301,7 +1305,7 @@ export const useMessageInput = ({
 						},
 						record,
 					);
-				if (pendingTranscript) appendToDraft(pendingTranscript);
+				flushTranscripts();
 			};
 			/*
 			 * The persisted draft is retired as the send settles, not as it starts,
@@ -1386,11 +1390,7 @@ export const useMessageInput = ({
 					 * meanwhile would otherwise wait for a writer that never comes.
 					 */
 					sendClearPendingRef.current = false;
-					const strandedTranscript = pendingTranscriptRef.current;
-					if (strandedTranscript) {
-						pendingTranscriptRef.current = "";
-						appendToDraft(strandedTranscript);
-					}
+					flushTranscripts();
 					return;
 				}
 			} finally {
@@ -1435,7 +1435,7 @@ export const useMessageInput = ({
 				// closing mid-create). Writing history or an empty draft back under
 				// the retired key would resurrect an orphan in-memory row.
 				sendClearPendingRef.current = false;
-				pendingTranscriptRef.current = "";
+				pendingTranscriptRef.current = [];
 				lastPushedRef.current = "";
 				draftMessageRef.current = "";
 				useConversationInputStore.getState().clearAll?.(conversationId);
@@ -1477,7 +1477,7 @@ export const useMessageInput = ({
 			 * retire (QA round 1, Q-2) - so both are dependencies of this callback
 			 * in the literal sense the lint gate enforces.
 			 */
-			appendToDraft,
+			flushTranscripts,
 			getCurrentInput,
 			/*
 			 * U1: `clearOnce` reads it to decide whether an accepted send retires the
@@ -1637,6 +1637,7 @@ export const useMessageInput = ({
 		 * (see the refs at the top of this hook).
 		 */
 		appendTranscriptText,
+		transcriptTail,
 		/*
 		 * A send this composer made has not settled yet. Exposed because it is
 		 * the composer's own press, and the placeholder that states it is the

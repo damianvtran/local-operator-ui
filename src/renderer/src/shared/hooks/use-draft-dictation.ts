@@ -1,14 +1,28 @@
 import { TranscriptionApi } from "@shared/api/local-operator/transcription-api";
 import {
-	emptyTranscriptionMessage,
 	isTransientTranscriptionFailure,
 	transcriptionFailureMessage,
 	transcriptionFailureRowMessage,
 } from "@shared/api/local-operator/transcription-failure";
 import { apiConfig } from "@shared/config/api-config";
-import { setDictationActive } from "@shared/hooks/use-speech-to-text-manager";
+import {
+	getVoiceLockConfig,
+	hasHydratedVoiceLockConfig,
+	refreshPushToTalkBinding,
+	setDictationActive,
+} from "@shared/hooks/use-speech-to-text-manager";
 import { t } from "@shared/i18n";
-import { showErrorToast, showInfoToast } from "@shared/utils/toast-manager";
+import {
+	VOICE_LOCK_AUDIO_CONSTRAINTS,
+	type VoiceLockNotice,
+	evaluateTranscriptionVoiceLock,
+	waitForWarningPaint,
+} from "@shared/lib/voice-lock-dictation";
+import {
+	showErrorToast,
+	showInfoToast,
+	showWarningToast,
+} from "@shared/utils/toast-manager";
 import {
 	useCallback,
 	useEffect,
@@ -56,6 +70,13 @@ export type DraftDictation = {
 	 * `null` outside an active recording.
 	 */
 	stream: MediaStream | null;
+	/**
+	 * Persistent Voice Lock notice for this attended draft (for example the
+	 * degraded-passthrough unfiltered warning that must paint before text lands).
+	 */
+	voiceLockNotice: VoiceLockNotice | null;
+	/** Dismiss the current Voice Lock notice. */
+	dismissVoiceLockNotice: () => void;
 	/** Begin a take (the mic's press, or the push-to-talk hold's start). */
 	start: () => Promise<void>;
 	/** The hold contract's release (`release` keeps the take, `abort` drops it). */
@@ -85,7 +106,20 @@ export function useDraftDictation(args: {
 	const [isRecording, setIsRecording] = useState(false);
 	const [isTranscribing, setIsTranscribing] = useState(false);
 	const [failure, setFailure] = useState<string | null>(null);
+	const [voiceLockNotice, setVoiceLockNotice] =
+		useState<VoiceLockNotice | null>(null);
 	const [stream, setStream] = useState<MediaStream | null>(null);
+	const dismissVoiceLockNotice = useCallback(() => {
+		setVoiceLockNotice(null);
+	}, []);
+
+	// Hydrate Voice Lock settings on cold start even on surfaces like AskDictation
+	// that never mount `useSpeechToTextManager` or Settings -> Speech (M3).
+	useEffect(() => {
+		if (!hasHydratedVoiceLockConfig()) {
+			void refreshPushToTalkBinding();
+		}
+	}, []);
 
 	/*
 	 * THE TAKE IN FLIGHT: the attempt (which may exist before a recorder does),
@@ -112,8 +146,10 @@ export function useDraftDictation(args: {
 	 * transcription path (and re-fire a retained take) on every render.
 	 */
 	const onTranscriptRef = useRef(onTranscript);
+	const canRecordRef = useRef(canRecord);
 	useLayoutEffect(() => {
 		onTranscriptRef.current = onTranscript;
+		canRecordRef.current = canRecord;
 	});
 
 	const transcribe = useCallback(async (blob: Blob) => {
@@ -124,11 +160,15 @@ export function useDraftDictation(args: {
 		// cancelled or too-short recording never reaches this boundary.
 		retained.current = null;
 		setFailure(null);
+		setVoiceLockNotice(null);
 		try {
 			setIsTranscribing(true);
 			const response = await TranscriptionApi.createTranscriptionWithRetry(
 				apiConfig.baseUrl,
-				{ file: new File([blob], "recording.webm", { type: "audio/webm" }) },
+				{
+					composer: true,
+					file: new File([blob], "recording.webm", { type: "audio/webm" }),
+				},
 				{
 					signal: controller.signal,
 					/*
@@ -146,15 +186,50 @@ export function useDraftDictation(args: {
 			);
 			// A transport can finish even after a switch or Escape aborted this take.
 			if (controller.signal.aborted) return;
-			if (response.result?.text) {
-				onTranscriptRef.current(response.result.text);
+			if (!hasHydratedVoiceLockConfig()) {
+				await refreshPushToTalkBinding();
+				if (controller.signal.aborted) return;
+			}
+			const verdict = evaluateTranscriptionVoiceLock(
+				response.result,
+				getVoiceLockConfig(),
+				"attended_composer",
+			);
+			if (verdict.kind === "reject") {
+				setVoiceLockNotice(null);
+				showErrorToast(verdict.message);
+			} else if (verdict.kind === "insert") {
+				if (verdict.degradedWarning !== null) {
+					// Paint the persistent warning banner FIRST on frame N before
+					// committing unfiltered text on frame N+1 if still attended (D3).
+					setVoiceLockNotice({
+						kind: "warning",
+						message: verdict.degradedWarning,
+					});
+					showWarningToast(verdict.degradedWarning);
+					setIsTranscribing(false);
+					const painted = await waitForWarningPaint(controller.signal);
+					if (!painted || controller.signal.aborted || !canRecordRef.current) {
+						return;
+					}
+					onTranscriptRef.current(verdict.text);
+					return;
+				}
+				if (verdict.hint !== null) {
+					setVoiceLockNotice({ kind: "info", message: verdict.hint });
+					showInfoToast(verdict.hint);
+				} else {
+					setVoiceLockNotice(null);
+				}
+				onTranscriptRef.current(verdict.text);
 			} else {
 				/*
-				 * A SUCCESSFUL, EMPTY TRANSCRIPT IS SAID OUT LOUD: the strip
-				 * disappearing in silence reads as a gesture that did not work. Info
-				 * rather than error - the request succeeded, the take held no speech.
+				 * A SUCCESSFUL, EMPTY TRANSCRIPT (including Voice Lock
+				 * `no_target_speech` / `insufficient_audio`) IS SAID OUT LOUD as a
+				 * quiet info hint, never an error.
 				 */
-				showInfoToast(emptyTranscriptionMessage());
+				setVoiceLockNotice(null);
+				showInfoToast(verdict.hint);
 			}
 		} catch (error) {
 			// An aborted burst is not a failure to report: the surface that owned
@@ -215,6 +290,7 @@ export function useDraftDictation(args: {
 		cancel();
 		retained.current = null;
 		setFailure(null);
+		setVoiceLockNotice(null);
 	}, [cancel]);
 	useLayoutEffect(() => {
 		if (!canRecord) reset();
@@ -294,7 +370,7 @@ export function useDraftDictation(args: {
 		let granted: MediaStream | undefined;
 		try {
 			const mediaStream = await navigator.mediaDevices.getUserMedia({
-				audio: true,
+				audio: VOICE_LOCK_AUDIO_CONSTRAINTS,
 			});
 			/*
 			 * THE STREAM BELONGS TO THE PRESS THAT ASKED FOR IT. An identity
@@ -379,6 +455,8 @@ export function useDraftDictation(args: {
 		isPreparing,
 		isTranscribing,
 		failure: isPreparing || isRecording || isTranscribing ? null : failure,
+		voiceLockNotice,
+		dismissVoiceLockNotice,
 		stream,
 		start,
 		stop,

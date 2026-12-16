@@ -110,6 +110,8 @@ assert.ok(sidebarRole);
 const bundle = await build({
 	stdin: {
 		contents: `export {TeamBridgeComposer} from "./src/renderer/src/features/team-bridge/team-bridge-composer";
+ export {TeamBridgeThreadPaneView} from "./src/renderer/src/features/team-bridge/team-bridge-thread-pane";
+ export {AudioRecordingIndicator} from "./src/renderer/src/features/chat/components/audio-recording-indicator";
  export {installDictationFixture} from "./src/renderer/src/features/team-bridge/team-bridge-dictation.fixtures";
  export {TranscriptionApi} from "./src/renderer/src/shared/api/local-operator/transcription-api";
  export {MIN_DICTATION_CLIP_MS} from "./src/renderer/src/shared/hooks/use-draft-dictation";
@@ -168,7 +170,7 @@ let container;
 let root;
 let restore = () => {};
 
-const mount = async (outcome, onSendMessage = () => true) => {
+const mount = async (outcome, onSendMessage = () => true, thread = null) => {
 	restore = m.installDictationFixture(outcome);
 	service = new m.QueryClient({
 		defaultOptions: { queries: { retry: false } },
@@ -191,6 +193,7 @@ const mount = async (outcome, onSendMessage = () => true) => {
 					},
 					onSendMessage,
 				}),
+				thread,
 			),
 		);
 	});
@@ -216,10 +219,10 @@ const pointer = (type) => {
 };
 
 /** A press a reader makes: a tap, so the take stays live. */
-const pressMic = async () => {
+const pressMic = async (button = mic()) => {
 	await act(async () => {
-		mic().dispatchEvent(pointer("pointerdown"));
-		mic().dispatchEvent(pointer("pointerup"));
+		button.dispatchEvent(pointer("pointerdown"));
+		button.dispatchEvent(pointer("pointerup"));
 	});
 };
 
@@ -238,10 +241,243 @@ beforeEach(() => {
 afterEach(async () => {
 	if (root) await act(async () => root.unmount());
 	container?.remove();
+	service?.clear();
 	restore();
 	root = undefined;
 	container = undefined;
 });
+
+async function mountedPair(
+	t,
+	outcome = { kind: "text", text: "spoken reply" },
+) {
+	const sent = [];
+	let closes = 0;
+	m.useConversationInputStore
+		.getState()
+		.setComposerText(CONVERSATION, "channel draft");
+	await mount(
+		outcome,
+		(text) => sent.push(text),
+		React.createElement(m.TeamBridgeThreadPaneView, {
+			root: {
+				id: "bcmsg_root0001",
+				conversation_id: CONVERSATION,
+				seq: 1,
+				sender: { account_id: "acct_a", kind: "human", display_label: "Ada" },
+				body: "Question",
+				origin: "human",
+				created_at: "2026-10-21T10:00:00Z",
+			},
+			conversationId: CONVERSATION,
+			tenantId: "tenant_a",
+			accountId: "acct_captured",
+			state: "ready",
+			replies: [],
+			labelFor: (sender) => sender.display_label,
+			onClose: () => closes++,
+			onRetry() {},
+			onSend: async (text) => sent.push(text),
+			recordingProbe: { canUseRadientSpeech: true, speechBlock: "checking" },
+		}),
+	);
+	const thread = container.querySelector('[data-bridge-composer="thread"]');
+	const reply = thread.querySelector("textarea");
+	const channel = bar().querySelector("textarea");
+	const threadMic = () =>
+		thread.querySelector('button[aria-label="Start recording"]');
+	let now = performance.now();
+	t.mock.method(performance, "now", () => now);
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const key = async (key, type = "keydown", repeat = false, target = reply) => {
+		await act(async () => {
+			target.dispatchEvent(
+				new KeyboardEvent(type, {
+					key,
+					bubbles: true,
+					cancelable: true,
+					repeat,
+				}),
+			);
+		});
+	};
+	return {
+		sent,
+		closed: () => closes,
+		reply,
+		channel,
+		threadMic,
+		thread,
+		key,
+		advance: () => {
+			now += m.MIN_DICTATION_CLIP_MS + 1;
+		},
+	};
+}
+
+test("a dictation keypress belongs to the take until release, not to the newly idle thread", async (t) => {
+	const { reply, channel, threadMic, thread, sent, closed, key, advance } =
+		await mountedPair(t);
+	await act(async () => {
+		reply.focus();
+		Object.getOwnPropertyDescriptor(
+			HTMLTextAreaElement.prototype,
+			"value",
+		).set.call(reply, "typed");
+		reply.dispatchEvent(new Event("input", { bubbles: true }));
+	});
+	await pressMic(threadMic());
+	assert.ok(thread.querySelector("[data-dictation-strip]"));
+	assert.equal(bar().querySelector("[data-dictation-strip]"), null);
+	assert.equal(
+		mic().disabled,
+		true,
+		"the channel cannot start a competing capture",
+	);
+	advance();
+	await key("Escape");
+	await act(async () => t.mock.timers.runAll());
+	await key("Escape", "keydown", true);
+	assert.equal(closed(), 0, "a held cancel cannot close the pane");
+	await key("Escape", "keyup");
+	assert.equal(strip(), null);
+	assert.equal(reply.value, "typed");
+	assert.equal(mic().disabled, false);
+	// Even without a transcript (too short), a repeat must not post typed text.
+	await pressMic(threadMic());
+	await key("Enter");
+	await key("Enter", "keydown", true);
+	await key("Enter", "keyup");
+	assert.deepEqual(sent, []);
+	assert.equal(reply.value, "typed");
+	await pressMic(threadMic());
+	advance();
+	await key("Enter");
+	await act(async () => t.mock.timers.runAll());
+	assert.equal(reply.value, "typed spoken reply");
+	await key("Enter", "keydown", true);
+	await key("Enter", "keyup");
+	assert.equal(channel.value, "channel draft");
+	assert.deepEqual(sent, [], "confirm inserts text, not a message");
+	await key("Enter");
+	assert.deepEqual(sent, ["typed spoken reply"]);
+	await key("Escape");
+	assert.equal(closed(), 1, "the idle pane still owns Escape");
+});
+
+test("retiring thread buttons return the shortcut to the reply, not to a hidden or deliberately unfocused channel", async (t) => {
+	const {
+		reply,
+		channel,
+		threadMic,
+		thread,
+		advance,
+		sent,
+		key: pressKey,
+		closed,
+	} = await mountedPair(t);
+	const { code, key } = m.resolvePushToTalkBinding();
+	const chord = async (type) =>
+		act(async () => {
+			window.dispatchEvent(
+				new KeyboardEvent(type, { bubbles: true, code, key }),
+			);
+		});
+	const finish = async (action) => {
+		const button = thread.querySelector(
+			`button[aria-label="${action} recording"]`,
+		);
+		button.focus();
+		await click(button);
+		assert.ok(
+			document.activeElement === reply,
+			`focus: ${document.activeElement.tagName}`,
+		);
+	};
+	const button = threadMic();
+	button.focus();
+	await click(button);
+	assert.ok(
+		document.activeElement === reply,
+		`focus: ${document.activeElement.tagName}`,
+	);
+	await finish("Cancel");
+	await chord("keydown");
+	await pressKey("Escape");
+	await pressKey("Escape", "keydown", true);
+	await pressKey("Escape", "keyup");
+	await chord("keyup");
+	assert.equal(closed(), 0, "hold cancel repeats cannot close the thread");
+	await act(async () => t.mock.timers.tick(m.MIN_DICTATION_CLIP_MS));
+	await chord("keydown");
+	advance();
+	await finish("Confirm");
+	channel.focus();
+	await act(async () => t.mock.timers.tick(m.MIN_DICTATION_CLIP_MS));
+	assert.ok(
+		document.activeElement === channel,
+		"late transcript must not steal focus",
+	);
+	assert.equal(reply.value, "spoken reply");
+	await chord("keyup");
+	await chord("keydown");
+	assert.ok(
+		bar().querySelector("[data-dictation-strip]"),
+		"explicit channel handoff",
+	);
+	await chord("keyup");
+	await act(async () => t.mock.timers.tick(m.MIN_DICTATION_CLIP_MS));
+	await pressMic(threadMic());
+	advance();
+	await finish("Confirm");
+	await act(async () => t.mock.timers.tick(m.MIN_DICTATION_CLIP_MS));
+	await chord("keydown");
+	assert.ok(
+		thread.querySelector("[data-dictation-strip]"),
+		"the follow-up is still a reply",
+	);
+	await chord("keyup");
+	await act(async () => t.mock.timers.tick(m.MIN_DICTATION_CLIP_MS));
+	reply.blur();
+	bar().style.visibility = "hidden";
+	await chord("keydown");
+	assert.ok(!strip(), "no hidden channel fallback");
+	await chord("keyup");
+	assert.equal(channel.value, "channel draft");
+	assert.deepEqual(sent, []);
+});
+
+for (const active of ["thread", "channel"]) {
+	test(`a processing sibling yields body keys to the live ${active} mic`, async (t) => {
+		const { threadMic, thread, advance, key, sent } = await mountedPair(t, {
+			kind: "pending",
+		});
+		const channelMic = () =>
+			bar().querySelector('button[aria-label="Start recording"]');
+		const [first, second] =
+			active === "thread" ? [channelMic, threadMic] : [threadMic, channelMic];
+		const firstBox = active === "thread" ? bar() : thread;
+		const live = active === "thread" ? thread : bar();
+		await pressMic(first());
+		advance();
+		await click(
+			firstBox.querySelector('button[aria-label="Confirm recording"]'),
+		);
+		await act(async () => t.mock.timers.runAll());
+		assert.ok(!first());
+		for (const name of ["Escape", "Enter"]) {
+			await pressMic(second());
+			assert.ok(live.querySelector("[data-dictation-strip]"));
+			document.activeElement.blur();
+			assert.ok(document.activeElement === document.body);
+			await key(name, "keydown", false, document.body);
+			await act(async () => t.mock.timers.runAll());
+			assert.ok(!live.querySelector("[data-dictation-strip]"), name);
+			await key(name, "keyup", false, document.body);
+		}
+		assert.deepEqual(sent, []);
+	});
+}
 
 test("the idle bar carries a microphone and NO recording strip", async () => {
 	await mount({ kind: "text", text: "" });
@@ -580,7 +816,7 @@ test("width-only resize remeasures, widens back, caps, and disconnects on unmoun
 		await act(async () => {
 			callback([]);
 		});
-		assert.equal(field.style.height, "136px");
+		assert.equal(field.style.height, "151px");
 		assert.equal(field.style.overflowY, "auto");
 		const count = measures;
 		await act(async () => {
@@ -705,12 +941,71 @@ test("live waveform mounts only while recording (absent in idle, preparing, and 
 	}
 });
 
-for (const exitPath of ["cancel", "confirm", "unmount"]) {
-	test(`waveform borrows the recorder's single stream, reacts to speech RMS, and cleans up on ${exitPath}`, async () => {
+const tallest = (bars) => bars.reduce((a, b) => (a.h > b.h ? a : b));
+
+// At Retina 120Hz the chat lane travels exactly one device pixel per
+// refresh. Exercise every possible onset phase, not just a happy tick.
+const checkChatPan = async (stream, frame) => {
+	container = document.createElement("div");
+	document.body.appendChild(container);
+	root = createRoot(container);
+	await act(async () => {
+		root.render(
+			React.createElement(m.AudioRecordingIndicator, {
+				isRecording: true,
+				stream,
+			}),
+		);
+	});
+	const idle = frame(0, 0);
+	assert.ok(idle.every((bar) => bar.h === 2));
+	assert.equal(frame(1000 / 120, 0), idle, "no idle refresh churn");
+	assert.deepEqual(frame(77, 0), idle, "silent ticks leave the grid still");
+	for (let phase = 0; phase < 8; phase++) {
+		// Expire the previous burst between trials without replaying ticks.
+		const start = (phase + 1) * 30_000;
+		let onset;
+		for (let i = phase; i <= phase + 16; i++) {
+			const bars = frame(start + (1000 * i) / 120, i === phase ? 0.35 : 0);
+			const peak = tallest(bars);
+			onset ??= peak;
+			assert.ok(peak.h > 8 && !peak.ink.includes("30%"), "immediate attack");
+			assert.equal(peak.h, onset.h, "a committed peak never morphs");
+			assert.equal(peak.ink, onset.ink);
+			assert.equal(peak.x, 896 - i / 2, "no repeated step or jump on handoff");
+			assert.equal(bars.filter((bar) => bar.h === peak.h).length, 1, "no echo");
+			assert.ok(
+				bars[0].x <= 3 && bars.at(-1).x >= 895,
+				"neither edge has a missing slot",
+			);
+			assert.ok(
+				bars.every((bar, j) => bar.w === 2 && bar.x === bars[0].x + 4 * j),
+				"one shared phase across the 898px lane",
+			);
+		}
+	}
+};
+
+// Cover three refresh rates on the same mounts that own stream teardown.
+for (const [exitPath, hz] of [
+	["cancel", 30],
+	["confirm", 60],
+	["unmount", 120],
+	["chat", 120],
+]) {
+	const chat = exitPath === "chat";
+	const name = chat
+		? "chat waveform pans a rigid 898px strip at 120 Hz"
+		: `waveform borrows the recorder's single stream, reacts to speech RMS at ${hz} Hz, and cleans up on ${exitPath}`;
+	test(name, async () => {
 		const canvasProto = dom.window.HTMLCanvasElement.prototype;
 		const originalGetContext = canvasProto.getContext;
 		const originalGetRect = canvasProto.getBoundingClientRect;
 		const originalAudioContext = dom.window.AudioContext;
+		const originalDpr = dom.window.devicePixelRatio;
+		const originalMatchMedia = dom.window.matchMedia;
+		const motion = { matches: false };
+		dom.window.matchMedia = () => motion;
 		const originalRaf = globalThis.requestAnimationFrame;
 		const originalCancelRaf = globalThis.cancelAnimationFrame;
 
@@ -731,20 +1026,44 @@ for (const exitPath of ["cancel", "confirm", "unmount"]) {
 		const drawnFrames = [];
 		let currentFrame = null;
 
-		canvasProto.getBoundingClientRect = () => ({ width: 320, height: 24 });
+		let width = chat ? 898 : 320;
+		dom.window.devicePixelRatio = hz === 120 ? 2 : 1;
+		canvasProto.getBoundingClientRect = () => ({
+			width,
+			height: chat ? 36 : 24,
+		});
 		canvasProto.getContext = () => {
+			let segments;
+			let fromX;
+			let fromY;
 			const ctx = {
-				fillStyle: "",
 				scale() {},
 				clearRect() {
 					currentFrame = [];
 					drawnFrames.push(currentFrame);
 				},
-				beginPath() {},
-				roundRect(_x, _y, _w, h) {
-					currentFrame?.push({ h, fillStyle: ctx.fillStyle });
+				beginPath() {
+					segments = [];
 				},
-				fill() {},
+				moveTo(x, y) {
+					fromX = x;
+					fromY = y;
+				},
+				lineTo(x, y) {
+					segments.push({ x: (fromX + x) / 2, dx: x - fromX, dy: y - fromY });
+				},
+				stroke() {
+					// Round caps extend half a line width past each endpoint.
+					assert.equal(ctx.lineCap, "round");
+					for (const { x, dx, dy } of segments) {
+						currentFrame.push({
+							x,
+							w: dx + ctx.lineWidth,
+							h: dy + ctx.lineWidth,
+							ink: ctx.strokeStyle,
+						});
+					}
+				},
 			};
 			return ctx;
 		};
@@ -778,15 +1097,46 @@ for (const exitPath of ["cancel", "confirm", "unmount"]) {
 		globalThis.cancelAnimationFrame = (id) => {
 			pendingRafs.delete(id);
 		};
-		const stepFrames = (count) => {
-			for (let i = 0; i < count; i++) {
-				const callbacks = [...pendingRafs.values()];
-				pendingRafs.clear();
-				for (const cb of callbacks) cb(0);
-			}
+		const frame = (time, amplitude = sampleAmplitude) => {
+			sampleAmplitude = amplitude;
+			const callbacks = [...pendingRafs.values()];
+			pendingRafs.clear();
+			for (const cb of callbacks) cb(time);
+			return drawnFrames.at(-1);
 		};
 
 		try {
+			if (chat) {
+				await checkChatPan(stream, frame);
+				width = 1201;
+				dom.window.devicePixelRatio = 1.25;
+				const anchor = tallest(frame(300_000, 0.35));
+				// A fractional pitch and zoom mustn't change a peak's pixel
+				// coverage. Even faster displays still get a paint every refresh.
+				const count = drawnFrames.length;
+				for (let i = 1; i <= 144; i++) {
+					const peak = tallest(frame(300_000 + (1000 * i) / 144, 0));
+					assert.equal(peak.h, anchor.h);
+					const pixels = (anchor.x - peak.x) * 1.25;
+					assert.ok(
+						Math.abs(pixels - Math.round(pixels)) < 1e-9,
+						"whole-pixel translation",
+					);
+					const expected = (i * 15 * width * 1.25) / (144 * 300);
+					assert.ok(Math.abs(pixels - expected) <= 1, "no drift past capacity");
+				}
+				assert.equal(drawnFrames.length - count, 144);
+				await act(async () => root.unmount());
+				root = undefined;
+				assert.equal(pendingRafs.size, 0);
+				assert.equal(audioContextCloses, 1);
+				assert.deepEqual(
+					stopped,
+					[],
+					"a meter never stops the borrowed stream",
+				);
+				return;
+			}
 			await mount({ kind: "text", text: "Live waveform verified." });
 			Object.defineProperty(navigator, "mediaDevices", {
 				configurable: true,
@@ -819,40 +1169,126 @@ for (const exitPath of ["cancel", "confirm", "unmount"]) {
 			// 320px / 5px pitch = 64 visible bars.
 			assert.equal(baselineFrame.length, 64);
 			assert.ok(
-				baselineFrame.every((barItem) => barItem.h === 2),
+				baselineFrame.every((barItem) => barItem.h === 2 && barItem.w === 3),
 				"frame-0 baseline paints every bar at minBarHeight (2px)",
 			);
 			assert.ok(
-				baselineFrame.every((barItem) => barItem.fillStyle.includes("30%")),
+				baselineFrame.every((barItem) => barItem.ink.includes("30%")),
 				"frame-0 silence bars use the muted 30% accent tint",
 			);
 
 			// Feed silence ticks: bars stay at floor.
 			sampleAmplitude = 0;
-			stepFrames(6);
-			const silenceFrame = drawnFrames.at(-1);
+			const silenceFrame = frame(0);
 			assert.ok(
 				silenceFrame.every((barItem) => barItem.h === 2),
 				"silence keeps every bar at floor height",
 			);
 
-			// Feed speech RMS: newest bar on the right rises cleanly within [2, 22].
+			// A single analyser window between history ticks must appear on that
+			// very frame, then survive silence long enough to enter the history.
 			sampleAmplitude = 0.35;
-			stepFrames(6);
-			const speechFrame = drawnFrames.at(-1);
-			const newestBar = speechFrame.at(-1);
+			const speechFrame = frame(1000 / hz);
+			const newestBar = tallest(speechFrame);
 			assert.ok(
-				newestBar.h > 8 && newestBar.h <= 22,
+				newestBar.x + newestBar.w / 2 <= width && newestBar.x >= width - 7.5,
+				"live attack is inside the right edge",
+			);
+			assert.ok(
+				newestBar.h > 8 && newestBar.h <= 22 && newestBar.w === 3,
 				`speech RMS must raise the newest bar visibly within [2, 22], got ${newestBar.h}`,
 			);
 			assert.ok(
-				!newestBar.fillStyle.includes("30%"),
+				!newestBar.ink.includes("30%"),
 				"active speech bar uses full accent fill rather than muted floor tint",
 			);
 			assert.equal(
 				speechFrame[0].h,
 				2,
 				"older silence stays on the left while speech enters on the right",
+			);
+			sampleAmplitude = 0;
+			assert.equal(tallest(frame(50)).h, newestBar.h, "peak held in its slot");
+			const first = tallest(frame(200 / 3));
+			let previous = first;
+			const dpr = dom.window.devicePixelRatio;
+			for (let i = 1; i <= hz; i++) {
+				const jitter = i < hz && i % 4 === 2 ? -0.5 : 0;
+				const elapsed = (1000 * i) / hz + jitter;
+				const count = drawnFrames.length;
+				const bars = frame(200 / 3 + elapsed);
+				assert.equal(
+					drawnFrames.length,
+					count + 1,
+					"one paint per moving refresh",
+				);
+				const peak = tallest(bars);
+				assert.equal(
+					peak.h,
+					newestBar.h,
+					"committed peak must not morph in transit",
+				);
+				assert.equal(peak.ink, newestBar.ink);
+				assert.ok(peak.x < previous.x, "peak advances even across a tick");
+				const expected = first.x - (15 * 5 * elapsed) / 1000;
+				assert.ok(
+					Math.abs(peak.x - expected) * dpr <= 0.5 + Number.EPSILON * width,
+					"motion follows elapsed time to the nearest device pixel",
+				);
+				previous = peak;
+			}
+			assert.equal(first.x - previous.x, 15 * 5, "15 slots per second");
+
+			// After a stall only the older history is active. A pane can hide
+			// that history without expiring it from the rolling buffer.
+			const resumed = tallest(frame(3200));
+			assert.equal(resumed.h, newestBar.h);
+			assert.ok(tallest(frame(3220)).x < resumed.x, "pan through a pause");
+			width = 150;
+			const quiet = frame(3300);
+			assert.ok(quiet.every((bar) => bar.h === 2));
+			assert.equal(
+				frame(3310),
+				quiet,
+				"no sub-tick paints for an invisible tail",
+			);
+			assert.deepEqual(
+				frame(3350),
+				quiet,
+				"no shimmer on silent history ticks",
+			);
+			width = 320;
+			assert.equal(
+				tallest(frame(3400)).h,
+				newestBar.h,
+				"resize restores history",
+			);
+
+			const draws = drawnFrames.length;
+			assert.ok(
+				frame(60_000).every((bar) => bar.h === 2),
+				"stale history expires",
+			);
+			assert.equal(drawnFrames.length - draws, 1, "no catch-up burst");
+
+			motion.matches = true;
+			width = 150;
+			dom.window.devicePixelRatio = 2;
+			sampleAmplitude = 0.35;
+			const resized = frame(60_010);
+			assert.equal(resized.length, 30);
+			assert.equal(container.querySelector("canvas").width, 300);
+			assert.equal(resized.at(-1).h, newestBar.h);
+			sampleAmplitude = 0;
+			assert.equal(
+				frame(60_050),
+				resized,
+				"no sub-tick travel under reduced motion",
+			);
+			assert.equal(
+				frame(60_100).at(-2).h,
+				newestBar.h,
+				"reduced motion snaps instead of tweening",
 			);
 
 			if (exitPath === "cancel") {
@@ -896,6 +1332,8 @@ for (const exitPath of ["cancel", "confirm", "unmount"]) {
 			canvasProto.getContext = originalGetContext;
 			canvasProto.getBoundingClientRect = originalGetRect;
 			dom.window.AudioContext = originalAudioContext;
+			dom.window.devicePixelRatio = originalDpr;
+			dom.window.matchMedia = originalMatchMedia;
 			globalThis.requestAnimationFrame = originalRaf;
 			globalThis.cancelAnimationFrame = originalCancelRaf;
 		}

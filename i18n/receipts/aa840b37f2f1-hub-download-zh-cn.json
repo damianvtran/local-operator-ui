@@ -1,0 +1,84 @@
+{
+	"schema": 1,
+	"auditor": {
+		"agent": "i18n-auditor",
+		"session": "aa840b37f2f1",
+		"instance": "aa840b37f2f1-hub-download-zh-cn",
+		"model": "openai/gpt-6.3-astra",
+		"fallback": "None reported by this session.",
+		"independence": "Resumed independent auditor for the revised copy, not a second independent reader of the earlier pass. One consolidated run, one receipt per locale. No source or translation edits."
+	},
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "73ccb95d57d8",
+		"job": "ffa8621ab79f",
+		"model": "openai/gpt-6.3-astra",
+		"date": "2026-12-16",
+		"provenance": "Identity and model for this delta supplied by the manager. No fallback reported."
+	},
+	"date": "2026-12-16",
+	"locale": "zh-CN",
+	"namespace": "ui.hub",
+	"status": "passed",
+	"result": "clean",
+	"scope": "Revised ui.hub.auto_sync.*: 8 English keys over f304debcc3b, 5 new and 2 revised targets; 全部 rechecked unchanged. Translation only; no visual or implementation verdict.",
+	"branch_base": "f304debcc3b8aa0d4ebb2734e76d90af64cfeb98",
+	"audited_head": "Frozen working tree over branch_base. Hashes identify the reviewed files.",
+	"keys_audited": [
+		"ui.hub.auto_sync.label",
+		"ui.hub.auto_sync.everything",
+		"ui.hub.auto_sync.new_only",
+		"ui.hub.auto_sync.with_updates",
+		"ui.hub.auto_sync.description",
+		"ui.hub.auto_sync.subscribe",
+		"ui.hub.auto_sync.subscribe_help",
+		"ui.hub.auto_sync.subscribe_disabled"
+	],
+	"target_keys_changed": [
+		"ui.hub.auto_sync.label",
+		"ui.hub.auto_sync.new_only",
+		"ui.hub.auto_sync.with_updates",
+		"ui.hub.auto_sync.description",
+		"ui.hub.auto_sync.subscribe",
+		"ui.hub.auto_sync.subscribe_help",
+		"ui.hub.auto_sync.subscribe_disabled"
+	],
+	"paths": {
+		"en": "src/i18n/catalogues/en/ui.hub.json",
+		"zh-CN": "src/i18n/catalogues/zh-CN/ui.hub.json",
+		"context": "src/i18n/catalogues/en/ui.hub.context.json",
+		"glossary": "i18n/glossary.md",
+		"style_guide": "i18n/style-guides/zh-CN.md"
+	},
+	"core_reference": "damianvtran/local-operator@ac19c079ad51c2cb55fed953b2fa3a398b1b8d5a",
+	"sha256": {
+		"en": "466310d66a5b39ab014b319cc11258e3f7e2ccefaae1e09da046675cdec3b55e",
+		"zh-CN": "7139ad670a13e75183f35df31efeac3bf6bcd3fa78615952d2fe1a3ff58c6cca",
+		"context": "29cc186e7256b4ee437262d69e15f2753956389087fdd058cc847da28cb2ee0e",
+		"glossary": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7",
+		"style_guide": "6d9b370681d5d7fa19659240c4286a0617b303c44965b5804f4a763a2df17b52"
+	},
+	"prior": {
+		"commit": "f304debcc3b8aa0d4ebb2734e76d90af64cfeb98",
+		"receipt": "i18n/receipts/aa840b37f2f1-hub-sync-zh-cn.json",
+		"receipt_sha256": "0bd97e2271febcd37de460b1f68220eecb1a0b4411d4a3771d3cd61f4df09c9f",
+		"translator": {
+			"agent": "i18n-translator",
+			"model": "openai/gpt-6.3-astra",
+			"date": "2026-12-15",
+			"note": "Seven ui.hub.auto_sync.* additions only: job 31fe362d8124, session 73ccb95d57d8. Previous translator metadata retained in i18n/receipts/aa840b37f2f1-hub-sync-zh-cn.json."
+		},
+		"source_sha256": "eddda9c2705e18996ad906eb775a02fecd48359adfe3ea80519101ca1b80076b",
+		"target_sha256": "fb8dcf11d6c72062f27664fc25a8959459a7bf922f189d768999f28d677b2426",
+		"context_sha256": "1d792ef9873ca04e3b01cb0257ad08c618d2a3adf74d41b9e74a90cdcb675eda"
+	},
+	"review": "全部 was already correct and unchanged. 自动下载, 仅新增内容 and 包含更新 distinguish downloading from 同时订阅更新. 仅适用于今后的自动下载 rules out retroactive changes; 现有订阅保持不变 and 稍后单独订阅 preserve current and later individual choices. 请选择 introduces the disabled-state instruction, not the checkbox label.",
+	"checks": {
+		"delta": "234 matching English and target keys. 227 target entries unchanged byte-for-byte. No declared width limits on the eight. No duplicate keys.",
+		"meaning": "All categories and new items only are compatible defaults. Descriptions preserve private hub to this device and possible inclusion of required team agents. Incoming updates are separate, future-only and category-dependent. Existing subscriptions and later per-item choice are preserved.",
+		"icu": "FormatJS parsed each as one literal, with Local Operator intact. No ICU parameters or branches, tags, code spans, commands or manual bidi controls.",
+		"runtime": "Bundled messages.ts and locale.ts in memory. All eight exact via t() after applyCapabilities and translateRaw(); English fallback and expanded en-XA lookups matched. No rendered fit claim.",
+		"negative_controls": "In-memory checks rejected Urdu RLM, malformed Spanish ICU, added Hindi argument and altered French product name."
+	},
+	"findings": []
+}

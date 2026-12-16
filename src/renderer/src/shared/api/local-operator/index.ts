@@ -24,7 +24,16 @@ export { ConfigApi } from "./config-api";
 export { CredentialsApi } from "./credentials-api";
 export { ModelsApi } from "./models-api";
 export { SchedulesApi } from "./schedules-api";
-export { SpeechApi } from "./speech-api";
+export {
+	SpeechApi,
+	VoiceProfileApi,
+	VoiceProfileRequestError,
+	parseSpeakerIsolation,
+	parseVoiceProfile,
+	parseVoiceProfileConsent,
+	parseVoiceProfileList,
+	parseVoiceProfileTestResult,
+} from "./speech-api";
 export { StaticApi } from "./static-api";
 export { TranscriptionApi } from "./transcription-api";
 
@@ -74,9 +83,21 @@ export type {
 	ScheduleUpdateRequest,
 	// Speech types
 	SpeechRequest,
-	// Transcription types
+	// Transcription & Voice Lock types
 	CreateTranscriptionParams,
 	RadientTranscriptionResponseData,
+	SpeakerIsolationMetadata,
+	SpeakerIsolationOutcome,
+	VoiceLockFailMode,
+	VoiceLockMode,
+	VoiceLockSensitivity,
+	VoiceProfile,
+	VoiceProfileConsent,
+	VoiceProfileConsentDisclosure,
+	VoiceProfileListResponse,
+	VoiceProfileTestResult,
+	CreateVoiceProfileParams,
+	UpdateVoiceProfileParams,
 } from "./types";
 
 /**

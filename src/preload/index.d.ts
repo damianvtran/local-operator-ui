@@ -34,6 +34,21 @@ import type {
 	CombinedUpdateTargets,
 } from "../shared/combined-update";
 import type {
+	ComputerApproveAndGuideRequest,
+	ComputerApproveAndGuideResponse,
+	ComputerCompanionStatus,
+	ComputerMenuAction,
+	ComputerPermissionGuideRequest,
+	ComputerPermissionGuideResponse,
+	ComputerRestartResponse,
+	ComputerShortcutState,
+	ComputerVoiceToggleRequest,
+	ComputerVoiceToggleResponse,
+	ComputerVoiceUtteranceRequest,
+	ComputerVoiceUtteranceResponse,
+	ValidateComputerShortcutResult,
+} from "../shared/computer-use";
+import type {
 	DesktopAPI,
 	DirectoryListing,
 	ExternalOpenOutcome,
@@ -997,6 +1012,50 @@ declare global {
 					channel: string,
 					func: (...args: unknown[]) => void,
 				) => (() => void) | undefined;
+			};
+			/** Local Operator Computer companion Settings & direct-control bridge. */
+			computer: {
+				getStatus: () => Promise<ComputerCompanionStatus>;
+				onStatusChanged: (
+					callback: (status: ComputerCompanionStatus) => void,
+				) => () => void;
+				onStatus: (
+					callback: (status: ComputerCompanionStatus) => void,
+				) => () => void;
+				getShortcut: () => Promise<ComputerShortcutState>;
+				validateShortcut: (
+					chord: string,
+				) => Promise<ValidateComputerShortcutResult>;
+				testShortcut: (
+					timeoutMs?: number,
+				) => Promise<{ delivered: boolean; state: ComputerShortcutState }>;
+				saveShortcut: (chord: string) => Promise<ComputerShortcutState>;
+				onShortcutChanged: (
+					callback: (state: ComputerShortcutState) => void,
+				) => () => void;
+				openPermissionsGuide: (
+					request: ComputerPermissionGuideRequest,
+				) => Promise<ComputerPermissionGuideResponse>;
+				approveAndGuide: (
+					request?: ComputerApproveAndGuideRequest,
+				) => Promise<ComputerApproveAndGuideResponse>;
+				toggleVoice: (
+					request: ComputerVoiceToggleRequest,
+				) => Promise<ComputerVoiceToggleResponse>;
+				showHud: (bindingId: string) => Promise<{ visible: boolean }>;
+				hideHud: (bindingId: string) => Promise<{ visible: boolean }>;
+				displayHud: (payload: {
+					bindingId: string;
+					messageId: string;
+					text: string;
+				}) => Promise<{ displayed: boolean }>;
+				restart: (reason?: string) => Promise<ComputerRestartResponse>;
+				relayVoiceUtterance: (
+					request: ComputerVoiceUtteranceRequest,
+				) => Promise<ComputerVoiceUtteranceResponse>;
+				onMenuAction: (
+					callback: (action: ComputerMenuAction) => void,
+				) => () => void;
 			};
 			/** Opens a native dialog to select a directory */
 			selectDirectory: () => Promise<string | undefined>;

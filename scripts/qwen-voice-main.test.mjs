@@ -73,6 +73,7 @@ function rig({
 	machineBytes = 36 * 1024 ** 3,
 	page: pageOverride = null,
 	enabled = true,
+	byok = undefined,
 	// The Qwen rig is code the app no longer opts into (index.ts builds the
 	// coordinator without this flag). The cases in this file that are about the
 	// rig itself opt in; the ones that prove it never starts do not.
@@ -155,6 +156,7 @@ function rig({
 			return true;
 		},
 		page,
+		...(byok ? { byok } : {}),
 		...(useRig ? { rig: true } : {}),
 		machineBytes: () => machineBytes,
 		now: () => now,
@@ -1400,6 +1402,125 @@ test("U3: a move while nothing plays keeps the page, so 'Switched.' is not cut o
 	await settle();
 	assert.equal(r.closed.length, closed, "no audio to stop: the page stays");
 	assert.equal(r.voice.getStatus().rig, "ready");
+});
+
+test("R3-3: cancelPlayback guards !enabled, sends cancel_all even when playing=false, clears relayed, and recycles WebUI page", async () => {
+	// 1. Disabled voice switch: cancelPlayback MUST be a total no-op (no BYOK, no gateway, no page).
+	let disabledByokCancels = 0;
+	const off = rig({
+		enabled: false,
+		byok: {
+			apply() {},
+			setProvider() {},
+			speak() {
+				return { spoken: false, reason: "off" };
+			},
+			retry() {},
+			stop() {},
+			cancelPlayback() {
+				disabledByokCancels += 1;
+			},
+		},
+	});
+	off.gateway.running = true;
+	off.voice.cancelPlayback();
+	assert.equal(disabledByokCancels, 0, "disabled switch never touches BYOK");
+	assert.deepEqual(off.sent, [], "disabled switch never sends cancel_all");
+	assert.equal(off.closed.length, 0, "disabled switch never touches page");
+
+	// 2. Enabled ready rig with playing=false (pre-playback / relayed text queued) and muted=true.
+	let byokCancels = 0;
+	const r = rig({
+		byok: {
+			apply() {},
+			setProvider() {},
+			speak() {
+				return { spoken: true };
+			},
+			retry() {},
+			stop() {},
+			cancelPlayback() {
+				byokCancels += 1;
+			},
+		},
+	});
+	r.voice.observeFrame(voiceFrame("aaaaaaaaaaaa"));
+	await settle();
+	await settle();
+	assert.equal(r.voice.getStatus().rig, "ready");
+	r.voice.setMuted(true);
+	// Queue a relayed reply before playback has started (`playing === false`).
+	r.voice.noteDesktopAnswer(
+		{ op: "voice.text", session_id: "aaaaaaaaaaaa" },
+		{
+			status: 200,
+			body: {
+				result: { text: "Queued answer before playback", kind: "reply" },
+			},
+		},
+	);
+	const closedBefore = r.closed.length;
+	const openedBefore = r.opened.length;
+	const mutedBefore = r.muted.length;
+	const sentBefore = r.sent.length;
+
+	r.voice.cancelPlayback();
+
+	assert.equal(byokCancels, 1, "stops BYOK playback");
+	assert.deepEqual(
+		r.sent.slice(sentBefore),
+		[{ type: "cancel_all" }],
+		"sends cancel_all unconditionally while gateway is running even when playing=false",
+	);
+	assert.equal(
+		r.closed.length,
+		closedBefore + 1,
+		"closes hidden WebUI page to silence already-queued audio",
+	);
+	assert.equal(
+		r.opened.length,
+		openedBefore + 1,
+		"reopens hidden WebUI page cleanly",
+	);
+	assert.ok(
+		r.muted.length > mutedBefore && r.muted.at(-1) === true,
+		"re-applies mute when recreating the WebUI page",
+	);
+	// Previously relayed text must have been cleared by cancelPlayback().
+	assert.deepEqual(
+		r.voice.speak({
+			sessionId: "aaaaaaaaaaaa",
+			text: "Queued answer before playback",
+			kind: "reply",
+		}),
+		{ spoken: false, reason: "not_relayed" },
+	);
+
+	// 3. When playing=true, cancelPlayback clears playing so a subsequent slot move does not double-recycle.
+	r.voice.onGatewayMessage({
+		type: "event",
+		event: { type: "realtime.playback.started", at: AT },
+	});
+	const closedMid = r.closed.length;
+	r.voice.cancelPlayback();
+	assert.equal(r.closed.length, closedMid + 1);
+	const closedAfterCancel = r.closed.length;
+	r.voice.observeFrame(voiceFrame("bbbbbbbbbbbb"));
+	await settle();
+	await settle();
+	assert.equal(
+		r.closed.length,
+		closedAfterCancel,
+		"playing was cleared by cancelPlayback so slot move keeps the recreated page",
+	);
+
+	// 4. When paused, cancelPlayback does NOT reopen the closed page.
+	r.voice.pause();
+	const openedWhilePaused = r.opened.length;
+	const closedWhilePaused = r.closed.length;
+	r.voice.cancelPlayback();
+	assert.equal(r.opened.length, openedWhilePaused);
+	assert.equal(r.closed.length, closedWhilePaused);
 });
 
 test("§4: a page that cannot be recreated becomes the rig's error, not a silent Listening", async () => {

@@ -170,7 +170,7 @@
  */
 .lo-markdown h1,
 .lo-markdown h2,
-.lo-markdown h3,
+.lo-markdown h3:where(:not(section[data-lo-inline-ui] *)),
 .lo-markdown h4,
 .lo-markdown h5,
 .lo-markdown h6 {
@@ -194,7 +194,9 @@
 	margin: 1.25rem 0 0.5rem;
 }
 
-.lo-markdown h3 {
+/* Interactive sections use a real heading for aria-labelledby, but their
+   own type step and flex gap, not the prose heading's extra line of space. */
+.lo-markdown h3:where(:not(section[data-lo-inline-ui] *)) {
 	font-size: var(--text-body);
 	line-height: var(--text-body--line-height);
 	margin: 1rem 0 0.25rem;
@@ -475,6 +477,17 @@
    apart from the prose around it, and window glass shows straight through. */
 .lo-markdown > [data-lo-inline-ui] {
 	margin-block: 1.5rem;
+}
+
+/* Actions and preferences are part of the reply, not data figures. Leave
+   the first/last exemptions below in charge at the edges of the message. */
+.lo-markdown > section[data-lo-inline-ui] {
+	margin-block: 0.75rem;
+}
+
+/* Helpers and feedback are flex children; only the parent owns their gap. */
+.lo-markdown section[data-lo-inline-ui] p {
+	margin: 0;
 }
 
 /* Chart marks fade in ONCE, when the figure mounts: 180ms, opacity only - no

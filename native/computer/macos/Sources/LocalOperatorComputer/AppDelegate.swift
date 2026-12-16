@@ -1,0 +1,1716 @@
+import AppKit
+import Carbon
+import CoreGraphics
+import Foundation
+import ComputerCore
+
+/// Launch configuration parsed from CLI flags before NSApplication starts.
+public struct CompanionLaunchOptions: Sendable {
+    public let configDirOverride: String?
+    public let controlKeyOverride: String?
+    public let controlKeyFileOverride: String?
+    public let shortcutOverride: String?
+    public let disableHotkey: Bool
+    public let afterTCCRestart: Bool
+    public let openPermissionsWizard: Bool
+    public let managedByHost: Bool
+    public let isHeadless: Bool
+
+    public init(
+        configDirOverride: String? = nil,
+        controlKeyOverride: String? = nil,
+        controlKeyFileOverride: String? = nil,
+        shortcutOverride: String? = nil,
+        disableHotkey: Bool = false,
+        afterTCCRestart: Bool = false,
+        openPermissionsWizard: Bool = false,
+        managedByHost: Bool = false,
+        isHeadless: Bool = false
+    ) {
+        self.configDirOverride = configDirOverride
+        self.controlKeyOverride = controlKeyOverride
+        self.controlKeyFileOverride = controlKeyFileOverride
+        self.shortcutOverride = shortcutOverride
+        self.disableHotkey = disableHotkey
+        self.afterTCCRestart = afterTCCRestart
+        self.openPermissionsWizard = openPermissionsWizard
+        self.managedByHost = managedByHost
+        self.isHeadless = isHeadless
+    }
+}
+
+/// Top-level native companion AppDelegate & `ComputerHostHandler`.
+///
+/// Enforces EVERY locked safety, performance, & UX invariant:
+/// - Single HTTP/1.1 Keep-Alive (`TCP_NODELAY`) daemon on `127.0.0.1:0` with atomic `0700`/`0600` `host.json`.
+/// - **Lazy UI instantiation (`M2`)**: ZERO `NSWindow`, `CALayer`, `NSTrackingArea`, `PillWindowController`,
+///   `ResponseCardController`, or `PermissionCoordinator` allocations at startup until first authorized `direct_ui`
+///   request (slashing idle RSS).
+/// - **Fast `< 1 ms` `/status` off MainActor (`M1`)**: lock-protected cached displays & frontmost app ID
+///   invalidated by system notifications (`didChangeScreenParameters`, `didActivateApplication`).
+/// - **Zero `DistributedNotificationCenter` leaks (`U1`/`M7`)**: prompts, voice WAV audio, cancel signals,
+///   shortcut deliveries, and restart requests travel exclusively over authenticated `POST /direct/events`
+///   and `POST /direct/ack`.
+/// - **Strict origin & binding ownership (`U3`)**: `/hud/hide` always closes `VoiceCaptureManager` cleanly;
+///   `/hud/display` rejects stale `binding_id` / mismatched `request_id` and never reopens a hidden HUD;
+///   `agent_tool` lease interruption never touches unrelated `direct_ui` HUD or mic state.
+/// - **Single restart owner (`U4`/`M6`)**: Electron owns restarts by default (`respawn_self == false`);
+///   standalone respawn passes the control key via a `0600` one-shot token file, never `/usr/bin/open`.
+public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, ComputerHostHandler, @unchecked Sendable {
+    private let options: CompanionLaunchOptions
+    private let instanceId: String
+    private let sessionKey: String
+    private let controlKey: String
+    private let isManagedByHost: Bool
+    private let appVersion: String
+
+    private let discoveryStore: DiscoveryStore
+    private let policyEngine: PolicyEngine
+    private let diffEngine: AXDiffEngine
+    private let leaseManager: LeaseManager
+    private let axEngine: AccessibilityEngine
+    private let captureEngine: ScreenCaptureEngine
+    private let physicalMonitor: PhysicalInputMonitor
+    private let cursorOverlay: AgentCursorOverlay
+    private let inputEngine: InputEngine
+    private let hotkeyManager: HotkeyManager
+    private let voiceManager: VoiceCaptureManager
+    private let directEventQueue: DirectEventQueue
+    private let directEventsWaitQueue = DispatchQueue(
+        label: "com.local-operator.computer.direct-events-wait",
+        qos: .userInteractive,
+        attributes: .concurrent
+    )
+
+    private var httpServer: ComputerHTTPServer?
+    // Lazily instantiated on MainActor ONLY on first authorized direct_ui HUD/wizard request!
+    private var pillController: PillWindowController?
+    private var cardController: ResponseCardController?
+    private var permissionCoordinator: PermissionCoordinator?
+    private var signalSources: [DispatchSourceSignal] = []
+    private var workspaceObservers: [NSObjectProtocol] = []
+
+    private let stateLock = NSLock()
+    private var ready = false
+    private var hudVisible = false
+    private var activeDirectBindingId: String?
+    private var activeDirectRequestId: String?
+    private var pendingSubmitRequestId: String?
+    private var pendingSubmitDraft: String?
+    private var directTaskState: PillTaskState = .idle
+    private var currentMicState: MicCaptureState = .off
+    private var leaseOriginByLeaseId: [String: InvocationSource] = [:]
+
+    // Lock-protected hot snapshot for sub-millisecond off-MainActor `/status`.
+    private let statusCacheLock = NSLock()
+    private var cachedDisplays: [Display]?
+    private var cachedFrontmostAppId: String?
+    private var cachedScreenRecordingPerm: PermissionState = .unknown
+    private var cachedMicrophonePerm: PermissionState = .unknown
+    private var permsCachedAt: TimeInterval = 0
+    private var permsRefreshInFlight = false
+    private let permsCacheTTLSeconds: TimeInterval = 2.0
+    private let permsRefreshQueue = DispatchQueue(label: "com.local-operator.computer.perms-refresh", qos: .utility)
+
+    // Lazy AppKit lifecycle state (M2: zero NSApplication/SkyLight/CoreUI RSS while idle!).
+    private var daemonServicesStarted = false
+    private var appKitStarted = false
+    private var appKitTransitionRequested = false
+    private var appKitWaiters: [CheckedContinuation<Void, Never>] = []
+    private var displayReconfigRegistered = false
+
+    public init(options: CompanionLaunchOptions) {
+        self.options = options
+        self.instanceId = UUID().uuidString.lowercased()
+        self.sessionKey = DiscoveryStore.generateHexKey(byteCount: 32)
+
+        let env = ProcessInfo.processInfo.environment
+        // Resolve private direct-control token: one-shot 0600 file -> CLI flag -> private env -> generated.
+        // Support both `--managed` CLI flag (used under macOS LaunchServices `/usr/bin/open`
+        // where parent env vars may not inherit cleanly) and `LOCAL_OPERATOR_COMPUTER_MANAGED=1`.
+        let managedFromLaunch = options.managedByHost || (env["LOCAL_OPERATOR_COMPUTER_MANAGED"] == "1")
+        if let tokenPath = options.controlKeyFileOverride,
+           let fromFile = DiscoveryStore.consumeOneShotControlToken(atPath: tokenPath)
+        {
+            self.controlKey = fromFile
+            self.isManagedByHost = managedFromLaunch
+        } else if let provided = options.controlKeyOverride, !provided.isEmpty {
+            self.controlKey = provided
+            self.isManagedByHost = true
+        } else if let envControl = env["LOCAL_OPERATOR_COMPUTER_CONTROL_KEY"], !envControl.isEmpty {
+            self.controlKey = envControl
+            self.isManagedByHost = true
+        } else {
+            self.controlKey = DiscoveryStore.generateHexKey(byteCount: 32)
+            self.isManagedByHost = managedFromLaunch
+        }
+
+        self.appVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)
+            ?? ComputerProtocol.defaultAppVersion
+
+        let configURL = DiscoveryStore.defaultConfigDir(overridePath: options.configDirOverride)
+        self.discoveryStore = DiscoveryStore(configDir: configURL)
+        self.policyEngine = Self.loadPolicyEngine(configDir: configURL)
+        self.diffEngine = AXDiffEngine()
+        self.leaseManager = LeaseManager()
+        self.axEngine = AccessibilityEngine(policy: policyEngine, diffEngine: diffEngine)
+        self.captureEngine = ScreenCaptureEngine(policy: policyEngine)
+        self.physicalMonitor = PhysicalInputMonitor()
+        self.cursorOverlay = AgentCursorOverlay(isHeadless: options.isHeadless)
+        self.inputEngine = InputEngine(
+            policy: policyEngine,
+            leaseManager: leaseManager,
+            axEngine: axEngine,
+            captureEngine: captureEngine,
+            physicalMonitor: physicalMonitor,
+            cursorOverlay: cursorOverlay
+        )
+        self.hotkeyManager = HotkeyManager(disabledByLaunchFlag: options.disableHotkey)
+        self.voiceManager = VoiceCaptureManager()
+        self.directEventQueue = DirectEventQueue()
+
+        super.init()
+    }
+
+    private static func loadPolicyEngine(configDir: URL) -> PolicyEngine {
+        let policyURL = configDir.appendingPathComponent("computer-use-policy.json")
+        if let data = try? Data(contentsOf: policyURL),
+           let cfg = try? JSONDecoder().decode(UserPolicyConfig.self, from: data)
+        {
+            return PolicyEngine(userConfig: cfg)
+        }
+        return PolicyEngine()
+    }
+
+    // MARK: - Lazy AppKit Daemon Lifecycle (M2)
+
+    /// Returns true only when startup flags or persisted enabled shortcuts require AppKit immediately.
+    public var needsImmediateAppKit: Bool {
+        if options.afterTCCRestart || options.openPermissionsWizard {
+            return true
+        }
+        if !options.disableHotkey {
+            if let flag = options.shortcutOverride, !flag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return true
+            }
+            if let saved = discoveryStore.loadShortcutConfig(),
+               saved.enabled,
+               !saved.shortcut.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            {
+                return true
+            }
+        }
+        return false
+    }
+
+    public var shouldTransitionToAppKit: Bool {
+        stateLock.withLock { appKitTransitionRequested }
+    }
+
+    /// Starts HTTP RPC, discovery, signal handlers, and status caches WITHOUT initializing
+    /// `NSApplication.shared` so idle/agent_tool daemons stay < 20 MB RSS (vs ~56 MB with AppKit).
+    public func startDaemonServicesIfNeeded() {
+        let shouldStart = stateLock.withLock { () -> Bool in
+            if daemonServicesStarted { return false }
+            daemonServicesStarted = true
+            return true
+        }
+        guard shouldStart else { return }
+
+        installSignalHandlers()
+        installStatusCacheObservers()
+        wireSafetyCallbacks()
+        Task {
+            await self.startRPCServer()
+        }
+    }
+
+    /// Boots `NSApplication.shared` on the main thread when the first authorized UI/hotkey/wizard
+    /// request arrives (or when startup flags explicitly request UI).
+    @MainActor
+    public func bootAppKitAndRun(headless: Bool) {
+        let app = NSApplication.shared
+        app.setActivationPolicy(headless ? .prohibited : .accessory)
+        app.delegate = self
+        app.run()
+    }
+
+    /// Transitions the main thread from pure `CFRunLoopRun()` into `NSApplication.shared.run()`
+    /// if AppKit has not been initialized yet. Zero cost once AppKit is running.
+    private func ensureAppKitBooted() async {
+        let alreadyRunning = stateLock.withLock { appKitStarted }
+        if alreadyRunning { return }
+
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let needsStop: Bool = stateLock.withLock {
+                if appKitStarted {
+                    return false
+                }
+                appKitWaiters.append(continuation)
+                if !appKitTransitionRequested {
+                    appKitTransitionRequested = true
+                    return true
+                }
+                return false
+            }
+            if stateLock.withLock({ appKitStarted }) {
+                let waiters = stateLock.withLock { () -> [CheckedContinuation<Void, Never>] in
+                    let w = appKitWaiters
+                    appKitWaiters.removeAll()
+                    return w
+                }
+                for w in waiters { w.resume() }
+                return
+            }
+            if needsStop {
+                DispatchQueue.main.async {
+                    CFRunLoopStop(CFRunLoopGetMain())
+                }
+            }
+        }
+    }
+
+    // MARK: - NSApplicationDelegate
+
+    public func applicationDidFinishLaunching(_ notification: Notification) {
+        startDaemonServicesIfNeeded()
+
+        let waiters = stateLock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            appKitStarted = true
+            let w = appKitWaiters
+            appKitWaiters.removeAll()
+            return w
+        }
+        for waiter in waiters {
+            waiter.resume()
+        }
+
+        Task { @MainActor in
+            self.restorePersistedShortcutIfEnabled()
+
+            if self.options.afterTCCRestart {
+                // Resume ONLY the saved onboarding wizard step (never listening or lease).
+                self.ensurePermissionCoordinator().resumeAfterTCCRestart()
+            } else if self.options.openPermissionsWizard {
+                self.ensurePermissionCoordinator().openOnboarding(for: .accessibility)
+            }
+        }
+    }
+
+    public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // Check if TCC Screen Recording is requesting quit-and-reopen during onboarding.
+        // U4: Atomically persist durable 0600 `restart-intent.json` BEFORE closing HTTP or exiting
+        // so Electron's owned-child exit handler reliably respawns once with preserved controlKey.
+        MainActor.assumeIsolated {
+            if self.permissionCoordinator?.shouldCheckpointOnTermination == true {
+                try? self.discoveryStore.saveRestartIntent(
+                    reason: "after_tcc_restart",
+                    oldInstanceId: self.instanceId
+                )
+                self.permissionCoordinator?.requestSingleOwnerTCCRestart()
+            }
+        }
+        shutdownCleanly()
+        return .terminateNow
+    }
+
+    public func applicationWillTerminate(_ notification: Notification) {
+        shutdownCleanly()
+    }
+
+    // MARK: - Fast Off-MainActor Status Cache (Pure CoreGraphics + NSWorkspace + TTL TCC Cache)
+
+    private static let displayReconfigCallback: CGDisplayReconfigurationCallBack = { _, flags, userInfo in
+        guard let userInfo else { return }
+        if flags.contains(.beginConfigurationFlag) { return }
+        let delegate = Unmanaged<CompanionAppDelegate>.fromOpaque(userInfo).takeUnretainedValue()
+        let updated = CompanionAppDelegate.queryDisplaysViaCoreGraphics()
+        delegate.statusCacheLock.withLock {
+            delegate.cachedDisplays = updated
+        }
+    }
+
+    private func installStatusCacheObservers() {
+        let initialFrontmost = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        let initialDisplays = Self.queryDisplaysViaCoreGraphics()
+        statusCacheLock.withLock {
+            cachedFrontmostAppId = initialFrontmost
+            cachedDisplays = initialDisplays
+        }
+
+        // Prime TCC screenRecording/microphone cache asynchronously off the critical path
+        // so `/status` serves warm snapshots in < 0.5 ms without blocking on `tccd` XPC.
+        triggerAsyncPermissionsRefresh(force: true)
+
+        let activateToken = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            let bundleId = app?.bundleIdentifier
+            self?.statusCacheLock.withLock {
+                self?.cachedFrontmostAppId = bundleId
+            }
+        }
+        workspaceObservers.append(activateToken)
+
+        let selfPtr = Unmanaged.passUnretained(self).toOpaque()
+        if CGDisplayRegisterReconfigurationCallback(Self.displayReconfigCallback, selfPtr) == .success {
+            displayReconfigRegistered = true
+        }
+    }
+
+    private func triggerAsyncPermissionsRefresh(force: Bool = false) {
+        let now = ProcessInfo.processInfo.systemUptime
+        let shouldRun = statusCacheLock.withLock { () -> Bool in
+            if permsRefreshInFlight { return false }
+            if !force && permsCachedAt > 0 && (now - permsCachedAt) < permsCacheTTLSeconds {
+                return false
+            }
+            permsRefreshInFlight = true
+            return true
+        }
+        guard shouldRun else { return }
+
+        permsRefreshQueue.async { [weak self] in
+            guard let self else { return }
+            let sr = PermissionCoordinator.permissionState(for: .screenRecording)
+            let mic = PermissionCoordinator.permissionState(for: .microphone)
+            let ts = ProcessInfo.processInfo.systemUptime
+            self.statusCacheLock.withLock {
+                self.cachedScreenRecordingPerm = sr
+                self.cachedMicrophonePerm = mic
+                self.permsCachedAt = ts
+                self.permsRefreshInFlight = false
+            }
+        }
+    }
+
+    private func fastPermissionsSnapshot() -> PermissionsSnapshot {
+        // AXIsProcessTrusted() takes ~0.001 ms (live every call!).
+        let axState: PermissionState = AXIsProcessTrusted() ? .granted : .denied
+        let now = ProcessInfo.processInfo.systemUptime
+        let (sr, mic, stale, neverPopulated) = statusCacheLock.withLock { () -> (PermissionState, PermissionState, Bool, Bool) in
+            let never = (permsCachedAt == 0)
+            let isStale = never || ((now - permsCachedAt) >= permsCacheTTLSeconds)
+            return (cachedScreenRecordingPerm, cachedMicrophonePerm, isStale, never)
+        }
+        if neverPopulated {
+            // Only on a cold race before startup prime finishes: populate once synchronously.
+            let liveSR = PermissionCoordinator.permissionState(for: .screenRecording)
+            let liveMic = PermissionCoordinator.permissionState(for: .microphone)
+            let ts = ProcessInfo.processInfo.systemUptime
+            statusCacheLock.withLock {
+                cachedScreenRecordingPerm = liveSR
+                cachedMicrophonePerm = liveMic
+                permsCachedAt = ts
+            }
+            return PermissionsSnapshot(accessibility: axState, screenRecording: liveSR, microphone: liveMic, input: axState)
+        }
+        if stale {
+            triggerAsyncPermissionsRefresh(force: false)
+        }
+        return PermissionsSnapshot(accessibility: axState, screenRecording: sr, microphone: mic, input: axState)
+    }
+
+    private func updateCachedPermission(kind: PermissionKind, state: PermissionState) {
+        statusCacheLock.withLock {
+            switch kind {
+            case .screenRecording:
+                cachedScreenRecordingPerm = state
+                if permsCachedAt == 0 { permsCachedAt = ProcessInfo.processInfo.systemUptime }
+            case .microphone:
+                cachedMicrophonePerm = state
+                if permsCachedAt == 0 { permsCachedAt = ProcessInfo.processInfo.systemUptime }
+            case .accessibility, .input:
+                break
+            }
+        }
+    }
+
+    /// Thread-safe pure CoreGraphics display enumeration (zero AppKit / MainActor hop!).
+    private static func queryDisplaysViaCoreGraphics() -> [Display] {
+        var displayCount: UInt32 = 0
+        guard CGGetActiveDisplayList(0, nil, &displayCount) == .success, displayCount > 0 else {
+            return []
+        }
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(displayCount))
+        guard CGGetActiveDisplayList(displayCount, &ids, &displayCount) == .success else {
+            return []
+        }
+        var result: [Display] = []
+        result.reserveCapacity(Int(displayCount))
+        for i in 0..<Int(displayCount) {
+            let displayID = ids[i]
+            let cgBounds = CGDisplayBounds(displayID)
+            let mode = CGDisplayCopyDisplayMode(displayID)
+            let nativeW = max(1, mode?.pixelWidth ?? Int(cgBounds.width))
+            let nativeH = max(1, mode?.pixelHeight ?? Int(cgBounds.height))
+            let scaleX = cgBounds.width > 0 ? Double(nativeW) / Double(cgBounds.width) : 1.0
+            let scaleY = cgBounds.height > 0 ? Double(nativeH) / Double(cgBounds.height) : 1.0
+            result.append(Display(
+                displayId: String(displayID),
+                bounds: Rect(
+                    x: Double(cgBounds.origin.x),
+                    y: Double(cgBounds.origin.y),
+                    width: Double(cgBounds.size.width),
+                    height: Double(cgBounds.size.height)
+                ),
+                nativeWidth: nativeW,
+                nativeHeight: nativeH,
+                scaleX: scaleX,
+                scaleY: scaleY
+            ))
+        }
+        return result
+    }
+
+    // MARK: - Lazy MainActor UI Controllers (Zero Idle Allocations)
+
+    @MainActor
+    private func ensureCardController() -> ResponseCardController {
+        if let existing = cardController {
+            return existing
+        }
+        let card = ResponseCardController()
+        cardController = card
+        return card
+    }
+
+    @MainActor
+    private func ensurePillController() -> PillWindowController {
+        if let existing = pillController {
+            return existing
+        }
+        let pill = PillWindowController()
+
+        // Keep ResponseCard locked 8 pt below Pill across display changes & re-summons (D3).
+        pill.onFrameChanged = { [weak self] newFrame in
+            self?.cardController?.reposition(relativeTo: newFrame)
+        }
+
+        // Preserve user draft until `/direct/ack` returns `accepted: true` (U2).
+        pill.onSubmit = { [weak self] text in
+            guard let self else { return }
+            let requestId = UUID().uuidString.lowercased()
+            let (binding, mic) = self.stateLock.withLock { () -> (String, MicCaptureState) in
+                let b = self.activeDirectBindingId ?? "direct-\(UUID().uuidString.lowercased())"
+                self.activeDirectBindingId = b
+                self.pendingSubmitRequestId = requestId
+                self.pendingSubmitDraft = text
+                self.directTaskState = .thinking(step: L10n.t("card.status.sending"))
+                return (b, self.currentMicState)
+            }
+
+            pill.setSendingDraft(true)
+            pill.updateState(
+                source: .directUI,
+                micState: mic,
+                taskState: .thinking(step: L10n.t("card.status.sending"))
+            )
+            if let pillFrame = pill.currentFrame {
+                self.ensureCardController().display(
+                    source: .directUI,
+                    pillFrame: pillFrame,
+                    text: "",
+                    step: L10n.t("card.status.sending"),
+                    speaking: false,
+                    persist: true
+                )
+            }
+
+            // Enqueue privately on authenticated `/direct/events` (ZERO DistributedNotificationCenter!).
+            self.directEventQueue.enqueue(
+                kind: .directSubmit,
+                requestId: requestId,
+                bindingId: binding,
+                text: text
+            )
+        }
+
+        pill.onToggleMic = { [weak self] in
+            self?.toggleDirectVoiceFromUI()
+        }
+
+        pill.onStop = { [weak self] in
+            self?.performDirectCancelOrEmergencyStop(reason: "Stopped by user from pill.")
+        }
+
+        pill.onEscape = { [weak self] in
+            self?.handlePillEscape()
+        }
+
+        pillController = pill
+        return pill
+    }
+
+    @MainActor
+    private func ensurePermissionCoordinator() -> PermissionCoordinator {
+        if let existing = permissionCoordinator {
+            return existing
+        }
+        let perms = PermissionCoordinator(
+            discoveryStore: discoveryStore,
+            configDirOverride: options.configDirOverride,
+            isManagedByHost: isManagedByHost,
+            controlKey: controlKey
+        )
+        perms.onRequestManagedRestart = { [weak self] reason in
+            guard let self else { return }
+            // U4: Persist durable 0600 `restart-intent.json` BEFORE enqueuing / exiting so
+            // OS-triggered TCC quit is never lost when the loopback HTTP server closes.
+            try? self.discoveryStore.saveRestartIntent(
+                reason: reason,
+                oldInstanceId: self.instanceId
+            )
+            self.directEventQueue.enqueue(
+                kind: .restartRequested,
+                reason: reason
+            )
+        }
+        permissionCoordinator = perms
+        return perms
+    }
+
+    // MARK: - Startup Shortcut Restoration
+
+    private func restorePersistedShortcutIfEnabled() {
+        guard !options.disableHotkey else { return }
+        if let cliShortcut = options.shortcutOverride, !cliShortcut.isEmpty {
+            if case let .success(chord) = HotkeyChord.parse(cliShortcut) {
+                _ = hotkeyManager.registerSummonChord(chord)
+            }
+            return
+        }
+        if let saved = discoveryStore.loadShortcutConfig(), saved.enabled, !saved.shortcut.isEmpty {
+            if case let .success(chord) = HotkeyChord.parse(saved.shortcut) {
+                _ = hotkeyManager.registerSummonChord(chord)
+            }
+        }
+    }
+
+    // MARK: - Safety Callbacks
+
+    private func wireSafetyCallbacks() {
+        // 1. Synchronous lease revocation teardown (Tier 2 stream stop + held input release + disarm monitors).
+        leaseManager.setRevocationHandler { [weak self] lease, reason in
+            guard let self else { return }
+            let origin = self.stateLock.withLock {
+                self.leaseOriginByLeaseId.removeValue(forKey: lease.leaseId)
+            }
+
+            // Human-first safety invariant: hide the agent cursor IMMEDIATELY when any lease ends or yields.
+            self.cursorOverlay.hideImmediately()
+
+            if lease.mode == .stream {
+                self.captureEngine.stopTier2StreamSync()
+            }
+            self.inputEngine.releaseAllHeldInputs()
+            self.physicalMonitor.setLeaseActive(false)
+            self.hotkeyManager.setEmergencyStopActive(false)
+
+            // U3 isolation invariant: ONLY pause the direct HUD if the interrupted lease
+            // actually belonged to `direct_ui`. An `agent_tool` lease interruption MUST NEVER
+            // display a paused card on an unrelated direct user task or alter mic state!
+            if reason == "user_interrupted", origin == .directUI {
+                self.handleDirectUIPausedIfActive(stopVoice: false)
+            }
+        }
+
+        // 2. Physical user input monitor -> instant yield (`user_interrupted`), never auto-resume.
+        physicalMonitor.setInterruptHandler { [weak self] reason in
+            self?.cursorOverlay.hideImmediately()
+            self?.leaseManager.interruptByUser(reason: reason)
+        }
+
+        // 3. Carbon HotkeyManager: toggle/summon pill directly (native user gesture), record delivery, and ⌘. emergency stop.
+        hotkeyManager.setHandlers(
+            onSummon: { [weak self] in
+                Task { @MainActor in
+                    self?.toggleOrSummonPillFromHotkey()
+                }
+            },
+            onEmergencyStop: { [weak self] in
+                self?.performDirectCancelOrEmergencyStop(reason: "Emergency stop (⌘.) pressed by user.")
+            },
+            onDelivered: { [weak self] shortcut, deliveryCount in
+                self?.directEventQueue.enqueue(
+                    kind: .shortcutDelivered,
+                    shortcut: shortcut,
+                    deliveryCount: deliveryCount
+                )
+            }
+        )
+
+        // 4. VoiceCaptureManager callbacks: speech envelope + early voice_onset + instant barge-in + authenticated utterance queue.
+        voiceManager.setCallbacks(
+            onSpeechStateChanged: { [weak self] detected in
+                guard let self else { return }
+                let (mic, task, visible) = self.stateLock.withLock { () -> (MicCaptureState, PillTaskState, Bool) in
+                    self.currentMicState = detected ? .speechDetected : (self.voiceManager.isListening ? .listening : .off)
+                    return (self.currentMicState, self.directTaskState, self.hudVisible)
+                }
+                guard visible else { return }
+                Task { @MainActor in
+                    self.pillController?.updateState(source: .directUI, micState: mic, taskState: task)
+                }
+            },
+            onSpeechOnset: { [weak self] bindingId, _ in
+                guard let self else { return }
+                // Early onset hint wakes Electron long-poll in < 1 ms to pre-warm STT and cut TTS playback.
+                self.directEventQueue.enqueue(
+                    kind: .voiceOnset,
+                    bindingId: bindingId
+                )
+            },
+            onBargeIn: { [weak self] in
+                guard let self else { return }
+                let (mic, task, reqId, bindingId, visible) = self.stateLock.withLock {
+                    () -> (MicCaptureState, PillTaskState, String?, String?, Bool) in
+                    if case .speaking = self.directTaskState {
+                        self.directTaskState = .idle
+                    }
+                    return (
+                        self.currentMicState,
+                        self.directTaskState,
+                        self.activeDirectRequestId ?? self.pendingSubmitRequestId,
+                        self.activeDirectBindingId,
+                        self.hudVisible
+                    )
+                }
+                self.directEventQueue.enqueue(
+                    kind: .directCancel,
+                    requestId: reqId,
+                    bindingId: bindingId,
+                    reason: "barge_in"
+                )
+                guard visible else { return }
+                Task { @MainActor in
+                    self.pillController?.updateState(source: .directUI, micState: mic, taskState: task)
+                }
+            },
+            onUtterance: { [weak self] utterance in
+                guard let self else { return }
+                let requestId = UUID().uuidString.lowercased()
+                self.stateLock.withLock {
+                    self.activeDirectRequestId = requestId
+                }
+                // Route completed utterance WAV + VoiceLatencyMetrics exclusively via authenticated `/direct/events`.
+                self.directEventQueue.enqueue(
+                    kind: .voiceUtterance,
+                    requestId: requestId,
+                    bindingId: utterance.bindingId,
+                    audioB64: utterance.wavData.base64EncodedString(),
+                    sampleRate: 16_000,
+                    voiceMetrics: utterance.metrics
+                )
+            }
+        )
+    }
+
+    private func startRPCServer() async {
+        let server = ComputerHTTPServer(
+            instanceId: instanceId,
+            sessionKey: sessionKey,
+            controlKey: controlKey,
+            handler: self,
+            directEventQueue: directEventQueue
+        )
+        do {
+            let port = try await server.start()
+            self.httpServer = server
+
+            let now = Date().timeIntervalSince1970
+            #if arch(arm64)
+            let arch = "arm64"
+            #else
+            let arch = "x64"
+            #endif
+
+            let record = DiscoveryRecord(
+                instanceId: instanceId,
+                pid: ProcessInfo.processInfo.processIdentifier,
+                port: port,
+                sessionKey: sessionKey,
+                platform: "darwin",
+                arch: arch,
+                appVersion: appVersion,
+                bundleId: ComputerProtocol.bundleID,
+                startedAt: now,
+                heartbeatAt: now,
+                capabilities: ComputerProtocol.defaultCapabilities
+            )
+            try discoveryStore.publish(record: record)
+
+            stateLock.withLock {
+                ready = true
+            }
+        } catch {
+            fputs("LocalOperatorComputer fatal: failed to start HTTP server: \(error)\n", stderr)
+            exit(1)
+        }
+    }
+
+    private func shutdownCleanly() {
+        stateLock.withLock {
+            ready = false
+        }
+
+        if displayReconfigRegistered {
+            displayReconfigRegistered = false
+            let selfPtr = Unmanaged.passUnretained(self).toOpaque()
+            CGDisplayRemoveReconfigurationCallback(Self.displayReconfigCallback, selfPtr)
+        }
+
+        for token in workspaceObservers {
+            NSWorkspace.shared.notificationCenter.removeObserver(token)
+            NotificationCenter.default.removeObserver(token)
+        }
+        workspaceObservers.removeAll()
+
+        cursorOverlay.hideImmediately()
+        directEventQueue.shutdown()
+        voiceManager.disable()
+        captureEngine.stopTier2StreamSync()
+        inputEngine.releaseAllHeldInputs()
+        physicalMonitor.stop()
+        hotkeyManager.unregisterAll()
+        httpServer?.stop()
+        httpServer = nil
+        discoveryStore.removeIfOwned(instanceId: instanceId)
+    }
+
+    public func serverDidStop() {
+        directEventQueue.shutdown()
+    }
+
+    private func installSignalHandlers() {
+        for sig in [SIGTERM, SIGINT] {
+            signal(sig, SIG_IGN)
+            let src = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+            src.setEventHandler { [weak self] in
+                self?.shutdownCleanly()
+                exit(0)
+            }
+            src.resume()
+            signalSources.append(src)
+        }
+    }
+
+    // MARK: - Direct UI Control Actions
+
+    @MainActor
+    private func toggleOrSummonPillFromHotkey() {
+        let pill = ensurePillController()
+        if pill.isVisible && !voiceManager.isListening && directTaskState == .idle {
+            hideHUDAndCloseVoiceLocked(bindingId: nil, emitCancelIfVoice: false)
+            return
+        }
+        stateLock.withLock {
+            hudVisible = true
+            if activeDirectBindingId == nil {
+                activeDirectBindingId = "direct-\(UUID().uuidString.lowercased())"
+            }
+        }
+        pill.show(source: .directUI, focusField: true)
+    }
+
+    @MainActor
+    private func toggleDirectVoiceFromUI() {
+        if voiceManager.isListening {
+            voiceManager.disable()
+            let task = stateLock.withLock { () -> PillTaskState in
+                currentMicState = .off
+                return directTaskState
+            }
+            pillController?.updateState(source: .directUI, micState: .off, taskState: task)
+            return
+        }
+
+        let micPerm = PermissionCoordinator.permissionState(for: .microphone)
+        if micPerm != .granted {
+            // Deliberate voice enable opens standalone Microphone onboarding step.
+            ensurePermissionCoordinator().openOnboarding(for: .microphone, openSystemSettings: micPerm == .denied)
+            return
+        }
+
+        let binding = stateLock.withLock { () -> String in
+            let b = activeDirectBindingId ?? "direct-\(UUID().uuidString.lowercased())"
+            activeDirectBindingId = b
+            hudVisible = true
+            return b
+        }
+
+        do {
+            try voiceManager.enable(bindingId: binding)
+            let task = stateLock.withLock { () -> PillTaskState in
+                currentMicState = .listening
+                return directTaskState
+            }
+            ensurePillController().updateState(source: .directUI, micState: .listening, taskState: task)
+        } catch {
+            ensurePermissionCoordinator().openOnboarding(for: .microphone, openSystemSettings: true)
+        }
+    }
+
+    private func performDirectCancelOrEmergencyStop(reason: String) {
+        // 1. Always stop mic & playback first so UI never claims "off" while mic is open.
+        voiceManager.disable()
+        voiceManager.setPlaybackSpeaking(false)
+
+        // 2. Yield any active desktop lease & tear down capture/held inputs + agent cursor.
+        cursorOverlay.hideImmediately()
+        _ = leaseManager.interruptByUser(reason: reason)
+        captureEngine.stopTier2StreamSync()
+        inputEngine.releaseAllHeldInputs()
+        hotkeyManager.setEmergencyStopActive(false)
+
+        // 3. Emit direct_cancel for active/pending request so Electron stops the turn cleanly.
+        let (reqId, bindingId, draftToRestore) = stateLock.withLock { () -> (String?, String?, String?) in
+            let r = activeDirectRequestId ?? pendingSubmitRequestId
+            let b = activeDirectBindingId
+            let d = pendingSubmitDraft
+            pendingSubmitRequestId = nil
+            pendingSubmitDraft = nil
+            activeDirectRequestId = nil
+            currentMicState = .off
+            return (r, b, d)
+        }
+        if reqId != nil || bindingId != nil {
+            directEventQueue.enqueue(
+                kind: .directCancel,
+                requestId: reqId,
+                bindingId: bindingId,
+                reason: reason
+            )
+        }
+
+        handleDirectUIPausedIfActive(stopVoice: true, restoredDraft: draftToRestore)
+    }
+
+    private func handleDirectUIPausedIfActive(stopVoice: Bool, restoredDraft: String? = nil) {
+        if stopVoice {
+            voiceManager.disable()
+        }
+        let (hasDirect, mic) = stateLock.withLock { () -> (Bool, MicCaptureState) in
+            let active = (activeDirectBindingId != nil && hudVisible)
+            if active {
+                directTaskState = .paused
+                if stopVoice {
+                    currentMicState = .off
+                } else {
+                    currentMicState = voiceManager.isListening ? currentMicState : .off
+                }
+            }
+            return (active, currentMicState)
+        }
+
+        guard hasDirect else { return }
+        Task { @MainActor in
+            guard let pill = self.pillController, pill.isVisible else { return }
+            pill.setSendingDraft(false)
+            if let restoredDraft, !restoredDraft.isEmpty {
+                pill.restoreDraft(restoredDraft, focusField: true)
+            }
+            pill.updateState(source: .directUI, micState: mic, taskState: .paused)
+            if let frame = pill.currentFrame {
+                self.ensureCardController().display(
+                    source: .directUI,
+                    pillFrame: frame,
+                    text: L10n.t("card.status.paused"),
+                    step: nil,
+                    speaking: false,
+                    persist: true
+                )
+            }
+        }
+    }
+
+    @MainActor
+    private func handlePillEscape() {
+        let (task, listening, reqId, bindingId, pendingDraft) = stateLock.withLock {
+            () -> (PillTaskState, Bool, String?, String?, String?) in
+            (
+                directTaskState,
+                voiceManager.isListening,
+                activeDirectRequestId ?? pendingSubmitRequestId,
+                activeDirectBindingId,
+                pendingSubmitDraft
+            )
+        }
+
+        switch task {
+        case .thinking:
+            performDirectCancelOrEmergencyStop(reason: "Interrupted via Esc.")
+        case .speaking:
+            voiceManager.disable()
+            voiceManager.setPlaybackSpeaking(false)
+            stateLock.withLock {
+                directTaskState = .idle
+                currentMicState = .off
+                activeDirectRequestId = nil
+                pendingSubmitRequestId = nil
+                pendingSubmitDraft = nil
+            }
+            if reqId != nil || bindingId != nil {
+                directEventQueue.enqueue(
+                    kind: .directCancel,
+                    requestId: reqId,
+                    bindingId: bindingId,
+                    reason: "esc_stop_speaking"
+                )
+            }
+            pillController?.setSendingDraft(false)
+            pillController?.updateState(source: .directUI, micState: .off, taskState: .idle)
+        case .idle, .paused:
+            if listening {
+                voiceManager.disable()
+                stateLock.withLock {
+                    currentMicState = .off
+                    directTaskState = .idle
+                }
+                if reqId != nil || bindingId != nil {
+                    directEventQueue.enqueue(
+                        kind: .directCancel,
+                        requestId: reqId,
+                        bindingId: bindingId,
+                        reason: "esc_stop_voice"
+                    )
+                }
+                pillController?.updateState(source: .directUI, micState: .off, taskState: .idle)
+            } else {
+                // At rest: dismiss both windows and guarantee mic is closed.
+                _ = pendingDraft
+                hideHUDAndCloseVoiceLocked(bindingId: nil, emitCancelIfVoice: true)
+            }
+        }
+    }
+
+    @MainActor
+    private func hideHUDAndCloseVoiceLocked(bindingId: String?, emitCancelIfVoice: Bool) {
+        // U3 zero hidden-listening invariant: ALWAYS close VoiceCaptureManager before hiding HUD!
+        let wasListening = voiceManager.isListening
+        if wasListening {
+            voiceManager.disable()
+        }
+        voiceManager.setPlaybackSpeaking(false)
+
+        let (cancelledReq, cancelledBinding) = stateLock.withLock { () -> (String?, String?) in
+            let r = activeDirectRequestId ?? pendingSubmitRequestId
+            let b = activeDirectBindingId
+            hudVisible = false
+            currentMicState = .off
+            directTaskState = .idle
+            pendingSubmitRequestId = nil
+            pendingSubmitDraft = nil
+            activeDirectRequestId = nil
+            if bindingId == nil || activeDirectBindingId == bindingId {
+                activeDirectBindingId = nil
+            }
+            return (r, b)
+        }
+
+        if emitCancelIfVoice && wasListening {
+            directEventQueue.enqueue(
+                kind: .directCancel,
+                requestId: cancelledReq,
+                bindingId: cancelledBinding,
+                reason: "hud_hidden"
+            )
+        }
+
+        cardController?.hide(source: .directUI)
+        pillController?.setSendingDraft(false)
+        pillController?.updateState(source: .directUI, micState: .off, taskState: .idle)
+        pillController?.hide(source: .directUI)
+    }
+
+    // MARK: - ComputerHostHandler
+
+    public func isReady() async -> Bool {
+        stateLock.withLock { ready }
+    }
+
+    /// Runs 100% off the MainActor using cached displays & frontmost app ID (< 1 ms!).
+    public func handleStatus(context: AuthenticatedRequestContext, params: StatusParams) async throws -> StatusResult {
+        #if arch(arm64)
+        let arch = "arm64"
+        #else
+        let arch = "x64"
+        #endif
+
+        let perms = fastPermissionsSnapshot()
+
+        let (frontmost, displaysSnapshot) = statusCacheLock.withLock { () -> (String?, [Display]?) in
+            (cachedFrontmostAppId, cachedDisplays)
+        }
+        let displays: [Display]
+        if let displaysSnapshot {
+            displays = displaysSnapshot
+        } else {
+            let queried = Self.queryDisplaysViaCoreGraphics()
+            statusCacheLock.withLock { cachedDisplays = queried }
+            displays = queried
+        }
+
+        return StatusResult(
+            platform: "darwin",
+            arch: arch,
+            appVersion: appVersion,
+            capabilities: ComputerProtocol.defaultCapabilities,
+            permissions: perms,
+            frontmostAppId: frontmost,
+            displays: displays,
+            activeLease: leaseManager.currentLease(),
+            listening: voiceManager.isListening,
+            captureTier: captureEngine.currentCaptureTier
+        )
+    }
+
+    public func handleApps(context: AuthenticatedRequestContext, params: AppsParams) async throws -> AppsResult {
+        switch params.operation {
+        case .list:
+            return await MainActor.run { axEngine.listApps() }
+
+        case .focus:
+            guard let target = params.target else {
+                throw ComputerAPIError(httpStatus: 400, code: "invalid_params", message: "apps focus requires a target.")
+            }
+            _ = try leaseManager.validateActiveLease(leaseId: context.leaseId, sessionId: context.sessionId, requiredMode: .input)
+            return try await MainActor.run { try axEngine.focusApp(target: target) }
+
+        case .launch:
+            guard let target = params.target else {
+                throw ComputerAPIError(httpStatus: 400, code: "invalid_params", message: "apps launch requires a target.")
+            }
+            _ = try leaseManager.validateActiveLease(leaseId: context.leaseId, sessionId: context.sessionId, requiredMode: .input)
+            return try await axEngine.launchApp(target: target)
+        }
+    }
+
+    public func handleObserve(context: AuthenticatedRequestContext, params: ObserveParams) async throws -> ObservationResult {
+        // When a lease is active and the cursor is already visible, subtly transition to `.thinking`
+        // without ever popping up unrequested outside an active lease!
+        if leaseManager.currentLease() != nil {
+            cursorOverlay.transitionToThinkingIfVisible()
+        }
+
+        let obsId = "obs_\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16).lowercased())"
+        let now = Date().timeIntervalSince1970
+        let secureActive = IsSecureEventInputEnabled()
+
+        switch params.mode {
+        case .ax, .axDiff:
+            // Strict Tier 0: NEVER calls ScreenCaptureKit!
+            let axRes = try axEngine.observeAX(
+                target: params.target,
+                observationId: obsId,
+                mode: params.mode,
+                baseObservationId: params.baseObservationId,
+                maxDepth: params.maxDepth,
+                lineBudget: params.lineBudget
+            )
+            return ObservationResult(
+                observationId: obsId,
+                target: params.target,
+                capturedAt: now,
+                mode: params.mode,
+                tree: axRes.tree,
+                frame: nil,
+                windowTitle: axRes.windowTitle,
+                secureInput: secureActive
+            )
+
+        case .windowScreenshot, .screenshot:
+            // Strict Tier 1: Single-shot SCScreenshotManager frame (zero persistent SCStream).
+            let captured = try await captureEngine.captureSingleFrame(
+                observationId: obsId,
+                target: params.target,
+                windowScoped: (params.mode == .windowScreenshot),
+                scale: params.scale
+            )
+            return ObservationResult(
+                observationId: obsId,
+                target: params.target,
+                capturedAt: now,
+                mode: params.mode,
+                tree: nil,
+                frame: captured.frame,
+                windowTitle: captured.windowTitle,
+                secureInput: secureActive
+            )
+        }
+    }
+
+    public func handleAct(context: AuthenticatedRequestContext, params: ActParams) async throws -> ActionReceipt {
+        if !options.isHeadless {
+            await ensureAppKitBooted()
+        }
+        return try await inputEngine.execute(
+            context: context,
+            action: params.action,
+            settle: params.settle ?? .none,
+            requestedTarget: params.target,
+            returnDiff: params.returnDiff ?? false
+        )
+    }
+
+    public func handleBatch(context: AuthenticatedRequestContext, params: BatchParams) async throws -> BatchResult {
+        if !options.isHeadless {
+            await ensureAppKitBooted()
+        }
+        return try await inputEngine.executeBatch(
+            context: context,
+            actions: params.actions,
+            settle: params.settle ?? .none,
+            requestedTarget: params.target,
+            returnDiff: params.returnDiff ?? false
+        )
+    }
+
+    public func handleCursorState(context: AuthenticatedRequestContext, params: CursorStateParams) async throws -> CursorStateResult {
+        if !options.isHeadless && params.mode != .hidden {
+            await ensureAppKitBooted()
+        }
+        let snap = cursorOverlay.apply(params: params)
+        return CursorStateResult(ok: true, visible: snap.visible, mode: snap.mode)
+    }
+
+    public func handleLease(context: AuthenticatedRequestContext, params: LeaseParams) async throws -> LeaseResult {
+        switch params.operation {
+        case .acquire:
+            guard let mode = params.mode, let target = params.target else {
+                throw ComputerAPIError(
+                    httpStatus: 400,
+                    code: "invalid_params",
+                    message: "lease acquire requires 'mode' and 'target'."
+                )
+            }
+            let decision = (mode == .input)
+                ? policyEngine.evaluateInput(bundleId: target.appId, windowTitle: nil)
+                : policyEngine.evaluateObservation(bundleId: target.appId, windowTitle: nil)
+            if case let .deny(code, message) = decision {
+                throw ComputerAPIError(httpStatus: 403, code: code, message: message)
+            }
+
+            let lease = try leaseManager.acquire(
+                sessionId: context.sessionId,
+                turnId: context.turnId,
+                workerId: context.workerId,
+                mode: mode,
+                target: target,
+                ttlSeconds: params.ttlSeconds
+            )
+            stateLock.withLock {
+                leaseOriginByLeaseId[lease.leaseId] = context.invocationSource
+            }
+
+            if mode == .input {
+                physicalMonitor.setLeaseActive(true)
+                if !options.disableHotkey {
+                    let emergencyOutcome = hotkeyManager.setEmergencyStopActive(true)
+                    if emergencyOutcome.status != .registered {
+                        physicalMonitor.setLeaseActive(false)
+                        _ = try? leaseManager.release(leaseId: lease.leaseId, sessionId: context.sessionId)
+                        throw ComputerAPIError(
+                            httpStatus: 503,
+                            code: "emergency_stop_unavailable",
+                            message: emergencyOutcome.message
+                        )
+                    }
+                }
+            } else if mode == .stream {
+                do {
+                    try await captureEngine.startTier2Stream(leaseId: lease.leaseId, target: target)
+                } catch {
+                    _ = try? leaseManager.release(leaseId: lease.leaseId, sessionId: context.sessionId)
+                    throw error
+                }
+            }
+            return LeaseResult(leaseId: lease.leaseId, lease: lease)
+
+        case .renew:
+            let lease = try leaseManager.renew(
+                leaseId: context.leaseId,
+                sessionId: context.sessionId,
+                ttlSeconds: params.ttlSeconds
+            )
+            return LeaseResult(leaseId: lease.leaseId, lease: lease)
+
+        case .release:
+            let released = try leaseManager.release(
+                leaseId: context.leaseId,
+                sessionId: context.sessionId
+            )
+            return LeaseResult(leaseId: released.leaseId, lease: nil)
+        }
+    }
+
+    public func handlePermissionsGuide(
+        context: AuthenticatedRequestContext,
+        params: PermissionsGuideParams
+    ) async throws -> PermissionsGuideResult {
+        let state = PermissionCoordinator.permissionState(for: params.permission)
+        updateCachedPermission(kind: params.permission, state: state)
+        let instructions = PermissionCoordinator.instructions(for: params.permission, state: state)
+        let restartRequired = (params.permission == .screenRecording && state != .granted)
+
+        if !params.open {
+            // Read-only status query (allowed for both agent_tool and direct_ui; creates ZERO UI).
+            return PermissionsGuideResult(
+                permission: params.permission,
+                state: state,
+                opened: false,
+                restartRequired: restartRequired,
+                instructions: instructions
+            )
+        }
+
+        // Defense-in-depth gate: never open System Settings or onboarding UI for agent_tool.
+        guard context.invocationSource == .directUI, context.hasValidControlKey else {
+            throw ComputerAPIError(
+                httpStatus: 403,
+                code: "source_forbidden",
+                message: "Opening permissions UI requires direct_ui authorization."
+            )
+        }
+
+        await ensureAppKitBooted()
+        let opened = await MainActor.run {
+            self.ensurePermissionCoordinator().openOnboarding(for: params.permission)
+        }
+
+        return PermissionsGuideResult(
+            permission: params.permission,
+            state: state,
+            opened: opened,
+            restartRequired: restartRequired,
+            instructions: instructions
+        )
+    }
+
+    public func handleHUDShow(context: AuthenticatedRequestContext, params: HUDShowParams) async throws -> HUDVisibilityResult {
+        guard context.invocationSource == .directUI, context.hasValidControlKey else {
+            throw ComputerAPIError(httpStatus: 403, code: "source_forbidden", message: "HUD requires direct_ui authorization.")
+        }
+        await ensureAppKitBooted()
+        stateLock.withLock {
+            hudVisible = true
+            activeDirectBindingId = params.bindingId
+        }
+
+        await MainActor.run {
+            self.ensurePillController().show(source: context.invocationSource, focusField: true)
+        }
+        return HUDVisibilityResult(visible: true)
+    }
+
+    public func handleHUDHide(context: AuthenticatedRequestContext, params: HUDHideParams) async throws -> HUDVisibilityResult {
+        guard context.invocationSource == .directUI, context.hasValidControlKey else {
+            throw ComputerAPIError(httpStatus: 403, code: "source_forbidden", message: "HUD requires direct_ui authorization.")
+        }
+
+        let currentBinding = stateLock.withLock { activeDirectBindingId }
+        if let currentBinding, !currentBinding.isEmpty, currentBinding != params.bindingId {
+            throw ComputerAPIError(
+                httpStatus: 409,
+                code: "stale_binding",
+                message: "Refusing /hud/hide for stale binding '\(params.bindingId)'; active binding is '\(currentBinding)'."
+            )
+        }
+
+        await MainActor.run {
+            self.hideHUDAndCloseVoiceLocked(bindingId: params.bindingId, emitCancelIfVoice: true)
+        }
+        return HUDVisibilityResult(visible: false)
+    }
+
+    public func handleHUDDisplay(context: AuthenticatedRequestContext, params: HUDDisplayParams) async throws -> HUDDisplayResult {
+        guard context.invocationSource == .directUI, context.hasValidControlKey else {
+            throw ComputerAPIError(httpStatus: 403, code: "source_forbidden", message: "HUD requires direct_ui authorization.")
+        }
+
+        // U3 strict ownership: reject stale binding_id / mismatched request_id and NEVER reopen a hidden HUD!
+        try stateLock.withLock {
+            guard hudVisible else {
+                throw ComputerAPIError(
+                    httpStatus: 409,
+                    code: "stale_binding",
+                    message: "HUD is hidden; refusing to reopen from stale /hud/display."
+                )
+            }
+            if let activeBinding = activeDirectBindingId, activeBinding != params.bindingId {
+                throw ComputerAPIError(
+                    httpStatus: 409,
+                    code: "stale_binding",
+                    message: "Stale binding_id '\(params.bindingId)' does not match active binding '\(activeBinding)'."
+                )
+            }
+            if let reqId = params.requestId,
+               let activeReq = activeDirectRequestId,
+               reqId != activeReq,
+               reqId != pendingSubmitRequestId
+            {
+                throw ComputerAPIError(
+                    httpStatus: 409,
+                    code: "stale_request",
+                    message: "Stale request_id '\(reqId)' does not match active request '\(activeReq)'."
+                )
+            }
+        }
+
+        let taskState: PillTaskState
+        let persist: Bool
+        if params.speaking == true {
+            taskState = .speaking
+            persist = true
+        } else if let step = params.step, !step.isEmpty {
+            taskState = .thinking(step: step)
+            persist = true
+        } else if params.state == "paused" {
+            taskState = .paused
+            persist = true
+        } else if params.state == "error" {
+            taskState = .idle
+            persist = true
+        } else {
+            taskState = .idle
+            persist = false
+        }
+
+        voiceManager.setPlaybackSpeaking(params.speaking == true)
+
+        let mic = stateLock.withLock { () -> MicCaptureState in
+            directTaskState = taskState
+            if taskState == .idle {
+                activeDirectRequestId = nil
+            }
+            return voiceManager.isListening ? currentMicState : .off
+        }
+
+        await MainActor.run {
+            guard let pill = self.pillController, pill.isVisible else { return }
+            pill.updateState(source: context.invocationSource, micState: mic, taskState: taskState)
+            if let pillFrame = pill.currentFrame {
+                self.ensureCardController().display(
+                    source: context.invocationSource,
+                    pillFrame: pillFrame,
+                    text: params.text,
+                    step: params.step,
+                    speaking: params.speaking ?? false,
+                    persist: persist
+                )
+            }
+        }
+        return HUDDisplayResult(displayed: true)
+    }
+
+    public func handleVoiceToggle(context: AuthenticatedRequestContext, params: VoiceToggleParams) async throws -> VoiceToggleResult {
+        guard context.invocationSource == .directUI, context.hasValidControlKey else {
+            throw ComputerAPIError(httpStatus: 403, code: "source_forbidden", message: "Voice requires direct_ui authorization.")
+        }
+
+        if params.enabled {
+            await ensureAppKitBooted()
+            try voiceManager.enable(bindingId: params.bindingId)
+            let task = stateLock.withLock { () -> PillTaskState in
+                hudVisible = true
+                activeDirectBindingId = params.bindingId
+                currentMicState = .listening
+                return directTaskState
+            }
+
+            await MainActor.run {
+                let pill = self.ensurePillController()
+                pill.show(source: context.invocationSource, focusField: false)
+                pill.updateState(source: context.invocationSource, micState: .listening, taskState: task)
+            }
+            return VoiceToggleResult(enabled: true, sessionId: context.sessionId)
+        } else {
+            voiceManager.disable()
+            let (task, visible) = stateLock.withLock { () -> (PillTaskState, Bool) in
+                currentMicState = .off
+                return (directTaskState, hudVisible)
+            }
+
+            if visible {
+                await MainActor.run {
+                    self.pillController?.updateState(source: context.invocationSource, micState: .off, taskState: task)
+                }
+            }
+            return VoiceToggleResult(enabled: false, sessionId: context.sessionId)
+        }
+    }
+
+    // MARK: - Locked New direct_ui Endpoints (/shortcut/*, /direct/*, /restart)
+
+    public func handleShortcutConfigure(
+        context: AuthenticatedRequestContext,
+        params: ShortcutConfigureParams
+    ) async throws -> ShortcutConfigureResult {
+        guard context.invocationSource == .directUI, context.hasValidControlKey else {
+            throw ComputerAPIError(httpStatus: 403, code: "source_forbidden", message: "/shortcut/configure requires direct_ui authorization.")
+        }
+
+        if !params.enabled || params.shortcut.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            _ = hotkeyManager.registerSummonChord(nil)
+            try? discoveryStore.saveShortcutConfig(.init(shortcut: params.shortcut, enabled: false))
+            return ShortcutConfigureResult(
+                ok: true,
+                registered: false,
+                shortcut: params.shortcut,
+                enabled: false,
+                error: nil
+            )
+        }
+
+        switch HotkeyChord.parse(params.shortcut) {
+        case let .failure(validationErr):
+            return ShortcutConfigureResult(
+                ok: true,
+                registered: false,
+                shortcut: params.shortcut,
+                enabled: params.enabled,
+                error: validationErr.message
+            )
+        case let .success(chord):
+            if !options.disableHotkey {
+                await ensureAppKitBooted()
+                // U2 fail-closed: verify emergency-stop (⌘.) can be registered without leaving it
+                // intercepted at rest; refuse summon registration if ⌘. cannot be registered.
+                let emergencyProbe = hotkeyManager.probeEmergencyStopAvailability()
+                if emergencyProbe.status != .registered {
+                    return ShortcutConfigureResult(
+                        ok: false,
+                        registered: false,
+                        shortcut: chord.canonicalString,
+                        enabled: false,
+                        error: emergencyProbe.message
+                    )
+                }
+            }
+            let outcome = hotkeyManager.registerSummonChord(chord)
+            let registered = (outcome.status == .registered)
+            if registered {
+                try? discoveryStore.saveShortcutConfig(.init(shortcut: chord.canonicalString, enabled: true))
+            }
+            return ShortcutConfigureResult(
+                ok: registered || outcome.status == .taken,
+                registered: registered,
+                shortcut: chord.canonicalString,
+                enabled: registered ? params.enabled : false,
+                error: registered ? nil : outcome.message
+            )
+        }
+    }
+
+    public func handleShortcutTest(
+        context: AuthenticatedRequestContext,
+        params: ShortcutTestParams
+    ) async throws -> ShortcutTestResult {
+        guard context.invocationSource == .directUI, context.hasValidControlKey else {
+            throw ComputerAPIError(httpStatus: 403, code: "source_forbidden", message: "/shortcut/test requires direct_ui authorization.")
+        }
+
+        let snap: HotkeyTestSnapshot
+        switch params.mode {
+        case .arm:
+            snap = hotkeyManager.beginLiveTest(onConfirmed: nil)
+        case .status:
+            snap = hotkeyManager.testSnapshot()
+        case .cancel:
+            snap = hotkeyManager.cancelLiveTest()
+        }
+
+        return ShortcutTestResult(
+            ok: true,
+            armed: snap.armed,
+            registered: snap.registered,
+            shortcut: snap.shortcut,
+            deliveryCount: snap.deliveryCount,
+            lastDeliveredAt: snap.lastDeliveredAt
+        )
+    }
+
+    public func handleDirectEvents(
+        context: AuthenticatedRequestContext,
+        params: DirectEventsParams
+    ) async throws -> DirectEventsResult {
+        guard context.invocationSource == .directUI, context.hasValidControlKey else {
+            throw ComputerAPIError(httpStatus: 403, code: "source_forbidden", message: "/direct/events requires direct_ui authorization.")
+        }
+        let waitMs = params.clampedWaitMs
+        if waitMs == 0 {
+            return directEventQueue.poll(afterSeq: params.afterSeq, ackSeq: params.ackSeq)
+        }
+        // Run blocking NSCondition wait on a dedicated GCD worker thread so Swift's cooperative pool never starves.
+        let queue = directEventQueue
+        return await withCheckedContinuation { continuation in
+            directEventsWaitQueue.async {
+                let result = queue.waitForEvents(afterSeq: params.afterSeq, ackSeq: params.ackSeq, waitMs: waitMs)
+                continuation.resume(returning: result)
+            }
+        }
+    }
+
+    public func handleDirectAck(
+        context: AuthenticatedRequestContext,
+        params: DirectAckParams
+    ) async throws -> DirectAckResult {
+        guard context.invocationSource == .directUI, context.hasValidControlKey else {
+            throw ComputerAPIError(httpStatus: 403, code: "source_forbidden", message: "/direct/ack requires direct_ui authorization.")
+        }
+
+        // Update live partial transcript when provided (shown in empty field while speaking).
+        if let partial = params.partialTranscript, !partial.isEmpty {
+            let (mic, task, visible) = stateLock.withLock { (currentMicState, directTaskState, hudVisible) }
+            if visible {
+                await MainActor.run {
+                    self.pillController?.updateState(
+                        source: .directUI,
+                        micState: mic,
+                        taskState: task,
+                        partialSpeech: partial
+                    )
+                }
+            }
+        }
+
+        enum AckOutcome {
+            case acceptedPending
+            case rejectedPending(draft: String, errorMsg: String)
+            case rejectedOther(errorMsg: String)
+            case noPendingMatch
+        }
+
+        let outcome: AckOutcome = stateLock.withLock {
+            if pendingSubmitRequestId == params.requestId {
+                let draft = pendingSubmitDraft ?? ""
+                pendingSubmitRequestId = nil
+                pendingSubmitDraft = nil
+                if params.accepted {
+                    activeDirectRequestId = params.requestId
+                    return .acceptedPending
+                } else {
+                    directTaskState = .idle
+                    let msg = params.error ?? L10n.t("card.error.send_failed")
+                    return .rejectedPending(draft: draft, errorMsg: msg)
+                }
+            }
+            if !params.accepted {
+                if activeDirectRequestId == params.requestId {
+                    activeDirectRequestId = nil
+                    directTaskState = .idle
+                }
+                let msg = params.error ?? L10n.t("card.error.send_failed")
+                return .rejectedOther(errorMsg: msg)
+            }
+            return .noPendingMatch
+        }
+
+        let (mic, task, visible) = stateLock.withLock { (currentMicState, directTaskState, hudVisible) }
+
+        switch outcome {
+        case .acceptedPending:
+            if visible {
+                await MainActor.run {
+                    self.pillController?.setSendingDraft(false)
+                    self.pillController?.clearDraft()
+                    self.pillController?.updateState(source: .directUI, micState: mic, taskState: task)
+                }
+            }
+        case let .rejectedPending(draft, errorMsg):
+            if visible {
+                await MainActor.run {
+                    guard let pill = self.pillController else { return }
+                    pill.setSendingDraft(false)
+                    pill.restoreDraft(draft, focusField: true)
+                    pill.updateState(source: .directUI, micState: mic, taskState: .idle)
+                    if let frame = pill.currentFrame {
+                        self.ensureCardController().display(
+                            source: .directUI,
+                            pillFrame: frame,
+                            text: errorMsg,
+                            step: nil,
+                            speaking: false,
+                            persist: true
+                        )
+                    }
+                }
+            }
+        case let .rejectedOther(errorMsg):
+            if visible {
+                await MainActor.run {
+                    guard let pill = self.pillController, pill.isVisible else { return }
+                    pill.updateState(source: .directUI, micState: mic, taskState: .idle)
+                    if let frame = pill.currentFrame {
+                        self.ensureCardController().display(
+                            source: .directUI,
+                            pillFrame: frame,
+                            text: errorMsg,
+                            step: nil,
+                            speaking: false,
+                            persist: true
+                        )
+                    }
+                }
+            }
+        case .noPendingMatch:
+            break
+        }
+
+        return DirectAckResult(ok: true, requestId: params.requestId)
+    }
+
+    public func handleRestart(context: AuthenticatedRequestContext, params: RestartParams) async throws -> RestartResult {
+        guard context.invocationSource == .directUI, context.hasValidControlKey else {
+            throw ComputerAPIError(httpStatus: 403, code: "source_forbidden", message: "Restart requires direct_ui authorization.")
+        }
+
+        // Checkpoint onboarding state atomically to `<config_dir>/run/computer-use/restart-checkpoint.json` (0600).
+        let stepName = await MainActor.run {
+            self.permissionCoordinator?.activeOnboardingStep.rawValue ?? OnboardingStep.screenRecording.rawValue
+        }
+        try? discoveryStore.saveRestartCheckpoint(step: stepName, reason: params.reason)
+        return RestartResult(accepted: true, oldInstanceId: instanceId)
+    }
+
+    /// Invoked by `ComputerHTTPServer` strictly AFTER the `/restart` JSON response is flushed to the socket.
+    public func didFlushRestartResponse(params: RestartParams) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let hasAppKit = self.stateLock.withLock { self.appKitStarted }
+            self.shutdownCleanly()
+
+            // Single restart owner (U4/M6): ONLY self-respawn when explicitly requested
+            // (`respawn_self == true`, standalone non-Electron mode). When `respawn_self == false`
+            // (default), Electron `ComputerHostManager` respawns us with its preserved `controlKey`.
+            if params.respawnSelf {
+                self.spawnStandaloneSelfRespawn()
+            }
+
+            if hasAppKit {
+                NSApplication.shared.terminate(nil)
+            } else {
+                CFRunLoopStop(CFRunLoopGetMain())
+            }
+            exit(0)
+        }
+    }
+
+    private func spawnStandaloneSelfRespawn() {
+        guard let execURL = Bundle.main.executableURL else { return }
+        let proc = Process()
+        proc.executableURL = execURL
+        var args = ["--after-tcc-restart"]
+        if let cfg = options.configDirOverride, !cfg.isEmpty {
+            args.append(contentsOf: ["--config-dir", cfg])
+        }
+        if let tokenURL = try? discoveryStore.writeOneShotControlToken(controlKey) {
+            args.append(contentsOf: ["--control-key-file", tokenURL.path])
+        }
+        proc.arguments = args
+        try? proc.run()
+    }
+}

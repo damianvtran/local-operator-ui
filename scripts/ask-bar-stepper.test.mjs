@@ -1277,6 +1277,34 @@ test("unavailable, hidden, superseded, dismissed or locally settled Ask gestures
 	assert.equal(rig.calls.length, 0);
 });
 
+test("a timed digit pick carries focus only; the next arrow selects the tab without disturbing Other", async (t) => {
+	const rig = mountBrowserAsks(t, { projected: false });
+	await rig.flush();
+	const press = (key) => keyDown(document.activeElement, key);
+	rig.get("[data-ask-option]").focus();
+	press("1");
+	await act(async () => sleep(ASK_BAR_AUTO_ADVANCE_MS + 60));
+	assert.equal(counterText(rig.get("[data-lo-ask-bar]")), "2 / 3");
+	assert.equal(document.activeElement, rig.get("[data-ask-option]"));
+	assert.deepEqual(rig.reads, [], "focus carry is not a browser gesture");
+	assert.deepEqual(rig.calls, []);
+
+	press("ArrowLeft");
+	assert.equal(counterText(rig.get("[data-lo-ask-bar]")), "1 / 3");
+	assert.equal(document.activeElement, rig.get("[data-ask-option]"));
+	assert.equal(press("2").defaultPrevented, true);
+	const field = rig.get("textarea[data-ask-other]");
+	assert.equal(document.activeElement, field);
+	setInputValue(field, "Review separately");
+	await rig.flush();
+	await rig.project();
+	await rig.acknowledge(7);
+	assert.equal(rig.calls.length, 1);
+	assert.equal(document.activeElement, field);
+	assert.equal(field.value, "Review separately");
+	assert.deepEqual(rig.answers, []);
+});
+
 test("an answer-driven auto-advance and a cancelled projection wait cannot select their own tab", async (t) => {
 	const rig = mountBrowserAsks(t, { projected: false });
 	rig.focus("a-7");
@@ -1846,6 +1874,216 @@ test("useAskOpenPolicy auto-expands without stealing composer focus, remembers m
 });
 
 /* ---------------- Composer-safe keyboard scoping & panel.ask --------------- */
+
+const choices = {
+	id: "color",
+	question: "Choose color",
+	options: [{ label: "Red" }, { label: "Blue" }],
+};
+
+function mountChoices(t, questions, props = {}) {
+	const openRows = makeOpenRows([makeAsk("keyboard", questions)]);
+	const drafts = [];
+	const answers = [];
+	function Harness() {
+		const [draft, setDraft] = useState({});
+		const [expanded, setExpanded] = useState(true);
+		return createElement(AskBar, {
+			openRows,
+			expanded,
+			onSetExpanded: setExpanded,
+			drafts: { keyboard: draft },
+			onDraftChange: (_, next) => {
+				drafts.push(next);
+				setDraft(next);
+			},
+			onAnswer: (_, answer) => answers.push(answer),
+			...props,
+		});
+	}
+	const view = mount(createElement(Harness));
+	t.after(view.unmount);
+	const bar = view.host.querySelector("[data-lo-ask-bar]");
+	const press = (key, extra) => keyDown(document.activeElement, key, extra);
+	return { bar, drafts, answers, press };
+}
+
+test("AskBar caps match bare keys; Other focuses without replacing a radio pick or letting its pending advance fire", async (t) => {
+	const { bar, drafts, answers, press } = mountChoices(t, [choices, note]);
+	const rows = [...bar.querySelectorAll('[role="radio"]')];
+	assert.deepEqual(
+		rows.map((row) => row.getAttribute("aria-keyshortcuts")),
+		["1", "2", "3"],
+	);
+	for (const row of rows) {
+		assert.equal(
+			row.querySelector('[aria-hidden="true"] kbd')?.textContent,
+			row.getAttribute("aria-keyshortcuts"),
+		);
+	}
+	rows[0].focus();
+	press("2");
+	assert.deepEqual(drafts, [{ color: ["Blue"] }]);
+	assert.equal(press("3").defaultPrevented, true);
+	const field = bar.querySelector("textarea[data-ask-other]");
+	assert.ok(field);
+	assert.equal(document.activeElement, field);
+	assert.equal(rows[1].getAttribute("aria-checked"), "true");
+	assert.equal(rows[2].getAttribute("aria-checked"), "false");
+	assert.equal(press("1").defaultPrevented, false);
+	await act(async () => sleep(ASK_BAR_AUTO_ADVANCE_MS + 30));
+	assert.equal(counterText(bar), "1 / 2");
+	assert.deepEqual(drafts, [{ color: ["Blue"] }]);
+	setInputValue(field, "Red");
+	assert.equal(
+		rows[0].getAttribute("aria-checked"),
+		"false",
+		"matching text isn't a tick",
+	);
+	rows[0].focus();
+	press("1");
+	press("3");
+	const reopened = bar.querySelector("textarea[data-ask-other]");
+	assert.equal(document.activeElement, reopened);
+	assert.equal(reopened.value, "Red");
+	assert.equal(reopened.selectionStart, 3);
+	assert.equal(
+		rows[0].getAttribute("aria-checked"),
+		"true",
+		"reopening a remembered value is focus only",
+	);
+	assert.equal(drafts.length, 3);
+	assert.deepEqual(answers, []);
+});
+
+test("AskBar multi-select digits toggle; Other refocuses at the end without toggling or rewriting the draft", (t) => {
+	const { bar, drafts, press, answers } = mountChoices(t, [
+		{ ...choices, multi: true },
+	]);
+	const otherRow = bar.querySelector("[data-ask-option-other]");
+	const minimize = bar.querySelector("[data-lo-ask-bar-minimize]");
+	minimize.focus();
+	press("1");
+	assert.equal(
+		document.activeElement,
+		minimize,
+		"a pick from the header retains its arrow entry point",
+	);
+	press("ArrowDown");
+	assert.equal(document.activeElement.getAttribute("data-ask-option"), "Red");
+	press("2");
+	press("1");
+	press("3");
+	assert.deepEqual(
+		drafts.map((d) => d.color),
+		[["Red"], ["Red", "Blue"], ["Blue"]],
+	);
+	const field = bar.querySelector("textarea[data-ask-other]");
+	assert.ok(field);
+	assert.equal(document.activeElement, field);
+	setInputValue(field, "Indigo");
+	field.setSelectionRange(0, 2);
+	otherRow.focus();
+	press("3");
+	assert.equal(document.activeElement, field);
+	assert.deepEqual([field.selectionStart, field.selectionEnd], [6, 6]);
+	assert.deepEqual(drafts.at(-1).color, ["Blue", "Indigo"]);
+	assert.equal(drafts.length, 4);
+	clickEl(otherRow);
+	assert.equal(
+		bar.querySelector("textarea[data-ask-other]"),
+		null,
+		"pointer still toggles Other",
+	);
+	assert.deepEqual(drafts.at(-1).color, ["Blue"]);
+	assert.deepEqual(answers, []);
+});
+
+test("AskBar assigns 0 only once and falls back to O for Other after ten options", (t) => {
+	for (const length of [9, 10, 11]) {
+		const options = Array.from({ length }, (_, i) => ({
+			label: `Color ${i + 1}`,
+		}));
+		const { bar, drafts, press } = mountChoices(t, [{ ...choices, options }]);
+		bar.focus();
+		const otherRow = bar.querySelector("[data-ask-option-other]");
+		assert.equal(
+			otherRow.getAttribute("aria-keyshortcuts"),
+			length === 9 ? "0" : "O",
+		);
+		assert.equal(bar.querySelectorAll("kbd").length, Math.min(length, 10) + 1);
+		assert.equal(press("0").defaultPrevented, true);
+		if (length >= 10) {
+			assert.deepEqual(drafts, [{ color: ["Color 10"] }]);
+			assert.equal(press("o").defaultPrevented, true);
+		}
+		assert.equal(
+			document.activeElement,
+			bar.querySelector("textarea[data-ask-other]"),
+		);
+		assert.equal(drafts.length, length === 9 ? 0 : 1);
+	}
+});
+
+test("AskBar keeps keyboard focus through arrow navigation and delayed picks, but not after leaving the bar", async (t) => {
+	const { bar, drafts, press } = mountChoices(t, [
+		choices,
+		{ ...choices, id: "second", multi: true },
+	]);
+	bar.querySelector("[data-ask-option]").focus();
+	press("ArrowRight");
+	assert.equal(counterText(bar), "2 / 2");
+	press("ArrowLeft");
+	assert.equal(counterText(bar), "1 / 2");
+	press("2");
+	await act(async () => sleep(ASK_BAR_AUTO_ADVANCE_MS + 30));
+	assert.equal(counterText(bar), "2 / 2");
+	press("1");
+	assert.deepEqual(drafts.at(-1), { color: ["Blue"], second: ["Red"] });
+	press("1");
+	press("ArrowLeft");
+	press("1");
+	const composer = document.body.appendChild(
+		document.createElement("textarea"),
+	);
+	t.after(() => composer.remove());
+	composer.focus();
+	await act(async () => sleep(ASK_BAR_AUTO_ADVANCE_MS + 30));
+	assert.equal(counterText(bar), "2 / 2");
+	assert.equal(document.activeElement, composer);
+});
+
+test("AskBar ignores modified, repeated, composing, editable, overlay and inactive choice presses", (t) => {
+	const { bar, drafts, press } = mountChoices(t, [choices]);
+	bar.focus();
+	for (const flags of [
+		{ altKey: true },
+		{ shiftKey: true },
+		{ ctrlKey: true },
+		{ metaKey: true },
+		{ repeat: true },
+		{ isComposing: true },
+		{ keyCode: 229 },
+	]) {
+		for (const key of ["1", "3"])
+			assert.equal(press(key, flags).defaultPrevented, false);
+	}
+	for (const attribute of ["contenteditable", "role", "data-lo-ask-bar"]) {
+		const el = document.createElement("div");
+		el.setAttribute(attribute, attribute === "role" ? "dialog" : "true");
+		bar.appendChild(el);
+		assert.equal(keyDown(el, "1").defaultPrevented, false);
+		el.remove();
+	}
+	assert.deepEqual(drafts, []);
+	for (const props of [{ answering: true }, { expanded: false }]) {
+		const inactive = mountChoices(t, [choices], props);
+		assert.equal(inactive.bar.querySelector("[aria-keyshortcuts], kbd"), null);
+		assert.equal(keyDown(inactive.bar, "1").defaultPrevented, false);
+		assert.equal(keyDown(inactive.bar, "3").defaultPrevented, false);
+		assert.deepEqual(inactive.drafts, []);
+	}
+});
 
 test("keyboard shortcuts work strictly inside [data-lo-ask-bar], never steal composer keys, and Esc minimizes returning focus to composer", () => {
 	const openRows = makeOpenRows([

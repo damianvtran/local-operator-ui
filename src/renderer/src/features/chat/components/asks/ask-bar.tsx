@@ -13,7 +13,7 @@
  *   the memoized `<AskDeadlineLabel>` leaf so `<AskBar>` never re-renders at 1Hz.
  * - Secret values live strictly in ephemeral `secretsByAskId` React state (never
  *   in `askDrafts` or `localStorage`) and are wiped as soon as each ask settles.
- * - Keyboard shortcuts (`1–9`, arrows, `Enter`, `Escape`) bind strictly on the
+ * - Keyboard shortcuts (digits, `O`, arrows, `Enter`, `Escape`) bind strictly on the
  *   `[data-lo-ask-bar]` element — never on `window` — and stand down for editable
  *   inputs/textareas and portalled overlays so composer typing is never stolen.
  * - Borderless `bg-surface` ground-step card (`data-glass-panel="subtle"`, `rounded-md`,
@@ -207,6 +207,9 @@ function singleLinePreview(questionText: string): string {
 	return plain.length > 96 ? `${plain.slice(0, 95)}…` : plain;
 }
 
+const CHOICE_KEY = /^[0-9o]$/i;
+const CHOICE_ROW = "button:is([data-ask-option],[data-ask-option-other])";
+
 export const AskBar: FC<AskBarProps> = memo(
 	({
 		sessionId,
@@ -302,6 +305,7 @@ export const AskBar: FC<AskBarProps> = memo(
 		const rootRef = useRef<HTMLElement | null>(null);
 		const collapseRef = useRef<HTMLDivElement | null>(null);
 		const focusOtherRef = useRef<string | null>(null);
+		const focusOtherShortcut = useRef<(() => void) | null>(null);
 		const [pendingFocus, setPendingFocus] = useState<{
 			mode: "control" | "secret";
 			stepKey: string;
@@ -495,9 +499,9 @@ export const AskBar: FC<AskBarProps> = memo(
 		]);
 
 		/*
-		 * Land focus after the target step renders and the bar is expanded. Only
-		 * runs when an explicit user entry point armed `pendingFocus` —
-		 * auto-expanding on new ask arrival NEVER steals focus from the composer.
+		 * Land focus only for the addressed step or when carrying keyboard focus
+		 * from a choice. Auto-expansion on arrival must not take the composer’s
+		 * caret, and focus carry alone never selects a browser tab.
 		 */
 		useLayoutEffect(() => {
 			if (!pendingFocus || !expanded || !currentStep) return;
@@ -589,6 +593,18 @@ export const AskBar: FC<AskBarProps> = memo(
 			],
 		);
 
+		// Replacing a focused option otherwise strands the next digit on <body>.
+		// Recheck at transition time: focus may have left during the pick delay.
+		const moveToStep = useCallback((index: number, stepKey: string) => {
+			const active = document.activeElement;
+			if (
+				rootRef.current?.contains(active) &&
+				active?.matches(`${CHOICE_ROW}:focus-visible`)
+			)
+				setPendingFocus({ mode: "control", stepKey });
+			setStepCursor({ index, stepKey });
+		}, []);
+
 		// Only explicit navigation (including Enter) uses this path. A timed
 		// advance or retry moves the cursor without selecting a browser target.
 		const goToStep = useCallback(
@@ -597,12 +613,9 @@ export const AskBar: FC<AskBarProps> = memo(
 				if (steps.length === 0) return;
 				const clamped = Math.max(0, Math.min(nextIndex, steps.length - 1));
 				activateStep(steps[clamped]);
-				setStepCursor({
-					index: clamped,
-					stepKey: steps[clamped].stepKey,
-				});
+				moveToStep(clamped, steps[clamped].stepKey);
 			},
-			[activateStep, cancelAutoAdvance, steps],
+			[activateStep, cancelAutoAdvance, steps, moveToStep],
 		);
 
 		const handlePrev = useCallback(() => {
@@ -791,13 +804,14 @@ export const AskBar: FC<AskBarProps> = memo(
 						(step) => step.stepKey === targetStepKey,
 					);
 					if (liveIndex < 0) return;
-					setStepCursor({ index: liveIndex, stepKey: targetStepKey });
+					moveToStep(liveIndex, targetStepKey);
 				}, ASK_BAR_AUTO_ADVANCE_MS);
 			},
 			[
 				currentStep,
 				steps,
 				cancelAutoAdvance,
+				moveToStep,
 				drafts,
 				currentDraft,
 				safeStepIndex,
@@ -850,8 +864,15 @@ export const AskBar: FC<AskBarProps> = memo(
 		const handleKeyDown = useCallback(
 			(event: KeyboardEvent<HTMLElement>) => {
 				if (!expanded || !currentStep) return;
-				if (event.defaultPrevented || event.nativeEvent.isComposing) return;
-				if (pressLandsOnOverlay(event.target)) return;
+				if (
+					event.defaultPrevented ||
+					event.nativeEvent.isComposing ||
+					event.nativeEvent.keyCode === 229 ||
+					!(event.target instanceof Element) ||
+					event.target.closest("[data-lo-ask-bar]") !== event.currentTarget ||
+					pressLandsOnOverlay(event.target)
+				)
+					return;
 
 				if (event.key === "Escape") {
 					event.preventDefault();
@@ -864,15 +885,23 @@ export const AskBar: FC<AskBarProps> = memo(
 				if (event.metaKey || event.ctrlKey || event.altKey) return;
 				if (isEditableEventTarget(event.target)) return;
 
-				if (event.key >= "1" && event.key <= "9") {
-					const optionIndex = Number.parseInt(event.key, 10) - 1;
-					const buttons = rootRef.current?.querySelectorAll<HTMLButtonElement>(
-						"button[data-ask-option]:not([disabled])",
+				if (CHOICE_KEY.test(event.key)) {
+					if (event.shiftKey || event.repeat) return;
+					// Use the advertised key, not a second index calculation: Other
+					// owns the next digit or O, and disabled rows advertise nothing.
+					const row = event.currentTarget.querySelector<HTMLButtonElement>(
+						`${CHOICE_ROW}[aria-keyshortcuts="${event.key.toUpperCase()}"]:enabled`,
 					);
-					const targetButton = buttons?.[optionIndex];
-					if (targetButton) {
-						event.preventDefault();
-						targetButton.click();
+					if (!row) return;
+					event.preventDefault();
+					if (row.hasAttribute("data-ask-option-other")) {
+						cancelAutoAdvance();
+						focusOtherShortcut.current?.();
+					} else {
+						// Follow a pick within the list, but don't move a header or
+						// region anchor: Down from there still enters at the first row.
+						if (event.target.matches(CHOICE_ROW)) row.focus();
+						row.click();
 					}
 					return;
 				}
@@ -880,7 +909,7 @@ export const AskBar: FC<AskBarProps> = memo(
 				if (event.key === "ArrowUp" || event.key === "ArrowDown") {
 					const optionButtons = [
 						...(rootRef.current?.querySelectorAll<HTMLButtonElement>(
-							"button[data-ask-option]:not([disabled]), button[data-ask-option-other]:not([disabled])",
+							`${CHOICE_ROW}:enabled`,
 						) ?? []),
 					];
 					if (optionButtons.length === 0) return;
@@ -1299,6 +1328,9 @@ export const AskBar: FC<AskBarProps> = memo(
 								onAdvance={handleAdvanceFromField}
 								onSingleOptionPick={handleSingleOptionPick}
 								focusOtherRef={focusOtherRef}
+								focusOtherShortcut={
+									dictation.busy ? undefined : focusOtherShortcut
+								}
 								compactScrollBody
 							/>
 						</div>

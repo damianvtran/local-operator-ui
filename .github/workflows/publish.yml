@@ -512,6 +512,21 @@ jobs:
       # Cost: one extra Electron download and one extra `electron-vite build`
       # (~4 min) inside a 60 min budget. Signing and notarization run per bundle,
       # so both passes take the same profile and rendered entitlements.
+      - name: Build Local Operator Computer companion (macOS arm64 + x64)
+        run: |
+          APP_VERSION="$(node -p "require('./package.json').version")"
+          mkdir -p "$RUNNER_TEMP/computer-prebuilt/darwin-arm64" "$RUNNER_TEMP/computer-prebuilt/darwin-x64"
+          bash native/computer/macos/build-app.sh \
+            --arch arm64 \
+            --version "$APP_VERSION" \
+            --no-sign \
+            --out "$RUNNER_TEMP/computer-prebuilt/darwin-arm64/Local Operator Computer.app"
+          bash native/computer/macos/build-app.sh \
+            --arch x64 \
+            --version "$APP_VERSION" \
+            --no-sign \
+            --out "$RUNNER_TEMP/computer-prebuilt/darwin-x64/Local Operator Computer.app"
+
       - name: Build macOS app (arm64)
         # pnpm forwards a literal -- to electron-builder; the config must precede it.
         run: |
@@ -522,6 +537,7 @@ jobs:
           # Reuse the OS-independent `out/renderer/` downloaded from `npm-publish`
           # and compile only the arm64 V8 bytecode `out/main/index.jsc` + preload.
           LOCAL_OPERATOR_UI_MAIN_ONLY: 'true'
+          LOCAL_OPERATOR_COMPUTER_PREBUILT_DIR: ${{ runner.temp }}/computer-prebuilt
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_KEY_PASSWORD: ${{ secrets.MACOS_DEVID_APP_P12_PASSWORD }}
           # `scripts/notarize.js` (afterSign) notarizes this pass's app bundle with
@@ -561,6 +577,7 @@ jobs:
           # Reuse the OS-independent `out/renderer/` downloaded from `npm-publish`
           # and compile only the x64 V8 bytecode `out/main/index.jsc` + preload.
           LOCAL_OPERATOR_UI_MAIN_ONLY: 'true'
+          LOCAL_OPERATOR_COMPUTER_PREBUILT_DIR: ${{ runner.temp }}/computer-prebuilt
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_KEY_PASSWORD: ${{ secrets.MACOS_DEVID_APP_P12_PASSWORD }}
           # `scripts/notarize.js` (afterSign) notarizes this pass's app bundle with
@@ -790,11 +807,23 @@ jobs:
       # order two concurrent per-arch tasks happened to finish in. The 402 MB it
       # costs buys a correct architecture for both; removing it is a change to
       # `electron-updater`'s Windows path, not to this file. See docs/BUILD.md.
+      - name: Build Local Operator Computer companion (Windows x64 + arm64)
+        shell: bash
+        run: |
+          rustup target add x86_64-pc-windows-msvc aarch64-pc-windows-msvc
+          cargo test --locked --manifest-path native/computer/rust/Cargo.toml
+          cargo build --release --locked --manifest-path native/computer/rust/Cargo.toml --target x86_64-pc-windows-msvc
+          cargo build --release --locked --manifest-path native/computer/rust/Cargo.toml --target aarch64-pc-windows-msvc
+          mkdir -p "$RUNNER_TEMP/computer-prebuilt/win32-x64" "$RUNNER_TEMP/computer-prebuilt/win32-arm64"
+          cp native/computer/rust/target/x86_64-pc-windows-msvc/release/local-operator-computer.exe "$RUNNER_TEMP/computer-prebuilt/win32-x64/local-operator-computer.exe"
+          cp native/computer/rust/target/aarch64-pc-windows-msvc/release/local-operator-computer.exe "$RUNNER_TEMP/computer-prebuilt/win32-arm64/local-operator-computer.exe"
+
       - name: Build Windows app
         run: pnpm dist:win
         env:
           # Reuse the OS-independent `out/renderer/` downloaded from `npm-publish`.
           LOCAL_OPERATOR_UI_MAIN_ONLY: 'true'
+          LOCAL_OPERATOR_COMPUTER_PREBUILT_DIR: ${{ runner.temp }}/computer-prebuilt
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_LINK: ./certificate.p12
           CSC_KEY_PASSWORD: ${{ secrets.MACOS_DEVID_APP_P12_PASSWORD }}
@@ -819,6 +848,10 @@ jobs:
       - name: Verify the packaged app carries its bundled uv
         shell: bash
         run: bash scripts/require-report.sh "Bundled uv check" node scripts/verify-bundled-uv.mjs --dist dist --platform win32
+
+      - name: Verify the packaged app carries its bundled computer companion
+        shell: bash
+        run: bash scripts/require-report.sh "Computer companion check" node scripts/verify-computer-companion.mjs --dist dist --platform win32
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
@@ -938,6 +971,15 @@ jobs:
           bash scripts/require-report.sh "AppImage toolset" node scripts/appimage-update-info.mjs prepare-toolset --dir "$RUNNER_TEMP/appimage-tools"
           echo "APPIMAGE_TOOLS_PATH=$RUNNER_TEMP/appimage-tools" >> "$GITHUB_ENV"
 
+      - name: Build Local Operator Computer companion (Linux x64)
+        run: |
+          rustup target add x86_64-unknown-linux-gnu
+          cargo test --locked --manifest-path native/computer/rust/Cargo.toml
+          cargo build --release --locked --manifest-path native/computer/rust/Cargo.toml --target x86_64-unknown-linux-gnu
+          mkdir -p "$RUNNER_TEMP/computer-prebuilt/linux-x64"
+          cp native/computer/rust/target/x86_64-unknown-linux-gnu/release/local-operator-computer "$RUNNER_TEMP/computer-prebuilt/linux-x64/local-operator-computer"
+          chmod +x "$RUNNER_TEMP/computer-prebuilt/linux-x64/local-operator-computer"
+
       - name: Build Linux app
         # `APPIMAGE_TOOLS_PATH` arrives from the prepare step above through
         # `$GITHUB_ENV`; the AppImage it builds carries the update information.
@@ -945,6 +987,7 @@ jobs:
         env:
           # Reuse the OS-independent `out/renderer/` downloaded from `npm-publish`.
           LOCAL_OPERATOR_UI_MAIN_ONLY: 'true'
+          LOCAL_OPERATOR_COMPUTER_PREBUILT_DIR: ${{ runner.temp }}/computer-prebuilt
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VITE_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
           VITE_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
@@ -963,6 +1006,9 @@ jobs:
       # exists to refuse.
       - name: Verify the packaged app carries its bundled uv
         run: bash scripts/require-report.sh "Bundled uv check" node scripts/verify-bundled-uv.mjs --dist dist --platform linux
+
+      - name: Verify the packaged app carries its bundled computer companion
+        run: bash scripts/require-report.sh "Computer companion check" node scripts/verify-computer-companion.mjs --dist dist --platform linux
 
       # The AppImage's half of the update contract, asserted over the bytes
       # that will actually be attached: the built file carries the embedded

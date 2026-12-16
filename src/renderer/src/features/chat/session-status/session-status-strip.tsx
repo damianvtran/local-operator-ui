@@ -32,6 +32,7 @@ import type {
 	DraftResolution,
 } from "../draft-selection";
 import { ContextWheel } from "./context-wheel";
+import { type DraftDictation, dictationCost } from "./dictation-cost";
 import type { ContextReading } from "./session-context";
 import { contextReading, contextTooltipLines } from "./session-context";
 import { type SessionCostInput, sessionCost } from "./session-cost";
@@ -339,6 +340,9 @@ export type SessionStatusStripProps = {
 	costChannels?: boolean;
 	/** Only the composer knows when the live catalogue actually offers /usage. */
 	usageAvailable?: boolean;
+	/** A local receipt can precede both the draft preview and the first snapshot. */
+	draftTakes?: readonly DraftDictation[];
+	onViewDraftUsage?: () => void;
 	/**
 	 * This frontend MEASURES NO CONTEXT, so the context reading is withheld.
 	 *
@@ -1066,11 +1070,10 @@ export const SessionStatusStrip: FC<SessionStatusStripProps> = memo((props) => {
 	/*
 	 * A draft with no snapshot is a pane whose resolution has not answered yet,
 	 * which is a STATE rather than nothing to say (UX U3): it renders the pending
-	 * treatment, or the failure with its retry. Every other pane still renders
-	 * nothing without a snapshot, which is honest about a session that has not
-	 * reported.
+	 * treatment, or the failure with its retry. A local dictation receipt is
+	 * likewise a real reading even when the session has not reported yet.
 	 */
-	if (!frontend && !(draft && draftResolution)) {
+	if (!frontend && !(draft && draftResolution) && !props.draftTakes?.length) {
 		/*
 		 * THE READINGS THAT WERE DROPPED STILL SAY SO (task-17, U4). Every other
 		 * empty pane stays silent - a session that has not reported yet has
@@ -1119,6 +1122,8 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 	controlsThirdBox = false,
 	costChannels = false,
 	usageAvailable = true,
+	draftTakes,
+	onViewDraftUsage,
 	withholdContext = false,
 	contextReadOnly = false,
 	jobDuration,
@@ -1129,8 +1134,8 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 	/*
 	 * The dispatcher a reading may use, or `undefined` when nothing here opens.
 	 *
-	 * A draft has no session for a command to address — `slash-dispatch.ts`
-	 * refuses every picker destination without one — and a backend with the
+	 * A draft has no session for model, effort or context commands to
+	 * address (the machine-level usage panel is separate), and a backend with the
 	 * command surface off supplies none at all. Both render as labels; the copy
 	 * says which of the two it is, because the remedies differ.
 	 *
@@ -1222,9 +1227,21 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 		context_window: frontend?.context_window,
 		context_is_estimate: frontend?.context_is_estimate,
 	});
-	const cost = sessionCost(frontend ?? NO_SPEND, frontend?.last_usage, {
+	const liveCost = sessionCost(frontend ?? NO_SPEND, frontend?.last_usage, {
 		costChannels,
 	});
+	// A promoted draft and a published total can coexist for a frame. They
+	// describe overlapping spend: replace the receipt, never add them up.
+	const cost =
+		draftTakes?.length && (draft || !liveCost.text)
+			? (dictationCost(draftTakes) ?? liveCost)
+			: liveCost;
+	const isReceipt = "takes" in cost;
+	const viewUsage = sessionDispatch
+		? () => sessionDispatch({ name: "usage", args: "" })
+		: isReceipt
+			? onViewDraftUsage
+			: undefined;
 	/*
 	 * Active time: banked seconds plus the open turn, or `null` for a session
 	 * that has done nothing. A draft needs no branch here — its
@@ -2090,14 +2107,11 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 			{cost.text && (
 				<SessionCostPopover
 					cost={cost}
-					heldNote={held ? LAST_READING_NOTE() : undefined}
-					onViewUsage={
-						usageAvailable && sessionDispatch
-							? () => sessionDispatch({ name: "usage", args: "" })
-							: undefined
-					}
+					heldNote={held && !isReceipt ? LAST_READING_NOTE() : undefined}
+					onViewUsage={usageAvailable ? viewUsage : undefined}
 					className={cn(
 						READING_BUTTON,
+						isComposerDock && isReceipt && "composer-dock-dictation",
 						isComposerDock
 							? "composer-dock-cost"
 							: SHED_RUNGS.cost[

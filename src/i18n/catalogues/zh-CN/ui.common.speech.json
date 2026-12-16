@@ -14,5 +14,13 @@
 	"ui.common.speech.settings.checking": "正在检查此机器是否支持朗读……",
 	"ui.common.speech.settings.sign_in": "还无法朗读：运行/login radient登录，或在“模型提供商”部分保存提供商密钥",
 	"ui.common.speech.settings.unknown": "还无法朗读。登录Radient或保存提供商密钥后才能使用",
-	"ui.common.speech.settings.offline": "Local Operator已离线，目前无法朗读"
+	"ui.common.speech.settings.offline": "Local Operator已离线，目前无法朗读",
+	"ui.common.speech.voice_lock.no_target_speech": "仅检测到背景人声",
+	"ui.common.speech.voice_lock.insufficient_audio": "语音过短，无法验证声纹",
+	"ui.common.speech.voice_lock.ignored_background": "已忽略背景人声",
+	"ui.common.speech.voice_lock.degraded_warning": "Voice Lock不可用 — 未过滤听写",
+	"ui.common.speech.voice_lock.error_unavailable": "Voice Lock暂时不可用，因此未插入未过滤的听写内容。可重试或检查Voice Lock设置。",
+	"ui.common.speech.voice_lock.error_unacknowledged": "Voice Lock无法验证此响应的说话人过滤结果。检查Voice Lock设置或更新Local Operator。",
+	"ui.common.speech.voice_lock.error_personal_auth": "Voice Lock需要个人Radient登录。在“设置”中登录Radient，或切换Voice Lock模式。",
+	"ui.common.speech.voice_lock.error_profile_needed": "Voice Lock需要已校准的语音档案。在“设置”→“语音播报”中校准你的声音。"
 }

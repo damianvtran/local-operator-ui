@@ -1842,12 +1842,18 @@ export async function desktopMedia(
 		let declaredParams: Record<string, unknown> | undefined;
 		if (type.includes("application/json")) {
 			try {
-				const body = (await response.json()) as { detail?: unknown };
+				const body = (await response.json()) as {
+					detail?: unknown;
+					message?: unknown;
+					error?: unknown;
+					code?: unknown;
+					error_code?: unknown;
+				};
 				// The reload fence, forwarded raw by the development proxy (main's relay
 				// rewrites it already): read before the generic arms below.
 				if (isServeReloadFence(response.status, body))
 					declaredCode = DESKTOP_REFUSAL_CODE.serverUpdating;
-				const raw = body?.detail;
+				const raw = body?.detail ?? body?.message ?? body?.error;
 				if (typeof raw === "string") {
 					detail = raw;
 				} else if (typeof raw === "object" && raw !== null) {
@@ -1862,8 +1868,10 @@ export async function desktopMedia(
 					 */
 					const envelope = raw as {
 						code?: unknown;
+						error_code?: unknown;
 						text?: unknown;
 						message?: unknown;
+						error?: unknown;
 					};
 					if (typeof envelope.text === "string" && envelope.text.trim()) {
 						detail = envelope.text;
@@ -1872,9 +1880,20 @@ export async function desktopMedia(
 						envelope.message.trim()
 					) {
 						detail = envelope.message;
+					} else if (
+						typeof envelope.error === "string" &&
+						envelope.error.trim()
+					) {
+						detail = envelope.error;
 					}
-					if (typeof envelope.code === "string" && declaredCode === undefined)
+					if (typeof envelope.code === "string" && declaredCode === undefined) {
 						declaredCode = envelope.code;
+					} else if (
+						typeof envelope.error_code === "string" &&
+						declaredCode === undefined
+					) {
+						declaredCode = envelope.error_code;
+					}
 					const params = (raw as { params?: unknown }).params;
 					if (
 						typeof params === "object" &&
@@ -1882,6 +1901,11 @@ export async function desktopMedia(
 						!Array.isArray(params)
 					)
 						declaredParams = params as Record<string, unknown>;
+				}
+				if (declaredCode === undefined) {
+					if (typeof body?.code === "string") declaredCode = body.code;
+					else if (typeof body?.error_code === "string")
+						declaredCode = body.error_code;
 				}
 			} catch {
 				// Keep the generic detail.
@@ -1906,8 +1930,11 @@ export async function desktopMedia(
 			...(request.op.startsWith("voice.") && isVoiceRefusalCode(declaredCode)
 				? { voiceCode: declaredCode }
 				: {}),
-			// The upload's own refusal, as main's relay forwards it (dev-proxy twin).
-			...(request.op === "notification_sounds.upload" &&
+			// The upload/Voice Lock refusal code, as main's relay forwards it (dev-proxy twin).
+			...((request.op === "notification_sounds.upload" ||
+				request.op === "stt.transcribe" ||
+				request.op === "transcription.create" ||
+				request.op.startsWith("voice_profile.")) &&
 			declaredCode !== undefined
 				? {
 						refusal: {

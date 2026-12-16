@@ -600,7 +600,7 @@ test("inline UI decodes actions & preferences strictly, rejects malformed/disall
 	const actionsHtml = renderToStaticMarkup(
 		React.createElement(
 			InlineUiProvider,
-			{ onSendPrompt: () => {} },
+			{ onComposeReply: () => true },
 			React.createElement(InlineUiHost, { value: validActions }),
 		),
 	);
@@ -614,14 +614,14 @@ test("inline UI decodes actions & preferences strictly, rejects malformed/disall
 	const prefsHtml = renderToStaticMarkup(
 		React.createElement(
 			InlineUiProvider,
-			{ onSendPrompt: () => {} },
+			{ onComposeReply: () => true },
 			React.createElement(InlineUiHost, { value: validPreferences }),
 		),
 	);
 	assert.match(prefsHtml, /data-lo-inline-ui="preferences"/);
 	assert.match(prefsHtml, /role="radiogroup"/);
 	assert.match(prefsHtml, /aria-pressed="true"/);
-	assert.match(prefsHtml, /data-inline-preferences-submit=""/);
+	assert.match(prefsHtml, /data-inline-preferences-review=""/);
 });
 
 test("legacy Shepherd tour is removed and Settings guides users to Aida instead", () => {
@@ -1029,195 +1029,143 @@ test("F3: inline preferences rejects prototype/reserved field ids, multi default
 	assert.equal(formatPreferencesResponse(syntheticCard, {}), null);
 });
 
-test("F2 + D4: inline actions & preferences keep unsent state on false/rejection, show inline alert, and expose empty-submit hint + focus", async () => {
-	const dom = bootstrapDOM;
-	const container = dom.window.document.createElement("div");
-	dom.window.document.body.appendChild(container);
+test("inline cards stage editable replies and acknowledge only an accepted Send", async () => {
+	const container = document.createElement("div");
+	document.body.appendChild(container);
 	const root = createRoot(container);
-
-	try {
-		// 1. InlineActionsCard: false outcome -> stays unsent, renders alert, retry succeeds
-		let actionCalls = 0;
-		const actionsValue = {
-			type: "actions",
-			title: "Next steps",
-			items: [
-				{ label: "Route tile", target: "agents" },
-				{ label: "Ask Aida", prompt: "Help me set up a team." },
-			],
-		};
-		await act(async () => {
+	const staged = [];
+	const actionsValue = {
+		type: "actions",
+		title: "Next steps",
+		items: [
+			{ label: "Browse agents", target: "agents" },
+			{ label: "Open settings", target: "settings:general" },
+			{ label: "Ask Aida", prompt: "Help me set up a team." },
+			{ label: "Compare teams", prompt: "Compare the available teams." },
+		],
+	};
+	const preferences = {
+		type: "preferences",
+		title: "How you work",
+		description: "Preferences are saved in memory.",
+		fields: [
+			{ id: "role", label: "Role", kind: "text", placeholder: "Engineer" },
+			{
+				id: "style",
+				label: "Style",
+				kind: "single",
+				options: ["Concise", "Detailed"],
+			},
+			{
+				id: "focus",
+				label: "Focus",
+				kind: "multi",
+				options: ["Teams", "Workflows"],
+			},
+		],
+	};
+	const mount = (onComposeReply) =>
+		act(async () => {
 			root.render(
 				React.createElement(
 					InlineUiProvider,
-					{
-						onSendPrompt: async () => {
-							actionCalls += 1;
-							if (actionCalls === 1) return false;
-							if (actionCalls === 2) throw new Error("network failure");
-							return true;
-						},
-					},
+					{ onComposeReply },
 					React.createElement(InlineActionsCard, { value: actionsValue }),
+					React.createElement(InlinePreferencesCard, { value: preferences }),
 				),
 			);
 		});
-
-		// D4: routeUnavailable tile carries a title tooltip
-		const routeBtn = container.querySelector(
-			'[data-inline-action-kind="route"]',
-		);
-		assert.equal(routeBtn?.disabled, true);
-		assert.match(routeBtn?.getAttribute("title") ?? "", /unavailable/i);
-
-		const promptBtn = container.querySelector(
-			'[data-inline-action-kind="prompt"]',
-		);
-		assert.ok(promptBtn);
-
-		// First click -> returns false -> must NOT mark sent, must show alert
-		await act(async () => {
-			promptBtn.dispatchEvent(
-				new dom.window.MouseEvent("click", { bubbles: true }),
-			);
+	try {
+		await mount(undefined);
+		const query = (selector) => container.querySelector(selector);
+		assert.ok(query('[data-inline-action-kind="prompt"]').disabled);
+		assert.ok(query('[data-inline-answer="role"]').disabled);
+		assert.ok(query("[data-inline-preferences-review]").disabled);
+		assert.equal(query('input[type="text"],textarea'), null);
+		await mount((reply) => {
+			staged.push(reply);
+			return true;
 		});
-		assert.equal(promptBtn.getAttribute("data-inline-action-sent"), null);
-		assert.match(
-			container.querySelector('[role="alert"]')?.textContent ?? "",
-			/Your message wasn't sent\./,
-		);
-
-		// Second click -> rejects -> no unhandled rejection, stays unsent, shows alert
-		await act(async () => {
-			promptBtn.dispatchEvent(
-				new dom.window.MouseEvent("click", { bubbles: true }),
-			);
-		});
-		assert.equal(promptBtn.getAttribute("data-inline-action-sent"), null);
-		assert.match(
-			container.querySelector('[role="alert"]')?.textContent ?? "",
-			/Your message wasn't sent\./,
-		);
-
-		// Third click -> succeeds -> marks sent & clears alert
-		await act(async () => {
-			promptBtn.dispatchEvent(
-				new dom.window.MouseEvent("click", { bubbles: true }),
-			);
-		});
-		assert.equal(promptBtn.getAttribute("data-inline-action-sent"), "true");
-		assert.equal(container.querySelector('[role="alert"]'), null);
-
-		// 2. InlinePreferencesCard: empty submit reveals hint + focuses first control; false/reject stay editing with alert
-		let prefCalls = 0;
-		const prefsValue = {
-			type: "preferences",
-			title: "How you work",
-			fields: [
-				{ id: "role", label: "Role", kind: "text", placeholder: "Engineer" },
-				{
-					id: "style",
-					label: "Style",
-					kind: "single",
-					options: ["Concise", "Detailed"],
-				},
-			],
-		};
-		await act(async () => {
-			root.render(
-				React.createElement(
-					InlineUiProvider,
-					{
-						onSendPrompt: async () => {
-							prefCalls += 1;
-							if (prefCalls === 1) return false;
-							if (prefCalls === 2) throw new Error("send rejected");
-							return true;
-						},
-					},
-					React.createElement(InlinePreferencesCard, { value: prefsValue }),
-				),
-			);
-		});
-
-		const submitBtn = container.querySelector(
-			"[data-inline-preferences-submit]",
-		);
-		assert.ok(submitBtn);
+		// One native button per choice, with a single decorative trailing mark.
+		const actions = container.querySelector('[data-lo-inline-ui="actions"]');
 		assert.equal(
-			submitBtn.disabled,
+			actions.getAttribute("aria-labelledby"),
+			actions.querySelector("h3").id,
+		);
+		assert.equal(actions.hasAttribute("data-glass-panel"), false);
+		const buttons = [...actions.querySelectorAll("[data-inline-action-kind]")];
+		assert.deepEqual(
+			buttons.map((button) => button.dataset.inlineActionKind),
+			["route", "settings", "prompt", "prompt"],
+		);
+		for (const [index, button] of buttons.entries()) {
+			assert.equal(button.type, "button");
+			assert.ok(button.textContent.includes(actionsValue.items[index].label));
+			assert.equal(button.querySelectorAll("svg").length, 1);
+			assert.ok(button.lastElementChild.matches('svg[aria-hidden="true"]'));
+			assert.ok(button.lastElementChild.classList.contains("rtl:scale-x-[-1]"));
+			assert.equal(button.className.includes("opacity-"), false);
+		}
+		const [routeBtn, settingsBtn, promptBtn, otherPrompt] = buttons;
+		assert.equal(routeBtn.disabled, true);
+		assert.ok(routeBtn.classList.contains("text-ink-disabled"));
+		assert.ok(routeBtn.title.toLowerCase().includes("unavailable"));
+		await act(async () => promptBtn.click());
+		assert.equal(staged.length, 1);
+		assert.equal(staged[0].text, actionsValue.items[2].prompt);
+		assert.equal(promptBtn.dataset.inlineActionSent, undefined);
+		assert.equal(settingsBtn.disabled, false);
+		await act(async () => staged[0].onAccepted());
+		assert.equal(promptBtn.dataset.inlineActionSent, "true");
+		assert.equal(promptBtn.disabled, true);
+		assert.equal(otherPrompt.disabled, false);
+		assert.equal(
+			promptBtn.lastElementChild.classList.contains("rtl:scale-x-[-1]"),
 			false,
-			"D4: submit button must remain clickable when empty so emptyHintVisible is reachable",
 		);
-		await act(async () => {
-			submitBtn.dispatchEvent(
-				new dom.window.MouseEvent("click", { bubbles: true }),
-			);
-		});
-		assert.match(
-			container.querySelector("output")?.textContent ?? "",
-			/Answer at least one field/i,
+		const review = query("[data-inline-preferences-review]");
+		await act(async () => review.click());
+		assert.ok(container.textContent.includes("Answer at least one field"));
+		assert.equal(staged.length, 1);
+		await act(async () =>
+			query('input[type="radio"][value="Detailed"]').click(),
 		);
-		const textInput = container.querySelector('input[type="text"]');
+		await act(async () =>
+			query('[data-lo-inline-ui="preferences"] button[aria-pressed]').click(),
+		);
+		await act(async () => review.click());
+		const { sheet, card } = staged.at(-1);
 		assert.equal(
-			dom.window.document.activeElement,
-			textInput,
-			"D4: empty submit must focus the first enabled control",
+			formatPreferencesResponse(card, sheet.getState().values),
+			"How you work:\n- Style: Detailed\n- Focus: Teams",
 		);
-
-		// Fill text input, submit -> returns false -> stays editing with alert
-		await act(async () => {
-			const setter = Object.getOwnPropertyDescriptor(
-				dom.window.HTMLInputElement.prototype,
-				"value",
-			).set;
-			setter.call(textInput, "Staff engineer");
-			textInput.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-		});
-		await act(async () => {
-			submitBtn.dispatchEvent(
-				new dom.window.MouseEvent("click", { bubbles: true }),
-			);
-		});
-		assert.equal(
-			container
-				.querySelector("[data-inline-preferences-state]")
-				?.getAttribute("data-inline-preferences-state"),
-			"editing",
+		await act(async () => query('[data-inline-answer="role"]').click());
+		assert.equal(staged.at(-1).field.id, "role");
+		assert.equal(staged.at(-1).sheet, sheet);
+		assert.equal(staged.at(-1).source, staged[1].source);
+		assert.notEqual(staged.at(-1).source, staged[0].source);
+		await act(async () =>
+			sheet.setState(({ values }) => ({
+				values: { ...values, role: "Researcher" },
+				sending: true,
+			})),
 		);
-		assert.match(
-			container.querySelector('[role="alert"]')?.textContent ?? "",
-			/Your message wasn't sent\./,
+		assert.equal(review.disabled, true);
+		assert.equal(query('[data-inline-preferences-state="sent"]'), null);
+		await act(async () => sheet.setState({ sending: false, sent: true }));
+		assert.ok(
+			query('[data-inline-preferences-state="sent"]').textContent.includes(
+				"Role: Researcher",
+			),
 		);
-
-		// Submit again -> rejects -> stays editing with alert
-		await act(async () => {
-			submitBtn.dispatchEvent(
-				new dom.window.MouseEvent("click", { bubbles: true }),
-			);
-		});
-		assert.equal(
-			container
-				.querySelector("[data-inline-preferences-state]")
-				?.getAttribute("data-inline-preferences-state"),
-			"editing",
-		);
-		assert.match(
-			container.querySelector('[role="alert"]')?.textContent ?? "",
-			/Your message wasn't sent\./,
-		);
-
-		// Third submit -> succeeds -> transitions to sent
-		await act(async () => {
-			submitBtn.dispatchEvent(
-				new dom.window.MouseEvent("click", { bubbles: true }),
-			);
-		});
-		assert.equal(
-			container
-				.querySelector("[data-inline-preferences-state]")
-				?.getAttribute("data-inline-preferences-state"),
-			"sent",
+		assert.ok(container.textContent.includes(preferences.description));
+		await act(async () => query("[data-inline-preferences-edit]").click());
+		assert.equal(staged.at(-1).sheet, sheet);
+		assert.equal(sheet.getState().sent, false);
+		assert.ok(
+			query('[data-inline-answer="role"]').textContent.includes(
+				"Change answer",
+			),
 		);
 	} finally {
 		await act(async () => root.unmount());
@@ -1455,18 +1403,7 @@ test("D1/D2/D3/D5/D6/D8/D9/D11: installer scrollability, valid Tailwind tokens, 
 		true,
 	);
 
-	// D3 + D6 + D9: InlineActionsCard & InlinePreferencesCard tokens, container query, glass, zero opacity on disabled
-	const actionsSrc = source(
-		"src/renderer/src/features/chat/canonical/inline-ui-actions-card.tsx",
-	);
-	assert.match(actionsSrc, /data-glass-panel="subtle"/);
-	assert.match(actionsSrc, /@container/);
-	assert.match(actionsSrc, /@\[460px\]:grid-cols-2/);
-	assert.match(actionsSrc, /bg-accent-wash/);
-	assert.match(actionsSrc, /border-control/);
-	assert.match(actionsSrc, /rtl:scale-x-\[-1\]/);
-	assert.doesNotMatch(actionsSrc, /opacity-(60|65|90)/);
-
+	// Preferences remain a form surface. Action rows are exercised in the DOM above.
 	const prefsSrc = source(
 		"src/renderer/src/features/chat/canonical/inline-ui-preferences-card.tsx",
 	);

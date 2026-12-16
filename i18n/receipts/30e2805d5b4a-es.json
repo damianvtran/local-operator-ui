@@ -1,0 +1,41 @@
+{
+	"auditor": "i18n-auditor",
+	"session": "9c6fec650a05",
+	"job_id": "30e2805d5b4a",
+	"model": "openai/gpt-6.3-astra",
+	"instance": "30e2805d5b4a-es",
+	"date": "2026-12-15",
+	"locale": "es",
+	"base": "5bfddb05fd9638bbb479abcfb51abf8155d4bd29",
+	"translator": {
+		"agent": "i18n-translator",
+		"job_id": "8503643268ec",
+		"model": "openai/gpt-6.3-astra",
+		"date": "2026-12-15"
+	},
+	"independence": "Separate auditor and translator jobs. One consolidated audit across seven locales; no catalogue edits by the auditor.",
+	"scope": "Source-copy audit of the noninteractive divider between inherited history and the first new user message in a fork. No rendered fit claim.",
+	"references": {
+		"glossary": "local-operator/i18n/glossary.md",
+		"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+		"style_guide": "local-operator/i18n/style-guides/es.md",
+		"style_guide_sha256": "77b9227213802d14c74d4298d6b346ad842bbf2a5ca3b9d46fc6144430d26c3e"
+	},
+	"namespace": "ui.chat.fork_point",
+	"audited_keys": [
+		"ui.chat.fork_point.label"
+	],
+	"paths": {
+		"en": "src/i18n/catalogues/en/ui.chat.fork_point.json",
+		"en_context": "src/i18n/catalogues/en/ui.chat.fork_point.context.json",
+		"es": "src/i18n/catalogues/es/ui.chat.fork_point.json"
+	},
+	"sha256": {
+		"en": "9d2b1b337492538a7e0b174758825595b2bbf9bc47bc1ad93a695e5f5f59e611",
+		"en_context": "3cca3d4a7214e20401e9f8eb3f0af04e6bb8577a4bc82823d29d54fbfc9c0263",
+		"es": "79d2b710d5934b8041286846d5da5887177837788078347d9addf4685d9c12af"
+	},
+	"note": "The preterite marks the split at this point, distinct from the infinitive Bifurcar action.",
+	"status": "passed",
+	"findings": []
+}

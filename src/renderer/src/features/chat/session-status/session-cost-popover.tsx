@@ -27,12 +27,14 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { type dictationCost, dictationName } from "./dictation-cost";
 import {
 	type ChannelBreakdownRow,
 	type FundingSource,
 	type SessionCost,
 	UNPRICEABLE_TEXT,
 	childAmount,
+	microUsdText,
 } from "./session-cost";
 
 // The dollar values describe usage, including the value of work that was
@@ -61,16 +63,22 @@ const funding = {
 const row = "grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-3";
 const money = "font-mono text-mono-sm tabular-nums";
 
-type Detail = Pick<ChannelBreakdownRow, "name" | "amount">;
+type Detail = Pick<ChannelBreakdownRow, "name" | "amount"> &
+	Partial<Pick<ChannelBreakdownRow, "channel" | "basis">>;
 
 function DetailGroup({ title, rows }: { title: string; rows?: Detail[] }) {
 	if (!rows?.length) return null;
 	return (
 		<section className="flex flex-col gap-1">
 			<h3 className="font-medium text-ink">{title}</h3>
-			{rows.map(({ name, amount }, index) => (
+			{rows.map(({ name, amount, channel, basis }, index) => (
 				<div key={`${index}:${name}`} className={row}>
-					<span className="[overflow-wrap:anywhere]">{name}</span>
+					<span className="[overflow-wrap:anywhere]">
+						{name}
+						{channel === "stt" && basis && (
+							<span className="block text-ink-muted">{basis}</span>
+						)}
+					</span>
 					<bdi className={money}>{amount}</bdi>
 				</div>
 			))}
@@ -78,10 +86,13 @@ function DetailGroup({ title, rows }: { title: string; rows?: Detail[] }) {
 	);
 }
 
-function CostSummary({ cost }: { cost: SessionCost }) {
-	const { channels } = cost;
+function CostSummary({ cost }: Pick<Props, "cost">) {
+	const draft = "takes" in cost;
+	const channels = draft ? undefined : cost.channels;
 	const unpriced = cost.text.startsWith(UNPRICEABLE_TEXT);
-	const { funding: sources = [], toolsAmount } = channels ?? {};
+	const { funding: sources = [], toolsAmount } = draft
+		? cost
+		: (channels ?? {});
 	const mixed = sources.length > 1;
 	return (
 		<>
@@ -104,7 +115,7 @@ function CostSummary({ cost }: { cost: SessionCost }) {
 					)}
 				</p>
 			)}
-			{mixed && (
+			{mixed && sources.every(({ micro }) => Number.isSafeInteger(micro)) && (
 				// Weight the same validated rows as the legend by exact micro-USD,
 				// not rounded strings. No minimum width that exaggerates tiny shares.
 				<div aria-hidden="true" className="flex h-1 shrink-0">
@@ -147,21 +158,21 @@ function CostSummary({ cost }: { cost: SessionCost }) {
 					</div>
 				);
 			})}
-			{!sources.length && !unpriced && cost.total !== 0 && (
+			{!draft && !sources.length && !unpriced && cost.total !== 0 && (
 				<p className="text-ink-muted">
 					{t("ui.chat.session_spend.popup.unknown")}
 				</p>
 			)}
 			{/* A recovered tool record can predate the tracking marker. Never
 			    call a reading with that subtotal model-only. */}
-			{!channels?.tracked && toolsAmount === undefined && (
+			{!draft && !channels?.tracked && toolsAmount === undefined && (
 				<p className="text-meta text-ink-muted">
 					{t("ui.chat.session_spend.popup.models_only")}
 				</p>
 			)}
 			{(unpriced
 				? toolsAmount !== null
-				: cost.isFloor || cost.knowledge === "unknown") && (
+				: cost.isFloor || (!draft && cost.knowledge === "unknown")) && (
 				<p className="text-meta text-ink-muted">
 					{unpriced
 						? t("ui.chat.session_spend.popup.unpriced")
@@ -172,8 +183,61 @@ function CostSummary({ cost }: { cost: SessionCost }) {
 	);
 }
 
+type DictationCost = NonNullable<ReturnType<typeof dictationCost>>;
+
+function DictationDetails({ cost }: { cost: DictationCost }) {
+	return (
+		<section className="flex flex-col gap-2">
+			<h3 className="font-medium text-ink">
+				{t("ui.chat.session_spend.dictation.title")}
+			</h3>
+			{cost.takes.map((take) => {
+				const covered = take.funding === "subscription";
+				const amount =
+					take.micro === null ? null : microUsdText(take.micro, true);
+				const [Icon, label] = funding[take.funding];
+				return (
+					<div key={take.recordId} className="flex flex-col gap-0.5 text-meta">
+						<div className={row}>
+							<bdi>{dictationName(take)}</bdi>
+							<bdi className={money}>
+								{covered
+									? t("ui.chat.session_spend.basis.included")
+									: (amount ?? UNPRICEABLE_TEXT)}
+							</bdi>
+						</div>
+						<div className="flex items-start gap-1 text-ink-muted">
+							<Icon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+							<div>
+								{t(label)}
+								{covered && amount && (
+									<div>
+										{t(
+											"ui.chat.session_spend.summary.basis_amount_api_equivalent",
+											{
+												label: t("ui.chat.session_spend.basis.included"),
+												amount: isolateLtr(amount),
+											},
+										)}
+									</div>
+								)}
+								{!covered && !amount && (
+									<div>{t("ui.chat.session_spend.popup.unpriced")}</div>
+								)}
+								{!covered && amount && take.estimated && (
+									<div>{t("ui.chat.session_spend.popup.estimated")}</div>
+								)}
+							</div>
+						</div>
+					</div>
+				);
+			})}
+		</section>
+	);
+}
+
 type Props = {
-	cost: SessionCost;
+	cost: SessionCost | DictationCost;
 	className: string;
 	heldNote?: string;
 	onViewUsage?: () => void;
@@ -183,8 +247,8 @@ function CostContents({
 	cost,
 	heldNote,
 	action,
-}: Pick<Props, "cost" | "heldNote"> & { action: ReactNode }) {
-	const { channels } = cost;
+}: { cost: Props["cost"]; heldNote?: string; action: ReactNode }) {
+	const channels = "takes" in cost ? undefined : cost.channels;
 	const { byAgent = [], bySource } = channels?.breakdown ?? {};
 	const child = channels && childAmount(channels);
 	const agents =
@@ -194,7 +258,12 @@ function CostContents({
 					{ name: t("ui.chat.overview.section.subagents"), amount: child },
 				]
 			: byAgent;
-	const hasDetails = agents.length || bySource?.length || channels?.rows.length;
+	const hasDetails = Boolean(
+		"takes" in cost ||
+			agents.length ||
+			bySource?.length ||
+			channels?.rows.length,
+	);
 
 	const [expanded, setExpanded] = useState(false);
 	const scroll = useRef<HTMLDivElement>(null);
@@ -219,9 +288,10 @@ function CostContents({
 			>
 				<CostSummary cost={cost} />
 				{heldNote && <p className="text-ink-muted text-meta">{heldNote}</p>}
-				{expanded && (
+				{expanded && hasDetails && (
 					<div ref={details} className="flex flex-col gap-2 text-meta">
 						<div aria-hidden="true" className="divider-inset h-px" />
+						{"takes" in cost && <DictationDetails cost={cost} />}
 						<DetailGroup
 							title={t("ui.chat.session_spend.popup.agents")}
 							rows={agents}
@@ -269,6 +339,18 @@ export function SessionCostPopover({
 	const trigger = useRef<HTMLButtonElement>(null);
 	const panel = useRef<HTMLDivElement>(null);
 	const usage = useRef<HTMLButtonElement>(null);
+	const focused = useRef<HTMLElement | null>(null);
+	const open = mode !== null && mode !== "waiting";
+	// A model-only total removes Breakdown and can remount View usage outside
+	// the disclosure. Recover only focus lost with that DOM, never a hover
+	// preview or a reader who already moved to another control.
+	useLayoutEffect(() => {
+		if (!open) focused.current = null;
+		if (!focused.current || focused.current.isConnected) return;
+		focused.current = null;
+		if (document.activeElement === document.body)
+			(usage.current ?? panel.current)?.focus({ preventScroll: true });
+	});
 	// Only a pointer preview waits for intent. Leaving or activating the
 	// trigger cancels the wait; crossing back from the panel never restarts it.
 	useEffect(() => {
@@ -340,7 +422,7 @@ export function SessionCostPopover({
 	);
 	return (
 		<Popover
-			open={mode !== null && mode !== "waiting"}
+			open={open}
 			onOpenChange={(open) => setMode(open ? "active" : null)}
 		>
 			<PopoverTrigger
@@ -373,6 +455,9 @@ export function SessionCostPopover({
 				onPointerEnter={enter}
 				onPointerLeave={leave}
 				onWheel={(event) => event.stopPropagation()}
+				onFocusCapture={(event) => {
+					focused.current = event.target;
+				}}
 				onOpenAutoFocus={(event) => {
 					if (mode === "hover") event.preventDefault();
 					else if (usage.current) {

@@ -43,8 +43,9 @@ import type {
 import { apiConfig } from "@shared/config";
 import { useQuery } from "@tanstack/react-query";
 
-/** The hub's own page size for this surface, the agent grid's number. */
-export const PUBLIC_TEAMS_PER_PAGE = 12;
+/** Search and recommendations see only the fetched page. Use the Hub's maximum
+ * for these brief-free rows so newer listings don't displace starter teams. */
+export const PUBLIC_TEAMS_PER_PAGE = 100;
 
 export const publicTeamKeys = {
 	all: ["public-teams"] as const,

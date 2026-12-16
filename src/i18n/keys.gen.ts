@@ -83,6 +83,7 @@ import enUiChatDialogs from "./catalogues/en/ui.chat.dialogs.json";
 import enUiChatDirectory from "./catalogues/en/ui.chat.directory.json";
 import enUiChatDraftTarget from "./catalogues/en/ui.chat.draft_target.json";
 import enUiChatFastMode from "./catalogues/en/ui.chat.fast_mode.json";
+import enUiChatForkPoint from "./catalogues/en/ui.chat.fork_point.json";
 import enUiChatHeader from "./catalogues/en/ui.chat.header.json";
 import enUiChatHeaderMenu from "./catalogues/en/ui.chat.header_menu.json";
 import enUiChatInlineChart from "./catalogues/en/ui.chat.inline_chart.json";
@@ -139,6 +140,7 @@ import enUiCommonTime from "./catalogues/en/ui.common.time.json";
 import enUiCommonUpdates from "./catalogues/en/ui.common.updates.json";
 import enUiCommonViewer from "./catalogues/en/ui.common.viewer.json";
 import enUiCommunity from "./catalogues/en/ui.community.json";
+import enUiComputer from "./catalogues/en/ui.computer.json";
 import enUiConsoleErrors from "./catalogues/en/ui.console.errors.json";
 import enUiConsole from "./catalogues/en/ui.console.json";
 import enUiGuard from "./catalogues/en/ui.guard.json";
@@ -288,6 +290,7 @@ import esUiChatDialogs from "./catalogues/es/ui.chat.dialogs.json";
 import esUiChatDirectory from "./catalogues/es/ui.chat.directory.json";
 import esUiChatDraftTarget from "./catalogues/es/ui.chat.draft_target.json";
 import esUiChatFastMode from "./catalogues/es/ui.chat.fast_mode.json";
+import esUiChatForkPoint from "./catalogues/es/ui.chat.fork_point.json";
 import esUiChatHeader from "./catalogues/es/ui.chat.header.json";
 import esUiChatHeaderMenu from "./catalogues/es/ui.chat.header_menu.json";
 import esUiChatInlineChart from "./catalogues/es/ui.chat.inline_chart.json";
@@ -344,6 +347,7 @@ import esUiCommonTime from "./catalogues/es/ui.common.time.json";
 import esUiCommonUpdates from "./catalogues/es/ui.common.updates.json";
 import esUiCommonViewer from "./catalogues/es/ui.common.viewer.json";
 import esUiCommunity from "./catalogues/es/ui.community.json";
+import esUiComputer from "./catalogues/es/ui.computer.json";
 import esUiConsoleErrors from "./catalogues/es/ui.console.errors.json";
 import esUiConsole from "./catalogues/es/ui.console.json";
 import esUiGuard from "./catalogues/es/ui.guard.json";
@@ -493,6 +497,7 @@ import frUiChatDialogs from "./catalogues/fr/ui.chat.dialogs.json";
 import frUiChatDirectory from "./catalogues/fr/ui.chat.directory.json";
 import frUiChatDraftTarget from "./catalogues/fr/ui.chat.draft_target.json";
 import frUiChatFastMode from "./catalogues/fr/ui.chat.fast_mode.json";
+import frUiChatForkPoint from "./catalogues/fr/ui.chat.fork_point.json";
 import frUiChatHeader from "./catalogues/fr/ui.chat.header.json";
 import frUiChatHeaderMenu from "./catalogues/fr/ui.chat.header_menu.json";
 import frUiChatInlineChart from "./catalogues/fr/ui.chat.inline_chart.json";
@@ -549,6 +554,7 @@ import frUiCommonTime from "./catalogues/fr/ui.common.time.json";
 import frUiCommonUpdates from "./catalogues/fr/ui.common.updates.json";
 import frUiCommonViewer from "./catalogues/fr/ui.common.viewer.json";
 import frUiCommunity from "./catalogues/fr/ui.community.json";
+import frUiComputer from "./catalogues/fr/ui.computer.json";
 import frUiConsoleErrors from "./catalogues/fr/ui.console.errors.json";
 import frUiConsole from "./catalogues/fr/ui.console.json";
 import frUiGuard from "./catalogues/fr/ui.guard.json";
@@ -698,6 +704,7 @@ import hiUiChatDialogs from "./catalogues/hi/ui.chat.dialogs.json";
 import hiUiChatDirectory from "./catalogues/hi/ui.chat.directory.json";
 import hiUiChatDraftTarget from "./catalogues/hi/ui.chat.draft_target.json";
 import hiUiChatFastMode from "./catalogues/hi/ui.chat.fast_mode.json";
+import hiUiChatForkPoint from "./catalogues/hi/ui.chat.fork_point.json";
 import hiUiChatHeader from "./catalogues/hi/ui.chat.header.json";
 import hiUiChatHeaderMenu from "./catalogues/hi/ui.chat.header_menu.json";
 import hiUiChatInlineChart from "./catalogues/hi/ui.chat.inline_chart.json";
@@ -754,6 +761,7 @@ import hiUiCommonTime from "./catalogues/hi/ui.common.time.json";
 import hiUiCommonUpdates from "./catalogues/hi/ui.common.updates.json";
 import hiUiCommonViewer from "./catalogues/hi/ui.common.viewer.json";
 import hiUiCommunity from "./catalogues/hi/ui.community.json";
+import hiUiComputer from "./catalogues/hi/ui.computer.json";
 import hiUiConsoleErrors from "./catalogues/hi/ui.console.errors.json";
 import hiUiConsole from "./catalogues/hi/ui.console.json";
 import hiUiGuard from "./catalogues/hi/ui.guard.json";
@@ -903,6 +911,7 @@ import ruUiChatDialogs from "./catalogues/ru/ui.chat.dialogs.json";
 import ruUiChatDirectory from "./catalogues/ru/ui.chat.directory.json";
 import ruUiChatDraftTarget from "./catalogues/ru/ui.chat.draft_target.json";
 import ruUiChatFastMode from "./catalogues/ru/ui.chat.fast_mode.json";
+import ruUiChatForkPoint from "./catalogues/ru/ui.chat.fork_point.json";
 import ruUiChatHeader from "./catalogues/ru/ui.chat.header.json";
 import ruUiChatHeaderMenu from "./catalogues/ru/ui.chat.header_menu.json";
 import ruUiChatInlineChart from "./catalogues/ru/ui.chat.inline_chart.json";
@@ -959,6 +968,7 @@ import ruUiCommonTime from "./catalogues/ru/ui.common.time.json";
 import ruUiCommonUpdates from "./catalogues/ru/ui.common.updates.json";
 import ruUiCommonViewer from "./catalogues/ru/ui.common.viewer.json";
 import ruUiCommunity from "./catalogues/ru/ui.community.json";
+import ruUiComputer from "./catalogues/ru/ui.computer.json";
 import ruUiConsoleErrors from "./catalogues/ru/ui.console.errors.json";
 import ruUiConsole from "./catalogues/ru/ui.console.json";
 import ruUiGuard from "./catalogues/ru/ui.guard.json";
@@ -1108,6 +1118,7 @@ import urUiChatDialogs from "./catalogues/ur/ui.chat.dialogs.json";
 import urUiChatDirectory from "./catalogues/ur/ui.chat.directory.json";
 import urUiChatDraftTarget from "./catalogues/ur/ui.chat.draft_target.json";
 import urUiChatFastMode from "./catalogues/ur/ui.chat.fast_mode.json";
+import urUiChatForkPoint from "./catalogues/ur/ui.chat.fork_point.json";
 import urUiChatHeader from "./catalogues/ur/ui.chat.header.json";
 import urUiChatHeaderMenu from "./catalogues/ur/ui.chat.header_menu.json";
 import urUiChatInlineChart from "./catalogues/ur/ui.chat.inline_chart.json";
@@ -1164,6 +1175,7 @@ import urUiCommonTime from "./catalogues/ur/ui.common.time.json";
 import urUiCommonUpdates from "./catalogues/ur/ui.common.updates.json";
 import urUiCommonViewer from "./catalogues/ur/ui.common.viewer.json";
 import urUiCommunity from "./catalogues/ur/ui.community.json";
+import urUiComputer from "./catalogues/ur/ui.computer.json";
 import urUiConsoleErrors from "./catalogues/ur/ui.console.errors.json";
 import urUiConsole from "./catalogues/ur/ui.console.json";
 import urUiGuard from "./catalogues/ur/ui.guard.json";
@@ -1313,6 +1325,7 @@ import viUiChatDialogs from "./catalogues/vi/ui.chat.dialogs.json";
 import viUiChatDirectory from "./catalogues/vi/ui.chat.directory.json";
 import viUiChatDraftTarget from "./catalogues/vi/ui.chat.draft_target.json";
 import viUiChatFastMode from "./catalogues/vi/ui.chat.fast_mode.json";
+import viUiChatForkPoint from "./catalogues/vi/ui.chat.fork_point.json";
 import viUiChatHeader from "./catalogues/vi/ui.chat.header.json";
 import viUiChatHeaderMenu from "./catalogues/vi/ui.chat.header_menu.json";
 import viUiChatInlineChart from "./catalogues/vi/ui.chat.inline_chart.json";
@@ -1369,6 +1382,7 @@ import viUiCommonTime from "./catalogues/vi/ui.common.time.json";
 import viUiCommonUpdates from "./catalogues/vi/ui.common.updates.json";
 import viUiCommonViewer from "./catalogues/vi/ui.common.viewer.json";
 import viUiCommunity from "./catalogues/vi/ui.community.json";
+import viUiComputer from "./catalogues/vi/ui.computer.json";
 import viUiConsoleErrors from "./catalogues/vi/ui.console.errors.json";
 import viUiConsole from "./catalogues/vi/ui.console.json";
 import viUiGuard from "./catalogues/vi/ui.guard.json";
@@ -1518,6 +1532,7 @@ import zhCNUiChatDialogs from "./catalogues/zh-CN/ui.chat.dialogs.json";
 import zhCNUiChatDirectory from "./catalogues/zh-CN/ui.chat.directory.json";
 import zhCNUiChatDraftTarget from "./catalogues/zh-CN/ui.chat.draft_target.json";
 import zhCNUiChatFastMode from "./catalogues/zh-CN/ui.chat.fast_mode.json";
+import zhCNUiChatForkPoint from "./catalogues/zh-CN/ui.chat.fork_point.json";
 import zhCNUiChatHeader from "./catalogues/zh-CN/ui.chat.header.json";
 import zhCNUiChatHeaderMenu from "./catalogues/zh-CN/ui.chat.header_menu.json";
 import zhCNUiChatInlineChart from "./catalogues/zh-CN/ui.chat.inline_chart.json";
@@ -1574,6 +1589,7 @@ import zhCNUiCommonTime from "./catalogues/zh-CN/ui.common.time.json";
 import zhCNUiCommonUpdates from "./catalogues/zh-CN/ui.common.updates.json";
 import zhCNUiCommonViewer from "./catalogues/zh-CN/ui.common.viewer.json";
 import zhCNUiCommunity from "./catalogues/zh-CN/ui.community.json";
+import zhCNUiComputer from "./catalogues/zh-CN/ui.computer.json";
 import zhCNUiConsoleErrors from "./catalogues/zh-CN/ui.console.errors.json";
 import zhCNUiConsole from "./catalogues/zh-CN/ui.console.json";
 import zhCNUiGuard from "./catalogues/zh-CN/ui.guard.json";
@@ -1726,6 +1742,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiChatDirectory,
 	...enUiChatDraftTarget,
 	...enUiChatFastMode,
+	...enUiChatForkPoint,
 	...enUiChatHeader,
 	...enUiChatHeaderMenu,
 	...enUiChatInlineChart,
@@ -1782,6 +1799,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiCommonUpdates,
 	...enUiCommonViewer,
 	...enUiCommunity,
+	...enUiComputer,
 	...enUiConsoleErrors,
 	...enUiConsole,
 	...enUiGuard,
@@ -1939,6 +1957,7 @@ export const bundledCatalogues: Readonly<
 		...esUiChatDirectory,
 		...esUiChatDraftTarget,
 		...esUiChatFastMode,
+		...esUiChatForkPoint,
 		...esUiChatHeader,
 		...esUiChatHeaderMenu,
 		...esUiChatInlineChart,
@@ -1995,6 +2014,7 @@ export const bundledCatalogues: Readonly<
 		...esUiCommonUpdates,
 		...esUiCommonViewer,
 		...esUiCommunity,
+		...esUiComputer,
 		...esUiConsoleErrors,
 		...esUiConsole,
 		...esUiGuard,
@@ -2146,6 +2166,7 @@ export const bundledCatalogues: Readonly<
 		...frUiChatDirectory,
 		...frUiChatDraftTarget,
 		...frUiChatFastMode,
+		...frUiChatForkPoint,
 		...frUiChatHeader,
 		...frUiChatHeaderMenu,
 		...frUiChatInlineChart,
@@ -2202,6 +2223,7 @@ export const bundledCatalogues: Readonly<
 		...frUiCommonUpdates,
 		...frUiCommonViewer,
 		...frUiCommunity,
+		...frUiComputer,
 		...frUiConsoleErrors,
 		...frUiConsole,
 		...frUiGuard,
@@ -2353,6 +2375,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiChatDirectory,
 		...hiUiChatDraftTarget,
 		...hiUiChatFastMode,
+		...hiUiChatForkPoint,
 		...hiUiChatHeader,
 		...hiUiChatHeaderMenu,
 		...hiUiChatInlineChart,
@@ -2409,6 +2432,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiCommonUpdates,
 		...hiUiCommonViewer,
 		...hiUiCommunity,
+		...hiUiComputer,
 		...hiUiConsoleErrors,
 		...hiUiConsole,
 		...hiUiGuard,
@@ -2560,6 +2584,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiChatDirectory,
 		...ruUiChatDraftTarget,
 		...ruUiChatFastMode,
+		...ruUiChatForkPoint,
 		...ruUiChatHeader,
 		...ruUiChatHeaderMenu,
 		...ruUiChatInlineChart,
@@ -2616,6 +2641,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiCommonUpdates,
 		...ruUiCommonViewer,
 		...ruUiCommunity,
+		...ruUiComputer,
 		...ruUiConsoleErrors,
 		...ruUiConsole,
 		...ruUiGuard,
@@ -2767,6 +2793,7 @@ export const bundledCatalogues: Readonly<
 		...urUiChatDirectory,
 		...urUiChatDraftTarget,
 		...urUiChatFastMode,
+		...urUiChatForkPoint,
 		...urUiChatHeader,
 		...urUiChatHeaderMenu,
 		...urUiChatInlineChart,
@@ -2823,6 +2850,7 @@ export const bundledCatalogues: Readonly<
 		...urUiCommonUpdates,
 		...urUiCommonViewer,
 		...urUiCommunity,
+		...urUiComputer,
 		...urUiConsoleErrors,
 		...urUiConsole,
 		...urUiGuard,
@@ -2974,6 +3002,7 @@ export const bundledCatalogues: Readonly<
 		...viUiChatDirectory,
 		...viUiChatDraftTarget,
 		...viUiChatFastMode,
+		...viUiChatForkPoint,
 		...viUiChatHeader,
 		...viUiChatHeaderMenu,
 		...viUiChatInlineChart,
@@ -3030,6 +3059,7 @@ export const bundledCatalogues: Readonly<
 		...viUiCommonUpdates,
 		...viUiCommonViewer,
 		...viUiCommunity,
+		...viUiComputer,
 		...viUiConsoleErrors,
 		...viUiConsole,
 		...viUiGuard,
@@ -3181,6 +3211,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiChatDirectory,
 		...zhCNUiChatDraftTarget,
 		...zhCNUiChatFastMode,
+		...zhCNUiChatForkPoint,
 		...zhCNUiChatHeader,
 		...zhCNUiChatHeaderMenu,
 		...zhCNUiChatInlineChart,
@@ -3237,6 +3268,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiCommonUpdates,
 		...zhCNUiCommonViewer,
 		...zhCNUiCommunity,
+		...zhCNUiComputer,
 		...zhCNUiConsoleErrors,
 		...zhCNUiConsole,
 		...zhCNUiGuard,
@@ -5821,6 +5853,19 @@ export type MessageParams = {
 	"ui.chat.canonical.inline_ui.preferences.sent": undefined;
 	"ui.chat.canonical.inline_ui.preferences.submit": undefined;
 	"ui.chat.canonical.inline_ui.preferences.text_placeholder": undefined;
+	"ui.chat.canonical.inline_ui.reply.add_answer": undefined;
+	"ui.chat.canonical.inline_ui.reply.busy": undefined;
+	"ui.chat.canonical.inline_ui.reply.cancel": undefined;
+	"ui.chat.canonical.inline_ui.reply.change_answer": undefined;
+	"ui.chat.canonical.inline_ui.reply.dismiss_card": undefined;
+	"ui.chat.canonical.inline_ui.reply.next_card": undefined;
+	"ui.chat.canonical.inline_ui.reply.previous_card": undefined;
+	"ui.chat.canonical.inline_ui.reply.replying_to": { label: string };
+	"ui.chat.canonical.inline_ui.reply.resume_card": undefined;
+	"ui.chat.canonical.inline_ui.reply.review_answers": undefined;
+	"ui.chat.canonical.inline_ui.reply.send_answers": undefined;
+	"ui.chat.canonical.inline_ui.reply.unanswered": undefined;
+	"ui.chat.canonical.inline_ui.reply.update_answers": undefined;
 	"ui.chat.canonical.lightbox.filmstrip_aria": {
 		count: number;
 		count_display: string;
@@ -6676,6 +6721,7 @@ export type MessageParams = {
 	"ui.chat.fast_mode.stays_on": undefined;
 	"ui.chat.fast_mode.turned_off": undefined;
 	"ui.chat.fast_mode.unsupported_stays_off": undefined;
+	"ui.chat.fork_point.label": undefined;
 	"ui.chat.header.actions": undefined;
 	"ui.chat.header.all_asks": undefined;
 	"ui.chat.header.all_asks_count": { count: number };
@@ -8704,6 +8750,9 @@ export type MessageParams = {
 		windowLabel: string;
 	};
 	"ui.chat.session_spend.context.window_unknown": { tokens: string };
+	"ui.chat.session_spend.dictation.title": undefined;
+	"ui.chat.session_spend.dictation.trigger": { amount: string };
+	"ui.chat.session_spend.dictation.unavailable": undefined;
 	"ui.chat.session_spend.duration_explanation": undefined;
 	"ui.chat.session_spend.included_api_equivalent": undefined;
 	"ui.chat.session_spend.plan_clause": { amount: string };
@@ -9950,6 +9999,14 @@ export type MessageParams = {
 	"ui.common.speech.speak_control.replay_speech": undefined;
 	"ui.common.speech.speak_control.speak_aloud": undefined;
 	"ui.common.speech.speak_control.stop": undefined;
+	"ui.common.speech.voice_lock.degraded_warning": undefined;
+	"ui.common.speech.voice_lock.error_personal_auth": undefined;
+	"ui.common.speech.voice_lock.error_profile_needed": undefined;
+	"ui.common.speech.voice_lock.error_unacknowledged": undefined;
+	"ui.common.speech.voice_lock.error_unavailable": undefined;
+	"ui.common.speech.voice_lock.ignored_background": undefined;
+	"ui.common.speech.voice_lock.insufficient_audio": undefined;
+	"ui.common.speech.voice_lock.no_target_speech": undefined;
 	"ui.common.time.date_at": { date: string; time: string };
 	"ui.common.time.duration.over_cap": { duration: string };
 	"ui.common.time.duration.under_minimum": { duration: string };
@@ -10416,6 +10473,30 @@ export type MessageParams = {
 	"ui.community.thread.older_not_loaded": undefined;
 	"ui.community.thread.reply_placeholder": undefined;
 	"ui.community.thread.title": undefined;
+	"ui.computer.permissions.approve_and_setup": undefined;
+	"ui.computer.permissions.approve_only": undefined;
+	"ui.computer.permissions.card_title_default": undefined;
+	"ui.computer.permissions.card_title_for_app": { target: string };
+	"ui.computer.permissions.error_generic": undefined;
+	"ui.computer.permissions.error_guide_failed": undefined;
+	"ui.computer.permissions.error_hard_denied": undefined;
+	"ui.computer.permissions.error_unavailable": undefined;
+	"ui.computer.permissions.guide_unavailable": { permission: string };
+	"ui.computer.permissions.name.accessibility": undefined;
+	"ui.computer.permissions.name.input": undefined;
+	"ui.computer.permissions.name.microphone": undefined;
+	"ui.computer.permissions.name.screen_recording": undefined;
+	"ui.computer.permissions.ready_message": undefined;
+	"ui.computer.permissions.reopen_guide": undefined;
+	"ui.computer.permissions.scope_persistent": { target: string };
+	"ui.computer.permissions.scope_session": { target: string };
+	"ui.computer.permissions.setup_only": undefined;
+	"ui.computer.permissions.status_granted": undefined;
+	"ui.computer.permissions.status_missing": undefined;
+	"ui.computer.permissions.status_waiting": undefined;
+	"ui.computer.permissions.subtitle_needs_setup": undefined;
+	"ui.computer.permissions.waiting_drag": { permission: string };
+	"ui.computer.permissions.waiting_settings": { permission: string };
 	"ui.console.errors.console_unavailable": undefined;
 	"ui.console.capacity.archived": { archived: number };
 	"ui.console.capacity.full": undefined;
@@ -10753,6 +10834,18 @@ export type MessageParams = {
 	"ui.hub.detail.trying": undefined;
 	"ui.hub.detail.unknown_author": undefined;
 	"ui.hub.detail.viewer_unknown": undefined;
+	"ui.hub.auto_sync.clear_all": undefined;
+	"ui.hub.auto_sync.description": undefined;
+	"ui.hub.auto_sync.everything": undefined;
+	"ui.hub.auto_sync.label": undefined;
+	"ui.hub.auto_sync.load_failed": undefined;
+	"ui.hub.auto_sync.loading": undefined;
+	"ui.hub.auto_sync.new_only": undefined;
+	"ui.hub.auto_sync.select_all": undefined;
+	"ui.hub.auto_sync.subscribe": undefined;
+	"ui.hub.auto_sync.subscribe_disabled": undefined;
+	"ui.hub.auto_sync.subscribe_help": undefined;
+	"ui.hub.auto_sync.with_updates": undefined;
 	"ui.hub.conflict.body": undefined;
 	"ui.hub.conflict.reload": undefined;
 	"ui.hub.conflict.title": undefined;
@@ -12609,6 +12702,7 @@ export type MessageParams = {
 	"ui.plugins.descriptions.notion": undefined;
 	"ui.plugins.descriptions.pagerduty": undefined;
 	"ui.plugins.descriptions.paypal": undefined;
+	"ui.plugins.descriptions.pergamon": undefined;
 	"ui.plugins.descriptions.plaid": undefined;
 	"ui.plugins.descriptions.posthog": undefined;
 	"ui.plugins.descriptions.salesforce": undefined;
@@ -15216,6 +15310,41 @@ export type MessageParams = {
 	"ui.settings.speech.speech_section.try_again": undefined;
 	"ui.settings.speech.speech_settings_model.no_provider": undefined;
 	"ui.settings.speech.speech_settings_model.radient_pass": undefined;
+	"ui.settings.speech.voice_lock.add_sample": undefined;
+	"ui.settings.speech.voice_lock.calibrate": undefined;
+	"ui.settings.speech.voice_lock.consent_checkbox": { version: string };
+	"ui.settings.speech.voice_lock.delete_profile": undefined;
+	"ui.settings.speech.voice_lock.description": undefined;
+	"ui.settings.speech.voice_lock.enrollment_error": { code: string };
+	"ui.settings.speech.voice_lock.fail_mode_closed": undefined;
+	"ui.settings.speech.voice_lock.fail_mode_label": undefined;
+	"ui.settings.speech.voice_lock.fail_mode_passthrough": undefined;
+	"ui.settings.speech.voice_lock.mic_input_level": undefined;
+	"ui.settings.speech.voice_lock.modal_status": {
+		status: string;
+		seconds: string;
+	};
+	"ui.settings.speech.voice_lock.mode_label": undefined;
+	"ui.settings.speech.voice_lock.mode_option": { mode: string };
+	"ui.settings.speech.voice_lock.no_profile": undefined;
+	"ui.settings.speech.voice_lock.profile_summary": {
+		label: string;
+		samples: number;
+		date: string;
+	};
+	"ui.settings.speech.voice_lock.recalibrate": undefined;
+	"ui.settings.speech.voice_lock.save_voiceprint": undefined;
+	"ui.settings.speech.voice_lock.sensitivity_label": undefined;
+	"ui.settings.speech.voice_lock.sensitivity_option": { preset: string };
+	"ui.settings.speech.voice_lock.step_prompt": { step: string };
+	"ui.settings.speech.voice_lock.test_mic": undefined;
+	"ui.settings.speech.voice_lock.test_result": {
+		verdict: string;
+		score: string;
+		threshold: string;
+		snr: string;
+	};
+	"ui.settings.speech.voice_lock.title": undefined;
 	"ui.settings.speech.provider.description": undefined;
 	"ui.settings.speech.provider.elevenlabs.description": undefined;
 	"ui.settings.speech.provider.elevenlabs.label": undefined;
