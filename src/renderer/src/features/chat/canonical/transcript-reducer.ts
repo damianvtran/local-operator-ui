@@ -300,6 +300,8 @@ type TurnIdentity = { generation: number; ownerEpoch?: string };
 type TranscriptPayloadRecord =
 	| {
 			kind: "user";
+			/** Compare journal seconds before display-time rounding in a fork. */
+			journalTs?: number;
 			/** View-only: a typed Ask reply keeps the journal receipt's identity. */
 			askReply?: { askId: string; question: string };
 			id: string;
@@ -1201,6 +1203,8 @@ export type AskResponseQuestion = {
 };
 
 export type TranscriptState = {
+	/** A tail wholly inside the child cannot identify its first message yet. */
+	fork?: { at: number; reached: boolean };
 	/**
 	 * `spanStartId`s already hydrated via `applyHistorySpan` in the current
 	 * `journalGeneration`. Enforces the hydrated-wins invariant: a later
@@ -4325,6 +4329,7 @@ function durableRecord(
 	entry: DesktopHistoryPage["entries"][number],
 	previous?: TranscriptRecord,
 	inlineUiEnvelope?: unknown,
+	fork?: TranscriptState["fork"],
 ): TranscriptRecord | null {
 	if (isAgentContextEntry(entry)) {
 		// Drop before the clipped-row fallback can turn it into a placeholder.
@@ -4335,6 +4340,11 @@ function durableRecord(
 		durableRecordBody(entry, previous, inlineUiEnvelope) ??
 		(marker?.omitted ? withheldRecord(entry) : null);
 	if (!record) return record;
+	if (fork && record.kind === "user") {
+		// A serve-time fallback could put an inherited message on the child
+		// side. As for the paging cursor, zero means no known journal instant.
+		record = { ...record, journalTs: forkEntryTime(entry) };
+	}
 	// Stamp `invocationStart: true` sparsely from wire `entry.invocation_start`
 	// (or payload fallback), and preserve a live-stamped `invocationStart: true`
 	// across older-core tail refreshes that omit the field.
@@ -5764,7 +5774,7 @@ export function applyPeerSourcePayload(
 			const position = index.get(entry.id) ?? index.get(toolKey);
 			const current = position === undefined ? undefined : records[position];
 			if (!current) continue;
-			let record = durableRecord(entry, current, page.inline_ui);
+			let record = durableRecord(entry, current, page.inline_ui, next.fork);
 			if (!record) continue;
 			/*
 			 * The continuation stamp is the ROW's, not the read's (the rule
@@ -6271,6 +6281,16 @@ function mergeIncomingWithSegments(
 	return combined.map((item) => item.record);
 }
 
+function forkEntryTime({
+	ts,
+	ts_source,
+}: DesktopHistoryPage["entries"][number]): number {
+	return (ts_source === undefined || ts_source === "entry") &&
+		Number.isFinite(ts)
+		? ts
+		: 0;
+}
+
 export function applyHistoryPage(
 	initialState: TranscriptState,
 	page: DesktopHistoryPage,
@@ -6463,6 +6483,37 @@ export function applyHistoryPage(
 	const generationRotated =
 		previousOrder.journalGeneration !== undefined &&
 		previousOrder.journalGeneration !== state.journalGeneration;
+	// Decide coverage on the journal, not its projection: even a silent entry
+	// or a collapsed span can prove we paged back across the cut. A filtered
+	// delta, in contrast, is not a contiguous history window.
+	const at = page.forked_at;
+	if (
+		typeof at === "number" &&
+		Number.isFinite(at) &&
+		at > 0 &&
+		!page.cursor_missing &&
+		!clearedView &&
+		options.statedByOwner !== false
+	) {
+		const reached =
+			(!options.replace &&
+				!generationRotated &&
+				state.fork?.at === at &&
+				state.fork.reached) ||
+			page.has_more === false ||
+			page.entries.some((entry) => {
+				const ts = forkEntryTime(entry);
+				return ts > 0 && ts < at;
+			}) ||
+			collapsedSegments.some(
+				({ first_ts: ts }) => ts != null && ts > 0 && ts < at,
+			);
+		if (state.fork?.at !== at || state.fork.reached !== reached)
+			state = { ...state, fork: { at, reached } };
+	} else if (state.fork && (options.replace || generationRotated)) {
+		// Never transfer coverage to a replacement window without evidence.
+		state = { ...state, fork: undefined };
+	}
 	const profileHistory = profileHistoryReplacements(
 		page.entries,
 		state.records,
@@ -6498,7 +6549,7 @@ export function applyHistoryPage(
 			state.records[state.index.get(entry.id) ?? -1] ??
 			state.records[state.index.get(entryCallKey(entry)) ?? -1] ??
 			previousRecordForSupplement(state, entry);
-		let record = durableRecord(entry, previous, page.inline_ui);
+		let record = durableRecord(entry, previous, page.inline_ui, state.fork);
 		// A continuation page may contain only the immutable queued original, not
 		// its later prune. Keep the already correlated applied overlay rather than
 		// rolling a signed completion back to a proposal on that partial read.
@@ -7729,7 +7780,7 @@ export function applyHistorySpan(
 			state.records[state.index.get(entry.id) ?? -1] ??
 			state.records[state.index.get(entryCallKey(entry)) ?? -1] ??
 			previousRecordForSupplement(state, entry);
-		let record = durableRecord(entry, previous, page.inline_ui);
+		let record = durableRecord(entry, previous, page.inline_ui, state.fork);
 		if (retainAppliedProfileReplacement(entry, previous) && previous) {
 			record = previous;
 		}
@@ -8037,6 +8088,8 @@ export function sealDisjointBlock(
 		...state,
 		records,
 		index: withIndex(records),
+		// The discarded prefix may have contained the first child send.
+		fork: undefined,
 		oldestId: oldest.id,
 		oldestTs: oldest.ts,
 		hasMore: true,
@@ -8674,6 +8727,9 @@ export function applyEvent(
 					id: messageId,
 					...(predecessor !== undefined
 						? { sourceAdmissionAnchor: predecessor }
+						: {}),
+					...(current?.kind === "user" && current.journalTs !== undefined
+						? { journalTs: current.journalTs }
 						: {}),
 					// A restatement has no journal instant. Stamping a painted user at
 					// receipt moved old messages to the tail on the next bounded merge.

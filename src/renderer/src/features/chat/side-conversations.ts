@@ -415,6 +415,8 @@ function childHistory(
 		atCut,
 		transcript: {
 			...source,
+			// Only the full chat shows the transition from inherited history.
+			fork: undefined,
 			hasMore: !atCut,
 			records,
 			index: new Map(records.map((record, index) => [record.id, index])),

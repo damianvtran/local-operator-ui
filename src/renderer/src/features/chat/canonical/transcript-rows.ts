@@ -49,6 +49,8 @@ export const splitFirstLine = (
 
 export type Row = {
 	record: TranscriptRecord;
+	/** Inside the measured user row, never an extra message or jump target. */
+	forkPoint?: boolean;
 	/** Vertical tier before this row. */
 	gap: "turn" | "item" | "trace" | "first";
 	/**
@@ -828,6 +830,7 @@ export function ledgerName(record: TranscriptRecord): string {
 export function buildRows(
 	records: TranscriptRecord[],
 	previousRows: Row[],
+	forkedAt?: number,
 ): Row[] {
 	const reusable = new Map(previousRows.map((row) => [row.record.id, row]));
 	const rows: Row[] = [];
@@ -841,6 +844,7 @@ export function buildRows(
 	// never becomes `previous`, so it can neither contribute a margin of its own
 	// nor downgrade the gap tier of the row after it.
 	let previous: TranscriptRecord | null = null;
+	let pendingFork = forkedAt;
 	for (const record of records) {
 		if (!paintsSomething(record)) continue;
 		const traceLike = isTraceLike(record);
@@ -865,15 +869,32 @@ export function buildRows(
 		 */
 		const closesTurn = closingAnswers.has(record.id);
 		const prominentProse = prominentProseSet.has(record.id);
+		// Elect on the full journal before windowing. An optimistic send belongs
+		// to this session even if the local clock trails the owner's clock.
+		const forkPoint =
+			pendingFork !== undefined &&
+			record.kind === "user" &&
+			!record.askReply &&
+			(record.local === true ||
+				record.provisional === true ||
+				(record.journalTs ?? record.ts / 1000) >= pendingFork);
+		if (forkPoint) pendingFork = undefined;
 		const prior = reusable.get(record.id);
 		rows.push(
 			prior &&
 				prior.record === record &&
 				prior.gap === gap &&
 				prior.closesTurn === closesTurn &&
+				Boolean(prior.forkPoint) === forkPoint &&
 				Boolean(prior.prominentProse) === prominentProse
 				? prior
-				: { record, gap, closesTurn, prominentProse },
+				: {
+						record,
+						gap,
+						closesTurn,
+						prominentProse,
+						...(forkPoint ? { forkPoint } : {}),
+					},
 		);
 		/*
 		 * A quiet call NEVER becomes `previous`: the row paints nothing

@@ -1063,6 +1063,8 @@ export function writePaint(
 		// untrimmed cached revisit keeps a valid paging cursor across delta resume.
 		// When either ceiling trimmed leading rows, clear the cursor so scrolling
 		// up never splices against dropped front rows.
+		// A trimmed tail can't prove which child user was first.
+		fork: trimmed ? undefined : input.transcript.fork,
 		oldestId: trimmed ? null : input.transcript.oldestId,
 		oldestTs: trimmed ? 0 : input.transcript.oldestTs,
 		hasMore: trimmed ? false : input.transcript.hasMore,
