@@ -21689,8 +21689,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.teamBridgeTrial",
-			"source_sha256": "63a88b5951975cbca5b42fe06f3052a6d47ed2b72518c6327914b161d218a767",
-			"target_sha256": "a507f00b02f9ba24f59efd0cc697feff614b713c51d27508d06d06b1ee75e481",
+			"source_sha256": "1c71b4d662fa22e3b9e68656ae494259b65c30c87569562f4ca73287648b7d24",
+			"target_sha256": "2f172440ac50a59b2778639522af6a73d15c5e0a1016a5c197e8b597a3180d10",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-fable-5-2 drafts; openai/gpt-6.1-sol final intro (fallback)",
@@ -21699,36 +21699,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-fable-5-2",
-					"date": "2026-11-09",
+					"agent": "i18n-auditor",
+					"model": "Gemini",
+					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "onboarding-value-es-909a2c50a0bd",
+					"instance": "d45a73c43464-crossing-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/onboarding-value-es-909a2c50a0bd.json",
-					"receipt_sha256": "28a6e583c4f93a74bc67fc48dba81bdbf17751f52936f3795c0238f127868cd9",
-					"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
-				},
-				{
-					"agent": "ux-reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-09",
-					"result": "clean",
-					"instance": "4342cfd05d3c-ovc-audit2-es",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-es.json",
-					"receipt_sha256": "3fdb7faf97550330bb05f09d3c57ccf3318598be256ba792ca7f5d9d0f717be5",
-					"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+					"receipt": "i18n/receipts/d45a73c43464-crossing-es.json",
+					"receipt_sha256": "cfdb69e3cb6b3f2c48821387f4b6a26ca8ff512e7e9b50f3198c11d6c0e73d5a",
+					"scope": "4 COPY-1 updated keys; 33 prior keys byte-identical to origin/main",
+					"note": "Wave 2 clean: verified Acceso auto (282px <= 296px) & Probar Team 30 días (283px), all 28 new/modified Crossing keys, and 4 COPY-1 trial keys; neutral tú, ¿…?, glossary & ICU plurals clean."
 				}
 			],
 			"status": "audited",
@@ -21773,6 +21758,45 @@
 							},
 							"receipt": "i18n/receipts/9fabeeffd49b-tbtrial-r2-es.json",
 							"receipt_sha256": "6dac1f383ebe44d8cf47d1b777400c452ba6de5977102d3e931dcca0318c51e6"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "63a88b5951975cbca5b42fe06f3052a6d47ed2b72518c6327914b161d218a767",
+					"target_sha256": "a507f00b02f9ba24f59efd0cc697feff614b713c51d27508d06d06b1ee75e481",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-fable-5-2",
+							"date": "2026-11-09",
+							"result": "clean",
+							"instance": "onboarding-value-es-909a2c50a0bd",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/onboarding-value-es-909a2c50a0bd.json",
+							"receipt_sha256": "28a6e583c4f93a74bc67fc48dba81bdbf17751f52936f3795c0238f127868cd9",
+							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+						},
+						{
+							"agent": "ux-reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-09",
+							"result": "clean",
+							"instance": "4342cfd05d3c-ovc-audit2-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-es.json",
+							"receipt_sha256": "3fdb7faf97550330bb05f09d3c57ccf3318598be256ba792ca7f5d9d0f717be5",
+							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
 						}
 					],
 					"status": "audited"
@@ -44295,8 +44319,8 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.teamBridgeTrial",
-			"source_sha256": "63a88b5951975cbca5b42fe06f3052a6d47ed2b72518c6327914b161d218a767",
-			"target_sha256": "81a5577acf2b480163d8bb9812bd69ff6020c69f4e921b8ee964af66f2268b60",
+			"source_sha256": "1c71b4d662fa22e3b9e68656ae494259b65c30c87569562f4ca73287648b7d24",
+			"target_sha256": "22edcad51d337b1dbb8f754a63f5f4a5c3f12211229e5dbc42fec91ec4e67625",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-fable-5-2 drafts; openai/gpt-6.1-sol final intro (fallback)",
@@ -44305,36 +44329,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-fable-5-2",
-					"date": "2026-11-09",
+					"agent": "i18n-auditor",
+					"model": "Gemini",
+					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "onboarding-value-fr-909a2c50a0bd",
+					"instance": "d45a73c43464-crossing-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/onboarding-value-fr-909a2c50a0bd.json",
-					"receipt_sha256": "8a1c1bc19845d95bc32c85951ec1286ca21e5c688cdaa24c76c1e94540536c3d",
-					"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
-				},
-				{
-					"agent": "ux-reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-09",
-					"result": "clean",
-					"instance": "4342cfd05d3c-ovc-audit2-fr",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-fr.json",
-					"receipt_sha256": "1a8b32cf30d3969de14ad466b0ce0c4ca45b429a32f4bb5d30f3c41e9ca6db15",
-					"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+					"receipt": "i18n/receipts/d45a73c43464-crossing-fr.json",
+					"receipt_sha256": "d413181f08abac45bea880b63fa999652be357781529876c0cfbbc39aaaa780c",
+					"scope": "4 COPY-1 updated keys; 33 prior keys byte-identical to origin/main",
+					"note": "Wave 2 clean: verified Accès auto + Déblocage manuel (272px <= 296px) & Essayer Team 30 jours (310px), all 28 new/modified Crossing keys, and 4 COPY-1 trial keys; vous, U+202F/U+2019 & plurals clean."
 				}
 			],
 			"status": "audited",
@@ -44379,6 +44388,45 @@
 							},
 							"receipt": "i18n/receipts/9fabeeffd49b-tbtrial-r2-fr.json",
 							"receipt_sha256": "56ff5fce9b004785c5562f9945c0d3e6fcdbd89791a348f4f6c21c2a72d6ce56"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "63a88b5951975cbca5b42fe06f3052a6d47ed2b72518c6327914b161d218a767",
+					"target_sha256": "81a5577acf2b480163d8bb9812bd69ff6020c69f4e921b8ee964af66f2268b60",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-fable-5-2",
+							"date": "2026-11-09",
+							"result": "clean",
+							"instance": "onboarding-value-fr-909a2c50a0bd",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/onboarding-value-fr-909a2c50a0bd.json",
+							"receipt_sha256": "8a1c1bc19845d95bc32c85951ec1286ca21e5c688cdaa24c76c1e94540536c3d",
+							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+						},
+						{
+							"agent": "ux-reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-09",
+							"result": "clean",
+							"instance": "4342cfd05d3c-ovc-audit2-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-fr.json",
+							"receipt_sha256": "1a8b32cf30d3969de14ad466b0ce0c4ca45b429a32f4bb5d30f3c41e9ca6db15",
+							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
 						}
 					],
 					"status": "audited"
@@ -66477,8 +66525,8 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.teamBridgeTrial",
-			"source_sha256": "63a88b5951975cbca5b42fe06f3052a6d47ed2b72518c6327914b161d218a767",
-			"target_sha256": "8cf8030df6a1d39aa47417090f651851ba069cff6aab486ab1c0151397897f77",
+			"source_sha256": "1c71b4d662fa22e3b9e68656ae494259b65c30c87569562f4ca73287648b7d24",
+			"target_sha256": "1143e202400e5055358cc1b81224365d8fa15de240d0e09c67f3376cc30a5956",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-fable-5-2 drafts; openai/gpt-6.1-sol final intro (fallback)",
@@ -66487,36 +66535,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-fable-5-2",
-					"date": "2026-11-09",
+					"agent": "i18n-auditor",
+					"model": "Gemini",
+					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "onboarding-value-hi-909a2c50a0bd",
+					"instance": "d45a73c43464-crossing-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/onboarding-value-hi-909a2c50a0bd.json",
-					"receipt_sha256": "83107d49a6718229bd62ac88f0ae8d5055a345699d5322b83eae740c936a44c2",
-					"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
-				},
-				{
-					"agent": "ux-reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-09",
-					"result": "clean",
-					"instance": "4342cfd05d3c-ovc-audit2-hi",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-hi.json",
-					"receipt_sha256": "414157a4a97dada5ee2d9b68e2bbcadc849ea41e88ffeac953238e4fb36fbf6c",
-					"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+					"receipt": "i18n/receipts/d45a73c43464-crossing-hi.json",
+					"receipt_sha256": "c94e1f2948dca24952b953f9b67b055579c31adfdc0748b008ff81f9243f19bb",
+					"scope": "4 COPY-1 updated keys; 33 prior keys byte-identical to origin/main",
+					"note": "Wave 2 clean: verified ऑटो सहभागिता (233px <= 296px), all 28 new/modified Crossing keys, and 4 COPY-1 trial keys; आप register, danda ।, फ़/ज़/ड़ nukta, glossary & plurals clean."
 				}
 			],
 			"status": "audited",
@@ -66561,6 +66594,45 @@
 							},
 							"receipt": "i18n/receipts/9fabeeffd49b-tbtrial-r2-hi.json",
 							"receipt_sha256": "2fb8e0197eef5863ddb00f9b69281a2df4007515162193fa6f105fc4474b91e1"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "63a88b5951975cbca5b42fe06f3052a6d47ed2b72518c6327914b161d218a767",
+					"target_sha256": "8cf8030df6a1d39aa47417090f651851ba069cff6aab486ab1c0151397897f77",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-fable-5-2",
+							"date": "2026-11-09",
+							"result": "clean",
+							"instance": "onboarding-value-hi-909a2c50a0bd",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/onboarding-value-hi-909a2c50a0bd.json",
+							"receipt_sha256": "83107d49a6718229bd62ac88f0ae8d5055a345699d5322b83eae740c936a44c2",
+							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+						},
+						{
+							"agent": "ux-reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-09",
+							"result": "clean",
+							"instance": "4342cfd05d3c-ovc-audit2-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-hi.json",
+							"receipt_sha256": "414157a4a97dada5ee2d9b68e2bbcadc849ea41e88ffeac953238e4fb36fbf6c",
+							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
 						}
 					],
 					"status": "audited"
@@ -88534,8 +88606,8 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.teamBridgeTrial",
-			"source_sha256": "63a88b5951975cbca5b42fe06f3052a6d47ed2b72518c6327914b161d218a767",
-			"target_sha256": "36bb066dc80b4bc1de98654d43487e98e258f67a82f32205a045bbc157dac8d3",
+			"source_sha256": "1c71b4d662fa22e3b9e68656ae494259b65c30c87569562f4ca73287648b7d24",
+			"target_sha256": "4127ea023e5ea88adf384d8748b945e602363fb06b5e428fa2cb81f915c40c9d",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-fable-5-2 drafts; openai/gpt-6.1-sol final intro (fallback)",
@@ -88544,36 +88616,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-fable-5-2",
-					"date": "2026-11-09",
+					"agent": "i18n-auditor",
+					"model": "Gemini",
+					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "onboarding-value-ru-909a2c50a0bd",
+					"instance": "d45a73c43464-crossing-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/onboarding-value-ru-909a2c50a0bd.json",
-					"receipt_sha256": "21c2e7b19b7069a0db89cc5c5dae8d558a9820710bee8dfc990df8e243e0c3ab",
-					"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
-				},
-				{
-					"agent": "ux-reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-09",
-					"result": "clean",
-					"instance": "4342cfd05d3c-ovc-audit2-ru",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-ru.json",
-					"receipt_sha256": "c811160d01969581f9fa816a1b5608006da9042f876f623a990183757a9ca5e2",
-					"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+					"receipt": "i18n/receipts/d45a73c43464-crossing-ru.json",
+					"receipt_sha256": "f09e5d64e2aed14efe2dea90b89309f7ba3c7e42cb96dd614748dae6ead4279f",
+					"scope": "4 COPY-1 updated keys; 33 prior keys byte-identical to origin/main",
+					"note": "Wave 2 clean: verified По одобрению/Напрямую (282px), Вручную (248px), Попробовать Team 30 дней (326px), outbound.action_error NIT, all 28 new/modified Crossing keys & 4 COPY-1 trial keys; 4-way plurals clean."
 				}
 			],
 			"status": "audited",
@@ -88618,6 +88675,45 @@
 							},
 							"receipt": "i18n/receipts/9fabeeffd49b-tbtrial-r2-ru.json",
 							"receipt_sha256": "0c30d4dba6da3b9e88f327da82427f586687a0336b248974f72c8ed9e8576ef8"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "63a88b5951975cbca5b42fe06f3052a6d47ed2b72518c6327914b161d218a767",
+					"target_sha256": "36bb066dc80b4bc1de98654d43487e98e258f67a82f32205a045bbc157dac8d3",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-fable-5-2",
+							"date": "2026-11-09",
+							"result": "clean",
+							"instance": "onboarding-value-ru-909a2c50a0bd",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/onboarding-value-ru-909a2c50a0bd.json",
+							"receipt_sha256": "21c2e7b19b7069a0db89cc5c5dae8d558a9820710bee8dfc990df8e243e0c3ab",
+							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+						},
+						{
+							"agent": "ux-reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-09",
+							"result": "clean",
+							"instance": "4342cfd05d3c-ovc-audit2-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-ru.json",
+							"receipt_sha256": "c811160d01969581f9fa816a1b5608006da9042f876f623a990183757a9ca5e2",
+							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
 						}
 					],
 					"status": "audited"
@@ -110664,8 +110760,8 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.teamBridgeTrial",
-			"source_sha256": "63a88b5951975cbca5b42fe06f3052a6d47ed2b72518c6327914b161d218a767",
-			"target_sha256": "d9d70d45d50cb51ff9665a86f092069d0988f645336129b6e032f65df0cfd41d",
+			"source_sha256": "1c71b4d662fa22e3b9e68656ae494259b65c30c87569562f4ca73287648b7d24",
+			"target_sha256": "2919f894e1322c162fdda84909b17115f27573e457811f351f76b7fb10fbaff0",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-fable-5-2 drafts; openai/gpt-6.1-sol final intro (fallback)",
@@ -110674,36 +110770,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-fable-5-2",
-					"date": "2026-11-09",
+					"agent": "i18n-auditor",
+					"model": "Gemini",
+					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "onboarding-value-ur-909a2c50a0bd",
+					"instance": "d45a73c43464-crossing-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/onboarding-value-ur-909a2c50a0bd.json",
-					"receipt_sha256": "47387e85824fbf08a53cac4ab211212baf28df9c25621d3c16e10debd7567bd7",
-					"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
-				},
-				{
-					"agent": "ux-reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-09",
-					"result": "clean",
-					"instance": "4342cfd05d3c-ovc-audit2-ur",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-ur.json",
-					"receipt_sha256": "51409ec95d6b56ba7748cc5b77cb0b29d230833b29a97a61616758654383aa4a",
-					"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+					"receipt": "i18n/receipts/d45a73c43464-crossing-ur.json",
+					"receipt_sha256": "8bbec97014184902a139c94bfcdf29bc1947eed46e8bcf5b22ca1d1524c56631",
+					"scope": "4 COPY-1 updated keys; 33 prior keys byte-identical to origin/main",
+					"note": "Wave 2 clean: verified rename.local_description(_generic) everyday Urdu, all 28 new/modified Crossing keys, and 4 COPY-1 trial keys; آپ register, logical RTL, 0 manual bidi controls, Urdu punctuation clean."
 				}
 			],
 			"status": "audited",
@@ -110748,6 +110829,45 @@
 							},
 							"receipt": "i18n/receipts/9fabeeffd49b-tbtrial-r2-ur.json",
 							"receipt_sha256": "691eaca0d796b2139a3b4c1b83f4fe724d4ef93d0e95d4729cd40cb0dbf55e99"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "63a88b5951975cbca5b42fe06f3052a6d47ed2b72518c6327914b161d218a767",
+					"target_sha256": "d9d70d45d50cb51ff9665a86f092069d0988f645336129b6e032f65df0cfd41d",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-fable-5-2",
+							"date": "2026-11-09",
+							"result": "clean",
+							"instance": "onboarding-value-ur-909a2c50a0bd",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/onboarding-value-ur-909a2c50a0bd.json",
+							"receipt_sha256": "47387e85824fbf08a53cac4ab211212baf28df9c25621d3c16e10debd7567bd7",
+							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+						},
+						{
+							"agent": "ux-reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-09",
+							"result": "clean",
+							"instance": "4342cfd05d3c-ovc-audit2-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-ur.json",
+							"receipt_sha256": "51409ec95d6b56ba7748cc5b77cb0b29d230833b29a97a61616758654383aa4a",
+							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
 						}
 					],
 					"status": "audited"
@@ -133359,8 +133479,8 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.teamBridgeTrial",
-			"source_sha256": "63a88b5951975cbca5b42fe06f3052a6d47ed2b72518c6327914b161d218a767",
-			"target_sha256": "bdc10d9efddb8a7c66f8b382609eb0bfd87525d701b64fb0862a7eb76da1f67f",
+			"source_sha256": "1c71b4d662fa22e3b9e68656ae494259b65c30c87569562f4ca73287648b7d24",
+			"target_sha256": "85d10675ede2c9490bdbe8b6bddee43ab981bcb1ae7f10b826ff6e72f28f2014",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-fable-5-2 drafts; openai/gpt-6.1-sol final intro (fallback)",
@@ -133369,36 +133489,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-fable-5-2",
-					"date": "2026-11-09",
+					"agent": "i18n-auditor",
+					"model": "Gemini",
+					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "onboarding-value-vi-909a2c50a0bd",
+					"instance": "d45a73c43464-crossing-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/onboarding-value-vi-909a2c50a0bd.json",
-					"receipt_sha256": "869c0466ce1356b2c011ee6ec88e7b73f6e23dc3b1baa52b1ca8cc3eb4b5270a",
-					"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
-				},
-				{
-					"agent": "ux-reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-09",
-					"result": "clean",
-					"instance": "4342cfd05d3c-ovc-audit2-vi",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-vi.json",
-					"receipt_sha256": "a5bb7c9e5cd086c7f013a3fefd38f7ec475d529adc91bfb14d0df453e8ef275e",
-					"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+					"receipt": "i18n/receipts/d45a73c43464-crossing-vi.json",
+					"receipt_sha256": "4b931ae48cb6ed931def22f5aa9469fe05aed336e91329f9b2ddfe13324c536b",
+					"scope": "4 COPY-1 updated keys; 33 prior keys byte-identical to origin/main",
+					"note": "Wave 2 clean: verified Tạm ngưng (71px), Tự tham gia (271px <= 296px), Dùng thử Team 30 ngày (322px), all 28 new/modified Crossing keys, and 4 COPY-1 trial keys; NFC, Hủy tone placement & glossary clean."
 				}
 			],
 			"status": "audited",
@@ -133443,6 +133548,45 @@
 							},
 							"receipt": "i18n/receipts/9fabeeffd49b-tbtrial-r2-vi.json",
 							"receipt_sha256": "919d44a63344f890fc211eb106a313be9b199a4e9d475ae122a73b260c1b435d"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "63a88b5951975cbca5b42fe06f3052a6d47ed2b72518c6327914b161d218a767",
+					"target_sha256": "bdc10d9efddb8a7c66f8b382609eb0bfd87525d701b64fb0862a7eb76da1f67f",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-fable-5-2",
+							"date": "2026-11-09",
+							"result": "clean",
+							"instance": "onboarding-value-vi-909a2c50a0bd",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/onboarding-value-vi-909a2c50a0bd.json",
+							"receipt_sha256": "869c0466ce1356b2c011ee6ec88e7b73f6e23dc3b1baa52b1ca8cc3eb4b5270a",
+							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+						},
+						{
+							"agent": "ux-reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-09",
+							"result": "clean",
+							"instance": "4342cfd05d3c-ovc-audit2-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-vi.json",
+							"receipt_sha256": "a5bb7c9e5cd086c7f013a3fefd38f7ec475d529adc91bfb14d0df453e8ef275e",
+							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
 						}
 					],
 					"status": "audited"
@@ -156417,8 +156561,8 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.teamBridgeTrial",
-			"source_sha256": "63a88b5951975cbca5b42fe06f3052a6d47ed2b72518c6327914b161d218a767",
-			"target_sha256": "43418fa2974610a9178f4006191ca38cd2f97cb9c4afd38e63ac242b8536c814",
+			"source_sha256": "1c71b4d662fa22e3b9e68656ae494259b65c30c87569562f4ca73287648b7d24",
+			"target_sha256": "4f9399aedf4186c151a6de71c083d2b08423fb7bfd6a987158bef5d0515a8e0d",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-fable-5-2 drafts; openai/gpt-6.1-sol final intro (fallback)",
@@ -156427,36 +156571,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-fable-5-2",
-					"date": "2026-11-09",
+					"agent": "i18n-auditor",
+					"model": "Gemini",
+					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "onboarding-value-zh-cn-909a2c50a0bd",
+					"instance": "d45a73c43464-crossing-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/onboarding-value-zh-cn-909a2c50a0bd.json",
-					"receipt_sha256": "fb243e9901f6041271900010583ab3c9656b299a389841a62e19683e6261d44e",
-					"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
-				},
-				{
-					"agent": "ux-reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-09",
-					"result": "clean",
-					"instance": "4342cfd05d3c-ovc-audit2-zh-cn",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-zh-cn.json",
-					"receipt_sha256": "b14d00c011067040bffde176b5b1bc079fa4b722f91d3b99b7e01681b8443d02",
-					"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+					"receipt": "i18n/receipts/d45a73c43464-crossing-zh-CN.json",
+					"receipt_sha256": "8f3b29bf6f599886f36cd402dd369b0121b7b85f445a6fde2694e95c2730355d",
+					"scope": "4 COPY-1 updated keys; 33 prior keys byte-identical to origin/main",
+					"note": "Wave 2 clean: verified requests.decline_body smoothness, all 28 new/modified Crossing keys, and 4 COPY-1 trial keys; 你 register, full-width punctuation/……, zero CJK-Latin spacing & glossary clean."
 				}
 			],
 			"status": "audited",
@@ -156501,6 +156630,45 @@
 							},
 							"receipt": "i18n/receipts/9fabeeffd49b-tbtrial-r2-zh-cn.json",
 							"receipt_sha256": "2aef9b3f1c267baeccd1a51445d6443d2c61f667a3213272b68268a83d9a1d92"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "63a88b5951975cbca5b42fe06f3052a6d47ed2b72518c6327914b161d218a767",
+					"target_sha256": "43418fa2974610a9178f4006191ca38cd2f97cb9c4afd38e63ac242b8536c814",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-fable-5-2",
+							"date": "2026-11-09",
+							"result": "clean",
+							"instance": "onboarding-value-zh-cn-909a2c50a0bd",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/onboarding-value-zh-cn-909a2c50a0bd.json",
+							"receipt_sha256": "fb243e9901f6041271900010583ab3c9656b299a389841a62e19683e6261d44e",
+							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+						},
+						{
+							"agent": "ux-reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-09",
+							"result": "clean",
+							"instance": "4342cfd05d3c-ovc-audit2-zh-cn",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-zh-cn.json",
+							"receipt_sha256": "b14d00c011067040bffde176b5b1bc079fa4b722f91d3b99b7e01681b8443d02",
+							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
 						}
 					],
 					"status": "audited"
@@ -156655,6 +156823,223 @@
 					"receipt_sha256": "bed335e388a5f52682c79a0ea1e37bfe03c13024d64c6cc05f665fff10859bbb",
 					"scope": "update-flow namespaces (ui.updates.service, ui.updates.status, ui.installer.setup_cause; 48 keys); multi-namespace receipt",
 					"note": "Update-flow keying PR: any minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "es",
+			"namespace": "ui.teamBridgeCrossing",
+			"source_sha256": "7b9c3d819c80e8e0a4188c5dc6c96bdfafe0693ce704866ed7c43962eb38387f",
+			"target_sha256": "709d9ed8abc276486aaacb42edae11260f236d993a3896d6301bd2ef10dd0051",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "independent translator lane (commits 4cf8987547f, 55f9ed4be89)",
+				"date": "2026-12-16"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "Gemini",
+					"date": "2026-12-16",
+					"result": "clean",
+					"instance": "d45a73c43464-crossing-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/d45a73c43464-crossing-es.json",
+					"receipt_sha256": "cfdb69e3cb6b3f2c48821387f4b6a26ca8ff512e7e9b50f3198c11d6c0e73d5a",
+					"scope": "Wave 1+2 audit of all 112 keys (4cf8987547f..55f9ed4be89)",
+					"note": "Wave 2 clean: verified Acceso auto (282px <= 296px) & Probar Team 30 días (283px), all 28 new/modified Crossing keys, and 4 COPY-1 trial keys; neutral tú, ¿…?, glossary & ICU plurals clean."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "fr",
+			"namespace": "ui.teamBridgeCrossing",
+			"source_sha256": "7b9c3d819c80e8e0a4188c5dc6c96bdfafe0693ce704866ed7c43962eb38387f",
+			"target_sha256": "c0c68784daf93cc8d35a503bc81a4be573b40c5a0d2e8f67873c7f9f3bd41461",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "independent translator lane (commits 4cf8987547f, 55f9ed4be89)",
+				"date": "2026-12-16"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "Gemini",
+					"date": "2026-12-16",
+					"result": "clean",
+					"instance": "d45a73c43464-crossing-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/d45a73c43464-crossing-fr.json",
+					"receipt_sha256": "d413181f08abac45bea880b63fa999652be357781529876c0cfbbc39aaaa780c",
+					"scope": "Wave 1+2 audit of all 112 keys (4cf8987547f..55f9ed4be89)",
+					"note": "Wave 2 clean: verified Accès auto + Déblocage manuel (272px <= 296px) & Essayer Team 30 jours (310px), all 28 new/modified Crossing keys, and 4 COPY-1 trial keys; vous, U+202F/U+2019 & plurals clean."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "hi",
+			"namespace": "ui.teamBridgeCrossing",
+			"source_sha256": "7b9c3d819c80e8e0a4188c5dc6c96bdfafe0693ce704866ed7c43962eb38387f",
+			"target_sha256": "f10fab636f88a1ade50d43bf30c0cf85a8bf02313f1fc8161ca3800f9934fff3",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "independent translator lane (commits 4cf8987547f, 55f9ed4be89)",
+				"date": "2026-12-16"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "Gemini",
+					"date": "2026-12-16",
+					"result": "clean",
+					"instance": "d45a73c43464-crossing-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/d45a73c43464-crossing-hi.json",
+					"receipt_sha256": "c94e1f2948dca24952b953f9b67b055579c31adfdc0748b008ff81f9243f19bb",
+					"scope": "Wave 1+2 audit of all 112 keys (4cf8987547f..55f9ed4be89)",
+					"note": "Wave 2 clean: verified ऑटो सहभागिता (233px <= 296px), all 28 new/modified Crossing keys, and 4 COPY-1 trial keys; आप register, danda ।, फ़/ज़/ड़ nukta, glossary & plurals clean."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ru",
+			"namespace": "ui.teamBridgeCrossing",
+			"source_sha256": "7b9c3d819c80e8e0a4188c5dc6c96bdfafe0693ce704866ed7c43962eb38387f",
+			"target_sha256": "8aeab9c54733d716e1bede999bdfc7d9240a6e9ce0d07c02e4680d0cdcd62b83",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "independent translator lane (commits 4cf8987547f, 55f9ed4be89)",
+				"date": "2026-12-16"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "Gemini",
+					"date": "2026-12-16",
+					"result": "clean",
+					"instance": "d45a73c43464-crossing-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/d45a73c43464-crossing-ru.json",
+					"receipt_sha256": "f09e5d64e2aed14efe2dea90b89309f7ba3c7e42cb96dd614748dae6ead4279f",
+					"scope": "Wave 1+2 audit of all 112 keys (4cf8987547f..55f9ed4be89)",
+					"note": "Wave 2 clean: verified По одобрению/Напрямую (282px), Вручную (248px), Попробовать Team 30 дней (326px), outbound.action_error NIT, all 28 new/modified Crossing keys & 4 COPY-1 trial keys; 4-way plurals clean."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ur",
+			"namespace": "ui.teamBridgeCrossing",
+			"source_sha256": "7b9c3d819c80e8e0a4188c5dc6c96bdfafe0693ce704866ed7c43962eb38387f",
+			"target_sha256": "ef8084ebfb02f7226999809751cef003a26d88ccd88f49aa3057185759d78c6a",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "independent translator lane (commits 4cf8987547f, 55f9ed4be89)",
+				"date": "2026-12-16"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "Gemini",
+					"date": "2026-12-16",
+					"result": "clean",
+					"instance": "d45a73c43464-crossing-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/d45a73c43464-crossing-ur.json",
+					"receipt_sha256": "8bbec97014184902a139c94bfcdf29bc1947eed46e8bcf5b22ca1d1524c56631",
+					"scope": "Wave 1+2 audit of all 112 keys (4cf8987547f..55f9ed4be89)",
+					"note": "Wave 2 clean: verified rename.local_description(_generic) everyday Urdu, all 28 new/modified Crossing keys, and 4 COPY-1 trial keys; آپ register, logical RTL, 0 manual bidi controls, Urdu punctuation clean."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "vi",
+			"namespace": "ui.teamBridgeCrossing",
+			"source_sha256": "7b9c3d819c80e8e0a4188c5dc6c96bdfafe0693ce704866ed7c43962eb38387f",
+			"target_sha256": "92673a6ea8632d64932b3ea0c7f4421cc1245f56968f2788df15dbc842b98549",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "independent translator lane (commits 4cf8987547f, 55f9ed4be89)",
+				"date": "2026-12-16"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "Gemini",
+					"date": "2026-12-16",
+					"result": "clean",
+					"instance": "d45a73c43464-crossing-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/d45a73c43464-crossing-vi.json",
+					"receipt_sha256": "4b931ae48cb6ed931def22f5aa9469fe05aed336e91329f9b2ddfe13324c536b",
+					"scope": "Wave 1+2 audit of all 112 keys (4cf8987547f..55f9ed4be89)",
+					"note": "Wave 2 clean: verified Tạm ngưng (71px), Tự tham gia (271px <= 296px), Dùng thử Team 30 ngày (322px), all 28 new/modified Crossing keys, and 4 COPY-1 trial keys; NFC, Hủy tone placement & glossary clean."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "zh-CN",
+			"namespace": "ui.teamBridgeCrossing",
+			"source_sha256": "7b9c3d819c80e8e0a4188c5dc6c96bdfafe0693ce704866ed7c43962eb38387f",
+			"target_sha256": "056bf0e01d752ca91dfbe88cd06a5aefa69c842aa967613b7ffb27894c5f505d",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "independent translator lane (commits 4cf8987547f, 55f9ed4be89)",
+				"date": "2026-12-16"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "Gemini",
+					"date": "2026-12-16",
+					"result": "clean",
+					"instance": "d45a73c43464-crossing-zh-CN",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/d45a73c43464-crossing-zh-CN.json",
+					"receipt_sha256": "8f3b29bf6f599886f36cd402dd369b0121b7b85f445a6fde2694e95c2730355d",
+					"scope": "Wave 1+2 audit of all 112 keys (4cf8987547f..55f9ed4be89)",
+					"note": "Wave 2 clean: verified requests.decline_body smoothness, all 28 new/modified Crossing keys, and 4 COPY-1 trial keys; 你 register, full-width punctuation/……, zero CJK-Latin spacing & glossary clean."
 				}
 			],
 			"status": "audited"
