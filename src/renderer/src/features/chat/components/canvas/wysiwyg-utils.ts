@@ -3,12 +3,12 @@ import rehypeParse from "rehype-parse";
 import rehypeRemark from "rehype-remark";
 import { rehypeSourceMap } from "rehype-source-map";
 import rehypeStringify from "rehype-stringify";
-import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
 import remarkStringify from "remark-stringify";
 import { unified } from "unified";
 import { visit } from "unist-util-visit";
+import { remarkGfm } from "../../utils/remark-gfm";
 
 /**
  * Utility functions for converting between HTML and Markdown in the WYSIWYG editor

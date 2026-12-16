@@ -1,6 +1,6 @@
-import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
+import { remarkGfm } from "../../utils/remark-gfm";
 import { htmlToMarkdown } from "./wysiwyg-utils";
 
 /** The shared editor's opt-in canonical-source port. Canvas keeps its existing

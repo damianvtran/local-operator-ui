@@ -34,7 +34,6 @@ import ReactMarkdown, {
 	type UrlTransform,
 	defaultUrlTransform,
 } from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { MarkdownTable } from "../chat/components/markdown-table";
 import { SessionMentionPill } from "../chat/components/session-mention-pill";
 import { useSessionNavigator } from "../chat/context/session-navigator-context";
@@ -43,6 +42,7 @@ import {
 	isSessionScheme,
 	parseSessionHref,
 } from "../chat/lib/session-mentions";
+import { remarkGfm } from "../chat/utils/remark-gfm";
 import { remarkTableHtml } from "../chat/utils/remark-table-html";
 import "../chat/components/markdown.css";
 import { useCodeRequestsMap } from "../code-review/code-requests-context";
