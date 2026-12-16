@@ -910,8 +910,6 @@ export type CreateTranscriptionParams = {
  */
 export type RadientTranscriptionResponseData = {
 	path?: string;
-	stt_receipt_id?: string;
-	spend?: unknown;
 	text: string;
 	provider: string;
 	status: string;
