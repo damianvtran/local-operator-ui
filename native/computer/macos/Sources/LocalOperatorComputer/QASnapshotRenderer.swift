@@ -484,12 +484,72 @@ public final class QASnapshotRenderer {
             location: .position(CGPoint(x: 275, y: 122)), width: 560
         ))
 
+        artifacts.append(try renderScopeSheet(to: outputDir))
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let manifestData = try encoder.encode(artifacts)
         try manifestData.write(to: outputDir.appendingPathComponent("manifest.json"), options: .atomic)
 
         return artifacts
+    }
+
+    /// Synthetic WindowServer order, real cursor views and production clip.
+    /// Top: same tip, focus flip, then covered. Bottom: split edge, badge
+    /// with no room, explicit desktop glide across the divider.
+    private static func renderScopeSheet(to dir: URL) throws -> RenderedArtifact {
+        let name = "cursor-scope.png"
+        let size = NSSize(width: 968, height: 292)
+        let png = try renderOffscreenView(size: size, scale: 2, appearance: NSAppearance(named: .darkAqua)!,
+                                          background: HUDPalette.hex(0x64748B)) {
+            let root = NSView(frame: CGRect(origin: .zero, size: size))
+            for index in 0..<6 {
+                let tile = ScopeTile(frame: CGRect(x: index % 3 * 324, y: index < 3 ? 148 : 0, width: 320, height: 144))
+                root.addSubview(tile)
+                tile.compose(index)
+            }
+            return root
+        }
+        try png.write(to: dir.appendingPathComponent(name), options: .atomic)
+        return RenderedArtifact(filename: name, logicalWidth: Int(size.width), logicalHeight: Int(size.height),
+                                pixelWidth: Int(size.width) * 2, pixelHeight: Int(size.height) * 2, scale: 2,
+                                description: "app / desktop")
+    }
+
+    private final class ScopeTile: NSView {
+        override var isFlipped: Bool { true }
+        private var stack: [CursorWindow] = []
+
+        func compose(_ index: Int) {
+            let target = CursorWindow(pid: 10, id: "1", bounds: CGRect(x: 0, y: 0, width: index < 3 ? 232 : 160, height: 144))
+            let boundary: CGFloat = index == 2 ? 124 : index == 4 ? 48 : 160
+            let sibling = CursorWindow(pid: 20, id: "2", bounds: CGRect(x: boundary, y: 0, width: 320 - boundary, height: 144))
+            stack = index == 0 ? [target, sibling] : [sibling, target]
+            let point = index == 3 ? CGPoint(x: 157, y: 140) : CGPoint(x: index == 4 ? 24 : 154, y: 61)
+            let cursor = AgentCursorView(frame: CGRect(origin: .zero, size: AgentCursorView.canvasSize))
+            var plane: CursorExposure?
+            if index != 5 {
+                guard let anchor = CursorAnchor.resolve(pid: target.pid, frontmostPID: stack.first?.pid, windowID: target.id,
+                                                        windowBounds: target.bounds, point: point, windows: stack,
+                                                        scope: .app, onDisplay: bounds.contains),
+                      let visible = CursorExposure(anchor: anchor, windows: stack, screen: bounds) else { return }
+                plane = visible
+            }
+            let glide = CursorMotion(from: CGPoint(x: 80, y: 61), to: CGPoint(x: 240, y: 61),
+                                     mode: .click, at: 0, reducedMotion: false)
+            let frame = glide.frame(at: glide.travel / 2)
+            guard let tip = index == 5 ? frame.point : point else { return }
+            cursor.configure(mode: index == 5 ? frame.mode : .click, label: L10n.t("cursor.press"),
+                             animationProgress: index == 5 ? frame.progress : 0.54, at: tip, in: bounds, exposure: plane)
+            cursor.setFrameOrigin(CGPoint(x: tip.x - cursor.canvasHotspot.x, y: tip.y - cursor.canvasHotspot.y))
+            addSubview(cursor)
+        }
+
+        override func draw(_ dirtyRect: NSRect) {
+            for window in stack.reversed() {
+                HUDPalette.hex(window.pid == 10 ? 0x1C2333 : 0xE2E8F0).setFill()
+                window.bounds.fill()
+            }
+        }
     }
 
     private enum CursorLocation {

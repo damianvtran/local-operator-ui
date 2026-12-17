@@ -395,14 +395,16 @@ public final class AccessibilityEngine: @unchecked Sendable {
         operation: AXOperation,
         value: String?,
         captureAnchor: Bool = false,
-        beforeDispatch: () throws -> Void = {}
+        beforeDispatch: () throws -> Void = {},
+        background: Bool = false,
+        scope: CursorScope = .app
     ) throws -> CursorAnchor? {
         let windowMeta = findWindowMetadata(target: target)
         let secureEnabled = IsSecureEventInputEnabled()
         if case let .deny(code, msg) = policy.evaluateInput(
             target: target,
             windowTitle: windowMeta?.title,
-            isSecureEventInputEnabled: (operation == .setValue) ? secureEnabled : false
+            isSecureEventInputEnabled: (background || operation == .setValue) ? secureEnabled : false
         ) {
             throw ComputerAPIError(httpStatus: 403, code: code, message: msg)
         }
@@ -419,14 +421,15 @@ public final class AccessibilityEngine: @unchecked Sendable {
         let element = elementCache[target]?[ref]
         lock.unlock()
 
-        guard let element else {
-            throw ComputerAPIError(
+        func staleRef() -> ComputerAPIError {
+            ComputerAPIError(
                 httpStatus: 404,
                 code: "stale_ref",
                 message: "AX element ref '\(ref)' is not cached for target '\(target.appId)'; re-observe first.",
                 retryable: true
             )
         }
+        guard let element else { throw staleRef() }
 
         // Refuse setting or pressing secure password fields.
         let role = copyStringAttribute(element, attribute: kAXRoleAttribute as CFString) ?? ""
@@ -441,7 +444,29 @@ public final class AccessibilityEngine: @unchecked Sendable {
 
         // Read the exact handle we will act on *after* policy checks. A second ref lookup
         // races a re-observe; reading only after AXPress can find a replacement tab instead.
-        let anchor = captureAnchor ? cursorAnchor(target: target, element: element, caret: false) : nil
+        let effectiveScope: CursorScope = background ? .app : scope
+        let anchor = captureAnchor ? cursorAnchor(target: target, element: element, caret: false, scope: effectiveScope) : nil
+        // Visibility is presentation only: an occluded control can still
+        // perform a semantic operation. Validate its *live* owner even if
+        // feedback is disabled, and recheck the lease after all AX reads.
+        if background {
+            var pid: pid_t = 0
+            var settable = DarwinBoolean(false)
+            let allowed = operation == .press ? copyActionNames(element).contains(kAXPressAction)
+                : operation == .setValue
+                    && AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &settable) == .success
+                    && settable.boolValue
+            guard allowed, !role.isEmpty, let id = target.windowId,
+                  AXUIElementGetPid(element, &pid) == .success, findBundleId(pid: pid) == target.appId,
+                  let window = owningWindow(element), !CFEqual(window, element),
+                  let expected = findAXWindow(pid: pid, windowId: id), CFEqual(window, expected) else {
+                throw staleRef()
+            }
+            if case let .deny(code, message) = policy.evaluateInput(
+                target: target, windowTitle: copyStringAttribute(window, attribute: kAXTitleAttribute as CFString),
+                isSecureEventInputEnabled: IsSecureEventInputEnabled()
+            ) { throw ComputerAPIError(httpStatus: 403, code: code, message: message) }
+        }
         try beforeDispatch()
         let err: AXError
         switch operation {
@@ -474,7 +499,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
         }
         // A successful press that moves or removes its own control still gets an app-scoped
         // receipt, never a stale ripple on the surface that replaced it.
-        guard let anchor, cursorAnchor(target: target, element: element, caret: false) == anchor else { return nil }
+        guard let anchor, cursorAnchor(target: target, element: element, caret: false, scope: effectiveScope) == anchor else { return nil }
         return anchor
     }
 
@@ -588,14 +613,14 @@ public final class AccessibilityEngine: @unchecked Sendable {
     }
 
     /// Query only the target PID. A system-wide focused element may belong to the operator.
-    func focusedCursorAnchor(target: Target) -> CursorAnchor? {
+    func focusedCursorAnchor(target: Target, scope: CursorScope = .app) -> CursorAnchor? {
         guard let app = findRunningApp(bundleId: target.appId), app.isActive else { return nil }
         let axApp = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(axApp, 0.2)
         var focusedRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(axApp, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
               let focusedRef, CFGetTypeID(focusedRef) == AXUIElementGetTypeID() else { return nil }
-        return cursorAnchor(target: target, element: focusedRef as! AXUIElement, caret: true)
+        return cursorAnchor(target: target, element: focusedRef as! AXUIElement, caret: true, scope: scope)
     }
 
     private func resolveInsertionPoint(forFocusedElement element: AXUIElement) -> CGPoint? {
@@ -664,27 +689,23 @@ public final class AccessibilityEngine: @unchecked Sendable {
 
     // MARK: - Cursor targeting (no pixels, no activation or input synthesis)
 
-    private func cursorAnchor(target: Target, element: AXUIElement, caret: Bool) -> CursorAnchor? {
+    private func owningWindow(_ element: AXUIElement) -> AXUIElement? {
+        var ref: CFTypeRef?
+        if AXUIElementCopyAttributeValue(element, kAXWindowAttribute as CFString, &ref) == .success,
+           let ref, CFGetTypeID(ref) == AXUIElementGetTypeID() { return (ref as! AXUIElement) }
+        return copyStringAttribute(element, attribute: kAXRoleAttribute as CFString) == kAXWindowRole ? element : nil
+    }
+
+    private func cursorAnchor(target: Target, element: AXUIElement, caret: Bool, scope: CursorScope) -> CursorAnchor? {
         var pid: pid_t = 0
-        guard AXUIElementGetPid(element, &pid) == .success,
-              let front = NSWorkspace.shared.frontmostApplication,
-              front.processIdentifier == pid, front.bundleIdentifier == target.appId else { return nil }
+        guard AXUIElementGetPid(element, &pid) == .success, findBundleId(pid: pid) == target.appId,
+              let window = owningWindow(element), let bounds = copyBounds(window)?.cgRect else { return nil }
         let point = caret ? resolveInsertionPoint(forFocusedElement: element)
             : CursorCaretGeometry.resolveInsertionPoint(caretBounds: nil, elementBounds: copyBounds(element)?.cgRect)
-        guard let point else { return nil }
-        var windowRef: CFTypeRef?
-        let window: AXUIElement
-        if AXUIElementCopyAttributeValue(element, kAXWindowAttribute as CFString, &windowRef) == .success,
-           let windowRef, CFGetTypeID(windowRef) == AXUIElementGetTypeID() {
-            window = windowRef as! AXUIElement
-        } else if copyStringAttribute(element, attribute: kAXRoleAttribute as CFString) == kAXWindowRole {
-            window = element
-        } else {
-            return nil
-        }
-        guard let bounds = copyBounds(window)?.cgRect,
-              let anchor = cursorAnchor(target: target, point: point, windowBounds: bounds),
-              anchor.window.pid == pid else { return nil }
+        guard let point,
+              let anchor = cursorAnchor(target: target, point: point, windowBounds: bounds, scope: scope),
+              anchor.window.pid == pid,
+              let verified = findAXWindow(pid: pid, windowId: anchor.window.id), CFEqual(verified, window) else { return nil }
         // A control can be clipped or covered even *inside* its window. Check the handle
         // (or a child label/icon), rather than just the window enclosing its bounds.
         if !caret && !CFEqual(window, element) {
@@ -702,51 +723,60 @@ public final class AccessibilityEngine: @unchecked Sendable {
         return anchor
     }
 
-    /// Include foreground layers and sheets from the same PID as occluders. Ignore our own
-    /// click-through cursor, not other apps' panels. No AX or screen recording required.
-    func cursorAnchor(target: Target, point: CGPoint? = nil, windowBounds: CGRect? = nil) -> CursorAnchor? {
-        guard let app = NSWorkspace.shared.frontmostApplication, app.bundleIdentifier == target.appId else { return nil }
-        return Self.visibleWindow(pid: app.processIdentifier, windowID: target.windowId, point: point, bounds: windowBounds)
+    /// Include other windows of the same PID, sheets and higher layers as
+    /// occluders. Only the click-through agent panel is transparent to this test.
+    func cursorAnchor(target: Target, point: CGPoint? = nil, windowBounds: CGRect? = nil,
+                      scope: CursorScope = .app) -> CursorAnchor? {
+        guard let app = findRunningApp(bundleId: target.appId), !app.isHidden,
+              let windows = Self.cursorWindows() else { return nil }
+        let pid = app.processIdentifier
+        if let windowBounds, CursorWindow.matchingAXWindow(pid: pid, id: target.windowId, bounds: windowBounds,
+                                                          windows: windows) == nil { return nil }
+        return CursorAnchor.resolve(
+            pid: pid, frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+            windowID: target.windowId, windowBounds: windowBounds, point: point, windows: windows, scope: scope,
+            onDisplay: Self.onDisplay
+        )
     }
 
-    /// Recheck only WindowServer metadata at ripple time. Never hit-test AX on
-    /// the animation thread or resolve a new target for the original click.
-    static func isCursorAnchorVisible(_ anchor: CursorAnchor) -> Bool {
-        let window = anchor.window
-        return visibleWindow(pid: window.pid, windowID: window.id, point: anchor.point, bounds: window.bounds) == anchor
+    private static func onDisplay(_ point: CGPoint) -> Bool {
+        var count: UInt32 = 0
+        var display: CGDirectDisplayID = 0
+        return CGGetDisplaysWithPoint(point, 1, &display, &count) == .success && count != 0
     }
 
-    private static func visibleWindow(pid: Int32, windowID: String?, point: CGPoint?, bounds: CGRect?) -> CursorAnchor? {
-        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-                  as? [NSDictionary] else { return nil }
-        let candidates = list.lazy.compactMap { row -> CursorWindow? in
+    /// Paint-time checks ask only for this window and its occluders, not
+    /// descriptions for everything behind it. Never query AX on a frame tick.
+    static func cursorWindows(aboveAndIncluding id: CGWindowID? = nil, includeOverlay: Bool = false) -> [CursorWindow]? {
+        let options: CGWindowListOption = id == nil ? [.optionOnScreenOnly, .excludeDesktopElements]
+            : [.optionOnScreenAboveWindow, .optionIncludingWindow, .excludeDesktopElements]
+        guard let list = CGWindowListCopyWindowInfo(options, id ?? kCGNullWindowID) as? [NSDictionary] else { return nil }
+        let panelID = AgentCursorPanel.overlayWindowID
+        var windows: [CursorWindow] = []
+        for row in list {
             guard let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
                   let number = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
                   let layer = (row[kCGWindowLayer as String] as? NSNumber)?.intValue,
-                  (row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue != 0,
-                  !(pid == getpid() && layer == CGWindowLevelForKey(.screenSaverWindow)),
+                  let alpha = row[kCGWindowAlpha as String] as? NSNumber,
                   let raw = row[kCGWindowBounds as String] as? NSDictionary else { return nil }
+            if alpha.doubleValue == 0 || (!includeOverlay && pid == getpid() && number == panelID) { continue }
+            // The relative-window option can explicitly include an off-Space
+            // or minimized window; never infer its visibility from membership.
+            if id == number && (row[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue != true { return nil }
             var rect = CGRect.zero
             guard CGRectMakeWithDictionaryRepresentation(raw, &rect) else { return nil }
-            return CursorWindow(pid: pid, id: String(number), bounds: rect, layer: layer)
+            if rect.isEmpty { continue }
+            windows.append(CursorWindow(pid: pid, id: String(number), bounds: rect, layer: layer))
         }
-        // For a known hotspot, the first covering window alone decides ownership.
-        // Don't bridge/parse every window on the desktop on every ripple frame.
-        let windows: [CursorWindow]
-        if let point {
-            guard let top = candidates.first(where: { $0.bounds.contains(point) }) else { return nil }
-            windows = [top]
-        } else {
-            windows = Array(candidates)
-        }
-        return CursorAnchor.resolve(
-            pid: pid, frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
-            windowID: windowID, windowBounds: bounds, point: point, windows: windows
-        ) { point in
-            var count: UInt32 = 0
-            var display: CGDirectDisplayID = 0
-            return CGGetDisplaysWithPoint(point, 1, &display, &count) == .success && count != 0
-        }
+        return windows
+    }
+
+    static func isCursorAnchorVisible(_ anchor: CursorAnchor) -> Bool {
+        let window = anchor.window
+        guard let id = CGWindowID(window.id), let windows = cursorWindows(aboveAndIncluding: id) else { return false }
+        return CursorAnchor.resolve(pid: window.pid, frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                                    windowID: window.id, windowBounds: window.bounds, point: anchor.point,
+                                    windows: windows, scope: .desktop, onDisplay: onDisplay) == anchor
     }
 
     func appScopedIntent(target: Target, label: String) -> String {
@@ -989,34 +1019,35 @@ public final class AccessibilityEngine: @unchecked Sendable {
         return nil
     }
 
+    /// Input still needs actual focus; a visible sibling (even in the same
+    /// process) is not permission to dispatch to the key window.
+    func isFocusedInputWindow(target: Target) -> Bool {
+        guard let front = NSWorkspace.shared.frontmostApplication, front.bundleIdentifier == target.appId else { return false }
+        guard let id = target.windowId else { return true }
+        let app = AXUIElementCreateApplication(front.processIdentifier)
+        AXUIElementSetMessagingTimeout(app, Self.messagingTimeoutSeconds)
+        var focused: CFTypeRef?
+        guard AXIsProcessTrusted(), let expected = findAXWindow(pid: front.processIdentifier, windowId: id),
+              AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &focused) == .success,
+              let focused, CFEqual(expected, focused) else { return false }
+        return NSWorkspace.shared.frontmostApplication?.processIdentifier == front.processIdentifier
+    }
+
     private func findAXWindow(pid: pid_t, windowId: String) -> AXUIElement? {
         let axApp = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(axApp, Self.messagingTimeoutSeconds)
         var obj: CFTypeRef?
         guard AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &obj) == .success,
-              let windows = obj as? [AXUIElement]
+              let windows = obj as? [AXUIElement], let stack = Self.cursorWindows(),
+              let candidate = stack.first(where: { $0.pid == pid && $0.id == windowId }),
+              CursorWindow.matchingAXWindow(pid: pid, id: windowId, bounds: candidate.bounds, windows: stack) != nil
         else { return nil }
 
-        // Match via CGWindowID private bridge or fallback to window title/bounds match.
-        let targetMeta = findWindowMetadata(target: Target(appId: findBundleId(pid: pid) ?? "", windowId: windowId))
-        for win in windows {
-            if let meta = targetMeta {
-                let winTitle = copyStringAttribute(win, attribute: kAXTitleAttribute as CFString) ?? ""
-                if !meta.title.isEmpty && winTitle == meta.title {
-                    return win
-                }
-                if let expectedBounds = meta.bounds, let actualBounds = copyBounds(win) {
-                    let dx = abs(expectedBounds.x - actualBounds.x)
-                    let dy = abs(expectedBounds.y - actualBounds.y)
-                    let dw = abs(expectedBounds.width - actualBounds.width)
-                    let dh = abs(expectedBounds.height - actualBounds.height)
-                    if dx < 4 && dy < 4 && dw < 4 && dh < 4 {
-                        return win
-                    }
-                }
-            }
-        }
-        return windows.first
+        // Titles can be absent, identical, or stale. The public AX and CG
+        // descriptions must agree one-to-one, in BOTH directions.
+        let matches = windows.filter { copyBounds($0)?.cgRect.integral == candidate.bounds.integral }
+        guard matches.count == 1, let window = matches.first else { return nil }
+        return window
     }
 
     private func findBundleId(pid: pid_t) -> String? {

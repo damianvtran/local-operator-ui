@@ -125,6 +125,23 @@ public struct CursorWindow: Equatable, Sendable {
     public let bounds: CGRect
     public let layer: Int
 
+    /// Only an unpinned capture may choose the first window. Compare the
+    /// canonical decimal ID so malformed requests never turn into a match.
+    package static func select<Window>(_ windows: [Window], id: String?, number: (Window) -> CGWindowID) -> Window? {
+        guard let id else { return windows.first }
+        return windows.first { number($0) != kCGNullWindowID && String(number($0)) == id }
+    }
+
+    /// AX doesn't expose a public CGWindowID bridge. A title (or the first
+    /// window in the list) is not identity. Reject ambiguous stacked windows
+    /// even when a requested ID would have picked one of the two.
+    package static func matchingAXWindow(pid: Int32, id: String?, bounds: CGRect, windows: [CursorWindow]) -> CursorWindow? {
+        guard CursorCaretGeometry.isValidElementRect(bounds) else { return nil }
+        let matches = windows.filter { $0.pid == pid && (0...3).contains($0.layer) && $0.bounds.integral == bounds.integral }
+        guard matches.count == 1, let match = matches.first, id == nil || match.id == id else { return nil }
+        return match
+    }
+
     public init(pid: Int32, id: String, bounds: CGRect, layer: Int = 0) {
         self.pid = pid
         self.id = id
@@ -141,9 +158,11 @@ public struct CursorAnchor: Equatable, Sendable {
 
     public static func resolve(
         pid: Int32, frontmostPID: Int32?, windowID: String?, windowBounds: CGRect?,
-        point: CGPoint?, windows: [CursorWindow], onDisplay: (CGPoint) -> Bool
+        point: CGPoint?, windows: [CursorWindow], scope: CursorScope = .desktop, onDisplay: (CGPoint) -> Bool
     ) -> CursorAnchor? {
-        guard pid == frontmostPID,
+        // App feedback is relative to that window's own plane. It doesn't
+        // require application focus, but never bypasses the z-order test.
+        guard scope == .app || pid == frontmostPID,
               let window = windows.first(where: {
                   $0.pid == pid && (0...3).contains($0.layer) && (windowID == nil || $0.id == windowID)
                       && (windowBounds == nil || $0.bounds.integral == windowBounds?.integral)

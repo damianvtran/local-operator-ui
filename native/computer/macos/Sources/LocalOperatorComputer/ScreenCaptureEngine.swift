@@ -116,14 +116,15 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
         let backingScale: Double
         let resolvedTitle: String?
 
-        if windowScoped {
-            guard let matchedWindow = findSCWindow(in: shareable, target: target) else {
-                throw ComputerAPIError(
-                    httpStatus: 404,
-                    code: "target_not_found",
-                    message: "No on-screen window found for app '\(target.appId)' (window_id: \(target.windowId ?? "frontmost"))."
-                )
-            }
+        let targetWindow = findSCWindow(in: shareable, target: target)
+        guard targetWindow != nil || (!windowScoped && target.windowId == nil) else {
+            throw ComputerAPIError(
+                httpStatus: 404,
+                code: "target_not_found",
+                message: "No on-screen window found for app '\(target.appId)' (window_id: \(target.windowId ?? "frontmost"))."
+            )
+        }
+        if windowScoped, let matchedWindow = targetWindow {
             // Enforce consent-sheet / sensitive-title block before capturing pixels.
             let winDecision = policy.evaluateObservation(bundleId: target.appId, windowTitle: matchedWindow.title)
             if case let .deny(code, message) = winDecision {
@@ -141,7 +142,6 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
             resolvedTitle = matchedWindow.title
         } else {
             // Display-level capture excluding Local Operator Computer's own windows and hard-denied apps.
-            let targetWindow = findSCWindow(in: shareable, target: target)
             let display: SCDisplay
             if let win = targetWindow,
                let best = bestDisplay(for: win.frame, in: shareable.displays)
@@ -465,12 +465,7 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
                 && win.frame.width >= 10
                 && win.frame.height >= 10
         }
-        if let widStr = target.windowId, let wid = UInt32(widStr) {
-            if let exact = appWindows.first(where: { $0.windowID == wid }) {
-                return exact
-            }
-        }
-        return appWindows.first
+        return CursorWindow.select(appWindows, id: target.windowId) { $0.windowID }
     }
 
     private func bestDisplay(for rect: CGRect, in displays: [SCDisplay]) -> SCDisplay? {

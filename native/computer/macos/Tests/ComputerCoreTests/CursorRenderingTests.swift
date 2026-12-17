@@ -5,6 +5,142 @@ import Testing
 
 @Suite("Native cursor rendering")
 struct CursorRenderingTests {
+    @Test("Pinned captures never select a sibling when a target is malformed, gone or offscreen")
+    func pinnedCapture() {
+        func pick(_ id: String?, _ stack: [CGWindowID] = [12, 99]) -> CGWindowID? {
+            CursorWindow.select(stack, id: id) { $0 }
+        }
+        #expect(pick(nil) == 12)
+        #expect(pick("99") == 99)
+        #expect(pick("99", [12]) == nil)
+        #expect(pick("0", [0, 99]) == nil)
+        for id in ["", "-1", " 12", "+12", "099", "99.0", "4294967296", "invalid"] {
+            #expect(pick(id) == nil)
+        }
+    }
+
+    @Test("AX window geometry must select one exact window, not a same-title or stacked sibling")
+    func axBinding() {
+        let rect = CGRect(x: -450, y: 60, width: 350, height: 240)
+        let target = CursorWindow(pid: 1, id: "7", bounds: rect)
+        let sibling = CursorWindow(pid: 1, id: "8", bounds: rect)
+        let foreign = CursorWindow(pid: 2, id: "9", bounds: rect)
+        func bind(_ stack: [CursorWindow], id: String? = "7") -> CursorWindow? {
+            CursorWindow.matchingAXWindow(pid: 1, id: id, bounds: rect, windows: stack)
+        }
+        #expect(bind([foreign, target]) == target)
+        #expect(bind([foreign, target], id: nil) == target)
+        #expect(bind([sibling]) == nil)
+        #expect(bind([target, sibling]) == nil)
+        #expect(bind([target, sibling], id: nil) == nil)
+        #expect(bind([foreign]) == nil)
+        #expect(bind([CursorWindow(pid: 1, id: "7", bounds: rect.offsetBy(dx: 1, dy: 0))]) == nil)
+    }
+
+    @Test("App-only never falls back to a global chip, guesses a target, or lets a stale hide win")
+    func guardedMount() throws {
+        let target = Target(appId: "test.host", windowId: "7")
+        let screen = CGRect(x: 0, y: 0, width: 400, height: 400)
+        let window = CursorWindow(pid: 42, id: "7", bounds: screen)
+        let anchor = CursorAnchor(point: CGPoint(x: 160, y: 100), window: window)
+        #expect(CursorMount(scope: .app, target: target, anchor: nil, point: nil) == nil)
+        #expect(CursorMount(scope: .app, target: target, anchor: nil, point: anchor.point) == nil)
+        #expect(CursorMount(scope: .app, target: target, anchor: anchor, point: .zero) == nil)
+        #expect(CursorMount(scope: .app, target: target, anchor: anchor, point: anchor.point) == .window(anchor))
+        #expect(CursorMount(scope: .desktop, target: target, anchor: nil, point: nil) == .desktop)
+        let desktop = try #require(CursorMount(scope: .desktop, target: target, anchor: anchor, point: anchor.point))
+        let transit = CursorMotion(from: .zero, to: anchor.point, mode: .typing, at: 0, reducedMotion: false).frame(at: 0.03)
+        #expect(desktop.window == nil && transit.point != anchor.point)
+        #expect(!desktop.lostDesktopPoint(at: transit, click: nil, isVisible: { $0 == anchor }))
+        #expect(desktop.lostDesktopPoint(at: transit, click: nil, isVisible: { _ in false }))
+        #expect(!CursorMount.window(anchor).lostDesktopPoint(at: transit, click: nil, isVisible: { _ in false }))
+        for scope in [CursorScope.app, .desktop] {
+            #expect(CursorMount(scope: scope, target: nil, anchor: nil, point: nil) == nil)
+            #expect(CursorMount(scope: scope, target: Target(appId: "test.host", windowId: "8"),
+                                anchor: anchor, point: anchor.point) == nil)
+        }
+        let gate = CursorOverlayStateGate()
+        let click = try #require(gate.beginPresentation(mode: .click, cgPoint: anchor.point, label: nil))
+        #expect(gate.beginPresentation(mode: .thinking, cgPoint: nil, label: nil, suppress: true, leaseCheck: { false }) == nil)
+        #expect(gate.beginPresentation(mode: .thinking, cgPoint: nil, label: nil,
+                                       expectedGeneration: click.generation - 1, suppress: true) == nil)
+        #expect(gate.snapshot.visible && gate.lastPoint == anchor.point)
+        _ = gate.beginPresentation(mode: .thinking, cgPoint: nil, label: nil, suppress: true)
+        #expect(!gate.snapshot.visible && gate.lastPoint == nil && gate.finishNormally() == nil)
+    }
+
+    @Test("Focus changes keep exposed points local; every frame must still have the original owner")
+    func windowPlane() throws {
+        let screen = CGRect(x: -400, y: -80, width: 400, height: 300)
+        let target = CursorWindow(pid: 22, id: "1", bounds: screen)
+        let right = CursorWindow(pid: 44, id: "2", bounds: CGRect(x: -200, y: -80, width: 200, height: 300))
+        let panel = CursorWindow(pid: 11, id: "3", bounds: screen)
+        let point = CGPoint(x: -204, y: 90)
+        func resolve(_ stack: [CursorWindow], front: Int32, scope: CursorScope = .app) -> CursorAnchor? {
+            CursorAnchor.resolve(pid: 22, frontmostPID: front, windowID: "1", windowBounds: screen,
+                                 point: point, windows: stack, scope: scope, onDisplay: screen.contains)
+        }
+        let anchor = try #require(resolve([target, right], front: 22))
+        #expect(resolve([right, target], front: 44) == anchor)
+        #expect(resolve([right, target], front: 44, scope: .desktop) == nil)
+        func plane(_ windows: [CursorWindow]) -> CursorExposure? {
+            CursorExposure(anchor: anchor, windows: windows, screen: screen, ignoringPanel: 3)
+        }
+        let exposed = try #require(plane([right, panel, target]))
+        #expect(exposed.panelOrdered && exposed.arrow(at: point).mirrorX)
+        #expect(plane([right, target])?.panelOrdered == false)
+        #expect(plane([panel, right, target])?.panelOrdered == false)
+        let badge = try #require(exposed.badge(at: point, width: 92))
+        #expect(point.x + badge.maxX <= right.bounds.minX - 6)
+        #expect(exposed.badge(at: point, width: 224) == nil)
+        #expect(plane([right]) == nil)
+        #expect(plane([CursorWindow(pid: 22, id: "1", bounds: screen.offsetBy(dx: 2, dy: 0))]) == nil)
+        #expect(plane([CursorWindow(pid: 22, id: "9", bounds: screen), target]) == nil)
+        #expect(plane([CursorWindow(pid: 44, id: "4", bounds: screen, layer: 25), target]) == nil)
+        #expect(plane([target])?.contains(point) == true)
+    }
+
+    @Test("An intervening sheet snaps the path to its validated destination without replay")
+    func interruptedTravel() throws {
+        let screen = CGRect(x: 0, y: 0, width: 600, height: 300)
+        let target = CursorWindow(pid: 10, id: "10", bounds: screen)
+        let sheet = CursorWindow(pid: 10, id: "11", bounds: CGRect(x: 290, y: 0, width: 20, height: 300))
+        let anchor = CursorAnchor(point: CGPoint(x: 500, y: 100), window: target)
+        var motion = CursorMotion(from: CGPoint(x: 100, y: 100), to: anchor.point, mode: .click, at: 0, reducedMotion: false)
+        motion.confine(to: try #require(CursorExposure(anchor: anchor, windows: [target], screen: screen)))
+        #expect(motion.travel > 0 && motion.frame(at: 0).mode == .pointer)
+        motion.confine(to: try #require(CursorExposure(anchor: anchor, windows: [sheet, target], screen: screen)))
+        #expect(motion.travel == 0 && motion.frame(at: 0).point == anchor.point)
+        motion.confine(to: try #require(CursorExposure(anchor: anchor, windows: [target], screen: screen)))
+        #expect(motion.travel == 0 && motion.frame(at: 1).progress == 1)
+    }
+
+    @Test("The actual graphics clip excludes fractional edges and overlapping occluders, including their intersection")
+    func clipMask() throws {
+        let screen = CGRect(x: 0, y: 0, width: 64, height: 40)
+        let target = CursorWindow(pid: 9, id: "9", bounds: screen.insetBy(dx: 1.25, dy: 1.25))
+        let first = CursorWindow(pid: 11, id: "1", bounds: CGRect(x: 24.5, y: 0, width: 14, height: 40))
+        let second = CursorWindow(pid: 11, id: "2", bounds: CGRect(x: 32, y: 0, width: 18, height: 40))
+        let anchor = CursorAnchor(point: CGPoint(x: 8, y: 8), window: target)
+        let plane = try #require(CursorExposure(anchor: anchor, windows: [first, second, target], screen: screen))
+        let ctx = try #require(CGContext(data: nil, width: 64, height: 40, bitsPerComponent: 8, bytesPerRow: 64,
+                                         space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        ctx.clear(screen)
+        ctx.translateBy(x: 8, y: 8)
+        plane.clip(ctx, relativeTo: anchor.point)
+        ctx.setFillColor(gray: 1, alpha: 1)
+        ctx.fill(screen.offsetBy(dx: -8, dy: -8))
+        let data = try #require(ctx.data).assumingMemoryBound(to: UInt8.self)
+        var mismatches = 0
+        for y in 0..<40 {
+            for x in 0..<64 {
+                let exposed = (2..<62).contains(x) && (2..<38).contains(y) && !(24..<50).contains(x)
+                if data[y * 64 + x] != (exposed ? 255 : 0) { mismatches += 1 }
+            }
+        }
+        #expect(mismatches == 0)
+    }
+
     @Test("Long display-spanning moves stay smooth and never pulse away from the target",
           arguments: [CursorMode.click, .doubleClick])
     func arrival(mode: CursorMode) throws {
