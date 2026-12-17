@@ -25,6 +25,9 @@ export const BROWSER_SELF_SUPPRESSION_PREFIXES = [
 	"browser-state:browser-start-page:",
 	// The browser's own pages (lop://extensions; label "browser-internal-page").
 	"browser-state:browser-internal-page:",
+	// State with no active tab in this surface's scope (label
+	// "browser-out-of-scope", browser-surface.tsx): the empty state, not an overlay.
+	"browser-state:browser-out-of-scope:",
 ] as const;
 
 export function isBrowserSelfSuppression(id: string): boolean {
