@@ -139,6 +139,7 @@ import {
 	remoteOwnedId,
 	useCanonicalSessionsStore,
 } from "@shared/store/canonical-sessions-store";
+import { forgetInlineCardDismissals } from "@shared/store/inline-card-dismissals";
 import {
 	deliveredHistoryProjection,
 	dropPaint,
@@ -7194,6 +7195,7 @@ export function useCanonicalSessionStream(
 								dropPaint(sessionId);
 								forgetTurnCollapseOpen(sessionId);
 								forgetWatchedRun(sessionId);
+								forgetInlineCardDismissals(sessionId);
 								/*
 								 * AND A DRAFT THAT NAMED IT STOPS NAMING IT, BEFORE THE MISSING
 								 * STATE IS COMMITTED (the operator's report, 2026-10-22). A

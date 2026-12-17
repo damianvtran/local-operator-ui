@@ -636,5 +636,6 @@
 	"ui.chat.canonical.inline_ui.reply.resume_card": "Mở lại thẻ",
 	"ui.chat.canonical.inline_ui.reply.unanswered": "Thẻ chưa trả lời",
 	"ui.chat.canonical.inline_ui.reply.previous_card": "Thẻ chưa trả lời trước đó",
-	"ui.chat.canonical.inline_ui.reply.next_card": "Thẻ chưa trả lời tiếp theo"
+	"ui.chat.canonical.inline_ui.reply.next_card": "Thẻ chưa trả lời tiếp theo",
+	"ui.chat.canonical.inline_ui.reply.dismiss_all": "Thu gọn tất cả thẻ chưa trả lời"
 }

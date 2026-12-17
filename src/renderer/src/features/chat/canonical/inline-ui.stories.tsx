@@ -975,6 +975,30 @@ const measureInteractive: Story["play"] = ({ canvasElement, args }) => {
 			: [args.scenario === "prompts" ? "actions" : "preferences"];
 	if (sections.length !== expected.length)
 		throw new Error("Missing interactive cards");
+	const unansweredBar = canvasElement.querySelector<HTMLElement>(
+		"[data-inline-unanswered]",
+	);
+	const dismissAllButton = unansweredBar?.querySelector<HTMLElement>(
+		"[data-inline-dismiss-all]",
+	);
+	const transcriptViewport = canvasElement
+		.querySelector<HTMLElement>("[data-lo-canonical-transcript]")
+		?.getBoundingClientRect();
+	if (!unansweredBar || !dismissAllButton || !transcriptViewport)
+		throw new Error(
+			"Missing unanswered cards bar or dismiss-all button on interactive story",
+		);
+	const dismissAllRect = dismissAllButton.getBoundingClientRect();
+	if (
+		dismissAllRect.width !== 28 ||
+		dismissAllRect.height !== 28 ||
+		dismissAllRect.left < transcriptViewport.left ||
+		dismissAllRect.right > transcriptViewport.right ||
+		unansweredBar.scrollWidth > unansweredBar.clientWidth
+	)
+		throw new Error(
+			`Unexpected unanswered bar geometry: ${dismissAllRect.width}x${dismissAllRect.height}, overflow ${unansweredBar.scrollWidth}/${unansweredBar.clientWidth}`,
+		);
 	for (const [index, section] of sections.entries()) {
 		const title = section.querySelector("h3");
 		const helper = title?.nextElementSibling;

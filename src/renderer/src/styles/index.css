@@ -3423,8 +3423,9 @@ html[data-glass~="pane"] [data-glass-region="pane"] {
 		var(--lo-border-control)
 	);
 }
-/* Framed inline cards and conversation todos rely on `border-hairline` as
- * their boundary on translucent glass. Unmixed `--lo-hairline` drops to
+/* Framed inline cards, conversation todos, and the unanswered-cards bar's
+ * vertical hairline divider (`[data-inline-unanswered]`, `bg-hairline`) rely
+ * on `--color-hairline` on translucent glass. Unmixed `--lo-hairline` drops to
  * 1.09:1 on localOperatorDark and fails HAIRLINE_RATIO_FLOOR (1.15:1) or
  * LINE_SEPARATION_FLOOR (ΔE00 4.0) on 47/59 palettes at the under-window
  * floor. Nudging toward `ink` by half `--lo-glass-control-mix` clears 59/59
@@ -3443,14 +3444,16 @@ html[data-glass~="canvas"]
 	:is(
 		[data-lo-inline-ui="actions"],
 		[data-lo-inline-ui="preferences"],
-		[data-inline-todos]
+		[data-inline-todos],
+		[data-inline-unanswered]
 	),
 html[data-glass~="pane"]
 	[data-glass-region="pane"]
 	:is(
 		[data-lo-inline-ui="actions"],
 		[data-lo-inline-ui="preferences"],
-		[data-inline-todos]
+		[data-inline-todos],
+		[data-inline-unanswered]
 	) {
 	--color-hairline: color-mix(
 		in srgb,

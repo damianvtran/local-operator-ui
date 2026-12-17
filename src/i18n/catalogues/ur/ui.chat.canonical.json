@@ -636,5 +636,6 @@
 	"ui.chat.canonical.inline_ui.reply.resume_card": "کارڈ دوبارہ کھولیں",
 	"ui.chat.canonical.inline_ui.reply.unanswered": "بے جواب کارڈز",
 	"ui.chat.canonical.inline_ui.reply.previous_card": "پچھلا بے جواب کارڈ",
-	"ui.chat.canonical.inline_ui.reply.next_card": "اگلا بے جواب کارڈ"
+	"ui.chat.canonical.inline_ui.reply.next_card": "اگلا بے جواب کارڈ",
+	"ui.chat.canonical.inline_ui.reply.dismiss_all": "تمام بے جواب کارڈز چھپائیں"
 }

@@ -386,6 +386,7 @@ const bundle = await build({
 			export { resolvePushToTalkBinding, isDictationActive } from "./src/renderer/src/shared/hooks/use-speech-to-text-manager";
 			export { useConversationInputStore } from "./src/renderer/src/shared/store/conversation-input-store";
 			export { useAsideStore } from "./src/renderer/src/shared/store/aside-store";
+			export { __resetInlineCardDismissals } from "./src/renderer/src/shared/store/inline-card-dismissals";
 			export { COMPOSER_ASK_DIGIT_HOLD_ATTR } from "./src/renderer/src/features/chat/ask-digit-hold";
 			export { useCanonicalSessionsStore, paneDraftKey, admitChatDraft, SEND_FAILURE_COPY } from "./src/renderer/src/shared/store/canonical-sessions-store";
 			export { paintPendingSend, __registerEchoTarget, discardPendingSends } from "./src/renderer/src/shared/hooks/use-canonical-session";
@@ -449,6 +450,7 @@ const {
 	resolvePushToTalkBinding,
 	useConversationInputStore,
 	useAsideStore,
+	__resetInlineCardDismissals,
 	COMPOSER_ASK_DIGIT_HOLD_ATTR,
 	useCanonicalSessionsStore,
 	dictatedSends,
@@ -3890,6 +3892,17 @@ function mountReplyFixture(onSendMessage, receipt) {
 			}),
 		);
 	};
+	/*
+	 * WHY THE FIXTURE RESETS DISMISSALS ON BOTH EDGES OF ITS LIFE: an `X` on a
+	 * card is persisted to the jsdom `localStorage` and replayed on the next
+	 * mount. Every case mounts the same conversation `A` with identical cards,
+	 * so a case that ends with one dismissed would hand the next a collapsed
+	 * card with no prompt row to press. Through the bundle's own module, not
+	 * `localStorage.removeItem`, because the store answers from a lazily filled
+	 * cache that a bare storage write would leave stale; the whole key, because
+	 * cases re-key the mounted fixture to `B`.
+	 */
+	__resetInlineCardDismissals();
 	return mountAt(A, {
 		component,
 		onSendMessage,
@@ -3899,6 +3912,7 @@ function mountReplyFixture(onSendMessage, receipt) {
 		...frame,
 		unmount: async () => {
 			await frame.unmount();
+			__resetInlineCardDismissals();
 			if (receipt) {
 				useCanonicalSessionsStore.getState().discardDraft(key);
 				discardPendingSends(A);

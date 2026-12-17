@@ -1,7 +1,10 @@
 import { formatNumber, t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
-import { ChevronDown, ChevronUp } from "lucide-react";
+import { cn } from "@shared/lib/utils";
+import { dismissInlineCards } from "@shared/store/inline-card-dismissals";
+import { ChevronDown, ChevronUp, ListX } from "lucide-react";
 import {
+	type MouseEvent,
 	type RefObject,
 	useCallback,
 	useLayoutEffect,
@@ -63,7 +66,11 @@ export function InlineReplyNavigation({
 		(notify: () => void) => {
 			const releases = cards.map(({ sheet }) =>
 				sheet.subscribe((state, previous) => {
-					if (unanswered(state) !== unanswered(previous)) notify();
+					if (
+						unanswered(state) !== unanswered(previous) ||
+						state.sending !== previous.sending
+					)
+						notify();
 				}),
 			);
 			return () => {
@@ -75,7 +82,14 @@ export function InlineReplyNavigation({
 	const pending = () =>
 		cards.filter(({ sheet }) => unanswered(sheet.getState()));
 	const getCount = () => pending().length;
+	const getHasDismissible = () =>
+		pending().some(({ sheet }) => !sheet.getState().sending);
 	const count = useSyncExternalStore(subscribe, getCount, getCount);
+	const hasDismissible = useSyncExternalStore(
+		subscribe,
+		getHasDismissible,
+		getHasDismissible,
+	);
 	const currentCards = useRef(cards);
 	useLayoutEffect(() => {
 		// An authoritative correction at the same slot must not leave an old
@@ -146,15 +160,47 @@ export function InlineReplyNavigation({
 		control?.focus({ preventScroll: true });
 		cursor.current = { slot: target.slot, top: root.scrollTop };
 	};
+	const dismissAll = (event: MouseEvent<HTMLButtonElement>) => {
+		if (!onComposeReply) return;
+		generation.current++;
+		const shouldReturnFocus =
+			containerRef.current?.ownerDocument.activeElement === event.currentTarget;
+		const toDismiss: {
+			slot: string;
+			card: (typeof cards)[number]["card"];
+			sheet: (typeof cards)[number]["sheet"];
+		}[] = [];
+		for (const { slot, card, source, sheet } of pending()) {
+			if (sheet.getState().sending) continue;
+			if (!onComposeReply({ kind: "cancel", source })) continue;
+			toDismiss.push({ slot, card, sheet });
+		}
+		if (toDismiss.length > 0) {
+			dismissInlineCards(conversation, toDismiss);
+			for (const { sheet } of toDismiss) {
+				sheet.setState({ dismissed: true });
+			}
+		}
+		const remaining = pending();
+		const stillDismissible = remaining.some(
+			({ sheet }) => !sheet.getState().sending,
+		);
+		if (shouldReturnFocus && (remaining.length === 0 || !stillDismissible)) {
+			containerRef.current?.focus({ preventScroll: true });
+		}
+	};
+	const dismissAllLabel = t("ui.chat.canonical.inline_ui.reply.dismiss_all");
 	return (
 		<div
 			data-inline-unanswered={count}
-			className="flex min-w-0 shrink-0 items-center justify-center gap-1 px-2 text-meta text-ink-dim"
+			className={cn(
+				"flex min-w-0 shrink-0 items-center justify-center gap-1 px-2 text-meta text-ink-dim",
+			)}
 		>
-			<span className="truncate">
+			<span className={cn("min-w-0 truncate")}>
 				{t("ui.chat.canonical.inline_ui.reply.unanswered")}
 			</span>
-			<span className="tabular-nums">{formatNumber(count)}</span>
+			<span className={cn("shrink-0 tabular-nums")}>{formatNumber(count)}</span>
 			{([-1, 1] as const).map((direction) => {
 				const label =
 					direction === -1
@@ -168,13 +214,32 @@ export function InlineReplyNavigation({
 						title={label}
 						aria-label={label}
 						data-inline-jump={direction}
-						className="inline-flex size-7 shrink-0 items-center justify-center rounded-sm hover:bg-row-hover-surface hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+						className={cn(
+							"inline-flex size-7 shrink-0 items-center justify-center rounded-sm hover:bg-row-hover-surface hover:text-ink focus-visible:outline-2 focus-visible:outline-accent",
+						)}
 						onClick={() => void go(direction)}
 					>
-						<Icon aria-hidden="true" className="size-4" />
+						<Icon aria-hidden="true" className={cn("size-4")} />
 					</button>
 				);
 			})}
+			<span
+				aria-hidden="true"
+				className={cn("h-3.5 w-px shrink-0 bg-hairline")}
+			/>
+			<button
+				type="button"
+				title={dismissAllLabel}
+				aria-label={dismissAllLabel}
+				data-inline-dismiss-all=""
+				disabled={!hasDismissible}
+				className={cn(
+					"inline-flex size-7 shrink-0 items-center justify-center rounded-sm enabled:hover:bg-row-hover-surface enabled:hover:text-ink focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-default disabled:text-ink-disabled",
+				)}
+				onClick={dismissAll}
+			>
+				<ListX aria-hidden="true" className={cn("size-4 rtl:scale-x-[-1]")} />
+			</button>
 		</div>
 	);
 }

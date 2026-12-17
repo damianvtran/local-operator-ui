@@ -636,5 +636,6 @@
 	"ui.chat.canonical.inline_ui.reply.resume_card": "Reabrir tarjeta",
 	"ui.chat.canonical.inline_ui.reply.unanswered": "Tarjetas sin responder",
 	"ui.chat.canonical.inline_ui.reply.previous_card": "Tarjeta anterior sin responder",
-	"ui.chat.canonical.inline_ui.reply.next_card": "Tarjeta siguiente sin responder"
+	"ui.chat.canonical.inline_ui.reply.next_card": "Tarjeta siguiente sin responder",
+	"ui.chat.canonical.inline_ui.reply.dismiss_all": "Contraer todas las tarjetas sin responder"
 }
