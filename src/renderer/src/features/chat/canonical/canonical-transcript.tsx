@@ -2534,6 +2534,7 @@ const AssistantRow = memo(function AssistantRow({
 						// owns its slot through end and durable refresh; no DOM handoff.
 						streaming={record.streaming}
 						localImages={localImages && !record.streaming}
+						bridgeMentions={localImages && !record.truncated}
 						linkify={!record.streaming}
 						inserts={inserts}
 						// A new message's identity for the link evidence's one re-check,

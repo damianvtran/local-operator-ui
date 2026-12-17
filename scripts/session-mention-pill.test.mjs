@@ -128,6 +128,14 @@ const uiBundle = await build({
 	stdin: {
 		contents: [
 			'export { SessionMentionPill, resolveSessionMentionStatus } from "./src/renderer/src/features/chat/components/session-mention-pill";',
+			'export { QueryClient, QueryClientProvider } from "@tanstack/react-query";',
+			'export { MemoryRouter } from "react-router-dom";',
+			'export { radientUserKeys, beginRadientAuthoritySignOut } from "@shared/hooks/radient-account-authority";',
+			'export { desktopKeys } from "@shared/api/local-operator/desktop-hooks";',
+			'export { teamBridgeKeys } from "@features/team-bridge/team-bridge-keys";',
+			'export { ProjectUpdates } from "@features/projects/components/project-updates";',
+			'export { bridgeRootSummary } from "@features/team-bridge/use-bridge-mention";',
+			'export { TEAM_BRIDGE_ALL_SCOPE } from "@features/team-bridge/team-bridge-model";',
 			'export { SessionNavigatorProvider } from "./src/renderer/src/features/chat/context/session-navigator-context";',
 			'export { MarkdownRenderer, StreamingMarkdown, LINK_URL_TRANSFORM } from "./src/renderer/src/features/chat/components/markdown-renderer";',
 			'export { ProjectMarkdown } from "./src/renderer/src/features/projects/project-markdown";',
@@ -364,6 +372,279 @@ test("resolveSessionMentionLabel applies live title > markdown label > short ID 
 });
 
 /* ---- 2. URL sanitization & Markdown integration ------------------------- */
+
+test("Bridge references accept only canonical opaque IDs and never become external or image URLs", () => {
+	const conversation = "bridge://bcv_1234abcd";
+	const root = `${conversation}/bcmsg_0`;
+	const reply = `${root}/bcmsg_a`;
+	for (const href of [
+		conversation,
+		root,
+		reply,
+		`bridge://bcv_${"a".repeat(64)}/bcmsg_${"9".repeat(64)}`,
+	]) {
+		assert.equal(LINK_URL_TRANSFORM(href, "href"), href);
+		assert.equal(LINK_URL_TRANSFORM(href, "src"), "");
+	}
+	for (const href of [
+		"bridge://bcv_short",
+		"BRIDGE://bcv_1234abcd",
+		"bridge://bcv_abCD1234",
+		`bridge://bcv_${"a".repeat(65)}`,
+		`${conversation}/bcmsg_${"1".repeat(65)}`,
+		`${conversation}/%62cmsg_a`,
+		`${conversation}/bcmsg_`,
+		`${root}/bcmsg_0`,
+		`${reply}/bcmsg_b`,
+		`${root}#resolved`,
+		`${root}?tenant=other`,
+		`${root}/..`,
+		`${conversation}/`,
+	]) {
+		assert.equal(LINK_URL_TRANSFORM(href, "href"), "", href);
+	}
+	const content = `[plain](${root}) [bad](${root}?status=firing) bcv_1234abcd`;
+	for (const element of [
+		React.createElement(MarkdownRenderer, { content, bridgeMentions: true }),
+		React.createElement(ProjectMarkdown, null, content),
+	]) {
+		const node = renderInto(element);
+		assert.equal(node.querySelector("a"), null);
+		assert.equal(node.textContent, "plain bad bcv_1234abcd");
+	}
+});
+
+test("visible local Bridge references share guarded reads, track the root, and lose private metadata on revocation", async (t) => {
+	const {
+		QueryClient,
+		QueryClientProvider,
+		MemoryRouter,
+		teamBridgeKeys,
+		radientUserKeys,
+		beginRadientAuthoritySignOut,
+	} = uiMod;
+	const client = new QueryClient({
+		defaultOptions: { queries: { gcTime: 0, retry: false } },
+	});
+	const account = "acct_a";
+	const tenant = "org_a";
+	const id = "bcv_1234abcd";
+	const root = "bcmsg_alert";
+	const origApi = window.api;
+	const originalObserver = globalThis.IntersectionObserver;
+	const calls = [];
+	const observers = new Set();
+	globalThis.IntersectionObserver = class {
+		constructor(callback) {
+			this.callback = callback;
+		}
+		observe() {
+			observers.add(this);
+		}
+		disconnect() {
+			observers.delete(this);
+		}
+	};
+	t.after(async () => {
+		await unmountAll();
+		client.clear();
+		window.api = origApi;
+		if (originalObserver) globalThis.IntersectionObserver = originalObserver;
+		else Reflect.deleteProperty(globalThis, "IntersectionObserver");
+	});
+	client.setQueryData(uiMod.desktopKeys.capabilities, {
+		desktop_available: true,
+		features: {
+			team_bridge_conversations: 1,
+			team_bridge_threads: 1,
+			team_bridge_conversation_owner_guard: 1,
+			radient: 1,
+		},
+	});
+	client.setQueryData(radientUserKeys.user(), { account: { id: account } });
+	client.setQueryData(teamBridgeKeys.statusFor(account), {
+		account_id: account,
+		tenant_id: tenant,
+		state: "ready",
+		local: { enabled: true },
+	});
+	const row = {
+		id,
+		kind: "channel",
+		tenant_id: tenant,
+		status: "open",
+		member: true,
+		name: "Operations",
+		members: [],
+	};
+	const key = teamBridgeKeys.conversations(
+		uiMod.TEAM_BRIDGE_ALL_SCOPE,
+		account,
+	);
+	client.setQueryData(key, {
+		conversations: [
+			row,
+			{ ...row, id: "bcv_00000000", member: false },
+			{ ...row, id: "bcv_11111111", tenant_id: "other" },
+		],
+	});
+	const msg = {
+		id: root,
+		conversation_id: id,
+		seq: 3,
+		body: "PRIVATE DIAGNOSTICS",
+		sender: {
+			account_id: "integration",
+			kind: "integration",
+			display_label: "Monitor",
+		},
+		origin: "integration",
+		created_at: "2026-12-16T20:32:00Z",
+		alert_meta: {
+			severity: "sev1",
+			status: "firing",
+			title: "Elevated latency",
+		},
+	};
+	window.api = {
+		desktop: {
+			request: async (req) => {
+				calls.push(req);
+				return {
+					status: 200,
+					body: { result: { root: structuredClone(msg), replies: [] } },
+				};
+			},
+		},
+	};
+	const content = `[**Checkout**](bridge://${id}/${root}) [reply](bridge://${id}/${root}/bcmsg_a) [foreign](bridge://bcv_00000000/${root}) [wrong org](bridge://bcv_11111111/${root})`;
+	const markdown = (props) =>
+		React.createElement(MarkdownRenderer, { content, ...props });
+	seedSessions([
+		makeSessionRow({ session_id: "local-session", locality: "local" }),
+		makeSessionRow({ session_id: "remote-session", locality: "remote" }),
+	]);
+	const updates = ["local-session", "remote-session", "operator"].map((by) => ({
+		by,
+		at: msg.created_at,
+		text: `[${by}](bridge://${id})`,
+		attachments: [],
+	}));
+	const node = renderInto(
+		React.createElement(
+			QueryClientProvider,
+			{ client },
+			React.createElement(
+				MemoryRouter,
+				{ future: { v7_startTransition: true, v7_relativeSplatPath: true } },
+				markdown({ bridgeMentions: true }),
+				markdown({}),
+				markdown({ bridgeMentions: true, linkify: false }),
+				markdown({ bridgeMentions: true, streaming: true }),
+				React.createElement(ProjectMarkdown, null, content),
+				React.createElement(uiMod.ProjectUpdates, {
+					updates,
+					nowMs: Date.parse(msg.created_at),
+				}),
+			),
+		),
+	);
+	assert.equal(calls.length, 0);
+	const observe = async (visible) =>
+		act(async () => {
+			for (const o of observers) o.callback([{ isIntersecting: visible }]);
+		});
+	await observe(true);
+	const settle = () =>
+		act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		});
+	await settle();
+	const pills = () =>
+		Array.from(node.querySelectorAll("[data-lo-bridge-pill]"));
+	assert.equal(pills().length, 3);
+	assert.equal(pills()[2].textContent, "local-session");
+	assert.equal(calls.length, 1);
+	assert.deepEqual(calls[0], {
+		op: "team_bridge.messages.replies",
+		conversation_id: id,
+		message_id: root,
+		tenant_id: tenant,
+		expected_account_id: account,
+		limit: 1,
+	});
+	assert.ok(pills()[1].href.endsWith("thread=bcmsg_alert&message=bcmsg_a"));
+	assert.equal(pills()[0].dataset.alertStatus, "firing");
+	const before = pills()[0].href;
+	msg.alert_meta.status = "resolved";
+	await act(async () =>
+		client.invalidateQueries({ queryKey: [...teamBridgeKeys.all, "mention"] }),
+	);
+	await settle();
+	assert.equal(pills()[0].href, before);
+	assert.equal(pills()[0].dataset.alertStatus, "resolved");
+	const metadata = client.getQueriesData({
+		queryKey: [...teamBridgeKeys.all, "mention"],
+	});
+	assert.ok(!JSON.stringify(metadata).includes(msg.body));
+	assert.equal(
+		uiMod.bridgeRootSummary({ ...msg, origin: "human" }).alert,
+		null,
+	);
+	assert.equal(
+		uiMod.bridgeRootSummary({ ...msg, thread_root_id: "bcmsg_root" }).alert,
+		null,
+	);
+	assert.equal(
+		uiMod.bridgeRootSummary({ ...msg, body: null }).alert.headline,
+		"",
+	);
+	const selected = {
+		...msg,
+		alert_meta: undefined,
+		origin: "human",
+		sender: { display_label: "Mira" },
+		body: "The **canary** [passed](https://example.org).",
+	};
+	assert.equal(
+		uiMod.bridgeRootSummary(msg, selected).excerpt,
+		"The canary passed.",
+	);
+	assert.equal(uiMod.bridgeRootSummary(msg, selected).sender, "Mira");
+	for (const override of [
+		{ body: null },
+		{ origin: "integration" },
+		{ delivery_states: [{ state: "held" }] },
+		{ delivery_summary: { held: 1 } },
+	]) {
+		assert.equal(
+			uiMod.bridgeRootSummary(msg, { ...selected, ...override }).excerpt,
+			null,
+		);
+	}
+	const incomplete = uiMod.bridgeRootSummary({
+		...msg,
+		alert_meta: { status: "unrecognized" },
+	});
+	assert.equal(incomplete.alert.status, "unknown");
+	assert.ok(!JSON.stringify(incomplete).includes(msg.body));
+	msg.id = "bcmsg_wrong";
+	await act(async () =>
+		client.invalidateQueries({ queryKey: [...teamBridgeKeys.all, "mention"] }),
+	);
+	await settle();
+	assert.equal(pills()[0].dataset.alertStatus, undefined);
+	await observe(false);
+	assert.equal(pills().length, 0);
+	await observe(true);
+	await settle();
+	assert.equal(pills().length, 3);
+	assert.equal(pills()[2].textContent, "local-session");
+	act(() => beginRadientAuthoritySignOut(client));
+	assert.equal(pills().length, 0);
+	for (const text of ["Firing", "Resolved", "Operations"])
+		assert.ok(!node.textContent.includes(text));
+});
 
 test("LINK_URL_TRANSFORM preserves valid session:// hrefs only and blanks malformed or src", () => {
 	assert.equal(

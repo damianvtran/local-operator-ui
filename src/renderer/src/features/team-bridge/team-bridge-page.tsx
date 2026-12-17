@@ -6868,6 +6868,7 @@ const TeamBridgeOwnedPage: FC<{
 							tenant: requestedTenant,
 							conversation: requestedConversation,
 							...(requestedRoot ? { thread: requestedRoot } : {}),
+							...(requestedMessage ? { message: requestedMessage } : {}),
 						}),
 					)
 				: null;

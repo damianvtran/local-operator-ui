@@ -71,6 +71,7 @@ import {
 } from "./use-team-bridge-typing-emitter";
 import {
 	type ReplyWindowMode,
+	THREAD_WINDOW_PAGES,
 	replyPageOutsideViewport,
 	useThreadReplyWindow,
 } from "./use-thread-reply-window";
@@ -148,6 +149,8 @@ export type ThreadPaneProps = {
 	accountId?: string;
 	attachmentCapability?: TeamBridgeAttachmentCapability | null;
 	filesCapability?: TeamBridgeFilesCapability | null;
+	focusId?: string;
+	canSeek?: boolean;
 	hasMore?: boolean;
 	loadingMore?: boolean;
 	onMore?: () => void;
@@ -237,6 +240,8 @@ function TeamBridgeThreadPaneBody({
 	recordingProbe,
 	readOnly = false,
 	external = false,
+	focusId,
+	canSeek,
 	hasMore = false,
 	loadingMore = false,
 	onMore,
@@ -324,6 +329,45 @@ function TeamBridgeThreadPaneBody({
 				pinnedGetterRef.current = null;
 		};
 	}, [pinnedGetterRef, scroll.isPinned]);
+	// The same message highlight as the timeline. A link to an older reply
+	// may spend one bounded reader window, never an unbounded history walk.
+	// Once landed, polls and later arrivals must not take the reader back.
+	const landed = useRef<string>();
+	const missingTarget =
+		focusId && root?.id !== focusId && !replyIds.includes(focusId);
+	useLayoutEffect(() => {
+		if (!focusId || state !== "ready" || landed.current === focusId) return;
+		const row = Array.from(
+			scroll.rootRef.current?.querySelectorAll<HTMLElement>(
+				"[data-message-id]",
+			) ?? [],
+		).find((item) => item.dataset.messageId === focusId);
+		if (row) {
+			landed.current = focusId;
+			scroll.hold();
+			row.scrollIntoView?.({ block: "center" });
+		} else if (
+			missingTarget &&
+			canSeek &&
+			hasMore &&
+			!loadingMore &&
+			!olderError
+		) {
+			scroll.hold();
+			onMore?.();
+		}
+	}, [
+		focusId,
+		missingTarget,
+		state,
+		scroll.rootRef,
+		scroll.hold,
+		canSeek,
+		hasMore,
+		loadingMore,
+		olderError,
+		onMore,
+	]);
 	const combinedScrollRef = useMemo(
 		() => composeRefs(scroll.rootRef, scrollHostRef),
 		[scroll.rootRef, scrollHostRef],
@@ -340,6 +384,19 @@ function TeamBridgeThreadPaneBody({
 	const canStartThread = !readOnly;
 	return (
 		<TeamBridgeThreadReader onClose={onClose} paneRef={pane}>
+			{missingTarget &&
+				state === "ready" &&
+				!loadingMore &&
+				!olderError &&
+				(!hasMore || !canSeek) && (
+					<output
+						data-thread-target-missing=""
+						className="px-5 py-2 text-meta text-ink-muted"
+					>
+						{t("ui.teamBridge.schedule.edit_body")} ·{" "}
+						{t("ui.common.forms.searchable_select.no_matches")}
+					</output>
+				)}
 			{windowMode === "legacy" && (
 				<p className="px-5 py-2 text-meta text-ink-dim">
 					{t("ui.teamBridge.replies.legacy_window")}
@@ -368,6 +425,7 @@ function TeamBridgeThreadPaneBody({
 				{root && rootMessages && (
 					<TeamBridgeMessageList
 						messages={rootMessages}
+						highlightId={focusId}
 						external={external}
 						/* ITS OWN STREAM (review round 1, A2). Without a key this list
 						   defaulted to the TIMELINE's, and because the pane is keyed per
@@ -450,6 +508,7 @@ function TeamBridgeThreadPaneBody({
 					) : (
 						<TeamBridgeMessageList
 							messages={replies}
+							highlightId={focusId}
 							external={external}
 							threadRoot={threadRootForReplies}
 							arrivalKey={teamBridgeArrivalStreamKey(
@@ -1315,6 +1374,8 @@ function TeamBridgeThreadPaneMount({
 	return (
 		<TeamBridgeThreadPaneView
 			root={rootForPane}
+			focusId={target.focusId}
+			canSeek={(query.data?.pages.length ?? 0) < THREAD_WINDOW_PAGES}
 			replies={replies}
 			state={
 				query.isPending
