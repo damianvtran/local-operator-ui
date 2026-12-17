@@ -32,7 +32,6 @@ import ReactMarkdown, {
 	defaultUrlTransform,
 } from "react-markdown";
 import rehypeKatex from "rehype-katex";
-import remarkGfm from "remark-gfm";
 import { type CanvasPane, useCanvasPane } from "../utils/canvas-pane";
 import { fileKind } from "../utils/file-kind";
 import {
@@ -58,6 +57,7 @@ import { rememberLocalImagePath } from "../utils/markdown-image-path";
 import { closeOpenMarkdown, openFenceOf } from "../utils/markdown-remend";
 import { opensInCanvas } from "../utils/open-in-canvas";
 import { rehypeBlockDirection } from "../utils/rehype-block-direction";
+import { remarkGfm } from "../utils/remark-gfm";
 import { remarkLinkifyTargets } from "../utils/remark-linkify-targets";
 import { remarkSkillInk } from "../utils/remark-skill-ink";
 import { remarkSoftBreaks } from "../utils/remark-soft-breaks";

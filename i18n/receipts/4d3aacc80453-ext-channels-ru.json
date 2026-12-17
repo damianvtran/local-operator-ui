@@ -1,0 +1,86 @@
+{
+	"auditor": "i18n-auditor",
+	"model": "Gemini",
+	"instance": "4d3aacc80453-ext-channels-ru",
+	"locale": "ru",
+	"date": "2026-12-17",
+	"base_head": "7334cdde495e4ec77edd60dcad872cb4fbdcd957",
+	"head": "7d3b9c137b3e3b7b3149e6cc635ecca2ff9407a2",
+	"status": "passed",
+	"references": {
+		"repo": "local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary": "i18n/glossary.md",
+		"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+		"style_guide": "i18n/style-guides/ru.md",
+		"style_guide_sha256": "f20e1cafaf70578c17ce072c71725628808d228e4be5604329f8da30386f1fb5"
+	},
+	"namespaces": {
+		"ui.teamBridgeCrossing": {
+			"status": "passed",
+			"key_count": 118,
+			"audited_keys": [
+				"ui.teamBridgeCrossing.nav.waiting_requests",
+				"ui.teamBridgeCrossing.requests.heading",
+				"ui.teamBridgeCrossing.requests.trial_hint",
+				"ui.teamBridgeCrossing.requests.subscribe_hint",
+				"ui.teamBridgeCrossing.requests.action_error",
+				"ui.teamBridgeCrossing.requests.error_plan_required",
+				"ui.teamBridgeCrossing.requests.loading",
+				"ui.teamBridgeCrossing.requests.load_error",
+				"ui.teamBridgeCrossing.requests.decline_title",
+				"ui.teamBridgeCrossing.accept_dialog.title",
+				"ui.teamBridgeCrossing.accept_dialog.description",
+				"ui.teamBridgeCrossing.accept_dialog.description_single",
+				"ui.teamBridgeCrossing.outbound.heading",
+				"ui.teamBridgeCrossing.pending_banner.title",
+				"ui.teamBridgeCrossing.start_dialog.menu",
+				"ui.teamBridgeCrossing.start_dialog.title",
+				"ui.teamBridgeCrossing.start_dialog.sent_toast",
+				"ui.teamBridgeCrossing.start_dialog.note_placeholder",
+				"ui.teamBridgeCrossing.start_dialog.error_generic",
+				"ui.teamBridgeCrossing.header.partner_inactive_notice",
+				"ui.teamBridgeCrossing.inactive.banner",
+				"ui.teamBridgeCrossing.inactive.banner_member",
+				"ui.teamBridgeCrossing.inactive.title",
+				"ui.teamBridgeCrossing.disconnected.banner",
+				"ui.teamBridgeCrossing.disconnected.title",
+				"ui.teamBridgeCrossing.disconnected.body",
+				"ui.teamBridgeCrossing.rail.section_external",
+				"ui.teamBridgeCrossing.rail.external_aria"
+			],
+			"context_sha256": "0b26d0b386c4fa51895b5d439e3e53898275c8c8862eba3398ca3ffdb6171882",
+			"sha256": {
+				"en": "5492ae85ce051ccc5267d2593a5e71af7d55a289f9c7a41be108cd7b88afb0b7",
+				"ru": "40b9df6b41fbfa37f25e54c9ebc36d225ca5b49bf08d0e6952555368e7792462"
+			},
+			"scope": "Wave 1 independent audit of 28 added/modified External channels keys (7334cdde..7d3b9c13); 90 prior keys verified byte-identical.",
+			"checks": [
+				"Verified lowercase вы register, all Russian case declensions incl. euphonic во внешних каналах, CLDR one/few/many/other plurals, одобрения glossary term, Внешние каналы (14 chars), and zero residual общий канал/Crossing copy.",
+				"Verified ICU placeholders, NFC normalization, zero manual bidi controls, key parity, and 91/91 i18n unit tests (locale-parity, bidi-isolation, rtl-code-tokens, format, duplicates, locale)."
+			],
+			"findings": []
+		},
+		"ui.teamBridgeTrial": {
+			"status": "passed",
+			"key_count": 37,
+			"audited_keys": [
+				"ui.teamBridgeTrial.ineligible.former_subscriber",
+				"ui.teamBridgeTrial.dialog.end_pause",
+				"ui.teamBridgeTrial.paused.note",
+				"ui.teamBridgeTrial.paused.note_member"
+			],
+			"context_sha256": "631c667bb6a39429f1dd2d0bd5d7891e18a5c76898aa53207501efc98d2d7e5b",
+			"sha256": {
+				"en": "2033e1754f7db140c8609b4b6c8ba21cf320b1427a222b997f43c85836e081dc",
+				"ru": "584df28dd6efa578c5d84f1c3f68d6929b2fa1f1c1c3ac777d5bce49a721cb5f"
+			},
+			"scope": "Wave 1 independent audit of 4 modified External channels trial keys (7334cdde..7d3b9c13); 33 prior keys verified byte-identical.",
+			"checks": [
+				"Verified all 4 trial keys cleanly use внешние каналы with intact {date}, Radient Team, and Team Bridge branding; 33 prior keys byte-identical.",
+				"Verified ICU placeholders, NFC normalization, zero manual bidi controls, and key parity."
+			],
+			"findings": []
+		}
+	}
+}

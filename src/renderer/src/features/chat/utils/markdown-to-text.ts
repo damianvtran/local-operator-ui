@@ -1,6 +1,6 @@
-import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
+import { remarkGfm } from "./remark-gfm";
 
 /**
  * Markdown source reduced to the words a reader sees.

@@ -1,0 +1,52 @@
+{
+	"schema": 1,
+	"kind": "translation-audit",
+	"round": 1,
+	"auditor": "i18n-auditor",
+	"model": "anthropic/claude-fable-5-2",
+	"session": "8624d189316a",
+	"instance": "8624d189316a-ur",
+	"date": "2026-12-16",
+	"locale": "ur",
+	"namespace": "ui.settings.speech",
+	"base": "7334cdde495e4ec77edd60dcad872cb4fbdcd957",
+	"head": "f575bf98827979237a528c3b5e2a95d0a6b44a5a",
+	"scope": "Round 1 independent delta audit of 7334cdde495..f575bf98827: 1 changed key (placeholder rename {total} -> {steps}, wording unchanged); the other 87 keys are byte-identical to the bytes audited by 7b05b33bfa2f-ur.",
+	"audited_keys": [
+		"ui.settings.speech.voice_lock.step_progress_label"
+	],
+	"delta": {
+		"key": "ui.settings.speech.voice_lock.step_progress_label",
+		"line": 57,
+		"before": "سیٹ اپ مرحلہ {current} از {total}",
+		"after": "سیٹ اپ مرحلہ {current} از {steps}",
+		"english": "Setup step {current} of {steps}",
+		"rendered_1_of_3": "سیٹ اپ مرحلہ 1 از 3"
+	},
+	"sha256": {
+		"en": "1649fc7ecdafa1c9f641a61e042ec8d783fac00acfc861d00616468e45897f66",
+		"ur": "ddba88365c3a6abe1239b7ae2636ad9796e44b5096431d9f20dc97aa74043e86"
+	},
+	"context_sha256": "e828c923f0be1f1fab8ae46c92dbfc83fc2614e6c55f7adf2b365de8ee02f38a",
+	"glossary_sha256": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7",
+	"style_guide_sha256": "7276e96210fe5f23fd82a39ae4cc0c88b2c1009d3a551d914efc3f61516eddc4",
+	"references": {
+		"repo": "damianvtran/local-operator",
+		"revision": "6e58f3b2f61387c0349fd751b3da4549c1145ff9",
+		"paths": [
+			"i18n/glossary.md",
+			"i18n/style-guides/ur.md"
+		]
+	},
+	"checks": [
+		"Byte-compared the catalogue at 7334cdde495 and f575bf98827: exactly one line (57) differs and only by the token {total} -> {steps}; 88 keys, same order, 87 values byte-identical; the bytes at 7334cdde495 equal the hashes the previous ledger row recorded.",
+		"Parsed all 88 ui.settings.speech keys in en and the 7 target locales (704 messages) with the repo's @formatjs/icu-messageformat-parser: 0 errors. The changed key carries exactly the plain arguments {current} then {steps}, same names, types and order as English, and formats with intl-messageformat for 1/3, 2/3 and 3/3.",
+		"Verified NFC normalization of the value and the whole file, and 0 manual bidi control characters (LRM/RLM/ALM/LRE/RLE/PDF/LRO/RLO/LRI/RLI/FSI/PDI).",
+		"Position readout: the second number follows «از» as a bare numeral with no noun agreeing with it, so no plural form is needed. RTL: the two Latin-digit runs are separated by Urdu text, so logical order renders in the natural reading order without bidi controls.",
+		"Read the English source, its context sidecar entry (screen-reader label for the 3-segment progress indicator; placeholders current, steps), the core glossary (Latin digits, per-locale CLDR categories; no term row governs this key) and the plural, number, punctuation and terminology rules of this locale's style guide at the revision named in references; the value conforms.",
+		"Ran the repo gates at this head: generate --check, check-duplicates, check-strings and context-parity exit 0; settings-i18n.test.mjs, locale-parity, bidi-isolation, rtl-code-tokens and context-parity tests pass 94/94, including the count-like placeholder guard."
+	],
+	"status": "passed",
+	"result": "clean",
+	"findings": []
+}

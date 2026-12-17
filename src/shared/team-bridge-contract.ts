@@ -1595,6 +1595,25 @@ export type TeamBridgeCrossingCandidateTenant = z.infer<
 	typeof teamBridgeCrossingCandidateTenantSchema
 >;
 
+export const teamBridgeCrossingReviewRoleSchema = z.enum([
+	"recipient",
+	"org_admin",
+]);
+export type TeamBridgeCrossingReviewRole = z.infer<
+	typeof teamBridgeCrossingReviewRoleSchema
+>;
+
+export const teamBridgeCrossingEscalatedOrgSchema = z
+	.object({
+		tenant_id: id,
+		tenant_name: z.string().catch(""),
+		status: z.string(),
+	})
+	.passthrough();
+export type TeamBridgeCrossingEscalatedOrg = z.infer<
+	typeof teamBridgeCrossingEscalatedOrgSchema
+>;
+
 export const teamBridgeCrossingRequestSchema = z
 	.object({
 		id,
@@ -1612,6 +1631,24 @@ export const teamBridgeCrossingRequestSchema = z
 		result_conversation_id: id.optional(),
 		status: z.string(),
 		existing_external_orgs: z.array(z.string()).optional(),
+		/* Additive admin-escalation fields for incoming requests. */
+		review_role: teamBridgeCrossingReviewRoleSchema.optional().catch(undefined),
+		escalated_tenant_id: id.optional().catch(undefined),
+		escalated_tenant_name: z.string().optional().catch(undefined),
+		escalated_for_recipient_label: z.string().optional().catch(undefined),
+		escalated_for_recipient_email: z.string().optional().catch(undefined),
+		escalated_orgs: z
+			.array(z.unknown())
+			.transform((items) => {
+				const valid: TeamBridgeCrossingEscalatedOrg[] = [];
+				for (const item of items) {
+					const parsed = teamBridgeCrossingEscalatedOrgSchema.safeParse(item);
+					if (parsed.success) valid.push(parsed.data);
+				}
+				return valid;
+			})
+			.optional()
+			.catch(undefined),
 		last_sent_at: z.string(),
 		resend_count: z.number().int().nonnegative().optional(),
 		created_at: z.string(),

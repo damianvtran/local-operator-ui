@@ -292,8 +292,15 @@ export function useDeclineCrossingRequest() {
 	const client = useQueryClient();
 	const { accountId } = useTeamBridgeAccount();
 	return useMutation({
-		mutationFn: (requestId: string) =>
-			TeamBridgeCrossingApi.declineRequest({ accountId, requestId }),
+		mutationFn: (input: string | { requestId: string; tenantId?: string }) => {
+			const { requestId, tenantId } =
+				typeof input === "string" ? { requestId: input } : input;
+			return TeamBridgeCrossingApi.declineRequest({
+				accountId,
+				requestId,
+				...(tenantId ? { tenantId } : {}),
+			});
+		},
 		onSuccess: () => {
 			void invalidateCrossingQueries(client);
 		},

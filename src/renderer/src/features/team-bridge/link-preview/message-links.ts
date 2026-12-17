@@ -40,10 +40,10 @@
  * own `TeamBridgeMarkdown`, so a reference definition does not reach across a
  * receipt.
  */
-import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { visit } from "unist-util-visit";
+import { remarkGfm } from "../../chat/utils/remark-gfm";
 import { inlineImageSpans } from "../inline-data-receipt";
 
 /* Built once: `parse` freezes the processor on first use, and the GFM extension's
