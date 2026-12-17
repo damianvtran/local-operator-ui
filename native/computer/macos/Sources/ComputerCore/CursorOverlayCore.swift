@@ -42,6 +42,116 @@ public enum CursorCaretGeometry {
     }
 }
 
+/// One absolute-time path for both the panel and its glyph. NSWindow's animator exposes
+/// the destination while still travelling, so start the next path at the last painted
+/// hotspot instead. Nothing is queued behind this path, including the arrival effect.
+package struct CursorMotion {
+    package struct Frame {
+        package let point: CGPoint?
+        package let mode: CursorMode
+        package let progress: CGFloat
+        package let animating: Bool
+    }
+
+    private let start: CGPoint?
+    private let target: CGPoint?
+    package let mode: CursorMode
+    private let started: TimeInterval
+    private let reduced: Bool
+    private let tracking: Bool
+    package let travel: TimeInterval
+
+    package init(from start: CGPoint?, to target: CGPoint?, mode: CursorMode, at now: TimeInterval,
+                 reducedMotion: Bool, trackingDrag: Bool = false) {
+        self.start = start
+        self.target = target
+        self.mode = mode
+        self.started = now
+        self.reduced = reducedMotion
+        self.tracking = trackingDrag && mode == .dragClosed
+        if !reducedMotion, let start, let target, start != target {
+            // InputEngine already interpolates drag samples at ~16 ms. Chase them by
+            // one frame, not a complete ease-in on every sample. Even display-spanning
+            // discrete moves glide, leaving room for acknowledgment in a 200 ms beat.
+            let distance = hypot(start.x - target.x, start.y - target.y)
+            travel = tracking ? 1.0 / 60 : 0.075 + 0.075 * distance / (distance + 420)
+        } else {
+            travel = 0
+        }
+    }
+
+    package func frame(at now: TimeInterval) -> Frame {
+        let elapsed = max(0, now - started)
+        if elapsed < travel, let start, let target {
+            let t = elapsed / travel
+            let f = tracking ? t : t * t * (3 - 2 * t)
+            let point = CGPoint(x: start.x + (target.x - start.x) * f, y: start.y + (target.y - start.y) * f)
+            // An expanding ring in transit appears to click an unrelated control.
+            let glyph: CursorMode = mode == .click || mode == .doubleClick ? .pointer : mode
+            return Frame(point: point, mode: glyph, progress: 0, animating: true)
+        }
+        let landed = elapsed - travel
+        switch mode {
+        case .click, .doubleClick:
+            let phase = landed / (reduced ? 0.24 : (mode == .click ? 0.34 : 0.46))
+            let progress = reduced && phase < 1 ? 0.36 : min(1, phase)
+            return Frame(point: target, mode: mode, progress: progress, animating: phase < 1)
+        case .thinking, .typing:
+            let phase = landed / (mode == .thinking ? 1.15 : 1.05)
+            return Frame(point: target, mode: mode, progress: reduced ? 0 : phase.truncatingRemainder(dividingBy: 1), animating: !reduced)
+        default:
+            return Frame(point: target, mode: mode, progress: 0, animating: false)
+        }
+    }
+}
+
+/// Normal release is a *visual receipt*, not more time on the input lease. Long-running
+/// actions have already been legible; avoid replaying them or restarting their pulse.
+package struct CursorVisualTail {
+    package let released: TimeInterval
+    private let fadeAt: TimeInterval
+
+    package init(submitted: TimeInterval? = nil, released: TimeInterval) {
+        self.released = released
+        fadeAt = submitted.map { max(released, $0 + 1.05) } ?? released
+    }
+
+    // A catch-all HID query would count releaseAllHeldInputs() posting synthetic
+    // key-up and mouse-up events just after finishNormally(), erasing the tail.
+    private static let interruptions: [CGEventType] = [
+        .mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel, .keyDown,
+        .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
+    ]
+
+    package static func idleDuration(sinceLastEvent: (CGEventType) -> TimeInterval) -> TimeInterval {
+        interruptions.reduce(.infinity) { min($0, sinceLastEvent($1)) }
+    }
+
+    package func opacity(at now: TimeInterval, idle: TimeInterval, reducedMotion: Bool) -> CGFloat {
+        // During this short tail the lease's physical event monitor is already disarmed.
+        // Any newer HID input dismisses it, even before the first queued frame paints.
+        guard idle >= now - released else { return 0 }
+        if now < fadeAt { return 1 }
+        return reducedMotion ? 0 : max(0, 1 - (now - fadeAt) / 0.12)
+    }
+}
+
+/// Label geometry is relative to the hotspot in Quartz's top-left coordinate space.
+/// Slide the badge along the screen edge rather than moving the action target or
+/// switching sides by an entire label width. Reserve room for the vector and shadow.
+package enum CursorBadgeLayout {
+    package static func rect(at point: CGPoint?, in screen: CGRect, width: CGFloat) -> CGRect {
+        let inset: CGFloat = 6
+        let size = CGSize(width: min(width, 230, max(0, screen.width - 2 * inset)), height: 22)
+        guard let point else {
+            return CGRect(x: -size.width / 2, y: 0, width: size.width, height: size.height)
+        }
+        let x = min(max(point.x + 14, screen.minX + inset), screen.maxX - inset - size.width)
+        let below = point.y + 22 + size.height + inset <= screen.maxY
+        return CGRect(x: x - point.x, y: below ? 22 : -22 - size.height, width: size.width, height: size.height)
+    }
+}
+
 /// Thread-safe generation-gated state coordinator for `AgentCursorOverlay`.
 ///
 /// Why this lives in `ComputerCore`:
@@ -119,9 +229,14 @@ public final class CursorOverlayStateGate: @unchecked Sendable {
         cgPoint: CGPoint?,
         label: String?,
         now: TimeInterval = ProcessInfo.processInfo.systemUptime,
+        onlyIfVisible: Bool = false,
+        unanchored: Bool = false,
         leaseCheck: (@Sendable () -> Bool)? = nil
     ) -> PresentationTransition? {
         lock.withLock {
+            // A concurrent interruption between a visibility read and a thinking transition
+            // must not turn that transition into a fresh, unguarded presentation.
+            if onlyIfVisible && !currentVisible { return nil }
             if mode != .hidden, let leaseCheck, !leaseCheck() {
                 return nil
             }
@@ -147,12 +262,14 @@ public final class CursorOverlayStateGate: @unchecked Sendable {
                 )
             }
 
-            let resolved = cgPoint ?? prevPt
+            // A status chip is deliberately *not* a pointer at the last known location.
+            let resolved = unanchored ? nil : (cgPoint ?? prevPt)
             currentMode = mode
             currentVisible = true
             currentCGPoint = resolved
-            currentLabel = label
-            let snap = Snapshot(visible: true, mode: mode, cgPoint: resolved, label: label)
+            // Switching glyphs while awaiting a result doesn't replace the public intent.
+            currentLabel = mode == .thinking ? (label ?? currentLabel) : label
+            let snap = Snapshot(visible: true, mode: mode, cgPoint: resolved, label: currentLabel)
             return PresentationTransition(
                 snapshot: snap,
                 generation: gen,
@@ -164,16 +281,43 @@ public final class CursorOverlayStateGate: @unchecked Sendable {
         }
     }
 
+    /// Retire the logical state immediately, including any queued lease-bound presentation.
+    /// Return only timing and a generation for the already painted receipt; no
+    /// guard, lease, or input callback. Duplicate releases cannot extend the tail.
+    public func finishNormally() -> (generation: UInt64, submitted: TimeInterval)? {
+        lock.withLock {
+            guard currentVisible else { return nil }
+            stateGeneration &+= 1
+            currentVisible = false
+            currentMode = .hidden
+            currentLabel = nil
+            return (stateGeneration, lastUpdateUptime)
+        }
+    }
+
     /// Synchronously advances `stateGeneration` and clears visible state so any earlier queued
     /// presentation is discarded before touching AppKit.
     @discardableResult
     public func beginImmediateHide() -> UInt64 {
         lock.withLock {
             stateGeneration &+= 1
+            currentCGPoint = nil
             currentMode = .hidden
             currentVisible = false
             currentLabel = nil
             return stateGeneration
+        }
+    }
+
+    /// During a normal tail logical state is already hidden, but a read may still
+    /// hold a ticket for this generation. Cancel it on physical input, never a new
+    /// action which won the race with the last animation tick.
+    package func interruptTail(ifCurrent generation: UInt64) -> Bool {
+        lock.withLock {
+            guard !currentVisible, stateGeneration == generation else { return false }
+            stateGeneration &+= 1
+            currentCGPoint = nil
+            return true
         }
     }
 
