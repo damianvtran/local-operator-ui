@@ -259,8 +259,12 @@ async function mountCue({ rows, checkpoints, virtualModel = null }) {
 
 test("offscreen checkpoint predecessor remains active in an answer-only virtual viewport", async (t) => {
 	t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+	// Descriptors include the whole presented window, not just mounted slots.
 	const virtualModel = {
-		current: { enabled: false, entryIds: new Map([["a2", ["a2"]]]) },
+		current: {
+			enabled: false,
+			entryIds: new Map(["u1", "a1", "u2", "a2"].map((id) => [id, [id]])),
+		},
 	};
 	const cue = await mountCue({
 		rows: [row("u1"), row("a1"), row("u2"), row("a2")],
@@ -298,7 +302,6 @@ test("offscreen checkpoint predecessor remains active in an answer-only virtual 
 		assert.equal(cue.latest().activeId, "u2");
 		const pin = document.createElement("div");
 		pin.dataset.loEntryKey = "a1";
-		virtualModel.current.entryIds.set("a1", ["a1"]);
 		region.append(pin);
 		pin.getBoundingClientRect = () => ({ ...rect(1200), bottom: 1400 });
 		await cue.frame(t);
@@ -322,6 +325,63 @@ test("offscreen checkpoint predecessor remains active in an answer-only virtual 
 		await cue.close();
 	}
 });
+
+for (const enabled of [false, true]) {
+	test(`Load earlier header belongs to the presented turn (virtual: ${enabled})`, async (t) => {
+		t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+		const ids = ["u1", "a1", "u2", "a2", "u3", "a3", "u4"];
+		const rows = ids.map(row);
+		const model = {
+			enabled,
+			entryIds: new Map(ids.slice(4).map((id) => [id, [id]])),
+			order: new Map(ids.map((id, i) => [id, i])),
+		};
+		const cue = await mountCue({
+			rows,
+			checkpoints: [user("u1"), user("u2"), user("u3"), user("u4")],
+			virtualModel: { current: model },
+		});
+		try {
+			const { region } = cue;
+			for (const id of ids.slice(0, 4))
+				region.querySelector(`[data-record-id=${id}]`).remove();
+			const prompt = region.querySelector("[data-record-id=u3]");
+			const slot = document.createElement("div");
+			slot.dataset.loEntryKey = "u3";
+			prompt.before(slot);
+			slot.append(prompt);
+			slot.getBoundingClientRect = () => ({
+				...rect(45 - region.scrollTop),
+				bottom: 160 - region.scrollTop,
+			});
+			const marks = [];
+			for (const y of [0, 1, 2, 3, 4, 3, 2, 1, 0]) {
+				region.scrollTop = y;
+				cue.setTops({ u3: 80 - y, u4: 700 - y });
+				await cue.frame(t);
+				marks.push(cue.latest().activeId);
+			}
+			assert.deepEqual(marks, Array(9).fill("u3"));
+			assert.deepEqual([...cue.latest().loadedIds], ids);
+			// Widen to an answer without a page load, scroll or new manifest.
+			// Its owning prompt is still outside the presented suffix.
+			model.entryIds = new Map(ids.slice(3).map((id) => [id, [id]]));
+			const answer = document.createElement("div");
+			answer.dataset.loEntryKey = "a2";
+			answer.getBoundingClientRect = () => ({ ...rect(45), bottom: 400 });
+			slot.before(answer);
+			slot.getBoundingClientRect = () => ({ ...rect(400), bottom: 560 });
+			cue.setTops({ u3: 435 });
+			await cue.reRender(rows);
+			assert.equal(cue.latest().activeId, "u2");
+			region.scrollTop = 4;
+			await cue.frame(t);
+			assert.equal(cue.latest().activeId, "u2");
+		} finally {
+			await cue.close();
+		}
+	});
+}
 
 test("a pull that ends on a transient re-reads once the scroll goes idle (N1)", async (t) => {
 	t.mock.timers.enable({ apis: ["setTimeout", "Date"] });

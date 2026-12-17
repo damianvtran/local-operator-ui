@@ -175,15 +175,30 @@ export const useActiveCheckpoint = (
 		() => new Set(rows.map((row) => row.record.id)),
 		[loadedIdSignature, checkpoints],
 	);
-	const loadedCheckpoints = useMemo(
-		() =>
-			checkpoints.filter((checkpoint) =>
-				loadedCheckpointIds.has(checkpoint.id),
-			),
-		[checkpoints, loadedCheckpointIds],
-	);
 	const modelRows = useRef(rows);
 	modelRows.current = rows;
+	// The rail can jump to every loaded record, but the reader sees only a
+	// suffix. Descriptors cover that suffix in order, even outside overscan.
+	// Key the read on its first record, not the per-token descriptor map.
+	const head = virtualModel?.current?.entryIds.values().next().value?.[0];
+	const readingCheckpoints = useMemo(() => {
+		const loaded = checkpoints.filter((checkpoint) =>
+			loadedCheckpointIds.has(checkpoint.id),
+		);
+		if (head === undefined || head === loaded[0]?.id) return loaded;
+		const order =
+			virtualModel?.current?.order ??
+			new Map(modelRows.current.map((row, i) => [row.record.id, i]));
+		const start = order.get(head);
+		if (start === undefined) return loaded;
+		// Keep the owner of a leading answer, even when its prompt is hidden.
+		// Nothing before that turn can own the header or first slot's padding.
+		for (let i = loaded.length - 1; i > 0; i -= 1) {
+			const position = order.get(loaded[i].id);
+			if (position !== undefined && position <= start) return loaded.slice(i);
+		}
+		return loaded;
+	}, [checkpoints, loadedCheckpointIds, head, virtualModel]);
 	const current = useRef<string | null>(null);
 	const landing = useRef<Landing | null>(null);
 	const syncActiveCheckpoint = useCallback(
@@ -195,7 +210,7 @@ export const useActiveCheckpoint = (
 				current.current = id;
 				setActiveCheckpointId(id);
 			};
-			if (loadedCheckpoints.length === 0) {
+			if (readingCheckpoints.length === 0) {
 				landing.current = null;
 				publish(null);
 				return;
@@ -205,14 +220,14 @@ export const useActiveCheckpoint = (
 			if (clientHeight === 0) return;
 			const span = Math.max(0, region.scrollHeight - clientHeight);
 			const epsilon = ACTIVE_CUE_EDGE_EPSILON_PX;
-			const first = loadedCheckpoints[0].id;
-			const last = loadedCheckpoints[loadedCheckpoints.length - 1].id;
-			const isLoaded = (id: string) =>
-				loadedCheckpoints.some((user) => user.id === id);
+			const first = readingCheckpoints[0].id;
+			const last = readingCheckpoints[readingCheckpoints.length - 1].id;
+			const isReadable = (id: string) =>
+				readingCheckpoints.some((user) => user.id === id);
 			if (jump) {
 				const id = jump.dataset.recordId;
 				landing.current = null;
-				if (id && isLoaded(id)) {
+				if (id && isReadable(id)) {
 					const top = region.getBoundingClientRect().top + region.clientTop;
 					const rect = jump.getBoundingClientRect();
 					// Use the centre of the visible part, including tall prompts.
@@ -228,7 +243,7 @@ export const useActiveCheckpoint = (
 				const moved = Math.abs(scrollTop - target.scrollTop);
 				if (
 					(target.tail !== last && span - scrollTop <= epsilon) ||
-					!isLoaded(target.id)
+					!isReadable(target.id)
 				)
 					landing.current = null;
 				else if (moved <= epsilon) return publish(target.id);
@@ -286,7 +301,7 @@ export const useActiveCheckpoint = (
 						// Resolve in the full model: the user owning an answer can be
 						// many screens outside the mounted window.
 						let predecessor = -1;
-						for (const checkpoint of loadedCheckpoints) {
+						for (const checkpoint of readingCheckpoints) {
 							const position = ordered.get(checkpoint.id);
 							if (
 								position !== undefined &&
@@ -303,8 +318,8 @@ export const useActiveCheckpoint = (
 			} else {
 				// The navigation list is chronological. Stop at the newest crossed
 				// user, without measuring the rest of the transcript behind it.
-				for (let i = loadedCheckpoints.length - 1; i >= 0; i -= 1) {
-					const { id } = loadedCheckpoints[i];
+				for (let i = readingCheckpoints.length - 1; i >= 0; i -= 1) {
+					const { id } = readingCheckpoints[i];
 					const slot = virtual?.slotElements?.get(id);
 					const selector = `[data-record-id="${CSS.escape(id)}"]`;
 					const element =
@@ -315,15 +330,17 @@ export const useActiveCheckpoint = (
 						best = id;
 						break;
 					}
-					if (id === first) best = first;
+					// No prompt crossed yet: the head may itself be an answer
+					// whose user has no element in this window.
+					best = first;
 				}
 			}
 			// A window swap may temporarily expose only spacers; do not publish a
 			// blank frame or carry an outgoing session's mark into a different list.
 			const previous = current.current;
-			publish(best ?? (previous && isLoaded(previous) ? previous : first));
+			publish(best ?? (previous && isReadable(previous) ? previous : first));
 		},
-		[regionRef, loadedCheckpoints, virtualModel],
+		[regionRef, readingCheckpoints, virtualModel],
 	);
 	/*
 	 * The scroll listener reads the scan through a ref (UI perf audit A2): the
@@ -389,10 +406,8 @@ export const useActiveCheckpoint = (
 		};
 	}, [regionRef]);
 	/*
-	 * The LOAD's own read, kept separate from the listener because it has a
-	 * different clock: a page that lands without a scroll must still re-read (the
-	 * loaded set is this effect's dependency), and it is now the only thing that
-	 * re-runs per loaded-set change — the mount read rides on it too.
+	 * A page load or a wider presented window can land without a scroll.
+	 * Re-read on either change without reattaching the listener.
 	 */
 	useLayoutEffect(() => {
 		syncActiveCheckpoint();
