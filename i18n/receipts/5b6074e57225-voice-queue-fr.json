@@ -1,0 +1,99 @@
+{
+	"auditor": {
+		"agent": "i18n-auditor",
+		"session": "5b6074e57225",
+		"instance": "5b6074e57225-voice-queue-fr",
+		"model": "anthropic/claude-sonnet-5-5",
+		"independent_from_translator_session": true,
+		"model_family_disclosure": "Model family anthropic/claude-sonnet-5-5 is the same as the repo-recorded translator model for this row; the translator model of the new-key commit is not recorded. Different agent role and session; not an independent model."
+	},
+	"audit_date": "2026-12-17",
+	"locale": "fr",
+	"namespace": "ui.chat.voice",
+	"instance": "5b6074e57225-voice-queue-fr",
+	"status": "passed",
+	"result": "clean",
+	"reviewed_commit": "36c1e1aa2e06561f84d322c173a5f737f4ca7d72",
+	"branch": "feat/voice-replay-queue",
+	"translator_delta": {
+		"agent": "i18n-translator",
+		"session": "not recorded",
+		"model": "not recorded",
+		"date": "2026-12-17",
+		"source": "Commit 36c1e1aa2e chore(i18n): translate voice queue keys, per manager assignment; provenance applies to the six new keys only."
+	},
+	"scope": "Delta audit of the six new ui.chat.voice keys against English and context, plus a consistency read of the existing summary_*/replay/dictation_off_voice keys in the same locale; the other 91 keys are unchanged by this branch (git diff de18269646..36c1e1aa2e) and were re-hashed, not re-reviewed. Findings 0.",
+	"sha256": {
+		"en": "f25709125eb5e43199530aa206705e3b06bfb815fe194b90251211bfbb952c5f",
+		"fr": "6919ec1a12a652a6bfe5fb814539f83f2785041eea3520de41146df615865c10"
+	},
+	"context_sha256": "dfe2fa41520330c16f1dc640c4e15afca0bb528479e4dedc767149c302a0add3",
+	"inputs": {
+		"source": {
+			"path": "src/i18n/catalogues/en/ui.chat.voice.json",
+			"sha256": "f25709125eb5e43199530aa206705e3b06bfb815fe194b90251211bfbb952c5f"
+		},
+		"context": {
+			"path": "src/i18n/catalogues/en/ui.chat.voice.context.json",
+			"sha256": "dfe2fa41520330c16f1dc640c4e15afca0bb528479e4dedc767149c302a0add3"
+		},
+		"target": {
+			"path": "src/i18n/catalogues/fr/ui.chat.voice.json",
+			"sha256": "6919ec1a12a652a6bfe5fb814539f83f2785041eea3520de41146df615865c10"
+		},
+		"terminology": {
+			"repo": "damianvtran/local-operator",
+			"path": "i18n/glossary.md",
+			"ref": "origin/main b9bd0b0a06",
+			"sha256": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7"
+		},
+		"style": {
+			"repo": "damianvtran/local-operator",
+			"path": "i18n/style-guides/fr.md",
+			"ref": "origin/main b9bd0b0a06",
+			"sha256": "5315e1ac10c2ce57aac631ba653d08de680ee70c9a022ed3a8345ce2f9902ee7"
+		}
+	},
+	"coverage": {
+		"keys": [
+			"ui.chat.voice.summary_queued",
+			"ui.chat.voice.summary_not_played",
+			"ui.chat.voice.queue_progress",
+			"ui.chat.voice.replay_voice_off",
+			"ui.chat.voice.replay_stops_current",
+			"ui.chat.voice.spoken_reply_note"
+		],
+		"new_keys": [
+			"ui.chat.voice.summary_queued",
+			"ui.chat.voice.summary_not_played",
+			"ui.chat.voice.queue_progress",
+			"ui.chat.voice.replay_voice_off",
+			"ui.chat.voice.replay_stops_current",
+			"ui.chat.voice.spoken_reply_note"
+		],
+		"semantic_checks": [
+			"summary_queued/queue_progress: first number is position, second is run size; both {n} and {m} present exactly once, same shape in both keys.",
+			"summary_not_played: dropped-before-spoken, not an error; wording mirrors the shipped summary_muted prefix.",
+			"replay_voice_off: two sentences; says voice is off and how to proceed without claiming the button turns voice on.",
+			"replay_stops_current: hint clause appended to the Replay accessible name; no full stop; does not say the button is disabled.",
+			"spoken_reply_note: identical to summary_label in this locale, as the context requires."
+		],
+		"locale_note": "Vous register kept (Activez-la). 'À suivre' = up next; 'Non lu à voix haute' mirrors summary_muted prefix; spoken_reply_note equals summary_label. 'sur' for 'of' is idiomatic. not_played is 19 chars vs 10 EN (1.9x) but same length class as the shipped summary_muted."
+	},
+	"verification": {
+		"method": "Measurements and review notes, not an execution transcript. Catalogue JSON parsed; key set equal to English (97 keys); placeholders compared with @formatjs/icu-messageformat-parser argument sets; scan for bidi/format control characters; character-length ratio to English.",
+		"icu": "Parsed all six keys in this locale: argument sets equal English (n,m on the two counter keys; none elsewhere); zero plural/select or tags.",
+		"bidi_controls_in_storage": 0,
+		"fit": {
+			"method": "Character-count ratio only; no rendered or native-font measurement was taken, so this is not rendered-fit evidence.",
+			"max_ratio_to_en": "1.9 (summary_not_played 19/10, same class as shipped summary_muted); next 1.43"
+		},
+		"repo_checks_exit_zero": [
+			"scripts/i18n/generate.mjs --check",
+			"scripts/i18n/check-duplicates.mjs",
+			"scripts/i18n/check-strings.mjs",
+			"scripts/i18n/context-parity.mjs"
+		]
+	},
+	"findings": []
+}
