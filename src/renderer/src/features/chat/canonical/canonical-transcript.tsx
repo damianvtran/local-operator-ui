@@ -9478,9 +9478,14 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				entry.kind === "bar"
 					? entry.segment.segmentIds
 					: entryRows.map((row) => row.record.id);
+			// A leading bar can start halfway through a run. Its first hidden
+			// row's gap belongs to a predecessor outside the history window;
+			// widening that same bar must not change the transcript's origin.
 			const baseGap =
 				entry.kind === "bar"
-					? entry.segment.gap
+					? index === 0
+						? "first"
+						: entry.segment.gap
 					: entry.afterBar && first.gap === "trace"
 						? "item"
 						: first.gap;

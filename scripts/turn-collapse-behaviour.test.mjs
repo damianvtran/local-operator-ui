@@ -1168,6 +1168,25 @@ test("a settle does not collapse an expanded bar out from under the reader's foc
 	);
 });
 
+test("widening a clipped leading tool bar keeps the same slot origin", async (t) => {
+	__resetTurnCollapseOpen();
+	// No opening user in the store: the 60-row render window starts one
+	// tool into the run. The opening fill reveals it inside the same bar.
+	const mounted = await mount(t, [
+		...Array.from({ length: 60 }, (_, i) =>
+			toolRecord(`cut:${i}`, { ts: TS + i }),
+		),
+		answerRecord("cut:answer", { ts: TS + 1_000, settledAt: TS + 1_000 }),
+	]);
+	assert.equal(bar(mounted)?.dataset.recordId, "cut:1");
+	const before = foldGapPadding(bar(mounted));
+	stubUnderfilledViewport(mounted);
+	await flushFrames();
+	assert.equal(bar(mounted)?.dataset.recordId, "cut:0");
+	assert.equal(foldGapPadding(bar(mounted)), "0px");
+	assert.equal(before, foldGapPadding(bar(mounted)), "no phantom trace gap");
+});
+
 test("a widen announces nothing: a reveal is not a settle", async (t) => {
 	__resetTurnCollapseOpen();
 	// Exercise `useScrollPaging` render-window widening directly without

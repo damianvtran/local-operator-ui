@@ -342,18 +342,37 @@ export function useTranscriptDomWindow({
 		});
 		return map;
 	}, [entries]);
-	// Only a leading insertion in the committed session can move the origin.
+	// A closed summary exposes only its header, not every record it owns.
+	// This matters for a prepend as well as a returning reader: an old
+	// summary id can survive in recordIds but no longer have a DOM node.
+	const exposedEntry = (id: string) => {
+		const index = recordToEntry.get(id);
+		if (index === undefined) return undefined;
+		const entry = entries[index];
+		return entry.omitted || (entry.collapsed && entry.summaryId !== id)
+			? undefined
+			: index;
+	};
+	// A page can extend the leading partial run, replacing its slot key.
+	// In that case the next slot must actually advance: a re-key at the
+	// same position plus a tail append isn't a prepend.
+	const previous = committedEntries.current;
+	let prepend = false;
+	if (entries.length > previous.length && previous[0]) {
+		const first = descriptorIndex.get(previous[0].key);
+		prepend = first
+			? first.index > 0
+			: previous[1] !== undefined &&
+				(descriptorIndex.get(previous[1].key)?.index ?? 0) > 1;
+	}
 	// Sample at render, not when history was requested: a subsequent gesture
 	// may already have moved to another passage, even in the intrinsic pane.
-	const previous = committedEntries.current;
-	const first = previous[0];
-	const prepend =
-		entries.length > previous.length &&
-		first !== undefined &&
-		(descriptorIndex.get(first.key)?.index ?? 0) > 0;
 	const mutation =
 		contentPresent && committedSession.current === sessionKey
-			? layout.captureMutation?.(prepend)
+			? layout.captureMutation?.(
+					prepend,
+					(id) => exposedEntry(id) !== undefined,
+				)
 			: null;
 	const passage =
 		prepend && mutation ? recordToEntry.get(mutation.sample.id) : undefined;
@@ -443,17 +462,10 @@ export function useTranscriptDomWindow({
 	// one picture or code answer disables the rest of a long conversation.
 	const leases = [...statePins];
 	// Even a very tall or grouped slot can extend past its estimate. Lease
-	// the precise owner. A closed summary exposes only its own header, never
-	// a hidden child or a condensed placeholder that shares the same slot.
+	// the precise owner.
 	const restoreIndex =
-		initialSlice && restoreAnchor
-			? recordToEntry.get(restoreAnchor.id)
-			: undefined;
-	const restoring =
-		restoreIndex !== undefined &&
-		!entries[restoreIndex].omitted &&
-		(!entries[restoreIndex].collapsed ||
-			entries[restoreIndex].summaryId === restoreAnchor?.id);
+		initialSlice && restoreAnchor ? exposedEntry(restoreAnchor.id) : undefined;
+	const restoring = restoreIndex !== undefined;
 	if (restoring) leases.push(restoreIndex);
 	for (const id of [...navigation.current.values(), ...(held ? [held] : [])]) {
 		const index = recordToEntry.get(id);

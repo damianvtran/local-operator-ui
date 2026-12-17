@@ -7,8 +7,14 @@ type MutationSnapshot = {
 	commit: () => void;
 };
 
+export type AnchorFilter = (id: string) => boolean;
+
 export type ScrollLayoutCoordinator = {
-	captureMutation?: (prepend: boolean) => MutationSnapshot | null;
+	/** Only sample points that will still be exposed in the new projection. */
+	captureMutation?: (
+		prepend: boolean,
+		survives?: AnchorFilter,
+	) => MutationSnapshot | null;
 	/** Capture before mutating nodes/spacers. The pager's existing hold wins. */
 	begin: () => void;
 	/** Residual correction after browser anchoring, including net-zero extent changes. */

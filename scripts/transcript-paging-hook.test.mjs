@@ -1394,6 +1394,28 @@ test("a history page landing at the hard top wall restores the top visible row b
 	}
 });
 
+test("a wall prepend that replaces the first fold holds the next visible row", async (t) => {
+	const { hook, top, growAbove, growBelow } = mountFlowReader(t, 6000, 5200);
+	const row = hook.scroller.querySelector("[data-record-id]");
+	const fold = row.ownerDocument.createElement("div");
+	fold.dataset.loLayoutAnchor = "old-tool";
+	fold.getBoundingClientRect = () => ({ top: top() - 16, bottom: top() - 4 });
+	row.before(fold);
+	hook.readerInput(-41);
+	assert.equal(hook.layout.captureMutation(true).sample.id, "old-tool");
+	const page = hook.layout.captureMutation(true, (id) => id === "held-row");
+	assert.equal(page?.sample.id, "held-row");
+	hook.layout.begin();
+	fold.dataset.loLayoutAnchor = "earlier-tool";
+	growAbove(333);
+	growBelow(91); // total extent is not the passage's displacement
+	hook.bumpRowCount(20);
+	page.commit();
+	hook.layout.commit();
+	assert.equal(top(), 120);
+	assert.deepEqual(hook.writes, [333]);
+});
+
 test("the wall snapshot stands down for a follower, a flight, newer input and a moved reader", async (t) => {
 	await t.test("following the tail", (t) => {
 		// A 2px range: the newest row and the history wall are the same place.

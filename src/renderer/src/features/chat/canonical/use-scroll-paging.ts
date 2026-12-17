@@ -31,7 +31,10 @@ import {
 	slotClaimsLoad,
 } from "./scroll-paging";
 import { layoutTransactionDrift } from "./transcript-dom-window";
-import { createScrollLayoutCoordinator } from "./transcript-scroll-layout";
+import {
+	type AnchorFilter,
+	createScrollLayoutCoordinator,
+} from "./transcript-scroll-layout";
 
 /**
  * The DOM half of scroll-driven history paging: read real input, ask
@@ -860,61 +863,66 @@ export function useScrollPaging({
 	 * to survive rows being inserted above it, which renumbers every index. The
 	 * rows already carry `data-record-id`, so nothing new is minted for this.
 	 */
-	const sampleAnchor = useCallback((): AnchorSample | null => {
-		const el = containerRef.current;
-		if (!el) return null;
-		const { top, bottom } = el.getBoundingClientRect();
-		const rows = el.querySelectorAll<HTMLElement>(
-			"[data-record-id], [data-lo-layout-anchor]",
-		);
-		let start = 0;
-		if (rows.length > 8) {
-			// Rows inside the normal-flow transcript column are vertically monotonic;
-			// binary search cuts `getBoundingClientRect` reads from O(N) to O(log N).
-			let lo = 0;
-			let hi = rows.length;
-			while (lo < hi) {
-				const mid = (lo + hi) >>> 1;
-				if (measureRow(rows[mid]).rect.bottom <= top) lo = mid + 1;
-				else hi = mid;
-			}
-			start = lo;
-		}
-		for (let i = start; i < rows.length; i += 1) {
-			const row = rows[i];
-			const { rect, point } = measureRow(row);
-			// The first row whose BOTTOM is still below the viewport top: the row
-			// the reader is actually looking at, including one scrolled halfway off.
-			// A large step can land entirely inside a spacer before the window's
-			// next frame. The first mounted row below it isn't the landing.
-			if (rect.top >= bottom) break;
-			if (rect.bottom > top) {
-				// The old slice can still cover the *bottom* of the viewport.
-				// If a spacer precedes that row and covers the top, wait for
-				// the real top record rather than leasing the half-visible slice.
-				if (rect.top > top && nativeScroll.current) {
-					const previous = row.closest(
-						"[data-lo-entry-key]",
-					)?.previousElementSibling;
-					if (
-						previous &&
-						!previous.hasAttribute("data-lo-entry-key") &&
-						previous.getBoundingClientRect().bottom > top
-					)
-						return null;
+	const sampleAnchor = useCallback(
+		(survives?: AnchorFilter): AnchorSample | null => {
+			const el = containerRef.current;
+			if (!el) return null;
+			const { top, bottom } = el.getBoundingClientRect();
+			const rows = el.querySelectorAll<HTMLElement>(
+				"[data-record-id], [data-lo-layout-anchor]",
+			);
+			let start = 0;
+			if (rows.length > 8) {
+				// Rows inside the normal-flow transcript column are vertically monotonic;
+				// binary search cuts `getBoundingClientRect` reads from O(N) to O(log N).
+				let lo = 0;
+				let hi = rows.length;
+				while (lo < hi) {
+					const mid = (lo + hi) >>> 1;
+					if (measureRow(rows[mid]).rect.bottom <= top) lo = mid + 1;
+					else hi = mid;
 				}
-				const id = row.dataset.recordId ?? row.dataset.loLayoutAnchor;
-				if (!id) continue;
-				return {
-					id,
-					point,
-					viewportOffset: rect.top - top,
-					extent: el.scrollHeight,
-				};
+				start = lo;
 			}
-		}
-		return null;
-	}, [containerRef]);
+			for (let i = start; i < rows.length; i += 1) {
+				const row = rows[i];
+				const { rect, point } = measureRow(row);
+				// The first row whose BOTTOM is still below the viewport top: the row
+				// the reader is actually looking at, including one scrolled halfway off.
+				// A large step can land entirely inside a spacer before the window's
+				// next frame. The first mounted row below it isn't the landing.
+				if (rect.top >= bottom) break;
+				if (rect.bottom > top) {
+					// The old slice can still cover the *bottom* of the viewport.
+					// If a spacer precedes that row and covers the top, wait for
+					// the real top record rather than leasing the half-visible slice.
+					if (rect.top > top && nativeScroll.current) {
+						const previous = row.closest(
+							"[data-lo-entry-key]",
+						)?.previousElementSibling;
+						if (
+							previous &&
+							!previous.hasAttribute("data-lo-entry-key") &&
+							previous.getBoundingClientRect().bottom > top
+						)
+							return null;
+					}
+					const id = row.dataset.recordId ?? row.dataset.loLayoutAnchor;
+					// A widened fold can replace both the slot and its header id.
+					// Stay inside the old viewport and take the next exposed row.
+					if (!id || (survives && !survives(id))) continue;
+					return {
+						id,
+						point,
+						viewportOffset: rect.top - top,
+						extent: el.scrollHeight,
+					};
+				}
+			}
+			return null;
+		},
+		[containerRef],
+	);
 
 	/**
 	 * Measure the SPECIFIC row being held, by id.
@@ -1250,7 +1258,7 @@ export function useScrollPaging({
 	const layout = useMemo(
 		() =>
 			createScrollLayoutCoordinator({
-				captureMutation: (prepend) => {
+				captureMutation: (prepend, survives) => {
 					// Away from the hard top wall, Blink's `overflow-anchor: auto`
 					// handles history prepends and row mutations atomically with zero
 					// JS `scrollTop` writes. Compensate ONLY a prepend at the hard top
@@ -1267,7 +1275,7 @@ export function useScrollPaging({
 					if (!el || el.scrollTop > HARD_TOP_PX || el.clientHeight <= 0)
 						return null;
 					const { clientHeight } = el;
-					const sample = sampleAnchor();
+					const sample = sampleAnchor(survives);
 					if (!sample) return null;
 					const input = travel.current.revision;
 					return {

@@ -236,6 +236,46 @@ test("the first tail projection skips distant mounts but keeps state leases and 
 	}
 });
 
+test("a replaced leading fold proves a prepend only when the next slot advances", async (t) => {
+	const fold = (index, ...hidden) => ({
+		...entries[index],
+		collapsed: true,
+		summaryId: `r${index}`,
+		recordIds: [`r${index}`, ...hidden],
+	});
+	const held = [];
+	const layout = {
+		captureMutation(prepend, survives) {
+			if (!prepend) return null;
+			// The previous header still belongs to the new fold, but isn't
+			// mounted. Project and commit the first visible survivor instead.
+			const id = ["r2", "r3"].find(survives);
+			assert.equal(id, "r3");
+			return {
+				sample: { id, viewportOffset: 20, extent: 60 },
+				commit: () => held.push(id),
+			};
+		},
+	};
+	const view = await mounted(false, layout, [fold(1), entries[3]], false, 0);
+	t.after(view.close);
+	const render = (next) =>
+		act(async () =>
+			view.root.render(
+				React.createElement(Harness, {
+					entries: next,
+					layout,
+					requested: false,
+					report: () => {},
+				}),
+			),
+		);
+	await render([fold(2), entries[3], entries[4]]);
+	assert.deepEqual(held, [], "a tail append is not a prepend");
+	await render([entries[0], fold(1, "r2"), entries[3], entries[4]]);
+	assert.deepEqual(held, ["r3"]);
+});
+
 test("a leading page projects the present passage and contiguous overscan before the first virtual refresh", async (t) => {
 	const height = window.innerHeight;
 	window.innerHeight = 100;
