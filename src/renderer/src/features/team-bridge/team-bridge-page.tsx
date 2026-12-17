@@ -2673,6 +2673,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 		const body = content.trim();
 		const hasVaultItems = Boolean(vaultItems?.length);
 		if (
+			(hasVaultItems && shownExternal) ||
 			(!body && attachments.length === 0 && !files?.count && !hasVaultItems) ||
 			!isDraftCurrent() ||
 			sending ||
@@ -4950,6 +4951,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 									<TeamBridgeAlertActionsContext.Provider value={alertActions}>
 										<TeamBridgeMessageList
 											messages={merged.messages}
+											external={shownExternal}
 											unreadAfterSeq={unreadAfterSeq}
 											events={events}
 											presentationOf={(message) => {
@@ -5224,7 +5226,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 											capability: fileCapability,
 										}}
 										vaultContext={
-											selected?.external
+											shownExternal
 												? undefined
 												: {
 														accountId: selfAccountId,
@@ -5362,6 +5364,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 									current: isDraftCurrent,
 								}}
 								target={threadSelection}
+								external={shownExternal}
 								canMessagePerson={(sender) =>
 									messageTarget(sender, threadSelection.tenantId) !== null
 								}

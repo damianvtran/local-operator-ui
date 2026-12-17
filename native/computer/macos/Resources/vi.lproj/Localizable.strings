@@ -96,3 +96,23 @@
 "perm.guide.accessibility" = "Mở Cài đặt hệ thống → Quyền riêng tư & Bảo mật → %@ rồi bật Local Operator Computer. Nếu ứng dụng chưa có trong danh sách, hãy kéo ứng dụng vào đó.";
 "perm.guide.screen_recording" = "Mở Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Bản ghi âm thanh hệ thống & màn hình, kéo Local Operator Computer vào danh sách, bật lên và chỉ cho phép khởi động lại Local Operator Computer.";
 "perm.guide.microphone" = "Cho phép quyền truy cập micrô khi được hỏi, hoặc bật Local Operator Computer trong Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Micrô.";
+
+/* Agent cursor. Generic public intent only; never include input text, key names or window titles. */
+"cursor.launch" = "Đang mở ứng dụng";
+"cursor.focus" = "Đang chuyển ứng dụng";
+"cursor.observe" = "Đang đọc cửa sổ";
+"cursor.click" = "Đang nhấp";
+"cursor.double_click" = "Đang nhấp đúp";
+"cursor.scroll" = "Đang cuộn";
+"cursor.drag" = "Đang kéo";
+"cursor.type" = "Đang gõ";
+"cursor.paste" = "Đang dán";
+"cursor.key" = "Đang nhấn phím";
+"cursor.wait" = "Đang chờ";
+"cursor.press" = "Đang nhấn điều khiển";
+"cursor.show_menu" = "Đang mở menu";
+"cursor.set_value" = "Đang đặt giá trị";
+"cursor.focus_element" = "Đang đặt tiêu điểm";
+"cursor.raise" = "Đang đưa cửa sổ lên trước";
+/* %1$@ is the app's display name, %2$@ is the public intent. */
+"cursor.app_intent" = "%1$@ · %2$@";

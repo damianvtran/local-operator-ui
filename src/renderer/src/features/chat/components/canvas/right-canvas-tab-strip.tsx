@@ -29,7 +29,10 @@ import {
 	closeFailedIntent,
 	tabsInScope,
 } from "@features/browser/model/tab-index-model";
-import { useConsoleBlipPulse } from "@features/console/hooks/use-console-attention";
+import {
+	useConsoleBlipPulse,
+	useConsoleResultPress,
+} from "@features/console/hooks/use-console-attention";
 import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
 import {
 	Button,
@@ -251,6 +254,10 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 		}, [consoleUnseenKey, effectiveConsoleOwner]);
 		const consoleUnseenPulsing = useConsoleBlipPulse(consoleUnseenMarks);
 		const hasConsoleUnseen = consoleUnseenMarks.length > 0;
+		const resultPress = useConsoleResultPress(
+			effectiveConsoleOwner,
+			hasConsoleUnseen,
+		);
 
 		const liveBrowserTabsById = useMemo(() => {
 			const map = new Map<number, BrowserTabView>();
@@ -362,8 +369,12 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 		}, [tabs.length, lockedWidths]);
 
 		const handleSelectTab = useCallback(
-			(tab: RightCanvasTab) => {
+			(tab: RightCanvasTab, unread = hasConsoleUnseen) => {
 				activateCanvasTab(conversationId, tab.id);
+				// Selecting an existing tab normally just restores its lens. Only a
+				// marked Console tab is also a request to navigate to a result.
+				if (tab.kind === "console" && unread)
+					requestConsoleOpen(effectiveConsoleOwner, true);
 				if (
 					tab.kind === "browser" &&
 					!tab.browserHandoff &&
@@ -375,7 +386,14 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 					}
 				}
 			},
-			[activateCanvasTab, conversationId, chrome],
+			[
+				activateCanvasTab,
+				conversationId,
+				chrome,
+				hasConsoleUnseen,
+				requestConsoleOpen,
+				effectiveConsoleOwner,
+			],
 		);
 
 		const closeBrowserTabIds = useCallback(
@@ -716,18 +734,18 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 								aria-hidden="true"
 								className="size-3.5 shrink-0 text-ink-dim"
 							/>
-							{consoleLiveCount > 0 ? (
-								<span
-									aria-hidden="true"
-									className="absolute -end-0.5 -top-0.5 size-1.5 rounded-full bg-accent"
-								/>
-							) : hasConsoleUnseen ? (
+							{hasConsoleUnseen ? (
 								<span
 									aria-hidden="true"
 									className={cn(
 										"absolute -end-0.5 -top-0.5 size-1.5 rounded-full bg-info",
 										consoleUnseenPulsing && "motion-safe:animate-pulse",
 									)}
+								/>
+							) : consoleLiveCount > 0 ? (
+								<span
+									aria-hidden="true"
+									className="absolute -end-0.5 -top-0.5 size-1.5 rounded-full bg-accent"
 								/>
 							) : null}
 						</span>
@@ -930,6 +948,10 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 							liveBrowserTab?.sessionId === sessionId ? liveBrowserTab : null,
 							label,
 						);
+						const consoleHint =
+							tab.kind === "console" && hasConsoleUnseen
+								? t("ui.chat.overview.console_unseen")
+								: undefined;
 						const lockedWidth = lockedWidths?.[tab.id];
 						const useNativeBrowserMenu =
 							tab.kind === "browser" &&
@@ -991,8 +1013,18 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 									aria-selected={isActive}
 									aria-controls={rightCanvasPanelId(tab.id)}
 									tabIndex={isActive ? 0 : -1}
-									title={identity.title}
-									onClick={() => handleSelectTab(tab)}
+									title={consoleHint ?? identity.title}
+									aria-label={
+										consoleHint ? `${identity.title} ${consoleHint}` : undefined
+									}
+									{...(tab.kind === "console" ? resultPress.handlers : {})}
+									onClick={(event) => {
+										if (tab.kind === "console")
+											resultPress.activate(event.detail, (unread) =>
+												handleSelectTab(tab, unread),
+											);
+										else handleSelectTab(tab);
+									}}
 									onMouseDown={(event) => {
 										if (event.button === 1) event.preventDefault();
 									}}

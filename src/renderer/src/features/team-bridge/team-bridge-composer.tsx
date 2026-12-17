@@ -237,6 +237,7 @@ export const TeamBridgeComposer: FC<TeamBridgeComposerProps> = ({
 	});
 	const vaultItems = useTeamBridgeVaultItems({
 		scopeKey: conversationId,
+		enabled: Boolean(vaultContext),
 		accountId: vaultContext?.accountId ?? fileContext?.accountId,
 		tenantId: vaultContext?.tenantId ?? fileContext?.tenantId,
 		conversationId: fileContext?.conversationId,
@@ -765,6 +766,7 @@ export const TeamBridgeComposer: FC<TeamBridgeComposerProps> = ({
 							)}
 							{vaultContext && (
 								<TeamBridgeVaultSharePicker
+									key={vaultItems.pickerKey}
 									context={vaultContext}
 									disabled={blocked}
 									atLimit={vaultItems.atLimit}

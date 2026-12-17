@@ -42,6 +42,15 @@
 		},
 		"note": "A group card bundles a burst of alerts from one app. Reads like '6 alerts, 2 resolved'."
 	},
+	"ui.teamBridge.alerts.batch_count": {
+		"role": "meta text on an alert card",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"count": "number of batched alerts from the monitoring tool"
+		},
+		"note": "Count of alerts bundled in a single non-storm webhook notification (e.g. Alertmanager sending 2 grouped alerts under one card). Reads like '2 alerts'."
+	},
 	"ui.teamBridge.alerts.fire_count": {
 		"role": "meta text",
 		"tone": "plain",
@@ -77,6 +86,45 @@
 			"count": "number of hidden labels"
 		},
 		"note": "Count of label chips hidden for space; full list in the tooltip."
+	},
+	"ui.teamBridge.alerts.details_show_all": {
+		"role": "disclosure toggle button on an alert card",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"count": "number of metadata labels"
+		},
+		"note": "Expands the inline details well to show both the full alert message and its key-value metadata labels."
+	},
+	"ui.teamBridge.alerts.details_show_labels": {
+		"role": "disclosure toggle button on an alert card",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"count": "number of metadata labels"
+		},
+		"note": "Expands the inline details well to show the alert's key-value metadata labels when the full message is already visible."
+	},
+	"ui.teamBridge.alerts.details_show_body": {
+		"role": "disclosure toggle button on an alert card",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Expands the inline details well to show the full untruncated alert message when there are no metadata labels."
+	},
+	"ui.teamBridge.alerts.details_hide": {
+		"role": "disclosure toggle button on an alert card",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Collapses the expanded inline details well on an alert card."
+	},
+	"ui.teamBridge.alerts.incident_id_label": {
+		"role": "label in expanded alert details grid",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Row label beside the full incident fingerprint identifier inside the expanded details well."
 	},
 	"ui.teamBridge.alerts.fingerprint_title": {
 		"role": "tooltip",
@@ -132,7 +180,7 @@
 		"tone": "plain",
 		"length": "Short; one line.",
 		"placeholders": {},
-		"note": "The alert has recovered."
+		"note": "The alert has recovered, and the server did not report whether an agent handled it. Uses a middle dot separator so it does not merely repeat the 'Resolved' status badge."
 	},
 	"ui.teamBridge.alerts.claim.unclaimed": {
 		"role": "status strip",

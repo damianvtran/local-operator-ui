@@ -107,6 +107,7 @@ import { t } from "../../i18n/messages";
 import { useOwnerAuditStartupScene } from "./dev-driver/owner-audit-startup";
 import { SettingsDialog } from "./features/settings/components/settings-dialog";
 
+import { GuardRequestNotice } from "@features/guard/guard-request-notice";
 import { registerLibraryPagePreloader } from "@features/library/hooks/use-library-queries";
 import { PhonePairingHost } from "@features/phone-pairing/pairing-popup";
 import { QwenVoiceController } from "@features/voice/qwen-voice-controller";
@@ -1427,6 +1428,18 @@ const App: FC = () => {
 						 * nothing, and reads nothing, without `features.phone_pairing`.
 						 */}
 						<PhonePairingHost />
+						<GuardRequestNotice
+							blocked={
+								onboardingDecision !== "returning" ||
+								isOnboardingActive ||
+								isCommandPaletteOpen ||
+								isCreateAgentDialogOpen ||
+								isLowCreditsDialogOpen ||
+								(aidaCapable &&
+									(isAidaGreetingActive(durableAida.data) ||
+										aidaGreetingRequested))
+							}
+						/>
 
 						{/*
 						 * A `navigator.credentials.get()` matching several passkeys has to be

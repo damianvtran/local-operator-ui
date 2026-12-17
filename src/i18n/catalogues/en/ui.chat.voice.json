@@ -89,5 +89,11 @@
 	"ui.chat.voice.summary_static": "Spoken summary",
 	"ui.chat.voice.replay": "Replay",
 	"ui.chat.voice.play": "Play",
+	"ui.chat.voice.summary_queued": "Up next · {n} of {m}",
+	"ui.chat.voice.summary_not_played": "Not played",
+	"ui.chat.voice.queue_progress": "{n} of {m}",
+	"ui.chat.voice.replay_voice_off": "Voice is off. Turn it on to replay.",
+	"ui.chat.voice.replay_stops_current": "Stops the one now speaking",
+	"ui.chat.voice.spoken_reply_note": "Spoken aloud",
 	"ui.chat.voice.full_reply_link": "Full reply in chat ↑"
 }

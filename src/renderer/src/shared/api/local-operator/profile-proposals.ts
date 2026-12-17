@@ -168,6 +168,19 @@ export function pendingProposals(
 		.sort((a, b) => (b.created_at ?? 0) - (a.created_at ?? 0));
 }
 
+/**
+ * The badge also counts stale proposals. Bulk acceptance is narrower: don't
+ * bypass a stale base or the review warning on external/relayed proposals.
+ * The caller additionally checks whether the page supports the record kind.
+ */
+export function canBulkAccept(proposal: ProfileProposalSummary): boolean {
+	return (
+		proposal.state === "pending" &&
+		!proposal.stale &&
+		proposal.origin.trust !== "untrusted"
+	);
+}
+
 /** Every pending proposal, the number the Agents nav badge shows. */
 export function totalPendingProposals(
 	list: ProfileProposalList | undefined,

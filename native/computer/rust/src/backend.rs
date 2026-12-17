@@ -172,6 +172,26 @@ pub struct PermissionGuideOutcome {
     pub instructions: String,
 }
 
+/// A provider can block or queue behind another request. Recheck the original
+/// lease on that thread, not just when scheduling the request. During a tree
+/// walk the platform can check the HWND/PID directly, without enumerating all
+/// desktop windows once per element. Full checks also refresh app policy.
+pub enum GuardScope {
+    Lease,
+    Target,
+}
+
+pub type BackgroundCheck = Box<dyn Fn(GuardScope) -> Result<(), BackendError> + Send + Sync>;
+
+/// Private presentation data, never serialized into the action receipt.
+#[derive(Debug, Clone, Copy)]
+pub struct ControlCue {
+    pub point: (i64, i64),
+    pub pane: [i32; 4],
+}
+
+pub type SemanticResult = Result<(Value, Option<ControlCue>), BackendError>;
+
 /// Platform-specific desktop automation and native HUD/voice hooks.
 ///
 /// Every method MUST obey the hard safety invariants:
@@ -211,6 +231,18 @@ pub trait ComputerBackend: Send + Sync {
         max_depth: Option<usize>,
     ) -> Result<AxObservationRaw, BackendError>;
 
+    /// Queued providers must also check on dequeue, before reading the app.
+    fn observe_bound_ax(
+        &self,
+        target: &Target,
+        max_depth: Option<usize>,
+        _pid: u32,
+        check: BackgroundCheck,
+    ) -> Result<AxObservationRaw, BackendError> {
+        check(GuardScope::Target)?;
+        self.observe_ax(target, max_depth)
+    }
+
     /// Tier-1 single-frame window-scoped capture. MUST NOT open a persistent stream.
     /// On Wayland without target-scoped capture guarantee, MUST return
     /// `BackendError::unsupported(...)` rather than silently capturing full screen.
@@ -225,6 +257,32 @@ pub trait ComputerBackend: Send + Sync {
         target: &Target,
         action: &ResolvedAction,
     ) -> Result<Value, BackendError>;
+
+    fn execute_foreground_semantic(
+        &self,
+        target: &Target,
+        _pid: Option<u32>,
+        action: &ResolvedAction,
+        _check: BackgroundCheck,
+    ) -> SemanticResult {
+        self.execute_action(target, action).map(|details| (details, None))
+    }
+
+    // Separate dispatch, not a flag on execute_action: a backend without
+    // semantic background support must never reach a global input fallback.
+    fn supports_background_ax(&self) -> bool {
+        false
+    }
+
+    fn execute_background_action(
+        &self,
+        _target: &Target,
+        _pid: u32,
+        _action: &ResolvedAction,
+        _check: BackgroundCheck,
+    ) -> SemanticResult {
+        Err(BackendError::unsupported("background_ax is unavailable"))
+    }
 
     fn permissions_guide(
         &self,

@@ -19,6 +19,16 @@ import type {
 	TeamBridgeAlertMeta,
 	TeamBridgeMessage,
 } from "../../../../shared/team-bridge-contract";
+import {
+	type AlertContext,
+	type AlertTextRun,
+	parseAlertResolutionBody,
+	parseAlertRoot,
+	parseAlertTextRuns,
+	sanitizeAlertInline,
+	sortAlertLabels,
+	sortAlertLinks,
+} from "./team-bridge-alert-parser";
 
 /** The hub's normalised vocabulary (agent-server `integrationhooks/normalize.go`). */
 export const TEAM_BRIDGE_ALERT_SEVERITIES = [
@@ -81,6 +91,22 @@ export type TeamBridgeAlertCardView = {
 	 * every non-storm root, whatever its `grouped_count` says (review R1).
 	 */
 	group: { total: number; resolved: number } | null;
+	/**
+	 * Non-storm vendor batch count (`storm !== true && grouped_count > 1`), e.g.
+	 * Alertmanager grouping 2 alerts under one firing root. Null for single
+	 * alerts and storm roots.
+	 */
+	batchCount: number | null;
+	context: AlertContext;
+	headline: string;
+	ruleSubtitle: string | null;
+	conciseSummary: string;
+	conciseSummaryRuns: AlertTextRun[];
+	fullSummary: string;
+	fullSummaryRuns: AlertTextRun[];
+	hasHiddenBody: boolean;
+	isProd: boolean;
+	bodyWithheld: boolean;
 	labels: { key: string; value: string }[];
 	links: TeamBridgeAlertLink[];
 	fingerprint: string | null;
@@ -147,7 +173,7 @@ export function safeAlertLink(link: {
 	if (parsed.username || parsed.password) return null;
 	const host = link.host.trim().toLowerCase();
 	if (!host || parsed.hostname.toLowerCase() !== host) return null;
-	const label = link.label?.trim();
+	const label = sanitizeAlertInline(link.label);
 	return { label: label ? label : null, host, url: parsed.toString() };
 }
 
@@ -158,7 +184,8 @@ function claimView(meta: TeamBridgeAlertMeta): TeamBridgeAlertClaimView {
 		return { kind: "unclaimed" };
 	if (summary.state !== "held") return { kind: "unreported" };
 
-	const text = (value: string | undefined) => value?.trim() || null;
+	const text = (value: string | undefined) =>
+		sanitizeAlertInline(value) || null;
 	return {
 		kind: summary.waiting_approval === true ? "waiting" : "claimed",
 		holder: text(summary.holder_name),
@@ -174,7 +201,10 @@ function claimView(meta: TeamBridgeAlertMeta): TeamBridgeAlertClaimView {
  * `alert_meta`. A reply never supplies this view, even in an alert thread.
  */
 export function teamBridgeAlertCard(
-	message: Pick<TeamBridgeMessage, "origin" | "alert_meta" | "thread_root_id">,
+	message: Pick<
+		TeamBridgeMessage,
+		"origin" | "alert_meta" | "thread_root_id" | "body"
+	>,
 ): TeamBridgeAlertCardView | null {
 	const meta = message.alert_meta;
 	if (!meta || message.origin !== "integration" || message.thread_root_id)
@@ -187,7 +217,8 @@ export function teamBridgeAlertCard(
 	 * `hookWriter.meta`, no omitempty), and only storm groups ever increment
 	 * `group_resolved_count`. So `grouped_count: 1` is the ordinary single-alert
 	 * shape; reading it as a group printed "1 alert, 0 resolved" and hid "Fired 4
-	 * times" on every real card.
+	 * times" on every real card. Non-storm roots with `grouped_count > 1` (e.g.
+	 * Alertmanager grouped notifications) surface via `batchCount` instead.
 	 */
 	const total = Math.max(meta.grouped_count ?? 0, 0);
 	const group =
@@ -198,7 +229,22 @@ export function teamBridgeAlertCard(
 					resolved: Math.min(meta.group_resolved_count ?? 0, total),
 				}
 			: null;
-	const key = meta.incident_key?.trim();
+	const batchCount = meta.storm !== true && total > 1 ? total : null;
+	const key = sanitizeAlertInline(meta.incident_key);
+	const bodyWithheld = message.body === null;
+
+	const seenUrls = new Set<string>();
+	const safeLinks: TeamBridgeAlertLink[] = [];
+	for (const row of meta.links ?? []) {
+		if (!row) continue;
+		const verified = safeAlertLink(row);
+		if (!verified || seenUrls.has(verified.url)) continue;
+		seenUrls.add(verified.url);
+		safeLinks.push(verified);
+	}
+
+	const parsed = bodyWithheld ? null : parseAlertRoot(message.body, meta);
+
 	return {
 		severity,
 		status,
@@ -208,12 +254,19 @@ export function teamBridgeAlertCard(
 		resolvedAt: status === "resolved" ? (meta.resolved_at ?? null) : null,
 		isTest: meta.is_test === true,
 		group,
-		labels: (meta.labels ?? [])
-			.filter((row): row is { key: string; value: string } => row !== null)
-			.map((row) => ({ key: row.key, value: row.value })),
-		links: (meta.links ?? [])
-			.map((row) => (row ? safeAlertLink(row) : null))
-			.filter((row): row is TeamBridgeAlertLink => row !== null),
+		batchCount,
+		context: parsed?.context ?? {},
+		headline: parsed?.headline ?? "",
+		ruleSubtitle: parsed?.ruleSubtitle ?? null,
+		conciseSummary: parsed?.conciseSummary ?? "",
+		conciseSummaryRuns: parsed ? parseAlertTextRuns(parsed.conciseSummary) : [],
+		fullSummary: parsed?.fullSummary ?? "",
+		fullSummaryRuns: parsed ? parseAlertTextRuns(parsed.fullSummary) : [],
+		hasHiddenBody: parsed?.hasHiddenBody ?? false,
+		isProd: parsed?.isProd ?? false,
+		bodyWithheld,
+		labels: bodyWithheld ? [] : sortAlertLabels(meta.labels),
+		links: bodyWithheld ? [] : sortAlertLinks(safeLinks),
 		fingerprint: key ? key : null,
 		claim: claimView(meta),
 	};
@@ -223,6 +276,7 @@ export type TeamBridgeAlertResolutionView = {
 	variant: "resolution";
 	postedAt: string;
 	body: string;
+	runs: AlertTextRun[];
 };
 
 const RESOLUTION_PREFIX = "[RESOLVED] ";
@@ -257,9 +311,16 @@ export function teamBridgeAlertResolution(
 	) {
 		return null;
 	}
-	const body = message.body.slice(RESOLUTION_PREFIX.length);
-	return body.trim()
-		? { variant: "resolution", postedAt: message.created_at, body }
+	const parsed = parseAlertResolutionBody(
+		message.body.slice(RESOLUTION_PREFIX.length),
+	);
+	return parsed.body.trim()
+		? {
+				variant: "resolution",
+				postedAt: message.created_at,
+				body: parsed.body,
+				runs: parsed.runs,
+			}
 		: null;
 }
 

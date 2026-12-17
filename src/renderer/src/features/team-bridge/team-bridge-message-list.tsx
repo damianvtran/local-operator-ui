@@ -300,6 +300,7 @@ export type TeamBridgeMessageEditContext = {
 };
 
 type TeamBridgeMessageListProps = {
+	external?: boolean;
 	messages: readonly TeamBridgeMessage[];
 	/** Only the thread's reply list may opt into recovery presentation. */
 	threadRoot?: TeamBridgeMessage | null;
@@ -389,6 +390,7 @@ type TeamBridgeMessageListProps = {
 };
 
 const TeamBridgeMessageListImpl: FC<TeamBridgeMessageListProps> = ({
+	external,
 	messages,
 	threadRoot,
 	labelFor,
@@ -577,6 +579,7 @@ const TeamBridgeMessageListImpl: FC<TeamBridgeMessageListProps> = ({
 					local={row.local}
 					delivery={row.delivery}
 					message={item.message}
+					external={external}
 					threadRoot={threadRoot}
 					/* The divider restarts the run: the first message under "N new
 							 messages" always shows its author, as Slack and Discord do
@@ -1057,6 +1060,7 @@ type ReactionContext = {
  * render under another after a switch.
  */
 const MessageRow: FC<{
+	external?: boolean;
 	message: TeamBridgeMessage;
 	threadRoot?: TeamBridgeMessage | null;
 	continuation: boolean;
@@ -1139,6 +1143,7 @@ const ReactableMessageRow: FC<
 };
 
 type MessageRowProps = {
+	external?: boolean;
 	message: TeamBridgeMessage;
 	threadRoot?: TeamBridgeMessage | null;
 	continuation: boolean;
@@ -1171,6 +1176,7 @@ type MessageRowProps = {
 };
 
 const MessageRowView: FC<MessageRowProps> = ({
+	external,
 	message,
 	threadRoot,
 	continuation,
@@ -1382,20 +1388,32 @@ const MessageRowView: FC<MessageRowProps> = ({
 			(!agent || member.agent),
 	);
 	const messagePerson = () => onMessagePerson?.(message.sender);
-	const resolution = teamBridgeAlertResolution(message, threadRoot);
-	const alertCard = resolution ?? teamBridgeAlertCard(message);
 	const hasVaultItems = (message.vault_items?.length ?? 0) > 0;
+	const blankAuditWithheld =
+		decoration?.withheldCopy !== undefined &&
+		message.body !== null &&
+		message.body.trim() === "" &&
+		(message.attachments?.length ?? 0) === 0 &&
+		!hasVaultItems &&
+		decoration.attachments === undefined;
+	const bodyWithheld = message.body === null || blankAuditWithheld;
+	const resolution = teamBridgeAlertResolution(message, threadRoot);
+	// Route blank owner-audit withheld rows through the same null-body gate so
+	// `teamBridgeAlertCard` zeroes vendor title/context/labels/links and Zone 3
+	// renders `withheldCopy` with zero structured metadata leakage.
+	const alertCard =
+		resolution ??
+		teamBridgeAlertCard(bodyWithheld ? { ...message, body: null } : message);
+	/* Alert cards bypass CommonMark/GFM and mention linkification completely
+	   (S-5, S-28, S-30, S-35): vendor text renders through `TeamBridgeAlertProse`
+	   inside `TeamBridgeAlertCard`, while withheld rows still pass the localized
+	   placeholder node. Non-alert rows keep the exact existing Markdown path. */
 	const bodyNode: ReactNode =
-		message.body === null ||
-		(decoration?.withheldCopy !== undefined &&
-			message.body.trim() === "" &&
-			(message.attachments?.length ?? 0) === 0 &&
-			!hasVaultItems &&
-			decoration.attachments === undefined) ? (
+		message.body === null || blankAuditWithheld ? (
 			<p className="text-body-sm leading-[1.6] text-ink-dim italic">
 				{decoration?.withheldCopy ?? t("ui.teamBridge.thread.withheld")}
 			</p>
-		) : message.body.trim() === "" &&
+		) : alertCard ? null : message.body.trim() === "" &&
 			((message.attachments?.length ?? 0) > 0 ||
 				hasVaultItems ||
 				decoration?.attachments !== undefined) ? null : (
@@ -1420,15 +1438,15 @@ const MessageRowView: FC<MessageRowProps> = ({
 			 */
 			<InlineDataBody
 				/* Strip only from displayed prose. The underlying message keeps
-				   its full raw body for history and any raw-text consumers. */
-				body={resolution?.body ?? message.body}
+			   its full raw body for history and any raw-text consumers. */
+				body={message.body}
 				renderText={(text) => (
 					<TeamBridgeMarkdown
 						/* `transition-colors` is restored rather than the comment rewritten: the
-						   comment describes a settle, and no rule on `.lo-markdown` competes with a
-						   TRANSITION (only its `color` is unlayered). Design round 3 measured the
-						   step at 1.19:1 light / 1.63:1 dark - quiet enough that the settle must
-						   not read as motion, which is what a 150 ms colour fade gives. */
+					   comment describes a settle, and no rule on `.lo-markdown` competes with a
+					   TRANSITION (only its `color` is unlayered). Design round 3 measured the
+					   step at 1.19:1 light / 1.63:1 dark - quiet enough that the settle must
+					   not read as motion, which is what a 150 ms colour fade gives. */
 						className="team-bridge-message-body text-body-sm transition-colors duration-fast"
 						style={
 							delivery?.status === "pending"
@@ -1711,7 +1729,7 @@ const MessageRowView: FC<MessageRowProps> = ({
 					<TeamBridgeAlertCardContainer
 						card={alertCard}
 						locale={locale}
-						body={bodyNode}
+						body={bodyWithheld ? bodyNode : undefined}
 					/>
 				) : (
 					bodyNode
@@ -1759,12 +1777,21 @@ const MessageRowView: FC<MessageRowProps> = ({
 				)}
 				{/* Vault credential pills come ONLY from structured `vault_items` refs,
 				    never from the body (VAULT.md §10.1). Absent = zero extra nodes. */}
-				{message.vault_items && message.vault_items.length > 0 && (
-					<TeamBridgeVaultPills
-						items={message.vault_items}
-						accountId={accountId}
-					/>
-				)}
+				{message.vault_items &&
+					message.vault_items.length > 0 &&
+					// A stale or malformed external projection must not trigger even a
+					// metadata lookup. Reauthorize on Team and viewer changes.
+					(!external && accountId && tenantId ? (
+						<TeamBridgeVaultPills
+							key={tenantId}
+							items={message.vault_items}
+							accountId={accountId}
+						/>
+					) : (
+						<p className="text-meta text-ink-muted">
+							{t("ui.teamBridge.vault.pill.not_found")}
+						</p>
+					))}
 				{decoration?.attachments}
 				{reactions && <TeamBridgeReactionChips state={reactions} />}
 				{/* A FAILED SEND STAYS WHERE IT WAS TYPED (operator ask: "the text must not

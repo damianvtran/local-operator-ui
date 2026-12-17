@@ -89,5 +89,11 @@
 	"ui.chat.voice.summary_static": "Сводка для озвучивания",
 	"ui.chat.voice.replay": "Повторить озвучивание",
 	"ui.chat.voice.play": "Воспроизвести",
+	"ui.chat.voice.summary_queued": "Далее · {n} из {m}",
+	"ui.chat.voice.summary_not_played": "Не озвучено",
+	"ui.chat.voice.queue_progress": "{n} из {m}",
+	"ui.chat.voice.replay_voice_off": "Голос выключен. Включите его, чтобы повторить.",
+	"ui.chat.voice.replay_stops_current": "Остановит то, что озвучивается сейчас",
+	"ui.chat.voice.spoken_reply_note": "Озвучено",
 	"ui.chat.voice.full_reply_link": "Полный ответ в чате ↑"
 }

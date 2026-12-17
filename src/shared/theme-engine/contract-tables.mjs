@@ -741,6 +741,45 @@ export const CONTROLS = [
 		ink: "ink",
 	})),
 	/*
+	 * ZONE 2 ENVIRONMENT TAG & ZONE 4 EXPANDED DETAILS WELL (`team-bridge-alert-card.tsx`).
+	 * Prod uses a monochrome high-contrast tag (`sunken` + `borderControl` + `ink`)
+	 * rather than danger/warning hues so severity hue stays solely on the rail and
+	 * SEV badge; non-prod stays quiet (`hairline` + `inkMuted`). The expanded well
+	 * steps down to `sunken` with a decorative `hairline` and renders body prose in
+	 * `ink` and `<dt>` label keys in `inkDim`.
+	 */
+	{
+		name: "team bridge alert env tag (prod)",
+		on: ["surface"],
+		fill: "sunken",
+		border: "borderControl",
+		ink: "ink",
+	},
+	{
+		name: "team bridge alert env tag (non-prod)",
+		on: ["surface"],
+		fill: null,
+		border: "hairline",
+		ink: "inkMuted",
+		edge: false,
+	},
+	{
+		name: "team bridge alert details well",
+		on: ["surface"],
+		fill: "sunken",
+		border: "hairline",
+		ink: "ink",
+		edge: false,
+	},
+	{
+		name: "team bridge alert details well label",
+		on: ["surface"],
+		fill: "sunken",
+		border: "hairline",
+		ink: "inkDim",
+		edge: false,
+	},
+	/*
 	 * THE CLAIM STRIP (line E). Its separation from the card is a ground step
 	 * (`sunken`) or a semantic wash, never a boundary, so `edge: false`; what the
 	 * rows hold is the strip's one line of `ink` on each ground it can wear. The

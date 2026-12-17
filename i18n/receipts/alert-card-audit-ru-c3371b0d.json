@@ -1,0 +1,41 @@
+{
+	"auditor": "i18n-auditor",
+	"model": "google/gemini",
+	"instance": "alert-card-audit-ru-c3371b0d",
+	"locale": "ru",
+	"namespace": "ui.teamBridge.alerts",
+	"date": "2026-12-17",
+	"base_head": "9559644b015ade925e28948378913d6ff6ad580e",
+	"head": "b617cd9d12d7c9b022bdcef5645d1b43f0730fe5",
+	"translator_instance": "d1d2ba7f-23d8-4960-845f-d94866d292e8",
+	"status": "passed",
+	"sha256": {
+		"ru": "c388ae5dd2995486cfde36e2078a3299691e70420c8bd7889b1a6f301740a5d8",
+		"en": "96b80e455d99adbee0b898582165306fdea879a867ced9f209dd625037917eb0"
+	},
+	"context_sha256": "b9431c2c05aae85ee104344fd07ee37a95c252943f32989e48cbde3419a36481",
+	"references": {
+		"repo": "local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary": "i18n/glossary.md",
+		"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+		"style_guide": "i18n/style-guides/ru.md",
+		"style_guide_sha256": "f20e1cafaf70578c17ce072c71725628808d228e4be5604329f8da30386f1fb5"
+	},
+	"scope": "Wave 1 independent audit of 7 added/modified alert-card keys (9559644b01..b617cd9d12); 33 prior keys verified byte-identical.",
+	"audited_keys": [
+		"ui.teamBridge.alerts.batch_count",
+		"ui.teamBridge.alerts.details_show_all",
+		"ui.teamBridge.alerts.details_show_labels",
+		"ui.teamBridge.alerts.details_show_body",
+		"ui.teamBridge.alerts.details_hide",
+		"ui.teamBridge.alerts.incident_id_label",
+		"ui.teamBridge.alerts.claim.resolved_unreported"
+	],
+	"checks": [
+		"Verified key parity (40/40), NFC normalization, zero manual bidi controls, and 107/107 i18n unit tests plus generate/check-duplicates/context-parity gates.",
+		"Verified all 4 CLDR plural categories (one/few/many/other) and exact case endings across counts 0/1/2/4/5/11/21/22/1000000 (оповещение/оповещения/оповещений; accusative/genitive метку/метки/меток after Показать).",
+		"Verified natural idiomatic copy, infinitive UI actions (Показать, Скрыть), cross-catalogue alignment (Скрыть подробности, ID инцидента), and unambiguous claim.resolved_unreported (Устранено · ответственный не указан)."
+	],
+	"findings": []
+}

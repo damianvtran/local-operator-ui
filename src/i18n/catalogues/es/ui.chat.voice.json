@@ -89,5 +89,11 @@
 	"ui.chat.voice.summary_static": "Resumen hablado",
 	"ui.chat.voice.replay": "Repetir",
 	"ui.chat.voice.play": "Reproducir",
+	"ui.chat.voice.summary_queued": "A continuación · {n} de {m}",
+	"ui.chat.voice.summary_not_played": "No se leyó",
+	"ui.chat.voice.queue_progress": "{n} de {m}",
+	"ui.chat.voice.replay_voice_off": "La voz está desactivada. Actívala para repetir.",
+	"ui.chat.voice.replay_stops_current": "Interrumpe el que se está leyendo",
+	"ui.chat.voice.spoken_reply_note": "Leído en voz alta",
 	"ui.chat.voice.full_reply_link": "Respuesta completa en el chat ↑"
 }

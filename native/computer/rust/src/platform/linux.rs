@@ -1406,3 +1406,32 @@ impl ComputerBackend for LinuxBackend {
         crate::cursor::create_default_cursor_controller()
     }
 }
+
+#[cfg(test)]
+#[test]
+fn no_background_dispatch_or_overlay_without_a_window_bound_provider() {
+    // Keep this independent of a real X server or portal, even on a developer desktop.
+    let mut backend = LinuxBackend::new();
+    backend.session = SessionKind::Headless;
+    assert!(!backend.supports_background_ax());
+    assert!(!backend.create_cursor_overlay_controller().supports_visual_overlay());
+    let caps = backend.status_snapshot().capabilities;
+    assert!(!caps.iter().any(|c| c == "cursor" || c == "background_ax"));
+    let target = Target { app_id: "test".into(), window_id: Some("1".into()) };
+    let action = ResolvedAction::AxAction {
+        target: target.clone(),
+        node_ref: "e1".into(),
+        stable_key: None,
+        ax_op: "press".into(),
+        value: None,
+    };
+    let err = backend
+        .execute_background_action(
+            &target,
+            1,
+            &action,
+            Box::new(|_| panic!("Linux attempted semantic dispatch")),
+        )
+        .unwrap_err();
+    assert_eq!(err.code, "capability_unsupported");
+}

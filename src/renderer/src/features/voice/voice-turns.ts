@@ -37,6 +37,14 @@ export type VoiceSpeakSource =
 
 export type VoiceTurnsState = {
 	/**
+	 * THE ANSWERING WINDOW: a take has bound and the person has not typed since.
+	 * While it is open, every turn the agent runs - the answer, a wake, a peer
+	 * reply, more agent messages - is read aloud in order; a typed message closes
+	 * it (the person took the turn back). Cleared by a new take, talking, pause,
+	 * mute and a slot move (`clear` in the step result carries the first two).
+	 */
+	run: boolean;
+	/**
 	 * The request ids of takes this renderer sent whose user message the stream
 	 * has not carried yet, oldest first (bounded). Several can be out at once and
 	 * each binds only to its own message, so the order they are admitted in
@@ -75,6 +83,8 @@ export type VoiceTurnsState = {
 	inFlight: boolean;
 	/** The last assistant message of the turn in flight that carried text. */
 	lastMessageId: string | null;
+	/** Whether `lastMessageId` carries a `Spoken:` paragraph (a mid-turn candidate). */
+	lastSpokenSummary: boolean;
 	/** Message ids already spoken, oldest first (bounded). */
 	spoken: string[];
 	/**
@@ -179,6 +189,7 @@ export const VOICE_DEDUPE_LIMIT = 256;
 
 export function initialVoiceTurns(): VoiceTurnsState {
 	return {
+		run: false,
 		takes: [],
 		answering: false,
 		boundGeneration: null,
@@ -186,6 +197,7 @@ export function initialVoiceTurns(): VoiceTurnsState {
 		held: [],
 		inFlight: false,
 		lastMessageId: null,
+		lastSpokenSummary: false,
 		spoken: [],
 		announced: [],
 		pendingApproval: null,
@@ -259,10 +271,47 @@ function hasText(message: Record<string, unknown>): boolean {
 	});
 }
 
+export type VoiceTurnsStep = {
+	state: VoiceTurnsState;
+	speak: VoiceSpeakSource[];
+	/**
+	 * The answering window just closed and why: a typed message (`typed`, the
+	 * person took the turn back) or a new take (`take`). The caller drops the
+	 * waiting read-aloud queue on it.
+	 */
+	clear?: "typed" | "take";
+};
+
+/** The paragraph marker the server speaks (`spoken-summary.ts` LABEL, loosely). */
+const SPOKEN_MARKER = /(?:^|\n)[ \t]{0,3}(\*\*|__|\*|_)?spoken(?:\1)?[ \t]*:/i;
+
+/** Whether an assistant message carries a `Spoken:` paragraph (the server's rule). */
+function hasSpokenParagraph(message: Record<string, unknown>): boolean {
+	const content = message.content;
+	const text =
+		typeof content === "string"
+			? content
+			: Array.isArray(content)
+				? content
+						.map((block) => {
+							if (block === null || typeof block !== "object") return "";
+							const { type, text } = block as {
+								type?: unknown;
+								text?: unknown;
+							};
+							return (type ?? "text") === "text" && typeof text === "string"
+								? text
+								: "";
+						})
+						.join("\n")
+				: "";
+	return SPOKEN_MARKER.test(text);
+}
+
 export function stepVoiceTurns(
 	state: VoiceTurnsState,
 	input: VoiceTurnsInput,
-): { state: VoiceTurnsState; speak: VoiceSpeakSource[] } {
+): VoiceTurnsStep {
 	if (input.kind === "armed") {
 		// No id, no binding: a take without one could never be matched to its turn.
 		if (
@@ -275,12 +324,14 @@ export function stepVoiceTurns(
 		return {
 			state: {
 				...state,
+				run: false,
 				takes:
 					takes.length > VOICE_TAKES_LIMIT
 						? takes.slice(takes.length - VOICE_TAKES_LIMIT)
 						: takes,
 			},
 			speak: [],
+			...(state.run ? { clear: "take" as const } : {}),
 		};
 	}
 	if (input.kind === "expired") {
@@ -336,7 +387,8 @@ export function stepVoiceTurns(
 			generation: generation ?? state.generation,
 		};
 		if (input.snapshot && state.answering) {
-			if (!input.streaming) return { state: unbind(next), speak: [] };
+			if (!input.streaming)
+				return { state: { ...unbind(next), run: false }, speak: [] };
 			/*
 			 * A RUNNING SNAPSHOT IS THE BOUND TURN ONLY IF IT SAYS SO (R6-M1). The
 			 * bound turn's `agent_end` and the NEXT turn's `agent_start` can both
@@ -351,7 +403,7 @@ export function stepVoiceTurns(
 				generation === null ||
 				generation !== state.boundGeneration
 			)
-				return { state: unbind(next), speak: [] };
+				return { state: { ...unbind(next), run: false }, speak: [] };
 			return { state: next, speak: [] };
 		}
 		// A live frame saying a turn started resolves a binding still waiting for it.
@@ -373,7 +425,7 @@ export function stepVoiceTurns(
 	 * keep the header on "Working" for an answer that cannot come.
 	 */
 	if (input.kind === "reset")
-		return { state: { ...unbind(state), takes: [] }, speak: [] };
+		return { state: { ...unbind(state), run: false, takes: [] }, speak: [] };
 	if (input.kind === "stopped") {
 		/*
 		 * A stopped watcher can no longer see a card clear, so neither card may
@@ -469,6 +521,7 @@ export function stepVoiceTurns(
 				inFlight: true,
 				generation,
 				lastMessageId: null,
+				lastSpokenSummary: false,
 				// The bound take's turn starts here when it was bound while idle.
 				boundGeneration:
 					state.answering && state.boundGeneration === null
@@ -481,6 +534,27 @@ export function stepVoiceTurns(
 	if (type === "message_start") {
 		const message = event.message as Record<string, unknown> | undefined;
 		const id = message?.id;
+		if (message?.role === "user" && typeof id === "string") {
+			/*
+			 * A TYPED MESSAGE CLOSES THE WINDOW. The take's own row binds (below);
+			 * any other user row nobody armed is the person typing - unless the
+			 * harness minted it (`provider_payload.harness_injected`), a loop's own
+			 * prompt that is not the person taking the turn back.
+			 */
+			if (!state.takes.includes(id)) {
+				const payload = (
+					message as { provider_payload?: { harness_injected?: unknown } }
+				).provider_payload;
+				if (payload?.harness_injected !== true) {
+					if (!state.run) return { state, speak: [] };
+					return {
+						state: { ...state, run: false },
+						speak: [],
+						clear: "typed",
+					};
+				}
+			}
+		}
 		if (
 			message?.role !== "user" ||
 			typeof id !== "string" ||
@@ -497,6 +571,9 @@ export function stepVoiceTurns(
 				...state,
 				takes: state.takes.filter((take) => take !== id),
 				answering: true,
+				// A TAKE SETS THE WINDOW: everything the agent says until the person
+				// types is read aloud in order, not only this one answer.
+				run: true,
 				// Into a running turn: that turn's. While idle: learned at its start.
 				boundGeneration: state.answering
 					? state.boundGeneration
@@ -504,6 +581,7 @@ export function stepVoiceTurns(
 						? state.generation
 						: null,
 				lastMessageId: null,
+				lastSpokenSummary: false,
 			},
 			speak: [],
 		};
@@ -517,7 +595,39 @@ export function stepVoiceTurns(
 		// A message cut short is not an answer (U3): it is not what the agent said.
 		if (message.stop_reason === "aborted" || message.stop_reason === "error")
 			return { state, speak: [] };
-		return { state: { ...state, lastMessageId: id }, speak: [] };
+		/*
+		 * A MID-TURN MESSAGE WITH ITS OWN `Spoken:` PARAGRAPH IS READ IN ORDER:
+		 * while the window is open the agent may speak several times in one turn
+		 * (a wake, a peer reply, a follow-up), and each summary is queued as it
+		 * lands rather than only the last message at the turn's end. Fallback
+		 * intermediates (no paragraph) stay silent - they are noise.
+		 */
+		/*
+		 * A MID-TURN SUMMARY IS QUEUED WHEN THE NEXT MESSAGE PROVES IT WAS NOT THE
+		 * LAST: a Spoken: paragraph stays the candidate until a later message
+		 * arrives, so an interrupted turn's last message is never read (U3) while
+		 * each summary in series is still spoken in order. The turn's own last
+		 * message is spoken at `agent_end` as today.
+		 */
+		const carries = state.run && hasSpokenParagraph(message);
+		const previous =
+			state.run &&
+			state.lastMessageId !== null &&
+			state.lastMessageId !== id &&
+			!state.spoken.includes(state.lastMessageId) &&
+			state.lastSpokenSummary === true
+				? state.lastMessageId
+				: null;
+		const next: VoiceTurnsState = {
+			...state,
+			lastMessageId: id,
+			lastSpokenSummary: carries,
+			...(previous ? { spoken: remember(state.spoken, previous) } : {}),
+		};
+		return {
+			state: next,
+			speak: previous ? [{ kind: "message", messageId: previous }] : [],
+		};
 	}
 	if (type === "agent_end") {
 		const endedGeneration = finiteGeneration(event.generation);
@@ -534,13 +644,14 @@ export function stepVoiceTurns(
 			endedGeneration !== null &&
 			state.boundGeneration !== null &&
 			endedGeneration !== state.boundGeneration;
-		if (!state.answering || otherTurn) {
-			// Not a turn that carried this window's words (typed, a wake, or one
-			// that ended before a take's message arrived): nothing to say.
+		const open = state.run || state.answering;
+		if (!open || otherTurn) {
+			// Not a turn inside the answering window (typed, or one that ended
+			// before a take's message arrived): nothing to say.
 			return { state: ended, speak: [] };
 		}
 		const id = state.lastMessageId;
-		const next: VoiceTurnsState = ended;
+		const next: VoiceTurnsState = { ...ended, run: state.run };
 		/*
 		 * AN INTERRUPTED TURN IS NOT SPOKEN (U3). A stop, an abort or an error
 		 * ends the turn without the answer the words asked for; reading out its

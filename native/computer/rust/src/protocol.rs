@@ -682,7 +682,12 @@ pub struct Receipt {
 #[serde(deny_unknown_fields)]
 pub struct LeaseInfo {
     pub lease_id: String,
-    pub mode: String, // "input" | "stream"
+    pub mode: String, // "input" | "stream" | "background"
+    // Local-only bindings. Neither is a new wire field or a caller-supplied grant.
+    #[serde(skip)]
+    pub(crate) background_pid: Option<u32>,
+    #[serde(skip)]
+    pub(crate) desktop_cursor: bool,
     pub session_id: String,
     #[serde(default)]
     pub turn_id: Option<String>,
@@ -770,6 +775,8 @@ impl CursorStateParams {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CursorOverlaySnapshot {
+    #[serde(skip)]
+    pub anchor: Option<crate::cursor::CursorAnchor>,
     pub mode: CursorMode,
     pub visible: bool,
     #[serde(skip_serializing_if = "Option::is_none")]

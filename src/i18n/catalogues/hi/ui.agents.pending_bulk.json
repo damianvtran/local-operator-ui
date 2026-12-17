@@ -1,0 +1,7 @@
+{
+	"ui.agents.pending_bulk.accept_all": "सभी स्वीकार करें ({count})",
+	"ui.agents.pending_bulk.scope": "स्वीकृति के लिए तैयार सभी बदलाव स्वीकार करें, वे भी जो दिखाई नहीं दे रहे हैं।",
+	"ui.agents.pending_bulk.finish_editing": "सभी बदलाव स्वीकार करने से पहले अपना संपादन पूरा करें या रद्द करें।",
+	"ui.agents.pending_bulk.accepted": "{count, plural, one {# बदलाव स्वीकार किया गया} other {# बदलाव स्वीकार किए गए}}।",
+	"ui.agents.pending_bulk.unconfirmed": "पुष्ट बदलाव: {accepted}। कुल बदलाव: {total}। दोबारा कोशिश करने से पहले लंबित बदलावों की समीक्षा करें।"
+}

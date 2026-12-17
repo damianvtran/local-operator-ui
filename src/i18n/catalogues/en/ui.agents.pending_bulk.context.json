@@ -1,0 +1,32 @@
+{
+	"ui.agents.pending_bulk.accept_all": {
+		"role": "Small button next to Show all on the Agents page",
+		"width": "Prefer under 18 characters. The buttons may wrap in a narrow sidebar.",
+		"note": "Accept all eligible changes to agents, teams and skills, including rows hidden by Show all. Match the verb on ui.agents.proposals.accept.",
+		"placeholders": {
+			"count": "Localized number of eligible changes, at least 2. Can be smaller than the total waiting."
+		}
+	},
+	"ui.agents.pending_bulk.scope": {
+		"role": "Tooltip for the Accept all button",
+		"note": "Applies to the whole current list, not just visible rows. Out-of-date changes and changes unavailable for review are excluded."
+	},
+	"ui.agents.pending_bulk.finish_editing": {
+		"role": "Explanation for the disabled Accept all button",
+		"note": "The operator has unsaved changes to a definition or is editing a proposal. Bulk acceptance must not replace that work."
+	},
+	"ui.agents.pending_bulk.accepted": {
+		"role": "Success notification after accepting a batch of changes on the Agents page",
+		"placeholders": {
+			"count": "Number of proposals whose acceptance was confirmed."
+		}
+	},
+	"ui.agents.pending_bulk.unconfirmed": {
+		"role": "Warning after accepting a batch of changes on the Agents page",
+		"note": "The server did not confirm some or all decisions. Do not claim that unconfirmed changes were rejected or not applied.",
+		"placeholders": {
+			"accepted": "Localized number of confirmed acceptances, possibly 0.",
+			"total": "Localized number of changes selected by Accept all, at least 2."
+		}
+	}
+}

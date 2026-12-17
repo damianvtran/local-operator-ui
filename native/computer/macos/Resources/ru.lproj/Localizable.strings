@@ -96,3 +96,23 @@
 "perm.guide.accessibility" = "Откройте «Системные настройки» → «Конфиденциальность и безопасность» → «%@» и включите Local Operator Computer. Если приложения нет в списке, перетащите его туда.";
 "perm.guide.screen_recording" = "Откройте «Системные настройки» → «Конфиденциальность и безопасность» → «Запись экрана и системного звука», перетащите Local Operator Computer в список, включите его и разрешите перезапуск только для Local Operator Computer.";
 "perm.guide.microphone" = "Разрешите доступ к микрофону при запросе или включите Local Operator Computer в разделе «Системные настройки» → «Конфиденциальность и безопасность» → «Микрофон».";
+
+/* Agent cursor. Generic public intent only; never include input text, key names or window titles. */
+"cursor.launch" = "Открывает приложение";
+"cursor.focus" = "Переходит в приложение";
+"cursor.observe" = "Читает содержимое окна";
+"cursor.click" = "Щёлкает";
+"cursor.double_click" = "Щёлкает дважды";
+"cursor.scroll" = "Прокручивает";
+"cursor.drag" = "Перетаскивает";
+"cursor.type" = "Вводит текст";
+"cursor.paste" = "Вставляет";
+"cursor.key" = "Нажимает клавиши";
+"cursor.wait" = "Ждёт";
+"cursor.press" = "Нажимает на элемент";
+"cursor.show_menu" = "Открывает меню";
+"cursor.set_value" = "Задаёт значение";
+"cursor.focus_element" = "Фокусирует элемент";
+"cursor.raise" = "Выводит окно вперёд";
+/* %1$@ is the app's display name, %2$@ is the public intent. */
+"cursor.app_intent" = "%1$@ · %2$@";

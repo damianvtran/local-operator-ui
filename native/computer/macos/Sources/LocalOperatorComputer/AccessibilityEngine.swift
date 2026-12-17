@@ -5,6 +5,10 @@ import CoreGraphics
 import Foundation
 import ComputerCore
 
+extension Rect {
+    var cgRect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+}
+
 /// Batched, timeout-bounded, event-invalidated macOS Accessibility (AX) observation and action engine.
 ///
 /// Design highlights:
@@ -36,18 +40,16 @@ public final class AccessibilityEngine: @unchecked Sendable {
         kAXPositionAttribute,
         kAXSizeAttribute,
         kAXChildrenAttribute,
+        kAXIdentifierAttribute,
+        kAXPlaceholderValueAttribute,
     ]
 
     private let policy: PolicyEngine
     private let diffEngine: AXDiffEngine
     private let lock = NSLock()
 
-    /// Cached live AXUIElement handles keyed by `(Target, ref)` for `ax_action`.
-    private var elementCache: [Target: [String: AXUIElement]] = [:]
     /// Active AXObservers keyed by PID so we don't leak duplicate observers.
     private var observersByPID: [pid_t: (observer: AXObserver, target: Target)] = [:]
-    /// Last observed AX tree hash per target (used for `wait_until(ax_change)`).
-    private var lastTreeSignatures: [Target: String] = [:]
 
     public init(policy: PolicyEngine, diffEngine: AXDiffEngine) {
         self.policy = policy
@@ -267,6 +269,26 @@ public final class AccessibilityEngine: @unchecked Sendable {
         maxDepth: Int?,
         lineBudget: Int?
     ) throws -> (tree: AXTree, windowTitle: String?, windowBounds: Rect?) {
+        let capture = try captureAX(target: target, maxDepth: maxDepth)
+        let (tree, _) = diffEngine.buildTree(
+            target: target, observationId: observationId, rawNodes: capture.nodes,
+            requestedDiff: mode == .axDiff, baseObservationId: mode == .axDiff ? baseObservationId : nil,
+            lineBudget: lineBudget, truncated: capture.truncated, controls: capture.controls
+        )
+        return (tree, capture.title, capture.bounds)
+    }
+
+    private struct Capture {
+        let nodes: [RawAXNode]
+        let controls: [String: AXControl]
+        let truncated: Bool
+        let title: String?
+        let bounds: Rect?
+    }
+
+    // Polling is a private read: no public observation, new ref, cache
+    // replacement, observer registration or AX-enablement write.
+    private func captureAX(target: Target, maxDepth: Int?, probe: Bool = false) throws -> Capture {
         // Check policy first (hard deny-list).
         let windowMeta = findWindowMetadata(target: target)
         if case let .deny(code, msg) = policy.evaluateObservation(target: target, windowTitle: windowMeta?.title) {
@@ -297,8 +319,10 @@ public final class AccessibilityEngine: @unchecked Sendable {
         AXUIElementSetMessagingTimeout(axApp, Self.messagingTimeoutSeconds)
 
         // Assert Chromium/Electron accessibility enablement so full trees are exposed.
-        assertEnhancedAccessibility(on: axApp)
-        ensureObserverInstalled(pid: pid, target: target)
+        if !probe {
+            assertEnhancedAccessibility(on: axApp)
+            ensureObserverInstalled(pid: pid, target: target)
+        }
 
         let rootElement: AXUIElement
         if let winId = target.windowId {
@@ -322,7 +346,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
 
         let depthLimit = max(1, min(maxDepth ?? Self.defaultMaxDepth, 32))
         var rawNodes: [RawAXNode] = []
-        var identityToElement: [String: AXUIElement] = [:]
+        var identityToElement: [String: AXControl] = [:]
         var truncated = false
 
         traverse(
@@ -337,32 +361,8 @@ public final class AccessibilityEngine: @unchecked Sendable {
             truncated: &truncated
         )
 
-        let (tree, refToIdentity) = diffEngine.buildTree(
-            target: target,
-            observationId: observationId,
-            rawNodes: rawNodes,
-            requestedDiff: mode == .axDiff,
-            baseObservationId: mode == .axDiff ? baseObservationId : nil,
-            lineBudget: lineBudget,
-            truncated: truncated
-        )
-
-        // Store live AXUIElement handles by ref for subsequent `ax_action` calls.
-        var refsToElements: [String: AXUIElement] = [:]
-        for (ref, identity) in refToIdentity {
-            if let el = identityToElement[identity] {
-                refsToElements[ref] = el
-            }
-        }
-
-        let signature = rawNodes.map { "\($0.identityKey):\($0.role):\($0.name ?? ""):\($0.value ?? ""):\($0.focused)" }.joined(separator: "|")
-        lock.lock()
-        elementCache[target] = refsToElements
-        lastTreeSignatures[target] = signature
-        lock.unlock()
-
-        let resolvedBounds = copyBounds(rootElement) ?? windowMeta?.bounds
-        return (tree: tree, windowTitle: resolvedTitle, windowBounds: resolvedBounds)
+        return Capture(nodes: rawNodes, controls: identityToElement, truncated: truncated, title: resolvedTitle,
+                       bounds: probe ? nil : (copyBounds(rootElement) ?? windowMeta?.bounds))
     }
 
     /// Checks whether the currently focused AX element in the frontmost app is a secure text field.
@@ -384,18 +384,25 @@ public final class AccessibilityEngine: @unchecked Sendable {
 
     // MARK: - AX Actions
 
+    @discardableResult
     public func performAXAction(
         target: Target,
         ref: String,
         operation: AXOperation,
-        value: String?
-    ) throws {
+        value: String?,
+        captureAnchor: Bool = false,
+        beforeDispatch: () throws -> Void = {},
+        checkLease: () throws -> Void = {},
+        backgroundPID: pid_t? = nil,
+        background: Bool = false,
+        scope: CursorScope = .app
+    ) throws -> CursorAnchor? {
         let windowMeta = findWindowMetadata(target: target)
         let secureEnabled = IsSecureEventInputEnabled()
         if case let .deny(code, msg) = policy.evaluateInput(
             target: target,
             windowTitle: windowMeta?.title,
-            isSecureEventInputEnabled: (operation == .setValue) ? secureEnabled : false
+            isSecureEventInputEnabled: (background || operation == .setValue) ? secureEnabled : false
         ) {
             throw ComputerAPIError(httpStatus: 403, code: code, message: msg)
         }
@@ -408,18 +415,16 @@ public final class AccessibilityEngine: @unchecked Sendable {
             )
         }
 
-        lock.lock()
-        let element = elementCache[target]?[ref]
-        lock.unlock()
-
-        guard let element else {
-            throw ComputerAPIError(
-                httpStatus: 404,
+        func staleRef() -> ComputerAPIError {
+            ComputerAPIError(
+                httpStatus: background ? 409 : 404,
                 code: "stale_ref",
-                message: "AX element ref '\(ref)' is not cached for target '\(target.appId)'; re-observe first.",
+                message: "AX element ref '\(ref)' is missing or changed on '\(target.appId)'; re-observe first.",
                 retryable: true
             )
         }
+        guard let control = diffEngine.control(target: target, ref: ref) else { throw staleRef() }
+        let element = control.element
 
         // Refuse setting or pressing secure password fields.
         let role = copyStringAttribute(element, attribute: kAXRoleAttribute as CFString) ?? ""
@@ -432,6 +437,43 @@ public final class AccessibilityEngine: @unchecked Sendable {
             )
         }
 
+        // Read the exact handle we will act on *after* policy checks. A second ref lookup
+        // races a re-observe; reading only after AXPress can find a replacement tab instead.
+        let effectiveScope: CursorScope = background ? .app : scope
+        let anchor = captureAnchor ? cursorAnchor(target: target, element: element, caret: false, scope: effectiveScope) : nil
+        // Visibility is presentation only: an occluded control can still
+        // perform a semantic operation. Validate its *live* owner even if
+        // feedback is disabled, and recheck the lease after all AX reads.
+        if background {
+            try checkLease()
+            var pid: pid_t = 0
+            var settable = DarwinBoolean(false)
+            let allowed = operation == .press ? copyActionNames(element).contains(kAXPressAction)
+                : operation == .setValue
+                    && AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &settable) == .success
+                    && settable.boolValue
+            guard allowed, !role.isEmpty, let id = target.windowId,
+                  AXUIElementGetPid(element, &pid) == .success, pid == backgroundPID,
+                  findBundleId(pid: pid) == target.appId,
+                  let window = owningWindow(element), !CFEqual(window, element),
+                  let expected = findAXWindow(pid: pid, windowId: id), CFEqual(window, expected) else {
+                throw staleRef()
+            }
+            if case let .deny(code, message) = policy.evaluateInput(
+                target: target, windowTitle: copyStringAttribute(window, attribute: kAXTitleAttribute as CFString),
+                isSecureEventInputEnabled: IsSecureEventInputEnabled()
+            ) { throw ComputerAPIError(httpStatus: 403, code: code, message: message) }
+        }
+        try beforeDispatch()
+        if background {
+            // The provider may repurpose a view without any new observation.
+            // Check this exact handle after slow policy reads, then verify the
+            // ref wasn't retired concurrently and the lease is still current.
+            guard liveControl(element, role: role) == control, diffEngine.control(target: target, ref: ref) == control else {
+                throw staleRef()
+            }
+            try checkLease()
+        }
         let err: AXError
         switch operation {
         case .press:
@@ -461,6 +503,27 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 retryable: true
             )
         }
+        // A successful press that moves or removes its own control still gets an app-scoped
+        // receipt, never a stale ripple on the surface that replaced it.
+        guard let anchor, (try? checkLease()) != nil,
+              cursorAnchor(target: target, element: element, caret: false, scope: effectiveScope) == anchor else { return nil }
+        return anchor
+    }
+
+    private func liveControl(_ element: AXUIElement, role: String) -> AXControl? {
+        var attributes = [kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute,
+                          kAXIdentifierAttribute, kAXPlaceholderValueAttribute, kAXEnabledAttribute]
+        if role == kAXButtonRole { attributes.append(kAXValueAttribute) }
+        var result: CFArray?
+        guard AXUIElementCopyMultipleAttributeValues(element, attributes as CFArray, [], &result) == .success,
+              let values = result as? [Any], values.count == attributes.count,
+              values[0] as? String == role, (values[6] as? Bool) != false else { return nil }
+        let title = values[2] as? String
+        let description = values[3] as? String
+        let unnamed = Self.nonEmpty(title) == nil && Self.nonEmpty(description) == nil
+        return AXControl(element: element, role: role, subrole: values[1] as? String, title: title,
+                         description: description, identifier: values[4] as? String, placeholder: values[5] as? String,
+                         buttonLabel: role == kAXButtonRole && unnamed ? Self.stringifyAXValue(values[7]) : nil)
     }
 
     // MARK: - Wait Until Predicates
@@ -480,62 +543,24 @@ public final class AccessibilityEngine: @unchecked Sendable {
             return false
 
         case .elementPresent:
-            guard let expected = match else { return false }
-            if let result = try? observeAX(
-                target: target,
-                observationId: "wait-\(UUID().uuidString)",
-                mode: .ax,
-                baseObservationId: nil,
-                maxDepth: 8,
-                lineBudget: 400
-            ) {
-                return result.tree.nodes.contains { node in
-                    node.ref == expected
-                        || (node.name?.localizedCaseInsensitiveContains(expected) == true)
-                        || (node.value?.localizedCaseInsensitiveContains(expected) == true)
-                }
-            }
-            return false
+            guard let match else { return false }
+            return probe(target: target, match: match)?.found == true
 
         case .axChange:
-            if let _ = try? observeAX(
-                target: target,
-                observationId: "wait-\(UUID().uuidString)",
-                mode: .ax,
-                baseObservationId: nil,
-                maxDepth: 8,
-                lineBudget: 400
-            ) {
-                lock.lock()
-                let current = lastTreeSignatures[target]
-                lock.unlock()
-                if let baselineSignature, let current {
-                    return current != baselineSignature
-                }
-                return false
-            }
-            return false
+            guard let baselineSignature, let current = currentTreeSignature(for: target) else { return false }
+            return current != baselineSignature
         }
     }
 
-    public func currentSignature(for target: Target) -> String? {
-        lock.lock()
-        defer { lock.unlock() }
-        return lastTreeSignatures[target]
+    private func probe(target: Target, match: String? = nil) -> (signature: String?, found: Bool)? {
+        try? diffEngine.probe(target: target, match: match) { depth in
+            let capture = try captureAX(target: target, maxDepth: depth, probe: true)
+            return (capture.nodes, capture.controls)
+        }
     }
 
     public func currentTreeSignature(for target: Target) -> String? {
-        if let _ = try? observeAX(
-            target: target,
-            observationId: "sig-\(UUID().uuidString)",
-            mode: .ax,
-            baseObservationId: nil,
-            maxDepth: 6,
-            lineBudget: 250
-        ) {
-            return currentSignature(for: target)
-        }
-        return currentSignature(for: target)
+        probe(target: target)?.signature
     }
 
     public func frontmostAppId() -> String? {
@@ -572,82 +597,15 @@ public final class AccessibilityEngine: @unchecked Sendable {
         findRunningApp(bundleId: bundleId)?.processIdentifier
     }
 
-    /// Resolves the exact screen-space (top-left Quartz logical) text insertion caret midpoint
-    /// `(midX, midY)` for the focused UI element in `pid` via `kAXSelectedTextRangeAttribute`
-    /// and `kAXBoundsForRangeParameterizedAttribute`, falling back to that focused element's
-    /// midpoint ONLY when caret bounds are unavailable or empty.
-    public func focusedInsertionPoint(pid: pid_t) -> CGPoint? {
-        guard AXIsProcessTrusted() else { return nil }
-        let axApp = AXUIElementCreateApplication(pid)
+    /// Query only the target PID. A system-wide focused element may belong to the operator.
+    func focusedCursorAnchor(target: Target, scope: CursorScope = .app) -> CursorAnchor? {
+        guard let app = findRunningApp(bundleId: target.appId), app.isActive else { return nil }
+        let axApp = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(axApp, 0.2)
         var focusedRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(axApp, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
-              let focusedRef
-        else {
-            return nil
-        }
-        return resolveInsertionPoint(forFocusedElement: focusedRef as! AXUIElement)
-    }
-
-    /// Resolves the exact insertion caret point for `target` (by PID first, then system-wide focused element).
-    public func focusedInsertionPoint(target: Target? = nil) -> CGPoint? {
-        guard AXIsProcessTrusted() else { return nil }
-        if let target, let pid = runningAppPID(bundleId: target.appId),
-           let pt = focusedInsertionPoint(pid: pid)
-        {
-            return pt
-        }
-        let systemWide = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(systemWide, 0.2)
-        var sysFocusedRef: CFTypeRef?
-        if AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &sysFocusedRef) == .success,
-           let sysFocusedRef
-        {
-            return resolveInsertionPoint(forFocusedElement: sysFocusedRef as! AXUIElement)
-        }
-        return nil
-    }
-
-    /// Resolves the screen-space (top-left Quartz logical) center of the currently focused AX element in `pid`.
-    public func focusedElementCenter(pid: pid_t) -> CGPoint? {
-        guard AXIsProcessTrusted() else { return nil }
-        let axApp = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(axApp, 0.2)
-        var focusedRef: CFTypeRef?
-        if AXUIElementCopyAttributeValue(axApp, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
-           let focusedRef,
-           let rect = copyBounds(focusedRef as! AXUIElement),
-           rect.width > 0, rect.height > 0
-        {
-            return CGPoint(x: rect.x + rect.width * 0.5, y: rect.y + rect.height * 0.5)
-        }
-        return nil
-    }
-
-    /// Resolves the screen-space (top-left Quartz logical) center of the currently focused AX element
-    /// so the agent cursor overlay can morph to `.typing` directly over active text inputs.
-    public func focusedElementCenter(target: Target? = nil) -> CGPoint? {
-        guard AXIsProcessTrusted() else { return nil }
-
-        // 1. Try target application's focused element first (most accurate for leased target).
-        if let target, let pid = runningAppPID(bundleId: target.appId),
-           let center = focusedElementCenter(pid: pid)
-        {
-            return center
-        }
-
-        // 2. Fall back to system-wide focused element.
-        let systemWide = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(systemWide, 0.2)
-        var sysFocusedRef: CFTypeRef?
-        if AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &sysFocusedRef) == .success,
-           let sysFocusedRef,
-           let rect = copyBounds(sysFocusedRef as! AXUIElement),
-           rect.width > 0, rect.height > 0
-        {
-            return CGPoint(x: rect.x + rect.width * 0.5, y: rect.y + rect.height * 0.5)
-        }
-        return nil
+              let focusedRef, CFGetTypeID(focusedRef) == AXUIElementGetTypeID() else { return nil }
+        return cursorAnchor(target: target, element: focusedRef as! AXUIElement, caret: true, scope: scope)
     }
 
     private func resolveInsertionPoint(forFocusedElement element: AXUIElement) -> CGPoint? {
@@ -714,20 +672,102 @@ public final class AccessibilityEngine: @unchecked Sendable {
         return cgRect
     }
 
-    /// Resolves the screen-space (top-left Quartz logical) center of a cached AX element ref (`e1`, `e2`, ...)
-    /// so semantic `ax_action` calls can show visual cursor feedback at the target control.
-    public func cachedElementCenter(target: Target, ref: String) -> CGPoint? {
-        guard AXIsProcessTrusted() else { return nil }
-        lock.lock()
-        let element = elementCache[target]?[ref]
-        lock.unlock()
-        guard let element,
-              let rect = copyBounds(element),
-              rect.width > 0, rect.height > 0
-        else {
-            return nil
+    // MARK: - Cursor targeting (no pixels, no activation or input synthesis)
+
+    private func owningWindow(_ element: AXUIElement) -> AXUIElement? {
+        var ref: CFTypeRef?
+        if AXUIElementCopyAttributeValue(element, kAXWindowAttribute as CFString, &ref) == .success,
+           let ref, CFGetTypeID(ref) == AXUIElementGetTypeID() { return (ref as! AXUIElement) }
+        return copyStringAttribute(element, attribute: kAXRoleAttribute as CFString) == kAXWindowRole ? element : nil
+    }
+
+    private func cursorAnchor(target: Target, element: AXUIElement, caret: Bool, scope: CursorScope) -> CursorAnchor? {
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(element, &pid) == .success, findBundleId(pid: pid) == target.appId,
+              let window = owningWindow(element), let bounds = copyBounds(window)?.cgRect else { return nil }
+        let point = caret ? resolveInsertionPoint(forFocusedElement: element)
+            : CursorCaretGeometry.resolveInsertionPoint(caretBounds: nil, elementBounds: copyBounds(element)?.cgRect)
+        guard let point,
+              let anchor = cursorAnchor(target: target, point: point, windowBounds: bounds, scope: scope),
+              anchor.window.pid == pid,
+              let verified = findAXWindow(pid: pid, windowId: anchor.window.id), CFEqual(verified, window) else { return nil }
+        // A control can be clipped or covered even *inside* its window. Check the handle
+        // (or a child label/icon), rather than just the window enclosing its bounds.
+        if !caret && !CFEqual(window, element) {
+            let app = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(app, Self.messagingTimeoutSeconds)
+            var hit: AXUIElement?
+            guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &hit) == .success,
+                  let hit else { return nil }
+            if !CFEqual(hit, element) {
+                var parent: CFTypeRef?
+                guard AXUIElementCopyAttributeValue(hit, kAXParentAttribute as CFString, &parent) == .success,
+                      let parent, CFEqual(parent, element) else { return nil }
+            }
         }
-        return CGPoint(x: rect.x + rect.width * 0.5, y: rect.y + rect.height * 0.5)
+        return anchor
+    }
+
+    /// Include other windows of the same PID, sheets and higher layers as
+    /// occluders. Only the click-through agent panel is transparent to this test.
+    func cursorAnchor(target: Target, point: CGPoint? = nil, windowBounds: CGRect? = nil,
+                      scope: CursorScope = .app) -> CursorAnchor? {
+        guard let app = findRunningApp(bundleId: target.appId), !app.isHidden,
+              let windows = Self.cursorWindows() else { return nil }
+        let pid = app.processIdentifier
+        if let windowBounds, CursorWindow.matchingAXWindow(pid: pid, id: target.windowId, bounds: windowBounds,
+                                                          windows: windows) == nil { return nil }
+        return CursorAnchor.resolve(
+            pid: pid, frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+            windowID: target.windowId, windowBounds: windowBounds, point: point, windows: windows, scope: scope,
+            onDisplay: Self.onDisplay
+        )
+    }
+
+    private static func onDisplay(_ point: CGPoint) -> Bool {
+        var count: UInt32 = 0
+        var display: CGDirectDisplayID = 0
+        return CGGetDisplaysWithPoint(point, 1, &display, &count) == .success && count != 0
+    }
+
+    /// Paint-time checks ask only for this window and its occluders, not
+    /// descriptions for everything behind it. Never query AX on a frame tick.
+    static func cursorWindows(aboveAndIncluding id: CGWindowID? = nil, includeOverlay: Bool = false) -> [CursorWindow]? {
+        let options: CGWindowListOption = id == nil ? [.optionOnScreenOnly, .excludeDesktopElements]
+            : [.optionOnScreenAboveWindow, .optionIncludingWindow, .excludeDesktopElements]
+        guard let list = CGWindowListCopyWindowInfo(options, id ?? kCGNullWindowID) as? [NSDictionary] else { return nil }
+        let panelID = AgentCursorPanel.overlayWindowID
+        var windows: [CursorWindow] = []
+        for row in list {
+            guard let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+                  let number = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
+                  let layer = (row[kCGWindowLayer as String] as? NSNumber)?.intValue,
+                  let alpha = row[kCGWindowAlpha as String] as? NSNumber,
+                  let raw = row[kCGWindowBounds as String] as? NSDictionary else { return nil }
+            if alpha.doubleValue == 0 || (!includeOverlay && pid == getpid() && number == panelID) { continue }
+            // The relative-window option can explicitly include an off-Space
+            // or minimized window; never infer its visibility from membership.
+            if id == number && (row[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue != true { return nil }
+            var rect = CGRect.zero
+            guard CGRectMakeWithDictionaryRepresentation(raw, &rect) else { return nil }
+            if rect.isEmpty { continue }
+            windows.append(CursorWindow(pid: pid, id: String(number), bounds: rect, layer: layer))
+        }
+        return windows
+    }
+
+    static func isCursorAnchorVisible(_ anchor: CursorAnchor) -> Bool {
+        let window = anchor.window
+        guard let id = CGWindowID(window.id), let windows = cursorWindows(aboveAndIncluding: id) else { return false }
+        return CursorAnchor.resolve(pid: window.pid, frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                                    windowID: window.id, windowBounds: window.bounds, point: anchor.point,
+                                    windows: windows, scope: .desktop, onDisplay: onDisplay) == anchor
+    }
+
+    func appScopedIntent(target: Target, label: String) -> String {
+        guard let raw = findRunningApp(bundleId: target.appId)?.localizedName,
+              let name = CursorFeedback.publicLabel(raw), name != target.appId else { return label }
+        return AgentCursorView.appScopedIntent(name: name, intent: label)
     }
 
     /// Locates window metadata (title & bounds) from `CGWindowListCopyWindowInfo` (no AX or Screen Recording needed).
@@ -774,7 +814,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
         depth: Int,
         maxDepth: Int,
         rawNodes: inout [RawAXNode],
-        identityToElement: inout [String: AXUIElement],
+        identityToElement: inout [String: AXControl],
         truncated: inout Bool
     ) {
         if rawNodes.count >= Self.maxNodeTraversalCap {
@@ -795,6 +835,8 @@ public final class AccessibilityEngine: @unchecked Sendable {
         var subrole: String?
         var title: String?
         var desc: String?
+        var identifier: String?
+        var placeholder: String?
         var valueStr: String?
         var enabled = true
         var focused = false
@@ -827,11 +869,15 @@ public final class AccessibilityEngine: @unchecked Sendable {
             if let childArray = arr[9] as? [AXUIElement] {
                 children = childArray
             }
+            identifier = arr[10] as? String
+            placeholder = arr[11] as? String
         } else {
             role = copyStringAttribute(element, attribute: kAXRoleAttribute as CFString) ?? "AXUnknown"
             subrole = copyStringAttribute(element, attribute: kAXSubroleAttribute as CFString)
             title = copyStringAttribute(element, attribute: kAXTitleAttribute as CFString)
             desc = copyStringAttribute(element, attribute: kAXDescriptionAttribute as CFString)
+            identifier = copyStringAttribute(element, attribute: kAXIdentifierAttribute as CFString)
+            placeholder = copyStringAttribute(element, attribute: kAXPlaceholderValueAttribute as CFString)
         }
 
         let actions = copyActionNames(element)
@@ -864,7 +910,9 @@ public final class AccessibilityEngine: @unchecked Sendable {
         )
 
         rawNodes.append(node)
-        identityToElement[identityKey] = element
+        identityToElement[identityKey] = AXControl(element: element, role: role, subrole: subrole, title: title,
+                                                   description: desc, identifier: identifier, placeholder: placeholder,
+                                                   buttonLabel: role == kAXButtonRole && name == nil ? node.value : nil)
 
         // Do not descend into redacted secure fields or beyond maxDepth.
         if node.redacted || depth >= maxDepth {
@@ -964,34 +1012,35 @@ public final class AccessibilityEngine: @unchecked Sendable {
         return nil
     }
 
+    /// Input still needs actual focus; a visible sibling (even in the same
+    /// process) is not permission to dispatch to the key window.
+    func isFocusedInputWindow(target: Target) -> Bool {
+        guard let front = NSWorkspace.shared.frontmostApplication, front.bundleIdentifier == target.appId else { return false }
+        guard let id = target.windowId else { return true }
+        let app = AXUIElementCreateApplication(front.processIdentifier)
+        AXUIElementSetMessagingTimeout(app, Self.messagingTimeoutSeconds)
+        var focused: CFTypeRef?
+        guard AXIsProcessTrusted(), let expected = findAXWindow(pid: front.processIdentifier, windowId: id),
+              AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &focused) == .success,
+              let focused, CFEqual(expected, focused) else { return false }
+        return NSWorkspace.shared.frontmostApplication?.processIdentifier == front.processIdentifier
+    }
+
     private func findAXWindow(pid: pid_t, windowId: String) -> AXUIElement? {
         let axApp = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(axApp, Self.messagingTimeoutSeconds)
         var obj: CFTypeRef?
         guard AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &obj) == .success,
-              let windows = obj as? [AXUIElement]
+              let windows = obj as? [AXUIElement], let stack = Self.cursorWindows(),
+              let candidate = stack.first(where: { $0.pid == pid && $0.id == windowId }),
+              CursorWindow.matchingAXWindow(pid: pid, id: windowId, bounds: candidate.bounds, windows: stack) != nil
         else { return nil }
 
-        // Match via CGWindowID private bridge or fallback to window title/bounds match.
-        let targetMeta = findWindowMetadata(target: Target(appId: findBundleId(pid: pid) ?? "", windowId: windowId))
-        for win in windows {
-            if let meta = targetMeta {
-                let winTitle = copyStringAttribute(win, attribute: kAXTitleAttribute as CFString) ?? ""
-                if !meta.title.isEmpty && winTitle == meta.title {
-                    return win
-                }
-                if let expectedBounds = meta.bounds, let actualBounds = copyBounds(win) {
-                    let dx = abs(expectedBounds.x - actualBounds.x)
-                    let dy = abs(expectedBounds.y - actualBounds.y)
-                    let dw = abs(expectedBounds.width - actualBounds.width)
-                    let dh = abs(expectedBounds.height - actualBounds.height)
-                    if dx < 4 && dy < 4 && dw < 4 && dh < 4 {
-                        return win
-                    }
-                }
-            }
-        }
-        return windows.first
+        // Titles can be absent, identical, or stale. The public AX and CG
+        // descriptions must agree one-to-one, in BOTH directions.
+        let matches = windows.filter { copyBounds($0)?.cgRect.integral == candidate.bounds.integral }
+        guard matches.count == 1, let window = matches.first else { return nil }
+        return window
     }
 
     private func findBundleId(pid: pid_t) -> String? {

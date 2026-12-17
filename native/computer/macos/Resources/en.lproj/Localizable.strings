@@ -96,3 +96,23 @@
 "perm.guide.accessibility" = "Open System Settings → Privacy & Security → %@ and turn on Local Operator Computer. If it’s missing, drag it into the list.";
 "perm.guide.screen_recording" = "Open System Settings → Privacy & Security → Screen & System Audio Recording, drag Local Operator Computer into the list, turn it on, and allow only Local Operator Computer to restart.";
 "perm.guide.microphone" = "Allow Microphone access when prompted, or enable Local Operator Computer in System Settings → Privacy & Security → Microphone.";
+
+/* Agent cursor. Generic public intent only; never include input text, key names or window titles. */
+"cursor.launch" = "Opening app";
+"cursor.focus" = "Switching apps";
+"cursor.observe" = "Reading window";
+"cursor.click" = "Clicking";
+"cursor.double_click" = "Double-clicking";
+"cursor.scroll" = "Scrolling";
+"cursor.drag" = "Dragging";
+"cursor.type" = "Typing";
+"cursor.paste" = "Pasting";
+"cursor.key" = "Pressing keys";
+"cursor.wait" = "Waiting";
+"cursor.press" = "Pressing control";
+"cursor.show_menu" = "Opening menu";
+"cursor.set_value" = "Setting value";
+"cursor.focus_element" = "Focusing control";
+"cursor.raise" = "Raising window";
+/* %1$@ is the app's display name, %2$@ is the public intent. */
+"cursor.app_intent" = "%1$@ · %2$@";

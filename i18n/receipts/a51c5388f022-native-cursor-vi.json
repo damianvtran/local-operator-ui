@@ -1,0 +1,58 @@
+{
+	"schema": 1,
+	"receipt_kind": "native-source-audit",
+	"locale": "vi",
+	"namespace": "native.cursor",
+	"auditor": {
+		"agent": "i18n-auditor",
+		"session": "a51c5388f022",
+		"instance": "a51c5388f022-native-cursor-vi",
+		"model": "openai/gpt-6.3-astra",
+		"fallback": null,
+		"date": "2026-12-17",
+		"independent": true
+	},
+	"translator_receipt": {
+		"path": "i18n/receipts/agent-cursor-translator-vi-native.cursor-61609922fd27.json",
+		"sha256": "e59e4423f1b3455fcba0e9f0ce823443c08ddc8c9fa59906ab37e90d249003e9"
+	},
+	"target_revision": "9829cc058dd9a340ab92ffb347caadf91e83a7e5",
+	"source_path": "native/computer/macos/Resources/en.lproj/Localizable.strings",
+	"context_path": "native/computer/macos/Resources/en.lproj/Localizable.strings",
+	"context_lines": [100, 118],
+	"target_path": "native/computer/macos/Resources/vi.lproj/Localizable.strings",
+	"sha256": {
+		"en": "2f844a43b4e11a118bfcd13ab437a454f858f9750e0107332cc8c271e08ff6e5",
+		"context": "68735f27db495d898bcc2e91d78992c7e5acb45442e790cb385dc7441c7c596c",
+		"vi": "af7032881a5e8facd2568981424d08bc5cb1ec50fc20222d71e7ef8262ac6c71"
+	},
+	"style_inputs": {
+		"repository": "local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+		"style_guide_sha256": "e4901497ed553e2b2ae4a2660bf776adb787b89e11d7eb0f8d08f3da4b227888"
+	},
+	"keys_reviewed": [
+		"cursor.launch",
+		"cursor.focus",
+		"cursor.observe",
+		"cursor.click",
+		"cursor.double_click",
+		"cursor.scroll",
+		"cursor.drag",
+		"cursor.type",
+		"cursor.paste",
+		"cursor.key",
+		"cursor.wait",
+		"cursor.press",
+		"cursor.show_menu",
+		"cursor.set_value",
+		"cursor.focus_element",
+		"cursor.raise",
+		"cursor.app_intent"
+	],
+	"note": "Đang marks ongoing actions; single and double clicks, typing, pasting and key presses remain distinct. NFC checked.",
+	"status": "passed",
+	"result": "clean",
+	"findings": []
+}

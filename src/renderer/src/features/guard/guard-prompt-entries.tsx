@@ -37,6 +37,7 @@
  * back to it; when it is gone, to the Guard heading (`data-guard-heading`).
  */
 
+import { useSettingsDialogStore } from "@features/settings/settings-dialog-store";
 import { Button } from "@shared/components/ui";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
@@ -63,7 +64,9 @@ import {
 } from "./guard-consent-dialog";
 import {
 	guardKeys,
+	isGuardNoticeCurrent,
 	useGuardAnswer,
+	useGuardNoticeContext,
 	useGuardPrompts,
 	useGuardStatus,
 } from "./guard-hooks";
@@ -73,6 +76,7 @@ import {
 	type GuardPromptView,
 	guardApplyRequest,
 	guardWaitingViews,
+	isPendingGuardOffer,
 } from "./guard-prompt-model";
 
 /**
@@ -150,6 +154,8 @@ export const GuardPromptEntry: FC<{
 type Session = {
 	view: GuardPromptView;
 	phase: GuardDialogPhase;
+	/** Only a notice handoff is bound to the initiating account and exact offers. */
+	noticeScope?: string;
 	/** Marked with `ORG_MARK` where the org goes (drawn through `<OrgText>`). */
 	notice?: string;
 	/** Present in `not_applied`: the host's account of why the grant was not sent. */
@@ -207,16 +213,56 @@ export const GuardPromptEntries: FC = () => {
 	useI18nLocale();
 	const client = useQueryClient();
 	const prompts = useGuardPrompts();
-	const status = useGuardStatus();
-	const answer = useGuardAnswer();
 	// Localized views also change when the language changes without a new poll.
 	const views = guardWaitingViews(prompts.data ?? []);
+	const { enabled, scope, offers } = useGuardNoticeContext(views);
+	const status = useGuardStatus({ scope });
+	const answer = useGuardAnswer();
 	const computer = sanitizeOrgName(status.data?.this_computer ?? "");
-	const [session, setSession] = useState<Session | null>(null);
+	// Only a press on the in-app Review button can supply this intent. Resolve
+	// it once on Settings mount, never in response to a poll. A changed account
+	// or retired offer lands on the ordinary account panel instead.
+	const [session, setSession] = useState<Session | null>(() => {
+		const target = useSettingsDialogStore.getState().request?.guardReview;
+		if (
+			!target ||
+			// A disabled query retains success. Recheck both live capability
+			// gates and the exact confirmation scope at lazy mount.
+			!enabled ||
+			!scope ||
+			target.scope !== scope ||
+			!prompts.isSuccess ||
+			!status.isSuccess
+		)
+			return null;
+		const view = offers.find(
+			(item) =>
+				item.approvalId === target.approvalId && item.tenant === target.tenant,
+		);
+		return view && isPendingGuardOffer(view, status.data)
+			? { view, phase: "idle", noticeScope: scope }
+			: null;
+	});
 	const [unsentCards, setUnsentCards] = useState<UnsentCard[]>([]);
 	/** The control that opened the dialog, and whether a close is awaiting focus. */
 	const opener = useRef<HTMLElement | null>(null);
 	const restoreFocus = useRef(false);
+
+	// Suppress a withdrawn handoff in this render, before reconciliation can
+	// return focus. A successful cache hit can still be denied by the mount
+	// refetch. Once answered, losing the pending row is the expected outcome.
+	const actionable =
+		session?.phase === "idle" ||
+		session?.phase === "failed" ||
+		session?.phase === "unconfirmed";
+	const withdrawn =
+		actionable &&
+		session.noticeScope !== undefined &&
+		(!enabled ||
+			session.noticeScope !== scope ||
+			!prompts.isSuccess ||
+			!status.isSuccess ||
+			!isPendingGuardOffer(session.view, status.data));
 
 	/*
 	 * A CARD ANOTHER SURFACE SETTLED WHILE THIS DIALOG WAS OPEN closes with
@@ -228,13 +274,12 @@ export const GuardPromptEntries: FC = () => {
 	 * of the answer instead of leaving "could not confirm" up for good (r3 N-1).
 	 */
 	useEffect(() => {
-		if (
-			!session ||
-			(session.phase !== "idle" &&
-				session.phase !== "failed" &&
-				session.phase !== "unconfirmed")
-		)
+		if (!actionable) return;
+		if (withdrawn) {
+			// A replacement must get its own Review, never this dialog's focus.
+			closeSession();
 			return;
+		}
 		if (!prompts.isSuccess) return;
 		const live = views.find((v) => v.approvalId === session.view.approvalId);
 		if (
@@ -272,7 +317,7 @@ export const GuardPromptEntries: FC = () => {
 			return;
 		}
 		setSession({ ...session, phase: "answered_elsewhere", notice: via });
-	}, [views, prompts.isSuccess, session, status.data]);
+	}, [actionable, withdrawn, views, prompts.isSuccess, session, status.data]);
 
 	/*
 	 * A SIGNED CARD IS DONE WITH ONCE THE ORG SHOWS AS SHARING (the retry worked, or
@@ -410,6 +455,13 @@ export const GuardPromptEntries: FC = () => {
 	) => {
 		if (!session || answersInFlight.has(session.view.approvalId)) return;
 		const current = session;
+		if (
+			current.noticeScope &&
+			!isGuardNoticeCurrent(client, current.noticeScope, current.view)
+		) {
+			closeSession();
+			return;
+		}
 		if ((current.view.optional || phase === "shared") && expired(current))
 			return;
 		if (current.view.optional) {
@@ -554,7 +606,7 @@ export const GuardPromptEntries: FC = () => {
 					onReview={(from) => open(card.view, from)}
 				/>
 			))}
-			{session ? (
+			{session && !withdrawn ? (
 				<GuardConsentDialog
 					view={session.view}
 					computer={computer}

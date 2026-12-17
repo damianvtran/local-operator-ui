@@ -1,0 +1,40 @@
+{
+	"auditor": "i18n-auditor",
+	"model": "google/gemini",
+	"instance": "alert-card-audit-zh-CN-c3371b0d",
+	"locale": "zh-CN",
+	"namespace": "ui.teamBridge.alerts",
+	"date": "2026-12-17",
+	"base_head": "9559644b015ade925e28948378913d6ff6ad580e",
+	"head": "b617cd9d12d7c9b022bdcef5645d1b43f0730fe5",
+	"translator_instance": "d1d2ba7f-23d8-4960-845f-d94866d292e8",
+	"status": "passed",
+	"sha256": {
+		"zh-CN": "674c5a4ada82bdfa8482e5e78efade30a7c5eb9ce5169ac874feff7a819cef5b",
+		"en": "96b80e455d99adbee0b898582165306fdea879a867ced9f209dd625037917eb0"
+	},
+	"context_sha256": "b9431c2c05aae85ee104344fd07ee37a95c252943f32989e48cbde3419a36481",
+	"references": {
+		"repo": "local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary": "i18n/glossary.md",
+		"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+		"style_guide": "i18n/style-guides/zh-CN.md",
+		"style_guide_sha256": "8f95d89debbd0af848e72e4805e256ef9566632e520a5c6d9b37928cd617142c"
+	},
+	"scope": "Wave 1 independent audit of 7 added/modified alert-card keys (9559644b01..b617cd9d12); 33 prior keys verified byte-identical.",
+	"audited_keys": [
+		"ui.teamBridge.alerts.batch_count",
+		"ui.teamBridge.alerts.details_show_all",
+		"ui.teamBridge.alerts.details_show_labels",
+		"ui.teamBridge.alerts.details_show_body",
+		"ui.teamBridge.alerts.details_hide",
+		"ui.teamBridge.alerts.incident_id_label",
+		"ui.teamBridge.alerts.claim.resolved_unreported"
+	],
+	"checks": [
+		"Verified key parity (40/40), NFC normalization, zero manual bidi controls, CLDR other-only plurals with proper classifiers (条 for alerts, 个 for labels), zero CJK-Latin/digit spaces per zh-CN.md, and 107/107 i18n unit tests.",
+		"Verified concise verb-forward copy, cross-catalogue alignment (收起详情, 事件ID), and accurate claim.resolved_unreported (已恢复 · 未报告响应者) with standard repo middle-dot separator."
+	],
+	"findings": []
+}

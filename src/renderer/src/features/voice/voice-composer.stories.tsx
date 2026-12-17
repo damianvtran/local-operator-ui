@@ -43,6 +43,9 @@ const SPOKEN =
 	"record is in context before the first action. It is also re-read after a " +
 	"reset. That's where I'll stop, the rest is on screen.";
 
+const SUMMARY =
+	"Use SessionStart: it runs at the start and after every memory reset, so the record is back before the first action.";
+
 /* And `full_text`: the same reply, never cut, one row or bullet per line. */
 const FULL = [
 	"Here is how the two hook types compare.",
@@ -67,7 +70,7 @@ const FULL = [
 const SERVER_FULL =
 	"Here is how the two hook types compare.\n\nName \u00b7 Qty \u00b7 Note\nPreToolUse \u00b7 2 \u00b7 Before an action\nSessionStart \u00b7 1 \u00b7 At the start or after a memory reset\n\nTwo things to know:\n\n- The record is in context before the first action.\n- It is also re-read after a reset.\n  * even in a nested list\n\n(code block omitted)\n\nNothing else changes: the rest of the session runs as before, and the notes stay in the transcript for the next person to read.";
 
-type Scenario = "working" | "cut" | "server";
+type Scenario = "working" | "cut" | "server" | "five";
 
 function seed(scenario: Scenario) {
 	const store = useVoiceStore.getState();
@@ -85,6 +88,31 @@ function seed(scenario: Scenario) {
 		"Hey, so I'm not sure I understand. What is the difference between the two hooks, and does a memory reset skip either of them?",
 		t0,
 	);
+	if (scenario === "five") {
+		/*
+		 * FIVE HISTORY ROWS (the panel's whole bound): a summary row, two reply
+		 * rows (each with its Replay), a dropped queue row ("Not played", shown by
+		 * the block) and one still waiting in the run - so a designer can see the
+		 * Replay on every Voice row and the queue labels.
+		 */
+		for (let i = 0; i < 5; i += 1) {
+			store.noteTake(
+				SESSION,
+				`Question ${i + 1} about the hooks.`,
+				t0 + i * 60_000,
+			);
+			store.setLastSpoken({
+				sessionId: SESSION,
+				text: i === 2 ? SUMMARY : SPOKEN,
+				fullText: i === 2 ? undefined : FULL,
+				truncated: i !== 2,
+				messageId: `m-${i + 1}`,
+				source: i === 2 ? "summary" : "reply",
+				at: t0 + i * 60_000 + 20_000,
+			});
+		}
+		return;
+	}
 	store.setLastSpoken({
 		sessionId: SESSION,
 		text: SPOKEN,
@@ -305,4 +333,12 @@ export const ServerShapeHistoryOpen: Story = {
 export const NarrowServerShapeHistoryOpen: Story = {
 	render: () => <VoiceBand width={393} scenario="server" history />,
 	play: ({ canvasElement }) => expectServerShapeLines(canvasElement),
+};
+/** Five rows (the panel's bound): Replay on every Voice row, summary or reply. */
+export const FiveRowHistoryOpen: Story = {
+	render: () => <VoiceBand width={900} scenario="five" history />,
+};
+/** The same five rows at the narrow dock. */
+export const NarrowFiveRowHistoryOpen: Story = {
+	render: () => <VoiceBand width={393} scenario="five" history />,
 };

@@ -143,6 +143,7 @@ import {
 	ProfileProposalPanel,
 	type ProposalReveal,
 } from "./profile-proposal-panel";
+import { ProposalReviewGuard } from "./proposal-review-guard";
 import {
 	ProposedNewGroup,
 	ProposedNewPane,
@@ -257,6 +258,14 @@ function focusThatActivatesNothing(
 }
 
 export function AgentsPage() {
+	return (
+		<ProposalReviewGuard>
+			<AgentsPageContent />
+		</ProposalReviewGuard>
+	);
+}
+
+function AgentsPageContent() {
 	// The page's copy is read through `t()` during render; this subscription is
 	// what makes a language change repaint the mounted page.
 	useI18nLocale();
@@ -1009,6 +1018,17 @@ export function AgentsPage() {
 					 */}
 					<PendingApprovalsSummary
 						proposals={waiting}
+						draftOpen={editDirty}
+						bulkSupported={(kind) =>
+							proposalsEnabled &&
+							!proposalList.isError &&
+							(kind === "skill"
+								? skillsOffered
+								: desktopFeatureEnabled(
+										capabilities.data,
+										kind === "team" ? "team_catalogue" : "profile_catalogue",
+									))
+						}
 						currentProposalId={params.get("proposal")}
 						/*
 						 * Without `skill_library` there is no Skills tab or pane to review a

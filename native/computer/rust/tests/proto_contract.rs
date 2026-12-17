@@ -1251,6 +1251,373 @@ async fn agent_call(
     send_http(port, Method::POST, path, headers, Some(&body)).await
 }
 
+#[tokio::test]
+async fn background_lease_is_window_worker_and_semantics_bound_over_http() {
+    let backend = Arc::new(MockBackend::new());
+    let session = generate_hex_key().unwrap();
+    let running = start_loopback_server(
+        ServerConfig {
+            instance_id: "semantic-test".into(),
+            session_key: session.clone(),
+            control_key: generate_hex_key().unwrap(),
+            app_version: "test".into(),
+            config_dir: None,
+        },
+        backend.clone(),
+    )
+    .await
+    .unwrap();
+    let port = running.addr.port();
+    let headers = [
+        (HEADER_SESSION_KEY, session.as_str()),
+        (HEADER_INSTANCE_ID, "semantic-test"),
+        ("X-Lop-Cursor-Scope", "desktop"),
+        ("X-Lop-Cursor-Intent", "U2F2ZQ=="),
+    ];
+    let call = async |path: &str, worker: Option<&str>, lease: Option<&str>, params: Value| {
+        let mut request: Value = serde_json::from_str(&envelope("agent_tool", "s1", lease, params)).unwrap();
+        request["worker_id"] = json!(worker);
+        send_http(port, Method::POST, path, &headers, Some(&request.to_string())).await
+    };
+    let worker = Some("w1");
+    let target = json!({"app_id":"com.example.editor", "window_id":"win-1"});
+    let acquire = json!({"operation":"acquire", "mode":"background", "target":target});
+    // Non-supporting backends (Linux) cannot convert this into an input lease.
+    let (status, reply) = call("/lease", worker, None, acquire.clone()).await;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{reply}");
+    assert_eq!(reply["error"]["code"], "capability_unsupported");
+    assert_eq!(backend.lease_acquire_resets.load(Ordering::SeqCst), 0);
+    backend.background_supported.store(true, Ordering::SeqCst);
+    for (bad, expected) in [
+        (json!({"app_id":"com.example.editor"}), StatusCode::BAD_REQUEST),
+        (json!({"app_id":"com.example.editor", "window_id":"win-2"}), StatusCode::NOT_FOUND),
+        (json!({"app_id":"1password.exe", "window_id":"win-1"}), StatusCode::FORBIDDEN),
+    ] {
+        let mut request = acquire.clone();
+        request["target"] = bad;
+        let (status, reply) = call("/lease", worker, None, request).await;
+        assert_eq!(status, expected, "{reply}");
+    }
+    let observe = json!({"mode":"ax", "target":target});
+    let (_, wrong) = call(
+        "/observe",
+        worker,
+        None,
+        json!({"mode":"ax", "target":{
+        "app_id":"com.example.notes", "window_id":"win-2"}}),
+    )
+    .await;
+    let wrong_id = wrong["result"]["observation_id"].as_str().unwrap();
+    let (status, reply) = call("/lease", worker, None, acquire.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    let id = Some(reply["result"]["lease_id"].as_str().unwrap());
+    let (_, renewed) = call("/lease", worker, id, json!({"operation":"renew"})).await;
+    for lease in [&reply["result"]["lease"], &renewed["result"]["lease"]] {
+        assert_eq!(lease["lease_id"].as_str(), id);
+        assert_eq!(lease["session_id"], "s1");
+        assert_eq!(lease["worker_id"], "w1");
+        assert_eq!(lease["mode"], "background");
+        assert_eq!(lease["target"], target);
+        assert!(lease.get("background_pid").is_none() && lease.get("desktop_cursor").is_none());
+    }
+    for other in [None, Some("w2"), worker] {
+        let mut input = acquire.clone();
+        input["mode"] = json!("input");
+        assert!(!call("/lease", other, None, input).await.0.is_success());
+        for operation in ["focus", "launch"] {
+            let params = json!({"operation":operation, "target":target});
+            assert!(!call("/apps", other, None, params.clone()).await.0.is_success());
+            assert!(!call("/apps", other, id, params).await.0.is_success());
+        }
+        if other != worker {
+            for op in ["renew", "release"] {
+                assert!(!call("/lease", other, id, json!({"operation":op})).await.0.is_success());
+            }
+        }
+    }
+    let mut nodes = backend.ax_nodes.lock().unwrap().clone();
+    let mut edit = nodes[1].clone();
+    edit.stable_key = "edit".into();
+    edit.name = "Document title".into();
+    edit.role = "AXTextField".into();
+    edit.actions = vec!["set_value".into()];
+    nodes.push(edit);
+    backend.set_ax_nodes(nodes);
+    let (status, observed) = call("/observe", worker, id, observe).await;
+    assert_eq!(status, StatusCode::OK, "{observed}");
+    let obs = observed["result"]["observation_id"].as_str().unwrap();
+    let action = json!({"kind":"ax_action", "observation_id":obs, "ref":"e2", "ax_op":"press"});
+    let act = json!({"action":action});
+    assert!(!call("/act", None, id, act.clone()).await.0.is_success());
+    for unsafe_action in [
+        json!({"kind":"type", "text":"not sent", "observation_id":obs}),
+        json!({"kind":"key", "keys":["enter"], "observation_id":obs}),
+        json!({"kind":"click", "x":1, "y":1, "frame_id":"other", "observation_id":obs}),
+        json!({"kind":"ax_action", "ref":"e2", "ax_op":"focus", "observation_id":obs}),
+        json!({"kind":"ax_action", "ref":"e3", "ax_op":"set_value", "value":"not sent", "observation_id":obs}),
+        json!({"kind":"ax_action", "ref":"e2", "ax_op":"press", "observation_id":wrong_id}),
+    ] {
+        let (status, reply) = call("/batch", worker, id, json!({"actions":[action, unsafe_action]})).await;
+        assert!(!status.is_success(), "{reply}");
+        assert_eq!(reply["error"]["details"]["completed"], 0);
+        assert!(!call("/act", worker, id, json!({"action":unsafe_action})).await.0.is_success());
+    }
+    assert!(backend.executed_actions().is_empty());
+    assert_eq!(backend.focus_changes.load(Ordering::SeqCst), 0);
+    let (status, reply) = call("/act", worker, id, act.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    let cue = running.state.cursor.snapshot();
+    let anchor = cue.anchor.unwrap();
+    assert!(!anchor.desktop, "the header never promotes a background cue");
+    assert_eq!((anchor.window_id.as_str(), anchor.pid), ("win-1", 4242));
+    assert_eq!(cue.mode, CursorMode::Click);
+    assert_eq!(cue.label.as_deref(), Some("Save"));
+    assert!(cue.x.is_some() && cue.y.is_some());
+    let (status, reply) = call("/batch", worker, id, json!({"actions":[
+        {"kind":"wait", "observation_id":obs, "duration_ms":0},
+        {"kind":"ax_action", "observation_id":obs, "ref":"e4", "ax_op":"set_value", "value":"private content"}
+    ]})).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(reply["result"]["completed"], 2);
+    assert_eq!(running.state.cursor.snapshot().mode, CursorMode::Typing);
+    assert_eq!(running.state.cursor.snapshot().label.as_deref(), Some("Save"));
+    // A stable runtime ID does not imply stable screen geometry. Dispatch
+    // can move or remove the button without undoing the successful press.
+    *backend.after_semantic.lock().unwrap() = Some(|backend| {
+        backend.ax_nodes.lock().unwrap()[1].bounds.as_mut().unwrap().x += 100.;
+    });
+    assert_eq!(call("/act", worker, id, act.clone()).await.0, StatusCode::OK);
+    let moved = running.state.cursor.snapshot();
+    assert_eq!((moved.mode, moved.x, moved.y), (CursorMode::Click, Some(156.), Some(32.)));
+    *backend.after_semantic.lock().unwrap() = Some(|backend| {
+        backend.ax_nodes.lock().unwrap()[1].bounds = None;
+    });
+    assert_eq!(call("/act", worker, id, act.clone()).await.0, StatusCode::OK);
+    assert_eq!(running.state.cursor.snapshot().mode, CursorMode::Hidden);
+    // A wait returning after the owner changed cannot claim a match or
+    // trigger a follow-up read on the replacement process.
+    *backend.after_semantic.lock().unwrap() = Some(|backend| {
+        backend.set_apps(vec![MockBackend::app("com.example.editor", "Sample Editor", 5000, "win-1")]);
+    });
+    let wait = json!({"kind":"wait_until", "observation_id":obs, "until":"window_title", "timeout_ms":450});
+    let before = backend.target_calls.load(Ordering::SeqCst);
+    let (status, result) = call("/act", worker, id, json!({"action":wait, "return_diff":true})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{result}");
+    assert_eq!(result["error"]["code"], "target_mismatch");
+    assert_eq!(backend.target_calls.load(Ordering::SeqCst), before + 1);
+    assert_eq!(running.state.cursor.snapshot().mode, CursorMode::Hidden);
+    assert_eq!(call("/act", worker, id, act.clone()).await.1["error"]["code"], "target_mismatch");
+    backend.physical_interrupted.store(true, Ordering::SeqCst);
+    for _ in 0..2 {
+        assert_eq!(call("/act", worker, id, act.clone()).await.1["error"]["code"], "user_interrupted");
+    }
+    assert_eq!(backend.executed_actions().len(), 5);
+    assert_eq!(running.state.cursor.snapshot().mode, CursorMode::Hidden);
+    running.shutdown();
+}
+
+async fn pending_action(path: &str, mode: &str, loss: &str) {
+    let backend = Arc::new(MockBackend::new());
+    backend.background_supported.store(true, Ordering::SeqCst);
+    let session = generate_hex_key().unwrap();
+    let running = start_loopback_server(
+        ServerConfig {
+            instance_id: "pending".into(),
+            session_key: session.clone(),
+            control_key: generate_hex_key().unwrap(),
+            app_version: "test".into(),
+            config_dir: None,
+        },
+        backend.clone(),
+    )
+    .await
+    .unwrap();
+    let port = running.addr.port();
+    let headers = [
+        (HEADER_SESSION_KEY, session.as_str()),
+        (HEADER_INSTANCE_ID, "pending"),
+        ("X-Lop-Cursor-Scope", "desktop"),
+    ];
+    let target = json!({"app_id":"com.example.editor", "window_id":"win-1"});
+    let ttl = if loss == "expire" { 1 } else { 30 };
+    let acquire = json!({"operation":"acquire", "mode":mode, "target":target, "ttl_s":ttl});
+    let (_, lease) = agent_call(port, &headers, "/lease", None, acquire.clone()).await;
+    let id = Some(lease["result"]["lease_id"].as_str().unwrap());
+    let observe = json!({"mode":"ax", "target":target});
+    let (_, observed) = agent_call(port, &headers, "/observe", id, observe.clone()).await;
+    let obs = observed["result"]["observation_id"].as_str().unwrap();
+    let press = json!({"kind":"ax_action", "observation_id":obs, "ref":"e2", "ax_op":"press"});
+    let wait = matches!(loss, "expire" | "wait_pid" | "replace");
+    let action = if wait {
+        json!({"kind":"wait", "observation_id":obs, "duration_ms":if loss == "expire" { 60000 } else { 450 }})
+    } else {
+        press.clone()
+    };
+    let mut params = json!({"settle":"idle", "return_diff":true});
+    if path == "/act" {
+        params["action"] = action;
+    } else {
+        params["actions"] = if wait { json!([press, action]) } else { json!([action]) };
+    }
+    // Synchronize on dispatch, not a guessed delay. Mutate the synthetic
+    // environment while the actual HTTP request is waiting or settling.
+    let pending = agent_call(port, &headers, path, id, params);
+    tokio::pin!(pending);
+    let expected = if wait { CursorMode::Thinking } else { CursorMode::Click };
+    tokio::select! {
+        result = &mut pending => panic!("action completed before {expected:?}: {result:?}"),
+        _ = async {
+            while running.state.cursor.snapshot().mode != expected {
+                tokio::task::yield_now().await;
+            }
+        } => {}
+    }
+    assert_eq!(running.state.cursor.snapshot().anchor.unwrap().desktop, mode == "input");
+    match loss {
+        "pid" | "wait_pid" => {
+            backend.set_apps(vec![MockBackend::app("com.example.editor", "Sample Editor", 5252, "win-1")]);
+            backend.ax_nodes.lock().unwrap()[1].name = "Replacement-PID-5252".into();
+        }
+        "during_read" => {
+            *backend.after_observe.lock().unwrap() = Some(|backend| {
+                backend.set_apps(vec![MockBackend::app("com.example.editor", "Sample Editor", 5252, "win-1")]);
+                backend.ax_nodes.lock().unwrap()[1].name = "Replacement-PID-5252".into();
+            });
+        }
+        "human" => {
+            backend.physical_interrupted.store(true, Ordering::SeqCst);
+            let (status, reply) = agent_call(port, &headers, "/status", None, json!({})).await;
+            assert_eq!(status, StatusCode::OK, "{reply}");
+        }
+        "release" | "replace" => {
+            let release = json!({"operation":"release"});
+            assert_eq!(agent_call(port, &headers, "/lease", id, release).await.0, StatusCode::OK);
+            if loss == "replace" {
+                let (_, next) = agent_call(port, &headers, "/lease", None, acquire).await;
+                let new_id = Some(next["result"]["lease_id"].as_str().unwrap());
+                let (_, result) = agent_call(port, &headers, "/act", new_id, json!({"action":press})).await;
+                assert_eq!(result["ok"], true, "{result}");
+            }
+        }
+        "expire" | "none" => {}
+        _ => unreachable!(),
+    }
+    let before = backend.target_calls.load(Ordering::SeqCst);
+    let (status, reply) = pending.await;
+    let after = backend.target_calls.load(Ordering::SeqCst);
+    let cue = running.state.cursor.snapshot();
+    running.shutdown();
+    let permitted_read = matches!(loss, "none" | "during_read");
+    assert_eq!(after - before, usize::from(permitted_read), "{path}/{loss}: {reply}");
+    if wait {
+        assert_eq!(status, StatusCode::CONFLICT, "{reply}");
+        let code = match loss {
+            "expire" => "lease_expired",
+            "replace" => "lease_required",
+            _ => "target_mismatch",
+        };
+        assert_eq!(reply["error"]["code"], code, "{reply}");
+        if path == "/batch" {
+            let partial = &reply["error"]["details"];
+            assert_eq!(partial["completed"], 1);
+            assert_eq!(partial["receipts"][0]["ok"], true);
+        }
+        assert_eq!(cue.mode, if loss == "replace" { CursorMode::Click } else { CursorMode::Hidden });
+    } else {
+        assert_eq!(status, StatusCode::OK, "{reply}");
+        let result = &reply["result"];
+        let receipt = if path == "/act" { result } else { &result["receipts"][0] };
+        assert_eq!(receipt["ok"], true);
+        assert_eq!(result["post_observation"].is_object(), loss == "none");
+        assert!(!reply.to_string().contains("Replacement-PID-5252"));
+    }
+}
+
+#[tokio::test]
+async fn background_post_diff_stops_after_loss_without_erasing_confirmed_presses() {
+    for path in ["/act", "/batch"] {
+        for loss in ["pid", "human", "release", "during_read", "none", "wait_pid"] {
+            pending_action(path, "background", loss).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn expired_wait_hides_only_its_own_generation_in_either_scope() {
+    tokio::join!(
+        pending_action("/act", "background", "expire"),
+        pending_action("/act", "input", "expire"),
+        pending_action("/act", "background", "replace"),
+    );
+}
+
+#[tokio::test]
+async fn cursor_metadata_is_optional_and_scope_does_not_grant_control() {
+    let backend = Arc::new(MockBackend::new());
+    let key = generate_hex_key().unwrap();
+    let running = start_loopback_server(
+        ServerConfig {
+            instance_id: "visual-test".into(),
+            session_key: key.clone(),
+            control_key: generate_hex_key().unwrap(),
+            app_version: "test".into(),
+            config_dir: None,
+        },
+        backend.clone(),
+    )
+    .await
+    .unwrap();
+    let port = running.addr.port();
+    let mut headers = vec![(HEADER_SESSION_KEY, key.as_str()), (HEADER_INSTANCE_ID, "visual-test")];
+    let target = json!({"app_id":"com.example.editor", "window_id":"win-1"});
+    let observe = json!({"mode":"ax", "target":target});
+    for (scope, intent, desktop, label) in [
+        (None, "!bad", false, None),
+        (Some("DESKTOP"), "U2F2ZQ==", false, Some("Save")),
+        (Some("desktop"), "YTpiCg==", true, None),
+        (Some("desktop"), "4oCu", true, None), // bidi override
+    ] {
+        headers.truncate(2);
+        if let Some(scope) = scope {
+            headers.push(("X-Lop-Cursor-Scope", scope));
+        }
+        headers.push(("X-Lop-Cursor-Intent", intent));
+        let (status, body) = agent_call(port, &headers, "/observe", None, observe.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let cue = running.state.cursor.snapshot();
+        assert_eq!(cue.anchor.unwrap().desktop, desktop);
+        assert_eq!(cue.label.as_deref(), label);
+        assert!(cue.x.is_none() && cue.y.is_none());
+    }
+    headers.push(("X-Lop-Cursor-Scope", "desktop"));
+    headers.push(("X-Lop-Cursor-Intent", "U2F2ZQ=="));
+    let (_, observed) = agent_call(port, &headers, "/observe", None, observe).await;
+    let cue = running.state.cursor.snapshot();
+    assert!(!cue.anchor.unwrap().desktop && cue.label.is_none());
+    headers.truncate(2);
+    headers.push(("X-Lop-Cursor-Scope", "desktop"));
+    let action = json!({"action":{"kind":"key", "keys":["enter"],
+        "observation_id":observed["result"]["observation_id"]}});
+    assert_eq!(agent_call(port, &headers, "/act", None, action.clone()).await.0, StatusCode::CONFLICT);
+    let (_, lease) = agent_call(
+        port,
+        &headers,
+        "/lease",
+        None,
+        json!({"operation":"acquire", "mode":"input", "target":target}),
+    )
+    .await;
+    let id = lease["result"]["lease_id"].as_str();
+    headers.truncate(2);
+    let (status, body) = agent_call(port, &headers, "/act", id, action).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let cue = running.state.cursor.snapshot();
+    assert!(cue.anchor.unwrap().desktop, "scope is preserved for the lease");
+    assert!(cue.x.is_none() && cue.y.is_none());
+    assert_eq!(backend.executed_actions().len(), 1);
+    running.shutdown();
+}
+
 /// Blanket access removed per-app approval, so target resolution is the gate:
 /// the app a request resolves to is the app that gets observed and typed into.
 /// These run through the real HTTP server and the mock backend, which resolves
