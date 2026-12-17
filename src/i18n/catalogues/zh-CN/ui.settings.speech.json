@@ -54,7 +54,7 @@
 	"ui.settings.speech.voice_lock.step_caption": "{step, select, normal {第1步（共2步） · 正常音量} quiet {第2步（共2步） · 较轻音量} sample {添加麦克风样本} other {语音样本}}",
 	"ui.settings.speech.voice_lock.step_instruction": "{step, select, normal {用你平时的音量朗读下面这句话} quiet {身体稍向后靠，稍微轻声朗读这句话} sample {对着你要添加的麦克风朗读这句话} other {大声朗读这句话}}",
 	"ui.settings.speech.voice_lock.step_phrase": "{step, select, normal {“查看今天上午的日程安排，并显示所有正在等待我回复的未读消息。”} quiet {“总结今天下午的会议笔记，并提醒我明天上午之前需要处理的事项。”} sample {“显示当前工作区的最新动态，并标出所有仍然需要做出决定的事项。”} other {“查看今天上午的日程安排，并显示所有正在等待我回复的未读消息。”}}",
-	"ui.settings.speech.voice_lock.step_progress_label": "设置第{current}步（共{total}步）",
+	"ui.settings.speech.voice_lock.step_progress_label": "设置第{current}步（共{steps}步）",
 	"ui.settings.speech.voice_lock.walkthrough_status": "{status, select, listening {正在聆听……} idle_nudge {准备好就可以开始——以舒适的语速朗读。} speaking {继续说……} finish_hint {读完句子后稍作停顿} low_signal {声音再大一点} checking {正在检查音频……} got_it {已收到} paused {麦克风已暂停} other {正在聆听……}}",
 	"ui.settings.speech.voice_lock.quality_coaching": "{issue, select, too_short {录音有点短。试着完整朗读整句话。} too_quiet {你的声音太轻了。靠近麦克风一点，再读一遍。} clipped {对麦克风来说声音有点太大了。稍微离远一点再试。} noisy {背景噪音较大。稍等片刻，在更安静的环境下再试。} other {未能采集到清晰的样本。试着再读一遍这句话。}}",
 	"ui.settings.speech.voice_lock.other_recording_saved": "你的另一段录音仍已保存。",

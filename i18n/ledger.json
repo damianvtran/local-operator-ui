@@ -18441,8 +18441,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.settings.speech",
-			"source_sha256": "a2786ce71171d848124224c50a2a5d97400634b55348c24b4dadff3f2c24069d",
-			"target_sha256": "a0eeb9def52f8b325fff38549a55e132f20ecc7c1431a4d3cee677b1d4db3487",
+			"source_sha256": "1649fc7ecdafa1c9f641a61e042ec8d783fac00acfc861d00616468e45897f66",
+			"target_sha256": "56f9d492a29b34bfec8a5f76d03ffd09dd7f812fba343d75eb6be3754dbcea61",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google-vertex/gemini-4-neon",
@@ -18452,20 +18452,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google-vertex/gemini-4-neon",
+					"model": "anthropic/claude-fable-5-2",
 					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "7b05b33bfa2f-es",
+					"instance": "8624d189316a-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/7b05b33bfa2f-es.json",
-					"receipt_sha256": "a59d923563f54b0f65ec4f62127283c82e0eb37ae2543cef269e70484d90c588",
-					"scope": "Wave 2 independent delta audit (1 remediated key(s) in 5b2d1307ed8..e7fd65bb9e5; 43 PR #2521 Voice Lock keys verified clean; 45 prior keys unchanged).",
-					"note": "Wave 2 independent audit (session 7b05b33bfa2f, PR #2521, APPROVED — TERMINAL; 0 blocker/major/minor/nit)."
+					"receipt": "i18n/receipts/8624d189316a-es.json",
+					"receipt_sha256": "e1405d50ec47a4b6931b0ce961520ab06e80005010ff12018ea4d1de35def886",
+					"scope": "Round 1 independent delta audit of 7334cdde495..f575bf98827: 1 changed key (placeholder rename {total} -> {steps}, wording unchanged); the other 87 keys are byte-identical to the bytes audited by 7b05b33bfa2f-es.",
+					"note": "Round 1 independent delta audit (session 8624d189316a): placeholder rename {total}->{steps} in voice_lock.step_progress_label at f575bf98827, wording unchanged; 0 blocker/major/minor/nit."
 				}
 			],
 			"status": "audited",
@@ -18537,6 +18537,30 @@
 							"receipt_sha256": "2884f81332a700c47ef1a035cfd7297be539a919a225a21f3edb1db27ea10e56",
 							"scope": "Independent Voice Lock delta: 4 new ui.settings.speech keys against 10b3d364396f; no prior message changed.",
 							"note": "Independent delta only. Checked source, sidecar, glossary, locale guide, product names, control labels and ICU literal rendering."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "a2786ce71171d848124224c50a2a5d97400634b55348c24b4dadff3f2c24069d",
+					"target_sha256": "a0eeb9def52f8b325fff38549a55e132f20ecc7c1431a4d3cee677b1d4db3487",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "7b05b33bfa2f-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/7b05b33bfa2f-es.json",
+							"receipt_sha256": "a59d923563f54b0f65ec4f62127283c82e0eb37ae2543cef269e70484d90c588",
+							"scope": "Wave 2 independent delta audit (1 remediated key(s) in 5b2d1307ed8..e7fd65bb9e5; 43 PR #2521 Voice Lock keys verified clean; 45 prior keys unchanged).",
+							"note": "Wave 2 independent audit (session 7b05b33bfa2f, PR #2521, APPROVED — TERMINAL; 0 blocker/major/minor/nit)."
 						}
 					],
 					"status": "audited"
@@ -41045,8 +41069,8 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.settings.speech",
-			"source_sha256": "a2786ce71171d848124224c50a2a5d97400634b55348c24b4dadff3f2c24069d",
-			"target_sha256": "5abda1eb182048fc2a8e9cdfd79a85b13fcbe9a59d0e2b2be5145e11b8f0dec0",
+			"source_sha256": "1649fc7ecdafa1c9f641a61e042ec8d783fac00acfc861d00616468e45897f66",
+			"target_sha256": "6846909e0a72ba027288fd8f41761abd997a13d1896af713b05d6b06b9da1a42",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google-vertex/gemini-4-neon",
@@ -41056,20 +41080,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google-vertex/gemini-4-neon",
+					"model": "anthropic/claude-fable-5-2",
 					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "7b05b33bfa2f-fr",
+					"instance": "8624d189316a-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/7b05b33bfa2f-fr.json",
-					"receipt_sha256": "1f9e8ca5d560bdb5af94403985b2a7498c23922b10e20776ae96c2870b41a0e5",
-					"scope": "Wave 2 independent re-verification (0 keys changed since clean Wave 1 pass at 5b2d1307ed8; 43 PR #2521 Voice Lock keys verified clean; 45 prior keys unchanged).",
-					"note": "Wave 2 independent audit (session 7b05b33bfa2f, PR #2521, APPROVED — TERMINAL; 0 blocker/major/minor/nit)."
+					"receipt": "i18n/receipts/8624d189316a-fr.json",
+					"receipt_sha256": "0d10f5ba28dd8417ab5adc1c6a286212b1d2453affe91fab1f295a4235b1ccb4",
+					"scope": "Round 1 independent delta audit of 7334cdde495..f575bf98827: 1 changed key (placeholder rename {total} -> {steps}, wording unchanged); the other 87 keys are byte-identical to the bytes audited by 7b05b33bfa2f-fr.",
+					"note": "Round 1 independent delta audit (session 8624d189316a): placeholder rename {total}->{steps} in voice_lock.step_progress_label at f575bf98827, wording unchanged; 0 blocker/major/minor/nit."
 				}
 			],
 			"status": "audited",
@@ -41165,6 +41189,30 @@
 							"receipt_sha256": "52c26cac72698ecaf241bc746455576a61e465368c219aad67ccfe4b81fe960d",
 							"scope": "Independent Voice Lock delta: 4 new ui.settings.speech keys against 10b3d364396f; no prior message changed.",
 							"note": "Independent delta only. Checked source, sidecar, glossary, locale guide, product names, control labels and ICU literal rendering."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "a2786ce71171d848124224c50a2a5d97400634b55348c24b4dadff3f2c24069d",
+					"target_sha256": "5abda1eb182048fc2a8e9cdfd79a85b13fcbe9a59d0e2b2be5145e11b8f0dec0",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "7b05b33bfa2f-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/7b05b33bfa2f-fr.json",
+							"receipt_sha256": "1f9e8ca5d560bdb5af94403985b2a7498c23922b10e20776ae96c2870b41a0e5",
+							"scope": "Wave 2 independent re-verification (0 keys changed since clean Wave 1 pass at 5b2d1307ed8; 43 PR #2521 Voice Lock keys verified clean; 45 prior keys unchanged).",
+							"note": "Wave 2 independent audit (session 7b05b33bfa2f, PR #2521, APPROVED — TERMINAL; 0 blocker/major/minor/nit)."
 						}
 					],
 					"status": "audited"
@@ -63465,8 +63513,8 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.settings.speech",
-			"source_sha256": "a2786ce71171d848124224c50a2a5d97400634b55348c24b4dadff3f2c24069d",
-			"target_sha256": "6b05cb63230195cf7885980b1eb8f5c35b3e372fd966cb91d11340aba7388220",
+			"source_sha256": "1649fc7ecdafa1c9f641a61e042ec8d783fac00acfc861d00616468e45897f66",
+			"target_sha256": "8af3bf2abff956b07f0d007afc983685563822ae781ccaeb4e00fca9185a250b",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google-vertex/gemini-4-neon",
@@ -63476,20 +63524,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google-vertex/gemini-4-neon",
+					"model": "anthropic/claude-fable-5-2",
 					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "7b05b33bfa2f-hi",
+					"instance": "8624d189316a-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/7b05b33bfa2f-hi.json",
-					"receipt_sha256": "4bb6977d4c5bf336d226dd644d2adbb050a81f19a5b2b76a9a456dbeb8168aa8",
-					"scope": "Wave 2 independent delta audit (3 remediated key(s) in 5b2d1307ed8..e7fd65bb9e5; 43 PR #2521 Voice Lock keys verified clean; 45 prior keys unchanged).",
-					"note": "Wave 2 independent audit (session 7b05b33bfa2f, PR #2521, APPROVED — TERMINAL; 0 blocker/major/minor/nit)."
+					"receipt": "i18n/receipts/8624d189316a-hi.json",
+					"receipt_sha256": "0f224de0a93831e9703a95a9c8252e5ade23ac5cab4f362a12fe07522aa73a7c",
+					"scope": "Round 1 independent delta audit of 7334cdde495..f575bf98827: 1 changed key (placeholder rename {total} -> {steps}, wording unchanged); the other 87 keys are byte-identical to the bytes audited by 7b05b33bfa2f-hi.",
+					"note": "Round 1 independent delta audit (session 8624d189316a): placeholder rename {total}->{steps} in voice_lock.step_progress_label at f575bf98827, wording unchanged; 0 blocker/major/minor/nit."
 				}
 			],
 			"status": "audited",
@@ -63562,6 +63610,30 @@
 							"receipt_sha256": "3114d1132e2cbe34610fec5c52e655ebc4f83619f05065b36eded2192e3fc06d",
 							"scope": "Independent Voice Lock delta: 4 new ui.settings.speech keys against 10b3d364396f; no prior message changed.",
 							"note": "Independent delta only. Checked source, sidecar, glossary, locale guide, product names, control labels and ICU literal rendering."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "a2786ce71171d848124224c50a2a5d97400634b55348c24b4dadff3f2c24069d",
+					"target_sha256": "6b05cb63230195cf7885980b1eb8f5c35b3e372fd966cb91d11340aba7388220",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "7b05b33bfa2f-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/7b05b33bfa2f-hi.json",
+							"receipt_sha256": "4bb6977d4c5bf336d226dd644d2adbb050a81f19a5b2b76a9a456dbeb8168aa8",
+							"scope": "Wave 2 independent delta audit (3 remediated key(s) in 5b2d1307ed8..e7fd65bb9e5; 43 PR #2521 Voice Lock keys verified clean; 45 prior keys unchanged).",
+							"note": "Wave 2 independent audit (session 7b05b33bfa2f, PR #2521, APPROVED — TERMINAL; 0 blocker/major/minor/nit)."
 						}
 					],
 					"status": "audited"
@@ -85502,8 +85574,8 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.settings.speech",
-			"source_sha256": "a2786ce71171d848124224c50a2a5d97400634b55348c24b4dadff3f2c24069d",
-			"target_sha256": "b12a63ee0833e10254c34419c2b18d8881cf844c2d897ce2f3a59a5769a18fa2",
+			"source_sha256": "1649fc7ecdafa1c9f641a61e042ec8d783fac00acfc861d00616468e45897f66",
+			"target_sha256": "b48866047f05fa2f0eeda0180b360be4758b0750e9e464e38765bd766cb22622",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google-vertex/gemini-4-neon",
@@ -85513,20 +85585,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google-vertex/gemini-4-neon",
+					"model": "anthropic/claude-fable-5-2",
 					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "7b05b33bfa2f-ru",
+					"instance": "8624d189316a-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/7b05b33bfa2f-ru.json",
-					"receipt_sha256": "88e4e3d7f492d6dda175e536a099d53f6cbcd672a34247c2cf5c0514480275ea",
-					"scope": "Wave 2 independent delta audit (5 remediated key(s) in 5b2d1307ed8..e7fd65bb9e5; 43 PR #2521 Voice Lock keys verified clean; 45 prior keys unchanged).",
-					"note": "Wave 2 independent audit (session 7b05b33bfa2f, PR #2521, APPROVED — TERMINAL; 0 blocker/major/minor/nit)."
+					"receipt": "i18n/receipts/8624d189316a-ru.json",
+					"receipt_sha256": "964743c050f4701c29ceb8cfa44ce616a212bdac715332dfcfddbc41da04423f",
+					"scope": "Round 1 independent delta audit of 7334cdde495..f575bf98827: 1 changed key (placeholder rename {total} -> {steps}, wording unchanged); the other 87 keys are byte-identical to the bytes audited by 7b05b33bfa2f-ru.",
+					"note": "Round 1 independent delta audit (session 8624d189316a): placeholder rename {total}->{steps} in voice_lock.step_progress_label at f575bf98827, wording unchanged; 0 blocker/major/minor/nit."
 				}
 			],
 			"status": "audited",
@@ -85599,6 +85671,30 @@
 							"receipt_sha256": "db5f603adc2126bc9d7b2650b9a7101e3a71c17dec199183c9799cf21ada465d",
 							"scope": "Independent Voice Lock delta: 4 new ui.settings.speech keys against 10b3d364396f; no prior message changed.",
 							"note": "Independent delta only. Checked source, sidecar, glossary, locale guide, product names, control labels and ICU literal rendering."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "a2786ce71171d848124224c50a2a5d97400634b55348c24b4dadff3f2c24069d",
+					"target_sha256": "b12a63ee0833e10254c34419c2b18d8881cf844c2d897ce2f3a59a5769a18fa2",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "7b05b33bfa2f-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/7b05b33bfa2f-ru.json",
+							"receipt_sha256": "88e4e3d7f492d6dda175e536a099d53f6cbcd672a34247c2cf5c0514480275ea",
+							"scope": "Wave 2 independent delta audit (5 remediated key(s) in 5b2d1307ed8..e7fd65bb9e5; 43 PR #2521 Voice Lock keys verified clean; 45 prior keys unchanged).",
+							"note": "Wave 2 independent audit (session 7b05b33bfa2f, PR #2521, APPROVED — TERMINAL; 0 blocker/major/minor/nit)."
 						}
 					],
 					"status": "audited"
@@ -107796,8 +107892,8 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.settings.speech",
-			"source_sha256": "a2786ce71171d848124224c50a2a5d97400634b55348c24b4dadff3f2c24069d",
-			"target_sha256": "3d62e61890c15e66a148a11ae00124953c3f3a37cde133307ab9f6d410dcf4fe",
+			"source_sha256": "1649fc7ecdafa1c9f641a61e042ec8d783fac00acfc861d00616468e45897f66",
+			"target_sha256": "ddba88365c3a6abe1239b7ae2636ad9796e44b5096431d9f20dc97aa74043e86",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google-vertex/gemini-4-neon",
@@ -107807,20 +107903,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google-vertex/gemini-4-neon",
+					"model": "anthropic/claude-fable-5-2",
 					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "7b05b33bfa2f-ur",
+					"instance": "8624d189316a-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/7b05b33bfa2f-ur.json",
-					"receipt_sha256": "5615ffa04f1e833b22c94cd77ae4786e331a3276f2ff1bf47c3230c5dcdbb53c",
-					"scope": "Wave 2 independent delta audit (3 remediated key(s) in 5b2d1307ed8..e7fd65bb9e5; 43 PR #2521 Voice Lock keys verified clean; 45 prior keys unchanged).",
-					"note": "Wave 2 independent audit (session 7b05b33bfa2f, PR #2521, APPROVED — TERMINAL; 0 blocker/major/minor/nit)."
+					"receipt": "i18n/receipts/8624d189316a-ur.json",
+					"receipt_sha256": "b45462ac964e8bbe562a2d6e2f7178e9e6ab838740e48f2dd3412c2a8aadc4a3",
+					"scope": "Round 1 independent delta audit of 7334cdde495..f575bf98827: 1 changed key (placeholder rename {total} -> {steps}, wording unchanged); the other 87 keys are byte-identical to the bytes audited by 7b05b33bfa2f-ur.",
+					"note": "Round 1 independent delta audit (session 8624d189316a): placeholder rename {total}->{steps} in voice_lock.step_progress_label at f575bf98827, wording unchanged; 0 blocker/major/minor/nit."
 				}
 			],
 			"status": "audited",
@@ -107893,6 +107989,30 @@
 							"receipt_sha256": "c0feec4444f72d0806f7d95230b2aae706f5dcb7e18d7a22f53b915ac1dca335",
 							"scope": "Independent Voice Lock delta: 4 new ui.settings.speech keys against 10b3d364396f; no prior message changed.",
 							"note": "Independent delta only. Checked source, sidecar, glossary, locale guide, product names, control labels and ICU literal rendering."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "a2786ce71171d848124224c50a2a5d97400634b55348c24b4dadff3f2c24069d",
+					"target_sha256": "3d62e61890c15e66a148a11ae00124953c3f3a37cde133307ab9f6d410dcf4fe",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "7b05b33bfa2f-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/7b05b33bfa2f-ur.json",
+							"receipt_sha256": "5615ffa04f1e833b22c94cd77ae4786e331a3276f2ff1bf47c3230c5dcdbb53c",
+							"scope": "Wave 2 independent delta audit (3 remediated key(s) in 5b2d1307ed8..e7fd65bb9e5; 43 PR #2521 Voice Lock keys verified clean; 45 prior keys unchanged).",
+							"note": "Wave 2 independent audit (session 7b05b33bfa2f, PR #2521, APPROVED — TERMINAL; 0 blocker/major/minor/nit)."
 						}
 					],
 					"status": "audited"
@@ -130435,8 +130555,8 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.settings.speech",
-			"source_sha256": "a2786ce71171d848124224c50a2a5d97400634b55348c24b4dadff3f2c24069d",
-			"target_sha256": "9deae71ab076e3a945c9658b8b84b7682f7bc4614df009b78836c968c86f3000",
+			"source_sha256": "1649fc7ecdafa1c9f641a61e042ec8d783fac00acfc861d00616468e45897f66",
+			"target_sha256": "134edbffa58f292eb4b272bd282eeef9189dc94f0c31db12a1f436966e79293e",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google-vertex/gemini-4-neon",
@@ -130446,20 +130566,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google-vertex/gemini-4-neon",
+					"model": "anthropic/claude-fable-5-2",
 					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "7b05b33bfa2f-vi",
+					"instance": "8624d189316a-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/7b05b33bfa2f-vi.json",
-					"receipt_sha256": "3ec5b97dfd16cb3b70105f332d95f35b597ce9be8af90452fbac4aa4c5b97282",
-					"scope": "Wave 2 independent re-verification (0 keys changed since clean Wave 1 pass at 5b2d1307ed8; 43 PR #2521 Voice Lock keys verified clean; 45 prior keys unchanged).",
-					"note": "Wave 2 independent audit (session 7b05b33bfa2f, PR #2521, APPROVED — TERMINAL; 0 blocker/major/minor/nit)."
+					"receipt": "i18n/receipts/8624d189316a-vi.json",
+					"receipt_sha256": "b96313011349546b8808d789c83b282901e7abdeafe57df5a0e5d91395e4bab7",
+					"scope": "Round 1 independent delta audit of 7334cdde495..f575bf98827: 1 changed key (placeholder rename {total} -> {steps}, wording unchanged); the other 87 keys are byte-identical to the bytes audited by 7b05b33bfa2f-vi.",
+					"note": "Round 1 independent delta audit (session 8624d189316a): placeholder rename {total}->{steps} in voice_lock.step_progress_label at f575bf98827, wording unchanged; 0 blocker/major/minor/nit."
 				}
 			],
 			"status": "audited",
@@ -130532,6 +130652,30 @@
 							"receipt_sha256": "06baf7ba664af6735601a192afcfc20aa3c214ddff279b5d66e918a7a71a1447",
 							"scope": "Independent Voice Lock delta: 4 new ui.settings.speech keys against 10b3d364396f; no prior message changed.",
 							"note": "Independent delta only. Checked source, sidecar, glossary, locale guide, product names, control labels and ICU literal rendering."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "a2786ce71171d848124224c50a2a5d97400634b55348c24b4dadff3f2c24069d",
+					"target_sha256": "9deae71ab076e3a945c9658b8b84b7682f7bc4614df009b78836c968c86f3000",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "7b05b33bfa2f-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/7b05b33bfa2f-vi.json",
+							"receipt_sha256": "3ec5b97dfd16cb3b70105f332d95f35b597ce9be8af90452fbac4aa4c5b97282",
+							"scope": "Wave 2 independent re-verification (0 keys changed since clean Wave 1 pass at 5b2d1307ed8; 43 PR #2521 Voice Lock keys verified clean; 45 prior keys unchanged).",
+							"note": "Wave 2 independent audit (session 7b05b33bfa2f, PR #2521, APPROVED — TERMINAL; 0 blocker/major/minor/nit)."
 						}
 					],
 					"status": "audited"
@@ -153590,8 +153734,8 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.settings.speech",
-			"source_sha256": "a2786ce71171d848124224c50a2a5d97400634b55348c24b4dadff3f2c24069d",
-			"target_sha256": "785970df023f7b4d72032a556a71723534e061b63ba8490edade7a7f8c088933",
+			"source_sha256": "1649fc7ecdafa1c9f641a61e042ec8d783fac00acfc861d00616468e45897f66",
+			"target_sha256": "c08707e987fff7a44b35ea57cee9161b9b7f02bafced46a0fa15ac09ce8f907c",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google-vertex/gemini-4-neon",
@@ -153601,20 +153745,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google-vertex/gemini-4-neon",
+					"model": "anthropic/claude-fable-5-2",
 					"date": "2026-12-16",
 					"result": "clean",
-					"instance": "7b05b33bfa2f-zh-CN",
+					"instance": "8624d189316a-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/7b05b33bfa2f-zh-CN.json",
-					"receipt_sha256": "de8f8f79eb93ddbe7e7fa92f2920e7e7d799ec21ed5fca5ef1a1a04ddb5678c6",
-					"scope": "Wave 2 independent delta audit (2 remediated key(s) in 5b2d1307ed8..e7fd65bb9e5; 43 PR #2521 Voice Lock keys verified clean; 45 prior keys unchanged).",
-					"note": "Wave 2 independent audit (session 7b05b33bfa2f, PR #2521, APPROVED — TERMINAL; 0 blocker/major/minor/nit)."
+					"receipt": "i18n/receipts/8624d189316a-zh-CN.json",
+					"receipt_sha256": "511dcffea6f178657642b39abde49492f3a93156ba982d9d73ced838bedce7b0",
+					"scope": "Round 1 independent delta audit of 7334cdde495..f575bf98827: 1 changed key (placeholder rename {total} -> {steps}, wording unchanged); the other 87 keys are byte-identical to the bytes audited by 7b05b33bfa2f-zh-CN.",
+					"note": "Round 1 independent delta audit (session 8624d189316a): placeholder rename {total}->{steps} in voice_lock.step_progress_label at f575bf98827, wording unchanged; 0 blocker/major/minor/nit."
 				}
 			],
 			"status": "audited",
@@ -153687,6 +153831,30 @@
 							"receipt_sha256": "31fce53e7979ecc1471b2ae865f0dfb81ea4348484c9e63d47e84b772cac1741",
 							"scope": "Independent Voice Lock delta: 4 new ui.settings.speech keys against 10b3d364396f; no prior message changed.",
 							"note": "Independent delta only. Checked source, sidecar, glossary, locale guide, product names, control labels and ICU literal rendering."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "a2786ce71171d848124224c50a2a5d97400634b55348c24b4dadff3f2c24069d",
+					"target_sha256": "785970df023f7b4d72032a556a71723534e061b63ba8490edade7a7f8c088933",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "7b05b33bfa2f-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/7b05b33bfa2f-zh-CN.json",
+							"receipt_sha256": "de8f8f79eb93ddbe7e7fa92f2920e7e7d799ec21ed5fca5ef1a1a04ddb5678c6",
+							"scope": "Wave 2 independent delta audit (2 remediated key(s) in 5b2d1307ed8..e7fd65bb9e5; 43 PR #2521 Voice Lock keys verified clean; 45 prior keys unchanged).",
+							"note": "Wave 2 independent audit (session 7b05b33bfa2f, PR #2521, APPROVED — TERMINAL; 0 blocker/major/minor/nit)."
 						}
 					],
 					"status": "audited"

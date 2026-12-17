@@ -15398,7 +15398,7 @@ export type MessageParams = {
 	"ui.settings.speech.voice_lock.step_phrase": { step: string };
 	"ui.settings.speech.voice_lock.step_progress_label": {
 		current: string;
-		total: string;
+		steps: string;
 	};
 	"ui.settings.speech.voice_lock.step_prompt": { step: string };
 	"ui.settings.speech.voice_lock.switch_to_radient": undefined;
