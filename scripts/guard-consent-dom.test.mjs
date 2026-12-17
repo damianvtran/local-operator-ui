@@ -124,7 +124,7 @@ const bundle = await build({
 			export { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 			export { GuardPromptEntries } from "./src/renderer/src/features/guard/guard-prompt-entries";
 			export { GuardRequestNotice } from "./src/renderer/src/features/guard/guard-request-notice";
-			export { guardKeys } from "./src/renderer/src/features/guard/guard-hooks";
+			export { guardKeys, isGuardNoticeCurrent } from "./src/renderer/src/features/guard/guard-hooks";
 			export { desktopKeys } from "./src/renderer/src/shared/api/local-operator/desktop-hooks";
 			export { useSettingsDialogStore } from "./src/renderer/src/features/settings/settings-dialog-store";
 			export { radientUserKeys, beginRadientAuthoritySignOut, beginRadientAuthorityTransition, settleRadientAuthority } from "./src/renderer/src/shared/hooks/radient-account-authority";
@@ -182,6 +182,7 @@ const {
 	GuardPromptEntries,
 	GuardRequestNotice,
 	guardKeys,
+	isGuardNoticeCurrent,
 	desktopKeys,
 	useSettingsDialogStore,
 	radientUserKeys,
@@ -619,6 +620,7 @@ async function mountNoticeReview() {
 				QueryClientProvider,
 				{ client },
 				createElement(GuardRequestNotice, { blocked: false }),
+				createElement("h3", { "data-guard-heading": "true", tabIndex: -1 }),
 				createElement(GuardPromptEntries),
 			),
 		),
@@ -678,6 +680,128 @@ for (const features of [{ guard: 1 }, { approvals: 1 }, {}]) {
 		} finally {
 			await act(async () => useSettingsDialogStore.getState().closeSettings());
 		}
+	});
+}
+
+async function reviewFromNotice(t) {
+	await noticeHost();
+	await identify("member-one");
+	await until(requestNotice, "confirmed request");
+	await click(requestNotice().querySelector('[aria-haspopup="dialog"]'));
+	t.after(() =>
+		act(async () => useSettingsDialogStore.getState().closeSettings()),
+	);
+	return useSettingsDialogStore.getState().request.guardReview.scope;
+}
+
+function assertReviewWithdrawn() {
+	assert.ok(!q('[role="dialog"]'), "stale disclosure is still mounted");
+	focusIs(q('[data-guard-heading="true"]'));
+	assert.ok(
+		ops().every((op) =>
+			["capabilities", "approvals.list", "guard.status"].includes(op),
+		),
+		`withdrawal must not answer: ${ops()}`,
+	);
+}
+
+async function refreshNoticeGates(features) {
+	script.capabilities = caps(features);
+	await act(async () => {
+		await client.invalidateQueries({ queryKey: desktopKeys.capabilities });
+	});
+}
+
+for (const [change, withdraw] of Object.entries({
+	account: async () => {
+		script["guard.status"] = ok({ mode: "none", orgs: [], can_answer: false });
+		await identify("member-two");
+		assert.equal(statusReads(), 2);
+	},
+	"credential epoch": () =>
+		act(async () => {
+			beginRadientAuthorityTransition(client);
+			settleRadientAuthority(client, 1, "member-one");
+		}),
+	"Guard capability": () => refreshNoticeGates({ approvals: 1 }),
+	"approvals capability": () => refreshNoticeGates({ guard: 1 }),
+	signability: () => pollNotice(guardRow({}, {}, { signable_here: false })),
+	"request digest": () =>
+		pollNotice(guardRow({}, {}, { request_digest: sha("e") })),
+	"disclosure digest": () =>
+		pollNotice(guardRow({}, {}, { disclosure_digest: sha("f") })),
+	"approval id": () => {
+		const approval_id = `${ID.slice(0, -1)}1`;
+		return pollNotice(guardRow({ approval_id }, { approval_id }));
+	},
+})) {
+	test(`Guard notice closes the mounted disclosure on changed ${change}`, async (t) => {
+		await reviewFromNotice(t);
+		await mountNoticeReview();
+		focusIs(q('[data-testid="guard-no"]'));
+		assert.ok(q('[data-testid="guard-yes"]:enabled'));
+		await withdraw();
+		await settle();
+		assertReviewWithdrawn();
+	});
+}
+
+test("Guard notice retires the mounted disclosure when the stale confirmation refetch denies it", async (t) => {
+	const key = [...guardKeys.status, await reviewFromNotice(t)];
+	// Age only the confirmation beyond Settings' 10 s stale time. Let mount
+	// start the real refetch while its previous successful result is visible.
+	client.setQueryData(key, client.getQueryData(key), {
+		updatedAt: Date.now() - 10_001,
+	});
+	const fresh = HELD();
+	script["guard.status"] = () => fresh.promise;
+	await mountNoticeReview();
+	assert.equal(statusReads(), 2);
+	focusIs(q('[data-testid="guard-no"]'));
+	const paused = waitingStatus({ state: "paused", prompt: null });
+	await act(async () => fresh.release(ok({ ...paused, can_answer: false })));
+	await settle();
+	assertReviewWithdrawn();
+	// Returning to an eligible state is not a second press on Review.
+	script["guard.status"] = ok(waitingStatus());
+	await act(async () => {
+		await client.invalidateQueries({ queryKey: key });
+	});
+	await settle();
+	assertReviewWithdrawn();
+});
+
+for (const action of ["guard-yes", "guard-no"]) {
+	test(`Guard notice blocks ${action} when the cache changes before React renders`, async (t) => {
+		let now = Date.now();
+		t.mock.method(Date, "now", () => now);
+		const scope = await reviewFromNotice(t);
+		await mountNoticeReview();
+		const button = q(`[data-testid="${action}"]:enabled`);
+		const [view] = guardWaitingViews(
+			client.getQueryData(meshApprovalKeys.approvals),
+		);
+		assert.ok(isGuardNoticeCurrent(client, scope, view));
+		now += 501; // Beyond the typed-ahead guard, so only the live check can stop this click.
+		const [key, withdrawn] =
+			action === "guard-yes"
+				? [
+						[...guardKeys.status, scope],
+						guardStatus({ ...waitingStatus(), can_answer: false }),
+					]
+				: [
+						meshApprovalKeys.approvals,
+						approvalRows([guardRow({}, {}, { signable_here: false })]),
+					];
+		const original = client.getQueryData(key);
+		await act(async () => {
+			client.setQueryData(key, withdrawn);
+			button.click();
+			// React sees the original data again; only the click saw the loss.
+			client.setQueryData(key, original);
+		});
+		await settle();
+		assertReviewWithdrawn();
 	});
 }
 

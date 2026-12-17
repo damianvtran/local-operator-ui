@@ -25,15 +25,21 @@
  */
 
 import {
+	type DesktopCapabilities,
 	DesktopControlError,
 	desktopResult,
 } from "@shared/api/local-operator/desktop-api";
 import {
 	desktopFeatureEnabled,
+	desktopKeys,
 	useDesktopCapabilities,
 } from "@shared/api/local-operator/desktop-hooks";
-import { useObservedRadientAuthority } from "@shared/hooks/radient-account-authority";
 import {
+	radientAuthoritySnapshot,
+	useObservedRadientAuthority,
+} from "@shared/hooks/radient-account-authority";
+import {
+	type QueryClient,
 	useMutation,
 	useQueries,
 	useQuery,
@@ -78,7 +84,11 @@ import {
 	meshApprovalKeys,
 	readApprovalRows,
 } from "../mesh/mesh-approvals";
-import { type GuardPromptView, guardWaitingViews } from "./guard-prompt-model";
+import {
+	type GuardPromptView,
+	guardWaitingViews,
+	isPendingGuardOffer,
+} from "./guard-prompt-model";
 
 export const guardKeys = {
 	status: ["desktop", "guard", "status"] as const,
@@ -140,13 +150,14 @@ export function useGuardWaitingCount(): number {
  * at read START. A React remount alone can join an older in-flight request.
  * Use the same identity in the shell and lazy Settings, independent of locale,
  * dismissals and unchanged polls. The two digests bind even a reused row id. */
-export function useGuardNoticeContext(views: GuardPromptView[]) {
-	const { accountId, token } = useObservedRadientAuthority();
-	const capabilities = useDesktopCapabilities();
+function guardNoticeContext(
+	views: GuardPromptView[],
+	token: string | undefined,
+	capabilities: DesktopCapabilities | null | undefined,
+) {
 	const enabled =
-		capabilities.isSuccess &&
-		desktopFeatureEnabled(capabilities.data, "guard") &&
-		desktopFeatureEnabled(capabilities.data, "approvals");
+		desktopFeatureEnabled(capabilities, "guard") &&
+		desktopFeatureEnabled(capabilities, "approvals");
 	const now = Date.now();
 	const offers = views.filter(
 		(view) =>
@@ -155,7 +166,7 @@ export function useGuardNoticeContext(views: GuardPromptView[]) {
 			!guardCardExpired(view.expiresAt, now),
 	);
 	const scope =
-		accountId && offers.length
+		token && offers.length
 			? JSON.stringify([
 					token,
 					offers.map(({ tenant, shareRequest, expiresAt }) => [
@@ -165,7 +176,55 @@ export function useGuardNoticeContext(views: GuardPromptView[]) {
 					]),
 				])
 			: undefined;
-	return { accountId, enabled, offers, scope };
+	return { enabled, offers, scope };
+}
+
+export function useGuardNoticeContext(views: GuardPromptView[]) {
+	const { accountId, token } = useObservedRadientAuthority();
+	const capabilities = useDesktopCapabilities();
+	return {
+		accountId,
+		...guardNoticeContext(
+			views,
+			accountId && token,
+			capabilities.isSuccess ? capabilities.data : undefined,
+		),
+	};
+}
+
+/** A click can beat React Query's batched notification. Rebuild the same
+ * binding from the cache and authority journal, not the last render. */
+export function isGuardNoticeCurrent(
+	client: QueryClient,
+	scope: string,
+	view: GuardPromptView,
+): boolean {
+	const capabilities = client.getQueryState<DesktopCapabilities | null>(
+		desktopKeys.capabilities,
+	);
+	const prompts = client.getQueryState<MeshApprovalRow[]>(
+		meshApprovalKeys.approvals,
+	);
+	const status = client.getQueryState<GuardStatus | null>([
+		...guardKeys.status,
+		scope,
+	]);
+	if (
+		capabilities?.status !== "success" ||
+		prompts?.status !== "success" ||
+		status?.status !== "success"
+	)
+		return false;
+	const current = guardNoticeContext(
+		guardWaitingViews(prompts.data ?? []),
+		radientAuthoritySnapshot(client),
+		capabilities.data,
+	);
+	return (
+		current.enabled &&
+		current.scope === scope &&
+		isPendingGuardOffer(view, status.data)
+	);
 }
 
 export function useGuardStatus({

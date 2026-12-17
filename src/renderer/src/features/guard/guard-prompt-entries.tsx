@@ -64,6 +64,7 @@ import {
 } from "./guard-consent-dialog";
 import {
 	guardKeys,
+	isGuardNoticeCurrent,
 	useGuardAnswer,
 	useGuardNoticeContext,
 	useGuardPrompts,
@@ -153,6 +154,8 @@ export const GuardPromptEntry: FC<{
 type Session = {
 	view: GuardPromptView;
 	phase: GuardDialogPhase;
+	/** Only a notice handoff is bound to the initiating account and exact offers. */
+	noticeScope?: string;
 	/** Marked with `ORG_MARK` where the org goes (drawn through `<OrgText>`). */
 	notice?: string;
 	/** Present in `not_applied`: the host's account of why the grant was not sent. */
@@ -237,13 +240,29 @@ export const GuardPromptEntries: FC = () => {
 				item.approvalId === target.approvalId && item.tenant === target.tenant,
 		);
 		return view && isPendingGuardOffer(view, status.data)
-			? { view, phase: "idle" }
+			? { view, phase: "idle", noticeScope: scope }
 			: null;
 	});
 	const [unsentCards, setUnsentCards] = useState<UnsentCard[]>([]);
 	/** The control that opened the dialog, and whether a close is awaiting focus. */
 	const opener = useRef<HTMLElement | null>(null);
 	const restoreFocus = useRef(false);
+
+	// Suppress a withdrawn handoff in this render, before reconciliation can
+	// return focus. A successful cache hit can still be denied by the mount
+	// refetch. Once answered, losing the pending row is the expected outcome.
+	const actionable =
+		session?.phase === "idle" ||
+		session?.phase === "failed" ||
+		session?.phase === "unconfirmed";
+	const withdrawn =
+		actionable &&
+		session.noticeScope !== undefined &&
+		(!enabled ||
+			session.noticeScope !== scope ||
+			!prompts.isSuccess ||
+			!status.isSuccess ||
+			!isPendingGuardOffer(session.view, status.data));
 
 	/*
 	 * A CARD ANOTHER SURFACE SETTLED WHILE THIS DIALOG WAS OPEN closes with
@@ -255,13 +274,12 @@ export const GuardPromptEntries: FC = () => {
 	 * of the answer instead of leaving "could not confirm" up for good (r3 N-1).
 	 */
 	useEffect(() => {
-		if (
-			!session ||
-			(session.phase !== "idle" &&
-				session.phase !== "failed" &&
-				session.phase !== "unconfirmed")
-		)
+		if (!actionable) return;
+		if (withdrawn) {
+			// A replacement must get its own Review, never this dialog's focus.
+			closeSession();
 			return;
+		}
 		if (!prompts.isSuccess) return;
 		const live = views.find((v) => v.approvalId === session.view.approvalId);
 		if (
@@ -299,7 +317,7 @@ export const GuardPromptEntries: FC = () => {
 			return;
 		}
 		setSession({ ...session, phase: "answered_elsewhere", notice: via });
-	}, [views, prompts.isSuccess, session, status.data]);
+	}, [actionable, withdrawn, views, prompts.isSuccess, session, status.data]);
 
 	/*
 	 * A SIGNED CARD IS DONE WITH ONCE THE ORG SHOWS AS SHARING (the retry worked, or
@@ -437,6 +455,13 @@ export const GuardPromptEntries: FC = () => {
 	) => {
 		if (!session || answersInFlight.has(session.view.approvalId)) return;
 		const current = session;
+		if (
+			current.noticeScope &&
+			!isGuardNoticeCurrent(client, current.noticeScope, current.view)
+		) {
+			closeSession();
+			return;
+		}
 		if ((current.view.optional || phase === "shared") && expired(current))
 			return;
 		if (current.view.optional) {
@@ -581,7 +606,7 @@ export const GuardPromptEntries: FC = () => {
 					onReview={(from) => open(card.view, from)}
 				/>
 			))}
-			{session ? (
+			{session && !withdrawn ? (
 				<GuardConsentDialog
 					view={session.view}
 					computer={computer}
