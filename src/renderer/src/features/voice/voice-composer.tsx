@@ -812,46 +812,66 @@ export function storyTime(at: number): string {
  * transcript that is not on screen would sit in the store and scroll it unprompted
  * later. Another conversation's row keeps the summary and loses the controls.
  */
-const SummaryRowControls: FC<{ sessionId: string; messageId: string }> = ({
-	sessionId,
-	messageId,
-}) => {
+const SummaryRowControls: FC<{
+	sessionId: string;
+	messageId: string;
+	/** Only a summary row links to the full reply; a reply row IS the full reply. */
+	link: boolean;
+}> = ({ sessionId, messageId, link }) => {
 	const replay = useReplayOffer(sessionId);
 	const holder = useVoiceStore((s) => s.active?.session_id === sessionId);
+	const stopsCurrent = useVoiceStore(
+		(s) =>
+			(s.activity === "speaking" &&
+				s.lastSpoken?.messageId !== undefined &&
+				s.lastSpoken.messageId !== messageId) ||
+			(s.speakRequest !== null && s.speakRequest.messageId !== messageId),
+	);
 	if (!holder) return null;
 	return (
 		// WRAPS: the link is nowrap and its label runs long in vi and fr, so a single
 		// row pushed Replay past the History's edge at the 393px dock (QA r2 Q-5:
 		// vi +34px, fr +5px). Wrapping keeps the whole link readable.
 		<span className="mt-1 flex flex-wrap items-center gap-x-1 text-meta">
-			<Button
-				type="button"
-				variant="link"
-				size="sm"
-				data-voice-story-link=""
-				onClick={() =>
-					useVoiceStore.getState().requestReveal(sessionId, messageId)
-				}
-				className="h-6 px-0 text-meta"
-			>
-				{t("ui.chat.voice.full_reply_link")}
-			</Button>
+			{link && (
+				<Button
+					type="button"
+					variant="link"
+					size="sm"
+					data-voice-story-link=""
+					onClick={() =>
+						useVoiceStore.getState().requestReveal(sessionId, messageId)
+					}
+					className="h-6 px-0 text-meta"
+				>
+					{t("ui.chat.voice.full_reply_link")}
+				</Button>
+			)}
 			{replay && (
 				<Button
 					type="button"
 					variant="ghost"
 					size="icon-sm"
 					data-voice-story-replay=""
-					aria-label={t(
-						replay.word === "play"
-							? "ui.chat.voice.play"
-							: "ui.chat.voice.replay",
-					)}
-					title={t(
-						replay.word === "play"
-							? "ui.chat.voice.play"
-							: "ui.chat.voice.replay",
-					)}
+					aria-label={[
+						t(
+							replay.word === "play"
+								? "ui.chat.voice.play"
+								: "ui.chat.voice.replay",
+						),
+						stopsCurrent ? t("ui.chat.voice.replay_stops_current") : "",
+					]
+						.filter(Boolean)
+						.join(". ")}
+					title={
+						replay.voiceOff
+							? t("ui.chat.voice.replay_voice_off")
+							: t(
+									replay.word === "play"
+										? "ui.chat.voice.play"
+										: "ui.chat.voice.replay",
+								)
+					}
 					aria-disabled={replay.disabled || undefined}
 					onClick={() => {
 						if (!replay.disabled) void pressReplay(sessionId, messageId);
@@ -966,10 +986,11 @@ const StoryRow: FC<{ row: VoiceStoryRow; pad: string }> = ({ row, pad }) => {
 						{t("ui.chat.voice.working_row")}
 					</span>
 				)}
-				{summarySpoken && row.messageId && (
+				{row.messageId && (
 					<SummaryRowControls
 						sessionId={row.sessionId}
 						messageId={row.messageId}
+						link={summarySpoken}
 					/>
 				)}
 				{/*
@@ -1000,6 +1021,35 @@ const StoryRow: FC<{ row: VoiceStoryRow; pad: string }> = ({ row, pad }) => {
 /* THE STRIP                                                                   */
 /* -------------------------------------------------------------------------- */
 
+/**
+ * THE RUN'S COUNT IN THE STRIP ("n of m", the prototype's footer counter): the
+ * whole run, shown only while a queued message is being read or was just
+ * started; a Replay shows nothing here because it is not the run.
+ */
+const QueueProgress: FC<{ sessionId: string | undefined }> = ({
+	sessionId,
+}) => {
+	useI18nLocale();
+	const progress = useVoiceStore((s) => {
+		if (!s.run || s.run.total < 2) return "";
+		if (s.active?.session_id !== sessionId) return "";
+		if (s.lastSpoken?.sessionId !== sessionId) return "";
+		if (s.lastSpoken?.kind !== "queue") return "";
+		if (s.activity !== "speaking" && s.speakRequest === null) return "";
+		return `${s.run.pos}:${s.run.total}`;
+	});
+	if (progress === "") return null;
+	const [n, m] = progress.split(":");
+	return (
+		<output
+			data-voice-queue-progress=""
+			className="h-6 shrink-0 rounded-sm px-1.5 text-meta text-ink-dim tabular-nums"
+		>
+			{t("ui.chat.voice.queue_progress", { n, m })}
+		</output>
+	);
+};
+
 export type VoiceComposerStripProps = {
 	sessionId: string | undefined;
 	/** Scrolls the transcript to its newest row - the card, or the cut reply. */
@@ -1027,6 +1077,13 @@ export const VoiceComposerStrip: FC<VoiceComposerStripProps> = memo(
 		const pendingControl = useVoiceStore((s) => s.pending);
 		const muted = useVoiceStore((s) => s.rig?.muted === true);
 		const replay = useReplayOffer(sessionId);
+		const playingId = useVoiceStore((s) =>
+			s.activity === "speaking" || s.speakRequest !== null
+				? s.lastSpoken?.sessionId === sessionId
+					? (s.lastSpoken?.messageId ?? null)
+					: null
+				: null,
+		);
 		/*
 		 * THE COMPOSER MOUNTS IN DOCUMENTS WITH NO PROVIDER (the mini view, the
 		 * agents composer): `useQueryClient` throws there, so the optional seam is
@@ -1410,6 +1467,7 @@ export const VoiceComposerStrip: FC<VoiceComposerStripProps> = memo(
 					 * THE CUT CHIP (design D1): a button rather than a word, because its
 					 * whole job is to take the reader to the message the tail came from.
 					 */}
+					<QueueProgress sessionId={sessionId} />
 					{view.cut && (
 						<button
 							type="button"
@@ -1451,16 +1509,29 @@ export const VoiceComposerStrip: FC<VoiceComposerStripProps> = memo(
 							variant="ghost"
 							size="icon"
 							data-voice-action="replay"
-							aria-label={t(
-								replay.word === "play"
-									? "ui.chat.voice.play"
-									: "ui.chat.voice.replay",
-							)}
-							title={t(
-								replay.word === "play"
-									? "ui.chat.voice.play"
-									: "ui.chat.voice.replay",
-							)}
+							aria-label={[
+								t(
+									replay.word === "play"
+										? "ui.chat.voice.play"
+										: "ui.chat.voice.replay",
+								),
+								replay.voiceOff
+									? t("ui.chat.voice.replay_voice_off")
+									: playingId !== null && playingId !== view.replay
+										? t("ui.chat.voice.replay_stops_current")
+										: "",
+							]
+								.filter(Boolean)
+								.join(". ")}
+							title={
+								replay.voiceOff
+									? t("ui.chat.voice.replay_voice_off")
+									: t(
+											replay.word === "play"
+												? "ui.chat.voice.play"
+												: "ui.chat.voice.replay",
+										)
+							}
 							// Unavailable keeps its place and focus; a press does nothing.
 							aria-disabled={replay.disabled || undefined}
 							onClick={() => {

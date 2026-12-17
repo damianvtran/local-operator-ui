@@ -75,7 +75,10 @@ export type Frame =
 	| "muted"
 	| "fallback"
 	| "cut"
-	| "static";
+	| "static"
+	| "queued"
+	| "skipped"
+	| "voiceoff";
 
 /* `full_text` as the server flattens REPLY: a row per line, cells joined by " · ". */
 const FALLBACK_FULL = [
@@ -173,6 +176,36 @@ function seed(frame: Frame) {
 	if (frame === "speaking") {
 		store.notePlayback("started", SESSION, t0 + 8_000);
 		store.setActivity("speaking");
+	}
+	/*
+	 * THE QUEUE FRAMES: this message waits behind one that is playing (the
+	 * second of three), was dropped before it was spoken ("Not played"), or the
+	 * conversation's voice is off (inert Replay with the note).
+	 */
+	if (frame === "queued") {
+		store.setActivity("speaking");
+		store.setPlaying({
+			sessionId: SESSION,
+			messageId: "playing-1",
+			kind: "queue",
+		});
+		store.enqueue({ sessionId: SESSION, messageId: MESSAGE });
+		store.enqueue({ sessionId: SESSION, messageId: "next-3" });
+		store.setPlaying({
+			sessionId: SESSION,
+			messageId: "playing-1",
+			kind: "queue",
+		});
+		// `run.pos` counts the one playing: the first waiting item reads 2 of 3.
+		useVoiceStore.setState({ run: { pos: 1, total: 3 } });
+	}
+	if (frame === "skipped") {
+		store.enqueue({ sessionId: SESSION, messageId: MESSAGE });
+		store.enqueue({ sessionId: SESSION, messageId: "next-2" });
+		store.clearQueue(t0 + 9_000);
+	}
+	if (frame === "voiceoff") {
+		store.setActive(null);
 	}
 	if (frame === "stopped") {
 		store.notePlayback("started", SESSION, t0 + 8_000);
@@ -396,6 +429,18 @@ export const StaticVoiceOff: Story = {
 };
 
 /** Frame 16: the block under a reply that ends in a code block. */
+export const QueuedBehindOne: Story = {
+	render: () => <Scene width={900} frame="queued" history={false} />,
+};
+
+export const NotPlayed: Story = {
+	render: () => <Scene width={900} frame="skipped" history={false} />,
+};
+
+export const VoiceOff: Story = {
+	render: () => <Scene width={900} frame="voiceoff" history={false} />,
+};
+
 export const SpokenAfterCodeBlock: Story = {
 	render: () => <Scene width={900} frame="spoken" history={false} code />,
 	play: ({ canvasElement }) => expectBlock(canvasElement, "spoken", true),

@@ -768,7 +768,111 @@ export function feedTurns(sessionId: string, input: VoiceTurnsInput): void {
 	// A take consumed (answered, interrupted, expired) settles the header.
 	if (takeOutstanding(before) && !takeOutstanding(step.state))
 		settleExchange(sessionId);
+	if (step.clear) clearReadAloud();
 	for (const source of step.speak) speakSink?.(source);
+}
+
+/**
+ * THE ANSWERING WINDOW CLOSED (a typed message or a new take): the waiting
+ * read-aloud queue is dropped and its messages read "Not played". The one
+ * already playing finishes - the person took the turn back, not the audio.
+ */
+function clearReadAloud(): void {
+	useVoiceStore.getState().clearQueue();
+}
+
+/* -------------------------------------------------------------------------- */
+/* THE READ-ALOUD RUNNER                                                       */
+/* -------------------------------------------------------------------------- */
+
+/** idle -> starting (speak issued) -> playing (`playback.started`) -> idle. */
+let runner: "idle" | "starting" | "playing" = "idle";
+let runnerEpoch = 0;
+let runnerTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * How long past the word estimate a lost `playback.ended` is waited for before
+ * the runner moves on. `speechMs` is the repo's own estimator (2.5 words/s), and
+ * the multiplier plus floor is generous because a stalled queue is worse than a
+ * late advance; the next speak replaces the audio anyway (BYOK stops first).
+ */
+const RUNNER_LOST_GRACE_MS = 15_000;
+const RUNNER_ESTIMATE_FACTOR = 2;
+
+function clearRunnerTimer(): void {
+	if (runnerTimer !== null) clearTimeout(runnerTimer);
+	runnerTimer = null;
+}
+
+function setRunner(next: "idle" | "starting" | "playing"): void {
+	runner = next;
+	clearRunnerTimer();
+	if (next !== "playing") return;
+	const text = useVoiceStore.getState().lastSpoken?.text ?? "";
+	const timer = setTimeout(
+		() => {
+			runnerTimer = null;
+			if (runner !== "playing") return;
+			runner = "idle";
+			void advanceQueue();
+		},
+		Math.max(
+			30_000,
+			speechMs(text) * RUNNER_ESTIMATE_FACTOR + RUNNER_LOST_GRACE_MS,
+		),
+	);
+	(timer as { unref?: () => void }).unref?.();
+	runnerTimer = timer;
+}
+
+/** Start the next waiting message if the runner and the queue are free. */
+async function advanceQueue(): Promise<void> {
+	if (runner !== "idle") return;
+	const state = useVoiceStore.getState();
+	const holder = state.active?.session_id;
+	if (!holder) return;
+	const item = state.shiftQueue();
+	if (!item) return;
+	if (item.sessionId !== holder) return;
+	const epoch = ++runnerEpoch;
+	setRunner("starting");
+	const accepted = await speakSource(
+		holder,
+		{ kind: "message", messageId: item.messageId },
+		{},
+	);
+	// A Replay press or a clear took over while the ask was out.
+	if (epoch !== runnerEpoch) return;
+	if (accepted) {
+		// A muted rig plays nothing observable: the queue moves on at once.
+		if (useVoiceStore.getState().rig?.muted === true) {
+			setRunner("idle");
+			void advanceQueue();
+		}
+		return;
+	}
+	// Refused, or nothing to say: drop it and try the next waiting message.
+	setRunner("idle");
+	void advanceQueue();
+}
+
+/** One message read aloud automatically: queue it and start the runner. */
+async function readAloud(sessionId: string, messageId: string): Promise<void> {
+	const state = useVoiceStore.getState();
+	if (state.active?.session_id !== sessionId) return;
+	// Muted keeps today's path: the entry is written muted ("Not spoken (muted)").
+	if (state.rig?.muted === true) {
+		await speakSource(sessionId, { kind: "message", messageId }, {});
+		return;
+	}
+	state.enqueue({ sessionId, messageId });
+	void advanceQueue();
+}
+
+/** Stop the runner's claim without touching the audio (talk, pause, mute, move). */
+function stopRunner(): void {
+	runnerEpoch++;
+	setRunner("idle");
 }
 
 /** `working` while the session still owes this window an answer, else rest. */
@@ -1020,7 +1124,8 @@ async function speakSource(
 	sessionId: string,
 	source: VoiceSpeakSource,
 	options: { replay?: boolean } = {},
-): Promise<void> {
+): Promise<boolean> {
+	// Whether the rig accepted the words (the queue runner advances on a refusal).
 	if (source.kind === "gate") {
 		// The announcement's on-screen half: the approval card is the only answer.
 		showCardToast(sessionId, t("ui.chat.voice.approval_waiting"));
@@ -1058,12 +1163,12 @@ async function speakSource(
 			`[voice] nothing to speak: ${error instanceof Error ? error.message : String(error)}`,
 		);
 		closeRequest();
-		return;
+		return false;
 	}
 	// The slot moved while the text was out: the old session is not spoken.
 	if (useVoiceStore.getState().active?.session_id !== sessionId) {
 		closeRequest();
-		return;
+		return false;
 	}
 	const kind = source.kind === "gate" ? "gate" : "reply";
 	rememberSpoken(spoken.text);
@@ -1105,13 +1210,13 @@ async function speakSource(
 		console.warn(`[voice] the rig did not speak: ${answer.reason ?? ""}`);
 		if (restore.messageId) useVoiceStore.getState().restoreSpoken(restore);
 		closeRequest();
-		return;
+		return false;
 	}
-	if (!request) return;
+	if (!request) return true;
 	// No bridge (browser development): nothing will ever start.
 	if (!answer) {
 		closeRequest();
-		return;
+		return false;
 	}
 	/*
 	 * Accepted: the audio starts on `playback.started`, which settles the request.
@@ -1121,6 +1226,7 @@ async function speakSource(
 	 */
 	if (useVoiceStore.getState().rig?.muted === true) closeRequest();
 	else setTimeout(closeRequest, PLAYBACK_START_WINDOW_MS);
+	return true;
 }
 
 /**
@@ -1186,13 +1292,43 @@ export async function pressReplay(
 		}
 		// The slot moved, the page paused or something else started meanwhile.
 		if (!offerNow()) return;
-		// `replaySpoken` runs synchronously up to `speakRequest`'s write, so the
-		// request is open before the claim is released below.
-		speaking = replaySpoken(sessionId, messageId);
+		/*
+		 * THE PRESS IS A BARGE-IN: the pressed message leaves the waiting queue and
+		 * plays now. Whatever was playing (or just asked) is marked stopped by its
+		 * OWN id - the rig's cancel for it is ignored while the replacement starts
+		 * (`runner === "starting"`), and BYOK's `speak` stops the old audio first.
+		 * When the Replay ends the runner continues the rest of the queue.
+		 */
+		const store = useVoiceStore.getState();
+		store.removeQueued(messageId);
+		const playingId =
+			store.playing?.sessionId === sessionId
+				? store.playing.messageId
+				: store.speakRequest?.sessionId === sessionId
+					? store.speakRequest.messageId
+					: null;
+		if (playingId && playingId !== messageId) store.markInterrupted(playingId);
+		// A Replay that plays a message which was waiting keeps the run honest.
+		if (playingId && playingId !== messageId) {
+			useVoiceStore.getState().setPlaying(null);
+		}
+		runnerEpoch++;
+		setRunner("starting");
+		try {
+			speaking = replaySpoken(sessionId, messageId);
+		} catch (error) {
+			setRunner("idle");
+			throw error;
+		}
 	} finally {
 		replayPressClaimed = false;
 	}
 	await speaking;
+	if (runner === "starting" && useVoiceStore.getState().speakRequest === null) {
+		// The Replay never reached the rig: go back to what the queue was doing.
+		setRunner("idle");
+		void advanceQueue();
+	}
 }
 
 /**
@@ -1201,6 +1337,14 @@ export async function pressReplay(
  */
 export async function openMicrophoneSettings(): Promise<void> {
 	await bridge()?.openMicrophoneSettings();
+}
+
+/** Close the answering window on the holder's turn fold (pause, mute, talk, move). */
+function closeWindow(sessionId: string | null): void {
+	if (!sessionId) return;
+	const state = turnsBySession.get(sessionId);
+	if (!state?.run) return;
+	turnsBySession.set(sessionId, { ...state, run: false });
 }
 
 /** Ask main to start the rig for the slot already held (the relaunch case). */
@@ -1219,6 +1363,10 @@ export async function startQwenRig(): Promise<void> {
  * warm. Resume recreates the page through the same path as Retry.
  */
 export async function pauseQwenVoice(): Promise<void> {
+	// Pause closes the page: the playing audio is gone and the queue stops.
+	stopRunner();
+	useVoiceStore.getState().clearQueue();
+	closeWindow(useVoiceStore.getState().active?.session_id ?? null);
 	const status = await bridge()?.pause();
 	if (status) useVoiceStore.getState().setRig(status);
 }
@@ -1230,6 +1378,12 @@ export async function resumeQwenVoice(): Promise<void> {
 
 /** Silence Qwen's own speech (the page's audio), not this app's. */
 export async function setQwenMuted(muted: boolean): Promise<void> {
+	// Muting silences what is owed: the waiting queue is cleared. The window
+	// stays open, so arrivals while muted take today's muted path ("Muted").
+	if (muted) {
+		stopRunner();
+		useVoiceStore.getState().clearQueue();
+	}
 	const status = await bridge()?.setMuted(muted);
 	if (status) useVoiceStore.getState().setRig(status);
 }
@@ -1313,8 +1467,40 @@ export const QwenVoiceController: FC = () => {
 			 */
 			const at = Date.parse(event.at);
 			const holder = useVoiceStore.getState().active?.session_id;
-			if (holder && effects.playback !== null)
-				useVoiceStore.getState().notePlayback(effects.playback, holder, now);
+			if (holder && effects.playback !== null) {
+				// A cancelled/ended event while a replacement is STARTING is the old
+				// audio's tail (BYOK emits the cancel inside `speak()`): ignore it for
+				// the runner and the store's card marks, unless it names the message
+				// this request is for (a same-id restart).
+				const replacing =
+					runner === "starting" &&
+					useVoiceStore.getState().speakRequest?.messageId !==
+						useVoiceStore.getState().playing?.messageId;
+				if (replacing && effects.playback !== "started") {
+					// The old playback's tail; its card was marked by its own id at press.
+				} else {
+					useVoiceStore.getState().notePlayback(effects.playback, holder, now);
+					if (effects.playback === "started") {
+						setRunner("playing");
+					} else if (runner === "playing" || runner === "idle") {
+						// The audio finished or was cut: the run moves on.
+						setRunner("idle");
+						void advanceQueue();
+					}
+				}
+			}
+			/*
+			 * THE PERSON TALKING STOPS EVERYTHING AND CLEARS THE WAITING QUEUE: the
+			 * microphone needs quiet, and the summaries owed are dropped ("Not
+			 * played") rather than read over them.
+			 */
+			if (effects.activity === "hearing") {
+				stopRunner();
+				useVoiceStore.getState().clearQueue();
+				// The one playing is cut; the store marks its card "stopped early"
+				// from the rig's own cancel, and the answering window closes.
+				closeWindow(holder ?? null);
+			}
 			/*
 			 * A LONG TAKE IS DROPPED BY THE VAD (BRIEF-1): the segment never
 			 * becomes a take, so the only evidence is its own duration against the
@@ -1357,7 +1543,10 @@ export const QwenVoiceController: FC = () => {
 			speakSink = null;
 			return;
 		}
-		speakSink = (source) => void speakSource(activeSessionId, source);
+		speakSink = (source) =>
+			source.kind === "message"
+				? void readAloud(activeSessionId, source.messageId)
+				: void speakSource(activeSessionId, source);
 		const lostToastId = `voice-stream-lost:${activeSessionId}`; // i18n: ignore a toast de-duplication id, never rendered
 		const handle = subscribeVoiceStream(
 			activeSessionId,
@@ -1384,6 +1573,8 @@ export const QwenVoiceController: FC = () => {
 			handle.dispose();
 			dismissToast(lostToastId);
 			speakSink = null;
+			stopRunner();
+			useVoiceStore.getState().clearQueue();
 			resetTurnFlight(activeSessionId);
 		};
 	}, [status.enabled, activeSessionId]);

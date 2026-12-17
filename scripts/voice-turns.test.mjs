@@ -171,7 +171,18 @@ test("R5-M1: several takes each bind only to their own message", () => {
 	assert.deepEqual(spoken, [{ kind: "message", messageId: "m-b" }]);
 	assert.deepEqual(state.takes, ["take-a"], "take-a is still its own");
 	// A typed turn in between is not take-a's.
-	const typed = run([start, said("m-typed"), end], state);
+	const typed = run(
+		[
+			event({
+				type: "message_start",
+				message: { id: "typed-user", role: "user", content: "Typed." },
+			}),
+			start,
+			said("m-typed"),
+			end,
+		],
+		state,
+	);
 	assert.deepEqual(typed.spoken, []);
 	const a = run([spoke("take-a"), start, said("m-a"), end], typed.state);
 	assert.deepEqual(a.spoken, [{ kind: "message", messageId: "m-a" }]);
@@ -438,7 +449,21 @@ test("U3: an interrupted turn is not spoken, and the take is consumed", () => {
 		assert.equal(state.answering, false, "the binding is consumed");
 		assert.deepEqual(state.takes, [], "nothing carries to the next turn");
 		// The next typed turn is still silent.
-		assert.deepEqual(run([start, said("m2"), end], state).spoken, []);
+		assert.deepEqual(
+			run(
+				[
+					event({
+						type: "message_start",
+						message: { id: "typed-user", role: "user", content: "Typed." },
+					}),
+					start,
+					said("m2"),
+					end,
+				],
+				state,
+			).spoken,
+			[],
+		);
 	}
 	// A message that itself stopped short is not the answer either.
 	const cut = event({
@@ -953,9 +978,13 @@ test("R3-M1: a resume replays the spoken turn's answer once; a later typed turn 
 							cold: false,
 						}),
 					},
-					// Live, after the resume: a TYPED turn.
-					evt(11, { type: "agent_start" }),
-					evt(12, {
+					// Live, after the resume: a TYPED turn (its own user row first).
+					evt(11, {
+						type: "message_start",
+						message: { id: "typed-user", role: "user", content: "Typed." },
+					}),
+					evt(12, { type: "agent_start" }),
+					evt(13, {
 						type: "message_end",
 						message: {
 							id: "m-typed",
@@ -963,7 +992,7 @@ test("R3-M1: a resume replays the spoken turn's answer once; a later typed turn 
 							content: [{ type: "text", text: "Typed reply." }],
 						},
 					}),
-					evt(13, { type: "agent_end" }),
+					evt(14, { type: "agent_end" }),
 				],
 	);
 	// The take was armed before the turn started (the controller arms at send).
@@ -987,8 +1016,8 @@ test("R3-M1: a resume replays the spoken turn's answer once; a later typed turn 
 	);
 	assert.equal(
 		rig.inputs.filter((i) => i.kind === "event").length,
-		7,
-		"message_start@6, agent_start@7, the 2 replayed, the 3 live",
+		8,
+		"message_start@6, agent_start@7, the 2 replayed, the 4 live",
 	);
 	rig.dispose();
 });
@@ -1261,11 +1290,18 @@ async function liveRig() {
 const DROP = { kind: "error", status: 503 };
 const TYPED_ANSWER = "m-typed";
 const spokeOnly = (id) => [{ kind: "message", messageId: id }];
+/** The user row a person's typed message mints: not one of this window's takes. */
+const typedMessage = (rig, epoch, seq, id = "typed-user") =>
+	rig.event(epoch, seq, {
+		type: "message_start",
+		message: { id, role: "user", content: [{ type: "text", text: "Typed." }] },
+	});
 /** A whole typed turn (nobody spoke into it) on `epoch` from `seq`. */
 const typedTurn = (rig, epoch, seq, id = TYPED_ANSWER) => [
-	rig.event(epoch, seq, { type: "agent_start" }),
-	rig.said(epoch, seq + 1, id),
-	rig.event(epoch, seq + 2, { type: "agent_end" }),
+	typedMessage(rig, epoch, seq),
+	rig.event(epoch, seq + 1, { type: "agent_start" }),
+	rig.said(epoch, seq + 2, id),
+	rig.event(epoch, seq + 3, { type: "agent_end" }),
 ];
 /** A spoken turn: the take's message, then its answer, then the end. */
 const spokenTurn = (rig, epoch, seq, answer, take = "take-1") => [

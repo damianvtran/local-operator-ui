@@ -728,7 +728,10 @@ test("checking the provider is the neutral 'starting' word, not an error", async
 	});
 	await flush();
 	assert.notEqual(chipText(), "Voice error");
-	assert.equal(window.document.querySelector("[data-voice-action]"), null);
+	assert.equal(
+		Boolean(window.document.querySelector("[data-voice-action]")),
+		false,
+	);
 });
 
 test("the view model keeps a provider state's action, and a plain rig error keeps Try again", () => {
@@ -838,7 +841,10 @@ test("cut short shows after a cut reply, and the next take retires it", async ()
 		useVoiceStore.getState().noteTake(AT, "and the tests", spokeAt + 1000);
 	});
 	await flush();
-	assert.equal(window.document.querySelector("[data-voice-cut]"), null);
+	assert.equal(
+		Boolean(window.document.querySelector("[data-voice-cut]")),
+		false,
+	);
 });
 
 test("an uncut reply leaves no cut chip", async () => {
@@ -855,7 +861,10 @@ test("an uncut reply leaves no cut chip", async () => {
 		});
 	});
 	await flush();
-	assert.equal(window.document.querySelector("[data-voice-cut]"), null);
+	assert.equal(
+		Boolean(window.document.querySelector("[data-voice-cut]")),
+		false,
+	);
 });
 
 /* -------------------------------------------------------------------------- */
@@ -1086,7 +1095,7 @@ test("History shows the whole reply on its own lines, and notes the audio cut on
 		"the row holds full_text verbatim, not the spoken text",
 	);
 	assert.doesNotMatch(row.textContent, /Hook When it runs PreToolUse/);
-	assert.equal(row.querySelector("[data-voice-story-cut]"), null);
+	assert.equal(Boolean(row.querySelector("[data-voice-story-cut]")), false);
 
 	await act(async () => {
 		useVoiceStore.setState({ story: [exchange({ truncated: true })] });
@@ -1439,7 +1448,10 @@ test("U6: Escape closes History from anywhere in the composer, not only the band
 		);
 	});
 	await flush();
-	assert.equal(window.document.querySelector("[data-voice-history]"), null);
+	assert.equal(
+		Boolean(window.document.querySelector("[data-voice-history]")),
+		false,
+	);
 });
 
 /* -------------------------------------------------------------------------- */
@@ -1468,7 +1480,10 @@ const story = [
 test("the history panel is collapsed until its toggle is pressed", async () => {
 	await mountStrip();
 	await voiceReady();
-	assert.equal(window.document.querySelector("[data-voice-history]"), null);
+	assert.equal(
+		Boolean(window.document.querySelector("[data-voice-history]")),
+		false,
+	);
 	const toggle = window.document.querySelector("[data-voice-history-toggle]");
 	assert.equal(toggle?.getAttribute("aria-expanded"), "false");
 	await act(async () => {
@@ -1522,7 +1537,10 @@ test("Escape closes the panel and returns focus to its toggle", async () => {
 		);
 	});
 	await flush();
-	assert.equal(window.document.querySelector("[data-voice-history]"), null);
+	assert.equal(
+		Boolean(window.document.querySelector("[data-voice-history]")),
+		false,
+	);
 	assert.equal(
 		window.document.activeElement,
 		window.document.querySelector("[data-voice-history-toggle]"),
@@ -1760,7 +1778,10 @@ test("a fresh ready rig connects neutrally; past the grace it offers Retry; stop
 	 * lit - and the lit wave is the way back in, not a second action here.
 	 */
 	assert.equal(chipText(), "Voice idle");
-	assert.equal(window.document.querySelector("[data-voice-action]"), null);
+	assert.equal(
+		Boolean(window.document.querySelector("[data-voice-action]")),
+		false,
+	);
 });
 
 test("paused: the chip says Paused and its control is Resume", async () => {
@@ -1961,7 +1982,10 @@ test("SWITCH: with the switch off the wave button does not render", async () => 
 			);
 		});
 		await flush();
-		assert.equal(window.document.querySelector("[data-voice-toggle]"), null);
+		assert.equal(
+			Boolean(window.document.querySelector("[data-voice-toggle]")),
+			false,
+		);
 	} finally {
 		useVoiceSwitchStore.setState({ enabled: true });
 	}
@@ -2003,7 +2027,7 @@ test("History: a summary row shows the summary, a link to the full reply and Rep
 	const link = row.querySelector("[data-voice-story-link]");
 	assert.equal(link.textContent.trim(), "Full reply in chat ↑");
 	assert.ok(row.querySelector("[data-voice-story-replay]"));
-	assert.equal(row.querySelector("[data-voice-story-cut]"), null);
+	assert.equal(Boolean(row.querySelector("[data-voice-story-cut]")), false);
 
 	// The link asks the transcript to show THIS message, once per press.
 	await act(async () => {
@@ -2048,8 +2072,15 @@ test("History: a reply row (fallback, or an older server) is the full-reply rend
 			row.querySelector(".whitespace-pre-line").textContent,
 			REPLY_FULL,
 		);
-		assert.equal(row.querySelector("[data-voice-story-link]"), null);
-		assert.equal(row.querySelector("[data-voice-story-replay]"), null);
+		assert.equal(Boolean(row.querySelector("[data-voice-story-link]")), false);
+		// A reply row WITH a message now carries Replay; one with no message
+		// (an older server, no summary card) has nothing to replay.
+		const expectReplay =
+			!("messageId" in patch) || patch.messageId !== undefined;
+		assert.equal(
+			Boolean(row.querySelector("[data-voice-story-replay]")),
+			expectReplay,
+		);
 	}
 });
 
@@ -2123,19 +2154,33 @@ const spokenFrom = (source, patch = {}) =>
 		...patch,
 	});
 
-test("the block: voice off, or a message this window never spoke, is 'Spoken summary' with no control", async () => {
+test("the block: voice off keeps Replay drawn and inert with the note; a message never spoken still offers Replay", async () => {
 	let block = await mountBlock();
 	assert.equal(block.getAttribute("data-spoken-summary"), "static");
 	assert.match(block.textContent, /Spoken summary/);
 	assert.match(block.textContent, /Use SessionStart/);
-	assert.equal(block.querySelector("[data-spoken-control]"), null);
+	// Voice off: the button is drawn but inert, and the note says how to replay.
+	const inert = block.querySelector("[data-spoken-control]");
+	assert.ok(inert, "Replay stays visible");
+	assert.equal(inert.getAttribute("aria-disabled"), "true");
+	assert.match(block.textContent, /Voice is off\. Turn it on to replay\./);
+	assert.match(
+		inert.getAttribute("aria-label"),
+		/Voice is off\. Turn it on to replay\./,
+	);
 	assert.equal(block.getAttribute("aria-label"), "Spoken summary");
 
-	// Voice on, but this window never spoke the message (an older turn).
+	// Voice on, but this window never spoke the message (an older turn): Replay
+	// is offered - the press asks the server for its words again.
 	await voiceReady();
 	block = await mountBlock();
 	assert.equal(block.getAttribute("data-spoken-summary"), "static");
-	assert.equal(block.querySelector("[data-spoken-control]"), null);
+	assert.equal(
+		block
+			.querySelector('[data-spoken-control="replay"]')
+			?.getAttribute("aria-disabled"),
+		null,
+	);
 });
 
 test("the block: spoken, cut, stopped early and muted each say so, and offer the right control", async () => {
@@ -2168,10 +2213,13 @@ test("the block: spoken, cut, stopped early and muted each say so, and offer the
 	assert.equal(block.getAttribute("data-spoken-summary"), "muted");
 	assert.match(block.textContent, /Not spoken \(muted\)/);
 	assert.ok(block.querySelector('[data-spoken-control="play"]'));
-	assert.equal(block.querySelector('[data-spoken-control="replay"]'), null);
+	assert.equal(
+		Boolean(block.querySelector('[data-spoken-control="replay"]')),
+		false,
+	);
 });
 
-test("the block: speaking says so, with no control, and a streaming paragraph is 'To be spoken'", async () => {
+test("the block: speaking says so, with Replay pressable (barge-in), and a streaming paragraph is 'To be spoken'", async () => {
 	await voiceReady();
 	await act(async () => {
 		spokenFrom("summary");
@@ -2180,9 +2228,10 @@ test("the block: speaking says so, with no control, and a streaming paragraph is
 	let block = await mountBlock();
 	assert.equal(block.getAttribute("data-spoken-summary"), "speaking");
 	assert.equal(block.textContent.trim().startsWith("Speaking"), true);
-	// Replay stays MOUNTED (so a keyboard press keeps its focus) but waits.
-	const waiting = block.querySelector('[data-spoken-control="replay"]');
-	assert.equal(waiting?.getAttribute("aria-disabled"), "true");
+	// Replay is never disabled for being busy: a press stops this one and plays
+	// the pressed message, and its name says so.
+	const pressable = block.querySelector('[data-spoken-control="replay"]');
+	assert.equal(pressable?.getAttribute("aria-disabled"), null);
 
 	await act(async () => {
 		useVoiceStore.setState({ spoken: {}, lastSpoken: null, activity: null });
@@ -2278,9 +2327,14 @@ test("the fallback footnote: a cut reply says so under the reply, with Replay", 
 	const note = window.document.querySelector("[data-spoken-reply-note]");
 	assert.match(note.textContent, /Spoken aloud: first part only/);
 	assert.ok(note.querySelector('[data-spoken-control="replay"]'));
+	// An uncut reply spoken from its own text keeps the note (now "Spoken
+	// aloud") with its Replay: it has no summary card to carry one.
 	await act(async () => spokenFrom("reply", { truncated: false }));
 	await flush();
-	assert.equal(window.document.querySelector("[data-spoken-reply-note]"), null);
+	const plain = window.document.querySelector("[data-spoken-reply-note]");
+	assert.ok(plain);
+	assert.match(plain.textContent, /Spoken aloud/);
+	assert.ok(plain.querySelector('[data-spoken-control="replay"]'));
 });
 
 test("the strip: Replay sits left of Pause, shows the summary at rest, and goes with the next take", async () => {
@@ -2334,7 +2388,10 @@ test("the cut chip follows the server's cut for a summary too, and a normal summ
 		spokenFrom("summary", { at: Date.now() - 4000 });
 	});
 	await flush();
-	assert.equal(window.document.querySelector("[data-voice-cut]"), null);
+	assert.equal(
+		Boolean(window.document.querySelector("[data-voice-cut]")),
+		false,
+	);
 	await act(async () => spokenFrom("summary", { truncated: true }));
 	await flush();
 	assert.ok(window.document.querySelector("[data-voice-cut]"));
@@ -2418,11 +2475,12 @@ test("U2: a Replay's block runs Speaking, then Spoken aloud only once the audio 
 	// The rig has the words and has not answered: Speaking, Replay waiting.
 	assert.deepEqual(states, ["static", "speaking"]);
 	assert.equal(asked.length, 1);
+	// Busy is a barge-in, not a wait: the button stays pressable.
 	assert.equal(
 		window.document
 			.querySelector("[data-spoken-control]")
 			?.getAttribute("aria-disabled"),
-		"true",
+		null,
 	);
 	await act(async () => release({ spoken: true }));
 	await flush();
@@ -2546,7 +2604,9 @@ test("one rule: while MUTED all three say Play, and pressing unmutes, then speak
 				: surface === "history"
 					? entry.history()
 					: (await mountBlock()).querySelector("[data-spoken-control]");
-		assert.equal(control.getAttribute("aria-label"), "Play", surface);
+		// The block's button names what it replays; the strip and History stay the
+		// bare word.
+		assert.match(control.getAttribute("aria-label"), /^Play/, surface);
 		assert.equal(control.getAttribute("aria-disabled"), null, surface);
 		await click(control);
 		await flush();
@@ -2614,7 +2674,9 @@ async function mutedWithControl(surface) {
 		await act(async () => spokenFrom("reply", { truncated: true }));
 	const control = await REPLAY_SURFACES[surface]();
 	assert.ok(control, `${surface}: offered`);
-	assert.equal(control.getAttribute("aria-label"), "Play", surface);
+	// The block's button names what it replays; the strip and History stay the
+	// bare word.
+	assert.match(control.getAttribute("aria-label"), /^Play/, surface);
 	return { rig, control };
 }
 
@@ -2704,7 +2766,7 @@ test("a press whose unmute lands after the page paused speaks nothing and releas
 	assert.equal(rig.said.length, 1);
 });
 
-test("one rule: while anything is being said or asked, all three wait, mounted, and a press does nothing", async () => {
+test("one rule: a press while something is said or asked is a barge-in - Replay stays pressable everywhere", async () => {
 	for (const busy of [
 		() => useVoiceStore.getState().setActivity("speaking"),
 		() => useVoiceStore.getState().setActivity("hearing"),
@@ -2724,21 +2786,12 @@ test("one rule: while anything is being said or asked, all three wait, mounted, 
 		// One root at a time: the strip and History first, the block after.
 		for (const control of [entry.strip(), entry.history()]) {
 			assert.ok(control, "stays mounted");
-			assert.equal(control.getAttribute("aria-disabled"), "true");
-			await click(control);
+			assert.equal(control.getAttribute("aria-disabled"), null);
 		}
 		const block = await mountBlock();
 		const own = block.querySelector("[data-spoken-control]");
 		assert.ok(own, "stays mounted");
-		assert.equal(own.getAttribute("aria-disabled"), "true");
-		await click(own);
-		await flush();
-		assert.equal(
-			window.__voiceTextCalls.length,
-			0,
-			"no second take over a busy one",
-		);
-		assert.equal(said.length, 0);
+		assert.equal(own.getAttribute("aria-disabled"), null);
 		await act(async () => {
 			useVoiceStore.setState({
 				activity: null,
@@ -2750,6 +2803,25 @@ test("one rule: while anything is being said or asked, all three wait, mounted, 
 			});
 		});
 	}
+});
+
+test("Replay on another message while one plays says it stops the one now speaking", async () => {
+	await voiceReady();
+	await spokenEarlier();
+	// Another message is what is playing now; this block's Replay is a barge-in.
+	await act(async () => {
+		useVoiceStore.getState().setActivity("speaking");
+		useVoiceStore.setState({
+			lastSpoken: {
+				...useVoiceStore.getState().lastSpoken,
+				messageId: "other-msg",
+			},
+		});
+	});
+	const block = await mountBlock();
+	const own = block.querySelector("[data-spoken-control]");
+	assert.equal(own.getAttribute("aria-disabled"), null);
+	assert.match(own.getAttribute("aria-label"), /Stops the one now speaking/);
 });
 
 test("m2/U4: Replay keeps its focus when pressed, and the block's label is one polite live region", async () => {
@@ -2766,7 +2838,8 @@ test("m2/U4: Replay keeps its focus when pressed, and the block's label is one p
 	const after = window.document.querySelector("[data-spoken-control]");
 	assert.equal(after, replay, "the same element: not unmounted by the press");
 	assert.equal(window.document.activeElement, replay, "and still focused");
-	assert.equal(after.getAttribute("aria-disabled"), "true");
+	// Busy is a barge-in now, so the button is not disabled.
+	assert.equal(after.getAttribute("aria-disabled"), null);
 	// The label is a status region (`<output>`), and says what is happening.
 	const live = block.querySelector("output");
 	assert.match(live.textContent, /Speaking/);
