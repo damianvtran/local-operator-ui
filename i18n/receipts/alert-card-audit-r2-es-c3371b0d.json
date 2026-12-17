@@ -1,0 +1,41 @@
+{
+	"auditor": "i18n-auditor",
+	"model": "google/gemini",
+	"instance": "alert-card-audit-r2-es-c3371b0d",
+	"locale": "es",
+	"namespace": "ui.teamBridge.alerts",
+	"date": "2026-12-17",
+	"base_head": "b617cd9d12d7c9b022bdcef5645d1b43f0730fe5",
+	"head": "441fc11b608a2c2fff23f92d411f1e0ed7f6f547",
+	"translator_instance": "d1d2ba7f-23d8-4960-845f-d94866d292e8",
+	"prior_audit_instance": "alert-card-audit-es-c3371b0d",
+	"status": "passed",
+	"sha256": {
+		"es": "81ebaa67735b64715b14fc64bcb4d3ab043d82a0d0daa236c2fd82102ec4dbb4",
+		"en": "96b80e455d99adbee0b898582165306fdea879a867ced9f209dd625037917eb0"
+	},
+	"context_sha256": "b9431c2c05aae85ee104344fd07ee37a95c252943f32989e48cbde3419a36481",
+	"references": {
+		"repo": "local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary": "i18n/glossary.md",
+		"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+		"style_guide": "i18n/style-guides/es.md",
+		"style_guide_sha256": "77b9227213802d14c74d4298d6b346ad842bbf2a5ca3b9d46fc6144430d26c3e"
+	},
+	"scope": "Wave 2 independent delta verification of claim.resolved_unreported (b617cd9d12..441fc11b60); all 39 other keys verified byte-identical to Wave 1.",
+	"audited_keys": [
+		"ui.teamBridge.alerts.batch_count",
+		"ui.teamBridge.alerts.details_show_all",
+		"ui.teamBridge.alerts.details_show_labels",
+		"ui.teamBridge.alerts.details_show_body",
+		"ui.teamBridge.alerts.details_hide",
+		"ui.teamBridge.alerts.incident_id_label",
+		"ui.teamBridge.alerts.claim.resolved_unreported"
+	],
+	"checks": [
+		"Verified Wave 1 MAJOR fix on ui.teamBridge.alerts.claim.resolved_unreported -> 'Resuelta · respondedor no indicado' (unambiguous neutral Spanish, matches repo 'No indicado' precedent, 34 chars).",
+		"Verified all 39 other keys byte-identical to Wave 1, NFC normalization, zero manual bidi controls, key parity (40/40), 107/107 i18n unit tests, and generate/check-duplicates/context-parity gates."
+	],
+	"findings": []
+}
