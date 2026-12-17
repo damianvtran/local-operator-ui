@@ -7,22 +7,10 @@ import { JSDOM } from "jsdom";
 import React, { act } from "react";
 
 /*
- * THE ACTIVE CUE'S TIMING — when a read runs relative to the scroll stream.
- *
- * The cue's contract is "exactly one active mark whenever the reader is at
- * rest", and the failure UX round 1 found (N1) was a read timed wrong rather
- * than answered wrong: one -1600 px wheel left the cue null for the whole rest
- * window while a fresh read of the SAME settled state found a checkpoint
- * (`u0188`, on the 402-mark fixture). A claim about WHEN a read happens can
- * only be pinned where the clock is controllable, so the hook is driven
- * through a real client render under node's mock timers: `window`'s rAF and
- * timers are routed to `globalThis`, whose are mocked, and every rect is
- * stubbed by the case because jsdom has no layout.
- *
- * The first case is the regression itself and fails on the pre-N1 wiring (it
- * had no trailing read, so the settled state was never read and the cue stayed
- * null); the other two pin the halves that keep it honest - the leading read
- * during a gesture, and the effect's own re-read when a page lands without one.
+ * Drive the real hook and jump under React with a controlled frame clock.
+ * jsdom has no layout: each case supplies the scroll box and record rects.
+ * Read every frame, not just the settled result: a transient blank or rewind
+ * between two correct endpoints is precisely the regression.
  */
 
 const bundle = await build({
@@ -30,6 +18,7 @@ const bundle = await build({
 		contents: `
 			import { createElement, useRef } from "react";
 			import { useActiveCheckpoint } from "./src/renderer/src/features/chat/canonical/use-active-checkpoint";
+			export { jumpToEntry } from "./src/renderer/src/features/chat/canonical/reveal-record";
 			export { ACTIVE_CUE_SETTLE_MS } from "./src/renderer/src/features/chat/canonical/use-active-checkpoint";
 			/*
 			 * The probe: the region div carries the row elements the hook
@@ -96,7 +85,9 @@ const bundlePath = new URL(
 	import.meta.url,
 );
 await writeFile(bundlePath, bundle.outputFiles[0].text);
-const { Harness, ACTIVE_CUE_SETTLE_MS } = await import(bundlePath.href);
+const { Harness, ACTIVE_CUE_SETTLE_MS, jumpToEntry } = await import(
+	bundlePath.href
+);
 await unlink(bundlePath);
 const { createRoot } = await import("react-dom/client");
 
@@ -143,7 +134,19 @@ async function mountCue({ rows, checkpoints, virtualModel = null }) {
 	window.setTimeout = (...args) => globalThis.setTimeout(...args);
 	window.clearTimeout = (...args) => globalThis.clearTimeout(...args);
 	const originals = new Map();
+	let resize;
 	const shims = {
+		ResizeObserver: class {
+			constructor(callback) {
+				this.callback = callback;
+			}
+			observe(element) {
+				if (element.hasAttribute("data-region")) resize = this.callback;
+			}
+			disconnect() {
+				resize = undefined;
+			}
+		},
 		window,
 		document: window.document,
 		IS_REACT_ACT_ENVIRONMENT: true,
@@ -211,6 +214,10 @@ async function mountCue({ rows, checkpoints, virtualModel = null }) {
 	setScroll({ scrollTop: 300, scrollHeight: 1000, clientHeight: 300 });
 	return {
 		latest: () => latest,
+		resize: () =>
+			act(async () => {
+				resize();
+			}),
 		region,
 		setScroll,
 		/** Stub every named row's top (the region's own top is 0). */
@@ -222,9 +229,15 @@ async function mountCue({ rows, checkpoints, virtualModel = null }) {
 				element.getBoundingClientRect = () => rect(top);
 			}
 		},
-		scroll: () => {
-			region.dispatchEvent(new window.Event("scroll"));
-		},
+		frame: (t) =>
+			act(async () => {
+				region.dispatchEvent(new window.Event("scroll"));
+				t.mock.timers.tick(16);
+			}),
+		layout: () =>
+			act(async () => {
+				region.dispatchEvent(new window.Event("lo:transcript-layout"));
+			}),
 		reRender: async (nextRows, nextCheckpoints) => {
 			await render(nextRows, nextCheckpoints);
 		},
@@ -256,9 +269,7 @@ test("offscreen checkpoint predecessor remains active in an answer-only virtual 
 	});
 	try {
 		cue.setTops({ u1: 0, a1: 60, u2: 200, a2: 300 });
-		cue.scroll();
-		t.mock.timers.tick(16);
-		await cue.flush();
+		await cue.frame(t);
 		assert.equal(
 			cue.latest().activeId,
 			"u1",
@@ -280,6 +291,33 @@ test("offscreen checkpoint predecessor remains active in an answer-only virtual 
 		);
 		assert.equal(cue.latest().activeId, "u2");
 		assert.deepEqual([...cue.latest().loadedIds], ["u1", "a1", "u2", "a2"]);
+		// A fast scroll can outrun the mounted window for a frame. Neither
+		// an empty window nor a lone distant pin is the new reading position.
+		delete answer.dataset.loEntryKey;
+		await cue.frame(t);
+		assert.equal(cue.latest().activeId, "u2");
+		const pin = document.createElement("div");
+		pin.dataset.loEntryKey = "a1";
+		virtualModel.current.entryIds.set("a1", ["a1"]);
+		region.append(pin);
+		pin.getBoundingClientRect = () => ({ ...rect(1200), bottom: 1400 });
+		await cue.frame(t);
+		assert.equal(cue.latest().activeId, "u2");
+		// The pin can even be visible without representing the spacer at the line.
+		const spacer = document.createElement("div");
+		spacer.dataset.loTranscriptSpacer = "";
+		pin.before(spacer);
+		pin.getBoundingClientRect = () => ({ ...rect(260), bottom: 300 });
+		await cue.layout();
+		assert.equal(cue.latest().activeId, "u2");
+		spacer.remove();
+		pin.getBoundingClientRect = () => ({ ...rect(0), bottom: 300 });
+		await cue.layout();
+		assert.equal(
+			cue.latest().activeId,
+			"u1",
+			"a real layout immediately takes over",
+		);
 	} finally {
 		await cue.close();
 	}
@@ -297,21 +335,19 @@ test("a pull that ends on a transient re-reads once the scroll goes idle (N1)", 
 		 * (top + the fade depth, design round 1's D1 moved it there) at the
 		 * moment the leading read runs - the live repro's null at +103 ms.
 		 */
-		cue.setTops({ u1: 26, u2: 40, u3: 300 });
-		cue.scroll();
-		t.mock.timers.tick(16);
-		await cue.flush();
+		cue.setTops({ u1: 26, u2: 240, u3: 300 });
+		await cue.frame(t);
 		assert.equal(
 			cue.latest().activeId,
-			null,
-			"the leading read sees the transient",
+			"u1",
+			"the leading read keeps the visible prompt lit",
 		);
 		/*
 		 * The walk's page lands and the reader-position compensation settles
 		 * the DOM - with NO further scroll event. The trailing read is the
 		 * only one left, and it is what the pre-N1 wiring lacked.
 		 */
-		cue.setTops({ u1: 40, u2: -25, u3: 300 });
+		cue.setTops({ u1: -240, u2: -25, u3: 300 });
 		await act(async () => {
 			t.mock.timers.tick(ACTIVE_CUE_SETTLE_MS);
 		});
@@ -326,30 +362,224 @@ test("a pull that ends on a transient re-reads once the scroll goes idle (N1)", 
 	}
 });
 
-test("the reading line sits at the fade depth, so a landed target is the active tick (issue #680, D1)", async (t) => {
+test("padding and fractional movement around a jump inset never blank or rewind the cue", async (t) => {
 	t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
 	const cue = await mountCue({
 		rows: [row("u1"), row("u2")],
 		checkpoints: [user("u1"), user("u2")],
 	});
 	try {
-		/*
-		 * A jump lands its target's top at scrollport top + the fade depth
-		 * (`JUMP_ANCHOR_INSET_PX` = `TRANSCRIPT_TOP_FADE_PX`); the line must count
-		 * a row there as crossed, or the rail lights the tick BEFORE the target
-		 * (design round 1's correction to D1).
-		 */
-		cue.setTops({ u1: 24, u2: 300 });
-		cue.scroll();
-		t.mock.timers.tick(16);
-		await cue.flush();
-		assert.equal(cue.latest().activeId, "u1", "a row at the inset has crossed");
-		/* And the boundary really is the inset: two pixels lower is not crossed. */
-		cue.setTops({ u1: 26, u2: 300 });
-		cue.scroll();
-		t.mock.timers.tick(16);
-		await cue.flush();
-		assert.equal(cue.latest().activeId, null, "26px is past the line");
+		for (const scrollTop of [0, 2, 3, 12, 24, 35]) {
+			cue.setScroll({ scrollTop, scrollHeight: 900, clientHeight: 300 });
+			cue.setTops({ u1: 59 - scrollTop, u2: 600 - scrollTop });
+			await cue.frame(t);
+			assert.equal(cue.latest().activeId, "u1", `padding at ${scrollTop}`);
+		}
+		cue.region.scrollTop = 300;
+		for (const top of [24, 25.25, 24.5, 26, 24]) {
+			cue.setTops({ u1: -300, u2: top });
+			await cue.frame(t);
+			assert.equal(cue.latest().activeId, "u2", `prompt at ${top}`);
+		}
+	} finally {
+		await cue.close();
+	}
+});
+
+test("both renderers hand off at the prompt, not its slot padding, with stable fractional ties", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+	const ids = ["u1", "a1", "u2", "a2", "u3"];
+	const model = {
+		enabled: true,
+		entryIds: new Map(ids.map((id) => [id, [id]])),
+		order: new Map(ids.map((id, index) => [id, index])),
+	};
+	const cue = await mountCue({
+		rows: ids.map(row),
+		checkpoints: [user("u1"), user("u2"), user("u3")],
+		virtualModel: { current: model },
+	});
+	try {
+		const prompt = cue.region.querySelector("[data-record-id=u2]");
+		const slot = document.createElement("div");
+		slot.dataset.loEntryKey = "u2";
+		prompt.before(slot);
+		slot.append(prompt);
+		// The 300px scrollport reads at 150. A turn slot starts 32px
+		// before its user message, and can straddle that line by itself.
+		for (const [top, expected] of [
+			[170, "u1"],
+			[151, "u1"],
+			[149.75, "u1"],
+			[147, "u2"],
+			[150.25, "u2"],
+			[149.75, "u2"],
+			[153, "u1"],
+		]) {
+			slot.getBoundingClientRect = () => ({
+				...rect(top - 32),
+				bottom: top + 60,
+			});
+			cue.setTops({ u1: -300, u2: top, u3: 400 });
+			for (const enabled of [true, false, true]) {
+				model.enabled = enabled;
+				await cue.layout();
+				assert.equal(
+					cue.latest().activeId,
+					expected,
+					`top ${top}, window ${enabled}`,
+				);
+			}
+		}
+	} finally {
+		await cue.close();
+	}
+});
+
+test("resizing the scrollport changes the reading point without a scroll or a new page", async () => {
+	const cue = await mountCue({
+		rows: [row("u1"), row("u2")],
+		checkpoints: [user("u1"), user("u2")],
+	});
+	try {
+		cue.setTops({ u1: -100, u2: 200 });
+		await cue.layout();
+		assert.equal(cue.latest().activeId, "u1");
+		cue.setScroll({ scrollTop: 300, scrollHeight: 1400, clientHeight: 500 });
+		await cue.resize();
+		assert.equal(cue.latest().activeId, "u2");
+		await cue.reRender([], []);
+		assert.equal(cue.latest().activeId, null, "no stale mark after a clear");
+	} finally {
+		await cue.close();
+	}
+});
+
+test("short turns advance in order through the last screen, not all at the bottom pin", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+	const ids = ["u1", "u2", "u3", "u4", "u5"];
+	const cue = await mountCue({
+		rows: ids.map(row),
+		checkpoints: ids.map(user),
+	});
+	try {
+		const frames = [];
+		for (const gap of [350, 220, 100, 4, 3, 2, 0, 3, 100, 220, 350]) {
+			cue.setScroll({
+				scrollTop: 900 - gap,
+				scrollHeight: 1600,
+				clientHeight: 700,
+			});
+			cue.setTops({
+				u1: -900 + gap,
+				u2: -100 + gap,
+				u3: 120 + gap,
+				u4: 350 + gap,
+				u5: 580 + gap,
+			});
+			await cue.frame(t);
+			frames.push(cue.latest().activeId);
+		}
+		assert.deepEqual(frames, [
+			"u2",
+			"u3",
+			"u4",
+			"u5",
+			"u5",
+			"u5",
+			"u5",
+			"u5",
+			"u4",
+			"u3",
+			"u2",
+		]);
+	} finally {
+		await cue.close();
+	}
+});
+
+test("a real jump wins over the midpoint; scrolling up from it cannot skip forward", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+	const ids = ["u1", "u2", "u3", "u4", "u5"];
+	const cue = await mountCue({
+		rows: ids.map(row),
+		checkpoints: ids.map(user),
+	});
+	try {
+		const { region } = cue;
+		cue.setScroll({ scrollTop: 100, scrollHeight: 2400, clientHeight: 700 });
+		for (const [index, y] of [24, 824, 950, 1100, 1400].entries()) {
+			const el = region.querySelector(`[data-record-id=${ids[index]}]`);
+			el.getBoundingClientRect = () => ({
+				...rect(y - region.scrollTop),
+				height: 40,
+				bottom: y + 40 - region.scrollTop,
+			});
+		}
+		await act(async () => {
+			const pending = jumpToEntry(region, region, "u2");
+			// Two stable frames land the jump. Yield the landing guard to the reader.
+			t.mock.timers.tick(16);
+			await Promise.resolve();
+			t.mock.timers.tick(16);
+			assert.equal(await pending, "landed");
+			region.dispatchEvent(new window.Event("wheel"));
+			t.mock.timers.tick(ACTIVE_CUE_SETTLE_MS);
+		});
+		assert.equal(region.scrollTop, 800);
+		assert.equal(cue.latest().activeId, "u2");
+		const marks = [];
+		for (const delta of [-3, -70, 0, 3, 70, 150, 250, 350, -480]) {
+			region.scrollTop = 800 + delta;
+			await cue.frame(t);
+			marks.push(cue.latest().activeId);
+		}
+		assert.deepEqual(marks, [
+			"u2",
+			"u2",
+			"u2",
+			"u2",
+			"u2",
+			"u3",
+			"u4",
+			"u5",
+			"u1",
+		]);
+	} finally {
+		await cue.close();
+	}
+});
+
+test("a clamped jump in a non-scrolling conversation yields to a new user at the tail", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+	const cue = await mountCue({
+		rows: [row("u1"), row("u2")],
+		checkpoints: [user("u1"), user("u2")],
+	});
+	try {
+		cue.setScroll({ scrollHeight: 700, clientHeight: 700 });
+		cue.setTops({ u1: 50, u2: 300 });
+		// jsdom does not clamp writes to the scroll range like a browser.
+		Object.defineProperty(cue.region, "scrollTop", {
+			configurable: true,
+			get: () => 0,
+			set: () => {},
+		});
+		await cue.frame(t);
+		assert.equal(cue.latest().activeId, "u2");
+		await act(async () => {
+			const pending = jumpToEntry(cue.region, cue.region, "u1");
+			cue.region.dispatchEvent(new window.Event("wheel"));
+			t.mock.timers.tick(16);
+			assert.equal(await pending, "landed");
+		});
+		await cue.layout();
+		assert.equal(cue.latest().activeId, "u1");
+		await cue.reRender(
+			[row("u1"), row("u2"), row("u3")],
+			[user("u1"), user("u2"), user("u3")],
+		);
+		assert.equal(cue.latest().activeId, "u3");
 	} finally {
 		await cue.close();
 	}
@@ -363,15 +593,11 @@ test("during a gesture the leading read still tracks every frame", async (t) => 
 	});
 	try {
 		cue.setTops({ u1: -10, u2: 200 });
-		cue.scroll();
-		t.mock.timers.tick(16);
-		await cue.flush();
+		await cue.frame(t);
 		assert.equal(cue.latest().activeId, "u1", "one frame behind the event");
 		/* A second event mid-stream re-reads again, not only at the settle. */
-		cue.setTops({ u1: 30, u2: -5 });
-		cue.scroll();
-		t.mock.timers.tick(16);
-		await cue.flush();
+		cue.setTops({ u1: -210, u2: -5 });
+		await cue.frame(t);
 		assert.equal(
 			cue.latest().activeId,
 			"u2",
@@ -390,9 +616,7 @@ test("a page that lands without a scroll re-reads through the effect", async (t)
 	});
 	try {
 		cue.setTops({ u1: -50, u2: 200 });
-		cue.scroll();
-		t.mock.timers.tick(16);
-		await cue.flush();
+		await cue.frame(t);
 		assert.equal(cue.latest().activeId, "u1");
 		/*
 		 * A page arrives: the store grows, the loaded set is the effect's
@@ -421,7 +645,7 @@ test("at the scroller's bottom the last loaded checkpoint is active (the operato
 	try {
 		/*
 		 * The live repro's shape, from `rail-cue-probe` on the short-tail
-		 * fixture: the scroller rests at its bottom (0, span above negative),
+		 * fixture: the scroller rests at its bottom (scrollTop equals the span),
 		 * and the last checkpoint's row sits INSIDE the final viewport - the
 		 * read's `qn0002` at -32px while `qn0006` waited at +656 - so the line
 		 * rule alone resolves to the SECOND mark and the last four ticks are
@@ -429,9 +653,7 @@ test("at the scroller's bottom the last loaded checkpoint is active (the operato
 		 */
 		cue.setScroll({ scrollTop: 600, scrollHeight: 900, clientHeight: 300 });
 		cue.setTops({ u1: -580, u2: -32, u3: 656 });
-		cue.scroll();
-		t.mock.timers.tick(16);
-		await cue.flush();
+		await cue.frame(t);
 		assert.equal(
 			cue.latest().activeId,
 			"u3",
@@ -456,9 +678,7 @@ test("at the top the first loaded checkpoint is active", async (t) => {
 		 */
 		cue.setScroll({ scrollTop: 0, scrollHeight: 900, clientHeight: 300 });
 		cue.setTops({ u1: 59, u2: 300, u3: 900 });
-		cue.scroll();
-		t.mock.timers.tick(16);
-		await cue.flush();
+		await cue.frame(t);
 		assert.equal(cue.latest().activeId, "u1", "the first tick wins at the top");
 	} finally {
 		await cue.close();
@@ -474,9 +694,7 @@ test("mid-scroll the line rule holds, and a fraction short of an end still count
 	try {
 		cue.setScroll({ scrollTop: 300, scrollHeight: 900, clientHeight: 300 });
 		cue.setTops({ u1: -350, u2: -171, u3: 600 });
-		cue.scroll();
-		t.mock.timers.tick(16);
-		await cue.flush();
+		await cue.frame(t);
 		assert.equal(
 			cue.latest().activeId,
 			"u2",
@@ -485,16 +703,12 @@ test("mid-scroll the line rule holds, and a fraction short of an end still count
 		/* One pixel short of the bottom is the bottom (the epsilon's job). */
 		cue.setScroll({ scrollTop: 599, scrollHeight: 900, clientHeight: 300 });
 		cue.setTops({ u1: -580, u2: -32, u3: 656 });
-		cue.scroll();
-		t.mock.timers.tick(16);
-		await cue.flush();
+		await cue.frame(t);
 		assert.equal(cue.latest().activeId, "u3", "1px short of max is at bottom");
 		/* And one pixel short of the top is the top. */
 		cue.setScroll({ scrollTop: 1, scrollHeight: 900, clientHeight: 300 });
 		cue.setTops({ u1: 59, u2: 300, u3: 900 });
-		cue.scroll();
-		t.mock.timers.tick(16);
-		await cue.flush();
+		await cue.frame(t);
 		assert.equal(cue.latest().activeId, "u1", "1px short of 0 is at top");
 	} finally {
 		await cue.close();
@@ -510,9 +724,7 @@ test("a view pinned at the bottom keeps the arm across an append", async (t) => 
 	try {
 		cue.setScroll({ scrollTop: 600, scrollHeight: 900, clientHeight: 300 });
 		cue.setTops({ u1: -580, u2: -32, u3: 656 });
-		cue.scroll();
-		t.mock.timers.tick(16);
-		await cue.flush();
+		await cue.frame(t);
 		assert.equal(cue.latest().activeId, "u3");
 		/*
 		 * A live turn lands below while the view is pinned at the bottom: the
