@@ -134,13 +134,19 @@ export function useGuardWaitingCount(): number {
 	return guardWaitingViews(prompts.data ?? []).length;
 }
 
-export function useGuardStatus({ poll = true }: { poll?: boolean } = {}) {
+export function useGuardStatus({
+	poll = true,
+	refreshOnMount = false,
+}: { poll?: boolean; refreshOnMount?: boolean } = {}) {
 	const enabled = useGuardRoutes();
 	return useQuery<GuardStatus | null>({
 		queryKey: guardKeys.status,
 		enabled,
 		queryFn: async () =>
 			guardStatus(await desktopResult<unknown>({ op: "guard.status" })),
+		// A newly arrived offer must not rely on status cached for an old
+		// account or a previous offer. This is a local read, not another timer.
+		refetchOnMount: refreshOnMount ? "always" : true,
 		retry: false,
 		staleTime: poll ? 10_000 : Number.POSITIVE_INFINITY,
 		refetchInterval: enabled && poll ? GUARD_POLL_MS : false,

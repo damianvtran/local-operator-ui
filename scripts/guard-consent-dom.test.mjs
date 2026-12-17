@@ -123,6 +123,11 @@ const bundle = await build({
 			import { createElement } from "react";
 			export { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 			export { GuardPromptEntries } from "./src/renderer/src/features/guard/guard-prompt-entries";
+			export { GuardRequestNotice } from "./src/renderer/src/features/guard/guard-request-notice";
+			export { guardKeys } from "./src/renderer/src/features/guard/guard-hooks";
+			export { useSettingsDialogStore } from "./src/renderer/src/features/settings/settings-dialog-store";
+			export { radientUserKeys, beginRadientAuthoritySignOut, beginRadientAuthorityTransition, settleRadientAuthority } from "./src/renderer/src/shared/hooks/radient-account-authority";
+			export { suppressBrowserView } from "./src/renderer/src/shared/browser-view-policy";
 			export { GuardSettingsView, GuardNonTeamCardView, guardRevokeBody, guardIndicatorText, guardViewerRole } from "./src/renderer/src/features/guard/guard-settings-view";
 			export { useGuardStatus, useGuardNonTeamCard, useGuardRevoke, useGuardWaitingCount } from "./src/renderer/src/features/guard/guard-hooks";
 			export { guardPromptView, guardShareRequest, guardWaitingViews, guardApplyRequest, guardSettingsRoute } from "./src/renderer/src/features/guard/guard-prompt-model";
@@ -174,6 +179,14 @@ const {
 	QueryClient,
 	QueryClientProvider,
 	GuardPromptEntries,
+	GuardRequestNotice,
+	guardKeys,
+	useSettingsDialogStore,
+	radientUserKeys,
+	beginRadientAuthoritySignOut,
+	beginRadientAuthorityTransition,
+	settleRadientAuthority,
+	suppressBrowserView,
 	GuardSettingsView,
 	guardRevokeBody,
 	guardIndicatorText,
@@ -388,6 +401,177 @@ async function press(key) {
 	await settle();
 }
 const GUARD_PLANE = { approvals: 1, guard: 1 };
+
+/* ------------------------------------------- passive Team request notice */
+const requestNotice = () => q('[data-testid="guard-request-notice"]');
+const waitingStatus = (over = {}) =>
+	status({
+		badge: "waiting",
+		orgs: [
+			org({
+				state: "waiting",
+				prompt: {
+					approval_id: ID,
+					collection_rev: 3,
+					reason: "new_org",
+					widening: false,
+					asked_scopes: ["decisions", "task_time"],
+					grant_scopes: ["decisions", "task_time"],
+				},
+				...over,
+			}),
+		],
+	});
+async function noticeHost(blocked = false) {
+	script = {
+		capabilities: caps(GUARD_PLANE),
+		"approvals.list": list(guardRow()),
+		"guard.status": ok(waitingStatus()),
+	};
+	await render(createElement(GuardRequestNotice, { blocked }));
+}
+async function identify(id) {
+	await act(async () => {
+		client.setQueryData(radientUserKeys.user(), { account: { id } });
+	});
+	await settle();
+}
+async function pollNotice(...rows) {
+	script["approvals.list"] = list(...rows);
+	await act(async () => {
+		await client.invalidateQueries({ queryKey: meshApprovalKeys.approvals });
+	});
+	await settle();
+}
+
+test("Guard notice waits for identity and onboarding, yields to overlays and leaves focus and the question intact on Later", async () => {
+	await noticeHost(true);
+	const draft = document.createElement("input");
+	document.body.append(draft);
+	draft.focus();
+	assert.equal(requestNotice(), null);
+	await identify("member-one");
+	assert.equal(requestNotice(), null);
+	await act(async () =>
+		root.render(
+			createElement(
+				QueryClientProvider,
+				{ client },
+				createElement(GuardRequestNotice, { blocked: false }),
+			),
+		),
+	);
+	await until(requestNotice, "pending Guard notice");
+	assert.equal(document.activeElement, draft);
+	assert.equal(requestNotice().querySelector("bdi").textContent, "Acme");
+	assert.ok(requestNotice().closest('[aria-live="polite"]'));
+	assert.equal(requestNotice().querySelectorAll("button").length, 2);
+	assert.equal(q('[role="dialog"]'), null);
+	let release;
+	await act(async () => {
+		release = suppressBrowserView("dialog:settings");
+	});
+	assert.equal(requestNotice(), null);
+	await act(async () => release());
+	await until(requestNotice, "resumed notice");
+	await click(requestNotice().querySelector("button"));
+	await pollNotice(guardRow());
+	assert.equal(requestNotice(), null);
+	assert.equal(useSettingsDialogStore.getState().open, false);
+	assert.equal(
+		guardWaitingViews(client.getQueryData(meshApprovalKeys.approvals)).length,
+		1,
+	);
+	assert.deepEqual(ops(), [
+		"capabilities",
+		"approvals.list",
+		"guard.status",
+		"approvals.list",
+	]);
+});
+
+test("Guard notice opens the Radient settings review without answering or repeating", async () => {
+	await noticeHost();
+	assert.equal(requestNotice(), null);
+	await identify("member-one");
+	await until(requestNotice, "local member request");
+	await click(requestNotice().querySelector('[aria-haspopup="dialog"]'));
+	const settings = useSettingsDialogStore.getState();
+	assert.equal(settings.open, true);
+	assert.equal(settings.panel, "account");
+	// Mount the actual Settings review on the same cache, as the shell does.
+	await act(async () =>
+		root.render(
+			createElement(
+				QueryClientProvider,
+				{ client },
+				createElement(GuardRequestNotice, { blocked: false }),
+				createElement(GuardPromptEntries),
+			),
+		),
+	);
+	await until(
+		() => q('[data-testid="guard-no"]'),
+		"explicitly opened disclosure",
+	);
+	focusIs(q('[data-testid="guard-no"]'));
+	await act(async () => settings.closeSettings());
+	await pollNotice(guardRow());
+	assert.equal(requestNotice(), null);
+	assert.deepEqual(ops(), [
+		"capabilities",
+		"approvals.list",
+		"guard.status",
+		"approvals.list",
+	]);
+});
+
+test("Guard notice rejects expired, opaque, non-local, settled and revoked requests; withdraws on identity loss", async () => {
+	await noticeHost();
+	await pollNotice(
+		guardRow({ state: "denied" }),
+		guardRow({}, { expires_at: 1 }),
+		guardRow({}, {}, { signable_here: false }),
+		guardRow({}, { approval_id: "different" }),
+		guardRow({}, { reason: "unknown" }),
+	);
+	await identify("member-one");
+	assert.equal(requestNotice(), null);
+	assert.ok(!ops().includes("guard.status"));
+	await pollNotice(guardRow());
+	await until(requestNotice, "confirmed pending request");
+	for (const next of [
+		waitingStatus({ state: "not_sharing" }),
+		waitingStatus({ state: "paused" }),
+		waitingStatus({ tenant: "other" }),
+		waitingStatus({ prompt: null }),
+		{ ...waitingStatus(), can_answer: false },
+		{ mode: "unavailable" },
+	]) {
+		await act(async () => {
+			client.setQueryData(guardKeys.status, next);
+		});
+		await settle();
+		assert.equal(requestNotice(), null);
+	}
+	await act(async () => {
+		client.setQueryData(guardKeys.status, waitingStatus());
+	});
+	await until(requestNotice, "restored eligible request");
+	await act(async () => beginRadientAuthorityTransition(client));
+	assert.equal(requestNotice(), null);
+	script["guard.status"] = ok(waitingStatus({ tenant: "other" }));
+	await act(async () => settleRadientAuthority(client, 1, "member-two"));
+	await identify("member-two");
+	assert.equal(
+		requestNotice(),
+		null,
+		"old approvals cannot speak for a new account",
+	);
+	await act(async () => beginRadientAuthoritySignOut(client));
+	await pollNotice(guardRow());
+	assert.equal(requestNotice(), null);
+});
 
 /* ------------------------------------------------------------ the model */
 

@@ -37,7 +37,9 @@
  * back to it; when it is gone, to the Guard heading (`data-guard-heading`).
  */
 
+import { useSettingsDialogStore } from "@features/settings/settings-dialog-store";
 import { Button } from "@shared/components/ui";
+import { radientAuthoritySnapshot } from "@shared/hooks/radient-account-authority";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { useQueryClient } from "@tanstack/react-query";
@@ -73,6 +75,7 @@ import {
 	type GuardPromptView,
 	guardApplyRequest,
 	guardWaitingViews,
+	isPendingGuardOffer,
 } from "./guard-prompt-model";
 
 /**
@@ -212,7 +215,30 @@ export const GuardPromptEntries: FC = () => {
 	// Localized views also change when the language changes without a new poll.
 	const views = guardWaitingViews(prompts.data ?? []);
 	const computer = sanitizeOrgName(status.data?.this_computer ?? "");
-	const [session, setSession] = useState<Session | null>(null);
+	// Only a press on the in-app Review button can supply this intent. Resolve
+	// it once on Settings mount, never in response to a poll. A changed account
+	// or retired offer lands on the ordinary account panel instead.
+	const [session, setSession] = useState<Session | null>(() => {
+		const target = useSettingsDialogStore.getState().request?.guardReview;
+		if (
+			!target ||
+			target.authority !== radientAuthoritySnapshot(client) ||
+			!prompts.isSuccess ||
+			!status.isSuccess
+		)
+			return null;
+		const view = views.find(
+			(item) =>
+				item.approvalId === target.approvalId && item.tenant === target.tenant,
+		);
+		return view &&
+			!view.optional &&
+			view.shareRequest &&
+			!guardCardExpired(view.expiresAt, Date.now()) &&
+			isPendingGuardOffer(view, status.data)
+			? { view, phase: "idle" }
+			: null;
+	});
 	const [unsentCards, setUnsentCards] = useState<UnsentCard[]>([]);
 	/** The control that opened the dialog, and whether a close is awaiting focus. */
 	const opener = useRef<HTMLElement | null>(null);

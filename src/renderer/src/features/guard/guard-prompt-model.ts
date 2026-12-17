@@ -27,6 +27,7 @@ import {
 	type GuardReason,
 	type GuardScope,
 } from "../../../../shared/guard-consent";
+import type { GuardStatus } from "../../../../shared/guard-status";
 import type { MeshApprovalRow } from "../mesh/mesh-approvals";
 import { optionalGuardCopy } from "./guard-optional-copy";
 import { ORG_MARK } from "./guard-org-mark";
@@ -270,6 +271,26 @@ export function guardWaitingViews(
 		if (view) views.push(view);
 	}
 	return views;
+}
+
+/**
+ * The local status read must name this very offer. A revoked or superseded
+ * request can briefly remain in the independently updated approvals list.
+ */
+export function isPendingGuardOffer(
+	view: GuardPromptView,
+	status: GuardStatus | null | undefined,
+): boolean {
+	return (
+		status?.mode === "orgs" &&
+		status.can_answer &&
+		status.orgs.some(
+			(org) =>
+				org.tenant === view.tenant &&
+				org.prompt?.approval_id === view.approvalId &&
+				(org.state === "waiting" || org.state === "sharing_pending"),
+		)
+	);
 }
 
 /**
