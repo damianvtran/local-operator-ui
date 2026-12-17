@@ -379,6 +379,7 @@ const CheckpointMark = memo(function CheckpointMark({
 			type="button"
 			data-checkpoint-id={checkpoint.id}
 			data-mark-state={state}
+			aria-current={state === "active" ? "location" : undefined}
 			aria-label={label}
 			aria-describedby={describedBy}
 			tabIndex={roving ? 0 : -1}
@@ -392,13 +393,11 @@ const CheckpointMark = memo(function CheckpointMark({
 			onClick={() => onActivate(checkpoint.id)}
 			onKeyDown={(event) => onKeyMark(event, checkpoint.id)}
 		>
+			{/* The reading position is discrete. Cross-fading old and new ink
+			    leaves two dim dots (or a trail on a fast scroll) between frames. */}
 			<span
 				aria-hidden="true"
-				className={cn(
-					"block rounded-full transition-colors duration-fast ease-out-quart",
-					"motion-reduce:transition-none",
-					CHECKPOINT_MARK_CLASS[state],
-				)}
+				className={cn("block rounded-full", CHECKPOINT_MARK_CLASS[state])}
 			/>
 		</button>
 	);

@@ -23,6 +23,9 @@ public final class QASnapshotRenderer {
     }
 
     public static func renderAll(to outputDir: URL) throws -> [RenderedArtifact] {
+        guard ComputerAppIcon.image?.isValid == true else {
+            throw NSError(domain: "QASnapshotRenderer", code: 4, userInfo: [NSLocalizedDescriptionKey: "Missing icon.icns"])
+        }
         try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
         var artifacts: [RenderedArtifact] = []
 
@@ -147,7 +150,8 @@ public final class QASnapshotRenderer {
             step: .accessibility,
             state: .pending(statusHint: nil),
             showArrow: true,
-            description: "SystemSettingsAccessoryWindow (304×244, radius 16) + 24pt gap + 16×16 guide arrow (dark)"
+            repairPhase: .ready,
+            description: "Accessibility setup with repair available (dark)"
         ))
         artifacts.append(try renderOnboardingSnapshot(
             to: outputDir,
@@ -157,8 +161,40 @@ public final class QASnapshotRenderer {
             step: .accessibility,
             state: .pending(statusHint: nil),
             showArrow: true,
-            description: "SystemSettingsAccessoryWindow (304×244, radius 16) + 24pt gap + 16×16 guide arrow (light)"
+            repairPhase: .ready,
+            description: "Accessibility setup with repair available (light)"
         ))
+        // Render the actual image used by NSDraggingItem, without starting a drag.
+        let preview = DraggableApplicationView(frame: .zero).renderDragPreviewIcon()
+        let previewView = NSImageView(image: preview)
+        previewView.frame = NSRect(origin: .zero, size: preview.size)
+        let previewPNG = try renderOffscreenView(size: preview.size, scale: 2, appearance: NSAppearance(named: .aqua)!) { previewView }
+        let previewName = "onboarding-drag-preview.png"
+        try previewPNG.write(to: outputDir.appendingPathComponent(previewName), options: .atomic)
+        artifacts.append(RenderedArtifact(filename: previewName, logicalWidth: Int(preview.size.width), logicalHeight: Int(preview.size.height),
+                                          pixelWidth: Int(preview.size.width) * 2, pixelHeight: Int(preview.size.height) * 2,
+                                          scale: 2, description: "44 pt permission drag preview with its native shadow"))
+
+        // Display-only inputs: no coordinator, signed identity, subprocess, TCC or Settings.
+        for dark in [false, true] {
+            let appearance: NSAppearance.Name = dark ? .darkAqua : .aqua
+            let suffix = dark ? "dark" : "light"
+            artifacts.append(try renderRepairConfirmation(to: outputDir, appearance: appearance, suffix: suffix))
+            let phases: [AccessibilityRepair.Phase] = [.refreshing, .waiting, .busy, .unavailable, .failed]
+            for phase in phases {
+                artifacts.append(try renderOnboardingSnapshot(
+                    to: outputDir,
+                    filename: "onboarding-repair-\(phase)-\(suffix).png",
+                    appearance: appearance,
+                    backdrop: dark ? .dark : .light,
+                    step: .accessibility,
+                    state: .pending(statusHint: nil),
+                    showArrow: true,
+                    repairPhase: phase,
+                    description: "Native Accessibility repair: \(phase) (\(suffix))"
+                ))
+            }
+        }
         artifacts.append(try renderOnboardingSnapshot(
             to: outputDir,
             filename: "onboarding-screen-recording-dark.png",
@@ -222,6 +258,85 @@ public final class QASnapshotRenderer {
             rtl: true,
             description: "SystemSettingsAccessoryWindow granted state in RTL layout direction"
         ))
+
+        // 9. Voice Lock live mode (Stage B). These states only occur against a live hub session, so
+        //    without offscreen renders a reviewer has no way to look at them. Dark and light each.
+        let liveAppearances: [(suffix: String, name: NSAppearance.Name, backdrop: BackdropStyle)] = [
+            ("dark", .darkAqua, .dark),
+            ("light", .aqua, .light),
+        ]
+        for variant in liveAppearances {
+            artifacts.append(try renderPillSnapshot(
+                to: outputDir,
+                filename: "pill-live-speech-no-partial-\(variant.suffix).png",
+                appearance: variant.name,
+                backdrop: variant.backdrop,
+                micState: .speechDetected,
+                taskState: .idle,
+                partialSpeech: nil,
+                draft: nil,
+                description: "Voice Lock live: verified speech with no partial text keeps the Listening hint (waveform, 44% live motif)"
+            ))
+            artifacts.append(try renderPillSnapshot(
+                to: outputDir,
+                filename: "pill-live-verifying-\(variant.suffix).png",
+                appearance: variant.name,
+                backdrop: variant.backdrop,
+                micState: .listening,
+                taskState: .idle,
+                partialSpeech: nil,
+                draft: nil,
+                liveCue: .verifying,
+                description: "Voice Lock live: verifying (mic.fill live tint, 'Checking your voice…' hint, no waveform)"
+            ))
+            artifacts.append(try renderPillSnapshot(
+                to: outputDir,
+                filename: "pill-live-reconnecting-\(variant.suffix).png",
+                appearance: variant.name,
+                backdrop: variant.backdrop,
+                micState: .listening,
+                taskState: .idle,
+                partialSpeech: nil,
+                draft: nil,
+                liveCue: .reconnecting,
+                description: "Voice Lock live: reconnecting (mic.fill in hint ink, 24% resting motif, 'Reconnecting…' hint)"
+            ))
+            artifacts.append(try renderPillSnapshot(
+                to: outputDir,
+                filename: "pill-live-working-\(variant.suffix).png",
+                appearance: variant.name,
+                backdrop: variant.backdrop,
+                micState: .listening,
+                taskState: .thinking(step: L10n.t("card.status.sending")),
+                partialSpeech: nil,
+                draft: nil,
+                description: "Voice Lock live: working after transcript.admitted (Stop visible, steer hint, mic stays truthful)"
+            ))
+            artifacts.append(try renderPillAndCardSnapshot(
+                to: outputDir,
+                filename: "response-card-live-ended-\(variant.suffix).png",
+                appearance: variant.name,
+                backdrop: variant.backdrop,
+                micState: .off,
+                taskState: .idle,
+                cardText: L10n.t(VoiceLockHUDCopy.endedKey(forCode: "stream_limit_reached")),
+                cardStep: nil,
+                speaking: false,
+                description: "Voice Lock live: fail-closed ending (mic.slash, longest ended sentence on the card)"
+            ))
+            artifacts.append(try renderPillAndCardSnapshot(
+                to: outputDir,
+                filename: "response-card-live-refused-\(variant.suffix).png",
+                appearance: variant.name,
+                backdrop: variant.backdrop,
+                micState: .listening,
+                taskState: .idle,
+                cardText: L10n.t(VoiceLockHUDCopy.refusedKey(forCode: "admission_failed")),
+                cardStep: nil,
+                speaking: false,
+                description: "Voice Lock live: one refused utterance (self-dismissing note, mic stays on)"
+            ))
+        }
 
         // Write manifest.json for automated QA inspection.
         let encoder = JSONEncoder()
@@ -434,6 +549,7 @@ public final class QASnapshotRenderer {
         size: NSSize,
         scale: Int,
         appearance: NSAppearance,
+        background: NSColor? = nil,
         build: () -> NSView
     ) throws -> Data {
         let root = build()
@@ -463,6 +579,10 @@ public final class QASnapshotRenderer {
             if let ctx = NSGraphicsContext(bitmapImageRep: rep) {
                 NSGraphicsContext.current = ctx
                 ctx.imageInterpolation = .high
+                if let background {
+                    background.setFill()
+                    root.bounds.fill()
+                }
                 root.displayIgnoringOpacity(root.bounds, in: ctx)
             }
             NSGraphicsContext.restoreGraphicsState()
@@ -585,6 +705,56 @@ public final class QASnapshotRenderer {
         let settingsButtons = visibleButtons.filter { $0.title.localizedCaseInsensitiveContains("Settings") }
         check(settingsButtons.count == 1, "Microphone denied state has exactly 1 Settings button (found \(settingsButtons.count))")
 
+        // Exercise the live buttons with counters only. Never present the alert or
+        // instantiate the coordinator that can ask the system for permission.
+        let setup = SystemSettingsAccessoryContentView(frame: NSRect(x: 0, y: 0, width: 304, height: 244))
+        var repairs = 0, reopens = 0
+        setup.onRepair = { repairs += 1 }
+        setup.onShowConsentPane = { reopens += 1 }
+        setup.configure(step: .accessibility, state: .pending(statusHint: nil))
+        check(setup.repairButton.isHidden, "Unsigned setup hides repair")
+        setup.repairPhase = .ready
+        let setupHeight = setup.configure(step: .accessibility, state: .pending(statusHint: nil))
+        setup.setFrameSize(NSSize(width: 304, height: setupHeight))
+        setup.layoutSubtreeIfNeeded()
+        let actions = [setup.repairButton, setup.leadingButton, setup.trailingButton]
+        check(actions.allSatisfy { !$0.isHidden && setup.bounds.contains($0.frame) && $0.frame.height >= 32 }
+            && !setup.repairButton.frame.intersects(setup.leadingButton.frame)
+            && !setup.repairButton.frame.intersects(setup.trailingButton.frame)
+            && !setup.leadingButton.frame.intersects(setup.trailingButton.frame),
+            "Repair / Finder / Not now have separate targets: \(actions.map(\.frame))")
+        setup.repairButton.performClick(nil)
+        setup.repairPhase = .refreshing
+        setup.configure(step: .accessibility, state: .pending(statusHint: nil))
+        check(repairs == 1 && !setup.repairButton.isEnabled, "One repair click, no repeat while refreshing")
+        setup.repairPhase = .waiting
+        setup.configure(step: .accessibility, state: .pending(statusHint: nil))
+        setup.repairButton.performClick(nil)
+        check(reopens == 1 && repairs == 1, "Waiting action only reopens Settings")
+        setup.repairPhase = .ready
+        for (step, state) in [(OnboardingStep.accessibility, OnboardingStepDisplayState.granted),
+                              (.microphone, .pending(statusHint: nil)), (.screenRecording, .pending(statusHint: nil))] {
+            setup.configure(step: step, state: state)
+            check(setup.repairButton.isHidden, "No repair for \(step) \(state)")
+        }
+        let sheet = RepairConfirmation.makeAlert()
+        sheet.layout()
+        let iconSuffix = Bundle.main.bundleURL.pathExtension == "app" ? "/Contents/Resources/icon.icns" : "/build/icon.icns"
+        check(ComputerAppIcon.assetURL?.path.hasSuffix(iconSuffix) == true && ComputerAppIcon.image?.isValid == true
+            && setup.dragTile.appIcon === ComputerAppIcon.image && sheet.icon === ComputerAppIcon.image,
+            "Tile, drag preview and confirmation share Local Operator artwork from \(iconSuffix)")
+        check(setup.dragTile.stagedAppURL == Bundle.main.bundleURL && DraggableApplicationView.iconSize == 40
+            && DraggableApplicationView.dragPreviewIconSize == 44 && setup.dragTile.renderDragPreviewIcon().isValid,
+            "Dragging the 40 pt tile still writes only the app URL with a 44 pt icon preview")
+        check(!sheet.window.isVisible && sheet.buttons.count == 2 && sheet.buttons[0].keyEquivalent == "\r"
+            && sheet.buttons[0].title == L10n.t("perm.repair.cancel") && sheet.buttons[1].keyEquivalent.isEmpty
+            && sheet.buttons[1].title == L10n.t("perm.repair.confirm") && sheet.alertStyle == .warning,
+            "Offscreen confirmation defaults to Cancel, no destructive shortcut")
+        check(SystemSettingsAccessoryContentView.controlPaneTitle(majorVersion: 26) == L10n.t("perm.title.accessibility")
+            && SystemSettingsAccessoryContentView.controlPaneTitle(majorVersion: 27) == L10n.t("perm.title.device_control")
+            && PermissionCoordinator.instructions(for: .accessibility, state: .denied)
+                .contains(SystemSettingsAccessoryContentView.title(for: .accessibility)), "Guide and setup match macOS pane name")
+
         // 5. U4: stillOffAfterRestart recovery state shows BOTH recovery buttons ("Open System Settings" +
         //    "Finish setup", never "Show in Finder" / "Not now") and invokes both callbacks.
         let recoveryView = SystemSettingsAccessoryContentView(frame: NSRect(x: 0, y: 0, width: 304, height: 244))
@@ -703,6 +873,75 @@ public final class QASnapshotRenderer {
         check(caretB == CGPoint(x: 721, y: 549) && caretA != caretB, "Two distinct carets inside 800x600 field produce distinct points")
         check(fallbackPt == CGPoint(x: 500, y: 400), "Empty caret rect falls back to 800x600 element midpoint")
 
+        // Voice Lock live-mode Pill states (Stage B). Read back the real placeholder, mic glyph
+        // value and Stop visibility instead of trusting the switch arms by inspection.
+        let liveRow = PillRowView(frame: NSRect(x: 0, y: 0, width: 352, height: 40))
+        liveRow.layoutSubtreeIfNeeded()
+        func placeholder(_ view: PillRowView) -> String {
+            view.inputField.placeholderAttributedString?.string ?? ""
+        }
+        func micValue(_ view: PillRowView) -> String {
+            (view.micButton.accessibilityValue() as? String) ?? ""
+        }
+        let listeningHint = L10n.t("pill.placeholder.listening")
+        liveRow.update(micState: .speechDetected, taskState: .idle, partialSpeech: nil)
+        check(
+            placeholder(liveRow) == listeningHint,
+            "Speech detected with no partial text keeps the Listening hint (got '\(placeholder(liveRow))')"
+        )
+        liveRow.update(micState: .listening, taskState: .idle, partialSpeech: nil, liveCue: .verifying)
+        check(
+            placeholder(liveRow) == L10n.t("pill.placeholder.verifying")
+                && micValue(liveRow) == L10n.t("pill.mic.a11y_verifying"),
+            "Verifying cue shows its own hint and VoiceOver value"
+        )
+        liveRow.update(micState: .listening, taskState: .idle, partialSpeech: nil, liveCue: .reconnecting)
+        check(
+            placeholder(liveRow) == L10n.t("pill.placeholder.reconnecting")
+                && micValue(liveRow) == L10n.t("pill.mic.a11y_reconnecting"),
+            "Reconnecting cue shows its own hint and VoiceOver value"
+        )
+        liveRow.update(micState: .off, taskState: .idle, partialSpeech: nil, liveCue: .reconnecting)
+        check(
+            placeholder(liveRow) == L10n.t("pill.placeholder.idle")
+                && micValue(liveRow) == L10n.t("pill.mic.a11y_off"),
+            "A live cue never survives the microphone closing"
+        )
+        liveRow.update(micState: .listening, taskState: .thinking(step: L10n.t("card.status.sending")), partialSpeech: nil)
+        check(
+            !liveRow.stopButton.isHidden && placeholder(liveRow) == L10n.t("pill.placeholder.steer")
+                && micValue(liveRow) == L10n.t("pill.mic.a11y_listening"),
+            "Working after an admitted transcript shows Stop, the steer hint and a truthful listening mic"
+        )
+        // Every code main can send must resolve to a real sentence: a missing key renders its own name.
+        // The card truncates at three body lines, and `computeHeight` clamps to that cap, so it
+        // cannot tell "fits" from "cut off". Measure the unclamped wrap independently instead.
+        let cardBodyFont = NSFont.systemFont(ofSize: 14, weight: .regular)
+        let cardLineHeight = NSLayoutManager().defaultLineHeight(for: cardBodyFont)
+        func unclampedCardLines(_ text: String) -> Int {
+            let rect = (text as NSString).boundingRect(
+                with: NSSize(
+                    width: 352 - ResponseCardContentView.horizontalInset * 2,
+                    height: .greatestFiniteMagnitude
+                ),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: [.font: cardBodyFont]
+            )
+            return Int((rect.height / cardLineHeight).rounded())
+        }
+        for code in VoiceLockHUDCopy.endedCodes + ["some_future_code"] {
+            let key = VoiceLockHUDCopy.endedKey(forCode: code)
+            let text = L10n.t(key)
+            let lines = unclampedCardLines(text)
+            check(text != key && !text.isEmpty, "Ended code '\(code)' resolves to localized copy (\(key))")
+            check(lines <= 3, "Ended copy for '\(code)' wraps to \(lines) line(s), within the card's 3-line cap")
+        }
+        for code in ["approval_pending", "admission_failed"] {
+            let key = VoiceLockHUDCopy.refusedKey(forCode: code)
+            let text = L10n.t(key)
+            check(text != key && unclampedCardLines(text) <= 3, "Refused code '\(code)' resolves to localized copy within 3 lines (\(key))")
+        }
+
         return failures.isEmpty
     }
 
@@ -749,6 +988,7 @@ public final class QASnapshotRenderer {
         partialSpeech: String?,
         draft: String?,
         rtl: Bool = false,
+        liveCue: PillLiveCue? = nil,
         description: String
     ) throws -> RenderedArtifact {
         let canvasSize = NSSize(width: 432, height: 120)
@@ -765,7 +1005,7 @@ public final class QASnapshotRenderer {
             if let draft {
                 row.inputField.stringValue = draft
             }
-            row.update(micState: micState, taskState: taskState, partialSpeech: partialSpeech)
+            row.update(micState: micState, taskState: taskState, partialSpeech: partialSpeech, liveCue: liveCue)
             row.layoutSubtreeIfNeeded()
             cardBg.addSubview(row)
             container.addSubview(cardBg)
@@ -836,6 +1076,28 @@ public final class QASnapshotRenderer {
         )
     }
 
+    /// NSAlert lays out its native content without running a modal session or
+    /// ordering its window. This is the sheet content, not a simulated consent dialog.
+    private static func renderRepairConfirmation(
+        to dir: URL, appearance name: NSAppearance.Name, suffix: String
+    ) throws -> RenderedArtifact {
+        let alert = RepairConfirmation.makeAlert()
+        let appearance = NSAppearance(named: name)!
+        alert.window.appearance = appearance
+        alert.layout()
+        guard !alert.window.isVisible, let content = alert.window.contentView else {
+            throw NSError(domain: "QASnapshotRenderer", code: 3)
+        }
+        let size = content.bounds.size
+        // An unpresented sheet has no compositor behind its transparent text layers.
+        let png = try renderOffscreenView(size: size, scale: 2, appearance: appearance, background: .windowBackgroundColor) { content }
+        let filename = "onboarding-repair-confirm-\(suffix).png"
+        try png.write(to: dir.appendingPathComponent(filename), options: .atomic)
+        return RenderedArtifact(filename: filename, logicalWidth: Int(size.width), logicalHeight: Int(size.height),
+                                pixelWidth: Int(size.width) * 2, pixelHeight: Int(size.height) * 2,
+                                scale: 2, description: "Unpresented repair confirmation (\(suffix))")
+    }
+
     private static func renderOnboardingSnapshot(
         to dir: URL,
         filename: String,
@@ -845,6 +1107,7 @@ public final class QASnapshotRenderer {
         state: OnboardingStepDisplayState,
         showArrow: Bool,
         rtl: Bool = false,
+        repairPhase: AccessibilityRepair.Phase? = nil,
         description: String
     ) throws -> RenderedArtifact {
         let appearance = NSAppearance(named: name) ?? NSAppearance(named: .darkAqua)!
@@ -854,6 +1117,7 @@ public final class QASnapshotRenderer {
             content.userInterfaceLayoutDirection = .rightToLeft
             content.dragTile.userInterfaceLayoutDirection = .rightToLeft
         }
+        content.repairPhase = repairPhase
         let height = content.configure(step: step, state: state)
         content.frame = NSRect(x: 0, y: 0, width: 304, height: height)
 

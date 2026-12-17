@@ -6824,20 +6824,6 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	}
 	const watchedRun = nextWatchedState.watchedRun;
 	/*
-	 * The rail's reader-side cue (design round 1, D2 + U1; the settle re-read
-	 * is UX round 1, N1): one derivation of both halves the rail consumes,
-	 * owned and unit-pinned in `use-active-checkpoint.ts` beside this file.
-	 * `loadedIds` is the record ids this store holds; `activeId` is the
-	 * checkpoint at the reading position.
-	 */
-	const { activeId: activeCheckpointId, loadedIds: loadedCheckpointIds } =
-		useActiveCheckpoint(
-			containerRef,
-			rows,
-			checkpoints.checkpoints,
-			virtualCue,
-		);
-	/*
 	 * ONE in-flight page for the walk-side consumers — the align fetch below
 	 * and the jump walk — while the READER's own scroll path keeps the pager's
 	 * raw refusal semantics (`onLoadOlder` straight through).
@@ -9869,6 +9855,15 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		entryIds: virtualCueEntryIds,
 		slotElements: slotElementsRef.current,
 	};
+	// Read the cue after publishing this render's descriptors: widening the
+	// presented suffix can move its head without loading any more records.
+	const { activeId: activeCheckpointId, loadedIds: loadedCheckpointIds } =
+		useActiveCheckpoint(
+			containerRef,
+			rows,
+			checkpoints.checkpoints,
+			virtualCue,
+		);
 	// Track each row's stable mount identity (`mountKey` when promoted from
 	// `tool_call_compose`, otherwise `record.id`) in `arrivalLedger` — never
 	// raw `tool:compose:0` alongside `mountKey` — so a fresh `compose:0` on a

@@ -36,8 +36,6 @@ export type CheckpointMarkState = "rest" | "preview" | "active" | "unloaded";
  * with transcript prose, and the contrast contract holds `inkDisabled` on
  * `canvas` to its `PERCEPTIBLE` floor (`checkpoint rail tick`), so a repaint
  * that would collapse the ticks into canvas fails a gate rather than shipping.
- * Transitions (`duration-fast` + `motion-reduce:transition-none`) live on the
- * caller rather than here, because this module is deliberately DOM-free.
  */
 export const CHECKPOINT_MARK_CLASS: Record<CheckpointMarkState, string> = {
 	rest: "size-1.5 bg-ink-disabled",

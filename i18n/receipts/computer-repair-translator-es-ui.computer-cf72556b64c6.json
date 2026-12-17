@@ -1,0 +1,59 @@
+{
+	"schema": 1,
+	"receipt_kind": "translation-only",
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "cf72556b64c6",
+		"model": "openai/gpt-6.3-astra",
+		"fallback": null,
+		"date": "2026-12-17"
+	},
+	"locale": "es",
+	"namespace": "ui.computer",
+	"status": "translated",
+	"base": "47d886360895dc65039fc4c13928d174fd6e4f08",
+	"scope": "Working-tree repair delta only; independent audit pending. Native companion strings are bound separately below.",
+	"keys_translated": [
+		"ui.computer.permissions.name.device_control",
+		"ui.computer.settings.permissions.repair_hint"
+	],
+	"source_path": "src/i18n/catalogues/en/ui.computer.json",
+	"context_path": "src/i18n/catalogues/en/ui.computer.context.json",
+	"target_path": "src/i18n/catalogues/es/ui.computer.json",
+	"sha256": {
+		"en": "496dbb2a52084a635313383428f142bab00989d4a4e356bbf9811fdc16062c1e",
+		"context": "a381e22b9be4d720a98184909a1fa8569035f4f76aa56baa604b6e97058486de",
+		"es": "5caa5bc8cf88f361f02a1c4e33ba76e31750f3e2a2a174f16bd77f43af124bc3"
+	},
+	"style_inputs": {
+		"repository": "local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+		"style_guide_sha256": "77b9227213802d14c74d4298d6b346ad842bbf2a5ca3b9d46fc6144430d26c3e"
+	},
+	"native_companion": {
+		"source_path": "native/computer/macos/Resources/en.lproj/Localizable.strings",
+		"target_path": "native/computer/macos/Resources/es.lproj/Localizable.strings",
+		"keys_translated": [
+			"perm.title.device_control",
+			"perm.status.drop_rejected",
+			"perm.repair.action",
+			"perm.repair.hint",
+			"perm.repair.title",
+			"perm.repair.body",
+			"perm.repair.cancel",
+			"perm.repair.confirm",
+			"perm.repair.busy",
+			"perm.repair.unavailable",
+			"perm.repair.progress",
+			"perm.repair.failed",
+			"perm.repair.waiting",
+			"perm.guide.accessibility"
+		],
+		"sha256": {
+			"en": "a3cb388c2e1a6779d39c284222311a8a3f578c245ef2d80d93477391889c7500",
+			"es": "e77eb340020272b4c1ec1b486ac1a360dcc7853bc13c2b1da79852a3b1786e4a"
+		},
+		"pane_name_source": "macOS 27 SecurityPrivacyExtension Localizable.loctable: es.ACCESSIBILITY"
+	}
+}

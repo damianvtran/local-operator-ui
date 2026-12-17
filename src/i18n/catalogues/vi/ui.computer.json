@@ -6,6 +6,7 @@
 	"ui.computer.permissions.error_unavailable": "Local Operator hiện không khả dụng. Hãy kiểm tra lại các quyền sau giây lát.",
 	"ui.computer.permissions.guide_unavailable": "Không thể mở hướng dẫn. Thử lại hoặc bật “{permission}” trong phần cài đặt hệ thống.",
 	"ui.computer.permissions.name.accessibility": "Trợ năng",
+	"ui.computer.permissions.name.device_control": "Điều khiển thiết bị và truy cập dữ liệu",
 	"ui.computer.permissions.name.input": "Giám sát đầu vào",
 	"ui.computer.permissions.name.microphone": "Micrô",
 	"ui.computer.permissions.name.screen_recording": "Ghi màn hình",
@@ -66,5 +67,6 @@
 	"ui.computer.settings.permissions.description": "Cấp quyền hệ thống một lần để tác nhân có thể dùng các ứng dụng trên máy tính, trừ những ứng dụng bạn chặn hoặc được bảo vệ theo mặc định.",
 	"ui.computer.settings.permissions.granted": "Tác nhân có thể dùng các ứng dụng trên máy tính, trừ những ứng dụng bạn chặn hoặc được bảo vệ theo mặc định.",
 	"ui.computer.settings.permissions.heading": "Quyền",
+	"ui.computer.settings.permissions.repair_hint": "Công tắc đã bật? Chọn “{action}”, rồi chọn “Sửa lỗi truy cập…” trong hướng dẫn.",
 	"ui.computer.settings.shortcuts_link": "Mở cài đặt “Máy tính”"
 }

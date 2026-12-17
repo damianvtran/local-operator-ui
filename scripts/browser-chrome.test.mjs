@@ -4340,7 +4340,7 @@ test("the start/failure page stays non-controllable while an overlay is open (Q3
 	);
 	assert.match(
 		surface,
-		/if \(handoff\) return;[^\n]*\s*chrome\.setViewVisible\(\s*!suppressed,\s*suppressed && !overlaySuppressing,\s*suppressed && browserOwnState,\s*layoutFence,\s*\)/,
+		/if \(handoff\) return;[^\n]*\s*chrome\.setViewVisible\(\s*!suppressed,\s*suppressed && !overlaySuppressing,\s*suppressed && \(browserOwnState \|\| outOfScope\),\s*layoutFence,\s*\)/,
 		"ordinary visibility carries the layout fence and preserves own-state under overlays; a handoff owns its own visibility",
 	);
 	assert.match(

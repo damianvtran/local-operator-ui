@@ -31,9 +31,23 @@ public enum L10n {
         return Bundle.main
     }()
 
+    /// The English table, used when the active language has no entry for a key.
+    private static let englishBundle: Bundle? = {
+        guard let path = resourceBundle.path(forResource: "en", ofType: "lproj") else { return nil }
+        return Bundle(path: path)
+    }()
+
     /// Looks up one localized string key in `Localizable.strings`.
+    ///
+    /// A key the active language does not have yet resolves to English, never to the key's own
+    /// name. New copy lands in English first and is translated in a following pass; without this
+    /// a French or Urdu user would read `voice_lock.ended.unavailable` on the card in between.
     public static func t(_ key: String) -> String {
-        NSLocalizedString(key, tableName: "Localizable", bundle: resourceBundle, value: key, comment: "")
+        let localized = NSLocalizedString(key, tableName: "Localizable", bundle: resourceBundle, value: key, comment: "")
+        if localized == key, let english = englishBundle {
+            return english.localizedString(forKey: key, value: key, table: "Localizable")
+        }
+        return localized
     }
 
     /// Formats a localized string key with positional arguments.

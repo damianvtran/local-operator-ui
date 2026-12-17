@@ -13,6 +13,12 @@
 "pill.mic.a11y_listening" = "activada, escuchando";
 "pill.mic.a11y_speech" = "activada, voz detectada";
 
+/* HUD Pill: Voice Lock live listening. Shown while the microphone is on. */
+"pill.placeholder.verifying" = "Verificando tu voz…";
+"pill.placeholder.reconnecting" = "Volviendo a conectar…";
+"pill.mic.a11y_verifying" = "activada, verificando tu voz";
+"pill.mic.a11y_reconnecting" = "activada, volviendo a conectar";
+
 /* Direct Response Card */
 "card.a11y_label" = "Respuesta del asistente";
 "card.a11y_speaking" = "Hablando";
@@ -20,8 +26,22 @@
 "card.status.paused" = "En pausa. Escribe una nueva instrucción para reanudar.";
 "card.error.send_failed" = "No se pudo enviar la instrucción. Edítala y pulsa Intro para reintentar.";
 
+/* Direct Response Card: Voice Lock live listening was turned off. Each line says why and what to do next. */
+"voice_lock.ended.insufficient_credits" = "Se desactivó la escucha porque se agotaron tus créditos de Radient. Añade créditos para reactivarla.";
+"voice_lock.ended.stream_limit_reached" = "Voice Lock ya escucha en otras dos ventanas o dispositivos. Detén la escucha en uno de ellos y vuelve a intentarlo.";
+"voice_lock.ended.superseded" = "La escucha pasó a otra ventana y se desactivó aquí.";
+"voice_lock.ended.voice_not_enabled" = "La voz ya no está activada en esta conversación.";
+"voice_lock.ended.profile_needed" = "Voice Lock necesita un perfil de voz calibrado. Calibra tu voz en Ajustes → Voz del asistente.";
+"voice_lock.ended.personal_auth" = "Para usar Voice Lock, inicia sesión con tu cuenta personal de Radient en Ajustes.";
+"voice_lock.ended.unavailable" = "Voice Lock no pudo verificar tu voz y dejó de escuchar. Vuelve a intentarlo en un momento.";
+
+/* Direct Response Card: one spoken request was not accepted. The microphone stays on and the note dismisses itself. */
+"voice_lock.refused.generic" = "No se envió el mensaje. Intenta decirlo de nuevo.";
+"voice_lock.refused.approval_pending" = "Responde primero a la pregunta o a la solicitud de aprobación en pantalla.";
+
 /* Permission Onboarding Titles & Explanations */
 "perm.title.accessibility" = "Accesibilidad";
+"perm.title.device_control" = "Control de dispositivos y acceso a datos";
 "perm.title.screen_recording" = "Grabación de pantalla y audio";
 "perm.title.microphone" = "Micrófono";
 
@@ -41,10 +61,23 @@
 "perm.status.pending_app" = "Luego activa Local Operator Computer.";
 "perm.status.pending_mic" = "La voz permanece desactivada si no la activas.";
 "perm.status.denied_mic" = "Se denegó el acceso al micrófono.";
-"perm.status.drop_rejected" = "Usa + debajo de la lista para añadir la app.";
+"perm.status.drop_rejected" = "Busca Local Operator Computer en la lista y actívalo.";
 "perm.status.restarting_tcc" = "Reiniciando solo Local Operator Computer — tu app principal sigue abierta";
 "perm.status.open_pane_hint" = "Abre Privacidad y seguridad → %@.";
 "perm.status.still_off_after_restart" = "Sigue desactivado en Ajustes del Sistema. Ábrelos de nuevo o termina sin capturas.";
+
+/* Repair of this helper’s control permission only. */
+"perm.repair.action" = "Reparar el acceso…";
+"perm.repair.hint" = "Activa Local Operator Computer. Si ya está activo, prueba a reparar el acceso.";
+"perm.repair.title" = "¿Reparar el acceso para controlar este Mac?";
+"perm.repair.body" = "Solo se borrará tu decisión sobre si Local Operator Computer puede controlar este Mac. Los demás permisos no cambiarán. Pediremos a macOS que vuelva a preguntarte. Tú decides si permites el acceso.";
+"perm.repair.cancel" = "Cancelar";
+"perm.repair.confirm" = "Borrar y volver a preguntar";
+"perm.repair.busy" = "Local Operator Computer está en uso. Termina la tarea, detén la escucha y vuelve a intentarlo.";
+"perm.repair.unavailable" = "No se pudo verificar esta copia de Local Operator Computer. Inicia la configuración desde la app Local Operator instalada.";
+"perm.repair.progress" = "Actualizando la solicitud de permiso…";
+"perm.repair.failed" = "macOS no pudo renovar la solicitud. Revisa Ajustes del Sistema o inténtalo de nuevo.";
+"perm.repair.waiting" = "Esperando acceso. Activa Local Operator Computer en Ajustes del Sistema.";
 
 /* Permission Action Buttons */
 "perm.btn.allow_mic" = "Permitir micrófono";
@@ -60,6 +93,6 @@
 
 /* Read-only /permissions/guide instructions */
 "perm.guide.granted" = "Acceso concedido.";
-"perm.guide.accessibility" = "Abre Ajustes del Sistema → Privacidad y seguridad → Accesibilidad, arrastra Local Operator Computer a la lista (o usa +) y actívalo.";
+"perm.guide.accessibility" = "Abre Ajustes del Sistema → Privacidad y seguridad → %@ y activa Local Operator Computer. Si no aparece, arrástralo a la lista.";
 "perm.guide.screen_recording" = "Abre Ajustes del Sistema → Privacidad y seguridad → Grabación de pantalla y del audio del sistema, arrastra Local Operator Computer a la lista, actívalo y permite que solo se reinicie Local Operator Computer.";
 "perm.guide.microphone" = "Permite el acceso al micrófono cuando se solicite o activa Local Operator Computer en Ajustes del Sistema → Privacidad y seguridad → Micrófono.";

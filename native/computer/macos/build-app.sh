@@ -70,6 +70,14 @@ if [[ -z "${OUT_APP}" ]]; then
   OUT_APP="${SCRIPT_DIR}/.build/bundle/Local Operator Computer.app"
 fi
 
+# The permission tile, drag preview and consent sheet all identify the helper
+# with this icon. Refuse an unbranded bundle before touching the output path.
+ICON_ICNS_SRC="${REPO_ROOT}/build/icon.icns"
+if [[ ! -s "${ICON_ICNS_SRC}" ]]; then
+  echo "Error: missing Local Operator icon at ${ICON_ICNS_SRC}" >&2
+  exit 1
+fi
+
 echo "==> Building LocalOperatorComputer & LocalOperatorHotkeyHelper (release -Osize, ${SWIFT_ARCH})..."
 RELEASE_SCRATCH="${SCRIPT_DIR}/.build/release-scratch"
 SWIFT_SIZE_FLAGS=(-Xswiftc -Osize -Xlinker -dead_strip)
@@ -112,7 +120,6 @@ sed \
 
 # Brand mark (96x96 standalone waving person template mask) & app icon
 BRAND_MARK_SRC="${REPO_ROOT}/src/renderer/src/assets/brand-mark.png"
-ICON_ICNS_SRC="${REPO_ROOT}/build/icon.icns"
 
 if [[ -f "${BRAND_MARK_SRC}" ]]; then
   cp "${BRAND_MARK_SRC}" "${OUT_APP}/Contents/Resources/brand-mark.png"
@@ -120,11 +127,7 @@ else
   echo "Warning: brand-mark.png not found at ${BRAND_MARK_SRC}" >&2
 fi
 
-if [[ -f "${ICON_ICNS_SRC}" ]]; then
-  cp "${ICON_ICNS_SRC}" "${OUT_APP}/Contents/Resources/icon.icns"
-else
-  echo "Warning: icon.icns not found at ${ICON_ICNS_SRC}" >&2
-fi
+cp "${ICON_ICNS_SRC}" "${OUT_APP}/Contents/Resources/icon.icns"
 
 # Bundle sandboxed SMAppService Hotkey Helper
 if [[ -x "${HELPER_BIN}" ]]; then

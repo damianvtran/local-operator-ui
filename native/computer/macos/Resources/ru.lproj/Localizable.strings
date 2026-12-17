@@ -13,6 +13,12 @@
 "pill.mic.a11y_listening" = "включено, идёт прослушивание";
 "pill.mic.a11y_speech" = "включено, обнаружена речь";
 
+/* HUD Pill: Voice Lock live listening. Shown while the microphone is on. */
+"pill.placeholder.verifying" = "Проверяю ваш голос…";
+"pill.placeholder.reconnecting" = "Переподключение…";
+"pill.mic.a11y_verifying" = "включено, идёт проверка вашего голоса";
+"pill.mic.a11y_reconnecting" = "включено, идёт переподключение";
+
 /* Direct Response Card */
 "card.a11y_label" = "Ответ ассистента";
 "card.a11y_speaking" = "Говорит";
@@ -20,8 +26,22 @@
 "card.status.paused" = "На паузе. Введите новую инструкцию для продолжения.";
 "card.error.send_failed" = "Не удалось отправить инструкцию. Измените её и нажмите Enter для повтора.";
 
+/* Direct Response Card: Voice Lock live listening was turned off. Each line says why and what to do next. */
+"voice_lock.ended.insufficient_credits" = "Кредиты Radient закончились, и прослушивание отключено. Пополните баланс, чтобы снова его включить.";
+"voice_lock.ended.stream_limit_reached" = "Voice Lock уже слушает в двух местах. Отключите прослушивание в другом окне или на устройстве и попробуйте снова.";
+"voice_lock.ended.superseded" = "Здесь прослушивание отключено, так как оно продолжается в другом окне.";
+"voice_lock.ended.voice_not_enabled" = "В этом разговоре голос теперь отключён.";
+"voice_lock.ended.profile_needed" = "Для Voice Lock нужен откалиброванный голосовой профиль. Откалибруйте голос в разделе «Настройки → Озвучивание».";
+"voice_lock.ended.personal_auth" = "Чтобы использовать Voice Lock, войдите в личную учётную запись Radient в настройках.";
+"voice_lock.ended.unavailable" = "Voice Lock не смог проверить ваш голос и перестал слушать. Попробуйте чуть позже.";
+
+/* Direct Response Card: one spoken request was not accepted. The microphone stays on and the note dismisses itself. */
+"voice_lock.refused.generic" = "Запрос не отправлен. Попробуйте произнести его ещё раз.";
+"voice_lock.refused.approval_pending" = "Сначала ответьте на вопрос или запрос на одобрение на экране.";
+
 /* Permission Onboarding Titles & Explanations */
 "perm.title.accessibility" = "Универсальный доступ";
+"perm.title.device_control" = "Управление устройством и доступ к данным";
 "perm.title.screen_recording" = "Запись экрана и системного звука";
 "perm.title.microphone" = "Микрофон";
 
@@ -41,10 +61,23 @@
 "perm.status.pending_app" = "Затем включите Local Operator Computer.";
 "perm.status.pending_mic" = "Голос остаётся выключенным, пока вы его не включите.";
 "perm.status.denied_mic" = "Доступ к микрофону запрещён.";
-"perm.status.drop_rejected" = "Нажмите + под списком, чтобы добавить приложение.";
+"perm.status.drop_rejected" = "Найдите Local Operator Computer в списке и включите его.";
 "perm.status.restarting_tcc" = "Перезапуск только Local Operator Computer — основное приложение не закроется";
 "perm.status.open_pane_hint" = "Конфиденциальность и безопасность → %@.";
 "perm.status.still_off_after_restart" = "В настройках всё ещё выключено. Откройте их снова или завершите без снимков.";
+
+/* Repair of this helper’s control permission only. */
+"perm.repair.action" = "Восстановить доступ…";
+"perm.repair.hint" = "Включите Local Operator Computer. Уже включён? Попробуйте восстановить доступ.";
+"perm.repair.title" = "Восстановить доступ к управлению этим Mac?";
+"perm.repair.body" = "Сбросится только ваше решение о том, может ли Local Operator Computer управлять этим Mac. Другие разрешения не изменятся. Мы попросим macOS снова показать запрос. Разрешать ли доступ, решаете вы.";
+"perm.repair.cancel" = "Отмена";
+"perm.repair.confirm" = "Сбросить и спросить снова";
+"perm.repair.busy" = "Local Operator Computer занят. Завершите задачу, отключите прослушивание и попробуйте снова.";
+"perm.repair.unavailable" = "Не удалось проверить эту копию Local Operator Computer. Запустите настройку из установленного приложения Local Operator.";
+"perm.repair.progress" = "Обновление запроса на доступ…";
+"perm.repair.failed" = "macOS не удалось обновить запрос. Проверьте системные настройки или попробуйте снова.";
+"perm.repair.waiting" = "Ожидание доступа. Включите Local Operator Computer в системных настройках.";
 
 /* Permission Action Buttons */
 "perm.btn.allow_mic" = "Разрешить микрофон";
@@ -60,6 +93,6 @@
 
 /* Read-only /permissions/guide instructions */
 "perm.guide.granted" = "Доступ предоставлен.";
-"perm.guide.accessibility" = "Откройте «Системные настройки» → «Конфиденциальность и безопасность» → «Универсальный доступ», перетащите Local Operator Computer в список (или нажмите +) и включите его.";
+"perm.guide.accessibility" = "Откройте «Системные настройки» → «Конфиденциальность и безопасность» → «%@» и включите Local Operator Computer. Если приложения нет в списке, перетащите его туда.";
 "perm.guide.screen_recording" = "Откройте «Системные настройки» → «Конфиденциальность и безопасность» → «Запись экрана и системного звука», перетащите Local Operator Computer в список, включите его и разрешите перезапуск только для Local Operator Computer.";
 "perm.guide.microphone" = "Разрешите доступ к микрофону при запросе или включите Local Operator Computer в разделе «Системные настройки» → «Конфиденциальность и безопасность» → «Микрофон».";

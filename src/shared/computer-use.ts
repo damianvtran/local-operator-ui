@@ -91,6 +91,14 @@ export interface ComputerVoiceLatencyMetrics {
 	audio_duration_ms?: number | null;
 }
 
+/** One microphone generation; standalone main starts have no Pill request. */
+export interface ComputerVoiceCaptureId {
+	standalone?: boolean;
+	binding_id: string;
+	generation: string;
+	request_id?: string;
+}
+
 export interface ComputerDirectEvent {
 	seq: number;
 	kind:
@@ -99,7 +107,9 @@ export interface ComputerDirectEvent {
 		| "voice_utterance"
 		| "direct_cancel"
 		| "shortcut_delivered"
-		| "restart_requested";
+		| "restart_requested"
+		/** The Pill mic was pressed while main has declared Voice Lock live mode available. */
+		| "voice_toggle";
 	request_id: string | null;
 	binding_id: string | null;
 	text: string | null;
@@ -110,6 +120,9 @@ export interface ComputerDirectEvent {
 	delivery_count: number | null;
 	timestamp: number;
 	voice_metrics?: ComputerVoiceLatencyMetrics | null;
+	voice_capture?: ComputerVoiceCaptureId;
+	/** Requested microphone state; present on `voice_toggle` only. */
+	enabled?: boolean | null;
 }
 
 export const COMPUTER_SHORTCUT_STATUSES = [
@@ -133,6 +146,16 @@ export interface ComputerShortcutState {
 	/** Whether live companion callback delivery has been proven for this chord. */
 	deliveryVerified: boolean;
 	reason?: string;
+}
+
+/** macOS 27 renamed the pane, not the underlying Accessibility permission. */
+export function usesDeviceControlPane(
+	platform: string,
+	productVersion: string | undefined,
+): boolean {
+	return (
+		platform === "darwin" && Number(productVersion?.split(".", 1)[0]) >= 27
+	);
 }
 
 export type ComputerPermissionName =
@@ -566,6 +589,13 @@ export interface ComputerVoiceLockNotice {
 	code: string;
 	message: string;
 	canOpenSettings: boolean;
+	/**
+	 * Which Settings panel the notice's action opens. Absent on dictation (Stage A)
+	 * notices, which keep opening Speech voicing whenever `canOpenSettings` is set.
+	 */
+	settingsPanel?: "voice" | "account" | null;
+	/** `info` for a handoff the user caused elsewhere; absent means a warning. */
+	severity?: "warning" | "info";
 }
 
 export interface ComputerVoiceUtteranceRequest {

@@ -158,5 +158,34 @@
 		"tone": "Plain short noun phrase.",
 		"length": "Toast action button; one line. English is 19 characters.",
 		"note": "Keep \"Voice Lock\" intact."
+	},
+	"ui.common.speech.voice_lock.live_out_of_credits": {
+		"role": "Notice shown when always-on Voice Lock listening stops because the Radient credit balance ran out",
+		"tone": "Plain and calm: what happened, then what to do. No blame.",
+		"length": "Toast sentence pair; wraps naturally. English is 95 characters.",
+		"note": "\"Listening\" is the always-on microphone, not dictation into a text field. It was turned off, not paused. Keep \"Radient\" untranslated. The toast's button is ui.common.speech.voice_lock.add_credits."
+	},
+	"ui.common.speech.voice_lock.add_credits": {
+		"role": "Action button on the out-of-credits listening notice; opens Settings on the Account panel where credits are added",
+		"tone": "Plain short imperative.",
+		"length": "Toast action button; one line. English is 11 characters."
+	},
+	"ui.common.speech.voice_lock.live_too_many": {
+		"role": "Notice shown when Voice Lock listening cannot start because the account is already listening in two other places",
+		"tone": "Plain and calm: what happened, then what to do.",
+		"length": "Toast sentence pair; wraps naturally. English is 98 characters.",
+		"note": "The limit is two at once, so this window or device would be the third. \"Stop one of them\" means turn listening off there. Keep \"Voice Lock\" as the feature name."
+	},
+	"ui.common.speech.voice_lock.live_moved": {
+		"role": "Informational notice shown when the user started listening in another window, which turned it off in this one",
+		"tone": "Neutral and reassuring; this is something the user did, not a failure.",
+		"length": "Toast sentence; wraps naturally. English is 61 characters.",
+		"note": "Shown as an info toast with no button. \"Listening\" is the always-on microphone."
+	},
+	"ui.common.speech.voice_lock.live_unavailable": {
+		"role": "Notice shown when always-on Voice Lock listening stops because the voice-check service could not be reached or failed",
+		"tone": "Plain and calm: what happened, then what to do.",
+		"length": "Toast sentence pair; wraps naturally. English is 83 characters.",
+		"note": "Used for every service-side failure, so name no specific cause. \"Verify your voice\" means confirm the speaker is the enrolled user. Do not add any promise about what was or was not sent or recorded: audio may already have been uploaded and earlier requests may already have been accepted. No settings button is shown, so do not mention settings. Not for dictation: nothing is inserted into a text field here."
 	}
 }

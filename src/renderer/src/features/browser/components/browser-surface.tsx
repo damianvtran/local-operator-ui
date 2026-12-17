@@ -623,8 +623,22 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 	const activeTab =
 		tabs.find((tab) => tab.tabId === (handoff?.tabId ?? state?.activeTabId)) ??
 		null;
+	/**
+	 * STATE BUT NO ACTIVE TAB IN THIS SCOPE (operator report, 2026-12-17). The
+	 * single native page view follows the GLOBAL active tab, which can belong to
+	 * another conversation (a hand-over moves a tab's session). Without this, the
+	 * other conversation's page paints through this surface's empty state and the
+	 * bar shows its URL/tab id. Suppressed like the start page so the view stops
+	 * painting, and every control reads the in-scope `activeTab`, never the global
+	 * `state.activeTabId`. Covers both `tabs.length === 0` and `tabs.length > 0`
+	 * with no selected in-scope tab; the `"all"` scope is unchanged because its
+	 * active tab is always in scope.
+	 */
+	const outOfScope = Boolean(state) && activeTab === null;
+	// In-scope rule (#2546) plus the handoff fence: no active tab in THIS scope
+	// means nothing here to control, even when other tabs are listed.
 	const controlsDisabled =
-		tabs.length === 0 ||
+		activeTab === null ||
 		handoff !== undefined ||
 		state?.handoffPending === true;
 	// Main can still have a different tab active while the visible row waits
@@ -1180,7 +1194,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 	const showingFailure =
 		navFailure !== null &&
 		state !== null &&
-		tabs.length > 0 &&
+		activeTab !== null &&
 		!overlaySuppressing;
 	// Registered for the failure whether or not the panel is the thing on screen:
 	// while an overlay is up the view is hidden anyway, and releasing the
@@ -1244,12 +1258,15 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 	// is still a start page, and main must keep refusing page controls there
 	// (QA Q3-1: deriving it from the overlay filter turned the own-state refusal
 	// off the moment the ⋯ menu opened).
+	// Out-of-scope state is the browser's own content too (third arg): main must
+	// not read the hidden global page as "hidden by an overlay" and then stream
+	// its composited frames here or admit page controls on another conversation's tab.
 	useEffect(() => {
 		if (handoff) return; // The guarded rect owns visibility until it settles.
 		chrome.setViewVisible(
 			!suppressed,
 			suppressed && !overlaySuppressing,
-			suppressed && browserOwnState,
+			suppressed && (browserOwnState || outOfScope),
 			layoutFence,
 		);
 	}, [
@@ -1259,6 +1276,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 		suppressed,
 		overlaySuppressing,
 		browserOwnState,
+		outOfScope,
 	]);
 
 	const overlayHealth = state?.addressOverlay;
@@ -1305,8 +1323,11 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 	 * error and start states share the frame's elevated role instead; the
 	 * narrow area around the native viewport keeps the frame's backdrop. */
 	const glassLivePage =
-		navFailure === null && !onStartPage && state?.activeTabId != null;
+		navFailure === null && !onStartPage && activeTab !== null;
 	useSuppressBrowserView(onStartPage, "browser-state", "browser-start-page");
+	// The out-of-scope state is the browser's own empty state, not an overlay:
+	// its label is in `model/self-suppression` so the paused note never fires.
+	useSuppressBrowserView(outOfScope, "browser-state", "browser-out-of-scope");
 	useSuppressBrowserView(
 		internalPage !== null,
 		"browser-state",
@@ -1431,10 +1452,14 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 				glassSurface={glassSurface}
 				rootRef={rowRef}
 				inputRef={addressRef}
-				tabId={handoff?.tabId ?? state?.activeTabId ?? null}
-				url={(handoff ? activeTab?.url : state?.url) ?? ""}
-				pendingUrl={handoff ? null : chrome.pendingUrl}
-				loading={Boolean(handoff ? activeTab?.loading : state?.loading)}
+				tabId={activeTab?.tabId ?? null}
+				url={activeTab ? ((handoff ? activeTab.url : state?.url) ?? "") : ""}
+				pendingUrl={handoff || activeTab === null ? null : chrome.pendingUrl}
+				loading={
+					activeTab
+						? Boolean(handoff ? activeTab.loading : state?.loading)
+						: false
+				}
 				canGoBack={Boolean(state?.canGoBack)}
 				canGoForward={Boolean(state?.canGoForward)}
 				disabled={controlsDisabled}
@@ -1451,7 +1476,13 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 				narrow={rowWidth > 0 && rowWidth < 360}
 				surfaceGround={chromeGround}
 				centerField={isRoutePage}
-				onNavigate={navigatePage}
+				onNavigate={(url, expectedTabId) => {
+					// Never navigate a tab outside this scope: the bar's draft belongs to
+					// the in-scope active tab, and main would otherwise fall back to the
+					// global active tab (another conversation's).
+					if (activeTab === null || expectedTabId !== activeTab.tabId) return;
+					navigatePage(url, expectedTabId);
+				}}
 				onBack={() => runPageAction(() => chrome.history("back"))}
 				onForward={goForward}
 				onReload={reloadPage}
@@ -1561,12 +1592,12 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 							onHome={goHome}
 							onFind={() => void openFind("chrome")}
 							onPrint={() => {
-								if (!controlsBlocked() && state?.activeTabId != null)
-									void chrome.pageControl(state.activeTabId, "print");
+								if (!controlsBlocked() && activeTab !== null)
+									void chrome.pageControl(activeTab.tabId, "print");
 							}}
 							onResetZoom={() => {
-								if (!controlsBlocked() && state?.activeTabId != null)
-									void chrome.pageControl(state.activeTabId, "reset");
+								if (!controlsBlocked() && activeTab !== null)
+									void chrome.pageControl(activeTab.tabId, "reset");
 							}}
 							onOpenDownloads={() => void chrome.revealDownloads()}
 							onOpenApprovals={() => openApprovalsRoute("menu")}
@@ -1942,7 +1973,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 					{(showPausedNote || livePicture) &&
 						!internalPage &&
 						state &&
-						tabs.length > 0 && (
+						activeTab !== null && (
 							<>
 								{/* The page keeps rendering under the overlay (operator request):
 								    main streams the detached view's frames into this canvas.

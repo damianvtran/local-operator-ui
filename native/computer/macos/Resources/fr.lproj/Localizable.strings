@@ -13,6 +13,12 @@
 "pill.mic.a11y_listening" = "activée, à l’écoute";
 "pill.mic.a11y_speech" = "activée, parole détectée";
 
+/* HUD Pill: Voice Lock live listening. Shown while the microphone is on. */
+"pill.placeholder.verifying" = "Vérification de votre voix…";
+"pill.placeholder.reconnecting" = "Reconnexion…";
+"pill.mic.a11y_verifying" = "activée, vérification de votre voix en cours";
+"pill.mic.a11y_reconnecting" = "activée, reconnexion en cours";
+
 /* Direct Response Card */
 "card.a11y_label" = "Réponse de l’assistant";
 "card.a11y_speaking" = "En train de parler";
@@ -20,8 +26,22 @@
 "card.status.paused" = "En pause. Saisissez une nouvelle instruction pour reprendre.";
 "card.error.send_failed" = "Impossible d’envoyer l’instruction. Modifiez-la et appuyez sur Entrée pour réessayer.";
 
+/* Direct Response Card: Voice Lock live listening was turned off. Each line says why and what to do next. */
+"voice_lock.ended.insufficient_credits" = "L’écoute est désactivée : vous n’avez plus de crédits Radient. Ajoutez-en pour la réactiver.";
+"voice_lock.ended.stream_limit_reached" = "Voice Lock écoute déjà à deux endroits. Coupez l’écoute dans une autre fenêtre ou sur un autre appareil, puis réessayez.";
+"voice_lock.ended.superseded" = "L’écoute s’est arrêtée ici et se poursuit dans une autre fenêtre.";
+"voice_lock.ended.voice_not_enabled" = "La voix n’est plus activée pour cette conversation.";
+"voice_lock.ended.profile_needed" = "Voice Lock nécessite un profil vocal calibré. Calibrez votre voix dans Paramètres → Voix de l’assistant.";
+"voice_lock.ended.personal_auth" = "Pour utiliser Voice Lock, connectez-vous à votre compte Radient personnel dans les paramètres.";
+"voice_lock.ended.unavailable" = "L’écoute s’est arrêtée : Voice Lock n’a pas pu vérifier votre voix. Réessayez dans un instant.";
+
+/* Direct Response Card: one spoken request was not accepted. The microphone stays on and the note dismisses itself. */
+"voice_lock.refused.generic" = "La demande n’a pas été envoyée. Essayez de la répéter.";
+"voice_lock.refused.approval_pending" = "Répondez d’abord à la question ou à la demande d’approbation à l’écran.";
+
 /* Permission Onboarding Titles & Explanations */
 "perm.title.accessibility" = "Accessibilité";
+"perm.title.device_control" = "Contrôle de l’appareil et accès aux données";
 "perm.title.screen_recording" = "Enregistrement d’écran et audio";
 "perm.title.microphone" = "Micro";
 
@@ -41,10 +61,23 @@
 "perm.status.pending_app" = "Puis activez Local Operator Computer.";
 "perm.status.pending_mic" = "La voix reste désactivée tant que vous ne l’activez pas.";
 "perm.status.denied_mic" = "L’accès au micro a été refusé.";
-"perm.status.drop_rejected" = "Utilisez + sous la liste pour ajouter l’app.";
+"perm.status.drop_rejected" = "Trouvez Local Operator Computer dans la liste et activez-le.";
 "perm.status.restarting_tcc" = "Seul Local Operator Computer redémarre — l’app principale reste ouverte";
 "perm.status.open_pane_hint" = "Ouvrez Confidentialité et sécurité → %@.";
 "perm.status.still_off_after_restart" = "Toujours désactivé dans Réglages Système. Rouvrez-les ou terminez sans capture.";
+
+/* Repair of this helper’s control permission only. */
+"perm.repair.action" = "Réparer l’accès…";
+"perm.repair.hint" = "Activez Local Operator Computer. Déjà activé ? Essayez de réparer l’accès.";
+"perm.repair.title" = "Réparer l’accès au contrôle de ce Mac ?";
+"perm.repair.body" = "Seul votre choix d’autoriser ou non Local Operator Computer à contrôler ce Mac sera effacé. Les autres autorisations ne changeront pas. Nous demanderons à macOS d’afficher une nouvelle demande d’accès. À vous d’accepter ou de refuser.";
+"perm.repair.cancel" = "Annuler";
+"perm.repair.confirm" = "Effacer et redemander";
+"perm.repair.busy" = "Local Operator Computer est occupé. Terminez la tâche, coupez l’écoute et réessayez.";
+"perm.repair.unavailable" = "Impossible de vérifier cette copie de Local Operator Computer. Lancez la configuration depuis l’app Local Operator installée.";
+"perm.repair.progress" = "Actualisation de la demande d’autorisation…";
+"perm.repair.failed" = "macOS n’a pas pu actualiser la demande. Consultez les Réglages Système ou réessayez.";
+"perm.repair.waiting" = "En attente d’accès. Activez Local Operator Computer dans Réglages Système.";
 
 /* Permission Action Buttons */
 "perm.btn.allow_mic" = "Autoriser le micro";
@@ -60,6 +93,6 @@
 
 /* Read-only /permissions/guide instructions */
 "perm.guide.granted" = "Accès accordé.";
-"perm.guide.accessibility" = "Ouvrez Réglages Système → Confidentialité et sécurité → Accessibilité, glissez Local Operator Computer dans la liste (ou utilisez +), puis activez-le.";
+"perm.guide.accessibility" = "Ouvrez Réglages Système → Confidentialité et sécurité → %@ et activez Local Operator Computer. S’il n’y figure pas, faites-le glisser dans la liste.";
 "perm.guide.screen_recording" = "Ouvrez Réglages Système → Confidentialité et sécurité → Enregistrement de l’écran et des sons du système, glissez Local Operator Computer dans la liste, activez-le et autorisez uniquement Local Operator Computer à redémarrer.";
 "perm.guide.microphone" = "Autorisez l’accès au micro quand cela vous est demandé, ou activez Local Operator Computer dans Réglages Système → Confidentialité et sécurité → Micro.";

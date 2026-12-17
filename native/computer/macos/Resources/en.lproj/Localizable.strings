@@ -13,6 +13,12 @@
 "pill.mic.a11y_listening" = "on, listening";
 "pill.mic.a11y_speech" = "on, speech detected";
 
+/* HUD Pill: Voice Lock live listening. Shown while the microphone is on. */
+"pill.placeholder.verifying" = "Checking your voice…";
+"pill.placeholder.reconnecting" = "Reconnecting…";
+"pill.mic.a11y_verifying" = "on, checking your voice";
+"pill.mic.a11y_reconnecting" = "on, reconnecting";
+
 /* Direct Response Card */
 "card.a11y_label" = "Assistant response";
 "card.a11y_speaking" = "Speaking";
@@ -20,8 +26,22 @@
 "card.status.paused" = "Paused. Enter a new instruction to resume.";
 "card.error.send_failed" = "Could not send instruction. Edit and press Enter to retry.";
 
+/* Direct Response Card: Voice Lock live listening was turned off. Each line says why and what to do next. */
+"voice_lock.ended.insufficient_credits" = "Listening was turned off because you’re out of Radient credits. Add credits to turn it back on.";
+"voice_lock.ended.stream_limit_reached" = "Voice Lock is already listening in two other windows or devices. Stop one of them, then try again.";
+"voice_lock.ended.superseded" = "Listening moved to another window, so it was turned off here.";
+"voice_lock.ended.voice_not_enabled" = "Voice is no longer on for this conversation.";
+"voice_lock.ended.profile_needed" = "Voice Lock needs a calibrated voice profile. Calibrate your voice in Settings → Speech voicing.";
+"voice_lock.ended.personal_auth" = "Voice Lock requires a personal Radient sign-in. Sign in to Radient in Settings.";
+"voice_lock.ended.unavailable" = "Voice Lock couldn’t verify your voice, so listening stopped. Try again in a moment.";
+
+/* Direct Response Card: one spoken request was not accepted. The microphone stays on and the note dismisses itself. */
+"voice_lock.refused.generic" = "That wasn’t sent. Try saying it again.";
+"voice_lock.refused.approval_pending" = "Answer the question or approval on screen first.";
+
 /* Permission Onboarding Titles & Explanations */
 "perm.title.accessibility" = "Accessibility";
+"perm.title.device_control" = "Device Control and Data Access";
 "perm.title.screen_recording" = "Screen & System Audio Recording";
 "perm.title.microphone" = "Microphone";
 
@@ -41,10 +61,23 @@
 "perm.status.pending_app" = "Then turn on Local Operator Computer.";
 "perm.status.pending_mic" = "Voice stays off unless you turn it on.";
 "perm.status.denied_mic" = "Microphone access was denied.";
-"perm.status.drop_rejected" = "Use + below the list to add the app.";
+"perm.status.drop_rejected" = "Check the list for Local Operator Computer and turn it on.";
 "perm.status.restarting_tcc" = "Restarting Local Operator Computer only — your main app stays open";
 "perm.status.open_pane_hint" = "Open Privacy & Security → %@.";
 "perm.status.still_off_after_restart" = "Still off in System Settings. Reopen Settings or finish AX-only.";
+
+/* Repair of this helper’s control permission only. */
+"perm.repair.action" = "Repair access…";
+"perm.repair.hint" = "Turn on Local Operator Computer. If it’s already on, try repairing access.";
+"perm.repair.title" = "Repair access to control this Mac?";
+"perm.repair.body" = "This clears only the decision about whether Local Operator Computer can control this Mac. Other permissions won’t change. We’ll ask macOS to prompt you again. You decide whether to allow access.";
+"perm.repair.cancel" = "Cancel";
+"perm.repair.confirm" = "Clear and ask again";
+"perm.repair.busy" = "Local Operator Computer is in use. Finish the task and stop listening before trying again.";
+"perm.repair.unavailable" = "Can’t verify this copy of Local Operator Computer. Open setup from the installed Local Operator app.";
+"perm.repair.progress" = "Refreshing the permission request…";
+"perm.repair.failed" = "macOS couldn’t refresh the request. Check System Settings or try again.";
+"perm.repair.waiting" = "Waiting for access. Turn on Local Operator Computer in System Settings.";
 
 /* Permission Action Buttons */
 "perm.btn.allow_mic" = "Allow Microphone";
@@ -60,6 +93,6 @@
 
 /* Read-only /permissions/guide instructions */
 "perm.guide.granted" = "Access granted.";
-"perm.guide.accessibility" = "Open System Settings → Privacy & Security → Accessibility, drag Local Operator Computer into the list (or use +), and turn it on.";
+"perm.guide.accessibility" = "Open System Settings → Privacy & Security → %@ and turn on Local Operator Computer. If it’s missing, drag it into the list.";
 "perm.guide.screen_recording" = "Open System Settings → Privacy & Security → Screen & System Audio Recording, drag Local Operator Computer into the list, turn it on, and allow only Local Operator Computer to restart.";
 "perm.guide.microphone" = "Allow Microphone access when prompted, or enable Local Operator Computer in System Settings → Privacy & Security → Microphone.";

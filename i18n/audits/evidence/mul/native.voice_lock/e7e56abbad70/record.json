@@ -1,0 +1,570 @@
+{
+	"auditor": "i18n-auditor",
+	"model": "openai/gpt-6.3-astra",
+	"session": "e7e56abbad70",
+	"date": "2026-12-17",
+	"independent": true,
+	"reviewed_commit": "f9f2182c3622cb958cdbc19ecb2efe922561b267",
+	"base_commit": "20a5412f484f17ad1cdd5ad1f765d0112d493f73",
+	"pr": "damianvtran/local-operator-ui#2527",
+	"translator_delta": {
+		"agent": "i18n-translator",
+		"model": "openai/gpt-6.3-astra",
+		"session": "dcd0a1739d20",
+		"date": "2026-12-17",
+		"source": "Manager assignment, PR #2527; provenance applies to the five new messages and thirteen new native entries per target, not historical copy."
+	},
+	"instance": "e7e56abbad70-native-full",
+	"locale": "mul",
+	"namespace": "native.voice_lock",
+	"status": "passed",
+	"result": "clean-with-findings",
+	"scope": "Independent source-copy review of all native Voice Lock messages. 13 keys × 7 non-English languages = 91 translations. English is a control, not a target. Related renderer records cover 32 × 7 separately.",
+	"source": {
+		"path": "native/computer/macos/Resources/en.lproj/Localizable.strings",
+		"sha256": "c85f4bec897fd14c7a77412081cfae03650be30f6110ebe28b76ccd8eb4f0eb3"
+	},
+	"context": {
+		"description": "Native comments live in the English strings file. Additional line ranges below refer to reviewed_commit, with line endings included, not subsequent microphone edits.",
+		"source_ranges": [
+			{
+				"path": "native/computer/macos/Resources/en.lproj/Localizable.strings",
+				"lines": [
+					16,
+					20
+				],
+				"sha256": "7f22b4adab3e44783be1295ac7666a426f705bd9fd8ee74c04b5c9fe2b8017f1"
+			},
+			{
+				"path": "native/computer/macos/Resources/en.lproj/Localizable.strings",
+				"lines": [
+					29,
+					40
+				],
+				"sha256": "152f9647740abe56f245299a55628b69476aafd5e3584ea43b84ee71bd87e7a2"
+			},
+			{
+				"path": "native/computer/macos/Sources/ComputerCore/Protocol.swift",
+				"lines": [
+					2389,
+					2426
+				],
+				"sha256": "152e249260c0d4385f920fddfa028dd10f2ae34bd2317b9239f3d7eed0643431"
+			},
+			{
+				"path": "native/computer/macos/Sources/LocalOperatorComputer/AppDelegate.swift",
+				"lines": [
+					1579,
+					1635
+				],
+				"sha256": "49591b9116eaf940661dec95f929d5ed737e1f8d262533e2af24a03f2b09484d"
+			},
+			{
+				"path": "native/computer/macos/Sources/LocalOperatorComputer/HUD/PillView.swift",
+				"lines": [
+					330,
+					355
+				],
+				"sha256": "f49aa4afd6e86554a966535696e86603a375d8cf118423422bd9a7339267c65e"
+			},
+			{
+				"path": "native/computer/macos/Sources/LocalOperatorComputer/HUD/PillView.swift",
+				"lines": [
+					519,
+					565
+				],
+				"sha256": "fea04646c7aa18269529ebd22774830510c89ee9b349429e4e7100e7dcced960"
+			},
+			{
+				"path": "native/computer/macos/Sources/LocalOperatorComputer/HUD/ResponseCardWindow.swift",
+				"lines": [
+					145,
+					172
+				],
+				"sha256": "4d618ba6dfd61ff14b53e03c5a2fb8fa7fe6461c746837995a79bf6950a57ce9"
+			},
+			{
+				"path": "native/computer/macos/Sources/LocalOperatorComputer/HUD/ResponseCardWindow.swift",
+				"lines": [
+					264,
+					292
+				],
+				"sha256": "63a98eb3704ae19c68c8df7327179a45945cf00cff439b65875bd7bdc7dc6698"
+			}
+		],
+		"renderer_sidecar": {
+			"path": "src/i18n/catalogues/en/ui.common.speech.context.json",
+			"sha256": "3f1bd212534c9d3cc5f0972ff84b5ef070a8bddd263a301fda1710de78d70827"
+		},
+		"manifest": {
+			"path": "i18n/languages.json",
+			"sha256": "7fd056b916fc3d56ddf36991a09b29864ea0b0f825d938aead1ed165926f8d63"
+		},
+		"glossary": {
+			"repo": "damianvtran/local-operator",
+			"path": "i18n/glossary.md",
+			"sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+		}
+	},
+	"key_order": {
+		"placeholder_widths_pt": [
+			"pill.placeholder.verifying",
+			"pill.placeholder.reconnecting"
+		],
+		"accessibility": [
+			"pill.mic.a11y_verifying",
+			"pill.mic.a11y_reconnecting"
+		],
+		"card_lines": [
+			"voice_lock.ended.insufficient_credits",
+			"voice_lock.ended.stream_limit_reached",
+			"voice_lock.ended.superseded",
+			"voice_lock.ended.voice_not_enabled",
+			"voice_lock.ended.profile_needed",
+			"voice_lock.ended.personal_auth",
+			"voice_lock.ended.unavailable",
+			"voice_lock.refused.generic",
+			"voice_lock.refused.approval_pending"
+		]
+	},
+	"english_control": {
+		"locale": "en",
+		"target": {
+			"path": "native/computer/macos/Resources/en.lproj/Localizable.strings",
+			"sha256": "c85f4bec897fd14c7a77412081cfae03650be30f6110ebe28b76ccd8eb4f0eb3"
+		},
+		"lproj": "en",
+		"navigation": {
+			"path": "src/i18n/catalogues/en/ui.settings.navigation.json",
+			"sha256": "d190ced6085afca8443bb7201df7d82d2b2c128e011a354eefbed69d47f72068"
+		},
+		"speech_voicing_label": "Speech voicing",
+		"style": null,
+		"entries": 13,
+		"placeholder_widths_pt": [
+			141.96,
+			99.91
+		],
+		"card_lines": [
+			2,
+			3,
+			2,
+			1,
+			3,
+			2,
+			2,
+			1,
+			1
+		],
+		"default_font_lines": [
+			2,
+			3,
+			2,
+			1,
+			3,
+			2,
+			2,
+			1,
+			1
+		],
+		"a11y_on_prefix": "on",
+		"findings": []
+	},
+	"targets": [
+		{
+			"locale": "fr",
+			"target": {
+				"path": "native/computer/macos/Resources/fr.lproj/Localizable.strings",
+				"sha256": "a532f31ab86b745f548739f010b36426ab4e375920eded5e7f2ff8b10e02b48e"
+			},
+			"lproj": "fr",
+			"navigation": {
+				"path": "src/i18n/catalogues/fr/ui.settings.navigation.json",
+				"sha256": "4fbc45f8579af9ef9992374b09bfd4ec9a9d514f85641642f29aa01d3cc48e82"
+			},
+			"speech_voicing_label": "Voix de l’assistant",
+			"style": {
+				"repo": "damianvtran/local-operator",
+				"path": "i18n/style-guides/fr.md",
+				"sha256": "ae1519ab7617d19aa826918d607de1d018595094166edbc18aa58f6a8f0a4226"
+			},
+			"entries": 13,
+			"placeholder_widths_pt": [
+				170.41,
+				93.81
+			],
+			"card_lines": [
+				2,
+				3,
+				2,
+				2,
+				3,
+				2,
+				2,
+				2,
+				2
+			],
+			"default_font_lines": [
+				2,
+				3,
+				2,
+				2,
+				3,
+				2,
+				2,
+				2,
+				2
+			],
+			"a11y_on_prefix": "activée",
+			"findings": []
+		},
+		{
+			"locale": "es",
+			"target": {
+				"path": "native/computer/macos/Resources/es.lproj/Localizable.strings",
+				"sha256": "c5a284e52ff6d30c910e359a18942440759037e86f544ebeedbc8d2fca2a9b78"
+			},
+			"lproj": "es",
+			"navigation": {
+				"path": "src/i18n/catalogues/es/ui.settings.navigation.json",
+				"sha256": "feab28c39187dd0dc224561cfaf140cfeb3dbbddd0dc5d21382c348007637fc8"
+			},
+			"speech_voicing_label": "Voz del asistente",
+			"style": {
+				"repo": "damianvtran/local-operator",
+				"path": "i18n/style-guides/es.md",
+				"sha256": "77b9227213802d14c74d4298d6b346ad842bbf2a5ca3b9d46fc6144430d26c3e"
+			},
+			"entries": 13,
+			"placeholder_widths_pt": [
+				127.13,
+				145.85
+			],
+			"card_lines": [
+				3,
+				3,
+				2,
+				1,
+				2,
+				2,
+				2,
+				1,
+				2
+			],
+			"default_font_lines": [
+				3,
+				3,
+				2,
+				1,
+				2,
+				2,
+				2,
+				1,
+				2
+			],
+			"a11y_on_prefix": "activada",
+			"findings": []
+		},
+		{
+			"locale": "zh-CN",
+			"target": {
+				"path": "native/computer/macos/Resources/zh-Hans.lproj/Localizable.strings",
+				"sha256": "c249de55ae42906460632cd2a79c17f4b9fc78b37170a940fb5fdded1b5f05ab"
+			},
+			"lproj": "zh-Hans",
+			"navigation": {
+				"path": "src/i18n/catalogues/zh-CN/ui.settings.navigation.json",
+				"sha256": "4bec6aa1766a2a7f317a85d5a0b08b419808a0a2ff50b905a72bbb206c776a0a"
+			},
+			"speech_voicing_label": "语音播报",
+			"style": {
+				"repo": "damianvtran/local-operator",
+				"path": "i18n/style-guides/zh-CN.md",
+				"sha256": "8f95d89debbd0af848e72e4805e256ef9566632e520a5c6d9b37928cd617142c"
+			},
+			"entries": 13,
+			"placeholder_widths_pt": [
+				133.36,
+				105.58
+			],
+			"card_lines": [
+				2,
+				2,
+				1,
+				1,
+				2,
+				2,
+				2,
+				1,
+				1
+			],
+			"default_font_lines": [
+				2,
+				2,
+				1,
+				1,
+				2,
+				2,
+				2,
+				1,
+				1
+			],
+			"a11y_on_prefix": "已开启",
+			"findings": []
+		},
+		{
+			"locale": "ru",
+			"target": {
+				"path": "native/computer/macos/Resources/ru.lproj/Localizable.strings",
+				"sha256": "37e2cc58d2469f8fae7af9d00e2e7f1ca594d2bc0caa44e88faafe83aa4fcc9c"
+			},
+			"lproj": "ru",
+			"navigation": {
+				"path": "src/i18n/catalogues/ru/ui.settings.navigation.json",
+				"sha256": "f2d7f8d0fc3d474405f36b37ab7e235f7f0e77d83334e1047bde539d5a9eeb70"
+			},
+			"speech_voicing_label": "Озвучивание",
+			"style": {
+				"repo": "damianvtran/local-operator",
+				"path": "i18n/style-guides/ru.md",
+				"sha256": "f20e1cafaf70578c17ce072c71725628808d228e4be5604329f8da30386f1fb5"
+			},
+			"entries": 13,
+			"placeholder_widths_pt": [
+				152.78,
+				137.06
+			],
+			"card_lines": [
+				3,
+				3,
+				2,
+				1,
+				3,
+				2,
+				2,
+				2,
+				2
+			],
+			"default_font_lines": [
+				3,
+				3,
+				2,
+				1,
+				3,
+				2,
+				2,
+				2,
+				2
+			],
+			"a11y_on_prefix": "включено",
+			"findings": []
+		},
+		{
+			"locale": "vi",
+			"target": {
+				"path": "native/computer/macos/Resources/vi.lproj/Localizable.strings",
+				"sha256": "05d494e0b1430599e9e9bcf250884a43903f335954be8d4077c1918361991520"
+			},
+			"lproj": "vi",
+			"navigation": {
+				"path": "src/i18n/catalogues/vi/ui.settings.navigation.json",
+				"sha256": "aca5dc97ded68afffa5ca670ac46ce524930c1f8a14826660278f725a9367929"
+			},
+			"speech_voicing_label": "Giọng đọc",
+			"style": {
+				"repo": "damianvtran/local-operator",
+				"path": "i18n/style-guides/vi.md",
+				"sha256": "e4901497ed553e2b2ae4a2660bf776adb787b89e11d7eb0f8d08f3da4b227888"
+			},
+			"entries": 13,
+			"placeholder_widths_pt": [
+				201.89,
+				110.5
+			],
+			"card_lines": [
+				2,
+				3,
+				2,
+				2,
+				2,
+				2,
+				2,
+				1,
+				2
+			],
+			"default_font_lines": [
+				2,
+				3,
+				2,
+				2,
+				2,
+				2,
+				2,
+				1,
+				2
+			],
+			"a11y_on_prefix": "bật",
+			"findings": []
+		},
+		{
+			"locale": "ur",
+			"target": {
+				"path": "native/computer/macos/Resources/ur.lproj/Localizable.strings",
+				"sha256": "ee4e3ddac68046fb3b88f634e132391c5fd11bd035612372fca7b4ad57236d6a"
+			},
+			"lproj": "ur",
+			"navigation": {
+				"path": "src/i18n/catalogues/ur/ui.settings.navigation.json",
+				"sha256": "4cde9a1bbd958d4b4ee1938b2f8db86694dfa5c0395aec6f4942dc7af07df43c"
+			},
+			"speech_voicing_label": "تقریر کی آواز",
+			"style": {
+				"repo": "damianvtran/local-operator",
+				"path": "i18n/style-guides/ur.md",
+				"sha256": "c0eecf7f7b5e89956b7de9ab7a9eb647ff1a7ef701ccf2a7f0264d5eea15ca60"
+			},
+			"entries": 13,
+			"placeholder_widths_pt": [
+				181.98,
+				133.58
+			],
+			"card_lines": [
+				2,
+				2,
+				2,
+				1,
+				2,
+				2,
+				2,
+				1,
+				2
+			],
+			"default_font_lines": [
+				2,
+				2,
+				2,
+				1,
+				2,
+				2,
+				2,
+				1,
+				2
+			],
+			"a11y_on_prefix": "آن",
+			"findings": [
+				"UR-HUD-01"
+			]
+		},
+		{
+			"locale": "hi",
+			"target": {
+				"path": "native/computer/macos/Resources/hi.lproj/Localizable.strings",
+				"sha256": "0bce434a5b857a18767cfa923a51e8e69d45e172a21fb5a26bddefb3871ae0b4"
+			},
+			"lproj": "hi",
+			"navigation": {
+				"path": "src/i18n/catalogues/hi/ui.settings.navigation.json",
+				"sha256": "873789deffa7a415b761228ced49839f44fdd2043ff199e4ff84c4347be8505e"
+			},
+			"speech_voicing_label": "बोलने की आवाज़",
+			"style": {
+				"repo": "damianvtran/local-operator",
+				"path": "i18n/style-guides/hi.md",
+				"sha256": "82292dc8d13fcc93dc752457719264aed3cc20bb65ecfaba0f0e5a31f4cb40d5"
+			},
+			"entries": 13,
+			"placeholder_widths_pt": [
+				181.36,
+				132.21
+			],
+			"card_lines": [
+				2,
+				2,
+				2,
+				1,
+				2,
+				2,
+				2,
+				1,
+				1
+			],
+			"default_font_lines": [
+				2,
+				2,
+				2,
+				1,
+				2,
+				2,
+				2,
+				1,
+				1
+			],
+			"a11y_on_prefix": "चालू",
+			"findings": []
+		}
+	],
+	"verification": {
+		"notes_not_log": true,
+		"mechanical": "plutil -lint and -convert json -o - on eight Localizable.strings tables; 62 unique entries in each, raw key occurrence count and full key sets agree. All 13 keys present exactly once, nonempty, NFC, no printf/ICU placeholders, tags or bidi controls. zh-CN uses zh-Hans.lproj.",
+		"semantic": "Compared microphone-on accessibility with the sibling listening state: checking and reconnecting do not assert verified speech. Seven ended notices are distinct from two refused requests: only the single generic refusal says not sent. Approval-pending asks for an answer, never instructs approval. Unavailable makes no claim about audio retention, transfer or delivery. The two-stream limit, explicit off rather than pause, handoff and personal sign-in remedy survive.",
+		"consistency": "All seven targets match renderer strings exactly for credits, limit, moved, profile and unavailable. Native personal_auth folds the repeated Radient name into one personal-account instruction. Read every localized navigation label in its sidebar context.",
+		"measurements": "macOS AppKit NSString, system regular 14 pt. Nominal 352×40 pill: 272 pt field without Stop, 232 pt with Stop. Cards use 352 − 2×16 = 320 pt, no step or speaking icon. Unclamped word wrapping with 20 pt fixed line height, explicit RTL for Urdu, also checked using default line height 17 pt and the QA rounding method. A long negative control occupied 10 lines. Measurements are not packaged app frames, VoiceOver output or microphone QA.",
+		"rtl": "TextKit and FriBidi checked direction. The proposed arrow-free Urdu profile instruction also measured 3 lines. No manual control characters recommended."
+	},
+	"findings": [
+		{
+			"id": "UR-HUD-01",
+			"locale": "ur",
+			"key": "voice_lock.ended.profile_needed",
+			"severity": "MINOR",
+			"current": "Voice Lock کے لیے کیلیبریٹ شدہ آواز کا پروفائل درکار ہے۔ ترتیبات → تقریر کی آواز میں اپنی آواز کیلیبریٹ کریں۔",
+			"problem": "In RTL the Settings parent is to the right of its child, but U+2192 remains right-pointing (FriBidi and AppKit glyph 2750). Both names and their logical order are correct. Use a verbal route instead.",
+			"replacement": "Voice Lock کے لیے کیلیبریٹ شدہ آواز کا پروفائل درکار ہے۔ ترتیبات میں “تقریر کی آواز” کھول کر اپنی آواز کیلیبریٹ کریں۔",
+			"disposition": "nonblocking follow-up; shared with renderer UR-01"
+		}
+	],
+	"renderer_receipt_manifest": [
+		{
+			"locale": "fr",
+			"namespace": "ui.common.speech",
+			"path": "i18n/receipts/e7e56abbad70-speech-full-fr.json",
+			"sha256": "e0311eca8ed94e15dedb2286235c6aa971e4dae5458b7baa8f7498c9aa157c50"
+		},
+		{
+			"locale": "es",
+			"namespace": "ui.common.speech",
+			"path": "i18n/receipts/e7e56abbad70-speech-full-es.json",
+			"sha256": "f43357e842ae5f3568416499c774c10f34e6eabd38735087ba5956c0df4b3505"
+		},
+		{
+			"locale": "zh-CN",
+			"namespace": "ui.common.speech",
+			"path": "i18n/receipts/e7e56abbad70-speech-full-zh-CN.json",
+			"sha256": "517ac654d41b2f33498c09bf12b4deafbb4ac8b9c0f1f83295c619a12e36fae3"
+		},
+		{
+			"locale": "ru",
+			"namespace": "ui.common.speech",
+			"path": "i18n/receipts/e7e56abbad70-speech-full-ru.json",
+			"sha256": "fe1027caa918c4e88e5b2a20267ebce2370a7de19ec02df8da2fddbb6a66f646"
+		},
+		{
+			"locale": "vi",
+			"namespace": "ui.common.speech",
+			"path": "i18n/receipts/e7e56abbad70-speech-full-vi.json",
+			"sha256": "6b63883418b692a3f049f167d65efd27f80a3028939d366f05b8d1ebe4e7ded5"
+		},
+		{
+			"locale": "ur",
+			"namespace": "ui.common.speech",
+			"path": "i18n/receipts/e7e56abbad70-speech-full-ur.json",
+			"sha256": "8596441dd3323d221f9db2d5237ed5612c1d66194331bc21840f098fd8676e64"
+		},
+		{
+			"locale": "hi",
+			"namespace": "ui.common.speech",
+			"path": "i18n/receipts/e7e56abbad70-speech-full-hi.json",
+			"sha256": "56368ce796f55eb5583e4d69fc7f9d72e442666073ebd5bce674c76a414306e8"
+		}
+	]
+}

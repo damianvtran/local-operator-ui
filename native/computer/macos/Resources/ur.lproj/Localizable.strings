@@ -13,6 +13,12 @@
 "pill.mic.a11y_listening" = "آن، سن رہا ہے";
 "pill.mic.a11y_speech" = "آن، بولنے کی آواز ملی";
 
+/* HUD Pill: Voice Lock live listening. Shown while the microphone is on. */
+"pill.placeholder.verifying" = "آپ کی آواز کی تصدیق ہو رہی ہے…";
+"pill.placeholder.reconnecting" = "دوبارہ منسلک ہو رہا ہے…";
+"pill.mic.a11y_verifying" = "آن، آپ کی آواز کی تصدیق ہو رہی ہے";
+"pill.mic.a11y_reconnecting" = "آن، دوبارہ منسلک ہو رہا ہے";
+
 /* Direct Response Card */
 "card.a11y_label" = "معاون کا جواب";
 "card.a11y_speaking" = "بول رہا ہے";
@@ -20,8 +26,22 @@
 "card.status.paused" = "موقوف ہے۔ جاری رکھنے کے لیے نئی ہدایت درج کریں۔";
 "card.error.send_failed" = "ہدایت بھیجی نہیں جا سکی۔ ترمیم کر کے دوبارہ کوشش کے لیے Enter دبائیں۔";
 
+/* Direct Response Card: Voice Lock live listening was turned off. Each line says why and what to do next. */
+"voice_lock.ended.insufficient_credits" = "آپ کے Radient کریڈٹس ختم ہو گئے، اس لیے سننے کا موڈ بند ہو گیا۔ اسے دوبارہ آن کرنے کے لیے کریڈٹس شامل کریں۔";
+"voice_lock.ended.stream_limit_reached" = "دو دیگر ونڈوز یا ڈیوائسز پر Voice Lock پہلے ہی سن رہا ہے۔ کسی ایک پر سننا بند کریں، پھر دوبارہ کوشش کریں۔";
+"voice_lock.ended.superseded" = "سننے کا موڈ اب دوسری ونڈو میں آن ہے، اس لیے یہاں بند کر دیا گیا ہے۔";
+"voice_lock.ended.voice_not_enabled" = "اس گفتگو کے لیے آواز اب بند ہے۔";
+"voice_lock.ended.profile_needed" = "Voice Lock کے لیے کیلیبریٹ شدہ آواز کا پروفائل درکار ہے۔ ترتیبات → تقریر کی آواز میں اپنی آواز کیلیبریٹ کریں۔";
+"voice_lock.ended.personal_auth" = "Voice Lock استعمال کرنے کے لیے ترتیبات میں اپنے ذاتی Radient اکاؤنٹ سے سائن ان کریں۔";
+"voice_lock.ended.unavailable" = "آپ کی آواز کی تصدیق نہیں ہو سکی، اس لیے Voice Lock نے سننا بند کر دیا۔ کچھ دیر بعد دوبارہ کوشش کریں۔";
+
+/* Direct Response Card: one spoken request was not accepted. The microphone stays on and the note dismisses itself. */
+"voice_lock.refused.generic" = "یہ پیغام نہیں بھیجا گیا۔ دوبارہ کہیں۔";
+"voice_lock.refused.approval_pending" = "پہلے اسکرین پر سوال یا منظوری کی درخواست کا جواب دیں۔";
+
 /* Permission Onboarding Titles & Explanations */
 "perm.title.accessibility" = "ایکسیسبلٹی";
+"perm.title.device_control" = "ڈیوائس کا کنٹرول اور ڈیٹا تک رسائی";
 "perm.title.screen_recording" = "اسکرین اور سسٹم آڈیو ریکارڈنگ";
 "perm.title.microphone" = "مائیکروفون";
 
@@ -41,10 +61,23 @@
 "perm.status.pending_app" = "پھر Local Operator Computer کو آن کریں۔";
 "perm.status.pending_mic" = "جب تک آپ آن نہ کریں، آواز بند رہتی ہے۔";
 "perm.status.denied_mic" = "مائیکروفون تک رسائی مسترد کر دی گئی۔";
-"perm.status.drop_rejected" = "ایپ شامل کرنے کے لیے فہرست کے نیچے + استعمال کریں۔";
+"perm.status.drop_rejected" = "فہرست میں Local Operator Computer تلاش کر کے اسے آن کریں۔";
 "perm.status.restarting_tcc" = "صرف Local Operator Computer دوبارہ شروع ہو رہا ہے — آپ کی مرکزی ایپ کھلی رہے گی";
 "perm.status.open_pane_hint" = "%@ کو Privacy & Security میں کھولیں۔";
 "perm.status.still_off_after_restart" = "اب بھی System Settings میں بند ہے۔ ترتیبات دوبارہ کھولیں یا صرف ایکسیسبلٹی کے ساتھ مکمل کریں۔";
+
+/* Repair of this helper’s control permission only. */
+"perm.repair.action" = "رسائی کا مسئلہ حل کریں…";
+"perm.repair.hint" = "Local Operator Computer آن کریں۔ اگر پہلے سے آن ہے تو رسائی کا مسئلہ حل کرنے کی کوشش کریں۔";
+"perm.repair.title" = "اس Mac کو کنٹرول کرنے کے لیے رسائی کا مسئلہ حل کریں؟";
+"perm.repair.body" = "صرف آپ کا یہ فیصلہ مٹ جائے گا کہ Local Operator Computer کو اس Mac کو کنٹرول کرنے کی اجازت ہے یا نہیں۔ دوسری اجازتیں نہیں بدلیں گی۔ ہم macOS سے کہیں گے کہ آپ سے دوبارہ پوچھے۔ رسائی دینی ہے یا نہیں، یہ فیصلہ آپ کریں گے۔";
+"perm.repair.cancel" = "منسوخ کریں";
+"perm.repair.confirm" = "مٹا کر دوبارہ پوچھیں";
+"perm.repair.busy" = "Local Operator Computer استعمال میں ہے۔ دوبارہ کوشش سے پہلے کام مکمل کریں اور سننا بند کریں۔";
+"perm.repair.unavailable" = "Local Operator Computer کی اس کاپی کی تصدیق نہیں ہو سکی۔ انسٹال شدہ Local Operator ایپ سے سیٹ اپ کھولیں۔";
+"perm.repair.progress" = "اجازت کی درخواست تازہ کی جا رہی ہے…";
+"perm.repair.failed" = "macOS درخواست تازہ نہیں کر سکا۔ System Settings دیکھیں یا دوبارہ کوشش کریں۔";
+"perm.repair.waiting" = "رسائی کا انتظار ہے۔ System Settings میں Local Operator Computer آن کریں۔";
 
 /* Permission Action Buttons */
 "perm.btn.allow_mic" = "مائیکروفون کی اجازت دیں";
@@ -60,6 +93,6 @@
 
 /* Read-only /permissions/guide instructions */
 "perm.guide.granted" = "رسائی مل گئی۔";
-"perm.guide.accessibility" = "System Settings → Privacy & Security → Accessibility کھولیں، Local Operator Computer کو فہرست میں گھسیٹیں (یا + استعمال کریں)، اور اسے آن کریں۔";
+"perm.guide.accessibility" = "System Settings → Privacy & Security → %@ کھولیں اور Local Operator Computer آن کریں۔ اگر یہ فہرست میں نہیں تو اسے گھسیٹ کر فہرست میں ڈالیں۔";
 "perm.guide.screen_recording" = "System Settings → Privacy & Security → Screen & System Audio Recording کھولیں، Local Operator Computer کو فہرست میں گھسیٹیں، اسے آن کریں، اور صرف Local Operator Computer کو دوبارہ شروع ہونے کی اجازت دیں۔";
 "perm.guide.microphone" = "پرامپٹ آنے پر مائیکروفون تک رسائی کی اجازت دیں، یا System Settings → Privacy & Security → Microphone میں Local Operator Computer کو فعال کریں۔";
