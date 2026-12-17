@@ -41,6 +41,7 @@
 
 /* Permission Onboarding Titles & Explanations */
 "perm.title.accessibility" = "ऐक्सेसिबिलिटी";
+"perm.title.device_control" = "डिवाइस नियंत्रण और डेटा ऐक्सेस";
 "perm.title.screen_recording" = "स्क्रीन और सिस्टम ऑडियो रिकॉर्डिंग";
 "perm.title.microphone" = "माइक्रोफ़ोन";
 
@@ -60,10 +61,23 @@
 "perm.status.pending_app" = "फिर Local Operator Computer चालू करें।";
 "perm.status.pending_mic" = "जब तक आप चालू न करें, आवाज़ बंद रहती है।";
 "perm.status.denied_mic" = "माइक्रोफ़ोन ऐक्सेस अस्वीकार कर दिया गया।";
-"perm.status.drop_rejected" = "ऐप जोड़ने के लिए सूची के नीचे + इस्तेमाल करें।";
+"perm.status.drop_rejected" = "सूची में Local Operator Computer ढूँढकर चालू करें।";
 "perm.status.restarting_tcc" = "केवल Local Operator Computer फिर से शुरू हो रहा है — आपका मुख्य ऐप खुला रहेगा";
 "perm.status.open_pane_hint" = "गोपनीयता और सुरक्षा → %@ खोलें।";
 "perm.status.still_off_after_restart" = "सिस्टम सेटिंग में अब भी बंद है। सेटिंग फिर खोलें या केवल ऐक्सेसिबिलिटी से पूरा करें।";
+
+/* Repair of this helper’s control permission only. */
+"perm.repair.action" = "ऐक्सेस ठीक करें…";
+"perm.repair.hint" = "Local Operator Computer चालू करें। पहले से चालू है तो ऐक्सेस ठीक करके देखें।";
+"perm.repair.title" = "इस Mac को नियंत्रित करने का ऐक्सेस ठीक करें?";
+"perm.repair.body" = "सिर्फ़ आपका यह फ़ैसला हटेगा कि Local Operator Computer इस Mac को नियंत्रित कर सकता है या नहीं। बाकी अनुमतियाँ नहीं बदलेंगी। हम macOS से कहेंगे कि वह आपसे फिर से अनुमति माँगे। ऐक्सेस देना है या नहीं, यह आप तय करेंगे।";
+"perm.repair.cancel" = "रद्द करें";
+"perm.repair.confirm" = "हटाकर फिर पूछें";
+"perm.repair.busy" = "Local Operator Computer इस्तेमाल में है। फिर कोशिश करने से पहले काम पूरा करें और सुनना बंद करें।";
+"perm.repair.unavailable" = "Local Operator Computer की इस कॉपी की पुष्टि नहीं हो सकी। इंस्टॉल किए गए Local Operator ऐप से सेटअप खोलें।";
+"perm.repair.progress" = "अनुमति का अनुरोध अपडेट हो रहा है…";
+"perm.repair.failed" = "macOS अनुरोध अपडेट नहीं कर सका। सिस्टम सेटिंग जाँचें या फिर कोशिश करें।";
+"perm.repair.waiting" = "ऐक्सेस का इंतज़ार है। सिस्टम सेटिंग में Local Operator Computer चालू करें।";
 
 /* Permission Action Buttons */
 "perm.btn.allow_mic" = "माइक्रोफ़ोन की अनुमति दें";
@@ -79,6 +93,6 @@
 
 /* Read-only /permissions/guide instructions */
 "perm.guide.granted" = "ऐक्सेस मिल गया।";
-"perm.guide.accessibility" = "सिस्टम सेटिंग → गोपनीयता और सुरक्षा → ऐक्सेसिबिलिटी खोलें, Local Operator Computer को सूची में खींचकर डालें (या + इस्तेमाल करें) और उसे चालू करें।";
+"perm.guide.accessibility" = "सिस्टम सेटिंग → गोपनीयता और सुरक्षा → %@ खोलें और Local Operator Computer चालू करें। अगर यह सूची में नहीं है, तो इसे खींचकर सूची में डालें।";
 "perm.guide.screen_recording" = "सिस्टम सेटिंग → गोपनीयता और सुरक्षा → स्क्रीन और सिस्टम ऑडियो रिकॉर्डिंग खोलें, Local Operator Computer को सूची में खींचकर डालें, उसे चालू करें और केवल Local Operator Computer को फिर से शुरू होने की अनुमति दें।";
 "perm.guide.microphone" = "पूछे जाने पर माइक्रोफ़ोन ऐक्सेस की अनुमति दें, या सिस्टम सेटिंग → गोपनीयता और सुरक्षा → माइक्रोफ़ोन में Local Operator Computer चालू करें।";

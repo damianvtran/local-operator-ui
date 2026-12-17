@@ -63,6 +63,8 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     private let controlKey: String
     private let isManagedByHost: Bool
     private let appVersion: String
+    // Advertise only a UI affordance. Never put a repair operation on the RPC surface.
+    private let supportsAccessibilityRepair: Task<Bool, Never>
 
     private let discoveryStore: DiscoveryStore
     private let policyEngine: PolicyEngine
@@ -124,6 +126,10 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
 
     public init(options: CompanionLaunchOptions) {
         self.options = options
+        self.supportsAccessibilityRepair = Task {
+            guard !options.isHeadless else { return false }
+            return await ComputerIdentity.verified()
+        }
         self.instanceId = UUID().uuidString.lowercased()
         self.sessionKey = DiscoveryStore.generateHexKey(byteCount: 32)
 
@@ -549,6 +555,18 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             isManagedByHost: isManagedByHost,
             controlKey: controlKey
         )
+        perms.isIdleForRepair = { [weak self] in
+            guard let self, self.leaseManager.currentLease() == nil,
+                  self.captureEngine.currentCaptureTier == 0,
+                  !self.voiceManager.hasActiveCapture else { return false }
+            return self.stateLock.withLock {
+                self.ready && self.currentMicState == .off && self.directTaskState == .idle
+                    && self.activeDirectRequestId == nil && self.pendingSubmitRequestId == nil
+            }
+        }
+        Task { [weak perms, supportsAccessibilityRepair] in
+            if await supportsAccessibilityRepair.value { perms?.showRepairOption() }
+        }
         perms.onRequestManagedRestart = { [weak self] reason in
             guard let self else { return }
             // U4: Persist durable 0600 `restart-intent.json` BEFORE enqueuing / exiting so
@@ -1081,11 +1099,15 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             displays = queried
         }
 
+        var capabilities = ComputerProtocol.defaultCapabilities
+        if context.invocationSource == .directUI, await supportsAccessibilityRepair.value {
+            capabilities.append("accessibility_repair")
+        }
         return StatusResult(
             platform: "darwin",
             arch: arch,
             appVersion: appVersion,
-            capabilities: ComputerProtocol.defaultCapabilities,
+            capabilities: capabilities,
             permissions: perms,
             frontmostAppId: frontmost,
             displays: displays,

@@ -308,6 +308,141 @@ test("ComputerSettingsSection: renders search annotations, OS permissions card, 
 	}
 });
 
+const repairStatus = {
+	available: true,
+	running: true,
+	platform: "darwin",
+	capabilities: ["permissions_guide", "accessibility_repair"],
+	permissions: { accessibility: "denied", screen_recording: "denied" },
+};
+
+test("Computer Settings: recovery uses only the managed guide, keeps retry, and follows the live grant", async () => {
+	const calls = [];
+	let notify;
+	const view = await mountSection({
+		computerApi: {
+			usesDeviceControlPane: true,
+			getStatus: async () => repairStatus,
+			onStatus: (listener) => {
+				notify = listener;
+				return () => {};
+			},
+			approveAndGuide: async (request) => {
+				calls.push(request);
+				if (calls.length === 1) throw new Error("Unavailable");
+				return {
+					missingPermissions: ["accessibility"],
+					permissions: repairStatus.permissions,
+					guideOpened: false,
+					guidePermission: null,
+					ready: false,
+					errorCode: "guide_failed",
+				};
+			},
+			openPermissionsGuide: async (request) => {
+				calls.push(request);
+				if (calls.length === 3) return undefined;
+				return { permission: "accessibility", opened: true, state: "denied" };
+			},
+		},
+	});
+	try {
+		const find = (name) =>
+			view.container.querySelector(`[data-computer-permission-${name}]`);
+		const hint = () => find("repair-hint")?.textContent;
+		assert.deepEqual(calls, [], "a status check alone never opens a guide");
+		assert.ok(
+			find("badge").textContent.includes("Device Control and Data Access"),
+		);
+		assert.equal(
+			hint(),
+			"Already switched on? Select “Set up permissions”, then “Repair access…” in the guide.",
+		);
+		assert.equal(find("scope"), null);
+		await act(async () => find("cta").click());
+		assert.ok(find("error").textContent.includes("unavailable"));
+		assert.equal(find("cta").disabled, false);
+		await act(async () => find("cta").click());
+		assert.ok(
+			find("guide-unavailable").textContent.includes(
+				"Device Control and Data Access",
+			),
+		);
+		assert.ok(hint().includes("Reopen settings guide"));
+		await act(async () => find("reopen").click());
+		assert.ok(find("guide-unavailable"), "unconfirmed reopen is not success");
+		await act(async () => find("reopen").click());
+		assert.equal(find("guide-unavailable"), null);
+		assert.ok(find("waiting"));
+		assert.ok(hint().includes("Repair access…"));
+		await act(async () =>
+			notify({
+				...repairStatus,
+				permissions: { ...repairStatus.permissions, accessibility: "granted" },
+			}),
+		);
+		assert.equal(
+			find("badge").getAttribute("data-computer-permission-granted"),
+			"true",
+		);
+		assert.ok(find("summary").textContent.includes("Granted"));
+		for (const name of ["repair-hint", "cta", "reopen", "waiting", "error"]) {
+			assert.equal(find(name), null, name);
+		}
+		assert.ok(find("screenshots"), "optional screenshots remain independent");
+		assert.deepEqual(calls, [
+			{ requiredPermissions: ["accessibility"] },
+			{ requiredPermissions: ["accessibility"] },
+			{ permission: "accessibility", open: true },
+			{ permission: "accessibility", open: true },
+		]);
+	} finally {
+		await view.unmount();
+	}
+});
+
+test("Computer Settings: recovery requires an explicit denial from a running Mac helper with repair support", async () => {
+	let notify;
+	const view = await mountSection({
+		computerApi: {
+			getStatus: async () => null,
+			onStatus: (listener) => {
+				notify = listener;
+				return () => {};
+			},
+		},
+	});
+	try {
+		const hint = () =>
+			view.container.querySelector("[data-computer-permission-repair-hint]");
+		assert.equal(hint(), null);
+		await act(async () => notify(repairStatus));
+		assert.ok(hint(), "older macOS can also have a repair-capable helper");
+		for (const overrides of [
+			{ capabilities: ["permissions_guide"] },
+			{ capabilities: undefined },
+			{ platform: "linux" },
+			{ platform: "win32" },
+			{ running: false },
+			{ permissions: null },
+			...[
+				"unknown",
+				"not_determined",
+				"restricted",
+				"unsupported",
+				"granted",
+			].map((accessibility) => ({
+				permissions: { accessibility, screen_recording: "denied" },
+			})),
+		]) {
+			await act(async () => notify({ ...repairStatus, ...overrides }));
+			assert.equal(hint(), null, JSON.stringify(overrides));
+		}
+	} finally {
+		await view.unmount();
+	}
+});
+
 test("ComputerSettingsSection: only exact or picked apps can be blocked, including keyboard focus and feedback", async () => {
 	const view = await mountSection();
 	const get = (selector) => view.container.querySelector(selector);

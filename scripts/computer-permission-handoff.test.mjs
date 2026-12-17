@@ -573,6 +573,63 @@ async function mountCard(props, apiOverrides = {}) {
 	};
 }
 
+test("The handoff names the local privacy pane but keeps the wire permission and repair in Settings", async () => {
+	const modern = "Device Control and Data Access";
+	for (const [platform, version, expected] of [
+		["darwin", "26.6.1", "Accessibility"],
+		["darwin", "27.0", modern],
+		["darwin", "28.1.2", modern],
+		["darwin", undefined, "Accessibility"],
+		["win32", "27.0", "Accessibility"],
+		["linux", "27.0", "Accessibility"],
+	]) {
+		const requests = [];
+		const view = await mountCard(
+			{ platform, requiredPermissions: ["accessibility"] },
+			{
+				usesDeviceControlPane: mod.usesDeviceControlPane(platform, version),
+				getStatus: async () => ({
+					available: true,
+					running: true,
+					platform,
+					capabilities: ["accessibility_repair"],
+					permissions: { accessibility: "denied" },
+				}),
+				approveAndGuide: async (request) => {
+					requests.push(request);
+					return {
+						missingPermissions: ["accessibility"],
+						permissions: { accessibility: "denied" },
+						guideOpened: true,
+						guidePermission: "accessibility",
+						ready: false,
+					};
+				},
+			},
+		);
+		try {
+			const card = view.container;
+			const badge = card.querySelector(
+				'[data-computer-permission-badge="accessibility"]',
+			);
+			assert.ok(badge.textContent.includes(expected), `${platform} ${version}`);
+			assert.ok(!card.textContent.includes("Repair access"));
+			await act(async () =>
+				card.querySelector("[data-computer-permission-cta]").click(),
+			);
+			assert.deepEqual(requests, [{ requiredPermissions: ["accessibility"] }]);
+			assert.ok(
+				card
+					.querySelector("[data-computer-permission-waiting]")
+					.textContent.includes(expected),
+			);
+			assert.ok(!card.textContent.includes("Repair access"));
+		} finally {
+			await view.unmount();
+		}
+	}
+});
+
 test("D2 & D5: renders OS-permissions-only setup card with zero per-app approval UI, wraps long context labels, and shows Ready when granted", async () => {
 	const longTask =
 		"observe_and_interact_with_very_long_unbroken_workflow_identifier_v2";

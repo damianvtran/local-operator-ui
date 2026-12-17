@@ -34,6 +34,11 @@
 		"tone": "OS setting proper noun",
 		"note": "macOS/OS Accessibility permission name; use the OS's official localized name."
 	},
+	"ui.computer.permissions.name.device_control": {
+		"role": "Permission badge and guidance in macOS System Settings",
+		"tone": "OS setting proper noun",
+		"note": "Use the official macOS 27+ localized Privacy & Security pane name (SecurityPrivacyExtension ACCESSIBILITY), not the older Accessibility label."
+	},
 	"ui.computer.permissions.name.input": {
 		"role": "permission badge label",
 		"tone": "OS setting proper noun",
@@ -333,6 +338,14 @@
 		"role": "subsection heading (h3) — Settings > Computer",
 		"tone": "Neutral noun phrase, sentence case",
 		"note": "Heading above the OS permissions status and setup card."
+	},
+	"ui.computer.settings.permissions.repair_hint": {
+		"role": "Inline help beside the macOS permission setup action in Settings → Computer",
+		"tone": "Brief, reassuring, actionable",
+		"note": "The user may see the switch on in System Settings while access is still denied. Match the localized Repair access… button in the native guide, which asks for confirmation.",
+		"placeholders": {
+			"action": "The localized Set up permissions or Reopen settings guide button label."
+		}
 	},
 	"ui.computer.settings.shortcuts_link": {
 		"role": "quiet navigation link/button in Settings > Shortcuts pointing to Settings > Computer",

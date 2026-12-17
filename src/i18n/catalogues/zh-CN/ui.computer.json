@@ -6,6 +6,7 @@
 	"ui.computer.permissions.error_unavailable": "Local Operator暂时不可用。稍后再检查权限。",
 	"ui.computer.permissions.guide_unavailable": "无法打开指南。重试或在系统设置中开启“{permission}”。",
 	"ui.computer.permissions.name.accessibility": "辅助功能",
+	"ui.computer.permissions.name.device_control": "设备控制和数据访问",
 	"ui.computer.permissions.name.input": "输入监控",
 	"ui.computer.permissions.name.microphone": "麦克风",
 	"ui.computer.permissions.name.screen_recording": "录屏",
@@ -66,5 +67,6 @@
 	"ui.computer.settings.permissions.description": "只需授予一次系统权限，智能体就能使用电脑上的应用，但你屏蔽的应用和默认受保护的应用除外。",
 	"ui.computer.settings.permissions.granted": "智能体可以使用电脑上的应用，但你屏蔽的应用和默认受保护的应用除外。",
 	"ui.computer.settings.permissions.heading": "权限",
+	"ui.computer.settings.permissions.repair_hint": "开关已打开？选择“{action}”，然后在指南中选择“修复访问权限……”。",
 	"ui.computer.settings.shortcuts_link": "打开“电脑”设置"
 }

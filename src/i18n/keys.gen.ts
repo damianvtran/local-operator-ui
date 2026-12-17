@@ -10505,6 +10505,7 @@ export type MessageParams = {
 	"ui.computer.permissions.error_unavailable": undefined;
 	"ui.computer.permissions.guide_unavailable": { permission: string };
 	"ui.computer.permissions.name.accessibility": undefined;
+	"ui.computer.permissions.name.device_control": undefined;
 	"ui.computer.permissions.name.input": undefined;
 	"ui.computer.permissions.name.microphone": undefined;
 	"ui.computer.permissions.name.screen_recording": undefined;
@@ -10565,6 +10566,7 @@ export type MessageParams = {
 	"ui.computer.settings.permissions.description": undefined;
 	"ui.computer.settings.permissions.granted": undefined;
 	"ui.computer.settings.permissions.heading": undefined;
+	"ui.computer.settings.permissions.repair_hint": { action: string };
 	"ui.computer.settings.shortcuts_link": undefined;
 	"ui.console.errors.console_unavailable": undefined;
 	"ui.console.capacity.archived": { archived: number };

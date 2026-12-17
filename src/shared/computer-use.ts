@@ -148,6 +148,16 @@ export interface ComputerShortcutState {
 	reason?: string;
 }
 
+/** macOS 27 renamed the pane, not the underlying Accessibility permission. */
+export function usesDeviceControlPane(
+	platform: string,
+	productVersion: string | undefined,
+): boolean {
+	return (
+		platform === "darwin" && Number(productVersion?.split(".", 1)[0]) >= 27
+	);
+}
+
 export type ComputerPermissionName =
 	| "accessibility"
 	| "screen_recording"

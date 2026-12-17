@@ -6,6 +6,7 @@
 	"ui.computer.permissions.error_unavailable": "Local Operator उपलब्ध नहीं है। थोड़ी देर बाद अनुमतियाँ फिर जाँचें।",
 	"ui.computer.permissions.guide_unavailable": "गाइड नहीं खुल सकी। फिर कोशिश करें या सिस्टम सेटिंग्ज़ में “{permission}” चालू करें।",
 	"ui.computer.permissions.name.accessibility": "ऐक्सेसिबिलिटी",
+	"ui.computer.permissions.name.device_control": "डिवाइस नियंत्रण और डेटा ऐक्सेस",
 	"ui.computer.permissions.name.input": "इनपुट मॉनिटरिंग",
 	"ui.computer.permissions.name.microphone": "माइक्रोफ़ोन",
 	"ui.computer.permissions.name.screen_recording": "स्क्रीन रिकॉर्डिंग",
@@ -66,5 +67,6 @@
 	"ui.computer.settings.permissions.description": "सिस्टम की अनुमतियाँ एक बार दें ताकि एजेंट आपके कंप्यूटर पर ऐप इस्तेमाल कर सकें। जिन ऐप को आप ब्लॉक करते हैं या जो डिफ़ॉल्ट रूप से सुरक्षित हैं, वे एजेंट की पहुँच से बाहर रहेंगे।",
 	"ui.computer.settings.permissions.granted": "एजेंट आपके कंप्यूटर पर ऐप इस्तेमाल कर सकते हैं, सिवाय उन ऐप के जिन्हें आप ब्लॉक करते हैं या जो डिफ़ॉल्ट रूप से सुरक्षित हैं।",
 	"ui.computer.settings.permissions.heading": "अनुमतियाँ",
+	"ui.computer.settings.permissions.repair_hint": "स्विच पहले से चालू है? “{action}” चुनें, फिर गाइड में “ऐक्सेस ठीक करें…” चुनें।",
 	"ui.computer.settings.shortcuts_link": "“कंप्यूटर” की सेटिंग्स खोलें"
 }

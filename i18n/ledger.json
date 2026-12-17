@@ -12437,13 +12437,13 @@
 		{
 			"locale": "es",
 			"namespace": "ui.computer",
-			"source_sha256": "8dea877e07cddc4914531f969a4623a70f99cb999dd59b3713b2c0d59397590b",
-			"target_sha256": "1efd50c97dddefbc7acda6150e976c9c579e12abb5cd22819c774a71230e9a9e",
+			"source_sha256": "496dbb2a52084a635313383428f142bab00989d4a4e356bbf9811fdc16062c1e",
+			"target_sha256": "5caa5bc8cf88f361f02a1c4e33ba76e31750f3e2a2a174f16bd77f43af124bc3",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
 				"date": "2026-12-17",
-				"note": "81ca5b97baa9: i18n/receipts/computer-access-translator-es-ui.computer-81ca5b97baa9.json"
+				"note": "cf72556b64c6: i18n/receipts/computer-repair-translator-es-ui.computer-cf72556b64c6.json"
 			},
 			"auditors": [
 				{
@@ -12451,17 +12451,34 @@
 					"model": "openai/gpt-6.3-astra",
 					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "d44333a13bb7-computer-access-es-computer",
+					"instance": "465bb4e68de6-computer-repair-es-computer",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d44333a13bb7-computer-access-es-computer.json",
-					"receipt_sha256": "46f7a1a193e27667ba73a7e992dec333178f9163648a4010b650e8d1ef1ad973",
-					"scope": "PR #2535 independent delta audit: 58 added/changed English keys and 5 removals vs ffe78f038db in es/ui.computer; frozen catalogues over 38b24653386.",
-					"note": "58 messages and 5 removals passed: one-time OS setup, optional screenshots, protected/blocked apps, suspended access, repair and backup/reset. ICU, tokens and register checked."
+					"receipt": "i18n/receipts/465bb4e68de6-computer-repair-es-computer.json",
+					"receipt_sha256": "30d919e092e0b8db7930453e2b5bbafb3ac2ccc11eb83ce2eb7e9536f65d3d4c",
+					"scope": "First independent repair delta audit: 2 new desktop keys and 14 native strings (12 new, 2 revised), es, frozen working tree over 47d886360895.",
+					"note": "Only the helper’s control decision is cleared; other permissions are unchanged. macOS asks again and the user decides. Paired pane names and quoted action, ICU, %@, register and direction passed. No agent grant or live permission action."
+				},
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-17",
+					"result": "clean",
+					"instance": "f6326fbe6521-computer-repair-safety-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/f6326fbe6521-computer-repair-safety-es.json",
+					"receipt_sha256": "e097e8a8e8425df74274605c4ac4f109a21deaabee2c63f45699d4d07ffade14",
+					"scope": "Second independent safety audit (es): 14 native permission strings and 2 ui.computer keys over 47d886360895; scoped reset, default cancellation, fresh consent and paired labels.",
+					"note": "Only the computer helper’s control decision is cleared. Other permissions stay unchanged; the user decides at the new macOS prompt. Cancel is distinct from confirmation. Native labels match both rendered hints."
 				}
 			],
 			"status": "audited",
@@ -12510,6 +12527,30 @@
 							"receipt_sha256": "1125e527cb5918ec318a70ed647b8d5766ddfa6c5c61536f5f970368182b80c0",
 							"scope": "Independent audit of all 24 ui.computer permission messages (17 retained and 7 new), PR #2496 remediation.",
 							"note": "24/24 passed. ICU, placeholders, brand, setup vs approval, denial and recovery, session and persistent scope, glossary and locale style checked."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8dea877e07cddc4914531f969a4623a70f99cb999dd59b3713b2c0d59397590b",
+					"target_sha256": "1efd50c97dddefbc7acda6150e976c9c579e12abb5cd22819c774a71230e9a9e",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "d44333a13bb7-computer-access-es-computer",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d44333a13bb7-computer-access-es-computer.json",
+							"receipt_sha256": "46f7a1a193e27667ba73a7e992dec333178f9163648a4010b650e8d1ef1ad973",
+							"scope": "PR #2535 independent delta audit: 58 added/changed English keys and 5 removals vs ffe78f038db in es/ui.computer; frozen catalogues over 38b24653386.",
+							"note": "58 messages and 5 removals passed: one-time OS setup, optional screenshots, protected/blocked apps, suspended access, repair and backup/reset. ICU, tokens and register checked."
 						}
 					],
 					"status": "audited"
@@ -34936,13 +34977,13 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.computer",
-			"source_sha256": "8dea877e07cddc4914531f969a4623a70f99cb999dd59b3713b2c0d59397590b",
-			"target_sha256": "8da749593b18ee3e342851ae049a57b7b46823c3af97ca83d6c735c6be17e297",
+			"source_sha256": "496dbb2a52084a635313383428f142bab00989d4a4e356bbf9811fdc16062c1e",
+			"target_sha256": "d62a619648a360e00101f09ebf36cbdddebc0494e847711ec9ca0686d496065c",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
 				"date": "2026-12-17",
-				"note": "81ca5b97baa9: i18n/receipts/computer-access-translator-fr-ui.computer-81ca5b97baa9.json"
+				"note": "cf72556b64c6: i18n/receipts/computer-repair-translator-fr-ui.computer-cf72556b64c6.json"
 			},
 			"auditors": [
 				{
@@ -34950,17 +34991,34 @@
 					"model": "openai/gpt-6.3-astra",
 					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "d44333a13bb7-computer-access-fr-computer",
+					"instance": "465bb4e68de6-computer-repair-fr-computer",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d44333a13bb7-computer-access-fr-computer.json",
-					"receipt_sha256": "80c248d150b59de13ecc1b4e7d271b3be2fdf28c9907b6f21b3c48fabaf81659",
-					"scope": "PR #2535 independent delta audit: 58 added/changed English keys and 5 removals vs ffe78f038db in fr/ui.computer; frozen catalogues over 38b24653386.",
-					"note": "58 messages and 5 removals passed: one-time OS setup, optional screenshots, protected/blocked apps, suspended access, repair and backup/reset. ICU, tokens and register checked."
+					"receipt": "i18n/receipts/465bb4e68de6-computer-repair-fr-computer.json",
+					"receipt_sha256": "1d356c893781d4d9a639aad3e265260f77274abf509e0ea4aa3fb1a553b54a46",
+					"scope": "First independent repair delta audit: 2 new desktop keys and 14 native strings (12 new, 2 revised), fr, frozen working tree over 47d886360895.",
+					"note": "Only the helper’s control decision is cleared; other permissions are unchanged. macOS asks again and the user decides. Paired pane names and quoted action, ICU, %@, register and direction passed. No agent grant or live permission action."
+				},
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-17",
+					"result": "clean",
+					"instance": "f6326fbe6521-computer-repair-safety-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/f6326fbe6521-computer-repair-safety-fr.json",
+					"receipt_sha256": "03f97c4de7dde530a47661be60fef6c59d4e4168dae0508de3c9699f53ff8a35",
+					"scope": "Second independent safety audit (fr): 14 native permission strings and 2 ui.computer keys over 47d886360895; scoped reset, default cancellation, fresh consent and paired labels.",
+					"note": "Only the computer helper’s control decision is cleared. Other permissions stay unchanged; the user decides at the new macOS prompt. Cancel is distinct from confirmation. Native labels match both rendered hints."
 				}
 			],
 			"status": "audited",
@@ -35009,6 +35067,30 @@
 							"receipt_sha256": "120c1e49895433c3cf9cb9bf96d90daf31285e9429daf361a046900aed89d0f2",
 							"scope": "Independent audit of all 24 ui.computer permission messages (17 retained and 7 new), PR #2496 remediation.",
 							"note": "24/24 passed. ICU, placeholders, brand, setup vs approval, denial and recovery, session and persistent scope, glossary and locale style checked. Two minor badge agreement suggestions; U+2019 verified."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8dea877e07cddc4914531f969a4623a70f99cb999dd59b3713b2c0d59397590b",
+					"target_sha256": "8da749593b18ee3e342851ae049a57b7b46823c3af97ca83d6c735c6be17e297",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "d44333a13bb7-computer-access-fr-computer",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d44333a13bb7-computer-access-fr-computer.json",
+							"receipt_sha256": "80c248d150b59de13ecc1b4e7d271b3be2fdf28c9907b6f21b3c48fabaf81659",
+							"scope": "PR #2535 independent delta audit: 58 added/changed English keys and 5 removals vs ffe78f038db in fr/ui.computer; frozen catalogues over 38b24653386.",
+							"note": "58 messages and 5 removals passed: one-time OS setup, optional screenshots, protected/blocked apps, suspended access, repair and backup/reset. ICU, tokens and register checked."
 						}
 					],
 					"status": "audited"
@@ -57568,13 +57650,13 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.computer",
-			"source_sha256": "8dea877e07cddc4914531f969a4623a70f99cb999dd59b3713b2c0d59397590b",
-			"target_sha256": "af6288787e82c82b9be86b0e6feccd2dd186d29d1a728ce809e8d3f2b0b3b815",
+			"source_sha256": "496dbb2a52084a635313383428f142bab00989d4a4e356bbf9811fdc16062c1e",
+			"target_sha256": "0fab9e8ff6ef0d21cbce1e796e8a3d2a67de450211b31b8daa46e9598a8e3b80",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
 				"date": "2026-12-17",
-				"note": "81ca5b97baa9: i18n/receipts/computer-access-translator-hi-ui.computer-81ca5b97baa9.json"
+				"note": "cf72556b64c6: i18n/receipts/computer-repair-translator-hi-ui.computer-cf72556b64c6.json"
 			},
 			"auditors": [
 				{
@@ -57582,17 +57664,34 @@
 					"model": "openai/gpt-6.3-astra",
 					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "d44333a13bb7-computer-access-hi-computer",
+					"instance": "465bb4e68de6-computer-repair-hi-computer",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d44333a13bb7-computer-access-hi-computer.json",
-					"receipt_sha256": "6fb0cffa169220282b7374898c5c9b696317b7aa4f00cbc9f17c220f2f2fe1af",
-					"scope": "PR #2535 independent delta audit: 58 added/changed English keys and 5 removals vs ffe78f038db in hi/ui.computer; frozen catalogues over 38b24653386.",
-					"note": "58 messages and 5 removals passed: one-time OS setup, optional screenshots, protected/blocked apps, suspended access, repair and backup/reset. ICU, tokens and register checked."
+					"receipt": "i18n/receipts/465bb4e68de6-computer-repair-hi-computer.json",
+					"receipt_sha256": "653efe5247f76282a36454108d503e5aa961aae2ccd3681766d31e7c568efe95",
+					"scope": "First independent repair delta audit: 2 new desktop keys and 14 native strings (12 new, 2 revised), hi, frozen working tree over 47d886360895.",
+					"note": "Only the helper’s control decision is cleared; other permissions are unchanged. macOS asks again and the user decides. Paired pane names and quoted action, ICU, %@, register and direction passed. No agent grant or live permission action."
+				},
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-17",
+					"result": "clean",
+					"instance": "f6326fbe6521-computer-repair-safety-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/f6326fbe6521-computer-repair-safety-hi.json",
+					"receipt_sha256": "ca723eda210947bda17a16cc73bae42d256447c5d7a838dd067e2d1f38308c5b",
+					"scope": "Second independent safety audit (hi): 14 native permission strings and 2 ui.computer keys over 47d886360895; scoped reset, default cancellation, fresh consent and paired labels.",
+					"note": "Only the computer helper’s control decision is cleared. Other permissions stay unchanged; the user decides at the new macOS prompt. Cancel is distinct from confirmation. Native labels match both rendered hints."
 				}
 			],
 			"status": "audited",
@@ -57641,6 +57740,30 @@
 							"receipt_sha256": "8a24d5dec45ce66c1249e979bd4c14114226c1ca74492ea7f49142de08ca8a83",
 							"scope": "Independent audit of all 24 ui.computer permission messages (17 retained and 7 new), PR #2496 remediation.",
 							"note": "24/24 passed. ICU, placeholders, brand, setup vs approval, denial and recovery, session and persistent scope, glossary and locale style checked."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8dea877e07cddc4914531f969a4623a70f99cb999dd59b3713b2c0d59397590b",
+					"target_sha256": "af6288787e82c82b9be86b0e6feccd2dd186d29d1a728ce809e8d3f2b0b3b815",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "d44333a13bb7-computer-access-hi-computer",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d44333a13bb7-computer-access-hi-computer.json",
+							"receipt_sha256": "6fb0cffa169220282b7374898c5c9b696317b7aa4f00cbc9f17c220f2f2fe1af",
+							"scope": "PR #2535 independent delta audit: 58 added/changed English keys and 5 removals vs ffe78f038db in hi/ui.computer; frozen catalogues over 38b24653386.",
+							"note": "58 messages and 5 removals passed: one-time OS setup, optional screenshots, protected/blocked apps, suspended access, repair and backup/reset. ICU, tokens and register checked."
 						}
 					],
 					"status": "audited"
@@ -79845,13 +79968,13 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.computer",
-			"source_sha256": "8dea877e07cddc4914531f969a4623a70f99cb999dd59b3713b2c0d59397590b",
-			"target_sha256": "e0b4b908cafd182a471766971ff1708f53879924e475fb75ffef5ee1db13b727",
+			"source_sha256": "496dbb2a52084a635313383428f142bab00989d4a4e356bbf9811fdc16062c1e",
+			"target_sha256": "e6891193b703b900ddfae6b93247f8ee8fcbfb6ce76e220cafec80342fc053fc",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
 				"date": "2026-12-17",
-				"note": "81ca5b97baa9: i18n/receipts/computer-access-translator-ru-ui.computer-81ca5b97baa9.json"
+				"note": "cf72556b64c6: i18n/receipts/computer-repair-translator-ru-ui.computer-cf72556b64c6.json"
 			},
 			"auditors": [
 				{
@@ -79859,17 +79982,34 @@
 					"model": "openai/gpt-6.3-astra",
 					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "d44333a13bb7-computer-access-ru-computer",
+					"instance": "465bb4e68de6-computer-repair-ru-computer",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d44333a13bb7-computer-access-ru-computer.json",
-					"receipt_sha256": "19f8dee3417481b847760755b602e48364666745468cb084d0a5d4a54ee496ea",
-					"scope": "PR #2535 independent delta audit: 58 added/changed English keys and 5 removals vs ffe78f038db in ru/ui.computer; frozen catalogues over 38b24653386.",
-					"note": "58 messages and 5 removals passed: one-time OS setup, optional screenshots, protected/blocked apps, suspended access, repair and backup/reset. ICU, tokens and register checked."
+					"receipt": "i18n/receipts/465bb4e68de6-computer-repair-ru-computer.json",
+					"receipt_sha256": "26c7da0806c8d33e04f9fe9132a079d58a3aa132be0d365ae3bf3ad3a9fd572b",
+					"scope": "First independent repair delta audit: 2 new desktop keys and 14 native strings (12 new, 2 revised), ru, frozen working tree over 47d886360895.",
+					"note": "Only the helper’s control decision is cleared; other permissions are unchanged. macOS asks again and the user decides. Paired pane names and quoted action, ICU, %@, register and direction passed. No agent grant or live permission action."
+				},
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-17",
+					"result": "clean",
+					"instance": "f6326fbe6521-computer-repair-safety-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/f6326fbe6521-computer-repair-safety-ru.json",
+					"receipt_sha256": "95285947f75e7fecb4542966503f99d016b616d09d422fa6307cdbf233824bc9",
+					"scope": "Second independent safety audit (ru): 14 native permission strings and 2 ui.computer keys over 47d886360895; scoped reset, default cancellation, fresh consent and paired labels.",
+					"note": "Only the computer helper’s control decision is cleared. Other permissions stay unchanged; the user decides at the new macOS prompt. Cancel is distinct from confirmation. Native labels match both rendered hints."
 				}
 			],
 			"status": "audited",
@@ -79918,6 +80058,30 @@
 							"receipt_sha256": "c0aac319633fbd9553fe1affc4ccd7163d11187480cac11929c83434f4bf66db",
 							"scope": "Independent audit of all 24 ui.computer permission messages (17 retained and 7 new), PR #2496 remediation.",
 							"note": "24/24 passed. ICU, placeholders, brand, setup vs approval, denial and recovery, session and persistent scope, glossary and locale style checked."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8dea877e07cddc4914531f969a4623a70f99cb999dd59b3713b2c0d59397590b",
+					"target_sha256": "e0b4b908cafd182a471766971ff1708f53879924e475fb75ffef5ee1db13b727",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "d44333a13bb7-computer-access-ru-computer",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d44333a13bb7-computer-access-ru-computer.json",
+							"receipt_sha256": "19f8dee3417481b847760755b602e48364666745468cb084d0a5d4a54ee496ea",
+							"scope": "PR #2535 independent delta audit: 58 added/changed English keys and 5 removals vs ffe78f038db in ru/ui.computer; frozen catalogues over 38b24653386.",
+							"note": "58 messages and 5 removals passed: one-time OS setup, optional screenshots, protected/blocked apps, suspended access, repair and backup/reset. ICU, tokens and register checked."
 						}
 					],
 					"status": "audited"
@@ -102299,13 +102463,13 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.computer",
-			"source_sha256": "8dea877e07cddc4914531f969a4623a70f99cb999dd59b3713b2c0d59397590b",
-			"target_sha256": "f1e49bc119d608521b67e0cfd0a4a05ed4712dce93a53b5e34fdbbf13e67b824",
+			"source_sha256": "496dbb2a52084a635313383428f142bab00989d4a4e356bbf9811fdc16062c1e",
+			"target_sha256": "4408289e128f7f53cba9f5fa5905e4fca75a28a8357ca78c121aaa2369d540f5",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
 				"date": "2026-12-17",
-				"note": "81ca5b97baa9: i18n/receipts/computer-access-translator-ur-ui.computer-81ca5b97baa9.json"
+				"note": "cf72556b64c6: i18n/receipts/computer-repair-translator-ur-ui.computer-cf72556b64c6.json"
 			},
 			"auditors": [
 				{
@@ -102313,17 +102477,34 @@
 					"model": "openai/gpt-6.3-astra",
 					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "d44333a13bb7-computer-access-ur-computer",
+					"instance": "465bb4e68de6-computer-repair-ur-computer",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d44333a13bb7-computer-access-ur-computer.json",
-					"receipt_sha256": "9f8d43a5fb148c71ee8fd3b0c1be5c9ca4d6888301ae441e310798f1b69d0522",
-					"scope": "PR #2535 independent delta audit: 58 added/changed English keys and 5 removals vs ffe78f038db in ur/ui.computer; frozen catalogues over 38b24653386.",
-					"note": "58 messages and 5 removals passed: one-time OS setup, optional screenshots, protected/blocked apps, suspended access, repair and backup/reset. ICU, tokens and register checked."
+					"receipt": "i18n/receipts/465bb4e68de6-computer-repair-ur-computer.json",
+					"receipt_sha256": "3a9c57ced4308f795732be53dd11e22918b841392eca30a93db0178ba96c3a2d",
+					"scope": "First independent repair delta audit: 2 new desktop keys and 14 native strings (12 new, 2 revised), ur, frozen working tree over 47d886360895.",
+					"note": "Only the helper’s control decision is cleared; other permissions are unchanged. macOS asks again and the user decides. Paired pane names and quoted action, ICU, %@, register and direction passed. No agent grant or live permission action."
+				},
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-17",
+					"result": "clean-with-findings",
+					"instance": "f6326fbe6521-computer-repair-safety-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 1,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/f6326fbe6521-computer-repair-safety-ur.json",
+					"receipt_sha256": "bc247b76477ba90eca65f7fa61fad6af7159c352216de1787d4b45174036f0f1",
+					"scope": "Second independent safety audit (ur): 14 native permission strings and 2 ui.computer keys over 47d886360895; scoped reset, default cancellation, fresh consent and paired labels.",
+					"note": "Scoped reset, unchanged other permissions, Cancel, fresh user decision and both quoted labels pass. UR-RTL-01 (minor): final arrow reverses the mixed-direction breadcrumb in RTL; defer arrow-free wording in the read-only guide."
 				}
 			],
 			"status": "audited",
@@ -102372,6 +102553,30 @@
 							"receipt_sha256": "916a96a20f11700f271b3f2df6140c134661d964a6d94f4b42f22f493a2c07b9",
 							"scope": "Independent audit of all 24 ui.computer permission messages (17 retained and 7 new), PR #2496 remediation.",
 							"note": "24/24 passed. ICU, placeholders, brand, setup vs approval, denial and recovery, session and persistent scope, glossary and locale style checked. Logical RTL order; no manual bidi controls."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8dea877e07cddc4914531f969a4623a70f99cb999dd59b3713b2c0d59397590b",
+					"target_sha256": "f1e49bc119d608521b67e0cfd0a4a05ed4712dce93a53b5e34fdbbf13e67b824",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "d44333a13bb7-computer-access-ur-computer",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d44333a13bb7-computer-access-ur-computer.json",
+							"receipt_sha256": "9f8d43a5fb148c71ee8fd3b0c1be5c9ca4d6888301ae441e310798f1b69d0522",
+							"scope": "PR #2535 independent delta audit: 58 added/changed English keys and 5 removals vs ffe78f038db in ur/ui.computer; frozen catalogues over 38b24653386.",
+							"note": "58 messages and 5 removals passed: one-time OS setup, optional screenshots, protected/blocked apps, suspended access, repair and backup/reset. ICU, tokens and register checked."
 						}
 					],
 					"status": "audited"
@@ -124741,13 +124946,13 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.computer",
-			"source_sha256": "8dea877e07cddc4914531f969a4623a70f99cb999dd59b3713b2c0d59397590b",
-			"target_sha256": "a1340cd5c7210b4616e3b13ceb82ccea30f50bdb302a710580d266953d37cad4",
+			"source_sha256": "496dbb2a52084a635313383428f142bab00989d4a4e356bbf9811fdc16062c1e",
+			"target_sha256": "2bb473d2cb180825be086aa633eb8bb0313e1248570ea7300a5b5f277f18f192",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
 				"date": "2026-12-17",
-				"note": "81ca5b97baa9: i18n/receipts/computer-access-translator-vi-ui.computer-81ca5b97baa9.json"
+				"note": "cf72556b64c6: i18n/receipts/computer-repair-translator-vi-ui.computer-cf72556b64c6.json"
 			},
 			"auditors": [
 				{
@@ -124755,17 +124960,34 @@
 					"model": "openai/gpt-6.3-astra",
 					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "d44333a13bb7-computer-access-vi-computer",
+					"instance": "465bb4e68de6-computer-repair-vi-computer",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d44333a13bb7-computer-access-vi-computer.json",
-					"receipt_sha256": "85e6457805be024efa262a3008cb5d3b54394ca0233e866e99222fde7319553a",
-					"scope": "PR #2535 independent delta audit: 58 added/changed English keys and 5 removals vs ffe78f038db in vi/ui.computer; frozen catalogues over 38b24653386.",
-					"note": "58 messages and 5 removals passed: one-time OS setup, optional screenshots, protected/blocked apps, suspended access, repair and backup/reset. ICU, tokens and register checked."
+					"receipt": "i18n/receipts/465bb4e68de6-computer-repair-vi-computer.json",
+					"receipt_sha256": "d66c36e784e6251db84d665527c1c6d248ca1451bc67286ec2a1a2f064e4626a",
+					"scope": "First independent repair delta audit: 2 new desktop keys and 14 native strings (12 new, 2 revised), vi, frozen working tree over 47d886360895.",
+					"note": "Only the helper’s control decision is cleared; other permissions are unchanged. macOS asks again and the user decides. Paired pane names and quoted action, ICU, %@, register and direction passed. No agent grant or live permission action."
+				},
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-17",
+					"result": "clean",
+					"instance": "f6326fbe6521-computer-repair-safety-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/f6326fbe6521-computer-repair-safety-vi.json",
+					"receipt_sha256": "e2559e9182120b25fb09b613cc83d33461039bd4bad1a82d2899a597c1b7e2a3",
+					"scope": "Second independent safety audit (vi): 14 native permission strings and 2 ui.computer keys over 47d886360895; scoped reset, default cancellation, fresh consent and paired labels.",
+					"note": "Only the computer helper’s control decision is cleared. Other permissions stay unchanged; the user decides at the new macOS prompt. Cancel is distinct from confirmation. Native labels match both rendered hints."
 				}
 			],
 			"status": "audited",
@@ -124814,6 +125036,30 @@
 							"receipt_sha256": "69818bbae363b5ccc5d8b2838df45b75dce6b1b3073e52fa88c3db7c1e80d784",
 							"scope": "Independent audit of all 24 ui.computer permission messages (17 retained and 7 new), PR #2496 remediation.",
 							"note": "24/24 passed. ICU, placeholders, brand, setup vs approval, denial and recovery, session and persistent scope, glossary and locale style checked."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8dea877e07cddc4914531f969a4623a70f99cb999dd59b3713b2c0d59397590b",
+					"target_sha256": "a1340cd5c7210b4616e3b13ceb82ccea30f50bdb302a710580d266953d37cad4",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "d44333a13bb7-computer-access-vi-computer",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d44333a13bb7-computer-access-vi-computer.json",
+							"receipt_sha256": "85e6457805be024efa262a3008cb5d3b54394ca0233e866e99222fde7319553a",
+							"scope": "PR #2535 independent delta audit: 58 added/changed English keys and 5 removals vs ffe78f038db in vi/ui.computer; frozen catalogues over 38b24653386.",
+							"note": "58 messages and 5 removals passed: one-time OS setup, optional screenshots, protected/blocked apps, suspended access, repair and backup/reset. ICU, tokens and register checked."
 						}
 					],
 					"status": "audited"
@@ -147781,13 +148027,13 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.computer",
-			"source_sha256": "8dea877e07cddc4914531f969a4623a70f99cb999dd59b3713b2c0d59397590b",
-			"target_sha256": "62f39944356be6c4debe26a5f07e876420fcd8b709f987f4d2c540359bdebb6a",
+			"source_sha256": "496dbb2a52084a635313383428f142bab00989d4a4e356bbf9811fdc16062c1e",
+			"target_sha256": "0788cb81d2cfd8ac004598a477aac6edaf37ead88aa003dc639323310abd7a6d",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
 				"date": "2026-12-17",
-				"note": "81ca5b97baa9: i18n/receipts/computer-access-translator-zh-CN-ui.computer-81ca5b97baa9.json"
+				"note": "cf72556b64c6: i18n/receipts/computer-repair-translator-zh-CN-ui.computer-cf72556b64c6.json"
 			},
 			"auditors": [
 				{
@@ -147795,17 +148041,34 @@
 					"model": "openai/gpt-6.3-astra",
 					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "d44333a13bb7-computer-access-zh-CN-computer",
+					"instance": "465bb4e68de6-computer-repair-zh-CN-computer",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d44333a13bb7-computer-access-zh-CN-computer.json",
-					"receipt_sha256": "1e2db026ebc2e59bf2ecf58834ef314b27711579b850f8ead513dd17704b3005",
-					"scope": "PR #2535 independent delta audit: 58 added/changed English keys and 5 removals vs ffe78f038db in zh-CN/ui.computer; frozen catalogues over 38b24653386.",
-					"note": "58 messages and 5 removals passed: one-time OS setup, optional screenshots, protected/blocked apps, suspended access, repair and backup/reset. ICU, tokens and register checked."
+					"receipt": "i18n/receipts/465bb4e68de6-computer-repair-zh-CN-computer.json",
+					"receipt_sha256": "92a22f273f9a7a9a75dea749a21a93e2bf225877fedca544d87608c099773875",
+					"scope": "First independent repair delta audit: 2 new desktop keys and 14 native strings (12 new, 2 revised), zh-CN, frozen working tree over 47d886360895.",
+					"note": "Only the helper’s control decision is cleared; other permissions are unchanged. macOS asks again and the user decides. Paired pane names and quoted action, ICU, %@, register and direction passed. No agent grant or live permission action."
+				},
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-17",
+					"result": "clean",
+					"instance": "f6326fbe6521-computer-repair-safety-zh-CN",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/f6326fbe6521-computer-repair-safety-zh-CN.json",
+					"receipt_sha256": "2d48f4b9ad889fc7907d2627791e7b03b3b4abe01cbd7f92a765c70ad747b31d",
+					"scope": "Second independent safety audit (zh-CN): 14 native permission strings and 2 ui.computer keys over 47d886360895; scoped reset, default cancellation, fresh consent and paired labels.",
+					"note": "Only the computer helper’s control decision is cleared. Other permissions stay unchanged; the user decides at the new macOS prompt. Cancel is distinct from confirmation. Native labels match both rendered hints."
 				}
 			],
 			"status": "audited",
@@ -147854,6 +148117,30 @@
 							"receipt_sha256": "64dedecf0b64cbdab55bd3fe1cdaefee6f4bd986678f520552ee696e96e6f8ce",
 							"scope": "Independent audit of all 24 ui.computer permission messages (17 retained and 7 new), PR #2496 remediation.",
 							"note": "24/24 passed. ICU, placeholders, brand, setup vs approval, denial and recovery, session and persistent scope, glossary and locale style checked."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8dea877e07cddc4914531f969a4623a70f99cb999dd59b3713b2c0d59397590b",
+					"target_sha256": "62f39944356be6c4debe26a5f07e876420fcd8b709f987f4d2c540359bdebb6a",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "d44333a13bb7-computer-access-zh-CN-computer",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d44333a13bb7-computer-access-zh-CN-computer.json",
+							"receipt_sha256": "1e2db026ebc2e59bf2ecf58834ef314b27711579b850f8ead513dd17704b3005",
+							"scope": "PR #2535 independent delta audit: 58 added/changed English keys and 5 removals vs ffe78f038db in zh-CN/ui.computer; frozen catalogues over 38b24653386.",
+							"note": "58 messages and 5 removals passed: one-time OS setup, optional screenshots, protected/blocked apps, suspended access, repair and backup/reset. ICU, tokens and register checked."
 						}
 					],
 					"status": "audited"

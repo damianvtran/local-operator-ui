@@ -41,6 +41,7 @@
 
 /* Permission Onboarding Titles & Explanations */
 "perm.title.accessibility" = "Универсальный доступ";
+"perm.title.device_control" = "Управление устройством и доступ к данным";
 "perm.title.screen_recording" = "Запись экрана и системного звука";
 "perm.title.microphone" = "Микрофон";
 
@@ -60,10 +61,23 @@
 "perm.status.pending_app" = "Затем включите Local Operator Computer.";
 "perm.status.pending_mic" = "Голос остаётся выключенным, пока вы его не включите.";
 "perm.status.denied_mic" = "Доступ к микрофону запрещён.";
-"perm.status.drop_rejected" = "Нажмите + под списком, чтобы добавить приложение.";
+"perm.status.drop_rejected" = "Найдите Local Operator Computer в списке и включите его.";
 "perm.status.restarting_tcc" = "Перезапуск только Local Operator Computer — основное приложение не закроется";
 "perm.status.open_pane_hint" = "Конфиденциальность и безопасность → %@.";
 "perm.status.still_off_after_restart" = "В настройках всё ещё выключено. Откройте их снова или завершите без снимков.";
+
+/* Repair of this helper’s control permission only. */
+"perm.repair.action" = "Восстановить доступ…";
+"perm.repair.hint" = "Включите Local Operator Computer. Уже включён? Попробуйте восстановить доступ.";
+"perm.repair.title" = "Восстановить доступ к управлению этим Mac?";
+"perm.repair.body" = "Сбросится только ваше решение о том, может ли Local Operator Computer управлять этим Mac. Другие разрешения не изменятся. Мы попросим macOS снова показать запрос. Разрешать ли доступ, решаете вы.";
+"perm.repair.cancel" = "Отмена";
+"perm.repair.confirm" = "Сбросить и спросить снова";
+"perm.repair.busy" = "Local Operator Computer занят. Завершите задачу, отключите прослушивание и попробуйте снова.";
+"perm.repair.unavailable" = "Не удалось проверить эту копию Local Operator Computer. Запустите настройку из установленного приложения Local Operator.";
+"perm.repair.progress" = "Обновление запроса на доступ…";
+"perm.repair.failed" = "macOS не удалось обновить запрос. Проверьте системные настройки или попробуйте снова.";
+"perm.repair.waiting" = "Ожидание доступа. Включите Local Operator Computer в системных настройках.";
 
 /* Permission Action Buttons */
 "perm.btn.allow_mic" = "Разрешить микрофон";
@@ -79,6 +93,6 @@
 
 /* Read-only /permissions/guide instructions */
 "perm.guide.granted" = "Доступ предоставлен.";
-"perm.guide.accessibility" = "Откройте «Системные настройки» → «Конфиденциальность и безопасность» → «Универсальный доступ», перетащите Local Operator Computer в список (или нажмите +) и включите его.";
+"perm.guide.accessibility" = "Откройте «Системные настройки» → «Конфиденциальность и безопасность» → «%@» и включите Local Operator Computer. Если приложения нет в списке, перетащите его туда.";
 "perm.guide.screen_recording" = "Откройте «Системные настройки» → «Конфиденциальность и безопасность» → «Запись экрана и системного звука», перетащите Local Operator Computer в список, включите его и разрешите перезапуск только для Local Operator Computer.";
 "perm.guide.microphone" = "Разрешите доступ к микрофону при запросе или включите Local Operator Computer в разделе «Системные настройки» → «Конфиденциальность и безопасность» → «Микрофон».";

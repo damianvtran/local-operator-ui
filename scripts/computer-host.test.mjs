@@ -3851,6 +3851,7 @@ test("Phase 2: approveAndGuidePermissions IPC & manager method (backend route, c
 			const companionGuideCalls = [];
 
 			let companionGuideOpened = true;
+			let grantDuringGuide = false;
 			companionServer = createServer((req, res) => {
 				const chunks = [];
 				req.on("data", (c) => chunks.push(c));
@@ -3885,7 +3886,14 @@ test("Phase 2: approveAndGuidePermissions IPC & manager method (backend route, c
 									platform: process.platform,
 									arch: process.arch,
 									app_version: "0.76.18",
-									capabilities: ["ax", "permissions_guide"],
+									// The helper advertises native recovery to direct UI status reads only.
+									capabilities: [
+										"ax",
+										"permissions_guide",
+										...(env.invocation_source === "direct_ui"
+											? ["accessibility_repair"]
+											: []),
+									],
 									permissions: companionPermissions,
 									frontmost_app_id: null,
 									displays: [],
@@ -3899,6 +3907,8 @@ test("Phase 2: approveAndGuidePermissions IPC & manager method (backend route, c
 					}
 					if (req.url === "/permissions/guide") {
 						companionGuideCalls.push(env.params);
+						if (grantDuringGuide)
+							companionPermissions.accessibility = "granted";
 						res.writeHead(200, { "content-type": "application/json" });
 						res.end(
 							JSON.stringify({
@@ -4256,6 +4266,24 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 			assert.equal(res4GuideFail.ready, false);
 			assert.equal(res4GuideFail.errorCode, "guide_failed");
 			assert.ok(res4GuideFail.errorMessage);
+
+			// A live grant during guide setup must not be overwritten by the older
+			// pre-guide denial when the IPC call returns to Settings.
+			grantDuringGuide = true;
+			const granted = await approveHandler(
+				{ trusted: true },
+				{ requiredPermissions: ["accessibility"] },
+			);
+			assert.ok(
+				statusBroadcasts.at(-1).capabilities.includes("accessibility_repair"),
+			);
+			assert.equal(
+				statusBroadcasts.at(-1).permissions.accessibility,
+				"granted",
+			);
+			assert.equal(granted.permissions.accessibility, "granted");
+			assert.deepEqual(granted.missingPermissions, []);
+			assert.equal(granted.ready, true);
 
 			// 5. Once OS permissions flip to granted, standalone check reports ready: true!
 			companionPermissions = {

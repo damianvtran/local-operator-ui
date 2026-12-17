@@ -74,6 +74,7 @@ import {
 	type ComputerVoiceUtteranceRequest,
 	type ComputerVoiceUtteranceResponse,
 	type ValidateComputerShortcutResult,
+	usesDeviceControlPane,
 } from "../shared/computer-use";
 import {
 	type DesktopMediaRequest,
@@ -2082,6 +2083,12 @@ const api = {
 
 	/** Local Operator Computer companion Settings & direct-control bridge. */
 	computer: {
+		// Electron reports the product version, not the kernel or user agent.
+		// Share only the label decision, even before the companion connects.
+		usesDeviceControlPane: usesDeviceControlPane(
+			process.platform,
+			process.getSystemVersion?.(),
+		),
 		getStatus: (): Promise<ComputerCompanionStatus> =>
 			ipcRenderer.invoke(COMPUTER_IPC_CHANNELS.status),
 		onStatusChanged: (
