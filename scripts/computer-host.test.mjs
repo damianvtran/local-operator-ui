@@ -6404,7 +6404,12 @@ async function startLiveRound2Harness(host, dir, bearer, options = {}) {
 					if (res.writableEnded || res.destroyed) return;
 					const afterSeq = params.after_seq ?? 0;
 					const events = pendingEvents.filter((e) => e.seq > afterSeq);
-					reply(res, env, { events, latest_seq: nextSeq - 1 });
+					reply(res, env, {
+						events,
+						latest_seq: nextSeq - 1,
+						local_voice_capture:
+							params.wait_ms === 0 ? h.localCapture : undefined,
+					});
 				};
 				const timer = setTimeout(answer, Math.min(params.wait_ms ?? 0, 1500));
 				res.on("close", () => {
@@ -6483,7 +6488,7 @@ async function startLiveRound2Harness(host, dir, bearer, options = {}) {
 			if (req.url === "/hud/display") {
 				h.hudDisplayCalls.push(params);
 				h.delivery.push("answer");
-				reply(res, env, { displayed: true });
+				reply(res, env, { displayed: !h.rejectAnswer });
 				return;
 			}
 			if (req.url === "/hud/hide") {
@@ -6501,6 +6506,12 @@ async function startLiveRound2Harness(host, dir, bearer, options = {}) {
 		req.on("data", () => {});
 		req.on("end", () => {
 			if (req.url === "/v1/desktop/voice" && h.probe) return h.probe(res);
+			if (req.url?.endsWith("/events") && h.holdAnswer) {
+				res.writeHead(200, { "content-type": "text/event-stream" });
+				res.flushHeaders();
+				h.holdAnswer(res);
+				return;
+			}
 			res.writeHead(200, { "content-type": "application/json" });
 			if (req.url === "/v1/desktop/voice") {
 				h.voiceProbeCount += 1;
@@ -6682,6 +6693,121 @@ async function withRoutedMic(run) {
 		cleanup();
 	}
 }
+
+for (const command of ["stop", "hide"]) {
+	test(`Stage B: first ${command} after 4501 and a local re-press targets that generation`, async () => {
+		await withRoutedMic(async (h, press) => {
+			h.onWsConnection = (conn) => {
+				conn.sendJson({
+					type: "session.closed",
+					close_code: 4501,
+					fallback: "stage_a",
+				});
+				conn.closeWithCode(4501, "live_transcription_disabled");
+			};
+			const { binding_id: bindingId } = press();
+			await waitUntil(() =>
+				h.eventPolls.some((p) => p.host_voice_routing === false),
+			);
+			assert.equal(h.voiceToggleCalls[0].enabled, true);
+			h.reset();
+			// The Pill stopped and restarted locally, without asking main to start it.
+			h.localCapture = {
+				binding_id: bindingId,
+				generation: process.hrtime.bigint().toString(),
+			};
+			const issue = () =>
+				command === "stop"
+					? h.manager.toggleVoice({ bindingId, enabled: false })
+					: h.manager.hideHud(bindingId);
+			await issue();
+			const calls = command === "stop" ? h.voiceToggleCalls : h.hudHideCalls;
+			assert.equal(calls.length, 1);
+			assert.deepEqual(calls[0].voice_capture, h.localCapture);
+
+			// A delayed snapshot is not permission to adopt a press newer than the command.
+			const delayed = issue();
+			h.localCapture = {
+				binding_id: bindingId,
+				generation: process.hrtime.bigint().toString(),
+			};
+			await delayed;
+			assert.equal(calls.length, 2);
+			assert.notDeepEqual(calls[1].voice_capture, h.localCapture);
+		});
+	});
+}
+
+test("Stage B: a working turn survives mic off/on, but not dismissal or a newer turn", async () => {
+	await withRoutedMic(async (h, press) => {
+		const admit = () =>
+			h.lastConn().sendJson({
+				type: "transcript.admitted",
+				segment_seq: 1,
+				episode_id: "e1",
+				text: "Check my calendar",
+				path: "radient_voice_lock_live",
+				admission: { admitted: true },
+				speaker_isolation: {},
+			});
+		const finish = (res) => {
+			const event = {
+				type: "event",
+				payload: {
+					type: "message_end",
+					message: { role: "assistant", content: "No meetings today." },
+				},
+			};
+			res.end(`data: ${JSON.stringify(event)}\n\n`);
+		};
+		const responses = [];
+		h.holdAnswer = (res) => responses.push(res);
+		const { binding_id: bindingId } = press();
+		await waitUntil(() => h.manager.getVoiceLockLiveState().mode === "live");
+		for (const outcome of ["answer", "refused", "superseded", "hidden"]) {
+			h.reset();
+			admit();
+			await waitUntil(() => responses.length === 1);
+			const working = h.cueCalls.find((c) => c.cue === "working");
+			const first = responses.shift();
+			h.activeStreamRes.end(); // Pill mic off: ordinary EOF, not a dismissal.
+			if (outcome === "refused")
+				await waitUntil(
+					() => h.manager.getVoiceLockLiveState().mode === "idle",
+				);
+			const next = press();
+			await waitUntil(() =>
+				h.streamRequests.some(
+					(p) => p.voice_capture.request_id === next.request_id,
+				),
+			);
+			await waitUntil(() => h.manager.getVoiceLockLiveState().mode === "live");
+			h.rejectAnswer = outcome === "refused";
+			if (outcome === "hidden") await h.manager.hideHud(bindingId);
+			if (outcome === "superseded") {
+				admit();
+				await waitUntil(() => responses.length === 1);
+				finish(responses.shift());
+			}
+			finish(first);
+			await waitUntil(() => h.manager.activeDirectTasks.size === 0);
+			const answered = h.hudDisplayCalls.map((c) => c.request_id);
+			const settled = h.cueCalls.filter((c) => c.cue === "settled");
+			assert.deepEqual(
+				answered,
+				outcome === "hidden"
+					? []
+					: [h.cueCalls.findLast((c) => c.cue === "working").request_id],
+				outcome,
+			);
+			assert.deepEqual(
+				settled.map((c) => c.request_id),
+				outcome === "refused" ? [working.request_id] : [],
+				outcome,
+			);
+		}
+	});
+});
 
 test("Stage B D1: even a successful ack must explicitly claim this press and generation", async () => {
 	await withRoutedMic(async (h, press) => {

@@ -2906,6 +2906,44 @@ struct ComputerCoreTests {
         queue.shutdown()
     }
 
+    @Test("Stage B: a local re-press has a fresh control generation, never a start credential")
+    func stageBLocalCaptureAfterFallback() throws {
+        let router = HostVoiceToggleRouter()
+        router.setHostRouting(true)
+        guard case let .requested(a) = router.beginEnable(bindingId: "b") else {
+            Issue.record("Expected a routed request")
+            return
+        }
+        let ack = DirectAckParams(requestId: try #require(a.requestId), accepted: true, voiceCapture: a)
+        #expect(router.acknowledge(ack).voiceClaim == a)
+        try router.start(bindingId: "b", capture: a) {}
+        router.setHostRouting(false) // 4501 + stage_a
+        #expect(router.localCapture == nil)
+        #expect(router.abandonPending(flush: true) == a)
+        #expect(router.beginEnable(bindingId: "b") == .local)
+        router.startLocal(bindingId: "b") {}
+        let b = try #require(router.localCapture)
+        let snapshot = DirectEventsResult(events: [], latestSeq: 1, localVoiceCapture: b)
+        let wire = try JSONEncoder().encode(snapshot)
+        #expect(try JSONDecoder().decode(DirectEventsResult.self, from: wire).localVoiceCapture == b)
+        #expect(throws: ComputerAPIError.self) { try router.start(bindingId: "b", capture: b) {} }
+        #expect(!router.finish(bindingId: "b", capture: a) { Issue.record("Stale Stop") })
+        #expect(!router.permitsHide(a, bindingId: "b"))
+        #expect(!router.permitsHide(nil, bindingId: "b"))
+        #expect(router.permitsHide(b, bindingId: "b"))
+        #expect(router.finish(bindingId: "b", capture: b) {})
+        #expect(router.localCapture == b)
+        #expect(router.beginEnable(bindingId: "b") == .local)
+        router.startLocal(bindingId: "b") {}
+        let c = try #require(router.localCapture)
+        #expect(c != b)
+        #expect(!router.permitsHide(b, bindingId: "b"))
+        #expect(!router.finish(bindingId: "b", capture: b) { Issue.record("Stale local Stop") })
+        #expect(router.permitsHide(c, bindingId: "b"))
+        router.abandonPending()
+        #expect(router.localCapture == nil)
+    }
+
     @Test("Stage B D2: the stream-mode squelch never interrupts or lights speech; only the verified cue does; Stage A is unchanged")
     func stageBStreamSquelchNeverInterrupts() throws {
         let clock = FakeVoiceCaptureClock()

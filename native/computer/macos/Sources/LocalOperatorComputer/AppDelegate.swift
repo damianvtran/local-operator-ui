@@ -854,7 +854,9 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         }
 
         do {
-            try voiceManager.enable(bindingId: binding)
+            try voiceToggleRouter.startLocal(bindingId: binding) {
+                try voiceManager.enable(bindingId: binding)
+            }
             let task = stateLock.withLock { () -> PillTaskState in
                 currentMicState = .listening
                 return directTaskState
@@ -1337,7 +1339,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             throw ComputerAPIError(httpStatus: 403, code: "source_forbidden", message: "HUD requires direct_ui authorization.")
         }
 
-        if let id = params.voiceCapture, !voiceToggleRouter.owns(id, bindingId: params.bindingId, allowEnded: true, allowPending: true) {
+        if !voiceToggleRouter.permitsHide(params.voiceCapture, bindingId: params.bindingId) {
             return HUDVisibilityResult(visible: stateLock.withLock { hudVisible })
         }
         let currentBinding = stateLock.withLock { activeDirectBindingId }
@@ -1353,13 +1355,21 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         return HUDVisibilityResult(visible: false)
     }
 
+    // A mic re-press does not cancel an admitted turn. Unlike live mic cues, its answer
+    // and settlement belong only to the still-visible working request. Caller holds stateLock.
+    private func ownsWorkingTurn(bindingId: String, requestId: String?) -> Bool {
+        guard case .thinking = directTaskState, let requestId else { return false }
+        return hudVisible && activeDirectBindingId == bindingId && pendingSubmitRequestId == nil && activeDirectRequestId == requestId
+    }
+
     @MainActor
     public func handleHUDDisplay(context: AuthenticatedRequestContext, params: HUDDisplayParams) async throws -> HUDDisplayResult {
         guard context.invocationSource == .directUI, context.hasValidControlKey else {
             throw ComputerAPIError(httpStatus: 403, code: "source_forbidden", message: "HUD requires direct_ui authorization.")
         }
 
-        if let id = params.voiceCapture, !voiceToggleRouter.owns(id, bindingId: params.bindingId, allowEnded: true) {
+        if let id = params.voiceCapture, params.requestId == nil,
+           !voiceToggleRouter.owns(id, bindingId: params.bindingId, allowEnded: true) {
             return HUDDisplayResult(displayed: false)
         }
         // U3 strict ownership: reject stale binding_id / mismatched request_id and NEVER reopen a hidden HUD!
@@ -1410,9 +1420,10 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             persist = false
         }
 
-        voiceManager.setPlaybackSpeaking(params.speaking == true)
-
-        let mic = stateLock.withLock { () -> MicCaptureState in
+        let update = stateLock.withLock { () -> MicCaptureState? in
+            if let id = params.voiceCapture, let requestId = params.requestId {
+                guard id.bindingId == params.bindingId, ownsWorkingTurn(bindingId: params.bindingId, requestId: requestId) else { return nil }
+            }
             directTaskState = taskState
             if taskState == .idle {
                 activeDirectRequestId = nil
@@ -1420,6 +1431,8 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             return voiceManager.isListening ? currentMicState : .off
         }
 
+        guard let mic = update else { return HUDDisplayResult(displayed: false) }
+        voiceManager.setPlaybackSpeaking(params.speaking == true)
         guard let pill = self.pillController, pill.isVisible else { return HUDDisplayResult(displayed: false) }
         pill.updateState(source: context.invocationSource, micState: mic, taskState: taskState)
         if let pillFrame = pill.currentFrame {
@@ -1511,8 +1524,8 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         // A cue describes a session the user is looking at: it never reopens a hidden HUD and
         // never speaks for a binding the user has already left.
         let isCurrent = stateLock.withLock { hudVisible && activeDirectBindingId == params.bindingId }
-        let terminal = params.cue == .ended || params.cue == .settled || params.cue == .working
-        guard isCurrent, voiceToggleRouter.owns(params.voiceCapture, bindingId: params.bindingId, allowEnded: terminal) else {
+        let terminal = params.cue == .ended || params.cue == .working
+        guard isCurrent, params.cue == .settled || voiceToggleRouter.owns(params.voiceCapture, bindingId: params.bindingId, allowEnded: terminal) else {
             return VoiceCueResult(applied: false)
         }
 
@@ -1553,10 +1566,8 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             // The turn ended with nothing to show (cancelled, timed out). An answer card clears
             // the working state by itself through `/hud/display`; this covers the other endings.
             let update = stateLock.withLock { () -> MicCaptureState? in
-                guard case .thinking = directTaskState else { return nil }
-                if let requestId = params.requestId, let active = activeDirectRequestId, active != requestId {
-                    return nil
-                }
+                guard ownsWorkingTurn(bindingId: params.bindingId, requestId: params.requestId),
+                      params.voiceCapture == nil || params.voiceCapture?.bindingId == params.bindingId else { return nil }
                 directTaskState = .idle
                 activeDirectRequestId = nil
                 return voiceManager.isListening ? currentMicState : .off
@@ -1740,7 +1751,8 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         voiceToggleRouter.setHostRouting(params.hostVoiceRouting)
         let waitMs = params.clampedWaitMs
         if waitMs == 0 {
-            return directEventQueue.poll(afterSeq: params.afterSeq, ackSeq: params.ackSeq)
+            let snapshot = directEventQueue.poll(afterSeq: params.afterSeq, ackSeq: params.ackSeq)
+            return DirectEventsResult(events: snapshot.events, latestSeq: snapshot.latestSeq, localVoiceCapture: voiceToggleRouter.localCapture)
         }
         // Run blocking NSCondition wait on a dedicated GCD worker thread so Swift's cooperative pool never starves.
         let queue = directEventQueue

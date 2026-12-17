@@ -3006,15 +3006,18 @@ public struct DirectEvent: Codable, Equatable, Sendable {
 public struct DirectEventsResult: Codable, Equatable, Sendable {
     public let events: [DirectEvent]
     public let latestSeq: Int
+    public let localVoiceCapture: VoiceCaptureID?
 
     enum CodingKeys: String, CodingKey {
         case events
         case latestSeq = "latest_seq"
+        case localVoiceCapture = "local_voice_capture"
     }
 
-    public init(events: [DirectEvent], latestSeq: Int) {
+    public init(events: [DirectEvent], latestSeq: Int, localVoiceCapture: VoiceCaptureID? = nil) {
         self.events = events
         self.latestSeq = latestSeq
+        self.localVoiceCapture = localVoiceCapture
     }
 }
 

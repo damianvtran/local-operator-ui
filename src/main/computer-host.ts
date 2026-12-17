@@ -121,6 +121,7 @@ const LEGACY_FAST_EMPTY_STREAK_LIMIT = 2;
 const VOICE_PREWARM_DEBOUNCE_MS = 10_000;
 /** Companion capability covering host-routed mic presses, `POST /voice/cue` and `stream.discard`. */
 const VOICE_HOST_ROUTING_CAPABILITY = "voice_host_routing";
+const LOCAL_VOICE_GENERATION_RE = /^\d+$/;
 /** How long one `voice_lock_live_supported` reading is trusted before it is re-read. */
 const VOICE_LIVE_PROBE_TTL_MS = 60_000;
 /**
@@ -1599,6 +1600,8 @@ interface ActiveDirectTask {
 	requestId: string;
 	sessionId: string | null;
 	controller: AbortController;
+	/** A live turn keeps its original wire identity even if the mic is restarted. */
+	voiceOwner?: VoiceOwner;
 	/** True once `/messages` or `/v1/desktop/voice/utterance` POST has been dispatched. */
 	submitted: boolean;
 }
@@ -3652,7 +3655,7 @@ export class ComputerHostManager {
 			}>("/voice/toggle", {
 				enabled: false,
 				binding_id: req.bindingId,
-				...this.voiceScope(owner),
+				...(await this.userVoiceScope(req.bindingId, owner)),
 			});
 			if (!res.ok) {
 				throw new Error(`${res.code}: ${res.message}`);
@@ -3695,6 +3698,35 @@ export class ComputerHostManager {
 				this.lastStatus.capabilities.includes(VOICE_HOST_ROUTING_CAPABILITY))
 			? { voice_capture: owner.id }
 			: {};
+	}
+
+	/** Only a fresh Stop/Hide can target a Pill-local capture. Teardowns and queued work
+	 * keep their original generation. A zero-wait, zero-ack snapshot neither consumes
+	 * events nor races the long-poll to discover a local re-press after a 4501. */
+	private async userVoiceScope(bindingId: string, owner: VoiceOwner | null) {
+		const issued = process.hrtime.bigint();
+		const scope = this.voiceScope(owner);
+		if (!this.lastStatus.capabilities.includes(VOICE_HOST_ROUTING_CAPABILITY))
+			return scope;
+		const snapshot = await this.postDirectControl<{
+			local_voice_capture?: ComputerVoiceCaptureId;
+		}>("/direct/events", {
+			after_seq: Number.MAX_SAFE_INTEGER,
+			ack_seq: 0,
+			wait_ms: 0,
+		}).catch(() => null);
+		const local = snapshot?.ok && snapshot.result?.local_voice_capture;
+		// Darwin hrtime and the companion's MONOTONIC_RAW share the continuous clock.
+		// Never adopt a generation created while this control was in flight.
+		return local &&
+			local.binding_id === bindingId &&
+			local.request_id == null &&
+			local.standalone == null &&
+			typeof local.generation === "string" &&
+			LOCAL_VOICE_GENERATION_RE.test(local.generation) &&
+			BigInt(local.generation) < issued
+			? { voice_capture: local }
+			: scope;
 	}
 
 	private async enableVoice(
@@ -3923,15 +3955,17 @@ export class ComputerHostManager {
 		if (!this.lastStatus.capabilities.includes(VOICE_HOST_ROUTING_CAPABILITY)) {
 			return Promise.resolve("unsupported");
 		}
-		const owner = this.voiceOwner;
+		const owner = extra.task?.voiceOwner ?? this.voiceOwner;
 		const send = async (): Promise<"applied" | "stale" | "unsupported"> => {
-			if (!owner || owner !== this.voiceOwner) return "stale";
+			if (!owner || (owner !== this.voiceOwner && cue !== "settled"))
+				return "stale";
 			if (extra.task) {
 				const current = this.activeDirectTasks.get(bindingId);
 				if (
-					cue === "working"
+					this.bindingSessions.get(bindingId) !== extra.task.sessionId ||
+					(cue === "working"
 						? !this.isDirectTaskActive(bindingId, extra.task)
-						: current && current !== extra.task
+						: current && current !== extra.task)
 				)
 					return "stale";
 			}
@@ -3946,7 +3980,8 @@ export class ComputerHostManager {
 					...(extra.requestId ? { request_id: extra.requestId } : {}),
 				},
 			).catch(() => null);
-			if (owner !== this.voiceOwner) return "stale";
+			// An applied working cue still needs a completion if the mic changed during the POST.
+			if (!extra.task && owner !== this.voiceOwner) return "stale";
 			if (!res?.ok) return "unsupported";
 			return res.result.applied === false ? "stale" : "applied";
 		};
@@ -4325,12 +4360,14 @@ export class ComputerHostManager {
 		event: VoiceLockLiveTranscriptAdmittedEvent,
 	): void {
 		const owner = this.voiceOwner;
+		if (!owner) return;
 		const requestId = randomUUID();
 		const baselineSnapshot = new Set(this.voiceLockLiveBaselineAssistantIds);
 		// The hub's verdict is in, so the Pill leaves "checking your voice" whether or not a
 		// separate `listening` status follows.
 		this.relayLiveCue(bindingId, "listening");
 		this.launchDirectTask(bindingId, requestId, async (task) => {
+			task.voiceOwner = owner;
 			task.sessionId = sessionId;
 			task.submitted = true;
 			// Show the working state at once, exactly as a typed submit does. Without it the
@@ -4345,7 +4382,8 @@ export class ComputerHostManager {
 			let answered = false;
 			try {
 				if (
-					owner !== this.voiceOwner ||
+					working === "stale" ||
+					this.bindingSessions.get(bindingId) !== sessionId ||
 					!this.isDirectTaskActive(bindingId, task)
 				)
 					return;
@@ -4365,7 +4403,6 @@ export class ComputerHostManager {
 					));
 				if (
 					assistantReply &&
-					owner === this.voiceOwner &&
 					this.isDirectTaskActive(bindingId, task) &&
 					this.bindingSessions.get(bindingId) === sessionId
 				) {
@@ -4401,7 +4438,7 @@ export class ComputerHostManager {
 				if (
 					!answered &&
 					working !== "stale" &&
-					owner === this.voiceOwner &&
+					this.bindingSessions.get(bindingId) === sessionId &&
 					(current === undefined || current === task)
 				) {
 					await this.postVoiceCue(bindingId, "settled", { requestId, task });
@@ -4611,7 +4648,11 @@ export class ComputerHostManager {
 			"/hud/hide",
 			{
 				binding_id: bindingId,
-				...(pending ? { voice_capture: pending } : this.voiceScope(owner)),
+				...(pending
+					? { voice_capture: pending }
+					: stopping
+						? this.voiceScope(owner)
+						: await this.userVoiceScope(bindingId, owner)),
 			},
 		);
 		await stopping;

@@ -33,7 +33,7 @@ public final class HostVoiceToggleRouter: @unchecked Sendable {
     }
 
     private let lock = NSLock()
-    private var hostRouted = false
+    private var hostRouted: Bool?
     private var pending: Pending?
     private var active: VoiceCaptureID?
     // An ended generation may receive its terminal card or flushed reply, never another start.
@@ -45,7 +45,7 @@ public final class HostVoiceToggleRouter: @unchecked Sendable {
         ProcessInfo.processInfo.systemUptime * 1_000
     }
 
-    public var isHostRouted: Bool { lock.withLock { hostRouted } }
+    public var isHostRouted: Bool { lock.withLock { hostRouted == true } }
 
     public func setHostRouting(_ declared: Bool?) {
         guard let declared else { return }
@@ -58,10 +58,32 @@ public final class HostVoiceToggleRouter: @unchecked Sendable {
             pending = nil
             active = nil
             ended = nil
-            guard hostRouted else { return .local }
+            guard hostRouted == true else { return .local }
             let id = VoiceCaptureID(bindingId: bindingId, requestId: UUID().uuidString.lowercased(), generation: UUID().uuidString.lowercased())
             pending = Pending(id: id, createdAtMs: nowMs)
             return .requested(id)
+        }
+    }
+
+    /// A local press needs a teardown identity too, but never a claim or a main-initiated
+    /// start. Leave legacy hosts (no routing declaration) on their unscoped protocol.
+    public func startLocal(bindingId: String, _ enable: () throws -> Void) rethrows {
+        try lock.withLock {
+            // Darwin libuv hrtime and MONOTONIC_RAW both use mach_continuous_time. A host
+            // command issued before this press must not adopt it via a delayed snapshot.
+            let generation = String(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW))
+            try enable()
+            if hostRouted != nil {
+                active = VoiceCaptureID(bindingId: bindingId, requestId: nil, generation: generation)
+            }
+        }
+    }
+
+    /// Include a flushed generation so Hide can still dismiss a locally stopped Pill.
+    public var localCapture: VoiceCaptureID? {
+        lock.withLock {
+            guard let id = active ?? ended, id.requestId == nil, id.standalone == nil else { return nil }
+            return id
         }
     }
 
@@ -105,7 +127,7 @@ public final class HostVoiceToggleRouter: @unchecked Sendable {
                     authorized = capture.standalone == true && pending == nil && active?.requestId == nil && capture != ended
                 }
             } else {
-                authorized = !hostRouted && pending == nil && active == nil
+                authorized = hostRouted != true && pending == nil && active == nil
             }
             guard authorized, capture == nil || capture?.bindingId == bindingId else {
                 throw ComputerAPIError(
@@ -137,9 +159,15 @@ public final class HostVoiceToggleRouter: @unchecked Sendable {
         }
     }
 
+    /// An unscoped Hide sent while idle cannot dismiss a press that arrived in transit.
+    public func permitsHide(_ capture: VoiceCaptureID?, bindingId: String) -> Bool {
+        guard let capture else { return lock.withLock { active == nil && pending == nil } }
+        return owns(capture, bindingId: bindingId, allowEnded: true, allowPending: true)
+    }
+
     public func owns(_ capture: VoiceCaptureID?, bindingId: String, allowEnded: Bool = false, allowPending: Bool = false) -> Bool {
         lock.withLock {
-            guard let capture else { return active == nil && pending == nil && ended == nil && !hostRouted }
+            guard let capture else { return active == nil && pending == nil && ended == nil && hostRouted != true }
             return capture.bindingId == bindingId && (active == capture || (allowEnded && ended == capture) || (allowPending && pending?.id == capture))
         }
     }
