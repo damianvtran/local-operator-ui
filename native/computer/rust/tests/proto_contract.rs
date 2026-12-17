@@ -1251,6 +1251,214 @@ async fn agent_call(
     send_http(port, Method::POST, path, headers, Some(&body)).await
 }
 
+#[tokio::test]
+async fn background_lease_is_window_worker_and_semantics_bound_over_http() {
+    let backend = Arc::new(MockBackend::new());
+    let session = generate_hex_key().unwrap();
+    let running = start_loopback_server(
+        ServerConfig {
+            instance_id: "semantic-test".into(),
+            session_key: session.clone(),
+            control_key: generate_hex_key().unwrap(),
+            app_version: "test".into(),
+            config_dir: None,
+        },
+        backend.clone(),
+    )
+    .await
+    .unwrap();
+    let port = running.addr.port();
+    let headers = [
+        (HEADER_SESSION_KEY, session.as_str()),
+        (HEADER_INSTANCE_ID, "semantic-test"),
+        ("X-Lop-Cursor-Scope", "desktop"),
+        ("X-Lop-Cursor-Intent", "U2F2ZQ=="),
+    ];
+    let call = async |path: &str, worker: Option<&str>, lease: Option<&str>, params: Value| {
+        let mut request: Value = serde_json::from_str(&envelope("agent_tool", "s1", lease, params)).unwrap();
+        request["worker_id"] = json!(worker);
+        send_http(port, Method::POST, path, &headers, Some(&request.to_string())).await
+    };
+    let worker = Some("w1");
+    let target = json!({"app_id":"com.example.editor", "window_id":"win-1"});
+    let acquire = json!({"operation":"acquire", "mode":"background", "target":target});
+    // Non-supporting backends (Linux) cannot convert this into an input lease.
+    let (status, reply) = call("/lease", worker, None, acquire.clone()).await;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{reply}");
+    assert_eq!(reply["error"]["code"], "capability_unsupported");
+    assert_eq!(backend.lease_acquire_resets.load(Ordering::SeqCst), 0);
+    backend.background_supported.store(true, Ordering::SeqCst);
+    for (bad, expected) in [
+        (json!({"app_id":"com.example.editor"}), StatusCode::BAD_REQUEST),
+        (json!({"app_id":"com.example.editor", "window_id":"win-2"}), StatusCode::NOT_FOUND),
+        (json!({"app_id":"1password.exe", "window_id":"win-1"}), StatusCode::FORBIDDEN),
+    ] {
+        let mut request = acquire.clone();
+        request["target"] = bad;
+        let (status, reply) = call("/lease", worker, None, request).await;
+        assert_eq!(status, expected, "{reply}");
+    }
+    let observe = json!({"mode":"ax", "target":target});
+    let (_, wrong) = call(
+        "/observe",
+        worker,
+        None,
+        json!({"mode":"ax", "target":{
+        "app_id":"com.example.notes", "window_id":"win-2"}}),
+    )
+    .await;
+    let wrong_id = wrong["result"]["observation_id"].as_str().unwrap();
+    let (status, reply) = call("/lease", worker, None, acquire.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    let id = Some(reply["result"]["lease_id"].as_str().unwrap());
+    let (_, renewed) = call("/lease", worker, id, json!({"operation":"renew"})).await;
+    for lease in [&reply["result"]["lease"], &renewed["result"]["lease"]] {
+        assert_eq!(lease["lease_id"].as_str(), id);
+        assert_eq!(lease["session_id"], "s1");
+        assert_eq!(lease["worker_id"], "w1");
+        assert_eq!(lease["mode"], "background");
+        assert_eq!(lease["target"], target);
+        assert!(lease.get("background_pid").is_none() && lease.get("desktop_cursor").is_none());
+    }
+    for other in [None, Some("w2"), worker] {
+        let mut input = acquire.clone();
+        input["mode"] = json!("input");
+        assert!(!call("/lease", other, None, input).await.0.is_success());
+        for operation in ["focus", "launch"] {
+            let params = json!({"operation":operation, "target":target});
+            assert!(!call("/apps", other, None, params.clone()).await.0.is_success());
+            assert!(!call("/apps", other, id, params).await.0.is_success());
+        }
+        if other != worker {
+            for op in ["renew", "release"] {
+                assert!(!call("/lease", other, id, json!({"operation":op})).await.0.is_success());
+            }
+        }
+    }
+    let mut nodes = backend.ax_nodes.lock().unwrap().clone();
+    let mut edit = nodes[1].clone();
+    edit.stable_key = "edit".into();
+    edit.name = "Document title".into();
+    edit.role = "AXTextField".into();
+    edit.actions = vec!["set_value".into()];
+    nodes.push(edit);
+    backend.set_ax_nodes(nodes);
+    let (status, observed) = call("/observe", worker, id, observe).await;
+    assert_eq!(status, StatusCode::OK, "{observed}");
+    let obs = observed["result"]["observation_id"].as_str().unwrap();
+    let action = json!({"kind":"ax_action", "observation_id":obs, "ref":"e2", "ax_op":"press"});
+    let act = json!({"action":action});
+    assert!(!call("/act", None, id, act.clone()).await.0.is_success());
+    for unsafe_action in [
+        json!({"kind":"type", "text":"not sent", "observation_id":obs}),
+        json!({"kind":"key", "keys":["enter"], "observation_id":obs}),
+        json!({"kind":"click", "x":1, "y":1, "frame_id":"other", "observation_id":obs}),
+        json!({"kind":"ax_action", "ref":"e2", "ax_op":"focus", "observation_id":obs}),
+        json!({"kind":"ax_action", "ref":"e3", "ax_op":"set_value", "value":"not sent", "observation_id":obs}),
+        json!({"kind":"ax_action", "ref":"e2", "ax_op":"press", "observation_id":wrong_id}),
+    ] {
+        let (status, reply) = call("/batch", worker, id, json!({"actions":[action, unsafe_action]})).await;
+        assert!(!status.is_success(), "{reply}");
+        assert_eq!(reply["error"]["details"]["completed"], 0);
+        assert!(!call("/act", worker, id, json!({"action":unsafe_action})).await.0.is_success());
+    }
+    assert!(backend.executed_actions().is_empty());
+    assert_eq!(backend.focus_changes.load(Ordering::SeqCst), 0);
+    let (status, reply) = call("/act", worker, id, act.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    let cue = running.state.cursor.snapshot();
+    let anchor = cue.anchor.unwrap();
+    assert!(!anchor.desktop, "the header never promotes a background cue");
+    assert_eq!((anchor.window_id.as_str(), anchor.pid), ("win-1", 4242));
+    assert_eq!(cue.mode, CursorMode::Click);
+    assert_eq!(cue.label.as_deref(), Some("Save"));
+    assert!(cue.x.is_some() && cue.y.is_some());
+    let (status, reply) = call("/batch", worker, id, json!({"actions":[
+        {"kind":"wait", "observation_id":obs, "duration_ms":0},
+        {"kind":"ax_action", "observation_id":obs, "ref":"e4", "ax_op":"set_value", "value":"private content"}
+    ]})).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(reply["result"]["completed"], 2);
+    assert_eq!(running.state.cursor.snapshot().mode, CursorMode::Typing);
+    assert_eq!(running.state.cursor.snapshot().label.as_deref(), Some("Save"));
+    backend.set_apps(vec![MockBackend::app("com.example.editor", "Sample Editor", 5000, "win-1")]);
+    assert_eq!(call("/act", worker, id, act.clone()).await.1["error"]["code"], "target_mismatch");
+    backend.physical_interrupted.store(true, Ordering::SeqCst);
+    for _ in 0..2 {
+        assert_eq!(call("/act", worker, id, act.clone()).await.1["error"]["code"], "user_interrupted");
+    }
+    assert_eq!(backend.executed_actions().len(), 2);
+    assert_eq!(running.state.cursor.snapshot().mode, CursorMode::Hidden);
+    running.shutdown();
+}
+
+#[tokio::test]
+async fn cursor_metadata_is_optional_and_scope_does_not_grant_control() {
+    let backend = Arc::new(MockBackend::new());
+    let key = generate_hex_key().unwrap();
+    let running = start_loopback_server(
+        ServerConfig {
+            instance_id: "visual-test".into(),
+            session_key: key.clone(),
+            control_key: generate_hex_key().unwrap(),
+            app_version: "test".into(),
+            config_dir: None,
+        },
+        backend.clone(),
+    )
+    .await
+    .unwrap();
+    let port = running.addr.port();
+    let mut headers = vec![(HEADER_SESSION_KEY, key.as_str()), (HEADER_INSTANCE_ID, "visual-test")];
+    let target = json!({"app_id":"com.example.editor", "window_id":"win-1"});
+    let observe = json!({"mode":"ax", "target":target});
+    for (scope, intent, desktop, label) in [
+        (None, "!bad", false, None),
+        (Some("DESKTOP"), "U2F2ZQ==", false, Some("Save")),
+        (Some("desktop"), "YTpiCg==", true, None),
+        (Some("desktop"), "4oCu", true, None), // bidi override
+    ] {
+        headers.truncate(2);
+        if let Some(scope) = scope {
+            headers.push(("X-Lop-Cursor-Scope", scope));
+        }
+        headers.push(("X-Lop-Cursor-Intent", intent));
+        let (status, body) = agent_call(port, &headers, "/observe", None, observe.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let cue = running.state.cursor.snapshot();
+        assert_eq!(cue.anchor.unwrap().desktop, desktop);
+        assert_eq!(cue.label.as_deref(), label);
+        assert!(cue.x.is_none() && cue.y.is_none());
+    }
+    headers.push(("X-Lop-Cursor-Scope", "desktop"));
+    headers.push(("X-Lop-Cursor-Intent", "U2F2ZQ=="));
+    let (_, observed) = agent_call(port, &headers, "/observe", None, observe).await;
+    let cue = running.state.cursor.snapshot();
+    assert!(!cue.anchor.unwrap().desktop && cue.label.is_none());
+    headers.truncate(2);
+    headers.push(("X-Lop-Cursor-Scope", "desktop"));
+    let action = json!({"action":{"kind":"key", "keys":["enter"],
+        "observation_id":observed["result"]["observation_id"]}});
+    assert_eq!(agent_call(port, &headers, "/act", None, action.clone()).await.0, StatusCode::CONFLICT);
+    let (_, lease) = agent_call(
+        port,
+        &headers,
+        "/lease",
+        None,
+        json!({"operation":"acquire", "mode":"input", "target":target}),
+    )
+    .await;
+    let id = lease["result"]["lease_id"].as_str();
+    headers.truncate(2);
+    let (status, body) = agent_call(port, &headers, "/act", id, action).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let cue = running.state.cursor.snapshot();
+    assert!(cue.anchor.unwrap().desktop, "scope is preserved for the lease");
+    assert!(cue.x.is_none() && cue.y.is_none());
+    assert_eq!(backend.executed_actions().len(), 1);
+    running.shutdown();
+}
+
 /// Blanket access removed per-app approval, so target resolution is the gate:
 /// the app a request resolves to is the app that gets observed and typed into.
 /// These run through the real HTTP server and the mock backend, which resolves

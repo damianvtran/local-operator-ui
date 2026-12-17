@@ -47,6 +47,10 @@ use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+use windows::Win32::System::Ole::{
+    SafeArrayDestroy, SafeArrayGetDim, SafeArrayGetElement, SafeArrayGetElemsize, SafeArrayGetLBound,
+    SafeArrayGetUBound,
+};
 use windows::Win32::System::ProcessStatus::GetModuleBaseNameW;
 use windows::Win32::System::StationsAndDesktops::{
     CloseDesktop, GetUserObjectInformationW, OpenInputDesktop, DESKTOP_ACCESS_FLAGS,
@@ -57,7 +61,8 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern,
-    IUIAutomationValuePattern, UIA_InvokePatternId, UIA_ValuePatternId,
+    IUIAutomationValuePattern, UIA_ButtonControlTypeId, UIA_EditControlTypeId, UIA_InvokePatternId,
+    UIA_ValuePatternId,
 };
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
@@ -74,7 +79,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumWindows,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumWindows, GetAncestor, GA_ROOT,
     GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindowRect, GetWindowTextW,
     GetWindowThreadProcessId, IsWindowVisible, PostMessageW, RegisterClassExW, SetForegroundWindow,
     SetLayeredWindowAttributes, SetWindowPos, ShowWindow, SystemParametersInfoW, TranslateMessage,
@@ -104,6 +109,12 @@ const WM_HUD_UPDATE: u32 = WM_APP + 1;
 const WM_HUD_HIDE: u32 = WM_APP + 2;
 const WM_HUD_HOTKEY: u32 = WM_APP + 3;
 
+struct BackgroundBinding {
+    pid: u32,
+    check: crate::backend::BackgroundCheck,
+    deadline: Instant,
+}
+
 enum UiaRequest {
     Observe {
         hwnd: isize,
@@ -115,6 +126,7 @@ enum UiaRequest {
         stable_key: String,
         ax_op: String,
         value: Option<String>,
+        background: Option<BackgroundBinding>,
         reply: mpsc::Sender<Result<Value, BackendError>>,
     },
 }
@@ -235,7 +247,7 @@ fn to_wide(s: &str) -> Vec<u16> {
         .collect()
 }
 
-fn current_last_input_tick() -> u32 {
+pub(crate) fn current_last_input_tick() -> u32 {
     unsafe {
         let mut info = LASTINPUTINFO {
             cbSize: size_of::<LASTINPUTINFO>() as u32,
@@ -249,7 +261,7 @@ fn current_last_input_tick() -> u32 {
     }
 }
 
-fn is_secure_desktop_active() -> bool {
+pub(crate) fn is_secure_desktop_active() -> bool {
     unsafe {
         let Ok(desk) = OpenInputDesktop(
             DESKTOP_CONTROL_FLAGS(0),
@@ -470,6 +482,7 @@ fn run_uia_worker(rx: mpsc::Receiver<UiaRequest>) {
                 stable_key,
                 ax_op,
                 value,
+                background,
                 reply,
             } => {
                 let res = perform_uia_action(
@@ -478,6 +491,7 @@ fn run_uia_worker(rx: mpsc::Receiver<UiaRequest>) {
                     &stable_key,
                     &ax_op,
                     value.as_deref(),
+                    background.as_ref(),
                 );
                 let _ = reply.send(res);
             }
@@ -487,6 +501,68 @@ fn run_uia_worker(rx: mpsc::Receiver<UiaRequest>) {
     unsafe {
         CoUninitialize();
     }
+}
+
+// Child indexes locate an element but cannot identify it: when a list
+// reorders, the same path may now name an entirely different control. Keep
+// the provider runtime ID (opaque, observation-local) in the private ref map.
+fn uia_identity(elem: &IUIAutomationElement, hwnd: HWND) -> Option<String> {
+    unsafe {
+        let pid = elem.CurrentProcessId().ok()?;
+        let array = elem.GetRuntimeId().ok()?;
+        if array.is_null() {
+            return None;
+        }
+        let result = (|| {
+            if SafeArrayGetDim(array) != 1 || SafeArrayGetElemsize(array) != size_of::<i32>() as u32 {
+                return None;
+            }
+            let lo = SafeArrayGetLBound(array, 1).ok()?;
+            let hi = SafeArrayGetUBound(array, 1).ok()?;
+            let mut parts = Vec::new();
+            for index in lo..=hi {
+                let mut part = 0i32;
+                SafeArrayGetElement(array, &index, (&mut part as *mut i32).cast()).ok()?;
+                parts.push(part);
+            }
+            (!parts.is_empty()).then(|| format!("{:x}:{pid}:{parts:?}", hwnd.0 as usize))
+        })();
+        let _ = SafeArrayDestroy(array);
+        result
+    }
+}
+
+fn uia_mismatch() -> BackendError {
+    BackendError::conflict("target_mismatch", "UIA owner, window or control changed; observe again", false)
+}
+
+fn verify_uia_owner(
+    elem: &IUIAutomationElement,
+    hwnd: HWND,
+    pid: u32,
+    root: bool,
+) -> Result<(), BackendError> {
+    unsafe {
+        if elem.CurrentProcessId().ok() != Some(pid as i32) {
+            return Err(uia_mismatch());
+        }
+        let native = elem.CurrentNativeWindowHandle().map_err(|_| uia_mismatch())?;
+        if root && native != hwnd {
+            return Err(uia_mismatch());
+        }
+        // Virtual descendants may have no HWND. Every real one encountered
+        // between the root and the control must be in this exact window.
+        if !native.is_invalid() {
+            let mut owner = 0;
+            if GetWindowThreadProcessId(native, Some(&mut owner)) == 0
+                || owner != pid
+                || GetAncestor(native, GA_ROOT) != hwnd
+            {
+                return Err(uia_mismatch());
+            }
+        }
+    }
+    Ok(())
 }
 
 fn observe_uia_tree(
@@ -520,7 +596,7 @@ fn observe_uia_tree(
                 .map(|b| b.to_string())
                 .unwrap_or_else(|_| "control".to_string())
         };
-        let is_password = unsafe { elem.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(false) };
+        let is_password = unsafe { elem.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(true) };
         let redacted = is_secure_field(&role, &name, is_password);
         let enabled = unsafe { elem.CurrentIsEnabled().map(|b| b.as_bool()).unwrap_or(true) };
         let focused = unsafe {
@@ -557,8 +633,12 @@ fn observe_uia_tree(
             }
         }
 
+        let key = match uia_identity(&elem, hwnd) {
+            Some(id) => format!("{path_key}#{id}"),
+            None => path_key.clone(),
+        };
         nodes.push(RawAxNode {
-            stable_key: path_key.clone(),
+            stable_key: key.clone(),
             parent_stable_key: parent_key,
             index,
             role,
@@ -586,7 +666,7 @@ fn observe_uia_tree(
             }
             for (child, cidx) in children.into_iter().rev() {
                 let child_key = format!("{path_key}.{cidx}");
-                stack.push((child, Some(path_key.clone()), cidx, depth + 1, child_key));
+                stack.push((child, Some(key.clone()), cidx, depth + 1, child_key));
             }
         }
     }
@@ -604,6 +684,7 @@ fn perform_uia_action(
     stable_key: &str,
     ax_op: &str,
     value: Option<&str>,
+    background: Option<&BackgroundBinding>,
 ) -> Result<Value, BackendError> {
     let root = unsafe {
         automation
@@ -617,8 +698,15 @@ fn perform_uia_action(
     };
 
     // Walk deterministic child path `0.2.1` from root.
+    let (path, observed_id) = stable_key.split_once('#').unwrap_or((stable_key, ""));
+    if let Some(binding) = background {
+        verify_uia_owner(&root, hwnd, binding.pid, true)?;
+        if observed_id.is_empty() || !matches!(ax_op, "press" | "set_value") {
+            return Err(BackendError::unsupported("background requires an identified UIA control"));
+        }
+    }
     let mut current = root;
-    for part in stable_key.split('.').skip(1) {
+    for part in path.split('.').skip(1) {
         let target_idx: usize = part
             .parse()
             .map_err(|_| BackendError::bad_request("invalid_ref", "malformed UIA path"))?;
@@ -636,9 +724,43 @@ fn perform_uia_action(
         current = found.ok_or_else(|| {
             BackendError::not_found("element_not_found", "UIA element no longer exists")
         })?;
+        if let Some(binding) = background {
+            verify_uia_owner(&current, hwnd, binding.pid, false)?;
+        }
     }
 
-    let is_password = unsafe { current.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(false) };
+    // Only real buttons and writable edits; do not use legacy MSAA default
+    // actions, focus/raise, simulated input or a clipboard fallback. UIA
+    // providers still own any application-level effects of an Invoke.
+    let before_mutation = || -> Result<(), BackendError> {
+        let Some(binding) = background else {
+            return Ok(());
+        };
+        unsafe {
+            let control = current.CurrentControlType().map_err(|_| uia_mismatch())?;
+            if !current.CurrentIsEnabled().is_ok_and(|v| v.as_bool())
+                || (ax_op == "press" && control != UIA_ButtonControlTypeId)
+                || (ax_op == "set_value" && control != UIA_EditControlTypeId)
+            {
+                return Err(BackendError::unsupported("unsupported background UIA control"));
+            }
+            let name = current.CurrentName().map_err(|_| uia_mismatch())?.to_string();
+            let role = current.CurrentLocalizedControlType().map_err(|_| uia_mismatch())?.to_string();
+            if is_secure_field(&role, &name, !current.CurrentIsPassword().is_ok_and(|v| !v.as_bool())) {
+                return Err(BackendError::forbidden("secure_input_denied", "protected UIA control"));
+            }
+            if uia_identity(&current, hwnd).as_deref() != Some(observed_id) {
+                return Err(uia_mismatch());
+            }
+            verify_uia_owner(&current, hwnd, binding.pid, false)?;
+        }
+        (binding.check)()?;
+        if Instant::now() >= binding.deadline {
+            return Err(BackendError::conflict("lease_expired", "UIA dispatch expired", false));
+        }
+        Ok(())
+    };
+    let is_password = unsafe { current.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(true) };
     if is_password {
         return Err(BackendError::forbidden(
             "secure_input_denied",
@@ -658,6 +780,7 @@ fn perform_uia_action(
                         )
                     })?
             };
+            before_mutation()?;
             unsafe {
                 invoke
                     .Invoke()
@@ -676,7 +799,11 @@ fn perform_uia_action(
                         )
                     })?
             };
+            if background.is_some() && !unsafe { vp.CurrentIsReadOnly() }.is_ok_and(|v| !v.as_bool()) {
+                return Err(BackendError::unsupported("background UIA edit is read-only"));
+            }
             let bstr = windows::core::BSTR::from(text);
+            before_mutation()?;
             unsafe {
                 vp.SetValue(&bstr)
                     .map_err(|e| BackendError::internal(format!("UIA SetValue failed: {e}")))?;
@@ -1175,7 +1302,103 @@ fn spawn_wasapi_mic_guard(stop_rx: mpsc::Receiver<()>) {
     }
 }
 
+const UIA_ACTION_TIMEOUT: Duration = Duration::from_secs(5);
+
+impl WindowsBackend {
+    fn execute_semantic(
+        &self,
+        target: &Target,
+        action: &ResolvedAction,
+        background: Option<BackgroundBinding>,
+    ) -> Result<Value, BackendError> {
+        match action {
+            ResolvedAction::AxAction { target: ax_target, stable_key, ax_op, value, .. } => {
+                let (hwnd, app) = resolve_target_hwnd(ax_target)?;
+                if let Some(binding) = &background {
+                    if app.pid != Some(binding.pid)
+                        || ax_target != target
+                        || ax_target.window_id.is_none()
+                        || !matches!(ax_op.as_str(), "press" | "set_value")
+                    {
+                        return Err(uia_mismatch());
+                    }
+                }
+                let key = stable_key
+                    .clone()
+                    .ok_or_else(|| BackendError::not_found("element_not_found", "no UIA path for ref"))?;
+                let (reply_tx, reply_rx) = mpsc::channel();
+                self.uia_tx
+                    .lock()
+                    .unwrap()
+                    .send(UiaRequest::PerformAction {
+                        hwnd: hwnd.0 as isize,
+                        stable_key: key,
+                        ax_op: ax_op.clone(),
+                        value: value.clone(),
+                        background,
+                        reply: reply_tx,
+                    })
+                    .map_err(|_| BackendError::internal("UIA worker channel closed"))?;
+                reply_rx
+                    .recv_timeout(UIA_ACTION_TIMEOUT)
+                    .map_err(|_| BackendError::internal("UIA action timed out"))?
+            }
+            ResolvedAction::WaitUntil { target: wt_target, until, match_expr, timeout_ms } => {
+                let deadline = Instant::now() + Duration::from_millis(*timeout_ms);
+                while Instant::now() < deadline {
+                    if let Some(binding) = &background {
+                        if wt_target != target {
+                            return Err(uia_mismatch());
+                        }
+                        (binding.check)()?;
+                    }
+                    if let Ok((hwnd, _)) = resolve_target_hwnd(wt_target) {
+                        if until == "window_title" {
+                            let title = window_title(hwnd);
+                            if match_expr.as_deref().map(|m| title.contains(m)).unwrap_or(true) {
+                                return Ok(json!({ "matched": true, "title": title }));
+                            }
+                        } else if let Ok(obs) = self.observe_ax(wt_target, Some(6)) {
+                            if until == "element_present" {
+                                if let Some(ref m) = match_expr {
+                                    if obs.nodes.iter().any(|n| n.name.contains(m.as_str())) {
+                                        return Ok(json!({ "matched": true }));
+                                    }
+                                }
+                            } else {
+                                return Ok(json!({ "matched": true }));
+                            }
+                        }
+                    }
+                    thread::sleep(Duration::from_millis(100));
+                }
+                Err(BackendError::conflict(
+                    "wait_timeout",
+                    format!("wait_until {until:?} timed out after {timeout_ms} ms"),
+                    true,
+                ))
+            }
+            _ => Err(BackendError::unsupported("not a semantic action")),
+        }
+    }
+}
+
 impl ComputerBackend for WindowsBackend {
+    fn supports_background_ax(&self) -> bool {
+        true
+    }
+
+    fn execute_background_action(
+        &self,
+        target: &Target,
+        pid: u32,
+        action: &ResolvedAction,
+        check: crate::backend::BackgroundCheck,
+    ) -> Result<Value, BackendError> {
+        let binding = BackgroundBinding { pid, check, deadline: Instant::now() + UIA_ACTION_TIMEOUT };
+        self.execute_semantic(target, action, Some(binding))
+    }
+
     fn status_snapshot(&self) -> StatusSnapshot {
         let windows = enumerate_visible_windows();
         let frontmost_app_id = windows
@@ -1187,6 +1410,7 @@ impl ComputerBackend for WindowsBackend {
             capabilities: vec![
                 "ax".to_string(),
                 "ax_diff".to_string(),
+                "background_ax".to_string(),
                 "window_screenshot".to_string(),
                 "input".to_string(),
                 "batch".to_string(),
@@ -1466,70 +1690,8 @@ impl ComputerBackend for WindowsBackend {
                 thread::sleep(Duration::from_millis(*duration_ms));
                 Ok(json!({ "waited_ms": duration_ms }))
             }
-            ResolvedAction::AxAction {
-                target: ax_target,
-                stable_key,
-                ax_op,
-                value,
-                ..
-            } => {
-                let (hwnd, _) = resolve_target_hwnd(ax_target)?;
-                let key = stable_key.clone().ok_or_else(|| {
-                    BackendError::not_found("element_not_found", "no UIA path for ref")
-                })?;
-                let (reply_tx, reply_rx) = mpsc::channel();
-                self.uia_tx
-                    .lock()
-                    .unwrap()
-                    .send(UiaRequest::PerformAction {
-                        hwnd: hwnd.0 as isize,
-                        stable_key: key,
-                        ax_op: ax_op.clone(),
-                        value: value.clone(),
-                        reply: reply_tx,
-                    })
-                    .map_err(|_| BackendError::internal("UIA worker channel closed"))?;
-                reply_rx
-                    .recv_timeout(Duration::from_secs(5))
-                    .map_err(|_| BackendError::internal("UIA action timed out"))?
-            }
-            ResolvedAction::WaitUntil {
-                target: wt_target,
-                until,
-                match_expr,
-                timeout_ms,
-            } => {
-                let deadline = Instant::now() + Duration::from_millis(*timeout_ms);
-                while Instant::now() < deadline {
-                    if let Ok((hwnd, _)) = resolve_target_hwnd(wt_target) {
-                        if until == "window_title" {
-                            let title = window_title(hwnd);
-                            if match_expr
-                                .as_deref()
-                                .map(|m| title.contains(m))
-                                .unwrap_or(true)
-                            {
-                                return Ok(json!({ "matched": true, "title": title }));
-                            }
-                        } else if let Ok(obs) = self.observe_ax(wt_target, Some(6)) {
-                            if until == "element_present" {
-                                if let Some(ref m) = match_expr {
-                                    if obs.nodes.iter().any(|n| n.name.contains(m.as_str())) {
-                                        return Ok(json!({ "matched": true }));
-                                    }
-                                }
-                            } else {
-                                return Ok(json!({ "matched": true }));
-                            }
-                        }
-                    }
-                    thread::sleep(Duration::from_millis(100));
-                }
-                Err(BackendError::conflict(
-                    "wait_timeout",
-                    format!("wait_until {until:?} timed out after {timeout_ms} ms"),
-                    true,
-                ))
+            ResolvedAction::AxAction { .. } | ResolvedAction::WaitUntil { .. } => {
+                self.execute_semantic(target, action, None)
             }
         }
     }
@@ -1706,8 +1868,9 @@ impl ComputerBackend for WindowsBackend {
     fn take_physical_interruption(&self) -> bool {
         let cur = current_last_input_tick();
         let prev = self.last_synthetic_input_tick.load(Ordering::SeqCst);
-        let delta = cur.wrapping_sub(prev);
-        if delta > 50 && delta < 0x8000_0000 {
+        // Semantic work injects no input. Even a one-tick change must yield;
+        // synthetic foreground input already updates the baseline explicitly.
+        if cur == 0 || cur != prev {
             // Advance baseline immediately on trip so the latch clears cleanly after revocation.
             self.last_synthetic_input_tick.store(cur, Ordering::SeqCst);
             true

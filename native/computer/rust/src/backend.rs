@@ -172,6 +172,10 @@ pub struct PermissionGuideOutcome {
     pub instructions: String,
 }
 
+/// Called on the provider thread immediately before a semantic mutation.
+/// A queued UIA request must not outlive its lease or a human interruption.
+pub type BackgroundCheck = Box<dyn Fn() -> Result<(), BackendError> + Send>;
+
 /// Platform-specific desktop automation and native HUD/voice hooks.
 ///
 /// Every method MUST obey the hard safety invariants:
@@ -225,6 +229,22 @@ pub trait ComputerBackend: Send + Sync {
         target: &Target,
         action: &ResolvedAction,
     ) -> Result<Value, BackendError>;
+
+    // Separate dispatch, not a flag on execute_action: a backend without
+    // semantic background support must never reach a global input fallback.
+    fn supports_background_ax(&self) -> bool {
+        false
+    }
+
+    fn execute_background_action(
+        &self,
+        _target: &Target,
+        _pid: u32,
+        _action: &ResolvedAction,
+        _check: BackgroundCheck,
+    ) -> Result<Value, BackendError> {
+        Err(BackendError::unsupported("background_ax is unavailable"))
+    }
 
     fn permissions_guide(
         &self,

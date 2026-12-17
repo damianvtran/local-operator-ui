@@ -9,7 +9,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
-use crate::protocol::{LeaseInfo, Target};
+use crate::protocol::{LeaseInfo, RequestEnvelope, Target};
 
 pub const DEFAULT_INPUT_TTL_S: u64 = 30;
 pub const DEFAULT_STREAM_TTL_S: u64 = 60;
@@ -20,6 +20,7 @@ pub enum LeaseError {
     InvalidMode(String),
     InvalidTtl(u64),
     MissingTarget,
+    MissingWindow,
     Conflict { holder_session_id: String, lease_id: String },
     NotFound,
     NotOwner,
@@ -30,9 +31,10 @@ pub enum LeaseError {
 impl LeaseError {
     pub fn code(&self) -> &'static str {
         match self {
-            LeaseError::InvalidMode(_) | LeaseError::InvalidTtl(_) | LeaseError::MissingTarget => {
-                "invalid_request"
-            }
+            LeaseError::InvalidMode(_)
+            | LeaseError::InvalidTtl(_)
+            | LeaseError::MissingTarget
+            | LeaseError::MissingWindow => "invalid_request",
             LeaseError::Conflict { .. } => "desktop_busy",
             LeaseError::NotFound | LeaseError::NotOwner => "lease_required",
             LeaseError::Expired => "lease_expired",
@@ -43,12 +45,13 @@ impl LeaseError {
     pub fn message(&self) -> String {
         match self {
             LeaseError::InvalidMode(m) => {
-                format!("lease mode must be \"input\" or \"stream\", got {m:?}")
+                format!("lease mode must be \"input\", \"stream\" or \"background\", got {m:?}")
             }
             LeaseError::InvalidTtl(ttl) => {
                 format!("lease ttl_s must be within 1..={MAX_LEASE_TTL_S}, got {ttl}")
             }
             LeaseError::MissingTarget => "lease acquire requires target".to_string(),
+            LeaseError::MissingWindow => "background requires an explicit window_id from /apps".to_string(),
             LeaseError::Conflict {
                 holder_session_id,
                 lease_id,
@@ -123,6 +126,37 @@ impl LeaseManager {
         self.acquire_at(session_id, mode, target, ttl_s, now_unix_s())
     }
 
+    /// Bind identity and presentation under the same lock as acquisition. A
+    /// worker and its parent session are not interchangeable lease owners.
+    pub fn acquire_for(
+        &mut self,
+        request: &RequestEnvelope,
+        mode: &str,
+        target: Option<Target>,
+        ttl_s: Option<u64>,
+        background_pid: Option<u32>,
+        desktop_cursor: bool,
+    ) -> Result<LeaseInfo, LeaseError> {
+        if self.active_lease().is_some_and(|l| l.worker_id != request.worker_id) {
+            return Err(LeaseError::NotOwner);
+        }
+        self.acquire(&request.session_id, mode, target, ttl_s)?;
+        let lease = self.active.as_mut().unwrap();
+        lease.worker_id = request.worker_id.clone();
+        lease.turn_id = request.turn_id.clone();
+        lease.background_pid = background_pid;
+        lease.desktop_cursor = mode == "input" && desktop_cursor;
+        Ok(lease.clone())
+    }
+
+    pub fn require_owner(&mut self, request: &RequestEnvelope) -> Result<LeaseInfo, LeaseError> {
+        let lease = self.require_active(&request.session_id, request.lease_id.as_deref())?;
+        if lease.worker_id != request.worker_id {
+            return Err(LeaseError::NotOwner);
+        }
+        Ok(lease)
+    }
+
     pub fn acquire_at(
         &mut self,
         session_id: &str,
@@ -131,10 +165,13 @@ impl LeaseManager {
         ttl_s: Option<u64>,
         now: f64,
     ) -> Result<LeaseInfo, LeaseError> {
-        if mode != "input" && mode != "stream" {
+        if !matches!(mode, "input" | "stream" | "background") {
             return Err(LeaseError::InvalidMode(mode.to_string()));
         }
         let target = target.ok_or(LeaseError::MissingTarget)?;
+        if mode == "background" && target.window_id.as_deref().unwrap_or("").trim().is_empty() {
+            return Err(LeaseError::MissingWindow);
+        }
         let default_ttl = if mode == "stream" {
             DEFAULT_STREAM_TTL_S
         } else {
@@ -147,7 +184,9 @@ impl LeaseManager {
 
         self.prune_expired_at(now);
         if let Some(ref existing) = self.active {
-            if existing.session_id != session_id {
+            // A semantic-only lease cannot become a foreground lease (or
+            // change its window) via same-session replacement. Release first.
+            if existing.session_id != session_id || existing.mode == "background" || mode == "background" {
                 return Err(LeaseError::Conflict {
                     holder_session_id: existing.session_id.clone(),
                     lease_id: existing.lease_id.clone(),
@@ -159,6 +198,8 @@ impl LeaseManager {
         let lease = LeaseInfo {
             lease_id: Uuid::new_v4().to_string(),
             mode: mode.to_string(),
+            background_pid: None,
+            desktop_cursor: false,
             session_id: session_id.to_string(),
             turn_id: None,
             worker_id: None,

@@ -11,114 +11,58 @@ use crate::protocol::{CursorMode, CursorStateParams};
 
 const DEFAULT_ACTION_CURSOR_TTL_MS: u64 = 1_500;
 
-/// Apply the appropriate cursor feedback state immediately before dispatching
-/// an input action to the platform backend.
-pub fn drive_cursor_before_action(cursor: &CursorOverlayState, action: &ResolvedAction) {
-    match action {
-        ResolvedAction::Click {
-            native_x, native_y, ..
-        } => {
-            cursor.apply(CursorStateParams {
-                mode: CursorMode::Click,
-                x: Some(*native_x as f64),
-                y: Some(*native_y as f64),
-                display_id: None,
-                label: None,
-                ttl_ms: Some(DEFAULT_ACTION_CURSOR_TTL_MS),
-            });
-        }
-        ResolvedAction::DoubleClick {
-            native_x, native_y, ..
-        } => {
-            cursor.apply(CursorStateParams {
-                mode: CursorMode::DoubleClick,
-                x: Some(*native_x as f64),
-                y: Some(*native_y as f64),
-                display_id: None,
-                label: None,
-                ttl_ms: Some(DEFAULT_ACTION_CURSOR_TTL_MS),
-            });
-        }
-        ResolvedAction::Drag {
-            start_x,
-            start_y,
-            duration_ms,
-            ..
-        } => {
-            // Open hand at drag origin before mouse-down; transitions to `drag_closed`
-            // as the drag reaches the destination.
-            cursor.apply(CursorStateParams {
-                mode: CursorMode::DragOpen,
-                x: Some(*start_x as f64),
-                y: Some(*start_y as f64),
-                display_id: None,
-                label: None,
-                ttl_ms: Some(duration_ms.saturating_add(DEFAULT_ACTION_CURSOR_TTL_MS).min(60_000)),
-            });
-        }
-        ResolvedAction::Scroll {
-            native_x, native_y, ..
-        } => {
-            cursor.apply(CursorStateParams {
-                mode: CursorMode::Scroll,
-                x: Some(*native_x as f64),
-                y: Some(*native_y as f64),
-                display_id: None,
-                label: None,
-                ttl_ms: Some(DEFAULT_ACTION_CURSOR_TTL_MS),
-            });
-        }
-        ResolvedAction::Type { .. } | ResolvedAction::PasteText { .. } => {
-            let current = cursor.snapshot();
-            cursor.apply(CursorStateParams {
-                mode: CursorMode::Typing,
-                x: current.x,
-                y: current.y,
-                display_id: current.display_id,
-                label: None,
-                ttl_ms: Some(DEFAULT_ACTION_CURSOR_TTL_MS),
-            });
-        }
-        ResolvedAction::Wait { duration_ms } => {
-            let current = cursor.snapshot();
-            cursor.apply(CursorStateParams {
-                mode: CursorMode::Thinking,
-                x: current.x,
-                y: current.y,
-                display_id: current.display_id,
-                label: None,
-                ttl_ms: Some(duration_ms.saturating_add(500).min(60_000)),
-            });
-        }
-        ResolvedAction::Key { .. }
-        | ResolvedAction::AxAction { .. }
-        | ResolvedAction::WaitUntil { .. } => {}
-    }
-}
-
-/// Update or hide the cursor overlay immediately after an input action finishes.
-pub fn drive_cursor_after_action(
+/// Do not borrow the previous action's coordinates for a key, a wait or
+/// another application's semantic work. The renderer can anchor an unpointed
+/// cue to the verified window instead. Never put action text in the label.
+pub(crate) fn present_action(
     cursor: &CursorOverlayState,
     action: &ResolvedAction,
-    error_code: Option<&str>,
+    anchor: Option<crate::cursor::CursorAnchor>,
+    label: Option<String>,
+    node: Option<&crate::protocol::Node>,
+    completed: bool,
 ) {
-    if error_code == Some("user_interrupted") {
-        cursor.hide();
-        return;
-    }
-
-    if error_code.is_none() {
-        if let ResolvedAction::Drag { end_x, end_y, .. } = action {
-            cursor.apply(CursorStateParams {
-                mode: CursorMode::DragClosed,
-                x: Some(*end_x as f64),
-                y: Some(*end_y as f64),
-                display_id: None,
-                label: None,
-                ttl_ms: Some(DEFAULT_ACTION_CURSOR_TTL_MS),
-            });
+    use ResolvedAction::*;
+    let mut ttl = DEFAULT_ACTION_CURSOR_TTL_MS;
+    let (mode, point) = match action {
+        Click { native_x, native_y, .. } => (CursorMode::Click, Some((*native_x, *native_y))),
+        DoubleClick { native_x, native_y, .. } => (CursorMode::DoubleClick, Some((*native_x, *native_y))),
+        Scroll { native_x, native_y, .. } => (CursorMode::Scroll, Some((*native_x, *native_y))),
+        Drag { end_x, end_y, .. } if completed => (CursorMode::DragClosed, Some((*end_x, *end_y))),
+        Drag { start_x, start_y, duration_ms, .. } => {
+            ttl = duration_ms.saturating_add(ttl).min(60_000);
+            (CursorMode::DragOpen, Some((*start_x, *start_y)))
         }
-    }
+        Type { .. } | PasteText { .. } | Key { .. } => (CursorMode::Typing, None),
+        Wait { duration_ms } => {
+            ttl = duration_ms.saturating_add(500).min(60_000);
+            (CursorMode::Thinking, None)
+        }
+        WaitUntil { .. } => (CursorMode::Thinking, None),
+        AxAction { ax_op, .. } => {
+            let mode = match ax_op.as_str() {
+                "press" => CursorMode::Click,
+                "set_value" => CursorMode::Typing,
+                _ => CursorMode::Hover,
+            };
+            let point = node
+                .and_then(|n| n.bounds.as_ref())
+                .filter(|r| r.width > 0. && r.height > 0.)
+                .map(|r| ((r.x + r.width / 2.).round() as i64, (r.y + r.height / 2.).round() as i64));
+            (mode, point)
+        }
+    };
+    cursor.apply_at(
+        CursorStateParams {
+            mode,
+            x: point.map(|p| p.0 as f64),
+            y: point.map(|p| p.1 as f64),
+            display_id: None,
+            label,
+            ttl_ms: Some(ttl),
+        },
+        anchor,
+    );
 }
 
 #[cfg(test)]
@@ -126,7 +70,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn drives_modes_for_actions_and_hides_on_user_interrupted() {
+    fn drives_modes_without_reusing_a_previous_point() {
+        let drive_cursor_before_action = |c: &CursorOverlayState, a: &ResolvedAction| {
+            present_action(c, a, None, None, None, false);
+        };
         let cursor = CursorOverlayState::new_headless();
 
         let click = ResolvedAction::Click {
@@ -158,7 +105,7 @@ mod tests {
         };
         drive_cursor_before_action(&cursor, &drag);
         assert_eq!(cursor.snapshot().mode, CursorMode::DragOpen);
-        drive_cursor_after_action(&cursor, &drag, None);
+        present_action(&cursor, &drag, None, None, None, true);
         assert_eq!(cursor.snapshot().mode, CursorMode::DragClosed);
         assert_eq!(cursor.snapshot().x, Some(300.0));
         assert_eq!(cursor.snapshot().y, Some(400.0));
@@ -186,8 +133,7 @@ mod tests {
         drive_cursor_before_action(&cursor, &paste);
         assert_eq!(cursor.snapshot().mode, CursorMode::Typing);
 
-        drive_cursor_after_action(&cursor, &paste, Some("user_interrupted"));
-        assert_eq!(cursor.snapshot().mode, CursorMode::Hidden);
-        assert!(!cursor.snapshot().visible);
+        assert_eq!(cursor.snapshot().x, None);
+        assert_eq!(cursor.snapshot().y, None);
     }
 }

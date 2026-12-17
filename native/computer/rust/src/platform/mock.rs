@@ -52,6 +52,7 @@ pub struct MockBackend {
     pub direct_acks: Mutex<Vec<(String, bool, Option<String>, Option<String>)>>,
     pub lease_acquire_resets: AtomicUsize,
     pub cursor_supported: AtomicBool,
+    pub background_supported: AtomicBool,
     pub frame_native: (i64, i64),
     pub frame_model_visible: (i64, i64),
 }
@@ -142,6 +143,7 @@ impl MockBackend {
             direct_acks: Mutex::new(Vec::new()),
             lease_acquire_resets: AtomicUsize::new(0),
             cursor_supported: AtomicBool::new(true),
+            background_supported: AtomicBool::new(false),
             frame_native: (1600, 1000),
             frame_model_visible: (800, 500),
         }
@@ -261,6 +263,9 @@ impl ComputerBackend for MockBackend {
             "hud".into(),
             "voice".into(),
         ];
+        if self.supports_background_ax() {
+            capabilities.push("background_ax".into());
+        }
         if self.cursor_supported.load(Ordering::SeqCst) {
             capabilities.push("cursor".into());
         }
@@ -392,6 +397,21 @@ impl ComputerBackend for MockBackend {
         }
         list.push(action.clone());
         Ok(json!({ "executed_index": idx }))
+    }
+
+    fn supports_background_ax(&self) -> bool {
+        self.background_supported.load(Ordering::SeqCst)
+    }
+
+    fn execute_background_action(
+        &self,
+        target: &Target,
+        _pid: u32,
+        action: &ResolvedAction,
+        check: crate::backend::BackgroundCheck,
+    ) -> Result<Value, BackendError> {
+        check()?;
+        self.execute_action(target, action)
     }
 
     fn permissions_guide(
