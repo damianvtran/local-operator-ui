@@ -472,6 +472,9 @@ export class ConsoleHost {
 	}
 	private readonly options: ConsoleHostOptions;
 	private readonly now: () => number;
+	// A prompt can move lastActivity past a sibling exit, and both events can
+	// share one clock tick. Order only completions, across all surfaces.
+	private completionOrder = 0;
 	private readonly env: NodeJS.ProcessEnv;
 
 	constructor(
@@ -1496,6 +1499,7 @@ export class ConsoleHost {
 				retain: entry.record.retain,
 				sizing: entry.record.sizing,
 				displayed: entry.record.surface === this.displayed,
+				completion_order: entry.record.completionOrder,
 				last_mark:
 					entry.runtime?.lastMark ??
 					this.archiveFacts.get(entry.record.surface)?.lastMark ??
@@ -1603,8 +1607,12 @@ export class ConsoleHost {
 			if (mark.kind === "command-finished") runtime.lastMark = mark;
 			this.options.onMark?.(surface, mark);
 		}
-		this.registry.update(surface, { lastActivity: this.now() });
-		if (runtime.lastMark !== previous) this.options.onChanged?.();
+		const finished = runtime.lastMark !== previous;
+		this.registry.update(surface, {
+			lastActivity: this.now(),
+			...(finished ? { completionOrder: ++this.completionOrder } : {}),
+		});
+		if (finished) this.options.onChanged?.();
 		if (entry.record.retain) this.schedulePersist(entry, runtime);
 		this.broadcast(entry, runtime, new Uint8Array(bytes));
 	}
@@ -1685,6 +1693,7 @@ export class ConsoleHost {
 			running: false,
 			exitCode,
 			exitSignal,
+			completionOrder: ++this.completionOrder,
 			lastActivity: this.now(),
 		});
 		// A REAL exit supersedes whatever the quit path recorded: the status exists,

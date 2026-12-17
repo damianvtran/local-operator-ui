@@ -25,7 +25,10 @@ import {
 	closeFailedIntent,
 	tabsInScope,
 } from "@features/browser/model/tab-index-model";
-import { useConsoleBlipPulse } from "@features/console/hooks/use-console-attention";
+import {
+	useConsoleBlipPulse,
+	useConsoleResultPress,
+} from "@features/console/hooks/use-console-attention";
 import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
 import {
 	Button,
@@ -247,6 +250,10 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 		}, [consoleUnseenKey, effectiveConsoleOwner]);
 		const consoleUnseenPulsing = useConsoleBlipPulse(consoleUnseenMarks);
 		const hasConsoleUnseen = consoleUnseenMarks.length > 0;
+		const resultPress = useConsoleResultPress(
+			effectiveConsoleOwner,
+			hasConsoleUnseen,
+		);
 
 		const liveBrowserTabsById = useMemo(() => {
 			const map = new Map<number, BrowserTabView>();
@@ -358,12 +365,12 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 		}, [tabs.length, lockedWidths]);
 
 		const handleSelectTab = useCallback(
-			(tab: RightCanvasTab) => {
+			(tab: RightCanvasTab, unread = hasConsoleUnseen) => {
 				activateCanvasTab(conversationId, tab.id);
 				// Selecting an existing tab normally just restores its lens. Only a
 				// marked Console tab is also a request to navigate to a result.
-				if (tab.kind === "console" && hasConsoleUnseen)
-					requestConsoleOpen(effectiveConsoleOwner);
+				if (tab.kind === "console" && unread)
+					requestConsoleOpen(effectiveConsoleOwner, true);
 				if (tab.kind === "browser" && tab.browserTabId !== null) {
 					const numericId = Number(tab.browserTabId);
 					if (Number.isSafeInteger(numericId) && numericId > 0) {
@@ -934,7 +941,14 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 									aria-label={
 										consoleHint ? `${label} ${consoleHint}` : undefined
 									}
-									onClick={() => handleSelectTab(tab)}
+									{...(tab.kind === "console" ? resultPress.handlers : {})}
+									onClick={(event) => {
+										if (tab.kind === "console")
+											resultPress.activate(event.detail, (unread) =>
+												handleSelectTab(tab, unread),
+											);
+										else handleSelectTab(tab);
+									}}
 									onMouseDown={(event) => {
 										if (event.button === 1) event.preventDefault();
 									}}

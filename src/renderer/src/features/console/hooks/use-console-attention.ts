@@ -8,7 +8,13 @@ import {
 	consoleBlipPulsing,
 	useUiPreferencesStore,
 } from "@shared/store/ui-preferences-store";
-import { useEffect, useState } from "react";
+import {
+	type KeyboardEvent,
+	type PointerEvent,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 import {
 	type ConsoleSurface,
 	readConsoleSnapshot,
@@ -93,10 +99,10 @@ export const useConsoleAttention = (): void => {
 			for (const [id, reading] of seen) {
 				if (present.get(id) !== reading.owner) seen.delete(id);
 			}
-			// A single projection may contain more than one exit. Register the
-			// newest last rather than deriving recency from registry insertion order.
+			// A coalesced read can include both command marks and exits. Register
+			// the newest last, even if an older shell has since printed its prompt.
 			for (const surface of snapshot.surfaces.sort(
-				(a, b) => a.lastActivity - b.lastActivity,
+				(a, b) => a.completionOrder - b.completionOrder,
 			)) {
 				const previous = seen.get(surface.surface);
 				const next: Reading = {
@@ -196,6 +202,44 @@ export const useConsoleBlipPulse = (
 		return () => clearTimeout(timer);
 	}, [marks]);
 	return pulsing;
+};
+
+/** A result can expire while the button is held. Keep only the intent, not
+ * the rows: the store resolves surviving results at activation. Keyboard and
+ * assistive clicks (detail 0) must not inherit an abandoned pointer press. */
+export const useConsoleResultPress = (owner: string, unread: boolean) => {
+	const press = useRef<{
+		owner: string;
+		unread: boolean;
+		pointer: boolean;
+	} | null>(null);
+	const cancel = () => {
+		press.current = null;
+	};
+	return {
+		handlers: {
+			onPointerDown: (event: PointerEvent<HTMLButtonElement>) => {
+				if (event.button === 0)
+					press.current = { owner, unread, pointer: true };
+			},
+			onPointerCancel: cancel,
+			onKeyDownCapture: (event: KeyboardEvent<HTMLButtonElement>) => {
+				if (!event.repeat && (event.key === " " || event.key === "Enter"))
+					press.current = { owner, unread, pointer: false };
+			},
+			onBlur: () => {
+				if (!press.current?.pointer) cancel();
+			},
+		},
+		activate: (detail: number, open: (result: boolean) => void) => {
+			const pointer = detail > 0;
+			const held = press.current?.pointer === pointer ? press.current : null;
+			cancel();
+			// A reused button must not dispatch the old gesture into a new owner.
+			if (held && held.owner !== owner) return;
+			open(unread || !!held?.unread);
+		},
+	};
 };
 
 /** Whether the step from one reading to the next is a completion. */

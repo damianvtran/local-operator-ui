@@ -53,6 +53,8 @@ export interface ConsoleSurface {
 	endReason: "app_quit" | null;
 	/** Seconds since the epoch, on the record's clock. */
 	lastActivity: number;
+	/** Monotonic within one host; zero before a completion or on older hosts. */
+	completionOrder: number;
 	/** False for a surface reconstructed from persisted history after a relaunch:
 	 * nothing is running and nothing will be (§7.3's "this terminal has ended"). */
 	live: boolean;
@@ -171,6 +173,7 @@ export const readConsoleSurface = (value: unknown): ConsoleSurface | null => {
 		exitSignal: typeof row.exit_signal === "string" ? row.exit_signal : null,
 		endReason: row.end_reason === "app_quit" ? "app_quit" : null,
 		lastActivity: numberOr(row.last_activity),
+		completionOrder: numberOr(row.completion_order),
 		live: booleanOr(row.live, true),
 		agentOwned: booleanOr(row.agent_owned, origin === "agent"),
 		lastActor:

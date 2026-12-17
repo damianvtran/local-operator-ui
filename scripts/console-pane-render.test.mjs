@@ -165,6 +165,8 @@ const bundle = await build({
 			// flow under test is the flow the header drives rather than a prop the
 			// harness invents.
 			'export { useUiPreferencesStore } from "./src/renderer/src/shared/store/ui-preferences-store";',
+			'export { OverviewQuickLinks } from "./src/renderer/src/features/chat/components/overview/overview-quick-links";',
+			'export { RightCanvasTabStrip } from "./src/renderer/src/features/chat/components/canvas/right-canvas-tab-strip";',
 			'export { useConsoleAttention } from "./src/renderer/src/features/console/hooks/use-console-attention";',
 			'export { CONSOLE_CANVAS_TAB, useCanvasStore } from "./src/renderer/src/shared/store/canvas-store";',
 			// The pending owner itself, so the draft tests file their open against the
@@ -186,7 +188,7 @@ const bundle = await build({
 	write: false,
 	tsconfig: "./tsconfig.app.json",
 	logLevel: "silent",
-	define: { "process.env.NODE_ENV": '"test"' },
+	define: { "process.env.NODE_ENV": '"test"', "import.meta.env": "{}" },
 	alias: {
 		"@xterm/xterm": "./scripts/console-xterm-stub.ts",
 		"@xterm/addon-unicode11": "./scripts/console-addon-unicode11-stub.ts",
@@ -2152,6 +2154,95 @@ test("a result removed during open cannot authorize a background create", async 
 	}
 });
 
+const pointer = (button, type) =>
+	button.dispatchEvent(
+		new window.MouseEvent(type, { bubbles: true, button: 0, detail: 1 }),
+	);
+
+for (const entry of ["overview", "tab"]) {
+	test(`a marked ${entry} press stays read-only when cleanup wins before release`, async () => {
+		resetIntent();
+		const store = harness.useUiPreferencesStore;
+		const canvas = harness.useCanvasStore;
+		const tab = harness.CONSOLE_CANVAS_TAB;
+		const { conversations } = canvas.getState();
+		const bridge = installBridge({ surfaces: [surfaceRow("con:1:cleanup")] });
+		const root = harness.createRoot(document.getElementById("root"));
+		const selector =
+			entry === "overview"
+				? '[data-overview-quick-link="console"]'
+				: '[role="tab"]';
+		function Watcher({ owner }) {
+			harness.useConsoleAttention();
+			return harness.createElement(
+				entry === "overview"
+					? harness.OverviewQuickLinks
+					: harness.RightCanvasTabStrip,
+				{
+					conversationId: owner,
+					sessionId: owner,
+					consoleOwner: owner,
+					tabs: [tab],
+					activeTabId: tab.id,
+					canvasFileCount: 0,
+					codeTotal: 0,
+					onOpenConsole: (pressedUnread) => {
+						canvas.getState().openCanvasTab(owner, tab);
+						store.getState().requestConsoleOpen(owner, pressedUnread);
+					},
+				},
+			);
+		}
+		let pane;
+		try {
+			canvas.getState().openCanvasTab(SESSION, tab);
+			store.getState().setConsoleLiveSurface(SESSION, 3);
+			root.render(harness.createElement(Watcher, { owner: SESSION }));
+			assert.ok(
+				await waitFor(
+					() => bridge.calls.state > 0 && document.querySelector(selector),
+				),
+			);
+			const button = document.querySelector(selector);
+			const marked = () => button.hasAttribute("aria-label");
+			bridge.setListing([
+				surfaceRow("con:1:cleanup", { running: false, exit_code: 1 }),
+			]);
+			bridge.fireStateChanged();
+			assert.ok(await waitFor(marked));
+			if (entry === "overview") {
+				const running = button.querySelector("[title]").title;
+				assert.ok(running);
+				assert.ok(button.getAttribute("aria-label").includes(`3 ${running}`));
+				assert.ok(button.getAttribute("aria-label").includes(button.title));
+			}
+			pointer(button, "pointerdown");
+			pointer(button, "mousedown");
+			bridge.setListing([]);
+			bridge.fireStateChanged();
+			assert.ok(await waitFor(() => !marked()));
+			assert.equal(document.querySelector(selector), button);
+			pointer(button, "pointerup");
+			pointer(button, "mouseup");
+			pointer(button, "click");
+			assert.equal(store.getState().consoleOpenIntent, SESSION);
+			assert.deepEqual(store.getState().consoleOpenUnseen, []);
+			pane = await mountPane();
+			assert.ok(
+				await waitFor(() => store.getState().consoleOpenIntent === null),
+			);
+			assert.equal(bridge.calls.create, 0);
+		} finally {
+			pane?.root.unmount();
+			pane?.container.remove();
+			root.unmount();
+			canvas.setState({ conversations });
+			store.setState({ consoleUnseen: [], consoleLiveSurface: null });
+			resetIntent();
+		}
+	});
+}
+
 test("the watcher prunes disappeared and reassigned results, not unavailable reads or another owner's surviving result", async () => {
 	const store = harness.useUiPreferencesStore;
 	const shell = surfaceRow("con:1:shell");
@@ -2181,12 +2272,22 @@ test("the watcher prunes disappeared and reassigned results, not unavailable rea
 			other,
 		]);
 		assert.deepEqual(marks(), []);
+		// One coalesced read: the shell finished first but printed a prompt
+		// after the sibling exited. Neither activity nor registry order wins.
 		const finished = {
 			...shell,
+			last_activity: 42,
+			completion_order: 1,
 			last_mark: { kind: "command-finished", offset: 2 },
 		};
-		const exited = { ...other, running: false, exit_code: 1 };
-		await step([finished, exited]);
+		const exited = {
+			...other,
+			running: false,
+			exit_code: 1,
+			last_activity: 40,
+			completion_order: 2,
+		};
+		await step([exited, finished]);
 		assert.deepEqual(marks(), [shell.surface, other.surface]);
 		const state = window.api.console.state;
 		window.api.console.state = async () => ({ available: false, surfaces: [] });

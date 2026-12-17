@@ -666,7 +666,7 @@ type UiPreferencesState = {
 	consoleOpenUnseen: readonly ConsoleUnseenMark[] | null;
 
 	/** Open unread output first, otherwise focus or create a terminal. */
-	requestConsoleOpen: (sessionId: string) => void;
+	requestConsoleOpen: (sessionId: string, pressedUnread?: boolean) => void;
 
 	/** The pane has answered the request FOR THIS CONVERSATION, and only that one. Called
 	 * by the pane alone, with the conversation it answered for.
@@ -2414,13 +2414,15 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 				});
 			},
 
-			requestConsoleOpen: (sessionId: string) => {
+			requestConsoleOpen: (sessionId: string, pressedUnread = false) => {
 				const marks = get().consoleUnseen.filter(
 					(mark) => mark.sessionId === sessionId,
 				);
 				set({
 					consoleOpenIntent: sessionId,
-					consoleOpenUnseen: marks.length ? marks : null,
+					// Re-read the survivors at activation. Even an empty list means
+					// read-only when the last result disappeared during the press.
+					consoleOpenUnseen: marks.length || pressedUnread ? marks : null,
 				});
 			},
 

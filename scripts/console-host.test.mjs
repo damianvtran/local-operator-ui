@@ -2087,6 +2087,44 @@ test("a command completion wakes the watcher once and survives the following pro
 	}
 });
 
+test("completion order ignores clock ties, prompt output and runtime dehydration", async () => {
+	let now = 10;
+	const history = new ConsoleHistory(historyRoot(scratch()));
+	const { host, registry, spawned } = hostWithWindow({
+		history,
+		now: () => now,
+	});
+	try {
+		const result = await createSurface(host, { retain: true });
+		const shell = await createSurface(host);
+		const row = ({ surface }) =>
+			host.state().surfaces.find((s) => s.surface === surface);
+		const runtime = registry.require(result.surface).runtime;
+		spawned[0].pty.emit("newest result\r\n");
+		await runtime.emulator.whenIdle();
+		spawned[1].pty.emit("\x1b]133;D;7\x07");
+		const first = row(shell).completion_order;
+		spawned[0].pty.exit(1);
+		const second = row(result).completion_order;
+		assert.equal(row(shell).last_activity, row(result).last_activity);
+		assert.ok(first > 0 && second > first);
+		now++;
+		spawned[1].pty.emit("\x1b]133;A\x07$ ");
+		assert.ok(row(shell).last_activity > row(result).last_activity);
+		assert.equal(row(shell).completion_order, first);
+		await runtime.emulator.whenIdle();
+		assert.equal(registry.require(result.surface).runtime, null);
+		assert.equal(row(result).completion_order, second);
+		await host.read(result.surface, "viewport");
+		assert.equal(row(result).completion_order, second);
+		spawned[1].pty.emit("\x1b]133;D;7\x07");
+		assert.ok(row(shell).completion_order > second);
+	} finally {
+		spawned[1]?.pty.exit(0);
+		await host.dispose();
+	}
+});
+
 test("a grid change is broadcast to the renderer, and the frame carries no payload", async () => {
 	const frames = [];
 	const window = {

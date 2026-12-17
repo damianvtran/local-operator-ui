@@ -8,7 +8,10 @@
  */
 
 import { useConversationApprovals } from "@features/browser/hooks/use-conversation-approvals";
-import { useConsoleBlipPulse } from "@features/console/hooks/use-console-attention";
+import {
+	useConsoleBlipPulse,
+	useConsoleResultPress,
+} from "@features/console/hooks/use-console-attention";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
@@ -53,7 +56,7 @@ export type OverviewQuickLinksProps = {
 	codeTotal: number;
 	codeNeedsAttention: boolean;
 	onOpenBrowser: () => void;
-	onOpenConsole: () => void;
+	onOpenConsole: (pressedUnread: boolean) => void;
 	onOpenFiles: () => void;
 	onOpenCodeReview: () => void;
 };
@@ -106,6 +109,9 @@ export const OverviewQuickLinks: FC<OverviewQuickLinksProps> = memo(
 		}, [consoleUnseenKey, consoleOwner]);
 		const consoleUnseenPulsing = useConsoleBlipPulse(consoleUnseenMarks);
 		const hasConsoleUnseen = consoleUnseenMarks.length > 0;
+		const resultPress = useConsoleResultPress(consoleOwner, hasConsoleUnseen);
+		const running =
+			consoleLiveCount > 0 ? t("ui.chat.overview.console_live") : undefined;
 		const consoleHint = hasConsoleUnseen
 			? t("ui.chat.overview.console_unseen")
 			: undefined;
@@ -156,10 +162,19 @@ export const OverviewQuickLinks: FC<OverviewQuickLinksProps> = memo(
 						title={consoleHint}
 						aria-label={
 							consoleHint
-								? `${t("ui.chat.overview.quick.console")} ${consoleHint}`
+								? [
+										t("ui.chat.overview.quick.console"),
+										running && `${consoleLiveCount} ${running}`,
+										consoleHint,
+									]
+										.filter(Boolean)
+										.join(" ")
 								: undefined
 						}
-						onClick={onOpenConsole}
+						{...resultPress.handlers}
+						onClick={(event) =>
+							resultPress.activate(event.detail, onOpenConsole)
+						}
 						className={cn(
 							OVERVIEW_ROW_CLASS,
 							consoleActive && OVERVIEW_ROW_ACTIVE_CLASS,
@@ -180,11 +195,7 @@ export const OverviewQuickLinks: FC<OverviewQuickLinksProps> = memo(
 						{consoleLiveCount > 0 ? (
 							<span
 								className="inline-flex shrink-0 items-center gap-1"
-								title={
-									hasConsoleUnseen
-										? undefined
-										: t("ui.chat.overview.console_live")
-								}
+								title={running}
 							>
 								<OverviewCountBadge>{consoleLiveCount}</OverviewCountBadge>
 							</span>
