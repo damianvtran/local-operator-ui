@@ -185,16 +185,24 @@ test("the chip is hidden exactly while the reader follows the tail", () => {
 	 */
 	const scrollHeight = 2000;
 	const clientHeight = 800;
-	for (let scrollTop = 0; scrollTop <= 300; scrollTop += 1) {
+	const range = scrollHeight - clientHeight;
+	for (let fromTail = 0; fromTail <= 300; fromTail += 1) {
+		const scrollTop = range - fromTail;
 		assert.equal(
-			chipVisibleAt(-scrollTop, scrollHeight, clientHeight),
-			!followsTail(-scrollTop),
-			`scrollTop -${scrollTop}`,
+			chipVisibleAt(scrollTop, scrollHeight, clientHeight),
+			!followsTail(scrollTop, scrollHeight, clientHeight),
+			`scrollTop ${scrollTop} (${fromTail}px from tail)`,
 		);
 	}
 	// A transcript that cannot scroll has nowhere to jump to, whatever its offset.
-	assert.equal(chipVisibleAt(-300, 700, 800), false);
+	assert.equal(chipVisibleAt(0, 700, 800), false);
 	// One epsilon, and it is the paging policy's own.
-	assert.equal(followsTail(TAIL_EPS_PX), true);
-	assert.equal(followsTail(TAIL_EPS_PX + 1), false);
+	assert.equal(
+		followsTail(range - TAIL_EPS_PX, scrollHeight, clientHeight),
+		true,
+	);
+	assert.equal(
+		followsTail(range - TAIL_EPS_PX - 1, scrollHeight, clientHeight),
+		false,
+	);
 });

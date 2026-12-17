@@ -328,8 +328,8 @@ const INSPECT = `(() => {
 		.filter((s) => text.includes(s));
 	let scroller = content;
 	while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
-	/* How far the reader is from the oldest end (the scroller is flex-col-reverse). */
-	const toTop = scroller ? Math.round(scroller.scrollHeight - scroller.clientHeight + scroller.scrollTop) : null;
+	/* How far the reader is from the oldest end (the scroller is top-down flex-col: offset 0). */
+	const toTop = scroller ? Math.round(Math.max(0, scroller.scrollTop)) : null;
 	return {
 		toTop,
 		records: transcript ? transcript.records.map((r) => r.id) : null,

@@ -1,3 +1,5 @@
+import { releaseTailPin } from "@shared/hooks/scroll-to-tail";
+
 /**
  * The jump primitive's REVEAL half: open every gated layer that hides a
  * record, then hand the row to the caller. Two jumps drive it — the failure
@@ -196,6 +198,11 @@ export function revealRecord(
  * two callers differ in exactly that, and in nothing about the walk.
  */
 export function jumpToFailedRow(root: ParentNode, failedId: string): void {
+	const scroller =
+		(root as Partial<Element>).closest?.("[data-lo-canonical-transcript]") ??
+		root;
+	releaseTailPin(scroller);
+	if (scroller !== root) releaseTailPin(root);
 	revealRecord(root, failedId, {
 		onRevealed: (target) => {
 			target.scrollIntoView({

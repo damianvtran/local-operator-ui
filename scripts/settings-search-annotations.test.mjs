@@ -59,9 +59,62 @@ after(() => {
 	globalThis.document = undefined;
 	globalThis.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment;
 });
+/** What main's `shortcutGet` answers on a fresh install: opted out, no chord (`status: "unavailable"`). */
+const COMPUTER_SHORTCUT_STATE = {
+	enabled: false,
+	value: "",
+	display: "",
+	status: "unavailable",
+	deliveryVerified: false,
+};
 globalThis.window.api = {
 	desktop: { request: async () => ({ status: 200, body: {} }) },
 	windowChrome: { facts: () => ({ platform: "mac" }) },
+	computer: {
+		getStatus: async () => ({
+			available: true,
+			running: true,
+			platform: "darwin",
+			permissions: {
+				accessibility: "denied",
+				screen_recording: "granted",
+				microphone: "granted",
+				input: "granted",
+			},
+		}),
+		onStatus: () => () => {},
+		getBlocklist: async () => ({
+			blockedApps: ["com.apple.safari"],
+			availableApps: [
+				{ appId: "com.apple.Notes", name: "Notes", running: true },
+				{ appId: "com.apple.Safari", name: "Safari", running: false },
+			],
+			hardDeniedApps: ["com.apple.systempreferences"],
+		}),
+		addBlockedApp: async () => ({ ok: true, blockedApps: [] }),
+		removeBlockedApp: async () => ({ ok: true, blockedApps: [] }),
+		/*
+		 * `ComputerShortcutGroup` mounts inside the keyboard section as soon as
+		 * `window.api.computer` exists, so this stub has to answer every method
+		 * that component calls, by its preload name and with the preload's
+		 * `ComputerShortcutState` shape. A partial stub throws in the mount
+		 * effect and takes the keyboard-section test down with it.
+		 */
+		onStatusChanged: () => () => {},
+		getShortcut: async () => COMPUTER_SHORTCUT_STATE,
+		onShortcutChanged: () => () => {},
+		validateShortcut: async () => ({
+			ok: true,
+			status: "unavailable",
+			normalized: "",
+			display: "",
+		}),
+		saveShortcut: async () => COMPUTER_SHORTCUT_STATE,
+		testShortcut: async () => ({
+			delivered: false,
+			state: COMPUTER_SHORTCUT_STATE,
+		}),
+	},
 };
 
 const bundle = await build({
@@ -69,6 +122,7 @@ const bundle = await build({
 		contents: `
 			import { createElement } from "react";
 			import { KeyboardShortcutsSection } from "./src/renderer/src/features/settings/components/keyboard-shortcuts-section";
+			import { ComputerSettingsSection } from "./src/renderer/src/features/settings/components/computer-settings-section";
 			import { ToggleSetting } from "./src/renderer/src/shared/components/common/toggle-setting";
 			import { TranscriptDisplayModeSetting } from "./src/renderer/src/features/settings/components/transcript-display-mode-setting";
 			import { AgentAvatarSizeSetting } from "./src/renderer/src/features/settings/components/agent-avatar-size-setting";
@@ -77,7 +131,7 @@ const bundle = await build({
 			import { WindowGlassSetting } from "./src/renderer/src/features/settings/components/window-glass-setting";
 			import { EditableField } from "./src/renderer/src/shared/components/common/editable-field";
 			export {
-				createElement, KeyboardShortcutsSection, ToggleSetting,
+				createElement, KeyboardShortcutsSection, ComputerSettingsSection, ToggleSetting,
 				TranscriptDisplayModeSetting, AgentAvatarSizeSetting, FontFamilySetting, FontSizeSetting, WindowGlassSetting, EditableField,
 			};
 		`,
@@ -213,6 +267,33 @@ test("the keyboard shortcuts section annotates one row per action", async (t) =>
 		container.querySelector("[data-search-section='keyboard']") !== null,
 		true,
 		"and the section names itself for the panel's context line",
+	);
+});
+
+test("the computer settings section annotates its section root and every focusable control", async (t) => {
+	const container = await mount(
+		t,
+		components.createElement(components.ComputerSettingsSection),
+	);
+	assertEveryControlCovered(container);
+	const sectionRoot = container.querySelector(
+		"[data-search-section='computer']",
+	);
+	assert.ok(
+		sectionRoot,
+		"computer section root must declare data-search-section",
+	);
+	assert.ok(
+		sectionRoot.getAttribute("data-search-section-label")?.trim(),
+		"computer section root must declare data-search-section-label",
+	);
+	assert.ok(
+		container.querySelector("[data-search-row='computer.permissions']"),
+		"permissions subsection must declare data-search-row",
+	);
+	assert.ok(
+		container.querySelector("[data-search-row='computer.blocklist']"),
+		"blocklist subsection must declare data-search-row",
 	);
 });
 
@@ -428,6 +509,7 @@ test("every sidebar section the index offers has a resolvable root", () => {
 	assert.ok(SIDEBAR_IDS.length >= 14, `parsed ${SIDEBAR_IDS.length} sections`);
 	const sources = [
 		"src/renderer/src/features/settings/components/settings-page.tsx",
+		"src/renderer/src/features/settings/components/computer-settings-section.tsx",
 		"src/renderer/src/features/settings/components/speech-section.tsx",
 		"src/renderer/src/features/settings/components/keyboard-shortcuts-section.tsx",
 		"src/renderer/src/features/settings/components/mcp-management-section.tsx",

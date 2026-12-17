@@ -1,0 +1,36 @@
+{
+	"schema": 1,
+	"receipt_kind": "translation-only",
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "81ca5b97baa9",
+		"model": "openai/gpt-6.3-astra",
+		"fallback": null,
+		"date": "2026-12-17"
+	},
+	"locale": "fr",
+	"namespace": "ui.settings.navigation",
+	"status": "translated",
+	"base": "ffe78f038db55cb3eca909c9580a9dede025320d",
+	"scope": "Frozen working-tree English and context; release requires independent audit.",
+	"keys_translated": [
+		"ui.settings.navigation.settings_dialog.panel.computer.label",
+		"ui.settings.navigation.settings_dialog.panel.computer.description"
+	],
+	"keys_retired_since_base": [],
+	"source_path": "src/i18n/catalogues/en/ui.settings.navigation.json",
+	"context_path": "src/i18n/catalogues/en/ui.settings.navigation.context.json",
+	"target_path": "src/i18n/catalogues/fr/ui.settings.navigation.json",
+	"sha256": {
+		"en": "d190ced6085afca8443bb7201df7d82d2b2c128e011a354eefbed69d47f72068",
+		"context": "f17b08ac604785b5512789638436a3811ffdd78b54f5dda15a0bb49573787d85",
+		"fr": "4fbc45f8579af9ef9992374b09bfd4ec9a9d514f85641642f29aa01d3cc48e82"
+	},
+	"style_inputs": {
+		"repository": "local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+		"style_guide_sha256": "ae1519ab7617d19aa826918d607de1d018595094166edbc18aa58f6a8f0a4226"
+	},
+	"keys_retained_after_english_label_edit": []
+}

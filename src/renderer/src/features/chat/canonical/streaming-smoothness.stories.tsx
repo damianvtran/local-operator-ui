@@ -1,5 +1,4 @@
 import type { Meta, StoryObj } from "@storybook/react";
-import { usePostHog } from "posthog-js/react";
 import {
 	Profiler,
 	useCallback,
@@ -145,11 +144,6 @@ function Frame({
 	motion?: boolean;
 	interactions?: boolean;
 }) {
-	const analytics = usePostHog();
-	// Storybook's older shared decorator initializes analytics unconditionally;
-	// the fixture must opt out on that actual client, not trust a main-process
-	// telemetry variable which the standalone Vite preview does not consume.
-	useLayoutEffect(() => analytics?.opt_out_capturing(), [analytics]);
 	const regionRef = useRef<HTMLDivElement>(null);
 	const [transportReady, setTransportReady] = useState(!interactions);
 	const transportRequests = useRef<string[]>([]);
@@ -333,7 +327,10 @@ function Frame({
 			"[data-record-id=smooth-context]",
 		);
 		return {
-			telemetryOptedOut: analytics?.has_opted_out_capturing(),
+			// Storybook mounts no analytics client (`.storybook/preview.tsx`), so
+			// there is nothing to opt out of. The report states that fact instead
+			// of repeating `telemetryOptedOut`, a measurement it can no longer take.
+			telemetryClient: "not-mounted",
 			fontsStatus: document.fonts.status,
 			reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)")
 				.matches,
@@ -473,7 +470,7 @@ function Frame({
 	const park = () => {
 		const region = regionRef.current;
 		if (!region) return;
-		region.scrollTop = -(region.scrollHeight - region.clientHeight) / 2;
+		region.scrollTop = (region.scrollHeight - region.clientHeight) / 2;
 		region.dispatchEvent(new WheelEvent("wheel", { deltaY: -1 }));
 		requestAnimationFrame(() => {
 			const edge = region.getBoundingClientRect().top + region.clientTop;
@@ -821,7 +818,7 @@ function Frame({
 		});
 		const before = describe();
 		const beforeGeometry = inspect();
-		region.scrollTop = -(region.scrollHeight - region.clientHeight) / 2;
+		region.scrollTop = (region.scrollHeight - region.clientHeight) / 2;
 		region.dispatchEvent(new Event("scroll"));
 		flushSync(() =>
 			setRecords((current) => [
@@ -983,7 +980,8 @@ function Frame({
 						(() => {
 							const region = regionRef.current;
 							if (!region) return;
-							region.scrollTop = -100;
+							region.scrollTop =
+								region.scrollHeight - region.clientHeight - 100;
 							region.dispatchEvent(
 								new WheelEvent("wheel", { deltaY: -100, bubbles: true }),
 							);
@@ -1128,7 +1126,8 @@ function Frame({
 					onClick={() => {
 						const region = regionRef.current;
 						if (region) {
-							region.scrollTop = -100;
+							region.scrollTop =
+								region.scrollHeight - region.clientHeight - 100;
 							region.dispatchEvent(
 								new WheelEvent("wheel", { deltaY: -100, bubbles: true }),
 							);
@@ -1142,7 +1141,7 @@ function Frame({
 					onClick={() => {
 						const region = regionRef.current;
 						if (region) {
-							region.scrollTop = region.clientHeight - region.scrollHeight;
+							region.scrollTop = 0;
 							region.dispatchEvent(
 								new WheelEvent("wheel", { deltaY: -100, bubbles: true }),
 							);
@@ -1235,8 +1234,6 @@ export const LeaseInteractions: Story = {
  * (d) `TurnSummary` and individual `ToolRow` animated disclosures.
  */
 function ToolLineTransitionsFrame() {
-	const analytics = usePostHog();
-	useLayoutEffect(() => analytics?.opt_out_capturing(), [analytics]);
 	const regionRef = useRef<HTMLDivElement>(null);
 	const firstToolNodeRef = useRef<HTMLElement | null>(null);
 	const makeSeed = (): TranscriptState => {

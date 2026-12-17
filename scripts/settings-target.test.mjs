@@ -104,6 +104,7 @@ test("every data-search-section the dialog renders maps to a panel", () => {
 	const sources = [
 		PAGE_SOURCE,
 		...[
+			"computer-settings-section.tsx",
 			"notifications-section.tsx",
 			"speech-section.tsx",
 			"keyboard-shortcuts-section.tsx",
@@ -140,6 +141,7 @@ test("precedence: setting > panel > provider > mcp > filter > previous", () => {
 	assert.equal(r({ setting: "memory.enabled" }), "advanced");
 	assert.equal(r({ setting: "keymap.push_to_talk" }), "shortcuts");
 	assert.equal(r({ panel: "speech" }), "voice");
+	assert.equal(r({ panel: "computer" }), "computer");
 	assert.equal(r({ panel: "unknown-section" }), "general");
 	assert.equal(r({ provider: "openai" }), "models");
 	assert.equal(r({ panel: "providers", provider: "openai" }), "models");
@@ -192,6 +194,10 @@ test("a target on a panel this build hides lands on General", () => {
 test("hrefs parse and round-trip", () => {
 	assert.equal(isSettingsHref("/settings"), true);
 	assert.equal(isSettingsHref("/settings?section=updates"), true);
+	assert.equal(isSettingsHref("/settings?section=computer"), true);
+	assert.deepEqual(parseSettingsHref("/settings?section=computer"), {
+		panel: "computer",
+	});
 	assert.equal(isSettingsHref("#/settings?section=updates"), true);
 	assert.equal(isSettingsHref("/settings-old"), false);
 	assert.equal(isSettingsHref("/chat"), false);

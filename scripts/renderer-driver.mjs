@@ -12107,8 +12107,9 @@ async function sceneFloors(cdp) {
  *     Every jump check asserts the VISUAL landing too - the highlight row's
  *     rect inside the scroller's, and a `scrollTop` that moved - because
  *     design round 1's D1 measured the attribute passing while the view never
- *     moved (the centre step's clamp assumed a normal scroller; this one is
- *     `flex-col-reverse`, and the fix names the axis at the call site);
+ *     moved (the centre step's clamp assumed the wrong axis for what was then
+ *     a reversed scroller; the transcript is top-down `flex-col` now, and the
+ *     call site still names its axis);
  *   - the PHYSICAL POINTER PRESS at density: a scanned mid-rail point, the
  *     real pointer, asserting the same landing - the gesture a reader makes,
  *     where the README once recorded one that fired nothing;
@@ -12577,7 +12578,7 @@ async function railCueProbe(cdp) {
 		rest: await tickPoint("qu0006"),
 	};
 	await evaluate(
-		`(() => { const r = document.querySelector("[data-lo-canonical-transcript]"); r.scrollTop = -(r.scrollHeight - r.clientHeight); return r.scrollTop; })()`,
+		`(() => { const r = document.querySelector("[data-lo-canonical-transcript]"); r.scrollTop = 0; return r.scrollTop; })()`,
 	);
 	await settle();
 	const sparseTop = await read("sparse-top");
@@ -12587,14 +12588,14 @@ async function railCueProbe(cdp) {
 		rest: await tickPoint("qn0001"),
 	};
 	await evaluate(
-		`(() => { const r = document.querySelector("[data-lo-canonical-transcript]"); r.scrollTop = -Math.round((r.scrollHeight - r.clientHeight) / 2); return r.scrollTop; })()`,
+		`(() => { const r = document.querySelector("[data-lo-canonical-transcript]"); r.scrollTop = Math.round((r.scrollHeight - r.clientHeight) / 2); return r.scrollTop; })()`,
 	);
 	await settle();
 	const sparseMid = await read("sparse-mid");
 	await capture(cdp, "rail-cue-sparse-mid");
 	const midPoints = { active: await tickPoint("qu0002") };
 	await evaluate(
-		`(() => { const r = document.querySelector("[data-lo-canonical-transcript]"); r.scrollTop = 0; return r.scrollTop; })()`,
+		`(() => { const r = document.querySelector("[data-lo-canonical-transcript]"); r.scrollTop = r.scrollHeight - r.clientHeight; return r.scrollTop; })()`,
 	);
 	await settle();
 	await read("sparse-bottom-again");
@@ -12818,7 +12819,8 @@ async function sceneTranscriptRail(cdp) {
 	 * alone proved nothing - the frames showed the wash painted off-screen over
 	 * pixel-identical bubble positions - so every jump check below also asserts
 	 * where the landed row is relative to the scroller and what its `scrollTop`
-	 * did. `[role="log"]` is the transcript's own `flex-col-reverse` scroller.
+	 * did. `[role="log"]` is the transcript's own top-down `flex-col` scroller:
+	 * `fromTail` is the reader's distance above the newest row (range - scrollTop).
 	 */
 	const landedView = () =>
 		evaluate(`(() => {
@@ -12831,6 +12833,7 @@ async function sceneTranscriptRail(cdp) {
 			return {
 				landed: row.getAttribute("data-record-id"),
 				scrollTop: Math.round(sc.scrollTop),
+				fromTail: Math.round(Math.max(0, sc.scrollHeight - sc.clientHeight - sc.scrollTop)),
 				rowH: Math.round(rr.height),
 				overlap: Math.round(overlap),
 			};
@@ -13060,7 +13063,8 @@ async function sceneTranscriptRail(cdp) {
 					flashed: Boolean(flashed),
 					offset: Math.round((rr.top - sr.top) * 10) / 10,
 					scrollTop: Math.round(sc.scrollTop * 10) / 10,
-					maxNeg: Math.round((sc.scrollHeight - sc.clientHeight) * -1),
+					range: Math.round(Math.max(0, sc.scrollHeight - sc.clientHeight)),
+					fromTail: Math.round(Math.max(0, sc.scrollHeight - sc.clientHeight - sc.scrollTop) * 10) / 10,
 					rowH: Math.round(rr.height),
 					viewport: sc.clientHeight,
 					rows: sc.querySelectorAll("[data-record-id]").length,
@@ -13290,14 +13294,14 @@ async function sceneTranscriptRail(cdp) {
 			}
 			note(
 				`landing ${name}`,
-				`id=${id} ms=${jump.ms} focused=${jump.focused} hit=${jump.hit} landed=${view?.landed ?? "none"} flashed=${view?.flashed ?? "none"} offset=${view?.offset ?? "none"} atWash=${atWash ? atWash.offset : "none"} scrollTop=${view?.scrollTop ?? "none"} max=${view?.maxNeg ?? "none"} rowH=${view?.rowH ?? "none"} viewport=${view?.viewport ?? "none"} rows=${rowsBefore}->${view?.rows ?? "none"} luma=${targetRange ?? "none"}/${reference ? bandRange(reference) : "none"} ink=${targetStats ? inkValue(targetStats) : "none"}/${reference ? inkValue(reference) : "none"} mid=${bandRange(refStats) ?? "none"} ink=${refStats ? inkValue(refStats) : "none"} adj=${bandRange(adjStats) ?? "none"} ink=${adjStats ? inkValue(adjStats) : "none"} strip=${strip ? `${strip.top}-${strip.bottom}` : "none"} active=${view?.activeTick ?? "none"} tl=${JSON.stringify(timeline)}`,
+				`id=${id} ms=${jump.ms} focused=${jump.focused} hit=${jump.hit} landed=${view?.landed ?? "none"} flashed=${view?.flashed ?? "none"} offset=${view?.offset ?? "none"} atWash=${atWash ? atWash.offset : "none"} scrollTop=${view?.scrollTop ?? "none"} range=${view?.range ?? "none"} fromTail=${view?.fromTail ?? "none"} rowH=${view?.rowH ?? "none"} viewport=${view?.viewport ?? "none"} rows=${rowsBefore}->${view?.rows ?? "none"} luma=${targetRange ?? "none"}/${reference ? bandRange(reference) : "none"} ink=${targetStats ? inkValue(targetStats) : "none"}/${reference ? inkValue(reference) : "none"} mid=${bandRange(refStats) ?? "none"} ink=${refStats ? inkValue(refStats) : "none"} adj=${bandRange(adjStats) ?? "none"} ink=${adjStats ? inkValue(adjStats) : "none"} strip=${strip ? `${strip.top}-${strip.bottom}` : "none"} active=${view?.activeTick ?? "none"} tl=${JSON.stringify(timeline)}`,
 			);
 			check(
 				`the ${name} jump lands the target's top at the scrollport's top plus the fade depth (issue #680, D1)`,
 				view !== null &&
 					view.landed === id &&
 					(expect === "clamp"
-						? view.scrollTop === 0
+						? view.fromTail <= 0.5
 						: Math.abs(view.offset - 24) <= 1.5),
 				JSON.stringify({
 					jump: jump.landed,
@@ -13519,7 +13523,7 @@ async function sceneTranscriptRail(cdp) {
 				cold.landed === steerTick &&
 				cold.view !== null &&
 				cold.view.overlap >= cold.view.rowH - 2 &&
-				Math.abs(cold.view.scrollTop) >= 100,
+				cold.view.fromTail >= 100,
 			`${coldDetail}, focus=${cold.focused}, landed=${cold.landed}, view=${JSON.stringify(cold.view)}, rows ${rowsBefore}->${rowsAfter}`,
 		);
 		await washGone();
@@ -13611,7 +13615,7 @@ async function sceneTranscriptRail(cdp) {
 					pressedView !== null &&
 					pressedView.landed === pressSpot.id &&
 					pressedView.overlap >= pressedView.rowH - 2 &&
-					Math.abs(pressedView.scrollTop) >= 100,
+					pressedView.fromTail >= 100,
 				`id=${pressSpot.id} activeBefore=${activeBefore} view=${JSON.stringify(pressedView)} series=${JSON.stringify(pressSeries)}`,
 			);
 			await capture(cdp, `transcript-rail-press-density-${suffix}`);
@@ -24608,8 +24612,9 @@ async function sceneConversationStart(cdp) {
 			`press=${JSON.stringify(press.read.rowTops)} flip=${JSON.stringify(flip.read.rowTops)}`,
 		);
 		check(
-			"J3: no scroll jump across the flip - the scroller stays at its origin",
-			flip.read.scrollTop === 0,
+			"J3: no scroll jump across the flip - the scroller stays on its tail",
+			flip.read.scrollTop !== null &&
+				Math.max(0, flip.read.overflow ?? 0) - flip.read.scrollTop <= 1,
 			`scrollTop=${flip.read.scrollTop} overflow=${flip.read.overflow}`,
 		);
 		check(

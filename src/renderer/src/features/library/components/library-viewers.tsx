@@ -34,9 +34,9 @@ import { Download, LoaderCircle, Maximize2 } from "lucide-react";
 import type { FC } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import * as XLSX from "xlsx";
 import type { DesktopLibraryAsset } from "../../../../../shared/desktop-control-contract";
+import { remarkGfm } from "../../chat/utils/remark-gfm";
 import { remarkTableHtml } from "../../chat/utils/remark-table-html";
 import { isPathBacked } from "../hooks/use-library-file-watch";
 import {

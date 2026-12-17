@@ -37,23 +37,45 @@ export function hubLinkSourceLabel(
 		: null;
 }
 
-/** Private display metadata must follow the same authority epoch as its read. */
-export function useHubLinkSource(link: HubLink, enabled = true) {
+/**
+ * Authorized active-epoch organization memberships for Hub link source labels.
+ *
+ * Private display metadata must follow the same authority epoch as its read:
+ * disabled queries may retain cached data, and account transitions precede
+ * the user query committing its replacement. Checking BOTH admission and
+ * query state ensures an old account's membership list can never name a
+ * private destination.
+ */
+export function useAuthorizedHubMemberships(enabled = true) {
 	const { isAuthenticated } = useRadientAuth();
 	const { accountId } = useObservedRadientAuthority();
 	const mayReadMemberships = isAuthenticated && Boolean(accountId);
-	const memberships = useMembershipsQuery({
-		enabled: enabled && link.visibility === "org" && mayReadMemberships,
+	const query = useMembershipsQuery({
+		enabled: enabled && mayReadMemberships,
 	});
 	// Disabled queries may retain data, and account transitions precede the
 	// user query committing its replacement. Check BOTH admission and query state.
-	const authorized =
+	const memberships =
 		mayReadMemberships &&
-		memberships.isSuccess &&
-		!memberships.isFetching &&
-		!memberships.isPlaceholderData
-			? memberships.memberships
+		query.isSuccess &&
+		!query.isFetching &&
+		!query.isPlaceholderData
+			? query.memberships
 			: [];
+	return {
+		memberships,
+		mayReadMemberships,
+		query,
+	};
+}
+
+/** Private display metadata must follow the same authority epoch as its read. */
+export function useHubLinkSource(link: HubLink, enabled = true) {
+	const {
+		memberships: authorized,
+		mayReadMemberships,
+		query: memberships,
+	} = useAuthorizedHubMemberships(enabled && link.visibility === "org");
 	const organization = authorized.find(
 		(row) => row.tenant_id === link.tenant_id && row.status === "active",
 	)?.tenant_name;

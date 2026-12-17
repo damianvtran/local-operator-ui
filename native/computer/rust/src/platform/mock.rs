@@ -1,4 +1,10 @@
 //! Deterministic host-agnostic backend for full contract tests across macOS/Win/Linux.
+//!
+//! Targets are resolved through `platform::resolve` exactly as the Windows and
+//! Linux backends resolve them, over a configurable app list. That is what lets
+//! the HTTP contract tests (which run on every host) prove target binding and
+//! resolved-app policy against the code that ships, instead of against a mock
+//! that answers for any target it is handed.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -11,6 +17,7 @@ use crate::backend::{
 };
 use crate::diff::RawAxNode;
 use crate::geometry::FrameGeometry;
+use crate::platform::resolve::resolve_target;
 use crate::protocol::{
     AppInfo, DisplayInfo, PermissionState, PermissionsSnapshot, Rect, Target, WindowInfo,
 };
@@ -26,6 +33,16 @@ pub struct MockBackend {
     pub fail_on_action_index: Mutex<Option<usize>>,
     pub executed_actions: Mutex<Vec<ResolvedAction>>,
     pub ax_nodes: Mutex<Vec<RawAxNode>>,
+    /// The running apps this backend reports and resolves targets against.
+    pub apps: Mutex<Vec<AppInfo>>,
+    /// `app_id` of every app a target-bound operation (focus, observe, capture,
+    /// accessibility action) actually resolved to, in call order. Tests assert
+    /// on this to prove a refused request never reached an application.
+    pub resolved_app_ids: Mutex<Vec<String>>,
+    /// How many target-bound operations (focus, observe, capture, action) the
+    /// daemon asked this backend to perform at all. Unchanged across a request
+    /// means the daemon refused it before reaching any backend.
+    pub target_calls: AtomicUsize,
     pub hud_visible: AtomicBool,
     pub hud_last_text: Mutex<Option<String>>,
     pub shortcut_configure_calls: AtomicUsize,
@@ -113,6 +130,9 @@ impl MockBackend {
                     redacted: true,
                 },
             ]),
+            apps: Mutex::new(Self::default_apps()),
+            resolved_app_ids: Mutex::new(Vec::new()),
+            target_calls: AtomicUsize::new(0),
             hud_visible: AtomicBool::new(false),
             hud_last_text: Mutex::new(None),
             shortcut_configure_calls: AtomicUsize::new(0),
@@ -144,6 +164,74 @@ impl MockBackend {
 
     pub fn set_ax_nodes(&self, nodes: Vec<RawAxNode>) {
         *self.ax_nodes.lock().unwrap() = nodes;
+    }
+
+    /// One running app with a single window, shaped like the entries the
+    /// Windows and Linux backends report (one `AppInfo` per top-level window).
+    pub fn app(app_id: &str, name: &str, pid: u32, window_id: &str) -> AppInfo {
+        AppInfo {
+            app_id: app_id.to_string(),
+            name: name.to_string(),
+            pid: Some(pid),
+            frontmost: false,
+            windows: vec![WindowInfo {
+                window_id: window_id.to_string(),
+                title: name.to_string(),
+                bounds: Some(Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 800.0,
+                    height: 500.0,
+                }),
+                focused: false,
+                minimized: false,
+                onscreen: true,
+            }],
+        }
+    }
+
+    fn default_apps() -> Vec<AppInfo> {
+        let mut editor = Self::app("com.example.editor", "Sample Editor", 4242, "win-1");
+        editor.frontmost = true;
+        editor.windows[0].focused = true;
+        vec![
+            editor,
+            Self::app("com.example.notes", "Sample Notes", 4343, "win-2"),
+        ]
+    }
+
+    /// Replace the running-app list (tests fabricate desktops with it).
+    pub fn set_apps(&self, apps: Vec<AppInfo>) {
+        *self.apps.lock().unwrap() = apps;
+    }
+
+    pub fn resolved_app_ids(&self) -> Vec<String> {
+        self.resolved_app_ids.lock().unwrap().clone()
+    }
+
+    /// Resolve `target` the way a shipping backend does when it is about to
+    /// act: the shared selector plus the hard policy on the selected app.
+    fn resolve(&self, target: &Target) -> Result<AppInfo, BackendError> {
+        let entries: Vec<((), AppInfo)> = self
+            .apps
+            .lock()
+            .unwrap()
+            .iter()
+            .cloned()
+            .map(|app| ((), app))
+            .collect();
+        let (_, app) = resolve_target(entries, target)?;
+        self.resolved_app_ids.lock().unwrap().push(app.app_id.clone());
+        Ok(app)
+    }
+
+    fn window_title(app: &AppInfo, target: &Target) -> Option<String> {
+        app.windows
+            .iter()
+            .find(|w| target.window_id.as_deref() == Some(w.window_id.as_str()))
+            .or_else(|| app.windows.first())
+            .map(|w| w.title.clone())
+            .or_else(|| Some(app.name.clone()))
     }
 
     pub fn set_physical_interrupted(&self, interrupted: bool) {
@@ -202,48 +290,44 @@ impl ComputerBackend for MockBackend {
     }
 
     fn list_apps(&self) -> Result<(Vec<AppInfo>, Option<String>), BackendError> {
-        Ok((
-            vec![AppInfo {
-                app_id: "com.example.editor".to_string(),
-                name: "Sample Editor".to_string(),
-                pid: Some(4242),
-                frontmost: true,
-                windows: vec![WindowInfo {
-                    window_id: "win-1".to_string(),
-                    title: "Sample Editor".to_string(),
-                    bounds: Some(Rect {
-                        x: 0.0,
-                        y: 0.0,
-                        width: 800.0,
-                        height: 500.0,
-                    }),
-                    focused: true,
-                    minimized: false,
-                    onscreen: true,
-                }],
-            }],
-            Some("win-1".to_string()),
-        ))
+        let apps = self.apps.lock().unwrap().clone();
+        let focused = apps
+            .iter()
+            .find(|app| app.frontmost)
+            .and_then(|app| app.windows.first().map(|w| w.window_id.clone()));
+        Ok((apps, focused))
     }
 
     fn focus_app(&self, target: &Target) -> Result<(Vec<AppInfo>, Option<String>), BackendError> {
+        self.target_calls.fetch_add(1, Ordering::SeqCst);
+        let app = self.resolve(target)?;
         self.focus_changes.fetch_add(1, Ordering::SeqCst);
         let (apps, _) = self.list_apps()?;
-        Ok((apps, target.window_id.clone().or_else(|| Some("win-1".to_string()))))
+        let focused = target
+            .window_id
+            .clone()
+            .or_else(|| app.windows.first().map(|w| w.window_id.clone()));
+        Ok((apps, focused))
     }
 
     fn launch_app(&self, target: &Target) -> Result<(Vec<AppInfo>, Option<String>), BackendError> {
-        self.focus_app(target)
+        // Launching hands the id to the OS shell; like the shipping backends it
+        // does not resolve a running app, so there is nothing to select here.
+        self.focus_changes.fetch_add(1, Ordering::SeqCst);
+        let (apps, focused) = self.list_apps()?;
+        Ok((apps, target.window_id.clone().or(focused)))
     }
 
     fn observe_ax(
         &self,
-        _target: &Target,
+        target: &Target,
         _max_depth: Option<usize>,
     ) -> Result<AxObservationRaw, BackendError> {
+        self.target_calls.fetch_add(1, Ordering::SeqCst);
+        let app = self.resolve(target)?;
         Ok(AxObservationRaw {
             nodes: self.ax_nodes.lock().unwrap().clone(),
-            window_title: Some("Sample Editor".to_string()),
+            window_title: Self::window_title(&app, target),
             window_bounds: Some(Rect {
                 x: 0.0,
                 y: 0.0,
@@ -255,9 +339,11 @@ impl ComputerBackend for MockBackend {
 
     fn capture_window_screenshot(
         &self,
-        _target: &Target,
+        target: &Target,
         _scale: Option<f64>,
     ) -> Result<CapturedFrame, BackendError> {
+        self.target_calls.fetch_add(1, Ordering::SeqCst);
+        let app = self.resolve(target)?;
         self.screenshot_calls.fetch_add(1, Ordering::SeqCst);
         let rgba = [25u8, 27, 32, 255].repeat(4);
         let png = encode_rgba_png_base64(2, 2, &rgba)?;
@@ -275,7 +361,7 @@ impl ComputerBackend for MockBackend {
                 width: 800.0,
                 height: 500.0,
             }),
-            window_title: Some("Sample Editor".to_string()),
+            window_title: Self::window_title(&app, target),
         })
     }
 
@@ -284,6 +370,15 @@ impl ComputerBackend for MockBackend {
         _target: &Target,
         action: &ResolvedAction,
     ) -> Result<Value, BackendError> {
+        self.target_calls.fetch_add(1, Ordering::SeqCst);
+        // Accessibility actions and waits re-resolve their own target on the
+        // shipping backends (they need the window handle), so they do here too.
+        match action {
+            ResolvedAction::AxAction { target, .. } | ResolvedAction::WaitUntil { target, .. } => {
+                self.resolve(target)?;
+            }
+            _ => {}
+        }
         let mut list = self.executed_actions.lock().unwrap();
         let idx = list.len();
         if let Some(fail_at) = *self.fail_on_action_index.lock().unwrap() {

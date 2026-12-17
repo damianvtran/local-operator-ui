@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 import { build } from "esbuild";
 import { TELEMETRY_ENV as SCRIPT_TELEMETRY_ENV } from "./telemetry-off.mjs";
@@ -369,4 +369,91 @@ test("main writes app.getVersion() on the always-written renderer entry, and the
 		rendererMain,
 		/loaded: \(client\) => registerAppVersion\(client, bridgeAppVersion\(\)\),/,
 	);
+});
+
+test("CI and automated test environments switch telemetry off automatically unless explicitly forced on", () => {
+	const ciCases = [
+		{ env: { CI: "true" }, expected: 'CI="true"' },
+		{ env: { CI: "1" }, expected: 'CI="1"' },
+		{ env: { GITHUB_ACTIONS: "true" }, expected: 'GITHUB_ACTIONS="true"' },
+		{
+			env: { NODE_TEST_CONTEXT: "child-v8" },
+			expected: 'NODE_TEST_CONTEXT="child-v8"',
+		},
+		{ env: { VITEST: "true" }, expected: 'VITEST="true"' },
+		{ env: { JEST_WORKER_ID: "1" }, expected: 'JEST_WORKER_ID="1"' },
+		{ env: { NODE_ENV: "test" }, expected: 'NODE_ENV="test"' },
+		{ env: { NODE_ENV: " TEST " }, expected: 'NODE_ENV=" TEST "' },
+	];
+	for (const { env, expected } of ciCases) {
+		const decision = resolveTelemetryLaunch({ env, projectKey: KEY });
+		assert.equal(decision.enabled, false, JSON.stringify(env));
+		assert.deepEqual(decision.problems, [], JSON.stringify(env));
+		assert.match(
+			describeTelemetryLaunch(decision) ?? "",
+			new RegExp(expected.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
+			JSON.stringify(env),
+		);
+	}
+
+	// Explicit off-spellings of CI flags and non-test NODE_ENV values do NOT
+	// suppress a real user's opt-in telemetry.
+	for (const env of [
+		{ CI: "" },
+		{ CI: "0" },
+		{ CI: "false" },
+		{ GITHUB_ACTIONS: "false" },
+		{ VITEST: "false" },
+		{ NODE_ENV: "production" },
+		{ NODE_ENV: "development" },
+	]) {
+		const decision = resolveTelemetryLaunch({ env, projectKey: KEY });
+		assert.equal(decision.enabled, true, JSON.stringify(env));
+		assert.deepEqual(decision.problems, [], JSON.stringify(env));
+	}
+
+	// An explicit `LOCAL_OPERATOR_UI_TELEMETRY=on` still overrides automatic CI
+	// suppression (consistent with `withTelemetryOff` precedence), while a blank
+	// project key still wins over everything.
+	const forcedOn = resolveTelemetryLaunch({
+		env: { CI: "true", [TELEMETRY_ENV]: "on" },
+		projectKey: KEY,
+	});
+	assert.equal(forcedOn.enabled, true);
+	assert.deepEqual(forcedOn.problems, []);
+
+	const forcedOnKeyless = resolveTelemetryLaunch({
+		env: { CI: "true", [TELEMETRY_ENV]: "on" },
+		projectKey: "",
+	});
+	assert.equal(forcedOnKeyless.enabled, false);
+});
+
+test("Storybook mounts no analytics client: no provider in the preview, no posthog-js import in any story", () => {
+	/*
+	 * WHY: the shared decorator used to mount `<PostHogProvider>` with the live
+	 * project key, so every local and agent Storybook run sent `$web_vitals` and
+	 * `$exception` to the production project from `localhost` (30 persons and
+	 * 3,700+ events in the 30 days to 2026-12-16). The assertions look for a
+	 * MOUNT or an IMPORT, not for the words: the preview's own comment names the
+	 * provider to explain why it is gone.
+	 */
+	const previewSource = readFileSync(".storybook/preview.tsx", "utf8");
+	assert.doesNotMatch(previewSource, /<PostHogProvider/);
+	assert.doesNotMatch(previewSource, /from\s+["']posthog-js/);
+	assert.doesNotMatch(previewSource, /VITE_PUBLIC_POSTHOG_(KEY|HOST)/);
+	// A story that imports the SDK can initialise it without the decorator.
+	const stories = readdirSync("src/renderer/src", { recursive: true })
+		.map((entry) => String(entry))
+		.filter((entry) => entry.endsWith(".stories.tsx"));
+	assert.ok(
+		stories.length > 0,
+		"found no story files: the scan checked nothing",
+	);
+	const importing = stories.filter((entry) =>
+		/from\s+["']posthog-js/.test(
+			readFileSync(`src/renderer/src/${entry}`, "utf8"),
+		),
+	);
+	assert.deepEqual(importing, []);
 });

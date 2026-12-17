@@ -26,6 +26,7 @@ import {
 	Info,
 	Keyboard,
 	MessageSquare,
+	Monitor,
 	Paintbrush,
 	Puzzle,
 	ScrollText,
@@ -181,6 +182,15 @@ export const SETTINGS_PANELS: readonly SettingsPanelDef[] = [
 		group: "account",
 		sections: ["radient"],
 		tourTag: "settings-sidebar-radient-account",
+	},
+	{
+		id: "computer",
+		get label() {
+			return t("ui.settings.navigation.settings_dialog.panel.computer.label");
+		},
+		icon: Monitor,
+		group: "system",
+		sections: ["computer"],
 	},
 	{
 		id: "advanced",

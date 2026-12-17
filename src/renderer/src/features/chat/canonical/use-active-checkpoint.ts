@@ -155,10 +155,9 @@ export const useActiveCheckpoint = (
 			return;
 		}
 		dbgActiveCueScans.count += 1;
-		const span = region.scrollHeight - region.clientHeight;
-		const atBottom = Math.abs(region.scrollTop) <= ACTIVE_CUE_EDGE_EPSILON_PX;
-		const atTop =
-			Math.abs(region.scrollTop + span) <= ACTIVE_CUE_EDGE_EPSILON_PX;
+		const span = Math.max(0, region.scrollHeight - region.clientHeight);
+		const atBottom = span - region.scrollTop <= ACTIVE_CUE_EDGE_EPSILON_PX;
+		const atTop = region.scrollTop <= ACTIVE_CUE_EDGE_EPSILON_PX;
 		const virtual = virtualModel?.current;
 		const slotElements = virtual?.slotElements;
 		const findCheckpointElement = (id: string): Element | null => {

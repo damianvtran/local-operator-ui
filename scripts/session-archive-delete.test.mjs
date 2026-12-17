@@ -247,6 +247,7 @@ const storeBundle = await build({
 	stdin: {
 		contents:
 			'export * from "./src/renderer/src/shared/store/canonical-sessions-store";' +
+			' export { __resetInlineCardDismissals, isInlineCardDismissed, writeInlineCardDismissed } from "./src/renderer/src/shared/store/inline-card-dismissals";' +
 			' export * from "./src/renderer/src/features/chat/chat-archived";' +
 			' export * from "./src/renderer/src/features/chat/delete-conversation";' +
 			' export { chatRecentsOfRow } from "./src/renderer/src/features/command-palette/use-conversation-recents";',
@@ -331,7 +332,14 @@ const storeModule = await import(
 	`data:text/javascript;base64,${Buffer.from(storeBundle.outputFiles[0].text).toString("base64")}`
 );
 const { useCanonicalSessionsStore: store } = storeModule;
-const { answeredArchiveRows, chatRecentsOfRow, visibleRows } = storeModule;
+const {
+	__resetInlineCardDismissals,
+	answeredArchiveRows,
+	chatRecentsOfRow,
+	isInlineCardDismissed,
+	visibleRows,
+	writeInlineCardDismissed,
+} = storeModule;
 
 const page = (sessions, extra = {}) => ({
 	sessions: sessions.map(({ session_id, title, archived }) => ({
@@ -1202,4 +1210,73 @@ test("a delete survives a reload: the tombstone is persisted, and it self-heals 
 			.sort(),
 		[SESSION, OTHER].sort(),
 	);
+});
+
+test("deleting a session prunes its persisted inline card dismissals on success and 404, but not on refusal (R1-2)", async () => {
+	const previousWindow = globalThis.window;
+	globalThis.window = { localStorage: globalThis.localStorage };
+	__resetInlineCardDismissals();
+	const card = {
+		type: "actions",
+		title: "Plan",
+		items: [{ prompt: "Run", label: "Run" }],
+	};
+	const slot = JSON.stringify(["r1", 0]);
+	try {
+		await seed([
+			{ session_id: SESSION, title: "Doomed", archived: false },
+			{ session_id: OTHER, title: "Kept", archived: false },
+		]);
+		writeInlineCardDismissed(SESSION, slot, card, true);
+		writeInlineCardDismissed(OTHER, slot, card, true);
+		assert.equal(isInlineCardDismissed(SESSION, slot, card), true);
+		assert.equal(isInlineCardDismissed(OTHER, slot, card), true);
+
+		// Refused delete (409 guard) must NOT drop persisted dismissals.
+		serve(
+			refuse(409, "That conversation is still open.", "session_delete_refused"),
+		);
+		const refused = await store.getState().deleteSession(SESSION);
+		assert.equal(refused.ok, false);
+		assert.equal(isInlineCardDismissed(SESSION, slot, card), true);
+		assert.ok(
+			JSON.parse(globalThis.localStorage.getItem("lo-inline-card-dismissals"))
+				.byConversation[SESSION],
+		);
+
+		// Confirmed delete prunes SESSION from cache and localStorage, keeping OTHER.
+		serve({ session_id: SESSION, deleted: true });
+		assert.deepEqual(await store.getState().deleteSession(SESSION), {
+			ok: true,
+		});
+		assert.equal(isInlineCardDismissed(SESSION, slot, card), false);
+		assert.equal(isInlineCardDismissed(OTHER, slot, card), true);
+		const afterSuccess = JSON.parse(
+			globalThis.localStorage.getItem("lo-inline-card-dismissals"),
+		);
+		assert.equal(afterSuccess.byConversation[SESSION], undefined);
+		assert.ok(afterSuccess.byConversation[OTHER]);
+
+		// 404 delete also prunes SESSION from cache and localStorage, keeping OTHER.
+		writeInlineCardDismissed(SESSION, slot, card, true);
+		assert.equal(isInlineCardDismissed(SESSION, slot, card), true);
+		serve(refuse(404, "Unknown session."));
+		assert.deepEqual(await store.getState().deleteSession(SESSION), {
+			ok: true,
+		});
+		assert.equal(isInlineCardDismissed(SESSION, slot, card), false);
+		assert.equal(isInlineCardDismissed(OTHER, slot, card), true);
+		const after404 = JSON.parse(
+			globalThis.localStorage.getItem("lo-inline-card-dismissals"),
+		);
+		assert.equal(after404.byConversation[SESSION], undefined);
+		assert.ok(after404.byConversation[OTHER]);
+	} finally {
+		__resetInlineCardDismissals();
+		if (previousWindow === undefined) {
+			Reflect.deleteProperty(globalThis, "window");
+		} else {
+			globalThis.window = previousWindow;
+		}
+	}
 });

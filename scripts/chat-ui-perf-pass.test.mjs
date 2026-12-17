@@ -1267,6 +1267,9 @@ test("TranscriptEntrySlot uses contain: style (not layout) on settled slots and 
 		commit() {
 			return true;
 		},
+		following() {
+			return false;
+		},
 		heldId() {
 			return null;
 		},

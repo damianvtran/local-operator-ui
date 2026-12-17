@@ -738,8 +738,10 @@ const App: FC = () => {
 	 */
 	useEffect(() => {
 		const unsubscribeMenu = window.api?.computer?.onMenuAction?.((action) => {
-			if (action === "shortcuts" || action === "permissions") {
+			if (action === "shortcuts") {
 				openSettings({ panel: "shortcuts" });
+			} else if (action === "permissions") {
+				openSettings({ panel: "computer" });
 			} else if (action === "voice-lock") {
 				openSettings({ panel: "voice" });
 			}

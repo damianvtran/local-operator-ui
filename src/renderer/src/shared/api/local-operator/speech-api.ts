@@ -417,18 +417,22 @@ export class VoiceProfileRequestError extends Error {
 	readonly status: number;
 	readonly code?: string;
 	readonly refusalCode?: string;
+	/** Zero-based index of the rejected enrollment clip when reported by the server (`refusal.params.sample_index`). */
+	readonly sampleIndex?: number;
 
 	constructor(
 		status: number,
 		detail: string,
 		code?: string,
 		refusalCode?: string,
+		sampleIndex?: number,
 	) {
 		super(detail);
 		this.name = "VoiceProfileRequestError";
 		this.status = status;
 		this.code = code;
 		this.refusalCode = refusalCode;
+		this.sampleIndex = sampleIndex;
 	}
 }
 
@@ -445,11 +449,20 @@ function throwVoiceProfileMediaError(
 	const failure = mediaError(result);
 	const refusalCode =
 		result.kind === "error" ? result.refusal?.code : undefined;
+	const rawSampleIndex =
+		result.kind === "error" ? result.refusal?.params?.sample_index : undefined;
+	const sampleIndex =
+		typeof rawSampleIndex === "number" &&
+		Number.isInteger(rawSampleIndex) &&
+		rawSampleIndex >= 0
+			? rawSampleIndex
+			: undefined;
 	throw new VoiceProfileRequestError(
 		result.status,
 		failure.message,
 		failure instanceof UserFacingError ? failure.code : undefined,
 		refusalCode,
+		sampleIndex,
 	);
 }
 

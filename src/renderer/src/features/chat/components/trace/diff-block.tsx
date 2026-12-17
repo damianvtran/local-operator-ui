@@ -57,6 +57,7 @@
  * notice (`diffBody(...).withheld`).
  */
 
+import { releaseTailPin } from "@shared/hooks/scroll-to-tail";
 import { cn } from "@shared/lib/utils";
 import { type FC, useId, useLayoutEffect, useRef, useState } from "react";
 import { holdDiffAnchor, revealDiffReceipt } from "./diff-anchor";
@@ -212,10 +213,8 @@ export const DiffBlock: FC<DiffBlockProps> = ({
 		if (!anchor) return;
 		anchorRef.current = null;
 		if (expanded) {
-			// The canonical transcript is bottom-anchored (flex-col-reverse).
-			// Growing in place otherwise keeps its tail, jumping past line 41.
 			// Restore the first revealed line to the toggle's former viewport
-			// position before paint; scrollTop also works in the negative range.
+			// position before paint so opening a long diff never jumps past line 41.
 			const firstRevealed = wellRef.current?.querySelector<HTMLElement>(
 				`[data-diff-line="${DIFF_EXPAND_MAX_LINES}"]`,
 			);
@@ -237,6 +236,7 @@ export const DiffBlock: FC<DiffBlockProps> = ({
 			"[data-lo-canonical-transcript]",
 		);
 		if (scroller && toggleRef.current) {
+			releaseTailPin(scroller);
 			anchorRef.current = {
 				scroller,
 				top:

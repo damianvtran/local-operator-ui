@@ -1070,15 +1070,15 @@ test("a child jumps from history via the dock shelf and returns focus to the tra
 	assert.ok(document.activeElement === scroller, "start in the transcript");
 	assert.equal(jump(), null);
 
-	// jsdom supplies no layout or native PageUp scrolling. Feed the actual
-	// reverse scroller the resulting geometry and let its scroll listener react.
+	// jsdom supplies no layout or native PageUp scrolling. Feed the normal
+	// top-down scroller the resulting geometry and let its scroll listener react.
 	Object.defineProperties(scroller, {
 		clientHeight: { value: 300 },
 		scrollHeight: { value: 1200 },
 	});
 	await act(async () => {
 		await keyboard.keyboard("{PageUp}");
-		scroller.scrollTop = -300;
+		scroller.scrollTop = 600;
 		scroller.dispatchEvent(new Event("scroll"));
 	});
 	await settle();
@@ -1112,7 +1112,12 @@ test("a child jumps from history via the dock shelf and returns focus to the tra
 		);
 	}
 	await act(async () => keyboard.keyboard("{Enter}"));
-	assert.equal(scroller.scrollTop, 0, "the real scroll hook reaches the tail");
+	// The tail of a top-down scroller is its range: 1200 - 300.
+	assert.equal(
+		scroller.scrollTop,
+		900,
+		"the real scroll hook reaches the tail",
+	);
 	assert.equal(jump(), null);
 	assert.ok(
 		document.activeElement === scroller,

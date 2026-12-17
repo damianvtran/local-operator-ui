@@ -28,6 +28,8 @@
 	"ui.settings.navigation.settings_dialog.panel.models.label": "Mô hình",
 	"ui.settings.navigation.settings_dialog.panel.models.description": "Mô hình mặc định cho cuộc trò chuyện mới và các nhà cung cấp mà tác nhân của bạn đăng nhập.",
 	"ui.settings.navigation.settings_dialog.panel.advanced.label": "Nâng cao",
+	"ui.settings.navigation.settings_dialog.panel.computer.label": "Máy tính",
+	"ui.settings.navigation.settings_dialog.panel.computer.description": "Quản lý quyền hệ thống và chọn ứng dụng cần chặn.",
 	"ui.settings.navigation.settings_dialog.panel.about.label": "Giới thiệu",
 	"ui.settings.navigation.settings_dialog.panel.about.description": "Cập nhật ứng dụng và thông tin về bản cài đặt này.",
 	"ui.settings.navigation.settings_dialog.group.models_agents": "Mô hình và tác nhân",

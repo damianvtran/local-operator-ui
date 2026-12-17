@@ -26,8 +26,8 @@
  * `scrollIntoView` stays out for the reason `shared/lib/scroll.ts`'s header
  * measures (it scrolls the app frame at narrow widths, twice in the built
  * app), and the region's OWN axis is still named at the call site
- * (`"reversed"`: the transcript scrolls on `flex-col-reverse`, the contract in
- * `use-scroll-paging.ts`). The failure jump keeps its platform scroll; that is
+ * (`"normal"`: the transcript scrolls on a normal top-down `flex-col` axis, the
+ * contract in `use-scroll-paging.ts`). The failure jump keeps its platform scroll; that is
  * its shipped behaviour and this module does not own it.
  *
  * This module honours the rail's contract that a failed jump is a SENTENCE,
@@ -35,6 +35,7 @@
  * one that speaks to the reader.
  */
 
+import { releaseTailPin } from "@shared/hooks/scroll-to-tail";
 import {
 	JUMP_HIGHLIGHT_ATTR,
 	paintJumpHighlight,
@@ -226,12 +227,12 @@ export type JumpOutcome = "landed" | "missing";
  * because the rail's own jump is a keyboard gesture (focus a tick, Enter) and
  * the next press is a scroll key more often than not (review round 1's NIT 1).
  *
- * Boundary rules on the reversed axis (issue #680's table): a target within a
- * viewport of the newest rows cannot be pushed to the scrollport's top (that
- * needs a positive offset, and nothing exists past the newest row) - it lands
- * at `scrollTop` 0, the closest achievable, the only allowed alternative; a
- * target at the oldest end clamps at the browser's negative bound; and a row
- * taller than the viewport anchors its TOP by construction.
+ * Boundary rules on the normal top-down axis (issue #680's table): a target
+ * within a viewport of the newest rows cannot be pushed to the scrollport's top
+ * (nothing exists past the newest row) - the browser clamps it at the bottom
+ * tail (`scrollHeight - clientHeight`), the closest achievable; a target at the
+ * oldest end clamps at `scrollTop === 0`; and a row taller than the viewport
+ * anchors its TOP by construction.
  */
 async function landOnTop(
 	region: HTMLElement,
@@ -239,6 +240,7 @@ async function landOnTop(
 	isCurrent: () => boolean,
 ): Promise<void> {
 	if (!isCurrent() || !target.isConnected) return;
+	releaseTailPin(region);
 	/*
 	 * `settleGeneration += 1` is its own statement, not an assignment expression:
 	 * the repo's Biome rates `noAssignInExpressions` an error (review round 2's
@@ -247,7 +249,7 @@ async function landOnTop(
 	 */
 	settleGeneration += 1;
 	const generation = settleGeneration;
-	scrollRegionToTop(region, target, "reversed", JUMP_ANCHOR_INSET_PX);
+	scrollRegionToTop(region, target, "normal", JUMP_ANCHOR_INSET_PX);
 	const SCROLL_KEYS = new Set([
 		"ArrowUp",
 		"ArrowDown",
@@ -310,7 +312,7 @@ async function landOnTop(
 				continue;
 			}
 			stable = 0;
-			scrollRegionToTop(region, target, "reversed", JUMP_ANCHOR_INSET_PX);
+			scrollRegionToTop(region, target, "normal", JUMP_ANCHOR_INSET_PX);
 		}
 		if (resolved && !yielded && generation === settleGeneration) {
 			/*
@@ -369,7 +371,7 @@ async function landOnTop(
 						scrollRegionToTop(
 							guardRegion,
 							guardTarget,
-							"reversed",
+							"normal",
 							JUMP_ANCHOR_INSET_PX,
 						);
 						/* The cue reads on scroll; a correction is one. */

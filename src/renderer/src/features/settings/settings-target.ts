@@ -51,6 +51,7 @@ export const SETTINGS_PANEL_IDS = [
 	"integrations",
 	"agent-messages",
 	"account",
+	"computer",
 	"advanced",
 	"imports",
 	"privacy",

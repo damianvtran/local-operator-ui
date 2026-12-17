@@ -172,14 +172,26 @@ const fingerprintEqual = (
 	a.newestId === b.newestId &&
 	a.newestExtent === b.newestExtent;
 
+/** Distance in pixels between the current viewport bottom and the live tail. */
+export const distanceFromTailPx = (
+	scrollTopPx: number,
+	scrollHeightPx: number,
+	clientHeightPx: number,
+): number => Math.max(0, scrollHeightPx - clientHeightPx - scrollTopPx);
+
 /**
  * The paging policy's own "the reader is following the tail" - deliberately
  * the same epsilon, in the same direction, and reusing the same constant
  * (`TAIL_EPS_PX`), because two numbers here is how the chip and the policy
  * came to disagree over the 24-50px band in the first place.
  */
-export const followsTail = (scrollTopPx: number): boolean =>
-	Math.abs(scrollTopPx) <= TAIL_EPS_PX;
+export const followsTail = (
+	scrollTopPx: number,
+	scrollHeightPx: number,
+	clientHeightPx: number,
+): boolean =>
+	distanceFromTailPx(scrollTopPx, scrollHeightPx, clientHeightPx) <=
+	TAIL_EPS_PX;
 
 /**
  * Whether the jump-to-latest control belongs on screen: the scroller has
@@ -192,4 +204,6 @@ export const chipVisibleAt = (
 	scrollTopPx: number,
 	scrollHeightPx: number,
 	clientHeightPx: number,
-): boolean => scrollHeightPx - clientHeightPx > 1 && !followsTail(scrollTopPx);
+): boolean =>
+	scrollHeightPx - clientHeightPx > 1 &&
+	!followsTail(scrollTopPx, scrollHeightPx, clientHeightPx);

@@ -36,6 +36,8 @@ import type {
 import type {
 	ComputerApproveAndGuideRequest,
 	ComputerApproveAndGuideResponse,
+	ComputerBlocklistMutationResult,
+	ComputerBlocklistSnapshot,
 	ComputerCompanionStatus,
 	ComputerMenuAction,
 	ComputerPermissionGuideRequest,
@@ -1042,6 +1044,15 @@ declare global {
 				approveAndGuide: (
 					request?: ComputerApproveAndGuideRequest,
 				) => Promise<ComputerApproveAndGuideResponse>;
+				getBlocklist: () => Promise<ComputerBlocklistSnapshot>;
+				resetBlocklist: (revision: string) => Promise<boolean>;
+				showBlocklistFolder: () => Promise<boolean>;
+				addBlockedApp: (
+					appId: string,
+				) => Promise<ComputerBlocklistMutationResult>;
+				removeBlockedApp: (
+					appId: string,
+				) => Promise<ComputerBlocklistMutationResult>;
 				toggleVoice: (
 					request: ComputerVoiceToggleRequest,
 				) => Promise<ComputerVoiceToggleResponse>;

@@ -56,6 +56,11 @@ export const COMPUTER_IPC_CHANNELS = {
 	shortcutChanged: "computer:shortcut-changed",
 	permissionsGuide: "computer:permissions-guide",
 	approveAndGuide: "computer:approveAndGuide",
+	blocklistGet: "computer:blocklist-get",
+	blocklistAdd: "computer:blocklist-add",
+	blocklistRemove: "computer:blocklist-remove",
+	blocklistReset: "computer:blocklist-reset",
+	blocklistFolder: "computer:blocklist-folder",
 	voiceToggle: "computer:voice-toggle",
 	voiceSample: "computer:voice-sample",
 	voiceLockNotice: "computer:voice-lock-notice",
@@ -182,24 +187,17 @@ export interface ComputerPermissionGuideResponse {
 	instructions: string;
 }
 
-export type ComputerApprovalScope = "session" | "persistent";
-
 export interface ComputerApproveAndGuideRequest {
-	appId?: string | null;
-	sessionId?: string | null;
-	scope?: ComputerApprovalScope;
 	requiredPermissions?: ComputerPermissionName[];
 }
 
 export interface ComputerApproveAndGuideResponse {
-	approved: boolean;
-	appId: string | null;
 	missingPermissions: ComputerPermissionName[];
 	permissions: Partial<ComputerPermissionsSnapshot>;
 	guideOpened: boolean;
 	guidePermission: ComputerPermissionName | null;
 	ready: boolean;
-	/** HTTP status when the backend returned an error response (e.g. 403 hard_denied_surface, 500). */
+	/** HTTP status when the backend returned an error response (e.g. 500). */
 	status?: number;
 	errorCode?: string | null;
 	errorMessage?: string | null;
@@ -207,9 +205,313 @@ export interface ComputerApproveAndGuideResponse {
 	message?: string;
 }
 
-export type ComputerPermissionHandoffReason =
-	| "os_permission_missing"
-	| "app_approval_required";
+export interface ComputerAppEntry {
+	appId: string;
+	name: string;
+	running: boolean;
+}
+
+export interface ComputerBlocklistSnapshot {
+	blockedApps: string[];
+	availableApps: ComputerAppEntry[];
+	hardDeniedApps: string[];
+	/** Only present for a readable, corrupt regular file. Binds confirmation to that revision. */
+	resetRevision?: string;
+	error?: string;
+}
+
+export interface ComputerBlocklistMutationResult {
+	ok: boolean;
+	blockedApps: string[];
+	errorCode?: string | null;
+	errorMessage?: string | null;
+}
+
+/**
+ * Built-in non-overridable security deny-list shared between the desktop UI
+ * and native companions (Swift `PolicyEngine` / Rust `policy.rs`).
+ * Users never manage these in their block list because they are always blocked
+ * unconditionally for safety.
+ *
+ * Credential apps are listed by process name as well as by bundle id: Windows
+ * names an app by its executable image (`1password.exe`) and Linux by its X11
+ * `WM_CLASS` (`1password`), which no reverse-DNS entry can match. The
+ * process-name block has to stay equal to core's `HARD_DENIED_APP_IDS`
+ * (`local_operator/computer_use/policy.py`) and to `DENIED_APP_IDENTIFIERS` in
+ * the Rust companion, so Settings never offers to "block" an app the runtime
+ * already refuses. Matching is spelling-tolerant (`computerAppIdMatchForms`).
+ */
+export const COMPUTER_HARD_DENIED_APP_IDS: readonly string[] = [
+	COMPUTER_BUNDLE_ID,
+	"com.local-operator.computer.hotkey-helper",
+	"local-operator-computer",
+	"local-operator-computer.exe",
+	"localoperatorcomputer",
+	"local operator computer",
+	"com.1password.1password",
+	"com.agilebits.onepassword7",
+	"com.agilebits.onepassword-osx",
+	"com.bitwarden.desktop",
+	"com.lastpass.lastpass",
+	"com.dashlane.dashlane",
+	"com.dashlane.dashlanephonefinal",
+	"org.keepassxc.keepassxc",
+	"com.apple.securityagent",
+	"com.apple.localauthentication.uiagent",
+	"com.apple.localauthenticationremoteservice",
+	"com.apple.coreauthui",
+	"com.apple.usernotificationcenter",
+	"com.apple.keychainaccess",
+	"com.apple.passwords",
+	"com.apple.authorizationhost",
+	"com.apple.ctkahp",
+	"com.apple.tcc",
+	"com.apple.systempreferences",
+	"com.apple.systemsettings",
+	"1password",
+	"1password.exe",
+	"bitwarden",
+	"bitwarden.exe",
+	"keepassxc",
+	"keepassxc.exe",
+	"keepass",
+	"keepass.exe",
+	"keepass2",
+	"keepass2.exe",
+	"lastpass",
+	"lastpass.exe",
+	"dashlane",
+	"dashlane.exe",
+	"authy",
+	"authy.exe",
+	"yubico authenticator",
+	"yubico authenticator.exe",
+	"yubioath-desktop",
+	"yubioath-desktop.exe",
+	// Image names these two actually install under, which their product names
+	// above do not match: `Authy Desktop.exe` and `authenticator.exe`.
+	"authy desktop",
+	"authy desktop.exe",
+	"authenticator",
+	"authenticator.exe",
+	"consent.exe",
+	"credentialuibroker.exe",
+	"logonui.exe",
+	"lockapp.exe",
+	"winlogon.exe",
+	"securesystem",
+	"microsoft.windows.sechealthui",
+	"microsoft.windows.secureassessmentbrowser",
+	"org.freedesktop.policykit",
+	"cinnamon-polkit-agent",
+	"ssh-askpass",
+	"pinentry-gtk",
+	"pinentry-curses",
+	"polkit-gnome-authentication-agent-1",
+	"polkit-kde-authentication-agent-1",
+	"polkit-mate-authentication-agent-1",
+	"lxpolkit",
+	"xfce-polkit",
+	"pinentry",
+	"pinentry-gtk-2",
+	"pinentry-gnome3",
+	"pinentry-qt",
+	"gcr-prompter",
+	"gnome-keyring-daemon",
+	"seahorse",
+	"kwalletmanager5",
+	"kwalletd5",
+	"kwalletd6",
+];
+
+let cachedHardDeniedExactSet: ReadonlySet<string> | null = null;
+/**
+ * Every spelling of every exact deny-list entry. Entries are expanded with the
+ * same forms as the ids tested against them so matching is symmetric: an entry
+ * written `consent.exe` also covers an id reported as `consent`.
+ */
+function getHardDeniedExactSet(): ReadonlySet<string> {
+	if (!cachedHardDeniedExactSet) {
+		cachedHardDeniedExactSet = new Set(
+			COMPUTER_HARD_DENIED_APP_IDS.flatMap((entry) =>
+				computerAppIdMatchForms(entry),
+			),
+		);
+	}
+	return cachedHardDeniedExactSet;
+}
+
+export const COMPUTER_HARD_DENIED_PREFIXES: readonly string[] = [
+	"com.apple.securityagent.",
+	"com.apple.security.",
+	"com.apple.tcc.",
+	"org.freedesktop.policykit.",
+	"pinentry-",
+	"com.apple.localauthentication.",
+	"com.apple.coreauthui.",
+	"com.1password.",
+	"com.agilebits.onepassword",
+	"com.bitwarden.",
+	"org.keepassxc.",
+	"com.lastpass.",
+	"com.dashlane.",
+	"com.authy.",
+	"com.yubico.",
+];
+
+export const COMPUTER_MAX_APP_ID_CHARS = 256;
+
+const APP_ID_PATH_SEPARATOR_RE = /[/\\]/;
+
+/*
+ * The characters core refuses anywhere in an app id, as Unicode general
+ * categories: Cc (the C0 range, DEL and the C1 range, so NUL and every ASCII
+ * control), Cf (invisible format characters: U+200B zero width space, U+200E
+ * left-to-right mark, U+FEFF), Cs (a lone surrogate; under the `u` flag a
+ * well-formed pair is one code point and does not match) and Zl/Zp (U+2028,
+ * U+2029). This is `has_forbidden_app_id_chars` in core's
+ * `local_operator/computer_use/protocol.py`, and it has to stay that rule
+ * exactly, for the reason given on `isForbiddenComputerAppId`.
+ */
+const FORBIDDEN_APP_ID_CHARS_RE = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
+
+/** The same class, global, for removing it from text that is only compared. */
+const INVISIBLE_FORMAT_CHARS_RE = /\p{Cf}/gu;
+
+/**
+ * Returns true if `value` contains a character core forbids in an app id: a
+ * control character (C0, DEL, C1, so NUL included), an invisible format
+ * character, a lone surrogate, or a line/paragraph separator. Not only ASCII
+ * controls: `"\u200eWhatsApp"` is refused here.
+ */
+export function hasComputerAppIdControlChars(value: string): boolean {
+	return FORBIDDEN_APP_ID_CHARS_RE.test(value);
+}
+
+/**
+ * Core bounds `len(app_id)`, which counts code points, where `String.length`
+ * counts UTF-16 units; counting units would refuse an id of astral characters
+ * that core accepts. Units are never fewer than code points and never more
+ * than twice as many, which settles every length but the band in between.
+ */
+function exceedsComputerAppIdLength(value: string): boolean {
+	if (value.length <= COMPUTER_MAX_APP_ID_CHARS) return false;
+	if (value.length > COMPUTER_MAX_APP_ID_CHARS * 2) return true;
+	let codePoints = 0;
+	for (const _codePoint of value) {
+		codePoints += 1;
+		if (codePoints > COMPUTER_MAX_APP_ID_CHARS) return true;
+	}
+	return false;
+}
+
+/**
+ * The one rule for "this string may not be used as an app id", shared by the
+ * deny-list check, the main-process block list and the Settings form.
+ *
+ * WHY IT MUST EQUAL CORE'S RULE: core reads `computer-use-policy.json` on
+ * every computer-use call and treats ONE entry that breaks its rule as a
+ * corrupt file, after which it refuses every app, not just that one. The
+ * desktop writes that file. When this rule only caught ASCII controls, pasting
+ * WhatsApp's display name (`"\u200eWhatsApp"` on macOS) into the Block box
+ * stored `"\u200ewhatsapp"` and switched computer use off entirely. Anything
+ * this function lets through must therefore be something core will read back.
+ *
+ * The normalised form is bounded too, because that is the form that gets
+ * stored: lowercasing can lengthen a string (`"\u0130"` becomes two code
+ * points), and core applies the 256 limit to the stored entry.
+ */
+export function isForbiddenComputerAppId(value: string): boolean {
+	return (
+		hasComputerAppIdControlChars(value) ||
+		exceedsComputerAppIdLength(value) ||
+		exceedsComputerAppIdLength(normalizeComputerAppId(value))
+	);
+}
+
+/**
+ * `text` without invisible format characters, for comparing a display name to
+ * what someone typed. Display names carry them legitimately (WhatsApp's starts
+ * with U+200E), nobody types them, and a pasted one should still match. Only
+ * ever a comparison key: the name that is shown, and an id, are never rewritten.
+ */
+export function stripInvisibleFormatChars(text: string): string {
+	return text.replace(INVISIBLE_FORMAT_CHARS_RE, "");
+}
+
+export function normalizeComputerAppId(raw: string): string {
+	return raw.trim().toLowerCase();
+}
+
+/** Suffix Windows appends to executable image names. */
+const WINDOWS_EXECUTABLE_SUFFIX = ".exe";
+
+/**
+ * The distinct spellings under which an app id is compared with the deny-list.
+ *
+ * The same application is named differently depending on who reports it:
+ * `1password.exe` (the Windows image name), `1password` (the Linux `WM_CLASS`)
+ * or a full executable path. Comparing one spelling lets any other slip past
+ * an entry, so an id is compared in up to three forms:
+ *
+ * 1. the id trimmed and lowercased;
+ * 2. its basename after splitting on `/` and `\`;
+ * 3. that basename minus ONE trailing `.exe`.
+ *
+ * Forms are compared for equality only, never as substrings, so
+ * `notslack.exe` is not `slack`. Trailing separators are ignored before the
+ * basename is taken and empty forms are dropped, so `keepassxc/` cannot reduce
+ * to `""` and dodge the process-name entries. This is `_app_id_match_forms` in
+ * core's `computer_use/policy.py` and `app_id_forms` in the Rust companion, and
+ * it has to stay that rule: Settings tells the user an app is "always
+ * protected" exactly when the runtime would refuse it.
+ */
+export function computerAppIdMatchForms(appId: string): string[] {
+	const normalized = normalizeComputerAppId(appId);
+	// A plain index scan (not a regex) keeps this linear on any input; not every
+	// caller bounds the length first.
+	let end = normalized.length;
+	while (end > 0) {
+		const ch = normalized[end - 1];
+		if (ch !== "/" && ch !== "\\" && ch.trim() !== "") break;
+		end -= 1;
+	}
+	// Empty, or nothing but separators: it names no application at all.
+	if (end === 0) return [];
+	const trimmed = normalized.slice(0, end);
+	const basename = trimmed.split(APP_ID_PATH_SEPARATOR_RE).pop() ?? trimmed;
+	const stem = basename.endsWith(WINDOWS_EXECUTABLE_SUFFIX)
+		? basename.slice(0, -WINDOWS_EXECUTABLE_SUFFIX.length)
+		: basename;
+	const forms: string[] = [];
+	for (const form of [normalized, basename, stem]) {
+		if (form && !forms.includes(form)) forms.push(form);
+	}
+	return forms;
+}
+
+export function isHardDeniedComputerApp(appId: string): boolean {
+	// Fail closed on anything `isForbiddenComputerAppId` refuses, so a suffixed id
+	// like "com.apple.securityagent\0" or "com.apple.securityagent\u200b" can
+	// never slip past the deny-list as a different string.
+	if (typeof appId !== "string" || isForbiddenComputerAppId(appId)) {
+		return true;
+	}
+	// Test every spelling (the id, its path basename, the basename without
+	// `.exe`) so `1Password.exe` typed into the Block box, or a full path to it,
+	// is reported as already protected instead of being stored as a user entry
+	// the runtime would never consult.
+	const forms = computerAppIdMatchForms(appId);
+	if (forms.length === 0) return false;
+	const exactSet = getHardDeniedExactSet();
+	return forms.some(
+		(form) =>
+			exactSet.has(form) ||
+			COMPUTER_HARD_DENIED_PREFIXES.some((prefix) => form.startsWith(prefix)),
+	);
+}
+
+export type ComputerPermissionHandoffReason = "os_permission_missing";
 
 export interface ComputerPermissionHandoffWire {
 	kind: "computer_permission_required";
@@ -221,7 +523,6 @@ export interface ComputerPermissionHandoffWire {
 	action_label?: string | null;
 	task_label?: string | null;
 	session_id?: string | null;
-	scope?: ComputerApprovalScope;
 }
 
 export interface ComputerPermissionHandoffDetails {
@@ -566,13 +867,26 @@ export function validateComputerShortcut(
  * long bundle identifiers while rejecting bloated or arbitrary payloads.
  */
 export const COMPUTER_PERMISSION_HANDOFF_MAX_BYTES = 4_096;
-const HANDOFF_MAX_APP_ID_CHARS = 256;
+const HANDOFF_MAX_APP_ID_CHARS = COMPUTER_MAX_APP_ID_CHARS;
 const HANDOFF_MAX_APP_NAME_CHARS = 128;
 const HANDOFF_MAX_LABEL_CHARS = 160;
 const HANDOFF_MAX_SESSION_ID_CHARS = 128;
 const HANDOFF_MAX_PERMISSION_ITEMS = 8;
 
-function hasControlChar(value: string): boolean {
+const ALLOWLISTED_COMPUTER_PERMISSIONS: ReadonlySet<ComputerPermissionName> =
+	new Set(["accessibility", "screen_recording", "microphone", "input"]);
+
+const OS_PERMISSION_HANDOFF_ERROR_CODES: ReadonlySet<string> = new Set([
+	"permission_denied",
+]);
+
+/**
+ * The receipt's display strings (app name, labels) keep the ASCII-control rule
+ * they always had rather than the app-id rule: a name may legitimately hold a
+ * format character (WhatsApp's U+200E, the joiner inside an emoji), and
+ * refusing it would drop the whole permission card for that app.
+ */
+function hasAsciiControlChars(value: string): boolean {
 	for (let i = 0; i < value.length; i += 1) {
 		const code = value.charCodeAt(i);
 		if (code <= 0x1f || code === 0x7f) {
@@ -582,25 +896,22 @@ function hasControlChar(value: string): boolean {
 	return false;
 }
 
-const ALLOWLISTED_COMPUTER_PERMISSIONS: ReadonlySet<ComputerPermissionName> =
-	new Set(["accessibility", "screen_recording", "microphone", "input"]);
-
-const APPROVABLE_COMPUTER_ERROR_CODES: ReadonlySet<string> = new Set([
-	"permission_denied",
-	"policy_denied",
-]);
-
 function readBoundedHandoffString(
 	value: unknown,
 	maxChars: number,
+	kind: "app_id" | "display" = "display",
 ): { ok: true; value: string | null } | { ok: false } {
 	if (value === undefined || value === null) return { ok: true, value: null };
 	if (typeof value !== "string") return { ok: false };
-	const trimmed = value.trim();
-	if (trimmed.length === 0) return { ok: true, value: null };
-	if (trimmed.length > maxChars || hasControlChar(trimmed)) {
+	const forbidden =
+		kind === "app_id"
+			? hasComputerAppIdControlChars(value)
+			: hasAsciiControlChars(value);
+	if (forbidden || value.length > maxChars) {
 		return { ok: false };
 	}
+	const trimmed = value.trim();
+	if (trimmed.length === 0) return { ok: true, value: null };
 	return { ok: true, value: trimmed };
 }
 
@@ -626,8 +937,7 @@ function readBoundedPermissionList(
  * Strictly validate and project a bounded `computer` tool error receipt
  * carrying `permission_handoff` (`kind === "computer_permission_required"`).
  *
- * Rejects non-error receipts (`ok: true`), non-approvable refusals
- * (`hard_denied_surface`, `requires_approval: false`, generic error codes),
+ * Rejects non-error receipts (`ok: true`), errors other than missing system permissions,
  * invalid reasons, malformed/oversized strings, and payloads over 4 KiB.
  * Returns ONLY the projected allowlisted fields so arbitrary wire fields never
  * enter the transcript record.
@@ -652,20 +962,11 @@ export function sanitizeComputerPermissionHandoffDetails(
 	if ("code" in container && container.code !== undefined) {
 		if (
 			typeof container.code !== "string" ||
-			!APPROVABLE_COMPUTER_ERROR_CODES.has(container.code)
+			!OS_PERMISSION_HANDOFF_ERROR_CODES.has(container.code)
 		) {
 			return null;
 		}
 	}
-	if (
-		container.details &&
-		typeof container.details === "object" &&
-		!Array.isArray(container.details) &&
-		(container.details as Record<string, unknown>).requires_approval === false
-	) {
-		return null;
-	}
-
 	const rawHandoff = container.permission_handoff;
 	if (
 		!rawHandoff ||
@@ -690,29 +991,15 @@ export function sanitizeComputerPermissionHandoffDetails(
 	if (handoff.kind !== "computer_permission_required") {
 		return null;
 	}
-	if (
-		handoff.reason !== "os_permission_missing" &&
-		handoff.reason !== "app_approval_required"
-	) {
+	if (handoff.reason !== "os_permission_missing") {
 		return null;
 	}
 	const reason: ComputerPermissionHandoffReason = handoff.reason;
-	if (
-		container.code === "permission_denied" &&
-		reason !== "os_permission_missing"
-	) {
-		return null;
-	}
-	if (
-		container.code === "policy_denied" &&
-		reason !== "app_approval_required"
-	) {
-		return null;
-	}
 
 	const appIdRes = readBoundedHandoffString(
 		handoff.app_id,
 		HANDOFF_MAX_APP_ID_CHARS,
+		"app_id",
 	);
 	const appNameRes = readBoundedHandoffString(
 		handoff.app_name,
@@ -740,28 +1027,13 @@ export function sanitizeComputerPermissionHandoffDetails(
 		return null;
 	}
 
-	let scope: ComputerApprovalScope | undefined;
-	if (handoff.scope !== undefined && handoff.scope !== null) {
-		if (handoff.scope !== "session" && handoff.scope !== "persistent") {
-			return null;
-		}
-		scope = handoff.scope;
-	}
-
 	const missingRes = readBoundedPermissionList(handoff.missing_permissions);
 	const requiredRes = readBoundedPermissionList(handoff.required_permissions);
 	if (!missingRes.ok || !requiredRes.ok) {
 		return null;
 	}
 
-	if (reason === "app_approval_required" && !appIdRes.value) {
-		return null;
-	}
-	if (
-		reason === "os_permission_missing" &&
-		missingRes.list.length === 0 &&
-		requiredRes.list.length === 0
-	) {
+	if (missingRes.list.length === 0 && requiredRes.list.length === 0) {
 		return null;
 	}
 
@@ -777,7 +1049,6 @@ export function sanitizeComputerPermissionHandoffDetails(
 		...(actionLabelRes.value ? { action_label: actionLabelRes.value } : {}),
 		...(taskLabelRes.value ? { task_label: taskLabelRes.value } : {}),
 		...(sessionIdRes.value ? { session_id: sessionIdRes.value } : {}),
-		...(scope ? { scope } : {}),
 	};
 
 	return { permission_handoff: projected };
@@ -824,7 +1095,6 @@ export function sameComputerPermissionHandoffDetails(
 		(a.action_label ?? null) === (b.action_label ?? null) &&
 		(a.task_label ?? null) === (b.task_label ?? null) &&
 		(a.session_id ?? null) === (b.session_id ?? null) &&
-		(a.scope ?? undefined) === (b.scope ?? undefined) &&
 		sameStringList(a.missing_permissions, b.missing_permissions) &&
 		sameStringList(a.required_permissions, b.required_permissions)
 	);

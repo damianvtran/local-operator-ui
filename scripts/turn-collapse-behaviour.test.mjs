@@ -1168,6 +1168,25 @@ test("a settle does not collapse an expanded bar out from under the reader's foc
 	);
 });
 
+test("widening a clipped leading tool bar keeps the same slot origin", async (t) => {
+	__resetTurnCollapseOpen();
+	// No opening user in the store: the 60-row render window starts one
+	// tool into the run. The opening fill reveals it inside the same bar.
+	const mounted = await mount(t, [
+		...Array.from({ length: 60 }, (_, i) =>
+			toolRecord(`cut:${i}`, { ts: TS + i }),
+		),
+		answerRecord("cut:answer", { ts: TS + 1_000, settledAt: TS + 1_000 }),
+	]);
+	assert.equal(bar(mounted)?.dataset.recordId, "cut:1");
+	const before = foldGapPadding(bar(mounted));
+	stubUnderfilledViewport(mounted);
+	await flushFrames();
+	assert.equal(bar(mounted)?.dataset.recordId, "cut:0");
+	assert.equal(foldGapPadding(bar(mounted)), "0px");
+	assert.equal(before, foldGapPadding(bar(mounted)), "no phantom trace gap");
+});
+
 test("a widen announces nothing: a reveal is not a settle", async (t) => {
 	__resetTurnCollapseOpen();
 	// Exercise `useScrollPaging` render-window widening directly without
@@ -2622,11 +2641,24 @@ test("inline todos: individual clipped phase and task disclosures keep scroll, f
 	line.getBoundingClientRect = () => ({
 		top: line.getAttribute("aria-expanded") === "true" ? 120 : 240,
 	});
-	region.scrollTop = -150;
+	// A reader 150px above the tail of a 1000px range. Opening the line moves
+	// it 120px up the viewport, and the press anchor takes that out of the
+	// offset - the same sign on a top-down scroller as the motion itself.
+	Object.defineProperties(region, {
+		clientHeight: { configurable: true, value: 680 },
+		scrollHeight: { configurable: true, value: 1680 },
+	});
+	await act(async () => {
+		region.dispatchEvent(
+			new window.WheelEvent("wheel", { deltaY: -120, bubbles: true }),
+		);
+		region.scrollTop = 850;
+		region.dispatchEvent(new window.Event("scroll"));
+	});
 	line.focus();
 	await click(line);
 	assert.equal(document.activeElement, line);
-	assert.equal(region.scrollTop, -270);
+	assert.equal(region.scrollTop, 730);
 	assert.equal(line.getAttribute("aria-expanded"), "true");
 	assert.ok(
 		blocked.querySelector("[data-todo-copy]").textContent.includes(reason),
@@ -2686,9 +2718,26 @@ test("inline todos: a detached reader keeps the visible line and keyboard focus 
 	original.focus();
 	await click(original);
 
-	// jsdom has no reversed layout. Moving the list below the prose shifts
-	// every task down 140px at a fixed scrollTop. Geometry belongs to the
-	// *current* slot, including newly mounted rows, not the pressed button.
+	// jsdom has no layout. Moving the list below the prose shifts every task
+	// down 140px at a fixed scrollTop. Geometry belongs to the *current* slot,
+	// including newly mounted rows, not the pressed button. Rows are placed by
+	// the reader's distance above the tail of a 2000px range, so the offsets
+	// below read the same on the top-down scroller as the distances they mean.
+	const RANGE = 2000;
+	Object.defineProperties(region, {
+		clientHeight: { configurable: true, value: 680 },
+		scrollHeight: { configurable: true, value: RANGE + 680 },
+	});
+	/** The reader's own travel: input first, then the offset and its event. */
+	const travel = async (aboveTail, deltaY) => {
+		await act(async () => {
+			region.dispatchEvent(
+				new window.WheelEvent("wheel", { deltaY, bubbles: true }),
+			);
+			region.scrollTop = RANGE - aboveTail;
+			region.dispatchEvent(new window.Event("scroll"));
+		});
+	};
 	const proto = window.Element.prototype;
 	const rect = proto.getBoundingClientRect;
 	proto.getBoundingClientRect = function () {
@@ -2701,7 +2750,10 @@ test("inline todos: a detached reader keeps the visible line and keyboard focus 
 		if (!row) return rect.call(this);
 		const shift = row.closest("[data-lo-transcript-foot]") ? 140 : 0;
 		const top =
-			Number(row.dataset.todoIndex) * 30 - 300 + shift - region.scrollTop;
+			Number(row.dataset.todoIndex) * 30 -
+			300 +
+			shift +
+			(RANGE - region.scrollTop);
 		return {
 			top,
 			bottom: top + (row.querySelector('[aria-expanded="true"]') ? 118 : 30),
@@ -2712,7 +2764,7 @@ test("inline todos: a detached reader keeps the visible line and keyboard focus 
 	});
 	// A clipped disclosure at the very bottom still owns a visible line,
 	// even without a pre-existing record hold for the pager to retarget.
-	region.scrollTop = -599.5;
+	await travel(599.5, -120);
 	const y = original.getBoundingClientRect().top;
 	assert.equal(y, 689.5);
 	await mounted.render(foot);
@@ -2722,7 +2774,7 @@ test("inline todos: a detached reader keeps the visible line and keyboard focus 
 	assert.equal(line().getAttribute("aria-expanded"), "true");
 
 	// The next handoff follows where the reader moved, not the last press.
-	region.scrollTop = -240;
+	await travel(240, 120);
 	const moved = line().getBoundingClientRect().top;
 	const other = document.createElement("button");
 	mounted.container.append(other);
@@ -2730,9 +2782,10 @@ test("inline todos: a detached reader keeps the visible line and keyboard focus 
 	await mounted.render(records);
 	assert.equal(line().getBoundingClientRect().top, moved);
 	assert.equal(document.activeElement, other);
-	region.scrollTop = 0;
+	// Scrolling down onto the tail takes the pin back.
+	await travel(0, 120);
 	await mounted.render(foot);
-	assert.equal(region.scrollTop, 0, "a tail follower stays pinned");
+	assert.equal(region.scrollTop, RANGE, "a tail follower stays pinned");
 });
 
 test("inline todos: fade a live arrival once, then only new or changed tasks; preserve focused spinner", async (t) => {
@@ -3725,6 +3778,95 @@ test("a reveal names the bar that holds the row: data-segment-ids decides among 
 
 /* ------------- pressing a bar keeps it where it was (UX U1) --------------- */
 
+test("only a stationary follower resumes after a tail disclosure closes", async (t) => {
+	for (const [kind, fraction, departure] of [
+		["summary", 0, 0],
+		["summary", 0.5, 0],
+		["summary", 0, 9],
+		["todo", 0, 0],
+		["todo", 0, 9],
+	]) {
+		await t.test(
+			`${kind}, rounding ${fraction}px, departure ${departure}px`,
+			async (t) => {
+				__resetTurnCollapseOpen();
+				const records = [
+					userRecord("press-user"),
+					...(kind === "todo"
+						? [
+								todoRecord("press-plan", {
+									op: "init",
+									items: ["Inspect", "Report"],
+								}),
+							]
+						: Array.from({ length: 9 }, (_, i) =>
+								toolRecord(`press-tool-${i}`),
+							)),
+					answerRecord("press-answer"),
+				];
+				const mounted = await mount(t, records);
+				const region = mounted.container.querySelector(
+					"[data-lo-canonical-transcript]",
+				);
+				const trigger = () =>
+					kind === "todo"
+						? region.querySelector("[data-todo-progress]")
+						: barTrigger(mounted);
+				// The summary still occupies space during its animated exit. Only the
+				// final removal shortens the extent, without a scroll or a new record.
+				const body =
+					kind === "todo" ? "[data-inline-todos]" : "[data-disclosure-body]";
+				let extent = 1680;
+				Object.defineProperties(region, {
+					clientHeight: { configurable: true, value: 680 },
+					scrollHeight: {
+						configurable: true,
+						get: () => extent + (region.querySelector(body) ? 318 : 0),
+					},
+				});
+				region.scrollTop = 1000 - fraction;
+				await click(trigger());
+				assert.equal(region.scrollHeight, 1998);
+				assert.equal(
+					region.scrollTop,
+					1000 - fraction,
+					"opening holds the bar",
+				);
+				if (departure) {
+					await act(async () => {
+						region.dispatchEvent(
+							new window.WheelEvent("wheel", {
+								deltaY: -departure,
+								bubbles: true,
+							}),
+						);
+						region.scrollTop -= departure;
+						region.dispatchEvent(new window.Event("scroll"));
+					});
+				}
+				await click(trigger());
+				assert.equal(region.scrollHeight, 1680);
+				assert.equal(
+					region.scrollTop,
+					1000 - fraction - departure,
+					"close does not drag the reader",
+				);
+				extent += 79;
+				await mounted.render([
+					...records,
+					userRecord("press-next"),
+					answerRecord("press-reply"),
+				]);
+				assert.equal(
+					region.scrollTop,
+					departure ? 1000 - departure : 1079,
+					"only a follower receives the append",
+				);
+			},
+		);
+	}
+});
+
 test("U1: opening a bar moves the scroller by exactly how far the bar moved, and only then", async (t) => {
 	__resetTurnCollapseOpen();
 	const mounted = await mount(t, [
@@ -3756,19 +3898,26 @@ test("U1: opening a bar moves the scroller by exactly how far the bar moved, and
 		const top = open ? 300 + drift : 300;
 		return { top, bottom: top + 33, left: 0, right: 0, width: 0, height: 33 };
 	};
-	region.scrollTop = 0;
+	// A follower on the tail of a 1000px range. The span mounting under the
+	// bar lengthens the transcript, and the tail follow carries the bar 320px
+	// up with it - which is the motion the press anchor takes back out.
+	Object.defineProperties(region, {
+		clientHeight: { configurable: true, value: 680 },
+		scrollHeight: { configurable: true, value: 1680 },
+	});
+	region.scrollTop = 1000;
 	await click(barTrigger(mounted));
 	assert.equal(
 		region.scrollTop,
-		-320,
-		"the scroller follows the bar down by the 320px it moved (reversed axis: negative)",
+		680,
+		"the scroller follows the bar down by the 320px it moved",
 	);
 	// Where the browser already held the bar the delta is zero: no write.
 	await click(barTrigger(mounted)); // closes
-	region.scrollTop = 0;
+	region.scrollTop = 1000;
 	drift = 0;
 	await click(barTrigger(mounted));
-	assert.equal(region.scrollTop, 0, "an anchored bar is left alone");
+	assert.equal(region.scrollTop, 1000, "an anchored bar is left alone");
 	summary.getBoundingClientRect = real;
 });
 

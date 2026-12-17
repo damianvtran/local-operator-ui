@@ -18,11 +18,11 @@
  * a duration we choose. Everything below is written against a minimal element
  * shape and injected clocks so the node tests drive it without a DOM.
  *
- * AXIS. Every scroller this serves is `flex-col-reverse`: the tail (newest row)
- * is `scrollTop === 0` and reading back in history makes `scrollTop` negative.
- * The target is therefore the constant 0 and is re-asserted on every frame, so
- * content growing at the tail during the flight (a streaming answer) cannot
- * strand the motion short of it - growth at the tail does not move 0.
+ * AXIS. The transcript scroller is a normal top-down `flex-col` box: `scrollTop`
+ * runs from `0` at the oldest row to `tailTop(el) = max(0, scrollHeight -
+ * clientHeight)` at the newest row (the live tail). The target is re-read from
+ * live `tailTop(el)` on every animation frame, so content growing at the tail
+ * during the flight (a streaming answer) cannot strand the motion short of it.
  */
 
 /**
@@ -55,13 +55,20 @@ export const TAIL_SCROLL_MAX_MS = 600;
  * Matches the transcript's follow epsilon (`TAIL_EPS_PX`, 24px, in
  * `canonical/scroll-paging.ts`) by value: inside it the reader already counts as
  * following, so an animation would be an imperceptible 180 ms crawl. The snap
- * still matters, because the layout coordinator pins only an EXACT
- * `scrollTop === 0` (`followingLayout` in `use-scroll-paging.ts`); a reader
- * left at -10px would be following for the chip but not for the pin.
+ * still matters, because the layout coordinator pins explicitly (`pinnedRef` /
+ * `followingLayout` in `use-scroll-paging.ts`); a reader left 10px above the
+ * tail would be following for the chip but not for the pin.
  * Not imported, to keep this shared module free of a feature dependency; the
  * node test pins the two values equal.
  */
 export const TAIL_SNAP_PX = 24;
+
+/** Live tail offset (`max(0, scrollHeight - clientHeight)`) on a normal flex-col scroller. */
+export function tailTop(
+	el: Pick<TailScrollTarget, "scrollHeight" | "clientHeight">,
+): number {
+	return Math.max(0, el.scrollHeight - el.clientHeight);
+}
 
 /** Flight time for a reader `distancePx` above the tail; 0 means no motion. */
 export function tailScrollDurationMs(distancePx: number): number {
@@ -80,22 +87,24 @@ export function easeOutCubic(t: number): number {
 	return 1 - (1 - x) ** 3;
 }
 
-/** The offset `elapsedMs` into a flight from `start` to the tail (0). */
+/** The offset `elapsedMs` into a flight from `start` to `target` (live tail). */
 export function tailOffsetAt(
 	start: number,
+	target: number,
 	elapsedMs: number,
 	durationMs: number,
 ): number {
-	if (durationMs <= 0 || elapsedMs >= durationMs) return 0;
-	return start * (1 - easeOutCubic(elapsedMs / durationMs));
+	if (durationMs <= 0 || elapsedMs >= durationMs) return target;
+	return start + (target - start) * easeOutCubic(elapsedMs / durationMs);
 }
 
 export type TailScrollPlan = "none" | "snap" | "animate";
 
 /**
- * What a request to reach the tail does from `scrollTop`.
+ * What a request to reach the tail does from `scrollTop` against the scroller's
+ * current `scrollHeight` and `clientHeight`.
  *
- * - `none`: already exactly at the tail; writing would only emit a scroll event.
+ * - `none`: already at the tail (`distance < 0.5`); writing would only emit a scroll event.
  * - `snap`: within `TAIL_SNAP_PX`, or the OS asked for reduced motion - the
  *   preference outranks the animation entirely, so the reader still lands at
  *   the tail, instantly.
@@ -103,9 +112,14 @@ export type TailScrollPlan = "none" | "snap" | "animate";
  */
 export function planTailScroll(
 	scrollTop: number,
+	scrollHeight: number,
+	clientHeight: number,
 	reducedMotion: boolean,
 ): TailScrollPlan {
-	const distance = Math.abs(scrollTop);
+	const distance = Math.max(
+		0,
+		Math.max(0, scrollHeight - clientHeight) - scrollTop,
+	);
 	if (distance < 0.5) return "none";
 	if (reducedMotion || distance <= TAIL_SNAP_PX) return "snap";
 	return "animate";
@@ -143,6 +157,8 @@ export type ScrollerWriteSink = {
 	acknowledge: (before: number, after: number) => void;
 	releaseHold: () => void;
 	setFlight?: (active: boolean) => void;
+	pinToTail?: () => void;
+	releaseTailPin?: () => void;
 };
 
 const sinks = new WeakMap<object, ScrollerWriteSink>();
@@ -158,6 +174,21 @@ export function registerScrollerWriteSink(
 	};
 }
 
+/** Explicitly re-pin `el` to the live tail via its registered paging sink. */
+export function pinScrollerToTail(el: object): void {
+	sinks.get(el)?.pinToTail?.();
+}
+
+/** Explicitly release tail-pinning on `el` so a reveal/expansion stays put. */
+export function releaseTailPin(el: object): void {
+	sinks.get(el)?.releaseTailPin?.();
+}
+
+/** Bracket an external flight so `useScrollPaging` stands down until it settles. */
+export function setScrollerFlight(el: object, active: boolean): void {
+	sinks.get(el)?.setFlight?.(active);
+}
+
 /* ------------------------------------------------------------------------ */
 /* The driver                                                                 */
 /* ------------------------------------------------------------------------ */
@@ -165,6 +196,8 @@ export function registerScrollerWriteSink(
 /** The slice of an `HTMLElement` the driver touches. */
 export type TailScrollTarget = {
 	scrollTop: number;
+	readonly scrollHeight: number;
+	readonly clientHeight: number;
 	addEventListener: (
 		type: string,
 		listener: () => void,
@@ -245,15 +278,22 @@ export function scrollToTail(
 		const from = origin();
 		if (from !== el.scrollTop) write(from);
 	}
-	const plan = planTailScroll(el.scrollTop, reduced);
+	const plan = planTailScroll(
+		el.scrollTop,
+		el.scrollHeight,
+		el.clientHeight,
+		reduced,
+	);
 	if (plan === "none") {
+		sinks.get(el)?.pinToTail?.();
 		settle("none");
 		return () => {};
 	}
 	sinks.get(el)?.releaseHold();
 	if (plan === "snap") {
 		// One settled write, observed like the landing frame below (see there).
-		write(0, false);
+		write(tailTop(el), false);
+		sinks.get(el)?.pinToTail?.();
 		settle("snapped");
 		return () => {};
 	}
@@ -274,6 +314,8 @@ export function scrollToTail(
 		if (settled) return;
 		env.caf(handle);
 		for (const type of CANCEL_EVENTS) el.removeEventListener(type, onInput);
+		// Re-pin only on a clean arrival — never when the reader cancelled mid-flight.
+		if (outcome === "landed") sinks.get(el)?.pinToTail?.();
 		sinks.get(el)?.setFlight?.(false);
 		settle(outcome);
 	};
@@ -286,23 +328,25 @@ export function scrollToTail(
 		 * and starting earlier would spend part of a short flight invisibly.
 		 */
 		const now = env.now();
+		const target = tailTop(el);
 		if (t0 === null) {
 			t0 = now;
 			start = origin?.() ?? el.scrollTop;
-			duration = tailScrollDurationMs(Math.abs(start));
+			duration = tailScrollDurationMs(Math.max(0, target - start));
 		}
 		const elapsed = now - t0;
 		const landing = elapsed >= duration;
 		/*
 		 * The LANDING write is deliberately left unacknowledged. Mid-flight frames
 		 * are claimed so the paging hook ignores them (positions the reader is
-		 * passing through, not a place). The landing at 0 is a settled position the
-		 * hook should observe like any other non-input motion: its observation path
-		 * re-reads the tail state and schedules its pump, which can never arm an
-		 * older-page fetch (only input can). Claiming it would leave the hook
-		 * believing the reader is still wherever its last unclaimed event put them.
+		 * passing through, not a place). The landing at `tailTop(el)` is a settled
+		 * position the hook should observe like any other non-input motion: its
+		 * observation path re-reads the tail state and schedules its pump, which
+		 * can never arm an older-page fetch (only input can). Claiming it would
+		 * leave the hook believing the reader is still wherever its last unclaimed
+		 * event put them.
 		 */
-		write(tailOffsetAt(start, elapsed, duration), !landing);
+		write(tailOffsetAt(start, target, elapsed, duration), !landing);
 		if (landing) {
 			stop("landed");
 			return;
