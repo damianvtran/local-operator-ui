@@ -89,5 +89,11 @@
 	"ui.chat.voice.summary_static": "बोला गया सारांश",
 	"ui.chat.voice.replay": "फिर से सुनाएँ",
 	"ui.chat.voice.play": "चलाएँ",
+	"ui.chat.voice.summary_queued": "अगला · {m} में से {n}",
+	"ui.chat.voice.summary_not_played": "सुनाया नहीं गया",
+	"ui.chat.voice.queue_progress": "{m} में से {n}",
+	"ui.chat.voice.replay_voice_off": "आवाज़ बंद है। दोबारा सुनने के लिए इसे चालू करें।",
+	"ui.chat.voice.replay_stops_current": "जो अभी बोल रहा है, उसे रोक देता है",
+	"ui.chat.voice.spoken_reply_note": "बोलकर सुनाया गया",
 	"ui.chat.voice.full_reply_link": "चैट में पूरा जवाब ↑"
 }

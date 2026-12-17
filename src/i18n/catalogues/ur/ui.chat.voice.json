@@ -89,5 +89,11 @@
 	"ui.chat.voice.summary_static": "بلند آواز کے لیے خلاصہ",
 	"ui.chat.voice.replay": "دوبارہ چلائیں",
 	"ui.chat.voice.play": "چلائیں",
+	"ui.chat.voice.summary_queued": "اگلا · {m} میں سے {n}",
+	"ui.chat.voice.summary_not_played": "نہیں پڑھا گیا",
+	"ui.chat.voice.queue_progress": "{m} میں سے {n}",
+	"ui.chat.voice.replay_voice_off": "آواز بند ہے۔ دوبارہ چلانے کے لیے اسے آن کریں۔",
+	"ui.chat.voice.replay_stops_current": "جو ابھی بول رہا ہے اسے روک دیتا ہے",
+	"ui.chat.voice.spoken_reply_note": "بلند آواز میں پڑھا گیا",
 	"ui.chat.voice.full_reply_link": "چیٹ میں مکمل جواب ↑"
 }

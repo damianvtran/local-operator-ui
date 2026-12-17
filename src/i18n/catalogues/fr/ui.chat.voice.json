@@ -89,5 +89,11 @@
 	"ui.chat.voice.summary_static": "Résumé oral",
 	"ui.chat.voice.replay": "Réécouter",
 	"ui.chat.voice.play": "Lire",
+	"ui.chat.voice.summary_queued": "À suivre · {n} sur {m}",
+	"ui.chat.voice.summary_not_played": "Non lu à voix haute",
+	"ui.chat.voice.queue_progress": "{n} sur {m}",
+	"ui.chat.voice.replay_voice_off": "La voix est désactivée. Activez-la pour réécouter.",
+	"ui.chat.voice.replay_stops_current": "Interrompt celui en cours de lecture",
+	"ui.chat.voice.spoken_reply_note": "Lu à voix haute",
 	"ui.chat.voice.full_reply_link": "Réponse complète dans la conversation ↑"
 }
