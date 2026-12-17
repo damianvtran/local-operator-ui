@@ -217,13 +217,20 @@ export const useActiveCheckpoint = (
 			}
 			dbgActiveCueScans.count += 1;
 			const { scrollTop, clientHeight } = region;
-			if (clientHeight === 0) return;
-			const span = Math.max(0, region.scrollHeight - clientHeight);
-			const epsilon = ACTIVE_CUE_EDGE_EPSILON_PX;
 			const first = readingCheckpoints[0].id;
 			const last = readingCheckpoints[readingCheckpoints.length - 1].id;
 			const isReadable = (id: string) =>
 				readingCheckpoints.some((user) => user.id === id);
+			if (clientHeight === 0) {
+				// A first send is unambiguous before layout. A hidden pane with
+				// several turns can keep its selection, but not a jump's geometry.
+				landing.current = null;
+				if (readingCheckpoints.length === 1) return publish(first);
+				const previous = current.current;
+				return publish(previous && isReadable(previous) ? previous : null);
+			}
+			const span = Math.max(0, region.scrollHeight - clientHeight);
+			const epsilon = ACTIVE_CUE_EDGE_EPSILON_PX;
 			if (jump) {
 				const id = jump.dataset.recordId;
 				landing.current = null;

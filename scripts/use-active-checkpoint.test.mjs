@@ -496,6 +496,28 @@ test("both renderers hand off at the prompt, not its slot padding, with stable f
 	}
 });
 
+test("an unmeasured scrollport knows a sole turn but holds a valid choice among several", async () => {
+	const cue = await mountCue({ rows: [], checkpoints: [] });
+	try {
+		cue.setScroll();
+		await cue.reRender([row("u1")], [user("u1")]);
+		assert.equal(cue.latest().activeId, "u1", "first send before layout");
+		await cue.reRender([row("u1"), row("u2")], [user("u1"), user("u2")]);
+		assert.equal(cue.latest().activeId, "u1", "do not assume the tail");
+		cue.setScroll({ scrollTop: 300, scrollHeight: 900, clientHeight: 300 });
+		cue.setTops({ u1: -200, u2: 100 });
+		await cue.resize();
+		assert.equal(cue.latest().activeId, "u2");
+		cue.setScroll();
+		await cue.resize();
+		assert.equal(cue.latest().activeId, "u2", "do not assume the head");
+		await cue.reRender([row("u3"), row("u4")], [user("u3"), user("u4")]);
+		assert.equal(cue.latest().activeId, null, "do not carry a removed turn");
+	} finally {
+		await cue.close();
+	}
+});
+
 test("resizing the scrollport changes the reading point without a scroll or a new page", async () => {
 	const cue = await mountCue({
 		rows: [row("u1"), row("u2")],
