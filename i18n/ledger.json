@@ -10541,8 +10541,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.voice",
-			"source_sha256": "f25709125eb5e43199530aa206705e3b06bfb815fe194b90251211bfbb952c5f",
-			"target_sha256": "8fbfabcfecbe02b80efa41f1f0454d813f39d21abe668eaa33ddc1e5ac13d904",
+			"source_sha256": "c2dedba3f66d3aee72334e15f17d1424819712e329e593b228ac3a5c3809c9b3",
+			"target_sha256": "644a56fc0c8fb434f9d56a20d08a783a0d1bca3463b75813287134363df8615a",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -10553,18 +10553,18 @@
 					"agent": "i18n-auditor",
 					"model": "anthropic/claude-sonnet-5-5",
 					"date": "2026-12-17",
-					"result": "clean",
-					"instance": "5b6074e57225-voice-queue-es",
+					"result": "clean-with-findings",
+					"instance": "5c1237ed0123-vctl-voice-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/5b6074e57225-voice-queue-es.json",
-					"receipt_sha256": "27ca47eb9bd1754e4c0f497e3343b4d77bbe015baac2d13cfdb468ed88e6e54e",
-					"scope": "ui.chat.voice: delta audit of 6 new voice-queue keys at HEAD 36c1e1aa2e (other 91 keys unchanged, re-hashed); findings 0",
-					"note": "Same model family as the translator row (anthropic/claude-sonnet-5-5), different agent role and session; disclosed in receipt. New-key translator i18n-translator (model not recorded); row translator metadata left as originally recorded."
+					"receipt": "i18n/receipts/5c1237ed0123-vctl-voice-es.json",
+					"receipt_sha256": "1ddce70df3154f35eab9e8ce5dd39bfbc667b3b5f7718c18263e0ec2d3f12a46",
+					"scope": "ui.chat.voice: delta audit of 13 new keys at d50d36648722 (+ worktree edits); findings 1 (minor, fixed)",
+					"note": "Same model family (anthropic/claude-sonnet-5-5) as the translator row, different agent role and session; disclosed in receipt. New-key translator i18n-translator (model not recorded); row translator left as recorded."
 				}
 			],
 			"status": "audited",
@@ -10635,6 +10635,30 @@
 							"receipt_sha256": "fe71ba8ededaeb4fae715c3acdc81e521690c67052c336eb9c24a85d37d43e39",
 							"scope": "ui.chat.voice: all keys, round-2 audit of the post-fix bytes at HEAD 0e7a2c48b4; findings 0",
 							"note": "Translator and auditor are the same model family (anthropic/claude-sonnet-5-5) in different sessions; disclosed in the receipt. Round 1 (audit-i18n-2074-es: 1 minor, 1 nit) audited the pre-fix bytes and is resolved by the edits."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "f25709125eb5e43199530aa206705e3b06bfb815fe194b90251211bfbb952c5f",
+					"target_sha256": "8fbfabcfecbe02b80efa41f1f0454d813f39d21abe668eaa33ddc1e5ac13d904",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "5b6074e57225-voice-queue-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/5b6074e57225-voice-queue-es.json",
+							"receipt_sha256": "27ca47eb9bd1754e4c0f497e3343b4d77bbe015baac2d13cfdb468ed88e6e54e",
+							"scope": "ui.chat.voice: delta audit of 6 new voice-queue keys at HEAD 36c1e1aa2e (other 91 keys unchanged, re-hashed); findings 0",
+							"note": "Same model family as the translator row (anthropic/claude-sonnet-5-5), different agent role and session; disclosed in receipt. New-key translator i18n-translator (model not recorded); row translator metadata left as originally recorded."
 						}
 					],
 					"status": "audited"
@@ -18627,8 +18651,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.settings.speech",
-			"source_sha256": "1649fc7ecdafa1c9f641a61e042ec8d783fac00acfc861d00616468e45897f66",
-			"target_sha256": "56f9d492a29b34bfec8a5f76d03ffd09dd7f812fba343d75eb6be3754dbcea61",
+			"source_sha256": "f807f38e745f51371432cc789509dc7802dfcbc06f5d0498a6eb5bb98e23f4d6",
+			"target_sha256": "4ddcdfc9e57e817a0187784c61d5af98ab82e49b996800fbc2e22283d699eefa",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google-vertex/gemini-4-neon",
@@ -18638,20 +18662,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-fable-5-2",
-					"date": "2026-12-16",
-					"result": "clean",
-					"instance": "8624d189316a-es",
+					"model": "anthropic/claude-sonnet-5-5",
+					"date": "2026-12-17",
+					"result": "clean-with-findings",
+					"instance": "5c1237ed0123-vctl-speech-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/8624d189316a-es.json",
-					"receipt_sha256": "e1405d50ec47a4b6931b0ce961520ab06e80005010ff12018ea4d1de35def886",
-					"scope": "Round 1 independent delta audit of 7334cdde495..f575bf98827: 1 changed key (placeholder rename {total} -> {steps}, wording unchanged); the other 87 keys are byte-identical to the bytes audited by 7b05b33bfa2f-es.",
-					"note": "Round 1 independent delta audit (session 8624d189316a): placeholder rename {total}->{steps} in voice_lock.step_progress_label at f575bf98827, wording unchanged; 0 blocker/major/minor/nit."
+					"receipt": "i18n/receipts/5c1237ed0123-vctl-speech-es.json",
+					"receipt_sha256": "f36f282c6bfb4473859bb8d2e46c16bf4fec9ac07c88118c82b39fa4ce7e3835",
+					"scope": "ui.settings.speech: delta audit of 3 new keys at d50d36648722 (+ worktree edits); findings 1 (minor, fixed)",
+					"note": "Same model family (anthropic/claude-sonnet-5-5) as the translator row, different agent role and session; disclosed in receipt. New-key translator i18n-translator (model not recorded); row translator left as recorded."
 				}
 			],
 			"status": "audited",
@@ -18747,6 +18771,30 @@
 							"receipt_sha256": "a59d923563f54b0f65ec4f62127283c82e0eb37ae2543cef269e70484d90c588",
 							"scope": "Wave 2 independent delta audit (1 remediated key(s) in 5b2d1307ed8..e7fd65bb9e5; 43 PR #2521 Voice Lock keys verified clean; 45 prior keys unchanged).",
 							"note": "Wave 2 independent audit (session 7b05b33bfa2f, PR #2521, APPROVED — TERMINAL; 0 blocker/major/minor/nit)."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1649fc7ecdafa1c9f641a61e042ec8d783fac00acfc861d00616468e45897f66",
+					"target_sha256": "56f9d492a29b34bfec8a5f76d03ffd09dd7f812fba343d75eb6be3754dbcea61",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-fable-5-2",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "8624d189316a-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/8624d189316a-es.json",
+							"receipt_sha256": "e1405d50ec47a4b6931b0ce961520ab06e80005010ff12018ea4d1de35def886",
+							"scope": "Round 1 independent delta audit of 7334cdde495..f575bf98827: 1 changed key (placeholder rename {total} -> {steps}, wording unchanged); the other 87 keys are byte-identical to the bytes audited by 7b05b33bfa2f-es.",
+							"note": "Round 1 independent delta audit (session 8624d189316a): placeholder rename {total}->{steps} in voice_lock.step_progress_label at f575bf98827, wording unchanged; 0 blocker/major/minor/nit."
 						}
 					],
 					"status": "audited"
@@ -33153,8 +33201,8 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.voice",
-			"source_sha256": "f25709125eb5e43199530aa206705e3b06bfb815fe194b90251211bfbb952c5f",
-			"target_sha256": "6919ec1a12a652a6bfe5fb814539f83f2785041eea3520de41146df615865c10",
+			"source_sha256": "c2dedba3f66d3aee72334e15f17d1424819712e329e593b228ac3a5c3809c9b3",
+			"target_sha256": "267412f3f6d7f9eb8f09ae302703cbdbbb43687beb5eaec56ce5f925997e4def",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -33165,18 +33213,18 @@
 					"agent": "i18n-auditor",
 					"model": "anthropic/claude-sonnet-5-5",
 					"date": "2026-12-17",
-					"result": "clean",
-					"instance": "5b6074e57225-voice-queue-fr",
+					"result": "clean-with-findings",
+					"instance": "5c1237ed0123-vctl-voice-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 2,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/5b6074e57225-voice-queue-fr.json",
-					"receipt_sha256": "2bedab90f76c22341f76392af6a314d232b06e0ddd215e21a26eccbedb090a64",
-					"scope": "ui.chat.voice: delta audit of 6 new voice-queue keys at HEAD 36c1e1aa2e (other 91 keys unchanged, re-hashed); findings 0",
-					"note": "Same model family as the translator row (anthropic/claude-sonnet-5-5), different agent role and session; disclosed in receipt. New-key translator i18n-translator (model not recorded); row translator metadata left as originally recorded."
+					"receipt": "i18n/receipts/5c1237ed0123-vctl-voice-fr.json",
+					"receipt_sha256": "4e6ed577f2865693fda9ffb7bd7b8c84e277a61352facce57614e890028268b7",
+					"scope": "ui.chat.voice: delta audit of 13 new keys at d50d36648722 (+ worktree edits); findings 2 (minor, fixed)",
+					"note": "Same model family (anthropic/claude-sonnet-5-5) as the translator row, different agent role and session; disclosed in receipt. New-key translator i18n-translator (model not recorded); row translator left as recorded."
 				}
 			],
 			"status": "audited",
@@ -33245,6 +33293,30 @@
 							},
 							"receipt": "i18n/receipts/audit-i18n-2074-r3-fr.json",
 							"receipt_sha256": "c8ad88327d53b6634c5c07c89eea66f90b3642a4b8d44d9e846186590e4b8c08"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "f25709125eb5e43199530aa206705e3b06bfb815fe194b90251211bfbb952c5f",
+					"target_sha256": "6919ec1a12a652a6bfe5fb814539f83f2785041eea3520de41146df615865c10",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "5b6074e57225-voice-queue-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/5b6074e57225-voice-queue-fr.json",
+							"receipt_sha256": "2bedab90f76c22341f76392af6a314d232b06e0ddd215e21a26eccbedb090a64",
+							"scope": "ui.chat.voice: delta audit of 6 new voice-queue keys at HEAD 36c1e1aa2e (other 91 keys unchanged, re-hashed); findings 0",
+							"note": "Same model family as the translator row (anthropic/claude-sonnet-5-5), different agent role and session; disclosed in receipt. New-key translator i18n-translator (model not recorded); row translator metadata left as originally recorded."
 						}
 					],
 					"status": "audited"
@@ -41462,8 +41534,8 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.settings.speech",
-			"source_sha256": "1649fc7ecdafa1c9f641a61e042ec8d783fac00acfc861d00616468e45897f66",
-			"target_sha256": "6846909e0a72ba027288fd8f41761abd997a13d1896af713b05d6b06b9da1a42",
+			"source_sha256": "f807f38e745f51371432cc789509dc7802dfcbc06f5d0498a6eb5bb98e23f4d6",
+			"target_sha256": "20835b25cfd3c0c49bd2a1766f1c51fe1e6ca039a001bf3f2113a62da72b6b14",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google-vertex/gemini-4-neon",
@@ -41473,20 +41545,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-fable-5-2",
-					"date": "2026-12-16",
+					"model": "anthropic/claude-sonnet-5-5",
+					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "8624d189316a-fr",
+					"instance": "5c1237ed0123-vctl-speech-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/8624d189316a-fr.json",
-					"receipt_sha256": "0d10f5ba28dd8417ab5adc1c6a286212b1d2453affe91fab1f295a4235b1ccb4",
-					"scope": "Round 1 independent delta audit of 7334cdde495..f575bf98827: 1 changed key (placeholder rename {total} -> {steps}, wording unchanged); the other 87 keys are byte-identical to the bytes audited by 7b05b33bfa2f-fr.",
-					"note": "Round 1 independent delta audit (session 8624d189316a): placeholder rename {total}->{steps} in voice_lock.step_progress_label at f575bf98827, wording unchanged; 0 blocker/major/minor/nit."
+					"receipt": "i18n/receipts/5c1237ed0123-vctl-speech-fr.json",
+					"receipt_sha256": "7383b245dfaf46481318531a5ae3c6c6ca2b9b0736a2c9a916e37be89ab42ebf",
+					"scope": "ui.settings.speech: delta audit of 3 new keys at d50d36648722 (+ worktree edits); findings 0 (minor, fixed)",
+					"note": "Same model family (anthropic/claude-sonnet-5-5) as the translator row, different agent role and session; disclosed in receipt. New-key translator i18n-translator (model not recorded); row translator left as recorded."
 				}
 			],
 			"status": "audited",
@@ -41606,6 +41678,30 @@
 							"receipt_sha256": "1f9e8ca5d560bdb5af94403985b2a7498c23922b10e20776ae96c2870b41a0e5",
 							"scope": "Wave 2 independent re-verification (0 keys changed since clean Wave 1 pass at 5b2d1307ed8; 43 PR #2521 Voice Lock keys verified clean; 45 prior keys unchanged).",
 							"note": "Wave 2 independent audit (session 7b05b33bfa2f, PR #2521, APPROVED — TERMINAL; 0 blocker/major/minor/nit)."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1649fc7ecdafa1c9f641a61e042ec8d783fac00acfc861d00616468e45897f66",
+					"target_sha256": "6846909e0a72ba027288fd8f41761abd997a13d1896af713b05d6b06b9da1a42",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-fable-5-2",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "8624d189316a-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/8624d189316a-fr.json",
+							"receipt_sha256": "0d10f5ba28dd8417ab5adc1c6a286212b1d2453affe91fab1f295a4235b1ccb4",
+							"scope": "Round 1 independent delta audit of 7334cdde495..f575bf98827: 1 changed key (placeholder rename {total} -> {steps}, wording unchanged); the other 87 keys are byte-identical to the bytes audited by 7b05b33bfa2f-fr.",
+							"note": "Round 1 independent delta audit (session 8624d189316a): placeholder rename {total}->{steps} in voice_lock.step_progress_label at f575bf98827, wording unchanged; 0 blocker/major/minor/nit."
 						}
 					],
 					"status": "audited"
@@ -55877,8 +55973,8 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.voice",
-			"source_sha256": "f25709125eb5e43199530aa206705e3b06bfb815fe194b90251211bfbb952c5f",
-			"target_sha256": "d40026121cb3bbeaa86e0a92534b308f7b951f32cf77a91d3854ad646ebe1978",
+			"source_sha256": "c2dedba3f66d3aee72334e15f17d1424819712e329e593b228ac3a5c3809c9b3",
+			"target_sha256": "903c67a9dc2367eecb2da027b54b32e39e27cc8f028e5f6b4bd7bb89ed1c7a0f",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -55889,18 +55985,18 @@
 					"agent": "i18n-auditor",
 					"model": "anthropic/claude-sonnet-5-5",
 					"date": "2026-12-17",
-					"result": "clean",
-					"instance": "5b6074e57225-voice-queue-hi",
+					"result": "clean-with-findings",
+					"instance": "5c1237ed0123-vctl-voice-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 2,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/5b6074e57225-voice-queue-hi.json",
-					"receipt_sha256": "575761de6e3837a48139a1af74ab7be5c7ba529ba0beb1d0d46d03d030afc4a1",
-					"scope": "ui.chat.voice: delta audit of 6 new voice-queue keys at HEAD 36c1e1aa2e (other 91 keys unchanged, re-hashed); findings 0",
-					"note": "Same model family as the translator row (anthropic/claude-sonnet-5-5), different agent role and session; disclosed in receipt. New-key translator i18n-translator (model not recorded); row translator metadata left as originally recorded."
+					"receipt": "i18n/receipts/5c1237ed0123-vctl-voice-hi.json",
+					"receipt_sha256": "105165bec50678f6115ce4e4c5cd533ea942e3d3b6cd392a90863205bdb3eb6c",
+					"scope": "ui.chat.voice: delta audit of 13 new keys at d50d36648722 (+ worktree edits); findings 2 (minor, fixed)",
+					"note": "Same model family (anthropic/claude-sonnet-5-5) as the translator row, different agent role and session; disclosed in receipt. New-key translator i18n-translator (model not recorded); row translator left as recorded."
 				}
 			],
 			"status": "audited",
@@ -55971,6 +56067,30 @@
 							"receipt_sha256": "905e816c0d93b301d57a850b1a8773fe909dcae25b1b6c2a9ebc3ba70dc8e1cd",
 							"scope": "ui.chat.voice: the 10 new keys, round-1 audit at HEAD e2e2e812e2; catalogue bytes unchanged since; findings 0",
 							"note": "Translator and auditor are the same model family (anthropic/claude-sonnet-5-5) in different sessions; disclosed in the receipt. Not edited by the round-1 remediation; the receipt names the target and English hashes on disk at this head."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "f25709125eb5e43199530aa206705e3b06bfb815fe194b90251211bfbb952c5f",
+					"target_sha256": "d40026121cb3bbeaa86e0a92534b308f7b951f32cf77a91d3854ad646ebe1978",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "5b6074e57225-voice-queue-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/5b6074e57225-voice-queue-hi.json",
+							"receipt_sha256": "575761de6e3837a48139a1af74ab7be5c7ba529ba0beb1d0d46d03d030afc4a1",
+							"scope": "ui.chat.voice: delta audit of 6 new voice-queue keys at HEAD 36c1e1aa2e (other 91 keys unchanged, re-hashed); findings 0",
+							"note": "Same model family as the translator row (anthropic/claude-sonnet-5-5), different agent role and session; disclosed in receipt. New-key translator i18n-translator (model not recorded); row translator metadata left as originally recorded."
 						}
 					],
 					"status": "audited"
@@ -64114,8 +64234,8 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.settings.speech",
-			"source_sha256": "1649fc7ecdafa1c9f641a61e042ec8d783fac00acfc861d00616468e45897f66",
-			"target_sha256": "8af3bf2abff956b07f0d007afc983685563822ae781ccaeb4e00fca9185a250b",
+			"source_sha256": "f807f38e745f51371432cc789509dc7802dfcbc06f5d0498a6eb5bb98e23f4d6",
+			"target_sha256": "2ffaa43e0a136240280749e27c2468198d6a57badd9837add7a86b4086d42d17",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google-vertex/gemini-4-neon",
@@ -64125,20 +64245,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-fable-5-2",
-					"date": "2026-12-16",
-					"result": "clean",
-					"instance": "8624d189316a-hi",
+					"model": "anthropic/claude-sonnet-5-5",
+					"date": "2026-12-17",
+					"result": "clean-with-findings",
+					"instance": "5c1237ed0123-vctl-speech-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/8624d189316a-hi.json",
-					"receipt_sha256": "0f224de0a93831e9703a95a9c8252e5ade23ac5cab4f362a12fe07522aa73a7c",
-					"scope": "Round 1 independent delta audit of 7334cdde495..f575bf98827: 1 changed key (placeholder rename {total} -> {steps}, wording unchanged); the other 87 keys are byte-identical to the bytes audited by 7b05b33bfa2f-hi.",
-					"note": "Round 1 independent delta audit (session 8624d189316a): placeholder rename {total}->{steps} in voice_lock.step_progress_label at f575bf98827, wording unchanged; 0 blocker/major/minor/nit."
+					"receipt": "i18n/receipts/5c1237ed0123-vctl-speech-hi.json",
+					"receipt_sha256": "675637dccbb659fb3653d2ad87633333aea94d20dc9dc1e9b026b5c574ef07ce",
+					"scope": "ui.settings.speech: delta audit of 3 new keys at d50d36648722 (+ worktree edits); findings 1 (minor, fixed)",
+					"note": "Same model family (anthropic/claude-sonnet-5-5) as the translator row, different agent role and session; disclosed in receipt. New-key translator i18n-translator (model not recorded); row translator left as recorded."
 				}
 			],
 			"status": "audited",
@@ -64235,6 +64355,30 @@
 							"receipt_sha256": "4bb6977d4c5bf336d226dd644d2adbb050a81f19a5b2b76a9a456dbeb8168aa8",
 							"scope": "Wave 2 independent delta audit (3 remediated key(s) in 5b2d1307ed8..e7fd65bb9e5; 43 PR #2521 Voice Lock keys verified clean; 45 prior keys unchanged).",
 							"note": "Wave 2 independent audit (session 7b05b33bfa2f, PR #2521, APPROVED — TERMINAL; 0 blocker/major/minor/nit)."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1649fc7ecdafa1c9f641a61e042ec8d783fac00acfc861d00616468e45897f66",
+					"target_sha256": "8af3bf2abff956b07f0d007afc983685563822ae781ccaeb4e00fca9185a250b",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-fable-5-2",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "8624d189316a-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/8624d189316a-hi.json",
+							"receipt_sha256": "0f224de0a93831e9703a95a9c8252e5ade23ac5cab4f362a12fe07522aa73a7c",
+							"scope": "Round 1 independent delta audit of 7334cdde495..f575bf98827: 1 changed key (placeholder rename {total} -> {steps}, wording unchanged); the other 87 keys are byte-identical to the bytes audited by 7b05b33bfa2f-hi.",
+							"note": "Round 1 independent delta audit (session 8624d189316a): placeholder rename {total}->{steps} in voice_lock.step_progress_label at f575bf98827, wording unchanged; 0 blocker/major/minor/nit."
 						}
 					],
 					"status": "audited"
@@ -78279,8 +78423,8 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.voice",
-			"source_sha256": "f25709125eb5e43199530aa206705e3b06bfb815fe194b90251211bfbb952c5f",
-			"target_sha256": "f19a7f4cb572a1a940959d7b07e1d19ee304e478a36fd4dbf248d38ac0baf59c",
+			"source_sha256": "c2dedba3f66d3aee72334e15f17d1424819712e329e593b228ac3a5c3809c9b3",
+			"target_sha256": "726abc926c6837efa544b3b966b3416d80cf8836e99b0ade256491927da18c64",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -78291,18 +78435,18 @@
 					"agent": "i18n-auditor",
 					"model": "anthropic/claude-sonnet-5-5",
 					"date": "2026-12-17",
-					"result": "clean",
-					"instance": "5b6074e57225-voice-queue-ru",
+					"result": "clean-with-findings",
+					"instance": "5c1237ed0123-vctl-voice-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 2,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/5b6074e57225-voice-queue-ru.json",
-					"receipt_sha256": "cb4a9f28da62965de2b6b3aeeff11517fc71aafb4bec0f4183585d7530082e78",
-					"scope": "ui.chat.voice: delta audit of 6 new voice-queue keys at HEAD 36c1e1aa2e (other 91 keys unchanged, re-hashed); findings 0",
-					"note": "Same model family as the translator row (anthropic/claude-sonnet-5-5), different agent role and session; disclosed in receipt. New-key translator i18n-translator (model not recorded); row translator metadata left as originally recorded."
+					"receipt": "i18n/receipts/5c1237ed0123-vctl-voice-ru.json",
+					"receipt_sha256": "823f4af4409d166c0ad3ce86cea2239e2c441f743febba667a27d4a7a105c50e",
+					"scope": "ui.chat.voice: delta audit of 13 new keys at d50d36648722 (+ worktree edits); findings 2 (minor, fixed)",
+					"note": "Same model family (anthropic/claude-sonnet-5-5) as the translator row, different agent role and session; disclosed in receipt. New-key translator i18n-translator (model not recorded); row translator left as recorded."
 				}
 			],
 			"status": "audited",
@@ -78373,6 +78517,30 @@
 							"receipt_sha256": "3694cf2fbdffdfb6f14e7aaca2004a75db72fc4f573ef49fc2025aa676ef9a31",
 							"scope": "ui.chat.voice: all keys, round-2 audit of the post-fix bytes at HEAD 0e7a2c48b4; findings 0",
 							"note": "Translator and auditor are the same model family (anthropic/claude-sonnet-5-5) in different sessions; disclosed in the receipt. Round 1 (audit-i18n-2074-ru: 2 minor) audited the pre-fix bytes and is resolved by the edits."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "f25709125eb5e43199530aa206705e3b06bfb815fe194b90251211bfbb952c5f",
+					"target_sha256": "f19a7f4cb572a1a940959d7b07e1d19ee304e478a36fd4dbf248d38ac0baf59c",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "5b6074e57225-voice-queue-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/5b6074e57225-voice-queue-ru.json",
+							"receipt_sha256": "cb4a9f28da62965de2b6b3aeeff11517fc71aafb4bec0f4183585d7530082e78",
+							"scope": "ui.chat.voice: delta audit of 6 new voice-queue keys at HEAD 36c1e1aa2e (other 91 keys unchanged, re-hashed); findings 0",
+							"note": "Same model family as the translator row (anthropic/claude-sonnet-5-5), different agent role and session; disclosed in receipt. New-key translator i18n-translator (model not recorded); row translator metadata left as originally recorded."
 						}
 					],
 					"status": "audited"
@@ -86382,8 +86550,8 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.settings.speech",
-			"source_sha256": "1649fc7ecdafa1c9f641a61e042ec8d783fac00acfc861d00616468e45897f66",
-			"target_sha256": "b48866047f05fa2f0eeda0180b360be4758b0750e9e464e38765bd766cb22622",
+			"source_sha256": "f807f38e745f51371432cc789509dc7802dfcbc06f5d0498a6eb5bb98e23f4d6",
+			"target_sha256": "15956fa16a8513fe7e8dbb5d435202ee7db2be8505c3c93e4bb4b3380f425ae6",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google-vertex/gemini-4-neon",
@@ -86393,20 +86561,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-fable-5-2",
-					"date": "2026-12-16",
-					"result": "clean",
-					"instance": "8624d189316a-ru",
+					"model": "anthropic/claude-sonnet-5-5",
+					"date": "2026-12-17",
+					"result": "clean-with-findings",
+					"instance": "5c1237ed0123-vctl-speech-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 2,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/8624d189316a-ru.json",
-					"receipt_sha256": "964743c050f4701c29ceb8cfa44ce616a212bdac715332dfcfddbc41da04423f",
-					"scope": "Round 1 independent delta audit of 7334cdde495..f575bf98827: 1 changed key (placeholder rename {total} -> {steps}, wording unchanged); the other 87 keys are byte-identical to the bytes audited by 7b05b33bfa2f-ru.",
-					"note": "Round 1 independent delta audit (session 8624d189316a): placeholder rename {total}->{steps} in voice_lock.step_progress_label at f575bf98827, wording unchanged; 0 blocker/major/minor/nit."
+					"receipt": "i18n/receipts/5c1237ed0123-vctl-speech-ru.json",
+					"receipt_sha256": "7a7f75425df42c2e88366f7b7d88d50ec82d2dfc5b5e8916151ae1764a4c0f2d",
+					"scope": "ui.settings.speech: delta audit of 3 new keys at d50d36648722 (+ worktree edits); findings 2 (minor, fixed)",
+					"note": "Same model family (anthropic/claude-sonnet-5-5) as the translator row, different agent role and session; disclosed in receipt. New-key translator i18n-translator (model not recorded); row translator left as recorded."
 				}
 			],
 			"status": "audited",
@@ -86503,6 +86671,30 @@
 							"receipt_sha256": "88e4e3d7f492d6dda175e536a099d53f6cbcd672a34247c2cf5c0514480275ea",
 							"scope": "Wave 2 independent delta audit (5 remediated key(s) in 5b2d1307ed8..e7fd65bb9e5; 43 PR #2521 Voice Lock keys verified clean; 45 prior keys unchanged).",
 							"note": "Wave 2 independent audit (session 7b05b33bfa2f, PR #2521, APPROVED — TERMINAL; 0 blocker/major/minor/nit)."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1649fc7ecdafa1c9f641a61e042ec8d783fac00acfc861d00616468e45897f66",
+					"target_sha256": "b48866047f05fa2f0eeda0180b360be4758b0750e9e464e38765bd766cb22622",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-fable-5-2",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "8624d189316a-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/8624d189316a-ru.json",
+							"receipt_sha256": "964743c050f4701c29ceb8cfa44ce616a212bdac715332dfcfddbc41da04423f",
+							"scope": "Round 1 independent delta audit of 7334cdde495..f575bf98827: 1 changed key (placeholder rename {total} -> {steps}, wording unchanged); the other 87 keys are byte-identical to the bytes audited by 7b05b33bfa2f-ru.",
+							"note": "Round 1 independent delta audit (session 8624d189316a): placeholder rename {total}->{steps} in voice_lock.step_progress_label at f575bf98827, wording unchanged; 0 blocker/major/minor/nit."
 						}
 					],
 					"status": "audited"
@@ -100761,8 +100953,8 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.voice",
-			"source_sha256": "f25709125eb5e43199530aa206705e3b06bfb815fe194b90251211bfbb952c5f",
-			"target_sha256": "056bcc913224a2c7d56001b03b714c33a7e22373af5d83924669937b08274c37",
+			"source_sha256": "c2dedba3f66d3aee72334e15f17d1424819712e329e593b228ac3a5c3809c9b3",
+			"target_sha256": "ade0d7dca2acb9642e5fb99032172e7564fbd5388ee27aa352503317d9ae1f87",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -100773,18 +100965,18 @@
 					"agent": "i18n-auditor",
 					"model": "anthropic/claude-sonnet-5-5",
 					"date": "2026-12-17",
-					"result": "clean",
-					"instance": "5b6074e57225-voice-queue-ur",
+					"result": "clean-with-findings",
+					"instance": "5c1237ed0123-vctl-voice-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 2,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/5b6074e57225-voice-queue-ur.json",
-					"receipt_sha256": "a7ea0b1bcfa547d963407738da8b8325cef935b7385586a1524f2bfb49930a51",
-					"scope": "ui.chat.voice: delta audit of 6 new voice-queue keys at HEAD 36c1e1aa2e (other 91 keys unchanged, re-hashed); findings 0",
-					"note": "Same model family as the translator row (anthropic/claude-sonnet-5-5), different agent role and session; disclosed in receipt. New-key translator i18n-translator (model not recorded); row translator metadata left as originally recorded."
+					"receipt": "i18n/receipts/5c1237ed0123-vctl-voice-ur.json",
+					"receipt_sha256": "48ef55cd51a5c65f67ba035207551d0d7becfed72924b3bd73e5fa55fef10297",
+					"scope": "ui.chat.voice: delta audit of 13 new keys at d50d36648722 (+ worktree edits); findings 2 (minor, fixed)",
+					"note": "Same model family (anthropic/claude-sonnet-5-5) as the translator row, different agent role and session; disclosed in receipt. New-key translator i18n-translator (model not recorded); row translator left as recorded."
 				}
 			],
 			"status": "audited",
@@ -100855,6 +101047,30 @@
 							"receipt_sha256": "f71a39cb5a9036219b7b3225550bf929f0abff2fbc7f7eadfbb90b6025d784e0",
 							"scope": "ui.chat.voice: all keys, round-2 audit of the post-fix bytes at HEAD 0e7a2c48b4; findings 0",
 							"note": "Translator and auditor are the same model family (anthropic/claude-sonnet-5-5) in different sessions; disclosed in the receipt. Round 1 (audit-i18n-2074-ur: 1 minor, 1 nit) audited the pre-fix bytes and is resolved by the edits."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "f25709125eb5e43199530aa206705e3b06bfb815fe194b90251211bfbb952c5f",
+					"target_sha256": "056bcc913224a2c7d56001b03b714c33a7e22373af5d83924669937b08274c37",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "5b6074e57225-voice-queue-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/5b6074e57225-voice-queue-ur.json",
+							"receipt_sha256": "a7ea0b1bcfa547d963407738da8b8325cef935b7385586a1524f2bfb49930a51",
+							"scope": "ui.chat.voice: delta audit of 6 new voice-queue keys at HEAD 36c1e1aa2e (other 91 keys unchanged, re-hashed); findings 0",
+							"note": "Same model family as the translator row (anthropic/claude-sonnet-5-5), different agent role and session; disclosed in receipt. New-key translator i18n-translator (model not recorded); row translator metadata left as originally recorded."
 						}
 					],
 					"status": "audited"
@@ -108908,8 +109124,8 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.settings.speech",
-			"source_sha256": "1649fc7ecdafa1c9f641a61e042ec8d783fac00acfc861d00616468e45897f66",
-			"target_sha256": "ddba88365c3a6abe1239b7ae2636ad9796e44b5096431d9f20dc97aa74043e86",
+			"source_sha256": "f807f38e745f51371432cc789509dc7802dfcbc06f5d0498a6eb5bb98e23f4d6",
+			"target_sha256": "de440f019364e553d984c7aa4802fd079758a0a35c382ea739fd0e8ecad7d266",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google-vertex/gemini-4-neon",
@@ -108919,20 +109135,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-fable-5-2",
-					"date": "2026-12-16",
-					"result": "clean",
-					"instance": "8624d189316a-ur",
+					"model": "anthropic/claude-sonnet-5-5",
+					"date": "2026-12-17",
+					"result": "clean-with-findings",
+					"instance": "5c1237ed0123-vctl-speech-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 2,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/8624d189316a-ur.json",
-					"receipt_sha256": "b45462ac964e8bbe562a2d6e2f7178e9e6ab838740e48f2dd3412c2a8aadc4a3",
-					"scope": "Round 1 independent delta audit of 7334cdde495..f575bf98827: 1 changed key (placeholder rename {total} -> {steps}, wording unchanged); the other 87 keys are byte-identical to the bytes audited by 7b05b33bfa2f-ur.",
-					"note": "Round 1 independent delta audit (session 8624d189316a): placeholder rename {total}->{steps} in voice_lock.step_progress_label at f575bf98827, wording unchanged; 0 blocker/major/minor/nit."
+					"receipt": "i18n/receipts/5c1237ed0123-vctl-speech-ur.json",
+					"receipt_sha256": "675fabf8add7172d721c9e499fb3829fed52b8a33a6aff8d460d07dd04fafc69",
+					"scope": "ui.settings.speech: delta audit of 3 new keys at d50d36648722 (+ worktree edits); findings 2 (minor, fixed)",
+					"note": "Same model family (anthropic/claude-sonnet-5-5) as the translator row, different agent role and session; disclosed in receipt. New-key translator i18n-translator (model not recorded); row translator left as recorded."
 				}
 			],
 			"status": "audited",
@@ -109029,6 +109245,30 @@
 							"receipt_sha256": "5615ffa04f1e833b22c94cd77ae4786e331a3276f2ff1bf47c3230c5dcdbb53c",
 							"scope": "Wave 2 independent delta audit (3 remediated key(s) in 5b2d1307ed8..e7fd65bb9e5; 43 PR #2521 Voice Lock keys verified clean; 45 prior keys unchanged).",
 							"note": "Wave 2 independent audit (session 7b05b33bfa2f, PR #2521, APPROVED — TERMINAL; 0 blocker/major/minor/nit)."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1649fc7ecdafa1c9f641a61e042ec8d783fac00acfc861d00616468e45897f66",
+					"target_sha256": "ddba88365c3a6abe1239b7ae2636ad9796e44b5096431d9f20dc97aa74043e86",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-fable-5-2",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "8624d189316a-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/8624d189316a-ur.json",
+							"receipt_sha256": "b45462ac964e8bbe562a2d6e2f7178e9e6ab838740e48f2dd3412c2a8aadc4a3",
+							"scope": "Round 1 independent delta audit of 7334cdde495..f575bf98827: 1 changed key (placeholder rename {total} -> {steps}, wording unchanged); the other 87 keys are byte-identical to the bytes audited by 7b05b33bfa2f-ur.",
+							"note": "Round 1 independent delta audit (session 8624d189316a): placeholder rename {total}->{steps} in voice_lock.step_progress_label at f575bf98827, wording unchanged; 0 blocker/major/minor/nit."
 						}
 					],
 					"status": "audited"
@@ -123310,8 +123550,8 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.voice",
-			"source_sha256": "f25709125eb5e43199530aa206705e3b06bfb815fe194b90251211bfbb952c5f",
-			"target_sha256": "6f755866f57a56e3e2ba0efdfab07559a7b7b3de02af8c252bcc068ea299fae5",
+			"source_sha256": "c2dedba3f66d3aee72334e15f17d1424819712e329e593b228ac3a5c3809c9b3",
+			"target_sha256": "3d752029082b628b4d1ea582ba43c48fdc0cab6046dfd50838bdbe28c55dd48a",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -123323,17 +123563,17 @@
 					"model": "anthropic/claude-sonnet-5-5",
 					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "5b6074e57225-voice-queue-vi",
+					"instance": "5c1237ed0123-vctl-voice-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/5b6074e57225-voice-queue-vi.json",
-					"receipt_sha256": "646b4858889d96e696d4e67b217f51f627a7e7fd4e670f6ee75928a1080cbfb7",
-					"scope": "ui.chat.voice: delta audit of 6 new voice-queue keys at HEAD 36c1e1aa2e (other 91 keys unchanged, re-hashed); findings 0",
-					"note": "Same model family as the translator row (anthropic/claude-sonnet-5-5), different agent role and session; disclosed in receipt. New-key translator i18n-translator (model not recorded); row translator metadata left as originally recorded."
+					"receipt": "i18n/receipts/5c1237ed0123-vctl-voice-vi.json",
+					"receipt_sha256": "1613fbaf68b8f687d9c04b2ffcec68d1c30c90da939df3296ca68bf04e9d09ed",
+					"scope": "ui.chat.voice: delta audit of 13 new keys at d50d36648722 (+ worktree edits); findings 0 (minor, fixed)",
+					"note": "Same model family (anthropic/claude-sonnet-5-5) as the translator row, different agent role and session; disclosed in receipt. New-key translator i18n-translator (model not recorded); row translator left as recorded."
 				}
 			],
 			"status": "audited",
@@ -123404,6 +123644,30 @@
 							"receipt_sha256": "6068c9663d838a8053d6acebb835f560b7f89a22efe01f43aa8528f620b09b0f",
 							"scope": "ui.chat.voice: all keys, round-2 audit of the post-fix bytes at HEAD 0e7a2c48b4; findings 0",
 							"note": "Translator and auditor are the same model family (anthropic/claude-sonnet-5-5) in different sessions; disclosed in the receipt. Round 1 (audit-i18n-2074-vi: 2 minor) audited the pre-fix bytes and is resolved by the edits."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "f25709125eb5e43199530aa206705e3b06bfb815fe194b90251211bfbb952c5f",
+					"target_sha256": "6f755866f57a56e3e2ba0efdfab07559a7b7b3de02af8c252bcc068ea299fae5",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "5b6074e57225-voice-queue-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/5b6074e57225-voice-queue-vi.json",
+							"receipt_sha256": "646b4858889d96e696d4e67b217f51f627a7e7fd4e670f6ee75928a1080cbfb7",
+							"scope": "ui.chat.voice: delta audit of 6 new voice-queue keys at HEAD 36c1e1aa2e (other 91 keys unchanged, re-hashed); findings 0",
+							"note": "Same model family as the translator row (anthropic/claude-sonnet-5-5), different agent role and session; disclosed in receipt. New-key translator i18n-translator (model not recorded); row translator metadata left as originally recorded."
 						}
 					],
 					"status": "audited"
@@ -131779,8 +132043,8 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.settings.speech",
-			"source_sha256": "1649fc7ecdafa1c9f641a61e042ec8d783fac00acfc861d00616468e45897f66",
-			"target_sha256": "134edbffa58f292eb4b272bd282eeef9189dc94f0c31db12a1f436966e79293e",
+			"source_sha256": "f807f38e745f51371432cc789509dc7802dfcbc06f5d0498a6eb5bb98e23f4d6",
+			"target_sha256": "be371828951c0988f7d69c97742e4e8be5d0dcb8a828f7296d28d30c44c58876",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google-vertex/gemini-4-neon",
@@ -131790,20 +132054,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-fable-5-2",
-					"date": "2026-12-16",
-					"result": "clean",
-					"instance": "8624d189316a-vi",
+					"model": "anthropic/claude-sonnet-5-5",
+					"date": "2026-12-17",
+					"result": "clean-with-findings",
+					"instance": "5c1237ed0123-vctl-speech-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/8624d189316a-vi.json",
-					"receipt_sha256": "b96313011349546b8808d789c83b282901e7abdeafe57df5a0e5d91395e4bab7",
-					"scope": "Round 1 independent delta audit of 7334cdde495..f575bf98827: 1 changed key (placeholder rename {total} -> {steps}, wording unchanged); the other 87 keys are byte-identical to the bytes audited by 7b05b33bfa2f-vi.",
-					"note": "Round 1 independent delta audit (session 8624d189316a): placeholder rename {total}->{steps} in voice_lock.step_progress_label at f575bf98827, wording unchanged; 0 blocker/major/minor/nit."
+					"receipt": "i18n/receipts/5c1237ed0123-vctl-speech-vi.json",
+					"receipt_sha256": "b588aed96fbd4555b58708c1ff682a93b1561d14889b996518d5b71bb42a6d23",
+					"scope": "ui.settings.speech: delta audit of 3 new keys at d50d36648722 (+ worktree edits); findings 1 (minor, fixed)",
+					"note": "Same model family (anthropic/claude-sonnet-5-5) as the translator row, different agent role and session; disclosed in receipt. New-key translator i18n-translator (model not recorded); row translator left as recorded."
 				}
 			],
 			"status": "audited",
@@ -131900,6 +132164,30 @@
 							"receipt_sha256": "3ec5b97dfd16cb3b70105f332d95f35b597ce9be8af90452fbac4aa4c5b97282",
 							"scope": "Wave 2 independent re-verification (0 keys changed since clean Wave 1 pass at 5b2d1307ed8; 43 PR #2521 Voice Lock keys verified clean; 45 prior keys unchanged).",
 							"note": "Wave 2 independent audit (session 7b05b33bfa2f, PR #2521, APPROVED — TERMINAL; 0 blocker/major/minor/nit)."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1649fc7ecdafa1c9f641a61e042ec8d783fac00acfc861d00616468e45897f66",
+					"target_sha256": "134edbffa58f292eb4b272bd282eeef9189dc94f0c31db12a1f436966e79293e",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-fable-5-2",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "8624d189316a-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/8624d189316a-vi.json",
+							"receipt_sha256": "b96313011349546b8808d789c83b282901e7abdeafe57df5a0e5d91395e4bab7",
+							"scope": "Round 1 independent delta audit of 7334cdde495..f575bf98827: 1 changed key (placeholder rename {total} -> {steps}, wording unchanged); the other 87 keys are byte-identical to the bytes audited by 7b05b33bfa2f-vi.",
+							"note": "Round 1 independent delta audit (session 8624d189316a): placeholder rename {total}->{steps} in voice_lock.step_progress_label at f575bf98827, wording unchanged; 0 blocker/major/minor/nit."
 						}
 					],
 					"status": "audited"
@@ -146360,8 +146648,8 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.voice",
-			"source_sha256": "f25709125eb5e43199530aa206705e3b06bfb815fe194b90251211bfbb952c5f",
-			"target_sha256": "1fa2af3ff6934f9e530ebf12059dad811e28e13be10cff4292a1983be215d15c",
+			"source_sha256": "c2dedba3f66d3aee72334e15f17d1424819712e329e593b228ac3a5c3809c9b3",
+			"target_sha256": "03ec4dd8c881af6b32262479e879759888bf208ff70ffab950bfc58afb389738",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -146372,18 +146660,18 @@
 					"agent": "i18n-auditor",
 					"model": "anthropic/claude-sonnet-5-5",
 					"date": "2026-12-17",
-					"result": "clean",
-					"instance": "5b6074e57225-voice-queue-zh-CN",
+					"result": "clean-with-findings",
+					"instance": "5c1237ed0123-vctl-voice-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/5b6074e57225-voice-queue-zh-CN.json",
-					"receipt_sha256": "c3fd44a6bfeddbfb01800076c5a66528dc12afb6bfb2ba2a4cbebf0e9a4d231a",
-					"scope": "ui.chat.voice: delta audit of 6 new voice-queue keys at HEAD 36c1e1aa2e (other 91 keys unchanged, re-hashed); findings 0",
-					"note": "Same model family as the translator row (anthropic/claude-sonnet-5-5), different agent role and session; disclosed in receipt. New-key translator i18n-translator (model not recorded); row translator metadata left as originally recorded."
+					"receipt": "i18n/receipts/5c1237ed0123-vctl-voice-zh-CN.json",
+					"receipt_sha256": "f6e482baa37e098278164c9fcb7064aab92198f24a4fb69b1b5f64312ed30dbe",
+					"scope": "ui.chat.voice: delta audit of 13 new keys at d50d36648722 (+ worktree edits); findings 1 (minor, fixed)",
+					"note": "Same model family (anthropic/claude-sonnet-5-5) as the translator row, different agent role and session; disclosed in receipt. New-key translator i18n-translator (model not recorded); row translator left as recorded."
 				}
 			],
 			"status": "audited",
@@ -146454,6 +146742,30 @@
 							"receipt_sha256": "60f6f889dc3cb2099abf85cb0f098fbefc1ac268d2f2ac2e019a3faf89f45851",
 							"scope": "ui.chat.voice: the 10 new keys, round-1 audit at HEAD e2e2e812e2; catalogue bytes unchanged since; findings 0",
 							"note": "Translator and auditor are the same model family (anthropic/claude-sonnet-5-5) in different sessions; disclosed in the receipt. Not edited by the round-1 remediation; the receipt names the target and English hashes on disk at this head."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "f25709125eb5e43199530aa206705e3b06bfb815fe194b90251211bfbb952c5f",
+					"target_sha256": "1fa2af3ff6934f9e530ebf12059dad811e28e13be10cff4292a1983be215d15c",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "5b6074e57225-voice-queue-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/5b6074e57225-voice-queue-zh-CN.json",
+							"receipt_sha256": "c3fd44a6bfeddbfb01800076c5a66528dc12afb6bfb2ba2a4cbebf0e9a4d231a",
+							"scope": "ui.chat.voice: delta audit of 6 new voice-queue keys at HEAD 36c1e1aa2e (other 91 keys unchanged, re-hashed); findings 0",
+							"note": "Same model family as the translator row (anthropic/claude-sonnet-5-5), different agent role and session; disclosed in receipt. New-key translator i18n-translator (model not recorded); row translator metadata left as originally recorded."
 						}
 					],
 					"status": "audited"
@@ -155165,8 +155477,8 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.settings.speech",
-			"source_sha256": "1649fc7ecdafa1c9f641a61e042ec8d783fac00acfc861d00616468e45897f66",
-			"target_sha256": "c08707e987fff7a44b35ea57cee9161b9b7f02bafced46a0fa15ac09ce8f907c",
+			"source_sha256": "f807f38e745f51371432cc789509dc7802dfcbc06f5d0498a6eb5bb98e23f4d6",
+			"target_sha256": "16da288c13c31dd4724e17b81ec8d1456ca15ed0f11b1e47dc06bfe60eb52e46",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google-vertex/gemini-4-neon",
@@ -155176,20 +155488,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-fable-5-2",
-					"date": "2026-12-16",
-					"result": "clean",
-					"instance": "8624d189316a-zh-CN",
+					"model": "anthropic/claude-sonnet-5-5",
+					"date": "2026-12-17",
+					"result": "clean-with-findings",
+					"instance": "5c1237ed0123-vctl-speech-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/8624d189316a-zh-CN.json",
-					"receipt_sha256": "511dcffea6f178657642b39abde49492f3a93156ba982d9d73ced838bedce7b0",
-					"scope": "Round 1 independent delta audit of 7334cdde495..f575bf98827: 1 changed key (placeholder rename {total} -> {steps}, wording unchanged); the other 87 keys are byte-identical to the bytes audited by 7b05b33bfa2f-zh-CN.",
-					"note": "Round 1 independent delta audit (session 8624d189316a): placeholder rename {total}->{steps} in voice_lock.step_progress_label at f575bf98827, wording unchanged; 0 blocker/major/minor/nit."
+					"receipt": "i18n/receipts/5c1237ed0123-vctl-speech-zh-CN.json",
+					"receipt_sha256": "47213720a7080e1c24fa549a5acbb8b517957e67ff5171e2dc626aa7335eb40d",
+					"scope": "ui.settings.speech: delta audit of 3 new keys at d50d36648722 (+ worktree edits); findings 1 (minor, fixed)",
+					"note": "Same model family (anthropic/claude-sonnet-5-5) as the translator row, different agent role and session; disclosed in receipt. New-key translator i18n-translator (model not recorded); row translator left as recorded."
 				}
 			],
 			"status": "audited",
@@ -155286,6 +155598,30 @@
 							"receipt_sha256": "de8f8f79eb93ddbe7e7fa92f2920e7e7d799ec21ed5fca5ef1a1a04ddb5678c6",
 							"scope": "Wave 2 independent delta audit (2 remediated key(s) in 5b2d1307ed8..e7fd65bb9e5; 43 PR #2521 Voice Lock keys verified clean; 45 prior keys unchanged).",
 							"note": "Wave 2 independent audit (session 7b05b33bfa2f, PR #2521, APPROVED — TERMINAL; 0 blocker/major/minor/nit)."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1649fc7ecdafa1c9f641a61e042ec8d783fac00acfc861d00616468e45897f66",
+					"target_sha256": "c08707e987fff7a44b35ea57cee9161b9b7f02bafced46a0fa15ac09ce8f907c",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-fable-5-2",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "8624d189316a-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/8624d189316a-zh-CN.json",
+							"receipt_sha256": "511dcffea6f178657642b39abde49492f3a93156ba982d9d73ced838bedce7b0",
+							"scope": "Round 1 independent delta audit of 7334cdde495..f575bf98827: 1 changed key (placeholder rename {total} -> {steps}, wording unchanged); the other 87 keys are byte-identical to the bytes audited by 7b05b33bfa2f-zh-CN.",
+							"note": "Round 1 independent delta audit (session 8624d189316a): placeholder rename {total}->{steps} in voice_lock.step_progress_label at f575bf98827, wording unchanged; 0 blocker/major/minor/nit."
 						}
 					],
 					"status": "audited"

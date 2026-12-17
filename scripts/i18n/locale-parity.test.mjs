@@ -42,6 +42,18 @@ const SOURCE_LOCALE = "en";
  */
 const IDENTICAL_OK = new Map([
 	[
+		"fr:ui.chat.voice.controls_volume",
+		'French "Volume" is the same word as English (a shared cognate; the voice strip\'s volume slider label, audited). Scoped to fr: every other locale must differ.',
+	],
+	[
+		"ui.chat.voice.controls_speed_value",
+		"Pure token: a speed multiplier such as 1.25× (the multiplication sign and a number); no word to translate in any locale (voice strip speed choices).",
+	],
+	[
+		"ui.chat.voice.controls_volume_value",
+		"Pure token: a whole percent readout such as 70%; locales that space the sign (es, fr, ru) already differ, the rest write it unspaced exactly as English does (voice strip volume readout).",
+	],
+	[
 		"ui.guard.screen_title",
 		"Product name (Radient Guard), kept as the brand in every locale; the Guard section's title in Settings. Byte-identical to the already-audited `tui.guard.screen_title` in local-operator (local-operator-ui #2156).",
 	],

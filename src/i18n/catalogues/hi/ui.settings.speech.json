@@ -86,5 +86,8 @@
 	"ui.settings.speech.voice_lock.test_mic_prompt": "अपना माइक्रोफ़ोन जाँचने के लिए एक छोटा वाक्य बोलें",
 	"ui.settings.speech.voice_lock.provider_mismatch_note": "Voice Lock डिक्टेशन को Radient स्पीच के ज़रिए फ़िल्टर करता है, जबकि आपका मौजूदा स्पीच प्रोवाइडर ElevenLabs है।",
 	"ui.settings.speech.voice_lock.switch_to_radient": "Radient पर स्विच करें",
-	"ui.settings.speech.voice_lock.multi_device_hint": "दूसरे माइक्रोफ़ोन या मोबाइल डिवाइस से नमूने जोड़ें (कुल {max} तक) ताकि Voice Lock आपको सभी डिवाइस पर पहचान सके।"
+	"ui.settings.speech.voice_lock.multi_device_hint": "दूसरे माइक्रोफ़ोन या मोबाइल डिवाइस से नमूने जोड़ें (कुल {max} तक) ताकि Voice Lock आपको सभी डिवाइस पर पहचान सके।",
+	"ui.settings.speech.voice_volume.label": "आवाज़ का वॉल्यूम",
+	"ui.settings.speech.voice_volume.description": "हैंड्स-फ़्री आवाज़ में सहायक की आवाज़ कितनी तेज़ हो। इस कंप्यूटर पर याद रखा जाता है। आवाज़ म्यूट करना इसके ऊपर भी काम करता है।",
+	"ui.settings.speech.voice_volume.valuetext": "{percent} प्रतिशत"
 }

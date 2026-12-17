@@ -95,5 +95,18 @@
 	"ui.chat.voice.replay_voice_off": "Giọng nói đang tắt. Hãy bật để phát lại.",
 	"ui.chat.voice.replay_stops_current": "Dừng tin nhắn đang được đọc",
 	"ui.chat.voice.spoken_reply_note": "Đã đọc to",
-	"ui.chat.voice.full_reply_link": "Câu trả lời đầy đủ trong cuộc trò chuyện ↑"
+	"ui.chat.voice.full_reply_link": "Câu trả lời đầy đủ trong cuộc trò chuyện ↑",
+	"ui.chat.voice.controls_trigger": "Điều khiển giọng nói, tốc độ {speed}",
+	"ui.chat.voice.controls_title": "Điều khiển giọng nói",
+	"ui.chat.voice.controls_speed": "Tốc độ",
+	"ui.chat.voice.controls_speed_value": "{value}×",
+	"ui.chat.voice.controls_speed_hint": "Có hiệu lực từ câu tiếp theo. Được lưu làm tốc độ của bạn ở mọi nơi.",
+	"ui.chat.voice.controls_speed_range": "ElevenLabs chỉ đọc trong khoảng từ {min}× đến {max}×.",
+	"ui.chat.voice.controls_speed_failed": "Không thể lưu tốc độ.",
+	"ui.chat.voice.controls_volume": "Âm lượng",
+	"ui.chat.voice.controls_volume_value": "{percent}%",
+	"ui.chat.voice.controls_volume_valuetext": "Âm lượng {percent} phần trăm",
+	"ui.chat.voice.controls_volume_hint": "Đổi ngay lập tức. Được ghi nhớ trên máy tính này.",
+	"ui.chat.voice.controls_more": "Thêm cài đặt giọng nói",
+	"ui.chat.voice.controls_reset": "Đặt lại"
 }

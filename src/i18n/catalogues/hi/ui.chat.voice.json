@@ -95,5 +95,18 @@
 	"ui.chat.voice.replay_voice_off": "आवाज़ बंद है। दोबारा सुनने के लिए इसे चालू करें।",
 	"ui.chat.voice.replay_stops_current": "जो अभी बोल रहा है, उसे रोक देता है",
 	"ui.chat.voice.spoken_reply_note": "बोलकर सुनाया गया",
-	"ui.chat.voice.full_reply_link": "चैट में पूरा जवाब ↑"
+	"ui.chat.voice.full_reply_link": "चैट में पूरा जवाब ↑",
+	"ui.chat.voice.controls_trigger": "आवाज़ के नियंत्रण, गति {speed}",
+	"ui.chat.voice.controls_title": "आवाज़ के नियंत्रण",
+	"ui.chat.voice.controls_speed": "गति",
+	"ui.chat.voice.controls_speed_value": "{value}×",
+	"ui.chat.voice.controls_speed_hint": "अगले वाक्य से लागू होगी। हर जगह आपकी गति के रूप में सहेजी जाती है।",
+	"ui.chat.voice.controls_speed_range": "ElevenLabs केवल {min}× से {max}× के बीच बोलता है।",
+	"ui.chat.voice.controls_speed_failed": "गति सहेजी नहीं जा सकी।",
+	"ui.chat.voice.controls_volume": "वॉल्यूम",
+	"ui.chat.voice.controls_volume_value": "{percent}%",
+	"ui.chat.voice.controls_volume_valuetext": "वॉल्यूम {percent} प्रतिशत",
+	"ui.chat.voice.controls_volume_hint": "तुरंत लागू होता है। इस कंप्यूटर पर याद रखा जाता है।",
+	"ui.chat.voice.controls_more": "आवाज़ की और सेटिंग्स",
+	"ui.chat.voice.controls_reset": "रीसेट करें"
 }
