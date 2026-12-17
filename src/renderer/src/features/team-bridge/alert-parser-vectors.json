@@ -380,5 +380,118 @@
       "conciseSummary": "Check [here](https://evil.example/phish) or @\u2060channel now.",
       "isProd": true
     }
+  },
+  {
+    "name": "grafana_v1_blue_folder_historical",
+    "description": "Grafana unified alerting v1 payload with (blue) title stub and grafana_folder label",
+    "input": {
+      "body": "[SEV2] FIRING · Grafana\n\\(blue\\)\nThis alert was triggered for zone us-1\nalertname=HighMemoryUsage · env=prod · grafana\\_folder=Platform · instance=web-01 · service=edge-proxy · severity=high\nLinks: play.grafana.org",
+      "meta": {
+        "source": "grafana",
+        "severity": "sev2",
+        "status": "firing",
+        "labels": [
+          { "key": "alertname", "value": "HighMemoryUsage" },
+          { "key": "env", "value": "prod" },
+          { "key": "grafana_folder", "value": "Platform" },
+          { "key": "instance", "value": "web-01" },
+          { "key": "service", "value": "edge-proxy" },
+          { "key": "severity", "value": "high" }
+        ],
+        "links": [
+          { "label": "Dashboard", "host": "play.grafana.org", "url": "https://play.grafana.org/d/abc" }
+        ]
+      }
+    },
+    "expected": {
+      "context": {
+        "service": "edge-proxy",
+        "environment": "prod",
+        "resource": "web-01",
+        "resourceKind": "host",
+        "rule": "HighMemoryUsage",
+        "feature": "Platform"
+      },
+      "headline": "This alert was triggered for zone us-1",
+      "ruleSubtitle": "HighMemoryUsage",
+      "conciseSummary": "",
+      "hasHiddenBody": false,
+      "isProd": true
+    }
+  },
+  {
+    "name": "incidentio_v2_with_custom_fields",
+    "description": "incident.io v2 alert with reference prefix, custom-field-derived service/env/team labels, and Call/incident.io links",
+    "input": {
+      "body": "[SEV1] FIRING · incident.io\nINC-42: Checkout webhook timeouts\nElevated 504 rate from Stripe webhook processor.\nenvironment=prod-2 · incident\\_type=Customer Impact · service=billing-api · status=investigating · team=payments\nLinks: app.incident.io",
+      "meta": {
+        "source": "incidentio",
+        "severity": "sev1",
+        "status": "firing",
+        "labels": [
+          { "key": "environment", "value": "prod-2" },
+          { "key": "incident_type", "value": "Customer Impact" },
+          { "key": "service", "value": "billing-api" },
+          { "key": "status", "value": "investigating" },
+          { "key": "team", "value": "payments" }
+        ],
+        "links": [
+          { "label": "incident.io", "host": "app.incident.io", "url": "https://app.incident.io/org/incidents/42" }
+        ]
+      }
+    },
+    "expected": {
+      "context": {
+        "service": "billing-api",
+        "environment": "prod-2",
+        "team": "payments"
+      },
+      "headline": "INC-42: Checkout webhook timeouts",
+      "conciseSummary": "Elevated 504 rate from Stripe webhook processor.",
+      "hasHiddenBody": false,
+      "isProd": true
+    }
+  },
+  {
+    "name": "alertmanager_structured_promoted_no_duplicate",
+    "description": "Server-upgraded Alertmanager payload with promoted alert_meta.title and omitted alert_meta.summary MUST NOT duplicate headline in conciseSummary or set bogus hasHiddenBody",
+    "input": {
+      "body": "[SEV1] FIRING · Alertmanager\nProd2SqsDlqCritical\nCritical SQS DLQ depth or expiry risk on vector-x1a-dlq\nalertname=Prod2SqsDlqCritical · cluster=eks-cluster-prod-2 · environment=prod-2 · namespace=backend-services · service=vector-x1a-dlq · severity=critical",
+      "meta": {
+        "source": "alertmanager",
+        "severity": "sev1",
+        "status": "firing",
+        "title": "Critical SQS DLQ depth or expiry risk on vector-x1a-dlq",
+        "context": {
+          "service": "vector-x1a-dlq",
+          "environment": "prod-2",
+          "cluster": "eks-cluster-prod-2",
+          "namespace": "backend-services",
+          "rule": "Prod2SqsDlqCritical"
+        },
+        "labels": [
+          { "key": "alertname", "value": "Prod2SqsDlqCritical" },
+          { "key": "cluster", "value": "eks-cluster-prod-2" },
+          { "key": "environment", "value": "prod-2" },
+          { "key": "namespace", "value": "backend-services" },
+          { "key": "service", "value": "vector-x1a-dlq" },
+          { "key": "severity", "value": "critical" }
+        ]
+      }
+    },
+    "expected": {
+      "context": {
+        "service": "vector-x1a-dlq",
+        "environment": "prod-2",
+        "cluster": "eks-cluster-prod-2",
+        "namespace": "backend-services",
+        "rule": "Prod2SqsDlqCritical"
+      },
+      "headline": "Critical SQS DLQ depth or expiry risk on vector-x1a-dlq",
+      "ruleSubtitle": "Prod2SqsDlqCritical",
+      "conciseSummary": "",
+      "hasHiddenBody": false,
+      "isProd": true
+    }
   }
 ]

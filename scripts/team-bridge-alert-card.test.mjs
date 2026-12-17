@@ -882,7 +882,7 @@ test("every golden vector in alert-parser-vectors.json passes parseAlertRoot and
 		import.meta.url,
 	);
 	const vectors = JSON.parse(readFileSync(vectorsPath, "utf8"));
-	assert.ok(Array.isArray(vectors) && vectors.length >= 10);
+	assert.ok(Array.isArray(vectors) && vectors.length >= 13);
 
 	for (const vector of vectors) {
 		const parsed = m.parseAlertRoot(vector.input.body, vector.input.meta);
@@ -958,8 +958,235 @@ test("every golden vector in alert-parser-vectors.json passes parseAlertRoot and
 			expected.headline,
 			`${vector.name}: view.headline`,
 		);
+		if (expected.ruleSubtitle !== undefined) {
+			assert.equal(
+				view.ruleSubtitle,
+				expected.ruleSubtitle,
+				`${vector.name}: view.ruleSubtitle`,
+			);
+		}
+		if (expected.conciseSummary !== undefined) {
+			assert.equal(
+				view.conciseSummary,
+				expected.conciseSummary,
+				`${vector.name}: view.conciseSummary`,
+			);
+		}
+		if (expected.hasHiddenBody !== undefined) {
+			assert.equal(
+				view.hasHiddenBody,
+				expected.hasHiddenBody,
+				`${vector.name}: view.hasHiddenBody`,
+			);
+		}
 		assert.equal(view.isProd, expected.isProd, `${vector.name}: view.isProd`);
 	}
+});
+
+test("structured promoted Alertmanager and Grafana roots never duplicate headline or falsely set hasHiddenBody (R1-MAJOR-1)", () => {
+	// 2-line structured promoted Alertmanager: line 1 promoted to meta.title,
+	// line 2 placed in meta.summary; body remains immutable RenderRoot text.
+	const twoLineBody = [
+		"[SEV1] FIRING · Alertmanager",
+		"Prod2SqsDlqCritical",
+		"Critical SQS DLQ depth or expiry risk on vector-x1a-dlq",
+		"Check DLQ message age and consumer lag in backend-services.",
+		"alertname=Prod2SqsDlqCritical · cluster=eks-cluster-prod-2 · environment=prod-2 · namespace=backend-services · service=vector-x1a-dlq",
+	].join("\n");
+	const twoLine = m.parseAlertRoot(twoLineBody, {
+		source: "alertmanager",
+		severity: "sev1",
+		status: "firing",
+		title: "Critical SQS DLQ depth or expiry risk on vector-x1a-dlq",
+		summary: "Check DLQ message age and consumer lag in backend-services.",
+		context: {
+			service: "vector-x1a-dlq",
+			environment: "prod-2",
+			cluster: "eks-cluster-prod-2",
+			namespace: "backend-services",
+			rule: "Prod2SqsDlqCritical",
+		},
+		labels: [
+			{ key: "alertname", value: "Prod2SqsDlqCritical" },
+			{ key: "cluster", value: "eks-cluster-prod-2" },
+			{ key: "environment", value: "prod-2" },
+			{ key: "namespace", value: "backend-services" },
+			{ key: "service", value: "vector-x1a-dlq" },
+		],
+	});
+	assert.equal(
+		twoLine.headline,
+		"Critical SQS DLQ depth or expiry risk on vector-x1a-dlq",
+	);
+	assert.equal(twoLine.ruleSubtitle, "Prod2SqsDlqCritical");
+	assert.equal(
+		twoLine.conciseSummary,
+		"Check DLQ message age and consumer lag in backend-services.",
+	);
+	assert.equal(
+		twoLine.fullSummary,
+		"Check DLQ message age and consumer lag in backend-services.",
+	);
+	assert.equal(twoLine.hasHiddenBody, false);
+
+	// Multi-paragraph promoted Alertmanager: body holds extra paragraph beyond
+	// meta.summary; expanded fullSummary keeps paragraphs 1+2 without duplicating headline.
+	const multiParaBody = [
+		"[SEV1] FIRING · Alertmanager",
+		"Prod2SqsDlqCritical",
+		"\u{1F534} Critical SQS DLQ depth or expiry risk on vector-x1a-dlq",
+		"Check DLQ message age and consumer lag in backend-services.",
+		"",
+		"Runbook step 2: inspect dead-letter redrive queue policy.",
+	].join("\n");
+	const multiPara = m.parseAlertRoot(multiParaBody, {
+		source: "alertmanager",
+		severity: "sev1",
+		status: "firing",
+		title: "Critical SQS DLQ depth or expiry risk on vector-x1a-dlq",
+		summary: "Check DLQ message age and consumer lag in backend-services.",
+		context: { rule: "Prod2SqsDlqCritical" },
+	});
+	assert.equal(multiPara.hasHiddenBody, true);
+	assert.equal(multiPara.fullSummary.includes("Critical SQS DLQ depth"), false);
+	assert.equal(
+		multiPara.fullSummary.includes("inspect dead-letter redrive queue policy."),
+		true,
+	);
+
+	// Structured Grafana with (blue) stub and spaced rule name preserves ruleSubtitle
+	// and strips promoted leading summary line.
+	const grafanaStructured = m.parseAlertRoot(
+		"[SEV2] FIRING · Grafana\n\\(blue\\)\nEdge memory crossed 92% in us-1",
+		{
+			source: "grafana",
+			severity: "sev2",
+			status: "firing",
+			title: "Edge memory crossed 92% in us-1",
+			context: {
+				service: "edge-proxy",
+				environment: "prod",
+				rule: "High Memory Usage",
+			},
+		},
+	);
+	assert.equal(grafanaStructured.headline, "Edge memory crossed 92% in us-1");
+	assert.equal(grafanaStructured.ruleSubtitle, "High Memory Usage");
+	assert.equal(grafanaStructured.conciseSummary, "");
+	assert.equal(grafanaStructured.hasHiddenBody, false);
+
+	// Historical Grafana with (blue) stub and spaced alertname promotes summary line 1.
+	const grafanaSpacedFallback = m.parseAlertRoot(
+		"[SEV2] FIRING · Grafana\n\\(blue\\)\nEdge memory crossed 92% in us-1\nalertname=High Memory Usage · env=prod · service=edge-proxy",
+		{
+			source: "grafana",
+			severity: "sev2",
+			status: "firing",
+			labels: [
+				{ key: "alertname", value: "High Memory Usage" },
+				{ key: "env", value: "prod" },
+				{ key: "service", value: "edge-proxy" },
+			],
+		},
+	);
+	assert.equal(
+		grafanaSpacedFallback.headline,
+		"Edge memory crossed 92% in us-1",
+	);
+	assert.equal(grafanaSpacedFallback.ruleSubtitle, "High Memory Usage");
+	assert.equal(grafanaSpacedFallback.conciseSummary, "");
+	assert.equal(grafanaSpacedFallback.hasHiddenBody, false);
+});
+
+test("server-truncated meta.summary ending in ellipsis still expands full body (R1-MINOR-3)", () => {
+	const fullPara =
+		"Production screening worker backlog grew past 4,200 pending jobs across eu-west-1 and us-east-1 after the upstream vendor rate limit tightened; retry workers are draining slowly and require manual concurrency scaling in backend-services.";
+	const clippedEllipsis = `${fullPara.slice(0, 120)}…`;
+	const clippedDots = `${fullPara.slice(0, 120)}...`;
+	const body = `[SEV2] FIRING · Datadog\nScreening worker backlog high\n${fullPara}`;
+
+	for (const summary of [clippedEllipsis, clippedDots]) {
+		const parsed = m.parseAlertRoot(body, {
+			source: "datadog",
+			severity: "sev2",
+			status: "firing",
+			title: "Screening worker backlog high",
+			summary,
+		});
+		assert.equal(parsed.hasHiddenBody, true, summary);
+		assert.equal(parsed.fullSummary, fullPara, summary);
+		assert.equal(parsed.conciseSummary, summary, summary);
+	}
+});
+
+test("non-bidi Cf zero-width chars cannot bypass prod detection or sidecar guards while preserving U+2060 in multiline (R1-MINOR-2)", () => {
+	assert.equal(m.isProdEnvironment("prod\u200B"), true);
+	assert.equal(m.isProdEnvironment("\uFEFFprod-2"), true);
+	const ctx = m.extractAlertContext([
+		{ key: "environment", value: "prod\u200B-2" },
+		{ key: "container", value: "permit-\u200Brenewer" },
+		{ key: "pod", value: "checkout-worker-7c8d9f0a1b-kx9m2" },
+	]);
+	assert.equal(ctx.environment, "prod-2");
+	assert.equal(ctx.service, "checkout-worker");
+	assert.equal(
+		m.sanitizeAlertMultiline("Notify @\u2060channel without\u200Bzero\uFEFF"),
+		"Notify @\u2060channel withoutzero",
+	);
+});
+
+test("parseAlertTextRuns stays linear O(N) on pathological repeated delimiters (R1-MINOR-1)", () => {
+	// Warm up V8 JIT before timing so cold tier-up cannot skew the measurement.
+	m.parseAlertTextRuns("**warm** `up`\n");
+	const cases = [
+		"*".repeat(80_000),
+		"`".repeat(80_000),
+		`${"** x\n".repeat(4_000)}${"plain line\n".repeat(4_000)}`,
+	];
+	for (const input of cases) {
+		const start = performance.now();
+		const runs = m.parseAlertTextRuns(input);
+		const elapsedMs = performance.now() - start;
+		assert.equal(runs.length, 1);
+		assert.equal(runs[0].kind, "text");
+		assert.equal(runs[0].text.length, input.length);
+		assert.ok(
+			elapsedMs < 250,
+			`parseAlertTextRuns took ${elapsedMs.toFixed(2)}ms (expected < 250ms)`,
+		);
+	}
+});
+
+test("single-bracket Datadog bare-host links flatten and stray backslash-at strips while preserving S-28 inert URLs (D5)", () => {
+	const vectorsPath = new URL(
+		"../src/renderer/src/features/team-bridge/alert-parser-vectors.json",
+		import.meta.url,
+	);
+	const vectors = JSON.parse(readFileSync(vectorsPath, "utf8"));
+	const sample5 = vectors.find(
+		(v) => v.name === "sample5_datadog_64char_incident_id_log_monitor",
+	);
+	const parsed = m.parseAlertRoot(sample5.input.body, sample5.input.meta);
+	assert.equal(parsed.fullSummary.includes("\\@"), false);
+	assert.ok(parsed.fullSummary.includes("@\u2060monitor_state"));
+	assert.equal(
+		parsed.fullSummary.includes("](us3.datadoghq.com)"),
+		false,
+		`expected bare-host link flattened, got: ${parsed.fullSummary}`,
+	);
+	assert.ok(
+		parsed.fullSummary.includes(
+			"`(service:scraper-jobs env:prod)` (us3.datadoghq.com)",
+		),
+	);
+	// Punycode bare host flattens; full https URL stays inert literal text.
+	const mixed = m.cleanAlertSummary(
+		"See [Runbook](xn--bcher-kva.example) and [Phish](https://evil.example/path).",
+	);
+	assert.equal(
+		mixed.fullSummary,
+		"See Runbook (xn--bcher-kva.example) and [Phish](https://evil.example/path).",
+	);
 });
 
 test("links sort in triage order and labels prioritize triage scope ahead of plumbing", () => {
@@ -1104,11 +1331,23 @@ test("disclosure labels and expanded inline well show full prose, prioritized la
 	const expanded = renderCard(row, { defaultExpanded: true });
 	assert.match(expanded, /aria-expanded="true"/);
 	assert.match(expanded, /Hide details/);
-	assert.match(expanded, /data-alert-details-well=""/);
+	assert.match(expanded, /data-alert-details-well="" class="[^"]*@container/);
 	assert.match(expanded, /Second paragraph with/);
-	assert.match(expanded, /<code[^>]*>clm-dlq<\/code>/);
+	assert.match(expanded, /<code[^>]*box-decoration-clone[^>]*>clm-dlq<\/code>/);
 	assert.match(expanded, /<strong[^>]*>emphasis<\/strong>/);
-	assert.match(expanded, /data-alert-labels-grid=""/);
+	// D4: when expanded with hidden body, Zone 3 hides the clamped preview so
+	// paragraph 1 renders only once (inside the details well).
+	assert.doesNotMatch(expanded, /data-alert-summary=""/);
+	assert.equal(
+		expanded.split("First paragraph concise symptom.").length - 1,
+		1,
+	);
+	// D1: expanded <dl> switches at @container 24rem, never viewport sm:.
+	assert.match(
+		expanded,
+		/data-alert-labels-grid="" class="[^"]*grid-cols-1[^"]*@\[24rem\]:grid-cols-\[auto_minmax\(0,1fr\)\]/,
+	);
+	assert.doesNotMatch(expanded, /sm:grid-cols-/);
 	assert.match(expanded, /Incident ID/);
 	assert.match(
 		expanded,
@@ -1118,6 +1357,85 @@ test("disclosure labels and expanded inline well show full prose, prioritized la
 	// Hidden body with zero labels uses "Show full alert".
 	const noLabelsRow = alertRow({ body: multiBody }, { labels: [] });
 	assert.match(renderCard(noLabelsRow), /Show full alert</);
+});
+
+test("Wave 1 UI contracts: RTL fingerprint/chevron, gap-separated Zone 2, no silent clamp, toggle states, sparse Zone 4, duplicate label keys (D1-D4, D6-D8, R1-MINOR-4, R1-NIT)", () => {
+	// D2 + R1-NIT + D6: fingerprint keeps ms-auto on outer document-direction span
+	// and dir="ltr" on inner glyph span; chevron mirrors in RTL; toggle carries active + focus offset.
+	const fullRow = alertRow(
+		{
+			body: "[SEV2] FIRING · Datadog\nSummary title\nParagraph one.",
+		},
+		{
+			labels: [
+				{ key: "service", value: "internal-jobs" },
+				{ key: "env", value: "prod" },
+				{ key: "kube_cluster_name", value: "eks-cluster-prod-2" },
+				{ key: "kube_namespace", value: "backend-services" },
+				{ key: "kube_cronjob", value: "sanctions-ingest" },
+			],
+		},
+	);
+	const collapsed = renderCard(fullRow);
+	assert.match(
+		collapsed,
+		/<span data-alert-fingerprint="" class="ms-auto[^"]*"[^>]*><span dir="ltr" aria-hidden="true">7a3c9f…c4e1<\/span>/,
+	);
+	assert.doesNotMatch(
+		collapsed,
+		/<span data-alert-fingerprint=""[^>]*dir="ltr"/,
+	);
+	assert.match(collapsed, /rtl:rotate-180/);
+	assert.match(collapsed, /active:bg-accent-wash active:text-accent/);
+	assert.match(collapsed, /focus-visible:outline-offset-1!/);
+
+	// D3: Zone 2 location separates multiple items with gap-x-3 and zero standalone middot siblings.
+	const locationHtml =
+		collapsed.match(
+			/<span data-alert-location=""[^>]*>.*?<\/span><\/div>/,
+		)?.[0] ?? "";
+	assert.match(locationHtml, /gap-x-3/);
+	assert.equal(locationHtml.includes(">·<"), false);
+
+	// Expanded chevron uses rotate-90 (without rtl:rotate-180).
+	const expandedLabelsOnly = renderCard(fullRow, { defaultExpanded: true });
+	assert.match(expandedLabelsOnly, /rotate-90/);
+	assert.doesNotMatch(expandedLabelsOnly, /rtl:rotate-180/);
+	// Labels-only expansion keeps Zone 3 summary visible and unclamped.
+	assert.match(expandedLabelsOnly, /data-alert-summary=""/);
+	assert.doesNotMatch(expandedLabelsOnly, /line-clamp-[23]/);
+
+	// No silent clamp + D7: sparse card with no disclosure toggle never clamps prose
+	// and uses compact min-h-4 for fingerprint-only Zone 4.
+	const sparseRow = alertRow(
+		{
+			body: "[SEV2] FIRING · Generic\nSparse alert\nSingle paragraph that must never be silently clipped when no disclosure toggle exists.",
+		},
+		{
+			incident_key: "e509b1c23d4f6a87",
+			labels: [],
+			links: [],
+		},
+	);
+	const sparseHtml = renderCard(sparseRow);
+	assert.doesNotMatch(sparseHtml, /data-alert-details-toggle/);
+	assert.doesNotMatch(sparseHtml, /line-clamp-[23]/);
+	assert.match(sparseHtml, /data-alert-line="D" class="[^"]*min-h-4/);
+
+	// R1-MINOR-4: duplicate sanitized label pairs render cleanly with unique keys.
+	const dupLabelsRow = alertRow(
+		{},
+		{
+			labels: [
+				{ key: "env", value: "prod" },
+				{ key: "env", value: "prod\u200B" },
+				{ key: "a=b", value: "c" },
+				{ key: "a", value: "b=c" },
+			],
+		},
+	);
+	const dupHtml = renderCard(dupLabelsRow, { defaultExpanded: true });
+	assert.equal(dupHtml.match(/<dt /g)?.length, 5); // 4 labels + Incident ID
 });
 
 test("S-28 adversarial vendor text never produces clickable anchors, images, scripts or bidi overrides", () => {
@@ -1198,6 +1516,52 @@ test("withheld alert root renders withheld placeholder and leaks zero vendor con
 	assert.match(html, /Body not sent for this audit row/);
 	assert.doesNotMatch(html, /data-alert-zone="identity"/);
 	assert.doesNotMatch(html, /Open on app\.datadoghq\.com/);
+});
+
+test("owner audit blankAuditWithheld alert root renders withheldCopy and leaks zero structured vendor metadata (R1-MAJOR-2)", () => {
+	const row = parse(
+		alertRow(
+			{ body: "" },
+			{
+				title: "Sensitive Alert Title",
+				summary: "Secret production symptom details",
+				context: {
+					service: "secret-svc",
+					environment: "prod-2",
+					cluster: "eks-secret",
+					namespace: "private-ns",
+				},
+				labels: [{ key: "service", value: "secret-svc" }],
+				links: [
+					{
+						label: "Datadog",
+						host: "us3.datadoghq.com",
+						url: "https://us3.datadoghq.com/monitors/999",
+					},
+				],
+			},
+		),
+	);
+
+	const html = m.renderToStaticMarkup(
+		m.createElement(m.TeamBridgeMessageList, {
+			messages: [row],
+			labelFor: (sender) => sender.display_label,
+			decorate: () => ({ withheldCopy: "Body unavailable in owner audit" }),
+			arrivalsEnabled: false,
+			locale: "en",
+		}),
+	);
+	assert.match(html, /data-alert-card=""/);
+	assert.match(html, /Body unavailable in owner audit/);
+	assert.doesNotMatch(html, /Sensitive Alert Title/);
+	assert.doesNotMatch(html, /Secret production symptom details/);
+	assert.doesNotMatch(html, /secret-svc/);
+	assert.doesNotMatch(html, /eks-secret/);
+	assert.doesNotMatch(html, /data-alert-zone="identity"/);
+	assert.doesNotMatch(html, /data-alert-details-toggle/);
+	assert.doesNotMatch(html, /us3\.datadoghq\.com/);
+	assert.doesNotMatch(html, /<a\b/i);
 });
 
 test("clicking the Zone 4 disclosure button toggles aria-expanded and mounts/unmounts the inline well", async () => {

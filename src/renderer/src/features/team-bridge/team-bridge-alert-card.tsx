@@ -95,7 +95,7 @@ export const TeamBridgeAlertProse: FC<{
 						key={key}
 						dir="ltr"
 						className={cn(
-							"rounded-xs px-1 py-0.5 font-mono text-ink text-mono-sm",
+							"box-decoration-clone rounded-xs px-1 py-0.5 font-mono text-ink text-mono-sm",
 							surface === "well"
 								? "border border-hairline bg-surface"
 								: "bg-sunken",
@@ -291,6 +291,18 @@ export const TeamBridgeAlertCard: FC<TeamBridgeAlertCardProps> = ({
 		root && !root.bodyWithheld && root.headline
 			? parseAlertTextRuns(root.headline)
 			: [];
+	// While expanded with hidden prose, the details well renders the complete
+	// unclamped body; hide the clamped Zone 3 preview so paragraph 1 never repeats.
+	const showingFullBodyInWell = Boolean(
+		root &&
+			expanded &&
+			hasExpandableDetails &&
+			root.hasHiddenBody &&
+			root.fullSummaryRuns.length > 0,
+	);
+	const showConciseSummary = Boolean(
+		root && root.conciseSummaryRuns.length > 0 && !showingFullBodyInWell,
+	);
 
 	return (
 		<div
@@ -390,19 +402,16 @@ export const TeamBridgeAlertCard: FC<TeamBridgeAlertCardProps> = ({
 							<span
 								data-alert-location=""
 								dir="ltr"
-								className="flex min-w-0 max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-ink-muted text-mono-sm"
+								className="flex min-w-0 max-w-full flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-ink-muted text-mono-sm"
 							>
 								{locationParts.map((part, index) => (
-									<Fragment key={`${index}:${part}`}>
-										{index > 0 && (
-											<span aria-hidden="true" className="text-ink-dim">
-												·
-											</span>
-										)}
-										<span title={part} className="min-w-0 max-w-full truncate">
-											{part}
-										</span>
-									</Fragment>
+									<span
+										key={`${index}:${part}`}
+										title={part}
+										className="min-w-0 max-w-full truncate"
+									>
+										{part}
+									</span>
 								))}
 							</span>
 						)}
@@ -418,37 +427,51 @@ export const TeamBridgeAlertCard: FC<TeamBridgeAlertCardProps> = ({
 					) : headlineRuns.length > 0 ||
 						root.ruleSubtitle ||
 						root.conciseSummaryRuns.length > 0 ? (
-						<div data-alert-zone="body" className="flex min-w-0 flex-col gap-1">
-							{headlineRuns.length > 0 && (
-								<div
-									data-alert-headline=""
-									className="min-w-0 break-words font-semibold text-body-sm text-ink leading-snug"
-								>
-									<TeamBridgeAlertProse runs={headlineRuns} />
-								</div>
-							)}
-							{root.ruleSubtitle && (
-								<div
-									data-alert-rule=""
-									dir="ltr"
-									title={root.ruleSubtitle}
-									className="min-w-0 truncate font-mono text-ink-dim text-meta-sm"
-								>
-									{root.ruleSubtitle}
-								</div>
-							)}
-							{root.conciseSummaryRuns.length > 0 && (
-								<div
-									data-alert-summary=""
-									className={cn(
-										"min-w-0 text-body-sm text-ink-muted leading-snug",
-										status === "resolved" ? "line-clamp-2" : "line-clamp-3",
-									)}
-								>
-									<TeamBridgeAlertProse runs={root.conciseSummaryRuns} />
-								</div>
-							)}
-						</div>
+						(headlineRuns.length > 0 ||
+							root.ruleSubtitle ||
+							showConciseSummary) && (
+							<div
+								data-alert-zone="body"
+								className="flex min-w-0 flex-col gap-1"
+							>
+								{headlineRuns.length > 0 && (
+									<div
+										data-alert-headline=""
+										className="min-w-0 break-words font-semibold text-body-sm text-ink leading-snug"
+									>
+										<TeamBridgeAlertProse runs={headlineRuns} />
+									</div>
+								)}
+								{root.ruleSubtitle && (
+									<div
+										data-alert-rule=""
+										dir="ltr"
+										title={root.ruleSubtitle}
+										className="min-w-0 truncate font-mono text-ink-dim text-meta-sm"
+									>
+										{root.ruleSubtitle}
+									</div>
+								)}
+								{showConciseSummary && (
+									<div
+										data-alert-summary=""
+										className={cn(
+											"min-w-0 text-body-sm text-ink-muted leading-snug",
+											// Never clamp when no disclosure toggle exists (or while
+											// expanded on a labels-only card) so prose is never
+											// silently clipped without an expand control.
+											hasExpandableDetails &&
+												!expanded &&
+												(status === "resolved"
+													? "line-clamp-2"
+													: "line-clamp-3"),
+										)}
+									>
+										<TeamBridgeAlertProse runs={root.conciseSummaryRuns} />
+									</div>
+								)}
+							</div>
+						)
 					) : body ? (
 						<div data-alert-zone="body" className="min-w-0">
 							{body}
@@ -472,7 +495,10 @@ export const TeamBridgeAlertCard: FC<TeamBridgeAlertCardProps> = ({
 					<div className="flex min-w-0 flex-col gap-2">
 						<div
 							data-alert-line="D"
-							className="flex min-h-6 min-w-0 flex-wrap items-center gap-x-2 gap-y-1"
+							className={cn(
+								"flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1",
+								hasExpandableDetails ? "min-h-6" : "min-h-4",
+							)}
 						>
 							{hasExpandableDetails && disclosureLabel && (
 								<button
@@ -481,13 +507,13 @@ export const TeamBridgeAlertCard: FC<TeamBridgeAlertCardProps> = ({
 									aria-controls={detailsId}
 									data-alert-details-toggle=""
 									onClick={() => setExpanded((open) => !open)}
-									className="-ms-1 inline-flex min-h-6 max-w-full items-center gap-1 rounded-xs px-1 font-medium text-ink-muted text-meta transition-colors duration-fast hover:bg-accent-wash hover:text-ink"
+									className="-ms-1 inline-flex min-h-6 max-w-full items-center gap-1 rounded-xs px-1 font-medium text-ink-muted text-meta transition-colors duration-fast hover:bg-accent-wash hover:text-ink active:bg-accent-wash active:text-accent focus-visible:outline-offset-1!"
 								>
 									<ChevronRight
 										aria-hidden="true"
 										className={cn(
 											"size-3.5 shrink-0 transition-transform duration-fast motion-reduce:transition-none",
-											expanded && "rotate-90",
+											expanded ? "rotate-90" : "rtl:rotate-180",
 										)}
 									/>
 									<span className="truncate">{disclosureLabel}</span>
@@ -496,17 +522,18 @@ export const TeamBridgeAlertCard: FC<TeamBridgeAlertCardProps> = ({
 							{/* The bare monospace id, named by its tooltip and accessible
 							    name rather than a visible "id" prefix: the prefix was an
 							    untranslatable English stub in every locale (review R2) and
-							    cost width at 320px (design D2). */}
+							    cost width at 320px (design D2). Keep `ms-auto` on the outer
+							    document-direction flex item and `dir="ltr"` on the inner
+							    glyph span so RTL aligns flush to the trailing edge. */}
 							{root.fingerprint && (
 								<span
 									data-alert-fingerprint=""
-									dir="ltr"
 									className="ms-auto shrink-0 whitespace-nowrap font-mono text-ink-dim text-meta-sm"
 									title={t("ui.teamBridge.alerts.fingerprint_title", {
 										id: root.fingerprint,
 									})}
 								>
-									<span aria-hidden="true">
+									<span dir="ltr" aria-hidden="true">
 										{shortFingerprint(root.fingerprint)}
 									</span>
 									<span className="sr-only">
@@ -522,7 +549,7 @@ export const TeamBridgeAlertCard: FC<TeamBridgeAlertCardProps> = ({
 							<div
 								id={detailsId}
 								data-alert-details-well=""
-								className="flex min-w-0 flex-col gap-2.5 rounded-sm border border-hairline bg-sunken p-2.5"
+								className="@container flex w-full min-w-0 flex-col gap-2.5 rounded-sm border border-hairline bg-sunken p-2.5"
 							>
 								{root.hasHiddenBody && root.fullSummaryRuns.length > 0 && (
 									<div
@@ -539,14 +566,16 @@ export const TeamBridgeAlertCard: FC<TeamBridgeAlertCardProps> = ({
 									<dl
 										data-alert-labels-grid=""
 										className={cn(
-											"grid min-w-0 grid-cols-1 items-baseline gap-x-3 gap-y-1 font-mono text-mono-sm sm:grid-cols-[auto_minmax(0,1fr)]",
+											"grid min-w-0 grid-cols-1 items-baseline gap-x-3 gap-y-0.5 font-mono text-mono-sm [&>dt:not(:first-child)]:mt-1.5 @[24rem]:grid-cols-[auto_minmax(0,1fr)] @[24rem]:gap-y-1 @[24rem]:[&>dt:not(:first-child)]:mt-0",
 											root.hasHiddenBody &&
 												root.fullSummaryRuns.length > 0 &&
 												"border-hairline border-t pt-2",
 										)}
 									>
-										{root.labels.map((label) => (
-											<Fragment key={`${label.key}=${label.value}`}>
+										{root.labels.map((label, index) => (
+											<Fragment
+												key={`${index}:${label.key}\u0000${label.value}`}
+											>
 												<dt dir="ltr" className="truncate text-ink-dim">
 													{label.key}
 												</dt>

@@ -8,9 +8,10 @@
  * imports ensures both runtimes and node tests execute identical logic.
  *
  * SECURITY INVARIANT (S-5, S-28, S-30, S-35). Vendor text never has markup,
- * link, image, or mention authority. All displayed vendor strings strip bidi
- * and control characters (`[\p{Cc}\p{Bidi_Control}]`), and `parseAlertTextRuns`
- * emits ONLY inert `text`, `strong`, and `code` spans.
+ * link, image, or mention authority. All displayed vendor strings strip format
+ * and control characters (`[\p{Cc}\p{Cf}]`, preserving `\u2060` in multiline
+ * mention neutralization), and `parseAlertTextRuns` emits ONLY inert `text`,
+ * `strong`, and `code` spans.
  */
 
 export type AlertLabel = {
@@ -86,9 +87,9 @@ export type ParsedAlertRoot = {
 
 /* ---- Sanitization & RenderRoot unescaping ------------------------------- */
 
-const INLINE_CONTROL_RE = /[\p{Cc}\p{Bidi_Control}]/gu;
+const INLINE_CONTROL_RE = /[\p{Cc}\p{Cf}]/gu;
 const INLINE_WS_RE = /[\r\n\t]+/g;
-const MULTILINE_CONTROL_RE = /(?![\n\t])[\p{Cc}\p{Bidi_Control}]/gu;
+const MULTILINE_CONTROL_RE = /(?![\n\t\u2060])[\p{Cc}\p{Cf}]/gu;
 const CRLF_RE = /\r\n?/g;
 const HUB_ESCAPE_RE = /\\([\\`*_{}[\]()#+\-.!|~><])/g;
 const WHITESPACE_RE = /\s/;
@@ -610,12 +611,27 @@ const DATADOG_DIVIDER_RE = /^\s*(?:-\s*-\s*-|---)\s*$/;
 const DATADOG_FOOTER_LINK_RE =
 	/\[\[(?:Monitor Status|Edit Monitor|Related Logs|Mute Monitor|Dashboard)\]\([^)\n]+\)\]/i;
 const DATADOG_DOUBLE_LINK_RE = /\[\[([^\]\n]+)\]\(([^)\n]+)\)\]/g;
+// Inert single-bracket markdown links whose target was neutralized by RenderRoot
+// to a bare hostname or punycode domain (no scheme/path/query). Adversarial
+// links with full URLs (e.g. `https://...`, `javascript:...`) do not match and
+// stay literal plain text.
+const DATADOG_SINGLE_HOST_LINK_RE =
+	/(?<!!)\[([^\]\n]+)\]\(([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+)\)/gi;
+const ESCAPED_AT_RE = /\\@/g;
+const TRAILING_ELLIPSIS_RE = /(?:\u2026|\.{3})\s*$/;
 const LAST_TRIGGERED_RE = /^\s*The monitor was last triggered at .+\.\s*$/i;
 const EVAL_QUERY_LINE_RE =
 	/^(?:\*\*[a-zA-Z0-9_.-]+\*\*\s+over\s+\*\*|The\s+\*\*(?:max|min|avg|sum|count|value)\s+of\s+|No data was received for\s+|The monitor evaluated\s+)/i;
 // Leading redundant status pictographs stripped via Unicode code points (no literal emoji in source).
 const LEADING_STATUS_SYMBOL_RE =
 	/^(?:[\u{1F534}\u{1F7E0}\u{1F7E1}\u{1F7E2}\u{1F6A8}]|\u26A0\uFE0F?)\s*/u;
+
+function flattenInertVendorProse(text: string): string {
+	return text
+		.replace(DATADOG_DOUBLE_LINK_RE, "$1 ($2)")
+		.replace(DATADOG_SINGLE_HOST_LINK_RE, "$1 ($2)")
+		.replace(ESCAPED_AT_RE, "@");
+}
 
 function collapseBlankLines(lines: readonly string[]): string {
 	return lines.join("\n").replace(EXCESS_NEWLINES_RE, "\n\n").trim();
@@ -630,12 +646,12 @@ export function cleanAlertSummary(rawSummary: string): CleanedAlertSummary {
 	const rawLines = sanitized.split("\n");
 
 	// Full sanitized body for expanded well: preserve paragraphs, drop dead image
-	// stubs and dividers, and flatten Datadog `[[Label](host)]` notes to `Label (host)`.
+	// stubs and dividers, flatten inert Datadog host links, and drop stray `\@`.
 	const fullLines: string[] = [];
 	for (const line of rawLines) {
 		if (METRIC_GRAPH_STUB_RE.test(line)) continue;
 		if (DATADOG_DIVIDER_RE.test(line)) continue;
-		fullLines.push(line.replace(DATADOG_DOUBLE_LINK_RE, "$1 ($2)"));
+		fullLines.push(flattenInertVendorProse(line));
 	}
 	const fullSummary = collapseBlankLines(fullLines).replace(
 		LEADING_STATUS_SYMBOL_RE,
@@ -681,10 +697,9 @@ export function cleanAlertSummary(rawSummary: string): CleanedAlertSummary {
 		.filter((p) => p.length > 0);
 
 	const trimmedParagraphs = paragraphs.length > 1;
-	const firstParagraph = (paragraphs[0] ?? "")
-		.replace(LEADING_STATUS_SYMBOL_RE, "")
-		.replace(DATADOG_DOUBLE_LINK_RE, "$1 ($2)")
-		.trim();
+	const firstParagraph = flattenInertVendorProse(
+		(paragraphs[0] ?? "").replace(LEADING_STATUS_SYMBOL_RE, ""),
+	).trim();
 
 	const clampedLongParagraph =
 		firstParagraph.length > 260 || firstParagraph.split("\n").length > 3;
@@ -883,15 +898,44 @@ export function parseAlertRoot(
 	if (structuredTitle) {
 		headline = structuredTitle;
 		const sourceNorm = normalizeVendorToken(meta.source ?? "");
+		const isPromotedSource =
+			sourceNorm === "alertmanager" || sourceNorm === "grafana";
+		const envelopeIsGrafanaStub =
+			sourceNorm === "grafana" &&
+			GRAFANA_PAREN_TITLE_RE.test(envelope.titleLine);
+		const envelopeMatchesRuleOrStub =
+			!envelope.titleLine ||
+			envelope.titleLine.toLowerCase() ===
+				(context.rule?.toLowerCase() ?? "") ||
+			envelopeIsGrafanaStub;
 		if (
 			context.rule &&
-			MACHINE_IDENT_RE.test(context.rule) &&
+			isPromotedSource &&
 			headline.toLowerCase() !== context.rule.toLowerCase() &&
-			sourceNorm === "alertmanager" &&
-			(!envelope.titleLine ||
-				envelope.titleLine.toLowerCase() === context.rule.toLowerCase())
+			envelopeMatchesRuleOrStub &&
+			(MACHINE_IDENT_RE.test(context.rule) || envelopeIsGrafanaStub)
 		) {
 			ruleSubtitle = context.rule;
+		}
+
+		// When the server promoted line 1 of the body summary to `alert_meta.title`
+		// while `RenderRoot` kept `body` immutable, strip that promoted leading line
+		// from `fallbackSummarySource` so omitted `meta.summary` does not duplicate
+		// the headline and remainder `meta.summary` does not falsely trip `hasHiddenBody`.
+		if (fallbackSummarySource) {
+			const summaryLines = fallbackSummarySource.split("\n");
+			const firstLineNorm = sanitizeAlertInline(
+				summaryLines[0].replace(LEADING_STATUS_SYMBOL_RE, ""),
+			);
+			const headlineNorm = headline
+				.replace(LEADING_STATUS_SYMBOL_RE, "")
+				.trim();
+			if (
+				firstLineNorm.length > 0 &&
+				firstLineNorm.toLowerCase() === headlineNorm.toLowerCase()
+			) {
+				fallbackSummarySource = summaryLines.slice(1).join("\n").trim();
+			}
 		}
 	} else {
 		const cleaned = cleanAlertTitle(envelope.titleLine, context, meta.labels);
@@ -905,20 +949,28 @@ export function parseAlertRoot(
 		}
 		let candidateTitle = cleaned.title;
 
-		// Grafana v1 parenthesized-only titles like `(blue)` fall back to rule name.
-		if (GRAFANA_PAREN_TITLE_RE.test(candidateTitle) && context.rule) {
+		// Grafana v1 parenthesized-only titles like `(blue)` fall back to rule name
+		// and qualify for first-line human summary promotion just like machine IDs.
+		const isGrafanaStub =
+			GRAFANA_PAREN_TITLE_RE.test(candidateTitle) && Boolean(context.rule);
+		if (isGrafanaStub && context.rule) {
 			candidateTitle = context.rule;
 		}
 
-		// Alertmanager / Prometheus machine identifier promotion (§3.2.2).
-		if (MACHINE_IDENT_RE.test(candidateTitle) && fallbackSummarySource) {
+		// Alertmanager / Prometheus / Grafana machine identifier or stub promotion (§3.2.2).
+		if (
+			(isGrafanaStub || MACHINE_IDENT_RE.test(candidateTitle)) &&
+			fallbackSummarySource
+		) {
 			const summaryLines = fallbackSummarySource.split("\n");
 			const firstLine = summaryLines[0]
 				.replace(LEADING_STATUS_SYMBOL_RE, "")
 				.trim();
 			if (firstLine.length >= 1 && firstLine.length <= 160) {
 				headline = firstLine;
-				ruleSubtitle = candidateTitle;
+				if (firstLine.toLowerCase() !== candidateTitle.toLowerCase()) {
+					ruleSubtitle = candidateTitle;
+				}
 				if (!context.rule) context.rule = candidateTitle;
 				fallbackSummarySource = summaryLines.slice(1).join("\n").trim();
 			} else {
@@ -937,10 +989,18 @@ export function parseAlertRoot(
 		// or evaluation details for the same alert, keep full body available on expand.
 		if (fallbackSummarySource) {
 			const bodyResult = cleanAlertSummary(fallbackSummarySource);
+			const rawNeedle = summaryResult.conciseSummary;
+			const strippedNeedle = rawNeedle
+				.replace(TRAILING_ELLIPSIS_RE, "")
+				.trimEnd();
+			const matchNeedle =
+				strippedNeedle.length >= 24 && strippedNeedle.length < rawNeedle.length
+					? strippedNeedle
+					: rawNeedle;
 			if (
 				bodyResult.fullSummary.length > summaryResult.fullSummary.length &&
-				summaryResult.conciseSummary.length > 0 &&
-				bodyResult.fullSummary.includes(summaryResult.conciseSummary)
+				matchNeedle.length > 0 &&
+				bodyResult.fullSummary.includes(matchNeedle)
 			) {
 				summaryResult = {
 					conciseSummary: summaryResult.conciseSummary,
@@ -972,7 +1032,7 @@ export function parseAlertResolutionBody(rawAfterPrefix: string): {
 } {
 	const sanitized = sanitizeAlertMultiline(rawAfterPrefix);
 	const unescaped = unescapeHubMarkdown(sanitized);
-	const body = unescaped.replace(DATADOG_DOUBLE_LINK_RE, "$1 ($2)");
+	const body = flattenInertVendorProse(unescaped);
 	return { body, runs: parseAlertTextRuns(body) };
 }
 
@@ -982,6 +1042,10 @@ export function parseAlertResolutionBody(rawAfterPrefix: string): {
  * Linear-time non-interactive inline parser emitting ONLY `text`, `strong`
  * (`**...**`), and `code` (`` `...` ``) runs. Links, images, HTML tags, and
  * mentions stay literal plain text.
+ *
+ * Monotonic lookahead cursors (`lineEnd`, `nextCode`, `nextStrong`) advance
+ * forward at most once across the input, guaranteeing worst-case O(N) runtime
+ * even on pathological inputs like 40k repeated `*` or `` ` `` characters.
  */
 export function parseAlertTextRuns(text: string): AlertTextRun[] {
 	if (!text) return [];
@@ -989,6 +1053,11 @@ export function parseAlertTextRuns(text: string): AlertTextRun[] {
 	const len = text.length;
 	let i = 0;
 	let bufStart = 0;
+	let lineEnd = text.indexOf("\n");
+	if (lineEnd === -1) lineEnd = len;
+	// -2 = uninitialized, -1 = none remaining in `text`, >= 0 = next known offset.
+	let nextCode = -2;
+	let nextStrong = -2;
 
 	const flushText = (end: number) => {
 		if (end <= bufStart) return;
@@ -1002,16 +1071,24 @@ export function parseAlertTextRuns(text: string): AlertTextRun[] {
 	};
 
 	while (i < len) {
+		if (i === lineEnd) {
+			const nextNl = text.indexOf("\n", lineEnd + 1);
+			lineEnd = nextNl === -1 ? len : nextNl;
+			i += 1;
+			continue;
+		}
+
 		const ch = text[i];
 
 		// Inline code span: `...` on a single line.
 		if (ch === "`") {
-			const nl = text.indexOf("\n", i + 1);
-			const close = text.indexOf("`", i + 1);
-			if (close !== -1 && (nl === -1 || close < nl) && close > i + 1) {
+			if (nextCode !== -1 && nextCode < i + 1) {
+				nextCode = text.indexOf("`", i + 1);
+			}
+			if (nextCode !== -1 && nextCode < lineEnd && nextCode > i + 1) {
 				flushText(i);
-				runs.push({ kind: "code", text: text.slice(i + 1, close) });
-				i = close + 1;
+				runs.push({ kind: "code", text: text.slice(i + 1, nextCode) });
+				i = nextCode + 1;
 				bufStart = i;
 				continue;
 			}
@@ -1019,14 +1096,15 @@ export function parseAlertTextRuns(text: string): AlertTextRun[] {
 
 		// Strong emphasis: **...** on a single line with non-empty interior.
 		if (ch === "*" && text[i + 1] === "*") {
-			const nl = text.indexOf("\n", i + 2);
-			const close = text.indexOf("**", i + 2);
-			if (close !== -1 && (nl === -1 || close < nl) && close > i + 2) {
-				const inner = text.slice(i + 2, close);
+			if (nextStrong !== -1 && nextStrong < i + 2) {
+				nextStrong = text.indexOf("**", i + 2);
+			}
+			if (nextStrong !== -1 && nextStrong < lineEnd && nextStrong > i + 2) {
+				const inner = text.slice(i + 2, nextStrong);
 				if (inner.trim().length > 0) {
 					flushText(i);
 					runs.push({ kind: "strong", text: inner });
-					i = close + 2;
+					i = nextStrong + 2;
 					bufStart = i;
 					continue;
 				}

@@ -1382,8 +1382,6 @@ const MessageRowView: FC<MessageRowProps> = ({
 			(!agent || member.agent),
 	);
 	const messagePerson = () => onMessagePerson?.(message.sender);
-	const resolution = teamBridgeAlertResolution(message, threadRoot);
-	const alertCard = resolution ?? teamBridgeAlertCard(message);
 	const hasVaultItems = (message.vault_items?.length ?? 0) > 0;
 	const blankAuditWithheld =
 		decoration?.withheldCopy !== undefined &&
@@ -1393,6 +1391,13 @@ const MessageRowView: FC<MessageRowProps> = ({
 		!hasVaultItems &&
 		decoration.attachments === undefined;
 	const bodyWithheld = message.body === null || blankAuditWithheld;
+	const resolution = teamBridgeAlertResolution(message, threadRoot);
+	// Route blank owner-audit withheld rows through the same null-body gate so
+	// `teamBridgeAlertCard` zeroes vendor title/context/labels/links and Zone 3
+	// renders `withheldCopy` with zero structured metadata leakage.
+	const alertCard =
+		resolution ??
+		teamBridgeAlertCard(bodyWithheld ? { ...message, body: null } : message);
 	/* Alert cards bypass CommonMark/GFM and mention linkification completely
 	   (S-5, S-28, S-30, S-35): vendor text renders through `TeamBridgeAlertProse`
 	   inside `TeamBridgeAlertCard`, while withheld rows still pass the localized
