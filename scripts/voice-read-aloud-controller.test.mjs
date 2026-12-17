@@ -161,6 +161,7 @@ let byok;
 let speakCalls = [];
 let playingStarted = false;
 let refuseNext = 0;
+let rejectNext = 0;
 let gates = {};
 const emit = (type, extra = {}) =>
 	handler({ type, at: new Date().toISOString(), ...extra });
@@ -179,6 +180,10 @@ win.api = {
 				return () => {};
 			},
 			speak: async ({ text }) => {
+				if (rejectNext > 0) {
+					rejectNext -= 1;
+					throw new Error("the rig page is gone");
+				}
 				if (refuseNext > 0) {
 					refuseNext -= 1;
 					return { spoken: false, reason: "no_client" };
@@ -224,6 +229,7 @@ const reset = () => {
 	gates = {};
 	playingStarted = false;
 	refuseNext = 0;
+	rejectNext = 0;
 	useVoiceStore.setState({
 		active: { session_id: S, enabled_at: 1 },
 		rig: status,
@@ -529,4 +535,99 @@ test("a refused Replay leaves the old audio playing, marks nothing and does not 
 	ended();
 	await wait();
 	assert.deepEqual(speakCalls, ["T:k1", "T:k2"]);
+});
+
+test("a bridge.speak rejection in the queue is a refusal: the request closes, the record is undone and the next waiting message plays", async () => {
+	reset();
+	rejectNext = 1;
+	await __x.readAloud(S, "r1");
+	await __x.readAloud(S, "r2");
+	await flush();
+	// The rejected ask is r1's refusal: it claims nothing, its request is closed
+	// (not left open for the 30 s start window) and r2 takes the runner.
+	assert.deepEqual(speakCalls, ["T:r2"], "r1 was refused, r2 started");
+	assert.equal(state().spoken.r1, undefined, "a rejection claims nothing");
+	assert.equal(state().speakRequest?.messageId, "r2");
+	assert.equal(__x.runner, "starting");
+});
+
+test("a bridge.speak rejection on a Replay press settles the press: the request closes and the runner goes idle", async () => {
+	reset();
+	await __x.readAloud(S, "r3");
+	await flush();
+	started();
+	await wait();
+	ended();
+	await wait();
+	assert.equal(__x.runner, "idle");
+	assert.equal(state().speakRequest, null);
+	rejectNext = 1;
+	// On the unfixed controller this press rejects and leaves the request open
+	// ("Speaking") with the runner in `starting` until the 30 s timer.
+	await pressReplay(S, "r3").catch(() => {});
+	await wait();
+	assert.equal(state().speakRequest, null, "the request is closed");
+	assert.equal(__x.runner, "idle", "the runner is not stranded in starting");
+	assert.notEqual(state().spoken.r3?.interrupted, true);
+});
+
+test("a refused Replay over an automatic item's voice.text marks the dropped item Not played and lets the queue continue", async () => {
+	reset();
+	await __x.readAloud(S, "q1");
+	await __x.readAloud(S, "q2");
+	await __x.readAloud(S, "q3");
+	await flush();
+	started();
+	await wait();
+	let release;
+	gates.q2 = new Promise((resolve) => {
+		release = resolve;
+	});
+	ended();
+	await flush();
+	assert.equal(state().speakRequest?.messageId, "q2");
+	// q2's voice.text is out; press Replay on q1 and have the rig refuse.
+	refuseNext = 1;
+	await pressReplay(S, "q1");
+	await flush();
+	assert.equal(state().skipped.q2?.sessionId, S, "q2 reads Not played");
+	// The queue moves on at once instead of waiting out the 30 s start window.
+	assert.deepEqual(
+		speakCalls,
+		["T:q1", "T:q3"],
+		"the refused press left the queue running with q3",
+	);
+	release();
+	await wait();
+	assert.equal(state().spoken.q2, undefined, "the stale ask never speaks");
+});
+
+test("an accepted Replay during an automatic item's voice.text marks the dropped item Not played", async () => {
+	reset();
+	await __x.readAloud(S, "w1");
+	await __x.readAloud(S, "w2");
+	await __x.readAloud(S, "w3");
+	await flush();
+	started();
+	await wait();
+	let release;
+	gates.w2 = new Promise((resolve) => {
+		release = resolve;
+	});
+	ended();
+	await flush();
+	assert.equal(state().speakRequest?.messageId, "w2");
+	await pressReplay(S, "w1");
+	await flush();
+	assert.deepEqual(speakCalls, ["T:w1", "T:w1"], "w1 replays, w2 was dropped");
+	assert.equal(state().skipped.w2?.sessionId, S, "w2 reads Not played");
+	assert.equal(state().spoken.w2, undefined);
+	release();
+	await wait();
+	// The replay ends: the queue continues with w3.
+	started();
+	await wait();
+	ended();
+	await wait();
+	assert.deepEqual(speakCalls, ["T:w1", "T:w1", "T:w3"]);
 });
