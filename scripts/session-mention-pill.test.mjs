@@ -414,14 +414,16 @@ test("Bridge references accept only canonical opaque IDs and never become extern
 	}
 });
 
-test("visible local Bridge references share guarded reads, track the root, and lose private metadata on revocation", async (t) => {
+async function mountBridgeMentions(
+	t,
+	{ paged = false, hold = null, nextPage } = {},
+) {
 	const {
 		QueryClient,
 		QueryClientProvider,
 		MemoryRouter,
 		teamBridgeKeys,
 		radientUserKeys,
-		beginRadientAuthoritySignOut,
 	} = uiMod;
 	const client = new QueryClient({
 		defaultOptions: { queries: { gcTime: 0, retry: false } },
@@ -475,19 +477,35 @@ test("visible local Bridge references share guarded reads, track the root, and l
 		status: "open",
 		member: true,
 		name: "Operations",
+		visibility: "private",
+		agent_capable: true,
+		created_by: account,
+		last_message_at: "2026-12-16T20:32:00Z",
+		latest_seq: 3,
+		last_read_seq: 3,
+		unread_count: 0,
+		muted: false,
 		members: [],
 	};
 	const key = teamBridgeKeys.conversations(
 		uiMod.TEAM_BRIDGE_ALL_SCOPE,
 		account,
 	);
-	client.setQueryData(key, {
-		conversations: [
-			row,
-			{ ...row, id: "bcv_00000000", member: false },
-			{ ...row, id: "bcv_11111111", tenant_id: "other" },
-		],
-	});
+	const rows = [
+		row,
+		{ ...row, id: "bcv_00000000", member: false },
+		{ ...row, id: "bcv_11111111", tenant_id: "other" },
+	];
+	client.setQueryData(
+		key,
+		paged
+			? {
+					conversations: [{ ...row, id: "bcv_22222222" }],
+					has_more: true,
+					next_cursor: "page2",
+				}
+			: { conversations: rows },
+	);
 	const msg = {
 		id: root,
 		conversation_id: id,
@@ -506,14 +524,27 @@ test("visible local Bridge references share guarded reads, track the root, and l
 			title: "Elevated latency",
 		},
 	};
+	const wire = { denied: false, hold, replies: [] };
 	window.api = {
 		desktop: {
 			request: async (req) => {
 				calls.push(req);
-				return {
-					status: 200,
-					body: { result: { root: structuredClone(msg), replies: [] } },
-				};
+				if (req.op === "team_bridge.conversations.list")
+					return {
+						status: 200,
+						body: {
+							result: nextPage?.(req.cursor) ?? {
+								conversations: rows,
+								has_more: true,
+								next_cursor: "page3",
+							},
+						},
+					};
+				if (wire.denied)
+					return { status: 403, body: { detail: "Not a member" } };
+				const result = structuredClone({ root: msg, replies: wire.replies });
+				if (wire.hold) await wire.hold;
+				return { status: 200, body: { result } };
 			},
 		},
 	};
@@ -562,6 +593,171 @@ test("visible local Bridge references share guarded reads, track the root, and l
 	await settle();
 	const pills = () =>
 		Array.from(node.querySelectorAll("[data-lo-bridge-pill]"));
+	return {
+		account,
+		tenant,
+		id,
+		root,
+		node,
+		msg,
+		wire,
+		calls,
+		client,
+		pills,
+		settle,
+		observe,
+		key,
+	};
+}
+
+test("Bridge duplicate chips share a preview refresh and refusal even after blur", async (t) => {
+	const { msg, wire, calls, pills, settle } = await mountBridgeMentions(t);
+	const both = (status) =>
+		assert.deepEqual(
+			pills()
+				.slice(0, 2)
+				.map((pill) => pill.dataset.alertStatus),
+			[status, status],
+		);
+	both("firing");
+	msg.alert_meta.status = "resolved";
+	for (const denied of [false, true]) {
+		wire.denied = denied;
+		act(() => pills()[0].focus());
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 300));
+		});
+		await settle();
+		assert.ok(document.querySelector("[data-lo-floating]"));
+		both(denied ? undefined : "resolved");
+		act(() => pills()[0].blur());
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 200));
+		});
+		assert.equal(document.querySelector("[data-lo-floating]"), null);
+		both(denied ? undefined : "resolved");
+	}
+	assert.equal(
+		calls.length,
+		3,
+		"one shared read plus one per explicit preview, none on blur",
+	);
+});
+
+test("a late inline response cannot overwrite the newer reply preview or cache its excerpt", async (t) => {
+	const { promise, resolve } = Promise.withResolvers();
+	const { msg, wire, calls, client, pills, settle } = await mountBridgeMentions(
+		t,
+		{ hold: promise },
+	);
+	t.after(resolve);
+	assert.equal(calls.length, 1);
+	wire.hold = null;
+	msg.alert_meta.status = "resolved";
+	wire.replies = [
+		{
+			...msg,
+			id: "bcmsg_a",
+			thread_root_id: msg.id,
+			seq: 4,
+			alert_meta: undefined,
+			origin: "human",
+			sender: { kind: "human", account_id: "acct_a", display_label: "Mira" },
+			body: "Only the open card may show this.",
+		},
+	];
+	act(() => pills()[1].focus());
+	await act(async () => {
+		await new Promise((done) => setTimeout(done, 300));
+	});
+	await settle();
+	assert.equal(calls.length, 2);
+	assert.equal(calls[1].order, "desc");
+	assert.ok(
+		document
+			.querySelector("[data-lo-floating]")
+			?.textContent.includes(wire.replies[0].body),
+	);
+	await act(async () => resolve());
+	await settle();
+	act(() => pills()[1].blur());
+	await act(async () => {
+		await new Promise((done) => setTimeout(done, 200));
+	});
+	for (const pill of pills().slice(0, 2))
+		assert.equal(pill.dataset.alertStatus, "resolved");
+	assert.ok(!document.body.textContent.includes(wire.replies[0].body));
+	assert.ok(
+		!JSON.stringify(
+			client.getQueriesData({ queryKey: uiMod.teamBridgeKeys.all }),
+		).includes(wire.replies[0].body),
+	);
+});
+
+test("Bridge visible IDs share a guarded continuation and stop at admitted or denied rows", async (t) => {
+	const { calls, pills, settle, account, tenant, client, key } =
+		await mountBridgeMentions(t, { paged: true });
+	await settle();
+	assert.equal(pills().length, 3);
+	assert.equal(pills()[0].dataset.alertStatus, "firing");
+	assert.equal(calls.length, 2);
+	assert.deepEqual(calls[0], {
+		op: "team_bridge.conversations.list",
+		scope: "account",
+		cursor: "page2",
+	});
+	assert.equal(calls[1].expected_account_id, account);
+	assert.equal(calls[1].tenant_id, tenant);
+	assert.equal(calls[1].conversation_id, "bcv_1234abcd");
+	client.setQueryData(key, { conversations: [], has_more: false });
+	await settle();
+	assert.equal(
+		pills().length,
+		0,
+		"an authoritative replacement supersedes the continuation",
+	);
+});
+
+for (const cycle of [true, false]) {
+	test(`Bridge missing IDs stop at the ${cycle ? "cursor cycle" : "six-page deep-link budget"}`, async (t) => {
+		const { calls, pills, settle } = await mountBridgeMentions(t, {
+			paged: true,
+			nextPage: (cursor) => ({
+				conversations: [],
+				has_more: true,
+				next_cursor:
+					cycle && cursor === "page3"
+						? "page2"
+						: `page${Number(cursor.slice(4)) + 1}`,
+			}),
+		});
+		// Each continuation is commissioned after the preceding render.
+		for (let i = 0; i < 6; i++) await settle();
+		assert.deepEqual(
+			calls.map((call) => call.cursor),
+			cycle
+				? ["page2", "page3"]
+				: ["page2", "page3", "page4", "page5", "page6"],
+		);
+		assert.equal(pills().length, 0);
+	});
+}
+
+test("visible local Bridge references share guarded reads, track the root, and lose private metadata on revocation", async (t) => {
+	const {
+		account,
+		tenant,
+		id,
+		root,
+		node,
+		msg,
+		calls,
+		client,
+		pills,
+		settle,
+		observe,
+	} = await mountBridgeMentions(t);
+	const { teamBridgeKeys, beginRadientAuthoritySignOut } = uiMod;
 	assert.equal(pills().length, 3);
 	assert.equal(pills()[2].textContent, "local-session");
 	assert.equal(calls.length, 1);

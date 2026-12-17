@@ -3,11 +3,9 @@ import {
 	desktopFeatureState,
 	useDesktopCapabilities,
 } from "@shared/api/local-operator/desktop-hooks";
-import {
-	radientAuthoritySnapshot,
-	useObservedRadientAuthority,
-} from "@shared/hooks/radient-account-authority";
+import { useObservedRadientAuthority } from "@shared/hooks/radient-account-authority";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
 import type { TeamBridgeMessage } from "../../../../shared/team-bridge-contract";
 import { teamBridgeOpenPath } from "../../../../shared/team-bridge-notify";
 import type { BridgeMention } from "./bridge-mention";
@@ -17,15 +15,14 @@ import { teamBridgePreviewText } from "./team-bridge-banner-format";
 import {
 	TEAM_BRIDGE_ALL_SCOPE,
 	conversationTitle,
-	hubTenantList,
 	teamBridgeEligibility,
 } from "./team-bridge-model";
-import { isTeamBridgeMember } from "./team-bridge-notify-model";
 import { readForBridgeOwner } from "./team-bridge-owner";
 import { teamBridgeThreadsAvailable } from "./team-bridge-thread-gate";
 import { loadThreadPage } from "./team-bridge-thread-read";
 import {
 	teamBridgeKeys,
+	useBridgeConversationLookup,
 	useTeamBridgeConversations,
 	useTeamBridgeStatus,
 } from "./use-team-bridge";
@@ -80,6 +77,20 @@ function canPreview(message: TeamBridgeMessage) {
 	);
 }
 
+type RootSummary = ReturnType<typeof bridgeRootSummary>;
+type Preview = Pick<RootSummary, "sender" | "excerpt">;
+
+// Any duplicate's observer can win the next poll. Route only the excerpt to
+// the open card, by the actual Query instance (client + owner epoch + root).
+// Neither a second status nor a message body lives in the shared cache.
+const previews = new WeakMap<
+	object,
+	{
+		replyId?: string;
+		publish: (preview: Preview) => void;
+	}
+>();
+
 /** Mounted only in view. Share the shell's single account list, not the
  * currently selected tenant or an owner-audit list. No timeline/read cursor. */
 export function useBridgeMention(mention: BridgeMention, open: boolean) {
@@ -110,61 +121,44 @@ export function useBridgeMention(mention: BridgeMention, open: boolean) {
 		ready,
 		accountId,
 	);
-	const tenants = hubTenantList(status.data);
-	const row =
-		ready && list.isSuccess
-			? list.data.conversations.find(
-					(item) =>
-						item.id === conversationId &&
-						item.status === "open" &&
-						isTeamBridgeMember(item, accountId) &&
-						(tenants
-							? tenants.some(
-									(tenant) =>
-										tenant.tenant_id === item.tenant_id && tenant.eligible,
-								)
-							: item.tenant_id === status.data.tenant_id),
-				)
-			: undefined;
+	const lookup = useBridgeConversationLookup(
+		TEAM_BRIDGE_ALL_SCOPE,
+		list,
+		status.data,
+		accountId,
+		ready ? conversationId : undefined,
+		"mention",
+	);
+	const { row } = lookup;
 	const tenantId = row?.tenant_id;
 	const current = () =>
-		Boolean(
-			row &&
-				radientAuthoritySnapshot(client) === token &&
-				client.getQueryState(teamBridgeKeys.statusFor(accountId))?.status ===
-					"success" &&
-				client.getQueryData(teamBridgeKeys.statusFor(accountId)) ===
-					status.data &&
-				client.getQueryState(
-					teamBridgeKeys.conversations(TEAM_BRIDGE_ALL_SCOPE, accountId),
-				)?.status === "success" &&
-				client.getQueryData(
-					teamBridgeKeys.conversations(TEAM_BRIDGE_ALL_SCOPE, accountId),
-				) === list.data,
-		);
-	// Inline reads deduplicate by root and never keep message text. An
-	// explicit preview owns the only excerpt, discarded when the card closes.
-	const scope = [
-		...teamBridgeKeys.all,
-		"mention",
-		token,
-		tenantId,
-		conversationId,
-		rootId,
-	] as const;
-	const summary = useQuery<ReturnType<typeof bridgeRootSummary>>({
-		queryKey: [...scope, open ? (replyId ?? rootId) : null],
-		placeholderData: (previous, query) => {
-			// Keep the chip in place while revalidating, but never carry an
-			// excerpt (or anything from a different authority or address).
-			if (
-				!previous ||
-				query?.state.status !== "success" ||
-				!scope.every((part, i) => query.queryKey[i] === part)
-			)
-				return undefined;
-			return { ...previous, sender: "", excerpt: null };
-		},
+		lookup.current() &&
+		client.getQueryState(teamBridgeKeys.statusFor(accountId))?.status ===
+			"success" &&
+		client.getQueryData(teamBridgeKeys.statusFor(accountId)) === status.data;
+	const scope = useMemo(
+		() =>
+			[
+				...teamBridgeKeys.all,
+				"mention",
+				token,
+				tenantId,
+				conversationId,
+				rootId,
+			] as const,
+		[token, tenantId, conversationId, rootId],
+	);
+	const [detail, setDetail] = useState<{
+		scope: typeof scope;
+		replyId?: string;
+		preview: Preview;
+	}>();
+	const preview =
+		open && detail?.scope === scope && detail.replyId === replyId
+			? detail.preview
+			: undefined;
+	const summary = useQuery<Omit<RootSummary, keyof Preview>>({
+		queryKey: scope,
 		enabled: Boolean(tenantId && rootId),
 		gcTime: 0,
 		retry: false,
@@ -172,27 +166,55 @@ export function useBridgeMention(mention: BridgeMention, open: boolean) {
 			query.state.status === "success" && (open || query.state.data?.alert)
 				? THREAD_POLL_MS
 				: false,
-		queryFn: async () => {
-			if (!accountId || !tenantId || !rootId || !current())
+		queryFn: async ({ signal }) => {
+			const query = client.getQueryCache().find({ queryKey: scope });
+			if (!accountId || !tenantId || !rootId || !query || !current())
 				throw new Error("Inactive Bridge mention");
-			return readForBridgeOwner(client, accountId, async () => {
-				const page = await loadThreadPage(
+			const card = previews.get(query);
+			const page = await readForBridgeOwner(client, accountId, () =>
+				loadThreadPage(
 					{ tenantId, conversationId, rootId },
 					accountId,
 					undefined,
-					open && replyId ? { order: "desc", limit: 50 } : { limit: 1 },
-				);
-				// No id lookup endpoint. If the reply isn't in the reader's
-				// newest page, leave it to the click's bounded history walk.
-				const selected = !open
-					? undefined
-					: replyId
-						? page.replies.find((reply) => reply.id === replyId)
-						: page.root;
-				return bridgeRootSummary(page.root, selected);
-			});
+					card?.replyId ? { order: "desc", limit: 50 } : { limit: 1 },
+				),
+			);
+			// A canceled IPC response can still arrive. Only the same open card
+			// may take an excerpt, and only after the post-read owner fence.
+			signal.throwIfAborted();
+			const selected = !card
+				? undefined
+				: card.replyId
+					? page.replies.find((reply) => reply.id === card.replyId)
+					: page.root;
+			const { sender, excerpt, ...root } = bridgeRootSummary(
+				page.root,
+				selected,
+			);
+			if (card && previews.get(query) === card)
+				card.publish({ sender, excerpt });
+			return root;
 		},
 	});
+	const { refetch } = summary;
+	useEffect(() => {
+		if (!open || !tenantId || !rootId) return;
+		const query = client.getQueryCache().find({ queryKey: scope });
+		if (!query) return;
+		const card = {
+			replyId,
+			publish: (preview: Preview) => setDetail({ scope, replyId, preview }),
+		};
+		previews.set(query, card);
+		// Supersede even an unfinished initial read: a refetch alone can join
+		// that promise, which knows nothing about the newly requested reply.
+		void client.cancelQueries({ queryKey: scope, exact: true });
+		void refetch();
+		return () => {
+			if (previews.get(query) === card) previews.delete(query);
+			setDetail(undefined);
+		};
+	}, [client, scope, open, replyId, rootId, tenantId, refetch]);
 	if (!row || !tenantId || !accountId) return null;
 	return {
 		kind: row.kind,
@@ -206,15 +228,17 @@ export function useBridgeMention(mention: BridgeMention, open: boolean) {
 		}),
 		current,
 		refresh: () => {
-			if (!rootId && current()) void list.refetch({ cancelRefetch: false });
+			if (!rootId && current()) void lookup.refresh();
 		},
 		pending:
 			!!rootId &&
-			(summary.isPending || summary.isPaused || summary.isPlaceholderData),
+			(summary.isPending ||
+				summary.isPaused ||
+				(open && !preview && !summary.isError)),
 		error: !!rootId && summary.isError,
 		summary:
 			rootId && summary.isSuccess && !summary.isPaused
-				? summary.data
+				? { ...summary.data, ...preview }
 				: undefined,
 	};
 }
