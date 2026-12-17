@@ -70,7 +70,6 @@ import {
 	QueryClientProvider,
 	focusManager,
 } from "@tanstack/react-query";
-import { PostHogProvider } from "posthog-js/react";
 import React, { type ReactNode, useLayoutEffect, useRef } from "react";
 import { MemoryRouter } from "react-router-dom";
 
@@ -540,65 +539,64 @@ const preview: Preview = {
 			return (
 				<QueryClientProvider client={queryClient}>
 					<MemoryRouter>
-						<PostHogProvider
-							apiKey={config.VITE_PUBLIC_POSTHOG_KEY}
-							options={{
-								api_host: config.VITE_PUBLIC_POSTHOG_HOST,
-								autocapture: false,
-								capture_pageview: false,
-							}}
-						>
-							<FeatureFlagProvider>
-								<AuthProviders
-									googleClientId={config.VITE_GOOGLE_CLIENT_ID}
-									microsoftClientId={config.VITE_MICROSOFT_CLIENT_ID}
-									microsoftTenantId={config.VITE_MICROSOFT_TENANT_ID}
-								>
-									<MuiThemeProvider theme={muiTheme}>
-										<CssBaseline />
-										<GlassFrame
-											glass={glass}
-											glassIntensity={glassIntensity}
-											glassCoverage={glassCoverage}
-											ownsGlass={storyOwnsGlass}
+						{/*
+						 * Storybook mounts NO PostHogProvider. The shipped app replaced
+						 * PostHogProvider with an opt-in telemetry controller (PR #2094),
+						 * and mounting PostHogProvider here initialized posthog-js against
+						 * the live project key on localhost/127.0.0.1 — leaking $web_vitals
+						 * and $exception events into production PostHog from local & agent
+						 * Storybook runs.
+						 */}
+						<FeatureFlagProvider>
+							<AuthProviders
+								googleClientId={config.VITE_GOOGLE_CLIENT_ID}
+								microsoftClientId={config.VITE_MICROSOFT_CLIENT_ID}
+								microsoftTenantId={config.VITE_MICROSOFT_TENANT_ID}
+							>
+								<MuiThemeProvider theme={muiTheme}>
+									<CssBaseline />
+									<GlassFrame
+										glass={glass}
+										glassIntensity={glassIntensity}
+										glassCoverage={glassCoverage}
+										ownsGlass={storyOwnsGlass}
+										theme={theme}
+									>
+										<ThemeFrame
 											theme={theme}
+											glassContrast={
+												context.args.glassContrast === undefined
+													? undefined
+													: Number(context.args.glassContrast)
+											}
 										>
-											<ThemeFrame
-												theme={theme}
-												glassContrast={
-													context.args.glassContrast === undefined
-														? undefined
-														: Number(context.args.glassContrast)
-												}
-											>
-												<LocaleFrame locale={locale}>
-													{/*
-													 * RADIX'S DIRECTION COMES FROM THIS CONTEXT, NOT FROM `<html dir>`: a
-													 * menu's content is portalled out of the subtree that inherits the root
-													 * attribute, so without this provider every portalled surface measures
-													 * `ltr` in Urdu and every logical inset lands on the physical wrong edge
-													 * - measured on the device picker (design review round 1, D5): `ltr`,
-													 * `rect 747,38 320x416` before; `rtl`, `rect 537.5,38 320x416` after.
-													 * The app mounts the same provider around `App` in `main.tsx`, inside its
-													 * router. Here it sits INSIDE `LocaleFrame`, so the locale store is
-													 * already written when this provider reads it and the first frame is not
-													 * one frame of LTR.
-													 */}
-													<LocaleDirectionProvider>
-														<ChromeFrame chrome={chrome}>
-															<Story />
-														</ChromeFrame>
-													</LocaleDirectionProvider>
-												</LocaleFrame>
-											</ThemeFrame>
-										</GlassFrame>
-										<ThemedToastContainer
-											duration={context.parameters.toastDuration}
-										/>
-									</MuiThemeProvider>
-								</AuthProviders>
-							</FeatureFlagProvider>
-						</PostHogProvider>
+											<LocaleFrame locale={locale}>
+												{/*
+												 * RADIX'S DIRECTION COMES FROM THIS CONTEXT, NOT FROM `<html dir>`: a
+												 * menu's content is portalled out of the subtree that inherits the root
+												 * attribute, so without this provider every portalled surface measures
+												 * `ltr` in Urdu and every logical inset lands on the physical wrong edge
+												 * - measured on the device picker (design review round 1, D5): `ltr`,
+												 * `rect 747,38 320x416` before; `rtl`, `rect 537.5,38 320x416` after.
+												 * The app mounts the same provider around `App` in `main.tsx`, inside its
+												 * router. Here it sits INSIDE `LocaleFrame`, so the locale store is
+												 * already written when this provider reads it and the first frame is not
+												 * one frame of LTR.
+												 */}
+												<LocaleDirectionProvider>
+													<ChromeFrame chrome={chrome}>
+														<Story />
+													</ChromeFrame>
+												</LocaleDirectionProvider>
+											</LocaleFrame>
+										</ThemeFrame>
+									</GlassFrame>
+									<ThemedToastContainer
+										duration={context.parameters.toastDuration}
+									/>
+								</MuiThemeProvider>
+							</AuthProviders>
+						</FeatureFlagProvider>
 					</MemoryRouter>
 				</QueryClientProvider>
 			);
