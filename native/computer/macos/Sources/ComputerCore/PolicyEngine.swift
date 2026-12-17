@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
 /// Policy evaluation result for an observation or input request.
 public enum PolicyDecision: Equatable, Sendable {
@@ -6,51 +11,107 @@ public enum PolicyDecision: Equatable, Sendable {
     case deny(code: String, message: String)
 }
 
-/// Optional user-configured per-app policy stored in `<config_dir>/computer-use-policy.json` (0600).
+/// Optional user-configured computer-use blocklist stored in
+/// `<config_dir>/computer-use-policy.json` (mode 0600).
+///
+/// Blanket access model: once the human grants Local Operator Computer OS
+/// permissions, all non-hard-denied apps are accessible by default unless
+/// explicitly listed in `blocked_apps` (or legacy `denied_apps`, merged on
+/// decode). Legacy `grants`, `allowed_apps`, `allow_sensitive_apps`, and `mode`
+/// keys are intentionally ignored.
 public struct UserPolicyConfig: Codable, Equatable, Sendable {
-    public enum ScopeMode: String, Codable, Equatable, Sendable {
-        case askPerApp = "ask_per_app"
-        case allowlist
-        case fullDesktop = "full_desktop"
-    }
+    public static let currentVersion = 2
 
-    public let mode: ScopeMode
-    public let allowedApps: [String]
-    public let deniedApps: [String]
-    public let allowSensitiveApps: [String]
+    public let version: Int?
+    public let blockedApps: [String]
 
     enum CodingKeys: String, CodingKey {
-        case mode
-        case allowedApps = "allowed_apps"
+        case version
+        case blockedApps = "blocked_apps"
         case deniedApps = "denied_apps"
-        case allowSensitiveApps = "allow_sensitive_apps"
     }
 
     public init(
-        mode: ScopeMode = .fullDesktop,
-        allowedApps: [String] = [],
-        deniedApps: [String] = [],
-        allowSensitiveApps: [String] = []
+        version: Int? = UserPolicyConfig.currentVersion,
+        blockedApps: [String] = []
     ) {
-        self.mode = mode
-        self.allowedApps = allowedApps
-        self.deniedApps = deniedApps
-        self.allowSensitiveApps = allowSensitiveApps
+        self.version = version
+        self.blockedApps = Self.normalizeAppList(blockedApps)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.version = try container.decodeIfPresent(Int.self, forKey: .version)
+        let blocked = try container.decodeIfPresent([String].self, forKey: .blockedApps) ?? []
+        let legacyDenied = try container.decodeIfPresent([String].self, forKey: .deniedApps) ?? []
+        for raw in blocked + legacyDenied {
+            if PolicyEngine.containsForbiddenControlChars(raw)
+                || raw.count > PolicyEngine.maxAppIdLength
+            {
+                throw DecodingError.dataCorrupted(
+                    DecodingError.Context(
+                        codingPath: container.codingPath,
+                        debugDescription: "computer-use policy entry contains control characters or exceeds \(PolicyEngine.maxAppIdLength) characters"
+                    )
+                )
+            }
+        }
+        self.blockedApps = Self.normalizeAppList(blocked + legacyDenied)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(version ?? Self.currentVersion, forKey: .version)
+        try container.encode(blockedApps, forKey: .blockedApps)
+    }
+
+    /// Lowercased, trimmed, deduplicated set of user-blocked bundle/app IDs.
+    public var normalizedBlockedSet: Set<String> {
+        Set(blockedApps.map { $0.lowercased() })
+    }
+
+    private static func normalizeAppList(_ apps: [String]) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for raw in apps {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let key = trimmed.lowercased()
+            if seen.insert(key).inserted {
+                result.append(trimmed)
+            }
+        }
+        return result
     }
 }
 
 /// Fail-closed policy and sensitive-surface gate enforced inside the native daemon.
 ///
 /// Hard invariants:
-/// 1. Hard-blocked OS security/auth/TCC/consent surfaces and the companion's own
-///    bundle (`com.local-operator.computer`) can NEVER be observed or controlled
-///    by automation, regardless of user policy overrides.
-/// 2. System Settings privacy/security consent sheets are blocked from input so
-///    agents can never click TCC permission toggles on behalf of the human user.
+/// 1. Hard-blocked OS security/auth/TCC/consent surfaces, credential/password
+///    managers, System Settings, and the companion's own bundle
+///    (`com.local-operator.computer`) can NEVER be observed or controlled by
+///    automation, regardless of user policy configuration.
+/// 2. System Settings privacy/security consent sheets are blocked so agents can
+///    never click TCC permission toggles on behalf of the human user.
 /// 3. Password / secure text fields (`AXSecureTextField`, `AXSubrole == AXSecureTextField`,
 ///    or `IsSecureEventInputEnabled()`) are strictly redacted during AX observation
 ///    and refused for all keyboard injection.
-public struct PolicyEngine: Sendable {
+/// 4. Blanket access with user blocklist: missing `computer-use-policy.json`
+///    means an empty user blocklist (all non-hard-denied apps allowed). An
+///    existing policy file is hot-reloaded on mtime/inode/size changes; if the
+///    file is a symlink, non-regular file, unreadable, or corrupt JSON, the
+///    engine fails closed (`policy_denied`) so file corruption can never bypass
+///    a user's blocklist.
+public final class PolicyEngine: @unchecked Sendable {
+    /// Maximum allowed length for an application / bundle identifier.
+    public static let maxAppIdLength = 256
+
+    /// Returns true if `value` contains a NUL byte or any ASCII control character (`< 0x20` or `0x7F`).
+    public static func containsForbiddenControlChars(_ value: String) -> Bool {
+        value.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F }
+    }
+
     /// Bundle IDs unconditionally refused for both observation and input.
     public static let hardDeniedBundleIDs: Set<String> = [
         "com.apple.SecurityAgent",
@@ -74,7 +135,7 @@ public struct PolicyEngine: Sendable {
         "com.apple.CoreAuthUI.",
     ]
 
-    /// Default-denied sensitive credential/authenticator apps unless explicitly opted in.
+    /// Unconditionally denied credential/password manager and authenticator apps.
     public static let defaultDeniedSensitivePrefixes: [String] = [
         "com.1password.",
         "com.agilebits.onepassword",
@@ -115,20 +176,82 @@ public struct PolicyEngine: Sendable {
         "AXPasswordField",
     ]
 
-    public let userConfig: UserPolicyConfig
+    private struct FileFingerprint: Equatable {
+        let dev: dev_t
+        let ino: ino_t
+        let size: off_t
+        let mtimeSec: Int
+        let mtimeNsec: Int
+        let ctimeSec: Int
+        let ctimeNsec: Int
+    }
 
+    private enum PolicyLoadState {
+        case loaded(config: UserPolicyConfig, blockedSet: Set<String>)
+        case failClosed(reason: String)
+    }
+
+    private let policyFileURL: URL?
+    private let lock = NSLock()
+    private var cachedMissing: Bool = false
+    private var cachedFingerprint: FileFingerprint?
+    private var cachedState: PolicyLoadState
+
+    /// In-memory static policy (used by unit tests and callers without disk backing).
     public init(userConfig: UserPolicyConfig = UserPolicyConfig()) {
-        self.userConfig = userConfig
+        self.policyFileURL = nil
+        self.cachedState = .loaded(
+            config: userConfig,
+            blockedSet: userConfig.normalizedBlockedSet
+        )
+    }
+
+    /// Disk-backed policy with thread-safe mtime/inode-checked live hot-reload.
+    public init(configDir: URL) {
+        let url = configDir.appendingPathComponent("computer-use-policy.json")
+        self.policyFileURL = url
+        self.cachedState = .loaded(config: UserPolicyConfig(), blockedSet: [])
+        _ = reloadIfNeededLocked()
     }
 
     public static func load(fromConfigDir configDir: URL) -> PolicyEngine {
-        let policyURL = configDir.appendingPathComponent("computer-use-policy.json")
-        guard let data = try? Data(contentsOf: policyURL),
-              let config = try? JSONDecoder().decode(UserPolicyConfig.self, from: data)
-        else {
-            return PolicyEngine()
+        PolicyEngine(configDir: configDir)
+    }
+
+    /// Current effective user policy snapshot (reloads from disk if file changed).
+    public var userConfig: UserPolicyConfig {
+        switch currentLoadState() {
+        case let .loaded(config, _):
+            return config
+        case .failClosed:
+            return UserPolicyConfig()
         }
-        return PolicyEngine(userConfig: config)
+    }
+
+    /// Returns true when the disk-backed policy file is corrupt, a symlink, or unreadable.
+    public var isFailClosed: Bool {
+        if case .failClosed = currentLoadState() {
+            return true
+        }
+        return false
+    }
+
+    /// Returns true if a bundle ID is blocked by either the hard deny-list or the live user blocklist,
+    /// or fails closed on malformed identifiers (control chars, empty, or > 256 chars).
+    public func isBlocked(bundleId: String) -> Bool {
+        if validateBundleId(bundleId) != nil {
+            return true
+        }
+        let normalized = normalizeBundleId(bundleId)
+        if isHardDenied(bundleId: normalized) || isSensitiveCredentialApp(normalized: normalized) {
+            return true
+        }
+        switch currentLoadState() {
+        case .failClosed:
+            return true
+        case let .loaded(_, blockedSet):
+            return blockedSet.contains(normalized.lowercased())
+        }
     }
 
     /// Evaluates whether a target application/window may be observed.
@@ -137,11 +260,20 @@ public struct PolicyEngine: Sendable {
         windowTitle: String? = nil,
         secureInputActive: Bool = false
     ) -> PolicyDecision {
+        if let invalid = validateBundleId(bundleId) {
+            return invalid
+        }
         let normalized = normalizeBundleId(bundleId)
         if isHardDenied(bundleId: normalized) {
             return .deny(
                 code: "policy_denied",
                 message: "Observation of protected security surface '\(bundleId)' is prohibited."
+            )
+        }
+        if isSystemSettings(bundleId: normalized) {
+            return .deny(
+                code: "policy_denied",
+                message: "Observation of System Settings is prohibited."
             )
         }
         if isSensitiveConsentWindow(bundleId: normalized, windowTitle: windowTitle) {
@@ -156,8 +288,8 @@ public struct PolicyEngine: Sendable {
             // when called via evaluateVisualObservation. For AX observation we still allow non-secret nodes
             // unless the bundle itself is denied.
         }
-        if let sensitiveDenial = checkUserAndSensitivePolicy(normalized: normalized, original: bundleId) {
-            return sensitiveDenial
+        if let denial = checkUserAndSensitivePolicy(normalized: normalized, original: bundleId) {
+            return denial
         }
         return .allow
     }
@@ -235,6 +367,9 @@ public struct PolicyEngine: Sendable {
         focusedSubrole: String? = nil,
         secureInputActive: Bool = false
     ) -> PolicyDecision {
+        if let invalid = validateBundleId(bundleId) {
+            return invalid
+        }
         let normalized = normalizeBundleId(bundleId)
         if isHardDenied(bundleId: normalized) {
             return .deny(
@@ -244,7 +379,7 @@ public struct PolicyEngine: Sendable {
         }
         // System Settings is hard-blocked from synthetic input so agents can never
         // toggle Privacy & Security / TCC switches or click permission approvals.
-        if Self.systemSettingsBundleIDs.contains(normalized) {
+        if isSystemSettings(bundleId: normalized) {
             return .deny(
                 code: "policy_denied",
                 message: "Automated input to System Settings is prohibited; human interaction is required for system preferences and TCC permissions."
@@ -268,8 +403,8 @@ public struct PolicyEngine: Sendable {
                 message: "Input to password/secure text fields (AXSecureTextField) is prohibited."
             )
         }
-        if let sensitiveDenial = checkUserAndSensitivePolicy(normalized: normalized, original: bundleId) {
-            return sensitiveDenial
+        if let denial = checkUserAndSensitivePolicy(normalized: normalized, original: bundleId) {
+            return denial
         }
         return .allow
     }
@@ -285,20 +420,24 @@ public struct PolicyEngine: Sendable {
         return false
     }
 
-    /// Returns true if a bundle ID is unconditionally denied regardless of policy configuration.
+    /// Returns true if a bundle ID is unconditionally denied regardless of policy configuration,
+    /// failing closed on identifiers with control characters or length > 256.
     public func isHardDenied(bundleId: String) -> Bool {
+        if Self.containsForbiddenControlChars(bundleId) || bundleId.count > Self.maxAppIdLength {
+            return true
+        }
         let normalized = normalizeBundleId(bundleId)
+        let lower = normalized.lowercased()
         if Self.hardDeniedBundleIDs.contains(normalized) {
             return true
         }
         for prefix in Self.hardDeniedBundlePrefixes {
-            if normalized.hasPrefix(prefix.lowercased()) || bundleId.hasPrefix(prefix) {
+            if lower.hasPrefix(prefix.lowercased()) || bundleId.hasPrefix(prefix) {
                 return true
             }
         }
-        // Case-insensitive match against hardDeniedBundleIDs
         for denied in Self.hardDeniedBundleIDs {
-            if denied.lowercased() == normalized {
+            if denied.lowercased() == lower {
                 return true
             }
         }
@@ -311,7 +450,7 @@ public struct PolicyEngine: Sendable {
             return false
         }
         let lower = title.lowercased()
-        if Self.systemSettingsBundleIDs.contains(normalizeBundleId(bundleId)) {
+        if isSystemSettings(bundleId: normalizeBundleId(bundleId)) {
             return true
         }
         for keyword in Self.sensitiveSheetKeywords {
@@ -364,37 +503,173 @@ public struct PolicyEngine: Sendable {
         )
     }
 
+    /// Fail closed (`policy_denied`) if an application identifier contains NUL bytes
+    /// or ASCII control characters (`< 0x20` or `0x7F`), is empty, or exceeds 256 chars,
+    /// preventing suffixed IDs such as `"com.apple.securityagent\0"` from bypassing
+    /// the hard deny-list or user blocklist.
+    private func validateBundleId(_ raw: String) -> PolicyDecision? {
+        if Self.containsForbiddenControlChars(raw) {
+            return .deny(
+                code: "policy_denied",
+                message: "Application identifier contains forbidden control characters."
+            )
+        }
+        let normalized = normalizeBundleId(raw)
+        if normalized.isEmpty || raw.count > Self.maxAppIdLength || normalized.count > Self.maxAppIdLength {
+            return .deny(
+                code: "policy_denied",
+                message: "Application identifier is empty or exceeds \(Self.maxAppIdLength) characters."
+            )
+        }
+        return nil
+    }
+
     private func normalizeBundleId(_ id: String) -> String {
         id.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private func checkUserAndSensitivePolicy(normalized: String, original: String) -> PolicyDecision? {
+    private func isSystemSettings(bundleId: String) -> Bool {
+        let lower = bundleId.lowercased()
+        return Self.systemSettingsBundleIDs.contains { $0.lowercased() == lower }
+    }
+
+    private func isSensitiveCredentialApp(normalized: String) -> Bool {
         let lower = normalized.lowercased()
-        let allowedSensitive = Set(userConfig.allowSensitiveApps.map { $0.lowercased() })
-        for prefix in Self.defaultDeniedSensitivePrefixes {
-            if lower.hasPrefix(prefix.lowercased()) && !allowedSensitive.contains(lower) {
-                return .deny(
-                    code: "policy_denied",
-                    message: "Target '\(original)' is a default-denied credential/authenticator app."
-                )
-            }
+        return Self.defaultDeniedSensitivePrefixes.contains { prefix in
+            let lowerPrefix = prefix.lowercased()
+            return lower.hasPrefix(lowerPrefix) || lower == lowerPrefix.trimmingCharacters(in: CharacterSet(charactersIn: "."))
         }
-        let deniedSet = Set(userConfig.deniedApps.map { $0.lowercased() })
-        if deniedSet.contains(lower) {
+    }
+
+    private func checkUserAndSensitivePolicy(normalized: String, original: String) -> PolicyDecision? {
+        if isSensitiveCredentialApp(normalized: normalized) {
             return .deny(
                 code: "policy_denied",
-                message: "Target '\(original)' is blocked by computer-use policy."
+                message: "Target '\(original)' is a protected credential/authenticator app."
             )
         }
-        if userConfig.mode == .allowlist {
-            let allowedSet = Set(userConfig.allowedApps.map { $0.lowercased() })
-            if !allowedSet.contains(lower) {
+        switch currentLoadState() {
+        case let .failClosed(reason):
+            return .deny(
+                code: "policy_denied",
+                message: "Computer-use policy failed closed: \(reason)"
+            )
+        case let .loaded(_, blockedSet):
+            let lower = normalized.lowercased()
+            if blockedSet.contains(lower) {
                 return .deny(
                     code: "policy_denied",
-                    message: "Target '\(original)' is not in the configured allowlist."
+                    message: "Target '\(original)' is blocked by computer-use policy."
                 )
             }
+            return nil
         }
-        return nil
+    }
+
+    private func currentLoadState() -> PolicyLoadState {
+        guard policyFileURL != nil else {
+            return cachedState
+        }
+        lock.lock()
+        defer { lock.unlock() }
+        return reloadIfNeededLocked()
+    }
+
+    private func reloadIfNeededLocked() -> PolicyLoadState {
+        guard let url = policyFileURL else {
+            return cachedState
+        }
+        let path = url.path
+        var st = stat()
+        if lstat(path, &st) != 0 {
+            let err = errno
+            if err == ENOENT {
+                if !cachedMissing {
+                    cachedMissing = true
+                    cachedFingerprint = nil
+                    cachedState = .loaded(config: UserPolicyConfig(), blockedSet: [])
+                }
+                return cachedState
+            }
+            cachedMissing = false
+            cachedFingerprint = nil
+            cachedState = .failClosed(reason: "Unable to stat computer-use-policy.json (errno \(err)).")
+            return cachedState
+        }
+
+        let fileType = st.st_mode & S_IFMT
+        if fileType == S_IFLNK {
+            cachedMissing = false
+            cachedFingerprint = nil
+            cachedState = .failClosed(reason: "computer-use-policy.json must not be a symbolic link.")
+            return cachedState
+        }
+        if fileType != S_IFREG {
+            cachedMissing = false
+            cachedFingerprint = nil
+            cachedState = .failClosed(reason: "computer-use-policy.json must be a regular file.")
+            return cachedState
+        }
+
+        let fingerprint = FileFingerprint(
+            dev: st.st_dev,
+            ino: st.st_ino,
+            size: st.st_size,
+            mtimeSec: st.st_mtimespec.tv_sec,
+            mtimeNsec: st.st_mtimespec.tv_nsec,
+            ctimeSec: st.st_ctimespec.tv_sec,
+            ctimeNsec: st.st_ctimespec.tv_nsec
+        )
+
+        if !cachedMissing, cachedFingerprint == fingerprint {
+            return cachedState
+        }
+
+        // Open with O_NOFOLLOW to prevent TOCTOU symlink swaps between lstat and read.
+        let fd = open(path, O_RDONLY | O_NOFOLLOW)
+        if fd < 0 {
+            let err = errno
+            cachedMissing = false
+            cachedFingerprint = nil
+            cachedState = .failClosed(reason: "Unable to open computer-use-policy.json (errno \(err)).")
+            return cachedState
+        }
+        defer { close(fd) }
+
+        var fdStat = stat()
+        if fstat(fd, &fdStat) != 0 || (fdStat.st_mode & S_IFMT) != S_IFREG {
+            cachedMissing = false
+            cachedFingerprint = nil
+            cachedState = .failClosed(reason: "computer-use-policy.json is not a regular file.")
+            return cachedState
+        }
+
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+        let data: Data
+        do {
+            data = try handle.readToEnd() ?? Data()
+        } catch {
+            cachedMissing = false
+            cachedFingerprint = nil
+            cachedState = .failClosed(reason: "Failed reading computer-use-policy.json.")
+            return cachedState
+        }
+
+        // Require a JSON object root (reject arrays, primitives, empty files) and strict typing.
+        guard !data.isEmpty,
+              let jsonObject = try? JSONSerialization.jsonObject(with: data, options: []),
+              jsonObject is [String: Any],
+              let config = try? JSONDecoder().decode(UserPolicyConfig.self, from: data)
+        else {
+            cachedMissing = false
+            cachedFingerprint = fingerprint
+            cachedState = .failClosed(reason: "computer-use-policy.json is corrupt or invalid JSON.")
+            return cachedState
+        }
+
+        cachedMissing = false
+        cachedFingerprint = fingerprint
+        cachedState = .loaded(config: config, blockedSet: config.normalizedBlockedSet)
+        return cachedState
     }
 }

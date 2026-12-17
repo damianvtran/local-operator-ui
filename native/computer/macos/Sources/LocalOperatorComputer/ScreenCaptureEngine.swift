@@ -161,7 +161,7 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
 
             let blockedApps = shareable.applications.filter { app in
                 app.bundleIdentifier == ComputerProtocol.bundleID
-                    || policy.isHardDenied(bundleId: app.bundleIdentifier)
+                    || policy.isBlocked(bundleId: app.bundleIdentifier)
             }
             filter = SCContentFilter(
                 display: display,

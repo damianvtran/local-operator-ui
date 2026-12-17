@@ -92,6 +92,7 @@ use crate::backend::{
 use crate::diff::RawAxNode;
 use crate::geometry::FrameGeometry;
 use crate::platform::parse_shortcut_chord;
+use crate::platform::resolve::resolve_target;
 use crate::policy::{is_secure_field, validate_launch_app_id};
 use crate::protocol::{
     AppInfo, DisplayInfo, PermissionState, PermissionsSnapshot, Rect, Target, WindowInfo,
@@ -379,26 +380,15 @@ fn enumerate_visible_windows() -> Vec<(HWND, AppInfo)> {
     }
 }
 
+/// Bind `target` to one visible window.
+///
+/// Every decision (which app matches, that a `window_id` must belong to that
+/// app, and the hard policy on the app that was matched) is made by the shared
+/// selector in `platform::resolve`. It is platform-independent so it is compiled
+/// and unit-tested on hosts that cannot build this file; this function only
+/// supplies the window list. Do not add matching logic here.
 fn resolve_target_hwnd(target: &Target) -> Result<(HWND, AppInfo), BackendError> {
-    let windows = enumerate_visible_windows();
-    if let Some(ref wid) = target.window_id {
-        if let Some(found) = windows.iter().find(|(_, info)| {
-            info.windows.iter().any(|w| w.window_id == wid.as_str())
-        }) {
-            return Ok(found.clone());
-        }
-    }
-    let needle = target.app_id.trim().to_ascii_lowercase();
-    if let Some(found) = windows
-        .into_iter()
-        .find(|(_, info)| info.app_id == needle || info.name.to_ascii_lowercase().contains(&needle))
-    {
-        return Ok(found);
-    }
-    Err(BackendError::not_found(
-        "target_not_found",
-        format!("no visible window matched target {:?}", target.app_id),
-    ))
+    resolve_target(enumerate_visible_windows(), target)
 }
 
 fn enumerate_displays() -> Vec<DisplayInfo> {
