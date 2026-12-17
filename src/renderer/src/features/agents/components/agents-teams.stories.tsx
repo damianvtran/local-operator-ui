@@ -338,11 +338,14 @@ const waiting = (
 });
 
 /**
- * Answer the proposal reads over the bridge `installBridge` just put in place,
+ * Answer the proposal reads and decisions over the bridge `installBridge` just put in place,
  * delegating every other op to it. The detail read builds a one-paragraph diff
  * per field, enough for the review panel a Review press opens to draw its card.
  */
-const answerProposals = (proposals: readonly WaitingProposal[]) => {
+const answerProposals = (
+	proposals: readonly WaitingProposal[],
+	staleOnAccept?: string,
+) => {
 	const page = window as unknown as {
 		api: {
 			desktop: { request: (r: DesktopRequest) => Promise<DesktopResponse> };
@@ -353,24 +356,54 @@ const answerProposals = (proposals: readonly WaitingProposal[]) => {
 		status: 200,
 		body: { result },
 	});
+	// Per-mount state: the live mutation and invalidation hooks run unchanged,
+	// but no click can affect another story or a real definition.
+	const records = proposals.map((p) => ({
+		...p,
+		state: p.state as WaitingProposal["state"] | "accepted" | "rejected",
+		changes: p.fields.map((field) => ({
+			field,
+			label: field,
+			before_text: "Be direct and cite sources.",
+			after_text: "Be concise and cite primary sources.",
+			format: "text",
+		})),
+	}));
 	page.api.desktop.request = async (request) => {
 		if (request.op === "profileProposals.list")
-			return ok({ proposals, counts: {} });
-		if (request.op === "profileProposals.get") {
-			const hit = proposals.find(
-				(p) => p.id === (request as { proposalId?: string }).proposalId,
-			);
-			if (!hit) return inner(request);
 			return ok({
-				...hit,
-				changes: hit.fields.map((field) => ({
-					field,
-					label: field,
-					before_text: "Be direct and cite sources.",
-					after_text: "Be concise and cite primary sources.",
-					format: "text",
-				})),
+				proposals: records.filter(
+					(p) => p.state === "pending" || p.state === "stale",
+				),
+				counts: {},
 			});
+		if (
+			request.op === "profileProposals.get" ||
+			request.op === "profileProposals.accept" ||
+			request.op === "profileProposals.reject"
+		) {
+			const hit = records.find((p) => p.id === request.proposalId);
+			if (!hit) return { status: 404, body: {} };
+			if (request.op === "profileProposals.get") return ok(hit);
+			if (
+				request.op === "profileProposals.accept" &&
+				(hit.stale || hit.id === staleOnAccept)
+			) {
+				hit.stale = true;
+				hit.state = "stale";
+				return {
+					status: 409,
+					body: {
+						detail: {
+							code: "profile_proposal_stale",
+							message: "The base changed.",
+						},
+					},
+				};
+			}
+			hit.state =
+				request.op === "profileProposals.accept" ? "accepted" : "rejected";
+			return ok({ proposal: hit });
 		}
 		return inner(request);
 	};
@@ -516,6 +549,8 @@ const Scene: FC<{
 	 * this list; omitted, the capability is off, as in every other frame here.
 	 */
 	proposals?: readonly WaitingProposal[];
+	/** Simulate a base changing between list and accept. */
+	staleOnAccept?: string;
 	/**
 	 * Skill names the library lists. Present, the backend advertises
 	 * `skill_library` and answers `skills.list` from it (a named read for a
@@ -536,6 +571,7 @@ const Scene: FC<{
 	effectiveFails,
 	agentOverrides,
 	proposals,
+	staleOnAccept,
 	skills,
 	frameHeight,
 }) => {
@@ -558,9 +594,16 @@ const Scene: FC<{
 			},
 			effectiveFails,
 		});
-		if (proposals) answerProposals(proposals);
+		if (proposals) answerProposals(proposals, staleOnAccept);
 		if (skills) answerSkills(skills);
-	}, [extraTeams, capabilities, effectiveFails, proposals, skills]);
+	}, [
+		extraTeams,
+		capabilities,
+		effectiveFails,
+		proposals,
+		staleOnAccept,
+		skills,
+	]);
 	return (
 		<div
 			className={cn(
@@ -1327,6 +1370,41 @@ export const PendingMixed: Story = {
 	render: () => (
 		<Scene at="/agents" proposals={MIXED_PROPOSALS}>
 			<HoldShutterUntil done={summaryShows("trend-scout")} />
+		</Scene>
+	),
+};
+
+/** The operator's queue: six teams and two skills, five rows collapsed. */
+const batchSkills = ["research-brief", "summarize"];
+const batch = [
+	...TEAMS.slice(0, 6).map(({ name, label }) =>
+		waiting({ id: `pp_team_${name}`, kind: "team", name, label }),
+	),
+	...batchSkills.map((name) =>
+		waiting({ id: `pp_skill_${name}`, kind: "skill", name, fields: ["body"] }),
+	),
+];
+export const PendingAcceptAll: Story = {
+	parameters: { toastDuration: Number.POSITIVE_INFINITY },
+	render: () => (
+		<Scene at="/agents" proposals={batch} skills={batchSkills}>
+			<HoldShutterUntil done={summaryShows("Content")} />
+		</Scene>
+	),
+};
+
+/** An early conflict must leave one stale card, not stop the remaining seven. */
+export const PendingAcceptAllConflict: Story = {
+	parameters: { toastDuration: Number.POSITIVE_INFINITY },
+	render: () => (
+		<Scene
+			at="/agents"
+			proposals={batch}
+			skills={batchSkills}
+			staleOnAccept="pp_team_content"
+			frameHeight={600}
+		>
+			<HoldShutterUntil done={summaryShows("Content")} />
 		</Scene>
 	),
 };

@@ -14,12 +14,14 @@ import {
 	useAcceptProposal,
 	useProfileProposal,
 	useProfileProposals,
+	useProposalDecisionGuard,
 	useRejectProposal,
 } from "@shared/api/local-operator/profile-proposal-hooks";
 import {
 	PROFILE_PROPOSAL_STALE,
 	type ProfileProposalDetail,
 	type ProfileProposalKind,
+	canBulkAccept,
 	editedAfterBody,
 	proposalsFor,
 } from "@shared/api/local-operator/profile-proposals";
@@ -30,6 +32,7 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { t } from "../../../../../i18n/messages";
+import { useProposalBarrier } from "./proposal-review-guard";
 
 function LoadError({ error, retry }: { error: unknown; retry: () => void }) {
 	return (
@@ -84,6 +87,20 @@ function ProposalCard({
 	const [drafts, setDrafts] = useState<Record<string, string>>({});
 	const [error, setError] = useState<string | null>(null);
 	const [conflict, setConflict] = useState(false);
+	const guard = useProposalDecisionGuard();
+	const unavailable =
+		conflict ||
+		detail.isError ||
+		Boolean(
+			detail.data &&
+				(detail.data.kind !== kind ||
+					detail.data.name !== name ||
+					!canBulkAccept(detail.data)),
+		);
+	useProposalBarrier(
+		id,
+		editing ? "editing" : unavailable ? "unavailable" : null,
+	);
 	const section = useRef<HTMLElement>(null);
 	const heading = useRef<HTMLHeadingElement>(null);
 	const editToggle = useRef<HTMLButtonElement>(null);
@@ -120,9 +137,10 @@ function ProposalCard({
 		proposal.state === "accepted" || proposal.state === "rejected";
 	const stale = conflict || proposal.stale || proposal.state === "stale";
 	const pending = proposal.state === "pending" || proposal.state === "stale";
-	const busy = accept.isPending || reject.isPending;
+	const busy = guard.busy || accept.isPending || reject.isPending;
 	const decide = async (action: "accept" | "reject") => {
-		if (busy || !pending || (action === "accept" && stale)) return;
+		if (busy || guard.isBusy() || !pending || (action === "accept" && stale))
+			return;
 		setError(null);
 		try {
 			const answer =
@@ -283,8 +301,9 @@ function ProposalCard({
 								size="sm"
 								variant="ghost"
 								ref={editToggle}
-								disabled={busy || stale}
+								disabled={busy || (stale && !editing)}
 								onClick={() => {
+									if (guard.isBusy()) return;
 									if (editing) cancelEditing();
 									else {
 										setEditing(true);

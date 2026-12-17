@@ -15,11 +15,21 @@
  * the editor beneath the panel immediately shows what was written (the same
  * cache keys `profile-hooks.ts` / the hub actions invalidate).
  */
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+	type QueryClient,
+	useIsMutating,
+	useMutation,
+	useQuery,
+	useQueryClient,
+} from "@tanstack/react-query";
 import { retryDesktopQuery } from "./backend-error";
 import { desktopResult } from "./desktop-api";
 import {
 	PROFILE_PROPOSAL_POLL_MS,
+	type ProfileProposalDetail,
+	type ProfileProposalList,
+	type ProfileProposalSummary,
+	canBulkAccept,
 	profileProposalAcceptSchema,
 	profileProposalDetailSchema,
 	profileProposalListSchema,
@@ -78,40 +88,107 @@ type AcceptInput = {
 	after?: Record<string, unknown>;
 };
 
+// One decision can affect another proposal's base. Use the query client's
+// synchronous count as well as the rendered state: two presses can arrive
+// before React has painted disabled controls, or across a card remount.
+const decision = { mutationKey: [...profileProposalKeys.all, "decision"] };
+
+export function useProposalDecisionGuard() {
+	const client = useQueryClient();
+	return {
+		busy: useIsMutating(decision) > 0,
+		isBusy: () => client.isMutating(decision) > 0,
+	};
+}
+
+async function acceptProposal(client: QueryClient, { id, after }: AcceptInput) {
+	const answer = profileProposalAcceptSchema.parse(
+		await desktopResult<unknown>({
+			op: "profileProposals.accept",
+			proposalId: id,
+			requestId: crypto.randomUUID(),
+			...(after ? { after } : {}),
+		}),
+	);
+	if (answer.proposal.id === id)
+		client.setQueryData(profileProposalKeys.detail(id), answer.proposal);
+	return answer;
+}
+
+async function refreshAfterAccept(
+	client: QueryClient,
+	proposals: readonly ProfileProposalSummary[],
+) {
+	for (const proposal of proposals) {
+		if (proposal.kind === "skill" && proposal.operation === "create") {
+			// Invalidation joins an in-flight first read with no cached data.
+			// That read can still carry a pre-Accept 404, so discard just this
+			// skill's read before the shared prefix refreshes roster and detail.
+			await client.cancelQueries({
+				queryKey: skillDetailKey(proposal.name),
+				exact: true,
+			});
+		}
+	}
+	for (const key of ["profiles", "teams", "profile", "team", "skills"])
+		void client.invalidateQueries({ queryKey: ["desktop", key] });
+	// Keep competing decisions disabled until the waiting list catches up.
+	await client.invalidateQueries({ queryKey: profileProposalKeys.all });
+}
+
 export function useAcceptProposal() {
 	const client = useQueryClient();
 	return useMutation({
+		...decision,
 		retry: false,
-		mutationFn: async ({ id, after }: AcceptInput) =>
-			profileProposalAcceptSchema.parse(
-				await desktopResult<unknown>({
-					op: "profileProposals.accept",
-					proposalId: id,
-					requestId: crypto.randomUUID(),
-					...(after ? { after } : {}),
-				}),
-			),
-		onSuccess: (answer) => {
-			client.setQueryData(
-				profileProposalKeys.detail(answer.proposal.id),
-				answer.proposal,
-			);
-		},
-		onSettled: async (answer) => {
-			const proposal = answer?.proposal;
-			if (proposal?.kind === "skill" && proposal.operation === "create") {
-				// Invalidation joins an in-flight first read with no cached data.
-				// That read can still carry a pre-Accept 404, so discard just this
-				// skill's read before the shared prefix refreshes roster and detail.
-				await client.cancelQueries({
-					queryKey: skillDetailKey(proposal.name),
-					exact: true,
-				});
+		mutationFn: (input: AcceptInput) => acceptProposal(client, input),
+		onSettled: (answer) =>
+			refreshAfterAccept(client, answer ? [answer.proposal] : []),
+	});
+}
+
+export function useAcceptAllProposals() {
+	const client = useQueryClient();
+	return useMutation({
+		...decision,
+		retry: false,
+		mutationFn: async (snapshot: readonly ProfileProposalSummary[]) => {
+			let accepted = 0;
+			// Serialize in displayed order, newest first. A poll can remove or
+			// disqualify an ID mid-batch, but never extend the operator's consent.
+			for (const { id, kind, name } of snapshot) {
+				const list = client.getQueryData<ProfileProposalList>(
+					profileProposalKeys.list,
+				);
+				const current = list?.proposals.find((p) => p.id === id);
+				const detail = client.getQueryState<ProfileProposalDetail>(
+					profileProposalKeys.detail(id),
+				);
+				if (
+					(list && (!current || !canBulkAccept(current))) ||
+					detail?.status === "error" ||
+					(detail?.data && !canBulkAccept(detail.data))
+				)
+					continue;
+				try {
+					const { proposal } = await acceptProposal(client, { id });
+					// A preview or an unrelated terminal answer isn't a receipt.
+					if (
+						proposal.id === id &&
+						proposal.kind === kind &&
+						proposal.name === name &&
+						proposal.state === "accepted"
+					)
+						accepted++;
+				} catch {
+					// A refusal (including stale), bad reply or lost reply affects only
+					// this ID. Never retry or rebase it; refresh once for the batch.
+				}
 			}
-			void client.invalidateQueries({ queryKey: profileProposalKeys.all });
-			for (const key of ["profiles", "teams", "profile", "team", "skills"])
-				void client.invalidateQueries({ queryKey: ["desktop", key] });
+			return accepted;
 		},
+		onSettled: (_accepted, _error, snapshot) =>
+			refreshAfterAccept(client, snapshot),
 	});
 }
 
@@ -119,6 +196,7 @@ export function useRejectProposal() {
 	const client = useQueryClient();
 	return useMutation({
 		retry: false,
+		...decision,
 		mutationFn: async ({ id, note }: { id: string; note?: string }) =>
 			profileProposalRejectSchema.parse(
 				await desktopResult<unknown>({
@@ -134,8 +212,7 @@ export function useRejectProposal() {
 				answer.proposal,
 			);
 		},
-		onSettled: () => {
-			void client.invalidateQueries({ queryKey: profileProposalKeys.all });
-		},
+		onSettled: () =>
+			client.invalidateQueries({ queryKey: profileProposalKeys.all }),
 	});
 }
