@@ -52,7 +52,7 @@
 	"ui.chat.overview.mcp_cold": "MCP · {count, number} कॉन्फ़िगर",
 	"ui.chat.overview.mcp_issues": "MCP · {count, plural, one {# समस्या} other {# समस्याएँ}}",
 	"ui.chat.overview.console_live": "चल रहा है",
-	"ui.chat.overview.console_unseen": "नया आउटपुट",
+	"ui.chat.overview.console_unseen": "एक कमांड या प्रोसेस पूरा हो गया है। नतीजा देखने के लिए कंसोल खोलें।",
 	"ui.chat.overview.browser_waiting": "{count, plural, one {# स्वीकृति इंतज़ार में} other {# स्वीकृतियाँ इंतज़ार में}}",
 	"ui.chat.overview.open_pr": "{title} की कोड समीक्षा खोलें",
 	"ui.chat.overview.open_file": "{name} खोलें",

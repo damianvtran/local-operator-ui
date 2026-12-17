@@ -37,6 +37,7 @@ import {
 	consoleOpenAction,
 	pickActiveSurface,
 	pickLiveSurface,
+	pickUnreadSurface,
 	surfaceTitle,
 	surfacesForSession,
 } from "../model/console-surfaces";
@@ -205,6 +206,9 @@ export const ConsolePane: FC<ConsolePaneProps> = ({
 	/* The user's own open of this pane, waiting to be answered (see the store's
 	 * `consoleOpenIntent` for why a request is not carried in a prop). */
 	const openIntent = useUiPreferencesStore((state) => state.consoleOpenIntent);
+	const openUnseen = useUiPreferencesStore((state) =>
+		state.consoleOpenIntent === owner ? state.consoleOpenUnseen : null,
+	);
 	const clearOpenIntent = useUiPreferencesStore(
 		(state) => state.clearConsoleOpenIntent,
 	);
@@ -281,9 +285,31 @@ export const ConsolePane: FC<ConsolePaneProps> = ({
 	 * a notice and still closes.
 	 */
 	usePaneNoticeEscape(onClose, sessionId === null && surfaces.length === 0);
+	// The mount read already follows the click. On a mounted pane the watcher
+	// may be ahead of our listing; verify once per gesture without unmounting
+	// a working mirror or redirecting on subsequent background completions.
+	const [verified, setVerified] = useState(openUnseen);
+	useEffect(() => {
+		if (!openUnseen || verified === openUnseen) return;
+		let cancelled = false;
+		void session.refresh().then(() => {
+			if (!cancelled) setVerified(openUnseen);
+		});
+		return () => {
+			cancelled = true;
+		};
+	}, [openUnseen, verified, session.refresh]);
+	const readingResult = openUnseen !== null && verified !== openUnseen;
+	const result = useMemo(
+		() =>
+			openUnseen && !readingResult
+				? pickUnreadSurface(surfaces, openUnseen, owner)
+				: null,
+		[surfaces, openUnseen, readingResult, owner],
+	);
 	const surface = useMemo(
-		() => pickActiveSurface(session.snapshot, owner, stored),
-		[session.snapshot, owner, stored],
+		() => result ?? pickActiveSurface(session.snapshot, owner, stored),
+		[result, session.snapshot, owner, stored],
 	);
 	/** The surface an explicit open may focus instead of the one the lens remembers
 	 * (see `consoleOpenAction`): the most recently active RUNNING surface. */
@@ -705,6 +731,8 @@ export const ConsolePane: FC<ConsolePaneProps> = ({
 	const createFromPress = useCallback(() => {
 		if (pressInFlight.current) return;
 		pressInFlight.current = true;
+		// A later explicit + supersedes a result whose listing is still in flight.
+		if (openUnseen) clearOpenIntent(owner);
 		beginCreate();
 		// The lens at press time: a row the user picks while the create is in flight is
 		// a later, explicit choice, and the landing create must not override it (F-3).
@@ -718,9 +746,22 @@ export const ConsolePane: FC<ConsolePaneProps> = ({
 				pressInFlight.current = false;
 				endCreate();
 			});
-	}, [session.createSurface, stored, beginCreate, endCreate]);
+	}, [
+		session.createSurface,
+		stored,
+		beginCreate,
+		endCreate,
+		openUnseen,
+		clearOpenIntent,
+		owner,
+	]);
 	useEffect(() => {
 		if (showCreated === null) return;
+		if (openUnseen) {
+			// A later result click takes priority over a pending create's lens.
+			setShowCreated(null);
+			return;
+		}
 		/*
 		 * `stored === showCreated.id` is not a later pick (agent review round 2, M-1):
 		 * main broadcasts the state change BEFORE the create's reply, so the hook's
@@ -736,7 +777,7 @@ export const ConsolePane: FC<ConsolePaneProps> = ({
 		setShowCreated(null);
 		setStored(showCreated.id);
 		setFocusRequest((value) => value + 1);
-	}, [showCreated, surfaces, stored, setStored]);
+	}, [showCreated, surfaces, stored, setStored, openUnseen]);
 
 	/*
 	 * The lens follows what is actually shown, and that write is what makes the
@@ -768,9 +809,14 @@ export const ConsolePane: FC<ConsolePaneProps> = ({
 	 * surface all along.
 	 */
 	const [awaitingSurface, setAwaitingSurface] = useState(false);
+	// Repeated output changes the listing object, not which result is on
+	// screen. Only a different surface or completion restarts its dwell.
+	const surfaceId = surface?.surface;
+	const displayedMark = unseen.find(
+		(mark) => mark.sessionId === owner && mark.surface === surfaceId,
+	);
 	useEffect(() => {
-		if (!surface) return;
-		const surfaceId = surface.surface;
+		if (!surfaceId || !displayedMark) return;
 		const clear = () => {
 			/*
 			 * Q-2: NOT WHILE A CREATE OR THE OPEN REQUEST IS IN FLIGHT. The pane's
@@ -800,7 +846,10 @@ export const ConsolePane: FC<ConsolePaneProps> = ({
 				session.snapshot.displayedSurface !== surfaceId
 			)
 				return;
-			if (document.hasFocus() && isConsoleUnseen(unseen, surfaceId))
+			if (
+				document.hasFocus() &&
+				useUiPreferencesStore.getState().consoleUnseen.includes(displayedMark)
+			)
 				clearUnseen(surfaceId);
 		};
 		const timer = setTimeout(clear, 350);
@@ -809,15 +858,6 @@ export const ConsolePane: FC<ConsolePaneProps> = ({
 			clearTimeout(timer);
 			window.removeEventListener("focus", clear);
 		};
-		/*
-		 * `unseen` IS A DEPENDENCY, AND THE BUG IT CLOSES IS THE OPERATOR'S (2026-10-21):
-		 * the watch that writes a mark (`useConsoleAttention`) and this pane both read
-		 * the SAME push, and when the completion is the push - a shell exiting while
-		 * the user is typing into it - the mark was written AFTER this effect's last
-		 * pass and nothing re-ran it. The mark then survived the console's death and an
-		 * open look at its history, which is what the rail carried. Re-running on the
-		 * store's own update clears it on the commit that paints the mark.
-		 */
 	}, [
 		awaitingSurface,
 		clearUnseen,
@@ -825,18 +865,16 @@ export const ConsolePane: FC<ConsolePaneProps> = ({
 		openIntent,
 		session.snapshot.displayedSurface,
 		owner,
-		surface,
-		unseen,
+		surfaceId,
+		displayedMark,
 	]);
 
 	/*
 	 * THE USER'S OPEN, ANSWERED (design 6.1; the operator's report that the pane
 	 * "should not greet you with an empty state and a New console button").
 	 *
-	 * WHAT "OPEN" MEANS: the conversation gets a console if it has none, and the
-	 * caret goes into the terminal either way, because a user who opens a console is
-	 * about to type at it. `consoleOpenAction` holds the decision and its four
-	 * inputs; this effect is the dispatcher and the bookkeeping.
+	 * The gesture follows a completion if the entry was marked. An ordinary
+	 * open still means the user wants a terminal they can type into.
 	 *
 	 * A REQUEST NAMES THE CONVERSATION IT WAS MADE FOR, and only that conversation's pane
 	 * answers it (agent review round 1, F-6): this pane is remounted on a session switch,
@@ -875,17 +913,25 @@ export const ConsolePane: FC<ConsolePaneProps> = ({
 		 * to zero - by which time the created surface is either live (focus branch) or
 		 * not (a retry is the user's, not this effect's).
 		 */
-		if (creating) return;
+		if (creating || readingResult) return;
 		const action = consoleOpenAction({
 			requested: true,
 			loading: session.loading,
 			available,
 			hasLiveSurface: liveSurface !== null,
+			unread: openUnseen !== null,
 		});
 		if (action === "none") {
 			// `available: false` with the read settled is main's own "no console can
 			// exist here" (§15): the pane renders that state, and the request is done.
 			if (!session.loading) clearOpenIntent(owner);
+			return;
+		}
+		if (action === "result") {
+			// The lens already follows the result on this commit. If it vanished,
+			// keep the normal fallback; an ended mirror must not arm a future caret.
+			clearOpenIntent(owner);
+			if (result?.running) setFocusRequest((value) => value + 1);
 			return;
 		}
 		/*
@@ -942,7 +988,8 @@ export const ConsolePane: FC<ConsolePaneProps> = ({
 				})
 				.finally(() => {
 					endCreate();
-					clearOpenIntent(owner);
+					if (!useUiPreferencesStore.getState().consoleOpenUnseen)
+						clearOpenIntent(owner);
 				});
 		} else {
 			/*
@@ -964,6 +1011,9 @@ export const ConsolePane: FC<ConsolePaneProps> = ({
 		}
 	}, [
 		unansweredForThisSession,
+		readingResult,
+		openUnseen,
+		result,
 		owner,
 		session.loading,
 		session.createSurface,
@@ -1733,7 +1783,10 @@ export const ConsolePane: FC<ConsolePaneProps> = ({
 									type="button"
 									role="tab"
 									aria-selected={isActive}
-									onClick={() => setStored(row.surface)}
+									onClick={() => {
+										clearOpenIntent(owner);
+										setStored(row.surface);
+									}}
 									className={cn(
 										"flex h-full min-w-0 items-center gap-1.5 pl-2 pr-1 text-meta",
 									)}

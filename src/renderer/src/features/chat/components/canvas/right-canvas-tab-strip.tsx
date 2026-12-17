@@ -360,6 +360,10 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 		const handleSelectTab = useCallback(
 			(tab: RightCanvasTab) => {
 				activateCanvasTab(conversationId, tab.id);
+				// Selecting an existing tab normally just restores its lens. Only a
+				// marked Console tab is also a request to navigate to a result.
+				if (tab.kind === "console" && hasConsoleUnseen)
+					requestConsoleOpen(effectiveConsoleOwner);
 				if (tab.kind === "browser" && tab.browserTabId !== null) {
 					const numericId = Number(tab.browserTabId);
 					if (Number.isSafeInteger(numericId) && numericId > 0) {
@@ -367,7 +371,14 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 					}
 				}
 			},
-			[activateCanvasTab, conversationId, chrome],
+			[
+				activateCanvasTab,
+				conversationId,
+				chrome,
+				hasConsoleUnseen,
+				requestConsoleOpen,
+				effectiveConsoleOwner,
+			],
 		);
 
 		const closeBrowserTabIds = useCallback(
@@ -644,18 +655,18 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 								aria-hidden="true"
 								className="size-3.5 shrink-0 text-ink-dim"
 							/>
-							{consoleLiveCount > 0 ? (
-								<span
-									aria-hidden="true"
-									className="absolute -end-0.5 -top-0.5 size-1.5 rounded-full bg-accent"
-								/>
-							) : hasConsoleUnseen ? (
+							{hasConsoleUnseen ? (
 								<span
 									aria-hidden="true"
 									className={cn(
 										"absolute -end-0.5 -top-0.5 size-1.5 rounded-full bg-info",
 										consoleUnseenPulsing && "motion-safe:animate-pulse",
 									)}
+								/>
+							) : consoleLiveCount > 0 ? (
+								<span
+									aria-hidden="true"
+									className="absolute -end-0.5 -top-0.5 size-1.5 rounded-full bg-accent"
 								/>
 							) : null}
 						</span>
@@ -854,6 +865,10 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 							liveBrowserTab,
 							liveSubagent,
 						);
+						const consoleHint =
+							tab.kind === "console" && hasConsoleUnseen
+								? t("ui.chat.overview.console_unseen")
+								: undefined;
 						const lockedWidth = lockedWidths?.[tab.id];
 						const useNativeBrowserMenu =
 							tab.kind === "browser" &&
@@ -915,7 +930,10 @@ export const RightCanvasTabStrip: FC<RightCanvasTabStripProps> = memo(
 									aria-selected={isActive}
 									aria-controls={rightCanvasPanelId(tab.id)}
 									tabIndex={isActive ? 0 : -1}
-									title={label}
+									title={consoleHint ?? label}
+									aria-label={
+										consoleHint ? `${label} ${consoleHint}` : undefined
+									}
 									onClick={() => handleSelectTab(tab)}
 									onMouseDown={(event) => {
 										if (event.button === 1) event.preventDefault();

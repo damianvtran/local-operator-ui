@@ -1608,6 +1608,7 @@ function hostWithWindow(options = {}) {
 			return pty;
 		},
 		onReveal: options.onReveal,
+		onChanged: options.onChanged,
 		// The offscreen capture seam (design 13.2/13.3), injected the way the pty is:
 		// a test that wants the offscreen path asserts the HOST's contract with it
 		// without a renderer process, and the real capture view is a live rig's job.
@@ -2061,6 +2062,29 @@ test("a surface that asked not to be retained writes nothing, even when a flush 
 		false,
 	);
 	assert.deepEqual(history.list(), []);
+});
+
+test("a command completion wakes the watcher once and survives the following prompt", async () => {
+	let pushes = 0;
+	const { host, spawned } = hostWithWindow({
+		onChanged: () => {
+			pushes++;
+		},
+	});
+	try {
+		await createSurface(host);
+		pushes = 0;
+		const { pty } = spawned[0];
+		pty.emit("\x1b]133;A\x07\x1b]133;B\x07");
+		assert.equal(pushes, 0);
+		assert.equal(host.state().surfaces[0].last_mark, null);
+		pty.emit("\x1b]133;D;7\x07\x1b]133;A\x07");
+		assert.equal(pushes, 1);
+		assert.equal(host.state().surfaces[0].last_mark.kind, "command-finished");
+		assert.equal(host.state().surfaces[0].last_mark.exitCode, 7);
+	} finally {
+		await host.dispose();
+	}
 });
 
 test("a grid change is broadcast to the renderer, and the frame carries no payload", async () => {

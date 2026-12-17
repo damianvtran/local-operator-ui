@@ -638,8 +638,8 @@ type UiPreferencesState = {
 	 * A CONSUMED-ONCE REQUEST, NOT A PREFERENCE, and it is deliberately excluded
 	 * from persistence below. The console pane opens for four reasons — the user's
 	 * press, a completion banner's click, an agent's `reveal`, and the restored
-	 * preference of an app relaunch — and only the FIRST of them means "I want to run
-	 * a command now". The other three name a surface that already exists (the
+	 * preference of an app relaunch — and only the FIRST can request a new shell.
+	 * The other three name a surface that already exists (the
 	 * banner), are not the user's gesture at all (the reveal), or are the same pane
 	 * the user left open (the restore, and this is the one that would be a bug:
 	 * creating a surface on restore would put a shell in a conversation on every
@@ -660,14 +660,12 @@ type UiPreferencesState = {
 	 */
 	consoleOpenIntent: string | null;
 
-	/**
-	 * Ask the pane to take a user's open of the console: create the first surface if
-	 * that conversation has none, or put the caret in the one it shows.
-	 *
-	 * ONE CALLER: the chat header's console trigger, which is offered only where there
-	 * is a conversation to act on. The banner's click and main's `reveal` push
-	 * deliberately do not call it — see `consoleOpenIntent`.
-	 */
+	/** Capture the dot at press time. A result removed during a listing read must
+	 * never turn a request to read history into consent to spawn a shell. This is
+	 * part of the one-shot intent, not a subscription to future completions. */
+	consoleOpenUnseen: readonly ConsoleUnseenMark[] | null;
+
+	/** Open unread output first, otherwise focus or create a terminal. */
 	requestConsoleOpen: (sessionId: string) => void;
 
 	/** The pane has answered the request FOR THIS CONVERSATION, and only that one. Called
@@ -775,11 +773,9 @@ type UiPreferencesState = {
 	/**
 	 * Surfaces that have finished something the user has not looked at yet.
 	 *
-	 * THE BLIP'S MARK, and it is persisted on purpose (design 12.2): an uncleared
-	 * blip is "a mark on recorded history, not on a live process", so it survives a
-	 * session switch AND an app relaunch. Cleared when the pane is displayed on that
-	 * surface and the window is focused - the same visibility predicate the
-	 * notifier's first rung uses, never "could a banner reach them".
+	 * A mark survives a session switch while the surface still exists. It clears
+	 * when the pane displays the result in the focused window, or when main
+	 * confirms this owner no longer has the surface.
 	 *
 	 * THE SESSION IS PART OF THE MARK, and that is what makes the header's dot
 	 * honest: the trigger lives in ONE conversation's header, so a completion in
@@ -1719,9 +1715,7 @@ export { BROWSER_PANEL_MIN_PX, CONSOLE_PANEL_MIN_PX };
 export interface ConsoleUnseenMark {
 	sessionId: string;
 	surface: string;
-	/** `Date.now()` at the completion. Persisted with the mark, so a relaunch
-	 * restores a RESTING dot rather than a pulse for something that happened before
-	 * the app started. */
+	/** Completion time orders results independently of subsequent output. */
 	at: number;
 }
 
@@ -2238,6 +2232,7 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 			askBarFocusIntent: null,
 			rightSlotRoute: EMPTY_RIGHT_SLOT_ROUTE,
 			consoleOpenIntent: null,
+			consoleOpenUnseen: null,
 			consoleCommandIntent: null,
 			consoleLiveSurface: null,
 			codeReviewReveal: null,
@@ -2420,7 +2415,13 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 			},
 
 			requestConsoleOpen: (sessionId: string) => {
-				set({ consoleOpenIntent: sessionId });
+				const marks = get().consoleUnseen.filter(
+					(mark) => mark.sessionId === sessionId,
+				);
+				set({
+					consoleOpenIntent: sessionId,
+					consoleOpenUnseen: marks.length ? marks : null,
+				});
 			},
 
 			requestConsoleCommand: (intent) => {
@@ -2450,7 +2451,7 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 				// Guarded before `set` so a pane with nothing to answer skips both state
 				// allocation and persist work.
 				if (get().consoleOpenIntent !== sessionId) return;
-				set({ consoleOpenIntent: null });
+				set({ consoleOpenIntent: null, consoleOpenUnseen: null });
 			},
 
 			setConsoleLiveSurface: (sessionId: string | null, count: number) => {
@@ -2466,9 +2467,12 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 
 			markConsoleUnseen: (sessionId: string, surface: string) => {
 				const current = get().consoleUnseen;
-				if (current.some((mark) => mark.surface === surface)) return;
+				// A second command on an unread shell makes it the newest result again.
 				set({
-					consoleUnseen: [...current, { sessionId, surface, at: Date.now() }],
+					consoleUnseen: [
+						...current.filter((mark) => mark.surface !== surface),
+						{ sessionId, surface, at: Date.now() },
+					],
 				});
 			},
 
@@ -2905,6 +2909,7 @@ export function persistedUiPreferences<
 		runPanelReveal?: unknown;
 		codeReviewReveal: unknown;
 		consoleOpenIntent: unknown;
+		consoleOpenUnseen?: unknown;
 		consoleCommandIntent: unknown;
 		consoleLiveSurface: unknown;
 		consoleUnseen?: unknown;
@@ -2925,6 +2930,7 @@ export function persistedUiPreferences<
 	| "runPanelReveal"
 	| "codeReviewReveal"
 	| "consoleOpenIntent"
+	| "consoleOpenUnseen"
 	| "consoleCommandIntent"
 	| "consoleLiveSurface"
 	| "consoleUnseen"
@@ -2941,6 +2947,7 @@ export function persistedUiPreferences<
 		runPanelReveal: _runReveal,
 		codeReviewReveal: _reveal,
 		consoleOpenIntent: _intent,
+		consoleOpenUnseen: _openUnseen,
 		consoleCommandIntent: _commandIntent,
 		consoleLiveSurface: _live,
 		consoleUnseen: _consoleUnseen,

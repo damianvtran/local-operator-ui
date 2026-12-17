@@ -106,6 +106,9 @@ export const OverviewQuickLinks: FC<OverviewQuickLinksProps> = memo(
 		}, [consoleUnseenKey, consoleOwner]);
 		const consoleUnseenPulsing = useConsoleBlipPulse(consoleUnseenMarks);
 		const hasConsoleUnseen = consoleUnseenMarks.length > 0;
+		const consoleHint = hasConsoleUnseen
+			? t("ui.chat.overview.console_unseen")
+			: undefined;
 
 		const canvasDrawn = drawnPane === "canvas";
 		const browserActive = canvasDrawn && activeCanvasTabKind === "browser";
@@ -150,6 +153,12 @@ export const OverviewQuickLinks: FC<OverviewQuickLinksProps> = memo(
 					<button
 						type="button"
 						data-overview-quick-link="console"
+						title={consoleHint}
+						aria-label={
+							consoleHint
+								? `${t("ui.chat.overview.quick.console")} ${consoleHint}`
+								: undefined
+						}
 						onClick={onOpenConsole}
 						className={cn(
 							OVERVIEW_ROW_CLASS,
@@ -171,14 +180,18 @@ export const OverviewQuickLinks: FC<OverviewQuickLinksProps> = memo(
 						{consoleLiveCount > 0 ? (
 							<span
 								className="inline-flex shrink-0 items-center gap-1"
-								title={t("ui.chat.overview.console_live")}
+								title={
+									hasConsoleUnseen
+										? undefined
+										: t("ui.chat.overview.console_live")
+								}
 							>
 								<OverviewCountBadge>{consoleLiveCount}</OverviewCountBadge>
 							</span>
-						) : hasConsoleUnseen ? (
+						) : null}
+						{hasConsoleUnseen ? (
 							<span
-								aria-label={t("ui.chat.overview.console_unseen")}
-								title={t("ui.chat.overview.console_unseen")}
+								aria-hidden="true"
 								className={cn(
 									"size-2 shrink-0 rounded-full bg-info",
 									consoleUnseenPulsing && "motion-safe:animate-pulse",

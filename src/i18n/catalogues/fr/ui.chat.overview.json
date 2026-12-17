@@ -52,7 +52,7 @@
 	"ui.chat.overview.mcp_cold": "{count, plural, one {MCP · {count, number} configuré} many {MCP · {count, number} configurés} other {MCP · {count, number} configurés}}",
 	"ui.chat.overview.mcp_issues": "MCP · {count, plural, one {# problème} many {# de problèmes} other {# problèmes}}",
 	"ui.chat.overview.console_live": "En cours",
-	"ui.chat.overview.console_unseen": "Nouvelle sortie",
+	"ui.chat.overview.console_unseen": "L’exécution d’une commande ou d’un processus est terminée. Ouvrez la Console pour voir le résultat.",
 	"ui.chat.overview.browser_waiting": "{count, plural, one {# approbation en attente} many {# d’approbations en attente} other {# approbations en attente}}",
 	"ui.chat.overview.open_pr": "Ouvrir la revue de code pour {title}",
 	"ui.chat.overview.open_file": "Ouvrir {name}",

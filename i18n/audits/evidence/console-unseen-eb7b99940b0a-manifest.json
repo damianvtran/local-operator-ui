@@ -1,0 +1,168 @@
+{
+  "schema": 1,
+  "date": "2026-12-17",
+  "namespace": "ui.chat.overview",
+  "reviewed_worktree_base": "9ba7019cd4c77129cef11e866ff3cc24469ab7fd",
+  "scope": "Only ui.chat.overview.console_unseen and its English context against 9ba7019cd4c7. Full catalogue hashes; 57 other messages unchanged and not re-audited.",
+  "canonical_evidence_root": "i18n/audits/evidence/<locale>/ui.chat.overview/<audit-id>/",
+  "equivalent_evidence_root": "i18n/receipts/",
+  "mapping": "Each immutable receipt is the audit record. canonical_record is its logical path, not a second copy. Locale suffixes distinguish records from one independent audit session.",
+  "translator": {
+    "agent": "i18n-translator",
+    "session": "c080e01d1626",
+    "model": "openai/gpt-6.3-astra",
+    "date": "2026-12-17",
+    "method": "Direct LLM; no fallback reported. Identity and method supplied in the audit brief."
+  },
+  "auditor": {
+    "agent": "i18n-auditor",
+    "session": "eb7b99940b0a",
+    "model": "openai/gpt-6.3-astra",
+    "date": "2026-12-17",
+    "independent": true,
+    "fallback": "None indicated by the session runtime."
+  },
+  "guide_revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+  "records": [
+    {
+      "locale": "es",
+      "namespace": "ui.chat.overview",
+      "canonical_record": "i18n/audits/evidence/es/ui.chat.overview/eb7b99940b0a-console-unseen-es/record.json",
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.3-astra",
+      "date": "2026-12-17",
+      "result": "clean",
+      "instance": "eb7b99940b0a-console-unseen-es",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "receipt": "i18n/receipts/eb7b99940b0a-console-unseen-es.json",
+      "receipt_sha256": "3a37d196c199080e0e4891eb94d2dbc079eae22138a84e1743cb62ff00faf0d1",
+      "scope": "Only ui.chat.overview.console_unseen and its English context against 9ba7019cd4c7. Full catalogue hashes; 57 other messages unchanged and not re-audited.",
+      "note": "Independent review of the unread Console result description. Receipt map: i18n/audits/evidence/console-unseen-eb7b99940b0a-manifest.json."
+    },
+    {
+      "locale": "fr",
+      "namespace": "ui.chat.overview",
+      "canonical_record": "i18n/audits/evidence/fr/ui.chat.overview/eb7b99940b0a-console-unseen-fr/record.json",
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.3-astra",
+      "date": "2026-12-17",
+      "result": "clean",
+      "instance": "eb7b99940b0a-console-unseen-fr",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "receipt": "i18n/receipts/eb7b99940b0a-console-unseen-fr.json",
+      "receipt_sha256": "f4b20702e016a450238443f33b6a22f6ba7b20a1429804ba7504ec1f58b7ea6a",
+      "scope": "Only ui.chat.overview.console_unseen and its English context against 9ba7019cd4c7. Full catalogue hashes; 57 other messages unchanged and not re-audited.",
+      "note": "Independent review of the unread Console result description. Receipt map: i18n/audits/evidence/console-unseen-eb7b99940b0a-manifest.json."
+    },
+    {
+      "locale": "hi",
+      "namespace": "ui.chat.overview",
+      "canonical_record": "i18n/audits/evidence/hi/ui.chat.overview/eb7b99940b0a-console-unseen-hi/record.json",
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.3-astra",
+      "date": "2026-12-17",
+      "result": "clean",
+      "instance": "eb7b99940b0a-console-unseen-hi",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "receipt": "i18n/receipts/eb7b99940b0a-console-unseen-hi.json",
+      "receipt_sha256": "583645601e7a70a8abe956b40b10806bb081575e05c860cd97458809e920dab4",
+      "scope": "Only ui.chat.overview.console_unseen and its English context against 9ba7019cd4c7. Full catalogue hashes; 57 other messages unchanged and not re-audited.",
+      "note": "Independent review of the unread Console result description. Receipt map: i18n/audits/evidence/console-unseen-eb7b99940b0a-manifest.json."
+    },
+    {
+      "locale": "ru",
+      "namespace": "ui.chat.overview",
+      "canonical_record": "i18n/audits/evidence/ru/ui.chat.overview/eb7b99940b0a-console-unseen-ru/record.json",
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.3-astra",
+      "date": "2026-12-17",
+      "result": "clean",
+      "instance": "eb7b99940b0a-console-unseen-ru",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "receipt": "i18n/receipts/eb7b99940b0a-console-unseen-ru.json",
+      "receipt_sha256": "630195052f15d9edceb80ac9af6ce1070ff6582de1111516def706c299529a45",
+      "scope": "Only ui.chat.overview.console_unseen and its English context against 9ba7019cd4c7. Full catalogue hashes; 57 other messages unchanged and not re-audited.",
+      "note": "Independent review of the unread Console result description. Receipt map: i18n/audits/evidence/console-unseen-eb7b99940b0a-manifest.json."
+    },
+    {
+      "locale": "ur",
+      "namespace": "ui.chat.overview",
+      "canonical_record": "i18n/audits/evidence/ur/ui.chat.overview/eb7b99940b0a-console-unseen-ur/record.json",
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.3-astra",
+      "date": "2026-12-17",
+      "result": "clean",
+      "instance": "eb7b99940b0a-console-unseen-ur",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "receipt": "i18n/receipts/eb7b99940b0a-console-unseen-ur.json",
+      "receipt_sha256": "bf1f55129d1fa20c4fd7eee91b2c8353c3dad330b60aee55490d0808946fbcfe",
+      "scope": "Only ui.chat.overview.console_unseen and its English context against 9ba7019cd4c7. Full catalogue hashes; 57 other messages unchanged and not re-audited.",
+      "note": "Independent review of the unread Console result description. Receipt map: i18n/audits/evidence/console-unseen-eb7b99940b0a-manifest.json."
+    },
+    {
+      "locale": "vi",
+      "namespace": "ui.chat.overview",
+      "canonical_record": "i18n/audits/evidence/vi/ui.chat.overview/eb7b99940b0a-console-unseen-vi/record.json",
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.3-astra",
+      "date": "2026-12-17",
+      "result": "clean",
+      "instance": "eb7b99940b0a-console-unseen-vi",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "receipt": "i18n/receipts/eb7b99940b0a-console-unseen-vi.json",
+      "receipt_sha256": "395862f670f1ac85306a005e9350722b9622ca965b06ebcb2887f8dce4d6f1ff",
+      "scope": "Only ui.chat.overview.console_unseen and its English context against 9ba7019cd4c7. Full catalogue hashes; 57 other messages unchanged and not re-audited.",
+      "note": "Independent review of the unread Console result description. Receipt map: i18n/audits/evidence/console-unseen-eb7b99940b0a-manifest.json."
+    },
+    {
+      "locale": "zh-CN",
+      "namespace": "ui.chat.overview",
+      "canonical_record": "i18n/audits/evidence/zh-CN/ui.chat.overview/eb7b99940b0a-console-unseen-zh-CN/record.json",
+      "agent": "i18n-auditor",
+      "model": "openai/gpt-6.3-astra",
+      "date": "2026-12-17",
+      "result": "clean",
+      "instance": "eb7b99940b0a-console-unseen-zh-CN",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "receipt": "i18n/receipts/eb7b99940b0a-console-unseen-zh-CN.json",
+      "receipt_sha256": "81cae6e103348d3fc925ef6aeb58df1961638eff5f20d53f3e395e359c94f49d",
+      "scope": "Only ui.chat.overview.console_unseen and its English context against 9ba7019cd4c7. Full catalogue hashes; 57 other messages unchanged and not re-audited.",
+      "note": "Independent review of the unread Console result description. Receipt map: i18n/audits/evidence/console-unseen-eb7b99940b0a-manifest.json."
+    }
+  ]
+}
