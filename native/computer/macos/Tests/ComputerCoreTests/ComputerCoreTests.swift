@@ -22,6 +22,8 @@ private final class MockComputerHostHandler: ComputerHostHandler, @unchecked Sen
     var directAckCalls = 0
     var cursorStateCalls = 0
     var lastCursorParams: CursorStateParams?
+    private var actionIntents: [String?] = []
+    var recordedIntents: [String?] { lock.withLock { actionIntents } }
     var restartCalls = 0
     var restartFlushCalls = 0
     var lastRestartRespawnSelf: Bool?
@@ -62,11 +64,13 @@ private final class MockComputerHostHandler: ComputerHostHandler, @unchecked Sen
     }
 
     func handleApps(context: AuthenticatedRequestContext, params: AppsParams) async throws -> AppsResult {
-        AppsResult(apps: [], focusedWindowId: nil)
+        lock.withLock { actionIntents.append(context.cursorIntent) }
+        return AppsResult(apps: [], focusedWindowId: nil)
     }
 
     func handleObserve(context: AuthenticatedRequestContext, params: ObserveParams) async throws -> ObservationResult {
-        ObservationResult(
+        lock.withLock { actionIntents.append(context.cursorIntent) }
+        return ObservationResult(
             observationId: "obs_mock",
             target: params.target,
             capturedAt: 1797350000.0,
@@ -79,6 +83,7 @@ private final class MockComputerHostHandler: ComputerHostHandler, @unchecked Sen
     }
 
     func handleAct(context: AuthenticatedRequestContext, params: ActParams) async throws -> ActionReceipt {
+        lock.withLock { actionIntents.append(context.cursorIntent) }
         let postObs: ObservationResult? = (params.returnDiff == true)
             ? ObservationResult(
                 observationId: "obs_post",
@@ -104,6 +109,7 @@ private final class MockComputerHostHandler: ComputerHostHandler, @unchecked Sen
     }
 
     func handleBatch(context: AuthenticatedRequestContext, params: BatchParams) async throws -> BatchResult {
+        lock.withLock { actionIntents.append(context.cursorIntent) }
         if params.actions.count >= 2 {
             // Simulate partial failure at index 1 to test locked error envelope shape.
             let first = ActionReceipt(
@@ -825,6 +831,56 @@ struct ComputerCoreTests {
     }
 
     // MARK: 7. HTTPServer Auth, Constant-Time Compare, Private Direct-Control Gate, Zero HUD for agent_tool
+
+    @Test("Authenticated loopback action intent is optional, request-scoped and never echoed")
+    func httpCursorIntentMetadata() async throws {
+        let mock = MockComputerHostHandler()
+        let instance = UUID().uuidString
+        let key = DiscoveryStore.generateHexKey()
+        let server = ComputerHTTPServer(
+            instanceId: instance, sessionKey: key, controlKey: DiscoveryStore.generateHexKey(), handler: mock
+        )
+        let port = try await server.start()
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel(); server.stop() }
+        let label = "Selecting résumé"
+        let header = Data(label.utf8).base64EncodedString()
+        let action = #"{"kind":"type","observation_id":"obs_synthetic","text":"private-test-input"}"#
+        let act = #"{"action":\#(action)}"#
+        let cases: [(String, String, String?, String?)] = [
+            ("apps", #"{"operation":"launch","target":{"app_id":"example.synthetic"}}"#, header, label),
+            ("apps", #"{"operation":"list"}"#, header, nil),
+            ("apps", #"{"operation":"focus","target":{"app_id":"example.synthetic"}}"#, header, label),
+            ("observe", #"{"mode":"ax","target":{"app_id":"example.synthetic"}}"#, header, label),
+            ("act", act, header, label),
+            ("act", act, nil, nil),
+            ("act", act, "bad-base64!", nil),
+            ("act", act, Data("no\u{202e}bidi".utf8).base64EncodedString(), nil),
+            ("batch", #"{"actions":[\#(action)]}"#, header, label),
+        ]
+        for (index, row) in cases.enumerated() {
+            let (path, params, encoded, _) = row
+            var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/\(path)")!)
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue(instance, forHTTPHeaderField: ComputerProtocol.instanceHeader)
+            request.setValue(encoded, forHTTPHeaderField: "X-Lop-Cursor-Intent")
+            request.httpBody = Data("""
+            {"proto":1,"request_id":"r\(index)","invocation_source":"agent_tool","session_id":"synthetic","params":\(params)}
+            """.utf8)
+            if index == 0 {
+                let (_, response) = try await session.data(for: request)
+                #expect((response as? HTTPURLResponse)?.statusCode == 401)
+                #expect(mock.recordedIntents.isEmpty)
+            }
+            request.setValue(key, forHTTPHeaderField: ComputerProtocol.keyHeader)
+            let (data, response) = try await session.data(for: request)
+            #expect((response as? HTTPURLResponse)?.statusCode == 200)
+            let text = String(decoding: data, as: UTF8.self)
+            #expect(!text.contains(label) && !text.contains(header) && !text.contains("private-test-input"))
+        }
+        #expect(mock.recordedIntents == cases.map { $0.3 })
+    }
 
     @Test("ComputerHTTPServer enforces constant-time auth, instance pinning, strict JSON, and 403 source_forbidden with zero HUD side effects")
     func httpServerAuthAndSourceForbiddenEnforcesZeroHUD() async throws {

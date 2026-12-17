@@ -111,12 +111,6 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
         }
 
         let shareable = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        let ownPID = ProcessInfo.processInfo.processIdentifier
-        let ownWindows = shareable.windows.filter {
-            $0.owningApplication?.bundleIdentifier == ComputerProtocol.bundleID
-                || $0.owningApplication?.processID == ownPID
-        }
-
         let filter: SCContentFilter
         let logicalBounds: Rect
         let backingScale: Double
@@ -160,7 +154,7 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
             }
 
             let blockedApps = shareable.applications.filter { app in
-                app.bundleIdentifier == ComputerProtocol.bundleID
+                CursorFeedback.isHostApplication(pid: app.processID, bundleID: app.bundleIdentifier)
                     || policy.isBlocked(bundleId: app.bundleIdentifier)
             }
             filter = SCContentFilter(
@@ -168,7 +162,6 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
                 excludingApplications: blockedApps,
                 exceptingWindows: []
             )
-            _ = ownWindows // already excluded via blockedApps
             logicalBounds = Rect(
                 x: Double(display.frame.origin.x),
                 y: Double(display.frame.origin.y),
@@ -465,7 +458,9 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
 
     private func findSCWindow(in content: SCShareableContent, target: Target) -> SCWindow? {
         let appWindows = content.windows.filter { win in
-            win.owningApplication?.bundleIdentifier == target.appId
+            guard let app = win.owningApplication else { return false }
+            return app.bundleIdentifier == target.appId
+                && !CursorFeedback.isHostApplication(pid: app.processID, bundleID: app.bundleIdentifier)
                 && win.windowLayer == 0
                 && win.frame.width >= 10
                 && win.frame.height >= 10

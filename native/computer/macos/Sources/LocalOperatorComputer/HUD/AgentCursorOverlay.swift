@@ -53,7 +53,25 @@ public final class AgentCursorView: NSView {
     private var statusOnly = false
     private var mirrorX = false
     private var mirrorY = false
-    private static let font = NSFont.systemFont(ofSize: 12, weight: .medium)
+    private nonisolated static var font: NSFont { NSFont.systemFont(ofSize: 12, weight: .medium) }
+
+    private nonisolated static func labelInset(_ mode: CursorMode) -> CGFloat {
+        // The two 9pt margins and the glyph slot in drawMicroPill.
+        18 + (mode == .typing ? 16 : (mode == .thinking || mode == .scroll ? 14 : 10))
+    }
+
+    private nonisolated static func textWidth(_ text: String) -> CGFloat {
+        ceil((text as NSString).size(withAttributes: [.font: font]).width)
+    }
+
+    /// Match the actual status-only badge's cap and font, including the progress glyph.
+    /// This is also used for drag samples off main; never create or consult a live view.
+    nonisolated static func appScopedIntent(name: String, intent: String) -> String {
+        let maxWidth = CursorBadgeLayout.rect(at: nil, in: CGRect(origin: .zero, size: canvasSize), width: canvasSize.width).width
+        return CursorFeedback.appScopedIntent(name: name, intent: intent, compose: {
+            L10n.f("cursor.app_intent", $0, $1)
+        }, fits: { textWidth($0) + labelInset(.thinking) <= maxWidth })
+    }
     private var labelWidth: CGFloat = 0
 
     public override var isFlipped: Bool { true }
@@ -95,11 +113,10 @@ public final class AgentCursorView: NSView {
         let text = trimmed?.isEmpty == false ? trimmed : (mode == .typing ? L10n.t("cursor.type") : nil)
         if labelText != text {
             labelText = text
-            labelWidth = ceil(((text ?? "") as NSString).size(withAttributes: [.font: Self.font]).width)
+            labelWidth = Self.textWidth(text ?? "")
         }
         statusOnly = point == nil
-        let leading: CGFloat = mode == .typing ? 16 : (mode == .thinking || mode == .scroll ? 14 : 10)
-        badge = CursorBadgeLayout.rect(at: point, in: screen, width: labelWidth + 18 + leading)
+        badge = CursorBadgeLayout.rect(at: point, in: screen, width: labelWidth + Self.labelInset(mode))
         // Move the transparent canvas, not the desktop hotspot, when a long label
         // needs the space to its left. Keep a margin for the shadow in either direction.
         canvasHotspot.x = max(Self.hotspot.x, ceil(8 - badge.minX))

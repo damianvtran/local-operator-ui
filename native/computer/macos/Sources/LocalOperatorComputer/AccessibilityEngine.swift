@@ -5,6 +5,10 @@ import CoreGraphics
 import Foundation
 import ComputerCore
 
+extension Rect {
+    var cgRect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+}
+
 /// Batched, timeout-bounded, event-invalidated macOS Accessibility (AX) observation and action engine.
 ///
 /// Design highlights:
@@ -384,12 +388,15 @@ public final class AccessibilityEngine: @unchecked Sendable {
 
     // MARK: - AX Actions
 
+    @discardableResult
     public func performAXAction(
         target: Target,
         ref: String,
         operation: AXOperation,
-        value: String?
-    ) throws {
+        value: String?,
+        captureAnchor: Bool = false,
+        beforeDispatch: () throws -> Void = {}
+    ) throws -> CursorAnchor? {
         let windowMeta = findWindowMetadata(target: target)
         let secureEnabled = IsSecureEventInputEnabled()
         if case let .deny(code, msg) = policy.evaluateInput(
@@ -432,6 +439,10 @@ public final class AccessibilityEngine: @unchecked Sendable {
             )
         }
 
+        // Read the exact handle we will act on *after* policy checks. A second ref lookup
+        // races a re-observe; reading only after AXPress can find a replacement tab instead.
+        let anchor = captureAnchor ? cursorAnchor(target: target, element: element, caret: false) : nil
+        try beforeDispatch()
         let err: AXError
         switch operation {
         case .press:
@@ -461,6 +472,10 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 retryable: true
             )
         }
+        // A successful press that moves or removes its own control still gets an app-scoped
+        // receipt, never a stale ripple on the surface that replaced it.
+        guard let anchor, cursorAnchor(target: target, element: element, caret: false) == anchor else { return nil }
+        return anchor
     }
 
     // MARK: - Wait Until Predicates
@@ -572,82 +587,15 @@ public final class AccessibilityEngine: @unchecked Sendable {
         findRunningApp(bundleId: bundleId)?.processIdentifier
     }
 
-    /// Resolves the exact screen-space (top-left Quartz logical) text insertion caret midpoint
-    /// `(midX, midY)` for the focused UI element in `pid` via `kAXSelectedTextRangeAttribute`
-    /// and `kAXBoundsForRangeParameterizedAttribute`, falling back to that focused element's
-    /// midpoint ONLY when caret bounds are unavailable or empty.
-    public func focusedInsertionPoint(pid: pid_t) -> CGPoint? {
-        guard AXIsProcessTrusted() else { return nil }
-        let axApp = AXUIElementCreateApplication(pid)
+    /// Query only the target PID. A system-wide focused element may belong to the operator.
+    func focusedCursorAnchor(target: Target) -> CursorAnchor? {
+        guard let app = findRunningApp(bundleId: target.appId), app.isActive else { return nil }
+        let axApp = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(axApp, 0.2)
         var focusedRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(axApp, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
-              let focusedRef
-        else {
-            return nil
-        }
-        return resolveInsertionPoint(forFocusedElement: focusedRef as! AXUIElement)
-    }
-
-    /// Resolves the exact insertion caret point for `target` (by PID first, then system-wide focused element).
-    public func focusedInsertionPoint(target: Target? = nil) -> CGPoint? {
-        guard AXIsProcessTrusted() else { return nil }
-        if let target, let pid = runningAppPID(bundleId: target.appId),
-           let pt = focusedInsertionPoint(pid: pid)
-        {
-            return pt
-        }
-        let systemWide = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(systemWide, 0.2)
-        var sysFocusedRef: CFTypeRef?
-        if AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &sysFocusedRef) == .success,
-           let sysFocusedRef
-        {
-            return resolveInsertionPoint(forFocusedElement: sysFocusedRef as! AXUIElement)
-        }
-        return nil
-    }
-
-    /// Resolves the screen-space (top-left Quartz logical) center of the currently focused AX element in `pid`.
-    public func focusedElementCenter(pid: pid_t) -> CGPoint? {
-        guard AXIsProcessTrusted() else { return nil }
-        let axApp = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(axApp, 0.2)
-        var focusedRef: CFTypeRef?
-        if AXUIElementCopyAttributeValue(axApp, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
-           let focusedRef,
-           let rect = copyBounds(focusedRef as! AXUIElement),
-           rect.width > 0, rect.height > 0
-        {
-            return CGPoint(x: rect.x + rect.width * 0.5, y: rect.y + rect.height * 0.5)
-        }
-        return nil
-    }
-
-    /// Resolves the screen-space (top-left Quartz logical) center of the currently focused AX element
-    /// so the agent cursor overlay can morph to `.typing` directly over active text inputs.
-    public func focusedElementCenter(target: Target? = nil) -> CGPoint? {
-        guard AXIsProcessTrusted() else { return nil }
-
-        // 1. Try target application's focused element first (most accurate for leased target).
-        if let target, let pid = runningAppPID(bundleId: target.appId),
-           let center = focusedElementCenter(pid: pid)
-        {
-            return center
-        }
-
-        // 2. Fall back to system-wide focused element.
-        let systemWide = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(systemWide, 0.2)
-        var sysFocusedRef: CFTypeRef?
-        if AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &sysFocusedRef) == .success,
-           let sysFocusedRef,
-           let rect = copyBounds(sysFocusedRef as! AXUIElement),
-           rect.width > 0, rect.height > 0
-        {
-            return CGPoint(x: rect.x + rect.width * 0.5, y: rect.y + rect.height * 0.5)
-        }
-        return nil
+              let focusedRef, CFGetTypeID(focusedRef) == AXUIElementGetTypeID() else { return nil }
+        return cursorAnchor(target: target, element: focusedRef as! AXUIElement, caret: true)
     }
 
     private func resolveInsertionPoint(forFocusedElement element: AXUIElement) -> CGPoint? {
@@ -714,20 +662,77 @@ public final class AccessibilityEngine: @unchecked Sendable {
         return cgRect
     }
 
-    /// Resolves the screen-space (top-left Quartz logical) center of a cached AX element ref (`e1`, `e2`, ...)
-    /// so semantic `ax_action` calls can show visual cursor feedback at the target control.
-    public func cachedElementCenter(target: Target, ref: String) -> CGPoint? {
-        guard AXIsProcessTrusted() else { return nil }
-        lock.lock()
-        let element = elementCache[target]?[ref]
-        lock.unlock()
-        guard let element,
-              let rect = copyBounds(element),
-              rect.width > 0, rect.height > 0
-        else {
+    // MARK: - Cursor targeting (no pixels, no activation or input synthesis)
+
+    private func cursorAnchor(target: Target, element: AXUIElement, caret: Bool) -> CursorAnchor? {
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(element, &pid) == .success,
+              let front = NSWorkspace.shared.frontmostApplication,
+              front.processIdentifier == pid, front.bundleIdentifier == target.appId else { return nil }
+        let point = caret ? resolveInsertionPoint(forFocusedElement: element)
+            : CursorCaretGeometry.resolveInsertionPoint(caretBounds: nil, elementBounds: copyBounds(element)?.cgRect)
+        guard let point else { return nil }
+        var windowRef: CFTypeRef?
+        let window: AXUIElement
+        if AXUIElementCopyAttributeValue(element, kAXWindowAttribute as CFString, &windowRef) == .success,
+           let windowRef, CFGetTypeID(windowRef) == AXUIElementGetTypeID() {
+            window = windowRef as! AXUIElement
+        } else if copyStringAttribute(element, attribute: kAXRoleAttribute as CFString) == kAXWindowRole {
+            window = element
+        } else {
             return nil
         }
-        return CGPoint(x: rect.x + rect.width * 0.5, y: rect.y + rect.height * 0.5)
+        guard let bounds = copyBounds(window)?.cgRect,
+              let anchor = cursorAnchor(target: target, point: point, windowBounds: bounds),
+              anchor.window.pid == pid else { return nil }
+        // A control can be clipped or covered even *inside* its window. Check the handle
+        // (or a child label/icon), rather than just the window enclosing its bounds.
+        if !caret && !CFEqual(window, element) {
+            let app = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(app, Self.messagingTimeoutSeconds)
+            var hit: AXUIElement?
+            guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &hit) == .success,
+                  let hit else { return nil }
+            if !CFEqual(hit, element) {
+                var parent: CFTypeRef?
+                guard AXUIElementCopyAttributeValue(hit, kAXParentAttribute as CFString, &parent) == .success,
+                      let parent, CFEqual(parent, element) else { return nil }
+            }
+        }
+        return anchor
+    }
+
+    /// Include foreground layers and sheets from the same PID as occluders. Ignore our own
+    /// click-through cursor, not other apps' panels. No AX or screen recording required.
+    func cursorAnchor(target: Target, point: CGPoint? = nil, windowBounds: CGRect? = nil) -> CursorAnchor? {
+        guard let app = NSWorkspace.shared.frontmostApplication, app.bundleIdentifier == target.appId,
+              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                  as? [[String: Any]] else { return nil }
+        let windows: [CursorWindow] = list.compactMap { row in
+            guard let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+                  let number = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
+                  let layer = (row[kCGWindowLayer as String] as? NSNumber)?.intValue,
+                  (row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue != 0,
+                  !(pid == getpid() && layer == CGWindowLevelForKey(.screenSaverWindow)),
+                  let raw = row[kCGWindowBounds as String] as? NSDictionary else { return nil }
+            var rect = CGRect.zero
+            guard CGRectMakeWithDictionaryRepresentation(raw, &rect) else { return nil }
+            return CursorWindow(pid: pid, id: String(number), bounds: rect, layer: layer)
+        }
+        return CursorAnchor.resolve(
+            pid: app.processIdentifier, frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+            windowID: target.windowId, windowBounds: windowBounds, point: point, windows: windows
+        ) { point in
+            var count: UInt32 = 0
+            var display: CGDirectDisplayID = 0
+            return CGGetDisplaysWithPoint(point, 1, &display, &count) == .success && count != 0
+        }
+    }
+
+    func appScopedIntent(target: Target, label: String) -> String {
+        guard let raw = findRunningApp(bundleId: target.appId)?.localizedName,
+              let name = CursorFeedback.publicLabel(raw), name != target.appId else { return label }
+        return AgentCursorView.appScopedIntent(name: name, intent: label)
     }
 
     /// Locates window metadata (title & bounds) from `CGWindowListCopyWindowInfo` (no AX or Screen Recording needed).

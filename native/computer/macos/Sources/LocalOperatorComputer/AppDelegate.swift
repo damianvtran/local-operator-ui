@@ -105,6 +105,8 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     /// available (`host_voice_routing`); otherwise the press enables capture locally as before.
     private let voiceToggleRouter = HostVoiceToggleRouter()
     private var leaseOriginByLeaseId: [String: InvocationSource] = [:]
+    // Lease-free observations can be in flight when a human takes over or presses Stop.
+    private var cursorEpoch: UInt64 = 0
 
     // Lock-protected hot snapshot for sub-millisecond off-MainActor `/status`.
     private let statusCacheLock = NSLock()
@@ -172,7 +174,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             axEngine: axEngine,
             captureEngine: captureEngine,
             physicalMonitor: physicalMonitor,
-            cursorOverlay: cursorOverlay
+            cursorOverlay: options.isHeadless ? nil : cursorOverlay
         )
         self.hotkeyManager = HotkeyManager(disabledByLaunchFlag: options.disableHotkey)
         self.voiceManager = VoiceCaptureManager()
@@ -608,11 +610,17 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         leaseManager.setRevocationHandler { [weak self] lease, reason in
             guard let self else { return }
             let origin = self.stateLock.withLock {
-                self.leaseOriginByLeaseId.removeValue(forKey: lease.leaseId)
+                self.cursorEpoch &+= 1
+                return self.leaseOriginByLeaseId.removeValue(forKey: lease.leaseId)
             }
 
-            // Human-first safety invariant: hide the agent cursor IMMEDIATELY when any lease ends or yields.
-            self.cursorOverlay.hideImmediately()
+            // Only an explicit successful input release can leave a short visual receipt.
+            // This does not extend input authority, event monitoring or held modifiers.
+            if reason == "released", lease.mode == .input, origin != nil {
+                self.cursorOverlay.finishNormally()
+            } else {
+                self.cursorOverlay.hideImmediately()
+            }
 
             if lease.mode == .stream {
                 self.captureEngine.stopTier2StreamSync()
@@ -624,15 +632,17 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             // U3 isolation invariant: ONLY pause the direct HUD if the interrupted lease
             // actually belonged to `direct_ui`. An `agent_tool` lease interruption MUST NEVER
             // display a paused card on an unrelated direct user task or alter mic state!
-            if reason == "user_interrupted", origin == .directUI {
+            if reason == "user_interrupted", origin == .directUI, self.stateLock.withLock({ self.ready }) {
                 self.handleDirectUIPausedIfActive(stopVoice: false)
             }
         }
 
         // 2. Physical user input monitor -> instant yield (`user_interrupted`), never auto-resume.
         physicalMonitor.setInterruptHandler { [weak self] reason in
-            self?.cursorOverlay.hideImmediately()
-            self?.leaseManager.interruptByUser(reason: reason)
+            guard let self else { return }
+            self.stateLock.withLock { self.cursorEpoch &+= 1 }
+            self.cursorOverlay.hideImmediately()
+            self.leaseManager.interruptByUser(reason: reason)
         }
 
         // 3. Carbon HotkeyManager: toggle/summon pill directly (native user gesture), record delivery, and ⌘. emergency stop.
@@ -776,12 +786,15 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         }
         workspaceObservers.removeAll()
 
+        // Invalidate outstanding input guards before removing the last visual. A queued
+        // drag or slow launch must not repopulate the panel during shutdown.
+        let revoked = leaseManager.interruptByUser(reason: "Computer service shutting down.")
         cursorOverlay.hideImmediately()
         directEventQueue.shutdown()
         voiceToggleRouter.abandonPending()
         voiceManager.disable()
         captureEngine.stopTier2StreamSync()
-        inputEngine.releaseAllHeldInputs()
+        if revoked == nil { inputEngine.releaseAllHeldInputs() } // otherwise handled by the synchronous revocation
         physicalMonitor.stop()
         hotkeyManager.unregisterAll()
         httpServer?.stop()
@@ -893,6 +906,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         voiceManager.setPlaybackSpeaking(false)
 
         // 2. Yield any active desktop lease & tear down capture/held inputs + agent cursor.
+        stateLock.withLock { cursorEpoch &+= 1 }
         cursorOverlay.hideImmediately()
         _ = leaseManager.interruptByUser(reason: reason)
         captureEngine.stopTier2StreamSync()
@@ -1118,33 +1132,72 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     }
 
     public func handleApps(context: AuthenticatedRequestContext, params: AppsParams) async throws -> AppsResult {
-        switch params.operation {
-        case .list:
+        if params.operation == .list {
             return await MainActor.run { axEngine.listApps() }
+        }
+        guard let target = params.target else {
+            throw ComputerAPIError(httpStatus: 400, code: "invalid_params", message: "apps \(params.operation.rawValue) requires a target.")
+        }
+        let lease = try leaseManager.validateActiveLease(
+            leaseId: context.leaseId, sessionId: context.sessionId, requiredMode: .input
+        )
+        let result: AppsResult
+        if params.operation == .focus {
+            result = try await MainActor.run { try axEngine.focusApp(target: target) }
+        } else {
+            result = try await axEngine.launchApp(target: target)
+        }
+        if !options.isHeadless {
+            // The app may not have created a window yet. Announce the accepted action without
+            // waiting, activating anything else, or guessing a screen position in that case.
+            await ensureAppKitBooted()
+            let label = context.cursorIntent ?? L10n.t(params.operation == .focus ? "cursor.focus" : "cursor.launch")
+            await inputEngine.showCursor(
+                mode: .hover, anchor: axEngine.cursorAnchor(target: target), label: label, target: target, lease: lease
+            )
+        }
+        return result
+    }
 
-        case .focus:
-            guard let target = params.target else {
-                throw ComputerAPIError(httpStatus: 400, code: "invalid_params", message: "apps focus requires a target.")
+    /// Observe is ordinarily lease-free. A slow capture or delayed read must never resurface
+    /// after a stop, supersede a newer action, or take over another lease's cursor.
+    private func showReadingCue(
+        context: AuthenticatedRequestContext, target: Target, bounds: Rect?, ticket: CursorReadTicket
+    ) async {
+        guard !options.isHeadless, !Task.isCancelled,
+              ticket.permits(active: leaseManager.currentLease()),
+              axEngine.runningAppPID(bundleId: target.appId) != nil else { return }
+        await ensureAppKitBooted()
+        await MainActor.run {
+            let show: @MainActor @Sendable () -> Void = { [weak self] in
+                guard let self, !Task.isCancelled, !self.cursorOverlay.clickInFlight,
+                      ticket.isCurrent(epoch: self.stateLock.withLock { self.cursorEpoch },
+                                       generation: self.cursorOverlay.stateGeneration),
+                      ticket.permits(active: self.leaseManager.currentLease()),
+                      self.axEngine.runningAppPID(bundleId: target.appId) != nil else { return }
+                let point = self.axEngine.cursorAnchor(target: target, windowBounds: bounds?.cgRect)?.point
+                let label = context.cursorIntent ?? L10n.t("cursor.observe")
+                let text = point == nil ? self.axEngine.appScopedIntent(target: target, label: label) : label
+                self.cursorOverlay.showAction(mode: .thinking, at: point, label: text) { [weak self] in
+                    guard let self else { return false }
+                    return self.stateLock.withLock { self.ready && self.cursorEpoch == ticket.epoch }
+                }
             }
-            _ = try leaseManager.validateActiveLease(leaseId: context.leaseId, sessionId: context.sessionId, requiredMode: .input)
-            return try await MainActor.run { try axEngine.focusApp(target: target) }
-
-        case .launch:
-            guard let target = params.target else {
-                throw ComputerAPIError(httpStatus: 400, code: "invalid_params", message: "apps launch requires a target.")
+            if cursorOverlay.clickInFlight {
+                // One nonblocking handoff, never a replay queue. CursorMotion bounds travel
+                // at 150ms and the longest (double-click) burst at 460ms, including its ring.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15 + 0.46, execute: show)
+            } else {
+                show()
             }
-            _ = try leaseManager.validateActiveLease(leaseId: context.leaseId, sessionId: context.sessionId, requiredMode: .input)
-            return try await axEngine.launchApp(target: target)
         }
     }
 
     public func handleObserve(context: AuthenticatedRequestContext, params: ObserveParams) async throws -> ObservationResult {
-        // When a lease is active and the cursor is already visible, subtly transition to `.thinking`
-        // without ever popping up unrequested outside an active lease!
-        if leaseManager.currentLease() != nil {
-            cursorOverlay.transitionToThinkingIfVisible()
-        }
-
+        // Claim the latest read before policy checks, so a failed/denied read also supersedes
+        // any older deferred cue. An actual read is only announced after success.
+        let epoch = stateLock.withLock { cursorEpoch &+= 1; return cursorEpoch }
+        let ticket = CursorReadTicket(context: context, epoch: epoch, generation: cursorOverlay.stateGeneration)
         let obsId = "obs_\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16).lowercased())"
         let now = Date().timeIntervalSince1970
         let secureActive = IsSecureEventInputEnabled()
@@ -1160,6 +1213,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 maxDepth: params.maxDepth,
                 lineBudget: params.lineBudget
             )
+            await showReadingCue(context: context, target: params.target, bounds: axRes.windowBounds, ticket: ticket)
             return ObservationResult(
                 observationId: obsId,
                 target: params.target,
@@ -1178,6 +1232,12 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 target: params.target,
                 windowScoped: (params.mode == .windowScreenshot),
                 scale: params.scale
+            )
+            // Emit only after the frame is packaged. A display capture's bounds describe
+            // the display, not the target window, so never aim at the display midpoint.
+            await showReadingCue(
+                context: context, target: params.target,
+                bounds: params.mode == .windowScreenshot ? captured.windowBounds : nil, ticket: ticket
             )
             return ObservationResult(
                 observationId: obsId,
@@ -1252,6 +1312,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 ttlSeconds: params.ttlSeconds
             )
             stateLock.withLock {
+                cursorEpoch &+= 1
                 leaseOriginByLeaseId[lease.leaseId] = context.invocationSource
             }
 
@@ -1261,6 +1322,8 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                     let emergencyOutcome = hotkeyManager.setEmergencyStopActive(true)
                     if emergencyOutcome.status != .registered {
                         physicalMonitor.setLeaseActive(false)
+                        // Setup rollback uses the same release API but is not normal completion.
+                        _ = stateLock.withLock { leaseOriginByLeaseId.removeValue(forKey: lease.leaseId) }
                         _ = try? leaseManager.release(leaseId: lease.leaseId, sessionId: context.sessionId)
                         throw ComputerAPIError(
                             httpStatus: 503,
