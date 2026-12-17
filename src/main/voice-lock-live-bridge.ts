@@ -39,6 +39,7 @@ const DEFAULT_WS_OPEN_TIMEOUT_MS = 5_000;
 const DEFAULT_FLUSH_DRAIN_MS = 1_200;
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 25_000;
 const TRAILING_SLASH_RE = /\/+$/;
+const ERROR_CODE_PREFIX_RE = /^[a-z0-9_]+$/;
 
 export type VoiceStreamFrameType =
 	| typeof VOICE_STREAM_FRAME_PCM16
@@ -463,6 +464,7 @@ export class VoiceLockLiveBridge {
 	private lastCompanionKeepaliveAtMs: number | null = null;
 	private stopping = false;
 	private closedNotified = false;
+	private settledOutcome: VoiceLockLiveClosedOutcome | null = null;
 	private closedResolve:
 		| ((outcome: VoiceLockLiveClosedOutcome) => void)
 		| null = null;
@@ -569,9 +571,19 @@ export class VoiceLockLiveBridge {
 			}, this.wsOpenTimeoutMs);
 			openTimer.unref?.();
 
+			// If stop() runs concurrently while the WS handshake is still CONNECTING,
+			// settle start() promptly with the normal close outcome rather than waiting
+			// for the handshake timeout or a synthetic 1006 transport drop.
+			void this.closedPromise.then((outcome) => {
+				settle({ ok: false, outcome });
+			});
+
 			ws.addEventListener(
 				"open",
 				() => {
+					if (this.closedNotified || this.stopping) {
+						return;
+					}
 					opened = true;
 					this.armPingTimer(DEFAULT_HEARTBEAT_INTERVAL_MS);
 					settle({ ok: true });
@@ -625,19 +637,31 @@ export class VoiceLockLiveBridge {
 			response = await this.openCompanionStream(streamController.signal);
 		} catch (error) {
 			this.streamController = null;
-			if (this.closedNotified) {
+			if (this.closedNotified || this.stopping) {
 				const outcome = await this.closedPromise;
 				return { ok: false, outcome };
 			}
+			this.stopping = true;
+			this.clearPingTimer();
 			this.closeWsQuietly(
 				VOICE_LOCK_LIVE_NORMAL_CLOSE_CODE,
 				"companion_failed",
 			);
+			this.finalizeClosed(
+				VOICE_LOCK_LIVE_NORMAL_CLOSE_CODE,
+				"companion_failed",
+			);
+			const rawMessage = error instanceof Error ? error.message : String(error);
+			const colonIdx = rawMessage.indexOf(": ");
+			const prefixCode =
+				colonIdx > 0 && ERROR_CODE_PREFIX_RE.test(rawMessage.slice(0, colonIdx))
+					? rawMessage.slice(0, colonIdx)
+					: null;
 			return {
 				ok: false,
 				companionError: {
-					code: "host_unavailable",
-					message: error instanceof Error ? error.message : String(error),
+					code: prefixCode ?? "host_unavailable",
+					message: prefixCode ? rawMessage.slice(colonIdx + 2) : rawMessage,
 				},
 			};
 		}
@@ -657,14 +681,22 @@ export class VoiceLockLiveBridge {
 			const payload = (await response.json().catch(() => ({}))) as {
 				error?: { code?: string; message?: string };
 			};
+			this.stopping = true;
+			this.clearPingTimer();
 			this.closeWsQuietly(
+				VOICE_LOCK_LIVE_NORMAL_CLOSE_CODE,
+				"companion_refused",
+			);
+			this.finalizeClosed(
 				VOICE_LOCK_LIVE_NORMAL_CLOSE_CODE,
 				"companion_refused",
 			);
 			return {
 				ok: false,
 				companionError: {
-					code: payload.error?.code ?? "voice_stream_failed",
+					code:
+						payload.error?.code ??
+						(response.ok ? "voice_stream_failed" : `http_${response.status}`),
 					message:
 						payload.error?.message ??
 						`Companion /voice/stream returned HTTP ${response.status}`, // i18n: ignore main-process diagnostic
@@ -787,6 +819,26 @@ export class VoiceLockLiveBridge {
 		// billing settles promptly without leaving a dangling socket.
 		if (cleanEof && !this.stopping && !this.closedNotified) {
 			void this.stop({ flush: true, flushDrainMs: this.defaultFlushDrainMs });
+			return;
+		}
+
+		// Fail closed on unexpected /voice/stream read/decode errors or abrupt companion TCP
+		// drops: cancel any remaining body, stop keepalive pings, close the daemon WS so the
+		// hub releases the live-stream slot/billing reservation immediately, and emit 1006 so
+		// ComputerHostManager disables the companion mic and surfaces a fail-closed notice.
+		if (
+			!cleanEof &&
+			!signal.aborted &&
+			!this.stopping &&
+			!this.closedNotified
+		) {
+			void body.cancel().catch(() => {});
+			this.clearPingTimer();
+			this.closeWsQuietly(
+				VOICE_LOCK_LIVE_NORMAL_CLOSE_CODE,
+				"companion_stream_error",
+			);
+			this.finalizeClosed(1006, "companion_stream_error");
 		}
 	}
 
@@ -1075,20 +1127,8 @@ export class VoiceLockLiveBridge {
 		rawCloseCode: number,
 		reason: string | null,
 	): VoiceLockLiveClosedOutcome {
-		if (this.closedNotified) {
-			const effectiveCode =
-				rawCloseCode === 1005 && this.lastSessionClosed?.closeCode
-					? this.lastSessionClosed.closeCode
-					: rawCloseCode;
-			const fallbackToStageA =
-				!this.stopping && isStageAFallbackCloseCode(effectiveCode);
-			return {
-				closeCode: effectiveCode,
-				reason: this.lastSessionClosed?.reason ?? reason,
-				fallbackToStageA,
-				normal:
-					this.stopping || effectiveCode === VOICE_LOCK_LIVE_NORMAL_CLOSE_CODE,
-			};
+		if (this.closedNotified && this.settledOutcome) {
+			return this.settledOutcome;
 		}
 		this.closedNotified = true;
 		this.clearPingTimer();
@@ -1106,8 +1146,15 @@ export class VoiceLockLiveBridge {
 		const normal =
 			this.stopping || effectiveCode === VOICE_LOCK_LIVE_NORMAL_CLOSE_CODE;
 		// CRITICAL FAIL-CLOSED RULE: `4501` is the ONLY close code permitting Stage A fallback.
+		// Defense-in-depth: when the daemon delivered an explicit `session.closed` frame,
+		// also require `fallback === "stage_a"` so `fallback: null` can never fall back.
+		const fallbackAllowedBySessionClosed =
+			this.lastSessionClosed === null ||
+			this.lastSessionClosed.fallback === "stage_a";
 		const fallbackToStageA =
-			!this.stopping && isStageAFallbackCloseCode(effectiveCode);
+			!this.stopping &&
+			isStageAFallbackCloseCode(effectiveCode) &&
+			fallbackAllowedBySessionClosed;
 
 		const outcome: VoiceLockLiveClosedOutcome = {
 			closeCode: effectiveCode,
@@ -1115,6 +1162,7 @@ export class VoiceLockLiveBridge {
 			fallbackToStageA,
 			normal,
 		};
+		this.settledOutcome = outcome;
 		this.closedResolve?.(outcome);
 		try {
 			this.onClosed?.(outcome);

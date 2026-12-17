@@ -2629,6 +2629,26 @@ struct ComputerCoreTests {
         backend.pushPCM(silence1s + speech500ms + silence1s)
         #expect(utterances.values().count == 1)
 
+        // MINOR-1 regression: switching bindingId while remaining in streamMode == true MUST finish
+        // binding A's active stream subscriber so binding B's reset sample offsets never leak into A.
+        let streamA = try coordinator.openVoiceStream(bindingId: "b-stream-a")
+        let collectA = Task { () -> [Data] in
+            var frames: [Data] = []
+            for await frame in streamA {
+                frames.append(frame)
+            }
+            return frames
+        }
+        backend.pushPCM(speech500ms)
+        try coordinator.enable(bindingId: "b-stream-b", streamMode: true)
+        let framesA = await collectA.value
+        #expect(!framesA.isEmpty, "Binding A stream should receive its own frames before finishing on binding switch")
+        #expect(coordinator.isListening == true)
+        #expect(coordinator.isStreamMode == true)
+        // Push binding B speech after the switch; binding A's stream already finished above,
+        // so binding B's reset sample offsets can never leak into binding A.
+        backend.pushPCM(speech500ms)
+
         coordinator.disable()
     }
 }

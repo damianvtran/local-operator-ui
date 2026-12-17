@@ -255,9 +255,11 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
                 let prevVad = activeStreamMode ? streamVadEngine : vadEngine
                 wasInSpeech = prevVad.isInSpeech
                 stateCb = onSpeechStateChanged
-                if activeStreamMode && !streamMode {
-                    // Switching seamlessly to Stage A per-utterance mode (e.g. after daemon 4501):
-                    // keep AVAudioEngine running without mic flicker, but close any active stream cleanly.
+                if activeStreamMode && (!streamMode || activeBindingId != bindingId) {
+                    // Finish any active stream subscriber when leaving stream mode (e.g.
+                    // daemon 4501 Stage A fallback) OR switching bindingId while staying in
+                    // stream mode so binding B's reset sample offsets can never leak into
+                    // binding A's open /voice/stream HTTP response.
                     streamToFinish = activeStreamSubscriber?.continuation
                     activeStreamSubscriber = nil
                 }

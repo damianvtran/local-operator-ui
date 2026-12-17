@@ -2768,7 +2768,10 @@ export class ComputerHostManager {
 				stream_mode: true,
 			},
 		};
-		const res = await this.fetchImpl(
+		// Return non-OK HTTP responses directly so VoiceLockLiveBridge.start() preserves
+		// structured companion error codes (e.g. `409 calibration_in_progress`, `403 source_forbidden`)
+		// instead of collapsing them into `host_unavailable`.
+		return await this.fetchImpl(
 			`http://127.0.0.1:${record.port}/voice/stream`,
 			{
 				method: "POST",
@@ -2782,17 +2785,6 @@ export class ComputerHostManager {
 				signal,
 			},
 		);
-		if (!res.ok) {
-			const payload = (await res.json().catch(() => ({}))) as {
-				error?: { code?: string; message?: string };
-			};
-			const code = payload.error?.code ?? `http_${res.status}`;
-			const msg =
-				payload.error?.message ??
-				`Companion /voice/stream returned HTTP ${res.status}`;
-			throw new Error(`${code}: ${msg}`);
-		}
-		return res;
 	}
 
 	private async startVoiceLiveSession(params: {
@@ -2875,12 +2867,20 @@ export class ComputerHostManager {
 				this.voiceLockLiveCue = null;
 			}
 			if ("companionError" in startRes) {
-				this.voiceLockLiveMode = "idle";
+				if (this.voiceLockLiveBridge === null) {
+					this.voiceLockLiveMode = "idle";
+				}
 				throw new Error(
 					`${startRes.companionError.code}: ${startRes.companionError.message}`,
 				);
 			}
 			const outcome = startRes.outcome;
+			if (outcome.normal) {
+				if (this.voiceLockLiveBridge === null) {
+					this.voiceLockLiveMode = "idle";
+				}
+				return { enabled: false, sessionId: null };
+			}
 			if (
 				outcome.fallbackToStageA &&
 				outcome.closeCode === VOICE_LOCK_LIVE_STAGE_A_FALLBACK_CODE
@@ -3071,17 +3071,29 @@ export class ComputerHostManager {
 		disableCompanion?: () => Promise<void>;
 	}): Promise<void> {
 		const bridge = this.voiceLockLiveBridge;
-		this.voiceLockLiveBridge = null;
-		this.voiceLockLiveCue = null;
 		if (!bridge) {
+			this.voiceLockLiveCue = null;
 			return;
 		}
-		await bridge.stop({
-			flush: options.flush,
-			disableCompanion: options.disableCompanion,
-		});
-		if (this.voiceLockLiveMode === "live") {
-			this.voiceLockLiveMode = "idle";
+		this.voiceLockLiveCue = null;
+		// Keep `this.voiceLockLiveBridge === bridge` while `bridge.stop()` awaits the
+		// `session.flush` drain window so final flushed `transcript.admitted` and
+		// `transcript.refused` frames are delivered instead of silently dropped.
+		try {
+			await bridge.stop({
+				flush: options.flush,
+				disableCompanion: options.disableCompanion,
+			});
+		} finally {
+			if (this.voiceLockLiveBridge === bridge) {
+				this.voiceLockLiveBridge = null;
+			}
+			if (
+				this.voiceLockLiveMode === "live" &&
+				this.voiceLockLiveBridge === null
+			) {
+				this.voiceLockLiveMode = "idle";
+			}
 		}
 	}
 
@@ -3096,8 +3108,11 @@ export class ComputerHostManager {
 	}
 
 	async hideHud(bindingId: string): Promise<{ visible: boolean }> {
+		// Dismissing the HUD cancels active voice interaction: tear down the live WS bridge
+		// immediately (`flush: false`, <1 ms) instead of blocking `/hud/hide` and keeping the
+		// companion mic open for a 1,200 ms `session.flush` drain window.
 		if (this.voiceLockLiveBridge?.bindingId === bindingId) {
-			await this.stopVoiceLiveBridge({ flush: true });
+			await this.stopVoiceLiveBridge({ flush: false });
 		}
 		this.bindingSessions.delete(bindingId);
 		this.pendingBinds.delete(bindingId);

@@ -612,13 +612,14 @@ public final class ComputerHTTPServer: @unchecked Sendable {
             self.watchStreamDisconnect(on: wrapper)
 
             let keepAliveNs = UInt64(max(1.0, streamResp.keepAliveIntervalSeconds) * 1_000_000_000.0)
-            let keepAliveTask = Task { [weak wrapper] in
+            let keepAliveTask = Task { [weak self, weak wrapper] in
                 while !Task.isCancelled {
                     try? await Task.sleep(nanoseconds: keepAliveNs)
                     guard !Task.isCancelled, let wrapper, !wrapper.isClosed else { break }
                     let nowMs = Int64((Date().timeIntervalSince1970 * 1000.0).rounded())
                     let frame = VoiceStreamWireCodec.encodeKeepalive(timestampMs: nowMs)
                     if !(await writer.writeFrameChunk(frame)) {
+                        self?.releaseConnection(wrapper)
                         break
                     }
                 }
