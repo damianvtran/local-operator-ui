@@ -1,8 +1,5 @@
 {
-	"ui.computer.permissions.approve_and_setup": "Одобрить и настроить разрешения",
-	"ui.computer.permissions.approve_only": "Одобрить",
 	"ui.computer.permissions.card_title_default": "Разрешения Local Operator Computer",
-	"ui.computer.permissions.card_title_for_app": "Разрешить Local Operator Computer в {target}",
 	"ui.computer.permissions.error_generic": "Сейчас не удалось одобрить разрешения.",
 	"ui.computer.permissions.error_guide_failed": "Сейчас не удалось открыть инструкцию по настройке. Попробуйте открыть её снова или предоставьте разрешение в системных настройках.",
 	"ui.computer.permissions.error_hard_denied": "Доступ к этому системному приложению или приложению для учётных данных заблокирован в целях безопасности.",
@@ -14,8 +11,6 @@
 	"ui.computer.permissions.name.screen_recording": "Запись экрана",
 	"ui.computer.permissions.ready_message": "Готово — Local Operator Computer включён",
 	"ui.computer.permissions.reopen_guide": "Снова открыть инструкцию по настройке",
-	"ui.computer.permissions.scope_persistent": "После одобрения Local Operator Computer сможет работать в {target} в этой и следующих сессиях, пока вы не отзовёте разрешение в настройках.",
-	"ui.computer.permissions.scope_session": "После одобрения Local Operator Computer сможет работать в {target} только в этой сессии.",
 	"ui.computer.permissions.setup_only": "Настроить разрешения",
 	"ui.computer.permissions.status_granted": "Предоставлено",
 	"ui.computer.permissions.status_missing": "Требуется",

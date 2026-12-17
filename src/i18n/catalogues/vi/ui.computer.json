@@ -1,8 +1,5 @@
 {
-	"ui.computer.permissions.approve_and_setup": "Phê duyệt và thiết lập quyền",
-	"ui.computer.permissions.approve_only": "Phê duyệt",
 	"ui.computer.permissions.card_title_default": "Quyền của Local Operator Computer",
-	"ui.computer.permissions.card_title_for_app": "Cho phép Local Operator Computer trong {target}",
 	"ui.computer.permissions.error_generic": "Hiện không thể phê duyệt quyền.",
 	"ui.computer.permissions.error_guide_failed": "Hiện không thể mở hướng dẫn cài đặt. Thử mở lại hoặc bật quyền trong phần cài đặt hệ thống.",
 	"ui.computer.permissions.error_hard_denied": "Quyền truy cập vào ứng dụng hệ thống hoặc ứng dụng thông tin xác thực này bị chặn để đảm bảo an toàn.",
@@ -14,8 +11,6 @@
 	"ui.computer.permissions.name.screen_recording": "Ghi màn hình",
 	"ui.computer.permissions.ready_message": "Sẵn sàng — Local Operator Computer đã được bật",
 	"ui.computer.permissions.reopen_guide": "Mở lại hướng dẫn cài đặt",
-	"ui.computer.permissions.scope_persistent": "Khi phê duyệt, bạn cho phép Local Operator Computer thao tác trong {target} ở phiên này và các phiên sau cho đến khi bạn thu hồi quyền trong Cài đặt.",
-	"ui.computer.permissions.scope_session": "Khi phê duyệt, bạn chỉ cho phép Local Operator Computer thao tác trong {target} ở phiên này.",
 	"ui.computer.permissions.setup_only": "Thiết lập quyền",
 	"ui.computer.permissions.status_granted": "Đã cấp",
 	"ui.computer.permissions.status_missing": "Cần cấp",

@@ -1,18 +1,20 @@
 #!/usr/bin/env node
 /**
- * Targeted regression tests for Electron/Renderer Computer Permission Handoff:
+ * Targeted regression tests for Electron/Renderer Computer Permission Handoff
+ * (blanket access model — OS permissions only, zero per-app approvals):
  * - D1: Bounded typed `permission_handoff` preserved across BOTH live
  *   `applyEvent` (tool_execution_start -> tool_execution_end) AND cold
- *   `applyHistoryPage` for core #5337 `permission_denied` + approvable
- *   `policy_denied` receipts, while rejecting non-approvable refusals,
- *   foreign tools, non-error calls, invalid reasons, and oversized payloads.
- * - D2: Target app identity (never replaced by task/action label) and explicit
- *   persistent vs session scope disclosure separate from OS permission setup,
- *   including when OS permissions are already granted.
+ *   `applyHistoryPage` for `permission_denied` (`os_permission_missing`)
+ *   receipts, while rejecting legacy `policy_denied` / `app_approval_required`,
+ *   hard-denied surfaces, generic errors, foreign tools, non-errors, invalid
+ *   reasons, and oversized payloads.
+ * - D2: OS-only card rendering (heading, optional task/action context, blanket
+ *   access OS setup copy, permission badges, Ready state, zero per-app approval
+ *   copy/scope/CTA) and narrow-viewport wrapping (`min-w-0`,
+ *   `[overflow-wrap:anywhere]`).
  * - D3: Card state machine transitions — error clearing on retry and Ready,
  *   honoring `guideOpened: false` (guide-unavailable panel + working Re-open),
  *   platform/permission drag gating, and explicit 403/5xx/offline error copy.
- * - D5: Narrow-viewport wrapping (`min-w-0`, `[overflow-wrap:anywhere]`).
  * - D6: Re-open button `min-h-6` (>= 24 px) and polite `aria-live="polite"`
  *   waiting -> ready announcements.
  */
@@ -119,7 +121,7 @@ async function loadBundle() {
 const mod = await loadBundle();
 await mod.setLocale("en");
 
-// Exact core #5337 `local_operator/computer_use/tool.py::_error_result` wire shapes.
+// Core `local_operator/computer_use/tool.py::_error_result` OS-permission handoff shape.
 const CORE_PERMISSION_DENIED_DETAILS = {
 	ok: false,
 	code: "permission_denied",
@@ -131,14 +133,14 @@ const CORE_PERMISSION_DENIED_DETAILS = {
 		missing_permissions: ["accessibility"],
 		app_id: "com.apple.TextEdit",
 		session_id: "sess-handoff-1",
-		approve_and_guide_route:
-			"/v1/desktop/computer/permissions/approve-and-guide",
+		guide_route: "/v1/desktop/computer/permissions/guide",
 		wizard_command: "lop permissions wizard",
 		can_resume_after_grant: true,
 	},
 };
 
-const CORE_POLICY_DENIED_APPROVABLE_DETAILS = {
+// Legacy per-app approval payload MUST be rejected under the blanket access model.
+const LEGACY_POLICY_DENIED_APP_APPROVAL_DETAILS = {
 	ok: false,
 	code: "policy_denied",
 	message: "App com.apple.TextEdit requires operator approval.",
@@ -149,9 +151,6 @@ const CORE_POLICY_DENIED_APPROVABLE_DETAILS = {
 		missing_permissions: [],
 		app_id: "com.apple.TextEdit",
 		session_id: "sess-handoff-1",
-		approve_and_guide_route:
-			"/v1/desktop/computer/permissions/approve-and-guide",
-		wizard_command: "lop permissions wizard",
 		can_resume_after_grant: true,
 	},
 };
@@ -228,7 +227,7 @@ function reduceLiveToolEnd(toolName, callId, details, isError = true) {
 	return state;
 }
 
-test("D1: preserves bounded computer permission_handoff across live applyEvent and cold applyHistoryPage for all 4 core #5337 shapes", () => {
+test("D1: preserves bounded OS-permission handoff across live applyEvent and cold applyHistoryPage and rejects legacy per-app approval", () => {
 	// 1. Live permission_denied (os_permission_missing)
 	const liveOs = reduceLiveToolEnd(
 		"computer",
@@ -268,41 +267,29 @@ test("D1: preserves bounded computer permission_handoff across live applyEvent a
 	assert.equal(coldOsParsed?.appId, "com.apple.TextEdit");
 	assert.deepEqual(coldOsParsed?.missingPermissions, ["accessibility"]);
 
-	// 3. Live approvable policy_denied (app_approval_required)
+	// 3. Legacy per-app approval (policy_denied / app_approval_required) MUST be dropped on both live and cold paths.
 	const livePol = reduceLiveToolEnd(
 		"computer",
 		"c-live-pol",
-		CORE_POLICY_DENIED_APPROVABLE_DETAILS,
+		LEGACY_POLICY_DENIED_APP_APPROVAL_DETAILS,
 		true,
 	);
 	const livePolRow = livePol.records.find((r) => r.id === "tool:c-live-pol");
-	assert.equal(livePolRow?.isError, true);
-	const livePolParsed = mod.extractComputerPermissionHandoff(
-		livePolRow?.details,
-	);
-	assert.equal(livePolParsed?.reason, "app_approval_required");
-	assert.equal(livePolParsed?.appId, "com.apple.TextEdit");
-	assert.deepEqual(livePolParsed?.missingPermissions, []);
-	assert.deepEqual(livePolParsed?.requiredPermissions, ["accessibility"]);
+	assert.equal(livePolRow?.details ?? null, null);
+	assert.equal(mod.extractComputerPermissionHandoff(livePolRow?.details), null);
 
-	// 4. Cold history approvable policy_denied (app_approval_required)
 	const coldPol = mod.applyHistoryPage(
 		mod.EMPTY_TRANSCRIPT,
 		makeDurableToolPage(
 			"computer",
 			"c-cold-pol",
-			CORE_POLICY_DENIED_APPROVABLE_DETAILS,
+			LEGACY_POLICY_DENIED_APP_APPROVAL_DETAILS,
 			true,
 		),
 	);
 	const coldPolRow = coldPol.records.find((r) => r.id === "tool:c-cold-pol");
-	assert.equal(coldPolRow?.isError, true);
-	const coldPolParsed = mod.extractComputerPermissionHandoff(
-		coldPolRow?.details,
-	);
-	assert.equal(coldPolParsed?.reason, "app_approval_required");
-	assert.equal(coldPolParsed?.appId, "com.apple.TextEdit");
-	assert.deepEqual(coldPolParsed?.missingPermissions, []);
+	assert.equal(coldPolRow?.details ?? null, null);
+	assert.equal(mod.extractComputerPermissionHandoff(coldPolRow?.details), null);
 
 	// Reconciling durable history over live row preserves details BY REFERENCE (identity gate).
 	const reconciled = mod.applyHistoryPage(
@@ -459,16 +446,17 @@ test("D1 negative: excludes hard_denied_surface, non-approvable refusals, generi
 			},
 		},
 		{
-			name: "app_approval_required with missing app_id",
+			name: "os_permission_missing with empty missing_permissions and required_permissions",
 			toolName: "computer",
 			isError: true,
 			details: {
 				ok: false,
-				code: "policy_denied",
+				code: "permission_denied",
 				permission_handoff: {
 					kind: "computer_permission_required",
-					reason: "app_approval_required",
+					reason: "os_permission_missing",
 					missing_permissions: [],
+					required_permissions: [],
 				},
 			},
 		},
@@ -535,8 +523,6 @@ async function mountCard(props, apiOverrides = {}) {
 			return () => statusListeners.delete(cb);
 		},
 		approveAndGuide: async () => ({
-			approved: true,
-			appId: props.appId ?? null,
 			missingPermissions: [],
 			permissions: {
 				accessibility: "granted",
@@ -587,100 +573,126 @@ async function mountCard(props, apiOverrides = {}) {
 	};
 }
 
-test("D2 & D5: displays real app target (never overridden by taskLabel), discloses persistent vs session scope separately from OS setup, and wraps long bundle IDs", async () => {
-	const longBundleId =
-		"com.enterprise.very.long.unbroken.application.identifier.bundle.subservice.module.v2";
+test("D2 & D5: renders OS-permissions-only setup card with zero per-app approval UI, wraps long context labels, and shows Ready when granted", async () => {
+	const longTask =
+		"observe_and_interact_with_very_long_unbroken_workflow_identifier_v2";
 
-	// Persistent scope + OS already granted + taskLabel provided.
-	const persistentView = await mountCard({
-		appId: longBundleId,
-		taskLabel: "Draft release notes",
-		scope: "persistent",
-		requiredPermissions: ["accessibility"],
-		initialMissingPermissions: [],
-	});
+	// Missing OS permissions: renders OS-only heading, context label, blanket access subtitle, and Set up permissions CTA.
+	const needsSetupView = await mountCard(
+		{
+			taskLabel: longTask,
+			requiredPermissions: ["accessibility", "screen_recording"],
+			initialMissingPermissions: ["accessibility"],
+		},
+		{
+			getStatus: async () => ({
+				available: true,
+				running: true,
+				platform: "darwin",
+				permissions: {
+					accessibility: "denied",
+					screen_recording: "granted",
+					microphone: "granted",
+					input: "granted",
+				},
+			}),
+		},
+	);
 	try {
-		const heading = persistentView.container.querySelector(
+		const heading = needsSetupView.container.querySelector(
 			"[data-computer-permission-heading]",
 		);
 		assert.ok(heading, "heading must render");
-		assert.ok(
-			heading.textContent.includes(longBundleId),
-			"heading MUST name the actual app target, never replaced by taskLabel",
-		);
-		assert.equal(
-			heading.textContent.includes("Draft release notes"),
-			false,
-			"taskLabel must not replace app target in heading",
-		);
+		assert.equal(heading.textContent, "Local Operator Computer permissions");
 		assert.ok(
 			heading.className.includes("min-w-0") &&
 				heading.className.includes("[overflow-wrap:anywhere]"),
 			"D5: heading must carry min-w-0 + [overflow-wrap:anywhere]",
 		);
-		const contextEl = persistentView.container.querySelector(
+		const contextEl = needsSetupView.container.querySelector(
 			"[data-computer-permission-context]",
 		);
-		assert.equal(contextEl?.textContent, "Draft release notes");
-
-		const scopeEl = persistentView.container.querySelector(
-			"[data-computer-permission-scope]",
-		);
-		assert.equal(
-			scopeEl?.getAttribute("data-computer-permission-scope"),
-			"persistent",
-		);
+		assert.equal(contextEl?.textContent, longTask);
 		assert.ok(
-			scopeEl?.textContent.includes("across sessions") &&
-				scopeEl?.textContent.includes("Settings"),
-			"persistent scope must disclose cross-session persistence until revoked in Settings",
+			contextEl?.className.includes("min-w-0") &&
+				contextEl?.className.includes("[overflow-wrap:anywhere]"),
+			"D5: context label must wrap cleanly in narrow panes",
 		);
+
+		// Zero per-app approval UI anywhere in the card.
 		assert.equal(
-			persistentView.container.querySelector(
-				"[data-computer-permission-os-subtitle]",
+			needsSetupView.container.querySelector(
+				"[data-computer-permission-scope]",
 			),
 			null,
-			"OS setup subtitle must NOT appear when all required OS permissions are already granted",
+			"blanket access model must render no per-app scope disclosure",
 		);
-		const cta = persistentView.container.querySelector(
+		assert.equal(
+			needsSetupView.container.querySelector(
+				"[data-computer-permission-app-id]",
+			),
+			null,
+			"blanket access model must render no per-app bundle ID row",
+		);
+
+		const subtitle = needsSetupView.container.querySelector(
+			"[data-computer-permission-os-subtitle]",
+		);
+		assert.ok(subtitle?.textContent.includes("blocked apps"));
+		assert.ok(subtitle?.textContent.includes("protected security screens"));
+
+		const cta = needsSetupView.container.querySelector(
 			"[data-computer-permission-cta]",
 		);
-		assert.equal(cta?.textContent, "Approve");
+		assert.equal(cta?.textContent, "Set up permissions");
+
+		const accBadge = needsSetupView.container.querySelector(
+			'[data-computer-permission-badge="accessibility"]',
+		);
+		const srBadge = needsSetupView.container.querySelector(
+			'[data-computer-permission-badge="screen_recording"]',
+		);
+		assert.equal(
+			accBadge?.getAttribute("data-computer-permission-granted"),
+			"false",
+		);
+		assert.equal(
+			srBadge?.getAttribute("data-computer-permission-granted"),
+			"true",
+		);
 	} finally {
-		await persistentView.unmount();
+		await needsSetupView.unmount();
 	}
 
-	// Session scope disclosure.
-	const sessionView = await mountCard({
-		appId: "com.apple.TextEdit",
-		appName: "TextEdit",
-		scope: "session",
-		requiredPermissions: ["accessibility"],
+	// All required OS permissions already granted -> Ready state with no setup CTA or subtitle.
+	const readyView = await mountCard({
+		requiredPermissions: ["accessibility", "screen_recording"],
 		initialMissingPermissions: [],
 	});
 	try {
-		const heading = sessionView.container.querySelector(
-			"[data-computer-permission-heading]",
-		);
-		assert.ok(heading?.textContent.includes("TextEdit"));
 		assert.equal(
-			sessionView.container.querySelector("[data-computer-permission-app-id]")
-				?.textContent,
-			"com.apple.TextEdit",
-		);
-		const scopeEl = sessionView.container.querySelector(
-			"[data-computer-permission-scope]",
+			readyView.container
+				.querySelector("[data-computer-permission-card]")
+				?.getAttribute("data-computer-permission-state"),
+			"ready",
 		);
 		assert.equal(
-			scopeEl?.getAttribute("data-computer-permission-scope"),
-			"session",
+			readyView.container.querySelector(
+				"[data-computer-permission-os-subtitle]",
+			),
+			null,
+		);
+		assert.equal(
+			readyView.container.querySelector("[data-computer-permission-cta]"),
+			null,
 		);
 		assert.ok(
-			scopeEl?.textContent.includes("this session only"),
-			"session scope must disclose single-session duration",
+			readyView.container
+				.querySelector("[data-computer-permission-ready]")
+				?.textContent.includes("Ready"),
 		);
 	} finally {
-		await sessionView.unmount();
+		await readyView.unmount();
 	}
 });
 
@@ -692,8 +704,6 @@ test("D3 & D6: handles guideOpened=false, clears stale errors on retry & Ready, 
 
 	const view = await mountCard(
 		{
-			appId: "com.apple.TextEdit",
-			scope: "persistent",
 			requiredPermissions: ["accessibility"],
 			initialMissingPermissions: ["accessibility"],
 		},
@@ -713,8 +723,6 @@ test("D3 & D6: handles guideOpened=false, clears stale errors on retry & Ready, 
 				approveCalls += 1;
 				if (approveMode === "outage") {
 					return {
-						approved: false,
-						appId: "com.apple.TextEdit",
 						missingPermissions: ["accessibility"],
 						permissions: { accessibility: "denied" },
 						guideOpened: false,
@@ -726,8 +734,6 @@ test("D3 & D6: handles guideOpened=false, clears stale errors on retry & Ready, 
 					};
 				}
 				return {
-					approved: true,
-					appId: "com.apple.TextEdit",
 					missingPermissions: ["accessibility"],
 					permissions: { accessibility: "denied" },
 					guideOpened: false,

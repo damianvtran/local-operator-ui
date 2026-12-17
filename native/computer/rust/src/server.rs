@@ -40,7 +40,7 @@ use crate::discovery::{
 use crate::geometry::FrameGeometry;
 use crate::input::{drive_cursor_after_action, drive_cursor_before_action};
 use crate::lease::{now_unix_s, LeaseManager};
-use crate::policy::{check_node_input_allowed, check_target_allowed};
+use crate::policy::{check_node_input_allowed, PolicyStore};
 use crate::protocol::{
     empty_details, parse_strict_envelope, parse_strict_params, runtime_arch, runtime_platform,
     validate_action, ActParams, Action, AppsParams, AppsResult, BatchParams, BatchResult,
@@ -136,6 +136,7 @@ pub struct ServerConfig {
 pub struct DaemonState {
     pub config: ServerConfig,
     pub backend: Arc<dyn ComputerBackend>,
+    pub policy: PolicyStore,
     pub cursor: CursorOverlayState,
     mutable: Mutex<MutableState>,
     direct_event_notify: Arc<Notify>,
@@ -149,9 +150,11 @@ impl DaemonState {
     ) -> (Arc<Self>, watch::Receiver<bool>) {
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let cursor = CursorOverlayState::new(backend.create_cursor_overlay_controller());
+        let policy = PolicyStore::new(config.config_dir.clone());
         let state = Arc::new(Self {
             config,
             backend: Arc::clone(&backend),
+            policy,
             cursor,
             mutable: Mutex::new(MutableState::new()),
             direct_event_notify: Arc::new(Notify::new()),
@@ -622,7 +625,7 @@ async fn dispatch_post(
                 "list" => state.backend.list_apps(),
                 "focus" => match params.target {
                     Some(ref target) => {
-                        if let Err(denial) = check_target_allowed(target, None) {
+                        if let Err(denial) = state.policy.check_target_allowed(target, None) {
                             return error_response(
                                 StatusCode::FORBIDDEN,
                                 inst,
@@ -642,7 +645,7 @@ async fn dispatch_post(
                 },
                 "launch" => match params.target {
                     Some(ref target) => {
-                        if let Err(denial) = check_target_allowed(target, None) {
+                        if let Err(denial) = state.policy.check_target_allowed(target, None) {
                             return error_response(
                                 StatusCode::FORBIDDEN,
                                 inst,
@@ -696,7 +699,7 @@ async fn dispatch_post(
                     );
                 }
             };
-            if let Err(denial) = check_target_allowed(&params.target, None) {
+            if let Err(denial) = state.policy.check_target_allowed(&params.target, None) {
                 return error_response(
                     StatusCode::FORBIDDEN,
                     inst,
@@ -727,8 +730,9 @@ async fn dispatch_post(
                         Ok(r) => r,
                         Err(e) => return backend_error_response(inst, &req_id, e),
                     };
-                    if let Err(denial) =
-                        check_target_allowed(&params.target, raw.window_title.as_deref())
+                    if let Err(denial) = state
+                        .policy
+                        .check_target_allowed(&params.target, raw.window_title.as_deref())
                     {
                         return error_response(
                             StatusCode::FORBIDDEN,
@@ -797,8 +801,9 @@ async fn dispatch_post(
                         Ok(f) => f,
                         Err(e) => return backend_error_response(inst, &req_id, e),
                     };
-                    if let Err(denial) =
-                        check_target_allowed(&params.target, frame.window_title.as_deref())
+                    if let Err(denial) = state
+                        .policy
+                        .check_target_allowed(&params.target, frame.window_title.as_deref())
                     {
                         return error_response(
                             StatusCode::FORBIDDEN,
@@ -981,7 +986,7 @@ async fn dispatch_post(
             match params.operation.as_str() {
                 "acquire" => {
                     if let Some(ref target) = params.target {
-                        if let Err(denial) = check_target_allowed(target, None) {
+                        if let Err(denial) = state.policy.check_target_allowed(target, None) {
                             return error_response(
                                 StatusCode::FORBIDDEN,
                                 inst,
@@ -1643,7 +1648,11 @@ fn capture_post_diff_observation(
         return None;
     }
     let raw = state.backend.observe_ax(target, Some(8)).ok()?;
-    if check_target_allowed(target, raw.window_title.as_deref()).is_err() {
+    if state
+        .policy
+        .check_target_allowed(target, raw.window_title.as_deref())
+        .is_err()
+    {
         return None;
     }
     let obs_id = format!("obs_{}", Uuid::new_v4().simple());
@@ -1739,9 +1748,9 @@ async fn execute_single_action(
         (lease, obs, ax_node)
     };
 
-    // Re-check hard deny-list and cross-check optional target against lease & observation targets.
+    // Re-check hard deny-list + live user blocklist and cross-check optional target against lease & observation targets.
     if let Some(ref lease_target) = lease.target {
-        if let Err(denial) = check_target_allowed(lease_target, None) {
+        if let Err(denial) = state.policy.check_target_allowed(lease_target, None) {
             return Err(BackendError::forbidden(denial.code, denial.reason));
         }
         if let Some(req_target) = requested_target {
@@ -1758,7 +1767,7 @@ async fn execute_single_action(
         }
     }
     if let Some(req_target) = requested_target {
-        if let Err(denial) = check_target_allowed(req_target, None) {
+        if let Err(denial) = state.policy.check_target_allowed(req_target, None) {
             return Err(BackendError::forbidden(denial.code, denial.reason));
         }
         if !targets_compatible(req_target, &obs.target) {
@@ -1772,7 +1781,10 @@ async fn execute_single_action(
             ));
         }
     }
-    if let Err(denial) = check_target_allowed(&obs.target, obs.window_title.as_deref()) {
+    if let Err(denial) = state
+        .policy
+        .check_target_allowed(&obs.target, obs.window_title.as_deref())
+    {
         return Err(BackendError::forbidden(denial.code, denial.reason));
     }
 

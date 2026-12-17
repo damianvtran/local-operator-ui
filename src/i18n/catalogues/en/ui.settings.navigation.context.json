@@ -173,6 +173,18 @@
 		"length": "One word; sits in a 208px rail.",
 		"note": "Holds every backend setting with a filter box."
 	},
+	"ui.settings.navigation.settings_dialog.panel.computer.label": {
+		"role": "Rail row and panel title in the Settings dialog for Local Operator Computer permissions and blocked apps",
+		"tone": "Plain noun, sentence case.",
+		"length": "One word; sits in a 208px rail.",
+		"note": "Destination for OS computer-use permissions and the user-managed app block list."
+	},
+	"ui.settings.navigation.settings_dialog.panel.computer.description": {
+		"role": "One-line description under the Computer panel title in the Settings dialog",
+		"tone": "Plain, factual.",
+		"length": "One line at about 768px; English is 61 characters.",
+		"note": "Keep 'Local Operator Computer' untranslated."
+	},
 	"ui.settings.navigation.settings_dialog.panel.about.label": {
 		"role": "Rail row and panel title in the Settings dialog for updates and version information",
 		"tone": "Plain, as in \"About this app\".",

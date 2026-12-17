@@ -1174,3 +1174,67 @@ async fn unsupported_cursor_backend_omits_cursor_capability_and_reports_honest_s
 
     running.shutdown();
 }
+
+#[tokio::test]
+async fn live_user_blocklist_hot_reload_and_corrupt_policy_fail_closed() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let policy_path = dir.path().join("computer-use-policy.json");
+
+    let backend = Arc::new(MockBackend::new());
+    let session_key = generate_hex_key().unwrap();
+    let control_key = generate_hex_key().unwrap();
+    let instance_id = "inst-policy-blocklist".to_string();
+
+    let running = start_loopback_server(
+        ServerConfig {
+            instance_id: instance_id.clone(),
+            session_key: session_key.clone(),
+            control_key,
+            app_version: "0.1.0".to_string(),
+            config_dir: Some(dir.path().to_path_buf()),
+        },
+        backend,
+    )
+    .await
+    .unwrap();
+    let port = running.addr.port();
+
+    let headers = [
+        (HEADER_SESSION_KEY, session_key.as_str()),
+        (HEADER_INSTANCE_ID, instance_id.as_str()),
+    ];
+
+    let observe_notes = envelope(
+        "agent_tool",
+        "s1",
+        None,
+        json!({"target": {"app_id": "com.example.notes"}, "mode": "ax"}),
+    );
+
+    // 1. Missing policy file => blanket allow for ordinary app.
+    let (status, resp) = send_http(port, Method::POST, "/observe", &headers, Some(&observe_notes)).await;
+    assert_eq!(status, StatusCode::OK, "unexpected response: {resp}");
+
+    // 2. Write blocked_apps => immediately enforced on live server without restart.
+    std::fs::write(
+        &policy_path,
+        r#"{"version": 2, "blocked_apps": ["com.example.notes"]}"#,
+    )
+    .unwrap();
+    let (status, resp) = send_http(port, Method::POST, "/observe", &headers, Some(&observe_notes)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(resp["error"]["code"], "policy_denied");
+
+    // 3. Remove from blocked_apps => immediately allowed again.
+    std::fs::write(&policy_path, r#"{"version": 2, "blocked_apps": []}"#).unwrap();
+    let (status, resp) = send_http(port, Method::POST, "/observe", &headers, Some(&observe_notes)).await;
+    assert_eq!(status, StatusCode::OK, "unexpected response: {resp}");
+
+    // 4. Corrupt JSON => fails closed with 403 policy_denied.
+    std::fs::write(&policy_path, "{broken").unwrap();
+    let (status, resp) = send_http(port, Method::POST, "/observe", &headers, Some(&observe_notes)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(resp["error"]["code"], "policy_denied");
+
+    running.shutdown();
+}

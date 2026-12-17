@@ -20,7 +20,12 @@
  *    binding, no approval bypass).
  */
 
-import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import {
+	type ChildProcess,
+	execFile,
+	execFileSync,
+	spawn,
+} from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import {
 	cpSync,
@@ -28,6 +33,7 @@ import {
 	lstatSync,
 	mkdirSync,
 	readFileSync,
+	readdirSync,
 	renameSync,
 	rmSync,
 	writeFileSync,
@@ -36,14 +42,18 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import {
 	COMPUTER_BUNDLE_ID,
+	COMPUTER_HARD_DENIED_APP_IDS,
 	COMPUTER_IPC_CHANNELS,
 	COMPUTER_MACOS_APP_NAME,
 	COMPUTER_MACOS_EXECUTABLE,
 	COMPUTER_PROTO_VERSION,
 	COMPUTER_RUST_BINARY_UNIX,
 	COMPUTER_RUST_BINARY_WIN,
+	type ComputerAppEntry,
 	type ComputerApproveAndGuideRequest,
 	type ComputerApproveAndGuideResponse,
+	type ComputerBlocklistMutationResult,
+	type ComputerBlocklistSnapshot,
 	type ComputerCompanionStatus,
 	type ComputerDirectEvent,
 	type ComputerPermissionGuideRequest,
@@ -63,6 +73,9 @@ import {
 	type ComputerVoiceUtteranceResponse,
 	type ValidateComputerShortcutResult,
 	formatComputerShortcutDisplay,
+	isForbiddenComputerAppId,
+	isHardDeniedComputerApp,
+	normalizeComputerAppId,
 	validateComputerShortcut,
 } from "../shared/computer-use";
 import { quickSendConfigDir, readQuickSendValue } from "./local-config";
@@ -73,6 +86,9 @@ const HEADER_CONTROL_KEY = "X-Local-Operator-Computer-Control-Key";
 const CONTROL_KEY_ENV = "LOCAL_OPERATOR_COMPUTER_CONTROL_KEY";
 const MANAGED_ENV = "LOCAL_OPERATOR_COMPUTER_MANAGED";
 const SHORTCUT_STORE_FILENAME = "computer-shortcut.json";
+const POLICY_FILENAME = "computer-use-policy.json";
+const POLICY_VERSION = 2;
+const INSTALLED_APPS_CACHE_TTL_MS = 30_000;
 const RESTART_INTENT_FILENAME = "restart-intent.json";
 const RESTART_INTENT_MAX_AGE_S = 60;
 const MACOS_APP_EXECUTABLE_RE = /\.app[/\\]Contents[/\\]MacOS[/\\][^/\\]+$/;
@@ -200,6 +216,495 @@ function restartIntentPath(env: NodeJS.ProcessEnv = process.env): string {
 		"computer-use",
 		RESTART_INTENT_FILENAME,
 	);
+}
+
+function computerPolicyPath(env: NodeJS.ProcessEnv = process.env): string {
+	return join(quickSendConfigDir(env), POLICY_FILENAME);
+}
+
+/**
+ * Whether `raw` may not be used as an app id. Deliberately nothing but the
+ * shared rule: the Settings form, this process and core's reader of the policy
+ * file must agree, and the reason is on `isForbiddenComputerAppId`.
+ */
+function isForbiddenRawAppId(raw: string): boolean {
+	return isForbiddenComputerAppId(raw);
+}
+
+function normalizeBlocklistArray(rawList: readonly string[]): string[] {
+	const seen = new Set<string>();
+	const result: string[] = [];
+	for (const item of rawList) {
+		if (isForbiddenRawAppId(item)) {
+			continue;
+		}
+		const normalized = normalizeComputerAppId(item);
+		if (!normalized) {
+			continue;
+		}
+		if (!seen.has(normalized)) {
+			seen.add(normalized);
+			result.push(normalized);
+		}
+	}
+	result.sort((a, b) => a.localeCompare(b));
+	return result;
+}
+
+/**
+ * Read one app list from the policy FILE, sorting its strings into entries
+ * that pass the app-id rule and entries that do not (`malformed`, verbatim).
+ *
+ * WHY A MALFORMED ENTRY IS NOT AN ERROR HERE: core refuses the whole file over
+ * one such entry and its own unblock call refuses the id, so this process is
+ * the only place a person can see the entry and take it out. A reader that
+ * also gave up would leave the file unrepairable from the app. Only a list
+ * that is not a list of strings is still corruption.
+ */
+function parseStoredBlocklistArray(
+	raw: unknown,
+): { ok: true; list: string[]; malformed: string[] } | { ok: false } {
+	if (raw === undefined || raw === null) {
+		return { ok: true, list: [], malformed: [] };
+	}
+	if (!Array.isArray(raw)) {
+		return { ok: false };
+	}
+	const list: string[] = [];
+	const malformed: string[] = [];
+	for (const item of raw) {
+		if (typeof item !== "string") {
+			return { ok: false };
+		}
+		if (isForbiddenRawAppId(item)) {
+			if (!malformed.includes(item)) malformed.push(item);
+		} else {
+			list.push(item);
+		}
+	}
+	return { ok: true, list, malformed };
+}
+
+/**
+ * Read an app list from a BACKEND RESPONSE. Strict, unlike the file reader:
+ * core never lists an id that breaks the rule, so one here means the response
+ * is not what it claims to be.
+ */
+function parseBlocklistStringArray(
+	raw: unknown,
+): { ok: true; list: string[] } | { ok: false } {
+	if (raw === undefined || raw === null) {
+		return { ok: true, list: [] };
+	}
+	if (!Array.isArray(raw)) {
+		return { ok: false };
+	}
+	const list: string[] = [];
+	for (const item of raw) {
+		if (typeof item !== "string" || isForbiddenRawAppId(item)) {
+			return { ok: false };
+		}
+		list.push(item);
+	}
+	return { ok: true, list };
+}
+
+export type LocalComputerAppPolicyDecision =
+	| { allowed: true }
+	| {
+			allowed: false;
+			code: "policy_denied" | "hard_denied_surface";
+			message: string;
+	  };
+
+/**
+ * Evaluate whether `appId` is permitted under the blanket access + local user
+ * blocklist model. Fails closed (`policy_denied`) on control, invisible format
+ * or line-separator characters, identifiers exceeding 256 characters, empty
+ * IDs, corrupt/symlink policy files, a policy file holding a malformed entry,
+ * or user-blocked apps, and denies built-in hard-denied surfaces
+ * (`hard_denied_surface`).
+ */
+export function evaluateLocalComputerAppPolicy(
+	appId: string,
+	env: NodeJS.ProcessEnv = process.env,
+): LocalComputerAppPolicyDecision {
+	if (typeof appId !== "string" || isForbiddenRawAppId(appId)) {
+		return {
+			allowed: false,
+			code: "policy_denied",
+			message:
+				"Application identifier contains forbidden control characters or exceeds 256 characters.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+		};
+	}
+	const normalized = normalizeComputerAppId(appId);
+	if (!normalized) {
+		return {
+			allowed: false,
+			code: "policy_denied",
+			message: "Application identifier must not be empty.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+		};
+	}
+	if (isHardDeniedComputerApp(appId)) {
+		return {
+			allowed: false,
+			code: "hard_denied_surface",
+			message:
+				"This system or credential app is always protected and cannot be controlled.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+		};
+	}
+	const local = readLocalComputerPolicy(env);
+	if (!local.ok) {
+		return {
+			allowed: false,
+			code: "policy_denied",
+			message: local.errorMessage,
+		};
+	}
+	if (local.malformedApps.length > 0) {
+		// Same answer core gives for this file: nothing is allowed until the
+		// entry is removed. Listing the entry (below) is for repair, not a
+		// reason to start allowing apps the file's owner may have meant to block.
+		return {
+			allowed: false,
+			code: "policy_denied",
+			message:
+				"Computer-use policy file contains an invalid app entry; remove it in Settings -> Computer.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+		};
+	}
+	if (local.blockedApps.includes(normalized)) {
+		return {
+			allowed: false,
+			code: "policy_denied",
+			message: "Target application is blocked by computer-use policy.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+		};
+	}
+	return { allowed: true };
+}
+
+type LocalPolicyReadResult =
+	| {
+			ok: true;
+			/** Normalised valid entries, then any `malformedApps` verbatim. */
+			blockedApps: string[];
+			/**
+			 * Stored entries that break the app-id rule, exactly as stored. Core
+			 * refuses every computer-use call while one exists; they are listed so
+			 * `removeBlockedApp` can take them out, and never written back.
+			 */
+			malformedApps: string[];
+	  }
+	| { ok: false; errorCode: string; errorMessage: string };
+
+/**
+ * Read `<config_dir>/computer-use-policy.json` directly as a fallback when the
+ * backend relay is unavailable.
+ *
+ * Contract:
+ * - Missing file -> empty blocklist (blanket access for non-hard-denied apps).
+ * - Legacy `denied_apps` merged into `blocked_apps`; legacy `grants`/`allowed_apps`/`mode` ignored.
+ * - Symlink, non-regular file, or corrupt JSON -> explicit fail-closed error.
+ * - An entry that breaks the app-id rule is NOT an error: it is returned in
+ *   `malformedApps` (and listed in `blockedApps`) so it can be seen and removed.
+ */
+export function readLocalComputerPolicy(
+	env: NodeJS.ProcessEnv = process.env,
+): LocalPolicyReadResult {
+	const filePath = computerPolicyPath(env);
+	let stat: ReturnType<typeof lstatSync>;
+	try {
+		stat = lstatSync(filePath);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException)?.code === "ENOENT") {
+			return { ok: true, blockedApps: [], malformedApps: [] };
+		}
+		return {
+			ok: false,
+			errorCode: "policy_unreadable",
+			errorMessage: "Could not inspect computer-use policy file.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+		};
+	}
+
+	if (stat.isSymbolicLink() || !stat.isFile()) {
+		return {
+			ok: false,
+			errorCode: "policy_corrupt",
+			errorMessage:
+				"Computer-use policy file must be a regular file, not a symbolic link.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+		};
+	}
+
+	let rawText: string;
+	try {
+		rawText = readFileSync(filePath, "utf8");
+	} catch {
+		return {
+			ok: false,
+			errorCode: "policy_unreadable",
+			errorMessage: "Could not read computer-use policy file.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+		};
+	}
+
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(rawText);
+	} catch {
+		return {
+			ok: false,
+			errorCode: "policy_corrupt",
+			errorMessage: "Computer-use policy file contains invalid JSON.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+		};
+	}
+
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+		return {
+			ok: false,
+			errorCode: "policy_corrupt",
+			errorMessage: "Computer-use policy file root must be a JSON object.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+		};
+	}
+
+	const obj = parsed as Record<string, unknown>;
+	const blockedParsed = parseStoredBlocklistArray(obj.blocked_apps);
+	const legacyDeniedParsed = parseStoredBlocklistArray(obj.denied_apps);
+	if (!blockedParsed.ok || !legacyDeniedParsed.ok) {
+		return {
+			ok: false,
+			errorCode: "policy_corrupt",
+			errorMessage:
+				"Computer-use policy blocked_apps must be an array of strings.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+		};
+	}
+
+	const malformedApps = [
+		...new Set([...blockedParsed.malformed, ...legacyDeniedParsed.malformed]),
+	];
+	return {
+		ok: true,
+		blockedApps: [
+			...normalizeBlocklistArray([
+				...blockedParsed.list,
+				...legacyDeniedParsed.list,
+			]),
+			...malformedApps,
+		],
+		malformedApps,
+	};
+}
+
+/**
+ * Atomically write `{ version: 2, blocked_apps }` to `<config_dir>/computer-use-policy.json`
+ * with mode `0600`. Refuses to write over a symbolic link.
+ *
+ * Every entry is put through `normalizeBlocklistArray`, which drops anything
+ * that breaks the app-id rule, so no write from this process can produce a
+ * file core refuses to read: passing a read's `blockedApps` straight back in
+ * is how a file with a malformed entry gets repaired. Dropping one changes no
+ * decision, because core refuses a target whose id breaks the rule before the
+ * block list is ever consulted.
+ */
+export function writeLocalComputerPolicy(
+	env: NodeJS.ProcessEnv,
+	blockedApps: readonly string[],
+):
+	| { ok: true; blockedApps: string[] }
+	| { ok: false; errorCode: string; errorMessage: string } {
+	const filePath = computerPolicyPath(env);
+	const configDir = dirname(filePath);
+	try {
+		const existing = lstatSync(filePath);
+		if (existing.isSymbolicLink() || !existing.isFile()) {
+			return {
+				ok: false,
+				errorCode: "policy_corrupt",
+				errorMessage:
+					"Refused to write computer-use policy over a symbolic link or non-regular file.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+			};
+		}
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") {
+			return {
+				ok: false,
+				errorCode: "policy_write_failed",
+				errorMessage: "Could not access computer-use policy file.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+			};
+		}
+	}
+
+	const normalized = normalizeBlocklistArray(blockedApps);
+	const payload = `${JSON.stringify(
+		{
+			version: POLICY_VERSION,
+			blocked_apps: normalized,
+		},
+		null,
+		2,
+	)}\n`;
+	const tmpPath = join(
+		configDir,
+		`.${POLICY_FILENAME}.tmp.${process.pid}.${randomBytes(6).toString("hex")}`,
+	);
+	try {
+		mkdirSync(configDir, { recursive: true, mode: 0o700 });
+		writeFileSync(tmpPath, payload, { encoding: "utf8", mode: 0o600 });
+		renameSync(tmpPath, filePath);
+		return { ok: true, blockedApps: normalized };
+	} catch {
+		try {
+			rmSync(tmpPath, { force: true });
+		} catch {
+			// Best-effort cleanup of temp file.
+		}
+		return {
+			ok: false,
+			errorCode: "policy_write_failed",
+			errorMessage: "Failed to save computer-use policy file.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+		};
+	}
+}
+
+function decodeXmlEntities(raw: string): string {
+	return raw
+		.replaceAll("&amp;", "&")
+		.replaceAll("&lt;", "<")
+		.replaceAll("&gt;", ">")
+		.replaceAll("&quot;", '"')
+		.replaceAll("&apos;", "'");
+}
+
+function extractXmlPlistString(xml: string, key: string): string | null {
+	const pattern = new RegExp(
+		`<key>\\s*${key}\\s*</key>\\s*<string>([\\s\\S]*?)</string>`,
+	);
+	const match = pattern.exec(xml);
+	if (!match) return null;
+	const decoded = decodeXmlEntities(match[1]).trim();
+	return decoded.length > 0 ? decoded : null;
+}
+
+function readBinaryPlistJson(
+	plistPath: string,
+): Promise<Record<string, unknown> | null> {
+	return new Promise((resolvePromise) => {
+		execFile(
+			"/usr/bin/plutil",
+			["-convert", "json", "-o", "-", plistPath],
+			{ timeout: 1_500, maxBuffer: 512 * 1024 },
+			(error, stdout) => {
+				if (error || !stdout) {
+					resolvePromise(null);
+					return;
+				}
+				try {
+					const parsed = JSON.parse(stdout);
+					if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+						resolvePromise(parsed as Record<string, unknown>);
+						return;
+					}
+				} catch {
+					// Ignore malformed plist JSON conversion.
+				}
+				resolvePromise(null);
+			},
+		);
+	});
+}
+
+async function readMacAppBundleEntry(
+	bundlePath: string,
+): Promise<ComputerAppEntry | null> {
+	const plistPath = join(bundlePath, "Contents", "Info.plist");
+	let buf: Buffer;
+	try {
+		buf = readFileSync(plistPath);
+	} catch {
+		return null;
+	}
+	if (buf.length === 0) return null;
+
+	const fallbackName = basename(bundlePath, ".app").trim();
+	let bundleId: string | null = null;
+	let displayName: string | null = null;
+
+	// Binary plist (`bplist00`) uses async `plutil`; XML plist parses directly with zero subprocess overhead.
+	if (buf.subarray(0, 6).toString("ascii") === "bplist") {
+		const json = await readBinaryPlistJson(plistPath);
+		if (json) {
+			if (typeof json.CFBundleIdentifier === "string") {
+				bundleId = json.CFBundleIdentifier.trim() || null;
+			}
+			const rawName =
+				(typeof json.CFBundleDisplayName === "string" &&
+					json.CFBundleDisplayName.trim()) ||
+				(typeof json.CFBundleName === "string" && json.CFBundleName.trim()) ||
+				fallbackName;
+			displayName = rawName || null;
+		}
+	} else {
+		const xml = buf.toString("utf8");
+		bundleId = extractXmlPlistString(xml, "CFBundleIdentifier");
+		displayName =
+			extractXmlPlistString(xml, "CFBundleDisplayName") ??
+			extractXmlPlistString(xml, "CFBundleName") ??
+			(fallbackName || null);
+	}
+
+	if (
+		!bundleId ||
+		isForbiddenRawAppId(bundleId) ||
+		isHardDeniedComputerApp(bundleId)
+	) {
+		return null;
+	}
+	return {
+		appId: bundleId,
+		name: displayName || bundleId,
+		running: false,
+	};
+}
+
+/**
+ * Discover installed macOS `.app` bundles from standard application folders
+ * (`/Applications`, `/System/Applications`, `/System/Applications/Utilities`,
+ * `~/Applications`), reading `Info.plist` for human-friendly names and bundle
+ * IDs while filtering out permanently hard-denied OS/credential apps.
+ */
+export async function discoverInstalledMacApps(
+	dirs: readonly string[],
+): Promise<ComputerAppEntry[]> {
+	const bundlePaths: string[] = [];
+	const scanDir = (dirPath: string, allowSubdirUtilities: boolean) => {
+		let entries: string[];
+		try {
+			entries = readdirSync(dirPath);
+		} catch {
+			return;
+		}
+		for (const entry of entries) {
+			if (entry.endsWith(".app")) {
+				bundlePaths.push(join(dirPath, entry));
+			} else if (allowSubdirUtilities && entry === "Utilities") {
+				scanDir(join(dirPath, entry), false);
+			}
+		}
+	};
+
+	for (const dirPath of dirs) {
+		scanDir(dirPath, true);
+	}
+
+	const entries = await Promise.all(
+		bundlePaths.map((p) => readMacAppBundleEntry(p)),
+	);
+	const byId = new Map<string, ComputerAppEntry>();
+	for (const entry of entries) {
+		if (!entry) continue;
+		const key = normalizeComputerAppId(entry.appId);
+		if (!byId.has(key)) {
+			byId.set(key, entry);
+		}
+	}
+	return [...byId.values()];
 }
 
 interface PersistedShortcutRecord {
@@ -1061,6 +1566,8 @@ export interface ComputerHostManagerOptions {
 	execRunner?: ExecRunner;
 	spawnImpl?: typeof spawn;
 	fetchImpl?: typeof fetch;
+	/** Optional override for installed macOS `.app` discovery directories (used in tests). */
+	installedAppDirs?: string[];
 }
 
 interface ActiveDirectTask {
@@ -1108,6 +1615,11 @@ export class ComputerHostManager {
 	private readonly execRunner: ExecRunner;
 	private readonly spawnImpl?: typeof spawn;
 	private readonly fetchImpl: typeof fetch;
+	private readonly installedAppDirs?: string[];
+	private installedAppsCache: {
+		fetchedAtMs: number;
+		apps: ComputerAppEntry[];
+	} | null = null;
 
 	/** Process-bound private direct-control key — NEVER exposed to renderer or host.json. */
 	private readonly controlKey: string;
@@ -1177,6 +1689,7 @@ export class ComputerHostManager {
 		this.execRunner = options.execRunner ?? defaultExecRunner;
 		this.spawnImpl = options.spawnImpl;
 		this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
+		this.installedAppDirs = options.installedAppDirs;
 
 		this.controlKey = randomBytes(32).toString("hex");
 		// U1 explicit opt-in invariant: fresh state defaults to enabled=false and NEVER
@@ -2089,33 +2602,24 @@ export class ComputerHostManager {
 	}
 
 	/**
-	 * Approval Card -> Drag-to-Settings follow-through:
-	 * 1. App approval failure (`appId` provided, backend unavailable / 4xx / 5xx /
-	 *    network error / malformed 2xx JSON / `approved !== true`): returns an
-	 *    explicit error (`errorCode`, `errorMessage`, `guideOpened: false`,
-	 *    `ready: false`) and NEVER falls through to standalone OS setup or opens
-	 *    the settings guide.
-	 * 2. App approval succeeded (`approved === true`, or backend-managed OS-only
-	 *    request): if `missingPermissions` is non-empty and backend returned
-	 *    `guide_opened: false`, falls back to `openPermissionsGuide(firstMissing)`
-	 *    on the managed companion and refreshes status.
-	 * 3. OS-only standalone setup (`appId == null`, no backend relay): inspects
-	 *    companion permissions directly and opens the guide for the first missing
-	 *    permission; returns explicit `companion_unavailable` or `guide_failed`
-	 *    when offline or guide opening fails.
+	 * OS Permissions Setup -> Drag-to-Settings follow-through (blanket access model):
+	 * Per-app approvals have been removed completely. Once OS permissions are
+	 * granted to Local Operator Computer, agents can access all non-blocked,
+	 * non-hard-denied apps automatically.
+	 *
+	 * 1. Backend relay available: calls `POST /v1/desktop/computer/permissions/guide`
+	 *    with `{ required_permissions }`. Passes through explicit 4xx/5xx/network
+	 *    or schema-invalid errors cleanly. If `missingPermissions` remain and
+	 *    backend returned `guide_opened: false`, falls back to opening the guide
+	 *    directly on the managed companion.
+	 * 2. Standalone (no backend relay): inspects live companion permissions
+	 *    directly and opens the native Drag-to-Settings guide for the first
+	 *    missing permission; returns explicit `companion_unavailable` or
+	 *    `guide_failed` on failure.
 	 */
 	async approveAndGuidePermissions(
 		req: ComputerApproveAndGuideRequest = {},
 	): Promise<ComputerApproveAndGuideResponse> {
-		const appId =
-			typeof req.appId === "string" && req.appId.trim().length > 0
-				? req.appId.trim()
-				: null;
-		const sessionId =
-			typeof req.sessionId === "string" && req.sessionId.trim().length > 0
-				? req.sessionId.trim()
-				: this.getActiveSessionId?.()?.trim() || null;
-		const scope = req.scope === "session" ? "session" : "persistent";
 		const requiredPermissions: ComputerPermissionName[] = [];
 		if (Array.isArray(req.requiredPermissions)) {
 			for (const perm of req.requiredPermissions) {
@@ -2158,8 +2662,6 @@ export class ComputerHostManager {
 			permissions?: Partial<ComputerPermissionsSnapshot>;
 			missingPermissions?: ComputerPermissionName[];
 		}): ComputerApproveAndGuideResponse => ({
-			approved: false,
-			appId,
 			missingPermissions: params.missingPermissions ?? [],
 			permissions: params.permissions ?? {},
 			guideOpened: false,
@@ -2174,20 +2676,8 @@ export class ComputerHostManager {
 		const relay = this.getBackendRelay?.();
 		const hasBackendRelay = Boolean(relay?.url && relay.token);
 
-		// Mode 1a: App approval requested without a backend relay -> fail explicitly,
-		// never falling through into standalone OS setup or opening the guide.
-		if (appId && !hasBackendRelay) {
-			const live = await readLivePermissions();
-			return makeFailure({
-				errorCode: "backend_unavailable",
-				errorMessage: "Local Operator backend is unavailable for app approval.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
-				permissions: live.permissions,
-				missingPermissions: live.missingPermissions,
-			});
-		}
-
 		if (hasBackendRelay && relay?.url && relay.token) {
-			const endpoint = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/computer/permissions/approve-and-guide`;
+			const endpoint = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/computer/permissions/guide`;
 			let res: Response;
 			try {
 				res = await this.fetchImpl(endpoint, {
@@ -2197,22 +2687,19 @@ export class ComputerHostManager {
 						Authorization: `Bearer ${relay.token}`,
 					},
 					body: JSON.stringify({
-						...(appId ? { app_id: appId } : {}),
-						...(sessionId ? { session_id: sessionId } : {}),
-						scope,
 						required_permissions: requiredPermissions,
 					}),
 					signal: AbortSignal.timeout(10_000),
 				});
 			} catch (error) {
 				this.log.warn(
-					`[computer] approve-and-guide backend request failed (${safeErrorReason(error)})`,
+					`[computer] permissions/guide backend request failed (${safeErrorReason(error)})`,
 				);
 				const live = await readLivePermissions();
 				return makeFailure({
 					errorCode: "backend_unreachable",
 					errorMessage:
-						"Could not reach Local Operator backend for computer permission approval.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+						"Could not reach Local Operator backend for computer permissions setup.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
 					permissions: live.permissions,
 					missingPermissions: live.missingPermissions,
 				});
@@ -2232,8 +2719,6 @@ export class ComputerHostManager {
 			const body = (jsonValid ? parsedBody : {}) as {
 				result?: unknown;
 				detail?: { code?: string; message?: string } | string;
-				approved?: unknown;
-				app_id?: unknown;
 				missing_permissions?: unknown;
 				permissions?: unknown;
 				guide_opened?: unknown;
@@ -2241,8 +2726,6 @@ export class ComputerHostManager {
 				ready?: unknown;
 			};
 
-			// Mode 1b: Pass through ALL 4xx and 5xx backend failures explicitly
-			// without opening the permission guide or claiming approval.
 			if (!res.ok) {
 				const detailObj =
 					typeof body.detail === "object" &&
@@ -2259,7 +2742,7 @@ export class ComputerHostManager {
 						? detailObj.message.trim()
 						: typeof body.detail === "string" && body.detail.trim()
 							? body.detail.trim()
-							: `Backend refused computer permission approval (${res.status})`; // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+							: `Backend refused computer permissions setup (${res.status})`; // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
 				const live = await readLivePermissions();
 				return makeFailure({
 					status: res.status,
@@ -2270,7 +2753,6 @@ export class ComputerHostManager {
 				});
 			}
 
-			// Mode 1c: Reject malformed or schema-invalid 2xx responses explicitly.
 			const unwrapped = (
 				body.result &&
 				typeof body.result === "object" &&
@@ -2278,36 +2760,27 @@ export class ComputerHostManager {
 					? body.result
 					: body
 			) as Record<string, unknown>;
-			if (!jsonValid || typeof unwrapped.approved !== "boolean") {
+			const hasExpectedShape =
+				typeof unwrapped.ready === "boolean" ||
+				Array.isArray(unwrapped.missing_permissions) ||
+				(unwrapped.permissions !== null &&
+					typeof unwrapped.permissions === "object" &&
+					!Array.isArray(unwrapped.permissions));
+			if (!jsonValid || !hasExpectedShape) {
 				this.log.warn(
-					`[computer] approve-and-guide returned invalid 2xx payload (status=${res.status})`,
+					`[computer] permissions/guide returned invalid 2xx payload (status=${res.status})`,
 				);
 				const live = await readLivePermissions();
 				return makeFailure({
 					status: res.status,
 					errorCode: "invalid_backend_response",
 					errorMessage:
-						"Local Operator backend returned an invalid approval response.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+						"Local Operator backend returned an invalid permissions response.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
 					permissions: live.permissions,
 					missingPermissions: live.missingPermissions,
 				});
 			}
 
-			const approved = unwrapped.approved;
-			// If app approval was requested, backend MUST confirm `approved === true`.
-			if (appId && !approved) {
-				const live = await readLivePermissions();
-				return makeFailure({
-					status: res.status,
-					errorCode: "approval_not_granted",
-					errorMessage: "Backend did not confirm app approval.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
-					permissions: live.permissions,
-					missingPermissions: live.missingPermissions,
-				});
-			}
-
-			const resolvedAppId =
-				typeof unwrapped.app_id === "string" ? unwrapped.app_id : appId;
 			let permissions: Partial<ComputerPermissionsSnapshot> =
 				unwrapped.permissions &&
 				typeof unwrapped.permissions === "object" &&
@@ -2334,9 +2807,6 @@ export class ComputerHostManager {
 					? (unwrapped.guide_permission as ComputerPermissionName)
 					: null;
 
-			// Mode 2: App approval succeeded (or backend OS-only request), OS
-			// permissions are still missing, and backend did not open the guide ->
-			// fall back to opening the guide directly on the managed companion.
 			if (!guideOpened && missingPermissions.length > 0) {
 				const firstMissing = missingPermissions[0];
 				const guide = await this.openPermissionsGuide({
@@ -2356,12 +2826,9 @@ export class ComputerHostManager {
 			}
 			const ready =
 				missingPermissions.length === 0 &&
-				(Boolean(unwrapped.ready) ||
-					(appId ? approved : Boolean(refreshed?.running)));
+				(Boolean(unwrapped.ready) || Boolean(refreshed?.running));
 
 			return {
-				approved,
-				appId: resolvedAppId,
 				missingPermissions,
 				permissions,
 				guideOpened,
@@ -2372,8 +2839,7 @@ export class ComputerHostManager {
 			};
 		}
 
-		// Mode 3: OS-only standalone setup (`appId == null`, no backend relay) —
-		// inspect companion permissions directly and open the guide if missing.
+		// Standalone OS-permission guide setup when backend relay is absent.
 		const live = await readLivePermissions();
 		if (!live.running) {
 			return makeFailure({
@@ -2385,8 +2851,6 @@ export class ComputerHostManager {
 		}
 		if (live.missingPermissions.length === 0) {
 			return {
-				approved: false,
-				appId: null,
 				missingPermissions: [],
 				permissions: live.permissions,
 				guideOpened: false,
@@ -2412,13 +2876,507 @@ export class ComputerHostManager {
 		}
 		await this.refreshStatus().catch(() => null);
 		return {
-			approved: false,
-			appId: null,
 			missingPermissions: live.missingPermissions,
 			permissions: live.permissions,
 			guideOpened: true,
 			guidePermission: firstMissing,
 			ready: false,
+			errorCode: null,
+			errorMessage: null,
+		};
+	}
+
+	private async discoverAvailableApps(): Promise<ComputerAppEntry[]> {
+		const byKey = new Map<string, ComputerAppEntry>();
+
+		// 1. Live running apps from companion `POST /apps` `{ operation: "list" }` (best-effort).
+		const companionApps = await this.postCompanionRpc<{
+			apps?: Array<{ app_id?: unknown; name?: unknown }>;
+		}>(
+			"/apps",
+			{ operation: "list" },
+			{
+				includeControlKey: false,
+				invocationSource: "direct_ui",
+				timeoutMs: 2_500,
+			},
+		).catch(() => null);
+
+		if (companionApps?.ok && Array.isArray(companionApps.result?.apps)) {
+			for (const raw of companionApps.result.apps) {
+				if (
+					typeof raw?.app_id !== "string" ||
+					isForbiddenRawAppId(raw.app_id)
+				) {
+					continue;
+				}
+				const rawId = raw.app_id.trim();
+				if (!rawId || isHardDeniedComputerApp(rawId)) continue;
+				const key = normalizeComputerAppId(rawId);
+				const name =
+					typeof raw?.name === "string" && raw.name.trim()
+						? raw.name.trim()
+						: rawId;
+				byKey.set(key, {
+					appId: rawId,
+					name,
+					running: true,
+				});
+			}
+		}
+
+		// 2. Installed macOS `.app` bundles from /Applications, /System/Applications, ~/Applications.
+		const appDirs =
+			this.installedAppDirs ??
+			(this.platform === "darwin"
+				? [
+						"/Applications",
+						"/System/Applications",
+						join(this.home, "Applications"),
+					]
+				: []);
+		if (appDirs.length > 0) {
+			const now = Date.now();
+			let installed: ComputerAppEntry[];
+			if (
+				this.installedAppsCache &&
+				now - this.installedAppsCache.fetchedAtMs < INSTALLED_APPS_CACHE_TTL_MS
+			) {
+				installed = this.installedAppsCache.apps;
+			} else {
+				installed = await discoverInstalledMacApps(appDirs);
+				this.installedAppsCache = { fetchedAtMs: now, apps: installed };
+			}
+			for (const entry of installed) {
+				const key = normalizeComputerAppId(entry.appId);
+				const existing = byKey.get(key);
+				if (existing) {
+					// Preserve running=true; upgrade fallback ID name to display name when helpful.
+					if (existing.name === existing.appId && entry.name !== entry.appId) {
+						byKey.set(key, { ...existing, name: entry.name });
+					}
+				} else {
+					byKey.set(key, entry);
+				}
+			}
+		}
+
+		return [...byKey.values()].sort((a, b) => {
+			if (a.running !== b.running) return a.running ? -1 : 1;
+			const byName = a.name.localeCompare(b.name, undefined, {
+				sensitivity: "base",
+			});
+			return byName !== 0 ? byName : a.appId.localeCompare(b.appId);
+		});
+	}
+
+	/**
+	 * Read user-blocked apps (`GET /v1/desktop/computer/blocklist` when backend
+	 * relay is available, else direct `<config_dir>/computer-use-policy.json`
+	 * fallback) plus human-friendly running & installed apps for Settings -> Computer.
+	 */
+	async getBlocklist(): Promise<ComputerBlocklistSnapshot> {
+		const appsPromise = this.discoverAvailableApps();
+		const relay = this.getBackendRelay?.();
+		const hasBackendRelay = Boolean(relay?.url && relay.token);
+		let blockedApps: string[] = [];
+		let hardDeniedApps: string[] = [...COMPUTER_HARD_DENIED_APP_IDS];
+		let error: string | undefined;
+		// A file with a malformed entry is listed in full AND reported as
+		// `policy_corrupt`: core is refusing every call because of it, and the
+		// list is where the entry gets removed.
+		const applyLocal = (local: LocalPolicyReadResult) => {
+			if (!local.ok) {
+				error = local.errorCode;
+				return;
+			}
+			blockedApps = local.blockedApps;
+			error = local.malformedApps.length > 0 ? "policy_corrupt" : undefined;
+		};
+
+		if (hasBackendRelay && relay?.url && relay.token) {
+			const endpoint = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/computer/blocklist`;
+			try {
+				const res = await this.fetchImpl(endpoint, {
+					method: "GET",
+					headers: {
+						Authorization: `Bearer ${relay.token}`,
+					},
+					signal: AbortSignal.timeout(5_000),
+				});
+				const parsed = (await res.json().catch(() => null)) as {
+					result?: Record<string, unknown>;
+					detail?: { code?: string; message?: string } | string;
+					blocked_apps?: unknown;
+					hard_denied_apps?: unknown;
+				} | null;
+				if (res.ok && parsed && typeof parsed === "object") {
+					const payload = (
+						parsed.result &&
+						typeof parsed.result === "object" &&
+						!Array.isArray(parsed.result)
+							? parsed.result
+							: parsed
+					) as Record<string, unknown>;
+					const blockedRes = parseBlocklistStringArray(payload.blocked_apps);
+					if (blockedRes.ok) {
+						blockedApps = normalizeBlocklistArray(blockedRes.list);
+					} else {
+						error = "invalid_backend_response";
+					}
+					const hardRes = parseBlocklistStringArray(payload.hard_denied_apps);
+					if (hardRes.ok && hardRes.list.length > 0) {
+						hardDeniedApps = hardRes.list;
+					}
+				} else if (res.status === 404) {
+					applyLocal(readLocalComputerPolicy(this.env));
+				} else {
+					const detailObj =
+						parsed &&
+						typeof parsed.detail === "object" &&
+						parsed.detail !== null &&
+						!Array.isArray(parsed.detail)
+							? parsed.detail
+							: null;
+					error =
+						(typeof detailObj?.code === "string" && detailObj.code.trim()) ||
+						`http_${res.status}`;
+					// Core answers this way when it refuses the policy file. If the
+					// file holds a malformed entry, that entry is why, and core can
+					// neither list nor remove it; show the file's own contents so the
+					// person can. Any other failure keeps the backend's error as is.
+					const local = readLocalComputerPolicy(this.env);
+					if (local.ok && local.malformedApps.length > 0) {
+						applyLocal(local);
+					}
+				}
+			} catch (err) {
+				this.log.warn(
+					`[computer] blocklist GET failed (${safeErrorReason(err)}); falling back to local policy file`,
+				);
+				applyLocal(readLocalComputerPolicy(this.env));
+			}
+		} else {
+			applyLocal(readLocalComputerPolicy(this.env));
+		}
+
+		const availableApps = await appsPromise;
+		return {
+			blockedApps,
+			availableApps,
+			hardDeniedApps,
+			...(error ? { error } : {}),
+		};
+	}
+
+	/**
+	 * Add an application ID to the user blocklist (`POST /v1/desktop/computer/blocklist`
+	 * when backend relay is available, else atomic `0600` local policy file write).
+	 */
+	async addBlockedApp(
+		rawAppId: string,
+	): Promise<ComputerBlocklistMutationResult> {
+		const rawStr = String(rawAppId ?? "");
+		if (isForbiddenRawAppId(rawStr)) {
+			const current = readLocalComputerPolicy(this.env);
+			return {
+				ok: false,
+				blockedApps: current.ok ? current.blockedApps : [],
+				errorCode: "policy_denied",
+				errorMessage:
+					"Application identifier contains forbidden control characters or exceeds 256 characters.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+			};
+		}
+		const normalized = normalizeComputerAppId(rawStr);
+		if (!normalized) {
+			const current = readLocalComputerPolicy(this.env);
+			return {
+				ok: false,
+				blockedApps: current.ok ? current.blockedApps : [],
+				errorCode: "invalid_app_id",
+				errorMessage: "Enter a valid application identifier.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+			};
+		}
+		if (isHardDeniedComputerApp(normalized)) {
+			const current = readLocalComputerPolicy(this.env);
+			return {
+				ok: false,
+				blockedApps: current.ok ? current.blockedApps : [],
+				errorCode: "hard_denied_surface",
+				errorMessage:
+					"This system or credential app is always protected and cannot be changed here.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+			};
+		}
+
+		const relay = this.getBackendRelay?.();
+		const hasBackendRelay = Boolean(relay?.url && relay.token);
+		if (hasBackendRelay && relay?.url && relay.token) {
+			const endpoint = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/computer/blocklist`;
+			try {
+				const res = await this.fetchImpl(endpoint, {
+					method: "POST",
+					headers: {
+						"Content-Type": "application/json",
+						Authorization: `Bearer ${relay.token}`,
+					},
+					body: JSON.stringify({ app_id: normalized }),
+					signal: AbortSignal.timeout(5_000),
+				});
+				const parsed = (await res.json().catch(() => null)) as {
+					result?: Record<string, unknown>;
+					detail?: { code?: string; message?: string } | string;
+					blocked_apps?: unknown;
+				} | null;
+				if (res.ok && parsed && typeof parsed === "object") {
+					const payload = (
+						parsed.result &&
+						typeof parsed.result === "object" &&
+						!Array.isArray(parsed.result)
+							? parsed.result
+							: parsed
+					) as Record<string, unknown>;
+					const blockedRes = parseBlocklistStringArray(payload.blocked_apps);
+					if (blockedRes.ok) {
+						return {
+							ok: true,
+							blockedApps: normalizeBlocklistArray(blockedRes.list),
+							errorCode: null,
+							errorMessage: null,
+						};
+					}
+					return {
+						ok: false,
+						blockedApps: [],
+						errorCode: "invalid_backend_response",
+						errorMessage:
+							"Local Operator backend returned an invalid blocklist response.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+					};
+				}
+				const detailObj =
+					parsed &&
+					typeof parsed.detail === "object" &&
+					parsed.detail !== null &&
+					!Array.isArray(parsed.detail)
+						? parsed.detail
+						: null;
+				const current = readLocalComputerPolicy(this.env);
+				return {
+					ok: false,
+					blockedApps: current.ok ? current.blockedApps : [],
+					errorCode:
+						(typeof detailObj?.code === "string" && detailObj.code.trim()) ||
+						`http_${res.status}`,
+					errorMessage:
+						(typeof detailObj?.message === "string" &&
+							detailObj.message.trim()) ||
+						(typeof parsed?.detail === "string" && parsed.detail.trim()) ||
+						`Backend rejected blocklist update (${res.status}).`, // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+				};
+			} catch (err) {
+				this.log.warn(
+					`[computer] blocklist POST failed (${safeErrorReason(err)})`,
+				);
+				const current = readLocalComputerPolicy(this.env);
+				return {
+					ok: false,
+					blockedApps: current.ok ? current.blockedApps : [],
+					errorCode: "backend_unreachable",
+					errorMessage: "Could not reach Local Operator backend.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+				};
+			}
+		}
+
+		const local = readLocalComputerPolicy(this.env);
+		if (!local.ok) {
+			return {
+				ok: false,
+				blockedApps: [],
+				errorCode: local.errorCode,
+				errorMessage: local.errorMessage,
+			};
+		}
+		const saved = writeLocalComputerPolicy(this.env, [
+			...local.blockedApps,
+			normalized,
+		]);
+		if (!saved.ok) {
+			return {
+				ok: false,
+				blockedApps: local.blockedApps,
+				errorCode: saved.errorCode,
+				errorMessage: saved.errorMessage,
+			};
+		}
+		return {
+			ok: true,
+			blockedApps: saved.blockedApps,
+			errorCode: null,
+			errorMessage: null,
+		};
+	}
+
+	/**
+	 * Remove an application ID from the user blocklist
+	 * (`DELETE /v1/desktop/computer/blocklist/:appId` when backend relay is
+	 * available, else atomic `0600` local policy file write).
+	 */
+	async removeBlockedApp(
+		rawAppId: string,
+	): Promise<ComputerBlocklistMutationResult> {
+		const rawStr = String(rawAppId ?? "");
+		if (isForbiddenRawAppId(rawStr)) {
+			const current = readLocalComputerPolicy(this.env);
+			// The repair path. An id that breaks the rule is accepted here for
+			// one purpose only: it is, character for character, an entry already
+			// in the file. The file is rewritten directly even when the backend
+			// is up, because core refuses both this id and this file; the write
+			// drops every malformed entry (see `writeLocalComputerPolicy`), which
+			// is what lets core read the file again.
+			if (current.ok && current.malformedApps.includes(rawStr)) {
+				const saved = writeLocalComputerPolicy(this.env, current.blockedApps);
+				if (!saved.ok) {
+					return {
+						ok: false,
+						blockedApps: current.blockedApps,
+						errorCode: saved.errorCode,
+						errorMessage: saved.errorMessage,
+					};
+				}
+				return {
+					ok: true,
+					blockedApps: saved.blockedApps,
+					errorCode: null,
+					errorMessage: null,
+				};
+			}
+			return {
+				ok: false,
+				blockedApps: current.ok ? current.blockedApps : [],
+				errorCode: "policy_denied",
+				errorMessage:
+					"Application identifier contains forbidden control characters or exceeds 256 characters.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+			};
+		}
+		const normalized = normalizeComputerAppId(rawStr);
+		if (!normalized) {
+			const current = readLocalComputerPolicy(this.env);
+			return {
+				ok: false,
+				blockedApps: current.ok ? current.blockedApps : [],
+				errorCode: "invalid_app_id",
+				errorMessage: "Enter a valid application identifier.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+			};
+		}
+		if (isHardDeniedComputerApp(normalized)) {
+			const current = readLocalComputerPolicy(this.env);
+			return {
+				ok: false,
+				blockedApps: current.ok ? current.blockedApps : [],
+				errorCode: "hard_denied_surface",
+				errorMessage: "Built-in protected apps cannot be unblocked.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+			};
+		}
+
+		const relay = this.getBackendRelay?.();
+		const hasBackendRelay = Boolean(relay?.url && relay.token);
+		if (hasBackendRelay && relay?.url && relay.token) {
+			const endpoint = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/computer/blocklist/${encodeURIComponent(normalized)}`;
+			try {
+				const res = await this.fetchImpl(endpoint, {
+					method: "DELETE",
+					headers: {
+						Authorization: `Bearer ${relay.token}`,
+					},
+					signal: AbortSignal.timeout(5_000),
+				});
+				const parsed = (await res.json().catch(() => null)) as {
+					result?: Record<string, unknown>;
+					detail?: { code?: string; message?: string } | string;
+					blocked_apps?: unknown;
+				} | null;
+				if (res.ok && parsed && typeof parsed === "object") {
+					const payload = (
+						parsed.result &&
+						typeof parsed.result === "object" &&
+						!Array.isArray(parsed.result)
+							? parsed.result
+							: parsed
+					) as Record<string, unknown>;
+					const blockedRes = parseBlocklistStringArray(payload.blocked_apps);
+					if (blockedRes.ok) {
+						return {
+							ok: true,
+							blockedApps: normalizeBlocklistArray(blockedRes.list),
+							errorCode: null,
+							errorMessage: null,
+						};
+					}
+					return {
+						ok: false,
+						blockedApps: [],
+						errorCode: "invalid_backend_response",
+						errorMessage:
+							"Local Operator backend returned an invalid blocklist response.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+					};
+				}
+				const detailObj =
+					parsed &&
+					typeof parsed.detail === "object" &&
+					parsed.detail !== null &&
+					!Array.isArray(parsed.detail)
+						? parsed.detail
+						: null;
+				const current = readLocalComputerPolicy(this.env);
+				return {
+					ok: false,
+					blockedApps: current.ok ? current.blockedApps : [],
+					errorCode:
+						(typeof detailObj?.code === "string" && detailObj.code.trim()) ||
+						`http_${res.status}`,
+					errorMessage:
+						(typeof detailObj?.message === "string" &&
+							detailObj.message.trim()) ||
+						(typeof parsed?.detail === "string" && parsed.detail.trim()) ||
+						`Backend rejected blocklist removal (${res.status}).`, // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+				};
+			} catch (err) {
+				this.log.warn(
+					`[computer] blocklist DELETE failed (${safeErrorReason(err)})`,
+				);
+				const current = readLocalComputerPolicy(this.env);
+				return {
+					ok: false,
+					blockedApps: current.ok ? current.blockedApps : [],
+					errorCode: "backend_unreachable",
+					errorMessage: "Could not reach Local Operator backend.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+				};
+			}
+		}
+
+		const local = readLocalComputerPolicy(this.env);
+		if (!local.ok) {
+			return {
+				ok: false,
+				blockedApps: [],
+				errorCode: local.errorCode,
+				errorMessage: local.errorMessage,
+			};
+		}
+		const remaining = local.blockedApps.filter(
+			(item) => normalizeComputerAppId(item) !== normalized,
+		);
+		const saved = writeLocalComputerPolicy(this.env, remaining);
+		if (!saved.ok) {
+			return {
+				ok: false,
+				blockedApps: local.blockedApps,
+				errorCode: saved.errorCode,
+				errorMessage: saved.errorMessage,
+			};
+		}
+		return {
+			ok: true,
+			blockedApps: saved.blockedApps,
 			errorCode: null,
 			errorMessage: null,
 		};
@@ -4109,6 +5067,9 @@ export function registerComputerHostIPC(options: {
 		COMPUTER_IPC_CHANNELS.shortcutSave,
 		COMPUTER_IPC_CHANNELS.permissionsGuide,
 		COMPUTER_IPC_CHANNELS.approveAndGuide,
+		COMPUTER_IPC_CHANNELS.blocklistGet,
+		COMPUTER_IPC_CHANNELS.blocklistAdd,
+		COMPUTER_IPC_CHANNELS.blocklistRemove,
 		COMPUTER_IPC_CHANNELS.voiceToggle,
 		COMPUTER_IPC_CHANNELS.voiceSample,
 		COMPUTER_IPC_CHANNELS.hudShow,
@@ -4166,6 +5127,24 @@ export function registerComputerHostIPC(options: {
 		async (event, req?: ComputerApproveAndGuideRequest) => {
 			assertTrusted(event);
 			return await manager.approveAndGuidePermissions(req ?? {});
+		},
+	);
+	ipcMain.handle(COMPUTER_IPC_CHANNELS.blocklistGet, async (event) => {
+		assertTrusted(event);
+		return await manager.getBlocklist();
+	});
+	ipcMain.handle(
+		COMPUTER_IPC_CHANNELS.blocklistAdd,
+		async (event, appId: string) => {
+			assertTrusted(event);
+			return await manager.addBlockedApp(String(appId ?? ""));
+		},
+	);
+	ipcMain.handle(
+		COMPUTER_IPC_CHANNELS.blocklistRemove,
+		async (event, appId: string) => {
+			assertTrusted(event);
+			return await manager.removeBlockedApp(String(appId ?? ""));
 		},
 	);
 	ipcMain.handle(

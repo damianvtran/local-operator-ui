@@ -1,8 +1,5 @@
 {
-	"ui.computer.permissions.approve_and_setup": "Approuver et configurer les autorisations",
-	"ui.computer.permissions.approve_only": "Approuver",
 	"ui.computer.permissions.card_title_default": "Autorisations de Local Operator Computer",
-	"ui.computer.permissions.card_title_for_app": "Autoriser Local Operator Computer dans {target}",
 	"ui.computer.permissions.error_generic": "Impossible d’approuver les autorisations pour le moment.",
 	"ui.computer.permissions.error_guide_failed": "Impossible d’ouvrir le guide des réglages pour le moment. Essayez de le rouvrir ou activez l’autorisation dans les réglages système.",
 	"ui.computer.permissions.error_hard_denied": "L’accès à cette application système ou d’identifiants est bloqué par sécurité.",
@@ -14,8 +11,6 @@
 	"ui.computer.permissions.name.screen_recording": "Enregistrement de l’écran",
 	"ui.computer.permissions.ready_message": "Prêt — Local Operator Computer est activé",
 	"ui.computer.permissions.reopen_guide": "Rouvrir le guide des réglages",
-	"ui.computer.permissions.scope_persistent": "En approuvant, vous autorisez Local Operator Computer à agir dans {target} pour cette session et les suivantes, jusqu’à ce que vous retiriez cette autorisation dans les Paramètres.",
-	"ui.computer.permissions.scope_session": "En approuvant, vous autorisez Local Operator Computer à agir dans {target} pour cette session uniquement.",
 	"ui.computer.permissions.setup_only": "Configurer les autorisations",
 	"ui.computer.permissions.status_granted": "Accordé",
 	"ui.computer.permissions.status_missing": "Requis",

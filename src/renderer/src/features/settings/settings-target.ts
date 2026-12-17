@@ -53,6 +53,7 @@ export const SETTINGS_PANEL_IDS = [
 	"account",
 	"advanced",
 	"imports",
+	"computer",
 	"privacy",
 	"about",
 ] as const;

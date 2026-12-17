@@ -117,6 +117,7 @@ import {
 	BackendSettingsSection,
 	backendSettingsKeys,
 } from "./backend-settings-section";
+import { ComputerSettingsSection } from "./computer-settings-section";
 import { DefaultEffortSelect } from "./default-effort-select";
 import { ImportSettingsSection } from "./import-settings-section";
 import { GeneralLanguageSetting } from "./language-dialog";
@@ -1869,6 +1870,10 @@ export const SettingsPage: FC = () => {
 					>
 						<ImportSettingsSection />
 					</div>
+				</SettingsPanel>
+
+				<SettingsPanel id="computer" active={panel === "computer"}>
+					<ComputerSettingsSection />
 				</SettingsPanel>
 
 				{visiblePanelIds.has("privacy") && (
