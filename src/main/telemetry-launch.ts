@@ -27,8 +27,15 @@
  *
  * THE RULES, and the reason each direction is the safe one:
  *
- *  - the launch says NOTHING: the launch ALLOWS telemetry and defers to the
- *    user's consent (`telemetry-consent.ts`, 2026-11-24). Telemetry is
+ *  - the launch says NOTHING in a CI or automated test environment (`CI`,
+ *    `GITHUB_ACTIONS`, `NODE_TEST_CONTEXT`, `JEST_WORKER_ID`, `VITEST` truthy,
+ *    or `NODE_ENV=test`): telemetry is OFF automatically, so an unguarded CI
+ *    or E2E harness that forgot `LOCAL_OPERATOR_UI_TELEMETRY=off` (even one
+ *    exercising the onboarding consent toggle) cannot pollute production
+ *    metrics. An explicit `LOCAL_OPERATOR_UI_TELEMETRY=on` still wins when a
+ *    harness deliberately opts in.
+ *  - the launch says NOTHING otherwise: the launch ALLOWS telemetry and defers
+ *    to the user's consent (`telemetry-consent.ts`, 2026-11-24). Telemetry is
  *    default-off and opt-in, so an unset switch on a user's machine still sends
  *    nothing until they opt in from Settings → Privacy. This switch can only
  *    take telemetry away; it never turns it on over a user's "no".
@@ -81,6 +88,44 @@ export const TELEMETRY_ARG = "--lo-telemetry";
 const ON_VALUES = ["on", "1", "true", "yes"];
 const OFF_VALUES = ["off", "0", "false", "no"];
 
+/**
+ * CI and automated test-runner environment flags that automatically disable
+ * telemetry when `LOCAL_OPERATOR_UI_TELEMETRY` is not explicitly set.
+ * Any non-empty value other than an explicit off-spelling (`0`, `false`, `no`,
+ * `off`) counts as active, matching standard CI conventions (`CI=true`, `CI=1`,
+ * `GITHUB_ACTIONS=true`, `JEST_WORKER_ID=1`, `VITEST=true`).
+ *
+ * `NODE_TEST_CONTEXT` is the one this repository meets most: `node --test`
+ * exports it (`child-v8`) to every test file's process, and an app a harness
+ * spawns from one inherits it. Only names a runner really sets belong here: a
+ * name nothing exports is a guard that reads as coverage and gives none.
+ */
+const AUTOMATED_FLAG_ENVS = [
+	"CI",
+	"GITHUB_ACTIONS",
+	"NODE_TEST_CONTEXT",
+	"JEST_WORKER_ID",
+	"VITEST",
+] as const;
+
+function detectAutomatedTelemetryOffReason(
+	env: Record<string, string | undefined>,
+): string | null {
+	for (const key of AUTOMATED_FLAG_ENVS) {
+		const raw = env[key];
+		if (raw === undefined) continue;
+		const normalized = raw.trim().toLowerCase();
+		if (normalized !== "" && !OFF_VALUES.includes(normalized)) {
+			return `${key}="${raw}"`;
+		}
+	}
+	const nodeEnv = env.NODE_ENV;
+	if (nodeEnv !== undefined && nodeEnv.trim().toLowerCase() === "test") {
+		return `NODE_ENV="${nodeEnv}"`;
+	}
+	return null;
+}
+
 /** The resolved decision, and everything a caller needs to report it. */
 export interface TelemetryLaunchDecision {
 	/** When false, no client is constructed in either process. */
@@ -120,6 +165,7 @@ export function resolveTelemetryLaunch(input: {
 	// empty case. It cannot be read as "off" here the way it is there, because
 	// the two defaults point in opposite directions and this one is a person's
 	// own analytics.
+	let explicitOn = false;
 	if (raw !== undefined && raw.trim() !== "") {
 		const value = raw.trim().toLowerCase();
 		if (!ON_VALUES.includes(value) && !OFF_VALUES.includes(value)) {
@@ -142,6 +188,16 @@ export function resolveTelemetryLaunch(input: {
 		}
 		if (OFF_VALUES.includes(value)) {
 			return off(`switched off by ${TELEMETRY_ENV}="${raw}"`);
+		}
+		explicitOn = true;
+	}
+
+	if (!explicitOn) {
+		const automatedSignal = detectAutomatedTelemetryOffReason(input.env);
+		if (automatedSignal !== null) {
+			return off(
+				`switched off automatically in CI/test environment (${automatedSignal})`,
+			);
 		}
 	}
 

@@ -1,5 +1,4 @@
 import type { Meta, StoryObj } from "@storybook/react";
-import { usePostHog } from "posthog-js/react";
 import { Profiler, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { unified } from "unified";
@@ -358,8 +357,6 @@ function Bench({ mode: initial }: { mode: Mode }) {
 		// session store. "direct": one React update per chunk.
 		store: params.get("store") === "direct" ? "direct" : "raf",
 	};
-	const analytics = usePostHog();
-	useLayoutEffect(() => analytics?.opt_out_capturing(), [analytics]);
 	const regionRef = useRef<HTMLDivElement>(null);
 	const [records, setRecords] = useState<TranscriptRecord[]>(settledRecords);
 	const [report, setReport] = useState("");

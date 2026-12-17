@@ -574,10 +574,20 @@ set `LOCAL_OPERATOR_UI_TELEMETRY=off` so test/QA traffic never pollutes usage
 metrics or session replays.
 
 - **Resolution (`launchEnv` beats `.env`):** `on`/`1`/`true`/`yes` keep it on;
-  `off`/`0`/`false`/`no` disable it; unset keeps it on for shipped user launches;
-  empty reads as unset; an unrecognized typo fails closed to **OFF** and prints
-  a warning. When off, stdout prints
+  `off`/`0`/`false`/`no` disable it; unset defers to the user's opt-in consent
+  on a person's launch; empty reads as unset; an unrecognized typo fails closed
+  to **OFF** and prints a warning. When off, stdout prints
   `[telemetry] off: switched off by LOCAL_OPERATOR_UI_TELEMETRY="off"`.
+- **Unset is OFF under a CI or test runner:** a launch that does not set the
+  switch is refused when its environment carries `CI`, `GITHUB_ACTIONS`,
+  `NODE_TEST_CONTEXT` (`node --test`), `JEST_WORKER_ID`, `VITEST` or
+  `NODE_ENV=test`. An explicit `on` outranks that. This is a backstop, not the
+  rule: a rig started from a plain shell carries none of those names, so the
+  explicit `off` above stays mandatory.
+- **Storybook mounts no analytics client:** `.storybook/preview.tsx` has no
+  provider and no story may import `posthog-js` (both pinned by
+  `scripts/telemetry-launch.test.mjs`). The old decorator sent `$web_vitals` and
+  `$exception` from `localhost` to the live project on every run.
 - **Both processes disabled:** main (`src/main/telemetry-launch.ts` /
   `src/main/index.ts`) constructs no `posthog-node` client when off or when
   `VITE_PUBLIC_POSTHOG_KEY` is blank (never throws `new PostHog("")`). Main
