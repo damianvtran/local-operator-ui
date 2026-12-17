@@ -705,10 +705,21 @@ public final class AccessibilityEngine: @unchecked Sendable {
     /// Include foreground layers and sheets from the same PID as occluders. Ignore our own
     /// click-through cursor, not other apps' panels. No AX or screen recording required.
     func cursorAnchor(target: Target, point: CGPoint? = nil, windowBounds: CGRect? = nil) -> CursorAnchor? {
-        guard let app = NSWorkspace.shared.frontmostApplication, app.bundleIdentifier == target.appId,
-              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-                  as? [[String: Any]] else { return nil }
-        let windows: [CursorWindow] = list.compactMap { row in
+        guard let app = NSWorkspace.shared.frontmostApplication, app.bundleIdentifier == target.appId else { return nil }
+        return Self.visibleWindow(pid: app.processIdentifier, windowID: target.windowId, point: point, bounds: windowBounds)
+    }
+
+    /// Recheck only WindowServer metadata at ripple time. Never hit-test AX on
+    /// the animation thread or resolve a new target for the original click.
+    static func isCursorAnchorVisible(_ anchor: CursorAnchor) -> Bool {
+        let window = anchor.window
+        return visibleWindow(pid: window.pid, windowID: window.id, point: anchor.point, bounds: window.bounds) == anchor
+    }
+
+    private static func visibleWindow(pid: Int32, windowID: String?, point: CGPoint?, bounds: CGRect?) -> CursorAnchor? {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                  as? [NSDictionary] else { return nil }
+        let candidates = list.lazy.compactMap { row -> CursorWindow? in
             guard let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
                   let number = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
                   let layer = (row[kCGWindowLayer as String] as? NSNumber)?.intValue,
@@ -719,9 +730,18 @@ public final class AccessibilityEngine: @unchecked Sendable {
             guard CGRectMakeWithDictionaryRepresentation(raw, &rect) else { return nil }
             return CursorWindow(pid: pid, id: String(number), bounds: rect, layer: layer)
         }
+        // For a known hotspot, the first covering window alone decides ownership.
+        // Don't bridge/parse every window on the desktop on every ripple frame.
+        let windows: [CursorWindow]
+        if let point {
+            guard let top = candidates.first(where: { $0.bounds.contains(point) }) else { return nil }
+            windows = [top]
+        } else {
+            windows = Array(candidates)
+        }
         return CursorAnchor.resolve(
-            pid: app.processIdentifier, frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
-            windowID: target.windowId, windowBounds: windowBounds, point: point, windows: windows
+            pid: pid, frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+            windowID: windowID, windowBounds: bounds, point: point, windows: windows
         ) { point in
             var count: UInt32 = 0
             var display: CGDirectDisplayID = 0

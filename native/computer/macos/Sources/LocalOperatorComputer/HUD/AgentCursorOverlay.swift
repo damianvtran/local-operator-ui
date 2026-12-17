@@ -654,11 +654,19 @@ public final class AgentCursorOverlay: @unchecked Sendable {
     @MainActor private var cursorView: AgentCursorView?
     @MainActor private var ttlTimer: Timer?
     @MainActor private var animTimer: Timer?
+    private enum Purpose: Sendable {
+        case explicit
+        case action(CursorClickTarget?)
+        case read(passiveSince: TimeInterval?)
+    }
     private struct Playback {
         var generation: UInt64
-        let motion: CursorMotion
-        let label: String?
+        var motion: CursorMotion
+        var label: String?
         let reducedMotion: Bool
+        var receipt: CursorReceipt?
+        var click: CursorClickTarget?
+        var passiveSince: TimeInterval?
         var tail: CursorVisualTail?
     }
     @MainActor private var playback: Playback?
@@ -685,12 +693,27 @@ public final class AgentCursorOverlay: @unchecked Sendable {
         return StateSnapshot(visible: s.visible, mode: s.mode, cgPoint: s.cgPoint, label: s.label)
     }
 
-    /// Read-only observations should not erase a click before it reaches the
-    /// control. Inspect the destination mode, since travel itself draws an arrow.
+    /// Keep only the latest eligible read with the receipt it would replace.
+    /// Superseding or hiding playback discards it without a delayed callback.
     @MainActor
-    public var clickInFlight: Bool {
-        guard let playback, playback.motion.mode == .click || playback.motion.mode == .doubleClick else { return false }
-        return playback.motion.frame(at: ProcessInfo.processInfo.systemUptime).animating
+    func afterReceipt(_ show: @escaping CursorReceipt.ReadCue) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if playback?.receipt?.deferRead(show, at: now) == true {
+            // A static glyph (including Reduce Motion) may have stopped ticking.
+            if animTimer == nil { updateAnimationOnMain(now: now) }
+        } else {
+            show()
+        }
+    }
+
+    @MainActor
+    func showReading(at point: CGPoint?, label: String, ticket: CursorReadTicket,
+                     valid: @escaping @Sendable () -> Bool) {
+        if let since = ticket.passiveSince,
+           CursorVisualTail.interrupted(since: since, at: ProcessInfo.processInfo.systemUptime, idle: Self.hidIdle()) { return }
+        _ = publish(mode: .thinking, cgPoint: point, label: label, ttlMs: Self.defaultTTLMs,
+                    leaseGuard: valid, unanchored: point == nil, expectedGeneration: ticket.generation,
+                    purpose: .read(passiveSince: ticket.passiveSince))
     }
 
     @MainActor
@@ -725,15 +748,16 @@ public final class AgentCursorOverlay: @unchecked Sendable {
     /// A resolved action on the main actor must get its first frame before a short
     /// lease can finish. Background-app operations use a status chip, not a fake
     /// click at the user's pointer, the previous target, or a window midpoint.
-    public func showAction(
+    func showAction(
         mode: CursorMode,
         at cgPoint: CGPoint?,
         label: String? = nil,
         ttlMs: Int = defaultTTLMs,
+        click: CursorClickTarget? = nil,
         leaseGuard: (@Sendable () -> Bool)? = nil
     ) {
         _ = publish(mode: mode, cgPoint: cgPoint, label: label, ttlMs: ttlMs,
-                    leaseGuard: leaseGuard, unanchored: cgPoint == nil)
+                    leaseGuard: leaseGuard, unanchored: cgPoint == nil, purpose: .action(click))
     }
 
     public func transitionToThinkingIfVisible(ttlMs: Int = defaultTTLMs) {
@@ -746,8 +770,11 @@ public final class AgentCursorOverlay: @unchecked Sendable {
         let now = ProcessInfo.processInfo.systemUptime
         guard let finish = stateGate.finishNormally(), !isHeadless else { return }
         onMain(generation: finish.generation) { overlay in
+            // Count from the same painted frame as the read slot. Using the
+            // earlier enqueue time can cut it off a tick early in Reduce Motion.
+            let submitted = overlay.playback?.receipt?.submitted ?? finish.submitted
             overlay.finishOnMain(generation: finish.generation,
-                                 tail: CursorVisualTail(submitted: finish.submitted, released: now))
+                                 tail: CursorVisualTail(submitted: submitted, released: now))
         }
     }
 
@@ -809,13 +836,14 @@ public final class AgentCursorOverlay: @unchecked Sendable {
     @discardableResult
     private func publish(
         mode: CursorMode, cgPoint: CGPoint?, label: String?, ttlMs: Int,
-        leaseGuard: (@Sendable () -> Bool)? = nil, onlyIfVisible: Bool = false, unanchored: Bool = false
+        leaseGuard: (@Sendable () -> Bool)? = nil, onlyIfVisible: Bool = false, unanchored: Bool = false,
+        expectedGeneration: UInt64? = nil, purpose: Purpose = .explicit
     ) -> StateSnapshot {
         let effectiveLeaseGuard: (@Sendable () -> Bool)? = mode == .hidden ? nil : leaseGuard
         guard let transition = stateGate.beginPresentation(
             mode: unanchored && mode != .hidden ? .thinking : mode,
             cgPoint: cgPoint, label: label, onlyIfVisible: onlyIfVisible, unanchored: unanchored,
-            leaseCheck: effectiveLeaseGuard
+            expectedGeneration: expectedGeneration, leaseCheck: effectiveLeaseGuard
         ) else { return snapshot }
         let expectedGen = transition.generation
         let snap = StateSnapshot(
@@ -842,7 +870,7 @@ public final class AgentCursorOverlay: @unchecked Sendable {
             if snap.mode == .hidden {
                 overlay.finishOnMain(generation: expectedGen, tail: CursorVisualTail(released: ProcessInfo.processInfo.systemUptime))
             } else if effectiveLeaseGuard?() != false {
-                overlay.presentOnMain(transition, ttlMs: ttlMs)
+                overlay.presentOnMain(transition, ttlMs: ttlMs, purpose: purpose)
             } else if overlay.stateGate.expireIfCurrentGeneration(expectedGen) != nil {
                 overlay.hidePanelImmediatelyOnMain()
             }
@@ -865,7 +893,7 @@ public final class AgentCursorOverlay: @unchecked Sendable {
     }
 
     @MainActor
-    private func presentOnMain(_ transition: CursorOverlayStateGate.PresentationTransition, ttlMs: Int) {
+    private func presentOnMain(_ transition: CursorOverlayStateGate.PresentationTransition, ttlMs: Int, purpose: Purpose) {
         guard stateGate.isCurrentGeneration(transition.generation) else { return }
         let now = ProcessInfo.processInfo.systemUptime
         let snap = transition.snapshot
@@ -883,8 +911,16 @@ public final class AgentCursorOverlay: @unchecked Sendable {
         let motion = CursorMotion(from: from, to: snap.cgPoint, mode: snap.mode, at: now,
                                   reducedMotion: reduced, trackingDrag: tracking)
         playback = Playback(generation: transition.generation, motion: motion, label: snap.label, reducedMotion: reduced)
-        updateAnimationOnMain(now: now)
+        switch purpose {
+        case let .action(click):
+            playback?.receipt = CursorReceipt(at: now)
+            playback?.click = click
+        case let .read(since): playback?.passiveSince = since
+        case .explicit:
+            if snap.mode == .click || snap.mode == .doubleClick { playback?.receipt = CursorReceipt(at: now) }
+        }
         scheduleTTLTimerOnMain(ttlMs: ttlMs, expectedGen: transition.generation)
+        updateAnimationOnMain(now: now)
     }
 
     @MainActor
@@ -902,6 +938,10 @@ public final class AgentCursorOverlay: @unchecked Sendable {
 
     @MainActor
     private func updateAnimationOnMain(now: TimeInterval) {
+        // At the deadline a reduced-motion tail can disappear on this very tick.
+        // Paint (including HID cancellation) before attempting the guarded handoff.
+        let read = playback?.receipt?.takeRead(at: now)
+        defer { read?() }
         let animate = paintOnMain(now: now)
         if !animate {
             animTimer?.invalidate()
@@ -918,24 +958,40 @@ public final class AgentCursorOverlay: @unchecked Sendable {
         }
     }
 
+    // Only idle durations, never input contents or an event tap.
+    private static func hidIdle() -> TimeInterval {
+        CursorVisualTail.idleDuration { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }
+    }
+
     @MainActor
     private func paintOnMain(now: TimeInterval) -> Bool {
-        guard let playback, stateGate.isCurrentGeneration(playback.generation) else { return false }
+        guard var playback, stateGate.isCurrentGeneration(playback.generation) else { return false }
         var opacity: CGFloat = 1
-        if let tail = playback.tail {
-            // Only idle durations, never input events, contents or an event tap.
-            let idle = CursorVisualTail.idleDuration {
-                CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0)
-            }
-            opacity = tail.opacity(at: now, idle: idle, reducedMotion: playback.reducedMotion)
-            if opacity <= 0 {
-                let interrupted = idle < now - tail.released
-                if interrupted && !stateGate.interruptTail(ifCurrent: playback.generation) { return false }
-                hidePanelImmediatelyOnMain(keepPoint: !interrupted)
+        if let since = playback.passiveSince ?? playback.tail?.released {
+            let idle = Self.hidIdle()
+            if CursorVisualTail.interrupted(since: since, at: now, idle: idle) {
+                if stateGate.interrupt(ifCurrent: playback.generation) { hidePanelImmediatelyOnMain() }
                 return false
             }
+            if let tail = playback.tail {
+                opacity = tail.opacity(at: now, idle: idle, reducedMotion: playback.reducedMotion)
+                if opacity <= 0 {
+                    hidePanelImmediatelyOnMain(keepPoint: true)
+                    return false
+                }
+            }
         }
-        let frame = playback.motion.frame(at: now)
+        var frame = playback.motion.frame(at: now)
+        if let click = playback.click, click.lost(at: frame, isVisible: AccessibilityEngine.isCursorAnchorVisible) {
+            guard stateGate.dropAnchor(ifCurrent: playback.generation, status: click.status) else { return false }
+            // Loss is final, even if the window later returns. Preserve the original
+            // receipt, deadline, tail and generation instead of publishing anew.
+            playback.click = nil
+            playback.label = click.status
+            playback.motion = CursorMotion(from: nil, to: nil, mode: .thinking, at: now, reducedMotion: playback.reducedMotion)
+            self.playback = playback
+            frame = playback.motion.frame(at: now)
+        }
         let primary = CGDisplayBounds(CGMainDisplayID())
         let screens = NSScreen.screens
         let visible = screens.first?.visibleFrame
@@ -960,7 +1016,9 @@ public final class AgentCursorOverlay: @unchecked Sendable {
         } else {
             lastPainted = nil
         }
-        return frame.animating || playback.tail != nil
+        // Static reads still yield to input; don't let Reduce Motion disable that check.
+        return frame.animating || playback.tail != nil || playback.passiveSince != nil
+            || playback.receipt?.hasPendingRead == true
     }
 
     @MainActor

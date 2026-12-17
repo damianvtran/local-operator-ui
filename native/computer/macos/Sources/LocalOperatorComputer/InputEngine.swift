@@ -653,8 +653,8 @@ public final class InputEngine: @unchecked Sendable {
         // While the button is down, sample the actual path without waiting for rendering.
         func showDrag(at point: CGPoint) {
             guard cursorOverlay != nil else { return }
-            let visible = axEngine.cursorAnchor(target: target, point: point)?.point
-            emitCursor(mode: .dragClosed, point: visible, label: label, target: target, lease: lease)
+            let visible = axEngine.cursorAnchor(target: target, point: point)
+            emitCursor(mode: .dragClosed, anchor: visible, label: label, target: target, lease: lease)
         }
         showDrag(at: start)
 
@@ -690,21 +690,25 @@ public final class InputEngine: @unchecked Sendable {
         guard cursorOverlay != nil else { return nil }
         // Re-check the same window after synthesis and the hop to main. A moved window or
         // a newly obscured point must not leave a click on the app now occupying that spot.
-        let point = anchor.flatMap { candidate -> CGPoint? in
+        let visible = anchor.flatMap { candidate -> CursorAnchor? in
             let current = axEngine.cursorAnchor(target: target, point: candidate.point, windowBounds: candidate.window.bounds)
-            return current == candidate ? candidate.point : nil
+            return current == candidate ? candidate : nil
         }
-        return emitCursor(mode: mode, point: point, label: label, target: target, lease: lease)
+        return emitCursor(mode: mode, anchor: visible, label: label, target: target, lease: lease)
     }
 
     @discardableResult
-    private func emitCursor(mode: CursorMode, point: CGPoint?, label: String, target: Target, lease: LeaseInfo) -> TimeInterval? {
+    private func emitCursor(mode: CursorMode, anchor: CursorAnchor?, label: String, target: Target, lease: LeaseInfo) -> TimeInterval? {
         guard let cursorOverlay, !Task.isCancelled else { return nil }
-        let text = point == nil ? axEngine.appScopedIntent(target: target, label: label) : label
+        let isClick = mode == .click || mode == .doubleClick
+        // Prepare the public fallback once, never resolve app names in the frame loop.
+        let status = anchor == nil || isClick ? axEngine.appScopedIntent(target: target, label: label) : label
+        let click = isClick ? anchor.map { CursorClickTarget(anchor: $0, status: status) } : nil
         let emitted = LeaseBoundCursorEmitter.emitIfLeaseValid(leaseManager: leaseManager, lease: lease) { leaseGuard in
             // A nil point is an explicitly unanchored app receipt, never the last point or
             // the physical pointer. It must not display a pointer, caret, or click ripple.
-            cursorOverlay.showAction(mode: point == nil ? .thinking : mode, at: point, label: text, leaseGuard: leaseGuard)
+            cursorOverlay.showAction(mode: mode, at: anchor?.point, label: anchor == nil ? status : label,
+                                     click: click, leaseGuard: leaseGuard)
         }
         return emitted ? ProcessInfo.processInfo.systemUptime : nil
     }

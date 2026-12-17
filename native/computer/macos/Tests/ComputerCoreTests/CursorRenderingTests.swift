@@ -82,9 +82,9 @@ struct CursorRenderingTests {
         #expect(gate.isCurrentGeneration(finish.generation))
         let next = try #require(gate.beginPresentation(mode: .pointer, cgPoint: .zero, label: nil, now: 1.1))
         #expect(next.previousPoint == point && !gate.isCurrentGeneration(finish.generation))
-        #expect(!gate.interruptTail(ifCurrent: finish.generation) && gate.snapshot.visible)
+        #expect(!gate.interrupt(ifCurrent: finish.generation) && gate.snapshot.visible)
         let tail = try #require(gate.finishNormally())
-        #expect(gate.interruptTail(ifCurrent: tail.generation))
+        #expect(gate.interrupt(ifCurrent: tail.generation))
         #expect(!gate.isCurrentGeneration(tail.generation) && gate.lastPoint == nil)
         _ = gate.beginPresentation(mode: .pointer, cgPoint: point, label: nil)
         let other = try #require(gate.finishNormally())
@@ -101,6 +101,81 @@ struct CursorRenderingTests {
         #expect(chip.effectivePoint == nil && gate.lastPoint == nil)
         let next = try #require(gate.beginPresentation(mode: .thinking, cgPoint: nil, label: nil, onlyIfVisible: true))
         #expect(next.effectivePoint == nil && next.snapshot.label == "Reading window")
+    }
+
+    @Test("Background press, focus, key and launch receipts hold just the latest read across release",
+          arguments: [CursorMode.thinking, .pointer, .typing, .hover, .click, .doubleClick])
+    @MainActor
+    func receiptHandoff(mode: CursorMode) throws {
+        let gate = CursorOverlayStateGate()
+        let point = mode == .thinking ? nil : CGPoint(x: 80, y: 90)
+        let action = try #require(gate.beginPresentation(mode: mode, cgPoint: point, label: "Selecting tab",
+                                                         now: 1, unanchored: point == nil))
+        var receipt = CursorReceipt(at: 1)
+        let release = try #require(gate.finishNormally())
+        #expect(!gate.snapshot.visible && release.generation != action.generation)
+        let tail = CursorVisualTail(submitted: release.submitted, released: 1.01)
+        func cue(_ text: String) -> CursorReceipt.ReadCue {
+            { _ = gate.beginPresentation(mode: .thinking, cgPoint: nil, label: text, unanchored: true,
+                                         expectedGeneration: release.generation) }
+        }
+        let first = receipt.deferRead(cue("Old"), at: 1.04)
+        let next = receipt.deferRead(cue("Latest"), at: 1.08)
+        let early = receipt.takeRead(at: 1.7)
+        #expect(first && next && receipt.hasPendingRead && early == nil)
+        #expect(tail.opacity(at: 1.7, idle: 5, reducedMotion: false) == 1)
+        #expect(!gate.snapshot.visible && gate.isCurrentGeneration(release.generation))
+        let due = receipt.takeRead(at: 2.05)
+        let show = try #require(due)
+        show()
+        #expect(gate.snapshot.label == "Latest" && gate.snapshot.cgPoint == nil)
+        let replay = receipt.takeRead(at: 3)
+        let late = receipt.deferRead(cue("Late"), at: 3)
+        #expect(!receipt.hasPendingRead && replay == nil && !late)
+        gate.beginImmediateHide()
+        show()
+        #expect(!gate.snapshot.visible)
+        _ = gate.beginPresentation(mode: .typing, cgPoint: point, label: "New action")
+        show()
+        #expect(gate.snapshot.label == "New action")
+    }
+
+    @Test("A change at arrival or mid-ripple permanently drops the original window, including after release",
+          arguments: [CursorMode.click, .doubleClick])
+    func lostClickTarget(mode: CursorMode) throws {
+        let rect = CGRect(x: 100, y: 100, width: 980, height: 500)
+        let window = CursorWindow(pid: 22, id: "3", bounds: rect)
+        let cover = CursorWindow(pid: 77, id: "7", bounds: rect)
+        let moved = CursorWindow(pid: 22, id: "3", bounds: rect.offsetBy(dx: 3, dy: 0))
+        let other = CursorWindow(pid: 22, id: "9", bounds: rect)
+        let point = CGPoint(x: 820, y: 140)
+        func resolve(_ stack: [CursorWindow], front: Int32 = 22) -> CursorAnchor? {
+            CursorAnchor.resolve(pid: 22, frontmostPID: front, windowID: nil, windowBounds: nil,
+                                 point: point, windows: stack, onDisplay: { _ in true })
+        }
+        let anchor = try #require(resolve([window]))
+        let click = CursorClickTarget(anchor: anchor, status: "Sheets · Selecting tab")
+        let motion = CursorMotion(from: .zero, to: point, mode: mode, at: 0, reducedMotion: false)
+        #expect(!click.lost(at: motion.frame(at: 0.025), isVisible: { _ in Issue.record("In transit"); return false }))
+        for sample in [motion.travel, 0.175, 0.28, 0.80] {
+            let frame = motion.frame(at: sample)
+            #expect(!click.lost(at: frame, isVisible: { $0 == resolve([window]) }))
+            for changed in [resolve([cover, window]), resolve([moved]), resolve([other]), resolve([window], front: 77)] {
+                #expect(click.lost(at: frame, isVisible: { $0 == changed }))
+            }
+        }
+        for released in [false, true] {
+            let gate = CursorOverlayStateGate()
+            _ = gate.beginPresentation(mode: mode, cgPoint: point, label: "Selecting tab", now: 1)
+            if released { _ = gate.finishNormally() }
+            let generation = gate.generation
+            #expect(gate.dropAnchor(ifCurrent: generation, status: click.status))
+            #expect(gate.lastPoint == nil && gate.isCurrentGeneration(generation))
+            #expect(gate.snapshot.mode == (released ? .hidden : .thinking))
+            #expect(gate.snapshot.label == (released ? nil : click.status))
+            _ = gate.beginPresentation(mode: .pointer, cgPoint: .zero, label: "New action")
+            #expect(!gate.dropAnchor(ifCurrent: generation, status: click.status) && gate.lastPoint == .zero)
+        }
     }
 
     @Test("Short release is readable, long actions do not restart, and HID input cuts off every frame")

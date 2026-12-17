@@ -105,15 +105,60 @@ package struct CursorMotion {
     }
 }
 
+/// A discrete action remains a receipt even when represented by a status-only
+/// spinner. Only a read waits for it: replacing playback drops the slot outright.
+package struct CursorReceipt {
+    package typealias ReadCue = @MainActor @Sendable () -> Void
+    package let submitted: TimeInterval
+    private var readableUntil: TimeInterval { submitted + CursorVisualTail.readableDuration }
+    private var pending: ReadCue?
+    package var hasPendingRead: Bool { pending != nil }
+
+    package init(at now: TimeInterval) {
+        submitted = now
+    }
+
+    package mutating func deferRead(_ show: @escaping ReadCue, at now: TimeInterval) -> Bool {
+        pending = now < readableUntil ? show : nil
+        return hasPendingRead
+    }
+
+    package mutating func takeRead(at now: TimeInterval) -> ReadCue? {
+        guard now >= readableUntil else { return nil }
+        defer { pending = nil }
+        return pending
+    }
+}
+
+/// Retain only public fallback text and the exact window/point established at
+/// dispatch. Never carry an AX element, an input callback or a lease into a frame.
+package struct CursorClickTarget: Sendable {
+    private let anchor: CursorAnchor
+    package let status: String
+
+    package init(anchor: CursorAnchor, status: String) {
+        self.anchor = anchor
+        self.status = status
+    }
+
+    package func lost(at frame: CursorMotion.Frame, isVisible: (CursorAnchor) -> Bool) -> Bool {
+        // In transit the arrow is intentionally between windows. Check on the
+        // first actual click frame and every subsequent paint, including tails.
+        guard frame.mode == .click || frame.mode == .doubleClick else { return false }
+        return frame.point != anchor.point || !isVisible(anchor)
+    }
+}
+
 /// Normal release is a *visual receipt*, not more time on the input lease. Long-running
 /// actions have already been legible; avoid replaying them or restarting their pulse.
 package struct CursorVisualTail {
+    fileprivate static let readableDuration: TimeInterval = 1.05
     package let released: TimeInterval
     private let fadeAt: TimeInterval
 
     package init(submitted: TimeInterval? = nil, released: TimeInterval) {
         self.released = released
-        fadeAt = submitted.map { max(released, $0 + 1.05) } ?? released
+        fadeAt = submitted.map { max(released, $0 + Self.readableDuration) } ?? released
     }
 
     // A catch-all HID query would count releaseAllHeldInputs() posting synthetic
@@ -127,10 +172,14 @@ package struct CursorVisualTail {
         interruptions.reduce(.infinity) { min($0, sinceLastEvent($1)) }
     }
 
+    package static func interrupted(since start: TimeInterval, at now: TimeInterval, idle: TimeInterval) -> Bool {
+        !(idle >= now - start)
+    }
+
     package func opacity(at now: TimeInterval, idle: TimeInterval, reducedMotion: Bool) -> CGFloat {
         // During this short tail the lease's physical event monitor is already disarmed.
         // Any newer HID input dismisses it, even before the first queued frame paints.
-        guard idle >= now - released else { return 0 }
+        guard !Self.interrupted(since: released, at: now, idle: idle) else { return 0 }
         if now < fadeAt { return 1 }
         return reducedMotion ? 0 : max(0, 1 - (now - fadeAt) / 0.12)
     }
@@ -231,11 +280,13 @@ public final class CursorOverlayStateGate: @unchecked Sendable {
         now: TimeInterval = ProcessInfo.processInfo.systemUptime,
         onlyIfVisible: Bool = false,
         unanchored: Bool = false,
+        expectedGeneration: UInt64? = nil,
         leaseCheck: (@Sendable () -> Bool)? = nil
     ) -> PresentationTransition? {
         lock.withLock {
             // A concurrent interruption between a visibility read and a thinking transition
             // must not turn that transition into a fresh, unguarded presentation.
+            if let expectedGeneration, stateGeneration != expectedGeneration { return nil }
             if onlyIfVisible && !currentVisible { return nil }
             if mode != .hidden, let leaseCheck, !leaseCheck() {
                 return nil
@@ -309,14 +360,30 @@ public final class CursorOverlayStateGate: @unchecked Sendable {
         }
     }
 
-    /// During a normal tail logical state is already hidden, but a read may still
-    /// hold a ticket for this generation. Cancel it on physical input, never a new
-    /// action which won the race with the last animation tick.
-    package func interruptTail(ifCurrent generation: UInt64) -> Bool {
+    /// A lost target cannot seed the next glide. Keep this receipt's generation
+    /// and timing, and never turn a released tail back into logical visibility.
+    package func dropAnchor(ifCurrent generation: UInt64, status: String) -> Bool {
         lock.withLock {
-            guard !currentVisible, stateGeneration == generation else { return false }
+            guard stateGeneration == generation else { return false }
+            currentCGPoint = nil
+            if currentVisible {
+                currentMode = .thinking
+                currentLabel = status
+            }
+            return true
+        }
+    }
+
+    /// An unleased read or a released tail may still have a ticket outstanding.
+    /// Cancel it on physical input, never a new action that won the race.
+    package func interrupt(ifCurrent generation: UInt64) -> Bool {
+        lock.withLock {
+            guard stateGeneration == generation else { return false }
             stateGeneration &+= 1
             currentCGPoint = nil
+            currentMode = .hidden
+            currentVisible = false
+            currentLabel = nil
             return true
         }
     }

@@ -1168,27 +1168,24 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
               ticket.permits(active: leaseManager.currentLease()),
               axEngine.runningAppPID(bundleId: target.appId) != nil else { return }
         await ensureAppKitBooted()
+        let label = context.cursorIntent ?? L10n.t("cursor.observe")
         await MainActor.run {
-            let show: @MainActor @Sendable () -> Void = { [weak self] in
-                guard let self, !Task.isCancelled, !self.cursorOverlay.clickInFlight,
+            // Check before replacing the slot too: a slower, older capture can
+            // finish after the latest eligible read is already waiting there.
+            guard !Task.isCancelled, ticket.isCurrent(epoch: stateLock.withLock { cursorEpoch },
+                                                      generation: cursorOverlay.stateGeneration) else { return }
+            cursorOverlay.afterReceipt { [weak self] in
+                guard let self, !Task.isCancelled,
                       ticket.isCurrent(epoch: self.stateLock.withLock { self.cursorEpoch },
                                        generation: self.cursorOverlay.stateGeneration),
                       ticket.permits(active: self.leaseManager.currentLease()),
                       self.axEngine.runningAppPID(bundleId: target.appId) != nil else { return }
                 let point = self.axEngine.cursorAnchor(target: target, windowBounds: bounds?.cgRect)?.point
-                let label = context.cursorIntent ?? L10n.t("cursor.observe")
                 let text = point == nil ? self.axEngine.appScopedIntent(target: target, label: label) : label
-                self.cursorOverlay.showAction(mode: .thinking, at: point, label: text) { [weak self] in
+                self.cursorOverlay.showReading(at: point, label: text, ticket: ticket) { [weak self] in
                     guard let self else { return false }
                     return self.stateLock.withLock { self.ready && self.cursorEpoch == ticket.epoch }
                 }
-            }
-            if cursorOverlay.clickInFlight {
-                // One nonblocking handoff, never a replay queue. CursorMotion bounds travel
-                // at 150ms and the longest (double-click) burst at 460ms, including its ring.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15 + 0.46, execute: show)
-            } else {
-                show()
             }
         }
     }
@@ -1196,8 +1193,9 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     public func handleObserve(context: AuthenticatedRequestContext, params: ObserveParams) async throws -> ObservationResult {
         // Claim the latest read before policy checks, so a failed/denied read also supersedes
         // any older deferred cue. An actual read is only announced after success.
+        let started = ProcessInfo.processInfo.systemUptime
         let epoch = stateLock.withLock { cursorEpoch &+= 1; return cursorEpoch }
-        let ticket = CursorReadTicket(context: context, epoch: epoch, generation: cursorOverlay.stateGeneration)
+        let ticket = CursorReadTicket(context: context, epoch: epoch, generation: cursorOverlay.stateGeneration, started: started)
         let obsId = "obs_\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16).lowercased())"
         let now = Date().timeIntervalSince1970
         let secureActive = IsSecureEventInputEnabled()

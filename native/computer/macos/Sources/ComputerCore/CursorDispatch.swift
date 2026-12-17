@@ -95,10 +95,15 @@ package struct CursorReadTicket: Sendable {
     package let generation: UInt64
     private let leaseID: String?
     private let sessionID: String
+    // Without a lease there is no physical input monitor. Start the passive
+    // interruption window before capture, not when the cue eventually paints.
+    package let passiveSince: TimeInterval?
 
-    package init(context: AuthenticatedRequestContext, epoch: UInt64, generation: UInt64) {
+    package init(context: AuthenticatedRequestContext, epoch: UInt64, generation: UInt64,
+                 started: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         self.epoch = epoch
         self.generation = generation
+        passiveSince = context.leaseId == nil ? started : nil
         leaseID = context.leaseId
         sessionID = context.sessionId
     }

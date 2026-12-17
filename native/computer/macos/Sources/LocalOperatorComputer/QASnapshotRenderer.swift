@@ -900,8 +900,10 @@ public final class QASnapshotRenderer {
         gatedOverlay.showAction(mode: .click, at: CGPoint(x: 123, y: 45), label: "Selecting tab")
         gatedOverlay.finishNormally()
         queuedBlocks.drain()
-        check(renderedModes.all().isEmpty && !gatedOverlay.clickInFlight,
+        check(renderedModes.all().isEmpty && !gatedOverlay.snapshot.visible,
               "A normal release cannot authorize a queued but never presented click")
+        gatedOverlay.afterReceipt { renderedModes.append(.thinking) }
+        check(renderedModes.all() == [.thinking], "An unpainted action cannot delay a later read cue")
 
         // D4: AccessibilityEngine.resolveInsertionPoint prefers caret bounds over 800x600 field midpoint.
         let editorBounds = CGRect(x: 100, y: 100, width: 800, height: 600)

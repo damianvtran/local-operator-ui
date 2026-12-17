@@ -100,6 +100,31 @@ struct CursorDispatchTests {
         #expect(CursorFeedback.batchPause(elapsed: 0, leaseRemaining: 5, remaining: many[...]) * Double(many.count) < 5)
     }
 
+    @Test("Passive HID covers capture, delayed handoff, steady read and stale cancellation")
+    func readTakeover() throws {
+        let gate = CursorOverlayStateGate()
+        let context = AuthenticatedRequestContext(requestId: "read", invocationSource: .agentTool,
+            sessionId: "s1", turnId: nil, workerId: nil, leaseId: nil, hasValidControlKey: false)
+        let ticket = CursorReadTicket(context: context, epoch: 1, generation: gate.generation, started: 10)
+        let since = try #require(ticket.passiveSince)
+        // +50 ms capture, +1.05 s deferred handoff and +2.7 s static Reduce Motion playback.
+        for now in [10.05, 11.05, 12.70] {
+            for event in [CGEventType.mouseMoved, .leftMouseDown, .scrollWheel, .keyDown, .leftMouseDragged] {
+                let idle = CursorVisualTail.idleDuration { $0 == event ? now - 10.02 : 100 }
+                #expect(CursorVisualTail.interrupted(since: since, at: now, idle: idle))
+            }
+            #expect(!CursorVisualTail.interrupted(since: since, at: now, idle: now - 9.9))
+        }
+        let read = try #require(gate.beginPresentation(mode: .thinking, cgPoint: .zero, label: "Reading",
+                                                      expectedGeneration: ticket.generation))
+        #expect(gate.interrupt(ifCurrent: read.generation))
+        #expect(!gate.snapshot.visible && gate.lastPoint == nil && gate.snapshot.label == nil)
+        #expect(gate.beginPresentation(mode: .thinking, cgPoint: .zero, label: "Late",
+                                       expectedGeneration: ticket.generation) == nil)
+        _ = gate.beginPresentation(mode: .pointer, cgPoint: .zero, label: "New action")
+        #expect(!gate.interrupt(ifCurrent: read.generation) && gate.snapshot.visible)
+    }
+
     @Test("A read may be lease-free but never supersede another active lease")
     func readingOwnership() throws {
         let manager = LeaseManager()
@@ -112,6 +137,7 @@ struct CursorDispatchTests {
             return CursorReadTicket(context: context, epoch: 2, generation: 3)
         }
         let first = read("s1", nil)
+        #expect(first.passiveSince != nil && read("s1", lease.leaseId).passiveSince == nil)
         #expect(first.permits(active: nil))
         #expect(first.isCurrent(epoch: 2, generation: 3))
         #expect(!first.isCurrent(epoch: 3, generation: 3)) // newer read, including denied reads
