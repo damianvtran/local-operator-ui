@@ -1,13 +1,45 @@
 import AppKit
 import Foundation
 
+/// A SwiftPM executable's bundle URL is a build directory. Asking Finder for
+/// its icon puts a folder on the tile and confirmation. Load the same artwork
+/// as the packaged app, independently of the URL placed on the pasteboard.
+@MainActor
+enum ComputerAppIcon {
+    static let assetURL: URL? = {
+        let bundle = Bundle.main
+        if bundle.bundleURL.pathExtension == "app" {
+            // Packaged builds must never search the checkout or working directory.
+            return bundle.resourceURL?.appendingPathComponent("icon.icns")
+        }
+        #if DEBUG
+        // #filePath also supports a developer's out-of-tree SwiftPM scratch directory.
+        var directory = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        #else
+        // A bare release executable may render fixtures directly from .build/.
+        guard CommandLine.arguments.contains("--render-qa-snapshots") || CommandLine.arguments.contains("--verify-pill-editing"),
+              var directory = bundle.executableURL?.deletingLastPathComponent() else { return nil }
+        #endif
+        while directory.path != "/" {
+            if directory.path.hasSuffix("/native/computer/macos"),
+               FileManager.default.fileExists(atPath: directory.appendingPathComponent("Package.swift").path) {
+                return directory.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+                    .appendingPathComponent("build/icon.icns")
+            }
+            directory.deleteLastPathComponent()
+        }
+        return nil
+    }()
+    static let image = assetURL.flatMap { NSImage(contentsOf: $0) }
+}
+
 /// Draggable app bundle tile (`272 × 64`, radius `12`, primary wash `6%`, pressed `10%`)
 /// implementing clean-room AppKit `NSDraggingSource` per Native UX Spec §3:
 /// - Writes `Bundle.main.bundleURL as NSURL` (`file://` URL of staged `Local Operator Computer.app`),
 ///   NEVER the Electron parent app or icon image alone.
 /// - Press darkens wash to 10%; drag lifts a 44 pt icon preview centered under pointer with native
 ///   shadow; source dims to 55%; copy semantics ONLY (`.copy`), never move!
-/// - Outside/rejected drop notifies `onDropRejected` so the panel displays `"Use + below the list to add the app."`.
+/// - Outside/rejected drop notifies `onDropRejected` so the panel can suggest checking the list.
 /// - Keyboard alternative: Enter/Space reveals the exact `.app` bundle in Finder (`onRevealInFinder`).
 public final class DraggableApplicationView: NSView, NSDraggingSource {
     public static let tileWidth: CGFloat = 272
@@ -34,12 +66,10 @@ public final class DraggableApplicationView: NSView, NSDraggingSource {
     private var isPressed = false
     private var isDragging = false
     private var mouseDownLocation: NSPoint?
-    private var stagedAppURL: URL
-    private var appIcon: NSImage
+    let stagedAppURL = Bundle.main.bundleURL
+    let appIcon = ComputerAppIcon.image
 
-    public init(frame frameRect: NSRect, appBundleURL: URL = Bundle.main.bundleURL) {
-        self.stagedAppURL = appBundleURL
-        self.appIcon = Self.resolveAppIcon(for: appBundleURL)
+    public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
         setAccessibilityElement(true)
@@ -48,16 +78,8 @@ public final class DraggableApplicationView: NSView, NSDraggingSource {
     }
 
     required init?(coder: NSCoder) {
-        self.stagedAppURL = Bundle.main.bundleURL
-        self.appIcon = Self.resolveAppIcon(for: Bundle.main.bundleURL)
         super.init(coder: coder)
         wantsLayer = true
-    }
-
-    public func setStagedAppURL(_ url: URL) {
-        self.stagedAppURL = url
-        self.appIcon = Self.resolveAppIcon(for: url)
-        needsDisplay = true
     }
 
     public override func draw(_ dirtyRect: NSRect) {
@@ -87,7 +109,7 @@ public final class DraggableApplicationView: NSView, NSDraggingSource {
         // Staged app icon 40×40 at leading inset (12, 12) in LTR, mirrored in RTL.
         let iconX = isRTL ? (bounds.width - Self.inset - Self.iconSize) : Self.inset
         let iconRect = NSRect(x: iconX, y: Self.inset, width: Self.iconSize, height: Self.iconSize)
-        appIcon.draw(
+        appIcon?.draw(
             in: iconRect,
             from: .zero,
             operation: .sourceOver,
@@ -142,11 +164,11 @@ public final class DraggableApplicationView: NSView, NSDraggingSource {
 
         // Clean-room AppKit NSDraggingSource writing the staged .app bundle file:// URL.
         let draggingItem = NSDraggingItem(pasteboardWriter: stagedAppURL as NSURL)
-        let previewSize = Self.dragPreviewIconSize
-        let previewImage = renderDragPreviewIcon(size: previewSize)
-        let dragOrigin = NSPoint(x: current.x - previewSize / 2.0, y: current.y - previewSize / 2.0)
+        let previewImage = renderDragPreviewIcon()
+        // Include the outer shadow padding, so the artwork itself stays 44 pt.
+        let dragOrigin = NSPoint(x: current.x - previewImage.size.width / 2, y: current.y - previewImage.size.height / 2)
         draggingItem.setDraggingFrame(
-            NSRect(origin: dragOrigin, size: NSSize(width: previewSize, height: previewSize)),
+            NSRect(origin: dragOrigin, size: previewImage.size),
             contents: previewImage
         )
 
@@ -197,14 +219,15 @@ public final class DraggableApplicationView: NSView, NSDraggingSource {
         isPressed = false
         needsDisplay = true
 
-        // Outside or rejected drop: return to origin and show explicit "+" guidance.
+        // Some Settings panes have no manual add/remove controls.
         // Note: even a successful drop is NOT treated as a grant (only preflight polling confirms grant).
         if operation.isEmpty {
             onDropRejected?()
         }
     }
 
-    private func renderDragPreviewIcon(size: CGFloat) -> NSImage {
+    func renderDragPreviewIcon() -> NSImage {
+        let size = Self.dragPreviewIconSize
         let padding: CGFloat = 8
         let total = size + padding * 2
         let img = NSImage(size: NSSize(width: total, height: total))
@@ -215,24 +238,12 @@ public final class DraggableApplicationView: NSView, NSDraggingSource {
         shadow.shadowOffset = NSSize(width: 0, height: -2)
         shadow.shadowBlurRadius = 6
         shadow.set()
-        appIcon.draw(
+        appIcon?.draw(
             in: NSRect(x: padding, y: padding, width: size, height: size),
             from: .zero,
             operation: .sourceOver,
             fraction: 1.0
         )
         return img
-    }
-
-    private static func resolveAppIcon(for url: URL) -> NSImage {
-        // Prefer bundled icon.icns inside Resources if available, else NSWorkspace icon for the staged bundle.
-        if let icnsURL = Bundle.main.url(forResource: "icon", withExtension: "icns"),
-           let img = NSImage(contentsOf: icnsURL)
-        {
-            return img
-        }
-        let icon = NSWorkspace.shared.icon(forFile: url.path)
-        icon.size = NSSize(width: iconSize, height: iconSize)
-        return icon
     }
 }

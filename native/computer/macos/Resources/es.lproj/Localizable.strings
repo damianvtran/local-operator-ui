@@ -41,6 +41,7 @@
 
 /* Permission Onboarding Titles & Explanations */
 "perm.title.accessibility" = "Accesibilidad";
+"perm.title.device_control" = "Control de dispositivos y acceso a datos";
 "perm.title.screen_recording" = "Grabación de pantalla y audio";
 "perm.title.microphone" = "Micrófono";
 
@@ -60,10 +61,23 @@
 "perm.status.pending_app" = "Luego activa Local Operator Computer.";
 "perm.status.pending_mic" = "La voz permanece desactivada si no la activas.";
 "perm.status.denied_mic" = "Se denegó el acceso al micrófono.";
-"perm.status.drop_rejected" = "Usa + debajo de la lista para añadir la app.";
+"perm.status.drop_rejected" = "Busca Local Operator Computer en la lista y actívalo.";
 "perm.status.restarting_tcc" = "Reiniciando solo Local Operator Computer — tu app principal sigue abierta";
 "perm.status.open_pane_hint" = "Abre Privacidad y seguridad → %@.";
 "perm.status.still_off_after_restart" = "Sigue desactivado en Ajustes del Sistema. Ábrelos de nuevo o termina sin capturas.";
+
+/* Repair of this helper’s control permission only. */
+"perm.repair.action" = "Reparar el acceso…";
+"perm.repair.hint" = "Activa Local Operator Computer. Si ya está activo, prueba a reparar el acceso.";
+"perm.repair.title" = "¿Reparar el acceso para controlar este Mac?";
+"perm.repair.body" = "Solo se borrará tu decisión sobre si Local Operator Computer puede controlar este Mac. Los demás permisos no cambiarán. Pediremos a macOS que vuelva a preguntarte. Tú decides si permites el acceso.";
+"perm.repair.cancel" = "Cancelar";
+"perm.repair.confirm" = "Borrar y volver a preguntar";
+"perm.repair.busy" = "Local Operator Computer está en uso. Termina la tarea, detén la escucha y vuelve a intentarlo.";
+"perm.repair.unavailable" = "No se pudo verificar esta copia de Local Operator Computer. Inicia la configuración desde la app Local Operator instalada.";
+"perm.repair.progress" = "Actualizando la solicitud de permiso…";
+"perm.repair.failed" = "macOS no pudo renovar la solicitud. Revisa Ajustes del Sistema o inténtalo de nuevo.";
+"perm.repair.waiting" = "Esperando acceso. Activa Local Operator Computer en Ajustes del Sistema.";
 
 /* Permission Action Buttons */
 "perm.btn.allow_mic" = "Permitir micrófono";
@@ -79,6 +93,6 @@
 
 /* Read-only /permissions/guide instructions */
 "perm.guide.granted" = "Acceso concedido.";
-"perm.guide.accessibility" = "Abre Ajustes del Sistema → Privacidad y seguridad → Accesibilidad, arrastra Local Operator Computer a la lista (o usa +) y actívalo.";
+"perm.guide.accessibility" = "Abre Ajustes del Sistema → Privacidad y seguridad → %@ y activa Local Operator Computer. Si no aparece, arrástralo a la lista.";
 "perm.guide.screen_recording" = "Abre Ajustes del Sistema → Privacidad y seguridad → Grabación de pantalla y del audio del sistema, arrastra Local Operator Computer a la lista, actívalo y permite que solo se reinicie Local Operator Computer.";
 "perm.guide.microphone" = "Permite el acceso al micrófono cuando se solicite o activa Local Operator Computer en Ajustes del Sistema → Privacidad y seguridad → Micrófono.";

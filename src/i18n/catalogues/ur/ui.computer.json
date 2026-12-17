@@ -6,6 +6,7 @@
 	"ui.computer.permissions.error_unavailable": "Local Operator دستیاب نہیں ہے۔ کچھ دیر بعد اجازتیں دوبارہ چیک کریں۔",
 	"ui.computer.permissions.guide_unavailable": "گائیڈ نہیں کھل سکی۔ دوبارہ کوشش کریں یا سسٹم کی ترتیبات میں “{permission}” فعال کریں۔",
 	"ui.computer.permissions.name.accessibility": "سہولتِ رسائی",
+	"ui.computer.permissions.name.device_control": "ڈیوائس کا کنٹرول اور ڈیٹا تک رسائی",
 	"ui.computer.permissions.name.input": "ان پٹ کی نگرانی",
 	"ui.computer.permissions.name.microphone": "مائیکروفون",
 	"ui.computer.permissions.name.screen_recording": "اسکرین ریکارڈنگ",
@@ -66,5 +67,6 @@
 	"ui.computer.settings.permissions.description": "سسٹم کی اجازتیں ایک بار دیں تاکہ ایجنٹس آپ کے کمپیوٹر پر ایپس استعمال کر سکیں۔ جن ایپس کو آپ بلاک کرتے ہیں یا جو پہلے سے محفوظ ہیں، وہ ایجنٹس کی پہنچ سے باہر رہیں گی۔",
 	"ui.computer.settings.permissions.granted": "ایجنٹس آپ کے کمپیوٹر پر ایپس استعمال کر سکتے ہیں، سوائے ان ایپس کے جنہیں آپ بلاک کرتے ہیں یا جو پہلے سے محفوظ ہیں۔",
 	"ui.computer.settings.permissions.heading": "اجازتیں",
+	"ui.computer.settings.permissions.repair_hint": "سوئچ پہلے سے آن ہے؟ “{action}” منتخب کریں، پھر گائیڈ میں “رسائی کا مسئلہ حل کریں…” منتخب کریں۔",
 	"ui.computer.settings.shortcuts_link": "“کمپیوٹر” کی ترتیبات کھولیں"
 }

@@ -3,7 +3,14 @@ import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import type { FC } from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+	useCallback,
+	useEffect,
+	useId,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import {
 	type ComputerApproveAndGuideResponse,
 	type ComputerCompanionStatus,
@@ -148,10 +155,13 @@ export function extractComputerPermissionHandoff(
 
 export function localizedPermissionName(
 	permission: ComputerPermissionName,
+	deviceControlPane = false,
 ): string {
 	switch (permission) {
 		case "accessibility":
-			return t("ui.computer.permissions.name.accessibility");
+			return deviceControlPane
+				? t("ui.computer.permissions.name.device_control")
+				: t("ui.computer.permissions.name.accessibility");
 		case "screen_recording":
 			return t("ui.computer.permissions.name.screen_recording");
 		case "microphone":
@@ -230,6 +240,8 @@ export const ComputerPermissionHandoffCard: FC<
 	const [statusPlatform, setStatusPlatform] = useState<string>(() =>
 		normalizeCardPlatform(platformProp ?? rendererPlatform()),
 	);
+	const [hasRepairGuide, setHasRepairGuide] = useState(false);
+	const repairHintId = useId();
 	const [waitingState, setWaitingState] = useState<CardWaitingState>("idle");
 	const [submitting, setSubmitting] = useState(false);
 	const [reopening, setReopening] = useState(false);
@@ -239,6 +251,10 @@ export const ComputerPermissionHandoffCard: FC<
 	const effectivePlatform = platformProp
 		? normalizeCardPlatform(platformProp)
 		: statusPlatform;
+
+	const deviceControlPane =
+		effectivePlatform === "darwin" &&
+		globalThis.window?.api?.computer?.usesDeviceControlPane === true;
 
 	const missingPermissions = useMemo(() => {
 		if (permissions) {
@@ -256,6 +272,16 @@ export const ComputerPermissionHandoffCard: FC<
 
 	const applyStatusSnapshot = useCallback(
 		(status: ComputerCompanionStatus | null | undefined) => {
+			// Only the live helper knows whether its native guide offers repair.
+			// Never infer support from the OS, the desktop version or a tool receipt.
+			setHasRepairGuide(
+				status?.running === true &&
+					status.available &&
+					normalizeCardPlatform(status.platform) === "darwin" &&
+					status.permissions?.accessibility === "denied" &&
+					Array.isArray(status.capabilities) &&
+					status.capabilities.includes("accessibility_repair"),
+			);
 			if (!status) return;
 			if (status.platform && !platformProp) {
 				setStatusPlatform(normalizeCardPlatform(status.platform));
@@ -325,7 +351,11 @@ export const ComputerPermissionHandoffCard: FC<
 
 	const handleSetupPermissions = async (screenshots = false) => {
 		const api = window.api?.computer;
-		if (!api?.approveAndGuide || submitting) return;
+		if (submitting) return;
+		if (!api?.approveAndGuide) {
+			setErrorMessage(t("ui.computer.permissions.error_unavailable"));
+			return;
+		}
 		setSubmitting(true);
 		setErrorMessage(null);
 		try {
@@ -388,7 +418,7 @@ export const ComputerPermissionHandoffCard: FC<
 				permission: firstMissing,
 				open: true,
 			});
-			if (guideRes && guideRes.opened === false) {
+			if (guideRes?.opened !== true || guideRes.permission !== firstMissing) {
 				setWaitingState("guide-unavailable");
 				setErrorMessage(t("ui.computer.permissions.error_guide_failed"));
 			} else {
@@ -407,6 +437,17 @@ export const ComputerPermissionHandoffCard: FC<
 		!embedded && !isReady && missingPermissions.length > 0;
 	const showWaitingPanel = !isReady && isWaiting && Boolean(firstMissing);
 	const showPrimaryCta = !isReady && !showWaitingPanel;
+	const showRepairHint =
+		embedded &&
+		!paused &&
+		!settingUpScreenshots &&
+		effectivePlatform === "darwin" &&
+		firstMissing === "accessibility" &&
+		permissions?.accessibility === "denied" &&
+		hasRepairGuide;
+	const missingName = firstMissing
+		? localizedPermissionName(firstMissing, deviceControlPane)
+		: "";
 
 	return (
 		<section
@@ -487,10 +528,11 @@ export const ComputerPermissionHandoffCard: FC<
 						<Badge
 							key={perm}
 							variant={granted ? "success" : "outline"}
+							className="max-w-full whitespace-normal [overflow-wrap:anywhere]"
 							data-computer-permission-badge={perm}
 							data-computer-permission-granted={granted ? "true" : "false"}
 						>
-							{localizedPermissionName(perm)}
+							{localizedPermissionName(perm, deviceControlPane)}
 							<span aria-hidden="true"> · </span>
 							<span className="sr-only">: </span>
 							{granted
@@ -521,7 +563,7 @@ export const ComputerPermissionHandoffCard: FC<
 					aria-live="polite"
 					aria-atomic="true"
 					data-computer-permission-live-status=""
-					className="block min-w-0 flex-1"
+					className="block min-w-0 flex-1 basis-48"
 				>
 					{isReady && !embedded && !paused ? (
 						<p
@@ -534,14 +576,14 @@ export const ComputerPermissionHandoffCard: FC<
 						<p className="min-w-0 text-meta text-ink-muted [overflow-wrap:anywhere]">
 							{waitingState === "guide-unavailable"
 								? t("ui.computer.permissions.guide_unavailable", {
-										permission: localizedPermissionName(firstMissing),
+										permission: missingName,
 									})
 								: supportsDragToSettingsGuide(effectivePlatform, firstMissing)
 									? t("ui.computer.permissions.waiting_drag", {
-											permission: localizedPermissionName(firstMissing),
+											permission: missingName,
 										})
 									: t("ui.computer.permissions.waiting_settings", {
-											permission: localizedPermissionName(firstMissing),
+											permission: missingName,
 										})}
 						</p>
 					) : null}
@@ -550,8 +592,9 @@ export const ComputerPermissionHandoffCard: FC<
 					<Button
 						variant="link"
 						size="sm"
-						className="min-h-6 shrink-0 px-1"
+						className="h-auto min-h-6 max-w-full whitespace-normal px-1"
 						data-computer-permission-reopen=""
+						aria-describedby={showRepairHint ? repairHintId : undefined}
 						disabled={reopening}
 						onClick={() => {
 							void handleReopenGuide();
@@ -568,6 +611,7 @@ export const ComputerPermissionHandoffCard: FC<
 						variant="primary"
 						size="sm"
 						data-computer-permission-cta=""
+						aria-describedby={showRepairHint ? repairHintId : undefined}
 						disabled={submitting}
 						onClick={() => {
 							void handleSetupPermissions();
@@ -576,6 +620,20 @@ export const ComputerPermissionHandoffCard: FC<
 						{t("ui.computer.permissions.setup_only")}
 					</Button>
 				</div>
+			)}
+
+			{showRepairHint && (
+				<p
+					id={repairHintId}
+					data-computer-permission-repair-hint=""
+					className="max-w-2xl text-body-sm text-ink-muted [overflow-wrap:anywhere]"
+				>
+					{t("ui.computer.settings.permissions.repair_hint", {
+						action: showWaitingPanel
+							? t("ui.computer.permissions.reopen_guide")
+							: t("ui.computer.permissions.setup_only"),
+					})}
+				</p>
 			)}
 
 			{embedded && effectivePlatform === "darwin" && (

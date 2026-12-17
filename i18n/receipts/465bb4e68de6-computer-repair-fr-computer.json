@@ -1,0 +1,74 @@
+{
+	"schema": 1,
+	"auditor": "i18n-auditor",
+	"session": "465bb4e68de6",
+	"model": "openai/gpt-6.3-astra",
+	"fallback": null,
+	"instance": "465bb4e68de6-computer-repair-fr-computer",
+	"locale": "fr",
+	"namespace": "ui.computer",
+	"date": "2026-12-17",
+	"status": "passed",
+	"independent": true,
+	"base": "47d886360895dc65039fc4c13928d174fd6e4f08",
+	"scope": "First independent repair delta audit: 2 new desktop keys and 14 native strings (12 new, 2 revised), fr, frozen working tree over 47d886360895.",
+	"translator_receipt": "i18n/receipts/computer-repair-translator-fr-ui.computer-cf72556b64c6.json",
+	"translator_receipt_sha256": "2f59629b849903021a967f4257cb9213653b911a1a645eda7ea5fb495b36d206",
+	"translator_session": "cf72556b64c6",
+	"source_path": "src/i18n/catalogues/en/ui.computer.json",
+	"context_path": "src/i18n/catalogues/en/ui.computer.context.json",
+	"target_path": "src/i18n/catalogues/fr/ui.computer.json",
+	"sha256": {
+		"en": "496dbb2a52084a635313383428f142bab00989d4a4e356bbf9811fdc16062c1e",
+		"fr": "d62a619648a360e00101f09ebf36cbdddebc0494e847711ec9ca0686d496065c"
+	},
+	"context_sha256": "a381e22b9be4d720a98184909a1fa8569035f4f76aa56baa604b6e97058486de",
+	"style_inputs": {
+		"repository": "local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+		"style_guide_sha256": "ae1519ab7617d19aa826918d607de1d018595094166edbc18aa58f6a8f0a4226"
+	},
+	"keys_audited": [
+		"ui.computer.permissions.name.device_control",
+		"ui.computer.settings.permissions.repair_hint"
+	],
+	"native_companion": {
+		"source_path": "native/computer/macos/Resources/en.lproj/Localizable.strings",
+		"target_path": "native/computer/macos/Resources/fr.lproj/Localizable.strings",
+		"sha256": {
+			"en": "a3cb388c2e1a6779d39c284222311a8a3f578c245ef2d80d93477391889c7500",
+			"fr": "29177903cb46f0560ba6ad7ee2fd5bca76002add72ae4ff9abf87f3999018c71"
+		},
+		"keys_audited": [
+			"perm.title.device_control",
+			"perm.status.drop_rejected",
+			"perm.repair.action",
+			"perm.repair.hint",
+			"perm.repair.title",
+			"perm.repair.body",
+			"perm.repair.cancel",
+			"perm.repair.confirm",
+			"perm.repair.busy",
+			"perm.repair.unavailable",
+			"perm.repair.progress",
+			"perm.repair.failed",
+			"perm.repair.waiting",
+			"perm.guide.accessibility"
+		],
+		"pane_reference": "SecurityPrivacyExtension Localizable.loctable fr.ACCESSIBILITY matches exactly.",
+		"repair_action_width_pt": {
+			"medium_plus_20": 127,
+			"semibold_plus_20": 129,
+			"available": 272
+		}
+	},
+	"checks": [
+		"English, context, native diff and glossary/style review including consent, cancel, confirmation, failure and waiting states.",
+		"Exact delta and key parity, all input hashes, plutil, no manual bidi controls. No plural/select arms or markup in scope.",
+		"Bundled t() with setup and reopen actions; exact native repair label. Missing action rejected.",
+		"Foundation Bundle and String(format:locale:) with both pane variants. Font metrics only; no live OS prompts, rendered-frame or end-to-end UI claim."
+	],
+	"findings": [],
+	"note": "Only the helper’s control decision is cleared; other permissions are unchanged. macOS asks again and the user decides. Paired pane names and quoted action, ICU, %@, register and direction passed. No agent grant or live permission action."
+}

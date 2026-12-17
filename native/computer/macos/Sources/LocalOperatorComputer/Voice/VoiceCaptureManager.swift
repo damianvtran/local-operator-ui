@@ -68,6 +68,11 @@ public final class VoiceCaptureManager: @unchecked Sendable {
         coordinator.isListening
     }
 
+    // Calibration holds the microphone too, even when listening is off.
+    var hasActiveCapture: Bool {
+        coordinator.isListening || coordinator.activeSampleId != nil
+    }
+
     public var isStreamMode: Bool {
         coordinator.isStreamMode
     }

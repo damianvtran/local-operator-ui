@@ -1,5 +1,7 @@
 import AppKit
-import ApplicationServices
+// HIServices exports kAXTrustedCheckOptionPrompt as a writable C global. Read
+// Apple's dictionary key (never mutate it) only in the MainActor consent path.
+@preconcurrency import ApplicationServices
 import AVFoundation
 import CoreGraphics
 import Foundation
@@ -41,6 +43,23 @@ public final class PermissionCoordinator {
     private var userDraggedDetachedFrame = false
     private var isApplyingProgrammaticFrame = false
     private var isRelaunchingForTCC = false
+    private var repairAvailable = false
+    private var confirmation: NSAlert?
+    var isIdleForRepair: () -> Bool = { false }
+    private lazy var repair = makeRepair()
+
+    private func makeRepair() -> AccessibilityRepair {
+        AccessibilityRepair(
+            permission: { Self.permissionState(for: .accessibility) },
+            isIdle: { [weak self] in self?.isIdleForRepair() == true },
+            isCurrent: { [weak self] in self?.canRepairCurrentStep == true },
+            verify: { await ComputerIdentity.verified() },
+            confirm: { [weak self] in await self?.confirmRepair() == true },
+            execute: { command in await Self.refreshDecision(command) },
+            requestConsent: { [weak self] in self?.requestFreshConsent() },
+            changed: { [weak self] phase in self?.refreshRepairUI(phase) }
+        )
+    }
 
     public var onDismissed: (() -> Void)?
     public var onRequestManagedRestart: ((String) -> Void)?
@@ -111,11 +130,102 @@ public final class PermissionCoordinator {
         }
         switch kind {
         case .accessibility, .input:
-            return L10n.t("perm.guide.accessibility")
+            return L10n.f("perm.guide.accessibility", SystemSettingsAccessoryContentView.controlPaneTitle())
         case .screenRecording:
             return L10n.t("perm.guide.screen_recording")
         case .microphone:
             return L10n.t("perm.guide.microphone")
+        }
+    }
+
+    // MARK: - Native-only Accessibility repair
+
+    func showRepairOption() {
+        repairAvailable = true
+        if isOpen && currentStep == .accessibility { refreshRepairUI(repair.phase) }
+    }
+
+    private var canRepairCurrentStep: Bool {
+        guard repairAvailable, isOpen, !isRelaunchingForTCC, currentStep == .accessibility,
+              case .pending = currentState, accessoryPanel?.isVisible == true else { return false }
+        return true
+    }
+
+    private func refreshRepairUI(_ phase: AccessibilityRepair.Phase) {
+        guard isOpen, currentStep == .accessibility else { return }
+        contentView?.repairPhase = phase
+        if phase == .granted {
+            dismissConfirmation()
+            currentState = .granted
+            arrowController.hide()
+        }
+        updateCurrentPanelHeight()
+    }
+
+    private func confirmRepair() async -> Bool {
+        guard canRepairCurrentStep, let panel = accessoryPanel,
+              panel.attachedSheet == nil, confirmation == nil else { return false }
+        let alert = RepairConfirmation.makeAlert()
+        confirmation = alert
+        let response = await alert.beginSheetModal(for: panel)
+        guard confirmation === alert else { return false }
+        confirmation = nil
+        return response == .alertSecondButtonReturn
+    }
+
+    private func dismissConfirmation() {
+        guard let alert = confirmation else { return }
+        confirmation = nil
+        if let parent = alert.window.sheetParent {
+            parent.endSheet(alert.window, returnCode: .cancel)
+        }
+    }
+
+    private func invalidateRepair() {
+        repair.invalidate()
+        dismissConfirmation()
+        contentView?.repairPhase = repairAvailable ? .ready : nil
+    }
+
+    private static func refreshDecision(_ command: AccessibilityRepair.Command) async -> Bool {
+        #if DEBUG
+        return false
+        #else
+        // Spawn immediately after the final live check on the UI actor. Only the
+        // termination callback resumes us; never wait for the utility on that actor.
+        let process = Process()
+        process.executableURL = command.executable
+        process.arguments = command.arguments
+        process.environment = [:]
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        return await withCheckedContinuation { continuation in
+            process.terminationHandler = { completed in
+                continuation.resume(returning: completed.terminationReason == .exit && completed.terminationStatus == 0)
+            }
+            do { try process.run() }
+            catch { continuation.resume(returning: false) }
+        }
+        #endif
+    }
+
+    private func requestFreshConsent() {
+        #if !DEBUG
+        // AX prompts asynchronously; neither this return nor exit 0 is a grant.
+        let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        _ = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
+        showConsentPane()
+        #endif
+    }
+
+    private func showConsentPane() {
+        guard canRepairCurrentStep, let url = Self.deepLinkURL(for: .accessibility) else { return }
+        // Don't re-enter openOnboarding: the same attempt must stay in waiting
+        // until live AX preflight changes, even if Settings is opened repeatedly.
+        if NSWorkspace.shared.open(url), isStandaloneMode {
+            isStandaloneMode = false
+            settingsObserver.start(panelHeight: accessoryPanel?.frame.height ?? SystemSettingsAccessoryContentView.nominalHeight)
         }
     }
 
@@ -179,6 +289,7 @@ public final class PermissionCoordinator {
     /// Closes the onboarding panel cleanly without revoking any existing permission grants.
     public func close() {
         isOpen = false
+        invalidateRepair()
         isStandaloneMode = false
         isDetachedPlacement = false
         userDraggedDetachedFrame = false
@@ -192,6 +303,7 @@ public final class PermissionCoordinator {
 
     /// Persists `restart-checkpoint.json` (`0600`) for `/restart` or TCC termination.
     public func checkpointForRestart(reason: String = "after_tcc_restart") {
+        invalidateRepair()
         currentState = .restartingForTCC
         if let cv = contentView {
             let h = cv.configure(step: currentStep, state: .restartingForTCC)
@@ -276,6 +388,7 @@ public final class PermissionCoordinator {
         }
 
         ensurePanelBuilt()
+        invalidateRepair()
         let requiredHeight = contentView?.configure(step: step, state: currentState)
             ?? SystemSettingsAccessoryContentView.nominalHeight
 
@@ -325,11 +438,19 @@ public final class PermissionCoordinator {
 
         let cv = SystemSettingsAccessoryContentView(frame: NSRect(origin: .zero, size: frame.size))
         cv.autoresizingMask = [.width, .height]
+        cv.onRepair = { [weak self] in
+            guard let self, self.canRepairCurrentStep else { return }
+            self.repair.begin()
+        }
+        cv.onShowConsentPane = { [weak self] in self?.showConsentPane() }
         cv.onShowInFinder = { [weak self] in
             self?.revealAppInFinderOrOpenSettings()
         }
         cv.onDropRejected = { [weak self] in
-            guard let self else { return }
+            // A drag can end after the live poll has already observed a grant.
+            // Never let delayed drag feedback replace a newer permission state.
+            guard let self, self.isOpen, self.currentStep != .microphone,
+                  case .pending = self.currentState else { return }
             self.currentState = .pending(statusHint: L10n.t("perm.status.drop_rejected"))
             self.updateCurrentPanelHeight()
         }
@@ -368,7 +489,7 @@ public final class PermissionCoordinator {
             if status == .notDetermined {
                 AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
                     Task { @MainActor in
-                        guard let self else { return }
+                        guard let self, self.isOpen, self.currentStep == .microphone else { return }
                         self.currentState = granted ? .granted : .denied
                         self.updateCurrentPanelHeight()
                     }
@@ -455,6 +576,13 @@ public final class PermissionCoordinator {
         }
 
         if let nextDisplayState {
+            if currentStep == .accessibility, repairAvailable {
+                if nextDisplayState == .granted {
+                    repair.observedGrant()
+                    return
+                }
+                invalidateRepair()
+            }
             currentState = nextDisplayState
             updateCurrentPanelHeight()
             if nextDisplayState == .granted {
@@ -520,6 +648,11 @@ public final class PermissionCoordinator {
 
         switch placement {
         case .suspended:
+            // A hidden sheet must not leave a confirmation queued for later.
+            if repair.phase == .checking || repair.phase == .confirming || repair.phase == .refreshing {
+                invalidateRepair()
+                updateCurrentPanelHeight()
+            }
             isDetachedPlacement = false
             panel.orderOut(nil)
             arrowController.hide()

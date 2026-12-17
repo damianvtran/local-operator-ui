@@ -41,6 +41,7 @@
 
 /* Permission Onboarding Titles & Explanations */
 "perm.title.accessibility" = "Trợ năng";
+"perm.title.device_control" = "Điều khiển thiết bị và truy cập dữ liệu";
 "perm.title.screen_recording" = "Ghi màn hình & âm thanh hệ thống";
 "perm.title.microphone" = "Micrô";
 
@@ -60,10 +61,23 @@
 "perm.status.pending_app" = "Sau đó bật Local Operator Computer.";
 "perm.status.pending_mic" = "Giọng nói luôn tắt trừ khi bạn bật lên.";
 "perm.status.denied_mic" = "Quyền truy cập micrô đã bị từ chối.";
-"perm.status.drop_rejected" = "Dùng nút + bên dưới danh sách để thêm ứng dụng.";
+"perm.status.drop_rejected" = "Tìm Local Operator Computer trong danh sách rồi bật lên.";
 "perm.status.restarting_tcc" = "Chỉ khởi động lại Local Operator Computer — ứng dụng chính vẫn mở";
 "perm.status.open_pane_hint" = "Mở Quyền riêng tư & Bảo mật → %@.";
 "perm.status.still_off_after_restart" = "Vẫn tắt trong Cài đặt hệ thống. Mở lại Cài đặt hoặc hoàn tất chỉ với Trợ năng.";
+
+/* Repair of this helper’s control permission only. */
+"perm.repair.action" = "Sửa lỗi truy cập…";
+"perm.repair.hint" = "Bật Local Operator Computer. Nếu đã bật, hãy thử sửa lỗi truy cập.";
+"perm.repair.title" = "Sửa lỗi truy cập để điều khiển máy Mac này?";
+"perm.repair.body" = "Thao tác này chỉ xóa quyết định của bạn về việc cho phép Local Operator Computer điều khiển máy Mac này. Các quyền khác không thay đổi. Chúng tôi sẽ yêu cầu macOS hỏi lại bạn. Bạn quyết định có cấp quyền truy cập hay không.";
+"perm.repair.cancel" = "Hủy";
+"perm.repair.confirm" = "Xóa và hỏi lại";
+"perm.repair.busy" = "Local Operator Computer đang được dùng. Hoàn tất tác vụ và tắt chế độ nghe rồi thử lại.";
+"perm.repair.unavailable" = "Không thể xác minh bản Local Operator Computer này. Mở phần thiết lập từ ứng dụng Local Operator đã cài đặt.";
+"perm.repair.progress" = "Đang làm mới yêu cầu cấp quyền…";
+"perm.repair.failed" = "macOS không thể làm mới yêu cầu. Kiểm tra Cài đặt hệ thống hoặc thử lại.";
+"perm.repair.waiting" = "Đang chờ quyền truy cập. Bật Local Operator Computer trong Cài đặt hệ thống.";
 
 /* Permission Action Buttons */
 "perm.btn.allow_mic" = "Cho phép micrô";
@@ -79,6 +93,6 @@
 
 /* Read-only /permissions/guide instructions */
 "perm.guide.granted" = "Đã cấp quyền truy cập.";
-"perm.guide.accessibility" = "Mở Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Trợ năng, kéo Local Operator Computer vào danh sách (hoặc dùng +) rồi bật lên.";
+"perm.guide.accessibility" = "Mở Cài đặt hệ thống → Quyền riêng tư & Bảo mật → %@ rồi bật Local Operator Computer. Nếu ứng dụng chưa có trong danh sách, hãy kéo ứng dụng vào đó.";
 "perm.guide.screen_recording" = "Mở Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Bản ghi âm thanh hệ thống & màn hình, kéo Local Operator Computer vào danh sách, bật lên và chỉ cho phép khởi động lại Local Operator Computer.";
 "perm.guide.microphone" = "Cho phép quyền truy cập micrô khi được hỏi, hoặc bật Local Operator Computer trong Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Micrô.";

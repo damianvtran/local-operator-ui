@@ -1,0 +1,90 @@
+{
+	"schema": 1,
+	"auditor": "i18n-auditor",
+	"session": "f6326fbe6521",
+	"model": "openai/gpt-6.3-astra",
+	"fallback": null,
+	"instance": "f6326fbe6521-computer-repair-safety-ur",
+	"locale": "ur",
+	"namespace": "ui.computer",
+	"date": "2026-12-17",
+	"status": "passed",
+	"independent": true,
+	"base": "47d886360895dc65039fc4c13928d174fd6e4f08",
+	"scope": "Second independent safety audit (ur): 14 native permission strings and 2 ui.computer keys over 47d886360895; scoped reset, default cancellation, fresh consent and paired labels.",
+	"translator_session": "cf72556b64c6",
+	"translator_receipt": "i18n/receipts/computer-repair-translator-ur-ui.computer-cf72556b64c6.json",
+	"translator_receipt_sha256": "7014f3f93247456e0e0872d10b120a2d73cd923c5eda5a2a730849e8342ab7af",
+	"first_auditor_session": "465bb4e68de6",
+	"first_receipt": "i18n/receipts/465bb4e68de6-computer-repair-ur-computer.json",
+	"first_receipt_sha256": "3a9c57ced4308f795732be53dd11e22918b841392eca30a93db0178ba96c3a2d",
+	"source_path": "src/i18n/catalogues/en/ui.computer.json",
+	"context_path": "src/i18n/catalogues/en/ui.computer.context.json",
+	"target_path": "src/i18n/catalogues/ur/ui.computer.json",
+	"sha256": {
+		"en": "496dbb2a52084a635313383428f142bab00989d4a4e356bbf9811fdc16062c1e",
+		"ur": "4408289e128f7f53cba9f5fa5905e4fca75a28a8357ca78c121aaa2369d540f5"
+	},
+	"context_sha256": "a381e22b9be4d720a98184909a1fa8569035f4f76aa56baa604b6e97058486de",
+	"style_inputs": {
+		"repository": "local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+		"style_guide_sha256": "c0eecf7f7b5e89956b7de9ab7a9eb647ff1a7ef701ccf2a7f0264d5eea15ca60"
+	},
+	"keys_audited": [
+		"ui.computer.permissions.name.device_control",
+		"ui.computer.settings.permissions.repair_hint"
+	],
+	"native_companion": {
+		"source_path": "native/computer/macos/Resources/en.lproj/Localizable.strings",
+		"target_path": "native/computer/macos/Resources/ur.lproj/Localizable.strings",
+		"sha256": {
+			"en": "a3cb388c2e1a6779d39c284222311a8a3f578c245ef2d80d93477391889c7500",
+			"ur": "d3c1694a0ba768ccfd3f4a8e92d0abd18beccbfa3f6e9aa2624d07679aa0e2ba"
+		},
+		"keys_audited": [
+			"perm.title.device_control",
+			"perm.guide.accessibility",
+			"perm.status.drop_rejected",
+			"perm.repair.hint",
+			"perm.repair.action",
+			"perm.repair.title",
+			"perm.repair.body",
+			"perm.repair.cancel",
+			"perm.repair.confirm",
+			"perm.repair.progress",
+			"perm.repair.waiting",
+			"perm.repair.busy",
+			"perm.repair.unavailable",
+			"perm.repair.failed"
+		],
+		"pane_reference": "No ur entry in SecurityPrivacyExtension Localizable.loctable. Reviewed Urdu meaning and exact native/renderer agreement; no official Urdu OS label claimed.",
+		"repair_action_width_pt": {
+			"medium": 102,
+			"semibold": 103,
+			"available_text": 256
+		}
+	},
+	"checks": [
+		"English, sidecar, glossary, style and target diffs reviewed. Conditional repair guidance is separate from first setup. Confirmation clears only this helper’s control decision, preserves other permissions and asks macOS to prompt again; no automatic grant.",
+		"Static call-site review: RepairConfirmation binds Return to Cancel. Only the second button is accepted; the helper-scoped operation and fresh consent request are separate from opening setup. Failure and waiting do not claim success.",
+		"Parsed native strings via plutil and JSON with duplicate checks. Exact key and protected-token parity, no stored bidi controls, no plural/select or markup in the delta.",
+		"Bundled renderer t() with each setup/reopen action and native Localization.swift in an isolated resource fixture: exact pane and quoted action matches; both guide formats substitute the pane. Measured 13 pt action widths, not a full UI render. No live permission actions.",
+		"FriBidi --rtl on Foundation output: Latin names preserved, runtime-only FSI/PDI around the pane; see UR-RTL-01 for the breadcrumb direction."
+	],
+	"findings": [
+		{
+			"id": "UR-RTL-01",
+			"severity": "MINOR",
+			"key": "perm.guide.accessibility",
+			"locale": "ur",
+			"path": "native/computer/macos/Resources/ur.lproj/Localizable.strings",
+			"current": "System Settings → Privacy & Security → %@ کھولیں اور Local Operator Computer آن کریں۔ اگر یہ فہرست میں نہیں تو اسے گھسیٹ کر فہرست میں ڈالیں۔",
+			"problem": "In an RTL paragraph the final arrow points from the Urdu pane name back toward System Settings. FriBidi --rtl reproduces this with both native formatted pane names. The previous all-English path stayed together.",
+			"replacement": "پہلے System Settings، پھر Privacy & Security اور اس کے بعد %@ کھولیں۔ Local Operator Computer آن کریں۔ اگر یہ فہرست میں نہیں تو اسے گھسیٹ کر فہرست میں ڈالیں۔",
+			"disposition": "Reported for non-blocking follow-up; read-only guide text, not the consent sheet. No translation edited."
+		}
+	],
+	"note": "Scoped reset, unchanged other permissions, Cancel, fresh user decision and both quoted labels pass. UR-RTL-01 (minor): final arrow reverses the mixed-direction breadcrumb in RTL; defer arrow-free wording in the read-only guide."
+}

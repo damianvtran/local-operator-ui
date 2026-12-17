@@ -6,6 +6,7 @@
 	"ui.computer.permissions.error_unavailable": "Local Operator недоступен. Попробуйте проверить разрешения чуть позже.",
 	"ui.computer.permissions.guide_unavailable": "Не удалось открыть инструкцию. Повторите попытку или включите «{permission}» в системных настройках.",
 	"ui.computer.permissions.name.accessibility": "Универсальный доступ",
+	"ui.computer.permissions.name.device_control": "Управление устройством и доступ к данным",
 	"ui.computer.permissions.name.input": "Мониторинг ввода",
 	"ui.computer.permissions.name.microphone": "Микрофон",
 	"ui.computer.permissions.name.screen_recording": "Запись экрана",
@@ -66,5 +67,6 @@
 	"ui.computer.settings.permissions.description": "Предоставьте системные разрешения один раз, чтобы агенты могли работать с приложениями на компьютере. Исключения — приложения, которые вы блокируете, и те, что защищены по умолчанию.",
 	"ui.computer.settings.permissions.granted": "Агенты могут работать с приложениями на компьютере, кроме тех, которые вы блокируете или которые защищены по умолчанию.",
 	"ui.computer.settings.permissions.heading": "Разрешения",
+	"ui.computer.settings.permissions.repair_hint": "В настройках уже включено? Выберите «{action}», а затем в инструкции — «Восстановить доступ…».",
 	"ui.computer.settings.shortcuts_link": "Открыть раздел «Компьютер»"
 }

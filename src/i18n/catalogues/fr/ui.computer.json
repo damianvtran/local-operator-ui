@@ -6,6 +6,7 @@
 	"ui.computer.permissions.error_unavailable": "Local Operator est indisponible. Vérifiez à nouveau les autorisations dans un instant.",
 	"ui.computer.permissions.guide_unavailable": "Impossible d’ouvrir le guide. Réessayez ou activez « {permission} » dans les réglages système.",
 	"ui.computer.permissions.name.accessibility": "Accessibilité",
+	"ui.computer.permissions.name.device_control": "Contrôle de l’appareil et accès aux données",
 	"ui.computer.permissions.name.input": "Surveillance de l’entrée",
 	"ui.computer.permissions.name.microphone": "Micro",
 	"ui.computer.permissions.name.screen_recording": "Enregistrement de l’écran",
@@ -66,5 +67,6 @@
 	"ui.computer.settings.permissions.description": "Accordez une seule fois les autorisations système pour que les agents puissent utiliser les applications de votre ordinateur, sauf celles que vous bloquez et celles protégées par défaut.",
 	"ui.computer.settings.permissions.granted": "Les agents peuvent utiliser les applications de votre ordinateur, sauf celles que vous bloquez et celles protégées par défaut.",
 	"ui.computer.settings.permissions.heading": "Autorisations",
+	"ui.computer.settings.permissions.repair_hint": "L’option est déjà activée ? Sélectionnez « {action} », puis « Réparer l’accès… » dans le guide.",
 	"ui.computer.settings.shortcuts_link": "Ouvrir les paramètres « Ordinateur »"
 }

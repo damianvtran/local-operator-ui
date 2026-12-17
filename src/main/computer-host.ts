@@ -2937,13 +2937,15 @@ export class ComputerHostManager {
 				missingPermissions: live.missingPermissions,
 			});
 		}
-		await this.refreshStatus().catch(() => null);
+		// The grant can arrive while the guide opens. Don't overwrite the
+		// post-guide status broadcast with a stale denial in the IPC reply.
+		const refreshed = await readLivePermissions();
 		return {
-			missingPermissions: live.missingPermissions,
-			permissions: live.permissions,
+			missingPermissions: refreshed.missingPermissions,
+			permissions: refreshed.permissions,
 			guideOpened: true,
 			guidePermission: firstMissing,
-			ready: false,
+			ready: refreshed.running && refreshed.missingPermissions.length === 0,
 			errorCode: null,
 			errorMessage: null,
 		};

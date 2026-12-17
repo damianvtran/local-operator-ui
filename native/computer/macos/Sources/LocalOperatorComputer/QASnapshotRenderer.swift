@@ -23,6 +23,9 @@ public final class QASnapshotRenderer {
     }
 
     public static func renderAll(to outputDir: URL) throws -> [RenderedArtifact] {
+        guard ComputerAppIcon.image?.isValid == true else {
+            throw NSError(domain: "QASnapshotRenderer", code: 4, userInfo: [NSLocalizedDescriptionKey: "Missing icon.icns"])
+        }
         try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
         var artifacts: [RenderedArtifact] = []
 
@@ -147,7 +150,8 @@ public final class QASnapshotRenderer {
             step: .accessibility,
             state: .pending(statusHint: nil),
             showArrow: true,
-            description: "SystemSettingsAccessoryWindow (304×244, radius 16) + 24pt gap + 16×16 guide arrow (dark)"
+            repairPhase: .ready,
+            description: "Accessibility setup with repair available (dark)"
         ))
         artifacts.append(try renderOnboardingSnapshot(
             to: outputDir,
@@ -157,8 +161,40 @@ public final class QASnapshotRenderer {
             step: .accessibility,
             state: .pending(statusHint: nil),
             showArrow: true,
-            description: "SystemSettingsAccessoryWindow (304×244, radius 16) + 24pt gap + 16×16 guide arrow (light)"
+            repairPhase: .ready,
+            description: "Accessibility setup with repair available (light)"
         ))
+        // Render the actual image used by NSDraggingItem, without starting a drag.
+        let preview = DraggableApplicationView(frame: .zero).renderDragPreviewIcon()
+        let previewView = NSImageView(image: preview)
+        previewView.frame = NSRect(origin: .zero, size: preview.size)
+        let previewPNG = try renderOffscreenView(size: preview.size, scale: 2, appearance: NSAppearance(named: .aqua)!) { previewView }
+        let previewName = "onboarding-drag-preview.png"
+        try previewPNG.write(to: outputDir.appendingPathComponent(previewName), options: .atomic)
+        artifacts.append(RenderedArtifact(filename: previewName, logicalWidth: Int(preview.size.width), logicalHeight: Int(preview.size.height),
+                                          pixelWidth: Int(preview.size.width) * 2, pixelHeight: Int(preview.size.height) * 2,
+                                          scale: 2, description: "44 pt permission drag preview with its native shadow"))
+
+        // Display-only inputs: no coordinator, signed identity, subprocess, TCC or Settings.
+        for dark in [false, true] {
+            let appearance: NSAppearance.Name = dark ? .darkAqua : .aqua
+            let suffix = dark ? "dark" : "light"
+            artifacts.append(try renderRepairConfirmation(to: outputDir, appearance: appearance, suffix: suffix))
+            let phases: [AccessibilityRepair.Phase] = [.refreshing, .waiting, .busy, .unavailable, .failed]
+            for phase in phases {
+                artifacts.append(try renderOnboardingSnapshot(
+                    to: outputDir,
+                    filename: "onboarding-repair-\(phase)-\(suffix).png",
+                    appearance: appearance,
+                    backdrop: dark ? .dark : .light,
+                    step: .accessibility,
+                    state: .pending(statusHint: nil),
+                    showArrow: true,
+                    repairPhase: phase,
+                    description: "Native Accessibility repair: \(phase) (\(suffix))"
+                ))
+            }
+        }
         artifacts.append(try renderOnboardingSnapshot(
             to: outputDir,
             filename: "onboarding-screen-recording-dark.png",
@@ -513,6 +549,7 @@ public final class QASnapshotRenderer {
         size: NSSize,
         scale: Int,
         appearance: NSAppearance,
+        background: NSColor? = nil,
         build: () -> NSView
     ) throws -> Data {
         let root = build()
@@ -542,6 +579,10 @@ public final class QASnapshotRenderer {
             if let ctx = NSGraphicsContext(bitmapImageRep: rep) {
                 NSGraphicsContext.current = ctx
                 ctx.imageInterpolation = .high
+                if let background {
+                    background.setFill()
+                    root.bounds.fill()
+                }
                 root.displayIgnoringOpacity(root.bounds, in: ctx)
             }
             NSGraphicsContext.restoreGraphicsState()
@@ -663,6 +704,56 @@ public final class QASnapshotRenderer {
         let visibleButtons = micDeniedView.subviews.compactMap { $0 as? NSButton }.filter { !$0.isHidden }
         let settingsButtons = visibleButtons.filter { $0.title.localizedCaseInsensitiveContains("Settings") }
         check(settingsButtons.count == 1, "Microphone denied state has exactly 1 Settings button (found \(settingsButtons.count))")
+
+        // Exercise the live buttons with counters only. Never present the alert or
+        // instantiate the coordinator that can ask the system for permission.
+        let setup = SystemSettingsAccessoryContentView(frame: NSRect(x: 0, y: 0, width: 304, height: 244))
+        var repairs = 0, reopens = 0
+        setup.onRepair = { repairs += 1 }
+        setup.onShowConsentPane = { reopens += 1 }
+        setup.configure(step: .accessibility, state: .pending(statusHint: nil))
+        check(setup.repairButton.isHidden, "Unsigned setup hides repair")
+        setup.repairPhase = .ready
+        let setupHeight = setup.configure(step: .accessibility, state: .pending(statusHint: nil))
+        setup.setFrameSize(NSSize(width: 304, height: setupHeight))
+        setup.layoutSubtreeIfNeeded()
+        let actions = [setup.repairButton, setup.leadingButton, setup.trailingButton]
+        check(actions.allSatisfy { !$0.isHidden && setup.bounds.contains($0.frame) && $0.frame.height >= 32 }
+            && !setup.repairButton.frame.intersects(setup.leadingButton.frame)
+            && !setup.repairButton.frame.intersects(setup.trailingButton.frame)
+            && !setup.leadingButton.frame.intersects(setup.trailingButton.frame),
+            "Repair / Finder / Not now have separate targets: \(actions.map(\.frame))")
+        setup.repairButton.performClick(nil)
+        setup.repairPhase = .refreshing
+        setup.configure(step: .accessibility, state: .pending(statusHint: nil))
+        check(repairs == 1 && !setup.repairButton.isEnabled, "One repair click, no repeat while refreshing")
+        setup.repairPhase = .waiting
+        setup.configure(step: .accessibility, state: .pending(statusHint: nil))
+        setup.repairButton.performClick(nil)
+        check(reopens == 1 && repairs == 1, "Waiting action only reopens Settings")
+        setup.repairPhase = .ready
+        for (step, state) in [(OnboardingStep.accessibility, OnboardingStepDisplayState.granted),
+                              (.microphone, .pending(statusHint: nil)), (.screenRecording, .pending(statusHint: nil))] {
+            setup.configure(step: step, state: state)
+            check(setup.repairButton.isHidden, "No repair for \(step) \(state)")
+        }
+        let sheet = RepairConfirmation.makeAlert()
+        sheet.layout()
+        let iconSuffix = Bundle.main.bundleURL.pathExtension == "app" ? "/Contents/Resources/icon.icns" : "/build/icon.icns"
+        check(ComputerAppIcon.assetURL?.path.hasSuffix(iconSuffix) == true && ComputerAppIcon.image?.isValid == true
+            && setup.dragTile.appIcon === ComputerAppIcon.image && sheet.icon === ComputerAppIcon.image,
+            "Tile, drag preview and confirmation share Local Operator artwork from \(iconSuffix)")
+        check(setup.dragTile.stagedAppURL == Bundle.main.bundleURL && DraggableApplicationView.iconSize == 40
+            && DraggableApplicationView.dragPreviewIconSize == 44 && setup.dragTile.renderDragPreviewIcon().isValid,
+            "Dragging the 40 pt tile still writes only the app URL with a 44 pt icon preview")
+        check(!sheet.window.isVisible && sheet.buttons.count == 2 && sheet.buttons[0].keyEquivalent == "\r"
+            && sheet.buttons[0].title == L10n.t("perm.repair.cancel") && sheet.buttons[1].keyEquivalent.isEmpty
+            && sheet.buttons[1].title == L10n.t("perm.repair.confirm") && sheet.alertStyle == .warning,
+            "Offscreen confirmation defaults to Cancel, no destructive shortcut")
+        check(SystemSettingsAccessoryContentView.controlPaneTitle(majorVersion: 26) == L10n.t("perm.title.accessibility")
+            && SystemSettingsAccessoryContentView.controlPaneTitle(majorVersion: 27) == L10n.t("perm.title.device_control")
+            && PermissionCoordinator.instructions(for: .accessibility, state: .denied)
+                .contains(SystemSettingsAccessoryContentView.title(for: .accessibility)), "Guide and setup match macOS pane name")
 
         // 5. U4: stillOffAfterRestart recovery state shows BOTH recovery buttons ("Open System Settings" +
         //    "Finish setup", never "Show in Finder" / "Not now") and invokes both callbacks.
@@ -985,6 +1076,28 @@ public final class QASnapshotRenderer {
         )
     }
 
+    /// NSAlert lays out its native content without running a modal session or
+    /// ordering its window. This is the sheet content, not a simulated consent dialog.
+    private static func renderRepairConfirmation(
+        to dir: URL, appearance name: NSAppearance.Name, suffix: String
+    ) throws -> RenderedArtifact {
+        let alert = RepairConfirmation.makeAlert()
+        let appearance = NSAppearance(named: name)!
+        alert.window.appearance = appearance
+        alert.layout()
+        guard !alert.window.isVisible, let content = alert.window.contentView else {
+            throw NSError(domain: "QASnapshotRenderer", code: 3)
+        }
+        let size = content.bounds.size
+        // An unpresented sheet has no compositor behind its transparent text layers.
+        let png = try renderOffscreenView(size: size, scale: 2, appearance: appearance, background: .windowBackgroundColor) { content }
+        let filename = "onboarding-repair-confirm-\(suffix).png"
+        try png.write(to: dir.appendingPathComponent(filename), options: .atomic)
+        return RenderedArtifact(filename: filename, logicalWidth: Int(size.width), logicalHeight: Int(size.height),
+                                pixelWidth: Int(size.width) * 2, pixelHeight: Int(size.height) * 2,
+                                scale: 2, description: "Unpresented repair confirmation (\(suffix))")
+    }
+
     private static func renderOnboardingSnapshot(
         to dir: URL,
         filename: String,
@@ -994,6 +1107,7 @@ public final class QASnapshotRenderer {
         state: OnboardingStepDisplayState,
         showArrow: Bool,
         rtl: Bool = false,
+        repairPhase: AccessibilityRepair.Phase? = nil,
         description: String
     ) throws -> RenderedArtifact {
         let appearance = NSAppearance(named: name) ?? NSAppearance(named: .darkAqua)!
@@ -1003,6 +1117,7 @@ public final class QASnapshotRenderer {
             content.userInterfaceLayoutDirection = .rightToLeft
             content.dragTile.userInterfaceLayoutDirection = .rightToLeft
         }
+        content.repairPhase = repairPhase
         let height = content.configure(step: step, state: state)
         content.frame = NSRect(x: 0, y: 0, width: 304, height: height)
 

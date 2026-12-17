@@ -6,6 +6,7 @@
 	"ui.computer.permissions.error_unavailable": "Local Operator is unavailable. Try checking permissions again in a moment.",
 	"ui.computer.permissions.guide_unavailable": "Could not open the guide. Try again or turn on {permission} in system settings.",
 	"ui.computer.permissions.name.accessibility": "Accessibility",
+	"ui.computer.permissions.name.device_control": "Device Control and Data Access",
 	"ui.computer.permissions.name.input": "Input Monitoring",
 	"ui.computer.permissions.name.microphone": "Microphone",
 	"ui.computer.permissions.name.screen_recording": "Screen Recording",
@@ -66,5 +67,6 @@
 	"ui.computer.settings.permissions.description": "Grant system permissions once to let agents use apps on your computer, except apps you block and those protected by default.",
 	"ui.computer.settings.permissions.granted": "Agents can use apps on your computer, except apps you block and those protected by default.",
 	"ui.computer.settings.permissions.heading": "Permissions",
+	"ui.computer.settings.permissions.repair_hint": "Already switched on? Select “{action}”, then “Repair access…” in the guide.",
 	"ui.computer.settings.shortcuts_link": "Open Computer settings"
 }

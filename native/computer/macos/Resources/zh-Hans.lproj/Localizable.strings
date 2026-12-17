@@ -41,6 +41,7 @@
 
 /* Permission Onboarding Titles & Explanations */
 "perm.title.accessibility" = "无障碍";
+"perm.title.device_control" = "设备控制和数据访问";
 "perm.title.screen_recording" = "录屏与系统录音";
 "perm.title.microphone" = "麦克风";
 
@@ -60,10 +61,23 @@
 "perm.status.pending_app" = "然后开启Local Operator Computer。";
 "perm.status.pending_mic" = "除非你主动开启，否则语音保持关闭。";
 "perm.status.denied_mic" = "麦克风访问权限已被拒绝。";
-"perm.status.drop_rejected" = "使用列表下方的+添加此应用。";
+"perm.status.drop_rejected" = "在列表中找到Local Operator Computer并开启。";
 "perm.status.restarting_tcc" = "仅重启Local Operator Computer——主应用保持打开";
 "perm.status.open_pane_hint" = "打开“隐私与安全”→“%@”。";
 "perm.status.still_off_after_restart" = "系统设置中仍未开启。重新打开设置，或仅用无障碍完成。";
+
+/* Repair of this helper’s control permission only. */
+"perm.repair.action" = "修复访问权限……";
+"perm.repair.hint" = "开启Local Operator Computer。如果已经开启，试试修复访问权限。";
+"perm.repair.title" = "要修复控制这台Mac的权限吗？";
+"perm.repair.body" = "此操作只会清除你对“是否允许Local Operator Computer控制这台Mac”的选择，不会更改其他权限。我们会请求macOS再次提示你，由你决定是否允许访问。";
+"perm.repair.cancel" = "取消";
+"perm.repair.confirm" = "清除并重新询问";
+"perm.repair.busy" = "Local Operator Computer正在使用中。完成任务并停止聆听后再试。";
+"perm.repair.unavailable" = "无法验证这个Local Operator Computer副本。从已安装的Local Operator应用中打开设置向导。";
+"perm.repair.progress" = "正在刷新权限请求……";
+"perm.repair.failed" = "macOS无法刷新请求。检查系统设置或重试。";
+"perm.repair.waiting" = "正在等待授权。在系统设置中开启Local Operator Computer。";
 
 /* Permission Action Buttons */
 "perm.btn.allow_mic" = "允许使用麦克风";
@@ -79,6 +93,6 @@
 
 /* Read-only /permissions/guide instructions */
 "perm.guide.granted" = "已授予访问权限。";
-"perm.guide.accessibility" = "打开“系统设置”→“隐私与安全”→“无障碍”，将Local Operator Computer拖入列表（或点按+），然后将其开启。";
+"perm.guide.accessibility" = "打开“系统设置”→“隐私与安全”→“%@”，开启Local Operator Computer。如果列表中没有这个应用，将它拖入列表。";
 "perm.guide.screen_recording" = "打开“系统设置”→“隐私与安全”→“录屏与系统录音”，将Local Operator Computer拖入列表、开启它，并仅允许Local Operator Computer重启。";
 "perm.guide.microphone" = "系统提示时允许访问麦克风，或在“系统设置”→“隐私与安全”→“麦克风”中启用Local Operator Computer。";
