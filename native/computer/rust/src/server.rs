@@ -636,7 +636,12 @@ async fn dispatch_post(
                                 empty_details(),
                             );
                         }
-                        state.backend.focus_app(target)
+                        // Focusing raises another application's window: bind and
+                        // policy-check the app it resolves to first.
+                        match authorize_resolved_target(state, target) {
+                            Ok(bound) => state.backend.focus_app(&bound),
+                            Err(e) => Err(e),
+                        }
                     }
                     None => Err(BackendError::bad_request(
                         "invalid_params",
@@ -721,12 +726,19 @@ async fn dispatch_post(
                     empty_details(),
                 );
             }
+            // Policy on the RESOLVED app, before anything is read from it. The
+            // backend is handed `bound_target`; everything stored or echoed
+            // below keeps the caller's `params.target`.
+            let bound_target = match authorize_resolved_target(state, &params.target) {
+                Ok(t) => t,
+                Err(e) => return backend_error_response(inst, &req_id, e),
+            };
             let obs_id = format!("obs_{}", Uuid::new_v4().simple());
             let ts = now_unix_s();
             match params.mode.as_str() {
                 "ax" | "ax_diff" => {
                     // Tier 0: strictly AX only, NEVER touches screen capture!
-                    let raw = match state.backend.observe_ax(&params.target, params.max_depth) {
+                    let raw = match state.backend.observe_ax(&bound_target, params.max_depth) {
                         Ok(r) => r,
                         Err(e) => return backend_error_response(inst, &req_id, e),
                     };
@@ -792,7 +804,7 @@ async fn dispatch_post(
                     }
                     let capture_res = state
                         .backend
-                        .capture_window_screenshot(&params.target, params.scale);
+                        .capture_window_screenshot(&bound_target, params.scale);
                     {
                         let mut m = state.mutable.lock().unwrap();
                         m.active_transient_capture = false;
@@ -1623,6 +1635,47 @@ async fn apply_settle(settle: &str) {
     }
 }
 
+/// Resolve `target` to the running app the backend will act on, apply policy to
+/// THAT app, and return the target bound to it.
+///
+/// WHY: `check_target_allowed` only sees the id the caller sent. With blanket
+/// access there is no per-app approval behind it, so the hard deny-list and the
+/// live user blocklist must also hold for the application the platform really
+/// resolves the request to (its reported `app_id` and display `name`), and an
+/// app the platform could not name is refused. This runs before every
+/// observation, capture, focus change and input action.
+///
+/// The returned target carries the RESOLVED app id (plus the caller's
+/// `window_id`, which resolution has just confirmed that app owns). Backends
+/// resolve again when they bind a window handle; handing them the resolved id
+/// instead of the caller's spelling means that second resolution starts from the
+/// identity that was just policy-checked and cannot drift to a different app
+/// that merely shares a display name. Responses, stored observations and lease
+/// comparisons keep using the caller's target, so the wire contract is unchanged.
+///
+/// A session with no window list at all (Wayland/headless Linux reports
+/// `capability_unsupported` from `list_apps`) has nothing to resolve against.
+/// The request is passed through unchanged there: the only target-bound
+/// operation such a session supports is the accessibility lookup, which binds
+/// by exact name to the requested id that `check_target_allowed` already
+/// cleared, and every backend re-applies the hard policy if it does bind a
+/// window after all (`platform::resolve::resolve_target`).
+fn authorize_resolved_target(state: &DaemonState, target: &Target) -> Result<Target, BackendError> {
+    let app = match state.backend.resolve_target_app(target) {
+        Ok(app) => app,
+        Err(err) if err.code == "capability_unsupported" => return Ok(target.clone()),
+        Err(err) => return Err(err),
+    };
+    state
+        .policy
+        .check_resolved_app_allowed(&app)
+        .map_err(|denial| BackendError::forbidden(denial.code, denial.reason))?;
+    Ok(Target {
+        app_id: app.app_id,
+        window_id: target.window_id.clone(),
+    })
+}
+
 fn targets_compatible(requested: &Target, existing: &Target) -> bool {
     if !requested
         .app_id
@@ -1647,7 +1700,11 @@ fn capture_post_diff_observation(
     if state.backend.is_secure_input_active() {
         return None;
     }
-    let raw = state.backend.observe_ax(target, Some(8)).ok()?;
+    // Same rule as /observe: never read from an app that was not resolved and
+    // policy-checked for this very call (the block list may have changed, or the
+    // window may now belong to something else).
+    let bound_target = authorize_resolved_target(state, target).ok()?;
+    let raw = state.backend.observe_ax(&bound_target, Some(8)).ok()?;
     if state
         .policy
         .check_target_allowed(target, raw.window_title.as_deref())
@@ -1788,6 +1845,17 @@ async fn execute_single_action(
         return Err(BackendError::forbidden(denial.code, denial.reason));
     }
 
+    // Policy on the app the observation's target resolves to NOW, before any
+    // input is synthesized: the target must still be running, still be the app
+    // that was observed, and still be off the deny and block lists. A plain
+    // `wait` only sleeps (it touches no application), so it is the one action
+    // that does not need a live target.
+    let acting_target = if matches!(action, Action::Wait { .. }) {
+        obs.target.clone()
+    } else {
+        authorize_resolved_target(state, &obs.target)?
+    };
+
     // Resolve coordinates or AX node references.
     let mut mapped_coords: Option<(i64, i64)> = None;
     let mut mapped_end_coords: Option<(i64, i64)> = None;
@@ -1896,7 +1964,7 @@ async fn execute_single_action(
                 return Err(BackendError::forbidden(denial.code, denial.reason));
             }
             ResolvedAction::AxAction {
-                target: obs.target.clone(),
+                target: acting_target.clone(),
                 node_ref: node_ref.clone(),
                 stable_key,
                 ax_op: ax_op.as_str().to_string(),
@@ -1909,7 +1977,7 @@ async fn execute_single_action(
             timeout_ms,
             ..
         } => ResolvedAction::WaitUntil {
-            target: obs.target.clone(),
+            target: acting_target.clone(),
             until: until.as_str().to_string(),
             match_expr: match_expr.clone(),
             timeout_ms: *timeout_ms,
@@ -1948,7 +2016,7 @@ async fn execute_single_action(
             }
             Ok(json!({ "waited_ms": duration_ms }))
         }
-        other => state.backend.execute_action(&obs.target, other),
+        other => state.backend.execute_action(&acting_target, other),
     };
     let mut details = match exec_result {
         Ok(d) => {

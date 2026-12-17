@@ -5439,6 +5439,191 @@ test("the app-id rule refuses what core's policy reader refuses, and nothing a r
 	}
 });
 
+/*
+ * Settings says an app is "always protected" exactly when the runtime would
+ * refuse it, so the desktop's deny-list has to name the same credential apps as
+ * core (`HARD_DENIED_APP_IDS`) and the Rust companion (`DENIED_APP_IDENTIFIERS`)
+ * and compare ids the same way: the id, its path basename, and the basename
+ * without `.exe`, for equality only. Before this, `1Password.exe` typed into the
+ * Block box was stored as a user entry the runtime never consulted, and Authy,
+ * KeePass and Yubico Authenticator were not on the list at all.
+ */
+const CREDENTIAL_PROCESS_NAMES = [
+	"1password",
+	"bitwarden",
+	"keepassxc",
+	"keepass",
+	"keepass2",
+	"lastpass",
+	"dashlane",
+	"authy",
+	"authy desktop",
+	"yubico authenticator",
+	"yubioath-desktop",
+	"authenticator",
+];
+const mixedCase = (value) =>
+	[...value]
+		.map((ch, i) => (i % 2 === 0 ? ch.toUpperCase() : ch.toLowerCase()))
+		.join("");
+const spellingsOf = (name) => [
+	name,
+	`${name}.exe`,
+	mixedCase(name),
+	mixedCase(`${name}.exe`),
+	name.toUpperCase(),
+	`${name.toUpperCase()}.EXE`,
+	`  ${name}.exe  `,
+	`C:\\Program Files\\Vendor\\${name}.exe`,
+	`C:\\Program Files\\Vendor\\${mixedCase(`${name}.exe`)}`,
+	`C:/Program Files/Vendor/${name}.exe`,
+	`/usr/bin/${name}`,
+	`/opt/Vendor/${mixedCase(name)}`,
+	`/opt/vendor/${name}/`,
+];
+// Ordinary apps and near-misses of denied names: each is a way the matching
+// could over-reach (substring, prefix, suffix, shared stem).
+const NEVER_HARD_DENIED = [
+	"notepad.exe",
+	"firefox",
+	"code.exe",
+	"passwords-demo.exe",
+	"slack",
+	"slack.exe",
+	"notslack.exe",
+	"slackware",
+	"org.mozilla.firefox",
+	"com.tinyspeck.slackmacgap",
+	"1password2.exe",
+	"my1password.exe",
+	"not1password",
+	"keepass3",
+	"keepassxc-proxy.exe",
+	"notkeepass.exe",
+	"bitwardenx",
+	"lastpassword.exe",
+	"dashlaner",
+	"authyx.exe",
+	"authenticators",
+	"myauthenticator.exe",
+	"yubico",
+	"consentx.exe",
+	"C:\\Program Files\\Notepad++\\notepad++.exe",
+	"/usr/bin/gnome-terminal",
+	"/opt/1password-notes/viewer",
+];
+
+test("deny-list: credential apps are protected by process name in every spelling, and nothing else is", async () => {
+	const { shared, cleanup } = await loadModules();
+	try {
+		for (const name of CREDENTIAL_PROCESS_NAMES) {
+			// The literal entries exist, so the list can be diffed against core's.
+			assert.ok(
+				shared.COMPUTER_HARD_DENIED_APP_IDS.includes(name),
+				`${name} must be listed`,
+			);
+			assert.ok(
+				shared.COMPUTER_HARD_DENIED_APP_IDS.includes(`${name}.exe`),
+				`${name}.exe must be listed`,
+			);
+			for (const spelling of spellingsOf(name)) {
+				assert.equal(
+					shared.isHardDeniedComputerApp(spelling),
+					true,
+					`${JSON.stringify(spelling)} must be reported as protected`,
+				);
+			}
+		}
+
+		// Every entry of the list, not only the credential block: case, `.exe`
+		// and path variants of each must still deny.
+		for (const entry of shared.COMPUTER_HARD_DENIED_APP_IDS) {
+			for (const spelling of [
+				entry,
+				entry.toUpperCase(),
+				mixedCase(entry),
+				`C:\\Windows\\System32\\${entry}`,
+				`/usr/libexec/${mixedCase(entry)}`,
+			]) {
+				assert.equal(
+					shared.isHardDeniedComputerApp(spelling),
+					true,
+					`${JSON.stringify(spelling)} (entry ${entry}) must be protected`,
+				);
+			}
+		}
+		// An entry written with `.exe` also covers the bare process name.
+		for (const bare of ["consent", "LogonUI", "local-operator-computer"]) {
+			assert.equal(shared.isHardDeniedComputerApp(bare), true, bare);
+		}
+
+		for (const id of NEVER_HARD_DENIED) {
+			assert.equal(
+				shared.isHardDeniedComputerApp(id),
+				false,
+				`${JSON.stringify(id)} must not be reported as protected`,
+			);
+		}
+
+		// The three forms themselves.
+		assert.deepEqual(
+			shared.computerAppIdMatchForms("  C:\\Program Files\\Slack\\Slack.EXE "),
+			["c:\\program files\\slack\\slack.exe", "slack.exe", "slack"],
+		);
+		assert.deepEqual(shared.computerAppIdMatchForms("/opt/Slack/slack"), [
+			"/opt/slack/slack",
+			"slack",
+		]);
+		assert.deepEqual(shared.computerAppIdMatchForms("Slack"), ["slack"]);
+		// Only ONE trailing `.exe` is removed.
+		assert.deepEqual(shared.computerAppIdMatchForms("a.exe.exe"), [
+			"a.exe.exe",
+			"a.exe",
+		]);
+		// A trailing separator cannot reduce the basename to "".
+		assert.deepEqual(shared.computerAppIdMatchForms("keepassxc/"), [
+			"keepassxc/",
+			"keepassxc",
+		]);
+		assert.deepEqual(shared.computerAppIdMatchForms(".exe"), [".exe"]);
+		for (const nothing of ["", "   ", "/", "\\", "/ \\ /"]) {
+			assert.deepEqual(shared.computerAppIdMatchForms(nothing), [], nothing);
+			assert.equal(shared.isHardDeniedComputerApp(nothing), false, nothing);
+		}
+	} finally {
+		cleanup();
+	}
+});
+
+test("block list: a credential app typed by its Windows process name is refused as protected, not stored", async () => {
+	const { host, cleanup } = await loadModules();
+	const configDir = mkdtempSync(join(tmpdir(), "lo-computer-deny-forms-"));
+	try {
+		for (const typed of [
+			"1Password.exe",
+			"C:\\Program Files\\1Password\\app\\8\\1Password.exe",
+			"KeePass.exe",
+			"Authy Desktop.exe",
+			"authenticator",
+			"/usr/bin/keepassxc",
+		]) {
+			const verdict = host.evaluateLocalComputerAppPolicy(typed, {
+				LOCAL_OPERATOR_CONFIG_DIR: configDir,
+			});
+			assert.equal(verdict.allowed, false, typed);
+			assert.equal(verdict.code, "hard_denied_surface", typed);
+		}
+		// Positive control: an ordinary app is still allowed.
+		const ordinary = host.evaluateLocalComputerAppPolicy("notepad.exe", {
+			LOCAL_OPERATOR_CONFIG_DIR: configDir,
+		});
+		assert.equal(ordinary.allowed, true);
+	} finally {
+		rmSync(configDir, { recursive: true, force: true });
+		cleanup();
+	}
+});
+
 test("block list: a forbidden id is never written, and a file that already holds one can be listed and repaired", async () => {
 	const { host, cleanup } = await loadModules();
 	let backendServer = null;

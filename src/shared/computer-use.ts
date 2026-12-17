@@ -228,6 +228,14 @@ export interface ComputerBlocklistMutationResult {
  * and native companions (Swift `PolicyEngine` / Rust `policy.rs`).
  * Users never manage these in their block list because they are always blocked
  * unconditionally for safety.
+ *
+ * Credential apps are listed by process name as well as by bundle id: Windows
+ * names an app by its executable image (`1password.exe`) and Linux by its X11
+ * `WM_CLASS` (`1password`), which no reverse-DNS entry can match. The
+ * process-name block has to stay equal to core's `HARD_DENIED_APP_IDS`
+ * (`local_operator/computer_use/policy.py`) and to `DENIED_APP_IDENTIFIERS` in
+ * the Rust companion, so Settings never offers to "block" an app the runtime
+ * already refuses. Matching is spelling-tolerant (`computerAppIdMatchForms`).
  */
 export const COMPUTER_HARD_DENIED_APP_IDS: readonly string[] = [
 	COMPUTER_BUNDLE_ID,
@@ -252,10 +260,26 @@ export const COMPUTER_HARD_DENIED_APP_IDS: readonly string[] = [
 	"bitwarden.exe",
 	"keepassxc",
 	"keepassxc.exe",
+	"keepass",
+	"keepass.exe",
+	"keepass2",
+	"keepass2.exe",
 	"lastpass",
 	"lastpass.exe",
 	"dashlane",
 	"dashlane.exe",
+	"authy",
+	"authy.exe",
+	"yubico authenticator",
+	"yubico authenticator.exe",
+	"yubioath-desktop",
+	"yubioath-desktop.exe",
+	// Image names these two actually install under, which their product names
+	// above do not match: `Authy Desktop.exe` and `authenticator.exe`.
+	"authy desktop",
+	"authy desktop.exe",
+	"authenticator",
+	"authenticator.exe",
 	"consent.exe",
 	"credentialuibroker.exe",
 	"logonui.exe",
@@ -281,9 +305,18 @@ export const COMPUTER_HARD_DENIED_APP_IDS: readonly string[] = [
 ];
 
 let cachedHardDeniedExactSet: ReadonlySet<string> | null = null;
+/**
+ * Every spelling of every exact deny-list entry. Entries are expanded with the
+ * same forms as the ids tested against them so matching is symmetric: an entry
+ * written `consent.exe` also covers an id reported as `consent`.
+ */
 function getHardDeniedExactSet(): ReadonlySet<string> {
 	if (!cachedHardDeniedExactSet) {
-		cachedHardDeniedExactSet = new Set(COMPUTER_HARD_DENIED_APP_IDS);
+		cachedHardDeniedExactSet = new Set(
+			COMPUTER_HARD_DENIED_APP_IDS.flatMap((entry) =>
+				computerAppIdMatchForms(entry),
+			),
+		);
 	}
 	return cachedHardDeniedExactSet;
 }
@@ -386,6 +419,53 @@ export function normalizeComputerAppId(raw: string): string {
 	return raw.trim().toLowerCase();
 }
 
+/** Suffix Windows appends to executable image names. */
+const WINDOWS_EXECUTABLE_SUFFIX = ".exe";
+
+/**
+ * The distinct spellings under which an app id is compared with the deny-list.
+ *
+ * The same application is named differently depending on who reports it:
+ * `1password.exe` (the Windows image name), `1password` (the Linux `WM_CLASS`)
+ * or a full executable path. Comparing one spelling lets any other slip past
+ * an entry, so an id is compared in up to three forms:
+ *
+ * 1. the id trimmed and lowercased;
+ * 2. its basename after splitting on `/` and `\`;
+ * 3. that basename minus ONE trailing `.exe`.
+ *
+ * Forms are compared for equality only, never as substrings, so
+ * `notslack.exe` is not `slack`. Trailing separators are ignored before the
+ * basename is taken and empty forms are dropped, so `keepassxc/` cannot reduce
+ * to `""` and dodge the process-name entries. This is `_app_id_match_forms` in
+ * core's `computer_use/policy.py` and `app_id_forms` in the Rust companion, and
+ * it has to stay that rule: Settings tells the user an app is "always
+ * protected" exactly when the runtime would refuse it.
+ */
+export function computerAppIdMatchForms(appId: string): string[] {
+	const normalized = normalizeComputerAppId(appId);
+	// A plain index scan (not a regex) keeps this linear on any input; not every
+	// caller bounds the length first.
+	let end = normalized.length;
+	while (end > 0) {
+		const ch = normalized[end - 1];
+		if (ch !== "/" && ch !== "\\" && ch.trim() !== "") break;
+		end -= 1;
+	}
+	// Empty, or nothing but separators: it names no application at all.
+	if (end === 0) return [];
+	const trimmed = normalized.slice(0, end);
+	const basename = trimmed.split(APP_ID_PATH_SEPARATOR_RE).pop() ?? trimmed;
+	const stem = basename.endsWith(WINDOWS_EXECUTABLE_SUFFIX)
+		? basename.slice(0, -WINDOWS_EXECUTABLE_SUFFIX.length)
+		: basename;
+	const forms: string[] = [];
+	for (const form of [normalized, basename, stem]) {
+		if (form && !forms.includes(form)) forms.push(form);
+	}
+	return forms;
+}
+
 export function isHardDeniedComputerApp(appId: string): boolean {
 	// Fail closed on anything `isForbiddenComputerAppId` refuses, so a suffixed id
 	// like "com.apple.securityagent\0" or "com.apple.securityagent\u200b" can
@@ -393,15 +473,17 @@ export function isHardDeniedComputerApp(appId: string): boolean {
 	if (typeof appId !== "string" || isForbiddenComputerAppId(appId)) {
 		return true;
 	}
-	const normalized = normalizeComputerAppId(appId);
-	if (!normalized) return false;
-	const base = normalized.split(APP_ID_PATH_SEPARATOR_RE).pop() ?? normalized;
+	// Test every spelling (the id, its path basename, the basename without
+	// `.exe`) so `1Password.exe` typed into the Block box, or a full path to it,
+	// is reported as already protected instead of being stored as a user entry
+	// the runtime would never consult.
+	const forms = computerAppIdMatchForms(appId);
+	if (forms.length === 0) return false;
 	const exactSet = getHardDeniedExactSet();
-	if (exactSet.has(normalized) || exactSet.has(base)) {
-		return true;
-	}
-	return COMPUTER_HARD_DENIED_PREFIXES.some(
-		(prefix) => normalized.startsWith(prefix) || base.startsWith(prefix),
+	return forms.some(
+		(form) =>
+			exactSet.has(form) ||
+			COMPUTER_HARD_DENIED_PREFIXES.some((prefix) => form.startsWith(prefix)),
 	);
 }
 

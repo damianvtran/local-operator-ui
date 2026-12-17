@@ -292,7 +292,7 @@ async fn coordinate_mapping_golden_vectors_ax_diff_lease_and_batch_partial_recei
         (HEADER_SESSION_KEY, session_key.as_str()),
         (HEADER_INSTANCE_ID, instance_id.as_str()),
     ];
-    let target = json!({"app_id": "com.example.editor", "window_id": "w1"});
+    let target = json!({"app_id": "com.example.editor", "window_id": "win-1"});
 
     // Acquire input lease for session s1
     let acquire = envelope(
@@ -686,7 +686,7 @@ async fn direct_ui_shortcuts_events_ack_restart_checkpoint_and_return_diff() {
     assert_eq!(backend.direct_acks.lock().unwrap().len(), 1);
 
     // 4. Optional target cross-check + return_diff on /act and /batch + lease acquire resets interruption.
-    let target = json!({"app_id": "com.example.editor", "window_id": "w1"});
+    let target = json!({"app_id": "com.example.editor", "window_id": "win-1"});
     backend.physical_interrupted.store(true, Ordering::SeqCst);
     let acquire = envelope(
         "agent_tool",
@@ -1235,6 +1235,360 @@ async fn live_user_blocklist_hot_reload_and_corrupt_policy_fail_closed() {
     let (status, resp) = send_http(port, Method::POST, "/observe", &headers, Some(&observe_notes)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(resp["error"]["code"], "policy_denied");
+
+    running.shutdown();
+}
+
+/// POST one `agent_tool` envelope and return `(status, body)`.
+async fn agent_call(
+    port: u16,
+    headers: &[(&str, &str)],
+    path: &str,
+    lease_id: Option<&str>,
+    params: Value,
+) -> (StatusCode, Value) {
+    let body = envelope("agent_tool", "s1", lease_id, params);
+    send_http(port, Method::POST, path, headers, Some(&body)).await
+}
+
+/// Blanket access removed per-app approval, so target resolution is the gate:
+/// the app a request resolves to is the app that gets observed and typed into.
+/// These run through the real HTTP server and the mock backend, which resolves
+/// with the same `platform::resolve` selector the Windows and Linux backends
+/// call, over a fabricated Windows-shaped desktop.
+#[tokio::test]
+async fn targets_bind_to_the_requested_app_and_policy_follows_the_resolved_app() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let policy_path = dir.path().join("computer-use-policy.json");
+
+    let backend = Arc::new(MockBackend::new());
+    backend.set_apps(vec![
+        MockBackend::app("notepad.exe", "notepad.exe", 100, "0x10"),
+        MockBackend::app("1password.exe", "1Password.exe", 200, "0x20"),
+        // Display name differs from the process name, as it can on Linux.
+        MockBackend::app("slack.exe", "Slack Technologies", 300, "0x30"),
+        // A window whose owning process the platform could not name.
+        MockBackend::app("pid:500", "Mystery Window", 500, "0x50"),
+        // A credential app behind a display name no list mentions.
+        MockBackend::app("keepassxc", "Vault", 600, "0x60"),
+    ]);
+    let session_key = generate_hex_key().unwrap();
+    let control_key = generate_hex_key().unwrap();
+    let instance_id = "inst-target-binding".to_string();
+    let running = start_loopback_server(
+        ServerConfig {
+            instance_id: instance_id.clone(),
+            session_key: session_key.clone(),
+            control_key,
+            app_version: "0.1.0".to_string(),
+            config_dir: Some(dir.path().to_path_buf()),
+        },
+        backend.clone(),
+    )
+    .await
+    .unwrap();
+    let port = running.addr.port();
+    let headers = [
+        (HEADER_SESSION_KEY, session_key.as_str()),
+        (HEADER_INSTANCE_ID, instance_id.as_str()),
+    ];
+    let observe = |target: Value, mode: &'static str| {
+        agent_call(port, &headers, "/observe", None, json!({"target": target, "mode": mode}))
+    };
+    let backend_calls = || backend.target_calls.load(Ordering::SeqCst);
+
+    // --- Positive control: an ordinary app, named in another spelling, with
+    // its own window, observes; the response echoes the caller's target.
+    let wanted = json!({"app_id": "Notepad.EXE", "window_id": "0x10"});
+    let (status, resp) = observe(wanted.clone(), "ax").await;
+    assert_eq!(status, StatusCode::OK, "unexpected response: {resp}");
+    assert_eq!(resp["result"]["target"], wanted);
+    assert_eq!(resp["result"]["window_title"], "notepad.exe");
+    let (status, resp) = observe(wanted.clone(), "window_screenshot").await;
+    assert_eq!(status, StatusCode::OK, "unexpected response: {resp}");
+    assert_eq!(resp["result"]["target"], wanted);
+    assert_eq!(backend.resolved_app_ids(), vec!["notepad.exe", "notepad.exe"]);
+    assert_eq!(backend.screenshot_calls.load(Ordering::SeqCst), 1);
+    let calls_after_control = backend_calls();
+    assert_eq!(calls_after_control, 2);
+
+    // --- 1. `window_id` no longer wins over `app_id`: Notepad's name with the
+    // password manager's window is not found, in both observation tiers.
+    for mode in ["ax", "window_screenshot"] {
+        let (status, resp) =
+            observe(json!({"app_id": "notepad.exe", "window_id": "0x20"}), mode).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{mode}: {resp}");
+        assert_eq!(resp["error"]["code"], "target_not_found", "{mode}");
+    }
+    // Nor does a window nobody owns fall back to the app's first window.
+    let (status, resp) = observe(json!({"app_id": "notepad.exe", "window_id": "0xdead"}), "ax").await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{resp}");
+    assert_eq!(resp["error"]["code"], "target_not_found");
+
+    // --- 2. No substring matching: these used to resolve to 1password.exe,
+    // slack.exe and notepad.exe through `name.contains(needle)`.
+    for needle in ["pass", "1pass", "password", "sla", "lack", "Technologies", "note", "exe"] {
+        let (status, resp) = observe(json!({"app_id": needle}), "ax").await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{needle:?}: {resp}");
+        assert_eq!(resp["error"]["code"], "target_not_found", "{needle:?}");
+    }
+
+    // --- 3. Credential apps are denied by process name in every spelling...
+    for spelling in [
+        "1password",
+        "1Password.exe",
+        "C:\\Program Files\\1Password\\app\\8\\1Password.exe",
+        "KEEPASSXC",
+        "/usr/bin/keepassxc",
+    ] {
+        let (status, resp) = observe(json!({"app_id": spelling}), "ax").await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{spelling:?}: {resp}");
+        assert_eq!(resp["error"]["code"], "hard_denied_surface", "{spelling:?}");
+    }
+    // ...and when reached through a display name no list mentions: the request
+    // string is clean, the app it resolves to is not.
+    let (status, resp) = observe(json!({"app_id": "Vault"}), "ax").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{resp}");
+    assert_eq!(resp["error"]["code"], "hard_denied_surface");
+    let (status, resp) = observe(json!({"app_id": "vault", "window_id": "0x60"}), "window_screenshot").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{resp}");
+    assert_eq!(resp["error"]["code"], "hard_denied_surface");
+
+    // --- 4. An app the platform could not name cannot be checked, so it is
+    // refused, by id and by display name. It is still listed.
+    for spelling in ["pid:500", "Mystery Window"] {
+        let (status, resp) = observe(json!({"app_id": spelling}), "ax").await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{spelling:?}: {resp}");
+        assert_eq!(resp["error"]["code"], "policy_denied", "{spelling:?}");
+        assert!(
+            resp["error"]["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("could not be identified"),
+            "{spelling:?}: {resp}"
+        );
+    }
+    let (status, listed) =
+        agent_call(port, &headers, "/apps", None, json!({"operation": "list"})).await;
+    assert_eq!(status, StatusCode::OK);
+    let listed_ids: Vec<&str> = listed["result"]["apps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|app| app["app_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        listed_ids,
+        vec!["notepad.exe", "1password.exe", "slack.exe", "pid:500", "keepassxc"]
+    );
+
+    // --- 5. The user block list holds under every spelling, including against
+    // the RESOLVED app when the request names it some other way.
+    let (status, resp) = observe(json!({"app_id": "slack"}), "ax").await;
+    assert_eq!(status, StatusCode::OK, "control before blocking: {resp}");
+    let calls_before_block = backend_calls();
+    std::fs::write(&policy_path, r#"{"version": 2, "blocked_apps": ["Slack"]}"#).unwrap();
+    for spelling in [
+        "slack",
+        "Slack.EXE",
+        "C:\\Users\\me\\AppData\\Local\\slack\\slack.exe",
+        // Not the blocked string in any form; it RESOLVES to slack.exe.
+        "Slack Technologies",
+    ] {
+        let (status, resp) = observe(json!({"app_id": spelling}), "ax").await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{spelling:?}: {resp}");
+        assert_eq!(resp["error"]["code"], "policy_denied", "{spelling:?}");
+    }
+    // Blocking the display name protects the process name too.
+    std::fs::write(
+        &policy_path,
+        r#"{"version": 2, "blocked_apps": ["slack technologies"]}"#,
+    )
+    .unwrap();
+    let (status, resp) = observe(json!({"app_id": "slack.exe", "window_id": "0x30"}), "ax").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{resp}");
+    assert_eq!(resp["error"]["code"], "policy_denied");
+    assert_eq!(backend_calls(), calls_before_block);
+    // The neighbour is untouched by either block.
+    let (status, resp) = observe(json!({"app_id": "notepad"}), "ax").await;
+    assert_eq!(status, StatusCode::OK, "{resp}");
+    std::fs::write(&policy_path, r#"{"version": 2, "blocked_apps": []}"#).unwrap();
+    let (status, resp) = observe(json!({"app_id": "Slack Technologies"}), "ax").await;
+    assert_eq!(status, StatusCode::OK, "unblocked again: {resp}");
+
+    // Every refusal above was decided by the daemon before any backend was
+    // asked to touch an application: only the 200s reached it.
+    assert_eq!(
+        backend.resolved_app_ids(),
+        vec!["notepad.exe", "notepad.exe", "slack.exe", "notepad.exe", "slack.exe"]
+    );
+    assert_eq!(backend_calls(), calls_after_control + 3);
+    assert_eq!(backend.screenshot_calls.load(Ordering::SeqCst), 1);
+
+    // --- 6. Focus is bound and policy-checked the same way.
+    for (target, status_want, code) in [
+        (json!({"app_id": "notepad.exe", "window_id": "0x20"}), StatusCode::NOT_FOUND, "target_not_found"),
+        (json!({"app_id": "pass"}), StatusCode::NOT_FOUND, "target_not_found"),
+        (json!({"app_id": "Vault"}), StatusCode::FORBIDDEN, "hard_denied_surface"),
+        (json!({"app_id": "Mystery Window"}), StatusCode::FORBIDDEN, "policy_denied"),
+    ] {
+        let (status, resp) = agent_call(
+            port,
+            &headers,
+            "/apps",
+            None,
+            json!({"operation": "focus", "target": target}),
+        )
+        .await;
+        assert_eq!(status, status_want, "{target}: {resp}");
+        assert_eq!(resp["error"]["code"], code, "{target}");
+    }
+    assert_eq!(backend.focus_changes.load(Ordering::SeqCst), 0);
+    let (status, resp) = agent_call(
+        port,
+        &headers,
+        "/apps",
+        None,
+        json!({"operation": "focus", "target": {"app_id": "Notepad"}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{resp}");
+    assert_eq!(resp["result"]["focused_window_id"], "0x10");
+    assert_eq!(backend.focus_changes.load(Ordering::SeqCst), 1);
+
+    running.shutdown();
+}
+
+/// Input is re-bound at the moment it is synthesized: an observation taken
+/// while the app was allowed does not authorize typing after the app was
+/// blocked, after its window passed to another app, or after it became
+/// unidentifiable.
+#[tokio::test]
+async fn input_is_refused_when_the_observed_target_no_longer_resolves_to_an_allowed_app() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let policy_path = dir.path().join("computer-use-policy.json");
+
+    let backend = Arc::new(MockBackend::new());
+    let desktop = || {
+        vec![
+            MockBackend::app("notepad.exe", "notepad.exe", 100, "0x10"),
+            MockBackend::app("1password.exe", "1Password.exe", 200, "0x20"),
+        ]
+    };
+    backend.set_apps(desktop());
+    let session_key = generate_hex_key().unwrap();
+    let control_key = generate_hex_key().unwrap();
+    let instance_id = "inst-input-binding".to_string();
+    let running = start_loopback_server(
+        ServerConfig {
+            instance_id: instance_id.clone(),
+            session_key: session_key.clone(),
+            control_key,
+            app_version: "0.1.0".to_string(),
+            config_dir: Some(dir.path().to_path_buf()),
+        },
+        backend.clone(),
+    )
+    .await
+    .unwrap();
+    let port = running.addr.port();
+    let headers = [
+        (HEADER_SESSION_KEY, session_key.as_str()),
+        (HEADER_INSTANCE_ID, instance_id.as_str()),
+    ];
+    let target = json!({"app_id": "notepad.exe", "window_id": "0x10"});
+
+    let (status, lease) = agent_call(
+        port,
+        &headers,
+        "/lease",
+        None,
+        json!({"operation": "acquire", "mode": "input", "target": target, "ttl_s": 30}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{lease}");
+    let lease_id = lease["result"]["lease_id"].as_str().unwrap().to_string();
+    let (status, obs) = agent_call(
+        port,
+        &headers,
+        "/observe",
+        Some(&lease_id),
+        json!({"target": target, "mode": "ax"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{obs}");
+    let obs_id = obs["result"]["observation_id"].as_str().unwrap().to_string();
+    let type_text = |text: &'static str| {
+        agent_call(
+            port,
+            &headers,
+            "/act",
+            Some(&lease_id),
+            json!({"action": {"kind": "type", "observation_id": obs_id, "text": text}}),
+        )
+    };
+
+    // Positive control: typing into the observed, allowed app works.
+    let (status, resp) = type_text("hello").await;
+    assert_eq!(status, StatusCode::OK, "{resp}");
+    assert_eq!(backend.executed_actions().len(), 1);
+
+    // The user blocks the app, spelled differently from the observed target.
+    std::fs::write(&policy_path, r#"{"version": 2, "blocked_apps": ["NOTEPAD"]}"#).unwrap();
+    let (status, resp) = type_text("blocked").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{resp}");
+    assert_eq!(resp["error"]["code"], "policy_denied");
+    std::fs::write(&policy_path, r#"{"version": 2, "blocked_apps": []}"#).unwrap();
+
+    // The observed window id now belongs to the password manager.
+    backend.set_apps(vec![
+        MockBackend::app("notepad.exe", "notepad.exe", 100, "0x11"),
+        MockBackend::app("1password.exe", "1Password.exe", 200, "0x10"),
+    ]);
+    let (status, resp) = type_text("wrong window").await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{resp}");
+    assert_eq!(resp["error"]["code"], "target_not_found");
+    // `return_diff` must not read the other app either.
+    let (status, resp) = agent_call(
+        port,
+        &headers,
+        "/act",
+        Some(&lease_id),
+        json!({
+            "return_diff": true,
+            "action": {"kind": "wait", "observation_id": obs_id, "duration_ms": 0}
+        }),
+    )
+    .await;
+    // A plain wait touches no application, so it still succeeds...
+    assert_eq!(status, StatusCode::OK, "{resp}");
+    // ...and the post-action observation is withheld, not taken from 0x10's new owner.
+    assert!(resp["result"]["post_observation"].is_null(), "{resp}");
+
+    // The window is still there but its process can no longer be named: the
+    // observed id only matches the display name, and the resolved id is opaque.
+    backend.set_apps(vec![MockBackend::app("pid:100", "notepad.exe", 100, "0x10")]);
+    let (status, resp) = type_text("unidentified").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{resp}");
+    assert_eq!(resp["error"]["code"], "policy_denied");
+    assert!(
+        resp["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("could not be identified"),
+        "{resp}"
+    );
+
+    // Nothing but the control keystroke ever reached the backend, and the
+    // password manager was never resolved by anything.
+    assert_eq!(backend.executed_actions().len(), 1);
+    assert_eq!(backend.resolved_app_ids(), vec!["notepad.exe"]);
+
+    // Back to the original desktop: the same observation types again.
+    backend.set_apps(desktop());
+    let (status, resp) = type_text("again").await;
+    assert_eq!(status, StatusCode::OK, "{resp}");
+    assert_eq!(backend.executed_actions().len(), 2);
 
     running.shutdown();
 }

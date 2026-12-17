@@ -38,6 +38,7 @@ use crate::backend::{
 };
 use crate::diff::RawAxNode;
 use crate::geometry::FrameGeometry;
+use crate::platform::resolve::{resolve_target, AccessibleApp, AccessibleBinding};
 use crate::platform::{char_to_keysym, parse_shortcut_chord};
 use crate::policy::{is_secure_field, validate_launch_app_id};
 use crate::protocol::{
@@ -343,6 +344,14 @@ impl LinuxBackend {
         Ok((out, active_win))
     }
 
+    /// Bind `target` to one X11 client window.
+    ///
+    /// Every decision (which app matches, that a `window_id` must belong to
+    /// that app, and the hard policy on the app that was matched) is made by
+    /// the shared selector in `platform::resolve`. It is platform-independent
+    /// so it is compiled and unit-tested on hosts that cannot build this file;
+    /// this function only supplies the window list. Do not add matching logic
+    /// here.
     fn resolve_x11_target(
         &self,
         conn: &RustConnection,
@@ -350,24 +359,7 @@ impl LinuxBackend {
         target: &Target,
     ) -> Result<(u32, AppInfo), BackendError> {
         let (wins, _) = self.x11_window_list(conn, screen_num)?;
-        if let Some(ref wid) = target.window_id {
-            if let Some(found) = wins.iter().find(|(_, info)| {
-                info.windows.iter().any(|w| w.window_id == wid.as_str())
-            }) {
-                return Ok(found.clone());
-            }
-        }
-        let needle = target.app_id.trim().to_ascii_lowercase();
-        if let Some(found) = wins
-            .into_iter()
-            .find(|(_, info)| info.app_id == needle || info.name.to_ascii_lowercase().contains(&needle))
-        {
-            return Ok(found);
-        }
-        Err(BackendError::not_found(
-            "target_not_found",
-            format!("no X11 window matched target {:?}", target.app_id),
-        ))
+        resolve_target(wins, target)
     }
 
     fn record_synthetic_pointer(&self, x: i64, y: i64) {
@@ -538,18 +530,25 @@ fn button_number(button: &str) -> u8 {
 }
 
 /// Direct `zbus` AT-SPI2 D-Bus traversal (avoids `atspi` crate conflicts).
-fn observe_atspi2_tree(target: &Target, max_depth: usize) -> Result<Vec<RawAxNode>, BackendError> {
+///
+/// `binding` says which application's tree may be returned: the app the window
+/// resolution chose (or, in a session without a window list, the requested id).
+/// An empty result means no accessible application could be attributed to it.
+fn observe_atspi2_tree(
+    binding: &AccessibleBinding,
+    max_depth: usize,
+) -> Result<Vec<RawAxNode>, BackendError> {
     let rt = tokio::runtime::Handle::try_current()
         .map_err(|_| BackendError::internal("no active Tokio runtime for AT-SPI2 D-Bus query"))?;
 
-    let target_clone = target.clone();
+    let binding_clone = binding.clone();
     tokio::task::block_in_place(|| {
-        rt.block_on(async move { query_atspi2_async(&target_clone, max_depth).await })
+        rt.block_on(async move { query_atspi2_async(&binding_clone, max_depth).await })
     })
 }
 
 async fn query_atspi2_async(
-    target: &Target,
+    binding: &AccessibleBinding,
     max_depth: usize,
 ) -> Result<Vec<RawAxNode>, BackendError> {
     let session = zbus::Connection::session()
@@ -591,23 +590,23 @@ async fn query_atspi2_async(
         .deserialize()
         .unwrap_or_default();
 
-    let needle = target.app_id.trim().to_ascii_lowercase();
-    let mut matched_app = None;
-    for (bus_name, obj_path) in apps {
-        let name = read_atspi_prop_string(&a11y_conn, &bus_name, obj_path.as_str(), "Name")
+    // Read each registered application's accessible name and the process id of
+    // the bus connection that owns it, then let the shared, platform-independent
+    // binding decide which one (if any) is the resolved app: same process first,
+    // exact name otherwise, never a substring. Do not add matching logic here.
+    let mut accessibles = Vec::with_capacity(apps.len());
+    for (bus_name, obj_path) in &apps {
+        let name = read_atspi_prop_string(&a11y_conn, bus_name, obj_path.as_str(), "Name")
             .await
             .unwrap_or_default();
-        if name.to_ascii_lowercase().contains(&needle)
-            || needle.contains(&name.to_ascii_lowercase()) && !name.is_empty()
-        {
-            matched_app = Some((bus_name, obj_path.to_string()));
-            break;
-        }
+        let pid = read_atspi_connection_pid(&a11y_conn, bus_name).await;
+        accessibles.push(AccessibleApp { name, pid });
     }
 
-    let Some((app_bus, app_path)) = matched_app else {
+    let Some(index) = binding.select(&accessibles) else {
         return Ok(Vec::new());
     };
+    let (app_bus, app_path) = (apps[index].0.clone(), apps[index].1.to_string());
 
     let mut nodes = Vec::new();
     let mut stack: Vec<(String, String, Option<String>, i64, usize)> =
@@ -703,6 +702,22 @@ async fn read_atspi_prop_string(
         .deserialize()
         .ok()?;
     String::try_from(val).ok()
+}
+
+/// Unix process id of the accessibility-bus connection `bus`, asked of the bus
+/// daemon itself (so it is the kernel's answer, not something the application
+/// reports about itself). `None` when the bus cannot say.
+async fn read_atspi_connection_pid(conn: &zbus::Connection, bus: &str) -> Option<u32> {
+    conn.call_method(
+        Some("org.freedesktop.DBus"),
+        "/org/freedesktop/DBus",
+        Some("org.freedesktop.DBus"),
+        "GetConnectionUnixProcessID",
+        &(bus,),
+    )
+    .await
+    .ok()
+    .and_then(|msg| msg.body().deserialize::<u32>().ok())
 }
 
 /// Check Wayland XDG Desktop Portal availability over D-Bus without opening silent full-screen captures.
@@ -879,38 +894,56 @@ impl ComputerBackend for LinuxBackend {
         max_depth: Option<usize>,
     ) -> Result<AxObservationRaw, BackendError> {
         let depth = max_depth.unwrap_or(8).min(24);
-        let mut nodes = observe_atspi2_tree(target, depth).unwrap_or_default();
 
-        let (window_title, window_bounds) = if let Ok((conn, screen_num)) = self.connect_x11() {
-            if let Ok((win, info)) = self.resolve_x11_target(&conn, screen_num, target) {
-                let bounds = x11_window_rect(&conn, screen_num, win);
-                if nodes.is_empty() {
-                    nodes.push(RawAxNode {
-                        stable_key: format!("x11:0x{win:x}"),
-                        parent_stable_key: None,
-                        index: 0,
-                        role: "window".to_string(),
-                        name: info.name.clone(),
-                        value: None,
-                        enabled: true,
-                        focused: info.frontmost,
-                        bounds: bounds.clone(),
-                        actions: vec!["focus".to_string(), "raise".to_string()],
-                        redacted: false,
-                    });
-                }
-                (Some(info.name), bounds)
-            } else {
-                (None, None)
+        // Resolve the window FIRST. The accessibility tree is read over a
+        // different channel (AT-SPI) than the window list (X11), and it used to
+        // be looked up on its own by substring, so it could belong to another
+        // application than the window that had been policy-checked. Binding the
+        // lookup to the resolved app keeps both on the same application, and a
+        // target that resolves to nothing (or to a refused app) is an error
+        // here exactly as it is for capture and focus.
+        let Ok((conn, screen_num)) = self.connect_x11() else {
+            // No X11 window list in this session (Wayland/headless): the tree is
+            // the only thing observable, and it binds by exact name only.
+            let nodes =
+                observe_atspi2_tree(&AccessibleBinding::for_request(target), depth).unwrap_or_default();
+            if nodes.is_empty() {
+                return Err(BackendError::not_found(
+                    "target_not_found",
+                    format!("no accessible application matched target {:?}", target.app_id),
+                ));
             }
-        } else {
-            (None, None)
+            return Ok(AxObservationRaw {
+                nodes,
+                window_title: None,
+                window_bounds: None,
+            });
         };
+
+        let (win, info) = self.resolve_x11_target(&conn, screen_num, target)?;
+        let mut nodes =
+            observe_atspi2_tree(&AccessibleBinding::for_resolved_app(&info), depth).unwrap_or_default();
+        let bounds = x11_window_rect(&conn, screen_num, win);
+        if nodes.is_empty() {
+            nodes.push(RawAxNode {
+                stable_key: format!("x11:0x{win:x}"),
+                parent_stable_key: None,
+                index: 0,
+                role: "window".to_string(),
+                name: info.name.clone(),
+                value: None,
+                enabled: true,
+                focused: info.frontmost,
+                bounds: bounds.clone(),
+                actions: vec!["focus".to_string(), "raise".to_string()],
+                redacted: false,
+            });
+        }
 
         Ok(AxObservationRaw {
             nodes,
-            window_title,
-            window_bounds,
+            window_title: Some(info.name),
+            window_bounds: bounds,
         })
     }
 
