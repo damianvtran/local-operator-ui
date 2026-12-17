@@ -131,7 +131,7 @@ test("cancelled session-generation navigation cannot scroll or highlight a reuse
 		'<div data-record-id="cancelled-target">New session row with a reused id</div>',
 	);
 	try {
-		regionAt(region, { scroll: -400, top: 0, clientHeight: 300 });
+		regionAt(region, { scroll: 400, top: 0, clientHeight: 300 });
 		const target = root.querySelector("[data-record-id]");
 		measure(target, { top: 120, height: 40 });
 		const result = await jumpToEntry(
@@ -141,7 +141,7 @@ test("cancelled session-generation navigation cannot scroll or highlight a reuse
 			() => false,
 		);
 		assert.equal(result, "missing");
-		assert.equal(region.scrollTop, -400);
+		assert.equal(region.scrollTop, 400);
 		assert.equal(target.hasAttribute(JUMP_HIGHLIGHT_ATTR), false);
 	} finally {
 		window.close();
@@ -364,14 +364,11 @@ test("a row behind a collapsed bar: the bar opens, the row anchors, the flash la
 		</div>
 	`);
 	/*
-	 * THE STUB'S GEOMETRY IS THE TRANSCRIPT'S OWN AXIS (design round 1, D1):
-	 * this region is the `flex-col-reverse` scroller, where a legal `scrollTop`
-	 * is NEGATIVE (0 at the newest row) - a positive stub value could not exist
-	 * on the real box, and the pre-fix helper's `Math.max(0, ...)` clamp was
-	 * exactly what this axis exposed. The row opens ABOVE the viewport: region
-	 * scrolled to -600, row at -800 in the region's frame.
+	 * THE STUB'S GEOMETRY IS THE TRANSCRIPT'S OWN AXIS (normal top-down
+	 * `flex-col`, scrollTop >= 0). Region is scrolled to 2000, row sits at
+	 * document y = 1200 (so viewport top = 1200 - scrollTop = -800).
 	 */
-	regionAt(region, { scroll: -600, top: 100, clientTop: 1, clientHeight: 600 });
+	regionAt(region, { scroll: 2000, top: 100, clientTop: 1, clientHeight: 600 });
 	const trigger = root.querySelector("button");
 	let clicks = 0;
 	trigger.addEventListener("click", () => {
@@ -382,16 +379,13 @@ test("a row behind a collapsed bar: the bar opens, the row anchors, the flash la
 		const row = document.createElement("div");
 		row.setAttribute("data-record-id", "u9");
 		/*
-		 * THE ROW MOVES WITH THE SCROLL. The anchor settle (issue #680)
-		 * re-measures over frames, so a static stub would be a page that never
-		 * answers a re-apply and the loop would diverge frame by frame instead
-		 * of settling. The real contract on this axis: a scroll of `S` places
-		 * the row's top at `-1400 - S` (its -600-era position, plus the
-		 * distance scrolled - more negative moves content DOWN), so the
-		 * geometry is a function of `region.scrollTop`, not a constant.
+		 * THE ROW MOVES WITH THE SCROLL. On a normal top-down axis, a scroll of
+		 * `S` places the row's top at `1200 - S` (at S=2000, top=-800; scrolling
+		 * up decreases S and moves content DOWN), so geometry is a function of
+		 * `region.scrollTop`, not a constant.
 		 */
 		row.getBoundingClientRect = () => {
-			const top = -1400 - region.scrollTop;
+			const top = 1200 - region.scrollTop;
 			return {
 				top,
 				height: 100,
@@ -417,16 +411,12 @@ test("a row behind a collapsed bar: the bar opens, the row anchors, the flash la
 		const outcome = await jumpToEntry(root, region, "u9");
 		assert.equal(outcome, "landed");
 		assert.equal(clicks, 1, "the bar was opened exactly once");
-		// The anchor: -600 + (-800 - 100 - 1) - 24 = -1525 puts the row's TOP at
-		// the scrollport's top PLUS the top-fade depth (the fixed anchored
-		// landing, issue #680 design round 1's D1: the inset is the mask's own
-		// depth, so the row sits where the ramp is fully open), and the settle
-		// re-measures against a page that moves with the scroll to confirm it.
-		// The centring era's -1751 (the row's centre met the region's) is gone
-		// by decision.
+		// The anchor: 2000 + (-800 - 100 - 1) - 24 = 1075 puts the row's TOP at
+		// the scrollport's top (100 + 1) PLUS the top-fade depth (24) = 125
+		// (`1200 - 1075 = 125`).
 		assert.equal(
 			region.scrollTop,
-			-1525,
+			1075,
 			"the row's top met the region's top plus the fade depth",
 		);
 		const row = root.querySelector(
@@ -462,7 +452,7 @@ test("a row in the SECOND of a run's bars opens that bar, not the first (segment
 			<button id="second" aria-expanded="false">second</button>
 		</div>
 	`);
-	regionAt(region, { scroll: -600, top: 100, clientTop: 1, clientHeight: 600 });
+	regionAt(region, { scroll: 2000, top: 100, clientTop: 1, clientHeight: 600 });
 	const opened = [];
 	for (const id of ["first", "second"]) {
 		const trigger = root.querySelector(`#${id}`);
@@ -500,7 +490,7 @@ test("a page that never answers the re-measure is left after the frame budget", 
 	const row = root.querySelector('[data-record-id="u9"]');
 	measure(row, { top: -800, height: 100 });
 	let assigned = 0;
-	let value = -600;
+	let value = 2000;
 	Object.defineProperty(region, "scrollTop", {
 		get: () => value,
 		set: (next) => {
@@ -523,7 +513,7 @@ test("a reader's gesture during the settle stops the re-apply", async () => {
 	const row = root.querySelector('[data-record-id="u9"]');
 	measure(row, { top: -800, height: 100 });
 	let assigned = 0;
-	let value = -600;
+	let value = 2000;
 	Object.defineProperty(region, "scrollTop", {
 		get: () => value,
 		set: (next) => {
@@ -564,7 +554,7 @@ test("a scroll key during the settle stops the re-apply (review round 2)", async
 	const row = root.querySelector('[data-record-id="u9"]');
 	measure(row, { top: -800, height: 100 });
 	let assigned = 0;
-	let value = -600;
+	let value = 2000;
 	Object.defineProperty(region, "scrollTop", {
 		get: () => value,
 		set: (next) => {
@@ -604,7 +594,7 @@ test("a newer settle supersedes an older one's loop (review round 2)", async () 
 	const row = root.querySelector('[data-record-id="u9"]');
 	measure(row, { top: -800, height: 100 });
 	let assignedA = 0;
-	let valueA = -600;
+	let valueA = 2000;
 	Object.defineProperty(region, "scrollTop", {
 		get: () => valueA,
 		set: (next) => {
@@ -634,10 +624,10 @@ test("a newer settle supersedes an older one's loop (review round 2)", async () 
 	measure(regionB, { top: 100, height: 600 });
 	Object.defineProperty(regionB, "clientTop", { value: 1 });
 	Object.defineProperty(regionB, "clientHeight", { value: 600 });
-	Object.defineProperty(regionB, "scrollTop", { value: -600, writable: true });
+	Object.defineProperty(regionB, "scrollTop", { value: 2000, writable: true });
 	const rowB = rootB.querySelector('[data-record-id="u8"]');
 	rowB.getBoundingClientRect = () => {
-		const top = -1400 - regionB.scrollTop;
+		const top = 1200 - regionB.scrollTop;
 		return {
 			top,
 			height: 100,
@@ -674,7 +664,7 @@ test("a wash stripped mid-settle is re-asserted at the landing (QA round 2)", as
 	 * fresh one there; this drives the strip explicitly.
 	 */
 	const { root, region, window } = makeDom(`<div data-record-id="u9"></div>`);
-	regionAt(region, { scroll: -600, top: 100, clientTop: 1, clientHeight: 600 });
+	regionAt(region, { scroll: 2000, top: 100, clientTop: 1, clientHeight: 600 });
 	const row = root.querySelector('[data-record-id="u9"]');
 	measure(row, { top: -800, height: 100 });
 	const timers = [];
@@ -720,7 +710,7 @@ test("the settle's resolve asks the rail for one fresh reading (QA round 5)", as
 	Object.defineProperty(region, "clientHeight", { value: 600 });
 	const row = root.querySelector('[data-record-id="u9"]');
 	measure(row, { top: -800, height: 100 });
-	Object.defineProperty(region, "scrollTop", { value: -600, writable: true });
+	Object.defineProperty(region, "scrollTop", { value: 2000, writable: true });
 	let scrolls = 0;
 	region.addEventListener("scroll", () => {
 		scrolls += 1;
@@ -738,7 +728,7 @@ test("a reader's gesture superseding the settle gets no synthetic re-read (QA ro
 	const row = root.querySelector('[data-record-id="u9"]');
 	measure(row, { top: -800, height: 100 });
 	let assigned = 0;
-	let value = -600;
+	let value = 2000;
 	Object.defineProperty(region, "scrollTop", {
 		get: () => value,
 		set: (next) => {
@@ -775,10 +765,10 @@ test("a stale write after the settle is corrected by the landing guard (QA round
 	 * CURRENT rects.
 	 */
 	const { root, region, window } = makeDom(`<div data-record-id="u9"></div>`);
-	regionAt(region, { scroll: -600, top: 100, clientTop: 1, clientHeight: 600 });
+	regionAt(region, { scroll: 2000, top: 100, clientTop: 1, clientHeight: 600 });
 	const row = root.querySelector('[data-record-id="u9"]');
 	row.getBoundingClientRect = () => {
-		const top = -1400 - region.scrollTop;
+		const top = 1200 - region.scrollTop;
 		return {
 			top,
 			height: 100,
@@ -794,23 +784,23 @@ test("a stale write after the settle is corrected by the landing guard (QA round
 	const outcome = await jumpToEntry(root, region, "u9");
 	assert.equal(outcome, "landed");
 	const anchored = region.scrollTop;
-	assert.equal(anchored, -1525, "the settle resolved on the anchor");
-	/* The stale writer, 109px short of the anchor (133 against 24). */
+	assert.equal(anchored, 1075, "the settle resolved on the anchor");
+	/* The stale writer, 109px off the anchor (133 against 24). */
 	region.scrollTop = anchored + 109;
 	for (let i = 0; i < 12; i += 1) {
 		await new Promise((resolve) =>
 			window.requestAnimationFrame(() => resolve()),
 		);
 	}
-	assert.equal(region.scrollTop, -1525, "the guard restored the anchor");
+	assert.equal(region.scrollTop, 1075, "the guard restored the anchor");
 });
 
 test("a reader's gesture during the guard stops it (QA round 6)", async () => {
 	const { root, region, window } = makeDom(`<div data-record-id="u9"></div>`);
-	regionAt(region, { scroll: -600, top: 100, clientTop: 1, clientHeight: 600 });
+	regionAt(region, { scroll: 2000, top: 100, clientTop: 1, clientHeight: 600 });
 	const row = root.querySelector('[data-record-id="u9"]');
 	row.getBoundingClientRect = () => {
-		const top = -1400 - region.scrollTop;
+		const top = 1200 - region.scrollTop;
 		return {
 			top,
 			height: 100,
@@ -827,7 +817,7 @@ test("a reader's gesture during the guard stops it (QA round 6)", async () => {
 	assert.equal(outcome, "landed");
 	/* The reader takes over: the guard must not fight their steering. */
 	region.dispatchEvent(new window.Event("wheel"));
-	region.scrollTop = -1525 + 109;
+	region.scrollTop = 1075 + 109;
 	for (let i = 0; i < 12; i += 1) {
 		await new Promise((resolve) =>
 			window.requestAnimationFrame(() => resolve()),
@@ -835,7 +825,7 @@ test("a reader's gesture during the guard stops it (QA round 6)", async () => {
 	}
 	assert.equal(
 		region.scrollTop,
-		-1525 + 109,
+		1075 + 109,
 		"the guard left the reader's position alone",
 	);
 });

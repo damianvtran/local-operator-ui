@@ -156,7 +156,9 @@ test("candidate owner atomically replaces two rows with one aggregate, never thr
 test("one coordinator preserves held identity through equal-extent commits and motion, but reader input wins", () => {
 	let input = 4;
 	let y = 12;
-	let scroll = -100;
+	// A top-down scroller: the tail is the range, 100px below this reader.
+	const TAIL = 1000;
+	let scroll = TAIL - 100;
 	let follows = false;
 	let connected = true;
 	const held = { id: "held", viewportOffset: 12, extent: 500 };
@@ -170,7 +172,7 @@ test("one coordinator preserves held identity through equal-extent commits and m
 		inputRevision: () => input,
 		following: () => follows,
 		write: (drift) => {
-			scroll = drift === "tail" ? 0 : scroll + drift;
+			scroll = drift === "tail" ? TAIL : scroll + drift;
 			y = 12;
 		},
 	});
@@ -179,22 +181,22 @@ test("one coordinator preserves held identity through equal-extent commits and m
 	const release = layout.retainMotion();
 	y += 30;
 	assert.equal(layout.commit(), true);
-	assert.equal(scroll, -70);
+	assert.equal(scroll, TAIL - 70);
 	assert.equal(layout.heldId(), "held");
 	y -= 22;
 	layout.commit();
-	assert.equal(scroll, -92);
+	assert.equal(scroll, TAIL - 92);
 	release();
 	layout.commit();
 	layout.begin();
 	input += 1;
 	y += 100;
 	layout.commit();
-	assert.equal(scroll, -92);
+	assert.equal(scroll, TAIL - 92);
 	follows = true;
 	layout.begin();
 	layout.commit();
-	assert.equal(scroll, 0);
+	assert.equal(scroll, TAIL);
 	follows = false;
 	layout.begin();
 	connected = false;
@@ -265,7 +267,9 @@ test("a held transaction writes nothing once the reader is at the tail (PR #2068
 	 * writing them back off it. At the tail the transaction ends, as the pager's
 	 * own tail gate drops its sample.
 	 */
-	let scroll = -900;
+	// The tail of a top-down scroller is its range; the reader starts 900px above it.
+	const TAIL = 5000;
+	let scroll = TAIL - 900;
 	let y = 40;
 	const writes = [];
 	const held = { id: "row", viewportOffset: 40, extent: 5000 };
@@ -274,26 +278,26 @@ test("a held transaction writes nothing once the reader is at the tail (PR #2068
 		sample: () => held,
 		measure: () => ({ ...held, viewportOffset: y }),
 		inputRevision: () => 1,
-		following: () => scroll === 0,
+		following: () => scroll === TAIL,
 		write: (drift) => {
 			writes.push(drift);
-			scroll = drift === "tail" ? 0 : scroll + drift;
+			scroll = drift === "tail" ? TAIL : scroll + drift;
 		},
 	});
 	layout.begin();
 	const release = layout.retainMotion();
-	scroll = 0; // the flight landed
+	scroll = TAIL; // the flight landed
 	y = 940; // the held row is now far below the viewport top
 	assert.equal(layout.commit(true), true);
 	y = 960;
 	layout.commit(true);
 	assert.deepEqual(writes, [], "no correction pulls the reader off the tail");
-	assert.equal(scroll, 0);
+	assert.equal(scroll, TAIL);
 	assert.equal(layout.heldId(), null, "the transaction ended");
 	release();
 
 	// Control: away from the tail the same transaction still corrects.
-	scroll = -900;
+	scroll = TAIL - 900;
 	y = 40;
 	layout.begin();
 	y = 64;

@@ -266,6 +266,28 @@ const mount = (records, over = {}) => {
 const column = (container) =>
 	container.querySelector("[data-lo-transcript-content]");
 
+/**
+ * A reader `aboveTail` px above the tail, by their own wheel: the input first,
+ * then the offset and the `scroll` event it fires. jsdom has no layout, so the
+ * 800px range (1600 of content in an 800px pane) is stated on the scroller - a
+ * top-down scroller has no offset that means "away from the tail" without one.
+ */
+const readerLeavesTail = (scroller, aboveTail) => {
+	Object.defineProperties(scroller, {
+		clientHeight: { configurable: true, value: 800 },
+		scrollHeight: { configurable: true, value: 1600 },
+	});
+	const top = 800 - aboveTail;
+	act(() => {
+		scroller.dispatchEvent(
+			new window.WheelEvent("wheel", { deltaY: -aboveTail, bubbles: true }),
+		);
+		scroller.scrollTop = top;
+		scroller.dispatchEvent(new window.Event("scroll"));
+	});
+	return top;
+};
+
 /*
  * Hoisted for the same reason `transcript-foot-slot.test.mjs` hoists its own: the
  * scanner's `useTopLevelRegex` charges a literal constructed inside a function,
@@ -288,7 +310,7 @@ test("only the latest local followup gets room, including across promotion and s
 	const scroller = containerRef.current;
 	const content = column(container);
 	assert.ok(scroller.classList.contains("pt-6"));
-	assert.ok(scroller.classList.contains("flex-col-reverse"));
+	assert.ok(scroller.classList.contains("flex-col"));
 	assert.equal(content.style.minHeight, "", "opening history is not a send");
 
 	// jsdom has no layout. Give the prompt's slot a known offset within
@@ -314,7 +336,7 @@ test("only the latest local followup gets room, including across promotion and s
 		"long answers can grow past the minimum",
 	);
 	const minimum = content.style.minHeight;
-	scroller.scrollTop = -120;
+	const away = readerLeavesTail(scroller, 120);
 	const answer = answerRecord("answer:mine");
 	confirm({ waiting: true }, [...SHORT, mine, { ...answer, streaming: true }]);
 	assert.equal(
@@ -328,7 +350,7 @@ test("only the latest local followup gets room, including across promotion and s
 		minimum,
 		"no late snap for a short answer",
 	);
-	assert.equal(scroller.scrollTop, -120, "the reader was not re-pinned");
+	assert.equal(scroller.scrollTop, away, "the reader was not re-pinned");
 	confirm({}, [...SHORT, mine, answer, userRecord("elsewhere")]);
 	assert.equal(
 		content.style.minHeight,
@@ -514,12 +536,12 @@ for (const receiptFirst of [false, true]) {
 			first.confirm({}, delivered);
 		}
 		assert.ok(content.style.minHeight.includes("75%"));
-		first.containerRef.current.scrollTop = -100;
+		const away = readerLeavesTail(first.containerRef.current, 100);
 		first.confirm({}, stream);
 		const settled = [...delivered, answerRecord("next")];
 		first.confirm({}, settled);
 		assert.ok(content.style.minHeight.includes("75%"));
-		assert.equal(first.containerRef.current.scrollTop, -100);
+		assert.equal(first.containerRef.current.scrollTop, away);
 		first.unmount();
 		writePaint(sessionId, { transcript: transcriptOf(settled) });
 		const paint = readPaint(sessionId);
@@ -570,12 +592,10 @@ test("a stale pane holding an incomplete paint does not top-anchor", () => {
 	});
 	const tokens = tokensOf(container);
 	assert.equal(
-		tokens.has("mb-auto"),
-		false,
-		`a cached fragment must sit bottom-packed, where the taller page will leave it: got \`${column(container)?.className}\``,
+		tokens.has("mt-auto"),
+		true,
+		`a cached fragment must sit bottom-packed with mt-auto, where the taller page will leave it: got \`${column(container)?.className}\``,
 	);
-	// And it is still the same column: bottom-packing is the ABSENCE of the top
-	// anchor, not a second one.
 	for (const token of ["relative", "flex", "flex-col"])
 		assert.ok(
 			tokens.has(token),
@@ -591,13 +611,15 @@ test("a complete paint keeps the top anchor while durable proof is pending", (t)
 		hydrationProven: false,
 	});
 	t.after(unmount);
-	assert.ok(
-		tokensOf(container).has("mb-auto"),
-		"a genuinely short conversation is top-aligned today and a complete paint has no taller page to land",
+	assert.equal(
+		tokensOf(container).has("mt-auto"),
+		false,
+		"a genuinely short conversation is top-aligned and a complete paint has no taller page to land",
 	);
 	confirm({ stale: false });
-	assert.ok(
-		tokensOf(container).has("mb-auto"),
+	assert.equal(
+		tokensOf(container).has("mt-auto"),
+		false,
 		"metadata did not replace the complete paint",
 	);
 });
@@ -605,13 +627,15 @@ test("a complete paint keeps the top anchor while durable proof is pending", (t)
 test("a complete short conversation keeps the top anchor even while the paging slot settles", (t) => {
 	const { container, confirm, unmount } = mount(SHORT);
 	t.after(unmount);
-	assert.ok(
-		tokensOf(container).has("mb-auto"),
+	assert.equal(
+		tokensOf(container).has("mt-auto"),
+		false,
 		"the ordinary short conversation has neither a cache claim nor missing history",
 	);
 	confirm({ loadingOlder: true });
-	assert.ok(
-		tokensOf(container).has("mb-auto"),
+	assert.equal(
+		tokensOf(container).has("mt-auto"),
+		false,
 		"loading chrome does not change coverage",
 	);
 });
@@ -620,17 +644,18 @@ test("a hydrated transcript stays bottom-packed when it shrinks to a paged tail"
 	const full = withEarlierTurns(20);
 	const { container, confirm, unmount } = mount(full);
 	t.after(unmount);
-	assert.ok(
-		tokensOf(container).has("mb-auto"),
-		"full history has the ordinary anchor",
+	assert.equal(
+		tokensOf(container).has("mt-auto"),
+		false,
+		"full history has top alignment",
 	);
 	assert.ok(container.querySelector('[data-record-id="old-user:0"]'));
 	confirm({ hasMore: true }, SHORT);
 	assert.equal(container.querySelector('[data-record-id="old-user:0"]'), null);
 	assert.match(column(container).textContent, LOAD_EARLIER);
 	assert.equal(
-		tokensOf(container).has("mb-auto"),
-		false,
+		tokensOf(container).has("mt-auto"),
+		true,
 		"a fresh page with older durable history is a tail, not a short conversation",
 	);
 });
@@ -640,7 +665,7 @@ test("a local render window is still a tail even when the durable cursor is exha
 	t.after(unmount);
 	assert.equal(container.querySelector('[data-record-id="old-user:0"]'), null);
 	assert.match(column(container).textContent, LOAD_EARLIER);
-	assert.equal(tokensOf(container).has("mb-auto"), false);
+	assert.equal(tokensOf(container).has("mt-auto"), true);
 });
 
 test("a failed earlier-page read stays bottom-packed even if transport hides its action", (t) => {
@@ -653,7 +678,7 @@ test("a failed earlier-page read stays bottom-packed even if transport hides its
 	const before = tokensOf(container);
 	confirm({ olderTransportDown: true });
 	assert.doesNotMatch(column(container).textContent, TRY_AGAIN);
-	assert.equal(tokensOf(container).has("mb-auto"), false);
+	assert.equal(tokensOf(container).has("mt-auto"), true);
 	assert.deepEqual(tokensOf(container), before);
 });
 
@@ -663,32 +688,34 @@ test("a default false cursor cannot top-anchor an unproven live tail", (t) => {
 	});
 	t.after(unmount);
 	assert.doesNotMatch(column(container).textContent, HISTORY_START);
-	assert.equal(tokensOf(container).has("mb-auto"), false);
+	assert.equal(tokensOf(container).has("mt-auto"), true);
 	confirm({ hydrationProven: true });
 	assert.doesNotMatch(column(container).textContent, HISTORY_START);
-	assert.ok(
-		tokensOf(container).has("mb-auto"),
+	assert.equal(
+		tokensOf(container).has("mt-auto"),
+		false,
 		"the proven complete conversation can top-anchor",
 	);
 });
 
 test("a stale caller with no cached paint behind it keeps the top anchor", () => {
 	const { container, unmount } = mount(SHORT, { stale: true });
-	assert.ok(
-		tokensOf(container).has("mb-auto"),
+	assert.equal(
+		tokensOf(container).has("mt-auto"),
+		false,
 		"a pane with no cache entry has no fragment to bottom-pack",
 	);
 	unmount();
 });
 
-test("hydration only adds the anchor when it proves there is no older history", (t) => {
+test("hydration only drops mt-auto when it proves there is no older history", (t) => {
 	const { container, unmount, confirm } = mount(SHORT, {
 		stale: true,
 		paintComplete: false,
 	});
 	t.after(unmount);
 	const before = tokensOf(container);
-	assert.equal(before.has("mb-auto"), false, "fragment: bottom-packed");
+	assert.equal(before.has("mt-auto"), true, "fragment: bottom-packed");
 	confirm({ stale: false, paintComplete: null, hasMore: true });
 	assert.deepEqual(
 		tokensOf(container),
@@ -697,16 +724,17 @@ test("hydration only adds the anchor when it proves there is no older history", 
 	);
 	confirm({ stale: false, paintComplete: null, hasMore: false });
 	const after = tokensOf(container);
-	assert.ok(
-		after.has("mb-auto"),
-		"the page has landed: the column's own 'only while it fits' rule decides again",
+	assert.equal(
+		after.has("mt-auto"),
+		false,
+		"the page has landed: the column top-anchors again",
 	);
 	const added = [...after].filter((token) => !before.has(token));
 	const removed = [...before].filter((token) => !after.has(token));
 	assert.deepEqual(
 		{ added, removed },
-		{ added: ["mb-auto"], removed: [] },
-		"the ONE token that moves between the stale frame and the reconciled one is the anchor - any other difference would be a second layout change riding along",
+		{ added: [], removed: ["mt-auto"] },
+		"the ONE token that moves between the stale frame and the reconciled one is mt-auto - any other difference would be a second layout change riding along",
 	);
 });
 
@@ -767,8 +795,8 @@ test("a heavy transcript the cache cannot keep whole lands bottom-packed", () =>
 		paintComplete: paint.complete,
 	});
 	assert.equal(
-		tokensOf(container).has("mb-auto"),
-		false,
+		tokensOf(container).has("mt-auto"),
+		true,
 		`the column that paints this suffix must be bottom-packed: got \`${column(container)?.className}\``,
 	);
 	unmount();
@@ -804,7 +832,8 @@ test("reconnect frontend:null -> same session_id preserves widened window while 
 	Object.defineProperties(scroller, {
 		clientHeight: { configurable: true, value: 800 },
 		scrollHeight: { configurable: true, value: 1600 },
-		scrollTop: { configurable: true, writable: true, value: -800 },
+		// The history wall of a top-down scroller: the oldest edge is offset 0.
+		scrollTop: { configurable: true, writable: true, value: 0 },
 	});
 	const loadButton = Array.from(container.querySelectorAll("button")).find(
 		(b) => LOAD_EARLIER.test(b.textContent ?? ""),
@@ -830,7 +859,8 @@ test("reconnect frontend:null -> same session_id preserves widened window while 
 	);
 
 	// Genuine conversation switch A -> B synchronously resets windowSize to WINDOW.
-	scroller.scrollTop = 0;
+	// Back on the tail first: 1600 - 800.
+	scroller.scrollTop = 800;
 	confirm(
 		{
 			frontend: { session_id: "session-b" },
@@ -858,7 +888,7 @@ test("reconnect frontend:null -> same session_id preserves widened window while 
 	);
 
 	// Widen session B, then simulate /clear (viewEpoch 0 -> 1).
-	scroller.scrollTop = -800;
+	scroller.scrollTop = 0;
 	const loadB = Array.from(container.querySelectorAll("button")).find((b) =>
 		LOAD_EARLIER.test(b.textContent ?? ""),
 	);
@@ -1053,7 +1083,8 @@ test("m1: A -> explicit New chat -> A resets windowSize while reconnect gaps sta
 	Object.defineProperties(scroller, {
 		clientHeight: { configurable: true, value: 800 },
 		scrollHeight: { configurable: true, value: 1600 },
-		scrollTop: { configurable: true, writable: true, value: -800 },
+		// The history wall of a top-down scroller: the oldest edge is offset 0.
+		scrollTop: { configurable: true, writable: true, value: 0 },
 	});
 	const loadButton = Array.from(container.querySelectorAll("button")).find(
 		(b) => LOAD_EARLIER.test(b.textContent ?? ""),

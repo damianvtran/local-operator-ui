@@ -672,15 +672,15 @@ async function main() {
 			/* ---- A: anchored at the tail, rows arrive -------------------- */
 			/*
 			 * A positive `deltaY` wheels TOWARD the end of the content, which in this
-			 * `column-reverse` scroller is the tail; negative is a reader travelling
-			 * back into the conversation. The gesture is real so the paging policy
+			 * top-down `flex-col` scroller is the tail (`scrollTop === range`);
+			 * negative is a reader travelling back into the conversation. The gesture is real so the paging policy
 			 * sees an input event rather than only an offset change.
 			 */
 			await wheel(4000);
 			await sleep(900);
 			const tailReading = await step(
 				"A0 at the tail",
-				"scrollTop 0, the newest row on screen",
+				"fromBottom 0 (scrollTop at its range), the newest row on screen",
 			);
 			/*
 			 * R2-7: the semantic guard at the foot of this function, pulled up to where
@@ -702,7 +702,7 @@ async function main() {
 				tailSteps.push(
 					await step(
 						`A${i} after a batch`,
-						"scrollTop stays 0 and the newest row is on screen",
+						"fromBottom stays 0 and the newest row is on screen",
 					),
 				);
 			}
@@ -799,13 +799,18 @@ async function main() {
 
 			/* ---- E: a reader a few pixels off the tail ------------------- */
 			/*
-			 * THE MEASUREMENT THIS HALF OF THE SLICE TURNS ON. `column-reverse` puts the
-			 * newest row at `scrollTop === 0`, and the browser's own `overflow-anchor`
-			 * pins a reader who is exactly there — which `A0` to `A3` show for a reader at
-			 * the origin. This step asks the harder question: a reader a few pixels off
-			 * it (trackpad momentum, a bounce, a late image) is still inside
-			 * `TAIL_EPS_PX`, so the product's own definition says they are following the
-			 * tail — does the next arrival land below the fold?
+			 * THE MEASUREMENT THIS HALF OF THE SLICE TURNS ON. The newest row sits at
+			 * `scrollTop === range` (top-down `flex-col`; `fromBottom` 0), and the pager
+			 * keeps a PINNED reader there — which `A0` to `A3` show. This step asks the
+			 * harder question: a reader a few pixels off it is still inside
+			 * `TAIL_EPS_PX` — does the next arrival land below the fold?
+			 *
+			 * READ THE RESULT AGAINST THE PIN, not the epsilon (scroll-shake fix, 2026-12):
+			 * an offset that moves UP off the tail, by any means the pager did not write
+			 * itself, now releases the pin at once, so that it never pulls a departing
+			 * reader back. `drift` is such a move. The history below is why the old
+			 * reversed scroller needed the opposite answer; it was measured on that axis
+			 * and its offsets are that axis's negative ones.
 			 *
 			 * The failing shape is real and was measured in a bare scroller carrying this
 			 * scroller's own declarations (headless Chromium, 2026-09-24): at `scrollTop`

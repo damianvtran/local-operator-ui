@@ -254,16 +254,16 @@ export function useTranscriptDomWindow({
 				region.getBoundingClientRect().top + region.clientTop - box.top;
 			const clientHeight = region.clientHeight;
 			const bottom = top + clientHeight;
-			// In reverse flow, exactly zero means the reader follows the tail. Keep
-			// the space below the entries (foot, padding, send minimum), not the
-			// provisional height of the history spacer above them.
+			// When pinned to the tail (`layout.following()`), keep the space below
+			// the entries (foot, padding, send minimum), not the provisional height
+			// of the history spacer above them.
 			const previous = viewportRef.current;
 			// A shrinking spacer can leave the send minimum temporarily based on
 			// the old prompt offset. A viewport wholly below the entries is not a
 			// usable sample: unmounting the prompt would strand that minimum, as
 			// its observer needs the shell to measure the new offset.
 			const tailInset =
-				region.scrollTop !== 0 || layout.heldId() !== null
+				!layout.following() || layout.heldId() !== null
 					? null
 					: top >= box.height
 						? previous.tailInset
@@ -728,7 +728,7 @@ export function useTranscriptDomWindow({
 				if (
 					!changed &&
 					descriptor === streamingTail &&
-					regionRef.current?.scrollTop === 0 &&
+					layout.following() &&
 					old &&
 					old.width === width &&
 					width === viewport.width &&
@@ -746,11 +746,11 @@ export function useTranscriptDomWindow({
 				// identical slice and open a second anchor transaction per token
 				// flush - the off-tail scroll jitter. `refresh(false)` below still
 				// recuts if the viewport really left its slice.
-				// "Parked" needs a resolved sample, not just `scrollTop !== 0`: the
+				// "Parked" needs a resolved sample, not just `!layout.following()`: the
 				// last viewport refresh must already have measured this reader off
 				// the tail (`tailInset === null`). The first frame of a departure
-				// (even a fractional -0.5) still carries the tail's inset and keeps
-				// the full path until a scroll frame has re-measured it.
+				// still carries the tail's inset and keeps the full path until a
+				// scroll frame has re-measured it.
 				else if (
 					!changed &&
 					descriptor === offTailTailRef.current &&
@@ -765,7 +765,7 @@ export function useTranscriptDomWindow({
 					height >= old.height &&
 					prefix[entryIndex] + height > viewportHeight * 3 &&
 					regionRef.current !== null &&
-					regionRef.current.scrollTop !== 0
+					!layout.following()
 				)
 					tailEndpoint = prefix[entryIndex] + height;
 				else changed = true;

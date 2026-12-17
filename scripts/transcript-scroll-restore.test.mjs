@@ -38,6 +38,31 @@ const dom = new JSDOM("<!doctype html>", {
 });
 const { window } = dom;
 const originals = new Map();
+/*
+ * jsdom lays nothing out, so nothing here ever resizes by itself. On a top-down
+ * scroller the tail is an offset that moves with the extent, and the transcript
+ * keeps a follower on it from the `ResizeObserver` on its content column.
+ * `deliverResize` is the browser telling that observer the extent moved - the
+ * notification a real renderer makes after layout and before paint.
+ */
+const resizeObservers = new Set();
+class RecordingResizeObserver {
+	constructor(callback) {
+		this.callback = callback;
+		this.targets = new Set();
+	}
+	observe(target) {
+		this.targets.add(target);
+		resizeObservers.add(this);
+	}
+	unobserve(target) {
+		this.targets.delete(target);
+	}
+	disconnect() {
+		this.targets.clear();
+		resizeObservers.delete(this);
+	}
+}
 const shims = {
 	// The pending echo's active tick queries by id. Fixture ids are selector-safe.
 	CSS: globalThis.CSS?.escape ? globalThis.CSS : { escape: String },
@@ -58,11 +83,7 @@ const shims = {
 	requestAnimationFrame: () => 0,
 	cancelAnimationFrame: () => {},
 	IS_REACT_ACT_ENVIRONMENT: true,
-	ResizeObserver: class {
-		observe() {}
-		unobserve() {}
-		disconnect() {}
-	},
+	ResizeObserver: RecordingResizeObserver,
 	matchMedia: (query) => ({
 		matches: false,
 		media: query,
@@ -93,6 +114,9 @@ const writes = [];
 let initialScroll = 0;
 /** The scroller's measured height; `0` is the detached/zero-height pane case. */
 let scrollerHeight = 600;
+/** The scroller's total content height; overridden dynamically by `normalFlow`. */
+let scrollerScrollHeight = 2000;
+let scrollerScrollHeightFn = null;
 const isScroller = (el) => el?.hasAttribute?.("data-lo-canonical-transcript");
 const rect = (top, height) => ({
 	top,
@@ -121,6 +145,15 @@ for (const proto of [window.Element.prototype, window.HTMLElement.prototype]) {
 		configurable: true,
 		get() {
 			return isScroller(this) ? scrollerHeight : 0;
+		},
+	});
+	Object.defineProperty(proto, "scrollHeight", {
+		configurable: true,
+		get() {
+			if (!isScroller(this)) return 0;
+			return scrollerScrollHeightFn
+				? scrollerScrollHeightFn(this)
+				: scrollerScrollHeight;
 		},
 	});
 	Object.defineProperty(proto, "scrollTop", {
@@ -284,18 +317,36 @@ const mount = (over = {}) => {
 	};
 };
 
-const setup = ({ scroll = 0, rows = [], height = 600 } = {}) => {
+/** The content column of `scroller` changed size: notify whoever watches it. */
+const deliverResize = (scroller) => {
+	const content = scroller.querySelector("[data-lo-transcript-content]");
+	assert.ok(content, "the transcript's content column is mounted");
+	act(() => {
+		for (const observer of [...resizeObservers])
+			if (observer.targets.has(content))
+				observer.callback([{ target: content }], observer);
+	});
+};
+
+const setup = ({
+	scroll = 0,
+	rows = [],
+	height = 600,
+	scrollHeight = 2000,
+} = {}) => {
 	__resetPaintCache();
 	ROWS.clear();
 	writes.length = 0;
 	initialScroll = scroll;
 	scrollerHeight = height;
+	scrollerScrollHeight = scrollHeight;
+	scrollerScrollHeightFn = null;
 	for (const [id, top] of rows) ROWS.set(id, { top, height: 60 });
 };
 
 test("a scrolled-up return lands on the row it left, at its old offset", () => {
 	setup({
-		scroll: -500,
+		scroll: 500,
 		rows: [
 			["user:1", 260],
 			["answer:1", 320],
@@ -306,45 +357,47 @@ test("a scrolled-up return lands on the row it left, at its old offset", () => {
 	});
 	assert.deepEqual(
 		writes,
-		[-340],
-		"scrollTop = -500 + (row at 260) - (region at 0) - (wanted 100) = -340, one acknowledged write in the layout phase",
+		[660],
+		"scrollTop = 500 + (row at 260) - (region at 0) - (wanted 100) = 660, one acknowledged write in the layout phase",
 	);
-	assert.equal(mounted.scroller?.scrollTop, -340);
+	assert.equal(mounted.scroller?.scrollTop, 660);
 	mounted.unmount();
 });
 
-test("a pinned return writes nothing and stays at the tail", () => {
+test("a pinned return stays at the tail without spurious writes when already there", () => {
 	setup({
-		scroll: 0,
+		scroll: 1400,
 		rows: [
 			["user:1", 260],
 			["answer:1", 320],
 		],
 	});
 	const mounted = mount({ restoredScroll: { pinned: true } });
-	assert.deepEqual(writes, [], "the tail is the scroller's own default");
-	assert.equal(mounted.scroller?.scrollTop, 0);
+	assert.deepEqual(writes, [], "already at tail range (2000 - 600 = 1400)");
+	assert.equal(mounted.scroller?.scrollTop, 1400);
 	mounted.unmount();
 });
 
 test("a scrolled reader returns after the pending followup's floor is restored", (t) => {
-	setup({ scroll: -300, rows: [["user:1", -40]] });
+	setup({ scroll: 300, rows: [["user:1", -40]] });
 	const echo = { ...userRecord("followup"), local: true, provisional: true };
 	const sent = [...RECORDS, echo];
 	const first = mount();
+	// Simulate reader scrolling up to 300 before leaving.
+	first.scroller.scrollTop = 300;
 	first.confirm(sent);
+	first.scroller.scrollTop = 300;
 	first.unmount();
 	writePaint("s1", { transcript: transcriptOf(sent), busy: true });
 	const paint = readPaint("s1");
 	assert.equal(paint.scroll.pinned, false);
-	// In the reversed scroller the room below the saved row changes its top.
-	// Measuring before the floor comes back would restore just -100, not -300.
+	// Measuring before the floor comes back would restore a different offset.
 	const proto = window.HTMLElement.prototype;
 	const original = proto.getBoundingClientRect;
 	t.mock.method(proto, "getBoundingClientRect", function () {
 		if (this.dataset.recordId === "user:1") {
 			const content = this.closest("[data-lo-transcript-content]");
-			return rect(content.style.minHeight ? -340 : -140, 60);
+			return rect(content.style.minHeight ? 260 : 60, 60);
 		}
 		return original.call(this);
 	});
@@ -356,9 +409,9 @@ test("a scrolled reader returns after the pending followup's floor is restored",
 		stale: true,
 	});
 	t.after(back.unmount);
-	assert.deepEqual(writes, [-300]);
+	assert.deepEqual(writes, [300]);
 	back.confirm([...RECORDS, userRecord(echo.id), answerRecord("short")]);
-	assert.deepEqual(writes, [-300], "acknowledgement does not repin");
+	assert.deepEqual(writes, [300], "acknowledgement does not repin");
 });
 
 test("a row the transcript no longer holds falls back to the tail", () => {
@@ -374,19 +427,14 @@ test("a row the transcript no longer holds falls back to the tail", () => {
 	const mounted = mount({
 		restoredScroll: { pinned: false, id: "gone:1", offsetPx: 100 },
 	});
-	assert.deepEqual(writes, []);
-	assert.equal(mounted.scroller?.scrollTop, 0);
+	assert.deepEqual(writes, [1400]);
+	assert.equal(mounted.scroller?.scrollTop, 1400);
 	mounted.unmount();
 });
 
 test("a first leave keeps its place without a paint written before it", () => {
-	// THE DEFECT C1/Q1 PINS (agent review and QA round 1, 4 of 4 deterministic):
-	// the layout cleanup measures and records the place, then the session hook
-	// writes the paint - and on a session this window has never painted there was
-	// no entry to record onto, so the write stored the tail. NO `writePaint` seed
-	// below; the mount is the first thing that touches the cache.
 	setup({
-		scroll: -500,
+		scroll: 500,
 		rows: [
 			["user:1", -40],
 			["answer:1", 20],
@@ -394,6 +442,7 @@ test("a first leave keeps its place without a paint written before it", () => {
 	});
 	const mounted = mount({ conversationId: "s1" });
 	assert.ok(mounted.scroller, "the scroller is mounted");
+	mounted.scroller.scrollTop = 500;
 	mounted.unmount();
 	// The hook's passive cleanup, one commit later, exactly as the app orders it.
 	writePaint("s1", { transcript: transcriptOf(RECORDS), busy: false });
@@ -403,16 +452,11 @@ test("a first leave keeps its place without a paint written before it", () => {
 		{ pinned: false, id: "user:1", offsetPx: -40 },
 		"the measured place survived the paint write that follows it",
 	);
-	// And the return lands there in its own layout pass: a fresh scroller starts
-	// at the tail (0), so the write below is the restore moving it.
 	setup({
 		scroll: 0,
 		rows: [
-			// The same content at the tail: 500 px further up than it sat at the
-			// leaving scroll, because the reader is back at the newest edge before
-			// the restore moves them.
-			["user:1", -540],
-			["answer:1", -480],
+			["user:1", 460],
+			["answer:1", 520],
 		],
 	});
 	const back = mount({
@@ -421,25 +465,19 @@ test("a first leave keeps its place without a paint written before it", () => {
 	});
 	assert.deepEqual(
 		writes,
-		[-500],
-		"scrollTop = 0 + (row at -40) - (region at 0) - (wanted -40)",
+		[500],
+		"scrollTop = 0 + (row at 460) - (region at 0) - (wanted -40)",
 	);
-	assert.equal(back.scroller?.scrollTop, -500);
+	assert.equal(back.scroller?.scrollTop, 500);
 	back.unmount();
 });
 
 test("an anchor the render window has not mounted widens it, then restores", () => {
-	// The ordinary window is the newest WINDOW (60) rows, snapped up to
-	// the turn the edge lands in. Restore widens to the row's own DISTANCE.
-	//
-	// Alternating rows keep the runs two rows long, so the snap lands on the
-	// window's own edge and the window stays at 60: the widening below is the
-	// reader's distance, not the collapse model's allowance.
 	const many = Array.from({ length: 250 }, (_, index) => [
 		userRecord(`user:${index}`),
 		answerRecord(`answer:${index}`),
 	]).flat();
-	setup({ scroll: -500, rows: [["user:100", 260]] });
+	setup({ scroll: 500, rows: [["user:100", 260]] });
 	const mounted = mount({
 		records: many,
 		conversationId: "s1",
@@ -453,14 +491,14 @@ test("an anchor the render window has not mounted widens it, then restores", () 
 	);
 	assert.deepEqual(
 		writes,
-		[-340],
+		[660],
 		"the restore runs on the widened pass, not before it",
 	);
 	mounted.unmount();
 });
 
-// In reverse flow a spacer below the anchor contributes to the offset.
-function reverseFlow(
+// Normal top-down flex-col geometry: entries start at `-scrollTop`.
+function normalFlow(
 	t,
 	height = (el) => (el.querySelector("[data-turn-summary]") ? 38 : 116),
 ) {
@@ -469,14 +507,20 @@ function reverseFlow(
 		el.hasAttribute("data-lo-transcript-spacer")
 			? Number.parseFloat(el.style.height)
 			: height(el);
+	const totalOf = (entriesEl) =>
+		Array.from(entriesEl?.children ?? []).reduce(
+			(sum, el) => sum + slotHeight(el),
+			0,
+		);
+	scrollerScrollHeightFn = (scroller) =>
+		totalOf(scroller.querySelector("[data-lo-transcript-entries]"));
 	const proto = window.HTMLElement.prototype;
 	const original = proto.getBoundingClientRect;
 	t.mock.method(proto, "getBoundingClientRect", function () {
 		if (this.hasAttribute("data-lo-transcript-entries")) {
-			const nodes = Array.from(this.children);
-			const total = nodes.reduce((sum, el) => sum + slotHeight(el), 0);
+			const total = totalOf(this);
 			return rect(
-				600 - total - this.closest("[data-lo-canonical-transcript]").scrollTop,
+				-this.closest("[data-lo-canonical-transcript]").scrollTop,
 				total,
 			);
 		}
@@ -501,11 +545,9 @@ function reverseFlow(
 }
 
 test("a deep cached row survives virtualization, measurement and a fresh same-id page before paint", (t) => {
-	// Make real slot heights differ from the cold estimates and change them
-	// again when refreshed records replace the cached page. No rAF runs here.
 	let height = 116;
 	let maxMounted = 0;
-	reverseFlow(t, () => height);
+	normalFlow(t, () => height);
 	const records = Array.from({ length: 90 }, (_, i) => [
 		userRecord(`e${2 * i}`),
 		answerRecord(`e${2 * i + 1}`),
@@ -538,14 +580,12 @@ test("a deep cached row survives virtualization, measurement and a fresh same-id
 		);
 		const anchor = view.container.querySelector('[data-record-id="e51"]');
 		assert.ok(anchor, "the virtual slot for the saved row is mounted");
-		// Compare at the same precision as the paint cache. The spacer heights
-		// are fractional and can differ by one floating-point addition.
 		assert.equal(Math.round(anchor.getBoundingClientRect().top), -74);
 		assert.ok(
 			offsets.length && offsets.every((y) => Math.round(y) === -74),
 			JSON.stringify(offsets),
 		);
-		assert.ok(view.scroller.scrollTop < 0);
+		assert.ok(view.scroller.scrollTop > 0);
 		assert.equal(loads, 0);
 	};
 	check();
@@ -559,15 +599,29 @@ test("a deep cached row survives virtualization, measurement and a fresh same-id
 		"never mount the widened history in full",
 	);
 	// The cache is a one-shot restore, not a permanent navigation lease.
+	const tail = Math.max(0, view.scroller.scrollHeight - 600);
 	act(() => {
 		view.scroller.dispatchEvent(
 			new window.WheelEvent("wheel", { deltaY: 100 }),
 		);
-		view.scroller.scrollTop = 0;
+		view.scroller.scrollTop = tail;
 		view.scroller.dispatchEvent(new window.Event("scroll"));
 	});
 	view.confirm(records);
-	assert.equal(view.scroller.scrollTop, 0);
+	// Re-cutting the window around the tail replaces estimates with measured
+	// rows, so the extent moves under the follower. A renderer converges over
+	// a few frames: the observer carries them to the new tail, and the commit
+	// after it re-cuts the window there (jsdom fires no `scroll` for the write).
+	for (let frame = 0; frame < 8; frame += 1) {
+		deliverResize(view.scroller);
+		const extent = view.scroller.scrollHeight;
+		view.confirm(records);
+		if (view.scroller.scrollHeight === extent) break;
+	}
+	assert.equal(
+		view.scroller.scrollTop,
+		Math.max(0, view.scroller.scrollHeight - 600),
+	);
 	assert.equal(view.container.querySelector('[data-record-id="e51"]'), null);
 	assert.ok(view.container.querySelector('[data-record-id="e179"]'));
 });
@@ -649,7 +703,7 @@ function longHistory({ toolsAt, condensed = false, replace = false } = {}) {
 
 for (const condensed of [false, true]) {
 	test(`a closed summary restores its exposed header only (condensed=${condensed})`, (t) => {
-		reverseFlow(t);
+		normalFlow(t);
 		const page = longHistory({ toolsAt: condensed ? 16 : 66, condensed });
 		const transcript = applyHistoryPage(EMPTY_TRANSCRIPT, page, {
 			authoritative: true,
@@ -699,14 +753,20 @@ for (const condensed of [false, true]) {
 			},
 		});
 		t.after(hidden.unmount);
-		assert.equal(hidden.scroller.scrollTop, 0);
+		// A row the reader can no longer see cannot be restored: they open on
+		// the tail, pinned, and stay on it as measurement settles the extent.
+		deliverResize(hidden.scroller);
+		assert.equal(
+			hidden.scroller.scrollTop,
+			Math.max(0, hidden.scroller.scrollHeight - 600),
+		);
 		assert.ok(hidden.container.querySelector('[data-record-id="a89"]'));
 	});
 }
 
 test("confirmation retiring an answer's visible owner releases its lease without input", (t) => {
 	t.mock.timers.enable({ apis: ["setTimeout"] });
-	reverseFlow(t);
+	normalFlow(t);
 	const transcript = applyHistoryPage(EMPTY_TRANSCRIPT, longHistory(), {
 		authoritative: true,
 	});
@@ -767,10 +827,8 @@ test("confirmation retiring an answer's visible owner releases its lease without
 });
 
 test("leaving a scrolled transcript records the row the reader was on", () => {
-	// The write side of R5, through the shipped unmount path: the transcript's
-	// layout cleanup records onto the paint the session hook is about to replace.
 	setup({
-		scroll: -500,
+		scroll: 500,
 		rows: [
 			["user:1", -40],
 			["answer:1", 20],
@@ -782,6 +840,7 @@ test("leaving a scrolled transcript records the row the reader was on", () => {
 	});
 	const mounted = mount({ conversationId: "s1" });
 	assert.ok(mounted.scroller, "the scroller is mounted");
+	mounted.scroller.scrollTop = 500;
 	mounted.unmount();
 	assert.deepEqual(
 		readPaint("s1")?.scroll,
@@ -791,11 +850,8 @@ test("leaving a scrolled transcript records the row the reader was on", () => {
 });
 
 test("a cleanup that cannot measure records the tail, not the previous visit's place", () => {
-	// C4: the pane was detached or zero-height at unmount, so there is no measured
-	// place. Returning there left whatever the PREVIOUS visit wrote standing, and
-	// the paint restored a position from two visits ago.
 	setup({
-		scroll: -500,
+		scroll: 500,
 		rows: [
 			["user:1", -40],
 			["answer:1", 20],
@@ -821,7 +877,7 @@ test("a cleanup that cannot measure records the tail, not the previous visit's p
 
 test("leaving a tail-pinned transcript records the tail", () => {
 	setup({
-		scroll: 0,
+		scroll: 1400,
 		rows: [
 			["user:1", -40],
 			["answer:1", 20],

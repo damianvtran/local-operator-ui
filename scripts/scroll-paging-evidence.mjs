@@ -289,7 +289,8 @@ const PROBE = `(() => {
     scrollTop: el.scrollTop,
     scrollHeight: el.scrollHeight,
     clientHeight: el.clientHeight,
-    distanceFromTop: Math.max(0, el.scrollHeight - el.clientHeight - Math.abs(el.scrollTop)),
+    distanceFromTop: Math.max(0, el.scrollTop),
+    distanceFromTail: Math.max(0, el.scrollHeight - el.clientHeight - el.scrollTop),
     rows: el.querySelectorAll('[data-record-id]').length,
     slotText: (() => {
       const hint = el.querySelector('#lo-older-history-hint');
@@ -896,7 +897,7 @@ const RECORDER = `(() => {
     const rect = top ? top.getBoundingClientRect() : null;
     return {
       t: Math.round(performance.now() - rec.t0),
-      d: Math.round(Math.max(0, el.scrollHeight - el.clientHeight - Math.abs(el.scrollTop))),
+      d: Math.round(Math.max(0, el.scrollTop)),
       rows: el.querySelectorAll('[data-record-id]').length,
       sh: el.scrollHeight,
       st: Math.round(el.scrollTop * 100) / 100,
@@ -1219,7 +1220,7 @@ async function scenario(
     if (!el) return null;
     const h = el.querySelector('#lo-older-history-hint');
     return {
-      d: el.scrollHeight - el.clientHeight - Math.abs(el.scrollTop),
+      d: Math.max(0, el.scrollTop),
       hint: (h ? h.textContent : '').trim().slice(0, 60),
     };
   })()`,
@@ -1556,8 +1557,10 @@ if (MODE === "review") {
 	 * scoped write the caller makes through it, so the instrument does not depend
 	 * on the hook writing - measured on this scroller, the hook does NOT write on
 	 * the durable-page path at all, because the browser's own `overflow-anchor`
-	 * (`column-reverse`, bottom origin) anchors the held row in place and the
-	 * hook's `anchorDrift` computes zero drift.
+	 * (top-down `flex-col`: it moves `scrollTop` with the page that lands above)
+	 * anchors the held row in place and the hook's `anchorDrift` computes zero
+	 * drift. The one place the hook does write for a prepend is the history wall
+	 * (`scrollTop` 0), where Blink suppresses anchoring.
 	 */
 	const installWriteProbe = `(() => {
 		const el = document.querySelector('[data-lo-canonical-transcript]');
@@ -1918,8 +1921,8 @@ if (MODE === "review") {
 		 * reader to infer from two identical zeros (QA round 2, Q-4; corrected in
 		 * review round 4, R4-1).
 		 *
-		 * On THIS scroller the durable page mounts below the held row and the
-		 * browser's own `overflow-anchor` (column-reverse, bottom origin) pins the row
+		 * On THIS scroller the browser's own `overflow-anchor` (top-down
+		 * `flex-col`: `scrollTop` moves with content landing above) pins the row
 		 * in place, so the hook's `anchorDrift` computes zero on both arms and NEITHER
 		 * writes `scrollTop`. Both arms therefore record the same 0 write count AND the
 		 * same 0.00 px post-input held-row delta, so NO browser-arm signal separates them
@@ -2004,6 +2007,8 @@ if (MODE === "switch") {
 		return {
 			rows: el.querySelectorAll('[data-record-id]').length,
 			scrollTop: Math.round(el.scrollTop),
+			// Top-down scroller: the tail is the range, not 0.
+			fromTail: Math.round(Math.max(0, el.scrollHeight - el.clientHeight - el.scrollTop)),
 			scrollHeight: el.scrollHeight,
 			clientHeight: el.clientHeight,
 			firstRowId: first?.dataset.recordId ?? null,
@@ -2376,8 +2381,9 @@ if (MODE === "switch") {
 		);
 	}
 	report.switch.verdict = {
-		offsetCarriedFromA:
-			settledB.scrollTop !== 0 && Math.abs(settledB.scrollTop) > 1,
+		// B opens on its own tail; an offset carried over from A leaves it short.
+		offsetCarriedFromA: settledB.fromTail > 1,
+		settledBFromTail: settledB.fromTail,
 		settledBScrollTop: settledB.scrollTop,
 		settledAScrollTop: settledA.scrollTop,
 		staleContentFrames: staleFrames.length,

@@ -505,7 +505,7 @@ export class LiveTodoFoot extends Component<LiveTodoSlot> {
 		// or the pager may have no hold at all. Snapshot a visible disclosure
 		// directly, even if only part of its first line is still on screen.
 		const region = root.closest<HTMLElement>("[data-lo-canonical-transcript]");
-		if (region && region.scrollTop < 0 && !layout.nativeKeyActive?.()) {
+		if (region && !layout.following() && !layout.nativeKeyActive?.()) {
 			const { top, bottom } = region.getBoundingClientRect();
 			// Scope the ancestor too: the enclosing work slot has its own
 			// layout anchor, which otherwise also matches Show less.

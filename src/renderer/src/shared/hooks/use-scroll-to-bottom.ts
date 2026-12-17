@@ -12,7 +12,12 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { browserTailScrollEnv, scrollToTail } from "./scroll-to-tail";
+import {
+	browserTailScrollEnv,
+	pinScrollerToTail,
+	scrollToTail,
+	setScrollerFlight,
+} from "./scroll-to-tail";
 
 /**
  * The jump-to-latest control's inputs.
@@ -74,6 +79,7 @@ export const useScrollToBottom = (
 		if (!container) return;
 
 		const { scrollHeight, clientHeight } = container;
+		const range = Math.max(0, scrollHeight - clientHeight);
 		/*
 		 * MID-FLIGHT THE DESTINATION IS THE READING. A scroll-to-tail flight
 		 * passes through every offset between the reader and the tail; read
@@ -84,8 +90,8 @@ export const useScrollToBottom = (
 		 * `snapToBottom` retires it in. A gesture that cancels the flight clears
 		 * the ref first, so the real offset is read again from then on.
 		 */
-		const scrollTop = flightRef.current ? 0 : container.scrollTop;
-		const following = followsTail(scrollTop);
+		const scrollTop = flightRef.current ? range : container.scrollTop;
+		const following = followsTail(scrollTop, scrollHeight, clientHeight);
 		setIsFarFromBottom(chipVisibleAt(scrollTop, scrollHeight, clientHeight));
 
 		const next = activityRef.current;
@@ -101,7 +107,8 @@ export const useScrollToBottom = (
 	}, [containerRef]);
 
 	/**
-	 * Carry the reader to the tail (scrollTop = 0 in column-reverse layouts).
+	 * Carry the reader to the live tail (`scrollHeight - clientHeight` in normal
+	 * `flex-col` layouts).
 	 *
 	 * A frame-driven flight whose duration grows with the distance
 	 * (`scroll-to-tail.ts` holds the model and the reasons). It replaced
@@ -140,55 +147,78 @@ export const useScrollToBottom = (
 	);
 
 	// The echo callback runs inside the send batch, before React commits the
-	// row. In a reversed scroller 0 is the tail both before and after adding
-	// room for the answer. Preserve the distance from the *other* end instead.
+	// row and the 75% answer reserve. Arm flight synchronously so child
+	// `useScrollPaging` layout effects stand down before our post-commit layout
+	// effect launches the animated flight from the reader's pre-send `scrollTop`.
 	const pendingEcho = useRef<{
 		container: HTMLDivElement;
 		contentKey: unknown;
 		scrollTop: number;
-		range: number;
 	} | null>(null);
+	const clearPendingEcho = useCallback(() => {
+		const pending = pendingEcho.current;
+		if (!pending) return;
+		pendingEcho.current = null;
+		setScrollerFlight(pending.container, false);
+	}, []);
 	const scrollToBottom = useCallback(
 		(source?: "echo") => {
 			const container = containerRef.current;
 			if (source === "echo" && container && activityRef.current?.count) {
+				if (
+					pendingEcho.current &&
+					pendingEcho.current.container !== container
+				) {
+					setScrollerFlight(pendingEcho.current.container, false);
+				}
 				pendingEcho.current = {
 					container,
 					contentKey,
 					scrollTop: container.scrollTop,
-					range: container.scrollHeight - container.clientHeight,
 				};
+				setScrollerFlight(container, true);
 				return;
 			}
-			pendingEcho.current = null;
+			clearPendingEcho();
 			flyToBottom();
 		},
-		[containerRef, contentKey, flyToBottom],
+		[clearPendingEcho, containerRef, contentKey, flyToBottom],
 	);
 
 	// Child layout effects have sized the turn and cleared the dock. Restore
-	// the absolute position before paint (Chromium may have already anchored
-	// some of the growth), once only — not on streaming or receipt updates.
+	// the pre-send top-down offset before paint and launch the flight to the
+	// new tail, once only — not on streaming or receipt updates.
 	useLayoutEffect(() => {
 		const echo = pendingEcho.current;
 		if (!echo) return;
 		pendingEcho.current = null;
 		const { container } = echo;
-		if (container !== containerRef.current || echo.contentKey !== contentKey)
+		if (container !== containerRef.current || echo.contentKey !== contentKey) {
+			setScrollerFlight(container, false);
 			return;
-		flyToBottom(() => {
-			const range = container.scrollHeight - container.clientHeight;
-			return Math.min(0, echo.scrollTop - (range - echo.range));
-		});
+		}
+		flyToBottom(() =>
+			Math.min(
+				Math.max(0, container.scrollHeight - container.clientHeight),
+				Math.max(0, echo.scrollTop),
+			),
+		);
+		if (!flightRef.current) setScrollerFlight(container, false);
 	});
 
 	/** Put the newest row under the reader NOW, without an animation. */
 	const snapToBottom = useCallback(() => {
 		const container = containerRef.current;
 		if (!container) return;
-		container.scrollTop = 0;
+		clearPendingEcho();
+		flightRef.current?.();
+		container.scrollTop = Math.max(
+			0,
+			container.scrollHeight - container.clientHeight,
+		);
+		pinScrollerToTail(container);
 		updateScrollPosition();
-	}, [containerRef, updateScrollPosition]);
+	}, [clearPendingEcho, containerRef, updateScrollPosition]);
 
 	/**
 	 * Handle user-initiated scroll events.
@@ -219,6 +249,7 @@ export const useScrollToBottom = (
 		if (prevContentKeyRef.current !== contentKey) {
 			prevContentKeyRef.current = contentKey;
 			// A flight belongs to the conversation it was asked in.
+			clearPendingEcho();
 			flightRef.current?.();
 			registerRef.current = initialActivityState(activityRef.current);
 			setHasNewActivity(false);
@@ -238,12 +269,19 @@ export const useScrollToBottom = (
 		return () => {
 			container.removeEventListener("scroll", handleScroll);
 			// Never leave a flight writing a scroller that is being torn down.
+			clearPendingEcho();
 			flightRef.current?.();
 			cancelAnimationFrame(rafId);
 			clearTimeout(timeoutId);
 			clearTimeout(longTimeoutId);
 		};
-	}, [containerRef, contentKey, handleScroll, updateScrollPosition]);
+	}, [
+		clearPendingEcho,
+		containerRef,
+		contentKey,
+		handleScroll,
+		updateScrollPosition,
+	]);
 
 	/**
 	 * Fold in new tail content.

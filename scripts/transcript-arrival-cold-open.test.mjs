@@ -2173,9 +2173,9 @@ test("only the known local opener can anchor a partial page", async (t) => {
 			...options,
 		});
 		assert.equal(
-			container
+			!container
 				.querySelector("[data-lo-transcript-content]")
-				.classList.contains("mb-auto"),
+				.classList.contains("mt-auto"),
 			expected,
 		);
 		assert.ok(container.querySelector("[data-lo-older-history-slot] button"));
@@ -2483,9 +2483,9 @@ test("a team's long opening prompt stays readable across binding and a one-frame
 	const stable = () => {
 		assert.ok(row === user(), "the opening prompt stays in place");
 		assert.ok(
-			container
+			!container
 				.querySelector("[data-lo-transcript-content]")
-				.classList.contains("mb-auto"),
+				.classList.contains("mt-auto"),
 		);
 		assert.ok(!log().textContent.includes("Reconnecting"));
 		assert.ok(!strip()?.textContent.includes("Last reading"));

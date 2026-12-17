@@ -1,8 +1,10 @@
+import { releaseTailPin } from "@shared/hooks/scroll-to-tail";
+
 /**
- * A disclosure grows UP in the reverse transcript. Keep the clicked receipt
- * and the beginning of its diff together, but don't chase the bottom of a
- * wrapped (possibly enormous) first line. A long path or a very short viewport
- * can leave no room for both: the caller then prioritizes the diff itself.
+ * Keep the clicked receipt and the beginning of its diff together when a
+ * disclosure opens, without chasing the bottom of a wrapped (possibly enormous)
+ * first line. A long path or a very short viewport can leave no room for both:
+ * the caller then prioritizes the diff itself.
  */
 export function revealDiffReceipt(
 	scroller: HTMLElement,
@@ -44,6 +46,7 @@ export function holdDiffAnchor(
 ): (() => void) | undefined {
 	const scroller = root?.closest<HTMLElement>("[data-lo-canonical-transcript]");
 	if (!root || !scroller) return;
+	releaseTailPin(scroller);
 	place(scroller);
 	const until =
 		performance.now() + (loading ? ANCHOR_LOADING_MS : ANCHOR_SETTLE_MS);

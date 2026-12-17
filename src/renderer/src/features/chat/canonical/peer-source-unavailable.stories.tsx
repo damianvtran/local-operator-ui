@@ -93,13 +93,14 @@ const auditFrame = (expectedWorkingLines: number, notice: boolean): void => {
 /**
  * Assert the transcript's OWN scroller really moved to the requested end, and
  * that the end means what it says — the check whose ABSENCE let two identical
- * "top"/"bottom" frames ship (design round 2, D6). The scroller is
- * `flex-col-reverse` and pinned at `scrollTop = 0` at the LIVE TAIL, so:
+ * "top"/"bottom" frames ship (design round 2, D6). The scroller is top-down
+ * `flex-col` (`scrollTop` runs from 0 at the oldest row to its range at the LIVE
+ * TAIL), so:
  *
- *   - `top` (the OLDEST end) is the far NEGATIVE offset, and the newest row must
- *     be out of view there;
- *   - `bottom` (the NEWEST end / tail) is `0`, and the oldest row must be out of
- *     view there.
+ *   - `top` (the OLDEST end) is offset `0`, and the newest row must be out of
+ *     view there;
+ *   - `bottom` (the NEWEST end / tail) is the full range, and the oldest row must
+ *     be out of view there.
  *
  * Both frames then show different rows, and the assertion fails at capture if the
  * scroller did not move to the position it claims.
@@ -114,7 +115,7 @@ const auditScroll = (end: "top" | "bottom"): void => {
 		throw new Error(
 			`the pane did not overflow (odd=${region.scrollHeight} client=${region.clientHeight}): nothing to scroll`,
 		);
-	const expected = end === "bottom" ? 0 : -span;
+	const expected = end === "bottom" ? span : 0;
 	if (Math.abs(region.scrollTop - expected) > 2)
 		throw new Error(
 			`scrollTop ${region.scrollTop}, expected ${expected} (span ${span})`,
@@ -282,12 +283,10 @@ const Frame = ({
 	 */
 	height?: number;
 	/**
-	 * Place the transcript's OWN scroller for the long frames. NOTE THE AXIS: the
-	 * scroller is `flex-col-reverse` and pinned at `scrollTop = 0` at the LIVE TAIL,
-	 * so this transcript's convention is INVERTED - "bottom" (newest) is `0` and
-	 * "top" (oldest) is the far negative end. (The round-2 review's fixed-rate note
-	 * assumed a normal scroller; `auditScroll` cross-checks the pinned end so the two
-	 * frames cannot silently agree.)
+	 * Place the transcript's OWN scroller for the long frames. THE AXIS is the
+	 * ordinary top-down one: "top" (oldest) is `0` and "bottom" (newest, the live
+	 * tail) is the scroller's range. `auditScroll` cross-checks the pinned end so
+	 * the two frames cannot silently agree.
 	 */
 	scroll?: "top" | "bottom";
 	width?: number;
@@ -317,8 +316,8 @@ const Frame = ({
 	useLayoutEffect(() => {
 		const region = containerRef.current;
 		if (!region || !scroll) return;
-		const span = region.scrollHeight - region.clientHeight;
-		region.scrollTop = scroll === "bottom" ? 0 : -span;
+		const span = Math.max(0, region.scrollHeight - region.clientHeight);
+		region.scrollTop = scroll === "bottom" ? span : 0;
 	}, [scroll]);
 	return (
 		<div className="flex flex-col gap-2 bg-canvas p-6" style={{ width }}>

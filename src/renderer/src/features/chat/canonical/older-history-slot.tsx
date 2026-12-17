@@ -135,7 +135,7 @@ export type OlderHistorySlotProps = {
  * apart in one column is the inconsistency branding § 7 asks us not to ship.
  */
 const BOX =
-	"@container/olderhistory box-border flex h-11 min-w-0 items-center gap-2 pb-4";
+	"@container/olderhistory box-border flex h-11 min-w-0 items-center gap-2 pb-4 [overflow-anchor:none]";
 
 /*
  * Two spellings of each sentence, chosen by the width of THIS row.
