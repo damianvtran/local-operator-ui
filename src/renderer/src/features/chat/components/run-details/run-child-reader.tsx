@@ -1182,7 +1182,8 @@ export const RunChildReader = ({
 							 * transcript's narrow rules do not apply: those exist for a chat column
 							 * squeezed by a pane beside it, and this IS the pane.
 							 *
-							 * The transcript's bottom-pinning (`flex-col-reverse`) is KEPT, and it
+							 * The transcript's tail-pinning (normal `flex-col` with `mt-auto` on
+							 * partial tails and pre-paint tail snap) is KEPT, and it
 							 * is a deliberate decision rather than an inherited accident: the page
 							 * `§5.3` fetches is the TAIL, so the bottom edge is where the newest
 							 * rows are, and a top-anchored scroller would open a long child on its

@@ -19,9 +19,9 @@
  * document listeners are strictly OBSERVATIONAL: passive, capture-phase, and
  * they never read or write scroll state — no `scrollTop`, no `scroll-behavior`,
  * no `scrollTo`, no `preventDefault`. That is not boilerplate here: the
- * transcript is a reversed-axis region (`flex-col-reverse`, negative
- * `scrollTop`) carrying its own programmatic-write counter and drag-tail logic
- * in `use-scroll-paging`, and a listener that touched either would fight it.
+ * transcript scroller carries its own tail-pinning, programmatic-write
+ * acknowledgement, and drag-tail logic in `use-scroll-paging`, and a listener
+ * that touched either would fight it.
  * The only value this module reads is `overflow` from computed style, and the
  * only thing it writes is `data-lo-scrollbar`.
  *

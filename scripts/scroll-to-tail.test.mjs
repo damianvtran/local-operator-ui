@@ -36,17 +36,35 @@ const m = await import(
 	`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`
 );
 
-/** A scroller in a column-reverse axis: offsets are <= 0, clamped like the browser. */
-function fakeScroller(start, { minTop = -1e9 } = {}) {
+/** A scroller on a normal top-down flex-col axis: offsets are in [0, range]. */
+function fakeScroller(
+	start,
+	{ scrollHeight = 10800, clientHeight = 800 } = {},
+) {
 	const listeners = new Map();
-	let top = start;
+	let height = scrollHeight;
+	let viewport = clientHeight;
+	let top = Math.max(0, Math.min(Math.max(0, height - viewport), start));
 	const el = {
 		writes: [],
+		get scrollHeight() {
+			return height;
+		},
+		set scrollHeight(value) {
+			height = value;
+		},
+		get clientHeight() {
+			return viewport;
+		},
+		set clientHeight(value) {
+			viewport = value;
+		},
 		get scrollTop() {
 			return top;
 		},
 		set scrollTop(value) {
-			top = Math.min(0, Math.max(minTop, value));
+			const maxTop = Math.max(0, height - viewport);
+			top = Math.max(0, Math.min(maxTop, value));
 			el.writes.push(top);
 		},
 		addEventListener(type, fn) {
@@ -127,17 +145,17 @@ test("the snap threshold is the transcript's follow epsilon", () => {
 });
 
 test("plan: at the tail nothing, near it or under reduced motion a snap, else animate", () => {
-	assert.equal(m.planTailScroll(0, false), "none");
-	assert.equal(m.planTailScroll(-0.2, false), "none");
-	assert.equal(m.planTailScroll(-10, false), "snap");
-	assert.equal(m.planTailScroll(-5000, true), "snap");
-	assert.equal(m.planTailScroll(-5000, false), "animate");
+	assert.equal(m.planTailScroll(10000, 10800, 800, false), "none");
+	assert.equal(m.planTailScroll(9999.8, 10800, 800, false), "none");
+	assert.equal(m.planTailScroll(9990, 10800, 800, false), "snap");
+	assert.equal(m.planTailScroll(5000, 10800, 800, true), "snap");
+	assert.equal(m.planTailScroll(5000, 10800, 800, false), "animate");
 });
 
 /* ------------------------------------------------------------ the driver */
 
 test("a scrolled-up reader is animated to the tail over the modelled duration", () => {
-	const el = fakeScroller(-2500);
+	const el = fakeScroller(7500);
 	const env = fakeEnv();
 	const { outcomes } = run(el, env);
 	assert.equal(el.writes.length, 0, "nothing moves before the first frame");
@@ -147,7 +165,7 @@ test("a scrolled-up reader is animated to the tail over the modelled duration", 
 		frames++;
 	}
 	assert.deepEqual(outcomes, ["landed"]);
-	assert.equal(el.scrollTop, 0);
+	assert.equal(el.scrollTop, 10000);
 	// 420 ms at 16 ms frames; the first frame starts the clock.
 	assert.equal(frames, Math.ceil(420 / 16) + 1);
 	for (let i = 1; i < el.writes.length; i++)
@@ -155,54 +173,81 @@ test("a scrolled-up reader is animated to the tail over the modelled duration", 
 	assert.deepEqual(el.listening(), [], "cancel listeners are removed");
 });
 
-test("already at the tail: no write, no listeners, settles 'none'", () => {
-	const el = fakeScroller(0);
+test("already at the tail: no write, no listeners, settles 'none' and re-pins", () => {
+	const el = fakeScroller(10000);
 	const env = fakeEnv();
+	let pinned = 0;
+	const unregister = m.registerScrollerWriteSink(el, {
+		acknowledge() {},
+		releaseHold() {},
+		pinToTail: () => {
+			pinned++;
+		},
+	});
 	const { outcomes } = run(el, env);
 	assert.deepEqual(outcomes, ["none"]);
 	assert.deepEqual(el.writes, []);
+	assert.equal(pinned, 1);
 	assert.equal(env.pending(), false);
+	unregister();
 });
 
-test("reduced motion snaps to the tail in one synchronous write", () => {
-	const el = fakeScroller(-8000);
+test("reduced motion snaps to the tail in one synchronous write and re-pins", () => {
+	const el = fakeScroller(2000);
 	const env = fakeEnv({ reducedMotion: true });
+	let pinned = 0;
+	const unregister = m.registerScrollerWriteSink(el, {
+		acknowledge() {},
+		releaseHold() {},
+		pinToTail: () => {
+			pinned++;
+		},
+	});
 	const { outcomes } = run(el, env);
 	assert.deepEqual(outcomes, ["snapped"]);
-	assert.deepEqual(el.writes, [0]);
+	assert.deepEqual(el.writes, [10000]);
+	assert.equal(pinned, 1);
 	assert.equal(env.pending(), false);
+	unregister();
 });
 
 for (const gesture of ["wheel", "touchstart", "pointerdown", "keydown"]) {
 	test(`a ${gesture} during the flight cancels it and leaves the reader in control`, () => {
-		const el = fakeScroller(-3000);
+		const el = fakeScroller(7000);
 		const env = fakeEnv();
+		let pinned = 0;
+		const unregister = m.registerScrollerWriteSink(el, {
+			acknowledge() {},
+			releaseHold() {},
+			pinToTail: () => {
+				pinned++;
+			},
+		});
 		const { outcomes } = run(el, env);
 		env.step(16);
 		env.step(16);
 		const where = el.scrollTop;
-		assert.ok(where < 0 && where > -3000, "mid-flight");
+		assert.ok(where > 7000 && where < 10000, "mid-flight");
 		el.fire(gesture);
 		assert.deepEqual(outcomes, ["cancelled"]);
+		assert.equal(pinned, 0, "a cancelled flight never re-pins");
 		assert.equal(env.pending(), false, "no further frame is queued");
-		el.scrollTop = -2900; // the reader's own scroll
+		el.scrollTop = 7100; // the reader's own scroll
 		env.step(16);
-		assert.equal(el.scrollTop, -2900, "the flight never writes again");
+		assert.equal(el.scrollTop, 7100, "the flight never writes again");
 		assert.deepEqual(el.listening(), []);
+		unregister();
 	});
 }
 
-test("content growing during the flight cannot strand it short of the tail", () => {
+test("content growing during the flight cannot strand it short of the live tail", () => {
 	/*
-	 * Streaming growth ABOVE a reader in a column-reverse scroller is absorbed by
-	 * the browser's scroll anchoring, which shifts `scrollTop` away from the tail
-	 * by the grown height - on every frame a token lands. A driver that stepped
-	 * relatively (`scrollTop += step`) would carry every shift and land short;
-	 * this one writes the absolute eased offset each frame, so each write must
-	 * equal the model's value for that frame whatever the anchoring did, and the
-	 * landing must be exactly 0 and STAY 0 (agent review round 1, R1-3).
+	 * Streaming tokens grow `scrollHeight` on every frame during a scroll-to-tail
+	 * flight. Re-reading live `tailTop(el)` on each frame means the flight tracks
+	 * the moving target smoothly and lands at the FINAL `tailTop(el)`, not the
+	 * stale takeoff height.
 	 */
-	const el = fakeScroller(-1200);
+	const el = fakeScroller(8800, { scrollHeight: 10800, clientHeight: 800 });
 	const env = fakeEnv();
 	const { outcomes } = run(el, env);
 	const duration = m.tailScrollDurationMs(1200);
@@ -210,40 +255,42 @@ test("content growing during the flight cannot strand it short of the tail", () 
 	let elapsed = 0;
 	let frames = 0;
 	while (env.pending() && frames < 200) {
-		el.scrollTop = el.scrollTop - 40; // the anchoring shift of one token
+		el.scrollHeight += 40; // streaming token grows the tail every frame
 		env.step(16);
 		elapsed += 16;
 		frames++;
 		assert.equal(
 			el.scrollTop,
-			m.tailOffsetAt(-1200, elapsed, duration),
-			`frame ${frames} is the absolute eased offset, not a step from the shifted one`,
+			m.tailOffsetAt(8800, m.tailTop(el), elapsed, duration),
+			`frame ${frames} interpolates toward live tailTop(el)`,
 		);
 	}
 	assert.deepEqual(outcomes, ["landed"]);
-	assert.equal(el.scrollTop, 0);
+	assert.equal(el.scrollTop, m.tailTop(el));
+	assert.ok(
+		el.scrollTop > 10000,
+		"landed at the grown live tail, not the takeoff tail",
+	);
 	const writes = el.writes.length;
 	env.step(16);
-	assert.equal(el.scrollTop, 0, "the landing holds: no frame is left queued");
+	assert.equal(
+		el.scrollTop,
+		m.tailTop(el),
+		"the landing holds: no frame is left queued",
+	);
 	assert.equal(el.writes.length, writes, "and nothing writes after it");
 });
 
 test("the start is read on the first frame, so a shift before it is not a jump (Q-1)", () => {
-	/*
-	 * A send asks at the echo's paint; the echo then lands and the browser's
-	 * anchoring moves the reader one row farther away before the first frame.
-	 * The first frame must start from THAT position (a no-op write), not snap
-	 * back to the call-time offset, and the trip is timed from it.
-	 */
-	const el = fakeScroller(-3020);
+	const el = fakeScroller(6980);
 	const env = fakeEnv();
 	run(el, env);
-	el.scrollTop = -3130; // the echo's anchoring shift, after the call
+	el.scrollTop = 6870; // a layout shift after the call
 	el.writes.length = 0;
 	env.step(16);
 	assert.deepEqual(
 		el.writes,
-		[-3130],
+		[6870],
 		"the first frame writes where the reader is",
 	);
 	let frames = 1;
@@ -251,7 +298,7 @@ test("the start is read on the first frame, so a shift before it is not a jump (
 		env.step(16);
 		frames++;
 	}
-	assert.equal(el.scrollTop, 0);
+	assert.equal(el.scrollTop, 10000);
 	assert.equal(
 		frames,
 		Math.ceil(m.tailScrollDurationMs(3130) / 16) + 1,
@@ -259,11 +306,12 @@ test("the start is read on the first frame, so a shift before it is not a jump (
 	);
 });
 
-test("mid-flight writes are claimed by the paging sink; the landing is left to be observed", () => {
-	const el = fakeScroller(-2000);
+test("mid-flight writes are claimed by the paging sink; the landing is observed and re-pins", () => {
+	const el = fakeScroller(8000);
 	const env = fakeEnv();
 	const acks = [];
 	let released = 0;
+	let pinned = 0;
 	const flight = [];
 	const unregister = m.registerScrollerWriteSink(el, {
 		acknowledge: (before, after) => acks.push([before, after]),
@@ -271,6 +319,9 @@ test("mid-flight writes are claimed by the paging sink; the landing is left to b
 			released++;
 		},
 		setFlight: (active) => flight.push(active),
+		pinToTail: () => {
+			pinned++;
+		},
 	});
 	run(el, env);
 	assert.equal(released, 1, "the reader-hold is dropped as the flight starts");
@@ -280,7 +331,8 @@ test("mid-flight writes are claimed by the paging sink; the landing is left to b
 		"the pager is told a flight owns the offset",
 	);
 	while (env.pending()) env.step(16);
-	assert.equal(el.scrollTop, 0);
+	assert.equal(el.scrollTop, 10000);
+	assert.equal(pinned, 1, "clean landing re-pins the pager");
 	assert.deepEqual(flight, [true, false], "and told when it ends");
 	assert.equal(
 		acks.length,
@@ -299,12 +351,7 @@ test("mid-flight writes are claimed by the paging sink; the landing is left to b
 });
 
 test("unregister only removes its own sink, not a newer one on the same scroller", () => {
-	/*
-	 * The transcript can remount under a mounted scroller: the new hook registers
-	 * before the old one's cleanup runs. The stale cleanup must leave the new
-	 * sink in place, or the next flight's frames go unclaimed.
-	 */
-	const el = fakeScroller(-2000);
+	const el = fakeScroller(8000);
 	const older = [];
 	const newer = [];
 	const unregisterOlder = m.registerScrollerWriteSink(el, {
@@ -329,7 +376,7 @@ test("unregister only removes its own sink, not a newer one on the same scroller
 });
 
 test("a cancelled flight also tells the pager it is over", () => {
-	const el = fakeScroller(-2000);
+	const el = fakeScroller(8000);
 	const flight = [];
 	const unregister = m.registerScrollerWriteSink(el, {
 		acknowledge() {},
@@ -345,16 +392,16 @@ test("a cancelled flight also tells the pager it is over", () => {
 });
 
 test("a scroller with no paging sink (another host) still animates", () => {
-	const el = fakeScroller(-900);
+	const el = fakeScroller(9100);
 	const env = fakeEnv();
 	const { outcomes } = run(el, env);
 	while (env.pending()) env.step(16);
 	assert.deepEqual(outcomes, ["landed"]);
-	assert.equal(el.scrollTop, 0);
+	assert.equal(el.scrollTop, 10000);
 });
 
 test("cancel() is idempotent and settles once", () => {
-	const el = fakeScroller(-900);
+	const el = fakeScroller(9100);
 	const env = fakeEnv();
 	const { outcomes, cancel } = run(el, env);
 	env.step(16);

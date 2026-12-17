@@ -208,7 +208,7 @@ async function mountCue({ rows, checkpoints, virtualModel = null }) {
 			value: clientHeight,
 		});
 	};
-	setScroll({ scrollTop: -100, scrollHeight: 1000, clientHeight: 300 });
+	setScroll({ scrollTop: 300, scrollHeight: 1000, clientHeight: 300 });
 	return {
 		latest: () => latest,
 		region,
@@ -427,7 +427,7 @@ test("at the scroller's bottom the last loaded checkpoint is active (the operato
 		 * rule alone resolves to the SECOND mark and the last four ticks are
 		 * unreachable for the cue. The bottom arm is what lights them.
 		 */
-		cue.setScroll({ scrollTop: 0, scrollHeight: 900, clientHeight: 300 });
+		cue.setScroll({ scrollTop: 600, scrollHeight: 900, clientHeight: 300 });
 		cue.setTops({ u1: -580, u2: -32, u3: 656 });
 		cue.scroll();
 		t.mock.timers.tick(16);
@@ -454,7 +454,7 @@ test("at the top the first loaded checkpoint is active", async (t) => {
 		 * first row sat 59px BELOW it), so the old wiring read null - no mark
 		 * at all - while the reader was looking at the conversation's start.
 		 */
-		cue.setScroll({ scrollTop: -600, scrollHeight: 900, clientHeight: 300 });
+		cue.setScroll({ scrollTop: 0, scrollHeight: 900, clientHeight: 300 });
 		cue.setTops({ u1: 59, u2: 300, u3: 900 });
 		cue.scroll();
 		t.mock.timers.tick(16);
@@ -472,7 +472,7 @@ test("mid-scroll the line rule holds, and a fraction short of an end still count
 		checkpoints: [user("u1"), user("u2"), user("u3")],
 	});
 	try {
-		cue.setScroll({ scrollTop: -300, scrollHeight: 900, clientHeight: 300 });
+		cue.setScroll({ scrollTop: 300, scrollHeight: 900, clientHeight: 300 });
 		cue.setTops({ u1: -350, u2: -171, u3: 600 });
 		cue.scroll();
 		t.mock.timers.tick(16);
@@ -483,19 +483,19 @@ test("mid-scroll the line rule holds, and a fraction short of an end still count
 			"between the ends the last row above the line wins, unchanged",
 		);
 		/* One pixel short of the bottom is the bottom (the epsilon's job). */
-		cue.setScroll({ scrollTop: -1, scrollHeight: 900, clientHeight: 300 });
+		cue.setScroll({ scrollTop: 599, scrollHeight: 900, clientHeight: 300 });
 		cue.setTops({ u1: -580, u2: -32, u3: 656 });
 		cue.scroll();
 		t.mock.timers.tick(16);
 		await cue.flush();
-		assert.equal(cue.latest().activeId, "u3", "1px short of 0 is at it");
+		assert.equal(cue.latest().activeId, "u3", "1px short of max is at bottom");
 		/* And one pixel short of the top is the top. */
-		cue.setScroll({ scrollTop: -599, scrollHeight: 900, clientHeight: 300 });
+		cue.setScroll({ scrollTop: 1, scrollHeight: 900, clientHeight: 300 });
 		cue.setTops({ u1: 59, u2: 300, u3: 900 });
 		cue.scroll();
 		t.mock.timers.tick(16);
 		await cue.flush();
-		assert.equal(cue.latest().activeId, "u1", "1px short of -max is at it");
+		assert.equal(cue.latest().activeId, "u1", "1px short of 0 is at top");
 	} finally {
 		await cue.close();
 	}
@@ -508,7 +508,7 @@ test("a view pinned at the bottom keeps the arm across an append", async (t) => 
 		checkpoints: [user("u1"), user("u2"), user("u3")],
 	});
 	try {
-		cue.setScroll({ scrollTop: 0, scrollHeight: 900, clientHeight: 300 });
+		cue.setScroll({ scrollTop: 600, scrollHeight: 900, clientHeight: 300 });
 		cue.setTops({ u1: -580, u2: -32, u3: 656 });
 		cue.scroll();
 		t.mock.timers.tick(16);
@@ -521,7 +521,7 @@ test("a view pinned at the bottom keeps the arm across an append", async (t) => 
 		 * a stale earlier id and not a crash. The manifest carries material
 		 * checkpoints only, so a live PARTIAL turn contributes none.
 		 */
-		cue.setScroll({ scrollTop: 0, scrollHeight: 1200, clientHeight: 300 });
+		cue.setScroll({ scrollTop: 900, scrollHeight: 1200, clientHeight: 300 });
 		await cue.reRender(
 			[row("u1"), row("u2"), row("u3"), row("u4")],
 			[user("u1"), user("u2"), user("u3"), user("u4")],

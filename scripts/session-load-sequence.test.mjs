@@ -1296,7 +1296,7 @@ test("a sparse destination snapshot does not re-anchor a warm fragment before hi
 	const topAnchored = () => {
 		const content = container.querySelector("[data-lo-transcript-content]");
 		assert.ok(content, "the cached transcript is readable");
-		return content.classList.contains("mb-auto");
+		return !content.classList.contains("mt-auto");
 	};
 	assert.equal(topAnchored(), false, "cached fragments open bottom-packed");
 	await send(openFrame);

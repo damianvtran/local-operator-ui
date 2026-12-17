@@ -22,8 +22,8 @@
  *   to one assistant record re-renders exactly that row.
  * - Long transcripts are windowed: only the newest `WINDOW` rows mount, and
  *   scrolling up widens the window one step per deliberate act under the
- *   paging policy below, so the scroll container's `column-reverse` overflow
- *   anchor keeps the reader pinned.
+ *   paging policy below, and the scroll container's own overflow anchor
+ *   (top-down `flex-col`) keeps the reader's rows where they were.
  * - `performance.mark("lop:transcript:render")` per commit lets the numbers
  *   be read from the browser rather than asserted.
  *
@@ -36,9 +36,9 @@
  * The policy is pure and tested in `scripts/transcript-paging.test.mjs`; the
  * reasoning lives in `scroll-paging.ts`.
  *
- * Autoscroll is never taken from the reader: `column-reverse` plus the
- * overflow anchor keeps the newest content pinned only when they are already
- * at the bottom; the composer's "New activity" affordance covers the rest.
+ * Autoscroll is never taken from the reader: the pager follows the newest
+ * content only for a reader it has pinned at the bottom, and any step up
+ * releases that pin; the composer's "New activity" affordance covers the rest.
  * Scroll paging inherits that rule rather than restating it — a reader
  * following the tail neither loads a page nor has their offset corrected.
  */
@@ -74,6 +74,10 @@ import { TextSelectionControls } from "@shared/components/common/text-selection-
 import { Button } from "@shared/components/ui";
 import { Disclosure } from "@shared/components/ui/disclosure";
 import { usePassiveDesktopFeature } from "@shared/hooks/display-density";
+import {
+	pinScrollerToTail,
+	releaseTailPin,
+} from "@shared/hooks/scroll-to-tail";
 import { useCompletionView } from "@shared/hooks/use-completion-view";
 import { useServerOffline } from "@shared/hooks/use-connectivity-status";
 import { formatDateTime, formatList, formatTime, t } from "@shared/i18n";
@@ -1110,10 +1114,11 @@ export type CanonicalTranscriptProps = {
 	 * Whether the cached paint behind these rows is the WHOLE conversation - the
 	 * cache entry's `complete` - or absent when no paint seeded this pane.
 	 *
-	 * WHY THE COLUMN READS IT (P2 of the session-switch plan). `mb-auto` is this
-	 * column's top anchor, and it is right for a conversation that fits and wrong
-	 * for a cached FRAGMENT: when the taller page lands the column overflows, the
-	 * margin resolves to zero, and every row drops to the bottom in one frame
+	 * WHY THE COLUMN READS IT (P2 of the session-switch plan). Top alignment is
+	 * this column's default in the top-down scroller, and it is right for a
+	 * conversation that fits and wrong for a cached FRAGMENT, which gets
+	 * `mt-auto` (bottom packing) instead: when the taller page lands the column
+	 * overflows, and top-aligned rows would drop to the bottom in one frame
 	 * (measured: first visible row +200.6 px, last row +212.6 px, 26/26 and 16/16
 	 * runs at 500/700 KB tool results). Keep the fragment's anchor until usable
 	 * history arrives, independently of the owner's metadata. Null or absent
@@ -1456,6 +1461,7 @@ const toolAudioLabel = (
 
 const UserRow = memo(function UserRow({
 	record,
+	restoreClamp = false,
 	isSmallView,
 	scope,
 	capable,
@@ -1467,6 +1473,7 @@ const UserRow = memo(function UserRow({
 	sideConversation,
 }: {
 	record: Extract<TranscriptRecord, { kind: "user" }>;
+	restoreClamp?: boolean;
 	isSmallView: boolean;
 	scope: AttachmentScope | null;
 	capable: boolean;
@@ -1598,7 +1605,11 @@ const UserRow = memo(function UserRow({
 	 * collapsed or expanded (a turn remounted expanded keeps its `Show less`).
 	 */
 	const [expanded, setExpanded] = useTranscriptViewBoolean(record.id);
-	const [overflows, setOverflows] = useState(false);
+	// The reader may have left with only the disclosure in view. Without it
+	// this row ends above the viewport when restoreReader writes, so both
+	// Blink and the pager anchor its neighbour through the nested commit.
+	// Seed only that mount; the normal layout read still decides at this width.
+	const [overflows, setOverflows] = useState(restoreClamp);
 	const bodyRef = useRef<HTMLDivElement>(null);
 	const intrinsicBodyRef = useRef<HTMLDivElement>(null);
 	/*
@@ -2078,6 +2089,7 @@ const UserRow = memo(function UserRow({
 							 */
 							<button
 								type="button"
+								data-lo-user-turn-toggle
 								onClick={() => setExpanded((value) => !value)}
 								aria-expanded={expanded}
 								className={cn(
@@ -4381,6 +4393,7 @@ function ForkPoint() {
 
 const TranscriptRow = memo(function TranscriptRow({
 	row,
+	restoreClamp,
 	sessionCwd,
 	enter = false,
 	openingEcho = false,
@@ -4426,6 +4439,7 @@ const TranscriptRow = memo(function TranscriptRow({
 	todos,
 }: {
 	row: Row;
+	restoreClamp?: boolean;
 	todos?: InlineTodos;
 	animateStream?: boolean;
 	/**
@@ -4599,6 +4613,7 @@ const TranscriptRow = memo(function TranscriptRow({
 			body = (
 				<UserRow
 					record={record}
+					restoreClamp={restoreClamp}
 					isSmallView={isSmallView}
 					scope={scope}
 					capable={capable}
@@ -4871,19 +4886,20 @@ function checkpointJumpMissCopy(): string {
 }
 
 /**
- * The reader's place in a reversed scroller, as the paint cache stores it.
+ * The reader's place in the transcript scroller, as the paint cache stores it.
  *
  * Mirrors `use-scroll-paging.ts`'s `sampleAnchor` rule - the first row whose
  * bottom is still below the scrollport's top is the row the reader is looking
  * at, including one scrolled halfway off - and states it in the cache's terms
- * (`PaintedScroll`) rather than the paging hook's. `Math.abs(scrollTop) <= 1` is
- * the tail: this scroller's origin is the bottom, so a pinned reader is at 0.
+ * (`PaintedScroll`) rather than the paging hook's. Within 1px of the bottom
+ * edge (`scrollHeight - clientHeight - scrollTop <= 1`) is the live tail.
  */
 function measuredScroll(
 	region: HTMLElement,
 	recovering = false,
 ): PaintedScroll {
-	if (Math.abs(region.scrollTop) <= 1) return PINNED_SCROLL;
+	const range = Math.max(0, region.scrollHeight - region.clientHeight);
+	if (range - region.scrollTop <= 1) return PINNED_SCROLL;
 	const top = region.getBoundingClientRect().top;
 	for (const row of region.querySelectorAll<HTMLElement>("[data-record-id]")) {
 		// An open summary wraps all its children. During recovery only the
@@ -4896,7 +4912,17 @@ function measuredScroll(
 		if (rect.bottom <= top) continue;
 		const id = row.dataset.recordId;
 		if (!id) continue;
-		return { pinned: false, id, offsetPx: Math.round(rect.top - top) };
+		const place = {
+			pinned: false,
+			id,
+			offsetPx: Math.round(rect.top - top),
+		} as const;
+		return !recovering &&
+			rect.top < top &&
+			row.dataset.recordKind === "user" &&
+			row.querySelector('[data-lo-user-turn-toggle][aria-expanded="false"]')
+			? { ...place, userTurnClamped: true }
+			: place;
 	}
 	return PINNED_SCROLL;
 }
@@ -5230,6 +5256,7 @@ type UnifiedTranscriptSlotProps =
 	| (UnifiedTranscriptSlotBaseProps & {
 			slotKind: "group";
 			entry: GroupEntry;
+			restoreClamp: boolean;
 			enter: boolean;
 			openingEcho: boolean;
 			animateStream: boolean;
@@ -5332,6 +5359,7 @@ const UnifiedTranscriptSlot = memo(function UnifiedTranscriptSlot(
 							approvalEpoch={props.approvalEpoch}
 							key={mountKeyOf(group.row.record)}
 							row={group.row}
+							restoreClamp={props.restoreClamp}
 							enter={props.enter}
 							openingEcho={props.openingEcho}
 							animateStream={props.animateStream}
@@ -6332,22 +6360,16 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * where it was pressed, and its write goes out acknowledged to the paging hook
 	 * - is stated at the effect that spends them.
 	 */
-	const pressedBar = useRef<{ id: string; top: number } | null>(null);
+	const pressedBar = useRef<{
+		id: string;
+		top: number;
+		closing?: boolean;
+	} | null>(null);
 	const pressedTodo = useRef<{
 		button: HTMLButtonElement;
 		top: number;
 		handoff: boolean;
 	} | null>(null);
-	const rememberTodoPress = useCallback(
-		(button: HTMLButtonElement, priorTop?: number) => {
-			pressedTodo.current = {
-				button,
-				top: priorTop ?? button.getBoundingClientRect().top,
-				handoff: priorTop !== undefined,
-			};
-		},
-		[],
-	);
 	/*
 	 * Found by comparing the attribute rather than by a selector: a record id is
 	 * arbitrary text, and escaping it for a selector is a second thing to get wrong
@@ -6465,6 +6487,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				if (beforeAutoCommit) return beforeAutoCommit();
 				const bar = barFor(firstId);
 				if (bar) {
+					if (containerRef.current) releaseTailPin(containerRef.current);
 					pressedBar.current = {
 						id: firstId,
 						top: bar.getBoundingClientRect().top,
@@ -6500,48 +6523,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					);
 				});
 		},
-		[barFor, onExpandSpan],
+		[barFor, containerRef, onExpandSpan],
 	);
 
-	const openBar = useCallback(
-		(
-			runKey: string,
-			firstId: string,
-			open: boolean,
-			collapsedSpans?: readonly CollapsedSpanRef[] | null,
-		) => {
-			/*
-			 * RECORDED FOR A CLOSE AS WELL AS AN OPEN (QA round 2, QA-2). The open
-			 * was compensated first because that is where the defect was measured;
-			 * the close moves the viewport the other way by the same span and is
-			 * just as much the reader's press, so it takes the same record and the
-			 * same single write. One record per press, consumed by the next commit,
-			 * so the two movements cannot double-count each other - the open's write
-			 * is already spent, and acknowledged, before the close is pressed.
-			 */
-			const bar = barFor(firstId);
-			if (bar) {
-				pressedBar.current = {
-					id: firstId,
-					top: bar.getBoundingClientRect().top,
-				};
-			}
-			setRunOpen(runKey, open);
-			if (open && collapsedSpans && collapsedSpans.length > 0) {
-				for (const span of collapsedSpans) {
-					if (span.continuationAfterId !== undefined) continue;
-					requestSpanExpand(
-						firstId,
-						span.spanStartId,
-						span.spanEndId,
-						undefined,
-						"open",
-					);
-				}
-			}
-		},
-		[barFor, requestSpanExpand, setRunOpen],
-	);
 	const total = rows.length;
 	// What the working line says, and which phase it is timing. The derivation
 	// (and its copy contract, including the one branch this app drives from its
@@ -7433,11 +7417,13 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		requestOlder,
 		mayAutoWalk,
 		followingTail,
+		disclosurePin,
 		acknowledgeOwnWrite,
 		layout: scrollLayout,
 	} = useScrollPaging({
 		containerRef,
 		onJumpToLatest,
+		startPinned: restoredScroll?.pinned !== false,
 		startSlotRef,
 		cachedStartReserve: showOlderHistoryReserve,
 		startMarkerEnabled:
@@ -7487,6 +7473,11 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * the page no longer holds it, keep the tail; never guess a neighbour.
 	 */
 	const restorePending = useRef<PaintedScroll | null>(restoredScroll);
+	const restoreClampId =
+		restorePending.current?.pinned === false &&
+		restorePending.current.userTurnClamped
+			? restorePending.current.id
+			: null;
 	// A remembered-open reply isn't a press. Sample at the owned splice,
 	// not dispatch or mount: the reader may have scrolled while waiting.
 	const beforeAutoCommit = useCallback(() => {
@@ -7506,14 +7497,25 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				element.dataset.askRequestId === anchor.id,
 		);
 		restorePending.current = null;
-		if (!row) return;
+		if (!row) {
+			// Saved anchor is no longer in the DOM (folded or evicted): fall back to
+			// the live tail and re-pin rather than leaving the normal scroller at 0.
+			const range = Math.max(0, region.scrollHeight - region.clientHeight);
+			if (Math.abs(range - region.scrollTop) >= 0.5) {
+				const before = region.scrollTop;
+				region.scrollTop = range;
+				acknowledgeOwnWrite(before, region.scrollTop);
+			}
+			pinScrollerToTail(region);
+			return;
+		}
 		// The write is ours, so its scroll event cannot seed the reader's
 		// standing hold. Rebase it here, before any measured spacers replace
 		// estimates or a fresh page replaces the cached records.
 		const release = scrollLayout.retainNavigation();
 		try {
 			const before = region.scrollTop;
-			scrollRegionToTop(region, row, "reversed", anchor.offsetPx);
+			scrollRegionToTop(region, row, "normal", anchor.offsetPx);
 			acknowledgeOwnWrite(before, region.scrollTop);
 		} finally {
 			release();
@@ -7552,15 +7554,72 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			);
 		};
 	}, [conversationId, containerRef]);
+	const rememberTodoPress = useCallback(
+		(button: HTMLButtonElement, priorTop?: number) => {
+			// Read the old state before commit. A live-to-settled handoff is not a press.
+			if (
+				priorTop === undefined &&
+				button.getAttribute("aria-expanded") !== "true"
+			)
+				disclosurePin(button, true);
+			pressedTodo.current = {
+				button,
+				top: priorTop ?? button.getBoundingClientRect().top,
+				handoff: priorTop !== undefined,
+			};
+		},
+		[disclosurePin],
+	);
+	const openBar = useCallback(
+		(
+			runKey: string,
+			firstId: string,
+			open: boolean,
+			collapsedSpans?: readonly CollapsedSpanRef[] | null,
+		) => {
+			/*
+			 * RECORDED FOR A CLOSE AS WELL AS AN OPEN (QA round 2, QA-2). The open
+			 * was compensated first because that is where the defect was measured;
+			 * the close moves the viewport the other way by the same span and is
+			 * just as much the reader's press, so it takes the same record and the
+			 * same single write. One record per press, consumed by the next commit,
+			 * so the two movements cannot double-count each other - the open's write
+			 * is already spent, and acknowledged, before the close is pressed.
+			 */
+			const bar = barFor(firstId);
+			if (bar) {
+				if (open) disclosurePin(firstId, true);
+				pressedBar.current = {
+					id: firstId,
+					closing: !open,
+					top: bar.getBoundingClientRect().top,
+				};
+			}
+			setRunOpen(runKey, open);
+			if (open && collapsedSpans && collapsedSpans.length > 0) {
+				for (const span of collapsedSpans) {
+					if (span.continuationAfterId !== undefined) continue;
+					requestSpanExpand(
+						firstId,
+						span.spanStartId,
+						span.spanEndId,
+						undefined,
+						"open",
+					);
+				}
+			}
+		},
+		[barFor, disclosurePin, requestSpanExpand, setRunOpen],
+	);
 	/*
 	 * A PRESSED BAR STAYS WHERE IT WAS PRESSED (UX review round 1 on #708, U1).
 	 *
 	 * The disclosure idiom is "the row you press stays and its content appears
 	 * under it". The browser's scroll anchoring gives that everywhere except at
-	 * the bottom of this transcript: the scroller is `flex-col-reverse` and pinned
-	 * at `scrollTop = 0`, so growing content is added ABOVE the pinned tail and
-	 * the pressed bar is pushed off the top (measured: y 272 to -348, the scroller
-	 * unmoved, with 620px of opened span between the reader and the bar's label).
+	 * the bottom of this transcript: a reader there is pinned to the tail, so the
+	 * tail follow carries them down by whatever opens and the pressed bar is
+	 * pushed off the top (measured on the then-reversed scroller: y 272 to -348,
+	 * with 620px of opened span between the reader and the bar's label).
 	 * A reader following live work sits at the bottom, so that is the most likely
 	 * place for the press.
 	 *
@@ -7571,10 +7630,13 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * with the sign flipped). Where the
 	 * browser already held the bar (top, mid-transcript) the delta is zero and
 	 * this writes nothing, so it cannot fight the anchoring it complements. The
-	 * shift is in the reversed axis's own sign (`scrollTop` is negative above the
-	 * tail and more negative moves content DOWN - `scroll-paging` states the
-	 * contract), and it is one assignment in the layout phase, so no frame paints
-	 * the bar off-screen first.
+	 * shift has the motion's own sign on the top-down axis (a bar that moved up
+	 * the viewport is brought back by a lower `scrollTop`), and it is one
+	 * assignment in the layout phase, so no frame paints the bar off-screen first.
+	 *
+	 * Opening releases the pin before the expansion can carry a follower past
+	 * the bar. A matching close can restore it only after layout, including the
+	 * common case where the bar held still and no scroll event will arrive.
 	 *
 	 * THE WRITE IS ACKNOWLEDGED TO THE PAGING HOOK, and that is not bookkeeping
 	 * (review round 2, MINOR-3). This scroller's `onPointerDown` opened the hook's
@@ -7593,19 +7655,34 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		const bar = "button" in pressed ? pressed.button : barFor(pressed.id);
 		if (!region || !bar?.isConnected) return;
 		const handoff = "handoff" in pressed && pressed.handoff;
-		if (handoff && region.scrollTop === 0) return;
+		if (handoff && scrollLayout.following()) return;
+		const control = bar.matches("[aria-expanded]")
+			? bar
+			: bar.querySelector("[aria-expanded]");
+		const closing = control?.getAttribute("aria-expanded") === "false";
+		if (!handoff && !closing && scrollLayout.following())
+			releaseTailPin(region);
 		const moved = bar.getBoundingClientRect().top - pressed.top;
-		if (Math.abs(moved) < 1) return;
-		// A handoff can split the old top record from the visible disclosure.
-		// Rebase that hold after correcting the residual or it can undo us.
-		const release = handoff ? scrollLayout.retainNavigation() : null;
-		try {
-			const before = region.scrollTop;
-			region.scrollTop += moved;
-			acknowledgeOwnWrite(before, region.scrollTop);
-		} finally {
-			release?.();
+		if (Math.abs(moved) >= 1) {
+			// A handoff can split the old top record from the visible disclosure.
+			// Rebase that hold after correcting the residual or it can undo us.
+			const release = handoff ? scrollLayout.retainNavigation() : null;
+			try {
+				const before = region.scrollTop;
+				region.scrollTop += moved;
+				acknowledgeOwnWrite(before, region.scrollTop);
+			} finally {
+				release?.();
+			}
 		}
+		if (handoff || !closing) return;
+		if ("button" in pressed) disclosurePin(pressed.button, false);
+		else if (pressed.closing)
+			disclosurePin(
+				pressed.id,
+				false,
+				bar.querySelector('[data-disclosure-body][aria-hidden="true"]'),
+			);
 	});
 	/*
 	 * §D7's near path, wired to the rail's ticks: ensure the row is reachable
@@ -9432,9 +9509,14 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				entry.kind === "bar"
 					? entry.segment.segmentIds
 					: entryRows.map((row) => row.record.id);
+			// A leading bar can start halfway through a run. Its first hidden
+			// row's gap belongs to a predecessor outside the history window;
+			// widening that same bar must not change the transcript's origin.
 			const baseGap =
 				entry.kind === "bar"
-					? entry.segment.gap
+					? index === 0
+						? "first"
+						: entry.segment.gap
 					: entry.afterBar && first.gap === "trace"
 						? "item"
 						: first.gap;
@@ -10043,8 +10125,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			column.style.minHeight = "";
 		};
 	}, [sentPrompt, missing, holdPlaceholder, holdFiltering]);
-	// In reverse flow the floor below the reader contributes to the row's
-	// offset. Measure the saved anchor only after that floor is in place.
+	// Measure the saved anchor only after the send floor above is in place: it
+	// changes the extent the restore's own clamp and tail fallback read.
 	useLayoutEffect(restoreReader);
 
 	const openBarRef = useRef(openBar);
@@ -10156,6 +10238,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				approvalEpoch={frontend?.epoch ?? null}
 				key={mountKeyOf(group.row.record)}
 				row={group.row}
+				restoreClamp={restoreClampId === group.row.record.id}
 				enter={arriving.has(group.row.record.id)}
 				openingEcho={
 					pagingNewSession && transcript.openingSendId === group.row.record.id
@@ -10465,7 +10548,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		 *
 		 * THE STALE CAPTION IS NOT ONE OF THEM ANY MORE. It used to be the column's
 		 * first child, because inside the scroller it was the OLDEST thing in a
-		 * bottom-anchored `flex-col-reverse` box (measured on a 36-row stale
+		 * box that opens on its tail (measured on a 36-row stale
 		 * transcript at 1280x600: top -2028 in a 560px viewport). Hoisting it fixed
 		 * that and cost a layout move: its removal when the page landed grew the
 		 * scroller by its own height (33.4px), moving a short, top-aligned transcript
@@ -10725,7 +10808,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 						// changes neither the box's size nor its layout, so the scroll
 						// region, the reserved gutter and the bottom anchor autoscroll reads
 						// are all as they were.
-						"relative flex w-full flex-col-reverse [scrollbar-gutter:stable_both-edges] will-change-[scroll-position] [overflow-anchor:auto] [transform:translateZ(0)]",
+						"relative flex w-full flex-col [scrollbar-gutter:stable_both-edges] will-change-[scroll-position] [overflow-anchor:auto] [transform:translateZ(0)]",
 						collapsed
 							? "h-0 grow-0 overflow-hidden p-0"
 							: "min-h-0 grow overflow-auto px-4 pt-6 pb-4",
@@ -10776,27 +10859,17 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 						 */
 						{...(selectionActive ? { "data-lo-selection-live": "" } : {})}
 						/*
-						 * `mb-auto` IS THE TOP ANCHOR, and it is a mechanism rather than a nudge.
+						 * `!topAnchor && "mt-auto"` IS THE BOTTOM PACKING FOR PARTIAL TAILS.
 						 *
-						 * The scroller above is `flex-col-reverse` (its paging hook, its
-						 * `overflow-anchor` pinning and its top-fade mask are all written against
-						 * that origin), so this column is packed to the main-axis start, which is
-						 * the BOTTOM: short content hugs the composer, and always has. In a
-						 * reversed column the column's physical bottom is the main-start side, so
-						 * an auto margin there absorbs positive free space and pushes the column
-						 * to the top of the scroller - while a column that overflows has no
-						 * positive free space at all, the auto margin resolves to zero, and the
-						 * layout is byte-identical to the bottom-packed one. That "only while it
-						 * fits" behaviour is why this is the design rather than a
-						 * `scrollable`-conditioned `justify-end`, which would need a threshold to
-						 * tune and could oscillate around the fill point.
-						 *
-						 * WITHDRAW IT FOR A PARTIAL TAIL, cached or fresh (`topAnchor` above).
-						 * Otherwise a shrinking or newly opened suffix that fits is packed at
-						 * the top, leaving the unused space next to the composer. A taller page
-						 * can then return the rows to the bottom in one jump. This changes only
-						 * where spare space goes; the scroll origin and reader's offset are
-						 * still owned by the existing scroll layout.
+						 * The scroller above is a normal top-down `flex-col` box, so short
+						 * complete conversations naturally sit at the top without needing an
+						 * extra margin. For a partial tail (cached fragment or incomplete
+						 * history where `topAnchor` is false), `mt-auto` absorbs positive free
+						 * space above the column so the partial suffix hugs the composer rather
+						 * than jumping down when a taller page replaces it; the moment the
+						 * column overflows there is no positive free space, so `mt-auto`
+						 * resolves to zero cleanly without clipping the top (never
+						 * `justify-end`).
 						 *
 						 * The empty state is untouched by it: a collapsed pane is `h-0` (see
 						 * `collapsed` above), so there is no free space for a margin to absorb
@@ -10807,7 +10880,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 						className={cn(
 							"relative flex flex-col transition-none",
 							sentPrompt && "shrink-0",
-							topAnchor && "mb-auto",
+							!topAnchor && "mt-auto",
 							CHAT_MEASURE,
 						)}
 					>
@@ -11234,6 +11307,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 															extents={slotExtents.current}
 															onSlotElement={registerSlotElement}
 															entry={entry}
+															restoreClamp={restoreClampId === rec.id}
 															enter={arriving.has(rec.id)}
 															openingEcho={
 																pagingNewSession &&
@@ -11516,7 +11590,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 												GAP[footGap][isSmallView ? 1 : 0],
 												ACTIVITY_ROW_MIN_HEIGHT,
 											],
-									"flex shrink-0 flex-col justify-center text-body-sm",
+									"flex shrink-0 flex-col justify-center text-body-sm [overflow-anchor:none]",
 								)}
 							>
 								{todos.current && (

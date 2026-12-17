@@ -38,23 +38,44 @@ const depth = `${TRANSCRIPT_TOP_FADE_PX}px`;
 
 /* The three carriers, one pattern each, at the top level (the repo's
  * useTopLevelRegex rule: a regex built per call is the thing it forbids). */
-const RAMP_STOP =
-	/@keyframes transcript-top-fade\s*\{[\s\S]*?--lo-transcript-top-fade:\s*([\d.]+px)/;
+const RAMP_FROM_STOP =
+	/@keyframes transcript-top-fade\s*\{[\s\S]*?from\s*\{\s*--lo-transcript-top-fade:\s*([\d.]+px)/;
+const RAMP_TO_STOP =
+	/@keyframes transcript-top-fade\s*\{[\s\S]*?to\s*\{\s*--lo-transcript-top-fade:\s*([\d.]+px)/;
 const FALLBACK_STOP = /black\s+([\d.]+px),\s*\n?\s*black 100%/;
-const RANGE_OFFSET = /animation-range:\s*calc\(100% - ([\d.]+px)\)\s+100%/;
+const RANGE_OFFSET =
+	/animation-timeline:\s*scroll\(self\);\s*\n\s*animation-range:\s*0px\s+([\d.]+px);/;
+const BOTTOM_RANGE =
+	/animation-range:\s*0px\s+([\d.]+px),\s*calc\(100% - ([\d.]+px)\)\s+100%;/;
+const BOTTOM_KEYFRAMES =
+	/@keyframes workspace-transcript-bottom-fade\s*\{\s*from\s*\{\s*--lo-workspace-bottom-fade:\s*([\d.]+px);\s*\}\s*to\s*\{\s*--lo-workspace-bottom-fade:\s*0px;\s*\}\s*\}/;
 const INERT_DEFAULT =
 	/@property --lo-transcript-top-fade\s*\{[\s\S]*?initial-value:\s*0px/;
 
 test("the stylesheet's fade depth is the shared constant, in all three carriers", () => {
-	const ramp = RAMP_STOP.exec(css);
-	assert.ok(ramp, "the scroll-linked ramp's from-stop is present");
-	assert.equal(ramp[1], depth, "the ramp's depth");
+	const rampFrom = RAMP_FROM_STOP.exec(css);
+	assert.ok(rampFrom, "the scroll-linked ramp's from-stop is present");
+	assert.equal(
+		rampFrom[1],
+		"0px",
+		"top fade is 0px at oldest end (scrollTop = 0)",
+	);
+	const rampTo = RAMP_TO_STOP.exec(css);
+	assert.ok(rampTo, "the scroll-linked ramp's to-stop is present");
+	assert.equal(rampTo[1], depth, "the ramp's depth");
 	const fallback = FALLBACK_STOP.exec(css);
 	assert.ok(fallback, "the no-timeline fallback's mask stop is present");
 	assert.equal(fallback[1], depth, "the fallback's depth");
 	const range = RANGE_OFFSET.exec(css);
 	assert.ok(range, "the ramp's range offset is present");
 	assert.equal(range[1], depth, "the range offset");
+	const bottomRange = BOTTOM_RANGE.exec(css);
+	assert.ok(bottomRange, "workspace/child bottom fade range is present");
+	assert.equal(bottomRange[1], depth);
+	assert.equal(bottomRange[2], depth);
+	const bottomKf = BOTTOM_KEYFRAMES.exec(css);
+	assert.ok(bottomKf, "workspace/child bottom fade keyframes are present");
+	assert.equal(bottomKf[1], depth);
 });
 
 test("the registered property's inert default is zero, not the depth", () => {
