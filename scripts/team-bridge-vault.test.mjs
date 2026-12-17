@@ -515,14 +515,72 @@ test("DesktopVaultApi strips unexpected secret fields and TeamBridgeApi.send for
 
 /* -------------------------------------------------- VAULT CREDENTIAL PILL */
 
-async function focusDetails(button) {
-	await act(async () => button.focus());
+const paint = () =>
+	act(async () => {
+		await new Promise(requestAnimationFrame);
+	});
+
+async function focusDetails(button, beforePaint) {
+	act(() => button.focus());
+	beforePaint?.();
+	await paint();
 	const description = document.getElementById(
 		button.getAttribute("aria-describedby"),
 	);
 	assert.equal(description?.getAttribute("role"), "tooltip");
 	return description.textContent;
 }
+
+test("Tab onto an offscreen Vault pill keeps its details through focus scroll only", async (t) => {
+	const name = "Staging deploy token for the continuous integration runner";
+	const view = await mount(
+		React.createElement(m.VaultCredentialPill, {
+			vaultId: VAULT_A,
+			itemId: ITEM_1,
+			now: () => FIXED_NOW,
+			fetchStatus: async () => ({
+				state: "available",
+				name,
+				kind: "token",
+				expires_at: "2026-12-01T15:00:00Z",
+			}),
+		}),
+	);
+	t.after(view.unmount);
+	const button = view.host.querySelector("button");
+	// JSDOM has no layout or Tab default action. Replay Chromium's order:
+	// focus, then the scroll of the ancestor revealing the button, then paint.
+	const scroll = () =>
+		act(() => {
+			view.host.dispatchEvent(new Event("scroll"));
+		});
+	const details = await focusDetails(button, scroll);
+	assert.equal(document.activeElement, button);
+	assert.ok(details.includes(name));
+	assert.ok(details.includes("Token · Expires in 3 hours"));
+	scroll();
+	await paint();
+	assert.equal(button.hasAttribute("aria-describedby"), false);
+	assert.equal(document.querySelector('[role="tooltip"]'), null);
+
+	// A dismissal before the frame must not let a deferred open escape.
+	for (const dismiss of [
+		() => button.blur(),
+		() =>
+			button.dispatchEvent(
+				new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+			),
+		() => button.click(),
+	]) {
+		act(() => {
+			button.blur();
+			button.focus();
+			dismiss();
+		});
+		await paint();
+		assert.equal(document.querySelector('[role="tooltip"]'), null);
+	}
+});
 
 test("VaultCredentialPill renders all 7 states (6 VAULT.md §10.2 states plus paused), external deep links, and strips secrets", async () => {
 	const deepLink = `https://console.radienthq.com/dashboard/vaults/${VAULT_A}/items/${ITEM_1}`;

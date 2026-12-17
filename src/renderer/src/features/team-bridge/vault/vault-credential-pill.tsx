@@ -5,7 +5,7 @@ import {
 	vaultErrorStatus,
 } from "@shared/api/local-operator/vault-api";
 import { Badge } from "@shared/components/ui/badge";
-import { Button } from "@shared/components/ui/button";
+import { Button, type ButtonProps } from "@shared/components/ui/button";
 import { Tooltip } from "@shared/components/ui/tooltip";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
@@ -27,6 +27,7 @@ import {
 	type FC,
 	type FocusEvent,
 	type KeyboardEvent,
+	forwardRef,
 	useCallback,
 	useEffect,
 	useRef,
@@ -126,6 +127,52 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = (props) => (
 		{...props}
 	/>
 );
+
+// Radix injects its focus handler into the trigger. Tab can scroll a clipped
+// pill into view *after* focus; mounting the tooltip immediately makes Radix
+// mistake that scroll for a dismissal. Hand off keyboard focus after the
+// browser's scroll step, leaving hover and later scrolls entirely to Radix.
+const PillTrigger = forwardRef<HTMLButtonElement, ButtonProps>((props, ref) => {
+	const pending = useRef<number | null>(null);
+	const cancel = useCallback(() => {
+		if (pending.current !== null) cancelAnimationFrame(pending.current);
+		pending.current = null;
+	}, []);
+	useEffect(() => cancel, [cancel]);
+	return (
+		<Button
+			{...props}
+			ref={ref}
+			onFocus={(event) => {
+				cancel();
+				const button = event.currentTarget;
+				if (!button.matches(":focus-visible")) {
+					props.onFocus?.(event);
+					return;
+				}
+				pending.current = requestAnimationFrame(() => {
+					pending.current = null;
+					if (button.ownerDocument.activeElement === button) {
+						props.onFocus?.(event);
+					}
+				});
+			}}
+			onBlur={(event) => {
+				cancel();
+				props.onBlur?.(event);
+			}}
+			onKeyDown={(event) => {
+				if (event.key === "Escape") cancel();
+				props.onKeyDown?.(event);
+			}}
+			onClick={(event) => {
+				cancel();
+				props.onClick?.(event);
+			}}
+		/>
+	);
+});
+PillTrigger.displayName = "PillTrigger";
 
 const ScopedVaultCredentialPill: FC<VaultCredentialPillProps> = ({
 	vaultId,
@@ -895,7 +942,7 @@ const ScopedVaultCredentialPill: FC<VaultCredentialPillProps> = ({
 				</span>
 			}
 		>
-			<Button
+			<PillTrigger
 				type="button"
 				size="sm"
 				variant="tonal"
@@ -921,7 +968,7 @@ const ScopedVaultCredentialPill: FC<VaultCredentialPillProps> = ({
 					{label}
 				</bdi>
 				<ExternalLink aria-hidden="true" className="text-ink-muted" />
-			</Button>
+			</PillTrigger>
 		</Tooltip>
 	);
 };
