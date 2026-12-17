@@ -2151,6 +2151,10 @@ const api = {
 			ipcRenderer.invoke(COMPUTER_IPC_CHANNELS.approveAndGuide, request ?? {}),
 		getBlocklist: (): Promise<ComputerBlocklistSnapshot> =>
 			ipcRenderer.invoke(COMPUTER_IPC_CHANNELS.blocklistGet),
+		resetBlocklist: (revision: string): Promise<boolean> =>
+			ipcRenderer.invoke(COMPUTER_IPC_CHANNELS.blocklistReset, revision),
+		showBlocklistFolder: (): Promise<boolean> =>
+			ipcRenderer.invoke(COMPUTER_IPC_CHANNELS.blocklistFolder),
 		addBlockedApp: (appId: string): Promise<ComputerBlocklistMutationResult> =>
 			ipcRenderer.invoke(COMPUTER_IPC_CHANNELS.blocklistAdd, appId),
 		removeBlockedApp: (

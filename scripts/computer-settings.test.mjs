@@ -79,7 +79,9 @@ async function loadBundle() {
 			'import { createElement as h } from "react";',
 			'export const Badge = ({ children, variant, ...rest }) => h("span", { "data-variant": variant, ...rest }, children);',
 			'export const Button = ({ children, variant, size, type = "button", ...rest }) => h("button", { type, "data-variant": variant, "data-size": size, ...rest }, children);',
-			'export const Input = (props) => h("input", props);',
+			'import {forwardRef} from "react"; export const Input = forwardRef((props,ref) => h("input", {...props,ref}));',
+			'export const Table = (props) => h("table", props);',
+			'export const Disclosure = ({summary,open,onOpenChange,children}) => h("div",null,h("button",{type:"button","data-test-disclosure":"",onClick:()=>onOpenChange(!open)},summary),open && children);',
 			'export const Label = ({ children, ...rest }) => h("label", rest, children);',
 			'export const Switch = ({ checked, onCheckedChange, ...rest }) => h("button", { type: "button", role: "switch", "aria-checked": Boolean(checked), onClick: () => onCheckedChange?.(!checked), ...rest });',
 		].join("\n"),
@@ -113,6 +115,7 @@ async function loadBundle() {
 		jsx: "automatic",
 		packages: "external",
 		alias: {
+			"@shared/components/ui/disclosure": uiStub,
 			"@shared/components/ui": uiStub,
 			"@shared/i18n/use-locale": useLocaleStub,
 			"@shared/i18n": join(REPO_ROOT, "src/i18n"),
@@ -144,6 +147,16 @@ async function mountSection(apiOverrides = {}) {
 		{ appId: "com.apple.Safari", name: "Safari", running: false },
 		{ appId: "com.apple.Terminal", name: "Terminal", running: false },
 		{ appId: "com.1password.1password", name: "1Password", running: true },
+		{
+			appId: "com.apple.keychainaccess",
+			name: "Keychain Access",
+			running: false,
+		},
+		{
+			appId: "com.apple.systempreferences",
+			name: "System Settings",
+			running: false,
+		},
 	];
 	const addCalls = [];
 	const removeCalls = [];
@@ -269,185 +282,152 @@ test("ComputerSettingsSection: renders search annotations, OS permissions card, 
 			null,
 		);
 
-		// Empty state copy explains blanket access.
-		const empty = view.container.querySelector(
-			"[data-computer-blocklist-empty]",
+		assert.ok(
+			view.container
+				.querySelector("[data-computer-blocklist-empty]")
+				.textContent.includes("blocked any apps"),
 		);
-		assert.ok(empty?.textContent.includes("No apps are blocked yet"));
-
-		// Hard-denied app (1Password) MUST be filtered out of suggestions.
 		assert.equal(
-			view.container.querySelector(
-				'[data-computer-blocklist-suggestion="com.1password.1password"]',
-			),
+			view.container.querySelector("[data-computer-blocklist-suggestion]"),
 			null,
 		);
-		// Running Slack suggestion shows Running badge and dir="ltr" bundle ID.
-		const slackSuggestion = view.container.querySelector(
-			'[data-computer-blocklist-suggestion="com.tinyspeck.slackmacgap"]',
-		);
-		assert.ok(slackSuggestion);
-		assert.ok(slackSuggestion.textContent.includes("Running"));
 		assert.equal(
-			slackSuggestion.querySelector('[dir="ltr"]')?.textContent,
-			"com.tinyspeck.slackmacgap",
+			view.container.querySelector("[data-computer-permission-os-subtitle]"),
+			null,
 		);
-
+		assert.ok(permCard.textContent.includes("Grant system permissions once"));
 		// Always protected callout is present and lists protected categories.
 		const protectedNote = view.container.querySelector(
 			"[data-computer-blocklist-protected]",
 		);
 		assert.ok(protectedNote?.textContent.includes("Always protected"));
-		assert.ok(protectedNote?.textContent.includes("Password managers"));
-		assert.ok(protectedNote?.textContent.includes("System Settings"));
+		assert.ok(protectedNote?.textContent.includes("1Password"));
+		assert.ok(protectedNote?.textContent.includes("system settings"));
 	} finally {
 		await view.unmount();
 	}
 });
 
-test("ComputerSettingsSection: search filter, suggestion block, custom ID add, exact-name add, hard-denied refusal, and remove", async () => {
+test("ComputerSettingsSection: only exact or picked apps can be blocked, including keyboard focus and feedback", async () => {
 	const view = await mountSection();
+	const get = (selector) => view.container.querySelector(selector);
+	const input = get("[data-computer-blocklist-input]");
+	const type = async (value) => act(async () => setInputValue(input, value));
+	const submit = async () =>
+		act(async () => {
+			input.form.dispatchEvent(
+				new domWindow.Event("submit", { bubbles: true, cancelable: true }),
+			);
+		});
 	try {
-		const input = view.container.querySelector(
-			"[data-computer-blocklist-input]",
-		);
-		const form = view.container.querySelector("[data-computer-blocklist-form]");
-		assert.ok(input && form);
-
-		// 1. Click Block on Slack suggestion -> adds immediately and renders in blocked list with friendly name.
-		const slackPickBtn = view.container.querySelector(
-			'[data-computer-blocklist-pick="com.tinyspeck.slackmacgap"]',
-		);
-		assert.ok(slackPickBtn);
-		await act(async () => {
-			slackPickBtn.click();
-			await Promise.resolve();
-		});
-		assert.deepEqual(view.addCalls, ["com.tinyspeck.slackmacgap"]);
-		assert.equal(
-			view.container.querySelector("[data-computer-blocklist-empty]"),
-			null,
-		);
-		const slackItem = view.container.querySelector(
-			'[data-computer-blocklist-item="com.tinyspeck.slackmacgap"]',
-		);
-		assert.ok(slackItem?.textContent.includes("Slack"));
-		assert.ok(slackItem?.textContent.includes("com.tinyspeck.slackmacgap"));
-
-		// 2. Search for "slack" -> shows Slack with "Already blocked" badge and disables form submit.
-		await act(async () => {
-			setInputValue(input, "Slack");
-			await Promise.resolve();
-		});
-		const slackMatch = view.container.querySelector(
-			'[data-computer-blocklist-suggestion="com.tinyspeck.slackmacgap"]',
-		);
-		assert.ok(slackMatch?.textContent.includes("Already blocked"));
-		const addButton = view.container.querySelector(
-			"[data-computer-blocklist-add]",
-		);
-		assert.equal(
-			addButton?.disabled,
-			true,
-			"typing the display name of an already-blocked app must disable Block",
-		);
-
-		// 3. Search for exact display name "Safari" and submit form -> resolves to bundle ID com.apple.safari and clears input.
-		await act(async () => {
-			setInputValue(input, "Safari");
-			await Promise.resolve();
-		});
-		await act(async () => {
-			form.dispatchEvent(
-				new domWindow.Event("submit", { bubbles: true, cancelable: true }),
+		assert.equal(input.getAttribute("aria-expanded"), "false");
+		for (const text of [
+			"my banking app",
+			"sa",
+			"unknown.app",
+			"1Password",
+			"Keychain Access",
+			"System Settings",
+		]) {
+			await type(text);
+			await submit();
+			assert.deepEqual(view.addCalls, []);
+			if (["1Password", "Keychain Access", "System Settings"].includes(text)) {
+				assert.ok(
+					get("[data-computer-blocklist-suggestion]").textContent.includes(
+						"Always protected",
+					),
+				);
+				assert.equal(get("[data-computer-blocklist-pick]"), null);
+			}
+		}
+		await type("sl");
+		assert.equal(input.getAttribute("aria-expanded"), "true");
+		const pressEscape = () =>
+			input.dispatchEvent(
+				new domWindow.KeyboardEvent("keydown", {
+					key: "Escape",
+					bubbles: true,
+					cancelable: true,
+				}),
 			);
-			await Promise.resolve();
+		await act(async () => {
+			assert.equal(pressEscape(), false);
 		});
-		assert.deepEqual(view.addCalls, [
-			"com.tinyspeck.slackmacgap",
-			"com.apple.safari",
-		]);
 		assert.equal(input.value, "");
+		assert.equal(pressEscape(), true);
+		await type("sl");
 		assert.ok(
-			view.container.querySelector(
-				'[data-computer-blocklist-item="com.apple.safari"]',
+			get("[data-computer-blocklist-suggestion]").textContent.includes(
+				"Running",
 			),
 		);
-
-		// 4. Search non-matching custom app ID -> shows no_matches hint, submits custom ID directly.
-		await act(async () => {
-			setInputValue(input, "org.custom.FinanceApp");
-			await Promise.resolve();
-		});
-		assert.ok(
-			view.container
-				.querySelector("[data-computer-blocklist-no-matches]")
-				?.textContent.includes("No matching apps found"),
-		);
-		await act(async () => {
-			form.dispatchEvent(
-				new domWindow.Event("submit", { bubbles: true, cancelable: true }),
-			);
-			await Promise.resolve();
-		});
-		assert.deepEqual(view.addCalls, [
-			"com.tinyspeck.slackmacgap",
-			"com.apple.safari",
-			"org.custom.financeapp",
-		]);
-		assert.ok(
-			view.container.querySelector(
-				'[data-computer-blocklist-item="org.custom.financeapp"]',
-			),
-		);
-
-		// 5. Submitting a hard-denied app ID shows localized protected error and does NOT call IPC.
-		await act(async () => {
-			setInputValue(input, "com.apple.systempreferences");
-			await Promise.resolve();
-		});
-		await act(async () => {
-			form.dispatchEvent(
-				new domWindow.Event("submit", { bubbles: true, cancelable: true }),
-			);
-			await Promise.resolve();
-		});
-		assert.equal(view.addCalls.length, 3);
-		const hardErr = view.container.querySelector(
-			"[data-computer-blocklist-error]",
-		);
-		assert.equal(hardErr?.getAttribute("role"), "alert");
-		assert.ok(hardErr?.textContent.includes("always protected"));
-
-		// Typing clears the error banner.
-		await act(async () => {
-			setInputValue(input, "");
-			await Promise.resolve();
-		});
+		await act(async () => get("[data-computer-blocklist-pick]").click());
+		assert.equal(input.value, "");
+		assert.equal(get("[data-computer-blocklist-count]").textContent, "1");
 		assert.equal(
-			view.container.querySelector("[data-computer-blocklist-error]"),
+			get("[data-computer-blocklist-status]").textContent,
+			"Slack blocked",
+		);
+		assert.equal(
+			get("[data-computer-blocklist-item]").querySelector('[dir="ltr"]'),
 			null,
 		);
-
-		// 6. Remove all blocked items one by one -> returns to empty state.
+		await type("Slack");
+		await submit();
+		assert.ok(
+			get("[data-computer-blocklist-suggestion]").textContent.includes(
+				"Already blocked",
+			),
+		);
+		assert.deepEqual(view.addCalls, ["com.tinyspeck.slackmacgap"]);
+		const remove = get("[data-computer-blocklist-remove]");
+		remove.focus();
+		await act(async () => remove.click());
+		assert.ok(
+			domWindow.document.activeElement === input,
+			"focus returns to search after unblock",
+		);
+		assert.equal(
+			get("[data-computer-blocklist-status]").textContent,
+			"Slack unblocked",
+		);
+		assert.equal(get("[data-computer-blocklist-custom]"), null);
+		await act(async () => get("[data-test-disclosure]").click());
+		const custom = get("[data-computer-blocklist-custom]");
 		for (const id of [
-			"com.apple.safari",
-			"com.tinyspeck.slackmacgap",
+			"my banking app",
+			"sa",
+			"com.foo\u200b.bar",
+			"1password.exe",
 			"org.custom.financeapp",
 		]) {
-			const removeBtn = view.container.querySelector(
-				`[data-computer-blocklist-remove="${id}"]`,
-			);
-			assert.ok(removeBtn, `remove button for ${id} must render`);
+			await act(async () => setInputValue(custom, id));
 			await act(async () => {
-				removeBtn.click();
-				await Promise.resolve();
+				custom.form.dispatchEvent(
+					new domWindow.Event("submit", { bubbles: true, cancelable: true }),
+				);
 			});
 		}
-		assert.equal(view.removeCalls.length, 3);
+		assert.deepEqual(view.addCalls, [
+			"com.tinyspeck.slackmacgap",
+			"org.custom.financeapp",
+		]);
+		assert.equal(get('bdi[dir="ltr"]').textContent, "org.custom.financeapp");
 		assert.ok(
-			view.container.querySelector("[data-computer-blocklist-empty]"),
-			"empty state must reappear after removing all blocked apps",
+			get("[data-computer-blocklist-item]").textContent.includes(
+				"App not found",
+			),
+		);
+		assert.equal(
+			mod.findAppByExactName(
+				[
+					{ name: "mail", appId: "a" },
+					{ name: "Mail", appId: "b" },
+				],
+				"Mail",
+			),
+			undefined,
 		);
 	} finally {
 		await view.unmount();
@@ -510,6 +490,12 @@ test("ComputerSettingsSection: a display name with an invisible mark matches wha
 			null,
 		);
 
+		assert.equal(
+			view.container
+				.querySelector("[data-computer-blocklist-pick]")
+				.getAttribute("aria-label"),
+			"Block WhatsApp",
+		);
 		// Exact name, typed: Block resolves to the bundle id.
 		await submit("WhatsApp");
 		assert.deepEqual(view.addCalls, [WHATSAPP]);
@@ -530,7 +516,7 @@ test("ComputerSettingsSection: a display name with an invisible mark matches wha
 		);
 
 		// Free text that is not an app's name and breaks the id rule is refused
-		// in the form: the invalid-id message, and no IPC call.
+		// by the picker: no matching app and no IPC call.
 		for (const forbidden of [
 			"\u200eSignal",
 			"com.foo\u200b.bar",
@@ -538,10 +524,8 @@ test("ComputerSettingsSection: a display name with an invisible mark matches wha
 		]) {
 			await submit(forbidden);
 			assert.equal(view.addCalls.length, 2, JSON.stringify(forbidden));
-			assert.equal(
-				view.container.querySelector("[data-computer-blocklist-error]")
-					?.textContent,
-				"Enter a valid application identifier.",
+			assert.ok(
+				view.container.querySelector("[data-computer-blocklist-no-matches]"),
 			);
 		}
 	} finally {
@@ -573,12 +557,22 @@ test("ComputerSettingsSection: a display name with an invisible mark matches wha
 		assert.ok(
 			repairView.container
 				.querySelector("[data-computer-blocklist-error]")
-				?.textContent.includes("paused for safety"),
+				?.textContent.includes("access is paused"),
 		);
 		const removeBtn = repairView.container.querySelector(
 			`[data-computer-blocklist-remove="${STORED}"]`,
 		);
 		assert.ok(removeBtn, "the malformed entry has its own Remove button");
+		assert.match(repairView.container.textContent, /Invalid entry/);
+		assert.equal(
+			repairView.container.querySelector(
+				'[data-computer-blocklist-remove="com.apple.safari"]',
+			).disabled,
+			true,
+		);
+		assert.ok(
+			!repairView.container.querySelector("[data-computer-permission-ready]"),
+		);
 		await act(async () => {
 			removeBtn.click();
 			await Promise.resolve();
@@ -600,6 +594,55 @@ test("ComputerSettingsSection: a display name with an invisible mark matches wha
 	}
 });
 
+test("ComputerSettingsSection: failed load retries; policy failure persists without ready, empty or automatic reset", async () => {
+	let reads = 0;
+	const resets = [];
+	const base = { blockedApps: [], availableApps: [], hardDeniedApps: [] };
+	const view = await mountSection({
+		permissions: { accessibility: "granted", screen_recording: "denied" },
+		computerApi: {
+			getBlocklist: async () => {
+				reads++;
+				if (reads === 1) throw new Error("unavailable");
+				return reads === 2
+					? { ...base, error: "policy_denied", resetRevision: "r1" }
+					: base;
+			},
+			resetBlocklist: async (revision) => {
+				resets.push(revision);
+				return true;
+			},
+		},
+	});
+	const get = (selector) => view.container.querySelector(selector);
+	try {
+		assert.match(get('[role="alert"]').textContent, /Could not load/);
+		assert.ok(!get("[data-computer-blocklist-empty]"));
+		await act(async () => get("[data-computer-blocklist-retry]").click());
+		assert.match(get('[role="alert"]').textContent, /access is paused/);
+		assert.ok(!get("[data-computer-permission-ready]"));
+		assert.ok(!get("[data-computer-blocklist-empty]"));
+		assert.ok(!get("[data-computer-blocklist-input]"));
+		await act(async () => get("[data-computer-blocklist-reset]").click());
+		assert.deepEqual(resets, []);
+		assert.ok(view.container.textContent.includes("backup"));
+		await act(async () => get("[data-computer-blocklist-confirm]").click());
+		assert.deepEqual(resets, ["r1"]);
+		assert.ok(get("[data-computer-blocklist-empty]"));
+		assert.ok(!get('[role="alert"]'));
+		assert.ok(
+			!view.container.textContent.includes("Grant system permissions once"),
+		);
+		assert.ok(
+			view.container.textContent.includes("Screen Recording is optional"),
+		);
+		assert.ok(get("[data-computer-permission-screenshots]"));
+		assert.ok(!get("[data-computer-permission-cta]"));
+	} finally {
+		await view.unmount();
+	}
+});
+
 test("ComputerSettingsSection: surfaces corrupt policy and save errors via role=alert", async () => {
 	const corruptView = await mountSection({
 		getBlocklistError: "policy_corrupt",
@@ -609,7 +652,7 @@ test("ComputerSettingsSection: surfaces corrupt policy and save errors via role=
 			"[data-computer-blocklist-error]",
 		);
 		assert.equal(err?.getAttribute("role"), "alert");
-		assert.ok(err?.textContent.includes("paused for safety"));
+		assert.ok(err?.textContent.includes("access is paused"));
 	} finally {
 		await corruptView.unmount();
 	}
@@ -622,6 +665,12 @@ test("ComputerSettingsSection: surfaces corrupt policy and save errors via role=
 		},
 	});
 	try {
+		await act(async () =>
+			setInputValue(
+				saveFailView.container.querySelector("[data-computer-blocklist-input]"),
+				"sa",
+			),
+		);
 		const pickBtn = saveFailView.container.querySelector(
 			'[data-computer-blocklist-pick="com.apple.safari"]',
 		);
@@ -633,7 +682,7 @@ test("ComputerSettingsSection: surfaces corrupt policy and save errors via role=
 		const err = saveFailView.container.querySelector(
 			"[data-computer-blocklist-error]",
 		);
-		assert.ok(err?.textContent.includes("Could not update the blocked apps"));
+		assert.ok(err?.textContent.includes("Could not update your blocked apps"));
 	} finally {
 		await saveFailView.unmount();
 	}
@@ -690,7 +739,9 @@ test("ComputerShortcutGroup links to Settings -> Computer and app.tsx routes per
 			"[data-computer-shortcuts-permissions-link]",
 		);
 		assert.ok(link, "Shortcuts group must link to Settings -> Computer");
-		assert.equal(link.textContent, "Open computer permissions");
+		assert.equal(link.textContent, "Open Computer settings");
+		assert.ok(link.classList.contains("min-h-6"));
+		assert.ok(link.classList.contains("underline"));
 		await act(async () => {
 			link.click();
 			await Promise.resolve();

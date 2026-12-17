@@ -59,6 +59,8 @@ export const COMPUTER_IPC_CHANNELS = {
 	blocklistGet: "computer:blocklist-get",
 	blocklistAdd: "computer:blocklist-add",
 	blocklistRemove: "computer:blocklist-remove",
+	blocklistReset: "computer:blocklist-reset",
+	blocklistFolder: "computer:blocklist-folder",
 	voiceToggle: "computer:voice-toggle",
 	voiceSample: "computer:voice-sample",
 	voiceLockNotice: "computer:voice-lock-notice",
@@ -213,6 +215,8 @@ export interface ComputerBlocklistSnapshot {
 	blockedApps: string[];
 	availableApps: ComputerAppEntry[];
 	hardDeniedApps: string[];
+	/** Only present for a readable, corrupt regular file. Binds confirmation to that revision. */
+	resetRevision?: string;
 	error?: string;
 }
 
@@ -242,6 +246,16 @@ export const COMPUTER_HARD_DENIED_APP_IDS: readonly string[] = [
 	"com.local-operator.computer.hotkey-helper",
 	"local-operator-computer",
 	"local-operator-computer.exe",
+	"localoperatorcomputer",
+	"local operator computer",
+	"com.1password.1password",
+	"com.agilebits.onepassword7",
+	"com.agilebits.onepassword-osx",
+	"com.bitwarden.desktop",
+	"com.lastpass.lastpass",
+	"com.dashlane.dashlane",
+	"com.dashlane.dashlanephonefinal",
+	"org.keepassxc.keepassxc",
 	"com.apple.securityagent",
 	"com.apple.localauthentication.uiagent",
 	"com.apple.localauthenticationremoteservice",
@@ -287,6 +301,12 @@ export const COMPUTER_HARD_DENIED_APP_IDS: readonly string[] = [
 	"winlogon.exe",
 	"securesystem",
 	"microsoft.windows.sechealthui",
+	"microsoft.windows.secureassessmentbrowser",
+	"org.freedesktop.policykit",
+	"cinnamon-polkit-agent",
+	"ssh-askpass",
+	"pinentry-gtk",
+	"pinentry-curses",
 	"polkit-gnome-authentication-agent-1",
 	"polkit-kde-authentication-agent-1",
 	"polkit-mate-authentication-agent-1",
@@ -323,6 +343,10 @@ function getHardDeniedExactSet(): ReadonlySet<string> {
 
 export const COMPUTER_HARD_DENIED_PREFIXES: readonly string[] = [
 	"com.apple.securityagent.",
+	"com.apple.security.",
+	"com.apple.tcc.",
+	"org.freedesktop.policykit.",
+	"pinentry-",
 	"com.apple.localauthentication.",
 	"com.apple.coreauthui.",
 	"com.1password.",
@@ -913,8 +937,7 @@ function readBoundedPermissionList(
  * Strictly validate and project a bounded `computer` tool error receipt
  * carrying `permission_handoff` (`kind === "computer_permission_required"`).
  *
- * Rejects non-error receipts (`ok: true`), non-approvable refusals
- * (`hard_denied_surface`, `requires_approval: false`, generic error codes),
+ * Rejects non-error receipts (`ok: true`), errors other than missing system permissions,
  * invalid reasons, malformed/oversized strings, and payloads over 4 KiB.
  * Returns ONLY the projected allowlisted fields so arbitrary wire fields never
  * enter the transcript record.
@@ -944,15 +967,6 @@ export function sanitizeComputerPermissionHandoffDetails(
 			return null;
 		}
 	}
-	if (
-		container.details &&
-		typeof container.details === "object" &&
-		!Array.isArray(container.details) &&
-		(container.details as Record<string, unknown>).requires_approval === false
-	) {
-		return null;
-	}
-
 	const rawHandoff = container.permission_handoff;
 	if (
 		!rawHandoff ||

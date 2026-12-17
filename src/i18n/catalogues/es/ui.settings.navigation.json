@@ -28,6 +28,8 @@
 	"ui.settings.navigation.settings_dialog.panel.models.label": "Modelos",
 	"ui.settings.navigation.settings_dialog.panel.models.description": "El modelo predeterminado de las conversaciones nuevas y los proveedores en los que inician sesión tus agentes.",
 	"ui.settings.navigation.settings_dialog.panel.advanced.label": "Avanzado",
+	"ui.settings.navigation.settings_dialog.panel.computer.label": "Equipo",
+	"ui.settings.navigation.settings_dialog.panel.computer.description": "Gestiona los permisos del sistema y elige qué apps bloquear.",
 	"ui.settings.navigation.settings_dialog.panel.about.label": "Acerca de",
 	"ui.settings.navigation.settings_dialog.panel.about.description": "Actualizaciones de la app y detalles de esta instalación.",
 	"ui.settings.navigation.settings_dialog.group.models_agents": "Modelos y agentes",

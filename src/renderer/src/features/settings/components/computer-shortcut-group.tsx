@@ -727,7 +727,7 @@ export const ComputerShortcutGroup: FC = () => {
 				<Button
 					variant="link"
 					size="sm"
-					className="h-auto px-0 text-meta text-ink-muted hover:text-ink"
+					className="min-h-6 px-0 text-meta underline underline-offset-4"
 					data-computer-shortcuts-permissions-link=""
 					onClick={() => {
 						openSettings({ panel: "computer" });

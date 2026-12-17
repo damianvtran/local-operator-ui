@@ -991,6 +991,8 @@ declare global {
 					request?: ComputerApproveAndGuideRequest,
 				) => Promise<ComputerApproveAndGuideResponse>;
 				getBlocklist: () => Promise<ComputerBlocklistSnapshot>;
+				resetBlocklist: (revision: string) => Promise<boolean>;
+				showBlocklistFolder: () => Promise<boolean>;
 				addBlockedApp: (
 					appId: string,
 				) => Promise<ComputerBlocklistMutationResult>;

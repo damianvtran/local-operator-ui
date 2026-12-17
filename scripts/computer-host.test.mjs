@@ -14,6 +14,7 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	readdirSync,
 	rmSync,
 	statSync,
 	symlinkSync,
@@ -4319,7 +4320,7 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 			assert.equal(
 				(rendererMod.resolvePermissionCardError(res3) ?? "")
 					.toLowerCase()
-					.includes("blocked for safety"),
+					.includes("protected for your safety"),
 				true,
 			);
 		});
@@ -4878,7 +4879,7 @@ test("Blanket access blocklist IPC, local v2 policy file (legacy denied_apps com
 				);
 			};
 
-			// Installed apps: normal app, Utilities app, and two hard-denied apps that MUST be excluded.
+			// Installed apps: normal app, Utilities app, and two protected apps that must be searchable.
 			makePlistBundle("Safari.app", "com.apple.Safari", "Safari");
 			makePlistBundle(
 				"Utilities/Terminal.app",
@@ -5132,7 +5133,18 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 			const removeHandler = ipcHandlers.get(
 				shared.COMPUTER_IPC_CHANNELS.blocklistRemove,
 			);
-			assert.ok(getHandler && addHandler && removeHandler);
+			const reset = ipcHandlers.get(
+				shared.COMPUTER_IPC_CHANNELS.blocklistReset,
+			);
+			const folder = ipcHandlers.get(
+				shared.COMPUTER_IPC_CHANNELS.blocklistFolder,
+			);
+			assert.ok(getHandler && addHandler && removeHandler && reset && folder);
+			await assert.rejects(
+				() => reset({ trusted: false }, "bad"),
+				RE_NOT_AUTHORIZED,
+			);
+			await assert.rejects(() => folder({ trusted: false }), RE_NOT_AUTHORIZED);
 
 			// Untrusted sender MUST be rejected for all three blocklist channels.
 			await assert.rejects(
@@ -5148,15 +5160,26 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 				RE_NOT_AUTHORIZED,
 			);
 
-			// 1. Standalone missing policy file -> empty blocklist + discovered running/installed apps (hard-denied filtered out).
+			// 1. Standalone missing policy file -> empty blocklist + discovered running/installed apps including protected matches.
 			const initial = await getHandler({ trusted: true });
 			assert.deepEqual(initial.blockedApps, []);
 			assert.equal(initial.error, undefined);
 			assert.ok(initial.hardDeniedApps.includes("com.apple.systempreferences"));
-			// Running apps sorted first; Safari upgrades fallback ID name to display name from Info.plist; Utilities Terminal included; 1Password/Keychain/System Settings excluded.
+			// Running apps sorted first; Safari upgrades fallback ID name to display name from Info.plist; Utilities Terminal included; protected apps remain visible.
 			assert.deepEqual(initial.availableApps, [
 				{ appId: "com.apple.Safari", name: "Safari", running: true },
 				{ appId: "com.tinyspeck.slackmacgap", name: "Slack", running: true },
+				{
+					appId: "com.apple.systempreferences",
+					name: "System Settings",
+					running: true,
+				},
+				{ appId: "com.1password.1password", name: "1Password", running: false },
+				{
+					appId: "com.apple.keychainaccess",
+					name: "Keychain Access",
+					running: false,
+				},
 				{ appId: "com.apple.Terminal", name: "Terminal", running: false },
 			]);
 
@@ -5272,6 +5295,31 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 			const corruptAdd = await addHandler({ trusted: true }, "com.apple.Notes");
 			assert.equal(corruptAdd.ok, false);
 			assert.equal(corruptAdd.errorCode, "policy_corrupt");
+			assert.ok(corruptRead.resetRevision);
+			assert.equal(await reset({ trusted: true }, "wrong"), false);
+			assert.equal(readFileSync(policyPath, "utf8"), "{not-valid-json");
+			assert.equal(
+				await reset({ trusted: true }, corruptRead.resetRevision),
+				true,
+			);
+			const backups = readdirSync(configDir).filter((name) =>
+				name.endsWith(".bak"),
+			);
+			assert.equal(backups.length, 1);
+			assert.equal(
+				readFileSync(join(configDir, backups[0]), "utf8"),
+				"{not-valid-json",
+			);
+			if (process.platform !== "win32")
+				assert.equal(statSync(join(configDir, backups[0])).mode & 0o777, 0o600);
+			assert.deepEqual(JSON.parse(readFileSync(policyPath, "utf8")), {
+				version: 2,
+				blocked_apps: [],
+			});
+			assert.equal(
+				await reset({ trusted: true }, corruptRead.resetRevision),
+				false,
+			);
 
 			const outsideTarget = join(dir, "outside-policy.json");
 			writeFileSync(outsideTarget, '{"version":2,"blocked_apps":[]}', "utf8");
@@ -5279,6 +5327,11 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 			symlinkSync(outsideTarget, policyPath);
 			const symlinkRead = await getHandler({ trusted: true });
 			assert.equal(symlinkRead.error, "policy_corrupt");
+			assert.equal(symlinkRead.resetRevision, undefined);
+			assert.equal(
+				await reset({ trusted: true }, corruptRead.resetRevision),
+				false,
+			);
 			const symlinkAdd = await addHandler({ trusted: true }, "com.apple.Notes");
 			assert.equal(symlinkAdd.ok, false);
 			assert.equal(symlinkAdd.errorCode, "policy_corrupt");
@@ -5787,14 +5840,45 @@ test("block list: a forbidden id is never written, and a file that already holds
 			const legacy = await manager.getBlocklist();
 			assert.deepEqual(legacy.blockedApps, ["com.apple.notes", "com.foo\n"]);
 			assert.equal(legacy.error, "policy_corrupt");
-			// Any write from the desktop leaves a file core can read.
-			const added = await manager.addBlockedApp("com.apple.Safari");
-			assert.equal(added.ok, true);
-			assert.deepEqual(JSON.parse(readFileSync(policyPath, "utf8")), {
-				version: 2,
-				blocked_apps: ["com.apple.notes", "com.apple.safari"],
-			});
-
+			// Mutations must not silently discard any invalid rows while offline.
+			assert.equal((await manager.addBlockedApp("com.apple.Safari")).ok, false);
+			assert.equal(
+				(await manager.removeBlockedApp("com.apple.notes")).ok,
+				false,
+			);
+			assert.deepEqual(
+				JSON.parse(readFileSync(policyPath, "utf8")).denied_apps,
+				["com.foo\n", "com.apple.Notes"],
+			);
+			writeFileSync(
+				policyPath,
+				JSON.stringify({
+					blocked_apps: ["Slack.exe", "\u200ebad", "bad\u200b"],
+					denied_apps: ["good"],
+				}),
+			);
+			const one = await manager.removeBlockedApp("\u200ebad");
+			assert.deepEqual(one.blockedApps, ["good", "slack.exe", "bad\u200b"]);
+			assert.equal((await manager.getBlocklist()).error, "policy_corrupt");
+			assert.equal((await manager.removeBlockedApp("bad\u200b")).ok, true);
+			for (const app of ["slack", "C:\\x\\Slack.exe", "good.exe"])
+				assert.equal(
+					host.evaluateLocalComputerAppPolicy(app, env).allowed,
+					false,
+				);
+			for (const raw of [
+				'{"version":3}',
+				'{"version":"2"}',
+				'{"version":2.0}',
+				'{"version":true}',
+				'{"blocked_apps":null}',
+				'{"denied_apps":null}',
+			]) {
+				writeFileSync(policyPath, raw);
+				assert.equal(host.readLocalComputerPolicy(env).ok, false, raw);
+				assert.equal((await manager.addBlockedApp("foo")).ok, false);
+				assert.equal(readFileSync(policyPath, "utf8"), raw);
+			}
 			writeFileSync(
 				policyPath,
 				JSON.stringify({ version: 2, blocked_apps: ["com.apple.safari", 7] }),

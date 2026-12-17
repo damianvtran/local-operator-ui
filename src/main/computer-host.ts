@@ -26,12 +26,16 @@ import {
 	execFileSync,
 	spawn,
 } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
+	constants,
+	closeSync,
 	cpSync,
 	existsSync,
+	fstatSync,
 	lstatSync,
 	mkdirSync,
+	openSync,
 	readFileSync,
 	readdirSync,
 	renameSync,
@@ -72,6 +76,7 @@ import {
 	type ComputerVoiceUtteranceRequest,
 	type ComputerVoiceUtteranceResponse,
 	type ValidateComputerShortcutResult,
+	computerAppIdMatchForms,
 	formatComputerShortcutDisplay,
 	isForbiddenComputerAppId,
 	isHardDeniedComputerApp,
@@ -264,7 +269,7 @@ function normalizeBlocklistArray(rawList: readonly string[]): string[] {
 function parseStoredBlocklistArray(
 	raw: unknown,
 ): { ok: true; list: string[]; malformed: string[] } | { ok: false } {
-	if (raw === undefined || raw === null) {
+	if (raw === undefined) {
 		return { ok: true, list: [], malformed: [] };
 	}
 	if (!Array.isArray(raw)) {
@@ -277,7 +282,7 @@ function parseStoredBlocklistArray(
 			return { ok: false };
 		}
 		if (isForbiddenRawAppId(item)) {
-			if (!malformed.includes(item)) malformed.push(item);
+			malformed.push(item);
 		} else {
 			list.push(item);
 		}
@@ -293,9 +298,6 @@ function parseStoredBlocklistArray(
 function parseBlocklistStringArray(
 	raw: unknown,
 ): { ok: true; list: string[] } | { ok: false } {
-	if (raw === undefined || raw === null) {
-		return { ok: true, list: [] };
-	}
 	if (!Array.isArray(raw)) {
 		return { ok: false };
 	}
@@ -372,7 +374,12 @@ export function evaluateLocalComputerAppPolicy(
 				"Computer-use policy file contains an invalid app entry; remove it in Settings -> Computer.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
 		};
 	}
-	if (local.blockedApps.includes(normalized)) {
+	const forms = new Set(computerAppIdMatchForms(normalized));
+	if (
+		local.blockedApps.some((entry) =>
+			computerAppIdMatchForms(entry).some((form) => forms.has(form)),
+		)
+	) {
 		return {
 			allowed: false,
 			code: "policy_denied",
@@ -385,58 +392,60 @@ export function evaluateLocalComputerAppPolicy(
 type LocalPolicyReadResult =
 	| {
 			ok: true;
-			/** Normalised valid entries, then any `malformedApps` verbatim. */
+			/** Valid IDs followed by repairable entries, which must remain verbatim. */
 			blockedApps: string[];
-			/**
-			 * Stored entries that break the app-id rule, exactly as stored. Core
-			 * refuses every computer-use call while one exists; they are listed so
-			 * `removeBlockedApp` can take them out, and never written back.
-			 */
 			malformedApps: string[];
+			revision: string | null;
 	  }
-	| { ok: false; errorCode: string; errorMessage: string };
+	| {
+			ok: false;
+			errorCode: string;
+			errorMessage: string;
+			resetRevision?: string;
+	  };
 
-/**
- * Read `<config_dir>/computer-use-policy.json` directly as a fallback when the
- * backend relay is unavailable.
- *
- * Contract:
- * - Missing file -> empty blocklist (blanket access for non-hard-denied apps).
- * - Legacy `denied_apps` merged into `blocked_apps`; legacy `grants`/`allowed_apps`/`mode` ignored.
- * - Symlink, non-regular file, or corrupt JSON -> explicit fail-closed error.
- * - An entry that breaks the app-id rule is NOT an error: it is returned in
- *   `malformedApps` (and listed in `blockedApps`) so it can be seen and removed.
- */
-export function readLocalComputerPolicy(
-	env: NodeJS.ProcessEnv = process.env,
-): LocalPolicyReadResult {
-	const filePath = computerPolicyPath(env);
+/** Never follow the policy path or let a FIFO substituted after lstat block main. */
+function readPolicySource(filePath: string) {
 	let stat: ReturnType<typeof lstatSync>;
 	try {
 		stat = lstatSync(filePath);
 	} catch (error) {
-		if ((error as NodeJS.ErrnoException)?.code === "ENOENT") {
-			return { ok: true, blockedApps: [], malformedApps: [] };
-		}
-		return {
-			ok: false,
-			errorCode: "policy_unreadable",
-			errorMessage: "Could not inspect computer-use policy file.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
-		};
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+		throw error;
 	}
-
-	if (stat.isSymbolicLink() || !stat.isFile()) {
-		return {
-			ok: false,
-			errorCode: "policy_corrupt",
-			errorMessage:
-				"Computer-use policy file must be a regular file, not a symbolic link.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
-		};
-	}
-
-	let rawText: string;
+	if (!stat.isFile()) return { regular: false } as const;
+	const fd = openSync(
+		filePath,
+		constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+	);
 	try {
-		rawText = readFileSync(filePath, "utf8");
+		const opened = fstatSync(fd);
+		if (
+			!opened.isFile() ||
+			opened.dev !== stat.dev ||
+			opened.ino !== stat.ino
+		) {
+			return { regular: false } as const;
+		}
+		const bytes = readFileSync(fd);
+		const revision = createHash("sha256")
+			.update(`${opened.dev}:${opened.ino}:`)
+			.update(bytes)
+			.digest("hex");
+		return { regular: true, bytes, revision } as const;
+	} finally {
+		closeSync(fd);
+	}
+}
+
+/** A missing file means an empty list. Unsafe or unreadable paths cannot be reset.
+ * Corrupt regular files can be backed up; individual bad IDs are repaired one at a time. */
+export function readLocalComputerPolicy(
+	env: NodeJS.ProcessEnv = process.env,
+): LocalPolicyReadResult {
+	let source: ReturnType<typeof readPolicySource>;
+	try {
+		source = readPolicySource(computerPolicyPath(env));
 	} catch {
 		return {
 			ok: false,
@@ -444,109 +453,96 @@ export function readLocalComputerPolicy(
 			errorMessage: "Could not read computer-use policy file.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
 		};
 	}
-
+	if (!source)
+		return { ok: true, blockedApps: [], malformedApps: [], revision: null };
+	const corrupt = {
+		ok: false,
+		errorCode: "policy_corrupt",
+		errorMessage: "Invalid computer-use policy file.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+	} as const;
+	if (!source.regular) return corrupt;
+	const repairable = { ...corrupt, resetRevision: source.revision };
 	let parsed: unknown;
 	try {
-		parsed = JSON.parse(rawText);
+		// Core rejects a BOM, invalid UTF-8 and non-integer version tokens.
+		// JSON.parse otherwise silently turns 2.0 / 2e0 into the integer 2.
+		const text = new TextDecoder("utf-8", {
+			fatal: true,
+			ignoreBOM: true,
+		}).decode(source.bytes);
+		parsed = JSON.parse(text, (key, value, context?: { source?: string }) =>
+			key === "version" &&
+			typeof value === "number" &&
+			context?.source &&
+			context.source !== String(value)
+				? null
+				: value,
+		);
 	} catch {
-		return {
-			ok: false,
-			errorCode: "policy_corrupt",
-			errorMessage: "Computer-use policy file contains invalid JSON.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
-		};
+		return repairable;
 	}
-
-	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-		return {
-			ok: false,
-			errorCode: "policy_corrupt",
-			errorMessage: "Computer-use policy file root must be a JSON object.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
-		};
-	}
-
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+		return repairable;
 	const obj = parsed as Record<string, unknown>;
-	const blockedParsed = parseStoredBlocklistArray(obj.blocked_apps);
-	const legacyDeniedParsed = parseStoredBlocklistArray(obj.denied_apps);
-	if (!blockedParsed.ok || !legacyDeniedParsed.ok) {
-		return {
-			ok: false,
-			errorCode: "policy_corrupt",
-			errorMessage:
-				"Computer-use policy blocked_apps must be an array of strings.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
-		};
+	if (
+		obj.version !== undefined &&
+		obj.version !== 1 &&
+		obj.version !== POLICY_VERSION
+	) {
+		// A newer writer may understand protections that this one does not.
+		return typeof obj.version === "number" && obj.version > POLICY_VERSION
+			? corrupt
+			: repairable;
 	}
-
-	const malformedApps = [
-		...new Set([...blockedParsed.malformed, ...legacyDeniedParsed.malformed]),
-	];
+	const blocked = parseStoredBlocklistArray(obj.blocked_apps);
+	const denied = parseStoredBlocklistArray(obj.denied_apps);
+	if (!blocked.ok || !denied.ok) return repairable;
+	const malformedApps = [...blocked.malformed, ...denied.malformed];
 	return {
 		ok: true,
 		blockedApps: [
-			...normalizeBlocklistArray([
-				...blockedParsed.list,
-				...legacyDeniedParsed.list,
-			]),
+			...normalizeBlocklistArray([...blocked.list, ...denied.list]),
 			...malformedApps,
 		],
 		malformedApps,
+		revision: source.revision,
 	};
 }
 
-/**
- * Atomically write `{ version: 2, blocked_apps }` to `<config_dir>/computer-use-policy.json`
- * with mode `0600`. Refuses to write over a symbolic link.
- *
- * Every entry is put through `normalizeBlocklistArray`, which drops anything
- * that breaks the app-id rule, so no write from this process can produce a
- * file core refuses to read: passing a read's `blockedApps` straight back in
- * is how a file with a malformed entry gets repaired. Dropping one changes no
- * decision, because core refuses a target whose id breaks the rule before the
- * block list is ever consulted.
- */
-export function writeLocalComputerPolicy(
+/** Only a targeted repair may retain malformed IDs. All other edits require a
+ * healthy list, and a changed file must be reloaded rather than clobbered. */
+function writeLocalComputerPolicy(
 	env: NodeJS.ProcessEnv,
 	blockedApps: readonly string[],
+	revision: string | null,
+	preservedInvalid: readonly string[] = [],
 ):
 	| { ok: true; blockedApps: string[] }
 	| { ok: false; errorCode: string; errorMessage: string } {
 	const filePath = computerPolicyPath(env);
 	const configDir = dirname(filePath);
-	try {
-		const existing = lstatSync(filePath);
-		if (existing.isSymbolicLink() || !existing.isFile()) {
-			return {
-				ok: false,
-				errorCode: "policy_corrupt",
-				errorMessage:
-					"Refused to write computer-use policy over a symbolic link or non-regular file.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
-			};
-		}
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") {
-			return {
-				ok: false,
-				errorCode: "policy_write_failed",
-				errorMessage: "Could not access computer-use policy file.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
-			};
-		}
-	}
-
-	const normalized = normalizeBlocklistArray(blockedApps);
-	const payload = `${JSON.stringify(
-		{
-			version: POLICY_VERSION,
-			blocked_apps: normalized,
-		},
-		null,
-		2,
-	)}\n`;
-	const tmpPath = join(
-		configDir,
-		`.${POLICY_FILENAME}.tmp.${process.pid}.${randomBytes(6).toString("hex")}`,
-	);
+	const normalized = [
+		...normalizeBlocklistArray(blockedApps),
+		...preservedInvalid,
+	];
+	const payload = `${JSON.stringify({ version: POLICY_VERSION, blocked_apps: normalized }, null, 2)}\n`;
+	const tmpPath = join(configDir, `.${POLICY_FILENAME}.tmp.${randomUUID()}`);
 	try {
 		mkdirSync(configDir, { recursive: true, mode: 0o700 });
-		writeFileSync(tmpPath, payload, { encoding: "utf8", mode: 0o600 });
+		writeFileSync(tmpPath, payload, { flag: "wx", mode: 0o600 });
+		const current = readPolicySource(filePath);
+		if (
+			current
+				? !current.regular || current.revision !== revision
+				: revision !== null
+		) {
+			rmSync(tmpPath, { force: true });
+			return {
+				ok: false,
+				errorCode: "policy_changed",
+				errorMessage: "Computer-use policy changed.",
+			}; // i18n: ignore main-process diagnostic
+		}
 		renameSync(tmpPath, filePath);
 		return { ok: true, blockedApps: normalized };
 	} catch {
@@ -649,11 +645,7 @@ async function readMacAppBundleEntry(
 			(fallbackName || null);
 	}
 
-	if (
-		!bundleId ||
-		isForbiddenRawAppId(bundleId) ||
-		isHardDeniedComputerApp(bundleId)
-	) {
+	if (!bundleId || isForbiddenRawAppId(bundleId)) {
 		return null;
 	}
 	return {
@@ -667,7 +659,7 @@ async function readMacAppBundleEntry(
  * Discover installed macOS `.app` bundles from standard application folders
  * (`/Applications`, `/System/Applications`, `/System/Applications/Utilities`,
  * `~/Applications`), reading `Info.plist` for human-friendly names and bundle
- * IDs while filtering out permanently hard-denied OS/credential apps.
+ * IDs. Protected apps remain discoverable so Settings can explain the refusal.
  */
 export async function discoverInstalledMacApps(
 	dirs: readonly string[],
@@ -2911,7 +2903,7 @@ export class ComputerHostManager {
 					continue;
 				}
 				const rawId = raw.app_id.trim();
-				if (!rawId || isHardDeniedComputerApp(rawId)) continue;
+				if (!rawId) continue;
 				const key = normalizeComputerAppId(rawId);
 				const name =
 					typeof raw?.name === "string" && raw.name.trim()
@@ -2982,12 +2974,14 @@ export class ComputerHostManager {
 		let blockedApps: string[] = [];
 		let hardDeniedApps: string[] = [...COMPUTER_HARD_DENIED_APP_IDS];
 		let error: string | undefined;
+		let resetRevision: string | undefined;
 		// A file with a malformed entry is listed in full AND reported as
 		// `policy_corrupt`: core is refusing every call because of it, and the
 		// list is where the entry gets removed.
 		const applyLocal = (local: LocalPolicyReadResult) => {
 			if (!local.ok) {
 				error = local.errorCode;
+				resetRevision = local.resetRevision;
 				return;
 			}
 			blockedApps = local.blockedApps;
@@ -3046,7 +3040,7 @@ export class ComputerHostManager {
 					// neither list nor remove it; show the file's own contents so the
 					// person can. Any other failure keeps the backend's error as is.
 					const local = readLocalComputerPolicy(this.env);
-					if (local.ok && local.malformedApps.length > 0) {
+					if (!local.ok || local.malformedApps.length > 0) {
 						applyLocal(local);
 					}
 				}
@@ -3065,8 +3059,47 @@ export class ComputerHostManager {
 			blockedApps,
 			availableApps,
 			hardDeniedApps,
+			...(resetRevision ? { resetRevision } : {}),
 			...(error ? { error } : {}),
 		};
+	}
+
+	/** Confirmation is bound to the exact corrupt bytes seen by Settings.
+	 * No path comes from renderer IPC. A failed backup or changed source leaves
+	 * the original in place, and no normal mutation can invoke this path. */
+	resetBlocklist(revision: string): boolean {
+		const policy = readLocalComputerPolicy(this.env);
+		if (policy.ok || !policy.resetRevision || revision !== policy.resetRevision)
+			return false;
+		const path = computerPolicyPath(this.env);
+		try {
+			const source = readPolicySource(path);
+			if (!source?.regular || source.revision !== revision) return false;
+			writeFileSync(`${path}.${randomUUID()}.bak`, source.bytes, {
+				flag: "wx",
+				mode: 0o600,
+				flush: true,
+			});
+			return writeLocalComputerPolicy(this.env, [], revision).ok;
+		} catch {
+			return false;
+		}
+	}
+
+	async showBlocklistFolder(
+		openFolder: ((path: string) => Promise<string>) | undefined,
+	): Promise<boolean> {
+		const path = dirname(computerPolicyPath(this.env));
+		try {
+			// Reveal the containing directory, never open the suspect file or a symlink.
+			return Boolean(
+				openFolder &&
+					lstatSync(path).isDirectory() &&
+					(await openFolder(path)) === "",
+			);
+		} catch {
+			return false;
+		}
 	}
 
 	/**
@@ -3195,10 +3228,18 @@ export class ComputerHostManager {
 				errorMessage: local.errorMessage,
 			};
 		}
-		const saved = writeLocalComputerPolicy(this.env, [
-			...local.blockedApps,
-			normalized,
-		]);
+		if (local.malformedApps.length) {
+			return {
+				ok: false,
+				blockedApps: local.blockedApps,
+				errorCode: "policy_corrupt",
+			};
+		}
+		const saved = writeLocalComputerPolicy(
+			this.env,
+			[...local.blockedApps, normalized],
+			local.revision,
+		);
 		if (!saved.ok) {
 			return {
 				ok: false,
@@ -3226,28 +3267,20 @@ export class ComputerHostManager {
 		const rawStr = String(rawAppId ?? "");
 		if (isForbiddenRawAppId(rawStr)) {
 			const current = readLocalComputerPolicy(this.env);
-			// The repair path. An id that breaks the rule is accepted here for
-			// one purpose only: it is, character for character, an entry already
-			// in the file. The file is rewritten directly even when the backend
-			// is up, because core refuses both this id and this file; the write
-			// drops every malformed entry (see `writeLocalComputerPolicy`), which
-			// is what lets core read the file again.
+			// Core cannot edit a file it rejects. Remove exactly one matching
+			// stored value; keep any other invalid rows verbatim and stay paused.
 			if (current.ok && current.malformedApps.includes(rawStr)) {
-				const saved = writeLocalComputerPolicy(this.env, current.blockedApps);
-				if (!saved.ok) {
-					return {
-						ok: false,
-						blockedApps: current.blockedApps,
-						errorCode: saved.errorCode,
-						errorMessage: saved.errorMessage,
-					};
-				}
-				return {
-					ok: true,
-					blockedApps: saved.blockedApps,
-					errorCode: null,
-					errorMessage: null,
-				};
+				const remaining = [...current.malformedApps];
+				remaining.splice(remaining.indexOf(rawStr), 1);
+				const saved = writeLocalComputerPolicy(
+					this.env,
+					current.blockedApps.filter((id) => !isForbiddenRawAppId(id)),
+					current.revision,
+					remaining,
+				);
+				return saved.ok
+					? saved
+					: { ...saved, blockedApps: current.blockedApps };
 			}
 			return {
 				ok: false,
@@ -3362,10 +3395,17 @@ export class ComputerHostManager {
 				errorMessage: local.errorMessage,
 			};
 		}
+		if (local.malformedApps.length) {
+			return {
+				ok: false,
+				blockedApps: local.blockedApps,
+				errorCode: "policy_corrupt",
+			};
+		}
 		const remaining = local.blockedApps.filter(
 			(item) => normalizeComputerAppId(item) !== normalized,
 		);
-		const saved = writeLocalComputerPolicy(this.env, remaining);
+		const saved = writeLocalComputerPolicy(this.env, remaining, local.revision);
 		if (!saved.ok) {
 			return {
 				ok: false,
@@ -5048,6 +5088,7 @@ export class ComputerHostManager {
 export function registerComputerHostIPC(options: {
 	ipcMain: Electron.IpcMain;
 	manager: ComputerHostManager;
+	openFolder?: (path: string) => Promise<string>;
 	isAuthorizedSender: (event: Electron.IpcMainInvokeEvent) => boolean;
 }): () => void {
 	const { ipcMain, manager, isAuthorizedSender } = options;
@@ -5070,6 +5111,8 @@ export function registerComputerHostIPC(options: {
 		COMPUTER_IPC_CHANNELS.blocklistGet,
 		COMPUTER_IPC_CHANNELS.blocklistAdd,
 		COMPUTER_IPC_CHANNELS.blocklistRemove,
+		COMPUTER_IPC_CHANNELS.blocklistReset,
+		COMPUTER_IPC_CHANNELS.blocklistFolder,
 		COMPUTER_IPC_CHANNELS.voiceToggle,
 		COMPUTER_IPC_CHANNELS.voiceSample,
 		COMPUTER_IPC_CHANNELS.hudShow,
@@ -5129,6 +5172,17 @@ export function registerComputerHostIPC(options: {
 			return await manager.approveAndGuidePermissions(req ?? {});
 		},
 	);
+	ipcMain.handle(
+		COMPUTER_IPC_CHANNELS.blocklistReset,
+		async (event, revision: string) => {
+			assertTrusted(event);
+			return manager.resetBlocklist(revision);
+		},
+	);
+	ipcMain.handle(COMPUTER_IPC_CHANNELS.blocklistFolder, async (event) => {
+		assertTrusted(event);
+		return manager.showBlocklistFolder(options.openFolder);
+	});
 	ipcMain.handle(COMPUTER_IPC_CHANNELS.blocklistGet, async (event) => {
 		assertTrusted(event);
 		return await manager.getBlocklist();

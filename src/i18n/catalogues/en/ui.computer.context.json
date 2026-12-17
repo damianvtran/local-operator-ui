@@ -25,9 +25,9 @@
 		"note": "Shown when the local service is unreachable or returns a 5xx or invalid response while checking OS permissions."
 	},
 	"ui.computer.permissions.guide_unavailable": {
-		"role": "guide fallback status message — computer-use permission handoff card",
-		"tone": "Calm, actionable",
-		"note": "Shown instead of drag instructions when missing OS permissions remain but the settings guide failed to open, paired with the Re-open Settings Guide button. permission = localized OS permission name."
+		"role": "Single error beside the button to reopen the guide",
+		"tone": "Plain, concise, sentence case",
+		"note": "permission = official localized system permission name."
 	},
 	"ui.computer.permissions.name.accessibility": {
 		"role": "permission badge label",
@@ -50,24 +50,39 @@
 		"note": "macOS/OS Screen Recording permission name; use the OS's official localized name."
 	},
 	"ui.computer.permissions.ready_message": {
-		"role": "completion status line — computer-use permission handoff card",
-		"tone": "Calm confirmation",
-		"note": "Shown once all required OS permissions are granted. Keep 'Local Operator Computer' untranslated."
+		"role": "Confirmation that the requested permissions were granted",
+		"tone": "Plain, concise, sentence case",
+		"note": "Keep Local Operator Computer untranslated. This is not a claim that access to any particular app is available."
 	},
 	"ui.computer.permissions.reopen_guide": {
 		"role": "secondary action button/link label",
 		"tone": "Helpful, concise",
 		"note": "Re-opens OS System Settings and the docked drag-to-settings guide while waiting for the user to grant a permission."
 	},
+	"ui.computer.permissions.screenshots_optional": {
+		"role": "Explanation of a separate optional permission",
+		"tone": "Plain, concise, sentence case",
+		"note": "Use the official localized system name for Screen Recording."
+	},
 	"ui.computer.permissions.setup_only": {
 		"role": "primary button label — OS permissions setup",
 		"tone": "Clear, action-oriented",
 		"note": "Opens OS System Settings and the permission setup guide. Sentence case."
 	},
+	"ui.computer.permissions.setup_screenshots": {
+		"role": "Button to request Screen Recording only",
+		"tone": "Plain, concise, sentence case",
+		"note": "Optional, independent of Accessibility."
+	},
 	"ui.computer.permissions.status_granted": {
 		"role": "permission badge state",
 		"tone": "Factual, compact",
 		"note": "Short status label indicating an OS permission is currently granted."
+	},
+	"ui.computer.permissions.status_label": {
+		"role": "Screen reader prefix before a permission status",
+		"tone": "Plain, concise, sentence case",
+		"note": "Followed by Granted, Needed or Waiting."
 	},
 	"ui.computer.permissions.status_missing": {
 		"role": "permission badge state",
@@ -80,9 +95,9 @@
 		"note": "Short badge shown while waiting for the user to finish granting OS permissions in System Settings."
 	},
 	"ui.computer.permissions.subtitle_needs_setup": {
-		"role": "supporting copy under the card heading",
-		"tone": "Helpful, concise",
-		"note": "Explains blanket access once OS permissions are granted, noting blocked apps and protected security screens remain excluded. Keep 'Local Operator Computer' untranslated."
+		"role": "Chat card introduction to system permissions",
+		"tone": "Plain, concise, sentence case",
+		"note": "These are system permissions, not a separate decision for each app."
 	},
 	"ui.computer.permissions.waiting_drag": {
 		"role": "live status instruction while waiting for OS permission grant",
@@ -99,6 +114,16 @@
 		"tone": "Short imperative, sentence case",
 		"note": "Adds the typed or suggested application to the user's computer-use block list."
 	},
+	"ui.computer.settings.blocklist.add_custom_placeholder": {
+		"role": "Placeholder for the app ID field",
+		"tone": "Plain, concise, sentence case",
+		"note": "Only translate “or”. Keep both example IDs unchanged."
+	},
+	"ui.computer.settings.blocklist.add_custom_toggle": {
+		"role": "Disclosure for advanced users",
+		"tone": "Plain, concise, sentence case",
+		"note": "Settings > Computer. Agents cannot use apps on the user’s block list."
+	},
 	"ui.computer.settings.blocklist.already_blocked": {
 		"role": "status badge on a search suggestion that is already in the block list",
 		"tone": "Factual, compact",
@@ -109,20 +134,25 @@
 		"tone": "Plain imperative",
 		"note": "Screen-reader label on a suggestion row's Block button. app = human-readable app name or app ID."
 	},
+	"ui.computer.settings.blocklist.custom_label": {
+		"role": "Label for the advanced text field",
+		"tone": "Plain, concise, sentence case",
+		"note": "An app’s bundle ID or executable name, not its display name."
+	},
 	"ui.computer.settings.blocklist.description": {
 		"role": "subsection description — Settings > Computer > Blocked apps",
 		"tone": "Calm, factual",
 		"note": "Explains what the user-managed block list does and that edits take effect immediately without restarting."
 	},
 	"ui.computer.settings.blocklist.empty": {
-		"role": "empty state message when no user apps are blocked",
-		"tone": "Calm, explanatory",
-		"note": "Reassures the user that built-in protected security screens remain blocked even when their custom block list is empty."
+		"role": "Empty state for a readable, empty list",
+		"tone": "Plain, concise, sentence case",
+		"note": "Settings > Computer. Agents cannot use apps on the user’s block list."
 	},
 	"ui.computer.settings.blocklist.error_corrupt": {
-		"role": "inline alert when computer-use-policy.json is corrupt or unreadable",
-		"tone": "Calm, firm, factual",
-		"note": "Explains fail-closed safety behavior when the policy file on disk cannot be parsed."
+		"role": "Persistent warning for an unreadable list",
+		"tone": "Plain, concise, sentence case",
+		"note": "Do not promise a reset. Some files cannot safely be replaced."
 	},
 	"ui.computer.settings.blocklist.error_hard_denied": {
 		"role": "inline alert when user tries to add or remove a built-in protected security app",
@@ -130,24 +160,44 @@
 		"note": "Shown if the user enters a hard-denied bundle/process ID such as Keychain Access or 1Password."
 	},
 	"ui.computer.settings.blocklist.error_invalid": {
-		"role": "inline validation error on the block-an-app input",
-		"tone": "Calm, direct",
-		"note": "Shown when the submitted app identifier is empty or contains invalid characters."
+		"role": "Invalid input in the advanced app ID field",
+		"tone": "Plain, concise, sentence case",
+		"note": "Keep the two literal example IDs unchanged."
 	},
 	"ui.computer.settings.blocklist.error_load": {
 		"role": "inline error alert when fetching the block list fails",
 		"tone": "Calm, factual",
 		"note": "Generic load failure message for Settings > Computer > Blocked apps."
 	},
+	"ui.computer.settings.blocklist.error_malformed": {
+		"role": "Persistent warning when individual entries can be repaired",
+		"tone": "Plain, concise, sentence case",
+		"note": "Settings > Computer. Agents cannot use apps on the user’s block list."
+	},
 	"ui.computer.settings.blocklist.error_save": {
 		"role": "inline error alert when adding or removing a blocked app fails",
 		"tone": "Calm, actionable",
 		"note": "Generic mutation failure message for adding/removing a blocked app."
 	},
+	"ui.computer.settings.blocklist.folder_failed": {
+		"role": "Error opening the folder that holds the blocked apps file",
+		"tone": "Plain, concise, sentence case",
+		"note": "Settings > Computer. Agents cannot use apps on the user’s block list."
+	},
 	"ui.computer.settings.blocklist.heading": {
 		"role": "subsection heading (h3) — Settings > Computer",
 		"tone": "Neutral noun phrase, sentence case",
 		"note": "Heading above the user-managed computer-use app block list."
+	},
+	"ui.computer.settings.blocklist.invalid_entry_badge": {
+		"role": "Badge on an invalid saved app ID",
+		"tone": "Plain, concise, sentence case",
+		"note": "Settings > Computer. Agents cannot use apps on the user’s block list."
+	},
+	"ui.computer.settings.blocklist.invalid_entry_help": {
+		"role": "Explanation beside the invalid entry",
+		"tone": "Plain, concise, sentence case",
+		"note": "Settings > Computer. Agents cannot use apps on the user’s block list."
 	},
 	"ui.computer.settings.blocklist.loading": {
 		"role": "loading indicator text — Settings > Computer > Blocked apps",
@@ -155,14 +205,14 @@
 		"note": "Shown briefly while reading the block list and discovering installed/running apps."
 	},
 	"ui.computer.settings.blocklist.no_matches": {
-		"role": "helper text when search text matches no installed/running app",
-		"tone": "Helpful, concise",
-		"note": "Tells the user they can still click Block to add a custom bundle ID or process name directly. Match the button label 'Block'."
+		"role": "No known apps match the search",
+		"tone": "Plain, concise, sentence case",
+		"note": "The search box never adds free text."
 	},
 	"ui.computer.settings.blocklist.protected_description": {
-		"role": "body copy of the quiet Always protected callout",
-		"tone": "Calm, reassuring, factual",
-		"note": "Explains that password managers, Keychain, System Settings, OS security/permission prompts, and password fields are built-in non-overridable protections."
+		"role": "Description of built-in safeguards",
+		"tone": "Plain, concise, sentence case",
+		"note": "Examples, not a guarantee about every password manager or sensitive item. Keep 1Password unchanged."
 	},
 	"ui.computer.settings.blocklist.protected_heading": {
 		"role": "heading of the quiet Always protected callout",
@@ -170,14 +220,59 @@
 		"note": "Titles the callout describing built-in security surfaces that are always blocked."
 	},
 	"ui.computer.settings.blocklist.remove_aria": {
-		"role": "accessible button label for unblocking one app",
-		"tone": "Plain imperative",
-		"note": "Screen-reader label on a blocked app row's Remove button. app = human-readable app name or app ID."
+		"role": "Screen reader label for unblocking a saved app",
+		"tone": "Plain, concise, sentence case",
+		"note": "app = display name or app ID."
 	},
 	"ui.computer.settings.blocklist.remove_button": {
 		"role": "action button label — unblock an app in the blocked apps list",
 		"tone": "Short imperative, sentence case",
 		"note": "Removes an app from the user's computer-use block list."
+	},
+	"ui.computer.settings.blocklist.remove_invalid": {
+		"role": "Button that removes one invalid row",
+		"tone": "Plain, concise, sentence case",
+		"note": "Settings > Computer. Agents cannot use apps on the user’s block list."
+	},
+	"ui.computer.settings.blocklist.remove_invalid_aria": {
+		"role": "Screen reader label for invalid row removal",
+		"tone": "Plain, concise, sentence case",
+		"note": "number = row number; the app ID may only contain invisible characters."
+	},
+	"ui.computer.settings.blocklist.reset_button": {
+		"role": "First step to recover a corrupt file",
+		"tone": "Plain, concise, sentence case",
+		"note": "Opens a confirmation; nothing changes yet."
+	},
+	"ui.computer.settings.blocklist.reset_cancel": {
+		"role": "Dismiss the reset confirmation without changing anything",
+		"tone": "Plain, concise, sentence case",
+		"note": "Settings > Computer. Agents cannot use apps on the user’s block list."
+	},
+	"ui.computer.settings.blocklist.reset_confirm": {
+		"role": "Confirmation button to start over with an empty list",
+		"tone": "Plain, concise, sentence case",
+		"note": "Settings > Computer. Agents cannot use apps on the user’s block list."
+	},
+	"ui.computer.settings.blocklist.reset_done": {
+		"role": "Success message after resetting a corrupt list",
+		"tone": "Plain, concise, sentence case",
+		"note": "Settings > Computer. Agents cannot use apps on the user’s block list."
+	},
+	"ui.computer.settings.blocklist.reset_failed": {
+		"role": "Error after a failed recovery",
+		"tone": "Plain, concise, sentence case",
+		"note": "Settings > Computer. Agents cannot use apps on the user’s block list."
+	},
+	"ui.computer.settings.blocklist.reset_warning": {
+		"role": "Warning before confirming a reset",
+		"tone": "Plain, concise, sentence case",
+		"note": "Only for a corrupt file that can be safely backed up."
+	},
+	"ui.computer.settings.blocklist.retry_button": {
+		"role": "Reload button for a paused or unavailable list",
+		"tone": "Plain, concise, sentence case",
+		"note": "Settings > Computer. Agents cannot use apps on the user’s block list."
 	},
 	"ui.computer.settings.blocklist.running_badge": {
 		"role": "compact badge on an app suggestion indicating the app is currently open",
@@ -185,24 +280,54 @@
 		"note": "Shown next to currently running applications in the app picker."
 	},
 	"ui.computer.settings.blocklist.search_label": {
-		"role": "form label for the app search / custom ID input",
-		"tone": "Plain imperative, sentence case",
-		"note": "Labels the text box where users pick an app or type a bundle/process ID to block."
+		"role": "Label for the app search field",
+		"tone": "Plain, concise, sentence case",
+		"note": "Find an installed or running app by name."
 	},
 	"ui.computer.settings.blocklist.search_placeholder": {
-		"role": "input placeholder for the app search / custom ID field",
-		"tone": "Helpful, concise",
-		"note": "Invites searching installed or running apps by name or entering a custom app ID."
+		"role": "Placeholder for the app search field",
+		"tone": "Plain, concise, sentence case",
+		"note": "Search only. Custom IDs have a separate advanced field."
+	},
+	"ui.computer.settings.blocklist.show_folder": {
+		"role": "Open the folder containing the blocked apps file",
+		"tone": "Plain, concise, sentence case",
+		"note": "Opens the folder only, never the file."
+	},
+	"ui.computer.settings.blocklist.status_blocked": {
+		"role": "Screen reader announcement after blocking an app",
+		"tone": "Plain, concise, sentence case",
+		"note": "app = display name or app ID."
+	},
+	"ui.computer.settings.blocklist.status_removed": {
+		"role": "Screen reader announcement after removing a bad row",
+		"tone": "Plain, concise, sentence case",
+		"note": "Settings > Computer. Agents cannot use apps on the user’s block list."
+	},
+	"ui.computer.settings.blocklist.status_unblocked": {
+		"role": "Screen reader announcement after unblocking an app",
+		"tone": "Plain, concise, sentence case",
+		"note": "app = display name or app ID."
 	},
 	"ui.computer.settings.blocklist.suggestions_heading": {
 		"role": "small heading above the filtered list of installable/running app suggestions",
 		"tone": "Neutral noun phrase, sentence case",
 		"note": "Labels the matching installed/running app picker list."
 	},
+	"ui.computer.settings.blocklist.unknown_app": {
+		"role": "Caption beside an ID not found in the current app inventory",
+		"tone": "Plain, concise, sentence case",
+		"note": "This does not imply that the app is uninstalled."
+	},
 	"ui.computer.settings.permissions.description": {
-		"role": "subsection description — Settings > Computer > Permissions",
-		"tone": "Plain, reassuring, second person",
-		"note": "Explains blanket access once OS permissions are granted, noting user-blocked apps and built-in protected security screens are excluded. Keep 'Local Operator Computer' untranslated."
+		"role": "Settings introduction before permissions are granted",
+		"tone": "Plain, concise, sentence case",
+		"note": "One-time blanket access, not a separate decision for every app."
+	},
+	"ui.computer.settings.permissions.granted": {
+		"role": "Settings introduction after the required permission is granted",
+		"tone": "Plain, concise, sentence case",
+		"note": "Do not instruct the user to grant permissions again."
 	},
 	"ui.computer.settings.permissions.heading": {
 		"role": "subsection heading (h3) — Settings > Computer",

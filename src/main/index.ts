@@ -4432,6 +4432,7 @@ app
 		registerComputerHostIPC({
 			ipcMain,
 			manager: computerHost,
+			openFolder: (path) => shell.openPath(path),
 			isAuthorizedSender: (event) => {
 				const owner = mainWindow;
 				return Boolean(

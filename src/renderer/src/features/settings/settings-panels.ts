@@ -184,6 +184,15 @@ export const SETTINGS_PANELS: readonly SettingsPanelDef[] = [
 		tourTag: "settings-sidebar-radient-account",
 	},
 	{
+		id: "computer",
+		get label() {
+			return t("ui.settings.navigation.settings_dialog.panel.computer.label");
+		},
+		icon: Monitor,
+		group: "system",
+		sections: ["computer"],
+	},
+	{
 		id: "advanced",
 		get label() {
 			return t("ui.settings.navigation.settings_dialog.panel.advanced.label");
@@ -200,15 +209,6 @@ export const SETTINGS_PANELS: readonly SettingsPanelDef[] = [
 		icon: FolderInput,
 		group: "system",
 		sections: ["imports"],
-	},
-	{
-		id: "computer",
-		get label() {
-			return t("ui.settings.navigation.settings_dialog.panel.computer.label");
-		},
-		icon: Monitor,
-		group: "system",
-		sections: ["computer"],
 	},
 	{
 		id: "privacy",

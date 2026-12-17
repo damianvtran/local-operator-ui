@@ -638,8 +638,13 @@ test("D2 & D5: renders OS-permissions-only setup card with zero per-app approval
 		const subtitle = needsSetupView.container.querySelector(
 			"[data-computer-permission-os-subtitle]",
 		);
-		assert.ok(subtitle?.textContent.includes("blocked apps"));
-		assert.ok(subtitle?.textContent.includes("protected security screens"));
+		assert.ok(subtitle?.textContent.includes("Blocked and protected apps"));
+		assert.ok(subtitle?.textContent.includes("permissions once"));
+		assert.ok(
+			needsSetupView.container
+				.querySelector("[data-computer-permission-summary] .sr-only")
+				.textContent.includes("Status:"),
+		);
 
 		const cta = needsSetupView.container.querySelector(
 			"[data-computer-permission-cta]",
@@ -689,7 +694,7 @@ test("D2 & D5: renders OS-permissions-only setup card with zero per-app approval
 		assert.ok(
 			readyView.container
 				.querySelector("[data-computer-permission-ready]")
-				?.textContent.includes("Ready"),
+				?.textContent.includes("has the permissions it needs"),
 		);
 	} finally {
 		await readyView.unmount();
@@ -810,7 +815,7 @@ test("D3 & D6: handles guideOpened=false, clears stale errors on retry & Ready, 
 			"MUST NOT prescribe dragging when guideOpened is false",
 		);
 		assert.ok(
-			waitingBox.textContent.includes("Could not open the settings guide"),
+			waitingBox.textContent.includes("Could not open the guide"),
 			"must explain that settings guide did not open",
 		);
 		const reopenBtn = view.container.querySelector(
@@ -828,10 +833,15 @@ test("D3 & D6: handles guideOpened=false, clears stale errors on retry & Ready, 
 			await Promise.resolve();
 		});
 		assert.equal(reopenCalls, 1);
-		assert.ok(
+		assert.equal(
 			view.container.querySelector("[data-computer-permission-error]"),
-			"failed Re-open must show guide error",
+			null,
 		);
+		assert.equal(
+			view.container.textContent.split("Could not open the guide").length,
+			2,
+		);
+		assert.ok(!waitingBox.textContent.includes("below"));
 
 		// 3b. Click Re-open when succeeding -> stale error clears and switches to drag guide on macOS!
 		reopenShouldFail = false;
@@ -860,8 +870,13 @@ test("D3 & D6: handles guideOpened=false, clears stale errors on retry & Ready, 
 		});
 		assert.equal(reopenCalls, 3);
 		assert.ok(
+			view.container.querySelector(
+				"[data-computer-permission-guide-unavailable]",
+			),
+		);
+		assert.equal(
 			view.container.querySelector("[data-computer-permission-error]"),
-			"red guide error should be visible before live status flips to Ready",
+			null,
 		);
 
 		// 4. Deliver live granted status while error is showing -> flips cleanly to Ready
@@ -885,7 +900,7 @@ test("D3 & D6: handles guideOpened=false, clears stale errors on retry & Ready, 
 		const readyEl = view.container.querySelector(
 			"[data-computer-permission-ready]",
 		);
-		assert.ok(readyEl?.textContent.includes("Ready"));
+		assert.ok(readyEl?.textContent.includes("has the permissions it needs"));
 		assert.ok(
 			liveRegion?.contains(readyEl),
 			"D6: Ready message must render inside the persistent aria-live='polite' region",
