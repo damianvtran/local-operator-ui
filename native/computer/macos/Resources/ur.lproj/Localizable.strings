@@ -13,12 +13,31 @@
 "pill.mic.a11y_listening" = "آن، سن رہا ہے";
 "pill.mic.a11y_speech" = "آن، بولنے کی آواز ملی";
 
+/* HUD Pill: Voice Lock live listening. Shown while the microphone is on. */
+"pill.placeholder.verifying" = "آپ کی آواز کی تصدیق ہو رہی ہے…";
+"pill.placeholder.reconnecting" = "دوبارہ منسلک ہو رہا ہے…";
+"pill.mic.a11y_verifying" = "آن، آپ کی آواز کی تصدیق ہو رہی ہے";
+"pill.mic.a11y_reconnecting" = "آن، دوبارہ منسلک ہو رہا ہے";
+
 /* Direct Response Card */
 "card.a11y_label" = "معاون کا جواب";
 "card.a11y_speaking" = "بول رہا ہے";
 "card.status.sending" = "ہدایت بھیجی جا رہی ہے…";
 "card.status.paused" = "موقوف ہے۔ جاری رکھنے کے لیے نئی ہدایت درج کریں۔";
 "card.error.send_failed" = "ہدایت بھیجی نہیں جا سکی۔ ترمیم کر کے دوبارہ کوشش کے لیے Enter دبائیں۔";
+
+/* Direct Response Card: Voice Lock live listening was turned off. Each line says why and what to do next. */
+"voice_lock.ended.insufficient_credits" = "آپ کے Radient کریڈٹس ختم ہو گئے، اس لیے سننے کا موڈ بند ہو گیا۔ اسے دوبارہ آن کرنے کے لیے کریڈٹس شامل کریں۔";
+"voice_lock.ended.stream_limit_reached" = "دو دیگر ونڈوز یا ڈیوائسز پر Voice Lock پہلے ہی سن رہا ہے۔ کسی ایک پر سننا بند کریں، پھر دوبارہ کوشش کریں۔";
+"voice_lock.ended.superseded" = "سننے کا موڈ اب دوسری ونڈو میں آن ہے، اس لیے یہاں بند کر دیا گیا ہے۔";
+"voice_lock.ended.voice_not_enabled" = "اس گفتگو کے لیے آواز اب بند ہے۔";
+"voice_lock.ended.profile_needed" = "Voice Lock کے لیے کیلیبریٹ شدہ آواز کا پروفائل درکار ہے۔ ترتیبات → تقریر کی آواز میں اپنی آواز کیلیبریٹ کریں۔";
+"voice_lock.ended.personal_auth" = "Voice Lock استعمال کرنے کے لیے ترتیبات میں اپنے ذاتی Radient اکاؤنٹ سے سائن ان کریں۔";
+"voice_lock.ended.unavailable" = "آپ کی آواز کی تصدیق نہیں ہو سکی، اس لیے Voice Lock نے سننا بند کر دیا۔ کچھ دیر بعد دوبارہ کوشش کریں۔";
+
+/* Direct Response Card: one spoken request was not accepted. The microphone stays on and the note dismisses itself. */
+"voice_lock.refused.generic" = "یہ پیغام نہیں بھیجا گیا۔ دوبارہ کہیں۔";
+"voice_lock.refused.approval_pending" = "پہلے اسکرین پر سوال یا منظوری کی درخواست کا جواب دیں۔";
 
 /* Permission Onboarding Titles & Explanations */
 "perm.title.accessibility" = "ایکسیسبلٹی";

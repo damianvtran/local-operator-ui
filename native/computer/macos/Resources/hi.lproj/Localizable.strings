@@ -13,12 +13,31 @@
 "pill.mic.a11y_listening" = "चालू, सुन रहा है";
 "pill.mic.a11y_speech" = "चालू, बोलने की आवाज़ मिली";
 
+/* HUD Pill: Voice Lock live listening. Shown while the microphone is on. */
+"pill.placeholder.verifying" = "आपकी आवाज़ की जाँच हो रही है…";
+"pill.placeholder.reconnecting" = "फिर से कनेक्ट हो रहा है…";
+"pill.mic.a11y_verifying" = "चालू, आपकी आवाज़ की जाँच हो रही है";
+"pill.mic.a11y_reconnecting" = "चालू, फिर से कनेक्ट हो रहा है";
+
 /* Direct Response Card */
 "card.a11y_label" = "सहायक का जवाब";
 "card.a11y_speaking" = "बोल रहा है";
 "card.status.sending" = "निर्देश भेजा जा रहा है…";
 "card.status.paused" = "रुका हुआ है। जारी रखने के लिए नया निर्देश दर्ज करें।";
 "card.error.send_failed" = "निर्देश भेजा नहीं जा सका। बदलाव करके फिर कोशिश करने के लिए Enter दबाएँ।";
+
+/* Direct Response Card: Voice Lock live listening was turned off. Each line says why and what to do next. */
+"voice_lock.ended.insufficient_credits" = "आपके Radient क्रेडिट ख़त्म होने से सुनने की सुविधा बंद हो गई है। इसे फिर से चालू करने के लिए क्रेडिट जोड़ें।";
+"voice_lock.ended.stream_limit_reached" = "Voice Lock दो अन्य विंडो या डिवाइस पर पहले से सुन रहा है। किसी एक पर सुनना बंद करें, फिर कोशिश करें।";
+"voice_lock.ended.superseded" = "सुनने की सुविधा अब दूसरी विंडो में चालू है, इसलिए यहाँ बंद कर दी गई है।";
+"voice_lock.ended.voice_not_enabled" = "इस बातचीत के लिए आवाज़ अब बंद है।";
+"voice_lock.ended.profile_needed" = "Voice Lock के लिए कैलिब्रेट की गई वॉइस प्रोफ़ाइल ज़रूरी है। सेटिंग्स → बोलने की आवाज़ में अपनी आवाज़ कैलिब्रेट करें।";
+"voice_lock.ended.personal_auth" = "Voice Lock इस्तेमाल करने के लिए सेटिंग्स में अपने निजी Radient खाते से साइन इन करें।";
+"voice_lock.ended.unavailable" = "आपकी आवाज़ की पुष्टि नहीं हो सकी, इसलिए Voice Lock ने सुनना बंद कर दिया। थोड़ी देर बाद फिर कोशिश करें।";
+
+/* Direct Response Card: one spoken request was not accepted. The microphone stays on and the note dismisses itself. */
+"voice_lock.refused.generic" = "यह संदेश नहीं भेजा गया। फिर से बोलें।";
+"voice_lock.refused.approval_pending" = "पहले स्क्रीन पर सवाल या स्वीकृति के अनुरोध का जवाब दें।";
 
 /* Permission Onboarding Titles & Explanations */
 "perm.title.accessibility" = "ऐक्सेसिबिलिटी";
