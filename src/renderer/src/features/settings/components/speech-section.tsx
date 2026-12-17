@@ -85,6 +85,7 @@ import { InfoGrid, InfoItem, SettingsSection } from "./settings-section";
 import { SpeechProviderSetting } from "./speech-provider-setting";
 import { VoiceLockCard } from "./voice-lock-card";
 import { VoiceSwitchSetting } from "./voice-switch-setting";
+import { VoiceVolumeSetting } from "./voice-volume-setting";
 
 type SpeechSectionProps = {
 	/** Scroll target for the settings sidebar. */
@@ -503,6 +504,7 @@ export const SpeechSection: FC<SpeechSectionProps> = ({
 				 */}
 				<SpeechProviderSetting onOpenProviders={onOpenProviders} />
 				<VoiceSwitchSetting />
+				<VoiceVolumeSetting />
 				<VoiceLockCard
 					settings={settings.settings}
 					hasRadientSession={hasRadientSession}

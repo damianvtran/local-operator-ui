@@ -19,6 +19,7 @@ const bundle = await build({
 			'export * from "./src/voice-page/csp";',
 			'export * from "./src/voice-page/vad-assets";',
 			'export * from "./src/voice-page/channels";',
+			'export * from "./src/voice-page/volume";',
 			'export * from "./src/voice-page/reply-inbox";',
 			'export { appVoicePagePermissionVerdict } from "./src/main/window-guards";',
 			'export { appVoicePageUrl, isAppVoicePageUrl, appVoicePageVerdict } from "./src/main/voice/qwen-voice-page";',
@@ -559,10 +560,10 @@ test("CSP: the page's policy is the plan's, and the html carries exactly it", ()
 	assert.equal(meta?.[1], m.VOICE_PAGE_CSP);
 });
 
-test("CHANNELS: six distinct, namespaced channels", () => {
+test("CHANNELS: seven distinct, namespaced channels", () => {
 	const values = Object.values(m.VOICE_PAGE_CHANNELS);
-	assert.equal(values.length, 6);
-	assert.equal(new Set(values).size, 6);
+	assert.equal(values.length, 7);
+	assert.equal(new Set(values).size, 7);
 	for (const v of values) assert.match(v, /^voice-page:/);
 });
 
@@ -701,6 +702,40 @@ test("PROGRESS: preload, bridge and page entry all carry it, by the channel cons
 	assert.ok(entry.includes('"segment_start"'));
 	assert.ok(entry.includes('"drained"'));
 	assert.equal(m.VOICE_PAGE_CHANNELS.progress, "voice-page:progress");
+});
+
+/* ------------------------------ VOLUME (gain) ----------------------------- */
+
+test("VOLUME: a whole percent maps to a 0..1 gain, clamped; a bad value is full volume, never silence", () => {
+	assert.equal(m.volumeLevel(100), 1);
+	assert.equal(m.volumeLevel(0), 0);
+	assert.equal(m.volumeLevel(70), 0.7);
+	assert.equal(m.volumeLevel(49.6), 0.5, "rounded to a whole percent");
+	assert.equal(m.volumeLevel(250), 1, "clamped high");
+	assert.equal(m.volumeLevel(-30), 0, "clamped low");
+	for (const bad of [
+		Number.NaN,
+		Number.POSITIVE_INFINITY,
+		"70",
+		null,
+		undefined,
+		{},
+	])
+		assert.equal(m.volumeLevel(bad), 1, `bad value ${String(bad)}`);
+});
+
+test("VOLUME: preload, bridge and page entry carry it by the channel constant, and mute keeps the level", () => {
+	assert.equal(m.VOICE_PAGE_CHANNELS.volume, "voice-page:volume");
+	const preload = readFileSync("src/preload/voice-page.ts", "utf8");
+	assert.ok(preload.includes("onVolume"));
+	assert.ok(preload.includes("C.volume"));
+	assert.ok(
+		readFileSync("src/voice-page/bridge.ts", "utf8").includes("onVolume"),
+	);
+	const entry = readFileSync("src/voice-page/main.ts", "utf8");
+	assert.ok(entry.includes("bridge.onVolume"));
+	// One gain, two inputs: mute is 0, otherwise the level (not a hard-coded 1).
+	assert.ok(entry.includes("muted ? 0 : level"));
 });
 
 /* ------------------------- REPLY INBOX (page glue) ------------------------ */

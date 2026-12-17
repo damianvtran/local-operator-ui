@@ -2199,6 +2199,7 @@ const byokPagePort: ByokPagePort = voicePageAllowed(
 			play: (message) => byokPageInstance?.play(message),
 			stop: () => byokPageInstance?.stop(),
 			setMuted: (muted) => byokPage().setMuted(muted),
+			setVolume: (percent) => byokPage().setVolume(percent),
 			prepareMicrophone: (options) => byokPage().prepareMicrophone(options),
 		}
 	: {
@@ -2208,6 +2209,7 @@ const byokPagePort: ByokPagePort = voicePageAllowed(
 			play: () => {},
 			stop: () => {},
 			setMuted: () => {},
+			setVolume: () => {},
 			prepareMicrophone: async (_options) => "unknown",
 		};
 const byokVoice: ByokVoice = new ByokVoice({
@@ -4904,6 +4906,7 @@ app
 			pause: () => qwenVoice.pause(),
 			resume: () => qwenVoice.resume(),
 			setMuted: (muted) => qwenVoice.setMuted(muted),
+			setVolume: (percent) => byokPagePort.setVolume(percent),
 		});
 
 		// Both app documents may read recording state; only the main window's

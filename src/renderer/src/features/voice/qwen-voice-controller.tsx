@@ -65,6 +65,7 @@ import { replayFactsOf, replayOffer } from "./spoken-summary-model";
 import { applyVoiceActive, useVoiceStatus } from "./use-voice-status";
 import { useVoiceSwitchSync } from "./use-voice-switch";
 import { playReplyEndTone } from "./voice-earcons";
+import { useVoiceOutputStore } from "./voice-output-store";
 import {
 	type VoiceSpokenSource,
 	activityOfEvent,
@@ -1482,6 +1483,17 @@ export const QwenVoiceController: FC = () => {
 			offRoute();
 		};
 	}, [navigate]);
+
+	/*
+	 * THE PERSON'S VOLUME goes to main whenever it changes and once on mount (the
+	 * saved value lives here, on this computer; main only holds it for the page
+	 * it applies it to). A page recreated by a pause or a crash is re-sent the
+	 * level by main itself, so this never has to chase the page.
+	 */
+	const volume = useVoiceOutputStore((s) => s.volume);
+	useEffect(() => {
+		void Promise.resolve(bridge()?.setVolume?.(volume)).catch(() => undefined);
+	}, [volume]);
 
 	// 1. The slot mirror: the feed's level frame goes into the one cache entry.
 	const client = useQueryClient();

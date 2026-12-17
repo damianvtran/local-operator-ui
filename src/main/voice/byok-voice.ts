@@ -117,6 +117,8 @@ export interface ByokPagePort {
 	play(message: PlayMessage): void;
 	stop(): void;
 	setMuted(muted: boolean): void;
+	/** The person's output level, a whole percent (0 to 100). */
+	setVolume(percent: number): void;
 	prepareMicrophone(options?: MicrophonePreflight): Promise<QwenMicAccess>;
 }
 

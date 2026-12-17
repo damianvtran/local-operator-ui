@@ -1913,6 +1913,42 @@ test("PAGE: nothing is sent with no page; a mute set before it exists is applied
 	]);
 });
 
+test("PAGE: the volume goes down its own channel, clamped, and a bad value is full volume", () => {
+	const c = pageRig();
+	c.page.open();
+	const ch = m.VOICE_PAGE_CHANNELS;
+	c.page.setVolume(40);
+	c.page.setVolume(180);
+	c.page.setVolume(-5);
+	c.page.setVolume(Number.NaN);
+	assert.deepEqual(c.views[0].webContents.sent, [
+		{ channel: ch.volume, payload: 40 },
+		{ channel: ch.volume, payload: 100 },
+		{ channel: ch.volume, payload: 0 },
+		{ channel: ch.volume, payload: 100 },
+	]);
+});
+
+test("PAGE: a volume set before the page exists, or a mute with a level, is applied when it loads and on a recreate", () => {
+	const c = pageRig();
+	c.page.setVolume(35);
+	c.page.setMuted(true);
+	assert.equal(c.views.length, 0, "no page is made for a volume");
+	c.page.open();
+	for (const l of c.views[0].webContents.listeners["did-finish-load"]) l({});
+	assert.deepEqual(c.views[0].webContents.sent, [
+		{ channel: m.VOICE_PAGE_CHANNELS.mute, payload: true },
+		{ channel: m.VOICE_PAGE_CHANNELS.volume, payload: 35 },
+	]);
+	c.page.close();
+	c.page.open();
+	for (const l of c.views[1].webContents.listeners["did-finish-load"]) l({});
+	assert.deepEqual(c.views[1].webContents.sent, [
+		{ channel: m.VOICE_PAGE_CHANNELS.mute, payload: true },
+		{ channel: m.VOICE_PAGE_CHANNELS.volume, payload: 35 },
+	]);
+});
+
 test("PAGE: unmuted stays silent on load (nothing to re-apply)", () => {
 	const c = pageRig();
 	c.page.open();

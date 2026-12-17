@@ -12,4 +12,5 @@ export interface VoicePageBridge {
 	onPlay(handler: (message: PlayMessage) => void): void;
 	onStop(handler: () => void): void;
 	onMute(handler: (muted: boolean) => void): void;
+	onVolume(handler: (percent: number) => void): void;
 }

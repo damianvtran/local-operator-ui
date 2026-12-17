@@ -3,6 +3,7 @@ import { ReplyInbox, reportPlaybackFailure } from "./reply-inbox";
 import { SegmentScheduler } from "./scheduler";
 import { VadController } from "./vad";
 import { createVad } from "./vad-factory";
+import { volumeLevel } from "./volume";
 
 /**
  * The voice page's entry (plan D2): listening and playback, in a hidden
@@ -75,8 +76,22 @@ bridge.onStop(() => {
 	inbox.stop();
 	scheduler.stop();
 });
-bridge.onMute((muted) => {
-	gain.gain.value = muted ? 0 : 1;
+/*
+ * ONE GAIN, TWO INPUTS: the person's mute and their level. Muting keeps the
+ * level, so un-muting returns to where it was rather than to full.
+ */
+let muted = false;
+let level = 1;
+const applyGain = () => {
+	gain.gain.value = muted ? 0 : level;
+};
+bridge.onMute((value) => {
+	muted = value;
+	applyGain();
+});
+bridge.onVolume((percent) => {
+	level = volumeLevel(percent);
+	applyGain();
 });
 
 const vad = new VadController({

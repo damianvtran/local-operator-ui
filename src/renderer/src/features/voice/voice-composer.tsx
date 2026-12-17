@@ -80,6 +80,7 @@ import {
 import { useReplayOffer } from "./spoken-summary-block";
 import { replayWhat } from "./spoken-summary-model";
 import { controlVoice, useVoiceCapability } from "./use-voice-status";
+import { VoiceControls } from "./voice-controls";
 import {
 	type VoiceExchangeError,
 	type VoiceSpokenSource,
@@ -1622,6 +1623,8 @@ export const VoiceComposerStrip: FC<VoiceComposerStripProps> = memo(
 							)}
 						</Button>
 					)}
+					{/* Speed and volume, beside the silence button: one tap while it talks. */}
+					{pauseable && <VoiceControls compact={isSmallView} />}
 					<Button
 						type="button"
 						ref={historyButton}
