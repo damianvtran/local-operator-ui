@@ -13,12 +13,31 @@
 "pill.mic.a11y_listening" = "bật, đang nghe";
 "pill.mic.a11y_speech" = "bật, phát hiện giọng nói";
 
+/* HUD Pill: Voice Lock live listening. Shown while the microphone is on. */
+"pill.placeholder.verifying" = "Đang xác minh giọng của bạn…";
+"pill.placeholder.reconnecting" = "Đang kết nối lại…";
+"pill.mic.a11y_verifying" = "bật, đang xác minh giọng nói của bạn";
+"pill.mic.a11y_reconnecting" = "bật, đang kết nối lại";
+
 /* Direct Response Card */
 "card.a11y_label" = "Phản hồi của trợ lý";
 "card.a11y_speaking" = "Đang nói";
 "card.status.sending" = "Đang gửi chỉ dẫn…";
 "card.status.paused" = "Đã tạm dừng. Nhập chỉ dẫn mới để tiếp tục.";
 "card.error.send_failed" = "Không thể gửi chỉ dẫn. Sửa rồi nhấn Enter để thử lại.";
+
+/* Direct Response Card: Voice Lock live listening was turned off. Each line says why and what to do next. */
+"voice_lock.ended.insufficient_credits" = "Đã tắt chế độ nghe vì bạn đã hết tín dụng Radient. Nạp thêm tín dụng để bật lại.";
+"voice_lock.ended.stream_limit_reached" = "Voice Lock đang nghe ở hai cửa sổ hoặc thiết bị khác. Tắt chế độ nghe ở một trong hai nơi đó rồi thử lại.";
+"voice_lock.ended.superseded" = "Chế độ nghe đã chuyển sang cửa sổ khác nên đã tắt ở đây.";
+"voice_lock.ended.voice_not_enabled" = "Chế độ giọng nói đã tắt trong cuộc trò chuyện này.";
+"voice_lock.ended.profile_needed" = "Voice Lock cần hồ sơ giọng nói đã hiệu chỉnh. Hiệu chỉnh giọng nói trong Cài đặt → Giọng đọc.";
+"voice_lock.ended.personal_auth" = "Để dùng Voice Lock, hãy đăng nhập bằng tài khoản Radient cá nhân trong Cài đặt.";
+"voice_lock.ended.unavailable" = "Voice Lock không xác minh được giọng nói của bạn nên đã ngừng nghe. Thử lại sau giây lát.";
+
+/* Direct Response Card: one spoken request was not accepted. The microphone stays on and the note dismisses itself. */
+"voice_lock.refused.generic" = "Yêu cầu này chưa được gửi. Hãy nói lại.";
+"voice_lock.refused.approval_pending" = "Trước tiên, hãy trả lời câu hỏi hoặc xử lý yêu cầu phê duyệt trên màn hình.";
 
 /* Permission Onboarding Titles & Explanations */
 "perm.title.accessibility" = "Trợ năng";

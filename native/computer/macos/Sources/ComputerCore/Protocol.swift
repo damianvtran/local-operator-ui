@@ -32,6 +32,11 @@ public enum ComputerProtocol {
         "hud",
         "voice",
         "voice_sample",
+        "voice_stream",
+        // Stage B host-routed voice: `host_voice_routing` on `/direct/events`, the `voice_toggle`
+        // direct event, `POST /voice/cue`, and the in-band `stream.discard` marker. Electron main
+        // only declares host routing to a companion that advertises this capability.
+        "voice_host_routing",
         "cursor",
     ]
 }
@@ -2032,18 +2037,22 @@ public struct HUDShowParams: Codable, Equatable, Sendable {
 }
 
 public struct HUDHideParams: Codable, Equatable, Sendable {
+    public let voiceCapture: VoiceCaptureID?
     public let bindingId: String
 
     enum CodingKeys: String, CodingKey {
+        case voiceCapture = "voice_capture"
         case bindingId = "binding_id"
     }
 
-    public init(bindingId: String) {
+    public init(bindingId: String, voiceCapture: VoiceCaptureID? = nil) {
+        self.voiceCapture = voiceCapture
         self.bindingId = bindingId
     }
 }
 
 public struct HUDDisplayParams: Codable, Equatable, Sendable {
+    public let voiceCapture: VoiceCaptureID?
     public let bindingId: String
     public let messageId: String
     public let requestId: String?
@@ -2053,6 +2062,7 @@ public struct HUDDisplayParams: Codable, Equatable, Sendable {
     public let state: String?
 
     enum CodingKeys: String, CodingKey {
+        case voiceCapture = "voice_capture"
         case bindingId = "binding_id"
         case messageId = "message_id"
         case requestId = "request_id"
@@ -2069,8 +2079,10 @@ public struct HUDDisplayParams: Codable, Equatable, Sendable {
         text: String,
         step: String? = nil,
         speaking: Bool? = nil,
-        state: String? = nil
+        state: String? = nil,
+        voiceCapture: VoiceCaptureID? = nil
     ) {
+        self.voiceCapture = voiceCapture
         self.bindingId = bindingId
         self.messageId = messageId
         self.requestId = requestId
@@ -2097,18 +2109,361 @@ public struct HUDDisplayResult: Codable, Equatable, Sendable {
     }
 }
 
-public struct VoiceToggleParams: Codable, Equatable, Sendable {
-    public let enabled: Bool
+/// Native press identity, echoed unchanged through polling, acknowledgement and capture.
+/// Main-initiated standalone captures have their own generation but no Pill request.
+public struct VoiceCaptureID: Codable, Equatable, Sendable {
     public let bindingId: String
+    public let requestId: String?
+    public let generation: String
+    public let standalone: Bool?
 
-    enum CodingKeys: String, CodingKey {
-        case enabled
-        case bindingId = "binding_id"
+    public init(bindingId: String, requestId: String?, generation: String, standalone: Bool? = nil) {
+        self.bindingId = bindingId
+        self.requestId = requestId
+        self.generation = generation
+        self.standalone = standalone
     }
 
-    public init(enabled: Bool, bindingId: String) {
+    enum CodingKeys: String, CodingKey {
+        case bindingId = "binding_id"
+        case requestId = "request_id"
+        case generation
+        case standalone
+    }
+}
+
+public struct VoiceToggleParams: Codable, Equatable, Sendable {
+    public let voiceCapture: VoiceCaptureID?
+    public let enabled: Bool
+    public let bindingId: String
+    /// Optional Stage B stream-squelch mode flag; defaults `nil`/`false` so legacy per-utterance WAV mode is preserved.
+    public let streamMode: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case voiceCapture = "voice_capture"
+        case enabled
+        case bindingId = "binding_id"
+        case streamMode = "stream_mode"
+    }
+
+    public init(enabled: Bool, bindingId: String, streamMode: Bool? = nil, voiceCapture: VoiceCaptureID? = nil) {
+        self.voiceCapture = voiceCapture
         self.enabled = enabled
         self.bindingId = bindingId
+        self.streamMode = streamMode
+    }
+}
+
+public struct VoiceStreamParams: Codable, Equatable, Sendable {
+    public let voiceCapture: VoiceCaptureID?
+    public let bindingId: String
+    /// Stream-squelch mode flag for `POST /voice/stream` (defaults `true` when omitted).
+    public let streamMode: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case voiceCapture = "voice_capture"
+        case bindingId = "binding_id"
+        case streamMode = "stream_mode"
+    }
+
+    public init(bindingId: String, streamMode: Bool? = nil, voiceCapture: VoiceCaptureID? = nil) {
+        self.voiceCapture = voiceCapture
+        self.bindingId = bindingId
+        self.streamMode = streamMode
+    }
+
+    public init(from decoder: Decoder) throws {
+        let value = try JSONValue(from: decoder)
+        guard case let .object(dict) = value else {
+            throw RequestValidationError.invalidParams("/voice/stream params must be a JSON object.")
+        }
+        self.voiceCapture = try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(VoiceCaptureID.self, forKey: .voiceCapture)
+        let allowed: Set<String> = ["voice_capture", "binding_id", "stream_mode"]
+        for key in dict.keys where !allowed.contains(key) {
+            throw RequestValidationError.unknownField("params.\(key)")
+        }
+        guard case let .string(rawBinding) = dict["binding_id"],
+              !rawBinding.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else {
+            throw RequestValidationError.invalidParams("/voice/stream 'binding_id' must be a non-empty string.")
+        }
+        self.bindingId = rawBinding
+
+        if let modeVal = dict["stream_mode"], modeVal != .null {
+            guard case let .bool(flag) = modeVal else {
+                throw RequestValidationError.invalidParams("/voice/stream 'stream_mode' must be a boolean.")
+            }
+            self.streamMode = flag
+        } else {
+            self.streamMode = nil
+        }
+    }
+}
+
+/// Binary loopback frame types emitted over `POST /voice/stream` HTTP/1.1 chunked responses.
+///
+/// Wire format per frame (plan §3.2):
+/// `[1-byte type][4-byte uint32 BE payload length][payload]`
+/// - `0x01` (`pcm16`): `[uint64 LE client_sample_offset (8 B)][16 kHz mono signed PCM16 LE]`
+///   — identical to Hop 1 binary WS payload so Electron main forwards verbatim with zero re-encoding.
+/// - `0x02` (`silenceGap`): UTF-8 JSON `{"type":"audio.silence_gap","duration_ms":...,"pcm_offset_samples":...}`
+/// - `0x03` (`keepalive`): UTF-8 JSON loopback control, never forwarded upstream:
+///   `{"type":"keepalive","ts_ms":...}` (liveness) or `{"type":"stream.discard"}` (the user
+///   abandoned the utterance, so the consumer must end without committing it).
+public enum VoiceStreamFrameType: UInt8, Sendable, Equatable {
+    case pcm16 = 0x01
+    case silenceGap = 0x02
+    case keepalive = 0x03
+}
+
+public struct VoiceStreamDecodedFrame: Sendable, Equatable {
+    public let type: VoiceStreamFrameType
+    public let payload: Data
+
+    public init(type: VoiceStreamFrameType, payload: Data) {
+        self.type = type
+        self.payload = payload
+    }
+}
+
+/// Deterministic zero-dependency encoder/decoder for `POST /voice/stream` framed loopback chunks.
+public enum VoiceStreamWireCodec {
+    public static let frameHeaderBytes: Int = 5
+    public static let maxPayloadBytes: Int = 65_536 + 8
+    public static let httpChunkTerminator = Data("0\r\n\r\n".utf8)
+
+    public static func encodeFrame(type: VoiceStreamFrameType, payload: Data) -> Data {
+        var out = Data(capacity: frameHeaderBytes + payload.count)
+        out.append(type.rawValue)
+        var beLen = UInt32(payload.count).bigEndian
+        withUnsafeBytes(of: &beLen) { out.append(contentsOf: $0) }
+        out.append(payload)
+        return out
+    }
+
+    /// Encodes a `0x01` PCM16 frame whose payload is `[uint64 LE sampleOffset][PCM16 LE bytes]`.
+    public static func encodePCMChunk(sampleOffset: UInt64, pcm16: [Int16]) -> Data {
+        let pcmBytesCount = pcm16.count * MemoryLayout<Int16>.size
+        var payload = Data(capacity: 8 + pcmBytesCount)
+        var leOffset = sampleOffset.littleEndian
+        withUnsafeBytes(of: &leOffset) { payload.append(contentsOf: $0) }
+        payload.append(VoiceVADEngine.encodePCM16LE(pcm16))
+        return encodeFrame(type: .pcm16, payload: payload)
+    }
+
+    /// Encodes a `0x02` JSON `audio.silence_gap` frame matching Hop 1's exact schema.
+    public static func encodeSilenceGap(durationMs: Int, pcmOffsetSamples: UInt64) -> Data {
+        let safeDuration = max(1, durationMs)
+        let json = #"{"type":"audio.silence_gap","duration_ms":\#(safeDuration),"pcm_offset_samples":\#(pcmOffsetSamples)}"#
+        return encodeFrame(type: .silenceGap, payload: Data(json.utf8))
+    }
+
+    /// Encodes a `0x03` JSON loopback keepalive frame.
+    public static func encodeKeepalive(timestampMs: Int64) -> Data {
+        let json = #"{"type":"keepalive","ts_ms":\#(timestampMs)}"#
+        return encodeFrame(type: .keepalive, payload: Data(json.utf8))
+    }
+
+    /// Encodes the `0x03` JSON `stream.discard` control frame written immediately before EOF when
+    /// the user abandons an utterance (Esc, Stop, HUD dismissed).
+    ///
+    /// Why in-band: the `direct_cancel` event travels on the separate `/direct/events` long-poll,
+    /// so it can reach Electron main after the stream's EOF, by which time main has already sent
+    /// `session.flush` and committed the half sentence. A marker on the stream itself is ordered
+    /// before the EOF by construction. It reuses type `0x03` so a consumer that predates it reads
+    /// it as a keepalive instead of failing the stream on an unknown frame type.
+    public static func encodeDiscard() -> Data {
+        encodeFrame(type: .keepalive, payload: Data(#"{"type":"stream.discard"}"#.utf8))
+    }
+
+    /// Wraps raw frame bytes in a single HTTP/1.1 `Transfer-Encoding: chunked` chunk.
+    public static func encodeHTTPChunk(_ bytes: Data) -> Data {
+        guard !bytes.isEmpty else { return Data() }
+        let prefix = Data(String(format: "%x\r\n", bytes.count).utf8)
+        var out = Data(capacity: prefix.count + bytes.count + 2)
+        out.append(prefix)
+        out.append(bytes)
+        out.append(contentsOf: [0x0D, 0x0A])
+        return out
+    }
+
+    /// Decodes zero or more complete framed payloads from a contiguous buffer, returning decoded frames
+    /// and the number of bytes consumed. Throws if an unknown frame type or oversized length is seen.
+    public static func decodeFrames(from buffer: Data) throws -> (frames: [VoiceStreamDecodedFrame], consumed: Int) {
+        var frames: [VoiceStreamDecodedFrame] = []
+        var offset = buffer.startIndex
+        while buffer.endIndex - offset >= frameHeaderBytes {
+            let rawType = buffer[offset]
+            guard let frameType = VoiceStreamFrameType(rawValue: rawType) else {
+                throw ComputerAPIError(httpStatus: 400, code: "invalid_stream_frame", message: "Unknown stream frame type 0x\(String(rawType, radix: 16)).")
+            }
+            let b0 = UInt32(buffer[offset + 1]) << 24
+            let b1 = UInt32(buffer[offset + 2]) << 16
+            let b2 = UInt32(buffer[offset + 3]) << 8
+            let b3 = UInt32(buffer[offset + 4])
+            let payloadLen = Int(b0 | b1 | b2 | b3)
+            guard payloadLen <= maxPayloadBytes else {
+                throw ComputerAPIError(httpStatus: 400, code: "invalid_stream_frame", message: "Stream frame payload length \(payloadLen) exceeds ceiling.")
+            }
+            let totalNeeded = frameHeaderBytes + payloadLen
+            guard buffer.endIndex - offset >= totalNeeded else {
+                break
+            }
+            let payloadStart = offset + frameHeaderBytes
+            let payloadEnd = payloadStart + payloadLen
+            frames.append(VoiceStreamDecodedFrame(type: frameType, payload: Data(buffer[payloadStart..<payloadEnd])))
+            offset = payloadEnd
+        }
+        return (frames, offset - buffer.startIndex)
+    }
+}
+
+/// Server-verified Voice Lock live state that Electron main relays to the HUD (`POST /voice/cue`).
+///
+/// Why main drives these instead of the local VAD: in stream mode the companion's squelch opens at
+/// 0.0025 RMS purely to save uplink, so it also opens for a bystander or a door closing. Only the
+/// hub knows whether the enrolled user is speaking, and it says so on the live socket main owns.
+public enum VoiceLiveCue: String, Codable, Equatable, Sendable, CaseIterable {
+    /// Listening, nobody verified speaking (also the return from `verifying` and `reconnecting`).
+    case listening
+    /// The hub's voiceprint pre-gate matched the enrolled user: speech state plus barge-in.
+    case speechDetected = "speech_detected"
+    /// The user's speech ended and the hub is deciding whether to admit it.
+    case verifying
+    /// The upstream session dropped and is being re-established; nothing is being verified.
+    case reconnecting
+    /// A transcript was admitted and the agent's turn is running (Stop available).
+    case working
+    /// That turn ended without an answer card to show.
+    case settled
+    /// One utterance was refused; the microphone stays on.
+    case refused
+    /// Listening ended fail-closed; the microphone is off.
+    case ended
+}
+
+public struct VoiceCueParams: Codable, Equatable, Sendable {
+    public static let maxTextLength = 500
+
+    public let voiceCapture: VoiceCaptureID?
+    public let bindingId: String
+    public let cue: VoiceLiveCue
+    /// Machine code for `refused` / `ended`; the HUD localizes from it, never from English prose.
+    public let code: String?
+    /// Refusal sentence already localized by the daemon (`refused` only); never the user's words.
+    public let text: String?
+    /// Turn id for `working` / `settled` so Stop cancels the right request.
+    public let requestId: String?
+
+    enum CodingKeys: String, CodingKey {
+        case voiceCapture = "voice_capture"
+        case bindingId = "binding_id"
+        case cue
+        case code
+        case text
+        case requestId = "request_id"
+    }
+
+    public init(
+        bindingId: String,
+        cue: VoiceLiveCue,
+        code: String? = nil,
+        text: String? = nil,
+        requestId: String? = nil,
+        voiceCapture: VoiceCaptureID? = nil
+    ) {
+        self.voiceCapture = voiceCapture
+        self.bindingId = bindingId
+        self.cue = cue
+        self.code = code
+        self.text = text
+        self.requestId = requestId
+    }
+
+    public init(from decoder: Decoder) throws {
+        let value = try JSONValue(from: decoder)
+        guard case let .object(dict) = value else {
+            throw RequestValidationError.invalidParams("/voice/cue params must be a JSON object.")
+        }
+        self.voiceCapture = try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(VoiceCaptureID.self, forKey: .voiceCapture)
+        let allowed: Set<String> = ["voice_capture", "binding_id", "cue", "code", "text", "request_id"]
+        for key in dict.keys where !allowed.contains(key) {
+            throw RequestValidationError.unknownField("params.\(key)")
+        }
+        guard case let .string(rawBinding) = dict["binding_id"],
+              !rawBinding.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else {
+            throw RequestValidationError.invalidParams("/voice/cue 'binding_id' must be a non-empty string.")
+        }
+        self.bindingId = rawBinding
+        guard case let .string(rawCue) = dict["cue"], let parsedCue = VoiceLiveCue(rawValue: rawCue) else {
+            throw RequestValidationError.invalidParams("/voice/cue requires a valid 'cue'.")
+        }
+        self.cue = parsedCue
+
+        func optionalString(_ key: String, maxLength: Int) throws -> String? {
+            guard let raw = dict[key], raw != .null else { return nil }
+            guard case let .string(str) = raw, str.count <= maxLength else {
+                throw RequestValidationError.invalidParams("/voice/cue '\(key)' must be a string of at most \(maxLength) characters.")
+            }
+            let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        self.code = try optionalString("code", maxLength: 64)
+        self.text = try optionalString("text", maxLength: Self.maxTextLength)
+        self.requestId = try optionalString("request_id", maxLength: 64)
+    }
+}
+
+public struct VoiceCueResult: Codable, Equatable, Sendable {
+    /// `false` when the cue named a binding the HUD no longer shows (a cue never reopens the HUD).
+    public let applied: Bool
+
+    public init(applied: Bool) {
+        self.applied = applied
+    }
+}
+
+/// Maps the machine codes main sends with `ended` / `refused` cues to `Localizable.strings` keys.
+///
+/// Kept in `ComputerCore` (not the AppKit target) so the test target can prove every code resolves
+/// to a key that exists in the English table; a missing key would otherwise show its own name.
+public enum VoiceLockHUDCopy {
+    public static let endedCodes: [String] = [
+        "insufficient_credits",
+        "stream_limit_reached",
+        "superseded",
+        "voice_not_enabled",
+        "voice_profile_not_found",
+        "voice_profile_recalibration_required",
+        "personal_auth_required",
+        "live_unavailable",
+    ]
+
+    /// Unknown codes fall back to the service-trouble sentence: it is true of any fail-closed
+    /// ending (the speaker could not be verified, listening stopped) and names no cause we
+    /// cannot vouch for. It deliberately promises nothing about what was or was not sent: audio
+    /// may already have been uploaded, and earlier requests may already have been accepted.
+    public static func endedKey(forCode code: String?) -> String {
+        switch code {
+        case "insufficient_credits": return "voice_lock.ended.insufficient_credits"
+        case "stream_limit_reached": return "voice_lock.ended.stream_limit_reached"
+        case "superseded": return "voice_lock.ended.superseded"
+        case "voice_not_enabled": return "voice_lock.ended.voice_not_enabled"
+        case "voice_profile_not_found", "voice_profile_recalibration_required":
+            return "voice_lock.ended.profile_needed"
+        case "personal_auth_required": return "voice_lock.ended.personal_auth"
+        default: return "voice_lock.ended.unavailable"
+        }
+    }
+
+    /// `superseded` is a handoff the user caused elsewhere, not a failure: it self-dismisses.
+    public static func endedCardPersists(forCode code: String?) -> Bool {
+        code != "superseded"
+    }
+
+    public static func refusedKey(forCode code: String?) -> String {
+        code == "approval_pending" ? "voice_lock.refused.approval_pending" : "voice_lock.refused.generic"
     }
 }
 
@@ -2424,14 +2779,22 @@ public struct DirectEventsParams: Decodable, Equatable, Sendable {
     public let afterSeq: Int
     public let ackSeq: Int
     public let waitMs: Int?
+    /// Electron main's standing declaration of who starts listening when the Pill mic is pressed.
+    /// `true`: Voice Lock live mode is available, so the press is sent to main as a `voice_toggle`
+    /// event and main picks the mode. `false`: the Pill enables capture locally, as it always has.
+    /// `nil` (absent, e.g. an older main): leave the last declaration untouched.
+    /// Carried on the long-poll so it is re-stated on every request and a restarted companion
+    /// learns it on main's first poll, with no extra endpoint to keep in sync.
+    public let hostVoiceRouting: Bool?
 
     public var clampedWaitMs: Int {
         max(0, min(ComputerProtocol.maxDirectEventsWaitMs, waitMs ?? 0))
     }
 
-    public init(afterSeq: Int = 0, ackSeq: Int = 0, waitMs: Int? = nil) {
+    public init(afterSeq: Int = 0, ackSeq: Int = 0, waitMs: Int? = nil, hostVoiceRouting: Bool? = nil) {
         self.afterSeq = afterSeq
         self.ackSeq = ackSeq
+        self.hostVoiceRouting = hostVoiceRouting
         if let waitMs {
             self.waitMs = max(0, min(ComputerProtocol.maxDirectEventsWaitMs, waitMs))
         } else {
@@ -2444,9 +2807,17 @@ public struct DirectEventsParams: Decodable, Equatable, Sendable {
         guard case let .object(dict) = value else {
             throw RequestValidationError.invalidParams("/direct/events params must be a JSON object.")
         }
-        let allowed: Set<String> = ["after_seq", "ack_seq", "wait_ms"]
+        let allowed: Set<String> = ["after_seq", "ack_seq", "wait_ms", "host_voice_routing"]
         for key in dict.keys where !allowed.contains(key) {
             throw RequestValidationError.unknownField("params.\(key)")
+        }
+        if let routingVal = dict["host_voice_routing"], routingVal != .null {
+            guard case let .bool(v) = routingVal else {
+                throw RequestValidationError.invalidParams("/direct/events 'host_voice_routing' must be a boolean.")
+            }
+            self.hostVoiceRouting = v
+        } else {
+            self.hostVoiceRouting = nil
         }
         if let afterVal = dict["after_seq"], afterVal != .null {
             guard case let .int(v) = afterVal, v >= 0 else {
@@ -2522,9 +2893,13 @@ public enum DirectEventKind: String, Codable, Equatable, Sendable {
     case directCancel = "direct_cancel"
     case shortcutDelivered = "shortcut_delivered"
     case restartRequested = "restart_requested"
+    /// The Pill mic was pressed while Electron main has declared host voice routing: main must
+    /// claim the request (`/direct/ack`) and then start listening in the mode it chooses.
+    case voiceToggle = "voice_toggle"
 }
 
 public struct DirectEvent: Codable, Equatable, Sendable {
+    public let voiceCapture: VoiceCaptureID?
     public let seq: Int
     public let kind: DirectEventKind
     public let requestId: String?
@@ -2537,8 +2912,11 @@ public struct DirectEvent: Codable, Equatable, Sendable {
     public let deliveryCount: Int?
     public let timestamp: Double
     public let voiceMetrics: VoiceLatencyMetrics?
+    /// Requested microphone state for `voice_toggle`; `nil` (and omitted from JSON) on every other kind.
+    public let enabled: Bool?
 
     enum CodingKeys: String, CodingKey {
+        case voiceCapture = "voice_capture"
         case seq
         case kind
         case requestId = "request_id"
@@ -2551,6 +2929,7 @@ public struct DirectEvent: Codable, Equatable, Sendable {
         case deliveryCount = "delivery_count"
         case timestamp
         case voiceMetrics = "voice_metrics"
+        case enabled
     }
 
     public init(
@@ -2565,8 +2944,11 @@ public struct DirectEvent: Codable, Equatable, Sendable {
         shortcut: String? = nil,
         deliveryCount: Int? = nil,
         timestamp: Double = Date().timeIntervalSince1970,
-        voiceMetrics: VoiceLatencyMetrics? = nil
+        voiceMetrics: VoiceLatencyMetrics? = nil,
+        enabled: Bool? = nil,
+        voiceCapture: VoiceCaptureID? = nil
     ) {
+        self.voiceCapture = voiceCapture
         self.seq = seq
         self.kind = kind
         self.requestId = requestId
@@ -2579,6 +2961,7 @@ public struct DirectEvent: Codable, Equatable, Sendable {
         self.deliveryCount = deliveryCount
         self.timestamp = timestamp
         self.voiceMetrics = voiceMetrics
+        self.enabled = enabled
     }
 
     public func withVoiceMetrics(_ metrics: VoiceLatencyMetrics?) -> DirectEvent {
@@ -2594,7 +2977,9 @@ public struct DirectEvent: Codable, Equatable, Sendable {
             shortcut: shortcut,
             deliveryCount: deliveryCount,
             timestamp: timestamp,
-            voiceMetrics: metrics
+            voiceMetrics: metrics,
+            enabled: enabled,
+            voiceCapture: voiceCapture
         )
     }
 
@@ -2612,36 +2997,47 @@ public struct DirectEvent: Codable, Equatable, Sendable {
         try c.encode(deliveryCount, forKey: .deliveryCount)
         try c.encode(timestamp, forKey: .timestamp)
         try c.encodeIfPresent(voiceMetrics, forKey: .voiceMetrics)
+        // Omitted when nil so every pre-existing event kind stays byte-for-byte identical on the wire.
+        try c.encodeIfPresent(enabled, forKey: .enabled)
+        try c.encodeIfPresent(voiceCapture, forKey: .voiceCapture)
     }
 }
 
 public struct DirectEventsResult: Codable, Equatable, Sendable {
     public let events: [DirectEvent]
     public let latestSeq: Int
+    public let localVoiceCapture: VoiceCaptureID?
 
     enum CodingKeys: String, CodingKey {
         case events
         case latestSeq = "latest_seq"
+        case localVoiceCapture = "local_voice_capture"
     }
 
-    public init(events: [DirectEvent], latestSeq: Int) {
+    public init(events: [DirectEvent], latestSeq: Int, localVoiceCapture: VoiceCaptureID? = nil) {
         self.events = events
         self.latestSeq = latestSeq
+        self.localVoiceCapture = localVoiceCapture
     }
 }
 
 public struct DirectAckParams: Decodable, Equatable, Sendable {
+    public let voiceCapture: VoiceCaptureID?
     public let requestId: String
     public let accepted: Bool
     public let error: String?
     public let partialTranscript: String?
 
+    private enum CodingKeys: String, CodingKey { case voiceCapture = "voice_capture" }
+
     public init(
         requestId: String,
         accepted: Bool,
         error: String? = nil,
-        partialTranscript: String? = nil
+        partialTranscript: String? = nil,
+        voiceCapture: VoiceCaptureID? = nil
     ) {
+        self.voiceCapture = voiceCapture
         self.requestId = requestId
         self.accepted = accepted
         self.error = error
@@ -2653,7 +3049,8 @@ public struct DirectAckParams: Decodable, Equatable, Sendable {
         guard case let .object(dict) = value else {
             throw RequestValidationError.invalidParams("/direct/ack params must be a JSON object.")
         }
-        let allowed: Set<String> = ["request_id", "accepted", "error", "partial_transcript"]
+        self.voiceCapture = try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(VoiceCaptureID.self, forKey: .voiceCapture)
+        let allowed: Set<String> = ["voice_capture", "request_id", "accepted", "error", "partial_transcript"]
         for key in dict.keys where !allowed.contains(key) {
             throw RequestValidationError.unknownField("params.\(key)")
         }
@@ -2685,15 +3082,18 @@ public struct DirectAckParams: Decodable, Equatable, Sendable {
 }
 
 public struct DirectAckResult: Codable, Equatable, Sendable {
+    public let voiceClaim: VoiceCaptureID?
     public let ok: Bool
     public let requestId: String
 
     enum CodingKeys: String, CodingKey {
+        case voiceClaim = "voice_claim"
         case ok
         case requestId = "request_id"
     }
 
-    public init(ok: Bool = true, requestId: String) {
+    public init(ok: Bool = true, requestId: String, voiceClaim: VoiceCaptureID? = nil) {
+        self.voiceClaim = voiceClaim
         self.ok = ok
         self.requestId = requestId
     }

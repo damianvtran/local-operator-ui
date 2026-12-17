@@ -25,5 +25,10 @@
 	"ui.common.speech.voice_lock.error_profile_needed": "Voice Lock nécessite un profil vocal calibré. Calibrez votre voix dans Paramètres → Voix de l’assistant.",
 	"ui.common.speech.voice_lock.error_consent_needed": "Voice Lock nécessite un consentement de confidentialité à jour. Consultez-le et confirmez dans Paramètres → Voix de l’assistant.",
 	"ui.common.speech.voice_lock.error_unsupported_provider": "Voice Lock n’est pas pris en charge par le fournisseur vocal ou le modèle actif. Mettez à jour les paramètres vocaux ou changez le mode Voice Lock.",
-	"ui.common.speech.voice_lock.open_settings": "Paramètres de Voice Lock"
+	"ui.common.speech.voice_lock.open_settings": "Paramètres de Voice Lock",
+	"ui.common.speech.voice_lock.live_out_of_credits": "L’écoute est désactivée : vous n’avez plus de crédits Radient. Ajoutez-en pour la réactiver.",
+	"ui.common.speech.voice_lock.add_credits": "Ajouter des crédits",
+	"ui.common.speech.voice_lock.live_too_many": "Voice Lock écoute déjà à deux endroits. Coupez l’écoute dans une autre fenêtre ou sur un autre appareil, puis réessayez.",
+	"ui.common.speech.voice_lock.live_moved": "L’écoute s’est arrêtée ici et se poursuit dans une autre fenêtre.",
+	"ui.common.speech.voice_lock.live_unavailable": "L’écoute s’est arrêtée : Voice Lock n’a pas pu vérifier votre voix. Réessayez dans un instant."
 }

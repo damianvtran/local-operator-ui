@@ -136,7 +136,7 @@ import {
 	preloadWhenIdle,
 	preloadableImport,
 } from "@shared/utils/preloadable-import";
-import { showWarningToast } from "@shared/utils/toast-manager";
+import { showInfoToast, showWarningToast } from "@shared/utils/toast-manager";
 
 // The other five routes are split out so a cold start neither downloads nor
 // parses them. They export named components rather than defaults, so each
@@ -758,6 +758,20 @@ const App: FC = () => {
 							return t(
 								"ui.common.speech.voice_lock.error_unsupported_provider",
 							);
+						// Always-on listening (Voice Lock live) endings. Each has its own
+						// sentence: what happened and what to do next. None reuses the
+						// dictation copy above, which talks about text that was "not
+						// inserted"; here nothing is inserted, the microphone was turned off.
+						case "insufficient_credits":
+							return t("ui.common.speech.voice_lock.live_out_of_credits");
+						case "stream_limit_reached":
+							return t("ui.common.speech.voice_lock.live_too_many");
+						case "superseded":
+							return t("ui.common.speech.voice_lock.live_moved");
+						case "voice_not_enabled":
+							return t("ui.chat.voice.not_enabled");
+						case "live_unavailable":
+							return t("ui.common.speech.voice_lock.live_unavailable");
 						default:
 							return (
 								notice.message ||
@@ -765,17 +779,35 @@ const App: FC = () => {
 							);
 					}
 				})();
-				showWarningToast(message, {
-					id: `computer-voice-lock-${notice.code}`,
-					...(notice.canOpenSettings
+				// The action goes where the fix is: out of credits opens Account (where
+				// credits are added), not Speech voicing. Notices that predate
+				// `settingsPanel` keep opening Speech voicing when `canOpenSettings` is set.
+				const panel =
+					notice.settingsPanel !== undefined
+						? notice.settingsPanel
+						: notice.canOpenSettings
+							? "voice"
+							: null;
+				const action =
+					panel === "account"
 						? {
-								action: {
+								label: t("ui.common.speech.voice_lock.add_credits"),
+								onClick: () => openSettings({ panel: "account" }),
+							}
+						: panel === "voice"
+							? {
 									label: t("ui.common.speech.voice_lock.open_settings"),
 									onClick: () => openSettings({ panel: "voice" }),
-								},
-							}
-						: {}),
-				});
+								}
+							: undefined;
+				// ONE slot for every Voice Lock notice. With a per-code id, two different
+				// endings in a row stacked as two toasts; now the newer one replaces the
+				// older in place. `action` is always passed, even as `undefined`: Sonner
+				// merges an update into the toast it replaces, so an omitted key would
+				// leave the previous notice's button on a notice that has none.
+				const show =
+					notice.severity === "info" ? showInfoToast : showWarningToast;
+				show(message, { id: "computer-voice-lock", action });
 			},
 		);
 		return () => {

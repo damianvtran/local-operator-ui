@@ -13,12 +13,31 @@
 "pill.mic.a11y_listening" = "включено, идёт прослушивание";
 "pill.mic.a11y_speech" = "включено, обнаружена речь";
 
+/* HUD Pill: Voice Lock live listening. Shown while the microphone is on. */
+"pill.placeholder.verifying" = "Проверяю ваш голос…";
+"pill.placeholder.reconnecting" = "Переподключение…";
+"pill.mic.a11y_verifying" = "включено, идёт проверка вашего голоса";
+"pill.mic.a11y_reconnecting" = "включено, идёт переподключение";
+
 /* Direct Response Card */
 "card.a11y_label" = "Ответ ассистента";
 "card.a11y_speaking" = "Говорит";
 "card.status.sending" = "Отправка инструкции…";
 "card.status.paused" = "На паузе. Введите новую инструкцию для продолжения.";
 "card.error.send_failed" = "Не удалось отправить инструкцию. Измените её и нажмите Enter для повтора.";
+
+/* Direct Response Card: Voice Lock live listening was turned off. Each line says why and what to do next. */
+"voice_lock.ended.insufficient_credits" = "Кредиты Radient закончились, и прослушивание отключено. Пополните баланс, чтобы снова его включить.";
+"voice_lock.ended.stream_limit_reached" = "Voice Lock уже слушает в двух местах. Отключите прослушивание в другом окне или на устройстве и попробуйте снова.";
+"voice_lock.ended.superseded" = "Здесь прослушивание отключено, так как оно продолжается в другом окне.";
+"voice_lock.ended.voice_not_enabled" = "В этом разговоре голос теперь отключён.";
+"voice_lock.ended.profile_needed" = "Для Voice Lock нужен откалиброванный голосовой профиль. Откалибруйте голос в разделе «Настройки → Озвучивание».";
+"voice_lock.ended.personal_auth" = "Чтобы использовать Voice Lock, войдите в личную учётную запись Radient в настройках.";
+"voice_lock.ended.unavailable" = "Voice Lock не смог проверить ваш голос и перестал слушать. Попробуйте чуть позже.";
+
+/* Direct Response Card: one spoken request was not accepted. The microphone stays on and the note dismisses itself. */
+"voice_lock.refused.generic" = "Запрос не отправлен. Попробуйте произнести его ещё раз.";
+"voice_lock.refused.approval_pending" = "Сначала ответьте на вопрос или запрос на одобрение на экране.";
 
 /* Permission Onboarding Titles & Explanations */
 "perm.title.accessibility" = "Универсальный доступ";

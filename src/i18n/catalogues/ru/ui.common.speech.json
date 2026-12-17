@@ -25,5 +25,10 @@
 	"ui.common.speech.voice_lock.error_profile_needed": "Для Voice Lock нужен откалиброванный голосовой профиль. Откалибруйте голос в разделе «Настройки → Озвучивание».",
 	"ui.common.speech.voice_lock.error_consent_needed": "Для Voice Lock требуется обновлённое согласие с условиями конфиденциальности. Просмотрите и подтвердите его в разделе «Настройки → Озвучивание».",
 	"ui.common.speech.voice_lock.error_unsupported_provider": "Voice Lock не поддерживается активным провайдером речи или моделью. Обновите настройки озвучивания или переключите режим Voice Lock.",
-	"ui.common.speech.voice_lock.open_settings": "Настройки Voice Lock"
+	"ui.common.speech.voice_lock.open_settings": "Настройки Voice Lock",
+	"ui.common.speech.voice_lock.live_out_of_credits": "Кредиты Radient закончились, и прослушивание отключено. Пополните баланс, чтобы снова его включить.",
+	"ui.common.speech.voice_lock.add_credits": "Пополнить баланс",
+	"ui.common.speech.voice_lock.live_too_many": "Voice Lock уже слушает в двух местах. Отключите прослушивание в другом окне или на устройстве и попробуйте снова.",
+	"ui.common.speech.voice_lock.live_moved": "Здесь прослушивание отключено, так как оно продолжается в другом окне.",
+	"ui.common.speech.voice_lock.live_unavailable": "Voice Lock не смог проверить ваш голос и перестал слушать. Попробуйте чуть позже."
 }

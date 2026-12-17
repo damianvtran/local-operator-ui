@@ -25,5 +25,10 @@
 	"ui.common.speech.voice_lock.error_profile_needed": "Voice Lock کے لیے کیلیبریٹ شدہ آواز کا پروفائل درکار ہے۔ ترتیبات → تقریر کی آواز میں اپنی آواز کیلیبریٹ کریں۔",
 	"ui.common.speech.voice_lock.error_consent_needed": "Voice Lock کے لیے رازداری کی اپ ڈیٹ شدہ رضامندی درکار ہے۔ ترتیبات → تقریر کی آواز میں جائزہ لیں اور تصدیق کریں۔",
 	"ui.common.speech.voice_lock.error_unsupported_provider": "فعال اسپیچ فراہم کنندہ یا ماڈل Voice Lock کو سپورٹ نہیں کرتا۔ تقریر کی ترتیبات اپ ڈیٹ کریں یا Voice Lock موڈ تبدیل کریں۔",
-	"ui.common.speech.voice_lock.open_settings": "Voice Lock کی ترتیبات"
+	"ui.common.speech.voice_lock.open_settings": "Voice Lock کی ترتیبات",
+	"ui.common.speech.voice_lock.live_out_of_credits": "آپ کے Radient کریڈٹس ختم ہو گئے، اس لیے سننے کا موڈ بند ہو گیا۔ اسے دوبارہ آن کرنے کے لیے کریڈٹس شامل کریں۔",
+	"ui.common.speech.voice_lock.add_credits": "کریڈٹس شامل کریں",
+	"ui.common.speech.voice_lock.live_too_many": "دو دیگر ونڈوز یا ڈیوائسز پر Voice Lock پہلے ہی سن رہا ہے۔ کسی ایک پر سننا بند کریں، پھر دوبارہ کوشش کریں۔",
+	"ui.common.speech.voice_lock.live_moved": "سننے کا موڈ اب دوسری ونڈو میں آن ہے، اس لیے یہاں بند کر دیا گیا ہے۔",
+	"ui.common.speech.voice_lock.live_unavailable": "آپ کی آواز کی تصدیق نہیں ہو سکی، اس لیے Voice Lock نے سننا بند کر دیا۔ کچھ دیر بعد دوبارہ کوشش کریں۔"
 }

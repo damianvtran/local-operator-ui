@@ -223,6 +223,85 @@ public final class QASnapshotRenderer {
             description: "SystemSettingsAccessoryWindow granted state in RTL layout direction"
         ))
 
+        // 9. Voice Lock live mode (Stage B). These states only occur against a live hub session, so
+        //    without offscreen renders a reviewer has no way to look at them. Dark and light each.
+        let liveAppearances: [(suffix: String, name: NSAppearance.Name, backdrop: BackdropStyle)] = [
+            ("dark", .darkAqua, .dark),
+            ("light", .aqua, .light),
+        ]
+        for variant in liveAppearances {
+            artifacts.append(try renderPillSnapshot(
+                to: outputDir,
+                filename: "pill-live-speech-no-partial-\(variant.suffix).png",
+                appearance: variant.name,
+                backdrop: variant.backdrop,
+                micState: .speechDetected,
+                taskState: .idle,
+                partialSpeech: nil,
+                draft: nil,
+                description: "Voice Lock live: verified speech with no partial text keeps the Listening hint (waveform, 44% live motif)"
+            ))
+            artifacts.append(try renderPillSnapshot(
+                to: outputDir,
+                filename: "pill-live-verifying-\(variant.suffix).png",
+                appearance: variant.name,
+                backdrop: variant.backdrop,
+                micState: .listening,
+                taskState: .idle,
+                partialSpeech: nil,
+                draft: nil,
+                liveCue: .verifying,
+                description: "Voice Lock live: verifying (mic.fill live tint, 'Checking your voice…' hint, no waveform)"
+            ))
+            artifacts.append(try renderPillSnapshot(
+                to: outputDir,
+                filename: "pill-live-reconnecting-\(variant.suffix).png",
+                appearance: variant.name,
+                backdrop: variant.backdrop,
+                micState: .listening,
+                taskState: .idle,
+                partialSpeech: nil,
+                draft: nil,
+                liveCue: .reconnecting,
+                description: "Voice Lock live: reconnecting (mic.fill in hint ink, 24% resting motif, 'Reconnecting…' hint)"
+            ))
+            artifacts.append(try renderPillSnapshot(
+                to: outputDir,
+                filename: "pill-live-working-\(variant.suffix).png",
+                appearance: variant.name,
+                backdrop: variant.backdrop,
+                micState: .listening,
+                taskState: .thinking(step: L10n.t("card.status.sending")),
+                partialSpeech: nil,
+                draft: nil,
+                description: "Voice Lock live: working after transcript.admitted (Stop visible, steer hint, mic stays truthful)"
+            ))
+            artifacts.append(try renderPillAndCardSnapshot(
+                to: outputDir,
+                filename: "response-card-live-ended-\(variant.suffix).png",
+                appearance: variant.name,
+                backdrop: variant.backdrop,
+                micState: .off,
+                taskState: .idle,
+                cardText: L10n.t(VoiceLockHUDCopy.endedKey(forCode: "stream_limit_reached")),
+                cardStep: nil,
+                speaking: false,
+                description: "Voice Lock live: fail-closed ending (mic.slash, longest ended sentence on the card)"
+            ))
+            artifacts.append(try renderPillAndCardSnapshot(
+                to: outputDir,
+                filename: "response-card-live-refused-\(variant.suffix).png",
+                appearance: variant.name,
+                backdrop: variant.backdrop,
+                micState: .listening,
+                taskState: .idle,
+                cardText: L10n.t(VoiceLockHUDCopy.refusedKey(forCode: "admission_failed")),
+                cardStep: nil,
+                speaking: false,
+                description: "Voice Lock live: one refused utterance (self-dismissing note, mic stays on)"
+            ))
+        }
+
         // Write manifest.json for automated QA inspection.
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -703,6 +782,75 @@ public final class QASnapshotRenderer {
         check(caretB == CGPoint(x: 721, y: 549) && caretA != caretB, "Two distinct carets inside 800x600 field produce distinct points")
         check(fallbackPt == CGPoint(x: 500, y: 400), "Empty caret rect falls back to 800x600 element midpoint")
 
+        // Voice Lock live-mode Pill states (Stage B). Read back the real placeholder, mic glyph
+        // value and Stop visibility instead of trusting the switch arms by inspection.
+        let liveRow = PillRowView(frame: NSRect(x: 0, y: 0, width: 352, height: 40))
+        liveRow.layoutSubtreeIfNeeded()
+        func placeholder(_ view: PillRowView) -> String {
+            view.inputField.placeholderAttributedString?.string ?? ""
+        }
+        func micValue(_ view: PillRowView) -> String {
+            (view.micButton.accessibilityValue() as? String) ?? ""
+        }
+        let listeningHint = L10n.t("pill.placeholder.listening")
+        liveRow.update(micState: .speechDetected, taskState: .idle, partialSpeech: nil)
+        check(
+            placeholder(liveRow) == listeningHint,
+            "Speech detected with no partial text keeps the Listening hint (got '\(placeholder(liveRow))')"
+        )
+        liveRow.update(micState: .listening, taskState: .idle, partialSpeech: nil, liveCue: .verifying)
+        check(
+            placeholder(liveRow) == L10n.t("pill.placeholder.verifying")
+                && micValue(liveRow) == L10n.t("pill.mic.a11y_verifying"),
+            "Verifying cue shows its own hint and VoiceOver value"
+        )
+        liveRow.update(micState: .listening, taskState: .idle, partialSpeech: nil, liveCue: .reconnecting)
+        check(
+            placeholder(liveRow) == L10n.t("pill.placeholder.reconnecting")
+                && micValue(liveRow) == L10n.t("pill.mic.a11y_reconnecting"),
+            "Reconnecting cue shows its own hint and VoiceOver value"
+        )
+        liveRow.update(micState: .off, taskState: .idle, partialSpeech: nil, liveCue: .reconnecting)
+        check(
+            placeholder(liveRow) == L10n.t("pill.placeholder.idle")
+                && micValue(liveRow) == L10n.t("pill.mic.a11y_off"),
+            "A live cue never survives the microphone closing"
+        )
+        liveRow.update(micState: .listening, taskState: .thinking(step: L10n.t("card.status.sending")), partialSpeech: nil)
+        check(
+            !liveRow.stopButton.isHidden && placeholder(liveRow) == L10n.t("pill.placeholder.steer")
+                && micValue(liveRow) == L10n.t("pill.mic.a11y_listening"),
+            "Working after an admitted transcript shows Stop, the steer hint and a truthful listening mic"
+        )
+        // Every code main can send must resolve to a real sentence: a missing key renders its own name.
+        // The card truncates at three body lines, and `computeHeight` clamps to that cap, so it
+        // cannot tell "fits" from "cut off". Measure the unclamped wrap independently instead.
+        let cardBodyFont = NSFont.systemFont(ofSize: 14, weight: .regular)
+        let cardLineHeight = NSLayoutManager().defaultLineHeight(for: cardBodyFont)
+        func unclampedCardLines(_ text: String) -> Int {
+            let rect = (text as NSString).boundingRect(
+                with: NSSize(
+                    width: 352 - ResponseCardContentView.horizontalInset * 2,
+                    height: .greatestFiniteMagnitude
+                ),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: [.font: cardBodyFont]
+            )
+            return Int((rect.height / cardLineHeight).rounded())
+        }
+        for code in VoiceLockHUDCopy.endedCodes + ["some_future_code"] {
+            let key = VoiceLockHUDCopy.endedKey(forCode: code)
+            let text = L10n.t(key)
+            let lines = unclampedCardLines(text)
+            check(text != key && !text.isEmpty, "Ended code '\(code)' resolves to localized copy (\(key))")
+            check(lines <= 3, "Ended copy for '\(code)' wraps to \(lines) line(s), within the card's 3-line cap")
+        }
+        for code in ["approval_pending", "admission_failed"] {
+            let key = VoiceLockHUDCopy.refusedKey(forCode: code)
+            let text = L10n.t(key)
+            check(text != key && unclampedCardLines(text) <= 3, "Refused code '\(code)' resolves to localized copy within 3 lines (\(key))")
+        }
+
         return failures.isEmpty
     }
 
@@ -749,6 +897,7 @@ public final class QASnapshotRenderer {
         partialSpeech: String?,
         draft: String?,
         rtl: Bool = false,
+        liveCue: PillLiveCue? = nil,
         description: String
     ) throws -> RenderedArtifact {
         let canvasSize = NSSize(width: 432, height: 120)
@@ -765,7 +914,7 @@ public final class QASnapshotRenderer {
             if let draft {
                 row.inputField.stringValue = draft
             }
-            row.update(micState: micState, taskState: taskState, partialSpeech: partialSpeech)
+            row.update(micState: micState, taskState: taskState, partialSpeech: partialSpeech, liveCue: liveCue)
             row.layoutSubtreeIfNeeded()
             cardBg.addSubview(row)
             container.addSubview(cardBg)

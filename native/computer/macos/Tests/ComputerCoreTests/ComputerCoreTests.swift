@@ -12,6 +12,10 @@ private final class MockComputerHostHandler: ComputerHostHandler, @unchecked Sen
     var hudDisplayCalls = 0
     var voiceToggleCalls = 0
     var voiceSampleCalls = 0
+    var voiceStreamCalls = 0
+    var voiceCueParams: [VoiceCueParams] = []
+    var lastVoiceToggleParams: VoiceToggleParams?
+    var voiceStreamCoordinator: VoiceCaptureCoordinator?
     var shortcutConfigureCalls = 0
     var shortcutTestCalls = 0
     var directEventsCalls = 0
@@ -164,8 +168,30 @@ private final class MockComputerHostHandler: ComputerHostHandler, @unchecked Sen
     }
 
     func handleVoiceToggle(context: AuthenticatedRequestContext, params: VoiceToggleParams) async throws -> VoiceToggleResult {
-        lock.withLock { voiceToggleCalls += 1 }
+        lock.withLock {
+            voiceToggleCalls += 1
+            lastVoiceToggleParams = params
+        }
         return VoiceToggleResult(enabled: params.enabled, sessionId: context.sessionId)
+    }
+
+    func handleVoiceCue(context: AuthenticatedRequestContext, params: VoiceCueParams) async throws -> VoiceCueResult {
+        lock.withLock { voiceCueParams.append(params) }
+        return VoiceCueResult(applied: true)
+    }
+
+    func handleVoiceStream(context: AuthenticatedRequestContext, params: VoiceStreamParams) async throws -> AsyncStream<Data> {
+        let coord = lock.withLock { () -> VoiceCaptureCoordinator? in
+            voiceStreamCalls += 1
+            return voiceStreamCoordinator
+        }
+        if let coord {
+            return try coord.openVoiceStream(bindingId: params.bindingId, streamMode: params.streamMode ?? true)
+        }
+        return AsyncStream<Data> { continuation in
+            continuation.yield(VoiceStreamWireCodec.encodeSilenceGap(durationMs: 5_000, pcmOffsetSamples: 80_000))
+            continuation.finish()
+        }
     }
 
     func handleVoiceSample(context: AuthenticatedRequestContext, params: VoiceSampleParams) async throws -> VoiceSampleResult {
@@ -2470,6 +2496,665 @@ struct ComputerCoreTests {
         backend.pushPCM(silence + speech + silence)
         #expect(utterances.values().count == 2)
         #expect(utterances.values().last?.bindingId == "chat-binding-1")
+    }
+
+    // MARK: 19. Stage B Stream-Squelch VAD Calibration, Silence-Gap Cadence & POST /voice/stream
+
+    @Test("Stage B: VoiceVADEngine stream-squelch passes -16 dB quiet speech, holds 1.5 s tail, emits 40 ms chunks & 5 s silenceGap at 0 KB/s idle")
+    func stageBStreamSquelchQuietSpeechAndSilenceGapCadence() throws {
+        // 1. Default config preserves legacy per-utterance mode (`streamMode == false`).
+        #expect(VoiceVADEngine.Configuration.default.streamMode == false)
+        let cfg = VoiceVADEngine.Configuration.streamSquelch
+        #expect(cfg.streamMode == true)
+        #expect(cfg.minOnsetThreshold == 0.0025)
+        #expect(cfg.streamChunkSamples == 640) // 40 ms @ 16 kHz = 1,280 B
+        #expect(cfg.streamSquelchTailSamples == 24_000) // 1.5 s
+        #expect(cfg.streamSilenceGapIntervalSamples == 80_000) // 5.0 s
+
+        let sampleRate = 16_000
+        func quietSpeech(ms: Int, amp: Float) -> [Int16] {
+            let n = (sampleRate * ms) / 1000
+            return (0..<n).map { i in
+                let t = Double(i) / Double(sampleRate)
+                let wave = 0.65 * sin(2.0 * .pi * 190.0 * t) + 0.35 * sin(2.0 * .pi * 510.0 * t)
+                return Int16(wave * Double(amp) * 32767.0)
+            }
+        }
+        // Very quiet room floor (~0.0007 RMS): must stay 100% squelched (0 PCM bytes).
+        func roomSilence(ms: Int) -> [Int16] {
+            let n = (sampleRate * ms) / 1000
+            return (0..<n).map { i in
+                Int16(sin(2.0 * .pi * 60.0 * Double(i) / Double(sampleRate)) * 0.0009 * 32767.0)
+            }
+        }
+
+        // 2. Verify -16 dB quiet speech (~0.005 RMS) is DROPPED by legacy Stage A default (0.016 floor)
+        //    but PASSED 100% by Stage B stream-squelch (0.0025 floor)!
+        let quietBurst = quietSpeech(ms: 1_000, amp: 0.0085) // ~0.0044 RMS (-16 dB relative to 0.028 RMS)
+        let burstRMS = VoiceVADEngine.computeRMS(quietBurst)
+        #expect(burstRMS >= 0.0035 && burstRMS <= 0.007)
+
+        let legacyVad = VoiceVADEngine(config: .default)
+        let legacyEvents = legacyVad.process(roomSilence(ms: 1_000) + quietBurst + roomSilence(ms: 1_000))
+        let legacyUtterances = legacyEvents.filter { if case .utterance = $0 { return true }; return false }
+        #expect(legacyUtterances.isEmpty, "Legacy default 0.016 floor should drop -16 dB quiet speech")
+
+        // 3. Stream-squelch timeline:
+        //    - 12.0 s room silence -> MUST emit 2 periodic silenceGaps (at 5 s and 10 s) and ZERO pcmChunks (0 KB/s idle!)
+        //    - 1.0 s quiet -16 dB speech -> MUST emit resume silenceGap (~1.75 s after 250 ms pre-roll) + speechOnset + 40 ms chunks
+        //    - 1.0 s mid-sentence pause (< 1.5 s tail) -> MUST stay open (no speechEnded!)
+        //    - 0.6 s quiet speech -> continues seamlessly with strictly monotonic offsets
+        //    - 2.0 s room silence (>= 1.5 s tail) -> closes squelch cleanly after 1.5 s tail and emits speechEnded
+        let streamVad = VoiceVADEngine(config: .streamSquelch)
+
+        let idleEvents = streamVad.process(roomSilence(ms: 12_000))
+        let idleChunks = idleEvents.compactMap { ev -> VoiceVADEngine.PCMChunk? in
+            if case let .pcmChunk(c) = ev { return c }
+            return nil
+        }
+        let idleGaps = idleEvents.compactMap { ev -> VoiceVADEngine.SilenceGap? in
+            if case let .silenceGap(g) = ev { return g }
+            return nil
+        }
+        #expect(idleChunks.isEmpty, "Squelched room silence MUST transmit 0 PCM bytes (0 KB/s uplink)")
+        #expect(idleGaps.count == 2, "12 s room silence MUST emit exactly 2 periodic 5 s silenceGaps")
+        #expect(idleGaps[0].durationMs == 5_000 && idleGaps[0].pcmOffsetSamples == 80_000)
+        #expect(idleGaps[1].durationMs == 5_000 && idleGaps[1].pcmOffsetSamples == 160_000)
+
+        let resumeEvents = streamVad.process(quietBurst)
+        let resumeGaps = resumeEvents.compactMap { ev -> VoiceVADEngine.SilenceGap? in
+            if case let .silenceGap(g) = ev { return g }
+            return nil
+        }
+        let resumeChunks = resumeEvents.compactMap { ev -> VoiceVADEngine.PCMChunk? in
+            if case let .pcmChunk(c) = ev { return c }
+            return nil
+        }
+        let resumeUtterances = resumeEvents.filter { if case .utterance = $0 { return true }; return false }
+        #expect(resumeUtterances.isEmpty, "Stream-squelch mode MUST NEVER emit legacy WAV .utterance events")
+        #expect(resumeGaps.count == 1, "Resuming after 2 s unsent silence MUST emit explicit silenceGap on resume")
+        #expect(resumeGaps[0].durationMs > 0 && resumeGaps[0].pcmOffsetSamples >= 160_000)
+        #expect(resumeChunks.count >= 25, "Expected >= 25 40-ms chunks for 250 ms pre-roll + 1.0 s quiet speech, got \(resumeChunks.count)")
+        for chunk in resumeChunks {
+            #expect(chunk.pcm16.count == 640, "Nominal stream chunk must be 640 samples (40 ms = 1,280 B)")
+        }
+
+        // Mid-sentence 1.0 s pause (< 1.5 s squelch tail) MUST stay open!
+        let midPauseEvents = streamVad.process(roomSilence(ms: 1_000))
+        let endedDuringShortPause = midPauseEvents.contains { if case .speechEnded = $0 { return true }; return false }
+        #expect(endedDuringShortPause == false, "1.0 s pause must stay inside 1.5 s squelch tail")
+        #expect(streamVad.isInSpeech == true)
+
+        // Second quiet clause + 2.0 s trailing silence (>= 1.5 s tail) closes squelch cleanly.
+        let tailEvents = streamVad.process(quietSpeech(ms: 600, amp: 0.0085) + roomSilence(ms: 2_000))
+        let endedAfterTail = tailEvents.contains { if case .speechEnded = $0 { return true }; return false }
+        #expect(endedAfterTail == true, "2.0 s silence must close 1.5 s squelch tail cleanly")
+        #expect(streamVad.isInSpeech == false)
+
+        // Verify ALL offsets across gaps + chunks are strictly monotonic non-decreasing!
+        var lastOffset: UInt64 = 0
+        for ev in (idleEvents + resumeEvents + midPauseEvents + tailEvents) {
+            switch ev {
+            case let .pcmChunk(c):
+                #expect(c.sampleOffset >= lastOffset, "PCM offset \(c.sampleOffset) regressed below \(lastOffset)")
+                lastOffset = c.sampleOffset + UInt64(c.pcm16.count)
+            case let .silenceGap(g):
+                #expect(g.durationMs > 0)
+                #expect(g.pcmOffsetSamples >= lastOffset, "SilenceGap offset \(g.pcmOffsetSamples) regressed below \(lastOffset)")
+                lastOffset = g.pcmOffsetSamples
+            default:
+                break
+            }
+        }
+
+        // 4. Empirical calibration against real fixture `s3_quiet_offaxis_vs_loud_bystander.wav` when present.
+        let s3Path = (NSString(string: "~/workspace/stt-poc/audio/scenarios/s3_quiet_offaxis_vs_loud_bystander.wav").expandingTildeInPath)
+        if FileManager.default.fileExists(atPath: s3Path) {
+            let wavData = try Data(contentsOf: URL(fileURLWithPath: s3Path))
+            // Parse RIFF/WAVE PCM16 data chunk (44-byte canonical header, or locate "data" subchunk).
+            let dataMarker = Data("data".utf8)
+            let markerRange = try #require(wavData.range(of: dataMarker))
+            let sizeOffset = markerRange.upperBound
+            let pcmStart = sizeOffset + 4
+            let pcmByteCount = wavData.count - pcmStart
+            let sampleCount = pcmByteCount / 2
+            var s3Samples = [Int16](repeating: 0, count: sampleCount)
+            _ = s3Samples.withUnsafeMutableBytes { dst in
+                wavData.copyBytes(to: dst, from: pcmStart..<(pcmStart + sampleCount * 2))
+            }
+
+            // Prepend 2.0 s of quiet room silence so noiseFloorEMA settles before S3 begins.
+            let s3Vad = VoiceVADEngine(config: .streamSquelch)
+            let leadSilence = roomSilence(ms: 2_000)
+            let s3Events = s3Vad.process(leadSilence + s3Samples) + s3Vad.flushIfSpeaking()
+            let s3Chunks = s3Events.compactMap { ev -> VoiceVADEngine.PCMChunk? in
+                if case let .pcmChunk(c) = ev { return c }
+                return nil
+            }
+            // Quiet -16 dB user segment is 0–7 s of S3 (offset 32_000..144_000 after 2 s lead silence).
+            let quietRegionStart: UInt64 = UInt64(leadSilence.count)
+            let quietRegionEnd: UInt64 = quietRegionStart + UInt64(7 * sampleRate)
+            var coveredQuietSamples: UInt64 = 0
+            var prevS3Offset: UInt64 = 0
+            for c in s3Chunks {
+                #expect(c.sampleOffset >= prevS3Offset)
+                prevS3Offset = c.sampleOffset + UInt64(c.pcm16.count)
+                let lo = max(c.sampleOffset, quietRegionStart)
+                let hi = min(c.sampleOffset + UInt64(c.pcm16.count), quietRegionEnd)
+                if hi > lo {
+                    coveredQuietSamples += (hi - lo)
+                }
+            }
+            let quietCoveragePct = Double(coveredQuietSamples) * 100.0 / Double(quietRegionEnd - quietRegionStart)
+            print(String(format: "STAGE_B_S3_CALIBRATION chunks=%d quiet_0_7s_coverage=%.1f%%", s3Chunks.count, quietCoveragePct))
+            #expect(quietCoveragePct >= 98.0, "Stream-squelch minOnsetThreshold=0.0025 must pass >=98% of S3 -16 dB quiet user speech (got \(quietCoveragePct)%)")
+        }
+    }
+
+    @Test("Stage B: POST /voice/stream auth gate, chunked binary wire codec, and seamless 4501 Stage A mode switch")
+    func stageBVoiceStreamHTTPAndCoordinatorRoundTrip() async throws {
+        // 1. Capabilities include "voice_stream" and VoiceToggleParams keeps stream_mode optional (default nil/false).
+        #expect(ComputerProtocol.defaultCapabilities.contains("voice_stream"))
+        let legacyToggle = try JSONDecoder().decode(VoiceToggleParams.self, from: Data(#"{"enabled":true,"binding_id":"b1"}"#.utf8))
+        #expect(legacyToggle.enabled == true && legacyToggle.bindingId == "b1" && legacyToggle.streamMode == nil)
+        let streamToggle = try JSONDecoder().decode(VoiceToggleParams.self, from: Data(#"{"enabled":true,"binding_id":"b1","stream_mode":true}"#.utf8))
+        #expect(streamToggle.streamMode == true)
+
+        // 2. Wire codec round-trip for 0x01 PCM16, 0x02 silence_gap, and 0x03 keepalive.
+        let samplePCM: [Int16] = (0..<640).map { Int16(($0 % 32) * 100) }
+        let f1 = VoiceStreamWireCodec.encodePCMChunk(sampleOffset: 12_800, pcm16: samplePCM)
+        let f2 = VoiceStreamWireCodec.encodeSilenceGap(durationMs: 5_000, pcmOffsetSamples: 92_800)
+        let f3 = VoiceStreamWireCodec.encodeKeepalive(timestampMs: 1_765_886_400_000)
+        #expect(f1.count == 5 + 8 + 1_280)
+        let decoded = try VoiceStreamWireCodec.decodeFrames(from: f1 + f2 + f3)
+        #expect(decoded.consumed == f1.count + f2.count + f3.count)
+        #expect(decoded.frames.count == 3)
+        #expect(decoded.frames[0].type == .pcm16 && decoded.frames[0].payload.count == 8 + 1_280)
+        #expect(decoded.frames[1].type == .silenceGap)
+        #expect(decoded.frames[2].type == .keepalive)
+
+        // 3. Real loopback ComputerHTTPServer POST /voice/stream test with VoiceCaptureCoordinator.
+        let clock = FakeVoiceCaptureClock()
+        let backend = FakeVoiceCaptureBackend(clock: clock)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: clock)
+        let utterances = LockedArrayBox<VoiceCaptureCoordinator.Utterance>()
+        coordinator.setCallbacks(
+            onSpeechStateChanged: { _ in },
+            onBargeIn: {},
+            onUtterance: { utterances.append($0) }
+        )
+
+        let mock = MockComputerHostHandler()
+        mock.voiceStreamCoordinator = coordinator
+        let instanceId = "inst-stream-\(UUID().uuidString.lowercased())"
+        let sessionKey = "skey-stream-\(UUID().uuidString)"
+        let controlKey = "ckey-stream-\(UUID().uuidString)"
+        let server = ComputerHTTPServer(instanceId: instanceId, sessionKey: sessionKey, controlKey: controlKey, handler: mock)
+        let port = try await server.start()
+        defer { server.stop() }
+
+        let streamURL = URL(string: "http://127.0.0.1:\(port)/voice/stream")!
+        func makeStreamReq(source: String, ctrl: String?, paramsJSON: String) -> URLRequest {
+            var req = URLRequest(url: streamURL)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue(sessionKey, forHTTPHeaderField: ComputerProtocol.keyHeader)
+            req.setValue(instanceId, forHTTPHeaderField: ComputerProtocol.instanceHeader)
+            if let ctrl {
+                req.setValue(ctrl, forHTTPHeaderField: ComputerProtocol.controlKeyHeader)
+            }
+            req.httpBody = Data("""
+            {"proto":1,"request_id":"vs-1","invocation_source":"\(source)","session_id":"s1","turn_id":null,"worker_id":null,"lease_id":null,"params":\(paramsJSON)}
+            """.utf8)
+            return req
+        }
+
+        // Rejects missing controlKey and agent_tool invocation_source with 403 source_forbidden (zero mic started!).
+        let (_, unauthResp) = try await URLSession.shared.data(for: makeStreamReq(source: "direct_ui", ctrl: nil, paramsJSON: #"{"binding_id":"b-live","stream_mode":true}"#))
+        #expect((unauthResp as? HTTPURLResponse)?.statusCode == 403)
+        let (_, agentResp) = try await URLSession.shared.data(for: makeStreamReq(source: "agent_tool", ctrl: controlKey, paramsJSON: #"{"binding_id":"b-live","stream_mode":true}"#))
+        #expect((agentResp as? HTTPURLResponse)?.statusCode == 403)
+        #expect(mock.voiceStreamCalls == 0)
+        #expect(coordinator.isListening == false)
+
+        // Authorized POST /voice/stream streams chunked binary frames from coordinator and closes cleanly on mode switch!
+        let streamTask = Task { () -> (Int, String, Data) in
+            let (data, resp) = try await URLSession.shared.data(for: makeStreamReq(source: "direct_ui", ctrl: controlKey, paramsJSON: #"{"binding_id":"b-live","stream_mode":true}"#))
+            let http = try #require(resp as? HTTPURLResponse)
+            return (http.statusCode, http.value(forHTTPHeaderField: "Content-Type") ?? "", data)
+        }
+
+        // Wait briefly for coordinator to open the stream in streamMode.
+        for _ in 0..<50 {
+            if coordinator.isStreamMode { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        #expect(coordinator.isStreamMode == true)
+        let engineBeforeSwitch = try #require(backend.engines.last)
+
+        // Feed 5.0 s silence (emits 0x02 silence_gap) + 0.5 s speech (emits 0x01 PCM16 chunks).
+        let silence5s = [Int16](repeating: 0, count: 80_000)
+        let speech500ms: [Int16] = (0..<8_000).map { i in
+            Int16(sin(2.0 * .pi * 240.0 * Double(i) / 16_000.0) * 0.14 * 32767.0)
+        }
+        backend.pushPCM(silence5s + speech500ms)
+        #expect(utterances.values().isEmpty, "Stream mode must never emit legacy WAV utterances")
+
+        // Simulate seamless Stage A fallback (daemon closed 4501 -> switch streamMode to false):
+        // closes active HTTP chunked stream cleanly WITHOUT tearing down AVAudioEngine!
+        try coordinator.enable(bindingId: "b-live", streamMode: false)
+        #expect(coordinator.isListening == true)
+        #expect(coordinator.isStreamMode == false)
+        #expect(engineBeforeSwitch.stopped == false, "4501 fallback to Stage A must keep audio engine running without mic flicker")
+
+        let (status, contentType, bodyData) = try await streamTask.value
+        #expect(status == 200)
+        #expect(contentType == "application/octet-stream")
+        let parsed = try VoiceStreamWireCodec.decodeFrames(from: bodyData)
+        #expect(parsed.consumed == bodyData.count)
+        let pcmFrames = parsed.frames.filter { $0.type == .pcm16 }
+        let gapFrames = parsed.frames.filter { $0.type == .silenceGap }
+        #expect(!gapFrames.isEmpty, "Expected >=1 0x02 silence_gap frame on /voice/stream")
+        #expect(!pcmFrames.isEmpty, "Expected >=1 0x01 PCM16 frame on /voice/stream")
+        // Verify silence_gap JSON matches Hop 1 exact schema.
+        let gapObj = try JSONSerialization.jsonObject(with: gapFrames[0].payload) as? [String: Any]
+        #expect(gapObj?["type"] as? String == "audio.silence_gap")
+        #expect((gapObj?["duration_ms"] as? Int ?? 0) == 5_000)
+        #expect((gapObj?["pcm_offset_samples"] as? Int ?? -1) == 80_000)
+
+        // Now in Stage A mode (`streamMode == false`), speech emits legacy WAV utterance cleanly!
+        let silence1s = [Int16](repeating: 0, count: 16_000)
+        backend.pushPCM(silence1s + speech500ms + silence1s)
+        #expect(utterances.values().count == 1)
+
+        // MINOR-1 regression: switching bindingId while remaining in streamMode == true MUST finish
+        // binding A's active stream subscriber so binding B's reset sample offsets never leak into A.
+        let streamA = try coordinator.openVoiceStream(bindingId: "b-stream-a")
+        let collectA = Task { () -> [Data] in
+            var frames: [Data] = []
+            for await frame in streamA {
+                frames.append(frame)
+            }
+            return frames
+        }
+        backend.pushPCM(speech500ms)
+        try coordinator.enable(bindingId: "b-stream-b", streamMode: true)
+        let framesA = await collectA.value
+        #expect(!framesA.isEmpty, "Binding A stream should receive its own frames before finishing on binding switch")
+        #expect(coordinator.isListening == true)
+        #expect(coordinator.isStreamMode == true)
+        // Push binding B speech after the switch; binding A's stream already finished above,
+        // so binding B's reset sample offsets can never leak into binding A.
+        backend.pushPCM(speech500ms)
+
+        coordinator.disable()
+    }
+
+    @Test("Stage B D1: a Pill mic press goes to Electron main only while main declares host voice routing, and an unclaimed press never starts anything")
+    func stageBHostVoiceToggleRouting() throws {
+        // --- Live unavailable (Voice Lock off, older daemon, dark hub): today's path, every time.
+        let router = HostVoiceToggleRouter()
+        #expect(router.isHostRouted == false)
+        #expect(router.beginEnable(bindingId: "b1", nowMs: 0) == .local)
+        #expect(router.beginEnable(bindingId: "b1", nowMs: 1) == .local)
+        router.setHostRouting(nil) // an older main that never sends the field
+        #expect(router.beginEnable(bindingId: "b1", nowMs: 2) == .local)
+        router.setHostRouting(false)
+        #expect(router.beginEnable(bindingId: "b1", nowMs: 3) == .local)
+        // Undeclared, nothing may refuse a main-initiated enable either.
+        try router.start(bindingId: "b1", capture: nil) {}
+        router.setHostRouting(true)
+        func press(_ now: Double) throws -> VoiceCaptureID {
+            guard case let .requested(id) = router.beginEnable(bindingId: "b1", nowMs: now) else {
+                throw RequestValidationError.invalidParams("Expected a routed request")
+            }
+            return id
+        }
+        func ack(_ id: VoiceCaptureID, _ now: Double, accepted: Bool = true) -> DirectAckResult {
+            router.acknowledge(DirectAckParams(requestId: id.requestId!, accepted: accepted, voiceCapture: id), nowMs: now)
+        }
+        var starts = 0
+        func start(_ id: VoiceCaptureID?, binding: String = "b1") throws {
+            try router.start(bindingId: binding, capture: id) { starts += 1 }
+        }
+        let first = try press(100)
+        #expect(throws: ComputerAPIError.self) { try start(first) }
+        #expect(ack(first, 200).voiceClaim == first)
+        #expect(ack(first, 300).voiceClaim == first)
+        #expect(throws: ComputerAPIError.self) { try start(first, binding: "other") }
+        let mismatch = VoiceCaptureID(bindingId: "b1", requestId: first.requestId, generation: "different")
+        #expect(!ack(mismatch, 350).ok)
+        #expect(throws: ComputerAPIError.self) { try start(mismatch) }
+        router.abandonPending()
+        #expect(!ack(first, 350 + 10_868).ok)
+        #expect(throws: ComputerAPIError.self) { try start(first) }
+        #expect(throws: ComputerAPIError.self) { try start(nil) }
+        let incomplete = VoiceCaptureID(bindingId: "b1", requestId: nil, generation: first.generation)
+        #expect(throws: ComputerAPIError.self) { try start(incomplete) }
+        var dismissed: [VoiceCaptureID] = []
+        for _ in 0..<9 {
+            dismissed.append(try press(12_000))
+            router.abandonPending()
+        }
+        for id in dismissed {
+            #expect(!ack(id, 12_050).ok)
+            #expect(throws: ComputerAPIError.self) { try start(id) }
+        }
+        let late = try press(13_000)
+        #expect(!ack(late, 13_001 + HostVoiceToggleRouter.claimTimeoutMs).ok)
+        let declined = try press(16_000)
+        #expect(ack(declined, 16_010, accepted: false).ok)
+        #expect(!ack(declined, 16_020).ok)
+        #expect(starts == 0)
+
+        // Same binding, two generations: stale starts, stops and queued cues cannot affect B.
+        let a = try press(17_000)
+        #expect(ack(a, 17_010).voiceClaim == a)
+        let b = try press(17_020)
+        #expect(ack(b, 17_030).voiceClaim == b)
+        #expect(throws: ComputerAPIError.self) { try start(a) }
+        try start(b)
+        #expect(!router.finish(bindingId: "b1", capture: a) { Issue.record("Stale disable") })
+        #expect(!router.owns(a, bindingId: "b1", allowEnded: true))
+        #expect(router.owns(b, bindingId: "b1"))
+        #expect(router.finish(bindingId: "b1", capture: b) {})
+        #expect(router.owns(b, bindingId: "b1", allowEnded: true))
+        #expect(throws: ComputerAPIError.self) { try start(b) }
+        #expect(starts == 1)
+        let standalone = VoiceCaptureID(bindingId: "b1", requestId: nil, generation: "standalone", standalone: true)
+        try start(standalone)
+        #expect(!router.owns(b, bindingId: "b1", allowEnded: true))
+        #expect(router.finish(bindingId: "b1", capture: standalone) {})
+        router.setHostRouting(false)
+        #expect(router.beginEnable(bindingId: "b2", nowMs: 18_000) == .local)
+        #expect(throws: ComputerAPIError.self) { try start(a) }
+
+        // --- Wire: the declaration, the event, and the capability.
+        #expect(ComputerProtocol.defaultCapabilities.contains("voice_host_routing"))
+        let declared = try JSONDecoder().decode(DirectEventsParams.self, from: Data(#"{"after_seq":3,"ack_seq":2,"wait_ms":15000,"host_voice_routing":true}"#.utf8))
+        #expect(declared.hostVoiceRouting == true && declared.afterSeq == 3 && declared.ackSeq == 2)
+        let silent = try JSONDecoder().decode(DirectEventsParams.self, from: Data(#"{"after_seq":3,"ack_seq":2}"#.utf8))
+        #expect(silent.hostVoiceRouting == nil)
+        #expect(throws: (any Error).self) {
+            _ = try JSONDecoder().decode(DirectEventsParams.self, from: Data(#"{"host_voice_routing":"yes"}"#.utf8))
+        }
+
+        let queue = DirectEventQueue()
+        _ = queue.enqueue(kind: .voiceOnset, bindingId: "b1", timestamp: 1_765_886_400)
+        _ = queue.enqueue(kind: .voiceToggle, requestId: b.requestId, bindingId: "b1", timestamp: 1_765_886_401, enabled: true, voiceCapture: b)
+        let polled = queue.poll(afterSeq: 0, ackSeq: 0)
+        #expect(polled.events.count == 2)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let onsetJSON = String(decoding: try encoder.encode(polled.events[0]), as: UTF8.self)
+        let toggleJSON = String(decoding: try encoder.encode(polled.events[1]), as: UTF8.self)
+        // Every pre-existing event kind stays byte-for-byte what it was: no `enabled` key at all.
+        #expect(
+            onsetJSON == #"{"audio_b64":null,"binding_id":"b1","delivery_count":null,"kind":"voice_onset","reason":null,"request_id":null,"sample_rate":null,"seq":1,"shortcut":null,"text":null,"timestamp":1765886400}"#,
+            "voice_onset JSON changed: \(onsetJSON)"
+        )
+        #expect(toggleJSON.contains(#""kind":"voice_toggle""#) && toggleJSON.contains(#""enabled":true"#))
+        let decoder = JSONDecoder()
+        #expect(try decoder.decode(DirectEvent.self, from: Data(toggleJSON.utf8)).voiceCapture == b)
+        let idJSON = String(decoding: try encoder.encode(b), as: UTF8.self)
+        let wire = #""binding_id":"b1","voice_capture":\#(idJSON)"#
+        let claim = #"{"request_id":"\#(b.requestId!)","accepted":true,"voice_capture":\#(idJSON)}"#
+        #expect(try decoder.decode(DirectAckParams.self, from: Data(claim.utf8)).voiceCapture == b)
+        #expect(try decoder.decode(VoiceStreamParams.self, from: Data("{\(wire)}".utf8)).voiceCapture == b)
+        #expect(try decoder.decode(VoiceToggleParams.self, from: Data(#"{\#(wire),"enabled":false}"#.utf8)).voiceCapture == b)
+        #expect(try decoder.decode(VoiceCueParams.self, from: Data(#"{\#(wire),"cue":"ended"}"#.utf8)).voiceCapture == b)
+        queue.shutdown()
+    }
+
+    @Test("Stage B: a local re-press has a fresh control generation, never a start credential")
+    func stageBLocalCaptureAfterFallback() throws {
+        let router = HostVoiceToggleRouter()
+        router.setHostRouting(true)
+        guard case let .requested(a) = router.beginEnable(bindingId: "b") else {
+            Issue.record("Expected a routed request")
+            return
+        }
+        let ack = DirectAckParams(requestId: try #require(a.requestId), accepted: true, voiceCapture: a)
+        #expect(router.acknowledge(ack).voiceClaim == a)
+        try router.start(bindingId: "b", capture: a) {}
+        router.setHostRouting(false) // 4501 + stage_a
+        #expect(router.localCapture == nil)
+        #expect(router.abandonPending(flush: true) == a)
+        #expect(router.beginEnable(bindingId: "b") == .local)
+        router.startLocal(bindingId: "b") {}
+        let b = try #require(router.localCapture)
+        let snapshot = DirectEventsResult(events: [], latestSeq: 1, localVoiceCapture: b)
+        let wire = try JSONEncoder().encode(snapshot)
+        #expect(try JSONDecoder().decode(DirectEventsResult.self, from: wire).localVoiceCapture == b)
+        #expect(throws: ComputerAPIError.self) { try router.start(bindingId: "b", capture: b) {} }
+        #expect(!router.finish(bindingId: "b", capture: a) { Issue.record("Stale Stop") })
+        #expect(!router.permitsHide(a, bindingId: "b"))
+        #expect(!router.permitsHide(nil, bindingId: "b"))
+        #expect(router.permitsHide(b, bindingId: "b"))
+        #expect(router.finish(bindingId: "b", capture: b) {})
+        #expect(router.localCapture == b)
+        #expect(router.beginEnable(bindingId: "b") == .local)
+        router.startLocal(bindingId: "b") {}
+        let c = try #require(router.localCapture)
+        #expect(c != b)
+        #expect(!router.permitsHide(b, bindingId: "b"))
+        #expect(!router.finish(bindingId: "b", capture: b) { Issue.record("Stale local Stop") })
+        #expect(router.permitsHide(c, bindingId: "b"))
+        router.abandonPending()
+        #expect(router.localCapture == nil)
+    }
+
+    @Test("Stage B D2: the stream-mode squelch never interrupts or lights speech; only the verified cue does; Stage A is unchanged")
+    func stageBStreamSquelchNeverInterrupts() throws {
+        let clock = FakeVoiceCaptureClock()
+        let backend = FakeVoiceCaptureBackend(clock: clock)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: clock)
+        let states = LockedArrayBox<Bool>()
+        let onsets = LockedArrayBox<String>()
+        let bargeIns = LockedArrayBox<Int>()
+        coordinator.setCallbacks(
+            onSpeechStateChanged: { states.append($0) },
+            onSpeechOnset: { bindingId, _ in onsets.append(bindingId) },
+            onBargeIn: { bargeIns.append(1) },
+            onUtterance: { _ in }
+        )
+        let silence1s = [Int16](repeating: 0, count: 16_000)
+        // Loud, clearly voiced speech: far above BOTH thresholds (0.016 Stage A, 0.0025 stream).
+        let speech500ms: [Int16] = (0..<8_000).map { i in
+            Int16(sin(2.0 * .pi * 240.0 * Double(i) / 16_000.0) * 0.14 * 32767.0)
+        }
+
+        // --- Stage A baseline (streamMode == false): local onset drives all three, as before.
+        try coordinator.enable(bindingId: "b-stage-a")
+        coordinator.setPlaybackSpeaking(true)
+        backend.pushPCM(silence1s + speech500ms + silence1s)
+        #expect(onsets.values() == ["b-stage-a"], "Stage A still emits voice_onset from the local VAD")
+        #expect(bargeIns.values().count == 1, "Stage A still barges in from the local VAD")
+        #expect(states.values() == [true, false], "Stage A still drives the Pill speech state locally")
+        #expect(coordinator.applyVerifiedSpeech(bindingId: "b-stage-a", speaking: true) == false, "A live cue is meaningless in Stage A")
+        #expect(states.values() == [true, false])
+        coordinator.disable()
+
+        // --- Stream mode: the same audio, with the agent talking, must do none of it.
+        let stream = try coordinator.openVoiceStream(bindingId: "b-live")
+        let frames = LockedArrayBox<Data>()
+        let collector = Task {
+            for await frame in stream { frames.append(frame) }
+        }
+        coordinator.setPlaybackSpeaking(true)
+        backend.pushPCM(silence1s + speech500ms + silence1s)
+        #expect(onsets.values() == ["b-stage-a"], "Stream-mode squelch must not emit voice_onset")
+        #expect(bargeIns.values().count == 1, "Stream-mode squelch must not barge in or cancel")
+        #expect(states.values() == [true, false], "Stream-mode squelch must not light the Pill speech state")
+
+        // A bystander-only stretch (the hub sends filtered_bystander, so no cue arrives): still nothing.
+        backend.pushPCM(speech500ms + silence1s + speech500ms)
+        #expect(onsets.values().count == 1 && bargeIns.values().count == 1 && states.values().count == 2)
+
+        // A cue for a binding that is not streaming changes nothing.
+        #expect(coordinator.applyVerifiedSpeech(bindingId: "someone-else", speaking: true) == false)
+        #expect(bargeIns.values().count == 1 && states.values().count == 2)
+
+        // --- The hub verified the enrolled user: speech state AND barge-in, from the cue alone.
+        #expect(coordinator.applyVerifiedSpeech(bindingId: "b-live", speaking: true) == true)
+        #expect(bargeIns.values().count == 2, "speech_detected interrupts the talking agent")
+        #expect(states.values() == [true, false, true], "speech_detected lights the Pill speech state")
+        #expect(onsets.values().count == 1, "Main already ran its voice_onset path; the event is not echoed")
+        // Repeating the cue neither re-interrupts nor re-announces.
+        #expect(coordinator.applyVerifiedSpeech(bindingId: "b-live", speaking: true) == true)
+        #expect(bargeIns.values().count == 2 && states.values().count == 3)
+        // Back to listening.
+        #expect(coordinator.applyVerifiedSpeech(bindingId: "b-live", speaking: false) == true)
+        #expect(states.values() == [true, false, true, false])
+        // With the agent silent, verified speech lights the Pill but has nothing to interrupt.
+        #expect(coordinator.applyVerifiedSpeech(bindingId: "b-live", speaking: true) == true)
+        #expect(bargeIns.values().count == 2 && states.values().last == true)
+
+        // Uplink was never affected: the squelch still forwarded the audio.
+        coordinator.disable()
+        #expect(states.values().last == false, "Closing the mic ends the verified speech state")
+        collector.cancel()
+        let pcmFrames = try frames.values().flatMap { try VoiceStreamWireCodec.decodeFrames(from: $0).frames }.filter { $0.type == .pcm16 }
+        #expect(pcmFrames.count >= 10, "Stream-mode speech must still be uploaded (got \(pcmFrames.count) PCM frames)")
+    }
+
+    @Test("Stage B D6: Esc discards the buffered tail and marks the stream; mic-off still flushes it")
+    func stageBStreamDiscardMarker() async throws {
+        // 310 ms of speech: seven full 40 ms chunks and a 30 ms remainder that only a flush emits.
+        let speech310ms: [Int16] = (0..<4_960).map { i in
+            Int16(sin(2.0 * .pi * 240.0 * Double(i) / 16_000.0) * 0.14 * 32767.0)
+        }
+        func run(discard: Bool) async throws -> [VoiceStreamDecodedFrame] {
+            let clock = FakeVoiceCaptureClock()
+            let backend = FakeVoiceCaptureBackend(clock: clock)
+            let coordinator = VoiceCaptureCoordinator(backend: backend, clock: clock)
+            let stream = try coordinator.openVoiceStream(bindingId: "b-live")
+            let collector = Task { () -> [Data] in
+                var out: [Data] = []
+                for await frame in stream { out.append(frame) }
+                return out
+            }
+            backend.pushPCM(speech310ms)
+            coordinator.disable(discardStream: discard)
+            #expect(coordinator.isListening == false)
+            return try await collector.value.flatMap { try VoiceStreamWireCodec.decodeFrames(from: $0).frames }
+        }
+        func pcmBytes(_ frames: [VoiceStreamDecodedFrame]) -> Int {
+            frames.filter { $0.type == .pcm16 }.reduce(0) { $0 + $1.payload.count - 8 }
+        }
+        func controlTypes(_ frames: [VoiceStreamDecodedFrame]) -> [String] {
+            frames.filter { $0.type == .keepalive }.compactMap {
+                (try? JSONSerialization.jsonObject(with: $0.payload) as? [String: Any])?["type"] as? String
+            }
+        }
+
+        let flushed = try await run(discard: false)
+        let discarded = try await run(discard: true)
+
+        #expect(controlTypes(flushed).isEmpty, "Mic-off (flush) must not mark the stream as discarded")
+        #expect(controlTypes(discarded) == ["stream.discard"])
+        #expect(discarded.last?.type == .keepalive, "The marker is the last frame before EOF, after every PCM frame")
+        #expect(pcmBytes(flushed) > pcmBytes(discarded), "Flush emits the buffered tail (\(pcmBytes(flushed)) B); discard drops it (\(pcmBytes(discarded)) B)")
+        // The marker rides type 0x03, so a consumer that predates it decodes it as a keepalive.
+        #expect(VoiceStreamWireCodec.encodeDiscard().first == VoiceStreamFrameType.keepalive.rawValue)
+
+        // Stage A has no stream to mark: disable(discardStream:) is plain disable there.
+        let clock = FakeVoiceCaptureClock()
+        let backend = FakeVoiceCaptureBackend(clock: clock)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: clock)
+        try coordinator.enable(bindingId: "b-stage-a")
+        coordinator.disable(discardStream: true)
+        #expect(coordinator.isListening == false)
+    }
+
+    @Test("Stage B D4/D5: POST /voice/cue is direct_ui only, strictly decoded, and every ended/refused code has English HUD copy")
+    func stageBVoiceCueRouteAndCopy() async throws {
+        // --- Strict params: every cue name decodes, anything else is refused.
+        for cue in VoiceLiveCue.allCases {
+            let decoded = try JSONDecoder().decode(
+                VoiceCueParams.self,
+                from: Data(#"{"binding_id":"b1","cue":"\#(cue.rawValue)"}"#.utf8)
+            )
+            #expect(decoded.cue == cue && decoded.code == nil && decoded.text == nil && decoded.requestId == nil)
+        }
+        let full = try JSONDecoder().decode(
+            VoiceCueParams.self,
+            from: Data(#"{"binding_id":"b1","cue":"refused","code":"approval_pending","text":"  Answer on screen first.  ","request_id":"r1"}"#.utf8)
+        )
+        #expect(full.code == "approval_pending" && full.text == "Answer on screen first." && full.requestId == "r1")
+        for bad in [
+            #"{"binding_id":"b1","cue":"shouting"}"#,
+            #"{"binding_id":"","cue":"listening"}"#,
+            #"{"binding_id":"b1","cue":"listening","transcript":"hello"}"#,
+            #"{"binding_id":"b1","cue":"refused","text":"\#(String(repeating: "x", count: VoiceCueParams.maxTextLength + 1))"}"#,
+        ] {
+            #expect(throws: (any Error).self) {
+                _ = try JSONDecoder().decode(VoiceCueParams.self, from: Data(bad.utf8))
+            }
+        }
+
+        // --- Real loopback route: controlKey + direct_ui required, like every HUD/voice route.
+        let mock = MockComputerHostHandler()
+        let instanceId = "inst-cue-\(UUID().uuidString.lowercased())"
+        let sessionKey = "skey-cue-\(UUID().uuidString)"
+        let controlKey = "ckey-cue-\(UUID().uuidString)"
+        let server = ComputerHTTPServer(instanceId: instanceId, sessionKey: sessionKey, controlKey: controlKey, handler: mock)
+        let port = try await server.start()
+        defer { server.stop() }
+        func cueRequest(source: String, ctrl: String?, paramsJSON: String) -> URLRequest {
+            var req = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/voice/cue")!)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue(sessionKey, forHTTPHeaderField: ComputerProtocol.keyHeader)
+            req.setValue(instanceId, forHTTPHeaderField: ComputerProtocol.instanceHeader)
+            if let ctrl {
+                req.setValue(ctrl, forHTTPHeaderField: ComputerProtocol.controlKeyHeader)
+            }
+            req.httpBody = Data("""
+            {"proto":1,"request_id":"vc-1","invocation_source":"\(source)","session_id":"s1","turn_id":null,"worker_id":null,"lease_id":null,"params":\(paramsJSON)}
+            """.utf8)
+            return req
+        }
+        let cueJSON = #"{"binding_id":"b-live","cue":"speech_detected"}"#
+        let (_, noKey) = try await URLSession.shared.data(for: cueRequest(source: "direct_ui", ctrl: nil, paramsJSON: cueJSON))
+        #expect((noKey as? HTTPURLResponse)?.statusCode == 403)
+        let (_, agent) = try await URLSession.shared.data(for: cueRequest(source: "agent_tool", ctrl: controlKey, paramsJSON: cueJSON))
+        #expect((agent as? HTTPURLResponse)?.statusCode == 403, "An agent tool call can never fake a verified-speech cue")
+        #expect(mock.voiceCueParams.isEmpty)
+        let (okBody, okResp) = try await URLSession.shared.data(for: cueRequest(source: "direct_ui", ctrl: controlKey, paramsJSON: cueJSON))
+        #expect((okResp as? HTTPURLResponse)?.statusCode == 200)
+        #expect(String(decoding: okBody, as: UTF8.self).contains(#""applied":true"#))
+        #expect(mock.voiceCueParams == [VoiceCueParams(bindingId: "b-live", cue: .speechDetected)])
+        let (_, badResp) = try await URLSession.shared.data(for: cueRequest(source: "direct_ui", ctrl: controlKey, paramsJSON: #"{"binding_id":"b-live","cue":"shouting"}"#))
+        #expect((badResp as? HTTPURLResponse)?.statusCode == 400)
+        #expect(mock.voiceCueParams.count == 1)
+
+        // --- Copy: each code main can send maps to a key present in the English table, with no
+        //     transport jargon and no em dash. A missing key would show its own name on the card.
+        let stringsURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Resources/en.lproj/Localizable.strings")
+        let table = try #require(NSDictionary(contentsOf: stringsURL) as? [String: String])
+        var keys = Set(VoiceLockHUDCopy.endedCodes.map { VoiceLockHUDCopy.endedKey(forCode: $0) })
+        keys.insert(VoiceLockHUDCopy.endedKey(forCode: "a_code_from_the_future"))
+        keys.insert(VoiceLockHUDCopy.endedKey(forCode: nil))
+        keys.insert(VoiceLockHUDCopy.refusedKey(forCode: "approval_pending"))
+        keys.insert(VoiceLockHUDCopy.refusedKey(forCode: "admission_failed"))
+        keys.formUnion([
+            "pill.placeholder.verifying", "pill.placeholder.reconnecting",
+            "pill.mic.a11y_verifying", "pill.mic.a11y_reconnecting",
+        ])
+        #expect(keys.count == 13)
+        for key in keys.sorted() {
+            let value = try #require(table[key], "Missing English HUD string for \(key)")
+            #expect(!value.isEmpty && !value.contains("\u{2014}"), "\(key) must not use an em dash")
+            for jargon in ["protocol", "live session", "stream", "4501", "4503", "unfiltered"] {
+                #expect(!value.lowercased().contains(jargon), "\(key) leaks '\(jargon)': \(value)")
+            }
+        }
+        #expect(VoiceLockHUDCopy.endedKey(forCode: "live_unavailable") == "voice_lock.ended.unavailable")
+        #expect(VoiceLockHUDCopy.endedCardPersists(forCode: "superseded") == false, "A handoff is a note, not a pinned error")
+        #expect(VoiceLockHUDCopy.endedCardPersists(forCode: "insufficient_credits") == true)
     }
 }
 

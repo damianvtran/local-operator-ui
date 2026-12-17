@@ -25,5 +25,10 @@
 	"ui.common.speech.voice_lock.error_profile_needed": "Voice Lock cần hồ sơ giọng nói đã hiệu chỉnh. Hiệu chỉnh giọng nói trong Cài đặt → Giọng đọc.",
 	"ui.common.speech.voice_lock.error_consent_needed": "Voice Lock cần chấp thuận quyền riêng tư đã cập nhật. Xem lại và xác nhận trong Cài đặt → Giọng đọc.",
 	"ui.common.speech.voice_lock.error_unsupported_provider": "Nhà cung cấp giọng nói hoặc mô hình đang dùng không hỗ trợ Voice Lock. Cập nhật cài đặt giọng đọc hoặc chuyển chế độ Voice Lock.",
-	"ui.common.speech.voice_lock.open_settings": "Cài đặt Voice Lock"
+	"ui.common.speech.voice_lock.open_settings": "Cài đặt Voice Lock",
+	"ui.common.speech.voice_lock.live_out_of_credits": "Đã tắt chế độ nghe vì bạn đã hết tín dụng Radient. Nạp thêm tín dụng để bật lại.",
+	"ui.common.speech.voice_lock.add_credits": "Nạp tín dụng",
+	"ui.common.speech.voice_lock.live_too_many": "Voice Lock đang nghe ở hai cửa sổ hoặc thiết bị khác. Tắt chế độ nghe ở một trong hai nơi đó rồi thử lại.",
+	"ui.common.speech.voice_lock.live_moved": "Chế độ nghe đã chuyển sang cửa sổ khác nên đã tắt ở đây.",
+	"ui.common.speech.voice_lock.live_unavailable": "Voice Lock không xác minh được giọng nói của bạn nên đã ngừng nghe. Thử lại sau giây lát."
 }

@@ -50,8 +50,46 @@ public final class VoiceVADEngine {
         public let maxSpeechZCR: Float
         /// Minimum ratio of `speechLikeVoicedSamples / voicedSamplesSinceOnset` required to emit `.utterance`.
         public let minSpeechLikeRatio: Float
+        /// Stage B stream-squelch mode toggle (default `false` preserves legacy per-utterance WAV mode).
+        public let streamMode: Bool
+        /// Nominal PCM16 chunk size emitted in stream-squelch mode (`640` samples = 40 ms @ 16 kHz = 1,280 B).
+        public let streamChunkSamples: Int
+        /// Squelch tail duration in samples before entering room-silence squelch (`24_000` = 1.5 s @ 16 kHz).
+        public let streamSquelchTailSamples: Int
+        /// Periodic `silenceGap` cadence during squelched room silence (`80_000` = 5.0 s @ 16 kHz).
+        public let streamSilenceGapIntervalSamples: Int
 
         public static let `default` = Configuration()
+
+        /// Stage B relaxed zero-ML stream-squelch configuration (`stream_mode: true`).
+        ///
+        /// Why these floors:
+        /// - `minOnsetThreshold = 0.0025` passes `-16 dB` quiet/off-axis user speech directly to
+        ///   server-side causal AGC + Silero VAD v4 rather than clipping it locally.
+        /// - `noiseFloorMin = 0.0005`, `noiseFloorMax = 0.008`, `initialNoiseFloor = 0.001`,
+        ///   `onsetNoiseMultiplier = 2.0`, `minReleaseThreshold = 0.0018`, `releaseNoiseMultiplier = 1.4`
+        ///   keep quiet room silence (`<= 0.0018` RMS) at `0 KB/s` PCM uplink while preserving
+        ///   100% recall on `s3_quiet_offaxis_vs_loud_bystander.wav`.
+        /// - `streamSquelchTailSamples = 24_000` (1.5 s) keeps the stream open across natural
+        ///   mid-sentence breaths so server Silero VAD + `scribe_v3_live` remain the authoritative endpointer.
+        /// - `streamChunkSamples = 640` (40 ms = 1,280 B) and `streamSilenceGapIntervalSamples = 80_000` (5 s)
+        ///   match Hop 1's exact framing contract.
+        public static let streamSquelch = Configuration(
+            noiseFloorMin: 0.0005,
+            noiseFloorMax: 0.008,
+            initialNoiseFloor: 0.001,
+            minOnsetThreshold: 0.0025,
+            onsetNoiseMultiplier: 2.0,
+            minStrongOnsetThreshold: 0.006,
+            strongOnsetNoiseMultiplier: 3.0,
+            consecutiveOnsetFramesRequired: 2,
+            minReleaseThreshold: 0.0018,
+            releaseNoiseMultiplier: 1.4,
+            streamMode: true,
+            streamChunkSamples: 640,
+            streamSquelchTailSamples: 24_000,
+            streamSilenceGapIntervalSamples: 80_000
+        )
 
         public init(
             sampleRate: Int = 16_000,
@@ -78,7 +116,11 @@ public final class VoiceVADEngine {
             maxImpulseCrestFactor: Float = 7.5,
             minSpeechZCR: Float = 0.006,
             maxSpeechZCR: Float = 0.42,
-            minSpeechLikeRatio: Float = 0.35
+            minSpeechLikeRatio: Float = 0.35,
+            streamMode: Bool = false,
+            streamChunkSamples: Int = 640,
+            streamSquelchTailSamples: Int = 24_000,
+            streamSilenceGapIntervalSamples: Int = 80_000
         ) {
             self.sampleRate = sampleRate
             self.frameSamples = frameSamples
@@ -105,6 +147,34 @@ public final class VoiceVADEngine {
             self.minSpeechZCR = minSpeechZCR
             self.maxSpeechZCR = maxSpeechZCR
             self.minSpeechLikeRatio = minSpeechLikeRatio
+            self.streamMode = streamMode
+            self.streamChunkSamples = max(frameSamples, streamChunkSamples)
+            self.streamSquelchTailSamples = max(frameSamples, streamSquelchTailSamples)
+            self.streamSilenceGapIntervalSamples = max(frameSamples, streamSilenceGapIntervalSamples)
+        }
+    }
+
+    public struct PCMChunk: Sendable, Equatable {
+        /// Monotonic 16 kHz sample offset of `pcm16[0]` from stream start.
+        public let sampleOffset: UInt64
+        /// 16 kHz mono signed PCM16 samples (nominal 640 samples = 40 ms = 1,280 B).
+        public let pcm16: [Int16]
+
+        public init(sampleOffset: UInt64, pcm16: [Int16]) {
+            self.sampleOffset = sampleOffset
+            self.pcm16 = pcm16
+        }
+    }
+
+    public struct SilenceGap: Sendable, Equatable {
+        /// Positive duration in milliseconds of client-squelched silence.
+        public let durationMs: Int
+        /// Monotonic 16 kHz sample offset >= last emitted PCM offset.
+        public let pcmOffsetSamples: UInt64
+
+        public init(durationMs: Int, pcmOffsetSamples: UInt64) {
+            self.durationMs = durationMs
+            self.pcmOffsetSamples = pcmOffsetSamples
         }
     }
 
@@ -121,6 +191,8 @@ public final class VoiceVADEngine {
         case speechOnset(onsetDetectMs: Double)
         case speechEnded
         case utterance(Utterance)
+        case pcmChunk(PCMChunk)
+        case silenceGap(SilenceGap)
     }
 
     public let config: Configuration
@@ -140,6 +212,12 @@ public final class VoiceVADEngine {
     private var peakRMS: Float = 0
     private var currentOnsetDetectMs: Double = 0
     private var noiseFloorEMA: Float
+    // Stage B stream-squelch monotonic clock and staging chunk buffer.
+    private var streamClockSamples: UInt64 = 0
+    private var lastEmittedEndOffset: UInt64 = 0
+    private var lastSilenceAnchorOffset: UInt64 = 0
+    private var streamChunkBuffer: [Int16] = []
+    private var streamChunkStartOffset: UInt64 = 0
     public private(set) var activeBindingId: String?
     /// Monotonic count of locally dropped non-speech / percussive / hiss transients.
     public private(set) var droppedTransientCount: Int = 0
@@ -149,11 +227,16 @@ public final class VoiceVADEngine {
         self.preRollRing = PreSpeechRingBuffer(capacity: config.preRollSamples)
         self.noiseFloorEMA = Self.clamp(config.initialNoiseFloor, min: config.noiseFloorMin, max: config.noiseFloorMax)
         self.residual.reserveCapacity(config.frameSamples * 2)
-        self.speechFrames.reserveCapacity(config.sampleRate * 4)
+        if config.streamMode {
+            self.streamChunkBuffer.reserveCapacity(config.streamChunkSamples * 2)
+        } else {
+            self.speechFrames.reserveCapacity(config.sampleRate * 4)
+        }
     }
 
     public var isInSpeech: Bool { inSpeech }
     public var currentNoiseFloor: Float { noiseFloorEMA }
+    public var currentStreamSampleOffset: UInt64 { streamClockSamples }
 
     public var currentOnsetThreshold: Float {
         max(config.minOnsetThreshold, noiseFloorEMA * config.onsetNoiseMultiplier)
@@ -172,11 +255,12 @@ public final class VoiceVADEngine {
 
     /// Resets all active speech, pre-roll, and staging buffers (called when mic capture restarts/stops
     /// or when switching session bindings).
-    public func reset(resetNoiseFloor: Bool = true) {
+    public func reset(resetNoiseFloor: Bool = true, resetStreamClock: Bool = true) {
         inSpeech = false
         residual.removeAll(keepingCapacity: true)
         pendingOnsetFrames.removeAll(keepingCapacity: true)
         speechFrames.removeAll(keepingCapacity: false)
+        streamChunkBuffer.removeAll(keepingCapacity: true)
         preRollRing.clear()
         voicedSamplesSinceOnset = 0
         speechLikeVoicedSamples = 0
@@ -187,6 +271,17 @@ public final class VoiceVADEngine {
         trailingSilenceSamples = 0
         peakRMS = 0
         currentOnsetDetectMs = 0
+        if resetStreamClock {
+            streamClockSamples = 0
+            lastEmittedEndOffset = 0
+            lastSilenceAnchorOffset = 0
+            streamChunkStartOffset = 0
+        } else {
+            let anchor = max(streamClockSamples, lastEmittedEndOffset)
+            lastEmittedEndOffset = anchor
+            lastSilenceAnchorOffset = anchor
+            streamChunkStartOffset = anchor
+        }
         if resetNoiseFloor {
             noiseFloorEMA = Self.clamp(config.initialNoiseFloor, min: config.noiseFloorMin, max: config.noiseFloorMax)
         }
@@ -255,10 +350,19 @@ public final class VoiceVADEngine {
         return events
     }
 
-    /// Flushes any active in-flight speech utterance immediately (useful on explicit stop/end-of-stream).
+    /// Flushes any active in-flight speech utterance (legacy mode) or buffered PCM tail (stream mode).
     public func flushIfSpeaking() -> [Event] {
         guard inSpeech else { return [] }
         var events: [Event] = []
+        if config.streamMode {
+            flushRemainingStreamChunk(events: &events)
+            inSpeech = false
+            trailingSilenceSamples = 0
+            preRollRing.clear()
+            lastSilenceAnchorOffset = max(streamClockSamples, lastEmittedEndOffset)
+            events.append(.speechEnded)
+            return events
+        }
         finalizeUtterance(endedByCap: true, events: &events)
         return events
     }
@@ -266,6 +370,10 @@ public final class VoiceVADEngine {
     // MARK: - Deterministic 10 ms Frame Processing
 
     private func processExactFrame(_ frame: [Int16], events: inout [Event]) {
+        if config.streamMode {
+            processStreamSquelchFrame(frame, events: &events)
+            return
+        }
         let rms = Self.computeRMS(frame)
         let frameMs = Double(frame.count) * 1000.0 / Double(config.sampleRate)
 
@@ -330,6 +438,168 @@ public final class VoiceVADEngine {
         if hitHangover || hitMaxCap {
             finalizeUtterance(endedByCap: hitMaxCap && !hitHangover, events: &events)
         }
+    }
+
+    // MARK: - Stage B Stream-Squelch State Machine (Zero ML, 0 KB/s Idle Uplink)
+
+    private func processStreamSquelchFrame(_ frame: [Int16], events: inout [Event]) {
+        let rms = Self.computeRMS(frame)
+        let frameMs = Double(frame.count) * 1000.0 / Double(config.sampleRate)
+        let frameEndOffset = streamClockSamples + UInt64(frame.count)
+        streamClockSamples = frameEndOffset
+
+        if !inSpeech {
+            let onsetThreshold = currentOnsetThreshold
+            let strongThreshold = currentStrongOnsetThreshold
+
+            if rms >= strongThreshold {
+                let onsetMs = Double(pendingOnsetFrames.count + 1) * frameMs
+                let pending = pendingOnsetFrames
+                pendingOnsetFrames.removeAll(keepingCapacity: true)
+                triggerStreamOnset(
+                    pendingFrames: pending,
+                    currentFrame: frame,
+                    rms: rms,
+                    onsetMs: onsetMs,
+                    endOffset: frameEndOffset,
+                    events: &events
+                )
+            } else if rms >= onsetThreshold {
+                pendingOnsetFrames.append(frame)
+                if pendingOnsetFrames.count >= config.consecutiveOnsetFramesRequired {
+                    let onsetMs = Double(pendingOnsetFrames.count) * frameMs
+                    let pending = pendingOnsetFrames
+                    pendingOnsetFrames.removeAll(keepingCapacity: true)
+                    triggerStreamOnset(
+                        pendingFrames: pending,
+                        currentFrame: nil,
+                        rms: rms,
+                        onsetMs: onsetMs,
+                        endOffset: frameEndOffset,
+                        events: &events
+                    )
+                }
+            } else {
+                // Squelched silence frame: return any single-frame transient to pre-roll ring,
+                // update noise-floor EMA, and emit periodic `silenceGap` every 5 s with 0 PCM bytes.
+                if !pendingOnsetFrames.isEmpty {
+                    for pending in pendingOnsetFrames {
+                        preRollRing.push(pending)
+                    }
+                    pendingOnsetFrames.removeAll(keepingCapacity: true)
+                }
+                let updated = noiseFloorEMA * (1.0 - config.noiseFloorAlpha) + rms * config.noiseFloorAlpha
+                noiseFloorEMA = Self.clamp(updated, min: config.noiseFloorMin, max: config.noiseFloorMax)
+                preRollRing.push(frame)
+
+                let silenceInterval = UInt64(config.streamSilenceGapIntervalSamples)
+                if streamClockSamples >= lastSilenceAnchorOffset {
+                    let elapsedSilence = streamClockSamples - lastSilenceAnchorOffset
+                    if elapsedSilence >= silenceInterval {
+                        let gapMs = max(1, Int((elapsedSilence * 1000) / UInt64(config.sampleRate)))
+                        let gapOffset = max(streamClockSamples, lastEmittedEndOffset)
+                        events.append(.silenceGap(SilenceGap(durationMs: gapMs, pcmOffsetSamples: gapOffset)))
+                        lastEmittedEndOffset = gapOffset
+                        lastSilenceAnchorOffset = gapOffset
+                    }
+                }
+            }
+            return
+        }
+
+        // Active stream: forward 40 ms PCM16 chunks continuously; server Silero VAD + scribe_v3_live own endpointing.
+        peakRMS = max(peakRMS, rms)
+        streamChunkBuffer.append(contentsOf: frame)
+        drainFullStreamChunks(events: &events)
+
+        let releaseThreshold = currentReleaseThreshold
+        if rms < releaseThreshold {
+            trailingSilenceSamples += frame.count
+        } else {
+            trailingSilenceSamples = 0
+        }
+
+        if trailingSilenceSamples >= config.streamSquelchTailSamples {
+            // Reached 1.5 s squelch tail: flush any partial chunk, re-enter 0 KB/s room silence.
+            flushRemainingStreamChunk(events: &events)
+            inSpeech = false
+            trailingSilenceSamples = 0
+            peakRMS = 0
+            preRollRing.clear()
+            lastSilenceAnchorOffset = max(streamClockSamples, lastEmittedEndOffset)
+            events.append(.speechEnded)
+        }
+    }
+
+    private func triggerStreamOnset(
+        pendingFrames: [[Int16]],
+        currentFrame: [Int16]?,
+        rms: Float,
+        onsetMs: Double,
+        endOffset: UInt64,
+        events: inout [Event]
+    ) {
+        inSpeech = true
+        currentOnsetDetectMs = onsetMs
+        trailingSilenceSamples = 0
+        peakRMS = rms
+
+        var burstSamples: [Int16] = []
+        burstSamples.reserveCapacity(config.preRollSamples + (pendingFrames.count + 1) * config.frameSamples)
+        preRollRing.drainInOrder(into: &burstSamples)
+        for pending in pendingFrames {
+            burstSamples.append(contentsOf: pending)
+            peakRMS = max(peakRMS, Self.computeRMS(pending))
+        }
+        if let currentFrame {
+            burstSamples.append(contentsOf: currentFrame)
+        }
+
+        // Clamp burst start against `lastEmittedEndOffset` so offsets are strictly monotonic non-decreasing
+        // and no samples are ever duplicated across resume boundaries.
+        let burstCount = UInt64(burstSamples.count)
+        let naturalStart = endOffset >= burstCount ? (endOffset - burstCount) : 0
+        let clampedStart = max(naturalStart, lastEmittedEndOffset)
+        let dropCount = Int(min(burstCount, clampedStart - naturalStart))
+
+        // Emit explicit `silenceGap` on resume whenever any client-squelched silence preceded this burst.
+        if clampedStart > lastEmittedEndOffset {
+            let gapSamples = clampedStart - lastEmittedEndOffset
+            let gapMs = max(1, Int((gapSamples * 1000) / UInt64(config.sampleRate)))
+            events.append(.silenceGap(SilenceGap(durationMs: gapMs, pcmOffsetSamples: clampedStart)))
+            lastEmittedEndOffset = clampedStart
+        }
+
+        events.append(.speechOnset(onsetDetectMs: onsetMs))
+
+        streamChunkBuffer.removeAll(keepingCapacity: true)
+        streamChunkStartOffset = clampedStart
+        if dropCount < burstSamples.count {
+            streamChunkBuffer.append(contentsOf: burstSamples[dropCount...])
+        }
+        drainFullStreamChunks(events: &events)
+    }
+
+    private func drainFullStreamChunks(events: inout [Event]) {
+        let chunkSize = config.streamChunkSamples
+        while streamChunkBuffer.count >= chunkSize {
+            let slice = Array(streamChunkBuffer[0..<chunkSize])
+            streamChunkBuffer.removeFirst(chunkSize)
+            let offset = max(streamChunkStartOffset, lastEmittedEndOffset)
+            events.append(.pcmChunk(PCMChunk(sampleOffset: offset, pcm16: slice)))
+            streamChunkStartOffset = offset + UInt64(slice.count)
+            lastEmittedEndOffset = streamChunkStartOffset
+        }
+    }
+
+    private func flushRemainingStreamChunk(events: inout [Event]) {
+        guard !streamChunkBuffer.isEmpty else { return }
+        let slice = streamChunkBuffer
+        streamChunkBuffer.removeAll(keepingCapacity: true)
+        let offset = max(streamChunkStartOffset, lastEmittedEndOffset)
+        events.append(.pcmChunk(PCMChunk(sampleOffset: offset, pcm16: slice)))
+        streamChunkStartOffset = offset + UInt64(slice.count)
+        lastEmittedEndOffset = streamChunkStartOffset
     }
 
     private func triggerOnset(
@@ -569,6 +839,17 @@ public final class VoiceVADEngine {
         let peakAbs = Float(maxAbs) / 32768.0
         let frameRMS = rms ?? computeRMS(samples)
         return peakAbs / max(frameRMS, 1e-6)
+    }
+
+    /// Encodes signed 16-bit mono PCM samples as contiguous little-endian bytes (`2 * count` bytes).
+    public static func encodePCM16LE(_ samples: [Int16]) -> Data {
+        guard !samples.isEmpty else { return Data() }
+        var data = Data(capacity: samples.count * MemoryLayout<Int16>.size)
+        for sample in samples {
+            var le = sample.littleEndian
+            withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
+        }
+        return data
     }
 
     /// Encodes 16-bit signed mono little-endian PCM samples into a RIFF/WAVE container.

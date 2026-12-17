@@ -10016,6 +10016,7 @@ export type MessageParams = {
 	"ui.common.speech.speak_control.replay_speech": undefined;
 	"ui.common.speech.speak_control.speak_aloud": undefined;
 	"ui.common.speech.speak_control.stop": undefined;
+	"ui.common.speech.voice_lock.add_credits": undefined;
 	"ui.common.speech.voice_lock.degraded_warning": undefined;
 	"ui.common.speech.voice_lock.error_consent_needed": undefined;
 	"ui.common.speech.voice_lock.error_personal_auth": undefined;
@@ -10025,6 +10026,10 @@ export type MessageParams = {
 	"ui.common.speech.voice_lock.error_unsupported_provider": undefined;
 	"ui.common.speech.voice_lock.ignored_background": undefined;
 	"ui.common.speech.voice_lock.insufficient_audio": undefined;
+	"ui.common.speech.voice_lock.live_moved": undefined;
+	"ui.common.speech.voice_lock.live_out_of_credits": undefined;
+	"ui.common.speech.voice_lock.live_too_many": undefined;
+	"ui.common.speech.voice_lock.live_unavailable": undefined;
 	"ui.common.speech.voice_lock.no_target_speech": undefined;
 	"ui.common.speech.voice_lock.open_settings": undefined;
 	"ui.common.time.date_at": { date: string; time: string };
