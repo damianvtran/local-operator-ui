@@ -447,6 +447,36 @@
 		"tone": "imperative verb, one word where the language allows",
 		"note": "Unmute and read the summary aloud now."
 	},
+	"ui.chat.voice.summary_queued": {
+		"role": "label of the spoken-summary block while the message waits in the read-aloud queue",
+		"tone": "short status label with a middle dot and two numbers",
+		"note": "The first number is the message's place in the run, the second how many the run holds. Same shape as queue_progress."
+	},
+	"ui.chat.voice.summary_not_played": {
+		"role": "label of the spoken-summary block when the queued message was dropped before it was spoken",
+		"tone": "short status label",
+		"note": "The person typed a reply, started talking, paused or muted before this summary was read. Not an error; it was never played."
+	},
+	"ui.chat.voice.queue_progress": {
+		"role": "counter in the voice strip while several summaries are read in order",
+		"tone": "two numbers, no sentence",
+		"note": "The first number is the one being read, the second the whole run. Same wording shape as summary_queued."
+	},
+	"ui.chat.voice.replay_voice_off": {
+		"role": "note beside an inert Replay button when voice is off in this conversation, and its accessible name",
+		"tone": "one short sentence, two sentences total",
+		"note": "Voice is off, so the button does nothing. Turning voice on is the person's choice; the button never does it itself."
+	},
+	"ui.chat.voice.replay_stops_current": {
+		"role": "spoken hint appended to a Replay button's accessible name while another message is being read aloud",
+		"tone": "short clause, no full stop",
+		"note": "Pressing this Replay stops the message now playing and plays this one instead. The button is not disabled."
+	},
+	"ui.chat.voice.spoken_reply_note": {
+		"role": "note under a reply that was read aloud from its own text (no Spoken paragraph), beside its Replay",
+		"tone": "short status label",
+		"note": "The whole reply was spoken from its text. Pairs with the Replay button; same wording as summary_label."
+	},
 	"ui.chat.voice.full_reply_link": {
 		"role": "link in a voice history row under the spoken summary",
 		"tone": "short phrase ending in an upward arrow",

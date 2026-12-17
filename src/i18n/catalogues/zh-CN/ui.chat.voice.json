@@ -89,5 +89,11 @@
 	"ui.chat.voice.summary_static": "朗读摘要",
 	"ui.chat.voice.replay": "重播",
 	"ui.chat.voice.play": "播放",
+	"ui.chat.voice.summary_queued": "接下来 · 第 {n} 条，共 {m} 条",
+	"ui.chat.voice.summary_not_played": "未朗读",
+	"ui.chat.voice.queue_progress": "第 {n} 条，共 {m} 条",
+	"ui.chat.voice.replay_voice_off": "语音已关闭。开启后才能重播。",
+	"ui.chat.voice.replay_stops_current": "会停止正在朗读的内容",
+	"ui.chat.voice.spoken_reply_note": "已朗读",
 	"ui.chat.voice.full_reply_link": "在聊天中查看完整回复 ↑"
 }

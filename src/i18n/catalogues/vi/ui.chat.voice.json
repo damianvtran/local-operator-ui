@@ -89,5 +89,11 @@
 	"ui.chat.voice.summary_static": "Tóm tắt đọc to",
 	"ui.chat.voice.replay": "Phát lại",
 	"ui.chat.voice.play": "Phát",
+	"ui.chat.voice.summary_queued": "Tiếp theo · {n}/{m}",
+	"ui.chat.voice.summary_not_played": "Không được đọc to",
+	"ui.chat.voice.queue_progress": "{n}/{m}",
+	"ui.chat.voice.replay_voice_off": "Giọng nói đang tắt. Hãy bật để phát lại.",
+	"ui.chat.voice.replay_stops_current": "Dừng tin nhắn đang được đọc",
+	"ui.chat.voice.spoken_reply_note": "Đã đọc to",
 	"ui.chat.voice.full_reply_link": "Câu trả lời đầy đủ trong cuộc trò chuyện ↑"
 }

@@ -9367,13 +9367,17 @@ export type MessageParams = {
 	"ui.chat.voice.phase_working": undefined;
 	"ui.chat.voice.play": undefined;
 	"ui.chat.voice.provider_unset": undefined;
+	"ui.chat.voice.queue_progress": { n: string; m: string };
 	"ui.chat.voice.replay": undefined;
+	"ui.chat.voice.replay_stops_current": undefined;
+	"ui.chat.voice.replay_voice_off": undefined;
 	"ui.chat.voice.reply_ended": undefined;
 	"ui.chat.voice.retry": undefined;
 	"ui.chat.voice.said_label": undefined;
 	"ui.chat.voice.set_up_provider": undefined;
 	"ui.chat.voice.silenced_caption": undefined;
 	"ui.chat.voice.spoken_part_note": undefined;
+	"ui.chat.voice.spoken_reply_note": undefined;
 	"ui.chat.voice.start_rig": undefined;
 	"ui.chat.voice.starting_caption": undefined;
 	"ui.chat.voice.stream_lost": undefined;
@@ -9383,6 +9387,8 @@ export type MessageParams = {
 	"ui.chat.voice.summary_cut": undefined;
 	"ui.chat.voice.summary_label": undefined;
 	"ui.chat.voice.summary_muted": undefined;
+	"ui.chat.voice.summary_not_played": undefined;
+	"ui.chat.voice.summary_queued": { n: string; m: string };
 	"ui.chat.voice.summary_speaking": undefined;
 	"ui.chat.voice.summary_static": undefined;
 	"ui.chat.voice.summary_stopped": undefined;

@@ -272,7 +272,12 @@ test("a settled reply's Spoken: paragraph is a block at the end, and the label i
 	assert.equal(block.getAttribute("data-spoken-summary"), "static");
 	assert.match(block.textContent, /Spoken summary/);
 	assert.match(block.textContent, new RegExp(SUMMARY));
-	assert.equal(block.querySelector("[data-spoken-control]"), null);
+	// Voice is off here: Replay is drawn but inert, with the note.
+	assert.equal(
+		block.querySelector("[data-spoken-control]").getAttribute("aria-disabled"),
+		"true",
+	);
+	assert.match(block.textContent, /Voice is off/);
 	assert.doesNotMatch(container.textContent, /Spoken: /, "no raw label");
 	assert.match(
 		container.textContent,
@@ -289,8 +294,14 @@ test("a settled reply's Spoken: paragraph is a block at the end, and the label i
 
 test("no paragraph, no block: it is never invented", async (t) => {
 	const container = await mount(t, recordsFor(REPLY));
-	assert.equal(container.querySelector("[data-spoken-summary]"), null);
-	assert.equal(container.querySelector("[data-spoken-reply-note]"), null);
+	assert.equal(
+		Boolean(container.querySelector("[data-spoken-summary]")),
+		false,
+	);
+	assert.equal(
+		Boolean(container.querySelector("[data-spoken-reply-note]")),
+		false,
+	);
 	assert.match(container.textContent, /SessionStart/);
 });
 
@@ -299,7 +310,10 @@ test("a marker quoted in a code fence is code, not a block", async (t) => {
 		t,
 		recordsFor("Example of the protocol:\n\n```\nSpoken: not a block\n```"),
 	);
-	assert.equal(container.querySelector("[data-spoken-summary]"), null);
+	assert.equal(
+		Boolean(container.querySelector("[data-spoken-summary]")),
+		false,
+	);
 	assert.match(container.textContent, /Spoken: not a block/);
 });
 
@@ -339,7 +353,17 @@ test("voice off hides Replay again even for a message that was spoken", async (t
 	const container = await mount(t, list);
 	const block = container.querySelector("[data-spoken-summary]");
 	assert.equal(block.getAttribute("data-spoken-summary"), "static");
-	assert.equal(block.querySelector("[data-spoken-control]"), null);
+	// Voice off: the control stays drawn, inert, with the note that says why.
+	assert.equal(
+		block.querySelector("[data-spoken-control]").getAttribute("aria-disabled"),
+		"true",
+	);
+	assert.equal(
+		block
+			.querySelector("[data-spoken-control]")
+			.getAttribute("data-spoken-control"),
+		"replay",
+	);
 });
 
 test("a message spoken from the reply (an older server, or no paragraph) draws no block, and a cut says so in a footnote", async (t) => {
@@ -357,7 +381,10 @@ test("a message spoken from the reply (an older server, or no paragraph) draws n
 		});
 	});
 	const container = await mount(t, list);
-	assert.equal(container.querySelector("[data-spoken-summary]"), null);
+	assert.equal(
+		Boolean(container.querySelector("[data-spoken-summary]")),
+		false,
+	);
 	const note = container.querySelector("[data-spoken-reply-note]");
 	assert.match(note.textContent, /Spoken aloud: first part only/);
 	assert.ok(note.querySelector('[data-spoken-control="replay"]'));
@@ -370,15 +397,15 @@ test("streaming: a block draws from the whole label on, and a half-written label
 	);
 	// `Spoke` is the start of the label: hidden from the prose, and no block yet.
 	const partial = await mount(t, recordsFor(`${REPLY}\n\nSpoke`, true));
-	assert.equal(partial.querySelector("[data-spoken-summary]"), null);
+	assert.equal(Boolean(partial.querySelector("[data-spoken-summary]")), false);
 	assert.doesNotMatch(partial.textContent, /Spoke/);
 
 	// An ordinary paragraph that merely starts like it is prose, not a block.
 	const prose = await mount(t, recordsFor(`${REPLY}\n\nSpotify is one`, true));
-	assert.equal(prose.querySelector("[data-spoken-summary]"), null);
+	assert.equal(Boolean(prose.querySelector("[data-spoken-summary]")), false);
 	assert.match(prose.textContent, /Spotify is one/);
 	const short = await mount(t, recordsFor(`${REPLY}\n\nSpo`, true));
-	assert.equal(short.querySelector("[data-spoken-summary]"), null);
+	assert.equal(Boolean(short.querySelector("[data-spoken-summary]")), false);
 	assert.match(short.textContent, /Spo/);
 
 	// The whole label (its colon) is the block, "To be spoken", no raw label.
