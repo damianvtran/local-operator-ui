@@ -521,6 +521,30 @@ export type TeamBridgeSenderKind = z.infer<typeof teamBridgeSenderKindSchema>;
  */
 const alertString = z.string().max(512).optional().catch(undefined);
 const alertCount = z.number().int().nonnegative().optional().catch(undefined);
+/* UTF-16 caps (>= 2x server Go rune caps) so surrogate pairs never fail soft. */
+const alertContextShort = z.string().max(128).optional().catch(undefined);
+const alertContextField = z.string().max(256).optional().catch(undefined);
+const alertContextResource = z.string().max(320).optional().catch(undefined);
+const alertContextKind = z.string().max(64).optional().catch(undefined);
+
+export const teamBridgeAlertContextSchema = z
+	.object({
+		service: alertContextField,
+		environment: alertContextShort,
+		cluster: alertContextField,
+		region: alertContextShort,
+		namespace: alertContextField,
+		resource: alertContextResource,
+		resource_kind: alertContextKind,
+		rule: alertContextResource,
+		team: alertContextShort,
+		feature: alertContextField,
+	})
+	.passthrough();
+export type TeamBridgeAlertContext = z.infer<
+	typeof teamBridgeAlertContextSchema
+>;
+
 export const teamBridgeAlertClaimSummarySchema = z.object({
 	state: z.string().max(32).optional().catch(undefined),
 	holder_kind: z.string().max(32).optional().catch(undefined),
@@ -546,6 +570,9 @@ export const teamBridgeAlertMetaSchema = z
 		severity: alertString,
 		vendor_priority: alertString,
 		status: alertString,
+		title: alertString,
+		summary: z.string().max(1500).optional().catch(undefined),
+		context: teamBridgeAlertContextSchema.optional().catch(undefined),
 		fire_count: alertCount,
 		first_fired_at: alertString,
 		last_fired_at: alertString,

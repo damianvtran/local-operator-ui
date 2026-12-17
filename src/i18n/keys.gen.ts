@@ -15663,6 +15663,7 @@ export type MessageParams = {
 		countText: string;
 	};
 	"ui.teamBridge.alerts.apps.menu": undefined;
+	"ui.teamBridge.alerts.batch_count": { count: number };
 	"ui.teamBridge.alerts.claim.holder_for_owner": {
 		holder: string;
 		owner: string;
@@ -15673,9 +15674,14 @@ export type MessageParams = {
 	"ui.teamBridge.alerts.claim.taken_by": { state: string; who: string };
 	"ui.teamBridge.alerts.claim.unclaimed": undefined;
 	"ui.teamBridge.alerts.claim.unreported": undefined;
+	"ui.teamBridge.alerts.details_hide": undefined;
+	"ui.teamBridge.alerts.details_show_all": { count: number };
+	"ui.teamBridge.alerts.details_show_body": undefined;
+	"ui.teamBridge.alerts.details_show_labels": { count: number };
 	"ui.teamBridge.alerts.fingerprint_title": { id: string };
 	"ui.teamBridge.alerts.fire_count": { count: number };
 	"ui.teamBridge.alerts.group_count": { total: number; resolved: number };
+	"ui.teamBridge.alerts.incident_id_label": undefined;
 	"ui.teamBridge.alerts.last_fired": { time: string };
 	"ui.teamBridge.alerts.more_labels": { count: number };
 	"ui.teamBridge.alerts.open_labelled": { label: string; host: string };

@@ -2,8 +2,16 @@ import { Badge } from "@shared/components/ui/badge";
 import { Button } from "@shared/components/ui/button";
 import { formatTime, t } from "@shared/i18n";
 import { cn } from "@shared/lib/utils";
-import { ExternalLink, ShieldCheck } from "lucide-react";
-import { type FC, type ReactNode, createContext, useContext } from "react";
+import { ChevronRight, ExternalLink, ShieldCheck } from "lucide-react";
+import {
+	type FC,
+	Fragment,
+	type ReactNode,
+	createContext,
+	useContext,
+	useId,
+	useState,
+} from "react";
 import {
 	type TeamBridgeAlertCardView,
 	type TeamBridgeAlertClaimView,
@@ -11,6 +19,10 @@ import {
 	type TeamBridgeAlertTone,
 	shortFingerprint,
 } from "./team-bridge-alert-model";
+import {
+	type AlertTextRun,
+	parseAlertTextRuns,
+} from "./team-bridge-alert-parser";
 
 /**
  * What the PAGE lends every alert card in a conversation: the two actions a
@@ -39,7 +51,7 @@ export const TeamBridgeAlertActionsContext =
  */
 export const TeamBridgeAlertCardContainer: FC<{
 	card: TeamBridgeAlertCardView | TeamBridgeAlertResolutionView;
-	body: ReactNode;
+	body?: ReactNode;
 	locale?: string;
 }> = ({ card, body, locale }) => {
 	const actions = useContext(TeamBridgeAlertActionsContext);
@@ -55,42 +67,70 @@ export const TeamBridgeAlertCardContainer: FC<{
 };
 
 /**
- * THE ALERT CARD (Team Integrations RFC §10 item 4; design D1, D2, D5; U1).
+ * Inert prose renderer for alert cards (S-5, S-28, S-30, S-35).
+ *
+ * Emits ONLY plain text, `<strong>`, and `<code>` spans from pre-parsed
+ * `AlertTextRun` slices. Never invokes CommonMark/GFM, HTML parsing, image
+ * loading, or mention linkification; clickable links live exclusively in
+ * Zone 6 from hub-verified HTTPS `alert_meta.links`.
+ */
+export const TeamBridgeAlertProse: FC<{
+	runs: readonly AlertTextRun[];
+	surface?: "card" | "well";
+	className?: string;
+}> = ({ runs, surface = "card", className }) => (
+	<span dir="auto" className={cn("whitespace-pre-wrap break-words", className)}>
+		{runs.map((run, index) => {
+			const key = `${index}:${run.kind}`;
+			if (run.kind === "strong") {
+				return (
+					<strong key={key} className="font-semibold text-ink">
+						{run.text}
+					</strong>
+				);
+			}
+			if (run.kind === "code") {
+				return (
+					<code
+						key={key}
+						dir="ltr"
+						className={cn(
+							"rounded-xs px-1 py-0.5 font-mono text-ink text-mono-sm",
+							surface === "well"
+								? "border border-hairline bg-surface"
+								: "bg-sunken",
+						)}
+					>
+						{run.text}
+					</code>
+				);
+			}
+			return <Fragment key={key}>{run.text}</Fragment>;
+		})}
+	</span>
+);
+
+/**
+ * THE ALERT CARD (6-zone incident triage layout; Team Integrations RFC §10
+ * item 4; design D1, D2, D5; U1).
  *
  * An integration alert root renders as one card inside its message row: the
  * row keeps the app's plate, name, APP badge and clock, and the card replaces
  * the bare body. Anatomy, top to bottom:
- *   A  severity, status, fire count / group count, last fired   (one line)
- *   B  the hub's deterministic body (title + summary), passed in as `body`
- *   D  label chips with a +N overflow, and the incident fingerprint (one line)
- *   E  the claim strip                                          (min 36px)
- *   F  verified host links and the responder entry              (28px)
+ *   Zone 1  Triage status bar: SEV, status, optional Test, count, `ms-auto` clock
+ *   Zone 2  Impact identity strip: service, monochrome env tag, location/resource
+ *   Zone 3  Clean headline, optional quiet rule subtitle, concise symptom preview
+ *   Zone 4  Progressive disclosure toggle + `ms-auto` short fingerprint + inline well
+ *   Zone 5  Fixed-height claim strip (`min-h-9`, 0px reflow across claim changes)
+ *   Zone 6  Priority-ordered verified HTTPS links + Alert responder button
  *
- * A recovery reply uses the same frame, with only a status, its own posted
- * time and body. It is an event in the thread, not another incident summary.
+ * A recovery reply uses the same frame with only status, its own posted time,
+ * and full unclamped inert prose.
  *
- * ZERO REFLOW ON CLAIM CHANGES (D1). A claim is the field that moves while a
- * reader is looking at the card - a responder takes it, waits on an ask, is
- * escalated - so the one line whose content depends on it has a FIXED box: E is
- * `min-h-9` with one truncated line in every state (unreported included), and
- * its CTA is `shrink-0` inside that line. The story `ClaimStatesShareOneHeight`
- * measures this.
- *
- * WIDTH MAY WRAP, CLAIMS MAY NOT (design D2). Lines A, D and F WRAP rather than
- * truncate: at a 320px thread a nowrap line clipped every label chip to one
- * glyph, the vendor links to three letters and the last-fired clock to "last
- * 2:…" - the values those lines exist to show. Wrapping depends only on width
- * and on fields the hub fixes at post time (labels, links, fingerprint), never
- * on the claim, so it costs D1 nothing. For the same reason F is drawn only
- * when it has something to hold (design D3): whether it exists is fixed per
- * card and per reader, not by a claim moving.
- *
- * COLOUR IS ROLE, NOT HUE (D2). The 3px rail and the SEV badge carry the
- * severity; FIRING is an `outline` badge so the hue stays on SEV and the rail.
- * A resolved card's rail turns `success` while its SEV badge keeps the history.
- * The card is an IN-FLOW block, so it may carry a `hairline` (a floating
- * surface may not), on an opaque `surface` ground (D5: no glass veil, so the
- * strip's `sunken`/wash grounds keep their measured contrast).
+ * ZERO REFLOW ON CLAIM CHANGES (D1). Zones 1-4 and 6 depend only on immutable
+ * post-time alert fields and reader permissions, never on claim state. Zone 5
+ * is fixed at `min-h-9 flex-nowrap` with truncated text and a `shrink-0` CTA.
+ * `ClaimStatesShareOneHeight` measures 0.00px delta across all claim states.
  */
 
 const RAIL: Record<TeamBridgeAlertTone, string> = {
@@ -108,20 +148,49 @@ const SEVERITY_BADGE = {
 	unknown: "neutral",
 } as const;
 
-/** Line D shows this many label chips, then `+N`: deterministic, not measured. */
-export const ALERT_CARD_VISIBLE_LABELS = 3;
-
 export type TeamBridgeAlertCardProps = {
 	card: TeamBridgeAlertCardView | TeamBridgeAlertResolutionView;
-	/** The message body, already rendered by the row's prose renderer. */
-	body: ReactNode;
+	/** Withheld body placeholder (used only when `body === null` or empty fallback). */
+	body?: ReactNode;
 	locale?: string;
 	/** A locally correlated ask only; never derived from claim metadata. */
 	ask?: { askId: string; sessionId: string } | null;
 	onReviewAsk?: (ask: { askId: string; sessionId: string }) => void;
 	/** Opens the Responder dialog for this channel; absent draws no button. */
 	onResponders?: () => void;
+	/** Initial disclosure state (used by Storybook/tests; defaults to collapsed). */
+	defaultExpanded?: boolean;
 };
+
+function identityLocationParts(
+	context: TeamBridgeAlertCardView["context"],
+): string[] {
+	const parts: string[] = [];
+	if (context.cluster && context.namespace) {
+		parts.push(`${context.cluster} / ${context.namespace}`);
+	} else if (context.cluster) {
+		parts.push(context.cluster);
+	} else if (context.namespace) {
+		parts.push(context.namespace);
+	}
+	if (context.region) {
+		parts.push(context.region);
+	}
+	if (context.resource) {
+		parts.push(
+			context.resourceKind
+				? `${context.resourceKind}: ${context.resource}`
+				: context.resource,
+		);
+	}
+	if (context.feature && parts.length < 2) {
+		parts.push(context.feature);
+	}
+	if (context.team && parts.length === 0) {
+		parts.push(context.team);
+	}
+	return parts;
+}
 
 export const TeamBridgeAlertCard: FC<TeamBridgeAlertCardProps> = ({
 	card,
@@ -130,10 +199,14 @@ export const TeamBridgeAlertCard: FC<TeamBridgeAlertCardProps> = ({
 	ask = null,
 	onReviewAsk,
 	onResponders,
+	defaultExpanded = false,
 }) => {
+	const [expanded, setExpanded] = useState(defaultExpanded);
+	const detailsId = useId();
 	const root = "variant" in card ? null : card;
 	const status = root?.status ?? "resolved";
 	const tone = root?.tone ?? "success";
+
 	const last = root?.lastFiredAt ? new Date(root.lastFiredAt) : null;
 	const lastClock =
 		last && !Number.isNaN(last.getTime())
@@ -152,14 +225,29 @@ export const TeamBridgeAlertCard: FC<TeamBridgeAlertCardProps> = ({
 		: lastClock
 			? t("ui.teamBridge.alerts.last_fired", { time: lastClock })
 			: null;
-	const countText = root?.group
-		? t("ui.teamBridge.alerts.group_count", {
+
+	const countSegments: string[] = [];
+	if (root?.group) {
+		countSegments.push(
+			t("ui.teamBridge.alerts.group_count", {
 				total: root.group.total,
 				resolved: root.group.resolved,
-			})
-		: root && root.fireCount > 1
-			? t("ui.teamBridge.alerts.fire_count", { count: root.fireCount })
-			: null;
+			}),
+		);
+	} else if (root) {
+		if (root.batchCount !== null) {
+			countSegments.push(
+				t("ui.teamBridge.alerts.batch_count", { count: root.batchCount }),
+			);
+		}
+		if (root.fireCount > 1) {
+			countSegments.push(
+				t("ui.teamBridge.alerts.fire_count", { count: root.fireCount }),
+			);
+		}
+	}
+	const countText = countSegments.length > 0 ? countSegments.join(" · ") : null;
+
 	const hasActions = root && (root.links.length > 0 || Boolean(onResponders));
 	const severityLabel =
 		root &&
@@ -169,8 +257,41 @@ export const TeamBridgeAlertCard: FC<TeamBridgeAlertCardProps> = ({
 					level: root.severity.slice(3),
 					worst: root.group ? "yes" : "no",
 				}));
-	const visible = root?.labels.slice(0, ALERT_CARD_VISIBLE_LABELS) ?? [];
-	const hidden = root ? root.labels.length - visible.length : 0;
+
+	const locationParts =
+		root && !root.bodyWithheld ? identityLocationParts(root.context) : [];
+	const hasIdentity = Boolean(
+		root &&
+			!root.bodyWithheld &&
+			(root.context.service ||
+				root.context.environment ||
+				locationParts.length > 0),
+	);
+
+	const hasExpandableDetails = Boolean(
+		root &&
+			!root.bodyWithheld &&
+			(root.hasHiddenBody || root.labels.length > 0),
+	);
+	const disclosureLabel = !root
+		? null
+		: expanded
+			? t("ui.teamBridge.alerts.details_hide")
+			: root.hasHiddenBody && root.labels.length > 0
+				? t("ui.teamBridge.alerts.details_show_all", {
+						count: root.labels.length,
+					})
+				: root.labels.length > 0
+					? t("ui.teamBridge.alerts.details_show_labels", {
+							count: root.labels.length,
+						})
+					: t("ui.teamBridge.alerts.details_show_body");
+
+	const headlineRuns =
+		root && !root.bodyWithheld && root.headline
+			? parseAlertTextRuns(root.headline)
+			: [];
+
 	return (
 		<div
 			data-alert-card=""
@@ -179,6 +300,7 @@ export const TeamBridgeAlertCard: FC<TeamBridgeAlertCardProps> = ({
 			data-alert-status={status}
 			data-alert-claim={root?.claim.kind}
 			data-alert-group={root?.group ? "" : undefined}
+			data-alert-expanded={root && expanded ? "" : undefined}
 			className="relative mt-1 flex min-w-0 max-w-[640px] overflow-hidden rounded-md border border-hairline bg-surface"
 		>
 			<span
@@ -186,11 +308,11 @@ export const TeamBridgeAlertCard: FC<TeamBridgeAlertCardProps> = ({
 				data-alert-rail={tone}
 				className={cn("w-[3px] shrink-0", RAIL[tone])}
 			/>
-			<div className="flex min-w-0 flex-1 flex-col gap-1.5 px-3 py-2">
-				{/* Line A */}
+			<div className="flex min-w-0 flex-1 flex-col gap-2 px-3 py-2.5">
+				{/* Zone 1: Triage Status Bar */}
 				<div
 					data-alert-line="A"
-					className="flex min-h-5 min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-meta text-ink-muted"
+					className="flex min-h-5 min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-ink-muted text-meta"
 				>
 					{/* Resolved: the SEV badge drops to neutral (design D4) - its text
 					    keeps the history, the rail and Resolved badge carry the state,
@@ -221,79 +343,240 @@ export const TeamBridgeAlertCard: FC<TeamBridgeAlertCardProps> = ({
 					{countText && (
 						<span data-alert-count="" className="tabular-nums">
 							{countText}
-							{clockText ? " ·" : null}
 						</span>
 					)}
 					{/* The clock never truncates: the time is the on-call value. */}
 					{clockText && (
 						<span
 							data-alert-clock={resolvedClock ? "resolved" : "last"}
-							className="shrink-0 whitespace-nowrap tabular-nums"
+							className="ms-auto shrink-0 whitespace-nowrap tabular-nums"
 						>
 							{clockText}
 						</span>
 					)}
 				</div>
-				{/* The root's preview keeps its claim strip close. A recovery
-				    reply has no deeper view, so never clamp its body here. */}
-				<div className={cn("min-w-0", root && "line-clamp-5")}>{body}</div>
-				{/* Line D */}
-				{root && (visible.length > 0 || root.fingerprint) && (
+
+				{/* Zone 2: Impact Identity Strip (omitted when no scope fields exist) */}
+				{root && hasIdentity && (
 					<div
-						data-alert-line="D"
-						className="flex min-h-5 min-w-0 flex-wrap items-center gap-1"
+						data-alert-zone="identity"
+						className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-hairline border-b pb-2"
 					>
-						{/* A chip keeps its natural width up to 12rem and wraps instead
-						    of shrinking (D2); only a value longer than 12rem truncates. */}
-						{visible.map((label) => (
-							<Badge
-								key={`${label.key}=${label.value}`}
-								variant="neutral"
-								className="min-w-0 max-w-[min(12rem,100%)] py-0 leading-snug"
-								title={`${label.key}: ${label.value}`}
-							>
-								<span className="truncate">
-									{label.key} {label.value}
-								</span>
-							</Badge>
-						))}
-						{hidden > 0 && (
-							<Badge
-								variant="neutral"
-								className="py-0 leading-snug"
-								title={root.labels
-									.slice(ALERT_CARD_VISIBLE_LABELS)
-									.map((label) => `${label.key}: ${label.value}`)
-									.join("\n")}
-							>
-								{t("ui.teamBridge.alerts.more_labels", { count: hidden })}
-							</Badge>
-						)}
-						{/* The bare monospace id, named by its tooltip and accessible
-						    name rather than a visible "id" prefix: the prefix was an
-						    untranslatable English stub in every locale (review R2) and
-						    cost width at 320px (design D2). */}
-						{root.fingerprint && (
+						{root.context.service && (
 							<span
-								data-alert-fingerprint=""
-								className="ms-auto shrink-0 whitespace-nowrap font-mono text-meta-sm text-ink-dim"
-								title={t("ui.teamBridge.alerts.fingerprint_title", {
-									id: root.fingerprint,
-								})}
+								data-alert-service=""
+								dir="ltr"
+								title={root.context.service}
+								className="min-w-0 max-w-full truncate font-mono font-semibold text-ink text-mono-sm"
 							>
-								<span aria-hidden="true">
-									{shortFingerprint(root.fingerprint)}
-								</span>
-								<span className="sr-only">
-									{t("ui.teamBridge.alerts.fingerprint_title", {
-										id: root.fingerprint,
-									})}
-								</span>
+								{root.context.service}
+							</span>
+						)}
+						{root.context.environment && (
+							<span
+								data-alert-env={root.isProd ? "prod" : "non-prod"}
+								dir="ltr"
+								className={cn(
+									"shrink-0 rounded-xs border px-1.5 py-0.5 font-mono text-mono-sm leading-none",
+									root.isProd
+										? "border-control bg-sunken font-medium text-ink"
+										: "border-hairline bg-transparent text-ink-muted",
+								)}
+							>
+								{root.context.environment}
+							</span>
+						)}
+						{locationParts.length > 0 && (
+							<span
+								data-alert-location=""
+								dir="ltr"
+								className="flex min-w-0 max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-ink-muted text-mono-sm"
+							>
+								{locationParts.map((part, index) => (
+									<Fragment key={`${index}:${part}`}>
+										{index > 0 && (
+											<span aria-hidden="true" className="text-ink-dim">
+												·
+											</span>
+										)}
+										<span title={part} className="min-w-0 max-w-full truncate">
+											{part}
+										</span>
+									</Fragment>
+								))}
 							</span>
 						)}
 					</div>
 				)}
-				{/* Line E */}
+
+				{/* Zone 3: Clean Headline & Concise Symptom (or withheld / resolution prose) */}
+				{root ? (
+					root.bodyWithheld ? (
+						<div data-alert-zone="body" className="min-w-0">
+							{body}
+						</div>
+					) : headlineRuns.length > 0 ||
+						root.ruleSubtitle ||
+						root.conciseSummaryRuns.length > 0 ? (
+						<div data-alert-zone="body" className="flex min-w-0 flex-col gap-1">
+							{headlineRuns.length > 0 && (
+								<div
+									data-alert-headline=""
+									className="min-w-0 break-words font-semibold text-body-sm text-ink leading-snug"
+								>
+									<TeamBridgeAlertProse runs={headlineRuns} />
+								</div>
+							)}
+							{root.ruleSubtitle && (
+								<div
+									data-alert-rule=""
+									dir="ltr"
+									title={root.ruleSubtitle}
+									className="min-w-0 truncate font-mono text-ink-dim text-meta-sm"
+								>
+									{root.ruleSubtitle}
+								</div>
+							)}
+							{root.conciseSummaryRuns.length > 0 && (
+								<div
+									data-alert-summary=""
+									className={cn(
+										"min-w-0 text-body-sm text-ink-muted leading-snug",
+										status === "resolved" ? "line-clamp-2" : "line-clamp-3",
+									)}
+								>
+									<TeamBridgeAlertProse runs={root.conciseSummaryRuns} />
+								</div>
+							)}
+						</div>
+					) : body ? (
+						<div data-alert-zone="body" className="min-w-0">
+							{body}
+						</div>
+					) : null
+				) : (
+					<div
+						data-alert-zone="body"
+						className="min-w-0 text-body-sm text-ink leading-snug"
+					>
+						{"variant" in card && card.runs.length > 0 ? (
+							<TeamBridgeAlertProse runs={card.runs} />
+						) : (
+							body
+						)}
+					</div>
+				)}
+
+				{/* Zone 4: Progressive Disclosure Bar & Expandable Inline Well */}
+				{root && (hasExpandableDetails || root.fingerprint) && (
+					<div className="flex min-w-0 flex-col gap-2">
+						<div
+							data-alert-line="D"
+							className="flex min-h-6 min-w-0 flex-wrap items-center gap-x-2 gap-y-1"
+						>
+							{hasExpandableDetails && disclosureLabel && (
+								<button
+									type="button"
+									aria-expanded={expanded}
+									aria-controls={detailsId}
+									data-alert-details-toggle=""
+									onClick={() => setExpanded((open) => !open)}
+									className="-ms-1 inline-flex min-h-6 max-w-full items-center gap-1 rounded-xs px-1 font-medium text-ink-muted text-meta transition-colors duration-fast hover:bg-accent-wash hover:text-ink"
+								>
+									<ChevronRight
+										aria-hidden="true"
+										className={cn(
+											"size-3.5 shrink-0 transition-transform duration-fast motion-reduce:transition-none",
+											expanded && "rotate-90",
+										)}
+									/>
+									<span className="truncate">{disclosureLabel}</span>
+								</button>
+							)}
+							{/* The bare monospace id, named by its tooltip and accessible
+							    name rather than a visible "id" prefix: the prefix was an
+							    untranslatable English stub in every locale (review R2) and
+							    cost width at 320px (design D2). */}
+							{root.fingerprint && (
+								<span
+									data-alert-fingerprint=""
+									dir="ltr"
+									className="ms-auto shrink-0 whitespace-nowrap font-mono text-ink-dim text-meta-sm"
+									title={t("ui.teamBridge.alerts.fingerprint_title", {
+										id: root.fingerprint,
+									})}
+								>
+									<span aria-hidden="true">
+										{shortFingerprint(root.fingerprint)}
+									</span>
+									<span className="sr-only">
+										{t("ui.teamBridge.alerts.fingerprint_title", {
+											id: root.fingerprint,
+										})}
+									</span>
+								</span>
+							)}
+						</div>
+
+						{expanded && hasExpandableDetails && (
+							<div
+								id={detailsId}
+								data-alert-details-well=""
+								className="flex min-w-0 flex-col gap-2.5 rounded-sm border border-hairline bg-sunken p-2.5"
+							>
+								{root.hasHiddenBody && root.fullSummaryRuns.length > 0 && (
+									<div
+										data-alert-full-body=""
+										className="min-w-0 text-body-sm text-ink leading-relaxed"
+									>
+										<TeamBridgeAlertProse
+											runs={root.fullSummaryRuns}
+											surface="well"
+										/>
+									</div>
+								)}
+								{(root.labels.length > 0 || root.fingerprint) && (
+									<dl
+										data-alert-labels-grid=""
+										className={cn(
+											"grid min-w-0 grid-cols-1 items-baseline gap-x-3 gap-y-1 font-mono text-mono-sm sm:grid-cols-[auto_minmax(0,1fr)]",
+											root.hasHiddenBody &&
+												root.fullSummaryRuns.length > 0 &&
+												"border-hairline border-t pt-2",
+										)}
+									>
+										{root.labels.map((label) => (
+											<Fragment key={`${label.key}=${label.value}`}>
+												<dt dir="ltr" className="truncate text-ink-dim">
+													{label.key}
+												</dt>
+												<dd dir="ltr" className="min-w-0 break-all text-ink">
+													{label.value}
+												</dd>
+											</Fragment>
+										))}
+										{root.fingerprint && (
+											<Fragment>
+												<dt className="truncate font-sans text-ink-dim text-meta-sm">
+													{t("ui.teamBridge.alerts.incident_id_label")}
+												</dt>
+												<dd
+													data-alert-full-fingerprint=""
+													dir="ltr"
+													className="min-w-0 break-all text-ink"
+												>
+													{root.fingerprint}
+												</dd>
+											</Fragment>
+										)}
+									</dl>
+								)}
+							</div>
+						)}
+					</div>
+				)}
+
+				{/* Zone 5: Fixed-Height Claim Strip (D1: 0px reflow across claim states) */}
 				{root && (
 					<ClaimStrip
 						claim={root.claim}
@@ -302,7 +585,8 @@ export const TeamBridgeAlertCard: FC<TeamBridgeAlertCardProps> = ({
 						onReviewAsk={onReviewAsk}
 					/>
 				)}
-				{/* Line F: only when it holds something (D3); wraps by width (D2). */}
+
+				{/* Zone 6: Verified Action Footer (drawn only when non-empty, D3) */}
 				{hasActions && (
 					<div
 						data-alert-actions=""
@@ -402,7 +686,7 @@ const ClaimStrip: FC<{
 		<div
 			data-alert-claim-strip={claim.kind}
 			className={cn(
-				"flex min-h-9 min-w-0 flex-nowrap items-center gap-2 rounded-sm px-2.5 text-meta text-ink",
+				"flex min-h-9 min-w-0 flex-nowrap items-center gap-2 rounded-sm px-2.5 text-ink text-meta",
 				CLAIM_GROUND[claim.kind],
 			)}
 		>

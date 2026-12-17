@@ -1385,17 +1385,24 @@ const MessageRowView: FC<MessageRowProps> = ({
 	const resolution = teamBridgeAlertResolution(message, threadRoot);
 	const alertCard = resolution ?? teamBridgeAlertCard(message);
 	const hasVaultItems = (message.vault_items?.length ?? 0) > 0;
+	const blankAuditWithheld =
+		decoration?.withheldCopy !== undefined &&
+		message.body !== null &&
+		message.body.trim() === "" &&
+		(message.attachments?.length ?? 0) === 0 &&
+		!hasVaultItems &&
+		decoration.attachments === undefined;
+	const bodyWithheld = message.body === null || blankAuditWithheld;
+	/* Alert cards bypass CommonMark/GFM and mention linkification completely
+	   (S-5, S-28, S-30, S-35): vendor text renders through `TeamBridgeAlertProse`
+	   inside `TeamBridgeAlertCard`, while withheld rows still pass the localized
+	   placeholder node. Non-alert rows keep the exact existing Markdown path. */
 	const bodyNode: ReactNode =
-		message.body === null ||
-		(decoration?.withheldCopy !== undefined &&
-			message.body.trim() === "" &&
-			(message.attachments?.length ?? 0) === 0 &&
-			!hasVaultItems &&
-			decoration.attachments === undefined) ? (
+		message.body === null || blankAuditWithheld ? (
 			<p className="text-body-sm leading-[1.6] text-ink-dim italic">
 				{decoration?.withheldCopy ?? t("ui.teamBridge.thread.withheld")}
 			</p>
-		) : message.body.trim() === "" &&
+		) : alertCard ? null : message.body.trim() === "" &&
 			((message.attachments?.length ?? 0) > 0 ||
 				hasVaultItems ||
 				decoration?.attachments !== undefined) ? null : (
@@ -1420,15 +1427,15 @@ const MessageRowView: FC<MessageRowProps> = ({
 			 */
 			<InlineDataBody
 				/* Strip only from displayed prose. The underlying message keeps
-				   its full raw body for history and any raw-text consumers. */
-				body={resolution?.body ?? message.body}
+			   its full raw body for history and any raw-text consumers. */
+				body={message.body}
 				renderText={(text) => (
 					<TeamBridgeMarkdown
 						/* `transition-colors` is restored rather than the comment rewritten: the
-						   comment describes a settle, and no rule on `.lo-markdown` competes with a
-						   TRANSITION (only its `color` is unlayered). Design round 3 measured the
-						   step at 1.19:1 light / 1.63:1 dark - quiet enough that the settle must
-						   not read as motion, which is what a 150 ms colour fade gives. */
+					   comment describes a settle, and no rule on `.lo-markdown` competes with a
+					   TRANSITION (only its `color` is unlayered). Design round 3 measured the
+					   step at 1.19:1 light / 1.63:1 dark - quiet enough that the settle must
+					   not read as motion, which is what a 150 ms colour fade gives. */
 						className="team-bridge-message-body text-body-sm transition-colors duration-fast"
 						style={
 							delivery?.status === "pending"
@@ -1711,7 +1718,7 @@ const MessageRowView: FC<MessageRowProps> = ({
 					<TeamBridgeAlertCardContainer
 						card={alertCard}
 						locale={locale}
-						body={bodyNode}
+						body={bodyWithheld ? bodyNode : undefined}
 					/>
 				) : (
 					bodyNode

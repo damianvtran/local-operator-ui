@@ -18,7 +18,8 @@
 			"src/main/browser/actions/geometry-sources.gen.ts",
 			"src/main/browser/actions/page-programs.gen.ts",
 			"scripts/fixtures/condense.parity.json",
-			"scripts/fixtures/quiet-groups.parity.json"
+			"scripts/fixtures/quiet-groups.parity.json",
+			"src/renderer/src/features/team-bridge/alert-parser-vectors.json"
 		]
 	},
 	"formatter": {

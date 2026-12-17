@@ -1,0 +1,384 @@
+[
+  {
+    "name": "sample1_alertmanager_sev1_resolved_historical",
+    "description": "Historical Alertmanager SEV1 resolved root (no structured alert_meta.title/summary/context); stale [SEV1] FIRING in body, camelCase alertname promoted to human summary, service=vector-x1a-dlq deduped against dimension_QueueName",
+    "input": {
+      "body": "[SEV1] FIRING · Alertmanager\nProd2SqsDlqCritical\nCritical SQS DLQ depth or expiry risk on vector-x1a-dlq\nalertname=Prod2SqsDlqCritical · cluster=eks-cluster-prod-2 · dimension\\_QueueName=vector-x1a-dlq · environment=prod-2 · minerva\\_alert=true · namespace=backend-services · prometheus=observability/prometheus-prometheus · service=vector-x1a-dlq · severity=critical",
+      "meta": {
+        "source": "alertmanager",
+        "severity": "sev1",
+        "status": "resolved",
+        "labels": [
+          { "key": "alertname", "value": "Prod2SqsDlqCritical" },
+          { "key": "cluster", "value": "eks-cluster-prod-2" },
+          { "key": "dimension_QueueName", "value": "vector-x1a-dlq" },
+          { "key": "environment", "value": "prod-2" },
+          { "key": "minerva_alert", "value": "true" },
+          { "key": "namespace", "value": "backend-services" },
+          { "key": "prometheus", "value": "observability/prometheus-prometheus" },
+          { "key": "service", "value": "vector-x1a-dlq" },
+          { "key": "severity", "value": "critical" }
+        ]
+      }
+    },
+    "expected": {
+      "context": {
+        "service": "vector-x1a-dlq",
+        "environment": "prod-2",
+        "cluster": "eks-cluster-prod-2",
+        "namespace": "backend-services",
+        "rule": "Prod2SqsDlqCritical"
+      },
+      "headline": "Critical SQS DLQ depth or expiry risk on vector-x1a-dlq",
+      "ruleSubtitle": "Prod2SqsDlqCritical",
+      "conciseSummary": "",
+      "hasHiddenBody": false,
+      "isProd": true
+    }
+  },
+  {
+    "name": "sample2a_alertmanager_grouped_pod_only_historical",
+    "description": "Alertmanager grouped=2 container CPU throttling with NO service label; service derived from K8s pod hash stripping, full pod retained as distinct resource",
+    "input": {
+      "body": "[SEV2] FIRING · Alertmanager · 2 alerts\nProd2ContainerCpuThrottlingHigh\nContainer backend-services/article-search-body-pack-brake-5cd9f79968-2wdhz \\(permit-renewer\\) CPU throttling \\>50%\nalertname=Prod2ContainerCpuThrottlingHigh · cluster=eks-cluster-prod-2 · environment=prod-2 · minerva\\_alert=true · namespace=backend-services · pod=article-search-body-pack-brake-5cd9f79968-2wdhz · prometheus=observability/prometheus-prometheus · severity=sev2",
+      "meta": {
+        "source": "alertmanager",
+        "severity": "sev2",
+        "status": "firing",
+        "grouped_count": 2,
+        "labels": [
+          { "key": "alertname", "value": "Prod2ContainerCpuThrottlingHigh" },
+          { "key": "cluster", "value": "eks-cluster-prod-2" },
+          { "key": "environment", "value": "prod-2" },
+          { "key": "minerva_alert", "value": "true" },
+          { "key": "namespace", "value": "backend-services" },
+          { "key": "pod", "value": "article-search-body-pack-brake-5cd9f79968-2wdhz" },
+          { "key": "prometheus", "value": "observability/prometheus-prometheus" },
+          { "key": "severity", "value": "sev2" }
+        ]
+      }
+    },
+    "expected": {
+      "context": {
+        "service": "article-search-body-pack-brake",
+        "environment": "prod-2",
+        "cluster": "eks-cluster-prod-2",
+        "namespace": "backend-services",
+        "resource": "article-search-body-pack-brake-5cd9f79968-2wdhz",
+        "resourceKind": "pod",
+        "rule": "Prod2ContainerCpuThrottlingHigh"
+      },
+      "headline": "Container backend-services/article-search-body-pack-brake-5cd9f79968-2wdhz (permit-renewer) CPU throttling >50%",
+      "ruleSubtitle": "Prod2ContainerCpuThrottlingHigh",
+      "conciseSummary": "",
+      "hasHiddenBody": false,
+      "isProd": true
+    }
+  },
+  {
+    "name": "sample2b_alertmanager_container_service_historical",
+    "description": "Alertmanager grouped=2 container memory alert with container=entity-resolution-svc and no service label",
+    "input": {
+      "body": "[SEV2] FIRING · Alertmanager · 2 alerts\nProd2ContainerMemoryHigh\nContainer backend-services/entity-resolution-svc-b67bf887-46np8 \\(entity-resolution-svc\\) memory \\>90% of limit\nalertname=Prod2ContainerMemoryHigh · cluster=eks-cluster-prod-2 · container=entity-resolution-svc · environment=prod-2 · minerva\\_alert=true · namespace=backend-services · prometheus=observability/prometheus-prometheus · severity=sev2",
+      "meta": {
+        "source": "alertmanager",
+        "severity": "sev2",
+        "status": "firing",
+        "grouped_count": 2,
+        "labels": [
+          { "key": "alertname", "value": "Prod2ContainerMemoryHigh" },
+          { "key": "cluster", "value": "eks-cluster-prod-2" },
+          { "key": "container", "value": "entity-resolution-svc" },
+          { "key": "environment", "value": "prod-2" },
+          { "key": "minerva_alert", "value": "true" },
+          { "key": "namespace", "value": "backend-services" },
+          { "key": "prometheus", "value": "observability/prometheus-prometheus" },
+          { "key": "severity", "value": "sev2" }
+        ]
+      }
+    },
+    "expected": {
+      "context": {
+        "service": "entity-resolution-svc",
+        "environment": "prod-2",
+        "cluster": "eks-cluster-prod-2",
+        "namespace": "backend-services",
+        "rule": "Prod2ContainerMemoryHigh"
+      },
+      "headline": "Container backend-services/entity-resolution-svc-b67bf887-46np8 (entity-resolution-svc) memory >90% of limit",
+      "ruleSubtitle": "Prod2ContainerMemoryHigh",
+      "conciseSummary": "",
+      "hasHiddenBody": false,
+      "isProd": true
+    }
+  },
+  {
+    "name": "sample3_datadog_composite_clm_svc_historical",
+    "description": "Datadog SEV2 composite monitor: strips [Triggered] [clm-svc][prod-2][P2], refines env=prod + rollout=prod-2 -> prod-2, prioritizes service/rollout/team over change/incident",
+    "input": {
+      "body": "[SEV2] FIRING · Datadog\n\\[Triggered\\] \\[clm-svc\\]\\[prod-2\\]\\[P2\\] CLM screening pipeline dead-letter and discard\nProduction screening work is stuck in a dead-letter queue, approaching expiry, or being discarded above its expected rate.\n\nThis composite is the only notification owner for nine child signals, in two groups.\n\nQueues, meaning a request, result or job is stuck and on a 14-day clock:\n\\- sustained visible messages in \\`clm-screening-results-2-prod-dlq\\`\nchange=eng-3064 · env=prod · incident=eng-3064 · infra=aws · managed\\_by=gitlab · managed\\_key=clm-svc-prod-2-screening-pipeline-dlq-composite · rollout=prod-2 · service=clm-svc · severity=p2 · signal=screening\\_pipeline\\_dlq · team=backend\nLinks: us3.datadoghq.com",
+      "meta": {
+        "source": "datadog",
+        "severity": "sev2",
+        "status": "firing",
+        "labels": [
+          { "key": "change", "value": "eng-3064" },
+          { "key": "env", "value": "prod" },
+          { "key": "incident", "value": "eng-3064" },
+          { "key": "infra", "value": "aws" },
+          { "key": "managed_by", "value": "gitlab" },
+          { "key": "managed_key", "value": "clm-svc-prod-2-screening-pipeline-dlq-composite" },
+          { "key": "rollout", "value": "prod-2" },
+          { "key": "service", "value": "clm-svc" },
+          { "key": "severity", "value": "p2" },
+          { "key": "signal", "value": "screening_pipeline_dlq" },
+          { "key": "team", "value": "backend" }
+        ],
+        "links": [
+          { "label": "Datadog", "host": "us3.datadoghq.com", "url": "https://us3.datadoghq.com/monitors/123" }
+        ]
+      }
+    },
+    "expected": {
+      "context": {
+        "service": "clm-svc",
+        "environment": "prod-2",
+        "rule": "screening_pipeline_dlq",
+        "team": "backend"
+      },
+      "headline": "CLM screening pipeline dead-letter and discard",
+      "conciseSummaryContains": "Production screening work is stuck in a dead-letter queue",
+      "hasHiddenBody": true,
+      "isProd": true
+    }
+  },
+  {
+    "name": "sample4_datadog_cronjob_stage_ingest_trap",
+    "description": "Datadog SEV2 cronjob alert: stage=ingest MUST NOT become environment; strips @webhook, Metric Graph, - - -, Monitor Status, leading emoji; keeps kube_cluster_name/kube_namespace/kube_cronjob/feature",
+    "input": {
+      "body": "[SEV2] FIRING · Datadog\n\\[Triggered\\] \\[sanctions-governance\\]\\[prod-2\\]\\[P2\\]\\[infra\\] Governance ingest has not succeeded for four hours\n🔴 Governance ingest has not succeeded in over four hours. Action needed: new notices are not reaching the workbook.\nWhat to do: check the newest \\`internal-jobs-sanctions-governance-ingest-cronjob\\` Job. Runbook: gitlab.com\n\n@\u2060webhook-minerva-radient-team-bridge-alerts-prod\n\n\\[\\!\\[Metric Graph\\]\\(us3.datadoghq.com\\)\\]\\(us3.datadoghq.com\\)\n\n\\*\\*kubernetes\\_state.cronjob.duration\\_since\\_last\\_successful\\*\\* over \\*\\*kube\\_cluster\\_name:eks-cluster-prod-2,kube\\_cronjob:internal-jobs-sanctions-governance-ingest-cronjob,kube\\_namespace:backend-services\\*\\* was \\*\\*\\> 14400.0\\*\\* at all times during the \\*\\*last 15m\\*\\*.\n\nThe monitor was last triggered at Wed Dec 16 2026 14:00:37 UTC.\n\n\\- - -\n\n\\[\\[Monitor Status\\]\\(us3.datadoghq.com\\)\\] · \\[\\[Edit Monitor\\]\\(us3.datadoghq.com\\)\\] · \\[\\[Related Logs\\]\\(us3.datadoghq.com\\)\\]\nenv=prod · feature=sanctions-governance · infra=k8 · kube\\_cluster\\_name=eks-cluster-prod-2 · kube\\_cronjob=internal-jobs-sanctions-governance-ingest-cronjob · kube\\_namespace=backend-services · managed\\_by=gitlab · managed\\_key=sanctions-governance-prod-2-ingest-no-success · rollout=prod-2 · service=internal-jobs · severity=p2 · signal=no\\_successful\\_run · stage=ingest · team=backend\nLinks: us3.datadoghq.com",
+      "meta": {
+        "source": "datadog",
+        "severity": "sev2",
+        "status": "firing",
+        "labels": [
+          { "key": "env", "value": "prod" },
+          { "key": "feature", "value": "sanctions-governance" },
+          { "key": "infra", "value": "k8" },
+          { "key": "kube_cluster_name", "value": "eks-cluster-prod-2" },
+          { "key": "kube_cronjob", "value": "internal-jobs-sanctions-governance-ingest-cronjob" },
+          { "key": "kube_namespace", "value": "backend-services" },
+          { "key": "managed_by", "value": "gitlab" },
+          { "key": "managed_key", "value": "sanctions-governance-prod-2-ingest-no-success" },
+          { "key": "rollout", "value": "prod-2" },
+          { "key": "service", "value": "internal-jobs" },
+          { "key": "severity", "value": "p2" },
+          { "key": "signal", "value": "no_successful_run" },
+          { "key": "stage", "value": "ingest" },
+          { "key": "team", "value": "backend" }
+        ],
+        "links": [
+          { "label": "Datadog", "host": "us3.datadoghq.com", "url": "https://us3.datadoghq.com/monitors/456" }
+        ]
+      }
+    },
+    "expected": {
+      "context": {
+        "service": "internal-jobs",
+        "environment": "prod-2",
+        "cluster": "eks-cluster-prod-2",
+        "namespace": "backend-services",
+        "resource": "internal-jobs-sanctions-governance-ingest-cronjob",
+        "resourceKind": "cronjob",
+        "rule": "no_successful_run",
+        "team": "backend",
+        "feature": "sanctions-governance"
+      },
+      "headline": "Governance ingest has not succeeded for four hours",
+      "conciseSummaryContains": "Governance ingest has not succeeded in over four hours.",
+      "conciseSummaryExcludes": ["webhook-minerva", "Metric Graph", "Monitor Status", "kubernetes_state.cronjob", "🔴"],
+      "hasHiddenBody": true,
+      "isProd": true
+    }
+  },
+  {
+    "name": "sample5_datadog_64char_incident_id_log_monitor",
+    "description": "Datadog SEV3 log monitor: strips [P3] [Triggered on {@incident_id:64hex}] [scraper-jobs][prod][P3] from title and raw log query from concise preview",
+    "input": {
+      "body": "[SEV3] FIRING · Datadog\n\\[P3\\] \\[Triggered on \\{@\u2060incident\\_id:03b03686d015819119ac51fad4a6b909b7205103b21fb1c836606eaa2eb7380c\\}\\] \\[scraper-jobs\\]\\[prod\\]\\[P3\\] general\\_daily scraper failures or source-unavailable errors\n🔴 General-daily scraper scraper\\_sanctions\\_ca\\_facfo failed. Action needed: fix the scraper or confirm the source is back.\nWhat to do: check its Sentinel assessment in Nexus \\(nexus.gominerva.com\\). Runbook: gitlab.com\n\n@\u2060webhook-minerva-radient-team-bridge-alerts-scrapers\n\nThe \\*\\*max of \\\\@\u2060monitor\\_state\\*\\* in the last \\*\\*5m\\*\\* was more than \\*\\*0\\*\\* for the monitored logs query: \\*\\*\\[\\`\\(service:scraper-jobs env:prod\\)\\`\\]\\(us3.datadoghq.com\\)\\*\\*\n\nThe monitor was last triggered at Thu Dec 17 2026 17:04:27 UTC.\nenv=prod · feature=sanctions-governance · incident\\_id=03b03686d015819119ac51fad4a6b909b7205103b21fb1c836606eaa2eb7380c · priority=p3 · rollout=prod-2 · scraper\\_group=general\\_daily · service=scraper-jobs · severity=p3 · signal=scraper\\_failure\\_lifecycle · team=backend\nLinks: us3.datadoghq.com",
+      "meta": {
+        "source": "datadog",
+        "severity": "sev3",
+        "status": "firing",
+        "labels": [
+          { "key": "env", "value": "prod" },
+          { "key": "feature", "value": "sanctions-governance" },
+          { "key": "incident_id", "value": "03b03686d015819119ac51fad4a6b909b7205103b21fb1c836606eaa2eb7380c" },
+          { "key": "priority", "value": "p3" },
+          { "key": "rollout", "value": "prod-2" },
+          { "key": "scraper_group", "value": "general_daily" },
+          { "key": "service", "value": "scraper-jobs" },
+          { "key": "severity", "value": "p3" },
+          { "key": "signal", "value": "scraper_failure_lifecycle" },
+          { "key": "team", "value": "backend" }
+        ],
+        "links": [
+          { "label": "Datadog", "host": "us3.datadoghq.com", "url": "https://us3.datadoghq.com/monitors/789" }
+        ]
+      }
+    },
+    "expected": {
+      "context": {
+        "service": "scraper-jobs",
+        "environment": "prod-2",
+        "resource": "general_daily",
+        "resourceKind": "scraper",
+        "rule": "scraper_failure_lifecycle",
+        "team": "backend",
+        "feature": "sanctions-governance"
+      },
+      "headline": "general_daily scraper failures or source-unavailable errors",
+      "conciseSummaryContains": "scraper_sanctions_ca_facfo failed",
+      "conciseSummaryExcludes": ["03b03686", "webhook-minerva", "monitor_state", "🔴"],
+      "hasHiddenBody": true,
+      "isProd": true
+    }
+  },
+  {
+    "name": "structured_meta_overrides_historical_fallback",
+    "description": "When server supplies alert_meta.title/summary/context, clients prefer structured fields directly over fallback parsing",
+    "input": {
+      "body": "[SEV1] FIRING · Generic\nRaw fallback title\nRaw fallback summary\nenv=qa · service=fallback-svc",
+      "meta": {
+        "source": "generic",
+        "severity": "sev1",
+        "status": "firing",
+        "title": "Checkout API 5xx spike",
+        "summary": "Error rate crossed 12% across eu-west-1.",
+        "context": {
+          "service": "checkout-api",
+          "environment": "prod-eu",
+          "cluster": "eks-eu-1",
+          "region": "eu-west-1",
+          "namespace": "payments",
+          "team": "checkout"
+        },
+        "labels": [
+          { "key": "env", "value": "qa" },
+          { "key": "service", "value": "fallback-svc" }
+        ]
+      }
+    },
+    "expected": {
+      "context": {
+        "service": "checkout-api",
+        "environment": "prod-eu",
+        "cluster": "eks-eu-1",
+        "region": "eu-west-1",
+        "namespace": "payments",
+        "team": "checkout"
+      },
+      "headline": "Checkout API 5xx spike",
+      "conciseSummary": "Error rate crossed 12% across eu-west-1.",
+      "isProd": true
+    }
+  },
+  {
+    "name": "sidecar_container_guard_and_non_prod_env",
+    "description": "Sidecar container (permit-renewer) is NOT promoted to service when pod exists; qa environment is non-prod",
+    "input": {
+      "body": "[SEV3] FIRING · Alertmanager\nQaContainerRestartLoop\nPod qa-payments/checkout-worker-7c8d9f0a1b-kx9m2 restarting\nalertname=QaContainerRestartLoop · container=permit-renewer · environment=qa · namespace=qa-payments · pod=checkout-worker-7c8d9f0a1b-kx9m2",
+      "meta": {
+        "source": "alertmanager",
+        "severity": "sev3",
+        "status": "firing",
+        "labels": [
+          { "key": "alertname", "value": "QaContainerRestartLoop" },
+          { "key": "container", "value": "permit-renewer" },
+          { "key": "environment", "value": "qa" },
+          { "key": "namespace", "value": "qa-payments" },
+          { "key": "pod", "value": "checkout-worker-7c8d9f0a1b-kx9m2" }
+        ]
+      }
+    },
+    "expected": {
+      "context": {
+        "service": "checkout-worker",
+        "environment": "qa",
+        "namespace": "qa-payments",
+        "resource": "checkout-worker-7c8d9f0a1b-kx9m2",
+        "resourceKind": "pod",
+        "rule": "QaContainerRestartLoop"
+      },
+      "headline": "Pod qa-payments/checkout-worker-7c8d9f0a1b-kx9m2 restarting",
+      "ruleSubtitle": "QaContainerRestartLoop",
+      "isProd": false
+    }
+  },
+  {
+    "name": "storm_root_strips_prefix_cleanly",
+    "description": "Storm root strips [STORM] prefix and produces no synthetic context",
+    "input": {
+      "body": "[STORM] Alert burst in this channel. New alerts from Datadog are grouped in this thread until none arrive for 5 minutes, all of them resolve, or 1 hour after this card was posted.",
+      "meta": {
+        "source": "datadog",
+        "severity": "sev1",
+        "status": "firing",
+        "storm": true,
+        "grouped_count": 6,
+        "group_resolved_count": 2
+      }
+    },
+    "expected": {
+      "context": {},
+      "headline": "Alert burst in this channel",
+      "conciseSummaryContains": "New alerts from Datadog are grouped in this thread",
+      "isProd": false
+    }
+  },
+  {
+    "name": "unstructured_sparse_alert_and_bracket_safety",
+    "description": "Multi-word leading brackets like [Database Migration] and mid-sentence brackets are NOT stripped; sparse alert produces empty context",
+    "input": {
+      "body": "[SEV2] FIRING · Generic\n\\[Database Migration\\] Lock wait timeout on /v1/items/\\[id\\]\nPrimary writer waited \\>30s on table orders.",
+      "meta": {
+        "source": "generic",
+        "severity": "sev2",
+        "status": "firing"
+      }
+    },
+    "expected": {
+      "context": {},
+      "headline": "[Database Migration] Lock wait timeout on /v1/items/[id]",
+      "conciseSummary": "Primary writer waited >30s on table orders.",
+      "hasHiddenBody": false,
+      "isProd": false
+    }
+  },
+  {
+    "name": "adversarial_bidi_and_markdown_injection",
+    "description": "Bidi control characters stripped; Markdown links/HTML remain plain text strings (never parsed as links)",
+    "input": {
+      "body": "[SEV1] FIRING · Generic\n\\[click\\]\\(https://evil.example\\) \\<img src=x onerror=alert\\(1\\)\\>\nCheck \\[here\\]\\(https://evil.example/phish\\) or @\u2060channel now.",
+      "meta": {
+        "source": "generic",
+        "severity": "sev1",
+        "status": "firing",
+        "title": "[click](https://evil.example) \u202e<script>alert(1)</script>",
+        "context": {
+          "service": "pay\u202ements",
+          "environment": "prod\u0007-1"
+        }
+      }
+    },
+    "expected": {
+      "context": {
+        "service": "payments",
+        "environment": "prod-1"
+      },
+      "headline": "[click](https://evil.example) <script>alert(1)</script>",
+      "conciseSummary": "Check [here](https://evil.example/phish) or @\u2060channel now.",
+      "isProd": true
+    }
+  }
+]

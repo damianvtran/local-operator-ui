@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { unlink, writeFile } from "node:fs/promises";
 import { test } from "node:test";
 import { build } from "esbuild";
@@ -21,14 +22,16 @@ const bundle = await build({
 		contents: `
 export { TeamBridgeMessageList } from './src/renderer/src/features/team-bridge/team-bridge-message-list';
 export { TeamBridgeThreadPaneView } from './src/renderer/src/features/team-bridge/team-bridge-thread-pane';
-export { TeamBridgeAlertCard, TeamBridgeAlertCardContainer, TeamBridgeAlertActionsContext } from './src/renderer/src/features/team-bridge/team-bridge-alert-card';
+export { TeamBridgeAlertCard, TeamBridgeAlertCardContainer, TeamBridgeAlertActionsContext, TeamBridgeAlertProse } from './src/renderer/src/features/team-bridge/team-bridge-alert-card';
 export { TeamBridgeResponderDialog } from './src/renderer/src/features/team-bridge/team-bridge-responder-dialog';
 export * from './src/renderer/src/features/team-bridge/team-bridge-alert-model';
+export * from './src/renderer/src/features/team-bridge/team-bridge-alert-parser';
 export { conversationMenuSections } from './src/renderer/src/features/team-bridge/team-bridge-conversation-menu-model';
 export { teamBridgeMessageSchema, teamBridgeConversationSchema } from './src/shared/team-bridge-contract';
 export { setLocale } from './src/i18n';
 export { renderToStaticMarkup } from 'react-dom/server';
-export { createElement } from 'react';`,
+export { createRoot } from 'react-dom/client';
+export { act, createElement } from 'react';`,
 		resolveDir: process.cwd(),
 	},
 	bundle: true,
@@ -171,6 +174,12 @@ test("a legacy hook recovery projects its own clock and payload without changing
 		variant: "resolution",
 		postedAt: row.created_at,
 		body: "[Recovered] scraper-api p99 is below 2s\n[RESOLVED] in vendor copy",
+		runs: [
+			{
+				kind: "text",
+				text: "[Recovered] scraper-api p99 is below 2s\n[RESOLVED] in vendor copy",
+			},
+		],
 	});
 	assert.equal(row.body, `${recoveryBody}\n[RESOLVED] in vendor copy`);
 	assert.equal(m.teamBridgeAlertCard(row), null);
@@ -413,13 +422,15 @@ const renderCard = (row, props = {}) =>
 		}),
 	);
 
-test("the card draws severity, status, counts, chips, fingerprint and host link", () => {
+test("the card draws severity, status, counts, identity, disclosure, fingerprint and host link", () => {
 	const html = renderCard(alertRow());
 	assert.match(html, /data-alert-card=""/);
 	assert.match(html, />SEV1</);
 	assert.match(html, />Firing</);
 	assert.match(html, /Fired 3 times/);
-	assert.match(html, />\+1</);
+	assert.match(html, /data-alert-service=""[^>]*>scraper-api</);
+	assert.match(html, /data-alert-env="prod"[^>]*>prod</);
+	assert.match(html, /Show 4 labels/);
 	assert.match(html, />7a3c9f…c4e1</);
 	assert.doesNotMatch(html, /id 7a3c9f/);
 	assert.match(html, /Incident fingerprint: 7a3c9f/);
@@ -573,18 +584,23 @@ function renderThread(root, replies, conversationId = root?.conversation_id) {
 
 test("the shipped thread pane renders a full, safe recovery card without borrowing root state", () => {
 	const root = parse(
-		alertRow({}, { storm: true, grouped_count: 6, group_resolved_count: 2 }),
+		alertRow(
+			{
+				body: "[STORM] Alert burst in this channel. New alerts from Datadog are grouped in this thread until none arrive for 5 minutes.",
+			},
+			{ storm: true, grouped_count: 6, group_resolved_count: 2 },
+		),
 	);
 	const row = parse(
 		recoveryRow({
-			body: `${recoveryBody}\n\n- **Follow-up**\n- ![Inert image](https://example.com/pixel)\n- [Unsafe destination](javascript:alert%281%29)\n\nThe complete vendor summary ends here.`,
+			body: `${recoveryBody}\n\n- **Follow-up**\n- ![Inert image](https://example.com/pixel)\n- [Unsafe destination](javascript:alert%281%29)\n- [No clickable link](https://evil.example/phish)\n\nThe complete vendor summary ends here.`,
 		}),
 	);
 	const html = renderThread(root, [row]);
 	const [rootHtml, repliesHtml] = html.split("data-thread-replies");
 	assert.match(rootHtml, /data-alert-status="firing"/);
 	assert.match(rootHtml, /data-alert-actions=""/);
-	assert.match(rootHtml, /line-clamp-5/);
+	assert.match(rootHtml, /line-clamp-3/);
 	assert.match(
 		repliesHtml,
 		/data-alert-variant="resolution" data-alert-status="resolved"/,
@@ -594,13 +610,14 @@ test("the shipped thread pane renders a full, safe recovery card without borrowi
 	assert.match(repliesHtml, /data-sender-badge="app"/);
 	assert.match(repliesHtml, />Resolved</);
 	assert.match(repliesHtml, /\[Recovered\] scraper-api p99 is below 2s/);
-	assert.match(repliesHtml, /<strong>Follow-up<\/strong>/);
+	assert.match(repliesHtml, /<strong[^>]*>Follow-up<\/strong>/);
 	assert.match(repliesHtml, /Inert image/);
 	assert.match(repliesHtml, /Unsafe destination/);
+	assert.match(repliesHtml, /No clickable link/);
 	assert.match(repliesHtml, /The complete vendor summary ends here/);
 	assert.doesNotMatch(
 		repliesHtml,
-		/\[RESOLVED\]|line-clamp-5|data-alert-(severity|count|claim|group|actions|fingerprint)|data-link-preview|<img\b|href="javascript:/,
+		/\[RESOLVED\]|line-clamp-[235]|data-alert-(severity|count|claim|group|actions|fingerprint)|data-link-preview|<img\b|<a\b|href="javascript:/,
 	);
 });
 
@@ -798,4 +815,476 @@ test("the live container never invents an alert-to-local-ask correlation", () =>
 	);
 	assert.match(html, /data-alert-claim-strip="waiting"/);
 	assert.equal(html.includes("Review in Local Operator"), false);
+});
+
+/* ------------------------------------------- STRUCTURED META & PARSER */
+
+test("structured alert_meta.title/summary/context parse cleanly and degrade fail-soft leaf by leaf", () => {
+	const valid = parse(
+		alertRow(
+			{},
+			{
+				title: "Checkout API 5xx spike",
+				summary: "Error rate crossed 12% across eu-west-1.",
+				context: {
+					service: "checkout-api",
+					environment: "prod-eu",
+					cluster: "eks-eu-1",
+					region: "eu-west-1",
+					namespace: "payments",
+					resource: "checkout-api-5cd9f79968-2wdhz",
+					resource_kind: "pod",
+					rule: "CheckoutApi5xxHigh",
+					team: "checkout",
+					feature: "payments-core",
+				},
+			},
+		),
+	);
+	assert.equal(valid.alert_meta.title, "Checkout API 5xx spike");
+	assert.equal(
+		valid.alert_meta.summary,
+		"Error rate crossed 12% across eu-west-1.",
+	);
+	assert.equal(valid.alert_meta.context.service, "checkout-api");
+	assert.equal(valid.alert_meta.context.resource_kind, "pod");
+
+	const malformedLeaves = parse(
+		alertRow(
+			{},
+			{
+				title: "x".repeat(600),
+				summary: 42,
+				context: {
+					service: "payments",
+					environment: "e".repeat(200),
+					cluster: 123,
+					resource_kind: "k".repeat(80),
+				},
+			},
+		),
+	);
+	assert.equal(malformedLeaves.alert_meta.title, undefined);
+	assert.equal(malformedLeaves.alert_meta.summary, undefined);
+	assert.equal(malformedLeaves.alert_meta.context.service, "payments");
+	assert.equal(malformedLeaves.alert_meta.context.environment, undefined);
+	assert.equal(malformedLeaves.alert_meta.context.cluster, undefined);
+	assert.equal(malformedLeaves.alert_meta.context.resource_kind, undefined);
+
+	const malformedContextObj = parse(alertRow({}, { context: "not-an-object" }));
+	assert.equal(malformedContextObj.alert_meta.context, undefined);
+	assert.equal(malformedContextObj.alert_meta.severity, "sev1");
+});
+
+test("every golden vector in alert-parser-vectors.json passes parseAlertRoot and teamBridgeAlertCard", () => {
+	const vectorsPath = new URL(
+		"../src/renderer/src/features/team-bridge/alert-parser-vectors.json",
+		import.meta.url,
+	);
+	const vectors = JSON.parse(readFileSync(vectorsPath, "utf8"));
+	assert.ok(Array.isArray(vectors) && vectors.length >= 10);
+
+	for (const vector of vectors) {
+		const parsed = m.parseAlertRoot(vector.input.body, vector.input.meta);
+		const expected = vector.expected;
+
+		assert.deepEqual(
+			parsed.context,
+			expected.context,
+			`${vector.name}: context`,
+		);
+		assert.equal(
+			parsed.headline,
+			expected.headline,
+			`${vector.name}: headline`,
+		);
+		if (expected.ruleSubtitle !== undefined) {
+			assert.equal(
+				parsed.ruleSubtitle,
+				expected.ruleSubtitle,
+				`${vector.name}: ruleSubtitle`,
+			);
+		}
+		if (expected.conciseSummary !== undefined) {
+			assert.equal(
+				parsed.conciseSummary,
+				expected.conciseSummary,
+				`${vector.name}: conciseSummary`,
+			);
+		}
+		if (expected.conciseSummaryContains !== undefined) {
+			assert.ok(
+				parsed.conciseSummary.includes(expected.conciseSummaryContains),
+				`${vector.name}: conciseSummary should include ${JSON.stringify(expected.conciseSummaryContains)}, got ${JSON.stringify(parsed.conciseSummary)}`,
+			);
+		}
+		if (expected.conciseSummaryExcludes !== undefined) {
+			for (const forbidden of expected.conciseSummaryExcludes) {
+				assert.equal(
+					parsed.conciseSummary.includes(forbidden),
+					false,
+					`${vector.name}: conciseSummary must exclude ${JSON.stringify(forbidden)}, got ${JSON.stringify(parsed.conciseSummary)}`,
+				);
+			}
+		}
+		if (expected.hasHiddenBody !== undefined) {
+			assert.equal(
+				parsed.hasHiddenBody,
+				expected.hasHiddenBody,
+				`${vector.name}: hasHiddenBody`,
+			);
+		}
+		assert.equal(parsed.isProd, expected.isProd, `${vector.name}: isProd`);
+
+		// Verify end-to-end through Zod schema + `teamBridgeAlertCard`.
+		const view = card(
+			alertRow(
+				{ body: vector.input.body },
+				{
+					...vector.input.meta,
+					labels: vector.input.meta.labels ?? [],
+					links: vector.input.meta.links ?? [],
+				},
+			),
+		);
+		assert.ok(view, `${vector.name}: card view`);
+		assert.deepEqual(
+			view.context,
+			expected.context,
+			`${vector.name}: view.context`,
+		);
+		assert.equal(
+			view.headline,
+			expected.headline,
+			`${vector.name}: view.headline`,
+		);
+		assert.equal(view.isProd, expected.isProd, `${vector.name}: view.isProd`);
+	}
+});
+
+test("links sort in triage order and labels prioritize triage scope ahead of plumbing", () => {
+	const view = card(
+		alertRow(
+			{},
+			{
+				labels: [
+					{ key: "managed_by", value: "gitlab" },
+					{ key: "change", value: "eng-3064" },
+					{ key: "team", value: "backend" },
+					{ key: "rollout", value: "prod-2" },
+					{ key: "env", value: "prod" },
+					{ key: "service", value: "clm-svc" },
+					{ key: "signal", value: "screening_pipeline_dlq" },
+					{ key: "minerva_alert", value: "true" },
+					{ key: "custom_tag", value: "alpha" },
+				],
+				links: [
+					{
+						label: "Call",
+						host: "meet.example.com",
+						url: "https://meet.example.com/1",
+					},
+					{
+						label: "Silence",
+						host: "alerts.example.com",
+						url: "https://alerts.example.com/s",
+					},
+					{
+						label: "Datadog",
+						host: "us3.datadoghq.com",
+						url: "https://us3.datadoghq.com/m/1",
+					},
+					{
+						label: "Panel",
+						host: "grafana.example.com",
+						url: "https://grafana.example.com/p/1",
+					},
+					{
+						label: "Dashboard",
+						host: "grafana.example.com",
+						url: "https://grafana.example.com/d/1",
+					},
+					{
+						label: "Runbook",
+						host: "gitlab.com",
+						url: "https://gitlab.com/runbook",
+					},
+				],
+			},
+		),
+	);
+	assert.deepEqual(
+		view.links.map((l) => l.label),
+		["Runbook", "Dashboard", "Panel", "Datadog", "Silence", "Call"],
+	);
+	assert.deepEqual(
+		view.labels.map((l) => l.key),
+		[
+			"service",
+			"env",
+			"rollout",
+			"team",
+			"signal",
+			"custom_tag",
+			"change",
+			"managed_by",
+			"minerva_alert",
+		],
+	);
+});
+
+test("non-storm grouped alerts render batch count without turning into a storm group", () => {
+	const row = alertRow({}, { storm: false, grouped_count: 2, fire_count: 1 });
+	const view = card(row);
+	assert.equal(view.group, null);
+	assert.equal(view.batchCount, 2);
+	const html = renderCard(row);
+	assert.match(html, /data-alert-count=""[^>]*>2 alerts</);
+	assert.doesNotMatch(html, /Worst/);
+	assert.doesNotMatch(html, /data-alert-group/);
+});
+
+test("resolved unreported claim strip uses refined copy and env tags stay monochrome", () => {
+	const prodResolved = renderCard(
+		alertRow({}, { status: "resolved", resolved_at: "2026-11-21T14:24:00Z" }),
+	);
+	assert.match(prodResolved, /Resolved · responder not reported/);
+	const prodTag =
+		prodResolved.match(/<span[^>]*data-alert-env="prod"[^>]*>/)?.[0] ?? "";
+	assert.match(prodTag, /border-control/);
+	assert.match(prodTag, /bg-sunken/);
+	assert.doesNotMatch(prodTag, /danger|warning/);
+
+	const qaCard = renderCard(
+		alertRow(
+			{},
+			{
+				labels: [
+					{ key: "service", value: "checkout-worker" },
+					{ key: "environment", value: "qa" },
+				],
+			},
+		),
+	);
+	const nonProdTag =
+		qaCard.match(/<span[^>]*data-alert-env="non-prod"[^>]*>/)?.[0] ?? "";
+	assert.match(nonProdTag, /border-hairline/);
+	assert.match(nonProdTag, /text-ink-muted/);
+	assert.doesNotMatch(nonProdTag, /danger|warning/);
+});
+
+test("disclosure labels and expanded inline well show full prose, prioritized labels and full incident ID", () => {
+	const multiBody = [
+		"[SEV2] FIRING · Datadog",
+		"\\[Triggered\\] \\[clm-svc\\]\\[prod-2\\]\\[P2\\] CLM screening pipeline dead-letter",
+		"First paragraph concise symptom.",
+		"",
+		"Second paragraph with \\`clm-dlq\\` and **emphasis**.",
+		"change=eng-3064 · env=prod · rollout=prod-2 · service=clm-svc",
+	].join("\n");
+	const row = alertRow(
+		{ body: multiBody },
+		{
+			incident_key: "d49bf3104c8a9e2fb7a0d478",
+			severity: "sev2",
+			labels: [
+				{ key: "change", value: "eng-3064" },
+				{ key: "env", value: "prod" },
+				{ key: "rollout", value: "prod-2" },
+				{ key: "service", value: "clm-svc" },
+			],
+		},
+	);
+
+	const collapsed = renderCard(row);
+	assert.match(collapsed, /aria-expanded="false"/);
+	assert.match(collapsed, /Show full alert &amp; 4 labels/);
+	assert.doesNotMatch(collapsed, /data-alert-details-well/);
+
+	const expanded = renderCard(row, { defaultExpanded: true });
+	assert.match(expanded, /aria-expanded="true"/);
+	assert.match(expanded, /Hide details/);
+	assert.match(expanded, /data-alert-details-well=""/);
+	assert.match(expanded, /Second paragraph with/);
+	assert.match(expanded, /<code[^>]*>clm-dlq<\/code>/);
+	assert.match(expanded, /<strong[^>]*>emphasis<\/strong>/);
+	assert.match(expanded, /data-alert-labels-grid=""/);
+	assert.match(expanded, /Incident ID/);
+	assert.match(
+		expanded,
+		/data-alert-full-fingerprint=""[^>]*>d49bf3104c8a9e2fb7a0d478</,
+	);
+
+	// Hidden body with zero labels uses "Show full alert".
+	const noLabelsRow = alertRow({ body: multiBody }, { labels: [] });
+	assert.match(renderCard(noLabelsRow), /Show full alert</);
+});
+
+test("S-28 adversarial vendor text never produces clickable anchors, images, scripts or bidi overrides", () => {
+	const hostileBody = [
+		"[SEV1] FIRING · Generic",
+		"\\[click\\]\\(https://evil.example\\) \\<img src=x onerror=alert\\(1\\)\\>",
+		"Check \\[here\\]\\(https://evil.example/phish\\) or ![pixel](https://evil.example/t.png) or https://evil.example/auto.",
+		"",
+		"Second paragraph <script>alert(1)</script> and [more](javascript:alert(1)).",
+	].join("\n");
+	const row = alertRow(
+		{ body: hostileBody },
+		{
+			source: "generic",
+			title: "[click](https://evil.example) \u202e<script>alert(1)</script>",
+			context: {
+				service: "pay\u202ements",
+				environment: "prod\u0007-1",
+			},
+			labels: [{ key: "owner\u202e", value: "[link](https://evil.example)" }],
+			links: [],
+		},
+	);
+
+	// Render through TeamBridgeMessageList (real path) and direct expanded card.
+	const listHtml = m.renderToStaticMarkup(
+		m.createElement(m.TeamBridgeMessageList, {
+			messages: [parse(row)],
+			labelFor: (sender) => sender.display_label,
+			arrivalsEnabled: false,
+			locale: "en",
+		}),
+	);
+	const expandedHtml = renderCard(row, { defaultExpanded: true });
+
+	for (const html of [listHtml, expandedHtml]) {
+		assert.doesNotMatch(html, /<a\b/i, "vendor text must never produce <a>");
+		assert.doesNotMatch(
+			html,
+			/<img\b/i,
+			"vendor text must never produce <img>",
+		);
+		assert.doesNotMatch(
+			html,
+			/<script\b/i,
+			"vendor text must never produce <script>",
+		);
+		assert.equal(html.includes("\u202e"), false, "bidi RLO must be stripped");
+		assert.equal(
+			html.includes("\u0007"),
+			false,
+			"BEL control must be stripped",
+		);
+		assert.match(html, />payments</);
+		assert.match(html, />prod-1</);
+		assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+	}
+});
+
+test("withheld alert root renders withheld placeholder and leaks zero vendor context/labels/links", () => {
+	const row = parse(alertRow({ body: null }));
+	const view = m.teamBridgeAlertCard(row);
+	assert.equal(view.bodyWithheld, true);
+	assert.deepEqual(view.context, {});
+	assert.deepEqual(view.labels, []);
+	assert.deepEqual(view.links, []);
+
+	const html = m.renderToStaticMarkup(
+		m.createElement(m.TeamBridgeMessageList, {
+			messages: [row],
+			labelFor: (sender) => sender.display_label,
+			decorate: () => ({ withheldCopy: "Body not sent for this audit row" }),
+			arrivalsEnabled: false,
+			locale: "en",
+		}),
+	);
+	assert.match(html, /data-alert-card=""/);
+	assert.match(html, /Body not sent for this audit row/);
+	assert.doesNotMatch(html, /data-alert-zone="identity"/);
+	assert.doesNotMatch(html, /Open on app\.datadoghq\.com/);
+});
+
+test("clicking the Zone 4 disclosure button toggles aria-expanded and mounts/unmounts the inline well", async () => {
+	const { JSDOM } = await import("jsdom");
+	const dom = new JSDOM("<!doctype html><div id='root'></div>", {
+		url: "http://localhost/",
+	});
+	const prev = {
+		window: globalThis.window,
+		document: globalThis.document,
+		HTMLElement: globalThis.HTMLElement,
+		Node: globalThis.Node,
+		IS_REACT_ACT_ENVIRONMENT: globalThis.IS_REACT_ACT_ENVIRONMENT,
+	};
+	globalThis.window = dom.window;
+	globalThis.document = dom.window.document;
+	globalThis.HTMLElement = dom.window.HTMLElement;
+	globalThis.Node = dom.window.Node;
+	globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+	const multiBody = [
+		"[SEV2] FIRING · Datadog",
+		"\\[Triggered\\] \\[clm-svc\\]\\[prod-2\\]\\[P2\\] CLM screening pipeline dead-letter",
+		"First paragraph concise symptom.",
+		"",
+		"Second paragraph hidden until expanded.",
+		"env=prod · rollout=prod-2 · service=clm-svc",
+	].join("\n");
+	const row = alertRow(
+		{ body: multiBody },
+		{
+			incident_key: "d49bf3104c8a9e2fb7a0d478",
+			labels: [
+				{ key: "env", value: "prod" },
+				{ key: "rollout", value: "prod-2" },
+				{ key: "service", value: "clm-svc" },
+			],
+		},
+	);
+
+	const mount = dom.window.document.getElementById("root");
+	const root = m.createRoot(mount);
+	try {
+		await m.act(async () => {
+			root.render(
+				m.createElement(m.TeamBridgeAlertCard, {
+					card: card(row),
+					locale: "en",
+				}),
+			);
+		});
+		const toggle = mount.querySelector("[data-alert-details-toggle]");
+		assert.ok(toggle, "disclosure toggle button should exist");
+		assert.equal(toggle.getAttribute("aria-expanded"), "false");
+		assert.equal(toggle.textContent, "Show full alert & 3 labels");
+		assert.equal(mount.querySelector("[data-alert-details-well]"), null);
+
+		await m.act(async () => {
+			toggle.dispatchEvent(
+				new dom.window.MouseEvent("click", { bubbles: true }),
+			);
+		});
+		assert.equal(toggle.getAttribute("aria-expanded"), "true");
+		assert.equal(toggle.textContent, "Hide details");
+		const well = mount.querySelector("[data-alert-details-well]");
+		assert.ok(well, "expanded details well should mount on click");
+		assert.ok(
+			well.textContent.includes("Second paragraph hidden until expanded."),
+		);
+		assert.ok(well.textContent.includes("d49bf3104c8a9e2fb7a0d478"));
+
+		await m.act(async () => {
+			toggle.dispatchEvent(
+				new dom.window.MouseEvent("click", { bubbles: true }),
+			);
+		});
+		assert.equal(toggle.getAttribute("aria-expanded"), "false");
+		assert.equal(mount.querySelector("[data-alert-details-well]"), null);
+	} finally {
+		await m.act(async () => {
+			root.unmount();
+		});
+		dom.window.close();
+		globalThis.window = prev.window;
+		globalThis.document = prev.document;
+		globalThis.HTMLElement = prev.HTMLElement;
+		globalThis.Node = prev.Node;
+		globalThis.IS_REACT_ACT_ENVIRONMENT = prev.IS_REACT_ACT_ENVIRONMENT;
+	}
 });
