@@ -1,4 +1,8 @@
-import { registerScrollerWriteSink } from "@shared/hooks/scroll-to-tail";
+import {
+	pinScrollerToTail,
+	registerScrollerWriteSink,
+	releaseTailPin,
+} from "@shared/hooks/scroll-to-tail";
 import {
 	type RefObject,
 	useCallback,
@@ -324,7 +328,15 @@ export type ScrollPagingOptions = {
 	contentKey: string | number;
 };
 
+type DisclosureOwner = string | HTMLButtonElement;
+
 export type ScrollPagingHandle = {
+	/** Suspend before expansion; reclaim only after the matching close has laid out. */
+	disclosurePin: (
+		owner: DisclosureOwner,
+		open: boolean,
+		exiting?: Element | null,
+	) => void;
 	layout: import("./transcript-scroll-layout").ScrollLayoutCoordinator;
 	/** What the top slot should render. */
 	slotState: OlderHistoryState;
@@ -609,6 +621,15 @@ export function useScrollPaging({
 	// Authoritative tail-pinning state on the normal top-down `flex-col` axis.
 	// Single source of truth exposed via `layout.following()`.
 	const pinnedRef = useRef(startPinned);
+	const suspendedPin = useRef<{
+		owner: DisclosureOwner;
+		revision: number;
+		exit?: MutationObserver;
+	} | null>(null);
+	const clearSuspendedPin = useCallback(() => {
+		suspendedPin.current?.exit?.disconnect();
+		suspendedPin.current = null;
+	}, []);
 	// Last `scrollTop` and scroll range written or observed by this hook, so
 	// `ResizeObserver` and pre-paint effects detect an upward compositor scroll
 	// ahead of passive input delivery, and `onScroll` distinguishes genuine
@@ -1989,7 +2010,8 @@ export function useScrollPaging({
 		// neither does a reveal that superseded it: this is the same reset the
 		// session's own `olderFailed` gets. See `failureSuperseded`.
 		setFailureSuperseded(false);
-	}, [sessionKey, viewEpoch]);
+		return clearSuspendedPin;
+	}, [sessionKey, viewEpoch, clearSuspendedPin]);
 
 	// Pre-paint tail snap on mount, view switches, content appearance, and row
 	// arrivals — strictly dependency-scoped so per-token streaming renders never
@@ -2073,6 +2095,57 @@ export function useScrollPaging({
 		prevOlderFailed.current = olderFailed;
 	}, [olderFailed]);
 
+	// A disclosure can grow and shrink below a fixed scrollTop without a single
+	// scroll event. Only the press that suspended a follower can restore it, and
+	// only at the physical limit (scrollHeight rounds, scrollTop need not).
+	const disclosurePin = useCallback(
+		(owner: DisclosureOwner, open: boolean, exiting?: Element | null) => {
+			const el = containerRef.current;
+			if (!el) return;
+			const atTail = () =>
+				!flying.current && !navigating.current && distanceFromTail(el) <= 0.5;
+			const held = suspendedPin.current;
+			if (open) {
+				// A rapid reopen cancels the exit, not the original suspension.
+				if (held?.owner === owner) held.exit?.disconnect();
+				if (pinnedRef.current && atTail()) {
+					clearSuspendedPin();
+					suspendedPin.current = { owner, revision: travel.current.revision };
+				}
+				// A stale downward settle must not reclaim the pin mid-expansion.
+				lastReaderDirection.current = null;
+				releaseTailPin(el);
+				return;
+			}
+			if (held?.owner !== owner) return;
+			const finish = () => {
+				if (suspendedPin.current !== held) return;
+				clearSuspendedPin();
+				if (
+					el === containerRef.current &&
+					held.revision === travel.current.revision &&
+					atTail()
+				)
+					pinScrollerToTail(el);
+			};
+			// An animated summary retains its height on the closing commit. Wait
+			// for this body's removal (including reduced motion and the fallback),
+			// never for an unrelated later shrink of the transcript.
+			if (
+				exiting?.parentElement &&
+				held.revision === travel.current.revision &&
+				!atTail()
+			) {
+				const parent = exiting.parentElement;
+				held.exit = new window.MutationObserver(() => {
+					if (!parent.contains(exiting)) finish();
+				});
+				held.exit.observe(parent, { childList: true });
+			} else finish();
+		},
+		[containerRef, clearSuspendedPin],
+	);
+
 	/*
 	 * Offer `acknowledgeOwnWrite` (and a hold release) to the page's
 	 * scroll-to-tail motion, which writes this scroller from outside the
@@ -2109,6 +2182,7 @@ export function useScrollPaging({
 				scrollSettle.current = 0;
 			},
 			setFlight: (active) => {
+				if (active) clearSuspendedPin();
 				flying.current = active;
 				// Re-check backfill when scroll-to-tail finishes: a penultimate eased
 				// frame can round scrollTop to the tail while `flying` is still true,
@@ -2129,7 +2203,14 @@ export function useScrollPaging({
 				lastObservedRange.current = scrollRange(el);
 			},
 		});
-	}, [containerRef, acknowledgeOwnWrite, layout, publishStart, schedule]);
+	}, [
+		containerRef,
+		acknowledgeOwnWrite,
+		layout,
+		publishStart,
+		schedule,
+		clearSuspendedPin,
+	]);
 
 	useEffect(() => {
 		const el = containerRef.current;
@@ -2572,6 +2653,8 @@ export function useScrollPaging({
 					!stationary &&
 					currentTop > prevObserved + 0.5 &&
 					fromTail < prevFromTail - 0.5;
+				// Offset-only travel (e.g. a scrollbar) needn't bump the input revision.
+				if (movedUp || movedDown) clearSuspendedPin();
 				if (movedUp) {
 					pinnedRef.current = false;
 					lastReaderDirection.current = "up";
@@ -2672,6 +2755,7 @@ export function useScrollPaging({
 		measureHeld,
 		observeStart,
 		onJumpToLatest,
+		clearSuspendedPin,
 		refreshReaderHold,
 		schedule,
 		startSlotRef,
@@ -2942,6 +3026,7 @@ export function useScrollPaging({
 
 	return {
 		layout,
+		disclosurePin,
 		slotState,
 		showConversationStart:
 			startMarkerEnabled &&

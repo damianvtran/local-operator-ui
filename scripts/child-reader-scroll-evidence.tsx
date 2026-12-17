@@ -593,12 +593,9 @@ const App = () => {
 			 * few pixels of trackpad momentum, a bounce or a late image leaves the
 			 * offset just off the tail, and this step reproduces that state.
 			 *
-			 * The write is deliberate and simulates no gesture: this step asks the paging
-			 * policy for nothing, it places the viewport where a real reader is routinely
-			 * left. The claim under test is that the re-assert treats that reader the same
-			 * as one whose offset is exactly at the tail — which is why the offset is
-			 * set here rather than scrolled to, a small wheel delta being subject to the
-			 * browser's own snap.
+			 * A small wheel delta may snap away. Place the offset directly to check that
+			 * even without a gesture, upward travel releases the pin and later batches
+			 * leave the reader's row in place.
 			 */
 			drift(px: number) {
 				const el = document.querySelector<HTMLElement>(

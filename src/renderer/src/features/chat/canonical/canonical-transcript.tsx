@@ -1461,6 +1461,7 @@ const toolAudioLabel = (
 
 const UserRow = memo(function UserRow({
 	record,
+	restoreClamp = false,
 	isSmallView,
 	scope,
 	capable,
@@ -1472,6 +1473,7 @@ const UserRow = memo(function UserRow({
 	sideConversation,
 }: {
 	record: Extract<TranscriptRecord, { kind: "user" }>;
+	restoreClamp?: boolean;
 	isSmallView: boolean;
 	scope: AttachmentScope | null;
 	capable: boolean;
@@ -1603,7 +1605,11 @@ const UserRow = memo(function UserRow({
 	 * collapsed or expanded (a turn remounted expanded keeps its `Show less`).
 	 */
 	const [expanded, setExpanded] = useTranscriptViewBoolean(record.id);
-	const [overflows, setOverflows] = useState(false);
+	// The reader may have left with only the disclosure in view. Without it
+	// this row ends above the viewport when restoreReader writes, so both
+	// Blink and the pager anchor its neighbour through the nested commit.
+	// Seed only that mount; the normal layout read still decides at this width.
+	const [overflows, setOverflows] = useState(restoreClamp);
 	const bodyRef = useRef<HTMLDivElement>(null);
 	const intrinsicBodyRef = useRef<HTMLDivElement>(null);
 	/*
@@ -2083,6 +2089,7 @@ const UserRow = memo(function UserRow({
 							 */
 							<button
 								type="button"
+								data-lo-user-turn-toggle
 								onClick={() => setExpanded((value) => !value)}
 								aria-expanded={expanded}
 								className={cn(
@@ -4390,6 +4397,7 @@ function ForkPoint() {
 
 const TranscriptRow = memo(function TranscriptRow({
 	row,
+	restoreClamp,
 	sessionCwd,
 	enter = false,
 	openingEcho = false,
@@ -4435,6 +4443,7 @@ const TranscriptRow = memo(function TranscriptRow({
 	todos,
 }: {
 	row: Row;
+	restoreClamp?: boolean;
 	todos?: InlineTodos;
 	animateStream?: boolean;
 	/**
@@ -4608,6 +4617,7 @@ const TranscriptRow = memo(function TranscriptRow({
 			body = (
 				<UserRow
 					record={record}
+					restoreClamp={restoreClamp}
 					isSmallView={isSmallView}
 					scope={scope}
 					capable={capable}
@@ -4906,7 +4916,17 @@ function measuredScroll(
 		if (rect.bottom <= top) continue;
 		const id = row.dataset.recordId;
 		if (!id) continue;
-		return { pinned: false, id, offsetPx: Math.round(rect.top - top) };
+		const place = {
+			pinned: false,
+			id,
+			offsetPx: Math.round(rect.top - top),
+		} as const;
+		return !recovering &&
+			rect.top < top &&
+			row.dataset.recordKind === "user" &&
+			row.querySelector('[data-lo-user-turn-toggle][aria-expanded="false"]')
+			? { ...place, userTurnClamped: true }
+			: place;
 	}
 	return PINNED_SCROLL;
 }
@@ -5240,6 +5260,7 @@ type UnifiedTranscriptSlotProps =
 	| (UnifiedTranscriptSlotBaseProps & {
 			slotKind: "group";
 			entry: GroupEntry;
+			restoreClamp: boolean;
 			enter: boolean;
 			openingEcho: boolean;
 			animateStream: boolean;
@@ -5342,6 +5363,7 @@ const UnifiedTranscriptSlot = memo(function UnifiedTranscriptSlot(
 							approvalEpoch={props.approvalEpoch}
 							key={mountKeyOf(group.row.record)}
 							row={group.row}
+							restoreClamp={props.restoreClamp}
 							enter={props.enter}
 							openingEcho={props.openingEcho}
 							animateStream={props.animateStream}
@@ -6342,32 +6364,16 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * where it was pressed, and its write goes out acknowledged to the paging hook
 	 * - is stated at the effect that spends them.
 	 */
-	const pressedBar = useRef<{ id: string; top: number } | null>(null);
+	const pressedBar = useRef<{
+		id: string;
+		top: number;
+		closing?: boolean;
+	} | null>(null);
 	const pressedTodo = useRef<{
 		button: HTMLButtonElement;
 		top: number;
 		handoff: boolean;
 	} | null>(null);
-	const rememberTodoPress = useCallback(
-		(button: HTMLButtonElement, priorTop?: number) => {
-			// The press is read before its commit, so the control still shows the
-			// state it is leaving: only one about to OPEN releases a follower's
-			// pin (see the press-anchor effect). A close keeps them following.
-			if (
-				priorTop === undefined &&
-				containerRef.current &&
-				button.getAttribute("aria-expanded") !== "true"
-			) {
-				releaseTailPin(containerRef.current);
-			}
-			pressedTodo.current = {
-				button,
-				top: priorTop ?? button.getBoundingClientRect().top,
-				handoff: priorTop !== undefined,
-			};
-		},
-		[containerRef],
-	);
 	/*
 	 * Found by comparing the attribute rather than by a selector: a record id is
 	 * arbitrary text, and escaping it for a selector is a second thing to get wrong
@@ -6524,46 +6530,6 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		[barFor, containerRef, onExpandSpan],
 	);
 
-	const openBar = useCallback(
-		(
-			runKey: string,
-			firstId: string,
-			open: boolean,
-			collapsedSpans?: readonly CollapsedSpanRef[] | null,
-		) => {
-			/*
-			 * RECORDED FOR A CLOSE AS WELL AS AN OPEN (QA round 2, QA-2). The open
-			 * was compensated first because that is where the defect was measured;
-			 * the close moves the viewport the other way by the same span and is
-			 * just as much the reader's press, so it takes the same record and the
-			 * same single write. One record per press, consumed by the next commit,
-			 * so the two movements cannot double-count each other - the open's write
-			 * is already spent, and acknowledged, before the close is pressed.
-			 */
-			const bar = barFor(firstId);
-			if (bar) {
-				if (open && containerRef.current) releaseTailPin(containerRef.current);
-				pressedBar.current = {
-					id: firstId,
-					top: bar.getBoundingClientRect().top,
-				};
-			}
-			setRunOpen(runKey, open);
-			if (open && collapsedSpans && collapsedSpans.length > 0) {
-				for (const span of collapsedSpans) {
-					if (span.continuationAfterId !== undefined) continue;
-					requestSpanExpand(
-						firstId,
-						span.spanStartId,
-						span.spanEndId,
-						undefined,
-						"open",
-					);
-				}
-			}
-		},
-		[barFor, containerRef, requestSpanExpand, setRunOpen],
-	);
 	const total = rows.length;
 	// What the working line says, and which phase it is timing. The derivation
 	// (and its copy contract, including the one branch this app drives from its
@@ -7455,6 +7421,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		requestOlder,
 		mayAutoWalk,
 		followingTail,
+		disclosurePin,
 		acknowledgeOwnWrite,
 		layout: scrollLayout,
 	} = useScrollPaging({
@@ -7510,6 +7477,11 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * the page no longer holds it, keep the tail; never guess a neighbour.
 	 */
 	const restorePending = useRef<PaintedScroll | null>(restoredScroll);
+	const restoreClampId =
+		restorePending.current?.pinned === false &&
+		restorePending.current.userTurnClamped
+			? restorePending.current.id
+			: null;
 	// A remembered-open reply isn't a press. Sample at the owned splice,
 	// not dispatch or mount: the reader may have scrolled while waiting.
 	const beforeAutoCommit = useCallback(() => {
@@ -7586,6 +7558,63 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			);
 		};
 	}, [conversationId, containerRef]);
+	const rememberTodoPress = useCallback(
+		(button: HTMLButtonElement, priorTop?: number) => {
+			// Read the old state before commit. A live-to-settled handoff is not a press.
+			if (
+				priorTop === undefined &&
+				button.getAttribute("aria-expanded") !== "true"
+			)
+				disclosurePin(button, true);
+			pressedTodo.current = {
+				button,
+				top: priorTop ?? button.getBoundingClientRect().top,
+				handoff: priorTop !== undefined,
+			};
+		},
+		[disclosurePin],
+	);
+	const openBar = useCallback(
+		(
+			runKey: string,
+			firstId: string,
+			open: boolean,
+			collapsedSpans?: readonly CollapsedSpanRef[] | null,
+		) => {
+			/*
+			 * RECORDED FOR A CLOSE AS WELL AS AN OPEN (QA round 2, QA-2). The open
+			 * was compensated first because that is where the defect was measured;
+			 * the close moves the viewport the other way by the same span and is
+			 * just as much the reader's press, so it takes the same record and the
+			 * same single write. One record per press, consumed by the next commit,
+			 * so the two movements cannot double-count each other - the open's write
+			 * is already spent, and acknowledged, before the close is pressed.
+			 */
+			const bar = barFor(firstId);
+			if (bar) {
+				if (open) disclosurePin(firstId, true);
+				pressedBar.current = {
+					id: firstId,
+					closing: !open,
+					top: bar.getBoundingClientRect().top,
+				};
+			}
+			setRunOpen(runKey, open);
+			if (open && collapsedSpans && collapsedSpans.length > 0) {
+				for (const span of collapsedSpans) {
+					if (span.continuationAfterId !== undefined) continue;
+					requestSpanExpand(
+						firstId,
+						span.spanStartId,
+						span.spanEndId,
+						undefined,
+						"open",
+					);
+				}
+			}
+		},
+		[barFor, disclosurePin, requestSpanExpand, setRunOpen],
+	);
 	/*
 	 * A PRESSED BAR STAYS WHERE IT WAS PRESSED (UX review round 1 on #708, U1).
 	 *
@@ -7609,11 +7638,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * the viewport is brought back by a lower `scrollTop`), and it is one
 	 * assignment in the layout phase, so no frame paints the bar off-screen first.
 	 *
-	 * OPENING AT THE TAIL RELEASES THE PIN, CLOSING DOES NOT. A follower who opens
-	 * a bar has asked to read what is under it, and the tail follow would carry
-	 * them past it on the next token; so the pin goes, exactly as it does for any
-	 * step up. A close only shortens the transcript: the browser clamps the
-	 * follower onto the shorter range, and they keep following the live turn.
+	 * Opening releases the pin before the expansion can carry a follower past
+	 * the bar. A matching close can restore it only after layout, including the
+	 * common case where the bar held still and no scroll event will arrive.
 	 *
 	 * THE WRITE IS ACKNOWLEDGED TO THE PAGING HOOK, and that is not bookkeeping
 	 * (review round 2, MINOR-3). This scroller's `onPointerDown` opened the hook's
@@ -7633,25 +7660,33 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		if (!region || !bar?.isConnected) return;
 		const handoff = "handoff" in pressed && pressed.handoff;
 		if (handoff && scrollLayout.following()) return;
-		if (!handoff && scrollLayout.following()) {
-			const control = bar.matches("[aria-expanded]")
-				? bar
-				: bar.querySelector("[aria-expanded]");
-			if (control?.getAttribute("aria-expanded") !== "false")
-				releaseTailPin(region);
-		}
+		const control = bar.matches("[aria-expanded]")
+			? bar
+			: bar.querySelector("[aria-expanded]");
+		const closing = control?.getAttribute("aria-expanded") === "false";
+		if (!handoff && !closing && scrollLayout.following())
+			releaseTailPin(region);
 		const moved = bar.getBoundingClientRect().top - pressed.top;
-		if (Math.abs(moved) < 1) return;
-		// A handoff can split the old top record from the visible disclosure.
-		// Rebase that hold after correcting the residual or it can undo us.
-		const release = handoff ? scrollLayout.retainNavigation() : null;
-		try {
-			const before = region.scrollTop;
-			region.scrollTop += moved;
-			acknowledgeOwnWrite(before, region.scrollTop);
-		} finally {
-			release?.();
+		if (Math.abs(moved) >= 1) {
+			// A handoff can split the old top record from the visible disclosure.
+			// Rebase that hold after correcting the residual or it can undo us.
+			const release = handoff ? scrollLayout.retainNavigation() : null;
+			try {
+				const before = region.scrollTop;
+				region.scrollTop += moved;
+				acknowledgeOwnWrite(before, region.scrollTop);
+			} finally {
+				release?.();
+			}
 		}
+		if (handoff || !closing) return;
+		if ("button" in pressed) disclosurePin(pressed.button, false);
+		else if (pressed.closing)
+			disclosurePin(
+				pressed.id,
+				false,
+				bar.querySelector('[data-disclosure-body][aria-hidden="true"]'),
+			);
 	});
 	/*
 	 * §D7's near path, wired to the rail's ticks: ensure the row is reachable
@@ -10207,6 +10242,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				approvalEpoch={frontend?.epoch ?? null}
 				key={mountKeyOf(group.row.record)}
 				row={group.row}
+				restoreClamp={restoreClampId === group.row.record.id}
 				enter={arriving.has(group.row.record.id)}
 				openingEcho={
 					pagingNewSession && transcript.openingSendId === group.row.record.id
@@ -11275,6 +11311,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 															extents={slotExtents.current}
 															onSlotElement={registerSlotElement}
 															entry={entry}
+															restoreClamp={restoreClampId === rec.id}
 															enter={arriving.has(rec.id)}
 															openingEcho={
 																pagingNewSession &&

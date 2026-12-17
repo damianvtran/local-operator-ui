@@ -157,7 +157,13 @@ export const PAINT_CACHE_MAX_ROWS = 200;
  */
 export type PaintedScroll = (
 	| { pinned: true }
-	| { pinned: false; id: string; offsetPx: number }
+	| {
+			pinned: false;
+			id: string;
+			offsetPx: number;
+			/** The anchor's collapsed disclosure occupied space at the saved offset. */
+			userTurnClamped?: true;
+	  }
 ) & {
 	/** The local follow-up that earned room, not its old pixel measurements.
 	 * The owner's acknowledgement keeps the request id but drops `local`. */

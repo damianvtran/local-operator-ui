@@ -83,9 +83,25 @@ function mount({ start = 2200, reducedMotion = false, count = 1 } = {}) {
 		return id;
 	};
 	const caf = (id) => frames.delete(id);
+	const observed = new Map();
+	const content = () => scroller.querySelector("[data-lo-transcript-content]");
+	const mountContent = () => {
+		const column = window.document.createElement("div");
+		column.setAttribute("data-lo-transcript-content", "");
+		scroller.replaceChildren(window.document.createElement("output"), column);
+	};
+	if (count) mountContent();
 	window.ResizeObserver = class {
-		observe() {}
-		disconnect() {}
+		constructor(callback) {
+			this.callback = callback;
+		}
+		observe(node) {
+			observed.set(node, this.callback);
+		}
+		disconnect() {
+			for (const [node, callback] of observed)
+				if (callback === this.callback) observed.delete(node);
+		}
 	};
 	const originals = new Map();
 	const globals = {
@@ -134,6 +150,16 @@ function mount({ start = 2200, reducedMotion = false, count = 1 } = {}) {
 	return {
 		scroller,
 		writes,
+		content,
+		mountContent,
+		observed: (node) => observed.has(node),
+		resizeContent: (growth) => {
+			Object.defineProperty(scroller, "scrollHeight", {
+				configurable: true,
+				value: scroller.scrollHeight + growth,
+			});
+			act(() => observed.get(content())?.());
+		},
 		get top() {
 			return top;
 		},
@@ -147,6 +173,7 @@ function mount({ start = 2200, reducedMotion = false, count = 1 } = {}) {
 		append: ({ echo = false, growth = 400, resize = 0, anchored = 0 } = {}) => {
 			act(() => {
 				if (echo) handle.scrollToBottom("echo");
+				if (!content()) mountContent();
 				Object.defineProperties(scroller, {
 					scrollHeight: {
 						configurable: true,
@@ -169,6 +196,7 @@ function mount({ start = 2200, reducedMotion = false, count = 1 } = {}) {
 		step,
 		switchConversation: (key) => {
 			contentKey = key;
+			mountContent();
 			render();
 		},
 		gesture: (type) =>
@@ -186,6 +214,67 @@ function mount({ start = 2200, reducedMotion = false, count = 1 } = {}) {
 		},
 	};
 }
+
+test("the chip tracks both disclosure edges without scroll or activity changes", async (t) => {
+	const h = mount({ start: 5200, count: 0 });
+	t.after(() => {
+		h.unmount();
+		h.close();
+	});
+	h.step();
+	// The transcript supplies its wrapper without a parent rerender.
+	await act(async () => h.mountContent());
+	assert.equal(h.observed(h.content()), true);
+	assert.equal(h.chip, false);
+	h.resizeContent(318);
+	h.step();
+	assert.equal(h.chip, true, "the expanded gap is reachable");
+	h.setTop(5191);
+	h.gesture("scroll");
+	h.step();
+	assert.equal(h.chip, true);
+	h.resizeContent(-318);
+	h.step();
+	assert.equal(h.chip, false, "9px off tail is inside the visibility band");
+	assert.equal(h.top, 5191);
+	assert.deepEqual(h.writes, [], "neither measurement moved the reader");
+});
+
+test("extent reads wait for the paging resize pass, respect a flight and retire on switch", (t) => {
+	const h = mount({ start: 5200 });
+	t.after(() => {
+		h.unmount();
+		h.close();
+	});
+	h.step();
+	h.resizeContent(79);
+	assert.equal(
+		h.chip,
+		false,
+		"no transient chip before the pager's resize callback",
+	);
+	h.setTop(5279);
+	h.step();
+	assert.equal(h.chip, false);
+	h.setTop(3000);
+	h.gesture("scroll");
+	h.step();
+	assert.equal(h.chip, true);
+	h.scrollToBottom();
+	h.resizeContent(50);
+	h.step();
+	assert.equal(h.chip, false, "a passing offset is not a departure");
+	const previous = h.content();
+	h.switchConversation("conversation-b");
+	assert.equal(h.observed(previous), false);
+	assert.equal(h.observed(h.content()), true);
+	h.setTop(5329);
+	h.step();
+	assert.equal(h.chip, false);
+	h.resizeContent(318);
+	h.step();
+	assert.equal(h.chip, true, "the new conversation owns the observation");
+});
 
 test("a pinned send holds the previous view before paint, then eases into the reserved room", (t) => {
 	const h = mount({ start: 5200 });

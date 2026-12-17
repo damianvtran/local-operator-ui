@@ -473,7 +473,7 @@ function Frame({
 	const park = () => {
 		const region = regionRef.current;
 		if (!region) return;
-		region.scrollTop = -(region.scrollHeight - region.clientHeight) / 2;
+		region.scrollTop = (region.scrollHeight - region.clientHeight) / 2;
 		region.dispatchEvent(new WheelEvent("wheel", { deltaY: -1 }));
 		requestAnimationFrame(() => {
 			const edge = region.getBoundingClientRect().top + region.clientTop;
@@ -821,7 +821,7 @@ function Frame({
 		});
 		const before = describe();
 		const beforeGeometry = inspect();
-		region.scrollTop = -(region.scrollHeight - region.clientHeight) / 2;
+		region.scrollTop = (region.scrollHeight - region.clientHeight) / 2;
 		region.dispatchEvent(new Event("scroll"));
 		flushSync(() =>
 			setRecords((current) => [
@@ -983,7 +983,8 @@ function Frame({
 						(() => {
 							const region = regionRef.current;
 							if (!region) return;
-							region.scrollTop = -100;
+							region.scrollTop =
+								region.scrollHeight - region.clientHeight - 100;
 							region.dispatchEvent(
 								new WheelEvent("wheel", { deltaY: -100, bubbles: true }),
 							);
@@ -1128,7 +1129,8 @@ function Frame({
 					onClick={() => {
 						const region = regionRef.current;
 						if (region) {
-							region.scrollTop = -100;
+							region.scrollTop =
+								region.scrollHeight - region.clientHeight - 100;
 							region.dispatchEvent(
 								new WheelEvent("wheel", { deltaY: -100, bubbles: true }),
 							);
@@ -1142,7 +1144,7 @@ function Frame({
 					onClick={() => {
 						const region = regionRef.current;
 						if (region) {
-							region.scrollTop = region.clientHeight - region.scrollHeight;
+							region.scrollTop = 0;
 							region.dispatchEvent(
 								new WheelEvent("wheel", { deltaY: -100, bubbles: true }),
 							);

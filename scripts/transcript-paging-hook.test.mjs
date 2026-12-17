@@ -382,6 +382,9 @@ function mountHook(options = {}) {
 		/** The two sink calls a writer outside the hook uses on this scroller. */
 		pinToTail: () => pinScrollerToTail(scroller),
 		releaseTailPin: () => releaseTailPin(scroller),
+		get disclosurePin() {
+			return handle.disclosurePin;
+		},
 		get layout() {
 			return handle.layout;
 		},
@@ -1512,6 +1515,53 @@ test("leaving a streaming tail by 1..24px releases the pin at once and is never 
 				assert.equal(hook.following, false);
 			});
 		}
+	}
+});
+
+test("a close at the tail cannot grant a pin it does not own", async (t) => {
+	for (const reason of [
+		"already released",
+		"different control",
+		"different view",
+		"reader travel",
+		"wheel before scroll",
+		"still 1px short",
+	]) {
+		await t.test(reason, (t) => {
+			const hook = mountHook({
+				...START_OPTIONS,
+				scrollHeight: 6000,
+				fromTail: 0,
+			});
+			t.after(hook.close);
+			if (reason === "already released") hook.releaseTailPin();
+			hook.disclosurePin("summary", true);
+			assert.equal(hook.following, false);
+			hook.setScrollHeight(6318);
+			if (reason === "different view") {
+				hook.setSessionKey("next-session");
+				hook.releaseTailPin();
+			}
+			if (reason === "reader travel") {
+				hook.setScrollTop(hook.scrollTop - 9);
+				hook.scrollEvent();
+			}
+			if (reason === "wheel before scroll") hook.readerInput(-9);
+			// The new limit coincides with the reader's position even after a
+			// deliberate departure. Geometry alone must not confer ownership.
+			hook.setScrollHeight(
+				hook.scrollTop + 800 + (reason === "still 1px short" ? 1 : 0),
+			);
+			const held = hook.scrollTop;
+			hook.disclosurePin(
+				reason === "different control" ? "another" : "summary",
+				false,
+			);
+			assert.equal(hook.following, false);
+			hook.setScrollHeight(6400);
+			hook.bumpRowCount();
+			assert.equal(hook.scrollTop, held);
+		});
 	}
 });
 

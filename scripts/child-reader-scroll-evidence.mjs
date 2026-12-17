@@ -838,40 +838,35 @@ async function main() {
 				reads: await reads(),
 				expected: "placed and read in the same frame, inside TAIL_EPS_PX",
 			});
-			if (placed.fromBottom < 0.5)
+			if (!(Math.abs(placed.fromBottom - 3) <= 0.5))
 				throw new Error(
-					`${theme}: E0 could not place the offset off the origin`,
-				);
-			if (placed.fromBottom > 24)
-				throw new Error(
-					`${theme}: E0 landed outside TAIL_EPS_PX (${placed.fromBottom}px)`,
+					`${theme}: E0 missed the 3px departure (${placed.fromBottom}px from tail)`,
 				);
 			await sleep(400);
 			await shoot("drifted", theme);
-			await evaluate("window.__childScroll.batch(1)", true);
-			await sleep(300);
-			const afterDrift = await step(
-				"E1 after a batch",
-				"the arrival lands on screen and the reader stays inside TAIL_EPS_PX",
-			);
-			if (afterDrift.fromBottom > 24)
-				throw new Error(
-					`${theme}: E1 left the reader ${afterDrift.fromBottom}px from the tail`,
+			for (let i = 1, previous = placed; i <= 2; i++) {
+				await evaluate("window.__childScroll.batch(1)", true);
+				await sleep(300);
+				const reading = await step(
+					`E${i} after a batch`,
+					"the arrival increases the gap while the departed reader's row stays put",
 				);
-			if ((afterDrift.newestCutPx ?? 0) > placed.fromBottom + 1)
-				throw new Error(
-					`${theme}: E1 cut ${afterDrift.newestCutPx}px off the newest row - the batch landed below the fold`,
-				);
-			await evaluate("window.__childScroll.batch(1)", true);
-			await sleep(300);
-			const afterSecond = await step(
-				"E2 after a second batch",
-				"and again: the drift does not accumulate",
-			);
-			if (afterSecond.fromBottom > 24)
-				throw new Error(
-					`${theme}: E2 left the reader ${afterSecond.fromBottom}px from the tail`,
-				);
+				if (!(reading.fromBottom > previous.fromBottom))
+					throw new Error(
+						`${theme}: E${i} did not leave the new batch below the reader (${previous.fromBottom} -> ${reading.fromBottom}px from tail)`,
+					);
+				if (
+					!placed.anchorId ||
+					reading.anchorId !== placed.anchorId ||
+					placed.anchorOffset == null ||
+					reading.anchorOffset == null ||
+					Math.abs(reading.anchorOffset - placed.anchorOffset) > 1
+				)
+					throw new Error(
+						`${theme}: E${i} moved the reader (${placed.anchorId}@${placed.anchorOffset} -> ${reading.anchorId}@${reading.anchorOffset})`,
+					);
+				previous = reading;
+			}
 			await shoot("drifted-then-batch", theme);
 
 			/* ---- D: a settled child ------------------------------------- */

@@ -3778,6 +3778,95 @@ test("a reveal names the bar that holds the row: data-segment-ids decides among 
 
 /* ------------- pressing a bar keeps it where it was (UX U1) --------------- */
 
+test("only a stationary follower resumes after a tail disclosure closes", async (t) => {
+	for (const [kind, fraction, departure] of [
+		["summary", 0, 0],
+		["summary", 0.5, 0],
+		["summary", 0, 9],
+		["todo", 0, 0],
+		["todo", 0, 9],
+	]) {
+		await t.test(
+			`${kind}, rounding ${fraction}px, departure ${departure}px`,
+			async (t) => {
+				__resetTurnCollapseOpen();
+				const records = [
+					userRecord("press-user"),
+					...(kind === "todo"
+						? [
+								todoRecord("press-plan", {
+									op: "init",
+									items: ["Inspect", "Report"],
+								}),
+							]
+						: Array.from({ length: 9 }, (_, i) =>
+								toolRecord(`press-tool-${i}`),
+							)),
+					answerRecord("press-answer"),
+				];
+				const mounted = await mount(t, records);
+				const region = mounted.container.querySelector(
+					"[data-lo-canonical-transcript]",
+				);
+				const trigger = () =>
+					kind === "todo"
+						? region.querySelector("[data-todo-progress]")
+						: barTrigger(mounted);
+				// The summary still occupies space during its animated exit. Only the
+				// final removal shortens the extent, without a scroll or a new record.
+				const body =
+					kind === "todo" ? "[data-inline-todos]" : "[data-disclosure-body]";
+				let extent = 1680;
+				Object.defineProperties(region, {
+					clientHeight: { configurable: true, value: 680 },
+					scrollHeight: {
+						configurable: true,
+						get: () => extent + (region.querySelector(body) ? 318 : 0),
+					},
+				});
+				region.scrollTop = 1000 - fraction;
+				await click(trigger());
+				assert.equal(region.scrollHeight, 1998);
+				assert.equal(
+					region.scrollTop,
+					1000 - fraction,
+					"opening holds the bar",
+				);
+				if (departure) {
+					await act(async () => {
+						region.dispatchEvent(
+							new window.WheelEvent("wheel", {
+								deltaY: -departure,
+								bubbles: true,
+							}),
+						);
+						region.scrollTop -= departure;
+						region.dispatchEvent(new window.Event("scroll"));
+					});
+				}
+				await click(trigger());
+				assert.equal(region.scrollHeight, 1680);
+				assert.equal(
+					region.scrollTop,
+					1000 - fraction - departure,
+					"close does not drag the reader",
+				);
+				extent += 79;
+				await mounted.render([
+					...records,
+					userRecord("press-next"),
+					answerRecord("press-reply"),
+				]);
+				assert.equal(
+					region.scrollTop,
+					departure ? 1000 - departure : 1079,
+					"only a follower receives the append",
+				);
+			},
+		);
+	}
+});
+
 test("U1: opening a bar moves the scroller by exactly how far the bar moved, and only then", async (t) => {
 	__resetTurnCollapseOpen();
 	const mounted = await mount(t, [

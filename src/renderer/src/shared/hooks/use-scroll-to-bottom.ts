@@ -47,7 +47,7 @@ export const useScrollToBottom = (
 
 	const [isFarFromBottom, setIsFarFromBottom] = useState(false);
 	const [hasNewActivity, setHasNewActivity] = useState(false);
-	const isHandlingScrollRef = useRef(false);
+	const positionFrame = useRef<number | null>(null);
 	const prevContentKeyRef = useRef<unknown>(contentKey);
 	const registerRef = useRef(initialActivityState(activity));
 	/*
@@ -69,10 +69,8 @@ export const useScrollToBottom = (
 	 * Recalculate whether we're far from bottom, and fold the transcript's
 	 * latest tail into the new-activity register.
 	 *
-	 * Both readings come from ONE geometry sample and ONE following predicate:
-	 * |scrollTop| <= `TAIL_EPS_PX`, the same epsilon `use-scroll-paging.ts`
-	 * follows the tail by. The previous 50px threshold left a band where paging
-	 * refused to follow the tail while the chip stayed hidden.
+	 * Both readings use the same distance from the current live tail. The chip's
+	 * 24px tolerance is for visibility, not authority to re-pin the reader.
 	 */
 	const updateScrollPosition = useCallback(() => {
 		const container = containerRef.current;
@@ -225,11 +223,10 @@ export const useScrollToBottom = (
 	 * Uses requestAnimationFrame to batch updates and avoid recursion.
 	 */
 	const handleScroll = useCallback(() => {
-		if (!containerRef.current || isHandlingScrollRef.current) return;
-		isHandlingScrollRef.current = true;
-		requestAnimationFrame(() => {
+		if (!containerRef.current || positionFrame.current !== null) return;
+		positionFrame.current = requestAnimationFrame(() => {
+			positionFrame.current = null;
 			updateScrollPosition();
-			isHandlingScrollRef.current = false;
 		});
 	}, [containerRef, updateScrollPosition]);
 
@@ -268,6 +265,9 @@ export const useScrollToBottom = (
 
 		return () => {
 			container.removeEventListener("scroll", handleScroll);
+			if (positionFrame.current !== null)
+				cancelAnimationFrame(positionFrame.current);
+			positionFrame.current = null;
 			// Never leave a flight writing a scroller that is being torn down.
 			clearPendingEcho();
 			flightRef.current?.();
@@ -308,22 +308,43 @@ export const useScrollToBottom = (
 		};
 	}, [updateScrollPosition]);
 
-	/**
-	 * Recalculate whenever content size changes.
-	 */
+	// Disclosures change the content extent without moving the viewport or
+	// changing the activity fingerprint. The wrapper can first appear when an
+	// empty conversation fills; never reinstall the observer for every token.
+	const hasRows = Boolean(activity?.count);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: retry attachment on empty/filled and conversation changes
 	useEffect(() => {
 		const container = containerRef.current;
 		if (!container) return;
-
+		// Share the scroll read, after the pager's resize pass has carried a
+		// streaming follower. Reading mid-delivery can flash a spurious chip.
 		const observer = new ResizeObserver(() => {
-			updateScrollPosition();
+			if (
+				container === containerRef.current &&
+				contentKey === prevContentKeyRef.current
+			)
+				handleScroll();
 		});
 		observer.observe(container);
-
+		// A child can also supply its wrapper after mount without changing the
+		// parent's fingerprint. Watch direct children only until it appears.
+		const attachContent = () => {
+			const content = container.querySelector("[data-lo-transcript-content]");
+			if (content) observer.observe(content);
+			return Boolean(content);
+		};
+		let pending: MutationObserver | undefined;
+		if (!attachContent()) {
+			pending = new window.MutationObserver(() => {
+				if (attachContent()) pending?.disconnect();
+			});
+			pending.observe(container, { childList: true });
+		}
 		return () => {
+			pending?.disconnect();
 			observer.disconnect();
 		};
-	}, [containerRef, updateScrollPosition]);
+	}, [containerRef, contentKey, hasRows, handleScroll]);
 
 	return {
 		containerRef,

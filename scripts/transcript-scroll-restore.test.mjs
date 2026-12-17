@@ -544,6 +544,77 @@ function normalFlow(
 	});
 }
 
+test("a return inside Show more keeps the saved turn visible from the restore commit", (t) => {
+	// Model the release fixture: only the last 23px of a 269px user row
+	// remain. Without its toggle the row ends 11px ABOVE the viewport, so
+	// browser anchoring picks the answer before the nested layout commit.
+	const user = '[data-record-id="e4"]';
+	const answer = '[data-record-id="e5"]';
+	// Read the actual control next to the clipped body, independently of
+	// the paint cache's marker. normalFlow omits the inter-row CSS gap.
+	const hasToggle = (row) =>
+		row
+			.querySelector("[data-lo-user-turn-intrinsic]")
+			?.parentElement?.nextElementSibling?.matches(
+				'button[aria-expanded="false"]',
+			) ?? false;
+	normalFlow(t, (slot) => {
+		const row = slot.querySelector(user);
+		return row ? (hasToggle(row) ? 269 : 235) : 116;
+	});
+	const proto = window.HTMLElement.prototype;
+	const original = Object.getOwnPropertyDescriptor(proto, "scrollHeight").get;
+	let intrinsicHeight = 600;
+	t.mock.getter(proto, "scrollHeight", function () {
+		if (
+			this.firstElementChild?.hasAttribute("data-lo-user-turn-intrinsic") &&
+			this.closest(user)
+		)
+			return intrinsicHeight;
+		return original.call(this);
+	});
+	const records = Array.from({ length: 8 }, (_, i) => [
+		userRecord(`e${2 * i}`),
+		answerRecord(`e${2 * i + 1}`),
+	]).flat();
+	const first = mount({ records });
+	const row = first.container.querySelector(user);
+	first.scroller.scrollTop += row.getBoundingClientRect().top + 246;
+	assert.equal(row.getBoundingClientRect().bottom, 23);
+	first.unmount();
+	writePaint("s1", { transcript: transcriptOf(records), busy: false });
+	const paint = readPaint("s1");
+	assert.equal(paint.scroll.id, "e4");
+	assert.equal(paint.scroll.offsetPx, -246);
+	const options = {
+		records: paint.transcript.records,
+		restoredScroll: paint.scroll,
+		stale: true,
+	};
+	const commits = [];
+	const back = mount({
+		...options,
+		onCommit(container) {
+			commits.push([
+				container.querySelector(user).getBoundingClientRect().bottom,
+				container.querySelector(answer).getBoundingClientRect().top,
+			]);
+		},
+	});
+	back.unmount();
+	assert.deepEqual(
+		commits[0],
+		[23, 23],
+		"before a nested commit can move the answer",
+	);
+	assert.deepEqual(commits.at(-1), [23, 23]);
+	// A wider return may no longer overflow. The hint is not a forced clamp.
+	intrinsicHeight = 100;
+	const wider = mount(options);
+	t.after(wider.unmount);
+	assert.equal(hasToggle(wider.container.querySelector(user)), false);
+});
+
 test("a deep cached row survives virtualization, measurement and a fresh same-id page before paint", (t) => {
 	let height = 116;
 	let maxMounted = 0;
