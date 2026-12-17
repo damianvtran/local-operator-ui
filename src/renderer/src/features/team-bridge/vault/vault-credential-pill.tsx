@@ -6,6 +6,7 @@ import {
 } from "@shared/api/local-operator/vault-api";
 import { Badge } from "@shared/components/ui/badge";
 import { Button } from "@shared/components/ui/button";
+import { Tooltip } from "@shared/components/ui/tooltip";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
@@ -117,10 +118,18 @@ function KindIcon({ kind }: { kind: VaultItemKind }) {
  *   Deliberately has NO polling timer (`setInterval`/`setTimeout`), per VAULT.md §10.2,
  *   and never retries in a loop on errors or unknown states.
  */
-export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
+export const VaultCredentialPill: FC<VaultCredentialPillProps> = (props) => (
+	// Effects run after paint. Remount the status and its portalled tooltip as
+	// one unit so a new viewer never paints a previous viewer's metadata.
+	<ScopedVaultCredentialPill
+		key={JSON.stringify([props.accountId, props.vaultId, props.itemId])}
+		{...props}
+	/>
+);
+
+const ScopedVaultCredentialPill: FC<VaultCredentialPillProps> = ({
 	vaultId,
 	itemId,
-	accountId,
 	disambiguateUnnamed = false,
 	fetchStatus = DesktopVaultApi.itemStatus,
 	freezeCard = DesktopVaultApi.freezeCard,
@@ -241,8 +250,6 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 		clearPointerReleaseListener,
 	]);
 
-	// Fetch on render (mount and whenever vaultId, itemId, or signed-in account changes).
-	// biome-ignore lint/correctness/useExhaustiveDependencies: `accountId` is a viewer-switch trigger that resets and re-fetches authorization for the newly signed-in account.
 	useEffect(() => {
 		mountedRef.current = true;
 		generationRef.current += 1;
@@ -266,7 +273,6 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 			clearPointerReleaseListener();
 		};
 	}, [
-		accountId,
 		loadStatus,
 		clearConfirmTimer,
 		clearFocusRaf,
@@ -521,9 +527,7 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 	);
 
 	const baseClass =
-		"inline-flex max-w-full min-w-0 items-center gap-2 rounded-md border border-control bg-sunken px-2.5 py-1.5 text-start text-body-sm transition-colors duration-fast";
-	const interactiveClass =
-		"cursor-pointer hover:bg-surface focus-visible:outline-offset-1!";
+		"inline-flex min-h-7 max-w-full min-w-0 items-center gap-1.5 py-1 align-middle text-meta text-ink-muted";
 
 	if (view.state === "loading") {
 		return (
@@ -533,7 +537,7 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 				data-vault-pill="loading"
 				data-vault-id={vaultId}
 				data-vault-item-id={itemId}
-				className={cn(baseClass, "text-ink-muted")}
+				className={baseClass}
 			>
 				<Lock size={15} aria-hidden="true" className="shrink-0 text-ink-dim" />
 				<span className="whitespace-normal break-words text-meta text-ink-muted leading-snug">
@@ -787,210 +791,138 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 		);
 	}
 
-	if (view.state === "available") {
-		const itemName = formatVaultItemDisplayName({
-			name: view.name,
-			itemId,
-			disambiguateUnnamed,
-		});
-		const kindLabel = t("ui.teamBridge.vault.pill.kind", { kind: view.kind });
-		const expiryLabel = formatVaultExpiry(view.expiresAt, now());
+	if (!view.interactive) {
+		const disabled = view.state === "conversation_vaults_disabled";
+		const Icon = disabled ? Ban : Lock;
 		return (
-			<button
-				type="button"
-				data-vault-pill="available"
+			<output
+				aria-live="polite"
+				data-vault-pill={view.state}
 				data-vault-id={vaultId}
 				data-vault-item-id={itemId}
-				title={t("ui.teamBridge.vault.pill.available_title", {
-					name: itemName,
-				})}
-				onClick={() => openExternal(view.href)}
-				className={cn(baseClass, interactiveClass, "text-ink")}
+				className={baseClass}
 			>
-				<KindIcon kind={view.kind} />
-				<span className="flex min-w-0 flex-col">
-					<bdi className="truncate font-medium text-body-sm text-ink leading-snug">
-						{itemName}
-					</bdi>
-					<span className="whitespace-normal break-words text-meta-sm text-ink-muted leading-snug">
-						{kindLabel}
-						{" · "}
-						{expiryLabel}
-					</span>
+				<Icon size={14} aria-hidden="true" className="shrink-0" />
+				<span className="min-w-0 wrap-anywhere">
+					{disabled
+						? t("ui.teamBridge.vault.pill.conversation_disabled")
+						: t("ui.teamBridge.vault.pill.not_found")}
 				</span>
-				<ExternalLink
-					size={13}
-					aria-hidden="true"
-					className="ms-1 shrink-0 text-ink-dim"
-				/>
-			</button>
+			</output>
 		);
 	}
 
-	if (view.state === "no_access") {
-		return (
-			<button
-				type="button"
-				data-vault-pill="no_access"
-				data-vault-id={vaultId}
-				data-vault-item-id={itemId}
-				title={t("ui.teamBridge.vault.pill.open_console")}
-				onClick={() => openExternal(view.href)}
-				className={cn(baseClass, interactiveClass, "text-ink")}
-			>
-				<ShieldAlert
-					size={15}
-					aria-hidden="true"
-					className="shrink-0 text-ink-muted"
-				/>
-				<span className="flex min-w-0 flex-col">
-					<span className="whitespace-normal break-words font-medium text-body-sm text-ink leading-snug">
-						{t("ui.teamBridge.vault.pill.no_access")}
-					</span>
-					<span className="whitespace-normal break-words text-meta-sm text-ink-muted leading-snug">
-						{t("ui.teamBridge.vault.pill.no_access_hint")}
-					</span>
-				</span>
-				<ExternalLink
-					size={13}
-					aria-hidden="true"
-					className="ms-1 shrink-0 text-ink-dim"
-				/>
-			</button>
-		);
-	}
-
-	if (view.state === "expired") {
-		const primaryLabel = view.name
-			? t("ui.teamBridge.vault.pill.expired", { name: view.name })
-			: t("ui.teamBridge.vault.pill.expired_unnamed");
-		return (
-			<button
-				type="button"
-				data-vault-pill="expired"
-				data-vault-id={vaultId}
-				data-vault-item-id={itemId}
-				title={t("ui.teamBridge.vault.pill.open_console")}
-				onClick={() => openExternal(view.href)}
-				className={cn(baseClass, interactiveClass, "text-ink-muted")}
-			>
-				<ClockAlert
-					size={15}
-					aria-hidden="true"
-					className="shrink-0 text-ink-dim"
-				/>
-				<span className="flex min-w-0 flex-col">
-					<bdi className="whitespace-normal break-words font-medium text-body-sm text-ink-muted leading-snug">
-						{primaryLabel}
-					</bdi>
-					<span className="whitespace-normal break-words text-meta-sm text-ink-dim leading-snug">
-						{t("ui.teamBridge.vault.pill.open_console")}
-					</span>
-				</span>
-				<ExternalLink
-					size={13}
-					aria-hidden="true"
-					className="ms-1 shrink-0 text-ink-dim"
-				/>
-			</button>
-		);
-	}
-
-	if (view.state === "paused") {
-		return (
-			<button
-				type="button"
-				data-vault-pill="paused"
-				data-vault-id={vaultId}
-				data-vault-item-id={itemId}
-				title={t("ui.teamBridge.vault.pill.open_console")}
-				onClick={() => openExternal(view.href)}
-				className={cn(baseClass, interactiveClass, "text-ink-muted")}
-			>
-				<CirclePause
-					size={15}
-					aria-hidden="true"
-					className="shrink-0 text-ink-muted"
-				/>
-				<span className="flex min-w-0 flex-col">
-					<span className="whitespace-normal break-words font-medium text-body-sm text-ink leading-snug">
-						{t("ui.teamBridge.vault.pill.paused")}
-					</span>
-					<span className="whitespace-normal break-words text-meta-sm text-ink-muted leading-snug">
-						{t("ui.teamBridge.vault.pill.open_console")}
-					</span>
-				</span>
-				<ExternalLink
-					size={13}
-					aria-hidden="true"
-					className="ms-1 shrink-0 text-ink-dim"
-				/>
-			</button>
-		);
-	}
-
-	if (view.state === "frozen") {
-		return (
-			<button
-				type="button"
-				data-vault-pill="frozen"
-				data-vault-id={vaultId}
-				data-vault-item-id={itemId}
-				title={t("ui.teamBridge.vault.pill.open_console")}
-				onClick={() => openExternal(view.href)}
-				className={cn(baseClass, interactiveClass, "text-ink-muted")}
-			>
-				<Snowflake
-					size={15}
-					aria-hidden="true"
-					className="shrink-0 text-ink-muted"
-				/>
-				<span className="flex min-w-0 flex-col">
-					<span className="whitespace-normal break-words font-medium text-body-sm text-ink leading-snug">
-						{t("ui.teamBridge.vault.pill.frozen")}
-					</span>
-					<span className="whitespace-normal break-words text-meta-sm text-ink-muted leading-snug">
-						{t("ui.teamBridge.vault.pill.open_console")}
-					</span>
-				</span>
-				<ExternalLink
-					size={13}
-					aria-hidden="true"
-					className="ms-1 shrink-0 text-ink-dim"
-				/>
-			</button>
-		);
-	}
-
-	if (view.state === "conversation_vaults_disabled") {
-		return (
-			<div
-				data-vault-pill="conversation_vaults_disabled"
-				data-vault-id={vaultId}
-				data-vault-item-id={itemId}
-				className={cn(baseClass, "text-ink-muted")}
-			>
-				<Ban size={15} aria-hidden="true" className="shrink-0 text-ink-dim" />
-				<span className="whitespace-normal break-words text-meta text-ink-muted leading-snug">
-					{t("ui.teamBridge.vault.pill.conversation_disabled")}
-				</span>
-			</div>
-		);
-	}
-
-	/* `not_found` (and unknown fallback): non-interactive per VAULT.md §10.2. */
+	// Only the resolved status supplies display metadata and a pinned Console
+	// destination. Neither the message body nor a URL from a response is a link.
+	const available = view.state === "available";
+	const { label, icon } = (() => {
+		switch (view.state) {
+			case "available":
+				return {
+					label: formatVaultItemDisplayName({
+						name: view.name,
+						itemId,
+						disambiguateUnnamed,
+					}),
+					icon: <KindIcon kind={view.kind} />,
+				};
+			case "expired":
+				return {
+					label: view.name
+						? t("ui.teamBridge.vault.pill.expired", { name: view.name })
+						: t("ui.teamBridge.vault.pill.expired_unnamed"),
+					icon: <ClockAlert aria-hidden="true" />,
+				};
+			case "no_access":
+				return {
+					label: t("ui.teamBridge.vault.pill.no_access"),
+					icon: <ShieldAlert aria-hidden="true" />,
+				};
+			case "paused":
+				return {
+					label: t("ui.teamBridge.vault.pill.paused"),
+					icon: <CirclePause aria-hidden="true" />,
+				};
+			case "frozen":
+				return {
+					label: t("ui.teamBridge.vault.pill.frozen"),
+					icon: <Snowflake aria-hidden="true" />,
+				};
+		}
+	})();
+	const action =
+		view.state === "no_access"
+			? t("ui.teamBridge.vault.pill.no_access_hint")
+			: t("ui.teamBridge.vault.pill.open_console");
 	return (
-		<div
-			data-vault-pill="not_found"
-			data-vault-id={vaultId}
-			data-vault-item-id={itemId}
-			className={cn(baseClass, "text-ink-muted")}
+		<Tooltip
+			disableHoverableContent
+			align="start"
+			collisionPadding={8}
+			onOpenChange={(open) => {
+				// Re-evaluate elapsed time at disclosure without a timer or another
+				// Vault request. A concurrent status refresh always wins.
+				if (!open || !available || !view.expiresAt) return;
+				const next = resolveVaultPillStatus(
+					vaultId,
+					itemId,
+					{
+						state: view.state,
+						name: view.name,
+						kind: view.kind,
+						expires_at: view.expiresAt,
+					},
+					now(),
+				);
+				setView((current) => (current === view ? next : current));
+			}}
+			className="max-w-72 whitespace-normal wrap-anywhere px-3 py-2"
+			content={
+				<span className="flex flex-col gap-1">
+					{available && (
+						<>
+							<span dir="auto" aria-hidden="true" className="font-medium">
+								{label}
+							</span>
+							<span className="text-ink-muted">
+								{t("ui.teamBridge.vault.pill.kind", { kind: view.kind })}
+								{" · "}
+								{formatVaultExpiry(view.expiresAt, now())}
+							</span>
+						</>
+					)}
+					<span aria-hidden={available || undefined}>{action}</span>
+				</span>
+			}
 		>
-			<Lock size={15} aria-hidden="true" className="shrink-0 text-ink-dim" />
-			<span className="whitespace-normal break-words text-meta text-ink-muted leading-snug">
-				{t("ui.teamBridge.vault.pill.not_found")}
-			</span>
-		</div>
+			<Button
+				type="button"
+				size="sm"
+				variant="tonal"
+				data-vault-pill={view.state}
+				data-vault-id={vaultId}
+				data-vault-item-id={itemId}
+				aria-label={
+					available
+						? t("ui.teamBridge.vault.pill.available_title", { name: label })
+						: undefined
+				}
+				onClick={() => openExternal(view.href)}
+				className="max-w-full min-w-0 cursor-pointer gap-1.5 text-start align-middle"
+			>
+				{icon}
+				{/* Names can elide; a status sentence (especially an expiry) must not. */}
+				<bdi
+					className={cn(
+						"min-w-0",
+						available ? "max-w-64 truncate" : "whitespace-normal wrap-anywhere",
+					)}
+				>
+					{label}
+				</bdi>
+				<ExternalLink aria-hidden="true" className="text-ink-muted" />
+			</Button>
+		</Tooltip>
 	);
 };
 
@@ -1022,7 +954,7 @@ export const TeamBridgeVaultPills: FC<{
 		<ul
 			aria-label={t("ui.teamBridge.vault.pill.list_label")}
 			data-vault-pills=""
-			className="mt-1.5 flex flex-wrap gap-2"
+			className="mt-1.5 flex min-w-0 flex-wrap items-start gap-1.5"
 		>
 			{uniqueItems.map((item) => (
 				<li

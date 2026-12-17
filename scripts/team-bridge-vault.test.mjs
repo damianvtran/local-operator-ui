@@ -515,6 +515,15 @@ test("DesktopVaultApi strips unexpected secret fields and TeamBridgeApi.send for
 
 /* -------------------------------------------------- VAULT CREDENTIAL PILL */
 
+async function focusDetails(button) {
+	await act(async () => button.focus());
+	const description = document.getElementById(
+		button.getAttribute("aria-describedby"),
+	);
+	assert.equal(description?.getAttribute("role"), "tooltip");
+	return description.textContent;
+}
+
 test("VaultCredentialPill renders all 7 states (6 VAULT.md §10.2 states plus paused), external deep links, and strips secrets", async () => {
 	const deepLink = `https://console.radienthq.com/dashboard/vaults/${VAULT_A}/items/${ITEM_1}`;
 
@@ -538,20 +547,25 @@ test("VaultCredentialPill renders all 7 states (6 VAULT.md §10.2 states plus pa
 		const btn = view.host.querySelector("button[data-vault-pill='available']");
 		assert.ok(btn, "available pill should render as clickable button");
 		assert.equal(
-			btn.getAttribute("title"),
+			btn.getAttribute("aria-label"),
 			"Prod Deploy Token — Open in Console to reveal",
-			"available pill exposes full item name and Console reveal hint via title",
+			"the accessible name includes the full label and Console action",
 		);
 		assert.ok(
 			btn.className.includes("hover:bg-surface"),
 			"sunken pill hovers to bg-surface across all themes",
 		);
 		assert.equal(btn.className.includes("hover:bg-row-hover"), false);
-		const text = btn.textContent ?? "";
+		assert.equal(btn.textContent, "Prod Deploy Token");
+		assert.equal(btn.hasAttribute("title"), false);
+		const text = await focusDetails(btn);
 		assert.ok(text.includes("Prod Deploy Token"));
 		assert.ok(text.includes("Token"));
 		assert.ok(text.includes("Expires in 3 hours"));
-		assert.equal(view.host.innerHTML.includes("DO_NOT_LEAK_PLAINTEXT"), false);
+		assert.equal(
+			document.body.innerHTML.includes("DO_NOT_LEAK_PLAINTEXT"),
+			false,
+		);
 		await act(async () => {
 			btn.click();
 		});
@@ -577,7 +591,8 @@ test("VaultCredentialPill renders all 7 states (6 VAULT.md §10.2 states plus pa
 		);
 		const btn = view.host.querySelector("button[data-vault-pill='available']");
 		assert.ok(btn);
-		const text = btn.textContent ?? "";
+		assert.equal(btn.textContent, "AWS Root Login");
+		const text = await focusDetails(btn);
 		assert.ok(text.includes("AWS Root Login"));
 		assert.ok(text.includes("Login"));
 		assert.ok(text.includes("Does not expire"));
@@ -599,9 +614,10 @@ test("VaultCredentialPill renders all 7 states (6 VAULT.md §10.2 states plus pa
 		assert.ok(
 			(btn.textContent ?? "").includes("You don't have access to this item"),
 		);
-		assert.match(btn.textContent ?? "", REQUEST_ACCESS_HINT_RE);
-		assert.doesNotMatch(btn.textContent ?? "", OLD_VAULT_OWNER_ACCESS_RE);
-		for (const span of btn.querySelectorAll("span")) {
+		const details = await focusDetails(btn);
+		assert.match(details, REQUEST_ACCESS_HINT_RE);
+		assert.doesNotMatch(details, OLD_VAULT_OWNER_ACCESS_RE);
+		for (const span of btn.querySelectorAll("bdi")) {
 			assert.equal(
 				span.className.includes("truncate"),
 				false,
@@ -669,9 +685,8 @@ test("VaultCredentialPill renders all 7 states (6 VAULT.md §10.2 states plus pa
 		const btn = view.host.querySelector("button[data-vault-pill='paused']");
 		assert.ok(btn, "trial-paused pill should stay interactive");
 		assert.match(btn.textContent ?? "", PAUSED_PILL_RE);
-		assert.ok((btn.textContent ?? "").includes("Open in Console"));
-		assert.equal(btn.getAttribute("title"), "Open in Console");
-		for (const span of btn.querySelectorAll("span")) {
+		assert.equal(await focusDetails(btn), "Open in Console");
+		for (const span of btn.querySelectorAll("bdi")) {
 			assert.equal(span.className.includes("truncate"), false);
 		}
 		await act(async () => {
@@ -715,7 +730,7 @@ test("VaultCredentialPill renders all 7 states (6 VAULT.md §10.2 states plus pa
 		assert.ok(
 			(btn.textContent ?? "").includes("Your organization's vaults are frozen"),
 		);
-		for (const span of btn.querySelectorAll("span")) {
+		for (const span of btn.querySelectorAll("bdi")) {
 			assert.equal(span.className.includes("truncate"), false);
 		}
 		await act(async () => {
@@ -736,7 +751,7 @@ test("VaultCredentialPill renders all 7 states (6 VAULT.md §10.2 states plus pa
 			}),
 		);
 		assert.equal(view.host.querySelector("button"), null);
-		const div = view.host.querySelector("div[data-vault-pill='not_found']");
+		const div = view.host.querySelector("output[data-vault-pill='not_found']");
 		assert.ok(div);
 		assert.ok(
 			(div.textContent ?? "").includes("This item is no longer available"),
@@ -768,7 +783,7 @@ test("VaultCredentialPill renders all 7 states (6 VAULT.md §10.2 states plus pa
 		);
 		assert.equal(view.host.querySelector("button"), null);
 		const div = view.host.querySelector(
-			"div[data-vault-pill='conversation_vaults_disabled']",
+			"output[data-vault-pill='conversation_vaults_disabled']",
 		);
 		assert.ok(div);
 		assert.ok(
@@ -850,6 +865,62 @@ test("VaultCredentialPill fetches on render and window focus with ZERO polling t
 	}
 });
 
+test("Vault details expire on disclosure and never survive a viewer change or late reply", async () => {
+	let clock = FIXED_NOW;
+	const now = () => clock;
+	const reads = [];
+	const fetchStatus = () => new Promise((resolve) => reads.push(resolve));
+	const render = (accountId) =>
+		React.createElement(m.VaultCredentialPill, {
+			accountId,
+			vaultId: VAULT_A,
+			itemId: ITEM_1,
+			now,
+			fetchStatus,
+		});
+	const view = await mount(render(ACCOUNT_ID));
+	const available = {
+		state: "available",
+		name: "Staging key",
+		kind: "api_key",
+		expires_at: "2026-12-01T12:01:00Z",
+	};
+	await act(async () => reads[0](available));
+	clock += 60_000;
+	const first = view.host.querySelector("button");
+	assert.equal(await focusDetails(first), "Open in Console");
+	assert.equal(first.dataset.vaultPill, "expired");
+	assert.equal(first.textContent, "Staging key has expired");
+	assert.equal(reads.length, 1, "disclosure reads only the local clock");
+	await act(async () => {
+		window.dispatchEvent(new Event("focus"));
+	});
+	await act(async () => reads[1]({ ...available, expires_at: null }));
+	assert.ok(
+		document.querySelector('[role="tooltip"]').textContent.includes("API key"),
+	);
+	await act(async () => {
+		window.dispatchEvent(new Event("focus"));
+	});
+	await view.rerender(render("acc_second"));
+	assert.ok(view.host.querySelector('[data-vault-pill="loading"]'));
+	assert.equal(document.querySelector('[role="tooltip"]'), null);
+	assert.equal(document.body.innerHTML.includes(available.name), false);
+	await act(async () =>
+		reads[3]({ state: "no_access", name: "Private label", kind: "api_key" }),
+	);
+	await act(async () => reads[2](available));
+	assert.match(
+		await focusDetails(view.host.querySelector("button")),
+		REQUEST_ACCESS_HINT_RE,
+	);
+	for (const value of ["Private label", available.name, "API key"]) {
+		assert.equal(document.body.innerHTML.includes(value), false);
+	}
+	assert.equal(reads.length, 4);
+	await view.unmount();
+});
+
 /* ---------------------------------- MESSAGE LIST & THREAD PANE RENDERING */
 
 test("TeamBridgeMessageList and TeamBridgeThreadPaneView render VaultCredentialPill when vault_items present", async () => {
@@ -876,7 +947,11 @@ test("TeamBridgeMessageList and TeamBridgeThreadPaneView render VaultCredentialP
 		body: "",
 		vault_items: [{ kind: "vault_item", vault_id: VAULT_A, item_id: ITEM_1 }],
 	});
-	const plainMsg = baseMessage({ id: "bcmsg_plain", seq: 2, body: "Hello" });
+	const plainMsg = baseMessage({
+		id: "bcmsg_plain",
+		seq: 2,
+		body: `vault_item ${VAULT_A} ${ITEM_2} https://untrusted.invalid/vaults/${VAULT_A}/items/${ITEM_2}`,
+	});
 
 	// Timeline list
 	const listView = await mount(
@@ -898,6 +973,39 @@ test("TeamBridgeMessageList and TeamBridgeThreadPaneView render VaultCredentialP
 	);
 	assert.ok(plainLi);
 	assert.equal(plainLi.querySelector("[data-vault-pills]"), null);
+	const reads = () =>
+		desktopCalls.filter((req) => req.op === "vault.item.status");
+	assert.deepEqual(
+		reads().map((req) => req.item_id),
+		[ITEM_1],
+	);
+	const renderList = (override) =>
+		React.createElement(m.TeamBridgeMessageList, {
+			messages: [msgWithPill, plainMsg],
+			labelFor: () => "Alice",
+			accountId: ACCOUNT_ID,
+			tenantId: TENANT_ID,
+			...override,
+		});
+	await listView.rerender(renderList({ tenantId: "another-team" }));
+	assert.equal(
+		reads().length,
+		2,
+		"changing teams reauthorizes an otherwise identical ref",
+	);
+	for (const target of [
+		{ external: true },
+		{ tenantId: undefined },
+		{ accountId: undefined },
+	]) {
+		await listView.rerender(renderList(target));
+		assert.equal(listView.host.querySelector("[data-vault-pills]"), null);
+		assert.equal(
+			reads().length,
+			2,
+			"external or unscoped rows cannot look up metadata",
+		);
+	}
 	await listView.unmount();
 
 	// Thread pane (renders pill on both root and reply)
@@ -908,8 +1016,9 @@ test("TeamBridgeMessageList and TeamBridgeThreadPaneView render VaultCredentialP
 		body: "",
 		vault_items: [{ kind: "vault_item", vault_id: VAULT_A, item_id: ITEM_2 }],
 	});
-	const threadView = await mount(
+	const renderThread = (external) =>
 		React.createElement(m.TeamBridgeThreadPaneView, {
+			external,
 			root: msgWithPill,
 			replies: [replyWithPill],
 			state: "ready",
@@ -920,12 +1029,16 @@ test("TeamBridgeMessageList and TeamBridgeThreadPaneView render VaultCredentialP
 			tenantId: TENANT_ID,
 			conversationId: CONV_ID,
 			accountId: ACCOUNT_ID,
-		}),
-	);
+		});
+	const threadView = await mount(renderThread(false));
 	assert.equal(
 		threadView.host.querySelectorAll("[data-vault-pill='available']").length,
 		2,
 	);
+	assert.equal(reads().length, 4);
+	await threadView.rerender(renderThread(true));
+	assert.equal(threadView.host.querySelector("[data-vault-pills]"), null);
+	assert.equal(reads().length, 4);
 	await threadView.unmount();
 });
 
@@ -2222,6 +2335,104 @@ test("TeamBridgeComposer retains staged vault chips when send is refused and Tea
 	}
 });
 
+test("switching rooms closes the picker; external timelines and replies drop staged refs before sending", async () => {
+	const owner = { accountId: ACCOUNT_ID, tenantId: TENANT_ID };
+	const vault = {
+		id: VAULT_A,
+		tenant_id: TENANT_ID,
+		scope: "manual",
+		name: "Ops",
+		state: "active",
+		item_count: 1,
+	};
+	const item = {
+		id: ITEM_1,
+		vault_id: VAULT_A,
+		name: "Internal credential",
+		kind: "token",
+		expires_at: null,
+		availability: "available",
+	};
+	dom.window.api.desktop.request = async (request) => {
+		desktopCalls.push(request);
+		const result =
+			request.op === "vault.vaults.list"
+				? { vaults: [vault] }
+				: request.op === "vault.vault.items"
+					? { items: [item] }
+					: {};
+		return { status: 200, body: { result } };
+	};
+	for (const thread of [false, true]) {
+		const sends = [];
+		const send = async (...args) => {
+			sends.push(args);
+			return true;
+		};
+		const render = (conversationId, external = false) =>
+			thread
+				? React.createElement(m.TeamBridgeThreadPaneView, {
+						...owner,
+						conversationId,
+						external,
+						root: baseMessage({
+							conversation_id: conversationId,
+							body: "Root",
+						}),
+						replies: [],
+						state: "ready",
+						labelFor: () => "Alice",
+						onClose: () => {},
+						onRetry: () => {},
+						onSend: send,
+					})
+				: React.createElement(m.TeamBridgeComposer, {
+						conversationId,
+						placeholder: "Message",
+						fileContext: { ...owner, conversationId },
+						vaultContext: external ? undefined : owner,
+						onSendMessage: send,
+					});
+		const view = await mount(render("room_a"));
+		const click = async (selector) => {
+			await act(async () => {
+				document.querySelector(selector).click();
+			});
+			await flushMicrotasks();
+		};
+		const trigger = "button[data-vault-share-trigger]";
+		const selectVault = `button[data-vault-picker-vault='${VAULT_A}']`;
+		await click(trigger);
+		assert.ok(document.querySelector(selectVault));
+		await view.rerender(render("room_b"));
+		assert.equal(document.querySelector(selectVault), null);
+		await click(trigger);
+		await click(selectVault);
+		await click(`button[data-vault-picker-item='${ITEM_1}']`);
+		assert.ok(view.host.querySelector("[data-vault-staged-chip]"));
+		// Same account, Team and room: eligibility alone must retire the old refs.
+		await view.rerender(render("room_b", true));
+		assert.equal(view.host.querySelector(trigger), null);
+		assert.equal(view.host.querySelector("[data-vault-staged-chip]"), null);
+		const field = view.host.querySelector("textarea");
+		await act(async () => {
+			Object.getOwnPropertyDescriptor(
+				HTMLTextAreaElement.prototype,
+				"value",
+			).set.call(field, "Plain message");
+			field.dispatchEvent(new Event("input", { bubbles: true }));
+		});
+		await click("button[aria-label='Send']");
+		assert.equal(sends.length, 1);
+		assert.equal(sends[0][0], "Plain message");
+		assert.equal(sends[0][thread ? 4 : 3], undefined);
+		await view.rerender(render("room_b"));
+		assert.ok(view.host.querySelector(trigger));
+		assert.equal(view.host.querySelector("[data-vault-staged-chip]"), null);
+		await view.unmount();
+	}
+});
+
 /* ---------------- AGENT DELEGATE V2.1 UNNAMED / SEALED-NAME FALLBACKS */
 
 test("Vault schemas and DesktopVaultApi accept null, omitted, and empty names for agent-shared items while stripping unexpected fields", async () => {
@@ -2505,13 +2716,14 @@ test("VaultCredentialPill and TeamBridgeVaultPills render clean fallbacks and di
 		const btn = view.host.querySelector("button[data-vault-pill='available']");
 		assert.ok(btn);
 		assert.equal(
-			btn.getAttribute("title"),
+			btn.getAttribute("aria-label"),
 			"Vault credential — Open in Console to reveal",
 		);
 		const bdi = btn.querySelector("bdi");
 		assert.equal(bdi?.textContent, "Vault credential");
-		assert.ok((btn.textContent ?? "").includes("Login"));
-		assert.ok((btn.textContent ?? "").includes("Does not expire"));
+		const details = await focusDetails(btn);
+		assert.ok(details.includes("Login"));
+		assert.ok(details.includes("Does not expire"));
 		await act(async () => {
 			btn.click();
 		});
@@ -2596,7 +2808,7 @@ test("VaultCredentialPill and TeamBridgeVaultPills render clean fallbacks and di
 			"Vault credential · vit_…4567",
 		);
 		assert.equal(
-			pill1?.getAttribute("title"),
+			pill1?.getAttribute("aria-label"),
 			"Vault credential · vit_…4567 — Open in Console to reveal",
 		);
 		assert.equal(
@@ -2604,7 +2816,7 @@ test("VaultCredentialPill and TeamBridgeVaultPills render clean fallbacks and di
 			"Vault credential · vit_…ef01",
 		);
 		assert.equal(
-			pill2?.getAttribute("title"),
+			pill2?.getAttribute("aria-label"),
 			"Vault credential · vit_…ef01 — Open in Console to reveal",
 		);
 		assert.equal(pill3?.querySelector("bdi")?.textContent, "Named Prod Key");
