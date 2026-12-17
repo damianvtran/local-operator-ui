@@ -115,10 +115,8 @@ const JUMP_ANCHOR_EPSILON_PX = 1;
  * - at 0px the row sits inside the mask's ramp and reads dimmed (peak ink 189
  * against 238 unmasked, measured), which is the fix trading a row in the wrong
  * place for one that is half-invisible. Derived from the fade's own constant
- * rather than restated, so a fade edit moves the landing with it; the rail's
- * reading line (`use-active-checkpoint.ts`) names the same constant, because a
- * landing at `top + INSET` fails a `<= top + 1` line test and the rail would
- * light the tick BEFORE the target (the correction to D1).
+ * rather than restated. The rail follows the actual jump, not a guess based
+ * on whichever turn happens to cross its reading line at this scrollTop.
  */
 export const JUMP_ANCHOR_INSET_PX = TRANSCRIPT_TOP_FADE_PX;
 
@@ -249,7 +247,17 @@ async function landOnTop(
 	 */
 	settleGeneration += 1;
 	const generation = settleGeneration;
-	scrollRegionToTop(region, target, "normal", JUMP_ANCHOR_INSET_PX);
+	// Several short turns can land at the very same scrollTop. Tell the rail
+	// which one was actually revealed, including when no scroll event fires.
+	const place = () => {
+		scrollRegionToTop(region, target, "normal", JUMP_ANCHOR_INSET_PX);
+		const view = region.ownerDocument?.defaultView;
+		if (view)
+			region.dispatchEvent(
+				new view.CustomEvent("lo:transcript-jump", { detail: target }),
+			);
+	};
+	place();
 	const SCROLL_KEYS = new Set([
 		"ArrowUp",
 		"ArrowDown",
@@ -312,7 +320,7 @@ async function landOnTop(
 				continue;
 			}
 			stable = 0;
-			scrollRegionToTop(region, target, "normal", JUMP_ANCHOR_INSET_PX);
+			place();
 		}
 		if (resolved && !yielded && generation === settleGeneration) {
 			/*
@@ -368,12 +376,7 @@ async function landOnTop(
 						if (Math.abs(drift) <= JUMP_ANCHOR_EPSILON_PX) {
 							continue;
 						}
-						scrollRegionToTop(
-							guardRegion,
-							guardTarget,
-							"normal",
-							JUMP_ANCHOR_INSET_PX,
-						);
+						place();
 						/* The cue reads on scroll; a correction is one. */
 						const guardView = guardRegion.ownerDocument?.defaultView;
 						if (guardView !== null && guardView !== undefined) {

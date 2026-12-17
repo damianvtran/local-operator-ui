@@ -317,6 +317,40 @@ test("an empty manifest renders nothing, and a building one renders only its mar
 	}
 });
 
+const COLOR_TRANSITION = /\btransition(?:-colors|-all)?\b/;
+
+test("one dot and one accessible location move together without a colour cross-fade", async () => {
+	const checkpoints = [
+		checkpoint({ id: "u1", turn: 1 }),
+		checkpoint({ id: "u2", turn: 2 }),
+	];
+	const rail = await mountRail({ checkpoints });
+	try {
+		for (const activeId of ["u1", "u2", "u1"]) {
+			await rail.render({ checkpoints, activeId });
+			const active = rail.tick(activeId);
+			assert.deepEqual(
+				rail.ticks().filter((tick) => tick.dataset.markState === "active"),
+				[active],
+			);
+			assert.deepEqual(
+				rail
+					.ticks()
+					.filter((tick) => tick.getAttribute("aria-current") === "location"),
+				[active],
+			);
+			for (const tick of rail.ticks()) {
+				assert.doesNotMatch(
+					tick.querySelector("span").className,
+					COLOR_TRANSITION,
+				);
+			}
+		}
+	} finally {
+		await rail.close();
+	}
+});
+
 test("only user checkpoints render (completions are excluded defensively) at the compact subtle geometry", async () => {
 	const checkpoints = [
 		checkpoint({
