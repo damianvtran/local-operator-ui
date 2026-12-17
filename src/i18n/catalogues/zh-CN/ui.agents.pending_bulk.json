@@ -1,0 +1,7 @@
+{
+	"ui.agents.pending_bulk.accept_all": "接受全部（{count}）",
+	"ui.agents.pending_bulk.scope": "接受所有可批准的更改，包括未显示的更改。",
+	"ui.agents.pending_bulk.finish_editing": "先完成或取消编辑，再接受所有更改。",
+	"ui.agents.pending_bulk.accepted": "已接受{count, plural, other {#项更改}}。",
+	"ui.agents.pending_bulk.unconfirmed": "已确认{accepted}项更改，共{total}项。重试前，先审核仍待批准的更改。"
+}

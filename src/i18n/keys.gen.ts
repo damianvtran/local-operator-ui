@@ -36,6 +36,7 @@ import enUiAgentsModels from "./catalogues/en/ui.agents.models.json";
 import enUiAgentsNavigation from "./catalogues/en/ui.agents.navigation.json";
 import enUiAgentsPages from "./catalogues/en/ui.agents.pages.json";
 import enUiAgentsPending from "./catalogues/en/ui.agents.pending.json";
+import enUiAgentsPendingBulk from "./catalogues/en/ui.agents.pending_bulk.json";
 import enUiAgentsProposals from "./catalogues/en/ui.agents.proposals.json";
 import enUiAgentsPublication from "./catalogues/en/ui.agents.publication.json";
 import enUiAgentsRefusals from "./catalogues/en/ui.agents.refusals.json";
@@ -244,6 +245,7 @@ import esUiAgentsModels from "./catalogues/es/ui.agents.models.json";
 import esUiAgentsNavigation from "./catalogues/es/ui.agents.navigation.json";
 import esUiAgentsPages from "./catalogues/es/ui.agents.pages.json";
 import esUiAgentsPending from "./catalogues/es/ui.agents.pending.json";
+import esUiAgentsPendingBulk from "./catalogues/es/ui.agents.pending_bulk.json";
 import esUiAgentsProposals from "./catalogues/es/ui.agents.proposals.json";
 import esUiAgentsPublication from "./catalogues/es/ui.agents.publication.json";
 import esUiAgentsRefusals from "./catalogues/es/ui.agents.refusals.json";
@@ -452,6 +454,7 @@ import frUiAgentsModels from "./catalogues/fr/ui.agents.models.json";
 import frUiAgentsNavigation from "./catalogues/fr/ui.agents.navigation.json";
 import frUiAgentsPages from "./catalogues/fr/ui.agents.pages.json";
 import frUiAgentsPending from "./catalogues/fr/ui.agents.pending.json";
+import frUiAgentsPendingBulk from "./catalogues/fr/ui.agents.pending_bulk.json";
 import frUiAgentsProposals from "./catalogues/fr/ui.agents.proposals.json";
 import frUiAgentsPublication from "./catalogues/fr/ui.agents.publication.json";
 import frUiAgentsRefusals from "./catalogues/fr/ui.agents.refusals.json";
@@ -660,6 +663,7 @@ import hiUiAgentsModels from "./catalogues/hi/ui.agents.models.json";
 import hiUiAgentsNavigation from "./catalogues/hi/ui.agents.navigation.json";
 import hiUiAgentsPages from "./catalogues/hi/ui.agents.pages.json";
 import hiUiAgentsPending from "./catalogues/hi/ui.agents.pending.json";
+import hiUiAgentsPendingBulk from "./catalogues/hi/ui.agents.pending_bulk.json";
 import hiUiAgentsProposals from "./catalogues/hi/ui.agents.proposals.json";
 import hiUiAgentsPublication from "./catalogues/hi/ui.agents.publication.json";
 import hiUiAgentsRefusals from "./catalogues/hi/ui.agents.refusals.json";
@@ -868,6 +872,7 @@ import ruUiAgentsModels from "./catalogues/ru/ui.agents.models.json";
 import ruUiAgentsNavigation from "./catalogues/ru/ui.agents.navigation.json";
 import ruUiAgentsPages from "./catalogues/ru/ui.agents.pages.json";
 import ruUiAgentsPending from "./catalogues/ru/ui.agents.pending.json";
+import ruUiAgentsPendingBulk from "./catalogues/ru/ui.agents.pending_bulk.json";
 import ruUiAgentsProposals from "./catalogues/ru/ui.agents.proposals.json";
 import ruUiAgentsPublication from "./catalogues/ru/ui.agents.publication.json";
 import ruUiAgentsRefusals from "./catalogues/ru/ui.agents.refusals.json";
@@ -1076,6 +1081,7 @@ import urUiAgentsModels from "./catalogues/ur/ui.agents.models.json";
 import urUiAgentsNavigation from "./catalogues/ur/ui.agents.navigation.json";
 import urUiAgentsPages from "./catalogues/ur/ui.agents.pages.json";
 import urUiAgentsPending from "./catalogues/ur/ui.agents.pending.json";
+import urUiAgentsPendingBulk from "./catalogues/ur/ui.agents.pending_bulk.json";
 import urUiAgentsProposals from "./catalogues/ur/ui.agents.proposals.json";
 import urUiAgentsPublication from "./catalogues/ur/ui.agents.publication.json";
 import urUiAgentsRefusals from "./catalogues/ur/ui.agents.refusals.json";
@@ -1284,6 +1290,7 @@ import viUiAgentsModels from "./catalogues/vi/ui.agents.models.json";
 import viUiAgentsNavigation from "./catalogues/vi/ui.agents.navigation.json";
 import viUiAgentsPages from "./catalogues/vi/ui.agents.pages.json";
 import viUiAgentsPending from "./catalogues/vi/ui.agents.pending.json";
+import viUiAgentsPendingBulk from "./catalogues/vi/ui.agents.pending_bulk.json";
 import viUiAgentsProposals from "./catalogues/vi/ui.agents.proposals.json";
 import viUiAgentsPublication from "./catalogues/vi/ui.agents.publication.json";
 import viUiAgentsRefusals from "./catalogues/vi/ui.agents.refusals.json";
@@ -1492,6 +1499,7 @@ import zhCNUiAgentsModels from "./catalogues/zh-CN/ui.agents.models.json";
 import zhCNUiAgentsNavigation from "./catalogues/zh-CN/ui.agents.navigation.json";
 import zhCNUiAgentsPages from "./catalogues/zh-CN/ui.agents.pages.json";
 import zhCNUiAgentsPending from "./catalogues/zh-CN/ui.agents.pending.json";
+import zhCNUiAgentsPendingBulk from "./catalogues/zh-CN/ui.agents.pending_bulk.json";
 import zhCNUiAgentsProposals from "./catalogues/zh-CN/ui.agents.proposals.json";
 import zhCNUiAgentsPublication from "./catalogues/zh-CN/ui.agents.publication.json";
 import zhCNUiAgentsRefusals from "./catalogues/zh-CN/ui.agents.refusals.json";
@@ -1703,6 +1711,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiAgentsNavigation,
 	...enUiAgentsPages,
 	...enUiAgentsPending,
+	...enUiAgentsPendingBulk,
 	...enUiAgentsProposals,
 	...enUiAgentsPublication,
 	...enUiAgentsRefusals,
@@ -1919,6 +1928,7 @@ export const bundledCatalogues: Readonly<
 		...esUiAgentsNavigation,
 		...esUiAgentsPages,
 		...esUiAgentsPending,
+		...esUiAgentsPendingBulk,
 		...esUiAgentsProposals,
 		...esUiAgentsPublication,
 		...esUiAgentsRefusals,
@@ -2129,6 +2139,7 @@ export const bundledCatalogues: Readonly<
 		...frUiAgentsNavigation,
 		...frUiAgentsPages,
 		...frUiAgentsPending,
+		...frUiAgentsPendingBulk,
 		...frUiAgentsProposals,
 		...frUiAgentsPublication,
 		...frUiAgentsRefusals,
@@ -2339,6 +2350,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiAgentsNavigation,
 		...hiUiAgentsPages,
 		...hiUiAgentsPending,
+		...hiUiAgentsPendingBulk,
 		...hiUiAgentsProposals,
 		...hiUiAgentsPublication,
 		...hiUiAgentsRefusals,
@@ -2549,6 +2561,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiAgentsNavigation,
 		...ruUiAgentsPages,
 		...ruUiAgentsPending,
+		...ruUiAgentsPendingBulk,
 		...ruUiAgentsProposals,
 		...ruUiAgentsPublication,
 		...ruUiAgentsRefusals,
@@ -2759,6 +2772,7 @@ export const bundledCatalogues: Readonly<
 		...urUiAgentsNavigation,
 		...urUiAgentsPages,
 		...urUiAgentsPending,
+		...urUiAgentsPendingBulk,
 		...urUiAgentsProposals,
 		...urUiAgentsPublication,
 		...urUiAgentsRefusals,
@@ -2969,6 +2983,7 @@ export const bundledCatalogues: Readonly<
 		...viUiAgentsNavigation,
 		...viUiAgentsPages,
 		...viUiAgentsPending,
+		...viUiAgentsPendingBulk,
 		...viUiAgentsProposals,
 		...viUiAgentsPublication,
 		...viUiAgentsRefusals,
@@ -3179,6 +3194,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiAgentsNavigation,
 		...zhCNUiAgentsPages,
 		...zhCNUiAgentsPending,
+		...zhCNUiAgentsPendingBulk,
 		...zhCNUiAgentsProposals,
 		...zhCNUiAgentsPublication,
 		...zhCNUiAgentsRefusals,
@@ -3926,6 +3942,11 @@ export type MessageParams = {
 	"ui.agents.pending.skill_needs_update": undefined;
 	"ui.agents.pending.stale": undefined;
 	"ui.agents.pending.tab_title": { tab: string; waiting: string };
+	"ui.agents.pending_bulk.accept_all": { count: string };
+	"ui.agents.pending_bulk.accepted": { count: number };
+	"ui.agents.pending_bulk.finish_editing": undefined;
+	"ui.agents.pending_bulk.scope": undefined;
+	"ui.agents.pending_bulk.unconfirmed": { accepted: string; total: string };
 	"ui.agents.proposals.accept": undefined;
 	"ui.agents.proposals.accept_edits": undefined;
 	"ui.agents.proposals.accepted": { name: string };

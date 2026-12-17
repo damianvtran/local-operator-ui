@@ -1,0 +1,113 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "instance": "b7e9a82a10f0",
+  "model": "openai/gpt-6.3-astra",
+  "date": "2026-12-17",
+  "independent": true,
+  "repo": "damianvtran/local-operator-ui",
+  "base_head": "713c0c04a9008c3f04519b642b7f02a564471652",
+  "namespace": "ui.agents.pending_bulk",
+  "locales": [
+    "es",
+    "fr",
+    "hi",
+    "ru",
+    "ur",
+    "vi",
+    "zh-CN"
+  ],
+  "status": "passed",
+  "result": "clean",
+  "findings": [],
+  "scope": "Five new Agents bulk approval messages in seven supported locales; 35 translations.",
+  "audited_keys": [
+    "ui.agents.pending_bulk.accept_all",
+    "ui.agents.pending_bulk.scope",
+    "ui.agents.pending_bulk.finish_editing",
+    "ui.agents.pending_bulk.accepted",
+    "ui.agents.pending_bulk.unconfirmed"
+  ],
+  "namespace_keys": 5,
+  "sha256": {
+    "en": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
+    "es": "b760dcaee6d7ad9652d028bc3cf6774c6f5f487bd7eeb9ac6a0d83d891b886d7",
+    "fr": "589a23deea2feccfc6d7c32a5a99e5020a0ccabcb509dcfebfb72f65f2d45a75",
+    "hi": "61718d7e7e9fc2e693797e6a8b90a9804d1deed8ea5df49c49008d997fe68d6b",
+    "ru": "c7037352b22588b1fc0aae8c0588bffa9c5d156a37b68fc0b6c18af7a6d1880e",
+    "ur": "55a454544a402c80f5c93c880b88cc804ed3a71e4e3a76c200cc88e8630538dc",
+    "vi": "c9120c1ffdbbbe13726c2ff13293849c0b0b2cd3e22458896f860f24cd1ada7b",
+    "zh-CN": "9f09319f487cd6df6f2848a3b9df31407d10845e8cfb2c9015dee59fb3997284"
+  },
+  "context_sha256": "7c35d294b08d45a75362060a08672ced0556487e259b47757db59aeb2a8d2900",
+  "language_manifest": {
+    "path": "i18n/languages.json",
+    "sha256": "7fd056b916fc3d56ddf36991a09b29864ea0b0f825d938aead1ed165926f8d63"
+  },
+  "translator": {
+    "agent": "i18n-translator",
+    "instance": "b5803e81513f",
+    "model": "openai/gpt-6.3-astra",
+    "date": "2026-12-17"
+  },
+  "guides": {
+    "repo": "damianvtran/local-operator",
+    "revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+    "glossary": {
+      "path": "i18n/glossary.md",
+      "sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+    },
+    "style_guides": {
+      "es": {
+        "path": "i18n/style-guides/es.md",
+        "sha256": "77b9227213802d14c74d4298d6b346ad842bbf2a5ca3b9d46fc6144430d26c3e"
+      },
+      "fr": {
+        "path": "i18n/style-guides/fr.md",
+        "sha256": "ae1519ab7617d19aa826918d607de1d018595094166edbc18aa58f6a8f0a4226"
+      },
+      "hi": {
+        "path": "i18n/style-guides/hi.md",
+        "sha256": "82292dc8d13fcc93dc752457719264aed3cc20bb65ecfaba0f0e5a31f4cb40d5"
+      },
+      "ru": {
+        "path": "i18n/style-guides/ru.md",
+        "sha256": "f20e1cafaf70578c17ce072c71725628808d228e4be5604329f8da30386f1fb5"
+      },
+      "ur": {
+        "path": "i18n/style-guides/ur.md",
+        "sha256": "c0eecf7f7b5e89956b7de9ab7a9eb647ff1a7ef701ccf2a7f0264d5eea15ca60"
+      },
+      "vi": {
+        "path": "i18n/style-guides/vi.md",
+        "sha256": "e4901497ed553e2b2ae4a2660bf776adb787b89e11d7eb0f8d08f3da4b227888"
+      },
+      "zh-CN": {
+        "path": "i18n/style-guides/zh-CN.md",
+        "sha256": "8f95d89debbd0af848e72e4805e256ef9566632e520a5c6d9b37928cd617142c"
+      }
+    }
+  },
+  "linguistic_review": {
+    "es": "Aceptar todos matches Aceptar and Mostrar todos. Tú guidance; cambios and the million de form agree.",
+    "fr": "Tout accepter matches Accepter and Tout afficher. Vous guidance, feminine agreement, narrow space before the colon and million de form.",
+    "hi": "Polite स्वीकार करें matches the single action; correct agreement, danda and separate confirmed/total counts.",
+    "ru": "Принять matches the single action. Correct noun cases and distinction between одобрение and подтверждение.",
+    "ur": "Respectful قبول کریں, logical RTL order, Urdu punctuation, correct agreement and distinct confirmed/total labels; no manual bidi controls.",
+    "vi": "Chấp nhận matches the single action. Concise pronoun-free guidance, NFC, other only.",
+    "zh-CN": "接受 matches the single action, 批准 follows the waiting heading. Full-width punctuation, 项 classifier and other only."
+  },
+  "semantics": "Each tooltip includes hidden eligible changes, without promising stale items or future arrivals. Editing requires completion or cancellation. Warnings report confirmations, not rejections, and direct review before retry.",
+  "format": "Generation --check, duplicate, context and coverage gates passed. FormatJS argument signatures and exact cardinal categories verified; sampled 0, 1, 2, 5, 11, 21, 22, 25, 1.5 and 1000000; checked zero/partial confirmation. NFC and bidi checks passed.",
+  "button_graphemes_at_count_2": {
+    "en": 12,
+    "es": 17,
+    "fr": 17,
+    "hi": 13,
+    "ru": 15,
+    "ur": 16,
+    "vi": 14,
+    "zh-CN": 7
+  },
+  "limits": "Linguistic and static fit review only. Footer permits wrapping; 18 characters is a preference, not a hard cap. No live visual QA or ledger changes."
+}

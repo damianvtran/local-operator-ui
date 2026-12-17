@@ -14,9 +14,9 @@ import { rowCurrent } from "@features/chat/components/chat-sidebar";
  * - `PendingApprovalsSummary`: a compact list at the top of the page's roster
  *   column, on EVERY tab, naming each waiting proposal (kind, record, what it
  *   would do, which fields, whether it is out of date) with a Review action that
- *   opens the record's existing review panel at that proposal. It does not
- *   accept or reject by itself: the decision needs the diff, and the panel is
- *   the one place that shows it (and owns backup, audit and stale handling).
+ *   opens the record's existing review panel at that proposal. Accept all
+ *   applies eligible proposals as written via the same per-proposal route;
+ *   reviewing the diff, editing and rejecting stay in the record panel.
  * - `PendingProposalMark`: the per-row mark on agent, team and skill roster
  *   rows (the "tree-row dots" `profile-proposal-hooks.ts` promised).
  *
@@ -25,16 +25,21 @@ import { rowCurrent } from "@features/chat/components/chat-sidebar";
  * - Every number here derives from `pendingProposals()` in
  *   `profile-proposals.ts`, the same helper the nav badge reads, so the badge,
  *   the summary, the tab counts and the row marks cannot disagree.
- * - Presentational: the page owns the proposal read (capability-gated by
+ * - The page owns the proposal read (capability-gated by
  *   `profile_proposals`) and navigation (through its dirty-edit guard). With
  *   nothing waiting, or the capability off, the caller passes an empty list and
  *   nothing renders.
  * - Attention counts use the shared `AttentionBadge` (AGENTS.md design rule),
  *   drawn `aria-hidden` with the exact number stated in words beside it.
  */
-import type {
-	ProfileProposalKind,
-	ProfileProposalSummary,
+import {
+	useAcceptAllProposals,
+	useProposalDecisionGuard,
+} from "@shared/api/local-operator/profile-proposal-hooks";
+import {
+	type ProfileProposalKind,
+	type ProfileProposalSummary,
+	canBulkAccept,
 } from "@shared/api/local-operator/profile-proposals";
 import { AttentionBadge } from "@shared/components/ui/attention-badge";
 import { Badge } from "@shared/components/ui/badge";
@@ -42,9 +47,14 @@ import { Button } from "@shared/components/ui/button";
 import { formatList, formatNumber } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
+import {
+	showSuccessToast,
+	showWarningToast,
+} from "@shared/utils/toast-manager";
 import { Bot, Sparkles, Users } from "lucide-react";
 import { useId, useState } from "react";
 import { t } from "../../../../../i18n/messages";
+import { useProposalBarriers } from "./proposal-review-guard";
 
 /**
  * Rows shown before "Show all"; the brief asked for ~3. Three rows run ~230 px,
@@ -80,6 +90,8 @@ export function PendingApprovalsSummary({
 	proposals,
 	currentProposalId = null,
 	reviewable = () => true,
+	bulkSupported = () => true,
+	draftOpen = false,
 	onReview,
 }: {
 	/** `pendingProposals(list)`: newest first, all kinds, pending + stale. */
@@ -94,12 +106,52 @@ export function PendingApprovalsSummary({
 	 * than a button that goes nowhere.
 	 */
 	reviewable?: (proposal: ProfileProposalSummary) => boolean;
+	bulkSupported?: (kind: ProfileProposalKind) => boolean;
+	/** Unsaved changes in the page's agent, team or skill editor. */
+	draftOpen?: boolean;
 	onReview: (proposal: ProfileProposalSummary) => void;
 }) {
 	useI18nLocale();
 	const headingId = useId();
 	const [expanded, setExpanded] = useState(false);
+	const barriers = useProposalBarriers();
+	const guard = useProposalDecisionGuard();
+	const bulk = useAcceptAllProposals();
 	if (!proposals.length) return null;
+	const editing = draftOpen || [...barriers.values()].includes("editing");
+	// Never take the snapshot from `shown`: collapsed rows are part of the
+	// decision. Keep the count and click bound to the same distinct IDs.
+	const ready = new Map<string, ProfileProposalSummary>();
+	for (const proposal of proposals) {
+		if (
+			canBulkAccept(proposal) &&
+			reviewable(proposal) &&
+			bulkSupported(proposal.kind) &&
+			barriers.get(proposal.id) !== "unavailable"
+		)
+			ready.set(proposal.id, proposal);
+	}
+	const eligible = [...ready.values()];
+	const showBulk = eligible.length > 1 || bulk.isPending;
+	const acceptAll = async () => {
+		if (editing || guard.isBusy() || bulk.isPending || eligible.length < 2)
+			return;
+		// The last success removes this entire section. Deliver the receipt
+		// outside the list, even if the person has since navigated away.
+		const accepted = await bulk.mutateAsync(eligible).catch(() => 0);
+		if (accepted === eligible.length) {
+			showSuccessToast(
+				t("ui.agents.pending_bulk.accepted", { count: accepted }),
+			);
+		} else {
+			showWarningToast(
+				t("ui.agents.pending_bulk.unconfirmed", {
+					accepted: formatNumber(accepted),
+					total: formatNumber(eligible.length),
+				}),
+			);
+		}
+	};
 	const overflow = proposals.length > PENDING_SUMMARY_COLLAPSED_ROWS;
 	const shown =
 		overflow && !expanded
@@ -118,7 +170,7 @@ export function PendingApprovalsSummary({
 			 * BOUNDED (PR #2026 round 1, D1/U3): at most 30% of the column, and it
 			 * shrinks first (`min-h-0`) when the column is short; the roster below
 			 * keeps a floor (`min-h-32`). Only the list scrolls, so the heading and
-			 * Show all/fewer stay put. Unbounded, five rows cost 307 px collapsed
+			 * footer actions stay put. Unbounded, five rows cost 307 px collapsed
 			 * and 449 px expanded, and at the 600 px window minimum the roster got
 			 * 0 px and "Add agent manually" fell off-screen.
 			 */
@@ -181,6 +233,11 @@ export function PendingApprovalsSummary({
 										size="sm"
 										className="shrink-0"
 										aria-label={reviewLabel(proposal, name)}
+										title={
+											proposal.origin.trust === "untrusted"
+												? t("ui.agents.proposals.untrusted")
+												: undefined
+										}
 										onClick={() => onReview(proposal)}
 									>
 										{t("ui.agents.pending.review")}
@@ -249,20 +306,45 @@ export function PendingApprovalsSummary({
 					);
 				})}
 			</ul>
-			{overflow ? (
-				<Button
-					variant="ghost"
-					size="sm"
-					className="mt-1 w-full justify-start"
-					aria-expanded={expanded}
-					onClick={() => setExpanded((open) => !open)}
-				>
-					{expanded
-						? t("ui.agents.pending.show_fewer")
-						: t("ui.agents.pending.show_all", {
-								count: formatNumber(proposals.length),
-							})}
-				</Button>
+			{overflow || showBulk ? (
+				<div className="mt-1 flex shrink-0 flex-wrap items-center gap-1">
+					{overflow ? (
+						<Button
+							variant="ghost"
+							size="sm"
+							className="max-w-full whitespace-normal [overflow-wrap:anywhere]"
+							aria-expanded={expanded}
+							onClick={() => setExpanded((open) => !open)}
+						>
+							{expanded
+								? t("ui.agents.pending.show_fewer")
+								: t("ui.agents.pending.show_all", {
+										count: formatNumber(proposals.length),
+									})}
+						</Button>
+					) : null}
+					{showBulk ? (
+						<Button
+							variant="outline"
+							size="sm"
+							className="ms-auto max-w-full whitespace-normal [overflow-wrap:anywhere]"
+							data-testid="pending-accept-all"
+							title={
+								editing
+									? t("ui.agents.pending_bulk.finish_editing")
+									: t("ui.agents.pending_bulk.scope")
+							}
+							disabled={editing || guard.busy || bulk.isPending}
+							onClick={() => void acceptAll()}
+						>
+							{bulk.isPending
+								? t("ui.agents.proposals.applying")
+								: t("ui.agents.pending_bulk.accept_all", {
+										count: formatNumber(eligible.length),
+									})}
+						</Button>
+					) : null}
+				</div>
 			) : null}
 		</section>
 	);

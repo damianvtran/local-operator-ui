@@ -1,0 +1,7 @@
+{
+	"ui.agents.pending_bulk.accept_all": "Chấp nhận cả {count}",
+	"ui.agents.pending_bulk.scope": "Chấp nhận tất cả thay đổi có thể phê duyệt, kể cả những thay đổi không hiển thị.",
+	"ui.agents.pending_bulk.finish_editing": "Hoàn tất hoặc hủy chỉnh sửa trước khi chấp nhận tất cả thay đổi.",
+	"ui.agents.pending_bulk.accepted": "Đã chấp nhận {count, plural, other {# thay đổi}}.",
+	"ui.agents.pending_bulk.unconfirmed": "Đã xác nhận {accepted} trong số {total} thay đổi. Xem lại các thay đổi còn chờ phê duyệt trước khi thử lại."
+}

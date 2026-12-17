@@ -159182,6 +159182,216 @@
 					"status": "audited"
 				}
 			]
+		},
+		{
+			"locale": "fr",
+			"namespace": "ui.agents.pending_bulk",
+			"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
+			"target_sha256": "589a23deea2feccfc6d7c32a5a99e5020a0ccabcb509dcfebfb72f65f2d45a75",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-17"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-17",
+					"result": "clean",
+					"instance": "b7e9a82a10f0",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/b7e9a82a10f0.json",
+					"receipt_sha256": "ade0f834f9b6d1ad7df3fcba5e8d2e4b98274b535f5c3627030cdf41296723ed",
+					"scope": "All five new pending approval batch controls and feedback messages."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "es",
+			"namespace": "ui.agents.pending_bulk",
+			"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
+			"target_sha256": "b760dcaee6d7ad9652d028bc3cf6774c6f5f487bd7eeb9ac6a0d83d891b886d7",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-17"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-17",
+					"result": "clean",
+					"instance": "b7e9a82a10f0",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/b7e9a82a10f0.json",
+					"receipt_sha256": "ade0f834f9b6d1ad7df3fcba5e8d2e4b98274b535f5c3627030cdf41296723ed",
+					"scope": "All five new pending approval batch controls and feedback messages."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "zh-CN",
+			"namespace": "ui.agents.pending_bulk",
+			"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
+			"target_sha256": "9f09319f487cd6df6f2848a3b9df31407d10845e8cfb2c9015dee59fb3997284",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-17"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-17",
+					"result": "clean",
+					"instance": "b7e9a82a10f0",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/b7e9a82a10f0.json",
+					"receipt_sha256": "ade0f834f9b6d1ad7df3fcba5e8d2e4b98274b535f5c3627030cdf41296723ed",
+					"scope": "All five new pending approval batch controls and feedback messages."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ru",
+			"namespace": "ui.agents.pending_bulk",
+			"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
+			"target_sha256": "c7037352b22588b1fc0aae8c0588bffa9c5d156a37b68fc0b6c18af7a6d1880e",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-17"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-17",
+					"result": "clean",
+					"instance": "b7e9a82a10f0",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/b7e9a82a10f0.json",
+					"receipt_sha256": "ade0f834f9b6d1ad7df3fcba5e8d2e4b98274b535f5c3627030cdf41296723ed",
+					"scope": "All five new pending approval batch controls and feedback messages."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "vi",
+			"namespace": "ui.agents.pending_bulk",
+			"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
+			"target_sha256": "c9120c1ffdbbbe13726c2ff13293849c0b0b2cd3e22458896f860f24cd1ada7b",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-17"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-17",
+					"result": "clean",
+					"instance": "b7e9a82a10f0",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/b7e9a82a10f0.json",
+					"receipt_sha256": "ade0f834f9b6d1ad7df3fcba5e8d2e4b98274b535f5c3627030cdf41296723ed",
+					"scope": "All five new pending approval batch controls and feedback messages."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ur",
+			"namespace": "ui.agents.pending_bulk",
+			"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
+			"target_sha256": "55a454544a402c80f5c93c880b88cc804ed3a71e4e3a76c200cc88e8630538dc",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-17"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-17",
+					"result": "clean",
+					"instance": "b7e9a82a10f0",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/b7e9a82a10f0.json",
+					"receipt_sha256": "ade0f834f9b6d1ad7df3fcba5e8d2e4b98274b535f5c3627030cdf41296723ed",
+					"scope": "All five new pending approval batch controls and feedback messages."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "hi",
+			"namespace": "ui.agents.pending_bulk",
+			"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
+			"target_sha256": "61718d7e7e9fc2e693797e6a8b90a9804d1deed8ea5df49c49008d997fe68d6b",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-17"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-17",
+					"result": "clean",
+					"instance": "b7e9a82a10f0",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/b7e9a82a10f0.json",
+					"receipt_sha256": "ade0f834f9b6d1ad7df3fcba5e8d2e4b98274b535f5c3627030cdf41296723ed",
+					"scope": "All five new pending approval batch controls and feedback messages."
+				}
+			],
+			"status": "audited"
 		}
 	]
 }
