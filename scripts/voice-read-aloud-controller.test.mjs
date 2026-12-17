@@ -425,6 +425,47 @@ test("Replay of a queued card plays it now, and the rest of the queue continues 
 	assert.equal(__x.runner, "idle");
 });
 
+test("a superseded Replay press does not put the older message over the newer one: p2 never speaks over p3", async () => {
+	reset();
+	await __x.readAloud(S, "p1");
+	await __x.readAloud(S, "p2");
+	await __x.readAloud(S, "p3");
+	await flush();
+	started();
+	await wait();
+	// p2 and p3 are queued; pressing Replay on p2 then p3 leaves both voice.text
+	// asks out, and the older press's answer lands first (its epoch superseded).
+	let releaseP2;
+	let releaseP3;
+	gates.p2 = new Promise((resolve) => {
+		releaseP2 = resolve;
+	});
+	gates.p3 = new Promise((resolve) => {
+		releaseP3 = resolve;
+	});
+	const press2 = pressReplay(S, "p2");
+	await flush();
+	const press3 = pressReplay(S, "p3");
+	await flush();
+	releaseP2();
+	await wait();
+	releaseP3();
+	await wait();
+	await Promise.all([press2, press3]);
+	assert.deepEqual(
+		speakCalls,
+		["T:p1", "T:p3"],
+		"p2's refused press leaves p3's runner alone; p2 never speaks over p3",
+	);
+	assert.equal(state().spoken.p2, undefined, "p2 was never spoken");
+	assert.equal(state().lastSpoken.messageId, "p3");
+	assert.deepEqual(
+		state().queue.map((q) => q.messageId),
+		["p2"],
+		"p2 still waits its turn",
+	);
+});
+
 test("pause stops the runner and clears the queue; waiting messages read Not played", async () => {
 	reset();
 	await __x.readAloud(S, "g1");

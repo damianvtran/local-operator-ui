@@ -294,6 +294,33 @@ export function replyCutNote(
 }
 
 /**
+ * HOW MANY CHARACTERS OF THE REPLAYED WORDS AN ACCESSIBLE NAME QUOTES (the
+ * approved prototype's `short(text, 48)`).
+ */
+const REPLAY_WHAT_CHARS = 48;
+/** One line, one space between words: an accessible name is a single string. */
+const REPLAY_WHAT_SPACE = /\s+/g;
+/** Closing full stops (and spaces) dropped so the name's ". " join never doubles. */
+const REPLAY_WHAT_TRAIL = /[\.\s]+$/;
+
+/**
+ * THE WORDS A REPLAY CONTROL QUOTES IN ITS ACCESSIBLE NAME: the spoken text on
+ * one line, cut to ~48 characters with an ellipsis, and with its closing full
+ * stops dropped so the name's own ". " between notes never reads as a double
+ * period ("...afterwards.. Stops the one now speaking").
+ */
+export function replayWhat(text: string | undefined): string {
+	const flat = (text ?? "").replace(REPLAY_WHAT_SPACE, " ").trim();
+	if (flat.length <= REPLAY_WHAT_CHARS)
+		return flat.replace(REPLAY_WHAT_TRAIL, "");
+	const cut = flat
+		.slice(0, REPLAY_WHAT_CHARS - 1)
+		.trimEnd()
+		.replace(REPLAY_WHAT_TRAIL, "");
+	return `${cut}…`;
+}
+
+/**
  * WHETHER THE FALLBACK FOOTNOTE SHOWS AT ALL: any reply the server spoke from
  * its own text has no summary card to carry Replay, so its footnote does -
  * whatever this conversation's voice state, because voice off shows the inert

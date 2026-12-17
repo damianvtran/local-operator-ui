@@ -458,9 +458,11 @@ export const QueuedBehindOne: Story = {
 	// Second of three, waiting behind the one playing: "Up next · 2 of 3".
 	play: async ({ canvasElement }) => {
 		await expectBlock(canvasElement, "queued", true);
+		// Scope to the queued block: the transcript has other empty <output> live
+		// regions earlier in the DOM (the loading indicator and file cards).
 		await expect(
 			canvasElement
-				.querySelector("output")
+				.querySelector('[data-spoken-summary="queued"] output')
 				?.textContent?.includes("Up next · 2 of 3"),
 		).toBe(true);
 	},
@@ -471,9 +473,11 @@ export const NotPlayed: Story = {
 	// Dropped before it was spoken (the person typed or spoke): "Not played".
 	play: async ({ canvasElement }) => {
 		await expectBlock(canvasElement, "skipped", true);
+		// Same scoping as QueuedBehindOne: the block's own <output>, not the first
+		// empty one the transcript draws.
 		await expect(
 			canvasElement
-				.querySelector("output")
+				.querySelector('[data-spoken-summary="skipped"] output')
 				?.textContent?.includes("Not played"),
 		).toBe(true);
 	},

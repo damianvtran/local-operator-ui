@@ -35,6 +35,7 @@ import {
 	type SpokenBlockTone,
 	replayFactsOf,
 	replayOffer,
+	replayWhat,
 	replyNote,
 	spokenBlockView,
 	spokenFactsOf,
@@ -149,11 +150,12 @@ const ReplayButton: FC<{
 	/*
 	 * THE ACCESSIBLE NAME SAYS WHAT IT REPLAYS, AND WHETHER IT STOPS THE ONE NOW
 	 * SPEAKING: in a list of identical "Replay" buttons a screen reader needs the
-	 * words; the prototype's own label (`replay spoken summary: <text>. Stops the
-	 * one now speaking`).
+	 * words. The quote is cut to ~48 characters as the prototype's own label was
+	 * (`short(text, 48)`), and its closing full stops are dropped so the notes'
+	 * ". " join never reads as a double period.
 	 */
 	const label = [
-		what ? `${t(word)}: ${what}` : t(word),
+		what ? `${t(word)}: ${replayWhat(what)}` : t(word),
 		stopsCurrent ? t("ui.chat.voice.replay_stops_current") : "",
 		voiceOff ? t("ui.chat.voice.replay_voice_off") : "",
 	]
@@ -285,6 +287,14 @@ export const SpokenReplyNote: FC<{
 	useI18nLocale();
 	const { entry, stopsCurrent } = useSpokenFacts(sessionId, messageId);
 	const offer = useReplayOffer(sessionId);
+	// What the rig actually said for this reply, when this window still holds
+	// it; the reply's text is the fallback (an older server, a reloaded window).
+	const spokenText = useVoiceStore((s) =>
+		s.lastSpoken?.sessionId === sessionId &&
+		s.lastSpoken?.messageId === messageId
+			? s.lastSpoken.text
+			: undefined,
+	);
 	const note = replyNote(entry);
 	if (!note) return null;
 	return (
@@ -312,7 +322,7 @@ export const SpokenReplyNote: FC<{
 					icon={offer.word}
 					isSmallView={isSmallView}
 					disabled={offer.disabled}
-					what={what}
+					what={spokenText ?? what}
 					stopsCurrent={stopsCurrent}
 					voiceOff={offer.voiceOff}
 				/>

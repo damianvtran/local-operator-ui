@@ -1996,6 +1996,10 @@ test("SWITCH: with the switch off the wave button does not render", async () => 
 /* -------------------------------------------------------------------------- */
 
 const SUMMARY_TEXT = "Use SessionStart: it runs at the start of every session.";
+/* The barge-in label's notes join check (Replay label D3). */
+const STOPS_CURRENT = /Stops the one now speaking/;
+const DOUBLE_PERIOD = /\.\./;
+const ELLIPSIS_THEN_STOPS = /…\. Stops the one now speaking$/;
 const REPLY_FULL = "Hook · When it runs\nSessionStart · At the start";
 const MSG = "msg-7";
 
@@ -2026,7 +2030,15 @@ test("History: a summary row shows the summary, a link to the full reply and Rep
 	assert.doesNotMatch(row.textContent, /Hook · When it runs/);
 	const link = row.querySelector("[data-voice-story-link]");
 	assert.equal(link.textContent.trim(), "Full reply in chat ↑");
-	assert.ok(row.querySelector("[data-voice-story-replay]"));
+	const rowReplay = row.querySelector("[data-voice-story-replay]");
+	assert.ok(rowReplay);
+	// Replay comes FIRST, then the link (design D2 / approved prototype).
+	assert.equal(
+		rowReplay.compareDocumentPosition(link) &
+			window.Node.DOCUMENT_POSITION_FOLLOWING,
+		window.Node.DOCUMENT_POSITION_FOLLOWING,
+		"Replay is before the link",
+	);
 	assert.equal(Boolean(row.querySelector("[data-voice-story-cut]")), false);
 
 	// The link asks the transcript to show THIS message, once per press.
@@ -2834,6 +2846,9 @@ test("every Replay names what it replays: the card, the History row, the strip a
 	const row = entry.history();
 	const strip = entry.strip();
 	const spoken = `${SUMMARY_TEXT}`;
+	// What the label quotes: ~48 chars with an ellipsis (design D3, prototype `short(text,48)`).
+	const quoted = "Use SessionStart: it runs at the start of every…";
+	assert.equal(quoted.length, 48);
 	// `mountBlock` replaces the strip's root, so the row and strip resolve first.
 	let block = await mountBlock();
 	const card = block.querySelector("[data-spoken-control]");
@@ -2846,22 +2861,46 @@ test("every Replay names what it replays: the card, the History row, the strip a
 		assert.notEqual(control.getAttribute("aria-label"), "Replay", where);
 	// A summary card and the History summary row carry the same words: the spoken
 	// summary, prefixed as the card already did (its existing label pattern).
-	assert.equal(card.getAttribute("aria-label"), `Replay: ${spoken}`);
-	assert.equal(row.getAttribute("aria-label"), `Replay: ${spoken}`);
+	assert.equal(card.getAttribute("aria-label"), `Replay: ${quoted}`);
+	assert.equal(row.getAttribute("aria-label"), `Replay: ${quoted}`);
 	// The strip replays the last spoken message, whose words are those.
-	assert.match(strip.getAttribute("aria-label"), /^Replay: /);
+	assert.equal(strip.getAttribute("aria-label"), `Replay: ${quoted}`);
 	// The reply footnote names the reply it replays; its note is the reply's own
-	// label key (not the summary's).
+	// label key (not the summary's). The spoken text from the store is quoted.
 	await act(async () => spokenFrom("reply", { truncated: false }));
 	block = await mountBlock();
 	const footnote = window.document.querySelector(
 		"[data-spoken-reply-note] [data-spoken-control]",
 	);
-	assert.equal(footnote.getAttribute("aria-label"), `Replay: ${SUMMARY_TEXT}`);
+	assert.equal(footnote.getAttribute("aria-label"), `Replay: ${quoted}`);
 	assert.match(
 		window.document.querySelector("[data-spoken-reply-note]").textContent,
 		/Spoken aloud/,
 	);
+	assert.ok(spoken.length > quoted.length, "the label really is truncated");
+});
+
+test("a Replay label's notes join with ONE period: a quoted text ending in a full stop never makes a double period", async () => {
+	await voiceReady();
+	await spokenEarlier();
+	// Another message plays now, so this press is a barge-in and carries the
+	// stops-current note after the quoted summary.
+	await act(async () => {
+		useVoiceStore.getState().setActivity("speaking");
+		useVoiceStore.setState({
+			lastSpoken: {
+				...useVoiceStore.getState().lastSpoken,
+				messageId: "other-msg",
+			},
+		});
+	});
+	const block = await mountBlock();
+	const label = block
+		.querySelector("[data-spoken-control]")
+		.getAttribute("aria-label");
+	assert.match(label, STOPS_CURRENT);
+	assert.doesNotMatch(label, DOUBLE_PERIOD);
+	assert.match(label, ELLIPSIS_THEN_STOPS);
 });
 
 test("m2/U4: Replay keeps its focus when pressed, and the block's label is one polite live region", async () => {

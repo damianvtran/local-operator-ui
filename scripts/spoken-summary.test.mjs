@@ -15,7 +15,7 @@ const bundle = await build({
 	stdin: {
 		contents: `
 			export { splitSpokenSummary } from "./src/renderer/src/features/voice/spoken-summary";
-			export { spokenBlockView, spokenFactsOf, replyCutNote, replayOffer, replayFactsOf } from "./src/renderer/src/features/voice/spoken-summary-model";
+			export { spokenBlockView, spokenFactsOf, replyCutNote, replayOffer, replayFactsOf, replayWhat } from "./src/renderer/src/features/voice/spoken-summary-model";
 			export { useVoiceStore } from "./src/renderer/src/features/voice/voice-store";
 		`,
 		resolveDir: process.cwd(),
@@ -32,6 +32,7 @@ const {
 	replyCutNote,
 	replayOffer,
 	replayFactsOf,
+	replayWhat,
 	useVoiceStore,
 } = await import(
 	`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`
@@ -502,6 +503,19 @@ test("replay facts: voice here, voice off when no holder, paused and muted from 
 	assert.equal(replayFactsOf(state, undefined).voiceHere, false);
 	assert.equal(read({ rig: { rig: "ready", paused: true } }).paused, true);
 	assert.equal(read({ rig: { rig: "ready", muted: true } }).muted, true);
+});
+
+test("replayWhat: quotes ~48 chars with an ellipsis and drops a closing full stop", () => {
+	assert.equal(replayWhat(undefined), "");
+	assert.equal(replayWhat("Spoken aloud."), "Spoken aloud");
+	assert.equal(replayWhat("one\n\n two"), "one two");
+	const long = "x".repeat(60);
+	assert.equal(replayWhat(long).length, 48);
+	assert.equal(replayWhat(long).endsWith("…"), true);
+	assert.equal(replayWhat("x".repeat(48)).length, 48);
+	// A full stop or space at the cut is dropped before the ellipsis: no "…. ".
+	assert.equal(replayWhat(`${"a".repeat(46)} bc`), `${"a".repeat(46)}…`);
+	assert.equal(replayWhat(`${"a".repeat(46)}. bc`), `${"a".repeat(46)}…`);
 });
 
 test("block state: streaming says 'to be spoken' only when an answer is owed", () => {

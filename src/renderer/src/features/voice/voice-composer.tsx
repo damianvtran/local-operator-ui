@@ -78,6 +78,7 @@ import {
 	startQwenRig,
 } from "./qwen-voice-controller";
 import { useReplayOffer } from "./spoken-summary-block";
+import { replayWhat } from "./spoken-summary-model";
 import { controlVoice, useVoiceCapability } from "./use-voice-status";
 import {
 	type VoiceExchangeError,
@@ -835,20 +836,7 @@ const SummaryRowControls: FC<{
 		// row pushed Replay past the History's edge at the 393px dock (QA r2 Q-5:
 		// vi +34px, fr +5px). Wrapping keeps the whole link readable.
 		<span className="mt-1 flex flex-wrap items-center gap-x-1 text-meta">
-			{link && (
-				<Button
-					type="button"
-					variant="link"
-					size="sm"
-					data-voice-story-link=""
-					onClick={() =>
-						useVoiceStore.getState().requestReveal(sessionId, messageId)
-					}
-					className="h-6 px-0 text-meta"
-				>
-					{t("ui.chat.voice.full_reply_link")}
-				</Button>
-			)}
+			{/* Replay first, then the link: the approved prototype's row order. */}
 			{replay && (
 				<Button
 					type="button"
@@ -860,7 +848,7 @@ const SummaryRowControls: FC<{
 							replay.word === "play"
 								? "ui.chat.voice.play"
 								: "ui.chat.voice.replay",
-						)}${what ? `: ${what}` : ""}`,
+						)}${what ? `: ${replayWhat(what)}` : ""}`,
 						stopsCurrent ? t("ui.chat.voice.replay_stops_current") : "",
 					]
 						.filter(Boolean)
@@ -885,6 +873,20 @@ const SummaryRowControls: FC<{
 					) : (
 						<RotateCcw aria-hidden="true" />
 					)}
+				</Button>
+			)}
+			{link && (
+				<Button
+					type="button"
+					variant="link"
+					size="sm"
+					data-voice-story-link=""
+					onClick={() =>
+						useVoiceStore.getState().requestReveal(sessionId, messageId)
+					}
+					className="h-6 px-0 text-meta"
+				>
+					{t("ui.chat.voice.full_reply_link")}
 				</Button>
 			)}
 		</span>
@@ -1517,7 +1519,7 @@ export const VoiceComposerStrip: FC<VoiceComposerStripProps> = memo(
 									replay.word === "play"
 										? "ui.chat.voice.play"
 										: "ui.chat.voice.replay",
-								)}${lastSpoken?.sessionId === sessionId && lastSpoken.text ? `: ${lastSpoken.text}` : ""}`,
+								)}${lastSpoken?.sessionId === sessionId && lastSpoken.text ? `: ${replayWhat(lastSpoken.text)}` : ""}`,
 								replay.voiceOff
 									? t("ui.chat.voice.replay_voice_off")
 									: playingId !== null && playingId !== view.replay

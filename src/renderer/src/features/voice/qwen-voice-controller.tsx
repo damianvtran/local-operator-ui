@@ -1315,6 +1315,8 @@ export async function pressReplay(
 	if (!offerNow()) return;
 	replayPressClaimed = true;
 	let speaking: Promise<boolean>;
+	// The press's own epoch, for putting the runner back only while it still owns it.
+	let pressEpoch: number | null = null;
 	// What the runner was doing before the press, to put back on a refusal.
 	let previousRunner: "idle" | "starting" | "playing" = "idle";
 	let playingId: string | null = null;
@@ -1352,12 +1354,17 @@ export async function pressReplay(
 		previousRunner = runner;
 		runnerEpoch++;
 		const epoch = runnerEpoch;
+		pressEpoch = epoch;
 		setRunner("starting");
 		try {
 			speaking = replaySpoken(sessionId, messageId, epoch);
 		} catch (error) {
-			if (previousRunner === "playing") setRunner("playing");
-			else setRunner("idle");
+			// A LATER PRESS OWNS THE RUNNER NOW: restoring over it would point the
+			// runner at an audio this press no longer owns.
+			if (epoch === runnerEpoch) {
+				if (previousRunner === "playing") setRunner("playing");
+				else setRunner("idle");
+			}
 			throw error;
 		}
 	} finally {
@@ -1381,10 +1388,13 @@ export async function pressReplay(
 	/*
 	 * REFUSED (or nothing to say): NOTHING WAS STOPPED - BYOK refuses before it
 	 * cuts the old audio - so the runner goes back to what it was doing and the
-	 * queue does not advance over audio that was never replaced. A clear or a
-	 * stop that took over meanwhile leaves the runner where it is.
+	 * queue does not advance over audio that was never replaced. A clear, a stop or
+	 * a LATER PRESS that took over meanwhile leaves the runner where it is: this
+	 * press's epoch is no longer `runnerEpoch`, and restoring here put the older
+	 * message back on the runner over the newer press's start.
 	 */
-	if (runner === "starting") setRunner(previousRunner);
+	if (pressEpoch === runnerEpoch && runner === "starting")
+		setRunner(previousRunner);
 }
 
 /**
