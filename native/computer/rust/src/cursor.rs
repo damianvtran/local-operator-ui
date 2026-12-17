@@ -15,6 +15,60 @@ use crate::lease::now_unix_s;
 use crate::protocol::{CursorMode, CursorOverlaySnapshot, CursorStateParams};
 
 const MAX_HISTORY_ENTRIES: usize = 64;
+
+/// Presentation only. Always resolved from a policy-checked window, never
+/// from coordinates, foreground focus, or caller-supplied scope alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CursorAnchor {
+    pub window_id: String,
+    pub pid: u32,
+    pub desktop: bool,
+    /// UIA screen coordinates are valid only in the client rect that
+    /// enclosed the verified element. Never relocate a receipt on resize.
+    pub(crate) control_pane: Option<[i32; 4]>,
+}
+
+#[derive(Default)]
+pub(crate) struct Presentation {
+    pub desktop: bool,
+    pub label: Option<String>,
+}
+
+impl Presentation {
+    pub fn from_headers(headers: &hyper::HeaderMap) -> Self {
+        use base64::Engine;
+        let single = |name| {
+            let mut values = headers.get_all(name).iter();
+            let first = values.next()?.to_str().ok()?;
+            values.next().is_none().then_some(first)
+        };
+        // Mirror Swift's publicLabel limit: canonical UTF-8 base64, 80
+        // scalars / 320 bytes, no control, format or newline characters.
+        let label = single("x-lop-cursor-intent").and_then(|encoded| {
+            if encoded.len() > 320_usize.div_ceil(3) * 4 {
+                return None;
+            }
+            let data = base64::engine::general_purpose::STANDARD.decode(encoded).ok()?;
+            let text = std::str::from_utf8(&data).ok()?;
+            if text.len() > 320
+                || text.chars().count() > 80
+                || text.chars().any(|c| {
+                    c.is_control()
+                        || matches!(c as u32,
+                    0xad | 0x600..=0x605 | 0x61c | 0x6dd | 0x70f | 0x890..=0x891 | 0x8e2 |
+                    0x180e | 0x200b..=0x200f | 0x2028..=0x202e | 0x2060..=0x206f | 0xfeff |
+                    0xfff9..=0xfffb | 0x110bd | 0x110cd | 0x13430..=0x1343f | 0x1bca0..=0x1bca3 |
+                    0x1d173..=0x1d17a | 0xe0001 | 0xe0020..=0xe007f)
+                })
+            {
+                return None;
+            }
+            let text = text.trim();
+            (!text.is_empty()).then(|| text.to_owned())
+        });
+        Self { desktop: single("x-lop-cursor-scope") == Some("desktop"), label }
+    }
+}
 /// Default auto-hide TTL applied whenever a non-`hidden` cursor state omits `ttl_ms`.
 pub const DEFAULT_CURSOR_TTL_MS: u64 = 4_000;
 
@@ -25,6 +79,12 @@ pub trait CursorOverlayController: Send + Sync {
     /// overlay renderer (such as Linux) so `/cursor/state` reports `supported: false, visible: false`.
     fn supports_visual_overlay(&self) -> bool {
         true
+    }
+
+    /// A real desktop renderer cannot place an unbound manual /cursor/state
+    /// request safely. The headless protocol simulator has no such window.
+    fn needs_window_anchor(&self) -> bool {
+        false
     }
 
     fn apply_snapshot(&self, snapshot: &CursorOverlaySnapshot);
@@ -66,6 +126,7 @@ struct InnerCursorState {
 impl InnerCursorState {
     fn hidden_snapshot(now: f64) -> CursorOverlaySnapshot {
         CursorOverlaySnapshot {
+            anchor: None,
             mode: CursorMode::Hidden,
             visible: false,
             x: None,
@@ -188,6 +249,24 @@ impl CursorOverlayState {
     }
 
     pub fn apply(&self, params: CursorStateParams) -> CursorOverlaySnapshot {
+        self.apply_at(params, None)
+    }
+
+    pub(crate) fn apply_at(
+        &self,
+        params: CursorStateParams,
+        anchor: Option<CursorAnchor>,
+    ) -> CursorOverlaySnapshot {
+        self.apply_tracked(params, anchor).0
+    }
+
+    // Return the generation allocated under the same lock as publication;
+    // a separate generation() call could pick up a replacement cue.
+    pub(crate) fn apply_tracked(
+        &self,
+        params: CursorStateParams,
+        anchor: Option<CursorAnchor>,
+    ) -> (CursorOverlaySnapshot, u64) {
         let now = now_unix_s();
         let supported = self.is_supported();
         let active = params.mode != CursorMode::Hidden;
@@ -200,9 +279,11 @@ impl CursorOverlayState {
         } else {
             None
         };
-        let visible = active && supported;
+        let visible =
+            active && supported && (anchor.is_some() || !self.shared.controller.needs_window_anchor());
         let snapshot = if active {
             CursorOverlaySnapshot {
+                anchor,
                 mode: params.mode,
                 visible,
                 x: params.x,
@@ -253,7 +334,7 @@ impl CursorOverlayState {
             }
         }
 
-        snapshot
+        (snapshot, generation)
     }
 
     pub fn expire_if_generation(&self, expected_gen: u64) -> bool {
@@ -269,6 +350,12 @@ impl CursorOverlayState {
             label: None,
             ttl_ms: None,
         })
+    }
+
+    /// A passive observation that finishes after a newer cue or a human
+    /// takeover must not put the old cue back on screen.
+    pub(crate) fn generation(&self) -> u64 {
+        self.shared.inner.lock().unwrap().generation
     }
 
     pub fn snapshot(&self) -> CursorOverlaySnapshot {
@@ -330,206 +417,46 @@ pub fn create_default_cursor_controller() -> Arc<dyn CursorOverlayController> {
     }
 }
 
-/// Win32 layered, non-activating, click-through overlay window abstraction.
-///
-/// Uses ONLY the already-linked `windows` Win32 bindings with
-/// `WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`
-/// so pointer events pass straight through to the target app and focus never moves.
-#[cfg(target_os = "windows")]
-mod win32_overlay {
-    use std::mem::size_of;
-    use std::sync::{mpsc, Mutex};
-    use std::thread;
-
-    use windows::core::PCWSTR;
-    use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
-    use windows::Win32::Graphics::Gdi::{
-        BeginPaint, CreatePen, CreateRoundRectRgn, CreateSolidBrush, DeleteObject, Ellipse,
-        EndPaint, InvalidateRect, SelectObject, SetWindowRgn, PAINTSTRUCT, PS_SOLID,
-    };
-    use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, PostMessageW,
-        RegisterClassExW, SetLayeredWindowAttributes, SetWindowPos, TranslateMessage, HWND_TOPMOST,
-        LWA_ALPHA, MSG, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
-        WM_APP, WM_DESTROY, WM_PAINT, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-        WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
-    };
-
-    use super::CursorOverlayController;
-    use crate::protocol::{CursorMode, CursorOverlaySnapshot};
-
-    const OVERLAY_SIZE: i32 = 36;
-    const WM_CURSOR_UPDATE: u32 = WM_APP + 21;
-
-    struct Win32OverlaySlot {
-        hwnd: isize,
+/// A positional acknowledgement is not a window status indicator. Never
+/// synthesize a click at the corner, or replay it after a pane move/resize.
+#[cfg(any(target_os = "windows", test))]
+fn cue_origin(snap: &CursorOverlaySnapshot, pane: [i32; 4], size: i32) -> Option<(i32, i32)> {
+    let anchor = snap.anchor.as_ref()?;
+    if anchor.control_pane.is_some_and(|expected| expected != pane) {
+        return None;
     }
-
-    pub struct Win32CursorOverlayController {
-        slot: Mutex<Option<Win32OverlaySlot>>,
-    }
-
-    impl Win32CursorOverlayController {
-        pub fn new() -> Self {
-            Self {
-                slot: Mutex::new(None),
-            }
+    match (snap.x, snap.y) {
+        (Some(x), Some(y)) if x.is_finite() && y.is_finite() => Some((
+            (x.round() as i32).checked_sub(size / 2)?,
+            (y.round() as i32).checked_sub(size / 2)?,
+        )),
+        (None, None) if !matches!(snap.mode, CursorMode::Click | CursorMode::DoubleClick) => {
+            Some((pane[0], pane[1]))
         }
-
-        fn ensure_window(&self) -> Option<isize> {
-            let mut guard = self.slot.lock().ok()?;
-            if let Some(ref existing) = *guard {
-                return Some(existing.hwnd);
-            }
-            let (tx, rx) = mpsc::channel::<Option<isize>>();
-            let spawned = thread::Builder::new()
-                .name("lo-computer-cursor-overlay".to_string())
-                .spawn(move || run_overlay_thread(tx));
-            if spawned.is_err() {
-                return None;
-            }
-            let hwnd = rx.recv().ok().flatten()?;
-            *guard = Some(Win32OverlaySlot { hwnd });
-            Some(hwnd)
-        }
-    }
-
-    impl CursorOverlayController for Win32CursorOverlayController {
-        fn supports_visual_overlay(&self) -> bool {
-            true
-        }
-
-        fn hide(&self) {
-            if let Ok(guard) = self.slot.lock() {
-                if let Some(ref existing) = *guard {
-                    unsafe {
-                        let _ = SetWindowPos(
-                            HWND(existing.hwnd as *mut _),
-                            HWND_TOPMOST,
-                            0,
-                            0,
-                            0,
-                            0,
-                            SWP_NOACTIVATE | SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE,
-                        );
-                    }
-                }
-            }
-        }
-
-        fn apply_snapshot(&self, snapshot: &CursorOverlaySnapshot) {
-            if !snapshot.visible || snapshot.mode == CursorMode::Hidden {
-                self.hide();
-                return;
-            }
-
-            let Some(hwnd_raw) = self.ensure_window() else {
-                return;
-            };
-            let x = snapshot.x.unwrap_or(0.0).round() as i32 - OVERLAY_SIZE / 2;
-            let y = snapshot.y.unwrap_or(0.0).round() as i32 - OVERLAY_SIZE / 2;
-            unsafe {
-                let hwnd = HWND(hwnd_raw as *mut _);
-                let _ = SetWindowPos(
-                    hwnd,
-                    HWND_TOPMOST,
-                    x,
-                    y,
-                    OVERLAY_SIZE,
-                    OVERLAY_SIZE,
-                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
-                );
-                let _ = PostMessageW(hwnd, WM_CURSOR_UPDATE, WPARAM(0), LPARAM(0));
-            }
-        }
-    }
-
-    fn to_wide(s: &str) -> Vec<u16> {
-        s.encode_utf16().chain(std::iter::once(0)).collect()
-    }
-
-    fn run_overlay_thread(ready_tx: mpsc::Sender<Option<isize>>) {
-        unsafe {
-            let class_name = to_wide("LocalOperatorComputerCursorOverlay");
-            let wc = WNDCLASSEXW {
-                cbSize: size_of::<WNDCLASSEXW>() as u32,
-                lpfnWndProc: Some(overlay_wnd_proc),
-                lpszClassName: PCWSTR(class_name.as_ptr()),
-                ..Default::default()
-            };
-            RegisterClassExW(&wc);
-
-            let title = to_wide("Local Operator Cursor");
-            let ex_style = WS_EX_TRANSPARENT
-                | WS_EX_LAYERED
-                | WS_EX_TOPMOST
-                | WS_EX_NOACTIVATE
-                | WS_EX_TOOLWINDOW;
-            let hwnd = match CreateWindowExW(
-                ex_style,
-                PCWSTR(class_name.as_ptr()),
-                PCWSTR(title.as_ptr()),
-                WS_POPUP,
-                0,
-                0,
-                OVERLAY_SIZE,
-                OVERLAY_SIZE,
-                None,
-                None,
-                None,
-                None,
-            ) {
-                Ok(h) => h,
-                Err(_) => {
-                    let _ = ready_tx.send(None);
-                    return;
-                }
-            };
-
-            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 215, LWA_ALPHA);
-            let rgn = CreateRoundRectRgn(0, 0, OVERLAY_SIZE + 1, OVERLAY_SIZE + 1, OVERLAY_SIZE, OVERLAY_SIZE);
-            let _ = SetWindowRgn(hwnd, rgn, true);
-            let _ = ready_tx.send(Some(hwnd.0 as isize));
-
-            let mut msg = MSG::default();
-            while GetMessageW(&mut msg, None, 0, 0).into() {
-                let _ = TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
-        }
-    }
-
-    unsafe extern "system" fn overlay_wnd_proc(
-        hwnd: HWND,
-        msg: u32,
-        wparam: WPARAM,
-        lparam: LPARAM,
-    ) -> LRESULT {
-        match msg {
-            WM_CURSOR_UPDATE => {
-                let _ = InvalidateRect(hwnd, None, true);
-                LRESULT(0)
-            }
-            WM_PAINT => {
-                let mut ps = PAINTSTRUCT::default();
-                let hdc = BeginPaint(hwnd, &mut ps);
-                let brush = CreateSolidBrush(COLORREF(0x005B_C236));
-                let pen = CreatePen(PS_SOLID, 2, COLORREF(0x00FF_FFFF));
-                let old_brush = SelectObject(hdc, brush);
-                let old_pen = SelectObject(hdc, pen);
-                let _ = Ellipse(hdc, 4, 4, OVERLAY_SIZE - 4, OVERLAY_SIZE - 4);
-                SelectObject(hdc, old_brush);
-                SelectObject(hdc, old_pen);
-                let _ = DeleteObject(brush);
-                let _ = DeleteObject(pen);
-                let _ = EndPaint(hwnd, &ps);
-                LRESULT(0)
-            }
-            WM_DESTROY => LRESULT(0),
-            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
-        }
+        _ => None,
     }
 }
+
+/// Coverage can come from the label alone. Only try a narrower shape at
+/// the identical verified point; a hidden marker is never relocated.
+#[cfg(any(target_os = "windows", test))]
+fn fit_cue<T>(
+    snap: &CursorOverlaySnapshot,
+    width: i32,
+    marker: i32,
+    mut place: impl FnMut(i32) -> Option<T>,
+) -> Option<(i32, T)> {
+    if let Some(position) = place(width) {
+        return Some((width, position));
+    }
+    if width > marker && snap.x.is_some() {
+        return place(marker).map(|position| (marker, position));
+    }
+    None
+}
+
+#[cfg(target_os = "windows")]
+mod win32_overlay;
 
 /// Lightweight Linux cursor overlay controller abstraction.
 ///
@@ -578,6 +505,34 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
+
+    #[test]
+    fn positional_cue_requires_a_real_point_and_the_same_client_pane() {
+        let pane = [40, 60, 600, 400];
+        let mut snap = InnerCursorState::hidden_snapshot(0.);
+        snap.mode = CursorMode::Click;
+        snap.anchor = Some(CursorAnchor {
+            window_id: "0x11".into(), pid: 4242, desktop: false, control_pane: Some(pane),
+        });
+        assert_eq!(cue_origin(&snap, pane, 36), None);
+        snap.x = Some(200.);
+        snap.y = Some(150.);
+        assert_eq!(cue_origin(&snap, pane, 36), Some((182, 132)));
+        // The old point still fits, but no longer names the same content.
+        assert_eq!(cue_origin(&snap, [140, 60, 700, 400], 36), None);
+        assert_eq!(cue_origin(&snap, [40, 60, 550, 400], 36), None);
+
+        // With a sibling starting at x=350 the 136px label crosses the
+        // divider, but the marker is exposed. At x=310 the point is covered.
+        snap.x = Some(310.);
+        let fit = |divider| fit_cue(&snap, 136, 36, |width| {
+            let (x, _) = cue_origin(&snap, pane, 36)?;
+            (x + width <= divider).then_some(x)
+        });
+        assert_eq!(fit(450), Some((136, 292)));
+        assert_eq!(fit(350), Some((36, 292)));
+        assert_eq!(fit(310), None);
+    }
 
     struct RecordingCursorController {
         supported: bool,

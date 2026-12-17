@@ -96,3 +96,23 @@
 "perm.guide.accessibility" = "打开“系统设置”→“隐私与安全”→“%@”，开启Local Operator Computer。如果列表中没有这个应用，将它拖入列表。";
 "perm.guide.screen_recording" = "打开“系统设置”→“隐私与安全”→“录屏与系统录音”，将Local Operator Computer拖入列表、开启它，并仅允许Local Operator Computer重启。";
 "perm.guide.microphone" = "系统提示时允许访问麦克风，或在“系统设置”→“隐私与安全”→“麦克风”中启用Local Operator Computer。";
+
+/* Agent cursor. Generic public intent only; never include input text, key names or window titles. */
+"cursor.launch" = "正在打开应用";
+"cursor.focus" = "正在切换应用";
+"cursor.observe" = "正在读取窗口";
+"cursor.click" = "正在单击";
+"cursor.double_click" = "正在双击";
+"cursor.scroll" = "正在滚动";
+"cursor.drag" = "正在拖动";
+"cursor.type" = "正在输入";
+"cursor.paste" = "正在粘贴";
+"cursor.key" = "正在按键";
+"cursor.wait" = "正在等待";
+"cursor.press" = "正在按下控件";
+"cursor.show_menu" = "正在打开菜单";
+"cursor.set_value" = "正在设置值";
+"cursor.focus_element" = "正在聚焦控件";
+"cursor.raise" = "正在将窗口置于最前";
+/* %1$@ is the app's display name, %2$@ is the public intent. */
+"cursor.app_intent" = "%1$@ · %2$@";

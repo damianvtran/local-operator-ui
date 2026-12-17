@@ -1,0 +1,84 @@
+{
+	"schema": 1,
+	"locale": "mul",
+	"namespace": "native.cursor",
+	"date": "2026-12-17",
+	"auditor": "i18n-auditor",
+	"model": "openai/gpt-6.3-astra",
+	"fallback": null,
+	"session": "a51c5388f022",
+	"independent": true,
+	"status": "passed",
+	"result": "clean",
+	"scope": "Native macOS cursor copy only. 16 action hints and one app/intent format in each of seven target languages (119 entries). English is the control. No renderer catalogue or ledger rows.",
+	"initial_translation_revision": "9829cc058dd9a340ab92ffb347caadf91e83a7e5",
+	"urdu_remediation_revision": "3363c428c917437619bcd314401a1a7712917dc7",
+	"source": {
+		"path": "native/computer/macos/Resources/en.lproj/Localizable.strings",
+		"sha256": "2f844a43b4e11a118bfcd13ab437a454f858f9750e0107332cc8c271e08ff6e5",
+		"revision": "bedefb4474d18a71b55d653abf7d3733bbffe3e6"
+	},
+	"context": {
+		"path": "native/computer/macos/Resources/en.lproj/Localizable.strings",
+		"lines": [100, 118],
+		"sha256": "68735f27db495d898bcc2e91d78992c7e5acb45442e790cb385dc7441c7c596c",
+		"note": "Inline English comments, inclusive range including line endings. Working-tree inputs verified against the source revision."
+	},
+	"language_manifest": {
+		"path": "i18n/languages.json",
+		"sha256": "7fd056b916fc3d56ddf36991a09b29864ea0b0f825d938aead1ed165926f8d63"
+	},
+	"checks": [
+		"Parsed all eight native tables with plutil and checked raw key uniqueness, English parity, nonempty translations and exact %1$@ · %2$@ argument order. No ICU branches, markup or manual bidi controls.",
+		"Reviewed meaning, in-progress register, glossary and locale style. Only the Urdu drag value changed after the initial review. Rechecked it and the app/intent composition in all locales."
+	],
+	"resolved": [
+		{
+			"id": "UR-DRAG",
+			"locale": "ur",
+			"key": "cursor.drag",
+			"severity": "MAJOR",
+			"previous": "گھسیٹ رہا ہے",
+			"current": "ڈریگ کر رہا ہے",
+			"disposition": "The previous ascender exceeded the badge. The revised Urdu drag hint fits in the 22 pt native badge on recheck."
+		}
+	],
+	"findings": [],
+	"receipts": [
+		{
+			"locale": "fr",
+			"path": "i18n/receipts/a51c5388f022-native-cursor-fr.json",
+			"sha256": "21b5b5acf88d10e89ed029788a918075107790fe1bfe124b97ed3e442538e41c"
+		},
+		{
+			"locale": "es",
+			"path": "i18n/receipts/a51c5388f022-native-cursor-es.json",
+			"sha256": "dab06a1a542afe2ce680c9db900137297c4bae65ac424ab42131efc4ab0cdd5b"
+		},
+		{
+			"locale": "zh-CN",
+			"path": "i18n/receipts/a51c5388f022-native-cursor-zh-CN.json",
+			"sha256": "defc19b2c6a989a1db8011eb881a1bd296e150a96213af4820dbf3b054fa691f"
+		},
+		{
+			"locale": "ru",
+			"path": "i18n/receipts/a51c5388f022-native-cursor-ru.json",
+			"sha256": "f1ac57832be381024e0123ad03fc38382e4f9034fae2ad1776eb94ab11959332"
+		},
+		{
+			"locale": "vi",
+			"path": "i18n/receipts/a51c5388f022-native-cursor-vi.json",
+			"sha256": "1db2e9e14d798e2264161365c507f052db1273da6e5f72207805adf1830c9f41"
+		},
+		{
+			"locale": "ur",
+			"path": "i18n/receipts/a51c5388f022-native-cursor-ur.json",
+			"sha256": "30c86a8a68337474bac5a858aaf7f7db33f7f0c3b9904a2795c4409a26bfe4da"
+		},
+		{
+			"locale": "hi",
+			"path": "i18n/receipts/a51c5388f022-native-cursor-hi.json",
+			"sha256": "c3f6e7311fb2604286250e333d72fc5eaab80ec66a120bfbefd63f60f8db01a0"
+		}
+	]
+}

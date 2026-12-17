@@ -38,6 +38,15 @@ public struct AuthenticatedRequestContext: Sendable {
     public let workerId: String?
     public let leaseId: String?
     public let hasValidControlKey: Bool
+    /// Optional, public display copy for this call only. Never infer it from the request body.
+    public let cursorIntent: String?
+    public let cursorScope: CursorScope
+
+    // Only the separately authenticated direct HUD keeps its existing presentation.
+    // Claiming direct_ui in an ordinary tool envelope must never opt into it.
+    package var presentationScope: CursorScope {
+        invocationSource == .directUI && hasValidControlKey ? .desktop : cursorScope
+    }
 
     public init(
         requestId: String,
@@ -46,7 +55,9 @@ public struct AuthenticatedRequestContext: Sendable {
         turnId: String?,
         workerId: String?,
         leaseId: String?,
-        hasValidControlKey: Bool
+        hasValidControlKey: Bool,
+        cursorIntent: String? = nil,
+        cursorScope: CursorScope = .app
     ) {
         self.requestId = requestId
         self.invocationSource = invocationSource
@@ -55,6 +66,47 @@ public struct AuthenticatedRequestContext: Sendable {
         self.workerId = workerId
         self.leaseId = leaseId
         self.hasValidControlKey = hasValidControlKey
+        self.cursorIntent = cursorIntent
+        self.cursorScope = cursorScope
+    }
+}
+
+/// A desktop cue is opt-in, including on the first request of a multi-app task.
+/// Old clients, repeated headers and unknown values all stay window-local.
+enum CursorScopeHeader {
+    static let name = "x-lop-cursor-scope"
+
+    static func decode(_ header: String?, path: String, params: JSONValue) -> CursorScope {
+        guard header == "desktop", case .object(let fields) = params else { return .app }
+        switch path {
+        case "/act", "/batch", "/observe": return .desktop
+        case "/apps" where fields["operation"] == .string("launch") || fields["operation"] == .string("focus"):
+            return .desktop
+        case "/lease" where fields["operation"] == .string("acquire") && fields["mode"] == .string("input"):
+            return .desktop
+        default: return .app
+        }
+    }
+}
+
+/// Keep optional metadata out of the strict JSON envelope so older hosts still accept the action.
+/// Ambiguous, malformed or unsafe labels are *absent*, never a reason to retry an input operation.
+enum CursorIntentHeader {
+    static let name = "x-lop-cursor-intent"
+
+    static func decode(_ header: String?, path: String, params: JSONValue) -> String? {
+        switch path {
+        case "/act", "/batch", "/observe": break
+        case "/apps":
+            guard case .object(let fields) = params,
+                  fields["operation"] == .string("launch") || fields["operation"] == .string("focus") else { return nil }
+        default: return nil
+        }
+        guard let header, header.utf8.count <= ((320 + 2) / 3) * 4,
+              let data = Data(base64Encoded: header), data.count <= 320,
+              data.base64EncodedString() == header,
+              let label = String(data: data, encoding: .utf8) else { return nil }
+        return CursorFeedback.publicLabel(label)
     }
 }
 
@@ -711,6 +763,10 @@ public final class ComputerHTTPServer: @unchecked Sendable {
             let key = line[..<colonIdx].trimmingCharacters(in: .whitespaces).lowercased()
             let val = line[line.index(after: colonIdx)...].trimmingCharacters(in: .whitespaces)
             if headers[key] != nil {
+                if key == CursorIntentHeader.name || key == CursorScopeHeader.name {
+                    headers[key] = ""
+                    continue
+                }
                 // Reject duplicate auth/content-length headers to prevent smuggling.
                 if key == "content-length"
                     || key == ComputerProtocol.keyHeader.lowercased()
@@ -945,7 +1001,13 @@ public final class ComputerHTTPServer: @unchecked Sendable {
             turnId: headerEnvelope.turnId,
             workerId: headerEnvelope.workerId,
             leaseId: headerEnvelope.leaseId,
-            hasValidControlKey: hasValidControlKey
+            hasValidControlKey: hasValidControlKey,
+            cursorIntent: CursorIntentHeader.decode(
+                request.headers[CursorIntentHeader.name], path: request.path, params: headerEnvelope.params
+            ),
+            cursorScope: CursorScopeHeader.decode(
+                request.headers[CursorScopeHeader.name], path: request.path, params: headerEnvelope.params
+            )
         )
 
         // 7. Route endpoint and enforce private direct-control gate BEFORE calling handler.

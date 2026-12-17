@@ -32,6 +32,9 @@ pub struct MockBackend {
     pub secure_input_active: AtomicBool,
     pub fail_on_action_index: Mutex<Option<usize>>,
     pub executed_actions: Mutex<Vec<ResolvedAction>>,
+    /// Simulate an ownership/layout change *inside* a blocking provider call.
+    pub after_observe: Mutex<Option<fn(&Self)>>,
+    pub after_semantic: Mutex<Option<fn(&Self)>>,
     pub ax_nodes: Mutex<Vec<RawAxNode>>,
     /// The running apps this backend reports and resolves targets against.
     pub apps: Mutex<Vec<AppInfo>>,
@@ -52,6 +55,7 @@ pub struct MockBackend {
     pub direct_acks: Mutex<Vec<(String, bool, Option<String>, Option<String>)>>,
     pub lease_acquire_resets: AtomicUsize,
     pub cursor_supported: AtomicBool,
+    pub background_supported: AtomicBool,
     pub frame_native: (i64, i64),
     pub frame_model_visible: (i64, i64),
 }
@@ -74,6 +78,8 @@ impl MockBackend {
             secure_input_active: AtomicBool::new(false),
             fail_on_action_index: Mutex::new(None),
             executed_actions: Mutex::new(Vec::new()),
+            after_observe: Mutex::new(None),
+            after_semantic: Mutex::new(None),
             ax_nodes: Mutex::new(vec![
                 RawAxNode {
                     stable_key: "win_root".to_string(),
@@ -142,6 +148,7 @@ impl MockBackend {
             direct_acks: Mutex::new(Vec::new()),
             lease_acquire_resets: AtomicUsize::new(0),
             cursor_supported: AtomicBool::new(true),
+            background_supported: AtomicBool::new(false),
             frame_native: (1600, 1000),
             frame_model_visible: (800, 500),
         }
@@ -261,6 +268,9 @@ impl ComputerBackend for MockBackend {
             "hud".into(),
             "voice".into(),
         ];
+        if self.supports_background_ax() {
+            capabilities.push("background_ax".into());
+        }
         if self.cursor_supported.load(Ordering::SeqCst) {
             capabilities.push("cursor".into());
         }
@@ -325,6 +335,9 @@ impl ComputerBackend for MockBackend {
     ) -> Result<AxObservationRaw, BackendError> {
         self.target_calls.fetch_add(1, Ordering::SeqCst);
         let app = self.resolve(target)?;
+        if let Some(callback) = self.after_observe.lock().unwrap().take() {
+            callback(self);
+        }
         Ok(AxObservationRaw {
             nodes: self.ax_nodes.lock().unwrap().clone(),
             window_title: Self::window_title(&app, target),
@@ -392,6 +405,37 @@ impl ComputerBackend for MockBackend {
         }
         list.push(action.clone());
         Ok(json!({ "executed_index": idx }))
+    }
+
+    fn supports_background_ax(&self) -> bool {
+        self.background_supported.load(Ordering::SeqCst)
+    }
+
+    fn execute_background_action(
+        &self,
+        target: &Target,
+        _pid: u32,
+        action: &ResolvedAction,
+        check: crate::backend::BackgroundCheck,
+    ) -> crate::backend::SemanticResult {
+        check(crate::backend::GuardScope::Target)?;
+        let details = self.execute_action(target, action)?;
+        if let Some(callback) = self.after_semantic.lock().unwrap().take() {
+            callback(self);
+        }
+        let control = if let ResolvedAction::AxAction { stable_key: Some(key), .. } = action {
+            self.ax_nodes.lock().unwrap().iter()
+                .find(|n| n.stable_key == *key)
+                .and_then(|n| n.bounds.as_ref())
+                .filter(|r| r.is_finite() && r.width > 0. && r.height > 0.)
+                .map(|r| crate::backend::ControlCue {
+                    point: ((r.x + r.width / 2.).round() as i64, (r.y + r.height / 2.).round() as i64),
+                    pane: [0, 0, 800, 500],
+                })
+        } else {
+            None
+        };
+        Ok((details, control))
     }
 
     fn permissions_guide(

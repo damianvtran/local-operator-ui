@@ -1,0 +1,58 @@
+{
+	"schema": 1,
+	"receipt_kind": "native-source-audit",
+	"locale": "fr",
+	"namespace": "native.cursor",
+	"auditor": {
+		"agent": "i18n-auditor",
+		"session": "a51c5388f022",
+		"instance": "a51c5388f022-native-cursor-fr",
+		"model": "openai/gpt-6.3-astra",
+		"fallback": null,
+		"date": "2026-12-17",
+		"independent": true
+	},
+	"translator_receipt": {
+		"path": "i18n/receipts/agent-cursor-translator-fr-native.cursor-61609922fd27.json",
+		"sha256": "fb063cbff1ce7efd071aae9a49563b55c40878cbaf9cb91ff804ed7a88d27230"
+	},
+	"target_revision": "9829cc058dd9a340ab92ffb347caadf91e83a7e5",
+	"source_path": "native/computer/macos/Resources/en.lproj/Localizable.strings",
+	"context_path": "native/computer/macos/Resources/en.lproj/Localizable.strings",
+	"context_lines": [100, 118],
+	"target_path": "native/computer/macos/Resources/fr.lproj/Localizable.strings",
+	"sha256": {
+		"en": "2f844a43b4e11a118bfcd13ab437a454f858f9750e0107332cc8c271e08ff6e5",
+		"context": "68735f27db495d898bcc2e91d78992c7e5acb45442e790cb385dc7441c7c596c",
+		"fr": "5bd914ae9ea40c5eacca1744b4058f101957ea44943c209742dd81f8e4d952d7"
+	},
+	"style_inputs": {
+		"repository": "local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+		"style_guide_sha256": "ae1519ab7617d19aa826918d607de1d018595094166edbc18aa58f6a8f0a4226"
+	},
+	"keys_reviewed": [
+		"cursor.launch",
+		"cursor.focus",
+		"cursor.observe",
+		"cursor.click",
+		"cursor.double_click",
+		"cursor.scroll",
+		"cursor.drag",
+		"cursor.type",
+		"cursor.paste",
+		"cursor.key",
+		"cursor.wait",
+		"cursor.press",
+		"cursor.show_menu",
+		"cursor.set_value",
+		"cursor.focus_element",
+		"cursor.raise",
+		"cursor.app_intent"
+	],
+	"note": "Short nominal activity labels distinguish entering text, key presses, control activation and focus. Typographic apostrophes preserved.",
+	"status": "passed",
+	"result": "clean",
+	"findings": []
+}

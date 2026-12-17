@@ -96,3 +96,23 @@
 "perm.guide.accessibility" = "Ouvrez Réglages Système → Confidentialité et sécurité → %@ et activez Local Operator Computer. S’il n’y figure pas, faites-le glisser dans la liste.";
 "perm.guide.screen_recording" = "Ouvrez Réglages Système → Confidentialité et sécurité → Enregistrement de l’écran et des sons du système, glissez Local Operator Computer dans la liste, activez-le et autorisez uniquement Local Operator Computer à redémarrer.";
 "perm.guide.microphone" = "Autorisez l’accès au micro quand cela vous est demandé, ou activez Local Operator Computer dans Réglages Système → Confidentialité et sécurité → Micro.";
+
+/* Agent cursor. Generic public intent only; never include input text, key names or window titles. */
+"cursor.launch" = "Ouverture de l’app";
+"cursor.focus" = "Changement d’app";
+"cursor.observe" = "Lecture de la fenêtre";
+"cursor.click" = "Clic";
+"cursor.double_click" = "Double-clic";
+"cursor.scroll" = "Défilement";
+"cursor.drag" = "Glissement";
+"cursor.type" = "Saisie";
+"cursor.paste" = "Collage";
+"cursor.key" = "Appui sur des touches";
+"cursor.wait" = "En attente";
+"cursor.press" = "Appui sur le contrôle";
+"cursor.show_menu" = "Ouverture du menu";
+"cursor.set_value" = "Réglage de la valeur";
+"cursor.focus_element" = "Focus sur le contrôle";
+"cursor.raise" = "Mise au premier plan";
+/* %1$@ is the app's display name, %2$@ is the public intent. */
+"cursor.app_intent" = "%1$@ · %2$@";

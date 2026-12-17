@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 import QuartzCore
+import os
 import ComputerCore
 
 /// Borderless, click-through, non-activating `NSPanel` hosting the visible agent cursor overlay.
@@ -10,11 +11,21 @@ import ComputerCore
 /// - `ignoresMouseEvents = true`: NEVER intercepts human clicks, scrolls, or drags.
 /// - `canBecomeKey = false`, `canBecomeMain = false`: NEVER steals focus or activates the daemon.
 /// - `sharingType = .none`: NEVER contaminates Tier 1 / Tier 2 vision screenshots (`SCScreenshotManager` / `SCStream`).
-/// - `level = .screenSaver` + `[.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary]`:
-///   floats cleanly above regular windows, popups, and full-screen spaces without entering Cmd-Tab/Exposé.
+/// - Only an explicit desktop presentation floats. App feedback stays at its target's level.
 public final class AgentCursorPanel: NSPanel {
+    // AX lookups off main must ignore exactly our panel, not every window
+    // belonging to the same process or sharing its (now ordinary) level.
+    private nonisolated static let cursorID = OSAllocatedUnfairLock<CGWindowID?>(initialState: nil)
+    nonisolated static var overlayWindowID: CGWindowID? { cursorID.withLock { $0 } }
+
     public override var canBecomeKey: Bool { false }
     public override var canBecomeMain: Bool { false }
+
+    // The transparent margin deliberately extends off-screen. AppKit's default
+    // menu-bar constraint would push the *tip* down from the actual control.
+    public override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
 
     public init(contentRect: NSRect) {
         super.init(
@@ -27,31 +38,49 @@ public final class AgentCursorPanel: NSPanel {
         backgroundColor = .clear
         hasShadow = false
         ignoresMouseEvents = true
-        level = .screenSaver
+        let number = CGWindowID(exactly: windowNumber)
+        Self.cursorID.withLock { $0 = number }
+        level = .normal
         isMovable = false
+        animationBehavior = .none // Never add an implicit window fade to an immediate yield.
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
         sharingType = .none
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary]
+        collectionBehavior = [.fullScreenAuxiliary, .ignoresCycle, .stationary]
     }
 }
 
-/// Pure CoreGraphics Retina vector renderer for the Skydive-style Local Operator agent cursor.
-///
-/// Draws all cursor modes (`pointer`, `hover`, `click`, `double_click`, `typing`,
-/// `drag_open`, `drag_closed`, `scroll`, `thinking`) at 2×+ Retina precision with zero
-/// bitmap image assets:
-/// - Crisp dark charcoal fill (`#141518`) + pure white `1.75 pt` outer border + soft shadow
-///   guaranteeing unmistakable contrast on BOTH dark and light macOS surfaces.
-/// - Local Operator signature sky-cyan accent (`#38BDF8` / `#85DBFF`) for hover halo,
-///   click ripples, typing caret glow, scroll chevrons, and thinking spinner ring.
-/// - Supports deterministic `animationProgress` (`0...1`) for offscreen 2× QA snapshot proof.
+/// Retina vector glyphs with a light keyline and dark ink. Neither the system
+/// pointer nor a sample of the user's screen is needed to pick the contrast.
 public final class AgentCursorView: NSView {
-    /// Logical canvas size providing generous breathing room for 42 pt click ripples and micro-pill labels.
-    nonisolated public static let canvasSize = NSSize(width: 260, height: 120)
-    /// Hotspot offset inside the flipped canvas so the pointer tip / I-beam center / ripple center
-    /// aligns pixel-for-pixel with the target desktop coordinate.
+    nonisolated public static let canvasSize = NSSize(width: 312, height: 120)
     nonisolated public static let hotspot = CGPoint(x: 48, y: 48)
+    private(set) var canvasHotspot = AgentCursorView.hotspot
+    private var badge: CGRect?
+    private var clip: (exposure: CursorExposure, point: CGPoint)?
+    private var statusOnly = false
+    private var mirrorX = false
+    private var mirrorY = false
+    private nonisolated static var font: NSFont { NSFont.systemFont(ofSize: 12, weight: .medium) }
+
+    private nonisolated static func labelInset(_ mode: CursorMode) -> CGFloat {
+        // The two 9pt margins and the glyph slot in drawMicroPill.
+        18 + (mode == .typing ? 16 : (mode == .thinking || mode == .scroll ? 14 : 10))
+    }
+
+    private nonisolated static func textWidth(_ text: String) -> CGFloat {
+        ceil((text as NSString).size(withAttributes: [.font: font]).width)
+    }
+
+    /// Match the actual status-only badge's cap and font, including the progress glyph.
+    /// This is also used for drag samples off main; never create or consult a live view.
+    nonisolated static func appScopedIntent(name: String, intent: String) -> String {
+        let maxWidth = CursorBadgeLayout.rect(at: nil, in: CGRect(origin: .zero, size: canvasSize), width: canvasSize.width).width
+        return CursorFeedback.appScopedIntent(name: name, intent: intent, compose: {
+            L10n.f("cursor.app_intent", $0, $1)
+        }, fits: { textWidth($0) + labelInset(.thinking) <= maxWidth })
+    }
+    private var labelWidth: CGFloat = 0
 
     public override var isFlipped: Bool { true }
 
@@ -83,98 +112,87 @@ public final class AgentCursorView: NSView {
     }
 
     public func configure(mode: CursorMode, label: String?, animationProgress: CGFloat? = nil) {
+        configure(mode: mode, label: label, animationProgress: animationProgress, at: Self.hotspot, in: bounds)
+    }
+
+    func configure(mode: CursorMode, label: String?, animationProgress: CGFloat?, at point: CGPoint?, in screen: CGRect,
+                   exposure: CursorExposure? = nil) {
         self.mode = mode
         let trimmed = label?.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.labelText = (trimmed?.isEmpty == false) ? trimmed : nil
-        if let animationProgress {
-            self.animationProgress = animationProgress
+        let text = trimmed?.isEmpty == false ? trimmed : (mode == .typing ? L10n.t("cursor.type") : nil)
+        if labelText != text {
+            labelText = text
+            labelWidth = Self.textWidth(text ?? "")
         }
+        statusOnly = point == nil
+        let width = labelWidth + Self.labelInset(mode)
+        if let exposure, let point {
+            clip = (exposure, point)
+            badge = exposure.badge(at: point, width: width)
+            (mirrorX, mirrorY) = exposure.arrow(at: point)
+        } else {
+            clip = nil
+            badge = CursorBadgeLayout.rect(at: point, in: screen, width: width)
+            mirrorX = point.map { screen.maxX - $0.x < 16 } ?? false
+            mirrorY = point.map { screen.maxY - $0.y < 21 } ?? false
+        }
+        // Move the transparent canvas, not the desktop hotspot, when a long label
+        // needs the space to its left. Keep a margin for the shadow in either direction.
+        canvasHotspot = CGPoint(x: max(Self.hotspot.x, ceil(8 - (badge?.minX ?? 0))), y: Self.hotspot.y)
+        if let animationProgress { self.animationProgress = animationProgress }
         needsDisplay = true
+    }
+
+    // AppKit may snap the panel to device pixels. Compensate in the drawing
+    // transform so both the tip and the mask stay on the original target.
+    func compensateForRounding(requested: CGPoint, actual: CGPoint) {
+        canvasHotspot.x += requested.x - actual.x
+        canvasHotspot.y += actual.y - requested.y
     }
 
     public override func draw(_ dirtyRect: NSRect) {
         guard mode != .hidden, let ctx = NSGraphicsContext.current?.cgContext else { return }
-
         ctx.saveGState()
         ctx.setAllowsAntialiasing(true)
         ctx.setShouldAntialias(true)
-        ctx.translateBy(x: Self.hotspot.x, y: Self.hotspot.y)
+        ctx.translateBy(x: canvasHotspot.x, y: canvasHotspot.y)
+        if let clip { clip.exposure.clip(ctx, relativeTo: clip.point) }
+        if !statusOnly {
+            ctx.saveGState()
+            // Keep the tip pinned near corners and point the body back into the display.
+            let arrow = mode != .typing && mode != .dragOpen && mode != .dragClosed
+            ctx.scaleBy(x: arrow && mirrorX ? -0.8 : 0.8, y: arrow && mirrorY ? -0.8 : 0.8)
+            drawGlyph(in: ctx)
+            ctx.restoreGState()
+        }
+        if let labelText { drawMicroPill(in: ctx, text: labelText) }
+        ctx.restoreGState()
+    }
 
+    private func drawGlyph(in ctx: CGContext) {
         switch mode {
-        case .hidden:
-            break
-
-        case .pointer:
-            drawAngledArrow(in: ctx, scale: 1.0)
-            if let labelText {
-                drawMicroPill(in: ctx, text: labelText, origin: CGPoint(x: 17, y: 22), showKeyboardGlyph: false, accentDot: false)
+        case .hidden: break
+        case .pointer, .hover, .scroll, .thinking:
+            if mode == .hover { drawHoverHalo(in: ctx) }
+            drawAngledArrow(in: ctx, scale: 1)
+            if labelText == nil && mode == .scroll {
+                drawScrollChevronBadge(in: ctx, origin: CGPoint(x: 18, y: 1))
+            } else if labelText == nil && mode == .thinking {
+                drawThinkingRing(in: ctx, center: CGPoint(x: 24, y: 23), phase: animationProgress)
             }
-
-        case .hover:
-            drawHoverHalo(in: ctx)
-            drawAngledArrow(in: ctx, scale: 1.0)
-            if let labelText {
-                drawMicroPill(in: ctx, text: labelText, origin: CGPoint(x: 17, y: 22), showKeyboardGlyph: false, accentDot: true)
-            }
-
-        case .click:
-            let p = max(0.0, min(1.0, animationProgress))
-            drawClickRipple(in: ctx, progress: p, doubleRipple: false)
-            let pressScale = clickPressScale(progress: p)
-            drawAngledArrow(in: ctx, scale: pressScale)
-            if let labelText {
-                drawMicroPill(in: ctx, text: labelText, origin: CGPoint(x: 17, y: 22), showKeyboardGlyph: false, accentDot: true)
-            }
-
-        case .doubleClick:
-            let p = max(0.0, min(1.0, animationProgress))
-            drawClickRipple(in: ctx, progress: p, doubleRipple: true)
-            let pressScale = doubleClickPressScale(progress: p)
-            drawAngledArrow(in: ctx, scale: pressScale)
-            if let labelText {
-                drawMicroPill(in: ctx, text: labelText, origin: CGPoint(x: 17, y: 22), showKeyboardGlyph: false, accentDot: true)
-            }
-
+        case .click, .doubleClick:
+            let p = max(0, min(1, animationProgress))
+            let twice = mode == .doubleClick
+            drawClickRipple(in: ctx, progress: p, doubleRipple: twice)
+            drawAngledArrow(in: ctx, scale: twice ? doubleClickPressScale(progress: p) : clickPressScale(progress: p))
         case .typing:
-            let pulse = 0.5 + 0.5 * sin(animationProgress * .pi * 2.0)
-            drawIBeamCursor(in: ctx, caretPulse: pulse)
-            drawMicroPill(
-                in: ctx,
-                text: labelText ?? "Typing",
-                origin: CGPoint(x: 12, y: 12),
-                showKeyboardGlyph: true,
-                accentDot: false
-            )
-
+            drawIBeamCursor(in: ctx, caretPulse: 0.5 + 0.5 * sin(animationProgress * .pi * 2))
         case .dragOpen:
             drawOpenHandCursor(in: ctx)
-            if let labelText {
-                drawMicroPill(in: ctx, text: labelText, origin: CGPoint(x: 18, y: 18), showKeyboardGlyph: false, accentDot: false)
-            }
-
         case .dragClosed:
             drawGrabGlow(in: ctx)
             drawClosedHandCursor(in: ctx)
-            if let labelText {
-                drawMicroPill(in: ctx, text: labelText, origin: CGPoint(x: 17, y: 17), showKeyboardGlyph: false, accentDot: true)
-            }
-
-        case .scroll:
-            drawAngledArrow(in: ctx, scale: 1.0)
-            drawScrollChevronBadge(in: ctx, origin: CGPoint(x: 17, y: 4))
-            if let labelText {
-                drawMicroPill(in: ctx, text: labelText, origin: CGPoint(x: 39, y: 8), showKeyboardGlyph: false, accentDot: false)
-            }
-
-        case .thinking:
-            drawAngledArrow(in: ctx, scale: 1.0)
-            drawThinkingRing(in: ctx, center: CGPoint(x: 20, y: 23), phase: animationProgress)
-            if let labelText {
-                drawMicroPill(in: ctx, text: labelText, origin: CGPoint(x: 34, y: 14), showKeyboardGlyph: false, accentDot: true)
-            }
         }
-
-        ctx.restoreGState()
     }
 
     // MARK: - Scale Curves
@@ -201,10 +219,9 @@ public final class AgentCursorView: NSView {
         return 1.0
     }
 
-    // MARK: - Skydive-Style Vector Cursor Primitives
+    // MARK: - Vector cursor primitives
 
-    /// Crisp angled dark charcoal arrow (`#141518`) with `1.75 pt` pure white outer outline
-    /// and subtle drop shadow. Hotspot sits exactly at `(0, 0)`.
+    /// The outer keyline remains 1.2 pt at rest; a flat interior keeps the tip sharp.
     private func drawAngledArrow(in ctx: CGContext, scale: CGFloat) {
         ctx.saveGState()
         if abs(scale - 1.0) > 0.001 {
@@ -221,47 +238,18 @@ public final class AgentCursorView: NSView {
         arrow.addLine(to: CGPoint(x: 14.9, y: 13.9))
         arrow.closeSubpath()
 
-        // 1. Soft drop shadow + crisp 1.75pt outer white halo (3.5pt stroke under fill = 1.75pt visible edge).
         ctx.saveGState()
-        ctx.setShadow(
-            offset: CGSize(width: 0.0, height: -2.0),
-            blur: 4.5,
-            color: NSColor.black.withAlphaComponent(0.36).cgColor
-        )
+        ctx.setShadow(offset: CGSize(width: 0, height: -1), blur: 2.5, color: NSColor.black.withAlphaComponent(0.4).cgColor)
         ctx.addPath(arrow)
         ctx.setStrokeColor(Self.whiteBorder.cgColor)
-        ctx.setLineWidth(3.5)
+        ctx.setLineWidth(3)
         ctx.setLineJoin(.round)
-        ctx.setLineCap(.round)
         ctx.strokePath()
         ctx.restoreGState()
 
-        // 2. Dark charcoal interior with subtle top-to-bottom depth gradient.
-        ctx.saveGState()
         ctx.addPath(arrow)
-        ctx.clip()
-        let colors = [Self.charcoalTopSheen.cgColor, Self.charcoalFill.cgColor] as CFArray
-        if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0.0, 1.0]) {
-            ctx.drawLinearGradient(
-                grad,
-                start: CGPoint(x: 0, y: 0),
-                end: CGPoint(x: 12, y: 22),
-                options: []
-            )
-        } else {
-            ctx.setFillColor(Self.charcoalFill.cgColor)
-            ctx.fill(CGRect(x: -2, y: -2, width: 20, height: 26))
-        }
-
-        // 3. Subtle Local Operator cyan rim glisten along the leading diagonal spine.
-        ctx.move(to: CGPoint(x: 1.4, y: 2.2))
-        ctx.addLine(to: CGPoint(x: 12.2, y: 12.6))
-        ctx.setStrokeColor(Self.accentLightCyan.withAlphaComponent(0.30).cgColor)
-        ctx.setLineWidth(0.9)
-        ctx.setLineCap(.round)
-        ctx.strokePath()
-        ctx.restoreGState()
-
+        ctx.setFillColor(Self.charcoalFill.cgColor)
+        ctx.fillPath()
         ctx.restoreGState()
     }
 
@@ -286,7 +274,7 @@ public final class AgentCursorView: NSView {
         ctx.restoreGState()
     }
 
-    /// Expanding translucent cyan accent ripple (`12 pt -> 42 pt` diameter, double concentric on `double_click`)
+    /// Expanding translucent cyan accent ripple (12–42 vector units, double concentric on `double_click`)
     /// centered strictly on the click hotspot `(0, 0)`.
     ///
     /// Uses a crisp dark slate under-stroke (`rgba(15, 23, 42, 0.62 * fade)`) flanking the cyan ring
@@ -586,69 +574,60 @@ public final class AgentCursorView: NSView {
         ctx.restoreGState()
     }
 
-    /// Super-compact dark translucent micro-pill (`10.5 pt` semibold white text) offset cleanly
-    /// to the bottom-right of the cursor with optional vector keyboard glyph or accent indicator.
-    private func drawMicroPill(
-        in ctx: CGContext,
-        text: String,
-        origin: CGPoint,
-        showKeyboardGlyph: Bool,
-        accentDot: Bool
-    ) {
-        let displayText = text.count > 26 ? String(text.prefix(25)) + "…" : text
-        let font = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .foregroundColor: NSColor.white,
-        ]
-        let textSize = (displayText as NSString).size(withAttributes: attrs)
-        let leadingExtra: CGFloat = showKeyboardGlyph ? 16.0 : (accentDot ? 10.0 : 0.0)
-        let padH: CGFloat = 8.0
-        let height: CGFloat = 20.0
-        let maxW = max(48.0, Self.canvasSize.width - Self.hotspot.x - origin.x - 8.0)
-        let width = min(maxW, ceil(textSize.width) + padH * 2.0 + leadingExtra)
-        let rect = CGRect(x: origin.x, y: origin.y, width: width, height: height)
-        let path = CGPath(roundedRect: rect, cornerWidth: height * 0.5, cornerHeight: height * 0.5, transform: nil)
-
+    /// Keep one quiet line, truncated by measured glyph width rather than a character
+    /// count (a short CJK intent can be wider than a long Latin one). The keyboard,
+    /// progress and scroll indicators share its leading slot, clear of the hotspot.
+    private func drawMicroPill(in ctx: CGContext, text: String) {
+        guard let rect = badge else { return }
+        let path = CGPath(roundedRect: rect, cornerWidth: 11, cornerHeight: 11, transform: nil)
         ctx.saveGState()
-        ctx.setShadow(
-            offset: CGSize(width: 0, height: -2.0),
-            blur: 5.0,
-            color: NSColor.black.withAlphaComponent(0.36).cgColor
-        )
+        ctx.setShadow(offset: CGSize(width: 0, height: -1), blur: 4, color: NSColor.black.withAlphaComponent(0.35).cgColor)
         ctx.addPath(path)
-        ctx.setFillColor(Self.charcoalFill.withAlphaComponent(0.88).cgColor)
+        ctx.setFillColor(Self.charcoalTopSheen.withAlphaComponent(0.97).cgColor)
         ctx.fillPath()
         ctx.restoreGState()
 
         ctx.saveGState()
-        ctx.addPath(path)
-        ctx.setStrokeColor(Self.whiteBorder.withAlphaComponent(0.32).cgColor)
-        ctx.setLineWidth(0.85)
-        ctx.strokePath()
-
-        var contentX = rect.minX + padH
-        if showKeyboardGlyph {
-            drawMiniKeyboardGlyph(in: ctx, origin: CGPoint(x: contentX, y: rect.midY - 4.0))
-            contentX += 15.0
-        } else if accentDot {
-            ctx.setFillColor(Self.accentCyan.cgColor)
-            ctx.fillEllipse(in: CGRect(x: contentX, y: rect.midY - 2.5, width: 5.0, height: 5.0))
-            contentX += 9.5
+        var x = rect.minX + 9
+        let y = rect.midY
+        switch mode {
+        case .typing:
+            drawMiniKeyboardGlyph(in: ctx, origin: CGPoint(x: x, y: y - 4))
+            x += 16
+        case .thinking:
+            let start = animationProgress * 2 * .pi - .pi / 2
+            ctx.addArc(center: CGPoint(x: x + 4, y: y), radius: 4, startAngle: start, endAngle: start + 1.5 * .pi, clockwise: false)
+            ctx.setStrokeColor(Self.accentLightCyan.cgColor)
+            ctx.setLineWidth(1.6)
+            ctx.setLineCap(.round)
+            ctx.strokePath()
+            x += 14
+        case .scroll:
+            ctx.setStrokeColor(Self.accentLightCyan.cgColor)
+            ctx.setLineWidth(1.5)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            for sign in [-1, 1] as [CGFloat] {
+                ctx.move(to: CGPoint(x: x + 1, y: y + sign * 2))
+                ctx.addLine(to: CGPoint(x: x + 4, y: y + sign * 5))
+                ctx.addLine(to: CGPoint(x: x + 7, y: y + sign * 2))
+                ctx.strokePath()
+            }
+            x += 14
+        default:
+            ctx.setFillColor(Self.accentLightCyan.cgColor)
+            ctx.fillEllipse(in: CGRect(x: x, y: y - 2.5, width: 5, height: 5))
+            x += 10
         }
-
-        let textRect = CGRect(
-            x: contentX,
-            y: rect.midY - textSize.height * 0.5 - 0.5,
-            width: max(0, rect.maxX - contentX - padH + 2),
-            height: textSize.height + 2
-        )
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        let attrs: [NSAttributedString.Key: Any] = [.font: Self.font, .foregroundColor: NSColor.white, .paragraphStyle: style]
+        let height = ceil(Self.font.ascender - Self.font.descender + Self.font.leading)
+        let textRect = CGRect(x: x, y: y - height / 2, width: max(0, rect.maxX - x - 9), height: height + 2)
         NSGraphicsContext.saveGraphicsState()
-        let nsCtx = NSGraphicsContext(cgContext: ctx, flipped: true)
-        NSGraphicsContext.current = nsCtx
-        (displayText as NSString).draw(in: textRect, withAttributes: attrs)
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+        (text as NSString).draw(in: textRect, withAttributes: attrs)
         NSGraphicsContext.restoreGraphicsState()
-
         ctx.restoreGState()
     }
 
@@ -676,10 +655,11 @@ public final class AgentCursorView: NSView {
 /// - **Zero idle RAM / window cost**: No `NSPanel` is allocated until the first visible cursor state.
 /// - **Strict headless guard**: When `isHeadless == true` (or `NSApp == nil`), state updates remain
 ///   pure in-memory data with ZERO `NSPanel` creation or AppKit calls.
-/// - **Human-first instant vanish**: `hideImmediately()` orders out synchronously with zero fade lag
-///   the millisecond `PhysicalInputMonitor` detects human input or a lease is released/expired.
+/// - **Human-first instant vanish**: interruption, expiry and revocation bypass the normal
+///   release tail. The timer only ever paints; it owns no lease, action or input callback.
 public final class AgentCursorOverlay: @unchecked Sendable {
     public static let defaultTTLMs: Int = 4_000
+    @available(*, deprecated, message: "All anchored distances now glide")
     public static let snapDistanceThresholdPt: CGFloat = 1_200.0
 
     public struct StateSnapshot: Equatable, Sendable {
@@ -699,10 +679,24 @@ public final class AgentCursorOverlay: @unchecked Sendable {
     @MainActor private var cursorView: AgentCursorView?
     @MainActor private var ttlTimer: Timer?
     @MainActor private var animTimer: Timer?
-    @MainActor private var animStartUptime: TimeInterval = 0
-    @MainActor private var animDuration: TimeInterval = 0
-    @MainActor private var animLoops: Bool = false
-    @MainActor private var hideGeneration: UInt64 = 0
+    private enum Purpose: Sendable {
+        case explicit
+        case action(CursorClickTarget?)
+        case read(passiveSince: TimeInterval?)
+    }
+    private struct Playback {
+        var generation: UInt64
+        var mount: CursorMount
+        var motion: CursorMotion
+        var label: String?
+        let reducedMotion: Bool
+        var receipt: CursorReceipt?
+        var click: CursorClickTarget?
+        var passiveSince: TimeInterval?
+        var tail: CursorVisualTail?
+    }
+    @MainActor private var playback: Playback?
+    @MainActor private var lastPainted: (point: CGPoint, time: TimeInterval, window: CursorWindow?)?
 
     public init(
         isHeadless: Bool = false,
@@ -723,6 +717,31 @@ public final class AgentCursorOverlay: @unchecked Sendable {
     public var snapshot: StateSnapshot {
         let s = stateGate.snapshot
         return StateSnapshot(visible: s.visible, mode: s.mode, cgPoint: s.cgPoint, label: s.label)
+    }
+
+    /// Keep only the latest eligible read with the receipt it would replace.
+    /// Superseding or hiding playback discards it without a delayed callback.
+    @MainActor
+    func afterReceipt(_ show: @escaping CursorReceipt.ReadCue) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if playback?.receipt?.deferRead(show, at: now) == true {
+            // A static glyph (including Reduce Motion) may have stopped ticking.
+            if animTimer == nil { updateAnimationOnMain(now: now) }
+        } else {
+            show()
+        }
+    }
+
+    @MainActor
+    func showReading(at point: CGPoint?, label: String, ticket: CursorReadTicket,
+                     scope: CursorScope = .app, target: Target? = nil, anchor: CursorAnchor? = nil,
+                     valid: @escaping @Sendable () -> Bool) {
+        if let since = ticket.passiveSince,
+           CursorVisualTail.interrupted(since: since, at: ProcessInfo.processInfo.systemUptime, idle: Self.hidIdle()) { return }
+        _ = publish(mode: .thinking, cgPoint: point, label: label, ttlMs: Self.defaultTTLMs,
+                    leaseGuard: valid, unanchored: point == nil, expectedGeneration: ticket.generation,
+                    purpose: .read(passiveSince: ticket.passiveSince),
+                    mount: CursorMount(scope: scope, target: target, anchor: anchor, point: point))
     }
 
     @MainActor
@@ -746,7 +765,7 @@ public final class AgentCursorOverlay: @unchecked Sendable {
         )
     }
 
-    /// Applies an explicit `POST /cursor/state` update asynchronously on the main thread (never stalls caller).
+    /// Apply explicit desktop state on main, hopping asynchronously from background callers.
     @discardableResult
     public func apply(params: CursorStateParams) -> StateSnapshot {
         let resolvedPoint = resolvePoint(x: params.x, y: params.y, displayId: params.displayId)
@@ -754,58 +773,58 @@ public final class AgentCursorOverlay: @unchecked Sendable {
         return present(mode: params.mode, cgPoint: resolvedPoint, label: params.label, ttlMs: ttlMs)
     }
 
-    /// Non-blocking action feedback update driven automatically by `InputEngine`.
-    /// When `leaseGuard` is provided, presentation is suppressed both synchronously and on the
-    /// main queue if the owning lease has been revoked, expired, or interrupted.
-    public func showAction(
+    /// A resolved action on the main actor must get its first frame before a short
+    /// lease can finish. Only explicit desktop tasks may show a status chip.
+    func showAction(
         mode: CursorMode,
         at cgPoint: CGPoint?,
         label: String? = nil,
         ttlMs: Int = defaultTTLMs,
+        click: CursorClickTarget? = nil,
+        scope: CursorScope = .app, target: Target? = nil, anchor: CursorAnchor? = nil,
         leaseGuard: (@Sendable () -> Bool)? = nil
     ) {
-        _ = present(mode: mode, cgPoint: cgPoint, label: label, ttlMs: ttlMs, leaseGuard: leaseGuard)
+        _ = publish(mode: mode, cgPoint: cgPoint, label: label, ttlMs: ttlMs,
+                    leaseGuard: leaseGuard, unanchored: cgPoint == nil, purpose: .action(click),
+                    mount: CursorMount(scope: scope, target: target, anchor: anchor, point: cgPoint))
     }
 
-    /// Subtly transitions an already-visible cursor to `.thinking` during `observe` when a lease is active.
-    /// Never pops up unrequested if the cursor is currently hidden!
     public func transitionToThinkingIfVisible(ttlMs: Int = defaultTTLMs) {
-        guard let existingPoint = stateGate.visiblePointForThinking() else { return }
-        _ = present(mode: .thinking, cgPoint: existingPoint, label: nil, ttlMs: ttlMs)
+        _ = publish(mode: .thinking, cgPoint: nil, label: nil, ttlMs: ttlMs, onlyIfVisible: true)
     }
 
-    /// Alias for immediate generation-safe cursor dismissal.
-    public func hide() {
-        hideImmediately()
-    }
-
-    /// Immediately vanishes the agent cursor with ZERO fade delay on `user_interrupted` or lease release.
-    /// Synchronously increments `stateGeneration` so any earlier queued `present(...)` block on
-    /// `DispatchQueue.main` is discarded before it can resurrect the overlay.
-    public func hideImmediately() {
-        let expectedGen = stateGate.beginImmediateHide()
-        guard !isHeadless else { return }
-        let work: @MainActor @Sendable () -> Void = { [weak self] in
-            guard let self, self.stateGate.isCurrentGeneration(expectedGen) else { return }
-            self.hidePanelImmediatelyOnMain()
+    /// Normal explicit release drops logical state synchronously. Only a frame
+    /// *already on screen* may finish. Never authorize a queued presentation anew.
+    public func finishNormally() {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard let finish = stateGate.finishNormally(), !isHeadless else { return }
+        onMain(generation: finish.generation) { overlay in
+            // Count from the same painted frame as the read slot. Using the
+            // earlier enqueue time can cut it off a tick early in Reduce Motion.
+            let submitted = overlay.playback?.receipt?.submitted ?? finish.submitted
+            overlay.finishOnMain(generation: finish.generation,
+                                 tail: CursorVisualTail(submitted: submitted, released: now))
         }
-        if Thread.isMainThread && presentationSinkForTesting == nil {
-            MainActor.assumeIsolated {
-                work()
-            }
+    }
+
+    public func hide() { hideImmediately() }
+
+    public func hideImmediately() {
+        let generation = stateGate.beginImmediateHide()
+        guard !isHeadless else { return }
+        onMain(generation: generation) { $0.hidePanelImmediatelyOnMain() }
+    }
+
+    private func onMain(generation: UInt64, _ work: @escaping @MainActor @Sendable (AgentCursorOverlay) -> Void) {
+        let apply: @MainActor @Sendable () -> Void = { [weak self] in
+            guard let self, self.stateGate.isCurrentGeneration(generation) else { return }
+            work(self)
+        }
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { apply() }
         } else {
-            stateGate.dispatchGated(expectedGen: expectedGen, via: mainDispatcher) {
-                if Thread.isMainThread {
-                    MainActor.assumeIsolated {
-                        work()
-                    }
-                } else {
-                    DispatchQueue.main.async {
-                        MainActor.assumeIsolated {
-                            work()
-                        }
-                    }
-                }
+            mainDispatcher {
+                MainActor.assumeIsolated { apply() }
             }
         }
     }
@@ -840,18 +859,28 @@ public final class AgentCursorOverlay: @unchecked Sendable {
         ttlMs: Int,
         leaseGuard: (@Sendable () -> Bool)? = nil
     ) -> StateSnapshot {
-        let now = ProcessInfo.processInfo.systemUptime
-        let effectiveLeaseGuard: (@Sendable () -> Bool)? = (mode == .hidden) ? nil : leaseGuard
+        publish(mode: mode, cgPoint: cgPoint, label: label, ttlMs: ttlMs, leaseGuard: leaseGuard)
+    }
+
+    @discardableResult
+    private func publish(
+        mode: CursorMode, cgPoint: CGPoint?, label: String?, ttlMs: Int,
+        leaseGuard: (@Sendable () -> Bool)? = nil, onlyIfVisible: Bool = false, unanchored: Bool = false,
+        expectedGeneration: UInt64? = nil, purpose: Purpose = .explicit, mount: CursorMount? = .desktop
+    ) -> StateSnapshot {
+        let effectiveLeaseGuard: (@Sendable () -> Bool)? = mode == .hidden ? nil : leaseGuard
         guard let transition = stateGate.beginPresentation(
-            mode: mode,
-            cgPoint: cgPoint,
-            label: label,
-            now: now,
-            leaseCheck: effectiveLeaseGuard
-        ) else {
+            mode: unanchored && mode != .hidden ? .thinking : mode,
+            cgPoint: cgPoint, label: label, onlyIfVisible: onlyIfVisible, unanchored: unanchored,
+            expectedGeneration: expectedGeneration, suppress: mount == nil, leaseCheck: effectiveLeaseGuard
+        ) else { return snapshot }
+        let expectedGen = transition.generation
+        guard let mount else {
+            // A missing app anchor supersedes an earlier receipt but must
+            // never create a desktop status chip (including in headless state).
+            if !isHeadless { onMain(generation: expectedGen) { $0.hidePanelImmediatelyOnMain() } }
             return snapshot
         }
-        let expectedGen = transition.generation
         let snap = StateSnapshot(
             visible: transition.snapshot.visible,
             mode: transition.snapshot.mode,
@@ -865,53 +894,25 @@ public final class AgentCursorOverlay: @unchecked Sendable {
                 via: mainDispatcher,
                 leaseCheck: effectiveLeaseGuard
             ) {
-                sink(mode, transition.effectivePoint)
+                sink(snap.mode, transition.effectivePoint)
             }
             return snap
         }
 
-        guard !isHeadless else {
-            return snap
-        }
-
-        stateGate.dispatchGated(
-            expectedGen: expectedGen,
-            via: mainDispatcher,
-            leaseCheck: effectiveLeaseGuard
-        ) { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                guard self.stateGate.isCurrentGeneration(expectedGen) else { return }
-                // Guard against NSApp not yet initialized (e.g. headless unit harness or pure CFRunLoop).
-                guard NSApp != nil else { return }
-                if mode == .hidden {
-                    self.fadeOutAndHideOnMain()
-                } else {
-                    if let leaseGuard, !leaseGuard() { return }
-                    let targetPt = transition.effectivePoint ?? self.fallbackCenterPoint()
-                    self.presentOnMain(
-                        mode: mode,
-                        cgPoint: targetPt,
-                        previousPoint: transition.previousPoint,
-                        wasVisible: transition.wasVisible,
-                        rapidStreamUpdate: transition.rapidStreamUpdate,
-                        label: label,
-                        ttlMs: ttlMs,
-                        expectedGen: expectedGen
-                    )
-                }
+        guard !isHeadless else { return snap }
+        onMain(generation: expectedGen) { overlay in
+            guard NSApp != nil else { return }
+            if snap.mode == .hidden {
+                overlay.finishOnMain(generation: expectedGen, tail: CursorVisualTail(released: ProcessInfo.processInfo.systemUptime))
+            } else if effectiveLeaseGuard?() != false {
+                let surface = onlyIfVisible ? overlay.playback?.mount : mount
+                guard let surface else { overlay.hidePanelImmediatelyOnMain(); return }
+                overlay.presentOnMain(transition, ttlMs: ttlMs, purpose: purpose, mount: surface)
+            } else if overlay.stateGate.expireIfCurrentGeneration(expectedGen) != nil {
+                overlay.hidePanelImmediatelyOnMain()
             }
         }
-
         return snap
-    }
-
-    private func fallbackCenterPoint() -> CGPoint {
-        if let loc = CGEvent(source: nil)?.location {
-            return loc
-        }
-        let mainBounds = CGDisplayBounds(CGMainDisplayID())
-        return CGPoint(x: mainBounds.midX, y: mainBounds.midY)
     }
 
     @MainActor
@@ -929,112 +930,189 @@ public final class AgentCursorOverlay: @unchecked Sendable {
     }
 
     @MainActor
-    private func presentOnMain(
-        mode: CursorMode,
-        cgPoint: CGPoint,
-        previousPoint: CGPoint?,
-        wasVisible: Bool,
-        rapidStreamUpdate: Bool,
-        label: String?,
-        ttlMs: Int,
-        expectedGen: UInt64
-    ) {
-        guard stateGate.isCurrentGeneration(expectedGen) else { return }
-        // Invalidate any pending hide fade completion.
-        hideGeneration &+= 1
-        let primaryHeight = CGDisplayBounds(CGMainDisplayID()).height
-        let targetOrigin = Self.panelOrigin(forCGPoint: cgPoint, primaryDisplayHeight: primaryHeight)
-
-        let (panel, view) = ensurePanel(at: targetOrigin)
-
-        let dist: CGFloat
-        if let previousPoint {
-            dist = hypot(cgPoint.x - previousPoint.x, cgPoint.y - previousPoint.y)
-        } else {
-            dist = .greatestFiniteMagnitude
+    private func presentOnMain(_ transition: CursorOverlayStateGate.PresentationTransition, ttlMs: Int, purpose: Purpose, mount: CursorMount) {
+        guard stateGate.isCurrentGeneration(transition.generation) else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let snap = transition.snapshot
+        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        // A normal release can end between any two actions. Preserve just the last
+        // drawn coordinate for a short gap; force hide also clears the gate's point.
+        let recentPoint = lastPainted.flatMap { painted in
+            painted.window == mount.window && transition.previousPoint != nil &&
+                (panel?.isVisible == true || now - painted.time < Double(Self.defaultTTLMs) / 1000)
+                ? painted.point : nil
         }
-
-        let panelAlreadyShown = wasVisible && panel.isVisible && panel.alphaValue > 0.05
-
-        if !panelAlreadyShown || dist > Self.snapDistanceThresholdPt || dist < 1.0 {
-            panel.setFrameOrigin(targetOrigin)
-            panel.alphaValue = 1.0
-            panel.orderFrontRegardless()
-        } else if rapidStreamUpdate && dist < 48.0 {
-            // Track 60 Hz drag streams directly without queuing overlapping NSAnimationContexts.
-            panel.setFrameOrigin(targetOrigin)
-            panel.alphaValue = 1.0
-            panel.orderFrontRegardless()
-        } else {
-            // Smooth cubic ease-out glide scaled by pixel distance (65 ms .. 130 ms).
-            let duration = 0.065 + min(1.0, Double(dist) / 600.0) * 0.065
-            panel.orderFrontRegardless()
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = duration
-                ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
-                panel.animator().alphaValue = 1.0
-                panel.animator().setFrameOrigin(targetOrigin)
-            }
+        // Never glide between panes or carry topmost status across a scope switch.
+        if panel?.isVisible == true && playback?.mount.window != mount.window { panel?.orderOut(nil) }
+        let tracking = recentPoint != nil && transition.rapidStreamUpdate && cursorView?.mode == .dragClosed && snap.mode == .dragClosed
+        // Drag samples can arrive faster than the display refresh. Advance the old
+        // segment to this instant rather than continually restarting from one point.
+        let from = tracking ? playback?.motion.frame(at: now).point ?? recentPoint : recentPoint
+        let motion = CursorMotion(from: from, to: snap.cgPoint, mode: snap.mode, at: now,
+                                  reducedMotion: reduced, trackingDrag: tracking)
+        playback = Playback(generation: transition.generation, mount: mount, motion: motion, label: snap.label, reducedMotion: reduced)
+        switch purpose {
+        case let .action(click):
+            playback?.receipt = CursorReceipt(at: now)
+            playback?.click = click
+        case let .read(since): playback?.passiveSince = since
+        case .explicit:
+            if snap.mode == .click || snap.mode == .doubleClick { playback?.receipt = CursorReceipt(at: now) }
         }
-
-        view.configure(mode: mode, label: label, animationProgress: 0.0)
-        configureAnimationTimerOnMain(for: mode)
-        scheduleTTLTimerOnMain(ttlMs: ttlMs, expectedGen: expectedGen)
+        scheduleTTLTimerOnMain(ttlMs: ttlMs, expectedGen: transition.generation)
+        updateAnimationOnMain(now: now)
     }
 
     @MainActor
-    private func configureAnimationTimerOnMain(for mode: CursorMode) {
-        animTimer?.invalidate()
-        animTimer = nil
-
-        switch mode {
-        case .click:
-            startAnimTimerOnMain(duration: 0.34, loops: false)
-        case .doubleClick:
-            startAnimTimerOnMain(duration: 0.46, loops: false)
-        case .typing:
-            startAnimTimerOnMain(duration: 1.05, loops: true)
-        case .thinking:
-            startAnimTimerOnMain(duration: 1.15, loops: true)
-        case .hidden, .pointer, .hover, .dragOpen, .dragClosed, .scroll:
-            break
+    private func finishOnMain(generation: UInt64, tail: CursorVisualTail) {
+        ttlTimer?.invalidate()
+        ttlTimer = nil
+        guard playback?.generation == generation &- 1, panel?.isVisible == true else {
+            hidePanelImmediatelyOnMain()
+            return
         }
+        playback?.generation = generation
+        playback?.tail = tail
+        updateAnimationOnMain(now: ProcessInfo.processInfo.systemUptime)
     }
 
     @MainActor
-    private func startAnimTimerOnMain(duration: TimeInterval, loops: Bool) {
-        animStartUptime = ProcessInfo.processInfo.systemUptime
-        animDuration = max(0.05, duration)
-        animLoops = loops
-
-        let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] t in
-            let shouldStop = MainActor.assumeIsolated { () -> Bool in
-                guard let self, let view = self.cursorView, self.panel?.isVisible == true else {
-                    return true
+    private func updateAnimationOnMain(now: TimeInterval) {
+        // At the deadline a reduced-motion tail can disappear on this very tick.
+        // Paint (including HID cancellation) before attempting the guarded handoff.
+        let read = playback?.receipt?.takeRead(at: now)
+        defer { read?() }
+        let animate = paintOnMain(now: now)
+        if !animate {
+            animTimer?.invalidate()
+            animTimer = nil
+        } else {
+            // Only visible motion, passive input monitoring and release tails
+            // need a frame clock. Recheck static/covered app planes within one
+            // fade instead, and stop altogether at TTL or interruption.
+            let resting = playback?.mount != .desktop && playback?.tail == nil && playback?.passiveSince == nil
+                && (panel?.isVisible != true || playback?.motion.frame(at: now).animating == false)
+            let interval = resting ? CursorVisualTail.fadeDuration : 1.0 / 60
+            guard animTimer?.timeInterval != interval else { return }
+            animTimer?.invalidate()
+            let timer = Timer(timeInterval: interval, repeats: true) { [weak self] timer in
+                guard let self else { timer.invalidate(); return }
+                MainActor.assumeIsolated {
+                    self.updateAnimationOnMain(now: ProcessInfo.processInfo.systemUptime)
                 }
-                let elapsed = ProcessInfo.processInfo.systemUptime - self.animStartUptime
-                if self.animLoops {
-                    let phase = (elapsed.truncatingRemainder(dividingBy: self.animDuration)) / self.animDuration
-                    view.animationProgress = CGFloat(max(0.0, min(1.0, phase)))
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            animTimer = timer
+        }
+    }
+
+    // Only idle durations, never input contents or an event tap.
+    private static func hidIdle() -> TimeInterval {
+        CursorVisualTail.idleDuration { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }
+    }
+
+    @MainActor
+    private func paintOnMain(now: TimeInterval) -> Bool {
+        guard var playback, stateGate.isCurrentGeneration(playback.generation) else { return false }
+        var opacity: CGFloat = 1
+        if let since = playback.passiveSince ?? playback.tail?.released {
+            let idle = Self.hidIdle()
+            if CursorVisualTail.interrupted(since: since, at: now, idle: idle) {
+                if stateGate.interrupt(ifCurrent: playback.generation) { hidePanelImmediatelyOnMain() }
+                return false
+            }
+            if let tail = playback.tail {
+                opacity = tail.opacity(at: now, idle: idle, reducedMotion: playback.reducedMotion)
+                if opacity <= 0 {
+                    hidePanelImmediatelyOnMain(keepPoint: true)
                     return false
-                } else {
-                    let phase = elapsed / self.animDuration
-                    if phase >= 1.0 {
-                        view.animationProgress = 1.0
-                        self.animTimer = nil
-                        return true
-                    } else {
-                        view.animationProgress = CGFloat(max(0.0, phase))
-                        return false
-                    }
                 }
             }
-            if shouldStop {
-                t.invalidate()
-            }
         }
-        RunLoop.main.add(timer, forMode: .common)
-        animTimer = timer
+        var frame = playback.motion.frame(at: now)
+        if playback.mount.lostDesktopPoint(at: frame, click: playback.click, isVisible: AccessibilityEngine.isCursorAnchorVisible) {
+            let status = playback.click?.status ?? playback.label ?? L10n.t("cursor.wait")
+            guard stateGate.dropAnchor(ifCurrent: playback.generation, status: status) else { return false }
+            // Loss is final, even if the window later returns. Preserve the original
+            // receipt, deadline, tail and generation instead of publishing anew.
+            playback.mount = .desktop
+            playback.click = nil
+            playback.label = status
+            playback.motion = CursorMotion(from: nil, to: nil, mode: .thinking, at: now, reducedMotion: playback.reducedMotion)
+            self.playback = playback
+            frame = playback.motion.frame(at: now)
+        }
+        let primary = CGDisplayBounds(CGMainDisplayID())
+        let screens = NSScreen.screens
+        let visible = screens.first?.visibleFrame
+        var anchor = frame.point ?? CGPoint(x: visible?.midX ?? primary.midX,
+                                            y: primary.height - (visible?.maxY ?? primary.height) + 12)
+        let target: CGPoint
+        if case let .window(binding) = playback.mount { target = binding.point } else { target = anchor }
+        let screen = screens.lazy.map { screen in
+            let bounds = screen.frame
+            return CGRect(x: bounds.minX, y: primary.height - bounds.maxY, width: bounds.width, height: bounds.height)
+        }.first(where: { $0.contains(target) }) ?? primary
+        var exposure: CursorExposure?
+        var relativeTo: CGWindowID?
+        var ordered = false
+        if case let .window(binding) = playback.mount {
+            guard let id = CGWindowID(binding.window.id), id != kCGNullWindowID,
+                  let stack = AccessibilityEngine.cursorWindows(aboveAndIncluding: id, includeOverlay: true),
+                  let plane = CursorExposure(anchor: binding, windows: stack, screen: screen,
+                                             ignoringPanel: AgentCursorPanel.overlayWindowID) else {
+                // Preserve the original clock on temporary occlusion, never
+                // replay a click, rebind to a replacement window or extend TTL.
+                if playback.motion.mode == .click || playback.motion.mode == .doubleClick || playback.tail != nil {
+                    if stateGate.interrupt(ifCurrent: playback.generation) { hidePanelImmediatelyOnMain() }
+                    return false
+                }
+                panel?.orderOut(nil)
+                lastPainted = nil
+                return true
+            }
+            if frame.point != binding.point {
+                playback.motion.confine(to: plane)
+                self.playback = playback
+                frame = playback.motion.frame(at: now)
+                guard let point = frame.point, plane.contains(point) else { panel?.orderOut(nil); return true }
+                anchor = point
+            }
+            exposure = plane
+            relativeTo = id
+            ordered = plane.panelOrdered
+        }
+        let (panel, view) = ensurePanel(at: .zero)
+        view.configure(mode: frame.mode, label: playback.label, animationProgress: frame.progress,
+                       at: frame.point, in: screen, exposure: exposure)
+        let origin = Self.panelOrigin(forCGPoint: anchor, primaryDisplayHeight: primary.height, hotspot: view.canvasHotspot)
+        guard stateGate.isCurrentGeneration(playback.generation) else { return false }
+        let behavior: NSWindow.CollectionBehavior = relativeTo == nil
+            ? [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary]
+            : [.fullScreenAuxiliary, .ignoresCycle]
+        let level = playback.mount.window.map { NSWindow.Level(rawValue: $0.layer) } ?? .screenSaver
+        if panel.collectionBehavior != behavior { panel.collectionBehavior = behavior }
+        if panel.level != level { panel.level = level }
+        if panel.frame.origin != origin { panel.setFrameOrigin(origin) }
+        view.compensateForRounding(requested: origin, actual: panel.frame.origin)
+        panel.alphaValue = opacity
+        if let relativeTo {
+            // A focus flip can strand the panel *below* the window even if
+            // its frame never moved. Reattach without raising that window.
+            if !panel.isVisible || !ordered { panel.order(.above, relativeTo: Int(relativeTo)) }
+        } else if !panel.isVisible {
+            panel.orderFrontRegardless()
+        }
+        if frame.point != nil {
+            let drawn = CGPoint(x: panel.frame.minX + view.canvasHotspot.x,
+                                y: primary.height - panel.frame.maxY + view.canvasHotspot.y)
+            lastPainted = (drawn, now, playback.mount.window)
+        } else {
+            lastPainted = nil
+        }
+        // Static reads still yield to input; don't let Reduce Motion disable that check.
+        return playback.mount != .desktop || frame.animating || playback.tail != nil || playback.passiveSince != nil
+            || playback.receipt?.hasPendingRead == true
     }
 
     @MainActor
@@ -1047,10 +1125,8 @@ public final class AgentCursorOverlay: @unchecked Sendable {
         let timer = Timer(timeInterval: Double(clampedMs) / 1000.0, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                guard self.stateGate.expireIfCurrentGeneration(expectedGen) != nil else {
-                    return
-                }
-                self.fadeOutAndHideOnMain()
+                guard let generation = self.stateGate.expireIfCurrentGeneration(expectedGen) else { return }
+                self.finishOnMain(generation: generation, tail: CursorVisualTail(released: ProcessInfo.processInfo.systemUptime))
             }
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -1058,33 +1134,9 @@ public final class AgentCursorOverlay: @unchecked Sendable {
     }
 
     @MainActor
-    private func fadeOutAndHideOnMain() {
-        ttlTimer?.invalidate()
-        ttlTimer = nil
-        animTimer?.invalidate()
-        animTimer = nil
-
-        guard let panel, panel.isVisible else { return }
-        hideGeneration &+= 1
-        let gen = hideGeneration
-
-        NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = 0.12
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            panel.animator().alphaValue = 0.0
-        }, completionHandler: { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, self.hideGeneration == gen else { return }
-                self.panel?.orderOut(nil)
-                self.panel?.alphaValue = 1.0
-                self.cursorView?.configure(mode: .hidden, label: nil, animationProgress: 0.0)
-            }
-        })
-    }
-
-    @MainActor
-    private func hidePanelImmediatelyOnMain() {
-        hideGeneration &+= 1
+    private func hidePanelImmediatelyOnMain(keepPoint: Bool = false) {
+        playback = nil
+        if !keepPoint { lastPainted = nil }
         ttlTimer?.invalidate()
         ttlTimer = nil
         animTimer?.invalidate()
