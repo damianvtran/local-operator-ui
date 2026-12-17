@@ -1093,6 +1093,10 @@ test("inline cards stage editable replies and acknowledge only an accepted Send"
 			actions.querySelector("h3").id,
 		);
 		assert.equal(actions.hasAttribute("data-glass-panel"), false);
+		assert.ok(actions.classList.contains("rounded-md"));
+		assert.ok(actions.classList.contains("border"));
+		assert.ok(actions.classList.contains("border-hairline"));
+		assert.equal(actions.classList.contains("bg-surface"), false);
 		const buttons = [...actions.querySelectorAll("[data-inline-action-kind]")];
 		assert.deepEqual(
 			buttons.map((button) => button.dataset.inlineActionKind),
@@ -1167,6 +1171,32 @@ test("inline cards stage editable replies and acknowledge only an accepted Send"
 				"Change answer",
 			),
 		);
+		const preferencesSection = query('[data-lo-inline-ui="preferences"]');
+		assert.equal(preferencesSection.hasAttribute("data-glass-panel"), false);
+		assert.ok(preferencesSection.classList.contains("rounded-md"));
+		assert.ok(preferencesSection.classList.contains("border"));
+		assert.ok(preferencesSection.classList.contains("border-hairline"));
+		assert.equal(preferencesSection.classList.contains("bg-surface"), false);
+		await act(async () =>
+			query('[data-lo-inline-ui="preferences"] [data-inline-dismiss]').click(),
+		);
+		const reopen = query("[data-inline-reopen]");
+		assert.ok(reopen);
+		assert.equal(reopen.dataset.loInlineUi, "preferences");
+		for (const token of [
+			"rounded-md",
+			"border",
+			"border-hairline",
+			"px-3",
+			"py-1.5",
+		]) {
+			assert.ok(
+				reopen.classList.contains(token),
+				`Expected collapsed reopen bar to include ${token}`,
+			);
+		}
+		await act(async () => reopen.click());
+		assert.ok(query('[data-lo-inline-ui="preferences"]'));
 	} finally {
 		await act(async () => root.unmount());
 		container.remove();
@@ -1403,11 +1433,14 @@ test("D1/D2/D3/D5/D6/D8/D9/D11: installer scrollability, valid Tailwind tokens, 
 		true,
 	);
 
-	// Preferences remain a form surface. Action rows are exercised in the DOM above.
+	// Preferences share the transparent todo-style hairline frame with actions and todos.
 	const prefsSrc = source(
 		"src/renderer/src/features/chat/canonical/inline-ui-preferences-card.tsx",
 	);
-	assert.match(prefsSrc, /data-glass-panel="subtle"/);
+	assert.doesNotMatch(prefsSrc, /data-glass-panel="subtle"/);
+	assert.doesNotMatch(prefsSrc, /rounded-xl/);
+	assert.doesNotMatch(prefsSrc, /bg-surface/);
+	assert.match(prefsSrc, /rounded-md border border-hairline p-3/);
 	assert.match(prefsSrc, /bg-accent-wash/);
 	assert.match(prefsSrc, /border-control/);
 	assert.doesNotMatch(prefsSrc, /opacity-(60|65|90)/);

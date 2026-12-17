@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
-import { type MentionToken, rebaseTokens } from "./tokens";
+import { type MentionToken, rebaseTokens, sameMentionTokens } from "./tokens";
 
 /**
  * The token SIDECAR of each composer draft.
@@ -53,14 +53,28 @@ type State = {
 
 export const useMentionDraftStore = create<State>()(
 	persist(
-		(set) => ({
+		(set, get) => ({
 			drafts: {},
-			write: (key, text, tokens) =>
+			write: (key, text, tokens) => {
+				// Persist only identities whose recorded ranges still spell the
+				// label. Validation cannot create identities for legacy text.
+				const valid =
+					tokens.length === 0 ? [] : rebaseTokens(text, text, tokens);
+				const prev = get().drafts[key];
+				// Short-circuit BEFORE calling Zustand's `set(...)`: persist middleware
+				// unconditionally serializes and writes localStorage on every `set()`,
+				// even when the updater returns the previous state unchanged.
+				if (valid.length === 0) {
+					if (prev === undefined) return;
+				} else if (
+					prev !== undefined &&
+					prev.text === text &&
+					sameMentionTokens(prev.tokens, valid)
+				) {
+					return;
+				}
 				set((state) => {
 					const drafts = { ...state.drafts };
-					// Persist only identities whose recorded ranges still spell the
-					// label. Validation cannot create identities for legacy text.
-					const valid = rebaseTokens(text, text, tokens);
 					if (valid.length === 0) delete drafts[key];
 					else drafts[key] = { text, tokens: valid, at: Date.now() };
 					const keys = Object.keys(drafts);
@@ -70,7 +84,8 @@ export const useMentionDraftStore = create<State>()(
 							.slice(0, keys.length - MAX_DRAFTS))
 							delete drafts[old];
 					return { drafts };
-				}),
+				});
+			},
 		}),
 		{
 			name: "team-bridge-mention-drafts",

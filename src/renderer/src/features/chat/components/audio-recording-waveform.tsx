@@ -182,16 +182,81 @@ export const AudioRecordingWaveform = ({
 		let appliedDpr = 0;
 
 		/*
-		 * The lane's box is not a constant: the field's column changes when the
-		 * sidebar collapses or a panel is dragged, and a bitmap sized once at mount
-		 * stretches its last frame into whatever box it lands in. So EVERY draw
-		 * re-checks the bitmap against the box it is painted into (design review
-		 * round 1, D3). A window-resize listener misses every other way the column
-		 * can move, and the draw loop is already running at the only rate that
-		 * matters.
+		 * The lane's box can change mid-take when the sidebar collapses or a panel
+		 * is dragged (design review round 1, D3). Track its CSS box via
+		 * ResizeObserver instead of calling getBoundingClientRect() on every rAF
+		 * frame, falling back to a direct read only when ResizeObserver is
+		 * unavailable or the initial box was 0x0.
 		 */
+		let boxWidth = 0;
+		let boxHeight = 0;
+		let hasResizeObserverDelivery = false;
+		const readBoxSize = () => {
+			const rect = canvas.getBoundingClientRect();
+			boxWidth = rect.width;
+			boxHeight = rect.height;
+		};
+		readBoxSize();
+		const resizeObserver =
+			typeof ResizeObserver !== "undefined"
+				? new ResizeObserver((entries) => {
+						const entry = entries[entries.length - 1];
+						if (entry) {
+							hasResizeObserverDelivery = true;
+							boxWidth = entry.contentRect.width;
+							boxHeight = entry.contentRect.height;
+						} else {
+							readBoxSize();
+						}
+					})
+				: null;
+		resizeObserver?.observe(canvas);
+
+		/*
+		 * A canvas 2D context cannot resolve `var()`, so the accent must be read
+		 * back as a computed color (reading `color` rather than a custom property
+		 * guarantees a real value before themes apply). Cache it once and refresh
+		 * on theme/class/style mutations or OS color-scheme changes so mid-take
+		 * theme swaps repaint immediately (design review round 1, D7) without
+		 * paying getComputedStyle() 60 times a second.
+		 */
+		let accent = "";
+		let quiet = "";
+		const readThemeColors = () => {
+			accent = getComputedStyle(canvas).color;
+			quiet = `color-mix(in srgb, ${accent} 30%, transparent)`;
+		};
+		readThemeColors();
+		const themeObserver =
+			typeof MutationObserver !== "undefined"
+				? new MutationObserver(readThemeColors)
+				: null;
+		themeObserver?.observe(document.documentElement, { attributes: true });
+		if (document.body) {
+			themeObserver?.observe(document.body, {
+				attributes: true,
+				attributeFilter: ["class", "data-theme", "style"],
+			});
+		}
+		themeObserver?.observe(canvas, {
+			attributes: true,
+			attributeFilter: ["class", "style"],
+		});
+		const colorSchemeMedia = window.matchMedia?.(
+			"(prefers-color-scheme: dark)",
+		);
+		colorSchemeMedia?.addEventListener?.("change", readThemeColors);
+
 		const syncCanvasToBox = (): { width: number; height: number } => {
-			const { width, height } = canvas.getBoundingClientRect();
+			// Only rely on ResizeObserver-cached geometry after the observer has
+			// delivered at least one entry: real Chromium/Electron delivers on mount
+			// (0 getBoundingClientRect() calls per rAF thereafter), while no-op test
+			// stubs fall back cleanly to getBoundingClientRect().
+			if (!hasResizeObserverDelivery || (boxWidth === 0 && boxHeight === 0)) {
+				readBoxSize();
+			}
+			const width = boxWidth;
+			const height = boxHeight;
 			const dpr = window.devicePixelRatio || 1;
 			const w = Math.max(1, Math.round(width * dpr));
 			const h = Math.max(1, Math.round(height * dpr));
@@ -241,18 +306,6 @@ export const AudioRecordingWaveform = ({
 				return;
 			}
 
-			/*
-			 * A canvas 2D context cannot resolve `var()`, so the accent has to be
-			 * read back as a computed value - PER DRAW, because a theme swap rebinds
-			 * the custom properties mid-take and a value cached at mount would leave
-			 * the bars in the retired theme's accent (design review round 1, D7).
-			 * Reading `color` rather than the custom property is what removes the
-			 * need for a literal fallback: the element carries `text-accent`, and
-			 * `color` always computes to a real colour, whereas a custom property
-			 * read returns "" before the theme is applied.
-			 */
-			const accent = getComputedStyle(canvas).color;
-			const quiet = `color-mix(in srgb, ${accent} 30%, transparent)`;
 			const quietHeight = config.minBarHeight + WAVEFORM_QUIET_BAR_MARGIN;
 			const newest = levels.length - 1;
 			const right = canvas.width / appliedDpr;
@@ -415,6 +468,9 @@ export const AudioRecordingWaveform = ({
 		return () => {
 			cancelled = true;
 			cancelAnimationFrame(animationFrame);
+			resizeObserver?.disconnect();
+			themeObserver?.disconnect();
+			colorSchemeMedia?.removeEventListener?.("change", readThemeColors);
 			session.stop();
 		};
 	}, [isRecording, stream]);

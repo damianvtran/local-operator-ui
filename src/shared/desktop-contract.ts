@@ -5671,6 +5671,7 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			op: z.literal("team_bridge.crossing.requests.decline"),
 			expected_account_id: id.optional(),
 			request_id: id,
+			tenant_id: id.optional(),
 		})
 		.strict(),
 	z
@@ -14497,6 +14498,7 @@ export function desktopEndpoint(request: DesktopRequest): {
 					...(request.expected_account_id
 						? { expected_account_id: request.expected_account_id }
 						: {}),
+					...(request.tenant_id ? { tenant_id: request.tenant_id } : {}),
 				},
 			};
 		case "team_bridge.crossing.requests.withdraw": {

@@ -1,5 +1,12 @@
-/** Structured choices stay with the question. Free text, including speech,
- * is edited in the one conversation composer, never a second text box. */
+/**
+ * Structured choices stay with the question. Free text, including speech,
+ * is edited in the one conversation composer, never a second text box.
+ *
+ * Shares the transparent todo-style hairline frame with `InlineActionsCard`
+ * and `InlineTodoList` so interactive reply cards read as one family on the
+ * answer's own ground (including Window Glass) and row hover fills keep real
+ * contrast against the canvas.
+ */
 import { Button } from "@shared/components/ui/button";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
@@ -56,10 +63,7 @@ export function InlinePreferencesCard({
 			aria-labelledby={titleId}
 			data-lo-inline-ui="preferences"
 			data-inline-preferences-state={submitted ? "sent" : "editing"}
-			data-glass-panel="subtle"
-			className={cn(
-				"min-w-0 rounded-xl border border-hairline bg-surface p-3 text-start",
-			)}
+			className={cn("min-w-0 rounded-md border border-hairline p-3 text-start")}
 		>
 			{blocked && (
 				<p
@@ -216,7 +220,7 @@ export function InlinePreferencesCard({
 															? "cursor-default border-hairline bg-sunken text-ink-disabled"
 															: isSelected
 																? "cursor-pointer border-accent bg-accent-wash text-accent"
-																: "cursor-pointer border-control bg-canvas text-ink-muted hover:border-ink-dim hover:text-ink",
+																: "cursor-pointer border-control bg-transparent text-ink-muted hover:border-ink-dim hover:bg-row-hover-surface hover:text-ink",
 													)}
 												>
 													<input
@@ -285,7 +289,7 @@ export function InlinePreferencesCard({
 														? "cursor-default border-hairline bg-sunken text-ink-disabled"
 														: isPressed
 															? "cursor-pointer border-accent bg-accent-wash text-accent"
-															: "cursor-pointer border-control bg-canvas text-ink-muted hover:border-ink-dim hover:text-ink",
+															: "cursor-pointer border-control bg-transparent text-ink-muted hover:border-ink-dim hover:bg-row-hover-surface hover:text-ink",
 												)}
 											>
 												<InlineKeycap digit={digit} />

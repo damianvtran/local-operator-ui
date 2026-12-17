@@ -146,6 +146,30 @@ function spells(text: string, token: MentionToken): boolean {
 	return text.slice(token.start, token.end) === `@${token.label}`;
 }
 
+/** Value equality on token lists so unchanged rebases keep stable references. */
+export function sameMentionTokens(
+	a: readonly MentionToken[],
+	b: readonly MentionToken[],
+): boolean {
+	if (a === b) return true;
+	if (a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i += 1) {
+		const left = a[i];
+		const right = b[i];
+		if (
+			left.start !== right.start ||
+			left.end !== right.end ||
+			left.kind !== right.kind ||
+			left.accountId !== right.accountId ||
+			left.endpointId !== right.endpointId ||
+			left.label !== right.label ||
+			left.notify !== right.notify
+		)
+			return false;
+	}
+	return true;
+}
+
 /**
  * Backspace / Delete as ONE token: the key handler calls this before the
  * textarea's default. Returns null when the key does not touch a token, so the

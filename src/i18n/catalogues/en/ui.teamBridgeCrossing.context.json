@@ -1,27 +1,33 @@
 {
 	"ui.teamBridgeCrossing.nav.waiting_requests": {
-		"role": "Accessible screen-reader label for sidebar Team Bridge badge when shared channel requests are pending",
+		"role": "Accessible screen-reader label for sidebar Team Bridge badge when external channel requests are pending",
 		"tone": "Calm, concise, factual.",
 		"length": "Short accessible label.",
-		"note": "English source: {count, plural, one {{count} shared channel request waiting} other {{count} shared channel requests waiting}}.",
+		"note": "English source: {count, plural, one {{count} external channel request waiting} other {{count} external channel requests waiting}}.",
 		"placeholders": {
-			"count": "Number of pending shared channel requests"
+			"count": "Number of pending external channel requests"
 		}
 	},
 	"ui.teamBridgeCrossing.badge.external": {
-		"role": "Compact badge marking an external shared channel",
+		"role": "Compact badge marking an external channel",
 		"tone": "Neutral, concise.",
 		"length": "One word.",
 		"note": "English source: External."
 	},
 	"ui.teamBridgeCrossing.badge.external_private": {
-		"role": "Compact badge on a shared channel request row",
+		"role": "Compact badge on an external channel request row",
 		"tone": "Neutral, concise.",
 		"length": "Two short words.",
 		"note": "English source: External · Private."
 	},
+	"ui.teamBridgeCrossing.badge.admin_review": {
+		"role": "Compact badge on an incoming external channel request escalated for organization admin review",
+		"tone": "Neutral, concise.",
+		"length": "Two short words.",
+		"note": "English source: Admin review."
+	},
 	"ui.teamBridgeCrossing.badge.inactive": {
-		"role": "Compact muted status badge when an org's access on a shared channel is inactive",
+		"role": "Compact muted status badge when an org's access on an external channel is inactive",
 		"tone": "Calm, neutral.",
 		"length": "One word.",
 		"note": "English source: Inactive."
@@ -45,7 +51,7 @@
 		"note": "English source: Manage in Radient Console. Keep Radient Console in English."
 	},
 	"ui.teamBridgeCrossing.console.manage_short": {
-		"role": "Compact action button in the 288px Members drawer opening the shared channel in Radient Console",
+		"role": "Compact action button in the 288px Members drawer opening the external channel in Radient Console",
 		"tone": "Direct, concise.",
 		"length": "Short button label fitting a narrow drawer row.",
 		"note": "English source: Manage in Console. Keep Console in English."
@@ -69,12 +75,12 @@
 		"note": "English source: Subscribe to Team. Keep Team in English."
 	},
 	"ui.teamBridgeCrossing.requests.heading": {
-		"role": "Section heading in Team Bridge Approvals for incoming shared channel requests",
+		"role": "Section heading in Team Bridge Approvals for incoming external channel requests",
 		"tone": "Clear, factual.",
 		"length": "One line.",
-		"note": "English source: Shared channel requests ({count}).",
+		"note": "English source: External channel requests ({count}).",
 		"placeholders": {
-			"count": "Number of pending shared channel requests"
+			"count": "Number of pending external channel requests"
 		}
 	},
 	"ui.teamBridgeCrossing.requests.from": {
@@ -115,34 +121,68 @@
 		}
 	},
 	"ui.teamBridgeCrossing.requests.accept": {
-		"role": "Primary row button to accept a shared channel request",
+		"role": "Primary row button to accept an external channel request",
 		"tone": "Direct.",
 		"length": "One word.",
 		"note": "English source: Accept."
 	},
+	"ui.teamBridgeCrossing.requests.approve": {
+		"role": "Primary button for an organization admin approving an escalated external channel request",
+		"tone": "Direct.",
+		"length": "One word.",
+		"note": "English source: Approve."
+	},
 	"ui.teamBridgeCrossing.requests.decline": {
-		"role": "Secondary row button to decline a shared channel request",
+		"role": "Secondary row button to decline an external channel request",
 		"tone": "Direct.",
 		"length": "One word.",
 		"note": "English source: Decline."
+	},
+	"ui.teamBridgeCrossing.requests.escalated_for": {
+		"role": "Subtitle on an admin-escalated external channel request naming the invited member and target organization",
+		"tone": "Factual, concise.",
+		"length": "One short line.",
+		"note": "English source: Requested for {recipient} in {org}.",
+		"placeholders": {
+			"recipient": "Invited member name and email",
+			"org": "Target organization name"
+		}
+	},
+	"ui.teamBridgeCrossing.requests.escalated_for_org": {
+		"role": "Fallback subtitle on an admin-escalated external channel request when recipient identity is omitted",
+		"tone": "Factual, concise.",
+		"length": "One short line.",
+		"note": "English source: Requested for a member in {org}.",
+		"placeholders": {
+			"org": "Target organization name"
+		}
+	},
+	"ui.teamBridgeCrossing.requests.waiting_admin_approval": {
+		"role": "Status message shown to a non-admin recipient while their organization admins review an escalated external channel request",
+		"tone": "Calm, factual.",
+		"length": "Two short sentences.",
+		"note": "English source: Waiting for {orgs} admin approval. Organization admins have been notified to approve or decline.",
+		"placeholders": {
+			"orgs": "Comma-separated list of target organization names"
+		}
 	},
 	"ui.teamBridgeCrossing.requests.trial_hint": {
 		"role": "Helper text shown when the account has no Team plan yet and can start a 30-day trial",
 		"tone": "Calm, reassuring.",
 		"length": "One sentence.",
-		"note": "English source: Start a free 30-day Radient Team trial (no credit card required) to accept this shared channel."
+		"note": "English source: Start a free 30-day Radient Team trial (no credit card required) to accept this external channel."
 	},
 	"ui.teamBridgeCrossing.requests.subscribe_hint": {
 		"role": "Helper text shown when the account needs an active Radient Team plan to accept",
 		"tone": "Calm, factual.",
 		"length": "One sentence.",
-		"note": "English source: An active Radient Team plan is required to accept this shared channel."
+		"note": "English source: An active Radient Team plan is required to accept this external channel."
 	},
 	"ui.teamBridgeCrossing.requests.action_error": {
-		"role": "Inline error alert when accepting or declining a shared channel request fails",
+		"role": "Inline error alert when accepting or declining an external channel request fails",
 		"tone": "Calm, factual.",
 		"length": "One sentence.",
-		"note": "English source: Could not update this shared channel request. Try again."
+		"note": "English source: Could not update this external channel request. Try again."
 	},
 	"ui.teamBridgeCrossing.requests.error_name_taken": {
 		"role": "Inline error in Accept dialog when the chosen local channel name already exists in the organization",
@@ -154,34 +194,34 @@
 		"role": "Inline error in Accept dialog when the organization lacks an active Radient Team plan",
 		"tone": "Calm, factual.",
 		"length": "One sentence.",
-		"note": "English source: An active Radient Team plan is required to accept this shared channel."
+		"note": "English source: An active Radient Team plan is required to accept this external channel."
 	},
 	"ui.teamBridgeCrossing.requests.loading": {
-		"role": "Loading spinner label while shared channel requests and approvals load in Approvals",
+		"role": "Loading spinner label while external channel requests and approvals load in Approvals",
 		"tone": "Quiet, neutral.",
 		"length": "Short phrase.",
-		"note": "English source: Loading shared channel activity…"
+		"note": "English source: Loading external channel activity…"
 	},
 	"ui.teamBridgeCrossing.requests.load_error": {
-		"role": "Error notice in Approvals when shared channel approvals fail to load",
+		"role": "Error notice in Approvals when external channel approvals fail to load",
 		"tone": "Calm, factual.",
 		"length": "One short sentence.",
-		"note": "English source: Could not load shared channel approvals."
+		"note": "English source: Could not load external channel approvals."
 	},
 	"ui.teamBridgeCrossing.requests.retry": {
-		"role": "Retry button below shared channel load error in Approvals",
+		"role": "Retry button below external channel load error in Approvals",
 		"tone": "Direct.",
 		"length": "Two words.",
 		"note": "English source: Try again."
 	},
 	"ui.teamBridgeCrossing.requests.decline_title": {
-		"role": "Confirmation dialog title when declining a shared channel request",
+		"role": "Confirmation dialog title when declining an external channel request",
 		"tone": "Calm, direct.",
 		"length": "Short question.",
-		"note": "English source: Decline shared channel request?"
+		"note": "English source: Decline external channel request?"
 	},
 	"ui.teamBridgeCrossing.requests.decline_body": {
-		"role": "Confirmation dialog description when declining a shared channel request",
+		"role": "Confirmation dialog description when declining an external channel request",
 		"tone": "Factual.",
 		"length": "One sentence.",
 		"note": "English source: Decline the invitation from {org} to join {channel}.",
@@ -203,22 +243,22 @@
 		"note": "English source: Decline request."
 	},
 	"ui.teamBridgeCrossing.accept_dialog.title": {
-		"role": "Title of dialog for accepting a shared channel request",
+		"role": "Title of dialog for accepting an external channel request",
 		"tone": "Direct.",
 		"length": "Short phrase.",
-		"note": "English source: Accept shared channel request."
+		"note": "English source: Accept external channel request."
 	},
 	"ui.teamBridgeCrossing.accept_dialog.description": {
-		"role": "Description inside the accept shared channel dialog when multiple organizations are available",
+		"role": "Description inside the accept external channel dialog when multiple organizations are available",
 		"tone": "Calm, clear.",
 		"length": "One sentence.",
-		"note": "English source: Choose the organization and local channel name for your side of this shared channel."
+		"note": "English source: Choose the organization and local channel name for your side of this external channel."
 	},
 	"ui.teamBridgeCrossing.accept_dialog.description_single": {
-		"role": "Description inside the accept shared channel dialog when only one organization is available",
+		"role": "Description inside the accept external channel dialog when only one organization is available",
 		"tone": "Calm, clear.",
 		"length": "One sentence.",
-		"note": "English source: Choose the local channel name for {org} on your side of this shared channel.",
+		"note": "English source: Choose the local channel name for {org} on your side of this external channel.",
 		"placeholders": {
 			"org": "Target organization name"
 		}
@@ -257,7 +297,7 @@
 		}
 	},
 	"ui.teamBridgeCrossing.accept_dialog.confirm": {
-		"role": "Primary submit button in accept shared channel dialog",
+		"role": "Primary submit button in accept external channel dialog",
 		"tone": "Direct.",
 		"length": "Short button label.",
 		"note": "English source: Accept & join channel."
@@ -272,9 +312,9 @@
 		"role": "Section heading in Team Bridge Approvals for staged outbound agent/MCP messages",
 		"tone": "Clear, factual.",
 		"length": "One line.",
-		"note": "English source: Outbound shared channel approvals ({count}).",
+		"note": "English source: Outbound external channel approvals ({count}).",
 		"placeholders": {
-			"count": "Number of pending outbound shared channel approvals"
+			"count": "Number of pending outbound external channel approvals"
 		}
 	},
 	"ui.teamBridgeCrossing.outbound.via_mcp": {
@@ -368,12 +408,12 @@
 		"note": "English source: Could not update this held message. Try again."
 	},
 	"ui.teamBridgeCrossing.pending_banner.title": {
-		"role": "Heading of pending shared channel requests panel shown above no-org screens",
+		"role": "Heading of pending external channel requests panel shown above no-org screens",
 		"tone": "Calm, welcoming.",
 		"length": "One line.",
-		"note": "English source: {count, plural, one {You have 1 pending shared channel request} other {You have {count} pending shared channel requests}}.",
+		"note": "English source: {count, plural, one {You have 1 pending external channel request} other {You have {count} pending external channel requests}}.",
 		"placeholders": {
-			"count": "Number of incoming pending shared channel requests"
+			"count": "Number of incoming pending external channel requests"
 		}
 	},
 	"ui.teamBridgeCrossing.pending_banner.body": {
@@ -395,19 +435,19 @@
 		"note": "English source: Review in Radient Console. Keep Radient Console in English."
 	},
 	"ui.teamBridgeCrossing.start_dialog.menu": {
-		"role": "Menu item in Channels section menu to start a new shared channel",
+		"role": "Menu item in Channels section menu to start a new external channel",
 		"tone": "Direct.",
 		"length": "Short menu label.",
-		"note": "English source: Start shared channel…"
+		"note": "English source: Start external channel…"
 	},
 	"ui.teamBridgeCrossing.start_dialog.title": {
-		"role": "Title of dialog for initiating a new cross-org shared channel request",
+		"role": "Title of dialog and External channels add-button label for initiating a new cross-org external channel request",
 		"tone": "Direct.",
 		"length": "Short phrase.",
-		"note": "English source: Start a shared channel."
+		"note": "English source: Start an external channel."
 	},
 	"ui.teamBridgeCrossing.start_dialog.description": {
-		"role": "Description inside the start shared channel dialog",
+		"role": "Description inside the start external channel dialog",
 		"tone": "Calm, plain.",
 		"length": "Two short sentences.",
 		"note": "English source: Enter an admin's email address at another organization. If they do not have a Radient account yet, we will email them an invite link."
@@ -452,10 +492,10 @@
 		}
 	},
 	"ui.teamBridgeCrossing.start_dialog.sent_toast": {
-		"role": "Confirmation toast shown after a shared channel request is sent",
+		"role": "Confirmation toast shown after an external channel request is sent",
 		"tone": "Calm, factual.",
 		"length": "One short sentence.",
-		"note": "English source: Shared channel request sent."
+		"note": "English source: External channel request sent."
 	},
 	"ui.teamBridgeCrossing.start_dialog.note_label": {
 		"role": "Label for optional invitation note textarea",
@@ -467,16 +507,16 @@
 		"role": "Placeholder example note for invitation",
 		"tone": "Neutral.",
 		"length": "Short phrase.",
-		"note": "English source: Shared channel for our engineering teams."
+		"note": "English source: External channel for our engineering teams."
 	},
 	"ui.teamBridgeCrossing.start_dialog.submit": {
-		"role": "Primary submit button to send shared channel request",
+		"role": "Primary submit button to send external channel request",
 		"tone": "Direct.",
 		"length": "Two words.",
 		"note": "English source: Send request."
 	},
 	"ui.teamBridgeCrossing.start_dialog.sending": {
-		"role": "Busy button text while sending shared channel request",
+		"role": "Busy button text while sending external channel request",
 		"tone": "Neutral.",
 		"length": "One word.",
 		"note": "English source: Sending…"
@@ -494,10 +534,10 @@
 		"note": "English source: Enter a valid channel name."
 	},
 	"ui.teamBridgeCrossing.start_dialog.error_generic": {
-		"role": "Error message when sending shared channel request fails",
+		"role": "Error message when sending external channel request fails",
 		"tone": "Calm, factual.",
 		"length": "One sentence.",
-		"note": "English source: Could not send the shared channel request. Try again."
+		"note": "English source: Could not send the external channel request. Try again."
 	},
 	"ui.teamBridgeCrossing.header.external_single": {
 		"role": "Header chip showing a single connected external partner organization",
@@ -538,10 +578,10 @@
 		}
 	},
 	"ui.teamBridgeCrossing.header.partner_inactive_notice": {
-		"role": "Calm status notice shown to an active org when all external partner organizations on the shared channel are inactive",
+		"role": "Calm status notice shown to an active org when all external partner organizations on the external channel are inactive",
 		"tone": "Calm, neutral. Never disclose partner billing details.",
 		"length": "One short sentence.",
-		"note": "English source: Connected partner organizations are currently inactive in this shared channel."
+		"note": "English source: Connected partner organizations are currently inactive in this external channel."
 	},
 	"ui.teamBridgeCrossing.header.connected_heading": {
 		"role": "Subheading inside the external channel header popover listing connected orgs",
@@ -574,7 +614,7 @@
 		"note": "English source: Approval required."
 	},
 	"ui.teamBridgeCrossing.policy.outbound_auto": {
-		"role": "Policy mode where agents can send directly to the shared channel",
+		"role": "Policy mode where agents can send directly to the external channel",
 		"tone": "Factual.",
 		"length": "Two words.",
 		"note": "English source: Full send."
@@ -622,7 +662,7 @@
 		"note": "English source: Rename local channel…"
 	},
 	"ui.teamBridgeCrossing.rename.local_description": {
-		"role": "Dialog description when renaming an external shared channel for the caller's own organization",
+		"role": "Dialog description when renaming an external channel for the caller's own organization",
 		"tone": "Calm, clear.",
 		"length": "Two short sentences.",
 		"note": "English source: Renames this channel for {organization} only. Connected organizations keep their own channel name.",
@@ -631,13 +671,13 @@
 		}
 	},
 	"ui.teamBridgeCrossing.rename.local_description_generic": {
-		"role": "Fallback dialog description when renaming an external shared channel without org name",
+		"role": "Fallback dialog description when renaming an external channel without org name",
 		"tone": "Calm, clear.",
 		"length": "Two short sentences.",
 		"note": "English source: Renames this channel for your organization only. Connected organizations keep their own channel name."
 	},
 	"ui.teamBridgeCrossing.edit.local_description": {
-		"role": "Dialog description when editing name and topic of an external shared channel for the caller's own organization",
+		"role": "Dialog description when editing name and topic of an external channel for the caller's own organization",
 		"tone": "Calm, clear.",
 		"length": "Two short sentences.",
 		"note": "English source: Updates this channel's name and topic for {organization} only. Connected organizations keep their own name and topic.",
@@ -646,7 +686,7 @@
 		}
 	},
 	"ui.teamBridgeCrossing.edit.local_description_generic": {
-		"role": "Fallback dialog description when editing name and topic of an external shared channel without org name",
+		"role": "Fallback dialog description when editing name and topic of an external channel without org name",
 		"tone": "Calm, clear.",
 		"length": "Two short sentences.",
 		"note": "English source: Updates this channel's name and topic for your organization only. Connected organizations keep their own name and topic."
@@ -679,7 +719,7 @@
 		}
 	},
 	"ui.teamBridgeCrossing.composer.placeholder_shared": {
-		"role": "Message composer placeholder reminding the user they are posting in a shared external channel",
+		"role": "Message composer placeholder reminding the user they are posting in an external channel",
 		"tone": "Calm, clear.",
 		"length": "Short placeholder.",
 		"note": "English source: Message {channel} (shared with {partners}).",
@@ -689,52 +729,58 @@
 		}
 	},
 	"ui.teamBridgeCrossing.inactive.banner": {
-		"role": "Notice banner in an inactive external shared channel for a lapsed organization (billing admin audience)",
+		"role": "Notice banner in an inactive external channel for a lapsed organization (billing admin audience)",
 		"tone": "Calm, factual.",
 		"length": "Two short sentences.",
-		"note": "English source: This shared channel is inactive for your organization. Subscribe to the Radient Team plan to restore access and resume posting."
+		"note": "English source: This external channel is inactive for your organization. Subscribe to the Radient Team plan to restore access and resume posting."
 	},
 	"ui.teamBridgeCrossing.inactive.banner_member": {
-		"role": "Notice banner in an inactive external shared channel for a plain non-admin member",
+		"role": "Notice banner in an inactive external channel for a plain non-admin member",
 		"tone": "Calm, factual.",
 		"length": "Two short sentences.",
-		"note": "English source: This shared channel is inactive for your organization. Ask an owner or admin to subscribe to the Radient Team plan to restore access."
+		"note": "English source: This external channel is inactive for your organization. Ask an owner or admin to subscribe to the Radient Team plan to restore access."
 	},
 	"ui.teamBridgeCrossing.inactive.title": {
-		"role": "Centered heading inside a Strict Lock inactive external shared channel pane",
+		"role": "Centered heading inside a Strict Lock inactive external channel pane",
 		"tone": "Calm, plain.",
 		"length": "Short heading.",
-		"note": "English source: This shared channel is inactive."
+		"note": "English source: This external channel is inactive."
 	},
 	"ui.teamBridgeCrossing.inactive.body": {
-		"role": "Centered body text inside a Strict Lock inactive external shared channel pane for billing admins",
+		"role": "Centered body text inside a Strict Lock inactive external channel pane for billing admins",
 		"tone": "Calm, plain.",
 		"length": "One sentence.",
 		"note": "English source: Subscribe to the Radient Team plan to restore access to messages and resume agent collaboration."
 	},
 	"ui.teamBridgeCrossing.inactive.body_member": {
-		"role": "Centered body text inside a Strict Lock inactive external shared channel pane for plain non-admin members",
+		"role": "Centered body text inside a Strict Lock inactive external channel pane for plain non-admin members",
 		"tone": "Calm, plain.",
 		"length": "One sentence.",
 		"note": "English source: Ask an owner or admin to subscribe to the Radient Team plan to restore access to messages and resume agent collaboration."
 	},
 	"ui.teamBridgeCrossing.disconnected.banner": {
-		"role": "Notice banner in an external shared channel after the organization disconnected",
+		"role": "Notice banner in an external channel after the organization disconnected",
 		"tone": "Calm, factual.",
 		"length": "One short sentence.",
-		"note": "English source: Your organization has disconnected from this shared channel."
+		"note": "English source: Your organization has disconnected from this external channel."
 	},
 	"ui.teamBridgeCrossing.disconnected.title": {
-		"role": "Centered heading when the organization has disconnected from an external shared channel",
+		"role": "Centered heading when the organization has disconnected from an external channel",
 		"tone": "Calm, plain.",
 		"length": "Short heading.",
-		"note": "English source: This shared channel is disconnected."
+		"note": "English source: This external channel is disconnected."
 	},
 	"ui.teamBridgeCrossing.disconnected.body": {
-		"role": "Centered body text when the organization has disconnected from an external shared channel",
+		"role": "Centered body text when the organization has disconnected from an external channel",
 		"tone": "Calm, plain.",
 		"length": "Two short sentences.",
-		"note": "English source: Your organization is no longer connected to this shared channel. Manage shared channels in Radient Console."
+		"note": "English source: Your organization is no longer connected to this external channel. Manage external channels in Radient Console."
+	},
+	"ui.teamBridgeCrossing.rail.section_external": {
+		"role": "Sidebar rail section heading for external cross-organization channels, rendered below Channels when at least one external channel exists",
+		"tone": "Neutral, concise.",
+		"length": "Two short words.",
+		"note": "English source: External channels."
 	},
 	"ui.teamBridgeCrossing.rail.partners_more": {
 		"role": "Compact rail second-line label when 2 or more external partner orgs are connected",
@@ -747,10 +793,10 @@
 		}
 	},
 	"ui.teamBridgeCrossing.rail.external_aria": {
-		"role": "Screen-reader external boundary label on a shared channel row in the sidebar rail",
+		"role": "Screen-reader external boundary label on an external channel row in the sidebar rail",
 		"tone": "Factual.",
 		"length": "Short accessible phrase.",
-		"note": "English source: {name}, external shared channel.",
+		"note": "English source: {name}, external channel.",
 		"placeholders": {
 			"name": "Channel display name"
 		}

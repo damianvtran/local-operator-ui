@@ -139,6 +139,7 @@ import {
 	isChatImageRef,
 	pendingMessageMedia,
 } from "./chat-draft-media";
+import { forgetInlineCardDismissals } from "./inline-card-dismissals";
 
 /**
  * WHETHER THIS ACCEPTED SEND IS THE ONE THAT HANDS A DRAFT'S CONSOLE OVER.
@@ -8907,6 +8908,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 						confirmed: true,
 					});
 					set((state) => forgetSession(state, sessionId));
+					forgetInlineCardDismissals(sessionId);
 					/*
 					 * AND THE DRAFTS THAT NAMED IT STOP NAMING IT (the operator's question:
 					 * "why is it not cleared when the conversation it names is deleted?").
@@ -8933,6 +8935,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					 */
 					if (status === 404) {
 						set((state) => forgetSession(state, sessionId));
+						forgetInlineCardDismissals(sessionId);
 						get().retireDraftsForSession(sessionId);
 						return { ok: true };
 					}

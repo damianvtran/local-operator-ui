@@ -10,7 +10,10 @@ import {
 	hubReasonText,
 	hubUnresolvedDetailText,
 } from "@features/agents/hub-link-copy";
-import { useHubLinkSource } from "@features/agents/hub-link-source";
+import {
+	useAuthorizedHubMemberships,
+	useHubLinkSource,
+} from "@features/agents/hub-link-source";
 import { hubLinkMark } from "@features/agents/hub-link-view";
 import { useHubLinkActions } from "@shared/api/local-operator/hub-link-actions";
 import { hubLinksKey } from "@shared/api/local-operator/hub-link-hooks";
@@ -577,13 +580,16 @@ export function HubUnresolvedMark({
 /** Expansion is the user's act; a poll never inserts flags into a collapsed name. */
 export function HubLinkExpandedPolicy({ link }: { link: HubLink }) {
 	useI18nLocale();
+	const { memberships } = useAuthorizedHubMemberships(
+		link.visibility === "org",
+	);
 	return (
 		<div
 			className="flex min-w-0 flex-col gap-2 px-3 py-2"
 			data-hub-expanded-policy={link.link_id}
 		>
 			<p className="break-words text-meta text-ink-muted">
-				{hubLinkSourceName(link)}
+				{hubLinkSourceName(link, memberships)}
 			</p>
 			<HubLinkPolicyControls link={link} />
 		</div>

@@ -17,6 +17,10 @@ import {
 	useState,
 } from "react";
 
+import {
+	isInlineCardDismissed,
+	writeInlineCardDismissed,
+} from "@shared/store/inline-card-dismissals";
 import { type StoreApi, createStore } from "zustand";
 import type {
 	InlineActions,
@@ -79,7 +83,7 @@ export function inlineCardSlot(recordId: string, ordinal: number) {
 	return JSON.stringify([recordId, ordinal]);
 }
 
-function createSheet(card: ReplyCard) {
+function createSheet(card: ReplyCard, dismissed = false) {
 	const values: AnswerSheet["values"] = Object.create(null);
 	if (card.type === "preferences") {
 		for (const field of card.fields) {
@@ -93,16 +97,21 @@ function createSheet(card: ReplyCard) {
 		values,
 		sending: false,
 		sent: false,
+		...(dismissed ? { dismissed: true } : {}),
 	}));
 }
 
-// The provider outlives virtual rows and conversation switches. No answers in
-// global or persisted state, and a corrected payload never inherits old answers.
+// The provider outlives virtual rows and conversation switches. Answer drafts
+// stay in memory only (never in global or persisted state), while non-sensitive
+// dismissal state persists per conversation and payload fingerprint across
+// conversation switches and reloads. A corrected payload never inherits old
+// answers or a stale dismissal.
 function createRegistry() {
 	const entries = new Map<
 		string,
 		{ card: ReplyCard; source: string; sheet: StoreApi<AnswerSheet> }
 	>();
+	const unsubscribes = new Map<string, () => void>();
 	return (conversation: string | null, slot: string, card: ReplyCard) => {
 		const key = JSON.stringify([conversation, slot]);
 		const previous = entries.get(key);
@@ -114,12 +123,29 @@ function createRegistry() {
 				JSON.stringify(previous.card) === JSON.stringify(card))
 		)
 			return previous;
+		if (previous) {
+			unsubscribes.get(key)?.();
+			unsubscribes.delete(key);
+			writeInlineCardDismissed(conversation, slot, previous.card, false);
+		}
+		const dismissed = isInlineCardDismissed(conversation, slot, card);
+		const sheet = createSheet(card, dismissed);
+		// Keep persisted dismissal state in sync for every `true -> false`
+		// transition (`toggle()` reopen, `useInlineReplyRows.edit()`, and
+		// `acceptInlineReply()`), while keeping `dismissAll()`'s batched write
+		// on the `false -> true` direction.
+		const unsubscribe = sheet.subscribe((state, prev) => {
+			if (prev.dismissed && !state.dismissed) {
+				writeInlineCardDismissed(conversation, slot, card, false);
+			}
+		});
 		const entry = {
 			card,
 			source: crypto.randomUUID(),
-			sheet: createSheet(card),
+			sheet,
 		};
 		entries.set(key, entry);
+		unsubscribes.set(key, unsubscribe);
 		return entry;
 	};
 }
@@ -158,13 +184,17 @@ export function useInlineAnswer(
 	slot: string | undefined,
 	id: string,
 ) {
-	const { onComposeReply, conversation, registry } = useInlineUiContext();
+	const {
+		onComposeReply,
+		conversation = null,
+		registry,
+	} = useInlineUiContext();
 	const entry = useMemo(
 		() =>
 			slot && registry
-				? registry(conversation ?? null, slot, value)
+				? registry(conversation, slot, value)
 				: { source: id, sheet: createSheet(value) },
 		[conversation, slot, registry, value, id],
 	);
-	return { onComposeReply, ...entry };
+	return { onComposeReply, conversation, ...entry };
 }

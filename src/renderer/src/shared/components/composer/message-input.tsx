@@ -12,6 +12,7 @@ import {
 	composerFocusIsOurs,
 	shouldTabIntoAnswerOptions,
 } from "@features/chat/ask-answer";
+import { COMPOSER_ASK_DIGIT_HOLD_ATTR } from "@features/chat/ask-digit-hold";
 import type { SecretFillOutcome } from "@features/chat/ask-queue";
 import type {
 	ChatSendOptions,
@@ -11830,6 +11831,27 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 									<textarea
 										ref={textareaRef}
 										data-region-entry
+										/*
+										 * Hold AskBar external digit shortcuts whenever the composer is
+										 * in a non-ordinary composition mode even if `value` is empty
+										 * (inline reply, dictation, IME, credential capture, `/btw`
+										 * aside, staged attachments/replies, or completion popup).
+										 */
+										{...(inline.active ||
+										isRecording ||
+										isPreparing ||
+										isTranscribing ||
+										composing ||
+										isTyping(capture) ||
+										secretConfirm !== null ||
+										aside !== null ||
+										attachments.length > 0 ||
+										replies.length > 0 ||
+										slash.open ||
+										at.open ||
+										skills.open
+											? { [COMPOSER_ASK_DIGIT_HOLD_ATTR]: "" }
+											: undefined)}
 										className={cn(
 											// The box model comes from ONE place, shared with the mirror:
 											// any drift between these two moves the pill off the characters

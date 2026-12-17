@@ -1,5 +1,7 @@
 import { KeyboardShortcut } from "@shared/components/common/keyboard-shortcut";
 import { t } from "@shared/i18n";
+import { cn } from "@shared/lib/utils";
+import { writeInlineCardDismissed } from "@shared/store/inline-card-dismissals";
 import { ChevronRight, X } from "lucide-react";
 import { useId, useLayoutEffect, useRef } from "react";
 import { useStore } from "zustand";
@@ -12,7 +14,9 @@ export function InlineKeycap({ digit }: { digit?: string }) {
 	return digit ? (
 		<span
 			aria-hidden="true"
-			className="inline-flex shrink-0 [&_kbd]:text-ink-dim group-data-inline-active/choices:[&_kbd]:font-bold group-data-inline-active/choices:[&_kbd]:text-ink"
+			className={cn(
+				"inline-flex shrink-0 [&_kbd]:text-ink-dim group-data-inline-active/choices:[&_kbd]:font-bold group-data-inline-active/choices:[&_kbd]:text-ink",
+			)}
 		>
 			<KeyboardShortcut shortcut={digit} />
 		</span>
@@ -24,7 +28,7 @@ export function useInlineCard(
 	slot?: string,
 ) {
 	const titleId = useId();
-	const { onComposeReply, source, sheet } = useInlineAnswer(
+	const { onComposeReply, conversation, source, sheet } = useInlineAnswer(
 		value,
 		slot,
 		titleId,
@@ -39,9 +43,15 @@ export function useInlineCard(
 	});
 	const toggle = () => {
 		if (sending || !onComposeReply) return;
-		if (!dismissed && !onComposeReply({ kind: "cancel", source })) return;
+		const nextDismissed = !dismissed;
+		if (nextDismissed && !onComposeReply({ kind: "cancel", source })) return;
 		restore.current = true;
-		sheet.setState({ dismissed: !dismissed });
+		// Reopen (`true -> false`) is cleared uniformly by the registry sheet
+		// subscription alongside `useInlineReplyRows.edit()` and `acceptInlineReply()`.
+		if (nextDismissed) {
+			writeInlineCardDismissed(conversation, slot, value, true);
+		}
+		sheet.setState({ dismissed: nextDismissed });
 	};
 	const canReply =
 		onComposeReply &&
@@ -58,9 +68,11 @@ export function useInlineCard(
 				data-inline-dismiss=""
 				disabled={sending}
 				onClick={toggle}
-				className="inline-flex size-7 shrink-0 items-center justify-center rounded-sm text-ink-dim hover:bg-row-hover-surface hover:text-ink focus-visible:outline-2 focus-visible:outline-accent disabled:text-ink-disabled"
+				className={cn(
+					"inline-flex size-7 shrink-0 items-center justify-center rounded-sm text-ink-dim hover:bg-row-hover-surface hover:text-ink focus-visible:outline-2 focus-visible:outline-accent disabled:text-ink-disabled",
+				)}
 			>
-				<X aria-hidden="true" className="size-4" />
+				<X aria-hidden="true" className={cn("size-4")} />
 			</button>
 		) : null;
 	const collapsed = dismissed ? (
@@ -71,14 +83,20 @@ export function useInlineCard(
 			data-lo-inline-ui={value.type}
 			disabled={!canReply}
 			onClick={toggle}
-			className="flex min-h-8 w-full min-w-0 items-center gap-1 rounded-sm text-start text-body-sm text-ink-muted hover:bg-row-hover-surface hover:text-ink focus-visible:outline-2 focus-visible:outline-accent disabled:text-ink-disabled"
+			className={cn(
+				"flex min-h-9 w-full min-w-0 items-center gap-2 rounded-md border border-hairline px-3 py-1.5 text-start text-body-sm text-ink-muted hover:bg-row-hover-surface hover:text-ink focus-visible:bg-row-hover-surface focus-visible:outline-2 focus-visible:outline-accent focus-visible:-outline-offset-2! disabled:text-ink-disabled",
+			)}
 		>
 			<ChevronRight
 				aria-hidden="true"
-				className="size-4 shrink-0 rtl:scale-x-[-1]"
+				className={cn("size-4 shrink-0 rtl:scale-x-[-1]")}
 			/>
-			<span className="truncate">{value.title}</span>
-			<span className="ms-auto shrink-0 whitespace-nowrap text-meta text-ink-dim">
+			<span className={cn("truncate")}>{value.title}</span>
+			<span
+				className={cn(
+					"ms-auto shrink-0 whitespace-nowrap text-meta text-ink-dim",
+				)}
+			>
 				{t("ui.chat.canonical.inline_ui.reply.resume_card")}
 			</span>
 		</button>

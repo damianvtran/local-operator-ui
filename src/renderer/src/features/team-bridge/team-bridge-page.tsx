@@ -312,6 +312,7 @@ import {
 import {
 	ChiefRailRow,
 	ConversationRailRow,
+	ExternalChannelsRailSection,
 	PersonRailRow,
 	RailGroupHeader,
 	RailLoading,
@@ -3764,6 +3765,16 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 						conversationRows(sections.channels)
 					)}
 				</RailSection>
+				{listState !== "loading" && (
+					<ExternalChannelsRailSection
+						count={sections.externalChannels.length}
+						onStartExternalChannel={
+							onStartCrossing && !createDisabled ? onStartCrossing : undefined
+						}
+					>
+						{conversationRows(sections.externalChannels)}
+					</ExternalChannelsRailSection>
+				)}
 				<RailSection
 					id="team-bridge-groups-heading"
 					title={t("ui.teamBridge.section.groups")}
