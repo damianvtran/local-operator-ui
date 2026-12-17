@@ -5,7 +5,7 @@
 	"ui.teamBridgeTrial.empty.checking": "正在检查Radient Team套餐选项…",
 	"ui.teamBridgeTrial.ineligible.title": "Team Bridge是Radient Team套餐的一部分",
 	"ui.teamBridgeTrial.ineligible.trial_used": "你已使用过免费Team试用。订阅Radient Team套餐即可继续协作。",
-	"ui.teamBridgeTrial.ineligible.former_subscriber": "你的组织曾使用过Radient Team套餐。订阅即可重新启用团队功能；成员会保留，内部Team Bridge历史记录仍可查看（只读），而外部共享频道在订阅前将保持停用状态。",
+	"ui.teamBridgeTrial.ineligible.former_subscriber": "你的组织曾使用过Radient Team套餐。订阅即可重新启用团队功能；成员会保留，内部Team Bridge历史记录仍可查看（只读），而外部频道在订阅前将保持停用状态。",
 	"ui.teamBridgeTrial.ineligible.not_owner": "只有所有者可以开始Team试用。所有者和管理员可以订阅。",
 	"ui.teamBridgeTrial.ineligible.email_unverified": "验证你的电子邮件地址即可开始免费Team试用，也可以现在订阅Radient Team套餐。",
 	"ui.teamBridgeTrial.ineligible.other": "此账号无法开始免费Team试用。你仍然可以订阅Radient Team套餐。",
@@ -19,7 +19,7 @@
 	"ui.teamBridgeTrial.dialog.included_bridge": "用于团队对话的Team Bridge",
 	"ui.teamBridgeTrial.dialog.included_vault": "用于共享密钥的Vault团队保险库",
 	"ui.teamBridgeTrial.dialog.end_heading": "试用结束时",
-	"ui.teamBridgeTrial.dialog.end_pause": "团队功能将暂停，直到你订阅。你的组织和成员都会保留，内部Team Bridge历史记录仍可阅读（只读），而外部共享频道将停用，直到你订阅。",
+	"ui.teamBridgeTrial.dialog.end_pause": "团队功能将暂停，直到你订阅。你的组织和成员都会保留，内部Team Bridge历史记录仍可阅读（只读），而外部频道将停用，直到你订阅。",
 	"ui.teamBridgeTrial.dialog.end_vault": "团队保险库将被锁定并保留，订阅后即可重新解锁。",
 	"ui.teamBridgeTrial.dialog.end_credits": "你购买的额度会保留在组织余额中。",
 	"ui.teamBridgeTrial.dialog.end_invites": "待处理的邀请将被撤回，且不会恢复。订阅后请重新发送。",
@@ -34,6 +34,6 @@
 	"ui.teamBridgeTrial.error.generic": "无法开始试用。请稍后再试。",
 	"ui.teamBridgeTrial.active.note": "试用有效期至{date}",
 	"ui.teamBridgeTrial.active.invite": "邀请队友",
-	"ui.teamBridgeTrial.paused.note": "你的Team试用已于{date}结束。内部Team Bridge历史记录仍可阅读（只读），而外部共享频道在订阅前处于停用状态。",
-	"ui.teamBridgeTrial.paused.note_member": "你所在组织的Team试用已于{date}结束。内部Team Bridge历史记录仍可阅读（只读），而外部共享频道在所有者或管理员订阅前处于停用状态。"
+	"ui.teamBridgeTrial.paused.note": "你的Team试用已于{date}结束。内部Team Bridge历史记录仍可阅读（只读），而外部频道在订阅前处于停用状态。",
+	"ui.teamBridgeTrial.paused.note_member": "你所在组织的Team试用已于{date}结束。内部Team Bridge历史记录仍可阅读（只读），而外部频道在所有者或管理员订阅前处于停用状态。"
 }
