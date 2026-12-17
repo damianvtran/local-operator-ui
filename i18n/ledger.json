@@ -21143,8 +21143,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.teamBridge.alerts",
-			"source_sha256": "c0d56610a47183e6b9042acd71ae073c8e3f1809f5453121fa50135b9fd4574e",
-			"target_sha256": "35dfff9cfee17e71bf0baaaa740523d06362bdd730fe53430cfb538d6c5ed2e8",
+			"source_sha256": "96b80e455d99adbee0b898582165306fdea879a867ced9f209dd625037917eb0",
+			"target_sha256": "81ebaa67735b64715b14fc64bcb4d3ab043d82a0d0daa236c2fd82102ec4dbb4",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-opus-5-5",
@@ -21152,19 +21152,19 @@
 			},
 			"auditors": [
 				{
-					"agent": "copy-reviewer",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-11-21",
+					"agent": "i18n-auditor",
+					"model": "google/gemini",
+					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "d7bda0e5518c-alerts-r2-es",
+					"instance": "alert-card-audit-r2-es-c3371b0d",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d7bda0e5518c-alerts-r2-es.json",
-					"receipt_sha256": "57baa7879f2d8bb21f3541bf224ed4912d34520080c4e9a6c539cc8549ff874f"
+					"receipt": "i18n/receipts/alert-card-audit-r2-es-c3371b0d.json",
+					"receipt_sha256": "31bbb292d6c99af857135c94a8715d9878a058c935caade36242d7a71a5454bf"
 				}
 			],
 			"status": "audited",
@@ -21187,6 +21187,28 @@
 							},
 							"receipt": "i18n/receipts/82b84532d1e1-alerts-r1-es.json",
 							"receipt_sha256": "4154afcc8e2fff4af92c03c381849cc828a0111b5defc87cc76f261867263c4a"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "c0d56610a47183e6b9042acd71ae073c8e3f1809f5453121fa50135b9fd4574e",
+					"target_sha256": "35dfff9cfee17e71bf0baaaa740523d06362bdd730fe53430cfb538d6c5ed2e8",
+					"auditors": [
+						{
+							"agent": "copy-reviewer",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-11-21",
+							"result": "clean",
+							"instance": "d7bda0e5518c-alerts-r2-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d7bda0e5518c-alerts-r2-es.json",
+							"receipt_sha256": "57baa7879f2d8bb21f3541bf224ed4912d34520080c4e9a6c539cc8549ff874f"
 						}
 					],
 					"status": "audited"
@@ -43982,8 +44004,8 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.teamBridge.alerts",
-			"source_sha256": "c0d56610a47183e6b9042acd71ae073c8e3f1809f5453121fa50135b9fd4574e",
-			"target_sha256": "d2bf8eb16f30ed8e1f69d4a27751de27b8e6f844c45f42c5f8841644a1988be5",
+			"source_sha256": "96b80e455d99adbee0b898582165306fdea879a867ced9f209dd625037917eb0",
+			"target_sha256": "812a8b317ecfe50cb0f20f59ee5aa73d164f3bd1b22a88b21a98b4e696579462",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-opus-5-5",
@@ -43991,19 +44013,19 @@
 			},
 			"auditors": [
 				{
-					"agent": "copy-reviewer",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-11-21",
+					"agent": "i18n-auditor",
+					"model": "google/gemini",
+					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "d7bda0e5518c-alerts-r2-fr",
+					"instance": "alert-card-audit-r2-fr-c3371b0d",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d7bda0e5518c-alerts-r2-fr.json",
-					"receipt_sha256": "58c24fcc3ed16c8b706d896159e0dc5250eae6ad9d7f76a8287c4a52c356b740"
+					"receipt": "i18n/receipts/alert-card-audit-r2-fr-c3371b0d.json",
+					"receipt_sha256": "e58a320017bf019beed4f3c49b2913e5a0618616eba47675fc270fa2f0ee3169"
 				}
 			],
 			"status": "audited",
@@ -44026,6 +44048,28 @@
 							},
 							"receipt": "i18n/receipts/82b84532d1e1-alerts-r1-fr.json",
 							"receipt_sha256": "3aede376a348543b5249a6623054f83650edc7dfe40c1485fae803994d31d94b"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "c0d56610a47183e6b9042acd71ae073c8e3f1809f5453121fa50135b9fd4574e",
+					"target_sha256": "d2bf8eb16f30ed8e1f69d4a27751de27b8e6f844c45f42c5f8841644a1988be5",
+					"auditors": [
+						{
+							"agent": "copy-reviewer",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-11-21",
+							"result": "clean",
+							"instance": "d7bda0e5518c-alerts-r2-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d7bda0e5518c-alerts-r2-fr.json",
+							"receipt_sha256": "58c24fcc3ed16c8b706d896159e0dc5250eae6ad9d7f76a8287c4a52c356b740"
 						}
 					],
 					"status": "audited"
@@ -66398,8 +66442,8 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.teamBridge.alerts",
-			"source_sha256": "c0d56610a47183e6b9042acd71ae073c8e3f1809f5453121fa50135b9fd4574e",
-			"target_sha256": "24222f3ebdc6320441cd8d88c7b7a684dd617cfac917f73942464af3f5b030a9",
+			"source_sha256": "96b80e455d99adbee0b898582165306fdea879a867ced9f209dd625037917eb0",
+			"target_sha256": "df60d85b778523788ab66eaaa067b2afb1ca64c408babba33e68550318ab318f",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-opus-5-5",
@@ -66407,19 +66451,19 @@
 			},
 			"auditors": [
 				{
-					"agent": "copy-reviewer",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-11-21",
+					"agent": "i18n-auditor",
+					"model": "google/gemini",
+					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "d7bda0e5518c-alerts-r2-hi",
+					"instance": "alert-card-audit-r2-hi-c3371b0d",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d7bda0e5518c-alerts-r2-hi.json",
-					"receipt_sha256": "50df967dc6a451b6225b92bddc02a4055e91dd900f3cc8e88f0a5889c89b185a"
+					"receipt": "i18n/receipts/alert-card-audit-r2-hi-c3371b0d.json",
+					"receipt_sha256": "1ac4a44e5ee38240623c8872c83e37596628d46fa13a158f2718b42476dd654f"
 				}
 			],
 			"status": "audited",
@@ -66442,6 +66486,28 @@
 							},
 							"receipt": "i18n/receipts/82b84532d1e1-alerts-r1-hi.json",
 							"receipt_sha256": "f95b597d129150115d4e391d269e572ca5da74048f64881cbd2974402ecf1eb7"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "c0d56610a47183e6b9042acd71ae073c8e3f1809f5453121fa50135b9fd4574e",
+					"target_sha256": "24222f3ebdc6320441cd8d88c7b7a684dd617cfac917f73942464af3f5b030a9",
+					"auditors": [
+						{
+							"agent": "copy-reviewer",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-11-21",
+							"result": "clean",
+							"instance": "d7bda0e5518c-alerts-r2-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d7bda0e5518c-alerts-r2-hi.json",
+							"receipt_sha256": "50df967dc6a451b6225b92bddc02a4055e91dd900f3cc8e88f0a5889c89b185a"
 						}
 					],
 					"status": "audited"
@@ -88688,8 +88754,8 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.teamBridge.alerts",
-			"source_sha256": "c0d56610a47183e6b9042acd71ae073c8e3f1809f5453121fa50135b9fd4574e",
-			"target_sha256": "a317a7b110de3a31aeb14aec6c1dcf7f193f8b0ea263970cbd0f62be071c5659",
+			"source_sha256": "96b80e455d99adbee0b898582165306fdea879a867ced9f209dd625037917eb0",
+			"target_sha256": "c388ae5dd2995486cfde36e2078a3299691e70420c8bd7889b1a6f301740a5d8",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-opus-5-5",
@@ -88697,19 +88763,19 @@
 			},
 			"auditors": [
 				{
-					"agent": "copy-reviewer",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-11-21",
+					"agent": "i18n-auditor",
+					"model": "google/gemini",
+					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "d7bda0e5518c-alerts-r2-ru",
+					"instance": "alert-card-audit-ru-c3371b0d",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d7bda0e5518c-alerts-r2-ru.json",
-					"receipt_sha256": "e127955e7963828797c1afb3af715f25d045e5d56f78074538d8d6ab0ec074a7"
+					"receipt": "i18n/receipts/alert-card-audit-ru-c3371b0d.json",
+					"receipt_sha256": "332cce3fd108938823f630f2f124ec5fb007ef74c7b391e8071c7006dbe74c1c"
 				}
 			],
 			"status": "audited",
@@ -88732,6 +88798,28 @@
 							},
 							"receipt": "i18n/receipts/82b84532d1e1-alerts-r1-ru.json",
 							"receipt_sha256": "785349cac3fa07a3cf5a9bd2c80fa17bff019946588b0337ff18c53a6921977a"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "c0d56610a47183e6b9042acd71ae073c8e3f1809f5453121fa50135b9fd4574e",
+					"target_sha256": "a317a7b110de3a31aeb14aec6c1dcf7f193f8b0ea263970cbd0f62be071c5659",
+					"auditors": [
+						{
+							"agent": "copy-reviewer",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-11-21",
+							"result": "clean",
+							"instance": "d7bda0e5518c-alerts-r2-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d7bda0e5518c-alerts-r2-ru.json",
+							"receipt_sha256": "e127955e7963828797c1afb3af715f25d045e5d56f78074538d8d6ab0ec074a7"
 						}
 					],
 					"status": "audited"
@@ -111052,8 +111140,8 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.teamBridge.alerts",
-			"source_sha256": "c0d56610a47183e6b9042acd71ae073c8e3f1809f5453121fa50135b9fd4574e",
-			"target_sha256": "3d526bcad878811e3a79a99df9adaffe5ecebf0f537adc4f4f31b4664df9b1ab",
+			"source_sha256": "96b80e455d99adbee0b898582165306fdea879a867ced9f209dd625037917eb0",
+			"target_sha256": "a35d8c392cb6bd17d9167a2886553097c2922fa746bbfee761a29484e10e41e6",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-opus-5-5",
@@ -111061,19 +111149,19 @@
 			},
 			"auditors": [
 				{
-					"agent": "copy-reviewer",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-11-21",
-					"result": "clean-with-findings",
-					"instance": "d7bda0e5518c-alerts-r2-ur",
+					"agent": "i18n-auditor",
+					"model": "google/gemini",
+					"date": "2026-12-17",
+					"result": "clean",
+					"instance": "alert-card-audit-r2-ur-c3371b0d",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 1,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d7bda0e5518c-alerts-r2-ur.json",
-					"receipt_sha256": "f2d6f9c9b51933c35cefdfee6068ce15baaeb9c98d5f68ad3454012511bea6ca"
+					"receipt": "i18n/receipts/alert-card-audit-r2-ur-c3371b0d.json",
+					"receipt_sha256": "90d08d8a0ed287c2e6f1b10764bd0d95353bb4d8d8048750b23d092d85be60ca"
 				}
 			],
 			"status": "audited",
@@ -111096,6 +111184,28 @@
 							},
 							"receipt": "i18n/receipts/82b84532d1e1-alerts-r1-ur.json",
 							"receipt_sha256": "735cfba27d6900092421717e3020d5bbe99d7f9980031e908887a753cec1583e"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "c0d56610a47183e6b9042acd71ae073c8e3f1809f5453121fa50135b9fd4574e",
+					"target_sha256": "3d526bcad878811e3a79a99df9adaffe5ecebf0f537adc4f4f31b4664df9b1ab",
+					"auditors": [
+						{
+							"agent": "copy-reviewer",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-11-21",
+							"result": "clean-with-findings",
+							"instance": "d7bda0e5518c-alerts-r2-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d7bda0e5518c-alerts-r2-ur.json",
+							"receipt_sha256": "f2d6f9c9b51933c35cefdfee6068ce15baaeb9c98d5f68ad3454012511bea6ca"
 						}
 					],
 					"status": "audited"
@@ -133981,8 +134091,8 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.teamBridge.alerts",
-			"source_sha256": "c0d56610a47183e6b9042acd71ae073c8e3f1809f5453121fa50135b9fd4574e",
-			"target_sha256": "97b6f6eb28987e98171e9192547377ad7022fe050f6d55bec4f32647036e032f",
+			"source_sha256": "96b80e455d99adbee0b898582165306fdea879a867ced9f209dd625037917eb0",
+			"target_sha256": "430191b56f612868a0d5734e8efebc5ddec277b5a023090d2274263535031db6",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-opus-5-5",
@@ -133990,19 +134100,19 @@
 			},
 			"auditors": [
 				{
-					"agent": "copy-reviewer",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-11-21",
+					"agent": "i18n-auditor",
+					"model": "google/gemini",
+					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "d7bda0e5518c-alerts-r2-vi",
+					"instance": "alert-card-audit-r2-vi-c3371b0d",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d7bda0e5518c-alerts-r2-vi.json",
-					"receipt_sha256": "10345cad43bf50d16419c025b97c48eb37bef52cc620f5c9bf11ed0dea824f9d"
+					"receipt": "i18n/receipts/alert-card-audit-r2-vi-c3371b0d.json",
+					"receipt_sha256": "61d5e2c25cfd717e7730f3d2bea7da3dd96facd7c7bdfed819bc2d60ceb9dbce"
 				}
 			],
 			"status": "audited",
@@ -134025,6 +134135,28 @@
 							},
 							"receipt": "i18n/receipts/82b84532d1e1-alerts-r1-vi.json",
 							"receipt_sha256": "9d2d18db8d63d6236c4aac2a53392c610dbc9e6b2a1abb4215a75eb2aeb90b20"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "c0d56610a47183e6b9042acd71ae073c8e3f1809f5453121fa50135b9fd4574e",
+					"target_sha256": "97b6f6eb28987e98171e9192547377ad7022fe050f6d55bec4f32647036e032f",
+					"auditors": [
+						{
+							"agent": "copy-reviewer",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-11-21",
+							"result": "clean",
+							"instance": "d7bda0e5518c-alerts-r2-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d7bda0e5518c-alerts-r2-vi.json",
+							"receipt_sha256": "10345cad43bf50d16419c025b97c48eb37bef52cc620f5c9bf11ed0dea824f9d"
 						}
 					],
 					"status": "audited"
@@ -157272,8 +157404,8 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.teamBridge.alerts",
-			"source_sha256": "c0d56610a47183e6b9042acd71ae073c8e3f1809f5453121fa50135b9fd4574e",
-			"target_sha256": "0024b34c8ba2a8c4efc3c76b0dbba32da41bc59386f755e6a38e35b69e10c82e",
+			"source_sha256": "96b80e455d99adbee0b898582165306fdea879a867ced9f209dd625037917eb0",
+			"target_sha256": "674c5a4ada82bdfa8482e5e78efade30a7c5eb9ce5169ac874feff7a819cef5b",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-opus-5-5",
@@ -157281,19 +157413,19 @@
 			},
 			"auditors": [
 				{
-					"agent": "copy-reviewer",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-11-21",
+					"agent": "i18n-auditor",
+					"model": "google/gemini",
+					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "d7bda0e5518c-alerts-r2-zh-cn",
+					"instance": "alert-card-audit-zh-CN-c3371b0d",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d7bda0e5518c-alerts-r2-zh-cn.json",
-					"receipt_sha256": "b6f846e99bf418506fa57b0f153d8caad3c41fb8e69ebb4b8086b606825ee379"
+					"receipt": "i18n/receipts/alert-card-audit-zh-CN-c3371b0d.json",
+					"receipt_sha256": "a94f19cbdb9b35a5f6177452c718092b45d3f0964122b169e43397afbea88cc8"
 				}
 			],
 			"status": "audited",
@@ -157316,6 +157448,28 @@
 							},
 							"receipt": "i18n/receipts/82b84532d1e1-alerts-r1-zh-cn.json",
 							"receipt_sha256": "e4b16abb0097ea8719a74fa5a6722c8f8559a7664de9fe5cb19ba9e45ff5d2eb"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "c0d56610a47183e6b9042acd71ae073c8e3f1809f5453121fa50135b9fd4574e",
+					"target_sha256": "0024b34c8ba2a8c4efc3c76b0dbba32da41bc59386f755e6a38e35b69e10c82e",
+					"auditors": [
+						{
+							"agent": "copy-reviewer",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-11-21",
+							"result": "clean",
+							"instance": "d7bda0e5518c-alerts-r2-zh-cn",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d7bda0e5518c-alerts-r2-zh-cn.json",
+							"receipt_sha256": "b6f846e99bf418506fa57b0f153d8caad3c41fb8e69ebb4b8086b606825ee379"
 						}
 					],
 					"status": "audited"
