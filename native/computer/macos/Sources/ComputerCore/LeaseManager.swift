@@ -61,6 +61,13 @@ extension LeaseInfo {
                     throw ComputerAPIError(httpStatus: 403, code: "secure_input_blocked",
                                            message: "Refusing background input on a secure field.", details: details)
                 }
+                // A structural diff can upsert a new label under the same ref.
+                // A previous request did not authorize the new control's purpose.
+                guard node.role == live.role, node.name == live.name,
+                      operation != .press || node.name != nil || node.value == live.value else {
+                    throw ComputerAPIError(httpStatus: 409, code: "stale_ref",
+                                           message: "Observed control changed; re-observe the leased window.", details: details)
+                }
                 // AXValue is a settable attribute, not an AX action name. The
                 // engine checks writability against the actual handle at dispatch.
                 guard node.enabled, live.enabled, operation != .press ||
@@ -349,6 +356,47 @@ public final class LeaseManager: @unchecked Sendable {
             throw ComputerAPIError(httpStatus: 409, code: "invalid_params", message: "Lease mode and target are immutable.")
         }
         return lease
+    }
+
+    /// Provider success is the commit point. A subsequent yield can cancel
+    /// presentation, settling and post-observation, never undo that mutation.
+    /// Waits have no committed side effect, so their interruption still throws.
+    package func finishAction(
+        context: AuthenticatedRequestContext, action: ComputerAction, started: Date,
+        resolvedPoint: PixelPoint?, targetRef: String?, settle: SettleMode,
+        feedback: () async -> TimeInterval?, settleAction: () async throws -> Bool,
+        postObservation: () -> ObservationResult?
+    ) async throws -> (receipt: ActionReceipt, presentedAt: TimeInterval?) {
+        func check() throws {
+            _ = try validateRequest(context)
+            try Task.checkCancellation()
+        }
+        var presentedAt: TimeInterval?
+        var settled = false
+        var post: ObservationResult?
+        do {
+            try check()
+            presentedAt = await feedback()
+            try check()
+            if settle != .none {
+                settled = try await settleAction()
+                try check()
+            }
+            post = postObservation()
+        } catch {
+            guard error is LeaseError || error is CancellationError else { throw error }
+            switch action {
+            case .wait, .waitUntil: throw error
+            default: break // Acknowledge the effect; the next step must validate its own lease.
+            }
+        }
+        let receipt = ActionReceipt(
+            actionKind: action.kind, observationId: action.observationId,
+            elapsedMs: max(0, Date().timeIntervalSince(started) * 1000),
+            resolvedPoint: resolvedPoint, targetRef: targetRef, settled: settled,
+            settleMode: settle.rawValue, newObservationId: post?.observationId, postObservation: post
+        )
+        return (receipt, presentedAt)
     }
 
     /// Alias used by daemon/input callers to verify an active lease.

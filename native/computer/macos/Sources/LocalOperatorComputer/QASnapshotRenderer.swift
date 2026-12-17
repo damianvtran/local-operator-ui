@@ -957,7 +957,14 @@ public final class QASnapshotRenderer {
             "AgentCursorOverlay drops stale queued present() when hide() executes before main queue drains"
         )
 
-        gatedOverlay.showAction(mode: .click, at: CGPoint(x: 123, y: 45), label: "Selecting tab")
+        let fixture = CursorWindow(pid: 7, id: "42", bounds: CGRect(x: 0, y: 0, width: 800, height: 600))
+        let anchor = CursorAnchor.resolve(pid: fixture.pid, frontmostPID: nil, windowID: fixture.id,
+                                          windowBounds: fixture.bounds, point: CGPoint(x: 123, y: 45),
+                                          windows: [fixture], scope: .app, onDisplay: { fixture.bounds.contains($0) })
+        gatedOverlay.showAction(mode: .click, at: anchor?.point, label: "Selecting tab",
+                                target: Target(appId: "test.example.Editor", windowId: fixture.id), anchor: anchor)
+        check(gatedOverlay.snapshot.visible && queuedBlocks.count == 1 && renderedModes.all().isEmpty,
+              "A mounted click is queued but not yet presented before release")
         gatedOverlay.finishNormally()
         queuedBlocks.drain()
         check(renderedModes.all().isEmpty && !gatedOverlay.snapshot.visible,
@@ -1058,6 +1065,7 @@ public final class QASnapshotRenderer {
     private final class HeadlessQueueBox: @unchecked Sendable {
         private let lock = NSLock()
         private var blocks: [@Sendable () -> Void] = []
+        var count: Int { lock.withLock { blocks.count } }
         func append(_ block: @escaping @Sendable () -> Void) {
             lock.withLock { blocks.append(block) }
         }

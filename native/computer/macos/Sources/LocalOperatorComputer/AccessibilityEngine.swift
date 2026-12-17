@@ -40,18 +40,16 @@ public final class AccessibilityEngine: @unchecked Sendable {
         kAXPositionAttribute,
         kAXSizeAttribute,
         kAXChildrenAttribute,
+        kAXIdentifierAttribute,
+        kAXPlaceholderValueAttribute,
     ]
 
     private let policy: PolicyEngine
     private let diffEngine: AXDiffEngine
     private let lock = NSLock()
 
-    /// Cached live AXUIElement handles keyed by `(Target, ref)` for `ax_action`.
-    private var elementCache: [Target: [String: AXUIElement]] = [:]
     /// Active AXObservers keyed by PID so we don't leak duplicate observers.
     private var observersByPID: [pid_t: (observer: AXObserver, target: Target)] = [:]
-    /// Last observed AX tree hash per target (used for `wait_until(ax_change)`).
-    private var lastTreeSignatures: [Target: String] = [:]
 
     public init(policy: PolicyEngine, diffEngine: AXDiffEngine) {
         self.policy = policy
@@ -271,6 +269,26 @@ public final class AccessibilityEngine: @unchecked Sendable {
         maxDepth: Int?,
         lineBudget: Int?
     ) throws -> (tree: AXTree, windowTitle: String?, windowBounds: Rect?) {
+        let capture = try captureAX(target: target, maxDepth: maxDepth)
+        let (tree, _) = diffEngine.buildTree(
+            target: target, observationId: observationId, rawNodes: capture.nodes,
+            requestedDiff: mode == .axDiff, baseObservationId: mode == .axDiff ? baseObservationId : nil,
+            lineBudget: lineBudget, truncated: capture.truncated, controls: capture.controls
+        )
+        return (tree, capture.title, capture.bounds)
+    }
+
+    private struct Capture {
+        let nodes: [RawAXNode]
+        let controls: [String: AXControl]
+        let truncated: Bool
+        let title: String?
+        let bounds: Rect?
+    }
+
+    // Polling is a private read: no public observation, new ref, cache
+    // replacement, observer registration or AX-enablement write.
+    private func captureAX(target: Target, maxDepth: Int?, probe: Bool = false) throws -> Capture {
         // Check policy first (hard deny-list).
         let windowMeta = findWindowMetadata(target: target)
         if case let .deny(code, msg) = policy.evaluateObservation(target: target, windowTitle: windowMeta?.title) {
@@ -301,8 +319,10 @@ public final class AccessibilityEngine: @unchecked Sendable {
         AXUIElementSetMessagingTimeout(axApp, Self.messagingTimeoutSeconds)
 
         // Assert Chromium/Electron accessibility enablement so full trees are exposed.
-        assertEnhancedAccessibility(on: axApp)
-        ensureObserverInstalled(pid: pid, target: target)
+        if !probe {
+            assertEnhancedAccessibility(on: axApp)
+            ensureObserverInstalled(pid: pid, target: target)
+        }
 
         let rootElement: AXUIElement
         if let winId = target.windowId {
@@ -326,7 +346,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
 
         let depthLimit = max(1, min(maxDepth ?? Self.defaultMaxDepth, 32))
         var rawNodes: [RawAXNode] = []
-        var identityToElement: [String: AXUIElement] = [:]
+        var identityToElement: [String: AXControl] = [:]
         var truncated = false
 
         traverse(
@@ -341,32 +361,8 @@ public final class AccessibilityEngine: @unchecked Sendable {
             truncated: &truncated
         )
 
-        let (tree, refToIdentity) = diffEngine.buildTree(
-            target: target,
-            observationId: observationId,
-            rawNodes: rawNodes,
-            requestedDiff: mode == .axDiff,
-            baseObservationId: mode == .axDiff ? baseObservationId : nil,
-            lineBudget: lineBudget,
-            truncated: truncated
-        )
-
-        // Store live AXUIElement handles by ref for subsequent `ax_action` calls.
-        var refsToElements: [String: AXUIElement] = [:]
-        for (ref, identity) in refToIdentity {
-            if let el = identityToElement[identity] {
-                refsToElements[ref] = el
-            }
-        }
-
-        let signature = rawNodes.map { "\($0.identityKey):\($0.role):\($0.name ?? ""):\($0.value ?? ""):\($0.focused)" }.joined(separator: "|")
-        lock.lock()
-        elementCache[target] = refsToElements
-        lastTreeSignatures[target] = signature
-        lock.unlock()
-
-        let resolvedBounds = copyBounds(rootElement) ?? windowMeta?.bounds
-        return (tree: tree, windowTitle: resolvedTitle, windowBounds: resolvedBounds)
+        return Capture(nodes: rawNodes, controls: identityToElement, truncated: truncated, title: resolvedTitle,
+                       bounds: probe ? nil : (copyBounds(rootElement) ?? windowMeta?.bounds))
     }
 
     /// Checks whether the currently focused AX element in the frontmost app is a secure text field.
@@ -396,6 +392,8 @@ public final class AccessibilityEngine: @unchecked Sendable {
         value: String?,
         captureAnchor: Bool = false,
         beforeDispatch: () throws -> Void = {},
+        checkLease: () throws -> Void = {},
+        backgroundPID: pid_t? = nil,
         background: Bool = false,
         scope: CursorScope = .app
     ) throws -> CursorAnchor? {
@@ -417,19 +415,16 @@ public final class AccessibilityEngine: @unchecked Sendable {
             )
         }
 
-        lock.lock()
-        let element = elementCache[target]?[ref]
-        lock.unlock()
-
         func staleRef() -> ComputerAPIError {
             ComputerAPIError(
-                httpStatus: 404,
+                httpStatus: background ? 409 : 404,
                 code: "stale_ref",
-                message: "AX element ref '\(ref)' is not cached for target '\(target.appId)'; re-observe first.",
+                message: "AX element ref '\(ref)' is missing or changed on '\(target.appId)'; re-observe first.",
                 retryable: true
             )
         }
-        guard let element else { throw staleRef() }
+        guard let control = diffEngine.control(target: target, ref: ref) else { throw staleRef() }
+        let element = control.element
 
         // Refuse setting or pressing secure password fields.
         let role = copyStringAttribute(element, attribute: kAXRoleAttribute as CFString) ?? ""
@@ -450,6 +445,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
         // perform a semantic operation. Validate its *live* owner even if
         // feedback is disabled, and recheck the lease after all AX reads.
         if background {
+            try checkLease()
             var pid: pid_t = 0
             var settable = DarwinBoolean(false)
             let allowed = operation == .press ? copyActionNames(element).contains(kAXPressAction)
@@ -457,7 +453,8 @@ public final class AccessibilityEngine: @unchecked Sendable {
                     && AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &settable) == .success
                     && settable.boolValue
             guard allowed, !role.isEmpty, let id = target.windowId,
-                  AXUIElementGetPid(element, &pid) == .success, findBundleId(pid: pid) == target.appId,
+                  AXUIElementGetPid(element, &pid) == .success, pid == backgroundPID,
+                  findBundleId(pid: pid) == target.appId,
                   let window = owningWindow(element), !CFEqual(window, element),
                   let expected = findAXWindow(pid: pid, windowId: id), CFEqual(window, expected) else {
                 throw staleRef()
@@ -468,6 +465,15 @@ public final class AccessibilityEngine: @unchecked Sendable {
             ) { throw ComputerAPIError(httpStatus: 403, code: code, message: message) }
         }
         try beforeDispatch()
+        if background {
+            // The provider may repurpose a view without any new observation.
+            // Check this exact handle after slow policy reads, then verify the
+            // ref wasn't retired concurrently and the lease is still current.
+            guard liveControl(element, role: role) == control, diffEngine.control(target: target, ref: ref) == control else {
+                throw staleRef()
+            }
+            try checkLease()
+        }
         let err: AXError
         switch operation {
         case .press:
@@ -499,8 +505,25 @@ public final class AccessibilityEngine: @unchecked Sendable {
         }
         // A successful press that moves or removes its own control still gets an app-scoped
         // receipt, never a stale ripple on the surface that replaced it.
-        guard let anchor, cursorAnchor(target: target, element: element, caret: false, scope: effectiveScope) == anchor else { return nil }
+        guard let anchor, (try? checkLease()) != nil,
+              cursorAnchor(target: target, element: element, caret: false, scope: effectiveScope) == anchor else { return nil }
         return anchor
+    }
+
+    private func liveControl(_ element: AXUIElement, role: String) -> AXControl? {
+        var attributes = [kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute,
+                          kAXIdentifierAttribute, kAXPlaceholderValueAttribute, kAXEnabledAttribute]
+        if role == kAXButtonRole { attributes.append(kAXValueAttribute) }
+        var result: CFArray?
+        guard AXUIElementCopyMultipleAttributeValues(element, attributes as CFArray, [], &result) == .success,
+              let values = result as? [Any], values.count == attributes.count,
+              values[0] as? String == role, (values[6] as? Bool) != false else { return nil }
+        let title = values[2] as? String
+        let description = values[3] as? String
+        let unnamed = Self.nonEmpty(title) == nil && Self.nonEmpty(description) == nil
+        return AXControl(element: element, role: role, subrole: values[1] as? String, title: title,
+                         description: description, identifier: values[4] as? String, placeholder: values[5] as? String,
+                         buttonLabel: role == kAXButtonRole && unnamed ? Self.stringifyAXValue(values[7]) : nil)
     }
 
     // MARK: - Wait Until Predicates
@@ -520,62 +543,24 @@ public final class AccessibilityEngine: @unchecked Sendable {
             return false
 
         case .elementPresent:
-            guard let expected = match else { return false }
-            if let result = try? observeAX(
-                target: target,
-                observationId: "wait-\(UUID().uuidString)",
-                mode: .ax,
-                baseObservationId: nil,
-                maxDepth: 8,
-                lineBudget: 400
-            ) {
-                return result.tree.nodes.contains { node in
-                    node.ref == expected
-                        || (node.name?.localizedCaseInsensitiveContains(expected) == true)
-                        || (node.value?.localizedCaseInsensitiveContains(expected) == true)
-                }
-            }
-            return false
+            guard let match else { return false }
+            return probe(target: target, match: match)?.found == true
 
         case .axChange:
-            if let _ = try? observeAX(
-                target: target,
-                observationId: "wait-\(UUID().uuidString)",
-                mode: .ax,
-                baseObservationId: nil,
-                maxDepth: 8,
-                lineBudget: 400
-            ) {
-                lock.lock()
-                let current = lastTreeSignatures[target]
-                lock.unlock()
-                if let baselineSignature, let current {
-                    return current != baselineSignature
-                }
-                return false
-            }
-            return false
+            guard let baselineSignature, let current = currentTreeSignature(for: target) else { return false }
+            return current != baselineSignature
         }
     }
 
-    public func currentSignature(for target: Target) -> String? {
-        lock.lock()
-        defer { lock.unlock() }
-        return lastTreeSignatures[target]
+    private func probe(target: Target, match: String? = nil) -> (signature: String?, found: Bool)? {
+        try? diffEngine.probe(target: target, match: match) { depth in
+            let capture = try captureAX(target: target, maxDepth: depth, probe: true)
+            return (capture.nodes, capture.controls)
+        }
     }
 
     public func currentTreeSignature(for target: Target) -> String? {
-        if let _ = try? observeAX(
-            target: target,
-            observationId: "sig-\(UUID().uuidString)",
-            mode: .ax,
-            baseObservationId: nil,
-            maxDepth: 6,
-            lineBudget: 250
-        ) {
-            return currentSignature(for: target)
-        }
-        return currentSignature(for: target)
+        probe(target: target)?.signature
     }
 
     public func frontmostAppId() -> String? {
@@ -829,7 +814,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
         depth: Int,
         maxDepth: Int,
         rawNodes: inout [RawAXNode],
-        identityToElement: inout [String: AXUIElement],
+        identityToElement: inout [String: AXControl],
         truncated: inout Bool
     ) {
         if rawNodes.count >= Self.maxNodeTraversalCap {
@@ -850,6 +835,8 @@ public final class AccessibilityEngine: @unchecked Sendable {
         var subrole: String?
         var title: String?
         var desc: String?
+        var identifier: String?
+        var placeholder: String?
         var valueStr: String?
         var enabled = true
         var focused = false
@@ -882,11 +869,15 @@ public final class AccessibilityEngine: @unchecked Sendable {
             if let childArray = arr[9] as? [AXUIElement] {
                 children = childArray
             }
+            identifier = arr[10] as? String
+            placeholder = arr[11] as? String
         } else {
             role = copyStringAttribute(element, attribute: kAXRoleAttribute as CFString) ?? "AXUnknown"
             subrole = copyStringAttribute(element, attribute: kAXSubroleAttribute as CFString)
             title = copyStringAttribute(element, attribute: kAXTitleAttribute as CFString)
             desc = copyStringAttribute(element, attribute: kAXDescriptionAttribute as CFString)
+            identifier = copyStringAttribute(element, attribute: kAXIdentifierAttribute as CFString)
+            placeholder = copyStringAttribute(element, attribute: kAXPlaceholderValueAttribute as CFString)
         }
 
         let actions = copyActionNames(element)
@@ -919,7 +910,9 @@ public final class AccessibilityEngine: @unchecked Sendable {
         )
 
         rawNodes.append(node)
-        identityToElement[identityKey] = element
+        identityToElement[identityKey] = AXControl(element: element, role: role, subrole: subrole, title: title,
+                                                   description: desc, identifier: identifier, placeholder: placeholder,
+                                                   buttonLabel: role == kAXButtonRole && name == nil ? node.value : nil)
 
         // Do not descend into redacted secure fields or beyond maxDepth.
         if node.redacted || depth >= maxDepth {

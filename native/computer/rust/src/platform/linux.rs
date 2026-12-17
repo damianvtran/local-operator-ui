@@ -1430,7 +1430,7 @@ fn no_background_dispatch_or_overlay_without_a_window_bound_provider() {
             &target,
             1,
             &action,
-            Box::new(|| panic!("Linux attempted semantic dispatch")),
+            Box::new(|_| panic!("Linux attempted semantic dispatch")),
         )
         .unwrap_err();
     assert_eq!(err.code, "capability_unsupported");

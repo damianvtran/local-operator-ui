@@ -160,14 +160,15 @@ unsafe fn placement(overlay: HWND, cue: &Cue, width: i32) -> Option<(HWND, RECT)
     }
     let info = window_info(target)?;
     let pane = info.rcClient;
-    let x = snap.x.map_or(pane.left, |x| (x.round() as i32).saturating_sub(SIZE / 2));
-    let y = snap.y.map_or(pane.top, |y| (y.round() as i32).saturating_sub(SIZE / 2));
+    let (x, y) = super::cue_origin(snap, [pane.left, pane.top, pane.right, pane.bottom], SIZE)?;
     let rect = RECT { left: x, top: y, right: x.checked_add(width)?, bottom: y.checked_add(SIZE)? };
-    if anchor.desktop {
+    if anchor.desktop && anchor.control_pane.is_none() {
         return Some((HWND_TOPMOST, rect));
     }
 
-    if window_info(overlay)?.dwExStyle.contains(WS_EX_TOPMOST) {
+    // Even a desktop task cannot mark a semantic press over a sibling
+    // covering the control. Desktop scope changes z-order, not its identity.
+    if !anchor.desktop && window_info(overlay)?.dwExStyle.contains(WS_EX_TOPMOST) {
         return None;
     }
     let mut cloaked = 0u32;
@@ -184,7 +185,8 @@ unsafe fn placement(overlay: HWND, cue: &Cue, width: i32) -> Option<(HWND, RECT)
     {
         return None;
     }
-    Some((app_layer(overlay, target, rect)?, rect))
+    let after = app_layer(overlay, target, rect)?;
+    Some((if anchor.desktop { HWND_TOPMOST } else { after }, rect))
 }
 
 unsafe fn hide(hwnd: HWND) {
@@ -287,17 +289,32 @@ unsafe fn run_overlay_thread(tx: mpsc::Sender<isize>, pending: Pending) {
         if active.as_ref().is_some_and(|cue| cue.input_tick == 0 || cue.input_tick != current_last_input_tick()) {
             *active = None;
         }
-        let Some(cue) = active.as_ref() else {
+        let Some(cue) = active.as_mut() else {
             hide(hwnd);
             let _ = KillTimer(hwnd, 1);
             continue;
         };
-        let Some((after, rect)) = cue.width.and_then(|w| placement(hwnd, cue, w)) else {
+        let fit = cue.width.and_then(|width| {
+            super::fit_cue(&cue.snapshot, width, SIZE, |w| placement(hwnd, cue, w))
+        });
+        let position = fit.and_then(|(width, position)| {
+            if cue.width == Some(width) {
+                return Some(position);
+            }
+            hide(hwnd);
+            last = None;
+            cue.snapshot.label = None;
+            cue.width = prepare(hwnd, cue);
+            placement(hwnd, cue, cue.width?)
+        });
+        let Some((after, rect)) = position else {
             if last.take().is_some() {
                 hide(hwnd);
             }
             // A click hidden at dispatch must not replay when uncovered.
-            if matches!(cue.snapshot.mode, CursorMode::Click | CursorMode::DoubleClick) {
+            if matches!(cue.snapshot.mode, CursorMode::Click | CursorMode::DoubleClick)
+                || cue.snapshot.anchor.as_ref().is_some_and(|a| a.control_pane.is_some())
+            {
                 *active = None;
                 let _ = KillTimer(hwnd, 1);
             }

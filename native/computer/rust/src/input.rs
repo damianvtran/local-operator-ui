@@ -19,9 +19,9 @@ pub(crate) fn present_action(
     action: &ResolvedAction,
     anchor: Option<crate::cursor::CursorAnchor>,
     label: Option<String>,
-    node: Option<&crate::protocol::Node>,
+    control: Option<crate::backend::ControlCue>,
     completed: bool,
-) {
+) -> u64 {
     use ResolvedAction::*;
     let mut ttl = DEFAULT_ACTION_CURSOR_TTL_MS;
     let (mode, point) = match action {
@@ -45,14 +45,18 @@ pub(crate) fn present_action(
                 "set_value" => CursorMode::Typing,
                 _ => CursorMode::Hover,
             };
-            let point = node
-                .and_then(|n| n.bounds.as_ref())
-                .filter(|r| r.width > 0. && r.height > 0.)
-                .map(|r| ((r.x + r.width / 2.).round() as i64, (r.y + r.height / 2.).round() as i64));
+            // A stable runtime identity does not make an observed rectangle
+            // current. Omit an unlocated press rather than fake a click.
+            let point = control.map(|c| c.point);
+            let mode = if mode == CursorMode::Click && point.is_none() {
+                CursorMode::Hidden
+            } else {
+                mode
+            };
             (mode, point)
         }
     };
-    cursor.apply_at(
+    cursor.apply_tracked(
         CursorStateParams {
             mode,
             x: point.map(|p| p.0 as f64),
@@ -62,7 +66,7 @@ pub(crate) fn present_action(
             ttl_ms: Some(ttl),
         },
         anchor,
-    );
+    ).1
 }
 
 #[cfg(test)]

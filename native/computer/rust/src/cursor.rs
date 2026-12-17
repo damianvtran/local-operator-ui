@@ -23,6 +23,9 @@ pub struct CursorAnchor {
     pub window_id: String,
     pub pid: u32,
     pub desktop: bool,
+    /// UIA screen coordinates are valid only in the client rect that
+    /// enclosed the verified element. Never relocate a receipt on resize.
+    pub(crate) control_pane: Option<[i32; 4]>,
 }
 
 #[derive(Default)]
@@ -254,6 +257,16 @@ impl CursorOverlayState {
         params: CursorStateParams,
         anchor: Option<CursorAnchor>,
     ) -> CursorOverlaySnapshot {
+        self.apply_tracked(params, anchor).0
+    }
+
+    // Return the generation allocated under the same lock as publication;
+    // a separate generation() call could pick up a replacement cue.
+    pub(crate) fn apply_tracked(
+        &self,
+        params: CursorStateParams,
+        anchor: Option<CursorAnchor>,
+    ) -> (CursorOverlaySnapshot, u64) {
         let now = now_unix_s();
         let supported = self.is_supported();
         let active = params.mode != CursorMode::Hidden;
@@ -321,7 +334,7 @@ impl CursorOverlayState {
             }
         }
 
-        snapshot
+        (snapshot, generation)
     }
 
     pub fn expire_if_generation(&self, expected_gen: u64) -> bool {
@@ -404,6 +417,44 @@ pub fn create_default_cursor_controller() -> Arc<dyn CursorOverlayController> {
     }
 }
 
+/// A positional acknowledgement is not a window status indicator. Never
+/// synthesize a click at the corner, or replay it after a pane move/resize.
+#[cfg(any(target_os = "windows", test))]
+fn cue_origin(snap: &CursorOverlaySnapshot, pane: [i32; 4], size: i32) -> Option<(i32, i32)> {
+    let anchor = snap.anchor.as_ref()?;
+    if anchor.control_pane.is_some_and(|expected| expected != pane) {
+        return None;
+    }
+    match (snap.x, snap.y) {
+        (Some(x), Some(y)) if x.is_finite() && y.is_finite() => Some((
+            (x.round() as i32).checked_sub(size / 2)?,
+            (y.round() as i32).checked_sub(size / 2)?,
+        )),
+        (None, None) if !matches!(snap.mode, CursorMode::Click | CursorMode::DoubleClick) => {
+            Some((pane[0], pane[1]))
+        }
+        _ => None,
+    }
+}
+
+/// Coverage can come from the label alone. Only try a narrower shape at
+/// the identical verified point; a hidden marker is never relocated.
+#[cfg(any(target_os = "windows", test))]
+fn fit_cue<T>(
+    snap: &CursorOverlaySnapshot,
+    width: i32,
+    marker: i32,
+    mut place: impl FnMut(i32) -> Option<T>,
+) -> Option<(i32, T)> {
+    if let Some(position) = place(width) {
+        return Some((width, position));
+    }
+    if width > marker && snap.x.is_some() {
+        return place(marker).map(|position| (marker, position));
+    }
+    None
+}
+
 #[cfg(target_os = "windows")]
 mod win32_overlay;
 
@@ -454,6 +505,34 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
+
+    #[test]
+    fn positional_cue_requires_a_real_point_and_the_same_client_pane() {
+        let pane = [40, 60, 600, 400];
+        let mut snap = InnerCursorState::hidden_snapshot(0.);
+        snap.mode = CursorMode::Click;
+        snap.anchor = Some(CursorAnchor {
+            window_id: "0x11".into(), pid: 4242, desktop: false, control_pane: Some(pane),
+        });
+        assert_eq!(cue_origin(&snap, pane, 36), None);
+        snap.x = Some(200.);
+        snap.y = Some(150.);
+        assert_eq!(cue_origin(&snap, pane, 36), Some((182, 132)));
+        // The old point still fits, but no longer names the same content.
+        assert_eq!(cue_origin(&snap, [140, 60, 700, 400], 36), None);
+        assert_eq!(cue_origin(&snap, [40, 60, 550, 400], 36), None);
+
+        // With a sibling starting at x=350 the 136px label crosses the
+        // divider, but the marker is exposed. At x=310 the point is covered.
+        snap.x = Some(310.);
+        let fit = |divider| fit_cue(&snap, 136, 36, |width| {
+            let (x, _) = cue_origin(&snap, pane, 36)?;
+            (x + width <= divider).then_some(x)
+        });
+        assert_eq!(fit(450), Some((136, 292)));
+        assert_eq!(fit(350), Some((36, 292)));
+        assert_eq!(fit(310), None);
+    }
 
     struct RecordingCursorController {
         supported: bool,

@@ -240,7 +240,7 @@ public final class InputEngine: @unchecked Sendable {
         }
 
         let postObs: ObservationResult?
-        if returnDiff, let lease = lastLease, let lastAction = actions.last {
+        if returnDiff, let lease = lastLease, let lastAction = actions.last, canContinue(lease) {
             postObs = buildPostDiffObservation(target: try lease.dispatchTarget(requestedTarget), baseObservationId: lastAction.observationId)
         } else {
             postObs = nil
@@ -335,13 +335,14 @@ public final class InputEngine: @unchecked Sendable {
         let target = try lease.dispatchTarget(requestedTarget)
         let scope = lease.cursorScope
         let input = InputDestination(lease: lease, target: target)
-        // A background operation already requires an observation. A shallow
-        // pre-settle probe would replace its ref cache just before dispatch.
-        let beforeSig = settle == .none ? nil : (lease.mode == .background
-            ? axEngine.currentSignature(for: target) : axEngine.currentTreeSignature(for: target))
+        // Only a change predicate needs a baseline. Both samples are private
+        // probes of identical depth, independent of the published observation.
+        let beforeSig = settle == .change ? axEngine.currentTreeSignature(for: target) : nil
+        if settle == .change { _ = try leaseManager.validateRequest(context) }
 
         var resolvedPoint: PixelPoint?
         var targetRef: String?
+        var axAnchor: CursorAnchor?
         var presentedAt: TimeInterval?
         let feedback = CursorFeedback(action)
         let label = context.cursorIntent ?? L10n.t(feedback.labelKey)
@@ -450,43 +451,36 @@ public final class InputEngine: @unchecked Sendable {
 
         case let .axAction(_, ref, axOp, value):
             targetRef = ref
-            let anchor = try axEngine.performAXAction(
+            axAnchor = try axEngine.performAXAction(
                 target: target, ref: ref, operation: axOp, value: value,
                 captureAnchor: cursorOverlay != nil, beforeDispatch: revalidate,
-                background: lease.mode == .background, scope: scope
+                checkLease: {
+                    try Task.checkCancellation()
+                    _ = try leaseManager.validateRequest(context)
+                },
+                backgroundPID: lease.backgroundPID, background: lease.mode == .background, scope: scope
             )
-            presentedAt = await show(anchor)
 
         case let .waitUntil(_, until, match, timeoutMs):
             presentedAt = await show(cursorOverlay.flatMap { _ in axEngine.cursorAnchor(target: target, scope: scope) })
             try await performWaitUntil(lease: lease, target: target, until: until, match: match, timeoutMs: timeoutMs)
         }
 
-        // Optional settle wait
-        var didSettle = false
-        if settle != .none {
-            didSettle = try await settleAfterAction(lease: lease, target: target, mode: settle, priorSignature: beforeSig)
-        }
-
-        _ = try leaseManager.validateRequest(context)
-        let postObs: ObservationResult? = returnDiff
-            ? buildPostDiffObservation(target: target, baseObservationId: action.observationId)
-            : nil
-
-        let elapsedMs = max(0.0, Date().timeIntervalSince(startTime) * 1000.0)
-        let receipt = ActionReceipt(
-            actionKind: action.kind,
-            observationId: action.observationId,
-            ok: true,
-            elapsedMs: elapsedMs,
-            resolvedPoint: resolvedPoint,
-            targetRef: targetRef,
-            settled: didSettle,
-            settleMode: settle.rawValue,
-            newObservationId: postObs?.observationId,
-            postObservation: postObs
+        return try await leaseManager.finishAction(
+            context: context, action: action, started: startTime, resolvedPoint: resolvedPoint,
+            targetRef: targetRef, settle: settle,
+            feedback: { targetRef == nil ? presentedAt : await show(axAnchor) },
+            settleAction: { try await settleAfterAction(lease: lease, target: target, mode: settle, priorSignature: beforeSig) },
+            postObservation: {
+                returnDiff ? buildPostDiffObservation(target: target, baseObservationId: action.observationId) : nil
+            }
         )
-        return (receipt, presentedAt)
+    }
+
+    private func canContinue(_ lease: LeaseInfo) -> Bool {
+        !Task.isCancelled && leaseManager.isLeaseCurrentlyValid(
+            leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: lease.mode
+        )
     }
 
     private func buildPostDiffObservation(target: Target, baseObservationId: String) -> ObservationResult? {
@@ -671,7 +665,7 @@ public final class InputEngine: @unchecked Sendable {
     @MainActor
     @discardableResult
     func showCursor(mode: CursorMode, anchor: CursorAnchor?, label: String, target: Target, lease: LeaseInfo) -> TimeInterval? {
-        guard cursorOverlay != nil else { return nil }
+        guard cursorOverlay != nil, canContinue(lease) else { return nil }
         // Re-check the same window after synthesis and the hop to main. A moved window or
         // a newly obscured point must not leave a click on the app now occupying that spot.
         let visible = anchor.flatMap { candidate -> CursorAnchor? in
@@ -684,7 +678,7 @@ public final class InputEngine: @unchecked Sendable {
 
     @discardableResult
     private func emitCursor(mode: CursorMode, anchor: CursorAnchor?, label: String, target: Target, lease: LeaseInfo) -> TimeInterval? {
-        guard let cursorOverlay, !Task.isCancelled else { return nil }
+        guard let cursorOverlay, canContinue(lease) else { return nil }
         let isClick = mode == .click || mode == .doubleClick
         // Prepare the public fallback once, never resolve app names in the frame loop.
         let scope = lease.cursorScope
@@ -838,7 +832,8 @@ public final class InputEngine: @unchecked Sendable {
         timeoutMs: Int
     ) async throws {
         let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000.0)
-        let baselineSig = axEngine.currentTreeSignature(for: target)
+        _ = try leaseManager.validateLease(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: lease.mode)
+        let baselineSig = until == .axChange ? axEngine.currentTreeSignature(for: target) : nil
 
         while Date() < deadline {
             _ = try leaseManager.validateLease(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: lease.mode)
@@ -866,11 +861,12 @@ public final class InputEngine: @unchecked Sendable {
         case .none:
             return false
         case .change:
+            guard let priorSignature else { return false }
             let deadline = Date().addingTimeInterval(1.0)
             while Date() < deadline {
                 _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: lease.mode)
                 let current = axEngine.currentTreeSignature(for: target)
-                if current != priorSignature { return true }
+                if let current, current != priorSignature { return true }
                 try await Task.sleep(nanoseconds: 50_000_000)
             }
             return false
@@ -882,7 +878,7 @@ public final class InputEngine: @unchecked Sendable {
                 try await Task.sleep(nanoseconds: 120_000_000)
                 _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: lease.mode)
                 let current = axEngine.currentTreeSignature(for: target)
-                if current == last { return true }
+                if let current, current == last { return true }
                 last = current
             }
             return false
@@ -1036,7 +1032,8 @@ public final class InputEngine: @unchecked Sendable {
             httpStatus: httpStatus,
             code: code,
             message: message,
-            retryable: retryable,
+            // Retrying the request would also replay its committed prefix.
+            retryable: retryable && receipts.isEmpty,
             details: [
                 "receipts": receiptsJSON,
                 "completed": .integer(receipts.count),

@@ -1381,15 +1381,174 @@ async fn background_lease_is_window_worker_and_semantics_bound_over_http() {
     assert_eq!(reply["result"]["completed"], 2);
     assert_eq!(running.state.cursor.snapshot().mode, CursorMode::Typing);
     assert_eq!(running.state.cursor.snapshot().label.as_deref(), Some("Save"));
-    backend.set_apps(vec![MockBackend::app("com.example.editor", "Sample Editor", 5000, "win-1")]);
+    // A stable runtime ID does not imply stable screen geometry. Dispatch
+    // can move or remove the button without undoing the successful press.
+    *backend.after_semantic.lock().unwrap() = Some(|backend| {
+        backend.ax_nodes.lock().unwrap()[1].bounds.as_mut().unwrap().x += 100.;
+    });
+    assert_eq!(call("/act", worker, id, act.clone()).await.0, StatusCode::OK);
+    let moved = running.state.cursor.snapshot();
+    assert_eq!((moved.mode, moved.x, moved.y), (CursorMode::Click, Some(156.), Some(32.)));
+    *backend.after_semantic.lock().unwrap() = Some(|backend| {
+        backend.ax_nodes.lock().unwrap()[1].bounds = None;
+    });
+    assert_eq!(call("/act", worker, id, act.clone()).await.0, StatusCode::OK);
+    assert_eq!(running.state.cursor.snapshot().mode, CursorMode::Hidden);
+    // A wait returning after the owner changed cannot claim a match or
+    // trigger a follow-up read on the replacement process.
+    *backend.after_semantic.lock().unwrap() = Some(|backend| {
+        backend.set_apps(vec![MockBackend::app("com.example.editor", "Sample Editor", 5000, "win-1")]);
+    });
+    let wait = json!({"kind":"wait_until", "observation_id":obs, "until":"window_title", "timeout_ms":450});
+    let before = backend.target_calls.load(Ordering::SeqCst);
+    let (status, result) = call("/act", worker, id, json!({"action":wait, "return_diff":true})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{result}");
+    assert_eq!(result["error"]["code"], "target_mismatch");
+    assert_eq!(backend.target_calls.load(Ordering::SeqCst), before + 1);
+    assert_eq!(running.state.cursor.snapshot().mode, CursorMode::Hidden);
     assert_eq!(call("/act", worker, id, act.clone()).await.1["error"]["code"], "target_mismatch");
     backend.physical_interrupted.store(true, Ordering::SeqCst);
     for _ in 0..2 {
         assert_eq!(call("/act", worker, id, act.clone()).await.1["error"]["code"], "user_interrupted");
     }
-    assert_eq!(backend.executed_actions().len(), 2);
+    assert_eq!(backend.executed_actions().len(), 5);
     assert_eq!(running.state.cursor.snapshot().mode, CursorMode::Hidden);
     running.shutdown();
+}
+
+async fn pending_action(path: &str, mode: &str, loss: &str) {
+    let backend = Arc::new(MockBackend::new());
+    backend.background_supported.store(true, Ordering::SeqCst);
+    let session = generate_hex_key().unwrap();
+    let running = start_loopback_server(
+        ServerConfig {
+            instance_id: "pending".into(),
+            session_key: session.clone(),
+            control_key: generate_hex_key().unwrap(),
+            app_version: "test".into(),
+            config_dir: None,
+        },
+        backend.clone(),
+    )
+    .await
+    .unwrap();
+    let port = running.addr.port();
+    let headers = [
+        (HEADER_SESSION_KEY, session.as_str()),
+        (HEADER_INSTANCE_ID, "pending"),
+        ("X-Lop-Cursor-Scope", "desktop"),
+    ];
+    let target = json!({"app_id":"com.example.editor", "window_id":"win-1"});
+    let ttl = if loss == "expire" { 1 } else { 30 };
+    let acquire = json!({"operation":"acquire", "mode":mode, "target":target, "ttl_s":ttl});
+    let (_, lease) = agent_call(port, &headers, "/lease", None, acquire.clone()).await;
+    let id = Some(lease["result"]["lease_id"].as_str().unwrap());
+    let observe = json!({"mode":"ax", "target":target});
+    let (_, observed) = agent_call(port, &headers, "/observe", id, observe.clone()).await;
+    let obs = observed["result"]["observation_id"].as_str().unwrap();
+    let press = json!({"kind":"ax_action", "observation_id":obs, "ref":"e2", "ax_op":"press"});
+    let wait = matches!(loss, "expire" | "wait_pid" | "replace");
+    let action = if wait {
+        json!({"kind":"wait", "observation_id":obs, "duration_ms":if loss == "expire" { 60000 } else { 450 }})
+    } else {
+        press.clone()
+    };
+    let mut params = json!({"settle":"idle", "return_diff":true});
+    if path == "/act" {
+        params["action"] = action;
+    } else {
+        params["actions"] = if wait { json!([press, action]) } else { json!([action]) };
+    }
+    // Synchronize on dispatch, not a guessed delay. Mutate the synthetic
+    // environment while the actual HTTP request is waiting or settling.
+    let pending = agent_call(port, &headers, path, id, params);
+    tokio::pin!(pending);
+    let expected = if wait { CursorMode::Thinking } else { CursorMode::Click };
+    tokio::select! {
+        result = &mut pending => panic!("action completed before {expected:?}: {result:?}"),
+        _ = async {
+            while running.state.cursor.snapshot().mode != expected {
+                tokio::task::yield_now().await;
+            }
+        } => {}
+    }
+    assert_eq!(running.state.cursor.snapshot().anchor.unwrap().desktop, mode == "input");
+    match loss {
+        "pid" | "wait_pid" => {
+            backend.set_apps(vec![MockBackend::app("com.example.editor", "Sample Editor", 5252, "win-1")]);
+            backend.ax_nodes.lock().unwrap()[1].name = "Replacement-PID-5252".into();
+        }
+        "during_read" => {
+            *backend.after_observe.lock().unwrap() = Some(|backend| {
+                backend.set_apps(vec![MockBackend::app("com.example.editor", "Sample Editor", 5252, "win-1")]);
+                backend.ax_nodes.lock().unwrap()[1].name = "Replacement-PID-5252".into();
+            });
+        }
+        "human" => {
+            backend.physical_interrupted.store(true, Ordering::SeqCst);
+            let (status, reply) = agent_call(port, &headers, "/status", None, json!({})).await;
+            assert_eq!(status, StatusCode::OK, "{reply}");
+        }
+        "release" | "replace" => {
+            let release = json!({"operation":"release"});
+            assert_eq!(agent_call(port, &headers, "/lease", id, release).await.0, StatusCode::OK);
+            if loss == "replace" {
+                let (_, next) = agent_call(port, &headers, "/lease", None, acquire).await;
+                let new_id = Some(next["result"]["lease_id"].as_str().unwrap());
+                let (_, result) = agent_call(port, &headers, "/act", new_id, json!({"action":press})).await;
+                assert_eq!(result["ok"], true, "{result}");
+            }
+        }
+        "expire" | "none" => {}
+        _ => unreachable!(),
+    }
+    let before = backend.target_calls.load(Ordering::SeqCst);
+    let (status, reply) = pending.await;
+    let after = backend.target_calls.load(Ordering::SeqCst);
+    let cue = running.state.cursor.snapshot();
+    running.shutdown();
+    let permitted_read = matches!(loss, "none" | "during_read");
+    assert_eq!(after - before, usize::from(permitted_read), "{path}/{loss}: {reply}");
+    if wait {
+        assert_eq!(status, StatusCode::CONFLICT, "{reply}");
+        let code = match loss {
+            "expire" => "lease_expired",
+            "replace" => "lease_required",
+            _ => "target_mismatch",
+        };
+        assert_eq!(reply["error"]["code"], code, "{reply}");
+        if path == "/batch" {
+            let partial = &reply["error"]["details"];
+            assert_eq!(partial["completed"], 1);
+            assert_eq!(partial["receipts"][0]["ok"], true);
+        }
+        assert_eq!(cue.mode, if loss == "replace" { CursorMode::Click } else { CursorMode::Hidden });
+    } else {
+        assert_eq!(status, StatusCode::OK, "{reply}");
+        let result = &reply["result"];
+        let receipt = if path == "/act" { result } else { &result["receipts"][0] };
+        assert_eq!(receipt["ok"], true);
+        assert_eq!(result["post_observation"].is_object(), loss == "none");
+        assert!(!reply.to_string().contains("Replacement-PID-5252"));
+    }
+}
+
+#[tokio::test]
+async fn background_post_diff_stops_after_loss_without_erasing_confirmed_presses() {
+    for path in ["/act", "/batch"] {
+        for loss in ["pid", "human", "release", "during_read", "none", "wait_pid"] {
+            pending_action(path, "background", loss).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn expired_wait_hides_only_its_own_generation_in_either_scope() {
+    tokio::join!(
+        pending_action("/act", "background", "expire"),
+        pending_action("/act", "input", "expire"),
+        pending_action("/act", "background", "replace"),
+    );
 }
 
 #[tokio::test]

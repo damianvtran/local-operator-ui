@@ -1,3 +1,4 @@
+import ApplicationServices
 import Foundation
 
 /// Single semantic Accessibility node in the locked wire format.
@@ -147,6 +148,41 @@ public struct RawAXNode: Equatable, Hashable, Sendable {
     }
 }
 
+/// Private to the provider, never serialized. AX providers can reuse both a
+/// tree position and a native view (e.g. a virtualized row). Require the same
+/// AX object AND purpose; moving it, changing focus or editing text is fine.
+public struct AXControl: Equatable {
+    package let element: AXUIElement
+    private let role: String
+    private let subrole: String?
+    private let title: String?
+    private let description: String?
+    private let identifier: String?
+    private let placeholder: String?
+    // Some providers expose an unnamed button's label only as AXValue.
+    // Never bind an editable field to its mutable text.
+    private let buttonLabel: String?
+
+    package init(element: AXUIElement, role: String, subrole: String?, title: String?,
+                 description: String?, identifier: String?, placeholder: String?, buttonLabel: String? = nil) {
+        self.element = element
+        self.role = role
+        self.subrole = subrole
+        self.title = title
+        self.description = description
+        self.identifier = identifier
+        self.placeholder = placeholder
+        self.buttonLabel = buttonLabel
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        CFEqual(lhs.element, rhs.element) && lhs.role == rhs.role && lhs.subrole == rhs.subrole
+            && lhs.title == rhs.title && lhs.description == rhs.description
+            && lhs.identifier == rhs.identifier && lhs.placeholder == rhs.placeholder
+            && lhs.buttonLabel == rhs.buttonLabel
+    }
+}
+
 /// Manages monotonic `e1..eN` ref issuance and line-budgeted incremental AX diffs.
 ///
 /// Invariants enforced by this engine:
@@ -158,6 +194,9 @@ public final class AXDiffEngine: @unchecked Sendable {
     private struct TargetScope {
         var nextRefNumber: Int = 1
         var activeIdentityToRef: [String: String] = [:]
+        // Retain only the latest handles, published under the same lock as
+        // their refs. Any change retires the ref for all earlier observations.
+        var controls: [String: AXControl] = [:]
         var observations: [String: CachedSnapshot] = [:]
         var observationOrder: [String] = []
     }
@@ -185,7 +224,8 @@ public final class AXDiffEngine: @unchecked Sendable {
         requestedDiff: Bool,
         baseObservationId: String?,
         lineBudget: Int? = nil,
-        truncated: Bool = false
+        truncated: Bool = false,
+        controls: [String: AXControl] = [:]
     ) -> (tree: AXTree, refToIdentity: [String: String]) {
         lock.lock()
         defer { lock.unlock() }
@@ -197,12 +237,15 @@ public final class AXDiffEngine: @unchecked Sendable {
         // IDs are never resurrected or reused.
         var newIdentityToRef: [String: String] = [:]
         var refToIdentity: [String: String] = [:]
+        var controlsByRef: [String: AXControl] = [:]
         var orderedNodes: [AXNode] = []
         orderedNodes.reserveCapacity(rawNodes.count)
 
         for raw in rawNodes {
             let ref: String
-            if let existing = scope.activeIdentityToRef[raw.identityKey], newIdentityToRef[raw.identityKey] == nil {
+            let control = controls[raw.identityKey]
+            if let existing = scope.activeIdentityToRef[raw.identityKey], newIdentityToRef[raw.identityKey] == nil,
+               scope.controls[existing] == control {
                 ref = existing
             } else {
                 ref = "e\(scope.nextRefNumber)"
@@ -210,6 +253,7 @@ public final class AXDiffEngine: @unchecked Sendable {
             }
             newIdentityToRef[raw.identityKey] = ref
             refToIdentity[ref] = raw.identityKey
+            controlsByRef[ref] = control
 
             let parentRef: String? = raw.parentIdentityKey.flatMap { newIdentityToRef[$0] }
             let node = AXNode(
@@ -230,6 +274,7 @@ public final class AXDiffEngine: @unchecked Sendable {
 
         // Update active identity map — any identity absent in this snapshot is permanently retired.
         scope.activeIdentityToRef = newIdentityToRef
+        scope.controls = controlsByRef
 
         let currentByRef = Dictionary(uniqueKeysWithValues: orderedNodes.map { ($0.ref, $0) })
 
@@ -309,6 +354,31 @@ public final class AXDiffEngine: @unchecked Sendable {
         return (tree, refToIdentity)
     }
 
+    package func control(target: Target, ref: String) -> AXControl? {
+        lock.withLock { scopes[target]?.controls[ref] }
+    }
+
+    /// A private read never mints refs or publishes a new tree. Both sides
+    /// of a change comparison sample at the same depth regardless of what
+    /// observation (or line budget) the caller last requested.
+    package func probe(target: Target, match: String? = nil,
+                       read: (Int) throws -> ([RawAXNode], [String: AXControl])) rethrows -> (signature: String?, found: Bool) {
+        let (nodes, controls) = try read(8)
+        guard let match else {
+            let signature = nodes.map { "\($0.identityKey):\($0.role):\($0.name ?? ""):\($0.value ?? ""):\($0.focused)" }
+            return (signature.joined(separator: "|"), false)
+        }
+        let scope = lock.withLock { scopes[target] }
+        let found = nodes.prefix(400).contains { node in
+            if node.name?.localizedCaseInsensitiveContains(match) == true
+                || node.value?.localizedCaseInsensitiveContains(match) == true { return true }
+            guard let scope, scope.activeIdentityToRef[node.identityKey] == match,
+                  let control = controls[node.identityKey] else { return false }
+            return scope.controls[match] == control
+        }
+        return (nil, found)
+    }
+
     /// Background input must refer to a node the caller could actually see in
     /// this target's wire observation, not just an e-number in the live AX cache.
     /// Consult both snapshots under one lock: retired refs can never be reused.
@@ -346,6 +416,7 @@ public final class AXDiffEngine: @unchecked Sendable {
         scope.observations.removeAll()
         scope.observationOrder.removeAll()
         scope.activeIdentityToRef.removeAll()
+        scope.controls.removeAll()
         scopes[target] = scope
     }
 

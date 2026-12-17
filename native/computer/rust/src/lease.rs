@@ -78,6 +78,9 @@ pub fn now_unix_s() -> f64 {
 #[derive(Debug, Default)]
 pub struct LeaseManager {
     active: Option<LeaseInfo>,
+    // /status can prune a lease before a sleeping action wakes. Retain
+    // its identity, not authority, so only that owner sees the expiry.
+    expired: Option<(String, String)>,
     /// Tracks lease IDs revoked by physical user input so the next call
     /// presenting that lease_id receives the exact `user_interrupted` code
     /// rather than a generic `lease_required`.
@@ -90,10 +93,9 @@ impl LeaseManager {
     }
 
     fn prune_expired_at(&mut self, now: f64) {
-        if let Some(ref lease) = self.active {
-            if now >= lease.expires_at {
-                self.active = None;
-            }
+        if self.active.as_ref().is_some_and(|lease| now >= lease.expires_at) {
+            let lease = self.active.take().unwrap();
+            self.expired = Some((lease.session_id, lease.lease_id));
         }
     }
 
@@ -308,6 +310,11 @@ impl LeaseManager {
             }
         }
         self.prune_expired_at(now);
+        if self.expired.as_ref().is_some_and(|(session, id)| {
+            session == session_id && lease_id == Some(id.as_str())
+        }) {
+            return Err(LeaseError::Expired);
+        }
         let Some(ref current) = self.active else {
             return Err(LeaseError::NotFound);
         };
@@ -381,5 +388,9 @@ mod tests {
         assert_eq!(l.mode, "stream");
         assert!(mgr.active_lease_at(2059.0).is_some());
         assert!(mgr.active_lease_at(2060.0).is_none());
+        let next = mgr.acquire_at("s1", "input", Some(target()), None, 2060.0).unwrap();
+        assert_eq!(mgr.require_active_at("s1", Some(&l.lease_id), 2061.0).unwrap_err(), LeaseError::Expired);
+        assert_eq!(mgr.require_active_at("s2", Some(&l.lease_id), 2061.0).unwrap_err(), LeaseError::NotOwner);
+        assert!(mgr.require_active_at("s1", Some(&next.lease_id), 2061.0).is_ok());
     }
 }
