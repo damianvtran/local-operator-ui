@@ -20,7 +20,7 @@
 	"ui.teamBridge.alerts.responders": "Respondedor de alertas",
 	"ui.teamBridge.alerts.review_ask": "Revisar la pregunta en Local Operator",
 	"ui.teamBridge.alerts.claim.unreported": "Aún no se conoce el respondedor",
-	"ui.teamBridge.alerts.claim.resolved_unreported": "Resuelta · respondedor no informado",
+	"ui.teamBridge.alerts.claim.resolved_unreported": "Resuelta · respondedor no indicado",
 	"ui.teamBridge.alerts.claim.unclaimed": "Ningún respondedor ha tomado esta alerta",
 	"ui.teamBridge.alerts.claim.resolved_unclaimed": "Resuelta sin respondedor",
 	"ui.teamBridge.alerts.claim.holder_for_owner": "{holder} para {owner}",

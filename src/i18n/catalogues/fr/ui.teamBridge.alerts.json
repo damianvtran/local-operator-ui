@@ -20,7 +20,7 @@
 	"ui.teamBridge.alerts.responders": "Intervenant d’alertes",
 	"ui.teamBridge.alerts.review_ask": "Voir la demande dans Local Operator",
 	"ui.teamBridge.alerts.claim.unreported": "Intervenant pas encore connu",
-	"ui.teamBridge.alerts.claim.resolved_unreported": "Résolue · intervenant non signalé",
+	"ui.teamBridge.alerts.claim.resolved_unreported": "Résolue · intervenant non indiqué",
 	"ui.teamBridge.alerts.claim.unclaimed": "Aucun intervenant n’a pris cette alerte",
 	"ui.teamBridge.alerts.claim.resolved_unclaimed": "Résolue sans intervenant",
 	"ui.teamBridge.alerts.claim.holder_for_owner": "{holder} pour {owner}",

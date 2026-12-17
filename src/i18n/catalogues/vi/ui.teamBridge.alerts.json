@@ -20,7 +20,7 @@
 	"ui.teamBridge.alerts.responders": "Ứng phó cảnh báo",
 	"ui.teamBridge.alerts.review_ask": "Xem yêu cầu trong Local Operator",
 	"ui.teamBridge.alerts.claim.unreported": "Chưa rõ ai ứng phó",
-	"ui.teamBridge.alerts.claim.resolved_unreported": "Đã khắc phục · bên ứng phó không được báo cáo",
+	"ui.teamBridge.alerts.claim.resolved_unreported": "Đã khắc phục · không rõ ai ứng phó",
 	"ui.teamBridge.alerts.claim.unclaimed": "Chưa có ai nhận cảnh báo này",
 	"ui.teamBridge.alerts.claim.resolved_unclaimed": "Đã khắc phục, không có ai nhận",
 	"ui.teamBridge.alerts.claim.holder_for_owner": "{holder} thay cho {owner}",

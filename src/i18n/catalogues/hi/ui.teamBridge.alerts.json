@@ -20,7 +20,7 @@
 	"ui.teamBridge.alerts.responders": "अलर्ट रिस्पॉन्डर",
 	"ui.teamBridge.alerts.review_ask": "Local Operator में अनुरोध देखें",
 	"ui.teamBridge.alerts.claim.unreported": "रिस्पॉन्डर अभी पता नहीं",
-	"ui.teamBridge.alerts.claim.resolved_unreported": "हल हो गया · रिस्पॉन्डर रिपोर्ट नहीं किया गया",
+	"ui.teamBridge.alerts.claim.resolved_unreported": "हल हो गया · रिस्पॉन्डर की जानकारी नहीं",
 	"ui.teamBridge.alerts.claim.unclaimed": "किसी रिस्पॉन्डर ने यह अलर्ट नहीं लिया",
 	"ui.teamBridge.alerts.claim.resolved_unclaimed": "बिना रिस्पॉन्डर के हल हो गया",
 	"ui.teamBridge.alerts.claim.holder_for_owner": "{owner} की ओर से {holder}",

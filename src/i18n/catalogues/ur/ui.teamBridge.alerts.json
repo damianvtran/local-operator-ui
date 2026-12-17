@@ -20,7 +20,7 @@
 	"ui.teamBridge.alerts.responders": "الرٹ جواب دہندہ",
 	"ui.teamBridge.alerts.review_ask": "Local Operator میں سوال دیکھیں",
 	"ui.teamBridge.alerts.claim.unreported": "جواب دہندہ ابھی معلوم نہیں",
-	"ui.teamBridge.alerts.claim.resolved_unreported": "حل ہو گیا · جواب دہندہ رپورٹ نہیں کیا گیا",
+	"ui.teamBridge.alerts.claim.resolved_unreported": "حل ہو گیا · جواب دہندہ کی اطلاع نہیں",
 	"ui.teamBridge.alerts.claim.unclaimed": "کسی جواب دہندہ نے یہ الرٹ نہیں لیا",
 	"ui.teamBridge.alerts.claim.resolved_unclaimed": "کسی جواب دہندہ کے بغیر حل ہو گیا",
 	"ui.teamBridge.alerts.claim.holder_for_owner": "{owner} کی طرف سے {holder}",
