@@ -28,6 +28,8 @@
 	"ui.settings.navigation.settings_dialog.panel.models.label": "Модели",
 	"ui.settings.navigation.settings_dialog.panel.models.description": "Модель по умолчанию для новых чатов и провайдеры, с которыми работают ваши агенты.",
 	"ui.settings.navigation.settings_dialog.panel.advanced.label": "Расширенные",
+	"ui.settings.navigation.settings_dialog.panel.computer.label": "Компьютер",
+	"ui.settings.navigation.settings_dialog.panel.computer.description": "Настройте системные разрешения и выберите приложения для блокировки.",
 	"ui.settings.navigation.settings_dialog.panel.about.label": "О программе",
 	"ui.settings.navigation.settings_dialog.panel.about.description": "Обновления приложения и сведения об этой установке.",
 	"ui.settings.navigation.settings_dialog.group.models_agents": "Модели и агенты",

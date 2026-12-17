@@ -471,11 +471,14 @@ struct ComputerCoreTests {
             #expect(inputDecision != .allow, "Expected input denial for \(blocked)")
         }
 
-        // System Settings input is ALWAYS denied (agents must never toggle TCC consent switches).
+        // System Settings observation and input are ALWAYS denied (agents must never toggle TCC consent switches).
+        #expect(policy.evaluateObservation(bundleId: "com.apple.systempreferences", windowTitle: nil) != .allow)
         #expect(policy.evaluateInput(bundleId: "com.apple.systempreferences", windowTitle: "Privacy & Security") != .allow)
 
-        // Default-denied password manager.
+        // Password managers are unconditionally hard-denied (no allow_sensitive_apps override).
+        #expect(policy.evaluateObservation(bundleId: "com.1password.1password", windowTitle: "Vault") != .allow)
         #expect(policy.evaluateInput(bundleId: "com.1password.1password", windowTitle: "Vault") != .allow)
+        #expect(policy.evaluateInput(bundleId: "com.bitwarden.desktop", windowTitle: "Vault") != .allow)
 
         // Secure Input active refuses keyboard injection.
         #expect(
@@ -516,8 +519,137 @@ struct ComputerCoreTests {
         #expect(sanitized.value == nil)
         #expect(sanitized.actions.isEmpty)
 
-        // Ordinary app is allowed under default config.
+        // Ordinary apps enjoy blanket access under default empty blocklist.
+        #expect(policy.evaluateObservation(bundleId: "com.apple.TextEdit", windowTitle: "Notes.txt") == .allow)
         #expect(policy.evaluateInput(bundleId: "com.apple.TextEdit", windowTitle: "Notes.txt") == .allow)
+        #expect(policy.evaluateInput(bundleId: "com.apple.Notes", windowTitle: "Todo") == .allow)
+
+        // Malformed app_id (NUL bytes, ASCII control chars < 0x20 or 0x7F, or > 256 chars) MUST fail closed (`policy_denied`)
+        // so suffixed IDs like "com.apple.securityagent\0" can never bypass hard deny-list or user blocklist.
+        for malformed in [
+            "com.apple.securityagent\0",
+            "com.apple.SecurityAgent\u{0001}",
+            "com.apple.SecurityAgent\n",
+            "com.apple.Notes\u{007F}",
+            "com.apple.Notes\t",
+            String(repeating: "a", count: 257),
+            "   ",
+        ] {
+            if case let .deny(code, _) = policy.evaluateObservation(bundleId: malformed) {
+                #expect(code == "policy_denied")
+            } else {
+                Issue.record("Expected fail-closed policy_denied for malformed observation bundleId")
+            }
+            if case let .deny(code, _) = policy.evaluateInput(bundleId: malformed) {
+                #expect(code == "policy_denied")
+            } else {
+                Issue.record("Expected fail-closed policy_denied for malformed input bundleId")
+            }
+            #expect(policy.isBlocked(bundleId: malformed) == true)
+        }
+    }
+
+    @Test("PolicyEngine supports blanket access, blocked_apps, legacy denied_apps, live hot-reload, and fail-closed on corrupt/symlink file")
+    func policyEngineBlocklistHotReloadAndFailClosed() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lo-policy-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let policyURL = tmpDir.appendingPathComponent("computer-use-policy.json")
+
+        // 1. Missing file => empty user blocklist => blanket allow for ordinary apps, hard deny still active.
+        let engine = PolicyEngine.load(fromConfigDir: tmpDir)
+        #expect(engine.isFailClosed == false)
+        #expect(engine.evaluateObservation(bundleId: "com.apple.Notes") == .allow)
+        #expect(engine.evaluateInput(bundleId: "com.apple.Notes") == .allow)
+        #expect(engine.evaluateInput(bundleId: "com.apple.SecurityAgent") != .allow)
+
+        // 2. Write v2 blocked_apps JSON => hot-reloads immediately without reinstantiating PolicyEngine!
+        let v2Json = """
+        {
+          "version": 2,
+          "blocked_apps": ["com.apple.Notes", " Com.TinySpeck.SlackMacGap "]
+        }
+        """
+        try v2Json.data(using: .utf8)!.write(to: policyURL, options: .atomic)
+
+        if case let .deny(code, _) = engine.evaluateObservation(bundleId: "com.apple.notes") {
+            #expect(code == "policy_denied")
+        } else {
+            Issue.record("Expected policy_denied for blocked app com.apple.Notes")
+        }
+        if case let .deny(code, _) = engine.evaluateInput(bundleId: "com.tinyspeck.slackmacgap") {
+            #expect(code == "policy_denied")
+        } else {
+            Issue.record("Expected policy_denied for blocked app com.tinyspeck.slackmacgap")
+        }
+        // Unblocked apps remain allowed, while NUL/control-char suffixed blocked IDs still fail closed.
+        #expect(engine.evaluateInput(bundleId: "com.apple.TextEdit") == .allow)
+        if case let .deny(code, _) = engine.evaluateInput(bundleId: "com.apple.Notes\0") {
+            #expect(code == "policy_denied")
+        } else {
+            Issue.record("Expected fail-closed policy_denied for NUL-suffixed blocked app")
+        }
+
+        // 3. Legacy v1 file with denied_apps + ignored grants/allowed_apps/mode/allow_sensitive_apps.
+        let legacyJson = """
+        {
+          "version": 1,
+          "mode": "allowlist",
+          "allowed_apps": ["com.apple.Calculator"],
+          "grants": {"com.apple.Calculator": {"scope": "persistent"}},
+          "allow_sensitive_apps": ["com.1password.1password"],
+          "denied_apps": ["com.apple.MobileSMS"]
+        }
+        """
+        try legacyJson.data(using: .utf8)!.write(to: policyURL, options: .atomic)
+
+        // Previously blocked Notes is now unblocked; legacy denied_apps MobileSMS is blocked.
+        #expect(engine.evaluateInput(bundleId: "com.apple.Notes") == .allow)
+        #expect(engine.evaluateInput(bundleId: "com.apple.TextEdit") == .allow) // mode=allowlist ignored!
+        if case let .deny(code, _) = engine.evaluateObservation(bundleId: "com.apple.MobileSMS") {
+            #expect(code == "policy_denied")
+        } else {
+            Issue.record("Expected legacy denied_apps to be enforced")
+        }
+        // allow_sensitive_apps MUST NOT override password manager hard deny.
+        if case let .deny(code, _) = engine.evaluateInput(bundleId: "com.1password.1password") {
+            #expect(code == "policy_denied")
+        } else {
+            Issue.record("Expected 1Password to stay unconditionally denied")
+        }
+
+        // 4. Corrupt JSON => fail closed (`policy_denied`) for all targets!
+        try "{not-valid-json".data(using: .utf8)!.write(to: policyURL, options: .atomic)
+        #expect(engine.isFailClosed == true)
+        if case let .deny(code, _) = engine.evaluateObservation(bundleId: "com.apple.TextEdit") {
+            #expect(code == "policy_denied")
+        } else {
+            Issue.record("Expected fail-closed policy_denied on corrupt JSON")
+        }
+        if case let .deny(code, _) = engine.evaluateInput(bundleId: "com.apple.TextEdit") {
+            #expect(code == "policy_denied")
+        } else {
+            Issue.record("Expected fail-closed policy_denied on corrupt JSON for input")
+        }
+
+        // 5. Symlink => fail closed (`policy_denied`)!
+        let realTarget = tmpDir.appendingPathComponent("real-policy.json")
+        try #"{"version":2,"blocked_apps":[]}"#.data(using: .utf8)!.write(to: realTarget, options: .atomic)
+        try FileManager.default.removeItem(at: policyURL)
+        try FileManager.default.createSymbolicLink(at: policyURL, withDestinationURL: realTarget)
+        #expect(engine.isFailClosed == true)
+        if case let .deny(code, _) = engine.evaluateObservation(bundleId: "com.apple.TextEdit") {
+            #expect(code == "policy_denied")
+        } else {
+            Issue.record("Expected fail-closed policy_denied on symlink policy file")
+        }
+
+        // 6. Removing policy file recovers cleanly back to blanket allow!
+        try FileManager.default.removeItem(at: policyURL)
+        #expect(engine.isFailClosed == false)
+        #expect(engine.evaluateObservation(bundleId: "com.apple.TextEdit") == .allow)
     }
 
     // MARK: 4. LeaseManager Exclusivity, TTL, Expiry, and Human-First Yield

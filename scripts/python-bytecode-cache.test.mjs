@@ -2496,6 +2496,13 @@ const SPAWN_SITES = [
 	),
 	runsCommand(
 		"src/main/computer-host.ts",
+		"execFile",
+		1,
+		/^\s*"\/usr\/bin\/plutil",\s*\["-convert", "json", "-o", "-", plistPath\],/,
+		"`readBinaryPlistJson` converts binary `Info.plist` files to JSON to resolve installed app names and bundle IDs; `/usr/bin/plutil` is a native macOS utility and runs no Python interpreter",
+	),
+	runsCommand(
+		"src/main/computer-host.ts",
 		"execFileSync",
 		1,
 		/^\s*command,\s*args,/,

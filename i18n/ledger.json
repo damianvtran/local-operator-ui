@@ -12413,30 +12413,31 @@
 		{
 			"locale": "es",
 			"namespace": "ui.computer",
-			"source_sha256": "1396b5709a060bd6cb7c39b70d4b401378bc76895a5f436f7aad44b410c5bf79",
-			"target_sha256": "44b87e85e8af3ad2d3a786772f59ab11aa478a17dfa1fd5d6e95545e20e51161",
+			"source_sha256": "8dea877e07cddc4914531f969a4623a70f99cb999dd59b3713b2c0d59397590b",
+			"target_sha256": "1efd50c97dddefbc7acda6150e976c9c579e12abb5cd22819c774a71230e9a9e",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "undisclosed (uncommitted worktree computer-use-phase2; not named in audit dispatch)",
-				"date": "2026-12-15"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-17",
+				"note": "81ca5b97baa9: i18n/receipts/computer-access-translator-es-ui.computer-81ca5b97baa9.json"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-16",
+					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "321965afc4a0-computer-es",
+					"instance": "d44333a13bb7-computer-access-es-computer",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/321965afc4a0-computer-es.json",
-					"receipt_sha256": "1125e527cb5918ec318a70ed647b8d5766ddfa6c5c61536f5f970368182b80c0",
-					"scope": "Independent audit of all 24 ui.computer permission messages (17 retained and 7 new), PR #2496 remediation.",
-					"note": "24/24 passed. ICU, placeholders, brand, setup vs approval, denial and recovery, session and persistent scope, glossary and locale style checked."
+					"receipt": "i18n/receipts/d44333a13bb7-computer-access-es-computer.json",
+					"receipt_sha256": "46f7a1a193e27667ba73a7e992dec333178f9163648a4010b650e8d1ef1ad973",
+					"scope": "PR #2535 independent delta audit: 58 added/changed English keys and 5 removals vs ffe78f038db in es/ui.computer; frozen catalogues over 38b24653386.",
+					"note": "58 messages and 5 removals passed: one-time OS setup, optional screenshots, protected/blocked apps, suspended access, repair and backup/reset. ICU, tokens and register checked."
 				}
 			],
 			"status": "audited",
@@ -12461,6 +12462,30 @@
 							"receipt_sha256": "c512d59b5bccf8c40db45c31a1b534035ffbaad3a2e760691d0c47613052e4ec",
 							"scope": "Full 17-key independent audit of newly added ui.computer namespace in computer-use-phase2 worktree.",
 							"note": "Independent 17-key audit passed (0 findings): ICU, placeholders, Local Operator Computer verbatim, macOS OS labels, glossary & style guide verified."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1396b5709a060bd6cb7c39b70d4b401378bc76895a5f436f7aad44b410c5bf79",
+					"target_sha256": "44b87e85e8af3ad2d3a786772f59ab11aa478a17dfa1fd5d6e95545e20e51161",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "321965afc4a0-computer-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/321965afc4a0-computer-es.json",
+							"receipt_sha256": "1125e527cb5918ec318a70ed647b8d5766ddfa6c5c61536f5f970368182b80c0",
+							"scope": "Independent audit of all 24 ui.computer permission messages (17 retained and 7 new), PR #2496 remediation.",
+							"note": "24/24 passed. ICU, placeholders, brand, setup vs approval, denial and recovery, session and persistent scope, glossary and locale style checked."
 						}
 					],
 					"status": "audited"
@@ -17836,30 +17861,31 @@
 		{
 			"locale": "es",
 			"namespace": "ui.settings.navigation",
-			"source_sha256": "b4bca9f52dcc6743ddc141ddbe80258614d0d72d330096b2db630f7b064b0434",
-			"target_sha256": "4d8a306c44c8e6e9402dc39a67119dc5f550545ab877a0730a6055e725442e55",
+			"source_sha256": "d190ced6085afca8443bb7201df7d82d2b2c128e011a354eefbed69d47f72068",
+			"target_sha256": "feab28c39187dd0dc224561cfaf140cfeb3dbbddd0dc5d21382c348007637fc8",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-10-18"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-17",
+				"note": "81ca5b97baa9: i18n/receipts/computer-access-translator-es-ui.settings.navigation-81ca5b97baa9.json"
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-fable-5-1",
-					"date": "2026-11-30",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "e39350eb9bae-setdlg-es",
+					"instance": "d44333a13bb7-computer-access-es-navigation",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e39350eb9bae-setdlg-es.json",
-					"receipt_sha256": "6b50f6ae175c09ef09a1b522d5c173836a35bc77f5cc6fb5c9335e322c872a4d",
-					"scope": "PR #2206 settings_dialog.* (9 new keys), independent audit vs en, context, glossary, style guide, sibling keys",
-					"note": "Namespace otherwise unchanged; earlier audits superseded. See PR #2206 comment 'i18n audit - settings_dialog'."
+					"receipt": "i18n/receipts/d44333a13bb7-computer-access-es-navigation.json",
+					"receipt_sha256": "653d5dc879921d53af69da2ba9e78d498ba58d18e6253c9f627f9643fdd8acee",
+					"scope": "PR #2535 independent delta audit: 2 added/changed English keys and 0 removals vs ffe78f038db in es/ui.settings.navigation; frozen catalogues over 38b24653386.",
+					"note": "Both navigation keys passed. Checked the Computer destination, system permissions versus app blocking, ICU, register and text widths."
 				}
 			],
 			"status": "audited",
@@ -17907,6 +17933,30 @@
 							"receipt_sha256": "09544857b1ad08fb75e67e8e433d184b08a3e88783398fcea40a65500794a350",
 							"scope": "PR #2067 close_settings + close_settings_shortcut, independent audit of the 2 added keys vs en, context, glossary, style guide",
 							"note": "Namespace otherwise unchanged; earlier audits superseded. See PR #2067 comment 'i18n audit - round 1'."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b4bca9f52dcc6743ddc141ddbe80258614d0d72d330096b2db630f7b064b0434",
+					"target_sha256": "4d8a306c44c8e6e9402dc39a67119dc5f550545ab877a0730a6055e725442e55",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-fable-5-1",
+							"date": "2026-11-30",
+							"result": "clean",
+							"instance": "e39350eb9bae-setdlg-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e39350eb9bae-setdlg-es.json",
+							"receipt_sha256": "6b50f6ae175c09ef09a1b522d5c173836a35bc77f5cc6fb5c9335e322c872a4d",
+							"scope": "PR #2206 settings_dialog.* (9 new keys), independent audit vs en, context, glossary, style guide, sibling keys",
+							"note": "Namespace otherwise unchanged; earlier audits superseded. See PR #2206 comment 'i18n audit - settings_dialog'."
 						}
 					],
 					"status": "audited"
@@ -34838,30 +34888,31 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.computer",
-			"source_sha256": "1396b5709a060bd6cb7c39b70d4b401378bc76895a5f436f7aad44b410c5bf79",
-			"target_sha256": "20ab52840794cca0dbb85dd6c3643434902e4471df31d5ff624e63b6f71cd996",
+			"source_sha256": "8dea877e07cddc4914531f969a4623a70f99cb999dd59b3713b2c0d59397590b",
+			"target_sha256": "8da749593b18ee3e342851ae049a57b7b46823c3af97ca83d6c735c6be17e297",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "undisclosed (uncommitted worktree computer-use-phase2; not named in audit dispatch)",
-				"date": "2026-12-15"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-17",
+				"note": "81ca5b97baa9: i18n/receipts/computer-access-translator-fr-ui.computer-81ca5b97baa9.json"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-16",
-					"result": "clean-with-findings",
-					"instance": "321965afc4a0-computer-fr",
+					"date": "2026-12-17",
+					"result": "clean",
+					"instance": "d44333a13bb7-computer-access-fr-computer",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 2,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/321965afc4a0-computer-fr.json",
-					"receipt_sha256": "120c1e49895433c3cf9cb9bf96d90daf31285e9429daf361a046900aed89d0f2",
-					"scope": "Independent audit of all 24 ui.computer permission messages (17 retained and 7 new), PR #2496 remediation.",
-					"note": "24/24 passed. ICU, placeholders, brand, setup vs approval, denial and recovery, session and persistent scope, glossary and locale style checked. Two minor badge agreement suggestions; U+2019 verified."
+					"receipt": "i18n/receipts/d44333a13bb7-computer-access-fr-computer.json",
+					"receipt_sha256": "80c248d150b59de13ecc1b4e7d271b3be2fdf28c9907b6f21b3c48fabaf81659",
+					"scope": "PR #2535 independent delta audit: 58 added/changed English keys and 5 removals vs ffe78f038db in fr/ui.computer; frozen catalogues over 38b24653386.",
+					"note": "58 messages and 5 removals passed: one-time OS setup, optional screenshots, protected/blocked apps, suspended access, repair and backup/reset. ICU, tokens and register checked."
 				}
 			],
 			"status": "audited",
@@ -34886,6 +34937,30 @@
 							"receipt_sha256": "0329ffa6cf4bf31266bd147756519a5dcb24beb9427733767c7872bd54797762",
 							"scope": "Full 17-key independent audit of newly added ui.computer namespace in computer-use-phase2 worktree.",
 							"note": "Independent 17-key audit passed (0 findings): ICU, placeholders, Local Operator Computer verbatim, macOS OS labels, glossary & style guide verified."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1396b5709a060bd6cb7c39b70d4b401378bc76895a5f436f7aad44b410c5bf79",
+					"target_sha256": "20ab52840794cca0dbb85dd6c3643434902e4471df31d5ff624e63b6f71cd996",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-16",
+							"result": "clean-with-findings",
+							"instance": "321965afc4a0-computer-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 2,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/321965afc4a0-computer-fr.json",
+							"receipt_sha256": "120c1e49895433c3cf9cb9bf96d90daf31285e9429daf361a046900aed89d0f2",
+							"scope": "Independent audit of all 24 ui.computer permission messages (17 retained and 7 new), PR #2496 remediation.",
+							"note": "24/24 passed. ICU, placeholders, brand, setup vs approval, denial and recovery, session and persistent scope, glossary and locale style checked. Two minor badge agreement suggestions; U+2019 verified."
 						}
 					],
 					"status": "audited"
@@ -40444,31 +40519,31 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.settings.navigation",
-			"source_sha256": "b4bca9f52dcc6743ddc141ddbe80258614d0d72d330096b2db630f7b064b0434",
-			"target_sha256": "045e3a8b019718b592b99523b2ac9b7440d0bdebcca820cf85c751d5caeef499",
+			"source_sha256": "d190ced6085afca8443bb7201df7d82d2b2c128e011a354eefbed69d47f72068",
+			"target_sha256": "4fbc45f8579af9ef9992374b09bfd4ec9a9d514f85641642f29aa01d3cc48e82",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-10-14",
-				"note": "22 keys translated by LLM reasoning, no translation service. Programme glossary and French style guide from core i18n/; existing UI French terminology retained. Source PR #1057 at c0212c00b8fcb5f028f2ea09b227889fec2b3ad9. Independent audit pending; no rendered French frame."
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-17",
+				"note": "81ca5b97baa9: i18n/receipts/computer-access-translator-fr-ui.settings.navigation-81ca5b97baa9.json"
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-fable-5-1",
-					"date": "2026-11-30",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "e39350eb9bae-setdlg-fr",
+					"instance": "d44333a13bb7-computer-access-fr-navigation",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e39350eb9bae-setdlg-fr.json",
-					"receipt_sha256": "6f5df9cf7fe3f9f674e31d261c95817e778b6be4932b1240ddafac9b8dec21de",
-					"scope": "PR #2206 settings_dialog.* (9 new keys), independent audit vs en, context, glossary, style guide, sibling keys",
-					"note": "Namespace otherwise unchanged; earlier audits superseded. See PR #2206 comment 'i18n audit - settings_dialog'."
+					"receipt": "i18n/receipts/d44333a13bb7-computer-access-fr-navigation.json",
+					"receipt_sha256": "43d81cc4b338224c5dd200d5fa8ada0cf297940ab7acd9565f8dbad071dffdd8",
+					"scope": "PR #2535 independent delta audit: 2 added/changed English keys and 0 removals vs ffe78f038db in fr/ui.settings.navigation; frozen catalogues over 38b24653386.",
+					"note": "Both navigation keys passed. Checked the Computer destination, system permissions versus app blocking, ICU, register and text widths."
 				}
 			],
 			"status": "audited",
@@ -40540,6 +40615,30 @@
 							"receipt_sha256": "24214f22b4ce9b4b4090d55255cc257797274759916e26e09d885f55c9b5fab3",
 							"scope": "PR #2067 close_settings + close_settings_shortcut, independent audit of the 2 added keys vs en, context, glossary, style guide",
 							"note": "Namespace otherwise unchanged; earlier audits superseded. See PR #2067 comment 'i18n audit - round 1'."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b4bca9f52dcc6743ddc141ddbe80258614d0d72d330096b2db630f7b064b0434",
+					"target_sha256": "045e3a8b019718b592b99523b2ac9b7440d0bdebcca820cf85c751d5caeef499",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-fable-5-1",
+							"date": "2026-11-30",
+							"result": "clean",
+							"instance": "e39350eb9bae-setdlg-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e39350eb9bae-setdlg-fr.json",
+							"receipt_sha256": "6f5df9cf7fe3f9f674e31d261c95817e778b6be4932b1240ddafac9b8dec21de",
+							"scope": "PR #2206 settings_dialog.* (9 new keys), independent audit vs en, context, glossary, style guide, sibling keys",
+							"note": "Namespace otherwise unchanged; earlier audits superseded. See PR #2206 comment 'i18n audit - settings_dialog'."
 						}
 					],
 					"status": "audited"
@@ -57397,30 +57496,31 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.computer",
-			"source_sha256": "1396b5709a060bd6cb7c39b70d4b401378bc76895a5f436f7aad44b410c5bf79",
-			"target_sha256": "1b1726ff61e4f8d14ef0cef7d8265b0f36b3ad7fd57467163bb10868c587d7f0",
+			"source_sha256": "8dea877e07cddc4914531f969a4623a70f99cb999dd59b3713b2c0d59397590b",
+			"target_sha256": "af6288787e82c82b9be86b0e6feccd2dd186d29d1a728ce809e8d3f2b0b3b815",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "undisclosed (uncommitted worktree computer-use-phase2; not named in audit dispatch)",
-				"date": "2026-12-15"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-17",
+				"note": "81ca5b97baa9: i18n/receipts/computer-access-translator-hi-ui.computer-81ca5b97baa9.json"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-16",
+					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "321965afc4a0-computer-hi",
+					"instance": "d44333a13bb7-computer-access-hi-computer",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/321965afc4a0-computer-hi.json",
-					"receipt_sha256": "8a24d5dec45ce66c1249e979bd4c14114226c1ca74492ea7f49142de08ca8a83",
-					"scope": "Independent audit of all 24 ui.computer permission messages (17 retained and 7 new), PR #2496 remediation.",
-					"note": "24/24 passed. ICU, placeholders, brand, setup vs approval, denial and recovery, session and persistent scope, glossary and locale style checked."
+					"receipt": "i18n/receipts/d44333a13bb7-computer-access-hi-computer.json",
+					"receipt_sha256": "6fb0cffa169220282b7374898c5c9b696317b7aa4f00cbc9f17c220f2f2fe1af",
+					"scope": "PR #2535 independent delta audit: 58 added/changed English keys and 5 removals vs ffe78f038db in hi/ui.computer; frozen catalogues over 38b24653386.",
+					"note": "58 messages and 5 removals passed: one-time OS setup, optional screenshots, protected/blocked apps, suspended access, repair and backup/reset. ICU, tokens and register checked."
 				}
 			],
 			"status": "audited",
@@ -57445,6 +57545,30 @@
 							"receipt_sha256": "50f033b370b4bfb8aa2effdbef10608ac5eed8dbf4952cd25802909caf1356f5",
 							"scope": "Full 17-key independent audit of newly added ui.computer namespace in computer-use-phase2 worktree.",
 							"note": "Independent 17-key audit passed (0 BLOCKER/MAJOR, 1 MINOR): adjacent सेटिंग्स vs सिस्टम सेटिंग्ज़ nukta drift in waiting banner noted."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1396b5709a060bd6cb7c39b70d4b401378bc76895a5f436f7aad44b410c5bf79",
+					"target_sha256": "1b1726ff61e4f8d14ef0cef7d8265b0f36b3ad7fd57467163bb10868c587d7f0",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "321965afc4a0-computer-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/321965afc4a0-computer-hi.json",
+							"receipt_sha256": "8a24d5dec45ce66c1249e979bd4c14114226c1ca74492ea7f49142de08ca8a83",
+							"scope": "Independent audit of all 24 ui.computer permission messages (17 retained and 7 new), PR #2496 remediation.",
+							"note": "24/24 passed. ICU, placeholders, brand, setup vs approval, denial and recovery, session and persistent scope, glossary and locale style checked."
 						}
 					],
 					"status": "audited"
@@ -62964,30 +63088,31 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.settings.navigation",
-			"source_sha256": "b4bca9f52dcc6743ddc141ddbe80258614d0d72d330096b2db630f7b064b0434",
-			"target_sha256": "bbd650606ca269d58fc1b235f9e796e2533c3a803ec15654cc0bb047637dfe22",
+			"source_sha256": "d190ced6085afca8443bb7201df7d82d2b2c128e011a354eefbed69d47f72068",
+			"target_sha256": "873789deffa7a415b761228ced49839f44fdd2043ff199e4ff84c4347be8505e",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-10-19"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-17",
+				"note": "81ca5b97baa9: i18n/receipts/computer-access-translator-hi-ui.settings.navigation-81ca5b97baa9.json"
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-fable-5-1",
-					"date": "2026-11-30",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "e39350eb9bae-setdlg-hi",
+					"instance": "d44333a13bb7-computer-access-hi-navigation",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e39350eb9bae-setdlg-hi.json",
-					"receipt_sha256": "85057094d47398d1d2f9819656c5be5e4704c67b30be3e411dcfdf77898734d4",
-					"scope": "PR #2206 settings_dialog.* (9 new keys), independent audit vs en, context, glossary, style guide, sibling keys",
-					"note": "Namespace otherwise unchanged; earlier audits superseded. See PR #2206 comment 'i18n audit - settings_dialog'."
+					"receipt": "i18n/receipts/d44333a13bb7-computer-access-hi-navigation.json",
+					"receipt_sha256": "b8797f154064555a949f8f1d52972c14dc9e5aad85f7b8cf91be7c0c9cabeb7c",
+					"scope": "PR #2535 independent delta audit: 2 added/changed English keys and 0 removals vs ffe78f038db in hi/ui.settings.navigation; frozen catalogues over 38b24653386.",
+					"note": "Both navigation keys passed. Checked the Computer destination, system permissions versus app blocking, ICU, register and text widths."
 				}
 			],
 			"status": "audited",
@@ -63036,6 +63161,30 @@
 							"receipt_sha256": "d37e3ab53a56d796fd52557b7a81adae5b5c61545cea45be57bf1b7033cbd07e",
 							"scope": "PR #2067 close_settings + close_settings_shortcut, independent audit of the 2 added keys vs en, context, glossary, style guide",
 							"note": "Namespace otherwise unchanged; earlier audits superseded. See PR #2067 comment 'i18n audit - round 1'."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b4bca9f52dcc6743ddc141ddbe80258614d0d72d330096b2db630f7b064b0434",
+					"target_sha256": "bbd650606ca269d58fc1b235f9e796e2533c3a803ec15654cc0bb047637dfe22",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-fable-5-1",
+							"date": "2026-11-30",
+							"result": "clean",
+							"instance": "e39350eb9bae-setdlg-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e39350eb9bae-setdlg-hi.json",
+							"receipt_sha256": "85057094d47398d1d2f9819656c5be5e4704c67b30be3e411dcfdf77898734d4",
+							"scope": "PR #2206 settings_dialog.* (9 new keys), independent audit vs en, context, glossary, style guide, sibling keys",
+							"note": "Namespace otherwise unchanged; earlier audits superseded. See PR #2206 comment 'i18n audit - settings_dialog'."
 						}
 					],
 					"status": "audited"
@@ -79600,30 +79749,31 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.computer",
-			"source_sha256": "1396b5709a060bd6cb7c39b70d4b401378bc76895a5f436f7aad44b410c5bf79",
-			"target_sha256": "72affb1d06c79943f2a52c2cac57fb818187daa624256f817cc1516047cc9346",
+			"source_sha256": "8dea877e07cddc4914531f969a4623a70f99cb999dd59b3713b2c0d59397590b",
+			"target_sha256": "e0b4b908cafd182a471766971ff1708f53879924e475fb75ffef5ee1db13b727",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "undisclosed (uncommitted worktree computer-use-phase2; not named in audit dispatch)",
-				"date": "2026-12-15"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-17",
+				"note": "81ca5b97baa9: i18n/receipts/computer-access-translator-ru-ui.computer-81ca5b97baa9.json"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-16",
+					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "321965afc4a0-computer-ru",
+					"instance": "d44333a13bb7-computer-access-ru-computer",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/321965afc4a0-computer-ru.json",
-					"receipt_sha256": "c0aac319633fbd9553fe1affc4ccd7163d11187480cac11929c83434f4bf66db",
-					"scope": "Independent audit of all 24 ui.computer permission messages (17 retained and 7 new), PR #2496 remediation.",
-					"note": "24/24 passed. ICU, placeholders, brand, setup vs approval, denial and recovery, session and persistent scope, glossary and locale style checked."
+					"receipt": "i18n/receipts/d44333a13bb7-computer-access-ru-computer.json",
+					"receipt_sha256": "19f8dee3417481b847760755b602e48364666745468cb084d0a5d4a54ee496ea",
+					"scope": "PR #2535 independent delta audit: 58 added/changed English keys and 5 removals vs ffe78f038db in ru/ui.computer; frozen catalogues over 38b24653386.",
+					"note": "58 messages and 5 removals passed: one-time OS setup, optional screenshots, protected/blocked apps, suspended access, repair and backup/reset. ICU, tokens and register checked."
 				}
 			],
 			"status": "audited",
@@ -79648,6 +79798,30 @@
 							"receipt_sha256": "da21ee2fc41a42c702ea5c1875fed381ce82772714034ace1f15de2bea425320",
 							"scope": "Full 17-key independent audit of newly added ui.computer namespace in computer-use-phase2 worktree.",
 							"note": "Independent 17-key audit passed (0 findings): ICU, placeholders, Local Operator Computer verbatim, macOS OS labels, glossary & style guide verified."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1396b5709a060bd6cb7c39b70d4b401378bc76895a5f436f7aad44b410c5bf79",
+					"target_sha256": "72affb1d06c79943f2a52c2cac57fb818187daa624256f817cc1516047cc9346",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "321965afc4a0-computer-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/321965afc4a0-computer-ru.json",
+							"receipt_sha256": "c0aac319633fbd9553fe1affc4ccd7163d11187480cac11929c83434f4bf66db",
+							"scope": "Independent audit of all 24 ui.computer permission messages (17 retained and 7 new), PR #2496 remediation.",
+							"note": "24/24 passed. ICU, placeholders, brand, setup vs approval, denial and recovery, session and persistent scope, glossary and locale style checked."
 						}
 					],
 					"status": "audited"
@@ -85014,31 +85188,31 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.settings.navigation",
-			"source_sha256": "b4bca9f52dcc6743ddc141ddbe80258614d0d72d330096b2db630f7b064b0434",
-			"target_sha256": "7584e5912b360069cb570d52b55d46afd7f403cd12b6e0bbc2bf25c02b39fab4",
+			"source_sha256": "d190ced6085afca8443bb7201df7d82d2b2c128e011a354eefbed69d47f72068",
+			"target_sha256": "f2d7f8d0fc3d474405f36b37ab7e235f7f0e77d83334e1047bde539d5a9eeb70",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-10-18",
-				"note": "Committed translator receipt i18n/receipts/ui-ru-batch-2.json; SHA256 f1f87e85aef2c2414d7c54e0aee8a56dd0c2ce95f9405e1a83334de2b62c4845."
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-17",
+				"note": "81ca5b97baa9: i18n/receipts/computer-access-translator-ru-ui.settings.navigation-81ca5b97baa9.json"
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-fable-5-1",
-					"date": "2026-11-30",
-					"result": "clean-with-findings",
-					"instance": "e39350eb9bae-setdlg-ru",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-17",
+					"result": "clean",
+					"instance": "d44333a13bb7-computer-access-ru-navigation",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 1,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e39350eb9bae-setdlg-ru.json",
-					"receipt_sha256": "b4d7a7a1c01d644c6e65d315f1287649a4166b5a86fd1e8016c5e61ade817c4f",
-					"scope": "PR #2206 settings_dialog.* (9 new keys), independent audit vs en, context, glossary, style guide, sibling keys",
-					"note": "Namespace otherwise unchanged; earlier audits superseded. See PR #2206 comment 'i18n audit - settings_dialog'."
+					"receipt": "i18n/receipts/d44333a13bb7-computer-access-ru-navigation.json",
+					"receipt_sha256": "84cdf34a660b42bf6d7503d54865a669e281b7b8c2199bb8bbbcdff0eae861af",
+					"scope": "PR #2535 independent delta audit: 2 added/changed English keys and 0 removals vs ffe78f038db in ru/ui.settings.navigation; frozen catalogues over 38b24653386.",
+					"note": "Both navigation keys passed. Checked the Computer destination, system permissions versus app blocking, ICU, register and text widths."
 				}
 			],
 			"status": "audited",
@@ -85087,6 +85261,30 @@
 							"receipt_sha256": "c9665e4433042a406ded4d1e424f6659e2bba86c3735caa26db48982388029ba",
 							"scope": "PR #2067 close_settings + close_settings_shortcut, independent audit of the 2 added keys vs en, context, glossary, style guide",
 							"note": "Namespace otherwise unchanged; earlier audits superseded. See PR #2067 comment 'i18n audit - round 1'."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b4bca9f52dcc6743ddc141ddbe80258614d0d72d330096b2db630f7b064b0434",
+					"target_sha256": "7584e5912b360069cb570d52b55d46afd7f403cd12b6e0bbc2bf25c02b39fab4",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-fable-5-1",
+							"date": "2026-11-30",
+							"result": "clean-with-findings",
+							"instance": "e39350eb9bae-setdlg-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e39350eb9bae-setdlg-ru.json",
+							"receipt_sha256": "b4d7a7a1c01d644c6e65d315f1287649a4166b5a86fd1e8016c5e61ade817c4f",
+							"scope": "PR #2206 settings_dialog.* (9 new keys), independent audit vs en, context, glossary, style guide, sibling keys",
+							"note": "Namespace otherwise unchanged; earlier audits superseded. See PR #2206 comment 'i18n audit - settings_dialog'."
 						}
 					],
 					"status": "audited"
@@ -101981,30 +102179,31 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.computer",
-			"source_sha256": "1396b5709a060bd6cb7c39b70d4b401378bc76895a5f436f7aad44b410c5bf79",
-			"target_sha256": "abd2d84b1e80eb1025e4deb0f6d984e7ff6b403e436740fc36db24909ce4f903",
+			"source_sha256": "8dea877e07cddc4914531f969a4623a70f99cb999dd59b3713b2c0d59397590b",
+			"target_sha256": "f1e49bc119d608521b67e0cfd0a4a05ed4712dce93a53b5e34fdbbf13e67b824",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "undisclosed (uncommitted worktree computer-use-phase2; not named in audit dispatch)",
-				"date": "2026-12-15"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-17",
+				"note": "81ca5b97baa9: i18n/receipts/computer-access-translator-ur-ui.computer-81ca5b97baa9.json"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-16",
+					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "321965afc4a0-computer-ur",
+					"instance": "d44333a13bb7-computer-access-ur-computer",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/321965afc4a0-computer-ur.json",
-					"receipt_sha256": "916a96a20f11700f271b3f2df6140c134661d964a6d94f4b42f22f493a2c07b9",
-					"scope": "Independent audit of all 24 ui.computer permission messages (17 retained and 7 new), PR #2496 remediation.",
-					"note": "24/24 passed. ICU, placeholders, brand, setup vs approval, denial and recovery, session and persistent scope, glossary and locale style checked. Logical RTL order; no manual bidi controls."
+					"receipt": "i18n/receipts/d44333a13bb7-computer-access-ur-computer.json",
+					"receipt_sha256": "9f8d43a5fb148c71ee8fd3b0c1be5c9ca4d6888301ae441e310798f1b69d0522",
+					"scope": "PR #2535 independent delta audit: 58 added/changed English keys and 5 removals vs ffe78f038db in ur/ui.computer; frozen catalogues over 38b24653386.",
+					"note": "58 messages and 5 removals passed: one-time OS setup, optional screenshots, protected/blocked apps, suspended access, repair and backup/reset. ICU, tokens and register checked."
 				}
 			],
 			"status": "audited",
@@ -102029,6 +102228,30 @@
 							"receipt_sha256": "2a46e054d09e5949923020ba578b97c95f90c69bed645c915852b01ba7c1f672",
 							"scope": "Full 17-key independent audit of newly added ui.computer namespace in computer-use-phase2 worktree.",
 							"note": "Independent 17-key audit passed (0 findings): ICU, placeholders, Local Operator Computer verbatim, RTL/NFC/bidi cleanliness, glossary & style guide verified."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1396b5709a060bd6cb7c39b70d4b401378bc76895a5f436f7aad44b410c5bf79",
+					"target_sha256": "abd2d84b1e80eb1025e4deb0f6d984e7ff6b403e436740fc36db24909ce4f903",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "321965afc4a0-computer-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/321965afc4a0-computer-ur.json",
+							"receipt_sha256": "916a96a20f11700f271b3f2df6140c134661d964a6d94f4b42f22f493a2c07b9",
+							"scope": "Independent audit of all 24 ui.computer permission messages (17 retained and 7 new), PR #2496 remediation.",
+							"note": "24/24 passed. ICU, placeholders, brand, setup vs approval, denial and recovery, session and persistent scope, glossary and locale style checked. Logical RTL order; no manual bidi controls."
 						}
 					],
 					"status": "audited"
@@ -107357,30 +107580,31 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.settings.navigation",
-			"source_sha256": "b4bca9f52dcc6743ddc141ddbe80258614d0d72d330096b2db630f7b064b0434",
-			"target_sha256": "9bda9b76273d83adf953bbcdaa0609c16ec270a45343eb3363c5e43ce1f4e5e0",
+			"source_sha256": "d190ced6085afca8443bb7201df7d82d2b2c128e011a354eefbed69d47f72068",
+			"target_sha256": "4cde9a1bbd958d4b4ee1938b2f8db86694dfa5c0395aec6f4942dc7af07df43c",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-10-19"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-17",
+				"note": "81ca5b97baa9: i18n/receipts/computer-access-translator-ur-ui.settings.navigation-81ca5b97baa9.json"
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-fable-5-1",
-					"date": "2026-11-30",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "e39350eb9bae-setdlg-ur",
+					"instance": "d44333a13bb7-computer-access-ur-navigation",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e39350eb9bae-setdlg-ur.json",
-					"receipt_sha256": "d018e2f1c56e01905284015ceb1a1fbd26e98897a5beeb388d1e961f3cc19182",
-					"scope": "PR #2206 settings_dialog.* (9 new keys), independent audit vs en, context, glossary, style guide, sibling keys",
-					"note": "Namespace otherwise unchanged; earlier audits superseded. See PR #2206 comment 'i18n audit - settings_dialog'."
+					"receipt": "i18n/receipts/d44333a13bb7-computer-access-ur-navigation.json",
+					"receipt_sha256": "714e62ee7272a0db442be02e89deeccfa5792ed1924e1179c772f8317e3cb5c1",
+					"scope": "PR #2535 independent delta audit: 2 added/changed English keys and 0 removals vs ffe78f038db in ur/ui.settings.navigation; frozen catalogues over 38b24653386.",
+					"note": "Both navigation keys passed. Checked the Computer destination, system permissions versus app blocking, ICU, register and text widths."
 				}
 			],
 			"status": "audited",
@@ -107429,6 +107653,30 @@
 							"receipt_sha256": "1f9ad2b710c1049ecfe1c6419dc749e3c7d81872c90f48ec92d35493f205ff71",
 							"scope": "PR #2067 close_settings + close_settings_shortcut, independent audit of the 2 added keys vs en, context, glossary, style guide",
 							"note": "Namespace otherwise unchanged; earlier audits superseded. See PR #2067 comment 'i18n audit - round 1'."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b4bca9f52dcc6743ddc141ddbe80258614d0d72d330096b2db630f7b064b0434",
+					"target_sha256": "9bda9b76273d83adf953bbcdaa0609c16ec270a45343eb3363c5e43ce1f4e5e0",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-fable-5-1",
+							"date": "2026-11-30",
+							"result": "clean",
+							"instance": "e39350eb9bae-setdlg-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e39350eb9bae-setdlg-ur.json",
+							"receipt_sha256": "d018e2f1c56e01905284015ceb1a1fbd26e98897a5beeb388d1e961f3cc19182",
+							"scope": "PR #2206 settings_dialog.* (9 new keys), independent audit vs en, context, glossary, style guide, sibling keys",
+							"note": "Namespace otherwise unchanged; earlier audits superseded. See PR #2206 comment 'i18n audit - settings_dialog'."
 						}
 					],
 					"status": "audited"
@@ -124349,30 +124597,31 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.computer",
-			"source_sha256": "1396b5709a060bd6cb7c39b70d4b401378bc76895a5f436f7aad44b410c5bf79",
-			"target_sha256": "84ae676adcbfc9ec0ac9eb218622534e4d8f7a99786f53ee928259714d0cb6a9",
+			"source_sha256": "8dea877e07cddc4914531f969a4623a70f99cb999dd59b3713b2c0d59397590b",
+			"target_sha256": "a1340cd5c7210b4616e3b13ceb82ccea30f50bdb302a710580d266953d37cad4",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "undisclosed (uncommitted worktree computer-use-phase2; not named in audit dispatch)",
-				"date": "2026-12-15"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-17",
+				"note": "81ca5b97baa9: i18n/receipts/computer-access-translator-vi-ui.computer-81ca5b97baa9.json"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-16",
+					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "321965afc4a0-computer-vi",
+					"instance": "d44333a13bb7-computer-access-vi-computer",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/321965afc4a0-computer-vi.json",
-					"receipt_sha256": "69818bbae363b5ccc5d8b2838df45b75dce6b1b3073e52fa88c3db7c1e80d784",
-					"scope": "Independent audit of all 24 ui.computer permission messages (17 retained and 7 new), PR #2496 remediation.",
-					"note": "24/24 passed. ICU, placeholders, brand, setup vs approval, denial and recovery, session and persistent scope, glossary and locale style checked."
+					"receipt": "i18n/receipts/d44333a13bb7-computer-access-vi-computer.json",
+					"receipt_sha256": "85e6457805be024efa262a3008cb5d3b54394ca0233e866e99222fde7319553a",
+					"scope": "PR #2535 independent delta audit: 58 added/changed English keys and 5 removals vs ffe78f038db in vi/ui.computer; frozen catalogues over 38b24653386.",
+					"note": "58 messages and 5 removals passed: one-time OS setup, optional screenshots, protected/blocked apps, suspended access, repair and backup/reset. ICU, tokens and register checked."
 				}
 			],
 			"status": "audited",
@@ -124397,6 +124646,30 @@
 							"receipt_sha256": "c132ae68a07e1b4da4558a44bc900c01845a4fab709961155f0eea06b68645d9",
 							"scope": "Full 17-key independent audit of newly added ui.computer namespace in computer-use-phase2 worktree.",
 							"note": "Independent 17-key audit passed (0 findings): ICU, placeholders, Local Operator Computer verbatim, macOS OS labels, NFC, glossary & style guide verified."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1396b5709a060bd6cb7c39b70d4b401378bc76895a5f436f7aad44b410c5bf79",
+					"target_sha256": "84ae676adcbfc9ec0ac9eb218622534e4d8f7a99786f53ee928259714d0cb6a9",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "321965afc4a0-computer-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/321965afc4a0-computer-vi.json",
+							"receipt_sha256": "69818bbae363b5ccc5d8b2838df45b75dce6b1b3073e52fa88c3db7c1e80d784",
+							"scope": "Independent audit of all 24 ui.computer permission messages (17 retained and 7 new), PR #2496 remediation.",
+							"note": "24/24 passed. ICU, placeholders, brand, setup vs approval, denial and recovery, session and persistent scope, glossary and locale style checked."
 						}
 					],
 					"status": "audited"
@@ -130069,30 +130342,31 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.settings.navigation",
-			"source_sha256": "b4bca9f52dcc6743ddc141ddbe80258614d0d72d330096b2db630f7b064b0434",
-			"target_sha256": "ba3c4b0340d5736217e52506758d6c56cd17a09ab095f18414fdadbeda03f9ea",
+			"source_sha256": "d190ced6085afca8443bb7201df7d82d2b2c128e011a354eefbed69d47f72068",
+			"target_sha256": "aca5dc97ded68afffa5ca670ac46ce524930c1f8a14826660278f725a9367929",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-10-18"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-17",
+				"note": "81ca5b97baa9: i18n/receipts/computer-access-translator-vi-ui.settings.navigation-81ca5b97baa9.json"
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-fable-5-1",
-					"date": "2026-11-30",
-					"result": "clean-with-findings",
-					"instance": "e39350eb9bae-setdlg-vi",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-17",
+					"result": "clean",
+					"instance": "d44333a13bb7-computer-access-vi-navigation",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/e39350eb9bae-setdlg-vi.json",
-					"receipt_sha256": "496aa7f1dcd40059b3fbc89721ec9cc4605d7f9b47f85b6b1c1a566af693526d",
-					"scope": "PR #2206 settings_dialog.* (9 new keys), independent audit vs en, context, glossary, style guide, sibling keys",
-					"note": "Namespace otherwise unchanged; earlier audits superseded. See PR #2206 comment 'i18n audit - settings_dialog'."
+					"receipt": "i18n/receipts/d44333a13bb7-computer-access-vi-navigation.json",
+					"receipt_sha256": "a0092b50173f3bdf13374c8e8d9bf9fc41c5fd307415db41cfc362fb70a748ee",
+					"scope": "PR #2535 independent delta audit: 2 added/changed English keys and 0 removals vs ffe78f038db in vi/ui.settings.navigation; frozen catalogues over 38b24653386.",
+					"note": "Both navigation keys passed. Checked the Computer destination, system permissions versus app blocking, ICU, register and text widths."
 				}
 			],
 			"status": "audited",
@@ -130141,6 +130415,30 @@
 							"receipt_sha256": "40992683c6541058c9ae737fa1638c5774e7f348e18d7a6ef527569564116e37",
 							"scope": "PR #2067 close_settings + close_settings_shortcut, independent audit of the 2 added keys vs en, context, glossary, style guide",
 							"note": "Namespace otherwise unchanged; earlier audits superseded. See PR #2067 comment 'i18n audit - round 1'."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b4bca9f52dcc6743ddc141ddbe80258614d0d72d330096b2db630f7b064b0434",
+					"target_sha256": "ba3c4b0340d5736217e52506758d6c56cd17a09ab095f18414fdadbeda03f9ea",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-fable-5-1",
+							"date": "2026-11-30",
+							"result": "clean-with-findings",
+							"instance": "e39350eb9bae-setdlg-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/e39350eb9bae-setdlg-vi.json",
+							"receipt_sha256": "496aa7f1dcd40059b3fbc89721ec9cc4605d7f9b47f85b6b1c1a566af693526d",
+							"scope": "PR #2206 settings_dialog.* (9 new keys), independent audit vs en, context, glossary, style guide, sibling keys",
+							"note": "Namespace otherwise unchanged; earlier audits superseded. See PR #2206 comment 'i18n audit - settings_dialog'."
 						}
 					],
 					"status": "audited"
@@ -147315,30 +147613,31 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.computer",
-			"source_sha256": "1396b5709a060bd6cb7c39b70d4b401378bc76895a5f436f7aad44b410c5bf79",
-			"target_sha256": "a79cf8cdaad45690e44fc5f1f2148ac3667dfae67a504359399c83963b245887",
+			"source_sha256": "8dea877e07cddc4914531f969a4623a70f99cb999dd59b3713b2c0d59397590b",
+			"target_sha256": "62f39944356be6c4debe26a5f07e876420fcd8b709f987f4d2c540359bdebb6a",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "undisclosed (uncommitted worktree computer-use-phase2; not named in audit dispatch)",
-				"date": "2026-12-15"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-17",
+				"note": "81ca5b97baa9: i18n/receipts/computer-access-translator-zh-CN-ui.computer-81ca5b97baa9.json"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-16",
+					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "321965afc4a0-computer-zh-CN",
+					"instance": "d44333a13bb7-computer-access-zh-CN-computer",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/321965afc4a0-computer-zh-CN.json",
-					"receipt_sha256": "64dedecf0b64cbdab55bd3fe1cdaefee6f4bd986678f520552ee696e96e6f8ce",
-					"scope": "Independent audit of all 24 ui.computer permission messages (17 retained and 7 new), PR #2496 remediation.",
-					"note": "24/24 passed. ICU, placeholders, brand, setup vs approval, denial and recovery, session and persistent scope, glossary and locale style checked."
+					"receipt": "i18n/receipts/d44333a13bb7-computer-access-zh-CN-computer.json",
+					"receipt_sha256": "1e2db026ebc2e59bf2ecf58834ef314b27711579b850f8ead513dd17704b3005",
+					"scope": "PR #2535 independent delta audit: 58 added/changed English keys and 5 removals vs ffe78f038db in zh-CN/ui.computer; frozen catalogues over 38b24653386.",
+					"note": "58 messages and 5 removals passed: one-time OS setup, optional screenshots, protected/blocked apps, suspended access, repair and backup/reset. ICU, tokens and register checked."
 				}
 			],
 			"status": "audited",
@@ -147363,6 +147662,30 @@
 							"receipt_sha256": "37aa50c4296ad20fe990df1209853af376424e13551f4d1acd9d8220bd0e0587",
 							"scope": "Full 17-key independent audit of newly added ui.computer namespace in computer-use-phase2 worktree.",
 							"note": "Independent 17-key audit passed (0 BLOCKER/MAJOR, 1 MINOR): status_missing '需要' slightly clipped beside '已授予'; suggested '待授予'."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1396b5709a060bd6cb7c39b70d4b401378bc76895a5f436f7aad44b410c5bf79",
+					"target_sha256": "a79cf8cdaad45690e44fc5f1f2148ac3667dfae67a504359399c83963b245887",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "321965afc4a0-computer-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/321965afc4a0-computer-zh-CN.json",
+							"receipt_sha256": "64dedecf0b64cbdab55bd3fe1cdaefee6f4bd986678f520552ee696e96e6f8ce",
+							"scope": "Independent audit of all 24 ui.computer permission messages (17 retained and 7 new), PR #2496 remediation.",
+							"note": "24/24 passed. ICU, placeholders, brand, setup vs approval, denial and recovery, session and persistent scope, glossary and locale style checked."
 						}
 					],
 					"status": "audited"
@@ -153252,31 +153575,31 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.settings.navigation",
-			"source_sha256": "b4bca9f52dcc6743ddc141ddbe80258614d0d72d330096b2db630f7b064b0434",
-			"target_sha256": "cfbae19da928f7a8e75b8d06d54e79b8ffced6bfd5a506a9fb2d09c5bc220af0",
+			"source_sha256": "d190ced6085afca8443bb7201df7d82d2b2c128e011a354eefbed69d47f72068",
+			"target_sha256": "4bec6aa1766a2a7f317a85d5a0b08b419808a0a2ff50b905a72bbb206c776a0a",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-10-18",
-				"note": "Reworded by the implementing coder (deepseek/deepseek-flash) on 2026-10-18 for the 您→你 register correction, PR #1205, not a translator: 3 strings, 3 您 occurrences. Register-only audit 4c6c213dd0d8 covers the new bytes; prior full audits stay in superseded."
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-17",
+				"note": "81ca5b97baa9: i18n/receipts/computer-access-translator-zh-CN-ui.settings.navigation-81ca5b97baa9.json"
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-fable-5-1",
-					"date": "2026-11-30",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "e39350eb9bae-setdlg-zh-cn",
+					"instance": "d44333a13bb7-computer-access-zh-CN-navigation",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e39350eb9bae-setdlg-zh-cn.json",
-					"receipt_sha256": "7c4ebddcdca53b18ef1b424aa6387f85125b5af6540f3c288c6111aa7f6d04a8",
-					"scope": "PR #2206 settings_dialog.* (9 new keys), independent audit vs en, context, glossary, style guide, sibling keys",
-					"note": "Namespace otherwise unchanged; earlier audits superseded. See PR #2206 comment 'i18n audit - settings_dialog'."
+					"receipt": "i18n/receipts/d44333a13bb7-computer-access-zh-CN-navigation.json",
+					"receipt_sha256": "b7cfd88b5edb91380ad6fd416a5df5a026b80fc781c57f87f47e0c110d3ece9b",
+					"scope": "PR #2535 independent delta audit: 2 added/changed English keys and 0 removals vs ffe78f038db in zh-CN/ui.settings.navigation; frozen catalogues over 38b24653386.",
+					"note": "Both navigation keys passed. Checked the Computer destination, system permissions versus app blocking, ICU, register and text widths."
 				}
 			],
 			"status": "audited",
@@ -153349,6 +153672,30 @@
 							"receipt_sha256": "3f9462973b66a0d35c5c5aa0551ffd31495ec1929a0f76500dc5c649ae47170d",
 							"scope": "PR #2067 close_settings + close_settings_shortcut, independent audit of the 2 added keys vs en, context, glossary, style guide",
 							"note": "Namespace otherwise unchanged; earlier audits superseded. See PR #2067 comment 'i18n audit - round 1'."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b4bca9f52dcc6743ddc141ddbe80258614d0d72d330096b2db630f7b064b0434",
+					"target_sha256": "cfbae19da928f7a8e75b8d06d54e79b8ffced6bfd5a506a9fb2d09c5bc220af0",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-fable-5-1",
+							"date": "2026-11-30",
+							"result": "clean",
+							"instance": "e39350eb9bae-setdlg-zh-cn",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e39350eb9bae-setdlg-zh-cn.json",
+							"receipt_sha256": "7c4ebddcdca53b18ef1b424aa6387f85125b5af6540f3c288c6111aa7f6d04a8",
+							"scope": "PR #2206 settings_dialog.* (9 new keys), independent audit vs en, context, glossary, style guide, sibling keys",
+							"note": "Namespace otherwise unchanged; earlier audits superseded. See PR #2206 comment 'i18n audit - settings_dialog'."
 						}
 					],
 					"status": "audited"

@@ -14,8 +14,10 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	readdirSync,
 	rmSync,
 	statSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
@@ -3957,7 +3959,7 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 					const body = raw ? JSON.parse(raw) : {};
 					if (
 						req.method === "POST" &&
-						req.url === "/v1/desktop/computer/permissions/approve-and-guide"
+						req.url === "/v1/desktop/computer/permissions/guide"
 					) {
 						backendBodies.push(body);
 						if (backendMode === "hard-deny-403") {
@@ -3979,7 +3981,7 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 								JSON.stringify({
 									detail: {
 										code: "policy_store_write_failed",
-										message: "Disk full while saving policy grant",
+										message: "Disk full while saving permissions guide",
 									},
 								}),
 							);
@@ -4000,10 +4002,8 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 							res.end(
 								JSON.stringify({
 									status: 200,
-									message: "Approval granted; guide not opened by backend",
+									message: "Permissions checked; guide not opened by backend",
 									result: {
-										approved: true,
-										app_id: body.app_id ?? null,
 										missing_permissions: ["screen_recording"],
 										permissions: companionPermissions,
 										guide_opened: false,
@@ -4018,10 +4018,8 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 						res.end(
 							JSON.stringify({
 								status: 200,
-								message: "Approval processed",
+								message: "Permissions guide opened",
 								result: {
-									approved: true,
-									app_id: body.app_id ?? null,
 									missing_permissions: ["accessibility"],
 									permissions: companionPermissions,
 									guide_opened: true,
@@ -4067,7 +4065,7 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 					const url = String(input);
 					if (
 						failBackendFetchWithSecret &&
-						url.includes("/v1/desktop/computer/permissions/approve-and-guide")
+						url.includes("/v1/desktop/computer/permissions/guide")
 					) {
 						const err = new Error(
 							"ECONNREFUSED with Authorization: Bearer SUPER_SECRET_APPROVE_TOKEN",
@@ -4110,29 +4108,30 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 
 			// Untrusted sender MUST be rejected.
 			await assert.rejects(
-				() => approveHandler({ trusted: false }, { appId: "com.apple.Notes" }),
-				/not authorized/i,
+				() =>
+					approveHandler(
+						{ trusted: false },
+						{ requiredPermissions: ["accessibility"] },
+					),
+				RE_NOT_AUTHORIZED,
 			);
 
-			// 1. Backend approve-and-guide succeeds (guide_opened: true) and refreshes status.
+			// 1. Backend /v1/desktop/computer/permissions/guide succeeds (guide_opened: true) and refreshes status (zero per-app fields).
 			const statusCountBefore = statusBroadcasts.length;
 			const res1 = await approveHandler(
 				{ trusted: true },
 				{
-					appId: "com.apple.Notes",
-					scope: "persistent",
 					requiredPermissions: ["accessibility"],
 				},
 			);
-			assert.equal(res1.approved, true);
-			assert.equal(res1.appId, "com.apple.Notes");
 			assert.equal(res1.guideOpened, true);
 			assert.equal(res1.guidePermission, "accessibility");
 			assert.deepEqual(res1.missingPermissions, ["accessibility"]);
 			assert.equal(res1.ready, false);
 			assert.equal(companionGuideCalls.length, 0);
-			assert.equal(backendBodies[0].app_id, "com.apple.Notes");
-			assert.equal(backendBodies[0].session_id, "sess-approve-1");
+			assert.deepEqual(backendBodies[0], {
+				required_permissions: ["accessibility"],
+			});
 			assert.ok(statusBroadcasts.length > statusCountBefore);
 
 			// 2. Backend returns guide_opened: false with missing_permissions -> falls back directly to companion /permissions/guide!
@@ -4140,11 +4139,9 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 			const res2 = await approveHandler(
 				{ trusted: true },
 				{
-					appId: "com.apple.Notes",
 					requiredPermissions: ["screen_recording"],
 				},
 			);
-			assert.equal(res2.approved, true);
 			assert.equal(res2.guideOpened, true);
 			assert.equal(res2.guidePermission, "screen_recording");
 			assert.equal(companionGuideCalls.length, 1);
@@ -4153,16 +4150,14 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 				open: true,
 			});
 
-			// 3. Hard deny-list HTTP 403 passthrough -> NEVER opens companion guide or pretends approved!
+			// 3. Backend 403 / 500 / fetch failure / malformed 2xx payloads -> explicit errorCode/errorMessage, NEVER opens companion guide or leaks raw tokens.
 			backendMode = "hard-deny-403";
 			const res3 = await approveHandler(
 				{ trusted: true },
 				{
-					appId: "com.apple.systempreferences",
 					requiredPermissions: ["accessibility"],
 				},
 			);
-			assert.equal(res3.approved, false);
 			assert.equal(res3.status, 403);
 			assert.equal(res3.errorCode, "hard_denied_surface");
 			assert.equal(res3.guideOpened, false);
@@ -4170,18 +4165,15 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 			assert.equal(
 				companionGuideCalls.length,
 				1,
-				"403 hard deny-list refusal MUST NOT fall back to opening companion guide",
+				"403 refusal MUST NOT fall back to opening companion guide",
 			);
 
-			// 3b. R2: Backend 500, fetch failure, malformed 2xx JSON, and offline relay with appId
-			//     MUST return explicit errorCode/errorMessage, NEVER open companion guide, and NEVER log raw tokens.
 			const guideCallsBeforeErrors = companionGuideCalls.length;
 			backendMode = "server-500";
 			const res500Missing = await approveHandler(
 				{ trusted: true },
-				{ appId: "com.apple.Notes", requiredPermissions: ["accessibility"] },
+				{ requiredPermissions: ["accessibility"] },
 			);
-			assert.equal(res500Missing.approved, false);
 			assert.equal(res500Missing.ready, false);
 			assert.equal(res500Missing.guideOpened, false);
 			assert.equal(res500Missing.status, 500);
@@ -4192,10 +4184,9 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 			failBackendFetchWithSecret = true;
 			const resOffline = await approveHandler(
 				{ trusted: true },
-				{ appId: "com.apple.Notes", requiredPermissions: ["accessibility"] },
+				{ requiredPermissions: ["accessibility"] },
 			);
 			failBackendFetchWithSecret = false;
-			assert.equal(resOffline.approved, false);
 			assert.equal(resOffline.ready, false);
 			assert.equal(resOffline.guideOpened, false);
 			assert.equal(resOffline.errorCode, "backend_unreachable");
@@ -4210,9 +4201,8 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 			backendMode = "malformed-2xx-text";
 			const resMalformedText = await approveHandler(
 				{ trusted: true },
-				{ appId: "com.apple.Notes", requiredPermissions: ["accessibility"] },
+				{ requiredPermissions: ["accessibility"] },
 			);
-			assert.equal(resMalformedText.approved, false);
 			assert.equal(resMalformedText.ready, false);
 			assert.equal(resMalformedText.guideOpened, false);
 			assert.equal(resMalformedText.errorCode, "invalid_backend_response");
@@ -4222,57 +4212,19 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 			backendMode = "malformed-2xx-schema";
 			const resMalformedSchema = await approveHandler(
 				{ trusted: true },
-				{ appId: "com.apple.Notes", requiredPermissions: ["accessibility"] },
+				{ requiredPermissions: ["accessibility"] },
 			);
-			assert.equal(resMalformedSchema.approved, false);
 			assert.equal(resMalformedSchema.ready, false);
 			assert.equal(resMalformedSchema.guideOpened, false);
 			assert.equal(resMalformedSchema.errorCode, "invalid_backend_response");
 			assert.equal(companionGuideCalls.length, guideCallsBeforeErrors);
 
-			// 3c. R2: App approval with OS permissions ALREADY granted still returns explicit failure on 500/offline!
-			companionPermissions = {
-				accessibility: "granted",
-				screen_recording: "granted",
-				microphone: "granted",
-				input: "granted",
-			};
-			backendMode = "server-500";
-			const res500Granted = await approveHandler(
-				{ trusted: true },
-				{ appId: "com.apple.Notes", requiredPermissions: ["accessibility"] },
-			);
-			assert.equal(res500Granted.approved, false);
-			assert.equal(res500Granted.ready, false);
-			assert.equal(res500Granted.status, 500);
-			assert.equal(res500Granted.errorCode, "policy_store_write_failed");
-
-			// Relay unavailable with appId -> explicit backend_unavailable (never silent fallback).
+			// 4. Standalone fallback when backend relay is unavailable -> opens companion guide directly!
 			relayEnabled = false;
-			const resNoRelayWithApp = await approveHandler(
-				{ trusted: true },
-				{ appId: "com.apple.Notes", requiredPermissions: ["accessibility"] },
-			);
-			assert.equal(resNoRelayWithApp.approved, false);
-			assert.equal(resNoRelayWithApp.ready, false);
-			assert.equal(resNoRelayWithApp.guideOpened, false);
-			assert.equal(resNoRelayWithApp.errorCode, "backend_unavailable");
-			assert.equal(companionGuideCalls.length, guideCallsBeforeErrors);
-
-			// Restore missing OS permissions for standalone OS-only tests.
-			companionPermissions = {
-				accessibility: "denied",
-				screen_recording: "not_determined",
-				microphone: "granted",
-				input: "granted",
-			};
-
-			// 4. Standalone fallback when backend relay is unavailable (appId == null) -> opens companion guide directly!
 			const res4 = await approveHandler(
 				{ trusted: true },
 				{ requiredPermissions: ["accessibility", "screen_recording"] },
 			);
-			assert.equal(res4.approved, false);
 			assert.equal(res4.guideOpened, true);
 			assert.equal(res4.guidePermission, "accessibility");
 			assert.deepEqual(res4.missingPermissions, [
@@ -4338,7 +4290,7 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 					missing_permissions: ["accessibility", "screen_recording"],
 				},
 			});
-			assert.equal(parsed?.appId, "com.apple.Notes");
+			assert.equal(parsed?.reason, "os_permission_missing");
 			assert.deepEqual(parsed?.requiredPermissions, [
 				"accessibility",
 				"screen_recording",
@@ -4348,6 +4300,19 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 				"screen_recording",
 			]);
 			assert.equal(
+				rendererMod.extractComputerPermissionHandoff({
+					code: "policy_denied",
+					permission_handoff: {
+						kind: "computer_permission_required",
+						reason: "app_approval_required",
+						app_id: "com.apple.Notes",
+						missing_permissions: [],
+					},
+				}),
+				null,
+				"legacy per-app approval handoff must be rejected",
+			);
+			assert.equal(
 				rendererMod.extractComputerPermissionHandoff({ ok: true }),
 				null,
 			);
@@ -4355,7 +4320,7 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 			assert.equal(
 				(rendererMod.resolvePermissionCardError(res3) ?? "")
 					.toLowerCase()
-					.includes("blocked for safety"),
+					.includes("protected for your safety"),
 				true,
 			);
 		});
@@ -4878,5 +4843,1054 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 		await closeServer(companionServer);
 		await closeServer(backendServer);
 		cleanupHost();
+	}
+});
+
+test("Blanket access blocklist IPC, local v2 policy file (legacy denied_apps compat, 0600 atomic write, corrupt/symlink fail-closed), backend relay, and installed+running app discovery", async () => {
+	const { shared, host, cleanup: cleanupHost } = await loadModules();
+	let manager = null;
+	let companionServer = null;
+	let backendServer = null;
+	try {
+		await withTempDir(async (dir) => {
+			const configDir = join(dir, "blocklist-config");
+			const runDir = join(configDir, "run", "computer-use");
+			const appsDir = join(dir, "fake-apps");
+			mkdirSync(runDir, { recursive: true });
+			mkdirSync(appsDir, { recursive: true });
+
+			const makePlistBundle = (relPath, bundleId, displayName) => {
+				const contentsDir = join(appsDir, relPath, "Contents");
+				mkdirSync(contentsDir, { recursive: true });
+				writeFileSync(
+					join(contentsDir, "Info.plist"),
+					`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>${bundleId}</string>
+	<key>CFBundleDisplayName</key>
+	<string>${displayName}</string>
+</dict>
+</plist>
+`,
+					"utf8",
+				);
+			};
+
+			// Installed apps: normal app, Utilities app, and two protected apps that must be searchable.
+			makePlistBundle("Safari.app", "com.apple.Safari", "Safari");
+			makePlistBundle(
+				"Utilities/Terminal.app",
+				"com.apple.Terminal",
+				"Terminal",
+			);
+			makePlistBundle("1Password.app", "com.1password.1password", "1Password");
+			makePlistBundle(
+				"Utilities/Keychain Access.app",
+				"com.apple.keychainaccess",
+				"Keychain Access",
+			);
+
+			const instanceId = "99999999-9999-4999-8999-999999999901";
+			const sessionKey = "e".repeat(64);
+			companionServer = createServer((req, res) => {
+				const chunks = [];
+				req.on("data", (c) => chunks.push(c));
+				req.on("end", () => {
+					const raw = Buffer.concat(chunks).toString("utf8");
+					const env = raw ? JSON.parse(raw) : {};
+					if (req.url === "/health") {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								ok: true,
+								ready: true,
+								proto: 1,
+								instance_id: instanceId,
+								platform: process.platform,
+								arch: process.arch,
+								app_version: "0.79.3",
+								capabilities: ["ax"],
+							}),
+						);
+						return;
+					}
+					if (req.url === "/status") {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								proto: 1,
+								instance_id: instanceId,
+								request_id: env.request_id || "r",
+								ok: true,
+								result: {
+									platform: process.platform,
+									arch: process.arch,
+									app_version: "0.79.3",
+									capabilities: ["ax"],
+									permissions: { accessibility: "granted" },
+									frontmost_app_id: null,
+									displays: [],
+									active_lease: null,
+									listening: false,
+									capture_tier: 0,
+								},
+							}),
+						);
+						return;
+					}
+					if (req.url === "/apps") {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								proto: 1,
+								instance_id: instanceId,
+								request_id: env.request_id || "r",
+								ok: true,
+								result: {
+									apps: [
+										{ app_id: "com.apple.Safari", name: "com.apple.Safari" },
+										{ app_id: "com.tinyspeck.slackmacgap", name: "Slack" },
+										{
+											app_id: "com.apple.systempreferences",
+											name: "System Settings",
+										},
+									],
+								},
+							}),
+						);
+						return;
+					}
+					res.writeHead(200, { "content-type": "application/json" });
+					res.end(
+						JSON.stringify({
+							proto: 1,
+							instance_id: instanceId,
+							request_id: env.request_id || "r",
+							ok: true,
+							result: { events: [], latest_seq: 0 },
+						}),
+					);
+				});
+			});
+			await new Promise((ok) => companionServer.listen(0, "127.0.0.1", ok));
+			const compPort = companionServer.address().port;
+
+			const fakeCompPath = join(dir, "fake-blocklist-holder.mjs");
+			writeFileSync(
+				fakeCompPath,
+				`#!${process.execPath}
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const runDir = join(process.env.LOCAL_OPERATOR_CONFIG_DIR, "run", "computer-use");
+mkdirSync(runDir, { recursive: true });
+writeFileSync(join(runDir, "host.json"), JSON.stringify({
+  host: "computer", proto: 1, instance_id: ${JSON.stringify(instanceId)}, pid: process.pid,
+  port: ${compPort}, session_key: ${JSON.stringify(sessionKey)},
+  platform: process.platform, arch: process.arch, app_version: "0.79.3",
+  bundle_id: "com.local-operator.computer", started_at: Date.now() / 1000,
+  heartbeat_at: Date.now() / 1000, capabilities: ["ax"],
+}));
+const keepalive = setInterval(() => {}, 60_000);
+process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
+`,
+				"utf8",
+			);
+			chmodSync(fakeCompPath, 0o755);
+
+			let relayEnabled = false;
+			let backendMode = "ok";
+			let backendBlocked = ["com.example.backend"];
+			const backendRequests = [];
+			backendServer = createServer((req, res) => {
+				const chunks = [];
+				req.on("data", (c) => chunks.push(c));
+				req.on("end", () => {
+					const raw = Buffer.concat(chunks).toString("utf8");
+					const body = raw ? JSON.parse(raw) : {};
+					backendRequests.push({
+						method: req.method,
+						url: req.url,
+						auth: req.headers.authorization,
+						body,
+					});
+					if (backendMode === "404") {
+						res.writeHead(404, { "content-type": "application/json" });
+						res.end(JSON.stringify({ detail: "Not Found" }));
+						return;
+					}
+					if (backendMode === "500") {
+						res.writeHead(500, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								detail: {
+									code: "policy_write_failed",
+									message: "Disk full",
+								},
+							}),
+						);
+						return;
+					}
+					if (
+						req.method === "GET" &&
+						req.url === "/v1/desktop/computer/blocklist"
+					) {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								status: 200,
+								result: {
+									blocked_apps: backendBlocked,
+									hard_denied_apps: ["com.apple.systempreferences"],
+								},
+							}),
+						);
+						return;
+					}
+					if (
+						req.method === "POST" &&
+						req.url === "/v1/desktop/computer/blocklist"
+					) {
+						const next = String(body.app_id ?? "").toLowerCase();
+						if (next && !backendBlocked.includes(next)) {
+							backendBlocked = [...backendBlocked, next].sort();
+						}
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								status: 200,
+								result: { blocked_apps: backendBlocked },
+							}),
+						);
+						return;
+					}
+					if (
+						req.method === "DELETE" &&
+						req.url?.startsWith("/v1/desktop/computer/blocklist/")
+					) {
+						const target = decodeURIComponent(
+							req.url.slice("/v1/desktop/computer/blocklist/".length),
+						).toLowerCase();
+						backendBlocked = backendBlocked.filter((id) => id !== target);
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								status: 200,
+								result: { blocked_apps: backendBlocked },
+							}),
+						);
+						return;
+					}
+					res.writeHead(404, { "content-type": "application/json" });
+					res.end(JSON.stringify({ detail: "not_found" }));
+				});
+			});
+			await new Promise((ok) => backendServer.listen(0, "127.0.0.1", ok));
+			const backendPort = backendServer.address().port;
+
+			manager = new host.ComputerHostManager({
+				isPackaged: false,
+				platform: "linux",
+				arch: process.arch,
+				appRoot: REPO_ROOT,
+				resourcesPath: join(REPO_ROOT, "resources"),
+				appVersion: "0.79.3",
+				home: dir,
+				env: {
+					LOCAL_OPERATOR_CONFIG_DIR: configDir,
+					LOCAL_OPERATOR_COMPUTER_BIN: fakeCompPath,
+				},
+				installedAppDirs: [appsDir],
+				getBackendRelay: () =>
+					relayEnabled
+						? {
+								url: `http://127.0.0.1:${backendPort}`,
+								token: "blocklist-test-token",
+							}
+						: null,
+				log: { info: () => {}, warn: () => {}, error: () => {} },
+			});
+			assert.equal(await manager.start(), true);
+
+			const ipcHandlers = new Map();
+			const unregister = host.registerComputerHostIPC({
+				ipcMain: {
+					handle: (ch, fn) => ipcHandlers.set(ch, fn),
+					removeHandler: (ch) => ipcHandlers.delete(ch),
+				},
+				manager,
+				isAuthorizedSender: (ev) => ev?.trusted === true,
+			});
+
+			const getHandler = ipcHandlers.get(
+				shared.COMPUTER_IPC_CHANNELS.blocklistGet,
+			);
+			const addHandler = ipcHandlers.get(
+				shared.COMPUTER_IPC_CHANNELS.blocklistAdd,
+			);
+			const removeHandler = ipcHandlers.get(
+				shared.COMPUTER_IPC_CHANNELS.blocklistRemove,
+			);
+			const reset = ipcHandlers.get(
+				shared.COMPUTER_IPC_CHANNELS.blocklistReset,
+			);
+			const folder = ipcHandlers.get(
+				shared.COMPUTER_IPC_CHANNELS.blocklistFolder,
+			);
+			assert.ok(getHandler && addHandler && removeHandler && reset && folder);
+			await assert.rejects(
+				() => reset({ trusted: false }, "bad"),
+				RE_NOT_AUTHORIZED,
+			);
+			await assert.rejects(() => folder({ trusted: false }), RE_NOT_AUTHORIZED);
+
+			// Untrusted sender MUST be rejected for all three blocklist channels.
+			await assert.rejects(
+				() => getHandler({ trusted: false }),
+				RE_NOT_AUTHORIZED,
+			);
+			await assert.rejects(
+				() => addHandler({ trusted: false }, "com.apple.Safari"),
+				RE_NOT_AUTHORIZED,
+			);
+			await assert.rejects(
+				() => removeHandler({ trusted: false }, "com.apple.Safari"),
+				RE_NOT_AUTHORIZED,
+			);
+
+			// 1. Standalone missing policy file -> empty blocklist + discovered running/installed apps including protected matches.
+			const initial = await getHandler({ trusted: true });
+			assert.deepEqual(initial.blockedApps, []);
+			assert.equal(initial.error, undefined);
+			assert.ok(initial.hardDeniedApps.includes("com.apple.systempreferences"));
+			// Running apps sorted first; Safari upgrades fallback ID name to display name from Info.plist; Utilities Terminal included; protected apps remain visible.
+			assert.deepEqual(initial.availableApps, [
+				{ appId: "com.apple.Safari", name: "Safari", running: true },
+				{ appId: "com.tinyspeck.slackmacgap", name: "Slack", running: true },
+				{
+					appId: "com.apple.systempreferences",
+					name: "System Settings",
+					running: true,
+				},
+				{ appId: "com.1password.1password", name: "1Password", running: false },
+				{
+					appId: "com.apple.keychainaccess",
+					name: "Keychain Access",
+					running: false,
+				},
+				{ appId: "com.apple.Terminal", name: "Terminal", running: false },
+			]);
+
+			// 2. Add blocked app writes atomic v2 JSON with mode 0600 and deduplicates case-insensitively.
+			const policyPath = join(configDir, "computer-use-policy.json");
+			const added1 = await addHandler({ trusted: true }, "  com.apple.Safari ");
+			assert.equal(added1.ok, true);
+			assert.deepEqual(added1.blockedApps, ["com.apple.safari"]);
+			assert.equal(existsSync(policyPath), true);
+			if (process.platform !== "win32") {
+				assert.equal(statSync(policyPath).mode & 0o777, 0o600);
+			}
+			assert.deepEqual(JSON.parse(readFileSync(policyPath, "utf8")), {
+				version: 2,
+				blocked_apps: ["com.apple.safari"],
+			});
+
+			// 3. Hard-denied & invalid app IDs are rejected without mutating the policy file.
+			const hardAdd = await addHandler(
+				{ trusted: true },
+				"com.apple.systempreferences",
+			);
+			assert.equal(hardAdd.ok, false);
+			assert.equal(hardAdd.errorCode, "hard_denied_surface");
+
+			const hardRemove = await removeHandler(
+				{ trusted: true },
+				"com.1password.1password",
+			);
+			assert.equal(hardRemove.ok, false);
+			assert.equal(hardRemove.errorCode, "hard_denied_surface");
+
+			const invalidAdd = await addHandler({ trusted: true }, "bad\napp");
+			assert.equal(invalidAdd.ok, false);
+			assert.equal(invalidAdd.errorCode, "policy_denied");
+
+			// Malformed app_id (NUL bytes, ASCII control chars < 0x20 or 0x7F, or > 256 chars) MUST fail closed (`policy_denied`)
+			// so suffixed IDs like "com.apple.securityagent\0" can never bypass hard deny-list or user blocklist.
+			for (const malformed of [
+				"com.apple.securityagent\0",
+				"com.apple.securityagent\x7f",
+				"com.apple.safari\0",
+				"com.apple.safari\n",
+				"a".repeat(257),
+			]) {
+				const addRes = await addHandler({ trusted: true }, malformed);
+				assert.equal(addRes.ok, false);
+				assert.equal(addRes.errorCode, "policy_denied");
+				const removeRes = await removeHandler({ trusted: true }, malformed);
+				assert.equal(removeRes.ok, false);
+				assert.equal(removeRes.errorCode, "policy_denied");
+				assert.equal(shared.isHardDeniedComputerApp(malformed), true);
+				const evalRes = host.evaluateLocalComputerAppPolicy(malformed, {
+					LOCAL_OPERATOR_CONFIG_DIR: configDir,
+				});
+				assert.equal(evalRes.allowed, false);
+				assert.equal(evalRes.code, "policy_denied");
+			}
+			assert.deepEqual(
+				host.evaluateLocalComputerAppPolicy("com.apple.Safari", {
+					LOCAL_OPERATOR_CONFIG_DIR: configDir,
+				}),
+				{
+					allowed: false,
+					code: "policy_denied",
+					message: "Target application is blocked by computer-use policy.",
+				},
+			);
+			assert.deepEqual(
+				host.evaluateLocalComputerAppPolicy("com.apple.Notes", {
+					LOCAL_OPERATOR_CONFIG_DIR: configDir,
+				}),
+				{ allowed: true },
+			);
+
+			// 4. Legacy v1 policy file with denied_apps + allowed_apps + mode:
+			//    denied_apps merges into blocked_apps; legacy allowed_apps/mode are ignored.
+			writeFileSync(
+				policyPath,
+				JSON.stringify({
+					mode: "allowlist",
+					allowed_apps: ["com.apple.Notes"],
+					denied_apps: ["com.tinyspeck.slackmacgap"],
+				}),
+				"utf8",
+			);
+			const legacyRead = await getHandler({ trusted: true });
+			assert.deepEqual(legacyRead.blockedApps, ["com.tinyspeck.slackmacgap"]);
+
+			const added2 = await addHandler({ trusted: true }, "com.apple.Safari");
+			assert.equal(added2.ok, true);
+			assert.deepEqual(added2.blockedApps, [
+				"com.apple.safari",
+				"com.tinyspeck.slackmacgap",
+			]);
+			assert.deepEqual(JSON.parse(readFileSync(policyPath, "utf8")), {
+				version: 2,
+				blocked_apps: ["com.apple.safari", "com.tinyspeck.slackmacgap"],
+			});
+
+			// 5. Remove blocked app persists cleanly.
+			const removed = await removeHandler(
+				{ trusted: true },
+				"com.apple.SAFARI",
+			);
+			assert.equal(removed.ok, true);
+			assert.deepEqual(removed.blockedApps, ["com.tinyspeck.slackmacgap"]);
+
+			// 6. Corrupt JSON & symlink policy file fail closed and refuse writes.
+			writeFileSync(policyPath, "{not-valid-json", "utf8");
+			const corruptRead = await getHandler({ trusted: true });
+			assert.equal(corruptRead.error, "policy_corrupt");
+			const corruptAdd = await addHandler({ trusted: true }, "com.apple.Notes");
+			assert.equal(corruptAdd.ok, false);
+			assert.equal(corruptAdd.errorCode, "policy_corrupt");
+			assert.ok(corruptRead.resetRevision);
+			assert.equal(await reset({ trusted: true }, "wrong"), false);
+			assert.equal(readFileSync(policyPath, "utf8"), "{not-valid-json");
+			assert.equal(
+				await reset({ trusted: true }, corruptRead.resetRevision),
+				true,
+			);
+			const backups = readdirSync(configDir).filter((name) =>
+				name.endsWith(".bak"),
+			);
+			assert.equal(backups.length, 1);
+			assert.equal(
+				readFileSync(join(configDir, backups[0]), "utf8"),
+				"{not-valid-json",
+			);
+			if (process.platform !== "win32")
+				assert.equal(statSync(join(configDir, backups[0])).mode & 0o777, 0o600);
+			assert.deepEqual(JSON.parse(readFileSync(policyPath, "utf8")), {
+				version: 2,
+				blocked_apps: [],
+			});
+			assert.equal(
+				await reset({ trusted: true }, corruptRead.resetRevision),
+				false,
+			);
+
+			const outsideTarget = join(dir, "outside-policy.json");
+			writeFileSync(outsideTarget, '{"version":2,"blocked_apps":[]}', "utf8");
+			rmSync(policyPath, { force: true });
+			symlinkSync(outsideTarget, policyPath);
+			const symlinkRead = await getHandler({ trusted: true });
+			assert.equal(symlinkRead.error, "policy_corrupt");
+			assert.equal(symlinkRead.resetRevision, undefined);
+			assert.equal(
+				await reset({ trusted: true }, corruptRead.resetRevision),
+				false,
+			);
+			const symlinkAdd = await addHandler({ trusted: true }, "com.apple.Notes");
+			assert.equal(symlinkAdd.ok, false);
+			assert.equal(symlinkAdd.errorCode, "policy_corrupt");
+			rmSync(policyPath, { force: true });
+
+			// 7. Backend relay mode (GET / POST / DELETE /v1/desktop/computer/blocklist + error passthrough + 404 GET fallback).
+			relayEnabled = true;
+			const relayGet = await getHandler({ trusted: true });
+			assert.deepEqual(relayGet.blockedApps, ["com.example.backend"]);
+			assert.deepEqual(relayGet.hardDeniedApps, [
+				"com.apple.systempreferences",
+			]);
+
+			const relayAdd = await addHandler({ trusted: true }, "com.apple.Safari");
+			assert.equal(relayAdd.ok, true);
+			assert.deepEqual(relayAdd.blockedApps, [
+				"com.apple.safari",
+				"com.example.backend",
+			]);
+
+			const relayDel = await removeHandler(
+				{ trusted: true },
+				"com.example.backend",
+			);
+			assert.equal(relayDel.ok, true);
+			assert.deepEqual(relayDel.blockedApps, ["com.apple.safari"]);
+
+			backendMode = "500";
+			const relayErr = await addHandler({ trusted: true }, "com.apple.Notes");
+			assert.equal(relayErr.ok, false);
+			assert.equal(relayErr.errorCode, "policy_write_failed");
+
+			backendMode = "404";
+			const relay404Fallback = await getHandler({ trusted: true });
+			assert.deepEqual(relay404Fallback.blockedApps, []);
+			assert.equal(relay404Fallback.error, undefined);
+
+			assert.ok(
+				backendRequests.some(
+					(r) =>
+						r.method === "POST" && r.url === "/v1/desktop/computer/blocklist",
+				),
+			);
+			assert.ok(
+				backendRequests.some(
+					(r) =>
+						r.method === "DELETE" &&
+						r.url === "/v1/desktop/computer/blocklist/com.example.backend",
+				),
+			);
+
+			unregister();
+		});
+	} finally {
+		if (manager) await manager.stop({ force: true });
+		await closeServer(companionServer);
+		await closeServer(backendServer);
+		cleanupHost();
+	}
+});
+
+/*
+ * The app-id rule is a cross-repo contract. Core (`has_forbidden_app_id_chars`
+ * plus its 256 limit) reads `computer-use-policy.json` on every computer-use
+ * call and treats ONE entry that breaks the rule as a corrupt file, after which
+ * it refuses every app. The desktop writes that file, so its rule has to refuse
+ * everything core's does. The reproduction: WhatsApp's display name on macOS is
+ * "\u200eWhatsApp"; pasting it into the Block box used to store
+ * "\u200ewhatsapp", and from then on Numbers and Finder were denied too.
+ */
+const FORBIDDEN_APP_IDS = [
+	["left-to-right mark before the name (WhatsApp's)", "\u200eWhatsApp"],
+	["zero width space inside", "com.foo\u200b.bar"],
+	["C1 control (NEL)", "com.foo\u0085"],
+	["byte order mark inside", "com.\ufefffoo"],
+	["line separator", "com.foo\u2028"],
+	["paragraph separator", "com.foo\u2029"],
+	["NUL", "com.foo\u0000"],
+	["newline", "com.foo\n"],
+	["DEL", "com.foo\u007f"],
+	["lone surrogate", "com.foo\ud800"],
+	["257 characters", "a".repeat(257)],
+	// Lowercasing "\u0130" yields two code points, and the stored form is the
+	// lowercased one: 256 in, 512 on disk, which core's reader refuses.
+	["256 characters that lowercase to 512", "\u0130".repeat(256)],
+];
+const VALID_APP_IDS = [
+	"com.apple.iWork.Numbers",
+	"local-operator-computer.exe",
+	"net.whatsapp.WhatsApp",
+	// Non-ASCII letters are legitimate in an id.
+	"com.例え.app",
+	"a".repeat(256),
+	// Core counts code points (`len`), not UTF-16 units: 200 astral characters
+	// are 400 units and still inside the limit.
+	"\u{1d49c}".repeat(200),
+];
+
+test("the app-id rule refuses what core's policy reader refuses, and nothing a real id needs", async () => {
+	const { shared, host, cleanup } = await loadModules();
+	try {
+		for (const [why, id] of FORBIDDEN_APP_IDS) {
+			assert.equal(shared.isForbiddenComputerAppId(id), true, why);
+			// Every caller inherits it: the deny-list fails closed on such an id,
+			// and so does the local evaluation.
+			assert.equal(shared.isHardDeniedComputerApp(id), true, why);
+			const verdict = host.evaluateLocalComputerAppPolicy(id, {
+				LOCAL_OPERATOR_CONFIG_DIR: join(tmpdir(), "lo-no-such-config-dir"),
+			});
+			assert.equal(verdict.allowed, false, why);
+			assert.equal(verdict.code, "policy_denied", why);
+		}
+		for (const id of VALID_APP_IDS) {
+			assert.equal(shared.isForbiddenComputerAppId(id), false, id);
+			assert.equal(shared.hasComputerAppIdControlChars(id), false, id);
+			// Passing the rule is not the same as being controllable: the
+			// companion's own binary is well-formed and on the deny-list by name.
+			assert.equal(
+				shared.isHardDeniedComputerApp(id),
+				id === "local-operator-computer.exe",
+				id,
+			);
+		}
+		// The character class alone, without the length rule.
+		assert.equal(shared.hasComputerAppIdControlChars("\u200eWhatsApp"), true);
+		assert.equal(shared.hasComputerAppIdControlChars("a".repeat(257)), false);
+		// A well-formed surrogate pair is one code point, not two lone surrogates.
+		assert.equal(
+			shared.hasComputerAppIdControlChars("com.\u{1f600}.app"),
+			false,
+		);
+
+		// The permission receipt keeps display names as they are: the rule is for
+		// ids, and WhatsApp's name must not cost it its permission card.
+		const receipt = (handoff) => ({
+			ok: false,
+			code: "permission_denied",
+			permission_handoff: {
+				kind: "computer_permission_required",
+				reason: "os_permission_missing",
+				missing_permissions: ["accessibility"],
+				...handoff,
+			},
+		});
+		const named = shared.sanitizeComputerPermissionHandoffDetails(
+			receipt({ app_id: "net.whatsapp.WhatsApp", app_name: "\u200eWhatsApp" }),
+		);
+		assert.ok(named, "a display name with a format character is admitted");
+		assert.equal(
+			shared.sanitizeComputerPermissionHandoffDetails(
+				receipt({ app_id: "\u200enet.whatsapp.WhatsApp" }),
+			),
+			null,
+			"an app id with a format character is not",
+		);
+	} finally {
+		cleanup();
+	}
+});
+
+/*
+ * Settings says an app is "always protected" exactly when the runtime would
+ * refuse it, so the desktop's deny-list has to name the same credential apps as
+ * core (`HARD_DENIED_APP_IDS`) and the Rust companion (`DENIED_APP_IDENTIFIERS`)
+ * and compare ids the same way: the id, its path basename, and the basename
+ * without `.exe`, for equality only. Before this, `1Password.exe` typed into the
+ * Block box was stored as a user entry the runtime never consulted, and Authy,
+ * KeePass and Yubico Authenticator were not on the list at all.
+ */
+const CREDENTIAL_PROCESS_NAMES = [
+	"1password",
+	"bitwarden",
+	"keepassxc",
+	"keepass",
+	"keepass2",
+	"lastpass",
+	"dashlane",
+	"authy",
+	"authy desktop",
+	"yubico authenticator",
+	"yubioath-desktop",
+	"authenticator",
+];
+const mixedCase = (value) =>
+	[...value]
+		.map((ch, i) => (i % 2 === 0 ? ch.toUpperCase() : ch.toLowerCase()))
+		.join("");
+const spellingsOf = (name) => [
+	name,
+	`${name}.exe`,
+	mixedCase(name),
+	mixedCase(`${name}.exe`),
+	name.toUpperCase(),
+	`${name.toUpperCase()}.EXE`,
+	`  ${name}.exe  `,
+	`C:\\Program Files\\Vendor\\${name}.exe`,
+	`C:\\Program Files\\Vendor\\${mixedCase(`${name}.exe`)}`,
+	`C:/Program Files/Vendor/${name}.exe`,
+	`/usr/bin/${name}`,
+	`/opt/Vendor/${mixedCase(name)}`,
+	`/opt/vendor/${name}/`,
+];
+// Ordinary apps and near-misses of denied names: each is a way the matching
+// could over-reach (substring, prefix, suffix, shared stem).
+const NEVER_HARD_DENIED = [
+	"notepad.exe",
+	"firefox",
+	"code.exe",
+	"passwords-demo.exe",
+	"slack",
+	"slack.exe",
+	"notslack.exe",
+	"slackware",
+	"org.mozilla.firefox",
+	"com.tinyspeck.slackmacgap",
+	"1password2.exe",
+	"my1password.exe",
+	"not1password",
+	"keepass3",
+	"keepassxc-proxy.exe",
+	"notkeepass.exe",
+	"bitwardenx",
+	"lastpassword.exe",
+	"dashlaner",
+	"authyx.exe",
+	"authenticators",
+	"myauthenticator.exe",
+	"yubico",
+	"consentx.exe",
+	"C:\\Program Files\\Notepad++\\notepad++.exe",
+	"/usr/bin/gnome-terminal",
+	"/opt/1password-notes/viewer",
+];
+
+test("deny-list: credential apps are protected by process name in every spelling, and nothing else is", async () => {
+	const { shared, cleanup } = await loadModules();
+	try {
+		for (const name of CREDENTIAL_PROCESS_NAMES) {
+			// The literal entries exist, so the list can be diffed against core's.
+			assert.ok(
+				shared.COMPUTER_HARD_DENIED_APP_IDS.includes(name),
+				`${name} must be listed`,
+			);
+			assert.ok(
+				shared.COMPUTER_HARD_DENIED_APP_IDS.includes(`${name}.exe`),
+				`${name}.exe must be listed`,
+			);
+			for (const spelling of spellingsOf(name)) {
+				assert.equal(
+					shared.isHardDeniedComputerApp(spelling),
+					true,
+					`${JSON.stringify(spelling)} must be reported as protected`,
+				);
+			}
+		}
+
+		// Every entry of the list, not only the credential block: case, `.exe`
+		// and path variants of each must still deny.
+		for (const entry of shared.COMPUTER_HARD_DENIED_APP_IDS) {
+			for (const spelling of [
+				entry,
+				entry.toUpperCase(),
+				mixedCase(entry),
+				`C:\\Windows\\System32\\${entry}`,
+				`/usr/libexec/${mixedCase(entry)}`,
+			]) {
+				assert.equal(
+					shared.isHardDeniedComputerApp(spelling),
+					true,
+					`${JSON.stringify(spelling)} (entry ${entry}) must be protected`,
+				);
+			}
+		}
+		// An entry written with `.exe` also covers the bare process name.
+		for (const bare of ["consent", "LogonUI", "local-operator-computer"]) {
+			assert.equal(shared.isHardDeniedComputerApp(bare), true, bare);
+		}
+
+		for (const id of NEVER_HARD_DENIED) {
+			assert.equal(
+				shared.isHardDeniedComputerApp(id),
+				false,
+				`${JSON.stringify(id)} must not be reported as protected`,
+			);
+		}
+
+		// The three forms themselves.
+		assert.deepEqual(
+			shared.computerAppIdMatchForms("  C:\\Program Files\\Slack\\Slack.EXE "),
+			["c:\\program files\\slack\\slack.exe", "slack.exe", "slack"],
+		);
+		assert.deepEqual(shared.computerAppIdMatchForms("/opt/Slack/slack"), [
+			"/opt/slack/slack",
+			"slack",
+		]);
+		assert.deepEqual(shared.computerAppIdMatchForms("Slack"), ["slack"]);
+		// Only ONE trailing `.exe` is removed.
+		assert.deepEqual(shared.computerAppIdMatchForms("a.exe.exe"), [
+			"a.exe.exe",
+			"a.exe",
+		]);
+		// A trailing separator cannot reduce the basename to "".
+		assert.deepEqual(shared.computerAppIdMatchForms("keepassxc/"), [
+			"keepassxc/",
+			"keepassxc",
+		]);
+		assert.deepEqual(shared.computerAppIdMatchForms(".exe"), [".exe"]);
+		for (const nothing of ["", "   ", "/", "\\", "/ \\ /"]) {
+			assert.deepEqual(shared.computerAppIdMatchForms(nothing), [], nothing);
+			assert.equal(shared.isHardDeniedComputerApp(nothing), false, nothing);
+		}
+	} finally {
+		cleanup();
+	}
+});
+
+test("block list: a credential app typed by its Windows process name is refused as protected, not stored", async () => {
+	const { host, cleanup } = await loadModules();
+	const configDir = mkdtempSync(join(tmpdir(), "lo-computer-deny-forms-"));
+	try {
+		for (const typed of [
+			"1Password.exe",
+			"C:\\Program Files\\1Password\\app\\8\\1Password.exe",
+			"KeePass.exe",
+			"Authy Desktop.exe",
+			"authenticator",
+			"/usr/bin/keepassxc",
+		]) {
+			const verdict = host.evaluateLocalComputerAppPolicy(typed, {
+				LOCAL_OPERATOR_CONFIG_DIR: configDir,
+			});
+			assert.equal(verdict.allowed, false, typed);
+			assert.equal(verdict.code, "hard_denied_surface", typed);
+		}
+		// Positive control: an ordinary app is still allowed.
+		const ordinary = host.evaluateLocalComputerAppPolicy("notepad.exe", {
+			LOCAL_OPERATOR_CONFIG_DIR: configDir,
+		});
+		assert.equal(ordinary.allowed, true);
+	} finally {
+		rmSync(configDir, { recursive: true, force: true });
+		cleanup();
+	}
+});
+
+test("block list: a forbidden id is never written, and a file that already holds one can be listed and repaired", async () => {
+	const { host, cleanup } = await loadModules();
+	let backendServer = null;
+	try {
+		await withTempDir(async (dir) => {
+			const configDir = join(dir, "config");
+			mkdirSync(configDir, { recursive: true });
+			const policyPath = join(configDir, "computer-use-policy.json");
+			const env = { LOCAL_OPERATOR_CONFIG_DIR: configDir };
+
+			// A stand-in for core with a policy file it refuses: the list call
+			// fails with `policy_denied`, and so does every mutation.
+			const backendRequests = [];
+			backendServer = createServer((req, res) => {
+				backendRequests.push(`${req.method} ${req.url}`);
+				req.resume();
+				req.on("end", () => {
+					res.writeHead(req.method === "GET" ? 500 : 400, {
+						"content-type": "application/json",
+					});
+					res.end(
+						JSON.stringify({
+							detail: {
+								code: "policy_denied",
+								message: "computer-use policy file is corrupt",
+							},
+						}),
+					);
+				});
+			});
+			await new Promise((ok) => backendServer.listen(0, "127.0.0.1", ok));
+			const backendPort = backendServer.address().port;
+
+			let relayEnabled = false;
+			// Never started: the block list needs no companion, and discovery
+			// answers "none running" without one.
+			const manager = new host.ComputerHostManager({
+				isPackaged: false,
+				platform: "linux",
+				arch: process.arch,
+				appRoot: REPO_ROOT,
+				resourcesPath: join(REPO_ROOT, "resources"),
+				appVersion: "0.79.3",
+				home: dir,
+				env,
+				installedAppDirs: [],
+				getBackendRelay: () =>
+					relayEnabled
+						? { url: `http://127.0.0.1:${backendPort}`, token: "test-token" }
+						: null,
+				log: { info: () => {}, warn: () => {}, error: () => {} },
+			});
+
+			// 1. Write side, no file yet: refused, and no file appears.
+			for (const [why, id] of FORBIDDEN_APP_IDS) {
+				const res = await manager.addBlockedApp(id);
+				assert.equal(res.ok, false, why);
+				assert.equal(res.errorCode, "policy_denied", why);
+				assert.equal(existsSync(policyPath), false, why);
+			}
+
+			// 2. Write side, existing file: refused, and the bytes do not change.
+			assert.equal((await manager.addBlockedApp("com.apple.Safari")).ok, true);
+			const before = readFileSync(policyPath, "utf8");
+			const pasted = await manager.addBlockedApp("\u200eWhatsApp");
+			assert.equal(pasted.ok, false);
+			assert.equal(pasted.errorCode, "policy_denied");
+			assert.deepEqual(pasted.blockedApps, ["com.apple.safari"]);
+			assert.equal(readFileSync(policyPath, "utf8"), before);
+
+			// 3. A file written before the rule was tightened. It is listed, bad
+			//    entry included, and flagged; nothing is allowed while it stands.
+			const poisoned = () =>
+				writeFileSync(
+					policyPath,
+					JSON.stringify({
+						version: 2,
+						blocked_apps: ["com.apple.safari", "\u200ewhatsapp"],
+					}),
+					"utf8",
+				);
+			poisoned();
+			const listed = await manager.getBlocklist();
+			assert.deepEqual(listed.blockedApps, [
+				"com.apple.safari",
+				"\u200ewhatsapp",
+			]);
+			assert.equal(listed.error, "policy_corrupt");
+			assert.equal(
+				host.evaluateLocalComputerAppPolicy("com.apple.Notes", env).allowed,
+				false,
+				"the local evaluation refuses everything, as core does for this file",
+			);
+
+			// A forbidden id that is NOT a stored entry is still refused.
+			const stranger = await manager.removeBlockedApp("\u200esignal");
+			assert.equal(stranger.ok, false);
+			assert.equal(stranger.errorCode, "policy_denied");
+			assert.deepEqual(
+				JSON.parse(readFileSync(policyPath, "utf8")).blocked_apps,
+				["com.apple.safari", "\u200ewhatsapp"],
+			);
+
+			// 4. Removing the stored entry writes a clean v2 file.
+			const repaired = await manager.removeBlockedApp("\u200ewhatsapp");
+			assert.equal(repaired.ok, true);
+			assert.deepEqual(repaired.blockedApps, ["com.apple.safari"]);
+			assert.deepEqual(JSON.parse(readFileSync(policyPath, "utf8")), {
+				version: 2,
+				blocked_apps: ["com.apple.safari"],
+			});
+			if (process.platform !== "win32") {
+				assert.equal(statSync(policyPath).mode & 0o777, 0o600);
+			}
+			const afterRepair = await manager.getBlocklist();
+			assert.deepEqual(afterRepair.blockedApps, ["com.apple.safari"]);
+			assert.equal(afterRepair.error, undefined);
+			assert.deepEqual(
+				host.evaluateLocalComputerAppPolicy("com.apple.Notes", env),
+				{ allowed: true },
+			);
+
+			// 5. The same repair with the backend up, which is how the app runs.
+			//    Core refuses the file, so the list comes from the file itself and
+			//    the removal is written directly: core would refuse the id too.
+			poisoned();
+			relayEnabled = true;
+			const relayListed = await manager.getBlocklist();
+			assert.deepEqual(relayListed.blockedApps, [
+				"com.apple.safari",
+				"\u200ewhatsapp",
+			]);
+			assert.equal(relayListed.error, "policy_corrupt");
+			const relayRepaired = await manager.removeBlockedApp("\u200ewhatsapp");
+			assert.equal(relayRepaired.ok, true);
+			assert.deepEqual(relayRepaired.blockedApps, ["com.apple.safari"]);
+			assert.deepEqual(JSON.parse(readFileSync(policyPath, "utf8")), {
+				version: 2,
+				blocked_apps: ["com.apple.safari"],
+			});
+			assert.deepEqual(
+				backendRequests,
+				["GET /v1/desktop/computer/blocklist"],
+				"the repair itself is never sent to a backend that would refuse it",
+			);
+
+			// A backend failure the file does not explain keeps the backend's own
+			// error and lists nothing, as before.
+			const unexplained = await manager.getBlocklist();
+			assert.deepEqual(unexplained.blockedApps, []);
+			assert.equal(unexplained.error, "policy_denied");
+
+			// 6. A legacy v1 `denied_apps` entry gets the same treatment, and a
+			//    list that is not a list of strings is still corruption.
+			relayEnabled = false;
+			writeFileSync(
+				policyPath,
+				JSON.stringify({ denied_apps: ["com.foo\n", "com.apple.Notes"] }),
+				"utf8",
+			);
+			const legacy = await manager.getBlocklist();
+			assert.deepEqual(legacy.blockedApps, ["com.apple.notes", "com.foo\n"]);
+			assert.equal(legacy.error, "policy_corrupt");
+			// Mutations must not silently discard any invalid rows while offline.
+			assert.equal((await manager.addBlockedApp("com.apple.Safari")).ok, false);
+			assert.equal(
+				(await manager.removeBlockedApp("com.apple.notes")).ok,
+				false,
+			);
+			assert.deepEqual(
+				JSON.parse(readFileSync(policyPath, "utf8")).denied_apps,
+				["com.foo\n", "com.apple.Notes"],
+			);
+			writeFileSync(
+				policyPath,
+				JSON.stringify({
+					blocked_apps: ["Slack.exe", "\u200ebad", "bad\u200b"],
+					denied_apps: ["good"],
+				}),
+			);
+			const one = await manager.removeBlockedApp("\u200ebad");
+			assert.deepEqual(one.blockedApps, ["good", "slack.exe", "bad\u200b"]);
+			assert.equal((await manager.getBlocklist()).error, "policy_corrupt");
+			assert.equal((await manager.removeBlockedApp("bad\u200b")).ok, true);
+			for (const app of ["slack", "C:\\x\\Slack.exe", "good.exe"])
+				assert.equal(
+					host.evaluateLocalComputerAppPolicy(app, env).allowed,
+					false,
+				);
+			for (const raw of [
+				'{"version":3}',
+				'{"version":"2"}',
+				'{"version":2.0}',
+				'{"version":true}',
+				'{"blocked_apps":null}',
+				'{"denied_apps":null}',
+			]) {
+				writeFileSync(policyPath, raw);
+				assert.equal(host.readLocalComputerPolicy(env).ok, false, raw);
+				assert.equal((await manager.addBlockedApp("foo")).ok, false);
+				assert.equal(readFileSync(policyPath, "utf8"), raw);
+			}
+			writeFileSync(
+				policyPath,
+				JSON.stringify({ version: 2, blocked_apps: ["com.apple.safari", 7] }),
+				"utf8",
+			);
+			assert.equal((await manager.getBlocklist()).error, "policy_corrupt");
+			const refused = await manager.addBlockedApp("com.apple.Notes");
+			assert.equal(refused.ok, false);
+			assert.equal(refused.errorCode, "policy_corrupt");
+		});
+	} finally {
+		await closeServer(backendServer);
+		cleanup();
 	}
 });

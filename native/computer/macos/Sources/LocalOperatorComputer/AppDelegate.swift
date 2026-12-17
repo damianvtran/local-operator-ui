@@ -150,7 +150,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
 
         let configURL = DiscoveryStore.defaultConfigDir(overridePath: options.configDirOverride)
         self.discoveryStore = DiscoveryStore(configDir: configURL)
-        self.policyEngine = Self.loadPolicyEngine(configDir: configURL)
+        self.policyEngine = PolicyEngine.load(fromConfigDir: configURL)
         self.diffEngine = AXDiffEngine()
         self.leaseManager = LeaseManager()
         self.axEngine = AccessibilityEngine(policy: policyEngine, diffEngine: diffEngine)
@@ -170,16 +170,6 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         self.directEventQueue = DirectEventQueue()
 
         super.init()
-    }
-
-    private static func loadPolicyEngine(configDir: URL) -> PolicyEngine {
-        let policyURL = configDir.appendingPathComponent("computer-use-policy.json")
-        if let data = try? Data(contentsOf: policyURL),
-           let cfg = try? JSONDecoder().decode(UserPolicyConfig.self, from: data)
-        {
-            return PolicyEngine(userConfig: cfg)
-        }
-        return PolicyEngine()
     }
 
     // MARK: - Lazy AppKit Daemon Lifecycle (M2)

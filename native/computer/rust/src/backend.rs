@@ -183,6 +183,24 @@ pub trait ComputerBackend: Send + Sync {
 
     fn list_apps(&self) -> Result<(Vec<AppInfo>, Option<String>), BackendError>;
 
+    /// The running app `target` names, chosen by the shared selector
+    /// (`platform::resolve`) over this backend's own app list.
+    ///
+    /// The daemon calls this BEFORE any observation, capture or input so that
+    /// the hard deny-list and the user blocklist are applied to the app that
+    /// will really be used, not just to the id the caller sent. It is a default
+    /// method, built only on `list_apps`, so every platform resolves by the same
+    /// rule and a new backend cannot ship its own looser matching by accident.
+    ///
+    /// Errors: `target_not_found` when no listed app matches (or the requested
+    /// `window_id` is not one of the matched app's windows); whatever
+    /// `list_apps` returns when the session has no window list at all
+    /// (`capability_unsupported` on Wayland/headless Linux).
+    fn resolve_target_app(&self, target: &Target) -> Result<AppInfo, BackendError> {
+        let (apps, _) = self.list_apps()?;
+        crate::platform::resolve::select_app(apps, target)
+    }
+
     fn focus_app(&self, target: &Target) -> Result<(Vec<AppInfo>, Option<String>), BackendError>;
 
     fn launch_app(&self, target: &Target) -> Result<(Vec<AppInfo>, Option<String>), BackendError>;

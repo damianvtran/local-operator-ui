@@ -3276,12 +3276,8 @@ const ToolRow = memo(function ToolRow({
 			{computerHandoff ? (
 				<div className="mt-2 ms-5 max-w-xl min-w-0">
 					<ComputerPermissionHandoffCard
-						appId={computerHandoff.appId}
-						appName={computerHandoff.appName}
 						taskLabel={computerHandoff.taskLabel}
 						actionLabel={computerHandoff.actionLabel}
-						sessionId={computerHandoff.sessionId ?? scope?.sessionId ?? null}
-						scope={computerHandoff.scope}
 						reason={computerHandoff.reason}
 						requiredPermissions={computerHandoff.requiredPermissions}
 						initialMissingPermissions={computerHandoff.missingPermissions}

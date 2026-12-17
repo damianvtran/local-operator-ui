@@ -28,6 +28,8 @@
 	"ui.settings.navigation.settings_dialog.panel.models.label": "Modèles",
 	"ui.settings.navigation.settings_dialog.panel.models.description": "Le modèle par défaut des nouvelles conversations et les fournisseurs auxquels vos agents se connectent.",
 	"ui.settings.navigation.settings_dialog.panel.advanced.label": "Avancé",
+	"ui.settings.navigation.settings_dialog.panel.computer.label": "Ordinateur",
+	"ui.settings.navigation.settings_dialog.panel.computer.description": "Gérez les autorisations système et choisissez les applications à bloquer.",
 	"ui.settings.navigation.settings_dialog.panel.about.label": "À propos",
 	"ui.settings.navigation.settings_dialog.panel.about.description": "Mises à jour de l’application et informations sur cette installation.",
 	"ui.settings.navigation.settings_dialog.group.models_agents": "Modèles et agents",
