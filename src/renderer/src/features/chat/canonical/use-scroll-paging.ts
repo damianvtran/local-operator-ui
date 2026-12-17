@@ -815,6 +815,16 @@ export function useScrollPaging({
 		[publishStart, startSlotRef],
 	);
 
+	// The backfill pump can run before the scroll event, just like a tail write.
+	// Distinguish a real departure from growth below a follower or a layout clamp.
+	const departedTail = useCallback(
+		(top: number, range: number) =>
+			top < lastObservedTop.current - 0.5 &&
+			top < range - 0.5 &&
+			range >= lastObservedRange.current - 0.5,
+		[],
+	);
+
 	/** The scroller's geometry, in the terms the policy is written in. */
 	const measure = useCallback((): PagingGeometry | null => {
 		const el = containerRef.current;
@@ -837,9 +847,11 @@ export function useScrollPaging({
 			// following in the frame before the observer carries them. Inside the
 			// epsilon an unpinned reader is still "at the tail" for paging, which
 			// must not buy history for someone reading the newest rows.
-			followingTail: pinnedRef.current || fromTail <= TAIL_EPS_PX,
+			followingTail:
+				fromTail <= TAIL_EPS_PX ||
+				(pinnedRef.current && !departedTail(fromTop, overflowPx)),
 		};
-	}, [containerRef]);
+	}, [containerRef, departedTail]);
 
 	/**
 	 * The row occupying the top of the viewport, by backend id, with its offset.
@@ -1095,11 +1107,7 @@ export function useScrollPaging({
 				 * step back; misreading the other way strands a follower above the
 				 * end of every turn.
 				 */
-				if (
-					before < lastObservedTop.current - 0.5 &&
-					before < range - 0.5 &&
-					range >= lastObservedRange.current - 0.5
-				) {
+				if (departedTail(before, range)) {
 					pinnedRef.current = false;
 					lastReaderDirection.current = "up";
 					lastObservedTop.current = before;
@@ -1164,7 +1172,7 @@ export function useScrollPaging({
 			}
 			acknowledgeOwnWrite(before, after);
 		},
-		[containerRef, acknowledgeOwnWrite],
+		[containerRef, acknowledgeOwnWrite, departedTail],
 	);
 
 	/** Re-assert the held anchor. Cheap, and a no-op on a stable extent. */

@@ -598,6 +598,23 @@ test("a deep cached row survives virtualization, measurement and a fresh same-id
 		maxMounted < records.length - 51,
 		"never mount the widened history in full",
 	);
+	// No frame ran during the restore above. Once the reader moves, the DOM
+	// window re-cuts on the scroll rAF, not on another page confirmation.
+	let frameId = 0;
+	const frames = new Map();
+	t.mock.method(globalThis, "requestAnimationFrame", (callback) => {
+		frames.set(++frameId, callback);
+		return frameId;
+	});
+	t.mock.method(globalThis, "cancelAnimationFrame", (id) => frames.delete(id));
+	const flushFrame = () => {
+		const now = performance.now();
+		act(() => {
+			for (const [id, callback] of [...frames]) {
+				if (frames.delete(id)) callback(now);
+			}
+		});
+	};
 	// The cache is a one-shot restore, not a permanent navigation lease.
 	const tail = Math.max(0, view.scroller.scrollHeight - 600);
 	act(() => {
@@ -606,17 +623,16 @@ test("a deep cached row survives virtualization, measurement and a fresh same-id
 		);
 		view.scroller.scrollTop = tail;
 		view.scroller.dispatchEvent(new window.Event("scroll"));
+		view.scroller.dispatchEvent(new window.Event("scrollend"));
 	});
+	flushFrame();
 	view.confirm(records);
-	// Re-cutting the window around the tail replaces estimates with measured
-	// rows, so the extent moves under the follower. A renderer converges over
-	// a few frames: the observer carries them to the new tail, and the commit
-	// after it re-cuts the window there (jsdom fires no `scroll` for the write).
-	for (let frame = 0; frame < 8; frame += 1) {
-		deliverResize(view.scroller);
-		const extent = view.scroller.scrollHeight;
-		view.confirm(records);
-		if (view.scroller.scrollHeight === extent) break;
+	// Measuring the newly mounted rows can move the tail. Deliver the content
+	// resize and the resulting write's scroll event, which jsdom doesn't emit.
+	deliverResize(view.scroller);
+	if (view.scroller.scrollTop !== tail) {
+		act(() => view.scroller.dispatchEvent(new window.Event("scroll")));
+		flushFrame();
 	}
 	assert.equal(
 		view.scroller.scrollTop,
