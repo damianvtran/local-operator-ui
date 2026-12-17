@@ -2026,8 +2026,12 @@ export const BrowserUrlBar: FC<BrowserUrlBarProps> = ({
 						className={cn(
 							"h-full w-full rounded-full border-0 bg-transparent pr-8 pl-8 text-body-sm shadow-none focus-visible:outline-none! disabled:border-0 disabled:bg-transparent",
 							!editing && "text-ellipsis",
+							/* THE OVERLAY OWNS THE PIXELS: the Input's own `disabled:text-ink-disabled`
+							   wins the cascade over the base `text-transparent` the moment the field is
+							   disabled, painting grey input text under the overlay span (ghost/doubled
+							   address). Keep the input text invisible whether or not it is disabled. */
 							showRichDisplay &&
-								"text-transparent caret-transparent selection:bg-transparent",
+								"text-transparent caret-transparent selection:bg-transparent disabled:text-transparent",
 							/* A LONG ADDRESS MUST NOT RUN UNDER THE HINT (Q5-1): the pill
 							   reserves its own trailing run in the field's CONTENT box, so
 							   the text scrolls in the space that remains. Below the narrow

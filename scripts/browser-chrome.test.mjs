@@ -4329,7 +4329,7 @@ test("the start/failure page stays non-controllable while an overlay is open (Q3
 	);
 	assert.match(
 		surface,
-		/setViewVisible\(\s*!suppressed,\s*suppressed && !overlaySuppressing,\s*suppressed && browserOwnState,\s*\)/,
+		/setViewVisible\(\s*!suppressed,\s*suppressed && !overlaySuppressing,\s*suppressed && \(browserOwnState \|\| outOfScope\),\s*\)/,
 	);
 	assert.match(
 		surface,
