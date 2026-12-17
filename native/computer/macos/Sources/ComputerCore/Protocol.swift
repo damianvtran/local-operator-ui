@@ -2037,18 +2037,22 @@ public struct HUDShowParams: Codable, Equatable, Sendable {
 }
 
 public struct HUDHideParams: Codable, Equatable, Sendable {
+    public let voiceCapture: VoiceCaptureID?
     public let bindingId: String
 
     enum CodingKeys: String, CodingKey {
+        case voiceCapture = "voice_capture"
         case bindingId = "binding_id"
     }
 
-    public init(bindingId: String) {
+    public init(bindingId: String, voiceCapture: VoiceCaptureID? = nil) {
+        self.voiceCapture = voiceCapture
         self.bindingId = bindingId
     }
 }
 
 public struct HUDDisplayParams: Codable, Equatable, Sendable {
+    public let voiceCapture: VoiceCaptureID?
     public let bindingId: String
     public let messageId: String
     public let requestId: String?
@@ -2058,6 +2062,7 @@ public struct HUDDisplayParams: Codable, Equatable, Sendable {
     public let state: String?
 
     enum CodingKeys: String, CodingKey {
+        case voiceCapture = "voice_capture"
         case bindingId = "binding_id"
         case messageId = "message_id"
         case requestId = "request_id"
@@ -2074,8 +2079,10 @@ public struct HUDDisplayParams: Codable, Equatable, Sendable {
         text: String,
         step: String? = nil,
         speaking: Bool? = nil,
-        state: String? = nil
+        state: String? = nil,
+        voiceCapture: VoiceCaptureID? = nil
     ) {
+        self.voiceCapture = voiceCapture
         self.bindingId = bindingId
         self.messageId = messageId
         self.requestId = requestId
@@ -2102,19 +2109,45 @@ public struct HUDDisplayResult: Codable, Equatable, Sendable {
     }
 }
 
+/// Native press identity, echoed unchanged through polling, acknowledgement and capture.
+/// Main-initiated standalone captures have their own generation but no Pill request.
+public struct VoiceCaptureID: Codable, Equatable, Sendable {
+    public let bindingId: String
+    public let requestId: String?
+    public let generation: String
+    public let standalone: Bool?
+
+    public init(bindingId: String, requestId: String?, generation: String, standalone: Bool? = nil) {
+        self.bindingId = bindingId
+        self.requestId = requestId
+        self.generation = generation
+        self.standalone = standalone
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case bindingId = "binding_id"
+        case requestId = "request_id"
+        case generation
+        case standalone
+    }
+}
+
 public struct VoiceToggleParams: Codable, Equatable, Sendable {
+    public let voiceCapture: VoiceCaptureID?
     public let enabled: Bool
     public let bindingId: String
     /// Optional Stage B stream-squelch mode flag; defaults `nil`/`false` so legacy per-utterance WAV mode is preserved.
     public let streamMode: Bool?
 
     enum CodingKeys: String, CodingKey {
+        case voiceCapture = "voice_capture"
         case enabled
         case bindingId = "binding_id"
         case streamMode = "stream_mode"
     }
 
-    public init(enabled: Bool, bindingId: String, streamMode: Bool? = nil) {
+    public init(enabled: Bool, bindingId: String, streamMode: Bool? = nil, voiceCapture: VoiceCaptureID? = nil) {
+        self.voiceCapture = voiceCapture
         self.enabled = enabled
         self.bindingId = bindingId
         self.streamMode = streamMode
@@ -2122,16 +2155,19 @@ public struct VoiceToggleParams: Codable, Equatable, Sendable {
 }
 
 public struct VoiceStreamParams: Codable, Equatable, Sendable {
+    public let voiceCapture: VoiceCaptureID?
     public let bindingId: String
     /// Stream-squelch mode flag for `POST /voice/stream` (defaults `true` when omitted).
     public let streamMode: Bool?
 
     enum CodingKeys: String, CodingKey {
+        case voiceCapture = "voice_capture"
         case bindingId = "binding_id"
         case streamMode = "stream_mode"
     }
 
-    public init(bindingId: String, streamMode: Bool? = nil) {
+    public init(bindingId: String, streamMode: Bool? = nil, voiceCapture: VoiceCaptureID? = nil) {
+        self.voiceCapture = voiceCapture
         self.bindingId = bindingId
         self.streamMode = streamMode
     }
@@ -2141,7 +2177,8 @@ public struct VoiceStreamParams: Codable, Equatable, Sendable {
         guard case let .object(dict) = value else {
             throw RequestValidationError.invalidParams("/voice/stream params must be a JSON object.")
         }
-        let allowed: Set<String> = ["binding_id", "stream_mode"]
+        self.voiceCapture = try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(VoiceCaptureID.self, forKey: .voiceCapture)
+        let allowed: Set<String> = ["voice_capture", "binding_id", "stream_mode"]
         for key in dict.keys where !allowed.contains(key) {
             throw RequestValidationError.unknownField("params.\(key)")
         }
@@ -2308,6 +2345,7 @@ public enum VoiceLiveCue: String, Codable, Equatable, Sendable, CaseIterable {
 public struct VoiceCueParams: Codable, Equatable, Sendable {
     public static let maxTextLength = 500
 
+    public let voiceCapture: VoiceCaptureID?
     public let bindingId: String
     public let cue: VoiceLiveCue
     /// Machine code for `refused` / `ended`; the HUD localizes from it, never from English prose.
@@ -2318,6 +2356,7 @@ public struct VoiceCueParams: Codable, Equatable, Sendable {
     public let requestId: String?
 
     enum CodingKeys: String, CodingKey {
+        case voiceCapture = "voice_capture"
         case bindingId = "binding_id"
         case cue
         case code
@@ -2330,8 +2369,10 @@ public struct VoiceCueParams: Codable, Equatable, Sendable {
         cue: VoiceLiveCue,
         code: String? = nil,
         text: String? = nil,
-        requestId: String? = nil
+        requestId: String? = nil,
+        voiceCapture: VoiceCaptureID? = nil
     ) {
+        self.voiceCapture = voiceCapture
         self.bindingId = bindingId
         self.cue = cue
         self.code = code
@@ -2344,7 +2385,8 @@ public struct VoiceCueParams: Codable, Equatable, Sendable {
         guard case let .object(dict) = value else {
             throw RequestValidationError.invalidParams("/voice/cue params must be a JSON object.")
         }
-        let allowed: Set<String> = ["binding_id", "cue", "code", "text", "request_id"]
+        self.voiceCapture = try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(VoiceCaptureID.self, forKey: .voiceCapture)
+        let allowed: Set<String> = ["voice_capture", "binding_id", "cue", "code", "text", "request_id"]
         for key in dict.keys where !allowed.contains(key) {
             throw RequestValidationError.unknownField("params.\(key)")
         }
@@ -2857,6 +2899,7 @@ public enum DirectEventKind: String, Codable, Equatable, Sendable {
 }
 
 public struct DirectEvent: Codable, Equatable, Sendable {
+    public let voiceCapture: VoiceCaptureID?
     public let seq: Int
     public let kind: DirectEventKind
     public let requestId: String?
@@ -2873,6 +2916,7 @@ public struct DirectEvent: Codable, Equatable, Sendable {
     public let enabled: Bool?
 
     enum CodingKeys: String, CodingKey {
+        case voiceCapture = "voice_capture"
         case seq
         case kind
         case requestId = "request_id"
@@ -2901,8 +2945,10 @@ public struct DirectEvent: Codable, Equatable, Sendable {
         deliveryCount: Int? = nil,
         timestamp: Double = Date().timeIntervalSince1970,
         voiceMetrics: VoiceLatencyMetrics? = nil,
-        enabled: Bool? = nil
+        enabled: Bool? = nil,
+        voiceCapture: VoiceCaptureID? = nil
     ) {
+        self.voiceCapture = voiceCapture
         self.seq = seq
         self.kind = kind
         self.requestId = requestId
@@ -2932,7 +2978,8 @@ public struct DirectEvent: Codable, Equatable, Sendable {
             deliveryCount: deliveryCount,
             timestamp: timestamp,
             voiceMetrics: metrics,
-            enabled: enabled
+            enabled: enabled,
+            voiceCapture: voiceCapture
         )
     }
 
@@ -2952,6 +2999,7 @@ public struct DirectEvent: Codable, Equatable, Sendable {
         try c.encodeIfPresent(voiceMetrics, forKey: .voiceMetrics)
         // Omitted when nil so every pre-existing event kind stays byte-for-byte identical on the wire.
         try c.encodeIfPresent(enabled, forKey: .enabled)
+        try c.encodeIfPresent(voiceCapture, forKey: .voiceCapture)
     }
 }
 
@@ -2971,17 +3019,22 @@ public struct DirectEventsResult: Codable, Equatable, Sendable {
 }
 
 public struct DirectAckParams: Decodable, Equatable, Sendable {
+    public let voiceCapture: VoiceCaptureID?
     public let requestId: String
     public let accepted: Bool
     public let error: String?
     public let partialTranscript: String?
 
+    private enum CodingKeys: String, CodingKey { case voiceCapture = "voice_capture" }
+
     public init(
         requestId: String,
         accepted: Bool,
         error: String? = nil,
-        partialTranscript: String? = nil
+        partialTranscript: String? = nil,
+        voiceCapture: VoiceCaptureID? = nil
     ) {
+        self.voiceCapture = voiceCapture
         self.requestId = requestId
         self.accepted = accepted
         self.error = error
@@ -2993,7 +3046,8 @@ public struct DirectAckParams: Decodable, Equatable, Sendable {
         guard case let .object(dict) = value else {
             throw RequestValidationError.invalidParams("/direct/ack params must be a JSON object.")
         }
-        let allowed: Set<String> = ["request_id", "accepted", "error", "partial_transcript"]
+        self.voiceCapture = try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(VoiceCaptureID.self, forKey: .voiceCapture)
+        let allowed: Set<String> = ["voice_capture", "request_id", "accepted", "error", "partial_transcript"]
         for key in dict.keys where !allowed.contains(key) {
             throw RequestValidationError.unknownField("params.\(key)")
         }
@@ -3025,15 +3079,18 @@ public struct DirectAckParams: Decodable, Equatable, Sendable {
 }
 
 public struct DirectAckResult: Codable, Equatable, Sendable {
+    public let voiceClaim: VoiceCaptureID?
     public let ok: Bool
     public let requestId: String
 
     enum CodingKeys: String, CodingKey {
+        case voiceClaim = "voice_claim"
         case ok
         case requestId = "request_id"
     }
 
-    public init(ok: Bool = true, requestId: String) {
+    public init(ok: Bool = true, requestId: String, voiceClaim: VoiceCaptureID? = nil) {
+        self.voiceClaim = voiceClaim
         self.ok = ok
         self.requestId = requestId
     }

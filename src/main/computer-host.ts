@@ -66,6 +66,7 @@ import {
 	type ComputerPermissionsSnapshot,
 	type ComputerRestartResponse,
 	type ComputerShortcutState,
+	type ComputerVoiceCaptureId,
 	type ComputerVoiceLatencyMetrics,
 	type ComputerVoiceLockIgnoredReason,
 	type ComputerVoiceLockNotice,
@@ -1588,6 +1589,11 @@ export interface ComputerHostManagerOptions {
 	installedAppDirs?: string[];
 }
 
+interface VoiceOwner {
+	id: ComputerVoiceCaptureId;
+	controller: AbortController;
+}
+
 interface ActiveDirectTask {
 	bindingId: string;
 	requestId: string;
@@ -1668,6 +1674,8 @@ export class ComputerHostManager {
 		insufficientAudioCount: 0,
 		failClosedCount: 0,
 	};
+	private pendingVoiceClaim: ComputerVoiceCaptureId | null = null;
+	private voiceOwner: VoiceOwner | null = null;
 	private voiceLockLiveBridge: VoiceLockLiveBridge | null = null;
 	private voiceLockLiveCue: VoiceLockLiveStatusCue | null = null;
 	private voiceLockLiveMode:
@@ -3591,7 +3599,11 @@ export class ComputerHostManager {
 		req: ComputerVoiceToggleRequest,
 	): Promise<ComputerVoiceToggleResponse> {
 		const enabled = Boolean(req.enabled);
+		this.pendingVoiceClaim = null;
 		if (!enabled) {
+			const owner = this.voiceOwner;
+			// Revoke pending starts now, while still delivering an intentional flush.
+			owner?.controller.abort();
 			if (this.voiceLockLiveBridge) {
 				let toggleResult: {
 					enabled?: boolean;
@@ -3602,6 +3614,7 @@ export class ComputerHostManager {
 				await this.stopVoiceLiveBridge({
 					flush: true,
 					disableCompanion: async () => {
+						if (owner !== this.voiceOwner) return;
 						const res = await this.postDirectControl<{
 							enabled?: boolean;
 							session_id?: string | null;
@@ -3610,6 +3623,7 @@ export class ComputerHostManager {
 						}>("/voice/toggle", {
 							enabled: false,
 							binding_id: req.bindingId,
+							...this.voiceScope(owner),
 						});
 						if (res.ok) {
 							toggleResult = res.result;
@@ -3638,6 +3652,7 @@ export class ComputerHostManager {
 			}>("/voice/toggle", {
 				enabled: false,
 				binding_id: req.bindingId,
+				...this.voiceScope(owner),
 			});
 			if (!res.ok) {
 				throw new Error(`${res.code}: ${res.message}`);
@@ -3653,56 +3668,96 @@ export class ComputerHostManager {
 			};
 		}
 
-		// Enabling continuous listening: tear down any stale live bridge first.
+		return this.enableVoice(this.reserveVoice(req.bindingId));
+	}
+
+	/** Reserve before the first await. A HUD binding can outlive many mic generations. */
+	private reserveVoice(
+		bindingId: string,
+		claim?: ComputerVoiceCaptureId,
+	): VoiceOwner {
+		this.voiceOwner?.controller.abort();
+		const owner = {
+			id: claim ?? {
+				binding_id: bindingId,
+				generation: randomUUID(),
+				standalone: true,
+			},
+			controller: new AbortController(),
+		};
+		this.voiceOwner = owner;
+		return owner;
+	}
+
+	private voiceScope(owner: VoiceOwner | null) {
+		return owner &&
+			(owner.id.request_id ||
+				this.lastStatus.capabilities.includes(VOICE_HOST_ROUTING_CAPABILITY))
+			? { voice_capture: owner.id }
+			: {};
+	}
+
+	private async enableVoice(
+		owner: VoiceOwner,
+	): Promise<ComputerVoiceToggleResponse> {
+		const { binding_id: bindingId, request_id: routed } = owner.id;
+		const { signal } = owner.controller;
+		const off = { enabled: false, sessionId: null };
 		await this.stopVoiceLiveBridge({ flush: false });
+		if (signal.aborted) return off;
 		this.voiceLockLiveMode = "idle";
 		this.voiceLockLiveCue = null;
 
-		const relay = this.getBackendRelay?.();
 		let capabilities = this.lastStatus.capabilities;
 		if (capabilities.length === 0 && this.ownedInstanceId) {
 			const refreshed = await this.refreshStatus().catch(() => null);
-			if (refreshed) {
-				capabilities = refreshed.capabilities;
-			}
+			if (signal.aborted) return off;
+			if (refreshed) capabilities = refreshed.capabilities;
 		}
-		const supportsVoiceStream = capabilities.includes("voice_stream");
-
-		if (relay?.url && relay.token && supportsVoiceStream) {
-			const voiceInfo = await this.fetchVoiceLiveSupport({
-				url: relay.url,
-				token: relay.token,
-			});
+		const relay = this.getBackendRelay?.();
+		if (relay?.url && relay.token && capabilities.includes("voice_stream")) {
+			const backend = { url: relay.url, token: relay.token };
+			const info = await this.fetchVoiceLiveSupport(backend);
+			if (signal.aborted) return off;
 			this.voiceLiveProbeAtMs = Date.now();
-			this.applyVoiceLiveSupported(voiceInfo.liveSupported);
-			if (voiceInfo.liveSupported) {
-				const bound = await this.bindSessionOnce(req.bindingId).catch(
+			if (info.liveSupported !== null)
+				this.applyVoiceLiveSupported(info.liveSupported);
+			if (info.liveSupported) {
+				const bound = await this.bindSessionOnce(bindingId, signal).catch(
 					() => null,
 				);
-				const sessionId = bound?.sessionId ?? voiceInfo.activeSlotSessionId;
-				if (sessionId) {
-					if (!this.bindingSessions.has(req.bindingId)) {
-						this.bindingSessions.set(req.bindingId, sessionId);
-					}
-					this.voiceLockLiveBaselineAssistantIds = bound
-						? new Set(bound.baselineAssistantIds)
-						: await this.readBaselineAssistantIds(sessionId).catch(
-								() => new Set<string>(),
-							);
-					return await this.startVoiceLiveSession({
-						bindingId: req.bindingId,
+				if (signal.aborted) return off;
+				const sessionId = bound?.sessionId ?? info.activeSlotSessionId;
+				if (sessionId && !isPlaceholderBindingId(sessionId)) {
+					const baseline =
+						bound?.baselineAssistantIds ??
+						(await this.readBaselineAssistantIds(sessionId, signal).catch(
+							() => new Set<string>(),
+						));
+					if (signal.aborted) return off;
+					const current = this.getBackendRelay?.();
+					if (current?.url !== backend.url || current.token !== backend.token)
+						return off;
+					if (!this.bindingSessions.has(bindingId))
+						this.bindingSessions.set(bindingId, sessionId);
+					if (this.bindingSessions.get(bindingId) !== sessionId) return off;
+					this.voiceLockLiveBaselineAssistantIds = new Set(baseline);
+					return this.startVoiceLiveSession({
+						bindingId,
 						sessionId,
-						relay: { url: relay.url, token: relay.token },
+						relay: backend,
+						owner,
 					});
 				}
 			}
 		}
-
-		return await this.enableStageAVoiceToggle(req.bindingId);
+		// A routed press was for live mode. Only the WS's explicit 4501 + stage_a
+		// outcome may switch it to local capture, never a failed or negative probe.
+		return routed ? off : this.enableStageAVoiceToggle(owner);
 	}
 
 	private async enableStageAVoiceToggle(
-		bindingId: string,
+		owner: VoiceOwner,
 		includeStreamModeFalse = false,
 	): Promise<ComputerVoiceToggleResponse> {
 		const res = await this.postDirectControl<{
@@ -3712,12 +3767,15 @@ export class ComputerHostManager {
 			binding_id?: string | null;
 		}>("/voice/toggle", {
 			enabled: true,
-			binding_id: bindingId,
+			binding_id: owner.id.binding_id,
+			...this.voiceScope(owner),
 			...(includeStreamModeFalse ? { stream_mode: false } : {}),
 		});
 		if (!res.ok) {
 			throw new Error(`${res.code}: ${res.message}`);
 		}
+		if (owner.controller.signal.aborted)
+			return { enabled: false, sessionId: null };
 		await this.refreshStatus();
 		return {
 			enabled: Boolean(res.result.enabled),
@@ -3780,15 +3838,17 @@ export class ComputerHostManager {
 		this.voiceLiveProbeAtMs = now;
 		const relay = this.getBackendRelay?.();
 		if (!relay?.url || !relay.token) {
-			this.applyVoiceLiveSupported(false);
+			// An unavailable relay says nothing about support. Preserve the last declaration.
 			return;
 		}
+		const owner = this.voiceOwner;
 		this.voiceLiveProbeInFlight = this.fetchVoiceLiveSupport({
 			url: relay.url,
 			token: relay.token,
 		})
 			.then((info) => {
-				this.applyVoiceLiveSupported(info.liveSupported);
+				if (owner === this.voiceOwner && info.liveSupported !== null)
+					this.applyVoiceLiveSupported(info.liveSupported);
 			})
 			.catch(() => {
 				// `fetchVoiceLiveSupport` resolves on every failure; this only guarantees a
@@ -3802,7 +3862,10 @@ export class ComputerHostManager {
 	private async fetchVoiceLiveSupport(relay: {
 		url: string;
 		token: string;
-	}): Promise<{ liveSupported: boolean; activeSlotSessionId: string | null }> {
+	}): Promise<{
+		liveSupported: boolean | null;
+		activeSlotSessionId: string | null;
+	}> {
 		try {
 			const endpoint = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/voice`;
 			const res = await this.fetchImpl(endpoint, {
@@ -3813,7 +3876,7 @@ export class ComputerHostManager {
 				signal: AbortSignal.timeout(3_000),
 			});
 			if (!res.ok) {
-				return { liveSupported: false, activeSlotSessionId: null };
+				return { liveSupported: null, activeSlotSessionId: null };
 			}
 			const body = (await res.json().catch(() => ({}))) as {
 				result?: {
@@ -3825,7 +3888,10 @@ export class ComputerHostManager {
 			};
 			const data =
 				body.result && typeof body.result === "object" ? body.result : body;
-			const liveSupported = data.voice_lock_live_supported === true;
+			const liveSupported =
+				typeof data.voice_lock_live_supported === "boolean"
+					? data.voice_lock_live_supported
+					: null;
 			const activeSlotSessionId =
 				typeof data.active?.session_id === "string" &&
 				data.active.session_id.trim().length > 0
@@ -3833,7 +3899,7 @@ export class ComputerHostManager {
 					: null;
 			return { liveSupported, activeSlotSessionId };
 		} catch {
-			return { liveSupported: false, activeSlotSessionId: null };
+			return { liveSupported: null, activeSlotSessionId: null };
 		}
 	}
 
@@ -3847,22 +3913,40 @@ export class ComputerHostManager {
 	private postVoiceCue(
 		bindingId: string,
 		cue: string,
-		extra: { code?: string; text?: string; requestId?: string } = {},
+		extra: {
+			code?: string;
+			text?: string;
+			requestId?: string;
+			task?: ActiveDirectTask;
+		} = {},
 	): Promise<"applied" | "stale" | "unsupported"> {
 		if (!this.lastStatus.capabilities.includes(VOICE_HOST_ROUTING_CAPABILITY)) {
 			return Promise.resolve("unsupported");
 		}
+		const owner = this.voiceOwner;
 		const send = async (): Promise<"applied" | "stale" | "unsupported"> => {
+			if (!owner || owner !== this.voiceOwner) return "stale";
+			if (extra.task) {
+				const current = this.activeDirectTasks.get(bindingId);
+				if (
+					cue === "working"
+						? !this.isDirectTaskActive(bindingId, extra.task)
+						: current && current !== extra.task
+				)
+					return "stale";
+			}
 			const res = await this.postDirectControl<{ applied?: boolean }>(
 				"/voice/cue",
 				{
 					binding_id: bindingId,
+					...this.voiceScope(owner),
 					cue,
 					...(extra.code ? { code: extra.code } : {}),
 					...(extra.text ? { text: extra.text } : {}),
 					...(extra.requestId ? { request_id: extra.requestId } : {}),
 				},
 			).catch(() => null);
+			if (owner !== this.voiceOwner) return "stale";
 			if (!res?.ok) return "unsupported";
 			return res.result.applied === false ? "stale" : "applied";
 		};
@@ -3904,20 +3988,63 @@ export class ComputerHostManager {
 		}
 	}
 
-	/**
-	 * Claims a Pill mic press before acting on it. The companion answers `ok: false` once
-	 * the request has timed out on its side; main must then start nothing, or the microphone
-	 * would come on seconds after the user watched it stay off.
-	 */
-	private async claimVoiceToggleRequest(requestId: string): Promise<boolean> {
+	private async ackVoiceToggle(
+		id: ComputerVoiceCaptureId,
+		accepted: boolean,
+	): Promise<boolean> {
 		if (!this.ownedInstanceId) return false;
-		const res = await this.postDirectControl<{ ok?: boolean }>("/direct/ack", {
-			request_id: requestId,
-			accepted: true,
+		const res = await this.postDirectControl<{
+			ok?: boolean;
+			request_id?: string;
+			voice_claim?: ComputerVoiceCaptureId;
+		}>("/direct/ack", {
+			request_id: id.request_id,
+			accepted,
+			voice_capture: id,
 			error: null,
 			partial_transcript: null,
 		}).catch(() => null);
-		return Boolean(res?.ok && res.result.ok === true);
+		if (
+			!res?.ok ||
+			res.result?.ok !== true ||
+			res.result.request_id !== id.request_id
+		)
+			return false;
+		const claim = res.result.voice_claim;
+		return (
+			claim?.request_id === id.request_id &&
+			claim?.generation === id.generation &&
+			claim?.binding_id === id.binding_id
+		);
+	}
+
+	private async routeVoicePress(id: ComputerVoiceCaptureId): Promise<void> {
+		// Reserve pending work before the ack. A rejected or forgotten request cannot
+		// replace the current capture's teardown identity, even on the same binding.
+		this.pendingVoiceClaim = id;
+		const claimed = await this.ackVoiceToggle(id, true);
+		const current = this.pendingVoiceClaim === id;
+		if (current) this.pendingVoiceClaim = null;
+		if (!claimed || !current) {
+			await this.ackVoiceToggle(id, false);
+			return;
+		}
+		const owner = this.reserveVoice(id.binding_id, id);
+		let enabled = false;
+		try {
+			enabled = (await this.enableVoice(owner)).enabled;
+		} catch (error) {
+			if (owner.controller.signal.aborted) return;
+			this.log.warn(
+				`[computer] voice_toggle for ${id.binding_id} failed: ${safeErrorReason(error)}`,
+			);
+			await this.closeCompanionMicAfterRemoteEnd(owner);
+		} finally {
+			if (!enabled) {
+				if (this.voiceOwner === owner) this.voiceOwner = null;
+				await this.ackVoiceToggle(id, false);
+			}
+		}
 	}
 
 	/**
@@ -3926,13 +4053,15 @@ export class ComputerHostManager {
 	 * microphone and let the Pill show it off rather than leave it capturing into nothing.
 	 */
 	private async closeCompanionMicAfterRemoteEnd(
-		bindingId: string,
+		owner: VoiceOwner,
 	): Promise<void> {
+		if (owner.controller.signal.aborted) return;
 		await this.postDirectControl("/voice/toggle", {
 			enabled: false,
-			binding_id: bindingId,
+			binding_id: owner.id.binding_id,
+			...this.voiceScope(owner),
 		}).catch(() => {});
-		await this.refreshStatus().catch(() => {});
+		if (owner === this.voiceOwner) await this.refreshStatus().catch(() => {});
 	}
 
 	/** `4501`: the hub has live transcription off. Stop routing Pill presses for a while. */
@@ -3947,9 +4076,10 @@ export class ComputerHostManager {
 	 * `controlKey` ownership isolation).
 	 */
 	private async openCompanionVoiceStream(
-		bindingId: string,
+		owner: VoiceOwner,
 		signal: AbortSignal,
 	): Promise<Response> {
+		owner.controller.signal.throwIfAborted();
 		const record = readHostDiscoveryRecord(this.env);
 		if (!record) {
 			throw new Error(
@@ -3972,7 +4102,8 @@ export class ComputerHostManager {
 			worker_id: null,
 			lease_id: null,
 			params: {
-				binding_id: bindingId,
+				binding_id: owner.id.binding_id,
+				...this.voiceScope(owner),
 				stream_mode: true,
 			},
 		};
@@ -3996,11 +4127,12 @@ export class ComputerHostManager {
 	}
 
 	private async startVoiceLiveSession(params: {
+		owner: VoiceOwner;
 		bindingId: string;
 		sessionId: string;
 		relay: { url: string; token: string };
 	}): Promise<ComputerVoiceToggleResponse> {
-		const { bindingId, sessionId, relay } = params;
+		const { bindingId, sessionId, relay, owner } = params;
 		let startupSettledOutcome: VoiceLockLiveClosedOutcome | null = null;
 		let startupActive = true;
 
@@ -4010,12 +4142,13 @@ export class ComputerHostManager {
 			daemonBaseUrl: relay.url,
 			daemonToken: relay.token,
 			openCompanionStream: (signal) =>
-				this.openCompanionVoiceStream(bindingId, signal),
+				this.openCompanionVoiceStream(owner, signal),
 			createWebSocket: this.createWebSocket,
 			flushDrainMs: this.liveFlushDrainMs,
 			log: this.log,
 			onReady: (ev) => {
-				if (this.voiceLockLiveBridge !== bridge) return;
+				if (this.voiceLockLiveBridge !== bridge || this.voiceOwner !== owner)
+					return;
 				this.voiceLockLiveCue = "listening";
 				// Also the way back from `session.reconnecting`: the Pill returns to listening.
 				this.relayLiveCue(bindingId, "listening");
@@ -4024,7 +4157,8 @@ export class ComputerHostManager {
 				);
 			},
 			onStatus: (ev) => {
-				if (this.voiceLockLiveBridge !== bridge) return;
+				if (this.voiceLockLiveBridge !== bridge || this.voiceOwner !== owner)
+					return;
 				this.voiceLockLiveCue = ev.state;
 				// In live mode the companion's squelch (0.0025 RMS) only decides what to upload,
 				// and anyone in the room crosses it. So nothing local may interrupt the agent or
@@ -4061,15 +4195,18 @@ export class ComputerHostManager {
 				}
 			},
 			onTranscriptAdmitted: (ev) => {
-				if (this.voiceLockLiveBridge !== bridge) return;
+				if (this.voiceLockLiveBridge !== bridge || this.voiceOwner !== owner)
+					return;
 				this.handleLiveTranscriptAdmitted(bindingId, sessionId, relay, ev);
 			},
 			onTranscriptRefused: (ev) => {
-				if (this.voiceLockLiveBridge !== bridge) return;
+				if (this.voiceLockLiveBridge !== bridge || this.voiceOwner !== owner)
+					return;
 				this.handleLiveTranscriptRefused(bindingId, ev);
 			},
 			onReconnecting: (ev) => {
-				if (this.voiceLockLiveBridge !== bridge) return;
+				if (this.voiceLockLiveBridge !== bridge || this.voiceOwner !== owner)
+					return;
 				// Nothing said now is being checked, so the Pill must not look live. It returns
 				// to listening on the next `session.ready`.
 				this.relayLiveCue(bindingId, "reconnecting");
@@ -4082,16 +4219,24 @@ export class ComputerHostManager {
 					startupSettledOutcome = outcome;
 					return;
 				}
-				void this.handleLiveBridgeClosed(bridge, bindingId, outcome);
+				void this.handleLiveBridgeClosed(bridge, owner, outcome);
 			},
 		});
 
+		if (owner.controller.signal.aborted)
+			return { enabled: false, sessionId: null };
 		this.voiceLockLiveBridge = bridge;
 		// `/voice/stream` itself puts the Pill into listening, so that is the cue the HUD
 		// starts from; the first `session.ready` then costs no request.
 		this.lastRelayedLiveCue = "listening";
 		const startRes = await bridge.start();
 		startupActive = false;
+		if (
+			owner.controller.signal.aborted ||
+			this.voiceLockLiveBridge !== bridge
+		) {
+			return { enabled: false, sessionId: null };
+		}
 
 		if (!startRes.ok) {
 			if (this.voiceLockLiveBridge === bridge) {
@@ -4116,7 +4261,7 @@ export class ComputerHostManager {
 				// was opening did not: the companion may have started capturing for a session
 				// that no longer exists.
 				if (outcome.initiator === "remote") {
-					await this.closeCompanionMicAfterRemoteEnd(bindingId);
+					await this.closeCompanionMicAfterRemoteEnd(owner);
 				}
 				return { enabled: false, sessionId: null };
 			}
@@ -4129,9 +4274,9 @@ export class ComputerHostManager {
 				this.log.info(
 					`[computer] voice_lock_live closed 4501 on startup (${outcome.reason ?? "live_transcription_disabled"}) — falling back to Stage A /v1/desktop/voice/utterance`,
 				);
-				return await this.enableStageAVoiceToggle(bindingId, true);
+				return await this.enableStageAVoiceToggle(owner, true);
 			}
-			await this.applyLiveBridgeFailClosed(bindingId, outcome);
+			await this.applyLiveBridgeFailClosed(owner, outcome);
 			return { enabled: false, sessionId: null };
 		}
 
@@ -4148,15 +4293,15 @@ export class ComputerHostManager {
 			) {
 				this.voiceLockLiveMode = "stage_a_fallback";
 				this.latchVoiceLiveDark();
-				return await this.enableStageAVoiceToggle(bindingId, true);
+				return await this.enableStageAVoiceToggle(owner, true);
 			}
 			if (!closedAfterStart.normal) {
-				await this.applyLiveBridgeFailClosed(bindingId, closedAfterStart);
+				await this.applyLiveBridgeFailClosed(owner, closedAfterStart);
 			} else if (closedAfterStart.initiator === "remote") {
 				if (this.voiceLockLiveBridge === null) {
 					this.voiceLockLiveMode = "idle";
 				}
-				await this.closeCompanionMicAfterRemoteEnd(bindingId);
+				await this.closeCompanionMicAfterRemoteEnd(owner);
 			}
 			return { enabled: false, sessionId: null };
 		}
@@ -4165,6 +4310,8 @@ export class ComputerHostManager {
 		// The hub accepted a live session, so any earlier `4501` no longer describes it.
 		this.voiceLiveDarkUntilMs = 0;
 		await this.refreshStatus().catch(() => {});
+		if (owner.controller.signal.aborted)
+			return { enabled: false, sessionId: null };
 		return {
 			enabled: true,
 			sessionId,
@@ -4177,6 +4324,7 @@ export class ComputerHostManager {
 		relay: { url: string; token: string },
 		event: VoiceLockLiveTranscriptAdmittedEvent,
 	): void {
+		const owner = this.voiceOwner;
 		const requestId = randomUUID();
 		const baselineSnapshot = new Set(this.voiceLockLiveBaselineAssistantIds);
 		// The hub's verdict is in, so the Pill leaves "checking your voice" whether or not a
@@ -4189,9 +4337,18 @@ export class ComputerHostManager {
 			// Pill sat on "Listening…" with no Stop button for the whole agent turn (up to two
 			// minutes), which looks the same as being ignored and invites repeating the
 			// request. The cue carries no text: the user's words are never shown.
-			void this.postVoiceCue(bindingId, "working", { requestId });
+			// The answer clears working. Even a synchronous reply must not overtake it.
+			const working = await this.postVoiceCue(bindingId, "working", {
+				requestId,
+				task,
+			});
 			let answered = false;
 			try {
+				if (
+					owner !== this.voiceOwner ||
+					!this.isDirectTaskActive(bindingId, task)
+				)
+					return;
 				// U2: Display ONLY the actual assistant answer on `/hud/display` — NEVER the user's own transcript!
 				const syncReply = extractSynchronousAssistantReply(
 					event.admission,
@@ -4208,6 +4365,7 @@ export class ComputerHostManager {
 					));
 				if (
 					assistantReply &&
+					owner === this.voiceOwner &&
 					this.isDirectTaskActive(bindingId, task) &&
 					this.bindingSessions.get(bindingId) === sessionId
 				) {
@@ -4217,15 +4375,21 @@ export class ComputerHostManager {
 						randomUUID(),
 						assistantReply,
 						requestId,
+						undefined,
+						owner,
 					).then(
-						() => true,
+						(result) => result.displayed !== false,
 						() => false,
 					);
 					const refreshedBaseline = await this.readBaselineAssistantIds(
 						sessionId,
 						task.controller.signal,
 					).catch(() => null);
-					if (refreshedBaseline) {
+					if (
+						refreshedBaseline &&
+						owner === this.voiceOwner &&
+						this.isDirectTaskActive(bindingId, task)
+					) {
 						this.voiceLockLiveBaselineAssistantIds = refreshedBaseline;
 					}
 				}
@@ -4234,8 +4398,13 @@ export class ComputerHostManager {
 				// working state, or Stop would stay up for a turn that is over. Skipped when a
 				// newer request has taken over the binding, since the working state is now its.
 				const current = this.activeDirectTasks.get(bindingId);
-				if (!answered && (current === undefined || current === task)) {
-					void this.postVoiceCue(bindingId, "settled", { requestId });
+				if (
+					!answered &&
+					working !== "stale" &&
+					owner === this.voiceOwner &&
+					(current === undefined || current === task)
+				) {
+					await this.postVoiceCue(bindingId, "settled", { requestId, task });
 				}
 			}
 		});
@@ -4254,12 +4423,13 @@ export class ComputerHostManager {
 		// they said. It is absent for `admission_failed`; the HUD then localizes from `code`.
 		const daemonText = rawText && !rawText.startsWith("{") ? rawText : null;
 		const waitsOnUser = event.code === "approval_pending";
+		const owner = this.voiceOwner;
 		void (async () => {
 			const relayed = await this.postVoiceCue(bindingId, "refused", {
 				code: event.code,
 				...(daemonText ? { text: daemonText } : {}),
 			});
-			if (relayed !== "unsupported") return;
+			if (relayed !== "unsupported" || owner !== this.voiceOwner) return;
 			// A companion without `/voice/cue` cannot localize, so it gets the daemon's
 			// sentence or plain English. One refused request is a note, not an error: only
 			// `approval_pending` (the user has to act first) keeps the card up.
@@ -4274,16 +4444,20 @@ export class ComputerHostManager {
 				hudLine,
 				undefined,
 				waitsOnUser ? "paused" : undefined,
+				owner,
 			).catch(() => {});
 		})();
 	}
 
 	private async handleLiveBridgeClosed(
 		bridge: VoiceLockLiveBridge,
-		bindingId: string,
+		owner: VoiceOwner,
 		outcome: VoiceLockLiveClosedOutcome,
 	): Promise<void> {
-		if (this.voiceLockLiveBridge !== bridge) {
+		if (
+			this.voiceLockLiveBridge !== bridge ||
+			owner.controller.signal.aborted
+		) {
 			return;
 		}
 		this.voiceLockLiveBridge = null;
@@ -4296,7 +4470,7 @@ export class ComputerHostManager {
 			// for instance at its maximum duration) did not: close it and show it off, with no
 			// error, since nothing went wrong.
 			if (outcome.initiator === "remote") {
-				await this.closeCompanionMicAfterRemoteEnd(bindingId);
+				await this.closeCompanionMicAfterRemoteEnd(owner);
 			}
 			return;
 		}
@@ -4312,24 +4486,25 @@ export class ComputerHostManager {
 			this.log.info(
 				`[computer] voice_lock_live closed 4501 (${outcome.reason ?? "live_transcription_disabled"}) — falling back to Stage A /v1/desktop/voice/utterance`,
 			);
-			await this.postDirectControl("/voice/toggle", {
-				enabled: true,
-				binding_id: bindingId,
-				stream_mode: false,
-			}).catch(() => {});
-			await this.refreshStatus().catch(() => {});
+			await this.enableStageAVoiceToggle(owner, true).catch(async () => {
+				if (owner.controller.signal.aborted) return;
+				this.voiceLockLiveMode = "idle";
+				await this.closeCompanionMicAfterRemoteEnd(owner);
+			});
 			return;
 		}
 
 		// Every other close code MUST fail closed: stop companion mic (never fall
 		// back to Stage A or unfiltered STT), notify main window, and surface HUD notice.
-		await this.applyLiveBridgeFailClosed(bindingId, outcome);
+		await this.applyLiveBridgeFailClosed(owner, outcome);
 	}
 
 	private async applyLiveBridgeFailClosed(
-		bindingId: string,
+		owner: VoiceOwner,
 		outcome: VoiceLockLiveClosedOutcome,
 	): Promise<void> {
+		if (owner.controller.signal.aborted) return;
+		const bindingId = owner.id.binding_id;
 		this.voiceLockLiveMode = "failed_closed";
 		this.voiceLockStats.failClosedCount += 1;
 		const notice = mapLiveCloseToFailClosedNotice(
@@ -4342,7 +4517,9 @@ export class ComputerHostManager {
 		await this.postDirectControl("/voice/toggle", {
 			enabled: false,
 			binding_id: bindingId,
+			...this.voiceScope(owner),
 		}).catch(() => {});
+		if (owner.controller.signal.aborted) return;
 		try {
 			this.onVoiceLockNotice?.(notice);
 		} catch {
@@ -4354,6 +4531,7 @@ export class ComputerHostManager {
 		const relayed = await this.postVoiceCue(bindingId, "ended", {
 			code: notice.code,
 		});
+		if (owner.controller.signal.aborted) return;
 		if (relayed === "unsupported") {
 			await this.displayHud(
 				bindingId,
@@ -4361,6 +4539,7 @@ export class ComputerHostManager {
 				notice.message,
 				undefined,
 				notice.severity === "info" ? undefined : "error",
+				owner,
 			).catch(() => {});
 		}
 		await this.refreshStatus().catch(() => {});
@@ -4411,15 +4590,31 @@ export class ComputerHostManager {
 		// Dismissing the HUD cancels active voice interaction: tear down the live WS bridge
 		// immediately (`flush: false`, <1 ms) instead of blocking `/hud/hide` and keeping the
 		// companion mic open for a 1,200 ms `session.flush` drain window.
-		if (this.voiceLockLiveBridge?.bindingId === bindingId) {
-			await this.stopVoiceLiveBridge({ flush: false });
+		const pending =
+			this.pendingVoiceClaim?.binding_id === bindingId
+				? this.pendingVoiceClaim
+				: null;
+		if (pending) this.pendingVoiceClaim = null;
+		const owner =
+			this.voiceOwner?.id.binding_id === bindingId ? this.voiceOwner : null;
+		if (owner) {
+			owner.controller.abort();
+			this.voiceOwner = null;
 		}
 		this.bindingSessions.delete(bindingId);
 		this.pendingBinds.delete(bindingId);
+		const stopping =
+			this.voiceLockLiveBridge?.bindingId === bindingId
+				? this.stopVoiceLiveBridge({ flush: false })
+				: undefined;
 		const res = await this.postDirectControl<{ visible: boolean }>(
 			"/hud/hide",
-			{ binding_id: bindingId },
+			{
+				binding_id: bindingId,
+				...(pending ? { voice_capture: pending } : this.voiceScope(owner)),
+			},
 		);
+		await stopping;
 		if (!res.ok) throw new Error(`${res.code}: ${res.message}`);
 		return res.result;
 	}
@@ -4430,12 +4625,14 @@ export class ComputerHostManager {
 		text: string,
 		requestId?: string,
 		state?: string,
+		owner: VoiceOwner | null = null,
 	): Promise<{ displayed: boolean }> {
 		const res = await this.postDirectControl<{ displayed: boolean }>(
 			"/hud/display",
 			{
 				binding_id: bindingId,
 				message_id: messageId,
+				...this.voiceScope(owner),
 				...(requestId ? { request_id: requestId } : {}),
 				...(state ? { state } : {}),
 				text,
@@ -4528,6 +4725,9 @@ export class ComputerHostManager {
 	}
 
 	private stopDirectEventPoller(): void {
+		this.pendingVoiceClaim = null;
+		this.voiceOwner?.controller.abort();
+		this.voiceOwner = null;
 		if (this.directPollTimer) {
 			clearTimeout(this.directPollTimer);
 			this.directPollTimer = null;
@@ -5323,34 +5523,23 @@ export class ComputerHostManager {
 				return;
 			}
 			case "voice_toggle": {
-				// The Pill's mic button was pressed while we have declared live mode available.
-				// Main is the one place that picks the mode: `toggleVoice` starts the live bridge,
-				// or Stage A, by its usual rule, and the Pill shows whatever the companion is then
-				// told (`/voice/stream`, `/voice/toggle`, or an ending). Only enabling is routed;
-				// the Pill turns the microphone off by itself, immediately.
-				if (event.enabled === false || !event.request_id) return;
-				const claimed = await this.claimVoiceToggleRequest(event.request_id);
-				if (!claimed) {
-					this.log.info(
-						`[computer] voice_toggle ${event.request_id} was not claimed in time; leaving the microphone off`,
-					);
+				const id = event.voice_capture;
+				if (
+					event.enabled !== true ||
+					!event.request_id ||
+					!event.binding_id ||
+					id?.request_id !== event.request_id ||
+					id.binding_id !== event.binding_id ||
+					typeof id.generation !== "string" ||
+					!id.generation.trim()
+				)
 					return;
-				}
-				// Not awaited: starting live mode can take seconds (daemon probe, socket open) and
-				// the events behind this one, a `direct_cancel` above all, must not queue behind it.
-				void (async () => {
-					try {
-						await this.toggleVoice({ enabled: true, bindingId });
-					} catch (error) {
-						this.log.warn(
-							`[computer] voice_toggle for ${bindingId} failed: ${safeErrorReason(error)}`,
-						);
-						await this.postDirectControl("/voice/toggle", {
-							enabled: false,
-							binding_id: bindingId,
-						}).catch(() => {});
-					}
-				})();
+				// Keep polling during the claim and probe so Esc/Stop can revoke either.
+				void this.routeVoicePress({
+					request_id: id.request_id,
+					binding_id: bindingId,
+					generation: id.generation,
+				});
 				return;
 			}
 			case "restart_requested": {
@@ -5388,11 +5577,30 @@ export class ComputerHostManager {
 				// the next request) and must leave the session alone.
 				if (
 					event.reason &&
-					LIVE_DISCARD_CANCEL_REASONS.has(event.reason) &&
-					this.voiceLockLiveBridge?.bindingId === bindingId
+					(LIVE_DISCARD_CANCEL_REASONS.has(event.reason) ||
+						(event.voice_capture && event.reason !== "barge_in"))
 				) {
-					this.voiceLockLiveBridge.requestDiscard();
-					await this.stopVoiceLiveBridge({ flush: false });
+					const owner = this.voiceOwner;
+					const pending = this.pendingVoiceClaim;
+					const id = pending ?? owner?.id;
+					if (
+						event.voice_capture &&
+						id &&
+						(id.generation !== event.voice_capture.generation ||
+							id.binding_id !== bindingId ||
+							id.request_id !== event.voice_capture.request_id)
+					)
+						return;
+					if (pending?.binding_id === bindingId) this.pendingVoiceClaim = null;
+					if (owner?.id.binding_id === bindingId) {
+						owner.controller.abort();
+						this.voiceOwner = null;
+					}
+					if (this.voiceLockLiveBridge?.bindingId === bindingId) {
+						this.voiceLockLiveBridge.requestDiscard();
+						await this.stopVoiceLiveBridge({ flush: false });
+						if (this.voiceOwner) return;
+					}
 				}
 				const existingTask = this.activeDirectTasks.get(bindingId);
 				// U3 immutable ownership: read ONLY the bound session for this bindingId

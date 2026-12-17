@@ -11725,31 +11725,31 @@
 		{
 			"locale": "es",
 			"namespace": "ui.common.speech",
-			"source_sha256": "1fdca6ba46409d85bfae6213daaf526bce17b6981a54fd91bf2680a9ee3d4dbb",
-			"target_sha256": "d1a26e26d1a01501ef3225a026647bc70efbcea96c7ffb29bf3965ff5a4bbed0",
+			"source_sha256": "f8c32d570cd68040acd33f4fd404e2d55de4c49b9bfe176b0173da545c1131d2",
+			"target_sha256": "9daab5dda5bde8e88881376b24e644bf46ec75dd7899aa89302e137b209862de",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google-vertex/gemini-4-neon",
-				"date": "2026-12-16",
-				"note": "Radient Voice Lock keys translated in commits 2697e55c4a7 (rebased 49db6758f97) + 7761e7cff87; prior keys unchanged."
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-17",
+				"note": "PR #2527: i18n-translator dcd0a1739d20 added 5 renderer keys per locale and 13 native Voice Lock strings; 27 renderer keys retained from the base."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-16",
-					"result": "clean",
-					"instance": "5586cf725e46-voice-common-es",
+					"date": "2026-12-17",
+					"result": "clean-with-findings",
+					"instance": "e7e56abbad70-speech-full-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/5586cf725e46-voice-common-es.json",
-					"receipt_sha256": "a0bcc75de4e1135a5b6a89a7bcbc75d7563de8f554be631deaede670c1b584ac",
-					"scope": "Independent Voice Lock delta: 3 new ui.common.speech keys against 10b3d364396f; no prior message changed.",
-					"note": "Independent delta only. Checked source, sidecar, glossary, locale guide, product names, control labels and ICU literal rendering."
+					"receipt": "i18n/receipts/e7e56abbad70-speech-full-es.json",
+					"receipt_sha256": "f43357e842ae5f3568416499c774c10f34e6eabd38735087ba5956c0df4b3505",
+					"scope": "Full ui.common.speech: 32 messages and English contexts, including 5 new live Voice Lock messages.",
+					"note": "Independent 32/32, including the 27 retained keys. ES-01. Native coverage: i18n/audits/evidence/mul/native.voice_lock/e7e56abbad70/record.json"
 				}
 			],
 			"status": "audited",
@@ -11841,6 +11841,30 @@
 							"receipt_sha256": "c67be7c611f85163f5de648e3ad6a0b2629bc8e69aa22be0defc426fcdd64035",
 							"scope": "Wave 2 delta audit of 8 Radient Voice Lock keys in ui.common.speech at 7761e7cff87; 16 prior keys unchanged.",
 							"note": "Wave 2 independent audit (session 89c3569e8bef, PR #2501 comment 7761401356, APPROVED — TERMINAL)."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1fdca6ba46409d85bfae6213daaf526bce17b6981a54fd91bf2680a9ee3d4dbb",
+					"target_sha256": "d1a26e26d1a01501ef3225a026647bc70efbcea96c7ffb29bf3965ff5a4bbed0",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "5586cf725e46-voice-common-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/5586cf725e46-voice-common-es.json",
+							"receipt_sha256": "a0bcc75de4e1135a5b6a89a7bcbc75d7563de8f554be631deaede670c1b584ac",
+							"scope": "Independent Voice Lock delta: 3 new ui.common.speech keys against 10b3d364396f; no prior message changed.",
+							"note": "Independent delta only. Checked source, sidecar, glossary, locale guide, product names, control labels and ICU literal rendering."
 						}
 					],
 					"status": "audited"
@@ -34207,31 +34231,31 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.common.speech",
-			"source_sha256": "1fdca6ba46409d85bfae6213daaf526bce17b6981a54fd91bf2680a9ee3d4dbb",
-			"target_sha256": "359614fed793ab104210117b1248b875cfe5cb06ee0291b4cbfe4a8c7b35337e",
+			"source_sha256": "f8c32d570cd68040acd33f4fd404e2d55de4c49b9bfe176b0173da545c1131d2",
+			"target_sha256": "43cab827aaf34d17334bf8814886aefb3ce2c11d9c991dcfb4fc0a8f7eb26e75",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google-vertex/gemini-4-neon",
-				"date": "2026-12-16",
-				"note": "Radient Voice Lock keys translated in commits 2697e55c4a7 (rebased 49db6758f97) + 7761e7cff87; prior keys unchanged."
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-17",
+				"note": "PR #2527: i18n-translator dcd0a1739d20 added 5 renderer keys per locale and 13 native Voice Lock strings; 27 renderer keys retained from the base."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-16",
-					"result": "clean-with-findings",
-					"instance": "5586cf725e46-voice-common-fr",
+					"date": "2026-12-17",
+					"result": "clean",
+					"instance": "e7e56abbad70-speech-full-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 1,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/5586cf725e46-voice-common-fr.json",
-					"receipt_sha256": "8b2418c90d99cf95aba8e812267d2aff10f03c3ece9eca4e1bd0a3811ac7c316",
-					"scope": "Independent Voice Lock delta: 3 new ui.common.speech keys against 10b3d364396f; no prior message changed.",
-					"note": "Independent delta only. Checked source, sidecar, glossary, locale guide, product names, control labels and ICU literal rendering."
+					"receipt": "i18n/receipts/e7e56abbad70-speech-full-fr.json",
+					"receipt_sha256": "e0311eca8ed94e15dedb2286235c6aa971e4dae5458b7baa8f7498c9aa157c50",
+					"scope": "Full ui.common.speech: 32 messages and English contexts, including 5 new live Voice Lock messages.",
+					"note": "Independent 32/32, including the 27 retained keys. No copy findings. Native coverage: i18n/audits/evidence/mul/native.voice_lock/e7e56abbad70/record.json"
 				}
 			],
 			"status": "audited",
@@ -34323,6 +34347,30 @@
 							"receipt_sha256": "285008fe04156a785cd0272b8da4931bc27a047de5cbbd9a1a01d957694fa6d7",
 							"scope": "Wave 2 delta audit of 8 Radient Voice Lock keys in ui.common.speech at 7761e7cff87; 16 prior keys unchanged.",
 							"note": "Wave 2 independent audit (session 89c3569e8bef, PR #2501 comment 7761401356, APPROVED — TERMINAL)."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1fdca6ba46409d85bfae6213daaf526bce17b6981a54fd91bf2680a9ee3d4dbb",
+					"target_sha256": "359614fed793ab104210117b1248b875cfe5cb06ee0291b4cbfe4a8c7b35337e",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-16",
+							"result": "clean-with-findings",
+							"instance": "5586cf725e46-voice-common-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/5586cf725e46-voice-common-fr.json",
+							"receipt_sha256": "8b2418c90d99cf95aba8e812267d2aff10f03c3ece9eca4e1bd0a3811ac7c316",
+							"scope": "Independent Voice Lock delta: 3 new ui.common.speech keys against 10b3d364396f; no prior message changed.",
+							"note": "Independent delta only. Checked source, sidecar, glossary, locale guide, product names, control labels and ICU literal rendering."
 						}
 					],
 					"status": "audited"
@@ -56815,31 +56863,31 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.common.speech",
-			"source_sha256": "1fdca6ba46409d85bfae6213daaf526bce17b6981a54fd91bf2680a9ee3d4dbb",
-			"target_sha256": "57de7114ea8d66acd0400ef1a8556699f5a8aa2ad90591ae7e131b0abff1bd3e",
+			"source_sha256": "f8c32d570cd68040acd33f4fd404e2d55de4c49b9bfe176b0173da545c1131d2",
+			"target_sha256": "d90b1a72b0aabb1e70557f46390a97c33c8b5ce90e3a8e82ee80a3aa589bfbd7",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google-vertex/gemini-4-neon",
-				"date": "2026-12-16",
-				"note": "Radient Voice Lock keys translated in commits 2697e55c4a7 (rebased 49db6758f97) + 7761e7cff87; prior keys unchanged."
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-17",
+				"note": "PR #2527: i18n-translator dcd0a1739d20 added 5 renderer keys per locale and 13 native Voice Lock strings; 27 renderer keys retained from the base."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-16",
+					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "5586cf725e46-voice-common-hi",
+					"instance": "e7e56abbad70-speech-full-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/5586cf725e46-voice-common-hi.json",
-					"receipt_sha256": "f08c6fbcd6e88a2c46620ad8897699ce4c893f561ffa1a3d5a9ffa63579f6f37",
-					"scope": "Independent Voice Lock delta: 3 new ui.common.speech keys against 10b3d364396f; no prior message changed.",
-					"note": "Independent delta only. Checked source, sidecar, glossary, locale guide, product names, control labels and ICU literal rendering."
+					"receipt": "i18n/receipts/e7e56abbad70-speech-full-hi.json",
+					"receipt_sha256": "56368ce796f55eb5583e4d69fc7f9d72e442666073ebd5bce674c76a414306e8",
+					"scope": "Full ui.common.speech: 32 messages and English contexts, including 5 new live Voice Lock messages.",
+					"note": "Independent 32/32, including the 27 retained keys. No copy findings. Native coverage: i18n/audits/evidence/mul/native.voice_lock/e7e56abbad70/record.json"
 				}
 			],
 			"status": "audited",
@@ -56931,6 +56979,30 @@
 							"receipt_sha256": "43a3ba61704fd9ad6273fbf4872cb2962946e10022c1d511c308961945a0b580",
 							"scope": "Wave 2 delta audit of 8 Radient Voice Lock keys in ui.common.speech at 7761e7cff87; 16 prior keys unchanged.",
 							"note": "Wave 2 independent audit (session 89c3569e8bef, PR #2501 comment 7761401356, APPROVED — TERMINAL)."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1fdca6ba46409d85bfae6213daaf526bce17b6981a54fd91bf2680a9ee3d4dbb",
+					"target_sha256": "57de7114ea8d66acd0400ef1a8556699f5a8aa2ad90591ae7e131b0abff1bd3e",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "5586cf725e46-voice-common-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/5586cf725e46-voice-common-hi.json",
+							"receipt_sha256": "f08c6fbcd6e88a2c46620ad8897699ce4c893f561ffa1a3d5a9ffa63579f6f37",
+							"scope": "Independent Voice Lock delta: 3 new ui.common.speech keys against 10b3d364396f; no prior message changed.",
+							"note": "Independent delta only. Checked source, sidecar, glossary, locale guide, product names, control labels and ICU literal rendering."
 						}
 					],
 					"status": "audited"
@@ -79063,31 +79135,31 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.common.speech",
-			"source_sha256": "1fdca6ba46409d85bfae6213daaf526bce17b6981a54fd91bf2680a9ee3d4dbb",
-			"target_sha256": "5384ad83f0b247016053f07bb876b1cd99d4cc08f9bd5b389723f27b8201e844",
+			"source_sha256": "f8c32d570cd68040acd33f4fd404e2d55de4c49b9bfe176b0173da545c1131d2",
+			"target_sha256": "546326ba4ca85ca94110e3bed5e10624d89480eba634c9ea82a7c07dcdafd187",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google-vertex/gemini-4-neon",
-				"date": "2026-12-16",
-				"note": "Radient Voice Lock keys translated in commits 2697e55c4a7 (rebased 49db6758f97) + 7761e7cff87; prior keys unchanged."
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-17",
+				"note": "PR #2527: i18n-translator dcd0a1739d20 added 5 renderer keys per locale and 13 native Voice Lock strings; 27 renderer keys retained from the base."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-16",
+					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "5586cf725e46-voice-common-ru",
+					"instance": "e7e56abbad70-speech-full-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/5586cf725e46-voice-common-ru.json",
-					"receipt_sha256": "6af50f74ccaab30e6d512e04bbf1c7fbcf781e017e82554ad93fec1aef467572",
-					"scope": "Independent Voice Lock delta: 3 new ui.common.speech keys against 10b3d364396f; no prior message changed.",
-					"note": "Independent delta only. Checked source, sidecar, glossary, locale guide, product names, control labels and ICU literal rendering."
+					"receipt": "i18n/receipts/e7e56abbad70-speech-full-ru.json",
+					"receipt_sha256": "fe1027caa918c4e88e5b2a20267ebce2370a7de19ec02df8da2fddbb6a66f646",
+					"scope": "Full ui.common.speech: 32 messages and English contexts, including 5 new live Voice Lock messages.",
+					"note": "Independent 32/32, including the 27 retained keys. No copy findings. Native coverage: i18n/audits/evidence/mul/native.voice_lock/e7e56abbad70/record.json"
 				}
 			],
 			"status": "audited",
@@ -79181,6 +79253,30 @@
 							"receipt_sha256": "8fe67eab4fa8d3c6cc7ec6376b29fa797e1abf09ddac5fb85578416296732fa6",
 							"scope": "Wave 2 delta audit of 8 Radient Voice Lock keys in ui.common.speech at 7761e7cff87; 16 prior keys unchanged.",
 							"note": "Wave 2 independent audit (session 89c3569e8bef, PR #2501 comment 7761401356, APPROVED — TERMINAL)."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1fdca6ba46409d85bfae6213daaf526bce17b6981a54fd91bf2680a9ee3d4dbb",
+					"target_sha256": "5384ad83f0b247016053f07bb876b1cd99d4cc08f9bd5b389723f27b8201e844",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "5586cf725e46-voice-common-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/5586cf725e46-voice-common-ru.json",
+							"receipt_sha256": "6af50f74ccaab30e6d512e04bbf1c7fbcf781e017e82554ad93fec1aef467572",
+							"scope": "Independent Voice Lock delta: 3 new ui.common.speech keys against 10b3d364396f; no prior message changed.",
+							"note": "Independent delta only. Checked source, sidecar, glossary, locale guide, product names, control labels and ICU literal rendering."
 						}
 					],
 					"status": "audited"
@@ -101468,31 +101564,31 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.common.speech",
-			"source_sha256": "1fdca6ba46409d85bfae6213daaf526bce17b6981a54fd91bf2680a9ee3d4dbb",
-			"target_sha256": "243380ba58ef76820818785a3efdd3a8e4ddc7c81f93a11de5c7cfc084fa7986",
+			"source_sha256": "f8c32d570cd68040acd33f4fd404e2d55de4c49b9bfe176b0173da545c1131d2",
+			"target_sha256": "4b793aa3d1130b067586acaa17071ef4d67865ac95580318086cb7d10626d6c3",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google-vertex/gemini-4-neon",
-				"date": "2026-12-16",
-				"note": "Radient Voice Lock keys translated in commits 2697e55c4a7 (rebased 49db6758f97) + 7761e7cff87; prior keys unchanged."
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-17",
+				"note": "PR #2527: i18n-translator dcd0a1739d20 added 5 renderer keys per locale and 13 native Voice Lock strings; 27 renderer keys retained from the base."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-16",
-					"result": "clean",
-					"instance": "5586cf725e46-voice-common-ur",
+					"date": "2026-12-17",
+					"result": "clean-with-findings",
+					"instance": "e7e56abbad70-speech-full-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 2,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/5586cf725e46-voice-common-ur.json",
-					"receipt_sha256": "cf377c51ff0e588b95ce98ed4e4dbe9ca80afb1feeb9072d8ae718fa6aeb4f03",
-					"scope": "Independent Voice Lock delta: 3 new ui.common.speech keys against 10b3d364396f; no prior message changed.",
-					"note": "Independent delta only. Checked source, sidecar, glossary, locale guide, product names, control labels and ICU literal rendering."
+					"receipt": "i18n/receipts/e7e56abbad70-speech-full-ur.json",
+					"receipt_sha256": "8596441dd3323d221f9db2d5237ed5612c1d66194331bc21840f098fd8676e64",
+					"scope": "Full ui.common.speech: 32 messages and English contexts, including 5 new live Voice Lock messages.",
+					"note": "Independent 32/32, including the 27 retained keys. UR-01, UR-02. Native coverage: i18n/audits/evidence/mul/native.voice_lock/e7e56abbad70/record.json"
 				}
 			],
 			"status": "audited",
@@ -101586,6 +101682,30 @@
 							"receipt_sha256": "caf29d215136cb12dc455eaf478594105ae9516ad66701be583525f7d7a5a1d8",
 							"scope": "Wave 2 delta audit of 8 Radient Voice Lock keys in ui.common.speech at 7761e7cff87; 16 prior keys unchanged.",
 							"note": "Wave 2 independent audit (session 89c3569e8bef, PR #2501 comment 7761401356, APPROVED — TERMINAL)."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1fdca6ba46409d85bfae6213daaf526bce17b6981a54fd91bf2680a9ee3d4dbb",
+					"target_sha256": "243380ba58ef76820818785a3efdd3a8e4ddc7c81f93a11de5c7cfc084fa7986",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "5586cf725e46-voice-common-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/5586cf725e46-voice-common-ur.json",
+							"receipt_sha256": "cf377c51ff0e588b95ce98ed4e4dbe9ca80afb1feeb9072d8ae718fa6aeb4f03",
+							"scope": "Independent Voice Lock delta: 3 new ui.common.speech keys against 10b3d364396f; no prior message changed.",
+							"note": "Independent delta only. Checked source, sidecar, glossary, locale guide, product names, control labels and ICU literal rendering."
 						}
 					],
 					"status": "audited"
@@ -123916,31 +124036,31 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.common.speech",
-			"source_sha256": "1fdca6ba46409d85bfae6213daaf526bce17b6981a54fd91bf2680a9ee3d4dbb",
-			"target_sha256": "8132712fbc178cf5ff61ceff7364a8836f1c9e04f5902758817375fdadea0500",
+			"source_sha256": "f8c32d570cd68040acd33f4fd404e2d55de4c49b9bfe176b0173da545c1131d2",
+			"target_sha256": "26c527b610d3fb7fbd2320a356aa407bf5034fb2a73b4abf3d40d2695d3598c7",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google-vertex/gemini-4-neon",
-				"date": "2026-12-16",
-				"note": "Radient Voice Lock keys translated in commits 2697e55c4a7 (rebased 49db6758f97) + 7761e7cff87; prior keys unchanged."
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-17",
+				"note": "PR #2527: i18n-translator dcd0a1739d20 added 5 renderer keys per locale and 13 native Voice Lock strings; 27 renderer keys retained from the base."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-16",
+					"date": "2026-12-17",
 					"result": "clean-with-findings",
-					"instance": "5586cf725e46-voice-common-vi",
+					"instance": "e7e56abbad70-speech-full-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/5586cf725e46-voice-common-vi.json",
-					"receipt_sha256": "9fd620ca7e47a0ab688fb10b839edfee809a98e550daa043fb60809ec9d0dbb8",
-					"scope": "Independent Voice Lock delta: 3 new ui.common.speech keys against 10b3d364396f; no prior message changed.",
-					"note": "Independent delta only. Checked source, sidecar, glossary, locale guide, product names, control labels and ICU literal rendering."
+					"receipt": "i18n/receipts/e7e56abbad70-speech-full-vi.json",
+					"receipt_sha256": "6b63883418b692a3f049f167d65efd27f80a3028939d366f05b8d1ebe4e7ded5",
+					"scope": "Full ui.common.speech: 32 messages and English contexts, including 5 new live Voice Lock messages.",
+					"note": "Independent 32/32, including the 27 retained keys. VI-01. Native coverage: i18n/audits/evidence/mul/native.voice_lock/e7e56abbad70/record.json"
 				}
 			],
 			"status": "audited",
@@ -124032,6 +124152,30 @@
 							"receipt_sha256": "bf6bc31fb130c334d7cfdac4245b039e2ba7bf2427c642a5ad2e7d3417a15d63",
 							"scope": "Wave 2 delta audit of 8 Radient Voice Lock keys in ui.common.speech at 7761e7cff87; 16 prior keys unchanged.",
 							"note": "Wave 2 independent audit (session 89c3569e8bef, PR #2501 comment 7761401356, APPROVED — TERMINAL)."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1fdca6ba46409d85bfae6213daaf526bce17b6981a54fd91bf2680a9ee3d4dbb",
+					"target_sha256": "8132712fbc178cf5ff61ceff7364a8836f1c9e04f5902758817375fdadea0500",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-16",
+							"result": "clean-with-findings",
+							"instance": "5586cf725e46-voice-common-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/5586cf725e46-voice-common-vi.json",
+							"receipt_sha256": "9fd620ca7e47a0ab688fb10b839edfee809a98e550daa043fb60809ec9d0dbb8",
+							"scope": "Independent Voice Lock delta: 3 new ui.common.speech keys against 10b3d364396f; no prior message changed.",
+							"note": "Independent delta only. Checked source, sidecar, glossary, locale guide, product names, control labels and ICU literal rendering."
 						}
 					],
 					"status": "audited"
@@ -146908,31 +147052,31 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.common.speech",
-			"source_sha256": "1fdca6ba46409d85bfae6213daaf526bce17b6981a54fd91bf2680a9ee3d4dbb",
-			"target_sha256": "2899712b6b550f3c53dfd422e9191c7966bab5272d5dac08623b0961f4ceaac5",
+			"source_sha256": "f8c32d570cd68040acd33f4fd404e2d55de4c49b9bfe176b0173da545c1131d2",
+			"target_sha256": "185be27c9a86436ed7432ba9dbc9cadad4a0a9e7fed4335990d82d3aaa833110",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google-vertex/gemini-4-neon",
-				"date": "2026-12-16",
-				"note": "Radient Voice Lock keys translated in commits 2697e55c4a7 (rebased 49db6758f97) + 7761e7cff87; prior keys unchanged."
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-17",
+				"note": "PR #2527: i18n-translator dcd0a1739d20 added 5 renderer keys per locale and 13 native Voice Lock strings; 27 renderer keys retained from the base."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-16",
-					"result": "clean-with-findings",
-					"instance": "5586cf725e46-voice-common-zh-CN",
+					"date": "2026-12-17",
+					"result": "clean",
+					"instance": "e7e56abbad70-speech-full-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 1,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/5586cf725e46-voice-common-zh-CN.json",
-					"receipt_sha256": "33d075c5f364f0411f194bb73e09ce957c2852e5ae0a7229835a53b16a0ff2cd",
-					"scope": "Independent Voice Lock delta: 3 new ui.common.speech keys against 10b3d364396f; no prior message changed.",
-					"note": "Independent delta only. Checked source, sidecar, glossary, locale guide, product names, control labels and ICU literal rendering."
+					"receipt": "i18n/receipts/e7e56abbad70-speech-full-zh-CN.json",
+					"receipt_sha256": "517ac654d41b2f33498c09bf12b4deafbb4ac8b9c0f1f83295c619a12e36fae3",
+					"scope": "Full ui.common.speech: 32 messages and English contexts, including 5 new live Voice Lock messages.",
+					"note": "Independent 32/32, including the 27 retained keys. No copy findings. Native coverage: i18n/audits/evidence/mul/native.voice_lock/e7e56abbad70/record.json"
 				}
 			],
 			"status": "audited",
@@ -147024,6 +147168,30 @@
 							"receipt_sha256": "d4738bc2dc4d21f6a8f12d5357a5769a2360613c0d0c11da7f707f934f972233",
 							"scope": "Wave 2 delta audit of 8 Radient Voice Lock keys in ui.common.speech at 7761e7cff87; 16 prior keys unchanged.",
 							"note": "Wave 2 independent audit (session 89c3569e8bef, PR #2501 comment 7761401356, APPROVED — TERMINAL)."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1fdca6ba46409d85bfae6213daaf526bce17b6981a54fd91bf2680a9ee3d4dbb",
+					"target_sha256": "2899712b6b550f3c53dfd422e9191c7966bab5272d5dac08623b0961f4ceaac5",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-16",
+							"result": "clean-with-findings",
+							"instance": "5586cf725e46-voice-common-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/5586cf725e46-voice-common-zh-CN.json",
+							"receipt_sha256": "33d075c5f364f0411f194bb73e09ce957c2852e5ae0a7229835a53b16a0ff2cd",
+							"scope": "Independent Voice Lock delta: 3 new ui.common.speech keys against 10b3d364396f; no prior message changed.",
+							"note": "Independent delta only. Checked source, sidecar, glossary, locale guide, product names, control labels and ICU literal rendering."
 						}
 					],
 					"status": "audited"

@@ -631,7 +631,7 @@ export class VoiceLockLiveBridge {
 					const rawCode =
 						typeof event.code === "number" && event.code > 0
 							? event.code
-							: (this.lastSessionClosed?.closeCode ?? 1006);
+							: 1006;
 					const rawReason =
 						this.lastSessionClosed?.reason ??
 						(typeof event.reason === "string" && event.reason.trim().length > 0
@@ -1230,16 +1230,13 @@ export class VoiceLockLiveBridge {
 		const effectiveReason = this.lastSessionClosed?.reason ?? reason;
 		const normal =
 			this.stopping || effectiveCode === VOICE_LOCK_LIVE_NORMAL_CLOSE_CODE;
-		// CRITICAL FAIL-CLOSED RULE: `4501` is the ONLY close code permitting Stage A fallback.
-		// Defense-in-depth: when the daemon delivered an explicit `session.closed` frame,
-		// also require `fallback === "stage_a"` so `fallback: null` can never fall back.
-		const fallbackAllowedBySessionClosed =
-			this.lastSessionClosed === null ||
-			this.lastSessionClosed.fallback === "stage_a";
+		// A bare close, a contradictory frame or a transport loss is not consent to
+		// switch capture modes. Require both the WS code and the daemon's instruction.
 		const fallbackToStageA =
 			!this.stopping &&
-			isStageAFallbackCloseCode(effectiveCode) &&
-			fallbackAllowedBySessionClosed;
+			isStageAFallbackCloseCode(rawCloseCode) &&
+			this.lastSessionClosed?.closeCode === rawCloseCode &&
+			this.lastSessionClosed.fallback === "stage_a";
 
 		const outcome: VoiceLockLiveClosedOutcome = {
 			closeCode: effectiveCode,

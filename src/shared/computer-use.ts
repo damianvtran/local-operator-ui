@@ -91,6 +91,14 @@ export interface ComputerVoiceLatencyMetrics {
 	audio_duration_ms?: number | null;
 }
 
+/** One microphone generation; standalone main starts have no Pill request. */
+export interface ComputerVoiceCaptureId {
+	standalone?: boolean;
+	binding_id: string;
+	generation: string;
+	request_id?: string;
+}
+
 export interface ComputerDirectEvent {
 	seq: number;
 	kind:
@@ -112,6 +120,7 @@ export interface ComputerDirectEvent {
 	delivery_count: number | null;
 	timestamp: number;
 	voice_metrics?: ComputerVoiceLatencyMetrics | null;
+	voice_capture?: ComputerVoiceCaptureId;
 	/** Requested microphone state; present on `voice_toggle` only. */
 	enabled?: boolean | null;
 }

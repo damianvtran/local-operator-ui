@@ -2802,72 +2802,72 @@ struct ComputerCoreTests {
         router.setHostRouting(false)
         #expect(router.beginEnable(bindingId: "b1", nowMs: 3) == .local)
         // Undeclared, nothing may refuse a main-initiated enable either.
-        #expect(router.admitHostEnable(bindingId: "b1", nowMs: 4) == true)
-
-        // --- Live declared: the press becomes a request main must claim.
+        try router.start(bindingId: "b1", capture: nil) {}
         router.setHostRouting(true)
-        guard case let .requested(firstId) = router.beginEnable(bindingId: "b1", nowMs: 100) else {
-            Issue.record("Expected a routed request while host routing is declared")
-            return
+        func press(_ now: Double) throws -> VoiceCaptureID {
+            guard case let .requested(id) = router.beginEnable(bindingId: "b1", nowMs: now) else {
+                throw RequestValidationError.invalidParams("Expected a routed request")
+            }
+            return id
         }
-        #expect(router.beginEnable(bindingId: "b1", nowMs: 600) == .alreadyPending, "A second press while in flight changes nothing")
-        #expect(router.claim(requestId: firstId, nowMs: 700) == .claimed)
-        #expect(router.claim(requestId: firstId, nowMs: 800) == .claimed, "A repeated claim stays claimed")
-        #expect(router.claim(requestId: "typed-submit-ack", nowMs: 800) == .unknown, "Other acks are not voice toggles")
-        #expect(router.admitHostEnable(bindingId: "b1", nowMs: 900) == true, "Main's /voice/stream for the claimed press is admitted")
-        // Admitted enable resolved the request: the next press is a new one.
-        guard case let .requested(secondId) = router.beginEnable(bindingId: "b1", nowMs: 1_000) else {
-            Issue.record("Expected a fresh request after the previous one resolved")
-            return
+        func ack(_ id: VoiceCaptureID, _ now: Double, accepted: Bool = true) -> DirectAckResult {
+            router.acknowledge(DirectAckParams(requestId: id.requestId!, accepted: accepted, voiceCapture: id), nowMs: now)
         }
-        #expect(secondId != firstId)
+        var starts = 0
+        func start(_ id: VoiceCaptureID?, binding: String = "b1") throws {
+            try router.start(bindingId: binding, capture: id) { starts += 1 }
+        }
+        let first = try press(100)
+        #expect(throws: ComputerAPIError.self) { try start(first) }
+        #expect(ack(first, 200).voiceClaim == first)
+        #expect(ack(first, 300).voiceClaim == first)
+        #expect(throws: ComputerAPIError.self) { try start(first, binding: "other") }
+        let mismatch = VoiceCaptureID(bindingId: "b1", requestId: first.requestId, generation: "different")
+        #expect(!ack(mismatch, 350).ok)
+        #expect(throws: ComputerAPIError.self) { try start(mismatch) }
+        router.abandonPending()
+        #expect(!ack(first, 350 + 10_868).ok)
+        #expect(throws: ComputerAPIError.self) { try start(first) }
+        #expect(throws: ComputerAPIError.self) { try start(nil) }
+        let incomplete = VoiceCaptureID(bindingId: "b1", requestId: nil, generation: first.generation)
+        #expect(throws: ComputerAPIError.self) { try start(incomplete) }
+        var dismissed: [VoiceCaptureID] = []
+        for _ in 0..<9 {
+            dismissed.append(try press(12_000))
+            router.abandonPending()
+        }
+        for id in dismissed {
+            #expect(!ack(id, 12_050).ok)
+            #expect(throws: ComputerAPIError.self) { try start(id) }
+        }
+        let late = try press(13_000)
+        #expect(!ack(late, 13_001 + HostVoiceToggleRouter.claimTimeoutMs).ok)
+        let declined = try press(16_000)
+        #expect(ack(declined, 16_010, accepted: false).ok)
+        #expect(!ack(declined, 16_020).ok)
+        #expect(starts == 0)
 
-        // --- Main does not answer within the bound: the request dies and a late claim is refused.
-        let lateMs = 1_000 + HostVoiceToggleRouter.claimTimeoutMs + 1
-        #expect(router.claim(requestId: secondId, nowMs: lateMs) == .expired)
-        #expect(router.claim(requestId: secondId, nowMs: lateMs + 50) == .expired, "Expiry is remembered, not forgotten into .unknown")
-        guard case let .requested(thirdId) = router.beginEnable(bindingId: "b1", nowMs: lateMs + 100) else {
-            Issue.record("A press after an expired request must start a new request, not report alreadyPending")
-            return
-        }
-
-        // --- The user leaves (Esc / HUD dismissed) after main claimed: its late enable is refused.
-        #expect(router.claim(requestId: thirdId, nowMs: lateMs + 150) == .claimed)
-        router.abandonPending(nowMs: lateMs + 200)
-        #expect(router.admitHostEnable(bindingId: "b1", nowMs: lateMs + 300) == false)
-        #expect(router.admitHostEnable(bindingId: "other-binding", nowMs: lateMs + 300) == true)
-        #expect(router.claim(requestId: thirdId, nowMs: lateMs + 300) == .expired)
-        let afterWindow = lateMs + 200 + HostVoiceToggleRouter.startTimeoutMs + 1
-        #expect(router.admitHostEnable(bindingId: "b1", nowMs: afterWindow) == true, "The refusal is bounded")
-        // A deliberate new press on the same binding supersedes the abandonment at once.
-        router.abandonPending(nowMs: afterWindow)
-        guard case let .requested(fourthId) = router.beginEnable(bindingId: "b1", nowMs: afterWindow + 10) else {
-            Issue.record("Expected a new request")
-            return
-        }
-        router.abandonPending(nowMs: afterWindow + 20)
-        guard case .requested = router.beginEnable(bindingId: "b1", nowMs: afterWindow + 30) else {
-            Issue.record("Expected a new request after abandoning the previous one")
-            return
-        }
-        #expect(router.admitHostEnable(bindingId: "b1", nowMs: afterWindow + 40) == true)
-        _ = fourthId
-
-        // --- Main declines (no backend): released, nothing started, next press is new.
-        guard case let .requested(fifthId) = router.beginEnable(bindingId: "b2", nowMs: afterWindow + 100) else {
-            Issue.record("Expected a new request")
-            return
-        }
-        #expect(router.release(requestId: fifthId) == true)
-        #expect(router.release(requestId: "not-a-toggle") == false)
-        guard case .requested = router.beginEnable(bindingId: "b2", nowMs: afterWindow + 200) else {
-            Issue.record("Expected a new request after release")
-            return
-        }
-
-        // --- Main withdraws the declaration (4501 dark hub): back to the local path, pending dropped.
+        // Same binding, two generations: stale starts, stops and queued cues cannot affect B.
+        let a = try press(17_000)
+        #expect(ack(a, 17_010).voiceClaim == a)
+        let b = try press(17_020)
+        #expect(ack(b, 17_030).voiceClaim == b)
+        #expect(throws: ComputerAPIError.self) { try start(a) }
+        try start(b)
+        #expect(!router.finish(bindingId: "b1", capture: a) { Issue.record("Stale disable") })
+        #expect(!router.owns(a, bindingId: "b1", allowEnded: true))
+        #expect(router.owns(b, bindingId: "b1"))
+        #expect(router.finish(bindingId: "b1", capture: b) {})
+        #expect(router.owns(b, bindingId: "b1", allowEnded: true))
+        #expect(throws: ComputerAPIError.self) { try start(b) }
+        #expect(starts == 1)
+        let standalone = VoiceCaptureID(bindingId: "b1", requestId: nil, generation: "standalone", standalone: true)
+        try start(standalone)
+        #expect(!router.owns(b, bindingId: "b1", allowEnded: true))
+        #expect(router.finish(bindingId: "b1", capture: standalone) {})
         router.setHostRouting(false)
-        #expect(router.beginEnable(bindingId: "b2", nowMs: afterWindow + 300) == .local)
+        #expect(router.beginEnable(bindingId: "b2", nowMs: 18_000) == .local)
+        #expect(throws: ComputerAPIError.self) { try start(a) }
 
         // --- Wire: the declaration, the event, and the capability.
         #expect(ComputerProtocol.defaultCapabilities.contains("voice_host_routing"))
@@ -2881,7 +2881,7 @@ struct ComputerCoreTests {
 
         let queue = DirectEventQueue()
         _ = queue.enqueue(kind: .voiceOnset, bindingId: "b1", timestamp: 1_765_886_400)
-        _ = queue.enqueue(kind: .voiceToggle, requestId: "req-toggle", bindingId: "b1", timestamp: 1_765_886_401, enabled: true)
+        _ = queue.enqueue(kind: .voiceToggle, requestId: b.requestId, bindingId: "b1", timestamp: 1_765_886_401, enabled: true, voiceCapture: b)
         let polled = queue.poll(afterSeq: 0, ackSeq: 0)
         #expect(polled.events.count == 2)
         let encoder = JSONEncoder()
@@ -2893,7 +2893,16 @@ struct ComputerCoreTests {
             onsetJSON == #"{"audio_b64":null,"binding_id":"b1","delivery_count":null,"kind":"voice_onset","reason":null,"request_id":null,"sample_rate":null,"seq":1,"shortcut":null,"text":null,"timestamp":1765886400}"#,
             "voice_onset JSON changed: \(onsetJSON)"
         )
-        #expect(toggleJSON.contains(#""kind":"voice_toggle""#) && toggleJSON.contains(#""enabled":true"#) && toggleJSON.contains(#""request_id":"req-toggle""#))
+        #expect(toggleJSON.contains(#""kind":"voice_toggle""#) && toggleJSON.contains(#""enabled":true"#))
+        let decoder = JSONDecoder()
+        #expect(try decoder.decode(DirectEvent.self, from: Data(toggleJSON.utf8)).voiceCapture == b)
+        let idJSON = String(decoding: try encoder.encode(b), as: UTF8.self)
+        let wire = #""binding_id":"b1","voice_capture":\#(idJSON)"#
+        let claim = #"{"request_id":"\#(b.requestId!)","accepted":true,"voice_capture":\#(idJSON)}"#
+        #expect(try decoder.decode(DirectAckParams.self, from: Data(claim.utf8)).voiceCapture == b)
+        #expect(try decoder.decode(VoiceStreamParams.self, from: Data("{\(wire)}".utf8)).voiceCapture == b)
+        #expect(try decoder.decode(VoiceToggleParams.self, from: Data(#"{\#(wire),"enabled":false}"#.utf8)).voiceCapture == b)
+        #expect(try decoder.decode(VoiceCueParams.self, from: Data(#"{\#(wire),"cue":"ended"}"#.utf8)).voiceCapture == b)
         queue.shutdown()
     }
 

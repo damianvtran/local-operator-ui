@@ -1,0 +1,176 @@
+{
+	"auditor": "i18n-auditor",
+	"model": "openai/gpt-6.3-astra",
+	"session": "e7e56abbad70",
+	"date": "2026-12-17",
+	"independent": true,
+	"reviewed_commit": "f9f2182c3622cb958cdbc19ecb2efe922561b267",
+	"base_commit": "20a5412f484f17ad1cdd5ad1f765d0112d493f73",
+	"pr": "damianvtran/local-operator-ui#2527",
+	"translator_delta": {
+		"agent": "i18n-translator",
+		"model": "openai/gpt-6.3-astra",
+		"session": "dcd0a1739d20",
+		"date": "2026-12-17",
+		"source": "Manager assignment, PR #2527; provenance applies to the five new messages and thirteen new native entries per target, not historical copy."
+	},
+	"instance": "e7e56abbad70-speech-full-ur",
+	"locale": "ur",
+	"namespace": "ui.common.speech",
+	"status": "passed",
+	"result": "clean-with-findings",
+	"scope": "Fresh independent review of all 32 messages at the reviewed commit (27 unchanged plus 5 added). No inherited verdict. Native copy is separate.",
+	"sha256": {
+		"en": "f8c32d570cd68040acd33f4fd404e2d55de4c49b9bfe176b0173da545c1131d2",
+		"ur": "4b793aa3d1130b067586acaa17071ef4d67865ac95580318086cb7d10626d6c3"
+	},
+	"context_sha256": "3f1bd212534c9d3cc5f0972ff84b5ef070a8bddd263a301fda1710de78d70827",
+	"inputs": {
+		"source": {
+			"path": "src/i18n/catalogues/en/ui.common.speech.json",
+			"sha256": "f8c32d570cd68040acd33f4fd404e2d55de4c49b9bfe176b0173da545c1131d2"
+		},
+		"context": {
+			"path": "src/i18n/catalogues/en/ui.common.speech.context.json",
+			"sha256": "3f1bd212534c9d3cc5f0972ff84b5ef070a8bddd263a301fda1710de78d70827"
+		},
+		"target": {
+			"path": "src/i18n/catalogues/ur/ui.common.speech.json",
+			"sha256": "4b793aa3d1130b067586acaa17071ef4d67865ac95580318086cb7d10626d6c3"
+		},
+		"navigation": {
+			"path": "src/i18n/catalogues/ur/ui.settings.navigation.json",
+			"sha256": "4cde9a1bbd958d4b4ee1938b2f8db86694dfa5c0395aec6f4942dc7af07df43c"
+		},
+		"terminology": {
+			"repo": "damianvtran/local-operator",
+			"path": "i18n/glossary.md",
+			"sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+		},
+		"style": {
+			"repo": "damianvtran/local-operator",
+			"path": "i18n/style-guides/ur.md",
+			"sha256": "c0eecf7f7b5e89956b7de9ab7a9eb647ff1a7ef701ccf2a7f0264d5eea15ca60"
+		}
+	},
+	"coverage": {
+		"keys": [
+			"ui.common.speech.speak_control.loading_speech_press_again_to_cancel",
+			"ui.common.speech.speak_control.replay_speech",
+			"ui.common.speech.speak_control.speak_aloud",
+			"ui.common.speech.speak_control.stop",
+			"ui.common.speech.speak_control.reading_the_first_characters_the_rest_is_not_read_aloud",
+			"ui.common.speech.control.checking",
+			"ui.common.speech.control.recording_sign_in",
+			"ui.common.speech.control.recording_unknown",
+			"ui.common.speech.control.recording_offline",
+			"ui.common.speech.control.speaking_sign_in",
+			"ui.common.speech.control.speaking_unknown",
+			"ui.common.speech.control.speaking_offline",
+			"ui.common.speech.settings.checking",
+			"ui.common.speech.settings.sign_in",
+			"ui.common.speech.settings.unknown",
+			"ui.common.speech.settings.offline",
+			"ui.common.speech.voice_lock.no_target_speech",
+			"ui.common.speech.voice_lock.insufficient_audio",
+			"ui.common.speech.voice_lock.ignored_background",
+			"ui.common.speech.voice_lock.degraded_warning",
+			"ui.common.speech.voice_lock.error_unavailable",
+			"ui.common.speech.voice_lock.error_unacknowledged",
+			"ui.common.speech.voice_lock.error_personal_auth",
+			"ui.common.speech.voice_lock.error_profile_needed",
+			"ui.common.speech.voice_lock.error_consent_needed",
+			"ui.common.speech.voice_lock.error_unsupported_provider",
+			"ui.common.speech.voice_lock.open_settings",
+			"ui.common.speech.voice_lock.live_out_of_credits",
+			"ui.common.speech.voice_lock.add_credits",
+			"ui.common.speech.voice_lock.live_too_many",
+			"ui.common.speech.voice_lock.live_moved",
+			"ui.common.speech.voice_lock.live_unavailable"
+		],
+		"new_keys": [
+			"ui.common.speech.voice_lock.live_out_of_credits",
+			"ui.common.speech.voice_lock.add_credits",
+			"ui.common.speech.voice_lock.live_too_many",
+			"ui.common.speech.voice_lock.live_moved",
+			"ui.common.speech.voice_lock.live_unavailable"
+		],
+		"semantic_checks": [
+			"Playback, replay, stop, cancellation and partial reading; checked the formatted count at the speak-control call site.",
+			"Recording and speech gated separately. Unknown credentials, offline states and the two provider remedies remain distinct.",
+			"Insufficient audio vs background vs successful filtering; opt-in unfiltered warning vs fail-closed refusal. Personal login, calibration and current privacy consent retain their remedies.",
+			"Live endings: exhausted credits plus Account CTA, two concurrent windows/devices, neutral handoff, verification failure with retry and no upload/non-send promise."
+		],
+		"locale_note": "Polite آپ, Urdu punctuation, logical storage and no embedded directional controls. دو دیگر and کسی ایک preserve the two-stream limit. Failure stops listening without making claims about audio transfer. Directional observations below.",
+		"speech_voicing_label": "تقریر کی آواز"
+	},
+	"verification": {
+		"method": "Measurements and review notes, not an execution transcript. Source JSON parsed with duplicate rejection, exact context/key parity and literal-token comparison. Node 24.22.1 loaded the tracked TS runtime without building the app.",
+		"runtime": "src/i18n/messages.ts translate and translateRaw against bundledCatalogues; all 32 keys matched their target, no English or key fallback. Rejected missing argument and missing key via key fallback.",
+		"format_pairs": 37,
+		"count_samples": [
+			0,
+			1,
+			2,
+			5,
+			21,
+			1234567
+		],
+		"formatted_example": "ابتدائی 1,234,567 حروف پڑھے جا رہے ہیں۔ باقی متن بلند آواز میں نہیں پڑھا جائے گا۔",
+		"icu": "@formatjs/icu-messageformat-parser: one simple string argument {tolocalestring}; zero plural/select, tags or rich markup in this namespace.",
+		"bidi_controls_in_storage": 0,
+		"protected_names_and_command": "Voice Lock, Radient, Local Operator and /login radient retained. The provider and speech settings labels match the local sidebar.",
+		"fit": {
+			"method": "No sidecar maxCells/maxChars. Rich cell_len for compact copy; AppKit estimates, not Chromium frames, for the 356px Sonner toast (13 medium title; non-shrinking 12 medium action + 16 total padding). Body wraps, including overflow-wrap:anywhere.",
+			"cells": {
+				"ui.common.speech.voice_lock.no_target_speech": 23,
+				"ui.common.speech.voice_lock.insufficient_audio": 30,
+				"ui.common.speech.voice_lock.ignored_background": 31,
+				"ui.common.speech.voice_lock.degraded_warning": 41,
+				"ui.common.speech.voice_lock.open_settings": 21,
+				"ui.common.speech.voice_lock.add_credits": 16
+			},
+			"estimated_action_including_padding": {
+				"ui.common.speech.voice_lock.open_settings": 133.37,
+				"ui.common.speech.voice_lock.add_credits": 112.04
+			}
+		},
+		"repo_checks_exit_zero": [
+			"scripts/i18n/generate.mjs",
+			"scripts/i18n/check-duplicates.mjs",
+			"scripts/i18n/context-parity.mjs",
+			"scripts/i18n/check-coverage.mjs",
+			"scripts/i18n/check-strings.mjs",
+			"scripts/i18n/check-added-strings.mjs"
+		]
+	},
+	"findings": [
+		{
+			"id": "UR-01",
+			"locale": "ur",
+			"key": "ui.common.speech.voice_lock.error_profile_needed",
+			"severity": "MINOR",
+			"current": "Voice Lock کے لیے کیلیبریٹ شدہ آواز کا پروفائل درکار ہے۔ ترتیبات → تقریر کی آواز میں اپنی آواز کیلیبریٹ کریں۔",
+			"problem": "In RTL the Settings parent is to the right of its child, but U+2192 remains right-pointing (FriBidi and AppKit glyph 2750). Both names and their logical order are correct. Use a verbal route instead.",
+			"replacement": "Voice Lock کے لیے کیلیبریٹ شدہ آواز کا پروفائل درکار ہے۔ ترتیبات میں “تقریر کی آواز” کھول کر اپنی آواز کیلیبریٹ کریں۔",
+			"disposition": "pre-existing; nonblocking follow-up"
+		},
+		{
+			"id": "UR-02",
+			"locale": "ur",
+			"key": "ui.common.speech.voice_lock.error_consent_needed",
+			"severity": "MINOR",
+			"current": "Voice Lock کے لیے رازداری کی اپ ڈیٹ شدہ رضامندی درکار ہے۔ ترتیبات → تقریر کی آواز میں جائزہ لیں اور تصدیق کریں۔",
+			"problem": "In RTL the Settings parent is to the right of its child, but U+2192 remains right-pointing (FriBidi and AppKit glyph 2750). Both names and their logical order are correct. Use a verbal route instead.",
+			"replacement": "Voice Lock کے لیے رازداری کی اپ ڈیٹ شدہ رضامندی درکار ہے۔ ترتیبات میں “تقریر کی آواز” کھول کر جائزہ لیں اور تصدیق کریں۔",
+			"disposition": "pre-existing; nonblocking follow-up"
+		}
+	],
+	"native_coverage_record": "i18n/audits/evidence/mul/native.voice_lock/e7e56abbad70/record.json",
+	"separate_runtime_observation": {
+		"scope": "Out of scope — pre-existing renderer behavior, not a translation defect. Both the catalogue command and runtime code are unchanged from the base.",
+		"key": "ui.common.speech.settings.sign_in",
+		"evidence": "translate() isolates /login alone. FriBidi 1.0.16 --rtl --clean and AppKit TextKit show radient before /login (x 1412.2 vs 1461.3). One LTR run gives /login radient (x 1412.2 vs 1451.3).",
+		"recommendation": "In the renderer isolate /login radient as one run; do not add bidi controls to the catalogue."
+	}
+}

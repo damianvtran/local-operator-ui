@@ -640,14 +640,10 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         voiceManager.setCallbacks(
             onSpeechStateChanged: { [weak self] detected in
                 guard let self else { return }
-                let (mic, task, visible) = self.stateLock.withLock { () -> (MicCaptureState, PillTaskState, Bool) in
+                self.stateLock.withLock {
                     self.currentMicState = detected ? .speechDetected : (self.voiceManager.isListening ? .listening : .off)
-                    return (self.currentMicState, self.directTaskState, self.hudVisible)
                 }
-                guard visible else { return }
-                Task { @MainActor in
-                    self.pillController?.updateState(source: .directUI, micState: mic, taskState: task)
-                }
+                self.scheduleVoicePillUpdate()
             },
             onSpeechOnset: { [weak self] bindingId, _ in
                 guard let self else { return }
@@ -659,18 +655,11 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             },
             onBargeIn: { [weak self] in
                 guard let self else { return }
-                let (mic, task, reqId, bindingId, visible) = self.stateLock.withLock {
-                    () -> (MicCaptureState, PillTaskState, String?, String?, Bool) in
+                let (reqId, bindingId) = self.stateLock.withLock {
                     if case .speaking = self.directTaskState {
                         self.directTaskState = .idle
                     }
-                    return (
-                        self.currentMicState,
-                        self.directTaskState,
-                        self.activeDirectRequestId ?? self.pendingSubmitRequestId,
-                        self.activeDirectBindingId,
-                        self.hudVisible
-                    )
+                    return (self.activeDirectRequestId ?? self.pendingSubmitRequestId, self.activeDirectBindingId)
                 }
                 self.directEventQueue.enqueue(
                     kind: .directCancel,
@@ -678,10 +667,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                     bindingId: bindingId,
                     reason: "barge_in"
                 )
-                guard visible else { return }
-                Task { @MainActor in
-                    self.pillController?.updateState(source: .directUI, micState: mic, taskState: task)
-                }
+                self.scheduleVoicePillUpdate()
             },
             onUtterance: { [weak self] utterance in
                 guard let self else { return }
@@ -700,6 +686,16 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 )
             }
         )
+    }
+
+    // A card can finish between an audio callback and its main-actor hop. Render current
+    // state at delivery so the callback cannot put a completed request back into thinking.
+    private func scheduleVoicePillUpdate() {
+        Task { @MainActor in
+            let (mic, task, visible) = self.stateLock.withLock { (self.currentMicState, self.directTaskState, self.hudVisible) }
+            guard visible else { return }
+            self.pillController?.updateState(source: .directUI, micState: mic, taskState: task)
+        }
     }
 
     private func startRPCServer() async {
@@ -764,6 +760,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
 
         cursorOverlay.hideImmediately()
         directEventQueue.shutdown()
+        voiceToggleRouter.abandonPending()
         voiceManager.disable()
         captureEngine.stopTier2StreamSync()
         inputEngine.releaseAllHeldInputs()
@@ -812,6 +809,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     @MainActor
     private func toggleDirectVoiceFromUI() {
         if voiceManager.isListening {
+            voiceToggleRouter.abandonPending(flush: true)
             voiceManager.disable()
             let task = stateLock.withLock { () -> PillTaskState in
                 currentMicState = .off
@@ -844,15 +842,14 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         switch voiceToggleRouter.beginEnable(bindingId: binding) {
         case .local:
             break
-        case let .requested(requestId):
+        case let .requested(id):
             directEventQueue.enqueue(
                 kind: .voiceToggle,
-                requestId: requestId,
+                requestId: id.requestId,
                 bindingId: binding,
-                enabled: true
+                enabled: true,
+                voiceCapture: id
             )
-            return
-        case .alreadyPending:
             return
         }
 
@@ -871,7 +868,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     private func performDirectCancelOrEmergencyStop(reason: String) {
         // 1. Always stop mic & playback first so UI never claims "off" while mic is open.
         //    Stop means "drop it": a half-spoken sentence must not be committed as a new turn.
-        voiceToggleRouter.abandonPending()
+        let capture = voiceToggleRouter.abandonPending()
         voiceManager.disable(discardStream: true)
         voiceManager.setPlaybackSpeaking(false)
 
@@ -898,7 +895,8 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 kind: .directCancel,
                 requestId: reqId,
                 bindingId: bindingId,
-                reason: reason
+                reason: reason,
+                voiceCapture: capture
             )
         }
 
@@ -960,6 +958,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         case .thinking:
             performDirectCancelOrEmergencyStop(reason: "Interrupted via Esc.")
         case .speaking:
+            let capture = voiceToggleRouter.abandonPending()
             voiceManager.disable(discardStream: true)
             voiceManager.setPlaybackSpeaking(false)
             stateLock.withLock {
@@ -974,7 +973,8 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                     kind: .directCancel,
                     requestId: reqId,
                     bindingId: bindingId,
-                    reason: "esc_stop_speaking"
+                    reason: "esc_stop_speaking",
+                    voiceCapture: capture
                 )
             }
             pillController?.setSendingDraft(false)
@@ -985,6 +985,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 // the discard marker goes out on `/voice/stream` ahead of its EOF, so main closes
                 // the session without `session.flush` no matter when the `direct_cancel` below
                 // reaches it on the separate events long-poll.
+                let capture = voiceToggleRouter.abandonPending()
                 voiceManager.disable(discardStream: true)
                 stateLock.withLock {
                     currentMicState = .off
@@ -995,7 +996,8 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                         kind: .directCancel,
                         requestId: reqId,
                         bindingId: bindingId,
-                        reason: "esc_stop_voice"
+                        reason: "esc_stop_voice",
+                        voiceCapture: capture
                     )
                 }
                 pillController?.updateState(source: .directUI, micState: .off, taskState: .idle)
@@ -1012,7 +1014,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         // U3 zero hidden-listening invariant: ALWAYS close VoiceCaptureManager before hiding HUD!
         let wasListening = voiceManager.isListening
         // A mic press still waiting on Electron main dies with the HUD: its late enable is refused.
-        voiceToggleRouter.abandonPending()
+        let capture = voiceToggleRouter.abandonPending()
         if wasListening {
             voiceManager.disable(discardStream: true)
         }
@@ -1033,12 +1035,13 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             return (r, b)
         }
 
-        if emitCancelIfVoice && wasListening {
+        if emitCancelIfVoice && (wasListening || capture != nil) {
             directEventQueue.enqueue(
                 kind: .directCancel,
                 requestId: cancelledReq,
                 bindingId: cancelledBinding,
-                reason: "hud_hidden"
+                reason: "hud_hidden",
+                voiceCapture: capture
             )
         }
 
@@ -1328,11 +1331,15 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         return HUDVisibilityResult(visible: true)
     }
 
+    @MainActor
     public func handleHUDHide(context: AuthenticatedRequestContext, params: HUDHideParams) async throws -> HUDVisibilityResult {
         guard context.invocationSource == .directUI, context.hasValidControlKey else {
             throw ComputerAPIError(httpStatus: 403, code: "source_forbidden", message: "HUD requires direct_ui authorization.")
         }
 
+        if let id = params.voiceCapture, !voiceToggleRouter.owns(id, bindingId: params.bindingId, allowEnded: true, allowPending: true) {
+            return HUDVisibilityResult(visible: stateLock.withLock { hudVisible })
+        }
         let currentBinding = stateLock.withLock { activeDirectBindingId }
         if let currentBinding, !currentBinding.isEmpty, currentBinding != params.bindingId {
             throw ComputerAPIError(
@@ -1342,17 +1349,19 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             )
         }
 
-        await MainActor.run {
-            self.hideHUDAndCloseVoiceLocked(bindingId: params.bindingId, emitCancelIfVoice: true)
-        }
+        self.hideHUDAndCloseVoiceLocked(bindingId: params.bindingId, emitCancelIfVoice: true)
         return HUDVisibilityResult(visible: false)
     }
 
+    @MainActor
     public func handleHUDDisplay(context: AuthenticatedRequestContext, params: HUDDisplayParams) async throws -> HUDDisplayResult {
         guard context.invocationSource == .directUI, context.hasValidControlKey else {
             throw ComputerAPIError(httpStatus: 403, code: "source_forbidden", message: "HUD requires direct_ui authorization.")
         }
 
+        if let id = params.voiceCapture, !voiceToggleRouter.owns(id, bindingId: params.bindingId, allowEnded: true) {
+            return HUDDisplayResult(displayed: false)
+        }
         // U3 strict ownership: reject stale binding_id / mismatched request_id and NEVER reopen a hidden HUD!
         try stateLock.withLock {
             guard hudVisible else {
@@ -1411,32 +1420,32 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             return voiceManager.isListening ? currentMicState : .off
         }
 
-        await MainActor.run {
-            guard let pill = self.pillController, pill.isVisible else { return }
-            pill.updateState(source: context.invocationSource, micState: mic, taskState: taskState)
-            if let pillFrame = pill.currentFrame {
-                self.ensureCardController().display(
-                    source: context.invocationSource,
-                    pillFrame: pillFrame,
-                    text: params.text,
-                    step: params.step,
-                    speaking: params.speaking ?? false,
-                    persist: persist
-                )
-            }
+        guard let pill = self.pillController, pill.isVisible else { return HUDDisplayResult(displayed: false) }
+        pill.updateState(source: context.invocationSource, micState: mic, taskState: taskState)
+        if let pillFrame = pill.currentFrame {
+            self.ensureCardController().display(
+                source: context.invocationSource,
+                pillFrame: pillFrame,
+                text: params.text,
+                step: params.step,
+                speaking: params.speaking ?? false,
+                persist: persist
+            )
         }
         return HUDDisplayResult(displayed: true)
     }
 
+    @MainActor
     public func handleVoiceToggle(context: AuthenticatedRequestContext, params: VoiceToggleParams) async throws -> VoiceToggleResult {
         guard context.invocationSource == .directUI, context.hasValidControlKey else {
             throw ComputerAPIError(httpStatus: 403, code: "source_forbidden", message: "Voice requires direct_ui authorization.")
         }
 
         if params.enabled {
-            try admitHostVoiceEnable(bindingId: params.bindingId)
             await ensureAppKitBooted()
-            try voiceManager.enable(bindingId: params.bindingId, streamMode: params.streamMode ?? false)
+            try voiceToggleRouter.start(bindingId: params.bindingId, capture: params.voiceCapture) {
+                try voiceManager.enable(bindingId: params.bindingId, streamMode: params.streamMode ?? false)
+            }
             let task = stateLock.withLock { () -> PillTaskState in
                 hudVisible = true
                 activeDirectBindingId = params.bindingId
@@ -1444,28 +1453,27 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 return directTaskState
             }
 
-            await MainActor.run {
-                let pill = self.ensurePillController()
-                pill.show(source: context.invocationSource, focusField: false)
-                pill.updateState(source: context.invocationSource, micState: .listening, taskState: task)
-            }
+            let pill = self.ensurePillController()
+            pill.show(source: context.invocationSource, focusField: false)
+            pill.updateState(source: context.invocationSource, micState: .listening, taskState: task)
             return VoiceToggleResult(enabled: true, sessionId: context.sessionId)
         } else {
-            voiceManager.disable()
+            guard voiceToggleRouter.finish(bindingId: params.bindingId, capture: params.voiceCapture, {
+                voiceManager.disable()
+            }) else { return VoiceToggleResult(enabled: voiceManager.isListening, sessionId: context.sessionId) }
             let (task, visible) = stateLock.withLock { () -> (PillTaskState, Bool) in
                 currentMicState = .off
                 return (directTaskState, hudVisible)
             }
 
             if visible {
-                await MainActor.run {
-                    self.pillController?.updateState(source: context.invocationSource, micState: .off, taskState: task)
-                }
+                self.pillController?.updateState(source: context.invocationSource, micState: .off, taskState: task)
             }
             return VoiceToggleResult(enabled: false, sessionId: context.sessionId)
         }
     }
 
+    @MainActor
     public func handleVoiceStream(context: AuthenticatedRequestContext, params: VoiceStreamParams) async throws -> AsyncStream<Data> {
         guard context.invocationSource == .directUI, context.hasValidControlKey else {
             throw ComputerAPIError(
@@ -1474,37 +1482,20 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 message: "/voice/stream requires direct_ui authorization."
             )
         }
-        try admitHostVoiceEnable(bindingId: params.bindingId)
         await ensureAppKitBooted()
-        let stream = try voiceManager.openVoiceStream(
-            bindingId: params.bindingId,
-            streamMode: params.streamMode ?? true
-        )
+        let stream = try voiceToggleRouter.start(bindingId: params.bindingId, capture: params.voiceCapture) {
+            try voiceManager.openVoiceStream(bindingId: params.bindingId, streamMode: params.streamMode ?? true)
+        }
         let task = stateLock.withLock { () -> PillTaskState in
             hudVisible = true
             activeDirectBindingId = params.bindingId
             currentMicState = .listening
             return directTaskState
         }
-        await MainActor.run {
-            let pill = self.ensurePillController()
-            pill.show(source: context.invocationSource, focusField: false)
-            pill.updateState(source: context.invocationSource, micState: .listening, taskState: task)
-        }
+        let pill = self.ensurePillController()
+        pill.show(source: context.invocationSource, focusField: false)
+        pill.updateState(source: context.invocationSource, micState: .listening, taskState: task)
         return stream
-    }
-
-    /// Refuses a main-initiated enable for a binding the user abandoned while its mic press was
-    /// still in flight (HUD dismissed, Esc, Stop). Without this, main's `/voice/stream` could land
-    /// seconds later and reopen the HUD with the microphone on.
-    private func admitHostVoiceEnable(bindingId: String) throws {
-        guard voiceToggleRouter.admitHostEnable(bindingId: bindingId) else {
-            throw ComputerAPIError(
-                httpStatus: 409,
-                code: "stale_binding",
-                message: "Listening was cancelled for binding '\(bindingId)' before it started."
-            )
-        }
     }
 
     /// Applies one server-verified Voice Lock live state relayed by Electron main.
@@ -1512,6 +1503,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     /// Everything the Pill shows about live listening beyond "mic on / mic off" arrives here,
     /// because the local squelch cannot tell the user from the room (see
     /// `VoiceCaptureCoordinator.applyVerifiedSpeech`). No cue carries the user's words.
+    @MainActor
     public func handleVoiceCue(context: AuthenticatedRequestContext, params: VoiceCueParams) async throws -> VoiceCueResult {
         guard context.invocationSource == .directUI, context.hasValidControlKey else {
             throw ComputerAPIError(httpStatus: 403, code: "source_forbidden", message: "/voice/cue requires direct_ui authorization.")
@@ -1519,7 +1511,10 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         // A cue describes a session the user is looking at: it never reopens a hidden HUD and
         // never speaks for a binding the user has already left.
         let isCurrent = stateLock.withLock { hudVisible && activeDirectBindingId == params.bindingId }
-        guard isCurrent else { return VoiceCueResult(applied: false) }
+        let terminal = params.cue == .ended || params.cue == .settled || params.cue == .working
+        guard isCurrent, voiceToggleRouter.owns(params.voiceCapture, bindingId: params.bindingId, allowEnded: terminal) else {
+            return VoiceCueResult(applied: false)
+        }
 
         switch params.cue {
         case .speechDetected:
@@ -1538,9 +1533,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             case .reconnecting: liveCue = .reconnecting
             default: liveCue = nil
             }
-            await MainActor.run {
-                self.pillController?.setLiveCue(source: .directUI, liveCue)
-            }
+            self.pillController?.setLiveCue(source: .directUI, liveCue)
             return VoiceCueResult(applied: true)
 
         case .working:
@@ -1553,9 +1546,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 }
                 return (voiceManager.isListening ? currentMicState : .off, directTaskState)
             }
-            await MainActor.run {
-                self.pillController?.updateState(source: .directUI, micState: mic, taskState: task)
-            }
+            self.pillController?.updateState(source: .directUI, micState: mic, taskState: task)
             return VoiceCueResult(applied: true)
 
         case .settled:
@@ -1571,9 +1562,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 return voiceManager.isListening ? currentMicState : .off
             }
             guard let mic = update else { return VoiceCueResult(applied: false) }
-            await MainActor.run {
-                self.pillController?.updateState(source: .directUI, micState: mic, taskState: .idle)
-            }
+            self.pillController?.updateState(source: .directUI, micState: mic, taskState: .idle)
             return VoiceCueResult(applied: true)
 
         case .refused:
@@ -1588,19 +1577,17 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 }
                 return (voiceManager.isListening ? currentMicState : .off, directTaskState)
             }
-            await MainActor.run {
-                guard let pill = self.pillController, pill.isVisible else { return }
-                pill.updateState(source: .directUI, micState: mic, taskState: task)
-                if let frame = pill.currentFrame {
-                    self.ensureCardController().display(
-                        source: .directUI,
-                        pillFrame: frame,
-                        text: text,
-                        step: nil,
-                        speaking: false,
-                        persist: waitsOnUser
-                    )
-                }
+            guard let pill = self.pillController, pill.isVisible else { return VoiceCueResult(applied: false) }
+            pill.updateState(source: .directUI, micState: mic, taskState: task)
+            if let frame = pill.currentFrame {
+                self.ensureCardController().display(
+                    source: .directUI,
+                    pillFrame: frame,
+                    text: text,
+                    step: nil,
+                    speaking: false,
+                    persist: waitsOnUser
+                )
             }
             return VoiceCueResult(applied: true)
 
@@ -1608,7 +1595,9 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             // Main posts `/voice/toggle false` as well. Closing capture here too means the
             // microphone can never outlive the session that was consuming it, whichever arrives.
             if voiceManager.isListening {
-                voiceManager.disable(discardStream: true)
+                guard voiceToggleRouter.finish(bindingId: params.bindingId, capture: params.voiceCapture, {
+                    voiceManager.disable(discardStream: true)
+                }) else { return VoiceCueResult(applied: false) }
             }
             let task = stateLock.withLock { () -> PillTaskState in
                 currentMicState = .off
@@ -1616,19 +1605,17 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             }
             let text = L10n.t(VoiceLockHUDCopy.endedKey(forCode: params.code))
             let persist = VoiceLockHUDCopy.endedCardPersists(forCode: params.code)
-            await MainActor.run {
-                guard let pill = self.pillController, pill.isVisible else { return }
-                pill.updateState(source: .directUI, micState: .off, taskState: task)
-                if let frame = pill.currentFrame {
-                    self.ensureCardController().display(
-                        source: .directUI,
-                        pillFrame: frame,
-                        text: text,
-                        step: nil,
-                        speaking: false,
-                        persist: persist
-                    )
-                }
+            guard let pill = self.pillController, pill.isVisible else { return VoiceCueResult(applied: false) }
+            pill.updateState(source: .directUI, micState: .off, taskState: task)
+            if let frame = pill.currentFrame {
+                self.ensureCardController().display(
+                    source: .directUI,
+                    pillFrame: frame,
+                    text: text,
+                    step: nil,
+                    speaking: false,
+                    persist: persist
+                )
             }
             return VoiceCueResult(applied: true)
         }
@@ -1773,6 +1760,9 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             throw ComputerAPIError(httpStatus: 403, code: "source_forbidden", message: "/direct/ack requires direct_ui authorization.")
         }
 
+        // Only this branch can grant a voice claim. Generic submit acks stay unchanged.
+        if params.voiceCapture != nil { return voiceToggleRouter.acknowledge(params) }
+
         // Update live partial transcript when provided (shown in empty field while speaking).
         if let partial = params.partialTranscript, !partial.isEmpty {
             let (mic, task, visible) = stateLock.withLock { (currentMicState, directTaskState, hudVisible) }
@@ -1788,20 +1778,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             }
         }
 
-        // A `voice_toggle` request is claimed (or declined) through the same ack. `ok: false` tells
-        // main the request already timed out and it must not start listening.
-        if params.accepted {
-            switch voiceToggleRouter.claim(requestId: params.requestId) {
-            case .claimed:
-                return DirectAckResult(ok: true, requestId: params.requestId)
-            case .expired:
-                return DirectAckResult(ok: false, requestId: params.requestId)
-            case .unknown:
-                break
-            }
-        } else if voiceToggleRouter.release(requestId: params.requestId) {
-            return DirectAckResult(ok: true, requestId: params.requestId)
-        }
+
 
         enum AckOutcome {
             case acceptedPending

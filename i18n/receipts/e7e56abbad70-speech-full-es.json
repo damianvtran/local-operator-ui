@@ -1,0 +1,160 @@
+{
+	"auditor": "i18n-auditor",
+	"model": "openai/gpt-6.3-astra",
+	"session": "e7e56abbad70",
+	"date": "2026-12-17",
+	"independent": true,
+	"reviewed_commit": "f9f2182c3622cb958cdbc19ecb2efe922561b267",
+	"base_commit": "20a5412f484f17ad1cdd5ad1f765d0112d493f73",
+	"pr": "damianvtran/local-operator-ui#2527",
+	"translator_delta": {
+		"agent": "i18n-translator",
+		"model": "openai/gpt-6.3-astra",
+		"session": "dcd0a1739d20",
+		"date": "2026-12-17",
+		"source": "Manager assignment, PR #2527; provenance applies to the five new messages and thirteen new native entries per target, not historical copy."
+	},
+	"instance": "e7e56abbad70-speech-full-es",
+	"locale": "es",
+	"namespace": "ui.common.speech",
+	"status": "passed",
+	"result": "clean-with-findings",
+	"scope": "Fresh independent review of all 32 messages at the reviewed commit (27 unchanged plus 5 added). No inherited verdict. Native copy is separate.",
+	"sha256": {
+		"en": "f8c32d570cd68040acd33f4fd404e2d55de4c49b9bfe176b0173da545c1131d2",
+		"es": "9daab5dda5bde8e88881376b24e644bf46ec75dd7899aa89302e137b209862de"
+	},
+	"context_sha256": "3f1bd212534c9d3cc5f0972ff84b5ef070a8bddd263a301fda1710de78d70827",
+	"inputs": {
+		"source": {
+			"path": "src/i18n/catalogues/en/ui.common.speech.json",
+			"sha256": "f8c32d570cd68040acd33f4fd404e2d55de4c49b9bfe176b0173da545c1131d2"
+		},
+		"context": {
+			"path": "src/i18n/catalogues/en/ui.common.speech.context.json",
+			"sha256": "3f1bd212534c9d3cc5f0972ff84b5ef070a8bddd263a301fda1710de78d70827"
+		},
+		"target": {
+			"path": "src/i18n/catalogues/es/ui.common.speech.json",
+			"sha256": "9daab5dda5bde8e88881376b24e644bf46ec75dd7899aa89302e137b209862de"
+		},
+		"navigation": {
+			"path": "src/i18n/catalogues/es/ui.settings.navigation.json",
+			"sha256": "feab28c39187dd0dc224561cfaf140cfeb3dbbddd0dc5d21382c348007637fc8"
+		},
+		"terminology": {
+			"repo": "damianvtran/local-operator",
+			"path": "i18n/glossary.md",
+			"sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+		},
+		"style": {
+			"repo": "damianvtran/local-operator",
+			"path": "i18n/style-guides/es.md",
+			"sha256": "77b9227213802d14c74d4298d6b346ad842bbf2a5ca3b9d46fc6144430d26c3e"
+		}
+	},
+	"coverage": {
+		"keys": [
+			"ui.common.speech.speak_control.loading_speech_press_again_to_cancel",
+			"ui.common.speech.speak_control.replay_speech",
+			"ui.common.speech.speak_control.speak_aloud",
+			"ui.common.speech.speak_control.stop",
+			"ui.common.speech.speak_control.reading_the_first_characters_the_rest_is_not_read_aloud",
+			"ui.common.speech.control.checking",
+			"ui.common.speech.control.recording_sign_in",
+			"ui.common.speech.control.recording_unknown",
+			"ui.common.speech.control.recording_offline",
+			"ui.common.speech.control.speaking_sign_in",
+			"ui.common.speech.control.speaking_unknown",
+			"ui.common.speech.control.speaking_offline",
+			"ui.common.speech.settings.checking",
+			"ui.common.speech.settings.sign_in",
+			"ui.common.speech.settings.unknown",
+			"ui.common.speech.settings.offline",
+			"ui.common.speech.voice_lock.no_target_speech",
+			"ui.common.speech.voice_lock.insufficient_audio",
+			"ui.common.speech.voice_lock.ignored_background",
+			"ui.common.speech.voice_lock.degraded_warning",
+			"ui.common.speech.voice_lock.error_unavailable",
+			"ui.common.speech.voice_lock.error_unacknowledged",
+			"ui.common.speech.voice_lock.error_personal_auth",
+			"ui.common.speech.voice_lock.error_profile_needed",
+			"ui.common.speech.voice_lock.error_consent_needed",
+			"ui.common.speech.voice_lock.error_unsupported_provider",
+			"ui.common.speech.voice_lock.open_settings",
+			"ui.common.speech.voice_lock.live_out_of_credits",
+			"ui.common.speech.voice_lock.add_credits",
+			"ui.common.speech.voice_lock.live_too_many",
+			"ui.common.speech.voice_lock.live_moved",
+			"ui.common.speech.voice_lock.live_unavailable"
+		],
+		"new_keys": [
+			"ui.common.speech.voice_lock.live_out_of_credits",
+			"ui.common.speech.voice_lock.add_credits",
+			"ui.common.speech.voice_lock.live_too_many",
+			"ui.common.speech.voice_lock.live_moved",
+			"ui.common.speech.voice_lock.live_unavailable"
+		],
+		"semantic_checks": [
+			"Playback, replay, stop, cancellation and partial reading; checked the formatted count at the speak-control call site.",
+			"Recording and speech gated separately. Unknown credentials, offline states and the two provider remedies remain distinct.",
+			"Insufficient audio vs background vs successful filtering; opt-in unfiltered warning vs fail-closed refusal. Personal login, calibration and current privacy consent retain their remedies.",
+			"Live endings: exhausted credits plus Account CTA, two concurrent windows/devices, neutral handoff, verification failure with retry and no upload/non-send promise."
+		],
+		"locale_note": "Tú, infinitive CTA, ajustes/dispositivo. Se desactivó and dejó de escuchar preserve the closed microphone; otra ventana and dos distinguish handoff from the limit. The unavailable notice makes no transport claim.",
+		"speech_voicing_label": "Voz del asistente"
+	},
+	"verification": {
+		"method": "Measurements and review notes, not an execution transcript. Source JSON parsed with duplicate rejection, exact context/key parity and literal-token comparison. Node 24.22.1 loaded the tracked TS runtime without building the app.",
+		"runtime": "src/i18n/messages.ts translate and translateRaw against bundledCatalogues; all 32 keys matched their target, no English or key fallback. Rejected missing argument and missing key via key fallback.",
+		"format_pairs": 37,
+		"count_samples": [
+			0,
+			1,
+			2,
+			5,
+			21,
+			1234567
+		],
+		"formatted_example": "Leyendo los primeros 1.234.567 caracteres. El resto no se lee en voz alta.",
+		"icu": "@formatjs/icu-messageformat-parser: one simple string argument {tolocalestring}; zero plural/select, tags or rich markup in this namespace.",
+		"bidi_controls_in_storage": 0,
+		"protected_names_and_command": "Voice Lock, Radient, Local Operator and /login radient retained. The provider and speech settings labels match the local sidebar.",
+		"fit": {
+			"method": "No sidecar maxCells/maxChars. Rich cell_len for compact copy; AppKit estimates, not Chromium frames, for the 356px Sonner toast (13 medium title; non-shrinking 12 medium action + 16 total padding). Body wraps, including overflow-wrap:anywhere.",
+			"cells": {
+				"ui.common.speech.voice_lock.no_target_speech": 28,
+				"ui.common.speech.voice_lock.insufficient_audio": 36,
+				"ui.common.speech.voice_lock.ignored_background": 21,
+				"ui.common.speech.voice_lock.degraded_warning": 45,
+				"ui.common.speech.voice_lock.open_settings": 21,
+				"ui.common.speech.voice_lock.add_credits": 15
+			},
+			"estimated_action_including_padding": {
+				"ui.common.speech.voice_lock.open_settings": 142.7,
+				"ui.common.speech.voice_lock.add_credits": 104.42
+			}
+		},
+		"repo_checks_exit_zero": [
+			"scripts/i18n/generate.mjs",
+			"scripts/i18n/check-duplicates.mjs",
+			"scripts/i18n/context-parity.mjs",
+			"scripts/i18n/check-coverage.mjs",
+			"scripts/i18n/check-strings.mjs",
+			"scripts/i18n/check-added-strings.mjs"
+		]
+	},
+	"findings": [
+		{
+			"id": "ES-01",
+			"locale": "es",
+			"key": "ui.common.speech.settings.unknown",
+			"severity": "MINOR",
+			"current": "Aún no se puede leer nada en voz alta. Para activarla, inicia sesión en Radient o guarda una clave de proveedor",
+			"problem": "The feminine object in «Para activarla» has no explicit feature noun in the previous sentence. Both remedies are still clear.",
+			"replacement": "La lectura en voz alta aún no está disponible. Para activarla, inicia sesión en Radient o guarda una clave de proveedor",
+			"disposition": "pre-existing; nonblocking follow-up"
+		}
+	],
+	"native_coverage_record": "i18n/audits/evidence/mul/native.voice_lock/e7e56abbad70/record.json"
+}
