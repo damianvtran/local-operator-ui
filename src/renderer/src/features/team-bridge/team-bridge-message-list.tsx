@@ -300,6 +300,7 @@ export type TeamBridgeMessageEditContext = {
 };
 
 type TeamBridgeMessageListProps = {
+	external?: boolean;
 	messages: readonly TeamBridgeMessage[];
 	/** Only the thread's reply list may opt into recovery presentation. */
 	threadRoot?: TeamBridgeMessage | null;
@@ -389,6 +390,7 @@ type TeamBridgeMessageListProps = {
 };
 
 const TeamBridgeMessageListImpl: FC<TeamBridgeMessageListProps> = ({
+	external,
 	messages,
 	threadRoot,
 	labelFor,
@@ -577,6 +579,7 @@ const TeamBridgeMessageListImpl: FC<TeamBridgeMessageListProps> = ({
 					local={row.local}
 					delivery={row.delivery}
 					message={item.message}
+					external={external}
 					threadRoot={threadRoot}
 					/* The divider restarts the run: the first message under "N new
 							 messages" always shows its author, as Slack and Discord do
@@ -1057,6 +1060,7 @@ type ReactionContext = {
  * render under another after a switch.
  */
 const MessageRow: FC<{
+	external?: boolean;
 	message: TeamBridgeMessage;
 	threadRoot?: TeamBridgeMessage | null;
 	continuation: boolean;
@@ -1139,6 +1143,7 @@ const ReactableMessageRow: FC<
 };
 
 type MessageRowProps = {
+	external?: boolean;
 	message: TeamBridgeMessage;
 	threadRoot?: TeamBridgeMessage | null;
 	continuation: boolean;
@@ -1171,6 +1176,7 @@ type MessageRowProps = {
 };
 
 const MessageRowView: FC<MessageRowProps> = ({
+	external,
 	message,
 	threadRoot,
 	continuation,
@@ -1771,12 +1777,21 @@ const MessageRowView: FC<MessageRowProps> = ({
 				)}
 				{/* Vault credential pills come ONLY from structured `vault_items` refs,
 				    never from the body (VAULT.md §10.1). Absent = zero extra nodes. */}
-				{message.vault_items && message.vault_items.length > 0 && (
-					<TeamBridgeVaultPills
-						items={message.vault_items}
-						accountId={accountId}
-					/>
-				)}
+				{message.vault_items &&
+					message.vault_items.length > 0 &&
+					// A stale or malformed external projection must not trigger even a
+					// metadata lookup. Reauthorize on Team and viewer changes.
+					(!external && accountId && tenantId ? (
+						<TeamBridgeVaultPills
+							key={tenantId}
+							items={message.vault_items}
+							accountId={accountId}
+						/>
+					) : (
+						<p className="text-meta text-ink-muted">
+							{t("ui.teamBridge.vault.pill.not_found")}
+						</p>
+					))}
 				{decoration?.attachments}
 				{reactions && <TeamBridgeReactionChips state={reactions} />}
 				{/* A FAILED SEND STAYS WHERE IT WAS TYPED (operator ask: "the text must not

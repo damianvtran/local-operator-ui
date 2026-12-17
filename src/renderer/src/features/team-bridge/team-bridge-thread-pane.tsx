@@ -136,6 +136,8 @@ export type ThreadPaneProps = {
 	};
 	recordingProbe?: TeamBridgeRecordingProbe;
 	readOnly?: boolean;
+	/** External channels accept ordinary replies, but the hub refuses Vault refs. */
+	external?: boolean;
 	/*
 	 * Images in a reply: the SAME staging hook and chips as the channel
 	 * composer (one lifecycle, not two). The thread always has a conversation,
@@ -234,6 +236,7 @@ function TeamBridgeThreadPaneBody({
 	scheduleScope,
 	recordingProbe,
 	readOnly = false,
+	external = false,
 	hasMore = false,
 	loadingMore = false,
 	onMore,
@@ -365,6 +368,7 @@ function TeamBridgeThreadPaneBody({
 				{root && rootMessages && (
 					<TeamBridgeMessageList
 						messages={rootMessages}
+						external={external}
 						/* ITS OWN STREAM (review round 1, A2). Without a key this list
 						   defaulted to the TIMELINE's, and because the pane is keyed per
 						   root, closing a thread unmounted the list and suspended the
@@ -446,6 +450,7 @@ function TeamBridgeThreadPaneBody({
 					) : (
 						<TeamBridgeMessageList
 							messages={replies}
+							external={external}
 							threadRoot={threadRootForReplies}
 							arrivalKey={teamBridgeArrivalStreamKey(
 								tenantId,
@@ -489,6 +494,7 @@ function TeamBridgeThreadPaneBody({
 				onSendPin={scroll.pin}
 				state={state}
 				readOnly={readOnly}
+				external={external}
 				rootId={root?.id}
 				tenantId={tenantId}
 				conversationId={conversationId}
@@ -512,6 +518,7 @@ type ThreadComposerProps = {
 	onSendPin: () => void;
 	state: ThreadPaneProps["state"];
 	readOnly: boolean;
+	external: boolean;
 	rootId: string | undefined;
 	tenantId?: string;
 	conversationId?: string;
@@ -537,6 +544,7 @@ const TeamBridgeThreadComposer = memo(function TeamBridgeThreadComposer({
 	onSendPin,
 	state,
 	readOnly,
+	external,
 	rootId,
 	tenantId,
 	conversationId,
@@ -616,6 +624,7 @@ const TeamBridgeThreadComposer = memo(function TeamBridgeThreadComposer({
 		capability: filesCapability,
 	});
 	const vaultItems = useTeamBridgeVaultItems({
+		enabled: !external,
 		scopeKey: `${rootId ?? ""}`,
 		accountId,
 		tenantId,
@@ -822,6 +831,9 @@ const TeamBridgeThreadComposer = memo(function TeamBridgeThreadComposer({
 			const fileIds = files.chips.length
 				? await files.stageInto(conversationId ?? "", tenantId)
 				: [];
+			// File staging can outlive the room, viewer or sharing eligibility.
+			// Never dispatch its captured Vault refs after that boundary changes.
+			if (vaultReceipt.refs.length && !vaultItems.isCurrent()) return;
 			if (ids.length + fileIds.length > 10)
 				throw new Error("Too many attachments");
 			await onSend(
@@ -986,15 +998,18 @@ const TeamBridgeThreadComposer = memo(function TeamBridgeThreadComposer({
 								files={files}
 								disabled={blocked}
 							/>
-							<TeamBridgeVaultSharePicker
-								context={{ tenantId, accountId }}
-								disabled={blocked}
-								atLimit={vaultItems.atLimit}
-								isStaged={vaultItems.has}
-								onSelectItem={(item) => {
-									vaultItems.add(item);
-								}}
-							/>
+							{!external && (
+								<TeamBridgeVaultSharePicker
+									key={vaultItems.pickerKey}
+									context={{ tenantId, accountId }}
+									disabled={blocked}
+									atLimit={vaultItems.atLimit}
+									isStaged={vaultItems.has}
+									onSelectItem={(item) => {
+										vaultItems.add(item);
+									}}
+								/>
+							)}
 							{onSchedule && (
 								<Button
 									ref={clock}
@@ -1065,6 +1080,7 @@ const TeamBridgeThreadComposer = memo(function TeamBridgeThreadComposer({
  */
 export type ThreadPaneMountProps = {
 	target: ThreadTarget;
+	external: boolean;
 	initialRoot?: TeamBridgeMessage;
 	readOnly: boolean;
 	labelFor: ThreadPaneProps["labelFor"];
@@ -1094,6 +1110,7 @@ export function TeamBridgeThreadPane(props: ThreadPaneMountProps) {
 function TeamBridgeThreadPaneMount({
 	target,
 	initialRoot,
+	external,
 	readOnly,
 	labelFor,
 	profileFor,
@@ -1324,6 +1341,7 @@ function TeamBridgeThreadPaneMount({
 			attachmentCapability={attachmentCapability}
 			filesCapability={filesCapability}
 			readOnly={readOnly}
+			external={external}
 			typingTarget={typingTarget}
 			typingLineRootId={typingEnabled ? rootId : null}
 			hasMore={query.hasNextPage}

@@ -49,6 +49,8 @@ export function vaultItemKey(vaultId: string, itemId: string): string {
  */
 export function useTeamBridgeVaultItems(args: {
 	scopeKey: string;
+	/** Losing share eligibility invalidates staged refs even if the room ID stays put. */
+	enabled?: boolean;
 	accountId?: string;
 	tenantId?: string;
 	conversationId?: string | null;
@@ -56,6 +58,7 @@ export function useTeamBridgeVaultItems(args: {
 	const [, render] = useReducer((n: number) => n + 1, 0);
 	const scope = JSON.stringify([
 		args.scopeKey,
+		args.enabled ?? true,
 		args.accountId,
 		args.tenantId,
 		args.conversationId,
@@ -89,7 +92,8 @@ export function useTeamBridgeVaultItems(args: {
 			kind?: VaultItemKind;
 			last4?: string | null;
 		}): boolean => {
-			if (live.current !== owner || !owner.active) return false;
+			if (args.enabled === false || live.current !== owner || !owner.active)
+				return false;
 			if (
 				!VAULT_ID_RE.test(entry.vault_id) ||
 				!VAULT_ITEM_ID_RE.test(entry.item_id)
@@ -122,7 +126,7 @@ export function useTeamBridgeVaultItems(args: {
 			render();
 			return true;
 		},
-		[owner],
+		[args.enabled, owner],
 	);
 
 	const remove = useCallback(
@@ -183,6 +187,9 @@ export function useTeamBridgeVaultItems(args: {
 	}, [owner, removeKeys]);
 
 	return {
+		// The picker must not stay open and apply an old selection to the new room.
+		pickerKey: scope,
+		isCurrent: () => live.current === owner && owner.active,
 		items: owner.items,
 		count: owner.items.length,
 		atLimit: owner.items.length >= TEAM_BRIDGE_MAX_VAULT_ITEMS,

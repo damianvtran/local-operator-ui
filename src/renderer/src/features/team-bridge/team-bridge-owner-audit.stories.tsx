@@ -871,6 +871,7 @@ function QueryMemberThreadSurface({ tenantId }: { tenantId: string }) {
 			>
 				{open && (
 					<TeamBridgeThreadPane
+						external={false}
 						key={`${tenantId}:${dm.id}`}
 						accountId={OWNER}
 						target={{
