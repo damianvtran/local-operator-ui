@@ -39,7 +39,6 @@
 
 import { useSettingsDialogStore } from "@features/settings/settings-dialog-store";
 import { Button } from "@shared/components/ui";
-import { radientAuthoritySnapshot } from "@shared/hooks/radient-account-authority";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { useQueryClient } from "@tanstack/react-query";
@@ -66,6 +65,7 @@ import {
 import {
 	guardKeys,
 	useGuardAnswer,
+	useGuardNoticeContext,
 	useGuardPrompts,
 	useGuardStatus,
 } from "./guard-hooks";
@@ -210,10 +210,11 @@ export const GuardPromptEntries: FC = () => {
 	useI18nLocale();
 	const client = useQueryClient();
 	const prompts = useGuardPrompts();
-	const status = useGuardStatus();
-	const answer = useGuardAnswer();
 	// Localized views also change when the language changes without a new poll.
 	const views = guardWaitingViews(prompts.data ?? []);
+	const { enabled, scope, offers } = useGuardNoticeContext(views);
+	const status = useGuardStatus({ scope });
+	const answer = useGuardAnswer();
 	const computer = sanitizeOrgName(status.data?.this_computer ?? "");
 	// Only a press on the in-app Review button can supply this intent. Resolve
 	// it once on Settings mount, never in response to a poll. A changed account
@@ -222,20 +223,20 @@ export const GuardPromptEntries: FC = () => {
 		const target = useSettingsDialogStore.getState().request?.guardReview;
 		if (
 			!target ||
-			target.authority !== radientAuthoritySnapshot(client) ||
+			// A disabled query retains success. Recheck both live capability
+			// gates and the exact confirmation scope at lazy mount.
+			!enabled ||
+			!scope ||
+			target.scope !== scope ||
 			!prompts.isSuccess ||
 			!status.isSuccess
 		)
 			return null;
-		const view = views.find(
+		const view = offers.find(
 			(item) =>
 				item.approvalId === target.approvalId && item.tenant === target.tenant,
 		);
-		return view &&
-			!view.optional &&
-			view.shareRequest &&
-			!guardCardExpired(view.expiresAt, Date.now()) &&
-			isPendingGuardOffer(view, status.data)
+		return view && isPendingGuardOffer(view, status.data)
 			? { view, phase: "idle" }
 			: null;
 	});

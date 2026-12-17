@@ -32,6 +32,7 @@ import {
 	desktopFeatureEnabled,
 	useDesktopCapabilities,
 } from "@shared/api/local-operator/desktop-hooks";
+import { useObservedRadientAuthority } from "@shared/hooks/radient-account-authority";
 import {
 	useMutation,
 	useQueries,
@@ -47,6 +48,7 @@ import {
 	guardAcceptOutcome,
 	guardApplyOutcome,
 	guardApplyRefusal,
+	guardCardExpired,
 } from "../../../../shared/guard-consent";
 import {
 	type GuardNonTeamCard,
@@ -76,7 +78,7 @@ import {
 	meshApprovalKeys,
 	readApprovalRows,
 } from "../mesh/mesh-approvals";
-import { guardWaitingViews } from "./guard-prompt-model";
+import { type GuardPromptView, guardWaitingViews } from "./guard-prompt-model";
 
 export const guardKeys = {
 	status: ["desktop", "guard", "status"] as const,
@@ -134,16 +136,58 @@ export function useGuardWaitingCount(): number {
 	return guardWaitingViews(prompts.data ?? []).length;
 }
 
+/** A confirmation belongs to the credential epoch and the signable base offers
+ * at read START. A React remount alone can join an older in-flight request.
+ * Use the same identity in the shell and lazy Settings, independent of locale,
+ * dismissals and unchanged polls. The two digests bind even a reused row id. */
+export function useGuardNoticeContext(views: GuardPromptView[]) {
+	const { accountId, token } = useObservedRadientAuthority();
+	const capabilities = useDesktopCapabilities();
+	const enabled =
+		capabilities.isSuccess &&
+		desktopFeatureEnabled(capabilities.data, "guard") &&
+		desktopFeatureEnabled(capabilities.data, "approvals");
+	const now = Date.now();
+	const offers = views.filter(
+		(view) =>
+			!view.optional &&
+			view.shareRequest &&
+			!guardCardExpired(view.expiresAt, now),
+	);
+	const scope =
+		accountId && offers.length
+			? JSON.stringify([
+					token,
+					offers.map(({ tenant, shareRequest, expiresAt }) => [
+						tenant,
+						shareRequest,
+						expiresAt,
+					]),
+				])
+			: undefined;
+	return { accountId, enabled, offers, scope };
+}
+
 export function useGuardStatus({
 	poll = true,
 	refreshOnMount = false,
-}: { poll?: boolean; refreshOnMount?: boolean } = {}) {
+	scope,
+}: { poll?: boolean; refreshOnMount?: boolean; scope?: string } = {}) {
 	const enabled = useGuardRoutes();
 	return useQuery<GuardStatus | null>({
-		queryKey: guardKeys.status,
+		// Prefix invalidations still reach every active status observer. An old
+		// account or offer cannot supply the new observer's value, even if some
+		// other surface is still observing the old key.
+		queryKey: scope ? [...guardKeys.status, scope] : guardKeys.status,
 		enabled,
-		queryFn: async () =>
-			guardStatus(await desktopResult<unknown>({ op: "guard.status" })),
+		queryFn: async (context) => {
+			// IPC cannot be recalled. Subscribe to cancellation for scoped reads
+			// so the last observer leaving also discards the late completion.
+			const signal = scope ? context.signal : undefined;
+			const result = await desktopResult<unknown>({ op: "guard.status" });
+			signal?.throwIfAborted();
+			return guardStatus(result);
+		},
 		// A newly arrived offer must not rely on status cached for an old
 		// account or a previous offer. This is a local read, not another timer.
 		refetchOnMount: refreshOnMount ? "always" : true,
