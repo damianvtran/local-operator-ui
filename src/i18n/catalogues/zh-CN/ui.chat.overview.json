@@ -52,7 +52,7 @@
 	"ui.chat.overview.mcp_cold": "MCP · 已配置{count, number}个",
 	"ui.chat.overview.mcp_issues": "MCP · {count, plural, other {#个问题}}",
 	"ui.chat.overview.console_live": "运行中",
-	"ui.chat.overview.console_unseen": "新输出",
+	"ui.chat.overview.console_unseen": "命令或进程已结束。打开控制台查看结果。",
 	"ui.chat.overview.browser_waiting": "{count, plural, other {#项审批待处理}}",
 	"ui.chat.overview.open_pr": "打开{title}的代码审查",
 	"ui.chat.overview.open_file": "打开{name}",

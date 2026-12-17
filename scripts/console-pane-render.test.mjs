@@ -165,6 +165,10 @@ const bundle = await build({
 			// flow under test is the flow the header drives rather than a prop the
 			// harness invents.
 			'export { useUiPreferencesStore } from "./src/renderer/src/shared/store/ui-preferences-store";',
+			'export { OverviewQuickLinks } from "./src/renderer/src/features/chat/components/overview/overview-quick-links";',
+			'export { RightCanvasTabStrip } from "./src/renderer/src/features/chat/components/canvas/right-canvas-tab-strip";',
+			'export { useConsoleAttention } from "./src/renderer/src/features/console/hooks/use-console-attention";',
+			'export { CONSOLE_CANVAS_TAB, useCanvasStore } from "./src/renderer/src/shared/store/canvas-store";',
 			// The pending owner itself, so the draft tests file their open against the
 			// same constant the header files it with rather than a string typed here.
 			'export { DRAFT_CONSOLE_OWNER } from "./src/shared/console-owner";',
@@ -184,7 +188,7 @@ const bundle = await build({
 	write: false,
 	tsconfig: "./tsconfig.app.json",
 	logLevel: "silent",
-	define: { "process.env.NODE_ENV": '"test"' },
+	define: { "process.env.NODE_ENV": '"test"', "import.meta.env": "{}" },
 	alias: {
 		"@xterm/xterm": "./scripts/console-xterm-stub.ts",
 		"@xterm/addon-unicode11": "./scripts/console-addon-unicode11-stub.ts",
@@ -1942,7 +1946,7 @@ test("a create's round trip shows its pending cue beside existing history (U5)",
 	}
 });
 
-test("a hidden completion's mark survives the open's fallback display until its row is looked at (Q-2)", async () => {
+test("a hidden completion's mark survives an explicit + until its row is looked at (Q-2)", async () => {
 	resetIntent();
 	const ended = surfaceRow("con:1:ended", {
 		running: false,
@@ -1974,7 +1978,9 @@ test("a hidden completion's mark survives the open's fallback display until its 
 	const { root, container } = await mountPane();
 	try {
 		await waitFor(() => ENDED_NOTICE.test(container.textContent ?? ""));
-		pressOpenConsole();
+		await press(
+			container.querySelector('[data-tour-tag="console-new-surface"]'),
+		);
 		// While the create runs, the pane's fallback display is the ended row. The
 		// mark must NOT be consumed by that transient paint.
 		await settle(80);
@@ -2001,6 +2007,337 @@ test("a hidden completion's mark survives the open's fallback display until its 
 		harness.useUiPreferencesStore.setState({ consoleUnseen: [] });
 		root.unmount();
 		container.remove();
+	}
+});
+
+test("opening an unread result lands on ended history without spawning or clearing before focus", async () => {
+	resetIntent();
+	const store = harness.useUiPreferencesStore;
+	const ended = surfaceRow("con:1:unread", { running: false, exit_code: 7 });
+	const { calls } = installBridge({ surfaces: [ended] });
+	const realHasFocus = document.hasFocus;
+	document.hasFocus = () => false;
+	store.getState().markConsoleUnseen(SESSION, ended.surface);
+	pressOpenConsole();
+	const { root, container } = await mountPane();
+	try {
+		await waitFor(() => store.getState().consoleOpenIntent === null);
+		assert.equal(calls.create, 0);
+		assert.match(container.textContent, ENDED_NOTICE);
+		await waitFor(() => calls.state > 1);
+		assert.equal(store.getState().consoleUnseen.length, 1);
+		document.hasFocus = () => true;
+		window.dispatchEvent(new window.Event("focus"));
+		await waitFor(() => store.getState().consoleUnseen.length === 0);
+	} finally {
+		document.hasFocus = realHasFocus;
+		root.unmount();
+		container.remove();
+		store.setState({ consoleUnseen: [] });
+	}
+});
+
+test("an already mounted pane follows one open to the newest surviving result, not new marks or a live sibling", async () => {
+	resetIntent();
+	const store = harness.useUiPreferencesStore;
+	const live = surfaceRow("con:1:live", { last_activity: 900 });
+	const older = surfaceRow("con:2:old", { running: false, last_activity: 500 });
+	const result = surfaceRow("con:3:result", {
+		running: false,
+		last_activity: 2,
+	});
+	const foreign = surfaceRow("con:4:foreign", { session_id: "other" });
+	const bridge = installBridge({ surfaces: [live, older] });
+	store.getState().setConsoleActiveSurface(live.surface);
+	const { root, container } = await mountPane();
+	const selected = () =>
+		container.querySelector('[aria-selected="true"]')?.closest("[data-surface]")
+			?.dataset.surface;
+	try {
+		await waitFor(() => selected() === live.surface);
+		// The root watcher can observe the completion before the pane refetches.
+		bridge.setListing([live, older, result, foreign]);
+		store.setState({
+			consoleUnseen: [
+				{ sessionId: SESSION, surface: older.surface, at: 20 },
+				{ sessionId: SESSION, surface: result.surface, at: 40 },
+				{ sessionId: SESSION, surface: "con:gone", at: 60 },
+				{ sessionId: "other", surface: foreign.surface, at: 80 },
+			],
+		});
+		await settle();
+		assert.equal(selected(), live.surface);
+		pressOpenConsole();
+		await waitFor(() => store.getState().consoleOpenIntent === null);
+		assert.equal(selected(), result.surface);
+		assert.match(container.textContent, ENDED_NOTICE);
+		assert.equal(bridge.calls.create, 0);
+		await press(
+			container.querySelector(`[data-surface="${live.surface}"] [role="tab"]`),
+		);
+		store.getState().markConsoleUnseen(SESSION, older.surface);
+		await settle();
+		assert.equal(selected(), live.surface);
+		pressOpenConsole();
+		await waitFor(() => store.getState().consoleOpenIntent === null);
+		assert.equal(selected(), older.surface);
+		assert.ok(
+			store.getState().consoleUnseen.some((mark) => mark.sessionId === "other"),
+		);
+	} finally {
+		root.unmount();
+		container.remove();
+		store.setState({ consoleUnseen: [] });
+	}
+});
+
+test("a later + wins over an unread click and its delayed listing", async () => {
+	resetIntent();
+	const store = harness.useUiPreferencesStore;
+	const live = surfaceRow("con:1:existing");
+	const result = surfaceRow("con:2:finished", { running: false });
+	const fresh = surfaceRow("con:3:new");
+	const { calls } = installBridge({
+		surfaces: [live, result],
+		create: async ({ setListing }) => {
+			setListing([live, result, fresh]);
+			return { surface: fresh.surface };
+		},
+	});
+	store.getState().setConsoleActiveSurface(live.surface);
+	const { root, container } = await mountPane();
+	const delayed = Promise.withResolvers();
+	try {
+		await waitFor(() => calls.state > 1);
+		const state = window.api.console.state;
+		window.api.console.state = () => {
+			window.api.console.state = state;
+			return delayed.promise;
+		};
+		store.getState().markConsoleUnseen(SESSION, result.surface);
+		pressOpenConsole();
+		await waitFor(() => window.api.console.state === state);
+		await press(
+			container.querySelector('[data-tour-tag="console-new-surface"]'),
+		);
+		await waitFor(() =>
+			container.querySelector(`[data-surface="${fresh.surface}"]`),
+		);
+		delayed.resolve({ available: true, surfaces: [live, result] });
+		await settle();
+		assert.equal(calls.create, 1);
+		assert.equal(store.getState().consoleOpenIntent, null);
+		assert.equal(store.getState().consoleActiveSurface, fresh.surface);
+		assert.equal(store.getState().consoleUnseen[0].surface, result.surface);
+	} finally {
+		delayed.resolve({ available: true, surfaces: [] });
+		root.unmount();
+		container.remove();
+		store.setState({ consoleUnseen: [] });
+	}
+});
+
+test("a result removed during open cannot authorize a background create", async () => {
+	resetIntent();
+	const store = harness.useUiPreferencesStore;
+	const { calls } = installBridge();
+	store.getState().markConsoleUnseen(SESSION, "con:removed");
+	pressOpenConsole();
+	store.getState().clearConsoleUnseen("con:removed");
+	const { root, container } = await mountPane();
+	try {
+		await waitFor(() => store.getState().consoleOpenIntent === null);
+		assert.equal(calls.create, 0);
+	} finally {
+		root.unmount();
+		container.remove();
+	}
+});
+
+const pointer = (button, type) =>
+	button.dispatchEvent(
+		new window.MouseEvent(type, { bubbles: true, button: 0, detail: 1 }),
+	);
+
+for (const entry of ["overview", "tab"]) {
+	test(`a marked ${entry} press stays read-only when cleanup wins before release`, async () => {
+		resetIntent();
+		const store = harness.useUiPreferencesStore;
+		const canvas = harness.useCanvasStore;
+		const tab = harness.CONSOLE_CANVAS_TAB;
+		const { conversations } = canvas.getState();
+		const bridge = installBridge({ surfaces: [surfaceRow("con:1:cleanup")] });
+		const root = harness.createRoot(document.getElementById("root"));
+		const selector =
+			entry === "overview"
+				? '[data-overview-quick-link="console"]'
+				: '[role="tab"]';
+		function Watcher({ owner }) {
+			harness.useConsoleAttention();
+			return harness.createElement(
+				entry === "overview"
+					? harness.OverviewQuickLinks
+					: harness.RightCanvasTabStrip,
+				{
+					conversationId: owner,
+					sessionId: owner,
+					consoleOwner: owner,
+					tabs: [tab],
+					activeTabId: tab.id,
+					canvasFileCount: 0,
+					codeTotal: 0,
+					onOpenConsole: (pressedUnread) => {
+						canvas.getState().openCanvasTab(owner, tab);
+						store.getState().requestConsoleOpen(owner, pressedUnread);
+					},
+				},
+			);
+		}
+		let pane;
+		try {
+			canvas.getState().openCanvasTab(SESSION, tab);
+			store.getState().setConsoleLiveSurface(SESSION, 3);
+			root.render(harness.createElement(Watcher, { owner: SESSION }));
+			assert.ok(
+				await waitFor(
+					() => bridge.calls.state > 0 && document.querySelector(selector),
+				),
+			);
+			const button = document.querySelector(selector);
+			const marked = () => button.hasAttribute("aria-label");
+			bridge.setListing([
+				surfaceRow("con:1:cleanup", { running: false, exit_code: 1 }),
+			]);
+			bridge.fireStateChanged();
+			assert.ok(await waitFor(marked));
+			if (entry === "overview") {
+				const running = button.querySelector("[title]").title;
+				assert.ok(running);
+				assert.ok(button.getAttribute("aria-label").includes(`3 ${running}`));
+				assert.ok(button.getAttribute("aria-label").includes(button.title));
+			}
+			pointer(button, "pointerdown");
+			pointer(button, "mousedown");
+			bridge.setListing([]);
+			bridge.fireStateChanged();
+			assert.ok(await waitFor(() => !marked()));
+			assert.equal(document.querySelector(selector), button);
+			pointer(button, "pointerup");
+			pointer(button, "mouseup");
+			pointer(button, "click");
+			assert.equal(store.getState().consoleOpenIntent, SESSION);
+			assert.deepEqual(store.getState().consoleOpenUnseen, []);
+			pane = await mountPane();
+			assert.ok(
+				await waitFor(() => store.getState().consoleOpenIntent === null),
+			);
+			assert.equal(bridge.calls.create, 0);
+		} finally {
+			pane?.root.unmount();
+			pane?.container.remove();
+			root.unmount();
+			canvas.setState({ conversations });
+			store.setState({ consoleUnseen: [], consoleLiveSurface: null });
+			resetIntent();
+		}
+	});
+}
+
+test("the watcher prunes disappeared and reassigned results, not unavailable reads or another owner's surviving result", async () => {
+	const store = harness.useUiPreferencesStore;
+	const shell = surfaceRow("con:1:shell");
+	const other = surfaceRow("con:2:other", { session_id: "other" });
+	const bridge = installBridge({ surfaces: [shell, other] });
+	const container = document.createElement("div");
+	const root = harness.createRoot(container);
+	function Watcher() {
+		harness.useConsoleAttention();
+		return null;
+	}
+	const marks = () =>
+		store.getState().consoleUnseen.map((mark) => mark.surface);
+	store.getState().markConsoleUnseen(SESSION, "con:gone-before-mount");
+	root.render(harness.createElement(Watcher));
+	try {
+		await waitFor(() => marks().length === 0);
+		const step = async (rows) => {
+			bridge.setListing(rows);
+			const reads = bridge.calls.state;
+			bridge.fireStateChanged();
+			await waitFor(() => bridge.calls.state > reads);
+			await settle();
+		};
+		await step([
+			{ ...shell, last_mark: { kind: "prompt-start", offset: 1 } },
+			other,
+		]);
+		assert.deepEqual(marks(), []);
+		// One coalesced read: the shell finished first but printed a prompt
+		// after the sibling exited. Neither activity nor registry order wins.
+		const finished = {
+			...shell,
+			last_activity: 42,
+			completion_order: 1,
+			last_mark: { kind: "command-finished", offset: 2 },
+		};
+		const exited = {
+			...other,
+			running: false,
+			exit_code: 1,
+			last_activity: 40,
+			completion_order: 2,
+		};
+		await step([exited, finished]);
+		assert.deepEqual(marks(), [shell.surface, other.surface]);
+		const state = window.api.console.state;
+		window.api.console.state = async () => ({ available: false, surfaces: [] });
+		bridge.fireStateChanged();
+		await settle();
+		window.api.console.state = state;
+		assert.deepEqual(marks(), [shell.surface, other.surface]);
+		await step([exited]);
+		assert.deepEqual(marks(), [other.surface]);
+		await step([{ ...exited, session_id: SESSION }]);
+		assert.deepEqual(marks(), []);
+	} finally {
+		root.unmount();
+		store.setState({ consoleUnseen: [] });
+	}
+});
+
+test("the focused displayed surface does not relight when the user leaves before the exit read returns", async () => {
+	const store = harness.useUiPreferencesStore;
+	const live = surfaceRow("con:1:focused");
+	const bridge = installBridge({ surfaces: [live] });
+	const realHasFocus = document.hasFocus;
+	const root = harness.createRoot(document.createElement("div"));
+	const canvas = harness.useCanvasStore;
+	const { isRightCanvasOpen, rightSlotKey } = store.getState();
+	const { conversations } = canvas.getState();
+	function Watcher() {
+		harness.useConsoleAttention();
+		return null;
+	}
+	try {
+		document.hasFocus = () => true;
+		store.setState({ isRightCanvasOpen: true, rightSlotKey: SESSION });
+		canvas.getState().openCanvasTab(SESSION, harness.CONSOLE_CANVAS_TAB);
+		await window.api.console.openPane(live.surface);
+		root.render(harness.createElement(Watcher));
+		await waitFor(() => bridge.calls.state > 0);
+		bridge.setListing([{ ...live, running: false, exit_code: 0 }]);
+		bridge.fireStateChanged();
+		store.setState({ isRightCanvasOpen: false });
+		await window.api.console.closePane();
+		bridge.fireStateChanged();
+		await waitFor(() => bridge.calls.state >= 3);
+		await settle();
+		assert.deepEqual(store.getState().consoleUnseen, []);
+	} finally {
+		root.unmount();
+		document.hasFocus = realHasFocus;
+		canvas.setState({ conversations });
+		store.setState({ isRightCanvasOpen, rightSlotKey, consoleUnseen: [] });
 	}
 });
 

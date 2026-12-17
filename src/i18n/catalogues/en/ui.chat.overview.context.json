@@ -234,8 +234,9 @@
 		"tone": "single word status"
 	},
 	"ui.chat.overview.console_unseen": {
-		"role": "accessible status label when Console has unseen completed output",
-		"tone": "short status"
+		"role": "Tooltip and accessible description for the unread result indicator on Console entry points, including the Overview quick link and the Console tab.",
+		"tone": "Neutral status followed by a direct instruction.",
+		"note": "Use the localized Console label. A command or process has finished, possibly without output. Do not imply success, failure or new text."
 	},
 	"ui.chat.overview.browser_waiting": {
 		"role": "accessible status label when Browser has pending approval requests",

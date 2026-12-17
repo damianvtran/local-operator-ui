@@ -8,7 +8,13 @@ import {
 	consoleBlipPulsing,
 	useUiPreferencesStore,
 } from "@shared/store/ui-preferences-store";
-import { useEffect, useRef, useState } from "react";
+import {
+	type KeyboardEvent,
+	type PointerEvent,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 import {
 	type ConsoleSurface,
 	readConsoleSnapshot,
@@ -18,8 +24,8 @@ import {
  * The blip: a surface finished something while the user was not looking at it.
  *
  * Design: `docs/design/ui-console-tab.md` 12.1 (the ladder: a process exit, and an
- * OSC 133 command mark), 12.2 (what the mark is, when it clears, and why it
- * survives a switch and a relaunch), 12.4 ("`console-state` exposes the attention
+ * OSC 133 command mark), 12.2 (what the mark is and when it clears),
+ * 12.4 ("`console-state` exposes the attention
  * mark as data, so an e2e cell asserts the blip while notifications are off").
  *
  * WHY THIS IS AT THE APP'S ROOT AND NOT IN THE PANE. A completion that arrives
@@ -48,19 +54,17 @@ import {
  * was not there for.
  */
 export const useConsoleAttention = (): void => {
-	const mark = useUiPreferencesStore((state) => state.markConsoleUnseen);
-	/** The last completion-relevant reading per surface. A ref rather than state:
-	 * nothing renders from it, and a re-render per read would be the whole app
-	 * committing on every console event. */
-	const readings = useRef<Map<string, Reading>>(new Map());
-	const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
 	useEffect(() => {
 		const api = window.api?.console;
 		if (!api) return;
 		let alive = true;
-
+		const seen = new Map<string, Reading>();
 		const read = async () => {
+			// Sample visibility with the request. Closing a focused console before
+			// its reply comes back must not make the exit just seen unread again.
+			const preferences = useUiPreferencesStore.getState();
+			const conversations = useCanvasStore.getState().conversations;
+			const focused = preferences.isRightCanvasOpen && document.hasFocus();
 			let state: unknown;
 			try {
 				state = await api.state();
@@ -71,14 +75,39 @@ export const useConsoleAttention = (): void => {
 			}
 			if (!alive) return;
 			const snapshot = readConsoleSnapshot(state);
-			const seen = readings.current;
-			const present = new Set<string>();
-			for (const surface of snapshot.surfaces) {
-				present.add(surface.surface);
+			// Only the unfiltered, available registry is authoritative for removal.
+			// A missing/malformed listing or a transient outage isn't an empty one.
+			if (
+				!snapshot.available ||
+				!state ||
+				typeof state !== "object" ||
+				!("surfaces" in state) ||
+				!Array.isArray(state.surfaces) ||
+				state.surfaces.length !== snapshot.surfaces.length ||
+				snapshot.surfaces.some((row) => !row.sessionId)
+			)
+				return;
+			const present = new Map(
+				snapshot.surfaces.map((row) => [row.surface, row.sessionId]),
+			);
+			const { consoleUnseen, clearConsoleUnseen, markConsoleUnseen } =
+				useUiPreferencesStore.getState();
+			const stale = consoleUnseen.filter(
+				(mark) => present.get(mark.surface) !== mark.sessionId,
+			);
+			if (stale.length) clearConsoleUnseen(stale.map((mark) => mark.surface));
+			for (const [id, reading] of seen) {
+				if (present.get(id) !== reading.owner) seen.delete(id);
+			}
+			// A coalesced read can include both command marks and exits. Register
+			// the newest last, even if an older shell has since printed its prompt.
+			for (const surface of snapshot.surfaces.sort(
+				(a, b) => a.completionOrder - b.completionOrder,
+			)) {
 				const previous = seen.get(surface.surface);
 				const next: Reading = {
 					running: surface.running,
-					exitCode: surface.exitCode,
+					owner: surface.sessionId,
 					mark: markKey(surface),
 				};
 				seen.set(surface.surface, next);
@@ -93,63 +122,49 @@ export const useConsoleAttention = (): void => {
 				// against null marked a completion the user was staring at — the mark the
 				// operator then found on a dead console. `displayed_surface` is written by
 				// the same `showSurface` call that puts the mirror on screen.
-				const preferences = useUiPreferencesStore.getState();
-				const boundConversation =
-					typeof preferences.rightSlotKey === "string"
-						? preferences.rightSlotKey
-						: surface.sessionId;
-				const activeCanvasTab = resolveActiveRightCanvasTab(
-					useCanvasStore.getState().conversations[boundConversation],
-				);
+				const boundConversation = preferences.rightSlotKey ?? surface.sessionId;
 				const looking =
-					preferences.isRightCanvasOpen &&
-					activeCanvasTab?.kind === "console" &&
+					focused &&
 					snapshot.displayedSurface === surface.surface &&
-					typeof document !== "undefined" &&
-					document.hasFocus();
-				if (!looking) mark(surface.sessionId, surface.surface);
+					resolveActiveRightCanvasTab(conversations[boundConversation])
+						?.kind === "console";
+				if (!looking) markConsoleUnseen(surface.sessionId, surface.surface);
 			}
-			// A surface that is gone cannot carry an uncleared mark for ever: the
-			// entry is dropped here and its blip with it. The MARK is left to the
-			// store's own clearing, because a surface can be closed while its
-			// completion is still unread, and the conversation's header is the only
-			// thing that could have cleared it.
-			for (const surface of [...seen.keys()])
-				if (!present.has(surface)) seen.delete(surface);
 		};
 
-		/** Coalesced, like the pane's own refetch: a spawn makes several changes in a
-		 * row, and each one means "read the projection again". */
-		const schedule = () => {
-			if (timer.current) return;
-			timer.current = setTimeout(() => {
-				timer.current = null;
-				void read();
-			}, 120);
+		// Read on the leading edge, not after a debounce during which the user
+		// may already have switched away. Serialize replies and coalesce pushes
+		// while one is in flight, so an older listing cannot resurrect a mark.
+		let reading = false;
+		let dirty = false;
+		const schedule = async () => {
+			if (reading) {
+				dirty = true;
+				return;
+			}
+			reading = true;
+			do {
+				dirty = false;
+				await read();
+			} while (alive && dirty);
+			reading = false;
 		};
-
 		const offState = api.onStateChanged?.(schedule);
-		const offExit = api.onExit?.(() => schedule());
-		// One read at mount: seeding the table is what stops a restored surface's
-		// long-finished history from arriving as news.
-		void read();
+		const offExit = api.onExit?.(schedule);
+		void schedule();
 
 		return () => {
 			alive = false;
 			offState?.();
 			offExit?.();
-			if (timer.current) {
-				clearTimeout(timer.current);
-				timer.current = null;
-			}
 		};
-	}, [mark]);
+	}, []);
 };
 
 /** The completion-relevant reading of one surface. */
 interface Reading {
 	running: boolean;
-	exitCode: number | null;
+	owner: string;
 	/** The shell's own last completion mark, as an identity rather than as a value:
 	 * two commands with the same exit status are two marks, distinguished by the
 	 * byte offset the host records them at. */
@@ -158,8 +173,8 @@ interface Reading {
 
 const markKey = (surface: ConsoleSurface): string => {
 	const last = surface.lastMark;
-	if (!last) return "";
-	return `${last.kind ?? ""}:${last.offset ?? ""}`;
+	if (last?.kind !== "command-finished") return "";
+	return `${last.kind}:${last.offset ?? ""}`;
 };
 
 /**
@@ -187,6 +202,44 @@ export const useConsoleBlipPulse = (
 		return () => clearTimeout(timer);
 	}, [marks]);
 	return pulsing;
+};
+
+/** A result can expire while the button is held. Keep only the intent, not
+ * the rows: the store resolves surviving results at activation. Keyboard and
+ * assistive clicks (detail 0) must not inherit an abandoned pointer press. */
+export const useConsoleResultPress = (owner: string, unread: boolean) => {
+	const press = useRef<{
+		owner: string;
+		unread: boolean;
+		pointer: boolean;
+	} | null>(null);
+	const cancel = () => {
+		press.current = null;
+	};
+	return {
+		handlers: {
+			onPointerDown: (event: PointerEvent<HTMLButtonElement>) => {
+				if (event.button === 0)
+					press.current = { owner, unread, pointer: true };
+			},
+			onPointerCancel: cancel,
+			onKeyDownCapture: (event: KeyboardEvent<HTMLButtonElement>) => {
+				if (!event.repeat && (event.key === " " || event.key === "Enter"))
+					press.current = { owner, unread, pointer: false };
+			},
+			onBlur: () => {
+				if (!press.current?.pointer) cancel();
+			},
+		},
+		activate: (detail: number, open: (result: boolean) => void) => {
+			const pointer = detail > 0;
+			const held = press.current?.pointer === pointer ? press.current : null;
+			cancel();
+			// A reused button must not dispatch the old gesture into a new owner.
+			if (held && held.owner !== owner) return;
+			open(unread || !!held?.unread);
+		},
+	};
 };
 
 /** Whether the step from one reading to the next is a completion. */

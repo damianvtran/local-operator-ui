@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "session": "eb7b99940b0a",
+  "instance": "eb7b99940b0a-console-unseen-es",
+  "model": "openai/gpt-6.3-astra",
+  "fallback": "None indicated by the session runtime.",
+  "date": "2026-12-17",
+  "independent": true,
+  "repo": "damianvtran/local-operator-ui",
+  "base_head": "9ba7019cd4c77129cef11e866ff3cc24469ab7fd",
+  "locale": "es",
+  "namespace": "ui.chat.overview",
+  "source_sha256": "6fe28926845e6a7a1fefadf568264613d564892453999f6b06c2f8b4bd826002",
+  "context_sha256": "af3bde0a5af090c3db5e4e86903d63295ac7f580c10755ac734d7adc7e28c5cf",
+  "target_sha256": "c0f9e2a0f9328786cf589f063d1a84922c2e697959c6e60ac8dcf9f26e17e71f",
+  "translator": {
+    "agent": "i18n-translator",
+    "session": "c080e01d1626",
+    "model": "openai/gpt-6.3-astra",
+    "date": "2026-12-17",
+    "method": "Direct LLM; no fallback reported. Identity and method supplied in the audit brief."
+  },
+  "status": "passed",
+  "result": "clean",
+  "findings": [],
+  "scope": "Only ui.chat.overview.console_unseen and its English context against 9ba7019cd4c7. Full catalogue hashes; 57 other messages unchanged and not re-audited.",
+  "audited_keys": [
+    "ui.chat.overview.console_unseen"
+  ],
+  "paths": {
+    "en": "src/i18n/catalogues/en/ui.chat.overview.json",
+    "context": "src/i18n/catalogues/en/ui.chat.overview.context.json",
+    "es": "src/i18n/catalogues/es/ui.chat.overview.json"
+  },
+  "guides": {
+    "repo": "damianvtran/local-operator",
+    "revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+    "glossary": {
+      "path": "i18n/glossary.md",
+      "sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+    },
+    "style": {
+      "path": "i18n/style-guides/es.md",
+      "sha256": "77b9227213802d14c74d4298d6b346ad842bbf2a5ca3b9d46fc6144430d26c3e"
+    },
+    "english_style": {
+      "path": "i18n/style-guides/en.md",
+      "sha256": "c967c91037be79a7b184b3288b8c0326a261e4adae95b7db06d83e96f8ea6ec7"
+    }
+  },
+  "linguistic_review": "Terminó describes the end of either a command or a process. Abre la Consola gives a direct tú instruction in prose, not an infinitive button label.",
+  "meaning": "A command or process finished. Opening Console shows the result; no implication of new text, success or failure.",
+  "mechanics": "No placeholders, ICU branches, markup, commands or bidi controls. Console matches the overview quick link, tab and pane. Tooltip and accessible description; no sidecar width limit. Source review only, not rendered QA."
+}

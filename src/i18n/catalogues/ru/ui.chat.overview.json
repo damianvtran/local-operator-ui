@@ -52,7 +52,7 @@
 	"ui.chat.overview.mcp_cold": "MCP · настроено: {count, number}",
 	"ui.chat.overview.mcp_issues": "MCP · {count, plural, one {# проблема} few {# проблемы} many {# проблем} other {# проблемы}}",
 	"ui.chat.overview.console_live": "Выполняется",
-	"ui.chat.overview.console_unseen": "Новый вывод",
+	"ui.chat.overview.console_unseen": "Завершилось выполнение команды или процесса. Откройте «Консоль», чтобы увидеть результат.",
 	"ui.chat.overview.browser_waiting": "{count, plural, one {ожидает # одобрение} few {ожидают # одобрения} many {ожидают # одобрений} other {ожидают # одобрения}}",
 	"ui.chat.overview.open_pr": "Открыть ревью кода для {title}",
 	"ui.chat.overview.open_file": "Открыть {name}",
