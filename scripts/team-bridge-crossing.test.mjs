@@ -79,6 +79,7 @@ export * from './src/renderer/src/features/team-bridge/team-bridge-members-panel
 export * from './src/renderer/src/features/team-bridge/team-bridge-conversation-menu-model';
 export * from './src/renderer/src/features/team-bridge/team-bridge-model';
 export * from './src/renderer/src/features/team-bridge/team-bridge-rail';
+export * from './src/renderer/src/features/command-palette/palette-team-bridge';
 export * from './src/renderer/src/features/team-bridge-trial/team-bridge-trial-empty';
 export * from './src/renderer/src/features/team-bridge-trial/team-bridge-trial-paused';
 export { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -1094,12 +1095,15 @@ test("members panel separates own-org members from strictly read-only external p
 });
 
 const INTERNAL_HISTORY_RE = /internal Team Bridge history/i;
-const EXTERNAL_SHARED_CHANNELS_RE = /external shared channels/i;
+const EXTERNAL_CHANNELS_RE = /external channels/i;
+const BANNED_SHARED_CHANNEL_OR_CROSSING_RE = /shared channel|crossing/i;
 const UNBRANDED_TEAM_PLAN_RE = /(?<!Radient )Team plan/;
 const NO_ORG_WRAPPER_RE =
 	/<TeamBridgeNoOrgWithCrossing\s+banner=\{noOrgBanner\}>\s*\{noOrgPanel\}\s*<\/TeamBridgeNoOrgWithCrossing>/;
 const NO_ORG_BANNER_PROP_RE =
 	/noOrgBanner=\{\s*<TeamBridgePendingCrossingRequests\s+enabled=\{Boolean\(accountId\) && crossingEnabled\}/;
+const RAIL_SECTION_ORDER_RE =
+	/id="team-bridge-channels-heading"[\s\S]*?<ExternalChannelsRailSection[\s\S]*?count=\{sections\.externalChannels\.length\}[\s\S]*?conversationRows\(sections\.externalChannels\)[\s\S]*?<\/ExternalChannelsRailSection>[\s\S]*?id="team-bridge-groups-heading"/;
 
 test("openConsolePage Crossing deep-link URLs and COPY-1 trial copy match contract", () => {
 	assert.equal(
@@ -1119,7 +1123,7 @@ test("openConsolePage Crossing deep-link URLs and COPY-1 trial copy match contra
 		"https://console.radienthq.com/dashboard/team?tenant=ten_123&return=bridge",
 	);
 
-	// COPY-1: ui.teamBridgeTrial.json qualifies internal vs external shared channels
+	// COPY-1: ui.teamBridgeTrial.json qualifies internal vs external channels
 	const trialCopy = JSON.parse(
 		readFileSync("src/i18n/catalogues/en/ui.teamBridgeTrial.json", "utf8"),
 	);
@@ -1130,10 +1134,26 @@ test("openConsolePage Crossing deep-link URLs and COPY-1 trial copy match contra
 		"ui.teamBridgeTrial.paused.note_member",
 	]) {
 		assert.match(trialCopy[key], INTERNAL_HISTORY_RE);
-		assert.match(trialCopy[key], EXTERNAL_SHARED_CHANNELS_RE);
+		assert.match(trialCopy[key], EXTERNAL_CHANNELS_RE);
 	}
 	for (const value of Object.values(trialCopy)) {
 		assert.doesNotMatch(value, UNBRANDED_TEAM_PLAN_RE);
+		assert.doesNotMatch(value, BANNED_SHARED_CHANNEL_OR_CROSSING_RE);
+	}
+	// External channels naming parity: zero user-facing "shared channel" or "Crossing" copy
+	const crossingCopy = JSON.parse(
+		readFileSync("src/i18n/catalogues/en/ui.teamBridgeCrossing.json", "utf8"),
+	);
+	assert.equal(
+		crossingCopy["ui.teamBridgeCrossing.rail.section_external"],
+		"External channels",
+	);
+	for (const [key, value] of Object.entries(crossingCopy)) {
+		assert.doesNotMatch(
+			value,
+			BANNED_SHARED_CHANNEL_OR_CROSSING_RE,
+			`English copy for ${key} must not contain "shared channel" or "Crossing": ${value}`,
+		);
 	}
 	const pageSource = readFileSync(
 		"src/renderer/src/features/team-bridge/team-bridge-page.tsx",
@@ -1141,6 +1161,7 @@ test("openConsolePage Crossing deep-link URLs and COPY-1 trial copy match contra
 	);
 	assert.match(pageSource, NO_ORG_WRAPPER_RE);
 	assert.match(pageSource, NO_ORG_BANNER_PROP_RE);
+	assert.match(pageSource, RAIL_SECTION_ORDER_RE);
 });
 
 // ---------------------------------------------------------------------------
@@ -1539,7 +1560,8 @@ test("M2 & D5: Approvals maps 409 conversation_name_taken, emits 0 unhandled rej
 			],
 			inboundApprovals: [],
 			defaultTenantId: "ten_self",
-			declineError: "Could not update this shared channel request. Try again.",
+			declineError:
+				"Could not update this external channel request. Try again.",
 			onAcceptRequest: async () => false,
 			onDeclineRequest: async () => Promise.reject(new Error("boom")),
 			onApproveOutbound: async (input) => {
@@ -1876,7 +1898,7 @@ test("D1, D3, D4, D6, D7, D9, D10 & m1-m2: governance radio semantics, no-org no
 		pendingMount.unmount();
 	}
 
-	// D9: External rail row exposes "external shared channel" in accessible name and renders unboxed Inactive text
+	// D9: External rail row exposes "external channel" in accessible name and renders unboxed Inactive text
 	const railMount = mountNode(
 		React.createElement(
 			"ul",
@@ -1891,8 +1913,12 @@ test("D1, D3, D4, D6, D7, D9, D10 & m1-m2: governance radio semantics, no-org no
 	);
 	try {
 		assert.ok(
-			railMount.host.textContent.includes("external shared channel"),
-			"D9: screen readers hear external shared channel cue",
+			railMount.host.textContent.includes("external channel"),
+			"D9: screen readers hear external channel cue",
+		);
+		assert.ok(
+			!railMount.host.textContent.includes("shared channel"),
+			"D9: screen readers never hear deprecated shared channel copy",
 		);
 		const inactiveSpan = railMount.host.querySelector(
 			"[data-conversation-inactive]",
@@ -3140,5 +3166,296 @@ test("Wave 1 remediation: empty candidateTenants vs undefined, declineTenantId p
 		]);
 	} finally {
 		lapsedBannerMount.unmount();
+	}
+});
+
+// ---------------------------------------------------------------------------
+// 8. Dedicated External channels sidebar rail section & palette parity
+// ---------------------------------------------------------------------------
+
+test("External channels rail section separates external from internal channels, hides when empty, and keeps selection/unread/palette parity", () => {
+	const makeChannel = (id, name, patch = {}) => ({
+		id,
+		tenant_id: "ten_self",
+		kind: "channel",
+		name,
+		visibility: "tenant",
+		agent_capable: true,
+		status: "open",
+		created_by: "acc_self",
+		last_message_at: "2026-12-16T10:00:00Z",
+		latest_seq: 1,
+		last_read_seq: 1,
+		unread_count: 0,
+		muted: false,
+		members: [],
+		...patch,
+	});
+
+	const general = makeChannel("bcv_general", "general", { builtin: "general" });
+	const internalEng = makeChannel("bcv_eng", "engineering");
+	const extGlobex = makeChannel("bcv_ext_globex", "globex-ops", {
+		visibility: "private",
+		external: true,
+		unread_count: 3,
+		tenant_access_state: "active",
+		tenant_can_post: true,
+		connected_tenants: [
+			{
+				tenant_id: "ten_self",
+				tenant_name: "Acme",
+				role: "host",
+				status: "active",
+				is_self: true,
+			},
+			{
+				tenant_id: "ten_globex",
+				tenant_name: "Globex",
+				role: "guest",
+				status: "active",
+				is_self: false,
+			},
+		],
+	});
+	const extInitech = makeChannel("bcv_ext_initech", "initech-support", {
+		visibility: "private",
+		external: true,
+		tenant_access_state: "inactive_plan_required",
+		tenant_can_post: false,
+		connected_tenants: [
+			{
+				tenant_id: "ten_self",
+				tenant_name: "Acme",
+				role: "host",
+				status: "inactive",
+				is_self: true,
+			},
+			{
+				tenant_id: "ten_initech",
+				tenant_name: "Initech",
+				role: "guest",
+				status: "active",
+				is_self: false,
+			},
+		],
+	});
+	const groupRow = makeChannel("bcv_grp", "launch-crew", { kind: "group" });
+
+	// 1. Pure partitioning: zero external channels yields empty externalChannels
+	const internalOnly = m.railSections([internalEng, general, groupRow]);
+	assert.deepEqual(
+		internalOnly.channels.map((row) => row.id),
+		["bcv_general", "bcv_eng"],
+	);
+	assert.deepEqual(internalOnly.externalChannels, []);
+	assert.deepEqual(
+		internalOnly.groups.map((row) => row.id),
+		["bcv_grp"],
+	);
+
+	// 2. Pure partitioning: external channels split cleanly from internal channels
+	const mixedRows = [extGlobex, internalEng, general, extInitech, groupRow];
+	const mixed = m.railSections(mixedRows);
+	assert.deepEqual(
+		mixed.channels.map((row) => row.id),
+		["bcv_general", "bcv_eng"],
+		"Internal Channels section excludes external channels",
+	);
+	assert.deepEqual(
+		mixed.externalChannels.map((row) => row.id),
+		["bcv_ext_globex", "bcv_ext_initech"],
+		"External channels section holds external channels in caller order",
+	);
+
+	// 3. Removal landing stays inside each section and falls back to #general when last external leaves
+	assert.deepEqual(m.landingAfterRemoval(mixedRows, "bcv_eng"), {
+		type: "conversation",
+		id: "bcv_general",
+	});
+	assert.deepEqual(m.landingAfterRemoval(mixedRows, "bcv_ext_globex"), {
+		type: "conversation",
+		id: "bcv_ext_initech",
+	});
+	assert.deepEqual(
+		m.landingAfterRemoval([general, internalEng, extGlobex], "bcv_ext_globex"),
+		{ type: "conversation", id: "bcv_general" },
+	);
+
+	// 4. Command palette preserves external channels right after internal channels
+	const paletteItems = m.paletteTeamBridgeItems({
+		organizations: [
+			{ tenantId: "ten_self", name: "Acme", role: "owner", unread: 3 },
+		],
+		conversations: mixedRows,
+		directories: {},
+		selfAccountId: "acc_self",
+		chiefLabels: {
+			named: (agent, owner) => `${agent} (${owner})`,
+			unnamed: (owner) => `${owner}'s chief of staff`,
+		},
+	});
+	assert.deepEqual(
+		paletteItems.map((item) => item.name),
+		["general", "engineering", "globex-ops", "initech-support", "launch-crew"],
+	);
+
+	// 5. Component render with ZERO external channels: External channels section is omitted
+	const emptyMount = mountNode(
+		React.createElement(
+			"div",
+			null,
+			React.createElement(
+				m.RailSection,
+				{ id: "team-bridge-channels-heading", title: "Channels" },
+				React.createElement(
+					"ul",
+					null,
+					internalOnly.channels.map((conv) =>
+						React.createElement(m.ConversationRailRow, {
+							key: conv.id,
+							conversation: conv,
+							selfAccountId: "acc_self",
+							selected: conv.id === "bcv_general",
+							onSelect: () => {},
+						}),
+					),
+				),
+			),
+			React.createElement(
+				m.ExternalChannelsRailSection,
+				{
+					count: internalOnly.externalChannels.length,
+					onStartExternalChannel: () => {},
+				},
+				null,
+			),
+		),
+	);
+	try {
+		assert.ok(emptyMount.host.querySelector("#team-bridge-channels-heading"));
+		assert.equal(
+			emptyMount.host.querySelector("#team-bridge-external-channels-heading"),
+			null,
+			"External channels section must not render when zero external channels exist",
+		);
+	} finally {
+		emptyMount.unmount();
+	}
+
+	// 6. Component render with external channels: dedicated section right below Channels,
+	//    preserving selection, unread badge, inactive state, and "+" Start action
+	let startClicks = 0;
+	const selectedIds = [];
+	const mixedMount = mountNode(
+		React.createElement(
+			"div",
+			null,
+			React.createElement(
+				m.RailSection,
+				{ id: "team-bridge-channels-heading", title: "Channels" },
+				React.createElement(
+					"ul",
+					null,
+					mixed.channels.map((conv) =>
+						React.createElement(m.ConversationRailRow, {
+							key: conv.id,
+							conversation: conv,
+							selfAccountId: "acc_self",
+							selected: false,
+							onSelect: () => selectedIds.push(conv.id),
+						}),
+					),
+				),
+			),
+			React.createElement(
+				m.ExternalChannelsRailSection,
+				{
+					count: mixed.externalChannels.length,
+					onStartExternalChannel: () => {
+						startClicks += 1;
+					},
+				},
+				React.createElement(
+					"ul",
+					null,
+					mixed.externalChannels.map((conv) =>
+						React.createElement(m.ConversationRailRow, {
+							key: conv.id,
+							conversation: conv,
+							selfAccountId: "acc_self",
+							selected: conv.id === "bcv_ext_globex",
+							onSelect: () => selectedIds.push(conv.id),
+						}),
+					),
+				),
+			),
+		),
+	);
+	try {
+		const channelsSection = mixedMount.host
+			.querySelector("#team-bridge-channels-heading")
+			?.closest("section");
+		const externalHeading = mixedMount.host.querySelector(
+			"#team-bridge-external-channels-heading",
+		);
+		const externalSection = externalHeading?.closest("section");
+		assert.ok(channelsSection && externalHeading && externalSection);
+		assert.equal(externalHeading.textContent?.trim(), "External channels");
+		assert.equal(
+			Boolean(
+				channelsSection.compareDocumentPosition(externalSection) &
+					Node.DOCUMENT_POSITION_FOLLOWING,
+			),
+			true,
+			"External channels section must follow Channels in DOM order",
+		);
+
+		// Internal rows live strictly in Channels; external rows strictly in External channels
+		assert.deepEqual(
+			[...channelsSection.querySelectorAll("[data-conversation-id]")].map(
+				(el) => el.getAttribute("data-conversation-id"),
+			),
+			["bcv_general", "bcv_eng"],
+		);
+		assert.deepEqual(
+			[...externalSection.querySelectorAll("[data-conversation-id]")].map(
+				(el) => el.getAttribute("data-conversation-id"),
+			),
+			["bcv_ext_globex", "bcv_ext_initech"],
+		);
+
+		// Selection, unread badge, partner caption, inactive label, and accessible name stay intact
+		const selectedExternal = externalSection.querySelector(
+			'[data-conversation-id="bcv_ext_globex"]',
+		);
+		assert.equal(selectedExternal?.getAttribute("aria-current"), "page");
+		assert.ok(selectedExternal?.className.includes("bg-row-selected"));
+		assert.ok(
+			selectedExternal?.textContent?.includes("globex-ops, external channel"),
+		);
+		assert.ok(selectedExternal?.textContent?.includes("Globex"));
+		assert.ok(selectedExternal?.textContent?.includes("3"));
+
+		const inactiveExternal = externalSection.querySelector(
+			'[data-conversation-id="bcv_ext_initech"]',
+		);
+		assert.ok(
+			inactiveExternal?.querySelector('[data-conversation-inactive="true"]'),
+		);
+		act(() => inactiveExternal.click());
+		assert.deepEqual(selectedIds, ["bcv_ext_initech"]);
+
+		// "+" action on External channels header triggers onStartExternalChannel
+		const addBtn = externalSection.querySelector(
+			'button[aria-label="Start an external channel"]',
+		);
+		assert.ok(
+			addBtn,
+			"External channels header exposes Start an external channel action",
+		);
+		act(() => addBtn.click());
+		assert.equal(startClicks, 1);
+	} finally {
+		mixedMount.unmount();
 	}
 });

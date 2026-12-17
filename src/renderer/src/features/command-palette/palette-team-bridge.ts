@@ -170,8 +170,8 @@ export function paletteTeamBridgeItems(
 	for (const organization of organizations) {
 		const tenantId = organization.tenantId;
 		const rows = known.filter((row) => row.tenant_id === tenantId);
-		const { channels, groups, directs } = railSections(rows);
-		for (const conversation of [...channels, ...groups])
+		const { channels, externalChannels, groups, directs } = railSections(rows);
+		for (const conversation of [...channels, ...externalChannels, ...groups])
 			conversationRow(conversation);
 		const people = directories[tenantId];
 		const chiefs = people ? chiefsOfStaff(people, selfAccountId) : [];

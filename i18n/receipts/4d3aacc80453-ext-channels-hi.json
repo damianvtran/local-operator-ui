@@ -1,0 +1,86 @@
+{
+	"auditor": "i18n-auditor",
+	"model": "Gemini",
+	"instance": "4d3aacc80453-ext-channels-hi",
+	"locale": "hi",
+	"date": "2026-12-17",
+	"base_head": "7334cdde495e4ec77edd60dcad872cb4fbdcd957",
+	"head": "7d3b9c137b3e3b7b3149e6cc635ecca2ff9407a2",
+	"status": "passed",
+	"references": {
+		"repo": "local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary": "i18n/glossary.md",
+		"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+		"style_guide": "i18n/style-guides/hi.md",
+		"style_guide_sha256": "82292dc8d13fcc93dc752457719264aed3cc20bb65ecfaba0f0e5a31f4cb40d5"
+	},
+	"namespaces": {
+		"ui.teamBridgeCrossing": {
+			"status": "passed",
+			"key_count": 118,
+			"audited_keys": [
+				"ui.teamBridgeCrossing.nav.waiting_requests",
+				"ui.teamBridgeCrossing.requests.heading",
+				"ui.teamBridgeCrossing.requests.trial_hint",
+				"ui.teamBridgeCrossing.requests.subscribe_hint",
+				"ui.teamBridgeCrossing.requests.action_error",
+				"ui.teamBridgeCrossing.requests.error_plan_required",
+				"ui.teamBridgeCrossing.requests.loading",
+				"ui.teamBridgeCrossing.requests.load_error",
+				"ui.teamBridgeCrossing.requests.decline_title",
+				"ui.teamBridgeCrossing.accept_dialog.title",
+				"ui.teamBridgeCrossing.accept_dialog.description",
+				"ui.teamBridgeCrossing.accept_dialog.description_single",
+				"ui.teamBridgeCrossing.outbound.heading",
+				"ui.teamBridgeCrossing.pending_banner.title",
+				"ui.teamBridgeCrossing.start_dialog.menu",
+				"ui.teamBridgeCrossing.start_dialog.title",
+				"ui.teamBridgeCrossing.start_dialog.sent_toast",
+				"ui.teamBridgeCrossing.start_dialog.note_placeholder",
+				"ui.teamBridgeCrossing.start_dialog.error_generic",
+				"ui.teamBridgeCrossing.header.partner_inactive_notice",
+				"ui.teamBridgeCrossing.inactive.banner",
+				"ui.teamBridgeCrossing.inactive.banner_member",
+				"ui.teamBridgeCrossing.inactive.title",
+				"ui.teamBridgeCrossing.disconnected.banner",
+				"ui.teamBridgeCrossing.disconnected.title",
+				"ui.teamBridgeCrossing.disconnected.body",
+				"ui.teamBridgeCrossing.rail.section_external",
+				"ui.teamBridgeCrossing.rail.external_aria"
+			],
+			"context_sha256": "0b26d0b386c4fa51895b5d439e3e53898275c8c8862eba3398ca3ffdb6171882",
+			"sha256": {
+				"en": "5492ae85ce051ccc5267d2593a5e71af7d55a289f9c7a41be108cd7b88afb0b7",
+				"hi": "10f4bfd97107eaa0c8c9bb1f180c177c39fe6a60ee059e830a3b85852c6a9cad"
+			},
+			"scope": "Wave 1 independent audit of 28 added/modified External channels keys (7334cdde..7d3b9c13); 90 prior keys verified byte-identical.",
+			"checks": [
+				"Verified polite आप register, consistent nuktas (फ़, ज़), Devanagari danda (।), CLDR one/other plurals, बाहरी चैनल (10 chars) sidebar fit, and zero residual साझा चैनल/Crossing copy.",
+				"Verified ICU placeholders, NFC normalization, zero manual bidi controls, key parity, and 91/91 i18n unit tests (locale-parity, bidi-isolation, rtl-code-tokens, format, duplicates, locale)."
+			],
+			"findings": []
+		},
+		"ui.teamBridgeTrial": {
+			"status": "passed",
+			"key_count": 37,
+			"audited_keys": [
+				"ui.teamBridgeTrial.ineligible.former_subscriber",
+				"ui.teamBridgeTrial.dialog.end_pause",
+				"ui.teamBridgeTrial.paused.note",
+				"ui.teamBridgeTrial.paused.note_member"
+			],
+			"context_sha256": "631c667bb6a39429f1dd2d0bd5d7891e18a5c76898aa53207501efc98d2d7e5b",
+			"sha256": {
+				"en": "2033e1754f7db140c8609b4b6c8ba21cf320b1427a222b997f43c85836e081dc",
+				"hi": "c2473661b63f867277eb184f47a550028cd19409cca4c5d48c1b18895536d39e"
+			},
+			"scope": "Wave 1 independent audit of 4 modified External channels trial keys (7334cdde..7d3b9c13); 33 prior keys verified byte-identical.",
+			"checks": [
+				"Verified all 4 trial keys cleanly use बाहरी चैनल with intact {date}, Radient Team, and Team Bridge branding; 33 prior keys byte-identical.",
+				"Verified ICU placeholders, NFC normalization, zero manual bidi controls, and key parity."
+			],
+			"findings": []
+		}
+	}
+}

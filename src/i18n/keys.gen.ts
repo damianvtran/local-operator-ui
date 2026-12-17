@@ -16561,6 +16561,7 @@ export type MessageParams = {
 	"ui.teamBridgeCrossing.policy.pill_outbound": { policy: string };
 	"ui.teamBridgeCrossing.rail.external_aria": { name: string };
 	"ui.teamBridgeCrossing.rail.partners_more": { org: string; more: number };
+	"ui.teamBridgeCrossing.rail.section_external": undefined;
 	"ui.teamBridgeCrossing.rename.local_description": { organization: string };
 	"ui.teamBridgeCrossing.rename.local_description_generic": undefined;
 	"ui.teamBridgeCrossing.requests.accept": undefined;

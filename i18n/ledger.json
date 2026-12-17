@@ -21713,8 +21713,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.teamBridgeTrial",
-			"source_sha256": "1c71b4d662fa22e3b9e68656ae494259b65c30c87569562f4ca73287648b7d24",
-			"target_sha256": "2f172440ac50a59b2778639522af6a73d15c5e0a1016a5c197e8b597a3180d10",
+			"source_sha256": "2033e1754f7db140c8609b4b6c8ba21cf320b1427a222b997f43c85836e081dc",
+			"target_sha256": "370413086f77fc2bdf18eb4d17e4ca471de905f2797b6da726612158c615b33a",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-fable-5-2 drafts; openai/gpt-6.1-sol final intro (fallback)",
@@ -21725,19 +21725,19 @@
 				{
 					"agent": "i18n-auditor",
 					"model": "Gemini",
-					"date": "2026-12-16",
+					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "d45a73c43464-crossing-es",
+					"instance": "4d3aacc80453-ext-channels-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d45a73c43464-crossing-es.json",
-					"receipt_sha256": "cfdb69e3cb6b3f2c48821387f4b6a26ca8ff512e7e9b50f3198c11d6c0e73d5a",
-					"scope": "4 COPY-1 updated keys; 33 prior keys byte-identical to origin/main",
-					"note": "Wave 2 clean: verified Acceso auto (282px <= 296px) & Probar Team 30 días (283px), all 28 new/modified Crossing keys, and 4 COPY-1 trial keys; neutral tú, ¿…?, glossary & ICU plurals clean."
+					"receipt": "i18n/receipts/4d3aacc80453-ext-channels-es.json",
+					"receipt_sha256": "49fc36a4171d16a7c5924ee39953369d8335a0c2a01d8ad5d689ede1c0578d7e",
+					"scope": "Wave 1 independent audit of 4 modified External channels trial keys (7334cdde..7d3b9c13); 33 prior keys byte-identical",
+					"note": "Wave 1 clean (0 BLOCKER/MAJOR): audited 4 External channels trial keys (los canales externos); {date}, Radient Team/Team Bridge branding, and 33 unchanged keys verified."
 				}
 			],
 			"status": "audited",
@@ -21821,6 +21821,30 @@
 							"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-es.json",
 							"receipt_sha256": "3fdb7faf97550330bb05f09d3c57ccf3318598be256ba792ca7f5d9d0f717be5",
 							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1c71b4d662fa22e3b9e68656ae494259b65c30c87569562f4ca73287648b7d24",
+					"target_sha256": "2f172440ac50a59b2778639522af6a73d15c5e0a1016a5c197e8b597a3180d10",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "d45a73c43464-crossing-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d45a73c43464-crossing-es.json",
+							"receipt_sha256": "cfdb69e3cb6b3f2c48821387f4b6a26ca8ff512e7e9b50f3198c11d6c0e73d5a",
+							"scope": "4 COPY-1 updated keys; 33 prior keys byte-identical to origin/main",
+							"note": "Wave 2 clean: verified Acceso auto (282px <= 296px) & Probar Team 30 días (283px), all 28 new/modified Crossing keys, and 4 COPY-1 trial keys; neutral tú, ¿…?, glossary & ICU plurals clean."
 						}
 					],
 					"status": "audited"
@@ -44367,8 +44391,8 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.teamBridgeTrial",
-			"source_sha256": "1c71b4d662fa22e3b9e68656ae494259b65c30c87569562f4ca73287648b7d24",
-			"target_sha256": "22edcad51d337b1dbb8f754a63f5f4a5c3f12211229e5dbc42fec91ec4e67625",
+			"source_sha256": "2033e1754f7db140c8609b4b6c8ba21cf320b1427a222b997f43c85836e081dc",
+			"target_sha256": "34596353ec0af94b773587d6fde1c26c5303c4cf525245a9a00324259898c944",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-fable-5-2 drafts; openai/gpt-6.1-sol final intro (fallback)",
@@ -44379,19 +44403,19 @@
 				{
 					"agent": "i18n-auditor",
 					"model": "Gemini",
-					"date": "2026-12-16",
+					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "d45a73c43464-crossing-fr",
+					"instance": "4d3aacc80453-ext-channels-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d45a73c43464-crossing-fr.json",
-					"receipt_sha256": "d413181f08abac45bea880b63fa999652be357781529876c0cfbbc39aaaa780c",
-					"scope": "4 COPY-1 updated keys; 33 prior keys byte-identical to origin/main",
-					"note": "Wave 2 clean: verified Accès auto + Déblocage manuel (272px <= 296px) & Essayer Team 30 jours (310px), all 28 new/modified Crossing keys, and 4 COPY-1 trial keys; vous, U+202F/U+2019 & plurals clean."
+					"receipt": "i18n/receipts/4d3aacc80453-ext-channels-fr.json",
+					"receipt_sha256": "db5b6cc50997bc6d0c2d08ea26b37b43f1123f582b65f5b40add59b814c85679",
+					"scope": "Wave 1 independent audit of 4 modified External channels trial keys (7334cdde..7d3b9c13); 33 prior keys byte-identical",
+					"note": "Wave 1 clean (0 BLOCKER/MAJOR): audited 4 External channels trial keys (les canaux externes); U+202F/U+2019, {date}, Radient Team/Team Bridge branding, and 33 unchanged keys verified."
 				}
 			],
 			"status": "audited",
@@ -44475,6 +44499,30 @@
 							"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-fr.json",
 							"receipt_sha256": "1a8b32cf30d3969de14ad466b0ce0c4ca45b429a32f4bb5d30f3c41e9ca6db15",
 							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1c71b4d662fa22e3b9e68656ae494259b65c30c87569562f4ca73287648b7d24",
+					"target_sha256": "22edcad51d337b1dbb8f754a63f5f4a5c3f12211229e5dbc42fec91ec4e67625",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "d45a73c43464-crossing-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d45a73c43464-crossing-fr.json",
+							"receipt_sha256": "d413181f08abac45bea880b63fa999652be357781529876c0cfbbc39aaaa780c",
+							"scope": "4 COPY-1 updated keys; 33 prior keys byte-identical to origin/main",
+							"note": "Wave 2 clean: verified Accès auto + Déblocage manuel (272px <= 296px) & Essayer Team 30 jours (310px), all 28 new/modified Crossing keys, and 4 COPY-1 trial keys; vous, U+202F/U+2019 & plurals clean."
 						}
 					],
 					"status": "audited"
@@ -66597,8 +66645,8 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.teamBridgeTrial",
-			"source_sha256": "1c71b4d662fa22e3b9e68656ae494259b65c30c87569562f4ca73287648b7d24",
-			"target_sha256": "1143e202400e5055358cc1b81224365d8fa15de240d0e09c67f3376cc30a5956",
+			"source_sha256": "2033e1754f7db140c8609b4b6c8ba21cf320b1427a222b997f43c85836e081dc",
+			"target_sha256": "c2473661b63f867277eb184f47a550028cd19409cca4c5d48c1b18895536d39e",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-fable-5-2 drafts; openai/gpt-6.1-sol final intro (fallback)",
@@ -66609,19 +66657,19 @@
 				{
 					"agent": "i18n-auditor",
 					"model": "Gemini",
-					"date": "2026-12-16",
+					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "d45a73c43464-crossing-hi",
+					"instance": "4d3aacc80453-ext-channels-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d45a73c43464-crossing-hi.json",
-					"receipt_sha256": "c94e1f2948dca24952b953f9b67b055579c31adfdc0748b008ff81f9243f19bb",
-					"scope": "4 COPY-1 updated keys; 33 prior keys byte-identical to origin/main",
-					"note": "Wave 2 clean: verified ऑटो सहभागिता (233px <= 296px), all 28 new/modified Crossing keys, and 4 COPY-1 trial keys; आप register, danda ।, फ़/ज़/ड़ nukta, glossary & plurals clean."
+					"receipt": "i18n/receipts/4d3aacc80453-ext-channels-hi.json",
+					"receipt_sha256": "31098d8b5c9c5217f033522d6ca24bba3952bcbe7b61258c532b1410a0199a5f",
+					"scope": "Wave 1 independent audit of 4 modified External channels trial keys (7334cdde..7d3b9c13); 33 prior keys byte-identical",
+					"note": "Wave 1 clean (0 BLOCKER/MAJOR): audited 4 External channels trial keys (बाहरी चैनल); {date}, Radient Team/Team Bridge branding, and 33 unchanged keys verified."
 				}
 			],
 			"status": "audited",
@@ -66705,6 +66753,30 @@
 							"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-hi.json",
 							"receipt_sha256": "414157a4a97dada5ee2d9b68e2bbcadc849ea41e88ffeac953238e4fb36fbf6c",
 							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1c71b4d662fa22e3b9e68656ae494259b65c30c87569562f4ca73287648b7d24",
+					"target_sha256": "1143e202400e5055358cc1b81224365d8fa15de240d0e09c67f3376cc30a5956",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "d45a73c43464-crossing-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d45a73c43464-crossing-hi.json",
+							"receipt_sha256": "c94e1f2948dca24952b953f9b67b055579c31adfdc0748b008ff81f9243f19bb",
+							"scope": "4 COPY-1 updated keys; 33 prior keys byte-identical to origin/main",
+							"note": "Wave 2 clean: verified ऑटो सहभागिता (233px <= 296px), all 28 new/modified Crossing keys, and 4 COPY-1 trial keys; आप register, danda ।, फ़/ज़/ड़ nukta, glossary & plurals clean."
 						}
 					],
 					"status": "audited"
@@ -88702,8 +88774,8 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.teamBridgeTrial",
-			"source_sha256": "1c71b4d662fa22e3b9e68656ae494259b65c30c87569562f4ca73287648b7d24",
-			"target_sha256": "4127ea023e5ea88adf384d8748b945e602363fb06b5e428fa2cb81f915c40c9d",
+			"source_sha256": "2033e1754f7db140c8609b4b6c8ba21cf320b1427a222b997f43c85836e081dc",
+			"target_sha256": "584df28dd6efa578c5d84f1c3f68d6929b2fa1f1c1c3ac777d5bce49a721cb5f",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-fable-5-2 drafts; openai/gpt-6.1-sol final intro (fallback)",
@@ -88714,19 +88786,19 @@
 				{
 					"agent": "i18n-auditor",
 					"model": "Gemini",
-					"date": "2026-12-16",
+					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "d45a73c43464-crossing-ru",
+					"instance": "4d3aacc80453-ext-channels-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d45a73c43464-crossing-ru.json",
-					"receipt_sha256": "f09e5d64e2aed14efe2dea90b89309f7ba3c7e42cb96dd614748dae6ead4279f",
-					"scope": "4 COPY-1 updated keys; 33 prior keys byte-identical to origin/main",
-					"note": "Wave 2 clean: verified По одобрению/Напрямую (282px), Вручную (248px), Попробовать Team 30 дней (326px), outbound.action_error NIT, all 28 new/modified Crossing keys & 4 COPY-1 trial keys; 4-way plurals clean."
+					"receipt": "i18n/receipts/4d3aacc80453-ext-channels-ru.json",
+					"receipt_sha256": "24fb4eb63536b59bba7fd9fddcba1a1e3f6255e5a84afa6b1a0548de9c7b4896",
+					"scope": "Wave 1 independent audit of 4 modified External channels trial keys (7334cdde..7d3b9c13); 33 prior keys byte-identical",
+					"note": "Wave 1 clean (0 BLOCKER/MAJOR): audited 4 External channels trial keys (внешние каналы); {date}, Radient Team/Team Bridge branding, and 33 unchanged keys verified."
 				}
 			],
 			"status": "audited",
@@ -88810,6 +88882,30 @@
 							"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-ru.json",
 							"receipt_sha256": "c811160d01969581f9fa816a1b5608006da9042f876f623a990183757a9ca5e2",
 							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1c71b4d662fa22e3b9e68656ae494259b65c30c87569562f4ca73287648b7d24",
+					"target_sha256": "4127ea023e5ea88adf384d8748b945e602363fb06b5e428fa2cb81f915c40c9d",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "d45a73c43464-crossing-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d45a73c43464-crossing-ru.json",
+							"receipt_sha256": "f09e5d64e2aed14efe2dea90b89309f7ba3c7e42cb96dd614748dae6ead4279f",
+							"scope": "4 COPY-1 updated keys; 33 prior keys byte-identical to origin/main",
+							"note": "Wave 2 clean: verified По одобрению/Напрямую (282px), Вручную (248px), Попробовать Team 30 дней (326px), outbound.action_error NIT, all 28 new/modified Crossing keys & 4 COPY-1 trial keys; 4-way plurals clean."
 						}
 					],
 					"status": "audited"
@@ -110880,8 +110976,8 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.teamBridgeTrial",
-			"source_sha256": "1c71b4d662fa22e3b9e68656ae494259b65c30c87569562f4ca73287648b7d24",
-			"target_sha256": "2919f894e1322c162fdda84909b17115f27573e457811f351f76b7fb10fbaff0",
+			"source_sha256": "2033e1754f7db140c8609b4b6c8ba21cf320b1427a222b997f43c85836e081dc",
+			"target_sha256": "0b4042b12233a163dcfab2c1639036c08cac54b62f9c2ccb40a4656cb9e84db6",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-fable-5-2 drafts; openai/gpt-6.1-sol final intro (fallback)",
@@ -110892,19 +110988,19 @@
 				{
 					"agent": "i18n-auditor",
 					"model": "Gemini",
-					"date": "2026-12-16",
+					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "d45a73c43464-crossing-ur",
+					"instance": "4d3aacc80453-ext-channels-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d45a73c43464-crossing-ur.json",
-					"receipt_sha256": "8bbec97014184902a139c94bfcdf29bc1947eed46e8bcf5b22ca1d1524c56631",
-					"scope": "4 COPY-1 updated keys; 33 prior keys byte-identical to origin/main",
-					"note": "Wave 2 clean: verified rename.local_description(_generic) everyday Urdu, all 28 new/modified Crossing keys, and 4 COPY-1 trial keys; آپ register, logical RTL, 0 manual bidi controls, Urdu punctuation clean."
+					"receipt": "i18n/receipts/4d3aacc80453-ext-channels-ur.json",
+					"receipt_sha256": "15ff73ea079ada6dd0103daa5a5ee2267b34cb1243666b2a223a393b66b8a797",
+					"scope": "Wave 1 independent audit of 4 modified External channels trial keys (7334cdde..7d3b9c13); 33 prior keys byte-identical",
+					"note": "Wave 1 clean (0 BLOCKER/MAJOR): audited 4 External channels trial keys (بیرونی چینلز); RTL/zero bidi, {date}, Radient Team/Team Bridge branding, and 33 unchanged keys verified."
 				}
 			],
 			"status": "audited",
@@ -110988,6 +111084,30 @@
 							"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-ur.json",
 							"receipt_sha256": "51409ec95d6b56ba7748cc5b77cb0b29d230833b29a97a61616758654383aa4a",
 							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1c71b4d662fa22e3b9e68656ae494259b65c30c87569562f4ca73287648b7d24",
+					"target_sha256": "2919f894e1322c162fdda84909b17115f27573e457811f351f76b7fb10fbaff0",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "d45a73c43464-crossing-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d45a73c43464-crossing-ur.json",
+							"receipt_sha256": "8bbec97014184902a139c94bfcdf29bc1947eed46e8bcf5b22ca1d1524c56631",
+							"scope": "4 COPY-1 updated keys; 33 prior keys byte-identical to origin/main",
+							"note": "Wave 2 clean: verified rename.local_description(_generic) everyday Urdu, all 28 new/modified Crossing keys, and 4 COPY-1 trial keys; آپ register, logical RTL, 0 manual bidi controls, Urdu punctuation clean."
 						}
 					],
 					"status": "audited"
@@ -133623,8 +133743,8 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.teamBridgeTrial",
-			"source_sha256": "1c71b4d662fa22e3b9e68656ae494259b65c30c87569562f4ca73287648b7d24",
-			"target_sha256": "85d10675ede2c9490bdbe8b6bddee43ab981bcb1ae7f10b826ff6e72f28f2014",
+			"source_sha256": "2033e1754f7db140c8609b4b6c8ba21cf320b1427a222b997f43c85836e081dc",
+			"target_sha256": "100fdfdeb95945108c0ec023dfbfc0b7aace14d88b1cbfcb89f1c28c5f1fcf97",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-fable-5-2 drafts; openai/gpt-6.1-sol final intro (fallback)",
@@ -133635,19 +133755,19 @@
 				{
 					"agent": "i18n-auditor",
 					"model": "Gemini",
-					"date": "2026-12-16",
+					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "d45a73c43464-crossing-vi",
+					"instance": "4d3aacc80453-ext-channels-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d45a73c43464-crossing-vi.json",
-					"receipt_sha256": "4b931ae48cb6ed931def22f5aa9469fe05aed336e91329f9b2ddfe13324c536b",
-					"scope": "4 COPY-1 updated keys; 33 prior keys byte-identical to origin/main",
-					"note": "Wave 2 clean: verified Tạm ngưng (71px), Tự tham gia (271px <= 296px), Dùng thử Team 30 ngày (322px), all 28 new/modified Crossing keys, and 4 COPY-1 trial keys; NFC, Hủy tone placement & glossary clean."
+					"receipt": "i18n/receipts/4d3aacc80453-ext-channels-vi.json",
+					"receipt_sha256": "28b84f80a07a42b7f3a85dcba7cec7983bfcc823865404c7b311e319ca2cc0ff",
+					"scope": "Wave 1 independent audit of 4 modified External channels trial keys (7334cdde..7d3b9c13); 33 prior keys byte-identical",
+					"note": "Wave 1 clean (0 BLOCKER/MAJOR): audited 4 External channels trial keys (các kênh bên ngoài); NFC, {date}, Radient Team/Team Bridge branding, and 33 unchanged keys verified."
 				}
 			],
 			"status": "audited",
@@ -133731,6 +133851,30 @@
 							"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-vi.json",
 							"receipt_sha256": "a5bb7c9e5cd086c7f013a3fefd38f7ec475d529adc91bfb14d0df453e8ef275e",
 							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1c71b4d662fa22e3b9e68656ae494259b65c30c87569562f4ca73287648b7d24",
+					"target_sha256": "85d10675ede2c9490bdbe8b6bddee43ab981bcb1ae7f10b826ff6e72f28f2014",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "d45a73c43464-crossing-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d45a73c43464-crossing-vi.json",
+							"receipt_sha256": "4b931ae48cb6ed931def22f5aa9469fe05aed336e91329f9b2ddfe13324c536b",
+							"scope": "4 COPY-1 updated keys; 33 prior keys byte-identical to origin/main",
+							"note": "Wave 2 clean: verified Tạm ngưng (71px), Tự tham gia (271px <= 296px), Dùng thử Team 30 ngày (322px), all 28 new/modified Crossing keys, and 4 COPY-1 trial keys; NFC, Hủy tone placement & glossary clean."
 						}
 					],
 					"status": "audited"
@@ -156729,8 +156873,8 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.teamBridgeTrial",
-			"source_sha256": "1c71b4d662fa22e3b9e68656ae494259b65c30c87569562f4ca73287648b7d24",
-			"target_sha256": "4f9399aedf4186c151a6de71c083d2b08423fb7bfd6a987158bef5d0515a8e0d",
+			"source_sha256": "2033e1754f7db140c8609b4b6c8ba21cf320b1427a222b997f43c85836e081dc",
+			"target_sha256": "e794b50fe57d1f5f13886fe525916c684b57f8876805aa3f4abb5fd0bfd4f897",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-fable-5-2 drafts; openai/gpt-6.1-sol final intro (fallback)",
@@ -156741,19 +156885,19 @@
 				{
 					"agent": "i18n-auditor",
 					"model": "Gemini",
-					"date": "2026-12-16",
+					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "d45a73c43464-crossing-zh-CN",
+					"instance": "4d3aacc80453-ext-channels-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d45a73c43464-crossing-zh-CN.json",
-					"receipt_sha256": "8f3b29bf6f599886f36cd402dd369b0121b7b85f445a6fde2694e95c2730355d",
-					"scope": "4 COPY-1 updated keys; 33 prior keys byte-identical to origin/main",
-					"note": "Wave 2 clean: verified requests.decline_body smoothness, all 28 new/modified Crossing keys, and 4 COPY-1 trial keys; 你 register, full-width punctuation/……, zero CJK-Latin spacing & glossary clean."
+					"receipt": "i18n/receipts/4d3aacc80453-ext-channels-zh-CN.json",
+					"receipt_sha256": "d3c22e2dd674fb4f2b9b5d7e8b1db30a784327fe375af974092e12d40992916c",
+					"scope": "Wave 1 independent audit of 4 modified External channels trial keys (7334cdde..7d3b9c13); 33 prior keys byte-identical",
+					"note": "Wave 1 clean (0 BLOCKER/MAJOR): audited 4 External channels trial keys (外部频道); zero CJK-Latin space, {date}, Radient Team/Team Bridge branding, and 33 unchanged keys verified."
 				}
 			],
 			"status": "audited",
@@ -156837,6 +156981,30 @@
 							"receipt": "i18n/receipts/4342cfd05d3c-ovc-audit2-zh-cn.json",
 							"receipt_sha256": "b14d00c011067040bffde176b5b1bc079fa4b722f91d3b99b7e01681b8443d02",
 							"scope": "8d2a113b250..c6869d8d800 changed keys; unchanged translations retained"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1c71b4d662fa22e3b9e68656ae494259b65c30c87569562f4ca73287648b7d24",
+					"target_sha256": "4f9399aedf4186c151a6de71c083d2b08423fb7bfd6a987158bef5d0515a8e0d",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "d45a73c43464-crossing-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d45a73c43464-crossing-zh-CN.json",
+							"receipt_sha256": "8f3b29bf6f599886f36cd402dd369b0121b7b85f445a6fde2694e95c2730355d",
+							"scope": "4 COPY-1 updated keys; 33 prior keys byte-identical to origin/main",
+							"note": "Wave 2 clean: verified requests.decline_body smoothness, all 28 new/modified Crossing keys, and 4 COPY-1 trial keys; 你 register, full-width punctuation/……, zero CJK-Latin spacing & glossary clean."
 						}
 					],
 					"status": "audited"
@@ -156998,8 +157166,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.teamBridgeCrossing",
-			"source_sha256": "ea1c2f06a0d506f2c0a075f2ecf77d6e0710a8aa7aa5774b8128ade08e46d756",
-			"target_sha256": "45d66e18b11959bb2059a125696cb08456ce97e52c158d0921e10eda5dfdbc77",
+			"source_sha256": "5492ae85ce051ccc5267d2593a5e71af7d55a289f9c7a41be108cd7b88afb0b7",
+			"target_sha256": "c1fd4f67d9b3ef417c3559b0a8bae9ade0f8259bfe49b4ecbdb3708d30bde877",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "independent translator lane (commits 4cf8987547f, 55f9ed4be89)",
@@ -157009,19 +157177,19 @@
 				{
 					"agent": "i18n-auditor",
 					"model": "Gemini",
-					"date": "2026-12-16",
+					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "9d5e9b597b6a-crossing-admin-es",
+					"instance": "4d3aacc80453-ext-channels-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/9d5e9b597b6a-crossing-admin-es.json",
-					"receipt_sha256": "d03c589ed8414ac9b3dd9b49403987c82254a89bc84b0894e09996d6b89635d9",
-					"scope": "Wave 1 independent audit of 5 added Crossing admin-escalation keys (ec036dcb..96b5691f); 112 prior keys byte-identical.",
-					"note": "Wave 1 clean: verified 5 admin-escalation keys; neutral tú, infinitive Aprobar, glossary aprobación, compact Revisión de admin, placeholders & NFC clean."
+					"receipt": "i18n/receipts/4d3aacc80453-ext-channels-es.json",
+					"receipt_sha256": "49fc36a4171d16a7c5924ee39953369d8335a0c2a01d8ad5d689ede1c0578d7e",
+					"scope": "Wave 1 independent audit of 28 added/modified External channels keys (7334cdde..7d3b9c13); 90 prior keys byte-identical",
+					"note": "Wave 1 clean (0 BLOCKER/MAJOR): audited 28 External channels keys (Canales externos, 16 chars); neutral tú, ¿…?, one/many/other plurals, zero residual shared-channel copy."
 				}
 			],
 			"status": "audited",
@@ -157049,14 +157217,38 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "ea1c2f06a0d506f2c0a075f2ecf77d6e0710a8aa7aa5774b8128ade08e46d756",
+					"target_sha256": "45d66e18b11959bb2059a125696cb08456ce97e52c158d0921e10eda5dfdbc77",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "9d5e9b597b6a-crossing-admin-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9d5e9b597b6a-crossing-admin-es.json",
+							"receipt_sha256": "d03c589ed8414ac9b3dd9b49403987c82254a89bc84b0894e09996d6b89635d9",
+							"scope": "Wave 1 independent audit of 5 added Crossing admin-escalation keys (ec036dcb..96b5691f); 112 prior keys byte-identical.",
+							"note": "Wave 1 clean: verified 5 admin-escalation keys; neutral tú, infinitive Aprobar, glossary aprobación, compact Revisión de admin, placeholders & NFC clean."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "fr",
 			"namespace": "ui.teamBridgeCrossing",
-			"source_sha256": "ea1c2f06a0d506f2c0a075f2ecf77d6e0710a8aa7aa5774b8128ade08e46d756",
-			"target_sha256": "8c986896c9ac974808ab2b98665fe9741c348be36e13ed3997d792e694784127",
+			"source_sha256": "5492ae85ce051ccc5267d2593a5e71af7d55a289f9c7a41be108cd7b88afb0b7",
+			"target_sha256": "4eb71ba78ccaf51716364b2b86214c25563a3a8932bdc877ecbf7ba0f5c380d7",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "independent translator lane (commits 4cf8987547f, 55f9ed4be89)",
@@ -157066,19 +157258,19 @@
 				{
 					"agent": "i18n-auditor",
 					"model": "Gemini",
-					"date": "2026-12-16",
+					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "9d5e9b597b6a-crossing-admin-fr",
+					"instance": "4d3aacc80453-ext-channels-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/9d5e9b597b6a-crossing-admin-fr.json",
-					"receipt_sha256": "3ca20322b5d79deac9e554b79a8f2c6c2c7097babcde364af903857c24fef173",
-					"scope": "Wave 1 independent audit of 5 added Crossing admin-escalation keys (ec036dcb..96b5691f); 112 prior keys byte-identical.",
-					"note": "Wave 1 clean: verified 5 admin-escalation keys; vous register, infinitive Approuver, compact Examen admin, U+2019 apostrophes, placeholders & NFC clean."
+					"receipt": "i18n/receipts/4d3aacc80453-ext-channels-fr.json",
+					"receipt_sha256": "db5b6cc50997bc6d0c2d08ea26b37b43f1123f582b65f5b40add59b814c85679",
+					"scope": "Wave 1 independent audit of 28 added/modified External channels keys (7334cdde..7d3b9c13); 90 prior keys byte-identical",
+					"note": "Wave 1 clean (0 BLOCKER/MAJOR): audited 28 External channels keys (Canaux externes, 15 chars); vous, U+2019/U+202F, one/many/other plurals, zero residual shared-channel copy."
 				}
 			],
 			"status": "audited",
@@ -157106,14 +157298,38 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "ea1c2f06a0d506f2c0a075f2ecf77d6e0710a8aa7aa5774b8128ade08e46d756",
+					"target_sha256": "8c986896c9ac974808ab2b98665fe9741c348be36e13ed3997d792e694784127",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "9d5e9b597b6a-crossing-admin-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9d5e9b597b6a-crossing-admin-fr.json",
+							"receipt_sha256": "3ca20322b5d79deac9e554b79a8f2c6c2c7097babcde364af903857c24fef173",
+							"scope": "Wave 1 independent audit of 5 added Crossing admin-escalation keys (ec036dcb..96b5691f); 112 prior keys byte-identical.",
+							"note": "Wave 1 clean: verified 5 admin-escalation keys; vous register, infinitive Approuver, compact Examen admin, U+2019 apostrophes, placeholders & NFC clean."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "hi",
 			"namespace": "ui.teamBridgeCrossing",
-			"source_sha256": "ea1c2f06a0d506f2c0a075f2ecf77d6e0710a8aa7aa5774b8128ade08e46d756",
-			"target_sha256": "5f54b7774ef71dd7937e5c86f9a64161e5a6fc8486fc0ffc1aa000cd40b094b7",
+			"source_sha256": "5492ae85ce051ccc5267d2593a5e71af7d55a289f9c7a41be108cd7b88afb0b7",
+			"target_sha256": "10f4bfd97107eaa0c8c9bb1f180c177c39fe6a60ee059e830a3b85852c6a9cad",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "independent translator lane (commits 4cf8987547f, 55f9ed4be89)",
@@ -157123,19 +157339,19 @@
 				{
 					"agent": "i18n-auditor",
 					"model": "Gemini",
-					"date": "2026-12-16",
+					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "9d5e9b597b6a-crossing-admin-hi",
+					"instance": "4d3aacc80453-ext-channels-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/9d5e9b597b6a-crossing-admin-hi.json",
-					"receipt_sha256": "a69a6f786df48c29989937def053a97116aef2f3ad8b3d678bc3e9d6d11f6269",
-					"scope": "Wave 1 independent audit of 5 added Crossing admin-escalation keys (ec036dcb..96b5691f); 112 prior keys byte-identical.",
-					"note": "Wave 1 clean: verified 5 admin-escalation keys; polite आप, imperative स्वीकृति दें, एडमिन समीक्षा, nukta इंतज़ार, danda ।, SOV order, placeholders & NFC clean."
+					"receipt": "i18n/receipts/4d3aacc80453-ext-channels-hi.json",
+					"receipt_sha256": "31098d8b5c9c5217f033522d6ca24bba3952bcbe7b61258c532b1410a0199a5f",
+					"scope": "Wave 1 independent audit of 28 added/modified External channels keys (7334cdde..7d3b9c13); 90 prior keys byte-identical",
+					"note": "Wave 1 clean (0 BLOCKER/MAJOR): audited 28 External channels keys (बाहरी चैनल, 10 chars); आप register, nuktas/danda, one/other plurals, zero residual shared-channel copy."
 				}
 			],
 			"status": "audited",
@@ -157163,14 +157379,38 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "ea1c2f06a0d506f2c0a075f2ecf77d6e0710a8aa7aa5774b8128ade08e46d756",
+					"target_sha256": "5f54b7774ef71dd7937e5c86f9a64161e5a6fc8486fc0ffc1aa000cd40b094b7",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "9d5e9b597b6a-crossing-admin-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9d5e9b597b6a-crossing-admin-hi.json",
+							"receipt_sha256": "a69a6f786df48c29989937def053a97116aef2f3ad8b3d678bc3e9d6d11f6269",
+							"scope": "Wave 1 independent audit of 5 added Crossing admin-escalation keys (ec036dcb..96b5691f); 112 prior keys byte-identical.",
+							"note": "Wave 1 clean: verified 5 admin-escalation keys; polite आप, imperative स्वीकृति दें, एडमिन समीक्षा, nukta इंतज़ार, danda ।, SOV order, placeholders & NFC clean."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "ru",
 			"namespace": "ui.teamBridgeCrossing",
-			"source_sha256": "ea1c2f06a0d506f2c0a075f2ecf77d6e0710a8aa7aa5774b8128ade08e46d756",
-			"target_sha256": "cf352bc025f2aac60798960df0bff080d669e22e2bcec7c035f60aaaf017b2cc",
+			"source_sha256": "5492ae85ce051ccc5267d2593a5e71af7d55a289f9c7a41be108cd7b88afb0b7",
+			"target_sha256": "40b9df6b41fbfa37f25e54c9ebc36d225ca5b49bf08d0e6952555368e7792462",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "independent translator lane (commits 4cf8987547f, 55f9ed4be89)",
@@ -157180,19 +157420,19 @@
 				{
 					"agent": "i18n-auditor",
 					"model": "Gemini",
-					"date": "2026-12-16",
+					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "9d5e9b597b6a-crossing-admin-ru",
+					"instance": "4d3aacc80453-ext-channels-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/9d5e9b597b6a-crossing-admin-ru.json",
-					"receipt_sha256": "bf381561e8bb9c40e6f5be74a4c6ee94c9614570221729391fce53c951f00b46",
-					"scope": "Wave 1 independent audit of 5 added Crossing admin-escalation keys (ec036dcb..96b5691f); 112 prior keys byte-identical.",
-					"note": "Wave 1 clean: verified 5 admin-escalation keys; impersonal/вы style, Одобрить/одобрение, участник, Проверка администратором fits flex-wrap, placeholders & NFC clean."
+					"receipt": "i18n/receipts/4d3aacc80453-ext-channels-ru.json",
+					"receipt_sha256": "24fb4eb63536b59bba7fd9fddcba1a1e3f6255e5a84afa6b1a0548de9c7b4896",
+					"scope": "Wave 1 independent audit of 28 added/modified External channels keys (7334cdde..7d3b9c13); 90 prior keys byte-identical",
+					"note": "Wave 1 clean (0 BLOCKER/MAJOR): audited 28 External channels keys (Внешние каналы, 14 chars); вы, case endings/во внешних, one/few/many/other plurals, zero residual shared-channel copy."
 				}
 			],
 			"status": "audited",
@@ -157220,14 +157460,38 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "ea1c2f06a0d506f2c0a075f2ecf77d6e0710a8aa7aa5774b8128ade08e46d756",
+					"target_sha256": "cf352bc025f2aac60798960df0bff080d669e22e2bcec7c035f60aaaf017b2cc",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "9d5e9b597b6a-crossing-admin-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9d5e9b597b6a-crossing-admin-ru.json",
+							"receipt_sha256": "bf381561e8bb9c40e6f5be74a4c6ee94c9614570221729391fce53c951f00b46",
+							"scope": "Wave 1 independent audit of 5 added Crossing admin-escalation keys (ec036dcb..96b5691f); 112 prior keys byte-identical.",
+							"note": "Wave 1 clean: verified 5 admin-escalation keys; impersonal/вы style, Одобрить/одобрение, участник, Проверка администратором fits flex-wrap, placeholders & NFC clean."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "ur",
 			"namespace": "ui.teamBridgeCrossing",
-			"source_sha256": "ea1c2f06a0d506f2c0a075f2ecf77d6e0710a8aa7aa5774b8128ade08e46d756",
-			"target_sha256": "9112036c9dc02cf834a88fca00c47e6de677c6a7b252850c348db15a3d1bad43",
+			"source_sha256": "5492ae85ce051ccc5267d2593a5e71af7d55a289f9c7a41be108cd7b88afb0b7",
+			"target_sha256": "ea7fdea6594a49e416b5a623db3b94d829feba23612d679bf755deb5bc70d8c7",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "independent translator lane (commits 4cf8987547f, 55f9ed4be89)",
@@ -157237,19 +157501,19 @@
 				{
 					"agent": "i18n-auditor",
 					"model": "Gemini",
-					"date": "2026-12-16",
+					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "9d5e9b597b6a-crossing-admin-ur",
+					"instance": "4d3aacc80453-ext-channels-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/9d5e9b597b6a-crossing-admin-ur.json",
-					"receipt_sha256": "5881417e7862ce17edec8b68f0b0848067646dc8f59014e0027dbaca50ed7d9a",
-					"scope": "Wave 1 independent audit of 5 added Crossing admin-escalation keys (ec036dcb..96b5691f); 112 prior keys byte-identical.",
-					"note": "Wave 1 clean: verified 5 admin-escalation keys; polite آپ, منتظم/جائزہ/رکن/منظوری, Urdu full stop ۔, logical RTL, 0 manual bidi controls, placeholders & NFC clean."
+					"receipt": "i18n/receipts/4d3aacc80453-ext-channels-ur.json",
+					"receipt_sha256": "15ff73ea079ada6dd0103daa5a5ee2267b34cb1243666b2a223a393b66b8a797",
+					"scope": "Wave 1 independent audit of 28 added/modified External channels keys (7334cdde..7d3b9c13); 90 prior keys byte-identical",
+					"note": "Wave 1 clean (0 BLOCKER/MAJOR): audited 28 External channels keys (بیرونی چینلز, 12 chars); آپ RTL order, zero bidi controls, Urdu punctuation, zero residual shared-channel copy."
 				}
 			],
 			"status": "audited",
@@ -157277,14 +157541,38 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "ea1c2f06a0d506f2c0a075f2ecf77d6e0710a8aa7aa5774b8128ade08e46d756",
+					"target_sha256": "9112036c9dc02cf834a88fca00c47e6de677c6a7b252850c348db15a3d1bad43",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "9d5e9b597b6a-crossing-admin-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9d5e9b597b6a-crossing-admin-ur.json",
+							"receipt_sha256": "5881417e7862ce17edec8b68f0b0848067646dc8f59014e0027dbaca50ed7d9a",
+							"scope": "Wave 1 independent audit of 5 added Crossing admin-escalation keys (ec036dcb..96b5691f); 112 prior keys byte-identical.",
+							"note": "Wave 1 clean: verified 5 admin-escalation keys; polite آپ, منتظم/جائزہ/رکن/منظوری, Urdu full stop ۔, logical RTL, 0 manual bidi controls, placeholders & NFC clean."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "vi",
 			"namespace": "ui.teamBridgeCrossing",
-			"source_sha256": "ea1c2f06a0d506f2c0a075f2ecf77d6e0710a8aa7aa5774b8128ade08e46d756",
-			"target_sha256": "7da218739dec0fc5187313c7627f2e024e47f1c51ccf35fee8ac036f8ada578b",
+			"source_sha256": "5492ae85ce051ccc5267d2593a5e71af7d55a289f9c7a41be108cd7b88afb0b7",
+			"target_sha256": "e9e641be4fab25fd73c6401fc1adc4920cf64b558c49243b7e612cc191d07e5e",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "independent translator lane (commits 4cf8987547f, 55f9ed4be89)",
@@ -157294,19 +157582,19 @@
 				{
 					"agent": "i18n-auditor",
 					"model": "Gemini",
-					"date": "2026-12-16",
+					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "9d5e9b597b6a-crossing-admin-vi",
+					"instance": "4d3aacc80453-ext-channels-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/9d5e9b597b6a-crossing-admin-vi.json",
-					"receipt_sha256": "8aea4b691a5bc4febc4321add0832e0ac0629d21f875974814479c82281095e8",
-					"scope": "Wave 1 independent audit of 5 added Crossing admin-escalation keys (ec036dcb..96b5691f); 112 prior keys byte-identical.",
-					"note": "Wave 1 clean: verified 5 admin-escalation keys; concise bạn, Phê duyệt, thành viên, quản trị viên, precomposed NFC, placeholders & badge fit clean."
+					"receipt": "i18n/receipts/4d3aacc80453-ext-channels-vi.json",
+					"receipt_sha256": "28b84f80a07a42b7f3a85dcba7cec7983bfcc823865404c7b311e319ca2cc0ff",
+					"scope": "Wave 1 independent audit of 28 added/modified External channels keys (7334cdde..7d3b9c13); 90 prior keys byte-identical",
+					"note": "Wave 1 clean (0 BLOCKER/MAJOR): audited 28 External channels keys (Kênh bên ngoài, 14 chars); bạn, NFC, other-only plurals, zero residual shared-channel copy."
 				}
 			],
 			"status": "audited",
@@ -157334,14 +157622,38 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "ea1c2f06a0d506f2c0a075f2ecf77d6e0710a8aa7aa5774b8128ade08e46d756",
+					"target_sha256": "7da218739dec0fc5187313c7627f2e024e47f1c51ccf35fee8ac036f8ada578b",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "9d5e9b597b6a-crossing-admin-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9d5e9b597b6a-crossing-admin-vi.json",
+							"receipt_sha256": "8aea4b691a5bc4febc4321add0832e0ac0629d21f875974814479c82281095e8",
+							"scope": "Wave 1 independent audit of 5 added Crossing admin-escalation keys (ec036dcb..96b5691f); 112 prior keys byte-identical.",
+							"note": "Wave 1 clean: verified 5 admin-escalation keys; concise bạn, Phê duyệt, thành viên, quản trị viên, precomposed NFC, placeholders & badge fit clean."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.teamBridgeCrossing",
-			"source_sha256": "ea1c2f06a0d506f2c0a075f2ecf77d6e0710a8aa7aa5774b8128ade08e46d756",
-			"target_sha256": "55bbfd66ce8eb22a373dfa3de6f08144a9de2cd2ce4fff1f767d0b40d62ddd87",
+			"source_sha256": "5492ae85ce051ccc5267d2593a5e71af7d55a289f9c7a41be108cd7b88afb0b7",
+			"target_sha256": "f9fb5c60b7e6f1d6e7d21e2d7873a5b1433d2eaa929807b54dfa50984e9b4574",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "independent translator lane (commits 4cf8987547f, 55f9ed4be89)",
@@ -157351,19 +157663,19 @@
 				{
 					"agent": "i18n-auditor",
 					"model": "Gemini",
-					"date": "2026-12-16",
+					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "9d5e9b597b6a-crossing-admin-zh-CN",
+					"instance": "4d3aacc80453-ext-channels-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/9d5e9b597b6a-crossing-admin-zh-CN.json",
-					"receipt_sha256": "61ecab4faf90efc0054a987b560b10f51382137ff81c17620872f891e3810a67",
-					"scope": "Wave 1 independent audit of 5 added Crossing admin-escalation keys (ec036dcb..96b5691f); 112 prior keys byte-identical.",
-					"note": "Wave 1 clean: verified 5 admin-escalation keys; concise 你, compact 管理员审核/批准, full-width 。 on sentences only, zero CJK-Latin spacing, placeholders & NFC clean."
+					"receipt": "i18n/receipts/4d3aacc80453-ext-channels-zh-CN.json",
+					"receipt_sha256": "d3c22e2dd674fb4f2b9b5d7e8b1db30a784327fe375af974092e12d40992916c",
+					"scope": "Wave 1 independent audit of 28 added/modified External channels keys (7334cdde..7d3b9c13); 90 prior keys byte-identical",
+					"note": "Wave 1 clean (0 BLOCKER/MAJOR): audited 28 External channels keys (外部频道, 8 cells); 你, full-width punctuation/……, zero CJK-Latin space, other-only plurals, zero residual shared-channel copy."
 				}
 			],
 			"status": "audited",
@@ -157388,6 +157700,30 @@
 							"receipt_sha256": "8f3b29bf6f599886f36cd402dd369b0121b7b85f445a6fde2694e95c2730355d",
 							"scope": "Wave 1+2 audit of all 112 keys (4cf8987547f..55f9ed4be89)",
 							"note": "Wave 2 clean: verified requests.decline_body smoothness, all 28 new/modified Crossing keys, and 4 COPY-1 trial keys; 你 register, full-width punctuation/……, zero CJK-Latin spacing & glossary clean."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "ea1c2f06a0d506f2c0a075f2ecf77d6e0710a8aa7aa5774b8128ade08e46d756",
+					"target_sha256": "55bbfd66ce8eb22a373dfa3de6f08144a9de2cd2ce4fff1f767d0b40d62ddd87",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "9d5e9b597b6a-crossing-admin-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9d5e9b597b6a-crossing-admin-zh-CN.json",
+							"receipt_sha256": "61ecab4faf90efc0054a987b560b10f51382137ff81c17620872f891e3810a67",
+							"scope": "Wave 1 independent audit of 5 added Crossing admin-escalation keys (ec036dcb..96b5691f); 112 prior keys byte-identical.",
+							"note": "Wave 1 clean: verified 5 admin-escalation keys; concise 你, compact 管理员审核/批准, full-width 。 on sentences only, zero CJK-Latin spacing, placeholders & NFC clean."
 						}
 					],
 					"status": "audited"
