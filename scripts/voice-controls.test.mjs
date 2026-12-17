@@ -84,6 +84,8 @@ const daemon = {
 	provider: null,
 	calls: [],
 	refuse: false,
+	/** Milliseconds a write waits BEFORE the daemon applies it, by value. */
+	delay: {},
 };
 const row = (key, value, def, extra = {}) => ({
 	key,
@@ -129,8 +131,12 @@ window.api = {
 						],
 					});
 				case "settings.edit":
-					if (daemon.refuse)
+					if (daemon.refuse || daemon.refuseOn?.includes(request.value))
 						return { status: 500, body: { detail: "The daemon refused." } };
+					if (daemon.delay[request.value])
+						await new Promise((r) =>
+							setTimeout(r, daemon.delay[request.value]),
+						);
 					daemon.pace = request.value;
 					return ok({});
 				case "settings.reset":
@@ -239,6 +245,8 @@ afterEach(async () => {
 		provider: null,
 		calls: [],
 		refuse: false,
+		refuseOn: [],
+		delay: {},
 	});
 	useVoiceOutputStore.setState({ volume: 100 });
 	window.localStorage.clear();
@@ -341,6 +349,70 @@ test("PANEL: a refused write puts the saved speed back", async () => {
 	await flush();
 	assert.equal(daemon.pace, 1.25, "the daemon kept its value");
 	assert.equal(checked(), "1.25", "the control did not keep the refused one");
+});
+
+test("PANEL: two quick presses end on the second, and the first answer does not flick the pill back", async () => {
+	// 1.75 reaches the daemon late, so when the first answer (1.5) comes back the
+	// daemon still says 1.5: a refresh then would put the pill on 1.5 mid-flight.
+	daemon.delay = { 1.75: 120 };
+	await mount();
+	await open();
+	// Both presses land before either answer: one act, no await between them.
+	await act(async () => {
+		for (const v of ["1.5", "1.75"])
+			pills()
+				.find((p) => p.getAttribute("data-voice-pace") === v)
+				.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+	});
+	await act(async () => {
+		await new Promise((r) => setTimeout(r, 40));
+	});
+	assert.equal(checked(), "1.75", "second press shown while the first settles");
+	await act(async () => {
+		await new Promise((r) => setTimeout(r, 250));
+	});
+	await flush();
+	assert.equal(daemon.pace, 1.75);
+	assert.equal(checked(), "1.75");
+});
+
+test("PANEL: a refused first press does not undo a second press that is still waiting", async () => {
+	daemon.refuseOn = [1.5];
+	daemon.delay = { 1.75: 80 };
+	await mount();
+	await open();
+	await act(async () => {
+		for (const v of ["1.5", "1.75"])
+			pills()
+				.find((p) => p.getAttribute("data-voice-pace") === v)
+				.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+	});
+	await act(async () => {
+		await new Promise((r) => setTimeout(r, 30));
+	});
+	assert.equal(checked(), "1.75", "the refusal did not restore the old value");
+	await act(async () => {
+		await new Promise((r) => setTimeout(r, 250));
+	});
+	await flush();
+	assert.equal(daemon.pace, 1.75);
+	assert.equal(checked(), "1.75");
+});
+
+test("PANEL: volume 0 is cued on the trigger (muted icon, named), and full volume is not", async () => {
+	await mount();
+	assert.equal(trigger().hasAttribute("data-voice-silent"), false);
+	const normal = trigger().getAttribute("aria-label");
+	await act(async () => useVoiceOutputStore.getState().setVolume(0));
+	await flush();
+	assert.equal(trigger().hasAttribute("data-voice-silent"), true);
+	const silent = trigger().getAttribute("aria-label");
+	assert.ok(silent.startsWith(normal), "keeps the speed it names");
+	assert.match(silent, /0/, "says the volume is off");
+	await act(async () => useVoiceOutputStore.getState().setVolume(5));
+	await flush();
+	assert.equal(trigger().hasAttribute("data-voice-silent"), false);
+	assert.equal(trigger().getAttribute("aria-label"), normal);
 });
 
 test("PANEL: a pace set elsewhere that is off the grid shows on the trigger and selects nothing", async () => {

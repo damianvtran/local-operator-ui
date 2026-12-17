@@ -10,7 +10,7 @@ afterwards). Themes are the URL's `args=theme:localOperatorLight` /
 | --- | --- | --- |
 | `before-strip-wide-light.png` | `Voice/Composer band` - `ControlsClosed` | The strip as `origin/main` draws it: status chip, "You said", Pause, Silence, History. Captured with the one new line (`<VoiceControls />`) removed from `voice-composer.tsx`, which is the only change to the strip. |
 | `before-strip-narrow-light.png` | `NarrowClosed` | Same at the 393 px dock, controls removed. |
-| `after-strip-wide-light.png` | `ControlsClosed` | The control beside Silence, showing the saved speed (`1.25x`). |
+| `after-strip-wide-light.png` | `ControlsClosed` | The control beside Silence, showing the saved speed (`1.25×`). |
 | `after-strip-narrow-light.png` | `NarrowClosed` | The 393 px dock: icon only (no room for the speed text); the History chevron is still inside the band. |
 | `after-controls-open-wide-light.png` | `ControlsOpen` | The panel: Speed choices (saved speed selected and focused), Volume slider, "More voice settings", Reset. |
 | `after-controls-open-wide-dark.png` | `ControlsOpen`, dark | Same in the dark theme. |

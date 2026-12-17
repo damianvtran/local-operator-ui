@@ -64,6 +64,15 @@ function withValue(
 	};
 }
 
+/**
+ * Writes in flight, across every strip and Settings row that shares the cache.
+ * Two quick presses (1.25x then 1.5x) must not let the first one's refresh or
+ * revert land over the second one's value: only the LAST write to finish
+ * refreshes the cache, and a refusal only puts the old value back when no other
+ * write is waiting (the final refresh then tells the truth).
+ */
+let writesInFlight = 0;
+
 export function useVoicePace(): VoicePace {
 	const queryClient = useQueryClient();
 	const capabilities = useDesktopCapabilities();
@@ -84,6 +93,10 @@ export function useVoicePace(): VoicePace {
 	const write = useCallback(
 		async (request: () => Promise<unknown>, next: number) => {
 			const key = backendSettingsKeys.all;
+			writesInFlight += 1;
+			// A refresh already on its way would answer with the OLD value and
+			// overwrite the one we are about to show.
+			await queryClient.cancelQueries({ queryKey: key });
 			const before = queryClient.getQueryData<BackendSettings>(key);
 			queryClient.setQueryData<BackendSettings | undefined>(key, (old) =>
 				withValue(old, PACE_SETTING_KEY, next),
@@ -91,11 +104,14 @@ export function useVoicePace(): VoicePace {
 			try {
 				await request();
 			} catch {
-				// The daemon refused: put the saved value back and say so.
-				queryClient.setQueryData(key, before);
+				// The daemon refused: put the saved value back and say so. With
+				// another write waiting, its own answer and the final refresh decide.
+				if (writesInFlight === 1) queryClient.setQueryData(key, before);
 				showErrorToast(t("ui.chat.voice.controls_speed_failed"));
 			} finally {
-				void queryClient.invalidateQueries({ queryKey: key });
+				writesInFlight -= 1;
+				if (writesInFlight === 0)
+					void queryClient.invalidateQueries({ queryKey: key });
 			}
 		},
 		[queryClient],

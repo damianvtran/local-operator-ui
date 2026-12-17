@@ -29,10 +29,10 @@ import {
 	PopoverTrigger,
 } from "@shared/components/ui/popover";
 import { useOptionalQueryClient } from "@shared/hooks/use-optional-query-client";
-import { formatNumber, t } from "@shared/i18n";
+import { formatClauses, formatNumber, t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
-import { SlidersHorizontal } from "lucide-react";
+import { SlidersHorizontal, VolumeX } from "lucide-react";
 import { type CSSProperties, type FC, useId, useRef } from "react";
 import { openSpeechSettings } from "./qwen-voice-controller";
 import {
@@ -199,17 +199,29 @@ const Panel: FC<PanelProps> = ({ pace, compact = false, className }) => {
 	const volumeIsDefault = useVoiceOutputStore(
 		(s) => s.volume === DEFAULT_VOLUME,
 	);
+	const volume = useVoiceOutputStore((s) => s.volume);
+	const silent = volume <= 0;
 	const showSpeed = pace?.available === true;
 	const current = showSpeed ? pace.pace : null;
 	const nothingToReset =
 		volumeIsDefault && (!showSpeed || current === DEFAULT_PACE);
 	// The trigger always names the speed it would change, so a screen reader
 	// hears the value before opening; with no speed half it names the panel.
-	const triggerLabel = showSpeed
+	const baseLabel = showSpeed
 		? t("ui.chat.voice.controls_trigger", {
 				speed: speedWord(current ?? DEFAULT_PACE),
 			})
 		: t("ui.chat.voice.controls_title");
+	// Volume 0 is a silent voice that still says "speaking": the trigger shows a
+	// muted icon and names it, joined with the locale's own clause separator.
+	const triggerLabel = silent
+		? formatClauses([
+				baseLabel,
+				t("ui.chat.voice.controls_volume_valuetext", {
+					percent: formatNumber(0),
+				}),
+			])
+		: baseLabel;
 
 	const contentRef = useRef<HTMLDivElement>(null);
 
@@ -224,9 +236,18 @@ const Panel: FC<PanelProps> = ({ pace, compact = false, className }) => {
 					data-voice-controls=""
 					aria-label={triggerLabel}
 					title={triggerLabel}
-					className={cn("shrink-0 text-ink-muted tabular-nums", className)}
+					data-voice-silent={silent ? "" : undefined}
+					className={cn(
+						"shrink-0 tabular-nums",
+						silent ? "text-warning" : "text-ink-muted",
+						className,
+					)}
 				>
-					<SlidersHorizontal aria-hidden="true" />
+					{silent ? (
+						<VolumeX aria-hidden="true" />
+					) : (
+						<SlidersHorizontal aria-hidden="true" />
+					)}
 					{showSpeed && current !== null && !compact && (
 						<span>{speedWord(current)}</span>
 					)}

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { after, test } from "node:test";
 import { build } from "esbuild";
 
@@ -1983,4 +1983,19 @@ test("PAGE: the microphone question is the OS's, answered the same way as the ri
 		const c = pageRig({ mic: status });
 		assert.equal(await c.page.prepareMicrophone({ timeoutMs: 5000 }), expected);
 	}
+});
+
+test("MAIN: a volume push never builds the voice page; the level waits for it", () => {
+	const src = readFileSync("src/main/index.ts", "utf8");
+	// The push remembers the level and only reaches a page that already exists.
+	assert.match(
+		src,
+		/setVolume: \(percent\) => \{\s*byokVolumePercent = percent;\s*byokPageInstance\?\.setVolume\(percent\);/,
+	);
+	assert.equal(src.includes("byokPage().setVolume"), false);
+	// ...and a page created later takes it.
+	assert.match(
+		src,
+		/if \(byokVolumePercent !== 100\)\s*byokPageInstance\.setVolume\(byokVolumePercent\)/,
+	);
 });
