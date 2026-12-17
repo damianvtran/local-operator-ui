@@ -40,6 +40,13 @@ public struct AuthenticatedRequestContext: Sendable {
     public let hasValidControlKey: Bool
     /// Optional, public display copy for this call only. Never infer it from the request body.
     public let cursorIntent: String?
+    public let cursorScope: CursorScope
+
+    // Only the separately authenticated direct HUD keeps its existing presentation.
+    // Claiming direct_ui in an ordinary tool envelope must never opt into it.
+    package var presentationScope: CursorScope {
+        invocationSource == .directUI && hasValidControlKey ? .desktop : cursorScope
+    }
 
     public init(
         requestId: String,
@@ -49,7 +56,8 @@ public struct AuthenticatedRequestContext: Sendable {
         workerId: String?,
         leaseId: String?,
         hasValidControlKey: Bool,
-        cursorIntent: String? = nil
+        cursorIntent: String? = nil,
+        cursorScope: CursorScope = .app
     ) {
         self.requestId = requestId
         self.invocationSource = invocationSource
@@ -59,6 +67,25 @@ public struct AuthenticatedRequestContext: Sendable {
         self.leaseId = leaseId
         self.hasValidControlKey = hasValidControlKey
         self.cursorIntent = cursorIntent
+        self.cursorScope = cursorScope
+    }
+}
+
+/// A desktop cue is opt-in, including on the first request of a multi-app task.
+/// Old clients, repeated headers and unknown values all stay window-local.
+enum CursorScopeHeader {
+    static let name = "x-lop-cursor-scope"
+
+    static func decode(_ header: String?, path: String, params: JSONValue) -> CursorScope {
+        guard header == "desktop", case .object(let fields) = params else { return .app }
+        switch path {
+        case "/act", "/batch", "/observe": return .desktop
+        case "/apps" where fields["operation"] == .string("launch") || fields["operation"] == .string("focus"):
+            return .desktop
+        case "/lease" where fields["operation"] == .string("acquire") && fields["mode"] == .string("input"):
+            return .desktop
+        default: return .app
+        }
     }
 }
 
@@ -736,7 +763,7 @@ public final class ComputerHTTPServer: @unchecked Sendable {
             let key = line[..<colonIdx].trimmingCharacters(in: .whitespaces).lowercased()
             let val = line[line.index(after: colonIdx)...].trimmingCharacters(in: .whitespaces)
             if headers[key] != nil {
-                if key == CursorIntentHeader.name {
+                if key == CursorIntentHeader.name || key == CursorScopeHeader.name {
                     headers[key] = ""
                     continue
                 }
@@ -977,6 +1004,9 @@ public final class ComputerHTTPServer: @unchecked Sendable {
             hasValidControlKey: hasValidControlKey,
             cursorIntent: CursorIntentHeader.decode(
                 request.headers[CursorIntentHeader.name], path: request.path, params: headerEnvelope.params
+            ),
+            cursorScope: CursorScopeHeader.decode(
+                request.headers[CursorScopeHeader.name], path: request.path, params: headerEnvelope.params
             )
         )
 

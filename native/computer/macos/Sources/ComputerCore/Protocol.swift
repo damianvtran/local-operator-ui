@@ -26,6 +26,7 @@ public enum ComputerProtocol {
         "ax_diff",
         "window_screenshot",
         "input",
+        "background_ax",
         "batch",
         "lease",
         "permissions_guide",
@@ -1041,9 +1042,17 @@ public struct DiscoveryRecord: Codable, Equatable, Sendable {
 
 // MARK: - Lease Shapes
 
+/// Presentation only. A desktop cue never expands the authority of a lease.
+public enum CursorScope: String, Sendable {
+    case app, desktop
+}
+
 public enum LeaseMode: String, Codable, Equatable, Sendable {
     case input
+    case background
     case stream
+
+    package var controlsInput: Bool { self == .input || self == .background }
 }
 
 public struct LeaseInfo: Codable, Equatable, Sendable {
@@ -1056,6 +1065,11 @@ public struct LeaseInfo: Codable, Equatable, Sendable {
     public let acquiredAt: Double
     public let expiresAt: Double
     public let interrupted: Bool
+
+    // Local metadata, deliberately omitted from strict proto:1 CodingKeys. Bind once at
+    // acquisition so a later /act, /observe or renewal cannot widen the presentation.
+    package private(set) var cursorScope: CursorScope = .app
+    package private(set) var backgroundPID: Int32? = nil
 
     /// Convenience computed TTL (not encoded on the wire — `proto: 1` `LeaseInfo` forbids extra fields).
     public var ttlSeconds: Int {
@@ -1083,7 +1097,9 @@ public struct LeaseInfo: Codable, Equatable, Sendable {
         target: Target,
         acquiredAt: Double,
         expiresAt: Double,
-        interrupted: Bool = false
+        interrupted: Bool = false,
+        cursorScope: CursorScope = .app,
+        backgroundPID: Int32? = nil
     ) {
         self.leaseId = leaseId
         self.mode = mode
@@ -1094,6 +1110,8 @@ public struct LeaseInfo: Codable, Equatable, Sendable {
         self.acquiredAt = acquiredAt
         self.expiresAt = expiresAt
         self.interrupted = interrupted
+        self.cursorScope = mode == .input ? cursorScope : .app
+        self.backgroundPID = mode == .background ? backgroundPID : nil
     }
 
     public func encode(to encoder: Encoder) throws {

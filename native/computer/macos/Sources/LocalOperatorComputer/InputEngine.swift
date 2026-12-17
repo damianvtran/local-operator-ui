@@ -6,7 +6,7 @@ import ComputerCore
 
 /// Synthesizes low-level desktop mouse and keyboard input via CoreGraphics (`CGEventPost`,
 /// `CGEventPostToPid`, `CGEventKeyboardSetUnicodeString`) while enforcing:
-/// - Active `input` lease ownership (verified before EVERY action in `/act` and `/batch`)
+/// - Active `input` or semantic-only `background` lease (verified before EVERY action)
 /// - Fail-closed `PolicyEngine` target & frontmost-app check
 /// - `IsSecureEventInputEnabled()` & `AXSecureTextField` refusal before any typing/key/paste
 /// - Instant yield on `PhysicalInputMonitor` interruption (all synthetic events carry
@@ -16,6 +16,7 @@ public final class InputEngine: @unchecked Sendable {
     private let policy: PolicyEngine
     private let leaseManager: LeaseManager
     private let axEngine: AccessibilityEngine
+    private let observations: AXDiffEngine?
     private let captureEngine: ScreenCaptureEngine
     private let physicalMonitor: PhysicalInputMonitor
     private let cursorOverlay: AgentCursorOverlay?
@@ -103,11 +104,13 @@ public final class InputEngine: @unchecked Sendable {
         axEngine: AccessibilityEngine,
         captureEngine: ScreenCaptureEngine,
         physicalMonitor: PhysicalInputMonitor,
-        cursorOverlay: AgentCursorOverlay? = nil
+        cursorOverlay: AgentCursorOverlay? = nil,
+        observations: AXDiffEngine? = nil
     ) {
         self.policy = policy
         self.leaseManager = leaseManager
         self.axEngine = axEngine
+        self.observations = observations
         self.captureEngine = captureEngine
         self.physicalMonitor = physicalMonitor
         self.cursorOverlay = cursorOverlay
@@ -119,24 +122,15 @@ public final class InputEngine: @unchecked Sendable {
         AXIsProcessTrusted() ? .granted : .denied
     }
 
-    /// Releases any potentially held modifier keys or mouse buttons on emergency stop / lease revocation.
-    public func releaseAllHeldInputs() {
-        let source = CGEventSource(stateID: .hidSystemState)
-        for modKey in [kVK_Command, kVK_Control, kVK_Option, kVK_Shift] {
-            if let ev = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(modKey), keyDown: false) {
-                tagAndPost(ev)
-            }
-        }
-        let loc = CGEvent(source: nil)?.location ?? .zero
-        for (upType, btn) in [
-            (CGEventType.leftMouseUp, CGMouseButton.left),
-            (CGEventType.rightMouseUp, CGMouseButton.right),
-            (CGEventType.otherMouseUp, CGMouseButton.center),
-        ] {
-            if let ev = CGEvent(mouseEventSource: source, mouseType: upType, mouseCursorPosition: loc, mouseButton: btn) {
-                tagAndPost(ev)
-            }
-        }
+    /// Only release keys/buttons actually held by this lease. A semantic-only
+    /// session (including an ordinary input lease that used AX) has none.
+    public func releaseAllHeldInputs(leaseId: String? = nil) {
+        leaseManager.releaseHeldInputs(leaseId: leaseId)
+    }
+
+    private struct InputDestination {
+        let lease: LeaseInfo
+        let target: Target
     }
 
     // MARK: - Single Action & Batch Execution
@@ -169,6 +163,10 @@ public final class InputEngine: @unchecked Sendable {
         requestedTarget: Target? = nil,
         returnDiff: Bool = false
     ) async throws -> BatchResult {
+        let batchLease = try leaseManager.validateRequest(context)
+        _ = try batchLease.dispatchTarget(requestedTarget)
+        try batchLease.validateActions(actions, observations: observations)
+
         var receipts: [ActionReceipt] = []
         receipts.reserveCapacity(actions.count)
         var lastLease: LeaseInfo?
@@ -243,7 +241,7 @@ public final class InputEngine: @unchecked Sendable {
 
         let postObs: ObservationResult?
         if returnDiff, let lease = lastLease, let lastAction = actions.last {
-            postObs = buildPostDiffObservation(target: lease.target, baseObservationId: lastAction.observationId)
+            postObs = buildPostDiffObservation(target: try lease.dispatchTarget(requestedTarget), baseObservationId: lastAction.observationId)
         } else {
             postObs = nil
         }
@@ -264,25 +262,9 @@ public final class InputEngine: @unchecked Sendable {
         action: ComputerAction,
         requestedTarget: Target?
     ) throws -> LeaseInfo {
-        let lease = try leaseManager.validateLease(
-            leaseId: context.leaseId,
-            sessionId: context.sessionId,
-            requiredMode: .input
-        )
-
-        // Cross-check optional explicit `target` against the active lease target.
-        if let requestedTarget {
-            let appMatches = (requestedTarget.appId == lease.target.appId)
-            let windowMatches = (requestedTarget.windowId == nil || lease.target.windowId == nil || requestedTarget.windowId == lease.target.windowId)
-            guard appMatches && windowMatches else {
-                throw ComputerAPIError(
-                    httpStatus: 409,
-                    code: "stale_observation",
-                    message: "Requested target '\(requestedTarget.appId)' does not match active lease target '\(lease.target.appId)'.",
-                    retryable: false
-                )
-            }
-        }
+        let lease = try leaseManager.validateRequest(context)
+        let target = try lease.dispatchTarget(requestedTarget)
+        try lease.validateActions([action], observations: observations)
 
         guard AXIsProcessTrusted() else {
             throw ComputerAPIError(
@@ -293,7 +275,12 @@ public final class InputEngine: @unchecked Sendable {
             )
         }
 
-        let target = lease.target
+        let metadata = axEngine.findWindowMetadata(target: target)
+        if lease.mode == .background {
+            try lease.validateBackgroundOwner(pid: axEngine.runningAppPID(bundleId: target.appId), window: metadata?.windowId)
+        } else if target.windowId != nil && metadata?.windowId != target.windowId {
+            throw ComputerAPIError(httpStatus: 409, code: "stale_observation", message: "Leased window is unavailable.")
+        }
         let isKeyboardAction: Bool
         switch action {
         case .type, .key, .pasteText, .axAction(_, _, .setValue, _):
@@ -303,13 +290,14 @@ public final class InputEngine: @unchecked Sendable {
         }
 
         // Check both lease target and current frontmost app against PolicyEngine + Secure Input.
+        let checkSecure = isKeyboardAction || lease.mode == .background
         let secureEnabled = IsSecureEventInputEnabled()
-        let focusedSecure = isKeyboardAction ? axEngine.isFocusedElementSecure(target: target) : false
+        let focusedSecure = checkSecure && axEngine.isFocusedElementSecure(target: target)
 
         let targetDecision = policy.evaluateInput(
             bundleId: target.appId,
-            windowTitle: nil,
-            isSecureInputEnabled: isKeyboardAction && secureEnabled,
+            windowTitle: metadata?.title,
+            isSecureInputEnabled: checkSecure && secureEnabled,
             isFocusedFieldSecure: focusedSecure
         )
         if case let .deny(code, message) = targetDecision {
@@ -320,7 +308,7 @@ public final class InputEngine: @unchecked Sendable {
             let frontDecision = policy.evaluateInput(
                 bundleId: frontmost,
                 windowTitle: nil,
-                isSecureInputEnabled: isKeyboardAction && secureEnabled,
+                isSecureInputEnabled: checkSecure && secureEnabled,
                 isFocusedFieldSecure: focusedSecure
             )
             if case let .deny(code, message) = frontDecision {
@@ -328,7 +316,9 @@ public final class InputEngine: @unchecked Sendable {
             }
         }
 
-        return lease
+        // AX and policy reads can outlive a lease. Recheck immediately before
+        // returning to the semantic dispatch callback, even when headless.
+        return try leaseManager.validateRequest(context)
     }
 
     // MARK: - Concrete Action Dispatch
@@ -342,12 +332,17 @@ public final class InputEngine: @unchecked Sendable {
         returnDiff: Bool
     ) async throws -> (receipt: ActionReceipt, presentedAt: TimeInterval?) {
         let startTime = Date()
-        let beforeSig = (settle != .none) ? axEngine.currentTreeSignature(for: lease.target) : nil
+        let target = try lease.dispatchTarget(requestedTarget)
+        let scope = lease.cursorScope
+        let input = InputDestination(lease: lease, target: target)
+        // A background operation already requires an observation. A shallow
+        // pre-settle probe would replace its ref cache just before dispatch.
+        let beforeSig = settle == .none ? nil : (lease.mode == .background
+            ? axEngine.currentSignature(for: target) : axEngine.currentTreeSignature(for: target))
 
         var resolvedPoint: PixelPoint?
         var targetRef: String?
         var presentedAt: TimeInterval?
-        let target = lease.target.windowId != nil ? lease.target : requestedTarget ?? lease.target
         let feedback = CursorFeedback(action)
         let label = context.cursorIntent ?? L10n.t(feedback.labelKey)
 
@@ -370,12 +365,12 @@ public final class InputEngine: @unchecked Sendable {
                 frameId: frameId,
                 x: x,
                 y: y,
-                expectedTarget: requestedTarget ?? lease.target
+                expectedTarget: target
             )
             resolvedPoint = nativePt
-            let anchor = cursorOverlay.flatMap { _ in axEngine.cursorAnchor(target: target, point: desktopPt) }
+            let anchor = cursorOverlay.flatMap { _ in axEngine.cursorAnchor(target: target, point: desktopPt, scope: scope) }
             try revalidate()
-            try performClick(at: desktopPt, button: button, clickCount: 1, modifiers: modifiers)
+            try performClick(input: input, at: desktopPt, button: button, clickCount: 1, modifiers: modifiers)
             presentedAt = await show(anchor)
 
         case let .doubleClick(observationId, frameId, x, y, button, modifiers):
@@ -384,12 +379,12 @@ public final class InputEngine: @unchecked Sendable {
                 frameId: frameId,
                 x: x,
                 y: y,
-                expectedTarget: requestedTarget ?? lease.target
+                expectedTarget: target
             )
             resolvedPoint = nativePt
-            let anchor = cursorOverlay.flatMap { _ in axEngine.cursorAnchor(target: target, point: desktopPt) }
+            let anchor = cursorOverlay.flatMap { _ in axEngine.cursorAnchor(target: target, point: desktopPt, scope: scope) }
             try revalidate()
-            try performClick(at: desktopPt, button: button, clickCount: 2, modifiers: modifiers)
+            try performClick(input: input, at: desktopPt, button: button, clickCount: 2, modifiers: modifiers)
             presentedAt = await show(anchor)
 
         case let .drag(observationId, frameId, startX, startY, endX, endY, button, durationMs, modifiers):
@@ -398,19 +393,18 @@ public final class InputEngine: @unchecked Sendable {
                 frameId: frameId,
                 x: startX,
                 y: startY,
-                expectedTarget: requestedTarget ?? lease.target
+                expectedTarget: target
             )
             let (endNative, endDesktop) = try resolveDesktopPoint(
                 observationId: observationId,
                 frameId: frameId,
                 x: endX,
                 y: endY,
-                expectedTarget: requestedTarget ?? lease.target
+                expectedTarget: target
             )
             resolvedPoint = endNative
             try await performDrag(
-                lease: lease,
-                target: target,
+                input: input,
                 label: label,
                 from: startDesktop,
                 to: endDesktop,
@@ -421,7 +415,7 @@ public final class InputEngine: @unchecked Sendable {
             // Commit the final frame only *after* the held mouse and modifiers are up. We
             // never await rendering while dragging, or leave a queued last sample at release.
             if cursorOverlay != nil {
-                let anchor = axEngine.cursorAnchor(target: target, point: endDesktop)
+                let anchor = axEngine.cursorAnchor(target: target, point: endDesktop, scope: scope)
                 await showCursor(mode: .pointer, anchor: anchor, label: label, target: target, lease: lease)
             }
 
@@ -431,49 +425,52 @@ public final class InputEngine: @unchecked Sendable {
                 frameId: frameId,
                 x: x,
                 y: y,
-                expectedTarget: requestedTarget ?? lease.target
+                expectedTarget: target
             )
             resolvedPoint = nativePt
-            let anchor = cursorOverlay.flatMap { _ in axEngine.cursorAnchor(target: target, point: desktopPt) }
+            let anchor = cursorOverlay.flatMap { _ in axEngine.cursorAnchor(target: target, point: desktopPt, scope: scope) }
             try revalidate()
-            try performScroll(at: desktopPt, deltaX: deltaX, deltaY: deltaY, modifiers: modifiers)
+            try performScroll(input: input, at: desktopPt, deltaX: deltaX, deltaY: deltaY, modifiers: modifiers)
             presentedAt = await show(anchor)
 
         case .type, .key, .pasteText:
-            presentedAt = await show(cursorOverlay.flatMap { _ in axEngine.focusedCursorAnchor(target: target) })
+            try validateDestination(input, at: nil)
+            presentedAt = await show(cursorOverlay.flatMap { _ in axEngine.focusedCursorAnchor(target: target, scope: scope) })
             try revalidate()
             switch action {
-            case let .type(_, text): try await performType(lease: lease, text: text)
-            case let .key(_, keys): try performKeyChord(keys: keys)
-            case let .pasteText(_, text, keys, _): try await performPasteText(lease: lease, text: text, keys: keys)
+            case let .type(_, text): try await performType(input: input, text: text)
+            case let .key(_, keys): try performKeyChord(input: input, keys: keys)
+            case let .pasteText(_, text, keys, _): try await performPasteText(input: input, text: text, keys: keys)
             default: break
             }
 
         case let .wait(_, durationMs):
-            presentedAt = await show(cursorOverlay.flatMap { _ in axEngine.cursorAnchor(target: target) })
+            presentedAt = await show(cursorOverlay.flatMap { _ in axEngine.cursorAnchor(target: target, scope: scope) })
             try await sleepCheckingLease(lease: lease, durationMs: durationMs)
 
         case let .axAction(_, ref, axOp, value):
             targetRef = ref
             let anchor = try axEngine.performAXAction(
                 target: target, ref: ref, operation: axOp, value: value,
-                captureAnchor: cursorOverlay != nil, beforeDispatch: revalidate
+                captureAnchor: cursorOverlay != nil, beforeDispatch: revalidate,
+                background: lease.mode == .background, scope: scope
             )
             presentedAt = await show(anchor)
 
         case let .waitUntil(_, until, match, timeoutMs):
-            presentedAt = await show(cursorOverlay.flatMap { _ in axEngine.cursorAnchor(target: target) })
-            try await performWaitUntil(lease: lease, until: until, match: match, timeoutMs: timeoutMs)
+            presentedAt = await show(cursorOverlay.flatMap { _ in axEngine.cursorAnchor(target: target, scope: scope) })
+            try await performWaitUntil(lease: lease, target: target, until: until, match: match, timeoutMs: timeoutMs)
         }
 
         // Optional settle wait
         var didSettle = false
         if settle != .none {
-            didSettle = try await settleAfterAction(lease: lease, mode: settle, priorSignature: beforeSig)
+            didSettle = try await settleAfterAction(lease: lease, target: target, mode: settle, priorSignature: beforeSig)
         }
 
+        _ = try leaseManager.validateRequest(context)
         let postObs: ObservationResult? = returnDiff
-            ? buildPostDiffObservation(target: lease.target, baseObservationId: action.observationId)
+            ? buildPostDiffObservation(target: target, baseObservationId: action.observationId)
             : nil
 
         let elapsedMs = max(0.0, Date().timeIntervalSince(startTime) * 1000.0)
@@ -533,11 +530,11 @@ public final class InputEngine: @unchecked Sendable {
                 retryable: true
             )
         }
-        if meta.target.appId != expectedTarget.appId {
+        if meta.target != expectedTarget {
             throw ComputerAPIError(
                 httpStatus: 409,
                 code: "stale_observation",
-                message: "Frame '\(frameId)' belongs to '\(meta.target.appId)', not target '\(expectedTarget.appId)'.",
+                message: "Frame belongs to a different application or window.",
                 retryable: false
             )
         }
@@ -557,6 +554,7 @@ public final class InputEngine: @unchecked Sendable {
     // MARK: - Pointer Primitives
 
     private func performClick(
+        input: InputDestination,
         at point: CGPoint,
         button: MouseButton,
         clickCount: Int,
@@ -566,36 +564,33 @@ public final class InputEngine: @unchecked Sendable {
         let modFlags = try modifierFlags(for: modifiers)
         let (downType, upType, cgBtn) = mouseEventTypes(for: button)
 
-        physicalMonitor.noteSyntheticPointerTarget(point)
-
-        try withHeldModifiers(modifiers, source: source) {
-            if let moveEv = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: cgBtn) {
-                moveEv.flags = modFlags
-                tagAndPost(moveEv)
+        let held = try pressModifiers(modifiers.map { try keyCode(for: $0) }, source: source, input: input, at: point)
+        defer { held.reversed().forEach { leaseManager.finishInput($0) } }
+        if let moveEv = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: cgBtn) {
+            moveEv.flags = modFlags
+            try post(moveEv, input: input, at: point)
+        }
+        for step in 1...clickCount {
+            guard let down = CGEvent(mouseEventSource: source, mouseType: downType, mouseCursorPosition: point, mouseButton: cgBtn),
+                  let up = CGEvent(mouseEventSource: source, mouseType: upType, mouseCursorPosition: point, mouseButton: cgBtn)
+            else {
+                throw ComputerAPIError(httpStatus: 500, code: "event_failed", message: "Failed to synthesize mouse event.")
             }
-            for step in 1...clickCount {
-                guard let down = CGEvent(mouseEventSource: source, mouseType: downType, mouseCursorPosition: point, mouseButton: cgBtn),
-                      let up = CGEvent(mouseEventSource: source, mouseType: upType, mouseCursorPosition: point, mouseButton: cgBtn)
-                else {
-                    throw ComputerAPIError(httpStatus: 500, code: "event_failed", message: "Failed to synthesize mouse event.")
-                }
-                down.setIntegerValueField(.mouseEventClickState, value: Int64(step))
-                up.setIntegerValueField(.mouseEventClickState, value: Int64(step))
-                down.flags = modFlags
-                up.flags = modFlags
-                tagAndPost(down)
-                usleep(12_000)
-                tagAndPost(up)
-                if step < clickCount {
-                    usleep(40_000)
-                }
+            down.setIntegerValueField(.mouseEventClickState, value: Int64(step))
+            up.setIntegerValueField(.mouseEventClickState, value: Int64(step))
+            down.flags = modFlags
+            up.flags = modFlags
+            let press = try post(down, input: input, at: point, release: up)
+            usleep(12_000)
+            leaseManager.finishInput(press)
+            if step < clickCount {
+                usleep(40_000)
             }
         }
     }
 
     private func performDrag(
-        lease: LeaseInfo,
-        target: Target,
+        input: InputDestination,
         label: String,
         from start: CGPoint,
         to end: CGPoint,
@@ -606,6 +601,9 @@ public final class InputEngine: @unchecked Sendable {
         let source = CGEventSource(stateID: .hidSystemState)
         let modFlags = try modifierFlags(for: modifiers)
         let (downType, upType, cgBtn) = mouseEventTypes(for: button)
+        let lease = input.lease
+        let target = input.target
+        let scope = lease.cursorScope
         let dragType: CGEventType
         switch button {
         case .left: dragType = .leftMouseDragged
@@ -616,44 +614,30 @@ public final class InputEngine: @unchecked Sendable {
         let steps = max(8, min(120, durationMs / 16))
         let stepNs = UInt64(max(4_000_000, (durationMs * 1_000_000) / steps))
 
+        try validateDestination(input, at: start)
         if cursorOverlay != nil {
-            let anchor = axEngine.cursorAnchor(target: target, point: start)
+            let anchor = axEngine.cursorAnchor(target: target, point: start, scope: scope)
             await showCursor(mode: .dragOpen, anchor: anchor, label: label, target: target, lease: lease)
         }
         try Task.checkCancellation()
         _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: .input)
-        // Press held modifiers before mouseDown, always releasing both mouseUp and modifiers on exit.
-        let modCodes = try modifiers.map { try keyCode(for: $0) }
-        for code in modCodes {
-            if let ev = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true) {
-                tagAndPost(ev)
-            }
-        }
-        defer {
-            let finalLoc = CGEvent(source: nil)?.location ?? end
-            if let up = CGEvent(mouseEventSource: source, mouseType: upType, mouseCursorPosition: finalLoc, mouseButton: cgBtn) {
-                tagAndPost(up)
-            }
-            for code in modCodes.reversed() {
-                if let ev = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false) {
-                    tagAndPost(ev)
-                }
-            }
-        }
-
-        physicalMonitor.noteSyntheticPointerTarget(start)
+        let held = try pressModifiers(modifiers.map { try keyCode(for: $0) }, source: source, input: input, at: start)
+        defer { held.reversed().forEach { leaseManager.finishInput($0) } }
         if let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: start, mouseButton: cgBtn) {
             move.flags = modFlags
-            tagAndPost(move)
+            try post(move, input: input, at: start)
         }
-        if let down = CGEvent(mouseEventSource: source, mouseType: downType, mouseCursorPosition: start, mouseButton: cgBtn) {
-            down.flags = modFlags
-            tagAndPost(down)
+        guard let down = CGEvent(mouseEventSource: source, mouseType: downType, mouseCursorPosition: start, mouseButton: cgBtn),
+              let up = CGEvent(mouseEventSource: source, mouseType: upType, mouseCursorPosition: start, mouseButton: cgBtn) else {
+            throw ComputerAPIError(httpStatus: 500, code: "event_failed", message: "Failed to synthesize drag events.")
         }
+        down.flags = modFlags
+        let press = try post(down, input: input, at: start, release: up)
+        defer { leaseManager.finishInput(press) }
         // While the button is down, sample the actual path without waiting for rendering.
         func showDrag(at point: CGPoint) {
             guard cursorOverlay != nil else { return }
-            let visible = axEngine.cursorAnchor(target: target, point: point)
+            let visible = axEngine.cursorAnchor(target: target, point: point, scope: scope)
             emitCursor(mode: .dragClosed, anchor: visible, label: label, target: target, lease: lease)
         }
         showDrag(at: start)
@@ -666,12 +650,12 @@ public final class InputEngine: @unchecked Sendable {
                 x: start.x + (end.x - start.x) * t,
                 y: start.y + (end.y - start.y) * t
             )
-            physicalMonitor.noteSyntheticPointerTarget(pt)
-            showDrag(at: pt)
-            _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: .input)
             if let dragEv = CGEvent(mouseEventSource: source, mouseType: dragType, mouseCursorPosition: pt, mouseButton: cgBtn) {
                 dragEv.flags = modFlags
-                tagAndPost(dragEv)
+                // Update the paired up under the same lock as the sample; an
+                // interruption must release at the last accepted position.
+                try post(dragEv, input: input, at: pt, dragRelease: up)
+                showDrag(at: pt)
             }
             try await Task.sleep(nanoseconds: stepNs)
         }
@@ -691,7 +675,8 @@ public final class InputEngine: @unchecked Sendable {
         // Re-check the same window after synthesis and the hop to main. A moved window or
         // a newly obscured point must not leave a click on the app now occupying that spot.
         let visible = anchor.flatMap { candidate -> CursorAnchor? in
-            let current = axEngine.cursorAnchor(target: target, point: candidate.point, windowBounds: candidate.window.bounds)
+            let current = axEngine.cursorAnchor(target: target, point: candidate.point, windowBounds: candidate.window.bounds,
+                                                scope: lease.cursorScope)
             return current == candidate ? candidate : nil
         }
         return emitCursor(mode: mode, anchor: visible, label: label, target: target, lease: lease)
@@ -702,18 +687,22 @@ public final class InputEngine: @unchecked Sendable {
         guard let cursorOverlay, !Task.isCancelled else { return nil }
         let isClick = mode == .click || mode == .doubleClick
         // Prepare the public fallback once, never resolve app names in the frame loop.
-        let status = anchor == nil || isClick ? axEngine.appScopedIntent(target: target, label: label) : label
+        let scope = lease.cursorScope
+        let status = scope == .desktop && (anchor == nil || isClick) ? axEngine.appScopedIntent(target: target, label: label) : label
         let click = isClick ? anchor.map { CursorClickTarget(anchor: $0, status: status) } : nil
-        let emitted = LeaseBoundCursorEmitter.emitIfLeaseValid(leaseManager: leaseManager, lease: lease) { leaseGuard in
+        let emitted = LeaseBoundCursorEmitter.emitIfLeaseValid(
+            leaseManager: leaseManager, lease: lease, requiredMode: lease.mode
+        ) { leaseGuard in
             // A nil point is an explicitly unanchored app receipt, never the last point or
             // the physical pointer. It must not display a pointer, caret, or click ripple.
             cursorOverlay.showAction(mode: mode, at: anchor?.point, label: anchor == nil ? status : label,
-                                     click: click, leaseGuard: leaseGuard)
+                                     click: click, scope: scope, target: target, anchor: anchor, leaseGuard: leaseGuard)
         }
         return emitted ? ProcessInfo.processInfo.systemUptime : nil
     }
 
     private func performScroll(
+        input: InputDestination,
         at point: CGPoint,
         deltaX: Int,
         deltaY: Int,
@@ -721,56 +710,46 @@ public final class InputEngine: @unchecked Sendable {
     ) throws {
         let source = CGEventSource(stateID: .hidSystemState)
         let modFlags = try modifierFlags(for: modifiers)
-        physicalMonitor.noteSyntheticPointerTarget(point)
-
-        try withHeldModifiers(modifiers, source: source) {
-            if let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) {
-                move.flags = modFlags
-                tagAndPost(move)
-            }
-            // Contract: delta_y > 0 scrolls UP, delta_x > 0 scrolls RIGHT.
-            // CGEventCreateScrollWheelEvent2 with .line units uses positive wheel1 = up,
-            // and negative wheel2 = right (positive wheel2 = left on macOS Quartz).
-            guard let scroll = CGEvent(
-                scrollWheelEvent2Source: source,
-                units: .line,
-                wheelCount: 2,
-                wheel1: Int32(deltaY),
-                wheel2: Int32(-deltaX),
-                wheel3: 0
-            ) else {
-                throw ComputerAPIError(httpStatus: 500, code: "event_failed", message: "Failed to create scroll wheel event.")
-            }
-            scroll.location = point
-            scroll.flags = modFlags
-            tagAndPost(scroll)
+        let held = try pressModifiers(modifiers.map { try keyCode(for: $0) }, source: source, input: input, at: point)
+        defer { held.reversed().forEach { leaseManager.finishInput($0) } }
+        if let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) {
+            move.flags = modFlags
+            try post(move, input: input, at: point)
         }
+        // Contract: delta_y > 0 scrolls UP, delta_x > 0 scrolls RIGHT.
+        // CGEventCreateScrollWheelEvent2 with .line units uses positive wheel1 = up,
+        // and negative wheel2 = right (positive wheel2 = left on macOS Quartz).
+        guard let scroll = CGEvent(
+            scrollWheelEvent2Source: source,
+            units: .line,
+            wheelCount: 2,
+            wheel1: Int32(deltaY),
+            wheel2: Int32(-deltaX),
+            wheel3: 0
+        ) else {
+            throw ComputerAPIError(httpStatus: 500, code: "event_failed", message: "Failed to create scroll wheel event.")
+        }
+        scroll.location = point
+        scroll.flags = modFlags
+        try post(scroll, input: input, at: point)
     }
 
     // MARK: - Keyboard Primitives
 
-    private func performType(lease: LeaseInfo, text: String) async throws {
+    private func performType(input: InputDestination, text: String) async throws {
         let source = CGEventSource(stateID: .hidSystemState)
         let utf16 = Array(text.utf16)
 
         // Chunk typing in small runs so we re-verify lease & Secure Input during long strings.
         var idx = 0
         while idx < utf16.count {
-            _ = try leaseManager.validateLease(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: .input)
-            if IsSecureEventInputEnabled() {
-                throw ComputerAPIError(
-                    httpStatus: 403,
-                    code: "secure_input_active",
-                    message: "macOS Secure Event Input became active mid-typing; keyboard injection aborted."
-                )
-            }
             let unit = utf16[idx]
             if unit == 0x000A || unit == 0x000D {
                 // Newline / CR -> Return key
-                try postKeyPress(keyCode: CGKeyCode(kVK_Return), flags: [], source: source)
+                try postKeyPress(input: input, keyCode: CGKeyCode(kVK_Return), flags: [], source: source)
                 idx += 1
             } else if unit == 0x0009 {
-                try postKeyPress(keyCode: CGKeyCode(kVK_Tab), flags: [], source: source)
+                try postKeyPress(input: input, keyCode: CGKeyCode(kVK_Tab), flags: [], source: source)
                 idx += 1
             } else {
                 var chunk: [UniChar] = [unit]
@@ -792,8 +771,8 @@ public final class InputEngine: @unchecked Sendable {
                         up.keyboardSetUnicodeString(stringLength: buf.count, unicodeString: ptr)
                     }
                 }
-                tagAndPost(down)
-                tagAndPost(up)
+                let press = try post(down, input: input, release: up)
+                leaseManager.finishInput(press)
             }
             if idx % 16 == 0 {
                 try await Task.sleep(nanoseconds: 4_000_000)
@@ -801,7 +780,7 @@ public final class InputEngine: @unchecked Sendable {
         }
     }
 
-    private func performKeyChord(keys: [String]) throws {
+    private func performKeyChord(input: InputDestination, keys: [String]) throws {
         let source = CGEventSource(stateID: .hidSystemState)
         var modCodes: [CGKeyCode] = []
         var nonModCodes: [(key: String, code: CGKeyCode, needsShift: Bool)] = []
@@ -819,42 +798,23 @@ public final class InputEngine: @unchecked Sendable {
             }
         }
 
-        // Press modifiers -> press non-modifier keys -> release reversed.
-        for code in modCodes {
-            if let ev = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true) {
-                ev.flags = flags
-                tagAndPost(ev)
-            }
-        }
-        defer {
-            for code in modCodes.reversed() {
-                if let ev = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false) {
-                    tagAndPost(ev)
-                }
-            }
-        }
+        let held = try pressModifiers(modCodes, flags: flags, source: source, input: input)
+        defer { held.reversed().forEach { leaseManager.finishInput($0) } }
 
         for item in nonModCodes {
-            try postKeyPress(keyCode: item.code, flags: flags, source: source)
+            try postKeyPress(input: input, keyCode: item.code, flags: flags, source: source)
         }
     }
 
-    private func performPasteText(lease: LeaseInfo, text: String, keys: [String]) async throws {
+    private func performPasteText(input: InputDestination, text: String, keys: [String]) async throws {
         // Policy is strictly "overwrite": write text onto general pasteboard and dispatch explicit chord.
-        await MainActor.run {
+        try await MainActor.run {
+            try validateDestination(input, at: nil)
             let pb = NSPasteboard.general
             pb.clearContents()
             pb.setString(text, forType: .string)
         }
-        _ = try leaseManager.validateLease(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: .input)
-        if IsSecureEventInputEnabled() {
-            throw ComputerAPIError(
-                httpStatus: 403,
-                code: "secure_input_active",
-                message: "macOS Secure Event Input is active; paste chord refused."
-            )
-        }
-        try performKeyChord(keys: keys)
+        try performKeyChord(input: input, keys: keys)
     }
 
     // MARK: - Wait & WaitUntil & Settle
@@ -862,7 +822,7 @@ public final class InputEngine: @unchecked Sendable {
     private func sleepCheckingLease(lease: LeaseInfo, durationMs: Int) async throws {
         let deadline = Date().addingTimeInterval(Double(durationMs) / 1000.0)
         while Date() < deadline {
-            _ = try leaseManager.validateLease(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: .input)
+            _ = try leaseManager.validateLease(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: lease.mode)
             let remaining = deadline.timeIntervalSinceNow
             if remaining <= 0 { break }
             let slice = min(remaining, 0.1)
@@ -872,17 +832,18 @@ public final class InputEngine: @unchecked Sendable {
 
     private func performWaitUntil(
         lease: LeaseInfo,
+        target: Target,
         until: WaitUntilCondition,
         match: String?,
         timeoutMs: Int
     ) async throws {
         let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000.0)
-        let baselineSig = axEngine.currentTreeSignature(for: lease.target)
+        let baselineSig = axEngine.currentTreeSignature(for: target)
 
         while Date() < deadline {
-            _ = try leaseManager.validateLease(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: .input)
+            _ = try leaseManager.validateLease(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: lease.mode)
             if axEngine.checkWaitCondition(
-                target: lease.target,
+                target: target,
                 until: until,
                 match: match,
                 baselineSignature: baselineSig
@@ -900,14 +861,15 @@ public final class InputEngine: @unchecked Sendable {
         )
     }
 
-    private func settleAfterAction(lease: LeaseInfo, mode: SettleMode, priorSignature: String?) async throws -> Bool {
+    private func settleAfterAction(lease: LeaseInfo, target: Target, mode: SettleMode, priorSignature: String?) async throws -> Bool {
         switch mode {
         case .none:
             return false
         case .change:
             let deadline = Date().addingTimeInterval(1.0)
             while Date() < deadline {
-                let current = axEngine.currentTreeSignature(for: lease.target)
+                _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: lease.mode)
+                let current = axEngine.currentTreeSignature(for: target)
                 if current != priorSignature { return true }
                 try await Task.sleep(nanoseconds: 50_000_000)
             }
@@ -915,10 +877,11 @@ public final class InputEngine: @unchecked Sendable {
         case .idle:
             // Wait up to 1.5s until two consecutive 120ms samples have identical AX tree signatures.
             let deadline = Date().addingTimeInterval(1.5)
-            var last = axEngine.currentTreeSignature(for: lease.target)
+            var last = axEngine.currentTreeSignature(for: target)
             while Date() < deadline {
                 try await Task.sleep(nanoseconds: 120_000_000)
-                let current = axEngine.currentTreeSignature(for: lease.target)
+                _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: lease.mode)
+                let current = axEngine.currentTreeSignature(for: target)
                 if current == last { return true }
                 last = current
             }
@@ -928,7 +891,7 @@ public final class InputEngine: @unchecked Sendable {
 
     // MARK: - Helpers
 
-    private func postKeyPress(keyCode: CGKeyCode, flags: CGEventFlags, source: CGEventSource?) throws {
+    private func postKeyPress(input: InputDestination, keyCode: CGKeyCode, flags: CGEventFlags, source: CGEventSource?) throws {
         guard let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false)
         else {
@@ -936,35 +899,68 @@ public final class InputEngine: @unchecked Sendable {
         }
         down.flags = flags
         up.flags = flags
-        tagAndPost(down)
+        let press = try post(down, input: input, release: up)
         usleep(8_000)
-        tagAndPost(up)
+        leaseManager.finishInput(press)
     }
 
-    private func tagAndPost(_ event: CGEvent) {
+    /// A visible cursor is never proof of focus. Check the target again after every
+    /// suspension and for every key, drag sample and click, even without an overlay.
+    private func validateDestination(_ input: InputDestination, at point: CGPoint?) throws {
+        let target = input.target
+        let lease = input.lease
+        try Task.checkCancellation()
+        _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: .input)
+        if IsSecureEventInputEnabled() || (point == nil && axEngine.isFocusedElementSecure(target: target)) {
+            throw ComputerAPIError(httpStatus: 403, code: "secure_input_active", message: "Secure input is active.")
+        }
+        // Use the stricter frontmost hit test for physical dispatch regardless of
+        // presentation scope. An exposed sibling or another app under a point fails.
+        guard axEngine.isFocusedInputWindow(target: target),
+              point == nil || axEngine.cursorAnchor(target: target, point: point, scope: .desktop) != nil else {
+            throw ComputerAPIError(httpStatus: 409, code: "stale_observation",
+                                   message: "Input target lost focus or is covered; no input sent to another window.")
+        }
+        // A pasteboard write is also an effect, but unlike synthesized events
+        // has no later postGlobalInput gate after these potentially slow AX calls.
+        _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: .input)
+    }
+
+    @discardableResult
+    private func post(_ event: CGEvent, input: InputDestination, at point: CGPoint? = nil,
+                      release: CGEvent? = nil, dragRelease: CGEvent? = nil) throws -> UUID? {
+        try validateDestination(input, at: point)
+        return try leaseManager.postGlobalInput(lease: input.lease, post: {
+            if let point {
+                physicalMonitor.noteSyntheticPointerTarget(point)
+                dragRelease?.location = point
+            }
+            Self.tagAndPost(event)
+        }, release: release.map { up in { Self.tagAndPost(up) } })
+    }
+
+    private static func tagAndPost(_ event: CGEvent) {
         event.setIntegerValueField(.eventSourceUserData, value: PhysicalInputMonitor.syntheticEventTag)
         event.post(tap: .cghidEventTap)
     }
 
-    private func withHeldModifiers(
-        _ modifiers: [String],
-        source: CGEventSource?,
-        body: () throws -> Void
-    ) throws {
-        let codes = try modifiers.map { try keyCode(for: $0) }
-        for code in codes {
-            if let ev = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true) {
-                tagAndPost(ev)
-            }
-        }
-        defer {
-            for code in codes.reversed() {
-                if let ev = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false) {
-                    tagAndPost(ev)
+    private func pressModifiers(_ codes: [CGKeyCode], flags: CGEventFlags = [], source: CGEventSource?,
+                                input: InputDestination, at point: CGPoint? = nil) throws -> [UUID] {
+        var held: [UUID] = []
+        do {
+            for code in codes {
+                guard let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
+                      let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false) else {
+                    throw ComputerAPIError(httpStatus: 500, code: "event_failed", message: "Failed to synthesize modifier.")
                 }
+                down.flags = flags
+                if let id = try post(down, input: input, at: point, release: up) { held.append(id) }
             }
+            return held
+        } catch {
+            held.reversed().forEach { leaseManager.finishInput($0) }
+            throw error
         }
-        try body()
     }
 
     private func modifierFlags(for modifiers: [String]) throws -> CGEventFlags {

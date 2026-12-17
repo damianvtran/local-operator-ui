@@ -7,7 +7,7 @@ import ComputerCore
 ///
 /// Hard invariant (Human-first yield):
 /// Whenever a desktop input lease is active, ANY physical mouse click, scroll,
-/// meaningful pointer motion (>4pt to avoid trackpad micro-jitter), or key press
+/// meaningful pointer motion (see motionThresholdPt to avoid trackpad micro-jitter), or key press
 /// immediately yields desktop control (`user_interrupted`) and revokes the lease —
 /// never auto-resumes.
 ///
@@ -49,6 +49,8 @@ public final class PhysicalInputMonitor: @unchecked Sendable {
         lock.lock()
         let changed = (monitoringLeaseActive != active)
         monitoringLeaseActive = active
+        // Never let a prior pointer action mask the beginning of the next lease.
+        syntheticGraceUntil = 0
         if active {
             lastPointerLocation = CGEvent(source: nil)?.location
         } else {

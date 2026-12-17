@@ -309,6 +309,17 @@ public final class AXDiffEngine: @unchecked Sendable {
         return (tree, refToIdentity)
     }
 
+    /// Background input must refer to a node the caller could actually see in
+    /// this target's wire observation, not just an e-number in the live AX cache.
+    /// Consult both snapshots under one lock: retired refs can never be reused.
+    package func backgroundSnapshot(target: Target, observationId: String) -> (observed: [String: AXNode], current: [String: AXNode])? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let scope = scopes[target], let observed = scope.observations[observationId],
+              let latest = scope.observationOrder.last, let current = scope.observations[latest] else { return nil }
+        return (observed.nodesByRef, current.nodesByRef)
+    }
+
     /// Applies a wire `AXTree` (full or diff) onto a prior client node map for verification/testing.
     public static func apply(tree: AXTree, onto base: [String: AXNode]) -> [String: AXNode] {
         switch tree.kind {
