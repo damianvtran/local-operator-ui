@@ -817,7 +817,9 @@ const SummaryRowControls: FC<{
 	messageId: string;
 	/** Only a summary row links to the full reply; a reply row IS the full reply. */
 	link: boolean;
-}> = ({ sessionId, messageId, link }) => {
+	/** The row's spoken words, for the Replay's accessible name (as a card's summary is). */
+	what: string;
+}> = ({ sessionId, messageId, link, what }) => {
 	const replay = useReplayOffer(sessionId);
 	const holder = useVoiceStore((s) => s.active?.session_id === sessionId);
 	const stopsCurrent = useVoiceStore(
@@ -854,11 +856,11 @@ const SummaryRowControls: FC<{
 					size="icon-sm"
 					data-voice-story-replay=""
 					aria-label={[
-						t(
+						`${t(
 							replay.word === "play"
 								? "ui.chat.voice.play"
 								: "ui.chat.voice.replay",
-						),
+						)}${what ? `: ${what}` : ""}`,
 						stopsCurrent ? t("ui.chat.voice.replay_stops_current") : "",
 					]
 						.filter(Boolean)
@@ -991,6 +993,7 @@ const StoryRow: FC<{ row: VoiceStoryRow; pad: string }> = ({ row, pad }) => {
 						sessionId={row.sessionId}
 						messageId={row.messageId}
 						link={summarySpoken}
+						what={row.spoken ?? row.full ?? ""}
 					/>
 				)}
 				{/*
@@ -1510,11 +1513,11 @@ export const VoiceComposerStrip: FC<VoiceComposerStripProps> = memo(
 							size="icon"
 							data-voice-action="replay"
 							aria-label={[
-								t(
+								`${t(
 									replay.word === "play"
 										? "ui.chat.voice.play"
 										: "ui.chat.voice.replay",
-								),
+								)}${lastSpoken?.sessionId === sessionId && lastSpoken.text ? `: ${lastSpoken.text}` : ""}`,
 								replay.voiceOff
 									? t("ui.chat.voice.replay_voice_off")
 									: playingId !== null && playingId !== view.replay

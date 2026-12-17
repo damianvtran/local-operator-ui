@@ -2135,7 +2135,11 @@ async function mountBlock(props) {
 					streaming: false,
 					...props,
 				}),
-				React.createElement(SpokenReplyNote, { sessionId: AT, messageId: MSG }),
+				React.createElement(SpokenReplyNote, {
+					sessionId: AT,
+					messageId: MSG,
+					what: SUMMARY_TEXT,
+				}),
 			),
 		);
 	});
@@ -2604,8 +2608,8 @@ test("one rule: while MUTED all three say Play, and pressing unmutes, then speak
 				: surface === "history"
 					? entry.history()
 					: (await mountBlock()).querySelector("[data-spoken-control]");
-		// The block's button names what it replays; the strip and History stay the
-		// bare word.
+		// Every entry point names what it replays (a list of identical "Replay"
+		// buttons needs the words; review round 1, MINOR).
 		assert.match(control.getAttribute("aria-label"), /^Play/, surface);
 		assert.equal(control.getAttribute("aria-disabled"), null, surface);
 		await click(control);
@@ -2674,8 +2678,7 @@ async function mutedWithControl(surface) {
 		await act(async () => spokenFrom("reply", { truncated: true }));
 	const control = await REPLAY_SURFACES[surface]();
 	assert.ok(control, `${surface}: offered`);
-	// The block's button names what it replays; the strip and History stay the
-	// bare word.
+	// Every entry point names what it replays (review round 1, MINOR).
 	assert.match(control.getAttribute("aria-label"), /^Play/, surface);
 	return { rig, control };
 }
@@ -2822,6 +2825,43 @@ test("Replay on another message while one plays says it stops the one now speaki
 	const own = block.querySelector("[data-spoken-control]");
 	assert.equal(own.getAttribute("aria-disabled"), null);
 	assert.match(own.getAttribute("aria-label"), /Stops the one now speaking/);
+});
+
+test("every Replay names what it replays: the card, the History row, the strip and the reply footnote (review round 1, MINOR)", async () => {
+	await voiceReady();
+	await spokenEarlier();
+	const entry = await mountEntryPoints();
+	const row = entry.history();
+	const strip = entry.strip();
+	const spoken = `${SUMMARY_TEXT}`;
+	// `mountBlock` replaces the strip's root, so the row and strip resolve first.
+	let block = await mountBlock();
+	const card = block.querySelector("[data-spoken-control]");
+	// The blanket "Replay" is gone from cards, rows and the strip alike.
+	for (const [where, control] of [
+		["card", card],
+		["history", row],
+		["strip", strip],
+	])
+		assert.notEqual(control.getAttribute("aria-label"), "Replay", where);
+	// A summary card and the History summary row carry the same words: the spoken
+	// summary, prefixed as the card already did (its existing label pattern).
+	assert.equal(card.getAttribute("aria-label"), `Replay: ${spoken}`);
+	assert.equal(row.getAttribute("aria-label"), `Replay: ${spoken}`);
+	// The strip replays the last spoken message, whose words are those.
+	assert.match(strip.getAttribute("aria-label"), /^Replay: /);
+	// The reply footnote names the reply it replays; its note is the reply's own
+	// label key (not the summary's).
+	await act(async () => spokenFrom("reply", { truncated: false }));
+	block = await mountBlock();
+	const footnote = window.document.querySelector(
+		"[data-spoken-reply-note] [data-spoken-control]",
+	);
+	assert.equal(footnote.getAttribute("aria-label"), `Replay: ${SUMMARY_TEXT}`);
+	assert.match(
+		window.document.querySelector("[data-spoken-reply-note]").textContent,
+		/Spoken aloud/,
+	);
 });
 
 test("m2/U4: Replay keeps its focus when pressed, and the block's label is one polite live region", async () => {

@@ -628,6 +628,16 @@ export function applyByokMessage(message: unknown): void {
 						: "ui.chat.voice.byok_speech_failed",
 				),
 		);
+		/*
+		 * A SPEAK THAT FAILED BEFORE IT STARTED SENDS NO PLAYBACK EVENT: BYOK's
+		 * `failReply` emits `speech_failed` alone before segment 0, and
+		 * `cancelReply` emits `cancelled` only once something started. A runner
+		 * waiting on `playback.started` falls through to the next waiting message.
+		 */
+		if (runner === "starting") {
+			setRunner("idle");
+			void advanceQueue();
+		}
 		return;
 	}
 	const requestId = (value as { requestId?: unknown }).requestId;
@@ -804,23 +814,33 @@ function clearRunnerTimer(): void {
 	runnerTimer = null;
 }
 
+/**
+ * EACH WAIT IS BOUNDED: `starting` waits the playback-start window (a speak the
+ * rig accepted and then never reported - BYOK's `failReply` before segment 0
+ * sends `speech_failed` alone, and `cancelReply` is silent when nothing started -
+ * would otherwise hold the queue for good), and `playing` waits past the word
+ * estimate for a lost `playback.ended`. The timeout falls through to the next
+ * waiting message.
+ */
 function setRunner(next: "idle" | "starting" | "playing"): void {
 	runner = next;
 	clearRunnerTimer();
-	if (next !== "playing") return;
-	const text = useVoiceStore.getState().lastSpoken?.text ?? "";
-	const timer = setTimeout(
-		() => {
-			runnerTimer = null;
-			if (runner !== "playing") return;
-			runner = "idle";
-			void advanceQueue();
-		},
-		Math.max(
-			30_000,
-			speechMs(text) * RUNNER_ESTIMATE_FACTOR + RUNNER_LOST_GRACE_MS,
-		),
-	);
+	if (next === "idle") return;
+	const delay =
+		next === "starting"
+			? PLAYBACK_START_WINDOW_MS
+			: Math.max(
+					30_000,
+					speechMs(useVoiceStore.getState().lastSpoken?.text ?? "") *
+						RUNNER_ESTIMATE_FACTOR +
+						RUNNER_LOST_GRACE_MS,
+				);
+	const timer = setTimeout(() => {
+		runnerTimer = null;
+		if (runner !== next) return;
+		runner = "idle";
+		void advanceQueue();
+	}, delay);
 	(timer as { unref?: () => void }).unref?.();
 	runnerTimer = timer;
 }
@@ -839,7 +859,7 @@ async function advanceQueue(): Promise<void> {
 	const accepted = await speakSource(
 		holder,
 		{ kind: "message", messageId: item.messageId },
-		{},
+		{ epoch },
 	);
 	// A Replay press or a clear took over while the ask was out.
 	if (epoch !== runnerEpoch) return;
@@ -1123,10 +1143,18 @@ export function spokenSourceOf(
 async function speakSource(
 	sessionId: string,
 	source: VoiceSpeakSource,
-	options: { replay?: boolean } = {},
+	options: { replay?: boolean; epoch?: number } = {},
 ): Promise<boolean> {
 	// Whether the rig accepted the words (the queue runner advances on a refusal).
 	if (source.kind === "gate") {
+		/*
+		 * A GATE ANNOUNCEMENT OUTRANKS THE READ-ALOUD QUEUE: stop the runner and
+		 * drop the waiting summaries ("Not played"). Otherwise the cancel of the
+		 * item now playing would advance the queue over the announcement and cut
+		 * its words (review round 1, MAJOR).
+		 */
+		stopRunner();
+		useVoiceStore.getState().clearQueue();
 		// The announcement's on-screen half: the approval card is the only answer.
 		showCardToast(sessionId, t("ui.chat.voice.approval_waiting"));
 	}
@@ -1167,6 +1195,15 @@ async function speakSource(
 	}
 	// The slot moved while the text was out: the old session is not spoken.
 	if (useVoiceStore.getState().active?.session_id !== sessionId) {
+		closeRequest();
+		return false;
+	}
+	/*
+	 * A REPLAY PRESS, TALKING, PAUSE OR MUTE TOOK OVER WHILE `voice.text` WAS OUT:
+	 * the run the ask belongs to is gone, so the words are dropped before any
+	 * record claims them or the rig is asked to speak (review round 1, MINOR).
+	 */
+	if (options.epoch !== undefined && options.epoch !== runnerEpoch) {
 		closeRequest();
 		return false;
 	}
@@ -1238,11 +1275,12 @@ async function speakSource(
 export async function replaySpoken(
 	sessionId: string,
 	messageId: string,
-): Promise<void> {
-	await speakSource(
+	epoch?: number,
+): Promise<boolean> {
+	return speakSource(
 		sessionId,
 		{ kind: "message", messageId },
-		{ replay: true },
+		{ replay: true, ...(epoch === undefined ? {} : { epoch }) },
 	);
 }
 
@@ -1276,7 +1314,10 @@ export async function pressReplay(
 	};
 	if (!offerNow()) return;
 	replayPressClaimed = true;
-	let speaking: Promise<void>;
+	let speaking: Promise<boolean>;
+	// What the runner was doing before the press, to put back on a refusal.
+	let previousRunner: "idle" | "starting" | "playing" = "idle";
+	let playingId: string | null = null;
 	try {
 		if (useVoiceStore.getState().rig?.muted === true) {
 			try {
@@ -1297,38 +1338,53 @@ export async function pressReplay(
 		 * plays now. Whatever was playing (or just asked) is marked stopped by its
 		 * OWN id - the rig's cancel for it is ignored while the replacement starts
 		 * (`runner === "starting"`), and BYOK's `speak` stops the old audio first.
-		 * When the Replay ends the runner continues the rest of the queue.
+		 * The marks wait for the rig's acceptance: BYOK refuses before it stops the
+		 * old audio, and then nothing was cut. When the Replay ends the runner
+		 * continues the rest of the queue.
 		 */
 		const store = useVoiceStore.getState();
-		store.removeQueued(messageId);
-		const playingId =
+		playingId =
 			store.playing?.sessionId === sessionId
 				? store.playing.messageId
 				: store.speakRequest?.sessionId === sessionId
 					? store.speakRequest.messageId
 					: null;
-		if (playingId && playingId !== messageId) store.markInterrupted(playingId);
-		// A Replay that plays a message which was waiting keeps the run honest.
-		if (playingId && playingId !== messageId) {
-			useVoiceStore.getState().setPlaying(null);
-		}
+		previousRunner = runner;
 		runnerEpoch++;
+		const epoch = runnerEpoch;
 		setRunner("starting");
 		try {
-			speaking = replaySpoken(sessionId, messageId);
+			speaking = replaySpoken(sessionId, messageId, epoch);
 		} catch (error) {
-			setRunner("idle");
+			if (previousRunner === "playing") setRunner("playing");
+			else setRunner("idle");
 			throw error;
 		}
 	} finally {
 		replayPressClaimed = false;
 	}
-	await speaking;
-	if (runner === "starting" && useVoiceStore.getState().speakRequest === null) {
-		// The Replay never reached the rig: go back to what the queue was doing.
-		setRunner("idle");
-		void advanceQueue();
+	const accepted = await speaking;
+	if (accepted) {
+		/*
+		 * THE RIG TOOK THE REPLAY: the pressed message leaves the waiting queue now
+		 * (a refused press never touches the queue), the old audio is cut and its
+		 * card says so.
+		 */
+		const now = useVoiceStore.getState();
+		now.removeQueued(messageId);
+		if (playingId !== null && playingId !== messageId) {
+			now.markInterrupted(playingId);
+			if (now.playing?.messageId === playingId) now.setPlaying(null);
+		}
+		return;
 	}
+	/*
+	 * REFUSED (or nothing to say): NOTHING WAS STOPPED - BYOK refuses before it
+	 * cuts the old audio - so the runner goes back to what it was doing and the
+	 * queue does not advance over audio that was never replaced. A clear or a
+	 * stop that took over meanwhile leaves the runner where it is.
+	 */
+	if (runner === "starting") setRunner(previousRunner);
 }
 
 /**

@@ -150,6 +150,68 @@ export type SpokenBlockInput = {
 	stopsCurrent: boolean;
 };
 
+/**
+ * THE FACTS ONE MESSAGE'S BLOCK READS, derived from the voice store state. The
+ * hook (`useSpokenFacts`) subscribes to these fields one at a time and the state
+ * table's tests call this door, so the table is never handed an input the app
+ * cannot build - a queued message, for one, has NO spoken record yet.
+ */
+export function spokenFactsOf(
+	state: VoiceStoreState,
+	sessionId: string | undefined,
+	messageId: string,
+): Omit<SpokenBlockInput, "streaming"> {
+	const voiceHere =
+		sessionId !== undefined && state.active?.session_id === sessionId;
+	const entry = state.spoken[messageId];
+	const playingThis =
+		state.activity === "speaking" &&
+		state.lastSpoken?.messageId === messageId &&
+		state.lastSpoken.sessionId === sessionId;
+	const requested =
+		state.speakRequest?.messageId === messageId &&
+		state.speakRequest.sessionId === sessionId;
+	const muted = state.rig?.muted === true;
+	const paused = state.rig?.paused === true;
+	const voiceOff = state.active === undefined || state.active === null;
+	const index =
+		state.run === null
+			? -1
+			: state.queue.findIndex((item) => item.messageId === messageId);
+	const queued = state.run !== null && index >= 0;
+	// "Up next · n of m" counts the WHOLE run: the one playing is `run.pos`,
+	// the first waiting one is `run.pos + 1`.
+	const queuePos =
+		queued && state.run !== null
+			? { pos: state.run.pos + index + 1, total: state.run.total }
+			: undefined;
+	const skipped = state.skipped[messageId] !== undefined;
+	// A Replay press stops whatever is playing or asked for, unless it is this
+	// message itself (a repeated press is a restart, not a barge-in elsewhere).
+	const stopsCurrent =
+		(state.activity === "speaking" &&
+			state.lastSpoken?.messageId !== undefined &&
+			state.lastSpoken.messageId !== messageId) ||
+		(state.speakRequest !== null && state.speakRequest.messageId !== messageId);
+	const answerOwed =
+		state.exchange?.kind === "working" &&
+		state.exchange.sessionId === sessionId;
+	return {
+		voiceHere,
+		voiceOff,
+		answerOwed,
+		entry,
+		playingThis,
+		requested,
+		muted,
+		paused,
+		queued,
+		queuePos,
+		skipped,
+		stopsCurrent,
+	};
+}
+
 export function spokenBlockView(input: SpokenBlockInput): SpokenBlockView {
 	const { entry } = input;
 	const none = (tone: SpokenBlockTone): SpokenBlockView => ({
@@ -192,16 +254,21 @@ export function spokenBlockView(input: SpokenBlockInput): SpokenBlockView {
 		return control(input.muted ? "muted" : "speaking");
 	// DROPPED BEFORE IT WAS SPOKEN: the card says "Not played".
 	if (input.skipped) return control("skipped");
+	/*
+	 * WAITING BEHIND SOMETHING ELSE: "Up next · n of m", counting the whole run.
+	 * CHECKED BEFORE THE RECORD: a queued message has none yet - the record is
+	 * written when its own speak is issued - so reading the entry first turned
+	 * every queued card into "Spoken summary" (review round 1, BLOCKER).
+	 */
+	if (input.queued) {
+		const view = control("queued");
+		return input.queuePos ? { ...view, queue: input.queuePos } : view;
+	}
 	// NEVER SPOKEN BY THIS WINDOW, OR SPOKEN FROM THE REPLY (no summary): a plain
 	// "Spoken summary" record that still offers Replay.
 	if (!entry || entry.source !== "summary") return control("static");
 	if (input.playingThis || input.requested)
 		return control(input.muted ? "muted" : "speaking");
-	// WAITING BEHIND SOMETHING ELSE: "Up next · n of m", counting the whole run.
-	if (input.queued) {
-		const view = control("queued");
-		return input.queuePos ? { ...view, queue: input.queuePos } : view;
-	}
 	if (entry.muted) return control("muted");
 	if (entry.interrupted) return control("stopped");
 	if (entry.truncated) return control("cut");

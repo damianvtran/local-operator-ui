@@ -159,6 +159,36 @@ function seed(frame: Frame) {
 		return;
 	}
 	const fallback = frame === "fallback";
+	/*
+	 * THE QUEUE FRAMES (seeded BEFORE the message's own record: a queued message
+	 * has no spoken entry yet - `enqueue` takes none, and the real store dedupes
+	 * an already-spoken id out of the queue). The message waits behind one that
+	 * plays now, second of three; or was dropped before it was spoken ("Not
+	 * played").
+	 */
+	if (frame === "queued") {
+		store.setLastSpoken({
+			sessionId: SESSION,
+			text: SUMMARY,
+			truncated: false,
+			messageId: "playing-1",
+			source: "summary",
+			at: t0 + 8_000,
+		});
+		store.notePlayback("started", SESSION, t0 + 8_000);
+		store.setActivity("speaking");
+		store.enqueue({ sessionId: SESSION, messageId: MESSAGE });
+		store.enqueue({ sessionId: SESSION, messageId: "next-3" });
+		// `run.pos` counts the one playing: the first waiting item reads 2 of 3.
+		useVoiceStore.setState({ run: { pos: 1, total: 3 } });
+		return;
+	}
+	if (frame === "skipped") {
+		store.enqueue({ sessionId: SESSION, messageId: MESSAGE });
+		store.enqueue({ sessionId: SESSION, messageId: "next-2" });
+		store.clearQueue(t0 + 9_000);
+		return;
+	}
 	store.setLastSpoken({
 		sessionId: SESSION,
 		text: fallback
@@ -176,33 +206,6 @@ function seed(frame: Frame) {
 	if (frame === "speaking") {
 		store.notePlayback("started", SESSION, t0 + 8_000);
 		store.setActivity("speaking");
-	}
-	/*
-	 * THE QUEUE FRAMES: this message waits behind one that is playing (the
-	 * second of three), was dropped before it was spoken ("Not played"), or the
-	 * conversation's voice is off (inert Replay with the note).
-	 */
-	if (frame === "queued") {
-		store.setActivity("speaking");
-		store.setPlaying({
-			sessionId: SESSION,
-			messageId: "playing-1",
-			kind: "queue",
-		});
-		store.enqueue({ sessionId: SESSION, messageId: MESSAGE });
-		store.enqueue({ sessionId: SESSION, messageId: "next-3" });
-		store.setPlaying({
-			sessionId: SESSION,
-			messageId: "playing-1",
-			kind: "queue",
-		});
-		// `run.pos` counts the one playing: the first waiting item reads 2 of 3.
-		useVoiceStore.setState({ run: { pos: 1, total: 3 } });
-	}
-	if (frame === "skipped") {
-		store.enqueue({ sessionId: SESSION, messageId: MESSAGE });
-		store.enqueue({ sessionId: SESSION, messageId: "next-2" });
-		store.clearQueue(t0 + 9_000);
 	}
 	if (frame === "voiceoff") {
 		store.setActive(null);
@@ -251,6 +254,10 @@ function Scene({
 			exchange: null,
 			activity: null,
 			speakRequest: null,
+			queue: [],
+			run: null,
+			playing: null,
+			skipped: {},
 		});
 		seed(frame);
 		setReady(true);
@@ -267,6 +274,10 @@ function Scene({
 				spoken: {},
 				lastSpoken: null,
 				lastTake: null,
+				queue: [],
+				run: null,
+				playing: null,
+				skipped: {},
 			});
 			useVoiceSwitchStore.setState({ enabled: false });
 		};
@@ -373,14 +384,14 @@ export const Upcoming: Story = {
 };
 export const Speaking: Story = {
 	render: () => <Scene width={900} frame="speaking" history={false} />,
-	// Replay stays drawn (so a press keeps its focus) but waits, aria-disabled.
+	// Replay stays pressable while speaking: a press is a barge-in, not a wait.
 	play: async ({ canvasElement }) => {
 		await expectBlock(canvasElement, "speaking", true);
 		await expect(
 			canvasElement
 				.querySelector('[data-spoken-control="replay"]')
 				?.getAttribute("aria-disabled"),
-		).toBe("true");
+		).toBeNull();
 	},
 };
 export const Spoken: Story = {
@@ -425,20 +436,64 @@ export const CutHistoryOpen: Story = {
 };
 export const StaticVoiceOff: Story = {
 	render: () => <Scene width={900} frame="static" history={false} />,
-	play: ({ canvasElement }) => expectBlock(canvasElement, "static", false),
+	// Voice off: Replay is drawn, inert, with the note that says how to replay.
+	play: async ({ canvasElement }) => {
+		await expectBlock(canvasElement, "static", true);
+		await expect(
+			canvasElement
+				.querySelector('[data-spoken-control="replay"]')
+				?.getAttribute("aria-disabled"),
+		).toBe("true");
+		await expect(
+			canvasElement.textContent?.includes(
+				"Voice is off. Turn it on to replay.",
+			),
+		).toBe(true);
+	},
 };
 
 /** Frame 16: the block under a reply that ends in a code block. */
 export const QueuedBehindOne: Story = {
 	render: () => <Scene width={900} frame="queued" history={false} />,
+	// Second of three, waiting behind the one playing: "Up next · 2 of 3".
+	play: async ({ canvasElement }) => {
+		await expectBlock(canvasElement, "queued", true);
+		await expect(
+			canvasElement
+				.querySelector("output")
+				?.textContent?.includes("Up next · 2 of 3"),
+		).toBe(true);
+	},
 };
 
 export const NotPlayed: Story = {
 	render: () => <Scene width={900} frame="skipped" history={false} />,
+	// Dropped before it was spoken (the person typed or spoke): "Not played".
+	play: async ({ canvasElement }) => {
+		await expectBlock(canvasElement, "skipped", true);
+		await expect(
+			canvasElement
+				.querySelector("output")
+				?.textContent?.includes("Not played"),
+		).toBe(true);
+	},
 };
 
 export const VoiceOff: Story = {
 	render: () => <Scene width={900} frame="voiceoff" history={false} />,
+	play: async ({ canvasElement }) => {
+		await expectBlock(canvasElement, "static", true);
+		await expect(
+			canvasElement
+				.querySelector('[data-spoken-control="replay"]')
+				?.getAttribute("aria-disabled"),
+		).toBe("true");
+		await expect(
+			canvasElement.textContent?.includes(
+				"Voice is off. Turn it on to replay.",
+			),
+		).toBe(true);
+	},
 };
 
 export const SpokenAfterCodeBlock: Story = {

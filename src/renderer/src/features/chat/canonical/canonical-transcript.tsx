@@ -2582,6 +2582,7 @@ const AssistantRow = memo(function AssistantRow({
 						<SpokenReplyNote
 							sessionId={conversationId}
 							messageId={record.id}
+							what={bodyContent}
 							isSmallView={isSmallView}
 						/>
 					)

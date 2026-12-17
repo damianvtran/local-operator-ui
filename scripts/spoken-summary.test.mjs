@@ -15,7 +15,8 @@ const bundle = await build({
 	stdin: {
 		contents: `
 			export { splitSpokenSummary } from "./src/renderer/src/features/voice/spoken-summary";
-			export { spokenBlockView, replyCutNote, replayOffer, replayFactsOf } from "./src/renderer/src/features/voice/spoken-summary-model";
+			export { spokenBlockView, spokenFactsOf, replyCutNote, replayOffer, replayFactsOf } from "./src/renderer/src/features/voice/spoken-summary-model";
+			export { useVoiceStore } from "./src/renderer/src/features/voice/voice-store";
 		`,
 		resolveDir: process.cwd(),
 	},
@@ -27,9 +28,11 @@ const bundle = await build({
 const {
 	splitSpokenSummary,
 	spokenBlockView,
+	spokenFactsOf,
 	replyCutNote,
 	replayOffer,
 	replayFactsOf,
+	useVoiceStore,
 } = await import(
 	`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`
 );
@@ -381,15 +384,59 @@ test("block state: asked or playing is 'Speaking', never 'Spoken aloud'; Replay 
 	);
 });
 
-test("block state: queue tones - queued says 'Up next' with its place in the run, dropped says 'Not played'", () => {
-	const entry = summaryEntry;
+test("block state: queue tones - a QUEUED message (from the real store, no spoken record yet) says 'Up next' with its place in the run, a dropped one 'Not played'", () => {
+	/*
+	 * THROUGH THE REAL STORE (`spokenFactsOf` is the same derivation
+	 * `useSpokenFacts` subscribes to): enqueue writes queue + run and NO spoken
+	 * entry, so the unit test must not hand the table an entry a queued message
+	 * never has (review round 1, BLOCKER).
+	 */
+	useVoiceStore.setState({
+		active: { session_id: "s", enabled_at: 1 },
+		rig: { rig: "ready", clients: 1 },
+		queue: [],
+		run: null,
+		playing: null,
+		skipped: {},
+		spoken: {},
+		lastSpoken: null,
+		speakRequest: null,
+		activity: null,
+		exchange: null,
+	});
+	const store = useVoiceStore.getState();
+	store.enqueue({ sessionId: "s", messageId: "m1" });
+	store.enqueue({ sessionId: "s", messageId: "m2" });
+	assert.equal(useVoiceStore.getState().spoken.m2, undefined);
+	const factsOf = (id) => spokenFactsOf(useVoiceStore.getState(), "s", id);
 	assert.deepEqual(
-		view({ entry, queued: true, queuePos: { pos: 2, total: 3 } }),
-		shape("queued", "replay", false, { queue: { pos: 2, total: 3 } }),
+		spokenBlockView({ ...factsOf("m2"), streaming: false }),
+		shape("queued", "replay", false, { queue: { pos: 2, total: 2 } }),
 	);
-	assert.deepEqual(view({ entry, skipped: true }), shape("skipped", "replay"));
-	// A skipped message that was never spoken here still says Not played.
-	assert.deepEqual(view({ skipped: true }), shape("skipped", "replay"));
+	// Once m1 is taken off the queue, m2 is first in line but still 2 of the run.
+	useVoiceStore.getState().shiftQueue();
+	assert.deepEqual(
+		spokenBlockView({ ...factsOf("m2"), streaming: false }),
+		shape("queued", "replay", false, { queue: { pos: 2, total: 2 } }),
+	);
+	// Dropped before it was spoken: the store marks it skipped, the card says so.
+	useVoiceStore.getState().clearQueue(500);
+	assert.equal(factsOf("m2").skipped, true);
+	assert.deepEqual(
+		spokenBlockView({ ...factsOf("m2"), streaming: false }),
+		shape("skipped", "replay"),
+	);
+	// A message never queued and never spoken is still the plain record.
+	assert.deepEqual(
+		spokenBlockView({ ...factsOf("m9"), streaming: false }),
+		shape("static", "replay"),
+	);
+	// Voice off keeps the inert Replay even for a message the queue dropped.
+	useVoiceStore.setState({ active: null });
+	assert.deepEqual(
+		spokenBlockView({ ...factsOf("m2"), streaming: false }),
+		shape("static", "replay", true, { voiceOff: true }),
+	);
 });
 
 test("block state: ONE replay rule - paused/held: none; voice off: inert with note; muted: Play; never disabled for busy", () => {

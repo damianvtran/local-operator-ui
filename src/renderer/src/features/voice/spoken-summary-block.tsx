@@ -28,6 +28,7 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { Play, RotateCcw, Volume2, VolumeX } from "lucide-react";
 import { type FC, useMemo } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { pressReplay } from "./qwen-voice-controller";
 import {
 	type ReplayOffer,
@@ -36,6 +37,7 @@ import {
 	replayOffer,
 	replyNote,
 	spokenBlockView,
+	spokenFactsOf,
 } from "./spoken-summary-model";
 import { useVoiceStore } from "./voice-store";
 
@@ -52,71 +54,38 @@ const LABEL: Record<Exclude<SpokenBlockTone, "queued">, WithoutParams> = {
 
 /** What this message's block and footnote read from the store. */
 function useSpokenFacts(sessionId: string | undefined, messageId: string) {
-	const voiceHere = useVoiceStore(
-		(s) => sessionId !== undefined && s.active?.session_id === sessionId,
+	/*
+	 * ONE derivation (`spokenFactsOf`), the same one the state table's tests call.
+	 * The selector's members are primitives (plus the stable `entry` reference)
+	 * and `queuePos` is carried as a string: a fresh object would fail the shallow
+	 * compare on every store tick, making `getSnapshot` unstable for React.
+	 */
+	const facts = useVoiceStore(
+		useShallow((s) => {
+			const f = spokenFactsOf(s, sessionId, messageId);
+			return {
+				voiceHere: f.voiceHere,
+				voiceOff: f.voiceOff,
+				answerOwed: f.answerOwed,
+				entry: f.entry,
+				playingThis: f.playingThis,
+				requested: f.requested,
+				muted: f.muted,
+				paused: f.paused,
+				queued: f.queued,
+				queuePos: f.queuePos ? `${f.queuePos.pos}:${f.queuePos.total}` : "",
+				skipped: f.skipped,
+				stopsCurrent: f.stopsCurrent,
+			};
+		}),
 	);
-	const entry = useVoiceStore((s) => s.spoken[messageId]);
-	const playingThis = useVoiceStore(
-		(s) =>
-			s.activity === "speaking" &&
-			s.lastSpoken?.messageId === messageId &&
-			s.lastSpoken.sessionId === sessionId,
-	);
-	const requested = useVoiceStore(
-		(s) =>
-			s.speakRequest?.messageId === messageId &&
-			s.speakRequest.sessionId === sessionId,
-	);
-	const muted = useVoiceStore((s) => s.rig?.muted === true);
-	const paused = useVoiceStore((s) => s.rig?.paused === true);
-	const voiceOff = useVoiceStore(
-		(s) => s.active === undefined || s.active === null,
-	);
-	const queued = useVoiceStore(
-		(s) =>
-			s.run !== null && s.queue.some((item) => item.messageId === messageId),
-	);
-	const queuePos = useVoiceStore((s) => {
-		if (s.run === null) return null;
-		const index = s.queue.findIndex((item) => item.messageId === messageId);
-		if (index < 0) return null;
-		// "Up next · n of m" counts the WHOLE run: the one playing is `run.pos`,
-		// the first waiting one is `run.pos + 1`.
-		return `${s.run.pos + index + 1}:${s.run.total}`;
-	});
-	const skipped = useVoiceStore((s) => s.skipped[messageId] !== undefined);
-	// A Replay press stops what is playing now, so its name says so.
-	// A Replay press stops whatever is playing or asked for, unless it is this
-	// message itself (a repeated press is a restart, not a barge-in elsewhere).
-	const stopsCurrent = useVoiceStore(
-		(s) =>
-			(s.activity === "speaking" &&
-				s.lastSpoken?.messageId !== undefined &&
-				s.lastSpoken.messageId !== messageId) ||
-			(s.speakRequest !== null && s.speakRequest.messageId !== messageId),
-	);
-	const answerOwed = useVoiceStore(
-		(s) => s.exchange?.kind === "working" && s.exchange.sessionId === sessionId,
-	);
-	const queue = useMemo(() => {
-		if (queuePos === null) return undefined;
-		const [pos, total] = queuePos.split(":").map(Number);
-		return { pos, total };
-	}, [queuePos]);
-	return {
-		voiceHere,
-		entry,
-		playingThis,
-		requested,
-		muted,
-		paused,
-		voiceOff,
-		queued,
-		queue,
-		skipped,
-		stopsCurrent,
-		answerOwed,
-	};
+	return useMemo(() => {
+		const [pos, total] = facts.queuePos.split(":").map(Number);
+		return {
+			...facts,
+			queuePos: facts.queuePos ? { pos, total } : undefined,
+		};
+	}, [facts]);
 }
 
 /**
@@ -309,8 +278,10 @@ export const SpokenSummaryBlock: FC<SpokenSummaryBlockProps> = ({
 export const SpokenReplyNote: FC<{
 	sessionId: string | undefined;
 	messageId: string;
+	/** The reply's words, for the Replay's accessible name (as a card's summary is). */
+	what?: string;
 	isSmallView?: boolean;
-}> = ({ sessionId, messageId, isSmallView = false }) => {
+}> = ({ sessionId, messageId, what, isSmallView = false }) => {
 	useI18nLocale();
 	const { entry, stopsCurrent } = useSpokenFacts(sessionId, messageId);
 	const offer = useReplayOffer(sessionId);
@@ -325,7 +296,7 @@ export const SpokenReplyNote: FC<{
 			<span className="min-w-0 truncate">
 				{note.cut
 					? t("ui.chat.voice.spoken_part_note")
-					: t("ui.chat.voice.summary_label")}
+					: t("ui.chat.voice.spoken_reply_note")}
 			</span>
 			{offer && (
 				// Beside its note, not at the far edge: it belongs to the line.
@@ -341,6 +312,7 @@ export const SpokenReplyNote: FC<{
 					icon={offer.word}
 					isSmallView={isSmallView}
 					disabled={offer.disabled}
+					what={what}
 					stopsCurrent={stopsCurrent}
 					voiceOff={offer.voiceOff}
 				/>
