@@ -83,6 +83,13 @@ public final class VoiceCaptureManager: @unchecked Sendable {
         try coordinator.enable(bindingId: bindingId, streamMode: streamMode)
     }
 
+    /// Applies the hub's verified speech state in stream mode (speech state plus barge-in); see
+    /// `VoiceCaptureCoordinator.applyVerifiedSpeech`.
+    @discardableResult
+    public func applyVerifiedSpeech(bindingId: String, speaking: Bool) -> Bool {
+        coordinator.applyVerifiedSpeech(bindingId: bindingId, speaking: speaking)
+    }
+
     /// Opens the Stage B chunked binary loopback stream (`POST /voice/stream`) for `bindingId`.
     public func openVoiceStream(bindingId: String, streamMode: Bool = true) throws -> AsyncStream<Data> {
         try coordinator.openVoiceStream(bindingId: bindingId, streamMode: streamMode)
@@ -108,8 +115,10 @@ public final class VoiceCaptureManager: @unchecked Sendable {
     }
 
     /// Immediately stops audio capture, removes the tap, and deallocates `AVAudioEngine`.
-    public func disable() {
-        coordinator.disable()
+    /// `discardStream: true` drops a half-spoken utterance instead of committing it (Esc, Stop,
+    /// HUD dismissed); see `VoiceCaptureCoordinator.disable(discardStream:)`.
+    public func disable(discardStream: Bool = false) {
+        coordinator.disable(discardStream: discardStream)
     }
 
     /// Encodes 16-bit signed mono little-endian PCM samples into a RIFF/WAVE container.

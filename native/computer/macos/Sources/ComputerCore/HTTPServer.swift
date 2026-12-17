@@ -74,6 +74,7 @@ public protocol ComputerHostHandler: Sendable {
     func handleVoiceToggle(context: AuthenticatedRequestContext, params: VoiceToggleParams) async throws -> VoiceToggleResult
     func handleVoiceSample(context: AuthenticatedRequestContext, params: VoiceSampleParams) async throws -> VoiceSampleResult
     func handleVoiceStream(context: AuthenticatedRequestContext, params: VoiceStreamParams) async throws -> AsyncStream<Data>
+    func handleVoiceCue(context: AuthenticatedRequestContext, params: VoiceCueParams) async throws -> VoiceCueResult
     func handleShortcutConfigure(context: AuthenticatedRequestContext, params: ShortcutConfigureParams) async throws -> ShortcutConfigureResult
     func handleShortcutTest(context: AuthenticatedRequestContext, params: ShortcutTestParams) async throws -> ShortcutTestResult
     func handleDirectEvents(context: AuthenticatedRequestContext, params: DirectEventsParams) async throws -> DirectEventsResult
@@ -95,6 +96,9 @@ public extension ComputerHostHandler {
     }
     func handleVoiceStream(context: AuthenticatedRequestContext, params: VoiceStreamParams) async throws -> AsyncStream<Data> {
         throw ComputerAPIError(httpStatus: 501, code: "unsupported", message: "Voice streaming is not supported by this handler.")
+    }
+    func handleVoiceCue(context: AuthenticatedRequestContext, params: VoiceCueParams) async throws -> VoiceCueResult {
+        throw ComputerAPIError(httpStatus: 501, code: "unsupported", message: "Voice cues are not supported by this handler.")
     }
     func didFlushRestartResponse(params: RestartParams) {}
     func serverDidStop() {}
@@ -1087,6 +1091,16 @@ public final class ComputerHTTPServer: @unchecked Sendable {
                         stream: stream,
                         keepAliveIntervalSeconds: 15.0
                     )
+                )
+
+            case "/voice/cue":
+                try requireDirectControl(context: context, endpoint: "/voice/cue")
+                let params = try decodeParams(VoiceCueParams.self, from: headerEnvelope.params)
+                let res = try await handler.handleVoiceCue(context: context, params: params)
+                return DispatchOutcome(
+                    responseData: makeSuccessHTTPResponse(requestId: context.requestId, result: res, keepAlive: keepAlive),
+                    keepAlive: keepAlive,
+                    postFlush: nil
                 )
 
             case "/shortcut/configure":

@@ -94,7 +94,9 @@ export interface ComputerDirectEvent {
 		| "voice_utterance"
 		| "direct_cancel"
 		| "shortcut_delivered"
-		| "restart_requested";
+		| "restart_requested"
+		/** The Pill mic was pressed while main has declared Voice Lock live mode available. */
+		| "voice_toggle";
 	request_id: string | null;
 	binding_id: string | null;
 	text: string | null;
@@ -105,6 +107,8 @@ export interface ComputerDirectEvent {
 	delivery_count: number | null;
 	timestamp: number;
 	voice_metrics?: ComputerVoiceLatencyMetrics | null;
+	/** Requested microphone state; present on `voice_toggle` only. */
+	enabled?: boolean | null;
 }
 
 export const COMPUTER_SHORTCUT_STATUSES = [
@@ -265,6 +269,13 @@ export interface ComputerVoiceLockNotice {
 	code: string;
 	message: string;
 	canOpenSettings: boolean;
+	/**
+	 * Which Settings panel the notice's action opens. Absent on dictation (Stage A)
+	 * notices, which keep opening Speech voicing whenever `canOpenSettings` is set.
+	 */
+	settingsPanel?: "voice" | "account" | null;
+	/** `info` for a handoff the user caused elsewhere; absent means a warning. */
+	severity?: "warning" | "info";
 }
 
 export interface ComputerVoiceUtteranceRequest {

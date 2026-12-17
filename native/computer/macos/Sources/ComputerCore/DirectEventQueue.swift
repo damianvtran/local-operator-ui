@@ -32,7 +32,8 @@ public final class DirectEventQueue: @unchecked Sendable {
         shortcut: String? = nil,
         deliveryCount: Int? = nil,
         timestamp: Double = Date().timeIntervalSince1970,
-        voiceMetrics: VoiceLatencyMetrics? = nil
+        voiceMetrics: VoiceLatencyMetrics? = nil,
+        enabled: Bool? = nil
     ) -> DirectEvent {
         let nowUptime = ProcessInfo.processInfo.systemUptime
         condition.lock()
@@ -54,7 +55,8 @@ public final class DirectEventQueue: @unchecked Sendable {
             shortcut: shortcut,
             deliveryCount: deliveryCount,
             timestamp: timestamp,
-            voiceMetrics: voiceMetrics
+            voiceMetrics: voiceMetrics,
+            enabled: enabled
         )
         events.append(event)
         enqueueUptimesBySeq[seq] = nowUptime

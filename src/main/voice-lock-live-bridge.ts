@@ -112,17 +112,30 @@ export interface VoiceLockLiveSessionClosedEvent {
 	fallback?: "stage_a" | null;
 }
 
+/**
+ * Who ended the session. `ComputerHostManager` needs it for one decision: a close
+ * that neither this side nor the companion asked for (`"remote"`, e.g. the hub
+ * closing `1000` at its maximum duration) leaves the companion's microphone
+ * capturing with nobody consuming it, so it must be switched off explicitly.
+ */
+export type VoiceLockLiveCloseInitiator = "local" | "companion" | "remote";
+
 export interface VoiceLockLiveClosedOutcome {
 	closeCode: number;
 	reason: string | null;
 	fallbackToStageA: boolean;
 	normal: boolean;
+	initiator: VoiceLockLiveCloseInitiator;
 }
 
 export interface VoiceLockLiveNoticeMapping {
 	code: string;
 	message: string;
 	canOpenSettings: boolean;
+	/** Settings panel the notice's action opens; `null` when there is nothing to change there. */
+	settingsPanel: "voice" | "account" | null;
+	/** `info` for a handoff the user caused elsewhere; everything else is a `warning`. */
+	severity: "warning" | "info";
 }
 
 /**
@@ -207,9 +220,15 @@ export function isStageAFallbackCloseCode(closeCode: number): boolean {
 }
 
 /**
- * Map a fail-closed live WS close code + daemon reason token into a structured
- * Voice Lock notice (`code` for renderer localization + concise single-line
- * HUD fallback, never raw JSON).
+ * Map a fail-closed live WS close code + daemon reason token into a Voice Lock
+ * notice. The renderer and the HUD both localize from `code`; `message` is only
+ * the English fallback for a companion that predates `POST /voice/cue`.
+ *
+ * Copy rules: say what happened and what to do next, in the user's words. No
+ * transport terms, and never the dictation sentence about "unfiltered dictation
+ * inserted" (nothing is inserted in always-on listening; the microphone was
+ * turned off). Every service-side failure shares one code, `live_unavailable`,
+ * because the user's next step is the same for all of them: try again.
  */
 export function mapLiveCloseToFailClosedNotice(
 	closeCode: number,
@@ -220,102 +239,98 @@ export function mapLiveCloseToFailClosedNotice(
 	if (closeCode === 4402 || token === "insufficient_credits") {
 		return {
 			code: "insufficient_credits",
-			message: "Voice Lock paused — insufficient Radient credits.", // i18n: ignore main-process HUD fallback, renderer localizes by notice.code
+			message:
+				"Listening was turned off because you're out of Radient credits. Add credits to turn it back on.", // i18n: ignore main-process HUD fallback, renderer and HUD localize by notice.code
 			canOpenSettings: true,
+			settingsPanel: "account",
+			severity: "warning",
 		};
 	}
 
-	if (token === "profile_deleted" || token === "voice_profile_not_found") {
+	if (
+		token === "profile_deleted" ||
+		token === "voice_profile_not_found" ||
+		token === "voice_lock_not_configured" ||
+		closeCode === 4404
+	) {
 		return {
 			code: "voice_profile_not_found",
-			message: "Voice Lock requires calibration in Settings › Speech.", // i18n: ignore main-process HUD fallback, renderer localizes by notice.code
+			message:
+				"Voice Lock needs a calibrated voice profile. Calibrate your voice in Settings \u2192 Speech voicing.", // i18n: ignore main-process HUD fallback, renderer and HUD localize by notice.code
 			canOpenSettings: true,
+			settingsPanel: "voice",
+			severity: "warning",
 		};
 	}
 
 	if (token === "voice_profile_recalibration_required") {
 		return {
 			code: "voice_profile_recalibration_required",
-			message: "Voice Lock requires calibration in Settings › Speech.", // i18n: ignore main-process HUD fallback, renderer localizes by notice.code
+			message:
+				"Voice Lock needs a calibrated voice profile. Calibrate your voice in Settings \u2192 Speech voicing.", // i18n: ignore main-process HUD fallback, renderer and HUD localize by notice.code
 			canOpenSettings: true,
-		};
-	}
-
-	if (token === "voice_lock_not_configured" || closeCode === 4404) {
-		return {
-			code: "voice_profile_not_found",
-			message: "Voice Lock requires calibration in Settings › Speech.", // i18n: ignore main-process HUD fallback, renderer localizes by notice.code
-			canOpenSettings: true,
+			settingsPanel: "voice",
+			severity: "warning",
 		};
 	}
 
 	if (
 		closeCode === 4403 ||
-		closeCode === 4401 ||
 		token === "personal_auth_required" ||
-		token === "account_deleted" ||
-		token === "live_ticket_invalid"
+		token === "account_deleted"
 	) {
 		return {
 			code: "personal_auth_required",
-			message: "Voice Lock requires a personal Radient sign-in.", // i18n: ignore main-process HUD fallback, renderer localizes by notice.code
+			message:
+				"Voice Lock requires a personal Radient sign-in. Sign in to Radient in Settings.", // i18n: ignore main-process HUD fallback, renderer and HUD localize by notice.code
 			canOpenSettings: true,
+			settingsPanel: "voice",
+			severity: "warning",
 		};
 	}
 
 	if (closeCode === 4429 || token === "stream_limit_reached") {
 		return {
 			code: "stream_limit_reached",
-			message: "Voice Lock live stream limit reached (max 2 active streams).", // i18n: ignore main-process HUD fallback, renderer localizes by notice.code
+			message:
+				"Voice Lock is already listening in two other windows or devices. Stop one of them, then try again.", // i18n: ignore main-process HUD fallback, renderer and HUD localize by notice.code
 			canOpenSettings: false,
+			settingsPanel: null,
+			severity: "warning",
 		};
 	}
 
 	if (token === "superseded") {
 		return {
 			code: "superseded",
-			message: "Voice Lock live session moved to another window.", // i18n: ignore main-process HUD fallback, renderer localizes by notice.code
+			message: "Listening moved to another window, so it was turned off here.", // i18n: ignore main-process HUD fallback, renderer and HUD localize by notice.code
 			canOpenSettings: false,
+			settingsPanel: null,
+			severity: "info",
 		};
 	}
 
 	if (token === "voice_not_enabled") {
 		return {
 			code: "voice_not_enabled",
-			message:
-				"Voice Lock live session stopped — voice is not enabled for this chat.", // i18n: ignore main-process HUD fallback, renderer localizes by notice.code
+			message: "Voice is no longer on for this conversation.", // i18n: ignore main-process HUD fallback, renderer and HUD localize by notice.code
 			canOpenSettings: false,
+			settingsPanel: null,
+			severity: "warning",
 		};
 	}
 
-	if (token === "isolation_unacknowledged") {
-		return {
-			code: "isolation_unacknowledged",
-			message: "Voice Lock could not verify speaker filtering.", // i18n: ignore main-process HUD fallback, renderer localizes by notice.code
-			canOpenSettings: true,
-		};
-	}
-
-	if (closeCode === 4400 || token === "protocol_error") {
-		return {
-			code: "isolation_unavailable",
-			message: "Voice Lock live stream closed due to a protocol error.", // i18n: ignore main-process HUD fallback, renderer localizes by notice.code
-			canOpenSettings: false,
-		};
-	}
-
-	if (closeCode === 4408 || token === "heartbeat_timeout") {
-		return {
-			code: "isolation_unavailable",
-			message: "Voice Lock live connection timed out.", // i18n: ignore main-process HUD fallback, renderer localizes by notice.code
-			canOpenSettings: true,
-		};
-	}
-
+	// Everything else is trouble on the service side (4503 isolation or upstream
+	// failures, 4408 heartbeat timeout, 4400 protocol error, 4401 invalid ticket,
+	// an abnormal 1006 drop, a refused handshake). Settings cannot fix any of them,
+	// so the notice offers no settings action.
 	return {
-		code: "isolation_unavailable",
-		message: "Voice Lock is temporarily unavailable.", // i18n: ignore main-process HUD fallback, renderer localizes by notice.code
-		canOpenSettings: true,
+		code: "live_unavailable",
+		message:
+			"Voice Lock couldn't verify your voice, so listening stopped. Try again in a moment.", // i18n: ignore main-process HUD fallback, renderer and HUD localize by notice.code
+		canOpenSettings: false,
+		settingsPanel: null,
+		severity: "warning",
 	};
 }
 
@@ -453,6 +468,11 @@ export class VoiceLockLiveBridge {
 	private streamPumpPromise: Promise<void> | null = null;
 	private pingTimer: ReturnType<typeof setInterval> | null = null;
 	private lastSentOffset: bigint | null = null;
+	/** Set once by whichever side ends the session first; `null` means the daemon did. */
+	private closeInitiator: "local" | "companion" | null = null;
+	/** The user abandoned the utterance: end without `session.flush`. */
+	private discardRequested = false;
+	private cancelDrain: (() => void) | null = null;
 	private lastSessionClosed: {
 		reason: string | null;
 		closeCode: number | null;
@@ -598,7 +618,9 @@ export class VoiceLockLiveBridge {
 			ws.addEventListener("error", () => {
 				// Node/WHATWG WebSocket fires `error` immediately before `close` (often 1006).
 				// Wait for `close` unless we haven't opened yet and close doesn't follow promptly.
-				if (!opened && !this.closedNotified) {
+				// A user stop during the handshake closes the socket on purpose; that is
+				// not an error worth a warning.
+				if (!opened && !this.closedNotified && !this.stopping) {
 					this.log.warn("[computer] live voice WS error during handshake");
 				}
 			});
@@ -641,6 +663,7 @@ export class VoiceLockLiveBridge {
 				const outcome = await this.closedPromise;
 				return { ok: false, outcome };
 			}
+			this.closeInitiator ??= "companion";
 			this.stopping = true;
 			this.clearPingTimer();
 			this.closeWsQuietly(
@@ -681,6 +704,7 @@ export class VoiceLockLiveBridge {
 			const payload = (await response.json().catch(() => ({}))) as {
 				error?: { code?: string; message?: string };
 			};
+			this.closeInitiator ??= "companion";
 			this.stopping = true;
 			this.clearPingTimer();
 			this.closeWsQuietly(
@@ -729,9 +753,17 @@ export class VoiceLockLiveBridge {
 		disableCompanion?: () => Promise<void>;
 	}): Promise<void> {
 		if (this.stopping) {
+			// A stop is already draining after `session.flush`. A second caller that
+			// wants a discard (`flush: false`: the HUD was dismissed) must not sit out
+			// that drain, so it cuts it short; the first call then closes at once.
+			if (!options.flush) {
+				this.discardRequested = true;
+				this.cancelDrain?.();
+			}
 			await this.closedPromise.catch(() => {});
 			return;
 		}
+		this.closeInitiator ??= "local";
 		this.stopping = true;
 		this.clearPingTimer();
 
@@ -752,14 +784,30 @@ export class VoiceLockLiveBridge {
 
 		this.streamController?.abort();
 
-		if (options.flush && this.ws && this.ws.readyState === WS_OPEN) {
+		// Re-read `discardRequested` here, not only at the call: the companion's
+		// `stream.discard` marker can arrive during the pump wait above, after this
+		// stop was asked to flush.
+		if (
+			options.flush &&
+			!this.discardRequested &&
+			this.ws &&
+			this.ws.readyState === WS_OPEN
+		) {
 			try {
 				this.ws.send(JSON.stringify({ type: "session.flush" }));
 			} catch {
 				// Socket may already be closing.
 			}
 			if (drainMs > 0 && !this.closedNotified) {
-				await Promise.race([this.closedPromise, delayMs(drainMs)]);
+				const drainCancelled = new Promise<void>((resolve) => {
+					this.cancelDrain = resolve;
+				});
+				await Promise.race([
+					this.closedPromise,
+					delayMs(drainMs),
+					drainCancelled,
+				]);
+				this.cancelDrain = null;
 			}
 		}
 
@@ -768,8 +816,19 @@ export class VoiceLockLiveBridge {
 		await this.streamPumpPromise?.catch(() => {});
 	}
 
+	/**
+	 * Marks the in-flight utterance as abandoned so the session ends without
+	 * `session.flush`. Called for the companion's in-band `stream.discard` marker
+	 * and for a `direct_cancel` that means "drop it" (Esc, HUD dismissed).
+	 */
+	requestDiscard(): void {
+		this.discardRequested = true;
+		this.cancelDrain?.();
+	}
+
 	/** Synchronous teardown for `process.on("exit")`. */
 	stopNow(): void {
+		this.closeInitiator ??= "local";
 		this.stopping = true;
 		this.clearPingTimer();
 		this.streamController?.abort();
@@ -817,8 +876,16 @@ export class VoiceLockLiveBridge {
 		// If the companion cleanly ended the stream on its own (e.g. user clicked Stop or ESC
 		// directly on the native macOS Pill HUD), flush and close the daemon WS cleanly so
 		// billing settles promptly without leaving a dangling socket.
+		//
+		// Unless the companion marked the utterance as abandoned (`stream.discard`: the
+		// user pressed Esc or Stop, or dismissed the HUD). Then the session ends with no
+		// `session.flush`, so the half sentence is dropped instead of becoming a turn.
 		if (cleanEof && !this.stopping && !this.closedNotified) {
-			void this.stop({ flush: true, flushDrainMs: this.defaultFlushDrainMs });
+			this.closeInitiator ??= "companion";
+			void this.stop({
+				flush: !this.discardRequested,
+				flushDrainMs: this.defaultFlushDrainMs,
+			});
 			return;
 		}
 
@@ -833,6 +900,7 @@ export class VoiceLockLiveBridge {
 			!this.closedNotified
 		) {
 			void body.cancel().catch(() => {});
+			this.closeInitiator ??= "companion";
 			this.clearPingTimer();
 			this.closeWsQuietly(
 				VOICE_LOCK_LIVE_NORMAL_CLOSE_CODE,
@@ -853,6 +921,23 @@ export class VoiceLockLiveBridge {
 
 		if (frame.type === VOICE_STREAM_FRAME_KEEPALIVE) {
 			this.lastCompanionKeepaliveAtMs = Date.now();
+			// Type 0x03 is loopback control and is never forwarded. Besides liveness it
+			// carries `stream.discard`, written by the companion immediately before EOF
+			// when the user abandons what they were saying. It travels in-band because
+			// the matching `direct_cancel` uses a separate long-poll and can arrive after
+			// the EOF, which is too late to stop the flush.
+			if (frame.payload.byteLength > 0 && frame.payload.byteLength <= 256) {
+				try {
+					const control = JSON.parse(textDecoder.decode(frame.payload)) as {
+						type?: unknown;
+					};
+					if (control?.type === "stream.discard") {
+						this.discardRequested = true;
+					}
+				} catch {
+					// A malformed keepalive is still only a keepalive.
+				}
+			}
 			return;
 		}
 
@@ -1161,6 +1246,7 @@ export class VoiceLockLiveBridge {
 			reason: effectiveReason,
 			fallbackToStageA,
 			normal,
+			initiator: this.closeInitiator ?? "remote",
 		};
 		this.settledOutcome = outcome;
 		this.closedResolve?.(outcome);

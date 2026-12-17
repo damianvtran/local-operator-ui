@@ -277,6 +277,7 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
     private var micState: MicCaptureState = .off
     private var taskState: PillTaskState = .idle
     private var partialSpeechText: String?
+    private var liveCue: PillLiveCue?
     private var isSendingDraft: Bool = false
 
     public override init(frame frameRect: NSRect) {
@@ -368,10 +369,17 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
         applyState()
     }
 
-    public func update(micState: MicCaptureState, taskState: PillTaskState, partialSpeech: String? = nil) {
+    public func update(
+        micState: MicCaptureState,
+        taskState: PillTaskState,
+        partialSpeech: String? = nil,
+        liveCue: PillLiveCue? = nil
+    ) {
         self.micState = micState
         self.taskState = taskState
         self.partialSpeechText = partialSpeech
+        // A live cue describes an open microphone; with the mic off it would be a lie.
+        self.liveCue = micState == .off ? nil : liveCue
         applyState()
     }
 
@@ -437,6 +445,14 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
         case .speechDetected:
             figureColor = tokens.liveInk
             figureOpacity = 0.44
+        case .listening where liveCue == .reconnecting:
+            // Not live while upstream is reconnecting: drop to the resting ink so the Pill does
+            // not claim it is hearing the user (thinking/speaking keep their own 38%).
+            figureColor = tokens.primaryInk
+            switch taskState {
+            case .thinking, .speaking: figureOpacity = 0.38
+            case .idle, .paused: figureOpacity = 0.24
+            }
         case .listening:
             switch taskState {
             case .thinking, .speaking:
@@ -467,6 +483,15 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
             micSymbol = "mic.slash"
             micTint = tokens.hintInk
             micAccessValue = L10n.t("pill.mic.a11y_off")
+        case .listening where liveCue == .reconnecting:
+            // Still `mic.fill` because the microphone really is open; only the live colour goes.
+            micSymbol = "mic.fill"
+            micTint = tokens.hintInk
+            micAccessValue = L10n.t("pill.mic.a11y_reconnecting")
+        case .listening where liveCue == .verifying:
+            micSymbol = "mic.fill"
+            micTint = tokens.liveInk
+            micAccessValue = L10n.t("pill.mic.a11y_verifying")
         case .listening:
             micSymbol = "mic.fill"
             micTint = tokens.liveInk
@@ -509,7 +534,16 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
         } else if case .speaking = taskState {
             placeholderText = L10n.t("pill.placeholder.steer")
             placeholderColor = tokens.hintInk
-        } else if case .listening = micState {
+        } else if micState == .listening, liveCue == .reconnecting {
+            placeholderText = L10n.t("pill.placeholder.reconnecting")
+            placeholderColor = tokens.hintInk
+        } else if micState == .listening, liveCue == .verifying {
+            placeholderText = L10n.t("pill.placeholder.verifying")
+            placeholderColor = tokens.hintInk
+        } else if micState == .listening || micState == .speechDetected {
+            // Speech with no partial text is the normal case in Voice Lock live mode, which never
+            // shows unverified words. It must keep saying "Listening…": falling through to the
+            // idle hint made the Pill look switched off for exactly as long as the user spoke.
             placeholderText = L10n.t("pill.placeholder.listening")
             placeholderColor = tokens.hintInk
         } else {

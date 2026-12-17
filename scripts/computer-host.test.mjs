@@ -31,6 +31,12 @@ const REPO_ROOT = resolve(__dirname, "..");
 const RE_VOICE_LOCK_LABEL = /Voice Lock/i;
 const RE_NOT_AUTHORIZED = /not authorized/i;
 const RE_APPROVE_OR_DENY = /Approve or deny/i;
+/** Words the fail-closed copy must not use (design review D4), plus the em dash. */
+const RE_NOTICE_JARGON =
+	/protocol|live session|stream limit|isolation|upstream|heartbeat|ticket|\u2014/i;
+const RE_NOTHING_SENT_CLAIM = /nothing (you said )?was sent/i;
+const RE_UUID_V4_LOOSE =
+	/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 async function loadModules() {
 	const cacheBase = join(REPO_ROOT, "node_modules", ".cache");
@@ -5589,20 +5595,23 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 					reason: "stream_limit_reached",
 					expectedNoticeCode: "stream_limit_reached",
 				},
+				// Every service-side failure shares ONE live code. `isolation_unavailable` is the
+				// dictation notice ("no unfiltered dictation was inserted"), which is false in
+				// always-on listening, so live mode must never emit it.
 				{
 					closeCode: 4503,
 					reason: "isolation_unavailable",
-					expectedNoticeCode: "isolation_unavailable",
+					expectedNoticeCode: "live_unavailable",
 				},
 				{
 					closeCode: 4503,
 					reason: "isolation_unacknowledged",
-					expectedNoticeCode: "isolation_unacknowledged",
+					expectedNoticeCode: "live_unavailable",
 				},
 				{
 					closeCode: 4400,
 					reason: "protocol_error",
-					expectedNoticeCode: "isolation_unavailable",
+					expectedNoticeCode: "live_unavailable",
 				},
 			];
 
@@ -6293,6 +6302,1177 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 		closeAllWs?.();
 		await closeServer(companionServer);
 		await closeServer(backendServer);
+		cleanupHost();
+	}
+});
+
+/**
+ * Round 2 harness: a companion that advertises `voice_host_routing`, so main routes
+ * Pill mic presses, relays live cues over `/voice/cue`, and sends endings as codes.
+ * `/direct/events` is a real long-poll here (held until an event is pushed), because
+ * the routing declaration and the `voice_toggle` request both travel on it.
+ */
+async function startLiveRound2Harness(host, dir, bearer, options = {}) {
+	const instanceId = "77777777-7777-4777-8777-777777777704";
+	const sessionKey = "f".repeat(64);
+	const capabilities = options.capabilities ?? [
+		"ax",
+		"hud",
+		"voice",
+		"voice_sample",
+		"voice_stream",
+		"voice_host_routing",
+	];
+	const h = {
+		liveSupported: options.liveSupported ?? true,
+		upgradeHoldGate: null,
+		warns: [],
+		ackOk: true,
+		eventPolls: [],
+		ackCalls: [],
+		voiceToggleCalls: [],
+		streamRequests: [],
+		cueCalls: [],
+		hudDisplayCalls: [],
+		hudHideCalls: [],
+		voiceProbeCount: 0,
+		wsConnections: [],
+		notices: [],
+		cancelPlaybackCalls: 0,
+		activeStreamRes: null,
+		streamHandlerOverride: null,
+		onWsConnection: null,
+	};
+	let nextSeq = 1;
+	const pendingEvents = [];
+	const parkedPolls = new Set();
+	const reply = (res, env, result) => {
+		res.writeHead(200, { "content-type": "application/json" });
+		res.end(
+			JSON.stringify({
+				proto: 1,
+				instance_id: instanceId,
+				request_id: env.request_id || "r",
+				ok: true,
+				result,
+			}),
+		);
+	};
+	const flushPolls = () => {
+		for (const parked of [...parkedPolls]) parked();
+	};
+	h.pushEvent = (fields) => {
+		const event = {
+			seq: nextSeq++,
+			request_id: null,
+			binding_id: null,
+			text: null,
+			audio_b64: null,
+			sample_rate: null,
+			reason: null,
+			shortcut: null,
+			delivery_count: null,
+			timestamp: Date.now() / 1000,
+			...fields,
+		};
+		pendingEvents.push(event);
+		flushPolls();
+		return event;
+	};
+
+	const companionServer = createServer((req, res) => {
+		const chunks = [];
+		req.on("data", (c) => chunks.push(c));
+		req.on("end", () => {
+			const raw = Buffer.concat(chunks).toString("utf8");
+			const env = raw ? JSON.parse(raw) : {};
+			const params = env.params ?? {};
+			if (req.url === "/health") {
+				res.writeHead(200, { "content-type": "application/json" });
+				res.end(
+					JSON.stringify({
+						ok: true,
+						ready: true,
+						proto: 1,
+						instance_id: instanceId,
+						platform: "darwin",
+						arch: "arm64",
+						app_version: "0.79.0",
+						capabilities,
+					}),
+				);
+				return;
+			}
+			if (req.url === "/status") {
+				reply(res, env, {
+					platform: "darwin",
+					arch: "arm64",
+					app_version: "0.79.0",
+					capabilities,
+					permissions: {
+						accessibility: "granted",
+						screen_recording: "granted",
+						microphone: "granted",
+						input: "granted",
+					},
+					frontmost_app_id: null,
+					displays: [],
+					active_lease: null,
+					listening: true,
+					capture_tier: 0,
+				});
+				return;
+			}
+			if (req.url === "/direct/events") {
+				h.eventPolls.push(params);
+				const answer = () => {
+					parkedPolls.delete(answer);
+					clearTimeout(timer);
+					if (res.writableEnded || res.destroyed) return;
+					const afterSeq = params.after_seq ?? 0;
+					const events = pendingEvents.filter((e) => e.seq > afterSeq);
+					reply(res, env, { events, latest_seq: nextSeq - 1 });
+				};
+				const timer = setTimeout(answer, Math.min(params.wait_ms ?? 0, 1500));
+				res.on("close", () => {
+					parkedPolls.delete(answer);
+					clearTimeout(timer);
+				});
+				if (pendingEvents.some((e) => e.seq > (params.after_seq ?? 0))) {
+					answer();
+				} else {
+					parkedPolls.add(answer);
+				}
+				return;
+			}
+			if (req.url === "/direct/ack") {
+				h.ackCalls.push(params);
+				reply(res, env, { ok: h.ackOk, request_id: params.request_id });
+				return;
+			}
+			if (req.url === "/voice/toggle") {
+				h.voiceToggleCalls.push(params);
+				if (
+					params.enabled === false &&
+					h.activeStreamRes &&
+					!h.activeStreamRes.writableEnded
+				) {
+					h.activeStreamRes.end();
+					h.activeStreamRes = null;
+				}
+				reply(res, env, {
+					enabled: Boolean(params.enabled),
+					session_id: env.session_id || "desktop-ui",
+				});
+				return;
+			}
+			if (req.url === "/voice/stream") {
+				h.streamRequests.push(params);
+				const open = () => {
+					res.writeHead(200, {
+						"content-type": "application/octet-stream",
+						"cache-control": "no-store",
+					});
+					res.flushHeaders();
+					h.activeStreamRes = res;
+					res.on("close", () => {
+						if (h.activeStreamRes === res) h.activeStreamRes = null;
+					});
+				};
+				if (h.streamHandlerOverride) {
+					const handler = h.streamHandlerOverride;
+					h.streamHandlerOverride = null;
+					handler(open, res);
+					return;
+				}
+				open();
+				return;
+			}
+			if (req.url === "/voice/cue") {
+				h.cueCalls.push(params);
+				reply(res, env, { applied: true });
+				return;
+			}
+			if (req.url === "/hud/display") {
+				h.hudDisplayCalls.push(params);
+				reply(res, env, { displayed: true });
+				return;
+			}
+			if (req.url === "/hud/hide") {
+				h.hudHideCalls.push(params);
+				reply(res, env, { visible: false });
+				return;
+			}
+			reply(res, env, {});
+		});
+	});
+	await new Promise((ok) => companionServer.listen(0, "127.0.0.1", ok));
+	const companionPort = companionServer.address().port;
+
+	const backendServer = createServer((req, res) => {
+		req.on("data", () => {});
+		req.on("end", () => {
+			res.writeHead(200, { "content-type": "application/json" });
+			if (req.url === "/v1/desktop/voice") {
+				h.voiceProbeCount += 1;
+				res.end(
+					JSON.stringify({
+						result: {
+							active: { session_id: "sess-r2", enabled_at: Date.now() },
+							settings: { max_spoken_chars: 1200 },
+							voice_lock_live_supported: h.liveSupported,
+						},
+					}),
+				);
+				return;
+			}
+			if (req.url?.includes("/v1/desktop/sessions/")) {
+				res.end(JSON.stringify({ result: { messages: [] } }));
+				return;
+			}
+			res.end(JSON.stringify({ result: {} }));
+		});
+	});
+	const closeAllWs = attachFakeVoiceLiveWsServer(
+		backendServer,
+		`Bearer ${bearer}`,
+		(conn) => {
+			h.wsConnections.push(conn);
+			if (h.onWsConnection) {
+				const handler = h.onWsConnection;
+				h.onWsConnection = null;
+				handler(conn);
+				return;
+			}
+			conn.sendJson({
+				type: "session.ready",
+				session_id: conn.url.searchParams.get("session_id"),
+				live_session_id: `vls_r2_${h.wsConnections.length}`,
+				sensitivity: "standard",
+				heartbeat_interval_ms: 25000,
+				max_duration_secs: 3600,
+				resumed: false,
+			});
+		},
+		{
+			onBeforeUpgrade: async () => {
+				if (h.upgradeHoldGate) {
+					const gate = h.upgradeHoldGate;
+					h.upgradeHoldGate = null;
+					gate.onArrived();
+					await gate.releasePromise;
+				}
+			},
+		},
+	);
+	await new Promise((ok) => backendServer.listen(0, "127.0.0.1", ok));
+	const backendPort = backendServer.address().port;
+
+	const configDir = join(dir, "config");
+	mkdirSync(configDir, { recursive: true });
+	const fakeCompPath = join(dir, "fake-vl-r2-holder.mjs");
+	writeFileSync(
+		fakeCompPath,
+		`#!${process.execPath}
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const runDir = join(process.env.LOCAL_OPERATOR_CONFIG_DIR, "run", "computer-use");
+mkdirSync(runDir, { recursive: true });
+writeFileSync(join(runDir, "host.json"), JSON.stringify({
+  host: "computer", proto: 1, instance_id: ${JSON.stringify(instanceId)}, pid: process.pid,
+  port: ${companionPort}, session_key: ${JSON.stringify(sessionKey)},
+  platform: "darwin", arch: "arm64", app_version: "0.79.0",
+  bundle_id: "com.local-operator.computer", started_at: Date.now() / 1000,
+  heartbeat_at: Date.now() / 1000, capabilities: ${JSON.stringify(capabilities)},
+}));
+const keepalive = setInterval(() => {}, 60_000);
+process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
+`,
+		"utf8",
+	);
+	chmodSync(fakeCompPath, 0o755);
+
+	h.manager = new host.ComputerHostManager({
+		platform: "linux",
+		arch: process.arch,
+		isPackaged: false,
+		appRoot: REPO_ROOT,
+		resourcesPath: join(REPO_ROOT, "resources"),
+		appVersion: "0.79.0",
+		home: dir,
+		env: {
+			LOCAL_OPERATOR_CONFIG_DIR: configDir,
+			LOCAL_OPERATOR_COMPUTER_BIN: fakeCompPath,
+		},
+		getBackendRelay: () => ({
+			url: `http://127.0.0.1:${backendPort}`,
+			token: bearer,
+		}),
+		getActiveSessionId: () => "sess-r2",
+		onCancelPlayback: () => {
+			h.cancelPlaybackCalls += 1;
+		},
+		onVoiceLockNotice: (notice) => h.notices.push(notice),
+		liveFlushDrainMs: options.liveFlushDrainMs ?? 600,
+		log: {
+			info: () => {},
+			warn: (line) => h.warns.push(String(line)),
+			error: (line) => h.warns.push(String(line)),
+		},
+	});
+	h.reset = () => {
+		for (const key of [
+			"ackCalls",
+			"voiceToggleCalls",
+			"streamRequests",
+			"cueCalls",
+			"hudDisplayCalls",
+			"hudHideCalls",
+			"notices",
+			"warns",
+		]) {
+			h[key].length = 0;
+		}
+		h.cancelPlaybackCalls = 0;
+	};
+	/** Starts live listening the way the renderer IPC does and returns its daemon socket. */
+	h.startLive = async (bindingId) => {
+		const before = h.wsConnections.length;
+		const res = await h.manager.toggleVoice({ enabled: true, bindingId });
+		assert.equal(res.enabled, true, `live start for ${bindingId}`);
+		assert.equal(h.wsConnections.length, before + 1);
+		assert.equal(h.manager.getVoiceLockLiveState().mode, "live");
+		return h.lastConn();
+	};
+	h.cues = () => h.cueCalls.map((c) => c.cue);
+	h.lastConn = () => h.wsConnections[h.wsConnections.length - 1];
+	h.flushed = (conn) =>
+		conn.receivedText.some((t) => t.includes('"session.flush"'));
+	h.close = async () => {
+		flushPolls();
+		try {
+			await h.manager.stop({ force: true });
+		} catch {}
+		closeAllWs();
+		if (h.activeStreamRes && !h.activeStreamRes.writableEnded) {
+			h.activeStreamRes.end();
+		}
+		await closeServer(companionServer);
+		await closeServer(backendServer);
+	};
+	return h;
+}
+
+test("Stage B round 2 (D1): a Pill mic press is routed through main only while live mode is declared; otherwise nothing changes on the wire", async () => {
+	const { host, cleanup: cleanupHost } = await loadModules();
+	const harnesses = [];
+	const WAIT_MS = 6000;
+	try {
+		await withTempDir(async (dir) => {
+			const liveDir = join(dir, "live");
+			mkdirSync(liveDir, { recursive: true });
+			const h = await startLiveRound2Harness(host, liveDir, "unit-test-r2-a");
+			harnesses.push(h);
+			assert.equal(await h.manager.start(), true);
+
+			// Main declares routing on the long-poll once the daemon reports live support.
+			await waitUntil(
+				() => h.eventPolls.some((p) => p.host_voice_routing === true),
+				WAIT_MS,
+				"main declares host_voice_routing: true",
+			);
+			assert.ok(h.voiceProbeCount >= 1);
+
+			// --- Pill press -> claimed -> live bridge started (never Stage A) ---
+			h.reset();
+			const pressId = "11111111-1111-4111-8111-111111111101";
+			h.pushEvent({
+				kind: "voice_toggle",
+				request_id: pressId,
+				binding_id: "r2-pill",
+				enabled: true,
+			});
+			await waitUntil(
+				() =>
+					h.streamRequests.length === 1 &&
+					h.manager.getVoiceLockLiveState().mode === "live",
+				WAIT_MS,
+				"Pill press starts the live bridge",
+			);
+			assert.deepEqual(
+				h.ackCalls.filter((a) => a.request_id === pressId),
+				[
+					{
+						request_id: pressId,
+						accepted: true,
+						error: null,
+						partial_transcript: null,
+					},
+				],
+				"main claims the press exactly once before starting anything",
+			);
+			assert.deepEqual(h.streamRequests[0], {
+				binding_id: "r2-pill",
+				stream_mode: true,
+			});
+			assert.equal(h.manager.getVoiceLockLiveState().bindingId, "r2-pill");
+			assert.equal(
+				h.voiceToggleCalls.some((c) => c.enabled === true),
+				false,
+				"a routed press must not also enable Stage A capture",
+			);
+			const pillConn = h.lastConn();
+
+			// The Pill turns the mic off locally: the companion ends its stream cleanly, and
+			// with no discard marker the half-finished utterance is committed (session.flush).
+			h.activeStreamRes.end();
+			await waitUntil(
+				() =>
+					pillConn.closedByClient &&
+					h.manager.getVoiceLockLiveState().mode === "idle",
+				WAIT_MS,
+				"clean companion EOF ends the session",
+			);
+			assert.equal(h.flushed(pillConn), true);
+			assert.equal(h.notices.length, 0);
+
+			// --- A press main could not claim in time starts nothing ---
+			h.reset();
+			h.ackOk = false;
+			const wsBefore = h.wsConnections.length;
+			const lateId = "11111111-1111-4111-8111-111111111102";
+			h.pushEvent({
+				kind: "voice_toggle",
+				request_id: lateId,
+				binding_id: "r2-pill-late",
+				enabled: true,
+			});
+			await waitUntil(
+				() => h.ackCalls.some((a) => a.request_id === lateId),
+				WAIT_MS,
+				"main attempts the claim",
+			);
+			await new Promise((ok) => setTimeout(ok, 400));
+			assert.equal(h.streamRequests.length, 0);
+			assert.equal(h.voiceToggleCalls.length, 0);
+			assert.equal(h.wsConnections.length, wsBefore);
+			assert.equal(h.manager.getVoiceLockLiveState().mode, "idle");
+			h.ackOk = true;
+
+			// --- Starting fails on the companion: the mic is explicitly closed ---
+			h.reset();
+			h.streamHandlerOverride = (_open, res) => {
+				res.writeHead(409, { "content-type": "application/json" });
+				res.end(
+					JSON.stringify({
+						proto: 1,
+						ok: false,
+						error: {
+							code: "calibration_in_progress",
+							message: "Calibration sample capture is in progress.",
+						},
+					}),
+				);
+			};
+			h.pushEvent({
+				kind: "voice_toggle",
+				request_id: "11111111-1111-4111-8111-111111111103",
+				binding_id: "r2-pill-409",
+				enabled: true,
+			});
+			await waitUntil(
+				() =>
+					h.voiceToggleCalls.some(
+						(c) => c.enabled === false && c.binding_id === "r2-pill-409",
+					),
+				WAIT_MS,
+				"a failed routed start posts /voice/toggle false",
+			);
+			assert.equal(
+				h.voiceToggleCalls.some((c) => c.enabled === true),
+				false,
+			);
+
+			// --- Hub has live off (4501): Stage A for this press, and routing is withdrawn ---
+			h.reset();
+			const pollsBefore = h.eventPolls.length;
+			h.onWsConnection = (conn) => {
+				conn.sendJson({
+					type: "session.closed",
+					reason: "live_transcription_disabled",
+					close_code: 4501,
+					fallback: "stage_a",
+				});
+				conn.closeWithCode(4501, "live_transcription_disabled");
+			};
+			h.pushEvent({
+				kind: "voice_toggle",
+				request_id: "11111111-1111-4111-8111-111111111104",
+				binding_id: "r2-pill-dark",
+				enabled: true,
+			});
+			await waitUntil(
+				() =>
+					h.manager.getVoiceLockLiveState().mode === "stage_a_fallback" &&
+					h.voiceToggleCalls.some(
+						(c) =>
+							c.enabled === true &&
+							c.stream_mode === false &&
+							c.binding_id === "r2-pill-dark",
+					),
+				WAIT_MS,
+				"4501 on a routed press falls back to Stage A",
+			);
+			assert.equal(h.notices.length, 0);
+			await waitUntil(
+				() =>
+					h.eventPolls
+						.slice(pollsBefore)
+						.some((p) => p.host_voice_routing === false),
+				WAIT_MS,
+				"after 4501 main stops declaring routing, so the Pill goes local again",
+			);
+			assert.equal(
+				h.eventPolls[h.eventPolls.length - 1].host_voice_routing,
+				false,
+			);
+
+			// --- Daemon reports live unsupported: routing is declared false, never true ---
+			const offDir = join(dir, "off");
+			mkdirSync(offDir, { recursive: true });
+			const off = await startLiveRound2Harness(host, offDir, "unit-test-r2-b", {
+				liveSupported: false,
+			});
+			harnesses.push(off);
+			assert.equal(await off.manager.start(), true);
+			await waitUntil(
+				() => off.voiceProbeCount >= 1 && off.eventPolls.length >= 3,
+				WAIT_MS,
+				"polls with live unsupported",
+			);
+			assert.equal(
+				off.eventPolls.some((p) => p.host_voice_routing === false),
+				true,
+				"live unsupported declares false",
+			);
+			assert.equal(
+				off.eventPolls.some((p) => p.host_voice_routing === true),
+				false,
+				"live unsupported must never declare true",
+			);
+
+			// --- A companion without the capability: the poll is byte-for-byte what it was ---
+			const legacyDir = join(dir, "legacy");
+			mkdirSync(legacyDir, { recursive: true });
+			const legacy = await startLiveRound2Harness(
+				host,
+				legacyDir,
+				"unit-test-r2-c",
+				{
+					capabilities: ["ax", "hud", "voice", "voice_sample", "voice_stream"],
+				},
+			);
+			harnesses.push(legacy);
+			assert.equal(await legacy.manager.start(), true);
+			await waitUntil(
+				() => legacy.eventPolls.length >= 3,
+				WAIT_MS,
+				"legacy companion polls",
+			);
+			for (const poll of legacy.eventPolls) {
+				assert.deepEqual(
+					Object.keys(poll).sort(),
+					["ack_seq", "after_seq", "wait_ms"],
+					"no new field may reach a companion that does not advertise voice_host_routing",
+				);
+			}
+			assert.equal(
+				legacy.voiceProbeCount,
+				0,
+				"no background GET /v1/desktop/voice for a companion that cannot route",
+			);
+			assert.equal(legacy.cueCalls.length, 0);
+		});
+	} finally {
+		for (const h of harnesses) await h.close();
+		cleanupHost();
+	}
+});
+
+test("Stage B round 2 (D2/D3/D5): only server-verified speech interrupts; verifying, reconnecting, working and refused reach the HUD as cues with zero user words", async () => {
+	const { host, cleanup: cleanupHost } = await loadModules();
+	let h = null;
+	const WAIT_MS = 6000;
+	const USER_WORDS = "zebra-quartz-unverified-user-words";
+	try {
+		await withTempDir(async (dir) => {
+			h = await startLiveRound2Harness(host, dir, "unit-test-r2-cues");
+			assert.equal(await h.manager.start(), true);
+			const bindingId = "r2-cues";
+			const conn = await h.startLive(bindingId);
+			await new Promise((ok) => setTimeout(ok, 150));
+			assert.deepEqual(
+				h.cues(),
+				[],
+				"session.ready costs no cue: /voice/stream already shows listening",
+			);
+			h.reset();
+
+			// --- A bystander-only sequence never interrupts and never touches the HUD ---
+			const statsBefore = h.manager.getVoiceLockStats();
+			conn.sendJson({
+				type: "status",
+				state: "filtered_bystander",
+				episode_id: "e1",
+			});
+			conn.sendJson({
+				type: "status",
+				state: "insufficient_audio",
+				episode_id: "e2",
+			});
+			conn.sendJson({
+				type: "status",
+				state: "filtered_bystander",
+				episode_id: "e3",
+			});
+			await waitUntil(
+				() => {
+					const stats = h.manager.getVoiceLockStats();
+					return (
+						stats.filteredCount === statsBefore.filteredCount + 2 &&
+						stats.insufficientAudioCount ===
+							statsBefore.insufficientAudioCount + 1
+					);
+				},
+				WAIT_MS,
+				"bystander statuses are counted",
+			);
+			await new Promise((ok) => setTimeout(ok, 150));
+			assert.equal(
+				h.cancelPlaybackCalls,
+				0,
+				"a bystander must not cut playback",
+			);
+			assert.deepEqual(h.cues(), [], "a bystander must not change the Pill");
+			assert.equal(h.hudDisplayCalls.length, 0);
+			assert.equal(h.notices.length, 0);
+
+			// --- The enrolled user speaks: verified speech interrupts and lights the Pill ---
+			conn.sendJson({
+				type: "status",
+				state: "speech_detected",
+				episode_id: "e4",
+			});
+			await waitUntil(
+				() => h.cues().includes("speech_detected"),
+				WAIT_MS,
+				"speech_detected cue",
+			);
+			assert.equal(
+				h.cancelPlaybackCalls,
+				1,
+				"speech_detected runs the voice_onset interrupt path exactly once",
+			);
+			conn.sendJson({ type: "status", state: "verifying", episode_id: "e4" });
+			// It turned out not to be the user after all: the Pill returns, silently.
+			conn.sendJson({
+				type: "status",
+				state: "filtered_bystander",
+				episode_id: "e4",
+			});
+			conn.sendJson({ type: "status", state: "listening", episode_id: "e4" });
+			await waitUntil(
+				() => h.cues().length >= 3,
+				WAIT_MS,
+				"verifying then back to listening",
+			);
+			await new Promise((ok) => setTimeout(ok, 150));
+			assert.deepEqual(
+				h.cues(),
+				["speech_detected", "verifying", "listening"],
+				"cues arrive in order and a repeated listening is not re-sent",
+			);
+			assert.equal(h.cancelPlaybackCalls, 1);
+			for (const cue of h.cueCalls) {
+				assert.deepEqual(Object.keys(cue).sort(), ["binding_id", "cue"]);
+				assert.equal(cue.binding_id, bindingId);
+			}
+			assert.equal(h.hudDisplayCalls.length, 0);
+			assert.equal(h.notices.length, 0);
+
+			// --- Reconnecting shows, and the next session.ready returns to listening ---
+			h.reset();
+			conn.sendJson({
+				type: "session.reconnecting",
+				reason: "upstream_restart",
+				close_code: 1012,
+				attempt: 1,
+			});
+			await waitUntil(
+				() => h.cues().includes("reconnecting"),
+				WAIT_MS,
+				"reconnecting cue",
+			);
+			conn.sendJson({
+				type: "session.ready",
+				session_id: "sess-r2",
+				live_session_id: "vls_r2_resumed",
+				sensitivity: "standard",
+				heartbeat_interval_ms: 25000,
+				max_duration_secs: 3600,
+				resumed: true,
+			});
+			await waitUntil(
+				() => h.cues().length === 2,
+				WAIT_MS,
+				"listening after session.ready",
+			);
+			assert.deepEqual(h.cues(), ["reconnecting", "listening"]);
+			assert.equal(h.manager.getVoiceLockLiveState().mode, "live");
+			assert.equal(h.notices.length, 0);
+
+			// --- Admitted: working state with Stop at once, then the answer; never the words ---
+			h.reset();
+			conn.sendJson({
+				type: "transcript.admitted",
+				segment_seq: 1,
+				episode_id: "e5",
+				text: USER_WORDS,
+				path: "radient_voice_lock_live",
+				admission: { admitted: true, assistant_reply: "Opened Calendar." },
+				speaker_isolation: {},
+			});
+			await waitUntil(
+				() => h.hudDisplayCalls.length === 1,
+				WAIT_MS,
+				"answer card after an admitted transcript",
+			);
+			const working = h.cueCalls.filter((c) => c.cue === "working");
+			assert.equal(
+				working.length,
+				1,
+				"working cue is sent once per admitted turn",
+			);
+			assert.match(working[0].request_id, RE_UUID_V4_LOOSE);
+			assert.equal(h.hudDisplayCalls[0].text, "Opened Calendar.");
+			assert.equal(h.hudDisplayCalls[0].request_id, working[0].request_id);
+			await new Promise((ok) => setTimeout(ok, 150));
+			assert.equal(
+				h.cues().includes("settled"),
+				false,
+				"the answer card ends the working state by itself",
+			);
+
+			// --- Admitted with no answer yet, then the user speaks over it (barge_in) ---
+			h.reset();
+			conn.sendJson({
+				type: "transcript.admitted",
+				segment_seq: 2,
+				episode_id: "e6",
+				text: USER_WORDS,
+				path: "radient_voice_lock_live",
+				admission: { admitted: true },
+				speaker_isolation: {},
+			});
+			await waitUntil(
+				() => h.cues().includes("working"),
+				WAIT_MS,
+				"working cue for the pending turn",
+			);
+			const pendingRequestId = h.cueCalls.find(
+				(c) => c.cue === "working",
+			).request_id;
+			h.pushEvent({
+				kind: "direct_cancel",
+				request_id: pendingRequestId,
+				binding_id: bindingId,
+				reason: "barge_in",
+			});
+			await waitUntil(
+				() => h.cues().includes("settled"),
+				WAIT_MS,
+				"a cancelled turn clears the working state",
+			);
+			assert.equal(
+				h.cueCalls.find((c) => c.cue === "settled").request_id,
+				pendingRequestId,
+			);
+			assert.equal(
+				h.manager.getVoiceLockLiveState().mode,
+				"live",
+				"barge_in cancels the turn, not the listening session",
+			);
+			assert.equal(conn.closedByClient, false);
+			assert.equal(h.flushed(conn), false);
+
+			// --- Refused: a note by code, localized on the HUD; the daemon's own sentence if any ---
+			h.reset();
+			conn.sendJson({
+				type: "transcript.refused",
+				segment_seq: 3,
+				episode_id: "e7",
+				status: "refused",
+				code: "admission_failed",
+				text: "",
+			});
+			conn.sendJson({
+				type: "transcript.refused",
+				segment_seq: 4,
+				episode_id: "e8",
+				status: "refused",
+				code: "approval_pending",
+				text: "Approve or deny the pending action card directly before speaking.",
+			});
+			await waitUntil(
+				() => h.cueCalls.filter((c) => c.cue === "refused").length === 2,
+				WAIT_MS,
+				"refused cues",
+			);
+			const refused = h.cueCalls.filter((c) => c.cue === "refused");
+			assert.deepEqual(refused[0], {
+				binding_id: bindingId,
+				cue: "refused",
+				code: "admission_failed",
+			});
+			assert.equal(refused[1].code, "approval_pending");
+			assert.match(refused[1].text, RE_APPROVE_OR_DENY);
+			assert.equal(
+				h.hudDisplayCalls.length,
+				0,
+				"a companion with /voice/cue never gets main's English fallback line",
+			);
+			assert.equal(
+				h.notices.length,
+				0,
+				"a refused request is not a fail-closed notice",
+			);
+			assert.equal(h.manager.getVoiceLockLiveState().mode, "live");
+
+			// Nothing sent to the HUD in this whole test may carry what the user said.
+			const everything = JSON.stringify([h.cueCalls, h.hudDisplayCalls]);
+			assert.equal(everything.includes(USER_WORDS), false);
+		});
+	} finally {
+		if (h) await h.close();
+		cleanupHost();
+	}
+});
+
+test("Stage B round 2 (D4/D6/D8 + MINOR-A/B + NIT): endings are coded and jargon-free, Esc discards without session.flush, and the mic never outlives its session", async () => {
+	const { host, cleanup: cleanupHost } = await loadModules();
+	let h = null;
+	const WAIT_MS = 6000;
+	const DRAIN_MS = 4000;
+	try {
+		await withTempDir(async (dir) => {
+			h = await startLiveRound2Harness(host, dir, "unit-test-r2-end", {
+				liveFlushDrainMs: DRAIN_MS,
+			});
+			assert.equal(await h.manager.start(), true);
+
+			// --- D4: every fail-closed ending reaches the HUD as a code and the renderer as a notice ---
+			const endings = [
+				{
+					closeCode: 4402,
+					reason: "insufficient_credits",
+					code: "insufficient_credits",
+					canOpenSettings: true,
+					settingsPanel: "account",
+					severity: "warning",
+				},
+				{
+					closeCode: 4429,
+					reason: "stream_limit_reached",
+					code: "stream_limit_reached",
+					canOpenSettings: false,
+					settingsPanel: null,
+					severity: "warning",
+				},
+				{
+					closeCode: 4409,
+					reason: "superseded",
+					code: "superseded",
+					canOpenSettings: false,
+					settingsPanel: null,
+					severity: "info",
+				},
+				{
+					closeCode: 4409,
+					reason: "voice_not_enabled",
+					code: "voice_not_enabled",
+					canOpenSettings: false,
+					settingsPanel: null,
+					severity: "warning",
+				},
+				{
+					closeCode: 4404,
+					reason: "voice_profile_not_found",
+					code: "voice_profile_not_found",
+					canOpenSettings: true,
+					settingsPanel: "voice",
+					severity: "warning",
+				},
+				{
+					closeCode: 4409,
+					reason: "voice_profile_recalibration_required",
+					code: "voice_profile_recalibration_required",
+					canOpenSettings: true,
+					settingsPanel: "voice",
+					severity: "warning",
+				},
+				{
+					closeCode: 4403,
+					reason: "personal_auth_required",
+					code: "personal_auth_required",
+					canOpenSettings: true,
+					settingsPanel: "voice",
+					severity: "warning",
+				},
+				...[
+					[4503, "upstream_error"],
+					[4503, "isolation_unavailable"],
+					[4408, "heartbeat_timeout"],
+					[4400, "protocol_error"],
+					[4401, "live_ticket_invalid"],
+					[4499, "some_future_reason"],
+				].map(([closeCode, reason]) => ({
+					closeCode,
+					reason,
+					code: "live_unavailable",
+					canOpenSettings: false,
+					settingsPanel: null,
+					severity: "warning",
+				})),
+			];
+			for (const ending of endings) {
+				const label = `${ending.closeCode} (${ending.reason})`;
+				const bindingId = `r2-end-${ending.closeCode}-${ending.reason}`;
+				const conn = await h.startLive(bindingId);
+				h.reset();
+				conn.sendJson({
+					type: "session.closed",
+					reason: ending.reason,
+					close_code: ending.closeCode,
+					fallback: null,
+				});
+				conn.closeWithCode(ending.closeCode, ending.reason);
+				await waitUntil(
+					() =>
+						h.manager.getVoiceLockLiveState().mode === "failed_closed" &&
+						h.notices.length === 1 &&
+						h.cueCalls.some((c) => c.cue === "ended"),
+					WAIT_MS,
+					`fail-closed ending for ${label}`,
+				);
+				assert.deepEqual(
+					h.cueCalls.filter((c) => c.cue === "ended"),
+					[{ binding_id: bindingId, cue: "ended", code: ending.code }],
+					`${label}: the HUD gets a code to localize, never an English sentence`,
+				);
+				assert.equal(h.hudDisplayCalls.length, 0, `${label}: no /hud/display`);
+				const notice = h.notices[0];
+				assert.equal(notice.code, ending.code, label);
+				assert.equal(notice.canOpenSettings, ending.canOpenSettings, label);
+				assert.equal(notice.settingsPanel, ending.settingsPanel, label);
+				assert.equal(notice.severity, ending.severity, label);
+				assert.equal(
+					RE_NOTICE_JARGON.test(notice.message),
+					false,
+					`${label}: fallback sentence must be plain words: ${notice.message}`,
+				);
+				assert.equal(
+					h.voiceToggleCalls.some(
+						(c) => c.enabled === false && c.binding_id === bindingId,
+					),
+					true,
+					`${label}: the microphone is closed`,
+				);
+				assert.equal(
+					h.voiceToggleCalls.some((c) => c.enabled === true),
+					false,
+					`${label}: MUST NEVER fall back to Stage A`,
+				);
+			}
+			const unavailable = h.notices[0].message;
+			assert.equal(
+				RE_NOTHING_SENT_CLAIM.test(unavailable),
+				false,
+				"the service-trouble sentence must not promise that nothing was sent",
+			);
+
+			// --- D6a: Esc mid-utterance (direct_cancel esc_stop_voice) discards: no session.flush ---
+			const escConn = await h.startLive("r2-esc");
+			h.reset();
+			h.pushEvent({
+				kind: "direct_cancel",
+				request_id: null,
+				binding_id: "r2-esc",
+				reason: "esc_stop_voice",
+			});
+			await waitUntil(
+				() =>
+					escConn.closedByClient &&
+					h.manager.getVoiceLockLiveState().mode === "idle",
+				WAIT_MS,
+				"Esc ends the live session",
+			);
+			assert.equal(
+				h.flushed(escConn),
+				false,
+				"Esc must not commit the half-spoken utterance",
+			);
+			assert.equal(h.notices.length, 0);
+			assert.equal(h.cues().includes("ended"), false);
+
+			// --- D6b: the companion's in-band stream.discard marker wins even if its EOF arrives first ---
+			const markerConn = await h.startLive("r2-marker");
+			h.reset();
+			const markerStarted = Date.now();
+			h.activeStreamRes.write(
+				encodeVoiceStreamFrame(
+					0x03,
+					Buffer.from(JSON.stringify({ type: "stream.discard" }), "utf8"),
+				),
+			);
+			h.activeStreamRes.end();
+			await waitUntil(
+				() =>
+					markerConn.closedByClient &&
+					h.manager.getVoiceLockLiveState().mode === "idle",
+				WAIT_MS,
+				"discard marker + EOF ends the live session",
+			);
+			assert.equal(h.flushed(markerConn), false);
+			assert.ok(
+				Date.now() - markerStarted < DRAIN_MS - 500,
+				"a discard never waits out the flush drain",
+			);
+			assert.equal(h.notices.length, 0);
+
+			// --- MINOR-A: an unsolicited mid-session 1000 from the daemon closes the mic, no error ---
+			const quietConn = await h.startLive("r2-quiet-1000");
+			h.reset();
+			quietConn.sendJson({
+				type: "session.closed",
+				reason: "max_duration",
+				close_code: 1000,
+				fallback: null,
+			});
+			quietConn.closeWithCode(1000, "max_duration");
+			await waitUntil(
+				() =>
+					h.manager.getVoiceLockLiveState().mode === "idle" &&
+					h.voiceToggleCalls.some(
+						(c) => c.enabled === false && c.binding_id === "r2-quiet-1000",
+					),
+				WAIT_MS,
+				"daemon 1000 mid-session posts /voice/toggle false",
+			);
+			assert.equal(h.notices.length, 0, "a normal end is not an error");
+			assert.equal(h.cueCalls.length, 0);
+			assert.equal(h.hudDisplayCalls.length, 0);
+			assert.equal(
+				h.voiceToggleCalls.some((c) => c.enabled === true),
+				false,
+			);
+
+			// --- MINOR-A: daemon 1000 while /voice/stream is still opening ---
+			h.reset();
+			let heldStream = null;
+			h.streamHandlerOverride = (open, res) => {
+				heldStream = { open, res };
+			};
+			const wsBeforeOpening = h.wsConnections.length;
+			const openingStart = h.manager.toggleVoice({
+				enabled: true,
+				bindingId: "r2-opening-1000",
+			});
+			await waitUntil(
+				() =>
+					heldStream !== null && h.wsConnections.length === wsBeforeOpening + 1,
+				WAIT_MS,
+				"/voice/stream request is in flight",
+			);
+			h.lastConn().closeWithCode(1000, "normal");
+			const openingRes = await withTimeout(
+				openingStart,
+				WAIT_MS,
+				"startup 1000",
+			);
+			// The companion may have begun capturing by now; either way main closes it.
+			if (!heldStream.res.writableEnded && !heldStream.res.destroyed) {
+				heldStream.res.destroy();
+			}
+			assert.deepEqual(openingRes, { enabled: false, sessionId: null });
+			await waitUntil(
+				() =>
+					h.voiceToggleCalls.some(
+						(c) => c.enabled === false && c.binding_id === "r2-opening-1000",
+					),
+				WAIT_MS,
+				"daemon 1000 during startup posts /voice/toggle false",
+			);
+			assert.equal(h.manager.getVoiceLockLiveState().mode, "idle");
+			assert.equal(h.notices.length, 0);
+
+			// --- MINOR-B: hideHud during a Stop drain returns at once instead of waiting it out ---
+			const drainConn = await h.startLive("r2-drain");
+			h.reset();
+			const stopping = h.manager.toggleVoice({
+				enabled: false,
+				bindingId: "r2-drain",
+			});
+			await waitUntil(
+				() => h.flushed(drainConn),
+				WAIT_MS,
+				"Stop sent session.flush and is draining",
+			);
+			const hideStarted = Date.now();
+			await h.manager.hideHud("r2-drain");
+			await stopping;
+			const hideElapsed = Date.now() - hideStarted;
+			assert.ok(
+				hideElapsed < DRAIN_MS / 2,
+				`hideHud + Stop must not wait out the ${DRAIN_MS} ms drain, took ${hideElapsed} ms`,
+			);
+			assert.equal(h.hudHideCalls.length, 1);
+			assert.equal(h.manager.getVoiceLockLiveState().mode, "idle");
+
+			// --- NIT: a user stop during the WS handshake logs no warning ---
+			h.reset();
+			let gateArrived = null;
+			let gateRelease = null;
+			const arrived = new Promise((ok) => {
+				gateArrived = ok;
+			});
+			h.upgradeHoldGate = {
+				onArrived: gateArrived,
+				releasePromise: new Promise((ok) => {
+					gateRelease = ok;
+				}),
+			};
+			const handshakeStart = h.manager.toggleVoice({
+				enabled: true,
+				bindingId: "r2-handshake-stop",
+			});
+			await withTimeout(arrived, WAIT_MS, "WS upgrade parked");
+			await h.manager.toggleVoice({
+				enabled: false,
+				bindingId: "r2-handshake-stop",
+			});
+			gateRelease();
+			const handshakeRes = await withTimeout(handshakeStart, WAIT_MS, "start");
+			assert.equal(handshakeRes.enabled, false);
+			assert.deepEqual(
+				h.warns,
+				[],
+				"a user stop during the handshake is not a warning",
+			);
+			assert.equal(h.notices.length, 0);
+			assert.equal(h.manager.getVoiceLockLiveState().mode, "idle");
+		});
+	} finally {
+		if (h) await h.close();
 		cleanupHost();
 	}
 });

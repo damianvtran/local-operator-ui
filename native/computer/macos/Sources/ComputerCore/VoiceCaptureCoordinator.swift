@@ -124,6 +124,9 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
     private var activeStreamMode = false
     private var activeBindingId: String?
     private var isSpeakingPlayback = false
+    /// Stream mode only: `true` between a server-verified `speech_detected` cue and the cue that
+    /// ends it. The local squelch never sets this (see `ingestPCM`).
+    private var verifiedSpeechActive = false
 
     // Active Stage B `/voice/stream` subscriber (single owner at a time; bounded FIFO prevents tap blocking).
     private var activeStreamSubscriber: (id: UInt64, continuation: AsyncStream<Data>.Continuation)?
@@ -252,8 +255,10 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
             var stateCb: SpeechStateCallback?
             var streamToFinish: AsyncStream<Data>.Continuation?
             if activeBindingId != bindingId || activeStreamMode != streamMode {
-                let prevVad = activeStreamMode ? streamVadEngine : vadEngine
-                wasInSpeech = prevVad.isInSpeech
+                // In stream mode the squelch is not a speech signal, so only a verified cue
+                // can have put the HUD into its speech state.
+                wasInSpeech = activeStreamMode ? verifiedSpeechActive : vadEngine.isInSpeech
+                verifiedSpeechActive = false
                 stateCb = onSpeechStateChanged
                 if activeStreamMode && (!streamMode || activeBindingId != bindingId) {
                     // Finish any active stream subscriber when leaving stream mode (e.g.
@@ -379,7 +384,8 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
 
         if enabled, engineHandle != nil {
             // Pause continuous-listening VAD dispatch and flush partial speech so zero calibration audio leaks.
-            wasInSpeech = activeStreamMode ? streamVadEngine.isInSpeech : vadEngine.isInSpeech
+            wasInSpeech = activeStreamMode ? verifiedSpeechActive : vadEngine.isInSpeech
+            verifiedSpeechActive = false
             vadEngine.reset(resetNoiseFloor: false)
             streamVadEngine.reset(resetNoiseFloor: false, resetStreamClock: false)
             stateCb = onSpeechStateChanged
@@ -562,15 +568,26 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
 
     /// Immediately stops audio capture, flushes any final stream PCM tail, finishes active stream subscribers,
     /// cancels any active/completed sample and watchdogs, and tears down the audio engine.
-    public func disable() {
+    ///
+    /// - Parameter discardStream: `true` when the user abandoned what they were saying (Esc, Stop,
+    ///   HUD dismissed). The buffered tail is dropped instead of flushed and a `stream.discard`
+    ///   marker precedes the EOF, so Electron main closes the live session without committing a
+    ///   half sentence as a new turn. `false` (mic button off) keeps the flush: the user finished
+    ///   speaking and expects their last words to count.
+    public func disable(discardStream: Bool = false) {
         var flushedFrames: [Data] = []
         lock.lock()
         engineGeneration &+= 1
         let handle = engineHandle
         engineHandle = nil
         let wasStream = activeStreamMode
-        let wasInSpeech = wasStream ? streamVadEngine.isInSpeech : vadEngine.isInSpeech
-        if wasStream {
+        let wasInSpeech = wasStream ? verifiedSpeechActive : vadEngine.isInSpeech
+        verifiedSpeechActive = false
+        if wasStream, discardStream {
+            if activeStreamSubscriber != nil {
+                flushedFrames.append(VoiceStreamWireCodec.encodeDiscard())
+            }
+        } else if wasStream {
             let tailEvents = streamVadEngine.flushIfSpeaking()
             for ev in tailEvents {
                 if case let .pcmChunk(chunk) = ev {
@@ -609,6 +626,49 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         if wasInSpeech {
             stateCb?(false)
         }
+    }
+
+    /// Applies the hub's verdict on who is speaking while streaming (`POST /voice/cue`).
+    ///
+    /// `speaking == true` means the voiceprint pre-gate matched the enrolled user, so this is the
+    /// stream-mode equivalent of Stage A's local speech onset: the HUD enters its speech state and,
+    /// if the agent is talking, it is interrupted (the same `onBargeIn` callback Stage A fires).
+    /// `speaking == false` returns the HUD to listening.
+    ///
+    /// Deliberate trade-off: the hub needs about 0.8 s of voiced audio to verify the speaker, so in
+    /// live mode the interruption lands roughly 0.8 to 1.0 s after the user starts talking, where
+    /// Stage A's local onset takes about 20 ms. That delay is the price of a bystander never being
+    /// able to interrupt; do not "fix" it by wiring the local squelch back in.
+    ///
+    /// `onSpeechOnset` is intentionally not fired: Electron main already ran its `voice_onset`
+    /// path when it received the cue, and echoing the event back would only repeat it.
+    ///
+    /// - Returns: `false` when capture is not streaming for `bindingId` (stale cue; nothing changes).
+    @discardableResult
+    public func applyVerifiedSpeech(bindingId: String, speaking: Bool) -> Bool {
+        var triggerBargeIn = false
+        lock.lock()
+        guard enabled, engineHandle != nil, activeStreamMode, activeBindingId == bindingId else {
+            lock.unlock()
+            return false
+        }
+        let changed = verifiedSpeechActive != speaking
+        verifiedSpeechActive = speaking
+        if speaking, isSpeakingPlayback {
+            isSpeakingPlayback = false
+            triggerBargeIn = true
+        }
+        let stateCb = onSpeechStateChanged
+        let bargeInCb = onBargeIn
+        lock.unlock()
+
+        if triggerBargeIn {
+            bargeInCb?()
+        }
+        if changed {
+            stateCb?(speaking)
+        }
+        return true
     }
 
     /// Ingests converted 16 kHz mono PCM16 samples from the audio tap (or test harness).
@@ -662,11 +722,18 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         silenceGapCb = onSilenceGap
         streamContinuation = activeStreamSubscriber?.continuation
 
-        let activeVad = activeStreamMode ? streamVadEngine : vadEngine
+        let streamMode = activeStreamMode
+        let activeVad = streamMode ? streamVadEngine : vadEngine
         let vadEvents = activeVad.process(buffer)
         for ev in vadEvents {
             switch ev {
             case let .speechOnset(onsetDetectMs):
+                // Stream mode: the squelch opens at 0.0025 RMS only to decide what is worth
+                // uploading, which a bystander, a television or a closing door also crosses. It
+                // says nothing about WHO is speaking, so it must not cut the agent off, cancel
+                // its turn, or light the Pill's speech state. Those are driven by the hub's
+                // verified `speech_detected` cue instead (`applyVerifiedSpeech`).
+                guard !streamMode else { continue }
                 speechTransitions.append(true)
                 onsetEvents.append((bindingId: activeBinding, onsetDetectMs: onsetDetectMs))
                 if isSpeakingPlayback {
@@ -674,6 +741,7 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
                     triggerBargeIn = true
                 }
             case .speechEnded:
+                guard !streamMode else { continue }
                 speechTransitions.append(false)
             case let .utterance(u):
                 completedUtterances.append(

@@ -54,6 +54,7 @@ public final class PillWindowController {
     private var micState: MicCaptureState = .off
     private var taskState: PillTaskState = .idle
     private var partialSpeech: String?
+    private var liveCue: PillLiveCue?
 
     public var isVisible: Bool {
         panel?.isVisible ?? false
@@ -103,7 +104,7 @@ public final class PillWindowController {
         }
         onFrameChanged?(frame)
 
-        rowView?.update(micState: micState, taskState: taskState, partialSpeech: partialSpeech)
+        rowView?.update(micState: micState, taskState: taskState, partialSpeech: partialSpeech, liveCue: liveCue)
 
         if focusField {
             // Explicit shortcut focuses the field WITHOUT activating the main app.
@@ -133,7 +134,22 @@ public final class PillWindowController {
         self.micState = micState
         self.taskState = taskState
         self.partialSpeech = partialSpeech
-        rowView?.update(micState: micState, taskState: taskState, partialSpeech: partialSpeech)
+        // The cue is sticky across the many state pushes that do not know about it (task and
+        // partial-speech updates), and ends by itself the moment the microphone closes or the
+        // user is verified speaking, so no caller has to remember to clear it.
+        if micState != .listening {
+            liveCue = nil
+        }
+        rowView?.update(micState: micState, taskState: taskState, partialSpeech: partialSpeech, liveCue: liveCue)
+    }
+
+    /// Sets or clears the Voice Lock live cue without touching mic or task state.
+    public func setLiveCue(source: InvocationSource, _ cue: PillLiveCue?) {
+        guard source == .directUI else { return }
+        // Stored while the Pill still shows speech too: the speech-ended state push and this call
+        // hop to the main actor separately, and the cue must survive either order.
+        liveCue = micState == .off ? nil : cue
+        rowView?.update(micState: micState, taskState: taskState, partialSpeech: partialSpeech, liveCue: liveCue)
     }
 
     public func setSendingDraft(_ sending: Bool) {

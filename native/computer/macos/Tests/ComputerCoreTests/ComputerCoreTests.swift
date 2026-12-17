@@ -13,6 +13,7 @@ private final class MockComputerHostHandler: ComputerHostHandler, @unchecked Sen
     var voiceToggleCalls = 0
     var voiceSampleCalls = 0
     var voiceStreamCalls = 0
+    var voiceCueParams: [VoiceCueParams] = []
     var lastVoiceToggleParams: VoiceToggleParams?
     var voiceStreamCoordinator: VoiceCaptureCoordinator?
     var shortcutConfigureCalls = 0
@@ -172,6 +173,11 @@ private final class MockComputerHostHandler: ComputerHostHandler, @unchecked Sen
             lastVoiceToggleParams = params
         }
         return VoiceToggleResult(enabled: params.enabled, sessionId: context.sessionId)
+    }
+
+    func handleVoiceCue(context: AuthenticatedRequestContext, params: VoiceCueParams) async throws -> VoiceCueResult {
+        lock.withLock { voiceCueParams.append(params) }
+        return VoiceCueResult(applied: true)
     }
 
     func handleVoiceStream(context: AuthenticatedRequestContext, params: VoiceStreamParams) async throws -> AsyncStream<Data> {
@@ -2650,6 +2656,326 @@ struct ComputerCoreTests {
         backend.pushPCM(speech500ms)
 
         coordinator.disable()
+    }
+
+    @Test("Stage B D1: a Pill mic press goes to Electron main only while main declares host voice routing, and an unclaimed press never starts anything")
+    func stageBHostVoiceToggleRouting() throws {
+        // --- Live unavailable (Voice Lock off, older daemon, dark hub): today's path, every time.
+        let router = HostVoiceToggleRouter()
+        #expect(router.isHostRouted == false)
+        #expect(router.beginEnable(bindingId: "b1", nowMs: 0) == .local)
+        #expect(router.beginEnable(bindingId: "b1", nowMs: 1) == .local)
+        router.setHostRouting(nil) // an older main that never sends the field
+        #expect(router.beginEnable(bindingId: "b1", nowMs: 2) == .local)
+        router.setHostRouting(false)
+        #expect(router.beginEnable(bindingId: "b1", nowMs: 3) == .local)
+        // Undeclared, nothing may refuse a main-initiated enable either.
+        #expect(router.admitHostEnable(bindingId: "b1", nowMs: 4) == true)
+
+        // --- Live declared: the press becomes a request main must claim.
+        router.setHostRouting(true)
+        guard case let .requested(firstId) = router.beginEnable(bindingId: "b1", nowMs: 100) else {
+            Issue.record("Expected a routed request while host routing is declared")
+            return
+        }
+        #expect(router.beginEnable(bindingId: "b1", nowMs: 600) == .alreadyPending, "A second press while in flight changes nothing")
+        #expect(router.claim(requestId: firstId, nowMs: 700) == .claimed)
+        #expect(router.claim(requestId: firstId, nowMs: 800) == .claimed, "A repeated claim stays claimed")
+        #expect(router.claim(requestId: "typed-submit-ack", nowMs: 800) == .unknown, "Other acks are not voice toggles")
+        #expect(router.admitHostEnable(bindingId: "b1", nowMs: 900) == true, "Main's /voice/stream for the claimed press is admitted")
+        // Admitted enable resolved the request: the next press is a new one.
+        guard case let .requested(secondId) = router.beginEnable(bindingId: "b1", nowMs: 1_000) else {
+            Issue.record("Expected a fresh request after the previous one resolved")
+            return
+        }
+        #expect(secondId != firstId)
+
+        // --- Main does not answer within the bound: the request dies and a late claim is refused.
+        let lateMs = 1_000 + HostVoiceToggleRouter.claimTimeoutMs + 1
+        #expect(router.claim(requestId: secondId, nowMs: lateMs) == .expired)
+        #expect(router.claim(requestId: secondId, nowMs: lateMs + 50) == .expired, "Expiry is remembered, not forgotten into .unknown")
+        guard case let .requested(thirdId) = router.beginEnable(bindingId: "b1", nowMs: lateMs + 100) else {
+            Issue.record("A press after an expired request must start a new request, not report alreadyPending")
+            return
+        }
+
+        // --- The user leaves (Esc / HUD dismissed) after main claimed: its late enable is refused.
+        #expect(router.claim(requestId: thirdId, nowMs: lateMs + 150) == .claimed)
+        router.abandonPending(nowMs: lateMs + 200)
+        #expect(router.admitHostEnable(bindingId: "b1", nowMs: lateMs + 300) == false)
+        #expect(router.admitHostEnable(bindingId: "other-binding", nowMs: lateMs + 300) == true)
+        #expect(router.claim(requestId: thirdId, nowMs: lateMs + 300) == .expired)
+        let afterWindow = lateMs + 200 + HostVoiceToggleRouter.startTimeoutMs + 1
+        #expect(router.admitHostEnable(bindingId: "b1", nowMs: afterWindow) == true, "The refusal is bounded")
+        // A deliberate new press on the same binding supersedes the abandonment at once.
+        router.abandonPending(nowMs: afterWindow)
+        guard case let .requested(fourthId) = router.beginEnable(bindingId: "b1", nowMs: afterWindow + 10) else {
+            Issue.record("Expected a new request")
+            return
+        }
+        router.abandonPending(nowMs: afterWindow + 20)
+        guard case .requested = router.beginEnable(bindingId: "b1", nowMs: afterWindow + 30) else {
+            Issue.record("Expected a new request after abandoning the previous one")
+            return
+        }
+        #expect(router.admitHostEnable(bindingId: "b1", nowMs: afterWindow + 40) == true)
+        _ = fourthId
+
+        // --- Main declines (no backend): released, nothing started, next press is new.
+        guard case let .requested(fifthId) = router.beginEnable(bindingId: "b2", nowMs: afterWindow + 100) else {
+            Issue.record("Expected a new request")
+            return
+        }
+        #expect(router.release(requestId: fifthId) == true)
+        #expect(router.release(requestId: "not-a-toggle") == false)
+        guard case .requested = router.beginEnable(bindingId: "b2", nowMs: afterWindow + 200) else {
+            Issue.record("Expected a new request after release")
+            return
+        }
+
+        // --- Main withdraws the declaration (4501 dark hub): back to the local path, pending dropped.
+        router.setHostRouting(false)
+        #expect(router.beginEnable(bindingId: "b2", nowMs: afterWindow + 300) == .local)
+
+        // --- Wire: the declaration, the event, and the capability.
+        #expect(ComputerProtocol.defaultCapabilities.contains("voice_host_routing"))
+        let declared = try JSONDecoder().decode(DirectEventsParams.self, from: Data(#"{"after_seq":3,"ack_seq":2,"wait_ms":15000,"host_voice_routing":true}"#.utf8))
+        #expect(declared.hostVoiceRouting == true && declared.afterSeq == 3 && declared.ackSeq == 2)
+        let silent = try JSONDecoder().decode(DirectEventsParams.self, from: Data(#"{"after_seq":3,"ack_seq":2}"#.utf8))
+        #expect(silent.hostVoiceRouting == nil)
+        #expect(throws: (any Error).self) {
+            _ = try JSONDecoder().decode(DirectEventsParams.self, from: Data(#"{"host_voice_routing":"yes"}"#.utf8))
+        }
+
+        let queue = DirectEventQueue()
+        _ = queue.enqueue(kind: .voiceOnset, bindingId: "b1", timestamp: 1_765_886_400)
+        _ = queue.enqueue(kind: .voiceToggle, requestId: "req-toggle", bindingId: "b1", timestamp: 1_765_886_401, enabled: true)
+        let polled = queue.poll(afterSeq: 0, ackSeq: 0)
+        #expect(polled.events.count == 2)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let onsetJSON = String(decoding: try encoder.encode(polled.events[0]), as: UTF8.self)
+        let toggleJSON = String(decoding: try encoder.encode(polled.events[1]), as: UTF8.self)
+        // Every pre-existing event kind stays byte-for-byte what it was: no `enabled` key at all.
+        #expect(
+            onsetJSON == #"{"audio_b64":null,"binding_id":"b1","delivery_count":null,"kind":"voice_onset","reason":null,"request_id":null,"sample_rate":null,"seq":1,"shortcut":null,"text":null,"timestamp":1765886400}"#,
+            "voice_onset JSON changed: \(onsetJSON)"
+        )
+        #expect(toggleJSON.contains(#""kind":"voice_toggle""#) && toggleJSON.contains(#""enabled":true"#) && toggleJSON.contains(#""request_id":"req-toggle""#))
+        queue.shutdown()
+    }
+
+    @Test("Stage B D2: the stream-mode squelch never interrupts or lights speech; only the verified cue does; Stage A is unchanged")
+    func stageBStreamSquelchNeverInterrupts() throws {
+        let clock = FakeVoiceCaptureClock()
+        let backend = FakeVoiceCaptureBackend(clock: clock)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: clock)
+        let states = LockedArrayBox<Bool>()
+        let onsets = LockedArrayBox<String>()
+        let bargeIns = LockedArrayBox<Int>()
+        coordinator.setCallbacks(
+            onSpeechStateChanged: { states.append($0) },
+            onSpeechOnset: { bindingId, _ in onsets.append(bindingId) },
+            onBargeIn: { bargeIns.append(1) },
+            onUtterance: { _ in }
+        )
+        let silence1s = [Int16](repeating: 0, count: 16_000)
+        // Loud, clearly voiced speech: far above BOTH thresholds (0.016 Stage A, 0.0025 stream).
+        let speech500ms: [Int16] = (0..<8_000).map { i in
+            Int16(sin(2.0 * .pi * 240.0 * Double(i) / 16_000.0) * 0.14 * 32767.0)
+        }
+
+        // --- Stage A baseline (streamMode == false): local onset drives all three, as before.
+        try coordinator.enable(bindingId: "b-stage-a")
+        coordinator.setPlaybackSpeaking(true)
+        backend.pushPCM(silence1s + speech500ms + silence1s)
+        #expect(onsets.values() == ["b-stage-a"], "Stage A still emits voice_onset from the local VAD")
+        #expect(bargeIns.values().count == 1, "Stage A still barges in from the local VAD")
+        #expect(states.values() == [true, false], "Stage A still drives the Pill speech state locally")
+        #expect(coordinator.applyVerifiedSpeech(bindingId: "b-stage-a", speaking: true) == false, "A live cue is meaningless in Stage A")
+        #expect(states.values() == [true, false])
+        coordinator.disable()
+
+        // --- Stream mode: the same audio, with the agent talking, must do none of it.
+        let stream = try coordinator.openVoiceStream(bindingId: "b-live")
+        let frames = LockedArrayBox<Data>()
+        let collector = Task {
+            for await frame in stream { frames.append(frame) }
+        }
+        coordinator.setPlaybackSpeaking(true)
+        backend.pushPCM(silence1s + speech500ms + silence1s)
+        #expect(onsets.values() == ["b-stage-a"], "Stream-mode squelch must not emit voice_onset")
+        #expect(bargeIns.values().count == 1, "Stream-mode squelch must not barge in or cancel")
+        #expect(states.values() == [true, false], "Stream-mode squelch must not light the Pill speech state")
+
+        // A bystander-only stretch (the hub sends filtered_bystander, so no cue arrives): still nothing.
+        backend.pushPCM(speech500ms + silence1s + speech500ms)
+        #expect(onsets.values().count == 1 && bargeIns.values().count == 1 && states.values().count == 2)
+
+        // A cue for a binding that is not streaming changes nothing.
+        #expect(coordinator.applyVerifiedSpeech(bindingId: "someone-else", speaking: true) == false)
+        #expect(bargeIns.values().count == 1 && states.values().count == 2)
+
+        // --- The hub verified the enrolled user: speech state AND barge-in, from the cue alone.
+        #expect(coordinator.applyVerifiedSpeech(bindingId: "b-live", speaking: true) == true)
+        #expect(bargeIns.values().count == 2, "speech_detected interrupts the talking agent")
+        #expect(states.values() == [true, false, true], "speech_detected lights the Pill speech state")
+        #expect(onsets.values().count == 1, "Main already ran its voice_onset path; the event is not echoed")
+        // Repeating the cue neither re-interrupts nor re-announces.
+        #expect(coordinator.applyVerifiedSpeech(bindingId: "b-live", speaking: true) == true)
+        #expect(bargeIns.values().count == 2 && states.values().count == 3)
+        // Back to listening.
+        #expect(coordinator.applyVerifiedSpeech(bindingId: "b-live", speaking: false) == true)
+        #expect(states.values() == [true, false, true, false])
+        // With the agent silent, verified speech lights the Pill but has nothing to interrupt.
+        #expect(coordinator.applyVerifiedSpeech(bindingId: "b-live", speaking: true) == true)
+        #expect(bargeIns.values().count == 2 && states.values().last == true)
+
+        // Uplink was never affected: the squelch still forwarded the audio.
+        coordinator.disable()
+        #expect(states.values().last == false, "Closing the mic ends the verified speech state")
+        collector.cancel()
+        let pcmFrames = try frames.values().flatMap { try VoiceStreamWireCodec.decodeFrames(from: $0).frames }.filter { $0.type == .pcm16 }
+        #expect(pcmFrames.count >= 10, "Stream-mode speech must still be uploaded (got \(pcmFrames.count) PCM frames)")
+    }
+
+    @Test("Stage B D6: Esc discards the buffered tail and marks the stream; mic-off still flushes it")
+    func stageBStreamDiscardMarker() async throws {
+        // 310 ms of speech: seven full 40 ms chunks and a 30 ms remainder that only a flush emits.
+        let speech310ms: [Int16] = (0..<4_960).map { i in
+            Int16(sin(2.0 * .pi * 240.0 * Double(i) / 16_000.0) * 0.14 * 32767.0)
+        }
+        func run(discard: Bool) async throws -> [VoiceStreamDecodedFrame] {
+            let clock = FakeVoiceCaptureClock()
+            let backend = FakeVoiceCaptureBackend(clock: clock)
+            let coordinator = VoiceCaptureCoordinator(backend: backend, clock: clock)
+            let stream = try coordinator.openVoiceStream(bindingId: "b-live")
+            let collector = Task { () -> [Data] in
+                var out: [Data] = []
+                for await frame in stream { out.append(frame) }
+                return out
+            }
+            backend.pushPCM(speech310ms)
+            coordinator.disable(discardStream: discard)
+            #expect(coordinator.isListening == false)
+            return try await collector.value.flatMap { try VoiceStreamWireCodec.decodeFrames(from: $0).frames }
+        }
+        func pcmBytes(_ frames: [VoiceStreamDecodedFrame]) -> Int {
+            frames.filter { $0.type == .pcm16 }.reduce(0) { $0 + $1.payload.count - 8 }
+        }
+        func controlTypes(_ frames: [VoiceStreamDecodedFrame]) -> [String] {
+            frames.filter { $0.type == .keepalive }.compactMap {
+                (try? JSONSerialization.jsonObject(with: $0.payload) as? [String: Any])?["type"] as? String
+            }
+        }
+
+        let flushed = try await run(discard: false)
+        let discarded = try await run(discard: true)
+
+        #expect(controlTypes(flushed).isEmpty, "Mic-off (flush) must not mark the stream as discarded")
+        #expect(controlTypes(discarded) == ["stream.discard"])
+        #expect(discarded.last?.type == .keepalive, "The marker is the last frame before EOF, after every PCM frame")
+        #expect(pcmBytes(flushed) > pcmBytes(discarded), "Flush emits the buffered tail (\(pcmBytes(flushed)) B); discard drops it (\(pcmBytes(discarded)) B)")
+        // The marker rides type 0x03, so a consumer that predates it decodes it as a keepalive.
+        #expect(VoiceStreamWireCodec.encodeDiscard().first == VoiceStreamFrameType.keepalive.rawValue)
+
+        // Stage A has no stream to mark: disable(discardStream:) is plain disable there.
+        let clock = FakeVoiceCaptureClock()
+        let backend = FakeVoiceCaptureBackend(clock: clock)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: clock)
+        try coordinator.enable(bindingId: "b-stage-a")
+        coordinator.disable(discardStream: true)
+        #expect(coordinator.isListening == false)
+    }
+
+    @Test("Stage B D4/D5: POST /voice/cue is direct_ui only, strictly decoded, and every ended/refused code has English HUD copy")
+    func stageBVoiceCueRouteAndCopy() async throws {
+        // --- Strict params: every cue name decodes, anything else is refused.
+        for cue in VoiceLiveCue.allCases {
+            let decoded = try JSONDecoder().decode(
+                VoiceCueParams.self,
+                from: Data(#"{"binding_id":"b1","cue":"\#(cue.rawValue)"}"#.utf8)
+            )
+            #expect(decoded.cue == cue && decoded.code == nil && decoded.text == nil && decoded.requestId == nil)
+        }
+        let full = try JSONDecoder().decode(
+            VoiceCueParams.self,
+            from: Data(#"{"binding_id":"b1","cue":"refused","code":"approval_pending","text":"  Answer on screen first.  ","request_id":"r1"}"#.utf8)
+        )
+        #expect(full.code == "approval_pending" && full.text == "Answer on screen first." && full.requestId == "r1")
+        for bad in [
+            #"{"binding_id":"b1","cue":"shouting"}"#,
+            #"{"binding_id":"","cue":"listening"}"#,
+            #"{"binding_id":"b1","cue":"listening","transcript":"hello"}"#,
+            #"{"binding_id":"b1","cue":"refused","text":"\#(String(repeating: "x", count: VoiceCueParams.maxTextLength + 1))"}"#,
+        ] {
+            #expect(throws: (any Error).self) {
+                _ = try JSONDecoder().decode(VoiceCueParams.self, from: Data(bad.utf8))
+            }
+        }
+
+        // --- Real loopback route: controlKey + direct_ui required, like every HUD/voice route.
+        let mock = MockComputerHostHandler()
+        let instanceId = "inst-cue-\(UUID().uuidString.lowercased())"
+        let sessionKey = "skey-cue-\(UUID().uuidString)"
+        let controlKey = "ckey-cue-\(UUID().uuidString)"
+        let server = ComputerHTTPServer(instanceId: instanceId, sessionKey: sessionKey, controlKey: controlKey, handler: mock)
+        let port = try await server.start()
+        defer { server.stop() }
+        func cueRequest(source: String, ctrl: String?, paramsJSON: String) -> URLRequest {
+            var req = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/voice/cue")!)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue(sessionKey, forHTTPHeaderField: ComputerProtocol.keyHeader)
+            req.setValue(instanceId, forHTTPHeaderField: ComputerProtocol.instanceHeader)
+            if let ctrl {
+                req.setValue(ctrl, forHTTPHeaderField: ComputerProtocol.controlKeyHeader)
+            }
+            req.httpBody = Data("""
+            {"proto":1,"request_id":"vc-1","invocation_source":"\(source)","session_id":"s1","turn_id":null,"worker_id":null,"lease_id":null,"params":\(paramsJSON)}
+            """.utf8)
+            return req
+        }
+        let cueJSON = #"{"binding_id":"b-live","cue":"speech_detected"}"#
+        let (_, noKey) = try await URLSession.shared.data(for: cueRequest(source: "direct_ui", ctrl: nil, paramsJSON: cueJSON))
+        #expect((noKey as? HTTPURLResponse)?.statusCode == 403)
+        let (_, agent) = try await URLSession.shared.data(for: cueRequest(source: "agent_tool", ctrl: controlKey, paramsJSON: cueJSON))
+        #expect((agent as? HTTPURLResponse)?.statusCode == 403, "An agent tool call can never fake a verified-speech cue")
+        #expect(mock.voiceCueParams.isEmpty)
+        let (okBody, okResp) = try await URLSession.shared.data(for: cueRequest(source: "direct_ui", ctrl: controlKey, paramsJSON: cueJSON))
+        #expect((okResp as? HTTPURLResponse)?.statusCode == 200)
+        #expect(String(decoding: okBody, as: UTF8.self).contains(#""applied":true"#))
+        #expect(mock.voiceCueParams == [VoiceCueParams(bindingId: "b-live", cue: .speechDetected)])
+        let (_, badResp) = try await URLSession.shared.data(for: cueRequest(source: "direct_ui", ctrl: controlKey, paramsJSON: #"{"binding_id":"b-live","cue":"shouting"}"#))
+        #expect((badResp as? HTTPURLResponse)?.statusCode == 400)
+        #expect(mock.voiceCueParams.count == 1)
+
+        // --- Copy: each code main can send maps to a key present in the English table, with no
+        //     transport jargon and no em dash. A missing key would show its own name on the card.
+        let stringsURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Resources/en.lproj/Localizable.strings")
+        let table = try #require(NSDictionary(contentsOf: stringsURL) as? [String: String])
+        var keys = Set(VoiceLockHUDCopy.endedCodes.map { VoiceLockHUDCopy.endedKey(forCode: $0) })
+        keys.insert(VoiceLockHUDCopy.endedKey(forCode: "a_code_from_the_future"))
+        keys.insert(VoiceLockHUDCopy.endedKey(forCode: nil))
+        keys.insert(VoiceLockHUDCopy.refusedKey(forCode: "approval_pending"))
+        keys.insert(VoiceLockHUDCopy.refusedKey(forCode: "admission_failed"))
+        keys.formUnion([
+            "pill.placeholder.verifying", "pill.placeholder.reconnecting",
+            "pill.mic.a11y_verifying", "pill.mic.a11y_reconnecting",
+        ])
+        #expect(keys.count == 13)
+        for key in keys.sorted() {
+            let value = try #require(table[key], "Missing English HUD string for \(key)")
+            #expect(!value.isEmpty && !value.contains("\u{2014}"), "\(key) must not use an em dash")
+            for jargon in ["protocol", "live session", "stream", "4501", "4503", "unfiltered"] {
+                #expect(!value.lowercased().contains(jargon), "\(key) leaks '\(jargon)': \(value)")
+            }
+        }
+        #expect(VoiceLockHUDCopy.endedKey(forCode: "live_unavailable") == "voice_lock.ended.unavailable")
+        #expect(VoiceLockHUDCopy.endedCardPersists(forCode: "superseded") == false, "A handoff is a note, not a pinned error")
+        #expect(VoiceLockHUDCopy.endedCardPersists(forCode: "insufficient_credits") == true)
     }
 }
 

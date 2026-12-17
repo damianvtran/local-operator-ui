@@ -97,6 +97,18 @@ const DIRECT_POLL_IDLE_MS = 200;
 const LEGACY_FAST_EMPTY_THRESHOLD_MS = 100;
 const LEGACY_FAST_EMPTY_STREAK_LIMIT = 2;
 const VOICE_PREWARM_DEBOUNCE_MS = 10_000;
+/** Companion capability covering host-routed mic presses, `POST /voice/cue` and `stream.discard`. */
+const VOICE_HOST_ROUTING_CAPABILITY = "voice_host_routing";
+/** How long one `voice_lock_live_supported` reading is trusted before it is re-read. */
+const VOICE_LIVE_PROBE_TTL_MS = 60_000;
+/**
+ * After the hub answers `4501` (live transcription is off for this account), stop routing
+ * Pill mic presses through main for this long. A dark hub then costs the user nothing: the
+ * Pill is back on today's local path instead of a failed live attempt on every press.
+ */
+const VOICE_LIVE_DARK_LATCH_MS = 5 * 60_000;
+/** `direct_cancel` reasons that mean "drop what I was saying", not "I am speaking over you". */
+const LIVE_DISCARD_CANCEL_REASONS = new Set(["esc_stop_voice", "hud_hidden"]);
 const VALID_PERMISSION_NAMES = new Set<ComputerPermissionName>([
 	"accessibility",
 	"screen_recording",
@@ -1160,6 +1172,17 @@ export class ComputerHostManager {
 		| "stage_a_fallback"
 		| "failed_closed" = "idle";
 	private voiceLockLiveBaselineAssistantIds = new Set<string>();
+	/** Last `voice_lock_live_supported` reading from `GET /v1/desktop/voice`. */
+	private voiceLiveSupported = false;
+	private voiceLiveProbeAtMs = 0;
+	private voiceLiveProbeInFlight: Promise<void> | null = null;
+	private voiceLiveDarkUntilMs = 0;
+	/** What the companion was last told on `/direct/events`; `null` before the first poll. */
+	private declaredHostVoiceRouting: boolean | null = null;
+	/** Last live cue relayed to the HUD, so a repeat costs no request. */
+	private lastRelayedLiveCue: string | null = null;
+	/** Serializes `/voice/cue` posts: two cues 100 ms apart must land in order. */
+	private liveCueChain: Promise<unknown> = Promise.resolve();
 	private lastDirectEventSeq = 0;
 	private ackedDirectEventSeq = 0;
 	/** Tracked concurrent direct_submit / voice_utterance tasks keyed by bindingId so direct_cancel aborts immediately. */
@@ -1715,8 +1738,19 @@ export class ComputerHostManager {
 	}
 
 	private updateStatus(status: ComputerCompanionStatus): void {
+		const couldRoute = this.lastStatus.capabilities.includes(
+			VOICE_HOST_ROUTING_CAPABILITY,
+		);
 		this.lastStatus = status;
 		this.onStatusChange?.(status);
+		// The first status from a companion that can route Pill mic presses: find out now
+		// whether live mode is available, rather than on the next poll up to 15 s away.
+		if (
+			!couldRoute &&
+			status.capabilities.includes(VOICE_HOST_ROUTING_CAPABILITY)
+		) {
+			this.refreshVoiceLiveSupport(true);
+		}
 	}
 
 	getStatusSnapshot(): ComputerCompanionStatus {
@@ -2641,6 +2675,8 @@ export class ComputerHostManager {
 				url: relay.url,
 				token: relay.token,
 			});
+			this.voiceLiveProbeAtMs = Date.now();
+			this.applyVoiceLiveSupported(voiceInfo.liveSupported);
 			if (voiceInfo.liveSupported) {
 				const bound = await this.bindSessionOnce(req.bindingId).catch(
 					() => null,
@@ -2695,6 +2731,76 @@ export class ComputerHostManager {
 		};
 	}
 
+	/**
+	 * Whether a Pill mic press should come to main instead of enabling capture inside the
+	 * companion. `null` means "say nothing": the companion does not know the field (it would
+	 * reject the whole poll as an unknown parameter) or its capabilities are not known yet.
+	 *
+	 * True only while the daemon reports `voice_lock_live_supported` and the hub has not just
+	 * told us live is off (`4501`). In every other case (Voice Lock off, an older daemon, a dark
+	 * hub) the Pill keeps the exact local path it had before Stage B.
+	 */
+	private hostVoiceRoutingDeclaration(): boolean | null {
+		if (!this.lastStatus.capabilities.includes(VOICE_HOST_ROUTING_CAPABILITY)) {
+			return null;
+		}
+		return this.voiceLiveSupported && Date.now() >= this.voiceLiveDarkUntilMs;
+	}
+
+	private applyVoiceLiveSupported(supported: boolean): void {
+		this.voiceLiveSupported = supported;
+		this.syncHostVoiceRoutingDeclaration();
+	}
+
+	/**
+	 * The declaration rides on the `/direct/events` long-poll, which can be parked for 15 s.
+	 * When the answer changes, end the parked request so the next one carries it now: a user
+	 * who just summoned the HUD presses the mic well inside 15 s.
+	 */
+	private syncHostVoiceRoutingDeclaration(): void {
+		const next = this.hostVoiceRoutingDeclaration();
+		// A companion that has been told nothing behaves as if told `false`.
+		if (next !== null && next !== (this.declaredHostVoiceRouting ?? false)) {
+			this.directPollAbortController?.abort();
+		}
+	}
+
+	/**
+	 * Re-reads `voice_lock_live_supported` in the background. Runs when the poll loop starts,
+	 * when the HUD is summoned (`force`), and otherwise at most once per TTL. Skipped entirely
+	 * for a companion that cannot route, so nothing changes for it, not even one extra request.
+	 */
+	private refreshVoiceLiveSupport(force = false): void {
+		if (!this.lastStatus.capabilities.includes(VOICE_HOST_ROUTING_CAPABILITY)) {
+			return;
+		}
+		if (this.voiceLiveProbeInFlight) return;
+		const now = Date.now();
+		if (!force && now - this.voiceLiveProbeAtMs < VOICE_LIVE_PROBE_TTL_MS) {
+			return;
+		}
+		this.voiceLiveProbeAtMs = now;
+		const relay = this.getBackendRelay?.();
+		if (!relay?.url || !relay.token) {
+			this.applyVoiceLiveSupported(false);
+			return;
+		}
+		this.voiceLiveProbeInFlight = this.fetchVoiceLiveSupport({
+			url: relay.url,
+			token: relay.token,
+		})
+			.then((info) => {
+				this.applyVoiceLiveSupported(info.liveSupported);
+			})
+			.catch(() => {
+				// `fetchVoiceLiveSupport` resolves on every failure; this only guarantees a
+				// background probe can never surface as an unhandled rejection.
+			})
+			.finally(() => {
+				this.voiceLiveProbeInFlight = null;
+			});
+	}
+
 	private async fetchVoiceLiveSupport(relay: {
 		url: string;
 		token: string;
@@ -2731,6 +2837,110 @@ export class ComputerHostManager {
 		} catch {
 			return { liveSupported: false, activeSlotSessionId: null };
 		}
+	}
+
+	/**
+	 * Relays one server-verified live state to the HUD (`POST /voice/cue`).
+	 *
+	 * Returns `"unsupported"` for a companion without the endpoint so the caller can fall
+	 * back to `/hud/display`; `"stale"` means the companion has it but the HUD has moved on
+	 * (hidden, or another binding), in which case nothing should be shown at all.
+	 */
+	private postVoiceCue(
+		bindingId: string,
+		cue: string,
+		extra: { code?: string; text?: string; requestId?: string } = {},
+	): Promise<"applied" | "stale" | "unsupported"> {
+		if (!this.lastStatus.capabilities.includes(VOICE_HOST_ROUTING_CAPABILITY)) {
+			return Promise.resolve("unsupported");
+		}
+		const send = async (): Promise<"applied" | "stale" | "unsupported"> => {
+			const res = await this.postDirectControl<{ applied?: boolean }>(
+				"/voice/cue",
+				{
+					binding_id: bindingId,
+					cue,
+					...(extra.code ? { code: extra.code } : {}),
+					...(extra.text ? { text: extra.text } : {}),
+					...(extra.requestId ? { request_id: extra.requestId } : {}),
+				},
+			).catch(() => null);
+			if (!res?.ok) return "unsupported";
+			return res.result.applied === false ? "stale" : "applied";
+		};
+		// One at a time, in call order: `speech_detected` then `verifying` can be 100 ms
+		// apart, and two concurrent loopback requests are not guaranteed to land in order.
+		const queued = this.liveCueChain.then(send, send);
+		this.liveCueChain = queued.catch(() => {});
+		return queued;
+	}
+
+	/** Relays a mic-state cue, skipping a repeat of the one the HUD already shows. */
+	private relayLiveCue(
+		bindingId: string,
+		cue: "listening" | "speech_detected" | "verifying" | "reconnecting",
+	): void {
+		if (this.lastRelayedLiveCue === cue) return;
+		this.lastRelayedLiveCue = cue;
+		void this.postVoiceCue(bindingId, cue);
+	}
+
+	/**
+	 * Silences the agent's speech because the user started talking. Shared by Stage A's
+	 * local `voice_onset` and by live mode's server-verified `speech_detected`, so the two
+	 * modes interrupt through one path.
+	 */
+	private cutPlaybackForSpeechOnset(bindingId: string, source: string): void {
+		const activeTask = this.activeDirectTasks.get(bindingId);
+		const sessionId =
+			this.bindingSessions.get(bindingId) ??
+			activeTask?.sessionId ??
+			this.getActiveSessionId?.()?.trim() ??
+			null;
+		try {
+			this.onCancelPlayback?.(sessionId);
+		} catch (error) {
+			this.log.warn(
+				`[computer] onCancelPlayback hook failed on ${source}: ${String(error)}`,
+			);
+		}
+	}
+
+	/**
+	 * Claims a Pill mic press before acting on it. The companion answers `ok: false` once
+	 * the request has timed out on its side; main must then start nothing, or the microphone
+	 * would come on seconds after the user watched it stay off.
+	 */
+	private async claimVoiceToggleRequest(requestId: string): Promise<boolean> {
+		if (!this.ownedInstanceId) return false;
+		const res = await this.postDirectControl<{ ok?: boolean }>("/direct/ack", {
+			request_id: requestId,
+			accepted: true,
+			error: null,
+			partial_transcript: null,
+		}).catch(() => null);
+		return Boolean(res?.ok && res.result.ok === true);
+	}
+
+	/**
+	 * The live session ended without either side asking (the hub closing `1000`, for example
+	 * at its maximum duration). Nothing consumes the companion's audio any more, so close the
+	 * microphone and let the Pill show it off rather than leave it capturing into nothing.
+	 */
+	private async closeCompanionMicAfterRemoteEnd(
+		bindingId: string,
+	): Promise<void> {
+		await this.postDirectControl("/voice/toggle", {
+			enabled: false,
+			binding_id: bindingId,
+		}).catch(() => {});
+		await this.refreshStatus().catch(() => {});
+	}
+
+	/** `4501`: the hub has live transcription off. Stop routing Pill presses for a while. */
+	private latchVoiceLiveDark(): void {
+		this.voiceLiveDarkUntilMs = Date.now() + VOICE_LIVE_DARK_LATCH_MS;
+		this.syncHostVoiceRoutingDeclaration();
 	}
 
 	/**
@@ -2809,6 +3019,8 @@ export class ComputerHostManager {
 			onReady: (ev) => {
 				if (this.voiceLockLiveBridge !== bridge) return;
 				this.voiceLockLiveCue = "listening";
+				// Also the way back from `session.reconnecting`: the Pill returns to listening.
+				this.relayLiveCue(bindingId, "listening");
 				this.log.info(
 					`[computer] voice_lock_live ready live_session_id=${ev.live_session_id} sensitivity=${ev.sensitivity} resumed=${Boolean(ev.resumed)}`,
 				);
@@ -2816,22 +3028,38 @@ export class ComputerHostManager {
 			onStatus: (ev) => {
 				if (this.voiceLockLiveBridge !== bridge) return;
 				this.voiceLockLiveCue = ev.state;
+				// In live mode the companion's squelch (0.0025 RMS) only decides what to upload,
+				// and anyone in the room crosses it. So nothing local may interrupt the agent or
+				// light the Pill's speech state: both are driven from here, by the hub, which
+				// sends `speech_detected` only after its voiceprint pre-gate matched the enrolled
+				// user.
+				//
+				// Deliberate trade-off: that match needs about 0.8 s of voiced audio, so the
+				// interruption lands roughly 0.8 to 1.0 s after the user starts speaking, where
+				// Stage A's local onset takes about 20 ms. A bystander never being able to cut
+				// the agent off is worth that delay.
 				if (ev.state === "speech_detected") {
-					try {
-						this.onCancelPlayback?.(sessionId);
-					} catch {
-						// Playback cancellation error must never disrupt live bridge.
+					// Same interrupt path as Stage A's `voice_onset`, minus the STT pre-warm (the
+					// live socket is already open). The cue then runs the companion's own onset
+					// handling: Pill speech state, and `barge_in` if the agent is talking.
+					this.cutPlaybackForSpeechOnset(bindingId, "speech_detected");
+					this.relayLiveCue(bindingId, "speech_detected");
+				} else if (ev.state === "listening" || ev.state === "verifying") {
+					this.relayLiveCue(bindingId, ev.state);
+				} else {
+					// `filtered_bystander` / `insufficient_audio`: counted, never shown. No toast,
+					// no card, and for a bystander-only sequence no request to the HUD at all,
+					// because the Pill never left listening. Only if the user's own speech had
+					// moved it (speech or verifying) does it need bringing back.
+					if (ev.state === "filtered_bystander") {
+						this.voiceLockStats.filteredCount += 1;
+					} else {
+						this.voiceLockStats.insufficientAudioCount += 1;
 					}
-				} else if (ev.state === "filtered_bystander") {
-					this.voiceLockStats.filteredCount += 1;
 					this.log.info(
-						`[computer] voice_lock_live filtered_bystander ${JSON.stringify(this.voiceLockStats)}`,
+						`[computer] voice_lock_live ${ev.state} ${JSON.stringify(this.voiceLockStats)}`,
 					);
-				} else if (ev.state === "insufficient_audio") {
-					this.voiceLockStats.insufficientAudioCount += 1;
-					this.log.info(
-						`[computer] voice_lock_live insufficient_audio ${JSON.stringify(this.voiceLockStats)}`,
-					);
+					this.relayLiveCue(bindingId, "listening");
 				}
 			},
 			onTranscriptAdmitted: (ev) => {
@@ -2844,6 +3072,9 @@ export class ComputerHostManager {
 			},
 			onReconnecting: (ev) => {
 				if (this.voiceLockLiveBridge !== bridge) return;
+				// Nothing said now is being checked, so the Pill must not look live. It returns
+				// to listening on the next `session.ready`.
+				this.relayLiveCue(bindingId, "reconnecting");
 				this.log.info(
 					`[computer] voice_lock_live reconnecting reason=${ev.reason ?? "unknown"} code=${ev.close_code ?? 0} attempt=${ev.attempt ?? 0}`,
 				);
@@ -2858,6 +3089,9 @@ export class ComputerHostManager {
 		});
 
 		this.voiceLockLiveBridge = bridge;
+		// `/voice/stream` itself puts the Pill into listening, so that is the cue the HUD
+		// starts from; the first `session.ready` then costs no request.
+		this.lastRelayedLiveCue = "listening";
 		const startRes = await bridge.start();
 		startupActive = false;
 
@@ -2879,6 +3113,13 @@ export class ComputerHostManager {
 				if (this.voiceLockLiveBridge === null) {
 					this.voiceLockLiveMode = "idle";
 				}
+				// A user stop during startup (`initiator: "local"`) already closed the
+				// microphone on its own path. A daemon `1000` landing while `/voice/stream`
+				// was opening did not: the companion may have started capturing for a session
+				// that no longer exists.
+				if (outcome.initiator === "remote") {
+					await this.closeCompanionMicAfterRemoteEnd(bindingId);
+				}
 				return { enabled: false, sessionId: null };
 			}
 			if (
@@ -2886,6 +3127,7 @@ export class ComputerHostManager {
 				outcome.closeCode === VOICE_LOCK_LIVE_STAGE_A_FALLBACK_CODE
 			) {
 				this.voiceLockLiveMode = "stage_a_fallback";
+				this.latchVoiceLiveDark();
 				this.log.info(
 					`[computer] voice_lock_live closed 4501 on startup (${outcome.reason ?? "live_transcription_disabled"}) — falling back to Stage A /v1/desktop/voice/utterance`,
 				);
@@ -2907,15 +3149,23 @@ export class ComputerHostManager {
 				closedAfterStart.closeCode === VOICE_LOCK_LIVE_STAGE_A_FALLBACK_CODE
 			) {
 				this.voiceLockLiveMode = "stage_a_fallback";
+				this.latchVoiceLiveDark();
 				return await this.enableStageAVoiceToggle(bindingId, true);
 			}
 			if (!closedAfterStart.normal) {
 				await this.applyLiveBridgeFailClosed(bindingId, closedAfterStart);
+			} else if (closedAfterStart.initiator === "remote") {
+				if (this.voiceLockLiveBridge === null) {
+					this.voiceLockLiveMode = "idle";
+				}
+				await this.closeCompanionMicAfterRemoteEnd(bindingId);
 			}
 			return { enabled: false, sessionId: null };
 		}
 
 		this.voiceLockLiveMode = "live";
+		// The hub accepted a live session, so any earlier `4501` no longer describes it.
+		this.voiceLiveDarkUntilMs = 0;
 		await this.refreshStatus().catch(() => {});
 		return {
 			enabled: true,
@@ -2931,40 +3181,63 @@ export class ComputerHostManager {
 	): void {
 		const requestId = randomUUID();
 		const baselineSnapshot = new Set(this.voiceLockLiveBaselineAssistantIds);
+		// The hub's verdict is in, so the Pill leaves "checking your voice" whether or not a
+		// separate `listening` status follows.
+		this.relayLiveCue(bindingId, "listening");
 		this.launchDirectTask(bindingId, requestId, async (task) => {
 			task.sessionId = sessionId;
 			task.submitted = true;
-			// U2: Display ONLY the actual assistant answer on `/hud/display` — NEVER the user's own transcript!
-			const syncReply = extractSynchronousAssistantReply(
-				event.admission,
-				event.text,
-			);
-			const assistantReply =
-				syncReply ||
-				(await this.observeAssistantReply(
-					relay,
-					sessionId,
-					baselineSnapshot,
-					task.controller.signal,
+			// Show the working state at once, exactly as a typed submit does. Without it the
+			// Pill sat on "Listening…" with no Stop button for the whole agent turn (up to two
+			// minutes), which looks the same as being ignored and invites repeating the
+			// request. The cue carries no text: the user's words are never shown.
+			void this.postVoiceCue(bindingId, "working", { requestId });
+			let answered = false;
+			try {
+				// U2: Display ONLY the actual assistant answer on `/hud/display` — NEVER the user's own transcript!
+				const syncReply = extractSynchronousAssistantReply(
+					event.admission,
 					event.text,
-				));
-			if (
-				assistantReply &&
-				this.isDirectTaskActive(bindingId, task) &&
-				this.bindingSessions.get(bindingId) === sessionId
-			) {
-				await this.displayHud(
-					bindingId,
-					randomUUID(),
-					assistantReply,
-					requestId,
-				).catch(() => {});
-				const refreshedBaseline = await this.readBaselineAssistantIds(
-					sessionId,
-					task.controller.signal,
-				).catch(() => null);
-				if (refreshedBaseline) {
-					this.voiceLockLiveBaselineAssistantIds = refreshedBaseline;
+				);
+				const assistantReply =
+					syncReply ||
+					(await this.observeAssistantReply(
+						relay,
+						sessionId,
+						baselineSnapshot,
+						task.controller.signal,
+						event.text,
+					));
+				if (
+					assistantReply &&
+					this.isDirectTaskActive(bindingId, task) &&
+					this.bindingSessions.get(bindingId) === sessionId
+				) {
+					// The answer card ends the working state by itself (`/hud/display`).
+					answered = await this.displayHud(
+						bindingId,
+						randomUUID(),
+						assistantReply,
+						requestId,
+					).then(
+						() => true,
+						() => false,
+					);
+					const refreshedBaseline = await this.readBaselineAssistantIds(
+						sessionId,
+						task.controller.signal,
+					).catch(() => null);
+					if (refreshedBaseline) {
+						this.voiceLockLiveBaselineAssistantIds = refreshedBaseline;
+					}
+				}
+			} finally {
+				// No answer to show (timed out, cancelled, or the card was refused): clear the
+				// working state, or Stop would stay up for a turn that is over. Skipped when a
+				// newer request has taken over the binding, since the working state is now its.
+				const current = this.activeDirectTasks.get(bindingId);
+				if (!answered && (current === undefined || current === task)) {
+					void this.postVoiceCue(bindingId, "settled", { requestId });
 				}
 			}
 		});
@@ -2977,21 +3250,34 @@ export class ComputerHostManager {
 		this.log.info(
 			`[computer] voice_lock_live transcript.refused code=${event.code} status=${event.status}`,
 		);
+		this.relayLiveCue(bindingId, "listening");
 		const rawText = (event.text ?? "").trim();
-		const hudLine =
-			rawText && !rawText.startsWith("{")
-				? rawText
-				: event.code === "approval_pending"
-					? "Approve or deny the pending card before speaking." // i18n: ignore main-process HUD fallback, daemon supplies localized refusal text
-					: "Voice input was not accepted for this turn."; // i18n: ignore main-process HUD fallback, daemon supplies localized refusal text
-		const state = event.code === "approval_pending" ? "paused" : "error";
-		void this.displayHud(
-			bindingId,
-			randomUUID(),
-			hudLine,
-			undefined,
-			state,
-		).catch(() => {});
+		// The daemon's sentence is already in the user's language and never contains what
+		// they said. It is absent for `admission_failed`; the HUD then localizes from `code`.
+		const daemonText = rawText && !rawText.startsWith("{") ? rawText : null;
+		const waitsOnUser = event.code === "approval_pending";
+		void (async () => {
+			const relayed = await this.postVoiceCue(bindingId, "refused", {
+				code: event.code,
+				...(daemonText ? { text: daemonText } : {}),
+			});
+			if (relayed !== "unsupported") return;
+			// A companion without `/voice/cue` cannot localize, so it gets the daemon's
+			// sentence or plain English. One refused request is a note, not an error: only
+			// `approval_pending` (the user has to act first) keeps the card up.
+			const hudLine =
+				daemonText ??
+				(waitsOnUser
+					? "Answer the question or approval on screen first." // i18n: ignore main-process HUD fallback for a companion without /voice/cue
+					: "That wasn't sent. Try saying it again."); // i18n: ignore main-process HUD fallback for a companion without /voice/cue
+			await this.displayHud(
+				bindingId,
+				randomUUID(),
+				hudLine,
+				undefined,
+				waitsOnUser ? "paused" : undefined,
+			).catch(() => {});
+		})();
 	}
 
 	private async handleLiveBridgeClosed(
@@ -3007,6 +3293,13 @@ export class ComputerHostManager {
 
 		if (outcome.normal) {
 			this.voiceLockLiveMode = "idle";
+			// A stop from this side, or the companion ending its own stream, already closed
+			// the microphone. An unsolicited `1000` from the daemon (the hub ending the session,
+			// for instance at its maximum duration) did not: close it and show it off, with no
+			// error, since nothing went wrong.
+			if (outcome.initiator === "remote") {
+				await this.closeCompanionMicAfterRemoteEnd(bindingId);
+			}
 			return;
 		}
 
@@ -3017,6 +3310,7 @@ export class ComputerHostManager {
 			outcome.closeCode === VOICE_LOCK_LIVE_STAGE_A_FALLBACK_CODE
 		) {
 			this.voiceLockLiveMode = "stage_a_fallback";
+			this.latchVoiceLiveDark();
 			this.log.info(
 				`[computer] voice_lock_live closed 4501 (${outcome.reason ?? "live_transcription_disabled"}) — falling back to Stage A /v1/desktop/voice/utterance`,
 			);
@@ -3056,13 +3350,21 @@ export class ComputerHostManager {
 		} catch {
 			// Renderer notice delivery failure never blocks fail-closed teardown.
 		}
-		await this.displayHud(
-			bindingId,
-			randomUUID(),
-			notice.message,
-			undefined,
-			"error",
-		).catch(() => {});
+		// The HUD localizes the ending from `notice.code` (`Localizable.strings`), so it reads
+		// in the user's language like the renderer toast does. Only a companion without
+		// `/voice/cue` still gets the English sentence through `/hud/display`.
+		const relayed = await this.postVoiceCue(bindingId, "ended", {
+			code: notice.code,
+		});
+		if (relayed === "unsupported") {
+			await this.displayHud(
+				bindingId,
+				randomUUID(),
+				notice.message,
+				undefined,
+				notice.severity === "info" ? undefined : "error",
+			).catch(() => {});
+		}
 		await this.refreshStatus().catch(() => {});
 	}
 
@@ -3286,9 +3588,17 @@ export class ComputerHostManager {
 		const clampedWaitMs = Math.max(0, Math.min(30_000, Math.round(waitMs)));
 		const startedAt = performance.now();
 		try {
+			this.refreshVoiceLiveSupport();
+			const hostVoiceRouting = this.hostVoiceRoutingDeclaration();
+			this.declaredHostVoiceRouting = hostVoiceRouting;
 			const baseParams = {
 				after_seq: this.lastDirectEventSeq,
 				ack_seq: this.ackedDirectEventSeq,
+				// Restated on every poll (only to a companion that knows the field), so a
+				// restarted companion learns it at once and a dead main stops asserting it.
+				...(hostVoiceRouting === null
+					? {}
+					: { host_voice_routing: hostVoiceRouting }),
 			};
 			const sendWaitMs = !this.legacyDirectEventsNoWaitMs;
 			let res = await this.postDirectControl<{
@@ -4009,6 +4319,40 @@ export class ComputerHostManager {
 		switch (event.kind) {
 			case "shortcut_delivered": {
 				this.notifyShortcutDelivered();
+				// The HUD was just summoned and a mic press may follow within a second: re-read
+				// whether live mode is available now instead of waiting out the probe's TTL.
+				this.refreshVoiceLiveSupport(true);
+				return;
+			}
+			case "voice_toggle": {
+				// The Pill's mic button was pressed while we have declared live mode available.
+				// Main is the one place that picks the mode: `toggleVoice` starts the live bridge,
+				// or Stage A, by its usual rule, and the Pill shows whatever the companion is then
+				// told (`/voice/stream`, `/voice/toggle`, or an ending). Only enabling is routed;
+				// the Pill turns the microphone off by itself, immediately.
+				if (event.enabled === false || !event.request_id) return;
+				const claimed = await this.claimVoiceToggleRequest(event.request_id);
+				if (!claimed) {
+					this.log.info(
+						`[computer] voice_toggle ${event.request_id} was not claimed in time; leaving the microphone off`,
+					);
+					return;
+				}
+				// Not awaited: starting live mode can take seconds (daemon probe, socket open) and
+				// the events behind this one, a `direct_cancel` above all, must not queue behind it.
+				void (async () => {
+					try {
+						await this.toggleVoice({ enabled: true, bindingId });
+					} catch (error) {
+						this.log.warn(
+							`[computer] voice_toggle for ${bindingId} failed: ${safeErrorReason(error)}`,
+						);
+						await this.postDirectControl("/voice/toggle", {
+							enabled: false,
+							binding_id: bindingId,
+						}).catch(() => {});
+					}
+				})();
 				return;
 			}
 			case "restart_requested": {
@@ -4016,20 +4360,8 @@ export class ComputerHostManager {
 				return;
 			}
 			case "voice_onset": {
-				const activeTask = this.activeDirectTasks.get(bindingId);
-				const sessionId =
-					this.bindingSessions.get(bindingId) ??
-					activeTask?.sessionId ??
-					this.getActiveSessionId?.()?.trim() ??
-					null;
 				// Immediately cut TTS playback (< 20 ms barge-in) the moment speech starts.
-				try {
-					this.onCancelPlayback?.(sessionId);
-				} catch (error) {
-					this.log.warn(
-						`[computer] onCancelPlayback hook failed on voice_onset: ${String(error)}`,
-					);
-				}
+				this.cutPlaybackForSpeechOnset(bindingId, "voice_onset");
 				// Fire lightweight debounced (10 s) STT/voice connection pre-warm.
 				this.triggerVoicePrewarm();
 				const queueToHostMs =
@@ -4050,6 +4382,20 @@ export class ComputerHostManager {
 				return;
 			}
 			case "direct_cancel": {
+				// Esc mid-utterance and a dismissed HUD mean "drop what I was saying": end the
+				// live session WITHOUT `session.flush` before cancelling, so the half sentence
+				// cannot be admitted as a new turn behind the cancel. The companion also marks
+				// the stream itself (`stream.discard`), which covers the case where its EOF beats
+				// this event here. A `barge_in` cancel is the opposite case (the user is speaking
+				// the next request) and must leave the session alone.
+				if (
+					event.reason &&
+					LIVE_DISCARD_CANCEL_REASONS.has(event.reason) &&
+					this.voiceLockLiveBridge?.bindingId === bindingId
+				) {
+					this.voiceLockLiveBridge.requestDiscard();
+					await this.stopVoiceLiveBridge({ flush: false });
+				}
 				const existingTask = this.activeDirectTasks.get(bindingId);
 				// U3 immutable ownership: read ONLY the bound session for this bindingId
 				// (never re-query /v1/desktop/sessions or active session on cancel!).

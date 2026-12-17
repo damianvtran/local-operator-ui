@@ -81,6 +81,16 @@ public enum MicCaptureState: Equatable, Sendable {
     case speechDetected
 }
 
+/// Voice Lock live states that sit between "listening" and "speech" and have no capture meaning
+/// of their own: the microphone is on in both. They only change the hint text and how lit the
+/// microphone looks, reusing the Pill's existing glyphs and inks (no new artwork, no animation).
+public enum PillLiveCue: Equatable, Sendable {
+    /// The user stopped speaking and the hub is deciding whether it was them.
+    case verifying
+    /// The upstream session is reconnecting, so nothing said right now is being checked.
+    case reconnecting
+}
+
 public enum PillTaskState: Equatable, Sendable {
     case idle
     case thinking(step: String?)

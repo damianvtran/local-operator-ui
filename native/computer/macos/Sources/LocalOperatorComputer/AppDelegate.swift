@@ -99,6 +99,9 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     private var pendingSubmitDraft: String?
     private var directTaskState: PillTaskState = .idle
     private var currentMicState: MicCaptureState = .off
+    /// Routes a Pill mic press to Electron main while main has declared Voice Lock live mode
+    /// available (`host_voice_routing`); otherwise the press enables capture locally as before.
+    private let voiceToggleRouter = HostVoiceToggleRouter()
     private var leaseOriginByLeaseId: [String: InvocationSource] = [:]
 
     // Lock-protected hot snapshot for sub-millisecond off-MainActor `/status`.
@@ -842,6 +845,27 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             return b
         }
 
+        // Voice Lock live mode can only be started by Electron main (it owns the daemon token and
+        // the live socket). While main has declared it available, hand the press to main and keep
+        // the mic shown off until main actually enables capture through `/voice/stream` (live) or
+        // `/voice/toggle` (Stage A after a 4501). If main never claims the request the mic simply
+        // stays off: starting local capture here instead would silently put the user in a mode
+        // they did not ask for. Turning the mic OFF stays local and immediate (above).
+        switch voiceToggleRouter.beginEnable(bindingId: binding) {
+        case .local:
+            break
+        case let .requested(requestId):
+            directEventQueue.enqueue(
+                kind: .voiceToggle,
+                requestId: requestId,
+                bindingId: binding,
+                enabled: true
+            )
+            return
+        case .alreadyPending:
+            return
+        }
+
         do {
             try voiceManager.enable(bindingId: binding)
             let task = stateLock.withLock { () -> PillTaskState in
@@ -856,7 +880,9 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
 
     private func performDirectCancelOrEmergencyStop(reason: String) {
         // 1. Always stop mic & playback first so UI never claims "off" while mic is open.
-        voiceManager.disable()
+        //    Stop means "drop it": a half-spoken sentence must not be committed as a new turn.
+        voiceToggleRouter.abandonPending()
+        voiceManager.disable(discardStream: true)
         voiceManager.setPlaybackSpeaking(false)
 
         // 2. Yield any active desktop lease & tear down capture/held inputs + agent cursor.
@@ -891,7 +917,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
 
     private func handleDirectUIPausedIfActive(stopVoice: Bool, restoredDraft: String? = nil) {
         if stopVoice {
-            voiceManager.disable()
+            voiceManager.disable(discardStream: true)
         }
         let (hasDirect, mic) = stateLock.withLock { () -> (Bool, MicCaptureState) in
             let active = (activeDirectBindingId != nil && hudVisible)
@@ -944,7 +970,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         case .thinking:
             performDirectCancelOrEmergencyStop(reason: "Interrupted via Esc.")
         case .speaking:
-            voiceManager.disable()
+            voiceManager.disable(discardStream: true)
             voiceManager.setPlaybackSpeaking(false)
             stateLock.withLock {
                 directTaskState = .idle
@@ -965,7 +991,11 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             pillController?.updateState(source: .directUI, micState: .off, taskState: .idle)
         case .idle, .paused:
             if listening {
-                voiceManager.disable()
+                // Esc mid-utterance discards what was being said and then cancels. In live mode
+                // the discard marker goes out on `/voice/stream` ahead of its EOF, so main closes
+                // the session without `session.flush` no matter when the `direct_cancel` below
+                // reaches it on the separate events long-poll.
+                voiceManager.disable(discardStream: true)
                 stateLock.withLock {
                     currentMicState = .off
                     directTaskState = .idle
@@ -991,8 +1021,10 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     private func hideHUDAndCloseVoiceLocked(bindingId: String?, emitCancelIfVoice: Bool) {
         // U3 zero hidden-listening invariant: ALWAYS close VoiceCaptureManager before hiding HUD!
         let wasListening = voiceManager.isListening
+        // A mic press still waiting on Electron main dies with the HUD: its late enable is refused.
+        voiceToggleRouter.abandonPending()
         if wasListening {
-            voiceManager.disable()
+            voiceManager.disable(discardStream: true)
         }
         voiceManager.setPlaybackSpeaking(false)
 
@@ -1412,6 +1444,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         }
 
         if params.enabled {
+            try admitHostVoiceEnable(bindingId: params.bindingId)
             await ensureAppKitBooted()
             try voiceManager.enable(bindingId: params.bindingId, streamMode: params.streamMode ?? false)
             let task = stateLock.withLock { () -> PillTaskState in
@@ -1451,6 +1484,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 message: "/voice/stream requires direct_ui authorization."
             )
         }
+        try admitHostVoiceEnable(bindingId: params.bindingId)
         await ensureAppKitBooted()
         let stream = try voiceManager.openVoiceStream(
             bindingId: params.bindingId,
@@ -1468,6 +1502,146 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             pill.updateState(source: context.invocationSource, micState: .listening, taskState: task)
         }
         return stream
+    }
+
+    /// Refuses a main-initiated enable for a binding the user abandoned while its mic press was
+    /// still in flight (HUD dismissed, Esc, Stop). Without this, main's `/voice/stream` could land
+    /// seconds later and reopen the HUD with the microphone on.
+    private func admitHostVoiceEnable(bindingId: String) throws {
+        guard voiceToggleRouter.admitHostEnable(bindingId: bindingId) else {
+            throw ComputerAPIError(
+                httpStatus: 409,
+                code: "stale_binding",
+                message: "Listening was cancelled for binding '\(bindingId)' before it started."
+            )
+        }
+    }
+
+    /// Applies one server-verified Voice Lock live state relayed by Electron main.
+    ///
+    /// Everything the Pill shows about live listening beyond "mic on / mic off" arrives here,
+    /// because the local squelch cannot tell the user from the room (see
+    /// `VoiceCaptureCoordinator.applyVerifiedSpeech`). No cue carries the user's words.
+    public func handleVoiceCue(context: AuthenticatedRequestContext, params: VoiceCueParams) async throws -> VoiceCueResult {
+        guard context.invocationSource == .directUI, context.hasValidControlKey else {
+            throw ComputerAPIError(httpStatus: 403, code: "source_forbidden", message: "/voice/cue requires direct_ui authorization.")
+        }
+        // A cue describes a session the user is looking at: it never reopens a hidden HUD and
+        // never speaks for a binding the user has already left.
+        let isCurrent = stateLock.withLock { hudVisible && activeDirectBindingId == params.bindingId }
+        guard isCurrent else { return VoiceCueResult(applied: false) }
+
+        switch params.cue {
+        case .speechDetected:
+            // Runs the Stage A onset callbacks from a verified signal: Pill speech state, and
+            // `onBargeIn` (-> `direct_cancel`) when the agent is talking.
+            let applied = voiceManager.applyVerifiedSpeech(bindingId: params.bindingId, speaking: true)
+            return VoiceCueResult(applied: applied)
+
+        case .listening, .verifying, .reconnecting:
+            guard voiceManager.applyVerifiedSpeech(bindingId: params.bindingId, speaking: false) else {
+                return VoiceCueResult(applied: false)
+            }
+            let liveCue: PillLiveCue?
+            switch params.cue {
+            case .verifying: liveCue = .verifying
+            case .reconnecting: liveCue = .reconnecting
+            default: liveCue = nil
+            }
+            await MainActor.run {
+                self.pillController?.setLiveCue(source: .directUI, liveCue)
+            }
+            return VoiceCueResult(applied: true)
+
+        case .working:
+            // Same working state a typed submit gets, so an admitted request is visibly different
+            // from one that was ignored, and Stop is there for the whole turn.
+            let (mic, task) = stateLock.withLock { () -> (MicCaptureState, PillTaskState) in
+                directTaskState = .thinking(step: L10n.t("card.status.sending"))
+                if let requestId = params.requestId {
+                    activeDirectRequestId = requestId
+                }
+                return (voiceManager.isListening ? currentMicState : .off, directTaskState)
+            }
+            await MainActor.run {
+                self.pillController?.updateState(source: .directUI, micState: mic, taskState: task)
+            }
+            return VoiceCueResult(applied: true)
+
+        case .settled:
+            // The turn ended with nothing to show (cancelled, timed out). An answer card clears
+            // the working state by itself through `/hud/display`; this covers the other endings.
+            let update = stateLock.withLock { () -> MicCaptureState? in
+                guard case .thinking = directTaskState else { return nil }
+                if let requestId = params.requestId, let active = activeDirectRequestId, active != requestId {
+                    return nil
+                }
+                directTaskState = .idle
+                activeDirectRequestId = nil
+                return voiceManager.isListening ? currentMicState : .off
+            }
+            guard let mic = update else { return VoiceCueResult(applied: false) }
+            await MainActor.run {
+                self.pillController?.updateState(source: .directUI, micState: mic, taskState: .idle)
+            }
+            return VoiceCueResult(applied: true)
+
+        case .refused:
+            // One request was not accepted but listening continues, so this is a note, not an
+            // error: it dismisses itself. `approval_pending` is the exception and keeps its
+            // existing behaviour (paused Pill, card stays) because the user has to act first.
+            let waitsOnUser = params.code == "approval_pending"
+            let text = params.text ?? L10n.t(VoiceLockHUDCopy.refusedKey(forCode: params.code))
+            let (mic, task) = stateLock.withLock { () -> (MicCaptureState, PillTaskState) in
+                if waitsOnUser {
+                    directTaskState = .paused
+                }
+                return (voiceManager.isListening ? currentMicState : .off, directTaskState)
+            }
+            await MainActor.run {
+                guard let pill = self.pillController, pill.isVisible else { return }
+                pill.updateState(source: .directUI, micState: mic, taskState: task)
+                if let frame = pill.currentFrame {
+                    self.ensureCardController().display(
+                        source: .directUI,
+                        pillFrame: frame,
+                        text: text,
+                        step: nil,
+                        speaking: false,
+                        persist: waitsOnUser
+                    )
+                }
+            }
+            return VoiceCueResult(applied: true)
+
+        case .ended:
+            // Main posts `/voice/toggle false` as well. Closing capture here too means the
+            // microphone can never outlive the session that was consuming it, whichever arrives.
+            if voiceManager.isListening {
+                voiceManager.disable(discardStream: true)
+            }
+            let task = stateLock.withLock { () -> PillTaskState in
+                currentMicState = .off
+                return directTaskState
+            }
+            let text = L10n.t(VoiceLockHUDCopy.endedKey(forCode: params.code))
+            let persist = VoiceLockHUDCopy.endedCardPersists(forCode: params.code)
+            await MainActor.run {
+                guard let pill = self.pillController, pill.isVisible else { return }
+                pill.updateState(source: .directUI, micState: .off, taskState: task)
+                if let frame = pill.currentFrame {
+                    self.ensureCardController().display(
+                        source: .directUI,
+                        pillFrame: frame,
+                        text: text,
+                        step: nil,
+                        speaking: false,
+                        persist: persist
+                    )
+                }
+            }
+            return VoiceCueResult(applied: true)
+        }
     }
 
     public func handleVoiceSample(context: AuthenticatedRequestContext, params: VoiceSampleParams) async throws -> VoiceSampleResult {
@@ -1585,6 +1759,8 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         guard context.invocationSource == .directUI, context.hasValidControlKey else {
             throw ComputerAPIError(httpStatus: 403, code: "source_forbidden", message: "/direct/events requires direct_ui authorization.")
         }
+        // Main restates on every poll whether it routes Pill mic presses (Voice Lock live available).
+        voiceToggleRouter.setHostRouting(params.hostVoiceRouting)
         let waitMs = params.clampedWaitMs
         if waitMs == 0 {
             return directEventQueue.poll(afterSeq: params.afterSeq, ackSeq: params.ackSeq)
@@ -1620,6 +1796,21 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                     )
                 }
             }
+        }
+
+        // A `voice_toggle` request is claimed (or declined) through the same ack. `ok: false` tells
+        // main the request already timed out and it must not start listening.
+        if params.accepted {
+            switch voiceToggleRouter.claim(requestId: params.requestId) {
+            case .claimed:
+                return DirectAckResult(ok: true, requestId: params.requestId)
+            case .expired:
+                return DirectAckResult(ok: false, requestId: params.requestId)
+            case .unknown:
+                break
+            }
+        } else if voiceToggleRouter.release(requestId: params.requestId) {
+            return DirectAckResult(ok: true, requestId: params.requestId)
         }
 
         enum AckOutcome {
