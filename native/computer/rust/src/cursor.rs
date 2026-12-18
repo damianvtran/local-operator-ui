@@ -87,6 +87,10 @@ pub trait CursorOverlayController: Send + Sync {
         false
     }
 
+    /// Bound once by the daemon, before the first cue. Only a native renderer
+    /// with an accent consumes this display hint; it is not a protocol option.
+    fn set_accent_source(&self, _path: std::path::PathBuf) {}
+
     fn apply_snapshot(&self, snapshot: &CursorOverlaySnapshot);
 
     /// Explicitly hides any visual overlay window.
@@ -454,6 +458,9 @@ fn fit_cue<T>(
     }
     None
 }
+
+#[cfg(any(target_os = "windows", test))]
+mod win32_accent;
 
 #[cfg(target_os = "windows")]
 mod win32_overlay;

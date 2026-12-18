@@ -69,7 +69,7 @@ let package = Package(
         ),
         .testTarget(
             name: "ComputerCoreTests",
-            dependencies: ["ComputerCore"],
+            dependencies: ["ComputerCore", "LocalOperatorComputer"],
             path: "Tests/ComputerCoreTests",
             swiftSettings: testSwiftSettings
         ),

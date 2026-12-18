@@ -33,6 +33,16 @@ public final class PermissionGuideArrowPanel: NSPanel {
 public final class PermissionGuideArrowView: NSView {
     private var direction: ArrowDirection = .left
 
+    public override init(frame: NSRect) {
+        super.init(frame: frame)
+        observeComputerAccent()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        observeComputerAccent()
+    }
+
     public func configure(direction: ArrowDirection) {
         self.direction = direction
         needsDisplay = true
@@ -53,13 +63,10 @@ public final class PermissionGuideArrowView: NSView {
             .withSymbolConfiguration(config)
         else { return }
 
-        let tinted = NSImage(size: base.size)
-        tinted.lockFocus()
-        tokens.liveInk.set()
-        let rect = NSRect(origin: .zero, size: base.size)
-        base.draw(in: rect)
-        rect.fill(using: .sourceAtop)
-        tinted.unlockFocus()
+        // The gap is transparent. A contrasting keyline keeps the arrow legible
+        // even when the desktop behind it is exactly the selected colour.
+        let edge = base.withSymbolConfiguration(.init(paletteColors: [tokens.solidGround]))
+        let tinted = base.withSymbolConfiguration(.init(paletteColors: [tokens.liveInk]))
 
         let drawRect = NSRect(
             x: round((bounds.width - base.size.width) / 2.0),
@@ -67,7 +74,10 @@ public final class PermissionGuideArrowView: NSView {
             width: base.size.width,
             height: base.size.height
         )
-        tinted.draw(in: drawRect)
+        for (x, y) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            edge?.draw(in: drawRect.offsetBy(dx: CGFloat(x), dy: CGFloat(y)))
+        }
+        tinted?.draw(in: drawRect)
     }
 }
 

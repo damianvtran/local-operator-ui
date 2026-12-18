@@ -2,10 +2,11 @@
 //! attaching input queues can unexpectedly activate that other application.
 //! Only an explicitly desktop-scoped cue may ever enter the topmost band.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::mem::size_of;
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
+use std::time::Instant;
 
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{BOOL, COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -25,6 +26,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
+use super::win32_accent::{DesktopAccent, BACKING, CUE_ALPHA, DEFAULT_DOT};
 use super::CursorOverlayController;
 use crate::platform::windows::{current_last_input_tick, is_secure_desktop_active};
 use crate::protocol::{CursorMode, CursorOverlaySnapshot};
@@ -41,11 +43,13 @@ struct Cue {
 }
 
 type Pending = Arc<Mutex<Option<Cue>>>;
+type AccentSource = Arc<Mutex<Option<DesktopAccent>>>;
 
 #[derive(Default)]
 pub struct Win32CursorOverlayController {
     window: Mutex<Option<isize>>,
     pending: Pending,
+    accent: AccentSource,
 }
 
 impl Win32CursorOverlayController {
@@ -60,9 +64,10 @@ impl Win32CursorOverlayController {
         if slot.is_none() && cue.is_some() {
             let (tx, rx) = mpsc::channel();
             let pending = Arc::clone(&self.pending);
+            let accent = Arc::clone(&self.accent);
             if thread::Builder::new()
                 .name("lo-computer-cursor-overlay".into())
-                .spawn(move || unsafe { run_overlay_thread(tx, pending) })
+                .spawn(move || unsafe { run_overlay_thread(tx, pending, accent) })
                 .is_err()
             {
                 return;
@@ -84,6 +89,10 @@ impl CursorOverlayController for Win32CursorOverlayController {
         true
     }
 
+    fn set_accent_source(&self, path: std::path::PathBuf) {
+        *self.accent.lock().unwrap() = DesktopAccent::new(path);
+    }
+
     fn hide(&self) {
         self.update(None);
     }
@@ -101,6 +110,7 @@ impl CursorOverlayController for Win32CursorOverlayController {
 // WM_PAINT callbacks inside SetWindowPos; never lock the producer from there.
 thread_local! {
     static PAINT: RefCell<(Vec<u16>, bool)> = const { RefCell::new((Vec::new(), false)) };
+    static DOT: Cell<u32> = const { Cell::new(DEFAULT_DOT) };
 }
 
 unsafe fn window_info(hwnd: HWND) -> Option<WINDOWINFO> {
@@ -234,7 +244,7 @@ unsafe fn prepare(hwnd: HWND, cue: &Cue) -> Option<i32> {
     Some(width)
 }
 
-unsafe fn run_overlay_thread(tx: mpsc::Sender<isize>, pending: Pending) {
+unsafe fn run_overlay_thread(tx: mpsc::Sender<isize>, pending: Pending, source: AccentSource) {
     let name: Vec<u16> = "LocalOperatorComputerCursorOverlay\0".encode_utf16().collect();
     let class = WNDCLASSEXW {
         cbSize: size_of::<WNDCLASSEXW>() as u32,
@@ -260,12 +270,14 @@ unsafe fn run_overlay_thread(tx: mpsc::Sender<isize>, pending: Pending) {
     ) else {
         return;
     };
-    if SetLayeredWindowAttributes(hwnd, COLORREF(0), 230, LWA_ALPHA).is_err() {
+    if SetLayeredWindowAttributes(hwnd, COLORREF(0), CUE_ALPHA, LWA_ALPHA).is_err() {
         return;
     }
     if tx.send(hwnd.0 as isize).is_err() {
         return;
     }
+    // Do not consume the source on failed window creation: the next cue retries.
+    let mut accent = source.lock().unwrap().take();
     let mut msg = MSG::default();
     let mut last = None;
     while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
@@ -320,6 +332,14 @@ unsafe fn run_overlay_thread(tx: mpsc::Sender<isize>, pending: Pending) {
             }
             continue;
         };
+        // The existing tracking timer runs even for a stationary cue. A color
+        // change needs only a repaint, never a new cue or a z-order change.
+        if let Some(accent) = &mut accent {
+            let dot = accent.poll(Instant::now());
+            if DOT.replace(dot) != dot {
+                let _ = InvalidateRect(hwnd, None, false);
+            }
+        }
         if last != Some((after, rect)) {
             if SetWindowPos(
                 hwnd,
@@ -349,12 +369,12 @@ unsafe extern "system" fn overlay_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp:
     let dc = BeginPaint(hwnd, &mut ps);
     let mut rect = RECT::default();
     let _ = GetClientRect(hwnd, &mut rect);
-    let surface = CreateSolidBrush(COLORREF(0x0019_1919));
+    let surface = CreateSolidBrush(COLORREF(BACKING));
     FillRect(dc, &rect, surface);
     let _ = DeleteObject(surface);
     PAINT.with(|p| {
         let (label, click) = &mut *p.borrow_mut();
-        let dot = CreateSolidBrush(COLORREF(0x005B_C236));
+        let dot = CreateSolidBrush(COLORREF(DOT.get()));
         let ring = CreatePen(PS_SOLID, 2, COLORREF(0x00FF_FFFF));
         let old_brush = SelectObject(dc, dot);
         let old_pen = SelectObject(dc, ring);

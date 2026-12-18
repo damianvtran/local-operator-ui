@@ -67,6 +67,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     private let supportsAccessibilityRepair: Task<Bool, Never>
 
     private let discoveryStore: DiscoveryStore
+    @MainActor private var accentMonitor: AccentMonitor?
     private let policyEngine: PolicyEngine
     private let diffEngine: AXDiffEngine
     private let leaseManager: LeaseManager
@@ -233,6 +234,12 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     public func bootAppKitAndRun(headless: Bool) {
         let app = NSApplication.shared
         app.setActivationPolicy(headless ? .prohibited : .accessory)
+        // Keep the RPC-only daemon lazy. Install before launch can resume the wizard
+        // or unblock a pending HUD; discovery normally already owns this directory.
+        if !FileManager.default.fileExists(atPath: discoveryStore.runDir.path) {
+            try? discoveryStore.ensureRunDirectory()
+        }
+        accentMonitor = AccentMonitor(runDirectory: discoveryStore.runDir)
         app.delegate = self
         app.run()
     }

@@ -17,9 +17,8 @@ public enum OnboardingStepDisplayState: Equatable, Sendable {
     case denied
 }
 
-/// High-contrast primary button whose darkened teal gradient (`#00526B` → `#003E52`)
-/// guarantees `>= 8.5:1` white-text contrast even at the top edge (far above WCAG AA `4.5:1`
-/// and the `>= 5.5:1` remediation target), avoiding AppKit's bright accent upper highlight.
+/// Draw both gradient stops ourselves: the native highlight can erode title contrast.
+/// The accent palette holds at least 5.5:1 in all three enabled states.
 public final class OnboardingActionButton: NSButton {
     public enum Style {
         case primary
@@ -51,6 +50,7 @@ public final class OnboardingActionButton: NSButton {
     }
 
     private func commonInit() {
+        observeComputerAccent()
         isBordered = false
         bezelStyle = .regularSquare
         wantsLayer = true
@@ -102,33 +102,20 @@ public final class OnboardingActionButton: NSButton {
         let textColor: NSColor
         switch visualStyle {
         case .primary:
-            // Darkened upper/lower gradient: `#00526B` (top) -> `#003E52` (bottom).
-            // Luminance of `#00526B` is ~0.071 -> white text contrast ratio ~8.6:1 (>= 5.5:1).
-            let topHex: UInt32
-            let botHex: UInt32
+            let (start, end) = tokens.accent.buttonGradient(hovered: isHovered, pressed: isPressedState)
             if !isEnabled {
-                topHex = 0x2A3D45
-                botHex = 0x22323A
-            } else if isPressedState {
-                topHex = 0x004156
-                botHex = 0x003040
-            } else if isHovered {
-                topHex = 0x005C78
-                botHex = 0x00465C
-            } else {
-                topHex = 0x00526B
-                botHex = 0x003E52
-            }
-            if let gradient = NSGradient(starting: HUDPalette.hex(topHex), ending: HUDPalette.hex(botHex)) {
+                tokens.liveInk.withAlphaComponent(0.14).setFill()
+                path.fill()
+            } else if let gradient = NSGradient(starting: start, ending: end) {
                 gradient.draw(in: path, angle: 90)
             } else {
-                HUDPalette.hex(topHex).setFill()
+                start.setFill()
                 path.fill()
             }
             HUDPalette.hex(0xFFFFFF, alpha: 0.14).setStroke()
             path.lineWidth = 0.5
             path.stroke()
-            textColor = HUDPalette.hex(0xFFFFFF, alpha: isEnabled ? 1.0 : 0.65)
+            textColor = isEnabled ? tokens.accent.onFill : tokens.primaryInk.withAlphaComponent(0.55)
 
         case .secondary:
             let fill: NSColor
@@ -153,7 +140,8 @@ public final class OnboardingActionButton: NSButton {
         if window?.firstResponder === self {
             let ring = NSBezierPath(roundedRect: bounds.insetBy(dx: 1.5, dy: 1.5), xRadius: radius, yRadius: radius)
             ring.lineWidth = 2.0
-            tokens.liveInk.setStroke()
+            // The ring is inset, so it must contrast with the fill, not the panel.
+            (visualStyle == .primary && isEnabled ? tokens.accent.onFill : tokens.liveInk).setStroke()
             ring.stroke()
         }
 
@@ -224,11 +212,23 @@ enum RepairConfirmation {
         alert.informativeText = L10n.t("perm.repair.body")
         let cancel = alert.addButton(withTitle: L10n.t("perm.repair.cancel"))
         cancel.keyEquivalent = "\r"
+        cancel.bezelColor = ComputerAccent.light.fill
+        cancel.observeComputerAccent(#selector(NSButton.refreshRepairAccent))
         let confirm = alert.addButton(withTitle: L10n.t("perm.repair.confirm"))
         // The destructive tint is low contrast on the Mac's inactive dark sheet.
         // Keep a warning alert with an explicit action label and no shortcut.
         confirm.keyEquivalent = ""
         return alert
+    }
+}
+
+private extension NSButton {
+    // AppKit may ignore bezelColor on NSAlert buttons. Where supported, choose
+    // the shade for the active white title; otherwise retain the system rendering.
+    // Never retint or replace the destructive action, or change the sheet's focus.
+    @objc func refreshRepairAccent(_ note: Notification) {
+        bezelColor = ComputerAccent.light.fill
+        needsDisplay = true
     }
 }
 
@@ -293,6 +293,7 @@ public final class SystemSettingsAccessoryContentView: NSView {
     }
 
     private func setupViews() {
+        observeComputerAccent(#selector(refreshGrantAccent))
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
         titleLabel.lineBreakMode = .byWordWrapping
@@ -460,6 +461,16 @@ public final class SystemSettingsAccessoryContentView: NSView {
         _ = applyLayoutAndCopy()
     }
 
+    @objc private func refreshGrantAccent(_ note: Notification) {
+        guard currentState == .granted else { return }
+        applyGrantAccent(HUDPalette.tokens(for: effectiveAppearance))
+    }
+
+    private func applyGrantAccent(_ tokens: HUDPalette.AppearanceTokens) {
+        statusIconView.contentTintColor = tokens.liveInk
+        statusLabel.textColor = tokens.liveInk
+    }
+
     @discardableResult
     private func applyLayoutAndCopy() -> CGFloat {
         let tokens = HUDPalette.tokens(for: effectiveAppearance)
@@ -527,12 +538,11 @@ public final class SystemSettingsAccessoryContentView: NSView {
             let check = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: L10n.t("perm.status.a11y_granted"))?
                 .withSymbolConfiguration(symCfg)
             statusIconView.image = check
-            statusIconView.contentTintColor = tokens.liveInk
             statusLabelLeadingNoIcon?.isActive = false
             statusLabelLeadingWithIcon?.isActive = true
 
             statusLabel.stringValue = L10n.t("perm.status.granted")
-            statusLabel.textColor = tokens.liveInk
+            applyGrantAccent(tokens)
 
         case .restartingForTCC:
             statusIconView.isHidden = true

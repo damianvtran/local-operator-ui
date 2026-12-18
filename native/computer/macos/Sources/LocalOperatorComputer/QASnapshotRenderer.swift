@@ -63,7 +63,7 @@ public final class QASnapshotRenderer {
             taskState: .idle,
             partialSpeech: nil,
             draft: nil,
-            description: "Liquid Glass Pill in Listening state (live #85DBFF tint, mic.fill, 36% figure)"
+            description: "Liquid Glass Pill in Listening state (live accent, mic.fill, 36% figure)"
         ))
         artifacts.append(try renderPillSnapshot(
             to: outputDir,
@@ -74,7 +74,7 @@ public final class QASnapshotRenderer {
             taskState: .idle,
             partialSpeech: nil,
             draft: nil,
-            description: "Liquid Glass Pill in Listening state over light backdrop (live #006780 tint)"
+            description: "Liquid Glass Pill in Listening state over light backdrop (live accent)"
         ))
 
         // 3. Pill — Speech detected (44% live motif + waveform + partial)
@@ -378,7 +378,7 @@ public final class QASnapshotRenderer {
                 mode: .hover,
                 label: "Hovering Button",
                 progress: 0.0,
-                description: "Angled pointer arrow with translucent Local Operator cyan hover halo behind tip on dark & light backdrops"
+                description: "Angled pointer arrow with translucent Local Operator accent hover halo behind tip on dark & light backdrops"
             ),
             CursorSpec(
                 filename: "cursor-click-ripple.png",
@@ -386,7 +386,7 @@ public final class QASnapshotRenderer {
                 mode: .click,
                 label: "Selecting tab",
                 progress: 0.36,
-                description: "Click press scale-down + expanding cyan ripple ring centered on exact click hotspot on dark & light backdrops"
+                description: "Click press scale-down + expanding accent ripple ring centered on exact click hotspot on dark & light backdrops"
             ),
             CursorSpec(
                 filename: "cursor-double-click-ripple.png",
@@ -394,7 +394,7 @@ public final class QASnapshotRenderer {
                 mode: .doubleClick,
                 label: nil,
                 progress: 0.44,
-                description: "Double-click dual concentric expanding cyan ripple rings centered on click hotspot on dark & light backdrops"
+                description: "Double-click dual concentric expanding accent ripple rings centered on click hotspot on dark & light backdrops"
             ),
             CursorSpec(
                 filename: "cursor-typing-ibeam.png",
@@ -402,7 +402,7 @@ public final class QASnapshotRenderer {
                 mode: .typing,
                 label: "Typing",
                 progress: 0.25,
-                description: "High-contrast dark/white I-beam cursor + pulsing cyan caret glow + keyboard pill badge on dark & light backdrops"
+                description: "High-contrast dark/white I-beam cursor + pulsing accent caret glow + keyboard pill badge on dark & light backdrops"
             ),
             CursorSpec(
                 filename: "cursor-drag-open.png",
@@ -418,7 +418,7 @@ public final class QASnapshotRenderer {
                 mode: .dragClosed,
                 label: "Dragging",
                 progress: 0.0,
-                description: "Crisp CoreGraphics vector closed grabbing hand + tactile cyan ring on dark & light backdrops"
+                description: "Crisp CoreGraphics vector closed grabbing hand + tactile accent ring on dark & light backdrops"
             ),
             CursorSpec(
                 filename: "cursor-scroll.png",

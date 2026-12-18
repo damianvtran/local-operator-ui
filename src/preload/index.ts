@@ -728,6 +728,7 @@ const api = {
 		report: (report: {
 			themeId?: string;
 			colors?: Partial<WindowChromeColors>;
+			accent?: string;
 			cornerGround?: string;
 		}): Promise<boolean> =>
 			ipcRenderer.invoke(WINDOW_CHROME_REPORT_CHANNEL, report),
