@@ -169,6 +169,7 @@ export function useTranscriptDomWindow({
 	contentPresent = true,
 	modelReady,
 	startAtTail = false,
+	sentPrompt,
 	restoreAnchor,
 	slotElementsRef,
 }: {
@@ -185,6 +186,8 @@ export function useTranscriptDomWindow({
 	modelReady: boolean;
 	/** Only use the reversed tail as the initial position for a pinned reader. */
 	startAtTail?: boolean;
+	/** The current local prompt sizes the column, even outside the viewport. */
+	sentPrompt?: string | null;
 	/** Pending only until the pane restores the exact row in its layout effect. */
 	restoreAnchor?: { id: string; offsetPx: number } | null;
 	slotElementsRef?: RefObject<ReadonlyMap<string, HTMLElement>>;
@@ -461,6 +464,11 @@ export function useTranscriptDomWindow({
 	// Unsafe local state is an exceptional disjoint lease, not a reason that
 	// one picture or code answer disables the rest of a long conversation.
 	const leases = [...statePins];
+	// The send flight reads the tail before the viewport can reach a new
+	// prompt. Lease only its shell, not the intervening history: an estimated
+	// spacer cannot supply the prompt's offset for the 75% minimum.
+	const prompt = sentPrompt ? exposedEntry(sentPrompt) : undefined;
+	if (prompt !== undefined) leases.push(prompt);
 	// Even a very tall or grouped slot can extend past its estimate. Lease
 	// the precise owner.
 	const restoreIndex =

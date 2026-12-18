@@ -121,7 +121,11 @@ const mutations = new Set(["init", "add", "done", "block", "drop", "start"]);
 
 // The snapshot and the receipts travel independently. One shared title is
 // not identity: phases, position and repeated titles all survive a status edit.
-function sameTasks(left: TodoPhaseView[], right: TodoPhaseView[]): boolean {
+function sameTasks(
+	left: TodoPhaseView[],
+	right: TodoPhaseView[],
+	includeState = false,
+): boolean {
 	return (
 		left.length === right.length &&
 		left.every((group, index) => {
@@ -129,7 +133,43 @@ function sameTasks(left: TodoPhaseView[], right: TodoPhaseView[]): boolean {
 			return (
 				group.name === other.name &&
 				group.items.length === other.items.length &&
-				group.items.every((item, i) => item.text === other.items[i].text)
+				group.items.every((item, i) => {
+					const next = other.items[i];
+					return (
+						item.text === next.text &&
+						(!includeState ||
+							(item.status === next.status &&
+								item.reason === next.reason &&
+								Boolean(item.active) === Boolean(next.active)))
+					);
+				})
+			);
+		})
+	);
+}
+
+// A token, unrelated tool or peer receipt cannot change a plan. Keep the
+// immutable inputs to replay, not the entire transcript, between updates.
+export function todoInput(record: TranscriptRecord) {
+	return (
+		record.kind === "user" ||
+		isTerminalMarker(record) ||
+		record.kind === "collapsed_segment" ||
+		(record.kind === "tool" && record.toolName === "todo")
+	);
+}
+
+// A repeated frontend frame can carry entirely new objects. Equality here
+// includes the status (unlike matching a replay to a newer wire snapshot).
+export function samePlans(before: TurnTodos[], after: TurnTodos[]) {
+	return (
+		before.length === after.length &&
+		before.every((turn, index) => {
+			const next = after[index];
+			return (
+				turn.owner === next.owner &&
+				turn.anchor === next.anchor &&
+				sameTasks(turn.plan.todos, next.plan.todos, true)
 			);
 		})
 	);

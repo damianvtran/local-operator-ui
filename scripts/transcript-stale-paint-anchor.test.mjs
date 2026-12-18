@@ -120,6 +120,8 @@ const bundle = await build({
 	stdin: {
 		contents:
 			'export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";\n' +
+			'export { useScrollToBottom } from "./src/renderer/src/shared/hooks/use-scroll-to-bottom";\n' +
+			'export { activityFingerprint } from "./src/renderer/src/features/chat/canonical/new-activity";\n' +
 			'export { readPaint, writePaint, __resetPaintCache } from "./src/renderer/src/shared/store/paint-cache";',
 		resolveDir: process.cwd(),
 	},
@@ -156,8 +158,14 @@ const bundlePath = new URL(
 	import.meta.url,
 );
 await writeFile(bundlePath, bundle.outputFiles[0].text);
-const { CanonicalTranscript, readPaint, writePaint, __resetPaintCache } =
-	await import(bundlePath.href);
+const {
+	CanonicalTranscript,
+	useScrollToBottom,
+	activityFingerprint,
+	readPaint,
+	writePaint,
+	__resetPaintCache,
+} = await import(bundlePath.href);
 await unlink(bundlePath);
 
 const TS = 1_760_000_000_000;
@@ -356,6 +364,213 @@ test("only the latest local followup gets room, including across promotion and s
 		content.style.minHeight,
 		"",
 		"a different client's turn has no local reserve",
+	);
+});
+
+for (const plan of [false, true]) {
+	test(`settled local turn to next echo: no intermediate clamp or reverse frame (plan: ${plan})`, (t) => {
+		const container = document.createElement("div");
+		document.body.appendChild(container);
+		const root = createRoot(container);
+		t.after(() => {
+			act(() => root.unmount());
+			rafQueue.length = 0;
+			container.remove();
+		});
+		let now = 0;
+		t.mock.method(performance, "now", () => now);
+		const containerRef = { current: null };
+		let send;
+		function Pane({ records, waiting }) {
+			send = useScrollToBottom(containerRef, {
+				contentKey: "followup",
+				activity: activityFingerprint(records),
+			}).scrollToBottom;
+			return element(records, { containerRef, waiting });
+		}
+		const render = (records, waiting = false, echo = false) =>
+			act(() => {
+				if (echo) send("echo");
+				root.render(h(Pane, { records, waiting }));
+			});
+		render(SHORT);
+		const region = containerRef.current;
+		const content = column(container);
+		// An 800px scrollport. The two short turns start 180px apart. Like
+		// Blink, clamp on a forced layout read, not on each individual style
+		// write: a seamless replacement of the old floor needs no correction.
+		const writes = [];
+		const clamps = [];
+		let y = 0;
+		const extent = () => {
+			const floor = content.style.minHeight;
+			const height = floor.includes("1580px")
+				? 2180
+				: floor.includes("1400px")
+					? 2000
+					: 1680;
+			if (y > height - 800) {
+				y = height - 800;
+				clamps.push(y);
+			}
+			return height;
+		};
+		Object.defineProperties(region, {
+			clientHeight: { value: 800 },
+			scrollHeight: { get: extent },
+			scrollTop: {
+				get() {
+					extent();
+					return y;
+				},
+				set(value) {
+					y = Math.min(value, extent() - 800);
+					writes.push(y);
+				},
+			},
+		});
+		const rect = window.Element.prototype.getBoundingClientRect;
+		t.mock.method(
+			window.Element.prototype,
+			"getBoundingClientRect",
+			function () {
+				extent();
+				const box = rect.call(this);
+				if (this === content) return { ...box, top: -y };
+				if (!this.hasAttribute("data-lo-transition-phase")) return box;
+				if (this.querySelector('[data-record-id="first"]'))
+					return { ...box, top: 1400 - y };
+				if (this.querySelector('[data-record-id="second"]'))
+					return { ...box, top: 1580 - y };
+				return box;
+			},
+		);
+		const first = [
+			...SHORT,
+			{ ...userRecord("first"), local: true, provisional: true },
+		];
+		render(first, true, true);
+		flushFrames(1);
+		now = 700;
+		flushFrames(1);
+		const history = [...SHORT, userRecord("first")];
+		if (plan)
+			history.push({
+				kind: "tool",
+				id: "todo",
+				ts: TS,
+				toolCallId: "todo",
+				toolName: "todo",
+				args: { op: "init", items: ["Check"] },
+				phase: "done",
+				images: [],
+			});
+		render([...history, answerRecord("answer")]);
+		if (plan) assert.ok(container.querySelector("[data-todo-progress]"));
+		assert.equal(region.scrollTop, 1200);
+		writes.length = 0;
+		clamps.length = 0;
+		const next = [...history, answerRecord("answer"), userRecord("second")];
+		render(
+			[
+				...next.slice(0, -1),
+				{ ...next.at(-1), local: true, provisional: true },
+			],
+			true,
+			true,
+		);
+		const prompt = container
+			.querySelector('[data-record-id="second"]')
+			.closest("[data-lo-transition-phase]");
+		const sample = () => {
+			assert.ok(prompt.isConnected, "confirmation retained the echo");
+			assert.ok(content.style.minHeight.includes("75%"));
+			assert.equal(
+				region.scrollHeight -
+					(prompt.getBoundingClientRect().top + region.scrollTop),
+				600,
+				"three quarters of the scrollport after the prompt",
+			);
+			return prompt.getBoundingClientRect().top;
+		};
+		const frames = [sample()];
+		for (const at of [700, 760, 820, 1000]) {
+			now = at;
+			if (at === 760) render(next, true);
+			flushFrames(1);
+			frames.push(sample());
+		}
+		assert.deepEqual(clamps, [], `writes ${writes}, frames ${frames}`);
+		assert.equal(frames[0], 380);
+		assert.ok(frames[2] < 380 && frames[2] > 200);
+		assert.equal(frames.at(-1), 200);
+		assert.deepEqual(
+			frames,
+			[...frames].sort((a, b) => b - a),
+		);
+		assert.deepEqual(
+			writes,
+			[...writes].sort((a, b) => a - b),
+		);
+		assert.ok(content.style.minHeight.includes("75%"));
+	});
+}
+
+test("a send from distant history measures its prompt before the virtual window reaches it", (t) => {
+	const history = withEarlierTurns(36);
+	const { container, containerRef, confirm, unmount } = mount(history);
+	t.after(unmount);
+	const region = containerRef.current;
+	const content = column(container);
+	Object.defineProperties(region, {
+		clientHeight: { value: 400 },
+		scrollHeight: { value: 5200 },
+	});
+	const rect = window.Element.prototype.getBoundingClientRect;
+	t.mock.method(window.Element.prototype, "getBoundingClientRect", function () {
+		const box = rect.call(this);
+		if (this === content) return { ...box, top: -region.scrollTop };
+		if (this.hasAttribute("data-lo-entry-key"))
+			return { ...box, width: 640, height: 68 };
+		if (this.hasAttribute("data-lo-transcript-entries"))
+			return { ...box, top: -region.scrollTop, height: 5000, width: 640 };
+		if (
+			this.hasAttribute("data-lo-transition-phase") &&
+			this.querySelector('[data-record-id="distant"]')
+		)
+			return { ...box, top: 5000 - region.scrollTop };
+		return box;
+	});
+	act(() => {
+		region.dispatchEvent(
+			new window.WheelEvent("wheel", { deltaY: -4000, bubbles: true }),
+		);
+		region.scrollTop = 100;
+		region.dispatchEvent(new window.Event("scroll"));
+	});
+	flushFrames();
+	assert.equal(
+		region.dataset.loDomWindow,
+		"on",
+		region.dataset.loDomWindowReason,
+	);
+	assert.equal(container.querySelector('[data-record-id="answer:1"]'), null);
+	const prompt = userRecord("distant");
+	confirm({ waiting: true }, [
+		...history,
+		{ ...prompt, local: true, provisional: true },
+	]);
+	assert.ok(
+		content.style.minHeight.includes("5000px"),
+		content.style.minHeight,
+	);
+	confirm({}, [...history, prompt, answerRecord("confirmed")]);
+	assert.ok(content.style.minHeight.includes("5000px"));
+	assert.equal(container.querySelector('[data-record-id="answer:1"]'), null);
+	assert.equal(
+		region.scrollTop,
+		100,
+		"the measurement itself doesn't move a reader",
 	);
 });
 

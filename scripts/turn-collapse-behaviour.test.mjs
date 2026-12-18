@@ -179,6 +179,7 @@ const bundle = await build({
 			/* The gap tiers as VALUES, so the report's spacing asserts against the shipped table rather than a retyped class. */
 			'export { GAP } from "./src/renderer/src/features/chat/canonical/transcript-rows";',
 			'export { projectTurnTodos } from "./src/renderer/src/features/chat/canonical/inline-todo-model";',
+			'export { useInlineTodos } from "./src/renderer/src/features/chat/canonical/inline-todos";',
 			/* The walk's bound and plan counter, so the assertions below name the shipped module. */
 			'export { ALIGN_WALK_MAX_PAGES, dbgCollapsePlanCalls } from "./src/renderer/src/features/chat/canonical/turn-collapse-model";',
 			'export { deriveWorkingLine, ownerInFlight } from "./src/renderer/src/features/chat/canonical/working-line-model";',
@@ -259,6 +260,7 @@ const {
 	writeWatchedRun,
 	GAP,
 	projectTurnTodos,
+	useInlineTodos,
 	ALIGN_WALK_MAX_PAGES,
 	dbgCollapsePlanCalls,
 	deriveWorkingLine,
@@ -2768,7 +2770,10 @@ test("inline todos: a detached reader keeps the visible line and keyboard focus 
 	const y = original.getBoundingClientRect().top;
 	assert.equal(y, 689.5);
 	await mounted.render(foot);
-	assert.notEqual(line(), original);
+	assert.ok(
+		line() === original,
+		"a handoff must not replace the focused button",
+	);
 	assert.equal(line().getBoundingClientRect().top, y);
 	assert.equal(document.activeElement, line());
 	assert.equal(line().getAttribute("aria-expanded"), "true");
@@ -2825,6 +2830,111 @@ test("inline todos: fade a live arrival once, then only new or changed tasks; pr
 	assert.equal(panel.classList.contains("lo-transcript-arrival"), false);
 	assert.equal(mounted.container.querySelector("[data-inline-todos]"), panel);
 	assert.equal(panel.querySelector(".animate-spin"), spinner);
+});
+
+test("inline todos: memoize equivalent projections but invalidate on active, reason, status and owner changes", (t) => {
+	const root = createRoot(document.createElement("div"));
+	t.after(() => act(() => root.unmount()));
+	const records = [
+		userRecord("request"),
+		todoRecord("init", { op: "init", items: ["Check", "Ship"] }),
+	];
+	let current;
+	function Probe(props) {
+		current = useInlineTodos({
+			live: true,
+			session: "first",
+			motionReady: true,
+			onPress() {},
+			spanStatus: {},
+			loadSpan() {},
+			records,
+			...props,
+		});
+		return null;
+	}
+	const read = (one, extra) => {
+		const wire = [
+			{
+				name: "Todos",
+				items: [
+					{ text: "Check", status: "pending", ...one },
+					{ text: "Ship", status: "pending" },
+				],
+			},
+		];
+		act(() => root.render(h(Probe, { wire, ...extra })));
+		return current;
+	};
+	const first = read({});
+	assert.ok(first.current);
+	assert.ok(
+		read(
+			{},
+			{ records: [...structuredClone(records), toolRecord("extra")] },
+		) === first,
+	);
+	assert.ok(read({}, { proseOnly: true }) === first);
+	const active = read({ active: true }, { proseOnly: true });
+	assert.ok(active !== first);
+	assert.equal(active.current.plan.todos[0].items[0].active, true);
+	const blocked = read({ status: "blocked", reason: "Network" });
+	assert.equal(blocked.current.plan.todos[0].items[0].status, "blocked");
+	const changed = read({ status: "blocked", reason: "Approval" });
+	assert.equal(changed.current.plan.todos[0].items[0].reason, "Approval");
+	assert.ok(
+		changed.current.host === first.current.host,
+		"one host through real status changes",
+	);
+	const switched = read({}, { session: "second", proseOnly: true });
+	assert.ok(
+		switched.current.host !== first.current.host,
+		"no cross-session reuse",
+	);
+	const sent = read({}, { records: [...records, userRecord("second")] });
+	assert.equal(sent.current, undefined);
+	assert.ok(sent.receipts.has("init"));
+});
+
+test("inline todos: live work keeps the same expanded list and running spinner through prose and new activity", async (t) => {
+	const phases = [
+		{ phase: "Prepare", items: ["Check", "Plan", "Review"] },
+		{ phase: "Release", items: ["Sign", "Verify", "Publish", "Watch"] },
+	];
+	const records = [
+		userRecord("request"),
+		todoRecord("init", { op: "init", phases }),
+		todoRecord("start", { op: "start", items: ["Check"] }),
+	];
+	const mounted = await mount(t, records, { waiting: true });
+	const panel = mounted.container.querySelector("[data-inline-todos]");
+	await click(panel.querySelector("button"));
+	const spinner = panel.querySelector(".animate-spin");
+	assert.ok(spinner);
+	const note = answerRecord("note", { streaming: true });
+	for (const suffix of [
+		[toolRecord("other")],
+		[note],
+		[{ ...note, text: `${note.text} Next.` }],
+		[answerRecord("note"), peerRecord("peer")],
+		[answerRecord("note"), toolRecord("next")],
+	]) {
+		await mounted.render([...structuredClone(records), ...suffix]);
+		const lists = mounted.container.querySelectorAll("[data-inline-todos]");
+		assert.equal(lists.length, 1);
+		assert.ok(lists[0] === panel, `list remounted on ${suffix.at(-1).id}`);
+		assert.ok(panel.querySelector(".animate-spin") === spinner);
+		assert.ok(
+			!panel.closest(".lo-transcript-arrival"),
+			"a new bar must not fade the existing plan",
+		);
+		assert.equal(planRows(panel).length, 7);
+		assert.deepEqual(todoFades(panel), []);
+	}
+	assert.ok(
+		barsOf(mounted).at(-1).classList.contains("lo-transcript-arrival"),
+		"new activity itself still fades in",
+	);
 });
 
 test("inline todos: cold history, preview toggles and repeated paused reveals stay still", async (t) => {
@@ -2918,7 +3028,10 @@ test("inline todos: latest work only, independent progress disclosure, sent foll
 	];
 	await mounted.render(records, { waiting: true });
 	assert.deepEqual(statuses(container), ["done", "done", "pending"]);
-	assert.equal(panel().nextElementSibling, barsOf(mounted).at(-1));
+	assert.equal(
+		panel().closest("[data-live-todo-slot]")?.nextElementSibling,
+		barsOf(mounted).at(-1),
+	);
 	assert.equal(
 		panel().querySelector("[data-todo-focus]").dataset.todoFocus,
 		"live",
