@@ -111,6 +111,7 @@ import {
 	profileHistoryReplacements,
 	retainAppliedProfileReplacement,
 } from "./profile-history-replacement";
+import type { ProviderFailureDetails } from "./provider-error-guidance";
 import {
 	RECORD_IMMUTABILITY_ENFORCED,
 	freezeRecordDeep,
@@ -878,6 +879,12 @@ type TranscriptPayloadRecord =
 			 * every non-incident custom row).
 			 */
 			provider: string | null;
+			/**
+			 * Structured provider-failure metadata emitted by newer cores on
+			 * `session_incident` rows (`details.provider_failure`). Absent on older
+			 * cores and every non-incident custom row.
+			 */
+			providerFailure?: ProviderFailureDetails;
 			attribution: "user" | "agent" | "system";
 	  }
 	| {
@@ -4424,6 +4431,57 @@ function withheldRecord(
 	};
 }
 
+function sameProviderFailure(
+	a: ProviderFailureDetails,
+	b: ProviderFailureDetails,
+): boolean {
+	return (
+		a.provider === b.provider &&
+		a.model_id === b.model_id &&
+		a.kind === b.kind &&
+		a.status === b.status &&
+		a.switch_model_suggested === b.switch_model_suggested
+	);
+}
+
+/**
+ * Parse additive structured `details.provider_failure` emitted by newer cores
+ * on `session_incident` rows. Returns `undefined` when absent or malformed so
+ * older cores stay 100% compatible, and preserves the prior object reference
+ * when unchanged so `shallowEqual` avoids spurious re-renders on replay.
+ */
+function parseProviderFailure(
+	value: unknown,
+	previous?: ProviderFailureDetails,
+): ProviderFailureDetails | undefined {
+	if (typeof value !== "object" || value === null || Array.isArray(value))
+		return undefined;
+	const candidate = value as Record<string, unknown>;
+	const parsed: ProviderFailureDetails = {};
+	if (typeof candidate.provider === "string" && candidate.provider.trim()) {
+		parsed.provider = candidate.provider.trim();
+	}
+	if (typeof candidate.model_id === "string" && candidate.model_id.trim()) {
+		parsed.model_id = candidate.model_id.trim();
+	}
+	if (typeof candidate.kind === "string" && candidate.kind.trim()) {
+		parsed.kind = candidate.kind.trim();
+	}
+	if (
+		typeof candidate.status === "number" &&
+		Number.isInteger(candidate.status) &&
+		candidate.status >= 100 &&
+		candidate.status <= 599
+	) {
+		parsed.status = candidate.status;
+	}
+	if (typeof candidate.switch_model_suggested === "boolean") {
+		parsed.switch_model_suggested = candidate.switch_model_suggested;
+	}
+	if (Object.keys(parsed).length === 0) return undefined;
+	return previous && sameProviderFailure(parsed, previous) ? previous : parsed;
+}
+
 function durableRecordBody(
 	entry: DesktopHistoryPage["entries"][number],
 	/**
@@ -4790,6 +4848,17 @@ function durableRecordBody(
 				? {
 						bridgeReceipt: bridgeReceiptOf(details, text),
 					}
+				: {}),
+			...(customType === "session_incident"
+				? (() => {
+						const providerFailure = parseProviderFailure(
+							details.provider_failure,
+							previous?.kind === "custom"
+								? previous.providerFailure
+								: undefined,
+						);
+						return providerFailure ? { providerFailure } : {};
+					})()
 				: {}),
 			attribution:
 				(payload.attribution as "user" | "agent" | "system") ?? "system",

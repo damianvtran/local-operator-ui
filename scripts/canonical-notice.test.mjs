@@ -1123,3 +1123,458 @@ test("timed-out ask renders bordered AskCard with questions and timed-out indica
 	);
 	dom.window.close();
 });
+
+test("writable pane shows Switch model CTA with exact button hierarchy across all switchable provider failure classes", () => {
+	const SESSION_ID = "sess-writable-cta";
+	const recovery = {
+		sessionId: SESSION_ID,
+		switchModel: () => {},
+		askFailover: () => {},
+	};
+	const renderWritable = (record, overrides = {}) => {
+		const markup = renderToStaticMarkup(
+			h(
+				MemoryRouter,
+				{},
+				h(
+					QueryClientProvider,
+					{ client: queryClient },
+					h(CanonicalTranscript, {
+						frontend: { session_id: SESSION_ID, cwd: "/demo", epoch: 1 },
+						providerRecovery: recovery,
+						transcript: { ...EMPTY_TRANSCRIPT, records: [record] },
+						gate: null,
+						waiting: false,
+						loadingOlder: false,
+						onLoadOlder: async () => true,
+						containerRef: { current: null },
+						isSmallView: false,
+						status: "live",
+						failure: null,
+						hydrated: true,
+						onReconnect: () => {},
+						...overrides,
+					}),
+				),
+			),
+		);
+		const dom = new JSDOM(`<!doctype html><body>${markup}</body>`);
+		const controls = [
+			...dom.window.document.querySelectorAll(
+				"[data-provider-actions] button, [data-provider-actions] a",
+			),
+		].map((el) => ({
+			tag: el.tagName,
+			text: el.textContent?.trim(),
+			className: el.className,
+			href: el.getAttribute("href"),
+		}));
+		const allControls = [...dom.window.document.querySelectorAll("button, a")]
+			.filter((el) => !el.hasAttribute("aria-expanded"))
+			.map((el) => ({
+				tag: el.tagName,
+				text: el.textContent?.trim(),
+				className: el.className,
+				href: el.getAttribute("href"),
+			}));
+		dom.window.close();
+		return { markup, controls, allControls };
+	};
+
+	// 1. rate-limit (429): Switch model (primary) + Ask agent about failover (tonal) + Open provider settings (ghost)
+	const rl = renderWritable(
+		incident({
+			category: "rate-limit",
+			provider: "anthropic/claude-opus-5",
+			headline: "rate limit or quota exceeded (HTTP 429)",
+			text: "[session incident (anthropic/claude-opus-5)] rate-limit: rate limit or quota exceeded (HTTP 429)",
+		}),
+	);
+	assert.deepEqual(
+		rl.controls.map((c) => c.text),
+		["Switch model", "Ask agent about failover", "Open provider settings"],
+	);
+	assert.ok(rl.controls[0].className.includes("bg-accent"));
+	assert.ok(rl.controls[2].className.includes("bg-transparent"));
+
+	// 2. quota: Switch model + Ask agent about failover + Open provider settings
+	const quotaRow = renderWritable(
+		incident({
+			category: "quota",
+			provider: "openai/gpt-5",
+			headline: "insufficient_quota: usage quota exhausted",
+			text: "[session incident (openai/gpt-5)] quota: insufficient_quota: usage quota exhausted",
+		}),
+	);
+	assert.deepEqual(
+		quotaRow.controls.map((c) => c.text),
+		["Switch model", "Ask agent about failover", "Open provider settings"],
+	);
+
+	// 3. rate-limit overload (529): Switch model ONLY (no Ask agent about failover, no settings link)
+	const overload = renderWritable(
+		incident({
+			category: "rate-limit",
+			provider: "anthropic/claude-opus-5",
+			headline:
+				"transient provider error (HTTP 529): overloaded_error: Overloaded",
+			text: "[session incident (anthropic/claude-opus-5)] rate-limit: transient provider error (HTTP 529): overloaded_error: Overloaded",
+		}),
+	);
+	assert.deepEqual(
+		overload.controls.map((c) => c.text),
+		["Switch model"],
+	);
+
+	// 4. auth (Radient): Switch model (primary) + Sign in to Radient (ghost), NO Ask agent about failover
+	const authRadient = renderWritable(
+		incident({
+			category: "auth",
+			provider: "radient/auto",
+			headline: "401 Unauthorized: Sign in to Radient to access your account",
+			text: "401 Unauthorized: Sign in to Radient to access your account",
+		}),
+	);
+	assert.deepEqual(
+		authRadient.controls.map((c) => c.text),
+		["Switch model", "Sign in to Radient"],
+	);
+	assert.ok(authRadient.controls[1].className.includes("bg-transparent"));
+
+	// 5. auth (non-Radient): Switch model + Open provider settings
+	const authOther = renderWritable(
+		incident({
+			category: "auth",
+			provider: "anthropic/claude-opus-5",
+			headline: "All OAuth credentials for provider 'anthropic' were refused.",
+			text: "All OAuth credentials for provider 'anthropic' were refused.",
+		}),
+	);
+	assert.deepEqual(
+		authOther.controls.map((c) => c.text),
+		["Switch model", "Open provider settings"],
+	);
+
+	// 6. billing (non-Radient): Switch model + Open provider settings, NO Ask agent about failover
+	const billingOther = renderWritable(
+		incident({
+			category: "billing",
+			provider: "anthropic/claude-opus-5",
+			headline: "HTTP 402: credit balance is too low",
+			text: "HTTP 402: credit balance is too low",
+		}),
+	);
+	assert.deepEqual(
+		billingOther.controls.map((c) => c.text),
+		["Switch model", "Open provider settings"],
+	);
+
+	// 7. Radient out-of-credits (filed under rate-limit): RadientCreditsGuidance leads with Switch model
+	const radient402 = renderWritable(incident(RADIENT_402));
+	assert.equal(radient402.allControls[0]?.text, "Switch model");
+	assert.ok(
+		radient402.allControls.some((c) => c.text === "Open Radient account"),
+	);
+
+	// 8. provider 5xx (attributed): Switch model ONLY
+	const provider502 = renderWritable(
+		incident({
+			category: "provider",
+			provider: "openrouter/qwen/qwen3.8-max",
+			headline: "transient provider error (HTTP 502): provider_unavailable",
+			text: "[session incident (openrouter/qwen/qwen3.8-max)] provider: transient provider error (HTTP 502): provider_unavailable",
+		}),
+	);
+	assert.deepEqual(
+		provider502.controls.map((c) => c.text),
+		["Switch model"],
+	);
+
+	// 9. network (provider-attributed) quoting "insufficient credits": Switch model ONLY, NEVER billing
+	const attributedNetwork = renderWritable(
+		incident({
+			category: "network",
+			provider: "radient/auto",
+			headline: "connection reset while relaying: insufficient credits",
+			text: "[session incident (radient/auto)] network: connection reset while relaying: insufficient credits",
+		}),
+	);
+	assert.deepEqual(
+		attributedNetwork.controls.map((c) => c.text),
+		["Switch model"],
+	);
+	assert.ok(!attributedNetwork.markup.includes("Open Radient account"));
+	assert.ok(!attributedNetwork.markup.includes("Open provider settings"));
+
+	// 10. unknown with details.provider_failure parsed through applyHistoryPage (and reference-preserved on replay)
+	const historyEntry = {
+		id: "incident-structured-pf",
+		ts: 1_760_000_000,
+		type: "message",
+		payload: {
+			kind: "custom",
+			custom_type: "session_incident",
+			details: {
+				text: "[session incident (meta/muse-ember-1.1)] unknown: provider dropped stream\nThis is why the previous turn ended.",
+				raw: "provider dropped stream",
+				provider_failure: {
+					provider: "meta",
+					model_id: "muse-ember-1.1",
+					kind: "transient",
+					status: 502,
+					switch_model_suggested: true,
+				},
+			},
+		},
+	};
+	const firstPage = applyHistoryPage(EMPTY_TRANSCRIPT, {
+		entries: [historyEntry],
+		has_more: false,
+		cursor_missing: false,
+	});
+	const replayPage = applyHistoryPage(firstPage, {
+		entries: [historyEntry],
+		has_more: false,
+		cursor_missing: false,
+	});
+	assert.deepEqual(firstPage.records[0].providerFailure, {
+		provider: "meta",
+		model_id: "muse-ember-1.1",
+		kind: "transient",
+		status: 502,
+		switch_model_suggested: true,
+	});
+	assert.equal(
+		replayPage.records[0].providerFailure,
+		firstPage.records[0].providerFailure,
+		"replayed history preserves providerFailure reference for shallowEqual",
+	);
+	const structuredUnknown = renderWritable(firstPage.records[0]);
+	assert.deepEqual(
+		structuredUnknown.controls.map((c) => c.text),
+		["Switch model"],
+	);
+
+	// 11. Read-only / child / non-live / gated panes hide Switch model while preserving safe settings links
+	for (const readOnlyOverride of [
+		{ providerRecovery: null },
+		{ providerRecovery: { ...recovery, sessionId: "different-session" } },
+		{ attachmentScope: { sessionId: SESSION_ID, childId: "subagent-1" } },
+		{ status: "unavailable" },
+	]) {
+		const roAuth = renderWritable(
+			incident({
+				category: "auth",
+				provider: "radient/auto",
+				headline: "401 Unauthorized: Sign in to Radient to access your account",
+				text: "401 Unauthorized: Sign in to Radient to access your account",
+			}),
+			readOnlyOverride,
+		);
+		assert.deepEqual(
+			roAuth.controls.map((c) => c.text),
+			["Sign in to Radient"],
+		);
+		assert.ok(
+			!roAuth.controls[0].className.includes("bg-transparent"),
+			"read-only settings link stays secondary, not ghost",
+		);
+		const roProvider = renderWritable(
+			incident({
+				category: "provider",
+				provider: "openrouter/qwen/qwen3.8-max",
+				headline: "transient provider error (HTTP 502): bad gateway",
+				text: "[session incident (openrouter/qwen/qwen3.8-max)] provider: transient provider error (HTTP 502): bad gateway",
+			}),
+			readOnlyOverride,
+		);
+		assert.deepEqual(roProvider.controls, []);
+	}
+});
+
+test("writable pane NEVER renders Switch model on excluded failure classes, non-request stops, or non-provider notices", () => {
+	const SESSION_ID = "sess-writable-negative";
+	const recovery = {
+		sessionId: SESSION_ID,
+		switchModel: () => {},
+		askFailover: () => {},
+	};
+	const excludedRecords = [
+		[
+			"mcp category",
+			incident({
+				category: "mcp",
+				provider: "anthropic/claude-opus-5",
+				headline: "MCP server 'notion': MCP authorization failed",
+				text: "MCP server 'notion': MCP authorization failed",
+			}),
+		],
+		[
+			"legacy MCP 401 filed under auth",
+			incident({
+				category: "auth",
+				provider: "anthropic/claude-opus-5",
+				headline:
+					"MCP server 'notion': MCP authorization failed; notion rejected our credentials (401)",
+				text: "MCP server 'notion': MCP authorization failed; notion rejected our credentials (401)",
+			}),
+		],
+		[
+			"context-length",
+			incident({
+				category: "context-length",
+				provider: "deepseek/deepseek-flash",
+				headline: "invalid request: prompt is too large",
+				text: "invalid request: prompt is too large",
+			}),
+		],
+		[
+			"context-limit",
+			incident({
+				category: "context-limit",
+				provider: "openai/gpt-5",
+				headline: "maximum context length exceeded",
+				text: "maximum context length exceeded",
+			}),
+		],
+		[
+			"content-filter",
+			incident({
+				category: "content-filter",
+				provider: "openai/gpt-5",
+				headline: "blocked by safety system",
+				text: "blocked by safety system",
+			}),
+		],
+		[
+			"reasoning-echo",
+			incident({
+				category: "reasoning-echo",
+				provider: "deepseek/deepseek-r1",
+				headline: "reasoning_content must be passed back",
+				text: "reasoning_content must be passed back",
+			}),
+		],
+		[
+			"request (400)",
+			incident({
+				category: "request",
+				provider: "openai/gpt-5",
+				headline: "invalid request (HTTP 400): unsupported parameter",
+				text: "invalid request (HTTP 400): unsupported parameter",
+			}),
+		],
+		[
+			"cut-off",
+			incident({
+				category: "cut-off",
+				provider: null,
+				headline: "the turn was cut off and the cause could not be determined",
+				text: "the turn was cut off and the cause could not be determined",
+			}),
+		],
+		[
+			"bare provider-less network",
+			incident({
+				category: "network",
+				provider: null,
+				headline: "connection reset while relaying: insufficient credits",
+				text: "connection reset while relaying: insufficient credits",
+			}),
+		],
+		[
+			"unknown local disk full",
+			incident({
+				category: "unknown",
+				provider: "anthropic/claude-opus-5",
+				headline: "[Errno 28] No space left on device",
+				text: "[Errno 28] No space left on device",
+			}),
+		],
+		[
+			"retired completion notice",
+			{
+				kind: "notice",
+				id: "notice-retired",
+				ts: 1_760_000_000_000,
+				complete: true,
+				level: "warning",
+				text: "Retired for an update — a turn was in flight and was cut; its earlier output is kept",
+			},
+		],
+		[
+			"compaction refusal notice",
+			{
+				kind: "notice",
+				id: "notice-compaction",
+				ts: 1_760_000_000_000,
+				level: "error",
+				copy: {
+					id: "compaction_not_run",
+					sentence: "compaction failed: HTTP 503 service unavailable",
+				},
+				text: "Context was not compacted — compaction failed: HTTP 503 service unavailable",
+			},
+		],
+		[
+			"monitor alert custom row",
+			{
+				kind: "custom",
+				id: "monitor-alert-1",
+				ts: 1_760_000_000_000,
+				customType: "monitor_prompt",
+				monitorAlert: true,
+				monitorName: "api-watch",
+				level: "info",
+				category: null,
+				provider: null,
+				headline: "HTTP 502 bad gateway on watched endpoint",
+				text: "HTTP 502 bad gateway on watched endpoint",
+				detail: null,
+				attribution: "system",
+			},
+		],
+		[
+			"informational notice quoting rate limit",
+			{
+				kind: "notice",
+				id: "notice-info",
+				ts: 1_760_000_000_000,
+				level: "info",
+				text: "rate limit or quota exceeded (HTTP 429)",
+			},
+		],
+	];
+
+	for (const [label, record] of excludedRecords) {
+		const markup = renderToStaticMarkup(
+			h(
+				MemoryRouter,
+				{},
+				h(
+					QueryClientProvider,
+					{ client: queryClient },
+					h(CanonicalTranscript, {
+						frontend: { session_id: SESSION_ID, cwd: "/demo", epoch: 1 },
+						providerRecovery: recovery,
+						transcript: { ...EMPTY_TRANSCRIPT, records: [record] },
+						gate: null,
+						waiting: false,
+						loadingOlder: false,
+						onLoadOlder: async () => true,
+						containerRef: { current: null },
+						isSmallView: false,
+						status: "live",
+						failure: null,
+						hydrated: true,
+						onReconnect: () => {},
+					}),
+				),
+			),
+		);
+		assert.ok(
+			!markup.includes("Switch model"),
+			`${label}: must NEVER show Switch model`,
+		);
+	}
+});

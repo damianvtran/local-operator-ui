@@ -31,6 +31,7 @@ const bundle = await build({
 	tsconfig: "tsconfig.web.json",
 });
 const {
+	canSwitchModelOnNotice,
 	providerErrorGuidance,
 	providerFailureClass,
 	radientOutOfCredits,
@@ -317,4 +318,484 @@ test("another category quoting the balance is still the classifier's answer", ()
 	};
 	assert.equal(radientOutOfCredits(row), false);
 	assert.equal(providerErrorGuidance(row), null);
+});
+
+test("canSwitchModelOnNotice covers every switchable provider failure class", () => {
+	const positiveCases = [
+		[
+			"rate-limit 429",
+			{
+				category: "rate-limit",
+				provider: "anthropic/claude-opus-5",
+				text: "HTTP 429: too many requests",
+			},
+		],
+		[
+			"rate-limit overloaded 529",
+			{
+				category: "rate-limit",
+				provider: "anthropic/claude-opus-5",
+				text: "transient provider error (HTTP 529): overloaded_error: Overloaded",
+			},
+		],
+		[
+			"rate-limit capacity 503",
+			{
+				category: "rate-limit",
+				provider: "openai/gpt-5",
+				text: "HTTP 503: service is at capacity.",
+			},
+		],
+		[
+			"quota explicit category",
+			{
+				category: "quota",
+				provider: "openai/gpt-5",
+				text: "insufficient_quota: usage quota exhausted",
+			},
+		],
+		[
+			"billing non-Radient",
+			{
+				category: "billing",
+				provider: "anthropic/claude-opus-5",
+				text: "402 payment required: credit balance is too low",
+			},
+		],
+		[
+			"billing Radient 402 filed under rate-limit",
+			{
+				category: "rate-limit",
+				provider: "radient/auto",
+				text: `[session incident (radient/auto)] rate-limit: ${RELAYED_402}`,
+				headline: RELAYED_402,
+			},
+		],
+		[
+			"auth Radient",
+			{
+				category: "auth",
+				provider: "radient/auto",
+				text: "401 Unauthorized: Sign in to Radient to access your account",
+			},
+		],
+		[
+			"auth non-Radient",
+			{
+				category: "auth",
+				provider: "openai/gpt-5",
+				text: "403 Forbidden: invalid API key",
+			},
+		],
+		[
+			"provider 5xx with row.provider attribution",
+			{
+				category: "provider",
+				provider: "openrouter/qwen/qwen3.8-max",
+				text: "502 Bad Gateway: upstream service unavailable",
+			},
+		],
+		[
+			"provider 5xx with details.provider_failure attribution",
+			{
+				category: "provider",
+				provider: null,
+				text: "503 Service Unavailable",
+				providerFailure: {
+					provider: "openai",
+					model_id: "gpt-5",
+					kind: "transient",
+					status: 503,
+				},
+			},
+		],
+		[
+			"provider 5xx with rendered provider-error label",
+			{
+				category: "provider",
+				provider: null,
+				text: "transient provider error (HTTP 502): bad gateway",
+			},
+		],
+		[
+			"network timeout with row.provider attribution",
+			{
+				category: "network",
+				provider: "anthropic/claude-opus-4-8",
+				text: "provider timeout: ReadTimeout: stream stalled: no data for 180s",
+			},
+		],
+		[
+			"network connection reset with incident head attribution",
+			{
+				category: "network",
+				provider: null,
+				text: "[session incident (radient/auto)] network: connection reset while relaying: insufficient credits",
+			},
+		],
+		[
+			"network with details.provider_failure attribution",
+			{
+				category: "network",
+				provider: null,
+				text: "ECONNREFUSED",
+				providerFailure: {
+					provider: "ollama",
+					model_id: "llama3",
+					kind: "network",
+				},
+			},
+		],
+		[
+			"network with rendered provider timeout label",
+			{
+				category: "network",
+				provider: null,
+				text: "provider timeout: ReadTimeout",
+			},
+		],
+		[
+			"unknown with details.provider_failure switchable kind",
+			{
+				category: "unknown",
+				provider: null,
+				text: "Provider refused the completion",
+				providerFailure: {
+					provider: "meta",
+					model_id: "muse-ember-1.1",
+					kind: "transient",
+					status: 502,
+				},
+			},
+		],
+		[
+			"unknown with details.provider_failure switch_model_suggested",
+			{
+				category: "unknown",
+				provider: null,
+				text: "Unclassified model failure",
+				providerFailure: {
+					kind: "unknown",
+					switch_model_suggested: true,
+				},
+			},
+		],
+		[
+			"unknown with rendered transient provider error and provider attribution",
+			{
+				category: "unknown",
+				provider: "anthropic/claude-opus-5",
+				text: "transient provider error: ReadError",
+			},
+		],
+		[
+			"unknown with rendered provider timeout and incident head attribution",
+			{
+				category: "unknown",
+				provider: null,
+				text: "[session incident (anthropic/claude-opus-5)] unknown: provider timeout: ReadTimeout",
+			},
+		],
+		[
+			"unknown with Failover exhausted label",
+			{
+				category: "unknown",
+				provider: null,
+				text: "Failover exhausted for 'anthropic/claude-opus-5'",
+			},
+		],
+		[
+			"unknown with No API key configured label",
+			{
+				category: "unknown",
+				provider: null,
+				text: "No API key configured for provider 'openai'",
+			},
+		],
+		[
+			"uncategorized notice with Sign in to Radient",
+			{
+				category: null,
+				provider: null,
+				text: "Sign in to Radient to access your account",
+			},
+		],
+		[
+			"uncategorized notice with insufficient credits",
+			{
+				category: null,
+				provider: null,
+				text: "The provider refused: insufficient credits.",
+			},
+		],
+	];
+
+	for (const [label, row] of positiveCases) {
+		assert.equal(canSwitchModelOnNotice(row), true, label);
+	}
+	// Explicit quota category also classifies as quota for guidance + failover CTA.
+	assert.equal(
+		providerFailureClass({
+			category: "quota",
+			provider: "openai/gpt-5",
+			text: "insufficient_quota",
+		}),
+		"quota",
+	);
+	// A provider-attributed network incident quoting insufficient credits stays
+	// switchable without ever being reclassified into Radient billing.
+	const networkQuotingCredits = {
+		category: "network",
+		provider: "radient/auto",
+		headline: "connection reset while relaying: insufficient credits",
+		text: "connection reset while relaying: insufficient credits",
+	};
+	assert.equal(canSwitchModelOnNotice(networkQuotingCredits), true);
+	assert.equal(radientOutOfCredits(networkQuotingCredits), false);
+	assert.equal(providerErrorGuidance(networkQuotingCredits), null);
+});
+
+test("canSwitchModelOnNotice excludes non-request stops, MCP, context/request/content errors, and unattributed prose", () => {
+	const negativeCases = [
+		[
+			"interrupted category",
+			{
+				category: "interrupted",
+				provider: "anthropic/claude-opus-5",
+				text: "Interrupted",
+			},
+		],
+		[
+			"cancelled category",
+			{
+				category: "cancelled",
+				provider: "anthropic/claude-opus-5",
+				text: "Turn cancelled",
+			},
+		],
+		[
+			"aborted category",
+			{
+				category: "aborted",
+				provider: "anthropic/claude-opus-5",
+				text: "Aborted",
+			},
+		],
+		[
+			"runtime-retired category",
+			{ category: "runtime-retired", text: "Retired for an update" },
+		],
+		[
+			"runtime-shutdown category",
+			{ category: "runtime-shutdown", text: "Runtime shutting down" },
+		],
+		[
+			"runtime-overdue category",
+			{ category: "runtime-overdue", text: "Runtime overdue" },
+		],
+		[
+			"cut-off category",
+			{
+				category: "cut-off",
+				text: "the turn was cut off and the cause could not be determined",
+			},
+		],
+		[
+			"disposed category",
+			{ category: "disposed", text: "Completed — runtime retired/disposed" },
+		],
+		[
+			"owner-lost category",
+			{ category: "owner-lost", text: "Owner process lost" },
+		],
+		[
+			"mcp category",
+			{
+				category: "mcp",
+				provider: "anthropic/claude-opus-5",
+				text: "MCP server 'notion': MCP authorization failed",
+			},
+		],
+		[
+			"legacy MCP authorization filed under auth",
+			{
+				category: "auth",
+				provider: "anthropic/claude-opus-5",
+				text: "MCP server 'notion': MCP authorization failed; notion rejected our credentials (401)",
+			},
+		],
+		[
+			"context-length category",
+			{
+				category: "context-length",
+				provider: "deepseek/deepseek-flash",
+				text: "invalid request: prompt is too large",
+			},
+		],
+		[
+			"context-limit category",
+			{
+				category: "context-limit",
+				provider: "openai/gpt-5",
+				text: "maximum context length exceeded",
+			},
+		],
+		[
+			"content-filter category",
+			{
+				category: "content-filter",
+				provider: "openai/gpt-5",
+				text: "blocked by safety system",
+			},
+		],
+		[
+			"reasoning-echo category",
+			{
+				category: "reasoning-echo",
+				provider: "deepseek/deepseek-r1",
+				text: "reasoning_content must be passed back",
+			},
+		],
+		[
+			"request category (400)",
+			{
+				category: "request",
+				provider: "openai/gpt-5",
+				text: "invalid request (HTTP 400): unsupported parameter",
+			},
+		],
+		[
+			"unknown invalid request (400)",
+			{
+				category: "unknown",
+				provider: "openai/gpt-5",
+				text: "invalid request (HTTP 400): bad schema",
+			},
+		],
+		[
+			"unknown with non-switchable provider_failure kind request",
+			{
+				category: "unknown",
+				provider: "openai/gpt-5",
+				text: "provider refused parameter",
+				providerFailure: {
+					provider: "openai",
+					model_id: "gpt-5",
+					kind: "request",
+					status: 400,
+				},
+			},
+		],
+		[
+			"unknown with non-switchable provider_failure kind aborted",
+			{
+				category: "unknown",
+				provider: "openai/gpt-5",
+				text: "stream aborted",
+				providerFailure: {
+					provider: "openai",
+					model_id: "gpt-5",
+					kind: "aborted",
+				},
+			},
+		],
+		[
+			"explicit switch_model_suggested false opt-out",
+			{
+				category: "provider",
+				provider: "openai/gpt-5",
+				text: "transient provider error (HTTP 502)",
+				providerFailure: {
+					provider: "openai",
+					model_id: "gpt-5",
+					kind: "transient",
+					switch_model_suggested: false,
+				},
+			},
+		],
+		[
+			"bare provider-less provider category",
+			{
+				category: "provider",
+				provider: null,
+				text: "internal server error",
+			},
+		],
+		[
+			"bare provider-less network notice",
+			{
+				category: "network",
+				provider: null,
+				text: "connection reset while relaying: insufficient credits",
+			},
+		],
+		[
+			"bare provider-less network timeout",
+			{
+				category: "network",
+				provider: null,
+				text: "Connection timed out",
+			},
+		],
+		[
+			"unknown without provider_failure or rendered label (disk full)",
+			{
+				category: "unknown",
+				provider: "anthropic/claude-opus-5",
+				text: "[Errno 28] No space left on device",
+			},
+		],
+		[
+			"unknown without provider_failure or rendered label (unclassified envelope)",
+			{
+				category: "unknown",
+				provider: "anthropic/claude-opus-5",
+				text: "provider returned an unclassified error envelope",
+			},
+		],
+		[
+			"unknown with rendered label but no provider/model attribution",
+			{
+				category: "unknown",
+				provider: null,
+				text: "transient provider error: ReadError",
+			},
+		],
+		[
+			"local disk quota filed under rate-limit",
+			{
+				category: "rate-limit",
+				provider: null,
+				text: "OSError: [Errno 122] Disk quota exceeded",
+			},
+		],
+		[
+			"compaction failure notice",
+			{
+				category: null,
+				provider: null,
+				text: "Compaction failed: upstream 503",
+			},
+		],
+		[
+			"unrelated prose mentioning server error",
+			{
+				category: null,
+				provider: null,
+				text: "The Flask server error happened during tests.",
+			},
+		],
+		[
+			"retired update notice text",
+			{
+				category: null,
+				provider: null,
+				text: "Retired for an update — a turn was in flight and was cut; its earlier output is kept",
+			},
+		],
+	];
+
+	for (const [label, row] of negativeCases) {
+		assert.equal(canSwitchModelOnNotice(row), false, label);
+	}
 });

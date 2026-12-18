@@ -103,6 +103,19 @@ const QUOTA_VERDICT =
 const PROVIDER_CONTEXT = /\b(?:model|provider|API|tokens?)\b/i;
 
 /**
+ * Structured failure metadata emitted by core on a `session_incident` when
+ * available (`details.provider_failure`). Older cores omit it completely, and
+ * callers always treat every field as optional.
+ */
+export type ProviderFailureDetails = {
+	provider?: string;
+	model_id?: string;
+	kind?: string;
+	status?: number;
+	switch_model_suggested?: boolean;
+};
+
+/**
  * The markers that say a RADIENT failure is the balance. "insufficient
  * credits" is the 402 body; "HTTP 402" is the status the runtime prefixes onto
  * a relayed refusal whose body was dropped. Both are tied to a Radient-named
@@ -111,11 +124,97 @@ const PROVIDER_CONTEXT = /\b(?:model|provider|API|tokens?)\b/i;
  */
 const RADIENT_BALANCE_TEXTS = [/insufficient credits/i, /\bHTTP 402\b/i];
 
+/** Categories that are never model-switchable failures (stops, local/MCP/request/context/safety). */
+const NON_SWITCHABLE_CATEGORIES = new Set([
+	"mcp",
+	"context-length",
+	"context-limit",
+	"content-filter",
+	"reasoning-echo",
+	"request",
+	"cut-off",
+	"aborted",
+	"cancelled",
+	"interrupted",
+	"runtime-retired",
+	"runtime-shutdown",
+	"runtime-overdue",
+	"disposed",
+	"owner-lost",
+]);
+
+/** Structured `details.provider_failure.kind` values that represent switchable provider failures. */
+const SWITCHABLE_FAILURE_KINDS = new Set([
+	"rate-limit",
+	"quota",
+	"billing",
+	"auth",
+	"provider",
+	"network",
+	"timeout",
+	"transient",
+]);
+
+/** Structured `details.provider_failure.kind` values that are explicitly non-switchable. */
+const NON_SWITCHABLE_FAILURE_KINDS = new Set([
+	"request",
+	"aborted",
+	"cancelled",
+	"interrupted",
+	"context-length",
+	"context-limit",
+	"content-filter",
+	"reasoning-echo",
+	"mcp",
+	"cut-off",
+]);
+
+const INCIDENT_HEAD_PREFIX =
+	/^\[session incident(?:\s*\([^)]*\))?\]\s*[^:\n]{1,40}:\s*/i;
+const INCIDENT_HEAD_WITH_PROVIDER = /^\[session incident\s*\([^)\s][^)]*\)\]/i;
+const MCP_FAILURE =
+	/^(?:mcp server\b|mcp authorization\b)|\bmcp authorization failed\b/i;
+const INVALID_REQUEST =
+	/^(?:invalid request\b|bad request\b)|\bHTTP 400\b|\binvalid_request_error\b/i;
+const NON_REQUEST_STOP =
+	/^(?:interrupted|aborted|cancelled|canceled|retired for an update|completed — runtime retired\/disposed|the turn was cut off)\b|\b(?:runtime-retired|runtime-shutdown|runtime-overdue|owner-lost)\b/i;
+const CONTEXT_OVERFLOW =
+	/\b(?:context length|context window|maximum context|prompt is too long|request too large|request was too large|input too large|input was too large|payload too large|request_too_large|too many (?:input )?tokens)\b/i;
+const CONTENT_FILTER_OR_ECHO =
+	/\b(?:content policy|content filter|safety system)\b|\breasoning_content\b.*\bmust be passed back\b/i;
+const COMPACTION_NOTICE =
+	/^(?:context compaction|compaction (?:failed|refused|did not run)|nothing to compact)\b/i;
+const PROVIDER_SERVER_ERROR =
+	/\b(?:HTTP 5\d\d|bad gateway|service unavailable|gateway timeout|internal server error|upstream\b|overloaded(?:_error)?|at capacity)\b/i;
+
+/**
+ * Rendered provider-failure labels from core (`ProviderError.__str__`).
+ * Anchored to the start of the failure cause so ordinary prose mentioning the
+ * words is never decorated.
+ */
+const RENDERED_PROVIDER_ERROR_LABEL =
+	/^(?:transient provider error|provider timeout)(?:\s*\(HTTP \d{3}\))?(?::|\s|$)/i;
+const SELF_ATTRIBUTED_PROVIDER_LABEL =
+	/\b(?:failover exhausted for ['"][^'"]+['"]|no api key configured for provider ['"][^'"]+['"])/i;
+
 type FailureClass = "sign-in" | "billing" | "quota" | "rate-limit";
 
 /** Whether the row's head names Radient as the provider that failed. */
 function namesRadient(provider: string | null | undefined): boolean {
 	return (provider ?? "").split("/")[0]?.trim().toLowerCase() === "radient";
+}
+
+function failureCause(row: ProviderFailure): string {
+	if (row.headline !== undefined) return row.headline.trim();
+	const firstLine = row.text.split("\n", 1)[0].trim();
+	return firstLine.replace(INCIDENT_HEAD_PREFIX, "").trim();
+}
+
+function hasProviderAttribution(row: ProviderFailure): boolean {
+	if (row.provider?.trim()) return true;
+	const pf = row.providerFailure;
+	if (pf && (pf.provider?.trim() || pf.model_id?.trim())) return true;
+	return INCIDENT_HEAD_WITH_PROVIDER.test(row.text);
 }
 
 /**
@@ -131,8 +230,13 @@ export function radientOutOfCredits(row: {
 	text: string;
 	category?: string | null;
 	provider?: string | null;
+	providerFailure?: ProviderFailureDetails | null;
 }): boolean {
-	if (!namesRadient(row.provider)) return false;
+	if (
+		!namesRadient(row.provider) &&
+		!namesRadient(row.providerFailure?.provider)
+	)
+		return false;
 	if (row.category === "billing") return true;
 	const open =
 		row.category == null ||
@@ -197,6 +301,8 @@ export type ProviderFailure = {
 	category?: string | null;
 	/** The `provider/model` an incident's head names, when it names one. */
 	provider?: string | null;
+	/** Optional structured failure evidence carried on `session_incident` details. */
+	providerFailure?: ProviderFailureDetails | null;
 };
 
 /** One classifier for the explanation, the settings link and in-chat recovery.
@@ -206,11 +312,13 @@ export function providerFailureClass(
 ): FailureClass | null {
 	if (row.category === "auth") return "sign-in";
 	if (row.category === "billing" || radientOutOfCredits(row)) return "billing";
+	const cause = row.headline ?? row.text.split("\n", 1)[0];
+	if (row.category === "quota")
+		return !HTTP_429.test(cause) && LOCAL_QUOTA.test(cause) ? null : "quota";
 	const typedLimit = row.category === "rate-limit";
 	if (row.category != null && row.category !== "unknown" && !typedLimit)
 		return null;
 
-	const cause = row.headline ?? row.text.split("\n", 1)[0];
 	if (!typedLimit) {
 		if (RADIENT_SIGN_IN.test(cause)) return "sign-in";
 		if (BILLING_TEXTS.some((pattern) => pattern.test(cause))) return "billing";
@@ -232,13 +340,93 @@ export function providerFailureClass(
 	return typedLimit ? "rate-limit" : null;
 }
 
+/**
+ * Whether a failure notice represents a provider/model failure where switching
+ * the chat session's model is a helpful recovery action (when the pane itself
+ * is writable).
+ *
+ * Deliberately decoupled from `providerErrorGuidance`: an upstream 502 or a
+ * provider-attributed timeout warrants offering `Switch model` even when no
+ * settings destination applies, while non-request stops, MCP auth failures,
+ * context overflows, invalid requests, compaction notices, and unattributed
+ * network/prose errors must never render a model-switch CTA.
+ */
+export function canSwitchModelOnNotice(row: ProviderFailure): boolean {
+	const category = row.category?.trim().toLowerCase() || null;
+	const cause = failureCause(row);
+	const pf = row.providerFailure ?? null;
+	const pfKind = pf?.kind?.trim().toLowerCase() || null;
+
+	// Explicit non-switchable categories and structured opt-outs always win.
+	if (category && NON_SWITCHABLE_CATEGORIES.has(category)) return false;
+	if (pf?.switch_model_suggested === false) return false;
+	if (pfKind && NON_SWITCHABLE_FAILURE_KINDS.has(pfKind)) return false;
+
+	// Guard against misfiled non-switchable failures (e.g., an MCP 401 filed
+	// under `auth`, a local disk quota filed under `rate-limit`, or a stop /
+	// compaction notice).
+	if (MCP_FAILURE.test(cause)) return false;
+	if (NON_REQUEST_STOP.test(cause)) return false;
+	if (COMPACTION_NOTICE.test(cause)) return false;
+	if (!HTTP_429.test(cause) && LOCAL_QUOTA.test(cause)) return false;
+
+	// Structured provider account/limit categories always support switching model.
+	if (
+		category === "rate-limit" ||
+		category === "quota" ||
+		category === "billing" ||
+		category === "auth"
+	) {
+		return true;
+	}
+
+	const attributed = hasProviderAttribution(row);
+	const renderedLabel = RENDERED_PROVIDER_ERROR_LABEL.test(cause);
+	const selfAttributedLabel = SELF_ATTRIBUTED_PROVIDER_LABEL.test(cause);
+	const structuredSwitchable =
+		pf?.switch_model_suggested === true ||
+		(pfKind !== null && SWITCHABLE_FAILURE_KINDS.has(pfKind));
+
+	// Server-side provider outages and network/timeout failures require
+	// provider/model attribution (or a rendered provider-failure label /
+	// structured provider_failure) so bare network or prose notices stay clean.
+	if (category === "provider" || category === "network") {
+		return (
+			attributed || renderedLabel || selfAttributedLabel || structuredSwitchable
+		);
+	}
+
+	// Any other known category outside the switchable set is excluded.
+	if (category !== null && category !== "unknown") return false;
+
+	// `unknown` or uncategorized notice: reject non-switchable request/content
+	// failures before applying structured metadata or narrow text fallbacks.
+	if (
+		INVALID_REQUEST.test(cause) ||
+		CONTEXT_OVERFLOW.test(cause) ||
+		CONTENT_FILTER_OR_ECHO.test(cause)
+	) {
+		return false;
+	}
+
+	if (structuredSwitchable) return true;
+	if (providerFailureClass(row) !== null) return true;
+	if (selfAttributedLabel) return true;
+	if (renderedLabel && attributed) return true;
+	if (attributed && PROVIDER_SERVER_ERROR.test(cause)) return true;
+
+	return false;
+}
+
 export function providerErrorGuidance(
 	row: ProviderFailure,
 ): ProviderErrorAction | null {
 	const failure = providerFailureClass(row);
 	if (failure === null) return null;
 	const radientNamed =
-		namesRadient(row.provider) || RADIENT_SIGN_IN.test(row.text);
+		namesRadient(row.provider) ||
+		namesRadient(row.providerFailure?.provider) ||
+		RADIENT_SIGN_IN.test(row.text);
 	/*
 	 * "Sign in to Radient" is only true when the failure is Radient's; every
 	 * other sign-in failure (an OAuth provider that refused its refresh token,

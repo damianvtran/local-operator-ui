@@ -3854,36 +3854,53 @@ test("quota actions require a matching writable pane; errors open once, ordinary
 	assert.ok(container.textContent.includes("HTTP 429"));
 	assert.ok(!container.querySelector("[data-provider-actions]"));
 
-	// Core categorizes overload as a rate limit too, and may mention quota
-	// in the recovery hint. Neither that hint nor disk exhaustion is evidence
-	// for switching the chat model. Keep the actual cause visible instead.
-	const failure = (category, raw, hint) =>
+	// Core categorizes overload as a rate limit too, and may mention quota in
+	// the recovery hint. Keep the actual cause visible (never claim a usage
+	// limit or offer "Ask agent about failover"), while letting a writable pane
+	// switch models on provider overload — and never on local disk compaction.
+	const failure = (category, raw, hint, providerHead = "demo/model-a") =>
 		entry(`incident-${category}`, {
 			kind: "custom",
 			custom_type: "session_incident",
 			details: {
 				raw,
-				text: `[session incident (demo/model-a)] ${category}: ${raw}\n${hint}`,
+				text: `[session incident${providerHead ? ` (${providerHead})` : ""}] ${category}: ${raw}\n${hint}`,
 			},
 		});
 	for (const cause of [
 		"HTTP 529: overloaded_error: Overloaded",
 		"HTTP 503: service is at capacity. Try again shortly.",
-		"compaction failed: OSError: [Errno 122] Disk quota exceeded",
 	]) {
-		const row = cause.startsWith("compaction")
-			? entry("compaction", {
-					kind: "custom",
-					custom_type: "compaction_refused",
-					details: { detail: cause },
-				})
-			: failure("rate-limit", cause, "Check the provider quota.");
-		await render(scene(row));
+		await render(
+			scene(failure("rate-limit", cause, "Check the provider quota.")),
+		);
 		assert.ok(container.textContent.includes(cause), container.textContent);
 		assert.ok(!container.textContent.includes("usage limit"));
 		assert.ok(!container.textContent.includes("provider limit reached"));
-		assert.ok(!container.querySelector("[data-provider-actions]"));
+		const actions = container.querySelector("[data-provider-actions]");
+		assert.ok(actions, "overload offers Switch model on a writable pane");
+		const actionButtons = actions.querySelectorAll("button");
+		assert.equal(actionButtons.length, 1);
+		assert.equal(actionButtons[0].textContent, "Switch model");
+		assert.equal(actions.querySelector("a"), null);
 	}
+	const compactionRow = entry("compaction", {
+		kind: "custom",
+		custom_type: "compaction_refused",
+		details: {
+			detail: "compaction failed: OSError: [Errno 122] Disk quota exceeded",
+		},
+	});
+	await render(scene(compactionRow));
+	assert.ok(
+		container.textContent.includes(
+			"compaction failed: OSError: [Errno 122] Disk quota exceeded",
+		),
+		container.textContent,
+	);
+	assert.ok(!container.textContent.includes("usage limit"));
+	assert.ok(!container.textContent.includes("provider limit reached"));
+	assert.ok(!container.querySelector("[data-provider-actions]"));
 	await render(
 		scene(
 			failure(
@@ -3934,7 +3951,34 @@ test("quota actions require a matching writable pane; errors open once, ordinary
 		),
 	);
 	assert.ok(container.textContent.includes("Try sending the message again."));
-	assert.ok(!container.querySelector("[data-provider-actions]"));
+	const attributedNetworkActions = container.querySelector(
+		"[data-provider-actions]",
+	);
+	assert.ok(
+		attributedNetworkActions,
+		"provider-attributed network incident offers Switch model on a writable pane",
+	);
+	assert.equal(attributedNetworkActions.querySelectorAll("button").length, 1);
+	assert.equal(
+		attributedNetworkActions.querySelector("button")?.textContent,
+		"Switch model",
+	);
+	assert.equal(attributedNetworkActions.querySelector("a"), null);
+
+	await render(
+		scene(
+			failure(
+				"network",
+				"The connection closed.",
+				"Try sending the message again.",
+				"",
+			),
+		),
+	);
+	assert.ok(
+		!container.querySelector("[data-provider-actions]"),
+		"provider-less network incident stays without Switch model",
+	);
 });
 
 test("22. Expanding a TurnSummary keeps every receipt quiet and provides its details directly", async (t) => {

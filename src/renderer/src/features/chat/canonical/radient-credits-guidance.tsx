@@ -34,14 +34,20 @@ import { useDesktopCapabilities } from "@shared/api/local-operator/desktop-hooks
 import { Button } from "@shared/components/ui";
 import { useRadientPricesQuery } from "@shared/hooks/use-radient-prices-query";
 import { useRadientUserQuery } from "@shared/hooks/use-radient-user-query";
+import { t } from "@shared/i18n";
+import { useI18nLocale } from "@shared/i18n/use-locale";
 import {
 	openConsolePage,
 	outOfCreditsGuidance,
 } from "@shared/utils/radient-account-copy";
 import { Info } from "lucide-react";
-import type { FC } from "react";
+import { type FC, useContext } from "react";
 import { SettingsAwareLink } from "../../settings/components/settings-aware-link";
 import type { ProviderErrorAction } from "./provider-error-guidance";
+import {
+	PROVIDER_ACTION_CLASS,
+	ProviderRecoveryContext,
+} from "./provider-recovery";
 
 /** How fresh the account read must be when a refusal row is on screen. */
 const GUIDANCE_STALE_MS = 5 * 1000;
@@ -50,6 +56,8 @@ export const RadientCreditsGuidance: FC<{
 	/** The account-section action the row already earns; kept beside the console one. */
 	action: ProviderErrorAction;
 }> = ({ action }) => {
+	useI18nLocale();
+	const recovery = useContext(ProviderRecoveryContext);
 	const { user, accountRead } = useRadientUserQuery({
 		staleTime: GUIDANCE_STALE_MS,
 		retryOnMount: false,
@@ -80,6 +88,16 @@ export const RadientCreditsGuidance: FC<{
 				accountRead === "ready" ? user?.verification : undefined,
 				prices?.default_new_credits,
 			);
+	/*
+	 * Keep the writable action row capped at 3 buttons: when the account state is
+	 * unreadable (`unknown`), `outOfCreditsGuidance` carries both console links
+	 * (verify + top up), which alongside Switch model and Open Radient account
+	 * would paint 4 buttons. Drop the speculative console pair on writable panes
+	 * so Switch model (primary) + Open Radient account (ghost) stay crisp, while
+	 * read-only panes keep both conditional console links unchanged.
+	 */
+	const consoleLinks =
+		recovery && guidance?.state === "unknown" ? [] : (guidance?.links ?? []);
 	return (
 		<div className="mt-1 flex flex-col items-start gap-2 ps-6">
 			{guidance ? (
@@ -100,10 +118,23 @@ export const RadientCreditsGuidance: FC<{
 					</div>
 				</div>
 			) : null}
-			<div className="flex flex-wrap items-center gap-2">
-				{guidance?.links.map((link) => (
+			<div className="flex min-w-0 flex-wrap items-center gap-2">
+				{recovery ? (
+					<Button
+						type="button"
+						className={PROVIDER_ACTION_CLASS}
+						variant="primary"
+						size="sm"
+						onClick={(event) => recovery.switchModel(event.currentTarget)}
+					>
+						{t("ui.chat.header.session_model_switch")}
+					</Button>
+				) : null}
+				{consoleLinks.map((link) => (
 					<Button
 						key={link.url}
+						type="button"
+						className={PROVIDER_ACTION_CLASS}
 						variant="secondary"
 						size="sm"
 						onClick={() => openConsolePage(link.url)}
@@ -111,7 +142,12 @@ export const RadientCreditsGuidance: FC<{
 						{link.label}
 					</Button>
 				))}
-				<Button variant="ghost" size="sm" asChild>
+				<Button
+					className={PROVIDER_ACTION_CLASS}
+					variant="ghost"
+					size="sm"
+					asChild
+				>
 					<SettingsAwareLink to={action.to}>{action.label}</SettingsAwareLink>
 				</Button>
 			</div>

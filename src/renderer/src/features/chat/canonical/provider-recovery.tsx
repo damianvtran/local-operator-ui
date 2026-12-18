@@ -57,48 +57,55 @@ export function providerRecoveryForPane({
 	};
 }
 
-const ACTION =
+export const PROVIDER_ACTION_CLASS =
 	"h-auto min-h-8 max-w-full whitespace-normal break-words py-1.5 text-start";
 
 /** Recovery is adjacent to, never inside, the details button. */
 export function ProviderActions({
 	action,
 	quota,
-}: { action?: ProviderErrorAction | null; quota: boolean }) {
+	switchModel = quota,
+}: {
+	action?: ProviderErrorAction | null;
+	quota: boolean;
+	switchModel?: boolean;
+}) {
 	useI18nLocale();
 	const recovery = useContext(ProviderRecoveryContext);
-	if (!action && !(quota && recovery)) return null;
+	const showSwitch = Boolean(switchModel && recovery);
+	const showAskFailover = Boolean(showSwitch && quota);
+	if (!action && !showSwitch) return null;
 	return (
 		<div
 			className="mt-1 flex min-w-0 flex-wrap items-center gap-2"
 			data-provider-actions=""
 		>
-			{quota && recovery ? (
-				<>
-					<Button
-						type="button"
-						className={ACTION}
-						variant="primary"
-						size="sm"
-						onClick={(event) => recovery.switchModel(event.currentTarget)}
-					>
-						{t("ui.chat.header.session_model_switch")}
-					</Button>
-					<Button
-						type="button"
-						className={ACTION}
-						variant="tonal"
-						size="sm"
-						onClick={recovery.askFailover}
-					>
-						{t("ui.chat.canonical.notice.ask_failover")}
-					</Button>
-				</>
+			{showSwitch && recovery ? (
+				<Button
+					type="button"
+					className={PROVIDER_ACTION_CLASS}
+					variant="primary"
+					size="sm"
+					onClick={(event) => recovery.switchModel(event.currentTarget)}
+				>
+					{t("ui.chat.header.session_model_switch")}
+				</Button>
+			) : null}
+			{showAskFailover && recovery ? (
+				<Button
+					type="button"
+					className={PROVIDER_ACTION_CLASS}
+					variant="tonal"
+					size="sm"
+					onClick={recovery.askFailover}
+				>
+					{t("ui.chat.canonical.notice.ask_failover")}
+				</Button>
 			) : null}
 			{action ? (
 				<Button
-					className={ACTION}
-					variant={quota && recovery ? "ghost" : "secondary"}
+					className={PROVIDER_ACTION_CLASS}
+					variant={showSwitch ? "ghost" : "secondary"}
 					size="sm"
 					asChild
 				>
