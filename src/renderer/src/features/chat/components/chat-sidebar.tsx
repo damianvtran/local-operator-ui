@@ -362,6 +362,10 @@ import {
 	unreadMarkKind,
 } from "../mark-all-read";
 import { readAckCopy, readAckNoticeSentence } from "../read-ack-notice";
+import {
+	SIDEBAR_ROW_BOX_STYLE,
+	SIDEBAR_ROW_STYLE,
+} from "../sidebar-appearance";
 import { catalogueGate, cataloguePlaceholder } from "../sidebar-catalogue-gate";
 import {
 	catalogueTailView,
@@ -446,8 +450,7 @@ type Props = {
 	) => void;
 	onStageDraft: (target?: ChatTarget, fresh?: boolean) => void;
 };
-const rowStyle =
-	"flex min-h-8 min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-body-sm text-ink-muted hover:bg-row-hover hover:text-ink group-hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2";
+const rowStyle = SIDEBAR_ROW_STYLE;
 
 /*
  * The conversation row's BOX - the element main's `ce5fd9578` put around the button,
@@ -466,8 +469,7 @@ const rowStyle =
  * the picture, and only reachable while this wrapper is hovered or the link
  * itself holds focus - which is why the class is here rather than on the button.
  */
-const rowBoxStyle =
-	"group/row relative flex min-h-8 items-center gap-1 rounded-md";
+const rowBoxStyle = SIDEBAR_ROW_BOX_STYLE;
 
 /*
  * Where the bulk read receipt's label stops fitting, in the width of the header
