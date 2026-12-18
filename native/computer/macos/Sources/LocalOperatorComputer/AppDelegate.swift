@@ -577,6 +577,21 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         Task { [weak perms, supportsAccessibilityRepair] in
             if await supportsAccessibilityRepair.value { perms?.showRepairOption() }
         }
+        perms.onPermissionGranted = { [weak self] step in
+            guard let self else { return }
+            self.statusCacheLock.withLock {
+                switch step {
+                case .microphone:
+                    self.cachedMicrophonePerm = .granted
+                case .screenRecording:
+                    self.cachedScreenRecordingPerm = .granted
+                case .accessibility:
+                    break
+                }
+                self.permsCachedAt = ProcessInfo.processInfo.systemUptime
+            }
+            self.triggerAsyncPermissionsRefresh(force: true)
+        }
         perms.onRequestManagedRestart = { [weak self] reason in
             guard let self else { return }
             // U4: Persist durable 0600 `restart-intent.json` BEFORE enqueuing / exiting so
@@ -835,8 +850,11 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     @MainActor
     private func toggleOrSummonPillFromHotkey() {
         let pill = ensurePillController()
-        if pill.isVisible && !voiceManager.isListening && directTaskState == .idle {
-            hideHUDAndCloseVoiceLocked(bindingId: nil, emitCancelIfVoice: false)
+        if pill.isVisible {
+            // Pressing the summon hotkey while the HUD is already open always toggles
+            // it away — even if voice listening or a turn is active — and closes capture
+            // immediately so listening never continues invisibly (U3).
+            hideHUDAndCloseVoiceLocked(bindingId: nil, emitCancelIfVoice: true)
             return
         }
         stateLock.withLock {
@@ -867,6 +885,14 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             ensurePermissionCoordinator().openOnboarding(for: .microphone, openSystemSettings: micPerm == .denied)
             return
         }
+
+        // Refresh cached mic permission immediately and close any completed Microphone
+        // onboarding sheet so clicking the Pill mic right after macOS "Allow" starts cleanly.
+        statusCacheLock.withLock {
+            cachedMicrophonePerm = .granted
+            permsCachedAt = ProcessInfo.processInfo.systemUptime
+        }
+        permissionCoordinator?.closeIfCompletedMicrophoneStep()
 
         let binding = stateLock.withLock { () -> String in
             let b = activeDirectBindingId ?? "direct-\(UUID().uuidString.lowercased())"
@@ -905,7 +931,22 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             }
             ensurePillController().updateState(source: .directUI, micState: .listening, taskState: task)
         } catch {
-            ensurePermissionCoordinator().openOnboarding(for: .microphone, openSystemSettings: true)
+            if PermissionCoordinator.permissionState(for: .microphone) != .granted {
+                ensurePermissionCoordinator().openOnboarding(for: .microphone, openSystemSettings: true)
+            } else {
+                let message = (error as? ComputerAPIError)?.message ?? L10n.t("card.error.send_failed")
+                let pill = ensurePillController()
+                if let frame = pill.currentFrame {
+                    ensureCardController().display(
+                        source: .directUI,
+                        pillFrame: frame,
+                        text: message,
+                        step: nil,
+                        speaking: false,
+                        persist: false
+                    )
+                }
+            }
         }
     }
 
@@ -1684,10 +1725,18 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             throw ComputerAPIError(httpStatus: 403, code: "source_forbidden", message: "/voice/cue requires direct_ui authorization.")
         }
         // A cue describes a session the user is looking at: it never reopens a hidden HUD and
-        // never speaks for a binding the user has already left.
+        // never speaks for a binding the user has already left. Allow `.ended` cues for a still-
+        // pending routed press too so startup failures (before `/voice/stream` opens) surface cleanly
+        // instead of leaving a mic click silently ignored.
         let isCurrent = stateLock.withLock { hudVisible && activeDirectBindingId == params.bindingId }
         let terminal = params.cue == .ended || params.cue == .working
-        guard isCurrent, params.cue == .settled || voiceToggleRouter.owns(params.voiceCapture, bindingId: params.bindingId, allowEnded: terminal) else {
+        let allowPending = params.cue == .ended
+        guard isCurrent, params.cue == .settled || voiceToggleRouter.owns(
+            params.voiceCapture,
+            bindingId: params.bindingId,
+            allowEnded: terminal,
+            allowPending: allowPending
+        ) else {
             return VoiceCueResult(applied: false)
         }
 
@@ -1771,6 +1820,8 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 guard voiceToggleRouter.finish(bindingId: params.bindingId, capture: params.voiceCapture, {
                     voiceManager.disable(discardStream: true)
                 }) else { return VoiceCueResult(applied: false) }
+            } else {
+                _ = voiceToggleRouter.finish(bindingId: params.bindingId, capture: params.voiceCapture) {}
             }
             let task = stateLock.withLock { () -> PillTaskState in
                 currentMicState = .off

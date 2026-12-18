@@ -454,6 +454,57 @@ test("decimal strings stay exact and unsafe numeric inputs never reach a plot or
 			text,
 		),
 	);
+	assert.deepEqual(
+		readInlineUi(
+			sidecar(text, [
+				{
+					...widget,
+					payload: {
+						type: "computer_setup",
+						title: "Enable Local Operator Computer",
+						description: "Turn on the global shortcut to summon or dismiss it.",
+						suggestedShortcut: "Alt+Space",
+						ctaLabel: "Enable",
+					},
+				},
+			]).messages[id],
+			text,
+		),
+		{
+			text,
+			widgets: [
+				{
+					offset: widget.offset,
+					value: {
+						type: "computer_setup",
+						title: "Enable Local Operator Computer",
+						description: "Turn on the global shortcut to summon or dismiss it.",
+						suggestedShortcut: "alt+space",
+						ctaLabel: "Enable",
+					},
+				},
+			],
+		},
+	);
+	for (const badComputerSetup of [
+		{ type: "computer_setup", title: "Enable", extra: "forbidden" },
+		{
+			type: "computer_setup",
+			title: "Enable",
+			suggestedShortcut: "bad chord!",
+		},
+		{ type: "computer_setup", title: "Enable", ctaLabel: "   " },
+		{ type: "computer_setup", title: "Enable", ctaLabel: "x".repeat(65) },
+		{ type: "computer_setup", title: "   " },
+	]) {
+		assert.equal(
+			readInlineUi(
+				sidecar(text, [{ ...widget, payload: badComputerSetup }]).messages[id],
+				text,
+			),
+			undefined,
+		);
+	}
 });
 
 test("the renderer sends strict inline_ui only after a capability answer", async () => {

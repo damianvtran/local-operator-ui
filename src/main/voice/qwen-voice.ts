@@ -267,6 +267,13 @@ export class QwenVoice {
 	 */
 	private byokListening = false;
 	/**
+	 * True while Local Operator Computer's native companion holds the microphone
+	 * for the active voice slot. Suppresses competing BYOK/Qwen mic capture so
+	 * enabling the desktop voice slot for the floating Pill never opens a second
+	 * microphone inside the hidden renderer voice page.
+	 */
+	private companionMicActive = false;
+	/**
 	 * Whether the page is playing a reply right now, as the Gateway's own events
 	 * say. The ONLY thing a move uses it for is deciding whether there is sound
 	 * to stop (UX round 1, U3): recreating the page is a real cost and kills the
@@ -454,6 +461,17 @@ export class QwenVoice {
 		}
 	}
 
+	/**
+	 * Mark whether Local Operator Computer's native companion currently owns the
+	 * microphone for the active voice slot, preventing duplicate BYOK/Qwen mic
+	 * capture while keeping slot tracking and playback cancellation active.
+	 */
+	setCompanionMicActive(active: boolean): void {
+		if (this.companionMicActive === active) return;
+		this.companionMicActive = active;
+		this.syncByok();
+	}
+
 	/** One frame off the machine feed (main's own subscription). */
 	observeFrame(frame: { type?: string; payload?: unknown }): void {
 		if (!this.enabled) return;
@@ -533,9 +551,11 @@ export class QwenVoice {
 		if (!start && previous === null && this.rigUp() && this.status.webui_url)
 			this.openPage(this.status.webui_url);
 		// A move between two live slots reaches the byok half; its start (below)
-		// does the same for an enable.
-		if (!start) this.syncByok();
-		if (start) void this.start("enable");
+		// does the same for an enable. While the native Computer companion owns
+		// the mic for this slot, keep slot tracking in sync without starting a
+		// competing BYOK/Qwen mic capture.
+		if (!start || this.companionMicActive) this.syncByok();
+		if (start && !this.companionMicActive) void this.start("enable");
 	}
 
 	/**
@@ -1141,6 +1161,7 @@ export class QwenVoice {
 				this.enabled &&
 				!this.rigAllowed &&
 				this.byokListening &&
+				!this.companionMicActive &&
 				this.slot !== null &&
 				!this.paused,
 			slot: this.slot,

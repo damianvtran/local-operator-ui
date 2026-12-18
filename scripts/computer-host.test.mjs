@@ -8896,3 +8896,374 @@ test("block list: a forbidden id is never written, and a file that already holds
 		cleanup();
 	}
 });
+
+test("Voice slot auto-activation: enables backend desktop voice slot before live WS when active is null, suppresses duplicate BYOK mic, and releases owned slot on stop", async () => {
+	const { host, cleanup: cleanupHost } = await loadModules();
+	let companionServer = null;
+	let backendServer = null;
+	let manager = null;
+	try {
+		await withTempDir(async (dir) => {
+			const instanceId = "unit-test-voice-slot-auto";
+			const streamRequests = [];
+			const cueCalls = [];
+			const voiceToggleCalls = [];
+			let activeSlotSessionId = null;
+			const voiceSlotOps = [];
+			const companionMicStates = [];
+			const wsConnections = [];
+
+			companionServer = createServer((req, res) => {
+				const chunks = [];
+				req.on("data", (c) => chunks.push(c));
+				req.on("end", () => {
+					if (req.method === "GET" && req.url === "/health") {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								proto: 1,
+								instance_id: instanceId,
+								ready: true,
+								ok: true,
+								status: "ok",
+							}),
+						);
+						return;
+					}
+					const env = chunks.length
+						? JSON.parse(Buffer.concat(chunks).toString("utf8"))
+						: {};
+					if (req.url === "/status") {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								proto: 1,
+								instance_id: instanceId,
+								request_id: env.request_id,
+								ok: true,
+								result: {
+									platform: "darwin",
+									arch: "arm64",
+									app_version: "0.79.19",
+									capabilities: [
+										"ax",
+										"hud",
+										"voice",
+										"voice_sample",
+										"voice_stream",
+										"voice_host_routing",
+									],
+									permissions: {
+										accessibility: "granted",
+										screen_recording: "granted",
+										microphone: "granted",
+										input: "granted",
+									},
+									listening: false,
+									capture_tier: 0,
+									active_lease: null,
+								},
+							}),
+						);
+						return;
+					}
+					if (req.url === "/voice/stream") {
+						streamRequests.push(env.params);
+						res.writeHead(200, {
+							"content-type": "application/octet-stream",
+						});
+						res.flushHeaders();
+						return;
+					}
+					if (req.url === "/voice/cue") {
+						cueCalls.push(env.params);
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								proto: 1,
+								instance_id: instanceId,
+								request_id: env.request_id,
+								ok: true,
+								result: { applied: true },
+							}),
+						);
+						return;
+					}
+					if (req.url === "/voice/toggle") {
+						voiceToggleCalls.push(env.params);
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								proto: 1,
+								instance_id: instanceId,
+								request_id: env.request_id,
+								ok: true,
+								result: {
+									enabled: Boolean(env.params?.enabled),
+									binding_id: env.params?.binding_id ?? null,
+								},
+							}),
+						);
+						return;
+					}
+					res.writeHead(200, { "content-type": "application/json" });
+					res.end(
+						JSON.stringify({
+							proto: 1,
+							instance_id: instanceId,
+							request_id: env.request_id,
+							ok: true,
+							result: { events: [], latest_seq: 0, ok: true },
+						}),
+					);
+				});
+			});
+			await new Promise((ok) => companionServer.listen(0, "127.0.0.1", ok));
+			const compPort = companionServer.address().port;
+
+			backendServer = createServer((req, res) => {
+				const chunks = [];
+				req.on("data", (c) => chunks.push(c));
+				req.on("end", () => {
+					const raw = Buffer.concat(chunks).toString("utf8");
+					let body = {};
+					try {
+						body = raw ? JSON.parse(raw) : {};
+					} catch {}
+					if (req.method === "GET" && req.url === "/v1/desktop/voice") {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								result: {
+									active: activeSlotSessionId
+										? {
+												session_id: activeSlotSessionId,
+												enabled_at: Date.now(),
+											}
+										: null,
+									voice_lock_live_supported: true,
+								},
+							}),
+						);
+						return;
+					}
+					if (req.method === "POST" && req.url === "/v1/desktop/voice") {
+						voiceSlotOps.push(body);
+						activeSlotSessionId = body.op === "enable" ? body.session_id : null;
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								result: {
+									active: activeSlotSessionId
+										? {
+												session_id: activeSlotSessionId,
+												enabled_at: Date.now(),
+											}
+										: null,
+								},
+							}),
+						);
+						return;
+					}
+					if (
+						req.method === "POST" &&
+						req.url === "/v1/desktop/voice/utterance"
+					) {
+						if (activeSlotSessionId !== "sess-auto-slot") {
+							res.writeHead(409, { "content-type": "application/json" });
+							res.end(
+								JSON.stringify({
+									detail: {
+										code: "voice_not_enabled",
+										message: "Voice is not enabled.",
+									},
+								}),
+							);
+							return;
+						}
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								result: {
+									text: "hello after slot enable",
+									admission: { status: "admitted" },
+								},
+							}),
+						);
+						return;
+					}
+					res.writeHead(200, { "content-type": "application/json" });
+					res.end(JSON.stringify({ result: { messages: [] } }));
+				});
+			});
+			await new Promise((ok) => backendServer.listen(0, "127.0.0.1", ok));
+			const backendPort = backendServer.address().port;
+
+			const configDir = join(dir, "config");
+			mkdirSync(configDir, { recursive: true });
+			const fakeBin = join(dir, "fake-companion.mjs");
+			writeFileSync(
+				fakeBin,
+				`#!${process.execPath}
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const runDir = join(process.env.LOCAL_OPERATOR_CONFIG_DIR, "run", "computer-use");
+mkdirSync(runDir, { recursive: true });
+writeFileSync(join(runDir, "host.json"), JSON.stringify({
+	proto: 1, host: "computer", port: ${compPort}, pid: process.pid,
+	instance_id: ${JSON.stringify(instanceId)}, session_key: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+	platform: "darwin", arch: "arm64", app_version: "0.79.19",
+	bundle_id: "com.local-operator.computer",
+	capabilities: ["ax", "hud", "voice", "voice_sample", "voice_stream", "voice_host_routing"],
+	started_at: Date.now() / 1000, heartbeat_at: Date.now() / 1000,
+}), { mode: 0o600 });
+const keepalive = setInterval(() => {}, 60_000);
+process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
+`,
+				{ mode: 0o755 },
+			);
+
+			manager = new host.ComputerHostManager({
+				platform: "linux",
+				arch: process.arch,
+				isPackaged: false,
+				resourcesPath: dir,
+				appVersion: "0.79.19",
+				appRoot: dir,
+				home: dir,
+				env: {
+					...process.env,
+					LOCAL_OPERATOR_CONFIG_DIR: configDir,
+					LOCAL_OPERATOR_COMPUTER_BIN: fakeBin,
+				},
+				getBackendRelay: () => ({
+					url: `http://127.0.0.1:${backendPort}`,
+					token: "tok-auto-slot",
+				}),
+				getActiveSessionId: () => "sess-auto-slot",
+				onCompanionVoiceActiveChange: (active, sessionId) => {
+					companionMicStates.push({ active, sessionId });
+				},
+				createWebSocket: (url) => {
+					const listeners = new Map();
+					const ws = {
+						readyState: 0,
+						sent: [],
+						addEventListener(type, fn) {
+							if (!listeners.has(type)) listeners.set(type, new Set());
+							listeners.get(type).add(fn);
+						},
+						removeEventListener(type, fn) {
+							listeners.get(type)?.delete(fn);
+						},
+						send(data) {
+							this.sent.push(data);
+						},
+						close(code = 1000, reason = "") {
+							this.readyState = 3;
+							for (const fn of listeners.get("close") ?? []) {
+								fn({ code, reason });
+							}
+						},
+					};
+					wsConnections.push({
+						url,
+						ws,
+						activeSlotAtConnect: activeSlotSessionId,
+					});
+					queueMicrotask(() => {
+						if (activeSlotSessionId !== "sess-auto-slot") {
+							ws.readyState = 3;
+							for (const fn of listeners.get("message") ?? []) {
+								fn({
+									data: JSON.stringify({
+										type: "session.closed",
+										reason: "voice_not_enabled",
+										close_code: 4409,
+										fallback: null,
+									}),
+								});
+							}
+							for (const fn of listeners.get("close") ?? []) {
+								fn({ code: 4409, reason: "voice_not_enabled" });
+							}
+							return;
+						}
+						ws.readyState = 1;
+						for (const fn of listeners.get("open") ?? []) fn({});
+						for (const fn of listeners.get("message") ?? []) {
+							fn({
+								data: JSON.stringify({
+									type: "session.ready",
+									session_id: "sess-auto-slot",
+									live_session_id: "vls_auto_1",
+									sensitivity: "standard",
+									heartbeat_interval_ms: 25000,
+									max_duration_secs: 3600,
+								}),
+							});
+						}
+					});
+					return ws;
+				},
+			});
+
+			assert.equal(await manager.start(), true);
+			const enabledRes = await manager.toggleVoice({
+				enabled: true,
+				bindingId: "direct-auto-slot",
+			});
+			assert.equal(enabledRes.enabled, true);
+			assert.equal(enabledRes.sessionId, "sess-auto-slot");
+			assert.equal(wsConnections.length, 1);
+			assert.equal(
+				wsConnections[0].activeSlotAtConnect,
+				"sess-auto-slot",
+				"desktop voice slot must be enabled BEFORE WS /v1/desktop/voice/live connects",
+			);
+			assert.deepEqual(voiceSlotOps, [
+				{ op: "enable", session_id: "sess-auto-slot" },
+			]);
+			assert.deepEqual(companionMicStates[0], {
+				active: true,
+				sessionId: "sess-auto-slot",
+			});
+			assert.equal(streamRequests.length, 1);
+
+			await manager.toggleVoice({
+				enabled: false,
+				bindingId: "direct-auto-slot",
+			});
+			assert.deepEqual(voiceSlotOps, [
+				{ op: "enable", session_id: "sess-auto-slot" },
+				{ op: "disable", session_id: "sess-auto-slot" },
+			]);
+			assert.equal(activeSlotSessionId, null);
+			assert.deepEqual(companionMicStates.at(-1), {
+				active: false,
+				sessionId: null,
+			});
+
+			const stageARes = await manager.relayVoiceUtterance({
+				sessionId: "sess-auto-slot",
+				requestId: "11111111-1111-4111-8111-111111111111",
+				text: "open safari",
+			});
+			assert.equal(stageARes.ok, true);
+			assert.equal(stageARes.text, "hello after slot enable");
+			assert.equal(cueCalls.length, 0);
+			assert.equal(voiceToggleCalls.length >= 1, true);
+		});
+	} finally {
+		if (manager) await manager.stop().catch(() => {});
+		if (companionServer) {
+			companionServer.closeAllConnections?.();
+			await new Promise((ok) => companionServer.close(ok));
+		}
+		if (backendServer) {
+			backendServer.closeAllConnections?.();
+			await new Promise((ok) => backendServer.close(ok));
+		}
+		cleanupHost();
+	}
+});
