@@ -365,6 +365,7 @@ import { readAckCopy, readAckNoticeSentence } from "../read-ack-notice";
 import {
 	SIDEBAR_ROW_BOX_STYLE,
 	SIDEBAR_ROW_STYLE,
+	SIDEBAR_ROW_TIME_STYLE,
 	sanitizeSidebarAppearance,
 	sidebarRowDensityClass,
 } from "../sidebar-appearance";
@@ -6166,7 +6167,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 										<span
 											aria-hidden="true"
 											data-session-time
-											className="shrink-0 font-mono text-ink-dim text-mono-sm tabular-nums"
+											className={SIDEBAR_ROW_TIME_STYLE}
 										>
 											{relativeTime(row, listNow, view.basis)}
 										</span>

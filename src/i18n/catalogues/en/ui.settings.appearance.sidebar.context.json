@@ -1,0 +1,122 @@
+{
+	"ui.settings.appearance.sidebar.heading": {
+		"role": "Heading above the group of sidebar settings in Appearance",
+		"tone": "Neutral noun, sentence case.",
+		"length": "One word; a small group heading.",
+		"note": "Names the sidebar (the chat list on the left) group of settings: how it groups chats, row height, time and pictures."
+	},
+	"ui.settings.appearance.sidebar.group_by_description": {
+		"role": "Help text under the Group by control",
+		"tone": "Plain explanatory prose.",
+		"length": "One or two short sentences; no length cap, keep every fact. English is 76 characters.",
+		"note": "Explains the two choices of the control. \"Time\" and \"Tag\" are the labels of the two tabs (Time section, Tag); \"Today\" and \"This week\" are the sidebar's time headings."
+	},
+	"ui.settings.appearance.sidebar.group_by_other_hint": {
+		"role": "Extra help line shown when the chat list is grouped by agent or in one list",
+		"tone": "Plain, calm; not an error.",
+		"length": "One sentence; wraps under the help text. English is 72 characters.",
+		"note": "Shown only when the saved grouping is neither Time nor Tag, which this page cannot set. \"View options\" is the name of the sidebar's own options menu; keep it matching that menu's label."
+	},
+	"ui.settings.appearance.sidebar.density_label": {
+		"role": "Row label for the chat row height control",
+		"tone": "Neutral noun phrase in sentence case.",
+		"length": "Field or row label beside a control; one line. English is 10 characters.",
+		"note": "Names the control that makes each chat row in the sidebar taller or shorter."
+	},
+	"ui.settings.appearance.sidebar.density_description": {
+		"role": "Help text under the Row height control",
+		"tone": "Plain explanatory prose.",
+		"length": "Two short sentences; no length cap. English is 66 characters.",
+		"note": "\"Comfortable\" and \"Compact\" are the labels of the two tabs; \"today\" means how the app looks now, before the reader changes anything."
+	},
+	"ui.settings.appearance.sidebar.density_comfortable": {
+		"role": "Tab label for the default chat row height",
+		"tone": "Single word, sentence case.",
+		"length": "Segmented tab; one line, about 11 characters.",
+		"note": "The taller, default row height."
+	},
+	"ui.settings.appearance.sidebar.density_compact": {
+		"role": "Tab label for the shorter chat row height",
+		"tone": "Single word, sentence case.",
+		"length": "Segmented tab; one line, about 7 characters.",
+		"note": "The shorter row height."
+	},
+	"ui.settings.appearance.sidebar.time_label": {
+		"role": "Row label for the control that shows or hides the time on chat rows",
+		"tone": "Neutral noun phrase in sentence case.",
+		"length": "Field or row label beside a control; one line. English is 12 characters.",
+		"note": "Names the control for the small relative time (like 5m or 3h) at the end of each chat row in the sidebar."
+	},
+	"ui.settings.appearance.sidebar.time_description": {
+		"role": "Help text under the Time on rows control",
+		"tone": "Plain explanatory prose.",
+		"length": "Three short sentences; no length cap, keep every fact. English is 139 characters.",
+		"note": "\"On\" and \"Off\" are the tab labels. Off hides only the drawn time; the spoken time stays for screen readers. \"View options\" is the sidebar's own options menu, where last active or created is chosen."
+	},
+	"ui.settings.appearance.sidebar.pictures_label": {
+		"role": "Row label for the control that shows a picture on every agent chat",
+		"tone": "Neutral noun phrase in sentence case.",
+		"length": "Field or row label beside a control; one line. English is 23 characters.",
+		"note": "Names the control that gives every chat with an agent a small picture at the start of its sidebar row."
+	},
+	"ui.settings.appearance.sidebar.pictures_description": {
+		"role": "Help text under the Picture for every agent control",
+		"tone": "Plain explanatory prose.",
+		"length": "Three sentences; no length cap, keep every fact. English is 188 characters.",
+		"note": "\"Off\" and \"On\" are the tab labels. \"Agent picture size\" is the label of the sibling setting directly above in Appearance; keep it matching that label."
+	},
+	"ui.settings.appearance.sidebar.on": {
+		"role": "Tab label for the setting being switched on",
+		"tone": "Single word.",
+		"length": "Segmented tab; one short word.",
+		"note": "Paired with Off."
+	},
+	"ui.settings.appearance.sidebar.off": {
+		"role": "Tab label for the setting being switched off",
+		"tone": "Single word.",
+		"length": "Segmented tab; one short word.",
+		"note": "Paired with On."
+	},
+	"ui.settings.appearance.sidebar.preview_caption": {
+		"role": "Visible caption of the sidebar preview card",
+		"tone": "Neutral label.",
+		"length": "One line above the card. English is 25 characters.",
+		"note": "Says the card below is a small drawing of the sidebar using made-up chats, not the reader's own."
+	},
+	"ui.settings.appearance.sidebar.preview_chat_launch": {
+		"role": "Sample chat title in the sidebar preview",
+		"tone": "Short, everyday chat title.",
+		"length": "One line in a narrow row; the row truncates. English is 15 characters.",
+		"note": "Made-up example of a chat's title. Translate naturally; do not keep the English."
+	},
+	"ui.settings.appearance.sidebar.preview_chat_report": {
+		"role": "Sample chat title in the sidebar preview",
+		"tone": "Short, everyday chat title.",
+		"length": "One line in a narrow row; the row truncates. English is 13 characters.",
+		"note": "Made-up example of a chat's title. This sample is drawn as running."
+	},
+	"ui.settings.appearance.sidebar.preview_chat_question": {
+		"role": "Sample chat title in the sidebar preview",
+		"tone": "Short, everyday chat title.",
+		"length": "One line in a narrow row; the row truncates. English is 14 characters.",
+		"note": "Made-up example of a chat's title. This sample has no agent."
+	},
+	"ui.settings.appearance.sidebar.preview_chat_budget": {
+		"role": "Sample chat title in the sidebar preview",
+		"tone": "Short, everyday chat title.",
+		"length": "One line in a narrow row; the row truncates. English is 12 characters.",
+		"note": "Made-up example of a chat's title."
+	},
+	"ui.settings.appearance.sidebar.preview_tag_work": {
+		"role": "Sample tag heading in the sidebar preview",
+		"tone": "Single word, sentence case.",
+		"length": "A group heading in a narrow list; English is 4 characters.",
+		"note": "Made-up example of a tag name, shown as a group heading when the preview is grouped by tag."
+	},
+	"ui.settings.appearance.sidebar.preview_tag_home": {
+		"role": "Sample tag heading in the sidebar preview",
+		"tone": "Single word, sentence case.",
+		"length": "A group heading in a narrow list; English is 4 characters.",
+		"note": "Made-up example of a tag name, shown as a group heading when the preview is grouped by tag."
+	}
+}

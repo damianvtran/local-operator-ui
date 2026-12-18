@@ -86,6 +86,9 @@ export const SIDEBAR_ROW_STYLE =
 	"flex min-h-8 min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-body-sm text-ink-muted hover:bg-row-hover hover:text-ink group-hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2";
 export const SIDEBAR_ROW_BOX_STYLE =
 	"group/row relative flex min-h-8 items-center gap-1 rounded-md";
+/** The drawn relative time at the end of a chat row. */
+export const SIDEBAR_ROW_TIME_STYLE =
+	"shrink-0 font-mono text-ink-dim text-mono-sm tabular-nums";
 
 /**
  * The extra class a density asks for: nothing for `comfortable`, so the default

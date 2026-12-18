@@ -69,6 +69,7 @@ import {
 } from "react";
 import type { FC, ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
+import { SidebarAppearanceSettings } from "./sidebar-appearance-setting";
 import { WindowGlassSetting } from "./window-glass-setting";
 
 import {
@@ -1415,6 +1416,11 @@ export const SettingsPage: FC = () => {
 								value={parseAgentAvatarSize(agentAvatarSize)}
 								onChange={(next) => setAgentAvatarSize(next)}
 							/>
+							{/*
+							 * HOW THE SIDEBAR'S CHAT ROWS LOOK. Every control starts at the value
+							 * that draws today's sidebar; see `sidebar-appearance-setting.tsx`.
+							 */}
+							<SidebarAppearanceSettings />
 							{/*
 							 * OPTIONAL WINDOW TRANSLUCENCY, default off. Owned by the main process
 							 * (it must know before the window exists), so this row reads and
