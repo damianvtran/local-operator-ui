@@ -529,6 +529,34 @@ function installBarriers(ownerId, windowId, pageIds, sessionId) {
 			return value;
 		});
 	}
+	for (const [channel, stage, fields] of [
+		[
+			"browser-set-content-rect",
+			"browser-set-content-rect",
+			(args) => ({
+				fence: args[1],
+				rect: args[0] == null ? "null" : "non-null",
+			}),
+		],
+		[
+			"browser-set-visible",
+			"browser-set-visible",
+			(args) => ({
+				fence: args[3],
+				visible: typeof args[0] === "boolean" ? args[0] : null,
+			}),
+		],
+	]) {
+		const original = handlers.get(channel);
+		if (typeof original !== "function")
+			throw Error(`missing product handler ${channel}`);
+		// Layout diagnostics stay observational: same receiver, arguments, return
+		// value, synchronous errors and sender fence as the product handler.
+		handlers.set(channel, function (event, ...args) {
+			if (event.sender.id === ownerId) events.push({ stage, ...fields(args) });
+			return original.call(this, event, ...args);
+		});
+	}
 	globalThis.__askNative = {
 		events,
 		arm(...phases) {
@@ -1110,15 +1138,95 @@ async function connectScene({
 	};
 	return {
 		captureFailure: async () => {
-			// Only the isolated app shell, never another document. Record counts
-			// and boolean preconditions, not response bodies or arbitrary DOM text.
+			// Only the isolated app shell, never another document. Record counts,
+			// booleans and synthetic identifiers, not DOM text, URLs, bodies or keys.
+			const gaps = [];
+			const capture = async (name, read) => {
+				try {
+					const value = await read();
+					record(name, value);
+				} catch {
+					gaps.push(name);
+				}
+			};
 			if (waitingVisit) record("last-notification-refresh", waitingVisit);
-			assert(
-				await ui('location.pathname.endsWith("/out/renderer/index.html")'),
-			);
-			record(
-				"failure-surface",
-				await ui(`(() => {
+			let isolatedShell = false;
+			try {
+				isolatedShell =
+					(await ui(
+						'location.pathname.endsWith("/out/renderer/index.html")',
+					)) === true;
+			} catch {
+				gaps.push("failure-shell");
+			}
+			record("failure-shell", isolatedShell);
+			await capture("failure-native", async () => {
+				const value = await mainEval(`
+					const n = globalThis.__askNative;
+					if (!n) throw Error("native diagnostics unavailable");
+					return { events: n.events, stream: n.stream, attachments: n.attachments };
+				`);
+				return value;
+			});
+			await capture("failure-see", async () => {
+				const { views = [], ...rest } = await see();
+				return {
+					...rest,
+					views: views.map((view) => ({
+						id: view.id,
+						shown: view.shown,
+						focused: view.focused,
+						bounds: view.bounds,
+						urlPresent: Boolean(view.url),
+					})),
+				};
+			});
+			const rendererCapture = async (name, read) => {
+				if (!isolatedShell) {
+					gaps.push(name);
+					return;
+				}
+				await capture(name, read);
+			};
+			await rendererCapture("failure-dom", async () => {
+				const { composer, hash, ...flags } = await dom();
+				return {
+					...flags,
+					composerPresent: Boolean(composer),
+					routeHashPresent: Boolean(hash),
+				};
+			});
+			await rendererCapture("failure-state", async () => {
+				const s = await state();
+				if (!s || typeof s !== "object")
+					throw Error("browser state unavailable");
+				const tabs = Array.isArray(s.tabs) ? s.tabs : [];
+				const active = tabs.find((tab) => tab?.tabId === s.activeTabId);
+				const tabId = s.presentation?.tabId ?? active?.tabId ?? null;
+				const tab = tabs.find((candidate) => candidate?.tabId === tabId);
+				const ack = s.handoffAcknowledgement;
+				return {
+					activeTabId: s.activeTabId ?? null,
+					handoffPending: s.handoffPending ?? null,
+					handoffAcknowledgement:
+						ack && typeof ack === "object"
+							? { sequence: ack.sequence ?? null, slot: ack.slot ?? null }
+							: null,
+					handoffLayoutFence: s.handoffLayoutFence ?? null,
+					handoffSelection: s.handoffSelection ?? null,
+					tabId,
+					sessionId: tab?.sessionId ?? active?.sessionId ?? null,
+					loading: typeof s.loading === "boolean" ? s.loading : null,
+					proofPresent: Boolean(tab?.browserHandoff),
+					tabs: tabs.map((item) => ({
+						tabId: item?.tabId ?? null,
+						sessionId: item?.sessionId ?? null,
+						proofPresent: Boolean(item?.browserHandoff),
+					})),
+				};
+			});
+			await rendererCapture("failure-surface", () =>
+				ui(`(() => {
 				const count = s => document.querySelectorAll(s).length;
 				return {
 					ready: count('[data-notifications-refresh]:enabled'),
@@ -1133,7 +1241,16 @@ async function connectScene({
 				};
 			})()`),
 			);
-			await frame("failure-surface");
+			if (!isolatedShell) {
+				gaps.push("failure-frame");
+			} else {
+				try {
+					await frame("failure-surface");
+				} catch {
+					gaps.push("failure-frame");
+				}
+			}
+			record("failure-diagnostics", { shellIsolated: isolatedShell, gaps });
 		},
 		run: async (leg) => {
 			const { A, B } = await prepare();
