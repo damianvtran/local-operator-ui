@@ -390,8 +390,8 @@
 }
 
 /*
- * Inline PR/MR pills (`CodeRequestPill`) and inline session-mention pills
- * (`SessionMentionPill`) remain real `<a>` elements so click, keyboard focus,
+ * Inline PR/MR, Bridge and session mention pills remain real `<a>`
+ * elements so click, keyboard focus,
  * and link semantics work natively, while their pill chrome owns their colour,
  * transition, and removes the prose link underline. Two classes outrank
  * `.lo-markdown a` (0,1,1) without `!important`, and the explicit transition
@@ -400,6 +400,8 @@
  */
 .lo-markdown a.lo-code-request-pill,
 .lo-markdown a.lo-code-request-pill:hover,
+.lo-markdown a.lo-bridge-pill,
+.lo-markdown a.lo-bridge-pill:hover,
 .lo-markdown a.lo-session-pill,
 .lo-markdown a.lo-session-pill:hover {
 	color: var(--lo-ink);

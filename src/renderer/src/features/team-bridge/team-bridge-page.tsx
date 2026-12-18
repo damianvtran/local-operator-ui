@@ -419,6 +419,7 @@ import {
 	useAnswerTeamBridgeInvitation,
 	useArchiveTeamBridgeConversation,
 	useArchivedTeamBridgeConversations,
+	useBridgeConversationLookup,
 	useCreateTeamBridgeConversation,
 	useDeleteTeamBridgeConversation,
 	useEditTeamBridgeMessage,
@@ -6528,7 +6529,7 @@ const TeamBridgeOwnedPage: FC<{
 	 * view (and `withSharedUnread` would otherwise hand it a count it has no
 	 * business showing).
 	 */
-	const conversations = useMemo(
+	const firstConversations = useMemo(
 		() =>
 			(list.data?.conversations ?? openingSnapshot).map((row) =>
 				withSharedUnread(row, unreadView),
@@ -6565,7 +6566,7 @@ const TeamBridgeOwnedPage: FC<{
 	   every list answer, and clearing there would also drop a pending hover. */
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `accountId` is the trigger, not an input: an account change must drop the old account's queue.
 	useEffect(() => () => cancelTeamBridgePrefetch(client), [client, accountId]);
-	const paintedRows = conversations.length > 0;
+	const paintedRows = firstConversations.length > 0;
 	const cachedPaint = gatePending && paintedRows;
 	/*
 	 * WHAT THE RAIL OWES THE READER (tb-instant-open, mechanism 4). `paintedRows` is
@@ -6868,6 +6869,7 @@ const TeamBridgeOwnedPage: FC<{
 							tenant: requestedTenant,
 							conversation: requestedConversation,
 							...(requestedRoot ? { thread: requestedRoot } : {}),
+							...(requestedMessage ? { message: requestedMessage } : {}),
 						}),
 					)
 				: null;
@@ -7032,6 +7034,29 @@ const TeamBridgeOwnedPage: FC<{
 		organizations.length,
 	]);
 
+	// A linked channel can be outside this tenant's first page as well as
+	// the account's. Resolve the selected ID against the live scope; never
+	// promote a URL hint or bypass an invitation receipt's own admission.
+	const lookup = useBridgeConversationLookup(
+		scope,
+		list,
+		status.data,
+		selfAccountId,
+		scopeDecided &&
+			target?.type === "conversation" &&
+			receiptLanding.current?.target !== target
+			? target.id
+			: undefined,
+		"landing",
+	);
+	const extra = lookup.row;
+	const conversations = useMemo(
+		() =>
+			extra && !firstConversations.some((row) => row.id === extra.id)
+				? [...firstConversations, withSharedUnread(extra, unreadView)]
+				: firstConversations,
+		[firstConversations, extra, unreadView],
+	);
 	const visibleConversations = useMemo(
 		() => visibleConversationRows(conversations, scope, organizations),
 		[conversations, scope, organizations],
@@ -7242,6 +7267,7 @@ const TeamBridgeOwnedPage: FC<{
 	]);
 	const selectionOutsideLive =
 		list.isSuccess &&
+		!lookup.pending &&
 		!receiptTenantId &&
 		target?.type === "conversation" &&
 		!visibleConversations.some((row) => row.id === target.id);
@@ -7270,6 +7296,7 @@ const TeamBridgeOwnedPage: FC<{
 		if (
 			!remembered ||
 			target !== remembered ||
+			lookup.pending ||
 			!list.isSuccess ||
 			list.isFetching
 		)
@@ -7299,6 +7326,7 @@ const TeamBridgeOwnedPage: FC<{
 		setTarget(null);
 	}, [
 		target,
+		lookup.pending,
 		list.isSuccess,
 		list.isFetching,
 		visibleConversations,

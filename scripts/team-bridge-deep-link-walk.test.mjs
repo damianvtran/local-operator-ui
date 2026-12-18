@@ -43,6 +43,74 @@ const history = () =>
 	Array.from({ length: TOTAL }, (_, i) =>
 		msg(i + 1, i === 1 ? LINKED : `history line ${i + 1}`),
 	);
+test("a thread link lands on the exact root or an older reply, not the newest row", async () => {
+	const root = { ...msg(1, "Rollout"), id: "bcmsg_rollout" };
+	const replies = [2, 3].map((seq) => ({
+		...msg(seq, `Reply ${seq}`),
+		id: `bcmsg_${seq}`,
+		thread_root_id: root.id,
+	}));
+	for (const focus of [root.id, replies[0].id, "bcmsg_missing"]) {
+		const calls = [];
+		const app = await mount({
+			path: `/team-bridge?tenant=${TENANT}&conversation=${CONVERSATION}&thread=${root.id}&message=${focus}`,
+			seed: ({ fixture }) => {
+				fixture.historyByConversation.set(CONVERSATION, [root]);
+				const request = window.api.desktop.request;
+				window.api.desktop.request = async (input) => {
+					if (input.op !== "team_bridge.messages.replies")
+						return request(input);
+					calls.push(input);
+					const older = input.before_seq === replies[1].seq;
+					return {
+						status: 200,
+						body: {
+							result: {
+								root,
+								order: "desc",
+								replies: [replies[older ? 0 : 1]],
+								has_more: !older,
+								...(!older && { next_before_seq: replies[1].seq }),
+							},
+						},
+					};
+				};
+			},
+		});
+		try {
+			if (focus === "bcmsg_missing") {
+				await until(
+					() => app.host.querySelector("[data-thread-target-missing]"),
+					"show the missing reply instead of highlighting a different one",
+				);
+				assert.equal(app.host.querySelector("[data-message-target]"), null);
+			} else {
+				await until(
+					() =>
+						app.host.querySelector("[data-message-target]")?.dataset
+							.messageId === focus,
+					`highlight ${focus}`,
+				);
+			}
+			assert.equal(
+				calls.some((input) => input.before_seq === 3),
+				focus !== root.id,
+			);
+			assert.ok(
+				calls.every(
+					(input) =>
+						input.message_id === root.id &&
+						input.conversation_id === CONVERSATION &&
+						input.tenant_id === TENANT &&
+						input.expected_account_id === "acct_a",
+				),
+			);
+		} finally {
+			await app.close();
+		}
+	}
+});
+
 const reads = (app) =>
 	app.fixture.calls.filter((call) => call.op === "team_bridge.messages.list");
 const walks = (app) =>

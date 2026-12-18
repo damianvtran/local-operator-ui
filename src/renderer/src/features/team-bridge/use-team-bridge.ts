@@ -31,7 +31,10 @@ import {
 	requireBridgeWriteAccount,
 } from "@shared/api/local-operator/team-bridge-api";
 import { usePassiveDesktopFeature } from "@shared/hooks/display-density";
-import { observedRadientAuthority } from "@shared/hooks/radient-account-authority";
+import {
+	observedRadientAuthority,
+	radientAuthoritySnapshot,
+} from "@shared/hooks/radient-account-authority";
 import {
 	type QueryClient,
 	type QueryKey,
@@ -39,6 +42,7 @@ import {
 	type UseMutationResult,
 	type UseQueryResult,
 	isServer,
+	useInfiniteQuery,
 	useMutation,
 	useMutationState,
 	useQueries,
@@ -88,6 +92,7 @@ import {
 	agentNotifyLevel,
 	asTeamBridgeTenantId,
 	holdReadyThroughThrottle,
+	hubTenantList,
 	isNotAMemberRefusal,
 	ownActiveAgent,
 	teamBridgeRateLimit,
@@ -121,6 +126,7 @@ import {
 import { clearStagedMentions, stagedMentions } from "./mentions/mention-outbox";
 import { holdsKey } from "./team-bridge-holds-keys";
 import { teamBridgeKeys } from "./team-bridge-keys";
+import { isTeamBridgeMember } from "./team-bridge-notify-model";
 import {
 	bridgeOwnerCurrent,
 	readForBridgeAccount,
@@ -134,6 +140,7 @@ import {
 	cancelTeamBridgeUnreadReads,
 	restoreTeamBridgeUnreadSnapshot,
 } from "./team-bridge-unread-sync";
+import { THREAD_WINDOW_PAGES } from "./use-thread-reply-window";
 export { teamBridgeKeys } from "./team-bridge-keys";
 import {
 	type CapturedBridgeMutation,
@@ -187,6 +194,143 @@ export function useTeamBridgeConversations(
 		...(canRead && !isServer ? { gcTime: TEAM_BRIDGE_HISTORY_GC_MS } : {}),
 		refetchOnWindowFocus: true,
 	});
+}
+
+/**
+ * Resolve only a visible citation or selected landing. Keep the continuation
+ * separate from the shell's first page: it isn't notification or prefetch
+ * demand, and writes expect a single page under the conversations prefix.
+ * All IDs share one walk per owner, scope and first-page answer. Encountering
+ * even a denied row ends the search for that ID; never hunt for a second grant.
+ */
+export function useBridgeConversationLookup(
+	scope: TeamBridgeScope,
+	list: UseQueryResult<TeamBridgeConversationList>,
+	status: AgentMessagesStatus | undefined,
+	accountId: string | undefined,
+	id: string | undefined,
+	mode: "mention" | "landing",
+) {
+	const client = useQueryClient();
+	const token = radientAuthoritySnapshot(client);
+	const active = !!(
+		id &&
+		accountId &&
+		status?.account_id === accountId &&
+		list.isSuccess
+	);
+	const match = (row: TeamBridgeConversation) => row.id === id;
+	const first = active ? list.data.conversations.find(match) : undefined;
+	const cursor =
+		active && !first && list.data.has_more ? list.data.next_cursor : undefined;
+	const key = [
+		...teamBridgeKeys.all,
+		"conversation-lookup",
+		token,
+		scope,
+		cursor,
+		list.dataUpdatedAt,
+	] as const;
+	const listKey = teamBridgeKeys.conversations(scope, accountId);
+	const currentList = () => {
+		const state = client.getQueryState(listKey);
+		return (
+			radientAuthoritySnapshot(client) === token &&
+			state?.status === "success" &&
+			state.data === list.data &&
+			state.dataUpdatedAt === list.dataUpdatedAt
+		);
+	};
+	const more = useInfiniteQuery({
+		queryKey: key,
+		enabled: !!cursor,
+		gcTime: 0,
+		staleTime: Number.POSITIVE_INFINITY,
+		retry: false,
+		initialPageParam: cursor,
+		queryFn: ({ pageParam, signal }) => {
+			signal.throwIfAborted();
+			if (!pageParam || !currentList())
+				throw new Error("Inactive Bridge lookup");
+			return readForBridgeOwner(client, accountId, () =>
+				TeamBridgeApi.listConversations(readScope(scope), undefined, pageParam),
+			);
+		},
+		getNextPageParam: (last, pages, _previous, cursors) =>
+			// Spend at most the existing deep-link window, including page one.
+			pages.length + 1 < THREAD_WINDOW_PAGES &&
+			last.has_more &&
+			last.next_cursor &&
+			!cursors.includes(last.next_cursor)
+				? last.next_cursor
+				: undefined,
+	});
+	const found =
+		first ??
+		(cursor && more.isSuccess
+			? more.data.pages
+					.find((page) => page.conversations.some(match))
+					?.conversations.find(match)
+			: undefined);
+	const pending =
+		!!cursor && !found && !more.isError && (more.isPending || more.hasNextPage);
+	const { fetchNextPage, isFetching } = more;
+	// Fast pages can settle between React commits: track the actual page
+	// count rather than depending on a render of the fetching state.
+	const loaded = more.data?.pages.length;
+	useEffect(() => {
+		if (pending && loaded && !isFetching)
+			void fetchNextPage({ cancelRefetch: false });
+	}, [pending, loaded, isFetching, fetchNextPage]);
+	// Keep only an already-selected landing mounted while its mark-read
+	// invalidation walks back to that same ID. Losing it on an intermediate
+	// page remounts the thread, acknowledging the same replies in a loop.
+	// Never carry a chip, cross owner/scope, or retain a settled refusal.
+	const landing = useRef<{
+		token: string;
+		scope: TeamBridgeScope;
+		row: TeamBridgeConversation;
+	}>();
+	const prior = landing.current;
+	const candidate =
+		pending &&
+		prior?.token === token &&
+		prior.scope === scope &&
+		prior.row.id === id
+			? prior.row
+			: found;
+	const tenants = hubTenantList(status);
+	const row =
+		candidate &&
+		candidate.status === "open" &&
+		isTeamBridgeMember(candidate, accountId) &&
+		(scope === TEAM_BRIDGE_ALL_SCOPE || candidate.tenant_id === scope) &&
+		(tenants
+			? tenants.some(
+					(tenant) =>
+						tenant.tenant_id === candidate.tenant_id && tenant.eligible,
+				)
+			: candidate.tenant_id === status?.tenant_id)
+			? candidate
+			: undefined;
+	useEffect(() => {
+		landing.current =
+			mode === "landing" && row ? { token, scope, row } : undefined;
+	}, [mode, token, scope, row]);
+	return {
+		row,
+		pending,
+		// Refresh the page that supplied the chip. Restarting at page one
+		// would unmount a focused off-page anchor during its own preview.
+		refresh: () => (cursor ? more : list).refetch({ cancelRefetch: false }),
+		current: () =>
+			!!row &&
+			!pending &&
+			currentList() &&
+			(!cursor ||
+				(client.getQueryState(key)?.status === "success" &&
+					client.getQueryData(key) === more.data)),
+	};
 }
 
 /**

@@ -8,6 +8,8 @@ export type ThreadTarget = {
 	tenantId: string;
 	conversationId: string;
 	rootId: string;
+	/** One-shot landing inside an explicitly addressed thread, not part of its identity. */
+	focusId?: string;
 };
 
 /** A notification link names the root, NOT a row in the bounded timeline page.
@@ -19,8 +21,9 @@ export function threadTargetFromSearch(
 	const tenantId = params.get("tenant");
 	const conversationId = params.get("conversation");
 	const rootId = params.get("thread");
+	const focusId = params.get("message");
 	return tenantId && conversationId && rootId
-		? { tenantId, conversationId, rootId }
+		? { tenantId, conversationId, rootId, ...(focusId && { focusId }) }
 		: null;
 }
 
