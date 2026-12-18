@@ -27,7 +27,7 @@
 	"ui.teamBridge.alerts.visual.value_column": "Giá trị",
 	"ui.teamBridge.alerts.visual.time_column": "Thời gian",
 	"ui.teamBridge.alerts.visual.item_column": "Mục",
-	"ui.teamBridge.alerts.visual.showing_top": "Hiển thị {shown, number} mục hàng đầu trong {total, number}",
+	"ui.teamBridge.alerts.visual.showing_top": "Hiển thị {shown, number} mục hàng đầu trong tổng số {total, number}",
 	"ui.teamBridge.alerts.visual.window_caption": "trong {window}",
 	"ui.teamBridge.alerts.visual.figure_timeseries": "{title}: {points, plural, other {# điểm dữ liệu}}, mới nhất {latest}",
 	"ui.teamBridge.alerts.visual.figure_timeseries_summary": "{title}: {points, plural, other {# điểm dữ liệu}}",
