@@ -1,0 +1,34 @@
+{
+	"auditor": "i18n-auditor",
+	"model": "google/gemini",
+	"instance": "alert-visuals-audit-r2-vi-fbba674e",
+	"locale": "vi",
+	"namespace": "ui.teamBridge.alerts",
+	"date": "2026-12-18",
+	"base_head": "435db45b3b08ce9ef373558d76a32258580aa948",
+	"head": "4d3a4c6e8b85d557a9fbbcbad5080ff5ad3db3b8",
+	"prior_audit_instance": "alert-visuals-audit-r1-vi-fbba674e",
+	"status": "passed",
+	"sha256": {
+		"vi": "afed071056584b569ea9055c5e40000e6d6b9149be4b3c3c0b20faeb8a20f10e",
+		"en": "01f68f08382122d042345a1d4677f70a8590f080632cb4b79edabe5bd38e9c1b"
+	},
+	"context_sha256": "fee06fcd42b7bd85914932fe21a000508d379e445f9e873c976943479181b4a7",
+	"references": {
+		"repo": "local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary": "i18n/glossary.md",
+		"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+		"style_guide": "i18n/style-guides/vi.md",
+		"style_guide_sha256": "e4901497ed553e2b2ae4a2660bf776adb787b89e11d7eb0f8d08f3da4b227888"
+	},
+	"scope": "Wave 2 independent delta verification of vi/ui.teamBridge.alerts.json (435db45b3b..4d3a4c6e8b): verified AV-VI-1 polish on visual.showing_top; all 62 other keys verified byte-identical to Wave 1.",
+	"audited_keys": [
+		"ui.teamBridge.alerts.visual.showing_top"
+	],
+	"checks": [
+		"Verified Wave 1 MINOR fix AV-VI-1: ui.teamBridge.alerts.visual.showing_top updated to 'Hiển thị {shown, number} mục hàng đầu trong tổng số {total, number}' ('Hiển thị 6 mục hàng đầu trong tổng số 10').",
+		"Verified all 62 other keys byte-identical to Wave 1, NFC precomposed normalization, zero bidi/Cc/Cf controls, sample IntlMessageFormat render, and passing generate/check-duplicates/context-parity/check-coverage/check-strings + 85/85 i18n unit tests."
+	],
+	"findings": []
+}
