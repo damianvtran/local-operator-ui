@@ -141660,12 +141660,12 @@
 			"locale": "zh-CN",
 			"namespace": "ui.chat.ask_attest",
 			"source_sha256": "e7fe55268103a25a975b02b5bcfae1e77567446e99fd0132444d95f266721489",
-			"target_sha256": "c7b9744deb4e14ff87a1d0891cb2bf839fb3d556dbb23b1d527e1518d26345a0",
+			"target_sha256": "69ca018d9401182a2041b7316de6b7e8a56d62eff7eae484fbd1b04b0d5a937a",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/mistralai/mistral-5-flash",
 				"date": "2026-12-17",
-				"note": "Translator session a6bccace9822; see independent audit receipts for provenance and non-claims."
+				"note": "Translator sessions a6bccace9822 and fb7b6545756a; wave-one and r2 receipts carry provenance and non-claims."
 			},
 			"auditors": [
 				{
@@ -141673,35 +141673,35 @@
 					"model": "openrouter/mistralai/mistral-5-flash",
 					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "9a5a7a3cb4ff-zh-CN",
+					"instance": "9a5a7a3cb4ff-zh-CN-r2",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/9a5a7a3cb4ff-zh-CN.json",
-					"receipt_sha256": "9a7f021e2bd17feef617b2c325d0ae12c90f0e1a34f500a8d8f9930eecc7186b",
-					"scope": "Wave 1 independent audit A: three changed keys at 0d6e59d6eb23506ad4318eb405623bf1a73011a2"
+					"receipt": "i18n/receipts/9a5a7a3cb4ff-zh-CN-r2.json",
+					"receipt_sha256": "8e4e74139cc43b4a63fcea0ec6fb8016cc9a921504c8a8a22c66289cd8f843ab",
+					"scope": "Wave 2 independent audit A: zh-CN remediation delta 0d6e59d6..c6285fb0; other locales retained"
 				},
 				{
 					"agent": "i18n-auditor",
 					"model": "openrouter/mistralai/mistral-5-flash",
 					"date": "2026-12-17",
-					"result": "changes_requested",
-					"instance": "799057bd551f-zh-CN",
+					"result": "clean",
+					"instance": "799057bd551f-zh-CN-r2",
 					"findings": {
 						"blocker": 0,
-						"major": 2,
-						"minor": 2,
+						"major": 0,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/799057bd551f-zh-CN.json",
-					"receipt_sha256": "64c9cb737862a3c576728d845d20a7ec61aa30da4e76906553a7dd29d126e957",
-					"scope": "Wave 1 independent audit B: three changed keys at 0d6e59d6eb23506ad4318eb405623bf1a73011a2"
+					"receipt": "i18n/receipts/799057bd551f-zh-CN-r2.json",
+					"receipt_sha256": "49c35330ebbb4be7468173b96cb6c9fec5c5f7a29953eb402a56f6ccffee358f",
+					"scope": "Wave 2 independent audit B: zh-CN remediation delta 0d6e59d6..c6285fb0; other locales retained"
 				}
 			],
-			"status": "changes_requested",
+			"status": "audited",
 			"superseded": [
 				{
 					"source_sha256": "56ed7725b92c0b6d1edb151c7af1c75b851ef5c997ab10d7ac4d6359d037e1b4",
@@ -141795,6 +141795,45 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "e7fe55268103a25a975b02b5bcfae1e77567446e99fd0132444d95f266721489",
+					"target_sha256": "c7b9744deb4e14ff87a1d0891cb2bf839fb3d556dbb23b1d527e1518d26345a0",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/mistralai/mistral-5-flash",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "9a5a7a3cb4ff-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9a5a7a3cb4ff-zh-CN.json",
+							"receipt_sha256": "9a7f021e2bd17feef617b2c325d0ae12c90f0e1a34f500a8d8f9930eecc7186b",
+							"scope": "Wave 1 independent audit A: three changed keys at 0d6e59d6eb23506ad4318eb405623bf1a73011a2"
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/mistralai/mistral-5-flash",
+							"date": "2026-12-17",
+							"result": "changes_requested",
+							"instance": "799057bd551f-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 2,
+								"minor": 2,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/799057bd551f-zh-CN.json",
+							"receipt_sha256": "64c9cb737862a3c576728d845d20a7ec61aa30da4e76906553a7dd29d126e957",
+							"scope": "Wave 1 independent audit B: three changed keys at 0d6e59d6eb23506ad4318eb405623bf1a73011a2"
+						}
+					],
+					"status": "changes_requested"
 				}
 			]
 		},
