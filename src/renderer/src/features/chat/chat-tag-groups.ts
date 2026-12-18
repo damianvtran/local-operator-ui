@@ -3,6 +3,9 @@ import { chatTagBucket } from "./chat-tag-drag";
 
 export type TagGroup<T> = { id: string; name: string; rows: T[] };
 
+/** The residual bucket `groupChatsByTag` appends; exported so other models name it identically. */
+export const UNTAGGED_GROUP = { id: "untagged", name: "Untagged" } as const;
+
 /** Subdivide a section, never the catalogue: pin/running membership stays authoritative.
  * Returning null preserves the exact existing flat render path (including ordering).
  * Unknown/deleted primaries are untagged until the authoritative catalogue settles.
@@ -28,7 +31,7 @@ export function groupChatsByTag<
 	// assignment, not only assignments after some occupied group exists.
 	return [
 		...ordered.map(({ id, name }) => ({ id, name })),
-		{ id: "untagged", name: "Untagged" },
+		UNTAGGED_GROUP,
 	].flatMap(({ id, name }) => {
 		const bucket = buckets.get(id);
 		return bucket?.length ? [{ id, name, rows: bucket }] : [];

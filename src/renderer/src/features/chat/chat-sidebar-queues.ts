@@ -51,7 +51,7 @@ import {
 import { orderPinnedRows } from "./chat-pin-order";
 import { pinnedRows } from "./chat-sections";
 import { type SidebarGroupBy, groupRows, pageOrder } from "./chat-sidebar-view";
-import { groupChatsByTag } from "./chat-tag-groups";
+import { UNTAGGED_GROUP, groupChatsByTag } from "./chat-tag-groups";
 
 /** One drawn bucket: a time section, a tag, an agent or the whole list. */
 export type QueueGroup = {
@@ -84,6 +84,13 @@ export type QueueOptions = {
 	tagGroups: readonly TagCategory[];
 	/** The instant time sections are cut at. Injected so the model stays pure. */
 	now: number;
+	/**
+	 * Today draws Pinned only while the pins capability is on, and Needs you only
+	 * while its capability is; a layout that mirrors those gates passes them.
+	 * Both default to true.
+	 */
+	pinsEnabled?: boolean;
+	needsYouEnabled?: boolean;
 };
 
 const TIME_GROUPS: readonly ChatListSection[] = [
@@ -118,7 +125,9 @@ function bucketsFor(
 		if (groups === null) {
 			// No registry yet: every row is untagged, and dropping them would be a
 			// filter wearing a layout's name.
-			return nonEmpty([{ key: "untagged", label: "Untagged", rows }]);
+			return nonEmpty([
+				{ key: UNTAGGED_GROUP.id, label: UNTAGGED_GROUP.name, rows },
+			]);
 		}
 		return groups.map((group) => ({
 			key: group.id,
@@ -141,8 +150,14 @@ export function buildQueueModel(
 		/* unreadFirst */ false,
 		/* needsYouFirst */ true,
 	);
-	const { needsYou, rest } = partitionNeedsYou(arranged, true);
-	const pinned = orderPinnedRows(pinnedRows(rest, true), options.pins);
+	const { needsYou, rest } = partitionNeedsYou(
+		arranged,
+		options.needsYouEnabled ?? true,
+	);
+	const pinned = orderPinnedRows(
+		pinnedRows(rest, options.pinsEnabled ?? true),
+		options.pins,
+	);
 	const pinnedIds = new Set(pinned.map((row) => row.session_id));
 	const unpinned = rest.filter((row) => !pinnedIds.has(row.session_id));
 	const running = unpinned.filter((row) => isRunningRow(row));

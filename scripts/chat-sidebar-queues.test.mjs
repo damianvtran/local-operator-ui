@@ -449,6 +449,12 @@ test("Group by Tag with no registry yet draws one Untagged group rather than dro
 		m.history.map((group) => group.key),
 		["untagged"],
 	);
+	// The empty-registry label is the one `groupChatsByTag` gives the same bucket.
+	const withRegistry = model(fixture(), "tag").history.find(
+		(group) => group.key === "untagged",
+	);
+	assert.ok(withRegistry, "the fixture has untagged rows");
+	assert.equal(m.history[0].label, withRegistry.label);
 });
 
 test("the model reads its input and changes none of it", () => {
@@ -458,6 +464,63 @@ test("the model reads its input and changes none of it", () => {
 	for (const mode of MODES) model(rows, mode);
 	assert.equal(JSON.stringify(rows), snapshot);
 	assert.deepEqual(ids(rows), order);
+});
+
+test("pinsEnabled false draws no Pinned queue: pinned rows fall to their ordinary queue, none lost", () => {
+	const rows = fixture();
+	for (const mode of MODES) {
+		const on = model(rows, mode);
+		const off = model(rows, mode, { pinsEnabled: false });
+		assert.ok(pinnedIds(on).length > 0, "the fixture must carry pins");
+		assert.deepEqual(off.pinned.rows, []);
+		assert.deepEqual([...all(off)].sort(), ids(rows).sort(), mode);
+		// A pinned row that needs the reader stays in Needs you either way.
+		assert.deepEqual(ids(off.needsYou), ids(on.needsYou), mode);
+		// Pinned-but-running rows now count as Running, the rest as History.
+		for (const id of pinnedIds(on)) {
+			if (ids(on.needsYou).includes(id)) continue;
+			assert.ok(
+				ids(off.running).includes(id) || ids(historyRows(off)).includes(id),
+				`${mode}: ${id} vanished`,
+			);
+		}
+	}
+	// Under Group by Tag the split Pinned groups are empty too.
+	assert.deepEqual(
+		model(rows, "tag", { pinsEnabled: false }).pinned.groups,
+		[],
+	);
+});
+
+test("needsYouEnabled false draws no Needs you queue: those rows fall to Pinned / Running / History, none lost", () => {
+	const rows = fixture();
+	for (const mode of MODES) {
+		const on = model(rows, mode);
+		const off = model(rows, mode, { needsYouEnabled: false });
+		assert.ok(on.needsYou.length > 0, "the fixture must carry gated rows");
+		assert.deepEqual(off.needsYou, []);
+		assert.deepEqual([...all(off)].sort(), ids(rows).sort(), mode);
+		for (const id of ids(on.needsYou)) {
+			assert.ok(
+				[
+					...pinnedIds(off),
+					...ids(off.running),
+					...ids(historyRows(off)),
+				].includes(id),
+				`${mode}: ${id} vanished`,
+			);
+		}
+	}
+});
+
+test("both flags default to true: omitting them equals passing true", () => {
+	const rows = fixture();
+	for (const mode of MODES) {
+		assert.deepEqual(
+			model(rows, mode),
+			model(rows, mode, { pinsEnabled: true, needsYouEnabled: true }),
+		);
+	}
 });
 
 test("negative control: dropping the pin from a pinned row moves it from Pinned into History", () => {

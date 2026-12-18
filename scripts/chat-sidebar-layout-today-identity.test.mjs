@@ -7,29 +7,41 @@ import { JSDOM } from "jsdom";
 import React, { act } from "react";
 
 /*
- * TODAY'S SIDEBAR, pinned: the shipped `ChatSidebar` is mounted over one fixed
- * fixture under every Group by x Order by the View options menu offers, and its
- * normalised markup (sections, order, nav items, the New chat row) is compared
- * with `scripts/fixtures/chat-sidebar-today.golden.json`.
+ * TODAY'S SIDEBAR, pinned. Two mounts of the shipped, unmodified components,
+ * each compared with `scripts/fixtures/chat-sidebar-today.golden.json`:
+ *
+ *   1. `ChatSidebar` over one fixed fixture under every Group by x Order by the
+ *      View options menu offers (`section|*`, `tag|*`, `agent|*`, `flat|*`): the
+ *      sections, their order, the rows and their relative-time labels;
+ *   2. `SidebarNavigation` (inside `ChatLayout`): the nav items, the Aida
+ *      attention badge, the More fold collapsed and expanded, the collapsed rail,
+ *      and the New chat row with its shortcut caps (`nav|*`). Those are drawn by
+ *      `SidebarNavigation`, not `ChatSidebar`, so the first mount alone cannot
+ *      see them.
  *
  * WHY. The sidebar layout preference (Today / Sections / Compact) must change
  * NOTHING for a user who never touches it. This file is that promise made
- * executable: the golden was recorded on `main` before the preference existed,
- * and it has to stay green after every commit that adds the preference, the
+ * executable: the golden was recorded on `main` before the preference existed
+ * (the `section|*`..`flat|*` entries), and the `nav|*` entries were recorded
+ * against the same unmodified `navigation/` sources (this PR does not touch
+ * them); it has to stay green after every commit that adds the preference, the
  * queue model or a layout. A diff here means Today's output moved.
  *
- * THE NEGATIVE CONTROL is in the same file: one row's pinned flag is flipped and
- * the comparison is shown to fail. A pin that does not change the output would
- * make the golden blind to the thing it guards.
+ * NEGATIVE CONTROLS, in the same file: one row's pin is flipped, one row's
+ * recency is changed, the New chat row is removed from the navigation render and
+ * a More label is changed, and each comparison is shown to fail. A mutation that
+ * does not change the output would make the golden blind to the thing it guards.
  *
  * RE-RECORD ONLY ON PURPOSE: `UPDATE_SIDEBAR_GOLDEN=1 node scripts/run-desktop-tests.mjs
  * scripts/chat-sidebar-layout-today-identity.test.mjs`. A re-record in a PR that
  * claims "Today is unchanged" is the thing a reviewer must refuse.
  *
  * WHAT IT DOES NOT PROVE: pixels or layout (jsdom has none). Time is frozen at
- * NOW so the time sections are deterministic; relative-time text and React
- * `useId` values are normalised away so a clock tick or a hook-order change
- * elsewhere does not read as a layout change.
+ * NOW so the time sections and relative-time labels are deterministic, and the
+ * process zone is pinned to UTC; only React `useId` values are normalised away
+ * so a hook-order change elsewhere does not read as a layout change. The
+ * navigation mount does not cover live notification or Team Bridge counts (no
+ * backend), only the counts a cache-seeded Aida row yields.
  */
 
 // React DOM feature-detects at import time, so the document exists first.
@@ -367,7 +379,10 @@ const fixtureRows = () => [
 		status: BUSY,
 		updated_at: ago(20 * 60),
 		// Born long before its neighbours' last activity, so "Most recent" files it
-		// below them while "Active first" lifts it: the two Order by modes then differ.
+		// below them while "Active first" lifts it: Order by then separates the
+		// `tag` and `flat` goldens. `section` and `agent` read the same under both
+		// Order by modes - on main Order by does not touch them - so those pairs are
+		// byte-identical by design, not by accident.
 		created_at: ago(8 * HOUR),
 		binding: { agent: "beta" },
 	},
@@ -485,8 +500,6 @@ const lib = await load();
 const NORMALISE = [
 	// React `useId` (`:r1:`, `«r1»`) and the Radix ids derived from it.
 	[/(?:radix-)?(?::r[0-9a-z]+:|«r[0-9a-z]+»)/g, "ID"],
-	// Relative-time labels ("5m", "3h", "2d", "6w", "now") on the row's time cell.
-	[/>(?:now|\d+\s?(?:s|m|h|d|w|mo|y))</g, ">TIME<"],
 ];
 const normalise = (html) =>
 	NORMALISE.reduce((out, [pattern, to]) => out.replace(pattern, to), html);
@@ -548,6 +561,179 @@ async function renderToday(rows, { groupBy, orderBy }) {
 	}
 }
 
+/* ------------------------------------------------ the navigation (nav + New chat) */
+
+/*
+ * The nav items, their attention badges, the More fold and the New chat row (with
+ * its shortcut caps) are drawn by `SidebarNavigation`, not by `ChatSidebar`, so
+ * they are mounted here from their own bundle: the shipped module graph, React
+ * the only external (a second React would be a second hook dispatcher), the
+ * recipe `aida-rail-marks.test.mjs` uses. Nothing is stubbed: the rail's reads
+ * are answered through the query cache the way a connected backend would.
+ */
+async function loadNavigation() {
+	const result = await build({
+		stdin: {
+			contents: `
+				import { SidebarNavigation } from "./src/renderer/src/shared/components/navigation/sidebar-navigation";
+				import { ChatLayout } from "./src/renderer/src/shared/components/common/chat-layout";
+				import { useCanonicalSessionsStore } from "./src/renderer/src/shared/store/canonical-sessions-store";
+				import { useUiPreferencesStore } from "./src/renderer/src/shared/store/ui-preferences-store";
+				import { aidaStatusKey } from "./src/renderer/src/features/aida/use-aida-target";
+				import { desktopKeys } from "./src/renderer/src/shared/api/local-operator/desktop-hooks";
+				import { sidebarLayoutKeys } from "./src/renderer/src/shared/api/local-operator/sidebar-layout";
+				import { DEFAULT_SIDEBAR_LAYOUT } from "./src/renderer/src/shared/components/navigation/sidebar-destinations";
+				import { MemoryRouter } from "react-router-dom";
+				import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+				export { SidebarNavigation, ChatLayout, useCanonicalSessionsStore, useUiPreferencesStore, aidaStatusKey, desktopKeys, sidebarLayoutKeys, DEFAULT_SIDEBAR_LAYOUT, MemoryRouter, QueryClient, QueryClientProvider };
+			`,
+			resolveDir: process.cwd(),
+		},
+		bundle: true,
+		format: "esm",
+		platform: "node",
+		write: false,
+		alias: {
+			"@shared": `${process.cwd()}/src/renderer/src/shared`,
+			"@features": `${process.cwd()}/src/renderer/src/features`,
+			"@assets": `${process.cwd()}/src/renderer/src/assets`,
+		},
+		mainFields: ["module", "main"],
+		conditions: ["import"],
+		external: ["react", "react/jsx-runtime", "react-dom"],
+		define: { "import.meta.env": "__viteEnv" },
+		banner: {
+			js: 'const __viteEnv = { VITE_LOCAL_OPERATOR_API_URL: "http://127.0.0.1:45998" };',
+		},
+		loader: { ".css": "empty", ".png": "empty" },
+		jsx: "automatic",
+	});
+	const path = new URL(
+		"._chat-sidebar-layout-today-identity-nav.bundle.mjs",
+		import.meta.url,
+	);
+	await writeFile(path, result.outputFiles[0].text);
+	after(() => unlink(path).catch(() => {}));
+	return import(path.href);
+}
+const nav = await loadNavigation();
+
+const AIDA_ID = "f37a9d713040";
+/** Aida's unread answer: the one attention count this rail can be given through a real read. */
+const AIDA_ROW = {
+	session_id: AIDA_ID,
+	title: "Aida",
+	name: "Aida",
+	preview: "",
+	updated_at: ago(60),
+	mtime: ago(60),
+	pinned: true,
+	archived: false,
+	active: false,
+	live_state: "",
+	pending: null,
+	binding: { agent: "aida", team: null },
+	opened_by: null,
+	status: { code: "complete", label: "Unseen completion" },
+	attention: {
+		conversation_id: `session/${AIDA_ID}`,
+		completion_token: "[redacted]",
+		anchor_id: "629f859db46345348aadbe1cd2edb21a",
+		kind: "complete",
+		unseen: true,
+		revision: [1, 0],
+	},
+};
+/** Aida moved into the More fold, so the collapsed fold must carry her count. */
+const aidaInMore = () => ({
+	visible: nav.DEFAULT_SIDEBAR_LAYOUT.visible.filter((id) => id !== "aida"),
+	more: ["aida", ...nav.DEFAULT_SIDEBAR_LAYOUT.more],
+});
+
+/** Mount the shipped `SidebarNavigation` and return its normalised markup. */
+async function renderNavigation({ collapsed, moreOpen, layout }) {
+	nav.useCanonicalSessionsStore.setState({ sessions: [AIDA_ROW] });
+	nav.useUiPreferencesStore.setState({
+		isSidebarCollapsed: collapsed,
+		sidebarOverflowExpanded: moreOpen,
+	});
+	const client = new nav.QueryClient({
+		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+	});
+	client.setQueryData(nav.desktopKeys.capabilities, {
+		desktop_available: true,
+		features: { aida: 1, ...(layout ? { sidebar_layout: 1 } : {}) },
+	});
+	if (layout) client.setQueryData(nav.sidebarLayoutKeys.layout, layout);
+	client.setQueryData(nav.aidaStatusKey, {
+		enabled: true,
+		session_id: AIDA_ID,
+		paused: false,
+		greeted: false,
+		name: "Aida",
+	});
+	const container = document.createElement("div");
+	document.body.append(container);
+	const root = createRoot(container);
+	try {
+		await act(async () => {
+			root.render(
+				React.createElement(
+					nav.QueryClientProvider,
+					{ client },
+					React.createElement(
+						nav.MemoryRouter,
+						null,
+						React.createElement(nav.ChatLayout, {
+							sidebar: React.createElement(nav.SidebarNavigation),
+							content: null,
+						}),
+					),
+				),
+			);
+		});
+		await act(async () => {});
+		return normalise(container.innerHTML);
+	} finally {
+		await act(async () => root.unmount());
+		client.clear();
+		container.remove();
+	}
+}
+
+/** The New chat row's opening tag, for the negative control that removes it. */
+const NEW_CHAT_ROW_TAG = /<[^<>]*data-new-chat-row[^<>]*>/;
+
+const NAV_MODES = [
+	{
+		key: "nav|default|expanded|more-closed",
+		collapsed: false,
+		moreOpen: false,
+	},
+	{ key: "nav|default|expanded|more-open", collapsed: false, moreOpen: true },
+	{
+		key: "nav|default|collapsed|more-closed",
+		collapsed: true,
+		moreOpen: false,
+	},
+	{
+		key: "nav|aida-in-more|expanded|more-closed",
+		collapsed: false,
+		moreOpen: false,
+		layout: aidaInMore,
+	},
+	{
+		key: "nav|aida-in-more|expanded|more-open",
+		collapsed: false,
+		moreOpen: true,
+		layout: aidaInMore,
+	},
+];
+const navArgs = ({ layout, ...rest }) => ({
+	...rest,
+	layout: layout?.(),
+});
+
 const MODES = ["section", "tag", "agent", "flat"].flatMap((groupBy) =>
 	["active-first", "recent"].map((orderBy) => ({ groupBy, orderBy })),
 );
@@ -579,6 +765,30 @@ for (const mode of MODES) {
 	});
 }
 
+for (const mode of NAV_MODES) {
+	test(`Today's navigation and New chat row are unchanged: ${mode.key}`, async () => {
+		const html = await renderNavigation(navArgs(mode));
+		if (record) {
+			golden[mode.key] = html;
+			return;
+		}
+		assert.ok(
+			golden[mode.key],
+			`no golden recorded for ${mode.key}; record with UPDATE_SIDEBAR_GOLDEN=1`,
+		);
+		assert.equal(html, golden[mode.key]);
+	});
+}
+
+test("the navigation golden is not blind: New chat with its shortcut, the nav items and More are in it", async () => {
+	const html = await renderNavigation(navArgs(NAV_MODES[0]));
+	assert.ok(html.includes("data-new-chat-row"), "no New chat row");
+	assert.ok(html.includes("New chat"), "no New chat label");
+	assert.ok(html.includes('data-tour-tag="nav-item-aida"'), "no Aida item");
+	assert.ok(html.includes("data-sidebar-more"), "no More fold");
+	assert.ok(html.includes("<kbd"), "no shortcut caps on New chat");
+});
+
 test("the golden is not blind: the rendering carries the fixture's rows and nav", async () => {
 	const html = await renderToday(fixtureRows(), MODES[0]);
 	for (const title of fixtureRows().map((row) => row.title)) {
@@ -603,6 +813,28 @@ test("negative control: reordering two rows' recency changes the output", async 
 	);
 	const html = await renderToday(rows, { groupBy: "flat", orderBy: "recent" });
 	assert.notEqual(html, golden[keyOf({ groupBy: "flat", orderBy: "recent" })]);
+});
+
+test("negative control: removing the New chat row defeats the navigation golden", async () => {
+	const html = await renderNavigation(navArgs(NAV_MODES[0]));
+	const without = html.replace(NEW_CHAT_ROW_TAG, "");
+	assert.notEqual(without, html, "the mutation did not touch the render");
+	assert.notEqual(without, golden[NAV_MODES[0].key]);
+	// And the real comparison is sensitive to it: the unmutated render matches.
+	assert.equal(html, golden[NAV_MODES[0].key]);
+});
+
+test("negative control: changing a More label defeats the navigation golden", async () => {
+	const html = await renderNavigation(navArgs(NAV_MODES[1]));
+	// Schedules is a More item by default (`data-sidebar-region="more"`).
+	const label = ">Schedules<";
+	assert.ok(
+		html.includes(label),
+		"the expanded More fold has no Schedules item",
+	);
+	const changed = html.replace(label, ">Calendar<");
+	assert.notEqual(changed, html, "the mutation did not touch the render");
+	assert.notEqual(changed, golden[NAV_MODES[1].key]);
 });
 
 after(() => {

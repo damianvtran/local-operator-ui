@@ -533,7 +533,7 @@ test("a blob already at the current version is passed through untouched", () => 
  * would leave a v0 blob's key behind), and it reaches the live store through a
  * real rehydrate rather than only through the pure function.
  */
-test("the persist version is 8, retiring workspace tabs and seeding minimal-chrome overview state", () => {
+test("the persist version is 9, retiring workspace tabs and seeding minimal-chrome overview state", () => {
 	/* Each step moves this number; the cells below pin what each one does. */
 	assert.equal(UI_PREFERENCES_VERSION, 9);
 });
