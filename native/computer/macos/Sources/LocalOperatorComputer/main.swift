@@ -29,11 +29,20 @@ if args.contains("--lo-computer-probe") {
     exit(0)
 }
 
+// QA never consults the user's profile implicitly; only an explicit fixture root
+// opts these offscreen renders into the same initial read as the companion.
+@MainActor func loadQAAccent() {
+    guard let path = flagValue("--config-dir"), !path.isEmpty else { return }
+    let store = DiscoveryStore(configDir: DiscoveryStore.defaultConfigDir(overridePath: path))
+    ComputerAccent.apply(AccentMonitor.read(in: store.runDir))
+}
+
 // 2. `--render-qa-snapshots <dir>`: deterministic offscreen PNG generation for visual QA.
 //    Runs strictly with `.prohibited` activation policy — NEVER orders any window on screen or steals focus!
 if let outDirPath = flagValue("--render-qa-snapshots") {
     let app = NSApplication.shared
     app.setActivationPolicy(.prohibited)
+    loadQAAccent()
     let outURL = URL(fileURLWithPath: (outDirPath as NSString).expandingTildeInPath, isDirectory: true)
     do {
         let artifacts = try MainActor.assumeIsolated {
@@ -56,6 +65,7 @@ if let outDirPath = flagValue("--render-qa-snapshots") {
 if let cursorOutPath = flagValue("--qa-render-cursor") {
     let app = NSApplication.shared
     app.setActivationPolicy(.prohibited)
+    loadQAAccent()
     let outURL = URL(fileURLWithPath: (cursorOutPath as NSString).expandingTildeInPath, isDirectory: true)
     do {
         let artifacts = try MainActor.assumeIsolated {

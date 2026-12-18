@@ -95,19 +95,22 @@ public final class AgentCursorView: NSView {
     private static let charcoalFill = NSColor(srgbRed: 0x14 / 255.0, green: 0x15 / 255.0, blue: 0x18 / 255.0, alpha: 1.0)
     private static let charcoalTopSheen = NSColor(srgbRed: 0x22 / 255.0, green: 0x26 / 255.0, blue: 0x30 / 255.0, alpha: 1.0)
     private static let slateContrastRing = NSColor(srgbRed: 15.0 / 255.0, green: 23.0 / 255.0, blue: 42.0 / 255.0, alpha: 1.0)
-    private static let accentCyan = NSColor(srgbRed: 0x38 / 255.0, green: 0xBD / 255.0, blue: 0xF8 / 255.0, alpha: 1.0)
-    private static let accentLightCyan = NSColor(srgbRed: 0x85 / 255.0, green: 0xDB / 255.0, blue: 0xFF / 255.0, alpha: 1.0)
+    // The badge and glyphs always have charcoal grounds, even on a light desktop.
+    private static var accent: NSColor { ComputerAccent.dark.ink }
+    private static var aura: NSColor { ComputerAccent.dark.raw }
     private static let whiteBorder = NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
 
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = false
+        observeComputerAccent()
         setAccessibilityElement(false)
     }
 
     required init?(coder: NSCoder) {
         super.init(coder: coder)
         wantsLayer = false
+        observeComputerAccent()
         setAccessibilityElement(false)
     }
 
@@ -257,9 +260,9 @@ public final class AgentCursorView: NSView {
         ctx.saveGState()
         let radius: CGFloat = 17.0
         let colors = [
-            Self.accentCyan.withAlphaComponent(0.38).cgColor,
-            Self.accentLightCyan.withAlphaComponent(0.16).cgColor,
-            Self.accentCyan.withAlphaComponent(0.0).cgColor,
+            Self.aura.withAlphaComponent(0.38).cgColor,
+            Self.accent.withAlphaComponent(0.16).cgColor,
+            Self.aura.withAlphaComponent(0.0).cgColor,
         ] as CFArray
         if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0.0, 0.55, 1.0]) {
             ctx.drawRadialGradient(
@@ -274,10 +277,10 @@ public final class AgentCursorView: NSView {
         ctx.restoreGState()
     }
 
-    /// Expanding translucent cyan accent ripple (12–42 vector units, double concentric on `double_click`)
+    /// Expanding translucent accent ripple (12–42 vector units, double concentric on `double_click`)
     /// centered strictly on the click hotspot `(0, 0)`.
     ///
-    /// Uses a crisp dark slate under-stroke (`rgba(15, 23, 42, 0.62 * fade)`) flanking the cyan ring
+    /// Uses a crisp dark slate under-stroke (`rgba(15, 23, 42, 0.62 * fade)`) flanking the accent ring
     /// with a smooth quadratic ease-out fade (`1 - phase^2`) so light-backdrop contrast clears
     /// WCAG >= 3.0:1 throughout the readable animation phase while fading cleanly to 0 at completion.
     private func drawClickRipple(in ctx: CGContext, progress p: CGFloat, doubleRipple: Bool) {
@@ -291,7 +294,7 @@ public final class AgentCursorView: NSView {
             ctx.saveGState()
             let rect = CGRect(x: -radius, y: -radius, width: diameter, height: diameter)
             // Soft translucent interior wash
-            ctx.setFillColor(Self.accentCyan.withAlphaComponent(0.16 * fade).cgColor)
+            ctx.setFillColor(Self.aura.withAlphaComponent(0.16 * fade).cgColor)
             ctx.fillEllipse(in: rect)
 
             // Crisp dark slate contrasting under-stroke (>= 3.0:1 vs pure white at readable phases)
@@ -299,8 +302,8 @@ public final class AgentCursorView: NSView {
             ctx.setLineWidth(strokeWidth + 2.4)
             ctx.strokeEllipse(in: rect)
 
-            // Vibrant Local Operator cyan ring
-            ctx.setStrokeColor(Self.accentCyan.withAlphaComponent(0.94 * fade).cgColor)
+            // Vibrant Local Operator accent ring
+            ctx.setStrokeColor(Self.accent.withAlphaComponent(0.94 * fade).cgColor)
             ctx.setLineWidth(strokeWidth)
             ctx.strokeEllipse(in: rect)
             ctx.restoreGState()
@@ -318,16 +321,16 @@ public final class AgentCursorView: NSView {
     }
 
     /// Crisp vector I-beam cursor centered at `(0, 0)` with pure white outer halo + dark ink
-    /// so it stays razor-sharp on BOTH dark code editors and white documents, plus pulsing cyan caret glow.
+    /// so it stays razor-sharp on BOTH dark code editors and white documents, plus pulsing accent caret glow.
     private func drawIBeamCursor(in ctx: CGContext, caretPulse: CGFloat) {
         ctx.saveGState()
 
-        // Subtle pulsing cyan caret aura along the vertical stem.
+        // Subtle pulsing accent caret aura along the vertical stem.
         let glowAlpha = 0.20 + 0.42 * caretPulse
         let glowRect = CGRect(x: -3.5, y: -11.5, width: 7.0, height: 23.0)
         let glowPath = CGPath(roundedRect: glowRect, cornerWidth: 3.5, cornerHeight: 3.5, transform: nil)
         ctx.addPath(glowPath)
-        ctx.setFillColor(Self.accentCyan.withAlphaComponent(glowAlpha).cgColor)
+        ctx.setFillColor(Self.aura.withAlphaComponent(glowAlpha).cgColor)
         ctx.fillPath()
 
         // Classic sculpted I-beam path (top serif + vertical bar + bottom serif).
@@ -367,9 +370,9 @@ public final class AgentCursorView: NSView {
         ctx.setLineJoin(.round)
         ctx.strokePath()
 
-        // 3. Crisp cyan center dot pulsing on the caret axis
+        // 3. Crisp accent center dot pulsing on the caret axis
         let dotAlpha = 0.45 + 0.50 * caretPulse
-        ctx.setFillColor(Self.accentLightCyan.withAlphaComponent(dotAlpha).cgColor)
+        ctx.setFillColor(Self.accent.withAlphaComponent(dotAlpha).cgColor)
         ctx.fillEllipse(in: CGRect(x: -1.2, y: -5.0, width: 2.4, height: 10.0))
 
         ctx.restoreGState()
@@ -425,8 +428,8 @@ public final class AgentCursorView: NSView {
     private func drawGrabGlow(in ctx: CGContext) {
         ctx.saveGState()
         let colors = [
-            Self.accentCyan.withAlphaComponent(0.32).cgColor,
-            Self.accentCyan.withAlphaComponent(0.0).cgColor,
+            Self.aura.withAlphaComponent(0.32).cgColor,
+            Self.aura.withAlphaComponent(0.0).cgColor,
         ] as CFArray
         if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0.0, 1.0]) {
             ctx.drawRadialGradient(
@@ -515,7 +518,7 @@ public final class AgentCursorView: NSView {
 
         let midX = rect.midX
         // Up chevron (`↑`)
-        ctx.setStrokeColor(Self.accentLightCyan.cgColor)
+        ctx.setStrokeColor(Self.accent.cgColor)
         ctx.setLineWidth(1.7)
         ctx.setLineCap(.round)
         ctx.setLineJoin(.round)
@@ -530,7 +533,7 @@ public final class AgentCursorView: NSView {
         ctx.fillEllipse(in: CGRect(x: midX - 1.0, y: rect.midY - 1.0, width: 2.0, height: 2.0))
 
         // Down chevron (`↓`)
-        ctx.setStrokeColor(Self.accentLightCyan.cgColor)
+        ctx.setStrokeColor(Self.accent.cgColor)
         ctx.move(to: CGPoint(x: midX - 3.6, y: rect.maxY - 9.2))
         ctx.addLine(to: CGPoint(x: midX, y: rect.maxY - 5.6))
         ctx.addLine(to: CGPoint(x: midX + 3.6, y: rect.maxY - 9.2))
@@ -539,13 +542,13 @@ public final class AgentCursorView: NSView {
         ctx.restoreGState()
     }
 
-    /// Gentle breathing / rotating Local Operator cyan ring positioned beside the cursor tail.
+    /// Gentle breathing / rotating Local Operator accent ring positioned beside the cursor tail.
     private func drawThinkingRing(in ctx: CGContext, center: CGPoint, phase: CGFloat) {
         ctx.saveGState()
         let radius: CGFloat = 7.5
         let breath = 0.72 + 0.28 * sin(phase * .pi * 2.0)
 
-        // Subtle dark circular backing disk so the spinning cyan ring reads cleanly over light AND dark screens.
+        // Subtle dark circular backing disk so the spinning accent ring reads cleanly over light AND dark screens.
         let diskRect = CGRect(x: center.x - 10.5, y: center.y - 10.5, width: 21.0, height: 21.0)
         ctx.saveGState()
         ctx.setShadow(offset: CGSize(width: 0, height: -1.5), blur: 3.5, color: NSColor.black.withAlphaComponent(0.32).cgColor)
@@ -558,15 +561,15 @@ public final class AgentCursorView: NSView {
         ctx.strokeEllipse(in: diskRect)
 
         // Faint full track
-        ctx.setStrokeColor(Self.accentLightCyan.withAlphaComponent(0.22).cgColor)
+        ctx.setStrokeColor(Self.accent.withAlphaComponent(0.22).cgColor)
         ctx.setLineWidth(2.1)
         ctx.strokeEllipse(in: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
 
-        // Rotating 230° luminous cyan arc
+        // Rotating 230° luminous accent arc
         let startAngle = phase * .pi * 2.0 - .pi * 0.5
         let endAngle = startAngle + (.pi * 1.28)
         ctx.addArc(center: center, radius: radius, startAngle: startAngle, endAngle: endAngle, clockwise: false)
-        ctx.setStrokeColor(Self.accentCyan.withAlphaComponent(breath).cgColor)
+        ctx.setStrokeColor(Self.accent.withAlphaComponent(breath).cgColor)
         ctx.setLineWidth(2.2)
         ctx.setLineCap(.round)
         ctx.strokePath()
@@ -597,13 +600,13 @@ public final class AgentCursorView: NSView {
         case .thinking:
             let start = animationProgress * 2 * .pi - .pi / 2
             ctx.addArc(center: CGPoint(x: x + 4, y: y), radius: 4, startAngle: start, endAngle: start + 1.5 * .pi, clockwise: false)
-            ctx.setStrokeColor(Self.accentLightCyan.cgColor)
+            ctx.setStrokeColor(Self.accent.cgColor)
             ctx.setLineWidth(1.6)
             ctx.setLineCap(.round)
             ctx.strokePath()
             x += 14
         case .scroll:
-            ctx.setStrokeColor(Self.accentLightCyan.cgColor)
+            ctx.setStrokeColor(Self.accent.cgColor)
             ctx.setLineWidth(1.5)
             ctx.setLineCap(.round)
             ctx.setLineJoin(.round)
@@ -615,7 +618,7 @@ public final class AgentCursorView: NSView {
             }
             x += 14
         default:
-            ctx.setFillColor(Self.accentLightCyan.cgColor)
+            ctx.setFillColor(Self.accent.cgColor)
             ctx.fillEllipse(in: CGRect(x: x, y: y - 2.5, width: 5, height: 5))
             x += 10
         }
@@ -635,12 +638,12 @@ public final class AgentCursorView: NSView {
         let kbRect = CGRect(x: origin.x, y: origin.y, width: 11.5, height: 8.0)
         let kbPath = CGPath(roundedRect: kbRect, cornerWidth: 1.8, cornerHeight: 1.8, transform: nil)
         ctx.addPath(kbPath)
-        ctx.setStrokeColor(Self.accentLightCyan.cgColor)
+        ctx.setStrokeColor(Self.accent.cgColor)
         ctx.setLineWidth(1.05)
         ctx.strokePath()
 
         // Mini keycap dots + spacebar
-        ctx.setFillColor(Self.accentLightCyan.cgColor)
+        ctx.setFillColor(Self.accent.cgColor)
         for col in 0..<3 {
             ctx.fill(CGRect(x: origin.x + 2.0 + CGFloat(col) * 2.9, y: origin.y + 2.1, width: 1.6, height: 1.4))
         }

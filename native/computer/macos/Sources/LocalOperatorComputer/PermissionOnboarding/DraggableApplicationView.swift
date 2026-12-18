@@ -72,6 +72,7 @@ public final class DraggableApplicationView: NSView, NSDraggingSource {
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
+        observeComputerAccent()
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityLabel(L10n.t("perm.drag.a11y_label"))
@@ -80,6 +81,7 @@ public final class DraggableApplicationView: NSView, NSDraggingSource {
     required init?(coder: NSCoder) {
         super.init(coder: coder)
         wantsLayer = true
+        observeComputerAccent()
     }
 
     public override func draw(_ dirtyRect: NSRect) {

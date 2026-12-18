@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
 	type BrowserWindow,
@@ -19,7 +21,12 @@ import {
 	resolveWindowChromeForLaunch,
 } from "../shared/window-chrome";
 import { GLASS_TRANSPARENT } from "../shared/window-glass";
-import { readJson, writeJsonAtomic } from "./browser/atomic-json";
+import {
+	PRIVATE_DIR_MODE,
+	PRIVATE_FILE_MODE,
+	readJson,
+	writeJsonAtomic,
+} from "./browser/atomic-json";
 
 /**
  * The window's chrome state: what the frame was built from, and what the
@@ -169,11 +176,47 @@ function parseChromeColors(value: unknown): WindowChromeColors | null {
 	return { ground, symbol, symbolInactive };
 }
 
-/** What the renderer sends: the palette's three chrome values, the ground under
- * the controls' corner, and the id for the file. */
+/** A complete palette report, never persisted launch colours or a corner
+ * update. Unlike caption ink the native file is strictly seven ASCII bytes. */
+const COMPUTER_ACCENT = /^#[0-9a-fA-F]{6}$/;
+function reportedComputerAccent(report: WindowChromeReport): string | null {
+	return typeof report?.accent === "string" &&
+		report.accent.length === 7 &&
+		COMPUTER_ACCENT.test(report.accent) &&
+		typeof report.themeId === "string" &&
+		report.themeId &&
+		parseChromeColors(report.colors)
+		? report.accent
+		: null;
+}
+
+/** Stage beside the destination so a running helper sees only whole colours.
+ * Like the chrome save, this runs in report order, not on paint. */
+function publishComputerAccent(configDir: string, accent: string): boolean {
+	const dir = join(configDir, "run", "computer-use");
+	const staged = join(dir, `.accent-${randomUUID()}.tmp`);
+	try {
+		mkdirSync(dir, { recursive: true, mode: PRIVATE_DIR_MODE });
+		writeFileSync(staged, accent, { flag: "wx", mode: PRIVATE_FILE_MODE });
+		renameSync(staged, join(dir, "accent.hex"));
+		return true;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+			try {
+				unlinkSync(staged);
+			} catch {
+				// Best effort: the directory or staging file may not exist.
+			}
+		}
+		return false;
+	}
+}
+
+/** Only palette reports carry an accent. Corner reports carry no colours. */
 export type WindowChromeReport = {
 	themeId?: string;
-	colors: unknown;
+	colors?: unknown;
+	accent?: unknown;
 	/** The resolved background of the element holding the controls' corner - the
 	 * `reserveTrailingChrome` owner, or a leading lane. Linux paints the overlay
 	 * with it; Windows ignores it, because its overlay is transparent. */
@@ -219,6 +262,8 @@ export type WindowChromeOptions = {
 	mode: WindowChromeMode;
 	colors: WindowChromeColors;
 	userDataDir: string;
+	/** Supplied only by the main window of the launch that owns Computer. */
+	computerConfigDir?: string;
 	/** `windowLaunch.mode === "headless"`, which is the only reason the app-menu
 	 * popup is refused. */
 	headless: boolean;
@@ -339,7 +384,13 @@ export function attachWindowChrome(
 		 * repaint the main window's caption glyphs; it also shares the persisted
 		 * file, where the theme is global and the last writer wins by design.
 		 */
-		if (event.sender !== window.webContents) return false;
+		if (
+			window.isDestroyed() ||
+			event.sender !== window.webContents ||
+			!event.senderFrame ||
+			event.senderFrame !== window.webContents.mainFrame
+		)
+			return false;
 		const next = mergeChromeColors(colors, report?.colors);
 		if (next === null) {
 			log(
@@ -356,6 +407,15 @@ export function attachWindowChrome(
 		paintGround();
 		applyOverlay(!window.isDestroyed() && window.isFocused());
 		persist();
+		// A missing/bad accent must not veto valid caption ink.
+		const accent = reportedComputerAccent(report);
+		if (
+			options.computerConfigDir &&
+			accent &&
+			!publishComputerAccent(options.computerConfigDir, accent)
+		) {
+			log("[window-chrome] could not publish the Computer accent");
+		}
 		log(
 			`[window-chrome] applied themeId=${themeId ?? "(none)"} ground=${colors.ground} symbol=${colors.symbol}${cornerGround ? ` cornerGround=${cornerGround}` : ""}`,
 		);

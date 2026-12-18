@@ -1422,6 +1422,11 @@ function createWindow(
 			mode: chrome.mode,
 			colors: chrome.colors,
 			headless: windowLaunch.mode === "headless",
+			// Match ComputerHostManager.start's ownership gate and config root.
+			// A headless/inactive profile must not recolour a live companion.
+			computerConfigDir: hotkeysAllowed(windowLaunch.mode)
+				? quickSendConfigDir()
+				: undefined,
 			log: (line) => logger.info(line, LogFileType.BACKEND),
 		},
 		log: (line) => logger.info(line, LogFileType.BACKEND),
