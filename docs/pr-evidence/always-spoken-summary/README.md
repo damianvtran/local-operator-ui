@@ -13,7 +13,7 @@ File name: `<state>-<theme>-<width>.png`; `light` = `localOperatorLight`, `dark`
 
 | State | Card | Files |
 |---|---|---|
-| before (base, #2547) | "Spoken summary" + inert Replay + "Voice is off. Turn it on to replay." | `before-voice-off-*` (the existing `voice-spoken-summary/13-static-voice-off-*` frames, copied: the base renders it unchanged) |
+| before (origin/main) | "Spoken summary" + inert Replay + "Voice is off. Turn it on to replay." | `before-voice-off-*`: RE-RENDERED from real `origin/main` (`8439107d0f`, a detached worktree booted on its own Storybook, `static-voice-off` and `narrow-static`), no longer copied from the older set |
 | idle | "Spoken summary" + Play | `idle-*` wide, narrow |
 | loading | "Preparing audio…" + Stop | `loading-*` wide |
 | playing | "Speaking" + Stop | `playing-*` wide, narrow |
@@ -26,3 +26,24 @@ File name: `<state>-<theme>-<width>.png`; `light` = `localOperatorLight`, `dark`
 Notes: at 393 px the button's word is `sr-only` (icon only; its `aria-label` carries the word), as the lane's Replay
 already does. The "Set up speech" link shows on the sign-in gate arm only; this frame is the could-not-check arm,
 which carries no link by design. The story `play` functions assert the control and gate state of each frame.
+
+## Review round 1 remediation frames
+
+Same stories file, same harness; each frame below is a real render of the shipped row. The sign-in frame
+answers the account read "no credential" (HTTP 409) and `credentials.list` with no keys, so the REAL gate
+classifies `sign-in` (the previous gate frame left `credentials.list` unanswered and hit the could-not-check arm).
+
+| Frame | What it shows | Files |
+|---|---|---|
+| sign-in gate | Play `aria-disabled`; reason line `Sign in to Radient in Settings to enable speaking aloud · Set up speech` with the `·` separator and the underlined link (`summary-play-sign-in`) | `signin-*` light/dark, wide + narrow |
+| mid-stream, voice off (D1) | the card's words and NO control while the reply is still streaming (`summary-play-streaming`) | `streaming-voice-off-*` light/dark, wide + narrow |
+| interplay: speaker playing | action row pinned visible with the speaker as Stop while the card reads "Spoken aloud · stopped early" + Replay (`speaker-playing-card-stopped`) | `interplay-speaker-playing-card-stopped-*` light/dark wide |
+| interplay: card playing | card "Speaking" + Stop while the row's speaker rests (`card-playing-speaker-resting`) | `interplay-card-playing-speaker-resting-*` light/dark wide |
+| paused holder | voice on for this chat but paused: the card offers its own Play, the composer says Paused (`summary-play-paused`) | `paused-holder-*` light/dark wide |
+| focus ring | keyboard focus on the card's Play (`summary-play-focused`, script focus after the composer's autofocus so `:focus-visible` matches; the story's `play` asserts it) | `focus-ring-*` light/dark wide |
+| RTL | Urdu locale (`?args=locale:ur`), stopped-early card: button at the start edge, text right-aligned (`summary-play-stopped`) | `rtl-ur-stopped-*` light/dark wide |
+| 393 px loading, stopped | `narrow-summary-play-loading` (spinner + "Preparing audio…" + Stop), `narrow-summary-play-stopped` | `loading-*-narrow`, `stopped-*-narrow` light/dark |
+
+Not captured as a frame: the Play-enabled press paths (they need a live speech service); those are the DOM tests in
+`scripts/spoken-summary-transcript.test.mjs` and `scripts/speech-store.test.mjs`. The older `loading-*`/`stopped-*`
+wide frames and the lane frames are unchanged by this remediation.
