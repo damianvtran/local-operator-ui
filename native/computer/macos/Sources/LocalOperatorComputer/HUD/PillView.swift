@@ -14,7 +14,6 @@ public final class PillIconButton: NSButton {
     private var symbolTint: NSColor = .white
     private var hoverColor: NSColor = NSColor.white.withAlphaComponent(0.08)
     private var pressedColor: NSColor = NSColor.white.withAlphaComponent(0.14)
-    private var focusRingColor: NSColor = HUDPalette.hex(0x85DBFF)
 
     public override var isFlipped: Bool { true }
     public override var focusRingType: NSFocusRingType {
@@ -47,7 +46,6 @@ public final class PillIconButton: NSButton {
         self.symbolTint = tint
         self.hoverColor = tokens.buttonHoverWash
         self.pressedColor = tokens.buttonPressedWash
-        self.focusRingColor = tokens.liveInk
         setAccessibilityLabel(accessibilityLabel)
         if let accessibilityValue {
             setAccessibilityValue(accessibilityValue)
@@ -114,7 +112,7 @@ public final class PillIconButton: NSButton {
             let ringRect = bounds.insetBy(dx: 2, dy: 2)
             let ring = NSBezierPath(ovalIn: ringRect)
             ring.lineWidth = 2.0
-            focusRingColor.setStroke()
+            HUDPalette.tokens(for: effectiveAppearance).liveInk.setStroke()
             ring.stroke()
         }
 
@@ -150,6 +148,18 @@ public final class PillIconButton: NSButton {
 public final class PillTextField: NSTextField {
     public override var acceptsFirstResponder: Bool {
         isEnabled && isEditable
+    }
+
+    // Recolour the existing field editor, never resign it or reassign its string:
+    // both the selected range and an in-progress IME composition belong to AppKit.
+    fileprivate func tintEditor(_ editor: NSText?) {
+        guard let editor = editor as? NSTextView else { return }
+        let accent = HUDPalette.tokens(for: effectiveAppearance).accent
+        editor.insertionPointColor = accent.ink
+        var selection = editor.selectedTextAttributes
+        selection[.backgroundColor] = accent.fill
+        selection[.foregroundColor] = accent.onFill
+        editor.selectedTextAttributes = selection
     }
 
     public override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -232,6 +242,7 @@ private final class CenteredPillTextFieldCell: NSTextFieldCell {
         event: NSEvent?
     ) {
         super.edit(withFrame: centeredRect(forBounds: rect), in: controlView, editor: textObj, delegate: delegate, event: event)
+        (controlView as? PillTextField)?.tintEditor(textObj)
     }
 
     override func select(
@@ -250,6 +261,7 @@ private final class CenteredPillTextFieldCell: NSTextFieldCell {
             start: selStart,
             length: selLength
         )
+        (controlView as? PillTextField)?.tintEditor(textObj)
     }
 }
 
@@ -291,6 +303,7 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
     }
 
     private func setupSubviews() {
+        observeComputerAccent(#selector(refreshAccent))
         wantsLayer = true
 
         brandView.translatesAutoresizingMaskIntoConstraints = false
@@ -367,6 +380,7 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyState()
+        inputField.tintEditor(inputField.currentEditor())
     }
 
     public func update(
@@ -419,23 +433,28 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
 
         // Determine Stop visibility and Tab chain.
         let showStop: Bool
-        let stopLabel: String
         switch taskState {
-        case .thinking:
+        case .thinking, .speaking:
             showStop = true
-            stopLabel = L10n.t("pill.stop.task")
-        case .speaking:
-            showStop = true
-            stopLabel = L10n.t("pill.stop.speaking")
         case .idle, .paused:
             showStop = false
-            stopLabel = L10n.t("pill.stop.task")
         }
         stopButton.isHidden = !showStop
         inputTrailingToMic?.isActive = !showStop
         inputTrailingToStop?.isActive = showStop
         inputField.nextKeyView = showStop ? stopButton : micButton
 
+        updateIcons(tokens)
+        updateInput(tokens)
+        needsLayout = true
+    }
+
+    @objc private func refreshAccent(_ note: Notification) {
+        updateIcons(HUDPalette.tokens(for: effectiveAppearance))
+        inputField.tintEditor(inputField.currentEditor())
+    }
+
+    private func updateIcons(_ tokens: HUDPalette.AppearanceTokens) {
         // Figure opacity & tint per state table (§1):
         // Idle/off: primary 24%; Listening: live 36%; Speech detected: live 44%;
         // Thinking/acting: primary 38%; Speaking: primary 38%; Paused/interrupted: primary 24%.
@@ -513,9 +532,11 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
             symbol: "stop.fill",
             tint: tokens.primaryInk,
             tokens: tokens,
-            accessibilityLabel: stopLabel
+            accessibilityLabel: taskState == .speaking ? L10n.t("pill.stop.speaking") : L10n.t("pill.stop.task")
         )
+    }
 
+    private func updateInput(_ tokens: HUDPalette.AppearanceTokens) {
         // Input placeholder & text color (live partial shown ONLY in empty field, never replacing typed draft).
         inputField.textColor = tokens.primaryInk
         let placeholderText: String
@@ -564,8 +585,6 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
                 .paragraphStyle: para,
             ]
         )
-
-        needsLayout = true
     }
 
     // MARK: - NSTextFieldDelegate (Enter / Esc respecting IME composition)

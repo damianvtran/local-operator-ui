@@ -149,7 +149,11 @@ impl DaemonState {
         backend: Arc<dyn ComputerBackend>,
     ) -> (Arc<Self>, watch::Receiver<bool>) {
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
-        let cursor = CursorOverlayState::new(backend.create_cursor_overlay_controller());
+        let controller = backend.create_cursor_overlay_controller();
+        if let Some(root) = config.config_dir.as_deref() {
+            controller.set_accent_source(crate::discovery::discovery_dir(root).join("accent.hex"));
+        }
+        let cursor = CursorOverlayState::new(controller);
         let policy = PolicyStore::new(config.config_dir.clone());
         let state = Arc::new(Self {
             config,

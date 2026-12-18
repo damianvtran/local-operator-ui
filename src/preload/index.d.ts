@@ -150,6 +150,7 @@ declare global {
 				report: (report: {
 					themeId?: string;
 					colors?: Partial<WindowChromeColors>;
+					accent?: string;
 					cornerGround?: string;
 				}) => Promise<boolean>;
 				popupAppMenu: () => Promise<boolean>;
