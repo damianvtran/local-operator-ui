@@ -159,10 +159,10 @@
 		"role": "Rail row and panel title in the Settings dialog for model defaults and model providers",
 		"tone": "Plain noun.",
 		"length": "One word; sits in a 208px rail.",
-		"note": "\"Models\" means AI language models."
+		"note": "\"Providers\" means the services agents sign in to; the panel also contains default-model settings."
 	},
 	"ui.settings.navigation.settings_dialog.panel.models.description": {
-		"role": "One-line description under the Models panel title in the Settings dialog",
+		"role": "One-line description under the Providers panel title in the Settings dialog",
 		"tone": "Plain, factual.",
 		"length": "One line at about 768px; English is about 75 characters.",
 		"note": "The panel holds the default hosting/model/effort for new chats, then the grid of model providers (OpenAI, Anthropic…) the user signs in to."
@@ -201,7 +201,7 @@
 		"role": "Group heading in the Settings dialog rail",
 		"tone": "Short label, sentence case.",
 		"length": "Two or three words; small dim text in a 208px rail.",
-		"note": "Groups Models, System prompt, Integrations and Agent messages. Keep the ampersand or use the locale's natural \"and\"."
+		"note": "Groups Providers, System prompt, Integrations and Agent messages. Keep the ampersand or use the locale's natural \"and\"."
 	},
 	"ui.settings.navigation.settings_dialog.registry_filter.placeholder": {
 		"role": "Placeholder and accessible name of the filter field at the top of the Advanced panel's settings list",
