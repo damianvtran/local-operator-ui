@@ -395,6 +395,7 @@ export const PARITY_MODEL_SOURCES = new Set([
 	"src/renderer/src/features/chat/components/trace/tool-row-model.ts",
 	"src/shared/agent-messages-contract.ts",
 	"src/shared/attachment-upload.ts",
+	"src/shared/computer-use.ts",
 	"src/shared/desktop-contract.ts",
 	"src/shared/desktop-control-contract.ts",
 	"src/shared/desktop-diff-page.ts",
