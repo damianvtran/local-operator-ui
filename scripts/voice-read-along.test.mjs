@@ -170,16 +170,35 @@ test("a short piece that repeats words from the one before does not start inside
 	);
 });
 
-test("text with no spaces (Chinese, Japanese): pieces cut at the 200 character limit begin mid-run and are still found", () => {
-	for (const unit of [
-		"今天我们完成了语音朗读高亮的功能。",
-		"今日は音声の読み上げを完成させました。",
+test("text with no spaces (Chinese, Japanese): pieces cut at the 200 character limit begin mid-run and are still found, at the cut", () => {
+	// Distinct sentences, so each cut has one right answer (a text that repeats
+	// itself is ambiguous in any script, as it is in English).
+	const make = (stems) =>
+		Array.from(
+			{ length: 30 },
+			(_, n) => `${stems[n % stems.length]}${n}。`,
+		).join("");
+	for (const text of [
+		make(["今天我们完成了语音朗读高亮功能", "这个部分用来标出正在朗读的句子"]),
+		make([
+			"今日は音声の読み上げを完成させました",
+			"この部分は読み上げ中の文を示します",
+		]),
 	]) {
-		const text = unit.repeat(30);
-		const pieces = [text.slice(0, 200), text.slice(200, 400), text.slice(400)];
+		const cuts = [200, 400];
+		const pieces = [
+			text.slice(0, cuts[0]),
+			text.slice(cuts[0], cuts[1]),
+			text.slice(cuts[1]),
+		];
 		const map = readAlong(text, pieces);
-		assert.ok(map, unit);
+		assert.ok(map);
 		assert.deepEqual(map.partOfPiece, [0, 1, 2]);
+		assert.deepEqual(
+			map.parts.map((part) => part.text.length),
+			[200, 200, text.length - 400],
+			"each part starts exactly where its piece does",
+		);
 		assert.equal(map.parts.map((p) => p.text + p.gap).join(""), text);
 	}
 });
