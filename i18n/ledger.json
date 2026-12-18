@@ -17998,31 +17998,31 @@
 		{
 			"locale": "es",
 			"namespace": "ui.settings.navigation",
-			"source_sha256": "d190ced6085afca8443bb7201df7d82d2b2c128e011a354eefbed69d47f72068",
-			"target_sha256": "feab28c39187dd0dc224561cfaf140cfeb3dbbddd0dc5d21382c348007637fc8",
+			"source_sha256": "ed0eaa74e39523848c9018ccc5a25588a6084cac16ef037f2ee2087f474fe76e",
+			"target_sha256": "db0d9709790ded6bc3297ef0c394f919c22e4f89674e3155b87f4489f07c0e83",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.3-astra",
+				"model": "openrouter/mistralai/mistral-5-flash",
 				"date": "2026-12-17",
-				"note": "81ca5b97baa9: i18n/receipts/computer-access-translator-es-ui.settings.navigation-81ca5b97baa9.json"
+				"note": "84b1a43d6942: i18n/receipts/settings-providers-label-translator-es-ui.settings.navigation-84b1a43d6942.json"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
+					"model": "openrouter/mistralai/mistral-5-flash",
 					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "d44333a13bb7-computer-access-es-navigation",
+					"instance": "bb0f7612c56a-settings-providers-es-navigation",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d44333a13bb7-computer-access-es-navigation.json",
-					"receipt_sha256": "653d5dc879921d53af69da2ba9e78d498ba58d18e6253c9f627f9643fdd8acee",
-					"scope": "PR #2535 independent delta audit: 2 added/changed English keys and 0 removals vs ffe78f038db in es/ui.settings.navigation; frozen catalogues over 38b24653386.",
-					"note": "Both navigation keys passed. Checked the Computer destination, system permissions versus app blocking, ICU, register and text widths."
+					"receipt": "i18n/receipts/bb0f7612c56a-settings-providers-es-navigation.json",
+					"receipt_sha256": "f2760963b93f9e10f5bc6b47e1c64a4aacafab04926e93b7f8685a8913a04895",
+					"scope": "Scope: 8439107d0f7a6f89279d1731917ede5f240ec7d5..4276787c0ea886dc8280200aca760707ff249255; independent 2-key delta audit of es/ui.settings.navigation; 35 keys and description preserved; English context and translator receipt verified.",
+					"note": "Clean: 2 keys, 0 findings. Terminology/register, ICU/tokens, runtime and receipt hashes passed; RTL/NFC checks passed as applicable. AppKit metrics only; rendered fit remains with designer/QA."
 				}
 			],
 			"status": "audited",
@@ -18094,6 +18094,30 @@
 							"receipt_sha256": "6b50f6ae175c09ef09a1b522d5c173836a35bc77f5cc6fb5c9335e322c872a4d",
 							"scope": "PR #2206 settings_dialog.* (9 new keys), independent audit vs en, context, glossary, style guide, sibling keys",
 							"note": "Namespace otherwise unchanged; earlier audits superseded. See PR #2206 comment 'i18n audit - settings_dialog'."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "d190ced6085afca8443bb7201df7d82d2b2c128e011a354eefbed69d47f72068",
+					"target_sha256": "feab28c39187dd0dc224561cfaf140cfeb3dbbddd0dc5d21382c348007637fc8",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "d44333a13bb7-computer-access-es-navigation",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d44333a13bb7-computer-access-es-navigation.json",
+							"receipt_sha256": "653d5dc879921d53af69da2ba9e78d498ba58d18e6253c9f627f9643fdd8acee",
+							"scope": "PR #2535 independent delta audit: 2 added/changed English keys and 0 removals vs ffe78f038db in es/ui.settings.navigation; frozen catalogues over 38b24653386.",
+							"note": "Both navigation keys passed. Checked the Computer destination, system permissions versus app blocking, ICU, register and text widths."
 						}
 					],
 					"status": "audited"
@@ -40861,31 +40885,31 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.settings.navigation",
-			"source_sha256": "d190ced6085afca8443bb7201df7d82d2b2c128e011a354eefbed69d47f72068",
-			"target_sha256": "4fbc45f8579af9ef9992374b09bfd4ec9a9d514f85641642f29aa01d3cc48e82",
+			"source_sha256": "ed0eaa74e39523848c9018ccc5a25588a6084cac16ef037f2ee2087f474fe76e",
+			"target_sha256": "96e71a5b59d48255452862b1da3ecf25c135e72a263278c8c8f8e52450a9a1e4",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.3-astra",
+				"model": "openrouter/mistralai/mistral-5-flash",
 				"date": "2026-12-17",
-				"note": "81ca5b97baa9: i18n/receipts/computer-access-translator-fr-ui.settings.navigation-81ca5b97baa9.json"
+				"note": "84b1a43d6942: i18n/receipts/settings-providers-label-translator-fr-ui.settings.navigation-84b1a43d6942.json"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
+					"model": "openrouter/mistralai/mistral-5-flash",
 					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "d44333a13bb7-computer-access-fr-navigation",
+					"instance": "bb0f7612c56a-settings-providers-fr-navigation",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d44333a13bb7-computer-access-fr-navigation.json",
-					"receipt_sha256": "43d81cc4b338224c5dd200d5fa8ada0cf297940ab7acd9565f8dbad071dffdd8",
-					"scope": "PR #2535 independent delta audit: 2 added/changed English keys and 0 removals vs ffe78f038db in fr/ui.settings.navigation; frozen catalogues over 38b24653386.",
-					"note": "Both navigation keys passed. Checked the Computer destination, system permissions versus app blocking, ICU, register and text widths."
+					"receipt": "i18n/receipts/bb0f7612c56a-settings-providers-fr-navigation.json",
+					"receipt_sha256": "f0ed4697a4dbf790423f426d8a98c24ef396ec2ef5ce40b0c493d70ee0cc21ae",
+					"scope": "Scope: 8439107d0f7a6f89279d1731917ede5f240ec7d5..4276787c0ea886dc8280200aca760707ff249255; independent 2-key delta audit of fr/ui.settings.navigation; 35 keys and description preserved; English context and translator receipt verified.",
+					"note": "Clean: 2 keys, 0 findings. Terminology/register, ICU/tokens, runtime and receipt hashes passed; RTL/NFC checks passed as applicable. AppKit metrics only; rendered fit remains with designer/QA."
 				}
 			],
 			"status": "audited",
@@ -40981,6 +41005,30 @@
 							"receipt_sha256": "6f5df9cf7fe3f9f674e31d261c95817e778b6be4932b1240ddafac9b8dec21de",
 							"scope": "PR #2206 settings_dialog.* (9 new keys), independent audit vs en, context, glossary, style guide, sibling keys",
 							"note": "Namespace otherwise unchanged; earlier audits superseded. See PR #2206 comment 'i18n audit - settings_dialog'."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "d190ced6085afca8443bb7201df7d82d2b2c128e011a354eefbed69d47f72068",
+					"target_sha256": "4fbc45f8579af9ef9992374b09bfd4ec9a9d514f85641642f29aa01d3cc48e82",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "d44333a13bb7-computer-access-fr-navigation",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d44333a13bb7-computer-access-fr-navigation.json",
+							"receipt_sha256": "43d81cc4b338224c5dd200d5fa8ada0cf297940ab7acd9565f8dbad071dffdd8",
+							"scope": "PR #2535 independent delta audit: 2 added/changed English keys and 0 removals vs ffe78f038db in fr/ui.settings.navigation; frozen catalogues over 38b24653386.",
+							"note": "Both navigation keys passed. Checked the Computer destination, system permissions versus app blocking, ICU, register and text widths."
 						}
 					],
 					"status": "audited"
@@ -63635,31 +63683,31 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.settings.navigation",
-			"source_sha256": "d190ced6085afca8443bb7201df7d82d2b2c128e011a354eefbed69d47f72068",
-			"target_sha256": "873789deffa7a415b761228ced49839f44fdd2043ff199e4ff84c4347be8505e",
+			"source_sha256": "ed0eaa74e39523848c9018ccc5a25588a6084cac16ef037f2ee2087f474fe76e",
+			"target_sha256": "8af2b0e31f431135525d2b2fff41fa479f5dbfb79daf2699075138a36e945d1a",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.3-astra",
+				"model": "openrouter/mistralai/mistral-5-flash",
 				"date": "2026-12-17",
-				"note": "81ca5b97baa9: i18n/receipts/computer-access-translator-hi-ui.settings.navigation-81ca5b97baa9.json"
+				"note": "84b1a43d6942: i18n/receipts/settings-providers-label-translator-hi-ui.settings.navigation-84b1a43d6942.json"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
+					"model": "openrouter/mistralai/mistral-5-flash",
 					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "d44333a13bb7-computer-access-hi-navigation",
+					"instance": "bb0f7612c56a-settings-providers-hi-navigation",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d44333a13bb7-computer-access-hi-navigation.json",
-					"receipt_sha256": "b8797f154064555a949f8f1d52972c14dc9e5aad85f7b8cf91be7c0c9cabeb7c",
-					"scope": "PR #2535 independent delta audit: 2 added/changed English keys and 0 removals vs ffe78f038db in hi/ui.settings.navigation; frozen catalogues over 38b24653386.",
-					"note": "Both navigation keys passed. Checked the Computer destination, system permissions versus app blocking, ICU, register and text widths."
+					"receipt": "i18n/receipts/bb0f7612c56a-settings-providers-hi-navigation.json",
+					"receipt_sha256": "c36192e9aa1c96145deddc4318fee0e43ddc0f33bc5fb48727b77066f7d90dec",
+					"scope": "Scope: 8439107d0f7a6f89279d1731917ede5f240ec7d5..4276787c0ea886dc8280200aca760707ff249255; independent 2-key delta audit of hi/ui.settings.navigation; 35 keys and description preserved; English context and translator receipt verified.",
+					"note": "Clean: 2 keys, 0 findings. Terminology/register, ICU/tokens, runtime and receipt hashes passed; RTL/NFC checks passed as applicable. AppKit metrics only; rendered fit remains with designer/QA."
 				}
 			],
 			"status": "audited",
@@ -63732,6 +63780,30 @@
 							"receipt_sha256": "85057094d47398d1d2f9819656c5be5e4704c67b30be3e411dcfdf77898734d4",
 							"scope": "PR #2206 settings_dialog.* (9 new keys), independent audit vs en, context, glossary, style guide, sibling keys",
 							"note": "Namespace otherwise unchanged; earlier audits superseded. See PR #2206 comment 'i18n audit - settings_dialog'."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "d190ced6085afca8443bb7201df7d82d2b2c128e011a354eefbed69d47f72068",
+					"target_sha256": "873789deffa7a415b761228ced49839f44fdd2043ff199e4ff84c4347be8505e",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "d44333a13bb7-computer-access-hi-navigation",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d44333a13bb7-computer-access-hi-navigation.json",
+							"receipt_sha256": "b8797f154064555a949f8f1d52972c14dc9e5aad85f7b8cf91be7c0c9cabeb7c",
+							"scope": "PR #2535 independent delta audit: 2 added/changed English keys and 0 removals vs ffe78f038db in hi/ui.settings.navigation; frozen catalogues over 38b24653386.",
+							"note": "Both navigation keys passed. Checked the Computer destination, system permissions versus app blocking, ICU, register and text widths."
 						}
 					],
 					"status": "audited"
@@ -85940,31 +86012,31 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.settings.navigation",
-			"source_sha256": "d190ced6085afca8443bb7201df7d82d2b2c128e011a354eefbed69d47f72068",
-			"target_sha256": "f2d7f8d0fc3d474405f36b37ab7e235f7f0e77d83334e1047bde539d5a9eeb70",
+			"source_sha256": "ed0eaa74e39523848c9018ccc5a25588a6084cac16ef037f2ee2087f474fe76e",
+			"target_sha256": "61432bd228af56b534325565da99194c6432e9bc149b3550d3e7988db4139304",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.3-astra",
+				"model": "openrouter/mistralai/mistral-5-flash",
 				"date": "2026-12-17",
-				"note": "81ca5b97baa9: i18n/receipts/computer-access-translator-ru-ui.settings.navigation-81ca5b97baa9.json"
+				"note": "84b1a43d6942: i18n/receipts/settings-providers-label-translator-ru-ui.settings.navigation-84b1a43d6942.json"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
+					"model": "openrouter/mistralai/mistral-5-flash",
 					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "d44333a13bb7-computer-access-ru-navigation",
+					"instance": "bb0f7612c56a-settings-providers-ru-navigation",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d44333a13bb7-computer-access-ru-navigation.json",
-					"receipt_sha256": "84cdf34a660b42bf6d7503d54865a669e281b7b8c2199bb8bbbcdff0eae861af",
-					"scope": "PR #2535 independent delta audit: 2 added/changed English keys and 0 removals vs ffe78f038db in ru/ui.settings.navigation; frozen catalogues over 38b24653386.",
-					"note": "Both navigation keys passed. Checked the Computer destination, system permissions versus app blocking, ICU, register and text widths."
+					"receipt": "i18n/receipts/bb0f7612c56a-settings-providers-ru-navigation.json",
+					"receipt_sha256": "9a6afe9076a02816d9820dc8b917921ceaa97ada81a61044dcb9b672413cd70f",
+					"scope": "Scope: 8439107d0f7a6f89279d1731917ede5f240ec7d5..4276787c0ea886dc8280200aca760707ff249255; independent 2-key delta audit of ru/ui.settings.navigation; 35 keys and description preserved; English context and translator receipt verified.",
+					"note": "Clean: 2 keys, 0 findings. Terminology/register, ICU/tokens, runtime and receipt hashes passed; RTL/NFC checks passed as applicable. AppKit metrics only; rendered fit remains with designer/QA."
 				}
 			],
 			"status": "audited",
@@ -86037,6 +86109,30 @@
 							"receipt_sha256": "b4d7a7a1c01d644c6e65d315f1287649a4166b5a86fd1e8016c5e61ade817c4f",
 							"scope": "PR #2206 settings_dialog.* (9 new keys), independent audit vs en, context, glossary, style guide, sibling keys",
 							"note": "Namespace otherwise unchanged; earlier audits superseded. See PR #2206 comment 'i18n audit - settings_dialog'."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "d190ced6085afca8443bb7201df7d82d2b2c128e011a354eefbed69d47f72068",
+					"target_sha256": "f2d7f8d0fc3d474405f36b37ab7e235f7f0e77d83334e1047bde539d5a9eeb70",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "d44333a13bb7-computer-access-ru-navigation",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d44333a13bb7-computer-access-ru-navigation.json",
+							"receipt_sha256": "84cdf34a660b42bf6d7503d54865a669e281b7b8c2199bb8bbbcdff0eae861af",
+							"scope": "PR #2535 independent delta audit: 2 added/changed English keys and 0 removals vs ffe78f038db in ru/ui.settings.navigation; frozen catalogues over 38b24653386.",
+							"note": "Both navigation keys passed. Checked the Computer destination, system permissions versus app blocking, ICU, register and text widths."
 						}
 					],
 					"status": "audited"
@@ -108537,31 +108633,31 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.settings.navigation",
-			"source_sha256": "d190ced6085afca8443bb7201df7d82d2b2c128e011a354eefbed69d47f72068",
-			"target_sha256": "4cde9a1bbd958d4b4ee1938b2f8db86694dfa5c0395aec6f4942dc7af07df43c",
+			"source_sha256": "ed0eaa74e39523848c9018ccc5a25588a6084cac16ef037f2ee2087f474fe76e",
+			"target_sha256": "c424d61a57ef94a915cc2ccd1273827e53635c4926a4567d5eeffca4d1aab52c",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.3-astra",
+				"model": "openrouter/mistralai/mistral-5-flash",
 				"date": "2026-12-17",
-				"note": "81ca5b97baa9: i18n/receipts/computer-access-translator-ur-ui.settings.navigation-81ca5b97baa9.json"
+				"note": "84b1a43d6942: i18n/receipts/settings-providers-label-translator-ur-ui.settings.navigation-84b1a43d6942.json"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
+					"model": "openrouter/mistralai/mistral-5-flash",
 					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "d44333a13bb7-computer-access-ur-navigation",
+					"instance": "bb0f7612c56a-settings-providers-ur-navigation",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d44333a13bb7-computer-access-ur-navigation.json",
-					"receipt_sha256": "714e62ee7272a0db442be02e89deeccfa5792ed1924e1179c772f8317e3cb5c1",
-					"scope": "PR #2535 independent delta audit: 2 added/changed English keys and 0 removals vs ffe78f038db in ur/ui.settings.navigation; frozen catalogues over 38b24653386.",
-					"note": "Both navigation keys passed. Checked the Computer destination, system permissions versus app blocking, ICU, register and text widths."
+					"receipt": "i18n/receipts/bb0f7612c56a-settings-providers-ur-navigation.json",
+					"receipt_sha256": "f58f7dbe5e3d436f3b20c78758d8d67344faffcb58c44521de2fb45d429b3c41",
+					"scope": "Scope: 8439107d0f7a6f89279d1731917ede5f240ec7d5..4276787c0ea886dc8280200aca760707ff249255; independent 2-key delta audit of ur/ui.settings.navigation; 35 keys and description preserved; English context and translator receipt verified.",
+					"note": "Clean: 2 keys, 0 findings. Terminology/register, ICU/tokens, runtime and receipt hashes passed; RTL/NFC checks passed as applicable. AppKit metrics only; rendered fit remains with designer/QA."
 				}
 			],
 			"status": "audited",
@@ -108634,6 +108730,30 @@
 							"receipt_sha256": "d018e2f1c56e01905284015ceb1a1fbd26e98897a5beeb388d1e961f3cc19182",
 							"scope": "PR #2206 settings_dialog.* (9 new keys), independent audit vs en, context, glossary, style guide, sibling keys",
 							"note": "Namespace otherwise unchanged; earlier audits superseded. See PR #2206 comment 'i18n audit - settings_dialog'."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "d190ced6085afca8443bb7201df7d82d2b2c128e011a354eefbed69d47f72068",
+					"target_sha256": "4cde9a1bbd958d4b4ee1938b2f8db86694dfa5c0395aec6f4942dc7af07df43c",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "d44333a13bb7-computer-access-ur-navigation",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d44333a13bb7-computer-access-ur-navigation.json",
+							"receipt_sha256": "714e62ee7272a0db442be02e89deeccfa5792ed1924e1179c772f8317e3cb5c1",
+							"scope": "PR #2535 independent delta audit: 2 added/changed English keys and 0 removals vs ffe78f038db in ur/ui.settings.navigation; frozen catalogues over 38b24653386.",
+							"note": "Both navigation keys passed. Checked the Computer destination, system permissions versus app blocking, ICU, register and text widths."
 						}
 					],
 					"status": "audited"
@@ -131504,31 +131624,31 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.settings.navigation",
-			"source_sha256": "d190ced6085afca8443bb7201df7d82d2b2c128e011a354eefbed69d47f72068",
-			"target_sha256": "aca5dc97ded68afffa5ca670ac46ce524930c1f8a14826660278f725a9367929",
+			"source_sha256": "ed0eaa74e39523848c9018ccc5a25588a6084cac16ef037f2ee2087f474fe76e",
+			"target_sha256": "835b65cc029660120c955c59d88fba7ba034980b63878af7ba692a8e2a9397ad",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.3-astra",
+				"model": "openrouter/mistralai/mistral-5-flash",
 				"date": "2026-12-17",
-				"note": "81ca5b97baa9: i18n/receipts/computer-access-translator-vi-ui.settings.navigation-81ca5b97baa9.json"
+				"note": "84b1a43d6942: i18n/receipts/settings-providers-label-translator-vi-ui.settings.navigation-84b1a43d6942.json"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
+					"model": "openrouter/mistralai/mistral-5-flash",
 					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "d44333a13bb7-computer-access-vi-navigation",
+					"instance": "bb0f7612c56a-settings-providers-vi-navigation",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d44333a13bb7-computer-access-vi-navigation.json",
-					"receipt_sha256": "a0092b50173f3bdf13374c8e8d9bf9fc41c5fd307415db41cfc362fb70a748ee",
-					"scope": "PR #2535 independent delta audit: 2 added/changed English keys and 0 removals vs ffe78f038db in vi/ui.settings.navigation; frozen catalogues over 38b24653386.",
-					"note": "Both navigation keys passed. Checked the Computer destination, system permissions versus app blocking, ICU, register and text widths."
+					"receipt": "i18n/receipts/bb0f7612c56a-settings-providers-vi-navigation.json",
+					"receipt_sha256": "41b2cbf55a8bd64f48854d4cf861bfb112d91d37d44a469342ff4e1713d01348",
+					"scope": "Scope: 8439107d0f7a6f89279d1731917ede5f240ec7d5..4276787c0ea886dc8280200aca760707ff249255; independent 2-key delta audit of vi/ui.settings.navigation; 35 keys and description preserved; English context and translator receipt verified.",
+					"note": "Clean: 2 keys, 0 findings. Terminology/register, ICU/tokens, runtime and receipt hashes passed; RTL/NFC checks passed as applicable. AppKit metrics only; rendered fit remains with designer/QA."
 				}
 			],
 			"status": "audited",
@@ -131601,6 +131721,30 @@
 							"receipt_sha256": "496aa7f1dcd40059b3fbc89721ec9cc4605d7f9b47f85b6b1c1a566af693526d",
 							"scope": "PR #2206 settings_dialog.* (9 new keys), independent audit vs en, context, glossary, style guide, sibling keys",
 							"note": "Namespace otherwise unchanged; earlier audits superseded. See PR #2206 comment 'i18n audit - settings_dialog'."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "d190ced6085afca8443bb7201df7d82d2b2c128e011a354eefbed69d47f72068",
+					"target_sha256": "aca5dc97ded68afffa5ca670ac46ce524930c1f8a14826660278f725a9367929",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "d44333a13bb7-computer-access-vi-navigation",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d44333a13bb7-computer-access-vi-navigation.json",
+							"receipt_sha256": "a0092b50173f3bdf13374c8e8d9bf9fc41c5fd307415db41cfc362fb70a748ee",
+							"scope": "PR #2535 independent delta audit: 2 added/changed English keys and 0 removals vs ffe78f038db in vi/ui.settings.navigation; frozen catalogues over 38b24653386.",
+							"note": "Both navigation keys passed. Checked the Computer destination, system permissions versus app blocking, ICU, register and text widths."
 						}
 					],
 					"status": "audited"
@@ -154942,31 +155086,31 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.settings.navigation",
-			"source_sha256": "d190ced6085afca8443bb7201df7d82d2b2c128e011a354eefbed69d47f72068",
-			"target_sha256": "4bec6aa1766a2a7f317a85d5a0b08b419808a0a2ff50b905a72bbb206c776a0a",
+			"source_sha256": "ed0eaa74e39523848c9018ccc5a25588a6084cac16ef037f2ee2087f474fe76e",
+			"target_sha256": "01fbc85f1704c3ceb797248e96e1c30be75d55319050fe9f07a2e52d6fcc9921",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.3-astra",
+				"model": "openrouter/mistralai/mistral-5-flash",
 				"date": "2026-12-17",
-				"note": "81ca5b97baa9: i18n/receipts/computer-access-translator-zh-CN-ui.settings.navigation-81ca5b97baa9.json"
+				"note": "84b1a43d6942: i18n/receipts/settings-providers-label-translator-zh-CN-ui.settings.navigation-84b1a43d6942.json"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
+					"model": "openrouter/mistralai/mistral-5-flash",
 					"date": "2026-12-17",
 					"result": "clean",
-					"instance": "d44333a13bb7-computer-access-zh-CN-navigation",
+					"instance": "bb0f7612c56a-settings-providers-zh-CN-navigation",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d44333a13bb7-computer-access-zh-CN-navigation.json",
-					"receipt_sha256": "b7cfd88b5edb91380ad6fd416a5df5a026b80fc781c57f87f47e0c110d3ece9b",
-					"scope": "PR #2535 independent delta audit: 2 added/changed English keys and 0 removals vs ffe78f038db in zh-CN/ui.settings.navigation; frozen catalogues over 38b24653386.",
-					"note": "Both navigation keys passed. Checked the Computer destination, system permissions versus app blocking, ICU, register and text widths."
+					"receipt": "i18n/receipts/bb0f7612c56a-settings-providers-zh-CN-navigation.json",
+					"receipt_sha256": "96b86676b9119e74a19adc6d4778344d9766e0e413468188b1c6c76471cc292b",
+					"scope": "Scope: 8439107d0f7a6f89279d1731917ede5f240ec7d5..4276787c0ea886dc8280200aca760707ff249255; independent 2-key delta audit of zh-CN/ui.settings.navigation; 35 keys and description preserved; English context and translator receipt verified.",
+					"note": "Clean: 2 keys, 0 findings. Terminology/register, ICU/tokens, runtime and receipt hashes passed; RTL/NFC checks passed as applicable. AppKit metrics only; rendered fit remains with designer/QA."
 				}
 			],
 			"status": "audited",
@@ -155063,6 +155207,30 @@
 							"receipt_sha256": "7c4ebddcdca53b18ef1b424aa6387f85125b5af6540f3c288c6111aa7f6d04a8",
 							"scope": "PR #2206 settings_dialog.* (9 new keys), independent audit vs en, context, glossary, style guide, sibling keys",
 							"note": "Namespace otherwise unchanged; earlier audits superseded. See PR #2206 comment 'i18n audit - settings_dialog'."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "d190ced6085afca8443bb7201df7d82d2b2c128e011a354eefbed69d47f72068",
+					"target_sha256": "4bec6aa1766a2a7f317a85d5a0b08b419808a0a2ff50b905a72bbb206c776a0a",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "d44333a13bb7-computer-access-zh-CN-navigation",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d44333a13bb7-computer-access-zh-CN-navigation.json",
+							"receipt_sha256": "b7cfd88b5edb91380ad6fd416a5df5a026b80fc781c57f87f47e0c110d3ece9b",
+							"scope": "PR #2535 independent delta audit: 2 added/changed English keys and 0 removals vs ffe78f038db in zh-CN/ui.settings.navigation; frozen catalogues over 38b24653386.",
+							"note": "Both navigation keys passed. Checked the Computer destination, system permissions versus app blocking, ICU, register and text widths."
 						}
 					],
 					"status": "audited"
