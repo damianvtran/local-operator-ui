@@ -102,6 +102,7 @@ function PendingRequests({
 			}}
 			data-testid="guard-request-notice"
 			aria-labelledby={title}
+			data-glass-overlay=""
 			data-lo-floating=""
 			className="fixed start-4 bottom-16 z-40 flex max-h-[calc(100vh-8rem)] w-[min(360px,calc(100vw-2rem))] flex-col gap-3 overflow-y-auto rounded-lg bg-elevated p-4 shadow-overlay"
 		>
