@@ -38,6 +38,7 @@ export type ReadAlong = {
 /** Letters and digits long enough to find a piece without matching an earlier one. */
 const PROBE = 24;
 const WORD = /[\p{L}\p{N}]/u;
+const FIRST_WORD = /[\p{L}\p{N}]+/u;
 /** A first word shorter than this is too common to find a piece by. */
 const MIN_WORD = 3;
 /**
@@ -49,7 +50,7 @@ const SLACK = 0.7;
 
 /** The first run of letters and digits of `text`, folded the way `lettersOf` does. */
 function firstWord(text: string): string {
-	const match = text.match(/[\p{L}\p{N}]+/u);
+	const match = text.match(FIRST_WORD);
 	return match ? lettersOf(match[0]).folded : "";
 }
 
