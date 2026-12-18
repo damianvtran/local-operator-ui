@@ -89,6 +89,9 @@ export interface ConsoleSurfaceRecord {
 	exitSignal: string | null;
 	/** Seconds: the last byte the surface emitted, or its creation. */
 	lastActivity: number;
+	/** Host-local completion order stays with the record when the runtime is
+	 * dehydrated. Restored history predates this watcher and starts at zero. */
+	completionOrder: number;
 	/** False once the process is gone AND nothing can bring it back. A surface
 	 * reconstructed from history after a relaunch is `live: false` from birth
 	 * (§7.3) and never becomes true. */
@@ -295,6 +298,7 @@ export class ConsoleRegistry<R> {
 			exitCode: null,
 			exitSignal: null,
 			lastActivity: this.now(),
+			completionOrder: 0,
 			live: input.live !== false,
 			retain: input.retain,
 			secure: false,

@@ -52,7 +52,7 @@
 	"ui.chat.overview.mcp_cold": "MCP · {count, number} đã cấu hình",
 	"ui.chat.overview.mcp_issues": "MCP · {count, plural, other {# sự cố}}",
 	"ui.chat.overview.console_live": "Đang chạy",
-	"ui.chat.overview.console_unseen": "Có đầu ra mới",
+	"ui.chat.overview.console_unseen": "Một lệnh hoặc tiến trình đã kết thúc. Mở Bảng lệnh để xem kết quả.",
 	"ui.chat.overview.browser_waiting": "{count, plural, other {# yêu cầu phê duyệt đang chờ}}",
 	"ui.chat.overview.open_pr": "Mở rà soát mã cho {title}",
 	"ui.chat.overview.open_file": "Mở {name}",

@@ -54,7 +54,7 @@ export interface ConsoleSessionApi {
 	 * would render the failure banner for a success. */
 	cleanupNotice: string | null;
 	/** Read the projection again. */
-	refresh: () => void;
+	refresh: () => Promise<ConsoleSnapshot>;
 	/** Tell main a pane is showing this surface (it never resizes anything). */
 	showSurface: (surface: string | null) => void;
 	/** Report this pane's measurements for one surface (§8.2 step 1). */
@@ -160,6 +160,10 @@ export const useConsoleSession = (
 	}, [cleanupNotice]);
 	const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const alive = useRef(true);
+	// A delayed poll or grid reply cannot roll the pane back to a listing
+	// older than the one that answered an explicit request for a result.
+	const issued = useRef(0);
+	const applied = useRef(0);
 
 	/*
 	 * The read RETURNS WHAT IT READ, not just whether it succeeded, because the create's
@@ -170,6 +174,7 @@ export const useConsoleSession = (
 	 * nothing there".
 	 */
 	const read = useCallback(async (): Promise<ConsoleSnapshot> => {
+		const revision = ++issued.current;
 		const api = window.api?.console;
 		if (!api) {
 			// The bridge is absent only in a renderer that has no preload, which is the
@@ -184,11 +189,15 @@ export const useConsoleSession = (
 			const state = await api.state(owner ?? undefined);
 			if (!alive.current) return { ...EMPTY_SNAPSHOT };
 			const listing = readConsoleSnapshot(state);
+			if (revision < applied.current) return listing;
+			applied.current = revision;
 			setSnapshot(listing);
 			setError(null);
 			return listing;
 		} catch (failure) {
-			if (!alive.current) return { ...EMPTY_SNAPSHOT };
+			if (!alive.current || revision < applied.current)
+				return { ...EMPTY_SNAPSHOT };
+			applied.current = revision;
 			setError(
 				failure instanceof Error ? failure.message : String(failure ?? ""),
 			);
@@ -259,10 +268,13 @@ export const useConsoleSession = (
 			// 3 has no other source): this response is the pane's only way to learn a
 			// grid, and ignoring it would leave the terminal at whatever size it was
 			// born with.
+			const revision = ++issued.current;
 			void api
 				.setContentRect(surface, report)
 				.then((state) => {
-					if (alive.current) setSnapshot(readConsoleSnapshot(state));
+					if (!alive.current || revision < applied.current) return;
+					applied.current = revision;
+					setSnapshot(readConsoleSnapshot(state));
 				})
 				.catch(() => {});
 		},
@@ -381,7 +393,7 @@ export const useConsoleSession = (
 		error,
 		createError,
 		cleanupNotice,
-		refresh: () => void read(),
+		refresh: read,
 		showSurface,
 		reportContent,
 		createSurface,
