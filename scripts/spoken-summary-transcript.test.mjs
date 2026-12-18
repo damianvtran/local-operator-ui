@@ -253,6 +253,7 @@ const mount = async (t, list) => {
 				activity: null,
 				lastSpoken: null,
 				speakRequest: null,
+				reading: null,
 			});
 		});
 	});
@@ -663,4 +664,137 @@ test("a failed playback reads 'Couldn't play the summary' with Try again", async
 		/Try again/,
 	);
 	await resetSpeech();
+});
+
+/* ---------------------------- the reading highlight ---------------------------- */
+
+// The server's own pieces of this summary (segments.speak_segments at
+// origin/main of local-operator): the first is one sentence, the rest pack.
+const LONG = {
+	display:
+		"Use SessionStart: it runs at the start and after every memory reset, so the record is back before the first action. PreToolUse is for blocking risky actions, and PostToolUse only adds a note afterwards. A fourth hook, Stop, runs when the agent finishes a turn and can ask it to continue. A fifth, UserPromptSubmit, runs before your message reaches the model. A sixth, Notification, fires when the agent needs your attention. None of these three reload the memory by themselves, which is why SessionStart is the one to reach for.",
+	segments: [
+		"Use SessionStart: it runs at the start and after every memory reset, so the record is back before the first action. ",
+		"PreToolUse is for blocking risky actions, and PostToolUse only adds a note afterwards. A fourth hook, Stop, runs when the agent finishes a turn and can ask it to continue. ",
+		"A fifth, UserPromptSubmit, runs before your message reaches the model. A sixth, Notification, fires when the agent needs your attention. ",
+		"None of these three reload the memory by themselves, which is why SessionStart is the one to reach for.",
+	],
+};
+const speakingNow = async (messageId, index, segments = LONG.segments) => {
+	await voiceOn();
+	await act(async () => {
+		const store = useVoiceStore.getState();
+		store.setLastSpoken({
+			sessionId: SESSION,
+			text: LONG.segments.join(""),
+			truncated: false,
+			messageId,
+			source: "summary",
+			at: Date.now(),
+		});
+		store.setActivity("speaking");
+		store.setReading({ sessionId: SESSION, messageId, segments, index });
+	});
+};
+const readStates = (container) =>
+	[...container.querySelectorAll(".lo-read-part")].map((el) =>
+		el.getAttribute("data-read"),
+	);
+
+test("reading: while the card is spoken, the current part is now, earlier ones done, later ones next", async (t) => {
+	const list = recordsFor(`${REPLY}\n\nSpoken: ${LONG.display}`);
+	const messageId = list.find((record) => record.kind === "assistant").id;
+	await speakingNow(messageId, 1);
+	const container = await mount(t, list);
+	const block = container.querySelector("[data-spoken-summary]");
+	assert.equal(block.getAttribute("data-spoken-summary"), "speaking");
+	assert.deepEqual(readStates(container), ["done", "now", "next", "next"]);
+	// The words are the paragraph's own, unchanged and unbroken.
+	assert.equal(
+		block.querySelector("[data-spoken-reading]").textContent,
+		LONG.display,
+	);
+	// One part is current for a person browsing; nothing is announced as it moves.
+	assert.equal(container.querySelectorAll('[aria-current="true"]').length, 1);
+	assert.ok(
+		container
+			.querySelector('[aria-current="true"]')
+			.textContent.startsWith("PreToolUse is for blocking"),
+	);
+	assert.equal(block.querySelectorAll("output").length, 1);
+	await act(async () => useVoiceStore.getState().setReadingIndex(SESSION, 3));
+	assert.deepEqual(readStates(container), ["done", "done", "done", "now"]);
+	assert.equal(
+		block.querySelector("[data-spoken-reading]").textContent,
+		LONG.display,
+	);
+});
+
+test("reading: before the page reports a piece the text is plain, and the highlight goes when the voice does", async (t) => {
+	const list = recordsFor(`${REPLY}\n\nSpoken: ${LONG.display}`);
+	const messageId = list.find((record) => record.kind === "assistant").id;
+	await speakingNow(messageId, -1);
+	const container = await mount(t, list);
+	assert.deepEqual(readStates(container), []);
+	await act(async () => useVoiceStore.getState().setReadingIndex(SESSION, 0));
+	assert.deepEqual(readStates(container), ["now", "next", "next", "next"]);
+	// Playback ends: the card is a record again, with no marks left on it.
+	await act(async () => useVoiceStore.getState().setActivity(null));
+	assert.equal(
+		container
+			.querySelector("[data-spoken-summary]")
+			.getAttribute("data-spoken-summary"),
+		"spoken",
+	);
+	assert.deepEqual(readStates(container), []);
+	assert.equal(container.querySelector("[data-spoken-reading]"), null);
+});
+
+test("reading: another message's position, one piece, or an older server's reply with no pieces draws nothing", async (t) => {
+	const list = recordsFor(`${REPLY}\n\nSpoken: ${LONG.display}`);
+	const messageId = list.find((record) => record.kind === "assistant").id;
+	await speakingNow(messageId, 1);
+	const container = await mount(t, list);
+	assert.equal(readStates(container).length, 4);
+	await act(async () =>
+		useVoiceStore.getState().setReading({
+			sessionId: SESSION,
+			messageId: "some-other-message",
+			segments: LONG.segments,
+			index: 1,
+		}),
+	);
+	assert.deepEqual(readStates(container), []);
+	await act(async () =>
+		useVoiceStore.getState().setReading({
+			sessionId: SESSION,
+			messageId,
+			segments: [LONG.display],
+			index: 0,
+		}),
+	);
+	assert.deepEqual(readStates(container), []);
+	await act(async () =>
+		useVoiceStore
+			.getState()
+			.setReading({ sessionId: SESSION, messageId, segments: [], index: 0 }),
+	);
+	assert.deepEqual(readStates(container), []);
+	assert.equal(
+		container
+			.querySelector("[data-spoken-summary]")
+			.textContent.includes(LONG.display),
+		true,
+	);
+});
+
+test("reading: a report from another conversation does not move this card", async (t) => {
+	const list = recordsFor(`${REPLY}\n\nSpoken: ${LONG.display}`);
+	const messageId = list.find((record) => record.kind === "assistant").id;
+	await speakingNow(messageId, 0);
+	const container = await mount(t, list);
+	await act(async () =>
+		useVoiceStore.getState().setReadingIndex("b2b2b2b2b2b2", 3),
+	);
+	assert.deepEqual(readStates(container), ["now", "next", "next", "next"]);
 });

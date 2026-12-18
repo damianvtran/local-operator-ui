@@ -228,11 +228,15 @@ globalThis.__desktopResult = async (req) => {
 	const key =
 		source.kind === "gate" ? `gate:${source.requestId}` : source.messageId;
 	if (gates[key]) await gates[key];
+	if (globalThis.__textFails?.has(key)) throw new Error("the source is gone");
 	return {
 		text: `T:${key}`,
 		full_text: `T:${key}`,
 		spoken_source: "summary",
 		truncated: false,
+		...(globalThis.__segments?.[key]
+			? { segments: globalThis.__segments[key] }
+			: {}),
 	};
 };
 
@@ -264,6 +268,8 @@ const reset = () => {
 	cancelCalls = 0;
 	silenced = 0;
 	played = new Set();
+	globalThis.__segments = {};
+	globalThis.__textFails = new Set();
 	useVoiceStore.setState({
 		active: { session_id: S, enabled_at: 1 },
 		rig: status,
@@ -271,6 +277,7 @@ const reset = () => {
 		lastSpoken: null,
 		spoken: {},
 		speakRequest: null,
+		reading: null,
 		queue: [],
 		run: null,
 		playing: null,
@@ -729,4 +736,149 @@ test("a speech press in the holder's chat is a barge-in: voice stops and the que
 	bargeInVoiceFor(S);
 	await flush();
 	assert.equal(cancelCalls, 1);
+});
+
+test("the reading position: the server's pieces are kept for the message being spoken, and the page's segment_start moves the index", async () => {
+	reset();
+	globalThis.__segments = { r1: ["One. ", "Two. ", "Three."], r2: ["Only."] };
+	await __x.readAloud(S, "r1");
+	await flush();
+	assert.deepEqual(state().reading, {
+		sessionId: S,
+		messageId: "r1",
+		segments: ["One. ", "Two. ", "Three."],
+		index: -1,
+	});
+	byok({ kind: "segment_start", sessionId: S, index: 0 });
+	assert.equal(state().reading.index, 0);
+	byok({ kind: "segment_start", sessionId: S, index: 2 });
+	assert.equal(state().reading.index, 2);
+	// Another conversation's report, a bad index: ignored.
+	byok({ kind: "segment_start", sessionId: "someone-else", index: 1 });
+	byok({ kind: "segment_start", sessionId: S, index: "1" });
+	byok({ kind: "segment_start", sessionId: S, index: 0.5 });
+	assert.equal(state().reading.index, 2);
+	started();
+	await wait();
+	ended();
+	await wait();
+	// The next message brings its own position; one piece has nothing to move
+	// between, so it keeps none.
+	await __x.readAloud(S, "r2");
+	await flush();
+	assert.equal(state().reading, null);
+	started();
+	await wait();
+	ended();
+	await wait();
+});
+
+test("a server that sends no pieces leaves no reading position (nothing is highlighted)", async () => {
+	reset();
+	await __x.readAloud(S, "n1");
+	await flush();
+	assert.equal(state().reading, null);
+	byok({ kind: "segment_start", sessionId: S, index: 1 });
+	assert.equal(state().reading, null);
+	started();
+	await wait();
+	ended();
+	await wait();
+});
+
+test("the pieces report in order: a report that skips ahead of a reply that has not started is ignored", async () => {
+	reset();
+	globalThis.__segments = { o1: ["One. ", "Two. ", "Three."] };
+	await __x.readAloud(S, "o1");
+	await flush();
+	// A late report from the reply this one replaced.
+	byok({ kind: "segment_start", sessionId: S, index: 1 });
+	byok({ kind: "segment_start", sessionId: S, index: 2 });
+	assert.equal(state().reading.index, -1);
+	byok({ kind: "segment_start", sessionId: S, index: 0 });
+	assert.equal(state().reading.index, 0);
+	// Going back is not a report either.
+	byok({ kind: "segment_start", sessionId: S, index: 0 });
+	byok({ kind: "segment_start", sessionId: S, index: 1 });
+	assert.equal(state().reading.index, 1);
+	started();
+	await wait();
+	ended();
+	await wait();
+});
+
+test("Replay of a highlighted card clears its old position while voice.text is out, then starts again from the top", async () => {
+	reset();
+	globalThis.__segments = { p1: ["One. ", "Two. ", "Three."] };
+	await __x.readAloud(S, "p1");
+	await flush();
+	started();
+	byok({ kind: "segment_start", sessionId: S, index: 0 });
+	byok({ kind: "segment_start", sessionId: S, index: 2 });
+	ended();
+	await wait();
+	assert.equal(state().reading.index, 2, "left behind when the audio ended");
+	let release;
+	gates.p1 = new Promise((resolve) => {
+		release = resolve;
+	});
+	const pressed = pressReplay(S, "p1");
+	await flush();
+	assert.equal(state().speakRequest?.messageId, "p1");
+	assert.equal(state().reading, null, "no old position under the new request");
+	release();
+	await pressed;
+	await flush();
+	assert.equal(state().reading.index, -1, "this read starts from the top");
+	started();
+	await wait();
+	ended();
+	await wait();
+});
+
+test("a refused speak for another message leaves the playing message's position alone", async () => {
+	reset();
+	globalThis.__segments = {
+		q1: ["One. ", "Two. ", "Three."],
+		q2: ["Four. ", "Five."],
+	};
+	await __x.readAloud(S, "q1");
+	await flush();
+	started();
+	byok({ kind: "segment_start", sessionId: S, index: 0 });
+	byok({ kind: "segment_start", sessionId: S, index: 1 });
+	refuseNext = 1;
+	await pressReplay(S, "q2");
+	await wait();
+	assert.equal(state().reading.messageId, "q1");
+	assert.equal(state().reading.index, 1);
+	ended();
+	await wait();
+});
+
+test("a Replay of the card that is still playing, refused or unanswerable, keeps its highlight", async () => {
+	reset();
+	globalThis.__segments = { w1: ["One. ", "Two. ", "Three."] };
+	await __x.readAloud(S, "w1");
+	await flush();
+	started();
+	byok({ kind: "segment_start", sessionId: S, index: 0 });
+	byok({ kind: "segment_start", sessionId: S, index: 1 });
+	const playing = state().reading;
+	// The rig refuses the press: w1 never stopped.
+	refuseNext = 1;
+	await pressReplay(S, "w1");
+	await wait();
+	assert.equal(state().reading.messageId, "w1");
+	assert.equal(state().reading.index, 1);
+	// /voice/text fails for the press: also nothing changed.
+	globalThis.__textFails.add("w1");
+	await pressReplay(S, "w1");
+	await wait();
+	assert.equal(state().reading.messageId, "w1");
+	assert.equal(state().reading.index, 1);
+	assert.equal(playing.segments, state().reading.segments);
+	globalThis.__textFails.clear();
+	ended();
+	await wait();
 });

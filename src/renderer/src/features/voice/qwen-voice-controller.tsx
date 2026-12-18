@@ -647,6 +647,12 @@ export function applyByokMessage(message: unknown): void {
 		}
 		return;
 	}
+	if (value.kind === "segment_start") {
+		const index = (value as { index?: unknown }).index;
+		if (typeof index === "number" && Number.isInteger(index))
+			store.setReadingIndex(sessionId, index);
+		return;
+	}
 	const requestId = (value as { requestId?: unknown }).requestId;
 	if (typeof requestId !== "string") return;
 	if (value.kind === "take_start") {
@@ -1206,6 +1212,18 @@ async function speakSource(
 			useVoiceStore.getState().setSpeakRequest(null);
 	};
 	useVoiceStore.getState().setSpeakRequest(request);
+	// A Replay of a card that was highlighted: its old position must not draw
+	// over the new request while `voice.text` is out.
+	const readingAtOpen = useVoiceStore.getState().reading;
+	const clearedReading =
+		request !== null && readingAtOpen?.messageId === request.messageId;
+	if (clearedReading) useVoiceStore.getState().setReading(null);
+	// When the ask comes to nothing the card may still be playing (a Replay press
+	// is a barge-in that can be refused), so what it took away goes back.
+	const putReadingBack = () => {
+		if (clearedReading && useVoiceStore.getState().reading === null)
+			useVoiceStore.getState().setReading(readingAtOpen);
+	};
 	let spoken: DesktopVoiceText;
 	try {
 		spoken = await desktopResult<DesktopVoiceText>({
@@ -1218,11 +1236,13 @@ async function speakSource(
 		console.warn(
 			`[voice] nothing to speak: ${error instanceof Error ? error.message : String(error)}`,
 		);
+		putReadingBack();
 		closeRequest();
 		return false;
 	}
 	// The slot moved while the text was out: the old session is not spoken.
 	if (useVoiceStore.getState().active?.session_id !== sessionId) {
+		putReadingBack();
 		closeRequest();
 		return false;
 	}
@@ -1232,6 +1252,7 @@ async function speakSource(
 	 * record claims them or the rig is asked to speak (review round 1, MINOR).
 	 */
 	if (options.epoch !== undefined && options.epoch !== runnerEpoch) {
+		putReadingBack();
 		closeRequest();
 		return false;
 	}
@@ -1258,6 +1279,7 @@ async function speakSource(
 		entry:
 			source.kind === "message" ? before.spoken[source.messageId] : undefined,
 	};
+	const readingBefore = before.reading;
 	useVoiceStore.getState().setLastSpoken({
 		sessionId,
 		text: spoken.text,
@@ -1270,6 +1292,25 @@ async function speakSource(
 		replay: options.replay === true,
 		at: restore.at,
 	});
+	// Where the audio is, for the card's reading highlight (a message only).
+	useVoiceStore.getState().setReading(
+		source.kind === "message" && (spoken.segments?.length ?? 0) > 1
+			? {
+					sessionId,
+					messageId: source.messageId,
+					segments: spoken.segments ?? [],
+					index: -1,
+				}
+			: null,
+	);
+	const mineReading = useVoiceStore.getState().reading;
+	// A refusal puts back what was showing, unless another ask has set its own.
+	const restoreReading = () => {
+		if (useVoiceStore.getState().reading === mineReading)
+			useVoiceStore
+				.getState()
+				.setReading(readingBefore ?? (clearedReading ? readingAtOpen : null));
+	};
 	let answer: { spoken: boolean; reason?: string } | undefined;
 	try {
 		answer = await bridge()?.speak({ text: spoken.text, kind });
@@ -1286,12 +1327,15 @@ async function speakSource(
 			`[voice] speak failed: ${error instanceof Error ? error.message : String(error)}`,
 		);
 		if (restore.messageId) useVoiceStore.getState().restoreSpoken(restore);
+		// What was playing keeps its position: a refused speak changed nothing.
+		restoreReading();
 		closeRequest();
 		return false;
 	}
 	if (answer && !answer.spoken) {
 		console.warn(`[voice] the rig did not speak: ${answer.reason ?? ""}`);
 		if (restore.messageId) useVoiceStore.getState().restoreSpoken(restore);
+		restoreReading();
 		closeRequest();
 		return false;
 	}

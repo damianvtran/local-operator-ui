@@ -10671,6 +10671,8 @@ export type QwenVoiceResult =
  */
 export type QwenByokMessage =
 	| { kind: "take_start"; sessionId: string; requestId: string }
+	/** The page began playing segment `index` of the reply now speaking. */
+	| { kind: "segment_start"; sessionId: string; index: number }
 	| { kind: "take_done"; sessionId: string; requestId: string; text: string }
 	| {
 			kind: "take_failed";

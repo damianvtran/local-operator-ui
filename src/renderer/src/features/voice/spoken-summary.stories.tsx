@@ -53,6 +53,18 @@ const HEARD =
 const SUMMARY =
 	"Use SessionStart: it runs at the start and after every memory reset, so the record is back before the first action. PreToolUse is for blocking risky actions, and PostToolUse only adds a note afterwards.";
 
+/*
+ * The server's own pieces of that text (`segments.speak_segments` at origin/main
+ * of local-operator): the first sentence alone, the rest packed to 200 characters.
+ * The reading highlight follows these.
+ */
+const SEGMENTS_LONG = [
+	"Use SessionStart: it runs at the start and after every memory reset, so the record is back before the first action. ",
+	"PreToolUse is for blocking risky actions, and PostToolUse only adds a note afterwards. A fourth hook, Stop, runs when the agent finishes a turn and can ask it to continue. ",
+	"A fifth, UserPromptSubmit, runs before your message reaches the model. A sixth, Notification, fires when the agent needs your attention. ",
+	"None of these three reload the memory by themselves, which is why SessionStart is the one to reach for.",
+];
+
 /* Six sentences: longer than the spoken cap, so the audio stops part way. */
 const SUMMARY_LONG = `${SUMMARY} A fourth hook, Stop, runs when the agent finishes a turn and can ask it to continue. A fifth, UserPromptSubmit, runs before your message reaches the model. A sixth, Notification, fires when the agent needs your attention. None of these three reload the memory by themselves, which is why SessionStart is the one to reach for.`;
 
@@ -148,11 +160,12 @@ const record = (
 	frame: Frame,
 	code = false,
 	streaming = false,
+	long = false,
 ): TranscriptRecord => {
 	const text =
 		frame === "fallback"
 			? REPLY
-			: `${code ? CODE_REPLY : REPLY}\n\nSpoken: ${frame === "cut" ? SUMMARY_LONG : frame === "upcoming" ? SUMMARY.split(" ").slice(0, 14).join(" ") : SUMMARY}`;
+			: `${code ? CODE_REPLY : REPLY}\n\nSpoken: ${frame === "cut" || long ? SUMMARY_LONG : frame === "upcoming" ? SUMMARY.split(" ").slice(0, 14).join(" ") : SUMMARY}`;
 	return {
 		kind: "assistant",
 		id: MESSAGE,
@@ -172,7 +185,7 @@ const transcriptOf = (records: TranscriptRecord[]): TranscriptState =>
 	}) as TranscriptState;
 
 /** What the server would send as `text` for each frame's audio. */
-function seed(frame: Frame) {
+function seed(frame: Frame, long = false) {
 	const store = useVoiceStore.getState();
 	const t0 = new Date(2026, 10, 23, 11, 7).getTime();
 	if (frame === "static") return;
@@ -224,9 +237,11 @@ function seed(frame: Frame) {
 		sessionId: SESSION,
 		text: fallback
 			? "Here are the three hook types side by side: PreToolUse Before an action Adds a note, or refuses the action SessionStart At start or after a memory reset Puts text at the top of the next turn. That's where I'll stop, the rest is on screen."
-			: frame === "cut"
-				? `${SUMMARY_LONG.slice(0, 330)}. That's where I'll stop, the rest is on screen.`
-				: SUMMARY,
+			: long
+				? SUMMARY_LONG
+				: frame === "cut"
+					? `${SUMMARY_LONG.slice(0, 330)}. That's where I'll stop, the rest is on screen.`
+					: SUMMARY,
 		fullText: fallback ? FALLBACK_FULL : undefined,
 		truncated: fallback || frame === "cut",
 		messageId: MESSAGE,
@@ -274,12 +289,18 @@ function Scene({
 	play,
 	streaming = false,
 	speaker,
+	reading,
 }: {
 	width: number;
 	frame: Frame;
 	history: boolean;
 	code?: boolean;
 	play?: PlayState;
+	/**
+	 * The long summary spoken in the server's pieces, with the page having
+	 * reported piece `reading` as started: the reading highlight (-1: none yet).
+	 */
+	reading?: number;
 	/** The reply is still being written (D1: no Play until it is complete). */
 	streaming?: boolean;
 	speaker?: SpeakerState;
@@ -339,7 +360,16 @@ function Scene({
 			playing: null,
 			skipped: {},
 		});
-		seed(frame);
+		useVoiceStore.setState({ reading: null });
+		seed(frame, reading !== undefined);
+		if (reading !== undefined) {
+			useVoiceStore.getState().setReading({
+				sessionId: SESSION,
+				messageId: MESSAGE,
+				segments: SEGMENTS_LONG,
+				index: reading,
+			});
+		}
 		seedSpeech(play, speaker);
 		setReady(true);
 		return () => {
@@ -360,10 +390,11 @@ function Scene({
 				run: null,
 				playing: null,
 				skipped: {},
+				reading: null,
 			});
 			useVoiceSwitchStore.setState({ enabled: false });
 		};
-	}, [frame, play, speaker]);
+	}, [frame, play, speaker, reading]);
 	return (
 		<div className="flex items-start bg-canvas p-6" data-story-ready={ready}>
 			{/*
@@ -383,7 +414,9 @@ function Scene({
 				>
 					{ready && (
 						<CanonicalTranscript
-							transcript={transcriptOf([record(frame, code, streaming)])}
+							transcript={transcriptOf([
+								record(frame, code, streaming, reading !== undefined),
+							])}
 							frontend={null}
 							gate={null}
 							waiting={false}
@@ -475,6 +508,56 @@ export const Speaking: Story = {
 				?.getAttribute("aria-disabled"),
 		).toBeNull();
 	},
+};
+/*
+ * THE READING HIGHLIGHT (`read-along.ts`): a long summary, spoken in the
+ * server's four pieces, with the page having started piece 1 ("PreToolUse is
+ * for blocking ..."): the first piece dimmed, the second washed and a touch
+ * heavier, the rest plain. The text is the paragraph's own and does not move.
+ */
+const expectReading = async (canvasElement: HTMLElement, states: string[]) => {
+	await waitFor(() =>
+		expect(
+			[...canvasElement.querySelectorAll(".lo-read-part")].map((el) =>
+				el.getAttribute("data-read"),
+			),
+		).toEqual(states),
+	);
+};
+export const ReadingSecondPart: Story = {
+	render: () => (
+		<Scene width={900} frame="speaking" history={false} reading={1} />
+	),
+	play: ({ canvasElement }) =>
+		expectReading(canvasElement, ["done", "now", "next", "next"]),
+};
+export const ReadingFirstPart: Story = {
+	render: () => (
+		<Scene width={900} frame="speaking" history={false} reading={0} />
+	),
+	play: ({ canvasElement }) =>
+		expectReading(canvasElement, ["now", "next", "next", "next"]),
+};
+export const ReadingLastPart: Story = {
+	render: () => (
+		<Scene width={900} frame="speaking" history={false} reading={3} />
+	),
+	play: ({ canvasElement }) =>
+		expectReading(canvasElement, ["done", "done", "done", "now"]),
+};
+export const NarrowReadingSecondPart: Story = {
+	render: () => (
+		<Scene width={393} frame="speaking" history={false} reading={1} />
+	),
+	play: ({ canvasElement }) =>
+		expectReading(canvasElement, ["done", "now", "next", "next"]),
+};
+/* Before the page reports a piece the card is the plain text (the "Before" frame). */
+export const SpeakingLongBeforeFirstPart: Story = {
+	render: () => (
+		<Scene width={900} frame="speaking" history={false} reading={-1} />
+	),
+	play: ({ canvasElement }) => expectReading(canvasElement, []),
 };
 export const Spoken: Story = {
 	render: () => <Scene width={900} frame="spoken" history={false} />,

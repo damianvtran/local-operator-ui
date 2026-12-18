@@ -46,9 +46,10 @@ import {
 	useSpeechStore,
 } from "@shared/store/speech-store";
 import { Play, RotateCcw, Square, Volume2, VolumeX } from "lucide-react";
-import { type FC, useEffect, useId, useMemo, useState } from "react";
+import { type FC, Fragment, useEffect, useId, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { pressReplay } from "./qwen-voice-controller";
+import { type ReadAlong, readAlong, readStateOf } from "./read-along";
 import {
 	type ReplayOffer,
 	type SpokenBlockTone,
@@ -429,6 +430,38 @@ const SpeechPathPlay: FC<{
 	);
 };
 
+/**
+ * THE SUMMARY'S WORDS, with the part now being read marked. `index` is the piece
+ * the page reported started; each part is done (dimmed), now (washed and a touch
+ * heavier) or next (plain). `aria-current` marks the one being read for a person
+ * browsing the card, and nothing is announced as it moves: the card's own live
+ * region already says Speaking and Spoken aloud, and a screen reader reading
+ * every piece over the audio would talk across the voice.
+ */
+const ReadingText: FC<{ along: ReadAlong; index: number }> = ({
+	along,
+	index,
+}) => (
+	<>
+		{along.parts.map((part, n) => {
+			const state = readStateOf(along, n, index);
+			return (
+				// biome-ignore lint/suspicious/noArrayIndexKey: the parts are a fixed tiling of one text, never reordered
+				<Fragment key={n}>
+					<span
+						className="lo-read-part"
+						data-read={state}
+						aria-current={state === "now" ? "true" : undefined}
+					>
+						{part.text}
+					</span>
+					{part.gap}
+				</Fragment>
+			);
+		})}
+	</>
+);
+
 export const SpokenSummaryBlock: FC<SpokenSummaryBlockProps> = ({
 	sessionId,
 	messageId,
@@ -442,6 +475,23 @@ export const SpokenSummaryBlock: FC<SpokenSummaryBlockProps> = ({
 	const press = () => {
 		if (sessionId) void pressReplay(sessionId, messageId);
 	};
+	// The reading highlight: only while the voice is saying THIS card, and only
+	// once the page has reported a piece (index -1 draws the plain text).
+	const reading = useVoiceStore((s) =>
+		s.reading !== null &&
+		s.reading.sessionId === sessionId &&
+		s.reading.messageId === messageId
+			? s.reading
+			: null,
+	);
+	const segments = reading?.segments;
+	const speaking = view.tone === "speaking";
+	const along = useMemo(
+		() => (speaking && segments ? readAlong(summary, segments) : null),
+		[speaking, segments, summary],
+	);
+	// The piece the page reported (-1 before the first draws the plain text).
+	const readIndex = reading?.index ?? -1;
 	const label =
 		view.tone === "queued"
 			? t("ui.chat.voice.summary_queued", {
@@ -504,8 +554,17 @@ export const SpokenSummaryBlock: FC<SpokenSummaryBlockProps> = ({
 				</p>
 			)}
 			{summary !== "" && (
-				<p className="mt-0.5 whitespace-pre-line break-words text-body-sm text-ink">
-					{summary}
+				<p
+					data-spoken-reading={
+						along && reading && reading.index >= 0 ? "" : undefined
+					}
+					className="mt-0.5 whitespace-pre-line break-words text-body-sm text-ink"
+				>
+					{along && readIndex >= 0 ? (
+						<ReadingText along={along} index={readIndex} />
+					) : (
+						summary
+					)}
 				</p>
 			)}
 		</section>
