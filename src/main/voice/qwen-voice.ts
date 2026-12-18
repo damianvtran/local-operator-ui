@@ -447,9 +447,23 @@ export class QwenVoice {
 	 * WebUI page so audio already queued in the page is silenced immediately
 	 * (matching `applySlot`'s U3 stop pattern).
 	 */
-	cancelPlayback(): void {
+	cancelPlayback(sessionId?: string | null): void {
 		if (!this.enabled) return;
-		this.deps.byok?.cancelPlayback?.();
+		// When scoped to `null` (an unbound Computer Pill), never interrupt
+		// playback belonging to another active conversation.
+		if (sessionId === null) return;
+		// When scoped to a specific session ID, only interrupt playback if that
+		// session actually holds the voice slot; never globally recycle the hidden
+		// WebUI page out from under an unrelated session.
+		if (
+			typeof sessionId === "string" &&
+			sessionId.length > 0 &&
+			this.slot !== sessionId
+		) {
+			this.deps.byok?.cancelPlayback?.(sessionId);
+			return;
+		}
+		this.deps.byok?.cancelPlayback?.(sessionId);
 		this.playing = false;
 		this.relayed = [];
 		if (this.deps.gateway.running) {

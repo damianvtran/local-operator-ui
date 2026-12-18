@@ -1054,9 +1054,19 @@ export class VoiceLockLiveBridge {
 		const type = typeof parsed.type === "string" ? parsed.type : "";
 		switch (type) {
 			case "session.ready": {
+				const readySessionId =
+					typeof parsed.session_id === "string" ? parsed.session_id.trim() : "";
+				if (!readySessionId || readySessionId !== this.sessionId) {
+					this.log.warn(
+						`[computer] voice_lock_live session.ready session_id mismatch (expected=${this.sessionId} got=${readySessionId || "missing"})`,
+					);
+					this.closeWsQuietly(4409, "session_mismatch");
+					this.finalizeClosed(4409, "session_mismatch");
+					return;
+				}
 				const ready: VoiceLockLiveSessionReadyEvent = {
 					type: "session.ready",
-					session_id: String(parsed.session_id ?? this.sessionId),
+					session_id: readySessionId,
 					live_session_id: String(parsed.live_session_id ?? ""),
 					sensitivity: String(parsed.sensitivity ?? "standard"),
 					heartbeat_interval_ms:

@@ -4421,8 +4421,8 @@ app
 					desktopNotifier.presence().sessionId?.trim() || "";
 				return liveSessionId || null;
 			},
-			onCancelPlayback: () => {
-				qwenVoice.cancelPlayback();
+			onCancelPlayback: (sessionId) => {
+				qwenVoice.cancelPlayback(sessionId);
 			},
 			onCompanionVoiceActiveChange: (active) => {
 				qwenVoice.setCompanionMicActive(active);

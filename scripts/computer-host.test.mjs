@@ -43,6 +43,8 @@ const TEST_ROOT_KEY = "a".repeat(64);
 const TEST_REVISION = "1".repeat(32);
 const RE_STALE_SESSION_GENERATION = /stale_session_generation/;
 const RE_BACKEND_TIMEOUT = /backend_timeout/;
+const RE_INVALID_RESPONSE = /invalid_response/;
+const RE_HOST_UNOWNED = /host_unowned/;
 const RE_BEARER_PREFIX = /^Bearer /;
 
 async function loadModules() {
@@ -226,7 +228,7 @@ function replyComputerSessionEnsure(req, res, sessionId, created = true) {
 async function startDedicatedSessionRig(host, dir) {
 	const state = {
 		requests: [],
-		sessionId: "session-dedicated-1",
+		sessionId: "a1b2c3d4e501",
 		rootKey: TEST_ROOT_KEY,
 		revision: TEST_REVISION,
 		activeId: null,
@@ -709,7 +711,7 @@ if (!process.argv.includes("--after-tcc-restart")) {
   pushEvent({
     kind: "direct_submit",
     request_id: "33333333-3333-4333-8333-333333333333",
-    binding_id: "sess-direct",
+    binding_id: "b1b2c3d4e501",
     text: "open notes",
   });
 }
@@ -784,7 +786,7 @@ const server = createServer((req, res) => {
         pushEvent({
           kind: "voice_utterance",
           request_id: "44444444-4444-4444-8444-444444444444",
-          binding_id: "sess-direct",
+          binding_id: "b1b2c3d4e501",
           audio_b64: Buffer.from([0, 0, 1, 0, 2, 0, 3, 0]).toString("base64"),
           sample_rate: 16000,
         });
@@ -794,7 +796,7 @@ const server = createServer((req, res) => {
         pushEvent({
           kind: "direct_cancel",
           request_id: "55555555-5555-4555-8555-555555555555",
-          binding_id: "sess-direct",
+          binding_id: "b1b2c3d4e501",
           reason: "user_escape",
         });
       }
@@ -806,7 +808,7 @@ const server = createServer((req, res) => {
       return;
     }
     if (req.url === "/voice/toggle") {
-      okWrap({ enabled: Boolean(env.params.enabled), session_id: env.params.binding_id || "sess-direct" });
+      okWrap({ enabled: Boolean(env.params.enabled), session_id: env.params.binding_id || "b1b2c3d4e501" });
       return;
     }
     if (req.url === "/restart") {
@@ -856,10 +858,10 @@ server.listen(0, "127.0.0.1", () => {
 				req.on("end", () => {
 					const raw = Buffer.concat(chunks).toString("utf8");
 					backendHits.push({ method: req.method, url: req.url, raw });
-					if (replyComputerSessionEnsure(req, res, "sess-direct")) return;
+					if (replyComputerSessionEnsure(req, res, "b1b2c3d4e501")) return;
 					if (
 						req.method === "GET" &&
-						req.url === "/v1/desktop/sessions/sess-direct"
+						req.url === "/v1/desktop/sessions/b1b2c3d4e501"
 					) {
 						res.writeHead(200, { "content-type": "application/json" });
 						res.end(
@@ -878,7 +880,7 @@ server.listen(0, "127.0.0.1", () => {
 					}
 					if (
 						req.method === "GET" &&
-						req.url?.startsWith("/v1/desktop/sessions/sess-direct/history")
+						req.url?.startsWith("/v1/desktop/sessions/b1b2c3d4e501/history")
 					) {
 						res.writeHead(200, { "content-type": "application/json" });
 						res.end(
@@ -909,7 +911,7 @@ server.listen(0, "127.0.0.1", () => {
 					}
 					if (
 						req.method === "GET" &&
-						req.url === "/v1/desktop/sessions/sess-direct/events"
+						req.url === "/v1/desktop/sessions/b1b2c3d4e501/events"
 					) {
 						res.writeHead(404, { "content-type": "application/json" });
 						res.end(JSON.stringify({ detail: "no_sse_in_legacy_mock" }));
@@ -929,7 +931,7 @@ server.listen(0, "127.0.0.1", () => {
 						);
 						return;
 					}
-					if (req.url === "/v1/desktop/sessions/sess-direct/interrupt") {
+					if (req.url === "/v1/desktop/sessions/b1b2c3d4e501/interrupt") {
 						res.end(
 							JSON.stringify({
 								status: 200,
@@ -978,7 +980,7 @@ server.listen(0, "127.0.0.1", () => {
 					url: `http://127.0.0.1:${backendPort}`,
 					token: "unit-test-bearer-value",
 				}),
-				getActiveSessionId: () => "sess-direct",
+				getActiveSessionId: () => "b1b2c3d4e501",
 				onCancelPlayback: (sid) => cancelPlaybackCalls.push(sid),
 				log: { info: () => {}, warn: () => {}, error: () => {} },
 			});
@@ -1017,10 +1019,10 @@ server.listen(0, "127.0.0.1", () => {
 			// Verify M5 toggleVoice snake_case -> camelCase normalization
 			const voice = await manager.toggleVoice({
 				enabled: true,
-				bindingId: "sess-direct",
+				bindingId: "b1b2c3d4e501",
 			});
 			assert.equal(voice.enabled, true);
-			assert.equal(voice.sessionId, "sess-direct");
+			assert.equal(voice.sessionId, "b1b2c3d4e501");
 
 			// Verify M5 + U1 saveShortcut persists 0600 {enabled: true, value} & calls /shortcut/configure
 			const saved = await manager.saveShortcut("alt+k");
@@ -1103,7 +1105,7 @@ server.listen(0, "127.0.0.1", () => {
 			// Verify backend received direct_cancel interrupt on bound session (not a list guess)
 			assert.ok(
 				backendHits.some(
-					(h) => h.url === "/v1/desktop/sessions/sess-direct/interrupt",
+					(h) => h.url === "/v1/desktop/sessions/b1b2c3d4e501/interrupt",
 				),
 			);
 		});
@@ -1225,7 +1227,7 @@ server.listen(0, "127.0.0.1", () => {
 			// Computer record remains a separate, stable identity.
 			let activeSessionId = "session-A";
 			let sessionsOrder = ["session-A", "session-B"];
-			let dedicatedSessionId = "session-computer-dedicated";
+			let dedicatedSessionId = "b1b2c3d4e502";
 			let holdSlowTurnA = false;
 			let slowSseOpened = false;
 			const backendRequests = [];
@@ -1257,7 +1259,7 @@ server.listen(0, "127.0.0.1", () => {
 						req.method === "GET" &&
 						(req.url === "/v1/desktop/sessions/session-A" ||
 							req.url === "/v1/desktop/sessions/session-B" ||
-							req.url === "/v1/desktop/sessions/session-computer-dedicated")
+							req.url === "/v1/desktop/sessions/b1b2c3d4e502")
 					) {
 						res.writeHead(200, { "content-type": "application/json" });
 						res.end(
@@ -1276,8 +1278,7 @@ server.listen(0, "127.0.0.1", () => {
 
 					if (
 						req.method === "POST" &&
-						req.url ===
-							"/v1/desktop/sessions/session-computer-dedicated/messages"
+						req.url === "/v1/desktop/sessions/b1b2c3d4e502/messages"
 					) {
 						// Real backend shape: MessageAdmission only (NO inline answer!).
 						res.writeHead(200, { "content-type": "application/json" });
@@ -1317,7 +1318,7 @@ server.listen(0, "127.0.0.1", () => {
 
 					if (
 						req.method === "GET" &&
-						req.url === "/v1/desktop/sessions/session-computer-dedicated/events"
+						req.url === "/v1/desktop/sessions/b1b2c3d4e502/events"
 					) {
 						res.writeHead(200, {
 							"content-type": "text/event-stream",
@@ -1379,8 +1380,7 @@ server.listen(0, "127.0.0.1", () => {
 
 					if (
 						req.method === "POST" &&
-						req.url ===
-							"/v1/desktop/sessions/session-computer-dedicated/interrupt"
+						req.url === "/v1/desktop/sessions/b1b2c3d4e502/interrupt"
 					) {
 						res.writeHead(200, { "content-type": "application/json" });
 						res.end(
@@ -1554,8 +1554,7 @@ server.listen(0, "127.0.0.1", () => {
 					backendRequests.some(
 						(r) =>
 							r.method === "POST" &&
-							r.url ===
-								"/v1/desktop/sessions/session-computer-dedicated/interrupt",
+							r.url === "/v1/desktop/sessions/b1b2c3d4e502/interrupt",
 					) && playbackCancelledFor.length >= 1,
 				5_000,
 				"U2+U3 direct_cancel interrupt on dedicated session and playback abort",
@@ -1566,8 +1565,7 @@ server.listen(0, "127.0.0.1", () => {
 				backendRequests.some(
 					(r) =>
 						r.method === "POST" &&
-						r.url ===
-							"/v1/desktop/sessions/session-computer-dedicated/interrupt",
+						r.url === "/v1/desktop/sessions/b1b2c3d4e502/interrupt",
 				),
 				"direct_cancel MUST interrupt the immutably bound dedicated session",
 			);
@@ -1581,7 +1579,7 @@ server.listen(0, "127.0.0.1", () => {
 				false,
 				"Must NEVER re-resolve binding from mutable /v1/desktop/sessions list",
 			);
-			assert.deepEqual(playbackCancelledFor, ["session-computer-dedicated"]);
+			assert.deepEqual(playbackCancelledFor, ["b1b2c3d4e502"]);
 			if (slowSseRes && !slowSseRes.writableEnded) slowSseRes.end();
 
 			// 4. U3 fail-closed: an honest null ensure result remains no_active_session,
@@ -1919,17 +1917,17 @@ server.listen(0, "127.0.0.1", () => {
 				req.on("data", (c) => chunks.push(c));
 				req.on("end", () => {
 					const raw = Buffer.concat(chunks).toString("utf8");
-					if (replyComputerSessionEnsure(req, res, "session-r3")) return;
+					if (replyComputerSessionEnsure(req, res, "b1b2c3d4e503")) return;
 					if (
 						req.method === "GET" &&
-						req.url === "/v1/desktop/sessions/session-r3"
+						req.url === "/v1/desktop/sessions/b1b2c3d4e503"
 					) {
 						res.writeHead(200, { "content-type": "application/json" });
 						res.end(
 							JSON.stringify({
 								status: 200,
 								result: {
-									id: "session-r3",
+									id: "b1b2c3d4e503",
 									entries: [
 										{
 											id: "asst-old",
@@ -1946,7 +1944,7 @@ server.listen(0, "127.0.0.1", () => {
 					}
 					if (
 						req.method === "POST" &&
-						req.url === "/v1/desktop/sessions/session-r3/messages"
+						req.url === "/v1/desktop/sessions/b1b2c3d4e503/messages"
 					) {
 						res.writeHead(200, { "content-type": "application/json" });
 						res.end(
@@ -1962,7 +1960,7 @@ server.listen(0, "127.0.0.1", () => {
 					}
 					if (
 						req.method === "GET" &&
-						req.url?.startsWith("/v1/desktop/sessions/session-r3/history")
+						req.url?.startsWith("/v1/desktop/sessions/b1b2c3d4e503/history")
 					) {
 						res.writeHead(200, { "content-type": "application/json" });
 						const entries =
@@ -1997,7 +1995,7 @@ server.listen(0, "127.0.0.1", () => {
 					}
 					if (
 						req.method === "GET" &&
-						req.url === "/v1/desktop/sessions/session-r3/events"
+						req.url === "/v1/desktop/sessions/b1b2c3d4e503/events"
 					) {
 						if (sseMode === "durable-history") {
 							res.writeHead(404, { "content-type": "application/json" });
@@ -2134,7 +2132,7 @@ server.listen(0, "127.0.0.1", () => {
 					url: `http://127.0.0.1:${backendPort}`,
 					token: "unit-test-bearer-value",
 				}),
-				getActiveSessionId: () => "session-r3",
+				getActiveSessionId: () => "b1b2c3d4e503",
 				log: { info: () => {}, warn: () => {}, error: () => {} },
 			});
 			assert.equal(await manager.start(), true);
@@ -2178,9 +2176,11 @@ server.listen(0, "127.0.0.1", () => {
 				text: "Check durable history",
 			});
 			await manager.pollDirectEventsOnce();
+			const readFinalDisplays = () =>
+				readDisplays().filter((e) => e.params?.state !== "streaming");
 			displays = await waitUntil(
 				() => {
-					const found = readDisplays();
+					const found = readFinalDisplays();
 					return found.length >= 2 ? found : null;
 				},
 				5_000,
@@ -2206,14 +2206,21 @@ server.listen(0, "127.0.0.1", () => {
 			);
 			await new Promise((r) => setTimeout(r, 60));
 			assert.equal(
-				readDisplays().length,
+				readFinalDisplays().length,
 				2,
 				"snapshot with frontend.snapshot.streaming=true MUST NOT prematurely display interim narration",
+			);
+			assert.equal(
+				readDisplays().some((d) =>
+					String(d.params?.text ?? "").includes("checking"),
+				),
+				false,
+				"interim narration must not appear in any HUD display",
 			);
 			releaseStreamingDeltas();
 			displays = await waitUntil(
 				() => {
-					const found = readDisplays();
+					const found = readFinalDisplays();
 					return found.length >= 3 ? found : null;
 				},
 				5_000,
@@ -3353,7 +3360,7 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 				const chunks = [];
 				req.on("data", (c) => chunks.push(c));
 				req.on("end", () => {
-					if (replyComputerSessionEnsure(req, res, "session-voice-p2")) return;
+					if (replyComputerSessionEnsure(req, res, "b1b2c3d4e504")) return;
 					if (req.method === "GET" && req.url === "/v1/desktop/voice") {
 						prewarmRequests.push({
 							at: performance.now(),
@@ -3371,13 +3378,13 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 					}
 					if (
 						req.method === "GET" &&
-						req.url === "/v1/desktop/sessions/session-voice-p2"
+						req.url === "/v1/desktop/sessions/b1b2c3d4e504"
 					) {
 						res.writeHead(200, { "content-type": "application/json" });
 						res.end(
 							JSON.stringify({
 								status: 200,
-								result: { id: "session-voice-p2", history: [] },
+								result: { id: "b1b2c3d4e504", history: [] },
 							}),
 						);
 						return;
@@ -3425,7 +3432,7 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 					url: `http://127.0.0.1:${backendPort}`,
 					token: "p2-voice-bearer",
 				}),
-				getActiveSessionId: () => "session-voice-p2",
+				getActiveSessionId: () => "b1b2c3d4e504",
 				onCancelPlayback: (sessionId) => {
 					cancelTimestamps.push({ at: performance.now(), sessionId });
 				},
@@ -4747,7 +4754,7 @@ test("Skydive Voice Lock: silent bystander drop, quiet short-clip ack, fail-clos
 				const chunks = [];
 				req.on("data", (c) => chunks.push(c));
 				req.on("end", () => {
-					if (replyComputerSessionEnsure(req, res, "sess-vl-1")) return;
+					if (replyComputerSessionEnsure(req, res, "b1b2c3d4e505")) return;
 					if (req.url?.includes("/v1/desktop/sessions/")) {
 						res.writeHead(200, { "content-type": "application/json" });
 						res.end(JSON.stringify({ result: { messages: [] } }));
@@ -4871,7 +4878,7 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 					url: `http://127.0.0.1:${backendPort}`,
 					token: "tok-vl-1",
 				}),
-				getActiveSessionId: () => "sess-vl-1",
+				getActiveSessionId: () => "b1b2c3d4e505",
 				onVoiceLockNotice: (notice) => voiceLockNotices.push(notice),
 			});
 			assert.equal(await manager.start(), true);
@@ -4879,7 +4886,7 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 			// 1. relayVoiceUtterance parses speaker_isolation on 200 OK.
 			utteranceMode = "ok_with_isolation";
 			const okRes = await manager.relayVoiceUtterance({
-				sessionId: "sess-vl-1",
+				sessionId: "b1b2c3d4e505",
 				requestId: "11111111-1111-4111-8111-111111111101",
 				text: "",
 				audioBase64: sampleWavB64,
@@ -5170,6 +5177,8 @@ function attachFakeVoiceLiveWsServer(
 					conn.onText?.(text);
 				} else if (opcode === 0x8) {
 					conn.closedByClient = true;
+					conn.closeCode =
+						rawPayload.length >= 2 ? rawPayload.readUInt16BE(0) : null;
 					conn.onClientClose?.();
 					if (!socket.destroyed && !socket.writableEnded) {
 						socket.write(buildWsFrame(0x8, rawPayload.subarray(0, 2)));
@@ -5384,7 +5393,7 @@ test("Stage B Voice Lock live bridge: /voice/stream <-> WS /v1/desktop/voice/liv
 				const chunks = [];
 				req.on("data", (c) => chunks.push(c));
 				req.on("end", () => {
-					if (replyComputerSessionEnsure(req, res, "sess-live-1")) return;
+					if (replyComputerSessionEnsure(req, res, "b1b2c3d4e506")) return;
 					if (req.url === "/v1/desktop/voice") {
 						res.writeHead(200, { "content-type": "application/json" });
 						res.end(
@@ -5392,7 +5401,10 @@ test("Stage B Voice Lock live bridge: /voice/stream <-> WS /v1/desktop/voice/liv
 								status: 200,
 								message: "ok",
 								result: {
-									active: { session_id: "sess-live-1", enabled_at: Date.now() },
+									active: {
+										session_id: "b1b2c3d4e506",
+										enabled_at: Date.now(),
+									},
 									settings: { max_spoken_chars: 1200 },
 									voice_lock_live_supported: voiceLockLiveSupported,
 								},
@@ -5489,7 +5501,7 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 					url: `http://127.0.0.1:${backendPort}`,
 					token: testBearerValue,
 				}),
-				getActiveSessionId: () => "sess-live-1",
+				getActiveSessionId: () => "b1b2c3d4e506",
 				onCancelPlayback: (sid) => cancelledPlaybackSessions.push(sid),
 				onVoiceLockNotice: (notice) => notices.push(notice),
 				liveFlushDrainMs: 120,
@@ -5502,7 +5514,7 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 				bindingId: "direct-live-1",
 			});
 			assert.equal(startLiveRes.enabled, true);
-			assert.equal(startLiveRes.sessionId, "sess-live-1");
+			assert.equal(startLiveRes.sessionId, "b1b2c3d4e506");
 			assert.equal(wsConnections.length, 1);
 			assert.equal(voiceStreamCalls.length, 1);
 			assert.equal(voiceStreamCalls[0].hasControlKey, true);
@@ -5510,7 +5522,7 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 			assert.equal(voiceStreamCalls[0].params.stream_mode, true);
 
 			const ws1 = wsConnections[0];
-			assert.equal(ws1.url.searchParams.get("session_id"), "sess-live-1");
+			assert.equal(ws1.url.searchParams.get("session_id"), "b1b2c3d4e506");
 			await waitUntil(
 				() => manager.getVoiceLockLiveState().liveSessionId === "vls_test_1",
 				2000,
@@ -6044,7 +6056,7 @@ test("Stage B Wave 1 regressions: stream errors fail-closed (BLOCKER-2), flushed
 				const chunks = [];
 				req.on("data", (c) => chunks.push(c));
 				req.on("end", () => {
-					if (replyComputerSessionEnsure(req, res, "sess-w1")) return;
+					if (replyComputerSessionEnsure(req, res, "b1b2c3d4e507")) return;
 					if (req.url === "/v1/desktop/voice") {
 						res.writeHead(200, { "content-type": "application/json" });
 						res.end(
@@ -6052,7 +6064,10 @@ test("Stage B Wave 1 regressions: stream errors fail-closed (BLOCKER-2), flushed
 								status: 200,
 								message: "ok",
 								result: {
-									active: { session_id: "sess-w1", enabled_at: Date.now() },
+									active: {
+										session_id: "b1b2c3d4e507",
+										enabled_at: Date.now(),
+									},
 									settings: { max_spoken_chars: 1200 },
 									voice_lock_live_supported: true,
 								},
@@ -6137,7 +6152,7 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 					url: `http://127.0.0.1:${backendPort}`,
 					token: testBearerValue,
 				}),
-				getActiveSessionId: () => "sess-w1",
+				getActiveSessionId: () => "b1b2c3d4e507",
 				onVoiceLockNotice: (notice) => notices.push(notice),
 				liveFlushDrainMs: 600,
 			});
@@ -6486,6 +6501,8 @@ async function startLiveRound2Harness(host, dir, bearer, options = {}) {
 		hudDisplayCalls: [],
 		hudHideCalls: [],
 		voiceProbeCount: 0,
+		voiceSlotCalls: [],
+		voiceSlotHandler: null,
 		ensureCalls: [],
 		order: [],
 		hudShowCalls: [],
@@ -6705,9 +6722,43 @@ async function startLiveRound2Harness(host, dir, bearer, options = {}) {
 				h.ensureCalls.push({ method: req.method, raw });
 				h.order.push("ensure");
 			}
-			if (replyComputerSessionEnsure(req, res, h.noSession ? null : "sess-r2"))
+			if (
+				replyComputerSessionEnsure(
+					req,
+					res,
+					h.noSession ? null : "b1b2c3d4e508",
+				)
+			)
 				return;
-			if (req.url === "/v1/desktop/voice" && h.probe) return h.probe(res);
+			if (req.method === "POST" && req.url === "/v1/desktop/voice") {
+				const parsed = raw ? JSON.parse(raw) : {};
+				h.voiceSlotCalls.push({
+					method: req.method,
+					auth: req.headers.authorization || "",
+					body: parsed,
+				});
+				if (parsed.op === "enable") h.order.push("voice_slot_enable");
+				if (parsed.op === "disable") h.order.push("voice_slot_disable");
+				if (h.voiceSlotHandler) {
+					h.voiceSlotHandler(parsed, req, res);
+					return;
+				}
+				res.writeHead(200, { "content-type": "application/json" });
+				res.end(
+					JSON.stringify({
+						result: {
+							active:
+								parsed.op === "enable"
+									? { session_id: parsed.session_id, enabled_at: Date.now() }
+									: null,
+							replaced: null,
+						},
+					}),
+				);
+				return;
+			}
+			if (req.method === "GET" && req.url === "/v1/desktop/voice" && h.probe)
+				return h.probe(res);
 			if (req.url?.endsWith("/events") && h.holdAnswer) {
 				res.writeHead(200, { "content-type": "text/event-stream" });
 				res.flushHeaders();
@@ -6715,12 +6766,12 @@ async function startLiveRound2Harness(host, dir, bearer, options = {}) {
 				return;
 			}
 			res.writeHead(200, { "content-type": "application/json" });
-			if (req.url === "/v1/desktop/voice") {
+			if (req.method === "GET" && req.url === "/v1/desktop/voice") {
 				h.voiceProbeCount += 1;
 				res.end(
 					JSON.stringify({
 						result: {
-							active: { session_id: "sess-r2", enabled_at: Date.now() },
+							active: { session_id: "b1b2c3d4e508", enabled_at: Date.now() },
 							settings: { max_spoken_chars: 1200 },
 							voice_lock_live_supported: h.liveSupported,
 						},
@@ -6814,7 +6865,7 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 						url: `http://127.0.0.1:${backendPort}`,
 						token: bearer,
 					},
-		getActiveSessionId: () => (h.noSession ? null : "sess-r2"),
+		getActiveSessionId: () => (h.noSession ? null : "b1b2c3d4e508"),
 		onCancelPlayback: () => {
 			h.cancelPlaybackCalls += 1;
 		},
@@ -6882,6 +6933,8 @@ async function withRoutedMic(run) {
 			try {
 				assert.equal(await h.manager.start(), true);
 				await waitUntil(() => h.eventPolls.some((p) => p.host_voice_routing));
+				// Discard pre-declaration startup polls so post-4501 assertions wait for the real drop.
+				h.eventPolls.length = 0;
 				let seq = 0;
 				const press = () =>
 					h.pushEvent({
@@ -6956,7 +7009,7 @@ test("Stage B: a working turn survives mic off/on, but not dismissal or a newer 
 				admission: { admitted: true },
 				speaker_isolation: {},
 			});
-		const finish = (res) => {
+		const finish = (res, closeStream = true) => {
 			const event = {
 				type: "event",
 				payload: {
@@ -6964,16 +7017,31 @@ test("Stage B: a working turn survives mic off/on, but not dismissal or a newer 
 					message: { role: "assistant", content: "No meetings today." },
 				},
 			};
-			res.end(`data: ${JSON.stringify(event)}\n\n`);
+			const line = `data: ${JSON.stringify(event)}\n\n`;
+			if (closeStream) {
+				res.end(line);
+			} else {
+				res.write(line);
+			}
 		};
 		const responses = [];
 		h.holdAnswer = (res) => responses.push(res);
 		const { binding_id: bindingId } = press();
 		await waitUntil(() => h.manager.getVoiceLockLiveState().mode === "live");
+		await waitUntil(() => responses.length >= 1, 2_000, "persistent SSE open");
 		for (const outcome of ["answer", "refused", "superseded", "hidden"]) {
 			h.reset();
 			admit();
-			await waitUntil(() => responses.length === 1);
+			await waitUntil(
+				() => h.cueCalls.some((c) => c.cue === "working"),
+				2_000,
+				`${outcome}: working cue`,
+			);
+			await waitUntil(
+				() => responses.length >= 1,
+				2_000,
+				`${outcome}: SSE connected`,
+			);
 			const working = h.cueCalls.find((c) => c.cue === "working");
 			const first = responses.shift();
 			h.activeStreamRes.end(); // Pill mic off: ordinary EOF, not a dismissal.
@@ -6992,12 +7060,20 @@ test("Stage B: a working turn survives mic off/on, but not dismissal or a newer 
 			if (outcome === "hidden") await h.manager.hideHud(bindingId);
 			if (outcome === "superseded") {
 				admit();
-				await waitUntil(() => responses.length === 1);
-				finish(responses.shift());
+				await waitUntil(
+					() => h.cueCalls.filter((c) => c.cue === "working").length >= 2,
+					2_000,
+					"superseded second working cue",
+				);
+				// Persistent SSE stays open across turns: emit turn 2's reply on the
+				// same open stream, then end it to simulate turn 1's late close.
+				finish(first, false);
 			}
-			finish(first);
+			finish(first, true);
 			await waitUntil(() => h.manager.activeDirectTasks.size === 0);
-			const answered = h.hudDisplayCalls.map((c) => c.request_id);
+			const answered = h.hudDisplayCalls
+				.filter((c) => c.state !== "streaming")
+				.map((c) => c.request_id);
 			const settled = h.cueCalls.filter((c) => c.cue === "settled");
 			assert.deepEqual(
 				answered,
@@ -7549,7 +7625,7 @@ test("Stage B round 2 (D2/D3/D5): only server-verified speech interrupts; verify
 			);
 			conn.sendJson({
 				type: "session.ready",
-				session_id: "sess-r2",
+				session_id: "b1b2c3d4e508",
 				live_session_id: "vls_r2_resumed",
 				sensitivity: "standard",
 				heartbeat_interval_ms: 25000,
@@ -7582,18 +7658,14 @@ test("Stage B round 2 (D2/D3/D5): only server-verified speech interrupts; verify
 				WAIT_MS,
 				"answer card after an admitted transcript",
 			);
-			assert.deepEqual(h.delivery, [
-				"verifying",
-				"listening",
-				"working",
-				"answer",
-			]);
+			assert.deepEqual(h.delivery, ["verifying", "working", "answer"]);
 			const working = h.cueCalls.filter((c) => c.cue === "working");
 			assert.equal(
 				working.length,
 				1,
-				"working cue is sent once per admitted turn",
+				"working cue is sent once per admitted turn (collapsed listening+working+user_text)",
 			);
+			assert.equal(working[0].user_text, USER_WORDS);
 			assert.match(working[0].request_id, RE_UUID_V4_LOOSE);
 			assert.equal(h.hudDisplayCalls[0].text, "Opened Calendar.");
 			assert.equal(h.hudDisplayCalls[0].request_id, working[0].request_id);
@@ -7690,9 +7762,14 @@ test("Stage B round 2 (D2/D3/D5): only server-verified speech interrupts; verify
 			);
 			assert.equal(h.manager.getVoiceLockLiveState().mode, "live");
 
-			// Nothing sent to the HUD in this whole test may carry what the user said.
-			const everything = JSON.stringify([h.cueCalls, h.hudDisplayCalls]);
-			assert.equal(everything.includes(USER_WORDS), false);
+			// User words NEVER appear in Response Card `/hud/display` or non-working cues (U2 invariant);
+			// they travel strictly in additive `user_text` on `cue: "working"` for the Pill field.
+			const nonWorkingCues = h.cueCalls.filter((c) => c.cue !== "working");
+			assert.equal(
+				JSON.stringify(h.hudDisplayCalls).includes(USER_WORDS),
+				false,
+			);
+			assert.equal(JSON.stringify(nonWorkingCues).includes(USER_WORDS), false);
 		});
 	} finally {
 		if (h) await h.close();
@@ -9856,7 +9933,7 @@ test("dedicated Computer session ensure creates a backend-owned default binding 
 						res.end(
 							JSON.stringify({
 								result: {
-									session_id: "session-dedicated-1",
+									session_id: "a1b2c3d4e501",
 									binding: "default",
 									root_key: TEST_ROOT_KEY,
 									revision: TEST_REVISION,
@@ -9869,7 +9946,7 @@ test("dedicated Computer session ensure creates a backend-owned default binding 
 					}
 					if (
 						req.method === "GET" &&
-						req.url === "/v1/desktop/sessions/session-dedicated-1"
+						req.url === "/v1/desktop/sessions/a1b2c3d4e501"
 					) {
 						res.writeHead(200, { "content-type": "application/json" });
 						res.end(
@@ -9916,7 +9993,7 @@ test("dedicated Computer session ensure creates a backend-owned default binding 
 				undefined,
 				true,
 			);
-			assert.equal(bound?.sessionId, "session-dedicated-1");
+			assert.equal(bound?.sessionId, "a1b2c3d4e501");
 			assert.equal(bound?.rootKey, TEST_ROOT_KEY);
 			assert.equal(bound?.revision, TEST_REVISION);
 			assert.equal(ensureRequests.length, 1);
@@ -9985,7 +10062,7 @@ test("dedicated session lease reuses generations across restart and replaces onl
 			rig.state.activeId = "session-active";
 			const manager = rig.makeManager();
 			const first = await manager.bindSessionOnce("typed", undefined, true);
-			assert.equal(first?.sessionId, "session-dedicated-1");
+			assert.equal(first?.sessionId, "a1b2c3d4e501");
 			assert.equal(first?.rootKey, TEST_ROOT_KEY);
 			assert.equal(first?.revision, TEST_REVISION);
 			const firstEnsure = rig.state.requests.find(
@@ -10071,7 +10148,7 @@ test("dedicated session lease reuses generations across restart and replaces onl
 				"a null probe must not mint a replacement",
 			);
 
-			rig.state.sessionId = "session-replacement";
+			rig.state.sessionId = "a1b2c3d4e502";
 			rig.state.revision = "2".repeat(32);
 			rig.state.created = false;
 			const replacement = await restarted.bindSessionOnce(
@@ -10079,12 +10156,12 @@ test("dedicated session lease reuses generations across restart and replaces onl
 				undefined,
 				true,
 			);
-			assert.equal(replacement?.sessionId, "session-replacement");
+			assert.equal(replacement?.sessionId, "a1b2c3d4e502");
 			assert.equal(replacement?.revision, "2".repeat(32));
 
 			let closeCalls = 0;
 			restarted.voiceLockLiveBridge = {
-				sessionId: "session-replacement",
+				sessionId: "a1b2c3d4e502",
 				bindingId: "desktop-ui",
 			};
 			restarted.stopVoiceLiveBridge = async () => {
@@ -10092,7 +10169,7 @@ test("dedicated session lease reuses generations across restart and replaces onl
 				restarted.voiceLockLiveBridge = null;
 			};
 			rig.state.rootKey = "b".repeat(64);
-			rig.state.sessionId = "session-root-b";
+			rig.state.sessionId = "a1b2c3d4e503";
 			rig.state.revision = "3".repeat(32);
 			rig.state.created = false;
 			const rootChanged = await restarted.bindSessionOnce(
@@ -10100,7 +10177,7 @@ test("dedicated session lease reuses generations across restart and replaces onl
 				undefined,
 				true,
 			);
-			assert.equal(rootChanged?.sessionId, "session-root-b");
+			assert.equal(rootChanged?.sessionId, "a1b2c3d4e503");
 			assert.equal(rootChanged?.rootKey, "b".repeat(64));
 			assert.equal(closeCalls, 1, "root/generation change revokes owned WS");
 		});
@@ -10127,7 +10204,7 @@ test("same-binding and cross-binding concurrent first ensures converge on one ge
 						createCalls += 1;
 						creating = new Promise((ok) =>
 							setTimeout(() => {
-								rig.state.sessionId = "session-converged";
+								rig.state.sessionId = "a1b2c3d4e504";
 								rig.state.revision = TEST_REVISION;
 								rig.state.created = true;
 								ok();
@@ -10161,8 +10238,8 @@ test("same-binding and cross-binding concurrent first ensures converge on one ge
 					)
 					.join("\n"),
 			);
-			assert.equal(settled[0].value?.sessionId, "session-converged");
-			assert.equal(settled[1].value?.sessionId, "session-converged");
+			assert.equal(settled[0].value?.sessionId, "a1b2c3d4e504");
+			assert.equal(settled[1].value?.sessionId, "a1b2c3d4e504");
 			assert.equal(createCalls, 1);
 
 			rig.state.sessionId = null;
@@ -10177,7 +10254,7 @@ test("same-binding and cross-binding concurrent first ensures converge on one ge
 			]);
 			assert.deepEqual(
 				cross.map((bound) => bound?.sessionId),
-				["session-converged", "session-converged"],
+				["a1b2c3d4e504", "a1b2c3d4e504"],
 			);
 			assert.equal(new Set(cross.map((bound) => bound?.revision)).size, 1);
 			assert.equal(createCalls, 1);
@@ -10215,32 +10292,30 @@ test("dedicated session lease fences stale generations and retains retryable fai
 				if (controlledCalls === 1) {
 					return new Promise((ok) => {
 						releaseOld = () => {
-							answer(reply, "session-dedicated-1", TEST_REVISION);
+							answer(reply, "a1b2c3d4e501", TEST_REVISION);
 							ok();
 						};
 					});
 				}
-				answer(reply, "session-new", "2".repeat(32));
+				answer(reply, "a1b2c3d4e505", "2".repeat(32));
 			};
-			const oldPromise = manager.bindSessionOnce(
-				"stale",
-				new AbortController().signal,
-				true,
-			);
+			const oldOutcomePromise = manager
+				.bindSessionOnce("stale", new AbortController().signal, true)
+				.then(
+					() => null,
+					(error) => error,
+				);
 			await waitUntil(() => controlledCalls === 1, 1_000, "old ensure arrival");
 			const newBound = await manager.bindSessionOnce(
 				"stale",
 				new AbortController().signal,
 				true,
 			);
-			assert.equal(newBound?.sessionId, "session-new");
+			assert.equal(newBound?.sessionId, "a1b2c3d4e505");
 			releaseOld();
-			const oldOutcome = await oldPromise.then(
-				() => null,
-				(error) => error,
-			);
+			const oldOutcome = await oldOutcomePromise;
 			assert.match(String(oldOutcome), RE_STALE_SESSION_GENERATION);
-			assert.equal(manager.sessionLease?.sessionId, "session-new");
+			assert.equal(manager.sessionLease?.sessionId, "a1b2c3d4e505");
 			rig.state.ensureHandler = (_record, _res, reply) =>
 				reply(200, {
 					result: {
@@ -10258,7 +10333,7 @@ test("dedicated session lease fences stale generations and retains retryable fai
 			);
 			assert.equal(
 				manager.sessionLease?.sessionId,
-				"session-new",
+				"a1b2c3d4e505",
 				"a null for an older revision cannot revoke the current generation",
 			);
 
@@ -10272,7 +10347,7 @@ test("dedicated session lease fences stale generations and retains retryable fai
 					manager.bindSessionOnce("stale", undefined, true),
 					new RegExp(`error_${status}`),
 				);
-				assert.equal(manager.sessionLease?.sessionId, "session-new");
+				assert.equal(manager.sessionLease?.sessionId, "a1b2c3d4e505");
 				if (status === 401 || status === 403) {
 					assert.ok(rig.state.relayReads > readsBefore, "auth is re-read");
 				}
@@ -10293,20 +10368,20 @@ test("dedicated session lease fences stale generations and retains retryable fai
 					return;
 				}
 				assert.equal(record.authorization, `Bearer ${rotatedToken}`);
-				answer(reply, "session-new", "2".repeat(32));
+				answer(reply, "a1b2c3d4e505", "2".repeat(32));
 			};
 			const refreshed = await manager.bindSessionOnce("stale", undefined, true);
-			assert.equal(refreshed?.sessionId, "session-new");
+			assert.equal(refreshed?.sessionId, "a1b2c3d4e505");
 			assert.equal(authAttempts, 2);
 			assert.equal(authBodies[0], authBodies[1]);
 
 			rig.state.ensureHandler = (_record, _res, reply) =>
-				answer(reply, "session-new", "2".repeat(32));
+				answer(reply, "a1b2c3d4e505", "2".repeat(32));
 			const retryRaw = rig.state.requests
 				.filter((r) => r.url === "/v1/desktop/computer/session")
 				.at(-1).raw;
 			const retried = await manager.bindSessionOnce("stale", undefined, true);
-			assert.equal(retried?.sessionId, "session-new");
+			assert.equal(retried?.sessionId, "a1b2c3d4e505");
 			assert.equal(
 				rig.state.requests
 					.filter((r) => r.url === "/v1/desktop/computer/session")
@@ -10315,7 +10390,7 @@ test("dedicated session lease fences stale generations and retains retryable fai
 				"retry repeats the same idempotent ensure body",
 			);
 
-			rig.state.sessionId = "session-new";
+			rig.state.sessionId = "a1b2c3d4e505";
 			rig.state.revision = "2".repeat(32);
 			rig.state.created = true;
 			rig.state.ensureHandler = null;
@@ -10339,14 +10414,14 @@ test("dedicated session lease fences stale generations and retains retryable fai
 				manager.bindSessionOnce("stale", undefined, true),
 				RE_BACKEND_TIMEOUT,
 			);
-			assert.equal(manager.sessionLease?.sessionId, "session-new");
+			assert.equal(manager.sessionLease?.sessionId, "a1b2c3d4e505");
 			failTimeout = false;
 			const afterTimeout = await manager.bindSessionOnce(
 				"stale",
 				undefined,
 				true,
 			);
-			assert.equal(afterTimeout?.sessionId, "session-new");
+			assert.equal(afterTimeout?.sessionId, "a1b2c3d4e505");
 			assert.equal(
 				rig.state.requests
 					.filter((r) => r.url === "/v1/desktop/computer/session")
@@ -10374,7 +10449,7 @@ test("a committed-create timeout replays to one session ID", async () => {
 				attempts += 1;
 				if (attempts === 1) {
 					// The backend committed before the client observed a transport loss.
-					rig.state.sessionId = "session-committed";
+					rig.state.sessionId = "a1b2c3d4e506";
 					rig.state.revision = TEST_REVISION;
 					rig.state.created = true;
 					res.socket.destroy();
@@ -10382,7 +10457,7 @@ test("a committed-create timeout replays to one session ID", async () => {
 				}
 				reply(200, {
 					result: {
-						session_id: "session-committed",
+						session_id: "a1b2c3d4e506",
 						binding: "default",
 						root_key: TEST_ROOT_KEY,
 						revision: TEST_REVISION,
@@ -10392,22 +10467,17 @@ test("a committed-create timeout replays to one session ID", async () => {
 				});
 			};
 			const manager = rig.makeManager();
-			const failed = await manager
-				.bindSessionOnce("committed", undefined, true)
-				.then(
-					() => null,
-					(error) => error,
-				);
-			assert.ok(failed instanceof Error);
+			// CODE-1: bounded same-body retry automatically recovers on attempt 2 and
+			// replays to the single committed session ID without minting a second session!
 			const replayed = await manager.bindSessionOnce(
 				"committed",
 				undefined,
 				true,
 			);
-			assert.equal(replayed?.sessionId, "session-committed");
+			assert.equal(replayed?.sessionId, "a1b2c3d4e506");
 			assert.equal(replayed?.revision, TEST_REVISION);
 			assert.equal(attempts, 2);
-			assert.equal(manager.sessionLease?.sessionId, "session-committed");
+			assert.equal(manager.sessionLease?.sessionId, "a1b2c3d4e506");
 		});
 	} finally {
 		await rig?.close();
@@ -10492,6 +10562,1939 @@ test("offline HUD open, capability probe, explicit enable ordering, and upstream
 			}
 		});
 	} finally {
+		cleanup();
+	}
+});
+
+test("Wave A contract: 12-hex session_id enforcement and non-retryable 409 computer_session_receipt_unsafe", async () => {
+	const { host, cleanup } = await loadModules();
+	let rig = null;
+	try {
+		await withTempDir(async (dir) => {
+			rig = await startDedicatedSessionRig(host, dir);
+			const manager = rig.makeManager();
+
+			// 1. Non-12-hex session_id must be rejected with invalid_response.
+			rig.state.ensureHandler = (_record, _res, reply) =>
+				reply(200, {
+					result: {
+						session_id: "not-12-hex-id",
+						binding: "default",
+						root_key: TEST_ROOT_KEY,
+						revision: TEST_REVISION,
+						created: true,
+						replayed: false,
+					},
+				});
+			await assert.rejects(
+				manager.bindSessionOnce("hex-check", undefined, true),
+				RE_INVALID_RESPONSE,
+			);
+
+			// 2. 409 computer_session_receipt_unsafe must NOT retry (1 attempt only).
+			let receiptAttempts = 0;
+			rig.state.ensureHandler = (_record, _res, reply) => {
+				receiptAttempts += 1;
+				reply(409, {
+					detail: {
+						code: "computer_session_receipt_unsafe",
+						message: "Receipt store unsafe",
+						retryable: false,
+					},
+				});
+			};
+			await assert.rejects(
+				manager.bindSessionOnce("receipt-unsafe", undefined, true),
+				(err) =>
+					err instanceof host.ComputerSessionRelayError &&
+					err.status === 409 &&
+					err.code === "computer_session_receipt_unsafe",
+			);
+			assert.equal(receiptAttempts, 1);
+		});
+	} finally {
+		await rig?.close();
+		cleanup();
+	}
+});
+
+test("Wave A SEC-1: operation-scoped rotated relay flows ensure->verify->messages->events, verify 401 restarts bind once, history fallback stops on 401/403", async () => {
+	const { host, cleanup } = await loadModules();
+	let serverA = null;
+	const serverB = null;
+	let manager = null;
+	try {
+		await withTempDir(async (dir) => {
+			const sid = "c1d2e3f4a501";
+			let currentToken = "tok-old";
+			const seenAuth = {
+				ensure: [],
+				verify: [],
+				messages: [],
+				events: [],
+				warm: [],
+				history: [],
+			};
+			let ensure401Once = true;
+			let verify401Once = false;
+			let historyStatus = 401;
+			let forceNoSse = false;
+
+			serverA = createServer((req, res) => {
+				const chunks = [];
+				req.on("data", (c) => chunks.push(c));
+				req.on("end", () => {
+					const auth = req.headers.authorization || "";
+					if (
+						req.method === "POST" &&
+						req.url === "/v1/desktop/computer/session"
+					) {
+						seenAuth.ensure.push(auth);
+						if (ensure401Once && auth === "Bearer tok-old") {
+							ensure401Once = false;
+							currentToken = "tok-rotated-1";
+							res.writeHead(401, { "content-type": "application/json" });
+							res.end(
+								JSON.stringify({
+									detail: { code: "auth_expired", message: "expired" },
+								}),
+							);
+							return;
+						}
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								result: {
+									session_id: sid,
+									binding: "default",
+									root_key: TEST_ROOT_KEY,
+									revision: TEST_REVISION,
+									created: true,
+									replayed: false,
+								},
+							}),
+						);
+						return;
+					}
+					if (
+						req.method === "GET" &&
+						req.url === `/v1/desktop/sessions/${sid}`
+					) {
+						seenAuth.verify.push(auth);
+						if (verify401Once && auth !== "Bearer tok-rotated-2") {
+							verify401Once = false;
+							currentToken = "tok-rotated-2";
+							res.writeHead(403, { "content-type": "application/json" });
+							res.end(
+								JSON.stringify({
+									detail: { code: "auth_rotated", message: "rotated" },
+								}),
+							);
+							return;
+						}
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								result: {
+									payload: {
+										history: { entries: [] },
+										frontend: { snapshot: { cwd: "/work", streaming: false } },
+									},
+								},
+							}),
+						);
+						return;
+					}
+					if (
+						req.method === "GET" &&
+						req.url === `/v1/desktop/sessions/${sid}/events`
+					) {
+						seenAuth.events.push(auth);
+						if (forceNoSse) {
+							res.writeHead(404, { "content-type": "application/json" });
+							res.end(JSON.stringify({ detail: "no_sse" }));
+							return;
+						}
+						res.writeHead(200, {
+							"content-type": "text/event-stream",
+							"cache-control": "no-cache",
+							connection: "keep-alive",
+						});
+						res.write(
+							`data: ${JSON.stringify({
+								type: "snapshot",
+								payload: {
+									history: { entries: [] },
+									frontend: { snapshot: { streaming: false } },
+								},
+							})}\n\n`,
+						);
+						return;
+					}
+					if (
+						req.method === "POST" &&
+						req.url === `/v1/desktop/sessions/${sid}/warm`
+					) {
+						seenAuth.warm.push(auth);
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(JSON.stringify({ result: { state: "warming" } }));
+						return;
+					}
+					if (
+						req.method === "POST" &&
+						req.url === `/v1/desktop/sessions/${sid}/messages`
+					) {
+						seenAuth.messages.push(auth);
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								result: { status: "admitted", reply: "Pinned relay worked." },
+							}),
+						);
+						return;
+					}
+					if (
+						req.method === "GET" &&
+						req.url?.startsWith(`/v1/desktop/sessions/${sid}/history`)
+					) {
+						seenAuth.history.push(auth);
+						res.writeHead(historyStatus, {
+							"content-type": "application/json",
+						});
+						res.end(JSON.stringify({ detail: "unauthorized" }));
+						return;
+					}
+					res.writeHead(404, { "content-type": "application/json" });
+					res.end(JSON.stringify({ detail: "not_found" }));
+				});
+			});
+			await new Promise((ok) => serverA.listen(0, "127.0.0.1", ok));
+			const backendUrl = `http://127.0.0.1:${serverA.address().port}`;
+
+			const acks = [];
+			const displays = [];
+			manager = new host.ComputerHostManager({
+				isPackaged: false,
+				platform: "linux",
+				arch: process.arch,
+				appRoot: REPO_ROOT,
+				resourcesPath: join(REPO_ROOT, "resources"),
+				appVersion: "0.76.14",
+				home: dir,
+				env: { LOCAL_OPERATOR_CONFIG_DIR: join(dir, "config") },
+				getBackendRelay: () => ({ url: backendUrl, token: currentToken }),
+				getActiveSessionId: () => null,
+				log: { info: () => {}, warn: () => {}, error: () => {} },
+			});
+			manager.postDirectControl = async (endpoint, params) => {
+				if (endpoint === "/direct/ack") acks.push(params);
+				if (endpoint === "/hud/display") displays.push(params);
+				return { ok: true, result: { ok: true, displayed: true } };
+			};
+			manager.ownedInstanceId = "test-owned-sec1";
+
+			// 1. Auth rotates during ensure -> rotated token pinned across verify, SSE /events, /warm, AND /messages!
+			const bound1 = await manager.bindSessionOnce("sec1-b1", undefined, true);
+			assert.equal(bound1?.sessionId, sid);
+			assert.equal(bound1?.relay.token, "tok-rotated-1");
+			await waitUntil(() => seenAuth.warm.length >= 1, 2_000, "warm after SSE");
+			assert.equal(seenAuth.ensure.at(-1), "Bearer tok-rotated-1");
+			assert.equal(seenAuth.verify.at(-1), "Bearer tok-rotated-1");
+			assert.equal(seenAuth.events.at(-1), "Bearer tok-rotated-1");
+			assert.equal(seenAuth.warm.at(-1), "Bearer tok-rotated-1");
+
+			// Submit through TurnDispatcher -> uses pinned rotated relay!
+			manager.handleDirectEvent({
+				seq: 1,
+				kind: "direct_submit",
+				request_id: "11111111-1111-4111-8111-111111111201",
+				binding_id: "sec1-b1",
+				text: "Check pinned relay",
+				audio_b64: null,
+				sample_rate: null,
+				reason: null,
+				shortcut: null,
+				delivery_count: null,
+				timestamp: Date.now() / 1000,
+			});
+			await waitUntil(
+				() => displays.some((d) => d.text === "Pinned relay worked."),
+				2_000,
+				"pinned relay submit display",
+			);
+			assert.equal(seenAuth.messages.at(-1), "Bearer tok-rotated-1");
+
+			// 2. Auth rotates during verify (403) -> restarts whole bind once with tok-rotated-2!
+			verify401Once = true;
+			const bound2 = await manager.bindSessionOnce("sec1-b2", undefined, true, {
+				forceEnsure: true,
+			});
+			assert.equal(bound2?.relay.token, "tok-rotated-2");
+			assert.equal(seenAuth.ensure.at(-1), "Bearer tok-rotated-2");
+			assert.equal(seenAuth.verify.at(-1), "Bearer tok-rotated-2");
+
+			// 3. History fallback terminates immediately on 401 and 403 (0 spin!).
+			forceNoSse = true;
+			for (const status of [401, 403]) {
+				historyStatus = status;
+				seenAuth.history.length = 0;
+				manager.sessionStream.detach();
+				const startMs = Date.now();
+				const ans = await manager.sessionStream.observeTurn({
+					lease: bound2.lease,
+					relay: bound2.relay,
+					requestId: "11111111-1111-4111-8111-111111111202",
+					baselineAssistantIds: new Set(),
+					signal: new AbortController().signal,
+					userPrompt: "test",
+				});
+				const elapsedMs = Date.now() - startMs;
+				assert.equal(ans, "");
+				assert.equal(
+					seenAuth.history.length,
+					1,
+					`history poll MUST terminate after 1 request on HTTP ${status}`,
+				);
+				assert.ok(
+					elapsedMs < 300,
+					`history poll must fail-fast on HTTP ${status}, took ${elapsedMs} ms`,
+				);
+			}
+		});
+	} finally {
+		if (manager) await manager.stop({ force: true });
+		await closeServer(serverA);
+		await closeServer(serverB);
+		cleanup();
+	}
+});
+
+test("Wave A SEC-2: paused verification GET completing after newer ensure (same-binding & cross-binding) never marks stale lease verified", async () => {
+	const { host, cleanup } = await loadModules();
+	let rig = null;
+	try {
+		await withTempDir(async (dir) => {
+			rig = await startDedicatedSessionRig(host, dir);
+			const manager = rig.makeManager();
+
+			const runCase = async (binding1, binding2, label) => {
+				manager.sessionStream.detach();
+				manager.leaseManager.reset();
+				let releasePausedVerify = null;
+				let verifyCalls = 0;
+				let releaseNewerEnsure = null;
+				let ensureCalls = 0;
+
+				rig.state.ensureHandler = (_record, _res, reply) => {
+					ensureCalls += 1;
+					if (ensureCalls === 1) {
+						reply(200, {
+							result: {
+								session_id: "d1d2d3d4d501",
+								binding: "default",
+								root_key: TEST_ROOT_KEY,
+								revision: TEST_REVISION,
+								created: true,
+								replayed: false,
+							},
+						});
+						return;
+					}
+					return new Promise((ok) => {
+						releaseNewerEnsure = () => {
+							reply(200, {
+								result: {
+									session_id: "d1d2d3d4d502",
+									binding: "default",
+									root_key: TEST_ROOT_KEY,
+									revision: "2".repeat(32),
+									created: true,
+									replayed: false,
+								},
+							});
+							ok();
+						};
+					});
+				};
+				rig.state.sessionHandler = (record, _res, reply) => {
+					if (record.url?.endsWith("/events")) {
+						reply(404, { detail: "no_sse" });
+						return;
+					}
+					verifyCalls += 1;
+					if (verifyCalls === 1) {
+						return new Promise((ok) => {
+							releasePausedVerify = () => {
+								reply(200, {
+									result: {
+										payload: {
+											history: { entries: [] },
+											frontend: { snapshot: { cwd: "~" } },
+										},
+									},
+								});
+								ok();
+							};
+						});
+					}
+					reply(200, {
+						result: {
+							payload: {
+								history: { entries: [] },
+								frontend: { snapshot: { cwd: "~" } },
+							},
+						},
+					});
+				};
+
+				const oldBindPromise = manager
+					.bindSessionOnce(binding1, undefined, true)
+					.then(
+						(val) => ({ val }),
+						(err) => ({ err }),
+					);
+				await waitUntil(
+					() => releasePausedVerify !== null,
+					2_000,
+					`${label}: old verify paused`,
+				);
+				assert.equal(manager.sessionLease?.verified, false);
+
+				// Start newer ensure (same or cross binding) BEFORE old verify completes!
+				const newBind = manager.bindSessionOnce(binding2, undefined, true);
+				await waitUntil(
+					() => releaseNewerEnsure !== null,
+					2_000,
+					`${label}: newer ensure in flight`,
+				);
+
+				// Release old paused verify GET while newer ensure is still in flight!
+				releasePausedVerify();
+				const oldRes = await oldBindPromise;
+				assert.equal(
+					oldRes.val ?? null,
+					null,
+					`${label}: old paused verify must be rejected/fenced`,
+				);
+				assert.equal(
+					manager.sessionLease?.verified,
+					false,
+					`${label}: stale lease MUST NOT become verified`,
+				);
+				assert.equal(
+					manager.leaseManager.getBindingSessionId(binding1),
+					null,
+					`${label}: stale bindingSessions MUST NOT be populated`,
+				);
+
+				// Now let the newer ensure complete and verify cleanly.
+				releaseNewerEnsure();
+				const fresh = await newBind;
+				assert.equal(fresh?.sessionId, "d1d2d3d4d502");
+				assert.equal(manager.sessionLease?.verified, true);
+				assert.equal(manager.sessionLease?.sessionId, "d1d2d3d4d502");
+				manager.sessionStream.detach();
+			};
+
+			await runCase("typed", "typed", "same-binding");
+			await runCase("typed", "voice", "cross-binding");
+		});
+	} finally {
+		await rig?.close();
+		cleanup();
+	}
+});
+
+test("Wave A SEC-3 / D3: existing live bridge torn down cleanly on host_unowned without leaking controlKey or ensuring backend", async () => {
+	const { host, cleanup } = await loadModules();
+	let h = null;
+	try {
+		await withTempDir(async (dir) => {
+			h = await startLiveRound2Harness(host, dir, "sec3-bearer");
+			assert.equal(await h.manager.start(), true);
+			const conn = await h.startLive("sec3-binding");
+			assert.equal(h.manager.getVoiceLockLiveState().mode, "live");
+			assert.equal(conn.closedByClient, false);
+
+			const ensureBefore = h.ensureCalls.length;
+			const controlCallsBefore = h.voiceToggleCalls.length;
+
+			// Tamper host.json with an UNOWNED instance_id!
+			const hostJsonPath = join(
+				dir,
+				"config",
+				"run",
+				"computer-use",
+				"host.json",
+			);
+			const currentHost = JSON.parse(readFileSync(hostJsonPath, "utf8"));
+			writeFileSync(
+				hostJsonPath,
+				JSON.stringify({
+					...currentHost,
+					instance_id: "99999999-9999-4999-8999-999999999999",
+					heartbeat_at: Date.now() / 1000,
+				}),
+				"utf8",
+			);
+
+			await assert.rejects(
+				() => h.manager.toggleVoice({ enabled: true, bindingId: "sec3-new" }),
+				RE_HOST_UNOWNED,
+			);
+			// Existing local live WS bridge MUST be stopped cleanly!
+			await waitUntil(
+				() => conn.closedByClient,
+				2_000,
+				"prior live WS closed on ownership mismatch",
+			);
+			assert.equal(h.manager.getVoiceLockLiveState().mode, "idle");
+			assert.equal(
+				h.ensureCalls.length,
+				ensureBefore,
+				"must run ZERO backend ensure when unowned",
+			);
+			assert.equal(
+				h.voiceToggleCalls.length,
+				controlCallsBefore,
+				"must send ZERO controlKey /voice/toggle calls to unowned host",
+			);
+		});
+	} finally {
+		if (h) await h.close();
+		cleanup();
+	}
+});
+
+test("Wave A CODE-1 / D1: bounded same-body retry recovers on attempt 2, exhausted retries clear reconnecting truthfully, and abort cancels backoff", async () => {
+	const { host, cleanup } = await loadModules();
+	let rig = null;
+	try {
+		await withTempDir(async (dir) => {
+			rig = await startDedicatedSessionRig(host, dir);
+			const cues = [];
+			const makeRetryManager = (delays = [25, 45]) => {
+				const m = new host.ComputerHostManager({
+					isPackaged: false,
+					platform: "linux",
+					arch: process.arch,
+					appRoot: REPO_ROOT,
+					resourcesPath: join(REPO_ROOT, "resources"),
+					appVersion: "0.76.14",
+					home: dir,
+					env: { LOCAL_OPERATOR_CONFIG_DIR: join(dir, "config") },
+					getBackendRelay: () => ({
+						url: `http://127.0.0.1:${rig.state.port ?? 0}`,
+						token: rig.state.token,
+					}),
+					getActiveSessionId: () => rig.state.activeId,
+					sessionRetryDelaysMs: delays,
+					log: { info: () => {}, warn: () => {}, error: () => {} },
+				});
+				return m;
+			};
+			// Use rig.makeManager() directly with retryDelaysMs override on bindSessionOnce.
+			const manager = rig.makeManager();
+
+			// 1. 503 on attempt 1 -> auto-retries same body and succeeds on attempt 2!
+			let attempts = 0;
+			const bodies = [];
+			rig.state.ensureHandler = (record, _res, reply) => {
+				attempts += 1;
+				bodies.push(record.raw);
+				if (attempts === 1) {
+					reply(503, { detail: { code: "overloaded", message: "busy" } });
+					return;
+				}
+				reply(200, {
+					result: {
+						session_id: "e1e2e3e4e501",
+						binding: "default",
+						root_key: TEST_ROOT_KEY,
+						revision: TEST_REVISION,
+						created: true,
+						replayed: false,
+					},
+				});
+			};
+			const retryEvents = [];
+			const bound = await manager.bindSessionOnce("code1-ok", undefined, true, {
+				retryDelaysMs: [20, 40],
+				onRetryStateChange: (retrying) => retryEvents.push(retrying),
+			});
+			assert.equal(bound?.sessionId, "e1e2e3e4e501");
+			assert.equal(attempts, 2);
+			assert.equal(bodies[0], bodies[1], "same idempotent body retried");
+			assert.deepEqual(
+				retryEvents,
+				[true, false],
+				"reconnecting emitted ONLY while retry in flight, cleared on settle",
+			);
+
+			// 2. Exhausted retries (3 consecutive 503s) in enableVoice clear reconnecting truthfully!
+			const h = await startLiveRound2Harness(host, dir, "code1-d1-bearer");
+			try {
+				assert.equal(await h.manager.start(), true);
+				h.ensureCalls.length = 0;
+				const origFetch = h.manager.fetchImpl;
+				let failEnsureCount = 0;
+				h.manager.fetchImpl = async (input, init) => {
+					if (String(input).endsWith("/v1/desktop/computer/session")) {
+						failEnsureCount += 1;
+						return new Response(
+							JSON.stringify({
+								detail: { code: "backend_busy", message: "try later" },
+							}),
+							{ status: 503, headers: { "content-type": "application/json" } },
+						);
+					}
+					return origFetch(input, init);
+				};
+				h.cueCalls.length = 0;
+				const res = await h.manager.toggleVoice({
+					enabled: true,
+					bindingId: "code1-exhaust",
+				});
+				assert.equal(res.enabled, false);
+				assert.equal(failEnsureCount, 3, "1 initial + 2 retries = 3 attempts");
+				assert.equal(
+					h.manager.getVoiceLockLiveState().mode,
+					"idle",
+					"mode MUST NOT stay dangling in reconnecting after exhaustion",
+				);
+				assert.equal(h.manager.getVoiceLockLiveState().cue, null);
+				await waitUntil(
+					() =>
+						h.cues().includes("reconnecting") && h.cues().at(-1) === "ended",
+					2_000,
+					"reconnecting emitted during retries then cleared with ended",
+				);
+			} finally {
+				await h.close();
+			}
+
+			// 3. Abort during retry backoff cancels immediately (<50 ms) with zero extra attempts!
+			let abortAttempts = 0;
+			rig.state.ensureHandler = (_record, _res, reply) => {
+				abortAttempts += 1;
+				reply(503, { detail: { code: "busy", message: "busy" } });
+			};
+			const ac = new AbortController();
+			const startMs = Date.now();
+			const abortPromise = manager.bindSessionOnce(
+				"code1-abort",
+				ac.signal,
+				true,
+				{ retryDelaysMs: [5_000, 5_000] },
+			);
+			await waitUntil(() => abortAttempts === 1, 1_000, "first 503");
+			ac.abort();
+			const abortedRes = await abortPromise;
+			const abortElapsedMs = Date.now() - startMs;
+			assert.equal(abortedRes, null);
+			assert.equal(abortAttempts, 1, "abort cancels retry backoff cleanly");
+			assert.ok(abortElapsedMs < 200, `abort took ${abortElapsedMs} ms`);
+			void cues;
+			void makeRetryManager;
+		});
+	} finally {
+		await rig?.close();
+		cleanup();
+	}
+});
+
+test("Wave A CODE-2 / D2: cross-binding typed->voice after active A->B switch skips getActiveSessionId and active-B GET", async () => {
+	const { host, cleanup } = await loadModules();
+	let rig = null;
+	try {
+		await withTempDir(async (dir) => {
+			rig = await startDedicatedSessionRig(host, dir);
+			rig.state.activeId = "active-session-a";
+			let activeIdReads = 0;
+			const manager = new host.ComputerHostManager({
+				isPackaged: false,
+				platform: "linux",
+				arch: process.arch,
+				appRoot: REPO_ROOT,
+				resourcesPath: join(REPO_ROOT, "resources"),
+				appVersion: "0.76.14",
+				home: dir,
+				env: { LOCAL_OPERATOR_CONFIG_DIR: join(dir, "config") },
+				getBackendRelay: () => rig.makeManager().getBackendRelay?.() ?? null,
+				getActiveSessionId: () => {
+					activeIdReads += 1;
+					return rig.state.activeId;
+				},
+				log: { info: () => {}, warn: () => {}, error: () => {} },
+			});
+			// Wire relay directly from a sibling rig manager's closure.
+			const baseMgr = rig.makeManager();
+			manager.getBackendRelay = baseMgr.getBackendRelay;
+
+			const typed = await manager.bindSessionOnce("typed", undefined, true);
+			assert.equal(typed?.sessionId, "a1b2c3d4e501");
+			const readsAfterTyped = activeIdReads;
+			assert.equal(readsAfterTyped, 1);
+
+			// Switch active session A -> B and make GET /sessions/active-session-b return HTTP 500!
+			rig.state.activeId = "active-session-b";
+			rig.state.sessionHandler = (record, _res, reply) => {
+				if (record.url === "/v1/desktop/sessions/active-session-b") {
+					reply(500, { detail: "unrelated_active_b_error" });
+					return;
+				}
+				reply(200, {
+					result: {
+						payload: {
+							history: { entries: [] },
+							frontend: { snapshot: { cwd: "/work/dedicated" } },
+						},
+					},
+				});
+			};
+
+			// Voice binding MUST reuse generation without calling getActiveSessionId or GET /sessions/active-session-b!
+			const voice = await manager.bindSessionOnce("voice", undefined, true);
+			assert.equal(voice?.sessionId, "a1b2c3d4e501");
+			assert.equal(
+				activeIdReads,
+				readsAfterTyped,
+				"verified lease MUST skip getActiveSessionId completely",
+			);
+			assert.equal(
+				rig.state.requests.some(
+					(r) => r.url === "/v1/desktop/sessions/active-session-b",
+				),
+				false,
+				"cross-binding voice MUST NEVER query unrelated active-session-b",
+			);
+		});
+	} finally {
+		await rig?.close();
+		cleanup();
+	}
+});
+
+test("Wave A D4: raw 403 middleware detail and internal error codes never leak to /direct/ack or /hud/display", async () => {
+	const { host, cleanup } = await loadModules();
+	let rig = null;
+	let manager = null;
+	try {
+		await withTempDir(async (dir) => {
+			rig = await startDedicatedSessionRig(host, dir);
+			manager = rig.makeManager();
+			manager.ownedInstanceId = "test-owned-d4";
+			const acks = [];
+			const displays = [];
+			manager.postDirectControl = async (endpoint, params) => {
+				if (endpoint === "/direct/ack") acks.push(params);
+				if (endpoint === "/hud/display") displays.push(params);
+				return { ok: true, result: { ok: true, displayed: true } };
+			};
+
+			const leakedSecret =
+				"Forbidden by internal middleware proxy: upstream_secret_xyz";
+			rig.state.ensureHandler = (_record, _res, reply) =>
+				reply(403, {
+					detail: { code: "middleware_forbidden", message: leakedSecret },
+				});
+
+			manager.handleDirectEvent({
+				seq: 1,
+				kind: "direct_submit",
+				request_id: "33333333-3333-4333-8333-333333333301",
+				binding_id: "d4-binding",
+				text: "Test safe error copy",
+				audio_b64: null,
+				sample_rate: null,
+				reason: null,
+				shortcut: null,
+				delivery_count: null,
+				timestamp: Date.now() / 1000,
+			});
+			await waitUntil(() => acks.length === 1, 2_000, "D4 403 ack");
+			assert.equal(acks[0].accepted, false);
+			assert.equal(
+				acks[0].error,
+				null,
+				"raw 403 middleware text MUST map to null at /direct/ack",
+			);
+			assert.equal(JSON.stringify(acks).includes(leakedSecret), false);
+			assert.equal(displays.length, 0);
+
+			// Invalid response internal code must ALSO map to null (never "invalid_response")!
+			rig.state.ensureHandler = (_record, _res, reply) =>
+				reply(200, { result: { session_id: "bad-id" } });
+			manager.handleDirectEvent({
+				seq: 2,
+				kind: "voice_utterance",
+				request_id: "33333333-3333-4333-8333-333333333302",
+				binding_id: "d4-binding",
+				text: "Voice test",
+				audio_b64: null,
+				sample_rate: null,
+				reason: null,
+				shortcut: null,
+				delivery_count: null,
+				timestamp: Date.now() / 1000,
+			});
+			await waitUntil(
+				() => acks.length === 2,
+				2_000,
+				"D4 invalid_response ack",
+			);
+			assert.equal(acks[1].accepted, false);
+			assert.equal(acks[1].error, null);
+			assert.equal(JSON.stringify(acks).includes("invalid_response"), false);
+		});
+	} finally {
+		if (manager) await manager.stop({ force: true });
+		await rig?.close();
+		cleanup();
+	}
+});
+
+test("Wave A session.ready mismatch closes WS fail-closed (4409) and scoped qwenVoice.cancelPlayback isolates sessions", async () => {
+	const { host, cleanup } = await loadModules();
+	let h = null;
+	try {
+		await withTempDir(async (dir) => {
+			h = await startLiveRound2Harness(host, dir, "mismatch-bearer");
+			assert.equal(await h.manager.start(), true);
+
+			// 1. Mismatched session_id in session.ready closes fail-closed (4409)!
+			h.onWsConnection = (conn) => {
+				conn.sendJson({
+					type: "session.ready",
+					session_id: "ffffffffffff",
+					live_session_id: "vls_wrong_session",
+					sensitivity: "standard",
+				});
+			};
+			const toggleRes = await h.manager.toggleVoice({
+				enabled: true,
+				bindingId: "mismatch-bind",
+			});
+			assert.equal(toggleRes.enabled, false);
+			await waitUntil(
+				() =>
+					h.manager.getVoiceLockLiveState().mode === "failed_closed" &&
+					h.wsConnections[0]?.closedByClient,
+				2_000,
+				"session.ready mismatch fail-closed 4409",
+			);
+			assert.equal(h.wsConnections[0].closeCode, 4409);
+
+			// 2. Missing session_id in session.ready ALSO closes fail-closed (4409)!
+			h.onWsConnection = (conn) => {
+				conn.sendJson({
+					type: "session.ready",
+					live_session_id: "vls_missing_session",
+					sensitivity: "standard",
+				});
+			};
+			const toggleRes2 = await h.manager.toggleVoice({
+				enabled: true,
+				bindingId: "missing-bind",
+			});
+			assert.equal(toggleRes2.enabled, false);
+			await waitUntil(
+				() => h.wsConnections[1]?.closedByClient,
+				2_000,
+				"session.ready missing session_id fail-closed 4409",
+			);
+			assert.equal(h.wsConnections[1].closeCode, 4409);
+		});
+	} finally {
+		if (h) await h.close();
+		cleanup();
+	}
+
+	// 3. Scoped qwenVoice.cancelPlayback(sessionId) never interrupts another session!
+	const cacheBase = join(REPO_ROOT, "node_modules", ".cache");
+	mkdirSync(cacheBase, { recursive: true });
+	const outDir = mkdtempSync(join(cacheBase, "lo-qwen-scoped-cancel-"));
+	try {
+		const outFile = join(outDir, "qwen-voice.mjs");
+		await esbuild.build({
+			entryPoints: [join(REPO_ROOT, "src/main/voice/qwen-voice.ts")],
+			outfile: outFile,
+			bundle: true,
+			format: "esm",
+			platform: "node",
+			packages: "external",
+		});
+		const { QwenVoice } = await import(pathToFileURL(outFile).href);
+		const gatewaySent = [];
+		const pageCloses = [];
+		const byokCancelledWith = [];
+		const voice = new QwenVoice({
+			rig: false,
+			toRenderer: () => true,
+			gateway: {
+				running: true,
+				send: (msg) => gatewaySent.push(msg),
+				start: async () => ({ webui_url: "http://127.0.0.1:9999/" }),
+				stop: async () => {},
+			},
+			page: {
+				open: () => {},
+				close: () => pageCloses.push("close"),
+				setMuted: () => {},
+				setVolume: () => {},
+				prepareMicrophone: async () => ({ ok: true }),
+			},
+			byok: {
+				apply: () => {},
+				setProvider: () => {},
+				speak: () => ({ spoken: true }),
+				retry: () => {},
+				stop: () => {},
+				cancelPlayback: (sid) => byokCancelledWith.push(sid),
+			},
+		});
+		await voice.setEnabled(true);
+		voice.observeFrame({
+			type: "voice",
+			payload: { active: { session_id: "aaaaaaaaaaaa" } },
+		});
+		gatewaySent.length = 0;
+		pageCloses.length = 0;
+
+		// Cancelling an unrelated Computer session ID must NOT send cancel_all or close page!
+		voice.cancelPlayback("bbbbbbbbbbbb");
+		assert.equal(gatewaySent.length, 0);
+		assert.equal(pageCloses.length, 0);
+		assert.deepEqual(byokCancelledWith, ["bbbbbbbbbbbb"]);
+
+		// Cancelling null (unbound Pill) is a strict no-op!
+		voice.cancelPlayback(null);
+		assert.equal(gatewaySent.length, 0);
+		assert.equal(pageCloses.length, 0);
+
+		// Cancelling the matching session ID DOES send cancel_all!
+		voice.cancelPlayback("aaaaaaaaaaaa");
+		assert.deepEqual(gatewaySent, [{ type: "cancel_all" }]);
+	} finally {
+		rmSync(outDir, { recursive: true, force: true });
+	}
+});
+
+test("Wave A Streaming & <300ms local latency: persistent SSE, /warm, warm-lease 0-ensure turn 2, instant first delta, reasoning filter, >240-char limit, 180ms thinking timer, and session_deleted", async () => {
+	const { host, cleanup } = await loadModules();
+	let backendServer = null;
+	let manager = null;
+	const openSseResponses = [];
+	try {
+		await withTempDir(async (dir) => {
+			const sid = "f1f2f3f4f501";
+			let ensureCount = 0;
+			let verifyCount = 0;
+			let sseOpenCount = 0;
+			let warmCount = 0;
+			const messagesReceived = [];
+			let activeSseRes = null;
+
+			backendServer = createServer((req, res) => {
+				const chunks = [];
+				req.on("data", (c) => chunks.push(c));
+				req.on("end", () => {
+					const raw = Buffer.concat(chunks).toString("utf8");
+					if (
+						req.method === "POST" &&
+						req.url === "/v1/desktop/computer/session"
+					) {
+						ensureCount += 1;
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								result: {
+									session_id: sid,
+									binding: "default",
+									root_key: TEST_ROOT_KEY,
+									revision: TEST_REVISION,
+									created: ensureCount === 1,
+									replayed: ensureCount > 1,
+								},
+							}),
+						);
+						return;
+					}
+					if (
+						req.method === "GET" &&
+						req.url === `/v1/desktop/sessions/${sid}`
+					) {
+						verifyCount += 1;
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								result: {
+									payload: {
+										history: { entries: [] },
+										frontend: { snapshot: { cwd: "~", streaming: false } },
+									},
+								},
+							}),
+						);
+						return;
+					}
+					if (
+						req.method === "GET" &&
+						req.url === `/v1/desktop/sessions/${sid}/events`
+					) {
+						sseOpenCount += 1;
+						res.writeHead(200, {
+							"content-type": "text/event-stream",
+							"cache-control": "no-cache",
+							connection: "keep-alive",
+						});
+						res.write(
+							`data: ${JSON.stringify({
+								type: "snapshot",
+								payload: {
+									history: { entries: [] },
+									frontend: { snapshot: { streaming: false } },
+								},
+							})}\n\n`,
+						);
+						activeSseRes = res;
+						openSseResponses.push(res);
+						return;
+					}
+					if (
+						req.method === "POST" &&
+						req.url === `/v1/desktop/sessions/${sid}/warm`
+					) {
+						warmCount += 1;
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(JSON.stringify({ result: { state: "warming" } }));
+						return;
+					}
+					if (
+						req.method === "POST" &&
+						req.url === `/v1/desktop/sessions/${sid}/messages`
+					) {
+						messagesReceived.push(JSON.parse(raw));
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(JSON.stringify({ result: { status: "admitted" } }));
+						return;
+					}
+					res.writeHead(404, { "content-type": "application/json" });
+					res.end(JSON.stringify({ detail: "not_found" }));
+				});
+			});
+			await new Promise((ok) => backendServer.listen(0, "127.0.0.1", ok));
+			const backendUrl = `http://127.0.0.1:${backendServer.address().port}`;
+
+			const displays = [];
+			manager = new host.ComputerHostManager({
+				isPackaged: false,
+				platform: "linux",
+				arch: process.arch,
+				appRoot: REPO_ROOT,
+				resourcesPath: join(REPO_ROOT, "resources"),
+				appVersion: "0.76.14",
+				home: dir,
+				env: { LOCAL_OPERATOR_CONFIG_DIR: join(dir, "config") },
+				getBackendRelay: () => ({ url: backendUrl, token: "stream-tok" }),
+				getActiveSessionId: () => null,
+				thinkingFallbackDelayMs: 60,
+				log: { info: () => {}, warn: () => {}, error: () => {} },
+			});
+			manager.ownedInstanceId = "test-owned-stream";
+			manager.postDirectControl = async (endpoint, params) => {
+				if (endpoint === "/hud/display") {
+					displays.push({ ...params, at: performance.now() });
+				}
+				return { ok: true, result: { ok: true, displayed: true } };
+			};
+
+			// Turn 1: opens persistent SSE + fires /warm + emits instant first delta + filters reasoning + >240 chars!
+			manager.handleDirectEvent({
+				seq: 1,
+				kind: "direct_submit",
+				request_id: "44444444-4444-4444-8444-444444444401",
+				binding_id: "stream-b1",
+				text: "Explain streaming",
+				audio_b64: null,
+				sample_rate: null,
+				reason: null,
+				shortcut: null,
+				delivery_count: null,
+				timestamp: Date.now() / 1000,
+			});
+			await waitUntil(
+				() =>
+					messagesReceived.length === 1 &&
+					activeSseRes !== null &&
+					warmCount === 1,
+				2_000,
+				"Turn 1 admitted + persistent SSE + /warm",
+			);
+			assert.equal(ensureCount, 1);
+			assert.equal(verifyCount, 1);
+			assert.equal(sseOpenCount, 1);
+
+			// Emit hidden reasoning delta (MUST be filtered out!)
+			activeSseRes.write(
+				`data: ${JSON.stringify({
+					type: "event",
+					payload: {
+						type: "text_delta",
+						block_type: "thinking",
+						delta: "INTERNAL_REASONING_DO_NOT_SHOW",
+					},
+				})}\n\n`,
+			);
+			activeSseRes.write(
+				`data: ${JSON.stringify({
+					type: "event",
+					payload: {
+						type: "thinking_delta",
+						delta: "MORE_SECRET_REASONING",
+					},
+				})}\n\n`,
+			);
+
+			// Emit FIRST public text_delta -> MUST reach /hud/display immediately (<25ms, state: streaming, announce: false)!
+			const deltaSentAt = performance.now();
+			activeSseRes.write(
+				`data: ${JSON.stringify({
+					type: "event",
+					payload: { type: "text_delta", delta: "First live chunk " },
+				})}\n\n`,
+			);
+			await waitUntil(
+				() => displays.some((d) => d.text === "First live chunk"),
+				1_000,
+				"first streaming delta",
+			);
+			const firstDelta = displays.find((d) => d.text === "First live chunk");
+			const deltaLatencyMs = firstDelta.at - deltaSentAt;
+			assert.equal(firstDelta.state, "streaming");
+			assert.equal(firstDelta.announce, false);
+			assert.ok(
+				deltaLatencyMs < 50,
+				`first text_delta must hit /hud/display immediately (<50ms loopback, 0ms debounce), measured ${deltaLatencyMs.toFixed(2)}ms`,
+			);
+
+			// Emit long final answer (>300 chars, proving 240-char silent truncation is removed!)
+			const longAnswer = `${"Detailed public explanation ".repeat(14)}complete.`;
+			assert.ok(longAnswer.length > 300);
+			activeSseRes.write(
+				`data: ${JSON.stringify({
+					type: "event",
+					payload: {
+						type: "message_end",
+						message: {
+							id: "asst-long-1",
+							role: "assistant",
+							content: [
+								{ type: "thinking", text: "HIDDEN_THOUGHT" },
+								{ type: "text", text: longAnswer },
+							],
+							tool_calls: [],
+						},
+					},
+				})}\n\n`,
+			);
+			await waitUntil(
+				() => displays.some((d) => d.announce === true),
+				1_000,
+				"final announced display",
+			);
+			const finalDisplay = displays.find((d) => d.announce === true);
+			assert.equal(finalDisplay.message_id, firstDelta.message_id);
+			assert.equal(finalDisplay.text, longAnswer);
+			assert.equal(
+				JSON.stringify(displays).includes("INTERNAL_REASONING"),
+				false,
+			);
+			assert.equal(JSON.stringify(displays).includes("HIDDEN_THOUGHT"), false);
+			assert.equal(
+				displays.some((d) => d.step === "Thinking…"),
+				false,
+				"thinking timer MUST be cancelled by fast delta",
+			);
+
+			// Turn 2 on warm lease: 0 ensure, 0 verify, SAME single persistent SSE, and silent turn triggers Thinking…!
+			displays.length = 0;
+			manager.handleDirectEvent({
+				seq: 2,
+				kind: "direct_submit",
+				request_id: "44444444-4444-4444-8444-444444444402",
+				binding_id: "stream-b1",
+				text: "Slow reasoning turn",
+				audio_b64: null,
+				sample_rate: null,
+				reason: null,
+				shortcut: null,
+				delivery_count: null,
+				timestamp: Date.now() / 1000,
+			});
+			await waitUntil(
+				() => messagesReceived.length === 2,
+				1_000,
+				"Turn 2 admitted on warm lease",
+			);
+			assert.equal(ensureCount, 1, "warm turn 2 executes 0 ensure calls");
+			assert.equal(verifyCount, 1, "warm turn 2 executes 0 verify calls");
+			assert.equal(sseOpenCount, 1, "persistent SSE opened once across turns");
+			// Wait for quiet step-only Thinking… fallback timer!
+			await waitUntil(
+				() => displays.some((d) => d.step === "Thinking…"),
+				1_000,
+				"Thinking fallback fires when silent",
+			);
+			const thinkingDisp = displays.find((d) => d.step === "Thinking…");
+			assert.equal(thinkingDisp.state, "streaming");
+			assert.equal(thinkingDisp.announce, false);
+			assert.equal(thinkingDisp.text, "");
+
+			// Emit session_deleted SSE frame -> immediately revokes lease!
+			activeSseRes.write(
+				`data: ${JSON.stringify({
+					type: "session_deleted",
+					session_id: sid,
+				})}\n\n`,
+			);
+			await waitUntil(
+				() => manager.sessionLease === null,
+				1_000,
+				"session_deleted revokes matching lease",
+			);
+		});
+	} finally {
+		for (const r of openSseResponses) {
+			try {
+				r.end();
+			} catch {}
+		}
+		if (manager) await manager.stop({ force: true });
+		await closeServer(backendServer);
+		cleanup();
+	}
+});
+
+test("Wave A Steering, Worker Steer, Barge-In Preservation, Passive Cancel, Mute/Unmute, and IPC Ensure Gate", async () => {
+	const { host, cleanup } = await loadModules();
+	let h = null;
+	let backendServer = null;
+	let manager = null;
+	const openSse = [];
+	try {
+		await withTempDir(async (dir) => {
+			const sid = "e5f6a7b8c901";
+			const messages = [];
+			const workerSteers = [];
+			const interrupts = [];
+			const utterances = [];
+			let flip409Once = true;
+			let activeSseRes = null;
+
+			backendServer = createServer((req, res) => {
+				const chunks = [];
+				req.on("data", (c) => chunks.push(c));
+				req.on("end", () => {
+					const raw = Buffer.concat(chunks).toString("utf8");
+					if (replyComputerSessionEnsure(req, res, sid)) return;
+					if (
+						req.method === "GET" &&
+						req.url === `/v1/desktop/sessions/${sid}`
+					) {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								result: {
+									payload: {
+										history: { entries: [] },
+										frontend: { snapshot: { cwd: "~", streaming: false } },
+									},
+								},
+							}),
+						);
+						return;
+					}
+					if (
+						req.method === "GET" &&
+						req.url === `/v1/desktop/sessions/${sid}/events`
+					) {
+						res.writeHead(200, {
+							"content-type": "text/event-stream",
+							"cache-control": "no-cache",
+							connection: "keep-alive",
+						});
+						res.write(
+							`data: ${JSON.stringify({
+								type: "snapshot",
+								payload: {
+									history: { entries: [] },
+									frontend: { snapshot: { streaming: true } },
+								},
+							})}\n\n`,
+						);
+						res.write(
+							`data: ${JSON.stringify({
+								type: "event",
+								payload: {
+									type: "computer_worker_started",
+									worker_id: "cw_active_1",
+								},
+							})}\n\n`,
+						);
+						activeSseRes = res;
+						openSse.push(res);
+						return;
+					}
+					if (
+						req.method === "POST" &&
+						req.url === `/v1/desktop/sessions/${sid}/warm`
+					) {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(JSON.stringify({ result: { state: "warming" } }));
+						return;
+					}
+					if (
+						req.method === "POST" &&
+						req.url === `/v1/desktop/sessions/${sid}/messages`
+					) {
+						const parsed = JSON.parse(raw);
+						messages.push(parsed);
+						if (flip409Once && parsed.mode === "steer") {
+							flip409Once = false;
+							res.writeHead(409, { "content-type": "application/json" });
+							res.end(
+								JSON.stringify({
+									detail: {
+										code: "not_streaming",
+										message: "Turn finished just before steer",
+									},
+								}),
+							);
+							return;
+						}
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								result: { status: "admitted", reply: "Steered!" },
+							}),
+						);
+						return;
+					}
+					if (
+						req.method === "POST" &&
+						req.url === "/v1/desktop/computer/workers/cw_active_1/steer"
+					) {
+						workerSteers.push(JSON.parse(raw));
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(JSON.stringify({ result: { steered: true } }));
+						return;
+					}
+					if (
+						req.method === "POST" &&
+						req.url === `/v1/desktop/sessions/${sid}/interrupt`
+					) {
+						interrupts.push(raw);
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(JSON.stringify({ result: { status: "interrupted" } }));
+						return;
+					}
+					if (
+						req.method === "POST" &&
+						req.url === "/v1/desktop/voice/utterance"
+					) {
+						utterances.push(raw);
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								result: {
+									text: "ipc spoken",
+									admission: { status: "admitted" },
+								},
+							}),
+						);
+						return;
+					}
+					res.writeHead(404, { "content-type": "application/json" });
+					res.end(JSON.stringify({ detail: "not_found" }));
+				});
+			});
+			await new Promise((ok) => backendServer.listen(0, "127.0.0.1", ok));
+			const backendUrl = `http://127.0.0.1:${backendServer.address().port}`;
+
+			const cancelledPlayback = [];
+			manager = new host.ComputerHostManager({
+				isPackaged: false,
+				platform: "linux",
+				arch: process.arch,
+				appRoot: REPO_ROOT,
+				resourcesPath: join(REPO_ROOT, "resources"),
+				appVersion: "0.76.14",
+				home: dir,
+				env: { LOCAL_OPERATOR_CONFIG_DIR: join(dir, "config") },
+				getBackendRelay: () => ({ url: backendUrl, token: "steer-tok" }),
+				getActiveSessionId: () => null,
+				onCancelPlayback: (s) => cancelledPlayback.push(s),
+				log: { info: () => {}, warn: () => {}, error: () => {} },
+			});
+			manager.ownedInstanceId = "test-owned-steer";
+			manager.postDirectControl = async () => ({
+				ok: true,
+				result: { ok: true, displayed: true },
+			});
+
+			// Bind once to open persistent SSE (which reports streaming=true & activeWorkerId=cw_active_1)
+			await manager.bindSessionOnce("steer-bind", undefined, true);
+			await waitUntil(
+				() =>
+					manager.sessionStream.isStreaming &&
+					manager.sessionStream.activeWorkerId === "cw_active_1",
+				2_000,
+				"SSE streaming + active worker tracked",
+			);
+
+			// 1. Typed submit while streaming sends mode="steer", flips to "prompt" on 409, AND steers active worker!
+			manager.handleDirectEvent({
+				seq: 1,
+				kind: "direct_submit",
+				request_id: "55555555-5555-4555-8555-555555555501",
+				binding_id: "steer-bind",
+				text: "Make it dark blue instead",
+				audio_b64: null,
+				sample_rate: null,
+				reason: null,
+				shortcut: null,
+				delivery_count: null,
+				timestamp: Date.now() / 1000,
+			});
+			await waitUntil(
+				() => messages.length === 2 && workerSteers.length === 1,
+				2_000,
+				"steer + 409 mode flip + backup worker steer",
+			);
+			assert.equal(messages[0].mode, "steer");
+			assert.equal(messages[1].mode, "prompt");
+			assert.deepEqual(workerSteers[0], {
+				command: "instruct",
+				instruction: "Make it dark blue instead",
+			});
+
+			// 2. barge_in cuts scoped TTS without calling POST /interrupt!
+			manager.handleDirectEvent({
+				seq: 2,
+				kind: "direct_cancel",
+				request_id: "55555555-5555-4555-8555-555555555502",
+				binding_id: "steer-bind",
+				text: null,
+				audio_b64: null,
+				sample_rate: null,
+				reason: "barge_in",
+				shortcut: null,
+				delivery_count: null,
+				timestamp: Date.now() / 1000,
+			});
+			// 3. Passive hud_hidden with no active task MUST NOT call POST /interrupt!
+			manager.handleDirectEvent({
+				seq: 3,
+				kind: "direct_cancel",
+				request_id: "55555555-5555-4555-8555-555555555503",
+				binding_id: "steer-bind",
+				text: null,
+				audio_b64: null,
+				sample_rate: null,
+				reason: "hud_hidden",
+				shortcut: null,
+				delivery_count: null,
+				timestamp: Date.now() / 1000,
+			});
+			await new Promise((r) => setTimeout(r, 50));
+			assert.deepEqual(cancelledPlayback, [sid, sid]);
+			assert.equal(
+				interrupts.length,
+				0,
+				"barge_in and passive hud_hidden MUST NEVER call POST /interrupt",
+			);
+
+			// 4. Renderer IPC relayVoiceUtteranceForIpc enforces dedicated session ensure (no bypass with forged sessionId)!
+			const ipcRes = await manager.relayVoiceUtteranceForIpc({
+				sessionId: "forged-session-id",
+				requestId: "55555555-5555-4555-8555-555555555504",
+				text: "ipc spoken",
+			});
+			assert.equal(ipcRes.ok, true);
+			assert.equal(utterances.length, 1);
+			assert.match(
+				utterances[0],
+				new RegExp(`name="session_id"[\\s\\S]*${sid}`),
+			);
+			assert.equal(utterances[0].includes("forged-session-id"), false);
+
+			// 5. One-click mute stops capture/WS while keeping persistent SSE & warm lease; unmute reopens WS with 0 ensure calls!
+			h = await startLiveRound2Harness(host, dir, "mute-unmute-bearer");
+			const sseHolders = [];
+			h.holdAnswer = (res) => {
+				res.write(
+					`data: ${JSON.stringify({
+						type: "snapshot",
+						payload: {
+							history: { entries: [] },
+							frontend: { snapshot: { streaming: false } },
+						},
+					})}\n\n`,
+				);
+				sseHolders.push(res);
+			};
+			try {
+				assert.equal(await h.manager.start(), true);
+				const conn1 = await h.startLive("mute-bind");
+				await waitUntil(
+					() => sseHolders.length >= 1,
+					2_000,
+					"persistent SSE open before mute",
+				);
+				const ensureBeforeMute = h.ensureCalls.length;
+				const leaseBeforeMute = h.manager.sessionLease;
+
+				const muted = await h.manager.muteVoice("mute-bind");
+				assert.equal(muted.muted, true);
+				await waitUntil(
+					() => conn1.closedByClient,
+					2_000,
+					"mute closes live WS",
+				);
+				assert.equal(h.manager.getVoiceLockLiveState().muted, true);
+				assert.equal(
+					h.voiceSlotCalls.some(
+						(c) =>
+							c.body.op === "disable" &&
+							c.body.session_id === leaseBeforeMute.sessionId,
+					),
+					true,
+					"mute disables desktop voice slot for owned session_id",
+				);
+				assert.equal(
+					h.manager.sessionLease,
+					leaseBeforeMute,
+					"mute MUST preserve warm dedicated session lease",
+				);
+				assert.equal(
+					h.manager.sessionStream.isConnectedForLease(leaseBeforeMute),
+					true,
+					"mute MUST keep persistent SSE connected",
+				);
+
+				// Unmute -> warm-lease fast path re-enables voice slot & reopens live WS with ZERO ensure calls!
+				const enablesBeforeUnmute = h.voiceSlotCalls.filter(
+					(c) => c.body.op === "enable",
+				).length;
+				const unmuted = await h.manager.unmuteVoice("mute-bind");
+				assert.equal(unmuted.enabled, true);
+				assert.equal(h.manager.getVoiceLockLiveState().muted, false);
+				assert.equal(h.wsConnections.length, 2);
+				assert.equal(
+					h.ensureCalls.length,
+					ensureBeforeMute,
+					"unmute on warm lease MUST execute 0 ensure calls",
+				);
+				assert.equal(
+					h.voiceSlotCalls.filter((c) => c.body.op === "enable").length,
+					enablesBeforeUnmute + 1,
+					"warm unmute MUST re-enable desktop voice slot before opening live WS",
+				);
+			} finally {
+				for (const r of sseHolders) {
+					try {
+						r.end();
+					} catch {}
+				}
+				await h.close();
+			}
+			void activeSseRes;
+		});
+	} finally {
+		for (const r of openSse) {
+			try {
+				r.end();
+			} catch {}
+		}
+		if (manager) await manager.stop({ force: true });
+		await closeServer(backendServer);
+		cleanup();
+	}
+});
+
+test("Wave A Voice Slot Activation: POST /v1/desktop/voice enable with pinned/rotated relay precedes WS, disable on Stop/off, 404/409 truthful recovery", async () => {
+	const { host, cleanup } = await loadModules();
+	let h = null;
+	let rotatedServer = null;
+	let rotatedComp = null;
+	let rotatedManager = null;
+	let closeRotatedWs = null;
+	try {
+		await withTempDir(async (dir) => {
+			// 1. Exact ordering: ensure -> voice_slot_enable -> ws -> capture, and disable on toggleVoice(false)!
+			h = await startLiveRound2Harness(host, dir, "slot-order-bearer");
+			try {
+				assert.equal(await h.manager.start(), true);
+				h.order.length = 0;
+				h.voiceSlotCalls.length = 0;
+				const conn = await h.startLive("slot-bind");
+				const sid = conn.url.searchParams.get("session_id");
+				const ensureIdx = h.order.indexOf("ensure");
+				const slotEnableIdx = h.order.indexOf("voice_slot_enable");
+				const wsIdx = h.order.indexOf("ws");
+				const captureIdx = h.order.indexOf("capture");
+				assert.ok(
+					ensureIdx >= 0 &&
+						slotEnableIdx > ensureIdx &&
+						wsIdx > slotEnableIdx &&
+						captureIdx > slotEnableIdx,
+					`Expected ensure < voice_slot_enable < ws & capture, got: ${JSON.stringify(h.order)}`,
+				);
+				assert.deepEqual(h.voiceSlotCalls[0].body, {
+					op: "enable",
+					session_id: sid,
+				});
+
+				// Full disable sends POST /v1/desktop/voice { op: "disable", session_id }!
+				await h.manager.toggleVoice({ enabled: false, bindingId: "slot-bind" });
+				assert.equal(
+					h.voiceSlotCalls.some(
+						(c) => c.body.op === "disable" && c.body.session_id === sid,
+					),
+					true,
+					"full toggleVoice(false) MUST call POST /v1/desktop/voice { op: disable }",
+				);
+
+				// 409 voice_store_busy retries cleanly with bounded backoff and succeeds on attempt 2!
+				let busyAttempts = 0;
+				h.voiceSlotHandler = (parsed, _req, res) => {
+					if (parsed.op === "enable" && busyAttempts === 0) {
+						busyAttempts += 1;
+						res.writeHead(409, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								detail: {
+									code: "voice_store_busy",
+									message: "busy",
+								},
+							}),
+						);
+						return;
+					}
+					res.writeHead(200, { "content-type": "application/json" });
+					res.end(
+						JSON.stringify({
+							result: {
+								active:
+									parsed.op === "enable"
+										? { session_id: parsed.session_id, enabled_at: Date.now() }
+										: null,
+								replaced: null,
+							},
+						}),
+					);
+				};
+				h.manager.sessionRetryDelaysMs = [10, 20];
+				const recovered = await h.manager.toggleVoice({
+					enabled: true,
+					bindingId: "slot-busy-bind",
+				});
+				assert.equal(recovered.enabled, true);
+				assert.equal(busyAttempts, 1);
+
+				// 404 unknown_session revokes stale lease and posts truthful ended cue (never opens WS)!
+				const wsCountBefore404 = h.wsConnections.length;
+				h.cueCalls.length = 0;
+				h.voiceSlotHandler = (parsed, _req, res) => {
+					if (parsed.op === "enable") {
+						res.writeHead(404, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								detail: {
+									code: "unknown_session",
+									message: "gone",
+								},
+							}),
+						);
+						return;
+					}
+					res.writeHead(200, { "content-type": "application/json" });
+					res.end(JSON.stringify({ result: { active: null, replaced: null } }));
+				};
+				const failed404 = await h.manager.toggleVoice({
+					enabled: true,
+					bindingId: "slot-404-bind",
+				});
+				assert.equal(failed404.enabled, false);
+				assert.equal(h.wsConnections.length, wsCountBefore404);
+				assert.equal(
+					h.manager.sessionLease,
+					null,
+					"404 unknown_session on POST /v1/desktop/voice MUST revoke stale lease",
+				);
+				await waitUntil(
+					() => h.cueCalls.some((c) => c.cue === "ended"),
+					2_000,
+					"truthful ended cue after 404 voice slot refusal",
+				);
+				h.voiceSlotHandler = null;
+			} finally {
+				await h.close();
+				h = null;
+			}
+
+			// 2. Rotated relay token during ensure flows identically into POST /v1/desktop/voice { op: enable } AND WS!
+			const sid = "ab12cd34ef56";
+			let currentTok = "tok-slot-old";
+			let ensure401 = true;
+			const eventsLog = [];
+			const wsConns = [];
+
+			const runDir = join(dir, "rot-config", "run", "computer-use");
+			mkdirSync(runDir, { recursive: true });
+			rotatedComp = createServer((req, res) => {
+				const chunks = [];
+				req.on("data", (c) => chunks.push(c));
+				req.on("end", () => {
+					const env = JSON.parse(
+						Buffer.concat(chunks).toString("utf8") || "{}",
+					);
+					if (req.url === "/voice/stream") {
+						res.writeHead(200, { "content-type": "application/octet-stream" });
+						res.flushHeaders();
+						return;
+					}
+					res.writeHead(200, { "content-type": "application/json" });
+					res.end(
+						JSON.stringify({
+							proto: 1,
+							instance_id: "inst-rot-slot",
+							request_id: env.request_id || "r",
+							ok: true,
+							result: {
+								platform: "darwin",
+								arch: "arm64",
+								app_version: "0.79.0",
+								capabilities: ["voice_stream", "voice_host_routing"],
+								permissions: {
+									accessibility: "granted",
+									screen_recording: "granted",
+									microphone: "granted",
+									input: "granted",
+								},
+								frontmost_app_id: null,
+								displays: [],
+								active_lease: null,
+								listening: true,
+								capture_tier: 0,
+							},
+						}),
+					);
+				});
+			});
+			await new Promise((ok) => rotatedComp.listen(0, "127.0.0.1", ok));
+			writeFileSync(
+				join(runDir, "host.json"),
+				JSON.stringify({
+					host: "computer",
+					proto: 1,
+					pid: process.pid,
+					port: rotatedComp.address().port,
+					instance_id: "inst-rot-slot",
+					session_key: "f".repeat(64),
+					bundle_id: "com.local-operator.computer",
+					heartbeat_at: Date.now() / 1000,
+					app_version: "0.79.0",
+					capabilities: ["voice_stream", "voice_host_routing"],
+				}),
+			);
+
+			rotatedServer = createServer((req, res) => {
+				const chunks = [];
+				req.on("data", (c) => chunks.push(c));
+				req.on("end", () => {
+					const raw = Buffer.concat(chunks).toString("utf8");
+					const auth = req.headers.authorization || "";
+					if (
+						req.method === "POST" &&
+						req.url === "/v1/desktop/computer/session"
+					) {
+						eventsLog.push({ step: "ensure", auth });
+						if (ensure401 && auth === "Bearer tok-slot-old") {
+							ensure401 = false;
+							currentTok = "tok-slot-rotated";
+							res.writeHead(401, { "content-type": "application/json" });
+							res.end(
+								JSON.stringify({
+									detail: { code: "auth_expired", message: "expired" },
+								}),
+							);
+							return;
+						}
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								result: {
+									session_id: sid,
+									binding: "default",
+									root_key: TEST_ROOT_KEY,
+									revision: TEST_REVISION,
+									created: true,
+									replayed: false,
+								},
+							}),
+						);
+						return;
+					}
+					if (
+						req.method === "GET" &&
+						req.url === `/v1/desktop/sessions/${sid}`
+					) {
+						eventsLog.push({ step: "verify", auth });
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								result: {
+									payload: {
+										history: { entries: [] },
+										frontend: { snapshot: { cwd: "~", streaming: false } },
+									},
+								},
+							}),
+						);
+						return;
+					}
+					if (req.method === "GET" && req.url === "/v1/desktop/voice") {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								result: {
+									active: null,
+									voice_lock_live_supported: true,
+								},
+							}),
+						);
+						return;
+					}
+					if (req.method === "POST" && req.url === "/v1/desktop/voice") {
+						const parsed = JSON.parse(raw || "{}");
+						eventsLog.push({
+							step: `voice_${parsed.op}`,
+							auth,
+							session_id: parsed.session_id,
+						});
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								result: {
+									active:
+										parsed.op === "enable"
+											? {
+													session_id: parsed.session_id,
+													enabled_at: Date.now(),
+												}
+											: null,
+									replaced: null,
+								},
+							}),
+						);
+						return;
+					}
+					if (req.url === `/v1/desktop/sessions/${sid}/events`) {
+						res.writeHead(200, { "content-type": "text/event-stream" });
+						res.write(
+							`data: ${JSON.stringify({
+								type: "snapshot",
+								payload: {
+									history: { entries: [] },
+									frontend: { snapshot: { streaming: false } },
+								},
+							})}\n\n`,
+						);
+						return;
+					}
+					res.writeHead(200, { "content-type": "application/json" });
+					res.end(JSON.stringify({ result: {} }));
+				});
+			});
+			closeRotatedWs = attachFakeVoiceLiveWsServer(
+				rotatedServer,
+				"Bearer tok-slot-rotated",
+				(conn) => {
+					eventsLog.push({
+						step: "ws",
+						session_id: conn.url.searchParams.get("session_id"),
+					});
+					wsConns.push(conn);
+					conn.sendJson({
+						type: "session.ready",
+						session_id: sid,
+						live_session_id: "vls_rot_1",
+						sensitivity: "standard",
+					});
+				},
+			);
+			await new Promise((ok) => rotatedServer.listen(0, "127.0.0.1", ok));
+			const rotatedBackendUrl = `http://127.0.0.1:${rotatedServer.address().port}`;
+
+			rotatedManager = new host.ComputerHostManager({
+				isPackaged: false,
+				platform: "darwin",
+				arch: "arm64",
+				appRoot: REPO_ROOT,
+				resourcesPath: join(REPO_ROOT, "resources"),
+				appVersion: "0.79.0",
+				home: dir,
+				env: { LOCAL_OPERATOR_CONFIG_DIR: join(dir, "rot-config") },
+				getBackendRelay: () => ({
+					url: rotatedBackendUrl,
+					token: currentTok,
+				}),
+				sessionRetryDelaysMs: [10, 20],
+				log: { info: () => {}, warn: () => {}, error: () => {} },
+			});
+			rotatedManager.ownedInstanceId = "inst-rot-slot";
+			rotatedManager.lastStatus = {
+				...rotatedManager.getStatusSnapshot(),
+				running: true,
+				ready: true,
+				instanceId: "inst-rot-slot",
+				capabilities: ["voice_stream", "voice_host_routing"],
+			};
+
+			const enabled = await rotatedManager.toggleVoice({
+				enabled: true,
+				bindingId: "rot-bind",
+			});
+			assert.equal(enabled.enabled, true);
+			assert.equal(enabled.sessionId, sid);
+
+			const slotEnableEv = eventsLog.find((e) => e.step === "voice_enable");
+			const wsEv = eventsLog.find((e) => e.step === "ws");
+			assert.ok(slotEnableEv, "POST /v1/desktop/voice enable must be called");
+			assert.equal(
+				slotEnableEv.auth,
+				"Bearer tok-slot-rotated",
+				"POST /v1/desktop/voice enable MUST use the pinned rotated relay token",
+			);
+			assert.equal(slotEnableEv.session_id, sid);
+			assert.ok(
+				wsEv,
+				"WS /v1/desktop/voice/live must connect after slot enable",
+			);
+			assert.equal(wsEv.session_id, sid);
+			assert.ok(
+				eventsLog.indexOf(slotEnableEv) < eventsLog.indexOf(wsEv),
+				`voice_enable must precede ws: ${JSON.stringify(eventsLog)}`,
+			);
+		});
+	} finally {
+		if (rotatedManager) await rotatedManager.stop({ force: true });
+		closeRotatedWs?.();
+		await closeServer(rotatedServer);
+		await closeServer(rotatedComp);
+		if (h) await h.close();
 		cleanup();
 	}
 });
