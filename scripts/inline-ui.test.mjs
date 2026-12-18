@@ -404,10 +404,7 @@ test("list items on either side of a widget paint separately without losing whol
 });
 
 const readSinglePayload = (payload) =>
-	readInlineUi(
-		sidecar(text, [{ ...widget, payload }]).messages[id],
-		text,
-	);
+	readInlineUi(sidecar(text, [{ ...widget, payload }]).messages[id], text);
 
 test("provider-login decodes both closed target kinds without a title", () => {
 	for (const [kind, id] of [
@@ -691,18 +688,12 @@ test("interactive pane/context derivation requires inline UI and records only en
 			[undefined, 1, false],
 		]) {
 			const capabilities = answer(inlineUi, providerLogin);
-			assert.equal(
-				desktopInlineUiProviderLoginEnabled(capabilities),
-				expected,
-			);
+			assert.equal(desktopInlineUiProviderLoginEnabled(capabilities), expected);
 			const flags = streamCapabilityFlags(capabilities);
 			assert.equal(flags.inlineUiProviderLogin, expected);
 			recordStreamCapabilityFlags(flags);
 			const recorded = recordedStreamCapabilityFlags();
-			assert.equal(
-				Object.hasOwn(recorded, "inlineUiProviderLogin"),
-				expected,
-			);
+			assert.equal(Object.hasOwn(recorded, "inlineUiProviderLogin"), expected);
 			assert.equal(recorded.inlineUiProviderLogin, expected ? true : undefined);
 		}
 		recordStreamCapabilityFlags({
@@ -710,10 +701,7 @@ test("interactive pane/context derivation requires inline UI and records only en
 			inlineUiProviderLogin: false,
 		});
 		assert.equal(
-			Object.hasOwn(
-				recordedStreamCapabilityFlags(),
-				"inlineUiProviderLogin",
-			),
+			Object.hasOwn(recordedStreamCapabilityFlags(), "inlineUiProviderLogin"),
 			false,
 			"false is omitted rather than serialized into later requests",
 		);
@@ -923,9 +911,7 @@ test(
 					inlineUi || providerLogin
 						? {
 								...(inlineUi ? { inlineUi: true } : {}),
-								...(providerLogin
-									? { inlineUiProviderLogin: true }
-									: {}),
+								...(providerLogin ? { inlineUiProviderLogin: true } : {}),
 							}
 						: null,
 				);

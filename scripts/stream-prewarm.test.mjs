@@ -530,7 +530,11 @@ test("provider login negotiation must match before a prewarm is adopted", () => 
 		{ sessionId: "warm-provider", inlineUi: true },
 		() => {},
 	);
-	assert.equal(r.calls.length, 1, "identical negotiation adopts without a new GET");
+	assert.equal(
+		r.calls.length,
+		1,
+		"identical negotiation adopts without a new GET",
+	);
 	adopted();
 
 	recordStreamCapabilityFlags({

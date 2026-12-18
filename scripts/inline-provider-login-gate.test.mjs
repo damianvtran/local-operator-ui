@@ -106,10 +106,8 @@ const { outputFiles } = await build({
 					path: "provider-login-host",
 					namespace: "mock-provider-host",
 				}));
-				build.onLoad(
-					{ filter: /.*/, namespace: "mock-provider-host" },
-					() => ({
-						contents: `
+				build.onLoad({ filter: /.*/, namespace: "mock-provider-host" }, () => ({
+					contents: `
 							import { createElement } from "react";
 							export function InlineProviderLoginHost({ value }) {
 								return createElement("button", {
@@ -118,12 +116,11 @@ const { outputFiles } = await build({
 								});
 							}
 						`,
-						loader: "js",
-						// A virtual module has no directory of its own; without one esbuild
-						// cannot resolve its bare `react` import ("Could not resolve").
-						resolveDir: process.cwd(),
-					}),
-				);
+					loader: "js",
+					// A virtual module has no directory of its own; without one esbuild
+					// cannot resolve its bare `react` import ("Could not resolve").
+					resolveDir: process.cwd(),
+				}));
 			},
 		},
 	],

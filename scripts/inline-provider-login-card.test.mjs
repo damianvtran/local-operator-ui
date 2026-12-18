@@ -64,7 +64,10 @@ const value = {
 const view = {
 	name: "Notion",
 	description: "Connect a workspace for the agent to use.",
-	icon: h("img", { alt: "", src: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==" }),
+	icon: h("img", {
+		alt: "",
+		src: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",
+	}),
 	status: "disconnected",
 	statusLabel: "Not connected",
 	actionLabel: "Sign in with browser",
@@ -97,7 +100,10 @@ test("the shell renders trusted props, one polite status, and one native action"
 		await m.render(view);
 		const card = m.host.querySelector('[data-lo-inline-ui="provider-login"]');
 		assert.ok(card);
-		assert.equal(card.getAttribute("data-provider-login-status"), "disconnected");
+		assert.equal(
+			card.getAttribute("data-provider-login-status"),
+			"disconnected",
+		);
 		assert.ok(card.className.includes("rounded-md"));
 		assert.ok(card.className.includes("border-hairline"));
 		assert.ok(card.className.includes("p-3"));
@@ -121,10 +127,16 @@ test("the shell renders trusted props, one polite status, and one native action"
 		assert.ok(card.textContent.includes(view.description));
 		assert.equal(card.querySelector("img").getAttribute("alt"), "");
 		assert.equal(
-			card.querySelector("[data-provider-login-icon]").getAttribute("aria-hidden"),
+			card
+				.querySelector("[data-provider-login-icon]")
+				.getAttribute("aria-hidden"),
 			"true",
 		);
-		assert.ok(card.querySelector("[data-provider-login-action]").className.includes("ps-11"));
+		assert.ok(
+			card
+				.querySelector("[data-provider-login-action]")
+				.className.includes("ps-11"),
+		);
 		assert.equal(card.querySelector("p").className.includes("truncate"), false);
 	} finally {
 		await m.close();
@@ -136,10 +148,18 @@ test("all four host states render without inventing copy or actions", async () =
 	try {
 		for (const status of ["connected", "stale", "disconnected", "unknown"]) {
 			const actionLabel = status === "unknown" ? undefined : `${status} action`;
-			await m.render({ ...view, status, statusLabel: `${status} status`, actionLabel });
+			await m.render({
+				...view,
+				status,
+				statusLabel: `${status} status`,
+				actionLabel,
+			});
 			const card = m.host.querySelector('[data-lo-inline-ui="provider-login"]');
 			assert.equal(card.getAttribute("data-provider-login-status"), status);
-			assert.equal(card.querySelector("output").textContent, `${status} status`);
+			assert.equal(
+				card.querySelector("output").textContent,
+				`${status} status`,
+			);
 			assert.equal(card.querySelectorAll("output").length, 1);
 			assert.equal(card.querySelectorAll("button").length, actionLabel ? 1 : 0);
 			assert.ok(card.textContent.includes(view.name));

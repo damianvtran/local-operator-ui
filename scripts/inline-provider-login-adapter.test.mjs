@@ -239,8 +239,15 @@ test("MCP grouping, incomplete rows, unknown ids, and running grants fail closed
 	);
 	assert.equal(wrongIdentity.fallback, true);
 
-	const missingState = integration();
-	delete missingState.credential_state;
+	// An older Desktop row never carried the field at all. Build the row WITHOUT
+	// the key (absent, not an undefined value) so the resolver is asked to fail
+	// closed on exactly that shape, and without a `delete` on a live object.
+	const { credential_state: _omitted, ...missingState } = integration();
+	assert.equal(
+		Object.hasOwn(missingState, "credential_state"),
+		false,
+		"the older-row fixture must lack the property entirely",
+	);
 	assert.equal(
 		m.resolveMcpPluginLogin("notion", [plugin()], [missingState]).fallback,
 		true,
@@ -402,7 +409,9 @@ test("pending deduplication permits retry after consume, rejection, and cancella
 	const afterConsume = m.stageProviderLoginIntent(input);
 	assert.equal(afterConsume.created, true);
 	assert.notEqual(afterConsume.intent.nonce, first.intent.nonce);
-	assert.ok(m.consumeCurrentProviderLoginIntent(afterConsume.intent, resolution));
+	assert.ok(
+		m.consumeCurrentProviderLoginIntent(afterConsume.intent, resolution),
+	);
 
 	const rejected = m.stageProviderLoginIntent(input).intent;
 	const changed = m.resolveModelProviderLogin(
@@ -420,14 +429,18 @@ test("pending deduplication permits retry after consume, rejection, and cancella
 	assert.equal(m.consumeCurrentProviderLoginIntent(rejected, changed), null);
 	const afterReject = m.stageProviderLoginIntent(input);
 	assert.equal(afterReject.created, true);
-	assert.ok(m.consumeCurrentProviderLoginIntent(afterReject.intent, resolution));
+	assert.ok(
+		m.consumeCurrentProviderLoginIntent(afterReject.intent, resolution),
+	);
 
 	const cancelled = m.stageProviderLoginIntent(input);
 	m.useProviderLoginIntentStore.getState().clear();
 	const afterCancel = m.stageProviderLoginIntent(input);
 	assert.equal(afterCancel.created, true);
 	assert.notEqual(afterCancel.intent.nonce, cancelled.intent.nonce);
-	assert.ok(m.consumeCurrentProviderLoginIntent(afterCancel.intent, resolution));
+	assert.ok(
+		m.consumeCurrentProviderLoginIntent(afterCancel.intent, resolution),
+	);
 });
 
 test("installed-needs-sign-in failure allows a fresh grant retry", () => {
