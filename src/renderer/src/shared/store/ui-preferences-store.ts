@@ -265,6 +265,21 @@ type UiPreferencesState = {
 	setPaletteSort: (sort: PaletteSort) => void;
 
 	/**
+	 * Which sidebar LAYOUT the reader chose (v9). `"today"` is the sidebar every
+	 * profile had before the choice existed and is the default, so an untouched
+	 * profile draws byte-for-byte what it always drew.
+	 *
+	 * AN ENUM STRING, NOT A BOOLEAN, so a fourth layout is one more member and a
+	 * sanitiser line rather than a migration; a value this build does not know
+	 * reads as `"today"` (`sanitizeSidebarLayout`). It is a sibling of
+	 * `chatSidebarView`, never a field of it: that view is the Today layout's own
+	 * saved arrangement and a layout switch must not rewrite it.
+	 */
+	sidebarLayout: SidebarLayout;
+
+	setSidebarLayout: (layout: SidebarLayout) => void;
+
+	/**
 	 * The current query in the command palette
 	 */
 	commandPaletteQuery: string;
@@ -1819,8 +1834,13 @@ const EMPTY_CONSOLE_UNSEEN: ConsoleUnseenMark[] = [];
  * `overviewCardOpen` (true), `overviewCardMinimized` (false), and
  * `overviewCardSections` ({}), folds any legacy open right-slot pane boolean
  * into `isRightCanvasOpen`, and deletes retired global pane booleans.
+ *
+ * v9 IS THE SIDEBAR LAYOUT CHOICE (`sidebarLayout`): `"today"` by default. The
+ * step writes that one key and touches no other, so `chatSidebarView`,
+ * `sidebarOverflowExpanded` and the rest of an existing profile's sidebar
+ * settings come through byte-equal.
  */
-export const UI_PREFERENCES_VERSION = 8;
+export const UI_PREFERENCES_VERSION = 9;
 
 /**
  * The keys v2 removes from a stored blob. A list rather than a `delete
@@ -1859,6 +1879,18 @@ const RETIRED_IN_V8: readonly string[] = [
  */
 export function sanitizePaletteSort(value: unknown): PaletteSort {
 	return value === "recent" ? "recent" : "best";
+}
+
+/**
+ * The sidebar layouts this build can draw. A closed list that ends at the
+ * sanitiser, so adding a layout later is one entry here and no migration: the
+ * stored value is a string, and an unknown one reads as Today.
+ */
+export const SIDEBAR_LAYOUTS = ["today", "sections", "compact"] as const;
+export type SidebarLayout = (typeof SIDEBAR_LAYOUTS)[number];
+
+export function sanitizeSidebarLayout(value: unknown): SidebarLayout {
+	return SIDEBAR_LAYOUTS.find((layout) => layout === value) ?? "today";
 }
 
 const UI_PREFERENCES_PERSIST_DEBOUNCE_MS = 250;
@@ -2094,6 +2126,7 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 			/* Relevance, not recency, on a fresh install: the palette's whole promise
 			 * is that the best answer to what was typed is the first row. */
 			paletteSort: "best",
+			sidebarLayout: "today",
 			isSidebarCollapsed: false,
 			sidebarOverflowExpanded: false,
 			transcriptDisplayMode: DEFAULT_TRANSCRIPT_DISPLAY_MODE,
@@ -2282,6 +2315,10 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 
 			setPaletteSort: (sort) => {
 				set({ paletteSort: sanitizePaletteSort(sort) });
+			},
+
+			setSidebarLayout: (layout) => {
+				set({ sidebarLayout: sanitizeSidebarLayout(layout) });
 			},
 
 			toggleSidebar: () => {
@@ -3081,6 +3118,9 @@ export function mergePersistedUiPreferences(
 		 * runs for a blob whose stored version is behind.
 		 */
 		paletteSort: sanitizePaletteSort(blob.paletteSort),
+		// Re-validated here for the reason `paletteSort` is: this is the door a
+		// hand-edited or newer-build value reaches the state through.
+		sidebarLayout: sanitizeSidebarLayout(blob.sidebarLayout),
 		/*
 		 * THE APPEARANCE LAYERS ARE RE-VALIDATED, never trusted, for the reason the
 		 * shortcut overrides are: each one reaches the composition engine, and a
@@ -3182,6 +3222,10 @@ export function migrateUiPreferences(
 		);
 		for (const key of RETIRED_IN_V8) delete blob[key];
 	}
+	// v9 writes ONE key. Everything else the blob holds - the sidebar's own view
+	// included - must come out of this step untouched.
+	if (version < 9)
+		blob.sidebarLayout = sanitizeSidebarLayout(blob.sidebarLayout);
 	return blob;
 }
 

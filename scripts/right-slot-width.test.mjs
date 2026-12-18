@@ -566,6 +566,8 @@ test("a v1 blob loses only the retired chatMeasureWidth (#895) and gains v5/v7/v
 		overviewCardOpen: true,
 		overviewCardMinimized: false,
 		overviewCardSections: {},
+		/* v9 seeds the sidebar layout: Today, the default. */
+		sidebarLayout: "today",
 	});
 });
 
@@ -591,6 +593,8 @@ test("a v1 blob is passed through untouched, apart from the v3 handover and late
 		overviewCardOpen: true,
 		overviewCardMinimized: false,
 		overviewCardSections: {},
+		/* v9 seeds the sidebar layout: Today, the default. */
+		sidebarLayout: "today",
 	});
 	/*
 	 * AND A v1 BLOB THAT CARRIED A SLOT FLAG IS THE ORDINARY #894 UPGRADE: the step
@@ -688,6 +692,8 @@ test("a v5 blob loses the retired showAgentReasoning (v6) and gains v7/v8 defaul
 		overviewCardOpen: true,
 		overviewCardMinimized: false,
 		overviewCardSections: {},
+		/* v9 seeds the sidebar layout: Today, the default. */
+		sidebarLayout: "today",
 	});
 });
 
@@ -759,7 +765,7 @@ test("v8 migration drops retired workspace-tab and pane boolean keys, folds open
 	assert.equal(useUiPreferencesStore.getState().overviewCardOpen, true);
 	assert.equal(useUiPreferencesStore.getState().overviewCardMinimized, false);
 	const written = JSON.parse(memory.get("ui-preferences-storage"));
-	assert.equal(written.version, 8);
+	assert.equal(written.version, 9);
 	assert.equal("workspaceTabs" in written.state, false);
 	assert.equal("workspaceAutoClose" in written.state, false);
 	memory.delete("ui-preferences-storage");
