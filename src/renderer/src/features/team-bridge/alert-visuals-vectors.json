@@ -1,0 +1,320 @@
+{
+  "version": 1,
+  "description": "Shared Phase 2 alert visuals golden test vectors for deterministic body/fallback extraction across agent-server (Go), local-operator-ui (TS), and local-operator-mobile (TS).",
+  "vectors": [
+    {
+      "id": "am_latency_p99_rule_only",
+      "source": "alertmanager",
+      "severity": "sev2",
+      "status": "firing",
+      "title": "Prod2CoreSvcHighLatencyP99",
+      "summary": "[core][prod-2][P2] HTTP p99 latency >8s for 15m",
+      "expected": {
+        "kind": "threshold",
+        "title": "HTTP p99 latency",
+        "unit": "s",
+        "window": "15m",
+        "breached_level": "critical",
+        "thresholds": [
+          { "level": "critical", "value": 8, "operator": ">" }
+        ]
+      }
+    },
+    {
+      "id": "am_latency_p95_rule_only",
+      "source": "alertmanager",
+      "severity": "sev2",
+      "status": "firing",
+      "title": "Prod2CoreSvcHighLatencyP95",
+      "summary": "[core][prod-2][P2] HTTP p95 latency >3s for 15m",
+      "expected": {
+        "kind": "threshold",
+        "title": "HTTP p95 latency",
+        "unit": "s",
+        "window": "15m",
+        "breached_level": "critical",
+        "thresholds": [
+          { "level": "critical", "value": 3, "operator": ">" }
+        ]
+      }
+    },
+    {
+      "id": "am_slow_calls_qualifier_trap",
+      "source": "alertmanager",
+      "severity": "sev2",
+      "status": "firing",
+      "title": "Prod2CoreSearchSyncSlowCalls8s",
+      "summary": "[core][prod-2][P2] /v1/search-sync slow calls >8s exceeded 39 in 30m",
+      "expected": {
+        "kind": "threshold",
+        "title": "/v1/search-sync slow calls >8s",
+        "unit": "count",
+        "window": "30m",
+        "breached_level": "critical",
+        "thresholds": [
+          { "level": "critical", "value": 39, "operator": ">" }
+        ]
+      }
+    },
+    {
+      "id": "am_cpu_throttling_percent",
+      "source": "alertmanager",
+      "severity": "sev2",
+      "status": "firing",
+      "title": "Prod2ContainerCpuThrottlingHigh",
+      "summary": "Container internal-postgres/internal-postgres-1 (plugin-barman-cloud) CPU throttling >50%",
+      "expected": {
+        "kind": "threshold",
+        "title": "CPU throttling",
+        "unit": "%",
+        "min": 0,
+        "max": 100,
+        "breached_level": "critical",
+        "thresholds": [
+          { "level": "critical", "value": 50, "operator": ">" }
+        ]
+      }
+    },
+    {
+      "id": "am_memory_percent_of_limit",
+      "source": "alertmanager",
+      "severity": "sev2",
+      "status": "firing",
+      "title": "Prod2ContainerMemoryHigh",
+      "summary": "Container backend-services/entity-resolution-svc-b67bf887-46np8 (entity-resolution-svc) memory >90% of limit",
+      "expected": {
+        "kind": "threshold",
+        "title": "memory",
+        "unit": "%",
+        "min": 0,
+        "max": 100,
+        "breached_level": "critical",
+        "thresholds": [
+          { "level": "critical", "value": 90, "operator": ">" }
+        ]
+      }
+    },
+    {
+      "id": "am_absence_hours",
+      "source": "alertmanager",
+      "severity": "sev2",
+      "status": "firing",
+      "title": "Prod2BillingDeadLetterScanAbsent",
+      "summary": "[billing-svc][prod-2][P2] Dead-letter scan event absent for 26 hours",
+      "expected": {
+        "kind": "threshold",
+        "title": "Dead-letter scan event absence",
+        "unit": "h",
+        "breached_level": "critical",
+        "thresholds": [
+          { "level": "critical", "value": 26, "operator": ">=" }
+        ]
+      }
+    },
+    {
+      "id": "am_not_succeeded_duration",
+      "source": "alertmanager",
+      "severity": "sev2",
+      "status": "firing",
+      "title": "Prod2AdminApiAuditArchiveNotSucceeding",
+      "summary": "prod-2 SOC 2 admin-api audit archive CronJob failed or has not succeeded in >2h",
+      "expected": {
+        "kind": "threshold",
+        "title": "Time since last success",
+        "unit": "h",
+        "breached_level": "critical",
+        "thresholds": [
+          { "level": "critical", "value": 2, "operator": ">" }
+        ]
+      }
+    },
+    {
+      "id": "am_observed_current_and_threshold",
+      "source": "alertmanager",
+      "severity": "sev1",
+      "status": "firing",
+      "title": "Prod2CoreSvcHighLatencyP99",
+      "summary": "[core][prod-2][P1] HTTP p99 latency is 12.4s (threshold >8s) for 15m",
+      "expected": {
+        "kind": "threshold",
+        "title": "HTTP p99 latency",
+        "unit": "s",
+        "window": "15m",
+        "current_value": 12.4,
+        "breached_level": "critical",
+        "thresholds": [
+          { "level": "critical", "value": 8, "operator": ">" }
+        ]
+      }
+    },
+    {
+      "id": "datadog_two_stage_warn_and_crit_history_trap",
+      "source": "datadog",
+      "severity": "sev3",
+      "status": "firing",
+      "title": "[Warn on {item_type:potential_match}] [clm-svc][prod-2][P2][signal] work-queue projection rows removed by the reconciler",
+      "summary": "The work-queue reconciler DELETED work_items rows.\n\nTrigger (two-stage):\n- WARNING at more than 25 removals in one hour: any notable volume (2026-09-27: bulk action).\n- CRITICAL at more than 250,000 removals in one hour: largest single-tenant catch-up observed was 5,813 rows on 2026-09-27.\n- Emitted every run (renotify_interval: 0).",
+      "expected": {
+        "kind": "threshold",
+        "title": "work-queue projection rows removed by the reconciler",
+        "unit": "count",
+        "window": "1h",
+        "breached_level": "warning",
+        "thresholds": [
+          { "level": "warning", "value": 25, "operator": ">" },
+          { "level": "critical", "value": 250000, "operator": ">" }
+        ]
+      }
+    },
+    {
+      "id": "datadog_metric_eval_line",
+      "source": "datadog",
+      "severity": "sev2",
+      "status": "firing",
+      "title": "[Triggered] CronJob duration exceeded",
+      "summary": "**kubernetes_state.cronjob.duration_since_last_successful** over **cluster:prod-2** was **> 14400.0** at all times during the **last 15m**.",
+      "expected": {
+        "kind": "threshold",
+        "title": "kubernetes_state.cronjob.duration_since_last_successful",
+        "metric": "kubernetes_state.cronjob.duration_since_last_successful",
+        "window": "15m",
+        "breached_level": "critical",
+        "thresholds": [
+          { "level": "critical", "value": 14400, "operator": ">" }
+        ]
+      }
+    },
+    {
+      "id": "datadog_change_monitor_with_delta",
+      "source": "datadog",
+      "severity": "sev2",
+      "status": "firing",
+      "title": "[Triggered] CronJob failed count change",
+      "summary": "The change in **kubernetes_state.job.failed** over **cluster:prod-2** for a **5m** max was **> 0.0** compared to **4h ago**.\nCurrent metric delta: `1.0`",
+      "expected": {
+        "kind": "threshold",
+        "title": "kubernetes_state.job.failed",
+        "metric": "kubernetes_state.job.failed",
+        "window": "5m",
+        "current_value": 1,
+        "breached_level": "critical",
+        "thresholds": [
+          { "level": "critical", "value": 0, "operator": ">" }
+        ]
+      }
+    },
+    {
+      "id": "cloudwatch_new_state_reason_timeseries",
+      "source": "generic",
+      "severity": "sev1",
+      "status": "firing",
+      "title": "TargetResponseTime high on prod-2 ALB",
+      "summary": "Threshold Crossed: 3 out of the last 3 datapoints [2.4 (13/12/26 15:31:00), 2.1 (13/12/26 15:30:00), 1.9 (13/12/26 15:29:00)] were greater than or equal to the threshold (1.5).",
+      "expected": {
+        "kind": "timeseries",
+        "title": "TargetResponseTime high on prod-2 ALB",
+        "timestamps": [
+          "2026-12-13T15:29:00Z",
+          "2026-12-13T15:30:00Z",
+          "2026-12-13T15:31:00Z"
+        ],
+        "series": [
+          { "label": "TargetResponseTime high on prod-2 ALB", "values": [1.9, 2.1, 2.4] }
+        ],
+        "thresholds": [
+          { "level": "critical", "value": 1.5, "operator": ">=" }
+        ],
+        "current_value": 2.4,
+        "breached_level": "critical"
+      }
+    },
+    {
+      "id": "cloudwatch_sparse_m_of_n_timeseries",
+      "source": "generic",
+      "severity": "sev2",
+      "status": "firing",
+      "title": "5XXError rate spike",
+      "summary": "Threshold Crossed: 2 out of the last 5 datapoints [8.5 (13/12/26 15:35:00), 6.2 (13/12/26 15:31:00)] were greater than the threshold (5.0).",
+      "expected": {
+        "kind": "timeseries",
+        "title": "5XXError rate spike",
+        "sparse": true,
+        "timestamps": [
+          "2026-12-13T15:31:00Z",
+          "2026-12-13T15:35:00Z"
+        ],
+        "series": [
+          { "label": "5XXError rate spike", "values": [6.2, 8.5] }
+        ],
+        "thresholds": [
+          { "level": "critical", "value": 5, "operator": ">" }
+        ],
+        "current_value": 8.5,
+        "breached_level": "critical"
+      }
+    },
+    {
+      "id": "neg_review_gate_unavailable",
+      "source": "alertmanager",
+      "severity": "sev2",
+      "status": "firing",
+      "title": "Prod2IdvCrossSessionReviewGateUnavailable",
+      "summary": "[idv-svc][prod-2][P3] IDV cross-session review gate unavailable",
+      "expected": null
+    },
+    {
+      "id": "neg_oom_killed_pod_hash",
+      "source": "alertmanager",
+      "severity": "sev2",
+      "status": "firing",
+      "title": "Prod2ContainerOOMKilled",
+      "summary": "Container backend-services/elmo-ner-svc-6fdf64bc69-2mbxn (elmo-ner-svc) was OOMKilled",
+      "expected": null
+    },
+    {
+      "id": "neg_crash_loop_ordinal",
+      "source": "alertmanager",
+      "severity": "sev2",
+      "status": "firing",
+      "title": "Prod2PodCrashLooping",
+      "summary": "Platform pod observability/loki-0 (loki) is in CrashLoopBackOff",
+      "expected": null
+    },
+    {
+      "id": "neg_sqs_dlq_tier1",
+      "source": "alertmanager",
+      "severity": "sev2",
+      "status": "firing",
+      "title": "Prod2SqsDlqTier1Backlog",
+      "summary": "Tier 1 customer SQS DLQ screening-requests-2-prod-dlq has visible messages",
+      "expected": null
+    },
+    {
+      "id": "neg_datadog_composite_14day_prose",
+      "source": "datadog",
+      "severity": "sev2",
+      "status": "firing",
+      "title": "[Triggered] [clm-svc][prod-2][P2] CLM screening pipeline dead-letter and discard",
+      "summary": "This composite is the only notification owner for nine child signals, in two groups.\nQueues, meaning a request, result or job is stuck and on a 14-day clock (ENG-3064).",
+      "expected": null
+    },
+    {
+      "id": "neg_datadog_monitor_state_synthetic",
+      "source": "datadog",
+      "severity": "sev3",
+      "status": "firing",
+      "title": "[P3] [Triggered on {@incident_id:03b03686359d4bf7}] Monitor state",
+      "summary": "The **max of @monitor_state** in the last **5m** was more than **0**.",
+      "expected": null
+    },
+    {
+      "id": "neg_incidentio_http_504_and_inc42",
+      "source": "incidentio",
+      "severity": "sev1",
+      "status": "firing",
+      "title": "INC-42: Checkout webhook timeouts",
+      "summary": "Elevated 504 rate from Stripe webhook processor on /v2/checkout (ENG-3064).",
+      "expected": null
+    }
+  ]
+}

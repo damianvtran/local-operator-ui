@@ -96,6 +96,16 @@
 		},
 		"note": "Expands the inline details well to show both the full alert message and its key-value metadata labels."
 	},
+	"ui.teamBridge.alerts.details_show_all_with_visuals": {
+		"role": "disclosure toggle button on an alert card",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"labels": "number of metadata labels",
+			"visuals": "number of additional charts or visual panels hidden in the details well"
+		},
+		"note": "Expands the inline details well when the card has hidden body text, metadata labels, and overflow charts beyond the first two shown inline."
+	},
 	"ui.teamBridge.alerts.details_show_labels": {
 		"role": "disclosure toggle button on an alert card",
 		"tone": "plain",
@@ -105,6 +115,16 @@
 		},
 		"note": "Expands the inline details well to show the alert's key-value metadata labels when the full message is already visible."
 	},
+	"ui.teamBridge.alerts.details_show_labels_and_visuals": {
+		"role": "disclosure toggle button on an alert card",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"labels": "number of metadata labels",
+			"visuals": "number of additional charts or visual panels hidden in the details well"
+		},
+		"note": "Expands the inline details well to show both metadata labels and overflow charts beyond the two shown inline."
+	},
 	"ui.teamBridge.alerts.details_show_body": {
 		"role": "disclosure toggle button on an alert card",
 		"tone": "plain",
@@ -112,12 +132,206 @@
 		"placeholders": {},
 		"note": "Expands the inline details well to show the full untruncated alert message when there are no metadata labels."
 	},
+	"ui.teamBridge.alerts.details_show_body_and_visuals": {
+		"role": "disclosure toggle button on an alert card",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"count": "number of additional charts or visual panels hidden in the details well"
+		},
+		"note": "Expands the inline details well to show both the full alert body and overflow charts beyond the two shown inline."
+	},
+	"ui.teamBridge.alerts.details_show_visuals": {
+		"role": "disclosure toggle button on an alert card",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"count": "number of additional charts or visual panels hidden in the details well"
+		},
+		"note": "Expands the inline details well when only overflow visuals beyond the two shown inline are folded inside."
+	},
 	"ui.teamBridge.alerts.details_hide": {
 		"role": "disclosure toggle button on an alert card",
 		"tone": "plain",
 		"length": "Short; one line.",
 		"placeholders": {},
 		"note": "Collapses the expanded inline details well on an alert card."
+	},
+	"ui.teamBridge.alerts.visual.threshold_short": {
+		"role": "compact threshold stage label on an alert chart",
+		"tone": "plain",
+		"length": "Very short; 1 word or abbreviation (4-6 chars).",
+		"placeholders": {
+			"level": "`critical`, `warning`, or `info`; selects the arm. Never shown."
+		},
+		"note": "Abbreviated threshold stage prefix inside tight chart tags and two-stage rule chips (e.g. 'Crit', 'Warn', 'Target'). Keep ultra-short to avoid crowding chart margins."
+	},
+	"ui.teamBridge.alerts.visual.threshold_tag": {
+		"role": "threshold line annotation label on an alert chart",
+		"tone": "plain",
+		"length": "Very short; fits in a narrow chart gutter.",
+		"placeholders": {
+			"level": "`critical`, `warning`, or `info`; selects the arm. Never shown.",
+			"value": "formatted numeric threshold with optional unit, e.g. '8 s' or '250K'"
+		},
+		"note": "Labels a dashed threshold line on a timeseries, bullet gauge, or bar comparison chart, e.g. 'Crit 8 s' or 'Warn 25'."
+	},
+	"ui.teamBridge.alerts.visual.threshold_off_scale": {
+		"role": "key row badge on an alert chart",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"direction": "`up` or `down`; selects the arrow pointing toward the off-scale threshold.",
+			"label": "short threshold label with value, e.g. 'Crit 250K'"
+		},
+		"note": "Shown when a threshold lies far outside the active data range so the curve is not crushed flat, e.g. '↑ Crit 250K (off scale)'."
+	},
+	"ui.teamBridge.alerts.visual.breach_status": {
+		"role": "non-color status text beside a chart metric readout",
+		"tone": "plain",
+		"length": "Short; 1-2 words.",
+		"placeholders": {
+			"level": "`critical`, `warning`, `resolved`, or `ok`; selects the arm. Never shown."
+		},
+		"note": "Provides a text status alongside color coding so breach state is never communicated by color alone."
+	},
+	"ui.teamBridge.alerts.visual.breach_margin_over": {
+		"role": "compact breach margin caption on an alert chart",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"margin": "signed delta or percentage above threshold, e.g. '+55%' or '+4.4 s'",
+			"threshold": "formatted threshold value, e.g. '8 s'"
+		},
+		"note": "Shown beside a breached metric value or inside its tooltip when the reading exceeds an upper threshold."
+	},
+	"ui.teamBridge.alerts.visual.breach_margin_under": {
+		"role": "compact breach margin caption on an alert chart",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"margin": "signed delta or percentage below threshold, e.g. '-12%'",
+			"threshold": "formatted threshold value, e.g. '95%'"
+		},
+		"note": "Shown beside a breached metric value or inside its tooltip when the reading falls below a lower threshold."
+	},
+	"ui.teamBridge.alerts.visual.current_label": {
+		"role": "row label in a gauge tooltip and hidden accessible table",
+		"tone": "plain",
+		"length": "Short; one word.",
+		"placeholders": {},
+		"note": "Names the observed current measurement on a threshold bullet gauge."
+	},
+	"ui.teamBridge.alerts.visual.value_column": {
+		"role": "column header in a visually hidden accessible chart table",
+		"tone": "plain",
+		"length": "Short; one word.",
+		"placeholders": {},
+		"note": "Column header for numeric readings in screen-reader data tables."
+	},
+	"ui.teamBridge.alerts.visual.time_column": {
+		"role": "column header in a visually hidden accessible chart table",
+		"tone": "plain",
+		"length": "Short; one word.",
+		"placeholders": {},
+		"note": "Column header for timestamps or x-axis labels in screen-reader timeseries tables."
+	},
+	"ui.teamBridge.alerts.visual.item_column": {
+		"role": "column header in a visually hidden accessible chart table",
+		"tone": "plain",
+		"length": "Short; one word.",
+		"placeholders": {},
+		"note": "Column header for ranked bar or metric entries in screen-reader data tables."
+	},
+	"ui.teamBridge.alerts.visual.showing_top": {
+		"role": "caption under a truncated bar comparison chart",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"shown": "number of bars rendered inline (up to 6)",
+			"total": "total number of items received in the visual"
+		},
+		"note": "Shown beneath a horizontal bar comparison when more than 6 items were sent, e.g. 'Showing top 6 of 10'."
+	},
+	"ui.teamBridge.alerts.visual.window_caption": {
+		"role": "evaluation window caption on a threshold rule strip",
+		"tone": "plain",
+		"length": "Short; 2 words.",
+		"placeholders": {
+			"window": "compact duration string such as '15m' or '1h'"
+		},
+		"note": "Explains how long a threshold condition must hold, e.g. 'for 15m'."
+	},
+	"ui.teamBridge.alerts.visual.figure_timeseries": {
+		"role": "accessible aria-label summary for a timeseries chart figure",
+		"tone": "plain",
+		"length": "One concise sentence.",
+		"placeholders": {
+			"title": "chart title from the alert or integration",
+			"points": "number of x-axis points",
+			"latest": "formatted latest reading"
+		},
+		"note": "Spoken by screen readers when entering an alert timeseries chart."
+	},
+	"ui.teamBridge.alerts.visual.figure_timeseries_summary": {
+		"role": "accessible aria-label summary for a timeseries chart figure without a latest reading",
+		"tone": "plain",
+		"length": "One concise sentence.",
+		"placeholders": {
+			"title": "chart title from the alert or integration",
+			"points": "number of x-axis points"
+		},
+		"note": "Spoken by screen readers when entering an alert timeseries chart that omits current_value."
+	},
+	"ui.teamBridge.alerts.visual.figure_threshold_gauge": {
+		"role": "accessible aria-label summary for a threshold bullet gauge",
+		"tone": "plain",
+		"length": "One concise sentence.",
+		"placeholders": {
+			"title": "metric name",
+			"current": "formatted current measurement",
+			"thresholds": "comma-separated threshold labels"
+		},
+		"note": "Spoken by screen readers when entering a threshold bullet gauge visual."
+	},
+	"ui.teamBridge.alerts.visual.figure_threshold_rule": {
+		"role": "accessible aria-label summary for a rule-only threshold condition strip",
+		"tone": "plain",
+		"length": "One concise sentence.",
+		"placeholders": {
+			"title": "metric name",
+			"thresholds": "threshold condition list"
+		},
+		"note": "Spoken by screen readers for a rule-only threshold strip that carries no scalar current reading."
+	},
+	"ui.teamBridge.alerts.visual.figure_bar": {
+		"role": "accessible aria-label summary for a ranked bar comparison chart",
+		"tone": "plain",
+		"length": "One concise sentence.",
+		"placeholders": {
+			"title": "chart title",
+			"count": "number of items compared"
+		},
+		"note": "Spoken by screen readers when entering an alert bar comparison visual."
+	},
+	"ui.teamBridge.alerts.visual.figure_metrics": {
+		"role": "accessible aria-label summary for a metrics KPI strip",
+		"tone": "plain",
+		"length": "One concise sentence.",
+		"placeholders": {
+			"title": "metrics strip title",
+			"count": "number of metric tiles"
+		},
+		"note": "Spoken by screen readers when entering a metrics strip visual."
+	},
+	"ui.teamBridge.alerts.visual.extra_visuals_heading": {
+		"role": "visually hidden or section label for overflow visuals inside expanded alert details",
+		"tone": "plain",
+		"length": "Short; 2 words.",
+		"placeholders": {
+			"count": "number of overflow visuals folded inside the details well"
+		},
+		"note": "Labels the overflow visuals section inside Zone 4's expanded details well."
 	},
 	"ui.teamBridge.alerts.incident_id_label": {
 		"role": "label in expanded alert details grid",

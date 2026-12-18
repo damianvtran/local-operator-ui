@@ -67,6 +67,7 @@ export type AlertRootInputMeta = {
 	context?: AlertWireContext;
 	labels?: readonly (AlertLabel | null)[];
 	links?: readonly (AlertLinkInput | null)[];
+	visuals?: readonly ({ title?: string } | null)[];
 };
 
 export type CleanedAlertSummary = {
@@ -83,6 +84,8 @@ export type ParsedAlertRoot = {
 	fullSummary: string;
 	hasHiddenBody: boolean;
 	isProd: boolean;
+	rawTitle: string;
+	rawSummary: string;
 };
 
 /* ---- Sanitization & RenderRoot unescaping ------------------------------- */
@@ -762,6 +765,42 @@ function isMatchingLabelsLine(
 	return true;
 }
 
+const VISUAL_LINE_PREFIX = "Visual: ";
+const VISUAL_TITLE_DELIMITERS = new Set([
+	":",
+	" ",
+	"(",
+	"\u2014",
+	"\u2013",
+	"-",
+	"\u00b7",
+	"|",
+	",",
+	";",
+]);
+
+function findMatchingVisualLineIndex(
+	line: string,
+	remainingTitles: readonly string[],
+): number {
+	if (!line.startsWith(VISUAL_LINE_PREFIX)) return -1;
+	const content = unescapeHubMarkdown(line.slice(VISUAL_LINE_PREFIX.length))
+		.trim()
+		.toLowerCase();
+	if (!content) return -1;
+	for (let i = 0; i < remainingTitles.length; i += 1) {
+		const title = remainingTitles[i];
+		if (content === title) return i;
+		if (content.startsWith(title)) {
+			const nextChar = content[title.length];
+			if (nextChar && VISUAL_TITLE_DELIMITERS.has(nextChar)) {
+				return i;
+			}
+		}
+	}
+	return -1;
+}
+
 function stripRenderRootEnvelope(
 	body: string,
 	meta: AlertRootInputMeta,
@@ -778,7 +817,8 @@ function stripRenderRootEnvelope(
 		}
 	}
 
-	// Trim trailing blank lines, then strip exact `Links:` and `key=val · ...` mirrors.
+	// Trim trailing blank lines, then strip exact `Links:`, `key=val · ...`, and
+	// server-emitted `Visual: <title>...` mirror lines (Unified Spec §3 item 4).
 	while (lines.length > 0 && lines[lines.length - 1].trim() === "") {
 		lines.pop();
 	}
@@ -798,6 +838,26 @@ function stripRenderRootEnvelope(
 		lines.pop();
 		while (lines.length > 0 && lines[lines.length - 1].trim() === "") {
 			lines.pop();
+		}
+	}
+	if (meta.visuals && meta.visuals.length > 0) {
+		const remainingTitles = meta.visuals
+			.map((visual) => sanitizeAlertInline(visual?.title).toLowerCase())
+			.filter((title) => title.length > 0);
+		let popped = 0;
+		const maxPop = meta.visuals.length;
+		while (lines.length > 0 && popped < maxPop && remainingTitles.length > 0) {
+			const matchIdx = findMatchingVisualLineIndex(
+				lines[lines.length - 1].trim(),
+				remainingTitles,
+			);
+			if (matchIdx === -1) break;
+			remainingTitles.splice(matchIdx, 1);
+			lines.pop();
+			popped += 1;
+			while (lines.length > 0 && lines[lines.length - 1].trim() === "") {
+				lines.pop();
+			}
 		}
 	}
 
@@ -873,6 +933,8 @@ export function parseAlertRoot(
 			fullSummary: cleaned.fullSummary,
 			hasHiddenBody: cleaned.hasHiddenBody,
 			isProd: false,
+			rawTitle: headline,
+			rawSummary: summarySource,
 		};
 	}
 
@@ -1021,6 +1083,9 @@ export function parseAlertRoot(
 		fullSummary: summaryResult.fullSummary,
 		hasHiddenBody: summaryResult.hasHiddenBody,
 		isProd: isProdEnvironment(context.environment),
+		rawTitle: structuredTitle || envelope.titleLine,
+		rawSummary:
+			summaryResult.fullSummary || envelope.restBody || structuredSummary,
 	};
 }
 

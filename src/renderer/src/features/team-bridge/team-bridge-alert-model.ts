@@ -18,6 +18,7 @@
 import type {
 	TeamBridgeAlertMeta,
 	TeamBridgeMessage,
+	TeamBridgeVisual,
 } from "../../../../shared/team-bridge-contract";
 import {
 	type AlertContext,
@@ -29,6 +30,11 @@ import {
 	sortAlertLabels,
 	sortAlertLinks,
 } from "./team-bridge-alert-parser";
+import {
+	extractFallbackAlertVisuals,
+	isRuleOnlySummaryRedundant,
+	sanitizeOrderedThresholds,
+} from "./team-bridge-alert-visuals-extractor";
 
 /** The hub's normalised vocabulary (agent-server `integrationhooks/normalize.go`). */
 export const TEAM_BRIDGE_ALERT_SEVERITIES = [
@@ -109,6 +115,13 @@ export type TeamBridgeAlertCardView = {
 	bodyWithheld: boolean;
 	labels: { key: string; value: string }[];
 	links: TeamBridgeAlertLink[];
+	visuals: TeamBridgeVisual[];
+	/**
+	 * True when Zone 3's single-line preview merely duplicates a single rule-only
+	 * B2 threshold visual (Unified Spec §5.1). Kept separate from `conciseSummary`
+	 * so parser parity tests continue reading the untouched summary string.
+	 */
+	suppressRedundantSummary: boolean;
 	fingerprint: string | null;
 	claim: TeamBridgeAlertClaimView;
 };
@@ -196,6 +209,138 @@ function claimView(meta: TeamBridgeAlertMeta): TeamBridgeAlertClaimView {
 	};
 }
 
+function sanitizeVisualString(value: string | undefined): string | undefined {
+	if (value === undefined) return undefined;
+	const cleaned = sanitizeAlertInline(value);
+	return cleaned ? cleaned : undefined;
+}
+
+/**
+ * Strip control and bidi-override characters from every displayable vendor
+ * string inside a wire-supplied visual (S-28 defense in depth).
+ */
+function sanitizeAlertVisual(
+	visual: TeamBridgeVisual,
+): TeamBridgeVisual | null {
+	const title = sanitizeAlertInline(visual.title);
+	if (!title) return null;
+	const subtitle = sanitizeVisualString(visual.subtitle);
+	const unit = sanitizeVisualString(visual.unit);
+	const window = sanitizeVisualString(visual.window);
+	const metric = sanitizeVisualString(visual.metric);
+
+	const sanitizeThresholds = (
+		thresholds:
+			| Extract<TeamBridgeVisual, { kind: "threshold" }>["thresholds"]
+			| undefined,
+	) => {
+		if (!thresholds) return undefined;
+		const cleaned = sanitizeOrderedThresholds(
+			thresholds.map((th) => ({
+				...th,
+				label: sanitizeVisualString(th.label),
+			})),
+		);
+		return cleaned.length > 0 ? cleaned : undefined;
+	};
+
+	switch (visual.kind) {
+		case "timeseries": {
+			const labels = visual.labels?.map((label) => sanitizeAlertInline(label));
+			if (labels?.some((label) => label.length === 0)) return null;
+			return {
+				...visual,
+				title,
+				subtitle,
+				unit,
+				window,
+				metric,
+				labels,
+				series: visual.series.map((s) => ({
+					...s,
+					label: sanitizeAlertInline(s.label),
+				})),
+				thresholds: sanitizeThresholds(visual.thresholds),
+			};
+		}
+		case "threshold": {
+			const thresholds = sanitizeThresholds(visual.thresholds);
+			if (!thresholds || thresholds.length === 0) return null;
+			return {
+				...visual,
+				title,
+				subtitle,
+				unit,
+				window,
+				metric,
+				thresholds,
+			};
+		}
+		case "bar":
+			return {
+				...visual,
+				title,
+				subtitle,
+				unit,
+				window,
+				metric,
+				items: visual.items
+					.map((item) => ({
+						...item,
+						label: sanitizeAlertInline(item.label),
+					}))
+					.filter((item) => item.label.length > 0),
+				thresholds: sanitizeThresholds(visual.thresholds),
+			};
+		case "metrics":
+			return {
+				...visual,
+				title,
+				subtitle,
+				unit,
+				window,
+				metric,
+				stats: visual.stats
+					.map((stat) => ({
+						...stat,
+						label: sanitizeAlertInline(stat.label),
+						unit: sanitizeVisualString(stat.unit),
+						delta_label: sanitizeVisualString(stat.delta_label),
+					}))
+					.filter((stat) => stat.label.length > 0),
+			};
+	}
+}
+
+function resolveAlertVisuals(
+	meta: TeamBridgeAlertMeta,
+	parsed: ReturnType<typeof parseAlertRoot> | null,
+	bodyWithheld: boolean,
+): TeamBridgeVisual[] {
+	// H3 strict invariant: withheld roots leak zero structured or extracted visuals.
+	if (bodyWithheld) return [];
+	if (meta.visuals && meta.visuals.length > 0) {
+		const cleaned: TeamBridgeVisual[] = [];
+		for (const item of meta.visuals) {
+			const sanitized = sanitizeAlertVisual(item);
+			if (!sanitized) continue;
+			if (sanitized.kind === "bar" && sanitized.items.length === 0) continue;
+			if (sanitized.kind === "metrics" && sanitized.stats.length === 0)
+				continue;
+			cleaned.push(sanitized);
+		}
+		return cleaned.slice(0, 4);
+	}
+	if (meta.storm === true || !parsed) return [];
+	return extractFallbackAlertVisuals({
+		source: meta.source,
+		severity: meta.severity,
+		status: meta.status,
+		title: parsed.rawTitle || parsed.headline,
+		summary: parsed.rawSummary,
+	});
+}
+
 /**
  * The authoritative alert summary is only on an integration-origin ROOT with
  * `alert_meta`. A reply never supplies this view, even in an alert thread.
@@ -244,6 +389,14 @@ export function teamBridgeAlertCard(
 	}
 
 	const parsed = bodyWithheld ? null : parseAlertRoot(message.body, meta);
+	const visuals = resolveAlertVisuals(meta, parsed, bodyWithheld);
+	const suppressRedundantSummary = Boolean(
+		!bodyWithheld &&
+			parsed &&
+			!parsed.hasHiddenBody &&
+			visuals.length === 1 &&
+			isRuleOnlySummaryRedundant(parsed.conciseSummary, visuals[0]),
+	);
 
 	return {
 		severity,
@@ -267,6 +420,8 @@ export function teamBridgeAlertCard(
 		bodyWithheld,
 		labels: bodyWithheld ? [] : sortAlertLabels(meta.labels),
 		links: bodyWithheld ? [] : sortAlertLinks(safeLinks),
+		visuals,
+		suppressRedundantSummary,
 		fingerprint: key ? key : null,
 		claim: claimView(meta),
 	};

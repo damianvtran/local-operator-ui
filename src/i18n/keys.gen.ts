@@ -15719,8 +15719,18 @@ export type MessageParams = {
 	"ui.teamBridge.alerts.claim.unreported": undefined;
 	"ui.teamBridge.alerts.details_hide": undefined;
 	"ui.teamBridge.alerts.details_show_all": { count: number };
+	"ui.teamBridge.alerts.details_show_all_with_visuals": {
+		labels: number;
+		visuals: number;
+	};
 	"ui.teamBridge.alerts.details_show_body": undefined;
+	"ui.teamBridge.alerts.details_show_body_and_visuals": { count: number };
 	"ui.teamBridge.alerts.details_show_labels": { count: number };
+	"ui.teamBridge.alerts.details_show_labels_and_visuals": {
+		labels: number;
+		visuals: number;
+	};
+	"ui.teamBridge.alerts.details_show_visuals": { count: number };
 	"ui.teamBridge.alerts.fingerprint_title": { id: string };
 	"ui.teamBridge.alerts.fire_count": { count: number };
 	"ui.teamBridge.alerts.group_count": { total: number; resolved: number };
@@ -15748,6 +15758,51 @@ export type MessageParams = {
 	"ui.teamBridge.alerts.severity_unknown": undefined;
 	"ui.teamBridge.alerts.status": { status: string };
 	"ui.teamBridge.alerts.test_badge": undefined;
+	"ui.teamBridge.alerts.visual.breach_margin_over": {
+		margin: string;
+		threshold: string;
+	};
+	"ui.teamBridge.alerts.visual.breach_margin_under": {
+		margin: string;
+		threshold: string;
+	};
+	"ui.teamBridge.alerts.visual.breach_status": { level: string };
+	"ui.teamBridge.alerts.visual.current_label": undefined;
+	"ui.teamBridge.alerts.visual.extra_visuals_heading": { count: number };
+	"ui.teamBridge.alerts.visual.figure_bar": { title: string; count: number };
+	"ui.teamBridge.alerts.visual.figure_metrics": {
+		title: string;
+		count: number;
+	};
+	"ui.teamBridge.alerts.visual.figure_threshold_gauge": {
+		title: string;
+		current: string;
+		thresholds: string;
+	};
+	"ui.teamBridge.alerts.visual.figure_threshold_rule": {
+		title: string;
+		thresholds: string;
+	};
+	"ui.teamBridge.alerts.visual.figure_timeseries": {
+		title: string;
+		points: number;
+		latest: string;
+	};
+	"ui.teamBridge.alerts.visual.figure_timeseries_summary": {
+		title: string;
+		points: number;
+	};
+	"ui.teamBridge.alerts.visual.item_column": undefined;
+	"ui.teamBridge.alerts.visual.showing_top": { shown: number; total: number };
+	"ui.teamBridge.alerts.visual.threshold_off_scale": {
+		direction: string;
+		label: string;
+	};
+	"ui.teamBridge.alerts.visual.threshold_short": { level: string };
+	"ui.teamBridge.alerts.visual.threshold_tag": { level: string; value: string };
+	"ui.teamBridge.alerts.visual.time_column": undefined;
+	"ui.teamBridge.alerts.visual.value_column": undefined;
+	"ui.teamBridge.alerts.visual.window_caption": { window: string };
 	"ui.teamBridge.approvals.approve": undefined;
 	"ui.teamBridge.approvals.approve_locked": undefined;
 	"ui.teamBridge.approvals.approve_selected": undefined;
