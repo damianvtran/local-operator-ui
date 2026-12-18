@@ -153,14 +153,62 @@ const os = (body) =>
  * start, and the run goes on. This is reporting, not forgiveness: no assertion
  * inside a block is loosened or retried, and `finish` throws ONE error naming
  * every failed block, so the leg's verdict stays FAIL. The control leg never
- * uses it: its first failure still ends the leg. */
-export function createBlockRunner({ capture, recover, record }) {
+ * uses it: its first failure still ends the leg.
+ *
+ * THE BEST-EFFORT STEPS ARE BOUNDED TOO. Diagnostics and recovery talk to a
+ * renderer that may be hung: a minimized window never paints, so a screenshot
+ * or a requestAnimationFrame wait can stall. The workflow job has a 55 minute
+ * cap and uploads its evidence only when the step ends, so one stall would cost
+ * the one hosted run its artifacts. Each step therefore has a deadline (the
+ * abandoned work keeps running, its late failure is swallowed, and recovery is
+ * told to start no further steps), and once `legMs` is spent the remaining
+ * blocks are recorded as skipped FAILURES rather than run. `log` prints one
+ * heartbeat per block so the Actions log shows progress even if the artifacts
+ * are lost. The three limits are injectable so a unit test can use milliseconds
+ * (the defaults are the operator's chosen budget, not a measured distribution). */
+export function createBlockRunner({
+	capture,
+	recover,
+	record,
+	log = () => {},
+	deadlines = {},
+	now = Date.now,
+}) {
+	const {
+		captureMs = 45_000,
+		recoverMs = 90_000,
+		legMs = 30 * 60_000,
+	} = deadlines;
+	const startedAt = now();
 	const failures = [];
 	let total = 0;
+	// A progress line must never be able to fail the proof it reports on.
+	const say = (line) => {
+		try {
+			log(`[ask-handoff] ${line}`);
+		} catch {
+			/* a broken log sink loses a heartbeat, not the proof */
+		}
+	};
 	const block = async (name, run, options = {}) => {
 		total++;
+		if (now() - startedAt > legMs) {
+			failures.push({
+				block: name,
+				skipped: true,
+				message: `skipped: leg time budget of ${legMs} ms exhausted before this block`,
+				stack: "",
+				afterFailure: true,
+			});
+			say(`block ${name} skipped: leg time budget of ${legMs} ms exhausted`);
+			record("block-failures", failures);
+			return;
+		}
+		say(`block ${name} start`);
+		const began = now();
 		try {
 			await run();
+			say(`block ${name} ok ${now() - began}ms`);
 		} catch (error) {
 			const entry = {
 				block: name,
@@ -170,22 +218,44 @@ export function createBlockRunner({ capture, recover, record }) {
 				afterFailure: failures.length > 0,
 			};
 			failures.push(entry);
+			say(
+				`block ${name} FAILED ${now() - began}ms: ${entry.message.split("\n", 1)[0].trim().slice(0, 200)}`,
+			);
 			// Persist before the best-effort steps below can hang or be killed.
 			record("block-failures", failures);
 			// Diagnostics first, so they show the state the block failed in.
 			try {
-				await capture(name);
-			} catch {
+				await withDeadline(capture(name), captureMs, "diagnostic capture");
+			} catch (captureError) {
 				entry.diagnosticUnavailable = true;
+				if (Number.isFinite(captureError?.deadlineMs)) {
+					entry.diagnosticTimeout = true;
+					say(`block ${name} diagnostics exceeded ${captureMs} ms`);
+				}
 			}
+			// `progress` keeps what an abandoned recovery found so far, and tells it
+			// to start no further steps, so a stalled recovery cannot keep acting on
+			// the app while the NEXT block runs.
+			const progress = { gaps: [], cancelled: false };
 			try {
-				const gaps = await recover(options);
+				const returned = await withDeadline(
+					recover({ ...options, progress }),
+					recoverMs,
+					"recovery",
+				);
+				const gaps = Array.isArray(returned) ? returned : progress.gaps;
 				if (gaps.length) entry.recoveryGap = gaps;
 			} catch (recoveryError) {
+				progress.cancelled = true;
+				const expired = Number.isFinite(recoveryError?.deadlineMs);
+				if (expired) say(`block ${name} recovery exceeded ${recoverMs} ms`);
 				entry.recoveryGap = [
+					...progress.gaps,
 					{
 						step: "recover",
-						message: String(recoveryError?.message ?? recoveryError),
+						message: expired
+							? `exceeded ${recoverMs} ms`
+							: String(recoveryError?.message ?? recoveryError),
 					},
 				];
 			}
@@ -200,6 +270,30 @@ export function createBlockRunner({ capture, recover, record }) {
 	return { block, finish, failures };
 }
 
+// Bounds one best-effort step. The abandoned work keeps running, so its late
+// rejection is consumed HERE: left unhandled it would end the whole leg (Node's
+// default) long after the block that started it was recorded.
+function withDeadline(work, ms, what) {
+	const pending = Promise.resolve(work);
+	pending.catch(() => {});
+	let timer;
+	const expired = new Promise((_, reject) => {
+		timer = setTimeout(
+			() =>
+				reject(
+					Object.assign(new Error(`${what} exceeded ${ms} ms`), {
+						deadlineMs: ms,
+					}),
+				),
+			ms,
+		);
+	});
+	return Promise.race([pending, expired]).finally(() => clearTimeout(timer));
+}
+
+const WHITESPACE_RUN = /\s+/g;
+const SKIPPED_PREFIX = /^skipped:\s*/;
+
 // One line per failed block, so the leg's single thrown error (and with it
 // `measurements.failure` and the workflow log) names every one of them.
 export function describeBlockFailures(failures, total) {
@@ -209,19 +303,23 @@ export function describeBlockFailures(failures, total) {
 			.map((line) => line.trim())
 			.filter(Boolean);
 		const head = lines[0] ?? "";
-		// "The expression evaluated to a falsy value:" is not a finding by itself.
-		const text = head.endsWith(":") && lines[1] ? `${head} ${lines[1]}` : head;
+		// "The expression evaluated to a falsy value:" is not a finding by itself:
+		// carry the asserted expression (the next three lines) along with it.
+		const text = (head.endsWith(":") ? lines.slice(0, 4).join(" ") : head)
+			.replace(WHITESPACE_RUN, " ")
+			.trim();
 		return text.length > 240 ? `${text.slice(0, 237)}...` : text;
 	};
 	return [
 		`${failures.length} of ${total} candidate blocks failed:`,
-		...failures.map(
-			({ block, message, afterFailure, recoveryGap }) =>
-				`- ${block}${afterFailure ? " [after an earlier failure]" : ""}: ${first(message)}${
-					recoveryGap?.length
-						? ` [recovery gap: ${recoveryGap.map((gap) => gap.step).join(", ")}]`
-						: ""
-				}`,
+		...failures.map(({ block, message, afterFailure, skipped, recoveryGap }) =>
+			skipped
+				? `- ${block} [skipped]: ${String(message).replace(SKIPPED_PREFIX, "")}`
+				: `- ${block}${afterFailure ? " [after an earlier failure]" : ""}: ${first(message)}${
+						recoveryGap?.length
+							? ` [recovery gap: ${recoveryGap.map((gap) => gap.step).join(", ")}]`
+							: ""
+					}`,
 		),
 	].join("\n");
 }
@@ -1365,6 +1463,11 @@ async function connectScene({
 				};
 			})()`),
 			);
+			// Every row above is already recorded. The summary row is recorded BEFORE
+			// the screenshot too, so a capture that hangs on a hidden window loses only
+			// the frame; it is recorded again below to carry a frame gap.
+			const diagnostics = { shellIsolated: isolatedShell, gaps };
+			record(row("diagnostics"), diagnostics);
 			if (!isolatedShell) {
 				gaps.push("failure-frame");
 			} else {
@@ -1374,7 +1477,7 @@ async function connectScene({
 					gaps.push("failure-frame");
 				}
 			}
-			record(row("diagnostics"), { shellIsolated: isolatedShell, gaps });
+			record(row("diagnostics"), diagnostics);
 		},
 		run: async (leg) => {
 			const { A, B } = await prepare();
@@ -2167,9 +2270,14 @@ async function driveCandidate({ A, B, setup }) {
 	// block whose successor continues from its exact state (a measuring step
 	// failing after the app got where the next block expects it): then only the
 	// infrastructure is repaired and the product state is left untouched.
-	const recover = async ({ keep = false, resync } = {}) => {
-		const gaps = [];
+	const recover = async ({ keep = false, resync, progress } = {}) => {
+		// The runner abandons a recovery that outlives its deadline: it keeps the
+		// gaps found so far (`progress.gaps`) and flips `cancelled`, after which no
+		// further step may start, so a stalled recovery cannot keep acting on the
+		// app while the next block runs.
+		const gaps = progress?.gaps ?? [];
 		const attempt = async (step, run) => {
+			if (progress?.cancelled) return;
 			try {
 				await run();
 			} catch (error) {
@@ -2226,6 +2334,9 @@ async function driveCandidate({ A, B, setup }) {
 		capture: (name) => captureFailure(name),
 		recover,
 		record,
+		// One heartbeat per block, so the Actions log shows progress even if the
+		// artifacts of a stalled run are never uploaded.
+		log: (line) => console.log(line),
 	});
 
 	await block(

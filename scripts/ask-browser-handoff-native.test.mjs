@@ -1,0 +1,484 @@
+/**
+ * Unit tests for the block runner of the hosted Ask browser-handoff proof.
+ *
+ * WHY A HARNESS HELPER HAS ITS OWN TEST. `scripts/ask-browser-handoff-native.mjs`
+ * runs once per hosted dispatch on a macOS runner, and a dispatch is a scarce
+ * resource. Its candidate leg is a long chain of claims, and `createBlockRunner`
+ * is the only thing standing between "report every failing claim" and two
+ * opposite failures the hosted run cannot afford:
+ *
+ *  - a FALSE PASS: a failed block swallowed, a skipped block counted as run, or
+ *    an aggregate that does not throw, so a broken handoff would be accepted;
+ *  - a LOST RUN: diagnostics or recovery that never return (a minimized window
+ *    never paints, so a screenshot or a requestAnimationFrame wait can stall)
+ *    until the 55 minute job cap, and the evidence upload that only follows a
+ *    finished step never happens.
+ *
+ * Nothing here launches an app, a browser or a fixture. The module's own
+ * top-level imports (`./asks-app-fixture.mjs`, `./electron-runtime-path.mjs`,
+ * `./model-uncertainty-native.mjs`) are only definitions, so importing it is
+ * side-effect free; were one of them to start a process, this file would stay
+ * alive instead of exiting once its tests are done. Deadlines are 10-30 ms and
+ * every hang is a promise that never settles.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import {
+	createBlockRunner,
+	describeBlockFailures,
+} from "./ask-browser-handoff-native.mjs";
+
+const NEVER = () => new Promise(() => {});
+const FAST = { captureMs: 20, recoverMs: 20, legMs: 60_000 };
+const BOOM = /boom/;
+const ONE_OF_ONE = /1 of 1 candidate blocks failed/;
+const ONE_OF_TWO = /1 of 2 candidate blocks failed/;
+const ONE_OF_TWO_NAMING_A = /1 of 2 candidate blocks failed:\n- a: boom/;
+const THREE_OF_THREE = /3 of 3 candidate blocks failed/;
+const DISK_FULL = /disk full/;
+
+/** A runner whose every collaborator is observable, in the order it was called. */
+function harness(overrides = {}) {
+	const trace = [];
+	const rows = {};
+	const lines = [];
+	const runner = createBlockRunner({
+		capture: async (name) => {
+			trace.push(`capture:${name}`);
+			return overrides.capture?.(name);
+		},
+		recover: async (options) => {
+			trace.push(`recover:${options.keep ? "keep" : "reset"}`);
+			return overrides.recover ? overrides.recover(options) : [];
+		},
+		record: (name, data) => {
+			trace.push(`record:${name}`);
+			overrides.record?.(name, data);
+			rows[name] = data;
+		},
+		log: (line) => lines.push(line),
+		deadlines: { ...FAST, ...overrides.deadlines },
+		...(overrides.now && { now: overrides.now }),
+	});
+	return { ...runner, trace, rows, lines };
+}
+
+test("every block passing records nothing and finish() is silent", async () => {
+	const t = harness();
+	await t.block("a", async () => {});
+	await t.block("b", () => {});
+	assert.equal(t.finish(), undefined);
+	assert.deepEqual(t.trace, [], "nothing captured, recovered or recorded");
+	assert.deepEqual(t.rows, {});
+	assert.deepEqual(t.failures, []);
+});
+
+test("a failing block is recorded, captured, recovered and named by finish()", async () => {
+	const t = harness();
+	let sawOptions;
+	const recovering = harness({
+		recover: (options) => {
+			sawOptions = options;
+			return [];
+		},
+	});
+	await recovering.block(
+		"x",
+		async () => {
+			throw new Error("boom");
+		},
+		{ keep: true, resync: "marker" },
+	);
+	assert.equal(sawOptions.keep, true, "the block's own options reach recovery");
+	assert.equal(sawOptions.resync, "marker");
+	assert.deepEqual(sawOptions.progress, { gaps: [], cancelled: false });
+
+	await t.block("a", async () => {});
+	await t.block(
+		"b",
+		async () => {
+			throw new Error("boom");
+		},
+		{ keep: true },
+	);
+	await t.block("c", async () => {
+		throw new Error("bang");
+	});
+	assert.deepEqual(t.trace, [
+		"record:block-failures",
+		"capture:b",
+		"recover:keep",
+		"record:block-failures",
+		"record:block-failures",
+		"capture:c",
+		"recover:reset",
+		"record:block-failures",
+	]);
+	assert.deepEqual(
+		t.failures.map((f) => [f.block, f.afterFailure, f.message]),
+		[
+			["b", false, "boom"],
+			["c", true, "bang"],
+		],
+	);
+	assert.match(t.failures[0].stack, BOOM);
+	assert.equal(t.rows["block-failures"], t.failures);
+	assert.throws(() => t.finish(), {
+		message:
+			"2 of 3 candidate blocks failed:\n- b: boom\n- c [after an earlier failure]: bang",
+	});
+});
+
+test("a capture or recovery that throws is contained and the leg still fails", async () => {
+	const t = harness({
+		capture: () => {
+			throw new Error("renderer gone");
+		},
+		recover: () => {
+			throw new Error("recovery exploded");
+		},
+	});
+	let later = false;
+	await t.block("a", async () => {
+		throw new Error("boom");
+	});
+	await t.block("b", async () => {
+		later = true;
+	});
+	assert.equal(later, true, "the next block still runs");
+	const [entry] = t.failures;
+	assert.equal(entry.diagnosticUnavailable, true);
+	assert.equal(entry.diagnosticTimeout, undefined, "a throw is not a timeout");
+	assert.deepEqual(entry.recoveryGap, [
+		{ step: "recover", message: "recovery exploded" },
+	]);
+	assert.deepEqual(t.rows["recovery-gap-a"], entry.recoveryGap);
+	assert.throws(() => t.finish(), {
+		message:
+			"1 of 2 candidate blocks failed:\n- a: boom [recovery gap: recover]",
+	});
+
+	// A collaborator that throws before it ever returns a promise is contained too.
+	const sync = createBlockRunner({
+		capture: () => {
+			throw new Error("sync capture");
+		},
+		recover: () => {
+			throw new Error("sync recover");
+		},
+		record: () => {},
+		deadlines: FAST,
+	});
+	await sync.block("s", () => {
+		throw new Error("sync body");
+	});
+	assert.equal(sync.failures[0].diagnosticUnavailable, true);
+	assert.throws(() => sync.finish(), ONE_OF_ONE);
+});
+
+test("a capture that hangs is abandoned after captureMs and the next block runs", async () => {
+	const t = harness({ capture: NEVER });
+	const started = Date.now();
+	await t.block("a", async () => {
+		throw new Error("boom");
+	});
+	const elapsed = Date.now() - started;
+	let later = false;
+	await t.block("b", async () => {
+		later = true;
+	});
+	assert.ok(elapsed < 2_000, `block() returned in ${elapsed} ms, not hung`);
+	assert.equal(later, true);
+	const [entry] = t.failures;
+	assert.equal(entry.diagnosticUnavailable, true);
+	assert.equal(entry.diagnosticTimeout, true);
+	assert.equal(
+		entry.recoveryGap,
+		undefined,
+		"recovery still ran and was clean",
+	);
+	assert.deepEqual(t.trace.slice(0, 3), [
+		"record:block-failures",
+		"capture:a",
+		"recover:reset",
+	]);
+	assert.throws(() => t.finish(), ONE_OF_TWO_NAMING_A);
+});
+
+test("a recovery that hangs is recorded as a gap, told to stop, and the next block runs", async () => {
+	let progress;
+	const t = harness({
+		recover: (options) => {
+			progress = options.progress;
+			options.progress.gaps.push({
+				step: "release-holds",
+				message: "mainEval failed",
+			});
+			return NEVER();
+		},
+	});
+	await t.block("a", async () => {
+		throw new Error("boom");
+	});
+	let later = false;
+	await t.block("b", async () => {
+		later = true;
+	});
+	assert.equal(later, true);
+	const expected = [
+		{ step: "release-holds", message: "mainEval failed" },
+		{ step: "recover", message: "exceeded 20 ms" },
+	];
+	assert.deepEqual(t.failures[0].recoveryGap, expected);
+	assert.deepEqual(t.rows["recovery-gap-a"], expected);
+	assert.equal(progress.cancelled, true, "an abandoned recovery is cancelled");
+	assert.throws(() => t.finish(), {
+		message:
+			"1 of 2 candidate blocks failed:\n- a: boom [recovery gap: release-holds, recover]",
+	});
+
+	// With nothing found yet the gap is exactly the deadline.
+	const bare = harness({ recover: NEVER });
+	await bare.block("a", async () => {
+		throw new Error("boom");
+	});
+	assert.deepEqual(bare.failures[0].recoveryGap, [
+		{ step: "recover", message: "exceeded 20 ms" },
+	]);
+});
+
+test("the late rejection of an abandoned capture or recovery is not an unhandled rejection", async () => {
+	const unhandled = [];
+	const listen = (reason) => unhandled.push(reason);
+	process.on("unhandledRejection", listen);
+	try {
+		const late = (message) => () =>
+			new Promise((_, reject) =>
+				setTimeout(() => reject(new Error(message)), 60),
+			);
+		const t = harness({
+			capture: late("late capture failure"),
+			recover: late("late recovery failure"),
+		});
+		await t.block("a", async () => {
+			throw new Error("boom");
+		});
+		// Both abandoned promises reject well after block() has returned.
+		await sleep(150);
+		assert.deepEqual(unhandled, [], "Node would end the leg on any of these");
+		assert.equal(t.failures[0].diagnosticTimeout, true);
+		assert.equal(t.failures[0].recoveryGap.at(-1).message, "exceeded 20 ms");
+	} finally {
+		process.off("unhandledRejection", listen);
+	}
+});
+
+test("an exhausted leg budget records the remaining blocks as skipped failures", async () => {
+	let clock = 1_000;
+	const t = harness({
+		now: () => clock,
+		deadlines: { legMs: 100 },
+	});
+	const ran = [];
+	await t.block("slow", async () => {
+		ran.push("slow");
+		clock += 100; // exactly legMs: the budget is "more than", not "at least"
+	});
+	await t.block("edge", async () => {
+		ran.push("edge");
+		clock += 1;
+	});
+	await t.block("late", async () => {
+		ran.push("late");
+	});
+	await t.block("later", async () => {
+		ran.push("later");
+	});
+	assert.deepEqual(ran, ["slow", "edge"], "skipped bodies never run");
+	assert.deepEqual(t.failures, [
+		{
+			block: "late",
+			skipped: true,
+			message: "skipped: leg time budget of 100 ms exhausted before this block",
+			stack: "",
+			afterFailure: true,
+		},
+		{
+			block: "later",
+			skipped: true,
+			message: "skipped: leg time budget of 100 ms exhausted before this block",
+			stack: "",
+			afterFailure: true,
+		},
+	]);
+	assert.deepEqual(
+		t.trace,
+		["record:block-failures", "record:block-failures"],
+		"a skipped block is recorded but never captured or recovered",
+	);
+	assert.throws(() => t.finish(), {
+		message: [
+			"2 of 4 candidate blocks failed:",
+			"- late [skipped]: leg time budget of 100 ms exhausted before this block",
+			"- later [skipped]: leg time budget of 100 ms exhausted before this block",
+		].join("\n"),
+	});
+});
+
+test("non-Error throws are recorded, not lost", async () => {
+	const t = harness();
+	await t.block("string", async () => {
+		throw "plain string";
+	});
+	await t.block("null", async () => {
+		throw null;
+	});
+	await t.block("number", async () => {
+		throw 7;
+	});
+	assert.deepEqual(
+		t.failures.map((f) => [f.block, f.message, f.stack]),
+		[
+			["string", "plain string", "plain string"],
+			["null", "null", "null"],
+			["number", "7", "7"],
+		],
+	);
+	assert.throws(() => t.finish(), THREE_OF_THREE);
+});
+
+test("a record() that throws propagates: results that cannot be persisted must not pass", async () => {
+	const t = harness({
+		record: () => {
+			throw new Error("disk full");
+		},
+	});
+	await assert.rejects(
+		t.block("a", async () => {
+			throw new Error("boom");
+		}),
+		DISK_FULL,
+	);
+	// Passing blocks never touch record(), so a full disk cannot fail them.
+	await t.block("b", async () => {});
+});
+
+test("heartbeat lines show progress, outcome and timing, and never fail the proof", async () => {
+	let clock = 0;
+	const t = harness({ now: () => clock, deadlines: { legMs: 10_000 } });
+	await t.block("fine", async () => {
+		clock += 7;
+	});
+	await t.block("broken", async () => {
+		clock += 3;
+		throw new Error(`first line ${"x".repeat(400)}\nsecond line`);
+	});
+	clock += 20_000;
+	await t.block("skipped", async () => {});
+	assert.deepEqual(t.lines.slice(0, 4), [
+		"[ask-handoff] block fine start",
+		"[ask-handoff] block fine ok 7ms",
+		"[ask-handoff] block broken start",
+		`[ask-handoff] block broken FAILED 3ms: first line ${"x".repeat(200 - "first line ".length)}`,
+	]);
+	assert.equal(
+		t.lines.at(-1),
+		"[ask-handoff] block skipped skipped: leg time budget of 10000 ms exhausted",
+	);
+
+	// Timeouts are visible in the log too.
+	const stuck = harness({ capture: NEVER, recover: NEVER });
+	await stuck.block("hung", async () => {
+		throw new Error("boom");
+	});
+	assert.ok(
+		stuck.lines.includes("[ask-handoff] block hung diagnostics exceeded 20 ms"),
+	);
+	assert.ok(
+		stuck.lines.includes("[ask-handoff] block hung recovery exceeded 20 ms"),
+	);
+
+	// A log sink that throws loses a heartbeat, not the proof.
+	const broken = createBlockRunner({
+		capture: async () => {},
+		recover: async () => [],
+		record: () => {},
+		log: () => {
+			throw new Error("EPIPE");
+		},
+		deadlines: FAST,
+	});
+	await broken.block("a", async () => {});
+	await broken.block("b", async () => {
+		throw new Error("boom");
+	});
+	assert.throws(() => broken.finish(), ONE_OF_TWO);
+});
+
+test("the defaults are usable and leave no timer behind", async () => {
+	const timers = () =>
+		process.getActiveResourcesInfo().filter((kind) => kind === "Timeout")
+			.length;
+	const before = timers();
+	const t = createBlockRunner({
+		capture: async () => {},
+		recover: async () => [],
+		record: () => {},
+	});
+	await t.block("a", async () => {
+		throw new Error("boom");
+	});
+	await t.block("b", async () => {});
+	assert.equal(
+		timers(),
+		before,
+		"the 45 s and 90 s deadline timers are cleared",
+	);
+	assert.equal(t.failures.length, 1);
+	assert.throws(() => t.finish(), ONE_OF_TWO);
+});
+
+test("describeBlockFailures reads a multi-line assertion, caps its length and marks skips", () => {
+	const message = [
+		"The expression evaluated to a falsy value:",
+		"",
+		"  assert(",
+		"    (await dom()).besideAsk",
+		"  )",
+		"",
+	].join("\n");
+	assert.equal(
+		describeBlockFailures(
+			[
+				{ block: "fresh-layout", message, afterFailure: false },
+				{
+					block: "plain",
+					message: "no colon here\nsecond line",
+					afterFailure: true,
+					recoveryGap: [{ step: "owner-chat" }, { step: "recover" }],
+				},
+				{
+					block: "late",
+					skipped: true,
+					message:
+						"skipped: leg time budget of 5 ms exhausted before this block",
+					afterFailure: true,
+				},
+			],
+			9,
+		),
+		[
+			"3 of 9 candidate blocks failed:",
+			"- fresh-layout: The expression evaluated to a falsy value: assert( (await dom()).besideAsk )",
+			"- plain [after an earlier failure]: no colon here [recovery gap: owner-chat, recover]",
+			"- late [skipped]: leg time budget of 5 ms exhausted before this block",
+		].join("\n"),
+	);
+	const long = describeBlockFailures(
+		[{ block: "x", message: `head:\n${"y".repeat(500)}` }],
+		1,
+	).split("\n")[1];
+	assert.equal(long.length, "- x: ".length + 240);
+	assert.ok(long.endsWith("..."));
+});
