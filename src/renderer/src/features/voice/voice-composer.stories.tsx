@@ -5,6 +5,7 @@ import { useLayoutEffect, useState } from "react";
 import type { Message } from "../chat/types/message";
 import "../chat/components/story-electron-shim";
 import { useVoiceSwitchStore } from "./use-voice-switch";
+import { useVoiceOutputStore } from "./voice-output-store";
 import { useVoiceStore } from "./voice-store";
 
 /*
@@ -155,12 +156,15 @@ function VoiceBand({
 	scenario,
 	history,
 	pace = false,
+	volume = 100,
 }: {
 	width: number;
 	scenario: Scenario;
 	history: boolean;
 	/** Answer the speech surface and the pace row, so the controls show speed. */
 	pace?: boolean;
+	/** The person's saved voice level; 0 shows the silent cue on the trigger. */
+	volume?: number;
 }) {
 	const [ready, setReady] = useState(false);
 	useLayoutEffect(() => {
@@ -191,10 +195,12 @@ function VoiceBand({
 						: { status: 200, body: { result: {} } }) as never;
 		}
 		useVoiceSwitchStore.setState({ enabled: true });
+		useVoiceOutputStore.setState({ volume });
 		useVoiceStore.setState({ story: [], lastSpoken: null, lastTake: null });
 		seed(scenario);
 		setReady(true);
 		return () => {
+			useVoiceOutputStore.setState({ volume: 100 });
 			if (window.api?.desktop && previous)
 				window.api.desktop.request = previous;
 			useVoiceStore.setState({
@@ -207,7 +213,7 @@ function VoiceBand({
 			});
 			useVoiceSwitchStore.setState({ enabled: false });
 		};
-	}, [scenario, pace]);
+	}, [scenario, pace, volume]);
 	return (
 		<div className="flex items-start bg-canvas p-6" data-story-ready={ready}>
 			<div className="@container/chatcol min-w-0" style={{ width }}>
@@ -372,6 +378,19 @@ export const ControlsClosed: Story = {
 export const ControlsOpen: Story = {
 	render: () => (
 		<VoiceBand width={900} scenario="working" history={false} pace />
+	),
+	play: ({ canvasElement }) => expectControlsOpen(canvasElement),
+};
+/** Volume 0: the trigger carries the muted icon and names it. */
+export const ControlsSilent: Story = {
+	render: () => (
+		<VoiceBand width={900} scenario="working" history={false} pace volume={0} />
+	),
+	play: ({ canvasElement }) => expectBandInsideCard(canvasElement, false),
+};
+export const ControlsSilentOpen: Story = {
+	render: () => (
+		<VoiceBand width={900} scenario="working" history={false} pace volume={0} />
 	),
 	play: ({ canvasElement }) => expectControlsOpen(canvasElement),
 };

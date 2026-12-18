@@ -15,6 +15,9 @@ afterwards). Themes are the URL's `args=theme:localOperatorLight` /
 | `after-controls-open-wide-light.png` | `ControlsOpen` | The panel: Speed choices (saved speed selected and focused), Volume slider, "More voice settings", Reset. |
 | `after-controls-open-wide-dark.png` | `ControlsOpen`, dark | Same in the dark theme. |
 | `after-controls-open-narrow-light.png` | `NarrowControlsOpen` | The panel at the 393 px dock; it is clamped to the window. |
+| `after-strip-volume0-wide-light.png` | `ControlsSilent` | Volume saved at 0: the trigger shows a muted icon in the warning colour beside the speed. Its accessible name also says the volume is off. |
+| `after-controls-open-volume0-wide-light.png` | `ControlsSilentOpen` | The panel at volume 0 (slider at the left end, `0%`). |
+| `before-settings-speech-light.png` | `Settings/Speech` - `RadientPass` | Settings > Speech as `origin/main` draws it: no Voice volume row. |
 | `after-settings-volume-light.png` | `Settings/Speech` - `WithVoiceVolume` | The new "Voice volume" row under Session voice. Speed is the existing Pace row further down. |
 
 Not shown: the sound itself (Storybook has no voice page), so the volume's effect
