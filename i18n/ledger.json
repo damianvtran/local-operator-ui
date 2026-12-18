@@ -16084,31 +16084,31 @@
 		{
 			"locale": "es",
 			"namespace": "ui.plugins",
-			"source_sha256": "f626ea432f4d2359b521834e157a89de2ca269e82058ea62bbab6176e3c42ee5",
-			"target_sha256": "dc2e3cfdf26528234c77326481628129282df934c19857a585db44b471ab6dd9",
+			"source_sha256": "beb894f65a978ffeafead612e6a208d6d49d4399fa0fd14089b8d1a50fe234f7",
+			"target_sha256": "8bd49ef69487de0c5383c504507cc6b9a5dc2f5929db4688afce2e1381683250",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "Gemini 4 Neon",
-				"date": "2026-12-13",
-				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-layout-63e1bef38f6a-manifest.json."
+				"model": "openrouter/mistralai/mistral-5-flash",
+				"date": "2026-12-17",
+				"note": "54cd6894aabe: i18n/receipts/generative-provider-login-translator-es-ui.plugins-54cd6894aabe.json"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "Gemini 4 Neon",
-					"date": "2026-12-13",
+					"model": "anthropic/claude-sonnet-5-5",
+					"date": "2026-12-18",
 					"result": "clean",
-					"instance": "63e1bef38f6a-plugins-es",
+					"instance": "534cbd904618-provider-login-es-plugins",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/63e1bef38f6a-plugins-es.json",
-					"receipt_sha256": "3c2b91b4f8de7fe2e825bc96c273c2885afa0b5905ec5c9b53bcf181ebe58936",
-					"scope": "Source-only audit of ui.plugins.microsoft_note and ui.plugins.gcloud_setup_with_chief; 44 prior keys retained byte-identical.",
-					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-layout-63e1bef38f6a-manifest.json."
+					"receipt": "i18n/receipts/534cbd904618-provider-login-es-plugins.json",
+					"receipt_sha256": "c8e45d087e92901ce0e750271df9ef30fbcfc2a3f980cd77efee57f61c2a5b22",
+					"scope": "Scope: 6d680ad11e0a88bb8ff82a21f077886336b8e0fa..3c77c7a24657f7380f5c44997873fd2d33236d52; independent 1-key delta audit of es/ui.plugins (ui.plugins.install_and_sign_in); 46 prior keys byte-identical to base; English context and translator receipt verified.",
+					"note": "Clean: 1 key, 0 findings. Install-then-sign-in meaning, register, neighbour/card wording, ICU/NFC and receipt hashes passed. Rendered fit remains with designer/QA."
 				}
 			],
 			"status": "audited",
@@ -16287,6 +16287,30 @@
 							"receipt_sha256": "145397eaafad7d44031581ba66d1d3b78e32cfee76ae30feb4343700d8807bff",
 							"scope": "Source-only audit of ui.plugins.setup_with_chief; prior keys retained. No rendering or authorization claim.",
 							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "f626ea432f4d2359b521834e157a89de2ca269e82058ea62bbab6176e3c42ee5",
+					"target_sha256": "dc2e3cfdf26528234c77326481628129282df934c19857a585db44b471ab6dd9",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini 4 Neon",
+							"date": "2026-12-13",
+							"result": "clean",
+							"instance": "63e1bef38f6a-plugins-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/63e1bef38f6a-plugins-es.json",
+							"receipt_sha256": "3c2b91b4f8de7fe2e825bc96c273c2885afa0b5905ec5c9b53bcf181ebe58936",
+							"scope": "Source-only audit of ui.plugins.microsoft_note and ui.plugins.gcloud_setup_with_chief; 44 prior keys retained byte-identical.",
+							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-layout-63e1bef38f6a-manifest.json."
 						}
 					],
 					"status": "audited"
@@ -39043,31 +39067,31 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.plugins",
-			"source_sha256": "f626ea432f4d2359b521834e157a89de2ca269e82058ea62bbab6176e3c42ee5",
-			"target_sha256": "004c3f656a26b5d5947af6a3cbc666db5e5b4fa3be602bd5c3f1cc15a58acc9a",
+			"source_sha256": "beb894f65a978ffeafead612e6a208d6d49d4399fa0fd14089b8d1a50fe234f7",
+			"target_sha256": "9737a0ccda153cf1fb2d5bddac5c1fce404a7902aacd0b5ddf3b5f4b20fa6518",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "Gemini 4 Neon",
-				"date": "2026-12-13",
-				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-layout-63e1bef38f6a-manifest.json."
+				"model": "openrouter/mistralai/mistral-5-flash",
+				"date": "2026-12-17",
+				"note": "54cd6894aabe: i18n/receipts/generative-provider-login-translator-fr-ui.plugins-54cd6894aabe.json"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "Gemini 4 Neon",
-					"date": "2026-12-13",
+					"model": "anthropic/claude-sonnet-5-5",
+					"date": "2026-12-18",
 					"result": "clean",
-					"instance": "63e1bef38f6a-plugins-fr",
+					"instance": "534cbd904618-provider-login-fr-plugins",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/63e1bef38f6a-plugins-fr.json",
-					"receipt_sha256": "4980613b9b5c6f242a6006a0a9d668cf30813bdea60b1014b0588fed9ff8f870",
-					"scope": "Source-only audit of ui.plugins.microsoft_note and ui.plugins.gcloud_setup_with_chief; 44 prior keys retained byte-identical.",
-					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-layout-63e1bef38f6a-manifest.json."
+					"receipt": "i18n/receipts/534cbd904618-provider-login-fr-plugins.json",
+					"receipt_sha256": "cab6783431d94098c984aa7ac1f21deeed07191650452a8ce9256c1ef649075d",
+					"scope": "Scope: 6d680ad11e0a88bb8ff82a21f077886336b8e0fa..3c77c7a24657f7380f5c44997873fd2d33236d52; independent 1-key delta audit of fr/ui.plugins (ui.plugins.install_and_sign_in); 46 prior keys byte-identical to base; English context and translator receipt verified.",
+					"note": "Clean: 1 key, 0 findings. Install-then-sign-in meaning, register, neighbour/card wording, ICU/NFC and receipt hashes passed. Rendered fit remains with designer/QA."
 				}
 			],
 			"status": "audited",
@@ -39246,6 +39270,30 @@
 							"receipt_sha256": "ab2db85e5c7e7bdc9b00cbc7de57c5678d5d9ac32c55d0e3400cd0cbe59c049f",
 							"scope": "Source-only audit of ui.plugins.setup_with_chief; prior keys retained. No rendering or authorization claim.",
 							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "f626ea432f4d2359b521834e157a89de2ca269e82058ea62bbab6176e3c42ee5",
+					"target_sha256": "004c3f656a26b5d5947af6a3cbc666db5e5b4fa3be602bd5c3f1cc15a58acc9a",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini 4 Neon",
+							"date": "2026-12-13",
+							"result": "clean",
+							"instance": "63e1bef38f6a-plugins-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/63e1bef38f6a-plugins-fr.json",
+							"receipt_sha256": "4980613b9b5c6f242a6006a0a9d668cf30813bdea60b1014b0588fed9ff8f870",
+							"scope": "Source-only audit of ui.plugins.microsoft_note and ui.plugins.gcloud_setup_with_chief; 44 prior keys retained byte-identical.",
+							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-layout-63e1bef38f6a-manifest.json."
 						}
 					],
 					"status": "audited"
@@ -62052,31 +62100,31 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.plugins",
-			"source_sha256": "f626ea432f4d2359b521834e157a89de2ca269e82058ea62bbab6176e3c42ee5",
-			"target_sha256": "15545fb6c8f863b47c6f2b756a3460a6affea6ff81d6fea9c2c8142a56924fee",
+			"source_sha256": "beb894f65a978ffeafead612e6a208d6d49d4399fa0fd14089b8d1a50fe234f7",
+			"target_sha256": "da11e7a25b8a7704c532b439fc961b825dacb4cd3f54e71db6742e0929953de4",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "Gemini 4 Neon",
-				"date": "2026-12-13",
-				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-layout-63e1bef38f6a-manifest.json."
+				"model": "openrouter/mistralai/mistral-5-flash",
+				"date": "2026-12-17",
+				"note": "54cd6894aabe: i18n/receipts/generative-provider-login-translator-hi-ui.plugins-54cd6894aabe.json"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "Gemini 4 Neon",
-					"date": "2026-12-13",
+					"model": "anthropic/claude-sonnet-5-5",
+					"date": "2026-12-18",
 					"result": "clean",
-					"instance": "63e1bef38f6a-plugins-hi",
+					"instance": "534cbd904618-provider-login-hi-plugins",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/63e1bef38f6a-plugins-hi.json",
-					"receipt_sha256": "96adaac7577d0aaf343bacf265ce4f0f224e76c65a170e4f5a3f3d9ff6a91f9f",
-					"scope": "Source-only audit of ui.plugins.microsoft_note and ui.plugins.gcloud_setup_with_chief; 44 prior keys retained byte-identical.",
-					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-layout-63e1bef38f6a-manifest.json."
+					"receipt": "i18n/receipts/534cbd904618-provider-login-hi-plugins.json",
+					"receipt_sha256": "c7303a392ceb49a7e67c3bce4a482737ae338438e39a32b1cbff99c2f7b44fb8",
+					"scope": "Scope: 6d680ad11e0a88bb8ff82a21f077886336b8e0fa..3c77c7a24657f7380f5c44997873fd2d33236d52; independent 1-key delta audit of hi/ui.plugins (ui.plugins.install_and_sign_in); 46 prior keys byte-identical to base; English context and translator receipt verified.",
+					"note": "Clean: 1 key, 0 findings. Install-then-sign-in meaning, register, neighbour/card wording, ICU/NFC and receipt hashes passed. Rendered fit remains with designer/QA."
 				}
 			],
 			"status": "audited",
@@ -62231,6 +62279,30 @@
 							"receipt_sha256": "bf6622eeea73d8c818c4a16a1f652f3a503dbde23b55c7ad0c8aac93c46dce29",
 							"scope": "Source-only audit of ui.plugins.setup_with_chief; prior keys retained. No rendering or authorization claim.",
 							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "f626ea432f4d2359b521834e157a89de2ca269e82058ea62bbab6176e3c42ee5",
+					"target_sha256": "15545fb6c8f863b47c6f2b756a3460a6affea6ff81d6fea9c2c8142a56924fee",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini 4 Neon",
+							"date": "2026-12-13",
+							"result": "clean",
+							"instance": "63e1bef38f6a-plugins-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/63e1bef38f6a-plugins-hi.json",
+							"receipt_sha256": "96adaac7577d0aaf343bacf265ce4f0f224e76c65a170e4f5a3f3d9ff6a91f9f",
+							"scope": "Source-only audit of ui.plugins.microsoft_note and ui.plugins.gcloud_setup_with_chief; 44 prior keys retained byte-identical.",
+							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-layout-63e1bef38f6a-manifest.json."
 						}
 					],
 					"status": "audited"
@@ -84648,31 +84720,31 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.plugins",
-			"source_sha256": "f626ea432f4d2359b521834e157a89de2ca269e82058ea62bbab6176e3c42ee5",
-			"target_sha256": "9c331764ae922dd08dc002dc99a37cbf4ac93afc1409d96c16bdad6520feb6d1",
+			"source_sha256": "beb894f65a978ffeafead612e6a208d6d49d4399fa0fd14089b8d1a50fe234f7",
+			"target_sha256": "d6e78b3abfba676cf9af94c7ec810ad4ab58f69ea52783ced465fca0336aad67",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "Gemini 4 Neon",
-				"date": "2026-12-13",
-				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-layout-63e1bef38f6a-manifest.json."
+				"model": "openrouter/mistralai/mistral-5-flash",
+				"date": "2026-12-17",
+				"note": "54cd6894aabe: i18n/receipts/generative-provider-login-translator-ru-ui.plugins-54cd6894aabe.json"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "Gemini 4 Neon",
-					"date": "2026-12-13",
+					"model": "anthropic/claude-sonnet-5-5",
+					"date": "2026-12-18",
 					"result": "clean",
-					"instance": "63e1bef38f6a-plugins-ru",
+					"instance": "534cbd904618-provider-login-ru-plugins",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/63e1bef38f6a-plugins-ru.json",
-					"receipt_sha256": "813e92418d8900f3cb25c3e2d9dcee9747c58eea33a12cecbd64a6bbf1caa604",
-					"scope": "Source-only audit of ui.plugins.microsoft_note and ui.plugins.gcloud_setup_with_chief; 44 prior keys retained byte-identical.",
-					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-layout-63e1bef38f6a-manifest.json."
+					"receipt": "i18n/receipts/534cbd904618-provider-login-ru-plugins.json",
+					"receipt_sha256": "10e2acc6aa8cce57b0b9c7593d86fb6069fc87b381a12acd13faffb124358b34",
+					"scope": "Scope: 6d680ad11e0a88bb8ff82a21f077886336b8e0fa..3c77c7a24657f7380f5c44997873fd2d33236d52; independent 1-key delta audit of ru/ui.plugins (ui.plugins.install_and_sign_in); 46 prior keys byte-identical to base; English context and translator receipt verified.",
+					"note": "Clean: 1 key, 0 findings. Install-then-sign-in meaning, register, neighbour/card wording, ICU/NFC and receipt hashes passed. Rendered fit remains with designer/QA."
 				}
 			],
 			"status": "audited",
@@ -84851,6 +84923,30 @@
 							"receipt_sha256": "79b5c3414845bf45039b38c62932b96d72b8d5272caa13c5b69552fc4fc28f50",
 							"scope": "Source-only audit of ui.plugins.setup_with_chief; prior keys retained. No rendering or authorization claim.",
 							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "f626ea432f4d2359b521834e157a89de2ca269e82058ea62bbab6176e3c42ee5",
+					"target_sha256": "9c331764ae922dd08dc002dc99a37cbf4ac93afc1409d96c16bdad6520feb6d1",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini 4 Neon",
+							"date": "2026-12-13",
+							"result": "clean",
+							"instance": "63e1bef38f6a-plugins-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/63e1bef38f6a-plugins-ru.json",
+							"receipt_sha256": "813e92418d8900f3cb25c3e2d9dcee9747c58eea33a12cecbd64a6bbf1caa604",
+							"scope": "Source-only audit of ui.plugins.microsoft_note and ui.plugins.gcloud_setup_with_chief; 44 prior keys retained byte-identical.",
+							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-layout-63e1bef38f6a-manifest.json."
 						}
 					],
 					"status": "audited"
@@ -107446,31 +107542,31 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.plugins",
-			"source_sha256": "f626ea432f4d2359b521834e157a89de2ca269e82058ea62bbab6176e3c42ee5",
-			"target_sha256": "0f25cab7338a2669f586e799ca68fa75cc18f4d73657e821859e2ef3f2746050",
+			"source_sha256": "beb894f65a978ffeafead612e6a208d6d49d4399fa0fd14089b8d1a50fe234f7",
+			"target_sha256": "a52cc1feae5e17e77ea42ecd9b81530c0d73583c90fcbc273501c5ebfddf75e8",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "Gemini 4 Neon",
-				"date": "2026-12-13",
-				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-layout-63e1bef38f6a-manifest.json."
+				"model": "openrouter/mistralai/mistral-5-flash",
+				"date": "2026-12-17",
+				"note": "54cd6894aabe: i18n/receipts/generative-provider-login-translator-ur-ui.plugins-54cd6894aabe.json"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "Gemini 4 Neon",
-					"date": "2026-12-13",
+					"model": "anthropic/claude-sonnet-5-5",
+					"date": "2026-12-18",
 					"result": "clean",
-					"instance": "63e1bef38f6a-plugins-ur",
+					"instance": "534cbd904618-provider-login-ur-plugins",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/63e1bef38f6a-plugins-ur.json",
-					"receipt_sha256": "398328d4b57eec07875de8b75fdbd1c1bd59fcecae46b62189e949690e8254d8",
-					"scope": "Source-only audit of ui.plugins.microsoft_note and ui.plugins.gcloud_setup_with_chief; 44 prior keys retained byte-identical.",
-					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-layout-63e1bef38f6a-manifest.json."
+					"receipt": "i18n/receipts/534cbd904618-provider-login-ur-plugins.json",
+					"receipt_sha256": "6150eb4538400b292690df59c85e8e6f4b434b547ca4952ffa2058ebc6bd92e4",
+					"scope": "Scope: 6d680ad11e0a88bb8ff82a21f077886336b8e0fa..3c77c7a24657f7380f5c44997873fd2d33236d52; independent 1-key delta audit of ur/ui.plugins (ui.plugins.install_and_sign_in); 46 prior keys byte-identical to base; English context and translator receipt verified.",
+					"note": "Clean: 1 key, 0 findings. Install-then-sign-in meaning, register, neighbour/card wording, ICU/NFC and receipt hashes passed; RTL string-level checks passed (no bidi controls). Rendered RTL/fit remain with designer/QA."
 				}
 			],
 			"status": "audited",
@@ -107625,6 +107721,30 @@
 							"receipt_sha256": "573ba1301fa914eca18e287b631392128cfebfce4757eecec54ec012e62c9124",
 							"scope": "Source-only audit of ui.plugins.setup_with_chief; prior keys retained. No rendering or authorization claim.",
 							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "f626ea432f4d2359b521834e157a89de2ca269e82058ea62bbab6176e3c42ee5",
+					"target_sha256": "0f25cab7338a2669f586e799ca68fa75cc18f4d73657e821859e2ef3f2746050",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini 4 Neon",
+							"date": "2026-12-13",
+							"result": "clean",
+							"instance": "63e1bef38f6a-plugins-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/63e1bef38f6a-plugins-ur.json",
+							"receipt_sha256": "398328d4b57eec07875de8b75fdbd1c1bd59fcecae46b62189e949690e8254d8",
+							"scope": "Source-only audit of ui.plugins.microsoft_note and ui.plugins.gcloud_setup_with_chief; 44 prior keys retained byte-identical.",
+							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-layout-63e1bef38f6a-manifest.json."
 						}
 					],
 					"status": "audited"
@@ -130401,31 +130521,31 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.plugins",
-			"source_sha256": "f626ea432f4d2359b521834e157a89de2ca269e82058ea62bbab6176e3c42ee5",
-			"target_sha256": "26138234fac9afff970fd98226b7a053147070d6b300dcb99b0d61d6a3b89628",
+			"source_sha256": "beb894f65a978ffeafead612e6a208d6d49d4399fa0fd14089b8d1a50fe234f7",
+			"target_sha256": "44cba9ae01337045df280cacf8da4ef78e447f5bf65693a164d2f842f6ce257a",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "Gemini 4 Neon",
-				"date": "2026-12-13",
-				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-layout-63e1bef38f6a-manifest.json."
+				"model": "openrouter/mistralai/mistral-5-flash",
+				"date": "2026-12-17",
+				"note": "54cd6894aabe: i18n/receipts/generative-provider-login-translator-vi-ui.plugins-54cd6894aabe.json"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "Gemini 4 Neon",
-					"date": "2026-12-13",
+					"model": "anthropic/claude-sonnet-5-5",
+					"date": "2026-12-18",
 					"result": "clean",
-					"instance": "63e1bef38f6a-plugins-vi",
+					"instance": "534cbd904618-provider-login-vi-plugins",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/63e1bef38f6a-plugins-vi.json",
-					"receipt_sha256": "22919227a8e4fe53b89993b9cac8d0569787596ea668092bb7eef37ac7fea971",
-					"scope": "Source-only audit of ui.plugins.microsoft_note and ui.plugins.gcloud_setup_with_chief; 44 prior keys retained byte-identical.",
-					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-layout-63e1bef38f6a-manifest.json."
+					"receipt": "i18n/receipts/534cbd904618-provider-login-vi-plugins.json",
+					"receipt_sha256": "a25d2937e166df1ede4fed50b62ef922185bfd1030a78c6b88ddd2f91096b4c9",
+					"scope": "Scope: 6d680ad11e0a88bb8ff82a21f077886336b8e0fa..3c77c7a24657f7380f5c44997873fd2d33236d52; independent 1-key delta audit of vi/ui.plugins (ui.plugins.install_and_sign_in); 46 prior keys byte-identical to base; English context and translator receipt verified.",
+					"note": "Clean: 1 key, 0 findings. Install-then-sign-in meaning, register, neighbour/card wording, ICU/NFC and receipt hashes passed. Rendered fit remains with designer/QA."
 				}
 			],
 			"status": "audited",
@@ -130604,6 +130724,30 @@
 							"receipt_sha256": "ecf7bc2dead972d8d026c5467a44dc7a8ea6e8d990f9e32c4d82f96c388dabd7",
 							"scope": "Source-only audit of ui.plugins.setup_with_chief; prior keys retained. No rendering or authorization claim.",
 							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "f626ea432f4d2359b521834e157a89de2ca269e82058ea62bbab6176e3c42ee5",
+					"target_sha256": "26138234fac9afff970fd98226b7a053147070d6b300dcb99b0d61d6a3b89628",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini 4 Neon",
+							"date": "2026-12-13",
+							"result": "clean",
+							"instance": "63e1bef38f6a-plugins-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/63e1bef38f6a-plugins-vi.json",
+							"receipt_sha256": "22919227a8e4fe53b89993b9cac8d0569787596ea668092bb7eef37ac7fea971",
+							"scope": "Source-only audit of ui.plugins.microsoft_note and ui.plugins.gcloud_setup_with_chief; 44 prior keys retained byte-identical.",
+							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-layout-63e1bef38f6a-manifest.json."
 						}
 					],
 					"status": "audited"
@@ -153948,31 +154092,31 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.plugins",
-			"source_sha256": "f626ea432f4d2359b521834e157a89de2ca269e82058ea62bbab6176e3c42ee5",
-			"target_sha256": "d3208058c7ceba7766c2057f4dca16baf5e6896fd315f6df7650efd1f3d7c5fc",
+			"source_sha256": "beb894f65a978ffeafead612e6a208d6d49d4399fa0fd14089b8d1a50fe234f7",
+			"target_sha256": "e51819c3d45883865b554e3d620d8bda7231a9f23f2043ad827a4da4ffaa946c",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "Gemini 4 Neon",
-				"date": "2026-12-13",
-				"note": "Evidence map: i18n/audits/evidence/desktop-plugins-layout-63e1bef38f6a-manifest.json."
+				"model": "openrouter/mistralai/mistral-5-flash",
+				"date": "2026-12-17",
+				"note": "54cd6894aabe: i18n/receipts/generative-provider-login-translator-zh-CN-ui.plugins-54cd6894aabe.json"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "Gemini 4 Neon",
-					"date": "2026-12-13",
+					"model": "anthropic/claude-sonnet-5-5",
+					"date": "2026-12-18",
 					"result": "clean",
-					"instance": "63e1bef38f6a-plugins-zh-CN",
+					"instance": "534cbd904618-provider-login-zh-CN-plugins",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/63e1bef38f6a-plugins-zh-CN.json",
-					"receipt_sha256": "dcbcc0b3ee1488ef8a30bab2693c0ef447a1af40fecad412954c1c14393c8df3",
-					"scope": "Source-only audit of ui.plugins.microsoft_note and ui.plugins.gcloud_setup_with_chief; 44 prior keys retained byte-identical.",
-					"note": "Evidence map: i18n/audits/evidence/desktop-plugins-layout-63e1bef38f6a-manifest.json."
+					"receipt": "i18n/receipts/534cbd904618-provider-login-zh-CN-plugins.json",
+					"receipt_sha256": "9ac6e9cca95b8e1d6ffe3f92b663058a3f0792fb7c2144cce98a05431a20fda8",
+					"scope": "Scope: 6d680ad11e0a88bb8ff82a21f077886336b8e0fa..3c77c7a24657f7380f5c44997873fd2d33236d52; independent 1-key delta audit of zh-CN/ui.plugins (ui.plugins.install_and_sign_in); 46 prior keys byte-identical to base; English context and translator receipt verified.",
+					"note": "Clean: 1 key, 0 findings. Meaning, register, card wording, ICU/NFC and hashes passed. 2 pre-existing 请-rule observations (OOS-1/2) are out of scope and not counted; see receipt. Rendered fit remains with designer/QA."
 				}
 			],
 			"status": "audited",
@@ -154151,6 +154295,30 @@
 							"receipt_sha256": "4c664012f422f8c5c3c2510886310d430c75e1db59cc2052143d442b9e12928d",
 							"scope": "Source-only audit of ui.plugins.setup_with_chief; prior keys retained. No rendering or authorization claim.",
 							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-named-setup-c46112a3c6bf-manifest.json."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "f626ea432f4d2359b521834e157a89de2ca269e82058ea62bbab6176e3c42ee5",
+					"target_sha256": "d3208058c7ceba7766c2057f4dca16baf5e6896fd315f6df7650efd1f3d7c5fc",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "Gemini 4 Neon",
+							"date": "2026-12-13",
+							"result": "clean",
+							"instance": "63e1bef38f6a-plugins-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/63e1bef38f6a-plugins-zh-CN.json",
+							"receipt_sha256": "dcbcc0b3ee1488ef8a30bab2693c0ef447a1af40fecad412954c1c14393c8df3",
+							"scope": "Source-only audit of ui.plugins.microsoft_note and ui.plugins.gcloud_setup_with_chief; 44 prior keys retained byte-identical.",
+							"note": "Evidence map: i18n/audits/evidence/desktop-plugins-layout-63e1bef38f6a-manifest.json."
 						}
 					],
 					"status": "audited"
