@@ -202,10 +202,9 @@ export const GuardWorkFalsePositiveSection: FC<
 	onRetryRead,
 }) => {
 	useI18nLocale();
-	const idPrefix = useId();
-	const checkboxId = `${idPrefix}-fp-checkbox`;
-	const bodyId = `${idPrefix}-fp-body`;
-	const wordingId = `${idPrefix}-fp-wording`;
+	const checkboxId = useId();
+	const bodyId = useId();
+	const wordingId = useId();
 
 	// The tick belongs to ONE offer: a different (fresh) offer id reads as unchecked,
 	// so a refetch, a failed accept or a remount can never carry a consent forward.

@@ -1041,7 +1041,7 @@ test("Keep private asks with irreversible hint (Cancel focused) and marks sessio
 	);
 	assert.equal(
 		q('[data-testid="guard-session-status"]').textContent,
-		"Private session · Not shared",
+		"Private session · No further sharing from this session",
 	);
 	assert.equal(control.readOnly, false);
 	assert.equal(sent.filter((r) => r.op === "guard.sessions.private").length, 1);
@@ -1144,7 +1144,7 @@ test("reopened read-only Not shared and Queued banners render exact copy with Co
 	);
 	assert.equal(
 		q('[data-testid="guard-session-status"]').textContent,
-		"Read-only · Not shared",
+		"Read-only · No further sharing from this session",
 	);
 	assert.ok(q('[data-testid="guard-session-continue-new"]'));
 
