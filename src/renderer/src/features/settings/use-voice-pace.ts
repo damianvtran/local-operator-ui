@@ -93,15 +93,16 @@ export function useVoicePace(): VoicePace {
 	const write = useCallback(
 		async (request: () => Promise<unknown>, next: number) => {
 			const key = backendSettingsKeys.all;
+			let before: BackendSettings | undefined;
 			writesInFlight += 1;
-			// A refresh already on its way would answer with the OLD value and
-			// overwrite the one we are about to show.
-			await queryClient.cancelQueries({ queryKey: key });
-			const before = queryClient.getQueryData<BackendSettings>(key);
-			queryClient.setQueryData<BackendSettings | undefined>(key, (old) =>
-				withValue(old, PACE_SETTING_KEY, next),
-			);
 			try {
+				// A refresh already on its way would answer with the OLD value and
+				// overwrite the one we are about to show.
+				await queryClient.cancelQueries({ queryKey: key });
+				before = queryClient.getQueryData<BackendSettings>(key);
+				queryClient.setQueryData<BackendSettings | undefined>(key, (old) =>
+					withValue(old, PACE_SETTING_KEY, next),
+				);
 				await request();
 			} catch {
 				// The daemon refused: put the saved value back and say so. With

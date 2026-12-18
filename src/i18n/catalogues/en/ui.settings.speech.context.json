@@ -595,16 +595,19 @@
 	"ui.settings.speech.voice_volume.label": {
 		"role": "label of a slider row in Settings, Speech",
 		"tone": "short label",
+		"length": "One short row label. English is 12 characters.",
 		"note": "How loud the assistant's own voice is in hands-free voice. A setting of this app, not of the system."
 	},
 	"ui.settings.speech.voice_volume.description": {
 		"role": "description under the voice volume slider",
 		"tone": "plain, three short sentences",
+		"length": "Wrapping helper text under the slider, about three short sentences. English is 129 characters.",
 		"note": "Volume is stored on this machine only. The strip's silence button is a separate on/off that mutes whatever the level is."
 	},
 	"ui.settings.speech.voice_volume.valuetext": {
 		"role": "spoken value of the voice volume slider for screen readers",
 		"tone": "short phrase",
+		"length": "Short phrase read out by a screen reader as the slider moves. English is 17 characters.",
 		"note": "Read out as the slider moves.",
 		"placeholders": {
 			"percent": "Whole number from 0 to 100, already formatted."
