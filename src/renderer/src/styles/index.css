@@ -6892,14 +6892,10 @@ html[data-glass~="sidebar"] [data-workspace-header] {
 .lo-read-part[data-read="now"] {
 	color: var(--color-ink);
 	background-color: color-mix(in srgb, var(--color-accent) 12%, transparent);
-	text-shadow:
-		0.35px 0 0 currentColor,
-		-0.35px 0 0 currentColor;
+	text-shadow: 0.35px 0 0 currentColor, -0.35px 0 0 currentColor;
 }
 @media (prefers-reduced-motion: no-preference) {
 	.lo-read-part {
-		transition:
-			background-color 120ms ease,
-			color 120ms ease;
+		transition: background-color 120ms ease, color 120ms ease;
 	}
 }
