@@ -108,5 +108,16 @@
 	"ui.chat.voice.controls_volume_valuetext": "آواز کی سطح {percent} فیصد",
 	"ui.chat.voice.controls_volume_hint": "فوراً لاگو ہو جاتا ہے۔ اس کمپیوٹر پر یاد رکھا جاتا ہے۔",
 	"ui.chat.voice.controls_more": "آواز کی مزید ترتیبات",
-	"ui.chat.voice.controls_reset": "ری سیٹ کریں"
+	"ui.chat.voice.controls_reset": "ری سیٹ کریں",
+	"ui.chat.voice.summary_loading": "آڈیو تیار ہو رہی ہے…",
+	"ui.chat.voice.summary_error": "خلاصہ چلایا نہیں جا سکا",
+	"ui.chat.voice.play_summary_aria": "بلند آواز کے لیے خلاصہ چلائیں",
+	"ui.chat.voice.stop_summary_aria": "بلند آواز کے لیے خلاصہ روکیں",
+	"ui.chat.voice.setup_speech_link": "تقریر کی آواز سیٹ کریں",
+	"ui.chat.voice.speak_whole_reply": "پورا جواب بلند آواز میں پڑھیں",
+	"ui.chat.voice.live_playing": "خلاصہ چل رہا ہے",
+	"ui.chat.voice.live_done": "خلاصہ مکمل ہو گیا",
+	"ui.chat.voice.live_stopped": "روک دیا گیا",
+	"ui.chat.voice.summary_try_again": "دوبارہ کوشش کریں",
+	"ui.chat.voice.summary_stop": "روکیں"
 }
