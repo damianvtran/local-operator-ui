@@ -56,7 +56,8 @@ export type VoiceLockLiveStatusCue =
 	| "speech_detected"
 	| "verifying"
 	| "filtered_bystander"
-	| "insufficient_audio";
+	| "insufficient_audio"
+	| "reconnecting";
 
 export interface VoiceLockLiveSessionReadyEvent {
 	type: "session.ready";
