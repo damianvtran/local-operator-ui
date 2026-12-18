@@ -647,6 +647,12 @@ export function applyByokMessage(message: unknown): void {
 		}
 		return;
 	}
+	if (value.kind === "segment_start") {
+		const index = (value as { index?: unknown }).index;
+		if (typeof index === "number" && Number.isInteger(index))
+			store.setReadingIndex(sessionId, index);
+		return;
+	}
 	const requestId = (value as { requestId?: unknown }).requestId;
 	if (typeof requestId !== "string") return;
 	if (value.kind === "take_start") {
@@ -1270,6 +1276,17 @@ async function speakSource(
 		replay: options.replay === true,
 		at: restore.at,
 	});
+	// Where the audio is, for the card's reading highlight (a message only).
+	useVoiceStore.getState().setReading(
+		source.kind === "message" && (spoken.segments?.length ?? 0) > 1
+			? {
+					sessionId,
+					messageId: source.messageId,
+					segments: spoken.segments ?? [],
+					index: -1,
+				}
+			: null,
+	);
 	let answer: { spoken: boolean; reason?: string } | undefined;
 	try {
 		answer = await bridge()?.speak({ text: spoken.text, kind });

@@ -411,6 +411,13 @@ export class ByokVoice implements ByokVoicePort {
 				reply.started = true;
 				this.event("realtime.playback.started");
 			}
+			// Which part is playing, for the reading highlight; the renderer holds
+			// the words, main sends only the index.
+			this.send({
+				kind: "segment_start",
+				sessionId: reply.sessionId,
+				index: value.index,
+			});
 			reply.waiting.get(value.index)?.();
 			reply.waiting.delete(value.index);
 			return;

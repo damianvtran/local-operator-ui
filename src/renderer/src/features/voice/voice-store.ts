@@ -68,6 +68,14 @@ export type VoiceSpokenEntry = {
 /** How many messages' spoken records are kept; a window's recent turns. */
 export const VOICE_SPOKEN_KEPT = 24;
 
+/** See `VoiceStoreState.reading`. */
+export type ReadingPosition = {
+	sessionId: string;
+	messageId: string;
+	segments: readonly string[];
+	index: number;
+};
+
 /** One message waiting to be read aloud, in the conversation holding the slot. */
 export type VoiceQueueItem = { sessionId: string; messageId: string };
 
@@ -195,6 +203,15 @@ export type VoiceStoreState = {
 	 */
 	speakRequest: { sessionId: string; messageId: string; at: number } | null;
 	/**
+	 * WHERE THE READ-ALOUD IS, for the reading highlight: the message now being
+	 * spoken, the server's pieces of its spoken text, and the piece the page
+	 * reported started (-1 before the first). Only the BYOK page reports pieces;
+	 * with no report `index` stays -1 and nothing is highlighted. The card draws
+	 * from it only while the rig says that message is playing, so a stale value
+	 * left after the audio ended draws nothing.
+	 */
+	reading: ReadingPosition | null;
+	/**
 	 * Messages waiting to be read aloud, oldest first. A summary read in series
 	 * is queued behind the one playing instead of replacing it; every clear
 	 * (typed reply, the person talking, pause, mute, a slot move, rig loss) drops
@@ -276,6 +293,10 @@ type VoiceStoreActions = {
 	) => void;
 	setActivity: (activity: VoiceActivity | null) => void;
 	setLastSpoken: (spoken: SpokenInput) => void;
+	/** Start (or clear) the reading position for the message about to be spoken. */
+	setReading: (reading: ReadingPosition | null) => void;
+	/** The page started piece `index` of the reply it is playing for `sessionId`. */
+	setReadingIndex: (sessionId: string, index: number) => void;
 	/** Open or close the in-flight speak request; see `speakRequest`. */
 	setSpeakRequest: (
 		request: { sessionId: string; messageId: string; at: number } | null,
@@ -447,6 +468,7 @@ export const useVoiceStore = create<VoiceStoreState & VoiceStoreActions>(
 		spoken: {},
 		reveal: null,
 		speakRequest: null,
+		reading: null,
 		queue: [],
 		run: null,
 		playing: null,
@@ -593,6 +615,13 @@ export const useVoiceStore = create<VoiceStoreState & VoiceStoreActions>(
 			});
 		},
 		setSpeakRequest: (speakRequest) => set({ speakRequest }),
+		setReading: (reading) => set({ reading }),
+		setReadingIndex: (sessionId, index) =>
+			set((state) =>
+				state.reading?.sessionId === sessionId && state.reading.index !== index
+					? { reading: { ...state.reading, index } }
+					: {},
+			),
 		setPlaying: (playing) => set({ playing }),
 		enqueue: (item) =>
 			set((state) => {

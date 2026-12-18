@@ -233,6 +233,9 @@ globalThis.__desktopResult = async (req) => {
 		full_text: `T:${key}`,
 		spoken_source: "summary",
 		truncated: false,
+		...(globalThis.__segments?.[key]
+			? { segments: globalThis.__segments[key] }
+			: {}),
 	};
 };
 
@@ -264,6 +267,7 @@ const reset = () => {
 	cancelCalls = 0;
 	silenced = 0;
 	played = new Set();
+	globalThis.__segments = {};
 	useVoiceStore.setState({
 		active: { session_id: S, enabled_at: 1 },
 		rig: status,
@@ -271,6 +275,7 @@ const reset = () => {
 		lastSpoken: null,
 		spoken: {},
 		speakRequest: null,
+		reading: null,
 		queue: [],
 		run: null,
 		playing: null,
@@ -729,4 +734,52 @@ test("a speech press in the holder's chat is a barge-in: voice stops and the que
 	bargeInVoiceFor(S);
 	await flush();
 	assert.equal(cancelCalls, 1);
+});
+
+test("the reading position: the server's pieces are kept for the message being spoken, and the page's segment_start moves the index", async () => {
+	reset();
+	globalThis.__segments = { r1: ["One. ", "Two. ", "Three."], r2: ["Only."] };
+	await __x.readAloud(S, "r1");
+	await flush();
+	assert.deepEqual(state().reading, {
+		sessionId: S,
+		messageId: "r1",
+		segments: ["One. ", "Two. ", "Three."],
+		index: -1,
+	});
+	byok({ kind: "segment_start", sessionId: S, index: 0 });
+	assert.equal(state().reading.index, 0);
+	byok({ kind: "segment_start", sessionId: S, index: 2 });
+	assert.equal(state().reading.index, 2);
+	// Another conversation's report, a bad index: ignored.
+	byok({ kind: "segment_start", sessionId: "someone-else", index: 1 });
+	byok({ kind: "segment_start", sessionId: S, index: "1" });
+	byok({ kind: "segment_start", sessionId: S, index: 0.5 });
+	assert.equal(state().reading.index, 2);
+	started();
+	await wait();
+	ended();
+	await wait();
+	// The next message brings its own position; one piece has nothing to move
+	// between, so it keeps none.
+	await __x.readAloud(S, "r2");
+	await flush();
+	assert.equal(state().reading, null);
+	started();
+	await wait();
+	ended();
+	await wait();
+});
+
+test("a server that sends no pieces leaves no reading position (nothing is highlighted)", async () => {
+	reset();
+	await __x.readAloud(S, "n1");
+	await flush();
+	assert.equal(state().reading, null);
+	byok({ kind: "segment_start", sessionId: S, index: 1 });
+	assert.equal(state().reading, null);
+	started();
+	await wait();
+	ended();
+	await wait();
 });

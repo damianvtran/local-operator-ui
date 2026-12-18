@@ -1039,6 +1039,40 @@ test("SPEAK: progress for any other reply is ignored", async () => {
 	assert.deepEqual(r.events(), []);
 });
 
+test("SPEAK: each segment's start is told to the renderer as its index (the reading highlight), and only for the reply speaking", async () => {
+	const r = byokRig();
+	r.on();
+	await settle();
+	r.byok.speak(ENTRY(3));
+	await settle();
+	const { replyId } = r.played()[0].id;
+	const told = () => r.byokMessages().filter((m) => m.kind === "segment_start");
+	assert.deepEqual(told(), [], "nothing before the page reports one");
+	r.byok.onProgress({ kind: "segment_start", replyId, index: 0 });
+	await settle();
+	r.byok.onProgress({ kind: "segment_start", replyId, index: 1 });
+	await settle();
+	assert.deepEqual(told(), [
+		{ kind: "segment_start", sessionId: SESSION, index: 0 },
+		{ kind: "segment_start", sessionId: SESSION, index: 1 },
+	]);
+	// Another reply's report, a negative or fractional index: not told.
+	r.byok.onProgress({
+		kind: "segment_start",
+		replyId: "someone-else",
+		index: 2,
+	});
+	r.byok.onProgress({ kind: "segment_start", replyId, index: -1 });
+	r.byok.onProgress({ kind: "segment_start", replyId, index: 1.5 });
+	assert.equal(told().length, 2);
+	// No words cross: the message carries an index and the session only.
+	assert.deepEqual(Object.keys(told()[0]).sort(), [
+		"index",
+		"kind",
+		"sessionId",
+	]);
+});
+
 test("BARGE-IN: speech_start mid-reply stops the page, fetches nothing more and reports the playback cancelled", async () => {
 	const r = byokRig();
 	r.on();
