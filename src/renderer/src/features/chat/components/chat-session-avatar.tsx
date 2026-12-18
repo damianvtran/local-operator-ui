@@ -29,7 +29,9 @@
  * exactly the cell main drew, so every row that has no picture is byte-identical.
  * No chat surface draws an empty-picture mark (operator, 2026-11-04): a
  * conversation list repeats the row dozens of times, and the place to set a
- * picture is the agent editor. A digest
+ * picture is the agent editor. (The one exception is the reader's own switch,
+ * Settings > Appearance > Sidebar > "Picture for every agent": off, this rule
+ * holds exactly.) A digest
  * whose bytes FAIL draws the same no-picture row (`PicturedSessionAvatar`), so
  * failed and absent cannot disagree here either.
  *
@@ -89,22 +91,67 @@ export const SESSION_MARK_BOX = "size-4";
  * so local and remote titles align flush left with zero placeholder box.
  * Status now lives in the right-aligned trailing slot (`ChatSessionStatus`).
  */
-export function ChatSessionPicture({ row }: { row: CanonicalSessionRow }) {
+export function ChatSessionPicture({
+	row,
+	always = false,
+}: {
+	row: CanonicalSessionRow;
+	/**
+	 * Settings > Appearance > Sidebar > "Picture for every agent". Off (the default)
+	 * is the rule above: a picture only where the agent has its own, nothing
+	 * otherwise. On gives EVERY row the 16px leading box so the titles line up: the
+	 * agent's picture, else the quiet plate for an agent without one, else an empty
+	 * box for a chat with no agent.
+	 */
+	always?: boolean;
+}) {
 	const agentId = row.agent_id ?? null;
 	const sha256 = row.avatar_sha256 ?? null;
-	if (!agentId || !sha256) return null;
-	return <LeadingSessionPicture agentId={agentId} sha256={sha256} />;
+	if (!agentId) return always ? <SessionMarkSpacer /> : null;
+	if (!sha256) return always ? <SessionMarkPlate /> : null;
+	return (
+		<LeadingSessionPicture
+			agentId={agentId}
+			sha256={sha256}
+			plateWhenEmpty={always}
+		/>
+	);
+}
+
+/** The leading box with nothing in it: a chat with no agent, when pictures are on. */
+export function SessionMarkSpacer() {
+	return (
+		<span
+			aria-hidden="true"
+			data-session-mark="spacer"
+			className={cn("shrink-0", SESSION_MARK_BOX)}
+		/>
+	);
+}
+
+/** The plate for an agent that has no picture of its own, when pictures are on. */
+export function SessionMarkPlate() {
+	return (
+		<span
+			data-session-mark="plate"
+			className={cn("relative flex shrink-0", SESSION_MARK_BOX)}
+		>
+			<AgentMarkPlate />
+		</span>
+	);
 }
 
 function LeadingSessionPicture({
 	agentId,
 	sha256,
+	plateWhenEmpty,
 }: {
 	agentId: string;
 	sha256: string;
+	plateWhenEmpty: boolean;
 }) {
 	const { url, settled } = useAgentAvatarState(agentId, sha256, 16);
-	if (settled && !url) return null;
+	if (settled && !url) return plateWhenEmpty ? <SessionMarkPlate /> : null;
 	return (
 		<span
 			data-session-mark="avatar"
