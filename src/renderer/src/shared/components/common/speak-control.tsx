@@ -52,6 +52,7 @@ import { formatNumber, t } from "@shared/i18n";
  * round 1, U1).
  */
 
+import { useElevenLabsSpeakReady } from "@features/voice/use-voice-status";
 import { Spinner } from "@shared/components/common/spinner";
 import { Button, Tooltip } from "@shared/components/ui";
 import { useRadientCredentialProbe } from "@shared/hooks/use-credentials";
@@ -71,6 +72,7 @@ import {
 	useContext,
 	useEffect,
 	useId,
+	useMemo,
 } from "react";
 
 /** What a press hands its surface: the text as it will be sent. */
@@ -145,6 +147,15 @@ export type SpeechGate = {
 	speechBlock: RadientSpeechBlock;
 };
 
+/**
+ * THE GATE A SPEAK-ONLY SURFACE READS: the Radient reading, widened by one
+ * fact. `canSpeakAloud` is `canUseRadientSpeech` OR a pinned, ready ElevenLabs
+ * key. Recording (dictation) keeps reading `canUseRadientSpeech` alone: hearing
+ * is not what the ElevenLabs reading was verified for on this surface, so the
+ * widening is for speaking aloud only.
+ */
+export type SpeakGate = SpeechGate & { canSpeakAloud: boolean };
+
 /*
  * ONE CREDENTIAL PROBE PER SCOPE, NOT PER CONTROL.
  *
@@ -168,7 +179,7 @@ export type SpeechGate = {
  * message strip, a canvas editor's selection toolbar, a story) keeps running
  * its own probe, so nothing outside a scope changes behaviour.
  */
-const SpeechGateContext = createContext<SpeechGate | null>(null);
+const SpeechGateContext = createContext<SpeakGate | null>(null);
 
 /**
  * Runs the credential probe once for every Speak control rendered beneath it.
@@ -180,8 +191,17 @@ const SpeechGateContext = createContext<SpeechGate | null>(null);
  */
 export const SpeechGateScope = ({ children }: { children: ReactNode }) => {
 	const probe = useRadientCredentialProbe();
+	const elevenLabsReady = useElevenLabsSpeakReady();
+	const value = useMemo<SpeakGate>(
+		() => ({
+			canUseRadientSpeech: probe.canUseRadientSpeech,
+			speechBlock: probe.speechBlock,
+			canSpeakAloud: probe.canUseRadientSpeech || elevenLabsReady,
+		}),
+		[probe.canUseRadientSpeech, probe.speechBlock, elevenLabsReady],
+	);
 	return (
-		<SpeechGateContext.Provider value={probe}>
+		<SpeechGateContext.Provider value={value}>
 			{children}
 		</SpeechGateContext.Provider>
 	);
@@ -200,9 +220,23 @@ export const SpeechGateScope = ({ children }: { children: ReactNode }) => {
  * therefore either always calls the probe or never does - the same hook order
  * on every render.
  */
-export function useSpeechGate(): SpeechGate {
+export function useSpeechGate(): SpeakGate {
 	const scoped = useContext(SpeechGateContext);
-	return scoped ?? useRadientCredentialProbe();
+	return scoped ?? useOwnSpeakGate();
+}
+
+/** A lone control's own probe: the scope's reading, for a control with no scope. */
+function useOwnSpeakGate(): SpeakGate {
+	const probe = useRadientCredentialProbe();
+	const elevenLabsReady = useElevenLabsSpeakReady();
+	return useMemo<SpeakGate>(
+		() => ({
+			canUseRadientSpeech: probe.canUseRadientSpeech,
+			speechBlock: probe.speechBlock,
+			canSpeakAloud: probe.canUseRadientSpeech || elevenLabsReady,
+		}),
+		[probe.canUseRadientSpeech, probe.speechBlock, elevenLabsReady],
+	);
 }
 
 export function useSpeakControl({
@@ -221,7 +255,7 @@ export function useSpeakControl({
 	const isLoading = useSpeechStore((s) => key !== null && s.loadingKey === key);
 	const hasAudio = useSpeechStore((s) => key !== null && s.audioCache.has(key));
 	const isHeard = useSpeechStore((s) => key !== null && s.heardKeys.has(key));
-	const { canUseRadientSpeech, speechBlock } = useSpeechGate();
+	const { canSpeakAloud, speechBlock } = useSpeechGate();
 
 	/*
 	 * `Replay speech` is a claim about the reader's experience, and the claim is
@@ -231,7 +265,7 @@ export function useSpeakControl({
 	 * it is a cache hit, not a second billed call either way.
 	 */
 	const canReplay = hasAudio && isHeard;
-	const reason = canUseRadientSpeech
+	const reason = canSpeakAloud
 		? null
 		: speechUnavailableReason("speaking-aloud", speechBlock);
 	/*
@@ -240,8 +274,7 @@ export function useSpeakControl({
 	 * be disabled into un-pressability - the old ladder disabled the loading
 	 * state, which made a slow read impossible to take back (UX round 1, U2).
 	 */
-	const disabled =
-		!isPlaying && !isLoading && (!canUseRadientSpeech || !available);
+	const disabled = !isPlaying && !isLoading && (!canSpeakAloud || !available);
 
 	/*
 	 * The ladder from `message-controls.tsx`, kept whole: playing answers

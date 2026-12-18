@@ -182,9 +182,17 @@ const bundle = await build({
 					{ filter: /@shared\/hooks\/use-credentials/ },
 					() => ({ path: "probe", namespace: "fixture" }),
 				);
-				builder.onLoad({ filter: /.*/, namespace: "fixture" }, () => ({
+				// The speak gate's widening read (a pinned ElevenLabs key): off here.
+				builder.onResolve(
+					{ filter: /@features\/voice\/use-voice-status/ },
+					() => ({ path: "voice-status", namespace: "fixture" }),
+				);
+				builder.onLoad({ filter: /.*/, namespace: "fixture" }, (args) => ({
 					loader: "js",
-					contents: `
+					contents:
+						args.path === "voice-status"
+							? `export const useElevenLabsSpeakReady = () => false; export const voiceKeys = { status: ["desktop", "voice"] };`
+							: `
 						export const useRadientCredentialProbe = () => ({
 							canUseRadientSpeech: globalThis.__speechConfigured === true,
 							/*

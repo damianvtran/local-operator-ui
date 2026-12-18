@@ -206,11 +206,24 @@ const bundle = await build({
 					{ filter: /@shared\/hooks\/use-credentials/ },
 					() => ({ path: "probe", namespace: "fixture" }),
 				);
+				builder.onResolve(
+					{ filter: /@features\/voice\/use-voice-status/ },
+					() => ({ path: "voice-status", namespace: "fixture" }),
+				);
 				builder.onResolve({ filter: /@shared\/utils\/toast-manager/ }, () => ({
 					path: "toast",
 					namespace: "fixture",
 				}));
 				builder.onLoad({ filter: /.*/, namespace: "fixture" }, (args) => {
+					if (args.path === "voice-status") {
+						return {
+							loader: "js",
+							contents: `
+								export const useElevenLabsSpeakReady = () => false;
+								export const voiceKeys = { status: ["desktop", "voice"] };
+							`,
+						};
+					}
 					if (args.path === "probe") {
 						return {
 							loader: "js",

@@ -285,6 +285,7 @@ test("PROVIDER: the reader keeps a chosen provider and each one's readiness", ()
 			{
 				provider: "elevenlabs",
 				providers: { radient: READY, elevenlabs: NO_KEY },
+				elevenLabsSpeakReady: false,
 			},
 		);
 		assert.equal(
@@ -296,7 +297,11 @@ test("PROVIDER: the reader keeps a chosen provider and each one's readiness", ()
 
 test("PROVIDER: an older backend, junk and an old stored value all read as 'none chosen'", async () => {
 	const mod = await import(`${mountPath.href}?${Math.random()}`);
-	const none = { provider: null, providers: null };
+	const none = {
+		provider: null,
+		providers: null,
+		elevenLabsSpeakReady: false,
+	};
 	for (const input of [
 		undefined,
 		null,
@@ -373,4 +378,33 @@ test("PROVIDER: the Settings reader sees provider and readiness with the voice s
 	await act(async () => root.unmount());
 	void mount;
 	void unmount;
+});
+
+/*
+ * THE SPEAK-ONLY WIDENING (commit 3): `byok.ready` opens the speak gate for a
+ * person with no Radient account, but ONLY while ElevenLabs is the pinned
+ * provider - pinned voice never falls through, so a stored key beside another
+ * choice speaks nothing. Absent `byok` (an older backend) is "unknown", never ready.
+ */
+test("BYOK gate reading: pinned ElevenLabs x byok.ready, every cell", async () => {
+	const mod = await import(`${mountPath.href}?${Math.random()}`);
+	const read = (provider, byok) =>
+		mod.readVoiceProviderStatus({ provider, ...(byok ? { byok } : {}) })
+			.elevenLabsSpeakReady;
+	const ready = { provider: "elevenlabs", ready: true, reason: "" };
+	const notReady = { provider: "elevenlabs", ready: false, reason: "no key" };
+	assert.equal(read("elevenlabs", ready), true, "pinned and a key stored");
+	assert.equal(read("elevenlabs", notReady), false, "pinned, no key");
+	assert.equal(read("elevenlabs", undefined), false, "older backend: unknown");
+	assert.equal(
+		read("radient", ready),
+		false,
+		"a key beside Radient speaks nothing",
+	);
+	assert.equal(read(null, ready), false, "no choice: not a pinned voice");
+	assert.equal(
+		read("elevenlabs", { ready: "yes" }),
+		false,
+		"only a literal true is ready",
+	);
 });

@@ -1532,7 +1532,11 @@ test("PROVIDER: voice.status's provider and readiness are passed down, with voic
 		},
 	};
 	c.voice.noteDesktopAnswer(...statusAnswer(null, chosen));
-	assert.deepEqual(c.providers.at(-1), chosen);
+	// `elevenLabsSpeakReady` is the reader's own derived fact: pinned AND `byok.ready`.
+	assert.deepEqual(c.providers.at(-1), {
+		...chosen,
+		elevenLabsSpeakReady: false,
+	});
 	await c.voice.setEnabled(false);
 	c.voice.noteDesktopAnswer(
 		...statusAnswer(null, { provider: "radient", providers: chosen.providers }),
@@ -1541,7 +1545,7 @@ test("PROVIDER: voice.status's provider and readiness are passed down, with voic
 	c.voice.noteDesktopAnswer(...statusAnswer(null));
 	assert.deepEqual(
 		c.providers.at(-1),
-		{ provider: null, providers: null },
+		{ provider: null, providers: null, elevenLabsSpeakReady: false },
 		"an older backend says nothing: none chosen",
 	);
 	c.voice.noteDesktopAnswer(...statusAnswer(null, { provider: "byok" }));

@@ -137,6 +137,15 @@ export function useVoiceProviders(): VoiceProviderStatus & {
 	};
 }
 
+/**
+ * Whether the person's pinned ElevenLabs key can speak (`byok.ready`), for the
+ * speak-only surfaces' gate. Rides the ONE `voice.status` cache entry, so a
+ * mounted gate adds no request of its own beyond the first.
+ */
+export function useElevenLabsSpeakReady(): boolean {
+	return useVoiceProviders().elevenLabsSpeakReady;
+}
+
 export function useVoiceStatus(): VoiceStatus {
 	const enabled = useVoiceCapability();
 	const setActive = useVoiceStore((s) => s.setActive);

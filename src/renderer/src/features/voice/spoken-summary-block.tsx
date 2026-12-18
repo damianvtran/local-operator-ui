@@ -255,9 +255,9 @@ const SpeechPathPlay: FC<{
 		loading,
 		playing,
 		outcome,
-		gateBlocked: !gate.canUseRadientSpeech,
+		gateBlocked: !gate.canSpeakAloud,
 	});
-	const reason = gate.canUseRadientSpeech
+	const reason = gate.canSpeakAloud
 		? null
 		: speechUnavailableReason("speaking-aloud", gate.speechBlock);
 	const press = () => {
@@ -269,7 +269,19 @@ const SpeechPathPlay: FC<{
 		}
 		if (view.disabled) return;
 		bargeInVoiceFor(sessionId);
-		void useSpeechStore.getState().speak(key, fetchSpeechFor(binding, text));
+		/*
+		 * ROUTE: with a Radient account the card reads through the conversation's
+		 * agent voice, exactly like the speaker icon. With only a pinned ElevenLabs
+		 * key (no Radient session) the per-agent route is Radient's, so the card
+		 * takes the agent-less speech route, which the backend serves from the
+		 * pinned provider.
+		 */
+		void useSpeechStore
+			.getState()
+			.speak(
+				key,
+				fetchSpeechFor(gate.canUseRadientSpeech ? binding : null, text),
+			);
 	};
 	const word =
 		view.control === "play"
