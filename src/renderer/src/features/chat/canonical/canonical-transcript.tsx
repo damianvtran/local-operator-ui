@@ -5041,6 +5041,7 @@ const WAKE_GROUP_ROW_SPACING = "mt-2";
  */
 const CollapsedBarEntry = memo(function CollapsedBarEntry({
 	entry,
+	summaryArrival,
 	isSmallView,
 	isActivityBar,
 	activityWorking,
@@ -5064,6 +5065,7 @@ const CollapsedBarEntry = memo(function CollapsedBarEntry({
 	renderGroupRef,
 }: {
 	entry: BarEntry;
+	summaryArrival?: boolean;
 	isSmallView: boolean;
 	isActivityBar: boolean;
 	activityWorking: WorkingLineProps | null;
@@ -5148,6 +5150,7 @@ const CollapsedBarEntry = memo(function CollapsedBarEntry({
 					<MessageAvatar mark={agentMark} name={agentName} />
 				) : null}
 				<TurnSummary
+					className={summaryArrival ? "lo-transcript-arrival" : undefined}
 					todos={entry.todos}
 					recordIds={entry.runIds}
 					segmentIds={segment.segmentIds}
@@ -5344,6 +5347,14 @@ type UnifiedTranscriptSlotProps =
 const UnifiedTranscriptSlot = memo(function UnifiedTranscriptSlot(
 	props: UnifiedTranscriptSlotProps,
 ) {
+	// A fresh bar can inherit a list that is already on screen. Fade just
+	// the new summary, never its payload ancestor (and thus the entire plan).
+	// Like TranscriptEntrySlot, latch arrival at mount, not on each tool.
+	const summaryArrival = useRef(
+		props.arrival &&
+			props.slotKind === "bar" &&
+			props.entry.todos?.live === true,
+	);
 	let body: ReactNode;
 	if (props.slotKind === "group") {
 		const group = props.entry.afterBar
@@ -5397,6 +5408,7 @@ const UnifiedTranscriptSlot = memo(function UnifiedTranscriptSlot(
 		body = (
 			<CollapsedBarEntry
 				entry={props.entry}
+				summaryArrival={summaryArrival.current}
 				isSmallView={props.isSmallView}
 				isActivityBar={props.isActivityBar}
 				activityWorking={props.activityWorking}
@@ -5458,7 +5470,7 @@ const UnifiedTranscriptSlot = memo(function UnifiedTranscriptSlot(
 			media={props.media}
 			live={props.live}
 			active={props.active}
-			arrival={props.arrival}
+			arrival={props.arrival && !summaryArrival.current}
 			fromHeight={props.fromHeight}
 			fromFirstHeight={props.fromFirstHeight}
 			layout={props.layout}
@@ -5655,6 +5667,13 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	const entriesRef = useRef<HTMLDivElement>(null);
 	/** The measured content column, and the scope the selection toolbar acts in. */
 	const contentRef = useRef<HTMLDivElement>(null);
+	// Survives measurement revisions so an unchanged prefix is not rewritten.
+	// Column and prompt identity still force a write across session switches.
+	const sendFloorPrefix = useRef<{
+		column: HTMLDivElement;
+		prompt: string;
+		top: number;
+	} | null>(null);
 	const startSlotRef = useRef<HTMLDivElement>(null);
 	const mountAdapter = useRef<TranscriptMountAdapter | null>(null);
 	const virtualCue = useRef<{
@@ -7544,6 +7563,15 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			);
 		};
 	}, [conversationId, containerRef]);
+	const remeasureTodoHost = useCallback(
+		(source: HTMLElement | null, destination: HTMLElement | null) => {
+			for (const node of [source, destination]) {
+				const slot = node?.closest<HTMLElement>("[data-lo-entry-key]");
+				if (slot) mountAdapter.current?.remeasure(slot);
+			}
+		},
+		[],
+	);
 	const rememberTodoPress = useCallback(
 		(button: HTMLButtonElement, priorTop?: number) => {
 			// Read the old state before commit. A live-to-settled handoff is not a press.
@@ -9364,6 +9392,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		live: paneActiveTurn && !stopping && !starting,
 		session: `${foldKey}:${transcript.viewEpoch}`,
 		onPress: rememberTodoPress,
+		onHostMove: remeasureTodoHost,
 		loadSpan: onExpandSpan ? loadTodoSpan : undefined,
 		spanStatus,
 	});
@@ -9822,52 +9851,6 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		};
 		return next;
 	}, [slots, entryFacts, isSmallView, domWindowActive]);
-	const domWindow = useTranscriptDomWindow({
-		entries: descriptors,
-		regionRef: containerRef,
-		entriesRef,
-		layout: scrollLayout,
-		sessionKey: `${foldKey}:${transcript.viewEpoch}`,
-		requested: domWindowActive,
-		minSlots: largeContentWindow
-			? TRANSCRIPT_DOM_WINDOW_LARGE_MIN_SLOTS
-			: TRANSCRIPT_DOM_WINDOW_MIN_SLOTS,
-		contentPresent: !holdPlaceholder && !collapsed,
-		modelReady:
-			!stale &&
-			!missing &&
-			!holdFiltering &&
-			!awaitingHydration &&
-			hydrationProven,
-		startAtTail: restoredScroll?.pinned !== false,
-		restoreAnchor:
-			restorePending.current?.pinned === false ? restorePending.current : null,
-		slotElementsRef,
-	});
-	mountAdapter.current = domWindow;
-	const virtualCueEntryIds = useMemo(() => {
-		const map = new Map<string, readonly string[]>();
-		for (let i = 0; i < descriptors.length; i += 1) {
-			const entry = descriptors[i];
-			map.set(entry.key, entry.recordIds);
-		}
-		return map;
-	}, [descriptors]);
-	virtualCue.current = {
-		order: transcript.index,
-		enabled: domWindow.enabled,
-		entryIds: virtualCueEntryIds,
-		slotElements: slotElementsRef.current,
-	};
-	// Read the cue after publishing this render's descriptors: widening the
-	// presented suffix can move its head without loading any more records.
-	const { activeId: activeCheckpointId, loadedIds: loadedCheckpointIds } =
-		useActiveCheckpoint(
-			containerRef,
-			rows,
-			checkpoints.checkpoints,
-			virtualCue,
-		);
 	// Track each row's stable mount identity (`mountKey` when promoted from
 	// `tool_call_compose`, otherwise `record.id`) in `arrivalLedger` — never
 	// raw `tool:compose:0` alongside `mountKey` — so a fresh `compose:0` on a
@@ -9992,6 +9975,53 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			break;
 		}
 	}
+	const domWindow = useTranscriptDomWindow({
+		entries: descriptors,
+		sentPrompt,
+		regionRef: containerRef,
+		entriesRef,
+		layout: scrollLayout,
+		sessionKey: `${foldKey}:${transcript.viewEpoch}`,
+		requested: domWindowActive,
+		minSlots: largeContentWindow
+			? TRANSCRIPT_DOM_WINDOW_LARGE_MIN_SLOTS
+			: TRANSCRIPT_DOM_WINDOW_MIN_SLOTS,
+		contentPresent: !holdPlaceholder && !collapsed,
+		modelReady:
+			!stale &&
+			!missing &&
+			!holdFiltering &&
+			!awaitingHydration &&
+			hydrationProven,
+		startAtTail: restoredScroll?.pinned !== false,
+		restoreAnchor:
+			restorePending.current?.pinned === false ? restorePending.current : null,
+		slotElementsRef,
+	});
+	mountAdapter.current = domWindow;
+	const virtualCueEntryIds = useMemo(() => {
+		const map = new Map<string, readonly string[]>();
+		for (let i = 0; i < descriptors.length; i += 1) {
+			const entry = descriptors[i];
+			map.set(entry.key, entry.recordIds);
+		}
+		return map;
+	}, [descriptors]);
+	virtualCue.current = {
+		order: transcript.index,
+		enabled: domWindow.enabled,
+		entryIds: virtualCueEntryIds,
+		slotElements: slotElementsRef.current,
+	};
+	// Read the cue after publishing this render's descriptors: widening the
+	// presented suffix can move its head without loading any more records.
+	const { activeId: activeCheckpointId, loadedIds: loadedCheckpointIds } =
+		useActiveCheckpoint(
+			containerRef,
+			rows,
+			checkpoints.checkpoints,
+			virtualCue,
+		);
 	// Prune the session-owned view-state map only when record count or session
 	// changes, rather than rebuilding a full `new Set(rawRecords)` on every
 	// streaming token commit.
@@ -10081,7 +10111,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * A column minimum, not padding: everything from the prompt (including
 	 * its attachments) through the foot consumes that space in normal flow.
 	 * Once full, the column grows naturally; a short answer keeps its place
-	 * on settlement. Neither case writes scrollTop — the reversed tail, the
+	 * on settlement. Neither case writes scrollTop — the pager, the
 	 * existing send/jump action and a reader's history anchor still own it.
 	 *
 	 * Measure only the prefix. The percentage resolves against the scroller's
@@ -10091,39 +10121,60 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * doesn't change the minimum. Use the slot shell after its leading gap but
 	 * outside the animated payload, never a possibly translated bubble.
 	 */
+	const sendFloorRevision = domWindow.revision;
+	const latestSendFloorRevision = useRef(sendFloorRevision);
+	latestSendFloorRevision.current = sendFloorRevision;
 	useLayoutEffect(() => {
 		const column = contentRef.current;
 		const entries = entriesRef.current;
-		if (missing || holdPlaceholder || holdFiltering) return;
-		if (!column || !entries || !sentPrompt) return;
-		let prefix: number | undefined;
+		if (!column) return;
+		// Replace one prompt's minimum with the next in a single write. Clearing
+		// it in cleanup lets the next slot's layout read clamp the scrollport to
+		// the short answer, before the send flight restores its original offset.
+		if (
+			!sentPrompt ||
+			missing ||
+			holdPlaceholder ||
+			holdFiltering ||
+			!entries
+		) {
+			sendFloorPrefix.current = null;
+			column.style.minHeight = "";
+			return;
+		}
 		const sync = () => {
+			// A queued observer from an older projection must not replace the
+			// reserve after a newer measurement has committed.
+			if (sendFloorRevision !== latestSendFloorRevision.current) return;
 			const slot = previousSlotPlan.current.byRecordId.get(sentPrompt);
 			if (!slot) {
 				// No longer in the model window (including a retracted echo).
+				sendFloorPrefix.current = null;
 				column.style.minHeight = "";
-				prefix = undefined;
 				return;
 			}
 			const shell = slotElementsRef.current.get(slot.key)?.firstElementChild;
-			// Scrolling away can virtualize the prompt. Keep the last minimum
-			// until it remounts rather than changing the range under the reader.
+			// A transiently unavailable shell isn't a retraction. Keep the last
+			// minimum until the leased slot can be measured again.
 			if (!shell) return;
 			const top =
 				shell.getBoundingClientRect().top - column.getBoundingClientRect().top;
-			if (top === prefix) return;
-			prefix = top;
+			const previous = sendFloorPrefix.current;
+			if (
+				previous?.column === column &&
+				previous.prompt === sentPrompt &&
+				previous.top === top
+			)
+				return;
+			sendFloorPrefix.current = { column, prompt: sentPrompt, top };
 			column.style.minHeight = `calc(75% + ${top}px)`;
 		};
 		sync();
 		const observer = new ResizeObserver(sync);
 		observer.observe(entries);
 		if (startSlotRef.current) observer.observe(startSlotRef.current);
-		return () => {
-			observer.disconnect();
-			column.style.minHeight = "";
-		};
-	}, [sentPrompt, missing, holdPlaceholder, holdFiltering]);
+		return () => observer.disconnect();
+	}, [sentPrompt, missing, holdPlaceholder, holdFiltering, sendFloorRevision]);
 	// Measure the saved anchor only after the send floor above is in place: it
 	// changes the extent the restore's own clamp and tail fallback read.
 	useLayoutEffect(restoreReader);
@@ -11600,7 +11651,11 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 											todos.current.owner,
 										])}
 										view={todos.current}
-										inFoot={Boolean(footWorking)}
+										barKey={
+											activityBar?.kind === "bar"
+												? activityBar.segment.key
+												: null
+										}
 										layout={scrollLayout}
 										onHandoff={rememberTodoPress}
 									/>

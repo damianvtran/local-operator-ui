@@ -182,6 +182,33 @@ async function mounted(
 	};
 }
 
+test("remeasure accepts same-signature host movement and leaves disconnected slots inert", async (t) => {
+	const control = await mounted(true);
+	t.after(control.close);
+	const slot = control.host.querySelector("[data-lo-entry-key]");
+	assert.ok(slot, "a measured slot is mounted");
+	const index = Number(slot.dataset.loEntryKey.slice(1));
+	const extent = () => {
+		const prefix = control.get().prefix;
+		return prefix[index + 1] - prefix[index];
+	};
+	assert.equal(extent(), 20);
+	slot.getBoundingClientRect = () => ({ width: 600, height: 35 });
+	const revision = control.get().revision;
+	await act(async () => control.get().remeasure(slot));
+	assert.equal(extent(), 35, "height changes without a signature change");
+	assert.ok(control.get().revision > revision);
+
+	const settled = control.get().revision;
+	slot.remove();
+	await act(async () => control.get().remeasure(slot));
+	assert.equal(
+		control.get().revision,
+		settled,
+		"a slot that cannot remount schedules no pending work",
+	);
+});
+
 test("the first tail projection skips distant mounts but keeps state leases and the latest row", async (t) => {
 	const layout = {
 		begin() {},
