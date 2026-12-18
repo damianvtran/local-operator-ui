@@ -134,6 +134,45 @@ const bundle = await build({
 		"react/jsx-runtime",
 		"@tanstack/react-query",
 	],
+	plugins: [
+		{
+			/*
+			 * THE GATE IS PINNED, NOT PROBED. The real probe reads the local server's
+			 * connectivity, the account and the capabilities negotiation, so the
+			 * reason the dimmed Play gives depended on which of those resolved first:
+			 * a runner with no server answered "offline" where a dev machine answered
+			 * "sign-in". The card's behaviour under test (one live region, the
+			 * re-announce nudge, the aria-disabled Play) is about a KNOWN reason
+			 * sentence, so the probe is the signed-out account, the way
+			 * `speech-controls.test.mjs` pins it.
+			 */
+			name: "pinned-speech-gate",
+			setup(builder) {
+				builder.onResolve(
+					{ filter: /@shared\/hooks\/use-credentials$/ },
+					() => ({
+						path: "probe",
+						namespace: "pinned-gate",
+					}),
+				);
+				builder.onResolve(
+					{ filter: /@features\/voice\/use-voice-status$/ },
+					() => ({ path: "voice-status", namespace: "pinned-gate" }),
+				);
+				builder.onLoad({ filter: /.*/, namespace: "pinned-gate" }, (args) => ({
+					loader: "js",
+					contents:
+						args.path === "probe"
+							? `export const useRadientCredentialProbe = () => ({
+									canUseRadientSpeech: false,
+									speechBlock: "sign-in",
+								});`
+							: `export const useElevenLabsSpeakReady = () => false;
+								export const useElevenLabsSpeakPinned = () => false;`,
+				}));
+			},
+		},
+	],
 });
 const bundlePath = new URL(
 	`./_spoken-summary-transcript-${process.pid}.mjs`,
@@ -285,7 +324,10 @@ test("a settled reply's Spoken: paragraph is a block at the end, and the label i
 		"true",
 	);
 	assert.doesNotMatch(block.textContent, /Voice is off/);
-	assert.match(block.textContent, /Radient sign-in/);
+	assert.match(
+		block.textContent,
+		/Sign in to Radient in Settings to enable speaking aloud/,
+	);
 	assert.doesNotMatch(container.textContent, /Spoken: /, "no raw label");
 	assert.match(
 		container.textContent,
@@ -515,7 +557,10 @@ test("D2/D7: one live region; a dimmed press re-announces the reason", async (t)
 	const play = block.querySelector("[data-spoken-control]");
 	await press(play);
 	const first = live.textContent;
-	assert.match(first, /Radient sign-in/);
+	assert.match(
+		first,
+		/^Sign in to Radient in Settings to enable speaking aloud/,
+	);
 	await press(play);
 	assert.notEqual(
 		live.textContent,
