@@ -178,8 +178,11 @@ const INVALID_REQUEST =
 	/^(?:invalid request\b|bad request\b)|\bHTTP 400\b|\binvalid_request_error\b/i;
 const NON_REQUEST_STOP =
 	/^(?:interrupted|aborted|cancelled|canceled|retired for an update|completed — runtime retired\/disposed|the turn was cut off)\b|\b(?:runtime-retired|runtime-shutdown|runtime-overdue|owner-lost)\b/i;
+// Narrowed to input/prompt token counts so AWS Bedrock's ThrottlingException
+// ("Too many tokens, please wait before trying again") stays switchable,
+// matching core `local_operator/incidents.py` `CONTEXT_LENGTH_MARKERS`.
 const CONTEXT_OVERFLOW =
-	/\b(?:context length|context window|maximum context|prompt is too long|request too large|request was too large|input too large|input was too large|payload too large|request_too_large|too many (?:input )?tokens)\b/i;
+	/\b(?:context length|context window|maximum context|prompt is too long|prompt is too large|input is too long|request too large|request was too large|input too large|input was too large|payload too large|request_too_large|too many (?:input tokens|tokens in prompt))\b/i;
 const CONTENT_FILTER_OR_ECHO =
 	/\b(?:content policy|content filter|safety system)\b|\breasoning_content\b.*\bmust be passed back\b/i;
 const COMPACTION_NOTICE =
@@ -205,7 +208,7 @@ function namesRadient(provider: string | null | undefined): boolean {
 }
 
 function failureCause(row: ProviderFailure): string {
-	if (row.headline !== undefined) return row.headline.trim();
+	if (row.headline?.trim()) return row.headline.trim();
 	const firstLine = row.text.split("\n", 1)[0].trim();
 	return firstLine.replace(INCIDENT_HEAD_PREFIX, "").trim();
 }
@@ -261,6 +264,7 @@ export function radientOutOfCreditsWording(row: {
 	headline: string;
 	category?: string | null;
 	provider?: string | null;
+	providerFailure?: ProviderFailureDetails | null;
 }): { label: string; headline: string } | null {
 	if (!radientOutOfCredits(row)) return null;
 	const relayed = /rate limit or quota( exceeded)?\s*/i;
@@ -370,7 +374,9 @@ export function canSwitchModelOnNotice(row: ProviderFailure): boolean {
 	if (COMPACTION_NOTICE.test(cause)) return false;
 	if (!HTTP_429.test(cause) && LOCAL_QUOTA.test(cause)) return false;
 
-	// Structured provider account/limit categories always support switching model.
+	// Structured provider account/limit categories always support switching model
+	// (checked before INVALID_REQUEST so e.g. Anthropic's HTTP 400 "credit balance
+	// is too low" filed under `billing` remains switchable).
 	if (
 		category === "rate-limit" ||
 		category === "quota" ||
@@ -379,6 +385,31 @@ export function canSwitchModelOnNotice(row: ProviderFailure): boolean {
 	) {
 		return true;
 	}
+
+	// Reject non-switchable context/content failures before `provider`/`network`
+	// and before text fallbacks: core's `provider` ("upstream") and `network`
+	// ("timeout") rules outrank `content-filter`, so an upstream safety refusal
+	// can arrive under `provider`.
+	if (CONTEXT_OVERFLOW.test(cause) || CONTENT_FILTER_OR_ECHO.test(cause)) {
+		return false;
+	}
+
+	// For uncategorized / `unknown` rows, out-of-credits wording (such as
+	// Anthropic's HTTP 400 "credit balance is too low") is a billing failure
+	// even though its HTTP status is 400, so recognize it ahead of
+	// INVALID_REQUEST. Scoped to null/`unknown` so a bare `network` row quoting
+	// "insufficient credits" still stays excluded unless provider-attributed.
+	if (
+		(category === null || category === "unknown") &&
+		BILLING_TEXTS.some((pattern) => pattern.test(cause))
+	) {
+		return true;
+	}
+
+	// Reject HTTP 400 / invalid request errors before `provider`/`network`
+	// categories as well: core has no `request` rule, so an HTTP 400 mentioning
+	// "timeout" or "upstream" lands under `network` or `provider`.
+	if (INVALID_REQUEST.test(cause)) return false;
 
 	const attributed = hasProviderAttribution(row);
 	const renderedLabel = RENDERED_PROVIDER_ERROR_LABEL.test(cause);
@@ -398,16 +429,6 @@ export function canSwitchModelOnNotice(row: ProviderFailure): boolean {
 
 	// Any other known category outside the switchable set is excluded.
 	if (category !== null && category !== "unknown") return false;
-
-	// `unknown` or uncategorized notice: reject non-switchable request/content
-	// failures before applying structured metadata or narrow text fallbacks.
-	if (
-		INVALID_REQUEST.test(cause) ||
-		CONTEXT_OVERFLOW.test(cause) ||
-		CONTENT_FILTER_OR_ECHO.test(cause)
-	) {
-		return false;
-	}
 
 	if (structuredSwitchable) return true;
 	if (providerFailureClass(row) !== null) return true;

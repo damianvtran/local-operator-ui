@@ -55,9 +55,12 @@ const GUIDANCE_STALE_MS = 5 * 1000;
 export const RadientCreditsGuidance: FC<{
 	/** The account-section action the row already earns; kept beside the console one. */
 	action: ProviderErrorAction;
-}> = ({ action }) => {
+	/** Whether switching the session model is an eligible recovery action for this row. */
+	switchModel?: boolean;
+}> = ({ action, switchModel = true }) => {
 	useI18nLocale();
 	const recovery = useContext(ProviderRecoveryContext);
+	const canSwitch = Boolean(switchModel && recovery);
 	const { user, accountRead } = useRadientUserQuery({
 		staleTime: GUIDANCE_STALE_MS,
 		retryOnMount: false,
@@ -89,15 +92,16 @@ export const RadientCreditsGuidance: FC<{
 				prices?.default_new_credits,
 			);
 	/*
-	 * Keep the writable action row capped at 3 buttons: when the account state is
-	 * unreadable (`unknown`), `outOfCreditsGuidance` carries both console links
-	 * (verify + top up), which alongside Switch model and Open Radient account
-	 * would paint 4 buttons. Drop the speculative console pair on writable panes
-	 * so Switch model (primary) + Open Radient account (ghost) stay crisp, while
-	 * read-only panes keep both conditional console links unchanged.
+	 * Keep the writable action row capped at 3 buttons when Switch model is
+	 * offered: when the account state is unreadable (`unknown`),
+	 * `outOfCreditsGuidance` carries both console links (verify + top up), which
+	 * alongside Switch model and Open Radient account would paint 4 buttons. Drop
+	 * the speculative console pair only when `canSwitch` is true so Switch model
+	 * (primary) + Open Radient account (ghost) stay crisp, while read-only panes
+	 * and rows where switching is suppressed keep both conditional console links.
 	 */
 	const consoleLinks =
-		recovery && guidance?.state === "unknown" ? [] : (guidance?.links ?? []);
+		canSwitch && guidance?.state === "unknown" ? [] : (guidance?.links ?? []);
 	return (
 		<div className="mt-1 flex flex-col items-start gap-2 ps-6">
 			{guidance ? (
@@ -118,8 +122,11 @@ export const RadientCreditsGuidance: FC<{
 					</div>
 				</div>
 			) : null}
-			<div className="flex min-w-0 flex-wrap items-center gap-2">
-				{recovery ? (
+			<div
+				data-provider-actions=""
+				className="flex min-w-0 flex-wrap items-center gap-2"
+			>
+				{canSwitch && recovery ? (
 					<Button
 						type="button"
 						className={PROVIDER_ACTION_CLASS}

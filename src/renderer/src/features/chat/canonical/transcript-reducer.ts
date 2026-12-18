@@ -2768,6 +2768,20 @@ function shallowEqual(a: TranscriptRecord, b: TranscriptRecord) {
 			)
 				continue;
 		}
+		// `providerFailure` is a VALUE derived from `details.provider_failure`.
+		// `parseProviderFailure` already preserves the prior reference when given
+		// `previous`; comparing by value here also guards duplicate-id rows built
+		// without `previous` so `shallowEqual` avoids spurious record replacements.
+		if (key === "providerFailure") {
+			const before = left[key] as ProviderFailureDetails | undefined;
+			const after = right[key] as ProviderFailureDetails | undefined;
+			if (
+				before !== undefined &&
+				after !== undefined &&
+				sameProviderFailure(before, after)
+			)
+				continue;
+		}
 		return false;
 	}
 	return true;

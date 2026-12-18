@@ -219,7 +219,12 @@ const ACCOUNT_ACTION = {
  * transcript is not mounted here: it needs scroll and layout APIs jsdom does not
  * have, and none of them are what this file is about.
  */
-async function mount(client, count = 1, recovery = null) {
+async function mount(
+	client,
+	count = 1,
+	recovery = null,
+	switchModel = undefined,
+) {
 	const container = document.createElement("div");
 	document.body.appendChild(container);
 	const root = createRoot(container);
@@ -227,6 +232,7 @@ async function mount(client, count = 1, recovery = null) {
 		React.createElement(RadientCreditsGuidance, {
 			key,
 			action: ACCOUNT_ACTION,
+			...(switchModel === undefined ? {} : { switchModel }),
 		}),
 	);
 	await act(async () => {
@@ -597,6 +603,68 @@ test("writable pane with unknown Radient account state caps actions at Switch mo
 		);
 	} finally {
 		await view.unmount();
+		globalThis.window.api.desktop.request = bridgeRequest;
+	}
+});
+
+test("writable pane with switchModel={false} suppresses Switch model and preserves console links", async () => {
+	const recovery = {
+		sessionId: "sess-radient-opt-out",
+		switchModel: () => {},
+		askFailover: () => {},
+	};
+
+	globalThis.window.api.desktop.request = bridgeRequest;
+	bridgeAccount = account(VERIFIED);
+	const verifiedView = await mount(
+		seededClient({ data: account(VERIFIED) }),
+		1,
+		recovery,
+		false,
+	);
+	try {
+		assert.ok(
+			verifiedView.container.querySelector("[data-provider-actions]"),
+			"RadientCreditsGuidance button row carries data-provider-actions",
+		);
+		assert.deepEqual(verifiedView.actions(), [
+			"Top up in Radient console",
+			"Open Radient account",
+		]);
+	} finally {
+		await verifiedView.unmount();
+	}
+
+	globalThis.window.api.desktop.request = async (request) =>
+		request?.control?.operation === "account"
+			? {
+					status: 409,
+					body: {
+						detail: {
+							code: "radient_no_credential",
+							message: "Sign in to Radient to access your account",
+						},
+					},
+				}
+			: bridgeRequest(request);
+	const unknownView = await mount(seededClient({}), 1, recovery, false);
+	try {
+		assert.ok(
+			unknownView.container.querySelector(
+				'[data-radient-credits-state="unknown"]',
+			),
+		);
+		assert.deepEqual(
+			unknownView.actions(),
+			[
+				"Open verification page",
+				"Top up in Radient console",
+				"Open Radient account",
+			],
+			"switchModel={false} keeps both conditional console links intact on writable panes",
+		);
+	} finally {
+		await unknownView.unmount();
 		globalThis.window.api.desktop.request = bridgeRequest;
 	}
 });

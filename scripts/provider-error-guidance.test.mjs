@@ -528,11 +528,91 @@ test("canSwitchModelOnNotice covers every switchable provider failure class", ()
 				text: "The provider refused: insufficient credits.",
 			},
 		],
+		[
+			"Anthropic HTTP 400 credit balance too low under billing",
+			{
+				category: "billing",
+				provider: "anthropic/claude-opus-5",
+				headline:
+					"invalid request (HTTP 400): Your credit balance is too low to access the Anthropic API.",
+				text: "[session incident (anthropic/claude-opus-5)] billing: invalid request (HTTP 400): Your credit balance is too low to access the Anthropic API.",
+			},
+		],
+		[
+			"Anthropic HTTP 400 credit balance too low under unknown",
+			{
+				category: "unknown",
+				provider: "anthropic/claude-opus-5",
+				headline:
+					"invalid request (HTTP 400): Your credit balance is too low to access the Anthropic API.",
+				text: "[session incident (anthropic/claude-opus-5)] unknown: invalid request (HTTP 400): Your credit balance is too low to access the Anthropic API.",
+			},
+		],
+		[
+			"Anthropic HTTP 400 credit balance too low uncategorized",
+			{
+				category: null,
+				provider: "anthropic/claude-opus-5",
+				headline:
+					"invalid_request_error: Your credit balance is too low to access the Anthropic API.",
+				text: "invalid_request_error: Your credit balance is too low to access the Anthropic API.",
+			},
+		],
+		[
+			"AWS Bedrock ThrottlingException (Too many tokens) under unknown with providerFailure",
+			{
+				category: "unknown",
+				provider: "bedrock/anthropic.claude-opus-5",
+				headline:
+					"ThrottlingException: Too many tokens, please wait before trying again.",
+				text: "[session incident (bedrock/anthropic.claude-opus-5)] unknown: ThrottlingException: Too many tokens, please wait before trying again.",
+				providerFailure: {
+					provider: "bedrock",
+					model_id: "anthropic.claude-opus-5",
+					kind: "rate-limit",
+					status: 429,
+					switch_model_suggested: true,
+				},
+			},
+		],
+		[
+			"AWS Bedrock ThrottlingException (Too many tokens) under rate-limit",
+			{
+				category: "rate-limit",
+				provider: "bedrock/anthropic.claude-opus-5",
+				headline:
+					"ThrottlingException: Too many tokens, please wait before trying again.",
+				text: "[session incident (bedrock/anthropic.claude-opus-5)] rate-limit: ThrottlingException: Too many tokens, please wait before trying again.",
+			},
+		],
+		[
+			"empty headline falls back to row.text for switchable billing failure",
+			{
+				category: "unknown",
+				provider: "anthropic/claude-opus-5",
+				headline: "",
+				text: "[session incident (anthropic/claude-opus-5)] unknown: invalid request (HTTP 400): Your credit balance is too low",
+			},
+		],
 	];
 
 	for (const [label, row] of positiveCases) {
 		assert.equal(canSwitchModelOnNotice(row), true, label);
 	}
+	// radientOutOfCreditsWording accepts structured providerFailure attribution.
+	assert.deepEqual(
+		radientOutOfCreditsWording({
+			category: "rate-limit",
+			provider: null,
+			providerFailure: { provider: "radient", model_id: "auto", status: 402 },
+			headline: "rate limit or quota exceeded (HTTP 402): insufficient credits",
+			text: "rate limit or quota exceeded (HTTP 402): insufficient credits",
+		}),
+		{
+			label: "billing",
+			headline: "Out of credits (HTTP 402): insufficient credits",
+		},
+	);
 	// Explicit quota category also classifies as quota for guidance + failover CTA.
 	assert.equal(
 		providerFailureClass({
@@ -783,6 +863,66 @@ test("canSwitchModelOnNotice excludes non-request stops, MCP, context/request/co
 				category: null,
 				provider: null,
 				text: "The Flask server error happened during tests.",
+			},
+		],
+		[
+			"network category HTTP 400 invalid parameter timeout",
+			{
+				category: "network",
+				provider: "openai/gpt-5",
+				headline: "invalid request (HTTP 400): Invalid parameter 'timeout'",
+				text: "[session incident (openai/gpt-5)] network: invalid request (HTTP 400): Invalid parameter 'timeout'",
+			},
+		],
+		[
+			"provider category HTTP 400 upstream rejected tool schema",
+			{
+				category: "provider",
+				provider: "openrouter/qwen/qwen3.8-max",
+				headline: "invalid request (HTTP 400): upstream rejected tool schema",
+				text: "[session incident (openrouter/qwen/qwen3.8-max)] provider: invalid request (HTTP 400): upstream rejected tool schema",
+			},
+		],
+		[
+			"provider category upstream blocked by safety system",
+			{
+				category: "provider",
+				provider: "openrouter/openai/gpt-5",
+				headline: "upstream provider refused request: blocked by safety system",
+				text: "[session incident (openrouter/openai/gpt-5)] provider: upstream provider refused request: blocked by safety system",
+			},
+		],
+		[
+			"provider category upstream context overflow (too many input tokens)",
+			{
+				category: "provider",
+				provider: "openrouter/qwen/qwen3.8-max",
+				headline: "upstream error: too many input tokens for model",
+				text: "[session incident (openrouter/qwen/qwen3.8-max)] provider: upstream error: too many input tokens for model",
+			},
+		],
+		[
+			"unknown category Mistral too many tokens in prompt even with providerFailure",
+			{
+				category: "unknown",
+				provider: "mistral/mistral-large",
+				headline: "too many tokens in prompt",
+				text: "[session incident (mistral/mistral-large)] unknown: too many tokens in prompt",
+				providerFailure: {
+					provider: "mistral",
+					model_id: "mistral-large",
+					kind: "transient",
+					switch_model_suggested: true,
+				},
+			},
+		],
+		[
+			"empty headline falls back to row.text and rejects HTTP 400 under network",
+			{
+				category: "network",
+				provider: "openai/gpt-5",
+				headline: "",
+				text: "[session incident (openai/gpt-5)] network: invalid request (HTTP 400): Invalid parameter 'timeout'",
 			},
 		],
 		[

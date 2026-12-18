@@ -1131,14 +1131,14 @@ test("writable pane shows Switch model CTA with exact button hierarchy across al
 		switchModel: () => {},
 		askFailover: () => {},
 	};
-	const renderWritable = (record, overrides = {}) => {
+	const renderWritable = (record, overrides = {}, client = queryClient) => {
 		const markup = renderToStaticMarkup(
 			h(
 				MemoryRouter,
 				{},
 				h(
 					QueryClientProvider,
-					{ client: queryClient },
+					{ client },
 					h(CanonicalTranscript, {
 						frontend: { session_id: SESSION_ID, cwd: "/demo", epoch: 1 },
 						providerRecovery: recovery,
@@ -1169,16 +1169,8 @@ test("writable pane shows Switch model CTA with exact button hierarchy across al
 			className: el.className,
 			href: el.getAttribute("href"),
 		}));
-		const allControls = [...dom.window.document.querySelectorAll("button, a")]
-			.filter((el) => !el.hasAttribute("aria-expanded"))
-			.map((el) => ({
-				tag: el.tagName,
-				text: el.textContent?.trim(),
-				className: el.className,
-				href: el.getAttribute("href"),
-			}));
 		dom.window.close();
-		return { markup, controls, allControls };
+		return { markup, controls };
 	};
 
 	// 1. rate-limit (429): Switch model (primary) + Ask agent about failover (tonal) + Open provider settings (ghost)
@@ -1269,11 +1261,52 @@ test("writable pane shows Switch model CTA with exact button hierarchy across al
 		["Switch model", "Open provider settings"],
 	);
 
-	// 7. Radient out-of-credits (filed under rate-limit): RadientCreditsGuidance leads with Switch model
+	// 7. Radient out-of-credits (filed under rate-limit): RadientCreditsGuidance leads with Switch model inside [data-provider-actions]
 	const radient402 = renderWritable(incident(RADIENT_402));
-	assert.equal(radient402.allControls[0]?.text, "Switch model");
-	assert.ok(
-		radient402.allControls.some((c) => c.text === "Open Radient account"),
+	assert.equal(radient402.controls[0]?.text, "Switch model");
+	assert.ok(radient402.controls.some((c) => c.text === "Open Radient account"));
+
+	// 7b. Radient out-of-credits with switch_model_suggested: false suppresses Switch model
+	// and keeps conditional console links intact even on a writable pane.
+	const unknownRadientClient = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	unknownRadientClient.setQueryData(["desktop", "capabilities"], {
+		desktop_available: true,
+		features: { radient: 0 },
+	});
+	const radient402UnknownWritable = renderWritable(
+		incident(RADIENT_402),
+		{},
+		unknownRadientClient,
+	);
+	assert.deepEqual(
+		radient402UnknownWritable.controls.map((c) => c.text),
+		["Switch model", "Open Radient account"],
+	);
+	const radient402OptOut = renderWritable(
+		incident({
+			...RADIENT_402,
+			category: "billing",
+			providerFailure: {
+				provider: "radient",
+				model_id: "auto",
+				kind: "billing",
+				status: 402,
+				switch_model_suggested: false,
+			},
+		}),
+		{},
+		unknownRadientClient,
+	);
+	assert.deepEqual(
+		radient402OptOut.controls.map((c) => c.text),
+		[
+			"Open verification page",
+			"Top up in Radient console",
+			"Open Radient account",
+		],
+		"switch_model_suggested: false suppresses Switch model and preserves console links",
 	);
 
 	// 8. provider 5xx (attributed): Switch model ONLY
@@ -1533,6 +1566,47 @@ test("writable pane NEVER renders Switch model on excluded failure classes, non-
 				detail: null,
 				attribution: "system",
 			},
+		],
+		[
+			"network HTTP 400 invalid parameter timeout",
+			incident({
+				category: "network",
+				provider: "openai/gpt-5",
+				headline: "invalid request (HTTP 400): Invalid parameter 'timeout'",
+				text: "[session incident (openai/gpt-5)] network: invalid request (HTTP 400): Invalid parameter 'timeout'",
+			}),
+		],
+		[
+			"provider HTTP 400 upstream rejected tool schema",
+			incident({
+				category: "provider",
+				provider: "openrouter/qwen/qwen3.8-max",
+				headline: "invalid request (HTTP 400): upstream rejected tool schema",
+				text: "[session incident (openrouter/qwen/qwen3.8-max)] provider: invalid request (HTTP 400): upstream rejected tool schema",
+			}),
+		],
+		[
+			"provider upstream safety system refusal",
+			incident({
+				category: "provider",
+				provider: "openrouter/openai/gpt-5",
+				headline: "upstream provider refused request: blocked by safety system",
+				text: "[session incident (openrouter/openai/gpt-5)] provider: upstream provider refused request: blocked by safety system",
+			}),
+		],
+		[
+			"Radient 402 with switch_model_suggested: false",
+			incident({
+				...RADIENT_402,
+				category: "billing",
+				providerFailure: {
+					provider: "radient",
+					model_id: "auto",
+					kind: "billing",
+					status: 402,
+					switch_model_suggested: false,
+				},
+			}),
 		],
 		[
 			"informational notice quoting rate limit",

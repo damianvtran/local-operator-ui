@@ -3414,7 +3414,7 @@ function TranscriptNotice({
 				</div>
 			) : null}
 			{action && radientOutOfCredits(incident) ? (
-				<RadientCreditsGuidance action={action} />
+				<RadientCreditsGuidance action={action} switchModel={canSwitchModel} />
 			) : action || canSwitchModel ? (
 				<ProviderActions
 					action={action}
