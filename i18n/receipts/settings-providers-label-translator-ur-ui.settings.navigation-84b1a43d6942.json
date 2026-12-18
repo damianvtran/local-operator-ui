@@ -1,0 +1,36 @@
+{
+	"schema": 1,
+	"receipt_kind": "translation-only",
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "84b1a43d6942",
+		"model": "openrouter/mistralai/mistral-5-flash",
+		"fallback": null,
+		"date": "2026-12-17"
+	},
+	"locale": "ur",
+	"namespace": "ui.settings.navigation",
+	"status": "translated",
+	"base": "8439107d0f7a6f89279d1731917ede5f240ec7d5",
+	"scope": "Frozen working-tree English and context; release requires independent audit.",
+	"keys_translated": [
+		"ui.settings.navigation.settings_dialog.panel.models.label",
+		"ui.settings.navigation.settings_dialog.group.models_agents"
+	],
+	"keys_retired_since_base": [],
+	"source_path": "src/i18n/catalogues/en/ui.settings.navigation.json",
+	"context_path": "src/i18n/catalogues/en/ui.settings.navigation.context.json",
+	"target_path": "src/i18n/catalogues/ur/ui.settings.navigation.json",
+	"sha256": {
+		"en": "ed0eaa74e39523848c9018ccc5a25588a6084cac16ef037f2ee2087f474fe76e",
+		"context": "a3ed57af441c27811e3b8e77018c42a0125691bb8a660b1ccd42ac95849e253d",
+		"ur": "c424d61a57ef94a915cc2ccd1273827e53635c4926a4567d5eeffca4d1aab52c"
+	},
+	"style_inputs": {
+		"repository": "local-operator",
+		"revision": "2815331c2f2750fe9296745ebf1448f4e7343657",
+		"glossary_sha256": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7",
+		"style_guide_sha256": "7276e96210fe5f23fd82a39ae4cc0c88b2c1009d3a551d914efc3f61516eddc4"
+	},
+	"keys_retained_after_english_label_edit": []
+}
