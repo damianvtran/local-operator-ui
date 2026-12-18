@@ -256,6 +256,8 @@ const Panel: FC<PanelProps> = ({ pace, compact = false, className }) => {
 			<PopoverContent
 				ref={contentRef}
 				align="end"
+				// Keep the panel off the window edge on a narrow strip.
+				collisionPadding={16}
 				aria-label={t("ui.chat.voice.controls_title")}
 				// Open on the speed in force, not on the first choice: the radios share a
 				// group, so the checked one is the tab stop a keyboard user expects.

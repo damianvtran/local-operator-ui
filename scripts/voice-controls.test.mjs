@@ -86,6 +86,8 @@ const daemon = {
 	refuse: false,
 	/** Milliseconds a write waits BEFORE the daemon applies it, by value. */
 	delay: {},
+	/** Milliseconds the NEXT settings.list answer waits; it answers with the value from when it was asked. */
+	listDelay: 0,
 };
 const row = (key, value, def, extra = {}) => ({
 	key,
@@ -123,13 +125,20 @@ window.api = {
 							...(daemon.tts ? { tts: daemon.tts } : {}),
 						},
 					});
-				case "settings.list":
+				case "settings.list": {
+					const asked = daemon.pace;
+					if (daemon.listDelay) {
+						const wait = daemon.listDelay;
+						daemon.listDelay = 0;
+						await new Promise((r) => setTimeout(r, wait));
+					}
 					return ok({
 						settings: [
-							row("speech.voice.pace", daemon.pace, 1),
+							row("speech.voice.pace", asked, 1),
 							row("speech.provider", daemon.provider, null, { kind: "enum" }),
 						],
 					});
+				}
 				case "settings.edit":
 					if (daemon.refuse || daemon.refuseOn?.includes(request.value))
 						return { status: 500, body: { detail: "The daemon refused." } };
@@ -374,6 +383,34 @@ test("PANEL: two quick presses end on the second, and the first answer does not 
 	await flush();
 	assert.equal(daemon.pace, 1.75);
 	assert.equal(checked(), "1.75");
+});
+
+test("PANEL: a settings read already in flight cannot put the old speed back over a press", async () => {
+	// The read was asked while the daemon said 1.25 and answers late; the press
+	// (written slowly) must stay on screen when that stale answer lands. Without
+	// cancelling the read first, the pill flicks back to 1.25 mid-write.
+	daemon.delay = { 1.5: 250 };
+	await mount();
+	await open();
+	daemon.listDelay = 80;
+	await act(async () => {
+		void client.invalidateQueries();
+	});
+	await act(async () => {
+		pills()
+			.find((p) => p.getAttribute("data-voice-pace") === "1.5")
+			.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+	});
+	await act(async () => {
+		await new Promise((r) => setTimeout(r, 150));
+	});
+	assert.equal(checked(), "1.5", "the stale read answered; the press held");
+	await act(async () => {
+		await new Promise((r) => setTimeout(r, 250));
+	});
+	await flush();
+	assert.equal(daemon.pace, 1.5);
+	assert.equal(checked(), "1.5");
 });
 
 test("PANEL: a refused first press does not undo a second press that is still waiting", async () => {
