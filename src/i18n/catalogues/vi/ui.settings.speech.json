@@ -86,5 +86,8 @@
 	"ui.settings.speech.voice_lock.test_mic_prompt": "Nói một câu ngắn để thử micro của bạn",
 	"ui.settings.speech.voice_lock.provider_mismatch_note": "Voice Lock lọc đọc chính tả qua dịch vụ giọng nói Radient, trong khi nhà cung cấp giọng nói hiện tại của bạn là ElevenLabs.",
 	"ui.settings.speech.voice_lock.switch_to_radient": "Chuyển sang Radient",
-	"ui.settings.speech.voice_lock.multi_device_hint": "Thêm mẫu từ micro khác hoặc thiết bị di động (tối đa {max} mẫu) để Voice Lock nhận ra bạn trên nhiều thiết bị."
+	"ui.settings.speech.voice_lock.multi_device_hint": "Thêm mẫu từ micro khác hoặc thiết bị di động (tối đa {max} mẫu) để Voice Lock nhận ra bạn trên nhiều thiết bị.",
+	"ui.settings.speech.voice_volume.label": "Âm lượng giọng nói",
+	"ui.settings.speech.voice_volume.description": "Âm lượng giọng của trợ lý trong chế độ giọng nói rảnh tay. Được ghi nhớ trên máy tính này. Tắt tiếng giọng nói vẫn có tác dụng bên trên mức này.",
+	"ui.settings.speech.voice_volume.valuetext": "{percent} phần trăm"
 }

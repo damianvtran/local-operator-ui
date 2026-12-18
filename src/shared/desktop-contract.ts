@@ -10576,6 +10576,9 @@ export type DesktopMediaResponse =
  * - invoke `voice.qwen.mute {muted}`: `webContents.setAudioMuted` on the page,
  *   which silences Qwen's own speech and nothing else. Remembered across a
  *   recreate and answered with the new status.
+ * - invoke `voice.qwen.volume {percent}`: the voice's output level, a whole
+ *   percent from 0 to 100, applied to the app-owned page's gain. Not-a-number
+ *   values are ignored; answered with nothing.
  * - invoke `voice.qwen.start`: start the rig for the slot already held; on a
  *   rig that is already ready, recreate the hidden voice page instead.
  * - invoke `voice.qwen.open-mic-settings`: open the OS microphone pane. Main's
@@ -10692,6 +10695,12 @@ export type QwenVoiceBridge = {
 	resume: () => Promise<QwenVoiceStatus>;
 	/** Silence the page's own speech; remembered across a recreate. */
 	setMuted: (muted: boolean) => Promise<QwenVoiceStatus>;
+	/**
+	 * The voice's own output level, a whole percent (0 to 100), applied to the
+	 * app-owned voice page at once. Main keeps it for a recreated page but does
+	 * not persist it: the renderer owns the saved value and pushes it.
+	 */
+	setVolume: (percent: number) => Promise<void>;
 	onEvent: (listener: (event: QwenVoiceEvent) => void) => () => void;
 	/** The app-owned page's takes and reply failures, pushed by main. */
 	onByok: (listener: (message: QwenByokMessage) => void) => () => void;

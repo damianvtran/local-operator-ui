@@ -95,5 +95,18 @@
 	"ui.chat.voice.replay_voice_off": "آواز بند ہے۔ دوبارہ چلانے کے لیے اسے آن کریں۔",
 	"ui.chat.voice.replay_stops_current": "جو ابھی بول رہا ہے اسے روک دیتا ہے",
 	"ui.chat.voice.spoken_reply_note": "بلند آواز میں پڑھا گیا",
-	"ui.chat.voice.full_reply_link": "چیٹ میں مکمل جواب ↑"
+	"ui.chat.voice.full_reply_link": "چیٹ میں مکمل جواب ↑",
+	"ui.chat.voice.controls_trigger": "آواز کے کنٹرول، رفتار {speed}",
+	"ui.chat.voice.controls_title": "آواز کے کنٹرول",
+	"ui.chat.voice.controls_speed": "رفتار",
+	"ui.chat.voice.controls_speed_value": "{value}×",
+	"ui.chat.voice.controls_speed_hint": "اگلے جملے سے لاگو ہوگی۔ ہر جگہ آپ کی رفتار کے طور پر محفوظ ہو جاتی ہے۔",
+	"ui.chat.voice.controls_speed_range": "ElevenLabs صرف {min}× سے {max}× کے درمیان بولتا ہے۔",
+	"ui.chat.voice.controls_speed_failed": "رفتار محفوظ نہیں ہو سکی۔",
+	"ui.chat.voice.controls_volume": "آواز کی سطح",
+	"ui.chat.voice.controls_volume_value": "{percent}%",
+	"ui.chat.voice.controls_volume_valuetext": "آواز کی سطح {percent} فیصد",
+	"ui.chat.voice.controls_volume_hint": "فوراً لاگو ہو جاتا ہے۔ اس کمپیوٹر پر یاد رکھا جاتا ہے۔",
+	"ui.chat.voice.controls_more": "آواز کی مزید ترتیبات",
+	"ui.chat.voice.controls_reset": "ری سیٹ کریں"
 }

@@ -95,5 +95,18 @@
 	"ui.chat.voice.replay_voice_off": "Голос выключен. Включите его, чтобы повторить.",
 	"ui.chat.voice.replay_stops_current": "Остановит то, что озвучивается сейчас",
 	"ui.chat.voice.spoken_reply_note": "Озвучено",
-	"ui.chat.voice.full_reply_link": "Полный ответ в чате ↑"
+	"ui.chat.voice.full_reply_link": "Полный ответ в чате ↑",
+	"ui.chat.voice.controls_trigger": "Управление голосом, скорость {speed}",
+	"ui.chat.voice.controls_title": "Управление голосом",
+	"ui.chat.voice.controls_speed": "Скорость",
+	"ui.chat.voice.controls_speed_value": "{value}×",
+	"ui.chat.voice.controls_speed_hint": "Применится со следующей фразы. Сохраняется как ваша скорость везде.",
+	"ui.chat.voice.controls_speed_range": "ElevenLabs читает только в диапазоне от {min}× до {max}×.",
+	"ui.chat.voice.controls_speed_failed": "Не удалось сохранить скорость.",
+	"ui.chat.voice.controls_volume": "Громкость",
+	"ui.chat.voice.controls_volume_value": "{percent} %",
+	"ui.chat.voice.controls_volume_valuetext": "Громкость: {percent} %",
+	"ui.chat.voice.controls_volume_hint": "Меняется сразу. Запоминается на этом компьютере.",
+	"ui.chat.voice.controls_more": "Другие настройки голоса",
+	"ui.chat.voice.controls_reset": "Сбросить"
 }

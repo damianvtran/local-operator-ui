@@ -75,6 +75,8 @@ export class ByokVoicePage implements ByokPagePort {
 	private view: ByokPageView | null = null;
 	/** The person's mute, remembered across a recreate. */
 	private muted = false;
+	/** The person's output level (whole percent), remembered the same way. */
+	private volume = 100;
 	private lastCrashAt: number | null = null;
 	private readonly pageUrl: string;
 	private readonly log: (message: string) => void;
@@ -146,6 +148,7 @@ export class ByokVoicePage implements ByokPagePort {
 		 */
 		contents.on("did-finish-load", () => {
 			if (this.muted) this.send(C.mute, true);
+			if (this.volume !== 100) this.send(C.volume, this.volume);
 		});
 		this.installCrashRecovery(contents);
 		this.log(`byok-page: loading ${this.pageUrl}`);
@@ -181,6 +184,17 @@ export class ByokVoicePage implements ByokPagePort {
 	setMuted(muted: boolean): void {
 		this.muted = muted;
 		this.send(C.mute, muted);
+	}
+
+	/**
+	 * The output level, a whole percent. Typed here as well as at the IPC edge:
+	 * a value that is not a finite number is full volume, never silence.
+	 */
+	setVolume(percent: number): void {
+		this.volume = Number.isFinite(percent)
+			? Math.min(100, Math.max(0, Math.round(percent)))
+			: 100;
+		this.send(C.volume, this.volume);
 	}
 
 	prepareMicrophone(options: MicrophonePreflight = {}): Promise<QwenMicAccess> {

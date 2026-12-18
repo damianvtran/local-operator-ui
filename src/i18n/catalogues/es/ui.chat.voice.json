@@ -95,5 +95,18 @@
 	"ui.chat.voice.replay_voice_off": "La voz está desactivada. Actívala para repetir.",
 	"ui.chat.voice.replay_stops_current": "Interrumpe el que se está leyendo",
 	"ui.chat.voice.spoken_reply_note": "Leído en voz alta",
-	"ui.chat.voice.full_reply_link": "Respuesta completa en el chat ↑"
+	"ui.chat.voice.full_reply_link": "Respuesta completa en el chat ↑",
+	"ui.chat.voice.controls_trigger": "Controles de voz, velocidad {speed}",
+	"ui.chat.voice.controls_title": "Controles de voz",
+	"ui.chat.voice.controls_speed": "Velocidad",
+	"ui.chat.voice.controls_speed_value": "{value}×",
+	"ui.chat.voice.controls_speed_hint": "Se aplica desde la siguiente frase. Se guarda como tu velocidad en todas partes.",
+	"ui.chat.voice.controls_speed_range": "ElevenLabs solo habla entre {min}× y {max}×.",
+	"ui.chat.voice.controls_speed_failed": "No se pudo guardar la velocidad.",
+	"ui.chat.voice.controls_volume": "Volumen",
+	"ui.chat.voice.controls_volume_value": "{percent} %",
+	"ui.chat.voice.controls_volume_valuetext": "Volumen {percent} por ciento",
+	"ui.chat.voice.controls_volume_hint": "Se aplica al instante. Se recuerda en este equipo.",
+	"ui.chat.voice.controls_more": "Más ajustes de voz",
+	"ui.chat.voice.controls_reset": "Restablecer"
 }

@@ -481,5 +481,86 @@
 		"role": "link in a voice history row under the spoken summary",
 		"tone": "short phrase ending in an upward arrow",
 		"note": "Scrolls the chat up to the full reply the summary came from. Keep the arrow."
+	},
+	"ui.chat.voice.controls_trigger": {
+		"role": "icon button in the voice strip, its tooltip and accessible name",
+		"tone": "short label",
+		"note": "Opens a small panel with the voice's speed and volume. The speed is read out so a screen reader hears the current value before opening. Sits beside the button that silences the voice.",
+		"placeholders": {
+			"speed": "The current speed with its multiplication sign, already formatted, for example 1.25×."
+		}
+	},
+	"ui.chat.voice.controls_title": {
+		"role": "accessible name of the speed and volume panel",
+		"tone": "short label",
+		"note": "Names the panel that holds Speed and Volume."
+	},
+	"ui.chat.voice.controls_speed": {
+		"role": "label of the speed choices in the voice controls panel",
+		"tone": "one word",
+		"note": "How fast the assistant speaks aloud. Same setting as Pace in Settings."
+	},
+	"ui.chat.voice.controls_speed_value": {
+		"role": "one speed choice and the speed shown on the strip button",
+		"tone": "number with a multiplication sign",
+		"note": "A speaking-speed multiplier such as 0.75×, 1× or 1.5×. Keep the multiplication sign.",
+		"placeholders": {
+			"value": "The multiplier, already formatted for the locale."
+		}
+	},
+	"ui.chat.voice.controls_speed_hint": {
+		"role": "helper line under the speed choices",
+		"tone": "plain, one sentence each",
+		"note": "Says when a change is heard (not mid-sentence) and that the change is saved for every conversation, because it is the same setting as Pace in Settings."
+	},
+	"ui.chat.voice.controls_speed_range": {
+		"role": "note under the speed choices, shown only for the ElevenLabs speech provider",
+		"tone": "plain, factual",
+		"note": "Speeds outside the range are limited to it by the provider. Keep ElevenLabs untranslated.",
+		"placeholders": {
+			"min": "Lowest supported multiplier, formatted.",
+			"max": "Highest supported multiplier, formatted."
+		}
+	},
+	"ui.chat.voice.controls_speed_failed": {
+		"role": "error toast after a speed change failed to save",
+		"tone": "plain",
+		"note": "The setting write failed; the previous speed is kept."
+	},
+	"ui.chat.voice.controls_volume": {
+		"role": "label of the volume slider in the voice controls panel",
+		"tone": "one word",
+		"note": "How loud the assistant's own voice is. Not the system volume."
+	},
+	"ui.chat.voice.controls_volume_value": {
+		"role": "visible readout beside a volume slider",
+		"tone": "number with a percent sign",
+		"note": "Volume as a whole percent from 0 to 100.",
+		"placeholders": {
+			"percent": "Whole number from 0 to 100, already formatted."
+		}
+	},
+	"ui.chat.voice.controls_volume_valuetext": {
+		"role": "spoken value of the volume slider for screen readers",
+		"tone": "short phrase",
+		"note": "Read out as the slider moves.",
+		"placeholders": {
+			"percent": "Whole number from 0 to 100, already formatted."
+		}
+	},
+	"ui.chat.voice.controls_volume_hint": {
+		"role": "helper line under the volume slider",
+		"tone": "plain, one sentence each",
+		"note": "The volume applies to the sentence being spoken and is kept for next time on this machine only."
+	},
+	"ui.chat.voice.controls_more": {
+		"role": "link-style button at the bottom of the voice controls panel",
+		"tone": "short label",
+		"note": "Opens Settings at the speech and voice section, where tone, gender and the rest live."
+	},
+	"ui.chat.voice.controls_reset": {
+		"role": "button at the bottom of the voice controls panel",
+		"tone": "one word",
+		"note": "Puts speed back to normal (1×) and volume back to 100%."
 	}
 }

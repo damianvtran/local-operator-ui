@@ -5,6 +5,7 @@ import { useLayoutEffect, useState } from "react";
 import type { Message } from "../chat/types/message";
 import "../chat/components/story-electron-shim";
 import { useVoiceSwitchStore } from "./use-voice-switch";
+import { useVoiceOutputStore } from "./voice-output-store";
 import { useVoiceStore } from "./voice-store";
 
 /*
@@ -132,14 +133,38 @@ function seed(scenario: Scenario) {
 	}
 }
 
+/* The pace row the daemon would hold, for the stories that open the controls. */
+const PACE_ROW = {
+	key: "speech.voice.pace",
+	section: "speech",
+	label: "Pace",
+	kind: "float",
+	help: "",
+	value: 1.25,
+	default: 1,
+	is_default: false,
+	minimum: 0.5,
+	maximum: 2,
+	members: [],
+	choices: [],
+	empty_unsets: false,
+	redacted: false,
+};
+
 function VoiceBand({
 	width,
 	scenario,
 	history,
+	pace = false,
+	volume = 100,
 }: {
 	width: number;
 	scenario: Scenario;
 	history: boolean;
+	/** Answer the speech surface and the pace row, so the controls show speed. */
+	pace?: boolean;
+	/** The person's saved voice level; 0 shows the silent cue on the trigger. */
+	volume?: number;
 }) {
 	const [ready, setReady] = useState(false);
 	useLayoutEffect(() => {
@@ -156,16 +181,26 @@ function VoiceBand({
 					? {
 							status: 200,
 							body: {
-								result: { desktop_available: true, features: { voice: 2 } },
+								result: {
+									desktop_available: true,
+									features: { voice: 2, ...(pace ? { tts: 1 } : {}) },
+								},
 							},
 						}
-					: { status: 200, body: { result: {} } }) as never;
+					: pace && request?.op === "settings.list"
+						? {
+								status: 200,
+								body: { result: { settings: [PACE_ROW] } },
+							}
+						: { status: 200, body: { result: {} } }) as never;
 		}
 		useVoiceSwitchStore.setState({ enabled: true });
+		useVoiceOutputStore.setState({ volume });
 		useVoiceStore.setState({ story: [], lastSpoken: null, lastTake: null });
 		seed(scenario);
 		setReady(true);
 		return () => {
+			useVoiceOutputStore.setState({ volume: 100 });
 			if (window.api?.desktop && previous)
 				window.api.desktop.request = previous;
 			useVoiceStore.setState({
@@ -178,7 +213,7 @@ function VoiceBand({
 			});
 			useVoiceSwitchStore.setState({ enabled: false });
 		};
-	}, [scenario]);
+	}, [scenario, pace, volume]);
 	return (
 		<div className="flex items-start bg-canvas p-6" data-story-ready={ready}>
 			<div className="@container/chatcol min-w-0" style={{ width }}>
@@ -300,6 +335,71 @@ async function expectServerShapeLines(canvasElement: HTMLElement) {
 		lines.filter((line) => line === "").length,
 	).toBeGreaterThanOrEqual(4);
 }
+
+/*
+ * THE SPEED AND VOLUME CONTROLS BESIDE SILENCE. The trigger must sit inside the
+ * band at both widths (it joins Pause, Silence and History, the set that once
+ * outgrew the narrow band), and pressing it opens a panel that holds the saved
+ * speed, the volume and the two footer buttons.
+ */
+async function expectControlsOpen(canvasElement: HTMLElement) {
+	await expectBandInsideCard(canvasElement, false);
+	const band = canvasElement.querySelector("[data-voice-band]");
+	const trigger = canvasElement.querySelector<HTMLButtonElement>(
+		"[data-voice-controls]",
+	);
+	if (!band || !trigger) throw new Error("the controls trigger is missing");
+	await expect(trigger.getBoundingClientRect().right).toBeLessThanOrEqual(
+		band.getBoundingClientRect().right,
+	);
+	const toggle = canvasElement.querySelector("[data-voice-history-toggle]");
+	await expect(toggle?.getBoundingClientRect().right).toBeLessThanOrEqual(
+		band.getBoundingClientRect().right,
+	);
+	if (trigger.getAttribute("aria-expanded") !== "true") trigger.click();
+	await waitFor(() => {
+		const panel = document.querySelector("[data-voice-speed]");
+		if (!panel) throw new Error("the controls panel is not open");
+		const checked = panel.querySelector<HTMLInputElement>(
+			"input[type=radio]:checked",
+		);
+		if (checked?.value !== "1.25") throw new Error("1.25 is not selected");
+		if (!document.querySelector("[data-voice-volume] input[type=range]"))
+			throw new Error("the volume slider is missing");
+	});
+}
+
+export const ControlsClosed: Story = {
+	render: () => (
+		<VoiceBand width={900} scenario="working" history={false} pace />
+	),
+	play: ({ canvasElement }) => expectBandInsideCard(canvasElement, false),
+};
+export const ControlsOpen: Story = {
+	render: () => (
+		<VoiceBand width={900} scenario="working" history={false} pace />
+	),
+	play: ({ canvasElement }) => expectControlsOpen(canvasElement),
+};
+/** Volume 0: the trigger carries the muted icon and names it. */
+export const ControlsSilent: Story = {
+	render: () => (
+		<VoiceBand width={900} scenario="working" history={false} pace volume={0} />
+	),
+	play: ({ canvasElement }) => expectBandInsideCard(canvasElement, false),
+};
+export const ControlsSilentOpen: Story = {
+	render: () => (
+		<VoiceBand width={900} scenario="working" history={false} pace volume={0} />
+	),
+	play: ({ canvasElement }) => expectControlsOpen(canvasElement),
+};
+export const NarrowControlsOpen: Story = {
+	render: () => (
+		<VoiceBand width={393} scenario="working" history={false} pace />
+	),
+	play: ({ canvasElement }) => expectControlsOpen(canvasElement),
+};
 
 export const Closed: Story = {
 	render: () => <VoiceBand width={900} scenario="working" history={false} />,

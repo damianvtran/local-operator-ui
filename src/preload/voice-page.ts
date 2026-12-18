@@ -18,6 +18,10 @@ const bridge: VoicePageBridge = {
 	onStop: (handler) => ipcRenderer.on(C.stop, () => handler()),
 	onMute: (handler) =>
 		ipcRenderer.on(C.mute, (_event, muted) => handler(muted === true)),
+	onVolume: (handler) =>
+		ipcRenderer.on(C.volume, (_event, percent) =>
+			handler(typeof percent === "number" ? percent : 100),
+		),
 };
 
 contextBridge.exposeInMainWorld("voicePage", bridge);

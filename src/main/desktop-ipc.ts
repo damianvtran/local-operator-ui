@@ -1169,6 +1169,8 @@ export function registerQwenVoiceIPC(
 		pause: () => unknown;
 		resume: () => unknown;
 		setMuted: (muted: boolean) => unknown;
+		/** The voice's own output level, a whole percent; the app-owned page applies it. */
+		setVolume: (percent: number) => void;
 	},
 ): void {
 	const authorize = (event: IpcMainInvokeEvent): void => {
@@ -1219,5 +1221,16 @@ export function registerQwenVoiceIPC(
 	ipcMain.handle("voice.qwen.mute", (event, muted: unknown) => {
 		authorize(event);
 		return voice.setMuted(muted === true);
+	});
+	/**
+	 * VOLUME IS TYPED TOO: the renderer's value is untrusted, so anything that is
+	 * not a finite number is dropped (full volume stays), and the rest is clamped
+	 * to a whole percent. Nothing is persisted here; the renderer owns the value
+	 * and pushes it.
+	 */
+	ipcMain.handle("voice.qwen.volume", (event, percent: unknown) => {
+		authorize(event);
+		if (typeof percent !== "number" || !Number.isFinite(percent)) return;
+		voice.setVolume(Math.min(100, Math.max(0, Math.round(percent))));
 	});
 }

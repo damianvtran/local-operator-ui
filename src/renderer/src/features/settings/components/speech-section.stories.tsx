@@ -413,3 +413,28 @@ export const Unreadable: Story = {
 	args: { state: "unreadable" },
 	render: (args) => <Section state={args.state} />,
 };
+
+/**
+ * The same group with the desktop voice bridge present, so the voice switch and
+ * the Voice volume row beside it show (both are absent without the bridge). The
+ * stub answers only what those two rows read.
+ */
+function SectionWithVoiceBridge({ state }: { state: StoryState }) {
+	const desktop = (
+		window as unknown as { api?: { desktop?: Record<string, unknown> } }
+	).api?.desktop;
+	if (desktop && !desktop.qwenVoice) {
+		desktop.qwenVoice = {
+			getEnabled: async () => true,
+			setEnabled: async (on: boolean) => on,
+			onEnabled: () => () => undefined,
+			setVolume: async () => undefined,
+		};
+	}
+	return <Section state={state} />;
+}
+
+export const WithVoiceVolume: Story = {
+	args: { state: "radient-pass" },
+	render: (args) => <SectionWithVoiceBridge state={args.state} />,
+};

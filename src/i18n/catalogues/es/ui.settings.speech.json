@@ -86,5 +86,8 @@
 	"ui.settings.speech.voice_lock.test_mic_prompt": "Di una frase breve para probar tu micrófono",
 	"ui.settings.speech.voice_lock.provider_mismatch_note": "Voice Lock filtra el dictado mediante el servicio de voz de Radient, mientras que tu proveedor de voz actual es ElevenLabs.",
 	"ui.settings.speech.voice_lock.switch_to_radient": "Cambiar a Radient",
-	"ui.settings.speech.voice_lock.multi_device_hint": "Añade muestras desde otro micrófono o dispositivo móvil (hasta {max} en total) para que Voice Lock te reconozca en todos tus dispositivos."
+	"ui.settings.speech.voice_lock.multi_device_hint": "Añade muestras desde otro micrófono o dispositivo móvil (hasta {max} en total) para que Voice Lock te reconozca en todos tus dispositivos.",
+	"ui.settings.speech.voice_volume.label": "Volumen de la voz",
+	"ui.settings.speech.voice_volume.description": "Volumen de la voz del asistente en el modo de voz con manos libres. Se recuerda en este equipo. Silenciar la voz sigue funcionando por encima de este ajuste.",
+	"ui.settings.speech.voice_volume.valuetext": "{percent} por ciento"
 }
