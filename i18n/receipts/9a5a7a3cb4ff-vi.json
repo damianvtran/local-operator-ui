@@ -1,0 +1,287 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "model": "openrouter/mistralai/mistral-5-flash",
+  "instance": "9a5a7a3cb4ff-vi",
+  "audit_session": "9a5a7a3cb4ff",
+  "auditor_provenance": {
+    "agent": "i18n-auditor",
+    "session_id": "9a5a7a3cb4ff",
+    "runtime_origin": "subagent",
+    "runtime_identity": "openrouter/mistralai/mistral-5-flash",
+    "served_model": "mistralai/mistral-5-flash",
+    "model_source": "runtime session context plus sanitized transcript last_identity/by_identity/usage metadata",
+    "fallback": "none observed; runtime identity and served model agree and 169 transcript records contained no fallback metadata event",
+    "fallback_metadata_count": 0,
+    "transcript_lines_scanned": 169,
+    "evidence_path": "/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/evidence/auditor-runtime.json",
+    "evidence_sha256": "43e863c2c8318cef7a64be28277047bd28b93f1bc4031eb890e29f8cf93d3a7b",
+    "mt_service_used": false
+  },
+  "date": "2026-12-17",
+  "locale": "vi",
+  "namespace": "ui.chat.ask_attest",
+  "repo": "damianvtran/local-operator-ui",
+  "scope": "Routine delta audit of exactly three changed ui.chat.ask_attest keys in vi, including meaning, native idiom, hardware-signing/consent distinction, label reuse, punctuation, ICU/NFC and proof that no other values changed.",
+  "scope_details": {
+    "english_source_commit": "1c399c2e01a2055a1f9d784733b204ca166b00e6",
+    "translation_commit": "0d6e59d6eb23506ad4318eb405623bf1a73011a2",
+    "changed_key_count": 3,
+    "unchanged_value_count": 30,
+    "namespace_key_count": 33,
+    "commit_changed_file_count": 7,
+    "audit_wave": "Wave 1 full changed-key audit; clean pass is terminal"
+  },
+  "audited_head": "0d6e59d6eb23506ad4318eb405623bf1a73011a2",
+  "english_source_commit": "1c399c2e01a2055a1f9d784733b204ca166b00e6",
+  "status": "passed",
+  "findings": [],
+  "note": "Audit A vi: passed; 3 keys, 0 findings; exact label reuse, ICU/NFC/punctuation and 30 unchanged values verified. Render, native OS sheet and visual RTL not claimed.",
+  "sha256": {
+    "en": "e7fe55268103a25a975b02b5bcfae1e77567446e99fd0132444d95f266721489",
+    "source": "e7fe55268103a25a975b02b5bcfae1e77567446e99fd0132444d95f266721489",
+    "en_context": "91db192cfa407109994ce845f28cada4fc87b811cdf8b0b3e8a84e7b4b540590",
+    "vi": "34c35573066459b488e9eae5d76948f320eda687d11dd10ab12895b922994658",
+    "target": "34c35573066459b488e9eae5d76948f320eda687d11dd10ab12895b922994658"
+  },
+  "context_sha256": "91db192cfa407109994ce845f28cada4fc87b811cdf8b0b3e8a84e7b4b540590",
+  "byte_hashes": {
+    "english": {
+      "path": "src/i18n/catalogues/en/ui.chat.ask_attest.json",
+      "commit": "1c399c2e01a2055a1f9d784733b204ca166b00e6",
+      "audited_head": "0d6e59d6eb23506ad4318eb405623bf1a73011a2",
+      "raw_bytes": "git show BASE:path; byte-identical at HEAD and in the worktree",
+      "sha256": "e7fe55268103a25a975b02b5bcfae1e77567446e99fd0132444d95f266721489"
+    },
+    "english_context": {
+      "path": "src/i18n/catalogues/en/ui.chat.ask_attest.context.json",
+      "commit": "1c399c2e01a2055a1f9d784733b204ca166b00e6",
+      "audited_head": "0d6e59d6eb23506ad4318eb405623bf1a73011a2",
+      "raw_bytes": "git show BASE:path; byte-identical at HEAD and in the worktree",
+      "sha256": "91db192cfa407109994ce845f28cada4fc87b811cdf8b0b3e8a84e7b4b540590"
+    },
+    "target": {
+      "path": "src/i18n/catalogues/vi/ui.chat.ask_attest.json",
+      "commit": "0d6e59d6eb23506ad4318eb405623bf1a73011a2",
+      "raw_bytes": "git show HEAD:path; identical to worktree",
+      "sha256": "34c35573066459b488e9eae5d76948f320eda687d11dd10ab12895b922994658",
+      "base_sha256": "ce3312261b08eda4e95774a058cb4fa8697383b8cf8905192565d26de618c3d7"
+    }
+  },
+  "audited_keys": [
+    "ui.chat.ask_attest.action.confirm",
+    "ui.chat.ask_attest.refusal.answer_unconfirmed",
+    "ui.chat.ask_attest.refusal.not_consent_bearing"
+  ],
+  "audited_values": {
+    "ui.chat.ask_attest.action.confirm": "Ký và gửi…",
+    "ui.chat.ask_attest.refusal.answer_unconfirmed": "Câu trả lời của bạn đã được gửi mà không xác nhận, nên thay đổi nó cũng không thể khiến nó được tính là sự phê duyệt của bạn. Hãy yêu cầu tác nhân hỏi lại, rồi dùng “Ký và gửi”.",
+    "ui.chat.ask_attest.refusal.not_consent_bearing": "Câu trả lời của bạn đã được gửi nhưng chưa được xác nhận là của bạn, nên sẽ không được tính là sự phê duyệt của bạn. Hãy yêu cầu tác nhân hỏi lại, rồi dùng “Ký và gửi”."
+  },
+  "audited_value_sha256": {
+    "ui.chat.ask_attest.action.confirm": "57844928accf7522ff83554290bb05b1b7043f70056d14a436ea680ad54ee74d",
+    "ui.chat.ask_attest.refusal.answer_unconfirmed": "2d694eb5e92f28720ec0f5ad508d2f87cd88a8c61b88a27f01b6ddf23e6aacf9",
+    "ui.chat.ask_attest.refusal.not_consent_bearing": "272a41c644f617723eff71c983583104c6f5fd0330ee8647b74e297d72ac1ef3"
+  },
+  "references": {
+    "core_sha": "d056671f4d8b38e48fa031b0bcad1d8ac33bdfb1",
+    "read_method": "git -C /Users/damian/local-operator show <core_sha>:<path> (Git objects, not the dirty core working tree)",
+    "glossary": {
+      "path": "i18n/glossary.md",
+      "sha256": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7"
+    },
+    "style_guide": {
+      "path": "i18n/style-guides/vi.md",
+      "sha256": "99eed3b6f9b619f9eb7fb00e4ffc8963df0adaea29891dfa3aefc58d658eba51"
+    },
+    "english_context": {
+      "path": "src/i18n/catalogues/en/ui.chat.ask_attest.context.json",
+      "sha256": "91db192cfa407109994ce845f28cada4fc87b811cdf8b0b3e8a84e7b4b540590"
+    }
+  },
+  "translator": {
+    "agent": "i18n-translator",
+    "instance": "a6bccace9822",
+    "session_id": "a6bccace9822",
+    "job_id": "7a45b1d6e5bf",
+    "job_id_source": "operator audit brief; job ID is not present in the provenance JSON",
+    "model": "openrouter/mistralai/mistral-5-flash",
+    "fallback": "none; direct LLM reasoning only; no translation API, SDK, or MT service used",
+    "provenance_path": "/Users/damian/.local-operator/sessions/a6bccace9822/scratchpad/i18n-translator-sign-and-send/translator-provenance.json",
+    "provenance_sha256": "93fba34d4c2ae3477c32921699a9a4fff8d45d59c916244e4939e2036d3ae608",
+    "read_after_semantic_verdict": true,
+    "verified_against_git_bytes": {
+      "commit_and_parent": true,
+      "base_and_target_hashes": true,
+      "three_target_values": true,
+      "glossary_and_style_hashes": true
+    }
+  },
+  "independence": "Audit instance 9a5a7a3cb4ff-vi (i18n-auditor session 9a5a7a3cb4ff) is independent of translator instance a6bccace9822 (i18n-translator job 7a45b1d6e5bf): different agent and session, independent reasoning from source/target/reference bytes, and verdict recorded before translator provenance was read. The same model identity is disclosed; no audit B receipt/verdict or external MT service was used.",
+  "semantic_verdict_before_provenance": {
+    "path": "/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/verdict-before-provenance.json",
+    "sha256": "48157a4c0d073778e783df33d850d86914a4975df1218205078626c91706d24e",
+    "status": "passed",
+    "findings": []
+  },
+  "semantic_checks": {
+    "meaning_and_hardware_signing_consent": {
+      "status": "pass",
+      "evidence": "“Ký và gửi…” is a natural unconjugated action label. The register, tác nhân terminology, xác nhận versus phê duyệt distinction, curly quotes, final stops, exact no-ellipsis label reuse, and NFC text are correct."
+    },
+    "native_idiom_register_and_terminology": {
+      "status": "pass",
+      "evidence": "Ký/gửi names sign/send; tác nhân, xác nhận (confirmation) and phê duyệt (approval) remain distinct."
+    },
+    "action_label_reuse_without_ellipsis": {
+      "status": "pass",
+      "action": "Ký và gửi…",
+      "bare_label": "Ký và gửi",
+      "quoted_label": "“Ký và gửi”",
+      "answer_unconfirmed_occurrences": 1,
+      "not_consent_bearing_occurrences": 1,
+      "ellipsis_inside_either_refusal": false
+    },
+    "locale_quotation_marks_and_punctuation": {
+      "status": "pass",
+      "evidence": "Action ends one U+2026; refusals use “…” around the bare label and end '.' without added spacing."
+    },
+    "nfc": {
+      "status": "pass",
+      "evidence": "All three audited values and all 33 values in the target namespace file are NFC."
+    },
+    "placeholder_markup_and_ICU": {
+      "status": "pass",
+      "evidence": "Context declares no placeholders; real parser accepted all 42 English/target values, found zero arguments and zero plural/select structures; no markup/backticks changed."
+    },
+    "rtl_logical_order_and_manual_bidi": {
+      "status": "not_applicable",
+      "evidence": "LTR locale; no manual bidi control occurs in any scoped value."
+    },
+    "pseudo_localization_static_probe": {
+      "status": "pass",
+      "evidence": "Scratch deterministic Latin-accent/bracket/padding 30% expansion preserved all placeholder tokens (none present); no maxCells/maxChars budget and no fit assessment or rendered pseudo-locale claim."
+    },
+    "no_other_values_changed": {
+      "status": "pass",
+      "evidence": "Git diff names only the seven target catalogues; this file has exactly the three scoped value changes, 30 unchanged values, identical key sets, +3/-3 lines; English and context bytes are identical across base/head."
+    }
+  },
+  "proof_no_other_values_changed": {
+    "commit_paths": [
+      "src/i18n/catalogues/es/ui.chat.ask_attest.json",
+      "src/i18n/catalogues/fr/ui.chat.ask_attest.json",
+      "src/i18n/catalogues/hi/ui.chat.ask_attest.json",
+      "src/i18n/catalogues/ru/ui.chat.ask_attest.json",
+      "src/i18n/catalogues/ur/ui.chat.ask_attest.json",
+      "src/i18n/catalogues/vi/ui.chat.ask_attest.json",
+      "src/i18n/catalogues/zh-CN/ui.chat.ask_attest.json"
+    ],
+    "locale_path": "src/i18n/catalogues/vi/ui.chat.ask_attest.json",
+    "key_parity_with_english": true,
+    "changed_keys": [
+      "ui.chat.ask_attest.action.confirm",
+      "ui.chat.ask_attest.refusal.answer_unconfirmed",
+      "ui.chat.ask_attest.refusal.not_consent_bearing"
+    ],
+    "unchanged_values_equal_base": 30,
+    "numstat_per_locale": "+3/-3",
+    "english_source_byte_identical_base_head": true,
+    "english_context_byte_identical_base_head": true,
+    "worktree_byte_identical_head": true
+  },
+  "command_evidence": [
+    {
+      "command": "env -i HOME=/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/isolated-home/locale-parity LOCAL_OPERATOR_CONFIG_DIR=/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/isolated-home/locale-parity/.local-operator PATH=\"$PATH\" TERM=xterm-256color node --test scripts/i18n/locale-parity.test.mjs",
+      "cwd": "/Users/damian/local-operator-ui/.worktrees/sign-and-send-copy",
+      "exit_code": 0,
+      "result": "45 tests: 45 passed, 0 failed; key parity and real-ICU placeholder checks passed for every shipped locale.",
+      "log_path": "/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/evidence/locale-parity.log",
+      "log_sha256": "1bf5b650b482136ee3d5b32e98d8f635ae08a001a1831ea1f6f5c9b8a9a80351",
+      "isolation": "env -i with dedicated HOME and LOCAL_OPERATOR_CONFIG_DIR under audit scratch"
+    },
+    {
+      "command": "env -i HOME=/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/isolated-home/catalogue-validators LOCAL_OPERATOR_CONFIG_DIR=/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/isolated-home/catalogue-validators/.local-operator PATH=\"$PATH\" TERM=xterm-256color node scripts/i18n/generate.mjs --check",
+      "cwd": "/Users/damian/local-operator-ui/.worktrees/sign-and-send-copy",
+      "exit_code": 0,
+      "result": "keys.gen.ts is byte-identical to a fresh in-memory generation.",
+      "log_path": "/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/evidence/generate-check.log",
+      "log_sha256": "25720ae40c97602eb618f1d535927ac6cca5720b30889767de38674f3963ecc9",
+      "isolation": "env -i with dedicated HOME and LOCAL_OPERATOR_CONFIG_DIR under audit scratch"
+    },
+    {
+      "command": "env -i HOME=/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/isolated-home/catalogue-validators LOCAL_OPERATOR_CONFIG_DIR=/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/isolated-home/catalogue-validators/.local-operator PATH=\"$PATH\" TERM=xterm-256color node scripts/i18n/check-duplicates.mjs",
+      "cwd": "/Users/damian/local-operator-ui/.worktrees/sign-and-send-copy",
+      "exit_code": 0,
+      "result": "1908 files scanned; 0 duplicate keys.",
+      "log_path": "/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/evidence/check-duplicates.log",
+      "log_sha256": "0655357bedf1e9849702b0d869d070af498685cad3429c4d6d4e0df1dab41d82",
+      "isolation": "env -i with dedicated HOME and LOCAL_OPERATOR_CONFIG_DIR under audit scratch"
+    },
+    {
+      "command": "env -i HOME=/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/isolated-home/catalogue-validators LOCAL_OPERATOR_CONFIG_DIR=/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/isolated-home/catalogue-validators/.local-operator PATH=\"$PATH\" TERM=xterm-256color node scripts/i18n/context-parity.mjs",
+      "cwd": "/Users/damian/local-operator-ui/.worktrees/sign-and-send-copy",
+      "exit_code": 0,
+      "result": "Passed; 122 allowed context gaps in 4 namespaces remain under the existing shrink-only allowance.",
+      "log_path": "/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/evidence/context-parity.log",
+      "log_sha256": "069d4edfcd8789e5b39bce3bb83ed9b53378c4e5dabff3ac27c4823b92bdbb23",
+      "isolation": "env -i with dedicated HOME and LOCAL_OPERATOR_CONFIG_DIR under audit scratch"
+    },
+    {
+      "command": "env -i HOME=/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/isolated-home/string-coverage LOCAL_OPERATOR_CONFIG_DIR=/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/isolated-home/string-coverage/.local-operator PATH=\"$PATH\" TERM=xterm-256color node scripts/i18n/check-strings.mjs",
+      "cwd": "/Users/damian/local-operator-ui/.worktrees/sign-and-send-copy",
+      "exit_code": 0,
+      "result": "2131 files scanned; 0 literals at/below baseline; 13 data-shape literals are in the existing allowance.",
+      "log_path": "/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/evidence/check-strings.log",
+      "log_sha256": "81c134420918947e63328132baebc303d683c2ce2c4fc1486c09153d97a13700",
+      "isolation": "env -i with dedicated HOME and LOCAL_OPERATOR_CONFIG_DIR under audit scratch"
+    },
+    {
+      "command": "env -i HOME=/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/isolated-home/string-coverage LOCAL_OPERATOR_CONFIG_DIR=/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/isolated-home/string-coverage/.local-operator PATH=\"$PATH\" TERM=xterm-256color node scripts/i18n/check-coverage.mjs",
+      "cwd": "/Users/damian/local-operator-ui/.worktrees/sign-and-send-copy",
+      "exit_code": 0,
+      "result": "7 gated languages over 209 namespaces; 0 allowed keys remain.",
+      "log_path": "/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/evidence/check-coverage.log",
+      "log_sha256": "27824b4d021a35e8efd8807ae2d58bf5a386eaa8b83397e83405927af973d799",
+      "isolation": "env -i with dedicated HOME and LOCAL_OPERATOR_CONFIG_DIR under audit scratch"
+    },
+    {
+      "command": "env -i HOME=/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/isolated-home/mechanical LOCAL_OPERATOR_CONFIG_DIR=/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/isolated-home/mechanical/.local-operator PATH=\"$PATH\" TERM=xterm-256color PYTHONDONTWRITEBYTECODE=1 /Users/damian/local-operator/.venv/bin/python /Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/mechanical_audit.py",
+      "cwd": "/Users/damian",
+      "exit_code": 0,
+      "result": "0 problems; per locale exactly 3 changed and 30 unchanged values; JSON/key parity/NFC/quotes/label reuse and deterministic static 30% pseudo-expansion checks passed.",
+      "log_path": "/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/evidence/mechanical.log",
+      "log_sha256": "409b26765962a113a70b0a542abdc0d7972f4171696fd910e39ac1dfe92270b9",
+      "data_path": "/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/evidence/mechanical.json",
+      "data_sha256": "da2e1a55bfaf7c50ef195dfdb3597c0ecd543a62bfe878ed497ce35f65b83881",
+      "isolation": "env -i with dedicated HOME/config; PYTHONDONTWRITEBYTECODE=1; static probe only, not rendered fit"
+    },
+    {
+      "command": "env -i HOME=/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/isolated-home/icu-scope LOCAL_OPERATOR_CONFIG_DIR=/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/isolated-home/icu-scope/.local-operator PATH=\"$PATH\" TERM=xterm-256color node /Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/icu_scope.mjs",
+      "cwd": "/Users/damian",
+      "exit_code": 0,
+      "result": "42/42 English/target values parsed with @formatjs/icu-messageformat-parser; 0 arguments and 0 problems; no plural/select CLDR categories triggered.",
+      "log_path": "/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/evidence/icu-scope.log",
+      "log_sha256": "688c32e2277f06acc2bcc098f47b43e338c74512933b550b69d2f2d57febabc7",
+      "data_path": "/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/evidence/icu-scope.json",
+      "data_sha256": "a3ed4f02d079a4ae488d9c76a4939853b1c08ccbaa78133ee9fab84706011efc",
+      "isolation": "env -i with dedicated HOME and LOCAL_OPERATOR_CONFIG_DIR under audit scratch"
+    },
+    {
+      "command": "git diff --check 1c399c2e01a2055a1f9d784733b204ca166b00e6..0d6e59d6eb23506ad4318eb405623bf1a73011a2",
+      "cwd": "/Users/damian/local-operator-ui/.worktrees/sign-and-send-copy",
+      "exit_code": 0,
+      "result": "Exit 0 with no output.",
+      "log_path": "/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/evidence/git-diff-check.log",
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "isolation": "Read-only Git check; no config or product state accessed"
+    }
+  ],
+  "non_claims": [
+    "No rendered fit, clipping, geometry, font fallback or pixel claim; context declares neither maxCells nor maxChars. Rich cell counts and deterministic static 30% pseudo-expansion are source-only risk evidence, not fitting proof; no repository pseudo-localization runner was present at HEAD.",
+    "No native OS/hardware-signature prompt behavior claim.",
+    "No visual RTL rendering or other visual rendering claim; this locale is LTR and only source-level checks were run.",
+    "ledger-assemble was not run; no ledger, catalogue, repo receipt or other worktree file was edited; no full pnpm check-i18n/ledger-check success, activation or release claim.",
+    "No audit B receipt or verdict was read or sought; no external translation service was used."
+  ]
+}
