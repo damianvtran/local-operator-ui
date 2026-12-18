@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { after, test } from "node:test";
 import { build } from "esbuild";
 
@@ -1039,6 +1039,40 @@ test("SPEAK: progress for any other reply is ignored", async () => {
 	assert.deepEqual(r.events(), []);
 });
 
+test("SPEAK: each segment's start is told to the renderer as its index (the reading highlight), and only for the reply speaking", async () => {
+	const r = byokRig();
+	r.on();
+	await settle();
+	r.byok.speak(ENTRY(3));
+	await settle();
+	const { replyId } = r.played()[0].id;
+	const told = () => r.byokMessages().filter((m) => m.kind === "segment_start");
+	assert.deepEqual(told(), [], "nothing before the page reports one");
+	r.byok.onProgress({ kind: "segment_start", replyId, index: 0 });
+	await settle();
+	r.byok.onProgress({ kind: "segment_start", replyId, index: 1 });
+	await settle();
+	assert.deepEqual(told(), [
+		{ kind: "segment_start", sessionId: SESSION, index: 0 },
+		{ kind: "segment_start", sessionId: SESSION, index: 1 },
+	]);
+	// Another reply's report, a negative or fractional index: not told.
+	r.byok.onProgress({
+		kind: "segment_start",
+		replyId: "someone-else",
+		index: 2,
+	});
+	r.byok.onProgress({ kind: "segment_start", replyId, index: -1 });
+	r.byok.onProgress({ kind: "segment_start", replyId, index: 1.5 });
+	assert.equal(told().length, 2);
+	// No words cross: the message carries an index and the session only.
+	assert.deepEqual(Object.keys(told()[0]).sort(), [
+		"index",
+		"kind",
+		"sessionId",
+	]);
+});
+
 test("BARGE-IN: speech_start mid-reply stops the page, fetches nothing more and reports the playback cancelled", async () => {
 	const r = byokRig();
 	r.on();
@@ -1532,7 +1566,11 @@ test("PROVIDER: voice.status's provider and readiness are passed down, with voic
 		},
 	};
 	c.voice.noteDesktopAnswer(...statusAnswer(null, chosen));
-	assert.deepEqual(c.providers.at(-1), chosen);
+	// `elevenLabsSpeakReady` is the reader's own derived fact: pinned AND `byok.ready`.
+	assert.deepEqual(c.providers.at(-1), {
+		...chosen,
+		elevenLabsSpeakReady: false,
+	});
 	await c.voice.setEnabled(false);
 	c.voice.noteDesktopAnswer(
 		...statusAnswer(null, { provider: "radient", providers: chosen.providers }),
@@ -1541,7 +1579,7 @@ test("PROVIDER: voice.status's provider and readiness are passed down, with voic
 	c.voice.noteDesktopAnswer(...statusAnswer(null));
 	assert.deepEqual(
 		c.providers.at(-1),
-		{ provider: null, providers: null },
+		{ provider: null, providers: null, elevenLabsSpeakReady: false },
 		"an older backend says nothing: none chosen",
 	);
 	c.voice.noteDesktopAnswer(...statusAnswer(null, { provider: "byok" }));
@@ -1913,6 +1951,42 @@ test("PAGE: nothing is sent with no page; a mute set before it exists is applied
 	]);
 });
 
+test("PAGE: the volume goes down its own channel, clamped, and a bad value is full volume", () => {
+	const c = pageRig();
+	c.page.open();
+	const ch = m.VOICE_PAGE_CHANNELS;
+	c.page.setVolume(40);
+	c.page.setVolume(180);
+	c.page.setVolume(-5);
+	c.page.setVolume(Number.NaN);
+	assert.deepEqual(c.views[0].webContents.sent, [
+		{ channel: ch.volume, payload: 40 },
+		{ channel: ch.volume, payload: 100 },
+		{ channel: ch.volume, payload: 0 },
+		{ channel: ch.volume, payload: 100 },
+	]);
+});
+
+test("PAGE: a volume set before the page exists, or a mute with a level, is applied when it loads and on a recreate", () => {
+	const c = pageRig();
+	c.page.setVolume(35);
+	c.page.setMuted(true);
+	assert.equal(c.views.length, 0, "no page is made for a volume");
+	c.page.open();
+	for (const l of c.views[0].webContents.listeners["did-finish-load"]) l({});
+	assert.deepEqual(c.views[0].webContents.sent, [
+		{ channel: m.VOICE_PAGE_CHANNELS.mute, payload: true },
+		{ channel: m.VOICE_PAGE_CHANNELS.volume, payload: 35 },
+	]);
+	c.page.close();
+	c.page.open();
+	for (const l of c.views[1].webContents.listeners["did-finish-load"]) l({});
+	assert.deepEqual(c.views[1].webContents.sent, [
+		{ channel: m.VOICE_PAGE_CHANNELS.mute, payload: true },
+		{ channel: m.VOICE_PAGE_CHANNELS.volume, payload: 35 },
+	]);
+});
+
 test("PAGE: unmuted stays silent on load (nothing to re-apply)", () => {
 	const c = pageRig();
 	c.page.open();
@@ -1947,4 +2021,19 @@ test("PAGE: the microphone question is the OS's, answered the same way as the ri
 		const c = pageRig({ mic: status });
 		assert.equal(await c.page.prepareMicrophone({ timeoutMs: 5000 }), expected);
 	}
+});
+
+test("MAIN: a volume push never builds the voice page; the level waits for it", () => {
+	const src = readFileSync("src/main/index.ts", "utf8");
+	// The push remembers the level and only reaches a page that already exists.
+	assert.match(
+		src,
+		/setVolume: \(percent\) => \{\s*byokVolumePercent = percent;\s*byokPageInstance\?\.setVolume\(percent\);/,
+	);
+	assert.equal(src.includes("byokPage().setVolume"), false);
+	// ...and a page created later takes it.
+	assert.match(
+		src,
+		/if \(byokVolumePercent !== 100\)\s*byokPageInstance\.setVolume\(byokVolumePercent\)/,
+	);
 });

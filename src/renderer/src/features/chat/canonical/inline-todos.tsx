@@ -1,5 +1,6 @@
 import { Spinner } from "@shared/components/common/spinner";
 import { Button } from "@shared/components/ui/button";
+import { useStableCallback } from "@shared/hooks/use-stable-callback";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
@@ -17,12 +18,14 @@ import {
 	type ReactNode,
 	type RefObject,
 	createRef,
+	memo,
 	useId,
 	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
 } from "react";
+import { createPortal } from "react-dom";
 import {
 	type TodoItemView,
 	type TodoPlan,
@@ -32,12 +35,75 @@ import {
 import {
 	type TodoSpan,
 	projectTurnTodos,
+	samePlans,
+	todoInput,
 	todoPreview,
 } from "./inline-todo-model";
 import type { TranscriptRecord } from "./transcript-reducer";
 import type { ScrollLayoutCoordinator } from "./transcript-scroll-layout";
 
+// React remounts even a keyed list if it moves between parents. Portal into
+// one host for the live owner instead. The permanent foot catches the host
+// when a bar's ref detaches, before React removes that bar. Chromium's atomic
+// move keeps focus, selection and CSS animation clocks across both moves.
+function createLiveHost(
+	onMove?: (
+		source: HTMLElement | null,
+		destination: HTMLElement | null,
+	) => void,
+) {
+	const element = document.createElement("div");
+	element.className = "contents";
+	let bar: HTMLDivElement | null = null;
+	let foot: HTMLDivElement | null = null;
+	/*
+	 * React portal events follow the footer's React ancestry, not the bar's, so
+	 * the bar's TranscriptCopyMenu never sees them. The native bubble still
+	 * crosses the current slot: forward an unhandled press to that slot's existing
+	 * Radix trigger, preserving its point and the selection read on open. Checking
+	 * the actual parent keeps a detached bar from capturing presses in the foot.
+	 */
+	element.addEventListener("contextmenu", (event) => {
+		if (
+			event.defaultPrevented ||
+			!bar?.isConnected ||
+			element.parentElement !== bar
+		)
+			return;
+		const trigger = bar.parentElement;
+		if (!trigger) return;
+		event.preventDefault();
+		event.stopPropagation();
+		// The trigger is an ancestor of the host, so this event cannot re-enter
+		// this listener; the original was stopped above and opens no second menu.
+		trigger.dispatchEvent(new MouseEvent("contextmenu", event));
+	});
+	const place = () => {
+		const slot = bar ?? foot;
+		if (!slot || element.parentElement === slot) return;
+		const source = element.parentElement;
+		if (element.isConnected && slot.isConnected && slot.moveBefore)
+			slot.moveBefore(element, null);
+		else slot.append(element);
+		// The flow height changes even when React's slot signature does not.
+		// Measure both sides while Chromium still has the old bar connected.
+		onMove?.(source, slot);
+	};
+	return {
+		element,
+		atBar(node: HTMLDivElement | null) {
+			bar = node;
+			place();
+		},
+		atFoot(node: HTMLDivElement | null) {
+			foot = node;
+			place();
+		},
+	};
+}
+
 type ReadyTodos = {
+	host?: ReturnType<typeof createLiveHost>;
 	root: RefObject<HTMLElement>;
 	id: string;
 	owner: string;
@@ -89,7 +155,8 @@ export function useInlineTodos({
 	motionReady,
 	live,
 	session,
-	onPress,
+	onPress: press,
+	onHostMove,
 	loadSpan,
 	spanStatus,
 }: {
@@ -100,23 +167,42 @@ export function useInlineTodos({
 	live: boolean;
 	session: string;
 	onPress: (button: HTMLButtonElement) => void;
+	onHostMove?: (
+		source: HTMLElement | null,
+		destination: HTMLElement | null,
+	) => void;
 	loadSpan?: (span: TodoSpan) => void;
 	spanStatus: Readonly<Record<string, string>>;
 }) {
 	const id = useId();
+	const onPress = useStableCallback(press);
 	const prior = useRef<{
+		session: string;
+		inputs: readonly TranscriptRecord[];
 		wire: typeof wire;
 		projection: ReturnType<typeof projectTurnTodos>;
 	} | null>(null);
 	const projection = useMemo(() => {
 		// The transcript has already proved that only assistant prose moved.
 		// Don't replay the entire plan history for every token.
-		if (proseOnly && prior.current && prior.current.wire === wire)
-			return prior.current.projection;
-		const next = projectTurnTodos(records, wire);
-		prior.current = { wire, projection: next };
+		const last = prior.current?.session === session ? prior.current : null;
+		const inputs = proseOnly && last ? last.inputs : records.filter(todoInput);
+		if (
+			last &&
+			last.wire === wire &&
+			(inputs === last.inputs ||
+				(inputs.length === last.inputs.length &&
+					inputs.every((row, i) => row === last.inputs[i])))
+		)
+			return last.projection;
+		const next = projectTurnTodos(inputs, wire);
+		if (last) {
+			if (samePlans(last.projection.plans, next.plans))
+				next.plans = last.projection.plans;
+		}
+		prior.current = { session, inputs, wire, projection: next };
 		return next;
-	}, [records, wire, proseOnly]);
+	}, [records, wire, proseOnly, session]);
 	const { lastUser, plans, deferred, owner } = projection;
 	const [expanded, setExpanded] = useState(() => ({
 		session,
@@ -129,46 +215,37 @@ export function useInlineTodos({
 	) {
 		setExpanded({ session, lastUser, keys: new Set() });
 	}
-	const views = useMemo(() => {
+	// Waiting belongs to the session. Only an unfinished plan belonging to
+	// this turn warrants a live host, not a blocked or historical receipt.
+	const liveOwner = useMemo(
+		() =>
+			live &&
+			plans.some(
+				(turn) =>
+					turn.owner === owner &&
+					turn.plan.todos.some((group) =>
+						group.items.some((item) => item.status === "pending"),
+					),
+			)
+				? owner
+				: null,
+		[live, owner, plans],
+	);
+	const hostKey = liveOwner && JSON.stringify([session, liveOwner]);
+	const host = useMemo(
+		() => (hostKey ? createLiveHost(onHostMove) : undefined),
+		[hostKey, onHostMove],
+	);
+	// Span loading is independent of already resolved statuses. Keep the
+	// ready views (and their slot signatures) when only an audit page changes.
+	const ready = useMemo(() => {
 		const receipts = new Map<string, InlineTodos>();
 		let current: ReadyTodos | undefined;
-		// Reuse the same lazy span reader as the audit, without toggling it or
-		// fetching a page until the reader asks for this particular plan.
-		if (loadSpan)
-			for (const turn of deferred) {
-				const statuses = turn.spans.map((span) => spanStatus[span.spanStartId]);
-				const busy = statuses.some((status) => status && status !== "error");
-				receipts.set(turn.anchor, {
-					live: false,
-					open: false,
-					load: busy
-						? "loading"
-						: statuses.includes("error")
-							? "error"
-							: "idle",
-					toggle: (button: HTMLButtonElement) => {
-						if (busy) return;
-						onPress(button);
-						setExpanded((prev) => ({
-							...prev,
-							keys: new Set(prev.keys).add(`closed:${turn.owner}`),
-						}));
-						for (const span of turn.spans) loadSpan(span);
-					},
-				});
-			}
 		for (const [index, turn] of plans.entries()) {
-			// Waiting belongs to the whole session, not necessarily to this plan.
-			// Count blocked steps for progress, but only pending work (including
-			// an active step) warrants opening the list without a reader's press.
-			const running =
-				live &&
-				owner === turn.owner &&
-				turn.plan.todos.some((phase) =>
-					phase.items.some((item) => item.status === "pending"),
-				);
+			const running = liveOwner === turn.owner;
 			const key = `${running ? "live" : "closed"}:${turn.owner}`;
 			const view: ReadyTodos = {
+				host: running ? host : undefined,
 				root: createRef<HTMLElement>(),
 				id: `${id}-todos-${index}`,
 				owner: turn.owner,
@@ -190,17 +267,32 @@ export function useInlineTodos({
 			else receipts.set(turn.anchor, view);
 		}
 		return { receipts, current };
-	}, [
-		deferred,
-		expanded,
-		id,
-		live,
-		loadSpan,
-		onPress,
-		owner,
-		plans,
-		spanStatus,
-	]);
+	}, [expanded, host, id, liveOwner, onPress, plans]);
+	const views = useMemo(() => {
+		if (!loadSpan || !deferred.length) return ready;
+		const receipts = new Map(ready.receipts);
+		// Reuse the same lazy span reader as the audit, without toggling it or
+		// fetching a page until the reader asks for this particular plan.
+		for (const turn of deferred) {
+			const statuses = turn.spans.map((span) => spanStatus[span.spanStartId]);
+			const busy = statuses.some((status) => status && status !== "error");
+			receipts.set(turn.anchor, {
+				live: false,
+				open: false,
+				load: busy ? "loading" : statuses.includes("error") ? "error" : "idle",
+				toggle: (button: HTMLButtonElement) => {
+					if (busy) return;
+					onPress(button);
+					setExpanded((prev) => ({
+						...prev,
+						keys: new Set(prev.keys).add(`closed:${turn.owner}`),
+					}));
+					for (const span of turn.spans) loadSpan(span);
+				},
+			});
+		}
+		return { receipts, current: ready.current };
+	}, [deferred, loadSpan, onPress, ready, spanStatus]);
 	// Only the live plan can arrive. Opening a receipt (even after a lazy
 	// load) is a reader disclosure, not new work. Track the live owner here
 	// so handoffs between the working line and a work slot don't replay ink.
@@ -233,7 +325,9 @@ export function useInlineTodos({
 }
 
 /** A sibling of the work button, never a second action inside its hit area. */
-export function TodoProgress({ view }: { view: InlineTodos }) {
+export const TodoProgress = memo(function TodoProgress({
+	view,
+}: { view: InlineTodos }) {
 	useI18nLocale();
 	if ("load" in view)
 		return (
@@ -295,7 +389,7 @@ export function TodoProgress({ view }: { view: InlineTodos }) {
 			<span className="sr-only">{tally}</span>
 		</Button>
 	);
-}
+});
 
 // A description and its reason are a single line until the reader opens it.
 // Measure the actual ink rather than guessing by character count: the same
@@ -478,7 +572,7 @@ function Task({
 
 type LiveTodoSlot = {
 	view: ReadyTodos;
-	inFoot: boolean;
+	barKey: string | null;
 	layout: ScrollLayoutCoordinator;
 	onHandoff: (button: HTMLButtonElement, top: number) => void;
 };
@@ -493,9 +587,9 @@ type TodoHandoff = {
 // actual reading position and focus; layout cleanup may already see new prose.
 export class LiveTodoFoot extends Component<LiveTodoSlot> {
 	getSnapshotBeforeUpdate(previous: LiveTodoSlot) {
-		const { inFoot, layout } = this.props;
+		const { barKey, layout } = this.props;
 		const root = previous.view.root.current;
-		if (!root || previous.inFoot === inFoot) return null;
+		if (!root || previous.barKey === barKey) return null;
 		const active = root.ownerDocument.activeElement;
 		const focus = root.contains(active)
 			? active?.closest<HTMLElement>("[data-lo-layout-anchor]")?.dataset
@@ -554,11 +648,20 @@ export class LiveTodoFoot extends Component<LiveTodoSlot> {
 	}
 
 	render() {
-		return this.props.inFoot ? <InlineTodoList view={this.props.view} /> : null;
+		const { view } = this.props;
+		if (!view.host) return null;
+		return (
+			<>
+				<div className="contents" ref={view.host.atFoot} />
+				{createPortal(<InlineTodoList view={view} />, view.host.element)}
+			</>
+		);
 	}
 }
 
-export function InlineTodoList({ view }: { view: ReadyTodos }) {
+export const InlineTodoList = memo(function InlineTodoList({
+	view,
+}: { view: ReadyTodos }) {
 	useI18nLocale();
 	const { plan, live, open } = view;
 	const { focus, keep, hidden } = useMemo(() => todoPreview(plan), [plan]);
@@ -636,4 +739,4 @@ export function InlineTodoList({ view }: { view: ReadyTodos }) {
 			</div>
 		</section>
 	);
-}
+});

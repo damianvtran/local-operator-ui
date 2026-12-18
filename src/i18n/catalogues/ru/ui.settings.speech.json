@@ -86,5 +86,8 @@
 	"ui.settings.speech.voice_lock.test_mic_prompt": "Произнесите короткую фразу для проверки микрофона",
 	"ui.settings.speech.voice_lock.provider_mismatch_note": "Voice Lock фильтрует диктовку через речевой сервис Radient, а вашим текущим провайдером речи выбран ElevenLabs.",
 	"ui.settings.speech.voice_lock.switch_to_radient": "Переключиться на Radient",
-	"ui.settings.speech.voice_lock.multi_device_hint": "Добавьте образцы с другого микрофона или мобильного устройства (всего до {max}), чтобы Voice Lock узнавал вас на всех устройствах."
+	"ui.settings.speech.voice_lock.multi_device_hint": "Добавьте образцы с другого микрофона или мобильного устройства (всего до {max}), чтобы Voice Lock узнавал вас на всех устройствах.",
+	"ui.settings.speech.voice_volume.label": "Громкость голоса",
+	"ui.settings.speech.voice_volume.description": "Насколько громко звучит голос помощника в голосовом режиме без рук. Запоминается на этом компьютере. Отключение звука голоса по-прежнему работает поверх этого.",
+	"ui.settings.speech.voice_volume.valuetext": "{percent} %"
 }

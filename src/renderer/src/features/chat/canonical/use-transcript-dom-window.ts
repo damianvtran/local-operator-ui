@@ -19,6 +19,7 @@ import type { ScrollLayoutCoordinator } from "./transcript-scroll-layout";
 export type TranscriptMountAdapter = {
 	requested: boolean;
 	acquire: (id: string) => () => void;
+	remeasure: (element: HTMLElement) => void;
 };
 
 /** Default slot count above which transcript DOM virtualization activates. */
@@ -169,6 +170,7 @@ export function useTranscriptDomWindow({
 	contentPresent = true,
 	modelReady,
 	startAtTail = false,
+	sentPrompt,
 	restoreAnchor,
 	slotElementsRef,
 }: {
@@ -185,6 +187,8 @@ export function useTranscriptDomWindow({
 	modelReady: boolean;
 	/** Only use the reversed tail as the initial position for a pinned reader. */
 	startAtTail?: boolean;
+	/** The current local prompt sizes the column, even outside the viewport. */
+	sentPrompt?: string | null;
 	/** Pending only until the pane restores the exact row in its layout effect. */
 	restoreAnchor?: { id: string; offsetPx: number } | null;
 	slotElementsRef?: RefObject<ReadonlyMap<string, HTMLElement>>;
@@ -461,6 +465,11 @@ export function useTranscriptDomWindow({
 	// Unsafe local state is an exceptional disjoint lease, not a reason that
 	// one picture or code answer disables the rest of a long conversation.
 	const leases = [...statePins];
+	// The send flight reads the tail before the viewport can reach a new
+	// prompt. Lease only its shell, not the intervening history: an estimated
+	// spacer cannot supply the prompt's offset for the 75% minimum.
+	const prompt = sentPrompt ? exposedEntry(sentPrompt) : undefined;
+	if (prompt !== undefined) leases.push(prompt);
 	// Even a very tall or grouped slot can extend past its estimate. Lease
 	// the precise owner.
 	const restoreIndex =
@@ -1130,6 +1139,45 @@ export function useTranscriptDomWindow({
 		};
 	}, [requested, layout, contentPresent, entriesRef, sessionKey]);
 
+	const remeasure = useCallback(
+		(element: HTMLElement) => {
+			if (!requested || !contentPresent || !element.isConnected) return;
+			const key = element.dataset.loEntryKey;
+			const found = key ? latest.current.get(key) : undefined;
+			if (!found) return;
+			const { descriptor } = found;
+			const width =
+				entriesRef.current?.getBoundingClientRect().width ??
+				element.getBoundingClientRect().width;
+			const height = Math.max(0, element.getBoundingClientRect().height);
+			if (width <= 0 && height === 0) return;
+			const previous = cache.current.get(descriptor.key);
+			if (
+				previous?.signature === descriptor.signature &&
+				previous.width === width &&
+				Math.abs(previous.height - height) < 0.01
+			)
+				return;
+			// Portal handoffs can change flow height without changing the React
+			// signature. Measure while the old slot is still connected; no lease
+			// or pending flag can remain behind if it never remounts.
+			cache.current.set(descriptor.key, {
+				signature: descriptor.signature,
+				width,
+				height,
+				kind:
+					element.querySelector<HTMLElement>("[data-lo-transition-phase]")
+						?.dataset.loTransitionPhase === "interpolating"
+						? undefined
+						: descriptor.estimateKind,
+				gap: descriptor.gapPx,
+			});
+			layout.begin();
+			setRevision((value) => value + 1);
+		},
+		[contentPresent, entriesRef, layout, requested],
+	);
+
 	const acquire = useCallback(
 		(id: string) => {
 			if (!requested) return layout.retainNavigation();
@@ -1158,6 +1206,7 @@ export function useTranscriptDomWindow({
 		enabled,
 		reason: reason ?? (enabled ? "windowed" : "short-transcript"),
 		revision,
+		remeasure,
 		acquire,
 	};
 }

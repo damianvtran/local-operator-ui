@@ -86,5 +86,8 @@
 	"ui.settings.speech.voice_lock.test_mic_prompt": "说一句简短的话来测试麦克风",
 	"ui.settings.speech.voice_lock.provider_mismatch_note": "Voice Lock通过Radient语音过滤听写，而你当前的语音提供商为ElevenLabs。",
 	"ui.settings.speech.voice_lock.switch_to_radient": "切换到Radient",
-	"ui.settings.speech.voice_lock.multi_device_hint": "添加来自其他麦克风或移动设备的样本（总计最多{max}个），让Voice Lock跨设备识别你。"
+	"ui.settings.speech.voice_lock.multi_device_hint": "添加来自其他麦克风或移动设备的样本（总计最多{max}个），让Voice Lock跨设备识别你。",
+	"ui.settings.speech.voice_volume.label": "语音音量",
+	"ui.settings.speech.voice_volume.description": "助手在免提语音中的说话音量。会保存在这台电脑上。让语音静音的功能仍然优先生效。",
+	"ui.settings.speech.voice_volume.valuetext": "百分之{percent}"
 }

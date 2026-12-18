@@ -3,6 +3,7 @@ import { insertQuoteIntoComposer } from "@features/chat/composer-field";
 import { FloatingToolbar } from "@shared/components/common/floating-toolbar";
 import {
 	SpeakButton,
+	useSpeakBinding,
 	useSpeakControl,
 	useSpeakDismissal,
 } from "@shared/components/common/speak-control";
@@ -10,7 +11,6 @@ import { Button, Tooltip } from "@shared/components/ui";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { clipForSpeech } from "@shared/lib/speech-clip";
-import { useSpeechBindingFor } from "@shared/lib/speech-target";
 import { cn } from "@shared/lib/utils";
 import { useConversationInputStore } from "@shared/store/conversation-input-store";
 import {
@@ -144,7 +144,7 @@ export const SelectionBubbleToolbar: FC<SelectionBubbleToolbarProps> = ({
 
 	const speechScope = conversationId ?? agentId ?? null;
 	const canSpeak = showSpeech && Boolean(speechScope);
-	const speechBinding = useSpeechBindingFor(speechScope);
+	const speechBinding = useSpeakBinding(speechScope);
 	const speechKey =
 		selection.text && canSpeak && speechScope
 			? selectionSpeechKey(speechScope, clipForSpeech(selection.text).text)

@@ -182,9 +182,17 @@ const bundle = await build({
 					{ filter: /@shared\/hooks\/use-credentials/ },
 					() => ({ path: "probe", namespace: "fixture" }),
 				);
-				builder.onLoad({ filter: /.*/, namespace: "fixture" }, () => ({
+				// The speak gate's widening read (a pinned ElevenLabs key): off here.
+				builder.onResolve(
+					{ filter: /@features\/voice\/use-voice-status/ },
+					() => ({ path: "voice-status", namespace: "fixture" }),
+				);
+				builder.onLoad({ filter: /.*/, namespace: "fixture" }, (args) => ({
 					loader: "js",
-					contents: `
+					contents:
+						args.path === "voice-status"
+							? `export const useElevenLabsSpeakReady = () => globalThis.__elevenLabsReady === true; export const useElevenLabsSpeakPinned = () => globalThis.__elevenLabsReady === true; export const voiceKeys = { status: ["desktop", "voice"] };`
+							: `
 						export const useRadientCredentialProbe = () => ({
 							canUseRadientSpeech: globalThis.__speechConfigured === true,
 							/*
@@ -1175,6 +1183,49 @@ test("a configured service arms Speak, and the press carries the conversation's 
 		);
 		await second.unmount();
 	} finally {
+		mod.useSpeechStore.setState({ playSpeech });
+	}
+});
+
+test("an ElevenLabs-only person presses the agent-less route even in a bound conversation (review MINOR 5)", async () => {
+	/*
+	 * The per-agent speech route is Radient's: a person with no Radient account
+	 * and a ready ElevenLabs key who opens a conversation bound to a role agent
+	 * would reach it and fail. Every speak surface aims through `useSpeakBinding`,
+	 * which drops the binding unless a Radient account can use it.
+	 */
+	const calls = [];
+	const playSpeech = mod.useSpeechStore.getState().playSpeech;
+	mod.useSpeechStore.setState({
+		playSpeech: async (...args) => {
+			calls.push(args);
+		},
+	});
+	globalThis.__elevenLabsReady = true;
+	try {
+		const { dom, button, unmount } = await mount({ speechConfigured: false });
+		await act(async () => {
+			mod.useCanonicalSessionsStore.setState({
+				sessions: [
+					{ session_id: "c1", binding: { agent: "agent-9", team: null } },
+				],
+			});
+		});
+		const speak = button("Speak aloud");
+		assert.equal(speak.disabled, false, "a ready ElevenLabs key opens Speak");
+		await act(async () => {
+			speak.dispatchEvent(
+				new dom.window.MouseEvent("click", { bubbles: true }),
+			);
+		});
+		assert.deepEqual(
+			calls,
+			[["a1", null, "Four were late, and the oldest is 41 days behind."]],
+			"the bound conversation's agent is not sent to the Radient-only route",
+		);
+		await unmount();
+	} finally {
+		globalThis.__elevenLabsReady = false;
 		mod.useSpeechStore.setState({ playSpeech });
 	}
 });

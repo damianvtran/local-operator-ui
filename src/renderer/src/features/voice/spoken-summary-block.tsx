@@ -22,14 +22,34 @@
  * accent and no stripe - it is a record, not an alert.
  */
 
+import { openSettings } from "@features/settings/settings-dialog-store";
+import {
+	speakGateOffersSetup,
+	speakGateReason,
+	useSpeakBinding,
+	useSpeakDismissal,
+	useSpeechGate,
+} from "@shared/components/common/speak-control";
+import { Spinner } from "@shared/components/common/spinner";
 import { Button } from "@shared/components/ui/button";
 import { type WithoutParams, t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
+import { clipForSpeech } from "@shared/lib/speech-clip";
 import { cn } from "@shared/lib/utils";
-import { Play, RotateCcw, Volume2, VolumeX } from "lucide-react";
-import { type FC, useMemo } from "react";
+import {
+	bargeInVoiceFor,
+	noteSummarySpeechKey,
+} from "@shared/lib/voice-speech-link";
+import {
+	fetchSpeechFor,
+	selectionSpeechKey,
+	useSpeechStore,
+} from "@shared/store/speech-store";
+import { Play, RotateCcw, Square, Volume2, VolumeX } from "lucide-react";
+import { type FC, Fragment, useEffect, useId, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { pressReplay } from "./qwen-voice-controller";
+import { type ReadAlong, readAlong, readStateOf } from "./read-along";
 import {
 	type ReplayOffer,
 	type SpokenBlockTone,
@@ -39,6 +59,7 @@ import {
 	replyNote,
 	spokenBlockView,
 	spokenFactsOf,
+	summaryPlayView,
 } from "./spoken-summary-model";
 import { useVoiceStore } from "./voice-store";
 
@@ -50,6 +71,7 @@ const LABEL: Record<Exclude<SpokenBlockTone, "queued">, WithoutParams> = {
 	stopped: "ui.chat.voice.summary_stopped",
 	muted: "ui.chat.voice.summary_muted",
 	cut: "ui.chat.voice.summary_cut",
+	error: "ui.chat.voice.summary_error",
 	static: "ui.chat.voice.summary_static",
 };
 
@@ -196,6 +218,250 @@ export type SpokenSummaryBlockProps = {
 	isSmallView?: boolean;
 };
 
+/**
+ * THE CARD'S OWN PLAY FOR A CHAT WITHOUT THE VOICE SLOT (design D3, D5).
+ *
+ * The summary text is already written; this reads ONLY that text, through the
+ * one speech player the speaker icon and selection Speak use
+ * (`useSpeechStore().speak`, keyed by `selectionSpeechKey(scope, text)`), so it
+ * needs no voice slot, no microphone and never turns voice on. The gate is the
+ * same `speaking-aloud` reading the speaker icon disables on, so the two can
+ * never disagree; its reason line sits under the text, with the Settings link
+ * on the sign-in arm only.
+ */
+const SpeechPathPlay: FC<{
+	sessionId: string | undefined;
+	messageId: string;
+	summary: string;
+	isSmallView: boolean;
+}> = ({ sessionId, messageId, summary, isSmallView }) => {
+	useI18nLocale();
+	const binding = useSpeakBinding(sessionId ?? null);
+	const gate = useSpeechGate();
+	const { text } = clipForSpeech(summary);
+	const scope = sessionId ?? "";
+	const key = selectionSpeechKey(scope, text);
+	/*
+	 * Publish the key so the voice queue's dedupe can tell this message was
+	 * already read through the speech player (design D6: read once).
+	 */
+	useEffect(() => {
+		noteSummarySpeechKey(messageId, key);
+	}, [messageId, key]);
+	/*
+	 * The card's audio cannot outlive its only Stop: when the card goes away (the
+	 * row is windowed out, the chat switches, voice takes the lane over and the
+	 * lane card replaces this one) its key's playback and fetch are dismissed.
+	 */
+	useSpeakDismissal(key);
+	const loading = useSpeechStore((s) => s.loadingKey === key);
+	const playing = useSpeechStore((s) => s.playingKey === key);
+	const outcome = useSpeechStore((s) => s.keyOutcomes[key]);
+	const view = summaryPlayView({
+		loading,
+		playing,
+		outcome,
+		gateBlocked: !gate.canSpeakAloud,
+	});
+	const reason = speakGateReason(gate);
+	/*
+	 * Pressing the dimmed Play does nothing but say why (design §5): the reason
+	 * goes to the card's one polite live region. `nudge` counts the presses so a
+	 * second press, with the same sentence, still changes the region's text and
+	 * is announced again.
+	 */
+	const [nudge, setNudge] = useState(0);
+	const stop = () => {
+		const store = useSpeechStore.getState();
+		if (store.playingKey === key) store.stopSpeech();
+		else store.dismiss(key);
+	};
+	const press = () => {
+		if (view.control === "stop") {
+			stop();
+			return;
+		}
+		if (view.disabled) {
+			setNudge((n) => n + 1);
+			return;
+		}
+		bargeInVoiceFor(sessionId);
+		/*
+		 * ROUTE: `useSpeakBinding` is the one rule every speak surface shares - a
+		 * Radient account reads through the conversation's agent voice, exactly
+		 * like the speaker icon; with only a pinned ElevenLabs key the binding is
+		 * null and the press takes the agent-less speech route, which the backend
+		 * serves from the pinned provider.
+		 */
+		void useSpeechStore.getState().speak(key, fetchSpeechFor(binding, text));
+	};
+	const word =
+		view.control === "play"
+			? "ui.chat.voice.play"
+			: view.control === "stop"
+				? "ui.chat.voice.summary_stop"
+				: view.control === "retry"
+					? "ui.chat.voice.summary_try_again"
+					: "ui.chat.voice.replay";
+	const aria =
+		view.control === "play"
+			? t("ui.chat.voice.play_summary_aria")
+			: view.control === "stop"
+				? t("ui.chat.voice.stop_summary_aria")
+				: `${t(word)}: ${replayWhat(summary)}`;
+	const label = view.error
+		? t("ui.chat.voice.summary_error")
+		: view.control === "stop" && loading
+			? t("ui.chat.voice.summary_loading")
+			: view.control === "stop"
+				? t("ui.chat.voice.summary_speaking")
+				: view.control === "replay" && view.tone === "stopped"
+					? t("ui.chat.voice.summary_stopped")
+					: view.control === "replay"
+						? t("ui.chat.voice.summary_label")
+						: t("ui.chat.voice.summary_static");
+	const reasonId = useId();
+	const base = playing
+		? t("ui.chat.voice.live_playing")
+		: outcome === "finished"
+			? t("ui.chat.voice.live_done")
+			: outcome === "stopped"
+				? t("ui.chat.voice.live_stopped")
+				: outcome === "error"
+					? t("ui.chat.voice.summary_error")
+					: "";
+	// A trailing no-break space on every other press changes the text without
+	// changing what is read.
+	const announce =
+		nudge > 0 && view.disabled && reason
+			? `${reason}${nudge % 2 === 0 ? "\u00A0" : ""}`
+			: base;
+	return (
+		<section
+			data-spoken-summary={view.tone}
+			data-spoken-speech-play=""
+			aria-label={t("ui.chat.voice.summary_static")}
+			className="mt-3 rounded-md border border-hairline bg-sunken px-3 py-2"
+		>
+			<div className="flex min-h-6 items-center gap-1.5 text-meta text-ink-dim">
+				{loading ? (
+					<Spinner size="xs" />
+				) : (
+					<Volume2
+						aria-hidden="true"
+						className={cn(
+							"size-3 shrink-0",
+							// Reduced motion keeps the icon still; the label says the rest.
+							playing && "text-accent motion-safe:animate-pulse",
+						)}
+					/>
+				)}
+				{/* A plain span: the sr-only region below is the card's ONE live
+				    region, so the label is not read twice. */}
+				<span className={cn("min-w-0 truncate", view.error && "text-danger")}>
+					{label}
+				</span>
+				<Button
+					type="button"
+					variant="ghost"
+					size="sm"
+					data-spoken-control={
+						view.control === "stop"
+							? "stop"
+							: view.control === "play"
+								? "play"
+								: "replay"
+					}
+					aria-label={aria}
+					aria-disabled={view.disabled || undefined}
+					aria-describedby={reason ? reasonId : undefined}
+					title={aria}
+					onClick={press}
+					onKeyDown={(event) => {
+						// Esc on a focused Stop stops it (design §5); anywhere else it is
+						// left to whatever owns it.
+						if (event.key !== "Escape" || view.control !== "stop") return;
+						event.preventDefault();
+						event.stopPropagation();
+						stop();
+					}}
+					className="ms-auto h-6 shrink-0 gap-1 px-1.5 text-meta text-ink-muted aria-disabled:cursor-default aria-disabled:opacity-50"
+				>
+					{view.control === "stop" ? (
+						<Square aria-hidden="true" />
+					) : view.control === "play" ? (
+						<Play aria-hidden="true" />
+					) : (
+						<RotateCcw aria-hidden="true" />
+					)}
+					<span className={cn(isSmallView && "sr-only")}>{t(word)}</span>
+				</Button>
+			</div>
+			{summary !== "" && (
+				<p className="mt-0.5 whitespace-pre-line break-words text-body-sm text-ink">
+					{summary}
+				</p>
+			)}
+			{reason && (
+				<p
+					id={reasonId}
+					data-spoken-reason=""
+					className="mt-1 text-meta text-ink-dim"
+				>
+					{reason}
+					{speakGateOffersSetup(gate) && (
+						<>
+							{" · "}
+							<button
+								type="button"
+								className="text-accent underline underline-offset-2 hover:no-underline"
+								onClick={() => openSettings({ panel: "voice" })}
+							>
+								{t("ui.chat.voice.setup_speech_link")}
+							</button>
+						</>
+					)}
+				</p>
+			)}
+			<output className="sr-only" aria-live="polite">
+				{announce}
+			</output>
+		</section>
+	);
+};
+
+/**
+ * THE SUMMARY'S WORDS, with the part now being read marked. `index` is the piece
+ * the page reported started; each part is done (dimmed), now (washed and a touch
+ * heavier) or next (plain). `aria-current` marks the one being read for a person
+ * browsing the card, and nothing is announced as it moves: the card's own live
+ * region already says Speaking and Spoken aloud, and a screen reader reading
+ * every piece over the audio would talk across the voice.
+ */
+const ReadingText: FC<{ along: ReadAlong; index: number }> = ({
+	along,
+	index,
+}) => (
+	<>
+		{along.parts.map((part, n) => {
+			const state = readStateOf(along, n, index);
+			return (
+				// biome-ignore lint/suspicious/noArrayIndexKey: the parts are a fixed tiling of one text, never reordered
+				<Fragment key={n}>
+					<span
+						className="lo-read-part"
+						data-read={state}
+						aria-current={state === "now" ? "true" : undefined}
+					>
+						{part.text}
+					</span>
+					{part.gap}
+				</Fragment>
+			);
+		})}
+	</>
+);
+
 export const SpokenSummaryBlock: FC<SpokenSummaryBlockProps> = ({
 	sessionId,
 	messageId,
@@ -209,6 +475,23 @@ export const SpokenSummaryBlock: FC<SpokenSummaryBlockProps> = ({
 	const press = () => {
 		if (sessionId) void pressReplay(sessionId, messageId);
 	};
+	// The reading highlight: only while the voice is saying THIS card, and only
+	// once the page has reported a piece (index -1 draws the plain text).
+	const reading = useVoiceStore((s) =>
+		s.reading !== null &&
+		s.reading.sessionId === sessionId &&
+		s.reading.messageId === messageId
+			? s.reading
+			: null,
+	);
+	const segments = reading?.segments;
+	const speaking = view.tone === "speaking";
+	const along = useMemo(
+		() => (speaking && segments ? readAlong(summary, segments) : null),
+		[speaking, segments, summary],
+	);
+	// The piece the page reported (-1 before the first draws the plain text).
+	const readIndex = reading?.index ?? -1;
 	const label =
 		view.tone === "queued"
 			? t("ui.chat.voice.summary_queued", {
@@ -216,6 +499,15 @@ export const SpokenSummaryBlock: FC<SpokenSummaryBlockProps> = ({
 					m: String(view.queue?.total ?? 0),
 				})
 			: t(LABEL[view.tone]);
+	if (view.speechPath)
+		return (
+			<SpeechPathPlay
+				sessionId={sessionId}
+				messageId={messageId}
+				summary={summary}
+				isSmallView={isSmallView}
+			/>
+		);
 	return (
 		<section
 			data-spoken-summary={view.tone}
@@ -262,8 +554,17 @@ export const SpokenSummaryBlock: FC<SpokenSummaryBlockProps> = ({
 				</p>
 			)}
 			{summary !== "" && (
-				<p className="mt-0.5 whitespace-pre-line break-words text-body-sm text-ink">
-					{summary}
+				<p
+					data-spoken-reading={
+						along && reading && reading.index >= 0 ? "" : undefined
+					}
+					className="mt-0.5 whitespace-pre-line break-words text-body-sm text-ink"
+				>
+					{along && readIndex >= 0 ? (
+						<ReadingText along={along} index={readIndex} />
+					) : (
+						summary
+					)}
 				</p>
 			)}
 		</section>

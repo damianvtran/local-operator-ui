@@ -118,7 +118,7 @@ const bundle = await build({
 							? "export const TeamBridgeApi={}; export const requireBridgeWriteAccount=(a)=>a; export class TeamBridgeAttachmentError extends Error {};"
 							: args.path.includes("markdown")
 								? "export const TeamBridgeMarkdown=({children})=>children;"
-								: 'export const t=(key,params)=>params?key+" "+JSON.stringify(params):key; export const useI18nLocale=()=>"en";export const formatDate=()=>"Monday";export const formatTime=()=>"12:00";export const formatNumber=(value)=>String(value);export const formatByteQuantity=(value)=>String(value);export const isolateLtr=(value)=>value;export const userTextDir=(value)=>value?"auto":undefined;export const translateRaw=(key)=>key;',
+								: 'export const t=(key,params)=>params?key+" "+JSON.stringify(params):key; export const useI18nLocale=()=>"en";export const currentLocale=()=>"en";export const textDirectionFor=(locale)=>locale==="ur"?"rtl":"ltr";export const formatDate=()=>"Monday";export const formatTime=()=>"12:00";export const formatNumber=(value)=>String(value);export const formatByteQuantity=(value)=>String(value);export const isolateLtr=(value)=>value;export const userTextDir=(value)=>value?"auto":undefined;export const translateRaw=(key)=>key;',
 					loader: "js",
 				}));
 			},

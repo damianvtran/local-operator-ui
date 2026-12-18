@@ -10484,6 +10484,15 @@ export type VoiceProviderStatus = {
 	provider: SpeechProvider | null;
 	/** Each provider's readiness; null when the backend sent none (an older one). */
 	providers: Record<SpeechProvider, SpeechProviderReadiness> | null;
+	/**
+	 * The person pinned ElevenLabs AND the backend says a key is stored
+	 * (`byok.ready`). This is the ONE reading that lets a speak-only surface (the
+	 * Speak buttons, the summary card's Play) run without a Radient account:
+	 * pinned voice never falls through to another provider, so a ready ElevenLabs
+	 * key is enough to be spoken to. An older backend sends no `byok`, which reads
+	 * false - "unknown" is never "ready".
+	 */
+	elevenLabsSpeakReady: boolean;
 };
 
 function readReadiness(value: unknown): SpeechProviderReadiness {
@@ -10509,6 +10518,7 @@ export function readVoiceProviderStatus(result: unknown): VoiceProviderStatus {
 	const value = result as {
 		provider?: unknown;
 		providers?: unknown;
+		byok?: unknown;
 	} | null;
 	const provider = isSpeechProvider(value?.provider) ? value.provider : null;
 	const raw = value?.providers;
@@ -10521,7 +10531,12 @@ export function readVoiceProviderStatus(result: unknown): VoiceProviderStatus {
 					),
 				}
 			: null;
-	return { provider, providers };
+	const byok = value?.byok as { ready?: unknown } | null | undefined;
+	return {
+		provider,
+		providers,
+		elevenLabsSpeakReady: provider === "elevenlabs" && byok?.ready === true,
+	};
 }
 
 export type DesktopMediaResponse =
@@ -10576,6 +10591,9 @@ export type DesktopMediaResponse =
  * - invoke `voice.qwen.mute {muted}`: `webContents.setAudioMuted` on the page,
  *   which silences Qwen's own speech and nothing else. Remembered across a
  *   recreate and answered with the new status.
+ * - invoke `voice.qwen.volume {percent}`: the voice's output level, a whole
+ *   percent from 0 to 100, applied to the app-owned page's gain. Not-a-number
+ *   values are ignored; answered with nothing.
  * - invoke `voice.qwen.start`: start the rig for the slot already held; on a
  *   rig that is already ready, recreate the hidden voice page instead.
  * - invoke `voice.qwen.open-mic-settings`: open the OS microphone pane. Main's
@@ -10653,6 +10671,8 @@ export type QwenVoiceResult =
  */
 export type QwenByokMessage =
 	| { kind: "take_start"; sessionId: string; requestId: string }
+	/** The page began playing segment `index` of the reply now speaking. */
+	| { kind: "segment_start"; sessionId: string; index: number }
 	| { kind: "take_done"; sessionId: string; requestId: string; text: string }
 	| {
 			kind: "take_failed";
@@ -10692,6 +10712,18 @@ export type QwenVoiceBridge = {
 	resume: () => Promise<QwenVoiceStatus>;
 	/** Silence the page's own speech; remembered across a recreate. */
 	setMuted: (muted: boolean) => Promise<QwenVoiceStatus>;
+	/**
+	 * The voice's own output level, a whole percent (0 to 100), applied to the
+	 * app-owned voice page at once. Main keeps it for a recreated page but does
+	 * not persist it: the renderer owns the saved value and pushes it.
+	 */
+	setVolume: (percent: number) => Promise<void>;
+	/**
+	 * Stop the audio now playing without tearing the rig down: a speech press in
+	 * the holder's conversation is a barge-in. Optional: absent on a build that
+	 * predates it, where the press simply does not cut the voice.
+	 */
+	cancelPlayback?: () => Promise<void>;
 	onEvent: (listener: (event: QwenVoiceEvent) => void) => () => void;
 	/** The app-owned page's takes and reply failures, pushed by main. */
 	onByok: (listener: (message: QwenByokMessage) => void) => () => void;

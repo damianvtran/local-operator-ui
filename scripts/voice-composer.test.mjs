@@ -205,6 +205,14 @@ window.api = {
 					};
 				return reply;
 			}
+			// The summary card's speech gate reads the config (connectivity); a bare
+			// `{}` is not a config and the hook reads `values.hosting`.
+			if (request?.op === "config.get") {
+				return {
+					status: 200,
+					body: { result: { values: { hosting: "radient" } } },
+				};
+			}
 			if (request?.op === "voice.text") {
 				// What `/voice/text` answers, scripted per case; every request is kept.
 				window.__voiceTextCalls.push(request);
@@ -2138,8 +2146,8 @@ async function mountBlock(props) {
 	await act(async () => {
 		root.render(
 			React.createElement(
-				React.Fragment,
-				null,
+				QueryClientProvider,
+				{ client },
 				React.createElement(SpokenSummaryBlock, {
 					sessionId: AT,
 					messageId: MSG,
@@ -2170,18 +2178,18 @@ const spokenFrom = (source, patch = {}) =>
 		...patch,
 	});
 
-test("the block: voice off keeps Replay drawn and inert with the note; a message never spoken still offers Replay", async () => {
+test("the block: voice off draws the card's own Play (speech path), not the lane's inert Replay; a message never spoken still offers Replay", async () => {
 	let block = await mountBlock();
 	assert.equal(block.getAttribute("data-spoken-summary"), "static");
 	assert.match(block.textContent, /Spoken summary/);
 	assert.match(block.textContent, /Use SessionStart/);
-	// Voice off: the button is drawn but inert, and the note says how to replay.
-	const inert = block.querySelector("[data-spoken-control]");
-	assert.ok(inert, "Replay stays visible");
-	assert.equal(inert.getAttribute("aria-disabled"), "true");
-	assert.match(block.textContent, /Voice is off\. Turn it on to replay\./);
-	assert.match(
-		inert.getAttribute("aria-label"),
+	// Voice off: the lane's "Voice is off. Turn it on to replay." is gone; the
+	// card carries its own Play, which needs no voice slot.
+	const play = block.querySelector("[data-spoken-control]");
+	assert.ok(play, "Play stays visible");
+	assert.equal(play.getAttribute("data-spoken-control"), "play");
+	assert.doesNotMatch(
+		block.textContent,
 		/Voice is off\. Turn it on to replay\./,
 	);
 	assert.equal(block.getAttribute("aria-label"), "Spoken summary");
@@ -2590,8 +2598,16 @@ test("one rule: while PAUSED no Replay is offered, in the block, the strip or Hi
 		null,
 	);
 	const block = await mountBlock();
-	assert.equal(block.querySelector("[data-spoken-control]") === null, true);
-	assert.equal(block.getAttribute("data-spoken-summary"), "spoken");
+	// The lane's Replay is hidden while paused; the card's own Play (speech
+	// path) takes its place and the card is a plain record, not "Spoken aloud".
+	assert.equal(
+		block
+			.querySelector("[data-spoken-control]")
+			?.getAttribute("data-spoken-control"),
+		"play",
+	);
+	assert.equal(block.querySelector('[data-spoken-control="replay"]'), null);
+	assert.equal(block.getAttribute("data-spoken-summary"), "static");
 });
 
 test("one rule: while MUTED all three say Play, and pressing unmutes, then speaks", async () => {

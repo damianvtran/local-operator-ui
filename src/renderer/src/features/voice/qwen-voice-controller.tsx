@@ -45,6 +45,11 @@ import {
 import { useDesktopFeed } from "@shared/hooks/use-desktop-feed";
 import { t } from "@shared/i18n";
 import {
+	registerVoiceSpeechLink,
+	silenceSpeechForVoice,
+	speechSummaryPlayed,
+} from "@shared/lib/voice-speech-link";
+import {
 	dismissToast,
 	showErrorToast,
 	showInfoToast,
@@ -65,7 +70,9 @@ import { replayFactsOf, replayOffer } from "./spoken-summary-model";
 import { applyVoiceActive, useVoiceStatus } from "./use-voice-status";
 import { useVoiceSwitchSync } from "./use-voice-switch";
 import { playReplyEndTone } from "./voice-earcons";
+import { useVoiceOutputStore } from "./voice-output-store";
 import {
+	type VoiceQueueItem,
 	type VoiceSpokenSource,
 	activityOfEvent,
 	useVoiceStore,
@@ -640,6 +647,12 @@ export function applyByokMessage(message: unknown): void {
 		}
 		return;
 	}
+	if (value.kind === "segment_start") {
+		const index = (value as { index?: unknown }).index;
+		if (typeof index === "number" && Number.isInteger(index))
+			store.setReadingIndex(sessionId, index);
+		return;
+	}
 	const requestId = (value as { requestId?: unknown }).requestId;
 	if (typeof requestId !== "string") return;
 	if (value.kind === "take_start") {
@@ -799,6 +812,12 @@ function clearReadAloud(): void {
 let runner: "idle" | "starting" | "playing" = "idle";
 let runnerEpoch = 0;
 let runnerTimer: ReturnType<typeof setTimeout> | null = null;
+/**
+ * The automatic item whose speak is out (from `shiftQueue` until the ask
+ * settles), so a Replay press that takes the epoch over can mark it "Not
+ * played": its ask is stale from that moment and nothing else would record it.
+ */
+let automaticInFlight: VoiceQueueItem | null = null;
 
 /**
  * How long past the word estimate a lost `playback.ended` is waited for before
@@ -854,13 +873,25 @@ async function advanceQueue(): Promise<void> {
 	const item = state.shiftQueue();
 	if (!item) return;
 	if (item.sessionId !== holder) return;
+	// Played through the card's own Play while it waited: skip it, keep the run.
+	if (speechSummaryPlayed(item.messageId)) {
+		state.markSkipped(item);
+		void advanceQueue();
+		return;
+	}
 	const epoch = ++runnerEpoch;
+	automaticInFlight = item;
 	setRunner("starting");
-	const accepted = await speakSource(
-		holder,
-		{ kind: "message", messageId: item.messageId },
-		{ epoch },
-	);
+	let accepted = false;
+	try {
+		accepted = await speakSource(
+			holder,
+			{ kind: "message", messageId: item.messageId },
+			{ epoch },
+		);
+	} finally {
+		if (automaticInFlight === item) automaticInFlight = null;
+	}
 	// A Replay press or a clear took over while the ask was out.
 	if (epoch !== runnerEpoch) return;
 	if (accepted) {
@@ -880,6 +911,9 @@ async function advanceQueue(): Promise<void> {
 async function readAloud(sessionId: string, messageId: string): Promise<void> {
 	const state = useVoiceStore.getState();
 	if (state.active?.session_id !== sessionId) return;
+	// READ ONCE (design D6): a summary the card's own Play already read, or is
+	// reading, is not spoken again by the voice lane.
+	if (speechSummaryPlayed(messageId)) return;
 	// Muted keeps today's path: the entry is written muted ("Not spoken (muted)").
 	if (state.rig?.muted === true) {
 		await speakSource(sessionId, { kind: "message", messageId }, {});
@@ -1178,6 +1212,18 @@ async function speakSource(
 			useVoiceStore.getState().setSpeakRequest(null);
 	};
 	useVoiceStore.getState().setSpeakRequest(request);
+	// A Replay of a card that was highlighted: its old position must not draw
+	// over the new request while `voice.text` is out.
+	const readingAtOpen = useVoiceStore.getState().reading;
+	const clearedReading =
+		request !== null && readingAtOpen?.messageId === request.messageId;
+	if (clearedReading) useVoiceStore.getState().setReading(null);
+	// When the ask comes to nothing the card may still be playing (a Replay press
+	// is a barge-in that can be refused), so what it took away goes back.
+	const putReadingBack = () => {
+		if (clearedReading && useVoiceStore.getState().reading === null)
+			useVoiceStore.getState().setReading(readingAtOpen);
+	};
 	let spoken: DesktopVoiceText;
 	try {
 		spoken = await desktopResult<DesktopVoiceText>({
@@ -1190,11 +1236,13 @@ async function speakSource(
 		console.warn(
 			`[voice] nothing to speak: ${error instanceof Error ? error.message : String(error)}`,
 		);
+		putReadingBack();
 		closeRequest();
 		return false;
 	}
 	// The slot moved while the text was out: the old session is not spoken.
 	if (useVoiceStore.getState().active?.session_id !== sessionId) {
+		putReadingBack();
 		closeRequest();
 		return false;
 	}
@@ -1204,6 +1252,7 @@ async function speakSource(
 	 * record claims them or the rig is asked to speak (review round 1, MINOR).
 	 */
 	if (options.epoch !== undefined && options.epoch !== runnerEpoch) {
+		putReadingBack();
 		closeRequest();
 		return false;
 	}
@@ -1230,6 +1279,7 @@ async function speakSource(
 		entry:
 			source.kind === "message" ? before.spoken[source.messageId] : undefined,
 	};
+	const readingBefore = before.reading;
 	useVoiceStore.getState().setLastSpoken({
 		sessionId,
 		text: spoken.text,
@@ -1242,13 +1292,57 @@ async function speakSource(
 		replay: options.replay === true,
 		at: restore.at,
 	});
-	const answer = await bridge()?.speak({ text: spoken.text, kind });
-	if (answer && !answer.spoken) {
-		console.warn(`[voice] the rig did not speak: ${answer.reason ?? ""}`);
+	// Where the audio is, for the card's reading highlight (a message only).
+	useVoiceStore.getState().setReading(
+		source.kind === "message" && (spoken.segments?.length ?? 0) > 1
+			? {
+					sessionId,
+					messageId: source.messageId,
+					segments: spoken.segments ?? [],
+					index: -1,
+				}
+			: null,
+	);
+	const mineReading = useVoiceStore.getState().reading;
+	// A refusal puts back what was showing, unless another ask has set its own.
+	const restoreReading = () => {
+		if (useVoiceStore.getState().reading === mineReading)
+			useVoiceStore
+				.getState()
+				.setReading(readingBefore ?? (clearedReading ? readingAtOpen : null));
+	};
+	let answer: { spoken: boolean; reason?: string } | undefined;
+	try {
+		answer = await bridge()?.speak({ text: spoken.text, kind });
+	} catch (error) {
+		/*
+		 * A REJECTED SPEAK IS A REFUSAL: main's bridge can reject instead of answering
+		 * `{spoken: false}` (the rig or page died between the ask and the answer).
+		 * Left to propagate, the press or the queue runner would never see a refusal:
+		 * `speakRequest` stays open, the record written above stays (`Speaking`), and
+		 * the runner sits in `starting` until its 30 s bound. Undo this ask's record,
+		 * close the request and answer false so every caller takes its refusal path.
+		 */
+		console.warn(
+			`[voice] speak failed: ${error instanceof Error ? error.message : String(error)}`,
+		);
 		if (restore.messageId) useVoiceStore.getState().restoreSpoken(restore);
+		// What was playing keeps its position: a refused speak changed nothing.
+		restoreReading();
 		closeRequest();
 		return false;
 	}
+	if (answer && !answer.spoken) {
+		console.warn(`[voice] the rig did not speak: ${answer.reason ?? ""}`);
+		if (restore.messageId) useVoiceStore.getState().restoreSpoken(restore);
+		restoreReading();
+		closeRequest();
+		return false;
+	}
+	// VOICE WINS (design D6): the rig took the words, so the speech player's own
+	// audio stops and its card reads "stopped early". After the refusal returns
+	// above, so a refused speak silences nothing.
+	if (answer) silenceSpeechForVoice();
 	if (!request) return true;
 	// No bridge (browser development): nothing will ever start.
 	if (!answer) {
@@ -1320,6 +1414,8 @@ export async function pressReplay(
 	// What the runner was doing before the press, to put back on a refusal.
 	let previousRunner: "idle" | "starting" | "playing" = "idle";
 	let playingId: string | null = null;
+	// The automatic item whose speak the press's epoch bump drops, if one is out.
+	let droppedAutomatic: VoiceQueueItem | null = null;
 	try {
 		if (useVoiceStore.getState().rig?.muted === true) {
 			try {
@@ -1352,21 +1448,14 @@ export async function pressReplay(
 					? store.speakRequest.messageId
 					: null;
 		previousRunner = runner;
+		droppedAutomatic = previousRunner === "starting" ? automaticInFlight : null;
 		runnerEpoch++;
 		const epoch = runnerEpoch;
 		pressEpoch = epoch;
 		setRunner("starting");
-		try {
-			speaking = replaySpoken(sessionId, messageId, epoch);
-		} catch (error) {
-			// A LATER PRESS OWNS THE RUNNER NOW: restoring over it would point the
-			// runner at an audio this press no longer owns.
-			if (epoch === runnerEpoch) {
-				if (previousRunner === "playing") setRunner("playing");
-				else setRunner("idle");
-			}
-			throw error;
-		}
+		// `speakSource` answers a refusal for a rejected bridge speak itself, so
+		// the refusal path below owns the runner restore for every way it fails.
+		speaking = replaySpoken(sessionId, messageId, epoch);
 	} finally {
 		replayPressClaimed = false;
 	}
@@ -1383,6 +1472,11 @@ export async function pressReplay(
 			now.markInterrupted(playingId);
 			if (now.playing?.messageId === playingId) now.setPlaying(null);
 		}
+		// THE AUTOMATIC ITEM THIS PRESS TOOK OVER read the press's epoch as stale
+		// and was dropped unspoken; its card says so (the person chose the one
+		// they pressed, not a silent loss).
+		if (droppedAutomatic !== null && droppedAutomatic.messageId !== messageId)
+			now.markSkipped(droppedAutomatic);
 		return;
 	}
 	/*
@@ -1393,8 +1487,28 @@ export async function pressReplay(
 	 * press's epoch is no longer `runnerEpoch`, and restoring here put the older
 	 * message back on the runner over the newer press's start.
 	 */
-	if (pressEpoch === runnerEpoch && runner === "starting")
-		setRunner(previousRunner);
+	if (pressEpoch === runnerEpoch && runner === "starting") {
+		/*
+		 * NOTHING PLAYING: there is no audio for the restore to resume. A press over
+		 * an automatic item's `voice.text` dropped that item (its ask is stale now),
+		 * and audio that ended under the press has no further `ended` to advance the
+		 * runner - restoring the old state would stall the queue for the 30 s start
+		 * window. Go idle and take the next waiting message.
+		 *
+		 * `playing` alone cannot answer this: the playback's own `ended` under an
+		 * open press is the old audio's tail and never reaches the store's mark, so
+		 * the live activity is the witness that the rig is still speaking.
+		 */
+		const current = useVoiceStore.getState();
+		if (current.playing === null || current.activity !== "speaking") {
+			if (droppedAutomatic !== null && droppedAutomatic.messageId !== messageId)
+				current.markSkipped(droppedAutomatic);
+			setRunner("idle");
+			void advanceQueue();
+		} else {
+			setRunner(previousRunner === "starting" ? "playing" : previousRunner);
+		}
+	}
 }
 
 /**
@@ -1454,6 +1568,29 @@ export async function setQwenMuted(muted: boolean): Promise<void> {
 	if (status) useVoiceStore.getState().setRig(status);
 }
 
+/**
+ * A SPEECH PRESS IN THE HOLDER'S CONVERSATION IS A BARGE-IN (design D6, same as
+ * typing): the voice playback stops and the waiting queue is dropped ("Not
+ * played"). Only the conversation holding the voice is touched; a press in any
+ * other conversation leaves voice alone.
+ */
+function bargeInVoice(sessionId: string | undefined): void {
+	const state = useVoiceStore.getState();
+	if (!sessionId || state.active?.session_id !== sessionId) return;
+	const speaking =
+		runner !== "idle" ||
+		state.activity === "speaking" ||
+		state.speakRequest !== null ||
+		state.queue.length > 0;
+	if (!speaking) return;
+	stopRunner();
+	state.clearQueue();
+	closeWindow(sessionId);
+	// The audio itself: main's own cut, the one the computer companion uses.
+	void bridge()?.cancelPlayback?.();
+}
+registerVoiceSpeechLink({ bargeInVoice });
+
 /* -------------------------------------------------------------------------- */
 /* THE COMPONENT                                                               */
 /* -------------------------------------------------------------------------- */
@@ -1482,6 +1619,17 @@ export const QwenVoiceController: FC = () => {
 			offRoute();
 		};
 	}, [navigate]);
+
+	/*
+	 * THE PERSON'S VOLUME goes to main whenever it changes and once on mount (the
+	 * saved value lives here, on this computer; main only holds it for the page
+	 * it applies it to). A page recreated by a pause or a crash is re-sent the
+	 * level by main itself, so this never has to chase the page.
+	 */
+	const volume = useVoiceOutputStore((s) => s.volume);
+	useEffect(() => {
+		void Promise.resolve(bridge()?.setVolume?.(volume)).catch(() => undefined);
+	}, [volume]);
 
 	// 1. The slot mirror: the feed's level frame goes into the one cache entry.
 	const client = useQueryClient();

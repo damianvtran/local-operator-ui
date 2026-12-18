@@ -824,6 +824,13 @@ export type DesktopVoiceText = {
 	 * cut at the cap; with `reply` it says the reply's tail was.
 	 */
 	spoken_source?: "summary" | "reply";
+	/**
+	 * `text` cut into the pieces the speech route speaks one at a time (the
+	 * server's own cut, joined with "" they equal `text`). The reading highlight
+	 * needs them to know which part of the card is playing; absent on a server
+	 * from before the field, where nothing is highlighted.
+	 */
+	segments?: string[];
 };
 
 /**

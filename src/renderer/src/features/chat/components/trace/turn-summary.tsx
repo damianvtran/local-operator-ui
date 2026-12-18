@@ -731,7 +731,13 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 	);
 	return (
 		<>
-			{todos?.live && <InlineTodoList view={todos} />}
+			{todos?.live && (
+				<div
+					data-live-todo-slot=""
+					className="contents"
+					ref={todos.host?.atBar}
+				/>
+			)}
 			{summary}
 			{todos && !todos.live && todos.open && <InlineTodoList view={todos} />}
 		</>

@@ -28,9 +28,11 @@ import { t } from "@shared/i18n";
  */
 
 import { useI18nLocale } from "@shared/i18n/use-locale";
+import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
 import type { FC } from "react";
 import { Fragment } from "react";
 import type { DesktopProjectUpdate } from "../../../../../shared/desktop-control-contract";
+import { BridgeMentionsEnabled } from "../../chat/components/bridge-mention-pill";
 import { ProjectMarkdown } from "../project-markdown";
 import {
 	groupUpdatesByDay,
@@ -45,6 +47,13 @@ const UpdateEntry: FC<{ update: DesktopProjectUpdate; nowMs: number }> = ({
 }) => {
 	const locale = useI18nLocale();
 	const meta = updateMetaTokens(update, locale, nowMs);
+	// `by` alone is not provenance. Require a known local reporting session,
+	// never a remote claim, an operator edit, or a Markdown file preview.
+	const localReporter = useCanonicalSessionsStore(
+		(state) =>
+			state.sessionsById[update.by]?.locality === "local" &&
+			state.placementFacts[update.by]?.locality !== "remote",
+	);
 	return (
 		<article className="flex flex-col gap-2 rounded-sm px-2 py-3">
 			{meta.length > 0 && (
@@ -57,7 +66,11 @@ const UpdateEntry: FC<{ update: DesktopProjectUpdate; nowMs: number }> = ({
 					))}
 				</p>
 			)}
-			{update.text && <ProjectMarkdown>{update.text}</ProjectMarkdown>}
+			{update.text && (
+				<BridgeMentionsEnabled.Provider value={localReporter}>
+					<ProjectMarkdown>{update.text}</ProjectMarkdown>
+				</BridgeMentionsEnabled.Provider>
+			)}
 			{update.attachments.length > 0 && (
 				<ProjectUpdateAssets attachments={update.attachments} />
 			)}

@@ -6867,3 +6867,45 @@ html[data-glass~="sidebar"] [data-workspace-header] {
 		mask-image: none;
 	}
 }
+
+/*
+ * THE READING HIGHLIGHT on a spoken-summary card (`read-along.ts`). The part the
+ * voice is saying carries a faint accent wash and a hair of extra weight; what
+ * was said steps back to ink-dim; what is still to come stays plain ink. The
+ * weight is drawn with a text-shadow rather than `font-weight`: a heavier face is
+ * wider, so every change of part would re-wrap the lines. The wash is the accent
+ * role mixed at paint time (12% is the ceiling the Team Bridge target cue found
+ * for the accent over a solid ground). All of it is dropped when the voice stops,
+ * so the card at rest is back to a record. The colour fade is skipped under
+ * reduced motion: the part still changes, it just does not animate.
+ */
+.lo-read-part {
+	border-radius: 3px;
+	padding: 0 1px;
+	margin: 0 -1px;
+	-webkit-box-decoration-break: clone;
+	box-decoration-break: clone;
+}
+.lo-read-part[data-read="done"] {
+	color: var(--color-ink-dim);
+}
+.lo-read-part[data-read="now"] {
+	color: var(--color-ink);
+	background-color: color-mix(in srgb, var(--color-accent) 12%, transparent);
+	text-shadow: 0.35px 0 0 currentColor, -0.35px 0 0 currentColor;
+}
+@media (prefers-reduced-motion: no-preference) {
+	.lo-read-part {
+		transition: background-color 120ms ease, color 120ms ease;
+	}
+}
+
+/* Forced colours (Windows High Contrast) overrides the wash, the ink and the
+ * text-shadow, so the part being read keeps a mark the mode does not remove. */
+@media (forced-colors: active) {
+	.lo-read-part[data-read="now"] {
+		text-decoration: underline;
+		text-decoration-thickness: 2px;
+		text-underline-offset: 3px;
+	}
+}

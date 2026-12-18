@@ -3,13 +3,13 @@ import { insertQuoteIntoComposer } from "@features/chat/composer-field";
 import { FloatingToolbar } from "@shared/components/common/floating-toolbar";
 import {
 	SpeakButton,
+	useSpeakBinding,
 	useSpeakControl,
 } from "@shared/components/common/speak-control";
 import { Button, Tooltip } from "@shared/components/ui";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { clipForSpeech } from "@shared/lib/speech-clip";
-import { useSpeechBindingFor } from "@shared/lib/speech-target";
 import { useConversationInputStore } from "@shared/store/conversation-input-store";
 import {
 	fetchSpeechFor,
@@ -125,7 +125,7 @@ export const TextSelectionControls: FC<TextSelectionControlsProps> = ({
 	 * no-op (agent review round 1, MINOR-2).
 	 */
 	const speechScope = conversationId ?? agentId ?? null;
-	const speechBinding = useSpeechBindingFor(speechScope);
+	const speechBinding = useSpeakBinding(speechScope);
 	const speechControl = useSpeakControl({
 		key:
 			selection.text && speechScope

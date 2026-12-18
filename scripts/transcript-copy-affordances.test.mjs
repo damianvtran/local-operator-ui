@@ -92,7 +92,12 @@ const bundle = await build({
 	stdin: {
 		contents: `
 			export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";
-			export { EMPTY_TRANSCRIPT, applyHistoryPage } from "./src/renderer/src/features/chat/canonical/transcript-reducer";
+			export {
+				EMPTY_TRANSCRIPT,
+				applyHistoryPage,
+				applyEvent,
+				appendPendingUser,
+			} from "./src/renderer/src/features/chat/canonical/transcript-reducer";
 			export {
 				copyTextForRecord,
 				copyMarkdownForRecord,
@@ -446,7 +451,7 @@ const mountTranscript = async (transcript, options = {}) => {
 					transcript,
 					frontend: null,
 					gate: null,
-					waiting: false,
+					waiting: options.waiting ?? false,
 					starting: false,
 					loadingOlder: false,
 					onLoadOlder: async () => true,
@@ -482,7 +487,7 @@ const mountTranscript = async (transcript, options = {}) => {
 			await new Promise((resolve) => setTimeout(resolve, 15));
 		});
 	};
-	const openMenu = async (target) => {
+	const openMenu = async (target, eventInit = {}) => {
 		const resolve = typeof target === "function" ? target : () => target;
 		assert.ok(resolve(), "missing context-menu target");
 		/*
@@ -513,6 +518,7 @@ const mountTranscript = async (transcript, options = {}) => {
 						button: 2,
 						clientX: 24,
 						clientY: 24,
+						...eventInit,
 					}),
 				);
 				await new Promise((resolve) => setTimeout(resolve, 10));
@@ -2270,4 +2276,162 @@ test("a dismissed ask copies one sentence, not a question with no answer", () =>
 		mod.copyTextForRecord(record),
 		"Dismissed by you (desktop) — no longer needed (ask a1)",
 	);
+});
+
+test("a live task keeps the current work bar menu through foot handoffs", async () => {
+	/* Use the live reducer and pending echo, not hand-written canonical rows. */
+	let state = mod.appendPendingUser(
+		mod.EMPTY_TRANSCRIPT,
+		"request",
+		"Track the release",
+		[],
+		GATE_TS,
+	);
+	let clock = GATE_TS + 1000;
+	const event = (frame) => {
+		state = mod.applyEvent(state, frame, clock);
+		clock += 1000;
+	};
+	const user = {
+		role: "user",
+		id: "request",
+		content: [{ type: "text", text: "Track the release" }],
+		tool_calls: [],
+	};
+	event({ type: "message_start", message: user });
+	event({ type: "message_end", message: user });
+	const init = { tool_call_id: "init", tool_name: "todo" };
+	event({
+		type: "tool_execution_start",
+		...init,
+		args: { op: "init", items: ["Verify report", "Publish"] },
+		intent: "Planning the release",
+	});
+	event({
+		type: "tool_execution_end",
+		...init,
+		result: { content: [{ type: "text", text: "Initialized two tasks" }] },
+		is_error: false,
+	});
+	event({
+		type: "tool_execution_start",
+		tool_call_id: "verify",
+		tool_name: "todo",
+		args: { op: "start", items: ["Verify report"] },
+		intent: "Verifying the report",
+	});
+
+	const rig = await mountTranscript(state, { waiting: true });
+	const { dom } = rig;
+	const doc = dom.window.document;
+	const points = [];
+	const fromRect = dom.window.DOMRect.fromRect;
+	/* jsdom collision-adjusts the popper's pixels; the virtual anchor retains
+	 * the actual pointer coordinates delivered to Radix. */
+	dom.window.DOMRect.fromRect = (init) => {
+		points.push({ x: init.x, y: init.y });
+		return fromRect.call(dom.window.DOMRect, init);
+	};
+	try {
+		const panel = doc.querySelector("[data-inline-todos]");
+		assert.ok(panel, "the live plan mounted");
+		const spinner = panel.querySelector(".animate-spin");
+		assert.ok(spinner, "the running task has a spinner");
+		const target = () =>
+			[...panel.querySelectorAll("bdi")].find(
+				(node) => node.textContent === "Verify report",
+			);
+		const originalTarget = target();
+		assert.ok(originalTarget, "the task text is visible");
+		const assertIdentity = (inBar, label) => {
+			assert.equal(doc.querySelector("[data-inline-todos]"), panel, label);
+			assert.equal(panel.querySelector(".animate-spin"), spinner, label);
+			assert.equal(target(), originalTarget, label);
+			assert.equal(
+				panel.parentElement.parentElement.hasAttribute("data-live-todo-slot"),
+				inBar,
+				label,
+			);
+		};
+		const selectTask = () => {
+			const range = doc.createRange();
+			range.selectNodeContents(target());
+			const selection = dom.window.getSelection();
+			selection.removeAllRanges();
+			selection.addRange(range);
+			assert.equal(selection.toString(), "Verify report");
+		};
+		const openSelected = async (clientX, clientY) => {
+			selectTask();
+			const menu = await rig.openMenu(target, { clientX, clientY });
+			assert.equal(
+				doc.querySelectorAll("[data-lo-copy-menu]").length,
+				1,
+				"one native menu opens for the live list",
+			);
+			assert.ok(
+				points.some((point) => point.x === clientX && point.y === clientY),
+				"the owning menu receives the original pointer coordinates",
+			);
+			await rig.click(rig.menuItem(menu, "Copy selection"));
+			await closeMenu(rig);
+		};
+
+		assertIdentity(true, "the plan starts in the work bar");
+		await openSelected(141, 237);
+		assert.deepEqual(rig.written, ["Verify report"]);
+
+		const note = {
+			role: "assistant",
+			id: "note",
+			content: [{ type: "text", text: "Still checking" }],
+			tool_calls: [],
+		};
+		event({ type: "message_start", message: note });
+		await rig.rerender(state);
+		assertIdentity(true, "streaming prose keeps the current bar");
+		event({ type: "message_update", delta: " now", message: note });
+		await rig.rerender(state);
+		assertIdentity(true, "a stream delta keeps the current bar");
+		event({ type: "message_end", message: note });
+		await rig.rerender(state);
+		assertIdentity(false, "settled prose hands the same plan to the foot");
+		assert.ok(panel.closest("[data-lo-transcript-foot]"));
+
+		selectTask();
+		let footEvent;
+		await act(async () => {
+			footEvent = new dom.window.MouseEvent("contextmenu", {
+				bubbles: true,
+				cancelable: true,
+				button: 2,
+				clientX: 151,
+				clientY: 251,
+			});
+			target().dispatchEvent(footEvent);
+			await new Promise((resolve) => setTimeout(resolve, 15));
+		});
+		assert.equal(
+			footEvent.defaultPrevented,
+			false,
+			"the foot has no stale bar target",
+		);
+		assert.equal(doc.querySelector("[data-lo-copy-menu]"), null);
+		assert.deepEqual(rig.written, ["Verify report"]);
+
+		event({
+			type: "tool_execution_start",
+			tool_call_id: "read",
+			tool_name: "read",
+			args: { path: "report.md" },
+			intent: "Reading the report",
+		});
+		await rig.rerender(state);
+		assertIdentity(true, "new active work returns the same plan to a bar");
+		await openSelected(161, 257);
+		assert.deepEqual(rig.written, ["Verify report", "Verify report"]);
+	} finally {
+		dom.window.DOMRect.fromRect = fromRect;
+		await rig.unmount();
+	}
 });

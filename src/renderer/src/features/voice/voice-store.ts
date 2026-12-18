@@ -68,6 +68,14 @@ export type VoiceSpokenEntry = {
 /** How many messages' spoken records are kept; a window's recent turns. */
 export const VOICE_SPOKEN_KEPT = 24;
 
+/** See `VoiceStoreState.reading`. */
+export type ReadingPosition = {
+	sessionId: string;
+	messageId: string;
+	segments: readonly string[];
+	index: number;
+};
+
 /** One message waiting to be read aloud, in the conversation holding the slot. */
 export type VoiceQueueItem = { sessionId: string; messageId: string };
 
@@ -195,6 +203,15 @@ export type VoiceStoreState = {
 	 */
 	speakRequest: { sessionId: string; messageId: string; at: number } | null;
 	/**
+	 * WHERE THE READ-ALOUD IS, for the reading highlight: the message now being
+	 * spoken, the server's pieces of its spoken text, and the piece the page
+	 * reported started (-1 before the first). Only the BYOK page reports pieces;
+	 * with no report `index` stays -1 and nothing is highlighted. The card draws
+	 * from it only while the rig says that message is playing, so a stale value
+	 * left after the audio ended draws nothing.
+	 */
+	reading: ReadingPosition | null;
+	/**
 	 * Messages waiting to be read aloud, oldest first. A summary read in series
 	 * is queued behind the one playing instead of replacing it; every clear
 	 * (typed reply, the person talking, pause, mute, a slot move, rig loss) drops
@@ -276,6 +293,10 @@ type VoiceStoreActions = {
 	) => void;
 	setActivity: (activity: VoiceActivity | null) => void;
 	setLastSpoken: (spoken: SpokenInput) => void;
+	/** Start (or clear) the reading position for the message about to be spoken. */
+	setReading: (reading: ReadingPosition | null) => void;
+	/** The page started piece `index` of the reply it is playing for `sessionId`. */
+	setReadingIndex: (sessionId: string, index: number) => void;
 	/** Open or close the in-flight speak request; see `speakRequest`. */
 	setSpeakRequest: (
 		request: { sessionId: string; messageId: string; at: number } | null,
@@ -292,6 +313,12 @@ type VoiceStoreActions = {
 	removeQueued: (messageId: string) => void;
 	/** Drop every waiting message, marking each "Not played", and end the run. */
 	clearQueue: (at?: number) => void;
+	/**
+	 * Mark ONE message "Not played" after it already left the queue unspoken (an
+	 * automatic item whose ask a Replay press superseded), shrinking the run so
+	 * the cards still waiting count what will actually play.
+	 */
+	markSkipped: (item: VoiceQueueItem) => void;
 	/** Mark one message's own record interrupted (a barge-in from a Replay press). */
 	markInterrupted: (messageId: string) => void;
 	/** Mark the message the rig reported started (or none) for `notePlayback`. */
@@ -441,6 +468,7 @@ export const useVoiceStore = create<VoiceStoreState & VoiceStoreActions>(
 		spoken: {},
 		reveal: null,
 		speakRequest: null,
+		reading: null,
 		queue: [],
 		run: null,
 		playing: null,
@@ -587,6 +615,17 @@ export const useVoiceStore = create<VoiceStoreState & VoiceStoreActions>(
 			});
 		},
 		setSpeakRequest: (speakRequest) => set({ speakRequest }),
+		setReading: (reading) => set({ reading }),
+		setReadingIndex: (sessionId, index) =>
+			set((state) => {
+				const reading = state.reading;
+				if (reading?.sessionId !== sessionId) return {};
+				// The pieces play in order, so a reply's first report is piece 0 and
+				// every later one is further on: a late report from the reply this
+				// one replaced (a higher index while ours has not started) is ignored.
+				const next = reading.index < 0 ? index === 0 : index > reading.index;
+				return next ? { reading: { ...reading, index } } : {};
+			}),
 		setPlaying: (playing) => set({ playing }),
 		enqueue: (item) =>
 			set((state) => {
@@ -638,6 +677,19 @@ export const useVoiceStore = create<VoiceStoreState & VoiceStoreActions>(
 					queue: [],
 					run: null,
 					skipped: dropToSkipped(state.queue, state.skipped, at),
+				};
+			}),
+		markSkipped: (item) =>
+			set((state) => {
+				const skipped = dropToSkipped([item], state.skipped);
+				if (state.run === null) return { skipped };
+				// The item was already taken off the queue (its `pos` step counts it),
+				// so both sides shrink: the run names only what will play.
+				const total = Math.max(0, state.run.total - 1);
+				const pos = Math.max(0, state.run.pos - 1);
+				return {
+					skipped,
+					run: total > 0 ? { pos, total } : null,
 				};
 			}),
 		markInterrupted: (messageId) =>

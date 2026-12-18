@@ -117,6 +117,8 @@ export interface ByokPagePort {
 	play(message: PlayMessage): void;
 	stop(): void;
 	setMuted(muted: boolean): void;
+	/** The person's output level, a whole percent (0 to 100). */
+	setVolume(percent: number): void;
 	prepareMicrophone(options?: MicrophonePreflight): Promise<QwenMicAccess>;
 }
 
@@ -409,6 +411,13 @@ export class ByokVoice implements ByokVoicePort {
 				reply.started = true;
 				this.event("realtime.playback.started");
 			}
+			// Which part is playing, for the reading highlight; the renderer holds
+			// the words, main sends only the index.
+			this.send({
+				kind: "segment_start",
+				sessionId: reply.sessionId,
+				index: value.index,
+			});
 			reply.waiting.get(value.index)?.();
 			reply.waiting.delete(value.index);
 			return;
