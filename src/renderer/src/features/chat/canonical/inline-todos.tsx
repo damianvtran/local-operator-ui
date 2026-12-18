@@ -51,6 +51,28 @@ function createLiveHost() {
 	element.className = "contents";
 	let bar: HTMLDivElement | null = null;
 	let foot: HTMLDivElement | null = null;
+	/*
+	 * React portal events follow the footer's React ancestry, not the bar's, so
+	 * the bar's TranscriptCopyMenu never sees them. The native bubble still
+	 * crosses the current slot: forward an unhandled press to that slot's existing
+	 * Radix trigger, preserving its point and the selection read on open. Checking
+	 * the actual parent keeps a detached bar from capturing presses in the foot.
+	 */
+	element.addEventListener("contextmenu", (event) => {
+		if (
+			event.defaultPrevented ||
+			!bar?.isConnected ||
+			element.parentElement !== bar
+		)
+			return;
+		const trigger = bar.parentElement;
+		if (!trigger) return;
+		event.preventDefault();
+		event.stopPropagation();
+		// The trigger is an ancestor of the host, so this event cannot re-enter
+		// this listener; the original was stopped above and opens no second menu.
+		trigger.dispatchEvent(new MouseEvent("contextmenu", event));
+	});
 	const place = () => {
 		const slot = bar ?? foot;
 		if (!slot || element.parentElement === slot) return;
