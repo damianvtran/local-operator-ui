@@ -278,6 +278,13 @@ export const KEY_TIER: Record<string, SettingTier> = {
 	"speech.voice.language": "advanced",
 	"speech.voice.accent": "advanced",
 	"speech.voice.instructions": "advanced",
+	/*
+	 * voice (1): the always-on spoken summary's master switch. `core` by the
+	 * authoring rule: the label alone ("Always add a spoken summary") states the
+	 * choice, and the help line states its cost, so a reader meets it without a
+	 * click. The section is one row, so it opens on arrival with it.
+	 */
+	"voice.summary_always": "core",
 
 	/* Authoritative snapshot convergence, not a product-tier promotion. Every
 	 * key below already rendered advanced through the prior key/section fallback

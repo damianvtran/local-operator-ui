@@ -321,6 +321,7 @@ export const QuoteToolkit: FC<QuoteToolkitProps> = ({
 	useSpeakDismissal(speakKey);
 	const speakControl = useSpeakControl({
 		key: speakKey,
+		speechSessionId: conversationId,
 		getText: () => quoteSelectionIn(turnRef.current)?.text ?? null,
 		play: ({ text }) =>
 			speak(

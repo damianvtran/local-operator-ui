@@ -235,6 +235,12 @@
 			"description": "How the assistant sounds when it speaks aloud. The descriptor is sent to the hub, which maps it onto whichever voice provider serves; fields a provider cannot express degrade with a note rather than failing. Read on the next spoken message."
 		},
 		{
+			"name": "voice",
+			"title": "Voice mode",
+			"scope": "live",
+			"description": "Talk hands-free to one conversation at a time. That conversation's own agent answers, and its reply is read aloud. Read on the next spoken reply."
+		},
+		{
 			"name": "team_bridge",
 			"title": "Agent messages",
 			"scope": "live",
@@ -6935,6 +6941,29 @@
 			"help": "Free text for how speech should sound (OpenAI only). Empty sends none of our own.",
 			"value": "Speak aloud and pay attention to potentially multilingual inputs and make sure to use native accents for all different parts of the text, especially those that are not english. Strive for a casual and native-sounding conversational tone. Don't over-enunciate, consider word combinations that should have silent and natural transitions, like \"raha hoon\" -> \"rahoon\" or \"je m'appelle\" -> \"jm'appelle\".",
 			"default": "Speak aloud and pay attention to potentially multilingual inputs and make sure to use native accents for all different parts of the text, especially those that are not english. Strive for a casual and native-sounding conversational tone. Don't over-enunciate, consider word combinations that should have silent and natural transitions, like \"raha hoon\" -> \"rahoon\" or \"je m'appelle\" -> \"jm'appelle\".",
+			"is_default": true,
+			"minimum": null,
+			"maximum": null,
+			"members": [],
+			"choices": [],
+			"empty_unsets": false,
+			"redacted": false,
+			"warning": "",
+			"placeholder": "",
+			"gated_by": null,
+			"state_note": "",
+			"read_only": false,
+			"hotkey_scope": "",
+			"unit": ""
+		},
+		{
+			"key": "voice.summary_always",
+			"section": "voice",
+			"label": "Always add a spoken summary",
+			"kind": "bool",
+			"help": "Longer replies end with a short summary you can play, even with voice off. Adds a little to each reply; playing uses speech credit.",
+			"value": false,
+			"default": false,
 			"is_default": true,
 			"minimum": null,
 			"maximum": null,

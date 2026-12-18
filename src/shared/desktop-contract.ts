@@ -10701,6 +10701,12 @@ export type QwenVoiceBridge = {
 	 * not persist it: the renderer owns the saved value and pushes it.
 	 */
 	setVolume: (percent: number) => Promise<void>;
+	/**
+	 * Stop the audio now playing without tearing the rig down: a speech press in
+	 * the holder's conversation is a barge-in. Optional: absent on a build that
+	 * predates it, where the press simply does not cut the voice.
+	 */
+	cancelPlayback?: () => Promise<void>;
 	onEvent: (listener: (event: QwenVoiceEvent) => void) => () => void;
 	/** The app-owned page's takes and reply failures, pushed by main. */
 	onByok: (listener: (message: QwenByokMessage) => void) => () => void;

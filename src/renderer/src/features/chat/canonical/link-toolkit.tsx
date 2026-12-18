@@ -243,6 +243,7 @@ export const LinkToolkit: FC<LinkToolkitProps> = ({
 	useSpeakDismissal(speakKey);
 	const speakControl = useSpeakControl({
 		key: speakKey,
+		speechSessionId: conversationId,
 		getText: () => quoteSelectionIn(turnRef.current)?.text ?? linkText(),
 		play: ({ text }) =>
 			speak(

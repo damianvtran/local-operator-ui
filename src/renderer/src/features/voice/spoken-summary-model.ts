@@ -41,6 +41,8 @@ export type SpokenBlockTone =
 	| "muted"
 	/** The summary itself was longer than the cap. */
 	| "cut"
+	/** The summary's own Play (via the speech store) failed to play. */
+	| "error"
 	/** Not spoken by this window, or voice is off: a record of what was said. */
 	| "static";
 
@@ -61,6 +63,13 @@ export type SpokenBlockView = {
 	stopsCurrent?: boolean;
 	/** Where in the run a queued block stands, for "Up next · n of m". */
 	queue?: { pos: number; total: number };
+	/**
+	 * THIS CHAT DOES NOT OWN THE LANE (voice off, held by another conversation,
+	 * or paused): the block carries no lane control and draws the speech-path
+	 * Play instead (`summaryPlayView`), which reads the summary only through the
+	 * speech store and needs no voice slot.
+	 */
+	speechPath?: true;
 };
 
 /** The facts every Replay entry point reads; see `replayOffer`. */
@@ -219,16 +228,16 @@ export function spokenBlockView(input: SpokenBlockInput): SpokenBlockView {
 		control: null,
 		disabled: false,
 	});
-	if (!input.voiceHere) {
-		// VOICE OFF: the record keeps its words and draws an inert Replay with the
-		// note; held by another conversation there is nothing to offer.
-		const offer = replayOffer(input);
-		return {
-			tone: "static",
-			control: offer ? offer.word : null,
-			disabled: offer?.disabled ?? false,
-			...(offer?.voiceOff ? { voiceOff: true } : {}),
-		};
+	/*
+	 * NOT THIS CHAT'S LANE (voice off, another conversation holds the slot, or the
+	 * voice is paused): the summary text is already written, so the card keeps it
+	 * and offers the speech-path Play - the summary read through the speech store,
+	 * with no voice slot, no mic and no change to voice's state. The lane's inert
+	 * "Voice is off. Turn it on to replay." is replaced by that working Play
+	 * (design D3/D5).
+	 */
+	if (!input.voiceHere || input.paused) {
+		return { tone: "static", control: null, disabled: false, speechPath: true };
 	}
 	if (input.streaming && !entry)
 		return none(input.answerOwed ? "upcoming" : "static");
@@ -332,4 +341,81 @@ export function replyNote(
 ): { cut: boolean } | null {
 	if (entry === undefined || entry.source !== "reply") return null;
 	return { cut: entry.truncated };
+}
+
+/* -------------------------------------------------------------------------- */
+/* THE SUMMARY'S OWN PLAY (speech store; no voice slot)                        */
+/* -------------------------------------------------------------------------- */
+
+/** How one card's last speech-store play ended; see `SpeechKeyOutcome`. */
+export type SummaryPlayOutcome = "finished" | "stopped" | "error";
+
+/** What the card reads from the speech store and the credential gate. */
+export type SummaryPlayFacts = {
+	/** The key's synthesis request is out ("Preparing audio…"). */
+	loading: boolean;
+	/** The key is playing now. */
+	playing: boolean;
+	/** How the key's last press ended, when one has. */
+	outcome: SummaryPlayOutcome | undefined;
+	/** The speech gate refuses an idle press (the one the speaker icon reads). */
+	gateBlocked: boolean;
+};
+
+export type SummaryPlayView = {
+	/** The card's tone (data-spoken-summary), reusing the lane's vocabulary. */
+	tone: SpokenBlockTone;
+	/** The button's word: Play, Stop, Replay or Try again. */
+	control: "play" | "stop" | "replay" | "retry";
+	/** The button is drawn and focusable but inert (`aria-disabled`). */
+	disabled: boolean;
+	/** The card's label is the failure sentence in danger ink. */
+	error: boolean;
+};
+
+/**
+ * THE ONE STATE TABLE for the card's Play (design D3/D4). Playing and loading
+ * answer first, then the last outcome, and the gate only ever blocks a press
+ * that would START audio: Stop is always pressable.
+ */
+export function summaryPlayView(facts: SummaryPlayFacts): SummaryPlayView {
+	if (facts.playing)
+		return { tone: "speaking", control: "stop", disabled: false, error: false };
+	if (facts.loading)
+		return { tone: "speaking", control: "stop", disabled: false, error: false };
+	if (facts.outcome === "error")
+		return {
+			tone: "error",
+			control: "retry",
+			disabled: facts.gateBlocked,
+			error: true,
+		};
+	if (facts.outcome === "stopped")
+		return {
+			tone: "stopped",
+			control: "replay",
+			disabled: facts.gateBlocked,
+			error: false,
+		};
+	if (facts.outcome === "finished")
+		return {
+			tone: "spoken",
+			control: "replay",
+			disabled: facts.gateBlocked,
+			error: false,
+		};
+	return {
+		tone: "static",
+		control: "play",
+		disabled: facts.gateBlocked,
+		error: false,
+	};
+}
+
+/**
+ * THE UI BACKSTOP (design D2): a summary longer than the reply body above it is
+ * not a summary of anything, so the card is not drawn. Compared trimmed.
+ */
+export function summaryFitsReply(summary: string, body: string): boolean {
+	return summary.trim().length <= body.trim().length;
 }

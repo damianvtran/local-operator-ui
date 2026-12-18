@@ -55,6 +55,7 @@ const result = await build({
 		contents: `
 			export * from "./src/renderer/src/features/voice/qwen-voice-controller";
 			export { useVoiceStore } from "./src/renderer/src/features/voice/voice-store";
+			export { registerVoiceSpeechLink, bargeInVoiceFor } from "./src/renderer/src/shared/lib/voice-speech-link";
 		`,
 		resolveDir: process.cwd(),
 		loader: "tsx",
@@ -70,6 +71,10 @@ const result = await build({
 		{
 			name: "stub-electron-boundaries",
 			setup(b) {
+				// The seam module is pure (no Electron), so it is the real one.
+				b.onResolve({ filter: /^@shared\/lib\/voice-speech-link$/ }, () => ({
+					path: `${process.cwd()}/src/renderer/src/shared/lib/voice-speech-link.ts`,
+				}));
 				b.onResolve({ filter: /^@(shared|features\/settings)\// }, (a) => ({
 					path: a.path,
 					namespace: "stub",
@@ -123,8 +128,15 @@ after(() => {
 	win.close();
 });
 
-const { QwenVoiceController, pressReplay, pauseQwenVoice, useVoiceStore, __x } =
-	m;
+const {
+	QwenVoiceController,
+	pressReplay,
+	pauseQwenVoice,
+	useVoiceStore,
+	registerVoiceSpeechLink,
+	bargeInVoiceFor,
+	__x,
+} = m;
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { act, createElement } = React;
@@ -162,6 +174,7 @@ let speakCalls = [];
 let playingStarted = false;
 let refuseNext = 0;
 let rejectNext = 0;
+let cancelCalls = 0;
 let gates = {};
 const emit = (type, extra = {}) =>
 	handler({ type, at: new Date().toISOString(), ...extra });
@@ -198,6 +211,14 @@ win.api = {
 				return { spoken: true };
 			},
 			setMuted: async (v) => ({ ...status, muted: v }),
+			cancelPlayback: async () => {
+				cancelCalls += 1;
+				// Main's cut ends in the rig's own cancelled event, as BYOK's speak does.
+				if (playingStarted) {
+					playingStarted = false;
+					emit("realtime.playback.cancelled");
+				}
+			},
 			pause: async () => ({ ...status, paused: true }),
 		},
 	},
@@ -223,6 +244,16 @@ await act(async () => {
 assert.ok(handler, "the controller subscribed to the rig's events");
 assert.ok(byok, "the controller subscribed to main's byok pushes");
 
+/* THE SPEECH SIDE OF THE SEAM, stubbed: what the speech store registers. */
+let silenced = 0;
+let played = new Set();
+registerVoiceSpeechLink({
+	silenceForVoice: () => {
+		silenced += 1;
+	},
+	summaryPlayed: (id) => played.has(id),
+});
+
 const reset = () => {
 	__x.stopRunner();
 	speakCalls = [];
@@ -230,6 +261,9 @@ const reset = () => {
 	playingStarted = false;
 	refuseNext = 0;
 	rejectNext = 0;
+	cancelCalls = 0;
+	silenced = 0;
+	played = new Set();
 	useVoiceStore.setState({
 		active: { session_id: S, enabled_at: 1 },
 		rig: status,
@@ -630,4 +664,69 @@ test("an accepted Replay during an automatic item's voice.text marks the dropped
 	ended();
 	await wait();
 	assert.deepEqual(speakCalls, ["T:w1", "T:w1", "T:w3"]);
+});
+
+/* ---- design D6: the voice lane and the card's own Play never double-read ---- */
+
+test("voice audio accepted by the rig silences the speech player; a refused speak silences nothing", async () => {
+	reset();
+	await __x.readAloud(S, "v1");
+	await flush();
+	assert.deepEqual(speakCalls, ["T:v1"]);
+	assert.equal(silenced, 1, "an accepted speak stops the card's Play audio");
+	refuseNext = 1;
+	await __x.readAloud(S, "v2");
+	await flush();
+	assert.equal(silenced, 1, "a refusal left the speech player alone");
+});
+
+test("the read-aloud queue skips a message the card's Play already read, on arrival and while it waited", async () => {
+	reset();
+	played = new Set(["d1"]);
+	await __x.readAloud(S, "d1");
+	await flush();
+	assert.deepEqual(speakCalls, [], "an already-read summary is not spoken");
+	assert.equal(useVoiceStore.getState().queue.length, 0);
+	// Played through the card while it waited in the queue behind a playing one.
+	await __x.readAloud(S, "d2");
+	await __x.readAloud(S, "d3");
+	await flush();
+	started();
+	await wait();
+	played.add("d3");
+	ended();
+	await wait();
+	assert.deepEqual(speakCalls, ["T:d2"], "d3 was skipped, not spoken twice");
+	assert.equal(
+		useVoiceStore.getState().skipped.d3?.sessionId,
+		S,
+		"reads Not played",
+	);
+});
+
+test("a speech press in the holder's chat is a barge-in: voice stops and the queue clears; another chat's press leaves voice alone", async () => {
+	reset();
+	await __x.readAloud(S, "b1");
+	await __x.readAloud(S, "b2");
+	await flush();
+	started();
+	await wait();
+	bargeInVoiceFor("some-other-chat");
+	await flush();
+	assert.equal(cancelCalls, 0, "voice is not this chat's: untouched");
+	assert.equal(useVoiceStore.getState().queue.length, 1);
+	bargeInVoiceFor(S);
+	await flush();
+	assert.equal(cancelCalls, 1, "the playing audio is cut");
+	assert.equal(
+		useVoiceStore.getState().queue.length,
+		0,
+		"the queue is dropped",
+	);
+	assert.equal(__x.runner, "idle");
+	assert.equal(useVoiceStore.getState().skipped.b2?.sessionId, S);
+	// Nothing speaking: a press is not a barge-in and cuts nothing.
+	bargeInVoiceFor(S);
+	await flush();
+	assert.equal(cancelCalls, 1);
 });

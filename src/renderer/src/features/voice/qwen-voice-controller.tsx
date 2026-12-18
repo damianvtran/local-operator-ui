@@ -45,6 +45,11 @@ import {
 import { useDesktopFeed } from "@shared/hooks/use-desktop-feed";
 import { t } from "@shared/i18n";
 import {
+	registerVoiceSpeechLink,
+	silenceSpeechForVoice,
+	speechSummaryPlayed,
+} from "@shared/lib/voice-speech-link";
+import {
 	dismissToast,
 	showErrorToast,
 	showInfoToast,
@@ -862,6 +867,12 @@ async function advanceQueue(): Promise<void> {
 	const item = state.shiftQueue();
 	if (!item) return;
 	if (item.sessionId !== holder) return;
+	// Played through the card's own Play while it waited: skip it, keep the run.
+	if (speechSummaryPlayed(item.messageId)) {
+		state.markSkipped(item);
+		void advanceQueue();
+		return;
+	}
 	const epoch = ++runnerEpoch;
 	automaticInFlight = item;
 	setRunner("starting");
@@ -894,6 +905,9 @@ async function advanceQueue(): Promise<void> {
 async function readAloud(sessionId: string, messageId: string): Promise<void> {
 	const state = useVoiceStore.getState();
 	if (state.active?.session_id !== sessionId) return;
+	// READ ONCE (design D6): a summary the card's own Play already read, or is
+	// reading, is not spoken again by the voice lane.
+	if (speechSummaryPlayed(messageId)) return;
 	// Muted keeps today's path: the entry is written muted ("Not spoken (muted)").
 	if (state.rig?.muted === true) {
 		await speakSource(sessionId, { kind: "message", messageId }, {});
@@ -1281,6 +1295,10 @@ async function speakSource(
 		closeRequest();
 		return false;
 	}
+	// VOICE WINS (design D6): the rig took the words, so the speech player's own
+	// audio stops and its card reads "stopped early". After the refusal returns
+	// above, so a refused speak silences nothing.
+	if (answer) silenceSpeechForVoice();
 	if (!request) return true;
 	// No bridge (browser development): nothing will ever start.
 	if (!answer) {
@@ -1505,6 +1523,29 @@ export async function setQwenMuted(muted: boolean): Promise<void> {
 	const status = await bridge()?.setMuted(muted);
 	if (status) useVoiceStore.getState().setRig(status);
 }
+
+/**
+ * A SPEECH PRESS IN THE HOLDER'S CONVERSATION IS A BARGE-IN (design D6, same as
+ * typing): the voice playback stops and the waiting queue is dropped ("Not
+ * played"). Only the conversation holding the voice is touched; a press in any
+ * other conversation leaves voice alone.
+ */
+function bargeInVoice(sessionId: string | undefined): void {
+	const state = useVoiceStore.getState();
+	if (!sessionId || state.active?.session_id !== sessionId) return;
+	const speaking =
+		runner !== "idle" ||
+		state.activity === "speaking" ||
+		state.speakRequest !== null ||
+		state.queue.length > 0;
+	if (!speaking) return;
+	stopRunner();
+	state.clearQueue();
+	closeWindow(sessionId);
+	// The audio itself: main's own cut, the one the computer companion uses.
+	void bridge()?.cancelPlayback?.();
+}
+registerVoiceSpeechLink({ bargeInVoice });
 
 /* -------------------------------------------------------------------------- */
 /* THE COMPONENT                                                               */

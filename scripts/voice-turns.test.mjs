@@ -1654,6 +1654,10 @@ const controllerBundle = await build({
 		{
 			name: "stub-shared",
 			setup(b) {
+				// The seam module is pure (no Electron), so it is the real one.
+				b.onResolve({ filter: /^@shared\/lib\/voice-speech-link$/ }, () => ({
+					path: `${process.cwd()}/src/renderer/src/shared/lib/voice-speech-link.ts`,
+				}));
 				b.onResolve({ filter: SHARED_ALIAS }, (a) => ({
 					path: a.path,
 					namespace: "stub",

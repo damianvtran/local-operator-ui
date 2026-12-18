@@ -272,12 +272,15 @@ test("a settled reply's Spoken: paragraph is a block at the end, and the label i
 	assert.equal(block.getAttribute("data-spoken-summary"), "static");
 	assert.match(block.textContent, /Spoken summary/);
 	assert.match(block.textContent, new RegExp(SUMMARY));
-	// Voice is off here: Replay is drawn but inert, with the note.
+	// Voice is off here: the card's own Play (the speech path, no voice slot)
+	// is drawn; with no speech binding in this harness the gate reads it
+	// aria-disabled and says why instead of the lane's "Voice is off" note.
 	assert.equal(
 		block.querySelector("[data-spoken-control]").getAttribute("aria-disabled"),
 		"true",
 	);
-	assert.match(block.textContent, /Voice is off/);
+	assert.doesNotMatch(block.textContent, /Voice is off/);
+	assert.match(block.textContent, /Radient sign-in/);
 	assert.doesNotMatch(container.textContent, /Spoken: /, "no raw label");
 	assert.match(
 		container.textContent,
@@ -337,7 +340,7 @@ test("a message this window spoke from the summary reads Spoken aloud, with Repl
 	assert.ok(block.querySelector('[data-spoken-control="replay"]'));
 });
 
-test("voice off hides Replay again even for a message that was spoken", async (t) => {
+test("voice off swaps the lane's Replay for the card's own Play, even for a message that was spoken", async (t) => {
 	const list = recordsFor(`${REPLY}\n\nSpoken: ${SUMMARY}`);
 	const messageId = list.find((record) => record.kind === "assistant").id;
 	await act(async () => {
@@ -353,16 +356,13 @@ test("voice off hides Replay again even for a message that was spoken", async (t
 	const container = await mount(t, list);
 	const block = container.querySelector("[data-spoken-summary]");
 	assert.equal(block.getAttribute("data-spoken-summary"), "static");
-	// Voice off: the control stays drawn, inert, with the note that says why.
-	assert.equal(
-		block.querySelector("[data-spoken-control]").getAttribute("aria-disabled"),
-		"true",
-	);
+	// Voice off: the lane's Replay is gone; the card's own Play replaces it (it
+	// reads the summary through the speech player, never the voice slot).
 	assert.equal(
 		block
 			.querySelector("[data-spoken-control]")
 			.getAttribute("data-spoken-control"),
-		"replay",
+		"play",
 	);
 });
 

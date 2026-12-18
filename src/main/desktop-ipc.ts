@@ -1171,6 +1171,8 @@ export function registerQwenVoiceIPC(
 		setMuted: (muted: boolean) => unknown;
 		/** The voice's own output level, a whole percent; the app-owned page applies it. */
 		setVolume: (percent: number) => void;
+		/** Stop the audio now playing; the rig stays up (a speech press barges in). */
+		cancelPlayback: () => void;
 	},
 ): void {
 	const authorize = (event: IpcMainInvokeEvent): void => {
@@ -1232,5 +1234,9 @@ export function registerQwenVoiceIPC(
 		authorize(event);
 		if (typeof percent !== "number" || !Number.isFinite(percent)) return;
 		voice.setVolume(Math.min(100, Math.max(0, Math.round(percent))));
+	});
+	ipcMain.handle("voice.qwen.cancel-playback", (event) => {
+		authorize(event);
+		voice.cancelPlayback();
 	});
 }

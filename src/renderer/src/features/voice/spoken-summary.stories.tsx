@@ -3,6 +3,8 @@ import type { TranscriptRecord } from "@features/chat/canonical/transcript-reduc
 import type { TranscriptState } from "@features/chat/canonical/transcript-reducer";
 import { GlobalScrollbarStyles } from "@shared/components/common/global-scrollbar-styles";
 import { MessageInput } from "@shared/components/composer/message-input";
+import { clipForSpeech } from "@shared/lib/speech-clip";
+import { selectionSpeechKey, useSpeechStore } from "@shared/store/speech-store";
 import type { Meta, StoryObj } from "@storybook/react";
 import { expect, waitFor } from "@storybook/test";
 import { useLayoutEffect, useRef, useState } from "react";
@@ -66,6 +68,20 @@ const REPLY = [
 	"",
 	"Nothing else changes: the rest of the session runs as before, and the notes stay in the transcript for the next person to read.",
 ].join("\n");
+
+/**
+ * The speech-store state the card's own Play reads (design D3-D5): what the
+ * speech player is doing with THIS summary. Seeded through the store's own
+ * state, the fields `speak` writes, so the frame is one production reaches.
+ */
+export type PlayState =
+	| "idle"
+	| "loading"
+	| "playing"
+	| "finished"
+	| "stopped"
+	| "error"
+	| "gate";
 
 export type Frame =
 	| "upcoming"
@@ -216,16 +232,30 @@ function seed(frame: Frame) {
 	}
 }
 
+function seedSpeech(play: PlayState | undefined) {
+	const key = selectionSpeechKey(SESSION, clipForSpeech(SUMMARY).text);
+	useSpeechStore.setState({
+		loadingKey: play === "loading" ? key : null,
+		playingKey: play === "playing" ? key : null,
+		keyOutcomes:
+			play === "finished" || play === "stopped" || play === "error"
+				? { [key]: play }
+				: {},
+	});
+}
+
 function Scene({
 	width,
 	frame,
 	history,
 	code = false,
+	play,
 }: {
 	width: number;
 	frame: Frame;
 	history: boolean;
 	code?: boolean;
+	play?: PlayState;
 }) {
 	const [ready, setReady] = useState(false);
 	const containerRef = useRef<HTMLDivElement>(null);
@@ -233,16 +263,24 @@ function Scene({
 		const previous = window.api?.desktop?.request;
 		if (window.api?.desktop) {
 			window.api.desktop.request = (async (request: { op?: string }) =>
-				request?.op === "capabilities"
+				// The card's speech gate reads the credential list: a Radient key
+				// opens it. The "gate" frame leaves it unanswered, so the REAL gate
+				// shows its own reason line (no stub of the sentence).
+				request?.op === "credentials.list" && play !== "gate"
 					? {
 							status: 200,
-							body: {
-								result: { desktop_available: true, features: { voice: 2 } },
-							},
+							body: { result: { keys: ["RADIENT_API_KEY"] } },
 						}
-					: previous
-						? previous(request as never)
-						: { status: 200, body: { result: {} } }) as never;
+					: request?.op === "capabilities"
+						? {
+								status: 200,
+								body: {
+									result: { desktop_available: true, features: { voice: 2 } },
+								},
+							}
+						: previous
+							? previous(request as never)
+							: { status: 200, body: { result: {} } }) as never;
 		}
 		useVoiceSwitchStore.setState({ enabled: true });
 		useVoiceStore.setState({
@@ -260,8 +298,10 @@ function Scene({
 			skipped: {},
 		});
 		seed(frame);
+		seedSpeech(play);
 		setReady(true);
 		return () => {
+			seedSpeech(undefined);
 			if (window.api?.desktop && previous)
 				window.api.desktop.request = previous;
 			useVoiceStore.setState({
@@ -281,7 +321,7 @@ function Scene({
 			});
 			useVoiceSwitchStore.setState({ enabled: false });
 		};
-	}, [frame]);
+	}, [frame, play]);
 	return (
 		<div className="flex items-start bg-canvas p-6" data-story-ready={ready}>
 			{/*
@@ -434,22 +474,39 @@ export const CutHistoryOpen: Story = {
 	render: () => <Scene width={900} frame="cut" history />,
 	play: ({ canvasElement }) => expectBlock(canvasElement, "cut", true),
 };
+/** The card's own Play: which control it draws, and whether the gate holds it. */
+async function expectPlay(
+	canvasElement: HTMLElement,
+	control: string,
+	gated: boolean,
+) {
+	await waitFor(() => {
+		if (!canvasElement.querySelector("[data-spoken-speech-play]"))
+			throw new Error("no speech-path card");
+	});
+	// The gate's probe answers a beat after mount, so the disabled state is
+	// waited for rather than read once.
+	await waitFor(() => {
+		const button = canvasElement.querySelector("[data-spoken-control]");
+		if (button?.getAttribute("data-spoken-control") !== control)
+			throw new Error(`control is not ${control}`);
+		if ((button.getAttribute("aria-disabled") === "true") !== gated)
+			throw new Error(`gate is not ${gated ? "closed" : "open"}`);
+	});
+	// The card's own text: the composer below it has its own voice copy.
+	await expect(
+		canvasElement
+			.querySelector("[data-spoken-speech-play]")
+			?.textContent?.includes("Voice is off"),
+	).toBe(false);
+	await expect(canvasElement.textContent?.includes("Spoken: ")).toBe(false);
+}
+
 export const StaticVoiceOff: Story = {
 	render: () => <Scene width={900} frame="static" history={false} />,
-	// Voice off: Replay is drawn, inert, with the note that says how to replay.
-	play: async ({ canvasElement }) => {
-		await expectBlock(canvasElement, "static", true);
-		await expect(
-			canvasElement
-				.querySelector('[data-spoken-control="replay"]')
-				?.getAttribute("aria-disabled"),
-		).toBe("true");
-		await expect(
-			canvasElement.textContent?.includes(
-				"Voice is off. Turn it on to replay.",
-			),
-		).toBe(true);
-	},
+	// Voice off: the card's own Play (speech path) replaces the lane's inert
+	// Replay, and the "Voice is off" note is gone.
+	play: ({ canvasElement }) => expectPlay(canvasElement, "play", false),
 };
 
 /** Frame 16: the block under a reply that ends in a code block. */
@@ -485,19 +542,74 @@ export const NotPlayed: Story = {
 
 export const VoiceOff: Story = {
 	render: () => <Scene width={900} frame="voiceoff" history={false} />,
-	play: async ({ canvasElement }) => {
-		await expectBlock(canvasElement, "static", true);
-		await expect(
-			canvasElement
-				.querySelector('[data-spoken-control="replay"]')
-				?.getAttribute("aria-disabled"),
-		).toBe("true");
-		await expect(
-			canvasElement.textContent?.includes(
-				"Voice is off. Turn it on to replay.",
-			),
-		).toBe(true);
-	},
+	play: ({ canvasElement }) => expectPlay(canvasElement, "play", false),
+};
+
+/*
+ * THE CARD'S OWN PLAY (design D3-D6): a chat without the voice slot reads the
+ * summary through the speech player. One story per state of its table.
+ */
+export const SummaryPlayIdle: Story = {
+	render: () => (
+		<Scene width={900} frame="static" history={false} play="idle" />
+	),
+	play: ({ canvasElement }) => expectPlay(canvasElement, "play", false),
+};
+export const SummaryPlayLoading: Story = {
+	render: () => (
+		<Scene width={900} frame="static" history={false} play="loading" />
+	),
+	play: ({ canvasElement }) => expectPlay(canvasElement, "stop", false),
+};
+export const SummaryPlayPlaying: Story = {
+	render: () => (
+		<Scene width={900} frame="static" history={false} play="playing" />
+	),
+	play: ({ canvasElement }) => expectPlay(canvasElement, "stop", false),
+};
+export const SummaryPlayFinished: Story = {
+	render: () => (
+		<Scene width={900} frame="static" history={false} play="finished" />
+	),
+	play: ({ canvasElement }) => expectPlay(canvasElement, "replay", false),
+};
+export const SummaryPlayStopped: Story = {
+	render: () => (
+		<Scene width={900} frame="static" history={false} play="stopped" />
+	),
+	play: ({ canvasElement }) => expectPlay(canvasElement, "replay", false),
+};
+export const SummaryPlayError: Story = {
+	render: () => (
+		<Scene width={900} frame="static" history={false} play="error" />
+	),
+	play: ({ canvasElement }) => expectPlay(canvasElement, "replay", false),
+};
+export const SummaryPlayGate: Story = {
+	render: () => (
+		<Scene width={900} frame="static" history={false} play="gate" />
+	),
+	play: ({ canvasElement }) => expectPlay(canvasElement, "play", true),
+};
+export const NarrowSummaryPlayIdle: Story = {
+	render: () => (
+		<Scene width={393} frame="static" history={false} play="idle" />
+	),
+};
+export const NarrowSummaryPlayPlaying: Story = {
+	render: () => (
+		<Scene width={393} frame="static" history={false} play="playing" />
+	),
+};
+export const NarrowSummaryPlayError: Story = {
+	render: () => (
+		<Scene width={393} frame="static" history={false} play="error" />
+	),
+};
+export const NarrowSummaryPlayGate: Story = {
+	render: () => (
+		<Scene width={393} frame="static" history={false} play="gate" />
+	),
 };
 
 export const SpokenAfterCodeBlock: Story = {

@@ -15,7 +15,7 @@ const bundle = await build({
 	stdin: {
 		contents: `
 			export { splitSpokenSummary } from "./src/renderer/src/features/voice/spoken-summary";
-			export { spokenBlockView, spokenFactsOf, replyCutNote, replayOffer, replayFactsOf, replayWhat } from "./src/renderer/src/features/voice/spoken-summary-model";
+			export { spokenBlockView, spokenFactsOf, replyCutNote, replayOffer, replayFactsOf, replayWhat, summaryPlayView, summaryFitsReply } from "./src/renderer/src/features/voice/spoken-summary-model";
 			export { useVoiceStore } from "./src/renderer/src/features/voice/voice-store";
 		`,
 		resolveDir: process.cwd(),
@@ -31,6 +31,8 @@ const {
 	spokenFactsOf,
 	replyCutNote,
 	replayOffer,
+	summaryPlayView,
+	summaryFitsReply,
 	replayFactsOf,
 	replayWhat,
 	useVoiceStore,
@@ -316,21 +318,64 @@ const shape = (tone, control, disabled = false, extra = {}) => ({
 	...extra,
 });
 
-test("block state: voice off keeps Replay drawn and inert; another chat holding voice offers none", () => {
-	// Voice off (voiceOff) with no holder: a static record with an inert button.
-	assert.deepEqual(
-		view({ voiceHere: false, voiceOff: true }),
-		shape("static", "replay", true, { voiceOff: true }),
-	);
+const speechPath = shape("static", null, false, { speechPath: true });
+
+test("block state: a chat without the voice slot draws the speech-path Play, not the lane's inert Replay (design D3/D5)", () => {
+	// Voice off, with or without a record: the lane offers nothing; the block
+	// hands the control to the speech-store Play (`speechPath`).
+	assert.deepEqual(view({ voiceHere: false, voiceOff: true }), speechPath);
 	assert.deepEqual(
 		view({ voiceHere: false, voiceOff: true, entry: summaryEntry }),
-		shape("static", "replay", true, { voiceOff: true }),
+		speechPath,
 	);
-	// Held by another conversation: nothing offered.
+	// Held by another conversation: the same Play (open question 3: allowed).
 	assert.deepEqual(
 		view({ voiceHere: false, voiceOff: false, entry: summaryEntry }),
-		shape("static", null),
+		speechPath,
 	);
+	// Paused holder: the lane hides Replay, the card keeps a working Play.
+	assert.deepEqual(view({ entry: summaryEntry, paused: true }), speechPath);
+	// The holder keeps the lane, unchanged.
+	assert.deepEqual(view({ entry: summaryEntry }), shape("spoken", "replay"));
+});
+
+test("summary Play: one state table - idle, loading, playing, finished, stopped early, error, gate", () => {
+	const play = (patch) =>
+		summaryPlayView({
+			loading: false,
+			playing: false,
+			outcome: undefined,
+			gateBlocked: false,
+			...patch,
+		});
+	assert.deepEqual(play({}), {
+		tone: "static",
+		control: "play",
+		disabled: false,
+		error: false,
+	});
+	assert.equal(play({ loading: true }).control, "stop");
+	assert.equal(play({ loading: true }).tone, "speaking");
+	assert.equal(play({ playing: true }).control, "stop");
+	assert.equal(play({ outcome: "finished" }).control, "replay");
+	assert.equal(play({ outcome: "finished" }).tone, "spoken");
+	assert.equal(play({ outcome: "stopped" }).tone, "stopped");
+	assert.equal(play({ outcome: "stopped" }).control, "replay");
+	const failed = play({ outcome: "error" });
+	assert.equal(failed.control, "retry");
+	assert.equal(failed.error, true);
+	// The gate blocks only a press that would START audio; Stop is always live.
+	assert.equal(play({ gateBlocked: true }).disabled, true);
+	assert.equal(play({ outcome: "error", gateBlocked: true }).disabled, true);
+	assert.equal(play({ playing: true, gateBlocked: true }).disabled, false);
+	assert.equal(play({ loading: true, gateBlocked: true }).disabled, false);
+});
+
+test("D2 backstop: no card when the summary is longer than the reply body above it", () => {
+	assert.equal(summaryFitsReply("Short.", "A longer reply body here."), true);
+	assert.equal(summaryFitsReply("x".repeat(50), "y".repeat(10)), false);
+	assert.equal(summaryFitsReply(" a ", "a"), true, "compared trimmed");
+	assert.equal(summaryFitsReply("anything", ""), false);
 });
 
 test("block state: each spoken state and the control it offers", () => {
@@ -432,17 +477,18 @@ test("block state: queue tones - a QUEUED message (from the real store, no spoke
 		spokenBlockView({ ...factsOf("m9"), streaming: false }),
 		shape("static", "replay"),
 	);
-	// Voice off keeps the inert Replay even for a message the queue dropped.
+	// Voice off hands even a message the queue dropped to the speech-path Play.
 	useVoiceStore.setState({ active: null });
 	assert.deepEqual(
 		spokenBlockView({ ...factsOf("m2"), streaming: false }),
-		shape("static", "replay", true, { voiceOff: true }),
+		speechPath,
 	);
 });
 
 test("block state: ONE replay rule - paused/held: none; voice off: inert with note; muted: Play; never disabled for busy", () => {
 	const entry = summaryEntry;
-	assert.deepEqual(view({ entry, paused: true }), shape("spoken", null));
+	// Paused: the lane offers none (and the block draws the speech-path Play).
+	assert.deepEqual(view({ entry, paused: true }), speechPath);
 	assert.deepEqual(view({ entry, muted: true }), shape("spoken", "play"));
 	const offer = (patch) =>
 		replayOffer({

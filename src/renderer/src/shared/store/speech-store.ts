@@ -81,12 +81,19 @@ import {
 	speechPlaybackCopy,
 } from "@shared/lib/speech-errors";
 import { fetchSpeechAgentId } from "@shared/lib/speech-target";
+import {
+	registerVoiceSpeechLink,
+	summarySpeechKeyOf,
+} from "@shared/lib/voice-speech-link";
 import { useAudioEngineStore } from "@shared/store/audio-engine-store";
 import { showErrorToast } from "@shared/utils/toast-manager";
 import { create } from "zustand";
 
 /** How many utterances the audio cache keeps. See the file header. */
 export const AUDIO_CACHE_LIMIT = 20;
+
+/** How many keys the "played to its end" marks keep; a session's recent plays. */
+export const PLAYED_KEYS_KEPT = 24;
 
 /** The store key of a message's own words. */
 export const messageSpeechKey = (messageId: string): string =>
@@ -238,7 +245,19 @@ type SpeechState = {
 	currentUrl: string | null;
 	/** The press order. See the header. */
 	generation: number;
+	/**
+	 * HOW EACH KEY'S LAST PLAY ENDED, so a card's own Play reads "Spoken aloud"
+	 * and "Spoken aloud · stopped early" after the audio is gone (design D4/D6):
+	 * `finished` (the element reported `ended`), `stopped` (a Stop press, another
+	 * player, or voice taking the floor) or `error` (the fetch or playback
+	 * failed). A key absent here has never completed a play; a new press clears
+	 * its entry. Bounded like the cache (`PLAYED_KEYS_KEPT`).
+	 */
+	keyOutcomes: Record<string, SpeechKeyOutcome>;
 };
+
+/** How one key's last speech-store play ended; see `keyOutcomes`. */
+export type SpeechKeyOutcome = "finished" | "stopped" | "error";
 
 type SpeechActions = {
 	/**
@@ -250,6 +269,14 @@ type SpeechActions = {
 	 */
 	speak: (key: string, fetcher: () => Promise<Blob | null>) => Promise<void>;
 	stopSpeech: () => void;
+	/**
+	 * VOICE WINS OVER PLAY (design D6): the voice lane's own audio started, so
+	 * whatever the speech store is loading or playing stops now - the fetch is
+	 * cancelled (its key is not marked heard) and the key records outcome
+	 * `stopped` so its card reads "Spoken aloud · stopped early". Returns the
+	 * key that was silenced, or null when nothing was.
+	 */
+	silenceForVoice: () => string | null;
 	/**
 	 * Abandon this key's press: stop it if it is playing, and cancel an
 	 * in-flight fetch so its response cannot start playing for a subject the
@@ -278,6 +305,24 @@ type SpeechActions = {
 };
 
 const client = createLocalOperatorClient(apiConfig.baseUrl);
+
+/** Record one key's last outcome, bounded oldest-first like the cache. */
+const withOutcome = (
+	outcomes: Record<string, SpeechKeyOutcome>,
+	key: string,
+	outcome: SpeechKeyOutcome,
+): Record<string, SpeechKeyOutcome> => {
+	const next = { ...outcomes };
+	delete next[key];
+	next[key] = outcome;
+	const keys = Object.keys(next);
+	for (const stale of keys.slice(
+		0,
+		Math.max(0, keys.length - PLAYED_KEYS_KEPT),
+	))
+		delete next[stale];
+	return next;
+};
 
 /** Evict oldest-first until the cache is within the cap. */
 const capCache = (cache: Map<string, Blob>): void => {
@@ -331,11 +376,14 @@ export const useSpeechStore = create<SpeechState & SpeechActions>(
 		audioElement: null,
 		currentUrl: null,
 		generation: 0,
+		keyOutcomes: {},
 
 		speak: async (key, fetcher) => {
 			const generation = get().generation + 1;
 			get().stopSpeech(); // Stop any currently playing audio
-			set({ loadingKey: key, error: null, generation });
+			const keyOutcomes = { ...get().keyOutcomes };
+			delete keyOutcomes[key];
+			set({ loadingKey: key, error: null, generation, keyOutcomes });
 
 			try {
 				let audioBlob = get().audioCache.get(key);
@@ -394,15 +442,18 @@ export const useSpeechStore = create<SpeechState & SpeechActions>(
 					.play(speechOwnerId(key), audioUrl, {
 						onEnded: () => {
 							URL.revokeObjectURL(audioUrl);
-							set((state) =>
-								state.audioElement === useAudioEngineStore.getState().element
-									? {
-											playingKey: null,
-											audioElement: null,
-											currentUrl: null,
-										}
-									: {},
-							);
+							set((state) => {
+								if (
+									state.audioElement !== useAudioEngineStore.getState().element
+								)
+									return {};
+								return {
+									playingKey: null,
+									audioElement: null,
+									currentUrl: null,
+									keyOutcomes: withOutcome(state.keyOutcomes, key, "finished"),
+								};
+							});
 						},
 						onError: () => {
 							URL.revokeObjectURL(audioUrl);
@@ -461,7 +512,11 @@ export const useSpeechStore = create<SpeechState & SpeechActions>(
 					err instanceof Error
 						? err.message
 						: t("ui.common.errors.speech_generation");
-				set({ error: errorMessage, loadingKey: null });
+				set({
+					error: errorMessage,
+					loadingKey: null,
+					keyOutcomes: withOutcome(get().keyOutcomes, key, "error"),
+				});
 				/*
 				 * THE READER'S HALF OF A FAILED PRESS (`toast-manager`'s one channel,
 				 * the same one `copyTarget` uses): whatever the surface, the failure
@@ -493,7 +548,36 @@ export const useSpeechStore = create<SpeechState & SpeechActions>(
 			 * which released nothing and left the playing URL alive.
 			 */
 			if (currentUrl) URL.revokeObjectURL(currentUrl);
-			set({ playingKey: null, audioElement: null, currentUrl: null });
+			/*
+			 * A KEY STOPPED WHILE PLAYING READS "stopped early" on its card (a Stop
+			 * press, the speaker icon taking the floor, or voice starting): the
+			 * outcome is recorded here, the one place every stop goes through.
+			 */
+			set((state) => ({
+				playingKey: null,
+				audioElement: null,
+				currentUrl: null,
+				keyOutcomes:
+					state.playingKey === null
+						? state.keyOutcomes
+						: withOutcome(state.keyOutcomes, state.playingKey, "stopped"),
+			}));
+		},
+
+		silenceForVoice: () => {
+			const { loadingKey, playingKey, generation } = get();
+			const key = playingKey ?? loadingKey;
+			if (key === null) return null;
+			if (loadingKey !== null) {
+				// The request is abandoned: a response that lands is cached but must
+				// not start playing over the voice that just took the floor.
+				set({ generation: generation + 1, loadingKey: null });
+			}
+			if (playingKey !== null) get().stopSpeech();
+			set((state) => ({
+				keyOutcomes: withOutcome(state.keyOutcomes, key, "stopped"),
+			}));
+			return key;
 		},
 
 		dismiss: (key) => {
@@ -522,3 +606,25 @@ export const useSpeechStore = create<SpeechState & SpeechActions>(
 		},
 	}),
 );
+
+/*
+ * THE SPEECH SIDE OF THE VOICE/SPEECH SEAM (design D6): voice audio starting
+ * silences this player, and the voice queue's dedupe asks whether a message was
+ * already read through the card's Play. Registered here, the one module that
+ * owns this store, so a bundle holding only the controller sees a no-op.
+ */
+registerVoiceSpeechLink({
+	silenceForVoice: () => {
+		useSpeechStore.getState().silenceForVoice();
+	},
+	summaryPlayed: (messageId) => {
+		const key = summarySpeechKeyOf(messageId);
+		if (key === undefined) return false;
+		const state = useSpeechStore.getState();
+		return (
+			state.playingKey === key ||
+			state.loadingKey === key ||
+			state.keyOutcomes[key] === "finished"
+		);
+	},
+});

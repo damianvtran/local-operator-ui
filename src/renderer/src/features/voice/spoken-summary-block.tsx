@@ -22,12 +22,26 @@
  * accent and no stripe - it is a record, not an alert.
  */
 
+import { openSettings } from "@features/settings/settings-dialog-store";
+import { useSpeechGate } from "@shared/components/common/speak-control";
 import { Button } from "@shared/components/ui/button";
 import { type WithoutParams, t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
+import { clipForSpeech } from "@shared/lib/speech-clip";
+import { speechUnavailableReason } from "@shared/lib/speech-gate";
+import { useSpeechBindingFor } from "@shared/lib/speech-target";
 import { cn } from "@shared/lib/utils";
-import { Play, RotateCcw, Volume2, VolumeX } from "lucide-react";
-import { type FC, useMemo } from "react";
+import {
+	bargeInVoiceFor,
+	noteSummarySpeechKey,
+} from "@shared/lib/voice-speech-link";
+import {
+	fetchSpeechFor,
+	selectionSpeechKey,
+	useSpeechStore,
+} from "@shared/store/speech-store";
+import { Play, RotateCcw, Square, Volume2, VolumeX } from "lucide-react";
+import { type FC, useEffect, useId, useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { pressReplay } from "./qwen-voice-controller";
 import {
@@ -39,6 +53,8 @@ import {
 	replyNote,
 	spokenBlockView,
 	spokenFactsOf,
+	summaryFitsReply,
+	summaryPlayView,
 } from "./spoken-summary-model";
 import { useVoiceStore } from "./voice-store";
 
@@ -50,6 +66,7 @@ const LABEL: Record<Exclude<SpokenBlockTone, "queued">, WithoutParams> = {
 	stopped: "ui.chat.voice.summary_stopped",
 	muted: "ui.chat.voice.summary_muted",
 	cut: "ui.chat.voice.summary_cut",
+	error: "ui.chat.voice.summary_error",
 	static: "ui.chat.voice.summary_static",
 };
 
@@ -194,6 +211,172 @@ export type SpokenSummaryBlockProps = {
 	summary: string;
 	streaming: boolean;
 	isSmallView?: boolean;
+	/**
+	 * The reply body above the card, for the design's D2 backstop (a summary
+	 * longer than what it summarises is not drawn). Absent skips the check.
+	 */
+	replyBody?: string;
+};
+
+/**
+ * THE CARD'S OWN PLAY FOR A CHAT WITHOUT THE VOICE SLOT (design D3, D5).
+ *
+ * The summary text is already written; this reads ONLY that text, through the
+ * one speech player the speaker icon and selection Speak use
+ * (`useSpeechStore().speak`, keyed by `selectionSpeechKey(scope, text)`), so it
+ * needs no voice slot, no microphone and never turns voice on. The gate is the
+ * same `speaking-aloud` reading the speaker icon disables on, so the two can
+ * never disagree; its reason line sits under the text, with the Settings link
+ * on the sign-in arm only.
+ */
+const SpeechPathPlay: FC<{
+	sessionId: string | undefined;
+	messageId: string;
+	summary: string;
+	isSmallView: boolean;
+}> = ({ sessionId, messageId, summary, isSmallView }) => {
+	useI18nLocale();
+	const binding = useSpeechBindingFor(sessionId ?? null);
+	const gate = useSpeechGate();
+	const { text } = clipForSpeech(summary);
+	const scope = sessionId ?? "";
+	const key = selectionSpeechKey(scope, text);
+	/*
+	 * Publish the key so the voice queue's dedupe can tell this message was
+	 * already read through the speech player (design D6: read once).
+	 */
+	useEffect(() => {
+		noteSummarySpeechKey(messageId, key);
+	}, [messageId, key]);
+	const loading = useSpeechStore((s) => s.loadingKey === key);
+	const playing = useSpeechStore((s) => s.playingKey === key);
+	const outcome = useSpeechStore((s) => s.keyOutcomes[key]);
+	const view = summaryPlayView({
+		loading,
+		playing,
+		outcome,
+		gateBlocked: !gate.canUseRadientSpeech,
+	});
+	const reason = gate.canUseRadientSpeech
+		? null
+		: speechUnavailableReason("speaking-aloud", gate.speechBlock);
+	const press = () => {
+		if (view.control === "stop") {
+			const store = useSpeechStore.getState();
+			if (store.playingKey === key) store.stopSpeech();
+			else store.dismiss(key);
+			return;
+		}
+		if (view.disabled) return;
+		bargeInVoiceFor(sessionId);
+		void useSpeechStore.getState().speak(key, fetchSpeechFor(binding, text));
+	};
+	const word =
+		view.control === "play"
+			? "ui.chat.voice.play"
+			: view.control === "stop"
+				? "ui.chat.voice.summary_stop"
+				: view.control === "retry"
+					? "ui.chat.voice.summary_try_again"
+					: "ui.chat.voice.replay";
+	const aria =
+		view.control === "play"
+			? t("ui.chat.voice.play_summary_aria")
+			: view.control === "stop"
+				? t("ui.chat.voice.stop_summary_aria")
+				: `${t(word)}: ${replayWhat(summary)}`;
+	const label = view.error
+		? t("ui.chat.voice.summary_error")
+		: view.control === "stop" && loading
+			? t("ui.chat.voice.summary_loading")
+			: view.control === "stop"
+				? t("ui.chat.voice.summary_speaking")
+				: view.control === "replay" && view.tone === "stopped"
+					? t("ui.chat.voice.summary_stopped")
+					: view.control === "replay"
+						? t("ui.chat.voice.summary_label")
+						: t("ui.chat.voice.summary_static");
+	const reasonId = useId();
+	const announce = playing
+		? t("ui.chat.voice.live_playing")
+		: outcome === "finished"
+			? t("ui.chat.voice.live_done")
+			: outcome === "stopped"
+				? t("ui.chat.voice.live_stopped")
+				: outcome === "error"
+					? t("ui.chat.voice.summary_error")
+					: "";
+	return (
+		<section
+			data-spoken-summary={view.tone}
+			data-spoken-speech-play=""
+			aria-label={t("ui.chat.voice.summary_static")}
+			className="mt-3 rounded-md border border-hairline bg-sunken px-3 py-2"
+		>
+			<div className="flex min-h-6 items-center gap-1.5 text-meta text-ink-dim">
+				<Volume2 aria-hidden="true" className="size-3 shrink-0" />
+				<output className={cn("min-w-0 truncate", view.error && "text-danger")}>
+					{label}
+				</output>
+				<Button
+					type="button"
+					variant="ghost"
+					size="sm"
+					data-spoken-control={
+						view.control === "stop"
+							? "stop"
+							: view.control === "play"
+								? "play"
+								: "replay"
+					}
+					aria-label={aria}
+					aria-disabled={view.disabled || undefined}
+					aria-describedby={reason ? reasonId : undefined}
+					title={aria}
+					onClick={view.disabled ? undefined : press}
+					className="ms-auto h-6 shrink-0 gap-1 px-1.5 text-meta text-ink-muted aria-disabled:cursor-default aria-disabled:opacity-50"
+				>
+					{view.control === "stop" ? (
+						<Square aria-hidden="true" />
+					) : view.control === "play" ? (
+						<Play aria-hidden="true" />
+					) : (
+						<RotateCcw aria-hidden="true" />
+					)}
+					<span className={cn(isSmallView && "sr-only")}>{t(word)}</span>
+				</Button>
+			</div>
+			{summary !== "" && (
+				<p className="mt-0.5 whitespace-pre-line break-words text-body-sm text-ink">
+					{summary}
+				</p>
+			)}
+			{reason && (
+				<p
+					id={reasonId}
+					data-spoken-reason=""
+					className="mt-1 text-meta text-ink-dim"
+				>
+					{reason}
+					{gate.speechBlock === "sign-in" && (
+						<>
+							{" "}
+							<button
+								type="button"
+								className="text-accent underline-offset-2 hover:underline"
+								onClick={() => openSettings({ panel: "voice" })}
+							>
+								{t("ui.chat.voice.setup_speech_link")}
+							</button>
+						</>
+					)}
+				</p>
+			)}
+			<output className="sr-only" aria-live="polite">
+				{announce}
+			</output>
+		</section>
+	);
 };
 
 export const SpokenSummaryBlock: FC<SpokenSummaryBlockProps> = ({
@@ -202,6 +385,7 @@ export const SpokenSummaryBlock: FC<SpokenSummaryBlockProps> = ({
 	summary,
 	streaming,
 	isSmallView = false,
+	replyBody,
 }) => {
 	useI18nLocale();
 	const facts = useSpokenFacts(sessionId, messageId);
@@ -216,6 +400,21 @@ export const SpokenSummaryBlock: FC<SpokenSummaryBlockProps> = ({
 					m: String(view.queue?.total ?? 0),
 				})
 			: t(LABEL[view.tone]);
+	/*
+	 * D2 BACKSTOP: a summary longer than the reply body above it is not a
+	 * summary of anything, so no card is drawn.
+	 */
+	if (replyBody !== undefined && !summaryFitsReply(summary, replyBody))
+		return null;
+	if (view.speechPath)
+		return (
+			<SpeechPathPlay
+				sessionId={sessionId}
+				messageId={messageId}
+				summary={summary}
+				isSmallView={isSmallView}
+			/>
+		);
 	return (
 		<section
 			data-spoken-summary={view.tone}

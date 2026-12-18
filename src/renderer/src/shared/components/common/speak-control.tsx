@@ -61,6 +61,7 @@ import {
 	speechUnavailableReason,
 } from "@shared/lib/speech-gate";
 import { cn } from "@shared/lib/utils";
+import { bargeInVoiceFor } from "@shared/lib/voice-speech-link";
 import { useSpeechStore } from "@shared/store/speech-store";
 import { showInfoToast } from "@shared/utils/toast-manager";
 import { Square, Volume2 } from "lucide-react";
@@ -79,6 +80,19 @@ export type SpeakRequest = {
 };
 
 export type SpeakControlOptions = {
+	/**
+	 * The conversation this surface sits in, when one is known: a press while
+	 * THAT conversation's voice is speaking is a barge-in (design D6) - voice
+	 * playback stops and its queue clears, the same as typing.
+	 */
+	speechSessionId?: string;
+	/**
+	 * The resting control's name when the surface says more than "Speak aloud":
+	 * a reply that carries a spoken-summary card reads "Read the whole reply
+	 * aloud", because the card's own Play reads only the summary (design D4).
+	 * Playing, loading and gate-reason arms keep their own words.
+	 */
+	idleLabel?: string;
 	/**
 	 * The store key this control renders state for - `null` until the surface
 	 * knows one (a selection toolbar with no highlight). A null key cannot show
@@ -186,7 +200,7 @@ export const SpeechGateScope = ({ children }: { children: ReactNode }) => {
  * therefore either always calls the probe or never does - the same hook order
  * on every render.
  */
-function useSpeechGate(): SpeechGate {
+export function useSpeechGate(): SpeechGate {
 	const scoped = useContext(SpeechGateContext);
 	return scoped ?? useRadientCredentialProbe();
 }
@@ -196,6 +210,8 @@ export function useSpeakControl({
 	getText,
 	play,
 	available = true,
+	speechSessionId,
+	idleLabel,
 }: SpeakControlOptions): SpeakControl {
 	// Narrow per-key boolean and action selectors so speech activity on one
 	// message does not re-render every other mounted SpeakControl button.
@@ -239,7 +255,7 @@ export function useSpeakControl({
 			? t("ui.common.speech.speak_control.loading_speech_press_again_to_cancel")
 			: canReplay
 				? t("ui.common.speech.speak_control.replay_speech")
-				: t("ui.common.speech.speak_control.speak_aloud");
+				: (idleLabel ?? t("ui.common.speech.speak_control.speak_aloud"));
 	const tooltip = isPlaying
 		? t("ui.common.speech.speak_control.stop")
 		: isLoading
@@ -256,7 +272,7 @@ export function useSpeakControl({
 			: (reason ??
 				(canReplay
 					? t("ui.common.speech.speak_control.replay_speech")
-					: t("ui.common.speech.speak_control.speak_aloud")));
+					: (idleLabel ?? t("ui.common.speech.speak_control.speak_aloud"))));
 
 	const press = () => {
 		if (isPlaying) {
@@ -274,6 +290,9 @@ export function useSpeakControl({
 			return;
 		}
 		if (disabled) return;
+		// BARGE-IN: a voice reply playing in this conversation yields to the
+		// person's press of Speak (design D6).
+		bargeInVoiceFor(speechSessionId);
 		const raw = getText();
 		if (raw === null || raw.trim().length === 0) return;
 		const { text, clipped } = clipForSpeech(raw);
