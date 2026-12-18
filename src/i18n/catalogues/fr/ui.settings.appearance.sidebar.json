@@ -1,0 +1,22 @@
+{
+	"ui.settings.appearance.sidebar.heading": "Barre latérale",
+	"ui.settings.appearance.sidebar.group_by_description": "« Section temporelle » regroupe les conversations sous Aujourd’hui, Cette semaine, etc. « Étiquette » les regroupe par étiquette.",
+	"ui.settings.appearance.sidebar.group_by_other_hint": "La liste est groupée autrement. Modifiez le regroupement dans les Options d’affichage de la barre latérale.",
+	"ui.settings.appearance.sidebar.density_label": "Hauteur des lignes",
+	"ui.settings.appearance.sidebar.density_description": "Confortable correspond à l’aspect actuel des lignes. Dense rend chaque ligne plus basse.",
+	"ui.settings.appearance.sidebar.density_comfortable": "Confortable",
+	"ui.settings.appearance.sidebar.density_compact": "Dense",
+	"ui.settings.appearance.sidebar.time_label": "Heure sur les lignes",
+	"ui.settings.appearance.sidebar.time_description": "Activé indique quand une conversation a été active pour la dernière fois, comme actuellement. Désactivé masque cette indication ; les lecteurs d’écran la lisent toujours. La date utilisée se règle dans Options d’affichage.",
+	"ui.settings.appearance.sidebar.pictures_label": "Photo pour chaque agent",
+	"ui.settings.appearance.sidebar.pictures_description": "Désactivé n’affiche une photo que pour les agents qui ont la leur, comme actuellement. Activé affiche aussi une photo par défaut pour les autres. Ces photos sont toujours petites et ne suivent pas le réglage « Taille de la photo de l’agent ».",
+	"ui.settings.appearance.sidebar.on": "Activé",
+	"ui.settings.appearance.sidebar.off": "Désactivé",
+	"ui.settings.appearance.sidebar.preview_caption": "Aperçu avec des conversations d’exemple",
+	"ui.settings.appearance.sidebar.preview_chat_launch": "Préparer le lancement",
+	"ui.settings.appearance.sidebar.preview_chat_report": "Rapport hebdomadaire",
+	"ui.settings.appearance.sidebar.preview_chat_question": "Question rapide",
+	"ui.settings.appearance.sidebar.preview_chat_budget": "Notes de budget",
+	"ui.settings.appearance.sidebar.preview_tag_work": "Travail",
+	"ui.settings.appearance.sidebar.preview_tag_home": "Maison"
+}

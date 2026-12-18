@@ -1,0 +1,120 @@
+{
+	"schema": 1,
+	"auditor": "i18n-auditor",
+	"agent": "i18n-auditor",
+	"model": "anthropic/claude-opus-5-5",
+	"instance": "4c34a5d5de68-sbapp-fr",
+	"session": "4c34a5d5de68",
+	"team": "lopdev",
+	"date": "2026-12-18",
+	"locale": "fr",
+	"namespace": "ui.settings.appearance.sidebar",
+	"independence": "Independent of the translator (i18n-translator job 29aa7517cb96, anthropic/claude-sonnet-5-5, launched by session e815f1daf2af); this auditor did not write the translation.",
+	"worktree": ".worktrees/sidebar-appearance-2 @ 54d7d43db9 + uncommitted catalogue files",
+	"status": "passed",
+	"result": "clean-with-findings",
+	"sha256": {
+		"en": "d3e46b649d337f7535573868c6c16154d73e169dff3c550254a8211d4048a095",
+		"fr": "febcc94515865f3dc828ee35a2a4385c7fa4ad9f1b2357ca5c5c656d53547c1e"
+	},
+	"inputs": {
+		"source": {
+			"path": "src/i18n/catalogues/en/ui.settings.appearance.sidebar.json",
+			"sha256": "d3e46b649d337f7535573868c6c16154d73e169dff3c550254a8211d4048a095"
+		},
+		"context": {
+			"path": "src/i18n/catalogues/en/ui.settings.appearance.sidebar.context.json",
+			"sha256": "ecfd483e2963ec571a36562dc8716f58e3902e08309c878baabdd5d72955d34b"
+		},
+		"target": {
+			"path": "src/i18n/catalogues/fr/ui.settings.appearance.sidebar.json",
+			"sha256": "febcc94515865f3dc828ee35a2a4385c7fa4ad9f1b2357ca5c5c656d53547c1e"
+		}
+	},
+	"coverage": {
+		"keys": [
+			"ui.settings.appearance.sidebar.heading",
+			"ui.settings.appearance.sidebar.group_by_description",
+			"ui.settings.appearance.sidebar.group_by_other_hint",
+			"ui.settings.appearance.sidebar.density_label",
+			"ui.settings.appearance.sidebar.density_description",
+			"ui.settings.appearance.sidebar.density_comfortable",
+			"ui.settings.appearance.sidebar.density_compact",
+			"ui.settings.appearance.sidebar.time_label",
+			"ui.settings.appearance.sidebar.time_description",
+			"ui.settings.appearance.sidebar.pictures_label",
+			"ui.settings.appearance.sidebar.pictures_description",
+			"ui.settings.appearance.sidebar.on",
+			"ui.settings.appearance.sidebar.off",
+			"ui.settings.appearance.sidebar.preview_caption",
+			"ui.settings.appearance.sidebar.preview_chat_launch",
+			"ui.settings.appearance.sidebar.preview_chat_report",
+			"ui.settings.appearance.sidebar.preview_chat_question",
+			"ui.settings.appearance.sidebar.preview_chat_budget",
+			"ui.settings.appearance.sidebar.preview_tag_work",
+			"ui.settings.appearance.sidebar.preview_tag_home"
+		],
+		"new_keys": [
+			"ui.settings.appearance.sidebar.heading",
+			"ui.settings.appearance.sidebar.group_by_description",
+			"ui.settings.appearance.sidebar.group_by_other_hint",
+			"ui.settings.appearance.sidebar.density_label",
+			"ui.settings.appearance.sidebar.density_description",
+			"ui.settings.appearance.sidebar.density_comfortable",
+			"ui.settings.appearance.sidebar.density_compact",
+			"ui.settings.appearance.sidebar.time_label",
+			"ui.settings.appearance.sidebar.time_description",
+			"ui.settings.appearance.sidebar.pictures_label",
+			"ui.settings.appearance.sidebar.pictures_description",
+			"ui.settings.appearance.sidebar.on",
+			"ui.settings.appearance.sidebar.off",
+			"ui.settings.appearance.sidebar.preview_caption",
+			"ui.settings.appearance.sidebar.preview_chat_launch",
+			"ui.settings.appearance.sidebar.preview_chat_report",
+			"ui.settings.appearance.sidebar.preview_chat_question",
+			"ui.settings.appearance.sidebar.preview_chat_budget",
+			"ui.settings.appearance.sidebar.preview_tag_work",
+			"ui.settings.appearance.sidebar.preview_tag_home"
+		]
+	},
+	"verification": "Read all 20 values against English and .context.json; anchors compared with the locale's ui.chat.sidebar_view (time_section, tag, section.today/week), ui.chat.sidebar.header.view_options and ui.settings.appearance.agent_avatar_size_setting.agent_picture_size ('picture' term). Key set equals English; no ICU placeholders in source or target; NFC; no C0/C1, zero-width or bidi control chars (0 stored, incl. ur); quote/spacing conventions counted across the locale's other catalogues; character lengths of tab/row labels measured (no rendered measurement). Notes, not an execution log.",
+	"findings": [
+		{
+			"severity": "MINOR",
+			"id": "FR-1",
+			"key": "ui.settings.appearance.sidebar.group_by_other_hint",
+			"issue": "“Modifiez-le”: masculine pronoun with no antecedent (only “la liste”, feminine, precedes).",
+			"fix": "Modifiez le regroupement dans les Options d’affichage de la barre latérale.",
+			"disposition": "fixed in this audit pass (minimal edit to the uncommitted catalogue); final bytes hashed below"
+		},
+		{
+			"severity": "MINOR",
+			"id": "FR-2",
+			"key": "ui.settings.appearance.sidebar.time_description",
+			"issue": "“affiche depuis quand une conversation a été active” is awkward/ambiguous; “comme aujourd’hui” reads as “like today” rather than “as now”; “Désactivé la masque” has no feminine antecedent.",
+			"fix": "Activé indique quand une conversation a été active pour la dernière fois, comme actuellement. Désactivé masque cette indication ; les lecteurs d’écran la lisent toujours. …",
+			"disposition": "fixed in this audit pass (minimal edit to the uncommitted catalogue); final bytes hashed below"
+		},
+		{
+			"severity": "MINOR",
+			"id": "FR-3",
+			"key": "ui.settings.appearance.sidebar.pictures_description",
+			"issue": "“comme aujourd’hui” (same as FR-2); sibling setting name capitalised mid-sentence without quotes (“la Taille de la photo de l’agent”).",
+			"fix": "…comme actuellement. … ne suivent pas le réglage « Taille de la photo de l’agent ».",
+			"disposition": "fixed in this audit pass (minimal edit to the uncommitted catalogue); final bytes hashed below"
+		},
+		{
+			"severity": "NIT",
+			"id": "FR-4",
+			"key": "ui.settings.appearance.sidebar.group_by_description",
+			"issue": "Guillemets and “ ;” used plain spaces; the fr catalogues use U+202F narrow no-break space (190 vs 14 for «, 376 vs 19 for ;), which also stops a lone « wrapping in the description.",
+			"disposition": "fixed in this audit pass (minimal edit to the uncommitted catalogue); final bytes hashed below (also applied in FR-2/FR-3 values)"
+		},
+		{
+			"severity": "INFO",
+			"key": "ui.settings.appearance.sidebar.density_compact",
+			"issue": "“Dense” replaced the English-identical “Compact” to pass locale-parity. Judged natural and clear for a two-tab row-height control (“affichage dense” is current French UI usage), though “Compact” is the more common French label (Gmail/Windows). Keeping “Dense”; a fr-scoped IDENTICAL_OK cognate entry is the alternative if the product prefers “Compact”.",
+			"disposition": "no action; recommendation reported to manager"
+		}
+	]
+}

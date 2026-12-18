@@ -1,0 +1,22 @@
+{
+	"ui.settings.appearance.sidebar.heading": "Thanh bên",
+	"ui.settings.appearance.sidebar.group_by_description": "“Mục thời gian” nhóm các cuộc trò chuyện theo Hôm nay, Tuần này, v.v. “Nhãn” nhóm chúng theo nhãn.",
+	"ui.settings.appearance.sidebar.group_by_other_hint": "Danh sách đang được nhóm theo cách khác. Hãy đổi trong Tùy chọn hiển thị của thanh bên.",
+	"ui.settings.appearance.sidebar.density_label": "Chiều cao hàng",
+	"ui.settings.appearance.sidebar.density_description": "Thoải mái là giao diện hiện tại của các hàng. Gọn làm mỗi hàng thấp hơn.",
+	"ui.settings.appearance.sidebar.density_comfortable": "Thoải mái",
+	"ui.settings.appearance.sidebar.density_compact": "Gọn",
+	"ui.settings.appearance.sidebar.time_label": "Thời gian trên hàng",
+	"ui.settings.appearance.sidebar.time_description": "Bật sẽ hiện cuộc trò chuyện hoạt động cách đây bao lâu, như hiện nay. Tắt sẽ ẩn đi; trình đọc màn hình vẫn đọc nó. Chọn ngày được dùng trong Tùy chọn hiển thị.",
+	"ui.settings.appearance.sidebar.pictures_label": "Ảnh cho mọi tác nhân",
+	"ui.settings.appearance.sidebar.pictures_description": "Tắt chỉ hiện ảnh cho những tác nhân có ảnh riêng, như hiện nay. Bật sẽ hiện thêm ảnh mặc định cho các tác nhân còn lại. Những ảnh này luôn nhỏ và không theo Kích thước ảnh tác nhân.",
+	"ui.settings.appearance.sidebar.on": "Bật",
+	"ui.settings.appearance.sidebar.off": "Tắt",
+	"ui.settings.appearance.sidebar.preview_caption": "Xem trước với cuộc trò chuyện mẫu",
+	"ui.settings.appearance.sidebar.preview_chat_launch": "Lên kế hoạch ra mắt",
+	"ui.settings.appearance.sidebar.preview_chat_report": "Báo cáo hằng tuần",
+	"ui.settings.appearance.sidebar.preview_chat_question": "Câu hỏi nhanh",
+	"ui.settings.appearance.sidebar.preview_chat_budget": "Ghi chú ngân sách",
+	"ui.settings.appearance.sidebar.preview_tag_work": "Công việc",
+	"ui.settings.appearance.sidebar.preview_tag_home": "Gia đình"
+}

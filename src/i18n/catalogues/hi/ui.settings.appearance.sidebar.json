@@ -1,0 +1,22 @@
+{
+	"ui.settings.appearance.sidebar.heading": "साइडबार",
+	"ui.settings.appearance.sidebar.group_by_description": "“समय के खंड” चैट को आज, इस हफ़्ते वगैरह के तहत समूहित करता है। “टैग” उन्हें टैग के हिसाब से समूहित करता है।",
+	"ui.settings.appearance.sidebar.group_by_other_hint": "सूची किसी और तरह से समूहित है। इसे साइडबार के दृश्य विकल्प में बदलें।",
+	"ui.settings.appearance.sidebar.density_label": "पंक्ति की ऊँचाई",
+	"ui.settings.appearance.sidebar.density_description": "आरामदायक पंक्तियों का मौजूदा रूप है। सघन हर पंक्ति को छोटा कर देता है।",
+	"ui.settings.appearance.sidebar.density_comfortable": "आरामदायक",
+	"ui.settings.appearance.sidebar.density_compact": "सघन",
+	"ui.settings.appearance.sidebar.time_label": "पंक्तियों पर समय",
+	"ui.settings.appearance.sidebar.time_description": "चालू करने पर चैट कितने समय पहले सक्रिय थी, यह दिखता है, जैसा अभी है। बंद करने पर यह छिप जाता है; स्क्रीन रीडर इसे फिर भी पढ़ते हैं। कौन-सी तारीख़ इस्तेमाल हो, यह दृश्य विकल्प में तय होता है।",
+	"ui.settings.appearance.sidebar.pictures_label": "हर एजेंट के लिए तस्वीर",
+	"ui.settings.appearance.sidebar.pictures_description": "बंद होने पर तस्वीर सिर्फ़ उन एजेंट के लिए दिखती है जिनकी अपनी तस्वीर है, जैसा अभी है। चालू होने पर बाकी के लिए एक डिफ़ॉल्ट तस्वीर भी दिखती है। ये तस्वीरें हमेशा छोटी रहती हैं और “एजेंट की तस्वीर का आकार” सेटिंग का पालन नहीं करतीं।",
+	"ui.settings.appearance.sidebar.on": "चालू",
+	"ui.settings.appearance.sidebar.off": "बंद",
+	"ui.settings.appearance.sidebar.preview_caption": "नमूना चैट के साथ पूर्वावलोकन",
+	"ui.settings.appearance.sidebar.preview_chat_launch": "लॉन्च की योजना",
+	"ui.settings.appearance.sidebar.preview_chat_report": "साप्ताहिक रिपोर्ट",
+	"ui.settings.appearance.sidebar.preview_chat_question": "छोटा-सा सवाल",
+	"ui.settings.appearance.sidebar.preview_chat_budget": "बजट नोट्स",
+	"ui.settings.appearance.sidebar.preview_tag_work": "काम",
+	"ui.settings.appearance.sidebar.preview_tag_home": "घर"
+}
