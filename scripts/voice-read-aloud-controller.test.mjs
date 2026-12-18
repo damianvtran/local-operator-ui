@@ -228,6 +228,7 @@ globalThis.__desktopResult = async (req) => {
 	const key =
 		source.kind === "gate" ? `gate:${source.requestId}` : source.messageId;
 	if (gates[key]) await gates[key];
+	if (globalThis.__textFails?.has(key)) throw new Error("the source is gone");
 	return {
 		text: `T:${key}`,
 		full_text: `T:${key}`,
@@ -268,6 +269,7 @@ const reset = () => {
 	silenced = 0;
 	played = new Set();
 	globalThis.__segments = {};
+	globalThis.__textFails = new Set();
 	useVoiceStore.setState({
 		active: { session_id: S, enabled_at: 1 },
 		rig: status,
@@ -850,6 +852,33 @@ test("a refused speak for another message leaves the playing message's position 
 	await wait();
 	assert.equal(state().reading.messageId, "q1");
 	assert.equal(state().reading.index, 1);
+	ended();
+	await wait();
+});
+
+test("a Replay of the card that is still playing, refused or unanswerable, keeps its highlight", async () => {
+	reset();
+	globalThis.__segments = { w1: ["One. ", "Two. ", "Three."] };
+	await __x.readAloud(S, "w1");
+	await flush();
+	started();
+	byok({ kind: "segment_start", sessionId: S, index: 0 });
+	byok({ kind: "segment_start", sessionId: S, index: 1 });
+	const playing = state().reading;
+	// The rig refuses the press: w1 never stopped.
+	refuseNext = 1;
+	await pressReplay(S, "w1");
+	await wait();
+	assert.equal(state().reading.messageId, "w1");
+	assert.equal(state().reading.index, 1);
+	// /voice/text fails for the press: also nothing changed.
+	globalThis.__textFails.add("w1");
+	await pressReplay(S, "w1");
+	await wait();
+	assert.equal(state().reading.messageId, "w1");
+	assert.equal(state().reading.index, 1);
+	assert.equal(playing.segments, state().reading.segments);
+	globalThis.__textFails.clear();
 	ended();
 	await wait();
 });

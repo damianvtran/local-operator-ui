@@ -48,9 +48,24 @@ const MIN_WORD = 3;
  */
 const SLACK = 0.7;
 
-/** Whether the card's character at `index` starts a word (the one before it is not a letter or digit). */
+/**
+ * Scripts written without spaces: the server cuts their text at its 200
+ * character limit, so a piece can begin in the middle of a run of letters.
+ */
+const UNSPACED =
+	/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+
+/**
+ * Whether the card's character at `index` starts a word: the one before it is
+ * not a letter or digit (so "so it works" is not found inside "also it works"),
+ * or either side is a script with no spaces, where any place can start a piece.
+ */
 function beginsWord(display: string, index: number): boolean {
-	return index === 0 || !WORD.test(display.charAt(index - 1));
+	if (index === 0) return true;
+	const before = display.charAt(index - 1);
+	if (!WORD.test(before)) return true;
+	const here = String.fromCodePoint(display.codePointAt(index) ?? 0);
+	return UNSPACED.test(before) || UNSPACED.test(here);
 }
 
 /** The first run of letters and digits of `text`, folded the way `lettersOf` does. */

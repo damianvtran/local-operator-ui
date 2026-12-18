@@ -169,3 +169,17 @@ test("a short piece that repeats words from the one before does not start inside
 		mapThree.parts[2].text.startsWith("Updated the config for server four"),
 	);
 });
+
+test("text with no spaces (Chinese, Japanese): pieces cut at the 200 character limit begin mid-run and are still found", () => {
+	for (const unit of [
+		"今天我们完成了语音朗读高亮的功能。",
+		"今日は音声の読み上げを完成させました。",
+	]) {
+		const text = unit.repeat(30);
+		const pieces = [text.slice(0, 200), text.slice(200, 400), text.slice(400)];
+		const map = readAlong(text, pieces);
+		assert.ok(map, unit);
+		assert.deepEqual(map.partOfPiece, [0, 1, 2]);
+		assert.equal(map.parts.map((p) => p.text + p.gap).join(""), text);
+	}
+});
