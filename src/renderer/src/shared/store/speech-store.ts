@@ -272,9 +272,10 @@ type SpeechActions = {
 	/**
 	 * VOICE WINS OVER PLAY (design D6): the voice lane's own audio started, so
 	 * whatever the speech store is loading or playing stops now - the fetch is
-	 * cancelled (its key is not marked heard) and the key records outcome
-	 * `stopped` so its card reads "Spoken aloud · stopped early". Returns the
-	 * key that was silenced, or null when nothing was.
+	 * cancelled (its key is not marked heard). A key that was PLAYING records
+	 * outcome `stopped` so its card reads "Spoken aloud · stopped early"; one
+	 * still loading records nothing (no sound was heard). Returns the key that
+	 * was silenced, or null when nothing was.
 	 */
 	silenceForVoice: () => string | null;
 	/**
@@ -464,6 +465,9 @@ export const useSpeechStore = create<SpeechState & SpeechActions>(
 											playingKey: null,
 											audioElement: null,
 											currentUrl: null,
+											// So a card's own Play reads "Couldn't play the summary" +
+											// Try again, as it does for a failed fetch, not "Play".
+											keyOutcomes: withOutcome(state.keyOutcomes, key, "error"),
 										}
 									: {},
 							);
@@ -573,10 +577,12 @@ export const useSpeechStore = create<SpeechState & SpeechActions>(
 				// not start playing over the voice that just took the floor.
 				set({ generation: generation + 1, loadingKey: null });
 			}
-			if (playingKey !== null) get().stopSpeech();
-			set((state) => ({
-				keyOutcomes: withOutcome(state.keyOutcomes, key, "stopped"),
-			}));
+			/*
+			 * "STOPPED EARLY" IS A CLAIM ABOUT AUDIO THAT WAS HEARD: only a key that was
+			 * playing records it (`stopSpeech` does). A fetch abandoned before any sound leaves no outcome,
+			 * so its card falls back to the idle Play instead of saying "Spoken aloud".
+			 */
+			if (playingKey !== null) get().stopSpeech(); // records `stopped`
 			return key;
 		},
 

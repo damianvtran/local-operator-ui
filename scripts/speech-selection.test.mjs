@@ -220,6 +220,7 @@ const bundle = await build({
 							loader: "js",
 							contents: `
 								export const useElevenLabsSpeakReady = () => false;
+								export const useElevenLabsSpeakPinned = () => false;
 								export const voiceKeys = { status: ["desktop", "voice"] };
 							`,
 						};

@@ -52,7 +52,10 @@ import { formatNumber, t } from "@shared/i18n";
  * round 1, U1).
  */
 
-import { useElevenLabsSpeakReady } from "@features/voice/use-voice-status";
+import {
+	useElevenLabsSpeakPinned,
+	useElevenLabsSpeakReady,
+} from "@features/voice/use-voice-status";
 import { Spinner } from "@shared/components/common/spinner";
 import { Button, Tooltip } from "@shared/components/ui";
 import { useRadientCredentialProbe } from "@shared/hooks/use-credentials";
@@ -61,6 +64,7 @@ import {
 	type RadientSpeechBlock,
 	speechUnavailableReason,
 } from "@shared/lib/speech-gate";
+import { useSpeechBindingFor } from "@shared/lib/speech-target";
 import { cn } from "@shared/lib/utils";
 import { bargeInVoiceFor } from "@shared/lib/voice-speech-link";
 import { useSpeechStore } from "@shared/store/speech-store";
@@ -154,7 +158,51 @@ export type SpeechGate = {
  * is not what the ElevenLabs reading was verified for on this surface, so the
  * widening is for speaking aloud only.
  */
-export type SpeakGate = SpeechGate & { canSpeakAloud: boolean };
+export type SpeakGate = SpeechGate & {
+	canSpeakAloud: boolean;
+	/**
+	 * ElevenLabs is the pinned provider (ready or not). Only read for the reason:
+	 * a pinned person whose key is not ready must not be told to sign in to
+	 * Radient.
+	 */
+	elevenLabsPinned: boolean;
+};
+
+/** The one place the two reads become a `SpeakGate`. */
+const speakGateOf = (
+	probe: SpeechGate,
+	elevenLabsReady: boolean,
+	elevenLabsPinned: boolean,
+): SpeakGate => ({
+	canUseRadientSpeech: probe.canUseRadientSpeech,
+	speechBlock: probe.speechBlock,
+	canSpeakAloud: probe.canUseRadientSpeech || elevenLabsReady,
+	elevenLabsPinned,
+});
+
+/**
+ * WHY A SPEAK-ONLY SURFACE IS DISABLED, for the tooltip and the card's reason
+ * line; `null` when it can speak. A person who pinned ElevenLabs gets the
+ * ElevenLabs sentence (unless the server itself is down: that sentence is
+ * still the true one), everyone else the Radient table's.
+ */
+export function speakGateReason(gate: SpeakGate): string | null {
+	if (gate.canSpeakAloud) return null;
+	if (gate.elevenLabsPinned && gate.speechBlock !== "offline")
+		return t("ui.common.speech.control.speaking_elevenlabs_not_ready");
+	return speechUnavailableReason("speaking-aloud", gate.speechBlock);
+}
+
+/**
+ * Whether the reason is one Settings can fix, so the card offers its "Set up
+ * speech" link: an answered "no account" or a pinned ElevenLabs key that is not
+ * ready. An outage or an unanswered check is not the reader's to fix there.
+ */
+export function speakGateOffersSetup(gate: SpeakGate): boolean {
+	if (gate.canSpeakAloud) return false;
+	if (gate.elevenLabsPinned && gate.speechBlock !== "offline") return true;
+	return gate.speechBlock === "sign-in";
+}
 
 /*
  * ONE CREDENTIAL PROBE PER SCOPE, NOT PER CONTROL.
@@ -190,16 +238,7 @@ const SpeechGateContext = createContext<SpeakGate | null>(null);
  * not change the answer and a memoised row is not re-rendered by it.
  */
 export const SpeechGateScope = ({ children }: { children: ReactNode }) => {
-	const probe = useRadientCredentialProbe();
-	const elevenLabsReady = useElevenLabsSpeakReady();
-	const value = useMemo<SpeakGate>(
-		() => ({
-			canUseRadientSpeech: probe.canUseRadientSpeech,
-			speechBlock: probe.speechBlock,
-			canSpeakAloud: probe.canUseRadientSpeech || elevenLabsReady,
-		}),
-		[probe.canUseRadientSpeech, probe.speechBlock, elevenLabsReady],
-	);
+	const value = useOwnSpeakGate();
 	return (
 		<SpeechGateContext.Provider value={value}>
 			{children}
@@ -229,14 +268,31 @@ export function useSpeechGate(): SpeakGate {
 function useOwnSpeakGate(): SpeakGate {
 	const probe = useRadientCredentialProbe();
 	const elevenLabsReady = useElevenLabsSpeakReady();
+	const elevenLabsPinned = useElevenLabsSpeakPinned();
+	const { canUseRadientSpeech, speechBlock } = probe;
 	return useMemo<SpeakGate>(
-		() => ({
-			canUseRadientSpeech: probe.canUseRadientSpeech,
-			speechBlock: probe.speechBlock,
-			canSpeakAloud: probe.canUseRadientSpeech || elevenLabsReady,
-		}),
-		[probe.canUseRadientSpeech, probe.speechBlock, elevenLabsReady],
+		() =>
+			speakGateOf(
+				{ canUseRadientSpeech, speechBlock },
+				elevenLabsReady,
+				elevenLabsPinned,
+			),
+		[canUseRadientSpeech, speechBlock, elevenLabsReady, elevenLabsPinned],
 	);
+}
+
+/**
+ * WHERE EVERY SPEAK SURFACE AIMS ITS PRESS (the speaker icon, selection Speak,
+ * the summary card): the conversation's agent binding for a person with a
+ * Radient account, and the agent-less route otherwise. The per-agent route is
+ * Radient's, so an ElevenLabs-only person with a bound conversation would reach
+ * it and fail; the agent-less route is served from the pinned provider. One
+ * hook so no surface can forget the gate.
+ */
+export function useSpeakBinding(scopeId: string | null): string | null {
+	const binding = useSpeechBindingFor(scopeId);
+	const { canUseRadientSpeech } = useSpeechGate();
+	return canUseRadientSpeech ? binding : null;
 }
 
 export function useSpeakControl({
@@ -255,7 +311,8 @@ export function useSpeakControl({
 	const isLoading = useSpeechStore((s) => key !== null && s.loadingKey === key);
 	const hasAudio = useSpeechStore((s) => key !== null && s.audioCache.has(key));
 	const isHeard = useSpeechStore((s) => key !== null && s.heardKeys.has(key));
-	const { canSpeakAloud, speechBlock } = useSpeechGate();
+	const gate = useSpeechGate();
+	const { canSpeakAloud } = gate;
 
 	/*
 	 * `Replay speech` is a claim about the reader's experience, and the claim is
@@ -265,9 +322,7 @@ export function useSpeakControl({
 	 * it is a cache hit, not a second billed call either way.
 	 */
 	const canReplay = hasAudio && isHeard;
-	const reason = canSpeakAloud
-		? null
-		: speechUnavailableReason("speaking-aloud", speechBlock);
+	const reason = speakGateReason(gate);
 	/*
 	 * The gate blocks only the IDLE press. Loading is cancellable (a press
 	 * during it cancels, below) and playing is the Stop control, so neither may

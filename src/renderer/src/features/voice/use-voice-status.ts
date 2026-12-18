@@ -98,14 +98,15 @@ const readVoiceStatus = () =>
 	desktopResult<DesktopVoiceState>({ op: "voice.status" });
 
 /**
- * THE SPEECH PROVIDER, for the Settings page. Same query entry as
- * `useVoiceStatus` (one read, one cache), but gated on the daemon serving voice
- * ONLY - not on the hands-free switch. The provider is not a hands-free setting:
- * it decides who hears and speaks everywhere, the Speak button included, so a
- * person with the switch off still has to see and choose it. The read costs the
- * daemon one credential-store look and no network call, and it is made only
- * while Settings is open, so "voice off" still means the app's voice machinery
- * asks the daemon nothing.
+ * THE SPEECH PROVIDER, for the Settings page and the speak gate. Same query
+ * entry as `useVoiceStatus` (one read, one cache), but gated on the daemon
+ * serving voice ONLY - not on the hands-free switch. The provider is not a
+ * hands-free setting: it decides who hears and speaks everywhere, the Speak
+ * button included, so a person with the switch off still has to see and choose
+ * it, and the speak controls (`useElevenLabsSpeakReady`) read it on every chat
+ * surface. The read costs the daemon one credential-store look and no network
+ * call; it shares the one cache entry, so "voice off" still means the
+ * hands-free machinery asks the daemon nothing of its own.
  */
 export function useVoiceProviders(): VoiceProviderStatus & {
 	/** The daemon serves voice at all; false hides the choice. */
@@ -144,6 +145,15 @@ export function useVoiceProviders(): VoiceProviderStatus & {
  */
 export function useElevenLabsSpeakReady(): boolean {
 	return useVoiceProviders().elevenLabsSpeakReady;
+}
+
+/**
+ * Whether the person pinned ElevenLabs as their speech provider, ready or not.
+ * The speak gate reads it to say the right thing when the key is not ready: the
+ * Radient sign-in sentence is the wrong remedy for someone who chose ElevenLabs.
+ */
+export function useElevenLabsSpeakPinned(): boolean {
+	return useVoiceProviders().provider === "elevenlabs";
 }
 
 export function useVoiceStatus(): VoiceStatus {

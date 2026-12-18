@@ -28,6 +28,7 @@
 
 import {
 	SpeakButton,
+	useSpeakBinding,
 	useSpeakControl,
 } from "@shared/components/common/speak-control";
 import {
@@ -39,7 +40,6 @@ import {
 } from "@shared/components/ui";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
-import { useSpeechBindingFor } from "@shared/lib/speech-target";
 import { cn } from "@shared/lib/utils";
 import { usePanelPresentationStore } from "@shared/store/panel-presentation-store";
 import { messageSpeechKey, useSpeechStore } from "@shared/store/speech-store";
@@ -210,7 +210,7 @@ export const AnswerActionRow = memo(function AnswerActionRow({
 	 * binding that arrives or moves under the mounted row is picked up by the
 	 * next press.
 	 */
-	const speechBinding = useSpeechBindingFor(agentId ?? null);
+	const speechBinding = useSpeakBinding(agentId ?? null);
 	const speechControl = useSpeakControl({
 		key: speechId ? messageSpeechKey(speechId) : null,
 		speechSessionId: conversationId,

@@ -208,6 +208,7 @@ const reset = () => {
 		audioElement: null,
 		currentUrl: null,
 		generation: 0,
+		keyOutcomes: {},
 	});
 	// The engine is stopped too, so each test starts from idle: the element
 	// survives (it is the module's ONE element) but holds no source and no
@@ -526,6 +527,12 @@ test("a playback failure raises the error toast through the same channel (C1)", 
 			"a fetched-then-unplayable press must not look like nothing happened",
 		);
 		assert.equal(state().playingKey, null, "and the slot is released");
+		// A card's own Play reads "Couldn't play the summary" + Try again from this.
+		assert.equal(
+			state().keyOutcomes["msg:e"],
+			"error",
+			"and the key records the failure, as a failed fetch does",
+		);
 	})();
 });
 
@@ -753,7 +760,9 @@ test("voice taking the floor abandons a fetch in flight: it never starts playing
 		release(new Blob(["late"]));
 		await pending;
 		assert.equal(state().playingKey, null, "the late response stays silent");
-		assert.equal(state().keyOutcomes["sel:conv-1:bbbb2222"], "stopped");
+		// Nothing was heard, so there is nothing to call "stopped early": the card
+		// falls back to its idle Play instead of "Spoken aloud".
+		assert.equal(state().keyOutcomes["sel:conv-1:bbbb2222"], undefined);
 	})();
 });
 

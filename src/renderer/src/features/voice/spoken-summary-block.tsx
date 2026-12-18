@@ -23,13 +23,18 @@
  */
 
 import { openSettings } from "@features/settings/settings-dialog-store";
-import { useSpeechGate } from "@shared/components/common/speak-control";
+import {
+	speakGateOffersSetup,
+	speakGateReason,
+	useSpeakBinding,
+	useSpeakDismissal,
+	useSpeechGate,
+} from "@shared/components/common/speak-control";
+import { Spinner } from "@shared/components/common/spinner";
 import { Button } from "@shared/components/ui/button";
 import { type WithoutParams, t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { clipForSpeech } from "@shared/lib/speech-clip";
-import { speechUnavailableReason } from "@shared/lib/speech-gate";
-import { useSpeechBindingFor } from "@shared/lib/speech-target";
 import { cn } from "@shared/lib/utils";
 import {
 	bargeInVoiceFor,
@@ -41,7 +46,7 @@ import {
 	useSpeechStore,
 } from "@shared/store/speech-store";
 import { Play, RotateCcw, Square, Volume2, VolumeX } from "lucide-react";
-import { type FC, useEffect, useId, useMemo } from "react";
+import { type FC, useEffect, useId, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { pressReplay } from "./qwen-voice-controller";
 import {
@@ -53,7 +58,6 @@ import {
 	replyNote,
 	spokenBlockView,
 	spokenFactsOf,
-	summaryFitsReply,
 	summaryPlayView,
 } from "./spoken-summary-model";
 import { useVoiceStore } from "./voice-store";
@@ -211,11 +215,6 @@ export type SpokenSummaryBlockProps = {
 	summary: string;
 	streaming: boolean;
 	isSmallView?: boolean;
-	/**
-	 * The reply body above the card, for the design's D2 backstop (a summary
-	 * longer than what it summarises is not drawn). Absent skips the check.
-	 */
-	replyBody?: string;
 };
 
 /**
@@ -236,7 +235,7 @@ const SpeechPathPlay: FC<{
 	isSmallView: boolean;
 }> = ({ sessionId, messageId, summary, isSmallView }) => {
 	useI18nLocale();
-	const binding = useSpeechBindingFor(sessionId ?? null);
+	const binding = useSpeakBinding(sessionId ?? null);
 	const gate = useSpeechGate();
 	const { text } = clipForSpeech(summary);
 	const scope = sessionId ?? "";
@@ -248,6 +247,12 @@ const SpeechPathPlay: FC<{
 	useEffect(() => {
 		noteSummarySpeechKey(messageId, key);
 	}, [messageId, key]);
+	/*
+	 * The card's audio cannot outlive its only Stop: when the card goes away (the
+	 * row is windowed out, the chat switches, voice takes the lane over and the
+	 * lane card replaces this one) its key's playback and fetch are dismissed.
+	 */
+	useSpeakDismissal(key);
 	const loading = useSpeechStore((s) => s.loadingKey === key);
 	const playing = useSpeechStore((s) => s.playingKey === key);
 	const outcome = useSpeechStore((s) => s.keyOutcomes[key]);
@@ -257,31 +262,37 @@ const SpeechPathPlay: FC<{
 		outcome,
 		gateBlocked: !gate.canSpeakAloud,
 	});
-	const reason = gate.canSpeakAloud
-		? null
-		: speechUnavailableReason("speaking-aloud", gate.speechBlock);
+	const reason = speakGateReason(gate);
+	/*
+	 * Pressing the dimmed Play does nothing but say why (design §5): the reason
+	 * goes to the card's one polite live region. `nudge` counts the presses so a
+	 * second press, with the same sentence, still changes the region's text and
+	 * is announced again.
+	 */
+	const [nudge, setNudge] = useState(0);
+	const stop = () => {
+		const store = useSpeechStore.getState();
+		if (store.playingKey === key) store.stopSpeech();
+		else store.dismiss(key);
+	};
 	const press = () => {
 		if (view.control === "stop") {
-			const store = useSpeechStore.getState();
-			if (store.playingKey === key) store.stopSpeech();
-			else store.dismiss(key);
+			stop();
 			return;
 		}
-		if (view.disabled) return;
+		if (view.disabled) {
+			setNudge((n) => n + 1);
+			return;
+		}
 		bargeInVoiceFor(sessionId);
 		/*
-		 * ROUTE: with a Radient account the card reads through the conversation's
-		 * agent voice, exactly like the speaker icon. With only a pinned ElevenLabs
-		 * key (no Radient session) the per-agent route is Radient's, so the card
-		 * takes the agent-less speech route, which the backend serves from the
-		 * pinned provider.
+		 * ROUTE: `useSpeakBinding` is the one rule every speak surface shares - a
+		 * Radient account reads through the conversation's agent voice, exactly
+		 * like the speaker icon; with only a pinned ElevenLabs key the binding is
+		 * null and the press takes the agent-less speech route, which the backend
+		 * serves from the pinned provider.
 		 */
-		void useSpeechStore
-			.getState()
-			.speak(
-				key,
-				fetchSpeechFor(gate.canUseRadientSpeech ? binding : null, text),
-			);
+		void useSpeechStore.getState().speak(key, fetchSpeechFor(binding, text));
 	};
 	const word =
 		view.control === "play"
@@ -309,7 +320,7 @@ const SpeechPathPlay: FC<{
 						? t("ui.chat.voice.summary_label")
 						: t("ui.chat.voice.summary_static");
 	const reasonId = useId();
-	const announce = playing
+	const base = playing
 		? t("ui.chat.voice.live_playing")
 		: outcome === "finished"
 			? t("ui.chat.voice.live_done")
@@ -318,6 +329,12 @@ const SpeechPathPlay: FC<{
 				: outcome === "error"
 					? t("ui.chat.voice.summary_error")
 					: "";
+	// A trailing no-break space on every other press changes the text without
+	// changing what is read.
+	const announce =
+		nudge > 0 && view.disabled && reason
+			? `${reason}${nudge % 2 === 0 ? "\u00A0" : ""}`
+			: base;
 	return (
 		<section
 			data-spoken-summary={view.tone}
@@ -326,10 +343,23 @@ const SpeechPathPlay: FC<{
 			className="mt-3 rounded-md border border-hairline bg-sunken px-3 py-2"
 		>
 			<div className="flex min-h-6 items-center gap-1.5 text-meta text-ink-dim">
-				<Volume2 aria-hidden="true" className="size-3 shrink-0" />
-				<output className={cn("min-w-0 truncate", view.error && "text-danger")}>
+				{loading ? (
+					<Spinner size="xs" />
+				) : (
+					<Volume2
+						aria-hidden="true"
+						className={cn(
+							"size-3 shrink-0",
+							// Reduced motion keeps the icon still; the label says the rest.
+							playing && "text-accent motion-safe:animate-pulse",
+						)}
+					/>
+				)}
+				{/* A plain span: the sr-only region below is the card's ONE live
+				    region, so the label is not read twice. */}
+				<span className={cn("min-w-0 truncate", view.error && "text-danger")}>
 					{label}
-				</output>
+				</span>
 				<Button
 					type="button"
 					variant="ghost"
@@ -345,7 +375,15 @@ const SpeechPathPlay: FC<{
 					aria-disabled={view.disabled || undefined}
 					aria-describedby={reason ? reasonId : undefined}
 					title={aria}
-					onClick={view.disabled ? undefined : press}
+					onClick={press}
+					onKeyDown={(event) => {
+						// Esc on a focused Stop stops it (design §5); anywhere else it is
+						// left to whatever owns it.
+						if (event.key !== "Escape" || view.control !== "stop") return;
+						event.preventDefault();
+						event.stopPropagation();
+						stop();
+					}}
 					className="ms-auto h-6 shrink-0 gap-1 px-1.5 text-meta text-ink-muted aria-disabled:cursor-default aria-disabled:opacity-50"
 				>
 					{view.control === "stop" ? (
@@ -370,12 +408,12 @@ const SpeechPathPlay: FC<{
 					className="mt-1 text-meta text-ink-dim"
 				>
 					{reason}
-					{gate.speechBlock === "sign-in" && (
+					{speakGateOffersSetup(gate) && (
 						<>
-							{" "}
+							{" · "}
 							<button
 								type="button"
-								className="text-accent underline-offset-2 hover:underline"
+								className="text-accent underline underline-offset-2 hover:no-underline"
 								onClick={() => openSettings({ panel: "voice" })}
 							>
 								{t("ui.chat.voice.setup_speech_link")}
@@ -397,7 +435,6 @@ export const SpokenSummaryBlock: FC<SpokenSummaryBlockProps> = ({
 	summary,
 	streaming,
 	isSmallView = false,
-	replyBody,
 }) => {
 	useI18nLocale();
 	const facts = useSpokenFacts(sessionId, messageId);
@@ -412,12 +449,6 @@ export const SpokenSummaryBlock: FC<SpokenSummaryBlockProps> = ({
 					m: String(view.queue?.total ?? 0),
 				})
 			: t(LABEL[view.tone]);
-	/*
-	 * D2 BACKSTOP: a summary longer than the reply body above it is not a
-	 * summary of anything, so no card is drawn.
-	 */
-	if (replyBody !== undefined && !summaryFitsReply(summary, replyBody))
-		return null;
 	if (view.speechPath)
 		return (
 			<SpeechPathPlay

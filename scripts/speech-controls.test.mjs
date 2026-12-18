@@ -119,7 +119,7 @@ const bundle = await build({
 			} from "@shared/lib/speech-errors";
 			export { useSpeechStore, messageSpeechKey } from "@shared/store/speech-store";
 			export { useAudioEngineStore } from "@shared/store/audio-engine-store";
-			export { SpeakButton } from "@shared/components/common/speak-control";
+			export { SpeakButton, speakGateReason, speakGateOffersSetup } from "@shared/components/common/speak-control";
 		`,
 		resolveDir: process.cwd(),
 	},
@@ -177,6 +177,8 @@ const bundle = await build({
 							contents: `
 								export const useElevenLabsSpeakReady = () =>
 									globalThis.__elevenLabsReady === true;
+								export const useElevenLabsSpeakPinned = () =>
+									globalThis.__elevenLabsPinned === true;
 								export const voiceKeys = { status: ["desktop", "voice"] };
 							`,
 						};
@@ -293,6 +295,7 @@ const resetStore = () => {
 const mount = async ({
 	speechConfigured = true,
 	elevenLabsReady = false,
+	elevenLabsPinned = false,
 	block = "sign-in",
 	relay = "ok",
 	role = "answer",
@@ -361,6 +364,7 @@ const mount = async ({
 	globalThis.__speechConfigured = speechConfigured === true;
 	globalThis.__speechBlock = block;
 	globalThis.__elevenLabsReady = elevenLabsReady === true;
+	globalThis.__elevenLabsPinned = elevenLabsPinned === true;
 	/*
 	 * The `:hover` seam for the arrival reveal's silencing arm (design review
 	 * round 2, D6): jsdom's matcher answers `false` for `:hover` no matter what
@@ -982,6 +986,66 @@ test("the disabled control explains itself through its tooltip", async () => {
 		"and the wrapper is focusable while the description holds a reason (D7)",
 	);
 	await unmount();
+});
+
+test("a pinned ElevenLabs key that is not ready is told to set it up, not to sign in to Radient (review MINOR 4)", async () => {
+	const { button, unmount } = await mount({
+		speechConfigured: false,
+		elevenLabsReady: false,
+		elevenLabsPinned: true,
+		block: "sign-in",
+	});
+	const trigger = button("Speak aloud").parentElement;
+	const described = trigger.ownerDocument.getElementById(
+		trigger.getAttribute("aria-describedby"),
+	);
+	assert.equal(
+		(described.textContent ?? "").trim(),
+		"Set up your ElevenLabs key in Settings to enable speaking aloud",
+	);
+	assert.doesNotMatch(described.textContent, /Radient/);
+	await unmount();
+});
+
+test("the card's setup link is offered only where Settings can fix the reason (D5, MINOR 4)", () => {
+	const gate = (patch) => ({
+		canUseRadientSpeech: false,
+		canSpeakAloud: false,
+		elevenLabsPinned: false,
+		speechBlock: "sign-in",
+		...patch,
+	});
+	assert.equal(mod.speakGateOffersSetup(gate({})), true, "signed out");
+	assert.equal(
+		mod.speakGateOffersSetup(gate({ speechBlock: "could-not-check" })),
+		false,
+		"an outage is not Settings' to fix",
+	);
+	assert.equal(
+		mod.speakGateOffersSetup(gate({ speechBlock: "checking" })),
+		false,
+	);
+	assert.equal(
+		mod.speakGateOffersSetup(
+			gate({ elevenLabsPinned: true, speechBlock: "could-not-check" }),
+		),
+		true,
+		"a pinned key that is not ready",
+	);
+	assert.equal(mod.speakGateOffersSetup(gate({ canSpeakAloud: true })), false);
+	assert.equal(mod.speakGateReason(gate({ canSpeakAloud: true })), null);
+	assert.match(
+		mod.speakGateReason(gate({ elevenLabsPinned: true })),
+		/ElevenLabs key/,
+	);
+	assert.match(
+		mod.speakGateReason(
+			gate({ elevenLabsPinned: true, speechBlock: "offline" }),
+		),
+		/offline/,
+		"a server that is down says so",
+	);
+	assert.match(mod.speakGateReason(gate({})), /Sign in to Radient/);
 });
 
 test("the description carries a reason only, and no reason means no tab stop (agent NIT-2 / design D7)", async () => {

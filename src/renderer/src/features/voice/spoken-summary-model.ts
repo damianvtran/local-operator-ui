@@ -235,8 +235,15 @@ export function spokenBlockView(input: SpokenBlockInput): SpokenBlockView {
 	 * with no voice slot, no mic and no change to voice's state. The lane's inert
 	 * "Voice is off. Turn it on to replay." is replaced by that working Play
 	 * (design D3/D5).
+	 *
+	 * NO CONTROL WHILE THE REPLY IS STILL STREAMING (design review, D1): the
+	 * paragraph is cut off mid-sentence, so a Play would read a fragment (and spend
+	 * credit on it) under a key the finished text never has. The card draws its
+	 * words without a control until the reply is complete, as the lane does.
 	 */
-	if (!input.voiceHere || input.paused) {
+	const speechPath = !input.voiceHere || input.paused;
+	if (speechPath && input.streaming) return none("static");
+	if (speechPath) {
 		return { tone: "static", control: null, disabled: false, speechPath: true };
 	}
 	if (input.streaming && !entry)
@@ -410,12 +417,4 @@ export function summaryPlayView(facts: SummaryPlayFacts): SummaryPlayView {
 		disabled: facts.gateBlocked,
 		error: false,
 	};
-}
-
-/**
- * THE UI BACKSTOP (design D2): a summary longer than the reply body above it is
- * not a summary of anything, so the card is not drawn. Compared trimmed.
- */
-export function summaryFitsReply(summary: string, body: string): boolean {
-	return summary.trim().length <= body.trim().length;
 }

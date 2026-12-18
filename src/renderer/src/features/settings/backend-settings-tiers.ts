@@ -279,11 +279,16 @@ export const KEY_TIER: Record<string, SettingTier> = {
 	"speech.voice.accent": "advanced",
 	"speech.voice.instructions": "advanced",
 	/*
-	 * voice (1): the always-on spoken summary's master switch. `core` by the
-	 * authoring rule: the label alone ("Always add a spoken summary") states the
-	 * choice, and the help line states its cost, so a reader meets it without a
-	 * click. The section is one row, so it opens on arrival with it.
+	 * voice (2), as the merged server registers them (`settings_io.py`:
+	 * `voice.max_spoken_chars` then `voice.summary_always`).
+	 * `voice.max_spoken_chars` is a character-count tuning scalar (100-4000,
+	 * default 800), which the rubric above keeps `advanced`. `voice.summary_always`
+	 * is the always-on spoken summary's master switch: `core` by the authoring
+	 * rule, because the label alone ("Always add a spoken summary") states the
+	 * choice and the help line states its cost. The section is 1 of 2 core, which
+	 * is still "at least half", so it opens on arrival with the switch showing.
 	 */
+	"voice.max_spoken_chars": "advanced",
 	"voice.summary_always": "core",
 
 	/* Authoritative snapshot convergence, not a product-tier promotion. Every

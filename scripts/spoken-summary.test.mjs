@@ -15,7 +15,7 @@ const bundle = await build({
 	stdin: {
 		contents: `
 			export { splitSpokenSummary } from "./src/renderer/src/features/voice/spoken-summary";
-			export { spokenBlockView, spokenFactsOf, replyCutNote, replayOffer, replayFactsOf, replayWhat, summaryPlayView, summaryFitsReply } from "./src/renderer/src/features/voice/spoken-summary-model";
+			export { spokenBlockView, spokenFactsOf, replyCutNote, replayOffer, replayFactsOf, replayWhat, summaryPlayView } from "./src/renderer/src/features/voice/spoken-summary-model";
 			export { useVoiceStore } from "./src/renderer/src/features/voice/voice-store";
 		`,
 		resolveDir: process.cwd(),
@@ -32,7 +32,6 @@ const {
 	replyCutNote,
 	replayOffer,
 	summaryPlayView,
-	summaryFitsReply,
 	replayFactsOf,
 	replayWhat,
 	useVoiceStore,
@@ -371,11 +370,33 @@ test("summary Play: one state table - idle, loading, playing, finished, stopped 
 	assert.equal(play({ loading: true, gateBlocked: true }).disabled, false);
 });
 
-test("D2 backstop: no card when the summary is longer than the reply body above it", () => {
-	assert.equal(summaryFitsReply("Short.", "A longer reply body here."), true);
-	assert.equal(summaryFitsReply("x".repeat(50), "y".repeat(10)), false);
-	assert.equal(summaryFitsReply(" a ", "a"), true, "compared trimmed");
-	assert.equal(summaryFitsReply("anything", ""), false);
+test("no backstop: the model has none, so a short summary under a shorter body keeps its card", () => {
+	// The design's D2 backstop deleted the summary's text from the chat (the
+	// paragraph is already stripped from the body), so it is gone: a card draws
+	// whenever the paragraph exists, whatever the body's length.
+	const parsed = split(
+		"Done.\n\nSpoken: A summary longer than the body above it.",
+	);
+	assert.equal(parsed.body, "Done.");
+	assert.ok(parsed.summary.length > parsed.body.length);
+	const card = view({ voiceHere: false, voiceOff: true });
+	assert.equal(card.speechPath, true, "and the card offers its Play");
+	// A reply that is only the paragraph has an empty body and still has a card.
+	const only = split("Spoken: Just this.");
+	assert.equal(only.body, "");
+	assert.equal(only.summary, "Just this.");
+});
+
+test("D1: a streaming voice-off card has no Play until the reply is complete", () => {
+	const streaming = view({ voiceHere: false, voiceOff: true, streaming: true });
+	assert.equal(streaming.control, null);
+	assert.equal(streaming.speechPath, undefined);
+	assert.equal(streaming.disabled, false);
+	// Same for a conversation another chat holds, and for a paused voice.
+	assert.equal(view({ voiceHere: false, streaming: true }).control, null);
+	assert.equal(view({ paused: true, streaming: true }).speechPath, undefined);
+	// Complete: the speech-path Play is back.
+	assert.equal(view({ voiceHere: false, voiceOff: true }).speechPath, true);
 });
 
 test("block state: each spoken state and the control it offers", () => {

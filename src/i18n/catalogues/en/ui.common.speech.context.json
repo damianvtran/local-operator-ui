@@ -57,6 +57,12 @@
 		"length": "One compact status line, placeholder, button, or spoken suffix.",
 		"note": "English source: Sign in to Radient in Settings to enable speaking aloud"
 	},
+	"ui.common.speech.control.speaking_elevenlabs_not_ready": {
+		"role": "Speech availability guidance",
+		"tone": "Concise, factual and actionable where the state has a next step.",
+		"length": "One compact status line, placeholder, button, or spoken suffix.",
+		"note": "English source: Set up your ElevenLabs key in Settings to enable speaking aloud. Shown when the person chose their own ElevenLabs key as the speech provider but it is missing or not ready (replaces the Radient sign-in sentence for them). ElevenLabs is a product name and stays as written."
+	},
 	"ui.common.speech.control.speaking_unknown": {
 		"role": "Speech availability guidance",
 		"tone": "Concise, factual and actionable where the state has a next step.",

@@ -2575,7 +2575,6 @@ const AssistantRow = memo(function AssistantRow({
 						sessionId={conversationId}
 						messageId={record.id}
 						summary={spoken.summary}
-						replyBody={spoken.body}
 						streaming={record.streaming}
 						isSmallView={isSmallView}
 					/>

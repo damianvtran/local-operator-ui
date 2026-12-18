@@ -10053,6 +10053,7 @@ export type MessageParams = {
 	"ui.common.speech.control.recording_offline": undefined;
 	"ui.common.speech.control.recording_sign_in": undefined;
 	"ui.common.speech.control.recording_unknown": undefined;
+	"ui.common.speech.control.speaking_elevenlabs_not_ready": undefined;
 	"ui.common.speech.control.speaking_offline": undefined;
 	"ui.common.speech.control.speaking_sign_in": undefined;
 	"ui.common.speech.control.speaking_unknown": undefined;
