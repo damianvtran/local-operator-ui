@@ -55,6 +55,7 @@ const result = await build({
 		contents: `
 			export * from "./src/renderer/src/features/voice/qwen-voice-controller";
 			export { useVoiceStore } from "./src/renderer/src/features/voice/voice-store";
+			export { registerVoiceSpeechLink, bargeInVoiceFor } from "./src/renderer/src/shared/lib/voice-speech-link";
 		`,
 		resolveDir: process.cwd(),
 		loader: "tsx",
@@ -70,6 +71,10 @@ const result = await build({
 		{
 			name: "stub-electron-boundaries",
 			setup(b) {
+				// The seam module is pure (no Electron), so it is the real one.
+				b.onResolve({ filter: /^@shared\/lib\/voice-speech-link$/ }, () => ({
+					path: `${process.cwd()}/src/renderer/src/shared/lib/voice-speech-link.ts`,
+				}));
 				b.onResolve({ filter: /^@(shared|features\/settings)\// }, (a) => ({
 					path: a.path,
 					namespace: "stub",
@@ -123,8 +128,15 @@ after(() => {
 	win.close();
 });
 
-const { QwenVoiceController, pressReplay, pauseQwenVoice, useVoiceStore, __x } =
-	m;
+const {
+	QwenVoiceController,
+	pressReplay,
+	pauseQwenVoice,
+	useVoiceStore,
+	registerVoiceSpeechLink,
+	bargeInVoiceFor,
+	__x,
+} = m;
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { act, createElement } = React;
@@ -161,6 +173,8 @@ let byok;
 let speakCalls = [];
 let playingStarted = false;
 let refuseNext = 0;
+let rejectNext = 0;
+let cancelCalls = 0;
 let gates = {};
 const emit = (type, extra = {}) =>
 	handler({ type, at: new Date().toISOString(), ...extra });
@@ -179,6 +193,10 @@ win.api = {
 				return () => {};
 			},
 			speak: async ({ text }) => {
+				if (rejectNext > 0) {
+					rejectNext -= 1;
+					throw new Error("the rig page is gone");
+				}
 				if (refuseNext > 0) {
 					refuseNext -= 1;
 					return { spoken: false, reason: "no_client" };
@@ -193,6 +211,14 @@ win.api = {
 				return { spoken: true };
 			},
 			setMuted: async (v) => ({ ...status, muted: v }),
+			cancelPlayback: async () => {
+				cancelCalls += 1;
+				// Main's cut ends in the rig's own cancelled event, as BYOK's speak does.
+				if (playingStarted) {
+					playingStarted = false;
+					emit("realtime.playback.cancelled");
+				}
+			},
 			pause: async () => ({ ...status, paused: true }),
 		},
 	},
@@ -218,12 +244,26 @@ await act(async () => {
 assert.ok(handler, "the controller subscribed to the rig's events");
 assert.ok(byok, "the controller subscribed to main's byok pushes");
 
+/* THE SPEECH SIDE OF THE SEAM, stubbed: what the speech store registers. */
+let silenced = 0;
+let played = new Set();
+registerVoiceSpeechLink({
+	silenceForVoice: () => {
+		silenced += 1;
+	},
+	summaryPlayed: (id) => played.has(id),
+});
+
 const reset = () => {
 	__x.stopRunner();
 	speakCalls = [];
 	gates = {};
 	playingStarted = false;
 	refuseNext = 0;
+	rejectNext = 0;
+	cancelCalls = 0;
+	silenced = 0;
+	played = new Set();
 	useVoiceStore.setState({
 		active: { session_id: S, enabled_at: 1 },
 		rig: status,
@@ -529,4 +569,164 @@ test("a refused Replay leaves the old audio playing, marks nothing and does not 
 	ended();
 	await wait();
 	assert.deepEqual(speakCalls, ["T:k1", "T:k2"]);
+});
+
+test("a bridge.speak rejection in the queue is a refusal: the request closes, the record is undone and the next waiting message plays", async () => {
+	reset();
+	rejectNext = 1;
+	await __x.readAloud(S, "r1");
+	await __x.readAloud(S, "r2");
+	await flush();
+	// The rejected ask is r1's refusal: it claims nothing, its request is closed
+	// (not left open for the 30 s start window) and r2 takes the runner.
+	assert.deepEqual(speakCalls, ["T:r2"], "r1 was refused, r2 started");
+	assert.equal(state().spoken.r1, undefined, "a rejection claims nothing");
+	assert.equal(state().speakRequest?.messageId, "r2");
+	assert.equal(__x.runner, "starting");
+});
+
+test("a bridge.speak rejection on a Replay press settles the press: the request closes and the runner goes idle", async () => {
+	reset();
+	await __x.readAloud(S, "r3");
+	await flush();
+	started();
+	await wait();
+	ended();
+	await wait();
+	assert.equal(__x.runner, "idle");
+	assert.equal(state().speakRequest, null);
+	rejectNext = 1;
+	// On the unfixed controller this press rejects and leaves the request open
+	// ("Speaking") with the runner in `starting` until the 30 s timer.
+	await pressReplay(S, "r3").catch(() => {});
+	await wait();
+	assert.equal(state().speakRequest, null, "the request is closed");
+	assert.equal(__x.runner, "idle", "the runner is not stranded in starting");
+	assert.notEqual(state().spoken.r3?.interrupted, true);
+});
+
+test("a refused Replay over an automatic item's voice.text marks the dropped item Not played and lets the queue continue", async () => {
+	reset();
+	await __x.readAloud(S, "q1");
+	await __x.readAloud(S, "q2");
+	await __x.readAloud(S, "q3");
+	await flush();
+	started();
+	await wait();
+	let release;
+	gates.q2 = new Promise((resolve) => {
+		release = resolve;
+	});
+	ended();
+	await flush();
+	assert.equal(state().speakRequest?.messageId, "q2");
+	// q2's voice.text is out; press Replay on q1 and have the rig refuse.
+	refuseNext = 1;
+	await pressReplay(S, "q1");
+	await flush();
+	assert.equal(state().skipped.q2?.sessionId, S, "q2 reads Not played");
+	// The queue moves on at once instead of waiting out the 30 s start window.
+	assert.deepEqual(
+		speakCalls,
+		["T:q1", "T:q3"],
+		"the refused press left the queue running with q3",
+	);
+	release();
+	await wait();
+	assert.equal(state().spoken.q2, undefined, "the stale ask never speaks");
+});
+
+test("an accepted Replay during an automatic item's voice.text marks the dropped item Not played", async () => {
+	reset();
+	await __x.readAloud(S, "w1");
+	await __x.readAloud(S, "w2");
+	await __x.readAloud(S, "w3");
+	await flush();
+	started();
+	await wait();
+	let release;
+	gates.w2 = new Promise((resolve) => {
+		release = resolve;
+	});
+	ended();
+	await flush();
+	assert.equal(state().speakRequest?.messageId, "w2");
+	await pressReplay(S, "w1");
+	await flush();
+	assert.deepEqual(speakCalls, ["T:w1", "T:w1"], "w1 replays, w2 was dropped");
+	assert.equal(state().skipped.w2?.sessionId, S, "w2 reads Not played");
+	assert.equal(state().spoken.w2, undefined);
+	release();
+	await wait();
+	// The replay ends: the queue continues with w3.
+	started();
+	await wait();
+	ended();
+	await wait();
+	assert.deepEqual(speakCalls, ["T:w1", "T:w1", "T:w3"]);
+});
+
+/* ---- design D6: the voice lane and the card's own Play never double-read ---- */
+
+test("voice audio accepted by the rig silences the speech player; a refused speak silences nothing", async () => {
+	reset();
+	await __x.readAloud(S, "v1");
+	await flush();
+	assert.deepEqual(speakCalls, ["T:v1"]);
+	assert.equal(silenced, 1, "an accepted speak stops the card's Play audio");
+	refuseNext = 1;
+	await __x.readAloud(S, "v2");
+	await flush();
+	assert.equal(silenced, 1, "a refusal left the speech player alone");
+});
+
+test("the read-aloud queue skips a message the card's Play already read, on arrival and while it waited", async () => {
+	reset();
+	played = new Set(["d1"]);
+	await __x.readAloud(S, "d1");
+	await flush();
+	assert.deepEqual(speakCalls, [], "an already-read summary is not spoken");
+	assert.equal(useVoiceStore.getState().queue.length, 0);
+	// Played through the card while it waited in the queue behind a playing one.
+	await __x.readAloud(S, "d2");
+	await __x.readAloud(S, "d3");
+	await flush();
+	started();
+	await wait();
+	played.add("d3");
+	ended();
+	await wait();
+	assert.deepEqual(speakCalls, ["T:d2"], "d3 was skipped, not spoken twice");
+	assert.equal(
+		useVoiceStore.getState().skipped.d3?.sessionId,
+		S,
+		"reads Not played",
+	);
+});
+
+test("a speech press in the holder's chat is a barge-in: voice stops and the queue clears; another chat's press leaves voice alone", async () => {
+	reset();
+	await __x.readAloud(S, "b1");
+	await __x.readAloud(S, "b2");
+	await flush();
+	started();
+	await wait();
+	bargeInVoiceFor("some-other-chat");
+	await flush();
+	assert.equal(cancelCalls, 0, "voice is not this chat's: untouched");
+	assert.equal(useVoiceStore.getState().queue.length, 1);
+	bargeInVoiceFor(S);
+	await flush();
+	assert.equal(cancelCalls, 1, "the playing audio is cut");
+	assert.equal(
+		useVoiceStore.getState().queue.length,
+		0,
+		"the queue is dropped",
+	);
+	assert.equal(__x.runner, "idle");
+	assert.equal(useVoiceStore.getState().skipped.b2?.sessionId, S);
+	// Nothing speaking: a press is not a barge-in and cuts nothing.
+	bargeInVoiceFor(S);
+	await flush();
+	assert.equal(cancelCalls, 1);
 });

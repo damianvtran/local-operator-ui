@@ -108,5 +108,16 @@
 	"ui.chat.voice.controls_volume_valuetext": "Âm lượng {percent} phần trăm",
 	"ui.chat.voice.controls_volume_hint": "Đổi ngay lập tức. Được ghi nhớ trên máy tính này.",
 	"ui.chat.voice.controls_more": "Thêm cài đặt giọng nói",
-	"ui.chat.voice.controls_reset": "Đặt lại"
+	"ui.chat.voice.controls_reset": "Đặt lại",
+	"ui.chat.voice.summary_loading": "Đang chuẩn bị âm thanh…",
+	"ui.chat.voice.summary_error": "Không phát được phần tóm tắt",
+	"ui.chat.voice.play_summary_aria": "Phát tóm tắt đọc to",
+	"ui.chat.voice.stop_summary_aria": "Dừng tóm tắt đọc to",
+	"ui.chat.voice.setup_speech_link": "Thiết lập giọng đọc",
+	"ui.chat.voice.speak_whole_reply": "Đọc to toàn bộ câu trả lời",
+	"ui.chat.voice.live_playing": "Đang phát tóm tắt",
+	"ui.chat.voice.live_done": "Đã phát xong tóm tắt",
+	"ui.chat.voice.live_stopped": "Đã dừng",
+	"ui.chat.voice.summary_try_again": "Thử lại",
+	"ui.chat.voice.summary_stop": "Dừng"
 }

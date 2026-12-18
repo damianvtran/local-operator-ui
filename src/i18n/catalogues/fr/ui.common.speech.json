@@ -9,6 +9,7 @@
 	"ui.common.speech.control.recording_unknown": "Votre connexion à Radient n’a pas pu être vérifiée ; l’enregistrement est indisponible pour le moment",
 	"ui.common.speech.control.recording_offline": "L’enregistrement est indisponible tant que Local Operator est hors ligne",
 	"ui.common.speech.control.speaking_sign_in": "Activez la lecture à voix haute en vous connectant à Radient dans les paramètres",
+	"ui.common.speech.control.speaking_elevenlabs_not_ready": "Activez la lecture à voix haute en configurant votre clé ElevenLabs dans les paramètres",
 	"ui.common.speech.control.speaking_unknown": "Votre connexion à Radient n’a pas pu être vérifiée ; la lecture à voix haute est indisponible pour le moment",
 	"ui.common.speech.control.speaking_offline": "La lecture à voix haute est indisponible tant que Local Operator est hors ligne",
 	"ui.common.speech.settings.checking": "Vérification de la lecture à voix haute sur cet ordinateur…",

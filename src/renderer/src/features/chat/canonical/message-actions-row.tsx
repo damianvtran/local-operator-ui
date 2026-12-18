@@ -28,6 +28,7 @@
 
 import {
 	SpeakButton,
+	useSpeakBinding,
 	useSpeakControl,
 } from "@shared/components/common/speak-control";
 import {
@@ -39,7 +40,6 @@ import {
 } from "@shared/components/ui";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
-import { useSpeechBindingFor } from "@shared/lib/speech-target";
 import { cn } from "@shared/lib/utils";
 import { usePanelPresentationStore } from "@shared/store/panel-presentation-store";
 import { messageSpeechKey, useSpeechStore } from "@shared/store/speech-store";
@@ -84,6 +84,11 @@ export type AnswerActionRowProps = {
 	agentId?: string;
 	/** This row's key in the speech store. */
 	speechId?: string;
+	/**
+	 * The reply carries a spoken-summary card whose own Play reads the summary
+	 * only, so this speaker is named for what it reads: the whole reply.
+	 */
+	hasSpokenSummary?: boolean;
 	/**
 	 * The record id this row belongs to, for the one-time arrival reveal. A row
 	 * mounted without it (tests, a story surface) simply never arrives.
@@ -169,6 +174,7 @@ export const AnswerActionRow = memo(function AnswerActionRow({
 	kind = "answer",
 	agentId,
 	speechId,
+	hasSpokenSummary = false,
 	revealId,
 	revealAt,
 	conversationId,
@@ -204,9 +210,13 @@ export const AnswerActionRow = memo(function AnswerActionRow({
 	 * binding that arrives or moves under the mounted row is picked up by the
 	 * next press.
 	 */
-	const speechBinding = useSpeechBindingFor(agentId ?? null);
+	const speechBinding = useSpeakBinding(agentId ?? null);
 	const speechControl = useSpeakControl({
 		key: speechId ? messageSpeechKey(speechId) : null,
+		speechSessionId: conversationId,
+		idleLabel: hasSpokenSummary
+			? t("ui.chat.voice.speak_whole_reply")
+			: undefined,
 		getText: () => bodyText,
 		play: ({ text }) => {
 			if (speechId) playSpeech(speechId, speechBinding, text);

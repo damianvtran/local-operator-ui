@@ -108,5 +108,16 @@
 	"ui.chat.voice.controls_volume_valuetext": "वॉल्यूम {percent} प्रतिशत",
 	"ui.chat.voice.controls_volume_hint": "तुरंत लागू होता है। इस कंप्यूटर पर याद रखा जाता है।",
 	"ui.chat.voice.controls_more": "आवाज़ की और सेटिंग्स",
-	"ui.chat.voice.controls_reset": "रीसेट करें"
+	"ui.chat.voice.controls_reset": "रीसेट करें",
+	"ui.chat.voice.summary_loading": "ऑडियो तैयार हो रहा है…",
+	"ui.chat.voice.summary_error": "सारांश चलाया नहीं जा सका",
+	"ui.chat.voice.play_summary_aria": "बोला गया सारांश चलाएँ",
+	"ui.chat.voice.stop_summary_aria": "बोला गया सारांश रोकें",
+	"ui.chat.voice.setup_speech_link": "बोलने की आवाज़ सेट करें",
+	"ui.chat.voice.speak_whole_reply": "पूरा जवाब ज़ोर से पढ़ें",
+	"ui.chat.voice.live_playing": "सारांश चल रहा है",
+	"ui.chat.voice.live_done": "सारांश पूरा हुआ",
+	"ui.chat.voice.live_stopped": "रुक गया",
+	"ui.chat.voice.summary_try_again": "फिर कोशिश करें",
+	"ui.chat.voice.summary_stop": "रोकें"
 }

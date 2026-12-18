@@ -141,6 +141,7 @@ const bundle = await build({
 						contents = `
 							import { useEffect } from "react";
 							export const useSpeakControl = () => ({ status: "idle" });
+							export const useSpeakBinding = () => null;
 							export const useSpeakDismissal = (key) => {
 								useEffect(() => {
 									if (key === null) return;

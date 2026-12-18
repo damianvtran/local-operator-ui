@@ -292,6 +292,12 @@ type VoiceStoreActions = {
 	removeQueued: (messageId: string) => void;
 	/** Drop every waiting message, marking each "Not played", and end the run. */
 	clearQueue: (at?: number) => void;
+	/**
+	 * Mark ONE message "Not played" after it already left the queue unspoken (an
+	 * automatic item whose ask a Replay press superseded), shrinking the run so
+	 * the cards still waiting count what will actually play.
+	 */
+	markSkipped: (item: VoiceQueueItem) => void;
 	/** Mark one message's own record interrupted (a barge-in from a Replay press). */
 	markInterrupted: (messageId: string) => void;
 	/** Mark the message the rig reported started (or none) for `notePlayback`. */
@@ -638,6 +644,19 @@ export const useVoiceStore = create<VoiceStoreState & VoiceStoreActions>(
 					queue: [],
 					run: null,
 					skipped: dropToSkipped(state.queue, state.skipped, at),
+				};
+			}),
+		markSkipped: (item) =>
+			set((state) => {
+				const skipped = dropToSkipped([item], state.skipped);
+				if (state.run === null) return { skipped };
+				// The item was already taken off the queue (its `pos` step counts it),
+				// so both sides shrink: the run names only what will play.
+				const total = Math.max(0, state.run.total - 1);
+				const pos = Math.max(0, state.run.pos - 1);
+				return {
+					skipped,
+					run: total > 0 ? { pos, total } : null,
 				};
 			}),
 		markInterrupted: (messageId) =>
