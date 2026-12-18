@@ -1,0 +1,22 @@
+{
+	"ui.settings.appearance.sidebar.heading": "سائیڈ بار",
+	"ui.settings.appearance.sidebar.group_by_description": "“وقت کا حصہ” چیٹس کو آج، اس ہفتے وغیرہ کے تحت گروپ کرتا ہے۔ “ٹیگ” انہیں ٹیگ کے مطابق گروپ کرتا ہے۔",
+	"ui.settings.appearance.sidebar.group_by_other_hint": "فہرست کسی اور طرح گروپ کی گئی ہے۔ اسے سائیڈ بار کے دیکھنے کے اختیارات میں بدلیں۔",
+	"ui.settings.appearance.sidebar.density_label": "قطار کی اونچائی",
+	"ui.settings.appearance.sidebar.density_description": "آرام دہ قطاروں کی موجودہ شکل ہے۔ مختصر ہر قطار کو چھوٹا کر دیتا ہے۔",
+	"ui.settings.appearance.sidebar.density_comfortable": "آرام دہ",
+	"ui.settings.appearance.sidebar.density_compact": "مختصر",
+	"ui.settings.appearance.sidebar.time_label": "قطاروں پر وقت",
+	"ui.settings.appearance.sidebar.time_description": "چالو ہو تو دکھاتا ہے کہ چیٹ کتنی دیر پہلے فعال تھی، جیسا ابھی ہے۔ بند ہو تو چھپ جاتا ہے؛ اسکرین ریڈر پھر بھی اسے پڑھتے ہیں۔ کون سی تاریخ استعمال ہو، یہ دیکھنے کے اختیارات میں طے ہوتا ہے۔",
+	"ui.settings.appearance.sidebar.pictures_label": "ہر ایجنٹ کے لیے تصویر",
+	"ui.settings.appearance.sidebar.pictures_description": "بند ہو تو تصویر صرف ان ایجنٹس کے لیے دکھائی دیتی ہے جن کی اپنی تصویر ہے، جیسا ابھی ہے۔ چالو ہو تو باقی کے لیے ڈیفالٹ تصویر بھی دکھائی دیتی ہے۔ یہ تصویریں ہمیشہ چھوٹی رہتی ہیں اور “ایجنٹ کی تصویر کا سائز” کے مطابق نہیں بدلتیں۔",
+	"ui.settings.appearance.sidebar.on": "چالو",
+	"ui.settings.appearance.sidebar.off": "بند",
+	"ui.settings.appearance.sidebar.preview_caption": "نمونے کی چیٹس کے ساتھ پیش منظر",
+	"ui.settings.appearance.sidebar.preview_chat_launch": "لانچ کی منصوبہ بندی",
+	"ui.settings.appearance.sidebar.preview_chat_report": "ہفتہ وار رپورٹ",
+	"ui.settings.appearance.sidebar.preview_chat_question": "فوری سوال",
+	"ui.settings.appearance.sidebar.preview_chat_budget": "بجٹ کے نوٹس",
+	"ui.settings.appearance.sidebar.preview_tag_work": "کام",
+	"ui.settings.appearance.sidebar.preview_tag_home": "گھر"
+}

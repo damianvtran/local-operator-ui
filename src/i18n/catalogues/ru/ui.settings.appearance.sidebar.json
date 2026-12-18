@@ -1,0 +1,22 @@
+{
+	"ui.settings.appearance.sidebar.heading": "Боковая панель",
+	"ui.settings.appearance.sidebar.group_by_description": "«По времени» группирует чаты по разделам «Сегодня», «На этой неделе» и так далее. «По тегу» группирует их по тегам.",
+	"ui.settings.appearance.sidebar.group_by_other_hint": "Список сгруппирован иначе. Это меняется в «Параметрах вида» боковой панели.",
+	"ui.settings.appearance.sidebar.density_label": "Высота строк",
+	"ui.settings.appearance.sidebar.density_description": "«Обычная» — так строки выглядят сейчас. «Компактная» делает каждую строку ниже.",
+	"ui.settings.appearance.sidebar.density_comfortable": "Обычная",
+	"ui.settings.appearance.sidebar.density_compact": "Компактная",
+	"ui.settings.appearance.sidebar.time_label": "Время в строках",
+	"ui.settings.appearance.sidebar.time_description": "«Вкл.» показывает, как давно чат был активен, как сейчас. «Выкл.» скрывает время; программы чтения с экрана всё равно его озвучивают. Какая дата используется, задаётся в «Параметрах вида».",
+	"ui.settings.appearance.sidebar.pictures_label": "Фото для каждого агента",
+	"ui.settings.appearance.sidebar.pictures_description": "«Выкл.» показывает фото только у агентов, у которых оно есть, как сейчас. «Вкл.» показывает и стандартное фото для остальных. Эти фото всегда маленькие и не зависят от параметра «Размер фото агента».",
+	"ui.settings.appearance.sidebar.on": "Вкл.",
+	"ui.settings.appearance.sidebar.off": "Выкл.",
+	"ui.settings.appearance.sidebar.preview_caption": "Предпросмотр с примерами чатов",
+	"ui.settings.appearance.sidebar.preview_chat_launch": "План запуска",
+	"ui.settings.appearance.sidebar.preview_chat_report": "Отчёт за неделю",
+	"ui.settings.appearance.sidebar.preview_chat_question": "Быстрый вопрос",
+	"ui.settings.appearance.sidebar.preview_chat_budget": "Заметки по бюджету",
+	"ui.settings.appearance.sidebar.preview_tag_work": "Работа",
+	"ui.settings.appearance.sidebar.preview_tag_home": "Дом"
+}

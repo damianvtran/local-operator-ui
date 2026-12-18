@@ -1,0 +1,22 @@
+{
+	"ui.settings.appearance.sidebar.heading": "侧边栏",
+	"ui.settings.appearance.sidebar.group_by_description": "“时间分区”将对话按今天、本周等分组，“标签”则按标签分组。",
+	"ui.settings.appearance.sidebar.group_by_other_hint": "列表正以其他方式分组。请在侧边栏的“视图选项”中更改。",
+	"ui.settings.appearance.sidebar.density_label": "行高",
+	"ui.settings.appearance.sidebar.density_description": "舒适是行目前的样子，紧凑会让每一行更矮。",
+	"ui.settings.appearance.sidebar.density_comfortable": "舒适",
+	"ui.settings.appearance.sidebar.density_compact": "紧凑",
+	"ui.settings.appearance.sidebar.time_label": "行内时间",
+	"ui.settings.appearance.sidebar.time_description": "开启会显示对话在多久前活跃过，与现在一致。关闭则隐藏；屏幕阅读器仍会朗读。使用哪个日期在“视图选项”中设置。",
+	"ui.settings.appearance.sidebar.pictures_label": "为每个智能体显示头像",
+	"ui.settings.appearance.sidebar.pictures_description": "关闭时，只有自带头像的智能体才显示头像，与现在一致。开启后，其余智能体也会显示默认头像。这些头像始终很小，不受“智能体头像大小”影响。",
+	"ui.settings.appearance.sidebar.on": "开启",
+	"ui.settings.appearance.sidebar.off": "关闭",
+	"ui.settings.appearance.sidebar.preview_caption": "使用示例对话预览",
+	"ui.settings.appearance.sidebar.preview_chat_launch": "规划发布",
+	"ui.settings.appearance.sidebar.preview_chat_report": "每周报告",
+	"ui.settings.appearance.sidebar.preview_chat_question": "快速提问",
+	"ui.settings.appearance.sidebar.preview_chat_budget": "预算笔记",
+	"ui.settings.appearance.sidebar.preview_tag_work": "工作",
+	"ui.settings.appearance.sidebar.preview_tag_home": "家"
+}
