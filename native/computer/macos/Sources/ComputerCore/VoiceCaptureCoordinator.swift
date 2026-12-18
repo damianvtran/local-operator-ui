@@ -124,6 +124,9 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
     private var activeStreamMode = false
     private var activeBindingId: String?
     private var isSpeakingPlayback = false
+    /// `true` while an agent turn is actively thinking/working so verified speech onset
+    /// triggers non-destructive barge-in / steering during BOTH `.thinking` and `.speaking`.
+    private var isAgentBusy = false
     /// Stream mode only: `true` between a server-verified `speech_detected` cue and the cue that
     /// ends it. The local squelch never sets this (see `ingestPCM`).
     private var verifiedSpeechActive = false
@@ -229,6 +232,12 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
     public func setPlaybackSpeaking(_ speaking: Bool) {
         lock.lock()
         isSpeakingPlayback = speaking
+        lock.unlock()
+    }
+
+    public func setAgentBusy(_ busy: Bool) {
+        lock.lock()
+        isAgentBusy = busy
         lock.unlock()
     }
 
@@ -654,7 +663,7 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         }
         let changed = verifiedSpeechActive != speaking
         verifiedSpeechActive = speaking
-        if speaking, isSpeakingPlayback {
+        if speaking, (isSpeakingPlayback || (changed && isAgentBusy)) {
             isSpeakingPlayback = false
             triggerBargeIn = true
         }
@@ -736,7 +745,7 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
                 guard !streamMode else { continue }
                 speechTransitions.append(true)
                 onsetEvents.append((bindingId: activeBinding, onsetDetectMs: onsetDetectMs))
-                if isSpeakingPlayback {
+                if isSpeakingPlayback || isAgentBusy {
                     isSpeakingPlayback = false
                     triggerBargeIn = true
                 }

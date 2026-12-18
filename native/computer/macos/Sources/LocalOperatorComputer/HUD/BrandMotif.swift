@@ -82,6 +82,8 @@ public enum HUDPalette {
 /// Only an actually open mic gets the live tint; task state never repurposes the mic icon to mean Stop.
 public enum MicCaptureState: Equatable, Sendable {
     case off
+    /// One-click muted while keeping a warm voice session / running Computer task alive.
+    case muted
     case listening
     case speechDetected
 }
@@ -107,7 +109,18 @@ public enum PillTaskState: Equatable, Sendable {
 /// as a pure template mask at `(12, 12) 16×16`, aspect fit, hidden from accessibility.
 /// No disk, outline, shadow, extra crop, or tap action.
 public final class BrandMotifView: NSView {
-    private var templateImage: NSImage?
+    /// Decoded `brand-mark.png` CGImage cached once globally so cold/warm pill builds never
+    /// repeat up to 11 `FileManager.fileExists` + PNG decode passes on MainActor.
+    private static let cachedBrandMarkCGImage: CGImage? = {
+        guard let img = loadBrandMarkImage() else { return nil }
+        return img.cgImage(forProposedRect: nil, context: nil, hints: nil)
+    }()
+
+    /// Pre-warms the decoded brand mark CGImage off the hotkey critical path.
+    public static func prewarm() {
+        _ = cachedBrandMarkCGImage
+    }
+
     private var tintColor: NSColor = .white
     private var motifOpacity: CGFloat = 0.24
 
@@ -126,7 +139,6 @@ public final class BrandMotifView: NSView {
     private func commonInit() {
         wantsLayer = true
         setAccessibilityElement(false)
-        templateImage = Self.loadBrandMarkImage()
     }
 
     public func configure(color: NSColor, opacity: CGFloat) {
@@ -139,9 +151,7 @@ public final class BrandMotifView: NSView {
         super.draw(dirtyRect)
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
 
-        if let img = templateImage,
-           let cgImg = img.cgImage(forProposedRect: nil, context: nil, hints: nil)
-        {
+        if let cgImg = Self.cachedBrandMarkCGImage {
             // Aspect-fit inside our 16×16 bounds with flipped-coordinate correction for CGContext.clip(to:mask:).
             let srcW = CGFloat(cgImg.width)
             let srcH = CGFloat(cgImg.height)

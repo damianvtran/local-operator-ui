@@ -2079,6 +2079,11 @@ public struct HUDDisplayParams: Codable, Equatable, Sendable {
     public let step: String?
     public let speaking: Bool?
     public let state: String?
+    /// Controls whether VoiceOver posts an announcement for this update. Defaults `true` when omitted
+    /// (except streaming deltas which default `false` so VoiceOver announces the final answer once).
+    public let announce: Bool?
+    /// Explicit persistence override (e.g. `true` for streaming deltas or overflowed cards).
+    public let persist: Bool?
 
     enum CodingKeys: String, CodingKey {
         case voiceCapture = "voice_capture"
@@ -2089,6 +2094,8 @@ public struct HUDDisplayParams: Codable, Equatable, Sendable {
         case step
         case speaking
         case state
+        case announce
+        case persist
     }
 
     public init(
@@ -2099,7 +2106,9 @@ public struct HUDDisplayParams: Codable, Equatable, Sendable {
         step: String? = nil,
         speaking: Bool? = nil,
         state: String? = nil,
-        voiceCapture: VoiceCaptureID? = nil
+        voiceCapture: VoiceCaptureID? = nil,
+        announce: Bool? = nil,
+        persist: Bool? = nil
     ) {
         self.voiceCapture = voiceCapture
         self.bindingId = bindingId
@@ -2109,6 +2118,8 @@ public struct HUDDisplayParams: Codable, Equatable, Sendable {
         self.step = step
         self.speaking = speaking
         self.state = state
+        self.announce = announce
+        self.persist = persist
     }
 }
 
@@ -2373,6 +2384,9 @@ public struct VoiceCueParams: Codable, Equatable, Sendable {
     public let text: String?
     /// Turn id for `working` / `settled` so Stop cancels the right request.
     public let requestId: String?
+    /// Finalized admitted user words alongside `cue: "working"`, displayed solely in the Pill's
+    /// empty input field as `"You: <words>"` (never in ResponseCard; typed drafts always win).
+    public let userText: String?
 
     enum CodingKeys: String, CodingKey {
         case voiceCapture = "voice_capture"
@@ -2381,6 +2395,7 @@ public struct VoiceCueParams: Codable, Equatable, Sendable {
         case code
         case text
         case requestId = "request_id"
+        case userText = "user_text"
     }
 
     public init(
@@ -2389,7 +2404,8 @@ public struct VoiceCueParams: Codable, Equatable, Sendable {
         code: String? = nil,
         text: String? = nil,
         requestId: String? = nil,
-        voiceCapture: VoiceCaptureID? = nil
+        voiceCapture: VoiceCaptureID? = nil,
+        userText: String? = nil
     ) {
         self.voiceCapture = voiceCapture
         self.bindingId = bindingId
@@ -2397,6 +2413,7 @@ public struct VoiceCueParams: Codable, Equatable, Sendable {
         self.code = code
         self.text = text
         self.requestId = requestId
+        self.userText = userText
     }
 
     public init(from decoder: Decoder) throws {
@@ -2405,7 +2422,7 @@ public struct VoiceCueParams: Codable, Equatable, Sendable {
             throw RequestValidationError.invalidParams("/voice/cue params must be a JSON object.")
         }
         self.voiceCapture = try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(VoiceCaptureID.self, forKey: .voiceCapture)
-        let allowed: Set<String> = ["voice_capture", "binding_id", "cue", "code", "text", "request_id"]
+        let allowed: Set<String> = ["voice_capture", "binding_id", "cue", "code", "text", "request_id", "user_text"]
         for key in dict.keys where !allowed.contains(key) {
             throw RequestValidationError.unknownField("params.\(key)")
         }
@@ -2431,6 +2448,7 @@ public struct VoiceCueParams: Codable, Equatable, Sendable {
         self.code = try optionalString("code", maxLength: 64)
         self.text = try optionalString("text", maxLength: Self.maxTextLength)
         self.requestId = try optionalString("request_id", maxLength: 64)
+        self.userText = try optionalString("user_text", maxLength: Self.maxTextLength)
     }
 }
 
@@ -2915,6 +2933,12 @@ public enum DirectEventKind: String, Codable, Equatable, Sendable {
     /// The Pill mic was pressed while Electron main has declared host voice routing: main must
     /// claim the request (`/direct/ack`) and then start listening in the mode it chooses.
     case voiceToggle = "voice_toggle"
+    /// One-click mute from full pill or 40x40 compact mic: audio capture already stopped locally
+    /// while preserving the warm session lease, persistent SSE stream, and active Computer task.
+    case voiceMute = "voice_mute"
+    /// One-click unmute from muted state: asks Electron main to immediately resume listening on
+    /// the warm dedicated session lease (<150ms, 0 ensure calls).
+    case voiceUnmute = "voice_unmute"
 }
 
 public struct DirectEvent: Codable, Equatable, Sendable {

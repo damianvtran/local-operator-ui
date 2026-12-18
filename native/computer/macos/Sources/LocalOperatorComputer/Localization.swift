@@ -37,12 +37,58 @@ public enum L10n {
         return Bundle(path: path)
     }()
 
+    private static let localeCacheLock = NSLock()
+    nonisolated(unsafe) private static var localeBundles: [String: Bundle?] = [:]
+    nonisolated(unsafe) private static var activeLocaleOverride: String?
+
+    /// Pre-warms bundle resolution off the hotkey critical path so the first summon never
+    /// performs synchronous filesystem probes on MainActor.
+    public static func prewarm() {
+        _ = resourceBundle
+        _ = englishBundle
+        _ = t("pill.placeholder.idle")
+        _ = t("card.a11y_label")
+    }
+
+    /// Executes `body` with lookups routed through a specific `.lproj` locale identifier
+    /// (used by offscreen localized QA snapshots without mutating global process locale).
+    public static func withLocaleOverride<T>(_ localeIdentifier: String?, body: () throws -> T) rethrows -> T {
+        let previous = localeCacheLock.withLock { () -> String? in
+            let prev = activeLocaleOverride
+            activeLocaleOverride = localeIdentifier
+            return prev
+        }
+        defer {
+            localeCacheLock.withLock { activeLocaleOverride = previous }
+        }
+        return try body()
+    }
+
+    private static func bundle(forLocale localeIdentifier: String) -> Bundle? {
+        localeCacheLock.withLock {
+            if let cached = localeBundles[localeIdentifier] {
+                return cached
+            }
+            let resolved: Bundle?
+            if let path = resourceBundle.path(forResource: localeIdentifier, ofType: "lproj") {
+                resolved = Bundle(path: path)
+            } else {
+                resolved = nil
+            }
+            localeBundles[localeIdentifier] = resolved
+            return resolved
+        }
+    }
+
     /// Looks up one localized string key in `Localizable.strings`.
     ///
     /// A key the active language does not have yet resolves to English, never to the key's own
     /// name. New copy lands in English first and is translated in a following pass; without this
     /// a French or Urdu user would read `voice_lock.ended.unavailable` on the card in between.
     public static func t(_ key: String) -> String {
+        if let overrideLocale = localeCacheLock.withLock({ activeLocaleOverride }) {
+            return t(key, localeIdentifier: overrideLocale)
+        }
         let localized = NSLocalizedString(key, tableName: "Localizable", bundle: resourceBundle, value: key, comment: "")
         if localized == key, let english = englishBundle {
             return english.localizedString(forKey: key, value: key, table: "Localizable")
@@ -50,9 +96,29 @@ public enum L10n {
         return localized
     }
 
+    /// Looks up one localized string key for a specific `.lproj` locale identifier, falling back to English.
+    public static func t(_ key: String, localeIdentifier: String) -> String {
+        if let locBundle = bundle(forLocale: localeIdentifier) {
+            let value = locBundle.localizedString(forKey: key, value: key, table: "Localizable")
+            if value != key {
+                return value
+            }
+        }
+        if let english = englishBundle {
+            return english.localizedString(forKey: key, value: key, table: "Localizable")
+        }
+        return key
+    }
+
     /// Formats a localized string key with positional arguments.
     public static func f(_ key: String, _ args: CVarArg...) -> String {
         let format = t(key)
-        return String(format: format, locale: Locale.current, arguments: args)
+        let locale: Locale
+        if let overrideLocale = localeCacheLock.withLock({ activeLocaleOverride }) {
+            locale = Locale(identifier: overrideLocale)
+        } else {
+            locale = Locale.current
+        }
+        return String(format: format, locale: locale, arguments: args)
     }
 }

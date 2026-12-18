@@ -2,7 +2,9 @@
 
 /* HUD Pill */
 "pill.input.a11y_label" = "Entrada de instrucciones";
+"pill.input.a11y_user" = "Tu instrucción: %@";
 "pill.placeholder.idle" = "Pregunta o da una instrucción…";
+"pill.placeholder.user" = "Tú: %@";
 "pill.placeholder.listening" = "Escuchando…";
 "pill.placeholder.steer" = "Orienta esta tarea…";
 "pill.placeholder.sending" = "Enviando…";
@@ -11,6 +13,8 @@
 "pill.mic.a11y_label" = "Escucha continua";
 "pill.mic.a11y_off" = "desactivada";
 "pill.mic.a11y_listening" = "activada, escuchando";
+"pill.mic.a11y_continuous" = "activada, escucha continua";
+"pill.mic.a11y_muted" = "silenciada, haz clic para activar";
 "pill.mic.a11y_speech" = "activada, voz detectada";
 
 /* HUD Pill: Voice Lock live listening. Shown while the microphone is on. */
@@ -23,6 +27,9 @@
 "card.a11y_label" = "Respuesta del asistente";
 "card.a11y_speaking" = "Hablando";
 "card.status.sending" = "Enviando instrucción…";
+"card.status.thinking" = "Pensando…";
+"card.status.steering" = "Actualizando…";
+"card.status.full_answer" = "Abre Local Operator para leer la respuesta completa.";
 "card.status.paused" = "En pausa. Escribe una nueva instrucción para reanudar.";
 "card.error.send_failed" = "No se pudo enviar la instrucción. Edítala y pulsa Intro para reintentar.";
 

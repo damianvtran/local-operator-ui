@@ -1,7 +1,9 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import Testing
 @testable import ComputerCore
+@testable import LocalOperatorComputer
 
 // MARK: - Mock Handler Recording Side Effects for HTTP Server Tests
 
@@ -3224,6 +3226,133 @@ struct ComputerCoreTests {
         #expect(VoiceLockHUDCopy.endedKey(forCode: "live_unavailable") == "voice_lock.ended.unavailable")
         #expect(VoiceLockHUDCopy.endedCardPersists(forCode: "superseded") == false, "A handoff is a note, not a pinned error")
         #expect(VoiceLockHUDCopy.endedCardPersists(forCode: "insufficient_credits") == true)
+    }
+
+    @Test("Wave B: streaming HUDDisplayParams, VoiceCueParams.user_text, mute/unmute events, and barge-in while thinking")
+    func waveBProtocolAndSteeringBargeIn() throws {
+        // 1. HUDDisplayParams additive announce/persist/streaming decode
+        let streamingJSON = #"{"binding_id":"b1","message_id":"m1","request_id":"r1","text":"Working...","step":"Updating…","state":"streaming","announce":false,"persist":true}"#
+        let decodedHUD = try JSONDecoder().decode(HUDDisplayParams.self, from: Data(streamingJSON.utf8))
+        #expect(decodedHUD.state == "streaming")
+        #expect(decodedHUD.announce == false)
+        #expect(decodedHUD.persist == true)
+        #expect(decodedHUD.step == "Updating…")
+
+        // 2. VoiceCueParams additive user_text decode alongside cue: "working"
+        let cueJSON = #"{"binding_id":"b1","cue":"working","request_id":"r1","user_text":"Make the header dark blue"}"#
+        let decodedCue = try JSONDecoder().decode(VoiceCueParams.self, from: Data(cueJSON.utf8))
+        #expect(decodedCue.cue == .working)
+        #expect(decodedCue.userText == "Make the header dark blue")
+
+        // 3. DirectEventQueue voice_mute and voice_unmute kinds round-trip cleanly
+        let queue = DirectEventQueue()
+        let muteEv = queue.enqueue(kind: .voiceMute, requestId: "req-m", bindingId: "b1")
+        let unmuteEv = queue.enqueue(kind: .voiceUnmute, requestId: "req-u", bindingId: "b1")
+        #expect(muteEv.kind == .voiceMute)
+        #expect(unmuteEv.kind == .voiceUnmute)
+        let encodedMute = try JSONEncoder().encode(muteEv)
+        #expect(String(decoding: encodedMute, as: UTF8.self).contains(#""kind":"voice_mute""#))
+        let encodedUnmute = try JSONEncoder().encode(unmuteEv)
+        #expect(String(decoding: encodedUnmute, as: UTF8.self).contains(#""kind":"voice_unmute""#))
+
+        // 4. VoiceCaptureCoordinator triggers barge-in during BOTH .thinking (agentBusy) AND .speaking
+        let clock = FakeVoiceCaptureClock()
+        let backend = FakeVoiceCaptureBackend(clock: clock)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: clock)
+        let bargeIns = LockedArrayBox<Int>()
+        coordinator.setCallbacks(
+            onSpeechStateChanged: { _ in },
+            onBargeIn: { bargeIns.append(1) },
+            onUtterance: { _ in }
+        )
+        _ = try coordinator.openVoiceStream(bindingId: "b-live", streamMode: true)
+        coordinator.setAgentBusy(true)
+        #expect(coordinator.applyVerifiedSpeech(bindingId: "b-live", speaking: true) == true)
+        #expect(bargeIns.values().count == 1, "Verified speech during .thinking/agentBusy must trigger non-destructive barge-in")
+        // Repeating verified speech=true while already speaking must not spam duplicate barge-ins.
+        #expect(coordinator.applyVerifiedSpeech(bindingId: "b-live", speaking: true) == true)
+        #expect(bargeIns.values().count == 1)
+        #expect(coordinator.applyVerifiedSpeech(bindingId: "b-live", speaking: false) == true)
+        coordinator.setAgentBusy(false)
+        coordinator.setPlaybackSpeaking(true)
+        #expect(coordinator.applyVerifiedSpeech(bindingId: "b-live", speaking: true) == true)
+        #expect(bargeIns.values().count == 2, "Verified speech during .speaking must also trigger barge-in")
+        coordinator.disable(discardStream: true)
+
+        // 5. HostVoiceToggleRouter accepts terminal ended cue while claim is pending (prevents hung mic)
+        let router = HostVoiceToggleRouter()
+        router.setHostRouting(true)
+        guard case let .requested(pendingId) = router.beginEnable(bindingId: "b-live", nowMs: 1_000) else {
+            Issue.record("Expected host-routed pending request")
+            return
+        }
+        #expect(router.owns(pendingId, bindingId: "b-live", allowEnded: true, allowPending: true) == true)
+        #expect(router.finish(bindingId: "b-live", capture: pendingId, {}) == true)
+        #expect(router.owns(pendingId, bindingId: "b-live", allowEnded: false, allowPending: true) == false)
+
+        // 6. All 8 native Localizable.strings files have 100% key parity (including all 7 new Wave B keys)
+        let resourcesDir = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Resources")
+        let enTable = try #require(
+            NSDictionary(contentsOf: resourcesDir.appendingPathComponent("en.lproj/Localizable.strings")) as? [String: String]
+        )
+        let waveBKeys = [
+            "card.status.thinking",
+            "card.status.steering",
+            "card.status.full_answer",
+            "pill.placeholder.user",
+            "pill.input.a11y_user",
+            "pill.mic.a11y_continuous",
+            "pill.mic.a11y_muted",
+        ]
+        for key in waveBKeys {
+            #expect(enTable[key]?.isEmpty == false, "English missing Wave B key \(key)")
+        }
+        for locale in ["es", "fr", "hi", "ru", "ur", "vi", "zh-Hans"] {
+            let locURL = resourcesDir.appendingPathComponent("\(locale).lproj/Localizable.strings")
+            let locTable = try #require(NSDictionary(contentsOf: locURL) as? [String: String])
+            #expect(Set(locTable.keys) == Set(enTable.keys), "Locale \(locale) key parity mismatch with en")
+        }
+    }
+
+    @Test("Wave B: Compact 40x40 mic geometry, 352pt centered ResponseCard, and PillPresentationMode invariants")
+    @MainActor
+    func waveBCompactMicAndCardGeometry() {
+        let visible = NSRect(x: 0, y: 0, width: 1440, height: 875)
+        let fullFrame = NSRect(x: 544, y: 820, width: 352, height: 40)
+        let compact = PillWindowController.computeCompactMicFrame(from: fullFrame, backingScale: 2.0)
+        #expect(compact.width == 40)
+        #expect(compact.height == 40)
+        #expect(abs(compact.midX - fullFrame.midX) <= 0.5)
+        #expect(compact.origin.y == fullFrame.origin.y)
+
+        // ResponseCard MUST stay 352pt wide centered under 40x40 compact mic (never 40pt wide!)
+        let cardUnderCompact = ResponseCardController.computeCardFrame(
+            pillFrame: compact,
+            visibleFrame: visible,
+            backingScale: 2.0,
+            text: "Done! Updated the timeline.",
+            step: nil,
+            speaking: false
+        )
+        #expect(cardUnderCompact.width == 352)
+        #expect(abs(cardUnderCompact.midX - compact.midX) <= 0.5)
+        #expect(abs((compact.origin.y - cardUnderCompact.maxY) - ResponseCardController.gapBelowPill) <= 0.5)
+
+        // Overflow (>3 lines) triggers localized exit cue and never silently drops text.
+        let longText = String(repeating: "This is a detailed multi-sentence answer designed to exceed three wrapped lines in the 352 point response card. ", count: 3)
+        let overflow = ResponseCardContentView.effectiveStepForDisplay(width: 352, text: longText, step: nil, speaking: false)
+        #expect(overflow.overflowed == true)
+        #expect(overflow.step == L10n.t("card.status.full_answer"))
+
+        // PillPresentationMode starts hidden; agent_tool never shows pill.
+        let controller = PillWindowController()
+        #expect(controller.presentationMode == .hidden)
+        #expect(controller.isVisible == false)
+        controller.setPresentationMode(.compactMic, source: .agentTool, focusField: false)
+        #expect(controller.presentationMode == .hidden)
+        #expect(controller.isVisible == false)
     }
 }
 

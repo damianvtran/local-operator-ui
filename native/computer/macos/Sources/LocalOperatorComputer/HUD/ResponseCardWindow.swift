@@ -85,6 +85,9 @@ public final class ResponseCardContentView: NSView {
         if let forceOpaque {
             self.forceOpaque = forceOpaque
         }
+        // Keep full untruncated answer available in tooltip as well as VoiceOver semantics.
+        let trimmedBody = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.toolTip = trimmedBody.isEmpty ? nil : trimmedBody
         updateAccessibilitySemantics()
         needsDisplay = true
     }
@@ -138,10 +141,40 @@ public final class ResponseCardContentView: NSView {
         onAccessibilityFocusChanged?(focused)
     }
 
+    /// Resolves whether `text` exceeds the 3-line card ceiling and, when no explicit `step` is
+    /// already present, supplies the localized overflow exit cue (`"Open Local Operator to read the full answer."`).
+    public static func effectiveStepForDisplay(
+        width: CGFloat,
+        text: String,
+        step: String?,
+        speaking: Bool
+    ) -> (step: String?, overflowed: Bool) {
+        let trimmedBody = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedStep = step?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !trimmedStep.isEmpty {
+            return (trimmedStep, false)
+        }
+        guard !trimmedBody.isEmpty else {
+            return (nil, false)
+        }
+        let iconReserve: CGFloat = speaking ? 22 : 0
+        let availableWidth = max(40, width - horizontalInset * 2 - iconReserve)
+        let unclamped = countUnclampedWrappedLines(
+            text: trimmedBody,
+            width: availableWidth,
+            font: NSFont.systemFont(ofSize: 14, weight: .regular)
+        )
+        if unclamped > 3 {
+            return (L10n.t("card.status.full_answer"), true)
+        }
+        return (nil, false)
+    }
+
     /// Computes exact card height matching Native UX Spec §2:
     /// - 1 / 2 / 3 body lines (no step): `44 / 64 / 84`
     /// - Step only (no body): `40`
     /// - Body (1–2 lines) + 4pt gap + step (16pt): `64` or `84`
+    /// - Overflow (>3 body lines, no explicit step): 2 body lines + 4pt gap + overflow exit cue (`84`)
     public static func computeHeight(
         width: CGFloat,
         text: String,
@@ -149,7 +182,8 @@ public final class ResponseCardContentView: NSView {
         speaking: Bool
     ) -> CGFloat {
         let trimmedBody = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedStep = step?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let resolved = effectiveStepForDisplay(width: width, text: text, step: step, speaking: speaking)
+        let trimmedStep = resolved.step ?? ""
         let hasStep = !trimmedStep.isEmpty
 
         if trimmedBody.isEmpty && hasStep {
@@ -220,7 +254,13 @@ public final class ResponseCardContentView: NSView {
 
         // 3. Draw text (opaque #FFFFFF, 14pt regular / 20pt line height, leading aligned).
         let trimmedBody = bodyText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedStep = stepText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let resolved = Self.effectiveStepForDisplay(
+            width: bounds.width,
+            text: trimmedBody,
+            step: stepText,
+            speaking: isSpeaking
+        )
+        let trimmedStep = resolved.step ?? ""
         let hasStep = !trimmedStep.isEmpty
 
         var yCursor = Self.verticalInset
@@ -269,7 +309,7 @@ public final class ResponseCardContentView: NSView {
             // cleanly and ONLY the last line ellipsizes if it overflows.
             style.lineBreakMode = .byWordWrapping
             style.baseWritingDirection = isRTL ? .rightToLeft : .natural
-            style.alignment = .natural
+            style.alignment = isRTL ? .right : .left
 
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: NSFont.systemFont(ofSize: 14, weight: .regular),
@@ -302,7 +342,7 @@ public final class ResponseCardContentView: NSView {
             stepStyle.maximumLineHeight = Self.stepLineHeight
             stepStyle.lineBreakMode = .byTruncatingTail
             stepStyle.baseWritingDirection = isRTL ? .rightToLeft : .natural
-            stepStyle.alignment = .natural
+            stepStyle.alignment = isRTL ? .right : .left
 
             let stepAttrs: [NSAttributedString.Key: Any] = [
                 .font: NSFont.systemFont(ofSize: 12, weight: .medium),
@@ -318,11 +358,10 @@ public final class ResponseCardContentView: NSView {
         }
     }
 
-    private static func countWrappedLines(
+    public static func countUnclampedWrappedLines(
         text: String,
         width: CGFloat,
-        font: NSFont,
-        maxLines: Int
+        font: NSFont
     ) -> Int {
         guard !text.isEmpty else { return 0 }
         let style = NSMutableParagraphStyle()
@@ -334,12 +373,22 @@ public final class ResponseCardContentView: NSView {
             .paragraphStyle: style,
         ]
         let rect = (text as NSString).boundingRect(
-            with: NSSize(width: width, height: CGFloat(maxLines) * bodyLineHeight + 2),
+            with: NSSize(width: width, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
             attributes: attrs
         )
-        let count = Int(ceil(rect.height / bodyLineHeight))
-        return max(1, min(maxLines, count))
+        return max(1, Int(ceil(rect.height / bodyLineHeight)))
+    }
+
+    private static func countWrappedLines(
+        text: String,
+        width: CGFloat,
+        font: NSFont,
+        maxLines: Int
+    ) -> Int {
+        guard !text.isEmpty else { return 0 }
+        let unclamped = countUnclampedWrappedLines(text: text, width: width, font: font)
+        return max(1, min(maxLines, unclamped))
     }
 }
 
@@ -376,13 +425,17 @@ public final class ResponseCardController {
 
     /// Displays or updates the Direct Response Card ONLY for `source == .directUI`.
     /// Any `agent_tool` call returns immediately with ZERO windows created and ZERO focus changes.
+    ///
+    /// - Parameter announce: When `false` (streaming deltas, `"Thinking…"`), VoiceOver does not
+    ///   re-announce every incremental chunk; the final answer posts one clean announcement.
     public func display(
         source: InvocationSource,
         pillFrame: NSRect,
         text: String,
         step: String? = nil,
         speaking: Bool = false,
-        persist: Bool = false
+        persist: Bool = false,
+        announce: Bool = true
     ) {
         guard source == .directUI else { return }
 
@@ -396,6 +449,13 @@ public final class ResponseCardController {
             step: step,
             speaking: speaking
         )
+        let resolvedStep = ResponseCardContentView.effectiveStepForDisplay(
+            width: cardFrame.width,
+            text: text,
+            step: step,
+            speaking: speaking
+        )
+        let effectivePersist = persist || resolvedStep.overflowed
 
         if panel == nil {
             let p = ResponseCardPanel(contentRect: cardFrame)
@@ -411,16 +471,19 @@ public final class ResponseCardController {
             p.contentView = cv
             panel = p
             contentView = cv
-        } else {
+        } else if panel?.frame != cardFrame {
+            // Skip redundant WindowServer `setFrame` during in-place streaming updates of identical size.
             panel?.setFrame(cardFrame, display: true)
         }
 
-        contentView?.configure(text: text, step: step, speaking: speaking)
+        contentView?.configure(text: text, step: resolvedStep.step, speaking: speaking)
         // Non-key, non-main: NEVER steal focus on progress or completion!
-        panel?.orderFrontRegardless()
+        if panel?.isVisible != true {
+            panel?.orderFrontRegardless()
+        }
 
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty, let cv = contentView {
+        if announce, !trimmed.isEmpty, let cv = contentView {
             NSAccessibility.post(
                 element: cv,
                 notification: .announcementRequested,
@@ -433,13 +496,14 @@ public final class ResponseCardController {
 
         dismissTimer?.invalidate()
         dismissTimer = nil
-        pendingAutoDismiss = !persist && !speaking && (step?.isEmpty ?? true)
+        pendingAutoDismiss = !effectivePersist && !speaking && (resolvedStep.step?.isEmpty ?? true)
         if pendingAutoDismiss && !isDismissSuspended {
             scheduleDismissTimer()
         }
     }
 
-    /// Repositions a visible card atomically beneath `pillFrame` (e.g. on display/work-area change).
+    /// Repositions a visible card atomically beneath `pillFrame` (e.g. on display/work-area change
+    /// or collapsing between `.full` 352×40 and `.compactMic` 40×40).
     public func reposition(relativeTo pillFrame: NSRect) {
         guard let panel, panel.isVisible else { return }
         let updated = Self.computeCardFrame(
@@ -448,7 +512,9 @@ public final class ResponseCardController {
             step: lastStep,
             speaking: lastSpeaking
         )
-        panel.setFrame(updated, display: true)
+        if panel.frame != updated {
+            panel.setFrame(updated, display: true)
+        }
     }
 
     public func hide(source: InvocationSource) {
@@ -465,24 +531,52 @@ public final class ResponseCardController {
         step: String?,
         speaking: Bool
     ) -> NSRect {
-        let width = pillFrame.width
+        let screen = NSScreen.screens.first(where: { $0.frame.intersects(pillFrame) }) ?? NSScreen.main
+        let visibleFrame = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let scale = max(1.0, screen?.backingScaleFactor ?? 2.0)
+        return computeCardFrame(
+            pillFrame: pillFrame,
+            visibleFrame: visibleFrame,
+            backingScale: scale,
+            text: text,
+            step: step,
+            speaking: speaking
+        )
+    }
+
+    /// Pure geometry helper computing the Response Card frame centered 8 pt below EITHER the full
+    /// `352×40` pill OR the `40×40` compact mic pill. Never collapses to `pillFrame.width`!
+    public static func computeCardFrame(
+        pillFrame: NSRect,
+        visibleFrame: NSRect,
+        backingScale: CGFloat,
+        text: String,
+        step: String?,
+        speaking: Bool
+    ) -> NSRect {
+        let width = min(PillWindowController.nominalWidth, max(200, visibleFrame.width - 24))
         let height = ResponseCardContentView.computeHeight(
             width: width,
             text: text,
             step: step,
             speaking: speaking
         )
+        let scale = max(1.0, backingScale)
+        let rawX = pillFrame.midX - (width / 2.0)
+        let minX = visibleFrame.minX + 12
+        let maxX = max(minX, visibleFrame.maxX - 12 - width)
+        let clampedX = min(max(rawX, minX), maxX)
+        let alignedX = round(clampedX * scale) / scale
+
         var cardY = pillFrame.origin.y - Self.gapBelowPill - height
-        // Keep card inside the visible work area of the screen containing the pill.
-        if let screen = NSScreen.screens.first(where: { $0.frame.intersects(pillFrame) }) ?? NSScreen.main {
-            let safeMinY = screen.visibleFrame.minY + 8
-            if cardY < safeMinY {
-                cardY = safeMinY
-            }
+        let safeMinY = visibleFrame.minY + 8
+        if cardY < safeMinY {
+            cardY = safeMinY
         }
+        let alignedY = round(cardY * scale) / scale
         return NSRect(
-            x: pillFrame.origin.x,
-            y: cardY,
+            x: alignedX,
+            y: alignedY,
             width: width,
             height: height
         )

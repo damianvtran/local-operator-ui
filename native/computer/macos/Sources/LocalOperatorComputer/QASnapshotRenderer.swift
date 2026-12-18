@@ -338,6 +338,133 @@ public final class QASnapshotRenderer {
             ))
         }
 
+        // 10. Wave B: 40×40 Compact Mic (listening & muted, dark/light), Compact Mic + 352 pt Centered Card,
+        //     Streaming card, Thinking card, Finalized "You: …" user line, Overflow cue, and Localized RTL/CJK/Cyrillic/Indic frames.
+        for variant in liveAppearances {
+            artifacts.append(try renderCompactMicSnapshot(
+                to: outputDir,
+                filename: "compact-mic-listening-\(variant.suffix).png",
+                appearance: variant.name,
+                backdrop: variant.backdrop,
+                micState: .listening,
+                description: "40×40 Compact Mic (listening, live accent mic.fill) over \(variant.suffix) backdrop"
+            ))
+            artifacts.append(try renderCompactMicSnapshot(
+                to: outputDir,
+                filename: "compact-mic-muted-\(variant.suffix).png",
+                appearance: variant.name,
+                backdrop: variant.backdrop,
+                micState: .muted,
+                description: "40×40 Compact Mic (1-click muted, calm mic.slash) over \(variant.suffix) backdrop"
+            ))
+            artifacts.append(try renderCompactMicAndCardSnapshot(
+                to: outputDir,
+                filename: "compact-mic-with-card-\(variant.suffix).png",
+                appearance: variant.name,
+                backdrop: variant.backdrop,
+                micState: .muted,
+                cardText: "Updated the timeline color grade and exported the preview clip to Desktop.",
+                cardStep: nil,
+                description: "40×40 Compact Mic (muted) + 8pt gap + full 352pt centered Response Card over \(variant.suffix) backdrop"
+            ))
+        }
+
+        artifacts.append(try renderPillSnapshot(
+            to: outputDir,
+            filename: "pill-user-line-dark.png",
+            appearance: .darkAqua,
+            backdrop: .dark,
+            micState: .listening,
+            taskState: .thinking(step: L10n.t("card.status.thinking")),
+            partialSpeech: nil,
+            draft: nil,
+            finalizedUserLine: "Make the header dark blue instead",
+            description: "Pill showing finalized spoken user line ('You: …') while working (typed drafts still win)"
+        ))
+        artifacts.append(try renderPillAndCardSnapshot(
+            to: outputDir,
+            filename: "response-card-thinking-dark.png",
+            appearance: .darkAqua,
+            backdrop: .dark,
+            micState: .listening,
+            taskState: .thinking(step: L10n.t("card.status.thinking")),
+            cardText: "",
+            cardStep: L10n.t("card.status.thinking"),
+            speaking: false,
+            finalizedUserLine: "Summarize my unread design notes",
+            description: "Pill ('You: …') + 40pt Thinking… step card after 180ms fallback"
+        ))
+        artifacts.append(try renderPillAndCardSnapshot(
+            to: outputDir,
+            filename: "response-card-streaming-dark.png",
+            appearance: .darkAqua,
+            backdrop: .dark,
+            micState: .listening,
+            taskState: .thinking(step: L10n.t("card.status.steering")),
+            cardText: "Switching the header accent to deep navy and re-checking contrast across both light and dark surfaces…",
+            cardStep: L10n.t("card.status.steering"),
+            speaking: false,
+            finalizedUserLine: "Make it dark blue instead",
+            description: "Skydive streaming Response Card with live Updating… steer step (announce=false)"
+        ))
+        artifacts.append(try renderPillAndCardSnapshot(
+            to: outputDir,
+            filename: "response-card-overflow-dark.png",
+            appearance: .darkAqua,
+            backdrop: .dark,
+            micState: .off,
+            taskState: .idle,
+            cardText: "I reviewed all four quarterly spreadsheets, reconciled the December variance across North America and EMEA, updated the executive summary charts on slides four through nine, and flagged two remaining invoice discrepancies for your approval before sending.",
+            cardStep: nil,
+            speaking: false,
+            description: "Overflow Response Card (>3 wrapped lines): 2 body lines + localized 'Open Local Operator to read the full answer.' cue"
+        ))
+
+        let localizedCases: [(locale: String, rtl: Bool, userText: String, cardText: String)] = [
+            (
+                "ur",
+                true,
+                "کل کی میٹنگز چیک کریں",
+                "کل صبح دس بجے ڈیزائن ریویو اور دوپہر دو بجے ٹیم سنک شیڈول ہیں۔"
+            ),
+            (
+                "ru",
+                false,
+                "Проверь расписание на завтра",
+                "Завтра в 10:00 обзор дизайна и в 14:00 синхронизация команды."
+            ),
+            (
+                "hi",
+                false,
+                "कल की मीटिंग्स जाँचें",
+                "कल सुबह 10:00 बजे डिज़ाइन समीक्षा और दोपहर 2:00 बजे टीम सिंक निर्धारित हैं।"
+            ),
+            (
+                "vi",
+                false,
+                "Kiểm tra lịch họp ngày mai",
+                "Ngày mai lúc 10:00 có buổi duyệt thiết kế và 14:00 họp nhóm."
+            ),
+        ]
+        for loc in localizedCases {
+            try L10n.withLocaleOverride(loc.locale) {
+                artifacts.append(try renderPillAndCardSnapshot(
+                    to: outputDir,
+                    filename: "pill-card-localized-\(loc.locale)\(loc.rtl ? "-rtl" : "").png",
+                    appearance: .darkAqua,
+                    backdrop: .dark,
+                    micState: .listening,
+                    taskState: .thinking(step: L10n.t("card.status.thinking")),
+                    cardText: loc.cardText,
+                    cardStep: L10n.t("card.status.thinking"),
+                    speaking: false,
+                    rtl: loc.rtl,
+                    finalizedUserLine: loc.userText,
+                    description: "Localized Pill + Card in locale '\(loc.locale)'\(loc.rtl ? " (RTL)" : "")"
+                ))
+            }
+        }
+
         // Write manifest.json for automated QA inspection.
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -1059,6 +1186,77 @@ public final class QASnapshotRenderer {
             check(text != key && unclampedCardLines(text) <= 3, "Refused code '\(code)' resolves to localized copy within 3 lines (\(key))")
         }
 
+        // 5. Wave B: Compact 40×40 mic geometry, 352 pt ResponseCard width preservation, finalized user line,
+        //    overflow exit cue, and 8-locale parity for all 7 new Wave B keys.
+        let fullSample = NSRect(x: 544, y: 820, width: 352, height: 40)
+        let compactSample = PillWindowController.computeCompactMicFrame(from: fullSample, backingScale: 2.0)
+        check(
+            compactSample.width == 40 && compactSample.height == 40 && abs(compactSample.midX - fullSample.midX) <= 0.5,
+            "Compact mic frame is 40×40 centered at exact midpoint of full pill (\(compactSample))"
+        )
+        let cardUnderCompact = ResponseCardController.computeCardFrame(
+            pillFrame: compactSample,
+            visibleFrame: NSRect(x: 0, y: 0, width: 1440, height: 875),
+            backingScale: 2.0,
+            text: "Done updating your slides.",
+            step: nil,
+            speaking: false
+        )
+        check(
+            cardUnderCompact.width == 352 && abs(cardUnderCompact.midX - compactSample.midX) <= 0.5,
+            "ResponseCard stays full 352pt centered under 40×40 compact mic (got \(cardUnderCompact))"
+        )
+        check(
+            abs((compactSample.origin.y - cardUnderCompact.maxY) - ResponseCardController.gapBelowPill) <= 0.5,
+            "ResponseCard maintains exact 8pt gap below 40×40 compact mic"
+        )
+
+        let compactRow = PillRowView(frame: NSRect(x: 0, y: 0, width: 40, height: 40))
+        compactRow.setCompactMicMode(true)
+        compactRow.update(micState: .muted, taskState: .idle)
+        compactRow.layoutSubtreeIfNeeded()
+        check(
+            compactRow.micButton.frame == NSRect(x: 4, y: 4, width: 32, height: 32)
+                && micValue(compactRow) == L10n.t("pill.mic.a11y_muted"),
+            "Compact mic row positions 32×32 micButton at (4,4) with muted accessibility value"
+        )
+
+        let userLineRow = PillRowView(frame: NSRect(x: 0, y: 0, width: 352, height: 40))
+        userLineRow.setFinalizedUserLine("Export the Q4 report")
+        userLineRow.update(micState: .listening, taskState: .thinking(step: L10n.t("card.status.thinking")))
+        check(
+            placeholder(userLineRow) == L10n.f("pill.placeholder.user", "Export the Q4 report"),
+            "Finalized user line persists across generic update() calls as 'You: …'"
+        )
+        userLineRow.setFinalizedUserLine(nil)
+        check(
+            placeholder(userLineRow) == L10n.t("pill.placeholder.steer"),
+            "Clearing finalized user line restores steer placeholder"
+        )
+
+        let longAnswer = String(repeating: "This answer intentionally spans more than three wrapped lines inside the 352 point response card so overflow detection triggers cleanly. ", count: 3)
+        let overflowCheck = ResponseCardContentView.effectiveStepForDisplay(width: 352, text: longAnswer, step: nil, speaking: false)
+        check(
+            overflowCheck.overflowed && overflowCheck.step == L10n.t("card.status.full_answer"),
+            "Overflowing >3-line answer adds localized 'Open Local Operator to read the full answer.' cue"
+        )
+
+        let waveBKeys = [
+            "card.status.thinking",
+            "card.status.steering",
+            "card.status.full_answer",
+            "pill.placeholder.user",
+            "pill.input.a11y_user",
+            "pill.mic.a11y_continuous",
+            "pill.mic.a11y_muted",
+        ]
+        for locale in ["en", "es", "fr", "hi", "ru", "ur", "vi", "zh-Hans"] {
+            for key in waveBKeys {
+                let val = L10n.t(key, localeIdentifier: locale)
+                check(val != key && !val.isEmpty, "Locale '\(locale)' defines '\(key)'")
+            }
+        }
+
         return failures.isEmpty
     }
 
@@ -1107,6 +1305,7 @@ public final class QASnapshotRenderer {
         draft: String?,
         rtl: Bool = false,
         liveCue: PillLiveCue? = nil,
+        finalizedUserLine: String? = nil,
         description: String
     ) throws -> RenderedArtifact {
         let canvasSize = NSSize(width: 432, height: 120)
@@ -1123,10 +1322,99 @@ public final class QASnapshotRenderer {
             if let draft {
                 row.inputField.stringValue = draft
             }
+            row.setFinalizedUserLine(finalizedUserLine)
             row.update(micState: micState, taskState: taskState, partialSpeech: partialSpeech, liveCue: liveCue)
             row.layoutSubtreeIfNeeded()
             cardBg.addSubview(row)
             container.addSubview(cardBg)
+        }
+
+        try png.write(to: dir.appendingPathComponent(filename), options: .atomic)
+        return RenderedArtifact(
+            filename: filename,
+            logicalWidth: Int(canvasSize.width),
+            logicalHeight: Int(canvasSize.height),
+            pixelWidth: Int(canvasSize.width) * 2,
+            pixelHeight: Int(canvasSize.height) * 2,
+            scale: 2,
+            description: description
+        )
+    }
+
+    private static func renderCompactMicSnapshot(
+        to dir: URL,
+        filename: String,
+        appearance name: NSAppearance.Name,
+        backdrop: BackdropStyle,
+        micState: MicCaptureState,
+        description: String
+    ) throws -> RenderedArtifact {
+        let canvasSize = NSSize(width: 160, height: 120)
+        let appearance = NSAppearance(named: name) ?? NSAppearance(named: .darkAqua)!
+        let pillRect = NSRect(x: 60, y: 40, width: 40, height: 40)
+
+        let png = try renderCanvas(size: canvasSize, scale: 2, appearance: appearance, backdrop: backdrop) { container in
+            let surface = makeSurfaceContainer(frame: pillRect, cornerRadius: 20, appearance: appearance)
+            let row = PillRowView(frame: NSRect(origin: .zero, size: pillRect.size))
+            row.appearance = appearance
+            row.setCompactMicMode(true)
+            row.update(micState: micState, taskState: .idle)
+            row.layoutSubtreeIfNeeded()
+            surface.addSubview(row)
+            container.addSubview(surface)
+        }
+
+        try png.write(to: dir.appendingPathComponent(filename), options: .atomic)
+        return RenderedArtifact(
+            filename: filename,
+            logicalWidth: Int(canvasSize.width),
+            logicalHeight: Int(canvasSize.height),
+            pixelWidth: Int(canvasSize.width) * 2,
+            pixelHeight: Int(canvasSize.height) * 2,
+            scale: 2,
+            description: description
+        )
+    }
+
+    private static func renderCompactMicAndCardSnapshot(
+        to dir: URL,
+        filename: String,
+        appearance name: NSAppearance.Name,
+        backdrop: BackdropStyle,
+        micState: MicCaptureState,
+        cardText: String,
+        cardStep: String?,
+        description: String
+    ) throws -> RenderedArtifact {
+        let cardHeight = ResponseCardContentView.computeHeight(
+            width: 352,
+            text: cardText,
+            step: cardStep,
+            speaking: false
+        )
+        let canvasHeight = 40 + 40 + 8 + cardHeight + 40
+        let canvasSize = NSSize(width: 432, height: canvasHeight)
+        let appearance = NSAppearance(named: name) ?? NSAppearance(named: .darkAqua)!
+
+        // Flipped canvas: 40×40 compact mic centered horizontally at x=(432-40)/2=196, y=40;
+        // 8pt gap; full 352pt card centered at x=40, y=88.
+        let compactRect = NSRect(x: 196, y: 40, width: 40, height: 40)
+        let cardRect = NSRect(x: 40, y: 40 + 40 + 8, width: 352, height: cardHeight)
+
+        let png = try renderCanvas(size: canvasSize, scale: 2, appearance: appearance, backdrop: backdrop) { container in
+            let surface = makeSurfaceContainer(frame: compactRect, cornerRadius: 20, appearance: appearance)
+            let row = PillRowView(frame: NSRect(origin: .zero, size: compactRect.size))
+            row.appearance = appearance
+            row.setCompactMicMode(true)
+            row.update(micState: micState, taskState: .idle)
+            row.layoutSubtreeIfNeeded()
+            surface.addSubview(row)
+            container.addSubview(surface)
+
+            let cardView = ResponseCardContentView(frame: cardRect, forceOpaque: false)
+            cardView.appearance = appearance
+            cardView.configure(text: cardText, step: cardStep, speaking: false, forceOpaque: false)
+            container.addSubview(cardView)
         }
 
         try png.write(to: dir.appendingPathComponent(filename), options: .atomic)
@@ -1151,6 +1439,8 @@ public final class QASnapshotRenderer {
         cardText: String,
         cardStep: String?,
         speaking: Bool,
+        rtl: Bool = false,
+        finalizedUserLine: String? = nil,
         description: String
     ) throws -> RenderedArtifact {
         let cardHeight = ResponseCardContentView.computeHeight(
@@ -1171,6 +1461,10 @@ public final class QASnapshotRenderer {
             let pillSurface = makeSurfaceContainer(frame: pillRect, cornerRadius: 20, appearance: appearance)
             let row = PillRowView(frame: NSRect(origin: .zero, size: pillRect.size))
             row.appearance = appearance
+            if rtl {
+                row.userInterfaceLayoutDirection = .rightToLeft
+            }
+            row.setFinalizedUserLine(finalizedUserLine)
             row.update(micState: micState, taskState: taskState, partialSpeech: nil)
             row.layoutSubtreeIfNeeded()
             pillSurface.addSubview(row)
@@ -1178,6 +1472,9 @@ public final class QASnapshotRenderer {
 
             let cardView = ResponseCardContentView(frame: cardRect, forceOpaque: false)
             cardView.appearance = appearance
+            if rtl {
+                cardView.userInterfaceLayoutDirection = .rightToLeft
+            }
             cardView.configure(text: cardText, step: cardStep, speaking: speaking, forceOpaque: false)
             container.addSubview(cardView)
         }

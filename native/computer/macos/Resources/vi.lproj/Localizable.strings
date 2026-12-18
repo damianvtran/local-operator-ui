@@ -2,7 +2,9 @@
 
 /* HUD Pill */
 "pill.input.a11y_label" = "Ô nhập chỉ dẫn";
+"pill.input.a11y_user" = "Chỉ dẫn của bạn: %@";
 "pill.placeholder.idle" = "Hỏi hoặc nhập chỉ dẫn…";
+"pill.placeholder.user" = "Bạn: %@";
 "pill.placeholder.listening" = "Đang nghe…";
 "pill.placeholder.steer" = "Điều hướng tác vụ này…";
 "pill.placeholder.sending" = "Đang gửi…";
@@ -11,6 +13,8 @@
 "pill.mic.a11y_label" = "Nghe liên tục";
 "pill.mic.a11y_off" = "tắt";
 "pill.mic.a11y_listening" = "bật, đang nghe";
+"pill.mic.a11y_continuous" = "bật, nghe liên tục";
+"pill.mic.a11y_muted" = "đã tắt tiếng, nhấp để bật lại";
 "pill.mic.a11y_speech" = "bật, phát hiện giọng nói";
 
 /* HUD Pill: Voice Lock live listening. Shown while the microphone is on. */
@@ -23,6 +27,9 @@
 "card.a11y_label" = "Phản hồi của trợ lý";
 "card.a11y_speaking" = "Đang nói";
 "card.status.sending" = "Đang gửi chỉ dẫn…";
+"card.status.thinking" = "Đang suy nghĩ…";
+"card.status.steering" = "Đang cập nhật…";
+"card.status.full_answer" = "Mở Local Operator để đọc toàn bộ câu trả lời.";
 "card.status.paused" = "Đã tạm dừng. Nhập chỉ dẫn mới để tiếp tục.";
 "card.error.send_failed" = "Không thể gửi chỉ dẫn. Sửa rồi nhấn Enter để thử lại.";
 

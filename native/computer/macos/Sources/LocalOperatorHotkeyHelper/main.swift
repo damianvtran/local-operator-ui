@@ -17,9 +17,9 @@ final class HotkeyHelperDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installEventHandler()
-        // Register default ⌥Space on startup unless overridden by configure notification.
-        _ = register(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey))
-
+        // Do NOT unconditionally register ⌥Space at startup: `LocalOperatorComputer` owns global
+        // Carbon hotkey registration directly and does not observe `summonNotification`. Only
+        // register a chord if explicitly activated via `configureNotification` (`enabled: true`).
         DistributedNotificationCenter.default().addObserver(
             self,
             selector: #selector(handleConfigure(_:)),

@@ -2,7 +2,9 @@
 
 /* HUD Pill */
 "pill.input.a11y_label" = "指令输入";
+"pill.input.a11y_user" = "你的指令：%@";
 "pill.placeholder.idle" = "提问或下达指令……";
+"pill.placeholder.user" = "你：%@";
 "pill.placeholder.listening" = "正在聆听……";
 "pill.placeholder.steer" = "引导当前任务……";
 "pill.placeholder.sending" = "正在发送……";
@@ -11,6 +13,8 @@
 "pill.mic.a11y_label" = "持续聆听";
 "pill.mic.a11y_off" = "已关闭";
 "pill.mic.a11y_listening" = "已开启，正在聆听";
+"pill.mic.a11y_continuous" = "已开启，持续聆听";
+"pill.mic.a11y_muted" = "已静音，点击取消静音";
 "pill.mic.a11y_speech" = "已开启，检测到语音";
 
 /* HUD Pill: Voice Lock live listening. Shown while the microphone is on. */
@@ -23,6 +27,9 @@
 "card.a11y_label" = "助手回复";
 "card.a11y_speaking" = "正在说话";
 "card.status.sending" = "正在发送指令……";
+"card.status.thinking" = "正在思考……";
+"card.status.steering" = "正在更新……";
+"card.status.full_answer" = "打开 Local Operator 查看完整回复。";
 "card.status.paused" = "已暂停。输入新指令即可继续。";
 "card.error.send_failed" = "无法发送指令。修改后按Enter重试。";
 
