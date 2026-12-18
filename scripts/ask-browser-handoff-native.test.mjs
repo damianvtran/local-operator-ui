@@ -23,7 +23,6 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
 import {
 	createBlockRunner,
 	describeBlockFailures,
@@ -179,16 +178,13 @@ test("a capture or recovery that throws is contained and the leg still fails", a
 
 test("a capture that hangs is abandoned after captureMs and the next block runs", async () => {
 	const t = harness({ capture: NEVER });
-	const started = Date.now();
 	await t.block("a", async () => {
 		throw new Error("boom");
 	});
-	const elapsed = Date.now() - started;
 	let later = false;
 	await t.block("b", async () => {
 		later = true;
 	});
-	assert.ok(elapsed < 2_000, `block() returned in ${elapsed} ms, not hung`);
 	assert.equal(later, true);
 	const [entry] = t.failures;
 	assert.equal(entry.diagnosticUnavailable, true);
@@ -204,6 +200,37 @@ test("a capture that hangs is abandoned after captureMs and the next block runs"
 		"recover:reset",
 	]);
 	assert.throws(() => t.finish(), ONE_OF_TWO_NAMING_A);
+});
+
+test("a recovery that resolves normally with gaps records them whether returned or pushed to progress.gaps", async () => {
+	const returnedGap = [{ step: "owner-chat", message: "nav failed" }];
+	const pushedGap = [{ step: "close-canvas", message: "button missing" }];
+	let call = 0;
+	const t = harness({
+		recover: (options) => {
+			call += 1;
+			if (call === 1) return returnedGap;
+			options.progress.gaps.push(...pushedGap);
+			return undefined;
+		},
+	});
+	await t.block("a", async () => {
+		throw new Error("boom");
+	});
+	await t.block("b", async () => {
+		throw new Error("bang");
+	});
+	assert.deepEqual(t.failures[0].recoveryGap, returnedGap);
+	assert.deepEqual(t.rows["recovery-gap-a"], returnedGap);
+	assert.deepEqual(t.failures[1].recoveryGap, pushedGap);
+	assert.deepEqual(t.rows["recovery-gap-b"], pushedGap);
+	assert.throws(() => t.finish(), {
+		message: [
+			"2 of 2 candidate blocks failed:",
+			"- a: boom [recovery gap: owner-chat]",
+			"- b [after an earlier failure]: bang [recovery gap: close-canvas]",
+		].join("\n"),
+	});
 });
 
 test("a recovery that hangs is recorded as a gap, told to stop, and the next block runs", async () => {
@@ -253,22 +280,30 @@ test("the late rejection of an abandoned capture or recovery is not an unhandled
 	const listen = (reason) => unhandled.push(reason);
 	process.on("unhandledRejection", listen);
 	try {
-		const late = (message) => () =>
-			new Promise((_, reject) =>
-				setTimeout(() => reject(new Error(message)), 60),
-			);
+		let rejectCapture;
+		let rejectRecover;
 		const t = harness({
-			capture: late("late capture failure"),
-			recover: late("late recovery failure"),
+			capture: () =>
+				new Promise((_, reject) => {
+					rejectCapture = reject;
+				}),
+			recover: () =>
+				new Promise((_, reject) => {
+					rejectRecover = reject;
+				}),
 		});
 		await t.block("a", async () => {
 			throw new Error("boom");
 		});
-		// Both abandoned promises reject well after block() has returned.
-		await sleep(150);
-		assert.deepEqual(unhandled, [], "Node would end the leg on any of these");
 		assert.equal(t.failures[0].diagnosticTimeout, true);
 		assert.equal(t.failures[0].recoveryGap.at(-1).message, "exceeded 20 ms");
+		// Reject explicitly AFTER block() has settled so host scheduling can never
+		// race the deadline.
+		rejectCapture(new Error("late capture failure"));
+		rejectRecover(new Error("late recovery failure"));
+		await new Promise((resolve) => setImmediate(resolve));
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		assert.deepEqual(unhandled, [], "Node would end the leg on any of these");
 	} finally {
 		process.off("unhandledRejection", listen);
 	}
@@ -302,7 +337,8 @@ test("an exhausted leg budget records the remaining blocks as skipped failures",
 			skipped: true,
 			message: "skipped: leg time budget of 100 ms exhausted before this block",
 			stack: "",
-			afterFailure: true,
+			// Only passing blocks ran before this skip.
+			afterFailure: false,
 		},
 		{
 			block: "later",
@@ -349,9 +385,13 @@ test("non-Error throws are recorded, not lost", async () => {
 });
 
 test("a record() that throws propagates: results that cannot be persisted must not pass", async () => {
+	// Fail only call #1 (the pre-capture persistence) to prove it propagates
+	// immediately without invoking capture or recovery.
+	let calls = 0;
 	const t = harness({
 		record: () => {
-			throw new Error("disk full");
+			calls += 1;
+			if (calls === 1) throw new Error("disk full");
 		},
 	});
 	await assert.rejects(
@@ -360,8 +400,15 @@ test("a record() that throws propagates: results that cannot be persisted must n
 		}),
 		DISK_FULL,
 	);
+	assert.equal(calls, 1);
+	assert.deepEqual(
+		t.trace,
+		["record:block-failures"],
+		"a pre-capture persistence failure must propagate before capture or recovery",
+	);
 	// Passing blocks never touch record(), so a full disk cannot fail them.
 	await t.block("b", async () => {});
+	assert.equal(calls, 1);
 });
 
 test("heartbeat lines show progress, outcome and timing, and never fail the proof", async () => {

@@ -166,6 +166,8 @@ const os = (body) =>
  * heartbeat per block so the Actions log shows progress even if the artifacts
  * are lost. The three limits are injectable so a unit test can use milliseconds
  * (the defaults are the operator's chosen budget, not a measured distribution). */
+const DEFAULT_CAPTURE_DEADLINE_MS = 45_000;
+
 export function createBlockRunner({
 	capture,
 	recover,
@@ -175,7 +177,7 @@ export function createBlockRunner({
 	now = Date.now,
 }) {
 	const {
-		captureMs = 45_000,
+		captureMs = DEFAULT_CAPTURE_DEADLINE_MS,
 		recoverMs = 90_000,
 		legMs = 30 * 60_000,
 	} = deadlines;
@@ -198,7 +200,7 @@ export function createBlockRunner({
 				skipped: true,
 				message: `skipped: leg time budget of ${legMs} ms exhausted before this block`,
 				stack: "",
-				afterFailure: true,
+				afterFailure: failures.length > 0,
 			});
 			say(`block ${name} skipped: leg time budget of ${legMs} ms exhausted`);
 			record("block-failures", failures);
@@ -625,12 +627,23 @@ async function runLeg(config) {
 		try {
 			await scene.run(leg);
 		} catch (error) {
-			// One last owner frame, not a retry. Keep the original failing gate
-			// even if the renderer itself is no longer available for diagnosis.
+			// One last owner frame, not a retry. Bound it just like a per-block
+			// capture so a renderer left wedged or minimized at leg exit cannot
+			// stall until the 55 minute workflow cap and lose measurements.json.
+			// Keep the original failing gate even if diagnosis fails or times out.
 			try {
-				await scene.captureFailure();
-			} catch {
+				await withDeadline(
+					scene.captureFailure(),
+					DEFAULT_CAPTURE_DEADLINE_MS,
+					"final diagnostic capture",
+				);
+			} catch (captureError) {
 				measurements.diagnosticUnavailable = true;
+				if (Number.isFinite(captureError?.deadlineMs)) {
+					measurements.rows["final-diagnostic-timeout"] = {
+						message: String(captureError.message),
+					};
+				}
 			}
 			throw error;
 		}
@@ -2294,10 +2307,12 @@ async function driveCandidate({ A, B, setup }) {
 		if (hidden.minimized)
 			await attempt("restore-window", async () => {
 				await restoreOwner();
+				if (progress?.cancelled) return;
 				await until(
 					async () => (await see()).foreground && (await dom()).hasFocus,
 					"foreground restoration not observed",
 				);
+				if (progress?.cancelled) return;
 				hidden.minimized = false;
 			});
 		// A released begin can still attach its view and open the Canvas; let main
@@ -2322,7 +2337,9 @@ async function driveCandidate({ A, B, setup }) {
 		);
 		await attempt("close-canvas", async () => {
 			if (!(await painted(canvasClose))) return;
+			if (progress?.cancelled) return;
 			await click(canvasClose);
+			if (progress?.cancelled) return;
 			await until(
 				async () => !(await dom()).canvas,
 				"recovery could not close the Canvas",
