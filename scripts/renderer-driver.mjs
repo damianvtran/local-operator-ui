@@ -3049,6 +3049,33 @@ async function clickAt(cdp, selector) {
 }
 
 /**
+ * Open the chat sidebar's filter field the way the app now offers it: a
+ * printable key pressed on a focused row (type-to-filter). The band carries no
+ * search button, so there is nothing to click. The key's character is left in
+ * the field; callers that type a query select the field first, so the insert
+ * replaces it.
+ */
+async function openSidebarFilter(cdp) {
+	const focused = await cdp.evaluate(
+		`(() => { const row = document.querySelector("[data-session-row] [data-chat-row]") ?? document.querySelector("[data-chat-row]"); if (row === null) return false; row.focus(); return document.activeElement === row; })()`,
+	);
+	if (focused !== true) throw new Error("no chat row to open the filter from");
+	await cdp.send("Input.dispatchKeyEvent", {
+		type: "keyDown",
+		key: "a",
+		code: "KeyA",
+		text: "a",
+		windowsVirtualKeyCode: 65,
+	});
+	await cdp.send("Input.dispatchKeyEvent", {
+		type: "keyUp",
+		key: "a",
+		code: "KeyA",
+		windowsVirtualKeyCode: 65,
+	});
+}
+
+/**
  * `session-archive`: the sidebar and the header as the archive feature leaves them.
  *
  * ## What this scene is for
@@ -4128,15 +4155,14 @@ async function sceneSessionArchive(cdp) {
 			controlPresent === false,
 			`[data-session-archive] ${controlPresent ? "matched a control" : "matched nothing"}`,
 		);
-		await clickAt(cdp, '[aria-label="Search chats and agents"]');
+		await openSidebarFilter(cdp);
 		/*
 		 * THE QUERY IS TYPED INTO A FIELD THAT HAS TO EXIST FIRST, and this step used
 		 * to assume one: `Input.insertText` delivers to whatever holds focus when it
 		 * arrives, the search field is drawn by the click's own state change, and on
 		 * this host the insert lands first often enough that the withdrawn run was
 		 * measuring a search that was never narrowed. Waited for by the field's own
-		 * role and label (the trigger and the field share the aria-label; only the
-		 * field is an `input`), then focused rather than assumed.
+		 * role and label, then focused rather than assumed.
 		 */
 		await waitForCondition(
 			cdp,
@@ -4144,7 +4170,7 @@ async function sceneSessionArchive(cdp) {
 			10_000,
 		);
 		await cdp.evaluate(
-			`document.querySelector('input[aria-label="Search chats and agents"]').focus()`,
+			`(() => { const field = document.querySelector('input[aria-label="Search chats and agents"]'); field.focus(); field.select(); })()`,
 		);
 		await cdp.send("Input.insertText", { text: "notes" });
 		await wait(600);
@@ -4311,7 +4337,7 @@ async function sceneSessionArchive(cdp) {
 	 * nothing, then matches a box) rather than left to the reader's eye.
 	 */
 	await parkPointer(cdp);
-	await clickAt(cdp, '[aria-label="Search chats and agents"]');
+	await openSidebarFilter(cdp);
 	/* Same wait, same reason as the withdrawn run above: the field is a state change
 	   away from the click, and a query typed into nothing leaves the panel at rest -
 	   which is what made this scene's "not in the list while off" check pass
@@ -4323,7 +4349,7 @@ async function sceneSessionArchive(cdp) {
 		10_000,
 	);
 	await cdp.evaluate(
-		`document.querySelector('input[aria-label="Search chats and agents"]').focus()`,
+		`(() => { const field = document.querySelector('input[aria-label="Search chats and agents"]'); field.focus(); field.select(); })()`,
 	);
 	await cdp.send("Input.insertText", { text: "notes" });
 	await wait(600);
@@ -17550,12 +17576,12 @@ async function scenePinnedReorder(cdp) {
 		 */
 		/*
 		 * THE PANEL'S OWN DOOR FIRST: the field is drawn only while the list is filtering
-		 * (`filterShown`), and the control the reader presses to open it carries the same
-		 * accessible name - which is why the CLICK is what raises the field and why the
-		 * wait below is for the input to EXIST rather than for it to become focusable
-		 * (the `pins-search` scene's own sequence, followed here step for step).
+		 * (`filterShown`), and a printable key on a focused row is what raises it
+		 * (type-to-filter; the band has no search button) - which is why the wait below
+		 * is for the field to EXIST rather than for it to become focusable (the
+		 * `pins-search` scene's own sequence, followed here step for step).
 		 */
-		await clickAt(cdp, '[aria-label="Search chats and agents"]');
+		await openSidebarFilter(cdp);
 		const fieldThere = await waitForCondition(
 			cdp,
 			`Boolean(document.querySelector('input[aria-label="Search chats and agents"]'))`,
@@ -17570,6 +17596,8 @@ async function scenePinnedReorder(cdp) {
 			const field = document.querySelector('input[aria-label="Search chats and agents"]');
 			if (field === null) return false;
 			field.focus();
+			// The opening key left its character in the field; the query replaces it.
+			field.select();
 			return document.activeElement === field;
 		})()`);
 		check(
@@ -26469,12 +26497,14 @@ async function scenePlainNewchatLifecycle(cdp) {
 		})()`);
 
 	/*
-	 * THE SEARCH BOX, through the app's own affordances: its button opens the
-	 * field, its clear control empties it, and typing goes through CDP's input
-	 * pipeline (the field is a React-controlled input).
+	 * THE SEARCH BOX, through the app's own affordances: typing a printable key
+	 * on a focused row opens the field (the band has no search button), its clear
+	 * control empties it, and typing goes through CDP's input pipeline (the field
+	 * is a React-controlled input). The opening character stays in the field
+	 * until `setSearchQuery` clears it.
 	 */
 	const openSearch = async () => {
-		await clickAt(cdp, "[data-sidebar-search]");
+		await openSidebarFilter(cdp);
 		const opened = await waitForCondition(
 			cdp,
 			`Boolean(document.querySelector('input[aria-label="Search chats and agents"]'))`,

@@ -946,12 +946,12 @@ test("the file accounts for every hover ground the two panels declare", () => {
 				// TWELVE (the sidebar band and the view popover, 2026-09-25). Four more
 				// row-state steps arrived with the band's create menu and the two cap
 				// controls: `data-sidebar-create-agent` and `data-sidebar-create-team`
-				// (the two rows of the create popover), `data-sidebar-section-more` (the
-				// Agents and Teams lists' cap foot) and `data-sidebar-page-more` (the
-				// chats page's). None of the four can sit inside a current row, and that
-				// is a structural fact rather than a promise: three are rows of a PORTAL
-				// (the popover renders outside this panel's subtree) and the two feet are
-				// siblings of the sections, never descendants of a row. They take the ROW
+				// (the two rows of the create popover, since removed from the band),
+				// `data-sidebar-section-more` (the Agents and Teams lists' cap foot)
+				// and `data-sidebar-page-more` (the chats page's). None of the four can
+				// sit inside a current row, and that is a structural fact rather than a
+				// promise: the two feet are siblings of the sections, never descendants
+				// of a row. They take the ROW
 				// state rather than a ground, which is what this expectation exists to
 				// hold - a foot that answered the pointer with `elevated` would be the
 				// menu ground leaking into the list.
@@ -1009,7 +1009,9 @@ test("the file accounts for every hover ground the two panels declare", () => {
 				// MINUS ONE (design round 7, D1): the legacy Agents/Teams disclosure
 				// heading (`heading()`) is gone - the sidebar draws the shared
 				// `sectionLabel` on every route - and its toggle carried one.
-				"hover:bg-row-hover": 17,
+				// MINUS TWO (toolbar removal): the two rows of the band's create popover
+				// (`data-sidebar-create-agent`, `data-sidebar-create-team`) are gone with it.
+				"hover:bg-row-hover": 15,
 				// `rowCurrent` (1), the ground that beats the step above by merge order.
 				// PLUS ONE: the band's view-options button paints `row-selected` while the
 				// view differs from the default (`viewIsCustom`) - the mode's own

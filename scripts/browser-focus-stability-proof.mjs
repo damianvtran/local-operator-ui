@@ -739,8 +739,10 @@ try {
 	// Use a different REAL input already present in the live sidebar instead of
 	// manufacturing settings data or substituting another composer/palette.
 	await navigate("chat");
-	await focusShell("[data-sidebar-search]");
-	os("key code 49");
+	// The band has no search button: a printable key on a focused row opens the
+	// list's filter (type-to-filter), which is the sidebar's real keyboard door.
+	await focusShell("[data-session-row] [data-chat-row]");
+	os('keystroke "a"');
 	await fieldCase(
 		"sidebar-filter",
 		'input[aria-label="Search chats and agents"]',

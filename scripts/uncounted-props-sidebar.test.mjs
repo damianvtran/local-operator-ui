@@ -11,9 +11,9 @@ import React, { act } from "react";
  * shipped catalogues. They used to be literals (`<Tooltip content="View options">`)
  * that the i18n scanner could not see because it counted four attributes only.
  *
- * WHAT IS MEASURED. The real `ChatSidebar` is mounted in jsdom and each of the four
- * band controls (search, view options, new agent or team, open agent) is focused,
- * which is how a keyboard user opens a Radix tooltip. The tooltip panel's text is
+ * WHAT IS MEASURED. The real `ChatSidebar` is mounted in jsdom and the band's
+ * control (view options) is focused, which is how a keyboard user opens a Radix
+ * tooltip. The tooltip panel's text is
  * compared with the locale's REAL catalogue value, read from
  * `src/i18n/catalogues/<locale>/ui.chat.sidebar.json`, not typed here, so the
  * assertion cannot agree with a wrong key by accident. English is asserted too: the
@@ -419,6 +419,15 @@ async function tooltipFor(lib, selector) {
 		});
 		const control = container.querySelector(selector);
 		assert.ok(control, `${selector} did not render`);
+		// The band holds that one control: Search, New agent or team and Open agent
+		// are not drawn, so a tooltip for one of them cannot be asked for.
+		assert.equal(
+			container.querySelector(
+				"[data-sidebar-search], [data-sidebar-create], [data-sidebar-open-agent]",
+			),
+			null,
+			"a removed band control is drawn again",
+		);
 		await act(async () => {
 			control.focus();
 			control.dispatchEvent(new DOM.window.FocusEvent("focus"));
@@ -435,23 +444,17 @@ async function tooltipFor(lib, selector) {
 	}
 }
 
-/* The four band controls, their stable hooks and the catalogue keys they paint. */
+/* The band's control, its stable hook and the catalogue key it paints. */
 const CONTROLS = [
-	["[data-sidebar-search]", "ui.chat.sidebar.header.search"],
 	["[data-sidebar-view-options]", "ui.chat.sidebar.header.view_options"],
-	["[data-sidebar-create]", "ui.chat.sidebar.header.create"],
-	["[data-sidebar-open-agent]", "ui.chat.sidebar.header.open_agent"],
 ];
 
 /** The English the literals carried before keying; hoisted verbatim from the diff. */
 const ENGLISH = {
-	"ui.chat.sidebar.header.search": "Search chats and agents",
 	"ui.chat.sidebar.header.view_options": "View options",
-	"ui.chat.sidebar.header.create": "New agent or team",
-	"ui.chat.sidebar.header.open_agent": "Open agent\u2026",
 };
 
-test("each band tooltip shows the shipped French catalogue value, not English", async () => {
+test("the band tooltip shows the shipped French catalogue value, not English", async () => {
 	const lib = await load(false);
 	const french = catalogue("fr");
 	for (const [, key] of CONTROLS) {
@@ -472,7 +475,7 @@ test("each band tooltip shows the shipped French catalogue value, not English", 
 	}
 });
 
-test("under English the same four tooltips read the original literals", async () => {
+test("under English the same tooltip reads the original literal", async () => {
 	const lib = await load(false);
 	lib.i18n.setLocale("en");
 	for (const [selector, key] of CONTROLS) {
@@ -488,12 +491,6 @@ test("negative control: reverting one call site to its literal defeats the Frenc
 		const shown = await tooltipFor(lib, "[data-sidebar-view-options]");
 		assert.equal(shown, ENGLISH["ui.chat.sidebar.header.view_options"]);
 		assert.notEqual(shown, french["ui.chat.sidebar.header.view_options"]);
-		// A reverted site must not disturb its neighbours: the other three are
-		// still French, so the failure above is the one site, not the harness.
-		assert.equal(
-			await tooltipFor(lib, "[data-sidebar-search]"),
-			french["ui.chat.sidebar.header.search"],
-		);
 	} finally {
 		lib.i18n.setLocale("en");
 	}
