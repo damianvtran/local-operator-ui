@@ -5934,8 +5934,12 @@ export type MessageParams = {
 	"ui.chat.canonical.notice.failover_draft": undefined;
 	"ui.chat.canonical.notice.interrupted": undefined;
 	"ui.chat.canonical.notice.monitor_attention": undefined;
+	"ui.chat.canonical.notice.out_of_credits": { brand: string };
 	"ui.chat.canonical.notice.quota": undefined;
+	"ui.chat.canonical.notice.rate_limit": undefined;
 	"ui.chat.canonical.notice.stopped_with_error": undefined;
+	"ui.chat.canonical.notice.subscription_limit": undefined;
+	"ui.chat.canonical.notice.subscription_limit_reset": { time: string };
 	"ui.chat.canonical.notice.warning": undefined;
 	"ui.chat.canonical.older_history.conversation_start": undefined;
 	"ui.chat.canonical.older_history.failed.long": undefined;

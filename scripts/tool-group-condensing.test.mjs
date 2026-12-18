@@ -3778,6 +3778,26 @@ test("quota actions require a matching writable pane; errors open once, ordinary
 			raw: text.split("\n")[0],
 		},
 	});
+	const evidencedIncident = entry("incident-evidenced", {
+		kind: "custom",
+		custom_type: "session_incident",
+		details: {
+			text: `[session incident (demo/model-a)] rate-limit: ${text}`,
+			raw: text.split("\n")[0],
+			provider_limit: {
+				version: 1,
+				provider: "demo",
+				model_id: "model-a",
+				brand: "Demo",
+				state: "limit_reached",
+				kind: "subscription",
+				resets_at_ms: null,
+				observed_at_ms: TS,
+				evidence_at_ms: TS,
+				source: "incident",
+			},
+		},
+	});
 	const assistant = (is_error) =>
 		entry("assistant", {
 			kind: "message",
@@ -3815,13 +3835,18 @@ test("quota actions require a matching writable pane; errors open once, ordinary
 			),
 		);
 	const { container, render } = await mountComponent(t, scene(incident));
-	for (const item of [incident, assistant(true)]) {
+	for (const [item, expectedSummary] of [
+		[incident, "Too many requests right now. Try again later."],
+		[evidencedIncident, "Your subscription limit has been reached."],
+		[assistant(true), "Too many requests right now. Try again later."],
+	]) {
 		await render(scene(item));
 		const row = container.querySelector(`[data-record-id="${item.id}"]`);
 		const trigger = row?.querySelector(
 			'[data-calm-receipt] button[aria-expanded="false"]',
 		);
-		assert.ok(trigger?.textContent.includes("provider limit reached"));
+		assert.ok(trigger?.textContent.includes(expectedSummary));
+		assert.ok(!trigger.textContent.includes("provider limit reached"));
 		assert.ok(!trigger.textContent.includes("usage limit"));
 		assert.ok(row.textContent.includes("Retry in 10 minutes."));
 		assert.ok(!row.textContent.includes("HTTP 429"));
@@ -3922,7 +3947,9 @@ test("quota actions require a matching writable pane; errors open once, ordinary
 		),
 	);
 	assert.ok(
-		container.textContent.includes("The provider’s usage limit was reached."),
+		container.textContent.includes(
+			"You may have reached an account limit. Try again later.",
+		),
 	);
 	assert.equal(
 		container.querySelectorAll("[data-provider-actions] button").length,
@@ -3978,6 +4005,501 @@ test("quota actions require a matching writable pane; errors open once, ordinary
 	assert.ok(
 		!container.querySelector("[data-provider-actions]"),
 		"provider-less network incident stays without Switch model",
+	);
+});
+
+const providerLimitFixture = (overrides = {}) => ({
+	version: 1,
+	provider: "deepseek",
+	model_id: "deepseek-chat",
+	brand: "DeepSeek",
+	state: "depleted",
+	kind: "balance",
+	resets_at_ms: null,
+	observed_at_ms: TS - 1000,
+	evidence_at_ms: TS - 1000,
+	source: "incident",
+	...overrides,
+});
+
+const providerWarningEntry = (
+	id,
+	{
+		category = "rate-limit",
+		provider = "deepseek/deepseek-chat",
+		raw = "rate limit or quota exceeded (HTTP 429)",
+		tail = "",
+		evidence,
+	} = {},
+) => ({
+	id,
+	ts: TS / 1000,
+	type: "message",
+	payload: {
+		kind: "custom",
+		custom_type: "session_incident",
+		details: {
+			text: `[session incident (${provider})] ${category}: ${raw}${tail ? `\n${tail}` : ""}`,
+			raw,
+			...(evidence === undefined ? {} : { provider_limit: evidence }),
+		},
+	},
+});
+
+const providerWarningPage = (entry) => ({
+	entries: [entry],
+	has_more: false,
+	cursor_missing: false,
+});
+
+const providerWarningState = (entry) =>
+	applyHistoryPage(EMPTY_TRANSCRIPT, providerWarningPage(entry));
+
+const providerWarningScene = (transcript, client, recovery = null) =>
+	h(
+		MemoryRouter,
+		{ initialEntries: ["/chat/synthetic-provider-warning"] },
+		h(
+			QueryClientProvider,
+			{ client },
+			h(CanonicalTranscript, {
+				transcript,
+				gate: null,
+				waiting: false,
+				loadingOlder: false,
+				onLoadOlder: async () => true,
+				containerRef: { current: null },
+				isSmallView: true,
+				status: "live",
+				failure: null,
+				hydrated: true,
+				onReconnect: () => {},
+				frontend: {
+					session_id: "synthetic-provider-warning",
+					cwd: "/demo",
+					epoch: 1,
+				},
+				providerRecovery: recovery,
+			}),
+		),
+	);
+
+test("provider-limit metadata is strictly validated and matched to the incident head", () => {
+	const validEntry = providerWarningEntry("valid-evidence", {
+		evidence: providerLimitFixture(),
+	});
+	const page = providerWarningPage(validEntry);
+	const durable = applyHistoryPage(EMPTY_TRANSCRIPT, page);
+	assert.deepEqual(
+		durable.records[0].providerLimit,
+		providerLimitFixture(),
+		"valid matching evidence survives the durable reducer",
+	);
+	assert.equal(
+		applyHistoryPage(durable, page).records[0],
+		durable.records[0],
+		"replaying identical evidence retains the immutable record reference",
+	);
+	const live = applyEvent(
+		EMPTY_TRANSCRIPT,
+		{
+			type: "history_delta",
+			messages: [
+				{ ...validEntry.payload, id: validEntry.id, ts: validEntry.ts },
+			],
+		},
+		TS,
+	);
+	assert.deepEqual(
+		live.records[0].providerLimit,
+		durable.records[0].providerLimit,
+		"live history_delta and durable pages admit the same evidence",
+	);
+	assert.equal(
+		providerWarningState(providerWarningEntry("old-row")).records[0]
+			.providerLimit,
+		undefined,
+		"old rows without metadata stay legacy rows",
+	);
+
+	const slashEvidence = providerLimitFixture({
+		provider: "openrouter",
+		model_id: "mistralai/mistral-5-flash",
+		source: "cached",
+	});
+	assert.deepEqual(
+		providerWarningState(
+			providerWarningEntry("slash-model", {
+				provider: "openrouter/mistralai/mistral-5-flash",
+				evidence: slashEvidence,
+			}),
+		).records[0].providerLimit,
+		slashEvidence,
+		"model ids containing slashes still match the complete incident head exactly",
+	);
+
+	const malformed = [
+		null,
+		[],
+		"evidence",
+		providerLimitFixture({ version: 2 }),
+		providerLimitFixture({ version: "1" }),
+		providerLimitFixture({ provider: "" }),
+		providerLimitFixture({ model_id: " " }),
+		providerLimitFixture({ brand: "" }),
+		providerLimitFixture({ state: "unknown" }),
+		providerLimitFixture({ kind: "other" }),
+		providerLimitFixture({ source: "other" }),
+		providerLimitFixture({ resets_at_ms: undefined }),
+		providerLimitFixture({ resets_at_ms: "soon" }),
+		providerLimitFixture({ resets_at_ms: Number.NaN }),
+		providerLimitFixture({ resets_at_ms: Number.POSITIVE_INFINITY }),
+		providerLimitFixture({ observed_at_ms: Number.NaN }),
+		providerLimitFixture({ observed_at_ms: undefined }),
+		providerLimitFixture({ evidence_at_ms: null }),
+		providerLimitFixture({ evidence_at_ms: Number.POSITIVE_INFINITY }),
+	];
+	for (const [index, evidence] of malformed.entries()) {
+		assert.equal(
+			providerWarningState(
+				providerWarningEntry(`malformed-${index}`, { evidence }),
+			).records[0].providerLimit,
+			undefined,
+			`malformed evidence case ${index} is ignored`,
+		);
+	}
+	for (const [id, evidence] of [
+		["wrong-provider", providerLimitFixture({ provider: "other" })],
+		["wrong-model", providerLimitFixture({ model_id: "other" })],
+	]) {
+		assert.equal(
+			providerWarningState(providerWarningEntry(id, { evidence })).records[0]
+				.providerLimit,
+			undefined,
+			`${id} never reaches the view`,
+		);
+	}
+});
+
+test("provider-limit summaries use definite evidence and preserve neutral and legacy behavior", async (t) => {
+	t.mock.timers.enable({ apis: ["Date"], now: TS });
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+	});
+	t.after(() => client.clear());
+	const recovery = {
+		sessionId: "synthetic-provider-warning",
+		switchModel: () => {},
+		askFailover: () => {},
+	};
+	const mounted = await mountComponent(
+		t,
+		providerWarningScene(
+			providerWarningState(providerWarningEntry("initial-warning")),
+			client,
+			recovery,
+		),
+	);
+	const show = async (id, options = {}) => {
+		const entry = providerWarningEntry(id, options);
+		await mounted.render(
+			providerWarningScene(providerWarningState(entry), client, recovery),
+		);
+		const row = mounted.container.querySelector(`[data-record-id="${id}"]`);
+		assert.ok(row, `${id} renders through CanonicalTranscript`);
+		return row;
+	};
+
+	for (const [index, delta, time] of [
+		[0, 30_000, "in 30 seconds"],
+		[1, 59 * 60_000, "in 59 minutes"],
+		[2, 3 * 3_600_000, "in 3 hours"],
+		[3, 2 * 86_400_000, "in 2 days"],
+	]) {
+		const row = await show(`subscription-reset-${index}`, {
+			evidence: providerLimitFixture({
+				kind: "subscription",
+				state: "limit_reached",
+				resets_at_ms: TS + delta,
+			}),
+		});
+		assert.ok(
+			row.textContent.includes(
+				`Your subscription limit has been reached. It resets ${time}.`,
+			),
+			row.textContent,
+		);
+	}
+	for (const [id, resetsAt] of [
+		["subscription-null", null],
+		["subscription-past", TS - 1],
+	]) {
+		const row = await show(id, {
+			evidence: providerLimitFixture({
+				kind: "subscription",
+				state: "depleted",
+				resets_at_ms: resetsAt,
+			}),
+		});
+		assert.ok(
+			row.textContent.includes("Your subscription limit has been reached."),
+			row.textContent,
+		);
+		assert.ok(!row.textContent.includes("It resets"), row.textContent);
+	}
+	const invalidReset = await show("subscription-invalid-reset", {
+		evidence: providerLimitFixture({
+			kind: "subscription",
+			state: "limit_reached",
+			resets_at_ms: "soon",
+		}),
+	});
+	assert.ok(
+		invalidReset.textContent.includes(
+			"Too many requests right now. Try again later.",
+		),
+		invalidReset.textContent,
+	);
+	assert.ok(
+		!invalidReset.textContent.includes("subscription limit"),
+		"malformed reset evidence invalidates the whole metadata object",
+	);
+
+	const balance = await show("deepseek-balance", {
+		evidence: providerLimitFixture(),
+	});
+	assert.ok(
+		balance.textContent.includes(
+			"You've run out of credits on your DeepSeek account.",
+		),
+		balance.textContent,
+	);
+	assert.ok(balance.textContent.includes("Switch model"));
+	assert.ok(balance.textContent.includes("Ask agent about failover"));
+	assert.ok(balance.textContent.includes("Open provider settings"));
+	const wrongBalanceState = await show("balance-not-depleted", {
+		evidence: providerLimitFixture({ state: "limit_reached" }),
+	});
+	assert.ok(
+		wrongBalanceState.textContent.includes(
+			"Too many requests right now. Try again later.",
+		),
+		wrongBalanceState.textContent,
+	);
+	assert.ok(!wrongBalanceState.textContent.includes("run out of credits"));
+
+	const plain = await show("plain-throttle");
+	assert.ok(
+		plain.textContent.includes("Too many requests right now. Try again later."),
+		plain.textContent,
+	);
+	assert.ok(!plain.textContent.includes("provider limit reached"));
+	const legacyQuota = await show("legacy-quota", {
+		raw: "You exceeded your current quota.",
+	});
+	assert.ok(
+		legacyQuota.textContent.includes(
+			"You may have reached an account limit. Try again later.",
+		),
+		legacyQuota.textContent,
+	);
+	assert.ok(!legacyQuota.textContent.includes("subscription"));
+	assert.ok(!legacyQuota.textContent.includes("credits"));
+	const proseOnly = await show("prose-only-subscription", {
+		raw: "Your subscription limit has been reached. It resets in 5 minutes.",
+	});
+	assert.ok(
+		proseOnly.textContent.includes(
+			"Too many requests right now. Try again later.",
+		),
+		proseOnly.textContent,
+	);
+	assert.ok(!proseOnly.textContent.includes("It resets in 5 minutes"));
+	const mismatched = await show("mismatched-evidence", {
+		evidence: providerLimitFixture({ provider: "other" }),
+	});
+	assert.ok(
+		mismatched.textContent.includes(
+			"Too many requests right now. Try again later.",
+		),
+		mismatched.textContent,
+	);
+	assert.ok(!mismatched.textContent.includes("run out of credits"));
+
+	const billingRaw = "HTTP 402: vendor-billing-diagnostic";
+	const billing = await show("direct-billing-evidence", {
+		category: "billing",
+		raw: billingRaw,
+		evidence: providerLimitFixture(),
+	});
+	assert.ok(
+		billing.textContent.includes(
+			"You've run out of credits on your DeepSeek account.",
+		),
+		billing.textContent,
+	);
+	assert.ok(!billing.textContent.includes(billingRaw));
+	assert.ok(!billing.textContent.includes("Switch model"));
+	assert.ok(!billing.textContent.includes("Ask agent about failover"));
+	assert.ok(billing.textContent.includes("Open provider settings"));
+	const billingTrigger = billing.querySelector('button[aria-expanded="false"]');
+	assert.ok(billingTrigger, "the replaced billing headline has a disclosure");
+	await act(async () => billingTrigger.click());
+	assert.ok(
+		billing.textContent.includes(billingRaw),
+		"the original billing diagnostic survives in the disclosure",
+	);
+	const oldBillingRaw = "HTTP 402: legacy-billing-diagnostic";
+	const oldBilling = await show("direct-billing-legacy", {
+		category: "billing",
+		raw: oldBillingRaw,
+	});
+	assert.ok(
+		oldBilling.textContent.includes(oldBillingRaw),
+		oldBilling.textContent,
+	);
+	assert.ok(!oldBilling.textContent.includes("run out of credits"));
+
+	const network = await show("network-with-metadata", {
+		category: "network",
+		raw: "connection reset without a limit",
+		evidence: providerLimitFixture(),
+	});
+	assert.ok(
+		network.textContent.includes("connection reset without a limit"),
+		network.textContent,
+	);
+	assert.ok(!network.textContent.includes("run out of credits"));
+	assert.equal(
+		network.querySelector("[data-provider-actions]"),
+		null,
+		"metadata never creates an action on a failure class that had none",
+	);
+});
+
+test("live and durable provider-limit summaries match without quota or usage lookups", async (t) => {
+	t.mock.timers.enable({ apis: ["Date"], now: TS });
+	const raw = "HTTP 429: vendor-parity-diagnostic";
+	const tail = "vendor tail diagnostic";
+	const entry = providerWarningEntry("parity-warning", {
+		raw,
+		tail,
+		evidence: providerLimitFixture({
+			kind: "subscription",
+			state: "limit_reached",
+			resets_at_ms: TS + 59 * 60_000,
+		}),
+	});
+	const durable = providerWarningState(entry);
+	const live = applyEvent(
+		EMPTY_TRANSCRIPT,
+		{
+			type: "history_delta",
+			messages: [{ ...entry.payload, id: entry.id, ts: entry.ts }],
+		},
+		TS,
+	);
+	assert.deepEqual(
+		live.records[0].providerLimit,
+		durable.records[0].providerLimit,
+	);
+	assert.equal(live.records[0].headline, durable.records[0].headline);
+	assert.equal(live.records[0].detail, durable.records[0].detail);
+
+	const originalApi = window.api;
+	const originalFetch = globalThis.fetch;
+	const operations = [];
+	const fetchCalls = [];
+	const answer = (operation) => {
+		if (operation === "config.get")
+			return {
+				status: 200,
+				body: {
+					result: {
+						values: { hosting: "local", model_name: "synthetic-model" },
+					},
+				},
+			};
+		if (operation === "capabilities")
+			return { status: 200, body: { result: { features: {} } } };
+		return { status: 404, body: { message: "not stubbed in this harness" } };
+	};
+	window.api = {
+		desktop: {
+			request: async (request) => {
+				operations.push(request.op);
+				return answer(request.op);
+			},
+		},
+	};
+	globalThis.fetch = async (input, init) => {
+		let operation;
+		try {
+			operation = JSON.parse(String(init?.body ?? "{}")).op;
+		} catch {
+			operation = undefined;
+		}
+		fetchCalls.push({ url: String(input), operation });
+		const response = answer(operation);
+		return { ok: response.status < 400, json: async () => response };
+	};
+	t.after(() => {
+		window.api = originalApi;
+		globalThis.fetch = originalFetch;
+	});
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+	});
+	t.after(() => client.clear());
+	const mounted = await mountComponent(
+		t,
+		providerWarningScene(durable, client),
+	);
+	const durableRow = mounted.container.querySelector(
+		'[data-record-id="parity-warning"]',
+	);
+	assert.ok(durableRow);
+	const durableText = durableRow.textContent;
+	const durableSummary = durableRow.querySelector(
+		"[data-calm-receipt] button[aria-expanded]",
+	)?.textContent;
+	assert.ok(
+		durableSummary?.includes(
+			"Your subscription limit has been reached. It resets in 59 minutes.",
+		),
+		durableSummary,
+	);
+	assert.ok(!durableText.includes(raw));
+	assert.ok(!durableText.includes(tail));
+
+	await mounted.render(providerWarningScene(live, client));
+	const liveRow = mounted.container.querySelector(
+		'[data-record-id="parity-warning"]',
+	);
+	assert.ok(liveRow);
+	const liveSummary = liveRow.querySelector(
+		"[data-calm-receipt] button[aria-expanded]",
+	)?.textContent;
+	assert.equal(liveSummary, durableSummary);
+	assert.equal(liveRow.textContent, durableText);
+	const trigger = liveRow.querySelector('button[aria-expanded="false"]');
+	assert.ok(trigger);
+	await act(async () => trigger.click());
+	assert.ok(liveRow.textContent.includes(raw));
+	assert.ok(liveRow.textContent.includes(tail));
+
+	const accountLookups = [
+		...operations,
+		...fetchCalls.flatMap((call) => [call.url, call.operation]),
+	].filter(
+		(value) =>
+			typeof value === "string" &&
+			/quota|usage|credits?|billing|account|providers\./i.test(value),
+	);
+	assert.deepEqual(
+		accountLookups,
+		[],
+		"rendering structured evidence performs no quota, usage, or provider-account lookup",
 	);
 });
 

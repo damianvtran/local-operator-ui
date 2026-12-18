@@ -3257,11 +3257,43 @@
 		"placeholders": {}
 	},
 	"ui.chat.canonical.notice.quota": {
-		"role": "headline above the original provider error in a transcript notice",
-		"tone": "plain factual sentence, no blame",
-		"length": "One short sentence.",
-		"note": "The model provider’s usage quota has been reached. Do not imply a billing problem, an outage, or a specific reset time. The original error is separate.",
+		"role": "headline above the original provider error in a transcript notice when account-limit evidence is absent or uncertain",
+		"tone": "cautious plain-language sentence, no blame",
+		"length": "Two short sentences.",
+		"note": "Do not claim a subscription, credit balance, or reset time without structured evidence. The original error remains available separately.",
 		"placeholders": {}
+	},
+	"ui.chat.canonical.notice.rate_limit": {
+		"role": "transcript-specific summary of a plain provider rate-limit or throttling failure",
+		"tone": "neutral plain-language explanation and gentle next step",
+		"length": "Two short sentences.",
+		"note": "Use only when no definite subscription or balance evidence exists. Do not say that quota or credits are exhausted. This is distinct from the failed-highlights cause phrase.",
+		"placeholders": {}
+	},
+	"ui.chat.canonical.notice.subscription_limit": {
+		"role": "transcript summary when structured evidence confirms a subscription limit without a future reset time",
+		"tone": "direct factual sentence, no blame",
+		"length": "One short sentence.",
+		"note": "Use only for definite matching subscription evidence. Do not add a reset clause when the reset is absent, past, or invalid.",
+		"placeholders": {}
+	},
+	"ui.chat.canonical.notice.subscription_limit_reset": {
+		"role": "transcript summary when structured evidence confirms a subscription limit and a future reset time",
+		"tone": "direct factual sentence with a helpful reset clause",
+		"length": "Two short sentences.",
+		"note": "The reset clause comes from structured incident evidence, never from parsing the diagnostic prose.",
+		"placeholders": {
+			"time": "Locale-aware relative time until the reset, such as 'in 59 minutes'."
+		}
+	},
+	"ui.chat.canonical.notice.out_of_credits": {
+		"role": "transcript summary when structured evidence confirms a provider account balance is depleted",
+		"tone": "direct plain-language sentence, no blame",
+		"length": "One short sentence.",
+		"note": "Use only for definite matching balance evidence. The brand comes from core metadata and is not a translation key.",
+		"placeholders": {
+			"brand": "Provider brand supplied by structured core metadata; preserve it exactly and do not translate or infer it."
+		}
 	},
 	"ui.chat.canonical.notice.ask_failover": {
 		"role": "button on a usage-limit notice that prepares a question for the agent",
