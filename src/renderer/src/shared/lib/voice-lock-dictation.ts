@@ -45,7 +45,7 @@ export const DEFAULT_VOICE_LOCK_CONFIG: VoiceLockConfig = {
 	mode: "off",
 	profileId: "default",
 	sensitivity: "standard",
-	failMode: "closed",
+	failMode: "degraded_passthrough",
 };
 
 const VOICE_LOCK_MODES: readonly VoiceLockMode[] = [
@@ -79,11 +79,28 @@ export function normalizeVoiceLockSensitivity(
 		: DEFAULT_VOICE_LOCK_CONFIG.sensitivity;
 }
 
+/**
+ * Normalize a persisted `stt.voice_lock.fail_mode` value.
+ *
+ * Omitted or blank values adopt the best-effort default (`degraded_passthrough`),
+ * while any non-empty unrecognized value fails closed (`closed`) so malformed
+ * config can never silently downgrade strict enforcement (S-7).
+ */
 export function normalizeVoiceLockFailMode(value: unknown): VoiceLockFailMode {
-	return typeof value === "string" &&
+	if (
+		value === undefined ||
+		value === null ||
+		(typeof value === "string" && value.trim() === "")
+	) {
+		return DEFAULT_VOICE_LOCK_CONFIG.failMode;
+	}
+	if (
+		typeof value === "string" &&
 		(VOICE_LOCK_FAIL_MODES as readonly string[]).includes(value)
-		? (value as VoiceLockFailMode)
-		: DEFAULT_VOICE_LOCK_CONFIG.failMode;
+	) {
+		return value as VoiceLockFailMode;
+	}
+	return "closed";
 }
 
 /** Extract the live Voice Lock settings from a `/v1/settings` projection. */
@@ -212,8 +229,33 @@ export type VoiceLockDictationVerdict =
 	  };
 
 /**
- * Evaluate a transcription response against the Stage A Voice Lock fail-closed
- * client acceptance contract (RFC §10.1 / B3).
+ * Map a validated `speaker_isolation.degraded_reason` token to calm,
+ * reason-specific pre-insertion warning copy.
+ *
+ * S-4 safety invariant: MUST ALWAYS return a non-null string for every
+ * `degraded_passthrough` reason (including short clips), because callers
+ * (`message-input.tsx`, `inline-edit.tsx`, `use-draft-dictation.ts`) key
+ * away-delivery refusal (`failAway`), one-press auto-send cancellation
+ * (`endDictatedSend`), and `waitForWarningPaint` on `degradedWarning !== null`.
+ */
+function degradedWarningForReason(reason: string | undefined): string {
+	switch (reason) {
+		case "insufficient_audio":
+		case "low_confidence_short_audio":
+			return t("ui.common.speech.voice_lock.degraded_warning_short_audio");
+		case "profile_not_found":
+		case "profile_recalibration_required":
+		case "personal_auth_required":
+		case "consent_required":
+			return t("ui.common.speech.voice_lock.degraded_warning_profile");
+		default:
+			return t("ui.common.speech.voice_lock.degraded_warning");
+	}
+}
+
+/**
+ * Evaluate a transcription response against the Stage A Voice Lock client
+ * acceptance contract (RFC §10.1 / B3).
  *
  * Kept pure so every dictation surface (`message-input.tsx`, `inline-edit.tsx`,
  * `use-draft-dictation.ts`) and every unit test exercises the exact same gate.
@@ -300,7 +342,7 @@ export function evaluateTranscriptionVoiceLock(
 					kind: "insert",
 					text,
 					hint: null,
-					degradedWarning: t("ui.common.speech.voice_lock.degraded_warning"),
+					degradedWarning: degradedWarningForReason(isolation.degraded_reason),
 				};
 			}
 			return {
@@ -359,7 +401,7 @@ export function evaluateTranscriptionVoiceLock(
 				kind: "insert",
 				text,
 				hint: null,
-				degradedWarning: t("ui.common.speech.voice_lock.degraded_warning"),
+				degradedWarning: degradedWarningForReason(isolation.degraded_reason),
 			};
 		}
 		if (

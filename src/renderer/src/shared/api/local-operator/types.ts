@@ -797,6 +797,7 @@ export type SpeakerIsolationMetadata = {
 	sensitivity?: VoiceLockSensitivity;
 	outcome: SpeakerIsolationOutcome;
 	degraded: boolean;
+	degraded_reason?: string;
 	speakers_detected: number;
 	target_speakers_kept: string[];
 	target_confidence: number | null;
@@ -853,6 +854,7 @@ export type VoiceProfileTestResult = {
 	sensitivity: VoiceLockSensitivity;
 	score: number;
 	threshold: number;
+	effective_threshold?: number;
 	matched: boolean;
 	preset_matches: Record<string, boolean>;
 	snr_db: number;

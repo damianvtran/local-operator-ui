@@ -1,0 +1,42 @@
+{
+  "instance": "vl20261218-ru",
+  "auditor": "copy-reviewer",
+  "model": "google-vertex/gemini-4-neon",
+  "date": "2026-12-18",
+  "locale": "ru",
+  "repo": "damianvtran/local-operator-ui",
+  "base_head": "6d680ad11e0a88bb8ff82a21f077886336b8e0fa",
+  "independence": "Independent copy-reviewer audit (session 246085df6b40, model google-vertex/gemini-4-neon); did not author or edit any translations or repository files.",
+  "scope": "Independent audit of the 7 changed/added Voice Lock keys across ui.common.speech (3 keys) and ui.settings.speech (4 keys) against en catalogues, en .context.json notes, i18n/glossary.md, and i18n/style-guides/ru.md; verified key parity, NFC, verbatim 'Voice Lock', calm factual register, terminology parity with sibling strings, and typography/RTL cleanliness.",
+  "namespaces": {
+    "ui.common.speech": {
+      "status": "passed",
+      "sha256": {
+        "en": "54c5b7b131d58e979fbe4c2ce70407d6d4cf07129d41a13238d49ebf6bad23f1",
+        "ru": "a985e19186dc5e622e716039402cc63f77cffd40870cb565366e23a26e9b307b"
+      },
+      "context_sha256": "70236e36ebde0a99e4af3c727db56e64f20357d9447f291a013c24e4b950a07b",
+      "reviewed_keys": [
+        "ui.common.speech.voice_lock.degraded_warning",
+        "ui.common.speech.voice_lock.degraded_warning_short_audio",
+        "ui.common.speech.voice_lock.degraded_warning_profile"
+      ],
+      "findings": []
+    },
+    "ui.settings.speech": {
+      "status": "passed",
+      "sha256": {
+        "en": "be8013413aed75448cedddf9e5cba8dc703bf76b92a777c53a2df79878e97827",
+        "ru": "ee66e53ca58eff43751d71f845ab1187ab31e1b044bd28453e6e4d8fd77965c1"
+      },
+      "context_sha256": "d55484f6ba2ebd77856bfa38bd50fc32f60833a4973666e31973e4dba8ade33b",
+      "reviewed_keys": [
+        "ui.settings.speech.voice_lock.fail_mode_label",
+        "ui.settings.speech.voice_lock.fail_mode_closed",
+        "ui.settings.speech.voice_lock.fail_mode_passthrough",
+        "ui.settings.speech.voice_lock.advanced_strict_badge"
+      ],
+      "findings": []
+    }
+  }
+}
