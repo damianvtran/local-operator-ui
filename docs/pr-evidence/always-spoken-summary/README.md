@@ -47,3 +47,18 @@ classifies `sign-in` (the previous gate frame left `credentials.list` unanswered
 Not captured as a frame: the Play-enabled press paths (they need a live speech service); those are the DOM tests in
 `scripts/spoken-summary-transcript.test.mjs` and `scripts/speech-store.test.mjs`. The older `loading-*`/`stopped-*`
 wide frames and the lane frames are unchanged by this remediation.
+
+## Setting row (Settings > Advanced > Voice mode)
+
+The setting is switched on at Settings > Advanced > "Voice mode" > "Always add a spoken summary", then Save. It is a
+registry section rendered by the Advanced panel; `voice.summary_always` is tier core, so the section opens on arrival.
+The "Speech voicing" panel does not render registry section `voice`. Frames are from the real Settings dialog with the
+backend registry fixture (a throwaway story, not committed).
+
+File name: `setting-row-<theme>-<state>.png`; `light` = `localOperatorLight`, `dark` = `localOperatorDark`.
+
+| State | Files |
+|---|---|
+| off (as loaded) | `setting-row-light-off.png` |
+| switched on, not yet saved | `setting-row-light-staged.png` |
+| on, saved | `setting-row-light-on-saved.png`, `setting-row-dark-on-saved.png` |
