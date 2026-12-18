@@ -9,6 +9,7 @@
 	"ui.plugins.loading": "प्लग-इन लोड हो रहे हैं…",
 	"ui.plugins.load_error": "प्लग-इन लोड नहीं हो सके।",
 	"ui.plugins.install": "इंस्टॉल करें",
+	"ui.plugins.install_and_sign_in": "इंस्टॉल करें और साइन इन करें",
 	"ui.plugins.installing": "इंस्टॉल हो रहा है…",
 	"ui.plugins.install_error": "{name} इंस्टॉल नहीं हो सका। फिर कोशिश करें।",
 	"ui.plugins.manage_sign_in": "साइन-इन प्रबंधित करें",

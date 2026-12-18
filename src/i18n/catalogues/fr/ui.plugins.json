@@ -9,6 +9,7 @@
 	"ui.plugins.loading": "Chargement des plug-ins…",
 	"ui.plugins.load_error": "Impossible de charger les plug-ins.",
 	"ui.plugins.install": "Installer",
+	"ui.plugins.install_and_sign_in": "Installer et se connecter",
 	"ui.plugins.installing": "Installation…",
 	"ui.plugins.install_error": "Impossible d’installer {name}. Réessayez.",
 	"ui.plugins.manage_sign_in": "Gérer la connexion",

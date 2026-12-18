@@ -9,6 +9,7 @@
 	"ui.plugins.loading": "Cargando complementos…",
 	"ui.plugins.load_error": "No se pudieron cargar los complementos.",
 	"ui.plugins.install": "Instalar",
+	"ui.plugins.install_and_sign_in": "Instalar e iniciar sesión",
 	"ui.plugins.installing": "Instalando…",
 	"ui.plugins.install_error": "No se pudo instalar {name}. Inténtalo de nuevo.",
 	"ui.plugins.manage_sign_in": "Gestionar inicio de sesión",

@@ -9,6 +9,7 @@
 	"ui.plugins.loading": "正在加载插件……",
 	"ui.plugins.load_error": "无法加载插件。",
 	"ui.plugins.install": "安装",
+	"ui.plugins.install_and_sign_in": "安装并登录",
 	"ui.plugins.installing": "正在安装……",
 	"ui.plugins.install_error": "无法安装{name}。重试。",
 	"ui.plugins.manage_sign_in": "管理登录",
