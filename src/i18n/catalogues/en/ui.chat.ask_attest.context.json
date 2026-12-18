@@ -3,8 +3,8 @@
 		"length": "",
 		"note": "Keep the meaning and register of the English; technical tokens in the sentence stay as written.",
 		"placeholders": {},
-		"role": "button on an ask card, beside the primary Send answer, that sends the answer only after a native confirmation so it counts as the person's own approval",
-		"tone": "names the outcome (confirm, then send); ends with an ellipsis because a confirmation follows; never the word 'operator'"
+		"role": "button on an ask card, beside the primary Send answer, that sends the answer only after the person signs through the native OS/hardware-signature prompt so it counts as the person's own approval",
+		"tone": "names the outcome (sign and send); ends with an ellipsis because the native OS/hardware-signature prompt follows; never the word 'operator'"
 	},
 	"ui.chat.ask_attest.action.confirm_change": {
 		"length": "",

@@ -2685,7 +2685,7 @@ const askRefusalAuthored = (error: unknown): boolean => {
  * now names both.
  */
 /**
- * The keyed sentence for MAIN's refusal of a "Confirm and send…" press
+ * The keyed sentence for MAIN's refusal of a "Sign and send…" press
  * (`code: ask_attest_refused`, `src/main/ask-attest.ts`), or for a busy runtime on
  * that door (`ATTESTED_DOOR` marked by `confirmQueuedAsk`), or null for any other
  * error.

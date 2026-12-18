@@ -1490,7 +1490,7 @@ export const CleanupWide: Story = {
 
 /**
  * THE SAME CARD WHERE MAIN OFFERS ITS CONFIRMATION SHEET: `More actions` gains
- * `Confirm and send…` beside Decline and Dismiss…, and the line under the row says
+ * `Sign and send…` beside Decline and Dismiss…, and the line under the row says
  * why it matters. Open the menu to see all three.
  */
 export const CleanupConfirmOffered: Story = {
@@ -1592,7 +1592,7 @@ export const SettledRowFullTextAtFloor: Story = {
 };
 
 /*
- * THE CONFIRM DOOR ("Confirm and send…", `AskPanelProps.onConfirm`; design round 1,
+ * THE CONFIRM DOOR ("Sign and send…", `AskPanelProps.onConfirm`; design round 1,
  * D4). No story wired `onConfirm`, so the control rendered nowhere in the gallery and
  * the design round needed a scratch story. These are its states: idle beside Send
  * answer with the approval hint under the row; in flight while main's native sheet
@@ -1629,7 +1629,7 @@ export const Confirming: Story = {
 	render: (args) => <ConfirmingDrawer {...args} />,
 	play: async () => {
 		await userEvent.click(
-			await screen.findByRole("button", { name: "Confirm and send…" }),
+			await screen.findByRole("button", { name: "Sign and send…" }),
 		);
 		await screen.findByText("Confirming…");
 	},

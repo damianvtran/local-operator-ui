@@ -389,7 +389,7 @@ test("the band keeps one primary and one door, and nothing below the band is a c
 	assert.ok(menuItem("Decline"), "an open ask can be declined");
 	assert.ok(menuItem("Dismiss…"), "dismiss is offered with the capability");
 	assert.equal(
-		menuItem("Confirm and send…"),
+		menuItem("Sign and send…"),
 		undefined,
 		"no confirm item without onConfirm",
 	);
@@ -461,14 +461,14 @@ test("the band keeps one primary and one door, and nothing below the band is a c
 	await plain.unmount();
 });
 
-test("More actions holds Confirm and send… only where a surface wires onConfirm, and the trigger carries the wait", async () => {
+test("More actions holds Sign and send… only where a surface wires onConfirm, and the trigger carries the wait", async () => {
 	const confirmed = [];
 	const asks = [openAsk("a-1")];
 	const drafts = { "a-1": { q1: ["staging"] } };
 	const plain = await mount(panelElement(asks, { drafts }));
 	await openMore(rowOf(plain.container, "a-1"));
 	assert.equal(
-		menuItem("Confirm and send…"),
+		menuItem("Sign and send…"),
 		undefined,
 		"no confirm item without onConfirm",
 	);
@@ -483,7 +483,7 @@ test("More actions holds Confirm and send… only where a surface wires onConfir
 	);
 	const row = rowOf(rig.container, "a-1");
 	await openMore(row);
-	const item = menuItem("Confirm and send…");
+	const item = menuItem("Sign and send…");
 	assert.ok(item, "the confirm item is offered with onConfirm");
 	assert.equal(item.hasAttribute("data-disabled"), false, "a ready draft");
 	assert.equal(
@@ -562,7 +562,7 @@ test("late peer placement withdraws Confirm without changing ordinary Send, Decl
 		const row = rowOf(rig.container, id);
 		const trigger = moreTrigger(row);
 		await openMore(row);
-		assert.ok(menuItem("Confirm and send…"), "unknown still offers Confirm");
+		assert.ok(menuItem("Sign and send…"), "unknown still offers Confirm");
 		await setAskPlacement(sessionId, "remote");
 		assert.equal(trigger.getAttribute("aria-expanded"), "false");
 		// Radix FocusScope restores focus to the trigger inside a
@@ -580,7 +580,7 @@ test("late peer placement withdraws Confirm without changing ordinary Send, Decl
 		assertRemoteHint(send);
 		assert.equal(row.textContent.includes("Only a confirmed answer"), false);
 		await openMore(row);
-		assert.equal(menuItem("Confirm and send…"), undefined);
+		assert.equal(menuItem("Sign and send…"), undefined);
 		assert.ok(menuItem("Decline"));
 		assert.ok(menuItem("Dismiss…"));
 		await act(async () => {
@@ -640,12 +640,12 @@ test("a stale Confirm item re-reads placement on press", async () => {
 	try {
 		const row = rowOf(rig.container, id);
 		await openMore(row);
-		const item = menuItem("Confirm and send…");
+		const item = menuItem("Sign and send…");
 		assert.ok(item);
 		await act(async () => {
 			publishAskPlacement(sessionId, "remote");
 			// Still the old DOM: press before React commits the subscriber update.
-			assert.equal(menuItem("Confirm and send…"), item);
+			assert.equal(menuItem("Sign and send…"), item);
 			item.click();
 		});
 		assert.deepEqual(confirmed, []);

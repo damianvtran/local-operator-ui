@@ -1400,7 +1400,7 @@ export const dismissQueuedAsk = async (
 
 /**
  * Answer (or change the answer to) a QUEUED ask AS THE OPERATOR: the card's
- * "Confirm and send…" door (`asks.attestedAnswer`, `src/main/ask-attest.ts`).
+ * "Sign and send…" door (`asks.attestedAnswer`, `src/main/ask-attest.ts`).
  *
  * WHY A SEPARATE DOOR. The plain Submit/Update posts `sessions.answer`, which core
  * stamps `unverified` from a desktop the runtime cannot identify - and the
