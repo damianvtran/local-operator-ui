@@ -5665,6 +5665,13 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	const entriesRef = useRef<HTMLDivElement>(null);
 	/** The measured content column, and the scope the selection toolbar acts in. */
 	const contentRef = useRef<HTMLDivElement>(null);
+	// Survives measurement revisions so an unchanged prefix is not rewritten.
+	// Column and prompt identity still force a write across session switches.
+	const sendFloorPrefix = useRef<{
+		column: HTMLDivElement;
+		prompt: string;
+		top: number;
+	} | null>(null);
 	const startSlotRef = useRef<HTMLDivElement>(null);
 	const mountAdapter = useRef<TranscriptMountAdapter | null>(null);
 	const virtualCue = useRef<{
@@ -7554,6 +7561,15 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			);
 		};
 	}, [conversationId, containerRef]);
+	const remeasureTodoHost = useCallback(
+		(source: HTMLElement | null, destination: HTMLElement | null) => {
+			for (const node of [source, destination]) {
+				const slot = node?.closest<HTMLElement>("[data-lo-entry-key]");
+				if (slot) mountAdapter.current?.remeasure(slot);
+			}
+		},
+		[],
+	);
 	const rememberTodoPress = useCallback(
 		(button: HTMLButtonElement, priorTop?: number) => {
 			// Read the old state before commit. A live-to-settled handoff is not a press.
@@ -9374,6 +9390,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		live: paneActiveTurn && !stopping && !starting,
 		session: `${foldKey}:${transcript.viewEpoch}`,
 		onPress: rememberTodoPress,
+		onHostMove: remeasureTodoHost,
 		loadSpan: onExpandSpan ? loadTodoSpan : undefined,
 		spanStatus,
 	});
@@ -10102,6 +10119,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * doesn't change the minimum. Use the slot shell after its leading gap but
 	 * outside the animated payload, never a possibly translated bubble.
 	 */
+	const sendFloorRevision = domWindow.revision;
+	const latestSendFloorRevision = useRef(sendFloorRevision);
+	latestSendFloorRevision.current = sendFloorRevision;
 	useLayoutEffect(() => {
 		const column = contentRef.current;
 		const entries = entriesRef.current;
@@ -10116,16 +10136,19 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			holdFiltering ||
 			!entries
 		) {
+			sendFloorPrefix.current = null;
 			column.style.minHeight = "";
 			return;
 		}
-		let prefix: number | undefined;
 		const sync = () => {
+			// A queued observer from an older projection must not replace the
+			// reserve after a newer measurement has committed.
+			if (sendFloorRevision !== latestSendFloorRevision.current) return;
 			const slot = previousSlotPlan.current.byRecordId.get(sentPrompt);
 			if (!slot) {
 				// No longer in the model window (including a retracted echo).
+				sendFloorPrefix.current = null;
 				column.style.minHeight = "";
-				prefix = undefined;
 				return;
 			}
 			const shell = slotElementsRef.current.get(slot.key)?.firstElementChild;
@@ -10134,8 +10157,14 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			if (!shell) return;
 			const top =
 				shell.getBoundingClientRect().top - column.getBoundingClientRect().top;
-			if (top === prefix) return;
-			prefix = top;
+			const previous = sendFloorPrefix.current;
+			if (
+				previous?.column === column &&
+				previous.prompt === sentPrompt &&
+				previous.top === top
+			)
+				return;
+			sendFloorPrefix.current = { column, prompt: sentPrompt, top };
 			column.style.minHeight = `calc(75% + ${top}px)`;
 		};
 		sync();
@@ -10143,7 +10172,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		observer.observe(entries);
 		if (startSlotRef.current) observer.observe(startSlotRef.current);
 		return () => observer.disconnect();
-	}, [sentPrompt, missing, holdPlaceholder, holdFiltering]);
+	}, [sentPrompt, missing, holdPlaceholder, holdFiltering, sendFloorRevision]);
 	// Measure the saved anchor only after the send floor above is in place: it
 	// changes the extent the restore's own clamp and tail fallback read.
 	useLayoutEffect(restoreReader);

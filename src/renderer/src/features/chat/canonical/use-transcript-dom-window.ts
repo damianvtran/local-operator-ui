@@ -19,6 +19,7 @@ import type { ScrollLayoutCoordinator } from "./transcript-scroll-layout";
 export type TranscriptMountAdapter = {
 	requested: boolean;
 	acquire: (id: string) => () => void;
+	remeasure: (element: HTMLElement) => void;
 };
 
 /** Default slot count above which transcript DOM virtualization activates. */
@@ -1138,6 +1139,45 @@ export function useTranscriptDomWindow({
 		};
 	}, [requested, layout, contentPresent, entriesRef, sessionKey]);
 
+	const remeasure = useCallback(
+		(element: HTMLElement) => {
+			if (!requested || !contentPresent || !element.isConnected) return;
+			const key = element.dataset.loEntryKey;
+			const found = key ? latest.current.get(key) : undefined;
+			if (!found) return;
+			const { descriptor } = found;
+			const width =
+				entriesRef.current?.getBoundingClientRect().width ??
+				element.getBoundingClientRect().width;
+			const height = Math.max(0, element.getBoundingClientRect().height);
+			if (width <= 0 && height === 0) return;
+			const previous = cache.current.get(descriptor.key);
+			if (
+				previous?.signature === descriptor.signature &&
+				previous.width === width &&
+				Math.abs(previous.height - height) < 0.01
+			)
+				return;
+			// Portal handoffs can change flow height without changing the React
+			// signature. Measure while the old slot is still connected; no lease
+			// or pending flag can remain behind if it never remounts.
+			cache.current.set(descriptor.key, {
+				signature: descriptor.signature,
+				width,
+				height,
+				kind:
+					element.querySelector<HTMLElement>("[data-lo-transition-phase]")
+						?.dataset.loTransitionPhase === "interpolating"
+						? undefined
+						: descriptor.estimateKind,
+				gap: descriptor.gapPx,
+			});
+			layout.begin();
+			setRevision((value) => value + 1);
+		},
+		[contentPresent, entriesRef, layout, requested],
+	);
+
 	const acquire = useCallback(
 		(id: string) => {
 			if (!requested) return layout.retainNavigation();
@@ -1166,6 +1206,7 @@ export function useTranscriptDomWindow({
 		enabled,
 		reason: reason ?? (enabled ? "windowed" : "short-transcript"),
 		revision,
+		remeasure,
 		acquire,
 	};
 }

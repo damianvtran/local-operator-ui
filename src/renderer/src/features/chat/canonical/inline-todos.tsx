@@ -46,7 +46,12 @@ import type { ScrollLayoutCoordinator } from "./transcript-scroll-layout";
 // one host for the live owner instead. The permanent foot catches the host
 // when a bar's ref detaches, before React removes that bar. Chromium's atomic
 // move keeps focus, selection and CSS animation clocks across both moves.
-function createLiveHost() {
+function createLiveHost(
+	onMove?: (
+		source: HTMLElement | null,
+		destination: HTMLElement | null,
+	) => void,
+) {
 	const element = document.createElement("div");
 	element.className = "contents";
 	let bar: HTMLDivElement | null = null;
@@ -76,9 +81,13 @@ function createLiveHost() {
 	const place = () => {
 		const slot = bar ?? foot;
 		if (!slot || element.parentElement === slot) return;
+		const source = element.parentElement;
 		if (element.isConnected && slot.isConnected && slot.moveBefore)
 			slot.moveBefore(element, null);
 		else slot.append(element);
+		// The flow height changes even when React's slot signature does not.
+		// Measure both sides while Chromium still has the old bar connected.
+		onMove?.(source, slot);
 	};
 	return {
 		element,
@@ -147,6 +156,7 @@ export function useInlineTodos({
 	live,
 	session,
 	onPress: press,
+	onHostMove,
 	loadSpan,
 	spanStatus,
 }: {
@@ -157,6 +167,10 @@ export function useInlineTodos({
 	live: boolean;
 	session: string;
 	onPress: (button: HTMLButtonElement) => void;
+	onHostMove?: (
+		source: HTMLElement | null,
+		destination: HTMLElement | null,
+	) => void;
 	loadSpan?: (span: TodoSpan) => void;
 	spanStatus: Readonly<Record<string, string>>;
 }) {
@@ -219,8 +233,8 @@ export function useInlineTodos({
 	);
 	const hostKey = liveOwner && JSON.stringify([session, liveOwner]);
 	const host = useMemo(
-		() => (hostKey ? createLiveHost() : undefined),
-		[hostKey],
+		() => (hostKey ? createLiveHost(onHostMove) : undefined),
+		[hostKey, onHostMove],
 	);
 	// Span loading is independent of already resolved statuses. Keep the
 	// ready views (and their slot signatures) when only an audit page changes.
