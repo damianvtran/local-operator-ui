@@ -9,6 +9,7 @@
 	"ui.common.speech.control.recording_unknown": "无法检查Radient登录状态，暂时无法录音",
 	"ui.common.speech.control.recording_offline": "Local Operator离线时无法录音",
 	"ui.common.speech.control.speaking_sign_in": "在“设置”中登录Radient以启用朗读",
+	"ui.common.speech.control.speaking_elevenlabs_not_ready": "在“设置”中配置ElevenLabs密钥以启用朗读",
 	"ui.common.speech.control.speaking_unknown": "无法检查Radient登录状态，暂时无法朗读",
 	"ui.common.speech.control.speaking_offline": "Local Operator离线时无法朗读",
 	"ui.common.speech.settings.checking": "正在检查此机器是否支持朗读……",

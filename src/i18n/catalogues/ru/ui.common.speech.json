@@ -9,6 +9,7 @@
 	"ui.common.speech.control.recording_unknown": "Не удалось проверить вход в Radient, поэтому запись пока недоступна",
 	"ui.common.speech.control.recording_offline": "Запись недоступна, пока Local Operator не в сети",
 	"ui.common.speech.control.speaking_sign_in": "Войдите в Radient в настройках, чтобы включить озвучивание",
+	"ui.common.speech.control.speaking_elevenlabs_not_ready": "Настройте ключ ElevenLabs в настройках, чтобы включить озвучивание",
 	"ui.common.speech.control.speaking_unknown": "Не удалось проверить вход в Radient, поэтому озвучивание пока недоступно",
 	"ui.common.speech.control.speaking_offline": "Озвучивание недоступно, пока Local Operator не в сети",
 	"ui.common.speech.settings.checking": "Проверка возможности озвучивания на этом компьютере…",

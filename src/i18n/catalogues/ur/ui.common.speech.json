@@ -9,6 +9,7 @@
 	"ui.common.speech.control.recording_unknown": "آپ کے Radient سائن ان کی جانچ نہیں ہو سکی، اس لیے ریکارڈنگ فی الحال دستیاب نہیں",
 	"ui.common.speech.control.recording_offline": "Local Operator آف لائن ہو تو ریکارڈنگ دستیاب نہیں",
 	"ui.common.speech.control.speaking_sign_in": "آواز میں سنانے کے لیے ترتیبات میں Radient سائن ان کریں",
+	"ui.common.speech.control.speaking_elevenlabs_not_ready": "آواز میں سنانے کے لیے ترتیبات میں اپنی ElevenLabs کلید سیٹ اپ کریں",
 	"ui.common.speech.control.speaking_unknown": "آپ کے Radient سائن ان کی جانچ نہیں ہو سکی، اس لیے آواز میں سنانا فی الحال دستیاب نہیں",
 	"ui.common.speech.control.speaking_offline": "Local Operator آف لائن ہو تو آواز میں سنانا دستیاب نہیں",
 	"ui.common.speech.settings.checking": "جانچ ہو رہی ہے کہ یہ مشین آواز میں سنا سکتی ہے…",
