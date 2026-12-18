@@ -18,7 +18,7 @@
  * Never combine `dir="ltr"` and `ms-auto` on the same element.
  */
 
-import { t } from "@shared/i18n";
+import { t, textDirectionFor } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import {
@@ -26,7 +26,10 @@ import {
 	type PointerEvent as ReactPointerEvent,
 	useId,
 	useMemo,
+	useRef,
+	useState,
 } from "react";
+import { isolateSigilRun } from "../../../../i18n/bidi";
 import type {
 	TeamBridgeVisual,
 	TeamBridgeVisualBarItem,
@@ -47,10 +50,12 @@ import {
 	useActiveMark,
 	useAnnounce,
 	useChartNumbers,
+	useIsomorphicLayoutEffect,
 	useMeasuredWidth,
 	useMergedRef,
 } from "../chat/canonical/inline-chart-frame";
 import {
+	PERCENT_TICKS,
 	PLOT_MARGIN,
 	type Ticks,
 	niceTicks,
@@ -62,6 +67,9 @@ import {
 	truncateToWidth,
 	withUnit,
 } from "../chat/canonical/inline-chart-model";
+import { sanitizeOrderedThresholds } from "./team-bridge-alert-visuals-extractor";
+
+export { sanitizeOrderedThresholds };
 
 const WIDE_BREAKPOINT = 420;
 const SSR_FALLBACK_WIDTH = 520;
@@ -70,6 +78,7 @@ const MAX_INLINE_BARS = 6;
 const BAR_ROW_PITCH = 30;
 const BAR_HEIGHT_WIDE = 14;
 const BAR_HEIGHT_NARROW = 10;
+const MONO_MEASURE_FONT = "ui-monospace, SFMono-Regular, Menlo, monospace"; // i18n: ignore CSS font family stack
 
 /**
  * Mandatory 1px control-edge stroke on the bullet gauge track (`sunken` on
@@ -187,27 +196,9 @@ function formatXAxisLabels(
 	);
 }
 
-/**
- * Defensive client-side threshold consistency check (Unified Spec §2.2).
- * Drops contradictory `warning`/`critical` ordering so inverted bands never draw.
- */
-export function sanitizeOrderedThresholds(
-	thresholds: readonly TeamBridgeVisualThreshold[] | undefined,
-): TeamBridgeVisualThreshold[] {
-	if (!thresholds || thresholds.length === 0) return [];
-	const warn = thresholds.find((th) => th.level === "warning");
-	const crit = thresholds.find((th) => th.level === "critical");
-	if (warn && crit) {
-		const op = crit.operator ?? warn.operator ?? ">";
-		const invertedUpper =
-			(op === ">" || op === ">=") && warn.value >= crit.value;
-		const invertedLower =
-			(op === "<" || op === "<=") && warn.value <= crit.value;
-		if (invertedUpper || invertedLower) {
-			return thresholds.filter((th) => th.level !== "warning");
-		}
-	}
-	return [...thresholds];
+/** Isolate numeric/operator/signed tokens with LRI..PDI in RTL only (LTR stays byte-identical). */
+function isolateLtrToken(text: string, locale: string): string {
+	return isolateSigilRun(text, textDirectionFor(locale));
 }
 
 function thresholdBreached(
@@ -251,12 +242,43 @@ function formatThresholdTag(
 	numbers: ChartNumbers,
 	locale: string,
 ): string {
-	const value = formatVisualValue(th.value, unit, numbers, locale, true);
+	const value = isolateLtrToken(
+		formatVisualValue(th.value, unit, numbers, locale, true),
+		locale,
+	);
 	if (th.label) return `${th.label} ${value}`;
 	return t("ui.teamBridge.alerts.visual.threshold_tag", {
 		level: th.level,
 		value,
 	});
+}
+
+/**
+ * Format a numeric breach delta cleanly without IEEE-754 float subtraction
+ * artifacts (e.g. `94.2 - 90` -> `4.2`, never `4.200000000000003`, Wave 1 D1).
+ */
+function formatCleanDelta(
+	absDiff: number,
+	unit: string | undefined,
+	locale: string,
+): string {
+	const clean = Number(absDiff.toPrecision(12));
+	let formatted: string;
+	if (clean >= 10_000) {
+		formatted = new Intl.NumberFormat(locale, {
+			notation: "compact",
+			maximumFractionDigits: 1,
+		}).format(clean);
+	} else if (clean > 0 && clean < 0.01) {
+		formatted = new Intl.NumberFormat(locale, {
+			maximumSignificantDigits: 2,
+		}).format(clean);
+	} else {
+		formatted = new Intl.NumberFormat(locale, {
+			maximumFractionDigits: 2,
+		}).format(clean);
+	}
+	return withUnit(formatted, displayUnit(unit));
 }
 
 function formatBreachMargin(
@@ -274,29 +296,26 @@ function formatBreachMargin(
 	if (!active) return null;
 	const op = active.operator ?? ">";
 	const diff = currentValue - active.value;
-	if (diff === 0) return null;
+	const cleanAbs = Number(Math.abs(diff).toPrecision(12));
+	if (cleanAbs === 0) return null;
 	const isLower = op === "<" || op === "<=";
-	const thresholdText = formatVisualValue(
-		active.value,
-		unit,
-		numbers,
+	const thresholdText = isolateLtrToken(
+		formatVisualValue(active.value, unit, numbers, locale, true),
 		locale,
-		true,
 	);
-	let marginText: string;
+	const sign = diff > 0 ? "+" : "-";
+	let rawMargin: string;
 	if (active.value !== 0 && unit !== "%") {
-		const pct = Math.round((Math.abs(diff) / Math.abs(active.value)) * 100);
+		const pct = Math.round((cleanAbs / Math.abs(active.value)) * 100);
 		if (pct >= 1 && pct <= 999) {
-			const sign = diff > 0 ? "+" : "-";
-			marginText = `${sign}${pct}%`; // i18n: ignore math sign + percent
+			rawMargin = `${sign}${pct}%`; // i18n: ignore math sign + percent
 		} else {
-			const sign = diff > 0 ? "+" : "-";
-			marginText = `${sign}${formatVisualValue(Math.abs(diff), unit, numbers, locale, true)}`;
+			rawMargin = `${sign}${formatCleanDelta(cleanAbs, unit, locale)}`;
 		}
 	} else {
-		const sign = diff > 0 ? "+" : "-";
-		marginText = `${sign}${formatVisualValue(Math.abs(diff), unit, numbers, locale, true)}`;
+		rawMargin = `${sign}${formatCleanDelta(cleanAbs, unit, locale)}`;
 	}
+	const marginText = isolateLtrToken(rawMargin, locale);
 	return isLower
 		? t("ui.teamBridge.alerts.visual.breach_margin_under", {
 				margin: marginText,
@@ -317,9 +336,9 @@ export type OffScalePlan = {
 };
 
 /**
- * Off-scale threshold protection (Unified Spec §5.2):
- * Keeps curves and bullet bars legible by clamping out thresholds that sit more
- * than `3x` the active span beyond the observed range, surfacing them as crisp
+ * Off-scale threshold protection (Unified Spec §5.2, Wave 1 M3):
+ * Clamps thresholds that fall outside explicit `[min, max]` bounds OR sit more
+ * than `3x` the active span beyond unbounded data, surfacing them as crisp
  * off-scale notes in the top key row instead.
  */
 export function planThresholdOffScale(
@@ -354,6 +373,14 @@ export function planThresholdOffScale(
 
 	for (const th of sorted) {
 		const v = th.value;
+		if (explicitMax !== undefined && v > explicitMax) {
+			offScale.push({ threshold: th, direction: "up" });
+			continue;
+		}
+		if (explicitMin !== undefined && v < explicitMin) {
+			offScale.push({ threshold: th, direction: "down" });
+			continue;
+		}
 		if (v > curMax) {
 			const span = Math.max(curMax - curMin, activeSpan);
 			if (
@@ -379,6 +406,140 @@ export function planThresholdOffScale(
 	}
 
 	return { inScale, offScale };
+}
+
+/**
+ * Unconditionally safe linear `[lo, hi]` domain helper (Wave 1 M3).
+ * Guarantees `lo < hi` across single-bound overrides (`explicitMin > dataMax` or
+ * `explicitMax < dataMin`), flat data, and negative ranges without inverting.
+ */
+export function safeLinearRange(
+	rawMin: number,
+	rawMax: number,
+	explicitMin: number | undefined,
+	explicitMax: number | undefined,
+	padFraction = 0.1,
+): [number, number] {
+	if (
+		explicitMin !== undefined &&
+		explicitMax !== undefined &&
+		explicitMin < explicitMax
+	) {
+		return [explicitMin, explicitMax];
+	}
+	let lo = explicitMin ?? rawMin;
+	let hi = explicitMax ?? rawMax;
+	if (lo >= hi) {
+		if (explicitMin !== undefined && explicitMax === undefined) {
+			hi = lo + Math.max(Math.abs(lo) * 0.2, 1);
+		} else if (explicitMax !== undefined && explicitMin === undefined) {
+			lo = hi - Math.max(Math.abs(hi) * 0.2, 1);
+		} else {
+			const delta = lo === 0 ? 1 : Math.abs(lo) * 0.2;
+			if (lo === 0) {
+				lo = 0;
+				hi = 1;
+			} else {
+				lo -= delta;
+				hi += delta;
+			}
+		}
+	} else if (padFraction > 0) {
+		const pad = (hi - lo) * padFraction;
+		if (explicitMin === undefined) {
+			if (lo >= 0 && lo - pad < 0) lo = 0;
+			else if (lo < 0) lo -= pad;
+		}
+		if (explicitMax === undefined) {
+			hi += pad;
+		}
+	}
+	if (hi <= lo) {
+		hi = lo + 1;
+	}
+	return [lo, hi];
+}
+
+/**
+ * Build ticks strictly bounded inside explicit `[min, max]` without outward
+ * `"near"` padding (Wave 1 M3). `[0, 100]` uses clean `0/25/50/75/100` percent ticks.
+ */
+export function buildBoundedTicks(min: number, max: number): Ticks {
+	if (min === 0 && max === 100) return PERCENT_TICKS;
+	const span = max - min;
+	if (!(span > 0)) {
+		return { ticks: [min, min + 1], min, max: min + 1, step: 1, decimals: 0 };
+	}
+	const multipliers = [1, 2, 2.5, 5];
+	const targetIntervals = 4;
+	const rawStep = span / targetIntervals;
+	const exp = Math.floor(Math.log10(rawStep));
+	let bestStep = rawStep;
+	let bestDecimals = Math.max(0, -exp);
+	for (const mult of multipliers) {
+		const candidate = Number(`${mult}e${exp}`);
+		if (candidate >= rawStep - 1e-12) {
+			bestStep = candidate;
+			bestDecimals = Math.max(0, -exp + (mult === 2.5 ? 1 : 0));
+			break;
+		}
+	}
+	const ticks: number[] = [min];
+	const firstIdx = Math.ceil((min + bestStep * 0.25) / bestStep);
+	const lastIdx = Math.floor((max - bestStep * 0.25) / bestStep);
+	for (let i = firstIdx; i <= lastIdx && ticks.length < 6; i += 1) {
+		const val = Number((i * bestStep).toPrecision(12));
+		if (val > min && val < max) {
+			ticks.push(Object.is(val, -0) ? 0 : val);
+		}
+	}
+	ticks.push(max);
+	return { ticks, min, max, step: bestStep, decimals: bestDecimals };
+}
+
+/**
+ * Plan Y-axis ticks for timeseries charts (Wave 1 M3 + D4):
+ *  - Explicit `[min, max]` stays strictly inside `[min, max]` (0..100 uses `PERCENT_TICKS`).
+ *  - Single explicit bound never inverts when data lie past that bound.
+ *  - Non-negative open data (`min >= 0`, `explicitMin === undefined`) never pad below `0`.
+ */
+export function planTimeseriesTicks(
+	domainSamples: readonly number[],
+	plotH: number,
+	explicitMin: number | undefined,
+	explicitMax: number | undefined,
+): Ticks {
+	if (
+		explicitMin !== undefined &&
+		explicitMax !== undefined &&
+		explicitMin < explicitMax
+	) {
+		return buildBoundedTicks(explicitMin, explicitMax);
+	}
+	const samples = domainSamples.length > 0 ? [...domainSamples] : [0, 1];
+	const rawMin = Math.min(...samples);
+	const rawMax = Math.max(...samples);
+
+	if (explicitMin !== undefined || explicitMax !== undefined) {
+		const [lo, hi] = safeLinearRange(
+			rawMin,
+			rawMax,
+			explicitMin,
+			explicitMax,
+			0.05,
+		);
+		return buildBoundedTicks(lo, hi);
+	}
+
+	if (rawMin >= 0) {
+		const nearZero = rawMin <= (rawMax - rawMin) / 3;
+		const candidate = niceTicks(samples, plotH, nearZero ? "always" : "near");
+		if (candidate.min < 0) {
+			return niceTicks(samples, plotH, "always");
+		}
+		return candidate;
+	}
+	return niceTicks(samples, plotH, "near");
 }
 
 function heroToneClass(
@@ -440,10 +601,11 @@ const HiddenDataTable: FC<{
 	</div>
 );
 
-/** 14x6 dashed swatch for top threshold key rows (dual-encoded with text). */
+/** 14x6 threshold swatch for top/fallback key rows (dual-encoded with text). */
 const ThresholdDashSwatch: FC<{
 	level: TeamBridgeVisualThreshold["level"];
-}> = ({ level }) => (
+	solid?: boolean;
+}> = ({ level, solid = false }) => (
 	<svg
 		aria-hidden="true"
 		width="14"
@@ -458,10 +620,83 @@ const ThresholdDashSwatch: FC<{
 			y2="3"
 			stroke={THRESHOLD_STROKE[level]}
 			strokeWidth={THRESHOLD_WIDTH[level]}
-			strokeDasharray={THRESHOLD_DASH[level]}
+			strokeDasharray={solid ? undefined : THRESHOLD_DASH[level]}
 		/>
 	</svg>
 );
+
+/**
+ * Floating bullet-gauge tooltip anchored strictly ABOVE the track so it never
+ * obscures the pin or spills downward onto Zone 4/5 (Wave 1 D3). Mirrors
+ * naturally in RTL because it mounts outside the `dir="ltr"` SVG wrapper.
+ */
+const BulletFloatingTooltip: FC<{
+	active: boolean;
+	x: number;
+	bottomOffset: number;
+	width: number;
+	rows: TooltipRow[];
+}> = ({ active, x, bottomOffset, width, rows }) => {
+	const ref = useRef<HTMLDivElement>(null);
+	const [left, setLeft] = useState<number>();
+	const content = JSON.stringify(rows);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `content` invalidates tooltip measurement when readout rows change.
+	useIsomorphicLayoutEffect(() => {
+		const node = ref.current;
+		if (!node || !active) {
+			setLeft(undefined);
+			return;
+		}
+		const w = node.offsetWidth;
+		const next = Math.max(4, Math.min(x - w / 2, width - w - 4));
+		setLeft((prev) => (prev === next ? prev : next));
+	}, [active, x, width, content]);
+	if (!active) return null;
+	return (
+		<div
+			ref={ref}
+			aria-hidden="true"
+			data-lo-floating=""
+			data-glass-overlay=""
+			data-lo-chart-tooltip=""
+			data-bullet-tooltip-above=""
+			className="pointer-events-none absolute z-10 w-max max-w-64 rounded-sm bg-elevated px-2 py-1 text-ink text-meta shadow-overlay"
+			style={{
+				left: left ?? 4,
+				bottom: bottomOffset,
+				visibility: left !== undefined ? "visible" : "hidden",
+			}}
+		>
+			<div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-baseline gap-x-2">
+				{rows.map((row, index) => (
+					<div key={`${index}:${row.label ?? ""}`} className="contents">
+						<span
+							aria-hidden="true"
+							className={cn(
+								"inline-block size-2 rounded-[2px]",
+								row.ink ? cn(row.ink, "bg-current") : "invisible",
+							)}
+						/>
+						<bdi className="min-w-0 truncate text-ink-muted">
+							{row.label ?? ""}
+						</bdi>
+						<bdi
+							dir="ltr"
+							className="text-end font-semibold text-ink tabular-nums"
+						>
+							{row.value}
+						</bdi>
+						{row.note && (
+							<span className="col-span-2 col-start-2 text-end text-ink-muted tabular-nums">
+								{row.note}
+							</span>
+						)}
+					</div>
+				))}
+			</div>
+		</div>
+	);
+};
 
 /* ---- Family 1: Timeseries ----------------------------------------------- */
 
@@ -556,24 +791,13 @@ const TimeseriesVisual: FC<{
 
 		const domainSamples = [...dataValues];
 		for (const th of offScalePlan.inScale) domainSamples.push(th.value);
-		if (visual.min !== undefined) domainSamples.push(visual.min);
-		if (visual.max !== undefined) domainSamples.push(visual.max);
 
-		let yTicks: Ticks;
-		if (visual.min !== undefined && visual.max !== undefined) {
-			const base = niceTicks([visual.min, visual.max], plotH, "near");
-			yTicks = {
-				...base,
-				min: Math.min(visual.min, base.min),
-				max: Math.max(visual.max, base.max),
-			};
-		} else {
-			yTicks = niceTicks(
-				domainSamples.length > 0 ? domainSamples : [0, 1],
-				plotH,
-				"near",
-			);
-		}
+		const yTicks = planTimeseriesTicks(
+			domainSamples,
+			plotH,
+			visual.min,
+			visual.max,
+		);
 		const formatTick = numbers.tick(yTicks);
 		const yTickLabels = yTicks.ticks.map((v) =>
 			withUnit(formatTick(v), displayUnit(visual.unit)),
@@ -592,7 +816,7 @@ const TimeseriesVisual: FC<{
 				: 0;
 		const right =
 			isWide && inScaleTags.length > 0
-				? Math.min(108, Math.max(64, Math.ceil(maxTagW) + 14))
+				? Math.min(108, Math.max(44, Math.ceil(maxTagW) + 10))
 				: PLOT_MARGIN.right;
 
 		const x0 = left;
@@ -721,7 +945,7 @@ const TimeseriesVisual: FC<{
 			}
 		}
 
-		const xLabels = planXLabels({
+		const plannedXLabels = planXLabels({
 			texts: xAxisTexts,
 			xs: xAxisTexts.map((_, i) => xAt(i)),
 			anchors: xAxisTexts.map((_, i) =>
@@ -736,6 +960,17 @@ const TimeseriesVisual: FC<{
 			bounds: [0, effectiveWidth],
 			measure,
 		});
+		// Drop the penultimate tick if it crowds the end-anchored final tick (D12).
+		const xLabels =
+			plannedXLabels.length >= 3 &&
+			plannedXLabels[plannedXLabels.length - 1].left -
+				plannedXLabels[plannedXLabels.length - 2].right <
+				14
+				? [
+						...plannedXLabels.slice(0, -2),
+						plannedXLabels[plannedXLabels.length - 1],
+					]
+				: plannedXLabels;
 
 		return {
 			svgHeight,
@@ -881,6 +1116,7 @@ const TimeseriesVisual: FC<{
 					points: xLen,
 				});
 
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `locale` triggers re-translation of column headers on locale switch.
 	const tableHeaders = useMemo(
 		() => [
 			t("ui.teamBridge.alerts.visual.time_column"),
@@ -888,7 +1124,7 @@ const TimeseriesVisual: FC<{
 				(s) => s.label || t("ui.teamBridge.alerts.visual.value_column"),
 			),
 		],
-		[visual.series],
+		[visual.series, locale],
 	);
 	const tableRows = useMemo(
 		() =>
@@ -919,14 +1155,17 @@ const TimeseriesVisual: FC<{
 		>
 			{/* Header row: mirrors naturally in RTL; never combine ms-auto + dir=ltr */}
 			<div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-				<div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+				<div className="flex min-w-[10rem] flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5">
 					<span className="min-w-0 break-words font-medium text-body-sm text-ink">
 						{visual.title}
 					</span>
 					{visual.subtitle && (
-						<span className="min-w-0 break-words text-ink-muted text-meta">
+						<bdi
+							dir={visual.subtitle.startsWith("/") ? "ltr" : "auto"}
+							className="min-w-0 break-words text-ink-muted text-meta"
+						>
 							{visual.subtitle}
-						</span>
+						</bdi>
 					)}
 					{visual.window && (
 						<span className="shrink-0 text-ink-dim text-meta tabular-nums">
@@ -937,7 +1176,7 @@ const TimeseriesVisual: FC<{
 					)}
 				</div>
 				{lastObserved !== undefined && (
-					<div className="ms-auto flex shrink-0 items-baseline gap-1.5">
+					<div className="ms-auto flex min-w-0 max-w-full flex-wrap items-baseline justify-end gap-x-1.5 gap-y-0.5">
 						<span
 							data-visual-hero-value=""
 							dir="ltr"
@@ -996,12 +1235,12 @@ const TimeseriesVisual: FC<{
 							<span
 								key={`in-${idx}:${th.level}:${th.value}`}
 								className={cn(
-									"inline-flex shrink-0 items-center gap-1 tabular-nums",
+									"inline-flex min-w-0 max-w-full items-center gap-1 tabular-nums",
 									THRESHOLD_TEXT_CLASS[th.level],
 								)}
 							>
 								<ThresholdDashSwatch level={th.level} />
-								<span dir="ltr">
+								<span>
 									{formatThresholdTag(th, visual.unit, numbers, locale)}
 								</span>
 							</span>
@@ -1010,10 +1249,10 @@ const TimeseriesVisual: FC<{
 						<span
 							key={`off-${idx}:${threshold.level}:${threshold.value}`}
 							data-visual-off-scale={threshold.level}
-							className="inline-flex shrink-0 items-center gap-1 rounded-xs bg-sunken px-1.5 py-0.5 text-ink-muted tabular-nums"
+							className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-xs bg-sunken px-1.5 py-0.5 text-ink-muted tabular-nums"
 						>
 							<ThresholdDashSwatch level={threshold.level} />
-							<span dir="ltr">
+							<span>
 								{t("ui.teamBridge.alerts.visual.threshold_off_scale", {
 									direction,
 									label: formatThresholdTag(
@@ -1029,7 +1268,7 @@ const TimeseriesVisual: FC<{
 				</div>
 			)}
 
-			{/* Plot root pinned LTR (Decision X8) */}
+			{/* Interactive focus root mirrors tooltip in RTL; only inner SVG wrapper is pinned LTR */}
 			<div
 				ref={rootRef}
 				// biome-ignore lint/a11y/useSemanticElements: interactive keyboard-navigable chart region.
@@ -1039,287 +1278,295 @@ const TimeseriesVisual: FC<{
 				aria-roledescription={t("ui.chat.inline_chart.role")}
 				aria-label={figureLabel}
 				aria-describedby={tableId}
-				dir="ltr"
-				style={{ direction: "ltr" }}
 				className="relative min-w-0 rounded-xs outline-offset-2"
 				{...marks.rootProps}
 			>
-				<svg
-					aria-hidden="true"
-					direction="ltr"
-					width={measuredWidth > 0 ? measuredWidth : undefined}
-					height={layout.svgHeight}
-					viewBox={`0 0 ${effectiveWidth} ${layout.svgHeight}`}
-					className="block w-full select-none overflow-visible text-meta-sm"
-					{...marks.pointerHandlers(locate, { scrub: true })}
-				>
-					<defs>
-						<clipPath id={clipId}>
+				<div dir="ltr" style={{ direction: "ltr" }}>
+					<svg
+						aria-hidden="true"
+						direction="ltr"
+						width={measuredWidth > 0 ? measuredWidth : undefined}
+						height={layout.svgHeight}
+						viewBox={`0 0 ${effectiveWidth} ${layout.svgHeight}`}
+						className="block w-full select-none overflow-visible text-meta-sm"
+						{...marks.pointerHandlers(locate, { scrub: true })}
+					>
+						<defs>
+							<clipPath id={clipId}>
+								<rect
+									x={layout.x0}
+									y={layout.y0}
+									width={layout.plotW}
+									height={layout.plotH}
+								/>
+							</clipPath>
+							{singleAreaFill && (
+								<linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+									<stop
+										offset="0%"
+										stopColor="var(--color-chart-1)"
+										stopOpacity={0.16}
+									/>
+									<stop
+										offset="100%"
+										stopColor="var(--color-chart-1)"
+										stopOpacity={0}
+									/>
+								</linearGradient>
+							)}
+						</defs>
+
+						{/* Critical breach zone wash (clipped to plot, firing only, never yellow) */}
+						{layout.breachWash && (
 							<rect
+								data-visual-breach-wash=""
 								x={layout.x0}
-								y={layout.y0}
+								y={layout.breachWash.y}
 								width={layout.plotW}
-								height={layout.plotH}
+								height={layout.breachWash.height}
+								fill="var(--color-danger-wash)"
+								fillOpacity={0.65}
+								clipPath={`url(#${clipId})`} // i18n: ignore SVG url ref
 							/>
-						</clipPath>
-						{singleAreaFill && (
-							<linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-								<stop offset="0%" stopColor="currentColor" stopOpacity={0.16} />
-								<stop offset="100%" stopColor="currentColor" stopOpacity={0} />
-							</linearGradient>
 						)}
-					</defs>
 
-					{/* Critical breach zone wash (clipped to plot, firing only, never yellow) */}
-					{layout.breachWash && (
-						<rect
-							data-visual-breach-wash=""
-							x={layout.x0}
-							y={layout.breachWash.y}
-							width={layout.plotW}
-							height={layout.breachWash.height}
-							fill="var(--color-danger-wash)"
-							fillOpacity={0.65}
-							clipPath={`url(#${clipId})`} // i18n: ignore SVG url ref
-						/>
-					)}
+						{/* Y gridlines & tick labels */}
+						{layout.yTicks.ticks.map((tick, idx) => {
+							const y = snap(layout.yAt(tick));
+							return (
+								<g key={`${idx}:${tick}`}>
+									<line
+										x1={layout.x0}
+										x2={layout.x1}
+										y1={y}
+										y2={y}
+										stroke="var(--color-hairline)"
+										strokeWidth={1}
+									/>
+									<text
+										x={layout.x0 - 6}
+										y={y}
+										textAnchor="end"
+										dominantBaseline="central"
+										fill="var(--color-ink-dim)"
+										className="tabular-nums"
+									>
+										{layout.yTickLabels[idx]}
+									</text>
+								</g>
+							);
+						})}
 
-					{/* Y gridlines & tick labels */}
-					{layout.yTicks.ticks.map((tick, idx) => {
-						const y = snap(layout.yAt(tick));
-						return (
-							<g key={`${idx}:${tick}`}>
+						{/* Dashed threshold reference lines */}
+						{layout.inScale.map((th, idx) => {
+							const y = snap(
+								Math.max(layout.y0, Math.min(layout.y1, layout.yAt(th.value))),
+							);
+							return (
 								<line
+									key={`th-${idx}:${th.level}:${th.value}`}
+									data-visual-threshold-line={th.level}
 									x1={layout.x0}
 									x2={layout.x1}
 									y1={y}
 									y2={y}
-									stroke="var(--color-hairline)"
-									strokeWidth={1}
+									stroke={THRESHOLD_STROKE[th.level]}
+									strokeWidth={THRESHOLD_WIDTH[th.level]}
+									strokeDasharray={THRESHOLD_DASH[th.level]}
 								/>
-								<text
-									x={layout.x0 - 6}
-									y={y}
-									textAnchor="end"
-									dominantBaseline="central"
-									fill="var(--color-ink-dim)"
-									className="tabular-nums"
+							);
+						})}
+
+						{/* Series lines, optional single-series non-sparse gradient area, sparse dots & static terminal beacon */}
+						{visual.series.map((s, sIdx) => {
+							const entry = layout.seriesPaths[sIdx];
+							const inkClass = SLOT_INK[sIdx % SLOT_INK.length];
+							const dimmed =
+								active !== null &&
+								visual.series.length > 1 &&
+								active.series !== sIdx;
+							return (
+								<g
+									key={`${sIdx}:${s.label}`}
+									className={cn(inkClass, DIM_TRANSITION)}
+									style={{ opacity: dimmed ? DIM : 1 }}
 								>
-									{layout.yTickLabels[idx]}
-								</text>
-							</g>
-						);
-					})}
-
-					{/* Dashed threshold reference lines */}
-					{layout.inScale.map((th, idx) => {
-						const y = snap(
-							Math.max(layout.y0, Math.min(layout.y1, layout.yAt(th.value))),
-						);
-						return (
-							<line
-								key={`th-${idx}:${th.level}:${th.value}`}
-								data-visual-threshold-line={th.level}
-								x1={layout.x0}
-								x2={layout.x1}
-								y1={y}
-								y2={y}
-								stroke={THRESHOLD_STROKE[th.level]}
-								strokeWidth={THRESHOLD_WIDTH[th.level]}
-								strokeDasharray={THRESHOLD_DASH[th.level]}
-							/>
-						);
-					})}
-
-					{/* Series lines, optional single-series non-sparse gradient area, sparse dots & static terminal beacon */}
-					{visual.series.map((s, sIdx) => {
-						const entry = layout.seriesPaths[sIdx];
-						const inkClass = SLOT_INK[sIdx % SLOT_INK.length];
-						const dimmed =
-							active !== null &&
-							visual.series.length > 1 &&
-							active.series !== sIdx;
-						return (
-							<g
-								key={`${sIdx}:${s.label}`}
-								className={cn(inkClass, DIM_TRANSITION)}
-								style={{ opacity: dimmed ? DIM : 1 }}
-							>
-								{entry.runs.map((run) => {
-									if (run.length === 0) return null;
-									const lineD = svgPath(
-										...run.map((pt, pIdx) => [
-											pIdx === 0 ? "M" : "L",
-											pt.x,
-											pt.y,
-										]),
-									);
-									const areaD =
-										singleAreaFill && run.length >= 2
-											? svgPath(
-													...run.map((pt, pIdx) => [
-														pIdx === 0 ? "M" : "L",
-														pt.x,
-														pt.y,
-													]),
-													["L", run[run.length - 1].x, layout.y1],
-													["L", run[0].x, layout.y1, "Z"],
-												)
-											: null;
-									return (
-										<g key={`run-${run[0].index}`}>
-											{areaD && (
-												<path
-													d={areaD}
-													fill={`url(#${gradId})`} // i18n: ignore SVG url ref
-													clipPath={`url(#${clipId})`} // i18n: ignore SVG url ref
-												/>
-											)}
-											{run.length >= 2 && (
-												<path
-													data-visual-series-path=""
-													d={lineD}
-													fill="none"
-													stroke="currentColor"
-													strokeWidth={2}
-													strokeLinecap="round"
-													strokeLinejoin="round"
-												/>
-											)}
-											{(visual.sparse || run.length === 1) &&
-												run.map((pt) => (
-													<circle
-														key={`pt-${pt.index}`}
-														cx={pt.x}
-														cy={pt.y}
-														r={3.5}
-														fill="currentColor"
-														stroke="var(--color-surface)"
-														strokeWidth={1.5}
+									{entry.runs.map((run) => {
+										if (run.length === 0) return null;
+										const lineD = svgPath(
+											...run.map((pt, pIdx) => [
+												pIdx === 0 ? "M" : "L",
+												pt.x,
+												pt.y,
+											]),
+										);
+										const areaD =
+											singleAreaFill && run.length >= 2
+												? svgPath(
+														...run.map((pt, pIdx) => [
+															pIdx === 0 ? "M" : "L",
+															pt.x,
+															pt.y,
+														]),
+														["L", run[run.length - 1].x, layout.y1],
+														["L", run[0].x, layout.y1, "Z"],
+													)
+												: null;
+										return (
+											<g key={`run-${run[0].index}`}>
+												{areaD && (
+													<path
+														d={areaD}
+														fill={`url(#${gradId})`} // i18n: ignore SVG url ref
+														clipPath={`url(#${clipId})`} // i18n: ignore SVG url ref
 													/>
-												))}
+												)}
+												{run.length >= 2 && (
+													<path
+														data-visual-series-path=""
+														d={lineD}
+														fill="none"
+														stroke="currentColor"
+														strokeWidth={2}
+														strokeLinecap="round"
+														strokeLinejoin="round"
+													/>
+												)}
+												{(visual.sparse || run.length === 1) &&
+													run.map((pt) => (
+														<circle
+															key={`pt-${pt.index}`}
+															cx={pt.x}
+															cy={pt.y}
+															r={3.5}
+															fill="currentColor"
+															stroke="var(--color-surface)"
+															strokeWidth={1.5}
+														/>
+													))}
+											</g>
+										);
+									})}
+									{/* Static terminal beacon (zero pulsing animation) */}
+									{entry.lastPoint && (
+										<g data-visual-terminal-beacon="">
+											<circle
+												cx={entry.lastPoint.x}
+												cy={entry.lastPoint.y}
+												r={6}
+												fill="currentColor"
+												fillOpacity={0.22}
+											/>
+											<circle
+												cx={entry.lastPoint.x}
+												cy={entry.lastPoint.y}
+												r={3.5}
+												fill="currentColor"
+												stroke="var(--color-surface)"
+												strokeWidth={1.5}
+											/>
 										</g>
-									);
-								})}
-								{/* Static terminal beacon (zero pulsing animation) */}
-								{entry.lastPoint && (
-									<g data-visual-terminal-beacon="">
+									)}
+								</g>
+							);
+						})}
+
+						{/* Active hover / keyboard crosshair & point highlight */}
+						{active && (
+							<g data-visual-crosshair="">
+								<line
+									x1={snap(layout.xAt(active.category))}
+									x2={snap(layout.xAt(active.category))}
+									y1={layout.y0}
+									y2={layout.y1}
+									stroke="var(--color-control)"
+									strokeWidth={1}
+									strokeDasharray="2 2"
+								/>
+								{visual.series.map((s, sIdx) => {
+									const v = s.values[active.category];
+									if (v === null || v === undefined) return null;
+									return (
 										<circle
-											cx={entry.lastPoint.x}
-											cy={entry.lastPoint.y}
-											r={6}
-											fill="currentColor"
-											fillOpacity={0.22}
-										/>
-										<circle
-											cx={entry.lastPoint.x}
-											cy={entry.lastPoint.y}
-											r={3.5}
+											key={`act-${s.label}-${sIdx}`}
+											cx={layout.xAt(active.category)}
+											cy={layout.yAt(v)}
+											r={4.5}
+											className={SLOT_INK[sIdx % SLOT_INK.length]}
 											fill="currentColor"
 											stroke="var(--color-surface)"
 											strokeWidth={1.5}
 										/>
-									</g>
-								)}
+									);
+								})}
 							</g>
-						);
-					})}
+						)}
 
-					{/* Active hover / keyboard crosshair & point highlight */}
-					{active && (
-						<g data-visual-crosshair="">
-							<line
-								x1={snap(layout.xAt(active.category))}
-								x2={snap(layout.xAt(active.category))}
-								y1={layout.y0}
-								y2={layout.y1}
-								stroke="var(--color-control)"
-								strokeWidth={1}
-								strokeDasharray="2 2"
-							/>
-							{visual.series.map((s, sIdx) => {
-								const v = s.values[active.category];
-								if (v === null || v === undefined) return null;
-								return (
-									<circle
-										key={`act-${s.label}-${sIdx}`}
-										cx={layout.xAt(active.category)}
-										cy={layout.yAt(v)}
-										r={4.5}
-										className={SLOT_INK[sIdx % SLOT_INK.length]}
-										fill="currentColor"
-										stroke="var(--color-surface)"
-										strokeWidth={1.5}
+						{/* Wide right-gutter relaxed threshold tags + leader ticks */}
+						{layout.wideTags.map((tag, idx) => (
+							<g key={`wtag-${idx}:${tag.th.level}`}>
+								{Math.abs(tag.y - tag.rawY) > 4 && (
+									<line
+										x1={layout.x1 + 1}
+										y1={tag.rawY}
+										x2={layout.x1 + 5}
+										y2={tag.y}
+										stroke={THRESHOLD_STROKE[tag.th.level]}
+										strokeWidth={1}
 									/>
-								);
-							})}
-						</g>
-					)}
+								)}
+								<text
+									x={layout.x1 + 6}
+									y={tag.y}
+									dominantBaseline="central"
+									fill={THRESHOLD_STROKE[tag.th.level]}
+									className="font-medium tabular-nums"
+								>
+									{tag.text}
+								</text>
+							</g>
+						))}
 
-					{/* Wide right-gutter relaxed threshold tags + leader ticks */}
-					{layout.wideTags.map((tag, idx) => (
-						<g key={`wtag-${idx}:${tag.th.level}`}>
-							{Math.abs(tag.y - tag.rawY) > 4 && (
-								<line
-									x1={layout.x1 + 1}
-									y1={tag.rawY}
-									x2={layout.x1 + 5}
-									y2={tag.y}
-									stroke={THRESHOLD_STROKE[tag.th.level]}
-									strokeWidth={1}
+						{/* Narrow surface-backed in-plot threshold pills */}
+						{layout.narrowPills.map((pill, idx) => (
+							<g key={`npill-${idx}:${pill.th.level}`}>
+								<rect
+									x={pill.x}
+									y={pill.y}
+									width={pill.width}
+									height={14}
+									rx={3}
+									fill="var(--color-surface)"
+									stroke="var(--color-hairline)"
+									strokeWidth={0.75}
 								/>
-							)}
-							<text
-								x={layout.x1 + 6}
-								y={tag.y}
-								dominantBaseline="central"
-								fill={THRESHOLD_STROKE[tag.th.level]}
-								className="font-medium tabular-nums"
-							>
-								{tag.text}
-							</text>
-						</g>
-					))}
+								<text
+									x={pill.x + 4}
+									y={pill.y + 7}
+									dominantBaseline="central"
+									fill={THRESHOLD_STROKE[pill.th.level]}
+									className="font-medium tabular-nums"
+								>
+									{pill.text}
+								</text>
+							</g>
+						))}
 
-					{/* Narrow surface-backed in-plot threshold pills */}
-					{layout.narrowPills.map((pill, idx) => (
-						<g key={`npill-${idx}:${pill.th.level}`}>
-							<rect
-								x={pill.x}
-								y={pill.y}
-								width={pill.width}
-								height={14}
-								rx={3}
-								fill="var(--color-surface)"
-								stroke="var(--color-hairline)"
-								strokeWidth={0.75}
-							/>
+						{/* X axis labels */}
+						{layout.xLabels.map((lbl) => (
 							<text
-								x={pill.x + 4}
-								y={pill.y + 7}
-								dominantBaseline="central"
-								fill={THRESHOLD_STROKE[pill.th.level]}
-								className="font-medium tabular-nums"
+								key={`x-${lbl.index}`}
+								x={lbl.x}
+								y={layout.y1 + 14}
+								textAnchor={lbl.anchor}
+								fill="var(--color-ink-dim)"
+								className="tabular-nums"
 							>
-								{pill.text}
+								{lbl.text}
 							</text>
-						</g>
-					))}
-
-					{/* X axis labels */}
-					{layout.xLabels.map((lbl) => (
-						<text
-							key={`x-${lbl.index}`}
-							x={lbl.x}
-							y={layout.y1 + 14}
-							textAnchor={lbl.anchor}
-							fill="var(--color-ink-dim)"
-							className="tabular-nums"
-						>
-							{lbl.text}
-						</text>
-					))}
-				</svg>
+						))}
+					</svg>
+				</div>
 
 				<ChartTooltip
 					anchor={readout?.anchor ?? null}
@@ -1398,22 +1645,13 @@ const ThresholdBulletVisual: FC<{
 		);
 
 		const values = [...baseData, ...offScalePlan.inScale.map((th) => th.value)];
-		let min = visual.min ?? Math.min(...values);
-		let max = visual.max ?? Math.max(...values);
-		if (min === max) {
-			min = min === 0 ? 0 : min * 0.8;
-			max = max === 0 ? 1 : max * 1.2;
-		} else {
-			const pad = (max - min) * 0.1;
-			if (visual.min === undefined && min > 0 && min - pad < 0) {
-				min = 0;
-			} else if (visual.min === undefined && min < 0) {
-				min -= pad;
-			}
-			if (visual.max === undefined) {
-				max += pad;
-			}
-		}
+		const [min, max] = safeLinearRange(
+			Math.min(...values),
+			Math.max(...values),
+			visual.min,
+			visual.max,
+			0.1,
+		);
 
 		const padX = 4;
 		const trackX = padX;
@@ -1623,6 +1861,8 @@ const ThresholdBulletVisual: FC<{
 		Boolean(visual.metric) &&
 		visual.metric?.toLowerCase() !== visual.title.toLowerCase();
 
+	if (orderedThresholds.length === 0) return null;
+
 	return (
 		<figure
 			aria-label={figureLabel}
@@ -1631,16 +1871,13 @@ const ThresholdBulletVisual: FC<{
 			className="flex min-w-0 flex-col gap-1.5"
 		>
 			<div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-				<div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+				<div className="flex min-w-[10rem] flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5">
 					<span className="min-w-0 break-words font-medium text-body-sm text-ink">
 						{visual.title}
 					</span>
 					{showMetricSub && (
-						<span
-							dir="ltr"
-							className="min-w-0 truncate font-mono text-ink-dim text-meta-sm"
-						>
-							{visual.metric}
+						<span className="min-w-0 truncate font-mono text-ink-dim text-meta-sm">
+							<span dir="ltr">{visual.metric}</span>
 						</span>
 					)}
 					{visual.window && (
@@ -1651,7 +1888,7 @@ const ThresholdBulletVisual: FC<{
 						</span>
 					)}
 				</div>
-				<div className="ms-auto flex shrink-0 items-baseline gap-1.5">
+				<div className="ms-auto flex min-w-0 max-w-full flex-wrap items-baseline justify-end gap-x-1.5 gap-y-0.5">
 					<span
 						data-visual-hero-value=""
 						dir="ltr"
@@ -1692,10 +1929,13 @@ const ThresholdBulletVisual: FC<{
 						<span
 							key={`off-${idx}:${threshold.level}`}
 							data-visual-off-scale={threshold.level}
-							className="inline-flex shrink-0 items-center gap-1 rounded-xs bg-sunken px-1.5 py-0.5 text-ink-muted tabular-nums"
+							className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-xs bg-sunken px-1.5 py-0.5 text-ink-muted tabular-nums"
 						>
-							<ThresholdDashSwatch level={threshold.level} />
-							<span dir="ltr">
+							<ThresholdDashSwatch
+								level={threshold.level}
+								solid={threshold.level === "critical"}
+							/>
+							<span>
 								{t("ui.teamBridge.alerts.visual.threshold_off_scale", {
 									direction,
 									label: formatThresholdTag(
@@ -1719,143 +1959,156 @@ const ThresholdBulletVisual: FC<{
 				tabIndex={0}
 				aria-label={figureLabel}
 				aria-describedby={tableId}
-				dir="ltr"
-				style={{ direction: "ltr" }}
 				className="relative min-w-0 rounded-xs outline-offset-2"
 				{...marks.rootProps}
 			>
-				<svg
-					aria-hidden="true"
-					direction="ltr"
-					width={measuredWidth > 0 ? measuredWidth : undefined}
-					height={layout.svgHeight}
-					viewBox={`0 0 ${effectiveWidth} ${layout.svgHeight}`}
-					className="block w-full select-none overflow-visible text-meta-sm"
-					{...marks.pointerHandlers(() => ({ category: 0, series: 0 }))}
-				>
-					<defs>
-						<clipPath id={clipId}>
-							<rect
-								x={layout.trackX}
-								y={layout.trackY}
-								width={layout.trackW}
-								height={layout.trackH}
-								rx={3}
-							/>
-						</clipPath>
-					</defs>
-
-					{/* Track background + mandatory 1px border-control edge */}
-					<rect
-						data-bullet-track=""
-						x={layout.trackX}
-						y={layout.trackY}
-						width={layout.trackW}
-						height={layout.trackH}
-						rx={3}
-						fill="var(--color-sunken)"
-						stroke={BULLET_TRACK_STROKE}
-						strokeWidth={1}
-					/>
-
-					{/* Clipped semantic breach wash zones */}
-					<g clipPath={`url(#${clipId})`}>
-						{layout.bands.map((band) => (
-							<rect
-								key={`band-${band.fill}-${band.x}`}
-								x={band.x}
-								y={layout.trackY}
-								width={band.width}
-								height={layout.trackH}
-								fill={band.fill}
-							/>
-						))}
-					</g>
-
-					{/* 6px inner value bar */}
-					<rect
-						data-bullet-value-bar=""
-						x={layout.barLeft}
-						y={layout.trackY + 3}
-						width={layout.barWidth}
-						height={6}
-						rx={2}
-						fill={barFill}
-					/>
-
-					{/* Threshold ticks: dashed warning, solid critical + 4px inverted triangle */}
-					{layout.inScale.map((th, idx) => {
-						const tx = snap(layout.xAt(th.value));
-						const isCrit = th.level === "critical";
-						return (
-							<g
-								key={`tick-${idx}:${th.level}`}
-								data-bullet-threshold={th.level}
-							>
-								<line
-									x1={tx}
-									x2={tx}
-									y1={layout.trackY - 1}
-									y2={layout.trackY + layout.trackH + 1}
-									stroke={THRESHOLD_STROKE[th.level]}
-									strokeWidth={THRESHOLD_WIDTH[th.level]}
-									strokeDasharray={isCrit ? undefined : "3 2"}
+				<div dir="ltr" style={{ direction: "ltr" }}>
+					<svg
+						aria-hidden="true"
+						direction="ltr"
+						width={measuredWidth > 0 ? measuredWidth : undefined}
+						height={layout.svgHeight}
+						viewBox={`0 0 ${effectiveWidth} ${layout.svgHeight}`}
+						className="block w-full select-none overflow-visible text-meta-sm"
+						{...marks.pointerHandlers(() => ({ category: 0, series: 0 }))}
+					>
+						<defs>
+							<clipPath id={clipId}>
+								<rect
+									x={layout.trackX}
+									y={layout.trackY}
+									width={layout.trackW}
+									height={layout.trackH}
+									rx={3}
 								/>
-								{isCrit && (
-									<path
-										d={svgPath(
-											["M", tx - 3, layout.trackY - 6],
-											["L", tx + 3, layout.trackY - 6],
-											["L", tx, layout.trackY - 2, "Z"],
-										)}
-										fill="var(--color-danger)"
+							</clipPath>
+						</defs>
+
+						{/* Track background fill */}
+						<rect
+							x={layout.trackX}
+							y={layout.trackY}
+							width={layout.trackW}
+							height={layout.trackH}
+							rx={3}
+							fill="var(--color-sunken)"
+						/>
+
+						{/* Clipped semantic breach wash zones */}
+						<g clipPath={`url(#${clipId})`}>
+							{layout.bands.map((band) => (
+								<rect
+									key={`band-${band.fill}-${band.x}`}
+									x={band.x}
+									y={layout.trackY}
+									width={band.width}
+									height={layout.trackH}
+									fill={band.fill}
+								/>
+							))}
+						</g>
+
+						{/* Mandatory 1px border-control outline painted ABOVE washes so the
+						    WCAG 1.4.11 3:1 edge is never thinned by semantic breach washes. */}
+						<rect
+							data-bullet-track=""
+							x={layout.trackX}
+							y={layout.trackY}
+							width={layout.trackW}
+							height={layout.trackH}
+							rx={3}
+							fill="none"
+							stroke={BULLET_TRACK_STROKE}
+							strokeWidth={1}
+						/>
+
+						{/* 6px inner value bar */}
+						<rect
+							data-bullet-value-bar=""
+							x={layout.barLeft}
+							y={layout.trackY + 3}
+							width={layout.barWidth}
+							height={6}
+							rx={2}
+							fill={barFill}
+						/>
+
+						{/* Threshold ticks: subtle surface halo + dashed warning / solid critical + 4px inverted triangle */}
+						{layout.inScale.map((th, idx) => {
+							const tx = snap(layout.xAt(th.value));
+							const isCrit = th.level === "critical";
+							return (
+								<g
+									key={`tick-${idx}:${th.level}`}
+									data-bullet-threshold={th.level}
+								>
+									<line
+										data-bullet-threshold-halo={th.level}
+										x1={tx}
+										x2={tx}
+										y1={layout.trackY - 1}
+										y2={layout.trackY + layout.trackH + 1}
+										stroke="var(--color-surface)"
+										strokeWidth={THRESHOLD_WIDTH[th.level] + 2}
+										strokeOpacity={0.85}
 									/>
-								)}
-							</g>
-						);
-					})}
+									<line
+										x1={tx}
+										x2={tx}
+										y1={layout.trackY - 1}
+										y2={layout.trackY + layout.trackH + 1}
+										stroke={THRESHOLD_STROKE[th.level]}
+										strokeWidth={THRESHOLD_WIDTH[th.level]}
+										strokeDasharray={isCrit ? undefined : "3 2"}
+									/>
+									{isCrit && (
+										<path
+											d={svgPath(
+												["M", tx - 3, layout.trackY - 6],
+												["L", tx + 3, layout.trackY - 6],
+												["L", tx, layout.trackY - 2, "Z"],
+											)}
+											fill="var(--color-danger)"
+										/>
+									)}
+								</g>
+							);
+						})}
 
-					{/* 3x18px vertical pin with surface knockout ring */}
-					<rect
-						data-bullet-pin=""
-						x={layout.curX - 1.5}
-						y={layout.trackY - 3}
-						width={3}
-						height={18}
-						rx={1}
-						fill={barFill}
-						stroke="var(--color-surface)"
-						strokeWidth={1.5}
-						paintOrder="stroke"
-					/>
+						{/* 3x18px vertical pin with surface knockout ring */}
+						<rect
+							data-bullet-pin=""
+							x={layout.curX - 1.5}
+							y={layout.trackY - 3}
+							width={3}
+							height={18}
+							rx={1}
+							fill={barFill}
+							stroke="var(--color-surface)"
+							strokeWidth={1.5}
+							paintOrder="stroke"
+						/>
 
-					{/* Under-track non-colliding labels */}
-					{layout.underLabels.map((lbl, idx) => (
-						<text
-							key={`ul-${idx}:${lbl.th.level}`}
-							x={lbl.left}
-							y={layout.trackY + layout.trackH + 14}
-							fill={THRESHOLD_STROKE[lbl.th.level]}
-							className="font-medium tabular-nums"
-						>
-							{lbl.text}
-						</text>
-					))}
-				</svg>
+						{/* Under-track non-colliding labels */}
+						{layout.underLabels.map((lbl, idx) => (
+							<text
+								key={`ul-${idx}:${lbl.th.level}`}
+								x={lbl.left}
+								y={layout.trackY + layout.trackH + 14}
+								fill={THRESHOLD_STROKE[lbl.th.level]}
+								className="font-medium tabular-nums"
+							>
+								{lbl.text}
+							</text>
+						))}
+					</svg>
+				</div>
 
-				<ChartTooltip
-					anchor={
-						active
-							? {
-									x: layout.curX,
-									y: layout.trackY,
-									below: layout.trackY + layout.trackH,
-								}
-							: null
-					}
+				<BulletFloatingTooltip
+					active={Boolean(active)}
+					x={layout.curX}
+					bottomOffset={layout.svgHeight - layout.trackY + 10}
 					width={effectiveWidth}
-					bottom={layout.svgHeight}
-					heading={visual.title}
 					rows={tooltipRows}
 				/>
 			</div>
@@ -1870,12 +2123,15 @@ const ThresholdBulletVisual: FC<{
 						<span
 							key={`fk-${idx}:${th.level}`}
 							className={cn(
-								"inline-flex shrink-0 items-center gap-1 font-medium tabular-nums",
+								"inline-flex min-w-0 max-w-full items-center gap-1 font-medium tabular-nums",
 								THRESHOLD_TEXT_CLASS[th.level],
 							)}
 						>
-							<ThresholdDashSwatch level={th.level} />
-							<span dir="ltr">
+							<ThresholdDashSwatch
+								level={th.level}
+								solid={th.level === "critical"}
+							/>
+							<span>
 								{formatThresholdTag(th, visual.unit, numbers, locale)}
 							</span>
 						</span>
@@ -1951,6 +2207,8 @@ const ThresholdRuleVisual: FC<{
 		return "border-hairline bg-sunken text-ink";
 	};
 
+	if (orderedThresholds.length === 0) return null;
+
 	return (
 		<figure
 			aria-label={figureLabel}
@@ -1958,20 +2216,17 @@ const ThresholdRuleVisual: FC<{
 			data-threshold-mode="rule"
 			className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5"
 		>
-			<div className="flex min-w-0 flex-1 flex-col gap-0.5">
+			<div className="flex min-w-[8rem] flex-1 flex-col gap-0.5">
 				<span className="min-w-0 break-words font-medium text-body-sm text-ink">
 					{visual.title}
 				</span>
 				{showMetricSub && (
-					<span
-						dir="ltr"
-						className="min-w-0 truncate font-mono text-ink-dim text-meta-sm"
-					>
-						{visual.metric}
-					</span>
+					<div className="min-w-0 truncate font-mono text-ink-dim text-meta-sm">
+						<span dir="ltr">{visual.metric}</span>
+					</div>
 				)}
 			</div>
-			<div className="flex shrink-0 flex-wrap items-center gap-1.5">
+			<div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
 				{orderedThresholds.map((th, idx) => {
 					const val = formatVisualValue(
 						th.value,
@@ -2112,24 +2367,28 @@ const BarVisual: FC<{
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `fontEpoch` invalidates canvas measurement cache.
 	const layout = useMemo(() => {
 		const measure = (text: string) => textWidth(text, font);
+		const measureMono = (text: string) => textWidth(text, MONO_MEASURE_FONT);
 		const values = visibleItems.map((it) => it.value);
+		const hasOnlyNonNegative = values.every((v) => v >= 0);
+		const baseData =
+			visual.min === undefined && hasOnlyNonNegative ? [0, ...values] : values;
 		const offScalePlan = planThresholdOffScale(
-			[0, ...values],
+			baseData,
 			orderedThresholds,
-			visual.min ?? 0,
+			visual.min,
 			visual.max,
 		);
 		const domainSamples = [
-			visual.min ?? 0,
-			...values,
+			...baseData,
 			...offScalePlan.inScale.map((th) => th.value),
 		];
-		if (visual.max !== undefined) domainSamples.push(visual.max);
-		const minVal = Math.min(...domainSamples);
-		const maxVal = Math.max(...domainSamples);
-		const domainMin = minVal === maxVal ? 0 : minVal;
-		const domainMax =
-			minVal === maxVal ? (maxVal === 0 ? 1 : maxVal * 1.1) : maxVal;
+		const [domainMin, domainMax] = safeLinearRange(
+			Math.min(...domainSamples),
+			Math.max(...domainSamples),
+			visual.min,
+			visual.max,
+			0,
+		);
 		const span = domainMax - domainMin || 1;
 		const ratioOf = (v: number) =>
 			Math.max(0, Math.min(1, (v - domainMin) / span));
@@ -2166,7 +2425,10 @@ const BarVisual: FC<{
 				)
 			: 0;
 		const valueColW = isWide
-			? Math.max(48, Math.ceil(Math.max(...formattedValues.map(measure))) + 12)
+			? Math.max(
+					48,
+					Math.ceil(Math.max(...formattedValues.map(measureMono))) + 14,
+				)
 			: 0;
 		const plotW = isWide
 			? Math.max(60, effectiveWidth - labelColW - valueColW - 16)
@@ -2305,7 +2567,9 @@ const BarVisual: FC<{
 				</span>
 				{visual.subtitle && (
 					<span className="min-w-0 break-words text-ink-muted text-meta">
-						{visual.subtitle}
+						<bdi dir={visual.subtitle.startsWith("/") ? "ltr" : "auto"}>
+							{visual.subtitle}
+						</bdi>
 					</span>
 				)}
 				{visual.window && (
@@ -2327,12 +2591,12 @@ const BarVisual: FC<{
 						<span
 							key={`bth-${idx}:${th.level}`}
 							className={cn(
-								"inline-flex shrink-0 items-center gap-1 font-medium tabular-nums",
+								"inline-flex min-w-0 max-w-full items-center gap-1 font-medium tabular-nums",
 								THRESHOLD_TEXT_CLASS[th.level],
 							)}
 						>
 							<ThresholdDashSwatch level={th.level} />
-							<span dir="ltr">
+							<span>
 								{formatThresholdTag(th, visual.unit, numbers, locale)}
 							</span>
 						</span>
@@ -2341,10 +2605,10 @@ const BarVisual: FC<{
 						<span
 							key={`boff-${idx}:${threshold.level}`}
 							data-visual-off-scale={threshold.level}
-							className="inline-flex shrink-0 items-center gap-1 rounded-xs bg-sunken px-1.5 py-0.5 text-ink-muted tabular-nums"
+							className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-xs bg-sunken px-1.5 py-0.5 text-ink-muted tabular-nums"
 						>
 							<ThresholdDashSwatch level={threshold.level} />
-							<span dir="ltr">
+							<span>
 								{t("ui.teamBridge.alerts.visual.threshold_off_scale", {
 									direction,
 									label: formatThresholdTag(
@@ -2458,7 +2722,7 @@ const BarVisual: FC<{
 								);
 							})}
 
-							{/* Optional vertical dashed threshold lines across bars */}
+							{/* Optional vertical dashed threshold lines across bars with surface knockout underlay */}
 							{layout.inScale.map((th, idx) => {
 								const tx = snap(
 									layout.labelColW +
@@ -2466,17 +2730,28 @@ const BarVisual: FC<{
 										layout.ratioOf(th.value) * layout.plotW,
 								);
 								return (
-									<line
-										key={`bline-${idx}:${th.level}`}
-										data-visual-threshold-line={th.level}
-										x1={tx}
-										x2={tx}
-										y1={0}
-										y2={layout.svgHeight}
-										stroke={THRESHOLD_STROKE[th.level]}
-										strokeWidth={THRESHOLD_WIDTH[th.level]}
-										strokeDasharray={THRESHOLD_DASH[th.level]}
-									/>
+									<g key={`bline-${idx}:${th.level}`}>
+										<line
+											data-visual-threshold-underlay={th.level}
+											x1={tx}
+											x2={tx}
+											y1={0}
+											y2={layout.svgHeight}
+											stroke="var(--color-surface)"
+											strokeWidth={THRESHOLD_WIDTH[th.level] + 2}
+											strokeOpacity={0.85}
+										/>
+										<line
+											data-visual-threshold-line={th.level}
+											x1={tx}
+											x2={tx}
+											y1={0}
+											y2={layout.svgHeight}
+											stroke={THRESHOLD_STROKE[th.level]}
+											strokeWidth={THRESHOLD_WIDTH[th.level]}
+											strokeDasharray={THRESHOLD_DASH[th.level]}
+										/>
+									</g>
 								);
 							})}
 						</svg>
@@ -2502,10 +2777,10 @@ const BarVisual: FC<{
 									key={`${idx}:${item.label}`}
 									className={cn("flex min-w-0 flex-col gap-1", DIM_TRANSITION)}
 									style={{ opacity: dimmed ? DIM : 1 }}
-									onPointerEnter={(e) =>
-										marks.point({ category: idx, series: 0 }, e.pointerType)
-									}
-									onPointerLeave={marks.leave}
+									{...marks.pointerHandlers(() => ({
+										category: idx,
+										series: 0,
+									}))}
 								>
 									<div className="flex min-w-0 items-baseline gap-2">
 										<span className="min-w-0 flex-1 truncate text-ink text-meta">
@@ -2559,21 +2834,33 @@ const BarVisual: FC<{
 												rx={3}
 												fill={tone.fill}
 											/>
-											{layout.inScale.map((th) => {
+											{layout.inScale.map((th, thIdx) => {
 												const tx = snap(
 													layout.ratioOf(th.value) * effectiveWidth,
 												);
 												return (
-													<line
-														key={`nth-${th.level}-${th.value}`}
-														x1={tx}
-														x2={tx}
-														y1={0}
-														y2={BAR_HEIGHT_NARROW}
-														stroke={THRESHOLD_STROKE[th.level]}
-														strokeWidth={THRESHOLD_WIDTH[th.level]}
-														strokeDasharray={THRESHOLD_DASH[th.level]}
-													/>
+													<g key={`nth-${thIdx}:${th.level}-${th.value}`}>
+														<line
+															data-visual-threshold-underlay={th.level}
+															x1={tx}
+															x2={tx}
+															y1={0}
+															y2={BAR_HEIGHT_NARROW}
+															stroke="var(--color-surface)"
+															strokeWidth={THRESHOLD_WIDTH[th.level] + 2}
+															strokeOpacity={0.85}
+														/>
+														<line
+															data-visual-threshold-line={th.level}
+															x1={tx}
+															x2={tx}
+															y1={0}
+															y2={BAR_HEIGHT_NARROW}
+															stroke={THRESHOLD_STROKE[th.level]}
+															strokeWidth={THRESHOLD_WIDTH[th.level]}
+															strokeDasharray={THRESHOLD_DASH[th.level]}
+														/>
+													</g>
 												);
 											})}
 										</svg>
@@ -2682,7 +2969,9 @@ const MetricsVisual: FC<{
 				</span>
 				{visual.subtitle && (
 					<span className="min-w-0 break-words text-ink-muted text-meta">
-						{visual.subtitle}
+						<bdi dir={visual.subtitle.startsWith("/") ? "ltr" : "auto"}>
+							{visual.subtitle}
+						</bdi>
 					</span>
 				)}
 				{visual.window && (
@@ -2698,7 +2987,8 @@ const MetricsVisual: FC<{
 			<div
 				data-visual-metrics-grid=""
 				className={cn(
-					"grid min-w-0 grid-cols-2 gap-y-2.5 @[28rem]/alert-card:gap-y-0",
+					"grid min-w-0 gap-y-2.5 @[28rem]/alert-card:gap-y-0",
+					stats.length === 1 ? "grid-cols-1" : "grid-cols-2",
 					wideCols,
 				)}
 			>
@@ -2721,7 +3011,7 @@ const MetricsVisual: FC<{
 							<span
 								dir="ltr"
 								className={cn(
-									"w-fit font-semibold text-heading tabular-nums",
+									"w-fit max-w-full truncate font-semibold text-heading tabular-nums",
 									statToneClass(stat.tone, resolved),
 								)}
 							>
@@ -2735,7 +3025,7 @@ const MetricsVisual: FC<{
 							{deltaText && (
 								<span
 									dir="ltr"
-									className="w-fit truncate text-ink-muted text-meta-sm tabular-nums"
+									className="w-fit max-w-full truncate text-ink-muted text-meta-sm tabular-nums"
 								>
 									{deltaText}
 								</span>

@@ -1122,7 +1122,9 @@ export const VisualActiveTooltipAndKeyboard: Story = {
 };
 
 export const VisualRtlUrdu: Story = {
-	args: { messages: [] },
+	// Activates Storybook's `LocaleFrame` (`setLocale("ur")` + document RTL) so
+	// real Urdu UI strings render alongside RTL layout mirroring.
+	args: { messages: [], locale: "ur" } as Story["args"],
 	render: () => {
 		const messages = [
 			alert(
@@ -1183,12 +1185,26 @@ const ReflowFrameWithVisual: FC = () => {
 	const ref = useRef<HTMLDivElement>(null);
 	const [heights, setHeights] = useState<string[]>([]);
 	useLayoutEffect(() => {
-		const cards = ref.current?.querySelectorAll("[data-alert-card]") ?? [];
-		setHeights(
-			Array.from(cards).map(
+		const root = ref.current;
+		if (!root) return;
+		const cards = Array.from(root.querySelectorAll("[data-alert-card]"));
+		const measure = () => {
+			const next = cards.map(
 				(card) => `${card.getBoundingClientRect().height.toFixed(2)}px`,
-			),
-		);
+			);
+			setHeights((prev) =>
+				prev.length === next.length && prev.every((v, i) => v === next[i])
+					? prev
+					: next,
+			);
+		};
+		measure();
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(measure);
+		for (const card of cards) {
+			observer.observe(card);
+		}
+		return () => observer.disconnect();
 	}, []);
 	return (
 		<div ref={ref} className="flex flex-col gap-1">

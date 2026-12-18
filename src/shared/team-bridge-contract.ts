@@ -614,7 +614,7 @@ export const teamBridgeVisualThresholdSchema = z
 	.object({
 		level: teamBridgeVisualThresholdLevelSchema,
 		value: visualFiniteNumber,
-		operator: teamBridgeVisualOperatorSchema.optional().catch(undefined),
+		operator: teamBridgeVisualOperatorSchema.optional(),
 		label: z.string().max(64).optional().catch(undefined),
 	})
 	.passthrough();
@@ -649,7 +649,7 @@ export const teamBridgeVisualStatItemSchema = z
 		label: z.string().min(1).max(96),
 		value: visualFiniteNumber,
 		unit: z.string().max(48).optional().catch(undefined),
-		delta: visualFiniteNumber.optional().catch(undefined),
+		delta: visualFiniteNumber.optional(),
 		delta_label: z.string().max(64).optional().catch(undefined),
 		tone: teamBridgeVisualToneSchema.optional().catch(undefined),
 	})
@@ -674,17 +674,13 @@ const teamBridgeVisualTimeseriesSchema = z
 		labels: z.array(z.string().min(1).max(48)).min(2).max(64).optional(),
 		series: z.array(teamBridgeVisualSeriesSchema).min(1).max(6),
 		sparse: z.boolean().optional().catch(undefined),
-		thresholds: z
-			.array(teamBridgeVisualThresholdSchema)
-			.max(6)
-			.optional()
-			.catch(undefined),
-		current_value: visualFiniteNumber.optional().catch(undefined),
+		thresholds: z.array(teamBridgeVisualThresholdSchema).max(6).optional(),
+		current_value: visualFiniteNumber.optional(),
 		breached_level: teamBridgeVisualBreachedLevelSchema
 			.optional()
 			.catch(undefined),
-		min: visualFiniteNumber.optional().catch(undefined),
-		max: visualFiniteNumber.optional().catch(undefined),
+		min: visualFiniteNumber.optional(),
+		max: visualFiniteNumber.optional(),
 	})
 	.passthrough();
 
@@ -693,12 +689,12 @@ const teamBridgeVisualThresholdKindSchema = z
 		kind: z.literal("threshold"),
 		...visualCommonFields,
 		thresholds: z.array(teamBridgeVisualThresholdSchema).min(1).max(6),
-		current_value: visualFiniteNumber.optional().catch(undefined),
+		current_value: visualFiniteNumber.optional(),
 		breached_level: teamBridgeVisualBreachedLevelSchema
 			.optional()
 			.catch(undefined),
-		min: visualFiniteNumber.optional().catch(undefined),
-		max: visualFiniteNumber.optional().catch(undefined),
+		min: visualFiniteNumber.optional(),
+		max: visualFiniteNumber.optional(),
 	})
 	.passthrough();
 
@@ -709,13 +705,9 @@ const teamBridgeVisualBarSchema = z
 		items: z.array(teamBridgeVisualBarItemSchema).min(1).max(24),
 		orientation: z.enum(["horizontal", "vertical"]).optional().catch(undefined),
 		palette: z.enum(["semantic", "categorical"]).optional().catch(undefined),
-		thresholds: z
-			.array(teamBridgeVisualThresholdSchema)
-			.max(6)
-			.optional()
-			.catch(undefined),
-		min: visualFiniteNumber.optional().catch(undefined),
-		max: visualFiniteNumber.optional().catch(undefined),
+		thresholds: z.array(teamBridgeVisualThresholdSchema).max(6).optional(),
+		min: visualFiniteNumber.optional(),
+		max: visualFiniteNumber.optional(),
 	})
 	.passthrough();
 

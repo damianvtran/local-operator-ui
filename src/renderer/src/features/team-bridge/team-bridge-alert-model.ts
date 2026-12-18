@@ -33,6 +33,7 @@ import {
 import {
 	extractFallbackAlertVisuals,
 	isRuleOnlySummaryRedundant,
+	sanitizeOrderedThresholds,
 } from "./team-bridge-alert-visuals-extractor";
 
 /** The hub's normalised vocabulary (agent-server `integrationhooks/normalize.go`). */
@@ -232,14 +233,21 @@ function sanitizeAlertVisual(
 		thresholds:
 			| Extract<TeamBridgeVisual, { kind: "threshold" }>["thresholds"]
 			| undefined,
-	) =>
-		thresholds?.map((th) => ({
-			...th,
-			label: sanitizeVisualString(th.label),
-		}));
+	) => {
+		if (!thresholds) return undefined;
+		const cleaned = sanitizeOrderedThresholds(
+			thresholds.map((th) => ({
+				...th,
+				label: sanitizeVisualString(th.label),
+			})),
+		);
+		return cleaned.length > 0 ? cleaned : undefined;
+	};
 
 	switch (visual.kind) {
-		case "timeseries":
+		case "timeseries": {
+			const labels = visual.labels?.map((label) => sanitizeAlertInline(label));
+			if (labels?.some((label) => label.length === 0)) return null;
 			return {
 				...visual,
 				title,
@@ -247,14 +255,17 @@ function sanitizeAlertVisual(
 				unit,
 				window,
 				metric,
-				labels: visual.labels?.map((label) => sanitizeAlertInline(label)),
+				labels,
 				series: visual.series.map((s) => ({
 					...s,
 					label: sanitizeAlertInline(s.label),
 				})),
 				thresholds: sanitizeThresholds(visual.thresholds),
 			};
-		case "threshold":
+		}
+		case "threshold": {
+			const thresholds = sanitizeThresholds(visual.thresholds);
+			if (!thresholds || thresholds.length === 0) return null;
 			return {
 				...visual,
 				title,
@@ -262,8 +273,9 @@ function sanitizeAlertVisual(
 				unit,
 				window,
 				metric,
-				thresholds: sanitizeThresholds(visual.thresholds) ?? visual.thresholds,
+				thresholds,
 			};
+		}
 		case "bar":
 			return {
 				...visual,
@@ -317,7 +329,7 @@ function resolveAlertVisuals(
 				continue;
 			cleaned.push(sanitized);
 		}
-		if (cleaned.length > 0) return cleaned.slice(0, 4);
+		return cleaned.slice(0, 4);
 	}
 	if (meta.storm === true || !parsed) return [];
 	return extractFallbackAlertVisuals({

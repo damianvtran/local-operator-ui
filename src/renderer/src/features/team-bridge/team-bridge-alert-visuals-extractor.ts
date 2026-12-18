@@ -265,21 +265,46 @@ function isBreached(
 	}
 }
 
-function validateThresholdDirection(
-	thresholds: TeamBridgeVisualThreshold[],
+const isUpperOp = (op: VisualOperator | undefined): boolean =>
+	op === undefined || op === ">" || op === ">=";
+const isLowerOp = (op: VisualOperator | undefined): boolean =>
+	op === "<" || op === "<=";
+
+/**
+ * Shared pair-dropping threshold consistency guard (Unified Spec §2.2, Wave 1 M2).
+ *
+ * When both `warning` and `critical` thresholds exist, drops BOTH if their
+ * operators conflict (upper vs lower) or their values invert (`warn >= crit`
+ * for `>`/`>=`/omitted, `warn <= crit` for `<`/`<=`), preserving any `info`
+ * threshold.
+ */
+export function sanitizeOrderedThresholds(
+	thresholds: readonly TeamBridgeVisualThreshold[] | undefined,
 ): TeamBridgeVisualThreshold[] {
+	if (!thresholds || thresholds.length === 0) return [];
 	const warn = thresholds.find((th) => th.level === "warning");
 	const crit = thresholds.find((th) => th.level === "critical");
 	if (warn && crit) {
-		const op = crit.operator ?? warn.operator ?? ">";
-		if ((op === ">" || op === ">=") && warn.value >= crit.value) {
-			return [];
-		}
-		if ((op === "<" || op === "<=") && warn.value <= crit.value) {
-			return [];
+		const warnUpper = isUpperOp(warn.operator);
+		const warnLower = isLowerOp(warn.operator);
+		const critUpper = isUpperOp(crit.operator);
+		const critLower = isLowerOp(crit.operator);
+		const conflictingDir = (warnUpper && critLower) || (warnLower && critUpper);
+		const invertedUpper = warnUpper && critUpper && warn.value >= crit.value;
+		const invertedLower = warnLower && critLower && warn.value <= crit.value;
+		if (conflictingDir || invertedUpper || invertedLower) {
+			return thresholds.filter(
+				(th) => th.level !== "warning" && th.level !== "critical",
+			);
 		}
 	}
-	return thresholds;
+	return [...thresholds];
+}
+
+function validateThresholdDirection(
+	thresholds: TeamBridgeVisualThreshold[],
+): TeamBridgeVisualThreshold[] {
+	return sanitizeOrderedThresholds(thresholds);
 }
 
 function resolveBreachedLevel(
@@ -543,7 +568,7 @@ function extractDatadogVisual(
 		const unit = normalizeUnit(evalMatch[4]);
 		const window = normalizeWindow(evalMatch[5]);
 		if (threshVal !== null && unit !== null) {
-			const finalUnit = unit || currentUnit || undefined;
+			const finalUnit = unit || currentUnit || kvWarn?.unit || undefined;
 			let cur = currentValue;
 			if (
 				cur !== undefined &&
@@ -555,11 +580,26 @@ function extractDatadogVisual(
 			}
 			const thresholds: TeamBridgeVisualThreshold[] = [];
 			if (kvWarn) {
-				thresholds.push({
-					level: "warning",
-					value: kvWarn.value,
-					operator: kvWarn.op,
-				});
+				if (kvWarn.unit && finalUnit && kvWarn.unit !== finalUnit) {
+					const convertedWarn = convertValueToUnit(
+						kvWarn.value,
+						kvWarn.unit,
+						finalUnit,
+					);
+					if (convertedWarn !== null) {
+						thresholds.push({
+							level: "warning",
+							value: convertedWarn,
+							operator: kvWarn.op,
+						});
+					}
+				} else {
+					thresholds.push({
+						level: "warning",
+						value: kvWarn.value,
+						operator: kvWarn.op,
+					});
+				}
 			}
 			thresholds.push({ level: "critical", value: threshVal, operator });
 			return {
@@ -615,9 +655,8 @@ function extractDatadogVisual(
 	}
 
 	// 3. Datadog line-anchored two-stage trigger lines (strip `: commentary` first!)
-	let stageWarn: TeamBridgeVisualThreshold | undefined;
-	let stageCrit: TeamBridgeVisualThreshold | undefined;
-	let stageUnit: string | undefined;
+	let stageWarn: { th: TeamBridgeVisualThreshold; unit: string } | undefined;
+	let stageCrit: { th: TeamBridgeVisualThreshold; unit: string } | undefined;
 	let stageWindow: string | undefined;
 
 	for (const line of lines) {
@@ -648,28 +687,59 @@ function extractDatadogVisual(
 		const unit = normalizeUnit(rawUnit);
 		if (rawUnit && unit === null) continue;
 		const win = normalizeWindow(rawWin);
-
-		if (unit && !stageUnit) stageUnit = unit;
 		if (win && !stageWindow) stageWindow = win;
 
-		const th: TeamBridgeVisualThreshold = { level, value, operator };
-		if (level === "warning" && !stageWarn) stageWarn = th;
-		if (level === "critical" && !stageCrit) stageCrit = th;
+		const entry = {
+			th: { level, value, operator } as TeamBridgeVisualThreshold,
+			unit: unit ?? "",
+		};
+		if (level === "warning" && !stageWarn) stageWarn = entry;
+		if (level === "critical" && !stageCrit) stageCrit = entry;
 	}
 
 	if (stageWarn || stageCrit) {
+		const targetUnit =
+			stageCrit?.unit || stageWarn?.unit || currentUnit || undefined;
+		let warnTh = stageWarn?.th;
+		const critTh = stageCrit?.th;
+		if (
+			stageWarn &&
+			stageCrit &&
+			stageWarn.unit &&
+			stageCrit.unit &&
+			stageWarn.unit !== stageCrit.unit
+		) {
+			const convertedWarn = convertValueToUnit(
+				stageWarn.th.value,
+				stageWarn.unit,
+				stageCrit.unit,
+			);
+			if (convertedWarn === null) {
+				return { matched: true, visual: null };
+			}
+			warnTh = { ...stageWarn.th, value: convertedWarn };
+		}
+		let cur = currentValue;
+		if (
+			cur !== undefined &&
+			currentUnit &&
+			targetUnit &&
+			currentUnit !== targetUnit
+		) {
+			cur = convertValueToUnit(cur, currentUnit, targetUnit) ?? undefined;
+		}
 		const thresholds: TeamBridgeVisualThreshold[] = [];
-		if (stageWarn) thresholds.push(stageWarn);
-		if (stageCrit) thresholds.push(stageCrit);
+		if (warnTh) thresholds.push(warnTh);
+		if (critTh) thresholds.push(critTh);
 		const title = stripLeadingBrackets(input.title ?? "");
 		return {
 			matched: true,
 			visual: buildThresholdVisual({
 				title,
-				unit: stageUnit,
+				unit: targetUnit,
 				window: stageWindow,
-				currentValue,
-				breachedLevel: resolveBreachedLevel(currentValue, thresholds, input),
+				currentValue: cur,
+				breachedLevel: resolveBreachedLevel(cur, thresholds, input),
 				thresholds,
 			}),
 		};
@@ -677,11 +747,39 @@ function extractDatadogVisual(
 
 	// 4. Datadog Key-Value threshold lines (`Current value:` + `Alert threshold:`)
 	if (kvCrit || kvWarn) {
+		const targetUnit = kvCrit?.unit || kvWarn?.unit || currentUnit || undefined;
+		let warnVal = kvWarn?.value;
+		if (
+			kvWarn &&
+			kvCrit &&
+			kvWarn.unit &&
+			kvCrit.unit &&
+			kvWarn.unit !== kvCrit.unit
+		) {
+			const convertedWarn = convertValueToUnit(
+				kvWarn.value,
+				kvWarn.unit,
+				kvCrit.unit,
+			);
+			if (convertedWarn === null) {
+				return { matched: true, visual: null };
+			}
+			warnVal = convertedWarn;
+		}
+		let cur = currentValue;
+		if (
+			cur !== undefined &&
+			currentUnit &&
+			targetUnit &&
+			currentUnit !== targetUnit
+		) {
+			cur = convertValueToUnit(cur, currentUnit, targetUnit) ?? undefined;
+		}
 		const thresholds: TeamBridgeVisualThreshold[] = [];
-		if (kvWarn) {
+		if (kvWarn && warnVal !== undefined) {
 			thresholds.push({
 				level: "warning",
-				value: kvWarn.value,
+				value: warnVal,
 				operator: kvWarn.op,
 			});
 		}
@@ -692,15 +790,14 @@ function extractDatadogVisual(
 				operator: kvCrit.op,
 			});
 		}
-		const unit = kvCrit?.unit || kvWarn?.unit || currentUnit || undefined;
 		const title = stripLeadingBrackets(input.title ?? "");
 		return {
 			matched: true,
 			visual: buildThresholdVisual({
 				title,
-				unit,
-				currentValue,
-				breachedLevel: resolveBreachedLevel(currentValue, thresholds, input),
+				unit: targetUnit,
+				currentValue: cur,
+				breachedLevel: resolveBreachedLevel(cur, thresholds, input),
 				thresholds,
 			}),
 		};
@@ -730,7 +827,9 @@ const DENYLIST_PATTERNS: readonly RegExp[] = [
 ];
 
 function maskDenylistTokens(line: string): string {
-	const chars = Array.from(line);
+	// Split on UTF-16 code units (not code points) so `RegExp.exec` indices
+	// stay 1:1 with `line.slice(...)` even after astral surrogate pairs.
+	const chars = line.split("");
 	for (const pattern of DENYLIST_PATTERNS) {
 		pattern.lastIndex = 0;
 		let m = pattern.exec(line);
