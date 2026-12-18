@@ -251,6 +251,16 @@ export type McpCatalogRow = {
 		| "error";
 	/** Sanitized, one line; set for `error` and for `needs_sign_in` when known. */
 	status_reason: string | null;
+	/**
+	 * Redacted credential readiness, independent of runtime connection status.
+	 * Published values include synced, expired, needs_operator_login,
+	 * not_yet_synced, missing_source, revoked, and unknown. Keep this open so a
+	 * newer Core state fails closed in readers instead of becoming a type lie.
+	 * Optional for older Desktop rows; Core emission is versioned separately.
+	 */
+	credential_state?: string | null;
+	/** Sanitized context for credential_state; never a credential or raw grant. */
+	credential_reason?: string | null;
 	connection_failure?: McpConnectionFailure;
 	status_observed_at: number | null;
 	/**

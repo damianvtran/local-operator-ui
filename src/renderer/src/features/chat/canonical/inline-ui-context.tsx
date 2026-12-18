@@ -1,7 +1,7 @@
 /**
  * Ambient composer context for interactive inline generative UI cards
- * (`actions` prompt tiles and `preferences` cards) rendered inside
- * `CanonicalTranscript`.
+ * (`actions` prompt tiles, `preferences` cards, and provider-login adapters)
+ * rendered inside `CanonicalTranscript`.
  *
  * Passed via context rather than threaded through every memoized markdown row
  * so streaming deltas never invalidate row memoization. Read-only panes
@@ -154,6 +154,12 @@ export type InlineUiContextValue = {
 	onComposeReply?: ComposeInlineReply;
 	conversation?: string | null;
 	registry?: ReturnType<typeof createRegistry>;
+	/**
+	 * Desktop-only provider actions are opt-in. Keep this ambient so enabling the
+	 * capability does not invalidate every memoized transcript row; negotiation
+	 * supplies the value in a later slice, and its absence always means false.
+	 */
+	providerLoginEnabled?: boolean;
 };
 
 const InlineUiContext = createContext<InlineUiContextValue>({});
@@ -161,12 +167,18 @@ const InlineUiContext = createContext<InlineUiContextValue>({});
 export function InlineUiProvider({
 	onComposeReply,
 	conversation = null,
+	providerLoginEnabled = false,
 	children,
 }: InlineUiContextValue & { children: ReactNode }) {
 	const [registry] = useState(createRegistry);
 	const value = useMemo(
-		() => ({ onComposeReply, conversation, registry }),
-		[onComposeReply, conversation, registry],
+		() => ({
+			onComposeReply,
+			conversation,
+			registry,
+			providerLoginEnabled,
+		}),
+		[onComposeReply, conversation, registry, providerLoginEnabled],
 	);
 	return (
 		<InlineUiContext.Provider value={value}>

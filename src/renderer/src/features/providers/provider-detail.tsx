@@ -26,6 +26,7 @@
  */
 
 import { aidaStatusKey } from "@features/aida/use-aida-target";
+import { resolveModelProviderLogin } from "@features/chat/canonical/inline-provider-login-model";
 import { categorizeProviderFailure } from "@shared/analytics/first-run-reasons";
 import { trackProductEvent } from "@shared/analytics/product-events";
 import { pollAuthOperation } from "@shared/api/local-operator/auth-operation";
@@ -298,6 +299,13 @@ type ProviderDetailProps = {
 	 * so remounting never restarts a sign-in the user is midway through.
 	 */
 	autoStart?: boolean;
+	/**
+	 * Method bound by a trusted inline intent. Unlike the panel's ordinary primary
+	 * method fallback, a stale/missing bound method must start nothing.
+	 */
+	autoStartMethodId?: string;
+	/** Full redacted row identity rechecked immediately before the start effect. */
+	autoStartIdentity?: string;
 	/**
 	 * Told every time the sign-in flow's phase CHANGES (never the mount-time idle;
 	 * see the effect), so a surface that owns the
@@ -897,6 +905,8 @@ export const ProviderDetail: FC<ProviderDetailProps> = ({
 	readiness: readinessProp,
 	onUseHosted,
 	autoStart = false,
+	autoStartMethodId,
+	autoStartIdentity,
 	onFlowPhase,
 }) => {
 	useI18nLocale();
@@ -1282,13 +1292,42 @@ export const ProviderDetail: FC<ProviderDetailProps> = ({
 	 * re-attach to a running or settled session keeps what it holds.
 	 */
 	const autoStarted = useRef(false);
+	const startMethod = autoStartMethodId
+		? (methods.find((candidate) => candidate.method_id === autoStartMethodId) ??
+			null)
+		: method;
 	useEffect(() => {
 		if (!autoStart || autoStarted.current) return;
 		autoStarted.current = true;
 		if (flow.phase !== "idle") return;
-		if (method?.kind !== "browser" && method?.kind !== "device") return;
-		void flowHandle.start(method.method_id);
-	}, [autoStart, flow.phase, method, flowHandle]);
+		if (autoStartIdentity) {
+			// Re-resolve state and verdict at the actual start, not only at intent consume.
+			const current = resolveModelProviderLogin(provider.id, [provider], claim);
+			if (
+				current.identity !== autoStartIdentity ||
+				current.action?.kind !== "sign_in" ||
+				current.action.methodId !== autoStartMethodId
+			) {
+				return;
+			}
+		}
+		if (
+			startMethod?.kind !== "browser" &&
+			startMethod?.kind !== "device"
+		) {
+			return;
+		}
+		void flowHandle.start(startMethod.method_id);
+	}, [
+		autoStart,
+		autoStartMethodId,
+		autoStartIdentity,
+		flow.phase,
+		startMethod,
+		flowHandle,
+		provider,
+		claim,
+	]);
 	const onFlowPhaseRef = useRef(onFlowPhase);
 	onFlowPhaseRef.current = onFlowPhase;
 	const flowSucceeded = flow.operation?.state === "succeeded";

@@ -27,6 +27,11 @@
  */
 
 import { aidaStatusKey } from "@features/aida/use-aida-target";
+import {
+	consumeCurrentProviderLoginIntent,
+	type ModelProviderLoginIntent,
+} from "@features/chat/canonical/inline-provider-login-intent";
+import { resolveModelProviderLogin } from "@features/chat/canonical/inline-provider-login-model";
 import { ConfigApi } from "@shared/api/local-operator/config-api";
 import type { DesktopProvider } from "@shared/api/local-operator/desktop-api";
 import { desktopResult } from "@shared/api/local-operator/desktop-api";
@@ -274,6 +279,8 @@ type ProviderGridProps = {
 	initialProviderId?: string | null;
 	/** Where the list is shown; decides only the success action's words. */
 	context?: ProviderDetailContext;
+	/** A trusted inline click, consumed only after this grid re-resolves its row. */
+	providerLoginIntent?: ModelProviderLoginIntent | null;
 	/**
 	 * Onboarding's shape: the featured rows first and everything else behind a
 	 * "More providers" disclosure, so the dialog does not scroll an 18-row list
@@ -314,6 +321,7 @@ export const ProviderGrid: FC<ProviderGridProps> = ({
 	onConnected,
 	initialProviderId = null,
 	context = "settings",
+	providerLoginIntent = null,
 	featuredOnly = false,
 	focusGroup = null,
 	restOnly = false,
@@ -347,6 +355,12 @@ export const ProviderGrid: FC<ProviderGridProps> = ({
 	const [selectedId, setSelectedId] = useState<string | null>(
 		initialProviderId,
 	);
+	const [autoStartIntent, setAutoStartIntent] = useState<{
+		id: string;
+		methodId: string;
+		identity: string;
+	} | null>(null);
+	const handledProviderLogin = useRef<number | null>(null);
 	/*
 	 * One press, one navigation. The defer this used to carry (two animation frames)
 	 * was shorter than Radix's focus restore on a quick press, which is why "Change
@@ -372,6 +386,7 @@ export const ProviderGrid: FC<ProviderGridProps> = ({
 	// A later deep link to a different provider re-selects; the same id is a
 	// no-op so the reader's own collapse is not undone by a re-render.
 	useEffect(() => {
+		setAutoStartIntent(null);
 		if (initialProviderId) setSelectedId(initialProviderId);
 	}, [initialProviderId]);
 	const [query, setQuery] = useState("");
@@ -397,6 +412,55 @@ export const ProviderGrid: FC<ProviderGridProps> = ({
 		[rows, hosting, query],
 	);
 	const recommendedId = recommendedProvider(rows)?.id ?? null;
+
+	useEffect(() => {
+		const intent = providerLoginIntent;
+		if (
+			!intent ||
+			handledProviderLogin.current === intent.nonce ||
+			providers.isPending ||
+			providers.isFetching
+		) {
+			return;
+		}
+		if (providers.isError) {
+			handledProviderLogin.current = intent.nonce;
+			consumeCurrentProviderLoginIntent(
+				intent,
+				resolveModelProviderLogin(intent.id, [], null),
+			);
+			return;
+		}
+		const currentRows =
+			queryClient.getQueryData<DesktopProvider[]>(desktopKeys.providers) ??
+			providers.data;
+		if (!currentRows) return;
+		const claim = loginClaim(intent.id, login, { accountRead, unavailable });
+		// A pending Radient verdict must not turn into a refusal by timeout or replay.
+		if (claim === null) return;
+		handledProviderLogin.current = intent.nonce;
+		const resolution = resolveModelProviderLogin(intent.id, currentRows, claim);
+		const current = consumeCurrentProviderLoginIntent(intent, resolution);
+		setAutoStartIntent(null);
+		if (resolution.row) setSelectedId(intent.id);
+		if (!current) return;
+		// Consumption and exact method binding happen before the existing panel starts.
+		setAutoStartIntent({
+			id: intent.id,
+			methodId: intent.methodId,
+			identity: intent.identity,
+		});
+	}, [
+		providerLoginIntent,
+		providers.isPending,
+		providers.isFetching,
+		providers.isError,
+		providers.data,
+		queryClient,
+		login,
+		accountRead,
+		unavailable,
+	]);
 
 	/*
 	 * Focus returns to the row's own button when its panel collapses, so a
@@ -442,6 +506,7 @@ export const ProviderGrid: FC<ProviderGridProps> = ({
 	}, [selectedId, connected.length]);
 
 	const toggle = (id: string) => {
+		setAutoStartIntent(null);
 		if (selectedId === id) {
 			setSelectedId(null);
 			setFocusRow(id);
@@ -451,6 +516,7 @@ export const ProviderGrid: FC<ProviderGridProps> = ({
 	};
 	const collapse = () => {
 		const id = selectedId;
+		setAutoStartIntent(null);
 		setSelectedId(null);
 		if (id) setFocusRow(id);
 		onDone?.();
@@ -610,6 +676,17 @@ export const ProviderGrid: FC<ProviderGridProps> = ({
 			>
 				<ProviderDetail
 					provider={provider}
+					autoStart={autoStartIntent?.id === provider.id}
+					autoStartMethodId={
+						autoStartIntent?.id === provider.id
+							? autoStartIntent.methodId
+							: undefined
+					}
+					autoStartIdentity={
+						autoStartIntent?.id === provider.id
+							? autoStartIntent.identity
+							: undefined
+					}
 					onConnected={onConnected}
 					onDone={collapse}
 					onChangeModel={onChangeModel}

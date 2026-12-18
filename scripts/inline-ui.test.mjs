@@ -29,7 +29,12 @@ export { recordStreamCapabilityFlags } from './src/renderer/src/shared/api/local
 	write: false,
 	jsx: "automatic",
 	mainFields: ["module", "main"],
-	loader: { ".css": "empty", ".svg": "text" },
+	loader: {
+		".css": "empty",
+		".svg": "text",
+		".png": "dataurl",
+		".webp": "dataurl",
+	},
 	alias: {
 		"@shared": `${root}/src/renderer/src/shared`,
 		"@assets": `${root}/src/renderer/src/assets`,

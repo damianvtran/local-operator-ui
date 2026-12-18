@@ -35,6 +35,8 @@ import type { McpCatalogOperation } from "../../../../../../shared/desktop-contr
 import { publicSignInReason } from "./integration-model";
 
 export type SignInPhase =
+	/** Reauth replaces a grant, so an inline intent must ask once more here. */
+	| { kind: "confirm_reauth" }
 	/** The start request is in flight. */
 	| { kind: "starting" }
 	/** Started; `operation` is the backend's record, once the list has it. */
@@ -318,6 +320,11 @@ export const IntegrationSignInDialog: FC<IntegrationSignInDialogProps> = ({
 									)}
 						</SecondaryButton>
 					)}
+					{phase.kind === "confirm_reauth" ? (
+						<PrimaryButton ref={leadRef} onClick={onStart}>
+							{t("ui.chat.run_details.mcp_auth.replace_grant")}
+						</PrimaryButton>
+					) : null}
 					{phase.kind === "refused" || progress?.tone === "failure" ? (
 						<PrimaryButton
 							ref={progress?.tone === "failure" ? leadRef : undefined}
@@ -346,6 +353,11 @@ export const IntegrationSignInDialog: FC<IntegrationSignInDialogProps> = ({
 				className="flex flex-col gap-3 p-1.5 text-body text-ink-muted"
 				aria-live="polite"
 			>
+				{phase.kind === "confirm_reauth" ? (
+					<p className="-mx-1.5 text-body text-ink-muted">
+						{t("ui.chat.run_details.mcp_auth.replaces_grant")}
+					</p>
+				) : null}
 				{phase.kind === "starting" ? (
 					<p className="-mx-1.5 flex items-center gap-2">
 						<Spinner size="xs" />

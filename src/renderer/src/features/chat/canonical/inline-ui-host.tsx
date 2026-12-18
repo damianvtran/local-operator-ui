@@ -3,11 +3,13 @@ import { memo, useId } from "react";
 import { InlineCartesianChart } from "./inline-cartesian-chart";
 import { InlineDonutChart } from "./inline-donut-chart";
 import { InlineHeatmapChart } from "./inline-heatmap-chart";
+import { InlineProviderLoginHost } from "./inline-provider-login-host";
 import { InlineScatterChart } from "./inline-scatter-chart";
 import { InlineSeriesChart } from "./inline-series-chart";
 import { InlineActionsCard } from "./inline-ui-actions-card";
 import { InlineComputerSetupCard } from "./inline-ui-computer-setup-card";
-import type { InlineUi } from "./inline-ui-parts";
+import { useInlineUiContext } from "./inline-ui-context";
+import type { InlineProviderLogin, InlineUi } from "./inline-ui-parts";
 import { InlinePreferencesCard } from "./inline-ui-preferences-card";
 
 type Table = Extract<InlineUi, { type: "table" | "spreadsheet" }>;
@@ -120,6 +122,13 @@ function InlineTable({ value }: { value: Table }) {
 	);
 }
 
+function ProviderLoginGate({ value }: { value: InlineProviderLogin }) {
+	const { providerLoginEnabled = false } = useInlineUiContext();
+	// Only this card subscribes to the ambient flag. Absent/false preserves Core's
+	// deterministic prose fallback and exposes no provider resolver or action.
+	return providerLoginEnabled ? <InlineProviderLoginHost value={value} /> : null;
+}
+
 export const InlineUiHost = memo(function InlineUiHost({
 	value,
 	slot,
@@ -164,10 +173,7 @@ export const InlineUiHost = memo(function InlineUiHost({
 		case "computer_setup":
 			return <InlineComputerSetupCard slot={slot} value={value} />;
 		case "provider-login":
-			// The wire target is not trusted presentation. Until a host adapter
-			// supplies a view, leave this widget unavailable rather than inventing
-			// provider copy, artwork, or an auth action from model output.
-			return null;
+			return <ProviderLoginGate value={value} />;
 		default: {
 			const exhaustive: never = value;
 			return exhaustive;

@@ -35,6 +35,7 @@ import {
 	type ReactNode,
 	useId,
 	useLayoutEffect,
+	useMemo,
 	useRef,
 	useState,
 } from "react";
@@ -88,6 +89,35 @@ async function pluginItems(request: PluginsRequest): Promise<DesktopPlugin[]> {
 	return result.data.items;
 }
 
+/** Share the curated shelf's cache key and request between Settings and inline UI. */
+export function usePluginItems({
+	enabled,
+	catalogCwd: requestedCwd,
+	resolvingCwd,
+}: {
+	enabled: boolean;
+	catalogCwd: string | null;
+	resolvingCwd: boolean;
+}) {
+	const catalogCwd = mcpTransportCwd(requestedCwd);
+	const queryKey = useMemo(
+		() => [...pluginsQueryKey, catalogCwd] as const,
+		[catalogCwd],
+	);
+	const cwdArg = useMemo(
+		() => (catalogCwd ? { cwd: catalogCwd } : {}),
+		[catalogCwd],
+	);
+	const list = useQuery({
+		queryKey,
+		enabled: enabled && !resolvingCwd,
+		placeholderData: (previous) => previous,
+		queryFn: () => pluginItems({ op: "plugins.list", ...cwdArg }),
+		retry: retryDesktopQuery,
+	});
+	return { list, queryKey, catalogCwd, cwdArg };
+}
+
 export function usePluginDirectory({
 	servers,
 	keepStandalone,
@@ -108,8 +138,11 @@ export function usePluginDirectory({
 	const navigate = useNavigate();
 	const capabilities = useDesktopCapabilities();
 	const enabled = desktopFeatureEnabled(capabilities.data, "plugins");
-	const catalogCwd = mcpTransportCwd(requestedCwd);
-	const queryKey = [...pluginsQueryKey, catalogCwd] as const;
+	const { list, queryKey, catalogCwd, cwdArg } = usePluginItems({
+		enabled,
+		catalogCwd: requestedCwd,
+		resolvingCwd,
+	});
 	const { health } = setupController;
 	const localDraftAvailable =
 		desktopFeatureEnabled(capabilities.data, "session_catalogue", 2) &&
@@ -123,15 +156,6 @@ export function usePluginDirectory({
 			localDraftAvailable &&
 			desktopFeatureEnabled(capabilities.data, "gcloud_chat_setup"),
 	};
-	const cwdArg = catalogCwd ? { cwd: catalogCwd } : {};
-	const list = useQuery({
-		queryKey,
-		enabled: enabled && !resolvingCwd,
-		placeholderData: (previous) => previous,
-		queryFn: () => pluginItems({ op: "plugins.list", ...cwdArg }),
-		retry: retryDesktopQuery,
-	});
-
 	const installTrigger = useRef<HTMLButtonElement | null>(null);
 	const grid = useRef<HTMLUListElement | null>(null);
 	const [installFocus, setInstallFocus] = useState<InstallFocus | null>(null);
@@ -690,6 +714,14 @@ export function usePluginDirectory({
 		renderEntry,
 		grid,
 		visible,
+		// The management controller re-resolves intents against these live reads.
+		install,
+		items,
+		list,
+		queryKey,
+		catalogManagementAvailable: currentCatalog,
+		pluginsEnabled: enabled,
+		pluginsCapabilitiesPending: capabilities.isLoading,
 	};
 }
 

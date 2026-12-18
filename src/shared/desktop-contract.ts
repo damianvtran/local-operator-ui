@@ -11209,6 +11209,12 @@ export type DesktopProvider = {
 	credential_optional: boolean;
 	/** A credential is actually present, in the store or the environment. */
 	has_credential: boolean;
+	/**
+	 * Core's current authoritative sign-in requirement, when negotiated.
+	 * Optional for older rows; absence never proves that sign-in is unnecessary.
+	 * Emission belongs to the Core provider-login contract, not this Desktop adapter.
+	 */
+	sign_in_required?: boolean;
 	stored_credentials: number;
 	base_url: string | null;
 	/** See `ProviderMethod.suggested_model`; optional for older backends. */
