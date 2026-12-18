@@ -191,6 +191,7 @@ import enUiSettingsAppearanceEditor from "./catalogues/en/ui.settings.appearance
 import enUiSettingsAppearanceFontFamily from "./catalogues/en/ui.settings.appearance.font_family.json";
 import enUiSettingsAppearanceFontSize from "./catalogues/en/ui.settings.appearance.font_size.json";
 import enUiSettingsAppearance from "./catalogues/en/ui.settings.appearance.json";
+import enUiSettingsAppearanceSidebar from "./catalogues/en/ui.settings.appearance.sidebar.json";
 import enUiSettingsAppearanceWindowGlass from "./catalogues/en/ui.settings.appearance.window_glass.json";
 import enUiSettingsConfiguration from "./catalogues/en/ui.settings.configuration.json";
 import enUiSettingsImports from "./catalogues/en/ui.settings.imports.json";
@@ -1882,6 +1883,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiSettingsAppearanceFontFamily,
 	...enUiSettingsAppearanceFontSize,
 	...enUiSettingsAppearance,
+	...enUiSettingsAppearanceSidebar,
 	...enUiSettingsAppearanceWindowGlass,
 	...enUiSettingsConfiguration,
 	...enUiSettingsImports,
@@ -14588,6 +14590,26 @@ export type MessageParams = {
 	"ui.settings.appearance.transcript_display_mode_setting.by_turn": undefined;
 	"ui.settings.appearance.transcript_display_mode_setting.by_turn_condenses_each_turn_to_its_answer_by_response_keeps_every": undefined;
 	"ui.settings.appearance.transcript_display_mode_setting.transcript_display": undefined;
+	"ui.settings.appearance.sidebar.density_comfortable": undefined;
+	"ui.settings.appearance.sidebar.density_compact": undefined;
+	"ui.settings.appearance.sidebar.density_description": undefined;
+	"ui.settings.appearance.sidebar.density_label": undefined;
+	"ui.settings.appearance.sidebar.group_by_description": undefined;
+	"ui.settings.appearance.sidebar.group_by_other_hint": undefined;
+	"ui.settings.appearance.sidebar.heading": undefined;
+	"ui.settings.appearance.sidebar.off": undefined;
+	"ui.settings.appearance.sidebar.on": undefined;
+	"ui.settings.appearance.sidebar.pictures_description": undefined;
+	"ui.settings.appearance.sidebar.pictures_label": undefined;
+	"ui.settings.appearance.sidebar.preview_caption": undefined;
+	"ui.settings.appearance.sidebar.preview_chat_budget": undefined;
+	"ui.settings.appearance.sidebar.preview_chat_launch": undefined;
+	"ui.settings.appearance.sidebar.preview_chat_question": undefined;
+	"ui.settings.appearance.sidebar.preview_chat_report": undefined;
+	"ui.settings.appearance.sidebar.preview_tag_home": undefined;
+	"ui.settings.appearance.sidebar.preview_tag_work": undefined;
+	"ui.settings.appearance.sidebar.time_description": undefined;
+	"ui.settings.appearance.sidebar.time_label": undefined;
 	"ui.settings.appearance.window_glass.coverage_description": undefined;
 	"ui.settings.appearance.window_glass.coverage_full": undefined;
 	"ui.settings.appearance.window_glass.coverage_label": undefined;

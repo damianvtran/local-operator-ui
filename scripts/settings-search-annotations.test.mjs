@@ -126,13 +126,14 @@ const bundle = await build({
 			import { ToggleSetting } from "./src/renderer/src/shared/components/common/toggle-setting";
 			import { TranscriptDisplayModeSetting } from "./src/renderer/src/features/settings/components/transcript-display-mode-setting";
 			import { AgentAvatarSizeSetting } from "./src/renderer/src/features/settings/components/agent-avatar-size-setting";
+			import { SidebarAppearanceSettings } from "./src/renderer/src/features/settings/components/sidebar-appearance-setting";
 			import { FontFamilySetting } from "./src/renderer/src/features/settings/components/font-family-setting";
 			import { FontSizeSetting } from "./src/renderer/src/features/settings/components/font-size-setting";
 			import { WindowGlassSetting } from "./src/renderer/src/features/settings/components/window-glass-setting";
 			import { EditableField } from "./src/renderer/src/shared/components/common/editable-field";
 			export {
 				createElement, KeyboardShortcutsSection, ComputerSettingsSection, ToggleSetting,
-				TranscriptDisplayModeSetting, AgentAvatarSizeSetting, FontFamilySetting, FontSizeSetting, WindowGlassSetting, EditableField,
+				TranscriptDisplayModeSetting, AgentAvatarSizeSetting, SidebarAppearanceSettings, FontFamilySetting, FontSizeSetting, WindowGlassSetting, EditableField,
 			};
 		`,
 		resolveDir: process.cwd(),
@@ -356,6 +357,24 @@ test("a shared row component's searchRow prop is what paints the markers", async
 			null,
 		true,
 	);
+
+	const sidebar = await mount(
+		t,
+		components.createElement(components.SidebarAppearanceSettings),
+	);
+	assertEveryControlCovered(sidebar);
+	for (const id of [
+		"appearance.sidebar-group-by",
+		"appearance.sidebar-density",
+		"appearance.sidebar-time",
+		"appearance.sidebar-pictures",
+	]) {
+		assert.equal(
+			sidebar.querySelector(`[data-search-row='${id}']`) !== null,
+			true,
+			id,
+		);
+	}
 
 	const field = await mount(
 		t,

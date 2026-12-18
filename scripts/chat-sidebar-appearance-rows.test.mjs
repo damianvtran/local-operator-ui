@@ -609,7 +609,7 @@ async function mounted(appearance, rows = fixtureRows(), mode = SECTION) {
 	});
 	return { html, ...seen };
 }
-const hasClass = (className, name) => className.split(/\s+/).includes(name);
+const hasClass = (className, name) => className.split(" ").includes(name);
 
 test("compact: the row button and its box take min-h-7 INSTEAD of min-h-8", async () => {
 	const { rows, html } = await mounted({ ...DEFAULTS, density: "compact" });

@@ -1,0 +1,22 @@
+{
+	"ui.settings.appearance.sidebar.heading": "Sidebar",
+	"ui.settings.appearance.sidebar.group_by_description": "Time groups chats under Today, This week and so on. Tag groups them by tag.",
+	"ui.settings.appearance.sidebar.group_by_other_hint": "The list is grouped another way. Change it in the sidebar's View options.",
+	"ui.settings.appearance.sidebar.density_label": "Row height",
+	"ui.settings.appearance.sidebar.density_description": "Comfortable is how rows look today. Compact makes each row shorter.",
+	"ui.settings.appearance.sidebar.density_comfortable": "Comfortable",
+	"ui.settings.appearance.sidebar.density_compact": "Compact",
+	"ui.settings.appearance.sidebar.time_label": "Time on rows",
+	"ui.settings.appearance.sidebar.time_description": "On shows how long ago a chat was active, as today. Off hides it; screen readers still read it. Which date it uses is set in View options.",
+	"ui.settings.appearance.sidebar.pictures_label": "Picture for every agent",
+	"ui.settings.appearance.sidebar.pictures_description": "Off shows a picture only for agents that have their own, as today. On also shows a default picture for the rest. These pictures are always small and do not follow Agent picture size.",
+	"ui.settings.appearance.sidebar.on": "On",
+	"ui.settings.appearance.sidebar.off": "Off",
+	"ui.settings.appearance.sidebar.preview_caption": "Preview with sample chats",
+	"ui.settings.appearance.sidebar.preview_chat_launch": "Plan the launch",
+	"ui.settings.appearance.sidebar.preview_chat_report": "Weekly report",
+	"ui.settings.appearance.sidebar.preview_chat_question": "Quick question",
+	"ui.settings.appearance.sidebar.preview_chat_budget": "Budget notes",
+	"ui.settings.appearance.sidebar.preview_tag_work": "Work",
+	"ui.settings.appearance.sidebar.preview_tag_home": "Home"
+}
