@@ -1,0 +1,89 @@
+{
+	"schema": 1,
+	"auditor": "i18n-auditor",
+	"agent": "i18n-auditor",
+	"model": "anthropic/claude-opus-5-5",
+	"instance": "4c34a5d5de68-sbapp-ru",
+	"session": "4c34a5d5de68",
+	"team": "lopdev",
+	"date": "2026-12-18",
+	"locale": "ru",
+	"namespace": "ui.settings.appearance.sidebar",
+	"independence": "Independent of the translator (i18n-translator job 29aa7517cb96, anthropic/claude-sonnet-5-5, launched by session e815f1daf2af); this auditor did not write the translation.",
+	"worktree": ".worktrees/sidebar-appearance-2 @ 54d7d43db9 + uncommitted catalogue files",
+	"status": "passed",
+	"result": "clean",
+	"sha256": {
+		"en": "d3e46b649d337f7535573868c6c16154d73e169dff3c550254a8211d4048a095",
+		"ru": "4bebc2cf8d330326f1ab066910e4349407c3f7478a25ba4b6c2bec0558fb547d"
+	},
+	"inputs": {
+		"source": {
+			"path": "src/i18n/catalogues/en/ui.settings.appearance.sidebar.json",
+			"sha256": "d3e46b649d337f7535573868c6c16154d73e169dff3c550254a8211d4048a095"
+		},
+		"context": {
+			"path": "src/i18n/catalogues/en/ui.settings.appearance.sidebar.context.json",
+			"sha256": "ecfd483e2963ec571a36562dc8716f58e3902e08309c878baabdd5d72955d34b"
+		},
+		"target": {
+			"path": "src/i18n/catalogues/ru/ui.settings.appearance.sidebar.json",
+			"sha256": "4bebc2cf8d330326f1ab066910e4349407c3f7478a25ba4b6c2bec0558fb547d"
+		}
+	},
+	"coverage": {
+		"keys": [
+			"ui.settings.appearance.sidebar.heading",
+			"ui.settings.appearance.sidebar.group_by_description",
+			"ui.settings.appearance.sidebar.group_by_other_hint",
+			"ui.settings.appearance.sidebar.density_label",
+			"ui.settings.appearance.sidebar.density_description",
+			"ui.settings.appearance.sidebar.density_comfortable",
+			"ui.settings.appearance.sidebar.density_compact",
+			"ui.settings.appearance.sidebar.time_label",
+			"ui.settings.appearance.sidebar.time_description",
+			"ui.settings.appearance.sidebar.pictures_label",
+			"ui.settings.appearance.sidebar.pictures_description",
+			"ui.settings.appearance.sidebar.on",
+			"ui.settings.appearance.sidebar.off",
+			"ui.settings.appearance.sidebar.preview_caption",
+			"ui.settings.appearance.sidebar.preview_chat_launch",
+			"ui.settings.appearance.sidebar.preview_chat_report",
+			"ui.settings.appearance.sidebar.preview_chat_question",
+			"ui.settings.appearance.sidebar.preview_chat_budget",
+			"ui.settings.appearance.sidebar.preview_tag_work",
+			"ui.settings.appearance.sidebar.preview_tag_home"
+		],
+		"new_keys": [
+			"ui.settings.appearance.sidebar.heading",
+			"ui.settings.appearance.sidebar.group_by_description",
+			"ui.settings.appearance.sidebar.group_by_other_hint",
+			"ui.settings.appearance.sidebar.density_label",
+			"ui.settings.appearance.sidebar.density_description",
+			"ui.settings.appearance.sidebar.density_comfortable",
+			"ui.settings.appearance.sidebar.density_compact",
+			"ui.settings.appearance.sidebar.time_label",
+			"ui.settings.appearance.sidebar.time_description",
+			"ui.settings.appearance.sidebar.pictures_label",
+			"ui.settings.appearance.sidebar.pictures_description",
+			"ui.settings.appearance.sidebar.on",
+			"ui.settings.appearance.sidebar.off",
+			"ui.settings.appearance.sidebar.preview_caption",
+			"ui.settings.appearance.sidebar.preview_chat_launch",
+			"ui.settings.appearance.sidebar.preview_chat_report",
+			"ui.settings.appearance.sidebar.preview_chat_question",
+			"ui.settings.appearance.sidebar.preview_chat_budget",
+			"ui.settings.appearance.sidebar.preview_tag_work",
+			"ui.settings.appearance.sidebar.preview_tag_home"
+		]
+	},
+	"verification": "Read all 20 values against English and .context.json; anchors compared with the locale's ui.chat.sidebar_view (time_section, tag, section.today/week), ui.chat.sidebar.header.view_options and ui.settings.appearance.agent_avatar_size_setting.agent_picture_size ('picture' term). Key set equals English; no ICU placeholders in source or target; NFC; no C0/C1, zero-width or bidi control chars (0 stored, incl. ur); quote/spacing conventions counted across the locale's other catalogues; character lengths of tab/row labels measured (no rendered measurement). Notes, not an execution log.",
+	"findings": [
+		{
+			"severity": "INFO",
+			"key": "ui.settings.appearance.sidebar.on",
+			"issue": "Abbreviated “Вкл.”/“Выкл.” tab labels; precedent in ru (ui.chat.pickers.fast_picker_options.on, ui.library.librarian.enabled).",
+			"disposition": "no action"
+		}
+	]
+}
