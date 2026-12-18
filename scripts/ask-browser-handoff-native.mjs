@@ -146,6 +146,86 @@ const os = (body) =>
 		{ encoding: "utf8", timeout: 5000 },
 	).trim();
 
+/* The hosted proof can run only once, so a candidate leg must not stop at its
+ * first broken claim and hide every later one behind another full hosted
+ * rebuild. Each claim is a named block: a throwing block is recorded with its
+ * own sanitized diagnostics, the app is put back where the NEXT block can
+ * start, and the run goes on. This is reporting, not forgiveness: no assertion
+ * inside a block is loosened or retried, and `finish` throws ONE error naming
+ * every failed block, so the leg's verdict stays FAIL. The control leg never
+ * uses it: its first failure still ends the leg. */
+export function createBlockRunner({ capture, recover, record }) {
+	const failures = [];
+	let total = 0;
+	const block = async (name, run, options = {}) => {
+		total++;
+		try {
+			await run();
+		} catch (error) {
+			const entry = {
+				block: name,
+				message: String(error?.message ?? error),
+				stack: String(error?.stack ?? error),
+				// Later blocks may fail only because of this one.
+				afterFailure: failures.length > 0,
+			};
+			failures.push(entry);
+			// Persist before the best-effort steps below can hang or be killed.
+			record("block-failures", failures);
+			// Diagnostics first, so they show the state the block failed in.
+			try {
+				await capture(name);
+			} catch {
+				entry.diagnosticUnavailable = true;
+			}
+			try {
+				const gaps = await recover(options);
+				if (gaps.length) entry.recoveryGap = gaps;
+			} catch (recoveryError) {
+				entry.recoveryGap = [
+					{
+						step: "recover",
+						message: String(recoveryError?.message ?? recoveryError),
+					},
+				];
+			}
+			if (entry.recoveryGap) record(`recovery-gap-${name}`, entry.recoveryGap);
+			record("block-failures", failures);
+		}
+	};
+	const finish = () => {
+		if (failures.length)
+			throw new Error(describeBlockFailures(failures, total));
+	};
+	return { block, finish, failures };
+}
+
+// One line per failed block, so the leg's single thrown error (and with it
+// `measurements.failure` and the workflow log) names every one of them.
+export function describeBlockFailures(failures, total) {
+	const first = (message) => {
+		const lines = String(message)
+			.split("\n")
+			.map((line) => line.trim())
+			.filter(Boolean);
+		const head = lines[0] ?? "";
+		// "The expression evaluated to a falsy value:" is not a finding by itself.
+		const text = head.endsWith(":") && lines[1] ? `${head} ${lines[1]}` : head;
+		return text.length > 240 ? `${text.slice(0, 237)}...` : text;
+	};
+	return [
+		`${failures.length} of ${total} candidate blocks failed:`,
+		...failures.map(
+			({ block, message, afterFailure, recoveryGap }) =>
+				`- ${block}${afterFailure ? " [after an earlier failure]" : ""}: ${first(message)}${
+					recoveryGap?.length
+						? ` [recovery gap: ${recoveryGap.map((gap) => gap.step).join(", ")}]`
+						: ""
+				}`,
+		),
+	].join("\n");
+}
+
 export async function runHostedAskHandoff({ leg, entry, prepareControl }) {
 	assertHostedAskHandoff(process.env, process.platform);
 	if (leg === "candidate" || leg === "control") {
@@ -335,6 +415,25 @@ async function ownedPage(name) {
 	};
 }
 
+// Each leg is launched at the CSS width its own layout needs, so the two legs
+// are deliberately NOT one size. WHY (chat-sidebar-layout.ts, chat-content.tsx):
+// an open Canvas docks only while the row it shares with the chat keeps the
+// chat's 480px floor plus the Canvas's own 400px (row >= 880). A docked 260px
+// sidebar therefore YIELDS to its 56px strip whenever that is what lets the
+// Canvas dock, i.e. for viewports in [936, ~1140). The old shared 1024x677 sat
+// inside that window: the Canvas docked, so `[data-beside-ask]` (the compact
+// side-by-side Ask, drawn only while the Canvas is NOT docked) never existed
+// and hosted run 50350985454 stopped at its first assertion.
+//  - candidate 900x677: below 936 the sidebar keeps its 260px, the row is 640,
+//    the Canvas does not dock, and the exact-tab Ask splits the row 400:480
+//    (Canvas ~291, chat ~349) with the chat neither inert nor scrimmed. 900
+//    clears the 800x600 window floor and fits a 1024-wide hosted display.
+//  - control 1024x677: unchanged. The pre-feature build has no handoff, it
+//    passed at this size, and a control failure stops the candidate leg.
+// R4 still widens the candidate to min(workArea, 1280) and zooms the shell by
+// width/1280, which reaches the 1280 CSS-px docked layout that case needs.
+const WINDOW_SIZE = { control: "1024x677", candidate: "900x677" };
+
 async function runLeg(config) {
 	const { leg, dir, root, scratch } = config;
 	const measurements = { leg, verdict: "FAIL", rows: {}, frames: [] };
@@ -381,11 +480,11 @@ async function runLeg(config) {
 		});
 		pages.push(await ownedPage("A"));
 		pages.push(await ownedPage("B"));
-		// Hold both UX legs at the actual compact viewport of run 49502386103,
-		// even when a hosted display can fit the driver's wider default.
+		// Size per leg (see WINDOW_SIZE): the candidate must sit below the
+		// sidebar-yield window or `[data-beside-ask]` can never exist.
 		process.argv.push(
 			"--window-size",
-			"1024x677",
+			WINDOW_SIZE[leg],
 			"--out",
 			dir,
 			"--backend",
@@ -437,6 +536,14 @@ async function runLeg(config) {
 			}
 			throw error;
 		}
+		// Second line of defence behind the aggregate throw in `driveCandidate`: a
+		// leg that recorded any failed block can never reach PASS, whatever path
+		// handed control back here.
+		assert.equal(
+			measurements.rows["block-failures"],
+			undefined,
+			"a candidate block failed but the leg did not fail",
+		);
 		assert.equal(measurements.frames.length > 0, true, "no frames captured");
 		await close();
 		assert.deepEqual(measurements.cleanup, { stopped: 1, clean: true });
@@ -574,6 +681,14 @@ function installBarriers(ownerId, windowId, pageIds, sessionId) {
 			if (!hold) throw Error(`unarmed phase ${phase}`);
 			holds.delete(phase);
 			hold.resume();
+		},
+		// Recovery only: a failed block can leave holds armed, and a held real
+		// handler would deadlock main-process IPC for every later block.
+		releaseAll() {
+			const released = [...holds.keys()];
+			for (const hold of holds.values()) hold.resume();
+			holds.clear();
+			return released;
 		},
 		keys: [],
 		stream: [],
@@ -1136,11 +1251,16 @@ async function connectScene({
 		});
 		return { A, B };
 	};
-	return {
-		captureFailure: async () => {
+	const scene = {
+		captureFailure: async (blockName = null) => {
 			// Only the isolated app shell, never another document. Record counts,
 			// booleans and synthetic identifiers, not DOM text, URLs, bodies or keys.
 			const gaps = [];
+			// A named capture belongs to one block of the candidate proof: its rows and
+			// frame carry the block name so a later block never overwrites it. The
+			// unnamed capture keeps the exact names of the strict path.
+			const row = (suffix) =>
+				blockName ? `failure-${blockName}-${suffix}` : `failure-${suffix}`;
 			const capture = async (name, read) => {
 				try {
 					const value = await read();
@@ -1149,7 +1269,11 @@ async function connectScene({
 					gaps.push(name);
 				}
 			};
-			if (waitingVisit) record("last-notification-refresh", waitingVisit);
+			if (waitingVisit)
+				record(
+					blockName ? row("notification-refresh") : "last-notification-refresh",
+					waitingVisit,
+				);
 			let isolatedShell = false;
 			try {
 				isolatedShell =
@@ -1159,8 +1283,8 @@ async function connectScene({
 			} catch {
 				gaps.push("failure-shell");
 			}
-			record("failure-shell", isolatedShell);
-			await capture("failure-native", async () => {
+			record(row("shell"), isolatedShell);
+			await capture(row("native"), async () => {
 				const value = await mainEval(`
 					const n = globalThis.__askNative;
 					if (!n) throw Error("native diagnostics unavailable");
@@ -1168,7 +1292,7 @@ async function connectScene({
 				`);
 				return value;
 			});
-			await capture("failure-see", async () => {
+			await capture(row("see"), async () => {
 				const { views = [], ...rest } = await see();
 				return {
 					...rest,
@@ -1188,7 +1312,7 @@ async function connectScene({
 				}
 				await capture(name, read);
 			};
-			await rendererCapture("failure-dom", async () => {
+			await rendererCapture(row("dom"), async () => {
 				const { composer, hash, ...flags } = await dom();
 				return {
 					...flags,
@@ -1196,7 +1320,7 @@ async function connectScene({
 					routeHashPresent: Boolean(hash),
 				};
 			});
-			await rendererCapture("failure-state", async () => {
+			await rendererCapture(row("state"), async () => {
 				const s = await state();
 				if (!s || typeof s !== "object")
 					throw Error("browser state unavailable");
@@ -1225,7 +1349,7 @@ async function connectScene({
 					})),
 				};
 			});
-			await rendererCapture("failure-surface", () =>
+			await rendererCapture(row("surface"), () =>
 				ui(`(() => {
 				const count = s => document.querySelectorAll(s).length;
 				return {
@@ -1245,12 +1369,12 @@ async function connectScene({
 				gaps.push("failure-frame");
 			} else {
 				try {
-					await frame("failure-surface");
+					await frame(blockName ? `failure-${blockName}` : "failure-surface");
 				} catch {
 					gaps.push("failure-frame");
 				}
 			}
-			record("failure-diagnostics", { shellIsolated: isolatedShell, gaps });
+			record(row("diagnostics"), { shellIsolated: isolatedShell, gaps });
 		},
 		run: async (leg) => {
 			const { A, B } = await prepare();
@@ -1318,6 +1442,7 @@ async function connectScene({
 				painted,
 				fixture,
 				geometry,
+				captureFailure: (blockName) => scene.captureFailure(blockName),
 			};
 			await frame(`${leg}-same-title-tabs-a`, A);
 			if (leg === "control") {
@@ -1358,6 +1483,7 @@ async function connectScene({
 			await driveCandidate({ A, B, setup });
 		},
 	};
+	return scene;
 }
 
 // Run the same user gestures in the same-lock control and candidate. Only the
@@ -1389,6 +1515,23 @@ async function drivePending({ A, B, setup }, proof) {
 	} = setup;
 	const prefix = proof ? "candidate" : "ux-control";
 	let attempts = proof?.afterFresh;
+	// The candidate leg reports every failing case and keeps going (each case is a
+	// named block that recovers the app for the next one); the control leg has no
+	// `proof`, so it runs each case strictly in sequence and its first failure
+	// still ends the leg, exactly as before.
+	const pendingCase = (name, body, { resync = true, ...options } = {}) =>
+		proof
+			? proof.block(name, body, {
+					...options,
+					// A failed case may have started a begin it never counted, which
+					// would make every later `unchanged()` fail on a stale counter.
+					resync: resync
+						? async () => {
+								attempts = await proof.beginCount();
+							}
+						: undefined,
+				})
+			: body();
 	const baseline = await proof?.revs();
 	const requests = pages.map((page) => page.requests());
 	const authority = async () =>
@@ -1544,67 +1687,14 @@ async function drivePending({ A, B, setup }, proof) {
 		await frame(label, side ? target : null);
 	};
 
-	await chat(ASK_SESSION_IDS[1], Boolean(proof));
+	// Inputs the later cases read from earlier ones. All pure, so they are built
+	// here and a case that fails early cannot leave its successors without them.
 	const pending = makeAsk("other-session");
-	const delivery = post(pending, "live");
-	await passive("while-other-session-selected");
-	assert.equal(
-		(await dom()).ask,
-		false,
-		"off-conversation Ask painted in the selected conversation",
-	);
-	await chat();
-	await showAsk("other-session");
-	if (proof) {
-		// A maintained subscription can receive the delta while away. A cold
-		// return instead hydrates this same Ask from the new stream's snapshot.
-		await until(
-			async () =>
-				(await proof.stream()).some(
-					(f) =>
-						f.sequence === delivery.sequence &&
-						(f.type === "snapshot" || f.type === "frontend.update"),
-				),
-			"off-conversation Ask never reached the owner",
-		);
-	}
-	await passive("other-session-then-revisit");
-	await inspect("pending-long", pending, B);
-	if (proof) {
-		// Check the manual cue independently from the expansion that must work
-		// without it, and only reopen after another deliberate gesture.
-		await click(`${ASK} ${OPEN}`);
-		await inspect("pending-cue-b", pending, B, { reveal: true });
-		await click(proof.canvasClose);
-		await until(
-			async () => !(await dom()).canvas,
-			"manual reveal did not close",
-		);
-		await passive("pending-cue-dismissed");
-	}
-	await click(`${ASK} [data-lo-ask-bar-minimize]`);
-	await until(
-		() =>
-			ui(
-				`document.querySelector(${q(ASK)})?.querySelector('[data-lo-ask-bar-collapse]')?.getBoundingClientRect().height===0`,
-			),
-		"minimized Ask transition did not finish",
-	);
-	await geometry(`${prefix}-pending-minimized`, { expand: EXPAND });
-	await passive("pending-minimized");
-	await frame(`${prefix}-pending-minimized`);
+	const answer = "pause here";
+	let first;
+	let second;
+	let stack;
 
-	// Hold only the real begin reply. Require the expansion alone to start it
-	// before typing, then send physical input to the very same field across it.
-	if (proof) await proof.arm("begin");
-	await click(EXPAND);
-	if (proof) await proof.nextBegin(attempts);
-	await click(OTHER);
-	await until(
-		() => ui(`document.activeElement===document.querySelector(${q(FIELD)})`),
-		"Other did not receive focus",
-	);
-	await ui("window.__askOther=document.activeElement;true");
 	const type = async (text, expected) => {
 		assert(
 			(await see()).ownerFocused &&
@@ -1621,161 +1711,307 @@ async function drivePending({ A, B, setup }, proof) {
 			"physical typing did not reach Other",
 		);
 	};
-	await type("pause", "pause");
-	assert.equal((await dom()).canvas, false);
-	await geometry(`${prefix}-pending-typing`, {
-		ask: ASK,
-		field: FIELD,
-		submit: SUBMIT,
-	});
-	await frame(`${prefix}-pending-typing`);
+
+	await pendingCase(
+		"pending-other-session",
+		async () => {
+			await chat(ASK_SESSION_IDS[1], Boolean(proof));
+			const delivery = post(pending, "live");
+			await passive("while-other-session-selected");
+			assert.equal(
+				(await dom()).ask,
+				false,
+				"off-conversation Ask painted in the selected conversation",
+			);
+			await chat();
+			await showAsk("other-session");
+			if (proof) {
+				// A maintained subscription can receive the delta while away. A cold
+				// return instead hydrates this same Ask from the new stream's snapshot.
+				await until(
+					async () =>
+						(await proof.stream()).some(
+							(f) =>
+								f.sequence === delivery.sequence &&
+								(f.type === "snapshot" || f.type === "frontend.update"),
+						),
+					"off-conversation Ask never reached the owner",
+				);
+			}
+			await passive("other-session-then-revisit");
+		},
+		{ keep: true },
+	);
+	await pendingCase(
+		"pending-long",
+		async () => {
+			await inspect("pending-long", pending, B);
+		},
+		{ keep: true },
+	);
 	if (proof) {
-		await proof.release("begin");
-		await until(
-			async () => (await exact(B)) && !(await state()).handoffPending,
-			"explicit expansion did not reveal existing B",
+		await pendingCase(
+			"pending-cue-reveal",
+			async () => {
+				// Check the manual cue independently from the expansion that must work
+				// without it, and only reopen after another deliberate gesture.
+				await click(`${ASK} ${OPEN}`);
+				await inspect("pending-cue-b", pending, B, { reveal: true });
+			},
+			{ keep: true },
+		);
+		await pendingCase(
+			"pending-cue-dismiss",
+			async () => {
+				await click(proof.canvasClose);
+				await until(
+					async () => !(await dom()).canvas,
+					"manual reveal did not close",
+				);
+				await passive("pending-cue-dismissed");
+			},
+			{ keep: true },
 		);
 	}
-	const answer = "pause here";
-	await type(" here", answer);
-	await inspect("pending-other-submit", pending, B, {
-		reveal: true,
-		draft: answer,
-	});
-	assert(
-		!fixture.requests.some((r) => r.path.endsWith("/answers")),
-		"answer before Submit",
-	);
-	fixture.expectHandoffAnswer(pending, answer);
-	await click(SUBMIT);
-	await until(
-		async () =>
-			fixture.requests.some((r) => r.acceptedHandoffAnswer) &&
-			!(await dom()).ask,
-		"normal Submit did not settle the exact synthetic Other answer",
-	);
-	await paint();
-	await unchanged();
-	const submitted = await dom();
-	record(`${prefix}-submitted`, {
-		askId: pending.ask_id,
-		dom: submitted,
-		native: await see(),
-	});
-	// The reason to split the compact row can end with the Ask; record the
-	// resulting layout before closing via the Canvas's own, non-inert strip.
-	await frame(`${prefix}-after-submit`, proof && submitted.canvas ? B : null);
-	if (proof && submitted.canvas) await click(proof.canvasClose);
-	await until(
-		async () => !(await dom()).canvas,
-		"Canvas stayed open before stack case",
+	await pendingCase(
+		"pending-minimize",
+		async () => {
+			await click(`${ASK} [data-lo-ask-bar-minimize]`);
+			await until(
+				() =>
+					ui(
+						`document.querySelector(${q(ASK)})?.querySelector('[data-lo-ask-bar-collapse]')?.getBoundingClientRect().height===0`,
+					),
+				"minimized Ask transition did not finish",
+			);
+			await geometry(`${prefix}-pending-minimized`, { expand: EXPAND });
+			await passive("pending-minimized");
+			await frame(`${prefix}-pending-minimized`);
+		},
+		{ keep: true },
 	);
 
-	await geometry(`${prefix}-after-submit-closed`, { composer: COMPOSER });
-	await unchanged();
-
-	// Temporarily prepare A through the same product hand-over as B. Restore
-	// user ownership before Notifications and the independent R4 proof.
-	await browser("handOver", A.tab, SESSION);
-	owners = await authority();
-	expectedA = await allocation(A);
-	if (proof)
+	await pendingCase(
+		"pending-held-begin-typing",
+		async () => {
+			// Hold only the real begin reply. Require the expansion alone to start it
+			// before typing, then send physical input to the very same field across it.
+			if (proof) await proof.arm("begin");
+			await click(EXPAND);
+			if (proof) await proof.nextBegin(attempts);
+			await click(OTHER);
+			await until(
+				() =>
+					ui(`document.activeElement===document.querySelector(${q(FIELD)})`),
+				"Other did not receive focus",
+			);
+			await ui("window.__askOther=document.activeElement;true");
+			await type("pause", "pause");
+			assert.equal((await dom()).canvas, false);
+			await geometry(`${prefix}-pending-typing`, {
+				ask: ASK,
+				field: FIELD,
+				submit: SUBMIT,
+			});
+			await frame(`${prefix}-pending-typing`);
+			if (proof) {
+				await proof.release("begin");
+				await until(
+					async () => (await exact(B)) && !(await state()).handoffPending,
+					"explicit expansion did not reveal existing B",
+				);
+			}
+		},
+		// No resync: the begin this case starts is deliberately counted by the NEXT
+		// case's inspect(reveal), so `attempts` lags the real count by one here.
+		{ keep: true, resync: false },
+	);
+	await pendingCase(
+		"pending-other-draft",
+		async () => {
+			await type(" here", answer);
+			await inspect("pending-other-submit", pending, B, {
+				reveal: true,
+				draft: answer,
+			});
+		},
+		{ keep: true },
+	);
+	await pendingCase("pending-submit", async () => {
 		assert(
-			expectedA?.origin === new URL(A.url).origin &&
-				BROWSER_HANDOFF_KEY.test(expectedA.key) &&
-				expectedA.key !== originalB.key,
+			!fixture.requests.some((r) => r.path.endsWith("/answers")),
+			"answer before Submit",
 		);
-	const first = makeAsk("stack-1", B);
-	const second = makeAsk("stack-2", A, expectedA);
-	const stack = [first, second];
-	assert(post(stack, "replace").delivered > 0);
-	await showAsk("stack-1");
-	await passive("stack-replacement");
-	await inspect("stack-before", first, B, { controls: { next: NEXT } });
-	const step = async (label, selector, key, ask, target, other) => {
-		if (key) {
-			await aim(selector);
-			assert((await see()).ownerFocused);
-			await osKey(`key code ${key}`);
-		} else await click(selector);
-		await showAsk(ask === first ? "stack-1" : "stack-2");
-		await inspect(label, ask, target, {
-			reveal: true,
-			controls: { returnStep: other },
-		});
-	};
-	await step("stack-next-a", NEXT, null, second, A, PREV);
-	await step("stack-left-b", PREV, 123, first, B, NEXT);
-	await step("stack-right-a", NEXT, 124, second, A, PREV);
-	await step("stack-prev-b", PREV, null, first, B, NEXT);
-	if (proof) {
-		await click(proof.canvasClose);
-		await until(
-			async () => !(await dom()).canvas,
-			"stack Canvas did not close",
-		);
-		const replay = post(stack, "replace");
+		fixture.expectHandoffAnswer(pending, answer);
+		await click(SUBMIT);
 		await until(
 			async () =>
-				(await proof.stream()).some(
-					(f) =>
-						f.type === "frontend.replace" && f.sequence === replay.sequence,
-				),
-			"stack replacement not observed",
+				fixture.requests.some((r) => r.acceptedHandoffAnswer) &&
+				!(await dom()).ask,
+			"normal Submit did not settle the exact synthetic Other answer",
 		);
-		await passive("stack-dismissal-and-replace");
-		await inspect("stack-dismissed", first, B, { controls: { next: NEXT } });
+		await paint();
+		await unchanged();
+		const submitted = await dom();
+		record(`${prefix}-submitted`, {
+			askId: pending.ask_id,
+			dom: submitted,
+			native: await see(),
+		});
+		// The reason to split the compact row can end with the Ask; record the
+		// resulting layout before closing via the Canvas's own, non-inert strip.
+		await frame(`${prefix}-after-submit`, proof && submitted.canvas ? B : null);
+		if (proof && submitted.canvas) await click(proof.canvasClose);
+		await until(
+			async () => !(await dom()).canvas,
+			"Canvas stayed open before stack case",
+		);
 
-		// The selected Ask disappears while its successful reservation is in
-		// flight. Neither the stale A nor the passively restored B may surface.
-		await proof.arm("begin");
-		await click(NEXT);
-		await showAsk("stack-2");
-		const sequence = await proof.nextBegin(attempts++);
-		const cut = (await proof.attachments()).length;
-		post(first, "replace");
-		await showAsk("stack-1");
-		await proof.stage(sequence, "cancel");
-		await proof.release("begin");
-		assert.equal((await proof.stage(sequence, "deliver-begin")).outcome, true);
-		await passive("stack-stale-cancelled");
-		assert.equal((await state()).handoffPending, false);
-		assert(
-			!(await proof.attachments())
-				.slice(cut)
-				.some((event) => event.name === "addChildView"),
-		);
-		await inspect("stack-withdrawn", first, B);
-	}
-	// The selected step can precede its metadata. Preserve the id and stamp,
-	// and introduce only the missing hint after the explicit selection.
-	if (!proof) post(first, "replace");
-	await until(
-		() => ui(`document.querySelector(${q(NEXT)})?.disabled`),
-		"old second step remained selectable",
-	);
-	const late = makeAsk("stack-late", A, expectedA);
-	post([first, { ...late, browser_handoff: undefined }], "replace");
-	await showAsk("stack-1");
-	await click(NEXT);
-	await showAsk("stack-late");
-	await passive("stack-awaiting-metadata");
-	assert.equal(await painted(`${ASK} ${OPEN}`), false);
-	await frame(`${prefix}-stack-awaiting-metadata`);
-	assert(post([first, late], "replace").delivered > 0);
-	await inspect("stack-late-a", late, A, {
-		reveal: true,
-		controls: { prev: PREV },
+		await geometry(`${prefix}-after-submit-closed`, { composer: COMPOSER });
+		await unchanged();
 	});
+
+	await pendingCase(
+		"stack-setup",
+		async () => {
+			// Temporarily prepare A through the same product hand-over as B. Restore
+			// user ownership before Notifications and the independent R4 proof.
+			await browser("handOver", A.tab, SESSION);
+			owners = await authority();
+			expectedA = await allocation(A);
+			if (proof)
+				assert(
+					expectedA?.origin === new URL(A.url).origin &&
+						BROWSER_HANDOFF_KEY.test(expectedA.key) &&
+						expectedA.key !== originalB.key,
+				);
+			first = makeAsk("stack-1", B);
+			second = makeAsk("stack-2", A, expectedA);
+			stack = [first, second];
+			assert(post(stack, "replace").delivered > 0);
+			await showAsk("stack-1");
+			await passive("stack-replacement");
+			await inspect("stack-before", first, B, { controls: { next: NEXT } });
+		},
+		{ keep: true },
+	);
+	await pendingCase(
+		"stack-steps",
+		async () => {
+			const step = async (label, selector, key, ask, target, other) => {
+				if (key) {
+					await aim(selector);
+					assert((await see()).ownerFocused);
+					await osKey(`key code ${key}`);
+				} else await click(selector);
+				await showAsk(ask === first ? "stack-1" : "stack-2");
+				await inspect(label, ask, target, {
+					reveal: true,
+					controls: { returnStep: other },
+				});
+			};
+			await step("stack-next-a", NEXT, null, second, A, PREV);
+			await step("stack-left-b", PREV, 123, first, B, NEXT);
+			await step("stack-right-a", NEXT, 124, second, A, PREV);
+			await step("stack-prev-b", PREV, null, first, B, NEXT);
+		},
+		{ keep: true },
+	);
 	if (proof) {
-		await click(proof.canvasClose);
-		await until(async () => !(await dom()).canvas, "late Canvas did not close");
-		await passive("stack-late-closed");
+		await pendingCase(
+			"stack-dismissed",
+			async () => {
+				await click(proof.canvasClose);
+				await until(
+					async () => !(await dom()).canvas,
+					"stack Canvas did not close",
+				);
+				const replay = post(stack, "replace");
+				await until(
+					async () =>
+						(await proof.stream()).some(
+							(f) =>
+								f.type === "frontend.replace" && f.sequence === replay.sequence,
+						),
+					"stack replacement not observed",
+				);
+				await passive("stack-dismissal-and-replace");
+				await inspect("stack-dismissed", first, B, {
+					controls: { next: NEXT },
+				});
+			},
+			{ keep: true },
+		);
+		await pendingCase(
+			"stack-withdrawn",
+			async () => {
+				// The selected Ask disappears while its successful reservation is in
+				// flight. Neither the stale A nor the passively restored B may surface.
+				await proof.arm("begin");
+				await click(NEXT);
+				await showAsk("stack-2");
+				const sequence = await proof.nextBegin(attempts++);
+				const cut = (await proof.attachments()).length;
+				post(first, "replace");
+				await showAsk("stack-1");
+				await proof.stage(sequence, "cancel");
+				await proof.release("begin");
+				assert.equal(
+					(await proof.stage(sequence, "deliver-begin")).outcome,
+					true,
+				);
+				await passive("stack-stale-cancelled");
+				assert.equal((await state()).handoffPending, false);
+				assert(
+					!(await proof.attachments())
+						.slice(cut)
+						.some((event) => event.name === "addChildView"),
+				);
+				await inspect("stack-withdrawn", first, B);
+			},
+			{ keep: true },
+		);
 	}
-	await browser("revokeHandOver", A.tab);
-	expectedA = undefined;
-	owners = original;
-	await unchanged();
+	await pendingCase(
+		"stack-late-metadata",
+		async () => {
+			// The selected step can precede its metadata. Preserve the id and stamp,
+			// and introduce only the missing hint after the explicit selection.
+			if (!proof) post(first, "replace");
+			await until(
+				() => ui(`document.querySelector(${q(NEXT)})?.disabled`),
+				"old second step remained selectable",
+			);
+			const late = makeAsk("stack-late", A, expectedA);
+			post([first, { ...late, browser_handoff: undefined }], "replace");
+			await showAsk("stack-1");
+			await click(NEXT);
+			await showAsk("stack-late");
+			await passive("stack-awaiting-metadata");
+			assert.equal(await painted(`${ASK} ${OPEN}`), false);
+			await frame(`${prefix}-stack-awaiting-metadata`);
+			assert(post([first, late], "replace").delivered > 0);
+			await inspect("stack-late-a", late, A, {
+				reveal: true,
+				controls: { prev: PREV },
+			});
+			if (proof) {
+				await click(proof.canvasClose);
+				await until(
+					async () => !(await dom()).canvas,
+					"late Canvas did not close",
+				);
+				await passive("stack-late-closed");
+			}
+		},
+		{ keep: true },
+	);
+	await pendingCase("stack-restore", async () => {
+		await browser("revokeHandOver", A.tab);
+		expectedA = undefined;
+		owners = original;
+		await unchanged();
+	});
 }
 
 async function driveCandidate({ A, B, setup }) {
@@ -1803,6 +2039,7 @@ async function driveCandidate({ A, B, setup }) {
 		pages,
 		painted,
 		fixture,
+		captureFailure,
 	} = setup;
 	// The ordinary dock moves the strip into the header and removes the
 	// workspace trigger. This is the actual pane close in both strip positions.
@@ -1902,247 +2139,372 @@ async function driveCandidate({ A, B, setup }) {
 		}, "ordinary dock did not present A with both session tabs in the strip");
 	};
 
-	// Seed *before* entry, not just a replacement after mount. Confirm actual
-	// hydration on the wire as well as the visible Ask and absence of IPC.
-	const initial = await beginCount();
-	const hydration = post(makeAsk("mount"), "replace");
-	await chat();
-	await showAsk("mount");
-	await until(
-		async () =>
-			(await stream()).some(
-				(f) => f.sequence === hydration.sequence && f.type === "snapshot",
+	// The one place this script re-activates the owner after minimizing it: the
+	// normal path and recovery restore the very same way (no other focus call).
+	const restoreOwner = () =>
+		mainEval(
+			`${w}w.restore();E.app.focus({steal:true});w.focus();return true;`,
+		);
+	// True from just before this script minimizes the owner until it has seen it
+	// foreground again, so recovery restores only what this script hid.
+	const hidden = { minimized: false };
+	// Inputs a LATER block reads from an earlier one. They are declared here, not
+	// inside the block that fills them, so a failed block cannot take its
+	// successors' inputs with it. On the all-pass path every one is assigned
+	// before its first read, exactly as when these were block-scoped consts.
+	let live; // the fresh Ask delivery that close-and-replay replays
+	let afterFresh; // begin count after the fresh handoff
+	let notif; // the Notifications Ask both Notifications blocks open
+	let notificationId;
+	let row; // its Notifications row selector
+	let staleA; // A's real permission request, held across R4
+	let begin; // begin count when the last attempt was armed
+	let seq; // that attempt's real IPC sequence
+
+	// Best effort, between blocks only: undo what a failed block can leave behind
+	// that would make EVERY later block fail for the wrong reason. It never
+	// retries or re-asserts what the failed block was checking. `keep` is for a
+	// block whose successor continues from its exact state (a measuring step
+	// failing after the app got where the next block expects it): then only the
+	// infrastructure is repaired and the product state is left untouched.
+	const recover = async ({ keep = false, resync } = {}) => {
+		const gaps = [];
+		const attempt = async (step, run) => {
+			try {
+				await run();
+			} catch (error) {
+				gaps.push({
+					step,
+					message: String(error?.message ?? error).split("\n", 1)[0],
+				});
+			}
+		};
+		// A held real handler would otherwise stay deadlocked in the main process.
+		await attempt("release-holds", () =>
+			mainEval("return __askNative.releaseAll();"),
+		);
+		if (hidden.minimized)
+			await attempt("restore-window", async () => {
+				await restoreOwner();
+				await until(
+					async () => (await see()).foreground && (await dom()).hasFocus,
+					"foreground restoration not observed",
+				);
+				hidden.minimized = false;
+			});
+		// A released begin can still attach its view and open the Canvas; let main
+		// finish before the next block reads the product.
+		await attempt("settle-handoff", () =>
+			until(
+				async () => !(await state()).handoffPending,
+				"a released handoff stayed pending",
 			),
-		"primary stream did not hydrate the already-pending Ask",
-	);
-	await noBegin("mount-hydration", initial, null);
-	await frame("candidate-chat-hydrated");
-	await click(COMPOSER);
-	post(makeAsk("snapshot"), "replace");
-	await showAsk("snapshot");
-	await noBegin("snapshot-replace", initial, null);
-	await frame("candidate-chat-before");
-	post(null, "replace");
-	await until(
-		async () => !(await dom()).ask,
-		"fixture withdrawal did not clear the previous Ask",
-	);
-	await click(COMPOSER);
-	assert((await dom()).composerFocus && (await see()).ownerFocused);
-	await osKey('keystroke "before"');
-	await until(
-		async () => (await dom()).composer === "before",
-		"real OS typing baseline did not reach the same composer",
-	);
-	const noNavigation = await revs();
-	const foreground = makeAsk("foreground");
-	// Keep the React-owned node in its own realm; CDP returns by value.
-	await ui(`window.__askComposer=document.querySelector(${q(COMPOSER)});true`);
-	const live = post(foreground, "live");
-	assert(live.delivered > 0);
-	await until(
-		() => deltaCount(live.sequence),
-		"fresh Ask delta was not forwarded to the real renderer",
-	);
-	await showAsk("foreground");
-	await until(
-		hasCanvasB,
-		"fresh foreground owner delta did not present exact existing B in Canvas",
-	);
-	assert.equal((await beginCount()) - initial, 1);
-	assert.equal(
-		await ui(
-			"document.activeElement===window.__askComposer && window.__askComposer.isConnected && document.hasFocus()",
-		),
-		true,
-		"handoff took keyboard ownership or remounted composer",
-	);
-	assert((await see()).ownerFocused, "native owner lost focus at handoff");
-	await osKey('keystroke "after"');
-	await until(
-		async () => (await dom()).composer === "beforeafter",
-		"real OS typing no longer reached the same composer",
-	);
-	assert.deepEqual(
-		(await trace())
-			.filter((event) => event.stage === "present")
-			.map((event) => event.outcome),
-		[true],
-	);
-	const freshAttachments = (await attachments()).filter(
-		(event) => event.id === B.id,
-	);
-	assert.deepEqual(
-		freshAttachments,
-		[{ name: "addChildView", id: B.id }],
-		"fresh handoff did not attach B exactly once",
-	);
-	await click(`${ASK} [data-ask-option="Staging"]`);
-	await until(
-		async () => (await dom()).answer,
-		"answer selection did not leave a usable final answer control",
-	);
-	assert.deepEqual(
-		await revs(),
-		noNavigation,
-		"chat handoff created or navigated a tab",
-	);
-	assert((await dom()).besideAsk, "fresh Ask was not in compact split mode");
-	await setup.geometry(
-		"candidate-chat-live-ask-canvas-b",
-		{ cue: `${ASK} ${OPEN}`, marker: marker(selected(B)), submit: SUBMIT },
-		B,
-	);
-	await frame("candidate-chat-live-ask-canvas-b", B);
-	record("fresh-chat", await receipt());
-
-	await click(canvasClose);
-	await until(
-		async () => !(await dom()).canvas,
-		"closing Canvas did not unmount browser",
-	);
-	const afterFresh = await beginCount();
-	const beforeReplay = await deltaCount(live.sequence);
-	const replay = fixture.replayHandoff();
-	assert(replay.delivered > 0);
-	assert.equal(replay.sequence, live.sequence);
-	await until(
-		async () => (await deltaCount(live.sequence)) > beforeReplay,
-		"exact stale Ask delta was not forwarded to the real renderer",
-	);
-	await noBegin("canvas-dismissal-and-exact-replay", afterFresh, null);
-	await frame("candidate-chat-dismissed-replay");
-
-	// No second window or foreign app is driven: minimize this very window and
-	// observe its real visibility/focus loss before the fresh delta is served.
-	post(null, "replace");
-	await until(
-		async () => !(await dom()).ask,
-		"Ask withdrawal before background test not rendered",
-	);
-	await mainEval(`${w}w.minimize();return true;`);
-	await until(
-		async () => !(await see()).foreground && !(await dom()).hasFocus,
-		"could not establish genuine background app state",
-	);
-	assert(post(makeAsk("background"), "live").delivered > 0);
-	// The maintained chat DOM can fold the frame while backgrounded. Do not
-	// restore until the new question is observable on that same owner.
-	await showAsk("background");
-	await mainEval(
-		`${w}w.restore();E.app.focus({steal:true});w.focus();return true;`,
-	);
-	await until(
-		async () => (await see()).foreground && (await dom()).hasFocus,
-		"foreground restoration not observed",
-	);
-	await noBegin("background-live-ask", afterFresh, null);
-	await drivePending(
-		{ A, B, setup },
-		{
-			afterFresh,
-			revs,
-			beginCount,
-			noBegin,
-			nextBegin,
-			stage,
-			arm,
-			release,
-			stream,
-			attachments,
-			canvasClose,
-		},
-	);
-
-	// Exercise each button separately with A selected first. Compare the same
-	// native child id and both servers' counters, not merely the /browser hash.
-	const notif = makeAsk("notifications");
-	post(notif, "replace");
-	const notificationId = `ask:${SESSION}:${notif.ask_id}`;
-	await selectRouteA();
-	const row = await setup.showWaiting(notificationId);
-	// The toolbar refreshes the reel, not the independently polled Ask
-	// aggregate. The live button needs both; do not conflate their failures.
-	await until(
-		() =>
-			fixture.requests.some(
-				(r) => r.authenticated && r.handoffAskIds?.includes(notif.ask_id),
+		);
+		if (resync) await attempt("resync-attempts", resync);
+		if (keep) return gaps;
+		await attempt("clear-asks", async () => {
+			post(null, "replace");
+		});
+		await attempt("owner-chat", () => chat());
+		await attempt("asks-cleared", () =>
+			until(
+				async () => !(await dom()).ask,
+				"fixture withdrawal did not clear the previous Ask",
 			),
-		"aggregate did not publish the notification Ask",
-	);
-	await until(
-		() => painted(`${row} ${OPEN}`),
-		"notification row handoff door not actionable",
-	);
-	await setup.geometry(
-		"candidate-notifications-row-before",
-		{ cue: `${row} ${OPEN}` },
-		B,
-	);
-	await frame("candidate-notifications-row-before");
-	let network = await revs();
-	await click(`${row} ${OPEN}`);
-	await until(
-		async () =>
-			(await dom()).hash === "#/browser" &&
-			(await dom()).browser &&
-			(await exact(B)) &&
-			!(await state()).handoffPending,
-		"notification row did not present B on full Browser",
-	);
-	assert.deepEqual(
-		await revs(),
-		network,
-		"notification handoff created or navigated a tab",
-	);
-	await setup.geometry(
-		"candidate-notifications-row-browser-b",
-		{ marker: marker(browserTab(B)) },
-		B,
-	);
-	await frame("candidate-notifications-row-browser-b", B);
-	record("notifications-row", {
-		...(await receipt()),
-		target: await setup.documentIdentity(B),
+		);
+		await attempt("close-canvas", async () => {
+			if (!(await painted(canvasClose))) return;
+			await click(canvasClose);
+			await until(
+				async () => !(await dom()).canvas,
+				"recovery could not close the Canvas",
+			);
+		});
+		return gaps;
+	};
+	const { block, finish } = createBlockRunner({
+		capture: (name) => captureFailure(name),
+		recover,
+		record,
 	});
-	await selectRouteA();
-	await setup.showWaiting(notificationId);
-	const detail = await setup.openDetail(row, notif);
-	const detailOpen = `${detail} [data-lo-ask-row="${notif.ask_id}"] ${OPEN}`;
-	await until(
-		() => painted(detailOpen),
-		"notification detail handoff door not actionable",
+
+	await block(
+		"fresh-arrival",
+		async () => {
+			// Seed *before* entry, not just a replacement after mount. Confirm actual
+			// hydration on the wire as well as the visible Ask and absence of IPC.
+			const initial = await beginCount();
+			const hydration = post(makeAsk("mount"), "replace");
+			await chat();
+			await showAsk("mount");
+			await until(
+				async () =>
+					(await stream()).some(
+						(f) => f.sequence === hydration.sequence && f.type === "snapshot",
+					),
+				"primary stream did not hydrate the already-pending Ask",
+			);
+			await noBegin("mount-hydration", initial, null);
+			await frame("candidate-chat-hydrated");
+			await click(COMPOSER);
+			post(makeAsk("snapshot"), "replace");
+			await showAsk("snapshot");
+			await noBegin("snapshot-replace", initial, null);
+			await frame("candidate-chat-before");
+			post(null, "replace");
+			await until(
+				async () => !(await dom()).ask,
+				"fixture withdrawal did not clear the previous Ask",
+			);
+			await click(COMPOSER);
+			assert((await dom()).composerFocus && (await see()).ownerFocused);
+			await osKey('keystroke "before"');
+			await until(
+				async () => (await dom()).composer === "before",
+				"real OS typing baseline did not reach the same composer",
+			);
+			const noNavigation = await revs();
+			const foreground = makeAsk("foreground");
+			// Keep the React-owned node in its own realm; CDP returns by value.
+			await ui(
+				`window.__askComposer=document.querySelector(${q(COMPOSER)});true`,
+			);
+			live = post(foreground, "live");
+			assert(live.delivered > 0);
+			await until(
+				() => deltaCount(live.sequence),
+				"fresh Ask delta was not forwarded to the real renderer",
+			);
+			await showAsk("foreground");
+			await until(
+				hasCanvasB,
+				"fresh foreground owner delta did not present exact existing B in Canvas",
+			);
+			assert.equal((await beginCount()) - initial, 1);
+			assert.equal(
+				await ui(
+					"document.activeElement===window.__askComposer && window.__askComposer.isConnected && document.hasFocus()",
+				),
+				true,
+				"handoff took keyboard ownership or remounted composer",
+			);
+			assert((await see()).ownerFocused, "native owner lost focus at handoff");
+			await osKey('keystroke "after"');
+			await until(
+				async () => (await dom()).composer === "beforeafter",
+				"real OS typing no longer reached the same composer",
+			);
+			assert.deepEqual(
+				(await trace())
+					.filter((event) => event.stage === "present")
+					.map((event) => event.outcome),
+				[true],
+			);
+			const freshAttachments = (await attachments()).filter(
+				(event) => event.id === B.id,
+			);
+			assert.deepEqual(
+				freshAttachments,
+				[{ name: "addChildView", id: B.id }],
+				"fresh handoff did not attach B exactly once",
+			);
+			await click(`${ASK} [data-ask-option="Staging"]`);
+			await until(
+				async () => (await dom()).answer,
+				"answer selection did not leave a usable final answer control",
+			);
+			assert.deepEqual(
+				await revs(),
+				noNavigation,
+				"chat handoff created or navigated a tab",
+			);
+		},
+		{ keep: true },
 	);
-	await setup.geometry(
-		"candidate-notifications-detail-before",
-		{ cue: detailOpen },
-		B,
+	await block(
+		"fresh-layout",
+		async () => {
+			assert(
+				(await dom()).besideAsk,
+				"fresh Ask was not in compact split mode",
+			);
+			await setup.geometry(
+				"candidate-chat-live-ask-canvas-b",
+				{ cue: `${ASK} ${OPEN}`, marker: marker(selected(B)), submit: SUBMIT },
+				B,
+			);
+			await frame("candidate-chat-live-ask-canvas-b", B);
+			record("fresh-chat", await receipt());
+		},
+		{ keep: true },
 	);
-	await frame("candidate-notifications-detail-before");
-	network = await revs();
-	await click(detailOpen);
-	await until(
-		async () =>
-			(await dom()).hash === "#/browser" &&
-			(await dom()).browser &&
-			(await exact(B)) &&
-			!(await state()).handoffPending,
-		"notification detail did not present B on full Browser",
+
+	await block("close-and-replay", async () => {
+		await click(canvasClose);
+		await until(
+			async () => !(await dom()).canvas,
+			"closing Canvas did not unmount browser",
+		);
+		afterFresh = await beginCount();
+		const beforeReplay = await deltaCount(live.sequence);
+		const replay = fixture.replayHandoff();
+		assert(replay.delivered > 0);
+		assert.equal(replay.sequence, live.sequence);
+		await until(
+			async () => (await deltaCount(live.sequence)) > beforeReplay,
+			"exact stale Ask delta was not forwarded to the real renderer",
+		);
+		await noBegin("canvas-dismissal-and-exact-replay", afterFresh, null);
+		await frame("candidate-chat-dismissed-replay");
+	});
+
+	await block("background-ask", async () => {
+		// No second window or foreign app is driven: minimize this very window and
+		// observe its real visibility/focus loss before the fresh delta is served.
+		// close-and-replay sets this; if it failed early, baseline from here so the
+		// no-new-begin check below still means something.
+		afterFresh ??= await beginCount();
+		post(null, "replace");
+		await until(
+			async () => !(await dom()).ask,
+			"Ask withdrawal before background test not rendered",
+		);
+		hidden.minimized = true;
+		await mainEval(`${w}w.minimize();return true;`);
+		await until(
+			async () => !(await see()).foreground && !(await dom()).hasFocus,
+			"could not establish genuine background app state",
+		);
+		assert(post(makeAsk("background"), "live").delivered > 0);
+		// The maintained chat DOM can fold the frame while backgrounded. Do not
+		// restore until the new question is observable on that same owner.
+		await showAsk("background");
+		await restoreOwner();
+		await until(
+			async () => (await see()).foreground && (await dom()).hasFocus,
+			"foreground restoration not observed",
+		);
+		hidden.minimized = false;
+		await noBegin("background-live-ask", afterFresh, null);
+	});
+
+	await block("pending-chain", () =>
+		drivePending(
+			{ A, B, setup },
+			{
+				afterFresh,
+				revs,
+				beginCount,
+				noBegin,
+				nextBegin,
+				stage,
+				arm,
+				release,
+				stream,
+				attachments,
+				canvasClose,
+				block,
+			},
+		),
 	);
-	assert.deepEqual(
-		await revs(),
-		network,
-		"notification handoff created or navigated a tab",
+
+	await block(
+		"notifications-row",
+		async () => {
+			// Exercise each button separately with A selected first. Compare the same
+			// native child id and both servers' counters, not merely the /browser hash.
+			notif = makeAsk("notifications");
+			post(notif, "replace");
+			notificationId = `ask:${SESSION}:${notif.ask_id}`;
+			await selectRouteA();
+			row = await setup.showWaiting(notificationId);
+			// The toolbar refreshes the reel, not the independently polled Ask
+			// aggregate. The live button needs both; do not conflate their failures.
+			await until(
+				() =>
+					fixture.requests.some(
+						(r) => r.authenticated && r.handoffAskIds?.includes(notif.ask_id),
+					),
+				"aggregate did not publish the notification Ask",
+			);
+			await until(
+				() => painted(`${row} ${OPEN}`),
+				"notification row handoff door not actionable",
+			);
+			await setup.geometry(
+				"candidate-notifications-row-before",
+				{ cue: `${row} ${OPEN}` },
+				B,
+			);
+			await frame("candidate-notifications-row-before");
+			const network = await revs();
+			await click(`${row} ${OPEN}`);
+			await until(
+				async () =>
+					(await dom()).hash === "#/browser" &&
+					(await dom()).browser &&
+					(await exact(B)) &&
+					!(await state()).handoffPending,
+				"notification row did not present B on full Browser",
+			);
+			assert.deepEqual(
+				await revs(),
+				network,
+				"notification handoff created or navigated a tab",
+			);
+			await setup.geometry(
+				"candidate-notifications-row-browser-b",
+				{ marker: marker(browserTab(B)) },
+				B,
+			);
+			await frame("candidate-notifications-row-browser-b", B);
+			record("notifications-row", {
+				...(await receipt()),
+				target: await setup.documentIdentity(B),
+			});
+		},
+		{ keep: true },
 	);
-	await setup.geometry(
-		"candidate-notifications-detail-browser-b",
-		{ marker: marker(browserTab(B)) },
-		B,
-	);
-	await frame("candidate-notifications-detail-browser-b", B);
-	record("notifications-detail", {
-		...(await receipt()),
-		target: await setup.documentIdentity(B),
+	await block("notifications-detail", async () => {
+		await selectRouteA();
+		row = await setup.showWaiting(notificationId);
+		const detail = await setup.openDetail(row, notif);
+		const detailOpen = `${detail} [data-lo-ask-row="${notif.ask_id}"] ${OPEN}`;
+		await until(
+			() => painted(detailOpen),
+			"notification detail handoff door not actionable",
+		);
+		await setup.geometry(
+			"candidate-notifications-detail-before",
+			{ cue: detailOpen },
+			B,
+		);
+		await frame("candidate-notifications-detail-before");
+		const network = await revs();
+		await click(detailOpen);
+		await until(
+			async () =>
+				(await dom()).hash === "#/browser" &&
+				(await dom()).browser &&
+				(await exact(B)) &&
+				!(await state()).handoffPending,
+			"notification detail did not present B on full Browser",
+		);
+		assert.deepEqual(
+			await revs(),
+			network,
+			"notification handoff created or navigated a tab",
+		);
+		await setup.geometry(
+			"candidate-notifications-detail-browser-b",
+			{ marker: marker(browserTab(B)) },
+			B,
+		);
+		await frame("candidate-notifications-detail-browser-b", B);
+		record("notifications-detail", {
+			...(await receipt()),
+			target: await setup.documentIdentity(B),
+		});
 	});
 
 	// Require actual native input observations; no synthetic before-input-event.
@@ -2252,113 +2614,199 @@ async function driveCandidate({ A, B, setup }) {
 		});
 	};
 
-	await selectRouteA();
-	await normalShortcuts(A, 0, "actionable-a-os-keys-before");
-	await chat();
-	// Keep the original compact window for all the UX cases. R4 instead
-	// needs ordinary A AND B's Ask actionable together: an unrelated compact
-	// sheet must inert chat. Fit the real 1280 CSS-px desktop layout to the
-	// runner's work area (1024 in run 49502386103) using only shell zoom;
-	// browser/index.ts creates each native page in isolated zoom mode.
-	const compact = await currentCounters();
-	const layout = await mainEval(`${w}
+	const mediaState = (tab) => pageJs(tab, "window.mediaState");
+	const requestMedia = (tab) => pageJs(tab, "window.requestSyntheticCamera()");
+
+	await block("os-keys-user-page", async () => {
+		await selectRouteA();
+		await normalShortcuts(A, 0, "actionable-a-os-keys-before");
+	});
+	await block(
+		"r4-docked",
+		async () => {
+			await chat();
+			// Every UX case above ran in the candidate's compact 900px window (see
+			// WINDOW_SIZE). R4 instead needs ordinary A AND B's Ask actionable together:
+			// an unrelated compact sheet must inert chat, and the Canvas must DOCK. Fit
+			// the real 1280 CSS-px desktop layout (sidebar and Canvas both docked) to the
+			// runner's work area (1024 in run 49502386103) using only shell zoom;
+			// browser/index.ts creates each native page in isolated zoom mode.
+			const compact = await currentCounters();
+			const layout = await mainEval(`${w}
 		const bounds = w.getBounds();
 		const area = E.screen.getDisplayMatching(bounds).workArea;
 		const width = Math.min(area.width, 1280);
 		w.setBounds({...bounds, x:area.x, width});
 		w.webContents.setZoomFactor(width / 1280);
 		return {area, bounds:w.getBounds(), zoom:w.webContents.getZoomFactor()};`);
-	await paint();
-	assert.deepEqual(await currentCounters(), {
-		...compact,
-		ownerZoom: layout.zoom,
-	});
-	const { tabs } = await state();
-	for (const tab of [A, B]) {
-		const current = tabs.find((t) => t.tabId === tab.tab);
-		assert.equal(current?.sessionId, SESSION);
-		assert.equal(current.owner, tab === A ? "user" : "agent");
-		assert.equal(current.handedOver, tab === B);
-	}
-	await openCanvasA();
-	record("r4-docked", { layout, dom: await dom(), native: await see() });
-	// A no-op history command would be a false negative with a one-entry page.
-	// Give BOTH competing tabs a real back item before opening the permission UI.
-	await prepareHistory(A);
-	await prepareHistory(B);
-	assert(
-		await mainEval(
-			`return ${q([A.id, B.id])}.every(id=>E.webContents.fromId(id).navigationHistory.canGoBack());`,
-		),
+			await paint();
+			assert.deepEqual(await currentCounters(), {
+				...compact,
+				ownerZoom: layout.zoom,
+			});
+			const { tabs } = await state();
+			for (const tab of [A, B]) {
+				const current = tabs.find((t) => t.tabId === tab.tab);
+				assert.equal(current?.sessionId, SESSION);
+				assert.equal(current.owner, tab === A ? "user" : "agent");
+				assert.equal(current.handedOver, tab === B);
+			}
+			await openCanvasA();
+			record("r4-docked", { layout, dom: await dom(), native: await see() });
+		},
+		{ keep: true },
 	);
-	const r4 = makeAsk("r4");
-	post(r4, "replace");
-	await showAsk("r4");
-	record(
-		"r4-media-safety",
-		await mainEval(`return (${armMediaTripwire.toString()})();`),
+	await block(
+		"r4-permission-setup",
+		async () => {
+			// A no-op history command would be a false negative with a one-entry page.
+			// Give BOTH competing tabs a real back item before opening the permission UI.
+			await prepareHistory(A);
+			await prepareHistory(B);
+			assert(
+				await mainEval(
+					`return ${q([A.id, B.id])}.every(id=>E.webContents.fromId(id).navigationHistory.canGoBack());`,
+				),
+			);
+			const r4 = makeAsk("r4");
+			post(r4, "replace");
+			await showAsk("r4");
+			record(
+				"r4-media-safety",
+				await mainEval(`return (${armMediaTripwire.toString()})();`),
+			);
+			await requestMedia(A);
+			staleA = await until(async () => {
+				const s = await state();
+				return (
+					s.mediaPermission?.tabId === A.tab &&
+					s.mediaPermission.kind === "prompt" &&
+					s.presentation &&
+					(await painted(BLOCK)) &&
+					s
+				);
+			}, "real A permission carrier not actionable (cannot prove this phase)");
+			assert.equal(await mediaState(A), "pending");
+			assert.equal(await mediaState(B), "not-requested");
+			await setup.geometry(
+				"r4-a-permission-actionable-before",
+				{ block: BLOCK, cue: `${ASK} ${OPEN}` },
+				B,
+			);
+			await frame("r4-a-permission-actionable-before", A);
+			record("r4-permission-before", {
+				tab: staleA.mediaPermission.tabId,
+				presentation: staleA.presentation,
+				callback: await mediaState(A),
+			});
+			await requestMedia(B); // B's page callback stays held until it is selected and Block is pressed.
+			assert.equal(await mediaState(B), "pending");
+		},
+		{ keep: true },
 	);
-	const mediaState = (tab) => pageJs(tab, "window.mediaState");
-	const requestMedia = (tab) => pageJs(tab, "window.requestSyntheticCamera()");
-	await requestMedia(A);
-	const staleA = await until(async () => {
-		const s = await state();
-		return (
-			s.mediaPermission?.tabId === A.tab &&
-			s.mediaPermission.kind === "prompt" &&
-			s.presentation &&
-			(await painted(BLOCK)) &&
-			s
-		);
-	}, "real A permission carrier not actionable (cannot prove this phase)");
-	assert.equal(await mediaState(A), "pending");
-	assert.equal(await mediaState(B), "not-requested");
-	await setup.geometry(
-		"r4-a-permission-actionable-before",
-		{ block: BLOCK, cue: `${ASK} ${OPEN}` },
-		B,
+	await block(
+		"r4-held-phases",
+		async () => {
+			// Each hold gates different production work: logical begin already happened,
+			// forwarding is paused, the view is attached, then real confirm is delayed.
+			const phases = ["begin", "before-present", "present", "confirm"];
+			await arm(...phases);
+			begin = await beginCount();
+			await click(`${ASK} ${OPEN}`);
+			seq = await nextBegin(begin);
+			for (const [index, phase] of phases.entries()) {
+				const observed = await stage(seq, phase);
+				assert.equal(
+					observed.outcome,
+					phase === "before-present" ? null : true,
+				);
+				const s = await state();
+				assert.equal(
+					s.handoffPending,
+					true,
+					`${phase}: test is not in a real pending main state`,
+				);
+				assert.equal(s.presentation, null);
+				assert.equal(s.mediaPermission, null);
+				await paint();
+				assert.equal(
+					await painted(BLOCK),
+					false,
+					`${phase}: previous A permission still actionable`,
+				);
+				const visible = (await see()).views
+					.filter((v) => v.shown && [A.id, B.id].includes(v.id))
+					.map((v) => v.id);
+				assert.deepEqual(visible, index < 2 ? [] : [B.id]);
+				const answers = [];
+				// These are the actual old chrome callback arguments. Do not turn them
+				// into untrusted clicks: that would give the guard a different reason to refuse.
+				for (const decision of ["allow", "block"]) {
+					answers.push(
+						await browser(
+							"decideMediaPermission",
+							A.tab,
+							staleA.mediaPermission.id,
+							decision,
+							true,
+							staleA.presentation,
+						),
+					);
+				}
+				assert.deepEqual(answers, [false, false]);
+				assert.deepEqual(
+					[await mediaState(A), await mediaState(B)],
+					["pending", "pending"],
+				);
+				const before = await currentCounters();
+				const observedKeys = [];
+				for (const key of ["[", "r", "="]) observedKeys.push(await chord(key));
+				await paint();
+				const after = await currentCounters();
+				assert.deepEqual(
+					after,
+					before,
+					`${phase}: an OS chord reached the wrong tab`,
+				);
+				const mediaOSAttempts = await mainEval(
+					"return __askNative.mediaOSAttempts;",
+				);
+				record(`r4-${phase}`, {
+					observed,
+					visible,
+					before,
+					after,
+					staleAnswers: answers,
+					observedKeys,
+					mediaOSAttempts,
+					native: await see(),
+				});
+				assert.deepEqual(mediaOSAttempts, []);
+				await frame(`r4-${phase}-held`, index < 2 ? null : B);
+				await release(phase);
+			}
+		},
+		{ keep: true },
 	);
-	await frame("r4-a-permission-actionable-before", A);
-	record("r4-permission-before", {
-		tab: staleA.mediaPermission.tabId,
-		presentation: staleA.presentation,
-		callback: await mediaState(A),
-	});
-	await requestMedia(B); // B's page callback stays held until it is selected and Block is pressed.
-	assert.equal(await mediaState(B), "pending");
-	// Each hold gates different production work: logical begin already happened,
-	// forwarding is paused, the view is attached, then real confirm is delayed.
-	const phases = ["begin", "before-present", "present", "confirm"];
-	await arm(...phases);
-	let begin = await beginCount();
-	await click(`${ASK} ${OPEN}`);
-	let seq = await nextBegin(begin);
-	for (const [index, phase] of phases.entries()) {
-		const observed = await stage(seq, phase);
-		assert.equal(observed.outcome, phase === "before-present" ? null : true);
-		const s = await state();
-		assert.equal(
-			s.handoffPending,
-			true,
-			`${phase}: test is not in a real pending main state`,
+	await block("r4-ordinary-block", async () => {
+		await until(
+			hasCanvasB,
+			"real acknowledgment did not reach the ordinary Canvas",
 		);
-		assert.equal(s.presentation, null);
-		assert.equal(s.mediaPermission, null);
-		await paint();
-		assert.equal(
-			await painted(BLOCK),
-			false,
-			`${phase}: previous A permission still actionable`,
+		await until(
+			async () =>
+				(await state()).mediaPermission?.tabId === B.tab &&
+				(await painted(BLOCK)),
+			"ordinary B prompt did not reappear after acknowledgment",
 		);
-		const visible = (await see()).views
-			.filter((v) => v.shown && [A.id, B.id].includes(v.id))
-			.map((v) => v.id);
-		assert.deepEqual(visible, index < 2 ? [] : [B.id]);
-		const answers = [];
-		// These are the actual old chrome callback arguments. Do not turn them
-		// into untrusted clicks: that would give the guard a different reason to refuse.
+		await setup.geometry(
+			"r4-b-permission-actionable-after",
+			{ block: BLOCK, marker: marker(selected(B)) },
+			B,
+		);
+		await frame("r4-b-permission-actionable-after", B);
 		for (const decision of ["allow", "block"]) {
-			answers.push(
+			assert.equal(
 				await browser(
 					"decideMediaPermission",
 					A.tab,
@@ -2367,104 +2815,45 @@ async function driveCandidate({ A, B, setup }) {
 					true,
 					staleA.presentation,
 				),
+				false,
+				"an old A callback remained actionable after B was acknowledged",
 			);
 		}
-		assert.deepEqual(answers, [false, false]);
 		assert.deepEqual(
 			[await mediaState(A), await mediaState(B)],
 			["pending", "pending"],
 		);
-		const before = await currentCounters();
-		const observedKeys = [];
-		for (const key of ["[", "r", "="]) observedKeys.push(await chord(key));
-		await paint();
-		const after = await currentCounters();
-		assert.deepEqual(
-			after,
-			before,
-			`${phase}: an OS chord reached the wrong tab`,
+		await aim(BLOCK);
+		await osKey("key code 49"); // actual Space on the product Block button
+		await until(
+			async () => (await mediaState(B)) === "NotAllowedError",
+			"ordinary Block did not reject B's page request",
 		);
-		const mediaOSAttempts = await mainEval(
-			"return __askNative.mediaOSAttempts;",
+		assert.equal(
+			await mediaState(A),
+			"pending",
+			"blocking B touched A's pending callback",
 		);
-		record(`r4-${phase}`, {
-			observed,
-			visible,
-			before,
-			after,
-			staleAnswers: answers,
-			observedKeys,
-			mediaOSAttempts,
+		assert.deepEqual(await mainEval("return __askNative.mediaOSAttempts;"), []);
+		record("r4-ordinary-block", {
+			A: await mediaState(A),
+			B: await mediaState(B),
 			native: await see(),
 		});
-		assert.deepEqual(mediaOSAttempts, []);
-		await frame(`r4-${phase}-held`, index < 2 ? null : B);
-		await release(phase);
-	}
-	await until(
-		hasCanvasB,
-		"real acknowledgment did not reach the ordinary Canvas",
-	);
-	await until(
-		async () =>
-			(await state()).mediaPermission?.tabId === B.tab &&
-			(await painted(BLOCK)),
-		"ordinary B prompt did not reappear after acknowledgment",
-	);
-	await setup.geometry(
-		"r4-b-permission-actionable-after",
-		{ block: BLOCK, marker: marker(selected(B)) },
-		B,
-	);
-	await frame("r4-b-permission-actionable-after", B);
-	for (const decision of ["allow", "block"]) {
-		assert.equal(
-			await browser(
-				"decideMediaPermission",
-				A.tab,
-				staleA.mediaPermission.id,
-				decision,
-				true,
-				staleA.presentation,
-			),
-			false,
-			"an old A callback remained actionable after B was acknowledged",
-		);
-	}
-	assert.deepEqual(
-		[await mediaState(A), await mediaState(B)],
-		["pending", "pending"],
-	);
-	await aim(BLOCK);
-	await osKey("key code 49"); // actual Space on the product Block button
-	await until(
-		async () => (await mediaState(B)) === "NotAllowedError",
-		"ordinary Block did not reject B's page request",
-	);
-	assert.equal(
-		await mediaState(A),
-		"pending",
-		"blocking B touched A's pending callback",
-	);
-	assert.deepEqual(await mainEval("return __askNative.mediaOSAttempts;"), []);
-	record("r4-ordinary-block", {
-		A: await mediaState(A),
-		B: await mediaState(B),
-		native: await see(),
+		await frame("r4-b-block-rejected", B);
+		await normalShortcuts(B, 1, "actionable-b-os-keys-after", true);
+		// Bracket the suppressed Cmd+= with a positive user-owned zoom on each
+		// side. Do not revoke B or reload A (its media request must survive).
+		await openCanvasA();
+		await pageFocus(A);
+		const beforeZoom = await currentCounters();
+		record("actionable-a-zoom-after", {
+			before: beforeZoom,
+			after: await zoomUserA(beforeZoom),
+			native: await see(),
+		});
+		assert.equal(await mediaState(A), "pending");
 	});
-	await frame("r4-b-block-rejected", B);
-	await normalShortcuts(B, 1, "actionable-b-os-keys-after", true);
-	// Bracket the suppressed Cmd+= with a positive user-owned zoom on each
-	// side. Do not revoke B or reload A (its media request must survive).
-	await openCanvasA();
-	await pageFocus(A);
-	const beforeZoom = await currentCounters();
-	record("actionable-a-zoom-after", {
-		before: beforeZoom,
-		after: await zoomUserA(beforeZoom),
-		native: await see(),
-	});
-	assert.equal(await mediaState(A), "pending");
 
 	// Now force genuine late replies across two deliberate user cancellations;
 	// the original channel still returns its untouched value when released.
@@ -2503,132 +2892,145 @@ async function driveCandidate({ A, B, setup }) {
 			revisit: true,
 		},
 	]) {
-		await chat();
-		await openCanvasA();
-		await arm(scenario.hold);
-		begin = await beginCount();
-		if (scenario.automatic) {
-			await setup.geometry(`r4-before-${scenario.name}`, {
-				composer: COMPOSER,
-			});
-			await click(COMPOSER);
-			assert(post(makeAsk(scenario.name), "live").delivered > 0);
-		} else {
-			post(makeAsk(scenario.name), "replace");
-			await showAsk(scenario.name);
-			await setup.geometry(
-				`r4-before-${scenario.name}`,
-				{ cue: `${ASK} ${OPEN}` },
-				B,
+		await block(`late-reply-${scenario.name}`, async () => {
+			await chat();
+			await openCanvasA();
+			await arm(scenario.hold);
+			begin = await beginCount();
+			if (scenario.automatic) {
+				await setup.geometry(`r4-before-${scenario.name}`, {
+					composer: COMPOSER,
+				});
+				await click(COMPOSER);
+				assert(post(makeAsk(scenario.name), "live").delivered > 0);
+			} else {
+				post(makeAsk(scenario.name), "replace");
+				await showAsk(scenario.name);
+				await setup.geometry(
+					`r4-before-${scenario.name}`,
+					{ cue: `${ASK} ${OPEN}` },
+					B,
+				);
+				await click(`${ASK} ${OPEN}`);
+			}
+			seq = await nextBegin(begin);
+			assert.equal(
+				(await stage(seq, scenario.hold)).outcome,
+				scenario.hold === "before-present" ? null : true,
 			);
-			await click(`${ASK} ${OPEN}`);
-		}
-		seq = await nextBegin(begin);
-		assert.equal(
-			(await stage(seq, scenario.hold)).outcome,
-			scenario.hold === "before-present" ? null : true,
-		);
-		const before = await currentCounters();
-		await scenario.run();
-		await stage(seq, "cancel");
-		const attachmentCut = (await attachments()).length;
-		await release(scenario.hold);
-		const expectRefusedPresent = scenario.hold === "before-present";
-		const delivered = expectRefusedPresent
-			? "deliver-present"
-			: `deliver-${scenario.hold}`;
-		assert.equal((await stage(seq, delivered)).outcome, !expectRefusedPresent);
-		await until(
-			async () => !(await state()).handoffPending,
-			`${scenario.name} did not cancel reservation`,
-		);
-		await noBegin(`r4-late-${scenario.name}`, begin + 1, scenario.expected);
-		assert.deepEqual(await currentCounters(), before);
-		const afterReply = (await attachments()).slice(attachmentCut);
-		assert(
-			!afterReply.some(
-				(event) => event.name === "addChildView" && event.id === B.id,
-			),
-		);
-		assert.equal(await mediaState(A), "pending");
-		if (scenario.hold === "begin") {
+			const before = await currentCounters();
+			await scenario.run();
+			await stage(seq, "cancel");
+			const attachmentCut = (await attachments()).length;
+			await release(scenario.hold);
+			const expectRefusedPresent = scenario.hold === "before-present";
+			const delivered = expectRefusedPresent
+				? "deliver-present"
+				: `deliver-${scenario.hold}`;
+			assert.equal(
+				(await stage(seq, delivered)).outcome,
+				!expectRefusedPresent,
+			);
+			await until(
+				async () => !(await state()).handoffPending,
+				`${scenario.name} did not cancel reservation`,
+			);
+			await noBegin(`r4-late-${scenario.name}`, begin + 1, scenario.expected);
+			assert.deepEqual(await currentCounters(), before);
+			const afterReply = (await attachments()).slice(attachmentCut);
 			assert(
-				!(await trace()).some(
-					(e) => e.stage === "before-present" && e.sequence === seq,
+				!afterReply.some(
+					(event) => event.name === "addChildView" && event.id === B.id,
 				),
 			);
-		}
-		if (scenario.expected)
-			await until(() => exact(A), "ordinary Canvas state did not restore A");
-		await frame(`r4-late-${scenario.name}`, scenario.expected ? A : null);
-		if (scenario.revisit) {
-			await chat();
-			await showAsk(scenario.name);
-			await paint();
-			assert.equal(
-				await beginCount(),
-				begin + 1,
-				"visiting the prior conversation replayed the cancelled attempt",
-			);
-			assert(!(await see()).views.some((v) => v.id === B.id && v.shown));
-		}
+			assert.equal(await mediaState(A), "pending");
+			if (scenario.hold === "begin") {
+				assert(
+					!(await trace()).some(
+						(e) => e.stage === "before-present" && e.sequence === seq,
+					),
+				);
+			}
+			if (scenario.expected)
+				await until(() => exact(A), "ordinary Canvas state did not restore A");
+			await frame(`r4-late-${scenario.name}`, scenario.expected ? A : null);
+			if (scenario.revisit) {
+				await chat();
+				await showAsk(scenario.name);
+				await paint();
+				assert.equal(
+					await beginCount(),
+					begin + 1,
+					"visiting the prior conversation replayed the cancelled attempt",
+				);
+				assert(!(await see()).views.some((v) => v.id === B.id && v.shown));
+			}
+		});
 	}
-	// Last, close the exact disposable product tab (not just its Canvas row)
-	// while its successful confirm reply is still held. No live tab IDs enter.
-	await chat();
-	await openCanvasA();
-	post(makeAsk("target-close"), "replace");
-	await showAsk("target-close");
-	await setup.geometry("r4-before-target-close", { cue: `${ASK} ${OPEN}` }, B);
-	await arm("confirm");
-	begin = await beginCount();
-	await click(`${ASK} ${OPEN}`);
-	seq = await nextBegin(begin);
-	assert.equal((await stage(seq, "confirm")).outcome, true);
-	const beforeTargetClose = await currentCounters();
-	const closed = await browser("closeTabs", { mode: "ids", tabIds: [B.tab] });
-	assert.deepEqual(
-		closed.tabs
-			.filter((tab) => [A.tab, B.tab].includes(tab.tabId))
-			.map((tab) => tab.tabId),
-		[A.tab],
-	);
-	await until(
-		() => mainEval(`return !E.webContents.fromId(${B.id});`),
-		"B's owned webContents survived the explicit close",
-	);
-	const attachmentCut = (await attachments()).length;
-	await release("confirm");
-	assert.equal((await stage(seq, "deliver-confirm")).outcome, true);
-	await paint();
-	assert.equal((await state()).handoffPending, false);
-	assert(
-		!(await attachments())
-			.slice(attachmentCut)
-			.some((event) => event.id === B.id),
-	);
-	const survivingA = await mainEval(
-		`const c=E.webContents.fromId(${A.id});return {id:c.id,url:c.getURL(),zoom:c.getZoomLevel(),...__askNative.runs[c.id]};`,
-	);
-	assert.deepEqual(survivingA, beforeTargetClose.u[0]);
-	assert.deepEqual(
-		pages.map((page) => page.requests()),
-		beforeTargetClose.requests,
-	);
-	assert.equal(await mediaState(A), "pending");
-	await frame("r4-late-target-closed");
-	record("r4-late-target-close", {
-		closed: B,
-		survivor: survivingA,
-		after: await receipt(),
+	await block("target-close", async () => {
+		// Last, close the exact disposable product tab (not just its Canvas row)
+		// while its successful confirm reply is still held. No live tab IDs enter.
+		await chat();
+		await openCanvasA();
+		post(makeAsk("target-close"), "replace");
+		await showAsk("target-close");
+		await setup.geometry(
+			"r4-before-target-close",
+			{ cue: `${ASK} ${OPEN}` },
+			B,
+		);
+		await arm("confirm");
+		begin = await beginCount();
+		await click(`${ASK} ${OPEN}`);
+		seq = await nextBegin(begin);
+		assert.equal((await stage(seq, "confirm")).outcome, true);
+		const beforeTargetClose = await currentCounters();
+		const closed = await browser("closeTabs", { mode: "ids", tabIds: [B.tab] });
+		assert.deepEqual(
+			closed.tabs
+				.filter((tab) => [A.tab, B.tab].includes(tab.tabId))
+				.map((tab) => tab.tabId),
+			[A.tab],
+		);
+		await until(
+			() => mainEval(`return !E.webContents.fromId(${B.id});`),
+			"B's owned webContents survived the explicit close",
+		);
+		const attachmentCut = (await attachments()).length;
+		await release("confirm");
+		assert.equal((await stage(seq, "deliver-confirm")).outcome, true);
+		await paint();
+		assert.equal((await state()).handoffPending, false);
+		assert(
+			!(await attachments())
+				.slice(attachmentCut)
+				.some((event) => event.id === B.id),
+		);
+		const survivingA = await mainEval(
+			`const c=E.webContents.fromId(${A.id});return {id:c.id,url:c.getURL(),zoom:c.getZoomLevel(),...__askNative.runs[c.id]};`,
+		);
+		assert.deepEqual(survivingA, beforeTargetClose.u[0]);
+		assert.deepEqual(
+			pages.map((page) => page.requests()),
+			beforeTargetClose.requests,
+		);
+		assert.equal(await mediaState(A), "pending");
+		await frame("r4-late-target-closed");
+		record("r4-late-target-close", {
+			closed: B,
+			survivor: survivingA,
+			after: await receipt(),
+		});
 	});
-
-	const events = await trace();
-	record("native-ipc", events);
-	record("native-attachments", await attachments());
-	record("main-to-renderer-ask-frames", await stream());
-	assert.equal(
-		events.filter((e) => e.stage === "before-begin").length,
-		begin + 1,
-	);
+	await block("ipc-ledger", async () => {
+		const events = await trace();
+		record("native-ipc", events);
+		record("native-attachments", await attachments());
+		record("main-to-renderer-ask-frames", await stream());
+		assert.equal(
+			events.filter((e) => e.stage === "before-begin").length,
+			begin + 1,
+		);
+	});
+	finish();
 }
