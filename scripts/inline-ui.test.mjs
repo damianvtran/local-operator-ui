@@ -394,6 +394,162 @@ test("list items on either side of a widget paint separately without losing whol
 	}
 });
 
+const readSinglePayload = (payload) =>
+	readInlineUi(
+		sidecar(text, [{ ...widget, payload }]).messages[id],
+		text,
+	);
+
+test("provider-login decodes both closed target kinds without a title", () => {
+	for (const [kind, id] of [
+		["mcp_plugin", "notion"],
+		["model_provider", "openai"],
+	]) {
+		const payload = { type: "provider-login", target: { kind, id } };
+		const overlay = readSinglePayload(payload);
+		assert.equal(overlay.text, text);
+		assert.deepEqual(overlay.widgets, [
+			{ offset: before.length, value: payload },
+		]);
+		assert.notStrictEqual(overlay.widgets[0].value, payload);
+		assert.notStrictEqual(overlay.widgets[0].value.target, payload.target);
+	}
+	const id = "a".repeat(64);
+	assert.equal(
+		readSinglePayload({
+			type: "provider-login",
+			target: { kind: "mcp_plugin", id },
+		})?.widgets[0]?.value.target.id,
+		id,
+	);
+});
+
+test("provider-login rejects malformed targets and non-canonical ids", () => {
+	const valid = {
+		type: "provider-login",
+		target: { kind: "mcp_plugin", id: "notion" },
+	};
+	const { target: _target, ...missingTarget } = valid;
+	const { type: _type, ...missingType } = valid;
+	const { kind: _kind, ...missingKind } = valid.target;
+	const { id: _id, ...missingId } = valid.target;
+	for (const payload of [
+		missingTarget,
+		missingType,
+		[],
+		{ ...valid, target: [] },
+		{ ...valid, target: null },
+		{ ...valid, target: missingKind },
+		{ ...valid, target: missingId },
+		{ ...valid, target: { kind: "mcp", id: "notion" } },
+	]) {
+		assert.equal(readSinglePayload(payload), undefined);
+	}
+	for (const id of [
+		undefined,
+		null,
+		42,
+		[],
+		{},
+		"",
+		" ",
+		" notion",
+		"notion ",
+		"Notion",
+		"notion.io",
+		"notion/plugin",
+		"-notion",
+		"_notion",
+		"a".repeat(65),
+	]) {
+		assert.equal(
+			readSinglePayload({
+				type: "provider-login",
+				target: { kind: "mcp_plugin", id },
+			}),
+			undefined,
+			`accepted malformed id: ${String(id)}`,
+		);
+	}
+});
+
+test("provider-login rejects every presentation, auth, operation, and extra field", () => {
+	const valid = {
+		type: "provider-login",
+		target: { kind: "model_provider", id: "openai" },
+	};
+	const extraFields = [
+		"title",
+		"description",
+		"icon",
+		"url",
+		"URL",
+		"scope",
+		"cwd",
+		"operation",
+		"account",
+		"state",
+		"extra",
+	];
+	for (const field of extraFields) {
+		assert.equal(
+			readSinglePayload({ ...valid, [field]: "model-supplied" }),
+			undefined,
+			`accepted top-level ${field}`,
+		);
+		assert.equal(
+			readSinglePayload({
+				...valid,
+				target: { ...valid.target, [field]: "model-supplied" },
+			}),
+			undefined,
+			`accepted target ${field}`,
+		);
+	}
+});
+
+test("provider-login preserves sibling widgets and prose and stays host-unavailable", () => {
+	const first = { ...bar, title: "First sibling" };
+	const last = { ...bar, title: "Last sibling" };
+	const provider = {
+		type: "provider-login",
+		target: { kind: "mcp_plugin", id: "notion" },
+	};
+	const widgets = [
+		{ offset: 0, payload: first },
+		{ offset: before.length, payload: provider },
+		{ offset: text.length, payload: last },
+	];
+	const overlay = readInlineUi(sidecar(text, widgets).messages[id], text);
+	assert.equal(overlay.text, text);
+	assert.deepEqual(
+		overlay.widgets.map((placement) => placement.value),
+		[first, provider, last],
+	);
+	assert.equal(
+		renderToStaticMarkup(
+			React.createElement(InlineUiHost, { value: overlay.widgets[1].value }),
+		),
+		"",
+	);
+	const preserved = readInlineUi(
+		sidecar(text, [
+			widgets[0],
+			{
+				offset: before.length,
+				payload: { ...provider, title: "Rejected presentation" },
+			},
+			widgets[2],
+		]).messages[id],
+		text,
+	);
+	assert.equal(preserved.text, text);
+	assert.deepEqual(
+		preserved.widgets.map((placement) => placement.value),
+		[first, last],
+	);
+});
+
 test("decimal strings stay exact and unsafe numeric inputs never reach a plot or exact grid", () => {
 	const distinct = ["9007199254740993", "9007199254740992"];
 	for (const type of ["table", "spreadsheet"]) {

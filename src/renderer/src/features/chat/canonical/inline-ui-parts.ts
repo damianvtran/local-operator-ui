@@ -141,6 +141,13 @@ export type InlineComputerSetup = {
 	ctaLabel?: string;
 };
 
+export type InlineProviderLogin = {
+	type: "provider-login";
+	target: {
+		kind: "mcp_plugin" | "model_provider";
+		id: string;
+	};
+};
 export type InlineUi =
 	| CategoryChart
 	| Scatter
@@ -150,7 +157,8 @@ export type InlineUi =
 	| InlineSeries
 	| InlineActions
 	| InlinePreferences
-	| InlineComputerSetup;
+	| InlineComputerSetup
+	| InlineProviderLogin;
 export type InlineUiPlacement = { offset: number; value: InlineUi };
 export type InlineUiOverlay = { text: string; widgets: InlineUiPlacement[] };
 
@@ -163,6 +171,8 @@ const MIN_PREFERENCE_OPTIONS = 2;
 const MAX_PREFERENCE_OPTIONS = 10;
 const MAX_FIELD_ID_LENGTH = 64;
 const MAX_SHORT_LABEL_LENGTH = 64;
+const MAX_PROVIDER_LOGIN_ID_LENGTH = 64;
+const PROVIDER_LOGIN_ID_RE = /^[a-z0-9][a-z0-9_-]*$/;
 const MAX_PROMPT_LENGTH = 512;
 const SHORTCUT_CHORD_RE = /^[A-Za-z0-9]+(?:\+[A-Za-z0-9]+)*$/;
 const COMPUTER_SETUP_KEYS = new Set([
@@ -479,12 +489,61 @@ function decodeComputerSetup(
 	};
 }
 
+function hasExactOwnKeys(
+	record: Record<string, unknown>,
+	expected: readonly string[],
+): boolean {
+	const keys = Reflect.ownKeys(record);
+	return (
+		keys.length === expected.length &&
+		keys.every(
+			(key) => typeof key === "string" && expected.includes(key),
+		) &&
+		expected.every((key) =>
+			Object.prototype.propertyIsEnumerable.call(record, key),
+		)
+	);
+}
+
+function decodeProviderLogin(
+	record: Record<string, unknown>,
+): InlineProviderLogin | null {
+	if (
+		record.type !== "provider-login" ||
+		!hasExactOwnKeys(record, ["type", "target"])
+	) {
+		return null;
+	}
+	const { target } = record;
+	if (!target || typeof target !== "object" || Array.isArray(target)) {
+		return null;
+	}
+	const targetRecord = target as Record<string, unknown>;
+	if (!hasExactOwnKeys(targetRecord, ["kind", "id"])) return null;
+	const { kind, id } = targetRecord;
+	if (
+		(kind !== "mcp_plugin" && kind !== "model_provider") ||
+		typeof id !== "string" ||
+		id.length === 0 ||
+		id.length > MAX_PROVIDER_LOGIN_ID_LENGTH ||
+		id !== id.trim() ||
+		!PROVIDER_LOGIN_ID_RE.test(id)
+	) {
+		return null;
+	}
+	// Rebuild the closed shape so no model-supplied presentation or auth data
+	// can reach a future host adapter through the decoded value.
+	return { type: "provider-login", target: { kind, id } };
+}
 function decode(value: unknown): InlineUi | null {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return null;
 	const record = value as Record<string, unknown>;
 	const { type, title, unit, data, columns, rows, rowLabels, xLabel, yLabel } =
 		record;
 	if (type === "series") return decodeInlineSeries(record);
+	// This closed payload intentionally has no title; dispatch it before the
+	// title required by every pre-existing widget type.
+	if (type === "provider-login") return decodeProviderLogin(record);
 	if (!isLabel(title)) return null;
 	if (type === "actions") return decodeActions(title, record);
 	if (type === "preferences") return decodePreferences(title, record);

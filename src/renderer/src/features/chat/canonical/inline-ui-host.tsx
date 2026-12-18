@@ -163,6 +163,11 @@ export const InlineUiHost = memo(function InlineUiHost({
 			return <InlinePreferencesCard slot={slot} value={value} />;
 		case "computer_setup":
 			return <InlineComputerSetupCard slot={slot} value={value} />;
+		case "provider-login":
+			// The wire target is not trusted presentation. Until a host adapter
+			// supplies a view, leave this widget unavailable rather than inventing
+			// provider copy, artwork, or an auth action from model output.
+			return null;
 		default: {
 			const exhaustive: never = value;
 			return exhaustive;
