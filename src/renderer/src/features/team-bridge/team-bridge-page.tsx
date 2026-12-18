@@ -186,7 +186,11 @@ import {
 	isExternalConversation,
 	resolveCrossTenantMember,
 } from "./team-bridge-crossing-model";
-import { teamBridgeTargetFromSearch } from "./team-bridge-deep-link";
+import {
+	type TeamBridgeAuditTarget,
+	teamBridgeAuditTargetFromSearch,
+	teamBridgeTargetFromSearch,
+} from "./team-bridge-deep-link";
 import { TeamBridgeDefaultOnBanner } from "./team-bridge-default-on-banner";
 import { draftTargetKey } from "./team-bridge-drafts";
 import type { TeamBridgeDraft } from "./team-bridge-drafts";
@@ -5936,6 +5940,10 @@ export const TeamBridgePage: FC<{ selfAccountId?: string }> = () => {
 	/* The nav badge's landing, carried across the same owner remount (QA Q6).
 	   A view preference only; the data stays under its account-keyed query. */
 	const badgeLandingCarry = useRef<TeamBridgeBadgeView | null>(null);
+	/* An Owner Audit deep link (`?tenant=…&audit=…`), carried across the cold
+	   open auth-settlement remount (`undefined` -> account) and dropped on a
+	   real account switch or sign-out so B never inherits A's audit address. */
+	const auditLinkCarry = useRef<TeamBridgeAuditTarget | null>(null);
 	/* A landing belongs to the account it was asked under (R3-02): a switch
 	   from one account to another, or a sign-out, ends it so B's first view
 	   does not open on Requests. The cold open's `undefined` -> account
@@ -5944,7 +5952,10 @@ export const TeamBridgePage: FC<{ selfAccountId?: string }> = () => {
 	   before the next owner reads it. */
 	const landingAccount = useRef(account.accountId);
 	if (landingAccount.current !== account.accountId) {
-		if (landingAccount.current !== undefined) badgeLandingCarry.current = null;
+		if (landingAccount.current !== undefined) {
+			badgeLandingCarry.current = null;
+			auditLinkCarry.current = null;
+		}
 		landingAccount.current = account.accountId;
 	}
 	// Remount immediately at the real auth transition, before stale TB status can
@@ -5958,6 +5969,7 @@ export const TeamBridgePage: FC<{ selfAccountId?: string }> = () => {
 			messageLinkCarry={messageLink}
 			clickCarry={clickCarry}
 			badgeLandingCarry={badgeLandingCarry}
+			auditLinkCarry={auditLinkCarry}
 		/>
 	);
 };
@@ -6019,6 +6031,7 @@ const TeamBridgeOwnedPage: FC<{
 	messageLinkCarry: { current: TeamBridgeMessageLink | null };
 	clickCarry: { current: ClickCarry | null };
 	badgeLandingCarry: { current: TeamBridgeBadgeView | null };
+	auditLinkCarry: { current: TeamBridgeAuditTarget | null };
 	drafts: Map<string, OwnedDraft>;
 	receipts: Map<
 		string,
@@ -6031,6 +6044,7 @@ const TeamBridgeOwnedPage: FC<{
 	messageLinkCarry,
 	clickCarry,
 	badgeLandingCarry,
+	auditLinkCarry,
 }) => {
 	/* The feature's one cache reader: the opening snapshot below is read from it, and
 	   the writes that patch cached pages run through it. */
@@ -6054,6 +6068,11 @@ const TeamBridgeOwnedPage: FC<{
 	 * conversation is named: a conversation link keeps every rule below as shipped.
 	 */
 	const requestedLink = teamBridgeTargetFromSearch(searchParams);
+	const requestedAudit = teamBridgeAuditTargetFromSearch(searchParams);
+	const requestedAuditTenant = requestedAudit?.tenantId ?? null;
+	const requestedAuditId = requestedAudit?.conversationId ?? null;
+	const requestedAuditThread = requestedAudit?.threadId ?? null;
+	const requestedAuditMessage = requestedAudit?.messageId ?? null;
 	const requestedRow =
 		!requestedConversation &&
 		requestedLink &&
@@ -6062,8 +6081,30 @@ const TeamBridgeOwnedPage: FC<{
 			: null;
 	const requestedRowType = requestedRow?.type ?? null;
 	const requestedRowAccount = requestedRow?.accountId ?? null;
-	/* Any link that names a row outranks the remembered view, as a click does. */
-	const requestedAny = Boolean(requestedConversation || requestedRow);
+	const requestedHuman = Boolean(requestedConversation || requestedRow);
+	const [auditLink, setAuditLinkState] = useState<TeamBridgeAuditTarget | null>(
+		() => {
+			const seeded = requestedAudit
+				? requestedAudit
+				: requestedHuman
+					? null
+					: auditLinkCarry.current;
+			auditLinkCarry.current = seeded;
+			return seeded;
+		},
+	);
+	const setAuditLink = useCallback(
+		(next: TeamBridgeAuditTarget | null) => {
+			auditLinkCarry.current = next;
+			setAuditLinkState(next);
+		},
+		[auditLinkCarry],
+	);
+	/* Any link that names a row or Owner Audit destination outranks the
+	 * remembered view, so a human conversation is never mounted or marked read. */
+	const requestedAny = Boolean(requestedHuman || auditLink);
+	const effectiveRequestedTenant =
+		requestedTenant ?? auditLink?.tenantId ?? null;
 	/*
 	 * THE MESSAGE A NOTIFICATION CLICK NAMED (`?message=`), held past the param
 	 * clear below until the timeline has landed on it. Timeline-only: a reply's
@@ -6139,8 +6180,8 @@ const TeamBridgeOwnedPage: FC<{
 	/* A click a previous owner consumed (see `clickCarry`) opens like the click. */
 	const carriedClick = useRef(requestedAny ? null : clickCarry.current).current;
 	const [scope, setScope] = useState<TeamBridgeScope>(() =>
-		requestedTenant
-			? asTeamBridgeTenantId(requestedTenant)
+		effectiveRequestedTenant
+			? asTeamBridgeTenantId(effectiveRequestedTenant)
 			: (carriedClick?.scope ??
 				sessionScope ??
 				storedScope ??
@@ -6189,7 +6230,7 @@ const TeamBridgeOwnedPage: FC<{
 				? rememberedThread(restoreOnOpen)
 				: null,
 	);
-	const scopeChosen = useRef(Boolean(requestedTenant || carriedClick));
+	const scopeChosen = useRef(Boolean(effectiveRequestedTenant || carriedClick));
 	/*
 	 * Consumed once this owner can PERSIST it (review round 1, R4). Clearing it on
 	 * mere existence lost the click when storage refused the write (private
@@ -6424,7 +6465,7 @@ const TeamBridgeOwnedPage: FC<{
 			organizationCount: openingOrganizations,
 			membershipsSettled:
 				hubTenants !== null || !memberships.isPending || memberships.isError,
-			requestedTenant,
+			requestedTenant: effectiveRequestedTenant,
 			chosen: scopeChosen.current,
 			session: sessionScope,
 		});
@@ -6447,7 +6488,7 @@ const TeamBridgeOwnedPage: FC<{
 		organizations,
 		stored: storedScope,
 		session: sessionScope,
-		requestedTenant,
+		requestedTenant: effectiveRequestedTenant,
 		chosen: scopeChosen.current,
 		current: scope,
 		snapshotRows: openingRows,
@@ -6726,15 +6767,17 @@ const TeamBridgeOwnedPage: FC<{
 	 * unstable function as a dependency (which would either loop or go stale).
 	 */
 	const clearOwnerAudit = useRef<() => void>(() => {});
+	const ownerAuditCapable =
+		(capabilities.data?.features?.team_bridge_owner_audit ?? 0) >= 1;
 	const ownerAudit = useOwnerAuditSurface({
 		accountId,
-		enabled:
-			readsEnabled &&
-			(capabilities.data?.features?.team_bridge_owner_audit ?? 0) >= 1,
+		enabled: readsEnabled && ownerAuditCapable,
 		scopeKey: scope,
 		organizations: mergedView
 			? organizations
 			: organizations.filter((row) => row.tenantId === scope),
+		deepLink: auditLink,
+		onClearDeepLink: () => setAuditLink(null),
 		onSelect: () => {
 			/*
 			 * A CHIEF-OF-STAFF HISTORY PICK ENDS THE BADGE'S LANDING, like a rail
@@ -6758,7 +6801,17 @@ const TeamBridgeOwnedPage: FC<{
 		},
 	});
 
-	clearOwnerAudit.current = () => ownerAudit?.clear();
+	clearOwnerAudit.current = () => {
+		setAuditLink(null);
+		ownerAudit?.clear();
+	};
+	// Drop a carried audit deep link only once capabilities settle without
+	// Owner Audit, so an unsupported daemon does not leave the pane empty.
+	useEffect(() => {
+		if (auditLink && capabilities.isSuccess && !ownerAuditCapable) {
+			setAuditLink(null);
+		}
+	}, [auditLink, capabilities.isSuccess, ownerAuditCapable, setAuditLink]);
 	/*
 	 * Approval requests: one read shared with the nav badge (same query key),
 	 * gated like the other reads. A daemon without the routes answers 404 and the
@@ -6936,6 +6989,45 @@ const TeamBridgeOwnedPage: FC<{
 		clickCarry,
 	]);
 
+	useEffect(() => {
+		if (!requestedAuditTenant || !requestedAuditId) return;
+		const nextAudit: TeamBridgeAuditTarget = {
+			tenantId: requestedAuditTenant,
+			conversationId: requestedAuditId,
+			...(requestedAuditThread ? { threadId: requestedAuditThread } : {}),
+			...(requestedAuditMessage ? { messageId: requestedAuditMessage } : {}),
+		};
+		const clickedScope = asTeamBridgeTenantId(requestedAuditTenant);
+		scopeChosen.current = true;
+		restoredScopes.current.add(clickedScope);
+		pendingLanding.current = null;
+		restoredTarget.current = null;
+		knownLanding.current = null;
+		clickCarry.current = null;
+		if (badgeLandingCarry.current) {
+			badgeLandingCarry.current = null;
+			endBadgeLanding();
+		}
+		setScope(clickedScope);
+		// Audit deep links never enter human TeamBridgeTarget or mark read cursors.
+		setTarget(null);
+		setThreadLink(null);
+		setMessageLink(null);
+		setChannelFormOpen(false);
+		setAuditLink(nextAudit);
+		setSearchParams({}, { replace: true });
+	}, [
+		requestedAuditTenant,
+		requestedAuditId,
+		requestedAuditThread,
+		requestedAuditMessage,
+		setSearchParams,
+		setMessageLink,
+		setAuditLink,
+		clickCarry,
+		badgeLandingCarry,
+	]);
+
 	// A conversation id and a person both belong to one organization; a scope
 	// change clears the target so a stale thread is never shown under a new title.
 	const changeScope = (next: TeamBridgeScope) => {
@@ -6943,6 +7035,7 @@ const TeamBridgeOwnedPage: FC<{
 		// The new scope's own remembered conversation lands (see the landing effect).
 		restoredScopes.current.delete(next);
 		pendingLanding.current = null;
+		clearOwnerAudit.current();
 		const storage = browserDraftStorage();
 		if (storage && accountId) writeLastScope(storage, accountId, next);
 		setScope(next);
@@ -6983,7 +7076,7 @@ const TeamBridgeOwnedPage: FC<{
 			organizations,
 			stored: storedScope,
 			session: sessionScope,
-			requestedTenant,
+			requestedTenant: effectiveRequestedTenant,
 			chosen: scopeChosen.current,
 			current: scope,
 			snapshotRows: openingRows,
@@ -6996,7 +7089,7 @@ const TeamBridgeOwnedPage: FC<{
 		openingRows,
 		storedScope,
 		sessionScope,
-		requestedTenant,
+		effectiveRequestedTenant,
 		openingHeld,
 		scope,
 	]);
@@ -7014,7 +7107,7 @@ const TeamBridgeOwnedPage: FC<{
 	const recordSessionScope = shouldRecordSessionScope({
 		organizationCount: openingOrganizations,
 		membershipsFailed: hubTenants === null && memberships.isError,
-		requestedTenant,
+		requestedTenant: effectiveRequestedTenant,
 		chosen: scopeChosen.current,
 	});
 	useEffect(() => {
@@ -7076,6 +7169,7 @@ const TeamBridgeOwnedPage: FC<{
 		if (openingHeld) return;
 		if (
 			!ownerAudit?.active &&
+			!auditLink &&
 			target === null &&
 			visibleConversations.length > 0
 		) {
@@ -7111,6 +7205,7 @@ const TeamBridgeOwnedPage: FC<{
 		organizations,
 		target,
 		ownerAudit?.active,
+		auditLink,
 		scope,
 		openingHeld,
 	]);

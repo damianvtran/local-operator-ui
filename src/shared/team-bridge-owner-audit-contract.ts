@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { teamBridgeDeliveryStateSchema } from "./team-bridge-contract";
+import {
+	teamBridgeAlertMetaSchema,
+	teamBridgeDeliveryStateSchema,
+} from "./team-bridge-contract";
 
 /** Human-only wire shapes from core's desktop_team_bridge_owner_audit models.
  * Keep these separate from member history: auditing never produces read state,
@@ -141,6 +144,9 @@ export const ownerAuditMessageSchema = z
 			.max(64)
 			.nullish()
 			.catch(undefined),
+		/* Server-owned alert metadata on integration roots in agent-only channels;
+		 * malformed metadata degrades to absent rather than costing the audit row. */
+		alert_meta: teamBridgeAlertMetaSchema.optional().catch(undefined),
 	})
 	.passthrough();
 export type OwnerAuditMessage = z.infer<typeof ownerAuditMessageSchema>;

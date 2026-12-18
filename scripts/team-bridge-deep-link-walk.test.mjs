@@ -166,3 +166,194 @@ test(
 		}
 	},
 );
+
+test("Owner Audit deep link opens audited DM without touching human targets/read cursors, handles thread vs standalone highlight, survives auth settle, and Back returns", async () => {
+	const auditDmId = "bcv_1f343049e46f4a548e394282628c5511";
+	const standaloneId = "bcmsg_standalone_1";
+	const threadRootId = "bcmsg_thread_root";
+	const threadReplyId = "bcmsg_thread_reply";
+	const auditConversation = {
+		id: auditDmId,
+		tenant_id: TENANT,
+		kind: "dm",
+		name: null,
+		visibility: "private",
+		status: "active",
+		members: [
+			{
+				account_id: "acct_agent_a",
+				kind: "agent",
+				display_label: "Aida",
+				role: "member",
+				state: "active",
+			},
+			{
+				account_id: "acct_agent_sana",
+				kind: "agent",
+				display_label: "Aida (Sana)",
+				role: "member",
+				state: "active",
+			},
+		],
+		member_count: 2,
+		agent: {
+			account_id: "acct_agent_a",
+			display_label: "Aida",
+			state: "active",
+			joined_seq: 1,
+		},
+	};
+	const standaloneMsg = {
+		id: standaloneId,
+		conversation_id: auditDmId,
+		seq: 1,
+		sender: {
+			account_id: "acct_agent_sana",
+			kind: "agent",
+			display_label: "Aida (Sana)",
+		},
+		body: "Standalone DM handoff message",
+		origin: "agent",
+		created_at: "2026-12-18T10:00:00Z",
+		reply_count: 0,
+		agent_delivery_status: "admitted",
+	};
+	const rootWithReplies = {
+		id: threadRootId,
+		conversation_id: auditDmId,
+		seq: 2,
+		sender: {
+			account_id: "acct_agent_a",
+			kind: "agent",
+			display_label: "Aida",
+		},
+		body: "Threaded coordination root",
+		origin: "agent",
+		created_at: "2026-12-18T10:01:00Z",
+		reply_count: 1,
+	};
+	const replyRow = {
+		id: threadReplyId,
+		conversation_id: auditDmId,
+		seq: 3,
+		thread_root_id: threadRootId,
+		sender: {
+			account_id: "acct_agent_sana",
+			kind: "agent",
+			display_label: "Aida (Sana)",
+		},
+		body: "Threaded reply from Aida (Sana)",
+		origin: "agent",
+		created_at: "2026-12-18T10:02:00Z",
+		agent_delivery_status: "admitted",
+	};
+
+	// 1. Standalone DM message link, with auth-settlement remount & Back return.
+	const authGate = Promise.withResolvers();
+	const originalHistoryState = window.history.state;
+	window.history.replaceState({ idx: 1 }, "", "/");
+	const standaloneApp = await mount({
+		hostedRail: true,
+		waitReady: false,
+		initialEntries: [
+			"/chat/sess_origin",
+			`/team-bridge?tenant=${TENANT}&audit=${auditDmId}&thread=${standaloneId}&message=${standaloneId}`,
+		],
+		seed: ({ fixture }) => {
+			fixture.authGate = authGate;
+			fixture.ownerAuditConversations = [auditConversation];
+			fixture.ownerAuditMessages = new Map([
+				[auditDmId, [standaloneMsg, rootWithReplies]],
+			]);
+		},
+	});
+	try {
+		// Release auth settlement AFTER initial render cleared searchParams to prove
+		// auditLinkCarry preserves the Owner Audit landing across the key={token} remount.
+		await act(async () => delay(20));
+		await act(async () => authGate.resolve());
+		await until(
+			() =>
+				standaloneApp.host.querySelector("[data-audit-timeline]") &&
+				standaloneApp.host.textContent.includes(standaloneMsg.body),
+			"Owner Audit timeline mounted after auth settlement",
+		);
+		// Search params cleared cleanly via replace.
+		assert.equal(standaloneApp.location().pathname, "/team-bridge");
+		assert.equal(standaloneApp.location().search, "");
+		// Standalone DM message (0 replies) highlights in timeline without opening empty thread pane.
+		await until(
+			() =>
+				standaloneApp.host.querySelector("[data-message-target]")?.dataset
+					.messageId === standaloneId,
+			"standalone DM message highlighted in timeline",
+		);
+		assert.equal(
+			standaloneApp.host.querySelector("[data-audit-reply-window]"),
+			null,
+			"0-reply standalone DM message does not open an empty thread pane",
+		);
+		// NEVER enters human TeamBridgeTarget or advances human read cursors.
+		assert.equal(
+			standaloneApp.frames.some((frame) => frame.selectedId !== null),
+			false,
+			"human conversation target must never be selected on an audit link",
+		);
+		assert.equal(
+			standaloneApp.fixture.calls.some(
+				(call) => call.op === "team_bridge.read",
+			),
+			false,
+			"Owner Audit landing must never mark human read cursors",
+		);
+		// Back returns cleanly to originating route.
+		const backButton = standaloneApp.host.querySelector(
+			"[data-team-bridge-back-row] button",
+		);
+		assert.ok(backButton, "Back button rendered in hosted rail");
+		await act(async () => backButton.click());
+		await until(
+			() => standaloneApp.location().pathname === "/chat/sess_origin",
+			"Back returns to originating chat route",
+		);
+	} finally {
+		window.history.replaceState(originalHistoryState, "", "/");
+		await standaloneApp.close();
+	}
+
+	// 2. Reply link (`message !== thread`) opens the audited thread pane & highlights the reply.
+	const replyApp = await mount({
+		waitReady: false,
+		path: `/team-bridge?tenant=${TENANT}&audit=${auditDmId}&thread=${threadRootId}&message=${threadReplyId}`,
+		seed: ({ fixture }) => {
+			fixture.ownerAuditConversations = [auditConversation];
+			fixture.ownerAuditMessages = new Map([
+				[auditDmId, [standaloneMsg, rootWithReplies]],
+			]);
+			fixture.ownerAuditReplies = () => ({
+				root: rootWithReplies,
+				replies: [replyRow],
+				has_more: false,
+				order: "desc",
+			});
+		},
+	});
+	try {
+		await until(
+			() =>
+				replyApp.host.querySelector("[data-audit-reply-window]") &&
+				replyApp.host.querySelector(
+					"[data-audit-reply-window] [data-message-target]",
+				)?.dataset.messageId === threadReplyId,
+			"audited thread pane opens and highlights the linked reply",
+		);
+		assert.equal(
+			replyApp.fixture.calls.some((call) => call.op === "team_bridge.read"),
+			false,
+			"audited reply deep link never writes human read cursors",
+		);
+		assert.equal(replyApp.location().search, "");
+	} finally {
+		await replyApp.close();
+	}
+});

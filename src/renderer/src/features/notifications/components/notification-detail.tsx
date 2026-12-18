@@ -40,6 +40,7 @@ import {
 	useAskActionsHeight,
 } from "@features/chat/components/asks/ask-bounds";
 import { AskPanel } from "@features/chat/components/asks/ask-panel";
+import { BridgeMentionsEnabled } from "@features/chat/components/bridge-mention-pill";
 import { FLEET_ASKS_QUERY_KEY, useFleetAsks } from "@features/chat/fleet-asks";
 import { useAskOutcomes } from "@features/chat/use-ask-outcomes";
 import { ProjectMarkdown } from "@features/projects/project-markdown";
@@ -55,6 +56,7 @@ import {
 import { useOptionalQueryClient } from "@shared/hooks/use-optional-query-client";
 import { formatNumber, formatTime, t } from "@shared/i18n";
 import { cn } from "@shared/lib/utils";
+import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
 import { showSuccessToast } from "@shared/utils/toast-manager";
 import type { QueryClient } from "@tanstack/react-query";
 import {
@@ -228,6 +230,16 @@ export const NotificationDetail: FC<NotificationDetailProps> = ({
 	const shownHistory = showAllHistory ? history : history.slice(0, 5);
 	const projects = detail?.projects ?? item.projects ?? [];
 	const body = detail?.item.body_md ?? "";
+	const sourceSessionId = item.session.id;
+	// Require positive local-session provenance before activating `bridge://`
+	// chips inside notification Markdown; remote, deleted, and unknown sources
+	// stay plain text (matching `project-updates.tsx`).
+	const localSource = useCanonicalSessionsStore(
+		(state) =>
+			!deleted &&
+			state.sessionsById[sourceSessionId]?.locality === "local" &&
+			state.placementFacts[sourceSessionId]?.locality !== "remote",
+	);
 	/*
 	 * THE PANE'S OWN SCROLL IS THE ASK LIST when a waiting section is drawn under
 	 * it, so the pinned row's height is published HERE (`useAskActionsHeight`) and
@@ -585,9 +597,11 @@ export const NotificationDetail: FC<NotificationDetailProps> = ({
 				 * by the Projects renderer: same `.lo-markdown` rules, tables scroll
 				 * inside their own box, raw HTML is not rendered.
 				 */
-				<ProjectMarkdown className="mt-4 text-body text-ink">
-					{body}
-				</ProjectMarkdown>
+				<BridgeMentionsEnabled.Provider value={localSource}>
+					<ProjectMarkdown className="mt-4 text-body text-ink">
+						{body}
+					</ProjectMarkdown>
+				</BridgeMentionsEnabled.Provider>
 			) : item.excerpt ? (
 				<p className="mt-4 text-body text-ink">{item.excerpt}</p>
 			) : null}

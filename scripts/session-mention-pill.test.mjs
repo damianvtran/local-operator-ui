@@ -129,12 +129,15 @@ const uiBundle = await build({
 		contents: [
 			'export { SessionMentionPill, resolveSessionMentionStatus } from "./src/renderer/src/features/chat/components/session-mention-pill";',
 			'export { QueryClient, QueryClientProvider } from "@tanstack/react-query";',
-			'export { MemoryRouter } from "react-router-dom";',
+			'export { MemoryRouter, useLocation } from "react-router-dom";',
 			'export { radientUserKeys, beginRadientAuthoritySignOut } from "@shared/hooks/radient-account-authority";',
 			'export { desktopKeys } from "@shared/api/local-operator/desktop-hooks";',
 			'export { teamBridgeKeys } from "@features/team-bridge/team-bridge-keys";',
 			'export { ProjectUpdates } from "@features/projects/components/project-updates";',
+			'export { NotificationDetail } from "@features/notifications/components/notification-detail";',
 			'export { bridgeRootSummary } from "@features/team-bridge/use-bridge-mention";',
+			'export { ownerAuditMessageAdmittedForPreview } from "@features/team-bridge/team-bridge-owner-audit-model";',
+			'export { teamBridgeAuditOpenPath } from "@features/team-bridge/team-bridge-deep-link";',
 			'export { TEAM_BRIDGE_ALL_SCOPE } from "@features/team-bridge/team-bridge-model";',
 			'export { SessionNavigatorProvider } from "./src/renderer/src/features/chat/context/session-navigator-context";',
 			'export { MarkdownRenderer, StreamingMarkdown, LINK_URL_TRANSFORM } from "./src/renderer/src/features/chat/components/markdown-renderer";',
@@ -840,6 +843,786 @@ test("visible local Bridge references share guarded reads, track the root, and l
 	assert.equal(pills().length, 0);
 	for (const text of ["Firing", "Resolved", "Operations"])
 		assert.ok(!node.textContent.includes(text));
+});
+
+async function mountOwnerAuditMentions(
+	t,
+	{
+		ownerAuditCapability = 1,
+		tenants,
+		memberList = { conversations: [] },
+		memberListPromise = null,
+		memberContinuationPromise = null,
+		auditConversationsByTenant,
+		auditNextPage,
+		auditRepliesByRoot,
+		content,
+		extraElements = [],
+		localEnabled = true,
+	} = {},
+) {
+	const {
+		QueryClient,
+		QueryClientProvider,
+		MemoryRouter,
+		useLocation,
+		teamBridgeKeys,
+		radientUserKeys,
+	} = uiMod;
+	const client = new QueryClient({
+		defaultOptions: { queries: { gcTime: 0, retry: false } },
+	});
+	const account = "acct_owner";
+	const agentAccount = "acct_agent_aida";
+	const tenant = "org_a";
+	const dmId = "bcv_1f343049e46f4a548e394282628c5511";
+	const dmMsgId = "bcmsg_3b0a206ea6f64282a271ae792c49b868";
+	const dmReplyId = "bcmsg_reply0001";
+	const origApi = window.api;
+	const originalObserver = globalThis.IntersectionObserver;
+	const calls = [];
+	const observers = new Set();
+	globalThis.IntersectionObserver = class {
+		constructor(callback) {
+			this.callback = callback;
+		}
+		observe() {
+			observers.add(this);
+		}
+		disconnect() {
+			observers.delete(this);
+		}
+	};
+	t.after(async () => {
+		await unmountAll();
+		client.clear();
+		window.api = origApi;
+		if (originalObserver) globalThis.IntersectionObserver = originalObserver;
+		else Reflect.deleteProperty(globalThis, "IntersectionObserver");
+	});
+	client.setQueryData(uiMod.desktopKeys.capabilities, {
+		desktop_available: true,
+		features: {
+			team_bridge_conversations: 1,
+			team_bridge_threads: 1,
+			team_bridge_conversation_owner_guard: 1,
+			...(ownerAuditCapability
+				? { team_bridge_owner_audit: ownerAuditCapability }
+				: {}),
+			radient: 1,
+		},
+	});
+	client.setQueryData(radientUserKeys.user(), { account: { id: account } });
+	client.setQueryData(teamBridgeKeys.statusFor(account), {
+		account_id: account,
+		tenant_id: tenant,
+		state: "ready",
+		local: { enabled: localEnabled },
+		status: {
+			tenants: tenants ?? [
+				{
+					tenant_id: tenant,
+					tenant_name: "Minerva",
+					eligible: true,
+					endpoint: null,
+				},
+			],
+		},
+	});
+	const key = teamBridgeKeys.conversations(
+		uiMod.TEAM_BRIDGE_ALL_SCOPE,
+		account,
+	);
+	if (!memberListPromise) {
+		client.setQueryData(key, memberList);
+	}
+	const defaultDm = {
+		id: dmId,
+		tenant_id: tenant,
+		kind: "dm",
+		name: null,
+		visibility: "private",
+		status: "active",
+		members: [
+			{
+				account_id: agentAccount,
+				kind: "agent",
+				display_label: "Aida",
+				role: "member",
+				state: "active",
+			},
+			{
+				account_id: "acct_sana_agent",
+				kind: "agent",
+				display_label: "Aida (Sana)",
+				role: "member",
+				state: "active",
+			},
+		],
+		member_count: 2,
+		agent: {
+			account_id: agentAccount,
+			display_label: "Aida",
+			state: "active",
+			joined_seq: 1,
+		},
+	};
+	const defaultRoot = {
+		id: dmMsgId,
+		conversation_id: dmId,
+		seq: 5,
+		sender: {
+			account_id: "acct_sana_agent",
+			kind: "agent",
+			display_label: "Aida (Sana)",
+		},
+		body: "QA rollout is green on cluster east.",
+		origin: "agent",
+		created_at: "2026-12-18T10:00:00Z",
+		reply_count: 1,
+		agent_delivery_status: "admitted",
+	};
+	const defaultReply = {
+		id: dmReplyId,
+		conversation_id: dmId,
+		seq: 6,
+		thread_root_id: dmMsgId,
+		sender: {
+			account_id: agentAccount,
+			kind: "agent",
+			display_label: "Aida",
+		},
+		body: "Copy that, logging the handoff now.",
+		origin: "agent",
+		created_at: "2026-12-18T10:01:00Z",
+	};
+	const wire = {
+		denied: false,
+		legacyReplies: false,
+		root: structuredClone(defaultRoot),
+		replies: [structuredClone(defaultReply)],
+	};
+	window.api = {
+		desktop: {
+			request: async (req) => {
+				calls.push(req);
+				if (req.op === "team_bridge.conversations.list") {
+					if (!req.cursor && memberListPromise) {
+						return {
+							status: 200,
+							body: { result: await memberListPromise },
+						};
+					}
+					if (req.cursor && memberContinuationPromise) {
+						return {
+							status: 200,
+							body: { result: await memberContinuationPromise },
+						};
+					}
+					return { status: 200, body: { result: { conversations: [] } } };
+				}
+				if (req.op === "team_bridge.owner_audit.conversations") {
+					if (auditNextPage) {
+						const custom = await auditNextPage(req);
+						if (custom) return custom;
+					}
+					const rows = auditConversationsByTenant
+						? (auditConversationsByTenant[req.tenant_id] ?? [])
+						: req.tenant_id === tenant
+							? [defaultDm]
+							: [];
+					return {
+						status: 200,
+						body: { result: { conversations: rows, has_more: false } },
+					};
+				}
+				if (req.op === "team_bridge.owner_audit.replies") {
+					if (wire.denied)
+						return { status: 403, body: { detail: "Forbidden" } };
+					if (wire.legacyReplies && req.order === "desc") {
+						return {
+							status: 422,
+							body: {
+								detail: { code: "invalid_request", message: "Unknown order" },
+							},
+						};
+					}
+					if (auditRepliesByRoot) {
+						const custom = await auditRepliesByRoot(req);
+						if (custom) return custom;
+					}
+					return {
+						status: 200,
+						body: {
+							result: structuredClone({
+								root: wire.root,
+								replies: wire.replies,
+								has_more: false,
+								...(req.order ? { order: req.order } : {}),
+							}),
+						},
+					};
+				}
+				if (req.op === "team_bridge.messages.replies") {
+					return {
+						status: 200,
+						body: {
+							result: {
+								root: {
+									id: req.message_id,
+									conversation_id: req.conversation_id,
+									seq: 1,
+									sender: {
+										account_id: account,
+										kind: "human",
+										display_label: "Damian",
+									},
+									body: "Human channel message",
+									origin: "human",
+									created_at: "2026-12-18T09:00:00Z",
+								},
+								replies: [],
+								has_more: false,
+							},
+						},
+					};
+				}
+				return { status: 200, body: { result: {} } };
+			},
+		},
+	};
+	let latestLocation = null;
+	function LocationTracker() {
+		latestLocation = useLocation();
+		return null;
+	}
+	const markdownText =
+		content ??
+		`[Aida (Sana)](bridge://${dmId}/${dmMsgId}) [Reply](bridge://${dmId}/${dmMsgId}/${dmReplyId})`;
+	const node = renderInto(
+		React.createElement(
+			QueryClientProvider,
+			{ client },
+			React.createElement(
+				MemoryRouter,
+				{
+					initialEntries: ["/chat/sess_aida"],
+					future: { v7_startTransition: true, v7_relativeSplatPath: true },
+				},
+				React.createElement(LocationTracker),
+				React.createElement(MarkdownRenderer, {
+					content: markdownText,
+					bridgeMentions: true,
+				}),
+				...extraElements,
+			),
+		),
+	);
+	const observe = async (visible) =>
+		act(async () => {
+			for (const o of observers) o.callback([{ isIntersecting: visible }]);
+		});
+	const settle = () =>
+		act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		});
+	await observe(true);
+	await settle();
+	await settle();
+	const pills = () =>
+		Array.from(node.querySelectorAll("[data-lo-bridge-pill]"));
+	return {
+		account,
+		agentAccount,
+		tenant,
+		dmId,
+		dmMsgId,
+		dmReplyId,
+		node,
+		calls,
+		wire,
+		client,
+		pills,
+		settle,
+		observe,
+		location: () => latestLocation,
+	};
+}
+
+test("Owner Audit agent-to-agent DM resolves, shares lookup, previews safely, syncs errors, and navigates to audit path", async (t) => {
+	const {
+		account,
+		agentAccount,
+		tenant,
+		dmId,
+		dmMsgId,
+		dmReplyId,
+		calls,
+		wire,
+		client,
+		pills,
+		settle,
+		location,
+	} = await mountOwnerAuditMentions(t);
+	assert.equal(pills().length, 2, "both agent-DM mentions render as chips");
+	assert.equal(pills()[0].textContent, "Aida (Sana)");
+	assert.equal(pills()[1].textContent, "Reply");
+	const expectedRootPath = uiMod.teamBridgeAuditOpenPath({
+		tenantId: tenant,
+		conversationId: dmId,
+		threadId: dmMsgId,
+		messageId: dmMsgId,
+	});
+	const expectedReplyPath = uiMod.teamBridgeAuditOpenPath({
+		tenantId: tenant,
+		conversationId: dmId,
+		threadId: dmMsgId,
+		messageId: dmReplyId,
+	});
+	assert.equal(pills()[0].getAttribute("href"), `#${expectedRootPath}`);
+	assert.equal(pills()[1].getAttribute("href"), `#${expectedReplyPath}`);
+
+	// Shared lookup: two chips in view spend ONE owner_audit.conversations call and ONE replies call.
+	const convCalls = calls.filter(
+		(c) => c.op === "team_bridge.owner_audit.conversations",
+	);
+	assert.equal(convCalls.length, 1);
+	assert.equal(convCalls[0].expected_account_id, account);
+	assert.equal(convCalls[0].tenant_id, tenant);
+	const initialRepliesCalls = calls.filter(
+		(c) => c.op === "team_bridge.owner_audit.replies",
+	);
+	assert.equal(initialRepliesCalls.length, 1);
+	assert.equal(initialRepliesCalls[0].limit, 1);
+
+	// Cache isolation: Owner Audit data stays under ["team-bridge", "owner-audit", ...], never in member caches or with bodies.
+	const auditQueries = client.getQueriesData({
+		queryKey: ["team-bridge", "owner-audit"],
+	});
+	assert.ok(auditQueries.length >= 2);
+	assert.ok(
+		!JSON.stringify(auditQueries).includes(wire.root.body),
+		"audit message body never lives in React Query cache",
+	);
+	assert.equal(
+		client.getQueriesData({ queryKey: ["team-bridge", "mention"] }).length,
+		0,
+		"Owner Audit mention never writes to member mention cache",
+	);
+
+	// Hover/focus previews admitted agent message on chip 0.
+	act(() => pills()[0].focus());
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 300));
+	});
+	await settle();
+	const card0 = document.querySelector("[data-lo-floating]");
+	assert.ok(card0, "hover card opens for agent-DM chip");
+	assert.ok(card0.textContent.includes("Aida, Aida (Sana)"));
+	assert.ok(card0.textContent.includes(wire.root.body));
+	act(() => pills()[0].blur());
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 200));
+	});
+	assert.equal(document.querySelector("[data-lo-floating]"), null);
+
+	// Reply chip falls back cleanly when an older daemon refuses order=desc with 422 invalid_request.
+	wire.legacyReplies = true;
+	act(() => pills()[1].focus());
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 300));
+	});
+	await settle();
+	const card1 = document.querySelector("[data-lo-floating]");
+	assert.ok(card1?.textContent.includes(wire.replies[0].body));
+	const replyCalls = calls.filter(
+		(c) => c.op === "team_bridge.owner_audit.replies",
+	);
+	assert.ok(replyCalls.some((c) => c.order === "desc" && c.limit === 50));
+	assert.ok(replyCalls.some((c) => c.order === undefined && c.limit === 50));
+	act(() => pills()[1].blur());
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 200));
+	});
+
+	// Held, rejected, unscreened, and null-body audit rows MUST NOT leak into hover preview.
+	for (const unsafe of [
+		{ agent_delivery_status: "held", hold_class: "awaiting_review" },
+		{ agent_delivery_status: "rejected" },
+		{ agent_delivery_status: "not_screened" },
+		{
+			agent_delivery_status: null,
+			sender: {
+				account_id: "acct_other_agent",
+				kind: "agent",
+				display_label: "Other",
+			},
+		},
+	]) {
+		assert.equal(
+			uiMod.ownerAuditMessageAdmittedForPreview(
+				{ ...wire.root, ...unsafe },
+				agentAccount,
+			),
+			false,
+		);
+	}
+	wire.root = {
+		...wire.root,
+		body: "HELD SECRET TEXT",
+		agent_delivery_status: "held",
+		hold_class: "awaiting_review",
+	};
+	act(() => pills()[0].focus());
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 300));
+	});
+	await settle();
+	assert.ok(
+		!document
+			.querySelector("[data-lo-floating]")
+			?.textContent.includes("HELD SECRET TEXT"),
+		"held audit message text never leaks into hover excerpt",
+	);
+	act(() => pills()[0].blur());
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 200));
+	});
+
+	// Duplicate-chip sync + error clearing on refusal (with alert status on root).
+	wire.root = {
+		...wire.root,
+		origin: "integration",
+		agent_delivery_status: "admitted",
+		hold_class: undefined,
+		alert_meta: { severity: "sev1", status: "firing", title: "Queue lag" },
+	};
+	await act(async () =>
+		client.invalidateQueries({
+			queryKey: ["team-bridge", "owner-audit", "mention"],
+		}),
+	);
+	await settle();
+	assert.deepEqual(
+		pills().map((pill) => pill.dataset.alertStatus),
+		["firing", "firing"],
+	);
+	wire.denied = true;
+	act(() => pills()[0].focus());
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 300));
+	});
+	await settle();
+	assert.deepEqual(
+		pills().map((pill) => pill.dataset.alertStatus),
+		[undefined, undefined],
+		"refusal clears alert status across duplicate audit chips",
+	);
+	act(() => pills()[0].blur());
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 200));
+	});
+
+	// Clicking chip navigates to the Owner Audit route!
+	await act(async () => {
+		pills()[0].dispatchEvent(
+			new window.MouseEvent("click", { bubbles: true, cancelable: true }),
+		);
+	});
+	assert.equal(`${location().pathname}${location().search}`, expectedRootPath);
+
+	// Sign-out immediately revokes audit chips.
+	act(() => uiMod.beginRadientAuthoritySignOut(client));
+	assert.equal(pills().length, 0);
+});
+
+test("Human-member conversations take precedence and never trigger Owner Audit while pending or matched", async (t) => {
+	const memberId = "bcv_member1234";
+	const memberRow = {
+		id: memberId,
+		kind: "channel",
+		tenant_id: "org_a",
+		status: "open",
+		member: true,
+		name: "Engineering",
+		visibility: "private",
+		agent_capable: true,
+		created_by: "acct_owner",
+		last_message_at: "2026-12-18T10:00:00Z",
+		latest_seq: 1,
+		last_read_seq: 1,
+		unread_count: 0,
+		muted: false,
+		members: [],
+	};
+	// 1. Matched on page 1 -> ZERO owner_audit calls.
+	const matched = await mountOwnerAuditMentions(t, {
+		memberList: { conversations: [memberRow] },
+		content: `[Engineering](bridge://${memberId})`,
+	});
+	assert.equal(matched.pills().length, 1);
+	assert.ok(
+		matched
+			.pills()[0]
+			.getAttribute("href")
+			?.includes(`conversation=${memberId}`),
+	);
+	assert.equal(
+		matched.calls.filter((c) => c.op.startsWith("team_bridge.owner_audit."))
+			.length,
+		0,
+		"member match never invokes Owner Audit",
+	);
+	await unmountAll();
+
+	// 2. While member list page 1 is pending -> ZERO owner_audit calls!
+	const listDeferred = Promise.withResolvers();
+	t.after(() => listDeferred.resolve({ conversations: [] }));
+	const pendingPage1 = await mountOwnerAuditMentions(t, {
+		memberListPromise: listDeferred.promise,
+		content: "[Aida (Sana)](bridge://bcv_1f343049e46f4a548e394282628c5511)",
+	});
+	assert.equal(
+		pendingPage1.calls.filter((c) =>
+			c.op.startsWith("team_bridge.owner_audit."),
+		).length,
+		0,
+		"Owner Audit waits while member list page 1 is pending",
+	);
+	await unmountAll();
+
+	// 3. While member continuation pagination is pending -> ZERO owner_audit calls until settled!
+	const contDeferred = Promise.withResolvers();
+	t.after(() => contDeferred.resolve({ conversations: [], has_more: false }));
+	const pendingCont = await mountOwnerAuditMentions(t, {
+		memberList: {
+			conversations: [{ ...memberRow, id: "bcv_unrelated01" }],
+			has_more: true,
+			next_cursor: "m_page2",
+		},
+		memberContinuationPromise: contDeferred.promise,
+		content: "[Aida (Sana)](bridge://bcv_1f343049e46f4a548e394282628c5511)",
+	});
+	assert.equal(
+		pendingCont.calls.filter((c) => c.op.startsWith("team_bridge.owner_audit."))
+			.length,
+		0,
+		"Owner Audit waits while member continuation lookup is pending",
+	);
+	await act(async () =>
+		contDeferred.resolve({ conversations: [], has_more: false }),
+	);
+	await pendingCont.settle();
+	await pendingCont.settle();
+	assert.equal(pendingCont.pills().length, 1);
+	assert.equal(
+		pendingCont.calls.filter(
+			(c) => c.op === "team_bridge.owner_audit.conversations",
+		).length,
+		1,
+		"Owner Audit runs only after member continuation settles without a match",
+	);
+});
+
+test("Owner Audit mentions stay plain text with zero calls when capability is absent, local disabled, or no eligible orgs", async (t) => {
+	const cases = [
+		{ name: "capability absent", ownerAuditCapability: 0 },
+		{ name: "local disabled", localEnabled: false },
+		{
+			name: "no eligible organizations",
+			tenants: [
+				{
+					tenant_id: "org_a",
+					tenant_name: "Minerva",
+					eligible: false,
+					endpoint: null,
+				},
+			],
+		},
+		{ name: "empty tenant list", tenants: [] },
+	];
+	for (const scenario of cases) {
+		const { pills, calls } = await mountOwnerAuditMentions(t, scenario);
+		assert.equal(pills().length, 0, `${scenario.name}: renders plain text`);
+		assert.equal(
+			calls.filter((c) => c.op.startsWith("team_bridge.owner_audit.")).length,
+			0,
+			`${scenario.name}: zero Owner Audit calls`,
+		);
+		await unmountAll();
+	}
+});
+
+test("Owner Audit lookup caps paging at six pages and stops on cursor cycle", async (t) => {
+	for (const cycle of [false, true]) {
+		const { pills, calls, settle } = await mountOwnerAuditMentions(t, {
+			content: "[Missing DM](bridge://bcv_missing9999)",
+			auditNextPage: (req) => {
+				const n = req.cursor ? Number(req.cursor.slice(1)) : 1;
+				return {
+					status: 200,
+					body: {
+						result: {
+							conversations: [],
+							has_more: true,
+							next_cursor: cycle && n === 2 ? "p2" : `p${n + 1}`,
+						},
+					},
+				};
+			},
+		});
+		for (let i = 0; i < 8; i++) await settle();
+		const cursors = calls
+			.filter((c) => c.op === "team_bridge.owner_audit.conversations")
+			.map((c) => c.cursor ?? "p1");
+		assert.deepEqual(
+			cursors,
+			cycle ? ["p1", "p2"] : ["p1", "p2", "p3", "p4", "p5", "p6"],
+		);
+		assert.equal(pills().length, 0);
+		await unmountAll();
+	}
+});
+
+test("NotificationDetail renders interactive bridge:// chips only for positive local-session provenance", async (t) => {
+	const memberId = "bcv_memberinbox1";
+	const dmId = "bcv_1f343049e46f4a548e394282628c5511";
+	const dmMsgId = "bcmsg_3b0a206ea6f64282a271ae792c49b868";
+	const makeItem = (sessionId, extra = {}) => ({
+		id: `n_${sessionId}`,
+		source: "notify",
+		priority: "normal",
+		title: "Team Bridge summary",
+		excerpt: "Summary ready",
+		created_at: 1_760_000_000_000,
+		updated_at: 1_760_000_000_000,
+		seq: 1,
+		revision: 1,
+		read: false,
+		read_via: null,
+		dismissed: false,
+		repeat_count: 1,
+		session: { id: sessionId, title: "Aida" },
+		...extra,
+	});
+	const makeDetail = (item) => ({
+		item: {
+			...item,
+			body_md: `Updates from [Ops](bridge://${memberId}) and [Aida (Sana)](bridge://${dmId}/${dmMsgId}).`,
+			links: [],
+		},
+		history: [],
+		session: { id: item.session.id, title: item.session.title },
+		anchor: null,
+		projects: [],
+		asks: [],
+	});
+	const noopProps = {
+		loading: false,
+		error: false,
+		nowMs: 1_760_000_060_000,
+		narrow: false,
+		writesPaused: false,
+		sessionDismissCount: 1,
+		onClose: () => {},
+		onStartChat: () => {},
+		onToggleRead: () => {},
+		onDismiss: () => {},
+		onCopyLink: () => {},
+		onOpenProject: () => {},
+		onAsksSettled: () => {},
+	};
+	seedSessions([
+		makeSessionRow({ session_id: "sess_local_notify", locality: "local" }),
+		makeSessionRow({ session_id: "sess_remote_notify", locality: "remote" }),
+		makeSessionRow({ session_id: "sess_fact_remote", locality: "local" }),
+	]);
+	uiMod.useCanonicalSessionsStore.setState((state) => ({
+		placementFacts: {
+			...state.placementFacts,
+			sess_fact_remote: { locality: "remote", owner_device: "peer-1" },
+		},
+	}));
+
+	const memberRow = {
+		id: memberId,
+		kind: "channel",
+		tenant_id: "org_a",
+		status: "open",
+		member: true,
+		name: "Ops",
+		visibility: "private",
+		agent_capable: true,
+		created_by: "acct_owner",
+		last_message_at: "2026-12-18T10:00:00Z",
+		latest_seq: 1,
+		last_read_seq: 1,
+		unread_count: 0,
+		muted: false,
+		members: [],
+	};
+	const localItem = makeItem("sess_local_notify");
+	const remoteItem = makeItem("sess_remote_notify");
+	const factRemoteItem = makeItem("sess_fact_remote");
+	const unknownItem = makeItem("sess_unknown_notify");
+	const deletedItem = makeItem("sess_local_notify", {
+		id: "n_deleted",
+		conversation_deleted: true,
+	});
+	const { node } = await mountOwnerAuditMentions(t, {
+		content: "no markdown mentions",
+		memberList: { conversations: [memberRow] },
+		extraElements: [
+			localItem,
+			remoteItem,
+			factRemoteItem,
+			unknownItem,
+			deletedItem,
+		].map((item) =>
+			React.createElement(uiMod.NotificationDetail, {
+				key: item.id,
+				item,
+				detail: makeDetail(item),
+				...noopProps,
+			}),
+		),
+	});
+	const pillsIn = (id) =>
+		Array.from(
+			node.querySelectorAll(
+				`[data-notification-detail="${id}"] [data-lo-bridge-pill]`,
+			),
+		);
+	assert.equal(
+		pillsIn(localItem.id).length,
+		2,
+		"local notification renders both member and Owner Audit bridge:// chips",
+	);
+	assert.ok(
+		pillsIn(localItem.id)[0]
+			.getAttribute("href")
+			?.includes(`conversation=${memberId}`),
+	);
+	assert.ok(
+		pillsIn(localItem.id)[1].getAttribute("href")?.includes(`audit=${dmId}`),
+	);
+	for (const blocked of [
+		remoteItem,
+		factRemoteItem,
+		unknownItem,
+		deletedItem,
+	]) {
+		assert.equal(
+			pillsIn(blocked.id).length,
+			0,
+			`${blocked.id} must degrade bridge:// links to plain text`,
+		);
+		const section = node.querySelector(
+			`[data-notification-detail="${blocked.id}"]`,
+		);
+		assert.ok(section?.textContent.includes("Ops"));
+		assert.ok(section?.textContent.includes("Aida (Sana)"));
+	}
 });
 
 test("LINK_URL_TRANSFORM preserves valid session:// hrefs only and blanks malformed or src", () => {

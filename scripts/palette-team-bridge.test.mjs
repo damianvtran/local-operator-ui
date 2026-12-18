@@ -84,7 +84,7 @@ const bundled = await build({
 			export { paletteTeamBridgeItems } from "./src/renderer/src/features/command-palette/palette-team-bridge";
 			export { usePaletteTeamBridge, teamBridgeDestinationItem } from "./src/renderer/src/features/command-palette/use-palette-team-bridge";
 			export { searchPalette, parsePaletteQuery, paletteEmptyStateCopy, WORD_ONLY_SCOPES, SCOPE_LEGEND } from "./src/renderer/src/features/command-palette/palette-search";
-			export { teamBridgeTargetFromSearch, teamBridgeTargetPath, teamBridgeNavigation } from "./src/renderer/src/features/team-bridge/team-bridge-deep-link";
+			export { teamBridgeTargetFromSearch, teamBridgeTargetPath, teamBridgeAuditOpenPath, teamBridgeAuditTargetFromSearch, teamBridgeNavigation } from "./src/renderer/src/features/team-bridge/team-bridge-deep-link";
 			export { teamBridgeOpenPath } from "./src/shared/team-bridge-notify";
 			export { fixture } from "@shared/api/local-operator/team-bridge-api";
 		`,
@@ -328,6 +328,49 @@ test("the deep-link parser round-trips and refuses ambiguous addresses", () => {
 		null,
 		"two row parameters name no single row",
 	);
+	assert.equal(
+		api.teamBridgeTargetFromSearch(
+			new URLSearchParams("tenant=t&conversation=c&audit=a"),
+		),
+		null,
+		"audit and conversation are mutually exclusive",
+	);
+});
+
+test("the Owner Audit deep-link builder/parser round-trips and refuses ambiguous addresses", () => {
+	for (const target of [
+		{ tenantId: "tnt_1", conversationId: "bcv_dm" },
+		{
+			tenantId: "tnt_1",
+			conversationId: "bcv_dm",
+			threadId: "bcmsg_1",
+			messageId: "bcmsg_1",
+		},
+		{
+			tenantId: "tnt_1",
+			conversationId: "bcv_dm",
+			threadId: "bcmsg_1",
+			messageId: "bcmsg_2",
+		},
+	]) {
+		const path = api.teamBridgeAuditOpenPath(target);
+		assert.ok(path.startsWith("/team-bridge?"));
+		const params = new URLSearchParams(path.split("?")[1]);
+		assert.deepEqual(api.teamBridgeAuditTargetFromSearch(params), target);
+	}
+	for (const bad of [
+		"audit=bcv_dm",
+		"tenant=tnt_1",
+		"tenant=tnt_1&audit=bcv_dm&conversation=bcv_other",
+		"tenant=tnt_1&audit=bcv_dm&person=acct_1",
+		"tenant=tnt_1&audit=bcv_dm&chief=acct_1",
+	]) {
+		assert.equal(
+			api.teamBridgeAuditTargetFromSearch(new URLSearchParams(bad)),
+			null,
+			`must reject ${bad}`,
+		);
+	}
 });
 
 test("unread is the rail's: unmuted counts only, the shared view outranking the list row", () => {
