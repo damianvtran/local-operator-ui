@@ -357,7 +357,7 @@ test("CRLF frames, split terminators and folded data fields all parse", async ()
  * all "the renderer did not negotiate this", and each must leave the request
  * byte-for-byte what an old backend has always been served.
  */
-test("the open-frame flag rides the subscribe only on the renderer's own `true` (F6)", async () => {
+test("stream flags ride subscribe only on literal true and the inline-ui gate", async () => {
 	const original = globalThis.fetch;
 	const urls = [];
 	globalThis.fetch = async (url) => {
@@ -368,20 +368,50 @@ test("the open-frame flag rides the subscribe only on the renderer's own `true` 
 		const relay = new DesktopStreamRelay("http://127.0.0.1:9/", "token");
 		for (const openFrame of [true, false, undefined, "1"]) {
 			relay.subscribe(
-				{ sessionId: SESSION, openFrame, inlineUi: openFrame },
+				{
+					sessionId: SESSION,
+					openFrame,
+					inlineUi: openFrame,
+					inlineUiProviderLogin: openFrame,
+				},
 				() => {},
 			);
 			await sleep(40);
 		}
+		relay.subscribe(
+			{
+				sessionId: SESSION,
+				inlineUi: true,
+				inlineUiProviderLogin: false,
+			},
+			() => {},
+		);
+		await sleep(40);
+		relay.subscribe(
+			{
+				sessionId: SESSION,
+				inlineUi: false,
+				inlineUiProviderLogin: true,
+			},
+			() => {},
+		);
+		await sleep(40);
 		assert.deepEqual(
 			urls.map((url) => url.includes("open_frame=1")),
-			[true, false, false, false],
+			[true, false, false, false, false, false],
 			"only the literal `true` asks for the open frame",
 		);
 		assert.deepEqual(
 			urls.map((url) => new URL(url).searchParams.get("inline_ui")),
-			["1", null, null, null],
+			["1", null, null, null, "1", null],
 			"legacy and invalid flags do not alter the SSE query",
+		);
+		assert.deepEqual(
+			urls.map((url) =>
+				new URL(url).searchParams.get("inline_ui_provider_login"),
+			),
+			["1", null, null, null, null, null],
+			"provider login is strict 0/1 and cannot bypass inline UI",
 		);
 		assert.ok(
 			urls.every((url) => url.includes("frontend_replace=1")),

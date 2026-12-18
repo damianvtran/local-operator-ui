@@ -624,6 +624,10 @@ type ChatContentProps = {
 	/** Displaced sends carried from a promoted tab, beside the current claim. */
 	undeliveredById?: ReadonlyMap<string, UndeliveredTurn>;
 	/**
+	 * Negotiated interactive panes opt in; read-only mounts omit this and stay false.
+	 */
+	providerLoginEnabled?: boolean;
+	/**
 	 * The canonical session this pane paints from. Required, not optional: the
 	 * legacy job/message list went with the socket transport, so there is no
 	 * second transcript a pane could fall back to. `chat-page.tsx` supplies it
@@ -1176,6 +1180,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		onSlashNote,
 		paneHasSession,
 		reserveConversationChrome,
+		providerLoginEnabled = false,
 		canonical,
 		undelivered = null,
 		undeliveredById,
@@ -3153,6 +3158,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 										 * through the socket transport, and the transport is gone. */
 										<MediaJobsLiveContext.Provider value={mediaJobsLive}>
 											<CanonicalTranscript
+												providerLoginEnabled={providerLoginEnabled}
 												providerRecovery={providerRecovery}
 												aidaWake={aidaWake}
 												onComposeReply={

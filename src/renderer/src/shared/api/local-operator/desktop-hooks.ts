@@ -242,6 +242,7 @@ export function useDesktopCapabilities() {
 
 export type DesktopFeature =
 	| "inline_ui"
+	| "inline_ui_provider_login"
 	| "session_tags"
 	/**
 	 * The closed human Radient profile/photo relay (`/v1/desktop/account/
@@ -1412,18 +1413,26 @@ export function desktopFeatureEnabled(
 }
 
 /**
- * The three request flags ONE stream subscription negotiates, off one answer.
+ * Provider cards are a dependent read capability, never a replacement for inline UI.
+ */
+export function desktopInlineUiProviderLoginEnabled(
+	capabilities: DesktopCapabilities | null | undefined,
+): boolean {
+	return (
+		desktopFeatureEnabled(capabilities, "inline_ui") &&
+		desktopFeatureEnabled(capabilities, "inline_ui_provider_login")
+	);
+}
+
+/**
+ * The request flags ONE stream subscription negotiates, off one answer.
  *
- * This is the CLICK path's copy of the derivation, and a MIRROR of the pane's
- * rather than a call both share: `chat-page.tsx` derives the same three flags by
- * calling `desktopFeatureEnabled` inline for its subscription args, so nothing at
- * runtime ties the two sites together - they are kept in step by hand.
- * `scripts/stream-prewarm.test.mjs` pins THIS body (same predicate, same three
- * features, same order as the pane's calls), and it does not read the pane, so a
- * change to the pane's inline copy still has to move this function with it.
- * Their agreeing is the precondition of adoption: the prewarm must phrase the
- * request the pane will make from the same answer, or the pane never claims the
- * prewarm.
+ * This is the CLICK path's projection of the capabilities answer. Interactive
+ * panes share `desktopInlineUiProviderLoginEnabled` for their context gate, so
+ * those two derivations cannot drift; the older flags remain inline at their
+ * call sites. Their agreeing is the precondition of adoption: the prewarm must
+ * phrase the request the pane will make from the same answer, or the pane never
+ * claims the prewarm.
  *
  * The answer these flags read is recorded for the click's prewarm in the same
  * place (`useDesktopCapabilities` above).
@@ -1445,6 +1454,7 @@ export function streamCapabilityFlags(
 			capabilities,
 			"peer_journal_source",
 		),
+		inlineUiProviderLogin: desktopInlineUiProviderLoginEnabled(capabilities),
 	};
 }
 

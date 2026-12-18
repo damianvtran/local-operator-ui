@@ -772,6 +772,8 @@ export type CanonicalTranscriptProps = {
 	 * Stages an editable reply. Omitted on read-only or unavailable panes.
 	 */
 	onComposeReply?: ComposeInlineReply;
+	/** Ambient provider-action opt-in; absent read-only panes always remain false. */
+	providerLoginEnabled?: boolean;
 	frontend?: CanonicalFrontendState | null;
 	transcript: TranscriptState;
 	/** The active conversation's public queue projection, never the drawer's draft state. */
@@ -5579,6 +5581,7 @@ export const CanonicalTranscript: FC<CanonicalTranscriptProps> = memo(
 const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	aidaWake = null,
 	onComposeReply,
+	providerLoginEnabled = false,
 	frontend,
 	transcript,
 	inlineAskFeed,
@@ -11821,6 +11824,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			<InlineUiProvider
 				conversation={conversation}
 				onComposeReply={composeCard}
+				providerLoginEnabled={providerLoginEnabled}
 			>
 				<ChecklistContext.Provider value={checklist}>
 					<ToolFileCanvas.Provider value={toolCanvas}>

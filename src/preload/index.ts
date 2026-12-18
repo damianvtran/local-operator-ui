@@ -534,6 +534,7 @@ const api = {
 					deltaResume?: boolean;
 					openFrame?: boolean;
 					inlineUi?: boolean;
+					inlineUiProviderLogin?: boolean;
 					journalOrder?: boolean;
 					orderIds?: string[];
 					peerJournalSource?: boolean;

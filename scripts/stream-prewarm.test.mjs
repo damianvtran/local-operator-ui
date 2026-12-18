@@ -517,6 +517,59 @@ test("inline UI capability changes cannot adopt a stream with a stale declaratio
 	next();
 });
 
+test("provider login negotiation must match before a prewarm is adopted", () => {
+	const r = rig();
+	recordStreamCapabilityFlags({
+		inlineUi: true,
+		inlineUiProviderLogin: true,
+	});
+	prewarmSessionStream("warm-provider");
+	assert.equal(r.calls[0].inlineUi, true);
+	assert.equal(r.calls[0].inlineUiProviderLogin, true);
+	const adopted = subscribeDesktopStream(
+		{ sessionId: "warm-provider", inlineUi: true },
+		() => {},
+	);
+	assert.equal(r.calls.length, 1, "identical negotiation adopts without a new GET");
+	adopted();
+
+	recordStreamCapabilityFlags({
+		inlineUi: true,
+		inlineUiProviderLogin: false,
+	});
+	prewarmSessionStream("warm-provider");
+	assert.equal(r.calls[1].inlineUi, true);
+	assert.equal(r.calls[1].inlineUiProviderLogin, undefined);
+	recordStreamCapabilityFlags({
+		inlineUi: true,
+		inlineUiProviderLogin: true,
+	});
+	const next = subscribeDesktopStream(
+		{ sessionId: "warm-provider", inlineUi: true },
+		() => {},
+	);
+	assert.equal(r.calls.length, 3, "a capability mismatch opens a fresh stream");
+	assert.equal(r.disposed[1], true, "the stale prewarm is closed");
+	assert.equal(r.calls[2].inlineUiProviderLogin, true);
+	next();
+
+	const readOnly = subscribeDesktopStream(
+		{
+			sessionId: "read-only-provider",
+			inlineUi: true,
+			inlineUiProviderLogin: false,
+		},
+		() => {},
+	);
+	assert.equal(r.calls[3].inlineUi, true);
+	assert.equal(
+		r.calls[3].inlineUiProviderLogin,
+		undefined,
+		"an explicit read-only opt-out omits the field",
+	);
+	readOnly();
+});
+
 test("a second click disposes the first prewarm", () => {
 	const r = rig();
 	prewarmSessionStream("s7");

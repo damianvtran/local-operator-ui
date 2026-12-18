@@ -157,7 +157,7 @@ export type InlineUiContextValue = {
 	/**
 	 * Desktop-only provider actions are opt-in. Keep this ambient so enabling the
 	 * capability does not invalidate every memoized transcript row; negotiation
-	 * supplies the value in a later slice, and its absence always means false.
+	 * supplies the value, and its absence always means false.
 	 */
 	providerLoginEnabled?: boolean;
 };

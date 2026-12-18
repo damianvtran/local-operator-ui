@@ -1114,7 +1114,7 @@ test("DesktopStreamRelay appends delta_resume=1 only when deltaResume, epoch, an
 	}
 });
 
-test("desktop-ipc validates and forwards boolean deltaResume on desktop-stream-subscribe", async () => {
+test("desktop-ipc validates and forwards stream negotiation booleans", async () => {
 	const handlers = new Map();
 	globalThis.__spIpcHandlers = handlers;
 	const ipcBundle = await build({
@@ -1179,13 +1179,27 @@ test("desktop-ipc validates and forwards boolean deltaResume on desktop-stream-s
 	assert.ok(subHandler);
 	subHandler(
 		{ sender, senderFrame: mainFrame },
-		{ sessionId: SESSION, epoch: "ep-1", afterSeq: 7, deltaResume: true },
+		{
+			sessionId: SESSION,
+			epoch: "ep-1",
+			afterSeq: 7,
+			deltaResume: true,
+			inlineUi: true,
+			inlineUiProviderLogin: true,
+		},
 	);
 	assert.equal(forwarded[0].deltaResume, true);
+	assert.equal(forwarded[0].inlineUiProviderLogin, true);
 	assert.throws(() =>
 		subHandler(
 			{ sender, senderFrame: mainFrame },
 			{ sessionId: SESSION, epoch: "ep-1", afterSeq: 7, deltaResume: "yes" },
+		),
+	);
+	assert.throws(() =>
+		subHandler(
+			{ sender, senderFrame: mainFrame },
+			{ sessionId: SESSION, inlineUiProviderLogin: "yes" },
 		),
 	);
 	globalThis.__spIpcHandlers = undefined;

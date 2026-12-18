@@ -20,7 +20,8 @@ export { MarkdownRenderer } from './src/renderer/src/features/chat/components/ma
 export { DesktopStreamRelay } from './src/main/desktop-stream';
 export { requestDesktop } from './src/main/desktop-transport';
 export { desktopRequest, subscribeDesktopStream } from './src/renderer/src/shared/api/local-operator/desktop-api';
-export { recordStreamCapabilityFlags } from './src/renderer/src/shared/api/local-operator/desktop-stream-capabilities';`,
+export { recordStreamCapabilityFlags, recordedStreamCapabilityFlags } from './src/renderer/src/shared/api/local-operator/desktop-stream-capabilities';
+export { desktopInlineUiProviderLoginEnabled, streamCapabilityFlags } from './src/renderer/src/shared/api/local-operator/desktop-hooks';`,
 		resolveDir: root,
 	},
 	bundle: true,
@@ -63,6 +64,9 @@ const {
 	paintsSomething,
 	readInlineUi,
 	recordStreamCapabilityFlags,
+	recordedStreamCapabilityFlags,
+	desktopInlineUiProviderLoginEnabled,
+	streamCapabilityFlags,
 	requestDesktop,
 	subscribeDesktopStream,
 } = loaded.exports;
@@ -668,6 +672,56 @@ test("decimal strings stay exact and unsafe numeric inputs never reach a plot or
 	}
 });
 
+test("interactive pane/context derivation requires inline UI and records only enabled flags", () => {
+	const answer = (inlineUi, providerLogin) => ({
+		desktop_available: true,
+		features: {
+			...(inlineUi === undefined ? {} : { inline_ui: inlineUi }),
+			...(providerLogin === undefined
+				? {}
+				: { inline_ui_provider_login: providerLogin }),
+		},
+	});
+	try {
+		for (const [inlineUi, providerLogin, expected] of [
+			[1, 1, true],
+			[0, 1, false],
+			[1, 0, false],
+			[1, undefined, false],
+			[undefined, 1, false],
+		]) {
+			const capabilities = answer(inlineUi, providerLogin);
+			assert.equal(
+				desktopInlineUiProviderLoginEnabled(capabilities),
+				expected,
+			);
+			const flags = streamCapabilityFlags(capabilities);
+			assert.equal(flags.inlineUiProviderLogin, expected);
+			recordStreamCapabilityFlags(flags);
+			const recorded = recordedStreamCapabilityFlags();
+			assert.equal(
+				Object.hasOwn(recorded, "inlineUiProviderLogin"),
+				expected,
+			);
+			assert.equal(recorded.inlineUiProviderLogin, expected ? true : undefined);
+		}
+		recordStreamCapabilityFlags({
+			inlineUi: true,
+			inlineUiProviderLogin: false,
+		});
+		assert.equal(
+			Object.hasOwn(
+				recordedStreamCapabilityFlags(),
+				"inlineUiProviderLogin",
+			),
+			false,
+			"false is omitted rather than serialized into later requests",
+		);
+	} finally {
+		recordStreamCapabilityFlags(null);
+	}
+});
+
 test("the renderer sends strict inline_ui only after a capability answer", async () => {
 	const requests = [];
 	const original = globalThis.window;
@@ -807,7 +861,7 @@ test("sanitized validation retries once only after a fresh authoritative legacy 
 });
 
 test(
-	"renderer → main → loopback preserves legacy audit queries and opts only transcript reads into inline UI",
+	"renderer → main → loopback negotiates provider reads without changing legacy queries or prompt bodies",
 	{ timeout: 5000 },
 	async () => {
 		const requests = [];
@@ -860,14 +914,50 @@ test(
 				images: [],
 				mode: "prompt",
 			};
-			for (const inlineUi of [false, true]) {
-				recordStreamCapabilityFlags(inlineUi ? { inlineUi } : null);
+			for (const [inlineUi, providerLogin] of [
+				[false, false],
+				[true, false],
+				[true, true],
+			]) {
+				recordStreamCapabilityFlags(
+					inlineUi || providerLogin
+						? {
+								...(inlineUi ? { inlineUi: true } : {}),
+								...(providerLogin
+									? { inlineUiProviderLogin: true }
+									: {}),
+							}
+						: null,
+				);
 				for (const op of ["sessions.get", "sessions.history"]) {
 					assert.equal(
 						(await desktopRequest({ op, sessionId, inlineUi: true })).status,
 						200,
 					);
 				}
+				assert.equal(
+					(
+						await desktopRequest({
+							op: "sessions.historySpan",
+							sessionId,
+							fromId: "entry-a",
+							toId: "entry-b",
+							inlineUi: true,
+						})
+					).status,
+					200,
+				);
+				assert.equal(
+					(
+						await desktopRequest({
+							op: "sessions.get",
+							sessionId,
+							inlineUi: true,
+							inlineUiProviderLogin: false,
+						})
+					).status,
+					200,
+				);
 				assert.equal(
 					(await desktopRequest({ op: "sessions.get", sessionId })).status,
 					200,
@@ -891,12 +981,40 @@ test(
 					});
 				});
 				dispose();
-				const query = inlineUi ? { inline_ui: "1" } : {};
+				const query = {
+					...(inlineUi ? { inline_ui: "1" } : {}),
+					...(inlineUi && providerLogin
+						? { inline_ui_provider_login: "1" }
+						: {}),
+				};
+				const optedOutQuery = inlineUi ? { inline_ui: "1" } : {};
 				assert.deepEqual(requests.splice(0), [
 					{ path: basePath, query, method: "GET", json: undefined },
 					{
 						path: `${basePath}/history`,
 						query: { ...query, limit: "100" },
+						method: "GET",
+						json: undefined,
+					},
+					{
+						path: `${basePath}/history/span`,
+						query: {
+							...query,
+							from_id: "entry-a",
+							to_id: "entry-b",
+							limit: "400",
+							max_bytes: "1572864",
+							entry_ts: "1",
+							journal_order: "1",
+							supplements: "1",
+							diff_bindings: "1",
+						},
+						method: "GET",
+						json: undefined,
+					},
+					{
+						path: basePath,
+						query: optedOutQuery,
 						method: "GET",
 						json: undefined,
 					},

@@ -33,6 +33,7 @@ import type { BackendSettings } from "@shared/api/local-operator/desktop-api";
 import {
 	desktopFeatureEnabled,
 	desktopFeatureState,
+	desktopInlineUiProviderLoginEnabled,
 	desktopKeys,
 	useDesktopCapabilities,
 } from "@shared/api/local-operator/desktop-hooks";
@@ -574,6 +575,10 @@ function SessionPanel({
 	 * the subscription would already have gone out.
 	 */
 	const panelCapabilities = useDesktopCapabilities();
+	const inlineUi = desktopFeatureEnabled(panelCapabilities.data, "inline_ui");
+	const providerLoginEnabled = desktopInlineUiProviderLoginEnabled(
+		panelCapabilities.data,
+	);
 	const transcriptDisplayMode = useUiPreferencesStore(
 		(state) => state.transcriptDisplayMode,
 	);
@@ -617,7 +622,7 @@ function SessionPanel({
 			),
 			displayMode: parseTranscriptDisplayMode(transcriptDisplayMode),
 			hideCrossSession: crossSessionVisibility !== "visible",
-			inlineUi: desktopFeatureEnabled(panelCapabilities.data, "inline_ui"),
+			inlineUi,
 			journalOrder: desktopFeatureEnabled(
 				panelCapabilities.data,
 				"journal_order",
@@ -6224,6 +6229,7 @@ function SessionPanel({
 					pulses={canonical.subagentPulses}
 					paneLayoutRef={paneLayoutRef}
 					canonical={canonicalProp}
+					providerLoginEnabled={providerLoginEnabled}
 				/>
 			</div>
 			<PickerOutlet context={picker} />

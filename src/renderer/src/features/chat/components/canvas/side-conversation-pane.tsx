@@ -5,6 +5,7 @@ import {
 } from "@shared/api/local-operator/desktop-api";
 import {
 	desktopFeatureEnabled,
+	desktopInlineUiProviderLoginEnabled,
 	desktopKeys,
 	streamCapabilityFlags,
 	useDesktopCapabilities,
@@ -339,6 +340,9 @@ function SideSession({
 	const { sessionId } = tab;
 	const navigate = useNavigate();
 	const capabilities = useDesktopCapabilities();
+	const providerLoginEnabled = desktopInlineUiProviderLoginEnabled(
+		capabilities.data,
+	);
 	const displayMode = useUiPreferencesStore((s) => s.transcriptDisplayMode);
 	const visibility = useCrossSessionVisibility();
 	// A canvas is a reader of the child, never another ChatPage. In
@@ -604,6 +608,7 @@ function SideSession({
 			) : (
 				<div className="flex min-h-0 flex-1 flex-col overflow-hidden">
 					<CanonicalTranscript
+						providerLoginEnabled={providerLoginEnabled}
 						frontend={view.frontend}
 						conversationId={sessionId}
 						transcript={transcript}

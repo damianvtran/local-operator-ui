@@ -132,7 +132,27 @@ test("provider adapter is absent by default and independently gated by ambient c
 		),
 	);
 	assert.ok(enabled.includes('data-provider-adapter="synthetic-provider"'));
-	assert.equal(globalThis.__providerAuthCalls, 0);
+	const negotiatedReplay = renderToStaticMarkup(
+		h(
+			m.InlineUiProvider,
+			{ providerLoginEnabled: true },
+			h(m.InlineUiHost, { value }),
+		),
+	);
+	assert.equal(negotiatedReplay, enabled);
+	const revoked = renderToStaticMarkup(
+		h(
+			m.InlineUiProvider,
+			{ providerLoginEnabled: false },
+			h(m.InlineUiHost, { value }),
+		),
+	);
+	assert.equal(revoked, "");
+	assert.equal(
+		globalThis.__providerAuthCalls,
+		0,
+		"negotiation, render, and replay never resolve a provider or start auth",
+	);
 });
 
 test("unknown targets render only localized non-auth Settings fallbacks", () => {
@@ -160,7 +180,7 @@ test("unknown targets render only localized non-auth Settings fallbacks", () => 
 	assert.equal(globalThis.__providerAuthCalls, 0);
 });
 
-test("gate replay and remount cause zero controller calls before an explicit press", async () => {
+test("negotiated gate replay and remount cause zero auth calls before a press", async () => {
 	const mount = async () => {
 		const host = document.createElement("div");
 		document.body.append(host);
