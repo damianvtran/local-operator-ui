@@ -4925,6 +4925,7 @@ app
 			resume: () => qwenVoice.resume(),
 			setMuted: (muted) => qwenVoice.setMuted(muted),
 			setVolume: (percent) => byokPagePort.setVolume(percent),
+			cancelPlayback: () => qwenVoice.cancelPlayback(),
 		});
 
 		// Both app documents may read recording state; only the main window's

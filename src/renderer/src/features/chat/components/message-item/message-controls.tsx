@@ -31,10 +31,10 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
 
 import {
 	SpeakButton,
+	useSpeakBinding,
 	useSpeakControl,
 } from "@shared/components/common/speak-control";
 import { Button, Tooltip } from "@shared/components/ui";
-import { useSpeechBindingFor } from "@shared/lib/speech-target";
 import { cn } from "@shared/lib/utils";
 import { messageSpeechKey, useSpeechStore } from "@shared/store/speech-store";
 import { Copy } from "lucide-react";
@@ -79,7 +79,7 @@ export const MessageControls: FC<MessageControlsProps> = ({
 	 * words has nothing to speak, and the press would be a no-op (agent review
 	 * round 1, MINOR-2).
 	 */
-	const speechBinding = useSpeechBindingFor(agentId ?? null);
+	const speechBinding = useSpeakBinding(agentId ?? null);
 	const speechControl = useSpeakControl({
 		key: messageSpeechKey(messageId),
 		getText: () => content ?? null,

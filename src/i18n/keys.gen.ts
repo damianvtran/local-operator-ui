@@ -9375,6 +9375,9 @@ export type MessageParams = {
 	"ui.chat.voice.idle_caption": undefined;
 	"ui.chat.voice.interrupted_at": { time: string };
 	"ui.chat.voice.interrupted_caption": { time: string };
+	"ui.chat.voice.live_done": undefined;
+	"ui.chat.voice.live_playing": undefined;
+	"ui.chat.voice.live_stopped": undefined;
 	"ui.chat.voice.marker": undefined;
 	"ui.chat.voice.mic_blocked": undefined;
 	"ui.chat.voice.mic_blocked_caption": undefined;
@@ -9400,6 +9403,7 @@ export type MessageParams = {
 	"ui.chat.voice.phase_unheard": undefined;
 	"ui.chat.voice.phase_working": undefined;
 	"ui.chat.voice.play": undefined;
+	"ui.chat.voice.play_summary_aria": undefined;
 	"ui.chat.voice.provider_unset": undefined;
 	"ui.chat.voice.queue_progress": { n: string; m: string };
 	"ui.chat.voice.replay": undefined;
@@ -9409,23 +9413,30 @@ export type MessageParams = {
 	"ui.chat.voice.retry": undefined;
 	"ui.chat.voice.said_label": undefined;
 	"ui.chat.voice.set_up_provider": undefined;
+	"ui.chat.voice.setup_speech_link": undefined;
 	"ui.chat.voice.silenced_caption": undefined;
+	"ui.chat.voice.speak_whole_reply": undefined;
 	"ui.chat.voice.spoken_part_note": undefined;
 	"ui.chat.voice.spoken_reply_note": undefined;
 	"ui.chat.voice.start_rig": undefined;
 	"ui.chat.voice.starting_caption": undefined;
+	"ui.chat.voice.stop_summary_aria": undefined;
 	"ui.chat.voice.stream_lost": undefined;
 	"ui.chat.voice.stream_reconnect": undefined;
 	"ui.chat.voice.strip_pause": undefined;
 	"ui.chat.voice.strip_resume": undefined;
 	"ui.chat.voice.summary_cut": undefined;
+	"ui.chat.voice.summary_error": undefined;
 	"ui.chat.voice.summary_label": undefined;
+	"ui.chat.voice.summary_loading": undefined;
 	"ui.chat.voice.summary_muted": undefined;
 	"ui.chat.voice.summary_not_played": undefined;
 	"ui.chat.voice.summary_queued": { n: string; m: string };
 	"ui.chat.voice.summary_speaking": undefined;
 	"ui.chat.voice.summary_static": undefined;
+	"ui.chat.voice.summary_stop": undefined;
 	"ui.chat.voice.summary_stopped": undefined;
+	"ui.chat.voice.summary_try_again": undefined;
 	"ui.chat.voice.summary_upcoming": undefined;
 	"ui.chat.voice.switched_from": { title: string };
 	"ui.chat.voice.switched_from_untitled": undefined;
@@ -10042,6 +10053,7 @@ export type MessageParams = {
 	"ui.common.speech.control.recording_offline": undefined;
 	"ui.common.speech.control.recording_sign_in": undefined;
 	"ui.common.speech.control.recording_unknown": undefined;
+	"ui.common.speech.control.speaking_elevenlabs_not_ready": undefined;
 	"ui.common.speech.control.speaking_offline": undefined;
 	"ui.common.speech.control.speaking_sign_in": undefined;
 	"ui.common.speech.control.speaking_unknown": undefined;
@@ -15719,8 +15731,18 @@ export type MessageParams = {
 	"ui.teamBridge.alerts.claim.unreported": undefined;
 	"ui.teamBridge.alerts.details_hide": undefined;
 	"ui.teamBridge.alerts.details_show_all": { count: number };
+	"ui.teamBridge.alerts.details_show_all_with_visuals": {
+		labels: number;
+		visuals: number;
+	};
 	"ui.teamBridge.alerts.details_show_body": undefined;
+	"ui.teamBridge.alerts.details_show_body_and_visuals": { count: number };
 	"ui.teamBridge.alerts.details_show_labels": { count: number };
+	"ui.teamBridge.alerts.details_show_labels_and_visuals": {
+		labels: number;
+		visuals: number;
+	};
+	"ui.teamBridge.alerts.details_show_visuals": { count: number };
 	"ui.teamBridge.alerts.fingerprint_title": { id: string };
 	"ui.teamBridge.alerts.fire_count": { count: number };
 	"ui.teamBridge.alerts.group_count": { total: number; resolved: number };
@@ -15748,6 +15770,51 @@ export type MessageParams = {
 	"ui.teamBridge.alerts.severity_unknown": undefined;
 	"ui.teamBridge.alerts.status": { status: string };
 	"ui.teamBridge.alerts.test_badge": undefined;
+	"ui.teamBridge.alerts.visual.breach_margin_over": {
+		margin: string;
+		threshold: string;
+	};
+	"ui.teamBridge.alerts.visual.breach_margin_under": {
+		margin: string;
+		threshold: string;
+	};
+	"ui.teamBridge.alerts.visual.breach_status": { level: string };
+	"ui.teamBridge.alerts.visual.current_label": undefined;
+	"ui.teamBridge.alerts.visual.extra_visuals_heading": { count: number };
+	"ui.teamBridge.alerts.visual.figure_bar": { title: string; count: number };
+	"ui.teamBridge.alerts.visual.figure_metrics": {
+		title: string;
+		count: number;
+	};
+	"ui.teamBridge.alerts.visual.figure_threshold_gauge": {
+		title: string;
+		current: string;
+		thresholds: string;
+	};
+	"ui.teamBridge.alerts.visual.figure_threshold_rule": {
+		title: string;
+		thresholds: string;
+	};
+	"ui.teamBridge.alerts.visual.figure_timeseries": {
+		title: string;
+		points: number;
+		latest: string;
+	};
+	"ui.teamBridge.alerts.visual.figure_timeseries_summary": {
+		title: string;
+		points: number;
+	};
+	"ui.teamBridge.alerts.visual.item_column": undefined;
+	"ui.teamBridge.alerts.visual.showing_top": { shown: number; total: number };
+	"ui.teamBridge.alerts.visual.threshold_off_scale": {
+		direction: string;
+		label: string;
+	};
+	"ui.teamBridge.alerts.visual.threshold_short": { level: string };
+	"ui.teamBridge.alerts.visual.threshold_tag": { level: string; value: string };
+	"ui.teamBridge.alerts.visual.time_column": undefined;
+	"ui.teamBridge.alerts.visual.value_column": undefined;
+	"ui.teamBridge.alerts.visual.window_caption": { window: string };
 	"ui.teamBridge.approvals.approve": undefined;
 	"ui.teamBridge.approvals.approve_locked": undefined;
 	"ui.teamBridge.approvals.approve_selected": undefined;

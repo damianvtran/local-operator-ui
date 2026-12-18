@@ -561,6 +561,230 @@ export const teamBridgeAlertClaimSummarySchema = z.object({
 export type TeamBridgeAlertClaimSummary = z.infer<
 	typeof teamBridgeAlertClaimSummarySchema
 >;
+
+/*
+ * STRUCTURED ALERT & INTEGRATION VISUALS (Phase 2 Unified Spec §2.1–§2.2).
+ *
+ * Four closed v1 kinds (`timeseries`, `threshold`, `bar`, `metrics`) on
+ * `alert_meta.visuals`, designed alert-agnostically so Phase 2b can mount the
+ * same schema on plain integration messages.
+ *
+ * FAIL SOFT PER ELEMENT. Future kinds or malformed items degrade to `null` via
+ * `.nullable().catch(null)` and are filtered out without dropping sibling
+ * visuals, the alert card, or the conversation page. UTF-16 string caps are
+ * >= 2x the Go server's rune caps so astral characters never trip client-side.
+ */
+const visualFiniteNumber = z
+	.number()
+	.finite()
+	.min(-Number.MAX_SAFE_INTEGER)
+	.max(Number.MAX_SAFE_INTEGER);
+const VISUAL_RFC3339_RE =
+	/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+export const teamBridgeVisualToneSchema = z.enum([
+	"default",
+	"danger",
+	"warning",
+	"info",
+	"success",
+]);
+export type TeamBridgeVisualTone = z.infer<typeof teamBridgeVisualToneSchema>;
+
+export const teamBridgeVisualThresholdLevelSchema = z.enum([
+	"info",
+	"warning",
+	"critical",
+]);
+export const teamBridgeVisualOperatorSchema = z.enum([
+	">",
+	">=",
+	"<",
+	"<=",
+	"==",
+	"!=",
+]);
+export const teamBridgeVisualBreachedLevelSchema = z.enum([
+	"ok",
+	"warning",
+	"critical",
+]);
+
+export const teamBridgeVisualThresholdSchema = z
+	.object({
+		level: teamBridgeVisualThresholdLevelSchema,
+		value: visualFiniteNumber,
+		operator: teamBridgeVisualOperatorSchema.optional(),
+		label: z.string().max(64).optional().catch(undefined),
+	})
+	.passthrough();
+export type TeamBridgeVisualThreshold = z.infer<
+	typeof teamBridgeVisualThresholdSchema
+>;
+
+export const teamBridgeVisualSeriesSchema = z
+	.object({
+		label: z.string().max(96),
+		values: z.array(visualFiniteNumber.nullable()).min(2).max(120),
+		tone: teamBridgeVisualToneSchema.optional().catch(undefined),
+	})
+	.passthrough();
+export type TeamBridgeVisualSeries = z.infer<
+	typeof teamBridgeVisualSeriesSchema
+>;
+
+export const teamBridgeVisualBarItemSchema = z
+	.object({
+		label: z.string().min(1).max(96),
+		value: visualFiniteNumber,
+		tone: teamBridgeVisualToneSchema.optional().catch(undefined),
+	})
+	.passthrough();
+export type TeamBridgeVisualBarItem = z.infer<
+	typeof teamBridgeVisualBarItemSchema
+>;
+
+export const teamBridgeVisualStatItemSchema = z
+	.object({
+		label: z.string().min(1).max(96),
+		value: visualFiniteNumber,
+		unit: z.string().max(48).optional().catch(undefined),
+		delta: visualFiniteNumber.optional(),
+		delta_label: z.string().max(64).optional().catch(undefined),
+		tone: teamBridgeVisualToneSchema.optional().catch(undefined),
+	})
+	.passthrough();
+export type TeamBridgeVisualStatItem = z.infer<
+	typeof teamBridgeVisualStatItemSchema
+>;
+
+const visualCommonFields = {
+	title: z.string().min(1).max(240),
+	subtitle: z.string().max(240).optional().catch(undefined),
+	unit: z.string().max(48).optional().catch(undefined),
+	window: z.string().max(64).optional().catch(undefined),
+	metric: z.string().max(192).optional().catch(undefined),
+};
+
+const teamBridgeVisualTimeseriesSchema = z
+	.object({
+		kind: z.literal("timeseries"),
+		...visualCommonFields,
+		timestamps: z.array(z.string().min(1).max(40)).min(2).max(120).optional(),
+		labels: z.array(z.string().min(1).max(48)).min(2).max(64).optional(),
+		series: z.array(teamBridgeVisualSeriesSchema).min(1).max(6),
+		sparse: z.boolean().optional().catch(undefined),
+		thresholds: z.array(teamBridgeVisualThresholdSchema).max(6).optional(),
+		current_value: visualFiniteNumber.optional(),
+		breached_level: teamBridgeVisualBreachedLevelSchema
+			.optional()
+			.catch(undefined),
+		min: visualFiniteNumber.optional(),
+		max: visualFiniteNumber.optional(),
+	})
+	.passthrough();
+
+const teamBridgeVisualThresholdKindSchema = z
+	.object({
+		kind: z.literal("threshold"),
+		...visualCommonFields,
+		thresholds: z.array(teamBridgeVisualThresholdSchema).min(1).max(6),
+		current_value: visualFiniteNumber.optional(),
+		breached_level: teamBridgeVisualBreachedLevelSchema
+			.optional()
+			.catch(undefined),
+		min: visualFiniteNumber.optional(),
+		max: visualFiniteNumber.optional(),
+	})
+	.passthrough();
+
+const teamBridgeVisualBarSchema = z
+	.object({
+		kind: z.literal("bar"),
+		...visualCommonFields,
+		items: z.array(teamBridgeVisualBarItemSchema).min(1).max(24),
+		orientation: z.enum(["horizontal", "vertical"]).optional().catch(undefined),
+		palette: z.enum(["semantic", "categorical"]).optional().catch(undefined),
+		thresholds: z.array(teamBridgeVisualThresholdSchema).max(6).optional(),
+		min: visualFiniteNumber.optional(),
+		max: visualFiniteNumber.optional(),
+	})
+	.passthrough();
+
+const teamBridgeVisualMetricsSchema = z
+	.object({
+		kind: z.literal("metrics"),
+		...visualCommonFields,
+		stats: z.array(teamBridgeVisualStatItemSchema).min(1).max(8),
+	})
+	.passthrough();
+
+const teamBridgeVisualUnionSchema = z.discriminatedUnion("kind", [
+	teamBridgeVisualTimeseriesSchema,
+	teamBridgeVisualThresholdKindSchema,
+	teamBridgeVisualBarSchema,
+	teamBridgeVisualMetricsSchema,
+]);
+export type TeamBridgeVisual = z.infer<typeof teamBridgeVisualUnionSchema>;
+
+/**
+ * Explicit `z.ZodType` annotation keeps downstream message/page schemas compact
+ * for TypeScript declaration serialization (avoids TS7056).
+ */
+export const teamBridgeVisualSchema: z.ZodType<
+	TeamBridgeVisual,
+	z.ZodTypeDef,
+	unknown
+> = teamBridgeVisualUnionSchema.refine((visual) => {
+	if (
+		"min" in visual &&
+		"max" in visual &&
+		typeof visual.min === "number" &&
+		typeof visual.max === "number" &&
+		visual.min >= visual.max
+	) {
+		return false;
+	}
+	if (visual.kind === "timeseries") {
+		const hasTimestamps = visual.timestamps !== undefined;
+		const hasLabels = visual.labels !== undefined;
+		if (hasTimestamps === hasLabels) return false;
+		if (visual.timestamps) {
+			let prev = Number.NEGATIVE_INFINITY;
+			for (const rawTs of visual.timestamps) {
+				if (!VISUAL_RFC3339_RE.test(rawTs)) return false;
+				const ms = Date.parse(rawTs);
+				if (Number.isNaN(ms) || ms < prev) return false;
+				prev = ms;
+			}
+		}
+		const xLen = (visual.timestamps ?? visual.labels)?.length ?? 0;
+		if (xLen < 2) return false;
+		for (const s of visual.series) {
+			if (s.values.length !== xLen) return false;
+			let validPoints = 0;
+			for (const point of s.values) {
+				if (point !== null) validPoints += 1;
+			}
+			if (validPoints < 2) return false;
+		}
+	}
+	return true;
+});
+
+const alertVisualsSchema: z.ZodType<
+	TeamBridgeVisual[] | undefined,
+	z.ZodTypeDef,
+	unknown
+> = z
+	.array(teamBridgeVisualSchema.nullable().catch(null))
+	.max(16)
+	.transform((items) =>
+		items.filter((item): item is TeamBridgeVisual => item !== null).slice(0, 4),
+	)
+	.optional()
+	.catch(undefined);
+
 export const teamBridgeAlertMetaSchema = z
 	.object({
 		incident_key: alertString,
@@ -608,6 +832,7 @@ export const teamBridgeAlertMetaSchema = z
 			.max(16)
 			.optional()
 			.catch(undefined),
+		visuals: alertVisualsSchema,
 		claim_summary: teamBridgeAlertClaimSummarySchema
 			.optional()
 			.catch(undefined),

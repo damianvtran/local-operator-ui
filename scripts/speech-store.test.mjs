@@ -123,6 +123,7 @@ const bundle = await build({
 		contents:
 			'export * from "./src/renderer/src/shared/store/speech-store";\n' +
 			'export * from "./src/renderer/src/shared/store/audio-engine-store";\n' +
+			'export { silenceSpeechForVoice, speechSummaryPlayed, noteSummarySpeechKey } from "./src/renderer/src/shared/lib/voice-speech-link";\n' +
 			'export { speechFailureFallbackCopy, speechPlaybackCopy } from "./src/renderer/src/shared/lib/speech-errors";',
 		resolveDir: process.cwd(),
 	},
@@ -207,6 +208,7 @@ const reset = () => {
 		audioElement: null,
 		currentUrl: null,
 		generation: 0,
+		keyOutcomes: {},
 	});
 	// The engine is stopped too, so each test starts from idle: the element
 	// survives (it is the module's ONE element) but holds no source and no
@@ -525,6 +527,12 @@ test("a playback failure raises the error toast through the same channel (C1)", 
 			"a fetched-then-unplayable press must not look like nothing happened",
 		);
 		assert.equal(state().playingKey, null, "and the slot is released");
+		// A card's own Play reads "Couldn't play the summary" + Try again from this.
+		assert.equal(
+			state().keyOutcomes["msg:e"],
+			"error",
+			"and the key records the failure, as a failed fetch does",
+		);
 	})();
 });
 
@@ -715,4 +723,69 @@ test("a playSpeech miss fails through the store's own disclosure", () => {
 process.on("exit", () => {
 	URL.createObjectURL = realCreate;
 	URL.revokeObjectURL = realRevoke;
+});
+
+/* ------------------------- the voice seam (design D6) ------------------------ */
+
+test("voice taking the floor silences the speech player and marks that card 'stopped'", () => {
+	reset();
+	return (async () => {
+		await state().speak("sel:conv-1:aaaa1111", async () => new Blob(["a"]));
+		assert.equal(state().playingKey, "sel:conv-1:aaaa1111");
+		mod.silenceSpeechForVoice();
+		assert.equal(state().playingKey, null, "the audio stopped");
+		assert.equal(live().paused, true);
+		assert.equal(state().keyOutcomes["sel:conv-1:aaaa1111"], "stopped");
+		// Nothing playing or loading: a no-op, no outcome is invented.
+		const before = { ...state().keyOutcomes };
+		mod.silenceSpeechForVoice();
+		assert.deepEqual(state().keyOutcomes, before);
+	})();
+});
+
+test("voice taking the floor abandons a fetch in flight: it never starts playing", () => {
+	reset();
+	return (async () => {
+		let release;
+		const pending = state().speak(
+			"sel:conv-1:bbbb2222",
+			() =>
+				new Promise((resolve) => {
+					release = resolve;
+				}),
+		);
+		assert.equal(state().loadingKey, "sel:conv-1:bbbb2222");
+		mod.silenceSpeechForVoice();
+		assert.equal(state().loadingKey, null);
+		release(new Blob(["late"]));
+		await pending;
+		assert.equal(state().playingKey, null, "the late response stays silent");
+		// Nothing was heard, so there is nothing to call "stopped early": the card
+		// falls back to its idle Play instead of "Spoken aloud".
+		assert.equal(state().keyOutcomes["sel:conv-1:bbbb2222"], undefined);
+	})();
+});
+
+test("the voice queue's dedupe: a message is 'played' while loading, while playing and once finished - not when stopped, errored or unknown", () => {
+	reset();
+	return (async () => {
+		mod.noteSummarySpeechKey("m-1", "sel:conv-1:cccc3333");
+		assert.equal(mod.speechSummaryPlayed("m-1"), false, "never pressed");
+		assert.equal(mod.speechSummaryPlayed("m-unknown"), false);
+		await state().speak("sel:conv-1:cccc3333", async () => new Blob(["c"]));
+		assert.equal(mod.speechSummaryPlayed("m-1"), true, "playing");
+		store.setState({
+			playingKey: null,
+			keyOutcomes: { "sel:conv-1:cccc3333": "finished" },
+		});
+		assert.equal(mod.speechSummaryPlayed("m-1"), true, "finished");
+		store.setState({ keyOutcomes: { "sel:conv-1:cccc3333": "stopped" } });
+		assert.equal(
+			mod.speechSummaryPlayed("m-1"),
+			false,
+			"stopped early: the voice may still read it",
+		);
+		store.setState({ keyOutcomes: { "sel:conv-1:cccc3333": "error" } });
+		assert.equal(mod.speechSummaryPlayed("m-1"), false, "errored");
+	})();
 });

@@ -108,5 +108,16 @@
 	"ui.chat.voice.controls_volume_valuetext": "Volume : {percent} pour cent",
 	"ui.chat.voice.controls_volume_hint": "Appliqué immédiatement. Mémorisé sur cet ordinateur.",
 	"ui.chat.voice.controls_more": "Plus de paramètres vocaux",
-	"ui.chat.voice.controls_reset": "Réinitialiser"
+	"ui.chat.voice.controls_reset": "Réinitialiser",
+	"ui.chat.voice.summary_loading": "Préparation de l’audio…",
+	"ui.chat.voice.summary_error": "Impossible de lire le résumé",
+	"ui.chat.voice.play_summary_aria": "Lire le résumé oral",
+	"ui.chat.voice.stop_summary_aria": "Arrêter le résumé oral",
+	"ui.chat.voice.setup_speech_link": "Configurer la voix de l’assistant",
+	"ui.chat.voice.speak_whole_reply": "Lire toute la réponse à voix haute",
+	"ui.chat.voice.live_playing": "Lecture du résumé",
+	"ui.chat.voice.live_done": "Résumé terminé",
+	"ui.chat.voice.live_stopped": "Arrêté",
+	"ui.chat.voice.summary_try_again": "Réessayer",
+	"ui.chat.voice.summary_stop": "Arrêter"
 }

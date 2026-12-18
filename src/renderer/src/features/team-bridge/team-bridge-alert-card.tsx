@@ -23,6 +23,7 @@ import {
 	type AlertTextRun,
 	parseAlertTextRuns,
 } from "./team-bridge-alert-parser";
+import { TeamBridgeVisualList } from "./team-bridge-visual";
 
 /**
  * What the PAGE lends every alert card in a conversation: the two actions a
@@ -268,24 +269,49 @@ export const TeamBridgeAlertCard: FC<TeamBridgeAlertCardProps> = ({
 				locationParts.length > 0),
 	);
 
+	const inlineVisuals =
+		root && !root.bodyWithheld ? root.visuals.slice(0, 2) : [];
+	const foldedVisuals =
+		root && !root.bodyWithheld ? root.visuals.slice(2, 4) : [];
+
 	const hasExpandableDetails = Boolean(
 		root &&
 			!root.bodyWithheld &&
-			(root.hasHiddenBody || root.labels.length > 0),
+			(root.hasHiddenBody ||
+				root.labels.length > 0 ||
+				foldedVisuals.length > 0),
 	);
 	const disclosureLabel = !root
 		? null
 		: expanded
 			? t("ui.teamBridge.alerts.details_hide")
-			: root.hasHiddenBody && root.labels.length > 0
-				? t("ui.teamBridge.alerts.details_show_all", {
-						count: root.labels.length,
-					})
-				: root.labels.length > 0
-					? t("ui.teamBridge.alerts.details_show_labels", {
+			: foldedVisuals.length > 0
+				? root.hasHiddenBody && root.labels.length > 0
+					? t("ui.teamBridge.alerts.details_show_all_with_visuals", {
+							labels: root.labels.length,
+							visuals: foldedVisuals.length,
+						})
+					: root.hasHiddenBody
+						? t("ui.teamBridge.alerts.details_show_body_and_visuals", {
+								count: foldedVisuals.length,
+							})
+						: root.labels.length > 0
+							? t("ui.teamBridge.alerts.details_show_labels_and_visuals", {
+									labels: root.labels.length,
+									visuals: foldedVisuals.length,
+								})
+							: t("ui.teamBridge.alerts.details_show_visuals", {
+									count: foldedVisuals.length,
+								})
+				: root.hasHiddenBody && root.labels.length > 0
+					? t("ui.teamBridge.alerts.details_show_all", {
 							count: root.labels.length,
 						})
-					: t("ui.teamBridge.alerts.details_show_body");
+					: root.labels.length > 0
+						? t("ui.teamBridge.alerts.details_show_labels", {
+								count: root.labels.length,
+							})
+						: t("ui.teamBridge.alerts.details_show_body");
 
 	const headlineRuns =
 		root && !root.bodyWithheld && root.headline
@@ -301,7 +327,10 @@ export const TeamBridgeAlertCard: FC<TeamBridgeAlertCardProps> = ({
 			root.fullSummaryRuns.length > 0,
 	);
 	const showConciseSummary = Boolean(
-		root && root.conciseSummaryRuns.length > 0 && !showingFullBodyInWell,
+		root &&
+			root.conciseSummaryRuns.length > 0 &&
+			!showingFullBodyInWell &&
+			!root.suppressRedundantSummary,
 	);
 
 	return (
@@ -320,7 +349,7 @@ export const TeamBridgeAlertCard: FC<TeamBridgeAlertCardProps> = ({
 				data-alert-rail={tone}
 				className={cn("w-[3px] shrink-0", RAIL[tone])}
 			/>
-			<div className="flex min-w-0 flex-1 flex-col gap-2 px-3 py-2.5">
+			<div className="@container/alert-card flex min-w-0 flex-1 flex-col gap-2 px-3 py-2.5">
 				{/* Zone 1: Triage Status Bar */}
 				<div
 					data-alert-line="A"
@@ -490,6 +519,20 @@ export const TeamBridgeAlertCard: FC<TeamBridgeAlertCardProps> = ({
 					</div>
 				)}
 
+				{/* Zone 3.5: Structured / Extracted Visuals (max 2 inline on bg-surface) */}
+				{root && inlineVisuals.length > 0 && (
+					<div
+						data-alert-zone="visuals"
+						className="mt-1 min-w-0 border-hairline border-t pt-3 pb-1"
+					>
+						<TeamBridgeVisualList
+							visuals={inlineVisuals}
+							status={status}
+							locale={locale}
+						/>
+					</div>
+				)}
+
 				{/* Zone 4: Progressive Disclosure Bar & Expandable Inline Well */}
 				{root && (hasExpandableDetails || root.fingerprint) && (
 					<div className="flex min-w-0 flex-col gap-2">
@@ -562,13 +605,30 @@ export const TeamBridgeAlertCard: FC<TeamBridgeAlertCardProps> = ({
 										/>
 									</div>
 								)}
+								{foldedVisuals.length > 0 && (
+									<section
+										aria-label={t(
+											"ui.teamBridge.alerts.visual.extra_visuals_heading",
+											{ count: foldedVisuals.length },
+										)}
+										data-alert-folded-visuals=""
+										className="min-w-0 rounded-sm border border-hairline bg-surface p-2.5"
+									>
+										<TeamBridgeVisualList
+											visuals={foldedVisuals}
+											status={status}
+											locale={locale}
+										/>
+									</section>
+								)}
 								{(root.labels.length > 0 || root.fingerprint) && (
 									<dl
 										data-alert-labels-grid=""
 										className={cn(
 											"grid min-w-0 grid-cols-1 items-baseline gap-x-3 gap-y-0.5 font-mono text-mono-sm [&>dt:not(:first-child)]:mt-1.5 @[24rem]:grid-cols-[auto_minmax(0,1fr)] @[24rem]:gap-y-1 @[24rem]:[&>dt:not(:first-child)]:mt-0",
-											root.hasHiddenBody &&
-												root.fullSummaryRuns.length > 0 &&
+											((root.hasHiddenBody &&
+												root.fullSummaryRuns.length > 0) ||
+												foldedVisuals.length > 0) &&
 												"border-hairline border-t pt-2",
 										)}
 									>

@@ -9,6 +9,7 @@
 	"ui.common.speech.control.recording_unknown": "No se pudo comprobar tu inicio de sesión de Radient, así que la grabación no está disponible por ahora",
 	"ui.common.speech.control.recording_offline": "La grabación no está disponible mientras Local Operator está sin conexión",
 	"ui.common.speech.control.speaking_sign_in": "Inicia sesión en Radient en Ajustes para activar la lectura en voz alta",
+	"ui.common.speech.control.speaking_elevenlabs_not_ready": "Configura tu clave de ElevenLabs en Ajustes para activar la lectura en voz alta",
 	"ui.common.speech.control.speaking_unknown": "No se pudo comprobar tu inicio de sesión de Radient, así que la lectura en voz alta no está disponible por ahora",
 	"ui.common.speech.control.speaking_offline": "La lectura en voz alta no está disponible mientras Local Operator está sin conexión",
 	"ui.common.speech.settings.checking": "Comprobando si este equipo puede reproducir texto en voz alta…",

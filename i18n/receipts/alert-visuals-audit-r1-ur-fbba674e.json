@@ -1,0 +1,56 @@
+{
+	"auditor": "i18n-auditor",
+	"model": "google/gemini",
+	"instance": "alert-visuals-audit-r1-ur-fbba674e",
+	"locale": "ur",
+	"namespace": "ui.teamBridge.alerts",
+	"date": "2026-12-18",
+	"base_head": "b7deaf698f9ace94f561b57bdad85786322599a8",
+	"head": "435db45b3b08ce9ef373558d76a32258580aa948",
+	"status": "passed",
+	"sha256": {
+		"ur": "77988e05270a5d4b7b64dfd827d4241a576094297e574c231e162d7c57df8f59",
+		"en": "01f68f08382122d042345a1d4677f70a8590f080632cb4b79edabe5bd38e9c1b"
+	},
+	"context_sha256": "fee06fcd42b7bd85914932fe21a000508d379e445f9e873c976943479181b4a7",
+	"references": {
+		"repo": "local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary": "i18n/glossary.md",
+		"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+		"style_guide": "i18n/style-guides/ur.md",
+		"style_guide_sha256": "c0eecf7f7b5e89956b7de9ab7a9eb647ff1a7ef701ccf2a7f0264d5eea15ca60"
+	},
+	"scope": "Wave 1 independent audit of all 23 new Phase 2 alert visuals keys in ur/ui.teamBridge.alerts.json (b7deaf698f..435db45b3b); verified all 40 prior keys untouched.",
+	"audited_keys": [
+		"ui.teamBridge.alerts.details_show_all_with_visuals",
+		"ui.teamBridge.alerts.details_show_labels_and_visuals",
+		"ui.teamBridge.alerts.details_show_body_and_visuals",
+		"ui.teamBridge.alerts.details_show_visuals",
+		"ui.teamBridge.alerts.visual.threshold_short",
+		"ui.teamBridge.alerts.visual.threshold_tag",
+		"ui.teamBridge.alerts.visual.threshold_off_scale",
+		"ui.teamBridge.alerts.visual.breach_status",
+		"ui.teamBridge.alerts.visual.breach_margin_over",
+		"ui.teamBridge.alerts.visual.breach_margin_under",
+		"ui.teamBridge.alerts.visual.current_label",
+		"ui.teamBridge.alerts.visual.value_column",
+		"ui.teamBridge.alerts.visual.time_column",
+		"ui.teamBridge.alerts.visual.item_column",
+		"ui.teamBridge.alerts.visual.showing_top",
+		"ui.teamBridge.alerts.visual.window_caption",
+		"ui.teamBridge.alerts.visual.figure_timeseries",
+		"ui.teamBridge.alerts.visual.figure_timeseries_summary",
+		"ui.teamBridge.alerts.visual.figure_threshold_gauge",
+		"ui.teamBridge.alerts.visual.figure_threshold_rule",
+		"ui.teamBridge.alerts.visual.figure_bar",
+		"ui.teamBridge.alerts.visual.figure_metrics",
+		"ui.teamBridge.alerts.visual.extra_visuals_heading"
+	],
+	"checks": [
+		"Verified natural Urdu SOV word order, respectful imperative ('دکھائیں'), Urdu punctuation ('،' comma, zero Hindi '।'), CLDR one/other plurals, and repo term consistency ('قدر', 'آئٹم'/'آئٹمز', 'میٹرک'/'میٹرکس', 'چارٹ'/'چارٹس', 'انتباہ', 'شدید', 'حل ہو گیا').",
+		"Verified zero manual bidi control characters (U+200E/U+200F/U+202A-202E/U+2066-2069), compact threshold_short/threshold_tag fit ('شدید', 'انتباہ', 'ہدف') within 108px right gutter, and fribidi --rtl runtime probe via translate().",
+		"Verified NFC normalization, exact ICU placeholder/select parity, sample IntlMessageFormat renders, and passing generate/check-duplicates/context-parity/check-coverage/check-strings + 85/85 i18n unit tests (including bidi-isolation.test.mjs)."
+	],
+	"findings": []
+}

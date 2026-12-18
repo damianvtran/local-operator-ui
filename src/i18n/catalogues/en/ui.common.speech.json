@@ -9,6 +9,7 @@
 	"ui.common.speech.control.recording_unknown": "Your Radient sign-in could not be checked, so recording is unavailable for now",
 	"ui.common.speech.control.recording_offline": "Recording is unavailable while Local Operator is offline",
 	"ui.common.speech.control.speaking_sign_in": "Sign in to Radient in Settings to enable speaking aloud",
+	"ui.common.speech.control.speaking_elevenlabs_not_ready": "Set up your ElevenLabs key in Settings to enable speaking aloud",
 	"ui.common.speech.control.speaking_unknown": "Your Radient sign-in could not be checked, so speaking aloud is unavailable for now",
 	"ui.common.speech.control.speaking_offline": "Speaking aloud is unavailable while Local Operator is offline",
 	"ui.common.speech.settings.checking": "Checking whether this machine can speak aloud…",

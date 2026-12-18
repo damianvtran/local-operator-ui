@@ -2,6 +2,7 @@
  * Hook for updating credentials
  */
 
+import { voiceKeys } from "@features/voice/use-voice-status";
 import {
 	type CredentialListResult,
 	type CredentialUpdate,
@@ -83,6 +84,11 @@ export const useUpdateCredential = (options?: { successToasts?: boolean }) => {
 					return oldData;
 				},
 			);
+
+			// A saved ElevenLabs key is what flips `byok.ready`; the speak gate reads
+			// it from the voice status entry, which would otherwise keep the old
+			// answer for up to its stale time.
+			void queryClient.invalidateQueries({ queryKey: voiceKeys.status });
 
 			// Then do a single refetch to update any stale data
 			await queryClient.refetchQueries({

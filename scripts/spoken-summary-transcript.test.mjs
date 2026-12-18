@@ -102,6 +102,8 @@ const bundle = await build({
 			'export { applyHistoryPage, EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
 			'export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";',
 			'export { useVoiceStore } from "./src/renderer/src/features/voice/voice-store";',
+			'export { useSpeechStore, selectionSpeechKey } from "./src/renderer/src/shared/store/speech-store";',
+			'export { clipForSpeech } from "./src/renderer/src/shared/lib/speech-clip";',
 		].join("\n"),
 		resolveDir: process.cwd(),
 	},
@@ -132,6 +134,45 @@ const bundle = await build({
 		"react/jsx-runtime",
 		"@tanstack/react-query",
 	],
+	plugins: [
+		{
+			/*
+			 * THE GATE IS PINNED, NOT PROBED. The real probe reads the local server's
+			 * connectivity, the account and the capabilities negotiation, so the
+			 * reason the dimmed Play gives depended on which of those resolved first:
+			 * a runner with no server answered "offline" where a dev machine answered
+			 * "sign-in". The card's behaviour under test (one live region, the
+			 * re-announce nudge, the aria-disabled Play) is about a KNOWN reason
+			 * sentence, so the probe is the signed-out account, the way
+			 * `speech-controls.test.mjs` pins it.
+			 */
+			name: "pinned-speech-gate",
+			setup(builder) {
+				builder.onResolve(
+					{ filter: /@shared\/hooks\/use-credentials$/ },
+					() => ({
+						path: "probe",
+						namespace: "pinned-gate",
+					}),
+				);
+				builder.onResolve(
+					{ filter: /@features\/voice\/use-voice-status$/ },
+					() => ({ path: "voice-status", namespace: "pinned-gate" }),
+				);
+				builder.onLoad({ filter: /.*/, namespace: "pinned-gate" }, (args) => ({
+					loader: "js",
+					contents:
+						args.path === "probe"
+							? `export const useRadientCredentialProbe = () => ({
+									canUseRadientSpeech: false,
+									speechBlock: "sign-in",
+								});`
+							: `export const useElevenLabsSpeakReady = () => false;
+								export const useElevenLabsSpeakPinned = () => false;`,
+				}));
+			},
+		},
+	],
 });
 const bundlePath = new URL(
 	`./_spoken-summary-transcript-${process.pid}.mjs`,
@@ -143,6 +184,9 @@ const {
 	EMPTY_TRANSCRIPT,
 	CanonicalTranscript,
 	useVoiceStore,
+	useSpeechStore,
+	selectionSpeechKey,
+	clipForSpeech,
 } = await import(bundlePath.href);
 await unlink(bundlePath);
 
@@ -272,12 +316,18 @@ test("a settled reply's Spoken: paragraph is a block at the end, and the label i
 	assert.equal(block.getAttribute("data-spoken-summary"), "static");
 	assert.match(block.textContent, /Spoken summary/);
 	assert.match(block.textContent, new RegExp(SUMMARY));
-	// Voice is off here: Replay is drawn but inert, with the note.
+	// Voice is off here: the card's own Play (the speech path, no voice slot)
+	// is drawn; with no speech binding in this harness the gate reads it
+	// aria-disabled and says why instead of the lane's "Voice is off" note.
 	assert.equal(
 		block.querySelector("[data-spoken-control]").getAttribute("aria-disabled"),
 		"true",
 	);
-	assert.match(block.textContent, /Voice is off/);
+	assert.doesNotMatch(block.textContent, /Voice is off/);
+	assert.match(
+		block.textContent,
+		/Sign in to Radient in Settings to enable speaking aloud/,
+	);
 	assert.doesNotMatch(container.textContent, /Spoken: /, "no raw label");
 	assert.match(
 		container.textContent,
@@ -337,7 +387,7 @@ test("a message this window spoke from the summary reads Spoken aloud, with Repl
 	assert.ok(block.querySelector('[data-spoken-control="replay"]'));
 });
 
-test("voice off hides Replay again even for a message that was spoken", async (t) => {
+test("voice off swaps the lane's Replay for the card's own Play, even for a message that was spoken", async (t) => {
 	const list = recordsFor(`${REPLY}\n\nSpoken: ${SUMMARY}`);
 	const messageId = list.find((record) => record.kind === "assistant").id;
 	await act(async () => {
@@ -353,16 +403,13 @@ test("voice off hides Replay again even for a message that was spoken", async (t
 	const container = await mount(t, list);
 	const block = container.querySelector("[data-spoken-summary]");
 	assert.equal(block.getAttribute("data-spoken-summary"), "static");
-	// Voice off: the control stays drawn, inert, with the note that says why.
-	assert.equal(
-		block.querySelector("[data-spoken-control]").getAttribute("aria-disabled"),
-		"true",
-	);
+	// Voice off: the lane's Replay is gone; the card's own Play replaces it (it
+	// reads the summary through the speech player, never the voice slot).
 	assert.equal(
 		block
 			.querySelector("[data-spoken-control]")
 			.getAttribute("data-spoken-control"),
-		"replay",
+		"play",
 	);
 });
 
@@ -438,4 +485,182 @@ test("the block sits under a reply that ends in a code block, as the last thing"
 	assert.ok(block);
 	assert.ok(container.querySelector("pre, code"));
 	assert.doesNotMatch(container.textContent, /Spoken: /);
+});
+
+/* ------------------- the card's own Play (review remediation) ------------------ */
+
+const cardKey = () => selectionSpeechKey(SESSION, clipForSpeech(SUMMARY).text);
+const resetSpeech = async () =>
+	act(async () => {
+		useSpeechStore.setState({
+			loadingKey: null,
+			playingKey: null,
+			keyOutcomes: {},
+		});
+	});
+const press = async (el) =>
+	act(async () => {
+		el.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+	});
+
+test("M1: no backstop - a summary longer than the body above it keeps its card and its words", async (t) => {
+	const container = await mount(
+		t,
+		recordsFor(
+			`Done.\n\nSpoken: ${SUMMARY} And a second sentence that makes it longer.`,
+		),
+	);
+	const block = container.querySelector("[data-spoken-summary]");
+	assert.ok(block, "the card drew although the summary is longer than 'Done.'");
+	assert.match(block.textContent, /second sentence/);
+});
+
+test("M1: a reply that is only the Spoken: paragraph still draws its card, for a voice holder too", async (t) => {
+	const only = await mount(t, recordsFor(`Spoken: ${SUMMARY}`));
+	assert.match(
+		only.querySelector("[data-spoken-summary]").textContent,
+		/SessionStart/,
+	);
+	await voiceOn();
+	const holder = await mount(t, recordsFor(`Spoken: ${SUMMARY}`));
+	const block = holder.querySelector("[data-spoken-summary]");
+	assert.ok(block, "a holder keeps the card exactly as on main");
+	assert.match(block.textContent, /SessionStart/);
+});
+
+test("D1: while the reply streams, the voice-off card shows its words and no control", async (t) => {
+	const streaming = await mount(
+		t,
+		recordsFor(`${REPLY}\n\nSpoken: ${SUMMARY}`, true),
+	);
+	const block = streaming.querySelector("[data-spoken-summary]");
+	assert.match(block.textContent, /SessionStart/);
+	assert.equal(block.querySelector("[data-spoken-control]"), null);
+	const settled = await mount(t, recordsFor(`${REPLY}\n\nSpoken: ${SUMMARY}`));
+	assert.ok(settled.querySelector("[data-spoken-control='play']"));
+});
+
+test("D2/D7: one live region; a dimmed press re-announces the reason", async (t) => {
+	await resetSpeech();
+	const container = await mount(
+		t,
+		recordsFor(`${REPLY}\n\nSpoken: ${SUMMARY}`),
+	);
+	const block = container.querySelector("[data-spoken-summary]");
+	assert.equal(block.querySelectorAll("output").length, 1, "one live region");
+	assert.equal(
+		block.querySelector("output").className.includes("sr-only"),
+		true,
+	);
+	const live = block.querySelector("output");
+	assert.equal(live.textContent.trim(), "");
+	const play = block.querySelector("[data-spoken-control]");
+	await press(play);
+	const first = live.textContent;
+	assert.match(
+		first,
+		/^Sign in to Radient in Settings to enable speaking aloud/,
+	);
+	await press(play);
+	assert.notEqual(
+		live.textContent,
+		first,
+		"a second press changes the text so it is announced again",
+	);
+	assert.equal(live.textContent.trim(), first.trim());
+});
+
+test("D6: loading shows a spinner and 'Preparing audio'; playing pulses the icon only when motion is allowed", async (t) => {
+	await resetSpeech();
+	const container = await mount(
+		t,
+		recordsFor(`${REPLY}\n\nSpoken: ${SUMMARY}`),
+	);
+	await act(async () => useSpeechStore.setState({ loadingKey: cardKey() }));
+	const block = container.querySelector("[data-spoken-summary]");
+	assert.match(block.textContent, /Preparing audio/);
+	assert.equal(
+		block.querySelector("svg.lucide-volume-2"),
+		null,
+		"the speaker is swapped for the spinner",
+	);
+	assert.ok(block.querySelector("[data-spoken-control='stop']"));
+	await act(async () =>
+		useSpeechStore.setState({ loadingKey: null, playingKey: cardKey() }),
+	);
+	const icon = block.querySelector("svg.lucide-volume-2");
+	assert.ok(icon.getAttribute("class").includes("motion-safe:animate-pulse"));
+	assert.equal(
+		icon.getAttribute("class").includes(" animate-pulse"),
+		false,
+		"never an unguarded animation",
+	);
+	await resetSpeech();
+});
+
+test("Esc on the focused Stop stops it, and the card says stopped early", async (t) => {
+	await resetSpeech();
+	const container = await mount(
+		t,
+		recordsFor(`${REPLY}\n\nSpoken: ${SUMMARY}`),
+	);
+	await act(async () => useSpeechStore.setState({ playingKey: cardKey() }));
+	const stop = container.querySelector("[data-spoken-control='stop']");
+	await act(async () => {
+		stop.dispatchEvent(
+			new window.KeyboardEvent("keydown", {
+				key: "Escape",
+				bubbles: true,
+				cancelable: true,
+			}),
+		);
+	});
+	assert.equal(useSpeechStore.getState().playingKey, null);
+	assert.equal(useSpeechStore.getState().keyOutcomes[cardKey()], "stopped");
+	assert.match(
+		container.querySelector("[data-spoken-summary]").textContent,
+		/stopped early/,
+	);
+	// Esc on a resting control does nothing.
+	const replay = container.querySelector("[data-spoken-control='replay']");
+	await act(async () => {
+		replay.dispatchEvent(
+			new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+		);
+	});
+	assert.equal(useSpeechStore.getState().keyOutcomes[cardKey()], "stopped");
+	await resetSpeech();
+});
+
+test("a card going away takes its audio with it (no audio outliving its only Stop)", async (t) => {
+	await resetSpeech();
+	const container = await mount(
+		t,
+		recordsFor(`${REPLY}\n\nSpoken: ${SUMMARY}`),
+	);
+	await act(async () => useSpeechStore.setState({ playingKey: cardKey() }));
+	assert.ok(container.querySelector("[data-spoken-control='stop']"));
+	// Voice takes the lane: the speech-path card is replaced by the lane's card.
+	await voiceOn();
+	assert.equal(useSpeechStore.getState().playingKey, null);
+	await resetSpeech();
+});
+
+test("a failed playback reads 'Couldn't play the summary' with Try again", async (t) => {
+	await resetSpeech();
+	const container = await mount(
+		t,
+		recordsFor(`${REPLY}\n\nSpoken: ${SUMMARY}`),
+	);
+	await act(async () =>
+		useSpeechStore.setState({ keyOutcomes: { [cardKey()]: "error" } }),
+	);
+	const block = container.querySelector("[data-spoken-summary]");
+	assert.equal(block.getAttribute("data-spoken-summary"), "error");
+	assert.match(block.textContent, /Couldn't play the summary/);
+	assert.match(
+		block.querySelector("[data-spoken-control]").textContent,
+		/Try again/,
+	);
+	await resetSpeech();
 });

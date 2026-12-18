@@ -10484,6 +10484,15 @@ export type VoiceProviderStatus = {
 	provider: SpeechProvider | null;
 	/** Each provider's readiness; null when the backend sent none (an older one). */
 	providers: Record<SpeechProvider, SpeechProviderReadiness> | null;
+	/**
+	 * The person pinned ElevenLabs AND the backend says a key is stored
+	 * (`byok.ready`). This is the ONE reading that lets a speak-only surface (the
+	 * Speak buttons, the summary card's Play) run without a Radient account:
+	 * pinned voice never falls through to another provider, so a ready ElevenLabs
+	 * key is enough to be spoken to. An older backend sends no `byok`, which reads
+	 * false - "unknown" is never "ready".
+	 */
+	elevenLabsSpeakReady: boolean;
 };
 
 function readReadiness(value: unknown): SpeechProviderReadiness {
@@ -10509,6 +10518,7 @@ export function readVoiceProviderStatus(result: unknown): VoiceProviderStatus {
 	const value = result as {
 		provider?: unknown;
 		providers?: unknown;
+		byok?: unknown;
 	} | null;
 	const provider = isSpeechProvider(value?.provider) ? value.provider : null;
 	const raw = value?.providers;
@@ -10521,7 +10531,12 @@ export function readVoiceProviderStatus(result: unknown): VoiceProviderStatus {
 					),
 				}
 			: null;
-	return { provider, providers };
+	const byok = value?.byok as { ready?: unknown } | null | undefined;
+	return {
+		provider,
+		providers,
+		elevenLabsSpeakReady: provider === "elevenlabs" && byok?.ready === true,
+	};
 }
 
 export type DesktopMediaResponse =
@@ -10701,6 +10716,12 @@ export type QwenVoiceBridge = {
 	 * not persist it: the renderer owns the saved value and pushes it.
 	 */
 	setVolume: (percent: number) => Promise<void>;
+	/**
+	 * Stop the audio now playing without tearing the rig down: a speech press in
+	 * the holder's conversation is a barge-in. Optional: absent on a build that
+	 * predates it, where the press simply does not cut the voice.
+	 */
+	cancelPlayback?: () => Promise<void>;
 	onEvent: (listener: (event: QwenVoiceEvent) => void) => () => void;
 	/** The app-owned page's takes and reply failures, pushed by main. */
 	onByok: (listener: (message: QwenByokMessage) => void) => () => void;

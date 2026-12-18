@@ -258,6 +258,10 @@ test("arrival opens the core-heavy sections and nothing else", () => {
 	// `composer` joined with the busy-delivery backend slice (S1): its one row
 	// (`delivery.busy_default`) is a choice the label alone states, so the single-
 	// member section opens on its row (1 of 1 core) like `session` does.
+	// `voice` joined with the always-on spoken summary: of its two rows,
+	// `voice.summary_always` is a master switch whose label alone states it (core)
+	// and `voice.max_spoken_chars` is a tuning scalar (advanced), so the section is
+	// 1 of 2 core and still opens (at least half), as the merged registry has it.
 	assert.deepEqual(open, [
 		"approvals",
 		"composer",
@@ -265,6 +269,7 @@ test("arrival opens the core-heavy sections and nothing else", () => {
 		"model",
 		"session",
 		"session_delegated",
+		"voice",
 		"web_tools",
 	]);
 	assert.equal(opensOnArrival([]), false, "an empty section is not open");

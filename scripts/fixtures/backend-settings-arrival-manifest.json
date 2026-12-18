@@ -44,6 +44,7 @@
 		"wakes",
 		"proactive",
 		"speech",
+		"voice",
 		"team_bridge",
 		"retired",
 		"memory",
@@ -67,7 +68,8 @@
 		"session.cleanup.delegated.max_age_hours",
 		"fork.mode",
 		"web_search.enabled",
-		"web_fetch.enabled"
+		"web_fetch.enabled",
+		"voice.summary_always"
 	],
 	"openSections": [
 		"model",
@@ -75,6 +77,7 @@
 		"session",
 		"session_delegated",
 		"fork",
-		"web_tools"
+		"web_tools",
+		"voice"
 	]
 }
