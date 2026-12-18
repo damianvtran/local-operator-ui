@@ -26,7 +26,7 @@
  */
 
 import { aidaStatusKey } from "@features/aida/use-aida-target";
-import { resolveModelProviderLogin } from "@features/chat/canonical/inline-provider-login-model";
+import { resolveModelProviderLogin } from "@features/chat/canonical/inline-provider-login-census";
 import { categorizeProviderFailure } from "@shared/analytics/first-run-reasons";
 import { trackProductEvent } from "@shared/analytics/product-events";
 import { pollAuthOperation } from "@shared/api/local-operator/auth-operation";

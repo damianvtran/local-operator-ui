@@ -1,3 +1,5 @@
+import { InlineProviderLoginHostProvider } from "@features/chat/canonical/inline-provider-login-host-context";
+import { LazyInlineProviderLoginHost } from "@features/chat/canonical/inline-provider-login-host-lazy";
 import { UndoToasts } from "@features/chat/components/undo-toasts";
 import {
 	applyGlassFacts,
@@ -240,9 +242,21 @@ document.addEventListener("DOMContentLoaded", () => {
 								 * direction (see the provider's own note).
 								 */}
 								<LocaleDirectionProvider>
-									<DesktopNavigationRouter>
-										<App />
-									</DesktopNavigationRouter>
+									{/*
+									 * THE TRUSTED PROVIDER-LOGIN HOST IS SUPPLIED FROM HERE, and lazily.
+									 * The transcript renders the card but must not import its adapter
+									 * (plugin shelf, integrations, brand artwork): the shell hands it
+									 * over, and the chunk loads when the first card renders. Windows
+									 * that do not mount this provider (the mini view, the installer)
+									 * get the Settings destination instead of an adapter.
+									 */}
+									<InlineProviderLoginHostProvider
+										value={LazyInlineProviderLoginHost}
+									>
+										<DesktopNavigationRouter>
+											<App />
+										</DesktopNavigationRouter>
+									</InlineProviderLoginHostProvider>
 								</LocaleDirectionProvider>
 							</HashRouter>
 						</ErrorBoundary>

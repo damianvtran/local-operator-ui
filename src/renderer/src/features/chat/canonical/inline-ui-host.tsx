@@ -1,9 +1,11 @@
+import { ErrorBoundary } from "@shared/components/common/error-boundary";
 import { useI18nLocale } from "@shared/i18n/use-locale";
-import { memo, useId } from "react";
+import { Suspense, memo, useId } from "react";
 import { InlineCartesianChart } from "./inline-cartesian-chart";
 import { InlineDonutChart } from "./inline-donut-chart";
 import { InlineHeatmapChart } from "./inline-heatmap-chart";
-import { InlineProviderLoginHost } from "./inline-provider-login-host";
+import { useInlineProviderLoginHost } from "./inline-provider-login-host-context";
+import { InlineProviderLoginSettingsFallback } from "./inline-provider-login-settings-fallback";
 import { InlineScatterChart } from "./inline-scatter-chart";
 import { InlineSeriesChart } from "./inline-series-chart";
 import { InlineActionsCard } from "./inline-ui-actions-card";
@@ -124,11 +126,28 @@ function InlineTable({ value }: { value: Table }) {
 
 function ProviderLoginGate({ value }: { value: InlineProviderLogin }) {
 	const { providerLoginEnabled = false } = useInlineUiContext();
+	const Host = useInlineProviderLoginHost();
 	// Only this card subscribes to the ambient flag. Absent/false preserves Core's
 	// deterministic prose fallback and exposes no provider resolver or action.
-	return providerLoginEnabled ? (
-		<InlineProviderLoginHost value={value} />
-	) : null;
+	if (!providerLoginEnabled) return null;
+	// The adapter is injected by the app shell (see its context for why the
+	// transcript must not import it). Without one there is no trusted resolver,
+	// so the only honest card is the localized, non-auth Settings destination.
+	const settings = (
+		<InlineProviderLoginSettingsFallback kind={value.target.kind} />
+	);
+	if (!Host) return settings;
+	// The host arrives as a lazy chunk. Its Suspense is local so loading never
+	// replaces the transcript with a route-level fallback, and a failed load (an
+	// update replaced the chunk under a running window) or a render fault degrades
+	// to the same Settings destination instead of taking the pane down.
+	return (
+		<ErrorBoundary fallback={settings}>
+			<Suspense fallback={null}>
+				<Host value={value} />
+			</Suspense>
+		</ErrorBoundary>
+	);
 }
 
 export const InlineUiHost = memo(function InlineUiHost({

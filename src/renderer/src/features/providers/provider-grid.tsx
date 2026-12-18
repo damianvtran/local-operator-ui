@@ -27,11 +27,11 @@
  */
 
 import { aidaStatusKey } from "@features/aida/use-aida-target";
+import { resolveModelProviderLogin } from "@features/chat/canonical/inline-provider-login-census";
 import {
 	type ModelProviderLoginIntent,
 	consumeCurrentProviderLoginIntent,
 } from "@features/chat/canonical/inline-provider-login-intent";
-import { resolveModelProviderLogin } from "@features/chat/canonical/inline-provider-login-model";
 import { ConfigApi } from "@shared/api/local-operator/config-api";
 import type { DesktopProvider } from "@shared/api/local-operator/desktop-api";
 import { desktopResult } from "@shared/api/local-operator/desktop-api";

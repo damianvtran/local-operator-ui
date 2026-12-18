@@ -78,6 +78,7 @@ const { outputFiles } = await build({
 		contents: `
 			export { InlineUiHost } from "./src/renderer/src/features/chat/canonical/inline-ui-host";
 			export { InlineUiProvider } from "./src/renderer/src/features/chat/canonical/inline-ui-context";
+			export { InlineProviderLoginHostProvider } from "./src/renderer/src/features/chat/canonical/inline-provider-login-host-context";
 			export { IntegrationSignInDialog } from "./src/renderer/src/features/settings/components/integrations/integration-sign-in-dialog";
 			export { InlineProviderLoginSettingsFallback } from "./src/renderer/src/features/chat/canonical/inline-provider-login-settings-fallback";
 			export { t } from "./src/i18n/messages";
@@ -98,32 +99,6 @@ const { outputFiles } = await build({
 	},
 	loader: { ".css": "empty", ".png": "dataurl", ".svg": "text" },
 	define: { "import.meta.env": "{}" },
-	plugins: [
-		{
-			name: "mock-provider-host-controller",
-			setup(build) {
-				build.onResolve({ filter: /^\.\/inline-provider-login-host$/ }, () => ({
-					path: "provider-login-host",
-					namespace: "mock-provider-host",
-				}));
-				build.onLoad({ filter: /.*/, namespace: "mock-provider-host" }, () => ({
-					contents: `
-							import { createElement } from "react";
-							export function InlineProviderLoginHost({ value }) {
-								return createElement("button", {
-									"data-provider-adapter": value.target.id,
-									onClick: () => { globalThis.__providerAuthCalls += 1; },
-								});
-							}
-						`,
-					loader: "js",
-					// A virtual module has no directory of its own; without one esbuild
-					// cannot resolve its bare `react` import ("Could not resolve").
-					resolveDir: process.cwd(),
-				}));
-			},
-		},
-	],
 	logLevel: "silent",
 });
 const loaded = { exports: {} };
@@ -139,49 +114,150 @@ const value = {
 	target: { kind: "model_provider", id: "synthetic-provider" },
 };
 
+/*
+ * The trusted host is INJECTED by the app shell, so the gate is exercised with a
+ * stand-in supplied through the same context. A press is the only thing that
+ * counts as an auth call; render, replay and remount must never reach it.
+ */
+function StubHost({ value: card }) {
+	return h("button", {
+		"data-provider-adapter": card.target.id,
+		onClick: () => {
+			globalThis.__providerAuthCalls += 1;
+		},
+	});
+}
+const withHost = (Host, ...children) =>
+	h(m.InlineProviderLoginHostProvider, { value: Host }, ...children);
+const gated = (enabled, Host = StubHost) =>
+	withHost(
+		Host,
+		h(
+			m.InlineUiProvider,
+			{ providerLoginEnabled: enabled },
+			h(m.InlineUiHost, { value }),
+		),
+	);
+
 after(() => dom.window.close());
 
 test("provider adapter is absent by default and independently gated by ambient context", () => {
+	// No flag, no provider: nothing renders, even with a host available.
 	assert.equal(renderToStaticMarkup(h(m.InlineUiHost, { value })), "");
 	assert.equal(
-		renderToStaticMarkup(
-			h(
-				m.InlineUiProvider,
-				{ providerLoginEnabled: false },
-				h(m.InlineUiHost, { value }),
-			),
-		),
+		renderToStaticMarkup(withHost(StubHost, h(m.InlineUiHost, { value }))),
 		"",
 	);
-	const enabled = renderToStaticMarkup(
-		h(
-			m.InlineUiProvider,
-			{ providerLoginEnabled: true },
-			h(m.InlineUiHost, { value }),
-		),
+	assert.equal(renderToStaticMarkup(gated(false)), "");
+	const enabled = renderToStaticMarkup(gated(true));
+	assert.ok(
+		enabled.includes(`data-provider-adapter="${value.target.id}"`),
+		"the injected host renders when the capability is negotiated",
 	);
-	assert.ok(enabled.includes('data-provider-adapter="synthetic-provider"'));
-	const negotiatedReplay = renderToStaticMarkup(
-		h(
-			m.InlineUiProvider,
-			{ providerLoginEnabled: true },
-			h(m.InlineUiHost, { value }),
-		),
-	);
-	assert.equal(negotiatedReplay, enabled);
-	const revoked = renderToStaticMarkup(
-		h(
-			m.InlineUiProvider,
-			{ providerLoginEnabled: false },
-			h(m.InlineUiHost, { value }),
-		),
-	);
-	assert.equal(revoked, "");
+	assert.equal(renderToStaticMarkup(gated(true)), enabled, "replay is stable");
+	assert.equal(renderToStaticMarkup(gated(false)), "", "revocation removes it");
 	assert.equal(
 		globalThis.__providerAuthCalls,
 		0,
 		"negotiation, render, and replay never resolve a provider or start auth",
 	);
+});
+
+test("a negotiated card with no injected host shows only the localized Settings destination", () => {
+	for (const card of [
+		value,
+		{ type: "provider-login", target: { kind: "mcp_plugin", id: "notion" } },
+	]) {
+		const markup = renderToStaticMarkup(
+			h(
+				m.InlineUiProvider,
+				{ providerLoginEnabled: true },
+				h(m.InlineUiHost, { value: card }),
+			),
+		);
+		assert.ok(
+			markup.includes(`data-provider-login-fallback="${card.target.kind}"`),
+		);
+		assert.ok(markup.includes(m.t("ui.chat.voice.open_settings")));
+		assert.equal(markup.includes("data-provider-adapter"), false);
+	}
+	assert.equal(globalThis.__providerAuthCalls, 0);
+});
+
+test("a lazily loaded host suspends locally, then renders without any auth call", async () => {
+	let release;
+	const gate = new Promise((resolve) => {
+		release = resolve;
+	});
+	const LazyHost = React.lazy(() => gate.then(() => ({ default: StubHost })));
+	const host = document.createElement("div");
+	document.body.append(host);
+	const root = createRoot(host);
+	await act(async () => {
+		root.render(
+			h(
+				"div",
+				null,
+				h("p", { "data-sibling": "" }, "transcript row"),
+				gated(true, LazyHost),
+			),
+		);
+	});
+	assert.ok(
+		host.querySelector("[data-sibling]"),
+		"loading the host never replaces the surrounding transcript",
+	);
+	assert.equal(host.querySelector("[data-provider-adapter]"), null);
+	assert.equal(host.querySelector("[data-provider-login-fallback]"), null);
+	await act(async () => {
+		release();
+		await gate;
+	});
+	assert.ok(host.querySelector("[data-provider-adapter]"));
+	assert.equal(globalThis.__providerAuthCalls, 0);
+	await act(async () => root.unmount());
+	host.remove();
+});
+
+test("a host that fails to load or render degrades to the Settings destination", async () => {
+	const failures = [
+		React.lazy(() => Promise.reject(new Error("chunk replaced by an update"))),
+		function Throws() {
+			throw new Error("host render fault");
+		},
+	];
+	// React and the shared boundary both log a caught render error.
+	const logged = console.error;
+	console.error = () => {};
+	try {
+		for (const Failing of failures) {
+			const host = document.createElement("div");
+			document.body.append(host);
+			const root = createRoot(host);
+			await act(async () => {
+				root.render(
+					h(
+						"div",
+						null,
+						h("p", { "data-sibling": "" }, "transcript row"),
+						gated(true, Failing),
+					),
+				);
+			});
+			assert.ok(host.querySelector("[data-sibling]"));
+			assert.ok(
+				host.querySelector(
+					`[data-provider-login-fallback="${value.target.kind}"]`,
+				),
+			);
+			assert.equal(host.querySelector("[data-provider-adapter]"), null);
+			await act(async () => root.unmount());
+			host.remove();
+		}
+	} finally {
+		console.error = logged;
+	}
+	assert.equal(globalThis.__providerAuthCalls, 0);
 });
 
 test("unknown targets render only localized non-auth Settings fallbacks", () => {
@@ -215,13 +291,7 @@ test("negotiated gate replay and remount cause zero auth calls before a press", 
 		document.body.append(host);
 		const root = createRoot(host);
 		await act(async () => {
-			root.render(
-				h(
-					m.InlineUiProvider,
-					{ providerLoginEnabled: true },
-					h(m.InlineUiHost, { value }),
-				),
-			);
+			root.render(gated(true));
 		});
 		return { host, root };
 	};

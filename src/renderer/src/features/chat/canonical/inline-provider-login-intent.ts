@@ -1,8 +1,6 @@
 import { create } from "zustand";
-import type {
-	McpPluginLoginResolution,
-	ModelProviderLoginResolution,
-} from "./inline-provider-login-model";
+import type { ModelProviderLoginResolution } from "./inline-provider-login-census";
+import type { McpPluginLoginResolution } from "./inline-provider-login-model";
 
 export type ProviderLoginIntentInput =
 	| {
