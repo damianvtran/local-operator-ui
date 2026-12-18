@@ -597,9 +597,7 @@ export const SettingsPage: FC = () => {
 	useEffect(() => {
 		if (!providerLoginIntent) return;
 		const expectedPanel =
-			providerLoginIntent.kind === "model_provider"
-				? "models"
-				: "integrations";
+			providerLoginIntent.kind === "model_provider" ? "models" : "integrations";
 		// Closing Settings or changing rails cancels the handoff; it cannot fire later.
 		if (!dialogOpen || panel !== expectedPanel) clearProviderLoginIntent();
 	}, [dialogOpen, panel, providerLoginIntent]);

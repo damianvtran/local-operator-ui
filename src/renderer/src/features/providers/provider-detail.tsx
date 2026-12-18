@@ -1311,10 +1311,7 @@ export const ProviderDetail: FC<ProviderDetailProps> = ({
 				return;
 			}
 		}
-		if (
-			startMethod?.kind !== "browser" &&
-			startMethod?.kind !== "device"
-		) {
+		if (startMethod?.kind !== "browser" && startMethod?.kind !== "device") {
 			return;
 		}
 		void flowHandle.start(startMethod.method_id);

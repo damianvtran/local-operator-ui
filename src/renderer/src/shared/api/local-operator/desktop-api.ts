@@ -153,8 +153,8 @@ export async function desktopRequest(
 				...base,
 				...(negotiatedInlineUi ? { inlineUi: true } : {}),
 				...(negotiatedInlineUi &&
-					inlineUiProviderLogin &&
-					paneProviderLogin !== false
+				inlineUiProviderLogin &&
+				paneProviderLogin !== false
 					? { inlineUiProviderLogin: true }
 					: {}),
 			},
@@ -1006,8 +1006,7 @@ export function subscribeDesktopStream(
 		...base
 	} = request;
 	const capabilities = recordedStreamCapabilityFlags();
-	const inlineUi =
-		paneInlineUi !== false && capabilities?.inlineUi === true;
+	const inlineUi = paneInlineUi !== false && capabilities?.inlineUi === true;
 	const inlineUiProviderLogin =
 		inlineUi &&
 		paneProviderLogin !== false &&
@@ -1619,8 +1618,7 @@ function takePrewarmedStream(args: DesktopStreamArgs):
 	}
 	if (
 		wanted.inlineUi !== record.negotiation.inlineUi ||
-		wanted.inlineUiProviderLogin !==
-			record.negotiation.inlineUiProviderLogin ||
+		wanted.inlineUiProviderLogin !== record.negotiation.inlineUiProviderLogin ||
 		wanted.openFrame !== record.negotiation.openFrame ||
 		wanted.journalOrder !== record.negotiation.journalOrder ||
 		wanted.peerJournalSource !== record.negotiation.peerJournalSource ||

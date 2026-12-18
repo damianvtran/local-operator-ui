@@ -1,7 +1,4 @@
-import {
-	dedicatedPluginArtwork,
-	hasPluginArtwork,
-} from "@assets/plugin-logos";
+import { dedicatedPluginArtwork, hasPluginArtwork } from "@assets/plugin-logos";
 import {
 	canInstallPlugin,
 	installedShelfServer,
@@ -118,10 +115,7 @@ export function modelProviderLoginIdentity(
 		row.has_credential,
 		method?.method_id ?? null,
 		method?.kind ?? null,
-		row.auth_methods.map((candidate) => [
-			candidate.method_id,
-			candidate.kind,
-		]),
+		row.auth_methods.map((candidate) => [candidate.method_id, candidate.kind]),
 	]);
 }
 
@@ -293,8 +287,7 @@ export function resolveMcpPluginLogin(
 			typeof row.source === "object" &&
 			row.endpoint &&
 			typeof row.endpoint === "object" &&
-			(row.endpoint.url === null ||
-				typeof row.endpoint.url === "string") &&
+			(row.endpoint.url === null || typeof row.endpoint.url === "string") &&
 			row.auth &&
 			typeof row.auth === "object" &&
 			Array.isArray(row.auth.secret_refs) &&

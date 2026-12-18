@@ -28,8 +28,8 @@
 
 import { aidaStatusKey } from "@features/aida/use-aida-target";
 import {
-	consumeCurrentProviderLoginIntent,
 	type ModelProviderLoginIntent,
+	consumeCurrentProviderLoginIntent,
 } from "@features/chat/canonical/inline-provider-login-intent";
 import { resolveModelProviderLogin } from "@features/chat/canonical/inline-provider-login-model";
 import { ConfigApi } from "@shared/api/local-operator/config-api";

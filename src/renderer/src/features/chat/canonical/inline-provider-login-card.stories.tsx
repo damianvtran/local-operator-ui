@@ -23,7 +23,8 @@ const icon = (
 
 const disconnected: InlineProviderLoginView = {
 	name: "Notion", // i18n: ignore synthetic story provider name
-	description: "Connect a workspace to let the agent read and update its pages.", // i18n: ignore synthetic story copy
+	description:
+		"Connect a workspace to let the agent read and update its pages.", // i18n: ignore synthetic story copy
 	icon,
 	status: "disconnected",
 	statusLabel: "Not connected", // i18n: ignore synthetic story copy

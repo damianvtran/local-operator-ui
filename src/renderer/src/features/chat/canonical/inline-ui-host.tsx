@@ -126,7 +126,9 @@ function ProviderLoginGate({ value }: { value: InlineProviderLogin }) {
 	const { providerLoginEnabled = false } = useInlineUiContext();
 	// Only this card subscribes to the ambient flag. Absent/false preserves Core's
 	// deterministic prose fallback and exposes no provider resolver or action.
-	return providerLoginEnabled ? <InlineProviderLoginHost value={value} /> : null;
+	return providerLoginEnabled ? (
+		<InlineProviderLoginHost value={value} />
+	) : null;
 }
 
 export const InlineUiHost = memo(function InlineUiHost({

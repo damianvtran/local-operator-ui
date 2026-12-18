@@ -94,9 +94,7 @@ export function InlineProviderLoginCard({
 				{view.actionLabel ? (
 					<div
 						data-provider-login-action=""
-						className={cn(
-							"-m-1 p-1 ps-11 @min-[400px]/providerlogin:ps-1",
-						)}
+						className={cn("-m-1 p-1 ps-11 @min-[400px]/providerlogin:ps-1")}
 					>
 						<Button
 							type="button"

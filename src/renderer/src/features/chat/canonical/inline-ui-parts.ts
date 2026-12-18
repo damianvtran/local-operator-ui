@@ -496,9 +496,7 @@ function hasExactOwnKeys(
 	const keys = Reflect.ownKeys(record);
 	return (
 		keys.length === expected.length &&
-		keys.every(
-			(key) => typeof key === "string" && expected.includes(key),
-		) &&
+		keys.every((key) => typeof key === "string" && expected.includes(key)) &&
 		expected.every((key) =>
 			Object.prototype.propertyIsEnumerable.call(record, key),
 		)

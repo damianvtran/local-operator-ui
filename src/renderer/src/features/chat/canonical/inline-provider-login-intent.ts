@@ -47,8 +47,7 @@ export function providerLoginIntentInput(
 		return null;
 	}
 	if (resolution.kind === "model_provider") {
-		return resolution.action.kind === "sign_in" &&
-			resolution.action.methodId
+		return resolution.action.kind === "sign_in" && resolution.action.methodId
 			? {
 					kind: resolution.kind,
 					id: resolution.id,
@@ -103,26 +102,28 @@ let nonce = 0;
  * Memory-only, consume-once handoff to the existing Settings controllers.
  * No intent survives reload, history replay, or a Settings close/panel change.
  */
-export const useProviderLoginIntentStore = create<IntentStore>()((set, get) => ({
-	current: null,
-	stage: (input) => {
-		const current = get().current;
-		// Only a pending identical intent deduplicates; consume/clear permits a fresh retry.
-		if (current && intentKey(current) === intentKey(input)) {
-			return { intent: current, created: false };
-		}
-		nonce += 1;
-		const intent = { ...input, nonce } as ProviderLoginIntent;
-		set({ current: intent });
-		return { intent, created: true };
-	},
-	consume: (expected) => {
-		if (get().current?.nonce !== expected) return false;
-		set({ current: null });
-		return true;
-	},
-	clear: () => set({ current: null }),
-}));
+export const useProviderLoginIntentStore = create<IntentStore>()(
+	(set, get) => ({
+		current: null,
+		stage: (input) => {
+			const current = get().current;
+			// Only a pending identical intent deduplicates; consume/clear permits a fresh retry.
+			if (current && intentKey(current) === intentKey(input)) {
+				return { intent: current, created: false };
+			}
+			nonce += 1;
+			const intent = { ...input, nonce } as ProviderLoginIntent;
+			set({ current: intent });
+			return { intent, created: true };
+		},
+		consume: (expected) => {
+			if (get().current?.nonce !== expected) return false;
+			set({ current: null });
+			return true;
+		},
+		clear: () => set({ current: null }),
+	}),
+);
 
 export const stageProviderLoginIntent = (input: ProviderLoginIntentInput) =>
 	useProviderLoginIntentStore.getState().stage(input);

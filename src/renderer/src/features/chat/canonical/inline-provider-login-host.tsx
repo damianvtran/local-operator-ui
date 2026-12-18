@@ -81,19 +81,8 @@ function ModelProviderLoginAdapter({ value }: { value: InlineProviderLogin }) {
 			[];
 		const currentClaim = loginClaim(id, login, { accountRead, unavailable });
 		return resolveModelProviderLogin(id, rows, currentClaim);
-	}, [
-		id,
-		queryClient,
-		providers.data,
-		login,
-		accountRead,
-		unavailable,
-	]);
-	const resolution = resolveModelProviderLogin(
-		id,
-		providers.data ?? [],
-		claim,
-	);
+	}, [id, queryClient, providers.data, login, accountRead, unavailable]);
+	const resolution = resolveModelProviderLogin(id, providers.data ?? [], claim);
 	const onAction = useLoginAction(resolveCurrent);
 	if (providers.isPending) return null;
 	if (providers.isError) {
@@ -163,9 +152,7 @@ function McpPluginLoginAdapter({ value }: { value: InlineProviderLogin }) {
 	const resolveCurrent = useCallback((): McpPluginLoginResolution => {
 		const currentDocument = integrations.readDocument() ?? document;
 		const cached = queryClient.getQueryData<DesktopPlugin[]>(queryKey);
-		const plugins = list.isPlaceholderData
-			? []
-			: (cached ?? list.data ?? []);
+		const plugins = list.isPlaceholderData ? [] : (cached ?? list.data ?? []);
 		return resolveMcpPluginLogin(
 			id,
 			plugins,

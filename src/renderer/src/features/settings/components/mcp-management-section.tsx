@@ -1,6 +1,6 @@
 import {
-	consumeCurrentProviderLoginIntent,
 	type McpPluginLoginIntent,
+	consumeCurrentProviderLoginIntent,
 } from "@features/chat/canonical/inline-provider-login-intent";
 import {
 	mcpPluginLoginIdentity,
