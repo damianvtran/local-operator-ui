@@ -3384,25 +3384,19 @@ export const SubagentArchivedRow: Story = {
 	play: async () => {
 		await catalogueSettled(2);
 		/*
-		 * THE BAND'S BUTTON AND THE FIELD SHARE ONE ACCESSIBLE NAME, and a
-		 * `findByLabelText` cannot see past that: the search control opens the field
-		 * and the field is itself labelled "Search chats and agents", so the lookup
-		 * matched two elements and the play died before a character was typed - which
-		 * is why the first version of this story photographed the unarchived twin and
-		 * nothing else (QA round 1, Q-1, and design D1 on the same frame).
-		 *
-		 * ROLES separate them, and they are the surface's own: the band control is a
-		 * BUTTON that opens the field, the field is a TEXTBOX. The order is the
-		 * reader's - open the search, type the query, then tick the control the query
-		 * reveals (the checkbox is not rendered until there is a query to scope it
-		 * to).
+		 * THE FIELD IS OPENED BY TYPING, because the band carries no search button:
+		 * a printable key on a focused row opens it (type-to-filter) and leaves that
+		 * character in it, which is cleared so the query below is the whole query.
+		 * The order is the reader's - open the search, type the query, then tick the
+		 * control the query reveals (the checkbox is not rendered until there is a
+		 * query to scope it to).
 		 */
-		await userEvent.click(
-			await screen.findByRole("button", { name: "Search chats and agents" }),
-		);
+		document.querySelector<HTMLElement>("[data-chat-row]")?.focus();
+		await userEvent.keyboard("x");
 		const box = await screen.findByRole("textbox", {
 			name: "Search chats and agents",
 		});
+		await userEvent.clear(box);
 		await userEvent.type(box, "ledger");
 		await userEvent.click(
 			await screen.findByRole("checkbox", { name: "Include archived" }),
