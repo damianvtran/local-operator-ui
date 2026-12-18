@@ -1,0 +1,299 @@
+/**
+ * Settings > Appearance > Sidebar: the four row settings and the preview that
+ * shows them.
+ *
+ * NOTHING HERE CHANGES THE SIDEBAR UNTIL A READER CHOOSES. Every control starts at
+ * the value that draws today's sidebar (`sidebar-appearance.ts` owns the defaults
+ * and the promise), and the labels say so, so a reader who opens this page to look
+ * learns what Off or Comfortable means before touching it.
+ *
+ * GROUP BY IS NOT STORED HERE. It writes the same `chatSidebarView.groupBy` the
+ * sidebar's View options menu writes - the whole next view, as that menu does - so
+ * the two can never disagree. This page offers Time and Tag only; a list grouped
+ * another way in View options is shown as what it is, never rewritten.
+ */
+
+import {
+	type SidebarGroupBy,
+	drawnGroupBy,
+	parseSidebarView,
+} from "@features/chat/chat-sidebar-view";
+import { sanitizeSidebarAppearance } from "@features/chat/sidebar-appearance";
+import type { SidebarDensity } from "@features/chat/sidebar-appearance";
+import {
+	desktopFeatureEnabled,
+	useDesktopCapabilities,
+} from "@shared/api/local-operator/desktop-hooks";
+import { Tabs, TabsList, TabsTrigger } from "@shared/components/ui";
+import { t } from "@shared/i18n";
+import { useI18nLocale } from "@shared/i18n/use-locale";
+import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
+import { type FC, type ReactNode, useId } from "react";
+import { SidebarAppearancePreview } from "./sidebar-appearance-preview";
+
+const BASE = "ui.settings.appearance.sidebar";
+
+type Choice<V extends string> = { value: V; label: string; disabled?: boolean };
+
+/**
+ * One labelled row with a segmented control: the shape `AgentAvatarSizeSetting`
+ * has (label and help on the left, tabs on the right, the tablist named by the
+ * visible label), so the four rows read as the page's own.
+ */
+const ChoiceRow = <V extends string>({
+	label,
+	description,
+	hint,
+	choices,
+	value,
+	onChange,
+	searchRow,
+}: {
+	label: string;
+	description: string;
+	/** A line under the description, for a state the control cannot show. */
+	hint?: ReactNode;
+	choices: readonly Choice<V>[];
+	value: V;
+	onChange: (next: V) => void;
+	searchRow: string;
+}) => {
+	const labelId = useId();
+	return (
+		<div
+			data-search-row={searchRow}
+			data-search-control=""
+			className="flex items-start justify-between gap-4"
+		>
+			<div className="min-w-0 flex-1">
+				<span
+					id={labelId}
+					className="flex min-h-6 items-center text-body text-ink"
+				>
+					{label}
+				</span>
+				<p className="mt-0.5 max-w-2xl text-body-sm text-ink-muted">
+					{description}
+				</p>
+				{hint ? (
+					<p className="mt-0.5 max-w-2xl text-body-sm text-ink-dim">{hint}</p>
+				) : null}
+			</div>
+			{/* Fixed height, matching `ToggleSetting`, so the row's baseline holds. */}
+			<div className="flex min-h-6 shrink-0 items-center">
+				<Tabs value={value} onValueChange={(next) => onChange(next as V)}>
+					<TabsList aria-labelledby={labelId}>
+						{choices.map((choice) => (
+							<TabsTrigger
+								key={choice.value}
+								value={choice.value}
+								disabled={choice.disabled}
+							>
+								{choice.label}
+							</TabsTrigger>
+						))}
+					</TabsList>
+				</Tabs>
+			</div>
+		</div>
+	);
+};
+
+const groupByLabel = (groupBy: SidebarGroupBy): string =>
+	groupBy === "section"
+		? t("ui.chat.sidebar_view.time_section")
+		: groupBy === "tag"
+			? t("ui.chat.sidebar_view.tag")
+			: groupBy === "agent"
+				? t("ui.chat.sidebar_view.agent_team")
+				: t("ui.chat.sidebar_view.one_list");
+
+/**
+ * Group chats by Time or Tag.
+ *
+ * `drawn` is what the list DRAWS (`drawnGroupBy`), which is what the View options
+ * menu ticks: a stored Tag on a backend without tags draws Time, and Tag is absent
+ * there rather than disabled - the menu's own rule. A stored Agent-and-team or
+ * In-one-list is shown as a selected, unselectable third choice with a pointer to
+ * where it is changed: the row must not claim Time or Tag when the list is neither.
+ */
+export const SidebarGroupBySetting: FC<{
+	drawn: SidebarGroupBy;
+	tagsAvailable: boolean;
+	onChange: (next: "section" | "tag") => void;
+	searchRow?: string;
+}> = ({
+	drawn,
+	tagsAvailable,
+	onChange,
+	searchRow = "appearance.sidebar-group-by",
+}) => {
+	useI18nLocale();
+	const other = drawn === "agent" || drawn === "flat";
+	const choices: Choice<SidebarGroupBy>[] = [
+		{ value: "section", label: groupByLabel("section") },
+		...(tagsAvailable
+			? [{ value: "tag" as const, label: groupByLabel("tag") }]
+			: []),
+		...(other
+			? [{ value: drawn, label: groupByLabel(drawn), disabled: true }]
+			: []),
+	];
+	return (
+		<ChoiceRow
+			label={t("ui.chat.sidebar_view.group_by")}
+			description={t(`${BASE}.group_by_description`)}
+			hint={other ? t(`${BASE}.group_by_other_hint`) : undefined}
+			choices={choices}
+			value={drawn}
+			onChange={(next) => {
+				if (next === "section" || next === "tag") onChange(next);
+			}}
+			searchRow={searchRow}
+		/>
+	);
+};
+
+export const SidebarDensitySetting: FC<{
+	value: SidebarDensity;
+	onChange: (next: SidebarDensity) => void;
+	searchRow?: string;
+}> = ({ value, onChange, searchRow = "appearance.sidebar-density" }) => {
+	useI18nLocale();
+	return (
+		<ChoiceRow
+			label={t(`${BASE}.density_label`)}
+			description={t(`${BASE}.density_description`)}
+			choices={[
+				{ value: "comfortable", label: t(`${BASE}.density_comfortable`) },
+				{ value: "compact", label: t(`${BASE}.density_compact`) },
+			]}
+			value={value}
+			onChange={onChange}
+			searchRow={searchRow}
+		/>
+	);
+};
+
+type OnOff = "on" | "off";
+
+const OnOffRow: FC<{
+	label: string;
+	description: string;
+	value: boolean;
+	onChange: (next: boolean) => void;
+	searchRow: string;
+}> = ({ label, description, value, onChange, searchRow }) => (
+	<ChoiceRow<OnOff>
+		label={label}
+		description={description}
+		choices={[
+			{ value: "on", label: t(`${BASE}.on`) },
+			{ value: "off", label: t(`${BASE}.off`) },
+		]}
+		value={value ? "on" : "off"}
+		onChange={(next) => onChange(next === "on")}
+		searchRow={searchRow}
+	/>
+);
+
+export const SidebarTimeSetting: FC<{
+	value: boolean;
+	onChange: (next: boolean) => void;
+	searchRow?: string;
+}> = ({ value, onChange, searchRow = "appearance.sidebar-time" }) => {
+	useI18nLocale();
+	return (
+		<OnOffRow
+			label={t(`${BASE}.time_label`)}
+			description={t(`${BASE}.time_description`)}
+			value={value}
+			onChange={onChange}
+			searchRow={searchRow}
+		/>
+	);
+};
+
+export const SidebarPicturesSetting: FC<{
+	value: boolean;
+	onChange: (next: boolean) => void;
+	searchRow?: string;
+}> = ({ value, onChange, searchRow = "appearance.sidebar-pictures" }) => {
+	useI18nLocale();
+	return (
+		<OnOffRow
+			label={t(`${BASE}.pictures_label`)}
+			description={t(`${BASE}.pictures_description`)}
+			value={value}
+			onChange={onChange}
+			searchRow={searchRow}
+		/>
+	);
+};
+
+/**
+ * The Sidebar group of Settings > Appearance, bound to the real stores: the four
+ * rows, then the preview that follows them.
+ */
+export const SidebarAppearanceSettingsFor: FC<{ tagsAvailable: boolean }> = ({
+	tagsAvailable,
+}) => {
+	useI18nLocale();
+	const headingId = useId();
+	const chatSidebarView = useUiPreferencesStore(
+		(state) => state.chatSidebarView,
+	);
+	const setChatSidebarView = useUiPreferencesStore(
+		(state) => state.setChatSidebarView,
+	);
+	const stored = useUiPreferencesStore((state) => state.sidebarAppearance);
+	const setAppearance = useUiPreferencesStore(
+		(state) => state.setSidebarAppearance,
+	);
+	const view = parseSidebarView(chatSidebarView);
+	const drawn = drawnGroupBy(view, tagsAvailable);
+	const appearance = sanitizeSidebarAppearance(stored);
+	return (
+		<fieldset
+			aria-labelledby={headingId}
+			data-sidebar-appearance-settings=""
+			className="m-0 flex min-w-0 flex-col gap-4 border-0 p-0"
+		>
+			<h3 id={headingId} className="px-1 text-meta text-ink-dim">
+				{t(`${BASE}.heading`)}
+			</h3>
+			<SidebarGroupBySetting
+				drawn={drawn}
+				tagsAvailable={tagsAvailable}
+				// The whole next view, spread from the STORED one: the menu's own write.
+				onChange={(groupBy) => setChatSidebarView({ ...view, groupBy })}
+			/>
+			<SidebarDensitySetting
+				value={appearance.density}
+				onChange={(density) => setAppearance({ density })}
+			/>
+			<SidebarTimeSetting
+				value={appearance.timeOnRows}
+				onChange={(timeOnRows) => setAppearance({ timeOnRows })}
+			/>
+			<SidebarPicturesSetting
+				value={appearance.agentPictures}
+				onChange={(agentPictures) => setAppearance({ agentPictures })}
+			/>
+			<SidebarAppearancePreview groupBy={drawn} appearance={appearance} />
+		</fieldset>
+	);
+};
+
+/**
+ * The group, with Tag offered only where the backend advertises `session_tags`
+ * (the View options menu's own gate: `chat-sidebar.tsx`'s `tagsAvailable`).
+ */
+export const SidebarAppearanceSettings: FC = () => {
+	const capabilities = useDesktopCapabilities();
+	return (
+		<SidebarAppearanceSettingsFor
+			tagsAvailable={desktopFeatureEnabled(capabilities.data, "session_tags")}
+		/>
+	);
+};
