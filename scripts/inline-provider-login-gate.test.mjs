@@ -10,9 +10,38 @@ const dom = new JSDOM("<!doctype html><html><body></body></html>", {
 	url: "http://localhost/",
 	pretendToBeVisual: true,
 });
+/*
+ * jsdom's own event and DOM constructors are FORCED onto the global. Node defines
+ * `Event` and `CustomEvent` itself, and Radix's DismissableLayer builds a
+ * CustomEvent from whichever class is global, which jsdom's `dispatchEvent` then
+ * refuses ("parameter 1 is not of type 'Event'") inside the commit phase. The
+ * recipe is the one `monitor-cancel-dialog.test.mjs` already uses.
+ */
+const FORCE_FROM_JSDOM = [
+	"Event",
+	"CustomEvent",
+	"UIEvent",
+	"MouseEvent",
+	"PointerEvent",
+	"KeyboardEvent",
+	"FocusEvent",
+	"InputEvent",
+	"CompositionEvent",
+	"HTMLElement",
+	"Element",
+	"Node",
+	"DocumentFragment",
+	"Range",
+	"Selection",
+	"DOMRect",
+	"DOMRectReadOnly",
+	"getComputedStyle",
+	"requestAnimationFrame",
+	"cancelAnimationFrame",
+];
 for (const key of Object.getOwnPropertyNames(dom.window)) {
 	if (key === "window" || key === "self" || key === "globalThis") continue;
-	if (key in globalThis) continue;
+	if (key in globalThis && !FORCE_FROM_JSDOM.includes(key)) continue;
 	try {
 		globalThis[key] = dom.window[key];
 	} catch {
@@ -87,9 +116,12 @@ const { outputFiles } = await build({
 									"data-provider-adapter": value.target.id,
 									onClick: () => { globalThis.__providerAuthCalls += 1; },
 								});
-						}
+							}
 						`,
 						loader: "js",
+						// A virtual module has no directory of its own; without one esbuild
+						// cannot resolve its bare `react` import ("Could not resolve").
+						resolveDir: process.cwd(),
 					}),
 				);
 			},

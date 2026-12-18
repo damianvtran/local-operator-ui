@@ -101,7 +101,15 @@ test("the shell renders trusted props, one polite status, and one native action"
 		assert.ok(card.className.includes("rounded-md"));
 		assert.ok(card.className.includes("border-hairline"));
 		assert.ok(card.className.includes("p-3"));
-		assert.ok(card.className.includes("@min-[400px]/providerlogin:flex-row"));
+		// A container-query variant styles DESCENDANTS of the container, never the
+		// container itself: the card declares the container, and its first child
+		// (the layout row) carries the responsive row/column switch.
+		assert.ok(card.className.includes("@container/providerlogin"));
+		assert.ok(
+			card.firstElementChild.className.includes(
+				"@min-[400px]/providerlogin:flex-row",
+			),
+		);
 		assert.equal(card.querySelectorAll("button").length, 1);
 		assert.equal(card.querySelectorAll("button button").length, 0);
 		assert.equal(card.querySelectorAll("output").length, 1);
