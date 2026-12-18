@@ -617,11 +617,15 @@ export const useVoiceStore = create<VoiceStoreState & VoiceStoreActions>(
 		setSpeakRequest: (speakRequest) => set({ speakRequest }),
 		setReading: (reading) => set({ reading }),
 		setReadingIndex: (sessionId, index) =>
-			set((state) =>
-				state.reading?.sessionId === sessionId && state.reading.index !== index
-					? { reading: { ...state.reading, index } }
-					: {},
-			),
+			set((state) => {
+				const reading = state.reading;
+				if (reading?.sessionId !== sessionId) return {};
+				// The pieces play in order, so a reply's first report is piece 0 and
+				// every later one is further on: a late report from the reply this
+				// one replaced (a higher index while ours has not started) is ignored.
+				const next = reading.index < 0 ? index === 0 : index > reading.index;
+				return next ? { reading: { ...reading, index } } : {};
+			}),
 		setPlaying: (playing) => set({ playing }),
 		enqueue: (item) =>
 			set((state) => {

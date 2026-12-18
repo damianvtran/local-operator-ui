@@ -783,3 +783,73 @@ test("a server that sends no pieces leaves no reading position (nothing is highl
 	ended();
 	await wait();
 });
+
+test("the pieces report in order: a report that skips ahead of a reply that has not started is ignored", async () => {
+	reset();
+	globalThis.__segments = { o1: ["One. ", "Two. ", "Three."] };
+	await __x.readAloud(S, "o1");
+	await flush();
+	// A late report from the reply this one replaced.
+	byok({ kind: "segment_start", sessionId: S, index: 1 });
+	byok({ kind: "segment_start", sessionId: S, index: 2 });
+	assert.equal(state().reading.index, -1);
+	byok({ kind: "segment_start", sessionId: S, index: 0 });
+	assert.equal(state().reading.index, 0);
+	// Going back is not a report either.
+	byok({ kind: "segment_start", sessionId: S, index: 0 });
+	byok({ kind: "segment_start", sessionId: S, index: 1 });
+	assert.equal(state().reading.index, 1);
+	started();
+	await wait();
+	ended();
+	await wait();
+});
+
+test("Replay of a highlighted card clears its old position while voice.text is out, then starts again from the top", async () => {
+	reset();
+	globalThis.__segments = { p1: ["One. ", "Two. ", "Three."] };
+	await __x.readAloud(S, "p1");
+	await flush();
+	started();
+	byok({ kind: "segment_start", sessionId: S, index: 0 });
+	byok({ kind: "segment_start", sessionId: S, index: 2 });
+	ended();
+	await wait();
+	assert.equal(state().reading.index, 2, "left behind when the audio ended");
+	let release;
+	gates.p1 = new Promise((resolve) => {
+		release = resolve;
+	});
+	const pressed = pressReplay(S, "p1");
+	await flush();
+	assert.equal(state().speakRequest?.messageId, "p1");
+	assert.equal(state().reading, null, "no old position under the new request");
+	release();
+	await pressed;
+	await flush();
+	assert.equal(state().reading.index, -1, "this read starts from the top");
+	started();
+	await wait();
+	ended();
+	await wait();
+});
+
+test("a refused speak for another message leaves the playing message's position alone", async () => {
+	reset();
+	globalThis.__segments = {
+		q1: ["One. ", "Two. ", "Three."],
+		q2: ["Four. ", "Five."],
+	};
+	await __x.readAloud(S, "q1");
+	await flush();
+	started();
+	byok({ kind: "segment_start", sessionId: S, index: 0 });
+	byok({ kind: "segment_start", sessionId: S, index: 1 });
+	refuseNext = 1;
+	await pressReplay(S, "q2");
+	await wait();
+	assert.equal(state().reading.messageId, "q1");
+	assert.equal(state().reading.index, 1);
+	ended();
+	await wait();
+});

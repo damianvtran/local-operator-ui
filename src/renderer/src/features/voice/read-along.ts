@@ -48,6 +48,11 @@ const MIN_WORD = 3;
  */
 const SLACK = 0.7;
 
+/** Whether the card's character at `index` starts a word (the one before it is not a letter or digit). */
+function beginsWord(display: string, index: number): boolean {
+	return index === 0 || !WORD.test(display.charAt(index - 1));
+}
+
 /** The first run of letters and digits of `text`, folded the way `lettersOf` does. */
 function firstWord(text: string): string {
 	const match = text.match(FIRST_WORD);
@@ -76,6 +81,13 @@ export function readAlong(
 ): ReadAlong | null {
 	if (pieces.length < 2 || display === "") return null;
 	const shown = lettersOf(display);
+	/** The first match of `needle` from `from` that begins a word of the card. */
+	const findWord = (needle: string, from: number): number => {
+		let at = shown.folded.indexOf(needle, from);
+		while (at >= 0 && !beginsWord(display, shown.at[at] ?? 0))
+			at = shown.folded.indexOf(needle, at + 1);
+		return at;
+	};
 	const starts: (number | null)[] = [0];
 	// The last piece that was found: where it began in the card's letters, and
 	// how many letters the pieces from it up to (not including) the next hold.
@@ -84,15 +96,15 @@ export function readAlong(
 	let found = 0;
 	for (let k = 1; k < pieces.length; k += 1) {
 		const own = lettersOf(pieces[k] ?? "").folded;
-		let hit =
-			own === "" ? -1 : shown.folded.indexOf(own.slice(0, PROBE), anchor + 1);
+		// Never inside the stretch the pieces before it have not used up: a short
+		// piece that repeats a phrase from the one before would match there.
+		const from = Math.max(anchor + 1, anchor + Math.floor(since * SLACK));
+		let hit = own === "" ? -1 : findWord(own.slice(0, PROBE), from);
 		if (hit < 0 && own !== "") {
 			// The piece opens with a word the card does not have (a link or code
-			// the server spoke as a placeholder): look for its first word, but only
-			// where the pieces before it have used up their letters.
+			// the server spoke as a placeholder): look for its first word instead.
 			const word = firstWord(pieces[k] ?? "");
-			if (word.length >= MIN_WORD)
-				hit = shown.folded.indexOf(word, anchor + Math.floor(since * SLACK));
+			if (word.length >= MIN_WORD) hit = findWord(word, from);
 		}
 		if (hit < 0) {
 			starts.push(null);

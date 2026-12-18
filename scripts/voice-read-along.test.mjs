@@ -133,3 +133,39 @@ test("a repeated opening does not pull a later piece back to the first", () => {
 		["Done.", "Done.", "Done and dusted, the rest follows."],
 	);
 });
+
+test("a short piece that repeats words from the one before does not start inside it, or inside a word", () => {
+	// 1: "so it works" also occurs inside "also it works" (mid-word).
+	const one = [
+		"Done. ",
+		"It was fine and also it works across the board, every single check, and nothing broke at all. ",
+		"So it works.",
+	];
+	const mapOne = readAlong(one.join(""), one);
+	assert.equal(mapOne.parts.length, 3);
+	assert.ok(mapOne.parts[1].text.endsWith("nothing broke at all."));
+	assert.equal(mapOne.parts[2].text, "So it works.");
+	// 2: "passed" occurs earlier in the previous piece, before it is used up.
+	const two = [
+		"Hello there. ",
+		"I changed the settings page and everything passed after the rerun, so the branch is ready to review whenever you like. ",
+		"Passed.",
+	];
+	const mapTwo = readAlong(two.join(""), two);
+	assert.equal(mapTwo.parts.length, 3);
+	assert.equal(mapTwo.parts[2].text, "Passed.");
+	// 3: sentences that open alike (the 24-letter probe is the same for all).
+	const three = [
+		"Updated the config for server one. ",
+		"Updated the config for server two. Updated the config for server three. ",
+		"Updated the config for server four. Updated the config for server five.",
+	];
+	const mapThree = readAlong(three.join(""), three);
+	assert.equal(mapThree.parts.length, 3);
+	assert.ok(
+		mapThree.parts[1].text.startsWith("Updated the config for server two"),
+	);
+	assert.ok(
+		mapThree.parts[2].text.startsWith("Updated the config for server four"),
+	);
+});

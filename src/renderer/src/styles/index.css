@@ -6899,3 +6899,13 @@ html[data-glass~="sidebar"] [data-workspace-header] {
 		transition: background-color 120ms ease, color 120ms ease;
 	}
 }
+
+/* Forced colours (Windows High Contrast) overrides the wash, the ink and the
+ * text-shadow, so the part being read keeps a mark the mode does not remove. */
+@media (forced-colors: active) {
+	.lo-read-part[data-read="now"] {
+		text-decoration: underline;
+		text-decoration-thickness: 2px;
+		text-underline-offset: 3px;
+	}
+}
