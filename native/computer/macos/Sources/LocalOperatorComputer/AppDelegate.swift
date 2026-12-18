@@ -871,9 +871,16 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         if voiceManager.isListening {
             voiceToggleRouter.abandonPending(flush: true)
             voiceManager.disable()
-            let task = stateLock.withLock { () -> PillTaskState in
+            let (task, activeBinding) = stateLock.withLock { () -> (PillTaskState, String?) in
                 currentMicState = .off
-                return directTaskState
+                return (directTaskState, activeDirectBindingId)
+            }
+            if let activeBinding {
+                directEventQueue.enqueue(
+                    kind: .voiceToggle,
+                    bindingId: activeBinding,
+                    enabled: false
+                )
             }
             pillController?.updateState(source: .directUI, micState: .off, taskState: task)
             return

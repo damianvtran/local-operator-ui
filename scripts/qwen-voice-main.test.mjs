@@ -3066,4 +3066,21 @@ test("setCompanionMicActive suppresses competing BYOK/Qwen mic capture when Comp
 	r.voice.observeFrame(voiceFrame(null));
 	r.voice.setCompanionMicActive(false);
 	assert.equal(applied.at(-1)?.active, false);
+
+	// Also verify rigAllowed: true closes an open hidden page on companion activation
+	// and cancelPlayback() does not reopen it while the companion holds the microphone.
+	const qwenRig = rig({ rigAllowed: true });
+	qwenRig.voice.observeFrame(voiceFrame("dddddddddddd"));
+	await settle();
+	const closesBefore = qwenRig.closed.length;
+	const opensBefore = qwenRig.opened.length;
+	qwenRig.voice.setCompanionMicActive(true);
+	assert.equal(qwenRig.closed.length, closesBefore + 1);
+	qwenRig.voice.cancelPlayback();
+	assert.equal(
+		qwenRig.opened.length,
+		opensBefore,
+		"cancelPlayback must not reopen the Qwen hidden page while companionMicActive is true",
+	);
+	qwenRig.voice.setCompanionMicActive(false);
 });

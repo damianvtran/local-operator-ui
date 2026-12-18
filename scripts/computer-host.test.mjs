@@ -9267,3 +9267,344 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 		cleanupHost();
 	}
 });
+
+test("Voice slot Wave 1 regressions: companion EOF, startup 503 failure, and hideHud->re-enable serialization never leak or clobber", async () => {
+	const { host, cleanup: cleanupHost } = await loadModules();
+	let companionServer = null;
+	let backendServer = null;
+	let manager = null;
+	try {
+		await withTempDir(async (dir) => {
+			const instanceId = "unit-test-voice-slot-regressions";
+			const voiceSlotOps = [];
+			const companionMicStates = [];
+			let activeSlotSessionId = null;
+			let failNextStream503 = false;
+			let delayDisableResolve = null;
+			let currentStreamRes = null;
+
+			companionServer = createServer((req, res) => {
+				const chunks = [];
+				req.on("data", (c) => chunks.push(c));
+				req.on("end", () => {
+					if (req.method === "GET" && req.url === "/health") {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								proto: 1,
+								instance_id: instanceId,
+								ready: true,
+								ok: true,
+								status: "ok",
+							}),
+						);
+						return;
+					}
+					const env = chunks.length
+						? JSON.parse(Buffer.concat(chunks).toString("utf8"))
+						: {};
+					if (req.url === "/status") {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								proto: 1,
+								instance_id: instanceId,
+								request_id: env.request_id,
+								ok: true,
+								result: {
+									platform: "darwin",
+									arch: "arm64",
+									app_version: "0.79.19",
+									capabilities: [
+										"ax",
+										"hud",
+										"voice",
+										"voice_sample",
+										"voice_stream",
+										"voice_host_routing",
+									],
+									permissions: {
+										accessibility: "granted",
+										screen_recording: "granted",
+										microphone: "granted",
+										input: "granted",
+									},
+									listening: false,
+									capture_tier: 0,
+									active_lease: null,
+								},
+							}),
+						);
+						return;
+					}
+					if (req.url === "/voice/stream") {
+						if (failNextStream503) {
+							failNextStream503 = false;
+							res.writeHead(503, { "content-type": "application/json" });
+							res.end(
+								JSON.stringify({
+									ok: false,
+									error: {
+										code: "microphone_unavailable",
+										message: "Microphone unavailable",
+									},
+								}),
+							);
+							return;
+						}
+						currentStreamRes = res;
+						res.writeHead(200, { "content-type": "application/octet-stream" });
+						res.flushHeaders();
+						return;
+					}
+					res.writeHead(200, { "content-type": "application/json" });
+					res.end(
+						JSON.stringify({
+							proto: 1,
+							instance_id: instanceId,
+							request_id: env.request_id,
+							ok: true,
+							result: {
+								events: [],
+								latest_seq: 0,
+								ok: true,
+								visible: req.url === "/hud/show",
+								applied: true,
+								enabled: Boolean(env.params?.enabled),
+								binding_id: env.params?.binding_id ?? null,
+							},
+						}),
+					);
+				});
+			});
+			await new Promise((ok) => companionServer.listen(0, "127.0.0.1", ok));
+			const compPort = companionServer.address().port;
+
+			backendServer = createServer((req, res) => {
+				const chunks = [];
+				req.on("data", (c) => chunks.push(c));
+				req.on("end", () => {
+					const raw = Buffer.concat(chunks).toString("utf8");
+					let body = {};
+					try {
+						body = raw ? JSON.parse(raw) : {};
+					} catch {}
+					if (req.method === "GET" && req.url === "/v1/desktop/voice") {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								result: {
+									active: activeSlotSessionId
+										? {
+												session_id: activeSlotSessionId,
+												enabled_at: Date.now(),
+											}
+										: null,
+									voice_lock_live_supported: true,
+								},
+							}),
+						);
+						return;
+					}
+					if (req.method === "POST" && req.url === "/v1/desktop/voice") {
+						const finish = () => {
+							voiceSlotOps.push(body);
+							activeSlotSessionId =
+								body.op === "enable" ? body.session_id : null;
+							res.writeHead(200, { "content-type": "application/json" });
+							res.end(
+								JSON.stringify({
+									result: {
+										active: activeSlotSessionId
+											? { session_id: activeSlotSessionId }
+											: null,
+									},
+								}),
+							);
+						};
+						if (body.op === "disable" && delayDisableResolve === "ARMED") {
+							delayDisableResolve = finish;
+							return;
+						}
+						finish();
+						return;
+					}
+					res.writeHead(200, { "content-type": "application/json" });
+					res.end(JSON.stringify({ result: { messages: [] } }));
+				});
+			});
+			await new Promise((ok) => backendServer.listen(0, "127.0.0.1", ok));
+			const backendPort = backendServer.address().port;
+
+			const configDir = join(dir, "config");
+			mkdirSync(configDir, { recursive: true });
+			const fakeBin = join(dir, "fake-companion-reg.mjs");
+			writeFileSync(
+				fakeBin,
+				`#!${process.execPath}
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const runDir = join(process.env.LOCAL_OPERATOR_CONFIG_DIR, "run", "computer-use");
+mkdirSync(runDir, { recursive: true });
+writeFileSync(join(runDir, "host.json"), JSON.stringify({
+	proto: 1, host: "computer", port: ${compPort}, pid: process.pid,
+	instance_id: ${JSON.stringify(instanceId)}, session_key: "${"b".repeat(64)}",
+	platform: "darwin", arch: "arm64", app_version: "0.79.19",
+	bundle_id: "com.local-operator.computer",
+	capabilities: ["ax", "hud", "voice", "voice_sample", "voice_stream", "voice_host_routing"],
+	started_at: Date.now() / 1000, heartbeat_at: Date.now() / 1000,
+}), { mode: 0o600 });
+const keepalive = setInterval(() => {}, 60_000);
+process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
+`,
+				{ mode: 0o755 },
+			);
+
+			manager = new host.ComputerHostManager({
+				platform: "linux",
+				arch: process.arch,
+				isPackaged: false,
+				resourcesPath: dir,
+				appVersion: "0.79.19",
+				appRoot: dir,
+				home: dir,
+				env: {
+					...process.env,
+					LOCAL_OPERATOR_CONFIG_DIR: configDir,
+					LOCAL_OPERATOR_COMPUTER_BIN: fakeBin,
+				},
+				getBackendRelay: () => ({
+					url: `http://127.0.0.1:${backendPort}`,
+					token: "tok-reg",
+				}),
+				getActiveSessionId: () => "sess-reg",
+				onCompanionVoiceActiveChange: (active, sessionId) => {
+					companionMicStates.push({ active, sessionId });
+				},
+				createWebSocket: () => {
+					const listeners = new Map();
+					const ws = {
+						readyState: 0,
+						addEventListener(type, fn) {
+							let set = listeners.get(type);
+							if (!set) {
+								set = new Set();
+								listeners.set(type, set);
+							}
+							set.add(fn);
+						},
+						removeEventListener(type, fn) {
+							listeners.get(type)?.delete(fn);
+						},
+						send() {},
+						close(code = 1000, reason = "") {
+							this.readyState = 3;
+							for (const fn of listeners.get("close") ?? []) {
+								fn({ code, reason });
+							}
+						},
+					};
+					queueMicrotask(() => {
+						if (activeSlotSessionId !== "sess-reg") {
+							ws.readyState = 3;
+							for (const fn of listeners.get("message") ?? []) {
+								fn({
+									data: JSON.stringify({
+										type: "session.closed",
+										reason: "voice_not_enabled",
+										close_code: 4409,
+										fallback: null,
+									}),
+								});
+							}
+							for (const fn of listeners.get("close") ?? []) {
+								fn({ code: 4409, reason: "voice_not_enabled" });
+							}
+							return;
+						}
+						ws.readyState = 1;
+						for (const fn of listeners.get("open") ?? []) fn({});
+						for (const fn of listeners.get("message") ?? []) {
+							fn({
+								data: JSON.stringify({
+									type: "session.ready",
+									session_id: "sess-reg",
+									live_session_id: "vls_reg",
+									sensitivity: "standard",
+									heartbeat_interval_ms: 25000,
+									max_duration_secs: 3600,
+								}),
+							});
+						}
+					});
+					return ws;
+				},
+			});
+
+			assert.equal(await manager.start(), true);
+
+			// REPRO 1: Companion-initiated mic-off (clean EOF on /voice/stream) releases backend slot + companionMicActive.
+			const on1 = await manager.toggleVoice({
+				enabled: true,
+				bindingId: "b-eof",
+			});
+			assert.equal(on1.enabled, true);
+			assert.equal(activeSlotSessionId, "sess-reg");
+			assert.equal(companionMicStates.at(-1)?.active, true);
+			currentStreamRes.end();
+			await waitUntil(
+				() =>
+					activeSlotSessionId === null &&
+					companionMicStates.at(-1)?.active === false,
+				3_000,
+				"companion EOF releases owned voice slot and companionMicActive",
+			);
+
+			// REPRO 2: Startup /voice/stream 503 releases backend slot + companionMicActive instead of leaking.
+			failNextStream503 = true;
+			await assert.rejects(
+				manager.toggleVoice({ enabled: true, bindingId: "b-503" }),
+				/microphone_unavailable/,
+			);
+			assert.equal(activeSlotSessionId, null);
+			assert.equal(companionMicStates.at(-1)?.active, false);
+
+			// REPRO 5: Fast hideHud() with delayed disable POST followed by immediate re-enable serializes cleanly.
+			const on3 = await manager.toggleVoice({
+				enabled: true,
+				bindingId: "b-race",
+			});
+			assert.equal(on3.enabled, true);
+			assert.equal(activeSlotSessionId, "sess-reg");
+			delayDisableResolve = "ARMED";
+			await manager.hideHud("b-race");
+			const reEnablePromise = manager.toggleVoice({
+				enabled: true,
+				bindingId: "b-race",
+			});
+			await waitUntil(
+				() => typeof delayDisableResolve === "function",
+				2_000,
+				"delayed disable in flight",
+			);
+			const releaseDelayedDisable = delayDisableResolve;
+			delayDisableResolve = null;
+			releaseDelayedDisable();
+			const on4 = await reEnablePromise;
+			assert.equal(on4.enabled, true);
+			assert.equal(activeSlotSessionId, "sess-reg");
+			assert.equal(companionMicStates.at(-1)?.active, true);
+		});
+	} finally {
+		if (manager) await manager.stop().catch(() => {});
+		if (companionServer) {
+			companionServer.closeAllConnections?.();
+			await new Promise((ok) => companionServer.close(ok));
+		}
+		if (backendServer) {
+			backendServer.closeAllConnections?.();
+			await new Promise((ok) => backendServer.close(ok));
+		}
+		cleanupHost();
+	}
+});

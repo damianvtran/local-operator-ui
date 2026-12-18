@@ -455,7 +455,12 @@ export class QwenVoice {
 		if (this.deps.gateway.running) {
 			this.deps.gateway.send({ type: "cancel_all" });
 		}
-		if (this.status.rig === "ready" && this.status.webui_url && !this.paused) {
+		if (
+			this.status.rig === "ready" &&
+			this.status.webui_url &&
+			!this.paused &&
+			!this.companionMicActive
+		) {
 			this.deps.page.close();
 			this.openPage(this.status.webui_url);
 		}
@@ -469,6 +474,17 @@ export class QwenVoice {
 	setCompanionMicActive(active: boolean): void {
 		if (this.companionMicActive === active) return;
 		this.companionMicActive = active;
+		if (active) {
+			this.deps.page.close();
+		} else if (
+			this.enabled &&
+			this.rigUp() &&
+			this.status.webui_url &&
+			!this.paused &&
+			this.slot !== null
+		) {
+			this.openPage(this.status.webui_url);
+		}
 		this.syncByok();
 	}
 
@@ -760,6 +776,7 @@ export class QwenVoice {
 
 	private openPage(webuiUrl: string): void {
 		if (this.paused) return;
+		if (this.companionMicActive) return;
 		// No holder, no microphone: every open path (start, retry, mic grant) stops here.
 		if (this.slot === null) return;
 		this.deps.page.open(webuiUrl);

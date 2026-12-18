@@ -57,6 +57,7 @@ export function InlineComputerSetupCard({
 	useI18nLocale();
 	const titleId = useId();
 	const fieldId = useId();
+	const errorId = useId();
 	const { conversation = null } = useInlineUiContext();
 
 	const platform = useMemo(() => rendererPlatform(), []);
@@ -88,7 +89,10 @@ export function InlineComputerSetupCard({
 	}, [conversation, slot, value]);
 
 	const dirtyRef = useRef(false);
+	const mountedRef = useRef(true);
+	const inFlightRef = useRef(false);
 	const validationSeqRef = useRef(0);
+	const [loaded, setLoaded] = useState(() => !window.api?.computer);
 	const [state, setState] = useState<ComputerShortcutState>({
 		enabled: false,
 		value: "",
@@ -103,12 +107,19 @@ export function InlineComputerSetupCard({
 		useState<ValidationIssue | null>(null);
 
 	useEffect(() => {
+		mountedRef.current = true;
 		const api = window.api?.computer;
-		if (!api) return;
+		if (!api) {
+			setLoaded(true);
+			return () => {
+				mountedRef.current = false;
+			};
+		}
 		let active = true;
 		const applyRemote = (next: ComputerShortcutState) => {
 			if (!active) return;
 			setState(next);
+			setLoaded(true);
 			if (!dirtyRef.current) {
 				setDraftChord(
 					next.enabled && next.value ? next.value : initialSuggestedChord,
@@ -118,7 +129,9 @@ export function InlineComputerSetupCard({
 		void api
 			.getShortcut()
 			.then(applyRemote)
-			.catch(() => {});
+			.catch(() => {
+				if (active) setLoaded(true);
+			});
 		const unsubShortcut = api.onShortcutChanged(applyRemote);
 		const unsubStatus = api.onStatusChanged((status) => {
 			if (!active || !status?.shortcut) return;
@@ -126,6 +139,7 @@ export function InlineComputerSetupCard({
 		});
 		return () => {
 			active = false;
+			mountedRef.current = false;
 			unsubShortcut();
 			unsubStatus();
 		};
@@ -153,11 +167,14 @@ export function InlineComputerSetupCard({
 					"flex min-h-9 w-full min-w-0 items-center gap-2 rounded-md border border-hairline px-3 py-1.5 text-start text-body-sm text-ink-muted hover:bg-row-hover-surface hover:text-ink focus-visible:bg-row-hover-surface focus-visible:outline-2 focus-visible:outline-accent focus-visible:-outline-offset-2!",
 				)}
 			>
-				<ChevronRight aria-hidden="true" className={cn("size-4 shrink-0")} />
-				<span className={cn("min-w-0 flex-1 truncate font-medium")}>
-					{value.title}
+				<ChevronRight
+					aria-hidden="true"
+					className={cn("size-4 shrink-0 text-ink-dim rtl:scale-x-[-1]")}
+				/>
+				<span className={cn("min-w-0 flex-1 truncate")}>{value.title}</span>
+				<span className={cn("shrink-0 whitespace-nowrap text-meta")}>
+					{reopenLabel}
 				</span>
-				<span className={cn("shrink-0 text-meta")}>{reopenLabel}</span>
 			</button>
 		);
 	}
@@ -197,45 +214,67 @@ export function InlineComputerSetupCard({
 	const statusVariant = isActive ? "success" : "outline";
 
 	const handleSave = async () => {
-		if (!api || saving) return;
-		validationSeqRef.current += 1;
+		if (!api || inFlightRef.current || saving) return;
+		inFlightRef.current = true;
+		setSaving(true);
+		const seq = ++validationSeqRef.current;
 		setValidationIssue(null);
 		const targetChord = effectiveChord;
-		const verdict = await api.validateShortcut(targetChord).catch(() => null);
-		if (verdict && !verdict.ok) {
-			setValidationIssue({
-				status: verdict.status,
-				chord: verdict.normalized || targetChord,
-				display: verdict.display,
-			});
-			return;
-		}
-		setSaving(true);
+		const prevRegistered =
+			state.enabled && state.status === "registered" ? state : null;
 		try {
+			const verdict = await api.validateShortcut(targetChord).catch(() => null);
+			if (!mountedRef.current || seq !== validationSeqRef.current) return;
+			if (verdict && !verdict.ok) {
+				setValidationIssue({
+					status: verdict.status,
+					chord: verdict.normalized || targetChord,
+					display: verdict.display,
+				});
+				return;
+			}
 			const saved = await api.saveShortcut(verdict?.normalized || targetChord);
-			setState(saved);
+			if (!mountedRef.current || seq !== validationSeqRef.current) return;
 			if (saved.status !== "registered") {
+				// Preserve an active previous registration on OS rollback so the card
+				// doesn't falsely show "Unavailable" while surfacing the rejection alert.
+				if (!prevRegistered) {
+					setState(saved);
+				}
 				setValidationIssue({
 					status: saved.status,
 					chord: saved.value || targetChord,
 					display: saved.display,
 				});
 			} else {
+				setState(saved);
 				dirtyRef.current = false;
 				setDraftChord(saved.value);
 			}
+		} catch {
+			if (!mountedRef.current) return;
+			setValidationIssue({
+				status: "unavailable",
+				chord: targetChord,
+				display: displayedDraft,
+			});
 		} finally {
-			setSaving(false);
+			inFlightRef.current = false;
+			if (mountedRef.current) {
+				setSaving(false);
+			}
 		}
 	};
 
 	const handleDisable = async () => {
-		if (!api || saving) return;
-		validationSeqRef.current += 1;
-		setValidationIssue(null);
+		if (!api || inFlightRef.current || saving) return;
+		inFlightRef.current = true;
 		setSaving(true);
+		const seq = ++validationSeqRef.current;
+		setValidationIssue(null);
 		try {
 			const saved = await api.saveShortcut("");
+			if (!mountedRef.current || seq !== validationSeqRef.current) return;
 			setState(saved);
 			if (saved.enabled) {
 				setValidationIssue({
@@ -247,8 +286,18 @@ export function InlineComputerSetupCard({
 				dirtyRef.current = false;
 				setDraftChord(initialSuggestedChord);
 			}
+		} catch {
+			if (!mountedRef.current) return;
+			setValidationIssue({
+				status: "unavailable",
+				chord: state.value || effectiveChord,
+				display: state.display || displayedDraft,
+			});
 		} finally {
-			setSaving(false);
+			inFlightRef.current = false;
+			if (mountedRef.current) {
+				setSaving(false);
+			}
 		}
 	};
 
@@ -303,7 +352,7 @@ export function InlineComputerSetupCard({
 						>
 							{value.title}
 						</h3>
-						{api ? (
+						{api && loaded ? (
 							<Badge
 								variant={statusVariant}
 								data-computer-setup-status={state.status}
@@ -344,10 +393,16 @@ export function InlineComputerSetupCard({
 						<Input
 							id={fieldId}
 							readOnly
-							disabled={saving}
+							disabled={saving || !loaded}
 							dir="ltr"
 							data-computer-setup-input=""
 							data-shortcut-recorder=""
+							aria-invalid={
+								Boolean(validationMessage || stateErrorMessage) || undefined
+							}
+							aria-describedby={
+								validationMessage || stateErrorMessage ? errorId : undefined
+							}
 							value={
 								displayedDraft ||
 								t(
@@ -427,7 +482,12 @@ export function InlineComputerSetupCard({
 								size="sm"
 								variant="primary"
 								data-computer-setup-enable=""
-								disabled={saving || !effectiveChord}
+								disabled={
+									!loaded ||
+									saving ||
+									!effectiveChord ||
+									Boolean(validationIssue)
+								}
 								onClick={() => {
 									void handleSave();
 								}}
@@ -440,7 +500,8 @@ export function InlineComputerSetupCard({
 								size="sm"
 								variant="outline"
 								data-computer-setup-open=""
-								disabled={saving}
+								disabled={!loaded || saving}
+								aria-label={`${t("ui.command_palette.command_palette.open")} ${COMPUTER_PRODUCT_NAME}`}
 								onClick={handleOpen}
 							>
 								{t("ui.command_palette.command_palette.open")}
@@ -453,7 +514,11 @@ export function InlineComputerSetupCard({
 								size="sm"
 								variant="ghost"
 								data-computer-setup-reset=""
-								disabled={saving}
+								disabled={!loaded || saving}
+								aria-label={t(
+									"ui.settings.shortcuts.keyboard_shortcuts_section.reset_label_to_its_default",
+									{ label: COMPUTER_PRODUCT_NAME },
+								)}
 								onClick={() => {
 									void handleResetDefault();
 								}}
@@ -468,7 +533,7 @@ export function InlineComputerSetupCard({
 								size="sm"
 								variant="ghost"
 								data-computer-setup-disable=""
-								disabled={saving}
+								disabled={!loaded || saving}
 								onClick={() => {
 									void handleDisable();
 								}}
@@ -488,6 +553,7 @@ export function InlineComputerSetupCard({
 
 					{validationMessage || stateErrorMessage ? (
 						<p
+							id={errorId}
 							role="alert"
 							data-computer-setup-error=""
 							className={cn("text-meta text-danger")}

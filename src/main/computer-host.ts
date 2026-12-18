@@ -1688,8 +1688,16 @@ export class ComputerHostManager {
 	};
 	private pendingVoiceClaim: ComputerVoiceCaptureId | null = null;
 	private voiceOwner: VoiceOwner | null = null;
-	/** Session ID for which this manager enabled the daemon desktop voice slot on behalf of the companion mic. */
-	private ownedVoiceSlotSessionId: string | null = null;
+	/** Monotonic epoch fencing companion mic ownership and desktop voice slot mutations. */
+	private voiceSlotEpoch = 0;
+	/** Active companion voice lease (`ownedBackendSlot` tracks whether THIS manager enabled `/v1/desktop/voice`). */
+	private companionVoiceLease: {
+		epoch: number;
+		sessionId: string;
+		ownedBackendSlot: boolean;
+	} | null = null;
+	/** Serializes `/v1/desktop/voice` enable/disable HTTP mutations so a delayed disable never clobbers a newer enable. */
+	private voiceSlotChain: Promise<void> = Promise.resolve();
 	private voiceLockLiveBridge: VoiceLockLiveBridge | null = null;
 	private voiceLockLiveCue: VoiceLockLiveStatusCue | null = null;
 	private voiceLockLiveMode:
@@ -3662,29 +3670,32 @@ export class ComputerHostManager {
 			}
 			this.voiceLockLiveMode = "idle";
 			this.voiceLockLiveCue = null;
-			const res = await this.postDirectControl<{
-				enabled?: boolean;
-				session_id?: string | null;
-				sessionId?: string | null;
-				binding_id?: string | null;
-			}>("/voice/toggle", {
-				enabled: false,
-				binding_id: req.bindingId,
-				...(await this.userVoiceScope(req.bindingId, owner)),
-			});
-			if (!res.ok) {
-				throw new Error(`${res.code}: ${res.message}`);
+			try {
+				const res = await this.postDirectControl<{
+					enabled?: boolean;
+					session_id?: string | null;
+					sessionId?: string | null;
+					binding_id?: string | null;
+				}>("/voice/toggle", {
+					enabled: false,
+					binding_id: req.bindingId,
+					...(await this.userVoiceScope(req.bindingId, owner)),
+				});
+				if (!res.ok) {
+					throw new Error(`${res.code}: ${res.message}`);
+				}
+				await this.refreshStatus();
+				return {
+					enabled: Boolean(res.result.enabled),
+					sessionId:
+						res.result.session_id ??
+						res.result.sessionId ??
+						res.result.binding_id ??
+						null,
+				};
+			} finally {
+				await this.releaseOwnedVoiceSlot();
 			}
-			await this.refreshStatus();
-			await this.releaseOwnedVoiceSlot();
-			return {
-				enabled: Boolean(res.result.enabled),
-				sessionId:
-					res.result.session_id ??
-					res.result.sessionId ??
-					res.result.binding_id ??
-					null,
-			};
 		}
 
 		return this.enableVoice(this.reserveVoice(req.bindingId));
@@ -3764,7 +3775,12 @@ export class ComputerHostManager {
 		}
 		const relay = this.getBackendRelay?.();
 		if (relay?.url && relay.token && capabilities.includes("voice_stream")) {
+			// Wait for any in-flight `/v1/desktop/voice` disable from a prior hide/stop
+			// before probing so fast hide -> re-enable never observes a stale slot.
+			await this.voiceSlotChain;
+			if (signal.aborted) return off;
 			const backend = { url: relay.url, token: relay.token };
+			const probeEpoch = this.voiceSlotEpoch;
 			const info = await this.fetchVoiceLiveSupport(backend);
 			if (signal.aborted) return off;
 			this.voiceLiveProbeAtMs = Date.now();
@@ -3793,17 +3809,22 @@ export class ComputerHostManager {
 					// `WS /v1/desktop/voice/live`, otherwise the daemon immediately closes with
 					// `4409 / voice_not_enabled` when the user clicked the Pill mic without first
 					// toggling voice in the main window.
-					const slotReady = await this.ensureVoiceSlotEnabled(
+					const slotEpoch = await this.ensureVoiceSlotEnabled(
 						backend,
 						sessionId,
-						info.activeSlotSessionId,
+						probeEpoch === this.voiceSlotEpoch
+							? info.activeSlotSessionId
+							: undefined,
 						signal,
+						owner,
 					);
 					if (signal.aborted) {
-						await this.releaseOwnedVoiceSlot();
+						if (slotEpoch !== null) {
+							await this.releaseOwnedVoiceSlot(slotEpoch);
+						}
 						return off;
 					}
-					if (!slotReady) {
+					if (slotEpoch === null) {
 						this.log.warn(
 							`[computer] failed to enable desktop voice slot for ${sessionId}`,
 						);
@@ -3815,12 +3836,22 @@ export class ComputerHostManager {
 						return off;
 					}
 					this.voiceLockLiveBaselineAssistantIds = new Set(baseline);
-					return this.startVoiceLiveSession({
-						bindingId,
-						sessionId,
-						relay: backend,
-						owner,
-					});
+					try {
+						const started = await this.startVoiceLiveSession({
+							bindingId,
+							sessionId,
+							relay: backend,
+							owner,
+							slotEpoch,
+						});
+						if (!started.enabled) {
+							await this.releaseOwnedVoiceSlot(slotEpoch);
+						}
+						return started;
+					} catch (error) {
+						await this.releaseOwnedVoiceSlot(slotEpoch);
+						throw error;
+					}
 				}
 			}
 		}
@@ -4137,58 +4168,97 @@ export class ComputerHostManager {
 	}
 
 	/**
+	 * Serialize `/v1/desktop/voice` enable/disable mutations through one promise
+	 * chain so a delayed disable from `hideHud` / `stopDirectEventPoller` always
+	 * completes before a fast re-enable probes or claims the slot.
+	 */
+	private enqueueVoiceSlotOp<T>(fn: () => Promise<T>): Promise<T> {
+		const prev = this.voiceSlotChain;
+		let releaseChain!: () => void;
+		this.voiceSlotChain = new Promise<void>((resolve) => {
+			releaseChain = resolve;
+		});
+		return prev.then(fn).finally(() => {
+			releaseChain();
+		});
+	}
+
+	/**
 	 * Ensure the backend daemon's single desktop voice slot is active for `sessionId`
 	 * so `WS /v1/desktop/voice/live` and `POST /v1/desktop/voice/utterance` do not
 	 * reject with `4409 / 409 voice_not_enabled`. Suppresses competing renderer BYOK
 	 * mic capture via `onCompanionVoiceActiveChange` while the native companion holds
-	 * the microphone.
+	 * the microphone. Returns the acquired monotonic `slotEpoch` or `null` on failure.
 	 */
 	private async ensureVoiceSlotEnabled(
 		relay: { url: string; token: string },
 		sessionId: string,
-		activeSlotSessionId: string | null,
+		activeSlotSessionId: string | null | undefined,
 		signal?: AbortSignal,
-	): Promise<boolean> {
-		this.notifyCompanionVoiceActive(true, sessionId);
-		if (activeSlotSessionId === sessionId) {
-			return true;
-		}
-		try {
-			const endpoint = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/voice`;
-			const res = await this.fetchImpl(endpoint, {
-				method: "POST",
-				headers: {
-					Authorization: `Bearer ${relay.token}`,
-					"Content-Type": "application/json",
-				},
-				body: JSON.stringify({ op: "enable", session_id: sessionId }),
-				signal: signal
-					? AbortSignal.any([signal, AbortSignal.timeout(3_000)])
-					: AbortSignal.timeout(3_000),
-			});
-			if (!res.ok) {
-				this.notifyCompanionVoiceActive(false, null);
-				return false;
+		owner?: VoiceOwner,
+	): Promise<number | null> {
+		return this.enqueueVoiceSlotOp(async () => {
+			if (signal?.aborted || (owner && this.voiceOwner !== owner)) {
+				return null;
 			}
-			this.ownedVoiceSlotSessionId = sessionId;
-			return true;
-		} catch {
-			this.notifyCompanionVoiceActive(false, null);
-			return false;
-		}
-	}
+			let currentActive = activeSlotSessionId;
+			if (currentActive === undefined) {
+				const fresh = await this.fetchVoiceLiveSupport(relay);
+				if (signal?.aborted || (owner && this.voiceOwner !== owner)) {
+					return null;
+				}
+				currentActive = fresh.activeSlotSessionId;
+			}
 
-	/**
-	 * Disable the backend desktop voice slot ONLY if this manager itself enabled it
-	 * for the companion mic, and release companion mic ownership cleanly afterwards.
-	 */
-	private async releaseOwnedVoiceSlot(): Promise<void> {
-		const sessionId = this.ownedVoiceSlotSessionId;
-		this.ownedVoiceSlotSessionId = null;
-		try {
-			if (sessionId) {
-				const relay = this.getBackendRelay?.();
-				if (relay?.url && relay.token) {
+			const epoch = ++this.voiceSlotEpoch;
+			this.notifyCompanionVoiceActive(true, sessionId);
+
+			if (currentActive === sessionId) {
+				const alreadyOwned =
+					this.companionVoiceLease?.sessionId === sessionId &&
+					this.companionVoiceLease.ownedBackendSlot;
+				this.companionVoiceLease = {
+					epoch,
+					sessionId,
+					ownedBackendSlot: alreadyOwned,
+				};
+				return epoch;
+			}
+
+			let enabledBackendSlot = false;
+			try {
+				const endpoint = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/voice`;
+				const res = await this.fetchImpl(endpoint, {
+					method: "POST",
+					headers: {
+						Authorization: `Bearer ${relay.token}`,
+						"Content-Type": "application/json",
+					},
+					body: JSON.stringify({ op: "enable", session_id: sessionId }),
+					signal: signal
+						? AbortSignal.any([signal, AbortSignal.timeout(3_000)])
+						: AbortSignal.timeout(3_000),
+				});
+				if (!res.ok) {
+					if (this.voiceSlotEpoch === epoch) {
+						this.notifyCompanionVoiceActive(false, null);
+					}
+					return null;
+				}
+				enabledBackendSlot = true;
+			} catch {
+				if (this.voiceSlotEpoch === epoch) {
+					this.notifyCompanionVoiceActive(false, null);
+				}
+				return null;
+			}
+
+			if (
+				signal?.aborted ||
+				(owner && this.voiceOwner !== owner) ||
+				this.voiceSlotEpoch !== epoch
+			) {
+				if (enabledBackendSlot && this.voiceSlotEpoch === epoch) {
 					const endpoint = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/voice`;
 					await this.fetchImpl(endpoint, {
 						method: "POST",
@@ -4199,11 +4269,73 @@ export class ComputerHostManager {
 						body: JSON.stringify({ op: "disable", session_id: sessionId }),
 						signal: AbortSignal.timeout(2_000),
 					}).catch(() => {});
+					if (this.voiceSlotEpoch === epoch) {
+						this.notifyCompanionVoiceActive(false, null);
+					}
 				}
+				return null;
 			}
-		} finally {
-			this.notifyCompanionVoiceActive(false, null);
+
+			this.companionVoiceLease = {
+				epoch,
+				sessionId,
+				ownedBackendSlot: true,
+			};
+			return epoch;
+		});
+	}
+
+	/**
+	 * Disable the backend desktop voice slot ONLY if this manager itself enabled it
+	 * for the companion mic, and release companion mic ownership cleanly. Passing
+	 * `expectedEpoch` fences stale teardowns so an older session can never release
+	 * or clear `companionMicActive` for a newer active session.
+	 */
+	private async releaseOwnedVoiceSlot(expectedEpoch?: number): Promise<void> {
+		const lease = this.companionVoiceLease;
+		if (expectedEpoch !== undefined) {
+			if (!lease || lease.epoch !== expectedEpoch) {
+				return;
+			}
 		}
+		if (!lease) {
+			if (expectedEpoch === undefined) {
+				this.voiceSlotEpoch += 1;
+				this.notifyCompanionVoiceActive(false, null);
+			}
+			return;
+		}
+		this.companionVoiceLease = null;
+		this.voiceSlotEpoch += 1;
+		// Flip companionMicActive OFF synchronously before awaiting HTTP disable so
+		// a subsequent re-enable immediately sees the clean state and cannot be
+		// clobbered by a delayed HTTP `finally` callback.
+		this.notifyCompanionVoiceActive(false, null);
+		if (!lease.ownedBackendSlot) {
+			return;
+		}
+		const sessionIdToDisable = lease.sessionId;
+		await this.enqueueVoiceSlotOp(async () => {
+			if (this.companionVoiceLease?.sessionId === sessionIdToDisable) {
+				return;
+			}
+			const relay = this.getBackendRelay?.();
+			if (relay?.url && relay.token) {
+				const endpoint = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/voice`;
+				await this.fetchImpl(endpoint, {
+					method: "POST",
+					headers: {
+						Authorization: `Bearer ${relay.token}`,
+						"Content-Type": "application/json",
+					},
+					body: JSON.stringify({
+						op: "disable",
+						session_id: sessionIdToDisable,
+					}),
+					signal: AbortSignal.timeout(2_000),
+				}).catch(() => {});
+			}
+		});
 	}
 
 	/**
@@ -4213,14 +4345,20 @@ export class ComputerHostManager {
 	 */
 	private async closeCompanionMicAfterRemoteEnd(
 		owner: VoiceOwner,
+		slotEpoch?: number,
 	): Promise<void> {
-		if (owner.controller.signal.aborted) return;
+		if (owner.controller.signal.aborted) {
+			if (slotEpoch !== undefined) {
+				await this.releaseOwnedVoiceSlot(slotEpoch);
+			}
+			return;
+		}
 		await this.postDirectControl("/voice/toggle", {
 			enabled: false,
 			binding_id: owner.id.binding_id,
 			...this.voiceScope(owner),
 		}).catch(() => {});
-		await this.releaseOwnedVoiceSlot();
+		await this.releaseOwnedVoiceSlot(slotEpoch);
 		if (owner === this.voiceOwner) await this.refreshStatus().catch(() => {});
 	}
 
@@ -4291,8 +4429,9 @@ export class ComputerHostManager {
 		bindingId: string;
 		sessionId: string;
 		relay: { url: string; token: string };
+		slotEpoch: number;
 	}): Promise<ComputerVoiceToggleResponse> {
-		const { bindingId, sessionId, relay, owner } = params;
+		const { bindingId, sessionId, relay, owner, slotEpoch } = params;
 		let startupSettledOutcome: VoiceLockLiveClosedOutcome | null = null;
 		let startupActive = true;
 
@@ -4379,7 +4518,7 @@ export class ComputerHostManager {
 					startupSettledOutcome = outcome;
 					return;
 				}
-				void this.handleLiveBridgeClosed(bridge, owner, outcome);
+				void this.handleLiveBridgeClosed(bridge, owner, outcome, slotEpoch);
 			},
 		});
 
@@ -4421,7 +4560,9 @@ export class ComputerHostManager {
 				// was opening did not: the companion may have started capturing for a session
 				// that no longer exists.
 				if (outcome.initiator === "remote") {
-					await this.closeCompanionMicAfterRemoteEnd(owner);
+					await this.closeCompanionMicAfterRemoteEnd(owner, slotEpoch);
+				} else {
+					await this.releaseOwnedVoiceSlot(slotEpoch);
 				}
 				return { enabled: false, sessionId: null };
 			}
@@ -4436,7 +4577,7 @@ export class ComputerHostManager {
 				);
 				return await this.enableStageAVoiceToggle(owner, true);
 			}
-			await this.applyLiveBridgeFailClosed(owner, outcome);
+			await this.applyLiveBridgeFailClosed(owner, outcome, slotEpoch);
 			return { enabled: false, sessionId: null };
 		}
 
@@ -4456,12 +4597,18 @@ export class ComputerHostManager {
 				return await this.enableStageAVoiceToggle(owner, true);
 			}
 			if (!closedAfterStart.normal) {
-				await this.applyLiveBridgeFailClosed(owner, closedAfterStart);
+				await this.applyLiveBridgeFailClosed(
+					owner,
+					closedAfterStart,
+					slotEpoch,
+				);
 			} else if (closedAfterStart.initiator === "remote") {
 				if (this.voiceLockLiveBridge === null) {
 					this.voiceLockLiveMode = "idle";
 				}
-				await this.closeCompanionMicAfterRemoteEnd(owner);
+				await this.closeCompanionMicAfterRemoteEnd(owner, slotEpoch);
+			} else {
+				await this.releaseOwnedVoiceSlot(slotEpoch);
 			}
 			return { enabled: false, sessionId: null };
 		}
@@ -4615,11 +4762,13 @@ export class ComputerHostManager {
 		bridge: VoiceLockLiveBridge,
 		owner: VoiceOwner,
 		outcome: VoiceLockLiveClosedOutcome,
+		slotEpoch: number,
 	): Promise<void> {
 		if (
 			this.voiceLockLiveBridge !== bridge ||
 			owner.controller.signal.aborted
 		) {
+			await this.releaseOwnedVoiceSlot(slotEpoch);
 			return;
 		}
 		this.voiceLockLiveBridge = null;
@@ -4627,12 +4776,14 @@ export class ComputerHostManager {
 
 		if (outcome.normal) {
 			this.voiceLockLiveMode = "idle";
-			// A stop from this side, or the companion ending its own stream, already closed
-			// the microphone. An unsolicited `1000` from the daemon (the hub ending the session,
-			// for instance at its maximum duration) did not: close it and show it off, with no
-			// error, since nothing went wrong.
+			// A stop from this side, or the companion ending its own stream (Pill mic button
+			// clicked off), already closed the microphone — still release any backend voice
+			// slot and companion mic lock acquired for this stream. An unsolicited `1000` from
+			// the daemon also closes the companion microphone explicitly.
 			if (outcome.initiator === "remote") {
-				await this.closeCompanionMicAfterRemoteEnd(owner);
+				await this.closeCompanionMicAfterRemoteEnd(owner, slotEpoch);
+			} else {
+				await this.releaseOwnedVoiceSlot(slotEpoch);
 			}
 			return;
 		}
@@ -4649,23 +4800,32 @@ export class ComputerHostManager {
 				`[computer] voice_lock_live closed 4501 (${outcome.reason ?? "live_transcription_disabled"}) — falling back to Stage A /v1/desktop/voice/utterance`,
 			);
 			await this.enableStageAVoiceToggle(owner, true).catch(async () => {
-				if (owner.controller.signal.aborted) return;
+				if (owner.controller.signal.aborted) {
+					await this.releaseOwnedVoiceSlot(slotEpoch);
+					return;
+				}
 				this.voiceLockLiveMode = "idle";
-				await this.closeCompanionMicAfterRemoteEnd(owner);
+				await this.closeCompanionMicAfterRemoteEnd(owner, slotEpoch);
 			});
 			return;
 		}
 
 		// Every other close code MUST fail closed: stop companion mic (never fall
 		// back to Stage A or unfiltered STT), notify main window, and surface HUD notice.
-		await this.applyLiveBridgeFailClosed(owner, outcome);
+		await this.applyLiveBridgeFailClosed(owner, outcome, slotEpoch);
 	}
 
 	private async applyLiveBridgeFailClosed(
 		owner: VoiceOwner,
 		outcome: VoiceLockLiveClosedOutcome,
+		slotEpoch?: number,
 	): Promise<void> {
-		if (owner.controller.signal.aborted) return;
+		if (owner.controller.signal.aborted) {
+			if (slotEpoch !== undefined) {
+				await this.releaseOwnedVoiceSlot(slotEpoch);
+			}
+			return;
+		}
 		const bindingId = owner.id.binding_id;
 		this.voiceLockLiveMode = "failed_closed";
 		this.voiceLockStats.failClosedCount += 1;
@@ -4676,36 +4836,39 @@ export class ComputerHostManager {
 		this.log.warn(
 			`[computer] voice_lock_live failed closed code=${outcome.closeCode} reason=${outcome.reason ?? "unknown"} notice=${notice.code}`,
 		);
-		await this.postDirectControl("/voice/toggle", {
-			enabled: false,
-			binding_id: bindingId,
-			...this.voiceScope(owner),
-		}).catch(() => {});
-		if (owner.controller.signal.aborted) return;
 		try {
-			this.onVoiceLockNotice?.(notice);
-		} catch {
-			// Renderer notice delivery failure never blocks fail-closed teardown.
+			await this.postDirectControl("/voice/toggle", {
+				enabled: false,
+				binding_id: bindingId,
+				...this.voiceScope(owner),
+			}).catch(() => {});
+			if (owner.controller.signal.aborted) return;
+			try {
+				this.onVoiceLockNotice?.(notice);
+			} catch {
+				// Renderer notice delivery failure never blocks fail-closed teardown.
+			}
+			// The HUD localizes the ending from `notice.code` (`Localizable.strings`), so it reads
+			// in the user's language like the renderer toast does. Only a companion without
+			// `/voice/cue` still gets the English sentence through `/hud/display`.
+			const relayed = await this.postVoiceCue(bindingId, "ended", {
+				code: notice.code,
+			});
+			if (owner.controller.signal.aborted) return;
+			if (relayed === "unsupported") {
+				await this.displayHud(
+					bindingId,
+					randomUUID(),
+					notice.message,
+					undefined,
+					notice.severity === "info" ? undefined : "error",
+					owner,
+				).catch(() => {});
+			}
+			await this.refreshStatus().catch(() => {});
+		} finally {
+			await this.releaseOwnedVoiceSlot(slotEpoch);
 		}
-		// The HUD localizes the ending from `notice.code` (`Localizable.strings`), so it reads
-		// in the user's language like the renderer toast does. Only a companion without
-		// `/voice/cue` still gets the English sentence through `/hud/display`.
-		const relayed = await this.postVoiceCue(bindingId, "ended", {
-			code: notice.code,
-		});
-		if (owner.controller.signal.aborted) return;
-		if (relayed === "unsupported") {
-			await this.displayHud(
-				bindingId,
-				randomUUID(),
-				notice.message,
-				undefined,
-				notice.severity === "info" ? undefined : "error",
-				owner,
-			).catch(() => {});
-		}
-		await this.refreshStatus().catch(() => {});
-		await this.releaseOwnedVoiceSlot();
 	}
 
 	private async stopVoiceLiveBridge(options: {
@@ -5694,6 +5857,20 @@ export class ComputerHostManager {
 				return;
 			}
 			case "voice_toggle": {
+				// Explicit Pill mic-off event (`enabled: false`): release any backend desktop
+				// voice slot and companion mic lock acquired during Stage A or live capture.
+				if (event.enabled === false) {
+					const activeOwner =
+						this.voiceOwner?.id.binding_id === bindingId
+							? this.voiceOwner
+							: null;
+					if (activeOwner) {
+						activeOwner.controller.abort();
+						this.voiceOwner = null;
+					}
+					void this.releaseOwnedVoiceSlot();
+					return;
+				}
 				const id = event.voice_capture;
 				if (
 					event.enabled !== true ||
@@ -6199,13 +6376,13 @@ export class ComputerHostManager {
 				body.detail !== null &&
 				body.detail.code === "voice_not_enabled"
 			) {
-				const slotEnabled = await this.ensureVoiceSlotEnabled(
+				const slotEpoch = await this.ensureVoiceSlotEnabled(
 					{ url: relay.url, token: relay.token },
 					req.sessionId,
 					null,
 					signal,
 				);
-				if (slotEnabled && !signal?.aborted) {
+				if (slotEpoch !== null && !signal?.aborted) {
 					res = await postUtterance();
 					body = (await res.json().catch(() => ({}))) as typeof body;
 				}
