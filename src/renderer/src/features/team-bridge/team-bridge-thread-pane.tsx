@@ -427,11 +427,8 @@ function TeamBridgeThreadPaneBody({
 						messages={rootMessages}
 						highlightId={focusId}
 						external={external}
-						/* ITS OWN STREAM (review round 1, A2). Without a key this list
-						   defaulted to the TIMELINE's, and because the pane is keyed per
-						   root, closing a thread unmounted the list and suspended the
-						   open timeline's journal - the next live timeline message then
-						   never animated. The root is a single row and never animates. */
+						/* Give the root its own stream so closing the thread can't
+						   suspend timeline arrivals. The single root never animates. */
 						arrivalKey={`${teamBridgeArrivalStreamKey(tenantId, root.conversation_id)}/root`}
 						arrivalsEnabled={false}
 						labelFor={labelFor}
