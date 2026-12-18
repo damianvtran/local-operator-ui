@@ -889,6 +889,9 @@ const PluginsManagement: FC<
 		if (current.action === "install") {
 			// The session fallback cannot install; consumption still prevents a late replay.
 			if (!directory.catalogManagementAvailable) return;
+			// A duplicate click was consumed above; the original pending install keeps
+			// its sign-in handoff and must not be mutated a second time.
+			if (directory.install.isPending) return;
 			setPendingInstallSignIn(current.id);
 			directory.install.mutate(current.id);
 			return;
@@ -928,6 +931,7 @@ const PluginsManagement: FC<
 		directory.queryKey,
 		directory.items,
 		directory.catalogManagementAvailable,
+		directory.install.isPending,
 		directory.install.mutate,
 		integrations.resolvingCwd,
 		integrations.isError,

@@ -7,8 +7,9 @@ const require = createRequire(import.meta.url);
 const { outputFiles } = await build({
 	stdin: {
 		contents: `
-			export { resolveModelProviderLogin, resolveMcpPluginLogin } from "./src/renderer/src/features/chat/canonical/inline-provider-login-model";
+			export { resolveModelProviderLogin, resolveMcpPluginLogin, providerLoginPluginArtwork } from "./src/renderer/src/features/chat/canonical/inline-provider-login-model";
 			export { providerLoginIntentInput, stageProviderLoginIntent, consumeCurrentProviderLoginIntent, useProviderLoginIntentStore } from "./src/renderer/src/features/chat/canonical/inline-provider-login-intent";
+			export { pluginArtwork } from "./src/renderer/src/assets/plugin-logos";
 		`,
 		resolveDir: process.cwd(),
 	},
@@ -381,4 +382,137 @@ test("MCP intent boundaries exclude connected, settings-only, and duplicate oper
 	consume();
 	consume();
 	assert.equal(confirmedReauthCalls, 1);
+});
+
+test("pending deduplication permits retry after consume, rejection, and cancellation", () => {
+	m.useProviderLoginIntentStore.getState().clear();
+	const row = provider({ id: "synthetic-provider" });
+	const resolution = m.resolveModelProviderLogin(
+		"synthetic-provider",
+		[row],
+		"working",
+	);
+	const input = m.providerLoginIntentInput(resolution);
+	const first = m.stageProviderLoginIntent(input);
+	const duplicate = m.stageProviderLoginIntent(input);
+	assert.equal(duplicate.created, false);
+	assert.equal(duplicate.intent.nonce, first.intent.nonce);
+	assert.ok(m.consumeCurrentProviderLoginIntent(first.intent, resolution));
+
+	const afterConsume = m.stageProviderLoginIntent(input);
+	assert.equal(afterConsume.created, true);
+	assert.notEqual(afterConsume.intent.nonce, first.intent.nonce);
+	assert.ok(m.consumeCurrentProviderLoginIntent(afterConsume.intent, resolution));
+
+	const rejected = m.stageProviderLoginIntent(input).intent;
+	const changed = m.resolveModelProviderLogin(
+		"synthetic-provider",
+		[
+			provider({
+				id: "synthetic-provider",
+				auth_methods: [
+					{ ...row.auth_methods[0], method_id: "replacement-browser" },
+				],
+			}),
+		],
+		"working",
+	);
+	assert.equal(m.consumeCurrentProviderLoginIntent(rejected, changed), null);
+	const afterReject = m.stageProviderLoginIntent(input);
+	assert.equal(afterReject.created, true);
+	assert.ok(m.consumeCurrentProviderLoginIntent(afterReject.intent, resolution));
+
+	const cancelled = m.stageProviderLoginIntent(input);
+	m.useProviderLoginIntentStore.getState().clear();
+	const afterCancel = m.stageProviderLoginIntent(input);
+	assert.equal(afterCancel.created, true);
+	assert.notEqual(afterCancel.intent.nonce, cancelled.intent.nonce);
+	assert.ok(m.consumeCurrentProviderLoginIntent(afterCancel.intent, resolution));
+});
+
+test("installed-needs-sign-in failure allows a fresh grant retry", () => {
+	m.useProviderLoginIntentStore.getState().clear();
+	const installing = m.resolveMcpPluginLogin(
+		"notion",
+		[plugin({ installed: false, server_name: null })],
+		[],
+	);
+	const installInput = m.providerLoginIntentInput(installing);
+	const first = m.stageProviderLoginIntent(installInput);
+	const duplicate = m.stageProviderLoginIntent(installInput);
+	assert.equal(duplicate.created, false);
+	assert.equal(duplicate.intent.nonce, first.intent.nonce);
+	assert.equal(
+		m.consumeCurrentProviderLoginIntent(first.intent, installing)?.action,
+		"install",
+	);
+
+	const failedOperation = {
+		id: "failed-grant",
+		name: "notion-main",
+		action: "login",
+		status: "failed",
+		created_at: 2,
+		credential_removed: false,
+	};
+	const failed = m.resolveMcpPluginLogin(
+		"notion",
+		[plugin()],
+		[disconnectedIntegration()],
+		[failedOperation],
+	);
+	const loginInput = m.providerLoginIntentInput(failed);
+	assert.equal(loginInput.action, "login");
+	const retry = m.stageProviderLoginIntent(loginInput);
+	assert.equal(retry.created, true);
+	assert.equal(
+		m.consumeCurrentProviderLoginIntent(retry.intent, failed)?.action,
+		"login",
+	);
+	const afterFailure = m.stageProviderLoginIntent(loginInput);
+	assert.equal(afterFailure.created, true);
+	assert.notEqual(afterFailure.intent.nonce, retry.intent.nonce);
+	assert.equal(
+		m.consumeCurrentProviderLoginIntent(afterFailure.intent, failed)?.action,
+		"login",
+	);
+});
+
+test("dedicated dark artwork and shared-light fallback stay distinct, including Notion", () => {
+	const airtableDark = m.pluginArtwork("airtable", "dark");
+	assert.deepEqual(m.providerLoginPluginArtwork("airtable", "dark"), {
+		kind: "image",
+		src: airtableDark,
+	});
+	assert.deepEqual(m.providerLoginPluginArtwork("airtable", "light"), {
+		kind: "image",
+		src: m.pluginArtwork("airtable", "light"),
+	});
+
+	const amplitudeLight = m.pluginArtwork("amplitude", "light");
+	assert.equal(m.pluginArtwork("amplitude", "dark"), amplitudeLight);
+	assert.deepEqual(m.providerLoginPluginArtwork("amplitude", "dark"), {
+		kind: "monogram",
+	});
+	assert.deepEqual(m.providerLoginPluginArtwork("amplitude", "light"), {
+		kind: "image",
+		src: amplitudeLight,
+	});
+
+	const notionLight = m.pluginArtwork("notion", "light");
+	assert.equal(
+		m.pluginArtwork("notion", "dark"),
+		notionLight,
+		"existing callers keep the shared-light fallback",
+	);
+	assert.deepEqual(m.providerLoginPluginArtwork("notion", "dark"), {
+		kind: "monogram",
+	});
+	assert.deepEqual(m.providerLoginPluginArtwork("notion", "light"), {
+		kind: "image",
+		src: notionLight,
+	});
+	assert.deepEqual(m.providerLoginPluginArtwork("missing", "dark"), {
+		kind: "unavailable",
+	});
 });

@@ -107,6 +107,7 @@ export const useProviderLoginIntentStore = create<IntentStore>()((set, get) => (
 	current: null,
 	stage: (input) => {
 		const current = get().current;
+		// Only a pending identical intent deduplicates; consume/clear permits a fresh retry.
 		if (current && intentKey(current) === intentKey(input)) {
 			return { intent: current, created: false };
 		}

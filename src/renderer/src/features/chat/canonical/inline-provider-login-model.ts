@@ -1,4 +1,8 @@
 import {
+	dedicatedPluginArtwork,
+	hasPluginArtwork,
+} from "@assets/plugin-logos";
+import {
 	canInstallPlugin,
 	installedShelfServer,
 	pluginDirectory,
@@ -29,6 +33,21 @@ export type ProviderLoginStatus =
 	| "stale"
 	| "disconnected"
 	| "unknown";
+
+export type ProviderLoginPluginArtwork =
+	| { kind: "image"; src: string }
+	| { kind: "monogram" }
+	| { kind: "unavailable" };
+
+/** Select dedicated artwork or a neutral monogram, never a black mark on dark. */
+export function providerLoginPluginArtwork(
+	id: string,
+	scheme: "light" | "dark",
+): ProviderLoginPluginArtwork {
+	if (!hasPluginArtwork(id)) return { kind: "unavailable" };
+	const src = dedicatedPluginArtwork(id, scheme);
+	return src ? { kind: "image", src } : { kind: "monogram" };
+}
 
 export type ModelProviderLoginResolution = {
 	kind: "model_provider";

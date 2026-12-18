@@ -1,4 +1,3 @@
-import { pluginArtwork } from "@assets/plugin-logos";
 import { localizedPluginSummary } from "@features/plugins/plugin-tile";
 import { usePluginItems } from "@features/plugins/plugins-page";
 import {
@@ -23,7 +22,7 @@ import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { useAppearanceIsDark } from "@shared/themes/use-resolved-appearance";
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useRef } from "react";
+import { useCallback } from "react";
 import type { DesktopPlugin } from "../../../../../shared/desktop-control-contract";
 import { InlineProviderLoginCard } from "./inline-provider-login-card";
 import {
@@ -33,6 +32,7 @@ import {
 import {
 	type McpPluginLoginResolution,
 	type ModelProviderLoginResolution,
+	providerLoginPluginArtwork,
 	resolveMcpPluginLogin,
 	resolveModelProviderLogin,
 } from "./inline-provider-login-model";
@@ -45,9 +45,8 @@ import type { InlineProviderLogin } from "./inline-ui-parts";
 
 type LoginResolution = ModelProviderLoginResolution | McpPluginLoginResolution;
 
-/** Re-resolve on every press and make one mounted card consume one auth intent. */
+/** Re-resolve every press; only a currently pending identical intent is deduplicated. */
 function useLoginAction(resolveCurrent: () => LoginResolution) {
-	const clicked = useRef<string | null>(null);
 	return useCallback(() => {
 		const current = resolveCurrent();
 		const input = providerLoginIntentInput(current);
@@ -58,11 +57,9 @@ function useLoginAction(resolveCurrent: () => LoginResolution) {
 			}
 			return;
 		}
-		const key = JSON.stringify(input);
-		if (clicked.current === key) return;
-		clicked.current = key;
 		// Open first: an external-store render while Settings is still closed must not
-		// cancel the handoff before it is staged. Duplicate cards share the same intent.
+		// cancel the handoff. The store deduplicates pending clicks, while a consumed,
+		// rejected, cancelled, or settled intent leaves the next deliberate press retryable.
 		openSettings(providerLoginSettingsTarget(current.kind));
 		stageProviderLoginIntent(input);
 	}, [resolveCurrent]);
@@ -209,11 +206,11 @@ function McpPluginLoginAdapter({ value }: { value: InlineProviderLogin }) {
 		return <InlineProviderLoginSettingsFallback kind="mcp_plugin" />;
 	}
 	const description = localizedPluginSummary(resolution.plugin.id);
-	const artwork = pluginArtwork(
+	const artwork = providerLoginPluginArtwork(
 		resolution.plugin.id,
 		dark ? "dark" : "light",
 	);
-	if (!description || !artwork)
+	if (!description || artwork.kind === "unavailable")
 		return <InlineProviderLoginSettingsFallback kind="mcp_plugin" />;
 	const statusView = resolution.row
 		? integrationStatus(
@@ -245,15 +242,20 @@ function McpPluginLoginAdapter({ value }: { value: InlineProviderLogin }) {
 			view={{
 				name: resolution.plugin.name,
 				description,
-				icon: (
-					<img
-						src={artwork}
-						alt=""
-						width={32}
-						height={32}
-						className="size-8 object-contain"
-					/>
-				),
+				icon:
+					artwork.kind === "image" ? (
+						<img
+							src={artwork.src}
+							alt=""
+							width={32}
+							height={32}
+							className="size-8 object-contain"
+						/>
+					) : (
+						<span className="flex size-8 items-center justify-center rounded-md bg-elevated text-body-sm font-medium text-ink">
+							{monogramOf(resolution.plugin.name)}
+						</span>
+					),
 				status: resolution.status,
 				statusLabel,
 				actionLabel,
