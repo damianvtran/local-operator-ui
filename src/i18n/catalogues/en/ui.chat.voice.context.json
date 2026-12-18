@@ -447,9 +447,175 @@
 		"tone": "imperative verb, one word where the language allows",
 		"note": "Unmute and read the summary aloud now."
 	},
+	"ui.chat.voice.summary_queued": {
+		"role": "label of the spoken-summary block while the message waits in the read-aloud queue",
+		"tone": "short status label with a middle dot and two numbers",
+		"note": "The first number is the message's place in the run, the second how many the run holds. Same shape as queue_progress."
+	},
+	"ui.chat.voice.summary_not_played": {
+		"role": "label of the spoken-summary block when the queued message was dropped before it was spoken",
+		"tone": "short status label",
+		"note": "The person typed a reply, started talking, paused or muted before this summary was read. Not an error; it was never played."
+	},
+	"ui.chat.voice.queue_progress": {
+		"role": "counter in the voice strip while several summaries are read in order",
+		"tone": "two numbers, no sentence",
+		"note": "The first number is the one being read, the second the whole run. Same wording shape as summary_queued."
+	},
+	"ui.chat.voice.replay_voice_off": {
+		"role": "note beside an inert Replay button when voice is off in this conversation, and its accessible name",
+		"tone": "one short sentence, two sentences total",
+		"note": "Voice is off, so the button does nothing. Turning voice on is the person's choice; the button never does it itself."
+	},
+	"ui.chat.voice.replay_stops_current": {
+		"role": "spoken hint appended to a Replay button's accessible name while another message is being read aloud",
+		"tone": "short clause, no full stop",
+		"note": "Pressing this Replay stops the message now playing and plays this one instead. The button is not disabled."
+	},
+	"ui.chat.voice.spoken_reply_note": {
+		"role": "note under a reply that was read aloud from its own text (no Spoken paragraph), beside its Replay",
+		"tone": "short status label",
+		"note": "The whole reply was spoken from its text. Pairs with the Replay button; same wording as summary_label."
+	},
 	"ui.chat.voice.full_reply_link": {
 		"role": "link in a voice history row under the spoken summary",
 		"tone": "short phrase ending in an upward arrow",
 		"note": "Scrolls the chat up to the full reply the summary came from. Keep the arrow."
+	},
+	"ui.chat.voice.controls_trigger": {
+		"role": "icon button in the voice strip, its tooltip and accessible name",
+		"tone": "short label",
+		"note": "Opens a small panel with the voice's speed and volume. The speed is read out so a screen reader hears the current value before opening. Sits beside the button that silences the voice.",
+		"placeholders": {
+			"speed": "The current speed with its multiplication sign, already formatted, for example 1.25×."
+		}
+	},
+	"ui.chat.voice.controls_title": {
+		"role": "accessible name of the speed and volume panel",
+		"tone": "short label",
+		"note": "Names the panel that holds Speed and Volume."
+	},
+	"ui.chat.voice.controls_speed": {
+		"role": "label of the speed choices in the voice controls panel",
+		"tone": "one word",
+		"note": "How fast the assistant speaks aloud. Same setting as Pace in Settings."
+	},
+	"ui.chat.voice.controls_speed_value": {
+		"role": "one speed choice and the speed shown on the strip button",
+		"tone": "number with a multiplication sign",
+		"note": "A speaking-speed multiplier such as 0.75×, 1× or 1.5×. Keep the multiplication sign.",
+		"placeholders": {
+			"value": "The multiplier, already formatted for the locale."
+		}
+	},
+	"ui.chat.voice.controls_speed_hint": {
+		"role": "helper line under the speed choices",
+		"tone": "plain, one sentence each",
+		"note": "Says when a change is heard (not mid-sentence) and that the change is saved for every conversation, because it is the same setting as Pace in Settings."
+	},
+	"ui.chat.voice.controls_speed_range": {
+		"role": "note under the speed choices, shown only for the ElevenLabs speech provider",
+		"tone": "plain, factual",
+		"note": "Speeds outside the range are limited to it by the provider. Keep ElevenLabs untranslated.",
+		"placeholders": {
+			"min": "Lowest supported multiplier, formatted.",
+			"max": "Highest supported multiplier, formatted."
+		}
+	},
+	"ui.chat.voice.controls_speed_failed": {
+		"role": "error toast after a speed change failed to save",
+		"tone": "plain",
+		"note": "The setting write failed; the previous speed is kept."
+	},
+	"ui.chat.voice.controls_volume": {
+		"role": "label of the volume slider in the voice controls panel",
+		"tone": "one word",
+		"note": "How loud the assistant's own voice is. Not the system volume."
+	},
+	"ui.chat.voice.controls_volume_value": {
+		"role": "visible readout beside a volume slider",
+		"tone": "number with a percent sign",
+		"note": "Volume as a whole percent from 0 to 100.",
+		"placeholders": {
+			"percent": "Whole number from 0 to 100, already formatted."
+		}
+	},
+	"ui.chat.voice.controls_volume_valuetext": {
+		"role": "spoken value of the volume slider for screen readers",
+		"tone": "short phrase",
+		"note": "Read out as the slider moves.",
+		"placeholders": {
+			"percent": "Whole number from 0 to 100, already formatted."
+		}
+	},
+	"ui.chat.voice.controls_volume_hint": {
+		"role": "helper line under the volume slider",
+		"tone": "plain, one sentence each",
+		"note": "The volume applies to the sentence being spoken and is kept for next time on this machine only."
+	},
+	"ui.chat.voice.controls_more": {
+		"role": "link-style button at the bottom of the voice controls panel",
+		"tone": "short label",
+		"note": "Opens Settings at the speech and voice section, where tone, gender and the rest live."
+	},
+	"ui.chat.voice.controls_reset": {
+		"role": "button at the bottom of the voice controls panel",
+		"tone": "one word",
+		"note": "Puts speed back to normal (1×) and volume back to 100%."
+	},
+	"ui.chat.voice.summary_loading": {
+		"role": "label of the spoken-summary card while its Play is fetching audio",
+		"tone": "short status, sentence case, ellipsis",
+		"note": "The synthesis request is out and no audio has started yet. The control beside it reads Stop and cancels the request."
+	},
+	"ui.chat.voice.summary_error": {
+		"role": "label of the spoken-summary card after its Play failed to fetch or play audio",
+		"tone": "short sentence, sentence case, no period",
+		"note": "Shown in danger ink on the label only. The control beside it reads Try again."
+	},
+	"ui.chat.voice.play_summary_aria": {
+		"role": "accessible name of the spoken-summary card's Play button when it starts audio",
+		"tone": "imperative, sentence case",
+		"note": "It plays only the summary text, never the whole reply. Distinct from the action row's speaker icon, which reads the whole reply."
+	},
+	"ui.chat.voice.stop_summary_aria": {
+		"role": "accessible name of the spoken-summary card's button while it is loading or playing",
+		"tone": "imperative, sentence case",
+		"note": "One button whose name changes between Play, Stop and Replay; focus stays on it."
+	},
+	"ui.chat.voice.setup_speech_link": {
+		"role": "link under the spoken-summary card's reason line when the speech gate is unsigned-in",
+		"tone": "short action, sentence case",
+		"note": "Opens Settings to the speech section where the Radient sign-in or a provider key lives."
+	},
+	"ui.chat.voice.speak_whole_reply": {
+		"role": "tooltip and accessible name of the action row's speaker icon that reads the whole reply",
+		"tone": "imperative, sentence case",
+		"note": "The speaker icon reads the full reply text (up to the 10,000-character cap), not just the spoken summary. Replaces 'Speak aloud' on the answer action row only."
+	},
+	"ui.chat.voice.live_playing": {
+		"role": "screen-reader live-region announcement when the card's Play starts speaking",
+		"tone": "short status phrase, sentence case",
+		"note": "Announced once when playback starts; no per-second updates."
+	},
+	"ui.chat.voice.live_done": {
+		"role": "screen-reader live-region announcement when the summary finished playing",
+		"tone": "short status phrase, sentence case",
+		"note": "Announced once on natural end."
+	},
+	"ui.chat.voice.live_stopped": {
+		"role": "screen-reader live-region announcement when the summary was stopped by the person or pre-empted",
+		"tone": "short status word, sentence case",
+		"note": "Announced once on Stop."
+	},
+	"ui.chat.voice.summary_try_again": {
+		"role": "control on the spoken-summary card after its Play failed",
+		"tone": "imperative, sentence case",
+		"note": "Repeats the failed Play; carries the existing retry icon. The lane already has its own retry key in the voice namespace (ui.chat.voice.retry: Retry), so this label differs on purpose: the card says Try again."
+	},
+	"ui.chat.voice.summary_stop": {
+		"role": "Stop control on the spoken-summary card while its Play is loading or speaking",
+		"tone": "imperative, sentence case",
+		"note": "Cancels the summary's own Play: an in-flight request or the audio now playing. The action-row speaker uses ui.common.speech.speak_control.stop for its own Stop."
 	}
 }

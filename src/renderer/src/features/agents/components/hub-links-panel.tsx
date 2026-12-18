@@ -1,4 +1,3 @@
-import { useMembershipsQuery } from "@features/agent-hub/hooks/use-memberships-query";
 import { usableOrgs } from "@features/agent-hub/org-access";
 import { openSettings } from "@features/settings/settings-dialog-store";
 import { DesktopControlError } from "@shared/api/local-operator/desktop-api";
@@ -46,6 +45,7 @@ import {
 	hubOutcomeText,
 	hubReasonText,
 } from "../hub-link-copy";
+import { useAuthorizedHubMemberships } from "../hub-link-source";
 import { hubPreviewIsCurrent, hubPreviewMatches } from "../hub-preview-binding";
 import {
 	HubLinkPolicyControls,
@@ -76,16 +76,27 @@ export function HubLinkGroup({
 	link,
 	displayName,
 	itemsById,
+	memberships,
 }: {
 	link: HubLink;
 	/** The local item's DISPLAY name (an agent/team row's `name` is its id). */
 	displayName?: string;
 	/** `desktopFeatureEnabled(capabilities, "hub_items_by_id")`. */
 	itemsById: boolean;
+	/**
+	 * Authorized active-epoch memberships from `useAuthorizedHubMemberships`.
+	 * Optional so standalone fixtures that mount `HubLinkGroup` directly keep
+	 * their persisted `tenant_name` label.
+	 */
+	memberships?: readonly {
+		tenant_id: string;
+		tenant_name: string;
+		status: string;
+	}[];
 }) {
 	useI18nLocale();
 	const actions = useHubLinkActions(link, { displayName, itemsById });
-	const source = hubLinkSourceName(link);
+	const source = hubLinkSourceName(link, memberships);
 	const view = hubLinkView(link);
 	const [publishPreview, setPublishPreview] = useState<HubPushPreview | null>(
 		null,
@@ -1032,10 +1043,9 @@ export function HubLinksPanel({
 	 */
 	const resolveRequest = searchParams.get("resolve");
 	const openResolve = resolveRequest !== null;
-	const { memberships } = useMembershipsQuery({
-		enabled: enabled && isAuthenticated,
-	});
-	const organizations = usableOrgs(memberships).map((org) => ({
+	const { memberships: authorizedMemberships } =
+		useAuthorizedHubMemberships(enabled);
+	const organizations = usableOrgs(authorizedMemberships).map((org) => ({
 		tenant_id: org.tenant_id,
 		tenant_name: org.tenant_name,
 	}));
@@ -1102,7 +1112,7 @@ export function HubLinksPanel({
 			rows.length > 1
 				? ` · ${t("ui.hub.links.sources_count", { count: rows.length })}`
 				: "";
-		return `${hubLinkSourceName(first)}${origins} · ${t(
+		return `${hubLinkSourceName(first, authorizedMemberships)}${origins} · ${t(
 			"ui.hub.subscriptions.subscribe",
 		)} ${groupOnOff((link) => link.policy.subscribe)} · ${t(
 			"ui.hub.subscriptions.auto_push",
@@ -1236,6 +1246,7 @@ export function HubLinksPanel({
 								link={link}
 								displayName={name}
 								itemsById={itemsById}
+								memberships={authorizedMemberships}
 							/>
 						))}
 					</div>

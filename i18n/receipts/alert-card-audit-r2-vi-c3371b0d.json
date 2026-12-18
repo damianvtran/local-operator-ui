@@ -1,0 +1,41 @@
+{
+	"auditor": "i18n-auditor",
+	"model": "google/gemini",
+	"instance": "alert-card-audit-r2-vi-c3371b0d",
+	"locale": "vi",
+	"namespace": "ui.teamBridge.alerts",
+	"date": "2026-12-17",
+	"base_head": "b617cd9d12d7c9b022bdcef5645d1b43f0730fe5",
+	"head": "441fc11b608a2c2fff23f92d411f1e0ed7f6f547",
+	"translator_instance": "d1d2ba7f-23d8-4960-845f-d94866d292e8",
+	"prior_audit_instance": "alert-card-audit-vi-c3371b0d",
+	"status": "passed",
+	"sha256": {
+		"vi": "430191b56f612868a0d5734e8efebc5ddec277b5a023090d2274263535031db6",
+		"en": "96b80e455d99adbee0b898582165306fdea879a867ced9f209dd625037917eb0"
+	},
+	"context_sha256": "b9431c2c05aae85ee104344fd07ee37a95c252943f32989e48cbde3419a36481",
+	"references": {
+		"repo": "local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary": "i18n/glossary.md",
+		"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+		"style_guide": "i18n/style-guides/vi.md",
+		"style_guide_sha256": "e4901497ed553e2b2ae4a2660bf776adb787b89e11d7eb0f8d08f3da4b227888"
+	},
+	"scope": "Wave 2 independent delta verification of claim.resolved_unreported (b617cd9d12..441fc11b60); all 39 other keys verified byte-identical to Wave 1.",
+	"audited_keys": [
+		"ui.teamBridge.alerts.batch_count",
+		"ui.teamBridge.alerts.details_show_all",
+		"ui.teamBridge.alerts.details_show_labels",
+		"ui.teamBridge.alerts.details_show_body",
+		"ui.teamBridge.alerts.details_hide",
+		"ui.teamBridge.alerts.incident_id_label",
+		"ui.teamBridge.alerts.claim.resolved_unreported"
+	],
+	"checks": [
+		"Verified Wave 1 MAJOR fix on ui.teamBridge.alerts.claim.resolved_unreported -> 'Đã khắc phục · không rõ ai ứng phó' (idiomatic Vietnamese, mirrors sibling claim.unreported 'Chưa rõ ai ứng phó' and repo 'Không rõ' precedent, trims 45 -> 34 chars).",
+		"Verified all 39 other keys byte-identical to Wave 1, NFC precomposed orthography, zero manual bidi controls, CLDR other-only plurals, key parity (40/40), 107/107 i18n unit tests, and generate/check-duplicates/context-parity gates."
+	],
+	"findings": []
+}

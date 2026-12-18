@@ -1,6 +1,9 @@
 //! Platform backend selection.
 
 pub mod mock;
+// Platform-independent on purpose (no `cfg`): target resolution is a security
+// boundary and must be compiled and unit-tested on every host.
+pub mod resolve;
 
 #[cfg(target_os = "windows")]
 pub mod windows;

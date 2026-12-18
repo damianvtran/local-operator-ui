@@ -13,9 +13,13 @@
  *   the memoized `<AskDeadlineLabel>` leaf so `<AskBar>` never re-renders at 1Hz.
  * - Secret values live strictly in ephemeral `secretsByAskId` React state (never
  *   in `askDrafts` or `localStorage`) and are wiped as soon as each ask settles.
- * - Keyboard shortcuts (digits, `O`, arrows, `Enter`, `Escape`) bind strictly on the
- *   `[data-lo-ask-bar]` element — never on `window` — and stand down for editable
- *   inputs/textareas and portalled overlays so composer typing is never stolen.
+ * - Bar-local keyboard shortcuts (`O`, arrows, `Enter`, `Escape`) bind strictly
+ *   on `[data-lo-ask-bar]` and stand down for editable inputs and portalled
+ *   overlays. Advertised choice digits (`0`–`9`) also listen on `window` in
+ *   bubble phase while expanded and answerable, claiming a key only when
+ *   `askBarClaimsExternalDigitKey` verifies the user is not actively typing in
+ *   an editable control (empty paired composer with no hold/popup, or non-
+ *   editable focus in this pane) and focusing the picked row so `Enter` submits.
  * - Borderless `bg-surface` ground-step card (`data-glass-panel="subtle"`, `rounded-md`,
  *   zero `border`, zero `shadow-overlay`) using only `primary`, `tonal`, `ghost`
  *   buttons (`docs/branding.md` §2).
@@ -73,12 +77,14 @@ import {
 	draftFor,
 } from "../../ask-queue";
 import { handCaretToComposer } from "../../composer-caret";
+import { composerField } from "../../composer-field";
 import { pressLandsOnOverlay } from "../../keyboard-scopes";
 import { useAskClock } from "../../use-ask-clock";
 import { markdownToText } from "../../utils/markdown-to-text";
 import {
 	ASK_BAR_AUTO_ADVANCE_MS,
 	answeredStepCount,
+	askBarClaimsExternalDigitKey,
 	buildAskSteps,
 	clampStepIndex,
 	completeAsksInQueue,
@@ -519,6 +525,14 @@ export const AskBar: FC<AskBarProps> = memo(
 				);
 			if (readyBatch.length === 0) return;
 
+			const startedInBar = Boolean(
+				rootRef.current?.contains(document.activeElement),
+			);
+			const submittedIds = new Set(readyBatch.map((item) => item.askId));
+			const hadRemainingOutsideBatch = answerableRows.some(
+				(row) => !submittedIds.has(row.ask.ask_id),
+			);
+
 			setSubmittingBatch(true);
 			let firstFailedAskId: string | null = null;
 			const succeededAskIds: string[] = [];
@@ -526,10 +540,12 @@ export const AskBar: FC<AskBarProps> = memo(
 				for (const item of readyBatch) {
 					try {
 						const attempt = await onAnswer(item.askId, item.answers);
-						if (attempt && attempt.status !== "sent") {
-							if (firstFailedAskId === null) firstFailedAskId = item.askId;
-						} else if (attempt?.status === "sent") {
-							succeededAskIds.push(item.askId);
+						if (attempt && typeof attempt === "object" && "status" in attempt) {
+							if (attempt.status !== "sent") {
+								if (firstFailedAskId === null) firstFailedAskId = item.askId;
+							} else {
+								succeededAskIds.push(item.askId);
+							}
 						}
 					} catch {
 						if (firstFailedAskId === null) firstFailedAskId = item.askId;
@@ -567,11 +583,32 @@ export const AskBar: FC<AskBarProps> = memo(
 						stepKey: liveSteps[failedIndex].stepKey,
 					});
 				}
+				return;
+			}
+
+			const hasRemainingOutsideBatch =
+				hadRemainingOutsideBatch ||
+				stepsRef.current.some((step) => !submittedIds.has(step.askId));
+			if (startedInBar && !hasRemainingOutsideBatch) {
+				const active = document.activeElement;
+				// Return focus to the composer after a keyboard `1` -> `Enter` submit
+				// finishes the queue instead of stranding it on `<body>`, without
+				// stealing focus if the user moved elsewhere while the send ran.
+				if (
+					active === null ||
+					active === document.body ||
+					active === document.documentElement ||
+					rootRef.current?.contains(active)
+				) {
+					handCaretToComposer(sessionId);
+				}
 			}
 		}, [
+			sessionId,
 			onAnswer,
 			busy,
 			cancelAutoAdvance,
+			answerableRows,
 			completeAsks,
 			drafts,
 			secretsByAskId,
@@ -716,10 +753,35 @@ export const AskBar: FC<AskBarProps> = memo(
 			],
 		);
 
+		const activateChoiceRow = useCallback(
+			(
+				root: HTMLElement,
+				keyUpper: string,
+				moveFocusToOption: boolean,
+			): boolean => {
+				// Use the advertised key, not a second index calculation: Other
+				// owns the next digit or O, and disabled rows advertise nothing.
+				const row = root.querySelector<HTMLButtonElement>(
+					`${CHOICE_ROW}[aria-keyshortcuts="${keyUpper}"]:enabled`,
+				);
+				if (!row) return false;
+				if (row.hasAttribute("data-ask-option-other")) {
+					cancelAutoAdvance();
+					focusOtherShortcut.current?.();
+					return true;
+				}
+				if (moveFocusToOption) row.focus();
+				row.click();
+				return true;
+			},
+			[cancelAutoAdvance],
+		);
+
 		/*
-		 * Composer-safe keyboard shortcuts scoped strictly to `[data-lo-ask-bar]`
-		 * (never bound to `window`). Stands down inside text inputs/textareas and
-		 * portalled overlays so typing in the composer or dialogs is never hijacked.
+		 * Bar-local keyboard shortcuts on `[data-lo-ask-bar]` (digits, `O`, arrows,
+		 * `Enter`, `Escape`). Stands down inside editable controls and portalled
+		 * overlays; external `0`–`9` picks are routed separately by the bubble-phase
+		 * `window` listener below through `askBarClaimsExternalDigitKey`.
 		 */
 		const handleKeyDown = useCallback(
 			(event: KeyboardEvent<HTMLElement>) => {
@@ -747,21 +809,16 @@ export const AskBar: FC<AskBarProps> = memo(
 
 				if (CHOICE_KEY.test(event.key)) {
 					if (event.shiftKey || event.repeat) return;
-					// Use the advertised key, not a second index calculation: Other
-					// owns the next digit or O, and disabled rows advertise nothing.
-					const row = event.currentTarget.querySelector<HTMLButtonElement>(
-						`${CHOICE_ROW}[aria-keyshortcuts="${event.key.toUpperCase()}"]:enabled`,
-					);
-					if (!row) return;
-					event.preventDefault();
-					if (row.hasAttribute("data-ask-option-other")) {
-						cancelAutoAdvance();
-						focusOtherShortcut.current?.();
-					} else {
-						// Follow a pick within the list, but don't move a header or
-						// region anchor: Down from there still enters at the first row.
-						if (event.target.matches(CHOICE_ROW)) row.focus();
-						row.click();
+					// Follow a pick within the list, but don't move a header or
+					// region anchor: Down from there still enters at the first row.
+					if (
+						activateChoiceRow(
+							event.currentTarget,
+							event.key.toUpperCase(),
+							event.target.matches(CHOICE_ROW),
+						)
+					) {
+						event.preventDefault();
 					}
 					return;
 				}
@@ -810,14 +867,17 @@ export const AskBar: FC<AskBarProps> = memo(
 					if (tag === "A") return;
 					if (tag === "BUTTON") {
 						const isOption = targetEl?.hasAttribute("data-ask-option");
-						const alreadyCheckedRadio =
+						const alreadyChosenOption =
 							isOption &&
-							targetEl?.getAttribute("role") === "radio" &&
-							targetEl?.getAttribute("aria-checked") === "true";
+							((targetEl?.getAttribute("role") === "radio" &&
+								targetEl?.getAttribute("aria-checked") === "true") ||
+								(targetEl?.getAttribute("role") === "checkbox" &&
+									targetEl?.getAttribute("aria-pressed") === "true"));
 						// Preserve native Enter click on buttons (Back, Decline, Minimize,
-						// Submit, unchecked options); allow Enter on an already-chosen radio
-						// option to advance or submit smoothly.
-						if (!alreadyCheckedRadio) return;
+						// Submit, Other, unchecked options); allow Enter on an already-chosen
+						// radio or multi-select option to advance or submit smoothly instead
+						// of toggling a checked checkbox back off.
+						if (!alreadyChosenOption) return;
 					}
 					event.preventDefault();
 					if (primaryCta.kind === "next") {
@@ -838,6 +898,7 @@ export const AskBar: FC<AskBarProps> = memo(
 				expanded,
 				currentStep,
 				cancelAutoAdvance,
+				activateChoiceRow,
 				onSetExpanded,
 				textDirection,
 				safeStepIndex,
@@ -849,6 +910,42 @@ export const AskBar: FC<AskBarProps> = memo(
 				handleSubmitBatch,
 			],
 		);
+
+		/*
+		 * External choice digit shortcuts (`0`–`9`), strictly in BUBBLE phase on
+		 * `window` so React `onKeyDown` handlers (`AskBar`, `MessageInput`) and
+		 * `CanonicalTranscript`'s `inline-reply-focus` run first and can claim the
+		 * key via `preventDefault()`. Moves focus onto the chosen option so the
+		 * user can press `Enter` immediately to submit or advance.
+		 */
+		const externalDigitActive =
+			expanded &&
+			currentStep !== null &&
+			!busy &&
+			!dictation.busy &&
+			currentStep.presentation.canAnswer &&
+			runCommandDialog === null;
+
+		useEffect(() => {
+			if (!externalDigitActive) return;
+			const onWindowKeyDown = (event: globalThis.KeyboardEvent) => {
+				const root = rootRef.current;
+				if (
+					!askBarClaimsExternalDigitKey({
+						event,
+						root,
+						pairedComposer: composerField(sessionId),
+					})
+				) {
+					return;
+				}
+				if (root && activateChoiceRow(root, event.key, true)) {
+					event.preventDefault();
+				}
+			};
+			window.addEventListener("keydown", onWindowKeyDown);
+			return () => window.removeEventListener("keydown", onWindowKeyDown);
+		}, [externalDigitActive, sessionId, activateChoiceRow]);
 
 		if (steps.length === 0 || currentStep === null) return null;
 

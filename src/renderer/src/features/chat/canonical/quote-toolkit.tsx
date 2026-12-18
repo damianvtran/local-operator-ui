@@ -69,6 +69,7 @@
 import { FloatingToolbar } from "@shared/components/common/floating-toolbar";
 import {
 	SpeakButton,
+	useSpeakBinding,
 	useSpeakControl,
 	useSpeakDismissal,
 } from "@shared/components/common/speak-control";
@@ -76,7 +77,6 @@ import { Button, Tooltip } from "@shared/components/ui";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { clipForSpeech } from "@shared/lib/speech-clip";
-import { useSpeechBindingFor } from "@shared/lib/speech-target";
 import { cn } from "@shared/lib/utils";
 import {
 	fetchSpeechFor,
@@ -308,7 +308,7 @@ export const QuoteToolkit: FC<QuoteToolkitProps> = ({
 	 * that id. `null` is a conversation with no binding, which speaks through the
 	 * agent-less route.
 	 */
-	const speechBinding = useSpeechBindingFor(conversationId);
+	const speechBinding = useSpeakBinding(conversationId);
 	const speakKey =
 		highlight === null
 			? null
@@ -321,6 +321,7 @@ export const QuoteToolkit: FC<QuoteToolkitProps> = ({
 	useSpeakDismissal(speakKey);
 	const speakControl = useSpeakControl({
 		key: speakKey,
+		speechSessionId: conversationId,
 		getText: () => quoteSelectionIn(turnRef.current)?.text ?? null,
 		play: ({ text }) =>
 			speak(

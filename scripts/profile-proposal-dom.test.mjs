@@ -37,7 +37,7 @@ const { MemoryRouter } = require("react-router-dom");
 const bundle = await build({
 	stdin: {
 		contents:
-			'export {UnifiedDiff} from "./src/renderer/src/shared/components/common/unified-diff"; export {ProfileProposalPanel} from "./src/renderer/src/features/agents/components/profile-proposal-panel"; export {PendingApprovalsSummary, PendingProposalMark} from "./src/renderer/src/features/agents/components/pending-approvals"; export {ProposedNewPane, useIsProposedNew} from "./src/renderer/src/features/agents/components/proposed-new-profiles"; export {useSkillsLibrary, useSkillDetail} from "./src/renderer/src/features/agents/hooks/use-skills-library";',
+			'export {ProposalReviewGuard} from "./src/renderer/src/features/agents/components/proposal-review-guard"; export {useProfileProposals} from "./src/renderer/src/shared/api/local-operator/profile-proposal-hooks"; export {pendingProposals} from "./src/renderer/src/shared/api/local-operator/profile-proposals"; export {UnifiedDiff} from "./src/renderer/src/shared/components/common/unified-diff"; export {ProfileProposalPanel} from "./src/renderer/src/features/agents/components/profile-proposal-panel"; export {PendingApprovalsSummary, PendingProposalMark} from "./src/renderer/src/features/agents/components/pending-approvals"; export {ProposedNewPane, useIsProposedNew} from "./src/renderer/src/features/agents/components/proposed-new-profiles"; export {useSkillsLibrary, useSkillDetail} from "./src/renderer/src/features/agents/hooks/use-skills-library";',
 		resolveDir: process.cwd(),
 	},
 	bundle: true,
@@ -62,6 +62,9 @@ new Function("require", "module", "exports", bundle.outputFiles[0].text)(
 	module.exports,
 );
 const {
+	ProposalReviewGuard,
+	useProfileProposals,
+	pendingProposals,
 	UnifiedDiff,
 	ProfileProposalPanel,
 	PendingApprovalsSummary,
@@ -527,6 +530,11 @@ test("summary: hidden with nothing waiting; names kind, record, fields and Revie
 	});
 	const section = document.querySelector('[data-testid="pending-approvals"]');
 	assert.ok(section, "a waiting team proposal is visible");
+	assert.equal(
+		bulkButton(),
+		null,
+		"a single proposal keeps the individual flow",
+	);
 	const text = section.textContent;
 	assert.match(text, /Waiting for your approval/);
 	assert.match(text, /1 change waiting for your approval/);
@@ -578,6 +586,220 @@ test("summary: stale and create rows say so; beyond three rows it collapses behi
 	await click(button("Show fewer"));
 	assert.equal(rows().length, 3);
 });
+const bulkButton = () =>
+	document.querySelector('[data-testid="pending-accept-all"]');
+const lastReceipt = () => require("sonner").toast.getHistory().at(-1);
+const batchRows = () => [
+	waitingProposal({ id, name: props.name }),
+	waitingProposal({ id: "agent", kind: "agent", name: "writer" }),
+	waitingProposal({ id: "team", name: "support" }),
+	waitingProposal({
+		id: "skill",
+		kind: "skill",
+		name: "research",
+		operation: "create",
+	}),
+];
+
+// Real query observers and decision hooks, sharing the page's two panes. Only
+// the desktop bridge is synthetic; the list shrinks on a real invalidation.
+function BatchPage({ draftOpen, skills = true, panel = false }) {
+	const list = useProfileProposals(true);
+	const library = useSkillsLibrary(skills);
+	return h(
+		ProposalReviewGuard,
+		{},
+		h(PendingApprovalsSummary, {
+			proposals: pendingProposals(list.data),
+			reviewable: (p) => p.kind !== "skill" || skills,
+			draftOpen,
+			onReview: () => {},
+		}),
+		panel && h(ProfileProposalPanel, props),
+		h("output", {}, library.data?.skills.map((s) => s.name).join(",")),
+	);
+}
+
+function batchBridge(rows, beforeAccept) {
+	const requests = [];
+	const records = rows.map((p) => ({
+		...p,
+		changes: [
+			{ field: "instructions", after_text: "Original", format: "text" },
+		],
+	}));
+	const ok = (result) => ({ status: 200, body: { result } });
+	window.api = {
+		desktop: {
+			request: async (ask) => {
+				requests.push(ask);
+				if (ask.op === "profileProposals.list")
+					return ok({
+						proposals: records.filter((p) => p.state !== "accepted"),
+						counts: {},
+					});
+				if (ask.op === "skills.list")
+					return ok({
+						data: {
+							skills: records
+								.filter((p) => p.kind === "skill" && p.state === "accepted")
+								.map(({ name }) => ({
+									name,
+									source: "local",
+									installed: true,
+								})),
+						},
+					});
+				const index = records.findIndex((p) => p.id === ask.proposalId);
+				if (ask.op === "profileProposals.get") return ok(records[index]);
+				if (ask.op !== "profileProposals.accept" || index < 0)
+					throw new Error(`Unexpected request ${ask.op}`);
+				const override = await beforeAccept?.(records[index]);
+				if (override) return override;
+				records[index] = { ...records[index], state: "accepted" };
+				return ok({ proposal: records[index] });
+			},
+		},
+	};
+	return (op) => requests.filter((ask) => ask.op === op);
+}
+
+test("Accept all: collapsed mixed queue, distinct normal requests, one refresh and a receipt after removal", async () => {
+	const rows = batchRows();
+	const calls = batchBridge(rows);
+	await mount(BatchPage, {});
+	const list = document.querySelector('[data-testid="pending-approvals-list"]');
+	assert.equal(list.children.length, 3);
+	assert.equal(list.contains(bulkButton()), false);
+	assert.equal(bulkButton().textContent, "Accept all 4");
+	await click(bulkButton());
+	const writes = calls("profileProposals.accept");
+	assert.deepEqual(
+		writes.map((ask) => ask.proposalId),
+		rows.map((p) => p.id),
+	);
+	assert.equal(new Set(writes.map((ask) => ask.requestId)).size, rows.length);
+	for (const ask of writes)
+		assert.deepEqual(Object.keys(ask).sort(), [
+			"op",
+			"proposalId",
+			"requestId",
+		]);
+	assert.equal(calls("profileProposals.list").length, 2);
+	assert.equal(calls("skills.list").length, 2);
+	assert.equal(
+		document.querySelector('[data-testid="pending-approvals"]'),
+		null,
+	);
+	assert.equal(document.querySelector("output").textContent, "research");
+	assert.equal(lastReceipt().title, "Accepted 4 changes.");
+});
+
+test("Accept all: excludes stale, external and unsupported proposals; a preview or conflict isn't acceptance", async () => {
+	const calls = batchBridge(
+		[
+			...batchRows(),
+			waitingProposal({ id: "stale-state", state: "stale" }),
+			waitingProposal({ id: "stale-flag", stale: true }),
+			waitingProposal({ id: "relayed", origin: { trust: "untrusted" } }),
+			waitingProposal({ id: "old", state: "superseded" }),
+		],
+		(proposal) => {
+			if (proposal.id === id)
+				return {
+					status: 409,
+					body: {
+						detail: { code: "profile_proposal_stale", message: "Changed" },
+					},
+				};
+			if (proposal.id === "agent")
+				return { status: 200, body: { result: { proposal } } };
+		},
+	);
+	await mount(BatchPage, { skills: false });
+	assert.equal(bulkButton().textContent, "Accept all 3");
+	await click(bulkButton());
+	assert.deepEqual(
+		calls("profileProposals.accept").map((ask) => ask.proposalId),
+		[id, "agent", "team"],
+	);
+	assert.equal(calls("profileProposals.list").length, 2);
+	assert.equal(lastReceipt().type, "warning");
+	assert.ok(lastReceipt().title.startsWith("Confirmed 1 of 3 changes."));
+	assert.ok(button("Show all 6"));
+});
+
+test("Accept all: protects both drafts, blocks double presses and single decisions, and never adds late arrivals", async () => {
+	const held = Promise.withResolvers();
+	const rows = batchRows();
+	const calls = batchBridge(rows, () => held.promise);
+	await mount(BatchPage, { draftOpen: true, panel: true });
+	assert.ok(bulkButton().disabled);
+	await rerender(BatchPage, { panel: true });
+	await click(button("Edit & accept"));
+	await typeDraft("Keep this draft");
+	assert.ok(bulkButton().disabled);
+	await click(bulkButton());
+	assert.equal(document.querySelector("textarea").value, "Keep this draft");
+	assert.equal(calls("profileProposals.accept").length, 0);
+	await click(button("Cancel editing"));
+	try {
+		await act(async () => {
+			bulkButton().click();
+			bulkButton().click();
+			button("Reject").click();
+			await flush();
+		});
+		assert.ok(bulkButton().disabled);
+		for (const text of ["Accept", "Reject", "Edit & accept"])
+			assert.ok(button(text).disabled);
+		assert.equal(calls("profileProposals.accept").length, 1);
+		assert.equal(calls("profileProposals.reject").length, 0);
+		await act(async () => {
+			client.setQueryData(["desktop", "profile-proposals", "list"], {
+				proposals: [
+					...rows.map((p) => (p.id === "team" ? { ...p, stale: true } : p)),
+					waitingProposal({ id: "arrival" }),
+				],
+				counts: {},
+			});
+			await flush();
+		});
+		assert.ok(button("Show all 5"));
+	} finally {
+		await act(async () => {
+			held.resolve();
+			await flush();
+		});
+	}
+	assert.deepEqual(
+		calls("profileProposals.accept").map((ask) => ask.proposalId),
+		[id, "agent", "skill"],
+	);
+});
+
+test("Accept all: cannot race a single decision or run on a lone eligible change", async () => {
+	const held = Promise.withResolvers();
+	const calls = batchBridge(batchRows().slice(0, 2), () => held.promise);
+	await mount(BatchPage, { panel: true });
+	try {
+		await act(async () => {
+			button("Accept").click();
+			bulkButton().click();
+			await flush();
+		});
+		assert.ok(bulkButton().disabled);
+		assert.equal(calls("profileProposals.accept").length, 1);
+	} finally {
+		await act(async () => {
+			held.resolve();
+			await flush();
+		});
+	}
+	assert.equal(bulkButton(), null);
+	assert.equal(calls("profileProposals.accept").length, 1);
+});
+
 test("row mark: draws the accent count with words for a screen reader, nothing at zero", async () => {
 	await mount(PendingProposalMark, { count: 0, kind: "team" });
 	assert.equal(

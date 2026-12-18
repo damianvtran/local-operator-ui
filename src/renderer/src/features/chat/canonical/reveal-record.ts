@@ -26,8 +26,8 @@
  * `scrollIntoView` stays out for the reason `shared/lib/scroll.ts`'s header
  * measures (it scrolls the app frame at narrow widths, twice in the built
  * app), and the region's OWN axis is still named at the call site
- * (`"reversed"`: the transcript scrolls on `flex-col-reverse`, the contract in
- * `use-scroll-paging.ts`). The failure jump keeps its platform scroll; that is
+ * (`"normal"`: the transcript scrolls on a normal top-down `flex-col` axis, the
+ * contract in `use-scroll-paging.ts`). The failure jump keeps its platform scroll; that is
  * its shipped behaviour and this module does not own it.
  *
  * This module honours the rail's contract that a failed jump is a SENTENCE,
@@ -35,6 +35,7 @@
  * one that speaks to the reader.
  */
 
+import { releaseTailPin } from "@shared/hooks/scroll-to-tail";
 import {
 	JUMP_HIGHLIGHT_ATTR,
 	paintJumpHighlight,
@@ -114,10 +115,8 @@ const JUMP_ANCHOR_EPSILON_PX = 1;
  * - at 0px the row sits inside the mask's ramp and reads dimmed (peak ink 189
  * against 238 unmasked, measured), which is the fix trading a row in the wrong
  * place for one that is half-invisible. Derived from the fade's own constant
- * rather than restated, so a fade edit moves the landing with it; the rail's
- * reading line (`use-active-checkpoint.ts`) names the same constant, because a
- * landing at `top + INSET` fails a `<= top + 1` line test and the rail would
- * light the tick BEFORE the target (the correction to D1).
+ * rather than restated. The rail follows the actual jump, not a guess based
+ * on whichever turn happens to cross its reading line at this scrollTop.
  */
 export const JUMP_ANCHOR_INSET_PX = TRANSCRIPT_TOP_FADE_PX;
 
@@ -226,12 +225,12 @@ export type JumpOutcome = "landed" | "missing";
  * because the rail's own jump is a keyboard gesture (focus a tick, Enter) and
  * the next press is a scroll key more often than not (review round 1's NIT 1).
  *
- * Boundary rules on the reversed axis (issue #680's table): a target within a
- * viewport of the newest rows cannot be pushed to the scrollport's top (that
- * needs a positive offset, and nothing exists past the newest row) - it lands
- * at `scrollTop` 0, the closest achievable, the only allowed alternative; a
- * target at the oldest end clamps at the browser's negative bound; and a row
- * taller than the viewport anchors its TOP by construction.
+ * Boundary rules on the normal top-down axis (issue #680's table): a target
+ * within a viewport of the newest rows cannot be pushed to the scrollport's top
+ * (nothing exists past the newest row) - the browser clamps it at the bottom
+ * tail (`scrollHeight - clientHeight`), the closest achievable; a target at the
+ * oldest end clamps at `scrollTop === 0`; and a row taller than the viewport
+ * anchors its TOP by construction.
  */
 async function landOnTop(
 	region: HTMLElement,
@@ -239,6 +238,7 @@ async function landOnTop(
 	isCurrent: () => boolean,
 ): Promise<void> {
 	if (!isCurrent() || !target.isConnected) return;
+	releaseTailPin(region);
 	/*
 	 * `settleGeneration += 1` is its own statement, not an assignment expression:
 	 * the repo's Biome rates `noAssignInExpressions` an error (review round 2's
@@ -247,7 +247,17 @@ async function landOnTop(
 	 */
 	settleGeneration += 1;
 	const generation = settleGeneration;
-	scrollRegionToTop(region, target, "reversed", JUMP_ANCHOR_INSET_PX);
+	// Several short turns can land at the very same scrollTop. Tell the rail
+	// which one was actually revealed, including when no scroll event fires.
+	const place = () => {
+		scrollRegionToTop(region, target, "normal", JUMP_ANCHOR_INSET_PX);
+		const view = region.ownerDocument?.defaultView;
+		if (view)
+			region.dispatchEvent(
+				new view.CustomEvent("lo:transcript-jump", { detail: target }),
+			);
+	};
+	place();
 	const SCROLL_KEYS = new Set([
 		"ArrowUp",
 		"ArrowDown",
@@ -310,7 +320,7 @@ async function landOnTop(
 				continue;
 			}
 			stable = 0;
-			scrollRegionToTop(region, target, "reversed", JUMP_ANCHOR_INSET_PX);
+			place();
 		}
 		if (resolved && !yielded && generation === settleGeneration) {
 			/*
@@ -366,12 +376,7 @@ async function landOnTop(
 						if (Math.abs(drift) <= JUMP_ANCHOR_EPSILON_PX) {
 							continue;
 						}
-						scrollRegionToTop(
-							guardRegion,
-							guardTarget,
-							"reversed",
-							JUMP_ANCHOR_INSET_PX,
-						);
+						place();
 						/* The cue reads on scroll; a correction is one. */
 						const guardView = guardRegion.ownerDocument?.defaultView;
 						if (guardView !== null && guardView !== undefined) {

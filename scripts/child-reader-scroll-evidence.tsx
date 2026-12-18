@@ -113,7 +113,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  *
  * The two facts the operator's complaint is made of are HERE rather than
  * inferred: `fromBottom` is the reader's distance from the tail (the scroller
- * is `column-reverse`, so its bottom edge is `scrollTop === 0`), and
+ * is top-down `flex-col`, so its bottom edge is `scrollTop === range`), and
  * `newestVisible` answers "are the rows that just arrived on screen" directly.
  */
 function reading() {
@@ -236,7 +236,10 @@ function reading() {
 		centre === null ? null : document.elementFromPoint(centre.x, centre.y);
 	return {
 		scrollTop: scroller.scrollTop,
-		fromBottom: Math.abs(scroller.scrollTop),
+		fromBottom: Math.max(
+			0,
+			scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop,
+		),
 		extent: scroller.scrollHeight,
 		client: scroller.clientHeight,
 		canScroll: scroller.scrollHeight > scroller.clientHeight,
@@ -585,24 +588,21 @@ const App = () => {
 			/**
 			 * Place the offset a few pixels off the tail — the state the cliff needs.
 			 *
-			 * `column-reverse` puts the newest row at `scrollTop === 0`, and the browser
-			 * pins a reader only while the offset is EXACTLY there. A few pixels of
-			 * trackpad momentum, a bounce or a late image leaves the offset just off the
-			 * origin, and this step reproduces that state.
+			 * The newest row sits at `scrollTop === range` on this top-down scroller,
+			 * and the pager follows the tail only for a reader it has pinned there. A
+			 * few pixels of trackpad momentum, a bounce or a late image leaves the
+			 * offset just off the tail, and this step reproduces that state.
 			 *
-			 * The write is deliberate and simulates no gesture: this step asks the paging
-			 * policy for nothing, it places the viewport where a real reader is routinely
-			 * left. The claim under test is that the re-assert treats that reader the same
-			 * as one whose offset is exactly at the origin — which is why the offset is
-			 * set here rather than scrolled to, a small wheel delta being subject to the
-			 * browser's own snap.
+			 * A small wheel delta may snap away. Place the offset directly to check that
+			 * even without a gesture, upward travel releases the pin and later batches
+			 * leave the reader's row in place.
 			 */
 			drift(px: number) {
 				const el = document.querySelector<HTMLElement>(
 					"[data-lo-canonical-transcript]",
 				);
 				if (!el) return null;
-				el.scrollTop = -px;
+				el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight) - px;
 				return reading();
 			},
 			/**

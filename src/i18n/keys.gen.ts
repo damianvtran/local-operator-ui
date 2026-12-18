@@ -36,6 +36,7 @@ import enUiAgentsModels from "./catalogues/en/ui.agents.models.json";
 import enUiAgentsNavigation from "./catalogues/en/ui.agents.navigation.json";
 import enUiAgentsPages from "./catalogues/en/ui.agents.pages.json";
 import enUiAgentsPending from "./catalogues/en/ui.agents.pending.json";
+import enUiAgentsPendingBulk from "./catalogues/en/ui.agents.pending_bulk.json";
 import enUiAgentsProposals from "./catalogues/en/ui.agents.proposals.json";
 import enUiAgentsPublication from "./catalogues/en/ui.agents.publication.json";
 import enUiAgentsRefusals from "./catalogues/en/ui.agents.refusals.json";
@@ -223,6 +224,7 @@ import enUiTeamBridgeMessageEdit from "./catalogues/en/ui.teamBridge.messageEdit
 import enUiTeamBridgeRename from "./catalogues/en/ui.teamBridge.rename.json";
 import enUiTeamBridgeThreadRow from "./catalogues/en/ui.teamBridge.threadRow.json";
 import enUiTeamBridgeVault from "./catalogues/en/ui.teamBridge.vault.json";
+import enUiTeamBridgeCrossing from "./catalogues/en/ui.teamBridgeCrossing.json";
 import enUiTeamBridgeTrial from "./catalogues/en/ui.teamBridgeTrial.json";
 import enUiUpdatesDiskImage from "./catalogues/en/ui.updates.disk_image.json";
 import enUiUpdatesPanel from "./catalogues/en/ui.updates.panel.json";
@@ -243,6 +245,7 @@ import esUiAgentsModels from "./catalogues/es/ui.agents.models.json";
 import esUiAgentsNavigation from "./catalogues/es/ui.agents.navigation.json";
 import esUiAgentsPages from "./catalogues/es/ui.agents.pages.json";
 import esUiAgentsPending from "./catalogues/es/ui.agents.pending.json";
+import esUiAgentsPendingBulk from "./catalogues/es/ui.agents.pending_bulk.json";
 import esUiAgentsProposals from "./catalogues/es/ui.agents.proposals.json";
 import esUiAgentsPublication from "./catalogues/es/ui.agents.publication.json";
 import esUiAgentsRefusals from "./catalogues/es/ui.agents.refusals.json";
@@ -430,6 +433,7 @@ import esUiTeamBridgeMessageEdit from "./catalogues/es/ui.teamBridge.messageEdit
 import esUiTeamBridgeRename from "./catalogues/es/ui.teamBridge.rename.json";
 import esUiTeamBridgeThreadRow from "./catalogues/es/ui.teamBridge.threadRow.json";
 import esUiTeamBridgeVault from "./catalogues/es/ui.teamBridge.vault.json";
+import esUiTeamBridgeCrossing from "./catalogues/es/ui.teamBridgeCrossing.json";
 import esUiTeamBridgeTrial from "./catalogues/es/ui.teamBridgeTrial.json";
 import esUiUpdatesDiskImage from "./catalogues/es/ui.updates.disk_image.json";
 import esUiUpdatesPanel from "./catalogues/es/ui.updates.panel.json";
@@ -450,6 +454,7 @@ import frUiAgentsModels from "./catalogues/fr/ui.agents.models.json";
 import frUiAgentsNavigation from "./catalogues/fr/ui.agents.navigation.json";
 import frUiAgentsPages from "./catalogues/fr/ui.agents.pages.json";
 import frUiAgentsPending from "./catalogues/fr/ui.agents.pending.json";
+import frUiAgentsPendingBulk from "./catalogues/fr/ui.agents.pending_bulk.json";
 import frUiAgentsProposals from "./catalogues/fr/ui.agents.proposals.json";
 import frUiAgentsPublication from "./catalogues/fr/ui.agents.publication.json";
 import frUiAgentsRefusals from "./catalogues/fr/ui.agents.refusals.json";
@@ -637,6 +642,7 @@ import frUiTeamBridgeMessageEdit from "./catalogues/fr/ui.teamBridge.messageEdit
 import frUiTeamBridgeRename from "./catalogues/fr/ui.teamBridge.rename.json";
 import frUiTeamBridgeThreadRow from "./catalogues/fr/ui.teamBridge.threadRow.json";
 import frUiTeamBridgeVault from "./catalogues/fr/ui.teamBridge.vault.json";
+import frUiTeamBridgeCrossing from "./catalogues/fr/ui.teamBridgeCrossing.json";
 import frUiTeamBridgeTrial from "./catalogues/fr/ui.teamBridgeTrial.json";
 import frUiUpdatesDiskImage from "./catalogues/fr/ui.updates.disk_image.json";
 import frUiUpdatesPanel from "./catalogues/fr/ui.updates.panel.json";
@@ -657,6 +663,7 @@ import hiUiAgentsModels from "./catalogues/hi/ui.agents.models.json";
 import hiUiAgentsNavigation from "./catalogues/hi/ui.agents.navigation.json";
 import hiUiAgentsPages from "./catalogues/hi/ui.agents.pages.json";
 import hiUiAgentsPending from "./catalogues/hi/ui.agents.pending.json";
+import hiUiAgentsPendingBulk from "./catalogues/hi/ui.agents.pending_bulk.json";
 import hiUiAgentsProposals from "./catalogues/hi/ui.agents.proposals.json";
 import hiUiAgentsPublication from "./catalogues/hi/ui.agents.publication.json";
 import hiUiAgentsRefusals from "./catalogues/hi/ui.agents.refusals.json";
@@ -844,6 +851,7 @@ import hiUiTeamBridgeMessageEdit from "./catalogues/hi/ui.teamBridge.messageEdit
 import hiUiTeamBridgeRename from "./catalogues/hi/ui.teamBridge.rename.json";
 import hiUiTeamBridgeThreadRow from "./catalogues/hi/ui.teamBridge.threadRow.json";
 import hiUiTeamBridgeVault from "./catalogues/hi/ui.teamBridge.vault.json";
+import hiUiTeamBridgeCrossing from "./catalogues/hi/ui.teamBridgeCrossing.json";
 import hiUiTeamBridgeTrial from "./catalogues/hi/ui.teamBridgeTrial.json";
 import hiUiUpdatesDiskImage from "./catalogues/hi/ui.updates.disk_image.json";
 import hiUiUpdatesPanel from "./catalogues/hi/ui.updates.panel.json";
@@ -864,6 +872,7 @@ import ruUiAgentsModels from "./catalogues/ru/ui.agents.models.json";
 import ruUiAgentsNavigation from "./catalogues/ru/ui.agents.navigation.json";
 import ruUiAgentsPages from "./catalogues/ru/ui.agents.pages.json";
 import ruUiAgentsPending from "./catalogues/ru/ui.agents.pending.json";
+import ruUiAgentsPendingBulk from "./catalogues/ru/ui.agents.pending_bulk.json";
 import ruUiAgentsProposals from "./catalogues/ru/ui.agents.proposals.json";
 import ruUiAgentsPublication from "./catalogues/ru/ui.agents.publication.json";
 import ruUiAgentsRefusals from "./catalogues/ru/ui.agents.refusals.json";
@@ -1051,6 +1060,7 @@ import ruUiTeamBridgeMessageEdit from "./catalogues/ru/ui.teamBridge.messageEdit
 import ruUiTeamBridgeRename from "./catalogues/ru/ui.teamBridge.rename.json";
 import ruUiTeamBridgeThreadRow from "./catalogues/ru/ui.teamBridge.threadRow.json";
 import ruUiTeamBridgeVault from "./catalogues/ru/ui.teamBridge.vault.json";
+import ruUiTeamBridgeCrossing from "./catalogues/ru/ui.teamBridgeCrossing.json";
 import ruUiTeamBridgeTrial from "./catalogues/ru/ui.teamBridgeTrial.json";
 import ruUiUpdatesDiskImage from "./catalogues/ru/ui.updates.disk_image.json";
 import ruUiUpdatesPanel from "./catalogues/ru/ui.updates.panel.json";
@@ -1071,6 +1081,7 @@ import urUiAgentsModels from "./catalogues/ur/ui.agents.models.json";
 import urUiAgentsNavigation from "./catalogues/ur/ui.agents.navigation.json";
 import urUiAgentsPages from "./catalogues/ur/ui.agents.pages.json";
 import urUiAgentsPending from "./catalogues/ur/ui.agents.pending.json";
+import urUiAgentsPendingBulk from "./catalogues/ur/ui.agents.pending_bulk.json";
 import urUiAgentsProposals from "./catalogues/ur/ui.agents.proposals.json";
 import urUiAgentsPublication from "./catalogues/ur/ui.agents.publication.json";
 import urUiAgentsRefusals from "./catalogues/ur/ui.agents.refusals.json";
@@ -1258,6 +1269,7 @@ import urUiTeamBridgeMessageEdit from "./catalogues/ur/ui.teamBridge.messageEdit
 import urUiTeamBridgeRename from "./catalogues/ur/ui.teamBridge.rename.json";
 import urUiTeamBridgeThreadRow from "./catalogues/ur/ui.teamBridge.threadRow.json";
 import urUiTeamBridgeVault from "./catalogues/ur/ui.teamBridge.vault.json";
+import urUiTeamBridgeCrossing from "./catalogues/ur/ui.teamBridgeCrossing.json";
 import urUiTeamBridgeTrial from "./catalogues/ur/ui.teamBridgeTrial.json";
 import urUiUpdatesDiskImage from "./catalogues/ur/ui.updates.disk_image.json";
 import urUiUpdatesPanel from "./catalogues/ur/ui.updates.panel.json";
@@ -1278,6 +1290,7 @@ import viUiAgentsModels from "./catalogues/vi/ui.agents.models.json";
 import viUiAgentsNavigation from "./catalogues/vi/ui.agents.navigation.json";
 import viUiAgentsPages from "./catalogues/vi/ui.agents.pages.json";
 import viUiAgentsPending from "./catalogues/vi/ui.agents.pending.json";
+import viUiAgentsPendingBulk from "./catalogues/vi/ui.agents.pending_bulk.json";
 import viUiAgentsProposals from "./catalogues/vi/ui.agents.proposals.json";
 import viUiAgentsPublication from "./catalogues/vi/ui.agents.publication.json";
 import viUiAgentsRefusals from "./catalogues/vi/ui.agents.refusals.json";
@@ -1465,6 +1478,7 @@ import viUiTeamBridgeMessageEdit from "./catalogues/vi/ui.teamBridge.messageEdit
 import viUiTeamBridgeRename from "./catalogues/vi/ui.teamBridge.rename.json";
 import viUiTeamBridgeThreadRow from "./catalogues/vi/ui.teamBridge.threadRow.json";
 import viUiTeamBridgeVault from "./catalogues/vi/ui.teamBridge.vault.json";
+import viUiTeamBridgeCrossing from "./catalogues/vi/ui.teamBridgeCrossing.json";
 import viUiTeamBridgeTrial from "./catalogues/vi/ui.teamBridgeTrial.json";
 import viUiUpdatesDiskImage from "./catalogues/vi/ui.updates.disk_image.json";
 import viUiUpdatesPanel from "./catalogues/vi/ui.updates.panel.json";
@@ -1485,6 +1499,7 @@ import zhCNUiAgentsModels from "./catalogues/zh-CN/ui.agents.models.json";
 import zhCNUiAgentsNavigation from "./catalogues/zh-CN/ui.agents.navigation.json";
 import zhCNUiAgentsPages from "./catalogues/zh-CN/ui.agents.pages.json";
 import zhCNUiAgentsPending from "./catalogues/zh-CN/ui.agents.pending.json";
+import zhCNUiAgentsPendingBulk from "./catalogues/zh-CN/ui.agents.pending_bulk.json";
 import zhCNUiAgentsProposals from "./catalogues/zh-CN/ui.agents.proposals.json";
 import zhCNUiAgentsPublication from "./catalogues/zh-CN/ui.agents.publication.json";
 import zhCNUiAgentsRefusals from "./catalogues/zh-CN/ui.agents.refusals.json";
@@ -1672,6 +1687,7 @@ import zhCNUiTeamBridgeMessageEdit from "./catalogues/zh-CN/ui.teamBridge.messag
 import zhCNUiTeamBridgeRename from "./catalogues/zh-CN/ui.teamBridge.rename.json";
 import zhCNUiTeamBridgeThreadRow from "./catalogues/zh-CN/ui.teamBridge.threadRow.json";
 import zhCNUiTeamBridgeVault from "./catalogues/zh-CN/ui.teamBridge.vault.json";
+import zhCNUiTeamBridgeCrossing from "./catalogues/zh-CN/ui.teamBridgeCrossing.json";
 import zhCNUiTeamBridgeTrial from "./catalogues/zh-CN/ui.teamBridgeTrial.json";
 import zhCNUiUpdatesDiskImage from "./catalogues/zh-CN/ui.updates.disk_image.json";
 import zhCNUiUpdatesPanel from "./catalogues/zh-CN/ui.updates.panel.json";
@@ -1695,6 +1711,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiAgentsNavigation,
 	...enUiAgentsPages,
 	...enUiAgentsPending,
+	...enUiAgentsPendingBulk,
 	...enUiAgentsProposals,
 	...enUiAgentsPublication,
 	...enUiAgentsRefusals,
@@ -1882,6 +1899,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiTeamBridgeRename,
 	...enUiTeamBridgeThreadRow,
 	...enUiTeamBridgeVault,
+	...enUiTeamBridgeCrossing,
 	...enUiTeamBridgeTrial,
 	...enUiUpdatesDiskImage,
 	...enUiUpdatesPanel,
@@ -1910,6 +1928,7 @@ export const bundledCatalogues: Readonly<
 		...esUiAgentsNavigation,
 		...esUiAgentsPages,
 		...esUiAgentsPending,
+		...esUiAgentsPendingBulk,
 		...esUiAgentsProposals,
 		...esUiAgentsPublication,
 		...esUiAgentsRefusals,
@@ -2097,6 +2116,7 @@ export const bundledCatalogues: Readonly<
 		...esUiTeamBridgeRename,
 		...esUiTeamBridgeThreadRow,
 		...esUiTeamBridgeVault,
+		...esUiTeamBridgeCrossing,
 		...esUiTeamBridgeTrial,
 		...esUiUpdatesDiskImage,
 		...esUiUpdatesPanel,
@@ -2119,6 +2139,7 @@ export const bundledCatalogues: Readonly<
 		...frUiAgentsNavigation,
 		...frUiAgentsPages,
 		...frUiAgentsPending,
+		...frUiAgentsPendingBulk,
 		...frUiAgentsProposals,
 		...frUiAgentsPublication,
 		...frUiAgentsRefusals,
@@ -2306,6 +2327,7 @@ export const bundledCatalogues: Readonly<
 		...frUiTeamBridgeRename,
 		...frUiTeamBridgeThreadRow,
 		...frUiTeamBridgeVault,
+		...frUiTeamBridgeCrossing,
 		...frUiTeamBridgeTrial,
 		...frUiUpdatesDiskImage,
 		...frUiUpdatesPanel,
@@ -2328,6 +2350,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiAgentsNavigation,
 		...hiUiAgentsPages,
 		...hiUiAgentsPending,
+		...hiUiAgentsPendingBulk,
 		...hiUiAgentsProposals,
 		...hiUiAgentsPublication,
 		...hiUiAgentsRefusals,
@@ -2515,6 +2538,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiTeamBridgeRename,
 		...hiUiTeamBridgeThreadRow,
 		...hiUiTeamBridgeVault,
+		...hiUiTeamBridgeCrossing,
 		...hiUiTeamBridgeTrial,
 		...hiUiUpdatesDiskImage,
 		...hiUiUpdatesPanel,
@@ -2537,6 +2561,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiAgentsNavigation,
 		...ruUiAgentsPages,
 		...ruUiAgentsPending,
+		...ruUiAgentsPendingBulk,
 		...ruUiAgentsProposals,
 		...ruUiAgentsPublication,
 		...ruUiAgentsRefusals,
@@ -2724,6 +2749,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiTeamBridgeRename,
 		...ruUiTeamBridgeThreadRow,
 		...ruUiTeamBridgeVault,
+		...ruUiTeamBridgeCrossing,
 		...ruUiTeamBridgeTrial,
 		...ruUiUpdatesDiskImage,
 		...ruUiUpdatesPanel,
@@ -2746,6 +2772,7 @@ export const bundledCatalogues: Readonly<
 		...urUiAgentsNavigation,
 		...urUiAgentsPages,
 		...urUiAgentsPending,
+		...urUiAgentsPendingBulk,
 		...urUiAgentsProposals,
 		...urUiAgentsPublication,
 		...urUiAgentsRefusals,
@@ -2933,6 +2960,7 @@ export const bundledCatalogues: Readonly<
 		...urUiTeamBridgeRename,
 		...urUiTeamBridgeThreadRow,
 		...urUiTeamBridgeVault,
+		...urUiTeamBridgeCrossing,
 		...urUiTeamBridgeTrial,
 		...urUiUpdatesDiskImage,
 		...urUiUpdatesPanel,
@@ -2955,6 +2983,7 @@ export const bundledCatalogues: Readonly<
 		...viUiAgentsNavigation,
 		...viUiAgentsPages,
 		...viUiAgentsPending,
+		...viUiAgentsPendingBulk,
 		...viUiAgentsProposals,
 		...viUiAgentsPublication,
 		...viUiAgentsRefusals,
@@ -3142,6 +3171,7 @@ export const bundledCatalogues: Readonly<
 		...viUiTeamBridgeRename,
 		...viUiTeamBridgeThreadRow,
 		...viUiTeamBridgeVault,
+		...viUiTeamBridgeCrossing,
 		...viUiTeamBridgeTrial,
 		...viUiUpdatesDiskImage,
 		...viUiUpdatesPanel,
@@ -3164,6 +3194,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiAgentsNavigation,
 		...zhCNUiAgentsPages,
 		...zhCNUiAgentsPending,
+		...zhCNUiAgentsPendingBulk,
 		...zhCNUiAgentsProposals,
 		...zhCNUiAgentsPublication,
 		...zhCNUiAgentsRefusals,
@@ -3351,6 +3382,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiTeamBridgeRename,
 		...zhCNUiTeamBridgeThreadRow,
 		...zhCNUiTeamBridgeVault,
+		...zhCNUiTeamBridgeCrossing,
 		...zhCNUiTeamBridgeTrial,
 		...zhCNUiUpdatesDiskImage,
 		...zhCNUiUpdatesPanel,
@@ -3910,6 +3942,11 @@ export type MessageParams = {
 	"ui.agents.pending.skill_needs_update": undefined;
 	"ui.agents.pending.stale": undefined;
 	"ui.agents.pending.tab_title": { tab: string; waiting: string };
+	"ui.agents.pending_bulk.accept_all": { count: string };
+	"ui.agents.pending_bulk.accepted": { count: number };
+	"ui.agents.pending_bulk.finish_editing": undefined;
+	"ui.agents.pending_bulk.scope": undefined;
+	"ui.agents.pending_bulk.unconfirmed": { accepted: string; total: string };
 	"ui.agents.proposals.accept": undefined;
 	"ui.agents.proposals.accept_edits": undefined;
 	"ui.agents.proposals.accepted": { name: string };
@@ -5857,6 +5894,7 @@ export type MessageParams = {
 	"ui.chat.canonical.inline_ui.reply.busy": undefined;
 	"ui.chat.canonical.inline_ui.reply.cancel": undefined;
 	"ui.chat.canonical.inline_ui.reply.change_answer": undefined;
+	"ui.chat.canonical.inline_ui.reply.dismiss_all": undefined;
 	"ui.chat.canonical.inline_ui.reply.dismiss_card": undefined;
 	"ui.chat.canonical.inline_ui.reply.next_card": undefined;
 	"ui.chat.canonical.inline_ui.reply.previous_card": undefined;
@@ -9303,6 +9341,19 @@ export type MessageParams = {
 	"ui.chat.voice.card_pending_short": undefined;
 	"ui.chat.voice.choose_provider": undefined;
 	"ui.chat.voice.connecting_caption": undefined;
+	"ui.chat.voice.controls_more": undefined;
+	"ui.chat.voice.controls_reset": undefined;
+	"ui.chat.voice.controls_speed": undefined;
+	"ui.chat.voice.controls_speed_failed": undefined;
+	"ui.chat.voice.controls_speed_hint": undefined;
+	"ui.chat.voice.controls_speed_range": { min: string; max: string };
+	"ui.chat.voice.controls_speed_value": { value: string };
+	"ui.chat.voice.controls_title": undefined;
+	"ui.chat.voice.controls_trigger": { speed: string };
+	"ui.chat.voice.controls_volume": undefined;
+	"ui.chat.voice.controls_volume_hint": undefined;
+	"ui.chat.voice.controls_volume_value": { percent: string };
+	"ui.chat.voice.controls_volume_valuetext": { percent: string };
 	"ui.chat.voice.cut_chip": undefined;
 	"ui.chat.voice.dictation_off_voice": undefined;
 	"ui.chat.voice.dictation_off_voice_elsewhere": { title: string };
@@ -9324,6 +9375,9 @@ export type MessageParams = {
 	"ui.chat.voice.idle_caption": undefined;
 	"ui.chat.voice.interrupted_at": { time: string };
 	"ui.chat.voice.interrupted_caption": { time: string };
+	"ui.chat.voice.live_done": undefined;
+	"ui.chat.voice.live_playing": undefined;
+	"ui.chat.voice.live_stopped": undefined;
 	"ui.chat.voice.marker": undefined;
 	"ui.chat.voice.mic_blocked": undefined;
 	"ui.chat.voice.mic_blocked_caption": undefined;
@@ -9349,26 +9403,40 @@ export type MessageParams = {
 	"ui.chat.voice.phase_unheard": undefined;
 	"ui.chat.voice.phase_working": undefined;
 	"ui.chat.voice.play": undefined;
+	"ui.chat.voice.play_summary_aria": undefined;
 	"ui.chat.voice.provider_unset": undefined;
+	"ui.chat.voice.queue_progress": { n: string; m: string };
 	"ui.chat.voice.replay": undefined;
+	"ui.chat.voice.replay_stops_current": undefined;
+	"ui.chat.voice.replay_voice_off": undefined;
 	"ui.chat.voice.reply_ended": undefined;
 	"ui.chat.voice.retry": undefined;
 	"ui.chat.voice.said_label": undefined;
 	"ui.chat.voice.set_up_provider": undefined;
+	"ui.chat.voice.setup_speech_link": undefined;
 	"ui.chat.voice.silenced_caption": undefined;
+	"ui.chat.voice.speak_whole_reply": undefined;
 	"ui.chat.voice.spoken_part_note": undefined;
+	"ui.chat.voice.spoken_reply_note": undefined;
 	"ui.chat.voice.start_rig": undefined;
 	"ui.chat.voice.starting_caption": undefined;
+	"ui.chat.voice.stop_summary_aria": undefined;
 	"ui.chat.voice.stream_lost": undefined;
 	"ui.chat.voice.stream_reconnect": undefined;
 	"ui.chat.voice.strip_pause": undefined;
 	"ui.chat.voice.strip_resume": undefined;
 	"ui.chat.voice.summary_cut": undefined;
+	"ui.chat.voice.summary_error": undefined;
 	"ui.chat.voice.summary_label": undefined;
+	"ui.chat.voice.summary_loading": undefined;
 	"ui.chat.voice.summary_muted": undefined;
+	"ui.chat.voice.summary_not_played": undefined;
+	"ui.chat.voice.summary_queued": { n: string; m: string };
 	"ui.chat.voice.summary_speaking": undefined;
 	"ui.chat.voice.summary_static": undefined;
+	"ui.chat.voice.summary_stop": undefined;
 	"ui.chat.voice.summary_stopped": undefined;
+	"ui.chat.voice.summary_try_again": undefined;
 	"ui.chat.voice.summary_upcoming": undefined;
 	"ui.chat.voice.switched_from": { title: string };
 	"ui.chat.voice.switched_from_untitled": undefined;
@@ -9985,6 +10053,7 @@ export type MessageParams = {
 	"ui.common.speech.control.recording_offline": undefined;
 	"ui.common.speech.control.recording_sign_in": undefined;
 	"ui.common.speech.control.recording_unknown": undefined;
+	"ui.common.speech.control.speaking_elevenlabs_not_ready": undefined;
 	"ui.common.speech.control.speaking_offline": undefined;
 	"ui.common.speech.control.speaking_sign_in": undefined;
 	"ui.common.speech.control.speaking_unknown": undefined;
@@ -9999,14 +10068,22 @@ export type MessageParams = {
 	"ui.common.speech.speak_control.replay_speech": undefined;
 	"ui.common.speech.speak_control.speak_aloud": undefined;
 	"ui.common.speech.speak_control.stop": undefined;
+	"ui.common.speech.voice_lock.add_credits": undefined;
 	"ui.common.speech.voice_lock.degraded_warning": undefined;
+	"ui.common.speech.voice_lock.error_consent_needed": undefined;
 	"ui.common.speech.voice_lock.error_personal_auth": undefined;
 	"ui.common.speech.voice_lock.error_profile_needed": undefined;
 	"ui.common.speech.voice_lock.error_unacknowledged": undefined;
 	"ui.common.speech.voice_lock.error_unavailable": undefined;
+	"ui.common.speech.voice_lock.error_unsupported_provider": undefined;
 	"ui.common.speech.voice_lock.ignored_background": undefined;
 	"ui.common.speech.voice_lock.insufficient_audio": undefined;
+	"ui.common.speech.voice_lock.live_moved": undefined;
+	"ui.common.speech.voice_lock.live_out_of_credits": undefined;
+	"ui.common.speech.voice_lock.live_too_many": undefined;
+	"ui.common.speech.voice_lock.live_unavailable": undefined;
 	"ui.common.speech.voice_lock.no_target_speech": undefined;
+	"ui.common.speech.voice_lock.open_settings": undefined;
 	"ui.common.time.date_at": { date: string; time: string };
 	"ui.common.time.duration.over_cap": { duration: string };
 	"ui.common.time.duration.under_minimum": { duration: string };
@@ -10473,30 +10550,76 @@ export type MessageParams = {
 	"ui.community.thread.older_not_loaded": undefined;
 	"ui.community.thread.reply_placeholder": undefined;
 	"ui.community.thread.title": undefined;
-	"ui.computer.permissions.approve_and_setup": undefined;
-	"ui.computer.permissions.approve_only": undefined;
 	"ui.computer.permissions.card_title_default": undefined;
-	"ui.computer.permissions.card_title_for_app": { target: string };
 	"ui.computer.permissions.error_generic": undefined;
 	"ui.computer.permissions.error_guide_failed": undefined;
 	"ui.computer.permissions.error_hard_denied": undefined;
 	"ui.computer.permissions.error_unavailable": undefined;
 	"ui.computer.permissions.guide_unavailable": { permission: string };
 	"ui.computer.permissions.name.accessibility": undefined;
+	"ui.computer.permissions.name.device_control": undefined;
 	"ui.computer.permissions.name.input": undefined;
 	"ui.computer.permissions.name.microphone": undefined;
 	"ui.computer.permissions.name.screen_recording": undefined;
 	"ui.computer.permissions.ready_message": undefined;
 	"ui.computer.permissions.reopen_guide": undefined;
-	"ui.computer.permissions.scope_persistent": { target: string };
-	"ui.computer.permissions.scope_session": { target: string };
+	"ui.computer.permissions.screenshots_optional": undefined;
 	"ui.computer.permissions.setup_only": undefined;
+	"ui.computer.permissions.setup_screenshots": undefined;
 	"ui.computer.permissions.status_granted": undefined;
+	"ui.computer.permissions.status_label": undefined;
 	"ui.computer.permissions.status_missing": undefined;
 	"ui.computer.permissions.status_waiting": undefined;
 	"ui.computer.permissions.subtitle_needs_setup": undefined;
 	"ui.computer.permissions.waiting_drag": { permission: string };
 	"ui.computer.permissions.waiting_settings": { permission: string };
+	"ui.computer.settings.blocklist.add_button": undefined;
+	"ui.computer.settings.blocklist.add_custom_placeholder": undefined;
+	"ui.computer.settings.blocklist.add_custom_toggle": undefined;
+	"ui.computer.settings.blocklist.already_blocked": undefined;
+	"ui.computer.settings.blocklist.block_aria": { app: string };
+	"ui.computer.settings.blocklist.custom_label": undefined;
+	"ui.computer.settings.blocklist.description": undefined;
+	"ui.computer.settings.blocklist.empty": undefined;
+	"ui.computer.settings.blocklist.error_corrupt": undefined;
+	"ui.computer.settings.blocklist.error_hard_denied": undefined;
+	"ui.computer.settings.blocklist.error_invalid": undefined;
+	"ui.computer.settings.blocklist.error_load": undefined;
+	"ui.computer.settings.blocklist.error_malformed": undefined;
+	"ui.computer.settings.blocklist.error_save": undefined;
+	"ui.computer.settings.blocklist.folder_failed": undefined;
+	"ui.computer.settings.blocklist.heading": undefined;
+	"ui.computer.settings.blocklist.invalid_entry_badge": undefined;
+	"ui.computer.settings.blocklist.invalid_entry_help": undefined;
+	"ui.computer.settings.blocklist.loading": undefined;
+	"ui.computer.settings.blocklist.no_matches": undefined;
+	"ui.computer.settings.blocklist.protected_description": undefined;
+	"ui.computer.settings.blocklist.protected_heading": undefined;
+	"ui.computer.settings.blocklist.remove_aria": { app: string };
+	"ui.computer.settings.blocklist.remove_button": undefined;
+	"ui.computer.settings.blocklist.remove_invalid": undefined;
+	"ui.computer.settings.blocklist.remove_invalid_aria": { number: string };
+	"ui.computer.settings.blocklist.reset_button": undefined;
+	"ui.computer.settings.blocklist.reset_cancel": undefined;
+	"ui.computer.settings.blocklist.reset_confirm": undefined;
+	"ui.computer.settings.blocklist.reset_done": undefined;
+	"ui.computer.settings.blocklist.reset_failed": undefined;
+	"ui.computer.settings.blocklist.reset_warning": undefined;
+	"ui.computer.settings.blocklist.retry_button": undefined;
+	"ui.computer.settings.blocklist.running_badge": undefined;
+	"ui.computer.settings.blocklist.search_label": undefined;
+	"ui.computer.settings.blocklist.search_placeholder": undefined;
+	"ui.computer.settings.blocklist.show_folder": undefined;
+	"ui.computer.settings.blocklist.status_blocked": { app: string };
+	"ui.computer.settings.blocklist.status_removed": undefined;
+	"ui.computer.settings.blocklist.status_unblocked": { app: string };
+	"ui.computer.settings.blocklist.suggestions_heading": undefined;
+	"ui.computer.settings.blocklist.unknown_app": undefined;
+	"ui.computer.settings.permissions.description": undefined;
+	"ui.computer.settings.permissions.granted": undefined;
+	"ui.computer.settings.permissions.heading": undefined;
+	"ui.computer.settings.permissions.repair_hint": { action: string };
+	"ui.computer.settings.shortcuts_link": undefined;
 	"ui.console.errors.console_unavailable": undefined;
 	"ui.console.capacity.archived": { archived: number };
 	"ui.console.capacity.full": undefined;
@@ -15075,6 +15198,8 @@ export type MessageParams = {
 	"ui.settings.navigation.settings_dialog.panel.about.description": undefined;
 	"ui.settings.navigation.settings_dialog.panel.about.label": undefined;
 	"ui.settings.navigation.settings_dialog.panel.advanced.label": undefined;
+	"ui.settings.navigation.settings_dialog.panel.computer.description": undefined;
+	"ui.settings.navigation.settings_dialog.panel.computer.label": undefined;
 	"ui.settings.navigation.settings_dialog.panel.general.description": undefined;
 	"ui.settings.navigation.settings_dialog.panel.general.label": undefined;
 	"ui.settings.navigation.settings_dialog.panel.models.description": undefined;
@@ -15341,34 +15466,81 @@ export type MessageParams = {
 	"ui.settings.speech.speech_section.try_again": undefined;
 	"ui.settings.speech.speech_settings_model.no_provider": undefined;
 	"ui.settings.speech.speech_settings_model.radient_pass": undefined;
+	"ui.settings.speech.voice_lock.add_computer_sample": undefined;
 	"ui.settings.speech.voice_lock.add_sample": undefined;
+	"ui.settings.speech.voice_lock.advanced_options": undefined;
+	"ui.settings.speech.voice_lock.advanced_passthrough_badge": undefined;
+	"ui.settings.speech.voice_lock.back": undefined;
 	"ui.settings.speech.voice_lock.calibrate": undefined;
+	"ui.settings.speech.voice_lock.computer_sample_failed": undefined;
+	"ui.settings.speech.voice_lock.computer_sample_permission": undefined;
+	"ui.settings.speech.voice_lock.computer_sample_recording_hint": undefined;
 	"ui.settings.speech.voice_lock.consent_checkbox": { version: string };
+	"ui.settings.speech.voice_lock.consent_continue": undefined;
+	"ui.settings.speech.voice_lock.consent_continue_save": undefined;
+	"ui.settings.speech.voice_lock.consent_terms_label": undefined;
 	"ui.settings.speech.voice_lock.delete_profile": undefined;
 	"ui.settings.speech.voice_lock.description": undefined;
+	"ui.settings.speech.voice_lock.dismiss_setup": undefined;
+	"ui.settings.speech.voice_lock.done": undefined;
+	"ui.settings.speech.voice_lock.done_description_enroll": undefined;
+	"ui.settings.speech.voice_lock.done_description_sample": undefined;
+	"ui.settings.speech.voice_lock.done_radient_selected": undefined;
+	"ui.settings.speech.voice_lock.done_speaking": undefined;
+	"ui.settings.speech.voice_lock.done_title_enroll": undefined;
+	"ui.settings.speech.voice_lock.done_title_sample": undefined;
 	"ui.settings.speech.voice_lock.enrollment_error": { code: string };
 	"ui.settings.speech.voice_lock.fail_mode_closed": undefined;
 	"ui.settings.speech.voice_lock.fail_mode_label": undefined;
 	"ui.settings.speech.voice_lock.fail_mode_passthrough": undefined;
+	"ui.settings.speech.voice_lock.mic_error_description": undefined;
+	"ui.settings.speech.voice_lock.mic_error_title": undefined;
 	"ui.settings.speech.voice_lock.mic_input_level": undefined;
 	"ui.settings.speech.voice_lock.modal_status": {
 		status: string;
 		seconds: string;
 	};
+	"ui.settings.speech.voice_lock.mode_helper": { mode: string };
 	"ui.settings.speech.voice_lock.mode_label": undefined;
 	"ui.settings.speech.voice_lock.mode_option": { mode: string };
+	"ui.settings.speech.voice_lock.mode_segment": { mode: string };
+	"ui.settings.speech.voice_lock.multi_device_hint": { max: string };
 	"ui.settings.speech.voice_lock.no_profile": undefined;
+	"ui.settings.speech.voice_lock.other_recording_saved": undefined;
+	"ui.settings.speech.voice_lock.pause_mic": undefined;
 	"ui.settings.speech.voice_lock.profile_summary": {
 		label: string;
 		samples: number;
 		date: string;
 	};
+	"ui.settings.speech.voice_lock.provider_mismatch_note": undefined;
+	"ui.settings.speech.voice_lock.quality_coaching": { issue: string };
 	"ui.settings.speech.voice_lock.recalibrate": undefined;
+	"ui.settings.speech.voice_lock.resume_listening": undefined;
 	"ui.settings.speech.voice_lock.save_voiceprint": undefined;
+	"ui.settings.speech.voice_lock.saving_subtitle": undefined;
+	"ui.settings.speech.voice_lock.saving_title": undefined;
+	"ui.settings.speech.voice_lock.sensitivity_helper": { preset: string };
 	"ui.settings.speech.voice_lock.sensitivity_label": undefined;
 	"ui.settings.speech.voice_lock.sensitivity_option": { preset: string };
+	"ui.settings.speech.voice_lock.setup_banner_description": undefined;
+	"ui.settings.speech.voice_lock.setup_banner_title": undefined;
+	"ui.settings.speech.voice_lock.setup_cta": undefined;
+	"ui.settings.speech.voice_lock.setup_description": undefined;
+	"ui.settings.speech.voice_lock.setup_title": undefined;
+	"ui.settings.speech.voice_lock.status_active": undefined;
+	"ui.settings.speech.voice_lock.status_first_speaker": undefined;
+	"ui.settings.speech.voice_lock.step_caption": { step: string };
+	"ui.settings.speech.voice_lock.step_instruction": { step: string };
+	"ui.settings.speech.voice_lock.step_phrase": { step: string };
+	"ui.settings.speech.voice_lock.step_progress_label": {
+		current: string;
+		steps: string;
+	};
 	"ui.settings.speech.voice_lock.step_prompt": { step: string };
+	"ui.settings.speech.voice_lock.switch_to_radient": undefined;
 	"ui.settings.speech.voice_lock.test_mic": undefined;
+	"ui.settings.speech.voice_lock.test_mic_prompt": undefined;
 	"ui.settings.speech.voice_lock.test_result": {
 		verdict: string;
 		score: string;
@@ -15376,6 +15548,11 @@ export type MessageParams = {
 		snr: string;
 	};
 	"ui.settings.speech.voice_lock.title": undefined;
+	"ui.settings.speech.voice_lock.try_mic_again": undefined;
+	"ui.settings.speech.voice_lock.walkthrough_status": { status: string };
+	"ui.settings.speech.voice_volume.description": undefined;
+	"ui.settings.speech.voice_volume.label": undefined;
+	"ui.settings.speech.voice_volume.valuetext": { percent: string };
 	"ui.settings.speech.provider.description": undefined;
 	"ui.settings.speech.provider.elevenlabs.description": undefined;
 	"ui.settings.speech.provider.elevenlabs.label": undefined;
@@ -15572,6 +15749,7 @@ export type MessageParams = {
 		countText: string;
 	};
 	"ui.teamBridge.alerts.apps.menu": undefined;
+	"ui.teamBridge.alerts.batch_count": { count: number };
 	"ui.teamBridge.alerts.claim.holder_for_owner": {
 		holder: string;
 		owner: string;
@@ -15582,9 +15760,24 @@ export type MessageParams = {
 	"ui.teamBridge.alerts.claim.taken_by": { state: string; who: string };
 	"ui.teamBridge.alerts.claim.unclaimed": undefined;
 	"ui.teamBridge.alerts.claim.unreported": undefined;
+	"ui.teamBridge.alerts.details_hide": undefined;
+	"ui.teamBridge.alerts.details_show_all": { count: number };
+	"ui.teamBridge.alerts.details_show_all_with_visuals": {
+		labels: number;
+		visuals: number;
+	};
+	"ui.teamBridge.alerts.details_show_body": undefined;
+	"ui.teamBridge.alerts.details_show_body_and_visuals": { count: number };
+	"ui.teamBridge.alerts.details_show_labels": { count: number };
+	"ui.teamBridge.alerts.details_show_labels_and_visuals": {
+		labels: number;
+		visuals: number;
+	};
+	"ui.teamBridge.alerts.details_show_visuals": { count: number };
 	"ui.teamBridge.alerts.fingerprint_title": { id: string };
 	"ui.teamBridge.alerts.fire_count": { count: number };
 	"ui.teamBridge.alerts.group_count": { total: number; resolved: number };
+	"ui.teamBridge.alerts.incident_id_label": undefined;
 	"ui.teamBridge.alerts.last_fired": { time: string };
 	"ui.teamBridge.alerts.more_labels": { count: number };
 	"ui.teamBridge.alerts.open_labelled": { label: string; host: string };
@@ -15608,6 +15801,51 @@ export type MessageParams = {
 	"ui.teamBridge.alerts.severity_unknown": undefined;
 	"ui.teamBridge.alerts.status": { status: string };
 	"ui.teamBridge.alerts.test_badge": undefined;
+	"ui.teamBridge.alerts.visual.breach_margin_over": {
+		margin: string;
+		threshold: string;
+	};
+	"ui.teamBridge.alerts.visual.breach_margin_under": {
+		margin: string;
+		threshold: string;
+	};
+	"ui.teamBridge.alerts.visual.breach_status": { level: string };
+	"ui.teamBridge.alerts.visual.current_label": undefined;
+	"ui.teamBridge.alerts.visual.extra_visuals_heading": { count: number };
+	"ui.teamBridge.alerts.visual.figure_bar": { title: string; count: number };
+	"ui.teamBridge.alerts.visual.figure_metrics": {
+		title: string;
+		count: number;
+	};
+	"ui.teamBridge.alerts.visual.figure_threshold_gauge": {
+		title: string;
+		current: string;
+		thresholds: string;
+	};
+	"ui.teamBridge.alerts.visual.figure_threshold_rule": {
+		title: string;
+		thresholds: string;
+	};
+	"ui.teamBridge.alerts.visual.figure_timeseries": {
+		title: string;
+		points: number;
+		latest: string;
+	};
+	"ui.teamBridge.alerts.visual.figure_timeseries_summary": {
+		title: string;
+		points: number;
+	};
+	"ui.teamBridge.alerts.visual.item_column": undefined;
+	"ui.teamBridge.alerts.visual.showing_top": { shown: number; total: number };
+	"ui.teamBridge.alerts.visual.threshold_off_scale": {
+		direction: string;
+		label: string;
+	};
+	"ui.teamBridge.alerts.visual.threshold_short": { level: string };
+	"ui.teamBridge.alerts.visual.threshold_tag": { level: string; value: string };
+	"ui.teamBridge.alerts.visual.time_column": undefined;
+	"ui.teamBridge.alerts.visual.value_column": undefined;
+	"ui.teamBridge.alerts.visual.window_caption": { window: string };
 	"ui.teamBridge.approvals.approve": undefined;
 	"ui.teamBridge.approvals.approve_locked": undefined;
 	"ui.teamBridge.approvals.approve_selected": undefined;
@@ -16442,6 +16680,137 @@ export type MessageParams = {
 	"ui.teamBridge.vault.staged.list_label": undefined;
 	"ui.teamBridge.vault.staged.no_schedule": undefined;
 	"ui.teamBridge.vault.staged.remove": undefined;
+	"ui.teamBridgeCrossing.accept_dialog.accepting": undefined;
+	"ui.teamBridgeCrossing.accept_dialog.channel_label": undefined;
+	"ui.teamBridgeCrossing.accept_dialog.confirm": undefined;
+	"ui.teamBridgeCrossing.accept_dialog.description": undefined;
+	"ui.teamBridgeCrossing.accept_dialog.description_single": { org: string };
+	"ui.teamBridgeCrossing.accept_dialog.error_name_required": undefined;
+	"ui.teamBridgeCrossing.accept_dialog.error_name_too_long": { max: number };
+	"ui.teamBridgeCrossing.accept_dialog.helper": undefined;
+	"ui.teamBridgeCrossing.accept_dialog.org_label": undefined;
+	"ui.teamBridgeCrossing.accept_dialog.title": undefined;
+	"ui.teamBridgeCrossing.badge.active": undefined;
+	"ui.teamBridgeCrossing.badge.admin_review": undefined;
+	"ui.teamBridgeCrossing.badge.external": undefined;
+	"ui.teamBridgeCrossing.badge.external_private": undefined;
+	"ui.teamBridgeCrossing.badge.inactive": undefined;
+	"ui.teamBridgeCrossing.badge.you": undefined;
+	"ui.teamBridgeCrossing.composer.placeholder_shared": {
+		channel: string;
+		partners: string;
+	};
+	"ui.teamBridgeCrossing.console.manage": undefined;
+	"ui.teamBridgeCrossing.console.manage_short": undefined;
+	"ui.teamBridgeCrossing.console.manage_team": undefined;
+	"ui.teamBridgeCrossing.console.start_trial": undefined;
+	"ui.teamBridgeCrossing.console.subscribe": undefined;
+	"ui.teamBridgeCrossing.disconnected.banner": undefined;
+	"ui.teamBridgeCrossing.disconnected.body": undefined;
+	"ui.teamBridgeCrossing.disconnected.title": undefined;
+	"ui.teamBridgeCrossing.edit.local_description": { organization: string };
+	"ui.teamBridgeCrossing.edit.local_description_generic": undefined;
+	"ui.teamBridgeCrossing.header.connected_heading": undefined;
+	"ui.teamBridgeCrossing.header.external_inactive_suffix": { label: string };
+	"ui.teamBridgeCrossing.header.external_multi": { count: number };
+	"ui.teamBridgeCrossing.header.external_single": { org: string };
+	"ui.teamBridgeCrossing.header.governance_heading": undefined;
+	"ui.teamBridgeCrossing.header.inbound_label": undefined;
+	"ui.teamBridgeCrossing.header.outbound_label": undefined;
+	"ui.teamBridgeCrossing.header.partner_inactive_notice": undefined;
+	"ui.teamBridgeCrossing.header.rename_local": undefined;
+	"ui.teamBridgeCrossing.header.trigger_aria": {
+		label: string;
+		outbound: string;
+		inbound: string;
+	};
+	"ui.teamBridgeCrossing.inactive.banner": undefined;
+	"ui.teamBridgeCrossing.inactive.banner_member": undefined;
+	"ui.teamBridgeCrossing.inactive.body": undefined;
+	"ui.teamBridgeCrossing.inactive.body_member": undefined;
+	"ui.teamBridgeCrossing.inactive.title": undefined;
+	"ui.teamBridgeCrossing.inbound.action_error": undefined;
+	"ui.teamBridgeCrossing.inbound.discard": undefined;
+	"ui.teamBridgeCrossing.inbound.heading": { count: number };
+	"ui.teamBridgeCrossing.inbound.release": undefined;
+	"ui.teamBridgeCrossing.inbound.releasing": undefined;
+	"ui.teamBridgeCrossing.members.connected_orgs": undefined;
+	"ui.teamBridgeCrossing.members.external_heading": undefined;
+	"ui.teamBridgeCrossing.members.managed_by": { org: string };
+	"ui.teamBridgeCrossing.members.own_org": undefined;
+	"ui.teamBridgeCrossing.nav.waiting_requests": { count: number };
+	"ui.teamBridgeCrossing.outbound.action_error": undefined;
+	"ui.teamBridgeCrossing.outbound.approve_send": undefined;
+	"ui.teamBridgeCrossing.outbound.cancel_edit": undefined;
+	"ui.teamBridgeCrossing.outbound.edit": undefined;
+	"ui.teamBridgeCrossing.outbound.edit_label": undefined;
+	"ui.teamBridgeCrossing.outbound.error_empty": undefined;
+	"ui.teamBridgeCrossing.outbound.heading": { count: number };
+	"ui.teamBridgeCrossing.outbound.reject": undefined;
+	"ui.teamBridgeCrossing.outbound.sending": undefined;
+	"ui.teamBridgeCrossing.outbound.via_mcp": { client: string };
+	"ui.teamBridgeCrossing.pending_banner.body": undefined;
+	"ui.teamBridgeCrossing.pending_banner.body_subscribe": undefined;
+	"ui.teamBridgeCrossing.pending_banner.review_console": undefined;
+	"ui.teamBridgeCrossing.pending_banner.title": { count: number };
+	"ui.teamBridgeCrossing.policy.error": undefined;
+	"ui.teamBridgeCrossing.policy.inbound_approval": undefined;
+	"ui.teamBridgeCrossing.policy.inbound_auto": undefined;
+	"ui.teamBridgeCrossing.policy.outbound_approval": undefined;
+	"ui.teamBridgeCrossing.policy.outbound_auto": undefined;
+	"ui.teamBridgeCrossing.policy.pill_inbound": { policy: string };
+	"ui.teamBridgeCrossing.policy.pill_outbound": { policy: string };
+	"ui.teamBridgeCrossing.rail.external_aria": { name: string };
+	"ui.teamBridgeCrossing.rail.partners_more": { org: string; more: number };
+	"ui.teamBridgeCrossing.rail.section_external": undefined;
+	"ui.teamBridgeCrossing.rename.local_description": { organization: string };
+	"ui.teamBridgeCrossing.rename.local_description_generic": undefined;
+	"ui.teamBridgeCrossing.requests.accept": undefined;
+	"ui.teamBridgeCrossing.requests.action_error": undefined;
+	"ui.teamBridgeCrossing.requests.already_connected": { orgs: string };
+	"ui.teamBridgeCrossing.requests.approve": undefined;
+	"ui.teamBridgeCrossing.requests.confirm_decline": undefined;
+	"ui.teamBridgeCrossing.requests.decline": undefined;
+	"ui.teamBridgeCrossing.requests.decline_body": {
+		org: string;
+		channel: string;
+	};
+	"ui.teamBridgeCrossing.requests.decline_title": undefined;
+	"ui.teamBridgeCrossing.requests.error_name_taken": undefined;
+	"ui.teamBridgeCrossing.requests.error_plan_required": undefined;
+	"ui.teamBridgeCrossing.requests.escalated_for": {
+		recipient: string;
+		org: string;
+	};
+	"ui.teamBridgeCrossing.requests.escalated_for_org": { org: string };
+	"ui.teamBridgeCrossing.requests.expires": { time: string };
+	"ui.teamBridgeCrossing.requests.from": { org: string; initiator: string };
+	"ui.teamBridgeCrossing.requests.from_org": { org: string };
+	"ui.teamBridgeCrossing.requests.heading": { count: number };
+	"ui.teamBridgeCrossing.requests.keep": undefined;
+	"ui.teamBridgeCrossing.requests.load_error": undefined;
+	"ui.teamBridgeCrossing.requests.loading": undefined;
+	"ui.teamBridgeCrossing.requests.retry": undefined;
+	"ui.teamBridgeCrossing.requests.subscribe_hint": undefined;
+	"ui.teamBridgeCrossing.requests.trial_hint": undefined;
+	"ui.teamBridgeCrossing.requests.waiting_admin_approval": { orgs: string };
+	"ui.teamBridgeCrossing.start_dialog.channel_helper": undefined;
+	"ui.teamBridgeCrossing.start_dialog.channel_label": undefined;
+	"ui.teamBridgeCrossing.start_dialog.channel_placeholder": undefined;
+	"ui.teamBridgeCrossing.start_dialog.channel_preview": { channel: string };
+	"ui.teamBridgeCrossing.start_dialog.description": undefined;
+	"ui.teamBridgeCrossing.start_dialog.email_label": undefined;
+	"ui.teamBridgeCrossing.start_dialog.email_placeholder": undefined;
+	"ui.teamBridgeCrossing.start_dialog.error_channel": undefined;
+	"ui.teamBridgeCrossing.start_dialog.error_email": undefined;
+	"ui.teamBridgeCrossing.start_dialog.error_generic": undefined;
+	"ui.teamBridgeCrossing.start_dialog.menu": undefined;
+	"ui.teamBridgeCrossing.start_dialog.note_label": undefined;
+	"ui.teamBridgeCrossing.start_dialog.note_placeholder": undefined;
+	"ui.teamBridgeCrossing.start_dialog.sending": undefined;
+	"ui.teamBridgeCrossing.start_dialog.sent_toast": undefined;
+	"ui.teamBridgeCrossing.start_dialog.submit": undefined;
+	"ui.teamBridgeCrossing.start_dialog.title": undefined;
 	"ui.teamBridgeTrial.active.invite": undefined;
 	"ui.teamBridgeTrial.active.note": { date: string };
 	"ui.teamBridgeTrial.dialog.cancel": undefined;

@@ -32,22 +32,22 @@ use tokio::sync::{watch, Notify};
 use uuid::Uuid;
 
 use crate::backend::{BackendError, ComputerBackend, ResolvedAction};
-use crate::cursor::CursorOverlayState;
+use crate::cursor::{CursorAnchor, CursorOverlayState, Presentation};
 use crate::diff::AxDiffEngine;
 use crate::discovery::{
     remove_host_record_if_owned, write_restart_checkpoint, RestartCheckpoint,
 };
 use crate::geometry::FrameGeometry;
-use crate::input::{drive_cursor_after_action, drive_cursor_before_action};
+use crate::input::present_action;
 use crate::lease::{now_unix_s, LeaseManager};
-use crate::policy::{check_node_input_allowed, check_target_allowed};
+use crate::policy::{check_node_input_allowed, PolicyStore};
 use crate::protocol::{
     empty_details, parse_strict_envelope, parse_strict_params, runtime_arch, runtime_platform,
     validate_action, ActParams, Action, AppsParams, AppsResult, BatchParams, BatchResult,
     CursorStateParams, CursorStateResult, DirectAckParams, DirectAckResult, DirectEvent,
     DirectEventKind, DirectEventsParams, DirectEventsResult, ErrorEnvelope, Frame, HealthResponse,
     HudDisplayParams, HudDisplayResult, HudHideParams, HudShowParams, HudVisibilityResult,
-    InvocationSource, LeaseParams, LeaseResult, Observation, ObserveParams, PermissionsGuideParams,
+    InvocationSource, LeaseInfo, LeaseParams, LeaseResult, Observation, ObserveParams, PermissionsGuideParams,
     PermissionsGuideResult, Receipt, RequestEnvelope, RestartParams, RestartResult,
     ShortcutConfigureParams, ShortcutConfigureResult, ShortcutTestParams, ShortcutTestResult,
     StatusParams, StatusResult, SuccessEnvelope, Target, VoiceToggleParams, VoiceToggleResult,
@@ -136,6 +136,7 @@ pub struct ServerConfig {
 pub struct DaemonState {
     pub config: ServerConfig,
     pub backend: Arc<dyn ComputerBackend>,
+    pub policy: PolicyStore,
     pub cursor: CursorOverlayState,
     mutable: Mutex<MutableState>,
     direct_event_notify: Arc<Notify>,
@@ -148,10 +149,16 @@ impl DaemonState {
         backend: Arc<dyn ComputerBackend>,
     ) -> (Arc<Self>, watch::Receiver<bool>) {
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
-        let cursor = CursorOverlayState::new(backend.create_cursor_overlay_controller());
+        let controller = backend.create_cursor_overlay_controller();
+        if let Some(root) = config.config_dir.as_deref() {
+            controller.set_accent_source(crate::discovery::discovery_dir(root).join("accent.hex"));
+        }
+        let cursor = CursorOverlayState::new(controller);
+        let policy = PolicyStore::new(config.config_dir.clone());
         let state = Arc::new(Self {
             config,
             backend: Arc::clone(&backend),
+            policy,
             cursor,
             mutable: Mutex::new(MutableState::new()),
             direct_event_notify: Arc::new(Notify::new()),
@@ -174,6 +181,17 @@ impl DaemonState {
 
     pub fn subscribe_shutdown(&self) -> watch::Receiver<bool> {
         self.shutdown_tx.subscribe()
+    }
+
+    // Consume a physical input event and revoke the corresponding lease
+    // together. Otherwise /status can steal the event while UIA dispatches.
+    fn poll_human(&self, m: &mut MutableState) -> bool {
+        if !self.backend.take_physical_interruption() {
+            return false;
+        }
+        m.leases.interrupt_by_user();
+        self.cursor.hide();
+        true
     }
 
     /// Manually interrupt any active lease (e.g. triggered by OS physical input hook or test).
@@ -430,6 +448,7 @@ async fn handle_request(
         );
     }
 
+    let presentation = Presentation::from_headers(req.headers());
     let provided_control_key = header_str(&req, HEADER_CONTROL_KEY).map(str::to_string);
 
     // 4. Read body with strict 16 MiB cap.
@@ -480,7 +499,7 @@ async fn handle_request(
     let control_authorized =
         ct_eq_str(provided_control_key.as_deref(), &state.config.control_key);
 
-    dispatch_post(&state, &path, envelope, control_authorized).await
+    dispatch_post(&state, &path, envelope, control_authorized, presentation).await
 }
 
 fn require_direct_ui_control(
@@ -510,9 +529,11 @@ async fn dispatch_post(
     path: &str,
     envelope: RequestEnvelope,
     control_authorized: bool,
+    presentation: Presentation,
 ) -> Response<Full<Bytes>> {
     let inst = state.config.instance_id.as_str();
     let req_id = envelope.request_id.clone();
+    let read_generation = state.cursor.generation();
 
     match path {
         "/status" => {
@@ -528,13 +549,10 @@ async fn dispatch_post(
                 );
             }
             // Check physical interruption so status reflects truthful lease state.
-            let interrupted = state.backend.take_physical_interruption();
             let snap = state.backend.status_snapshot();
             let (active_lease, listening, capture_tier) = {
                 let mut m = state.mutable.lock().unwrap();
-                if interrupted {
-                    m.leases.interrupt_by_user();
-                }
+                state.poll_human(&mut m);
                 let lease = m.leases.active_lease();
                 let tier = if m.active_transient_capture {
                     1
@@ -543,9 +561,6 @@ async fn dispatch_post(
                 };
                 (lease, m.listening, tier)
             };
-            if interrupted {
-                state.cursor.hide();
-            }
             let result = StatusResult {
                 platform: runtime_platform().to_string(),
                 arch: runtime_arch().to_string(),
@@ -618,11 +633,41 @@ async fn dispatch_post(
                     );
                 }
             };
+            // Serialize activation with acquisition so a focus call cannot
+            // slip between the background gate and the platform operation.
+            let mut guard = state.mutable.lock().unwrap();
+            let activating = matches!(params.operation.as_str(), "focus" | "launch");
+            if activating {
+                let leased = guard.leases.active_lease().is_some();
+                if state.poll_human(&mut guard) && leased {
+                    return backend_error_response(inst, &req_id, interrupted());
+                }
+                if state.backend.is_secure_input_active() {
+                    return backend_error_response(
+                        inst,
+                        &req_id,
+                        BackendError::forbidden(
+                            "secure_input_active",
+                            "refusing activation on a protected desktop",
+                        ),
+                    );
+                }
+                if let Some(active) = guard.leases.active_lease() {
+                    if active.mode == "background"
+                        || guard.leases.require_owner(&envelope).is_err()
+                        || params.target != active.target
+                    {
+                        return backend_error_response(inst, &req_id, lease_mismatch());
+                    }
+                } else if envelope.lease_id.is_some() {
+                    return backend_error_response(inst, &req_id, lease_mismatch());
+                }
+            }
             let res = match params.operation.as_str() {
                 "list" => state.backend.list_apps(),
                 "focus" => match params.target {
                     Some(ref target) => {
-                        if let Err(denial) = check_target_allowed(target, None) {
+                        if let Err(denial) = state.policy.check_target_allowed(target, None) {
                             return error_response(
                                 StatusCode::FORBIDDEN,
                                 inst,
@@ -633,7 +678,12 @@ async fn dispatch_post(
                                 empty_details(),
                             );
                         }
-                        state.backend.focus_app(target)
+                        // Focusing raises another application's window: bind and
+                        // policy-check the app it resolves to first.
+                        match authorize_resolved_target(state, target) {
+                            Ok(bound) => state.backend.focus_app(&bound),
+                            Err(e) => Err(e),
+                        }
                     }
                     None => Err(BackendError::bad_request(
                         "invalid_params",
@@ -642,7 +692,7 @@ async fn dispatch_post(
                 },
                 "launch" => match params.target {
                     Some(ref target) => {
-                        if let Err(denial) = check_target_allowed(target, None) {
+                        if let Err(denial) = state.policy.check_target_allowed(target, None) {
                             return error_response(
                                 StatusCode::FORBIDDEN,
                                 inst,
@@ -665,6 +715,12 @@ async fn dispatch_post(
                     format!("unknown apps operation {other:?}"),
                 )),
             };
+            drop(guard);
+            if activating && res.is_ok() {
+                if let Some(target) = &params.target {
+                    present_read(state, &envelope, &presentation, target, read_generation);
+                }
+            }
             match res {
                 Ok((apps, focused_window_id)) => json_response(
                     StatusCode::OK,
@@ -696,7 +752,30 @@ async fn dispatch_post(
                     );
                 }
             };
-            if let Err(denial) = check_target_allowed(&params.target, None) {
+            let background = {
+                let mut m = state.mutable.lock().unwrap();
+                // Begin a passive cue's human-input baseline before observation.
+                state.poll_human(&mut m);
+                if envelope.lease_id.is_some() {
+                    let lease = match m.leases.require_owner(&envelope) {
+                        Ok(l) => l,
+                        Err(e) => {
+                            return backend_error_response(
+                                inst,
+                                &req_id,
+                                BackendError::conflict(e.code(), e.message(), false),
+                            )
+                        }
+                    };
+                    if !lease.target.as_ref().is_some_and(|t| lease_covers(t, &params.target)) {
+                        return backend_error_response(inst, &req_id, target_mismatch());
+                    }
+                    (lease.mode == "background").then_some(lease)
+                } else {
+                    None
+                }
+            };
+            if let Err(denial) = state.policy.check_target_allowed(&params.target, None) {
                 return error_response(
                     StatusCode::FORBIDDEN,
                     inst,
@@ -718,17 +797,37 @@ async fn dispatch_post(
                     empty_details(),
                 );
             }
+            // Policy on the RESOLVED app, before anything is read from it. The
+            // backend is handed `bound_target`; everything stored or echoed
+            // below keeps the caller's `params.target`.
+            let (bound_target, pid) = match resolve_authorized(state, &params.target) {
+                Ok(pair) => pair,
+                Err(e) => return backend_error_response(inst, &req_id, e),
+            };
+            let binding = background.map(|lease| ActionBinding {
+                lease, observed: params.target.clone(), resolved: bound_target.clone(), pid,
+            });
+            if let Some(binding) = &binding {
+                if binding.pid.is_none() || binding.pid != binding.lease.background_pid {
+                    return backend_error_response(inst, &req_id, target_mismatch());
+                }
+            }
             let obs_id = format!("obs_{}", Uuid::new_v4().simple());
             let ts = now_unix_s();
             match params.mode.as_str() {
                 "ax" | "ax_diff" => {
                     // Tier 0: strictly AX only, NEVER touches screen capture!
-                    let raw = match state.backend.observe_ax(&params.target, params.max_depth) {
+                    let read = match &binding {
+                        Some(binding) => binding.observe_ax(state, params.max_depth),
+                        None => state.backend.observe_ax(&bound_target, params.max_depth),
+                    };
+                    let raw = match read {
                         Ok(r) => r,
                         Err(e) => return backend_error_response(inst, &req_id, e),
                     };
-                    if let Err(denial) =
-                        check_target_allowed(&params.target, raw.window_title.as_deref())
+                    if let Err(denial) = state
+                        .policy
+                        .check_target_allowed(&params.target, raw.window_title.as_deref())
                     {
                         return error_response(
                             StatusCode::FORBIDDEN,
@@ -748,6 +847,11 @@ async fn dispatch_post(
                         .unwrap_or((0, 0));
                     let tree = {
                         let mut m = state.mutable.lock().unwrap();
+                        if let Some(binding) = &binding {
+                            if let Err(err) = binding.active(state, &mut m) {
+                                return backend_error_response(inst, &req_id, err);
+                            }
+                        }
                         let t = m.diff_engine.build_tree(
                             &obs_id,
                             &params.target,
@@ -768,6 +872,7 @@ async fn dispatch_post(
                         );
                         t
                     };
+                    present_read(state, &envelope, &presentation, &bound_target, read_generation);
                     let result = Observation {
                         observation_id: obs_id,
                         target: Some(params.target),
@@ -783,22 +888,33 @@ async fn dispatch_post(
                 "window_screenshot" | "screenshot" => {
                     // Tier 1: one-shot window-scoped screenshot with immediate teardown.
                     {
+                        if let Some(binding) = &binding {
+                            if let Err(err) = binding.anchor(state) {
+                                return backend_error_response(inst, &req_id, err);
+                            }
+                        }
                         let mut m = state.mutable.lock().unwrap();
                         m.active_transient_capture = true;
                     }
                     let capture_res = state
                         .backend
-                        .capture_window_screenshot(&params.target, params.scale);
+                        .capture_window_screenshot(&bound_target, params.scale);
                     {
                         let mut m = state.mutable.lock().unwrap();
                         m.active_transient_capture = false;
+                    }
+                    if let Some(binding) = &binding {
+                        if let Err(err) = binding.anchor(state) {
+                            return backend_error_response(inst, &req_id, err);
+                        }
                     }
                     let frame = match capture_res {
                         Ok(f) => f,
                         Err(e) => return backend_error_response(inst, &req_id, e),
                     };
-                    if let Err(denial) =
-                        check_target_allowed(&params.target, frame.window_title.as_deref())
+                    if let Err(denial) = state
+                        .policy
+                        .check_target_allowed(&params.target, frame.window_title.as_deref())
                     {
                         return error_response(
                             StatusCode::FORBIDDEN,
@@ -829,6 +945,7 @@ async fn dispatch_post(
                             },
                         );
                     }
+                    present_read(state, &envelope, &presentation, &bound_target, read_generation);
                     let result = Observation {
                         observation_id: obs_id,
                         target: Some(params.target),
@@ -876,14 +993,22 @@ async fn dispatch_post(
                 }
             };
             let settle = params.settle.as_str();
-            match execute_single_action(state, &envelope, &params.action, params.target.as_ref()).await {
-                Ok((mut receipt, obs_target)) => {
+            match execute_single_action(
+                state,
+                &envelope,
+                &params.action,
+                params.target.as_ref(),
+                &presentation,
+            )
+            .await
+            {
+                Ok((mut receipt, binding)) => {
                     apply_settle(settle).await;
                     receipt.settled = settle != "none";
                     if params.return_diff == Some(true) {
                         if let Some(post_obs) = capture_post_diff_observation(
                             state,
-                            &obs_target,
+                            &binding,
                             params.action.observation_id(),
                         ) {
                             receipt.new_observation_id = Some(post_obs.observation_id.clone());
@@ -912,15 +1037,18 @@ async fn dispatch_post(
                 }
             };
             let settle = params.settle.as_str();
+            if let Err(e) = preflight_background(state, &envelope, &params.actions, params.target.as_ref()) {
+                return backend_error_response(inst, &req_id, e);
+            }
             let total = params.actions.len();
             let mut receipts = Vec::with_capacity(total);
-            let mut last_target: Option<Target> = params.target.clone();
-            let mut last_obs_id: Option<String> = None;
+            let mut last_binding = None;
             for (idx, action) in params.actions.iter().enumerate() {
-                match execute_single_action(state, &envelope, action, params.target.as_ref()).await {
-                    Ok((receipt, obs_target)) => {
-                        last_obs_id = Some(action.observation_id().to_string());
-                        last_target = Some(obs_target);
+                match execute_single_action(state, &envelope, action, params.target.as_ref(), &presentation)
+                    .await
+                {
+                    Ok((receipt, binding)) => {
+                        last_binding = Some(binding);
                         receipts.push(receipt);
                     }
                     Err(mut err) => {
@@ -941,11 +1069,9 @@ async fn dispatch_post(
             }
             apply_settle(settle).await;
             let post_observation = if params.return_diff == Some(true) {
-                if let (Some(ref target), Some(ref base_obs_id)) = (last_target, last_obs_id) {
-                    capture_post_diff_observation(state, target, base_obs_id)
-                } else {
-                    None
-                }
+                last_binding.as_ref().zip(receipts.last()).and_then(|(binding, receipt)| {
+                    capture_post_diff_observation(state, binding, &receipt.observation_id)
+                })
             } else {
                 None
             };
@@ -974,14 +1100,31 @@ async fn dispatch_post(
                     );
                 }
             };
-            if state.backend.take_physical_interruption() {
-                state.notify_physical_input();
-            }
             let mut m = state.mutable.lock().unwrap();
+            let leased = m.leases.active_lease().is_some();
+            if state.poll_human(&mut m) && leased && params.operation != "release" {
+                return backend_error_response(inst, &req_id, interrupted());
+            }
+            if let Some(active) = m.leases.active_lease() {
+                if params.operation != "acquire"
+                    && (active.worker_id != envelope.worker_id
+                        || (active.mode == "background"
+                            && (envelope.lease_id.as_ref() != Some(&active.lease_id)
+                                || params.mode.as_ref().is_some_and(|mode| mode != &active.mode)
+                                || (params.target.is_some() && params.target != active.target))))
+                {
+                    return backend_error_response(inst, &req_id, lease_mismatch());
+                }
+                if active.mode == "background" && params.operation == "renew" {
+                    if let Err(err) = check_background_owner(state, &active) {
+                        return backend_error_response(inst, &req_id, err);
+                    }
+                }
+            }
             match params.operation.as_str() {
                 "acquire" => {
                     if let Some(ref target) = params.target {
-                        if let Err(denial) = check_target_allowed(target, None) {
+                        if let Err(denial) = state.policy.check_target_allowed(target, None) {
                             return error_response(
                                 StatusCode::FORBIDDEN,
                                 inst,
@@ -994,14 +1137,48 @@ async fn dispatch_post(
                         }
                     }
                     let mode = params.mode.as_deref().unwrap_or("input");
-                    match m
-                        .leases
-                        .acquire(&envelope.session_id, mode, params.target, params.ttl_s)
-                    {
+                    let pid = if mode == "background" {
+                        if !state.backend.supports_background_ax() {
+                            return backend_error_response(
+                                inst,
+                                &req_id,
+                                BackendError::unsupported("background_ax is unavailable"),
+                            );
+                        }
+                        let Some(target) = params
+                            .target
+                            .as_ref()
+                            .filter(|t| t.window_id.as_deref().is_some_and(|w| !w.trim().is_empty()))
+                        else {
+                            return backend_error_response(
+                                inst,
+                                &req_id,
+                                BackendError::bad_request(
+                                    "invalid_params",
+                                    "background requires an explicit window_id from /apps",
+                                ),
+                            );
+                        };
+                        match background_owner(state, target) {
+                            Ok(pid) => Some(pid),
+                            Err(err) => return backend_error_response(inst, &req_id, err),
+                        }
+                    } else {
+                        None
+                    };
+                    match m.leases.acquire_for(
+                        &envelope,
+                        mode,
+                        params.target,
+                        params.ttl_s,
+                        pid,
+                        presentation.desktop,
+                    ) {
                         Ok(lease) => {
                             // Reset platform physical-interruption baseline on lease acquire so
                             // pre-lease user activity never falsely revokes the first /act.
                             state.backend.on_lease_acquired();
+                            state.cursor.hide();
                             json_response(
                                 StatusCode::OK,
                                 &SuccessEnvelope::new(
@@ -1618,6 +1795,272 @@ async fn apply_settle(settle: &str) {
     }
 }
 
+/// Resolve `target` to the running app the backend will act on, apply policy to
+/// THAT app, and return the target bound to it.
+///
+/// WHY: `check_target_allowed` only sees the id the caller sent. With blanket
+/// access there is no per-app approval behind it, so the hard deny-list and the
+/// live user blocklist must also hold for the application the platform really
+/// resolves the request to (its reported `app_id` and display `name`), and an
+/// app the platform could not name is refused. This runs before every
+/// observation, capture, focus change and input action.
+///
+/// The returned target carries the RESOLVED app id (plus the caller's
+/// `window_id`, which resolution has just confirmed that app owns). Backends
+/// resolve again when they bind a window handle; handing them the resolved id
+/// instead of the caller's spelling means that second resolution starts from the
+/// identity that was just policy-checked and cannot drift to a different app
+/// that merely shares a display name. Responses, stored observations and lease
+/// comparisons keep using the caller's target, so the wire contract is unchanged.
+///
+/// A session with no window list at all (Wayland/headless Linux reports
+/// `capability_unsupported` from `list_apps`) has nothing to resolve against.
+/// The request is passed through unchanged there: the only target-bound
+/// operation such a session supports is the accessibility lookup, which binds
+/// by exact name to the requested id that `check_target_allowed` already
+/// cleared, and every backend re-applies the hard policy if it does bind a
+/// window after all (`platform::resolve::resolve_target`).
+fn authorize_resolved_target(state: &DaemonState, target: &Target) -> Result<Target, BackendError> {
+    resolve_authorized(state, target).map(|(resolved, _)| resolved)
+}
+
+fn resolve_authorized(state: &DaemonState, target: &Target) -> Result<(Target, Option<u32>), BackendError> {
+    let app = match state.backend.resolve_target_app(target) {
+        Ok(app) => app,
+        Err(err) if err.code == "capability_unsupported" => return Ok((target.clone(), None)),
+        Err(err) => return Err(err),
+    };
+    state
+        .policy
+        .check_resolved_app_allowed(&app)
+        .map_err(|denial| BackendError::forbidden(denial.code, denial.reason))?;
+    let resolved = Target {
+        app_id: app.app_id,
+        // Pin the selected window across platform dispatch and presentation;
+        // a focus change must not redirect a cue to another window of the app.
+        window_id: target.window_id.clone().or_else(|| app.windows.first().map(|w| w.window_id.clone())),
+    };
+    Ok((resolved, app.pid.filter(|p| *p != 0)))
+}
+
+fn lease_mismatch() -> BackendError {
+    BackendError::conflict("lease_required", "operation does not match the active lease", false)
+}
+
+fn target_mismatch() -> BackendError {
+    BackendError::conflict(
+        "target_mismatch",
+        "observation, window or process does not match the active lease",
+        false,
+    )
+}
+
+fn interrupted() -> BackendError {
+    BackendError::conflict("user_interrupted", "physical input revoked the lease", false)
+}
+
+fn lease_covers(lease: &Target, observed: &Target) -> bool {
+    targets_compatible(lease, observed)
+        && (lease.window_id.is_none() || lease.window_id == observed.window_id)
+}
+
+fn checked_anchor(state: &DaemonState, target: &Target, desktop: bool) -> Result<CursorAnchor, BackendError> {
+    resolve_anchor(state, target, desktop).map(|(anchor, _)| anchor)
+}
+
+fn resolve_anchor(state: &DaemonState, target: &Target, desktop: bool) -> Result<(CursorAnchor, String), BackendError> {
+    if state.backend.is_secure_input_active() {
+        return Err(BackendError::forbidden("secure_input_active", "protected desktop"));
+    }
+    let app = state.backend.resolve_target_app(target)?;
+    state.policy.check_resolved_app_allowed(&app).map_err(|d| BackendError::forbidden(d.code, d.reason))?;
+    let window = app
+        .windows
+        .iter()
+        .find(|w| target.window_id.as_ref().is_none_or(|id| id == &w.window_id))
+        .ok_or_else(target_mismatch)?;
+    state
+        .policy
+        .check_target_allowed(target, Some(&window.title))
+        .map_err(|d| BackendError::forbidden(d.code, d.reason))?;
+    let anchor = CursorAnchor {
+        window_id: window.window_id.clone(),
+        pid: app.pid.filter(|pid| *pid != 0).ok_or_else(target_mismatch)?,
+        desktop,
+        control_pane: None,
+    };
+    Ok((anchor, app.app_id))
+}
+
+fn background_owner(state: &DaemonState, target: &Target) -> Result<u32, BackendError> {
+    Ok(checked_anchor(state, target, false)?.pid)
+}
+
+fn present_read(
+    state: &DaemonState,
+    request: &RequestEnvelope,
+    presentation: &Presentation,
+    target: &Target,
+    generation: u64,
+) {
+    if !state.cursor.is_supported() || request.invocation_source != InvocationSource::AgentTool {
+        return;
+    }
+    let mut m = state.mutable.lock().unwrap();
+    let active = m.leases.active_lease();
+    let desktop = match &active {
+        Some(lease) if m.leases.require_owner(request).is_ok() => lease.desktop_cursor,
+        None if request.lease_id.is_none() => presentation.desktop,
+        _ => return,
+    };
+    if state.poll_human(&mut m) || state.cursor.generation() != generation {
+        return;
+    }
+    let Ok(anchor) = checked_anchor(state, target, desktop) else {
+        state.cursor.hide();
+        return;
+    };
+    if active.as_ref().and_then(|l| l.background_pid).is_some_and(|p| p != anchor.pid) {
+        state.cursor.hide();
+        return;
+    }
+    state.cursor.apply_at(
+        CursorStateParams {
+            mode: crate::protocol::CursorMode::Hover,
+            x: None,
+            y: None,
+            display_id: None,
+            label: presentation.label.clone(),
+            ttl_ms: Some(1_500),
+        },
+        Some(anchor),
+    );
+}
+
+/// Unlike a foreground batch (truthful partial receipts), an unsafe
+/// background plan must be rejected before even its safe prefix executes.
+fn preflight_background(
+    state: &DaemonState,
+    request: &RequestEnvelope,
+    actions: &[Action],
+    requested: Option<&Target>,
+) -> Result<(), BackendError> {
+    let mut m = state.mutable.lock().unwrap();
+    state.poll_human(&mut m);
+    if m.leases.active_lease().is_some_and(|l| l.mode == "background") {
+        let lease = m.leases.require_owner(request).map_err(|_| lease_mismatch())?;
+        for (index, action) in actions.iter().enumerate() {
+            if let Err(mut err) = validate_background_action(&m, &lease, action, requested) {
+                err.details = json!({ "receipts": [], "completed": 0, "failed_index": index, "remaining": actions.len() });
+                return Err(err);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_background_action(
+    m: &MutableState,
+    lease: &LeaseInfo,
+    action: &Action,
+    requested: Option<&Target>,
+) -> Result<(), BackendError> {
+    use crate::protocol::AxOp;
+    validate_action(action).map_err(|e| BackendError::bad_request("invalid_action", e))?;
+    let target = lease.target.as_ref().ok_or_else(target_mismatch)?;
+    let id = action.observation_id();
+    let obs = m.observations.get(id).ok_or_else(|| {
+        BackendError::conflict("stale_observation", "observe the target window first", true)
+    })?;
+    if !lease_covers(target, &obs.target) || requested.is_some_and(|t| !targets_compatible(t, target)) {
+        return Err(target_mismatch());
+    }
+    match action {
+        Action::Wait { .. } | Action::WaitUntil { .. } => Ok(()),
+        Action::AxAction { node_ref, ax_op, .. } if matches!(ax_op, AxOp::Press | AxOp::SetValue) => {
+            let node = m
+                .diff_engine
+                .get_node(id, node_ref)
+                .ok_or_else(|| BackendError::not_found("element_not_found", "observe the control first"))?;
+            check_node_input_allowed(node).map_err(|d| BackendError::forbidden(d.code, d.reason))?;
+            if !node.enabled
+                || !node.actions.iter().any(|a| a == ax_op.as_str())
+                || m.diff_engine.resolve_stable_key(&obs.target, node_ref).is_none()
+            {
+                return Err(BackendError::unsupported("control does not support this background action"));
+            }
+            Ok(())
+        }
+        _ => Err(BackendError::unsupported("background permits only semantic press/set_value and waits")),
+    }
+}
+
+fn check_background_owner(state: &DaemonState, lease: &LeaseInfo) -> Result<(), BackendError> {
+    let target = lease.target.as_ref().ok_or_else(target_mismatch)?;
+    if Some(background_owner(state, target)?) != lease.background_pid {
+        return Err(target_mismatch());
+    }
+    Ok(())
+}
+
+// A confirmed action and its optional read have different lifetimes. Keep
+// the exact dispatched app/window/process, not a fresh lookup by display
+// name or the session's current lease after a wait, settle or UIA queue.
+#[derive(Clone)]
+struct ActionBinding {
+    lease: LeaseInfo,
+    observed: Target,
+    resolved: Target,
+    pid: Option<u32>,
+}
+
+impl ActionBinding {
+    fn active(&self, state: &DaemonState, m: &mut MutableState) -> Result<(), BackendError> {
+        state.poll_human(m);
+        // Lease IDs are unique across reacquisitions, including by this worker.
+        m.leases.require_active(&self.lease.session_id, Some(&self.lease.lease_id))
+            .map_err(|e| BackendError::conflict(e.code(), e.message(), false))?;
+        Ok(())
+    }
+
+    fn anchor(&self, state: &DaemonState) -> Result<CursorAnchor, BackendError> {
+        self.active(state, &mut state.mutable.lock().unwrap())?;
+        let (anchor, app_id) = resolve_anchor(state, &self.resolved, self.lease.desktop_cursor)?;
+        if app_id != self.resolved.app_id
+            || Some(anchor.pid) != self.pid
+            || Some(&anchor.window_id) != self.resolved.window_id.as_ref()
+        {
+            return Err(target_mismatch());
+        }
+        self.active(state, &mut state.mutable.lock().unwrap())?;
+        Ok(anchor)
+    }
+
+    fn observe_ax(
+        &self,
+        state: &Arc<DaemonState>,
+        depth: Option<usize>,
+    ) -> Result<crate::backend::AxObservationRaw, BackendError> {
+        let anchor = self.anchor(state)?;
+        let raw = state.backend.observe_bound_ax(
+            &self.resolved, depth, anchor.pid, self.provider_check(state),
+        )?;
+        // The provider may have blocked while ownership changed. Reject its
+        // result before publishing even a cache entry for a replacement window.
+        self.anchor(state)?;
+        Ok(raw)
+    }
+
+    fn provider_check(&self, state: &Arc<DaemonState>) -> crate::backend::BackgroundCheck {
+        let binding = self.clone();
+        let live = Arc::clone(state);
+        Box::new(move |scope| match scope {
+            crate::backend::GuardScope::Lease => binding.active(&live, &mut live.mutable.lock().unwrap()),
+            crate::backend::GuardScope::Target => binding.anchor(&live).map(|_| ()),
+        })
+    }
+}
+
 fn targets_compatible(requested: &Target, existing: &Target) -> bool {
     if !requested
         .app_id
@@ -1636,14 +2079,16 @@ fn targets_compatible(requested: &Target, existing: &Target) -> bool {
 
 fn capture_post_diff_observation(
     state: &Arc<DaemonState>,
-    target: &Target,
+    binding: &ActionBinding,
     base_observation_id: &str,
 ) -> Option<Observation> {
-    if state.backend.is_secure_input_active() {
-        return None;
-    }
-    let raw = state.backend.observe_ax(target, Some(8)).ok()?;
-    if check_target_allowed(target, raw.window_title.as_deref()).is_err() {
+    let target = &binding.observed;
+    let raw = binding.observe_ax(state, Some(8)).ok()?;
+    if state
+        .policy
+        .check_target_allowed(target, raw.window_title.as_deref())
+        .is_err()
+    {
         return None;
     }
     let obs_id = format!("obs_{}", Uuid::new_v4().simple());
@@ -1655,6 +2100,7 @@ fn capture_post_diff_observation(
         .unwrap_or((0, 0));
     let tree = {
         let mut m = state.mutable.lock().unwrap();
+        binding.active(state, &mut m).ok()?;
         let t = m.diff_engine.build_tree(
             &obs_id,
             target,
@@ -1683,7 +2129,7 @@ fn capture_post_diff_observation(
         tree: Some(tree),
         frame: None,
         window_title: raw.window_title,
-        secure_input: state.backend.is_secure_input_active(),
+        secure_input: false, // checked by anchor() after the provider returned
     })
 }
 
@@ -1692,15 +2138,14 @@ async fn execute_single_action(
     envelope: &RequestEnvelope,
     action: &Action,
     requested_target: Option<&Target>,
-) -> Result<(Receipt, Target), BackendError> {
+    presentation: &Presentation,
+) -> Result<(Receipt, ActionBinding), BackendError> {
     if let Err(msg) = validate_action(action) {
         return Err(BackendError::bad_request("invalid_action", msg));
     }
 
     // Human-first yield: check physical interruption BEFORE running any action.
-    if state.backend.take_physical_interruption() {
-        state.notify_physical_input();
-    }
+    state.poll_human(&mut state.mutable.lock().unwrap());
 
     if state.backend.is_secure_input_active() {
         return Err(BackendError::forbidden(
@@ -1713,7 +2158,7 @@ async fn execute_single_action(
         let mut m = state.mutable.lock().unwrap();
         let lease = m
             .leases
-            .require_active(&envelope.session_id, envelope.lease_id.as_deref())
+            .require_owner(envelope)
             .map_err(|e| BackendError::conflict(e.code(), e.message(), false))?;
 
         let obs_id = action.observation_id();
@@ -1725,6 +2170,12 @@ async fn execute_single_action(
             )
         })?;
 
+        if !lease.target.as_ref().is_some_and(|t| lease_covers(t, &obs.target)) {
+            return Err(target_mismatch());
+        }
+        if lease.mode == "background" {
+            validate_background_action(&m, &lease, action, requested_target)?;
+        }
         let ax_node = if let Action::AxAction { node_ref, .. } = action {
             let node = m.diff_engine.get_node(obs_id, node_ref).cloned();
             let stable_key = m
@@ -1739,9 +2190,9 @@ async fn execute_single_action(
         (lease, obs, ax_node)
     };
 
-    // Re-check hard deny-list and cross-check optional target against lease & observation targets.
+    // Re-check hard deny-list + live user blocklist and cross-check optional target against lease & observation targets.
     if let Some(ref lease_target) = lease.target {
-        if let Err(denial) = check_target_allowed(lease_target, None) {
+        if let Err(denial) = state.policy.check_target_allowed(lease_target, None) {
             return Err(BackendError::forbidden(denial.code, denial.reason));
         }
         if let Some(req_target) = requested_target {
@@ -1758,7 +2209,7 @@ async fn execute_single_action(
         }
     }
     if let Some(req_target) = requested_target {
-        if let Err(denial) = check_target_allowed(req_target, None) {
+        if let Err(denial) = state.policy.check_target_allowed(req_target, None) {
             return Err(BackendError::forbidden(denial.code, denial.reason));
         }
         if !targets_compatible(req_target, &obs.target) {
@@ -1772,9 +2223,28 @@ async fn execute_single_action(
             ));
         }
     }
-    if let Err(denial) = check_target_allowed(&obs.target, obs.window_title.as_deref()) {
+    if let Err(denial) = state
+        .policy
+        .check_target_allowed(&obs.target, obs.window_title.as_deref())
+    {
         return Err(BackendError::forbidden(denial.code, denial.reason));
     }
+
+    // Policy on the app the observation's target resolves to NOW, before any
+    // input is synthesized: the target must still be running, still be the app
+    // that was observed, and still be off the deny and block lists. A plain
+    // `wait` only sleeps (it touches no application), so it is the one action
+    // that does not need a live target.
+    let background = lease.mode == "background";
+    let (acting_target, pid) = match resolve_authorized(state, &obs.target) {
+        Ok(pair) => pair,
+        Err(_) if !background && matches!(action, Action::Wait { .. }) => (obs.target.clone(), None),
+        Err(e) => return Err(e),
+    };
+    if background && (pid.is_none() || pid != lease.background_pid) {
+        return Err(target_mismatch());
+    }
+    let binding = ActionBinding { lease, observed: obs.target.clone(), resolved: acting_target.clone(), pid };
 
     // Resolve coordinates or AX node references.
     let mut mapped_coords: Option<(i64, i64)> = None;
@@ -1873,7 +2343,7 @@ async fn execute_single_action(
             value,
             ..
         } => {
-            let (node_opt, stable_key) = resolved_ax_node.unwrap_or((None, None));
+            let (node_opt, stable_key) = resolved_ax_node.clone().unwrap_or((None, None));
             let Some(node) = node_opt else {
                 return Err(BackendError::not_found(
                     "element_not_found",
@@ -1884,7 +2354,7 @@ async fn execute_single_action(
                 return Err(BackendError::forbidden(denial.code, denial.reason));
             }
             ResolvedAction::AxAction {
-                target: obs.target.clone(),
+                target: acting_target.clone(),
                 node_ref: node_ref.clone(),
                 stable_key,
                 ax_op: ax_op.as_str().to_string(),
@@ -1897,7 +2367,7 @@ async fn execute_single_action(
             timeout_ms,
             ..
         } => ResolvedAction::WaitUntil {
-            target: obs.target.clone(),
+            target: acting_target.clone(),
             until: until.as_str().to_string(),
             match_expr: match_expr.clone(),
             timeout_ms: *timeout_ms,
@@ -1905,49 +2375,78 @@ async fn execute_single_action(
     };
 
     let started = std::time::Instant::now();
-    // Auto-drive cross-platform agent cursor overlay transitions for pointer/keyboard actions.
-    drive_cursor_before_action(&state.cursor, &resolved);
+    if background {
+        binding.anchor(state)?;
+    }
+    let feedback = |completed, control: Option<crate::backend::ControlCue>| {
+        if !state.cursor.is_supported() || envelope.invocation_source != InvocationSource::AgentTool {
+            return None;
+        }
+        let mut anchor = binding.anchor(state).ok()?;
+        anchor.control_pane = control.map(|c| c.pane);
+        let mut m = state.mutable.lock().unwrap();
+        binding.active(state, &mut m).ok()?;
+        Some(present_action(&state.cursor, &resolved, Some(anchor), presentation.label.clone(), control, completed))
+    };
+    let waiting = matches!(resolved, ResolvedAction::Wait { .. } | ResolvedAction::WaitUntil { .. });
+    let pending_cue = if waiting || matches!(resolved, ResolvedAction::Drag { .. }) {
+        feedback(false, None)
+    } else {
+        None
+    };
 
-    // Execute wait asynchronously without blocking worker thread; other actions go to backend.
-    let exec_result: Result<Value, BackendError> = match &resolved {
-        ResolvedAction::Wait { duration_ms } => {
-            let duration_ms = *duration_ms;
-            if duration_ms > 0 {
-                // Check interruption in 50ms slices during wait so user yield is immediate.
-                let mut remaining = duration_ms;
+    // Route every failure (including expiry during sleep) through the same
+    // generation-safe teardown. A completed mutation is never reclassified as
+    // failed just because its optional feedback or observation became unsafe.
+    let result: crate::backend::SemanticResult = async {
+        let result = match &resolved {
+            ResolvedAction::Wait { duration_ms } => {
+                let mut remaining = *duration_ms;
                 while remaining > 0 {
                     let step = remaining.min(50);
                     tokio::time::sleep(Duration::from_millis(step)).await;
                     remaining -= step;
-                    if state.backend.take_physical_interruption() {
-                        state.notify_physical_input();
-                        drive_cursor_after_action(
-                            &state.cursor,
-                            &resolved,
-                            Some("user_interrupted"),
-                        );
-                        return Err(BackendError::conflict(
-                            "user_interrupted",
-                            "physical user input interrupted wait; lease revoked",
-                            false,
-                        ));
-                    }
+                    binding.active(state, &mut state.mutable.lock().unwrap())?;
                 }
+                (json!({ "waited_ms": duration_ms }), None)
             }
-            Ok(json!({ "waited_ms": duration_ms }))
+            other if background => state.backend.execute_background_action(
+                &acting_target,
+                binding.pid.ok_or_else(target_mismatch)?,
+                other,
+                binding.provider_check(state),
+            )?,
+            other @ (ResolvedAction::AxAction { .. } | ResolvedAction::WaitUntil { .. }) => {
+                state.backend.execute_foreground_semantic(&acting_target, binding.pid, other, binding.provider_check(state))?
+            }
+            other => (state.backend.execute_action(&acting_target, other)?, None),
+        };
+        if waiting {
+            if background {
+                binding.anchor(state)?;
+            } else {
+                binding.active(state, &mut state.mutable.lock().unwrap())?;
+            }
         }
-        other => state.backend.execute_action(&obs.target, other),
-    };
-    let mut details = match exec_result {
-        Ok(d) => {
-            drive_cursor_after_action(&state.cursor, &resolved, None);
-            d
+        Ok(result)
+    }.await;
+    let mut details = match result {
+        Ok((details, control)) => {
+            if !waiting {
+                feedback(true, control);
+            }
+            details
         }
         Err(err) => {
             if err.code == "user_interrupted" {
-                state.notify_physical_input();
+                let mut m = state.mutable.lock().unwrap();
+                if m.leases.require_owner(envelope).is_ok() {
+                    m.leases.interrupt_by_user();
+                }
             }
-            drive_cursor_after_action(&state.cursor, &resolved, Some(err.code));
+            if let Some(generation) = pending_cue {
+                state.cursor.expire_if_generation(generation);
+            }
             return Err(err);
         }
     };
@@ -1974,7 +2473,7 @@ async fn execute_single_action(
             details,
             post_observation: None,
         },
-        obs.target,
+        binding,
     ))
 }
 

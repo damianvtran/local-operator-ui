@@ -179,6 +179,7 @@ const bundle = await build({
 			/* The gap tiers as VALUES, so the report's spacing asserts against the shipped table rather than a retyped class. */
 			'export { GAP } from "./src/renderer/src/features/chat/canonical/transcript-rows";',
 			'export { projectTurnTodos } from "./src/renderer/src/features/chat/canonical/inline-todo-model";',
+			'export { useInlineTodos } from "./src/renderer/src/features/chat/canonical/inline-todos";',
 			/* The walk's bound and plan counter, so the assertions below name the shipped module. */
 			'export { ALIGN_WALK_MAX_PAGES, dbgCollapsePlanCalls } from "./src/renderer/src/features/chat/canonical/turn-collapse-model";',
 			'export { deriveWorkingLine, ownerInFlight } from "./src/renderer/src/features/chat/canonical/working-line-model";',
@@ -259,6 +260,7 @@ const {
 	writeWatchedRun,
 	GAP,
 	projectTurnTodos,
+	useInlineTodos,
 	ALIGN_WALK_MAX_PAGES,
 	dbgCollapsePlanCalls,
 	deriveWorkingLine,
@@ -1166,6 +1168,25 @@ test("a settle does not collapse an expanded bar out from under the reader's foc
 		"true",
 		"bar remains open",
 	);
+});
+
+test("widening a clipped leading tool bar keeps the same slot origin", async (t) => {
+	__resetTurnCollapseOpen();
+	// No opening user in the store: the 60-row render window starts one
+	// tool into the run. The opening fill reveals it inside the same bar.
+	const mounted = await mount(t, [
+		...Array.from({ length: 60 }, (_, i) =>
+			toolRecord(`cut:${i}`, { ts: TS + i }),
+		),
+		answerRecord("cut:answer", { ts: TS + 1_000, settledAt: TS + 1_000 }),
+	]);
+	assert.equal(bar(mounted)?.dataset.recordId, "cut:1");
+	const before = foldGapPadding(bar(mounted));
+	stubUnderfilledViewport(mounted);
+	await flushFrames();
+	assert.equal(bar(mounted)?.dataset.recordId, "cut:0");
+	assert.equal(foldGapPadding(bar(mounted)), "0px");
+	assert.equal(before, foldGapPadding(bar(mounted)), "no phantom trace gap");
 });
 
 test("a widen announces nothing: a reveal is not a settle", async (t) => {
@@ -2622,11 +2643,24 @@ test("inline todos: individual clipped phase and task disclosures keep scroll, f
 	line.getBoundingClientRect = () => ({
 		top: line.getAttribute("aria-expanded") === "true" ? 120 : 240,
 	});
-	region.scrollTop = -150;
+	// A reader 150px above the tail of a 1000px range. Opening the line moves
+	// it 120px up the viewport, and the press anchor takes that out of the
+	// offset - the same sign on a top-down scroller as the motion itself.
+	Object.defineProperties(region, {
+		clientHeight: { configurable: true, value: 680 },
+		scrollHeight: { configurable: true, value: 1680 },
+	});
+	await act(async () => {
+		region.dispatchEvent(
+			new window.WheelEvent("wheel", { deltaY: -120, bubbles: true }),
+		);
+		region.scrollTop = 850;
+		region.dispatchEvent(new window.Event("scroll"));
+	});
 	line.focus();
 	await click(line);
 	assert.equal(document.activeElement, line);
-	assert.equal(region.scrollTop, -270);
+	assert.equal(region.scrollTop, 730);
 	assert.equal(line.getAttribute("aria-expanded"), "true");
 	assert.ok(
 		blocked.querySelector("[data-todo-copy]").textContent.includes(reason),
@@ -2686,9 +2720,26 @@ test("inline todos: a detached reader keeps the visible line and keyboard focus 
 	original.focus();
 	await click(original);
 
-	// jsdom has no reversed layout. Moving the list below the prose shifts
-	// every task down 140px at a fixed scrollTop. Geometry belongs to the
-	// *current* slot, including newly mounted rows, not the pressed button.
+	// jsdom has no layout. Moving the list below the prose shifts every task
+	// down 140px at a fixed scrollTop. Geometry belongs to the *current* slot,
+	// including newly mounted rows, not the pressed button. Rows are placed by
+	// the reader's distance above the tail of a 2000px range, so the offsets
+	// below read the same on the top-down scroller as the distances they mean.
+	const RANGE = 2000;
+	Object.defineProperties(region, {
+		clientHeight: { configurable: true, value: 680 },
+		scrollHeight: { configurable: true, value: RANGE + 680 },
+	});
+	/** The reader's own travel: input first, then the offset and its event. */
+	const travel = async (aboveTail, deltaY) => {
+		await act(async () => {
+			region.dispatchEvent(
+				new window.WheelEvent("wheel", { deltaY, bubbles: true }),
+			);
+			region.scrollTop = RANGE - aboveTail;
+			region.dispatchEvent(new window.Event("scroll"));
+		});
+	};
 	const proto = window.Element.prototype;
 	const rect = proto.getBoundingClientRect;
 	proto.getBoundingClientRect = function () {
@@ -2701,7 +2752,10 @@ test("inline todos: a detached reader keeps the visible line and keyboard focus 
 		if (!row) return rect.call(this);
 		const shift = row.closest("[data-lo-transcript-foot]") ? 140 : 0;
 		const top =
-			Number(row.dataset.todoIndex) * 30 - 300 + shift - region.scrollTop;
+			Number(row.dataset.todoIndex) * 30 -
+			300 +
+			shift +
+			(RANGE - region.scrollTop);
 		return {
 			top,
 			bottom: top + (row.querySelector('[aria-expanded="true"]') ? 118 : 30),
@@ -2712,17 +2766,20 @@ test("inline todos: a detached reader keeps the visible line and keyboard focus 
 	});
 	// A clipped disclosure at the very bottom still owns a visible line,
 	// even without a pre-existing record hold for the pager to retarget.
-	region.scrollTop = -599.5;
+	await travel(599.5, -120);
 	const y = original.getBoundingClientRect().top;
 	assert.equal(y, 689.5);
 	await mounted.render(foot);
-	assert.notEqual(line(), original);
+	assert.ok(
+		line() === original,
+		"a handoff must not replace the focused button",
+	);
 	assert.equal(line().getBoundingClientRect().top, y);
 	assert.equal(document.activeElement, line());
 	assert.equal(line().getAttribute("aria-expanded"), "true");
 
 	// The next handoff follows where the reader moved, not the last press.
-	region.scrollTop = -240;
+	await travel(240, 120);
 	const moved = line().getBoundingClientRect().top;
 	const other = document.createElement("button");
 	mounted.container.append(other);
@@ -2730,9 +2787,10 @@ test("inline todos: a detached reader keeps the visible line and keyboard focus 
 	await mounted.render(records);
 	assert.equal(line().getBoundingClientRect().top, moved);
 	assert.equal(document.activeElement, other);
-	region.scrollTop = 0;
+	// Scrolling down onto the tail takes the pin back.
+	await travel(0, 120);
 	await mounted.render(foot);
-	assert.equal(region.scrollTop, 0, "a tail follower stays pinned");
+	assert.equal(region.scrollTop, RANGE, "a tail follower stays pinned");
 });
 
 test("inline todos: fade a live arrival once, then only new or changed tasks; preserve focused spinner", async (t) => {
@@ -2772,6 +2830,111 @@ test("inline todos: fade a live arrival once, then only new or changed tasks; pr
 	assert.equal(panel.classList.contains("lo-transcript-arrival"), false);
 	assert.equal(mounted.container.querySelector("[data-inline-todos]"), panel);
 	assert.equal(panel.querySelector(".animate-spin"), spinner);
+});
+
+test("inline todos: memoize equivalent projections but invalidate on active, reason, status and owner changes", (t) => {
+	const root = createRoot(document.createElement("div"));
+	t.after(() => act(() => root.unmount()));
+	const records = [
+		userRecord("request"),
+		todoRecord("init", { op: "init", items: ["Check", "Ship"] }),
+	];
+	let current;
+	function Probe(props) {
+		current = useInlineTodos({
+			live: true,
+			session: "first",
+			motionReady: true,
+			onPress() {},
+			spanStatus: {},
+			loadSpan() {},
+			records,
+			...props,
+		});
+		return null;
+	}
+	const read = (one, extra) => {
+		const wire = [
+			{
+				name: "Todos",
+				items: [
+					{ text: "Check", status: "pending", ...one },
+					{ text: "Ship", status: "pending" },
+				],
+			},
+		];
+		act(() => root.render(h(Probe, { wire, ...extra })));
+		return current;
+	};
+	const first = read({});
+	assert.ok(first.current);
+	assert.ok(
+		read(
+			{},
+			{ records: [...structuredClone(records), toolRecord("extra")] },
+		) === first,
+	);
+	assert.ok(read({}, { proseOnly: true }) === first);
+	const active = read({ active: true }, { proseOnly: true });
+	assert.ok(active !== first);
+	assert.equal(active.current.plan.todos[0].items[0].active, true);
+	const blocked = read({ status: "blocked", reason: "Network" });
+	assert.equal(blocked.current.plan.todos[0].items[0].status, "blocked");
+	const changed = read({ status: "blocked", reason: "Approval" });
+	assert.equal(changed.current.plan.todos[0].items[0].reason, "Approval");
+	assert.ok(
+		changed.current.host === first.current.host,
+		"one host through real status changes",
+	);
+	const switched = read({}, { session: "second", proseOnly: true });
+	assert.ok(
+		switched.current.host !== first.current.host,
+		"no cross-session reuse",
+	);
+	const sent = read({}, { records: [...records, userRecord("second")] });
+	assert.equal(sent.current, undefined);
+	assert.ok(sent.receipts.has("init"));
+});
+
+test("inline todos: live work keeps the same expanded list and running spinner through prose and new activity", async (t) => {
+	const phases = [
+		{ phase: "Prepare", items: ["Check", "Plan", "Review"] },
+		{ phase: "Release", items: ["Sign", "Verify", "Publish", "Watch"] },
+	];
+	const records = [
+		userRecord("request"),
+		todoRecord("init", { op: "init", phases }),
+		todoRecord("start", { op: "start", items: ["Check"] }),
+	];
+	const mounted = await mount(t, records, { waiting: true });
+	const panel = mounted.container.querySelector("[data-inline-todos]");
+	await click(panel.querySelector("button"));
+	const spinner = panel.querySelector(".animate-spin");
+	assert.ok(spinner);
+	const note = answerRecord("note", { streaming: true });
+	for (const suffix of [
+		[toolRecord("other")],
+		[note],
+		[{ ...note, text: `${note.text} Next.` }],
+		[answerRecord("note"), peerRecord("peer")],
+		[answerRecord("note"), toolRecord("next")],
+	]) {
+		await mounted.render([...structuredClone(records), ...suffix]);
+		const lists = mounted.container.querySelectorAll("[data-inline-todos]");
+		assert.equal(lists.length, 1);
+		assert.ok(lists[0] === panel, `list remounted on ${suffix.at(-1).id}`);
+		assert.ok(panel.querySelector(".animate-spin") === spinner);
+		assert.ok(
+			!panel.closest(".lo-transcript-arrival"),
+			"a new bar must not fade the existing plan",
+		);
+		assert.equal(planRows(panel).length, 7);
+		assert.deepEqual(todoFades(panel), []);
+	}
+	assert.ok(
+		barsOf(mounted).at(-1).classList.contains("lo-transcript-arrival"),
+		"new activity itself still fades in",
+	);
 });
 
 test("inline todos: cold history, preview toggles and repeated paused reveals stay still", async (t) => {
@@ -2865,7 +3028,10 @@ test("inline todos: latest work only, independent progress disclosure, sent foll
 	];
 	await mounted.render(records, { waiting: true });
 	assert.deepEqual(statuses(container), ["done", "done", "pending"]);
-	assert.equal(panel().nextElementSibling, barsOf(mounted).at(-1));
+	assert.equal(
+		panel().closest("[data-live-todo-slot]")?.nextElementSibling,
+		barsOf(mounted).at(-1),
+	);
 	assert.equal(
 		panel().querySelector("[data-todo-focus]").dataset.todoFocus,
 		"live",
@@ -3725,6 +3891,95 @@ test("a reveal names the bar that holds the row: data-segment-ids decides among 
 
 /* ------------- pressing a bar keeps it where it was (UX U1) --------------- */
 
+test("only a stationary follower resumes after a tail disclosure closes", async (t) => {
+	for (const [kind, fraction, departure] of [
+		["summary", 0, 0],
+		["summary", 0.5, 0],
+		["summary", 0, 9],
+		["todo", 0, 0],
+		["todo", 0, 9],
+	]) {
+		await t.test(
+			`${kind}, rounding ${fraction}px, departure ${departure}px`,
+			async (t) => {
+				__resetTurnCollapseOpen();
+				const records = [
+					userRecord("press-user"),
+					...(kind === "todo"
+						? [
+								todoRecord("press-plan", {
+									op: "init",
+									items: ["Inspect", "Report"],
+								}),
+							]
+						: Array.from({ length: 9 }, (_, i) =>
+								toolRecord(`press-tool-${i}`),
+							)),
+					answerRecord("press-answer"),
+				];
+				const mounted = await mount(t, records);
+				const region = mounted.container.querySelector(
+					"[data-lo-canonical-transcript]",
+				);
+				const trigger = () =>
+					kind === "todo"
+						? region.querySelector("[data-todo-progress]")
+						: barTrigger(mounted);
+				// The summary still occupies space during its animated exit. Only the
+				// final removal shortens the extent, without a scroll or a new record.
+				const body =
+					kind === "todo" ? "[data-inline-todos]" : "[data-disclosure-body]";
+				let extent = 1680;
+				Object.defineProperties(region, {
+					clientHeight: { configurable: true, value: 680 },
+					scrollHeight: {
+						configurable: true,
+						get: () => extent + (region.querySelector(body) ? 318 : 0),
+					},
+				});
+				region.scrollTop = 1000 - fraction;
+				await click(trigger());
+				assert.equal(region.scrollHeight, 1998);
+				assert.equal(
+					region.scrollTop,
+					1000 - fraction,
+					"opening holds the bar",
+				);
+				if (departure) {
+					await act(async () => {
+						region.dispatchEvent(
+							new window.WheelEvent("wheel", {
+								deltaY: -departure,
+								bubbles: true,
+							}),
+						);
+						region.scrollTop -= departure;
+						region.dispatchEvent(new window.Event("scroll"));
+					});
+				}
+				await click(trigger());
+				assert.equal(region.scrollHeight, 1680);
+				assert.equal(
+					region.scrollTop,
+					1000 - fraction - departure,
+					"close does not drag the reader",
+				);
+				extent += 79;
+				await mounted.render([
+					...records,
+					userRecord("press-next"),
+					answerRecord("press-reply"),
+				]);
+				assert.equal(
+					region.scrollTop,
+					departure ? 1000 - departure : 1079,
+					"only a follower receives the append",
+				);
+			},
+		);
+	}
+});
+
 test("U1: opening a bar moves the scroller by exactly how far the bar moved, and only then", async (t) => {
 	__resetTurnCollapseOpen();
 	const mounted = await mount(t, [
@@ -3756,19 +4011,26 @@ test("U1: opening a bar moves the scroller by exactly how far the bar moved, and
 		const top = open ? 300 + drift : 300;
 		return { top, bottom: top + 33, left: 0, right: 0, width: 0, height: 33 };
 	};
-	region.scrollTop = 0;
+	// A follower on the tail of a 1000px range. The span mounting under the
+	// bar lengthens the transcript, and the tail follow carries the bar 320px
+	// up with it - which is the motion the press anchor takes back out.
+	Object.defineProperties(region, {
+		clientHeight: { configurable: true, value: 680 },
+		scrollHeight: { configurable: true, value: 1680 },
+	});
+	region.scrollTop = 1000;
 	await click(barTrigger(mounted));
 	assert.equal(
 		region.scrollTop,
-		-320,
-		"the scroller follows the bar down by the 320px it moved (reversed axis: negative)",
+		680,
+		"the scroller follows the bar down by the 320px it moved",
 	);
 	// Where the browser already held the bar the delta is zero: no write.
 	await click(barTrigger(mounted)); // closes
-	region.scrollTop = 0;
+	region.scrollTop = 1000;
 	drift = 0;
 	await click(barTrigger(mounted));
-	assert.equal(region.scrollTop, 0, "an anchored bar is left alone");
+	assert.equal(region.scrollTop, 1000, "an anchored bar is left alone");
 	summary.getBoundingClientRect = real;
 });
 

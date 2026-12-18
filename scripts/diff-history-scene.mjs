@@ -167,7 +167,7 @@ export const readPager = (root) => `(() => {
 		rowCount: rows.length,
 		firstRow: rows[0] ? { index: rows[0].getAttribute("data-diff-line"), box: box(rows[0]) } : null,
 		head: box(root.querySelector(":scope > [data-diff-hunk-context], :scope > [data-diff-line]")),
-		scroller: (() => { const s = root.closest("[data-lo-canonical-transcript]"); return s ? { top: Math.round(s.getBoundingClientRect().top), scrollTop: Math.round(s.scrollTop), min: Math.round(s.clientHeight - s.scrollHeight) } : null; })(),
+		scroller: (() => { const s = root.closest("[data-lo-canonical-transcript]"); return s ? { top: Math.round(s.getBoundingClientRect().top), scrollTop: Math.round(s.scrollTop), max: Math.round(Math.max(0, s.scrollHeight - s.clientHeight)) } : null; })(),
 		lastRow: rows.at(-1) ? { index: rows.at(-1).getAttribute("data-diff-line"), text: rows.at(-1).firstChild?.textContent?.slice(0, 80), box: box(rows.at(-1)) } : null,
 		signs,
 		zeroBoxes: rows.filter((el) => { const r = el.getBoundingClientRect(); return r.width === 0 || r.height === 0; }).length,
@@ -609,11 +609,14 @@ export async function sceneDiffHistory({
 		/*
 		 * U6: the page's first row (its `@@` context or first row) sits directly
 		 * under the bar, within 12px. A short page at the very end of the
-		 * transcript cannot be lifted further (scrollTop 0 in the reverse
-		 * scroller), so there it need only start below the bar and on screen.
+		 * transcript cannot be lifted further (the top-down scroller is already
+		 * at its range, `max`), so there it need only start below the bar and on
+		 * screen.
 		 */
 		const bar = state.nav ? state.nav.y + state.nav.h : null;
-		const atEnd = Math.abs(state.scroller?.scrollTop ?? 1) <= 1;
+		const atEnd =
+			state.scroller != null &&
+			state.scroller.max - state.scroller.scrollTop <= 1;
 		check(
 			`${label}: the page's first row sits directly under the pinned bar (U6)`,
 			state.head != null &&

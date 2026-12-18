@@ -1,14 +1,15 @@
 import AppKit
 import Foundation
 
-/// Color palette and surface tokens matching `Local-Operator-Computer-native-UX.md` §1 & §2 verbatim.
+/// Native UX §1 & §2 surfaces stay tied to AppKit appearance. Only the accent follows the desktop.
 public enum HUDPalette {
     public struct AppearanceTokens {
         public let isDark: Bool
         public let solidGround: NSColor
         public let primaryInk: NSColor
         public let hintInk: NSColor
-        public let liveInk: NSColor
+        let accent: ComputerAccent
+        public var liveInk: NSColor { accent.ink }
         public let pillInnerHairline: NSColor
         public let tileWash: NSColor
         public let tilePressedWash: NSColor
@@ -23,6 +24,10 @@ public enum HUDPalette {
         return NSColor(srgbRed: r, green: g, blue: b, alpha: alpha)
     }
 
+    static let darkGround = hex(0x191B20)
+    static let lightGround = hex(0xF4F5F7)
+
+    @MainActor
     public static func tokens(for appearance: NSAppearance?) -> AppearanceTokens {
         let best = appearance?.bestMatch(from: [.darkAqua, .aqua]) ?? .darkAqua
         let isDark = (best == .darkAqua)
@@ -30,10 +35,10 @@ public enum HUDPalette {
             let primary = hex(0xFFFFFF)
             return AppearanceTokens(
                 isDark: true,
-                solidGround: hex(0x191B20),
+                solidGround: darkGround,
                 primaryInk: primary,
                 hintInk: hex(0xC8CCD5),
-                liveInk: hex(0x85DBFF),
+                accent: ComputerAccent.dark,
                 pillInnerHairline: hex(0xFFFFFF, alpha: 0.18),
                 tileWash: primary.withAlphaComponent(0.06),
                 tilePressedWash: primary.withAlphaComponent(0.10),
@@ -41,13 +46,13 @@ public enum HUDPalette {
                 buttonPressedWash: primary.withAlphaComponent(0.14)
             )
         } else {
-            let primary = hex(0x191B20)
+            let primary = darkGround
             return AppearanceTokens(
                 isDark: false,
-                solidGround: hex(0xF4F5F7),
+                solidGround: lightGround,
                 primaryInk: primary,
                 hintInk: hex(0x50545F),
-                liveInk: hex(0x006780),
+                accent: ComputerAccent.light,
                 pillInnerHairline: hex(0xFFFFFF, alpha: 0.18),
                 tileWash: primary.withAlphaComponent(0.06),
                 tilePressedWash: primary.withAlphaComponent(0.10),
@@ -79,6 +84,16 @@ public enum MicCaptureState: Equatable, Sendable {
     case off
     case listening
     case speechDetected
+}
+
+/// Voice Lock live states that sit between "listening" and "speech" and have no capture meaning
+/// of their own: the microphone is on in both. They only change the hint text and how lit the
+/// microphone looks, reusing the Pill's existing glyphs and inks (no new artwork, no animation).
+public enum PillLiveCue: Equatable, Sendable {
+    /// The user stopped speaking and the hub is deciding whether it was them.
+    case verifying
+    /// The upstream session is reconnecting, so nothing said right now is being checked.
+    case reconnecting
 }
 
 public enum PillTaskState: Equatable, Sendable {

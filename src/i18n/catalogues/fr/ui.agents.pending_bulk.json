@@ -1,0 +1,7 @@
+{
+	"ui.agents.pending_bulk.accept_all": "Tout accepter ({count})",
+	"ui.agents.pending_bulk.scope": "Accepter toutes les modifications prêtes à être approuvées, même celles qui ne sont pas affichées.",
+	"ui.agents.pending_bulk.finish_editing": "Terminez ou annulez vos retouches avant d’accepter toutes les modifications.",
+	"ui.agents.pending_bulk.accepted": "{count, plural, one {# modification acceptée} many {# de modifications acceptées} other {# modifications acceptées}}.",
+	"ui.agents.pending_bulk.unconfirmed": "Modifications confirmées : {accepted} sur {total}. Avant de réessayer, examinez les modifications encore en attente."
+}

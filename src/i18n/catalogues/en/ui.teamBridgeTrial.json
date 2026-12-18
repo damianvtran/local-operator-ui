@@ -5,7 +5,7 @@
 	"ui.teamBridgeTrial.empty.checking": "Checking Radient Team plan options…",
 	"ui.teamBridgeTrial.ineligible.title": "Team Bridge is part of the Radient Team plan",
 	"ui.teamBridgeTrial.ineligible.trial_used": "You've already used your free Team trial. Subscribe to the Radient Team plan to keep working together.",
-	"ui.teamBridgeTrial.ineligible.former_subscriber": "Your organization has had the Radient Team plan before. Subscribe to turn team features back on; your members are kept and Team Bridge history stays readable (read-only).",
+	"ui.teamBridgeTrial.ineligible.former_subscriber": "Your organization has had the Radient Team plan before. Subscribe to turn team features back on; your members are kept and internal Team Bridge history stays readable (read-only), while external channels stay inactive until you subscribe.",
 	"ui.teamBridgeTrial.ineligible.not_owner": "Only an owner can start a Team trial. Owners and admins can subscribe.",
 	"ui.teamBridgeTrial.ineligible.email_unverified": "Verify your email address to start a free Team trial, or subscribe to the Radient Team plan now.",
 	"ui.teamBridgeTrial.ineligible.other": "This account can't start a free Team trial. You can still subscribe to the Radient Team plan.",
@@ -19,7 +19,7 @@
 	"ui.teamBridgeTrial.dialog.included_bridge": "Team Bridge for your team's conversations",
 	"ui.teamBridgeTrial.dialog.included_vault": "Vault team vaults for shared secrets",
 	"ui.teamBridgeTrial.dialog.end_heading": "When the trial ends",
-	"ui.teamBridgeTrial.dialog.end_pause": "Team features pause until you subscribe. Your organization and members are kept, and Team Bridge history stays readable (read-only).",
+	"ui.teamBridgeTrial.dialog.end_pause": "Team features pause until you subscribe. Your organization and members are kept, and internal Team Bridge history stays readable (read-only), while external channels become inactive until you subscribe.",
 	"ui.teamBridgeTrial.dialog.end_vault": "Team vaults are locked and kept, and unlock again when you subscribe.",
 	"ui.teamBridgeTrial.dialog.end_credits": "Credits you bought stay on the organization's balance.",
 	"ui.teamBridgeTrial.dialog.end_invites": "Pending invitations are withdrawn and not restored. Send them again after you subscribe.",
@@ -34,6 +34,6 @@
 	"ui.teamBridgeTrial.error.generic": "The trial couldn't be started. Try again in a moment.",
 	"ui.teamBridgeTrial.active.note": "Trial active until {date}",
 	"ui.teamBridgeTrial.active.invite": "Invite teammates",
-	"ui.teamBridgeTrial.paused.note": "Your Team trial ended on {date}. Team Bridge history stays readable (read-only); subscribe to continue.",
-	"ui.teamBridgeTrial.paused.note_member": "Your organization's Team trial ended on {date}. Team Bridge history stays readable (read-only); an owner or admin can subscribe to continue."
+	"ui.teamBridgeTrial.paused.note": "Your Team trial ended on {date}. Internal Team Bridge history stays readable (read-only), while external channels are inactive until you subscribe.",
+	"ui.teamBridgeTrial.paused.note_member": "Your organization's Team trial ended on {date}. Internal Team Bridge history stays readable (read-only), while external channels are inactive until an owner or admin subscribes."
 }

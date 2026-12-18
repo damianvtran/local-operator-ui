@@ -1,0 +1,99 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "instance": "1a575061f31c",
+  "model": "google-vertex/gemini-4-neon",
+  "model_provenance": "Served as google-vertex/gemini-4-neon after host model-switch fallback from primary openai/gpt-6.3-astra (reason: provider failure: quota) prior to linguistic review.",
+  "date": "2026-12-16",
+  "independent": true,
+  "repo": "damianvtran/local-operator-ui",
+  "base_head": "77639070c5a727266f7bb5608dcf035773c84cb2",
+  "namespace": "ui.chat.canonical",
+  "locales": [
+    "es",
+    "fr",
+    "hi",
+    "ru",
+    "ur",
+    "vi",
+    "zh-CN"
+  ],
+  "status": "passed",
+  "result": "clean",
+  "findings": [],
+  "scope": "ui.chat.canonical.inline_ui.reply.dismiss_all (1 added key)",
+  "audited_keys": [
+    "ui.chat.canonical.inline_ui.reply.dismiss_all"
+  ],
+  "namespace_keys": 639,
+  "sha256": {
+    "en": "78f24a4496c0984b6bd18aeb69346855f16c050ba531c2b5645d8ad58e2b5b6e",
+    "es": "70243b467c3dcfdb491c8390ff83984b2fc43c7e568d3fa42425b14834e488de",
+    "fr": "bfa6032fd1e6e59b27569e6b9b8a06cf3d91edf4968be792bbfe329dc1ffb158",
+    "hi": "08e7c5b62e24c2ea81350af625961c5d667eac1299f86ebc12611f483e16ac5c",
+    "ru": "babcbb24312e6ee8b1f5437b3395808978da5c1f3d4c6cc1838147dd1e205791",
+    "ur": "39228c8edcc047e6ef9d9f2f959538e9f389cba1c81c5c70e10b790de1b72386",
+    "vi": "526474c17dbac021d397073b21879b422b8c57938588aca4104709cb7bbf0643",
+    "zh-CN": "f2c5846841112b4686e753e0a01775c14a662557d182a66226585c423ad78b92"
+  },
+  "context_sha256": "bcdb6846a68f61776939040e4c3e92deb91fb8ed4a0a89f84be5e6738c70c672",
+  "language_manifest": {
+    "path": "i18n/languages.json",
+    "sha256": "7fd056b916fc3d56ddf36991a09b29864ea0b0f825d938aead1ed165926f8d63"
+  },
+  "translator": {
+    "agent": "i18n-translator",
+    "model": "google-vertex/gemini-4-neon",
+    "date": "2026-12-16",
+    "note": "Only ui.chat.canonical.inline_ui.reply.dismiss_all (1 added key); prior 638 keys unchanged from 77639070c5a7."
+  },
+  "guides": {
+    "repo": "damianvtran/local-operator",
+    "revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+    "glossary": {
+      "path": "i18n/glossary.md",
+      "sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+    },
+    "style_guides": {
+      "es": {
+        "path": "i18n/style-guides/es.md",
+        "sha256": "77b9227213802d14c74d4298d6b346ad842bbf2a5ca3b9d46fc6144430d26c3e"
+      },
+      "fr": {
+        "path": "i18n/style-guides/fr.md",
+        "sha256": "ae1519ab7617d19aa826918d607de1d018595094166edbc18aa58f6a8f0a4226"
+      },
+      "hi": {
+        "path": "i18n/style-guides/hi.md",
+        "sha256": "82292dc8d13fcc93dc752457719264aed3cc20bb65ecfaba0f0e5a31f4cb40d5"
+      },
+      "ru": {
+        "path": "i18n/style-guides/ru.md",
+        "sha256": "f20e1cafaf70578c17ce072c71725628808d228e4be5604329f8da30386f1fb5"
+      },
+      "ur": {
+        "path": "i18n/style-guides/ur.md",
+        "sha256": "c0eecf7f7b5e89956b7de9ab7a9eb647ff1a7ef701ccf2a7f0264d5eea15ca60"
+      },
+      "vi": {
+        "path": "i18n/style-guides/vi.md",
+        "sha256": "e4901497ed553e2b2ae4a2660bf776adb787b89e11d7eb0f8d08f3da4b227888"
+      },
+      "zh-CN": {
+        "path": "i18n/style-guides/zh-CN.md",
+        "sha256": "8f95d89debbd0af848e72e4805e256ef9566632e520a5c6d9b37928cd617142c"
+      }
+    }
+  },
+  "linguistic_review": {
+    "es": "Contraer todas las tarjetas sin responder — infinitive action label per es.md; feminine plural agreement (todas las tarjetas); matches dismiss_card (Contraer) and unanswered (Tarjetas sin responder); non-destructive.",
+    "fr": "Réduire toutes les cartes sans réponse — infinitive action label per fr.md; feminine plural agreement (toutes les cartes); matches dismiss_card (Réduire) and unanswered (Cartes sans réponse); non-destructive.",
+    "hi": "बिना जवाब वाले सभी कार्ड छिपाएँ — polite imperative (आप register) per hi.md; plural agreement (बिना जवाब वाले सभी कार्ड); matches dismiss_card (छिपाएँ) and unanswered (बिना जवाब वाले कार्ड); reversible semantics preserved.",
+    "ru": "Свернуть все карточки без ответа — perfective infinitive per ru.md; accusative plural agreement (все карточки); matches dismiss_card (Свернуть) and unanswered (Карточки без ответа); non-destructive.",
+    "ur": "تمام بے جواب کارڈز چھپائیں — respectful imperative (آپ register) per ur.md; natural SOV RTL logical order with proper Urdu codepoints (ک/ی/ے/ھ/ں) and zero manual bidi controls; matches dismiss_card (چھپائیں) and unanswered (بے جواب کارڈز).",
+    "vi": "Thu gọn tất cả thẻ chưa trả lời — unconjugated verb per vi.md; NFC precomposed diacritics; matches dismiss_card (Thu gọn), unanswered (Thẻ chưa trả lời), and collapse_all quantifier (tất cả); non-destructive.",
+    "zh-CN": "收起所有未回答的卡片 — terse verb-forward imperative per zh-CN.md; no trailing punctuation; matches dismiss_card (收起) and unanswered (未回答的卡片); non-destructive."
+  },
+  "format": "All 7 target values verified NFC, zero placeholders, single literal FormatJS ICU AST node, zero manual bidi control characters, and 638 prior keys unchanged from HEAD.",
+  "limits": "Delta audit of 1 added key (ui.chat.canonical.inline_ui.reply.dismiss_all) plus repo i18n checks and locale-parity tests. No live visual/rendered QA claimed."
+}

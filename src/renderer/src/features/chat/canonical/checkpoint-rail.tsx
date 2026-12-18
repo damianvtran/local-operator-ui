@@ -379,6 +379,7 @@ const CheckpointMark = memo(function CheckpointMark({
 			type="button"
 			data-checkpoint-id={checkpoint.id}
 			data-mark-state={state}
+			aria-current={state === "active" ? "location" : undefined}
 			aria-label={label}
 			aria-describedby={describedBy}
 			tabIndex={roving ? 0 : -1}
@@ -392,13 +393,11 @@ const CheckpointMark = memo(function CheckpointMark({
 			onClick={() => onActivate(checkpoint.id)}
 			onKeyDown={(event) => onKeyMark(event, checkpoint.id)}
 		>
+			{/* The reading position is discrete. Cross-fading old and new ink
+			    leaves two dim dots (or a trail on a fast scroll) between frames. */}
 			<span
 				aria-hidden="true"
-				className={cn(
-					"block rounded-full transition-colors duration-fast ease-out-quart",
-					"motion-reduce:transition-none",
-					CHECKPOINT_MARK_CLASS[state],
-				)}
+				className={cn("block rounded-full", CHECKPOINT_MARK_CLASS[state])}
 			/>
 		</button>
 	);
@@ -599,8 +598,8 @@ const CheckpointRailView: FC<CheckpointRailProps> = ({
 	 * 428 px (S5), 2428 px (S6), 1868 px (S3), 43-477 ms after the marks appeared,
 	 * with no active mark on screen at the first paint. The follow below could not
 	 * fix that by running earlier: at first paint there was nothing to follow yet.
-	 * A conversation opens pinned to its TAIL (the transcript scroller is
-	 * column-reverse, `scrollTop` 0 is the bottom), so the reading position the
+	 * A conversation opens pinned to its TAIL (`scrollTop` at the bottom of the
+	 * normal `flex-col` transcript scroller), so the reading position the
 	 * active mark is derived from IS the tail — the port can therefore open where
 	 * the reader is, and the follow then finds its mark already inside the port
 	 * and writes nothing at all.

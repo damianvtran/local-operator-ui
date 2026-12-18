@@ -30,12 +30,17 @@ import type {
 import type {
 	ComputerApproveAndGuideRequest,
 	ComputerApproveAndGuideResponse,
+	ComputerBlocklistMutationResult,
+	ComputerBlocklistSnapshot,
 	ComputerCompanionStatus,
 	ComputerMenuAction,
 	ComputerPermissionGuideRequest,
 	ComputerPermissionGuideResponse,
 	ComputerRestartResponse,
 	ComputerShortcutState,
+	ComputerVoiceLockNotice,
+	ComputerVoiceSampleRequest,
+	ComputerVoiceSampleResponse,
 	ComputerVoiceToggleRequest,
 	ComputerVoiceToggleResponse,
 	ComputerVoiceUtteranceRequest,
@@ -145,6 +150,7 @@ declare global {
 				report: (report: {
 					themeId?: string;
 					colors?: Partial<WindowChromeColors>;
+					accent?: string;
 					cornerGround?: string;
 				}) => Promise<boolean>;
 				popupAppMenu: () => Promise<boolean>;
@@ -961,6 +967,7 @@ declare global {
 			};
 			/** Local Operator Computer companion Settings & direct-control bridge. */
 			computer: {
+				readonly usesDeviceControlPane: boolean;
 				getStatus: () => Promise<ComputerCompanionStatus>;
 				onStatusChanged: (
 					callback: (status: ComputerCompanionStatus) => void,
@@ -985,9 +992,24 @@ declare global {
 				approveAndGuide: (
 					request?: ComputerApproveAndGuideRequest,
 				) => Promise<ComputerApproveAndGuideResponse>;
+				getBlocklist: () => Promise<ComputerBlocklistSnapshot>;
+				resetBlocklist: (revision: string) => Promise<boolean>;
+				showBlocklistFolder: () => Promise<boolean>;
+				addBlockedApp: (
+					appId: string,
+				) => Promise<ComputerBlocklistMutationResult>;
+				removeBlockedApp: (
+					appId: string,
+				) => Promise<ComputerBlocklistMutationResult>;
 				toggleVoice: (
 					request: ComputerVoiceToggleRequest,
 				) => Promise<ComputerVoiceToggleResponse>;
+				voiceSample: (
+					request: ComputerVoiceSampleRequest,
+				) => Promise<ComputerVoiceSampleResponse>;
+				onVoiceLockNotice: (
+					callback: (notice: ComputerVoiceLockNotice) => void,
+				) => () => void;
 				showHud: (bindingId: string) => Promise<{ visible: boolean }>;
 				hideHud: (bindingId: string) => Promise<{ visible: boolean }>;
 				displayHud: (payload: {

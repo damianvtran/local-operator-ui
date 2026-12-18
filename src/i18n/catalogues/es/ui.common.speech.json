@@ -9,6 +9,7 @@
 	"ui.common.speech.control.recording_unknown": "No se pudo comprobar tu inicio de sesión de Radient, así que la grabación no está disponible por ahora",
 	"ui.common.speech.control.recording_offline": "La grabación no está disponible mientras Local Operator está sin conexión",
 	"ui.common.speech.control.speaking_sign_in": "Inicia sesión en Radient en Ajustes para activar la lectura en voz alta",
+	"ui.common.speech.control.speaking_elevenlabs_not_ready": "Configura tu clave de ElevenLabs en Ajustes para activar la lectura en voz alta",
 	"ui.common.speech.control.speaking_unknown": "No se pudo comprobar tu inicio de sesión de Radient, así que la lectura en voz alta no está disponible por ahora",
 	"ui.common.speech.control.speaking_offline": "La lectura en voz alta no está disponible mientras Local Operator está sin conexión",
 	"ui.common.speech.settings.checking": "Comprobando si este equipo puede reproducir texto en voz alta…",
@@ -22,5 +23,13 @@
 	"ui.common.speech.voice_lock.error_unavailable": "Voice Lock no está disponible temporalmente, así que no se insertó dictado sin filtro. Vuelve a intentarlo o revisa los ajustes de Voice Lock.",
 	"ui.common.speech.voice_lock.error_unacknowledged": "Voice Lock no pudo verificar el filtrado de hablantes en esta respuesta. Revisa los ajustes de Voice Lock o actualiza Local Operator.",
 	"ui.common.speech.voice_lock.error_personal_auth": "Voice Lock requiere un inicio de sesión personal de Radient. Inicia sesión en Radient en Ajustes o cambia el modo de Voice Lock.",
-	"ui.common.speech.voice_lock.error_profile_needed": "Voice Lock necesita un perfil de voz calibrado. Calibra tu voz en Ajustes → Voz del asistente."
+	"ui.common.speech.voice_lock.error_profile_needed": "Voice Lock necesita un perfil de voz calibrado. Calibra tu voz en Ajustes → Voz del asistente.",
+	"ui.common.speech.voice_lock.error_consent_needed": "Voice Lock necesita consentimiento de privacidad actualizado. Revísalo y confírmalo en Ajustes → Voz del asistente.",
+	"ui.common.speech.voice_lock.error_unsupported_provider": "Voice Lock no es compatible con el proveedor o modelo de voz activo. Actualiza los ajustes de voz o cambia el modo de Voice Lock.",
+	"ui.common.speech.voice_lock.open_settings": "Ajustes de Voice Lock",
+	"ui.common.speech.voice_lock.live_out_of_credits": "Se desactivó la escucha porque se agotaron tus créditos de Radient. Añade créditos para reactivarla.",
+	"ui.common.speech.voice_lock.add_credits": "Añadir créditos",
+	"ui.common.speech.voice_lock.live_too_many": "Voice Lock ya escucha en otras dos ventanas o dispositivos. Detén la escucha en uno de ellos y vuelve a intentarlo.",
+	"ui.common.speech.voice_lock.live_moved": "La escucha pasó a otra ventana y se desactivó aquí.",
+	"ui.common.speech.voice_lock.live_unavailable": "Voice Lock no pudo verificar tu voz y dejó de escuchar. Vuelve a intentarlo en un momento."
 }

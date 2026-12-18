@@ -162,7 +162,7 @@ export type OverviewCardProps = {
 	codeNeedsAttention: boolean;
 	projectsCapable: boolean;
 	onOpenBrowser: () => void;
-	onOpenConsole: () => void;
+	onOpenConsole: (pressedUnread: boolean) => void;
 	onOpenFiles: () => void;
 	onOpenIndexedFile: (row: SessionFile) => void;
 	onOpenCodeReview: () => void;

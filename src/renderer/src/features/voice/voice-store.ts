@@ -68,6 +68,33 @@ export type VoiceSpokenEntry = {
 /** How many messages' spoken records are kept; a window's recent turns. */
 export const VOICE_SPOKEN_KEPT = 24;
 
+/** See `VoiceStoreState.reading`. */
+export type ReadingPosition = {
+	sessionId: string;
+	messageId: string;
+	segments: readonly string[];
+	index: number;
+};
+
+/** One message waiting to be read aloud, in the conversation holding the slot. */
+export type VoiceQueueItem = { sessionId: string; messageId: string };
+
+/**
+ * THE RUN A QUEUE BELONGS TO (the prototype's `S.run`): `pos` is the 1-based
+ * index of the message the runner has taken off the queue (it advances when an
+ * item is taken, not when audio starts), `total` how many the run holds. It
+ * grows on arrival and shrinks when a queued message is removed or dropped, so
+ * "Up next · n of m" and the footer's "n of m" read the whole run, not the rest.
+ */
+export type VoiceQueueRun = { pos: number; total: number };
+
+/** The message whose audio the rig reported started, with why it was spoken. */
+export type VoicePlaying = {
+	sessionId: string;
+	messageId: string;
+	kind: "queue" | "replay";
+};
+
 /** The live half of the exchange, as the rig reports it. */
 export type VoiceActivity = "speaking" | "hearing";
 
@@ -153,6 +180,8 @@ export type VoiceStoreState = {
 		/** Which message was spoken and what the server picked (`summary`/`reply`). */
 		messageId?: string;
 		source: VoiceSpokenSource;
+		/** Automatic read-aloud, or a person's Replay press (the footer's words). */
+		kind?: "queue" | "replay";
 		/** When the words went out, so the cut chip can retire on the next take. */
 		at: number;
 	} | null;
@@ -173,6 +202,33 @@ export type VoiceStoreState = {
 	 * refusal, a slot move, a rig that is gone, or the controller's own timeout.
 	 */
 	speakRequest: { sessionId: string; messageId: string; at: number } | null;
+	/**
+	 * WHERE THE READ-ALOUD IS, for the reading highlight: the message now being
+	 * spoken, the server's pieces of its spoken text, and the piece the page
+	 * reported started (-1 before the first). Only the BYOK page reports pieces;
+	 * with no report `index` stays -1 and nothing is highlighted. The card draws
+	 * from it only while the rig says that message is playing, so a stale value
+	 * left after the audio ended draws nothing.
+	 */
+	reading: ReadingPosition | null;
+	/**
+	 * Messages waiting to be read aloud, oldest first. A summary read in series
+	 * is queued behind the one playing instead of replacing it; every clear
+	 * (typed reply, the person talking, pause, mute, a slot move, rig loss) drops
+	 * the waiting ones and their blocks read "Not played".
+	 */
+	queue: VoiceQueueItem[];
+	/** The run the queue is part of, or null when nothing is owed; see `run`. */
+	run: VoiceQueueRun | null;
+	/** The message the rig reported started (the cancelled mark's own target). */
+	playing: VoicePlaying | null;
+	/**
+	 * Messages whose waiting place in `queue` was DROPPED before it was spoken
+	 * (a typed reply, the person talking, pause, mute, a slot move, rig loss):
+	 * their cards and rows read "Not played". A message id stays until it is
+	 * queued or spoken again.
+	 */
+	skipped: Record<string, { sessionId: string; at: number }>;
 	/**
 	 * The last take this window relayed, so the strip can say "You said …" while
 	 * the answer is being worked out. The take's text is the rig's transcript of
@@ -237,10 +293,36 @@ type VoiceStoreActions = {
 	) => void;
 	setActivity: (activity: VoiceActivity | null) => void;
 	setLastSpoken: (spoken: SpokenInput) => void;
+	/** Start (or clear) the reading position for the message about to be spoken. */
+	setReading: (reading: ReadingPosition | null) => void;
+	/** The page started piece `index` of the reply it is playing for `sessionId`. */
+	setReadingIndex: (sessionId: string, index: number) => void;
 	/** Open or close the in-flight speak request; see `speakRequest`. */
 	setSpeakRequest: (
 		request: { sessionId: string; messageId: string; at: number } | null,
 	) => void;
+	/**
+	 * Queue one message to be read aloud, deduped against what this window
+	 * already knows about it: a spoken record, a waiting place, the message in
+	 * flight or the one playing.
+	 */
+	enqueue: (item: VoiceQueueItem) => void;
+	/** Take the next message off the queue (advancing `run.pos`), or undefined. */
+	shiftQueue: () => VoiceQueueItem | undefined;
+	/** Remove one waiting message (a Replay press plays it now instead). */
+	removeQueued: (messageId: string) => void;
+	/** Drop every waiting message, marking each "Not played", and end the run. */
+	clearQueue: (at?: number) => void;
+	/**
+	 * Mark ONE message "Not played" after it already left the queue unspoken (an
+	 * automatic item whose ask a Replay press superseded), shrinking the run so
+	 * the cards still waiting count what will actually play.
+	 */
+	markSkipped: (item: VoiceQueueItem) => void;
+	/** Mark one message's own record interrupted (a barge-in from a Replay press). */
+	markInterrupted: (messageId: string) => void;
+	/** Mark the message the rig reported started (or none) for `notePlayback`. */
+	setPlaying: (playing: VoicePlaying | null) => void;
 	/**
 	 * Undo a `setLastSpoken` the rig then refused (`{spoken:false}`): the strip's
 	 * words and the message's record go back to what they were, so a refusal
@@ -361,6 +443,22 @@ function keepSpoken(
 	return next;
 }
 
+/** The waiting messages, marked "Not played" (bounded like `spoken`). */
+function dropToSkipped(
+	queue: VoiceQueueItem[],
+	skipped: VoiceStoreState["skipped"],
+	at: number = Date.now(),
+): VoiceStoreState["skipped"] {
+	if (queue.length === 0) return skipped;
+	const next = { ...skipped };
+	for (const item of queue)
+		next[item.messageId] = { sessionId: item.sessionId, at };
+	const keys = Object.keys(next);
+	for (const key of keys.slice(0, Math.max(0, keys.length - VOICE_SPOKEN_KEPT)))
+		delete next[key];
+	return next;
+}
+
 export const useVoiceStore = create<VoiceStoreState & VoiceStoreActions>(
 	(set, get) => ({
 		active: undefined,
@@ -370,6 +468,11 @@ export const useVoiceStore = create<VoiceStoreState & VoiceStoreActions>(
 		spoken: {},
 		reveal: null,
 		speakRequest: null,
+		reading: null,
+		queue: [],
+		run: null,
+		playing: null,
+		skipped: {},
 		lastTake: null,
 		lastRefused: null,
 		playbackStartedAt: null,
@@ -400,7 +503,18 @@ export const useVoiceStore = create<VoiceStoreState & VoiceStoreActions>(
 				// A "Full reply in chat" press for a conversation that no longer holds
 				// the voice would sit here until that conversation is opened, then
 				// scroll it unprompted; and a speak request for the old slot is moot.
-				...(moved ? { reveal: null, speakRequest: null } : {}),
+				// The wait queue belongs to the old slot too: its waiting messages
+				// read "Not played" and the run ends with it.
+				...(moved
+					? {
+							reveal: null,
+							speakRequest: null,
+							playing: null,
+							run: null,
+							queue: [],
+							skipped: dropToSkipped(get().queue, get().skipped),
+						}
+					: {}),
 				/*
 				 * A TRANSIENT WORD DOES NOT SURVIVE A MOVE: "Interrupted at 0:24"
 				 * belongs to the session that lost the slot, and the new holder's strip
@@ -424,16 +538,23 @@ export const useVoiceStore = create<VoiceStoreState & VoiceStoreActions>(
 		 * the rig stopped or the page dropped, so the mirror clears whenever the
 		 * status could no longer support the claim.
 		 */
-		setRig: (rig) =>
+		setRig: (rig) => {
+			const usable = rig.rig === "ready" && (rig.clients ?? 0) > 0;
 			set((state) => ({
 				rig,
-				activity:
-					rig.rig === "ready" && (rig.clients ?? 0) > 0 ? state.activity : null,
-				// The same condition: a rig that cannot play has no start to wait for.
-				speakRequest:
-					rig.rig === "ready" && (rig.clients ?? 0) > 0
-						? state.speakRequest
-						: null,
+				activity: usable ? state.activity : null,
+				// The same condition: a rig that cannot play has no start to wait for,
+				// nothing playing, and no queue it could read: the waiting ones read
+				// "Not played".
+				speakRequest: usable ? state.speakRequest : null,
+				...(usable
+					? {}
+					: {
+							playing: null,
+							run: null,
+							queue: [],
+							skipped: dropToSkipped(state.queue, state.skipped),
+						}),
 				/*
 				 * THE PAGE-CONNECT WINDOW (design D2 / U8) opens on the ready
 				 * transition AND again whenever a connected page drops while the rig
@@ -450,42 +571,138 @@ export const useVoiceStore = create<VoiceStoreState & VoiceStoreActions>(
 							: state.rig?.rig === "ready" && (state.rig.clients ?? 0) > 0
 								? Date.now()
 								: (state.readyAt ?? Date.now()),
-			})),
+			}));
+		},
 		setActivity: (activity) => set({ activity }),
-		setLastSpoken: (input) =>
-			set((state) => ({
-				lastSpoken: {
-					sessionId: input.sessionId,
-					text: input.text,
-					truncated: input.truncated,
-					messageId: input.messageId,
-					source: input.source,
-					at: input.at,
-				},
-				spoken: input.messageId
-					? keepSpoken(state.spoken, input.messageId, {
-							sessionId: input.sessionId,
-							source: input.source,
-							truncated: input.truncated,
-							interrupted: false,
-							muted: input.muted === true,
-							at: input.at,
-						})
-					: state.spoken,
-				/*
-				 * The history's `Voice:` half lands on the row its take opened: the take is
-				 * relayed first and the reply is spoken afterwards, so the newest row for
-				 * this session that nothing has answered yet is that take's own row. A
-				 * spoken line with no such row (a gate announcement, or a reply spoken
-				 * after the window was reloaded) has no exchange to complete and adds
-				 * none - a row with no question would say nothing true. A REPLAY has none
-				 * either, and must not hand a message's summary to a take still in flight.
-				 */
-				story: input.replay
-					? state.story
-					: completeStoryRow(state.story, input),
-			})),
+		setLastSpoken: (input) => {
+			set((state) => {
+				const skipped = { ...state.skipped };
+				if (input.messageId) delete skipped[input.messageId];
+				return {
+					lastSpoken: {
+						sessionId: input.sessionId,
+						text: input.text,
+						truncated: input.truncated,
+						messageId: input.messageId,
+						source: input.source,
+						kind: input.replay ? "replay" : "queue",
+						at: input.at,
+					},
+					spoken: input.messageId
+						? keepSpoken(state.spoken, input.messageId, {
+								sessionId: input.sessionId,
+								source: input.source,
+								truncated: input.truncated,
+								interrupted: false,
+								muted: input.muted === true,
+								at: input.at,
+							})
+						: state.spoken,
+					skipped,
+					/*
+					 * The history's `Voice:` half lands on the row its take opened: the take is
+					 * relayed first and the reply is spoken afterwards, so the newest row for
+					 * this session that nothing has answered yet is that take's own row. A
+					 * spoken line with no such row (a gate announcement, or a reply spoken
+					 * after the window was reloaded) has no exchange to complete and adds
+					 * none - a row with no question would say nothing true. A REPLAY has none
+					 * either, and must not hand a message's summary to a take still in flight.
+					 */
+					story: input.replay
+						? state.story
+						: completeStoryRow(state.story, input),
+				};
+			});
+		},
 		setSpeakRequest: (speakRequest) => set({ speakRequest }),
+		setReading: (reading) => set({ reading }),
+		setReadingIndex: (sessionId, index) =>
+			set((state) => {
+				const reading = state.reading;
+				if (reading?.sessionId !== sessionId) return {};
+				// The pieces play in order, so a reply's first report is piece 0 and
+				// every later one is further on: a late report from the reply this
+				// one replaced (a higher index while ours has not started) is ignored.
+				const next = reading.index < 0 ? index === 0 : index > reading.index;
+				return next ? { reading: { ...reading, index } } : {};
+			}),
+		setPlaying: (playing) => set({ playing }),
+		enqueue: (item) =>
+			set((state) => {
+				const entry = state.spoken[item.messageId];
+				// DEDUPE BY ID: a spoken message (not dropped), one already waiting,
+				// the one in flight and the one playing are never queued twice.
+				if (entry && state.skipped[item.messageId] === undefined) return {};
+				if (state.queue.some((queued) => queued.messageId === item.messageId))
+					return {};
+				if (state.speakRequest?.messageId === item.messageId) return {};
+				if (state.playing?.messageId === item.messageId) return {};
+				const skipped = { ...state.skipped };
+				delete skipped[item.messageId];
+				const run = state.run ?? { pos: 0, total: 0 };
+				return {
+					queue: [...state.queue, item],
+					run: { pos: run.pos, total: run.total + 1 },
+					skipped,
+				};
+			}),
+		shiftQueue: () => {
+			const state = get();
+			if (state.queue.length === 0) {
+				if (state.run !== null) set({ run: null });
+				return undefined;
+			}
+			const [item, ...rest] = state.queue;
+			const run = state.run ?? { pos: 0, total: state.queue.length };
+			set({ queue: rest, run: { pos: run.pos + 1, total: run.total } });
+			return item;
+		},
+		removeQueued: (messageId) =>
+			set((state) => {
+				if (!state.queue.some((queued) => queued.messageId === messageId))
+					return {};
+				const queue = state.queue.filter(
+					(queued) => queued.messageId !== messageId,
+				);
+				// A run that has not taken anything yet has no playing card to count.
+				const run = state.run
+					? { pos: state.run.pos, total: Math.max(0, state.run.total - 1) }
+					: null;
+				return { queue, run: run && run.total > 0 ? run : null };
+			}),
+		clearQueue: (at = Date.now()) =>
+			set((state) => {
+				if (state.queue.length === 0 && state.run === null) return {};
+				return {
+					queue: [],
+					run: null,
+					skipped: dropToSkipped(state.queue, state.skipped, at),
+				};
+			}),
+		markSkipped: (item) =>
+			set((state) => {
+				const skipped = dropToSkipped([item], state.skipped);
+				if (state.run === null) return { skipped };
+				// The item was already taken off the queue (its `pos` step counts it),
+				// so both sides shrink: the run names only what will play.
+				const total = Math.max(0, state.run.total - 1);
+				const pos = Math.max(0, state.run.pos - 1);
+				return {
+					skipped,
+					run: total > 0 ? { pos, total } : null,
+				};
+			}),
+		markInterrupted: (messageId) =>
+			set((state) => {
+				const entry = state.spoken[messageId];
+				if (!entry || entry.interrupted) return {};
+				return {
+					spoken: {
+						...state.spoken,
+						[messageId]: { ...entry, interrupted: true },
+					},
+				};
+			}),
 		restoreSpoken: (restore) =>
 			set((state) => {
 				// A newer speak (or a take that replaced the words) owns the record now.
@@ -543,13 +760,35 @@ export const useVoiceStore = create<VoiceStoreState & VoiceStoreActions>(
 			})),
 		notePlayback: (kind, sessionId, at) => {
 			const state = get();
-			// Any playback event settles the wait for one: it started, or it ended or
-			// was cut without ever being counted. (`set` below merges with this.)
-			if (state.speakRequest) set({ speakRequest: null });
+			/*
+			 * A PLAYBACK EVENT SETTLES THE WAIT FOR ITS OWN MESSAGE, NOT FOR A NEW ONE
+			 * (barge-in): while a replacement is starting its speak request is open
+			 * under a different message id, and the OLD playback's cancel or end (BYOK
+			 * emits the cancel inside `speak()`) must not close it. An event naming
+			 * the request's own message, or with no request open, still closes it.
+			 */
+			const request = state.speakRequest;
+			if (
+				request &&
+				(state.playing?.messageId === request.messageId ||
+					state.playing === null)
+			)
+				set({ speakRequest: null });
 			if (kind === "started") {
-				set({ playbackStartedAt: at });
+				set({
+					playbackStartedAt: at,
+					playing: state.lastSpoken?.messageId
+						? {
+								sessionId,
+								messageId: state.lastSpoken.messageId,
+								kind: state.lastSpoken.kind ?? "queue",
+							}
+						: null,
+				});
 				return;
 			}
+			// The playback is over (finished or cut): nothing is playing now.
+			if (state.playing) set({ playing: null });
 			if (kind === "ended") {
 				/*
 				 * AN END WE DID NOT SEE START IS NOT A WORD (UX round 1, U3): after a
@@ -563,6 +802,7 @@ export const useVoiceStore = create<VoiceStoreState & VoiceStoreActions>(
 				}
 				set({
 					playbackStartedAt: null,
+					playing: null,
 					tick: {
 						kind: "ended",
 						sessionId,
@@ -604,10 +844,20 @@ export const useVoiceStore = create<VoiceStoreState & VoiceStoreActions>(
 				set({ playbackStartedAt: null });
 				return;
 			}
-			const spokenId = state.lastSpoken?.messageId;
+			/*
+			 * THE CARD MARKED "STOPPED EARLY" IS THE ONE WHOSE AUDIO WAS CUT: the
+			 * message the rig reported started (`playing`), never `lastSpoken` - on a
+			 * barge-in the replacement is already in `lastSpoken`, and marking it
+			 * would put "stopped early" on the card that is about to play.
+			 */
+			const spokenId =
+				state.playing && state.playing.sessionId === sessionId
+					? state.playing.messageId
+					: undefined;
 			const spokenEntry = spokenId ? state.spoken[spokenId] : undefined;
 			set({
 				playbackStartedAt: null,
+				playing: null,
 				// The block under the message says "stopped early" for as long as the
 				// message is on screen; the strip's own word retires in three seconds.
 				...(spokenId && spokenEntry && spokenEntry.sessionId === sessionId

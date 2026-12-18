@@ -696,7 +696,7 @@ async function parentRun({
 		zeroBoxes: 0,
 		nav: { x: 0, y: 100, w: 600, h: 30 },
 		head: { x: 0, y: 130, w: 600, h: 17 },
-		scroller: { top: 100, scrollTop: -900, min: -5000 },
+		scroller: { top: 100, scrollTop: 4100, max: 5000 },
 		viewport: { w: 1380, h: 900 },
 		lastRow: { index: "9", text: "+x" },
 		...pager,
@@ -857,7 +857,7 @@ test("U6: a page whose first row is not under the bar FAILS; one directly under 
 	const end = await parentRun({
 		pager: {
 			head: { x: 0, y: 400, w: 600, h: 17 },
-			scroller: { top: 100, scrollTop: 0, min: -300 },
+			scroller: { top: 100, scrollTop: 300, max: 300 },
 		},
 	});
 	assert.equal(end.verdict(label)?.passed, true);
@@ -1039,7 +1039,7 @@ async function rememberedChildRun({
 		zeroBoxes: 0,
 		nav: { x: 0, y: 100, w: 600, h: 30 },
 		head: { x: 0, y: 130, w: 600, h: 17 },
-		scroller: { top: 100, scrollTop: -900, min: -5000 },
+		scroller: { top: 100, scrollTop: 4100, max: 5000 },
 		viewport: { w: 1380, h: 900 },
 		lastRow: { index: "9", text: "+x" },
 	};

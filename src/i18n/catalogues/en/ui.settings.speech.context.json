@@ -181,7 +181,7 @@
 		"role": "Active voice profile metadata summary line",
 		"tone": "Compact metadata readout.",
 		"length": "Single wrapping metadata line inside the Voice Lock card.",
-		"note": "Shows profile label, sample count (up to 4), and formatted calibration date. Plural: supply every arm your language requires and keep # where the number belongs.",
+		"note": "Shows profile label, sample count (up to 8), and formatted calibration date. Plural: supply every arm your language requires and keep # where the number belongs.",
 		"placeholders": {
 			"label": "User-chosen profile name (e.g. My Voice).",
 			"samples": "Count of calibration audio vectors stored on the profile.",
@@ -210,7 +210,7 @@
 		"role": "Secondary button to append an additional microphone sample",
 		"tone": "Plain imperative.",
 		"length": "Button label; one line. English is 14 characters.",
-		"note": "Adds another mic/environment sample (e.g. AirPods) up to the 4-sample cap."
+		"note": "Adds another mic/environment sample (e.g. AirPods or mobile device) up to the 8-sample cap."
 	},
 	"ui.settings.speech.voice_lock.delete_profile": {
 		"role": "Destructive button to hard-delete the active voice profile",
@@ -239,10 +239,10 @@
 	"ui.settings.speech.voice_lock.enrollment_error": {
 		"role": "Friendly retry prompt when a calibration audio sample or consent check is rejected",
 		"tone": "Helpful, non-blaming guidance naming the exact fix.",
-		"length": "Alert body inside the calibration modal.",
+		"length": "Alert body or inline coaching inside the calibration modal.",
 		"note": "Maps backend Voice Lock enrollment error codes to actionable retry prompts.",
 		"placeholders": {
-			"code": "Backend refusal code such as enrollment_too_short, enrollment_low_snr, enrollment_clipped, enrollment_multi_speaker_detected, consent_version_stale, or personal_auth_required."
+			"code": "Backend refusal code such as enrollment_too_short, enrollment_low_snr, enrollment_clipped, enrollment_multi_speaker_detected, enrollment_too_long, enrollment_audio_invalid, consent_version_stale, or personal_auth_required."
 		}
 	},
 	"ui.settings.speech.voice_lock.test_mic": {
@@ -283,6 +283,334 @@
 		"placeholders": {
 			"status": "Status token: loading_consent, recording, recorded, saving, or testing.",
 			"seconds": "Formatted elapsed or recorded duration in seconds (e.g. 5.4)."
+		}
+	},
+	"ui.settings.speech.voice_lock.add_computer_sample": {
+		"role": "Secondary button in Settings → Speech → Voice Lock to record a calibration sample directly through the native Computer.app CoreAudio microphone pipeline",
+		"tone": "Plain imperative.",
+		"length": "Button label; one line. English is 27 characters.",
+		"note": "Keep \"Computer.app\" intact as the macOS companion app name. Shown only when the native macOS companion reports the voice_sample capability."
+	},
+	"ui.settings.speech.voice_lock.computer_sample_recording_hint": {
+		"role": "Helper instruction shown beneath the active Computer.app sample recording controls",
+		"tone": "Calm, concise instruction.",
+		"length": "One wrapping helper line inside the Voice Lock profile panel. English is 84 characters.",
+		"note": "Keep \"Computer.app\" intact and match the locale's Stop button label."
+	},
+	"ui.settings.speech.voice_lock.computer_sample_permission": {
+		"role": "Inline warning alert shown when Computer.app microphone sample capture fails with permission_denied",
+		"tone": "Helpful, non-blaming guidance naming the exact macOS System Settings step.",
+		"length": "Alert sentence inside the Voice Lock card; wraps naturally. English is 90 characters.",
+		"note": "Keep \"Local Operator Computer\" intact as the companion app name."
+	},
+	"ui.settings.speech.voice_lock.computer_sample_failed": {
+		"role": "Inline warning alert shown when Computer.app microphone sample capture fails unexpectedly",
+		"tone": "Neutral, actionable guidance.",
+		"length": "Alert sentence inside the Voice Lock card; wraps naturally. English is 97 characters.",
+		"note": "Keep \"Local Operator Computer\" intact as the companion app name."
+	},
+	"ui.settings.speech.voice_lock.dismiss_setup": {
+		"role": "Accessible name for the corner close button on the Voice Lock setup dialog",
+		"tone": "Plain imperative.",
+		"length": "Screen-reader label; concise verb phrase. English is 24 characters.",
+		"note": "Distinguishes the corner close icon from any Done or Cancel button in the dialog footer. Keep \"Voice Lock\" as the product feature name."
+	},
+	"ui.settings.speech.voice_lock.setup_title": {
+		"role": "Dialog heading on the first step of the Voice Lock guided setup walkthrough",
+		"tone": "Calm, welcoming imperative.",
+		"length": "Centered modal title; one line. English is 17 characters.",
+		"note": "Keep \"Voice Lock\" as the product feature name."
+	},
+	"ui.settings.speech.voice_lock.setup_description": {
+		"role": "Subtitle under the Voice Lock setup dialog heading",
+		"tone": "Plain, trustworthy explanation.",
+		"length": "Two short sentences centered below the dialog title. English is 125 characters.",
+		"note": "Must retain both facts: reading two short phrases aloud, and that Voice Lock is a speech filter rather than an authentication factor."
+	},
+	"ui.settings.speech.voice_lock.consent_terms_label": {
+		"role": "Disclosure trigger label expanding the full server-issued privacy and retention clauses",
+		"tone": "Neutral noun phrase.",
+		"length": "Single-line disclosure summary beside the consent version token. English is 41 characters.",
+		"note": "Clicking this expands the verbatim server privacy disclosure terms."
+	},
+	"ui.settings.speech.voice_lock.consent_continue": {
+		"role": "Primary CTA button on the Voice Lock consent step",
+		"tone": "Plain imperative.",
+		"length": "Modal footer primary button; one line. English is 25 characters.",
+		"note": "Confirms biometric enrollment consent and immediately begins listening to the microphone on Step 1."
+	},
+	"ui.settings.speech.voice_lock.consent_continue_save": {
+		"role": "Primary CTA button on the Voice Lock consent step when returning from a stale consent version with recorded clips preserved",
+		"tone": "Plain imperative.",
+		"length": "Modal footer primary button; one line. English is 25 characters.",
+		"note": "Shown only after the server rejected an outdated consent version while both recorded samples are still held in memory, so clicking immediately saves the voiceprint."
+	},
+	"ui.settings.speech.voice_lock.step_caption": {
+		"role": "Small caption above the speaking instruction in the Voice Lock walkthrough dialog",
+		"tone": "Neutral step indicator.",
+		"length": "Short centered caption line.",
+		"note": "Indicates the current step and vocal delivery style.",
+		"placeholders": {
+			"step": "Step token: normal, quiet, or sample."
+		}
+	},
+	"ui.settings.speech.voice_lock.step_instruction": {
+		"role": "Instructional heading telling the user how to read the phrase aloud",
+		"tone": "Calm, friendly coaching.",
+		"length": "Single centered instruction line above the spoken phrase.",
+		"note": "Guides the speaker on normal vs quieter delivery before they read the displayed phrase.",
+		"placeholders": {
+			"step": "Step token: normal, quiet, or sample."
+		}
+	},
+	"ui.settings.speech.voice_lock.step_phrase": {
+		"role": "Large hero sentence the user reads aloud during Voice Lock setup or mic sample capture",
+		"tone": "Natural, conversational sentence that is easy to read aloud smoothly for 4 to 6 seconds.",
+		"length": "Two-to-three-line hero quote centered in the walkthrough dialog.",
+		"note": "Translate into a natural, fluent sentence in the target language of comparable spoken duration (~4 to 6 seconds at normal pace). Keep quotation marks appropriate to the locale.",
+		"placeholders": {
+			"step": "Step token: normal, quiet, or sample."
+		}
+	},
+	"ui.settings.speech.voice_lock.step_progress_label": {
+		"role": "Accessible name for the 3-segment capsule progress indicator at the top of the Voice Lock walkthrough dialog",
+		"tone": "Matter-of-fact progress readout.",
+		"length": "Screen-reader label; one short phrase.",
+		"note": "Announces which setup step the user is on out of 3.",
+		"placeholders": {
+			"current": "Current 1-based step number (1, 2, or 3).",
+			"steps": "Total number of setup steps (3)."
+		}
+	},
+	"ui.settings.speech.voice_lock.walkthrough_status": {
+		"role": "Live status line beneath the animated audio waveform during Voice Lock walkthrough steps",
+		"tone": "Calm, responsive real-time feedback.",
+		"length": "Short single-line status message inside a fixed-height live region.",
+		"note": "Transitions as the microphone listens, detects speech, checks audio quality, or confirms capture.",
+		"placeholders": {
+			"status": "Status token: listening, idle_nudge, speaking, finish_hint, low_signal, checking, got_it, or paused."
+		}
+	},
+	"ui.settings.speech.voice_lock.quality_coaching": {
+		"role": "Inline retry coaching shown beneath the waveform when a spoken take does not pass local quality checks",
+		"tone": "Warm, non-blaming guidance naming one clear adjustment.",
+		"length": "One to two short sentences centered beneath the waveform.",
+		"note": "Shown automatically before re-arming the microphone so the user can simply read the phrase again.",
+		"placeholders": {
+			"issue": "Quality issue token: too_short, too_quiet, clipped, or noisy."
+		}
+	},
+	"ui.settings.speech.voice_lock.other_recording_saved": {
+		"role": "Reassuring secondary note shown when the server rejects only one of the two enrollment clips",
+		"tone": "Calm, reassuring.",
+		"length": "Single short meta line under the retry coaching. English is 34 characters.",
+		"note": "Tells the user they only need to repeat the shown step because their other recorded phrase was preserved."
+	},
+	"ui.settings.speech.voice_lock.pause_mic": {
+		"role": "Ghost button in the Voice Lock walkthrough footer to pause live microphone listening",
+		"tone": "Plain imperative.",
+		"length": "Short footer button label; one line. English is 9 characters.",
+		"note": "Stops microphone capture until the user clicks Resume listening."
+	},
+	"ui.settings.speech.voice_lock.resume_listening": {
+		"role": "Ghost button in the Voice Lock walkthrough footer to resume microphone listening after pausing",
+		"tone": "Plain imperative.",
+		"length": "Short footer button label; one line. English is 16 characters.",
+		"note": "Re-opens the microphone and resumes automatic speech detection."
+	},
+	"ui.settings.speech.voice_lock.done_speaking": {
+		"role": "Primary footer button shown while speaking so the user can manually finish a phrase immediately instead of waiting for silence detection",
+		"tone": "Plain imperative.",
+		"length": "Short footer button label; one line. English is 13 characters.",
+		"note": "Finalizes the current spoken take immediately and runs quality validation."
+	},
+	"ui.settings.speech.voice_lock.back": {
+		"role": "Ghost footer button on Step 2 of the Voice Lock walkthrough to return to Step 1",
+		"tone": "Plain navigation label.",
+		"length": "Single word button label. English is 4 characters.",
+		"note": "Returns to Step 1 while keeping the previously captured Step 1 clip."
+	},
+	"ui.settings.speech.voice_lock.done": {
+		"role": "Primary footer button on the final completion screen of the Voice Lock walkthrough",
+		"tone": "Plain completion label.",
+		"length": "Single word button label. English is 4 characters.",
+		"note": "Closes the Voice Lock setup dialog after the profile has been saved and activated."
+	},
+	"ui.settings.speech.voice_lock.mic_error_title": {
+		"role": "Dialog heading shown when microphone access fails or is denied during Voice Lock setup",
+		"tone": "Calm, factual.",
+		"length": "Centered modal title; one line. English is 27 characters.",
+		"note": "Followed by guidance to allow microphone access in OS settings."
+	},
+	"ui.settings.speech.voice_lock.mic_error_description": {
+		"role": "Body copy explaining how to restore microphone permission for Voice Lock setup",
+		"tone": "Helpful, non-blaming guidance.",
+		"length": "One sentence centered under the heading. English is 83 characters.",
+		"note": "Keep \"Local Operator\" intact as the application name."
+	},
+	"ui.settings.speech.voice_lock.try_mic_again": {
+		"role": "Primary button on the microphone error screen to retry microphone access",
+		"tone": "Plain imperative.",
+		"length": "Modal footer primary button; one line. English is 20 characters.",
+		"note": "Returns to the active speaking step and requests microphone access again."
+	},
+	"ui.settings.speech.voice_lock.saving_title": {
+		"role": "Dialog heading shown while uploading and enrolling the voice profile",
+		"tone": "Calm progress state.",
+		"length": "Centered modal title; one line. English is 26 characters.",
+		"note": "Shown with a spinner while the server processes the enrollment samples."
+	},
+	"ui.settings.speech.voice_lock.saving_subtitle": {
+		"role": "Reassuring subtitle under the saving heading",
+		"tone": "Calm, matter-of-fact.",
+		"length": "Short single sentence. English is 39 characters.",
+		"note": "Sets expectation for the brief enrollment processing delay."
+	},
+	"ui.settings.speech.voice_lock.done_title_enroll": {
+		"role": "Dialog heading on the completion screen after enrolling a new Voice Lock profile",
+		"tone": "Clear confirmation.",
+		"length": "Centered modal title; one line. English is 20 characters.",
+		"note": "Keep \"Voice Lock\" as the product feature name. Confirms Voice Lock was automatically activated."
+	},
+	"ui.settings.speech.voice_lock.done_description_enroll": {
+		"role": "Confirmation body copy on the completion screen after enrolling a new Voice Lock profile",
+		"tone": "Plain, reassuring confirmation.",
+		"length": "One sentence centered under the heading. English is 74 characters.",
+		"note": "Explains that dictation now focuses on the user's voice."
+	},
+	"ui.settings.speech.voice_lock.done_radient_selected": {
+		"role": "Secondary confirmation line shown when completing Voice Lock setup also auto-selected Radient as the speech provider",
+		"tone": "Calm, transparent confirmation.",
+		"length": "One short sentence below the main completion message. English is 48 characters.",
+		"note": "Keep \"Radient\" intact as the service name."
+	},
+	"ui.settings.speech.voice_lock.done_title_sample": {
+		"role": "Dialog heading on the completion screen after adding an extra microphone sample",
+		"tone": "Clear confirmation.",
+		"length": "Centered modal title; one line. English is 16 characters.",
+		"note": "Shown only in add-sample mode."
+	},
+	"ui.settings.speech.voice_lock.done_description_sample": {
+		"role": "Confirmation body copy on the completion screen after adding an extra microphone sample",
+		"tone": "Plain confirmation.",
+		"length": "One sentence centered under the heading. English is 47 characters.",
+		"note": "Explains that the existing voice profile now recognizes this microphone as well."
+	},
+	"ui.settings.speech.voice_lock.status_active": {
+		"role": "Quiet trailing status text in the Voice Lock card header when My voice only is active",
+		"tone": "Matter-of-fact state word.",
+		"length": "Single word; one line. English is 6 characters.",
+		"note": "Shown in green text without a pill border when voiceprint filtering is active."
+	},
+	"ui.settings.speech.voice_lock.status_first_speaker": {
+		"role": "Quiet trailing status text in the Voice Lock card header when First speaker mode is active",
+		"tone": "Matter-of-fact state label.",
+		"length": "Short two-word status label; one line. English is 13 characters.",
+		"note": "Shown in muted text without a pill border when first-speaker filtering is active."
+	},
+	"ui.settings.speech.voice_lock.setup_banner_title": {
+		"role": "Title of the recessed uncalibrated setup prompt inside the Voice Lock card",
+		"tone": "Clear, inviting imperative.",
+		"length": "One line. English is 20 characters.",
+		"note": "Matches the \"My voice only\" mode segment wording."
+	},
+	"ui.settings.speech.voice_lock.setup_banner_description": {
+		"role": "Helper line under the uncalibrated Voice Lock setup prompt",
+		"tone": "Calm, concise benefit and time estimate.",
+		"length": "One to two short sentences. English is 90 characters.",
+		"note": "Explains that reading two short phrases takes about 15 seconds."
+	},
+	"ui.settings.speech.voice_lock.setup_cta": {
+		"role": "Primary CTA button inside the uncalibrated Voice Lock setup band",
+		"tone": "Plain imperative.",
+		"length": "Short button label; one line. English is 17 characters.",
+		"note": "Keep \"Voice Lock\" as the product feature name. Opens the guided voice walkthrough."
+	},
+	"ui.settings.speech.voice_lock.mode_segment": {
+		"role": "Segmented control radio button label for Voice Lock mode",
+		"tone": "Concise option label in sentence case.",
+		"length": "Short segmented control cell; must fit comfortably inside one third of the card width.",
+		"note": "Three options: Off, First speaker, and My voice only.",
+		"placeholders": {
+			"mode": "Mode token: off, first_speaker, or voiceprint."
+		}
+	},
+	"ui.settings.speech.voice_lock.mode_helper": {
+		"role": "Dynamic 1-line explanation rendered directly beneath the Voice Lock mode segmented control",
+		"tone": "Calm, factual description of the currently selected mode.",
+		"length": "One short wrapping sentence.",
+		"note": "Updates immediately as the user switches between Off, First speaker, and My voice only.",
+		"placeholders": {
+			"mode": "Mode token: off, first_speaker, or voiceprint."
+		}
+	},
+	"ui.settings.speech.voice_lock.sensitivity_helper": {
+		"role": "Dynamic 1-line explanation rendered directly beneath the Voice Lock sensitivity segmented control",
+		"tone": "Calm, factual description of the selected sensitivity preset.",
+		"length": "One short wrapping sentence.",
+		"note": "Explains the practical trade-off of Relaxed, Standard, or Strict sensitivity.",
+		"placeholders": {
+			"preset": "Sensitivity preset token: relaxed, standard, or strict."
+		}
+	},
+	"ui.settings.speech.voice_lock.advanced_options": {
+		"role": "Disclosure trigger label for advanced Voice Lock fallback settings",
+		"tone": "Neutral noun phrase in sentence case.",
+		"length": "Short disclosure label; one line. English is 16 characters.",
+		"note": "Expands the fail-closed vs warn-and-pass-through unavailable behavior control."
+	},
+	"ui.settings.speech.voice_lock.advanced_passthrough_badge": {
+		"role": "Quiet trailing indicator next to Advanced options when non-default pass-through fallback is enabled",
+		"tone": "Compact setting summary.",
+		"length": "Short phrase; one line. English is 19 characters.",
+		"note": "Matches the pass-through option label so users notice at a glance that fail-closed is overridden."
+	},
+	"ui.settings.speech.voice_lock.test_mic_prompt": {
+		"role": "Prompt shown inside the live Test Mic waveform strip while recording",
+		"tone": "Calm, friendly instruction.",
+		"length": "Single short line beside the recording pulse dot. English is 42 characters.",
+		"note": "Tells the user what to say during the 3–5 second microphone match test."
+	},
+	"ui.settings.speech.voice_lock.provider_mismatch_note": {
+		"role": "Non-blocking info alert in the Voice Lock card when Voice Lock is enabled while ElevenLabs is the selected speech provider",
+		"tone": "Helpful, neutral explanation.",
+		"length": "One wrapping sentence inside an info alert. English is 100 characters.",
+		"note": "Keep \"Voice Lock\", \"Radient\", and \"ElevenLabs\" intact as product names."
+	},
+	"ui.settings.speech.voice_lock.switch_to_radient": {
+		"role": "One-click button inside the ElevenLabs provider mismatch info alert to switch speech provider to Radient",
+		"tone": "Plain imperative.",
+		"length": "Short button label; one line. English is 17 characters.",
+		"note": "Keep \"Radient\" intact as the service name."
+	},
+	"ui.settings.speech.voice_lock.multi_device_hint": {
+		"role": "Quiet helper line beneath the calibrated voice profile summary in Settings → Speech → Voice Lock",
+		"tone": "Calm, informative single sentence.",
+		"length": "One wrapping helper line inside the Voice Lock card. English is 119 characters.",
+		"note": "Explains that users can enroll extra samples from another microphone or mobile device so one profile works across devices. Keep \"Voice Lock\" as the product feature name.",
+		"placeholders": {
+			"max": "Formatted maximum number of samples allowed per voice profile (default 8)."
+		}
+	},
+	"ui.settings.speech.voice_volume.label": {
+		"role": "label of a slider row in Settings, Speech",
+		"tone": "short label",
+		"length": "One short row label. English is 12 characters.",
+		"note": "How loud the assistant's own voice is in hands-free voice. A setting of this app, not of the system."
+	},
+	"ui.settings.speech.voice_volume.description": {
+		"role": "description under the voice volume slider",
+		"tone": "plain, three short sentences",
+		"length": "Wrapping helper text under the slider, about three short sentences. English is 129 characters.",
+		"note": "Volume is stored on this machine only. The strip's silence button is a separate on/off that mutes whatever the level is."
+	},
+	"ui.settings.speech.voice_volume.valuetext": {
+		"role": "spoken value of the voice volume slider for screen readers",
+		"tone": "short phrase",
+		"length": "Short phrase read out by a screen reader as the slider moves. English is 17 characters.",
+		"note": "Read out as the slider moves.",
+		"placeholders": {
+			"percent": "Whole number from 0 to 100, already formatted."
 		}
 	}
 }

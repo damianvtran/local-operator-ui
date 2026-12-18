@@ -10,7 +10,80 @@ public enum LeaseError: Error, Equatable, Sendable {
     case missingTarget
 }
 
-/// Manages single-writer desktop leases (`input` and Tier 2 `stream`).
+extension LeaseInfo {
+    /// An app-wide grant may be narrowed to a window. Omitting a pinned window
+    /// never redirects an input operation to the app's current/default window.
+    package func dispatchTarget(_ requested: Target?) throws -> Target {
+        guard let requested else { return target }
+        guard requested.appId == target.appId,
+              target.windowId == nil || requested.windowId == target.windowId
+                || (mode != .background && requested.windowId == nil) else {
+            throw ComputerAPIError(httpStatus: 409, code: "stale_observation",
+                                   message: "Requested target differs from the leased application or window.")
+        }
+        return target.windowId == nil ? requested : target
+    }
+
+    /// A relaunch may recycle window IDs. No mutation or renewal may silently
+    /// transfer a semantic lease to another process, even for the same bundle.
+    package func validateBackgroundOwner(pid: Int32?, window: String?) throws {
+        guard mode == .background else { return }
+        guard let pid, pid > 0, pid == backgroundPID, let window, window == target.windowId else {
+            throw ComputerAPIError(httpStatus: 409, code: "stale_observation", message: "Background window owner changed.")
+        }
+    }
+
+    /// Validate the full operation list before a batch's first mutation. An unsupported
+    /// step never falls through to foreground synthesis, even on a foreground window.
+    package func validateActions(_ actions: [ComputerAction], observations: AXDiffEngine?) throws {
+        switch mode {
+        case .input: return
+        case .stream: throw LeaseError.leaseInvalidOrExpired(leaseId: leaseId)
+        case .background: break
+        }
+        for (index, action) in actions.enumerated() {
+            let details: [String: JSONValue] = [
+                "receipts": .array([]), "completed": .integer(0), "failed_index": .integer(index),
+                "remaining": .integer(actions.count),
+            ]
+            guard let snapshot = observations?.backgroundSnapshot(target: target, observationId: action.observationId) else {
+                throw ComputerAPIError(httpStatus: 409, code: "stale_observation",
+                                       message: "Observe the leased window with AX first.", details: details)
+            }
+            switch action {
+            case .wait, .waitUntil: continue
+            case let .axAction(_, ref, operation, value) where operation == .press || (operation == .setValue && value != nil):
+                guard let node = snapshot.observed[ref], let live = snapshot.current[ref] else {
+                    throw ComputerAPIError(httpStatus: 409, code: "stale_ref",
+                                           message: "Control is absent from the window observation.", details: details)
+                }
+                guard !node.redacted, !live.redacted else {
+                    throw ComputerAPIError(httpStatus: 403, code: "secure_input_blocked",
+                                           message: "Refusing background input on a secure field.", details: details)
+                }
+                // A structural diff can upsert a new label under the same ref.
+                // A previous request did not authorize the new control's purpose.
+                guard node.role == live.role, node.name == live.name,
+                      operation != .press || node.name != nil || node.value == live.value else {
+                    throw ComputerAPIError(httpStatus: 409, code: "stale_ref",
+                                           message: "Observed control changed; re-observe the leased window.", details: details)
+                }
+                // AXValue is a settable attribute, not an AX action name. The
+                // engine checks writability against the actual handle at dispatch.
+                guard node.enabled, live.enabled, operation != .press ||
+                        (node.actions.contains("AXPress") && live.actions.contains("AXPress")) else {
+                    throw ComputerAPIError(httpStatus: 403, code: "unsupported",
+                                           message: "Control does not support background input.", details: details)
+                }
+            default:
+                throw ComputerAPIError(httpStatus: 403, code: "unsupported",
+                                       message: "Background leases allow only AX press, set_value and waits.", details: details)
+            }
+        }
+    }
+}
+
+/// Manages single-writer desktop leases (`input`, semantic `background` and Tier 2 `stream`).
 ///
 /// Hard invariants:
 /// 1. At most ONE active lease exists at a time so concurrent sessions never fight over the desktop.
@@ -34,6 +107,10 @@ public final class LeaseManager: @unchecked Sendable {
     private var interruptedLeaseIDs: [String: String] = [:]
     private var interruptedOrder: [String] = []
     private var onRevoke: RevocationCallback?
+    // Only paired synthetic downs create a release obligation. Serialize the final
+    // validity check, post and registration against revoke; both ordinary defer and
+    // emergency cleanup consume the same entry exactly once, in reverse order.
+    private var held: [(id: UUID, leaseID: String, release: () -> Void)] = []
     private var expiryTimer: DispatchSourceTimer?
     private let timerQueue = DispatchQueue(label: "com.local-operator.computer.lease-timer")
 
@@ -77,8 +154,15 @@ public final class LeaseManager: @unchecked Sendable {
         workerId: String?,
         mode: LeaseMode,
         target: Target,
-        ttlSeconds: Int?
+        ttlSeconds: Int?,
+        cursorScope: CursorScope = .app,
+        backgroundPID: Int32? = nil
     ) throws -> LeaseInfo {
+        if mode == .background {
+            guard !target.appId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  let window = target.windowId, !window.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else { throw LeaseError.missingTarget }
+        }
         let defaultTTL = (mode == .stream) ? Self.defaultStreamTTLSeconds : Self.defaultInputTTLSeconds
         let ttl = ttlSeconds ?? defaultTTL
         guard ttl >= Self.minTTLSeconds, ttl <= Self.maxTTLSeconds else {
@@ -110,7 +194,9 @@ public final class LeaseManager: @unchecked Sendable {
             target: target,
             acquiredAt: now,
             expiresAt: now + Double(ttl),
-            interrupted: false
+            interrupted: false,
+            cursorScope: cursorScope,
+            backgroundPID: backgroundPID
         )
         active = created
         scheduleExpiryTimerLocked(for: created, now: now)
@@ -171,7 +257,9 @@ public final class LeaseManager: @unchecked Sendable {
             target: existing.target,
             acquiredAt: existing.acquiredAt,
             expiresAt: now + Double(ttl),
-            interrupted: false
+            interrupted: false,
+            cursorScope: existing.cursorScope,
+            backgroundPID: existing.backgroundPID
         )
         active = renewed
         scheduleExpiryTimerLocked(for: renewed, now: now)
@@ -257,6 +345,60 @@ public final class LeaseManager: @unchecked Sendable {
         return existing
     }
 
+    /// Transport boundary. The daemon can recheck a lease by immutable ID, but an
+    /// external request must also match the worker (including nil for direct calls).
+    package func validateRequest(_ context: AuthenticatedRequestContext, params: LeaseParams? = nil) throws -> LeaseInfo {
+        let lease = try validate(leaseId: context.leaseId, sessionId: context.sessionId)
+        guard lease.workerId == context.workerId else {
+            throw ComputerAPIError(httpStatus: 403, code: "lease_owner_mismatch", message: "Lease belongs to another worker.")
+        }
+        if let params, (params.mode != nil && params.mode != lease.mode) || (params.target != nil && params.target != lease.target) {
+            throw ComputerAPIError(httpStatus: 409, code: "invalid_params", message: "Lease mode and target are immutable.")
+        }
+        return lease
+    }
+
+    /// Provider success is the commit point. A subsequent yield can cancel
+    /// presentation, settling and post-observation, never undo that mutation.
+    /// Waits have no committed side effect, so their interruption still throws.
+    package func finishAction(
+        context: AuthenticatedRequestContext, action: ComputerAction, started: Date,
+        resolvedPoint: PixelPoint?, targetRef: String?, settle: SettleMode,
+        feedback: () async -> TimeInterval?, settleAction: () async throws -> Bool,
+        postObservation: () -> ObservationResult?
+    ) async throws -> (receipt: ActionReceipt, presentedAt: TimeInterval?) {
+        func check() throws {
+            _ = try validateRequest(context)
+            try Task.checkCancellation()
+        }
+        var presentedAt: TimeInterval?
+        var settled = false
+        var post: ObservationResult?
+        do {
+            try check()
+            presentedAt = await feedback()
+            try check()
+            if settle != .none {
+                settled = try await settleAction()
+                try check()
+            }
+            post = postObservation()
+        } catch {
+            guard error is LeaseError || error is CancellationError else { throw error }
+            switch action {
+            case .wait, .waitUntil: throw error
+            default: break // Acknowledge the effect; the next step must validate its own lease.
+            }
+        }
+        let receipt = ActionReceipt(
+            actionKind: action.kind, observationId: action.observationId,
+            elapsedMs: max(0, Date().timeIntervalSince(started) * 1000),
+            resolvedPoint: resolvedPoint, targetRef: targetRef, settled: settled,
+            settleMode: settle.rawValue, newObservationId: post?.observationId, postObservation: post
+        )
+        return (receipt, presentedAt)
+    }
+
     /// Alias used by daemon/input callers to verify an active lease.
     public func validateActiveLease(
         leaseId: String?,
@@ -298,6 +440,38 @@ public final class LeaseManager: @unchecked Sendable {
         return true
     }
 
+    /// The closures must only post prepared events, never query AX or reenter this manager.
+    @discardableResult
+    package func postGlobalInput(lease: LeaseInfo, post: () -> Void, release: (() -> Void)? = nil) throws -> UUID? {
+        lock.lock()
+        defer { lock.unlock() }
+        if let reason = interruptedLeaseIDs[lease.leaseId] { throw LeaseError.userInterrupted(reason: reason) }
+        guard let active, active.mode == .input, active.leaseId == lease.leaseId,
+              active.sessionId == lease.sessionId, active.workerId == lease.workerId, clock() < active.expiresAt
+        else { throw LeaseError.leaseInvalidOrExpired(leaseId: lease.leaseId) }
+        post()
+        guard let release else { return nil }
+        let id = UUID()
+        held.append((id, active.leaseId, release))
+        return id
+    }
+
+    package func finishInput(_ id: UUID?) {
+        lock.lock()
+        defer { lock.unlock() }
+        if let id, let index = held.lastIndex(where: { $0.id == id }) {
+            held.remove(at: index).release()
+        }
+    }
+
+    package func releaseHeldInputs(leaseId: String?) {
+        lock.lock()
+        defer { lock.unlock() }
+        for index in held.indices.reversed() where leaseId == nil || held[index].leaseID == leaseId {
+            held.remove(at: index).release()
+        }
+    }
+
     /// Immediately yields desktop control upon physical user mouse/keyboard input or emergency stop.
     /// Revokes the active lease, invokes teardown synchronously, and never auto-resumes.
     @discardableResult
@@ -323,7 +497,9 @@ public final class LeaseManager: @unchecked Sendable {
                 target: existing.target,
                 acquiredAt: existing.acquiredAt,
                 expiresAt: existing.expiresAt,
-                interrupted: true
+                interrupted: true,
+                cursorScope: existing.cursorScope,
+                backgroundPID: existing.backgroundPID
             )
             revoked = (interruptedLease, onRevoke)
         }

@@ -23,6 +23,9 @@ public final class QASnapshotRenderer {
     }
 
     public static func renderAll(to outputDir: URL) throws -> [RenderedArtifact] {
+        guard ComputerAppIcon.image?.isValid == true else {
+            throw NSError(domain: "QASnapshotRenderer", code: 4, userInfo: [NSLocalizedDescriptionKey: "Missing icon.icns"])
+        }
         try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
         var artifacts: [RenderedArtifact] = []
 
@@ -60,7 +63,7 @@ public final class QASnapshotRenderer {
             taskState: .idle,
             partialSpeech: nil,
             draft: nil,
-            description: "Liquid Glass Pill in Listening state (live #85DBFF tint, mic.fill, 36% figure)"
+            description: "Liquid Glass Pill in Listening state (live accent, mic.fill, 36% figure)"
         ))
         artifacts.append(try renderPillSnapshot(
             to: outputDir,
@@ -71,7 +74,7 @@ public final class QASnapshotRenderer {
             taskState: .idle,
             partialSpeech: nil,
             draft: nil,
-            description: "Liquid Glass Pill in Listening state over light backdrop (live #006780 tint)"
+            description: "Liquid Glass Pill in Listening state over light backdrop (live accent)"
         ))
 
         // 3. Pill — Speech detected (44% live motif + waveform + partial)
@@ -147,7 +150,8 @@ public final class QASnapshotRenderer {
             step: .accessibility,
             state: .pending(statusHint: nil),
             showArrow: true,
-            description: "SystemSettingsAccessoryWindow (304×244, radius 16) + 24pt gap + 16×16 guide arrow (dark)"
+            repairPhase: .ready,
+            description: "Accessibility setup with repair available (dark)"
         ))
         artifacts.append(try renderOnboardingSnapshot(
             to: outputDir,
@@ -157,8 +161,40 @@ public final class QASnapshotRenderer {
             step: .accessibility,
             state: .pending(statusHint: nil),
             showArrow: true,
-            description: "SystemSettingsAccessoryWindow (304×244, radius 16) + 24pt gap + 16×16 guide arrow (light)"
+            repairPhase: .ready,
+            description: "Accessibility setup with repair available (light)"
         ))
+        // Render the actual image used by NSDraggingItem, without starting a drag.
+        let preview = DraggableApplicationView(frame: .zero).renderDragPreviewIcon()
+        let previewView = NSImageView(image: preview)
+        previewView.frame = NSRect(origin: .zero, size: preview.size)
+        let previewPNG = try renderOffscreenView(size: preview.size, scale: 2, appearance: NSAppearance(named: .aqua)!) { previewView }
+        let previewName = "onboarding-drag-preview.png"
+        try previewPNG.write(to: outputDir.appendingPathComponent(previewName), options: .atomic)
+        artifacts.append(RenderedArtifact(filename: previewName, logicalWidth: Int(preview.size.width), logicalHeight: Int(preview.size.height),
+                                          pixelWidth: Int(preview.size.width) * 2, pixelHeight: Int(preview.size.height) * 2,
+                                          scale: 2, description: "44 pt permission drag preview with its native shadow"))
+
+        // Display-only inputs: no coordinator, signed identity, subprocess, TCC or Settings.
+        for dark in [false, true] {
+            let appearance: NSAppearance.Name = dark ? .darkAqua : .aqua
+            let suffix = dark ? "dark" : "light"
+            artifacts.append(try renderRepairConfirmation(to: outputDir, appearance: appearance, suffix: suffix))
+            let phases: [AccessibilityRepair.Phase] = [.refreshing, .waiting, .busy, .unavailable, .failed]
+            for phase in phases {
+                artifacts.append(try renderOnboardingSnapshot(
+                    to: outputDir,
+                    filename: "onboarding-repair-\(phase)-\(suffix).png",
+                    appearance: appearance,
+                    backdrop: dark ? .dark : .light,
+                    step: .accessibility,
+                    state: .pending(statusHint: nil),
+                    showArrow: true,
+                    repairPhase: phase,
+                    description: "Native Accessibility repair: \(phase) (\(suffix))"
+                ))
+            }
+        }
         artifacts.append(try renderOnboardingSnapshot(
             to: outputDir,
             filename: "onboarding-screen-recording-dark.png",
@@ -223,6 +259,85 @@ public final class QASnapshotRenderer {
             description: "SystemSettingsAccessoryWindow granted state in RTL layout direction"
         ))
 
+        // 9. Voice Lock live mode (Stage B). These states only occur against a live hub session, so
+        //    without offscreen renders a reviewer has no way to look at them. Dark and light each.
+        let liveAppearances: [(suffix: String, name: NSAppearance.Name, backdrop: BackdropStyle)] = [
+            ("dark", .darkAqua, .dark),
+            ("light", .aqua, .light),
+        ]
+        for variant in liveAppearances {
+            artifacts.append(try renderPillSnapshot(
+                to: outputDir,
+                filename: "pill-live-speech-no-partial-\(variant.suffix).png",
+                appearance: variant.name,
+                backdrop: variant.backdrop,
+                micState: .speechDetected,
+                taskState: .idle,
+                partialSpeech: nil,
+                draft: nil,
+                description: "Voice Lock live: verified speech with no partial text keeps the Listening hint (waveform, 44% live motif)"
+            ))
+            artifacts.append(try renderPillSnapshot(
+                to: outputDir,
+                filename: "pill-live-verifying-\(variant.suffix).png",
+                appearance: variant.name,
+                backdrop: variant.backdrop,
+                micState: .listening,
+                taskState: .idle,
+                partialSpeech: nil,
+                draft: nil,
+                liveCue: .verifying,
+                description: "Voice Lock live: verifying (mic.fill live tint, 'Checking your voice…' hint, no waveform)"
+            ))
+            artifacts.append(try renderPillSnapshot(
+                to: outputDir,
+                filename: "pill-live-reconnecting-\(variant.suffix).png",
+                appearance: variant.name,
+                backdrop: variant.backdrop,
+                micState: .listening,
+                taskState: .idle,
+                partialSpeech: nil,
+                draft: nil,
+                liveCue: .reconnecting,
+                description: "Voice Lock live: reconnecting (mic.fill in hint ink, 24% resting motif, 'Reconnecting…' hint)"
+            ))
+            artifacts.append(try renderPillSnapshot(
+                to: outputDir,
+                filename: "pill-live-working-\(variant.suffix).png",
+                appearance: variant.name,
+                backdrop: variant.backdrop,
+                micState: .listening,
+                taskState: .thinking(step: L10n.t("card.status.sending")),
+                partialSpeech: nil,
+                draft: nil,
+                description: "Voice Lock live: working after transcript.admitted (Stop visible, steer hint, mic stays truthful)"
+            ))
+            artifacts.append(try renderPillAndCardSnapshot(
+                to: outputDir,
+                filename: "response-card-live-ended-\(variant.suffix).png",
+                appearance: variant.name,
+                backdrop: variant.backdrop,
+                micState: .off,
+                taskState: .idle,
+                cardText: L10n.t(VoiceLockHUDCopy.endedKey(forCode: "stream_limit_reached")),
+                cardStep: nil,
+                speaking: false,
+                description: "Voice Lock live: fail-closed ending (mic.slash, longest ended sentence on the card)"
+            ))
+            artifacts.append(try renderPillAndCardSnapshot(
+                to: outputDir,
+                filename: "response-card-live-refused-\(variant.suffix).png",
+                appearance: variant.name,
+                backdrop: variant.backdrop,
+                micState: .listening,
+                taskState: .idle,
+                cardText: L10n.t(VoiceLockHUDCopy.refusedKey(forCode: "admission_failed")),
+                cardStep: nil,
+                speaking: false,
+                description: "Voice Lock live: one refused utterance (self-dismissing note, mic stays on)"
+            ))
+        }
+
         // Write manifest.json for automated QA inspection.
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -255,7 +370,7 @@ public final class QASnapshotRenderer {
                 mode: .pointer,
                 label: "Clicking Send",
                 progress: 0.0,
-                description: "Skydive-style angled charcoal pointer arrow with 1.75pt white outline and micro-pill label on dark & light backdrops"
+                description: "Compact charcoal pointer arrow with 1.2pt white outline and micro-pill label on dark & light backdrops"
             ),
             CursorSpec(
                 filename: "cursor-hover.png",
@@ -263,15 +378,15 @@ public final class QASnapshotRenderer {
                 mode: .hover,
                 label: "Hovering Button",
                 progress: 0.0,
-                description: "Angled pointer arrow with translucent Local Operator cyan hover halo behind tip on dark & light backdrops"
+                description: "Angled pointer arrow with translucent Local Operator accent hover halo behind tip on dark & light backdrops"
             ),
             CursorSpec(
                 filename: "cursor-click-ripple.png",
                 title: "Click Ripple",
                 mode: .click,
-                label: nil,
+                label: "Selecting tab",
                 progress: 0.36,
-                description: "Click press scale-down + expanding cyan ripple ring centered on exact click hotspot on dark & light backdrops"
+                description: "Click press scale-down + expanding accent ripple ring centered on exact click hotspot on dark & light backdrops"
             ),
             CursorSpec(
                 filename: "cursor-double-click-ripple.png",
@@ -279,7 +394,7 @@ public final class QASnapshotRenderer {
                 mode: .doubleClick,
                 label: nil,
                 progress: 0.44,
-                description: "Double-click dual concentric expanding cyan ripple rings centered on click hotspot on dark & light backdrops"
+                description: "Double-click dual concentric expanding accent ripple rings centered on click hotspot on dark & light backdrops"
             ),
             CursorSpec(
                 filename: "cursor-typing-ibeam.png",
@@ -287,7 +402,7 @@ public final class QASnapshotRenderer {
                 mode: .typing,
                 label: "Typing",
                 progress: 0.25,
-                description: "High-contrast dark/white I-beam cursor + pulsing cyan caret glow + keyboard pill badge on dark & light backdrops"
+                description: "High-contrast dark/white I-beam cursor + pulsing accent caret glow + keyboard pill badge on dark & light backdrops"
             ),
             CursorSpec(
                 filename: "cursor-drag-open.png",
@@ -303,13 +418,13 @@ public final class QASnapshotRenderer {
                 mode: .dragClosed,
                 label: "Dragging",
                 progress: 0.0,
-                description: "Crisp CoreGraphics vector closed grabbing hand + tactile cyan ring on dark & light backdrops"
+                description: "Crisp CoreGraphics vector closed grabbing hand + tactile accent ring on dark & light backdrops"
             ),
             CursorSpec(
                 filename: "cursor-scroll.png",
                 title: "Scroll Chevrons",
                 mode: .scroll,
-                label: nil,
+                label: "Scrolling",
                 progress: 0.0,
                 description: "Angled pointer arrow + crisp vertical ↑↓ scroll-chevron badge on dark & light backdrops"
             ),
@@ -319,7 +434,7 @@ public final class QASnapshotRenderer {
                 mode: .thinking,
                 label: "Observing",
                 progress: 0.20,
-                description: "Angled pointer arrow + breathing/rotating translucent cyan ring around tail on dark & light backdrops"
+                description: "Angled pointer arrow + compact progress indicator in the intent label on dark & light backdrops"
             ),
         ]
 
@@ -342,12 +457,104 @@ public final class QASnapshotRenderer {
             specs: specs.map { ($0.title, $0.mode, $0.label, $0.progress) }
         ))
 
+        // Sample the same path as the production frame clock. A moving click is a
+        // pointer until arrival, not an expanding ring over the intervening controls.
+        let glide = CursorMotion(from: CGPoint(x: 26, y: 42), to: CGPoint(x: 252, y: 58),
+                                 mode: .click, at: 0, reducedMotion: false)
+        for (index, time) in [0, glide.travel / 4, glide.travel / 2, glide.travel * 0.75,
+                              glide.travel, glide.travel + 0.09].enumerated() {
+            let frame = glide.frame(at: time)
+            artifacts.append(try renderDualBackdropCursorSnapshot(
+                to: outputDir, filename: "cursor-glide-\(index).png",
+                title: "Travel and arrival · \(Int((time * 1000).rounded())) ms", mode: frame.mode,
+                label: "Selecting tab", progress: frame.progress,
+                description: "Production motion frame, hotspot \(String(describing: frame.point))",
+                location: .position(frame.point), width: 800
+            ))
+        }
+        artifacts.append(try renderDualBackdropCursorSnapshot(
+            to: outputDir, filename: "cursor-status.png", title: "Background app · no pointer",
+            mode: .thinking, label: "Sheets · Selecting tab", progress: 0.20,
+            description: "An unanchored action uses only the compact intent chip", location: .position(nil)
+        ))
+        artifacts.append(try renderDualBackdropCursorSnapshot(
+            to: outputDir, filename: "cursor-edge.png", title: "Bottom right · long intent",
+            mode: .pointer, label: "Reviewing the selected worksheet before updating the quarterly summary",
+            progress: 0, description: "Long intent truncates inside the display; arrow tip stays at the target",
+            location: .position(CGPoint(x: 275, y: 122)), width: 560
+        ))
+
+        artifacts.append(try renderScopeSheet(to: outputDir))
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let manifestData = try encoder.encode(artifacts)
         try manifestData.write(to: outputDir.appendingPathComponent("manifest.json"), options: .atomic)
 
         return artifacts
+    }
+
+    /// Synthetic WindowServer order, real cursor views and production clip.
+    /// Top: same tip, focus flip, then covered. Bottom: split edge, badge
+    /// with no room, explicit desktop glide across the divider.
+    private static func renderScopeSheet(to dir: URL) throws -> RenderedArtifact {
+        let name = "cursor-scope.png"
+        let size = NSSize(width: 968, height: 292)
+        let png = try renderOffscreenView(size: size, scale: 2, appearance: NSAppearance(named: .darkAqua)!,
+                                          background: HUDPalette.hex(0x64748B)) {
+            let root = NSView(frame: CGRect(origin: .zero, size: size))
+            for index in 0..<6 {
+                let tile = ScopeTile(frame: CGRect(x: index % 3 * 324, y: index < 3 ? 148 : 0, width: 320, height: 144))
+                root.addSubview(tile)
+                tile.compose(index)
+            }
+            return root
+        }
+        try png.write(to: dir.appendingPathComponent(name), options: .atomic)
+        return RenderedArtifact(filename: name, logicalWidth: Int(size.width), logicalHeight: Int(size.height),
+                                pixelWidth: Int(size.width) * 2, pixelHeight: Int(size.height) * 2, scale: 2,
+                                description: "app / desktop")
+    }
+
+    private final class ScopeTile: NSView {
+        override var isFlipped: Bool { true }
+        private var stack: [CursorWindow] = []
+
+        func compose(_ index: Int) {
+            let target = CursorWindow(pid: 10, id: "1", bounds: CGRect(x: 0, y: 0, width: index < 3 ? 232 : 160, height: 144))
+            let boundary: CGFloat = index == 2 ? 124 : index == 4 ? 48 : 160
+            let sibling = CursorWindow(pid: 20, id: "2", bounds: CGRect(x: boundary, y: 0, width: 320 - boundary, height: 144))
+            stack = index == 0 ? [target, sibling] : [sibling, target]
+            let point = index == 3 ? CGPoint(x: 157, y: 140) : CGPoint(x: index == 4 ? 24 : 154, y: 61)
+            let cursor = AgentCursorView(frame: CGRect(origin: .zero, size: AgentCursorView.canvasSize))
+            var plane: CursorExposure?
+            if index != 5 {
+                guard let anchor = CursorAnchor.resolve(pid: target.pid, frontmostPID: stack.first?.pid, windowID: target.id,
+                                                        windowBounds: target.bounds, point: point, windows: stack,
+                                                        scope: .app, onDisplay: bounds.contains),
+                      let visible = CursorExposure(anchor: anchor, windows: stack, screen: bounds) else { return }
+                plane = visible
+            }
+            let glide = CursorMotion(from: CGPoint(x: 80, y: 61), to: CGPoint(x: 240, y: 61),
+                                     mode: .click, at: 0, reducedMotion: false)
+            let frame = glide.frame(at: glide.travel / 2)
+            guard let tip = index == 5 ? frame.point : point else { return }
+            cursor.configure(mode: index == 5 ? frame.mode : .click, label: L10n.t("cursor.press"),
+                             animationProgress: index == 5 ? frame.progress : 0.54, at: tip, in: bounds, exposure: plane)
+            cursor.setFrameOrigin(CGPoint(x: tip.x - cursor.canvasHotspot.x, y: tip.y - cursor.canvasHotspot.y))
+            addSubview(cursor)
+        }
+
+        override func draw(_ dirtyRect: NSRect) {
+            for window in stack.reversed() {
+                HUDPalette.hex(window.pid == 10 ? 0x1C2333 : 0xE2E8F0).setFill()
+                window.bounds.fill()
+            }
+        }
+    }
+
+    private enum CursorLocation {
+        case standard
+        case position(CGPoint?)
     }
 
     private static func renderDualBackdropCursorSnapshot(
@@ -357,9 +564,11 @@ public final class QASnapshotRenderer {
         mode: CursorMode,
         label: String?,
         progress: CGFloat,
-        description: String
+        description: String,
+        location: CursorLocation = .standard,
+        width: CGFloat = 480
     ) throws -> RenderedArtifact {
-        let size = NSSize(width: 480, height: 156)
+        let size = NSSize(width: width, height: 156)
         let appearance = NSAppearance(named: .darkAqua)!
         let png = try renderOffscreenView(size: size, scale: 2, appearance: appearance) {
             CursorDualTileView(
@@ -367,7 +576,8 @@ public final class QASnapshotRenderer {
                 title: title,
                 mode: mode,
                 label: label,
-                progress: progress
+                progress: progress,
+                location: location
             )
         }
         try png.write(to: dir.appendingPathComponent(filename), options: .atomic)
@@ -434,6 +644,7 @@ public final class QASnapshotRenderer {
         size: NSSize,
         scale: Int,
         appearance: NSAppearance,
+        background: NSColor? = nil,
         build: () -> NSView
     ) throws -> Data {
         let root = build()
@@ -463,6 +674,10 @@ public final class QASnapshotRenderer {
             if let ctx = NSGraphicsContext(bitmapImageRep: rep) {
                 NSGraphicsContext.current = ctx
                 ctx.imageInterpolation = .high
+                if let background {
+                    background.setFill()
+                    root.bounds.fill()
+                }
                 root.displayIgnoringOpacity(root.bounds, in: ctx)
             }
             NSGraphicsContext.restoreGraphicsState()
@@ -585,6 +800,56 @@ public final class QASnapshotRenderer {
         let settingsButtons = visibleButtons.filter { $0.title.localizedCaseInsensitiveContains("Settings") }
         check(settingsButtons.count == 1, "Microphone denied state has exactly 1 Settings button (found \(settingsButtons.count))")
 
+        // Exercise the live buttons with counters only. Never present the alert or
+        // instantiate the coordinator that can ask the system for permission.
+        let setup = SystemSettingsAccessoryContentView(frame: NSRect(x: 0, y: 0, width: 304, height: 244))
+        var repairs = 0, reopens = 0
+        setup.onRepair = { repairs += 1 }
+        setup.onShowConsentPane = { reopens += 1 }
+        setup.configure(step: .accessibility, state: .pending(statusHint: nil))
+        check(setup.repairButton.isHidden, "Unsigned setup hides repair")
+        setup.repairPhase = .ready
+        let setupHeight = setup.configure(step: .accessibility, state: .pending(statusHint: nil))
+        setup.setFrameSize(NSSize(width: 304, height: setupHeight))
+        setup.layoutSubtreeIfNeeded()
+        let actions = [setup.repairButton, setup.leadingButton, setup.trailingButton]
+        check(actions.allSatisfy { !$0.isHidden && setup.bounds.contains($0.frame) && $0.frame.height >= 32 }
+            && !setup.repairButton.frame.intersects(setup.leadingButton.frame)
+            && !setup.repairButton.frame.intersects(setup.trailingButton.frame)
+            && !setup.leadingButton.frame.intersects(setup.trailingButton.frame),
+            "Repair / Finder / Not now have separate targets: \(actions.map(\.frame))")
+        setup.repairButton.performClick(nil)
+        setup.repairPhase = .refreshing
+        setup.configure(step: .accessibility, state: .pending(statusHint: nil))
+        check(repairs == 1 && !setup.repairButton.isEnabled, "One repair click, no repeat while refreshing")
+        setup.repairPhase = .waiting
+        setup.configure(step: .accessibility, state: .pending(statusHint: nil))
+        setup.repairButton.performClick(nil)
+        check(reopens == 1 && repairs == 1, "Waiting action only reopens Settings")
+        setup.repairPhase = .ready
+        for (step, state) in [(OnboardingStep.accessibility, OnboardingStepDisplayState.granted),
+                              (.microphone, .pending(statusHint: nil)), (.screenRecording, .pending(statusHint: nil))] {
+            setup.configure(step: step, state: state)
+            check(setup.repairButton.isHidden, "No repair for \(step) \(state)")
+        }
+        let sheet = RepairConfirmation.makeAlert()
+        sheet.layout()
+        let iconSuffix = Bundle.main.bundleURL.pathExtension == "app" ? "/Contents/Resources/icon.icns" : "/build/icon.icns"
+        check(ComputerAppIcon.assetURL?.path.hasSuffix(iconSuffix) == true && ComputerAppIcon.image?.isValid == true
+            && setup.dragTile.appIcon === ComputerAppIcon.image && sheet.icon === ComputerAppIcon.image,
+            "Tile, drag preview and confirmation share Local Operator artwork from \(iconSuffix)")
+        check(setup.dragTile.stagedAppURL == Bundle.main.bundleURL && DraggableApplicationView.iconSize == 40
+            && DraggableApplicationView.dragPreviewIconSize == 44 && setup.dragTile.renderDragPreviewIcon().isValid,
+            "Dragging the 40 pt tile still writes only the app URL with a 44 pt icon preview")
+        check(!sheet.window.isVisible && sheet.buttons.count == 2 && sheet.buttons[0].keyEquivalent == "\r"
+            && sheet.buttons[0].title == L10n.t("perm.repair.cancel") && sheet.buttons[1].keyEquivalent.isEmpty
+            && sheet.buttons[1].title == L10n.t("perm.repair.confirm") && sheet.alertStyle == .warning,
+            "Offscreen confirmation defaults to Cancel, no destructive shortcut")
+        check(SystemSettingsAccessoryContentView.controlPaneTitle(majorVersion: 26) == L10n.t("perm.title.accessibility")
+            && SystemSettingsAccessoryContentView.controlPaneTitle(majorVersion: 27) == L10n.t("perm.title.device_control")
+            && PermissionCoordinator.instructions(for: .accessibility, state: .denied)
+                .contains(SystemSettingsAccessoryContentView.title(for: .accessibility)), "Guide and setup match macOS pane name")
+
         // 5. U4: stillOffAfterRestart recovery state shows BOTH recovery buttons ("Open System Settings" +
         //    "Finish setup", never "Show in Finder" / "Not now") and invokes both callbacks.
         let recoveryView = SystemSettingsAccessoryContentView(frame: NSRect(x: 0, y: 0, width: 304, height: 244))
@@ -664,6 +929,13 @@ public final class QASnapshotRenderer {
         check(!headlessOverlay.hasCreatedPanel, "Headless AgentCursorOverlay creates ZERO NSPanels")
         headlessOverlay.transitionToThinkingIfVisible()
         check(headlessOverlay.snapshot.mode == .thinking, "transitionToThinkingIfVisible transitions visible cursor to .thinking")
+        check(headlessOverlay.snapshot.label == "Clicking Send", "Thinking preserves the public intent")
+        headlessOverlay.showAction(mode: .thinking, at: nil, label: "Sheets · Reading window")
+        check(headlessOverlay.snapshot.cgPoint == nil, "An app chip never inherits the last pointer target")
+        headlessOverlay.finishNormally()
+        check(!headlessOverlay.snapshot.visible && !headlessOverlay.hasCreatedPanel,
+              "Normal finish retires logical state without ordering a headless panel")
+        headlessOverlay.showAction(mode: .pointer, at: CGPoint(x: 12, y: 34))
         headlessOverlay.hideImmediately()
         check(!headlessOverlay.snapshot.visible && headlessOverlay.snapshot.mode == .hidden, "hideImmediately clears visible cursor state")
         headlessOverlay.transitionToThinkingIfVisible()
@@ -685,6 +957,21 @@ public final class QASnapshotRenderer {
             "AgentCursorOverlay drops stale queued present() when hide() executes before main queue drains"
         )
 
+        let fixture = CursorWindow(pid: 7, id: "42", bounds: CGRect(x: 0, y: 0, width: 800, height: 600))
+        let anchor = CursorAnchor.resolve(pid: fixture.pid, frontmostPID: nil, windowID: fixture.id,
+                                          windowBounds: fixture.bounds, point: CGPoint(x: 123, y: 45),
+                                          windows: [fixture], scope: .app, onDisplay: { fixture.bounds.contains($0) })
+        gatedOverlay.showAction(mode: .click, at: anchor?.point, label: "Selecting tab",
+                                target: Target(appId: "test.example.Editor", windowId: fixture.id), anchor: anchor)
+        check(gatedOverlay.snapshot.visible && queuedBlocks.count == 1 && renderedModes.all().isEmpty,
+              "A mounted click is queued but not yet presented before release")
+        gatedOverlay.finishNormally()
+        queuedBlocks.drain()
+        check(renderedModes.all().isEmpty && !gatedOverlay.snapshot.visible,
+              "A normal release cannot authorize a queued but never presented click")
+        gatedOverlay.afterReceipt { renderedModes.append(.thinking) }
+        check(renderedModes.all() == [.thinking], "An unpainted action cannot delay a later read cue")
+
         // D4: AccessibilityEngine.resolveInsertionPoint prefers caret bounds over 800x600 field midpoint.
         let editorBounds = CGRect(x: 100, y: 100, width: 800, height: 600)
         let caretA = AccessibilityEngine.resolveInsertionPoint(
@@ -703,12 +990,82 @@ public final class QASnapshotRenderer {
         check(caretB == CGPoint(x: 721, y: 549) && caretA != caretB, "Two distinct carets inside 800x600 field produce distinct points")
         check(fallbackPt == CGPoint(x: 500, y: 400), "Empty caret rect falls back to 800x600 element midpoint")
 
+        // Voice Lock live-mode Pill states (Stage B). Read back the real placeholder, mic glyph
+        // value and Stop visibility instead of trusting the switch arms by inspection.
+        let liveRow = PillRowView(frame: NSRect(x: 0, y: 0, width: 352, height: 40))
+        liveRow.layoutSubtreeIfNeeded()
+        func placeholder(_ view: PillRowView) -> String {
+            view.inputField.placeholderAttributedString?.string ?? ""
+        }
+        func micValue(_ view: PillRowView) -> String {
+            (view.micButton.accessibilityValue() as? String) ?? ""
+        }
+        let listeningHint = L10n.t("pill.placeholder.listening")
+        liveRow.update(micState: .speechDetected, taskState: .idle, partialSpeech: nil)
+        check(
+            placeholder(liveRow) == listeningHint,
+            "Speech detected with no partial text keeps the Listening hint (got '\(placeholder(liveRow))')"
+        )
+        liveRow.update(micState: .listening, taskState: .idle, partialSpeech: nil, liveCue: .verifying)
+        check(
+            placeholder(liveRow) == L10n.t("pill.placeholder.verifying")
+                && micValue(liveRow) == L10n.t("pill.mic.a11y_verifying"),
+            "Verifying cue shows its own hint and VoiceOver value"
+        )
+        liveRow.update(micState: .listening, taskState: .idle, partialSpeech: nil, liveCue: .reconnecting)
+        check(
+            placeholder(liveRow) == L10n.t("pill.placeholder.reconnecting")
+                && micValue(liveRow) == L10n.t("pill.mic.a11y_reconnecting"),
+            "Reconnecting cue shows its own hint and VoiceOver value"
+        )
+        liveRow.update(micState: .off, taskState: .idle, partialSpeech: nil, liveCue: .reconnecting)
+        check(
+            placeholder(liveRow) == L10n.t("pill.placeholder.idle")
+                && micValue(liveRow) == L10n.t("pill.mic.a11y_off"),
+            "A live cue never survives the microphone closing"
+        )
+        liveRow.update(micState: .listening, taskState: .thinking(step: L10n.t("card.status.sending")), partialSpeech: nil)
+        check(
+            !liveRow.stopButton.isHidden && placeholder(liveRow) == L10n.t("pill.placeholder.steer")
+                && micValue(liveRow) == L10n.t("pill.mic.a11y_listening"),
+            "Working after an admitted transcript shows Stop, the steer hint and a truthful listening mic"
+        )
+        // Every code main can send must resolve to a real sentence: a missing key renders its own name.
+        // The card truncates at three body lines, and `computeHeight` clamps to that cap, so it
+        // cannot tell "fits" from "cut off". Measure the unclamped wrap independently instead.
+        let cardBodyFont = NSFont.systemFont(ofSize: 14, weight: .regular)
+        let cardLineHeight = NSLayoutManager().defaultLineHeight(for: cardBodyFont)
+        func unclampedCardLines(_ text: String) -> Int {
+            let rect = (text as NSString).boundingRect(
+                with: NSSize(
+                    width: 352 - ResponseCardContentView.horizontalInset * 2,
+                    height: .greatestFiniteMagnitude
+                ),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: [.font: cardBodyFont]
+            )
+            return Int((rect.height / cardLineHeight).rounded())
+        }
+        for code in VoiceLockHUDCopy.endedCodes + ["some_future_code"] {
+            let key = VoiceLockHUDCopy.endedKey(forCode: code)
+            let text = L10n.t(key)
+            let lines = unclampedCardLines(text)
+            check(text != key && !text.isEmpty, "Ended code '\(code)' resolves to localized copy (\(key))")
+            check(lines <= 3, "Ended copy for '\(code)' wraps to \(lines) line(s), within the card's 3-line cap")
+        }
+        for code in ["approval_pending", "admission_failed"] {
+            let key = VoiceLockHUDCopy.refusedKey(forCode: code)
+            let text = L10n.t(key)
+            check(text != key && unclampedCardLines(text) <= 3, "Refused code '\(code)' resolves to localized copy within 3 lines (\(key))")
+        }
+
         return failures.isEmpty
     }
 
     private final class HeadlessQueueBox: @unchecked Sendable {
         private let lock = NSLock()
         private var blocks: [@Sendable () -> Void] = []
+        var count: Int { lock.withLock { blocks.count } }
         func append(_ block: @escaping @Sendable () -> Void) {
             lock.withLock { blocks.append(block) }
         }
@@ -749,6 +1106,7 @@ public final class QASnapshotRenderer {
         partialSpeech: String?,
         draft: String?,
         rtl: Bool = false,
+        liveCue: PillLiveCue? = nil,
         description: String
     ) throws -> RenderedArtifact {
         let canvasSize = NSSize(width: 432, height: 120)
@@ -765,7 +1123,7 @@ public final class QASnapshotRenderer {
             if let draft {
                 row.inputField.stringValue = draft
             }
-            row.update(micState: micState, taskState: taskState, partialSpeech: partialSpeech)
+            row.update(micState: micState, taskState: taskState, partialSpeech: partialSpeech, liveCue: liveCue)
             row.layoutSubtreeIfNeeded()
             cardBg.addSubview(row)
             container.addSubview(cardBg)
@@ -836,6 +1194,28 @@ public final class QASnapshotRenderer {
         )
     }
 
+    /// NSAlert lays out its native content without running a modal session or
+    /// ordering its window. This is the sheet content, not a simulated consent dialog.
+    private static func renderRepairConfirmation(
+        to dir: URL, appearance name: NSAppearance.Name, suffix: String
+    ) throws -> RenderedArtifact {
+        let alert = RepairConfirmation.makeAlert()
+        let appearance = NSAppearance(named: name)!
+        alert.window.appearance = appearance
+        alert.layout()
+        guard !alert.window.isVisible, let content = alert.window.contentView else {
+            throw NSError(domain: "QASnapshotRenderer", code: 3)
+        }
+        let size = content.bounds.size
+        // An unpresented sheet has no compositor behind its transparent text layers.
+        let png = try renderOffscreenView(size: size, scale: 2, appearance: appearance, background: .windowBackgroundColor) { content }
+        let filename = "onboarding-repair-confirm-\(suffix).png"
+        try png.write(to: dir.appendingPathComponent(filename), options: .atomic)
+        return RenderedArtifact(filename: filename, logicalWidth: Int(size.width), logicalHeight: Int(size.height),
+                                pixelWidth: Int(size.width) * 2, pixelHeight: Int(size.height) * 2,
+                                scale: 2, description: "Unpresented repair confirmation (\(suffix))")
+    }
+
     private static func renderOnboardingSnapshot(
         to dir: URL,
         filename: String,
@@ -845,6 +1225,7 @@ public final class QASnapshotRenderer {
         state: OnboardingStepDisplayState,
         showArrow: Bool,
         rtl: Bool = false,
+        repairPhase: AccessibilityRepair.Phase? = nil,
         description: String
     ) throws -> RenderedArtifact {
         let appearance = NSAppearance(named: name) ?? NSAppearance(named: .darkAqua)!
@@ -854,6 +1235,7 @@ public final class QASnapshotRenderer {
             content.userInterfaceLayoutDirection = .rightToLeft
             content.dragTile.userInterfaceLayoutDirection = .rightToLeft
         }
+        content.repairPhase = repairPhase
         let height = content.configure(step: step, state: state)
         content.frame = NSRect(x: 0, y: 0, width: 304, height: height)
 
@@ -1099,13 +1481,16 @@ public final class QASnapshotRenderer {
         private let mode: CursorMode
         private let label: String?
         private let progress: CGFloat
+        private let location: CursorLocation
         override var isFlipped: Bool { true }
 
-        init(frame: NSRect, title: String, mode: CursorMode, label: String?, progress: CGFloat) {
+        init(frame: NSRect, title: String, mode: CursorMode, label: String?, progress: CGFloat,
+             location: CursorLocation = .standard) {
             self.title = title
             self.mode = mode
             self.label = label
             self.progress = progress
+            self.location = location
             super.init(frame: frame)
             wantsLayer = false
             buildCursorSubviews()
@@ -1113,31 +1498,25 @@ public final class QASnapshotRenderer {
 
         required init?(coder: NSCoder) { fatalError() }
 
+        private func target(in screen: CGRect) -> CGPoint? {
+            switch location {
+            case .standard: return CGPoint(x: min(56, screen.width * 0.26), y: screen.height * 0.46)
+            case .position(let point): return point
+            }
+        }
+
         private func buildCursorSubviews() {
             let headerH: CGFloat = 26
-            let halfW = bounds.width / 2.0
-            let bodyH = bounds.height - headerH
-            let targetHotspotInHalf = CGPoint(x: min(56, halfW * 0.26), y: headerH + bodyH * 0.46)
-
-            // Dark half cursor
-            let darkCursor = AgentCursorView(frame: NSRect(
-                x: targetHotspotInHalf.x - AgentCursorView.hotspot.x,
-                y: targetHotspotInHalf.y - AgentCursorView.hotspot.y,
-                width: AgentCursorView.canvasSize.width,
-                height: AgentCursorView.canvasSize.height
-            ))
-            darkCursor.configure(mode: mode, label: label, animationProgress: progress)
-            addSubview(darkCursor)
-
-            // Light half cursor
-            let lightCursor = AgentCursorView(frame: NSRect(
-                x: halfW + targetHotspotInHalf.x - AgentCursorView.hotspot.x,
-                y: targetHotspotInHalf.y - AgentCursorView.hotspot.y,
-                width: AgentCursorView.canvasSize.width,
-                height: AgentCursorView.canvasSize.height
-            ))
-            lightCursor.configure(mode: mode, label: label, animationProgress: progress)
-            addSubview(lightCursor)
+            let screen = CGRect(x: 0, y: 0, width: bounds.width / 2, height: bounds.height - headerH)
+            let point = target(in: screen)
+            let anchor = point ?? CGPoint(x: screen.midX, y: screen.midY - 11)
+            for x in [0, screen.width] {
+                let cursor = AgentCursorView(frame: NSRect(origin: .zero, size: AgentCursorView.canvasSize))
+                cursor.configure(mode: mode, label: label, animationProgress: progress, at: point, in: screen)
+                cursor.setFrameOrigin(CGPoint(x: x + anchor.x - cursor.canvasHotspot.x,
+                                             y: headerH + anchor.y - cursor.canvasHotspot.y))
+                addSubview(cursor)
+            }
         }
 
         override func draw(_ dirtyRect: NSRect) {
@@ -1165,10 +1544,11 @@ public final class QASnapshotRenderer {
                 .draw(in: lightRect, angle: 135)
 
             // Subtle hotspot alignment crosshairs so visual QA can verify pixel-exact hotspot registration.
-            let targetHotspotX = min(56, halfW * 0.26)
-            let targetHotspotY = headerH + bodyH * 0.46
-            drawCrosshair(at: CGPoint(x: targetHotspotX, y: targetHotspotY), color: HUDPalette.hex(0xFFFFFF, alpha: 0.14))
-            drawCrosshair(at: CGPoint(x: halfW + targetHotspotX, y: targetHotspotY), color: HUDPalette.hex(0x0F172A, alpha: 0.14))
+            if let target = target(in: CGRect(origin: .zero, size: darkRect.size)) {
+                let y = headerH + target.y
+                drawCrosshair(at: CGPoint(x: target.x, y: y), color: HUDPalette.hex(0xFFFFFF, alpha: 0.14))
+                drawCrosshair(at: CGPoint(x: halfW + target.x, y: y), color: HUDPalette.hex(0x0F172A, alpha: 0.14))
+            }
 
             // Divider line between dark and light halves
             HUDPalette.hex(0x64748B, alpha: 0.35).setFill()

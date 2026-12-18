@@ -1,0 +1,35 @@
+{
+	"auditor": "i18n-auditor",
+	"model": "google/gemini",
+	"instance": "alert-visuals-audit-r2-ru-fbba674e",
+	"locale": "ru",
+	"namespace": "ui.teamBridge.alerts",
+	"date": "2026-12-18",
+	"base_head": "435db45b3b08ce9ef373558d76a32258580aa948",
+	"head": "4d3a4c6e8b85d557a9fbbcbad5080ff5ad3db3b8",
+	"prior_audit_instance": "alert-visuals-audit-r1-ru-fbba674e",
+	"status": "passed",
+	"sha256": {
+		"ru": "21ee275a24615a04f597d7d834214def34572cff25b70d3b2d7420617df4b908",
+		"en": "01f68f08382122d042345a1d4677f70a8590f080632cb4b79edabe5bd38e9c1b"
+	},
+	"context_sha256": "fee06fcd42b7bd85914932fe21a000508d379e445f9e873c976943479181b4a7",
+	"references": {
+		"repo": "local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary": "i18n/glossary.md",
+		"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+		"style_guide": "i18n/style-guides/ru.md",
+		"style_guide_sha256": "f20e1cafaf70578c17ce072c71725628808d228e4be5604329f8da30386f1fb5"
+	},
+	"scope": "Wave 2 independent delta verification of ru/ui.teamBridge.alerts.json (435db45b3b..4d3a4c6e8b): verified AV-RU-1 and AV-RU-2 fixes (Пред. -> Предупр.) on visual.threshold_short and visual.threshold_tag; all 61 other keys verified byte-identical to Wave 1.",
+	"audited_keys": [
+		"ui.teamBridge.alerts.visual.threshold_short",
+		"ui.teamBridge.alerts.visual.threshold_tag"
+	],
+	"checks": [
+		"Verified Wave 1 MAJOR fixes AV-RU-1 and AV-RU-2: warning arm updated to 'Предупр.' / 'Предупр. {value}', eliminating 'Предыдущее' ('Previous') ambiguity beside 'Текущее' ('Current') while fitting the 108px right gutter.",
+		"Verified all 61 other keys byte-identical to Wave 1, NFC normalization, zero bidi/Cc/Cf controls, sample IntlMessageFormat renders ('Крит. | Предупр. | Цель', 'Крит. 250K | Предупр. 250K | Цель 250K'), and passing generate/check-duplicates/context-parity/check-coverage/check-strings + 85/85 i18n unit tests."
+	],
+	"findings": []
+}

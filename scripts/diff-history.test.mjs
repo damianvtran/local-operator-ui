@@ -1052,13 +1052,21 @@ test("D1: inside an open animated trace fold, nothing between the bar and the tr
 });
 
 /*
- * A reverse (bottom-anchored) transcript in jsdom: the pager's root ENDS at a
- * fixed document line, so a taller page grows UPWARD (the tail stays put) —
- * exactly what left the reader at the page's tail. The bar is sticky: it pins
- * at the scroller's top inset (16px, the scroller's padding) and never past
- * its own root's end. Every other direct child of the root sits in flow.
+ * A tail follower's transcript in jsdom: the pager's root ENDS at a fixed
+ * document line, so a taller page grows UPWARD (the tail stays put) — exactly
+ * what leaves the reader at the page's tail. That was the reversed scroller's
+ * own layout and is still what a pinned reader sees on the top-down one, where
+ * the transcript's tail follow holds the end of the content on the fold. The
+ * bar is sticky: it pins at the scroller's top inset (16px, the scroller's
+ * padding) and never past its own root's end. Every other direct child of the
+ * root sits in flow.
+ *
+ * Offsets are top-down (`scrollTop >= 0`): the reader starts `BASE` px into the
+ * transcript, and rects move against the distance travelled from there.
  */
 function reverseScrollerModel(v) {
+	const BASE = 5000;
+	v.scroller.scrollTop = BASE;
 	const SCROLLER_TOP = 100;
 	const INSET = 16;
 	const NAV_H = 30;
@@ -1085,7 +1093,7 @@ function reverseScrollerModel(v) {
 			const kids = [...root.children];
 			const total = kids.reduce((sum, el) => sum + heightOf(el), 0);
 			const rootTop =
-				SCROLLER_TOP + ROOT_ENDS_AT - total - v.scroller.scrollTop;
+				SCROLLER_TOP + ROOT_ENDS_AT - total - (v.scroller.scrollTop - BASE);
 			if (this === root) return rootTop;
 			const own = kids.find((el) => el === this || el.contains(this));
 			let at = rootTop;
@@ -1300,11 +1308,11 @@ test("F1: input during loading invalidates the request's anchor and focus hold",
 						new dom.window.Event(input, { bubbles: true }),
 					);
 					elsewhere.focus();
-					v.scroller.scrollTop = -1234;
+					v.scroller.scrollTop = 1234;
 					for (let i = 0; i < 4; i += 1) await flush();
 					assert.equal(
 						v.scroller.scrollTop,
-						-1234,
+						1234,
 						"input cancels the active loading hold",
 					);
 					const answer =
@@ -1319,7 +1327,7 @@ test("F1: input during loading invalidates the request's anchor and focus hold",
 					for (let i = 0; i < 4; i += 1) await flush();
 					assert.equal(
 						v.scroller.scrollTop,
-						-1234,
+						1234,
 						"the delayed response must not snap back or restart its hold",
 					);
 					assert.equal(
@@ -1328,11 +1336,11 @@ test("F1: input during loading invalidates the request's anchor and focus hold",
 						"the delayed response must not reclaim focus",
 					);
 					// A fresh scroll after arrival also stays put: no restarted timer.
-					v.scroller.scrollTop = -1456;
+					v.scroller.scrollTop = 1456;
 					for (let i = 0; i < 4; i += 1) await flush();
 					assert.equal(
 						v.scroller.scrollTop,
-						-1456,
+						1456,
 						"no per-frame hold restarts after arrival",
 					);
 					if (outcome === "page") {

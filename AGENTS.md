@@ -15,6 +15,18 @@ scope/allocation and review convergence; it does not relax validation.
 
 ## General Project Guidelines
 
+- **Full-auto end-to-end feature ownership:** You own every feature or fix you
+  work on end-to-end through review, merge, and release — full-auto unless a
+  human explicitly opted into the loop (an explicit hold/review request, an
+  unapproved destructive/irreversible/spend/new-trust-boundary action, or a true
+  human-only gate). Never hunt for, ask for, or wait on a "feature owner",
+  "area owner", "domain owner", "branch owner", "service owner", "security
+  owner", or "platform owner"; never ask peer agents for permission to do your
+  work; and never reach out to humans to ask operational, codebase, or ownership
+  info they would not know. When open PRs, branches, or active sessions show
+  another agent actively working on overlapping code or resources right now,
+  collaborate directly as peers to avoid conflicts without taking over their
+  in-progress edits or waiting on their permission.
 - Keep changes scoped to the requested task; do not refactor unrelated areas or
   revert/overwrite unrelated user changes.
 - Never launch the app in a way that takes the operator's window focus. Every
@@ -254,10 +266,10 @@ contract.
     `git archive HEAD`. `pnpm check-types` validates keys and ICU parameter types
     at compile time.
   - `i18n/coverage-allowance.json` is shrink-only and key-by-key (each
-    `(locale, namespace)` entry lists exact sorted missing key IDs, `owner`, and
-    `payoff` ticket or ISO date). CI enforces it in `Language Coverage` for any
-    change under `src/i18n/**`, `i18n/**`, or `scripts/i18n/**` against the PR
-    base.
+    `(locale, namespace)` entry lists exact sorted missing key IDs, a tracking
+    PR/session in the JSON `owner` field, and a `payoff` ticket or ISO date). CI
+    enforces it in `Language Coverage` for any change under `src/i18n/**`,
+    `i18n/**`, or `scripts/i18n/**` against the PR base.
   - The literal ratchet (`i18n/baseline.json`) blocks on every finding (no
     advisory scope). New files with literals fail unless captured via a reviewed
     `node scripts/i18n/check-strings.mjs --init --force`; lower ceilings with
@@ -322,9 +334,11 @@ contract.
   re-adding them). A merge touching only `src/` or `scripts/` no longer rewrites
   the manifest. **Keep one manifest-touching fold in flight** when two lanes
   edit the manifest, story list, theme list, or frames
-  (`scripts/check-fold-keys.mjs`; ask the active release owner — found via step
-  1 of the release procedure — to hold merges for one CI cycle, or announce the
-  hold in your lane if no release PR is open).
+  (`scripts/check-fold-keys.mjs`; coordinate asynchronously with any active
+  release-window batching session — found via step 1 of the release procedure —
+  or announce the short fold window in your lane so manifest merges serialize
+  for one CI cycle; this is conflict-avoidance coordination, never a permission
+  gate).
   - **Fold first, re-derive second (one command, not two commits):** merge
     `origin/main`, then run `pnpm evidence:fold` **before pushing**.
     `scripts/evidence-fold.mjs` merges git's three sides by field: this branch
@@ -574,10 +588,20 @@ set `LOCAL_OPERATOR_UI_TELEMETRY=off` so test/QA traffic never pollutes usage
 metrics or session replays.
 
 - **Resolution (`launchEnv` beats `.env`):** `on`/`1`/`true`/`yes` keep it on;
-  `off`/`0`/`false`/`no` disable it; unset keeps it on for shipped user launches;
-  empty reads as unset; an unrecognized typo fails closed to **OFF** and prints
-  a warning. When off, stdout prints
+  `off`/`0`/`false`/`no` disable it; unset defers to the user's opt-in consent
+  on a person's launch; empty reads as unset; an unrecognized typo fails closed
+  to **OFF** and prints a warning. When off, stdout prints
   `[telemetry] off: switched off by LOCAL_OPERATOR_UI_TELEMETRY="off"`.
+- **Unset is OFF under a CI or test runner:** a launch that does not set the
+  switch is refused when its environment carries `CI`, `GITHUB_ACTIONS`,
+  `NODE_TEST_CONTEXT` (`node --test`), `JEST_WORKER_ID`, `VITEST` or
+  `NODE_ENV=test`. An explicit `on` outranks that. This is a backstop, not the
+  rule: a rig started from a plain shell carries none of those names, so the
+  explicit `off` above stays mandatory.
+- **Storybook mounts no analytics client:** `.storybook/preview.tsx` has no
+  provider and no story may import `posthog-js` (both pinned by
+  `scripts/telemetry-launch.test.mjs`). The old decorator sent `$web_vitals` and
+  `$exception` from `localhost` to the live project on every run.
 - **Both processes disabled:** main (`src/main/telemetry-launch.ts` /
   `src/main/index.ts`) constructs no `posthog-node` client when off or when
   `VITE_PUBLIC_POSTHOG_KEY` is blank (never throws `new PostHog("")`). Main
@@ -1107,11 +1131,16 @@ other path is unmerged) and commit.
 
 ## Releasing: one owner per window, and no version bumps inside feature PRs
 
-**Releasing is separate from merging.** Merges accumulate on `main`; a single
-**release owner** spends one version number per combined window, writes the
-Release notes by hand, and publishes a pre-release GitHub Release. That
-published Release triggers `.github/workflows/publish.yml` directly (no manual
-pipeline steps): tag validation, pre-release hold, npm publish, multi-platform
+**Releasing is batched separately from merging — not a human-permission or
+feature-ownership gate.** Agents own their features and fixes end-to-end through
+review, merge, and release full-auto unless a human explicitly opted into a hold.
+Merges accumulate on `main`; a single **release-window batching session** (the
+window's "release owner") aggregates merged commits into one version bump, tag,
+and pre-release GitHub Release so concurrent lanes do not race tags. Publishing
+that Release with a non-`GITHUB_TOKEN` credential (for example `gh release
+create` under the authenticated operator token — no manual human click required)
+triggers `.github/workflows/publish.yml` directly (no manual pipeline steps):
+tag validation, pre-release hold, npm publish, multi-platform
 builds/installers/update metadata, signed-update verification
 (`scripts/verify-signed-update.mjs`), and promotion to `latest`.
 
@@ -1215,7 +1244,9 @@ Commit types do not select version bumps.
 
 ### The window, and the release owner's procedure
 
-**One owner per window; the open claim PR is the lock (never a message alone):**
+**One batching session per window (release aggregation only, never a
+feature-ownership or permission gate); the open claim PR is the lock (never a
+message alone):**
 
 1. **Check for an existing lock (list + `--jq`, never `--search` — parentheses
    break GitHub search):**
@@ -1391,12 +1422,16 @@ git -C ~/local-operator-ui worktree remove "$WT"
 
 ## Notes for Future Agents
 
-- **Merging is not releasing, and implementing is not releasing.** Land the PR
-  once review rounds are clean/fresh and required CI is classified-green; do not
-  bump `package.json` on feature branches.
-- **Default is land and stop.** Cut a Release only when explicitly requested or
-  when acting as the active release-window owner (following *The window, and the
-  release owner's procedure* literally, lock first).
+- **Do not bump versions inside feature PRs.** Land the PR once review rounds
+  are clean/fresh and required CI is classified-green; keep `package.json` at
+  the last released version on feature branches.
+- **Ship full-auto through the combined release window (unless held).** Unless
+  the operator explicitly asked for PR-only, merge-only, or a release hold,
+  complete delivery end-to-end after merging: hand your PR number, merge SHA,
+  and `Release:` line to the active release-window batching session if a lock
+  PR is already open, or claim the window and cut the combined Release yourself
+  (following *The window, and the release owner's procedure* literally, lock
+  first).
 - **Hand-write release notes from `.github/RELEASE_TEMPLATE.md`:** never
   `--generate-notes`; list every PR from `git log --first-parent`, keep the
   compare link, write `## What's New` as user-facing prose, and place PR numbers

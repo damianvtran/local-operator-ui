@@ -5,6 +5,7 @@ import { useLayoutEffect, useState } from "react";
 import type { Message } from "../chat/types/message";
 import "../chat/components/story-electron-shim";
 import { useVoiceSwitchStore } from "./use-voice-switch";
+import { useVoiceOutputStore } from "./voice-output-store";
 import { useVoiceStore } from "./voice-store";
 
 /*
@@ -43,6 +44,9 @@ const SPOKEN =
 	"record is in context before the first action. It is also re-read after a " +
 	"reset. That's where I'll stop, the rest is on screen.";
 
+const SUMMARY =
+	"Use SessionStart: it runs at the start and after every memory reset, so the record is back before the first action.";
+
 /* And `full_text`: the same reply, never cut, one row or bullet per line. */
 const FULL = [
 	"Here is how the two hook types compare.",
@@ -67,7 +71,7 @@ const FULL = [
 const SERVER_FULL =
 	"Here is how the two hook types compare.\n\nName \u00b7 Qty \u00b7 Note\nPreToolUse \u00b7 2 \u00b7 Before an action\nSessionStart \u00b7 1 \u00b7 At the start or after a memory reset\n\nTwo things to know:\n\n- The record is in context before the first action.\n- It is also re-read after a reset.\n  * even in a nested list\n\n(code block omitted)\n\nNothing else changes: the rest of the session runs as before, and the notes stay in the transcript for the next person to read.";
 
-type Scenario = "working" | "cut" | "server";
+type Scenario = "working" | "cut" | "server" | "five";
 
 function seed(scenario: Scenario) {
 	const store = useVoiceStore.getState();
@@ -85,6 +89,31 @@ function seed(scenario: Scenario) {
 		"Hey, so I'm not sure I understand. What is the difference between the two hooks, and does a memory reset skip either of them?",
 		t0,
 	);
+	if (scenario === "five") {
+		/*
+		 * FIVE HISTORY ROWS (the panel's whole bound): a summary row, two reply
+		 * rows (each with its Replay), a dropped queue row ("Not played", shown by
+		 * the block) and one still waiting in the run - so a designer can see the
+		 * Replay on every Voice row and the queue labels.
+		 */
+		for (let i = 0; i < 5; i += 1) {
+			store.noteTake(
+				SESSION,
+				`Question ${i + 1} about the hooks.`,
+				t0 + i * 60_000,
+			);
+			store.setLastSpoken({
+				sessionId: SESSION,
+				text: i === 2 ? SUMMARY : SPOKEN,
+				fullText: i === 2 ? undefined : FULL,
+				truncated: i !== 2,
+				messageId: `m-${i + 1}`,
+				source: i === 2 ? "summary" : "reply",
+				at: t0 + i * 60_000 + 20_000,
+			});
+		}
+		return;
+	}
 	store.setLastSpoken({
 		sessionId: SESSION,
 		text: SPOKEN,
@@ -104,14 +133,38 @@ function seed(scenario: Scenario) {
 	}
 }
 
+/* The pace row the daemon would hold, for the stories that open the controls. */
+const PACE_ROW = {
+	key: "speech.voice.pace",
+	section: "speech",
+	label: "Pace",
+	kind: "float",
+	help: "",
+	value: 1.25,
+	default: 1,
+	is_default: false,
+	minimum: 0.5,
+	maximum: 2,
+	members: [],
+	choices: [],
+	empty_unsets: false,
+	redacted: false,
+};
+
 function VoiceBand({
 	width,
 	scenario,
 	history,
+	pace = false,
+	volume = 100,
 }: {
 	width: number;
 	scenario: Scenario;
 	history: boolean;
+	/** Answer the speech surface and the pace row, so the controls show speed. */
+	pace?: boolean;
+	/** The person's saved voice level; 0 shows the silent cue on the trigger. */
+	volume?: number;
 }) {
 	const [ready, setReady] = useState(false);
 	useLayoutEffect(() => {
@@ -128,16 +181,26 @@ function VoiceBand({
 					? {
 							status: 200,
 							body: {
-								result: { desktop_available: true, features: { voice: 2 } },
+								result: {
+									desktop_available: true,
+									features: { voice: 2, ...(pace ? { tts: 1 } : {}) },
+								},
 							},
 						}
-					: { status: 200, body: { result: {} } }) as never;
+					: pace && request?.op === "settings.list"
+						? {
+								status: 200,
+								body: { result: { settings: [PACE_ROW] } },
+							}
+						: { status: 200, body: { result: {} } }) as never;
 		}
 		useVoiceSwitchStore.setState({ enabled: true });
+		useVoiceOutputStore.setState({ volume });
 		useVoiceStore.setState({ story: [], lastSpoken: null, lastTake: null });
 		seed(scenario);
 		setReady(true);
 		return () => {
+			useVoiceOutputStore.setState({ volume: 100 });
 			if (window.api?.desktop && previous)
 				window.api.desktop.request = previous;
 			useVoiceStore.setState({
@@ -150,7 +213,7 @@ function VoiceBand({
 			});
 			useVoiceSwitchStore.setState({ enabled: false });
 		};
-	}, [scenario]);
+	}, [scenario, pace, volume]);
 	return (
 		<div className="flex items-start bg-canvas p-6" data-story-ready={ready}>
 			<div className="@container/chatcol min-w-0" style={{ width }}>
@@ -273,6 +336,71 @@ async function expectServerShapeLines(canvasElement: HTMLElement) {
 	).toBeGreaterThanOrEqual(4);
 }
 
+/*
+ * THE SPEED AND VOLUME CONTROLS BESIDE SILENCE. The trigger must sit inside the
+ * band at both widths (it joins Pause, Silence and History, the set that once
+ * outgrew the narrow band), and pressing it opens a panel that holds the saved
+ * speed, the volume and the two footer buttons.
+ */
+async function expectControlsOpen(canvasElement: HTMLElement) {
+	await expectBandInsideCard(canvasElement, false);
+	const band = canvasElement.querySelector("[data-voice-band]");
+	const trigger = canvasElement.querySelector<HTMLButtonElement>(
+		"[data-voice-controls]",
+	);
+	if (!band || !trigger) throw new Error("the controls trigger is missing");
+	await expect(trigger.getBoundingClientRect().right).toBeLessThanOrEqual(
+		band.getBoundingClientRect().right,
+	);
+	const toggle = canvasElement.querySelector("[data-voice-history-toggle]");
+	await expect(toggle?.getBoundingClientRect().right).toBeLessThanOrEqual(
+		band.getBoundingClientRect().right,
+	);
+	if (trigger.getAttribute("aria-expanded") !== "true") trigger.click();
+	await waitFor(() => {
+		const panel = document.querySelector("[data-voice-speed]");
+		if (!panel) throw new Error("the controls panel is not open");
+		const checked = panel.querySelector<HTMLInputElement>(
+			"input[type=radio]:checked",
+		);
+		if (checked?.value !== "1.25") throw new Error("1.25 is not selected");
+		if (!document.querySelector("[data-voice-volume] input[type=range]"))
+			throw new Error("the volume slider is missing");
+	});
+}
+
+export const ControlsClosed: Story = {
+	render: () => (
+		<VoiceBand width={900} scenario="working" history={false} pace />
+	),
+	play: ({ canvasElement }) => expectBandInsideCard(canvasElement, false),
+};
+export const ControlsOpen: Story = {
+	render: () => (
+		<VoiceBand width={900} scenario="working" history={false} pace />
+	),
+	play: ({ canvasElement }) => expectControlsOpen(canvasElement),
+};
+/** Volume 0: the trigger carries the muted icon and names it. */
+export const ControlsSilent: Story = {
+	render: () => (
+		<VoiceBand width={900} scenario="working" history={false} pace volume={0} />
+	),
+	play: ({ canvasElement }) => expectBandInsideCard(canvasElement, false),
+};
+export const ControlsSilentOpen: Story = {
+	render: () => (
+		<VoiceBand width={900} scenario="working" history={false} pace volume={0} />
+	),
+	play: ({ canvasElement }) => expectControlsOpen(canvasElement),
+};
+export const NarrowControlsOpen: Story = {
+	render: () => (
+		<VoiceBand width={393} scenario="working" history={false} pace />
+	),
+	play: ({ canvasElement }) => expectControlsOpen(canvasElement),
+};
+
 export const Closed: Story = {
 	render: () => <VoiceBand width={900} scenario="working" history={false} />,
 	play: ({ canvasElement }) => expectBandInsideCard(canvasElement, false),
@@ -305,4 +433,12 @@ export const ServerShapeHistoryOpen: Story = {
 export const NarrowServerShapeHistoryOpen: Story = {
 	render: () => <VoiceBand width={393} scenario="server" history />,
 	play: ({ canvasElement }) => expectServerShapeLines(canvasElement),
+};
+/** Five rows (the panel's bound): Replay on every Voice row, summary or reply. */
+export const FiveRowHistoryOpen: Story = {
+	render: () => <VoiceBand width={900} scenario="five" history />,
+};
+/** The same five rows at the narrow dock. */
+export const NarrowFiveRowHistoryOpen: Story = {
+	render: () => <VoiceBand width={393} scenario="five" history />,
 };

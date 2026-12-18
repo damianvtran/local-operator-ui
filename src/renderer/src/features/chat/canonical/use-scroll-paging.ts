@@ -1,4 +1,8 @@
-import { registerScrollerWriteSink } from "@shared/hooks/scroll-to-tail";
+import {
+	pinScrollerToTail,
+	registerScrollerWriteSink,
+	releaseTailPin,
+} from "@shared/hooks/scroll-to-tail";
 import {
 	type RefObject,
 	useCallback,
@@ -31,7 +35,10 @@ import {
 	slotClaimsLoad,
 } from "./scroll-paging";
 import { layoutTransactionDrift } from "./transcript-dom-window";
-import { createScrollLayoutCoordinator } from "./transcript-scroll-layout";
+import {
+	type AnchorFilter,
+	createScrollLayoutCoordinator,
+} from "./transcript-scroll-layout";
 
 /**
  * The DOM half of scroll-driven history paging: read real input, ask
@@ -40,8 +47,8 @@ import { createScrollLayoutCoordinator } from "./transcript-scroll-layout";
  *
  * Everything that decides is in the pure module. What lives here is the part
  * that cannot be decided in the abstract — which browser events are a reader
- * and which are the layout, how a `column-reverse` scroller reports its
- * distance to the top, and when a mutation has finished settling. Keeping the
+ * and which are the layout, how the top-down scroller reports its distance to
+ * the top and to the tail, and when a mutation has finished settling. Keeping the
  * split at that line is what makes the policy testable: the state machine has a
  * node:test suite, and this file has no branches of its own worth arguing
  * about.
@@ -78,13 +85,16 @@ import { createScrollLayoutCoordinator } from "./transcript-scroll-layout";
  * on every extent change until the content stops moving, so the correction
  * lands in the same frame as the growth that caused it.
  *
- * In this scroller the browser does most of that work already —
- * `column-reverse` plus `overflow-anchor: auto` pins content to the bottom
- * origin, and the measured drift on the ordinary prepend path is 0. The hold is
- * the guard for the paths where it is not: a row whose height changes after
- * mount (an image, a code block deciding it needs a scrollbar), and the first
- * growth that makes an unscrollable scroller scrollable, where the browser
- * re-clamps the offset itself.
+ * In this scroller the browser does most of that work already — it is an
+ * ordinary top-down `flex-col` box with `overflow-anchor: auto`, so Blink moves
+ * `scrollTop` with content that lands above the reader, atomically with layout,
+ * and the hook writes nothing while they travel. (The scroller used to be
+ * `column-reverse`; Chromium 136 re-derives that box's scroll origin on the
+ * compositor as the extent changes, which is the bump a reader scrolling up
+ * through arriving content felt.) The hold is the guard for the paths the
+ * browser does not cover: the history wall, where anchoring is suppressed at
+ * `scrollTop` 0; a settled reader whose row moves without the extent changing;
+ * and the first growth that makes an unscrollable scroller scrollable.
  */
 
 /**
@@ -140,26 +150,31 @@ function measureRow(row: HTMLElement) {
 	} as const;
 }
 
-type ScrollPosition = { fromTail: number; range: number };
+const scrollRange = (
+	el: Pick<HTMLElement, "scrollHeight" | "clientHeight">,
+): number => Math.max(0, el.scrollHeight - el.clientHeight);
+
+const distanceFromTop = (el: Pick<HTMLElement, "scrollTop">): number =>
+	Math.max(0, el.scrollTop);
+
+const distanceFromTail = (
+	el: Pick<HTMLElement, "scrollTop" | "scrollHeight" | "clientHeight">,
+): number => Math.max(0, scrollRange(el) - el.scrollTop);
+
+type ScrollPosition = { fromTop: number; range: number };
 
 // Only a held reader can claim layout motion. Shrink must make the previous
 // position impossible AND leave us at the new limit. Even one pixel back
-// inside the range belongs to the reader. Growth can re-pin a history wall
-// much later than its reveal; only the range (not scrollTop) is rounded.
-function rangeShift(previous: ScrollPosition, range: number, fromTail: number) {
+// inside the range belongs to the reader. Away from the top wall, Blink's
+// `overflow-anchor: auto` shifts `scrollTop` by `+growth` on prepend.
+function rangeShift(previous: ScrollPosition, range: number, fromTop: number) {
 	const growth = range - previous.range;
-	if (growth < 0 && previous.fromTail > range && fromTail === range)
+	if (growth < 0 && previous.fromTop > range && fromTop === range)
 		return "clamp";
-	if (!growth || Math.abs(growth - (fromTail - previous.fromTail)) > 1)
+	if (!growth || Math.abs(growth - (fromTop - previous.fromTop)) > 1)
 		return null;
-	if (
-		growth > 0 &&
-		Math.abs(previous.range - previous.fromTail) <= HARD_TOP_PX &&
-		Math.abs(range - fromTail) <= HARD_TOP_PX
-	)
-		return "wall";
 	// Matching deltas alone are ambiguous. Only the same row at the same
-	// screen position can confirm a translation away from the history wall.
+	// screen position can confirm an overflow-anchor translation.
 	return "translation";
 }
 
@@ -178,10 +193,16 @@ const DRAG_TAIL_MS = 120;
 const COMMIT_WAIT_FRAMES = 8;
 
 export type ScrollPagingOptions = {
-	/** The scroll container (`column-reverse`). */
+	/** The scroll container (normal top-down `flex-col`). */
 	containerRef: RefObject<HTMLDivElement>;
 	/** The host's existing Jump to latest command, if this pane has one. */
 	onJumpToLatest?: () => void;
+	/**
+	 * Whether a fresh mount or view switch opens pinned to the live tail.
+	 * Defaults to `true`; pass `false` when restoring a scrolled-up reading
+	 * position (`restoredScroll?.pinned === false`).
+	 */
+	startPinned?: boolean;
 	/** The fixed history box, excluded from the one-screen threshold. */
 	startSlotRef?: RefObject<HTMLDivElement>;
 	/** False for a stale paint, navigation mismatch, or newly admitted send. */
@@ -307,7 +328,15 @@ export type ScrollPagingOptions = {
 	contentKey: string | number;
 };
 
+type DisclosureOwner = string | HTMLButtonElement;
+
 export type ScrollPagingHandle = {
+	/** Suspend before expansion; reclaim only after the matching close has laid out. */
+	disclosurePin: (
+		owner: DisclosureOwner,
+		open: boolean,
+		exiting?: Element | null,
+	) => void;
 	layout: import("./transcript-scroll-layout").ScrollLayoutCoordinator;
 	/** What the top slot should render. */
 	slotState: OlderHistoryState;
@@ -426,6 +455,7 @@ function interiorDeviceStep(before: number, target: number, scale: number) {
 export function useScrollPaging({
 	containerRef,
 	onJumpToLatest,
+	startPinned = true,
 	startSlotRef,
 	startMarkerEnabled = false,
 	cachedStartReserve = false,
@@ -588,11 +618,33 @@ export function useScrollPaging({
 	 * honest reading and leaves nothing pending.
 	 */
 	const ownWritePosition = useRef<number | null>(null);
+	// Authoritative tail-pinning state on the normal top-down `flex-col` axis.
+	// Single source of truth exposed via `layout.following()`.
+	const pinnedRef = useRef(startPinned);
+	const suspendedPin = useRef<{
+		owner: DisclosureOwner;
+		revision: number;
+		exit?: MutationObserver;
+	} | null>(null);
+	const clearSuspendedPin = useCallback(() => {
+		suspendedPin.current?.exit?.disconnect();
+		suspendedPin.current = null;
+	}, []);
+	// Last `scrollTop` and scroll range written or observed by this hook, so
+	// `ResizeObserver` and pre-paint effects detect an upward compositor scroll
+	// ahead of passive input delivery, and `onScroll` distinguishes genuine
+	// downward travel toward the tail from an `overflow-anchor` prepend shift.
+	const lastObservedTop = useRef(0);
+	const lastObservedRange = useRef(0);
+	// Last real reader scroll direction ("up" | "down" | null). Re-pinning on
+	// settle within `TAIL_EPS_PX` is allowed only after downward travel, never
+	// after an upward 1..24px departure from the tail.
+	const lastReaderDirection = useRef<"up" | "down" | null>(null);
 	const [atVisitedStart, setAtVisitedStart] = useState(false);
 	const visitedStart = useRef(false);
 	const visitEnabled = useRef(false);
 	const startVisit = useRef<{
-		fromTail: number;
+		fromTop: number;
 		clientHeight: number;
 		scrollHeight: number;
 		at: number;
@@ -618,13 +670,22 @@ export function useScrollPaging({
 	 */
 	const acknowledgeOwnWrite = useCallback(
 		(before: number, after: number) => {
+			lastObservedTop.current = after;
+			const currentEl = containerRef.current;
+			if (currentEl) lastObservedRange.current = scrollRange(currentEl);
 			if (after === before) return;
 			ownWritePosition.current = after;
+			if (travel.current.at !== 0) {
+				travel.current.fromTop = Math.max(
+					0,
+					travel.current.fromTop + (after - before),
+				);
+			}
 			const motion = nativeScroll.current;
 			if (motion) {
-				motion.fromTail = Math.abs(after);
+				motion.fromTop = Math.max(0, after);
 				const el = containerRef.current;
-				if (el) motion.range = el.scrollHeight - el.clientHeight;
+				if (el) motion.range = scrollRange(el);
 			}
 			const pending = startVisit.current;
 			// A correction can share its scroll event with native motion before
@@ -637,7 +698,7 @@ export function useScrollPaging({
 					pending.clientHeight = el.clientHeight;
 					pending.scrollHeight = el.scrollHeight;
 				}
-				pending.fromTail = Math.abs(after);
+				pending.fromTop = Math.max(0, after);
 				pending.moved = false;
 			}
 		},
@@ -651,12 +712,12 @@ export function useScrollPaging({
 	 * different numbers on different hardware and neither number says how far the
 	 * content actually moved. `at: 0` means "no input yet", which is what makes
 	 * the first input carry no travel — there is no previous sample to difference
-	 * it against, and inventing one (the reader's distance from the tail, say)
+	 * it against, and inventing one (the reader's distance from the top, say)
 	 * would report a flick's worth of travel for a reader who has only just put
 	 * their fingers on the pad.
 	 */
 	const travel = useRef({
-		fromTail: 0,
+		fromTop: 0,
 		at: 0,
 		extent: 0,
 		clamped: false,
@@ -678,28 +739,25 @@ export function useScrollPaging({
 		source: "key" | "wheel" | "touch" | "drag" | "scroll";
 		lastStepAt: number;
 		// Keys animate to a target. Free gestures can reverse between events.
+		// On the normal top-down axis, `-1` moves up (toward 0) and `+1` moves down (toward tail).
 		direction: 1 | -1 | 0;
-		fromTail: number;
+		fromTop: number;
 		range: number;
 		/** scrollend beat the virtual refill; no visible record to hold yet. */
 		awaitingLanding?: boolean;
 		/** Native travel already applied before an acknowledged layout write. */
 		pendingStep?: number;
-		/** A prepend can reach the compositor after all React layout effects. */
-		checkOrigin?: (delivered?: boolean) => void;
-		/** A corrected key can emit residual steps after its final scrollend. */
-		correctedOrigin?: boolean;
 	} | null>(null);
 	// Space, the scrollbar and ordinary scroll events can move a restored
 	// reader without a wheel pulse. Watch the offset, not a paging demand.
-	const watchOffset = useCallback((el: HTMLDivElement, fromTail: number) => {
+	const watchOffset = useCallback((el: HTMLDivElement, fromTop: number) => {
 		nativeScroll.current ??= {
 			source: "scroll",
 			phase: "idle",
 			direction: 0,
 			lastStepAt: performance.now(),
-			fromTail,
-			range: el.scrollHeight - el.clientHeight,
+			fromTop,
+			range: scrollRange(el),
 		};
 		return nativeScroll.current;
 	}, []);
@@ -721,7 +779,7 @@ export function useScrollPaging({
 	const observeStart = useCallback(
 		(
 			el: HTMLDivElement,
-			fromTail: number,
+			fromTop: number,
 			motion: "scroll" | "resize" | "layout",
 		) => {
 			const pending = startVisit.current;
@@ -734,7 +792,7 @@ export function useScrollPaging({
 			const reserve = slot?.offsetHeight ?? 0;
 			const canVisit =
 				clientHeight > 0 && reserve > 0 && overflow - reserve > 1;
-			const atTop = canVisit && overflow - fromTail <= 1;
+			const atTop = canVisit && fromTop <= 1;
 			if (!atTop) publishStart(false);
 			if (!pending) return;
 			const resized =
@@ -747,20 +805,21 @@ export function useScrollPaging({
 				if (pending.source === "gesture") startVisit.current = null;
 				else
 					Object.assign(pending, {
-						fromTail,
+						fromTop,
 						clientHeight,
 						scrollHeight,
 						moved: false,
 					});
 				return;
 			}
-			if (motion !== "scroll" || fromTail === pending.fromTail) return;
-			if (fromTail < pending.fromTail) {
-				if (pending.source === "drag") pending.fromTail = fromTail;
+			if (motion !== "scroll" || fromTop === pending.fromTop) return;
+			// Moving downward (away from the oldest row) increases `fromTop`.
+			if (fromTop > pending.fromTop) {
+				if (pending.source === "drag") pending.fromTop = fromTop;
 				else startVisit.current = null;
 				return;
 			}
-			pending.fromTail = fromTail;
+			pending.fromTop = fromTop;
 			if (!canVisit) return;
 			pending.moved = true;
 			pending.at = performance.now();
@@ -780,28 +839,43 @@ export function useScrollPaging({
 		[publishStart, startSlotRef],
 	);
 
+	// The backfill pump can run before the scroll event, just like a tail write.
+	// Distinguish a real departure from growth below a follower or a layout clamp.
+	const departedTail = useCallback(
+		(top: number, range: number) =>
+			top < lastObservedTop.current - 0.5 &&
+			top < range - 0.5 &&
+			range >= lastObservedRange.current - 0.5,
+		[],
+	);
+
 	/** The scroller's geometry, in the terms the policy is written in. */
 	const measure = useCallback((): PagingGeometry | null => {
 		const el = containerRef.current;
 		if (!el) return null;
-		const { scrollTop, scrollHeight, clientHeight } = el;
-		// `column-reverse`: the origin is the BOTTOM, so `scrollTop` runs from 0
-		// at the newest row to a negative bound at the oldest. Distance to the top
-		// of the content is what is left of the overflow after the reader's own
-		// displacement.
-		const fromTail = Math.abs(scrollTop);
+		const { scrollHeight, clientHeight } = el;
+		// Normal top-down `flex-col`: `scrollTop` runs from 0 at the oldest row
+		// to `overflowPx` at the live tail.
 		const overflowPx = Math.max(0, scrollHeight - clientHeight);
+		const fromTop = distanceFromTop(el);
+		const fromTail = distanceFromTail(el);
 		return {
-			distanceFromTopPx: Math.max(0, scrollHeight - clientHeight - fromTail),
+			distanceFromTopPx: fromTop,
 			clientHeight,
 			hiddenRows: live.current.hiddenRows,
 			hasMore: live.current.hasMore,
-			scrollable: scrollHeight - clientHeight > 1,
+			scrollable: overflowPx > 1,
 			underfilled:
 				clientHeight > 0 && overflowPx < backfillOverflowPx(clientHeight),
-			followingTail: fromTail <= TAIL_EPS_PX,
+			// The pin is the authority: a follower whose extent just grew is still
+			// following in the frame before the observer carries them. Inside the
+			// epsilon an unpinned reader is still "at the tail" for paging, which
+			// must not buy history for someone reading the newest rows.
+			followingTail:
+				fromTail <= TAIL_EPS_PX ||
+				(pinnedRef.current && !departedTail(fromTop, overflowPx)),
 		};
-	}, [containerRef]);
+	}, [containerRef, departedTail]);
 
 	/**
 	 * The row occupying the top of the viewport, by backend id, with its offset.
@@ -810,61 +884,66 @@ export function useScrollPaging({
 	 * to survive rows being inserted above it, which renumbers every index. The
 	 * rows already carry `data-record-id`, so nothing new is minted for this.
 	 */
-	const sampleAnchor = useCallback((): AnchorSample | null => {
-		const el = containerRef.current;
-		if (!el) return null;
-		const { top, bottom } = el.getBoundingClientRect();
-		const rows = el.querySelectorAll<HTMLElement>(
-			"[data-record-id], [data-lo-layout-anchor]",
-		);
-		let start = 0;
-		if (rows.length > 8) {
-			// Rows inside the normal-flow transcript column are vertically monotonic;
-			// binary search cuts `getBoundingClientRect` reads from O(N) to O(log N).
-			let lo = 0;
-			let hi = rows.length;
-			while (lo < hi) {
-				const mid = (lo + hi) >>> 1;
-				if (measureRow(rows[mid]).rect.bottom <= top) lo = mid + 1;
-				else hi = mid;
-			}
-			start = lo;
-		}
-		for (let i = start; i < rows.length; i += 1) {
-			const row = rows[i];
-			const { rect, point } = measureRow(row);
-			// The first row whose BOTTOM is still below the viewport top: the row
-			// the reader is actually looking at, including one scrolled halfway off.
-			// A large step can land entirely inside a spacer before the window's
-			// next frame. The first mounted row below it isn't the landing.
-			if (rect.top >= bottom) break;
-			if (rect.bottom > top) {
-				// The old slice can still cover the *bottom* of the viewport.
-				// If a spacer precedes that row and covers the top, wait for
-				// the real top record rather than leasing the half-visible slice.
-				if (rect.top > top && nativeScroll.current) {
-					const previous = row.closest(
-						"[data-lo-entry-key]",
-					)?.previousElementSibling;
-					if (
-						previous &&
-						!previous.hasAttribute("data-lo-entry-key") &&
-						previous.getBoundingClientRect().bottom > top
-					)
-						return null;
+	const sampleAnchor = useCallback(
+		(survives?: AnchorFilter): AnchorSample | null => {
+			const el = containerRef.current;
+			if (!el) return null;
+			const { top, bottom } = el.getBoundingClientRect();
+			const rows = el.querySelectorAll<HTMLElement>(
+				"[data-record-id], [data-lo-layout-anchor]",
+			);
+			let start = 0;
+			if (rows.length > 8) {
+				// Rows inside the normal-flow transcript column are vertically monotonic;
+				// binary search cuts `getBoundingClientRect` reads from O(N) to O(log N).
+				let lo = 0;
+				let hi = rows.length;
+				while (lo < hi) {
+					const mid = (lo + hi) >>> 1;
+					if (measureRow(rows[mid]).rect.bottom <= top) lo = mid + 1;
+					else hi = mid;
 				}
-				const id = row.dataset.recordId ?? row.dataset.loLayoutAnchor;
-				if (!id) continue;
-				return {
-					id,
-					point,
-					viewportOffset: rect.top - top,
-					extent: el.scrollHeight,
-				};
+				start = lo;
 			}
-		}
-		return null;
-	}, [containerRef]);
+			for (let i = start; i < rows.length; i += 1) {
+				const row = rows[i];
+				const { rect, point } = measureRow(row);
+				// The first row whose BOTTOM is still below the viewport top: the row
+				// the reader is actually looking at, including one scrolled halfway off.
+				// A large step can land entirely inside a spacer before the window's
+				// next frame. The first mounted row below it isn't the landing.
+				if (rect.top >= bottom) break;
+				if (rect.bottom > top) {
+					// The old slice can still cover the *bottom* of the viewport.
+					// If a spacer precedes that row and covers the top, wait for
+					// the real top record rather than leasing the half-visible slice.
+					if (rect.top > top && nativeScroll.current) {
+						const previous = row.closest(
+							"[data-lo-entry-key]",
+						)?.previousElementSibling;
+						if (
+							previous &&
+							!previous.hasAttribute("data-lo-entry-key") &&
+							previous.getBoundingClientRect().bottom > top
+						)
+							return null;
+					}
+					const id = row.dataset.recordId ?? row.dataset.loLayoutAnchor;
+					// A widened fold can replace both the slot and its header id.
+					// Stay inside the old viewport and take the next exposed row.
+					if (!id || (survives && !survives(id))) continue;
+					return {
+						id,
+						point,
+						viewportOffset: rect.top - top,
+						extent: el.scrollHeight,
+					};
+				}
+			}
+			return null;
+		},
+		[containerRef],
+	);
 
 	/**
 	 * Measure the SPECIFIC row being held, by id.
@@ -955,12 +1034,7 @@ export function useScrollPaging({
 	 */
 	const refreshReaderHold = useCallback(() => {
 		const motion = nativeScroll.current;
-		if (
-			motion?.source === "key" &&
-			motion.phase === "moving" &&
-			!motion.correctedOrigin
-		)
-			return;
+		if (motion?.source === "key" && motion.phase === "moving") return;
 		if (motion) motion.phase = "idle";
 		const el = containerRef.current;
 		if (!el || flying.current) return;
@@ -983,15 +1057,31 @@ export function useScrollPaging({
 			performance.now() <= anchor.current.until
 		)
 			return;
-		const fromTail = Math.abs(el.scrollTop);
-		if (fromTail <= TAIL_EPS_PX) {
+		const range = scrollRange(el);
+		const fromTail = distanceFromTail(el);
+		// Taking the pin re-bases the departure guard (`writeLayout`) on the
+		// geometry it was taken at: the observer does not track an unpinned
+		// reader, so the range it last saw can be arbitrarily old.
+		if (
+			range <= 1 ||
+			(fromTail <= TAIL_EPS_PX && lastReaderDirection.current === "down")
+		) {
+			pinnedRef.current = true;
+			lastObservedTop.current = el.scrollTop;
+			lastObservedRange.current = range;
+		}
+		if (range <= 1) {
+			anchor.current = { sample: null, until: 0, inputRevision: 0 };
+			return;
+		}
+		if (pinnedRef.current) {
 			anchor.current = { sample: null, until: 0, inputRevision: 0 };
 			return;
 		}
 		const sample = sampleAnchor();
 		if (motion) motion.awaitingLanding = !sample;
 		if (!sample) return;
-		watchOffset(el, fromTail);
+		watchOffset(el, distanceFromTop(el));
 		anchor.current = {
 			sample,
 			until: Number.POSITIVE_INFINITY,
@@ -1005,15 +1095,11 @@ export function useScrollPaging({
 		const motion = nativeScroll.current;
 		const el = containerRef.current;
 		if (!motion || !el) return false;
-		const fromTail = Math.abs(el.scrollTop);
-		if (fromTail === motion.fromTail) return false;
+		const fromTop = distanceFromTop(el);
+		if (fromTop === motion.fromTop) return false;
 		if (!anchor.current.sample || motion.pendingStep) return true;
-		const shift = rangeShift(
-			motion,
-			el.scrollHeight - el.clientHeight,
-			fromTail,
-		);
-		return shift !== "clamp" && shift !== "wall";
+		const shift = rangeShift(motion, scrollRange(el), fromTop);
+		return shift !== "clamp";
 	}, [containerRef]);
 
 	const navigating = useRef(false);
@@ -1027,14 +1113,58 @@ export function useScrollPaging({
 			const el = containerRef.current;
 			if (!el) return;
 			const before = el.scrollTop;
-			// Even assigning the current value can cancel a native departure.
-			if (drift === "tail" && before === 0) return;
-			const target = drift === "tail" ? 0 : before + drift;
-			// Only a positive step short of the zero tail rules out a wall clamp.
+			const range = scrollRange(el);
+			if (drift === "tail") {
+				/*
+				 * THE DEPARTURE RACE, guarded at the one place a tail write is made so
+				 * no caller (the resize observer, the row-arrival snap, a layout
+				 * transaction) can forget it. The compositor can move the offset UP
+				 * before the passive `wheel`/`scroll` that would release the pin is
+				 * delivered; a tail write in that gap is the pull-back the reader
+				 * feels as the transcript fighting them. An offset below the last one
+				 * this hook wrote or observed, and short of the range, is that reader:
+				 * release the pin and write nothing.
+				 *
+				 * LAYOUT can lower the offset too, and only when the range got shorter:
+				 * a fold closing above a follower either clamps them onto the new
+				 * range (the second term) or, when the same frame also grew the tail
+				 * (a turn settling: its tools fold while its foot appears), leaves
+				 * them short of it by that growth after the browser re-anchors. A
+				 * reader's own step never shortens the range, so a shorter range is
+				 * read as layout and the follower is carried to the tail as usual.
+				 * Misreading the rare frame where both happen costs that reader one
+				 * step back; misreading the other way strands a follower above the
+				 * end of every turn.
+				 */
+				if (departedTail(before, range)) {
+					pinnedRef.current = false;
+					lastReaderDirection.current = "up";
+					lastObservedTop.current = before;
+					lastObservedRange.current = range;
+					return;
+				}
+				// Skip no-op tail writes (< 0.5px) so we never cancel a native departure
+				// or emit a spurious scroll event; still refresh `lastObservedTop` so a
+				// prior range-shrink clamp cannot fool the race guard above.
+				if (Math.abs(range - before) < 0.5) {
+					lastObservedTop.current = before;
+					lastObservedRange.current = range;
+					return;
+				}
+				el.scrollTop = range;
+				const after = el.scrollTop;
+				lastObservedTop.current = after;
+				lastObservedRange.current = range;
+				acknowledgeOwnWrite(before, after);
+				return;
+			}
+			const target = Math.max(0, Math.min(range, before + drift));
+			// Only an interior positive step short of either clamp rules out a wall clamp.
 			// Electron page zoom is in DPR; the transcript has no CSS zoom.
-			const numeric = transaction && drift !== "tail";
+			const numeric = transaction;
 			const step = target - before;
-			const small = numeric && target < 0 && step > 0 && step < 0.5;
+			const small =
+				numeric && target > 0 && target < range && step > 0 && step < 0.5;
 			const scale = small
 				? el.ownerDocument.defaultView?.devicePixelRatio
 				: undefined;
@@ -1049,11 +1179,14 @@ export function useScrollPaging({
 				known?.el === el &&
 				known.scale === scale &&
 				step <= known.step
-			)
+			) {
+				lastObservedTop.current = before;
 				return;
+			}
 
 			el.scrollTop = target;
 			const after = el.scrollTop;
+			lastObservedTop.current = after;
 			if (small) {
 				layoutNoop.current =
 					eligible && after === before ? { el, scale, step } : null;
@@ -1068,36 +1201,34 @@ export function useScrollPaging({
 			}
 			acknowledgeOwnWrite(before, after);
 		},
-		[containerRef, acknowledgeOwnWrite],
+		[containerRef, acknowledgeOwnWrite, departedTail],
 	);
 
 	/** Re-assert the held anchor. Cheap, and a no-op on a stable extent. */
 	const correctAnchor = useCallback(() => {
 		if (navigating.current || flying.current) return;
 		const motion = nativeScroll.current;
-		// A commit or resize can see the compositor's new origin before scroll,
-		// even while the wheel step to the old wall has no settled hold yet.
-		motion?.checkOrigin?.();
 		const held = anchor.current.sample;
 		const el = containerRef.current;
 		if (!held || !el) return;
-		const fromTail = Math.abs(el.scrollTop);
-		const changed = motion !== null && fromTail !== motion.fromTail;
-		const shift =
-			changed &&
-			rangeShift(motion, el.scrollHeight - el.clientHeight, fromTail);
-		if (changed && (!shift || motion.pendingStep)) return;
 		/*
-		 * THE TAIL GATE. At the tail the reader is following, not holding: the
-		 * newest content must stay pinned, and a correction fired out there would
-		 * drag it while it is being written. The sample is dropped here too, so a
-		 * reader who scrolls back down re-enters the following state rather than
-		 * staying held at a position they left.
+		 * THE TAIL GATE. When pinned to the tail the reader is following, not
+		 * holding: newest content stays pinned via `ResizeObserver` / pre-paint
+		 * snap, and any leftover sample is dropped.
 		 */
-		if (fromTail <= TAIL_EPS_PX) {
+		if (pinnedRef.current) {
 			anchor.current = { sample: null, until: 0, inputRevision: 0 };
 			return;
 		}
+		// Never write `scrollTop` during active non-wall scrolling; Blink's
+		// `overflow-anchor: auto` handles prepends atomically in layout.
+		if (motion && motion.phase === "moving" && el.scrollTop > HARD_TOP_PX) {
+			return;
+		}
+		const fromTop = distanceFromTop(el);
+		const changed = motion !== null && fromTop !== motion.fromTop;
+		const shift = changed && rangeShift(motion, scrollRange(el), fromTop);
+		if (changed && (!shift || motion.pendingStep)) return;
 		const after = measureHeld(held.id, held.point);
 		if (
 			shift === "translation" &&
@@ -1107,8 +1238,8 @@ export function useScrollPaging({
 		// A range-only commit is a new baseline too: that growth can't also
 		// explain the next step. Reuse the row measurement and offset above.
 		if (motion && !motion.pendingStep && after) {
-			motion.range = after.extent - el.clientHeight;
-			motion.fromTail = fromTail;
+			motion.range = Math.max(0, after.extent - el.clientHeight);
+			motion.fromTop = fromTop;
 			if (after.viewportOffset === held.viewportOffset)
 				anchor.current.sample = after;
 		}
@@ -1122,24 +1253,8 @@ export function useScrollPaging({
 		}
 		const expired = performance.now() > anchor.current.until;
 		if (drift !== 0) {
-			/*
-			 * `+=`, and the sign is not the obvious one - it is inverted by
-			 * `column-reverse`.
-			 *
-			 * In a normal scroller, content that moved DOWN by `drift` is put back by
-			 * scrolling down, `scrollTop += drift`; the instinct is to write `-=` here
-			 * on the theory that the axis is reversed. Measured on the real scroller,
-			 * that instinct is wrong twice over and cancels out to the wrong answer:
-			 * making `scrollTop` MORE negative moves content DOWN (offset grows). So
-			 * a positive drift - the held row pushed down by rows mounting above it -
-			 * is undone by moving `scrollTop` toward zero, which is `+=`.
-			 *
-			 * Written as `-=`, every correction doubled the error it was meant to
-			 * remove: measured, a local widen displaced the held row by 6609px in a
-			 * single frame while the correction ran on every one of them. The
-			 * observation that settled it is in the evidence README (`scrollTop -100`
-			 * => offset +100) so the next reader does not have to re-derive it.
-			 */
+			// In normal top-down flow, a positive drift means content above pushed
+			// the held row downward; increasing `scrollTop` by `drift` restores it.
 			writeLayout(drift);
 		}
 		if (expired) {
@@ -1160,178 +1275,51 @@ export function useScrollPaging({
 		anchor.current.sample = { ...held, extent: el.scrollHeight };
 	}, [containerRef, measureHeld, refreshReaderHold, writeLayout]);
 
-	const followingLayout = useCallback(() => {
-		const region = containerRef.current;
-		return region !== null && region.scrollTop === 0;
-	}, [containerRef]);
+	const followingLayout = useCallback(() => pinnedRef.current, []);
 	const layout = useMemo(
 		() =>
 			createScrollLayoutCoordinator({
-				captureMutation: (prepend) => {
-					const motion = nativeScroll.current;
-					// Never defend a waypoint of a native key animation. Its only
-					// exception is a prepend that demonstrably replaced the origin.
+				captureMutation: (prepend, survives) => {
+					// Away from the hard top wall, Blink's `overflow-anchor: auto`
+					// handles history prepends and row mutations atomically with zero
+					// JS `scrollTop` writes. Compensate ONLY a prepend at the hard top
+					// wall (`scrollTop <= HARD_TOP_PX`), where Blink suppresses scroll
+					// anchoring.
 					if (
+						!prepend ||
+						pinnedRef.current ||
 						flying.current ||
-						navigating.current ||
-						(!prepend &&
-							(!motion ||
-								motion.source === "key" ||
-								// More wraps can land after the first correction rebased
-								// the offset but before scroll delivers the native step.
-								(motion.phase !== "moving" &&
-									!motion.pendingStep &&
-									!pendingTravel())))
+						navigating.current
 					)
 						return null;
 					const el = containerRef.current;
-					if (!el || el.scrollTop >= 0) return null;
-					const { scrollTop, clientHeight } = el;
-					const sample = sampleAnchor();
-					if (!sample || clientHeight <= 0) return null;
+					if (!el || el.scrollTop > HARD_TOP_PX || el.clientHeight <= 0)
+						return null;
+					const { clientHeight } = el;
+					const sample = sampleAnchor(survives);
+					if (!sample) return null;
 					const input = travel.current.revision;
-					const snapshot = {
+					return {
 						sample,
 						commit() {
 							if (
 								input !== travel.current.revision ||
-								motion !== nativeScroll.current ||
+								pinnedRef.current ||
 								flying.current ||
 								navigating.current ||
 								el !== containerRef.current ||
 								el.clientHeight !== clientHeight ||
-								el.scrollTop >= 0
+								el.scrollTop > HARD_TOP_PX
 							)
 								return;
 							const after = measureHeld(sample.id, sample.point);
 							if (!after) return;
-							const growth = after.extent - sample.extent;
 							const drift = after.viewportOffset - sample.viewportOffset;
-							const current = el.scrollTop;
-							let correction = drift;
-							if (prepend) {
-								if (growth <= 0) return;
-								const range = sample.extent - clientHeight;
-								// After the first page, another whole viewport can disappear
-								// without crossing the accumulated range. At the old wall the
-								// sampled offset already includes the final native step. Don't
-								// infer page size from a provisional spacer measurement.
-								const atOldWall = Math.abs(range + scrollTop) <= 1;
-								const activeKey =
-									motion?.source === "key" && motion.phase !== "idle";
-								if (current === scrollTop) {
-									if (!motion) return;
-									// A wall or an animating key can span several synchronous
-									// measurement commits. Else require the original hold and
-									// the exact extent that this prepend established.
-									const requireHold = !activeKey && !atOldWall;
-									if (
-										requireHold &&
-										(growth <= range ||
-											drift !== 0 ||
-											motion.pendingStep ||
-											motion.fromTail !== -scrollTop ||
-											anchor.current.sample?.id !== sample.id)
-									)
-										return;
-									motion.checkOrigin = (delivered) => {
-										if (
-											el.clientHeight !== clientHeight ||
-											(requireHold &&
-												(el.scrollHeight !== after.extent ||
-													motion.fromTail !== -scrollTop ||
-													anchor.current.sample?.id !== sample.id))
-										) {
-											motion.checkOrigin = undefined;
-											return;
-										}
-										const displacement = scrollTop - el.scrollTop;
-										// Delivery of the step already in the sample isn't a new
-										// offset. Final measurements can still move the wall.
-										if (!displacement) {
-											if (delivered && !atOldWall)
-												motion.checkOrigin = undefined;
-											return;
-										}
-										motion.checkOrigin = undefined;
-										// After commit, a short insertion and real travel into it
-										// are indistinguishable. Only reclaim a disjoint viewport.
-										// The key may have settled since this snapshot was armed.
-										if (
-											atOldWall &&
-											displacement < clientHeight &&
-											(motion.source !== "key" || motion.phase === "idle")
-										)
-											return;
-										if (!requireHold || Math.abs(displacement - growth) <= 1)
-											snapshot.commit();
-									};
-									return;
-								}
-								const displacement = scrollTop - current;
-								if (
-									after.point !== sample.point ||
-									Math.abs(drift - displacement) > 1
-								)
-									return;
-								if (
-									atOldWall &&
-									Math.abs(current + range + growth) <= 1 &&
-									Math.abs(displacement - growth) <= 1
-								) {
-									// Both limits and the same keyed point agree. Use the actual
-									// displacement, not the difference of two rounded heights.
-									correction = displacement;
-								} else {
-									// Away from a proven wall a key may have advanced again.
-									// Require an impossible trip across the old range and undo
-									// only the added range, never that real step.
-									if (
-										(atOldWall && !activeKey) ||
-										displacement <= range ||
-										current + growth > 0 ||
-										current + growth < -range
-									)
-										return;
-									correction = growth;
-								}
-							} else {
-								// This sample already includes the reader's latest step. At
-								// unchanged scrollTop only layout moved the keyed point. A
-								// recut above can outweigh a wrap below, or a send minimum
-								// can absorb both. Neither the sign nor the net range tells
-								// us the displacement. Yield to any newer native offset.
-								if (
-									current !== scrollTop ||
-									after.point !== sample.point ||
-									drift === 0
-								)
-									return;
-							}
-							// Credit a real step even when the browser coalesces its scroll
-							// event with this write. Never report the layout delta as input.
-							const nativeTop = prepend ? current + correction : scrollTop;
-							const step = motion ? -nativeTop - motion.fromTail : 0;
-							writeLayout(correction, !prepend);
-							if (prepend && motion?.source === "key")
-								motion.correctedOrigin = true;
-							if (!prepend) {
-								// A rounded-away layout write never rebased the offset. The
-								// next scroll still includes the step; don't count it twice.
-								const written = el.scrollTop;
-								if (written === current) return;
-								travel.current.fromTail += current - written;
-							}
-							if (motion && step !== 0) {
-								motion.pendingStep = (motion.pendingStep ?? 0) + step;
-								anchor.current.sample = null;
-								// The write rebased pendingTravel() before scroll dispatch.
-								// A retained disclosure must not restore the pre-step row.
-								layout.drop();
+							if (drift > 0.5) {
+								writeLayout(drift, false);
 							}
 						},
 					};
-					return snapshot;
 				},
 				held: () =>
 					anchor.current.inputRevision === travel.current.revision &&
@@ -1347,8 +1335,8 @@ export function useScrollPaging({
 					const el = containerRef.current;
 					return el !== null && el.ownerDocument.activeElement === el;
 				},
-				// The policy's 24px epsilon grants ownership; it is not permission
-				// to undo a reader's deliberate small scroll away from the tail.
+				// Strict tail-pinning state — never conflated with the 24px epsilon so
+				// a reader's deliberate small upward departure is never pulled back.
 				following: followingLayout,
 				write: (drift) => writeLayout(drift, true),
 				rebase: refreshReaderHold,
@@ -1359,33 +1347,29 @@ export function useScrollPaging({
 				onMissingAnchor: (id) =>
 					console.warn("Transcript layout lost its leased anchor", id),
 				onNavigation: (active) => {
-					if (active) nativeScroll.current = null;
+					if (active) {
+						nativeScroll.current = null;
+						pinnedRef.current = false;
+					}
 					// A leased navigation can write and release before its scroll
 					// event arrives. Take the new drag baseline on release too.
 					if (active || navigating.current) {
 						const el = containerRef.current;
 						if (el && startVisit.current?.source === "drag") {
-							observeStart(el, Math.abs(el.scrollTop), "layout");
+							observeStart(el, distanceFromTop(el), "layout");
 						} else {
 							startVisit.current = null;
 						}
 					}
 					navigating.current = active;
 				},
-				// Input invalidates the PREVIOUS transaction. Don't recapture a
-				// waypoint on the new revision either. A stationary wheel or drag
-				// still permits real redistribution at an unchanged scrollTop;
-				// so does a reveal's own hold at the wall, until travel resumes.
+				// Suspend layout transactions during flights, pending compositor travel,
+				// or any active native scroll gesture so `layout.begin()`/`commit()`
+				// never fights `overflow-anchor: auto` while the reader is scrolling.
 				suspended: () => {
 					if (flying.current || pendingTravel()) return true;
 					const motion = nativeScroll.current;
-					return Boolean(
-						motion &&
-							motion.phase !== "idle" &&
-							(motion.source === "key" ||
-								(motion.phase === "moving" && motion.source !== "drag")) &&
-							anchor.current.sample === null,
-					);
+					return Boolean(motion && motion.phase !== "idle");
 				},
 			}),
 		[
@@ -1610,8 +1594,8 @@ export function useScrollPaging({
 				}
 				return;
 			}
-			// Backfill only runs while pinned to the tail, where column-reverse keeps
-			// `scrollTop === 0` without a top-row anchor hold.
+			// Backfill only runs while following the tail, where the pager carries
+			// the reader to the range itself and no top-row anchor hold applies.
 			if (!next.backfilling) holdAnchor();
 			if (action === "widen") {
 				const before = live.current.hiddenRows;
@@ -1917,23 +1901,14 @@ export function useScrollPaging({
 			 */
 			const held = travel.current;
 			const first = held.at === 0;
-			const fromTail = el ? Math.abs(el.scrollTop) : held.fromTail;
+			const fromTop = el ? distanceFromTop(el) : held.fromTop;
 			const extent = el ? el.scrollHeight : held.extent;
-			/*
-			 * Clamp-follow. Growth observed while the reader is ALREADY against the
-			 * top edge is the browser re-pinning them to the grown extent, not the
-			 * reader moving: mounting rows above a pinned reader moves `scrollTop`
-			 * by exactly the growth (measured on the real scroller: `scrollHeight`
-			 * +24px with `scrollTop` -24px and no input at all). Left in the
-			 * measurement, those 24px would read as travel — and travel is what
-			 * releases the clamp latch, so a finger resting on the top edge could
-			 * walk the whole conversation into memory through that door.
-			 */
-			const clampFollow =
-				held.clamped && extent > held.extent ? extent - held.extent : 0;
-			const moved = first ? 0 : fromTail - held.fromTail - clampFollow;
+			// On a normal top-down axis, scrolling up DECREASES `fromTop`, and the
+			// top wall is fixed at `0`, so growth while clamped at 0 produces zero
+			// spurious upward travel.
+			const moved = first ? 0 : held.fromTop - fromTop;
 			travel.current = {
-				fromTail,
+				fromTop,
 				at,
 				extent,
 				clamped: atHardTop,
@@ -1998,6 +1973,11 @@ export function useScrollPaging({
 	useLayoutEffect(() => {
 		state.current = initialPagingState();
 		sessionEpoch.current += 1;
+		pinnedRef.current = startPinned;
+		const el = containerRef.current;
+		lastObservedTop.current = el ? el.scrollTop : 0;
+		lastObservedRange.current = el ? scrollRange(el) : 0;
+		lastReaderDirection.current = null;
 		if (scrollSettle.current) window.clearTimeout(scrollSettle.current);
 		scrollSettle.current = 0;
 		ownWritePosition.current = null;
@@ -2019,7 +1999,7 @@ export function useScrollPaging({
 		 * conversation does.
 		 */
 		travel.current = {
-			fromTail: 0,
+			fromTop: 0,
 			at: 0,
 			extent: 0,
 			clamped: false,
@@ -2030,7 +2010,29 @@ export function useScrollPaging({
 		// neither does a reveal that superseded it: this is the same reset the
 		// session's own `olderFailed` gets. See `failureSuperseded`.
 		setFailureSuperseded(false);
-	}, [sessionKey, viewEpoch]);
+		return clearSuspendedPin;
+	}, [sessionKey, viewEpoch, clearSuspendedPin]);
+
+	// Pre-paint tail snap on mount, view switches, content appearance, and row
+	// arrivals — strictly dependency-scoped so per-token streaming renders never
+	// force layout inside an unconditional commit effect.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: intentionally triggered on view/content/row changes only
+	useLayoutEffect(() => {
+		const el = containerRef.current;
+		if (!el || !pinnedRef.current || flying.current || navigating.current) {
+			return;
+		}
+		// `writeLayout` owns the departure race guard and the no-op skip.
+		writeLayout("tail");
+	}, [
+		containerRef,
+		sessionKey,
+		viewEpoch,
+		rowCount,
+		hiddenRows,
+		contentKey,
+		writeLayout,
+	]);
 
 	const hasOpeningRows = rowCount > 0;
 	// biome-ignore lint/correctness/useExhaustiveDependencies: re-evaluate backfill on view identity changes too
@@ -2093,6 +2095,57 @@ export function useScrollPaging({
 		prevOlderFailed.current = olderFailed;
 	}, [olderFailed]);
 
+	// A disclosure can grow and shrink below a fixed scrollTop without a single
+	// scroll event. Only the press that suspended a follower can restore it, and
+	// only at the physical limit (scrollHeight rounds, scrollTop need not).
+	const disclosurePin = useCallback(
+		(owner: DisclosureOwner, open: boolean, exiting?: Element | null) => {
+			const el = containerRef.current;
+			if (!el) return;
+			const atTail = () =>
+				!flying.current && !navigating.current && distanceFromTail(el) <= 0.5;
+			const held = suspendedPin.current;
+			if (open) {
+				// A rapid reopen cancels the exit, not the original suspension.
+				if (held?.owner === owner) held.exit?.disconnect();
+				if (pinnedRef.current && atTail()) {
+					clearSuspendedPin();
+					suspendedPin.current = { owner, revision: travel.current.revision };
+				}
+				// A stale downward settle must not reclaim the pin mid-expansion.
+				lastReaderDirection.current = null;
+				releaseTailPin(el);
+				return;
+			}
+			if (held?.owner !== owner) return;
+			const finish = () => {
+				if (suspendedPin.current !== held) return;
+				clearSuspendedPin();
+				if (
+					el === containerRef.current &&
+					held.revision === travel.current.revision &&
+					atTail()
+				)
+					pinScrollerToTail(el);
+			};
+			// An animated summary retains its height on the closing commit. Wait
+			// for this body's removal (including reduced motion and the fallback),
+			// never for an unrelated later shrink of the transcript.
+			if (
+				exiting?.parentElement &&
+				held.revision === travel.current.revision &&
+				!atTail()
+			) {
+				const parent = exiting.parentElement;
+				held.exit = new window.MutationObserver(() => {
+					if (!parent.contains(exiting)) finish();
+				});
+				held.exit.observe(parent, { childList: true });
+			} else finish();
+		},
+		[containerRef, clearSuspendedPin],
+	);
+
 	/*
 	 * Offer `acknowledgeOwnWrite` (and a hold release) to the page's
 	 * scroll-to-tail motion, which writes this scroller from outside the
@@ -2102,8 +2155,16 @@ export function useScrollPaging({
 	 * the next streaming resize. Releasing the hold is the same reset the tail
 	 * gate in `correctAnchor` performs once the reader reaches the tail; a send
 	 * only performs it at the start of the trip instead of the end.
+	 *
+	 * A LAYOUT effect, because the pin is taken and released through this sink
+	 * from other layout effects in the very commit that mounts the scroller: the
+	 * transcript's restore falls back to "open on the tail, pinned" when the
+	 * saved row is gone, and a press anchor releases the pin before paint. With
+	 * a passive registration those calls found no sink and were silently lost -
+	 * the fallback opened at the tail of the provisional extent and then stayed
+	 * behind as measurement and streaming lengthened it.
 	 */
-	useEffect(() => {
+	useLayoutEffect(() => {
 		const el = containerRef.current;
 		if (!el) return;
 		return registerScrollerWriteSink(el, {
@@ -2121,14 +2182,35 @@ export function useScrollPaging({
 				scrollSettle.current = 0;
 			},
 			setFlight: (active) => {
+				if (active) clearSuspendedPin();
 				flying.current = active;
 				// Re-check backfill when scroll-to-tail finishes: a penultimate eased
-				// frame can round scrollTop to 0 while `flying` is still true, so the
-				// final write emits no scroll event after landing.
+				// frame can round scrollTop to the tail while `flying` is still true,
+				// so the final write emits no scroll event after landing.
 				if (!active) schedule();
 			},
+			pinToTail: () => {
+				pinnedRef.current = true;
+				lastReaderDirection.current = null;
+				lastObservedTop.current = el.scrollTop;
+				lastObservedRange.current = scrollRange(el);
+				anchor.current = { sample: null, until: 0, inputRevision: 0 };
+				layout.drop();
+			},
+			releaseTailPin: () => {
+				pinnedRef.current = false;
+				lastObservedTop.current = el.scrollTop;
+				lastObservedRange.current = scrollRange(el);
+			},
 		});
-	}, [containerRef, acknowledgeOwnWrite, layout, publishStart, schedule]);
+	}, [
+		containerRef,
+		acknowledgeOwnWrite,
+		layout,
+		publishStart,
+		schedule,
+		clearSuspendedPin,
+	]);
 
 	useEffect(() => {
 		const el = containerRef.current;
@@ -2138,8 +2220,7 @@ export function useScrollPaging({
 		// attributed to the reader only inside this window. See the header.
 		let dragUntil = 0;
 		let markerPointerId: number | null = null;
-		let dragFrame = 0;
-		let lastFromTail = Math.abs(el.scrollTop);
+		let lastFromTop = distanceFromTop(el);
 
 		// Input only opens a sample, even at the current clamp: a pending reveal
 		// can move that clamp during the native animation. A restored view that
@@ -2153,14 +2234,14 @@ export function useScrollPaging({
 				navigating.current
 			)
 				return;
-			const { clientHeight, scrollHeight, scrollTop } = el;
+			const { clientHeight, scrollHeight } = el;
 			if (
 				clientHeight <= 0 ||
 				scrollHeight - clientHeight - slot.offsetHeight <= 1
 			)
 				return;
 			startVisit.current = {
-				fromTail: Math.abs(scrollTop),
+				fromTop: distanceFromTop(el),
 				clientHeight,
 				scrollHeight,
 				at: performance.now(),
@@ -2182,26 +2263,22 @@ export function useScrollPaging({
 				direction: 0,
 				// Two input pulses can straddle a compositor step but precede its
 				// single scroll event. The second pulse isn't an acknowledgement.
-				fromTail:
-					previous?.fromTail ??
-					(source === "touch" ? lastFromTail : travel.current.fromTail),
-				range: previous?.range ?? el.scrollHeight - el.clientHeight,
+				fromTop:
+					previous?.fromTop ??
+					(source === "touch" ? lastFromTop : travel.current.fromTop),
+				range: previous?.range ?? scrollRange(el),
 				pendingStep: previous?.pendingStep,
 			};
 			// A click's drag grace must not reattribute a wheel or touch step.
 			if (source !== "drag") dragUntil = Number.NEGATIVE_INFINITY;
 		};
 		const onScrollEnd = () => {
-			flushDragScroll();
 			// Chromium can deliver the preceding scrollend before the first
 			// scroll of this key, with the *new* offset already in the DOM.
 			const motion = nativeScroll.current;
-			motion?.checkOrigin?.(
-				motion.phase === "moving" && motion.fromTail === Math.abs(el.scrollTop),
-			);
 			if (
 				motion?.phase === "moving" &&
-				motion.fromTail === Math.abs(el.scrollTop)
+				motion.fromTop === distanceFromTop(el)
 			) {
 				// A wheel coast can produce scrollend on *each* step. Rebase now
 				// but keep the offset witness for the next compositor update.
@@ -2250,11 +2327,14 @@ export function useScrollPaging({
 				)
 					return;
 			}
-			if (event.deltaY < 0) beginStartVisit("gesture");
-			else endStartVisit();
-			// `deltaY < 0` is a push toward older content in a `column-reverse`
-			// scroller exactly as it is in a normal one: the wheel's sign is about
-			// the viewport's direction of travel, not the container's axis origin.
+			if (event.deltaY < 0) {
+				if (scrollRange(el) > 1) pinnedRef.current = false;
+				lastReaderDirection.current = "up";
+				beginStartVisit("gesture");
+			} else {
+				lastReaderDirection.current = "down";
+				endStartVisit();
+			}
 			const previous = nativeScroll.current;
 			input(event.deltaY < 0 ? "up" : "down", true);
 			beginGesture("wheel", previous);
@@ -2291,6 +2371,8 @@ export function useScrollPaging({
 					// The one keystroke that means "start of conversation". Deliberate,
 					// so it re-arms the latch: the terminal UI gives `ctrl+home` the
 					// same standing for the same reason.
+					if (scrollRange(el) > 1) pinnedRef.current = false;
+					lastReaderDirection.current = "up";
 					beginStartVisit("key");
 					input("up", false, true);
 					break;
@@ -2308,6 +2390,8 @@ export function useScrollPaging({
 					 * wheel. A single discrete press stays discrete, which is what the
 					 * latch's own contract wants.
 					 */
+					if (scrollRange(el) > 1) pinnedRef.current = false;
+					lastReaderDirection.current = "up";
 					beginStartVisit("key");
 					input("up", event.repeat);
 					break;
@@ -2321,19 +2405,22 @@ export function useScrollPaging({
 						!event.ctrlKey &&
 						!event.metaKey
 					) {
-						// Space does not call input(), but its native page must still
-						// supersede a pending origin and the click-to-focus grace.
-						if (nativeScroll.current)
-							nativeScroll.current.checkOrigin = undefined;
 						dragUntil = Number.NEGATIVE_INFINITY;
 						markerPointerId = null;
-						if (event.shiftKey) beginStartVisit("key");
-						else endStartVisit();
+						if (event.shiftKey) {
+							if (scrollRange(el) > 1) pinnedRef.current = false;
+							lastReaderDirection.current = "up";
+							beginStartVisit("key");
+						} else {
+							lastReaderDirection.current = "down";
+							endStartVisit();
+						}
 					}
 					break;
 				case "ArrowDown":
 				case "PageDown":
 				case "End":
+					lastReaderDirection.current = "down";
 					endStartVisit();
 					input("down", false);
 					break;
@@ -2345,9 +2432,15 @@ export function useScrollPaging({
 				// key supersedes that attribution; a new pointerdown can take it back.
 				dragUntil = Number.NEGATIVE_INFINITY;
 				markerPointerId = null;
-				const { clamped, fromTail, extent } = travel.current;
+				const { clamped, fromTop, extent } = travel.current;
 				const up = event.key === "PageUp" || event.key === "ArrowUp";
-				if (up ? clamped : fromTail === 0) {
+				const fromTail = distanceFromTail(el);
+				if (up ? clamped : fromTail <= 0.5) {
+					if (!up && event.key === "End") {
+						pinnedRef.current = true;
+						lastObservedTop.current = el.scrollTop;
+						lastObservedRange.current = scrollRange(el);
+					}
 					refreshReaderHold();
 				} else if (
 					event.key === "End" &&
@@ -2357,7 +2450,7 @@ export function useScrollPaging({
 				) {
 					// Native End targets a moving extent and Chromium can cancel it
 					// on growth alone. The host already owns a cancellable flight to
-					// exactly zero, including reduced motion and conversation changes.
+					// the live tail, including reduced motion and conversation changes.
 					event.preventDefault();
 					onJumpToLatest();
 				} else {
@@ -2365,9 +2458,9 @@ export function useScrollPaging({
 						source: "key",
 						lastStepAt: travel.current.at,
 						phase: "waiting",
-						direction: up ? 1 : -1,
-						fromTail,
-						range: extent - el.clientHeight,
+						direction: up ? -1 : 1,
+						fromTop,
+						range: Math.max(0, extent - el.clientHeight),
 					};
 				}
 			}
@@ -2395,29 +2488,12 @@ export function useScrollPaging({
 			 * have actually changed.
 			 */
 			dragUntil = Number.POSITIVE_INFINITY;
-			// Unlike wheel/key input, a press keeps the motion object. A drag
-			// straight to the new wall must still supersede the old prepend.
-			if (nativeScroll.current) nativeScroll.current.checkOrigin = undefined;
 			if (!nativeScroll.current && !navigating.current && !flying.current)
-				watchOffset(el, Math.abs(el.scrollTop));
+				watchOffset(el, distanceFromTop(el));
 			if (event.isPrimary && event.button === 0) {
 				markerPointerId = event.pointerId;
 				beginStartVisit("drag");
 			}
-		};
-		const onPointerMove = (event: PointerEvent) => {
-			if (
-				event.pointerId !== markerPointerId ||
-				!event.isPrimary ||
-				!(event.buttons & 1) ||
-				event.movementY === 0 ||
-				dragUntil !== Number.POSITIVE_INFINITY
-			)
-				return;
-			// A continued drag need not emit a second pointerdown. Retire
-			// the old origin without asking for history on pointer movement.
-			if (nativeScroll.current) nativeScroll.current.checkOrigin = undefined;
-			flushDragScroll();
 		};
 		const releaseStartDrag = () => {
 			markerPointerId = null;
@@ -2427,7 +2503,6 @@ export function useScrollPaging({
 			if (dragUntil === Number.POSITIVE_INFINITY)
 				dragUntil = performance.now() + DRAG_TAIL_MS;
 			if (event.pointerId !== markerPointerId) return;
-			flushDragScroll();
 			// Native motion can already be in the DOM while its scroll event is
 			// still queued. Reconcile it on pointerup, without granting the start
 			// claim the paging policy's grace period or spending the own-write slot.
@@ -2440,27 +2515,34 @@ export function useScrollPaging({
 				const { scrollTop } = el;
 				const ownWrite = ownWritePosition.current;
 				if (ownWrite === null || Math.abs(scrollTop - ownWrite) > 1)
-					observeStart(el, Math.abs(scrollTop), "scroll");
+					observeStart(el, distanceFromTop(el), "scroll");
 			}
 			releaseStartDrag();
 		};
 		const onScroll = () => {
 			let motion = nativeScroll.current;
-			motion?.checkOrigin?.(true);
-			const fromTail = Math.abs(el.scrollTop);
+			const currentTop = el.scrollTop;
+			const fromTop = distanceFromTop(el);
+			const range = scrollRange(el);
+			const fromTail = distanceFromTail(el);
+			const prevObserved = lastObservedTop.current;
+			const prevRange = lastObservedRange.current;
+			const prevFromTail = Math.max(0, prevRange - prevObserved);
+			lastObservedTop.current = currentTop;
+			lastObservedRange.current = range;
 			const step = motion?.pendingStep ?? 0;
 			if (motion) motion.pendingStep = 0;
 			// A correction and the next real step can share one scroll event.
 			// The latest acknowledged position (including a committed translation)
 			// supersedes the last event for drag attribution as well as travel.
 			const previous =
-				motion?.fromTail ?? Math.abs(ownWritePosition.current ?? lastFromTail);
-			const moved = fromTail - previous + step;
+				motion?.fromTop ?? Math.max(0, ownWritePosition.current ?? lastFromTop);
+			const moved = fromTop - previous + step;
 			let dragDelta = moved;
-			lastFromTail = fromTail;
+			lastFromTop = fromTop;
 			if (ownWritePosition.current !== null) {
 				// Both are read back from scrollTop; even a one-pixel step is real.
-				const ours = el.scrollTop === ownWritePosition.current;
+				const ours = currentTop === ownWritePosition.current;
 				ownWritePosition.current = null;
 				/*
 				 * Our own correction: attribute nothing (clause A's second half).
@@ -2468,21 +2550,22 @@ export function useScrollPaging({
 				 * way - a stale claim is exactly what R3-1 removed.
 				 */
 				if (ours && !step) {
-					observeStart(el, fromTail, "layout");
+					observeStart(el, fromTop, "layout");
 					return;
 				}
 			}
-			// An explicit flight's last write at zero is an observation, not a
+			// An explicit flight's last write at the tail is an observation, not a
 			// new trip that could suppress the landing's backfill decision.
 			if (
 				!motion &&
 				moved !== 0 &&
-				fromTail !== 0 &&
+				fromTail > 1 &&
 				!anchor.current.sample &&
 				!flying.current &&
 				!navigating.current
 			)
 				motion = watchOffset(el, previous);
+			let stationary = false;
 			if (motion) {
 				if (
 					motion.source === "key" &&
@@ -2492,45 +2575,40 @@ export function useScrollPaging({
 					motion.source = "scroll";
 					motion.direction = 0;
 				}
-				// In reverse flow, adding 22px at the tail can move scrollTop
-				// by -22px without moving the reader. Require travel in the key's
-				// direction relative to *both* ends. Only the range is rounded.
-				const range = el.scrollHeight - el.clientHeight;
 				const direction = motion.direction || Math.sign(moved);
 				const delta = direction * moved;
-				const growth = direction * (range - motion.range);
-				// After revealing history at the old wall, a key can advance into
-				// the new space by LESS than the growth. Only following the new
-				// clamp exactly is passive; don't restore the old hold on repaint.
+				const growth = range - motion.range;
 				const held = anchor.current.sample;
-				const reveal =
-					growth > 0 &&
-					held &&
-					Math.abs(motion.range - motion.fromTail) <= HARD_TOP_PX;
-				const matchedGrowth = growth !== 0 && Math.abs(delta - growth) <= 1;
-				const shift = held && !step && rangeShift(motion, range, fromTail);
-				let stationary = shift === "clamp" || shift === "wall";
+				// In normal top-down flow, Blink's `overflow-anchor: auto` shifts
+				// `fromTop` by `+growth` on prepend (direction +1).
+				const matchedGrowth = growth !== 0 && Math.abs(moved - growth) <= 1;
+				const shift = held && !step && rangeShift(motion, range, fromTop);
+				stationary = shift === "clamp";
 				if (shift === "translation" && held) {
 					const after = measureHeld(held.id, held.point);
 					if (after) {
 						// With rounded growth the visible residual can even point
-						// the other way. Don't infer a drag against the row's travel.
+						// the other way. Don't infer a drag against the row's travel:
+						// `moved` is measured from the top, so a reader's own step
+						// carries the row the OPPOSITE way (offset up, row down). A
+						// residual with the offset's own sign is the browser rounding
+						// its translation, not a drag.
 						const residual = after.viewportOffset - held.viewportOffset;
 						stationary = residual === 0;
-						if (residual * moved < 0) dragDelta = 0;
+						if (residual * moved > 0) dragDelta = 0;
 					}
 				}
 				if (stationary) dragDelta = 0;
 				const progressed =
 					motion.source !== "key" ||
-					reveal ||
 					growth === 0 ||
+					direction < 0 ||
 					delta > growth + 1;
 				if (!stationary && delta > 0 && progressed) {
 					const firstTouch =
 						motion.source === "touch" && motion.phase === "waiting";
 					if (firstTouch && !matchedGrowth) {
-						input(direction > 0 ? "up" : "down", true);
+						input(direction < 0 ? "up" : "down", true);
 						nativeScroll.current = motion;
 					}
 					// A delayed step or continued momentum past a reveal supersedes
@@ -2551,8 +2629,42 @@ export function useScrollPaging({
 				// A forced clamp can dispatch before ResizeObserver. Keep the old
 				// range as proof until the held row has actually been reconciled.
 				if (shift !== "clamp") {
-					motion.fromTail = fromTail;
+					motion.fromTop = fromTop;
 					motion.range = range;
+				}
+			}
+			// Update authoritative tail-pinning state on non-own scroll events.
+			if (range <= 1) {
+				pinnedRef.current = true;
+			} else if (!flying.current && !navigating.current) {
+				// No dead zone: a sub-pixel step off the tail is still the reader
+				// leaving. The one decrease that is NOT theirs is layout clamping
+				// the offset onto a range that just got shorter (a fold closing
+				// under a pinned reader) - and there `scrollHeight` is rounded while
+				// the real limit is not, so the clamped offset can sit up to half a
+				// pixel short of the range we compute.
+				const clampFloor = range < prevRange ? range - 0.5 : range;
+				const movedUp =
+					(currentTop < prevObserved || moved < 0) && currentTop < clampFloor;
+				// Require `fromTail` to actually decrease so Blink's `overflow-anchor`
+				// `+growth` shift on a prepend above can never masquerade as downward
+				// reader travel toward the tail.
+				const movedDown =
+					!stationary &&
+					currentTop > prevObserved + 0.5 &&
+					fromTail < prevFromTail - 0.5;
+				// Offset-only travel (e.g. a scrollbar) needn't bump the input revision.
+				if (movedUp || movedDown) clearSuspendedPin();
+				if (movedUp) {
+					pinnedRef.current = false;
+					lastReaderDirection.current = "up";
+				} else if (fromTail > TAIL_EPS_PX) {
+					pinnedRef.current = false;
+				} else if (movedDown) {
+					lastReaderDirection.current = "down";
+					if (fromTail <= 2) {
+						pinnedRef.current = true;
+					}
 				}
 			}
 			const pending = startVisit.current;
@@ -2564,7 +2676,7 @@ export function useScrollPaging({
 				endStartVisit();
 			observeStart(
 				el,
-				fromTail,
+				fromTop,
 				flying.current || navigating.current ? "layout" : "scroll",
 			);
 			/*
@@ -2579,18 +2691,11 @@ export function useScrollPaging({
 			if (
 				!flying.current &&
 				!(motion?.phase === "waiting" && scrollSettle.current) &&
-				// After a proven origin correction the browser can report its
-				// last step *after* scrollend. Reuse the reader debounce for that
-				// residual, without timing out ordinary long-running native keys.
-				!(
-					motion?.source === "key" &&
-					motion.phase === "moving" &&
-					!motion.correctedOrigin
-				)
+				!(motion?.source === "key" && motion.phase === "moving")
 			)
 				armReaderSettle();
 			if (dragDelta !== 0 && performance.now() <= dragUntil) {
-				input(dragDelta > 0 ? "up" : "down", true);
+				input(dragDelta < 0 ? "up" : "down", true);
 				beginGesture("drag");
 				return;
 			}
@@ -2600,26 +2705,9 @@ export function useScrollPaging({
 			schedule();
 		};
 
-		const flushDragScroll = () => {
-			if (!dragFrame) return;
-			cancelAnimationFrame(dragFrame);
-			dragFrame = 0;
-			onScroll();
-		};
 		const routeScroll = (event: Event) => {
 			if (event.target !== el) return;
-			// Chromium can dispatch scroll before this frame's coalesced
-			// pointermove. Only that ambiguous held press waits for input;
-			// capture queues reconciliation before the window's refill frame.
-			if (
-				markerPointerId !== null &&
-				dragUntil === Number.POSITIVE_INFINITY &&
-				nativeScroll.current?.checkOrigin &&
-				Math.abs(el.scrollHeight - el.clientHeight + el.scrollTop) <= 1
-			) {
-				dragFrame ||= requestAnimationFrame(flushDragScroll);
-			} else if (dragFrame) flushDragScroll();
-			else onScroll();
+			onScroll();
 		};
 		el.addEventListener("wheel", onWheel, { passive: true });
 		el.addEventListener("touchmove", onTouch, { passive: true });
@@ -2630,10 +2718,6 @@ export function useScrollPaging({
 		});
 		el.addEventListener("scrollend", onScrollEnd);
 		el.addEventListener("pointerdown", onPointerDown);
-		window.addEventListener("pointermove", onPointerMove, {
-			capture: true,
-			passive: true,
-		});
 		window.addEventListener("blur", releaseStartDrag);
 		window.addEventListener("pointerup", onPointerRelease);
 		window.addEventListener("pointercancel", onPointerRelease);
@@ -2642,10 +2726,8 @@ export function useScrollPaging({
 			el.removeEventListener("touchmove", onTouch);
 			el.removeEventListener("keydown", onKeyDown);
 			el.removeEventListener("scroll", routeScroll, true);
-			if (dragFrame) cancelAnimationFrame(dragFrame);
 			el.removeEventListener("scrollend", onScrollEnd);
 			el.removeEventListener("pointerdown", onPointerDown);
-			window.removeEventListener("pointermove", onPointerMove, true);
 			window.removeEventListener("blur", releaseStartDrag);
 			window.removeEventListener("pointerup", onPointerRelease);
 			window.removeEventListener("pointercancel", onPointerRelease);
@@ -2673,6 +2755,7 @@ export function useScrollPaging({
 		measureHeld,
 		observeStart,
 		onJumpToLatest,
+		clearSuspendedPin,
 		refreshReaderHold,
 		schedule,
 		startSlotRef,
@@ -2680,15 +2763,13 @@ export function useScrollPaging({
 	]);
 
 	/*
-	 * The anchor hold, driven by the extent itself rather than by the events
-	 * that happened to change it.
+	 * Tail-follow and anchor hold driven by the extent itself rather than by the
+	 * events that happened to change it.
 	 *
-	 * A `ResizeObserver` on the content wrapper fires on the same frame as each
-	 * authored height, which is the frame the correction has to land in. Keying
-	 * on the measurement rather than on an enumerated list of causes is what
-	 * makes this hold for growth nobody thought of — a late image, a code block
-	 * that reflows, a font that arrives — and it is the same argument the
-	 * terminal transcript's `_on_extent_changed` hook makes for itself.
+	 * A `ResizeObserver` on the content wrapper fires after layout on the same
+	 * frame as each authored height, with zero forced layout. When pinned to the
+	 * live tail it keeps `scrollTop` at `scrollRange(el)` unless the compositor
+	 * has already scrolled upward ahead of passive input delivery.
 	 */
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `contentKey` is not read in the body; it is here because the effect must RE-RUN when the observed content node appears, which the analyser cannot infer from a querySelector
 	useEffect(() => {
@@ -2708,16 +2789,28 @@ export function useScrollPaging({
 		// transcript stops being empty, which is exactly when the node appears.
 		if (!el || !content) return;
 		const observer = new ResizeObserver(() => {
+			// Follow the live tail without a commit (a streamed token changes the
+			// content's size and nothing else). `writeLayout` yields to a reader
+			// the compositor has already moved; see its departure race guard.
+			if (pinnedRef.current && !flying.current && !navigating.current)
+				writeLayout("tail");
 			correctAnchor();
 			if (startVisit.current || visitedStart.current) {
-				observeStart(el, Math.abs(el.scrollTop), "resize");
+				observeStart(el, distanceFromTop(el), "resize");
 			}
 			schedule();
 		});
 		observer.observe(content);
 		observer.observe(el);
 		return () => observer.disconnect();
-	}, [containerRef, correctAnchor, observeStart, schedule, contentKey]);
+	}, [
+		containerRef,
+		correctAnchor,
+		observeStart,
+		schedule,
+		contentKey,
+		writeLayout,
+	]);
 
 	// Geometry the policy reads can change without any event at all — a durable
 	// page landing turns `hiddenRows` positive, exhausting the backend turns
@@ -2779,7 +2872,7 @@ export function useScrollPaging({
 		// Short-circuit before touching any DOM layout property (`scrollTop`,
 		// `getBoundingClientRect`) when no anchor sample is held (e.g. tail-pinned
 		// streaming commits).
-		if (anchor.current.sample === null && !motion?.checkOrigin) return;
+		if (anchor.current.sample === null) return;
 		correctAnchor();
 	});
 
@@ -2933,6 +3026,7 @@ export function useScrollPaging({
 
 	return {
 		layout,
+		disclosurePin,
 		slotState,
 		showConversationStart:
 			startMarkerEnabled &&

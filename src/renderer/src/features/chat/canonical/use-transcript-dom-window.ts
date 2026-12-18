@@ -19,6 +19,7 @@ import type { ScrollLayoutCoordinator } from "./transcript-scroll-layout";
 export type TranscriptMountAdapter = {
 	requested: boolean;
 	acquire: (id: string) => () => void;
+	remeasure: (element: HTMLElement) => void;
 };
 
 /** Default slot count above which transcript DOM virtualization activates. */
@@ -169,6 +170,7 @@ export function useTranscriptDomWindow({
 	contentPresent = true,
 	modelReady,
 	startAtTail = false,
+	sentPrompt,
 	restoreAnchor,
 	slotElementsRef,
 }: {
@@ -185,6 +187,8 @@ export function useTranscriptDomWindow({
 	modelReady: boolean;
 	/** Only use the reversed tail as the initial position for a pinned reader. */
 	startAtTail?: boolean;
+	/** The current local prompt sizes the column, even outside the viewport. */
+	sentPrompt?: string | null;
 	/** Pending only until the pane restores the exact row in its layout effect. */
 	restoreAnchor?: { id: string; offsetPx: number } | null;
 	slotElementsRef?: RefObject<ReadonlyMap<string, HTMLElement>>;
@@ -254,16 +258,16 @@ export function useTranscriptDomWindow({
 				region.getBoundingClientRect().top + region.clientTop - box.top;
 			const clientHeight = region.clientHeight;
 			const bottom = top + clientHeight;
-			// In reverse flow, exactly zero means the reader follows the tail. Keep
-			// the space below the entries (foot, padding, send minimum), not the
-			// provisional height of the history spacer above them.
+			// When pinned to the tail (`layout.following()`), keep the space below
+			// the entries (foot, padding, send minimum), not the provisional height
+			// of the history spacer above them.
 			const previous = viewportRef.current;
 			// A shrinking spacer can leave the send minimum temporarily based on
 			// the old prompt offset. A viewport wholly below the entries is not a
 			// usable sample: unmounting the prompt would strand that minimum, as
 			// its observer needs the shell to measure the new offset.
 			const tailInset =
-				region.scrollTop !== 0 || layout.heldId() !== null
+				!layout.following() || layout.heldId() !== null
 					? null
 					: top >= box.height
 						? previous.tailInset
@@ -342,18 +346,37 @@ export function useTranscriptDomWindow({
 		});
 		return map;
 	}, [entries]);
-	// Only a leading insertion in the committed session can move the origin.
+	// A closed summary exposes only its header, not every record it owns.
+	// This matters for a prepend as well as a returning reader: an old
+	// summary id can survive in recordIds but no longer have a DOM node.
+	const exposedEntry = (id: string) => {
+		const index = recordToEntry.get(id);
+		if (index === undefined) return undefined;
+		const entry = entries[index];
+		return entry.omitted || (entry.collapsed && entry.summaryId !== id)
+			? undefined
+			: index;
+	};
+	// A page can extend the leading partial run, replacing its slot key.
+	// In that case the next slot must actually advance: a re-key at the
+	// same position plus a tail append isn't a prepend.
+	const previous = committedEntries.current;
+	let prepend = false;
+	if (entries.length > previous.length && previous[0]) {
+		const first = descriptorIndex.get(previous[0].key);
+		prepend = first
+			? first.index > 0
+			: previous[1] !== undefined &&
+				(descriptorIndex.get(previous[1].key)?.index ?? 0) > 1;
+	}
 	// Sample at render, not when history was requested: a subsequent gesture
 	// may already have moved to another passage, even in the intrinsic pane.
-	const previous = committedEntries.current;
-	const first = previous[0];
-	const prepend =
-		entries.length > previous.length &&
-		first !== undefined &&
-		(descriptorIndex.get(first.key)?.index ?? 0) > 0;
 	const mutation =
 		contentPresent && committedSession.current === sessionKey
-			? layout.captureMutation?.(prepend)
+			? layout.captureMutation?.(
+					prepend,
+					(id) => exposedEntry(id) !== undefined,
+				)
 			: null;
 	const passage =
 		prepend && mutation ? recordToEntry.get(mutation.sample.id) : undefined;
@@ -442,18 +465,16 @@ export function useTranscriptDomWindow({
 	// Unsafe local state is an exceptional disjoint lease, not a reason that
 	// one picture or code answer disables the rest of a long conversation.
 	const leases = [...statePins];
+	// The send flight reads the tail before the viewport can reach a new
+	// prompt. Lease only its shell, not the intervening history: an estimated
+	// spacer cannot supply the prompt's offset for the 75% minimum.
+	const prompt = sentPrompt ? exposedEntry(sentPrompt) : undefined;
+	if (prompt !== undefined) leases.push(prompt);
 	// Even a very tall or grouped slot can extend past its estimate. Lease
-	// the precise owner. A closed summary exposes only its own header, never
-	// a hidden child or a condensed placeholder that shares the same slot.
+	// the precise owner.
 	const restoreIndex =
-		initialSlice && restoreAnchor
-			? recordToEntry.get(restoreAnchor.id)
-			: undefined;
-	const restoring =
-		restoreIndex !== undefined &&
-		!entries[restoreIndex].omitted &&
-		(!entries[restoreIndex].collapsed ||
-			entries[restoreIndex].summaryId === restoreAnchor?.id);
+		initialSlice && restoreAnchor ? exposedEntry(restoreAnchor.id) : undefined;
+	const restoring = restoreIndex !== undefined;
 	if (restoring) leases.push(restoreIndex);
 	for (const id of [...navigation.current.values(), ...(held ? [held] : [])]) {
 		const index = recordToEntry.get(id);
@@ -728,7 +749,7 @@ export function useTranscriptDomWindow({
 				if (
 					!changed &&
 					descriptor === streamingTail &&
-					regionRef.current?.scrollTop === 0 &&
+					layout.following() &&
 					old &&
 					old.width === width &&
 					width === viewport.width &&
@@ -746,11 +767,11 @@ export function useTranscriptDomWindow({
 				// identical slice and open a second anchor transaction per token
 				// flush - the off-tail scroll jitter. `refresh(false)` below still
 				// recuts if the viewport really left its slice.
-				// "Parked" needs a resolved sample, not just `scrollTop !== 0`: the
+				// "Parked" needs a resolved sample, not just `!layout.following()`: the
 				// last viewport refresh must already have measured this reader off
 				// the tail (`tailInset === null`). The first frame of a departure
-				// (even a fractional -0.5) still carries the tail's inset and keeps
-				// the full path until a scroll frame has re-measured it.
+				// still carries the tail's inset and keeps the full path until a
+				// scroll frame has re-measured it.
 				else if (
 					!changed &&
 					descriptor === offTailTailRef.current &&
@@ -765,7 +786,7 @@ export function useTranscriptDomWindow({
 					height >= old.height &&
 					prefix[entryIndex] + height > viewportHeight * 3 &&
 					regionRef.current !== null &&
-					regionRef.current.scrollTop !== 0
+					!layout.following()
 				)
 					tailEndpoint = prefix[entryIndex] + height;
 				else changed = true;
@@ -1118,6 +1139,45 @@ export function useTranscriptDomWindow({
 		};
 	}, [requested, layout, contentPresent, entriesRef, sessionKey]);
 
+	const remeasure = useCallback(
+		(element: HTMLElement) => {
+			if (!requested || !contentPresent || !element.isConnected) return;
+			const key = element.dataset.loEntryKey;
+			const found = key ? latest.current.get(key) : undefined;
+			if (!found) return;
+			const { descriptor } = found;
+			const width =
+				entriesRef.current?.getBoundingClientRect().width ??
+				element.getBoundingClientRect().width;
+			const height = Math.max(0, element.getBoundingClientRect().height);
+			if (width <= 0 && height === 0) return;
+			const previous = cache.current.get(descriptor.key);
+			if (
+				previous?.signature === descriptor.signature &&
+				previous.width === width &&
+				Math.abs(previous.height - height) < 0.01
+			)
+				return;
+			// Portal handoffs can change flow height without changing the React
+			// signature. Measure while the old slot is still connected; no lease
+			// or pending flag can remain behind if it never remounts.
+			cache.current.set(descriptor.key, {
+				signature: descriptor.signature,
+				width,
+				height,
+				kind:
+					element.querySelector<HTMLElement>("[data-lo-transition-phase]")
+						?.dataset.loTransitionPhase === "interpolating"
+						? undefined
+						: descriptor.estimateKind,
+				gap: descriptor.gapPx,
+			});
+			layout.begin();
+			setRevision((value) => value + 1);
+		},
+		[contentPresent, entriesRef, layout, requested],
+	);
+
 	const acquire = useCallback(
 		(id: string) => {
 			if (!requested) return layout.retainNavigation();
@@ -1146,6 +1206,7 @@ export function useTranscriptDomWindow({
 		enabled,
 		reason: reason ?? (enabled ? "windowed" : "short-transcript"),
 		revision,
+		remeasure,
 		acquire,
 	};
 }

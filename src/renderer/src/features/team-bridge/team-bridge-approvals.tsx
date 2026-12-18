@@ -65,6 +65,8 @@ import {
 	senderLabel,
 	toggleSelected,
 } from "./team-bridge-approvals-model";
+import { TeamBridgeCrossingApprovalsSections } from "./team-bridge-crossing-approvals";
+import { crossingAttentionBreakdown } from "./team-bridge-crossing-model";
 import {
 	ApprovalSenderAvatar,
 	type HeldInbox,
@@ -79,6 +81,7 @@ import {
 	useApprovalRequests,
 	useForeignPromptTraces,
 } from "./use-team-bridge-approvals";
+import { useCrossingSummary } from "./use-team-bridge-crossing";
 import { useHoldsSupported } from "./use-team-bridge-holds";
 
 type ListState = "loading" | "error" | "ready";
@@ -139,6 +142,8 @@ export function TeamBridgeRequestsView({
 	heldHistory = null,
 	heldWaitingState = "ready",
 	hasHeldHistory = false,
+	crossing = null,
+	crossingCount = 0,
 	memberFor,
 }: {
 	/** The "Held messages" section, drawn under the waiting requests (B4b). */
@@ -153,6 +158,9 @@ export function TeamBridgeRequestsView({
 	heldHistory?: ReactNode;
 	heldWaitingState?: ListState;
 	hasHeldHistory?: boolean;
+	/** Non-batchable Team Bridge Crossing sections (requests, outbound, inbound). */
+	crossing?: ReactNode;
+	crossingCount?: number;
 	memberFor?: (
 		accountId: string | null,
 	) => TeamBridgeDirectoryMember | undefined;
@@ -328,6 +336,10 @@ export function TeamBridgeRequestsView({
 							onDismiss={onDismissFlow}
 						/>
 					</div>
+					{/* Crossing requests, outbound drafts, and inbound holds are rendered
+					    outside the Agent Approvals batch selection bar so cross-tenant
+					    decisions are never swept up by Select all / batch Approve. */}
+					{crossing}
 					{heldFirst && heldSection}
 					{listState === "loading" && rows.length === 0 ? (
 						<Spinner size="sm" label={t("ui.teamBridge.approvals.loading")} />
@@ -343,7 +355,7 @@ export function TeamBridgeRequestsView({
 							)}
 						</div>
 					) : rows.length === 0 ? (
-						heldFirst ? null : (
+						heldFirst || crossingCount > 0 ? null : (
 							<p className="text-body-sm text-ink-muted">
 								{t("ui.teamBridge.approvals.empty")}
 							</p>
@@ -898,7 +910,13 @@ function DecisionHistory({
 }
 
 /** The Requests panel, wired: one requests read, the ledger, the decide flow. */
-export function TeamBridgeRequests() {
+export function TeamBridgeRequests({
+	crossingEnabled = false,
+	crossingCount: propCrossingCount = 0,
+}: {
+	crossingEnabled?: boolean;
+	crossingCount?: number;
+} = {}) {
 	const requests = useApprovalRequests(true, { panel: true });
 	const decisions = useApprovalDecisions(true);
 	const traces = useForeignPromptTraces();
@@ -920,6 +938,14 @@ export function TeamBridgeRequests() {
 	const decide = useApprovalDecide(lookup);
 	const holdsSupported = useHoldsSupported();
 	const { accountId } = useTeamBridgeAccount();
+	const crossingSummary = useCrossingSummary(
+		crossingEnabled && Boolean(accountId),
+	);
+	const crossingCount = crossingEnabled
+		? crossingSummary.data
+			? crossingAttentionBreakdown(crossingSummary.data, undefined).total
+			: propCrossingCount
+		: 0;
 	const directory = useTeamBridgeDirectory(
 		requests.data?.tenant_id ?? null,
 		true,
@@ -942,6 +968,17 @@ export function TeamBridgeRequests() {
 			heldWaitingState={inbox?.waitingState}
 			heldHistory={inbox?.history}
 			hasHeldHistory={inbox?.hasHistory}
+			crossing={
+				crossingEnabled ? (
+					<TeamBridgeCrossingApprovalsSections
+						enabled={crossingEnabled}
+						people={directory.data?.members}
+						defaultTenantId={requests.data?.tenant_id ?? null}
+						expectedCount={crossingCount}
+					/>
+				) : undefined
+			}
+			crossingCount={crossingCount}
 			memberFor={(id) =>
 				directory.data?.members.find((member) => member.account_id === id)
 			}

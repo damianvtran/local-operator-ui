@@ -1,0 +1,42 @@
+{
+	"schema": 1,
+	"kind": "translation-audit",
+	"round": 1,
+	"auditor": "i18n-auditor",
+	"model": "openai/gpt-6.3-astra",
+	"session": "5586cf725e46",
+	"instance": "5586cf725e46-voice-common-zh-CN",
+	"date": "2026-12-16",
+	"locale": "zh-CN",
+	"namespace": "ui.common.speech",
+	"base": "10b3d364396f2e1c95f0fd0255de6edf03e09829",
+	"scope": "Independent Voice Lock delta: 3 new ui.common.speech keys against 10b3d364396f; no prior message changed.",
+	"audited_keys": [
+		"ui.common.speech.voice_lock.error_consent_needed",
+		"ui.common.speech.voice_lock.error_unsupported_provider",
+		"ui.common.speech.voice_lock.open_settings"
+	],
+	"sha256": {
+		"en": "1fdca6ba46409d85bfae6213daaf526bce17b6981a54fd91bf2680a9ee3d4dbb",
+		"zh-CN": "2899712b6b550f3c53dfd422e9191c7966bab5272d5dac08623b0961f4ceaac5"
+	},
+	"context_sha256": "fe993efd71c3cac6265ae4ad2dcc750fe8151dd5223d5b29eb0c4d29e1f3d5bc",
+	"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+	"style_guide_sha256": "8f95d89debbd0af848e72e4805e256ef9566632e520a5c6d9b37928cd617142c",
+	"checks": [
+		"English source and context, register, meaning and product names",
+		"ICU literal render, key parity, Unicode and punctuation",
+		"Exact Speech voicing sidebar label"
+	],
+	"status": "passed",
+	"result": "clean-with-findings",
+	"findings": [
+		{
+			"severity": "MINOR",
+			"key": "ui.common.speech.voice_lock.error_consent_needed",
+			"current": "Voice Lock需要更新后的隐私同意。在“设置”→“语音播报”中查看并确认。",
+			"problem": "The noun phrase 更新后的隐私同意 is stiff. A verb and the existing 隐私说明 label read more naturally.",
+			"replacement": "使用Voice Lock需同意最新的隐私说明。在“设置”→“语音播报”中查看并确认。"
+		}
+	]
+}

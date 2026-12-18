@@ -9,6 +9,7 @@
 	"ui.common.speech.control.recording_unknown": "आपका Radient साइन-इन जाँचा नहीं जा सका, इसलिए अभी रिकॉर्डिंग उपलब्ध नहीं है",
 	"ui.common.speech.control.recording_offline": "Local Operator के ऑफ़लाइन होने पर रिकॉर्डिंग उपलब्ध नहीं है",
 	"ui.common.speech.control.speaking_sign_in": "बोलकर सुनाना चालू करने के लिए सेटिंग्स में Radient में साइन इन करें",
+	"ui.common.speech.control.speaking_elevenlabs_not_ready": "बोलकर सुनाना चालू करने के लिए सेटिंग्स में अपनी ElevenLabs कुंजी सेट करें",
 	"ui.common.speech.control.speaking_unknown": "आपका Radient साइन-इन जाँचा नहीं जा सका, इसलिए अभी बोलकर सुनाना उपलब्ध नहीं है",
 	"ui.common.speech.control.speaking_offline": "Local Operator के ऑफ़लाइन होने पर बोलकर सुनाना उपलब्ध नहीं है",
 	"ui.common.speech.settings.checking": "जाँचा जा रहा है कि यह मशीन बोलकर सुना सकती है या नहीं…",
@@ -22,5 +23,13 @@
 	"ui.common.speech.voice_lock.error_unavailable": "Voice Lock अभी उपलब्ध नहीं है, इसलिए बिना फ़िल्टर वाला डिक्टेशन नहीं जोड़ा गया। फिर कोशिश करें या Voice Lock सेटिंग्स जाँचें।",
 	"ui.common.speech.voice_lock.error_unacknowledged": "Voice Lock इस प्रतिक्रिया पर स्पीकर फ़िल्टरिंग सत्यापित नहीं कर सका। Voice Lock सेटिंग्स जाँचें या Local Operator अपडेट करें।",
 	"ui.common.speech.voice_lock.error_personal_auth": "Voice Lock के लिए निजी Radient साइन-इन ज़रूरी है। सेटिंग्स में Radient में साइन इन करें या Voice Lock मोड बदलें।",
-	"ui.common.speech.voice_lock.error_profile_needed": "Voice Lock के लिए कैलिब्रेट की गई वॉइस प्रोफ़ाइल ज़रूरी है। सेटिंग्स → बोलने की आवाज़ में अपनी आवाज़ कैलिब्रेट करें।"
+	"ui.common.speech.voice_lock.error_profile_needed": "Voice Lock के लिए कैलिब्रेट की गई वॉइस प्रोफ़ाइल ज़रूरी है। सेटिंग्स → बोलने की आवाज़ में अपनी आवाज़ कैलिब्रेट करें।",
+	"ui.common.speech.voice_lock.error_consent_needed": "Voice Lock के लिए अपडेट की गई गोपनीयता सहमति ज़रूरी है। सेटिंग्स → बोलने की आवाज़ में देखें और पुष्टि करें।",
+	"ui.common.speech.voice_lock.error_unsupported_provider": "सक्रिय स्पीच प्रोवाइडर या मॉडल Voice Lock का समर्थन नहीं करता। बोलने की सेटिंग्स अपडेट करें या Voice Lock मोड बदलें।",
+	"ui.common.speech.voice_lock.open_settings": "Voice Lock सेटिंग्स",
+	"ui.common.speech.voice_lock.live_out_of_credits": "आपके Radient क्रेडिट ख़त्म होने से सुनने की सुविधा बंद हो गई है। इसे फिर से चालू करने के लिए क्रेडिट जोड़ें।",
+	"ui.common.speech.voice_lock.add_credits": "क्रेडिट जोड़ें",
+	"ui.common.speech.voice_lock.live_too_many": "Voice Lock दो अन्य विंडो या डिवाइस पर पहले से सुन रहा है। किसी एक पर सुनना बंद करें, फिर कोशिश करें।",
+	"ui.common.speech.voice_lock.live_moved": "सुनने की सुविधा अब दूसरी विंडो में चालू है, इसलिए यहाँ बंद कर दी गई है।",
+	"ui.common.speech.voice_lock.live_unavailable": "आपकी आवाज़ की पुष्टि नहीं हो सकी, इसलिए Voice Lock ने सुनना बंद कर दिया। थोड़ी देर बाद फिर कोशिश करें।"
 }

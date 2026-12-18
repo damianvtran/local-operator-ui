@@ -1,0 +1,77 @@
+{
+	"schema": 1,
+	"auditor": "i18n-auditor",
+	"session": "f6326fbe6521",
+	"model": "openai/gpt-6.3-astra",
+	"fallback": null,
+	"instance": "f6326fbe6521-computer-repair-safety-es",
+	"locale": "es",
+	"namespace": "ui.computer",
+	"date": "2026-12-17",
+	"status": "passed",
+	"independent": true,
+	"base": "47d886360895dc65039fc4c13928d174fd6e4f08",
+	"scope": "Second independent safety audit (es): 14 native permission strings and 2 ui.computer keys over 47d886360895; scoped reset, default cancellation, fresh consent and paired labels.",
+	"translator_session": "cf72556b64c6",
+	"translator_receipt": "i18n/receipts/computer-repair-translator-es-ui.computer-cf72556b64c6.json",
+	"translator_receipt_sha256": "9afbb76af76761c80b0ec0a30dccaf53bb91ac1dca6a0a917954c25fcf315748",
+	"first_auditor_session": "465bb4e68de6",
+	"first_receipt": "i18n/receipts/465bb4e68de6-computer-repair-es-computer.json",
+	"first_receipt_sha256": "30d919e092e0b8db7930453e2b5bbafb3ac2ccc11eb83ce2eb7e9536f65d3d4c",
+	"source_path": "src/i18n/catalogues/en/ui.computer.json",
+	"context_path": "src/i18n/catalogues/en/ui.computer.context.json",
+	"target_path": "src/i18n/catalogues/es/ui.computer.json",
+	"sha256": {
+		"en": "496dbb2a52084a635313383428f142bab00989d4a4e356bbf9811fdc16062c1e",
+		"es": "5caa5bc8cf88f361f02a1c4e33ba76e31750f3e2a2a174f16bd77f43af124bc3"
+	},
+	"context_sha256": "a381e22b9be4d720a98184909a1fa8569035f4f76aa56baa604b6e97058486de",
+	"style_inputs": {
+		"repository": "local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+		"style_guide_sha256": "77b9227213802d14c74d4298d6b346ad842bbf2a5ca3b9d46fc6144430d26c3e"
+	},
+	"keys_audited": [
+		"ui.computer.permissions.name.device_control",
+		"ui.computer.settings.permissions.repair_hint"
+	],
+	"native_companion": {
+		"source_path": "native/computer/macos/Resources/en.lproj/Localizable.strings",
+		"target_path": "native/computer/macos/Resources/es.lproj/Localizable.strings",
+		"sha256": {
+			"en": "a3cb388c2e1a6779d39c284222311a8a3f578c245ef2d80d93477391889c7500",
+			"es": "e77eb340020272b4c1ec1b486ac1a360dcc7853bc13c2b1da79852a3b1786e4a"
+		},
+		"keys_audited": [
+			"perm.title.device_control",
+			"perm.guide.accessibility",
+			"perm.status.drop_rejected",
+			"perm.repair.hint",
+			"perm.repair.action",
+			"perm.repair.title",
+			"perm.repair.body",
+			"perm.repair.cancel",
+			"perm.repair.confirm",
+			"perm.repair.progress",
+			"perm.repair.waiting",
+			"perm.repair.busy",
+			"perm.repair.unavailable",
+			"perm.repair.failed"
+		],
+		"pane_reference": "SecurityPrivacyExtension Localizable.loctable es.ACCESSIBILITY exact match.",
+		"repair_action_width_pt": {
+			"medium": 122,
+			"semibold": 124,
+			"available_text": 256
+		}
+	},
+	"checks": [
+		"English, sidecar, glossary, style and target diffs reviewed. Conditional repair guidance is separate from first setup. Confirmation clears only this helper’s control decision, preserves other permissions and asks macOS to prompt again; no automatic grant.",
+		"Static call-site review: RepairConfirmation binds Return to Cancel. Only the second button is accepted; the helper-scoped operation and fresh consent request are separate from opening setup. Failure and waiting do not claim success.",
+		"Parsed native strings via plutil and JSON with duplicate checks. Exact key and protected-token parity, no stored bidi controls, no plural/select or markup in the delta.",
+		"Bundled renderer t() with each setup/reopen action and native Localization.swift in an isolated resource fixture: exact pane and quoted action matches; both guide formats substitute the pane. Measured 13 pt action widths, not a full UI render. No live permission actions."
+	],
+	"findings": [],
+	"note": "Only the computer helper’s control decision is cleared. Other permissions stay unchanged; the user decides at the new macOS prompt. Cancel is distinct from confirmation. Native labels match both rendered hints."
+}

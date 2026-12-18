@@ -38,6 +38,15 @@ public struct AuthenticatedRequestContext: Sendable {
     public let workerId: String?
     public let leaseId: String?
     public let hasValidControlKey: Bool
+    /// Optional, public display copy for this call only. Never infer it from the request body.
+    public let cursorIntent: String?
+    public let cursorScope: CursorScope
+
+    // Only the separately authenticated direct HUD keeps its existing presentation.
+    // Claiming direct_ui in an ordinary tool envelope must never opt into it.
+    package var presentationScope: CursorScope {
+        invocationSource == .directUI && hasValidControlKey ? .desktop : cursorScope
+    }
 
     public init(
         requestId: String,
@@ -46,7 +55,9 @@ public struct AuthenticatedRequestContext: Sendable {
         turnId: String?,
         workerId: String?,
         leaseId: String?,
-        hasValidControlKey: Bool
+        hasValidControlKey: Bool,
+        cursorIntent: String? = nil,
+        cursorScope: CursorScope = .app
     ) {
         self.requestId = requestId
         self.invocationSource = invocationSource
@@ -55,6 +66,47 @@ public struct AuthenticatedRequestContext: Sendable {
         self.workerId = workerId
         self.leaseId = leaseId
         self.hasValidControlKey = hasValidControlKey
+        self.cursorIntent = cursorIntent
+        self.cursorScope = cursorScope
+    }
+}
+
+/// A desktop cue is opt-in, including on the first request of a multi-app task.
+/// Old clients, repeated headers and unknown values all stay window-local.
+enum CursorScopeHeader {
+    static let name = "x-lop-cursor-scope"
+
+    static func decode(_ header: String?, path: String, params: JSONValue) -> CursorScope {
+        guard header == "desktop", case .object(let fields) = params else { return .app }
+        switch path {
+        case "/act", "/batch", "/observe": return .desktop
+        case "/apps" where fields["operation"] == .string("launch") || fields["operation"] == .string("focus"):
+            return .desktop
+        case "/lease" where fields["operation"] == .string("acquire") && fields["mode"] == .string("input"):
+            return .desktop
+        default: return .app
+        }
+    }
+}
+
+/// Keep optional metadata out of the strict JSON envelope so older hosts still accept the action.
+/// Ambiguous, malformed or unsafe labels are *absent*, never a reason to retry an input operation.
+enum CursorIntentHeader {
+    static let name = "x-lop-cursor-intent"
+
+    static func decode(_ header: String?, path: String, params: JSONValue) -> String? {
+        switch path {
+        case "/act", "/batch", "/observe": break
+        case "/apps":
+            guard case .object(let fields) = params,
+                  fields["operation"] == .string("launch") || fields["operation"] == .string("focus") else { return nil }
+        default: return nil
+        }
+        guard let header, header.utf8.count <= ((320 + 2) / 3) * 4,
+              let data = Data(base64Encoded: header), data.count <= 320,
+              data.base64EncodedString() == header,
+              let label = String(data: data, encoding: .utf8) else { return nil }
+        return CursorFeedback.publicLabel(label)
     }
 }
 
@@ -72,6 +124,9 @@ public protocol ComputerHostHandler: Sendable {
     func handleHUDHide(context: AuthenticatedRequestContext, params: HUDHideParams) async throws -> HUDVisibilityResult
     func handleHUDDisplay(context: AuthenticatedRequestContext, params: HUDDisplayParams) async throws -> HUDDisplayResult
     func handleVoiceToggle(context: AuthenticatedRequestContext, params: VoiceToggleParams) async throws -> VoiceToggleResult
+    func handleVoiceSample(context: AuthenticatedRequestContext, params: VoiceSampleParams) async throws -> VoiceSampleResult
+    func handleVoiceStream(context: AuthenticatedRequestContext, params: VoiceStreamParams) async throws -> AsyncStream<Data>
+    func handleVoiceCue(context: AuthenticatedRequestContext, params: VoiceCueParams) async throws -> VoiceCueResult
     func handleShortcutConfigure(context: AuthenticatedRequestContext, params: ShortcutConfigureParams) async throws -> ShortcutConfigureResult
     func handleShortcutTest(context: AuthenticatedRequestContext, params: ShortcutTestParams) async throws -> ShortcutTestResult
     func handleDirectEvents(context: AuthenticatedRequestContext, params: DirectEventsParams) async throws -> DirectEventsResult
@@ -87,6 +142,15 @@ public protocol ComputerHostHandler: Sendable {
 public extension ComputerHostHandler {
     func handleCursorState(context: AuthenticatedRequestContext, params: CursorStateParams) async throws -> CursorStateResult {
         CursorStateResult(ok: true, visible: params.mode != .hidden, mode: params.mode)
+    }
+    func handleVoiceSample(context: AuthenticatedRequestContext, params: VoiceSampleParams) async throws -> VoiceSampleResult {
+        throw ComputerAPIError(httpStatus: 501, code: "unsupported", message: "Voice sample capture is not supported by this handler.")
+    }
+    func handleVoiceStream(context: AuthenticatedRequestContext, params: VoiceStreamParams) async throws -> AsyncStream<Data> {
+        throw ComputerAPIError(httpStatus: 501, code: "unsupported", message: "Voice streaming is not supported by this handler.")
+    }
+    func handleVoiceCue(context: AuthenticatedRequestContext, params: VoiceCueParams) async throws -> VoiceCueResult {
+        throw ComputerAPIError(httpStatus: 501, code: "unsupported", message: "Voice cues are not supported by this handler.")
     }
     func didFlushRestartResponse(params: RestartParams) {}
     func serverDidStop() {}
@@ -113,7 +177,7 @@ public func constantTimeEquals(_ lhs: String, _ rhs: String) -> Bool {
 /// - Loopback-only (`127.0.0.1`, OS-assigned ephemeral port). No CORS, no redirects.
 /// - Every endpoint (including `GET /health`) requires `X-Local-Operator-Computer-Key` (constant-time).
 /// - Every endpoint except `GET /health` requires `X-Local-Operator-Computer-Instance`.
-/// - Private direct-control endpoints (`/hud/*`, `/voice/toggle`, `/restart`, and
+/// - Private direct-control endpoints (`/hud/*`, `/voice/toggle`, `/voice/sample`, `/restart`, and
 ///   `/permissions/guide` with `open: true`) require BOTH `invocation_source == "direct_ui"`
 ///   AND valid `X-Local-Operator-Computer-Control-Key`; otherwise HTTP 403 `source_forbidden`
 ///   is returned immediately before any handler runs (zero windows, zero focus changes).
@@ -239,9 +303,21 @@ public final class ComputerHTTPServer: @unchecked Sendable {
         private let lock = NSLock()
         private var idleTimer: DispatchSourceTimer?
         private var closed = false
+        private var closeHandler: (@Sendable () -> Void)?
 
         init(nwConnection: NWConnection) {
             self.nwConnection = nwConnection
+        }
+
+        func setOnClose(_ handler: (@Sendable () -> Void)?) {
+            let alreadyClosed: Bool
+            lock.lock()
+            alreadyClosed = closed
+            closeHandler = alreadyClosed ? nil : handler
+            lock.unlock()
+            if alreadyClosed {
+                handler?()
+            }
         }
 
         func armIdleTimer(queue: DispatchQueue, timeout: TimeInterval, onTimeout: @escaping @Sendable () -> Void) {
@@ -278,7 +354,10 @@ public final class ComputerHTTPServer: @unchecked Sendable {
             closed = true
             idleTimer?.cancel()
             idleTimer = nil
+            let onClose = closeHandler
+            closeHandler = nil
             lock.unlock()
+            onClose?()
             nwConnection.cancel()
         }
 
@@ -376,13 +455,17 @@ public final class ComputerHTTPServer: @unchecked Sendable {
                 let leftover = consumedBytes < buffer.count ? Data(buffer[consumedBytes...]) : Data()
                 Task {
                     let outcome = await self.dispatch(request: request)
-                    self.sendResponse(
-                        outcome.responseData,
-                        on: wrapper,
-                        keepAlive: outcome.keepAlive,
-                        leftover: leftover,
-                        postFlush: outcome.postFlush
-                    )
+                    if let streamResp = outcome.streamResponse {
+                        self.sendChunkedStream(streamResp, on: wrapper)
+                    } else {
+                        self.sendResponse(
+                            outcome.responseData,
+                            on: wrapper,
+                            keepAlive: outcome.keepAlive,
+                            leftover: leftover,
+                            postFlush: outcome.postFlush
+                        )
+                    }
                 }
                 return
             }
@@ -459,14 +542,18 @@ public final class ComputerHTTPServer: @unchecked Sendable {
                 let leftover = consumedBytes < acc.count ? Data(acc[consumedBytes...]) : Data()
                 Task {
                     let outcome = await self.dispatch(request: request)
-                    let shouldKeepAlive = outcome.keepAlive && !isComplete
-                    self.sendResponse(
-                        outcome.responseData,
-                        on: wrapper,
-                        keepAlive: shouldKeepAlive,
-                        leftover: leftover,
-                        postFlush: outcome.postFlush
-                    )
+                    if let streamResp = outcome.streamResponse {
+                        self.sendChunkedStream(streamResp, on: wrapper)
+                    } else {
+                        let shouldKeepAlive = outcome.keepAlive && !isComplete
+                        self.sendResponse(
+                            outcome.responseData,
+                            on: wrapper,
+                            keepAlive: shouldKeepAlive,
+                            leftover: leftover,
+                            postFlush: outcome.postFlush
+                        )
+                    }
                 }
             }
         }
@@ -508,10 +595,124 @@ public final class ComputerHTTPServer: @unchecked Sendable {
         }
     }
 
+    private struct ChunkedStreamResponse: Sendable {
+        let headersData: Data
+        let stream: AsyncStream<Data>
+        let keepAliveIntervalSeconds: TimeInterval
+    }
+
     private struct DispatchOutcome: Sendable {
         let responseData: Data
         let keepAlive: Bool
         let postFlush: (@Sendable () -> Void)?
+        let streamResponse: ChunkedStreamResponse?
+
+        init(
+            responseData: Data,
+            keepAlive: Bool,
+            postFlush: (@Sendable () -> Void)?,
+            streamResponse: ChunkedStreamResponse? = nil
+        ) {
+            self.responseData = responseData
+            self.keepAlive = keepAlive
+            self.postFlush = postFlush
+            self.streamResponse = streamResponse
+        }
+    }
+
+    /// Serializes HTTP/1.1 chunked writes onto one `NWConnection` so audio frames,
+    /// loopback keepalives, and the `0\r\n\r\n` terminator never interleave on the wire.
+    private actor ChunkedStreamWriter {
+        private let wrapper: KeepAliveConnection
+        private var failed = false
+
+        init(wrapper: KeepAliveConnection) {
+            self.wrapper = wrapper
+        }
+
+        func writeRaw(_ data: Data) async -> Bool {
+            guard !failed, !wrapper.isClosed else {
+                failed = true
+                return false
+            }
+            let ok = await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
+                wrapper.nwConnection.send(content: data, completion: .contentProcessed { error in
+                    cont.resume(returning: error == nil)
+                })
+            }
+            if !ok {
+                failed = true
+            }
+            return ok
+        }
+
+        func writeFrameChunk(_ frame: Data) async -> Bool {
+            guard !frame.isEmpty else { return true }
+            return await writeRaw(VoiceStreamWireCodec.encodeHTTPChunk(frame))
+        }
+    }
+
+    private func sendChunkedStream(_ streamResp: ChunkedStreamResponse, on wrapper: KeepAliveConnection) {
+        wrapper.cancelIdleTimer()
+
+        let streamTask = Task { [weak self, weak wrapper] in
+            guard let self, let wrapper else { return }
+            let writer = ChunkedStreamWriter(wrapper: wrapper)
+            guard await writer.writeRaw(streamResp.headersData) else {
+                self.releaseConnection(wrapper)
+                return
+            }
+
+            // Watch for client TCP close so a disconnected Electron bridge tears down promptly
+            // even while the mic is squelched and producing zero frames.
+            self.watchStreamDisconnect(on: wrapper)
+
+            let keepAliveNs = UInt64(max(1.0, streamResp.keepAliveIntervalSeconds) * 1_000_000_000.0)
+            let keepAliveTask = Task { [weak self, weak wrapper] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: keepAliveNs)
+                    guard !Task.isCancelled, let wrapper, !wrapper.isClosed else { break }
+                    let nowMs = Int64((Date().timeIntervalSince1970 * 1000.0).rounded())
+                    let frame = VoiceStreamWireCodec.encodeKeepalive(timestampMs: nowMs)
+                    if !(await writer.writeFrameChunk(frame)) {
+                        self?.releaseConnection(wrapper)
+                        break
+                    }
+                }
+            }
+            defer { keepAliveTask.cancel() }
+
+            for await frame in streamResp.stream {
+                if Task.isCancelled || wrapper.isClosed {
+                    break
+                }
+                if !(await writer.writeFrameChunk(frame)) {
+                    break
+                }
+            }
+
+            keepAliveTask.cancel()
+            if !Task.isCancelled && !wrapper.isClosed {
+                _ = await writer.writeRaw(VoiceStreamWireCodec.httpChunkTerminator)
+            }
+            self.releaseConnection(wrapper)
+        }
+
+        wrapper.setOnClose {
+            streamTask.cancel()
+        }
+    }
+
+    private func watchStreamDisconnect(on wrapper: KeepAliveConnection) {
+        guard !wrapper.isClosed else { return }
+        wrapper.nwConnection.receive(minimumIncompleteLength: 1, maximumLength: 1024) { [weak self, weak wrapper] _, _, isComplete, error in
+            guard let self, let wrapper else { return }
+            if isComplete || error != nil || wrapper.isClosed {
+                self.releaseConnection(wrapper)
+                return
+            }
+            self.watchStreamDisconnect(on: wrapper)
+        }
     }
 
     private enum ParseResult {
@@ -562,6 +763,10 @@ public final class ComputerHTTPServer: @unchecked Sendable {
             let key = line[..<colonIdx].trimmingCharacters(in: .whitespaces).lowercased()
             let val = line[line.index(after: colonIdx)...].trimmingCharacters(in: .whitespaces)
             if headers[key] != nil {
+                if key == CursorIntentHeader.name || key == CursorScopeHeader.name {
+                    headers[key] = ""
+                    continue
+                }
                 // Reject duplicate auth/content-length headers to prevent smuggling.
                 if key == "content-length"
                     || key == ComputerProtocol.keyHeader.lowercased()
@@ -796,7 +1001,13 @@ public final class ComputerHTTPServer: @unchecked Sendable {
             turnId: headerEnvelope.turnId,
             workerId: headerEnvelope.workerId,
             leaseId: headerEnvelope.leaseId,
-            hasValidControlKey: hasValidControlKey
+            hasValidControlKey: hasValidControlKey,
+            cursorIntent: CursorIntentHeader.decode(
+                request.headers[CursorIntentHeader.name], path: request.path, params: headerEnvelope.params
+            ),
+            cursorScope: CursorScopeHeader.decode(
+                request.headers[CursorScopeHeader.name], path: request.path, params: headerEnvelope.params
+            )
         )
 
         // 7. Route endpoint and enforce private direct-control gate BEFORE calling handler.
@@ -912,6 +1123,42 @@ public final class ComputerHTTPServer: @unchecked Sendable {
                 try requireDirectControl(context: context, endpoint: "/voice/toggle")
                 let params = try decodeParams(VoiceToggleParams.self, from: headerEnvelope.params)
                 let res = try await handler.handleVoiceToggle(context: context, params: params)
+                return DispatchOutcome(
+                    responseData: makeSuccessHTTPResponse(requestId: context.requestId, result: res, keepAlive: keepAlive),
+                    keepAlive: keepAlive,
+                    postFlush: nil
+                )
+
+            case "/voice/sample":
+                try requireDirectControl(context: context, endpoint: "/voice/sample")
+                let params = try decodeParams(VoiceSampleParams.self, from: headerEnvelope.params)
+                let res = try await handler.handleVoiceSample(context: context, params: params)
+                return DispatchOutcome(
+                    responseData: makeSuccessHTTPResponse(requestId: context.requestId, result: res, keepAlive: keepAlive),
+                    keepAlive: keepAlive,
+                    postFlush: nil
+                )
+
+            case "/voice/stream":
+                try requireDirectControl(context: context, endpoint: "/voice/stream")
+                let params = try decodeParams(VoiceStreamParams.self, from: headerEnvelope.params)
+                let stream = try await handler.handleVoiceStream(context: context, params: params)
+                let headers = makeChunkedBinaryStreamHeaders(requestId: context.requestId)
+                return DispatchOutcome(
+                    responseData: Data(),
+                    keepAlive: false,
+                    postFlush: nil,
+                    streamResponse: ChunkedStreamResponse(
+                        headersData: headers,
+                        stream: stream,
+                        keepAliveIntervalSeconds: 15.0
+                    )
+                )
+
+            case "/voice/cue":
+                try requireDirectControl(context: context, endpoint: "/voice/cue")
+                let params = try decodeParams(VoiceCueParams.self, from: headerEnvelope.params)
+                let res = try await handler.handleVoiceCue(context: context, params: params)
                 return DispatchOutcome(
                     responseData: makeSuccessHTTPResponse(requestId: context.requestId, result: res, keepAlive: keepAlive),
                     keepAlive: keepAlive,
@@ -1171,6 +1418,21 @@ public final class ComputerHTTPServer: @unchecked Sendable {
             error: error
         )
         return makeJSONHTTPResponse(status: status, body: envelope, keepAlive: keepAlive)
+    }
+
+    private func makeChunkedBinaryStreamHeaders(requestId: String) -> Data {
+        let headerLines = [
+            "HTTP/1.1 200 OK",
+            "Content-Type: application/octet-stream",
+            "Transfer-Encoding: chunked",
+            "Cache-Control: no-store",
+            "Connection: close",
+            "\(ComputerProtocol.instanceHeader): \(instanceId)",
+            "X-Local-Operator-Request-Id: \(requestId)",
+            "",
+            "",
+        ]
+        return Data(headerLines.joined(separator: "\r\n").utf8)
     }
 
     private func makeJSONHTTPResponse<T: Encodable>(status: Int, body: T, keepAlive: Bool) -> Data {

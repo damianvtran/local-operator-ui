@@ -7,12 +7,20 @@ type MutationSnapshot = {
 	commit: () => void;
 };
 
+export type AnchorFilter = (id: string) => boolean;
+
 export type ScrollLayoutCoordinator = {
-	captureMutation?: (prepend: boolean) => MutationSnapshot | null;
+	/** Only sample points that will still be exposed in the new projection. */
+	captureMutation?: (
+		prepend: boolean,
+		survives?: AnchorFilter,
+	) => MutationSnapshot | null;
 	/** Capture before mutating nodes/spacers. The pager's existing hold wins. */
 	begin: () => void;
 	/** Residual correction after browser anchoring, including net-zero extent changes. */
 	commit: (retain?: boolean) => boolean;
+	/** Authoritative tail-pinning state from the transcript paging hook. */
+	following: () => boolean;
 	heldId: () => string | null;
 	/** Keep a covered virtual slice stable while the focused scroller animates a key. */
 	nativeKeyActive?: () => boolean;
@@ -67,6 +75,7 @@ export function createScrollLayoutCoordinator(options: {
 	return {
 		captureMutation: options.captureMutation,
 		nativeKeyActive: options.nativeKeyActive,
+		following: options.following,
 		begin() {
 			if (options.suspended?.()) return;
 			if (transaction && transaction.input === options.inputRevision()) return;
@@ -100,7 +109,10 @@ export function createScrollLayoutCoordinator(options: {
 			 * Without this a retained transaction (the entry slot's 240 ms height
 			 * transition commits every frame) kept "restoring" a row the reader had
 			 * left, writing them back off the tail right after a send's flight landed
-			 * (PR #2068, R1-1). Nothing is written: following is not our offset to fix.
+			 * (PR #2068, R1-1). Nothing is written here: a transaction that began
+			 * away from the tail has no tail of its own to assert, and on the
+			 * top-down axis the follower's offset moves with the extent - the pager
+			 * carries them (its resize observer and row-arrival snap, before paint).
 			 */
 			if (options.following()) {
 				transaction = null;

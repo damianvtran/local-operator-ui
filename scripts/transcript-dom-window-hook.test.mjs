@@ -9,7 +9,7 @@ import { JSDOM } from "jsdom";
 import React, { act } from "react";
 
 // This is a DOM lifecycle contract, not native pixel/performance evidence.
-// Rects deliberately model the same chronological column in a reversed parent.
+// Rects deliberately model the same chronological column in a normal flex-col parent.
 const SHARED_REACT_RE = /^react(?:-dom)?(?:\/.*)?$/;
 const dom = new JSDOM("<!doctype html><body></body>", {
 	pretendToBeVisual: true,
@@ -48,8 +48,17 @@ const result = await build({
 import React, { useRef } from 'react';
 import { useTranscriptDomWindow } from './src/renderer/src/features/chat/canonical/use-transcript-dom-window';
 export { createScrollLayoutCoordinator } from './src/renderer/src/features/chat/canonical/transcript-scroll-layout';
-export function Harness({ entries, layout, requested, report, startAtTail, onCommit, sessionKey = 'synthetic' }) {
- const region = useRef(null), area = useRef(null);
+export function Harness({ entries, layout, requested, report, startAtTail, onCommit, sessionKey = 'synthetic', initialScrollTop = 0 }) {
+ const region = useRef(null), area = useRef(null), seeded = useRef(false);
+ // Stands in for the pager's pre-paint tail snap. The transcript declares the
+ // pager BEFORE the window hook, so its layout effect has already put a
+ // follower on the tail when the window first measures; declared first here
+ // for the same reason. One-shot: later renders leave the offset to the test.
+ React.useLayoutEffect(() => {
+  if (seeded.current || !region.current) return;
+  seeded.current = true;
+  if (initialScrollTop) region.current.scrollTop = initialScrollTop;
+ });
  const window = useTranscriptDomWindow({entries,layout,requested,regionRef:region,entriesRef:area,sessionKey,startAtTail});
  report(window);
  React.useLayoutEffect(() => onCommit?.(window));
@@ -96,7 +105,7 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "scrollHeight", {
 dom.window.HTMLElement.prototype.getBoundingClientRect = function () {
 	reads += 1;
 	const region = document.querySelector("[data-region]");
-	const areaTop = 100 - 1200 - (region?.scrollTop ?? 0);
+	const areaTop = -(region?.scrollTop ?? 0);
 	const index = this.dataset.loEntryKey
 		? Number(this.dataset.loEntryKey.slice(1))
 		: null;
@@ -123,6 +132,7 @@ async function mounted(
 	chosenLayout = null,
 	chosenEntries = entries,
 	startAtTail = false,
+	initialScrollTop = 1100,
 ) {
 	const host = document.createElement("div");
 	document.body.append(host);
@@ -133,6 +143,9 @@ async function mounted(
 		begin() {},
 		commit() {
 			return true;
+		},
+		following() {
+			return false;
 		},
 		heldId() {
 			return "r40";
@@ -149,6 +162,7 @@ async function mounted(
 				requested,
 				layout,
 				startAtTail,
+				initialScrollTop,
 				report: (value) => {
 					first ??= value;
 					current = value;
@@ -168,10 +182,38 @@ async function mounted(
 	};
 }
 
+test("remeasure accepts same-signature host movement and leaves disconnected slots inert", async (t) => {
+	const control = await mounted(true);
+	t.after(control.close);
+	const slot = control.host.querySelector("[data-lo-entry-key]");
+	assert.ok(slot, "a measured slot is mounted");
+	const index = Number(slot.dataset.loEntryKey.slice(1));
+	const extent = () => {
+		const prefix = control.get().prefix;
+		return prefix[index + 1] - prefix[index];
+	};
+	assert.equal(extent(), 20);
+	slot.getBoundingClientRect = () => ({ width: 600, height: 35 });
+	const revision = control.get().revision;
+	await act(async () => control.get().remeasure(slot));
+	assert.equal(extent(), 35, "height changes without a signature change");
+	assert.ok(control.get().revision > revision);
+
+	const settled = control.get().revision;
+	slot.remove();
+	await act(async () => control.get().remeasure(slot));
+	assert.equal(
+		control.get().revision,
+		settled,
+		"a slot that cannot remount schedules no pending work",
+	);
+});
+
 test("the first tail projection skips distant mounts but keeps state leases and the latest row", async (t) => {
 	const layout = {
 		begin() {},
 		commit: () => true,
+		following: () => true,
 		heldId: () => null,
 	};
 	const pinned = entries.map((entry, i) => ({ ...entry, unsafe: i === 0 }));
@@ -221,6 +263,46 @@ test("the first tail projection skips distant mounts but keeps state leases and 
 	}
 });
 
+test("a replaced leading fold proves a prepend only when the next slot advances", async (t) => {
+	const fold = (index, ...hidden) => ({
+		...entries[index],
+		collapsed: true,
+		summaryId: `r${index}`,
+		recordIds: [`r${index}`, ...hidden],
+	});
+	const held = [];
+	const layout = {
+		captureMutation(prepend, survives) {
+			if (!prepend) return null;
+			// The previous header still belongs to the new fold, but isn't
+			// mounted. Project and commit the first visible survivor instead.
+			const id = ["r2", "r3"].find(survives);
+			assert.equal(id, "r3");
+			return {
+				sample: { id, viewportOffset: 20, extent: 60 },
+				commit: () => held.push(id),
+			};
+		},
+	};
+	const view = await mounted(false, layout, [fold(1), entries[3]], false, 0);
+	t.after(view.close);
+	const render = (next) =>
+		act(async () =>
+			view.root.render(
+				React.createElement(Harness, {
+					entries: next,
+					layout,
+					requested: false,
+					report: () => {},
+				}),
+			),
+		);
+	await render([fold(2), entries[3], entries[4]]);
+	assert.deepEqual(held, [], "a tail append is not a prepend");
+	await render([entries[0], fold(1, "r2"), entries[3], entries[4]]);
+	assert.deepEqual(held, ["r3"]);
+});
+
 test("a leading page projects the present passage and contiguous overscan before the first virtual refresh", async (t) => {
 	const height = window.innerHeight;
 	window.innerHeight = 100;
@@ -231,6 +313,7 @@ test("a leading page projects the present passage and contiguous overscan before
 	const layout = {
 		begin() {},
 		commit: () => true,
+		following: () => false,
 		heldId: () => null,
 		captureMutation: (prepend) =>
 			prepend
@@ -249,7 +332,7 @@ test("a leading page projects the present passage and contiguous overscan before
 	};
 	const view = await mounted(false, layout, entries.slice(36));
 	t.after(view.close);
-	view.host.querySelector("[data-region]").scrollTop = -300;
+	view.host.querySelector("[data-region]").scrollTop = 800;
 	await act(async () =>
 		view.root.render(
 			React.createElement(Harness, {
@@ -303,6 +386,7 @@ test("a measured hidden pane drops the provisional tail until resize or a new se
 			counts.push(document.querySelectorAll("[data-lo-entry-key]").length);
 			return true;
 		},
+		following: () => true,
 		heldId: () => null,
 	};
 	const view = await mounted(true, layout, entries, true);
@@ -355,9 +439,11 @@ async function mountedKeyWindow(t, rows = entries) {
 	};
 	globalThis.cancelAnimationFrame = (key) => frames.delete(key);
 	let active = true;
+	let pinned = true;
 	const layout = {
 		begin() {},
 		commit: () => true,
+		following: () => pinned,
 		heldId: () => null,
 		nativeKeyActive: () => active,
 	};
@@ -384,6 +470,7 @@ async function mountedKeyWindow(t, rows = entries) {
 			active = false;
 		},
 		scroll: (top) => {
+			pinned = top >= 1100;
 			region.scrollTop = top;
 			region.dispatchEvent(new Event("scroll"));
 			return flush();
@@ -397,20 +484,19 @@ test("a covered native key keeps the mounted slice until the pager confirms land
 	const initial = view.get();
 	const before = rows();
 	assert.equal(before.length, 10);
-	// At the reversed tail even the first 5px would mount an eleventh row.
-	// The 100px of existing overscan already covers this whole page.
-	await scroll(-5);
+	// At the tail (scrollTop = 1100) the 100px of existing overscan already covers this whole page.
+	await scroll(1095);
 	assert.equal(rows().length, 10, "no recut on departure from the tail");
 	region.dispatchEvent(new Event("scrollend")); // stale end from a prior key
 	await flush();
-	await scroll(-95);
+	await scroll(1005);
 	assert.equal(view.get(), initial, "no per-frame render while covered");
 	assert.deepEqual(rows(), before);
 	region.dispatchEvent(new Event("scrollend"));
 	land(); // pager's listener can run after the window's listener
 	await flush();
 	assert.equal(rows()[0].dataset.loEntryKey, "e45", "refill at rest");
-	assert.equal(region.scrollTop, -95);
+	assert.equal(region.scrollTop, 1005);
 });
 
 test("repeated keys recut as soon as either edge leaves contiguous coverage, ignoring leased islands", async (t) => {
@@ -421,20 +507,20 @@ test("repeated keys recut as soon as either edge leaves contiguous coverage, ign
 	const { view, region, scroll } = await mountedKeyWindow(t, pins);
 	const row = (i) => region.querySelector(`[data-lo-entry-key="e${i}"]`);
 	const initial = view.get();
-	await scroll(-60);
-	await scroll(-100);
+	await scroll(1040);
+	await scroll(1000);
 	assert.equal(view.get(), initial);
 	assert.equal(row(49), null);
-	await scroll(-100.5);
+	await scroll(999.5);
 	assert.ok(row(49), "a fractional step past the edge needs real rows");
-	await scroll(-600); // a jump into the spacer, between the two pins
+	await scroll(500); // a jump into the spacer, between the two pins
 	const middle = view.get();
 	assert.equal(middle.enabled, true);
 	assert.ok(row(0) && row(25) && row(59));
 	assert.equal(row(35), null);
-	await scroll(-500);
+	await scroll(600);
 	assert.equal(view.get(), middle, "covered in the other direction too");
-	await scroll(-499.5);
+	await scroll(600.5);
 	assert.ok(row(35));
 });
 
@@ -442,25 +528,25 @@ test("without scrollend the next non-key movement refreshes from the actual moun
 	const { region, scroll, land } = await mountedKeyWindow(t);
 	const first = () =>
 		region.querySelector("[data-lo-entry-key]").dataset.loEntryKey;
-	await scroll(-85);
+	await scroll(1015);
 	assert.equal(first(), "e50");
 	land();
-	await scroll(-86);
+	await scroll(1014);
 	assert.equal(first(), "e45");
-	await scroll(-65);
+	await scroll(1035);
 	assert.equal(first(), "e46", "ordinary scrolling keeps its normal overscan");
 });
 
 test("a resize bypasses key deferral and teardown cancels a pending landing frame", async (t) => {
 	const { region, scroll, frames, view } = await mountedKeyWindow(t);
 	const initial = view.get();
-	await scroll(-40);
+	await scroll(1060);
 	assert.equal(view.get(), initial);
 	Object.defineProperty(region, "clientHeight", { value: 120 });
-	await scroll(-41);
+	await scroll(1059);
 	assert.notEqual(view.get(), initial);
 	assert.ok(region.querySelector('[data-lo-entry-key="e47"]'));
-	await scroll(-42);
+	await scroll(1058);
 	region.dispatchEvent(new Event("scrollend"));
 	assert.equal(frames.size, 1);
 	await act(async () => view.root.render(null));
@@ -473,6 +559,7 @@ test("a pinned answer commits its exact endpoint once unless the range or lease 
 	// 100px pane + 100px overscan, with 8px below the entries. The first
 	// 8px wrap stays inside the slice; the next one crosses a slot boundary.
 	let height = 20;
+	let pinned = true;
 	const proto = dom.window.HTMLElement.prototype;
 	const rect = proto.getBoundingClientRect;
 	t.mock.method(proto, "getBoundingClientRect", function () {
@@ -486,6 +573,7 @@ test("a pinned answer commits its exact endpoint once unless the range or lease 
 	const layout = {
 		begin() {},
 		commit: () => true,
+		following: () => pinned,
 		heldId: () => null,
 		retainNavigation: () => () => {},
 	};
@@ -549,12 +637,14 @@ test("a pinned answer commits its exact endpoint once unless the range or lease 
 	assert.equal(current.revision, initial.revision);
 	assert.equal(region.querySelector('[data-lo-entry-key="e59"]'), row);
 	// A fractional departure is a reader position, not a pinned stream.
-	region.scrollTop = -0.5;
+	pinned = false;
+	region.scrollTop = 1099.5;
 	height = 40;
 	await render([...history, { ...tail, signature: "away" }]);
 	assert.ok(current.revision > initial.revision);
 	const away = current.revision;
-	region.scrollTop = 0;
+	pinned = true;
+	region.scrollTop = 1100;
 	height = 24;
 	await render([...history, { ...tail, signature: "shrink" }]);
 	assert.ok(current.revision > away);
@@ -582,11 +672,14 @@ test("flag off mounts all entries without window measurement or coordinator tran
 				calls.push("write");
 				return true;
 			},
+			following: () => false,
 			heldId: () => "r40",
 			retarget: () => calls.push("retarget"),
 			cancel() {},
 		},
 		offEntries,
+		false,
+		0,
 	);
 	try {
 		assert.equal(view.host.querySelectorAll("[data-lo-entry-key]").length, 60);
@@ -604,6 +697,7 @@ test("a successful later commit recovers a transient missing-held-node fallback"
 	const layout = {
 		begin() {},
 		commit: () => healthy,
+		following: () => true,
 		heldId: () => null,
 		cancel() {},
 	};
@@ -760,6 +854,7 @@ test("layout.begin() and layout.commit() stay 1:1 balanced across non-entry re-r
 			openTransactions = 0;
 			return true;
 		},
+		following: () => false,
 		heldId: () => "r40",
 		cancel() {
 			openTransactions = 0;
@@ -824,26 +919,28 @@ test("layout.begin() and layout.commit() stay 1:1 balanced across non-entry re-r
 // lease and its height can move no spacer. `coordinator: "real"` wires the
 // real coordinator the way the pager does: a standing reader hold (sampled
 // once the gesture settled), the first visible row as the transaction sample,
-// `following` at scrollTop 0 and drift written back to the scroller.
+// `following` at the tail offset and drift written back to the scroller.
 async function offTailStream(
 	t,
 	{
 		coordinator = "stub",
 		heldId = () => null,
 		standingRow = null,
-		park = -150,
+		park = 958,
 	} = {},
 ) {
 	const proto = dom.window.HTMLElement.prototype;
 	let tailHeight = 20;
 	let width = 600;
-	let scrollTop = 0;
+	const tailTop = () => 59 * 20 + tailHeight + 8 - 100;
+	let scrollTop = tailTop();
+	let unanchoredShift = 0;
 	const heights = new Map();
 	const rowHeight = (key) =>
 		key === "e59" ? tailHeight : (heights.get(key) ?? 20);
 	t.mock.method(proto, "getBoundingClientRect", function () {
 		const extent = 59 * 20 + tailHeight;
-		const areaTop = 100 - 8 - extent - scrollTop;
+		const areaTop = -scrollTop - unanchoredShift;
 		const box = (top, height) => ({
 			top,
 			bottom: top + height,
@@ -899,14 +996,15 @@ async function offTailStream(
 						return el ? rowSample(el) : null;
 					},
 					inputRevision: () => input,
-					following: () => scrollTop === 0,
+					following: () => scrollTop === tailTop(),
 					write: (drift) => {
-						scrollTop = drift === "tail" ? 0 : scrollTop + drift;
+						scrollTop = drift === "tail" ? tailTop() : scrollTop + drift;
 					},
 				})
 			: {
 					begin() {},
 					commit: () => true,
+					following: () => scrollTop === tailTop(),
 					heldId,
 					retarget() {},
 					retireMissing: () => false,
@@ -931,7 +1029,7 @@ async function offTailStream(
 		estimateKind: "answer",
 	};
 	const history = entries.slice(0, -1);
-	const view = await mounted(true, layout, [...history, tail], true);
+	const view = await mounted(true, layout, [...history, tail], true, scrollTop);
 	t.after(view.close);
 	const region = view.host.querySelector("[data-region]");
 	Object.defineProperty(region, "scrollTop", {
@@ -984,6 +1082,7 @@ async function offTailStream(
 		tail,
 		history,
 		counts,
+		tailTop,
 		get current() {
 			return current;
 		},
@@ -1016,12 +1115,13 @@ async function offTailStream(
 			}
 		},
 		/**
-		 * One streaming flush. `anchor` models browser scroll anchoring for the
-		 * stub (the real coordinator writes its own correction in commit).
+		 * One streaming flush. On normal top-down `flex-col`, growth at the bottom
+		 * does not shift `scrollTop` for a parked reader; `anchor: false` models an
+		 * external unanchored shift pushing the viewport past its slice edge.
 		 */
 		grow: async ({
 			to = tailHeight + 8,
-			anchor = coordinator !== "real",
+			anchor = true,
 			row = {},
 			rows = (earlier) => earlier,
 			before = () => {},
@@ -1032,7 +1132,7 @@ async function offTailStream(
 			const commitCalls = counts.commit;
 			commits = 0;
 			cues = 0;
-			if (anchor) scrollTop -= to - tailHeight;
+			if (!anchor) unanchoredShift += to - tailHeight;
 			tailHeight = to;
 			step += 1;
 			before();
@@ -1084,7 +1184,11 @@ for (const coordinator of ["stub", "real"]) {
 			assertCovered(stream, `growth ${i}`);
 		}
 		assert.equal(stream.mountedKeys(), parked);
-		assert.equal(stream.scrollTop, -150 - 5 * 8, "the reader's row held");
+		assert.equal(
+			stream.scrollTop,
+			958,
+			"the reader's scrollTop stayed pinned to their passage",
+		);
 	});
 
 	test(`continued native motion still recuts real slice moves between off-tail growths (${coordinator} coordinator)`, async (t) => {
@@ -1129,8 +1233,8 @@ test("off-tail growth keeps the full re-projection for every other change", asyn
 		"a fresh fractional departure still carries the tail inset",
 		async (t) => {
 			const stream = await offTailStream(t);
-			await stream.scroll(0);
-			stream.region.scrollTop = -0.5; // no scroll frame has re-measured it
+			await stream.scroll(stream.tailTop());
+			stream.region.scrollTop = stream.tailTop() - 0.5; // no scroll frame has re-measured it
 			revised(await stream.grow({ anchor: false }), "departure");
 		},
 	);
@@ -1182,7 +1286,7 @@ test("off-tail growth keeps the full re-projection for every other change", asyn
 	await t.test("a settled answer growing", async (t) => {
 		// Parked near enough that the settled answer stays in the slice (an
 		// unleased answer outside it is not measured at all, as today).
-		const stream = await offTailStream(t, { park: -50 });
+		const stream = await offTailStream(t, { park: 1058 });
 		assert.ok(stream.mountedKeys().includes("e59"));
 		revised(await stream.grow({ row: { active: false } }), "settled");
 	});

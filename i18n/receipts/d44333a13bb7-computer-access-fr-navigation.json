@@ -1,0 +1,44 @@
+{
+	"auditor": "i18n-auditor",
+	"session": "d44333a13bb7",
+	"model": "openai/gpt-6.3-astra",
+	"fallback": null,
+	"instance": "d44333a13bb7-computer-access-fr-navigation",
+	"locale": "fr",
+	"namespace": "ui.settings.navigation",
+	"date": "2026-12-17",
+	"status": "passed",
+	"independent": true,
+	"base": "ffe78f038db55cb3eca909c9580a9dede025320d",
+	"working_tree_head": "38b246533862b39c5ae77cb5650813500c79ee55",
+	"scope": "PR #2535 independent delta audit: 2 added/changed English keys and 0 removals vs ffe78f038db in fr/ui.settings.navigation; frozen catalogues over 38b24653386.",
+	"translator_receipt": "i18n/receipts/computer-access-translator-fr-ui.settings.navigation-81ca5b97baa9.json",
+	"translator_receipt_sha256": "0668d46665349ab23f2b611df8b8d8b1f60ca7d8b0061c917ebb11f7784c1453",
+	"translator_session": "81ca5b97baa9",
+	"source_path": "src/i18n/catalogues/en/ui.settings.navigation.json",
+	"context_path": "src/i18n/catalogues/en/ui.settings.navigation.context.json",
+	"target_path": "src/i18n/catalogues/fr/ui.settings.navigation.json",
+	"sha256": {
+		"en": "d190ced6085afca8443bb7201df7d82d2b2c128e011a354eefbed69d47f72068",
+		"fr": "4fbc45f8579af9ef9992374b09bfd4ec9a9d514f85641642f29aa01d3cc48e82"
+	},
+	"context_sha256": "f17b08ac604785b5512789638436a3811ffdd78b54f5dda15a0bb49573787d85",
+	"style_inputs": {
+		"repository": "local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+		"style_guide_sha256": "ae1519ab7617d19aa826918d607de1d018595094166edbc18aa58f6a8f0a4226"
+	},
+	"keys_audited": [
+		"ui.settings.navigation.settings_dialog.panel.computer.description",
+		"ui.settings.navigation.settings_dialog.panel.computer.label"
+	],
+	"keys_retired_since_base": [],
+	"checks": [
+		"Read the English delta and context against the translation, core glossary and locale guide. Verified translator receipt hashes and key lists, full namespace key parity, protected tokens and absence of manual bidi controls.",
+		"Parsed ICU with @formatjs/icu-messageformat-parser and exercised the bundled desktop translate and translateRaw paths. No plural/select arms or hard maxCells/maxChars bounds in this delta.",
+		"The navigation label agrees with the Computer settings link. The description covers both system permissions and choosing apps to block, without per-app grants.",
+		"AppKit system font at 14pt: semibold label 73pt, regular description 465pt; compared to the 208px rail and ~768px description guidance. Text metrics only, not a UI frame."
+	],
+	"findings": []
+}

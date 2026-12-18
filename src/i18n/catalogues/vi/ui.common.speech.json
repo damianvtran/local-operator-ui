@@ -9,6 +9,7 @@
 	"ui.common.speech.control.recording_unknown": "Không thể kiểm tra đăng nhập Radient nên tạm thời không thể ghi âm",
 	"ui.common.speech.control.recording_offline": "Không thể ghi âm khi Local Operator đang ngoại tuyến",
 	"ui.common.speech.control.speaking_sign_in": "Đăng nhập Radient trong Cài đặt để bật đọc to",
+	"ui.common.speech.control.speaking_elevenlabs_not_ready": "Thiết lập khóa ElevenLabs của bạn trong Cài đặt để bật đọc to",
 	"ui.common.speech.control.speaking_unknown": "Không thể kiểm tra đăng nhập Radient nên tạm thời không thể đọc to",
 	"ui.common.speech.control.speaking_offline": "Không thể đọc to khi Local Operator đang ngoại tuyến",
 	"ui.common.speech.settings.checking": "Đang kiểm tra khả năng đọc to trên máy này…",
@@ -22,5 +23,13 @@
 	"ui.common.speech.voice_lock.error_unavailable": "Voice Lock tạm thời không khả dụng nên nội dung đọc chính tả chưa lọc không được chèn vào. Thử lại hoặc kiểm tra cài đặt Voice Lock.",
 	"ui.common.speech.voice_lock.error_unacknowledged": "Voice Lock không thể xác minh bộ lọc người nói cho phản hồi này. Kiểm tra cài đặt Voice Lock hoặc cập nhật Local Operator.",
 	"ui.common.speech.voice_lock.error_personal_auth": "Voice Lock cần đăng nhập Radient cá nhân. Đăng nhập Radient trong Cài đặt hoặc chuyển chế độ Voice Lock.",
-	"ui.common.speech.voice_lock.error_profile_needed": "Voice Lock cần hồ sơ giọng nói đã hiệu chỉnh. Hiệu chỉnh giọng nói trong Cài đặt → Giọng đọc."
+	"ui.common.speech.voice_lock.error_profile_needed": "Voice Lock cần hồ sơ giọng nói đã hiệu chỉnh. Hiệu chỉnh giọng nói trong Cài đặt → Giọng đọc.",
+	"ui.common.speech.voice_lock.error_consent_needed": "Voice Lock cần chấp thuận quyền riêng tư đã cập nhật. Xem lại và xác nhận trong Cài đặt → Giọng đọc.",
+	"ui.common.speech.voice_lock.error_unsupported_provider": "Nhà cung cấp giọng nói hoặc mô hình đang dùng không hỗ trợ Voice Lock. Cập nhật cài đặt giọng đọc hoặc chuyển chế độ Voice Lock.",
+	"ui.common.speech.voice_lock.open_settings": "Cài đặt Voice Lock",
+	"ui.common.speech.voice_lock.live_out_of_credits": "Đã tắt chế độ nghe vì bạn đã hết tín dụng Radient. Nạp thêm tín dụng để bật lại.",
+	"ui.common.speech.voice_lock.add_credits": "Nạp tín dụng",
+	"ui.common.speech.voice_lock.live_too_many": "Voice Lock đang nghe ở hai cửa sổ hoặc thiết bị khác. Tắt chế độ nghe ở một trong hai nơi đó rồi thử lại.",
+	"ui.common.speech.voice_lock.live_moved": "Chế độ nghe đã chuyển sang cửa sổ khác nên đã tắt ở đây.",
+	"ui.common.speech.voice_lock.live_unavailable": "Voice Lock không xác minh được giọng nói của bạn nên đã ngừng nghe. Thử lại sau giây lát."
 }

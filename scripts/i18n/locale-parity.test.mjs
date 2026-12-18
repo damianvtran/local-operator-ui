@@ -42,6 +42,18 @@ const SOURCE_LOCALE = "en";
  */
 const IDENTICAL_OK = new Map([
 	[
+		"fr:ui.chat.voice.controls_volume",
+		'French "Volume" is the same word as English (a shared cognate; the voice strip\'s volume slider label, audited). Scoped to fr: every other locale must differ.',
+	],
+	[
+		"ui.chat.voice.controls_speed_value",
+		"Pure token: a speed multiplier such as 1.25× (the multiplication sign and a number); no word to translate in any locale (voice strip speed choices).",
+	],
+	[
+		"ui.chat.voice.controls_volume_value",
+		"Pure token: a whole percent readout such as 70%; locales that space the sign (es, fr, ru) already differ, the rest write it unspaced exactly as English does (voice strip volume readout).",
+	],
+	[
 		"ui.guard.screen_title",
 		"Product name (Radient Guard), kept as the brand in every locale; the Guard section's title in Settings. Byte-identical to the already-audited `tui.guard.screen_title` in local-operator (local-operator-ui #2156).",
 	],
@@ -2355,6 +2367,54 @@ const IDENTICAL_OK = new Map([
 	[
 		"ru:ui.chat.overview.section.prs",
 		"Russian developer loanword abbreviation « PRs » is standard in compact section headings; scoped to ru only.",
+	],
+	[
+		"ui.teamBridgeCrossing.rail.partners_more",
+		"Language-neutral format string « {org} +{more, number} »: a partner name, a plus sign, and an ICU-localized count, with no lexical English (local-operator-ui #2514).",
+	],
+	[
+		"fr:ui.teamBridgeCrossing.outbound.via_mcp",
+		"French preposition « via » has the same spelling as English while {client} is preserved (mirrors ui.teamBridge.sender.via_mcp); scoped to fr only (local-operator-ui #2514).",
+	],
+	[
+		"ui.teamBridgeCrossing.start_dialog.email_placeholder",
+		'ASCII RFC-style example email address « alex@partner.com » for a type="email" input placeholder; kept Latin ASCII across locales by design (local-operator-ui #2514).',
+	],
+	[
+		"hi:ui.teamBridgeCrossing.start_dialog.channel_placeholder",
+		"ASCII kebab-case channel slug example « partner-support » (mirrors ui.teamBridge.create.name_placeholder in hi); scoped to this locale/key only (local-operator-ui #2514).",
+	],
+	[
+		"ru:ui.teamBridgeCrossing.start_dialog.channel_placeholder",
+		"ASCII kebab-case channel slug example « partner-support » (mirrors ui.teamBridge.create.name_placeholder in ru); scoped to this locale/key only (local-operator-ui #2514).",
+	],
+	[
+		"ur:ui.teamBridgeCrossing.start_dialog.channel_placeholder",
+		"ASCII kebab-case channel slug example « partner-support » (mirrors ui.teamBridge.create.name_placeholder in ur); scoped to this locale/key only (local-operator-ui #2514).",
+	],
+	[
+		"vi:ui.teamBridgeCrossing.start_dialog.channel_placeholder",
+		"ASCII kebab-case channel slug example « partner-support » (mirrors ui.teamBridge.create.name_placeholder in vi); scoped to this locale/key only (local-operator-ui #2514).",
+	],
+	[
+		"zh-CN:ui.teamBridgeCrossing.start_dialog.channel_placeholder",
+		"ASCII kebab-case channel slug example « partner-support » (mirrors ui.teamBridge.create.name_placeholder in zh-CN); scoped to this locale/key only (local-operator-ui #2514).",
+	],
+	[
+		"es:ui.teamBridgeCrossing.header.trigger_aria",
+		"Pure placeholder joiner « {label}. {outbound}. {inbound}. » joining three already-translated clauses with ASCII full stops (zh-CN/ur/hi use native full stops); scoped to es only (local-operator-ui #2514).",
+	],
+	[
+		"fr:ui.teamBridgeCrossing.header.trigger_aria",
+		"Pure placeholder joiner « {label}. {outbound}. {inbound}. » joining three already-translated clauses with ASCII full stops (zh-CN/ur/hi use native full stops); scoped to fr only (local-operator-ui #2514).",
+	],
+	[
+		"ru:ui.teamBridgeCrossing.header.trigger_aria",
+		"Pure placeholder joiner « {label}. {outbound}. {inbound}. » joining three already-translated clauses with ASCII full stops (zh-CN/ur/hi use native full stops); scoped to ru only (local-operator-ui #2514).",
+	],
+	[
+		"vi:ui.teamBridgeCrossing.header.trigger_aria",
+		"Pure placeholder joiner « {label}. {outbound}. {inbound}. » joining three already-translated clauses with ASCII full stops (zh-CN/ur/hi use native full stops); scoped to vi only (local-operator-ui #2514).",
 	],
 ]);
 

@@ -42,6 +42,277 @@ public enum CursorCaretGeometry {
     }
 }
 
+/// The dispatch-time binding travels with the visual receipt, never with
+/// authority. A missing window must not silently promote to the desktop.
+package enum CursorMount: Equatable, Sendable {
+    case desktop
+    case desktopPoint(CursorAnchor)
+    case window(CursorAnchor)
+
+    package init?(scope: CursorScope, target: Target?, anchor: CursorAnchor?, point: CGPoint?) {
+        guard let target, !target.appId.isEmpty, anchor?.point == point else { return nil }
+        if let anchor, let id = target.windowId, anchor.window.id != id { return nil }
+        if scope == .desktop { self = anchor.map(Self.desktopPoint) ?? .desktop }
+        else if let anchor { self = .window(anchor) }
+        else { return nil }
+    }
+
+    package var window: CursorWindow? {
+        if case let .window(anchor) = self { return anchor.window }
+        return nil
+    }
+
+    package func lostDesktopPoint(at frame: CursorMotion.Frame, click: CursorClickTarget?,
+                                  isVisible: (CursorAnchor) -> Bool) -> Bool {
+        guard case let .desktopPoint(anchor) = self else { return false }
+        // Desktop travel may cross other apps. Only validate the destination,
+        // never reinterpret an in-flight point as the target.
+        if let click { return click.lost(at: frame, isVisible: isVisible) }
+        return !isVisible(anchor)
+    }
+}
+
+/// Per-frame visible plane in global Quartz points. Round *in* on the target
+/// and *out* on occluders: fractional window edges must never leak a pixel.
+package struct CursorExposure: Equatable, Sendable {
+    package let bounds: CGRect
+    package let covers: [CGRect]
+    package let panelOrdered: Bool
+
+    package init?(anchor: CursorAnchor, windows: [CursorWindow], screen: CGRect, ignoringPanel: CGWindowID? = nil) {
+        guard let index = windows.firstIndex(of: anchor.window), (0...3).contains(anchor.window.layer) else { return nil }
+        let rect = screen.intersection(anchor.window.bounds)
+        guard CursorCaretGeometry.isValidElementRect(rect) else { return nil }
+        bounds = CGRect(x: ceil(rect.minX), y: ceil(rect.minY), width: floor(rect.maxX) - ceil(rect.minX),
+                        height: floor(rect.maxY) - ceil(rect.minY))
+        let above = windows[..<index]
+        let panel = ignoringPanel.map { String($0) }
+        panelOrdered = panel != nil && above.last?.id == panel
+        covers = above.compactMap { window in
+            if window.id == panel { return nil }
+            let overlap = window.bounds.integral.intersection(rect)
+            return overlap.isEmpty ? nil : overlap
+        }
+        guard CursorCaretGeometry.isValidElementRect(bounds), contains(anchor.point) else { return nil }
+    }
+
+    package func contains(_ point: CGPoint) -> Bool {
+        bounds.contains(point) && !covers.contains { $0.contains(point) }
+    }
+
+    /// A sheet may split a single window into disconnected exposed panes.
+    /// Snap rather than travelling across the covering app or losing a valid
+    /// destination click when only the *old* tip was obscured.
+    package func allowsTravel(from start: CGPoint, to end: CGPoint) -> Bool {
+        let path = CGRect(x: min(start.x, end.x), y: min(start.y, end.y),
+                          width: abs(start.x - end.x), height: abs(start.y - end.y))
+        return contains(start) && contains(end) && !covers.contains { $0.intersects(path) }
+    }
+
+    private func fits(_ rect: CGRect) -> Bool {
+        bounds.contains(rect) && !covers.contains { $0.intersects(rect) }
+    }
+
+    /// Relative to the hotspot. Keep the whole localized badge (and shadow)
+    /// in one exposed area or omit it; never leave a fragment over a sibling.
+    package func badge(at point: CGPoint, width: CGFloat) -> CGRect? {
+        let preferred = CursorBadgeLayout.rect(at: point, in: bounds, width: width)
+        guard preferred.width >= min(width, 230) else { return nil }
+        for y in [preferred.minY, -preferred.maxY] {
+            for x in [preferred.minX, -14 - preferred.width] {
+                let candidate = CGRect(origin: CGPoint(x: x, y: y), size: preferred.size)
+                if fits(candidate.offsetBy(dx: point.x, dy: point.y).insetBy(dx: -6, dy: -6)) { return candidate }
+            }
+        }
+        return nil
+    }
+
+    package func arrow(at point: CGPoint) -> (mirrorX: Bool, mirrorY: Bool) {
+        for (x, y) in [(false, false), (true, false), (false, true), (true, true)] {
+            if fits(CGRect(x: point.x - (x ? 16 : 0), y: point.y - (y ? 21 : 0), width: 16, height: 21)) {
+                return (x, y)
+            }
+        }
+        return (bounds.maxX - point.x < 16, bounds.maxY - point.y < 21)
+    }
+
+    /// Apply each subtraction separately: overlapping covers in one even-odd
+    /// path would punch *back through* and expose the agent in their overlap.
+    package func clip(_ context: CGContext, relativeTo point: CGPoint) {
+        let local = bounds.offsetBy(dx: -point.x, dy: -point.y)
+        context.clip(to: local)
+        for cover in covers {
+            context.addRect(local)
+            context.addRect(cover.offsetBy(dx: -point.x, dy: -point.y))
+            context.clip(using: .evenOdd)
+        }
+    }
+}
+
+/// One absolute-time path for both the panel and its glyph. NSWindow's animator exposes
+/// the destination while still travelling, so start the next path at the last painted
+/// hotspot instead. Nothing is queued behind this path, including the arrival effect.
+package struct CursorMotion {
+    package struct Frame {
+        package let point: CGPoint?
+        package let mode: CursorMode
+        package let progress: CGFloat
+        package let animating: Bool
+    }
+
+    private let start: CGPoint?
+    private let target: CGPoint?
+    package let mode: CursorMode
+    private let started: TimeInterval
+    private let reduced: Bool
+    private let tracking: Bool
+    package private(set) var travel: TimeInterval
+
+    package mutating func confine(to exposure: CursorExposure) {
+        if travel > 0, let start, let target, !exposure.allowsTravel(from: start, to: target) { travel = 0 }
+    }
+
+    package init(from start: CGPoint?, to target: CGPoint?, mode: CursorMode, at now: TimeInterval,
+                 reducedMotion: Bool, trackingDrag: Bool = false) {
+        self.start = start
+        self.target = target
+        self.mode = mode
+        self.started = now
+        self.reduced = reducedMotion
+        self.tracking = trackingDrag && mode == .dragClosed
+        if !reducedMotion, let start, let target, start != target {
+            // InputEngine already interpolates drag samples at ~16 ms. Chase them by
+            // one frame, not a complete ease-in on every sample. Even display-spanning
+            // discrete moves glide, leaving room for acknowledgment in a 200 ms beat.
+            let distance = hypot(start.x - target.x, start.y - target.y)
+            travel = tracking ? 1.0 / 60 : 0.075 + 0.075 * distance / (distance + 420)
+        } else {
+            travel = 0
+        }
+    }
+
+    package func frame(at now: TimeInterval) -> Frame {
+        let elapsed = max(0, now - started)
+        if elapsed < travel, let start, let target {
+            let t = elapsed / travel
+            let f = tracking ? t : t * t * (3 - 2 * t)
+            let point = CGPoint(x: start.x + (target.x - start.x) * f, y: start.y + (target.y - start.y) * f)
+            // An expanding ring in transit appears to click an unrelated control.
+            let glyph: CursorMode = mode == .click || mode == .doubleClick ? .pointer : mode
+            return Frame(point: point, mode: glyph, progress: 0, animating: true)
+        }
+        let landed = elapsed - travel
+        switch mode {
+        case .click, .doubleClick:
+            let phase = landed / (reduced ? 0.24 : (mode == .click ? 0.34 : 0.46))
+            let progress = reduced && phase < 1 ? 0.36 : min(1, phase)
+            return Frame(point: target, mode: mode, progress: progress, animating: phase < 1)
+        case .thinking, .typing:
+            let phase = landed / (mode == .thinking ? 1.15 : 1.05)
+            return Frame(point: target, mode: mode, progress: reduced ? 0 : phase.truncatingRemainder(dividingBy: 1), animating: !reduced)
+        default:
+            return Frame(point: target, mode: mode, progress: 0, animating: false)
+        }
+    }
+}
+
+/// A discrete action remains a receipt even when represented by a status-only
+/// spinner. Only a read waits for it: replacing playback drops the slot outright.
+package struct CursorReceipt {
+    package typealias ReadCue = @MainActor @Sendable () -> Void
+    package let submitted: TimeInterval
+    private var readableUntil: TimeInterval { submitted + CursorVisualTail.readableDuration }
+    private var pending: ReadCue?
+    package var hasPendingRead: Bool { pending != nil }
+
+    package init(at now: TimeInterval) {
+        submitted = now
+    }
+
+    package mutating func deferRead(_ show: @escaping ReadCue, at now: TimeInterval) -> Bool {
+        pending = now < readableUntil ? show : nil
+        return hasPendingRead
+    }
+
+    package mutating func takeRead(at now: TimeInterval) -> ReadCue? {
+        guard now >= readableUntil else { return nil }
+        defer { pending = nil }
+        return pending
+    }
+}
+
+/// Retain only public fallback text and the exact window/point established at
+/// dispatch. Never carry an AX element, an input callback or a lease into a frame.
+package struct CursorClickTarget: Sendable {
+    private let anchor: CursorAnchor
+    package let status: String
+
+    package init(anchor: CursorAnchor, status: String) {
+        self.anchor = anchor
+        self.status = status
+    }
+
+    package func lost(at frame: CursorMotion.Frame, isVisible: (CursorAnchor) -> Bool) -> Bool {
+        // In transit the arrow is intentionally between windows. Check on the
+        // first actual click frame and every subsequent paint, including tails.
+        guard frame.mode == .click || frame.mode == .doubleClick else { return false }
+        return frame.point != anchor.point || !isVisible(anchor)
+    }
+}
+
+/// Normal release is a *visual receipt*, not more time on the input lease. Long-running
+/// actions have already been legible; avoid replaying them or restarting their pulse.
+package struct CursorVisualTail {
+    fileprivate static let readableDuration: TimeInterval = 1.05
+    package static let fadeDuration: TimeInterval = 0.12
+    package let released: TimeInterval
+    private let fadeAt: TimeInterval
+
+    package init(submitted: TimeInterval? = nil, released: TimeInterval) {
+        self.released = released
+        fadeAt = submitted.map { max(released, $0 + Self.readableDuration) } ?? released
+    }
+
+    // A catch-all HID query would count releaseAllHeldInputs() posting synthetic
+    // key-up and mouse-up events just after finishNormally(), erasing the tail.
+    private static let interruptions: [CGEventType] = [
+        .mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel, .keyDown,
+        .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
+    ]
+
+    package static func idleDuration(sinceLastEvent: (CGEventType) -> TimeInterval) -> TimeInterval {
+        interruptions.reduce(.infinity) { min($0, sinceLastEvent($1)) }
+    }
+
+    package static func interrupted(since start: TimeInterval, at now: TimeInterval, idle: TimeInterval) -> Bool {
+        !(idle >= now - start)
+    }
+
+    package func opacity(at now: TimeInterval, idle: TimeInterval, reducedMotion: Bool) -> CGFloat {
+        // During this short tail the lease's physical event monitor is already disarmed.
+        // Any newer HID input dismisses it, even before the first queued frame paints.
+        guard !Self.interrupted(since: released, at: now, idle: idle) else { return 0 }
+        if now < fadeAt { return 1 }
+        return reducedMotion ? 0 : max(0, 1 - (now - fadeAt) / Self.fadeDuration)
+    }
+}
+
+/// Label geometry is relative to the hotspot in Quartz's top-left coordinate space.
+/// Slide the badge along the screen edge rather than moving the action target or
+/// switching sides by an entire label width. Reserve room for the vector and shadow.
+package enum CursorBadgeLayout {
+    package static func rect(at point: CGPoint?, in screen: CGRect, width: CGFloat) -> CGRect {
+        let inset: CGFloat = 6
+        let size = CGSize(width: min(width, 230, max(0, screen.width - 2 * inset)), height: 22)
+        guard let point else {
+            return CGRect(x: -size.width / 2, y: 0, width: size.width, height: size.height)
+        }
+        let x = min(max(point.x + 14, screen.minX + inset), screen.maxX - inset - size.width)
+        let below = point.y + 22 + size.height + inset <= screen.maxY
+        return CGRect(x: x - point.x, y: below ? 22 : -22 - size.height, width: size.width, height: size.height)
+    }
+}
+
 /// Thread-safe generation-gated state coordinator for `AgentCursorOverlay`.
 ///
 /// Why this lives in `ComputerCore`:
@@ -119,9 +390,17 @@ public final class CursorOverlayStateGate: @unchecked Sendable {
         cgPoint: CGPoint?,
         label: String?,
         now: TimeInterval = ProcessInfo.processInfo.systemUptime,
+        onlyIfVisible: Bool = false,
+        unanchored: Bool = false,
+        expectedGeneration: UInt64? = nil,
+        suppress: Bool = false,
         leaseCheck: (@Sendable () -> Bool)? = nil
     ) -> PresentationTransition? {
         lock.withLock {
+            // A concurrent interruption between a visibility read and a thinking transition
+            // must not turn that transition into a fresh, unguarded presentation.
+            if let expectedGeneration, stateGeneration != expectedGeneration { return nil }
+            if onlyIfVisible && !currentVisible { return nil }
             if mode != .hidden, let leaseCheck, !leaseCheck() {
                 return nil
             }
@@ -132,11 +411,14 @@ public final class CursorOverlayStateGate: @unchecked Sendable {
             let dt = now - lastUpdateUptime
             lastUpdateUptime = now
 
-            if mode == .hidden {
+            if mode == .hidden || suppress {
+                // An unbound app cue must atomically invalidate any old
+                // point, but only after generation and lease checks succeed.
+                if suppress { currentCGPoint = nil }
                 currentMode = .hidden
                 currentVisible = false
                 currentLabel = nil
-                let snap = Snapshot(visible: false, mode: .hidden, cgPoint: prevPt, label: nil)
+                let snap = Snapshot(visible: false, mode: .hidden, cgPoint: currentCGPoint, label: nil)
                 return PresentationTransition(
                     snapshot: snap,
                     generation: gen,
@@ -147,12 +429,14 @@ public final class CursorOverlayStateGate: @unchecked Sendable {
                 )
             }
 
-            let resolved = cgPoint ?? prevPt
+            // A status chip is deliberately *not* a pointer at the last known location.
+            let resolved = unanchored ? nil : (cgPoint ?? prevPt)
             currentMode = mode
             currentVisible = true
             currentCGPoint = resolved
-            currentLabel = label
-            let snap = Snapshot(visible: true, mode: mode, cgPoint: resolved, label: label)
+            // Switching glyphs while awaiting a result doesn't replace the public intent.
+            currentLabel = mode == .thinking ? (label ?? currentLabel) : label
+            let snap = Snapshot(visible: true, mode: mode, cgPoint: resolved, label: currentLabel)
             return PresentationTransition(
                 snapshot: snap,
                 generation: gen,
@@ -164,16 +448,59 @@ public final class CursorOverlayStateGate: @unchecked Sendable {
         }
     }
 
+    /// Retire the logical state immediately, including any queued lease-bound presentation.
+    /// Return only timing and a generation for the already painted receipt; no
+    /// guard, lease, or input callback. Duplicate releases cannot extend the tail.
+    public func finishNormally() -> (generation: UInt64, submitted: TimeInterval)? {
+        lock.withLock {
+            guard currentVisible else { return nil }
+            stateGeneration &+= 1
+            currentVisible = false
+            currentMode = .hidden
+            currentLabel = nil
+            return (stateGeneration, lastUpdateUptime)
+        }
+    }
+
     /// Synchronously advances `stateGeneration` and clears visible state so any earlier queued
     /// presentation is discarded before touching AppKit.
     @discardableResult
     public func beginImmediateHide() -> UInt64 {
         lock.withLock {
             stateGeneration &+= 1
+            currentCGPoint = nil
             currentMode = .hidden
             currentVisible = false
             currentLabel = nil
             return stateGeneration
+        }
+    }
+
+    /// A lost target cannot seed the next glide. Keep this receipt's generation
+    /// and timing, and never turn a released tail back into logical visibility.
+    package func dropAnchor(ifCurrent generation: UInt64, status: String) -> Bool {
+        lock.withLock {
+            guard stateGeneration == generation else { return false }
+            currentCGPoint = nil
+            if currentVisible {
+                currentMode = .thinking
+                currentLabel = status
+            }
+            return true
+        }
+    }
+
+    /// An unleased read or a released tail may still have a ticket outstanding.
+    /// Cancel it on physical input, never a new action that won the race.
+    package func interrupt(ifCurrent generation: UInt64) -> Bool {
+        lock.withLock {
+            guard stateGeneration == generation else { return false }
+            stateGeneration &+= 1
+            currentCGPoint = nil
+            currentMode = .hidden
+            currentVisible = false
+            currentLabel = nil
+            return true
         }
     }
 

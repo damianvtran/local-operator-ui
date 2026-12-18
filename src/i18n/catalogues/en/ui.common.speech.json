@@ -9,6 +9,7 @@
 	"ui.common.speech.control.recording_unknown": "Your Radient sign-in could not be checked, so recording is unavailable for now",
 	"ui.common.speech.control.recording_offline": "Recording is unavailable while Local Operator is offline",
 	"ui.common.speech.control.speaking_sign_in": "Sign in to Radient in Settings to enable speaking aloud",
+	"ui.common.speech.control.speaking_elevenlabs_not_ready": "Set up your ElevenLabs key in Settings to enable speaking aloud",
 	"ui.common.speech.control.speaking_unknown": "Your Radient sign-in could not be checked, so speaking aloud is unavailable for now",
 	"ui.common.speech.control.speaking_offline": "Speaking aloud is unavailable while Local Operator is offline",
 	"ui.common.speech.settings.checking": "Checking whether this machine can speak aloud…",
@@ -22,5 +23,13 @@
 	"ui.common.speech.voice_lock.error_unavailable": "Voice Lock is temporarily unavailable, so no unfiltered dictation was inserted. Try again, or check Voice Lock settings.",
 	"ui.common.speech.voice_lock.error_unacknowledged": "Voice Lock could not verify speaker filtering on this response. Check Voice Lock settings or update Local Operator.",
 	"ui.common.speech.voice_lock.error_personal_auth": "Voice Lock requires a personal Radient sign-in. Sign in to Radient in Settings, or switch Voice Lock mode.",
-	"ui.common.speech.voice_lock.error_profile_needed": "Voice Lock needs a calibrated voice profile. Calibrate your voice in Settings → Speech voicing."
+	"ui.common.speech.voice_lock.error_profile_needed": "Voice Lock needs a calibrated voice profile. Calibrate your voice in Settings → Speech voicing.",
+	"ui.common.speech.voice_lock.error_consent_needed": "Voice Lock needs updated privacy consent. Review and confirm in Settings → Speech voicing.",
+	"ui.common.speech.voice_lock.error_unsupported_provider": "Voice Lock is not supported by the active speech provider or model. Update Speech settings or switch Voice Lock mode.",
+	"ui.common.speech.voice_lock.open_settings": "Voice Lock settings",
+	"ui.common.speech.voice_lock.live_out_of_credits": "Listening was turned off because you're out of Radient credits. Add credits to turn it back on.",
+	"ui.common.speech.voice_lock.add_credits": "Add credits",
+	"ui.common.speech.voice_lock.live_too_many": "Voice Lock is already listening in two other windows or devices. Stop one of them, then try again.",
+	"ui.common.speech.voice_lock.live_moved": "Listening moved to another window, so it was turned off here.",
+	"ui.common.speech.voice_lock.live_unavailable": "Voice Lock couldn't verify your voice, so listening stopped. Try again in a moment."
 }

@@ -1,0 +1,54 @@
+{
+	"auditor": "i18n-auditor",
+	"session": "bb0f7612c56a",
+	"model": "openrouter/mistralai/mistral-5-flash",
+	"fallback": null,
+	"instance": "bb0f7612c56a-settings-providers-zh-CN-navigation",
+	"locale": "zh-CN",
+	"namespace": "ui.settings.navigation",
+	"date": "2026-12-17",
+	"status": "passed",
+	"independent": true,
+	"independence": "Fresh independent auditor session bb0f7612c56a; separate translator session 84b1a43d6942. The auditor authored no catalogue text, edited no catalogue, and used reasoning only with no MT service.",
+	"base": "8439107d0f7a6f89279d1731917ede5f240ec7d5",
+	"working_tree_head": "4276787c0ea886dc8280200aca760707ff249255",
+	"scope": "Independent settings-providers delta audit of zh-CN/ui.settings.navigation at 4276787c0ea886dc8280200aca760707ff249255 vs 8439107d0f7a6f89279d1731917ede5f240ec7d5: exactly 2 changed values, 35 keys and the description preserved; related English context metadata reviewed.",
+	"translator_receipt": "i18n/receipts/settings-providers-label-translator-zh-CN-ui.settings.navigation-84b1a43d6942.json",
+	"translator_receipt_sha256": "e4af05d0dad8e2c78d93e48bf33d1cd7088e277b1bb82600e84d1b8352bc94d9",
+	"translator_session": "84b1a43d6942",
+	"source_path": "src/i18n/catalogues/en/ui.settings.navigation.json",
+	"context_path": "src/i18n/catalogues/en/ui.settings.navigation.context.json",
+	"target_path": "src/i18n/catalogues/zh-CN/ui.settings.navigation.json",
+	"sha256": {
+		"en": "ed0eaa74e39523848c9018ccc5a25588a6084cac16ef037f2ee2087f474fe76e",
+		"zh-CN": "01fbc85f1704c3ceb797248e96e1c30be75d55319050fe9f07a2e52d6fcc9921"
+	},
+	"context_sha256": "a3ed57af441c27811e3b8e77018c42a0125691bb8a660b1ccd42ac95849e253d",
+	"style_inputs": {
+		"repository": "local-operator",
+		"revision": "2815331c2f2750fe9296745ebf1448f4e7343657",
+		"glossary_path": "i18n/glossary.md",
+		"glossary_sha256": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7",
+		"style_guide_path": "i18n/style-guides/zh-CN.md",
+		"style_guide_sha256": "6d9b370681d5d7fa19659240c4286a0617b303c44965b5804f4a763a2df17b52"
+	},
+	"keys_audited": [
+		"ui.settings.navigation.settings_dialog.panel.models.label",
+		"ui.settings.navigation.settings_dialog.group.models_agents"
+	],
+	"keys_retired_since_base": [],
+	"checks": [
+		"Read the committed English source/context and zh-CN target at 4276787c0ea886dc8280200aca760707ff249255 against 8439107d0f7a6f89279d1731917ede5f240ec7d5, the core origin/main 2815331c2f2750fe9296745ebf1448f4e7343657 glossary and zh-CN style guide (paths/hashes above), and established provider/agent copy. Session origin and model-identity records confirm translator i18n-translator/84b1a43d6942 served openrouter/mistralai/mistral-5-flash with no fallback; receipt identity, exact key list, base, paths, blob hashes and style hashes match.",
+		"Derived the JSON delta independently: exactly ui.settings.navigation.settings_dialog.panel.models.label and ui.settings.navigation.settings_dialog.group.models_agents changed; 35/35 keys match base and English, and all 33 other values including the description are unchanged. Both labels are literal-only ICU (16/16 across English plus seven targets; 0 arguments/plurals/selects/tags); base/head protected-token sets are identical and empty; JSON parses.",
+		"Simplified Chinese verdict: “提供商” and “提供商与智能体” preserve the provider sign-in destination and the Providers & agents group meaning. The conjunction 与 is natural in this short label; register and provider/agent terminology match the established catalogue copy. No BLOCKER, MAJOR, MINOR or NIT finding.",
+		"Both changed values are NFC and contain no manual bidi/format controls, protected markup, backticks, commands or identifiers.",
+		"AppKit NSFont.systemFont + NSAttributedString.size at scale 1: label 41.67px at 14px semibold; group 90.29px at 13px regular. Metrics-only comparison against the 208px rail and source-derived 144px label/168px group content widths gives 102.33px/77.71px headroom. This is not a rendered frame or rendered-fit claim; designer/QA owns that evidence.",
+		"Real esbuild-bundled messages runtime returned the committed values through translateRaw (2/2) and translate (2/2) for zh-CN; across all eight locales 16/16 each. Targeted repo checks passed: generator byte-identity, duplicates 1908 files/0 findings, strings 2129 files/0 below baseline, context parity, added-copy 0 changed files, and coverage 7 languages/209 namespaces/0 remaining allowances."
+	],
+	"rendered_fit": {
+		"status": "not-assessed",
+		"owner": "designer/QA",
+		"evidence": "AppKit text metrics only; no rendered frame captured."
+	},
+	"findings": []
+}

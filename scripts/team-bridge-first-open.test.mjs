@@ -445,6 +445,72 @@ test("a deep link names its conversation and tenant: history is read alongside t
 	}
 });
 
+test("a linked member conversation past page one lands in its own organization without probing the archive", async () => {
+	const app = await mount({
+		path: "/team-bridge?conversation=launch_shared&tenant=org_shared",
+		seed: ({ fixture }) => {
+			scenario(fixture);
+			fixture.listFor = ({ cursor }) => {
+				if (!cursor)
+					return {
+						conversations: [ROWS[0]],
+						has_more: true,
+						next_cursor: "next",
+					};
+				if (cursor === "next")
+					return {
+						conversations: [row("middle", "org_shared")],
+						has_more: true,
+						next_cursor: "third",
+					};
+				return {
+					conversations: [{ ...ROWS[1], last_read_seq: 0 }],
+					has_more: true,
+					next_cursor: "unused",
+				};
+			};
+		},
+	});
+	try {
+		await untilListHeld(app);
+		await act(async () => app.fixture.listGate.resolve());
+		await until(
+			() => app.host.textContent.includes("line 2 of launch_shared"),
+			"the linked timeline renders from a later page",
+		);
+		// A mark-read invalidates the list. The server can return an unchanged
+		// read cursor: don't unmount and re-enter the same timeline in a loop.
+		await until(
+			() => listReads(app).length >= 6 && !app.client.isFetching(),
+			"the post-read list refresh settles",
+		);
+		await delay();
+		assert.equal(selected(app), "launch_shared");
+		assert.equal(
+			app.fixture.calls.filter((call) => call.op === "team_bridge.read").length,
+			1,
+		);
+		assert.deepEqual(
+			listReads(app).map(({ tenant_id, status, cursor }) => [
+				tenant_id,
+				status,
+				cursor,
+			]),
+			[
+				["org_shared", undefined, undefined],
+				["org_shared", undefined, "next"],
+				["org_shared", undefined, "third"],
+				["org_shared", undefined, undefined],
+				["org_shared", undefined, "next"],
+				["org_shared", undefined, "third"],
+			],
+		);
+		assert.equal(historyReads(app, "launch_shared").length, 1);
+	} finally {
+		await app.close();
+	}
+});
+
 test("A→B→A: the return reads the landing conversation at once, not on a discarded read's backoff", async () => {
 	const history = deferred();
 	const app = await mount({

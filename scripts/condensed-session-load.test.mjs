@@ -2666,6 +2666,40 @@ function createDomEnv() {
 	const { window } = dom;
 	const rafQueue = [];
 	const originals = new Map();
+	/*
+	 * jsdom lays nothing out, so nothing resizes by itself. The transcript keeps
+	 * a tail follower on a top-down scroller from the `ResizeObserver` on its
+	 * content column; `deliverResize` is the renderer's notification that the
+	 * extent moved (after layout, before paint). Observers are only recorded:
+	 * a test that never delivers sees the inert observer it always had.
+	 */
+	const resizeObservers = new Set();
+	class RecordingResizeObserver {
+		constructor(callback) {
+			this.callback = callback;
+			this.targets = new Set();
+		}
+		observe(target) {
+			this.targets.add(target);
+			resizeObservers.add(this);
+		}
+		unobserve(target) {
+			this.targets.delete(target);
+		}
+		disconnect() {
+			this.targets.clear();
+			resizeObservers.delete(this);
+		}
+	}
+	const deliverResize = async (scroller) => {
+		const content = scroller.querySelector("[data-lo-transcript-content]");
+		assert.ok(content, "the transcript's content column is mounted");
+		await act(async () => {
+			for (const observer of [...resizeObservers])
+				if (observer.targets.has(content))
+					observer.callback([{ target: content }], observer);
+		});
+	};
 	const shims = {
 		window,
 		document: window.document,
@@ -2687,11 +2721,7 @@ function createDomEnv() {
 		},
 		cancelAnimationFrame: () => {},
 		IS_REACT_ACT_ENVIRONMENT: true,
-		ResizeObserver: class {
-			observe() {}
-			unobserve() {}
-			disconnect() {}
-		},
+		ResizeObserver: RecordingResizeObserver,
 		MutationObserver: window.MutationObserver,
 		NodeFilter: window.NodeFilter,
 		HTMLInputElement: window.HTMLInputElement,
@@ -2743,7 +2773,7 @@ function createDomEnv() {
 			else delete globalThis[key];
 		}
 	};
-	return { dom, window, flushRaf, teardown };
+	return { dom, window, flushRaf, teardown, deliverResize };
 }
 
 test("a mounted align walk stops when its missing opener arrives, without forgetting the run", async (t) => {
@@ -3366,8 +3396,10 @@ for (const reading of ["answer", "retained tool", "pinned tail"]) {
 			root.render(h(QueryClientProvider, { client }, h(Pane))),
 		);
 		assert.equal(requests, 1);
-		// Reverse flow: new children grow the wrapper upward. The new More
-		// control also shifts the retained read above it, but not the answer.
+		// Top-down flow: the bar is the first thing in the column and the answer
+		// follows it, so children arriving in the bar push everything after them
+		// down at a fixed offset - the answer by all of it (the new read and the
+		// More control), the retained read only by the row that landed above it.
 		const region = ref.current;
 		const summary = () => region.querySelector("[data-turn-summary]");
 		const tool = () =>
@@ -3383,31 +3415,54 @@ for (const reading of ["answer", "retained tool", "pinned tail"]) {
 		});
 		const proto = env.window.HTMLElement.prototype;
 		const original = proto.getBoundingClientRect;
+		const more = () =>
+			region.querySelector("[data-condensed-span-more]") ? 34 : 0;
+		const barHeight = () =>
+			32 +
+			region.querySelectorAll(
+				'[data-record-id^="tool:"]:not([data-turn-summary])',
+			).length *
+				24 +
+			more();
+		// A 483px pane over the bar and a 737px answer: the tail is the offset
+		// that puts the answer's last 483px on screen, and it moves with the bar.
+		const tail = () => barHeight() + 737 - 483;
+		Object.defineProperties(region, {
+			clientHeight: { configurable: true, get: () => 483 },
+			scrollHeight: { configurable: true, get: () => barHeight() + 737 },
+		});
 		t.mock.method(proto, "getBoundingClientRect", function () {
 			if (this === region) return rect(0, 483);
-			const bottom = -254 - region.scrollTop;
-			const more = region.querySelector("[data-condensed-span-more]") ? 34 : 0;
-			const height =
-				32 +
-				region.querySelectorAll(
-					'[data-record-id^="tool:"]:not([data-turn-summary])',
-				).length *
-					24 +
-				more;
+			const height = barHeight();
+			const bottom = height - region.scrollTop;
 			if (this === summary()) return rect(bottom - height, height);
 			if (this.matches("button[aria-expanded]"))
 				return rect(bottom - height, 32);
 			if (this === answer()) return rect(bottom, 737);
-			if (this === tool()) return rect(bottom - 24 - more, 24);
+			if (this === tool()) return rect(bottom - 24 - more(), 24);
 			return original.call(this);
 		});
-		region.scrollTop = reading === "pinned tail" ? 0 : -247;
-		// Move one row while the automatic request is outstanding.
-		if (reading === "retained tool") region.scrollTop -= 24;
+		// The pane opened pinned; the browser has it on the tail.
+		await env.deliverResize(region);
+		assert.equal(region.scrollTop, tail());
+		if (reading !== "pinned tail") {
+			// The reader leaves the tail by their own wheel, 247px - and, for the
+			// retained read, one row more while the automatic request is
+			// outstanding.
+			const away = reading === "retained tool" ? 247 + 24 : 247;
+			await act(async () => {
+				region.dispatchEvent(
+					new env.window.WheelEvent("wheel", { deltaY: -away, bubbles: true }),
+				);
+				region.scrollTop = tail() - away;
+				region.dispatchEvent(new env.window.Event("scroll"));
+			});
+		}
 		const target = reading === "answer" ? answer : tool;
+		// A follower's place is the tail itself; a reader's is their row.
 		const position = () =>
 			reading === "pinned tail"
-				? region.scrollTop
+				? tail() - region.scrollTop
 				: target().getBoundingClientRect().top;
 		const atReply = position();
 		assert.equal(atReply, reading === "pinned tail" ? 0 : -7);
@@ -3421,6 +3476,9 @@ for (const reading of ["answer", "retained tool", "pinned tail"]) {
 			}),
 		);
 		assert.ok(region.querySelector("[data-condensed-span-more]"));
+		// The bar grew under a follower: the observer carries them to the tail.
+		// A reader away from it was put back on their row in the commit itself.
+		if (reading === "pinned tail") await env.deliverResize(region);
 		assert.equal(position(), atReply);
 		assert.ok(summary().getBoundingClientRect().top < barTop);
 		assert.equal(requests, 1);

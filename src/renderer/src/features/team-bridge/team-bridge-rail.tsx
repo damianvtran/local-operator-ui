@@ -13,6 +13,7 @@ import { cn } from "@shared/lib/utils";
 import {
 	AtSign,
 	BellOff,
+	Building2,
 	Eye,
 	Hash,
 	MoreHorizontal,
@@ -46,6 +47,11 @@ import {
 } from "./team-bridge-conversation-menu";
 import type { TeamBridgeConversationMenuItem } from "./team-bridge-conversation-menu-model";
 import {
+	externalPartnerSummary,
+	isExternalChannelInactive,
+	isExternalConversation,
+} from "./team-bridge-crossing-model";
+import {
 	TeamBridgeAvatar,
 	TeamBridgeProfileCard,
 } from "./team-bridge-profile-card";
@@ -58,6 +64,10 @@ import {
  * says so in one quiet line, and that line IS the create action ("No channels
  * yet. Create one"). A missing header would hide where channels live from a
  * new organization, which is exactly when the reader needs to learn the rail.
+ * When at least one external channel exists, a dedicated "External channels"
+ * section sits directly below Channels so cross-organization rooms stay
+ * visually separated from internal ones without cluttering organizations that
+ * have none.
  *
  * A PERSON'S ROW IS THEIR DM. There is no separate "@ Ben" conversation row
  * beside Ben's People row: selecting Ben highlights Ben, the thread pane shows
@@ -396,12 +406,57 @@ export const RailSection: FC<{
 };
 
 /**
+ * The dedicated "External channels" sidebar section, placed right below
+ * Channels whenever the reader has at least one external channel.
+ *
+ * HIDDEN WHEN EMPTY: organizations without any external channels get zero
+ * extra rail chrome (they can still start one from the Channels "…" menu).
+ * Once an external channel exists, separating it into its own section makes
+ * the cross-organization trust boundary unmistakable while keeping every row's
+ * selection, unread, mute, draft, and context-menu behavior identical to
+ * internal channels.
+ */
+export const ExternalChannelsRailSection: FC<{
+	count: number;
+	onStartExternalChannel?: () => void;
+	children: ReactNode;
+}> = ({ count, onStartExternalChannel, children }) => {
+	useI18nLocale();
+	if (count <= 0) return null;
+	return (
+		<RailSection
+			id="team-bridge-external-channels-heading"
+			title={t("ui.teamBridgeCrossing.rail.section_external")}
+			add={
+				onStartExternalChannel
+					? {
+							label: t("ui.teamBridgeCrossing.start_dialog.title"),
+							onAdd: onStartExternalChannel,
+						}
+					: undefined
+			}
+		>
+			{children}
+		</RailSection>
+	);
+};
+
+/**
  * Every conversation list, including read-only owner audit, uses these marks.
  * Unknown additive kinds stay channels rather than gaining a second visual
  * vocabulary; the rail's existing conservative fallback already made that call.
  */
-export const ConversationKindIcon: FC<{ kind: string }> = ({ kind }) => {
-	const Icon = kind === "group" ? Users : kind === "dm" ? AtSign : Hash;
+export const ConversationKindIcon: FC<{
+	kind: string;
+	external?: boolean;
+}> = ({ kind, external = false }) => {
+	const Icon = external
+		? Building2
+		: kind === "group"
+			? Users
+			: kind === "dm"
+				? AtSign
+				: Hash;
 	return <Icon size={16} aria-hidden="true" className="shrink-0" />;
 };
 
@@ -442,7 +497,7 @@ export const ConversationRailRow: FC<{
 	selected,
 	selfAccountId,
 	title,
-	organizationName,
+	organizationName: rawOrganizationName,
 	onSelect,
 	onIntent,
 	menu,
@@ -457,6 +512,22 @@ export const ConversationRailRow: FC<{
 		t("ui.teamBridge.list.untitled");
 	const preview = isPreviewConversation(conversation);
 	const invited = isPendingHumanInvitation(conversation, selfAccountId);
+	const external = isExternalConversation(conversation);
+	const externalInactive = isExternalChannelInactive(conversation);
+	const partnerCaption = external
+		? externalPartnerSummary(conversation, (org, more) =>
+				t("ui.teamBridgeCrossing.rail.partners_more", { org, more }),
+			)
+		: null;
+	// Keep the local binding named `organizationName` so the row's class
+	// expression preserves the identifier contract asserted by
+	// `scripts/chat-sidebar-selection.test.mjs` while expanding row height
+	// whenever either the org caption or partner org caption is shown.
+	const organizationName = partnerCaption
+		? rawOrganizationName
+			? `${rawOrganizationName} · ${partnerCaption}`
+			: partnerCaption
+		: rawOrganizationName;
 	const unread = invited ? 0 : conversation.unread_count;
 	const lastActive = lastActiveTooltip(conversation.last_message_at, locale);
 	return (
@@ -486,6 +557,7 @@ export const ConversationRailRow: FC<{
 				aria-current={selected ? "page" : undefined}
 				data-conversation-id={conversation.id}
 				data-conversation-builtin={conversation.builtin}
+				data-conversation-external={external ? "true" : undefined}
 				className={cn(
 					RAIL_ROW,
 					organizationName && "h-auto min-h-[38px] py-1",
@@ -493,20 +565,55 @@ export const ConversationRailRow: FC<{
 						? cn(rowCurrent, "[&>svg:first-child]:text-accent")
 						: unread > 0
 							? "font-semibold text-ink hover:bg-row-hover"
-							: preview
+							: preview || externalInactive
 								? "text-ink-dim hover:bg-row-hover hover:text-ink"
 								: "text-ink-muted hover:bg-row-hover hover:text-ink",
 				)}
 			>
-				<ConversationKindIcon kind={conversation.kind} />
+				<ConversationKindIcon kind={conversation.kind} external={external} />
 				<span className="flex min-w-0 flex-1 flex-col">
-					<span className="truncate">{name}</span>
+					{external ? (
+						<>
+							<span className="truncate" aria-hidden="true">
+								{name}
+							</span>
+							<span className="sr-only">
+								{t("ui.teamBridgeCrossing.rail.external_aria", { name })}
+							</span>
+						</>
+					) : (
+						<span className="truncate">{name}</span>
+					)}
 					{organizationName && (
 						<span className="truncate font-normal text-meta-sm text-ink-dim">
 							{organizationName}
 						</span>
 					)}
 				</span>
+				{externalInactive && (
+					<span
+						data-conversation-inactive="true"
+						className={cn(
+							"shrink-0 text-meta-sm text-ink-dim",
+							hasMenu &&
+								"group-focus-within/row:invisible group-hover/row:invisible",
+						)}
+					>
+						{t("ui.teamBridgeCrossing.badge.inactive")}
+					</span>
+				)}
+				{external && !externalInactive && !partnerCaption && (
+					<span
+						data-conversation-external-badge="true"
+						className={cn(
+							"shrink-0 text-meta-sm text-ink-dim",
+							hasMenu &&
+								"group-focus-within/row:invisible group-hover/row:invisible",
+						)}
+					>
+						{t("ui.teamBridgeCrossing.badge.external")}
+					</span>
+				)}
 				{preview && (
 					/* A QUIET MARK, NOT A SECOND PILL (visual refresh D5). The chip sat
 					   beside the unread badge - two pills of one size meaning different

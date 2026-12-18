@@ -741,6 +741,90 @@ export const CONTROLS = [
 		ink: "ink",
 	})),
 	/*
+	 * ZONE 2 ENVIRONMENT TAG & ZONE 4 EXPANDED DETAILS WELL (`team-bridge-alert-card.tsx`).
+	 * Prod uses a monochrome high-contrast tag (`sunken` + `borderControl` + `ink`)
+	 * rather than danger/warning hues so severity hue stays solely on the rail and
+	 * SEV badge; non-prod stays quiet (`hairline` + `inkMuted`). The expanded well
+	 * steps down to `sunken` with a decorative `hairline` and renders body prose in
+	 * `ink` and `<dt>` label keys in `inkDim`.
+	 */
+	{
+		name: "team bridge alert env tag (prod)",
+		on: ["surface"],
+		fill: "sunken",
+		border: "borderControl",
+		ink: "ink",
+	},
+	{
+		name: "team bridge alert env tag (non-prod)",
+		on: ["surface"],
+		fill: null,
+		border: "hairline",
+		ink: "inkMuted",
+		edge: false,
+	},
+	{
+		name: "team bridge alert details well",
+		on: ["surface"],
+		fill: "sunken",
+		border: "hairline",
+		ink: "ink",
+		edge: false,
+	},
+	{
+		name: "team bridge alert details well label",
+		on: ["surface"],
+		fill: "sunken",
+		border: "hairline",
+		ink: "inkDim",
+		edge: false,
+	},
+	/*
+	 * ZONE 3.5 ALERT VISUALS (`team-bridge-visual.tsx`, Phase 2 Unified Spec §5).
+	 * Drawn directly on the alert card's `surface` ground (never nested inside
+	 * `sunken`), keeping OKLCH `--color-chart-1..7` >= 3.05:1. Rule-only B2
+	 * condition chips pair semantic washes/borders/inks; neutral/resolved chips
+	 * drop to `sunken` + `hairline` + `ink`; bullet gauge tracks keep a
+	 * mandatory 1px `borderControl` edge for WCAG 1.4.11 3:1 non-text contrast.
+	 */
+	{
+		name: "team bridge alert visual rule chip (critical)",
+		on: ["surface"],
+		fill: "dangerWash",
+		border: "dangerBorder",
+		ink: "danger",
+	},
+	{
+		name: "team bridge alert visual rule chip (warning)",
+		on: ["surface"],
+		fill: "warningWash",
+		border: "warningBorder",
+		ink: "warning",
+	},
+	{
+		name: "team bridge alert visual rule chip (neutral)",
+		on: ["surface"],
+		fill: "sunken",
+		border: "hairline",
+		ink: "ink",
+		edge: false,
+	},
+	{
+		name: "team bridge alert visual off-scale key note",
+		on: ["surface"],
+		fill: "sunken",
+		border: null,
+		ink: "inkMuted",
+		edge: false,
+	},
+	{
+		name: "team bridge alert visual bullet track",
+		on: ["surface"],
+		fill: "sunken",
+		border: "borderControl",
+		ink: "ink",
+	},
+	/*
 	 * THE CLAIM STRIP (line E). Its separation from the card is a ground step
 	 * (`sunken`) or a semantic wash, never a boundary, so `edge: false`; what the
 	 * rows hold is the strip's one line of `ink` on each ground it can wear. The
@@ -3268,6 +3352,29 @@ export const GRAPHICS = [
 		on: ["surface"],
 		fg: "accent",
 	},
+	/*
+	 * TEAM BRIDGE ALERT VISUALS (`team-bridge-visual.tsx`, Phase 2 Unified Spec §5).
+	 * Threshold dashed lines (`danger`, `warning`, `inkMuted`) sit directly on
+	 * `surface`; the bullet gauge track carries a 1px `borderControl` edge on
+	 * `surface`; inner bullet bars and narrow stacked bars draw `accent`,
+	 * `warning`, and `danger` inside the `sunken` track (and directly on
+	 * `surface` for wide horizontal bars).
+	 */
+	...["danger", "warning", "inkMuted"].map((role) => ({
+		name: `team bridge alert visual threshold line (${role})`,
+		on: ["surface"],
+		fg: role,
+	})),
+	{
+		name: "team bridge alert visual bullet track boundary",
+		on: ["surface"],
+		fg: "borderControl",
+	},
+	...["accent", "warning", "danger"].map((role) => ({
+		name: `team bridge alert visual bar fill (${role})`,
+		on: ["surface", "sunken"],
+		fg: role,
+	})),
 	{
 		/*
 		 * The link toolbar's own ION: the icon in a hovered action button, which is

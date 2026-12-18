@@ -8,6 +8,7 @@ import { cn } from "@shared/lib/utils";
 import { Blocks, Bot, CircleHelp, UserRound } from "lucide-react";
 import {
 	Fragment,
+	memo,
 	useCallback,
 	useEffect,
 	useLayoutEffect,
@@ -15,7 +16,7 @@ import {
 	useRef,
 	useState,
 } from "react";
-import type { FC, ReactNode, RefObject } from "react";
+import type { CSSProperties, FC, ReactNode, RefObject } from "react";
 import type {
 	TeamBridgeDirectoryMember,
 	TeamBridgeEvent,
@@ -274,6 +275,11 @@ export type TeamBridgeRowPresentation = {
    edit-window timer. */
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
 
+/** Hoisted style object so `memo(TeamBridgeMarkdown)` does not invalidate on every row render. */
+const PENDING_MARKDOWN_STYLE: CSSProperties & Record<`--${string}`, string> = {
+	"--md-ink": "var(--lo-ink-muted)",
+};
+
 export type TeamBridgeMessageEditContext = {
 	/** The hub's advertised window; never a client constant. */
 	windowSeconds: number;
@@ -293,7 +299,8 @@ export type TeamBridgeMessageEditContext = {
 	initialEditingId?: string;
 };
 
-export const TeamBridgeMessageList: FC<{
+type TeamBridgeMessageListProps = {
+	external?: boolean;
 	messages: readonly TeamBridgeMessage[];
 	/** Only the thread's reply list may opt into recovery presentation. */
 	threadRoot?: TeamBridgeMessage | null;
@@ -380,7 +387,10 @@ export const TeamBridgeMessageList: FC<{
 	hasOlder?: boolean;
 	loadingOlder?: boolean;
 	onLoadOlder?: () => void;
-}> = ({
+};
+
+const TeamBridgeMessageListImpl: FC<TeamBridgeMessageListProps> = ({
+	external,
 	messages,
 	threadRoot,
 	labelFor,
@@ -432,7 +442,16 @@ export const TeamBridgeMessageList: FC<{
 		[messages, presentationOf],
 	);
 	const arriving = useArrivingRows(arrivalKey, identities, arrivalsEnabled);
-	const items = threadItems(messages, new Date());
+	// Key on calendar day components (zero Intl calls) so same-day renders keep
+	// the exact same `items` reference while midnight rollover recomputes labels.
+	const now = new Date();
+	const todayYear = now.getFullYear();
+	const todayMonth = now.getMonth();
+	const todayDate = now.getDate();
+	const items = useMemo(
+		() => threadItems(messages, new Date(todayYear, todayMonth, todayDate)),
+		[messages, todayYear, todayMonth, todayDate],
+	);
 	const listRef = useRef<HTMLOListElement>(null);
 	/* WINDOWING IS OFF unless the caller names the scroll root (see the prop's
 	   note). When it is on, only `range` is mounted and two spacers stand in for
@@ -560,6 +579,7 @@ export const TeamBridgeMessageList: FC<{
 					local={row.local}
 					delivery={row.delivery}
 					message={item.message}
+					external={external}
 					threadRoot={threadRoot}
 					/* The divider restarts the run: the first message under "N new
 							 messages" always shows its author, as Slack and Discord do
@@ -680,6 +700,9 @@ export const TeamBridgeMessageList: FC<{
 		</ol>
 	);
 };
+
+export const TeamBridgeMessageList = memo(TeamBridgeMessageListImpl);
+TeamBridgeMessageList.displayName = "TeamBridgeMessageList";
 
 /*
  * The row map's output, with each message's event lines placed right after it,
@@ -1037,6 +1060,7 @@ type ReactionContext = {
  * render under another after a switch.
  */
 const MessageRow: FC<{
+	external?: boolean;
 	message: TeamBridgeMessage;
 	threadRoot?: TeamBridgeMessage | null;
 	continuation: boolean;
@@ -1064,7 +1088,12 @@ const MessageRow: FC<{
 	local?: boolean;
 	delivery?: TeamBridgeRowPresentation["delivery"];
 	windowItem?: string;
-}> = ({ reactionContext, rowKey, local = false, ...props }) => {
+}> = memo(function MessageRow({
+	reactionContext,
+	rowKey,
+	local = false,
+	...props
+}) {
 	const reactable = Boolean(reactionContext) && props.message.body !== null;
 	/* ONE COMPONENT TYPE AND ONE KEY FOR EVERY STATE OF A ROW (#1511). Keyed on the
 	   ROW identity, not the message id: an optimistic row and its server
@@ -1090,7 +1119,7 @@ const MessageRow: FC<{
 			onReply={local ? undefined : props.onReply}
 		/>
 	);
-};
+});
 
 /* Withheld reactions are never drawn: the inert state below has no account or
    tenant to write with, and `disabled` makes its toggle a no-op. */
@@ -1106,7 +1135,7 @@ const ReactableMessageRow: FC<
 		reactions: props.message.reactions,
 	});
 	return (
-		<MessageRowView
+		<MemoMessageRowView
 			{...props}
 			reactions={reactionContext ? reactions : undefined}
 		/>
@@ -1114,6 +1143,7 @@ const ReactableMessageRow: FC<
 };
 
 type MessageRowProps = {
+	external?: boolean;
 	message: TeamBridgeMessage;
 	threadRoot?: TeamBridgeMessage | null;
 	continuation: boolean;
@@ -1146,6 +1176,7 @@ type MessageRowProps = {
 };
 
 const MessageRowView: FC<MessageRowProps> = ({
+	external,
 	message,
 	threadRoot,
 	continuation,
@@ -1357,20 +1388,32 @@ const MessageRowView: FC<MessageRowProps> = ({
 			(!agent || member.agent),
 	);
 	const messagePerson = () => onMessagePerson?.(message.sender);
-	const resolution = teamBridgeAlertResolution(message, threadRoot);
-	const alertCard = resolution ?? teamBridgeAlertCard(message);
 	const hasVaultItems = (message.vault_items?.length ?? 0) > 0;
+	const blankAuditWithheld =
+		decoration?.withheldCopy !== undefined &&
+		message.body !== null &&
+		message.body.trim() === "" &&
+		(message.attachments?.length ?? 0) === 0 &&
+		!hasVaultItems &&
+		decoration.attachments === undefined;
+	const bodyWithheld = message.body === null || blankAuditWithheld;
+	const resolution = teamBridgeAlertResolution(message, threadRoot);
+	// Route blank owner-audit withheld rows through the same null-body gate so
+	// `teamBridgeAlertCard` zeroes vendor title/context/labels/links and Zone 3
+	// renders `withheldCopy` with zero structured metadata leakage.
+	const alertCard =
+		resolution ??
+		teamBridgeAlertCard(bodyWithheld ? { ...message, body: null } : message);
+	/* Alert cards bypass CommonMark/GFM and mention linkification completely
+	   (S-5, S-28, S-30, S-35): vendor text renders through `TeamBridgeAlertProse`
+	   inside `TeamBridgeAlertCard`, while withheld rows still pass the localized
+	   placeholder node. Non-alert rows keep the exact existing Markdown path. */
 	const bodyNode: ReactNode =
-		message.body === null ||
-		(decoration?.withheldCopy !== undefined &&
-			message.body.trim() === "" &&
-			(message.attachments?.length ?? 0) === 0 &&
-			!hasVaultItems &&
-			decoration.attachments === undefined) ? (
+		message.body === null || blankAuditWithheld ? (
 			<p className="text-body-sm leading-[1.6] text-ink-dim italic">
 				{decoration?.withheldCopy ?? t("ui.teamBridge.thread.withheld")}
 			</p>
-		) : message.body.trim() === "" &&
+		) : alertCard ? null : message.body.trim() === "" &&
 			((message.attachments?.length ?? 0) > 0 ||
 				hasVaultItems ||
 				decoration?.attachments !== undefined) ? null : (
@@ -1395,21 +1438,21 @@ const MessageRowView: FC<MessageRowProps> = ({
 			 */
 			<InlineDataBody
 				/* Strip only from displayed prose. The underlying message keeps
-				   its full raw body for history and any raw-text consumers. */
-				body={resolution?.body ?? message.body}
+			   its full raw body for history and any raw-text consumers. */
+				body={message.body}
 				renderText={(text) => (
 					<TeamBridgeMarkdown
 						/* `transition-colors` is restored rather than the comment rewritten: the
-						   comment describes a settle, and no rule on `.lo-markdown` competes with a
-						   TRANSITION (only its `color` is unlayered). Design round 3 measured the
-						   step at 1.19:1 light / 1.63:1 dark - quiet enough that the settle must
-						   not read as motion, which is what a 150 ms colour fade gives. */
+					   comment describes a settle, and no rule on `.lo-markdown` competes with a
+					   TRANSITION (only its `color` is unlayered). Design round 3 measured the
+					   step at 1.19:1 light / 1.63:1 dark - quiet enough that the settle must
+					   not read as motion, which is what a 150 ms colour fade gives. */
 						className="team-bridge-message-body text-body-sm transition-colors duration-fast"
-						style={{
-							...(delivery?.status === "pending"
-								? { "--md-ink": "var(--lo-ink-muted)" }
-								: {}),
-						}}
+						style={
+							delivery?.status === "pending"
+								? PENDING_MARKDOWN_STYLE
+								: undefined
+						}
 						mentions={mentionRuns}
 					>
 						{text}
@@ -1432,6 +1475,7 @@ const MessageRowView: FC<MessageRowProps> = ({
 				<TeamBridgeAvatar
 					member={member}
 					kind={agent ? "agent" : "human"}
+					endpointId={message.sender.endpoint_id}
 					label={label}
 					size={36}
 					/* NO ink here: the plate owns it (`text-accent` for an agent,
@@ -1620,6 +1664,19 @@ const MessageRowView: FC<MessageRowProps> = ({
 								{t("ui.teamBridge.sender.app_badge")}
 							</Badge>
 						)}
+						{!app &&
+							message.sender.tenant_name?.trim() &&
+							(!tenantId ||
+								(message.sender.tenant_id &&
+									message.sender.tenant_id !== tenantId)) && (
+								<Badge
+									variant="neutral"
+									data-sender-badge="external-org"
+									className="shrink-0 self-center py-0 leading-snug"
+								>
+									{message.sender.tenant_name.trim()}
+								</Badge>
+							)}
 						{viaMcp && viaMcpLabel && (
 							<span
 								data-sender-via-mcp={viaMcp.kind}
@@ -1672,7 +1729,7 @@ const MessageRowView: FC<MessageRowProps> = ({
 					<TeamBridgeAlertCardContainer
 						card={alertCard}
 						locale={locale}
-						body={bodyNode}
+						body={bodyWithheld ? bodyNode : undefined}
 					/>
 				) : (
 					bodyNode
@@ -1720,12 +1777,21 @@ const MessageRowView: FC<MessageRowProps> = ({
 				)}
 				{/* Vault credential pills come ONLY from structured `vault_items` refs,
 				    never from the body (VAULT.md §10.1). Absent = zero extra nodes. */}
-				{message.vault_items && message.vault_items.length > 0 && (
-					<TeamBridgeVaultPills
-						items={message.vault_items}
-						accountId={accountId}
-					/>
-				)}
+				{message.vault_items &&
+					message.vault_items.length > 0 &&
+					// A stale or malformed external projection must not trigger even a
+					// metadata lookup. Reauthorize on Team and viewer changes.
+					(!external && accountId && tenantId ? (
+						<TeamBridgeVaultPills
+							key={tenantId}
+							items={message.vault_items}
+							accountId={accountId}
+						/>
+					) : (
+						<p className="text-meta text-ink-muted">
+							{t("ui.teamBridge.vault.pill.not_found")}
+						</p>
+					))}
 				{decoration?.attachments}
 				{reactions && <TeamBridgeReactionChips state={reactions} />}
 				{/* A FAILED SEND STAYS WHERE IT WAS TYPED (operator ask: "the text must not
@@ -1778,3 +1844,5 @@ const MessageRowView: FC<MessageRowProps> = ({
 		</li>
 	);
 };
+
+const MemoMessageRowView = memo(MessageRowView);

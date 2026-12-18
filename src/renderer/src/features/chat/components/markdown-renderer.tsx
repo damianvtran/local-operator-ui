@@ -32,7 +32,6 @@ import ReactMarkdown, {
 	defaultUrlTransform,
 } from "react-markdown";
 import rehypeKatex from "rehype-katex";
-import remarkGfm from "remark-gfm";
 import { type CanvasPane, useCanvasPane } from "../utils/canvas-pane";
 import { fileKind } from "../utils/file-kind";
 import {
@@ -58,6 +57,7 @@ import { rememberLocalImagePath } from "../utils/markdown-image-path";
 import { closeOpenMarkdown, openFenceOf } from "../utils/markdown-remend";
 import { opensInCanvas } from "../utils/open-in-canvas";
 import { rehypeBlockDirection } from "../utils/rehype-block-direction";
+import { remarkGfm } from "../utils/remark-gfm";
 import { remarkLinkifyTargets } from "../utils/remark-linkify-targets";
 import { remarkSkillInk } from "../utils/remark-skill-ink";
 import { remarkSoftBreaks } from "../utils/remark-soft-breaks";
@@ -98,12 +98,20 @@ import {
 	CodeRequestPill,
 	resolveCodeRequestPill,
 } from "../../code-review/components/code-request-pill";
+import {
+	isBridgeScheme,
+	parseBridgeHref,
+} from "../../team-bridge/bridge-mention";
 import { useSessionNavigator } from "../context/session-navigator-context";
 import {
 	extractMentionLabelText,
 	isSessionScheme,
 	parseSessionHref,
 } from "../lib/session-mentions";
+import {
+	BridgeMentionLink,
+	BridgeMentionsEnabled,
+} from "./bridge-mention-pill";
 import { ChatDiagram } from "./chat-diagram";
 import { containsRenderableMath } from "./markdown-math";
 import { SessionMentionPill } from "./session-mention-pill";
@@ -147,6 +155,8 @@ type MarkdownRendererProps = {
 	checklistStart?: number;
 	/** Only settled assistant prose with positive local placement can read images. */
 	localImages?: boolean;
+	/** Only positively local assistant prose may look up a private destination. */
+	bridgeMentions?: boolean;
 	inserts?: readonly MarkdownInsert[];
 	streaming?: boolean;
 	content: string;
@@ -357,13 +367,13 @@ const SessionMentionAwareAnchor: FC<{
 	);
 };
 
-// Track HAST anchor elements whose malformed `session:` href was blanked by
+// Track HAST anchor elements whose malformed `session:` or `bridge:` href was blanked by
 // `LINK_URL_TRANSFORM` so `MarkdownAnchorBase` renders them as plain `<span>`
 // prose (matching `ProjectMarkdown`) without altering `defaultUrlTransform`'s
 // existing `<a href="">` contract for unrelated unlisted schemes (`javascript:`,
 // `data:`, `vbscript:`, `ftp:`). Keyed by HAST element identity (same WeakMap
 // pattern as `markdown-image-path.ts`), so evicted trees retain no state.
-const blankedSessionNodes = new WeakSet<Readonly<Element>>();
+const blankedInternalNodes = new WeakSet<Readonly<Element>>();
 
 const MarkdownAnchorBase: FC<{
 	node?: Element;
@@ -371,13 +381,21 @@ const MarkdownAnchorBase: FC<{
 	children?: React.ReactNode;
 	pillsEnabled: boolean;
 }> = ({ node, href, children, pillsEnabled }) => {
+	if (typeof href === "string" && isBridgeScheme(href)) {
+		const mention = pillsEnabled && parseBridgeHref(href);
+		return mention ? (
+			<BridgeMentionLink mention={mention}>{children}</BridgeMentionLink>
+		) : (
+			<span>{children}</span>
+		);
+	}
 	// Intercept any `session:` link — whether live (`session://<valid_id>`) or
 	// previously blanked as malformed by `LINK_URL_TRANSFORM` — BEFORE regular
 	// link handling so ordinary links never subscribe to the sessions store, and
 	// malformed, disabled (`pillsEnabled=false`), or provider-less `session:`
 	// mentions degrade to plain `<span>` text instead of `target="_blank"`.
 	if (
-		(node && blankedSessionNodes.has(node)) ||
+		(node && blankedInternalNodes.has(node)) ||
 		(typeof href === "string" && isSessionScheme(href))
 	) {
 		const sessionId = typeof href === "string" ? parseSessionHref(href) : null;
@@ -485,7 +503,8 @@ const handleFileAnchorClick = (
 /**
  * `file:` is preserved IN THE ONE FORM `classifyHref` CLASSIFIES, valid
  * `session://<id>` mentions are preserved IN THE ONE FORM `parseSessionHref`
- * VALIDATES, and everything else is the library's own answer.
+ * VALIDATES, and `bridge:` is similarly restricted to `parseBridgeHref`.
+ * Everything else is the library's own answer.
  * `defaultUrlTransform`'s safe list is `https?|ircs?|mailto|xmpp`, so a
  * HAND-WRITTEN `[report](file:///tmp/a.pdf)` renders as `<a href="">` - an
  * inert anchor with no target attributes and therefore no toolbar, which made
@@ -496,11 +515,11 @@ const handleFileAnchorClick = (
  * and malformed `session:` hrefs still blank out exactly as the library
  * intends (asserted in `scripts/chat-link-affordances.test.mjs` and
  * `scripts/session-mention-pill.test.mjs`). Malformed `session:` HAST nodes
- * are tagged in `blankedSessionNodes` so `MarkdownAnchorBase` renders them as
+ * are tagged in `blankedInternalNodes` so `MarkdownAnchorBase` renders them as
  * plain `<span>` prose rather than a dead underlined `<a href="">`.
  *
  * Only `href` is exempted. Even local assistant images never receive a `file:`
- * or `session:` src: local image paths travel separately from the browser URL
+ * or internal mention src: local image paths travel separately from the browser URL
  * (see below).
  *
  * Exported so the scheme matrix can be asserted directly, on the function rather
@@ -516,9 +535,14 @@ const handleFileAnchorClick = (
  */
 export const LINK_URL_TRANSFORM: UrlTransform = (url, key, node) => {
 	if (key === "href") {
-		if (isClassifiedFile(url) || parseSessionHref(url) !== null) return url;
-		if (node && isSessionScheme(url)) {
-			blankedSessionNodes.add(node);
+		if (
+			isClassifiedFile(url) ||
+			parseSessionHref(url) !== null ||
+			parseBridgeHref(url)
+		)
+			return url;
+		if (node && (isSessionScheme(url) || isBridgeScheme(url))) {
+			blankedInternalNodes.add(node);
 		}
 	}
 	return defaultUrlTransform(url);
@@ -1363,6 +1387,7 @@ export const MarkdownRenderer: FC<MarkdownRendererProps> = memo(
 		styleProps,
 		className,
 		localImages,
+		bridgeMentions = false,
 		linkify = true,
 		credentialCitations = false,
 		skillNames,
@@ -1503,7 +1528,11 @@ export const MarkdownRenderer: FC<MarkdownRendererProps> = memo(
 				style={style}
 			>
 				<MarkdownInsertContext.Provider value={context}>
-					<TaskLines.Provider value={tasks}>{contentTree}</TaskLines.Provider>
+					<BridgeMentionsEnabled.Provider
+						value={bridgeMentions && !streaming && linkify}
+					>
+						<TaskLines.Provider value={tasks}>{contentTree}</TaskLines.Provider>
+					</BridgeMentionsEnabled.Provider>
 				</MarkdownInsertContext.Provider>
 			</div>
 		);

@@ -833,11 +833,16 @@ export function landingAfterRemoval(
 	removedId: string,
 	organizationOrder: readonly string[] = [],
 ): TeamBridgeTarget | null {
-	const channels = railSections(rows, organizationOrder).channels;
-	const at = channels.findIndex((row) => row.id === removedId);
+	const { channels, externalChannels } = railSections(rows, organizationOrder);
+	const inExternal = externalChannels.findIndex((row) => row.id === removedId);
+	const group = inExternal >= 0 ? externalChannels : channels;
+	const at =
+		inExternal >= 0
+			? inExternal
+			: channels.findIndex((row) => row.id === removedId);
 	const neighbour =
 		at >= 0
-			? (channels[at + 1] ?? channels[at - 1])
+			? (group[at + 1] ?? group[at - 1])
 			: defaultLandingConversation(channels, organizationOrder);
 	const remaining = rows.filter((row) => row.id !== removedId);
 	const next =
@@ -1644,12 +1649,19 @@ export function builtinTopicKey(
 }
 
 /**
- * The rail's sections, Slack-style: channels, groups and direct messages.
+ * The rail's sections, Slack-style: internal channels, external channels,
+ * groups and direct messages.
  *
  * BUILT-INS LEAD THE CHANNELS. #general, #humans and #agents exist in every
  * organization and are the rail's fixed landmarks, so they sit above user
  * channels in a stable order rather than moving with activity. Every other row
  * keeps the order the caller passed in (the server's / merged activity order).
+ *
+ * EXTERNAL CHANNELS PARTITION CLEANLY. Cross-organization channels
+ * (`external === true`) sit in `externalChannels` so the rail renders a
+ * dedicated "External channels" section right below Channels whenever at least
+ * one external channel exists — making the cross-organization trust boundary
+ * explicit while keeping orgs with zero external channels clutter-free.
  *
  * IN THE MERGED (all organizations) VIEW each organization has its own three
  * built-ins. They sort by built-in name, then by the org's position in
@@ -1668,23 +1680,31 @@ export function railSections(
 	organizationOrder: readonly string[] = [],
 ): {
 	channels: TeamBridgeConversation[];
+	externalChannels: TeamBridgeConversation[];
 	groups: TeamBridgeConversation[];
 	directs: TeamBridgeConversation[];
 } {
 	const builtins: TeamBridgeConversation[] = [];
 	const channels: TeamBridgeConversation[] = [];
+	const externalChannels: TeamBridgeConversation[] = [];
 	const groups: TeamBridgeConversation[] = [];
 	const directs: TeamBridgeConversation[] = [];
 	for (const row of rows) {
 		if (row.kind === "channel") {
-			if (row.builtin && BUILTIN_ORDER.includes(row.builtin))
+			if (row.external === true) externalChannels.push(row);
+			else if (row.builtin && BUILTIN_ORDER.includes(row.builtin))
 				builtins.push(row);
 			else channels.push(row);
 		} else if (row.kind === "group") groups.push(row);
 		else directs.push(row);
 	}
 	builtins.sort((a, b) => compareBuiltins(a, b, organizationOrder));
-	return { channels: [...builtins, ...channels], groups, directs };
+	return {
+		channels: [...builtins, ...channels],
+		externalChannels,
+		groups,
+		directs,
+	};
 }
 
 /**
@@ -2446,11 +2466,14 @@ export type TeamBridgeSelf = { accountId: string; name: string };
  * never borrow Damian's directory name (or, downstream, his photo). A kind
  * this build does not know claims nothing beyond its stored label either.
  */
+const TRAILING_PAREN_RE = /^.+\(([^()]+)\)$/;
+
 export function participantLabel(
 	participant: {
 		account_id: string;
 		kind: TeamBridgeSenderKind;
 		display_label: string;
+		agent_name?: string;
 	},
 	people: readonly TeamBridgeDirectoryMember[],
 	chiefLabels: ChiefLabels,
@@ -2472,15 +2495,31 @@ export function participantLabel(
 	}
 	// An agent name equal to the owner's is the server defaulting the label to
 	// the person (see `composeChiefLabel`): it is no name, so fall through to
-	// the stored label and then to "{person}'s chief of staff".
+	// the live projected `agent_name`, then stored label, then "{person}'s chief of staff".
 	const directoryName = person?.agent?.name.trim() ?? "";
+	const projectedAgentName = participant.agent_name?.trim() ?? "";
+	const preferredName = directoryName || projectedAgentName;
 	const agentName =
-		directoryName !== "" &&
-		(personName === null || nameKey(directoryName) !== nameKey(personName))
-			? directoryName
+		preferredName !== "" &&
+		(personName === null || nameKey(preferredName) !== nameKey(personName))
+			? preferredName
 			: storedAgentName(participant.display_label, personName);
 	if (personName)
 		return composeChiefLabel(agentName ?? "", personName, chiefLabels);
+	// An owner outside the single-org directory (such as a cross-tenant partner
+	// agent): prefer live `agent_name` (composed with the owner suffix if present
+	// in `display_label`), falling back to unlisted-member label rules.
+	if (projectedAgentName !== "") {
+		const parenMatch = TRAILING_PAREN_RE.exec(participant.display_label.trim());
+		const ownerFromLabel = parenMatch?.[1]?.trim() ?? "";
+		if (
+			ownerFromLabel !== "" &&
+			nameKey(ownerFromLabel) !== nameKey(projectedAgentName)
+		) {
+			return composeChiefLabel(projectedAgentName, ownerFromLabel, chiefLabels);
+		}
+		return projectedAgentName;
+	}
 	// An owner the directory does not list: read as an unlisted member, so a
 	// self-composed "X (X)" is X's chief of staff on the rows exactly as on the
 	// delivery line and in mentions (review M1-r3 matrix on #1643).

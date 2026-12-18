@@ -34,7 +34,7 @@ import ReactMarkdown, {
 	type UrlTransform,
 	defaultUrlTransform,
 } from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { BridgeMentionLink } from "../chat/components/bridge-mention-pill";
 import { MarkdownTable } from "../chat/components/markdown-table";
 import { SessionMentionPill } from "../chat/components/session-mention-pill";
 import { useSessionNavigator } from "../chat/context/session-navigator-context";
@@ -43,7 +43,9 @@ import {
 	isSessionScheme,
 	parseSessionHref,
 } from "../chat/lib/session-mentions";
+import { remarkGfm } from "../chat/utils/remark-gfm";
 import { remarkTableHtml } from "../chat/utils/remark-table-html";
+import { parseBridgeHref } from "../team-bridge/bridge-mention";
 import "../chat/components/markdown.css";
 import { useCodeRequestsMap } from "../code-review/code-requests-context";
 import {
@@ -54,7 +56,11 @@ import {
 const EXTERNAL_HREF = /^(https?:|mailto:)/i;
 
 const PROJECT_URL_TRANSFORM: UrlTransform = (url, key) => {
-	if (key === "href" && parseSessionHref(url) !== null) return url;
+	if (
+		key === "href" &&
+		(parseSessionHref(url) !== null || parseBridgeHref(url))
+	)
+		return url;
 	return defaultUrlTransform(url);
 };
 
@@ -91,6 +97,9 @@ const ProjectExternalLink: FC<{
 };
 
 const ProjectLink: NonNullable<Components["a"]> = ({ href, children }) => {
+	const mention = href && parseBridgeHref(href);
+	if (mention)
+		return <BridgeMentionLink mention={mention}>{children}</BridgeMentionLink>;
 	if (typeof href === "string" && isSessionScheme(href)) {
 		const sessionId = parseSessionHref(href);
 		if (sessionId !== null) {

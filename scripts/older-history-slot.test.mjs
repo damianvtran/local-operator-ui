@@ -663,25 +663,26 @@ test("mounted CanonicalTranscript keeps one OlderHistorySlot across re-renders w
 			scrollHeight: { value: 900 },
 		});
 		Object.defineProperty(box, "offsetHeight", { value: 44 });
+		scroller.scrollTop = 300;
 		assert.doesNotMatch(scroller.textContent, START_OF_CONVERSATION);
 		const reachTop = () => {
 			act(() => {
 				scroller.dispatchEvent(new window.WheelEvent("wheel", { deltaY: -80 }));
-				scroller.scrollTop = -300;
+				scroller.scrollTop = 0;
 				scroller.dispatchEvent(new window.Event("scroll"));
 			});
 			assert.match(scroller.textContent, START_OF_CONVERSATION);
 			assert.equal(scroller.querySelector("[data-lo-older-history-slot]"), box);
-			assert.equal(scroller.scrollTop, -300);
+			assert.equal(scroller.scrollTop, 0);
 		};
 		reachTop();
 		act(() => {
-			scroller.scrollTop = -280;
+			scroller.scrollTop = 20;
 			scroller.dispatchEvent(new window.Event("scroll"));
 		});
 		assert.doesNotMatch(scroller.textContent, START_OF_CONVERSATION);
 		assert.equal(scroller.querySelector("[data-lo-older-history-slot]"), box);
-		assert.equal(scroller.scrollTop, -280);
+		assert.equal(scroller.scrollTop, 20);
 		reachTop();
 		renderTranscript({
 			frontend: namedFrontend,
@@ -696,7 +697,7 @@ test("mounted CanonicalTranscript keeps one OlderHistorySlot across re-renders w
 		});
 		assert.doesNotMatch(scroller.textContent, START_OF_CONVERSATION);
 		assert.equal(scroller.querySelector("[data-lo-older-history-slot]"), box);
-		assert.equal(scroller.scrollTop, -300, "marker dismissal must not scroll");
+		assert.equal(scroller.scrollTop, 0, "marker dismissal must not scroll");
 
 		const duplicateKeyErrors = consoleErrors.filter((line) =>
 			DUPLICATE_KEY_WARNING.test(line),

@@ -53,6 +53,8 @@ export interface ConsoleSurface {
 	endReason: "app_quit" | null;
 	/** Seconds since the epoch, on the record's clock. */
 	lastActivity: number;
+	/** Monotonic within one host; zero before a completion or on older hosts. */
+	completionOrder: number;
 	/** False for a surface reconstructed from persisted history after a relaunch:
 	 * nothing is running and nothing will be (§7.3's "this terminal has ended"). */
 	live: boolean;
@@ -171,6 +173,7 @@ export const readConsoleSurface = (value: unknown): ConsoleSurface | null => {
 		exitSignal: typeof row.exit_signal === "string" ? row.exit_signal : null,
 		endReason: row.end_reason === "app_quit" ? "app_quit" : null,
 		lastActivity: numberOr(row.last_activity),
+		completionOrder: numberOr(row.completion_order),
 		live: booleanOr(row.live, true),
 		agentOwned: booleanOr(row.agent_owned, origin === "agent"),
 		lastActor:
@@ -296,18 +299,32 @@ export const pickActiveSurface = (
 	return mine[0];
 };
 
+/** Use completion time, not last output: a running sibling can keep printing.
+ * A handle can also disappear or change owner between the press and this read. */
+export const pickUnreadSurface = (
+	surfaces: readonly ConsoleSurface[],
+	marks: readonly { sessionId: string; surface: string; at: number }[],
+	owner: string,
+): ConsoleSurface | null => {
+	const mine = new Map(
+		surfaces
+			.filter((row) => row.sessionId === owner)
+			.map((row) => [row.surface, row]),
+	);
+	let newest: ConsoleSurface | null = null;
+	let at = Number.NEGATIVE_INFINITY;
+	for (const mark of marks) {
+		if (mark.sessionId !== owner || mark.at < at) continue;
+		const row = mine.get(mark.surface);
+		if (!row) continue;
+		newest = row;
+		at = mark.at;
+	}
+	return newest;
+};
+
 /**
- * What a user's open of the console should DO, as one answer the pane can act on
- * and a test can name.
- *
- * WHY THIS IS A MODEL FUNCTION AND NOT AN `if` INSIDE AN EFFECT. The decision has
- * four inputs and three of them arrive asynchronously, so the pane's effect is the
- * easy half to get subtly wrong — and the wrong half is not cosmetic: acting before
- * the first read lands creates a SECOND surface in a conversation that already had
- * one, and acting on a request nobody made creates one in a conversation the user
- * was not opening. Naming the answer keeps the effect a dispatcher.
- *
- * The inputs, and why each one is one of them:
+ * What a user's open of the console should do:
  *
  *   - `requested` — the user's own open, and nothing else produces it (see the
  *     store's `consoleOpenIntent`). A pane restored at launch, a pane remounted by
@@ -320,34 +337,30 @@ export const pickActiveSurface = (
  *   - `available` — main says no console can exist here (§15). There is nothing to
  *     create and nothing to focus, and the pane's empty state is where the user
  *     lands instead.
- *   - `hasLiveSurface` — the conversation has a surface whose process is still
- *     running, so the open FOCUSES it rather than making a second. A surface that
- *     has ENDED is not one: it is history, and opening the console with only
- *     ended history on screen is a request for a terminal, not a request to read
- *     a recording (the operator's report: "opening the console when nothing is
- *     live lands on the dead history instead of a usable shell"). `pickActiveSurface`
- *     has already chosen which surface the pane is showing; when that one is
- *     ended and a live sibling exists, the pane moves the lens to the live one.
- *     Opening the pane is not asking for a new terminal when a live one is in
- *     the conversation; the explicit `+` is, and a surface it makes does take the
- *     lens (#1084), which is exactly why the open must not make one then.
+ *   - `unread` — this was a request to see a result, even if it has since
+ *     disappeared. Never start a shell in response to a completion indicator.
+ *   - `hasLiveSurface` — an ordinary open focuses a running terminal, or
+ *     creates one when only history remains. The explicit + always creates.
  */
-export type ConsoleOpenAction = "none" | "create" | "focus";
+export type ConsoleOpenAction = "none" | "create" | "focus" | "result";
 
 export const consoleOpenAction = ({
 	requested,
 	loading,
 	available,
 	hasLiveSurface,
+	unread = false,
 }: {
 	requested: boolean;
 	loading: boolean;
 	available: boolean;
 	hasLiveSurface: boolean;
+	unread?: boolean;
 }): ConsoleOpenAction => {
 	if (!requested) return "none";
 	if (loading) return "none";
 	if (!available) return "none";
+	if (unread) return "result";
 	return hasLiveSurface ? "focus" : "create";
 };
 

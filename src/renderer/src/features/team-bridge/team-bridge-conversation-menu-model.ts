@@ -4,6 +4,7 @@ import type {
 	TeamBridgeMemberInput,
 	TeamBridgeParticipant,
 } from "../../../../shared/team-bridge-contract";
+import { isExternalChannelInactive } from "./team-bridge-crossing-model";
 import { canInviteMembers } from "./team-bridge-members-model";
 import {
 	type TeamBridgeTarget,
@@ -78,6 +79,8 @@ export type TeamBridgeOwnAgentAction =
 export type TeamBridgeConversationMenuItem =
 	| { id: "view_members" }
 	| { id: "add_members" }
+	/* Team Bridge Crossing (RFC §5.3): console link-out for external shared channels, admin only. */
+	| { id: "manage_external" }
 	/* Team Integrations (RFC §10 item 2): console link-out, org owner/admin only. */
 	| { id: "manage_apps" }
 	/* Team Integrations (RFC §7.1, Flow D): the reader's own agent as alert responder. */
@@ -111,6 +114,7 @@ export type TeamBridgeConversationMenuItemId =
 export type TeamBridgeConversationMenuWiring = {
 	viewMembers?: boolean;
 	addMembers?: boolean;
+	manageExternal?: boolean;
 	manageApps?: boolean;
 	responder?: boolean;
 	rename?: boolean;
@@ -345,12 +349,15 @@ export function conversationMenuSections(
 	/* Rename sits with membership, right after Add members (operator
 	   2026-11-20): it edits the room, it is not a departure. DMs never reach
 	   here (`canRenameConversation` refuses them, as the hub does). */
+	const external = conversation.external === true;
+	const externalInactive = isExternalChannelInactive(conversation);
 	if (
 		writable &&
 		wiring.rename &&
 		input.renamable &&
 		!dm &&
-		!conversation.builtin
+		!conversation.builtin &&
+		!externalInactive
 	)
 		membership.push({
 			id: "rename",
@@ -365,16 +372,26 @@ export function conversationMenuSections(
 	 *    never inferred from a role; absent is false, so it fails closed.
 	 *  - Alert responder: the reader's OWN agent must be an active member here -
 	 *    the hub refuses to publish a responder for any other endpoint.
+	 *  - Both Integrations entries fail closed on `external: true` (RFC §1).
 	 */
 	const channel = conversation.kind === "channel" && !preview && open;
 	if (
 		channel &&
+		external &&
+		wiring.manageExternal &&
+		conversation.can_administer === true
+	)
+		membership.push({ id: "manage_external" });
+	if (
+		channel &&
+		!external &&
 		wiring.manageApps &&
 		conversation.can_manage_integrations === true
 	)
 		membership.push({ id: "manage_apps" });
 	if (
 		channel &&
+		!external &&
 		!input.readOnly &&
 		wiring.responder &&
 		conversation.members.some(
@@ -415,7 +432,7 @@ export function conversationMenuSections(
 				: { id: "leave", kind },
 		);
 	}
-	if (writable && wiring.archive && input.archivable)
+	if (writable && wiring.archive && input.archivable && !external)
 		departures.push({ id: "archive" });
 
 	return [membership, notifications, departures].filter(

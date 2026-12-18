@@ -15,6 +15,11 @@ export const VOICE_PAGE_CHANNELS = {
 	/** main -> page: silence (or restore) the page's own output. */
 	mute: "voice-page:mute",
 	/**
+	 * main -> page: the person's output level, a whole percent from 0 to 100.
+	 * Kept apart from `mute` so a mute never forgets the level it will return to.
+	 */
+	volume: "voice-page:volume",
+	/**
 	 * page -> main: where playback is. The page owns the audio clock, so only it
 	 * can tell main a segment has begun (main fetches the next one then, never
 	 * earlier: one request ahead) or that the reply ran out.

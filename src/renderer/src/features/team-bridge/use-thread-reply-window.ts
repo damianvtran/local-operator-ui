@@ -8,6 +8,9 @@ import {
 } from "@tanstack/react-query";
 import { useRef } from "react";
 
+export const THREAD_POLL_MS = 8_000;
+export const THREAD_WINDOW_PAGES = 6;
+
 export type ReplyWindowMode = "desc" | "legacy";
 export type ReplyWindowPage = {
 	root: { id: string; conversation_id: string; thread_root_id?: string | null };
@@ -209,7 +212,7 @@ export function useThreadReplyWindow<P extends ReplyWindowPage>({
 	const query = useInfiniteQuery({
 		queryKey: key,
 		initialPageParam: undefined as number | undefined,
-		maxPages: 6,
+		maxPages: THREAD_WINDOW_PAGES,
 		gcTime: 0,
 		enabled,
 		retry,
@@ -377,7 +380,7 @@ export function useThreadReplyWindow<P extends ReplyWindowPage>({
 			if (
 				attempt.older &&
 				current &&
-				current.pages.length >= 6 &&
+				current.pages.length >= THREAD_WINDOW_PAGES &&
 				canEvict &&
 				!canEvict(current.pages[0])
 			)
@@ -395,7 +398,7 @@ export function useThreadReplyWindow<P extends ReplyWindowPage>({
 				? next
 				: undefined;
 		},
-		refetchInterval: poll ? 8000 : false,
+		refetchInterval: poll ? THREAD_POLL_MS : false,
 	});
 	const status =
 		query.error instanceof DesktopControlError ? query.error.status : undefined;

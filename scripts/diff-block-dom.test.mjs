@@ -78,11 +78,13 @@ const diff = [
 	"+++ ",
 	...Array.from({ length: 100 }, (_, i) => `${i % 2 ? "+" : "-"}line ${i}`),
 ];
-async function mount(props = {}) {
+async function mount(props = {}, scrollTop = 0) {
 	const scroller = document.createElement("div");
 	scroller.dataset.loCanonicalTranscript = "true";
 	scroller.setAttribute("role", "log");
 	document.body.append(scroller);
+	// Where the reader is when the block mounts (a top-down offset, >= 0).
+	scroller.scrollTop = scrollTop;
 	const host = props.direct ? document.createElement("div") : scroller;
 	if (props.direct) {
 		host.dataset.calmReceipt = "";
@@ -107,8 +109,10 @@ test("direct entry corrects a reverse scroll jump and exposes all stored lines w
 	prototype.getBoundingClientRect = function () {
 		if (this.hasAttribute("data-lo-canonical-transcript"))
 			return { top: 20, height: 500 };
+		// The reader is 1000px into a top-down transcript; the receipt's header
+		// sits 840px into it, so it starts 160px above the viewport's top.
 		const header =
-			-160 - this.closest("[data-lo-canonical-transcript]").scrollTop;
+			840 - this.closest("[data-lo-canonical-transcript]").scrollTop;
 		return {
 			top: this.hasAttribute("data-calm-receipt") ? header : header + 92,
 			height: 17,
@@ -116,16 +120,16 @@ test("direct entry corrects a reverse scroll jump and exposes all stored lines w
 	};
 	let view;
 	try {
-		view = await mount({ direct: true, truncatedRows: 5 });
-		assert.equal(view.scroller.scrollTop, -180);
+		view = await mount({ direct: true, truncatedRows: 5 }, 1000);
+		assert.equal(view.scroller.scrollTop, 820);
 		// The transcript's standing reader hold can correct AFTER mount.
 		view.scroller.scrollTop += 120;
 		await new Promise(requestAnimationFrame);
-		assert.equal(view.scroller.scrollTop, -180);
+		assert.equal(view.scroller.scrollTop, 820);
 		view.scroller.dispatchEvent(new dom.window.WheelEvent("wheel"));
 		view.scroller.scrollTop += 80;
 		await new Promise(requestAnimationFrame);
-		assert.equal(view.scroller.scrollTop, -100, "reader input wins");
+		assert.equal(view.scroller.scrollTop, 900, "reader input wins");
 		assert.equal(view.well.querySelectorAll("[data-diff-line]").length, 100);
 		assert.ok(view.well.classList.contains("overflow-x-clip"));
 		assert.ok(!view.well.className.includes("max-h-"));

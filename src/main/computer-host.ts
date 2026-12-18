@@ -20,14 +20,24 @@
  *    binding, no approval bypass).
  */
 
-import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
 import {
+	type ChildProcess,
+	execFile,
+	execFileSync,
+	spawn,
+} from "node:child_process";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import {
+	constants,
+	closeSync,
 	cpSync,
 	existsSync,
+	fstatSync,
 	lstatSync,
 	mkdirSync,
+	openSync,
 	readFileSync,
+	readdirSync,
 	renameSync,
 	rmSync,
 	writeFileSync,
@@ -36,14 +46,18 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import {
 	COMPUTER_BUNDLE_ID,
+	COMPUTER_HARD_DENIED_APP_IDS,
 	COMPUTER_IPC_CHANNELS,
 	COMPUTER_MACOS_APP_NAME,
 	COMPUTER_MACOS_EXECUTABLE,
 	COMPUTER_PROTO_VERSION,
 	COMPUTER_RUST_BINARY_UNIX,
 	COMPUTER_RUST_BINARY_WIN,
+	type ComputerAppEntry,
 	type ComputerApproveAndGuideRequest,
 	type ComputerApproveAndGuideResponse,
+	type ComputerBlocklistMutationResult,
+	type ComputerBlocklistSnapshot,
 	type ComputerCompanionStatus,
 	type ComputerDirectEvent,
 	type ComputerPermissionGuideRequest,
@@ -52,16 +66,35 @@ import {
 	type ComputerPermissionsSnapshot,
 	type ComputerRestartResponse,
 	type ComputerShortcutState,
+	type ComputerVoiceCaptureId,
 	type ComputerVoiceLatencyMetrics,
+	type ComputerVoiceLockIgnoredReason,
+	type ComputerVoiceLockNotice,
+	type ComputerVoiceSampleRequest,
+	type ComputerVoiceSampleResponse,
 	type ComputerVoiceToggleRequest,
 	type ComputerVoiceToggleResponse,
 	type ComputerVoiceUtteranceRequest,
 	type ComputerVoiceUtteranceResponse,
 	type ValidateComputerShortcutResult,
+	computerAppIdMatchForms,
 	formatComputerShortcutDisplay,
+	isForbiddenComputerAppId,
+	isHardDeniedComputerApp,
+	normalizeComputerAppId,
 	validateComputerShortcut,
 } from "../shared/computer-use";
 import { quickSendConfigDir, readQuickSendValue } from "./local-config";
+import {
+	VOICE_LOCK_LIVE_STAGE_A_FALLBACK_CODE,
+	VoiceLockLiveBridge,
+	type VoiceLockLiveClosedOutcome,
+	type VoiceLockLiveStatusCue,
+	type VoiceLockLiveTranscriptAdmittedEvent,
+	type VoiceLockLiveTranscriptRefusedEvent,
+	type VoiceLockLiveWebSocketFactory,
+	mapLiveCloseToFailClosedNotice,
+} from "./voice-lock-live-bridge";
 
 const HEADER_SESSION_KEY = "X-Local-Operator-Computer-Key";
 const HEADER_INSTANCE_ID = "X-Local-Operator-Computer-Instance";
@@ -69,6 +102,9 @@ const HEADER_CONTROL_KEY = "X-Local-Operator-Computer-Control-Key";
 const CONTROL_KEY_ENV = "LOCAL_OPERATOR_COMPUTER_CONTROL_KEY";
 const MANAGED_ENV = "LOCAL_OPERATOR_COMPUTER_MANAGED";
 const SHORTCUT_STORE_FILENAME = "computer-shortcut.json";
+const POLICY_FILENAME = "computer-use-policy.json";
+const POLICY_VERSION = 2;
+const INSTALLED_APPS_CACHE_TTL_MS = 30_000;
 const RESTART_INTENT_FILENAME = "restart-intent.json";
 const RESTART_INTENT_MAX_AGE_S = 60;
 const MACOS_APP_EXECUTABLE_RE = /\.app[/\\]Contents[/\\]MacOS[/\\][^/\\]+$/;
@@ -83,6 +119,19 @@ const DIRECT_POLL_IDLE_MS = 200;
 const LEGACY_FAST_EMPTY_THRESHOLD_MS = 100;
 const LEGACY_FAST_EMPTY_STREAK_LIMIT = 2;
 const VOICE_PREWARM_DEBOUNCE_MS = 10_000;
+/** Companion capability covering host-routed mic presses, `POST /voice/cue` and `stream.discard`. */
+const VOICE_HOST_ROUTING_CAPABILITY = "voice_host_routing";
+const LOCAL_VOICE_GENERATION_RE = /^\d+$/;
+/** How long one `voice_lock_live_supported` reading is trusted before it is re-read. */
+const VOICE_LIVE_PROBE_TTL_MS = 60_000;
+/**
+ * After the hub answers `4501` (live transcription is off for this account), stop routing
+ * Pill mic presses through main for this long. A dark hub then costs the user nothing: the
+ * Pill is back on today's local path instead of a failed live attempt on every press.
+ */
+const VOICE_LIVE_DARK_LATCH_MS = 5 * 60_000;
+/** `direct_cancel` reasons that mean "drop what I was saying", not "I am speaking over you". */
+const LIVE_DISCARD_CANCEL_REASONS = new Set(["esc_stop_voice", "hud_hidden"]);
 const VALID_PERMISSION_NAMES = new Set<ComputerPermissionName>([
 	"accessibility",
 	"screen_recording",
@@ -196,6 +245,482 @@ function restartIntentPath(env: NodeJS.ProcessEnv = process.env): string {
 		"computer-use",
 		RESTART_INTENT_FILENAME,
 	);
+}
+
+function computerPolicyPath(env: NodeJS.ProcessEnv = process.env): string {
+	return join(quickSendConfigDir(env), POLICY_FILENAME);
+}
+
+/**
+ * Whether `raw` may not be used as an app id. Deliberately nothing but the
+ * shared rule: the Settings form, this process and core's reader of the policy
+ * file must agree, and the reason is on `isForbiddenComputerAppId`.
+ */
+function isForbiddenRawAppId(raw: string): boolean {
+	return isForbiddenComputerAppId(raw);
+}
+
+function normalizeBlocklistArray(rawList: readonly string[]): string[] {
+	const seen = new Set<string>();
+	const result: string[] = [];
+	for (const item of rawList) {
+		if (isForbiddenRawAppId(item)) {
+			continue;
+		}
+		const normalized = normalizeComputerAppId(item);
+		if (!normalized) {
+			continue;
+		}
+		if (!seen.has(normalized)) {
+			seen.add(normalized);
+			result.push(normalized);
+		}
+	}
+	result.sort((a, b) => a.localeCompare(b));
+	return result;
+}
+
+/**
+ * Read one app list from the policy FILE, sorting its strings into entries
+ * that pass the app-id rule and entries that do not (`malformed`, verbatim).
+ *
+ * WHY A MALFORMED ENTRY IS NOT AN ERROR HERE: core refuses the whole file over
+ * one such entry and its own unblock call refuses the id, so this process is
+ * the only place a person can see the entry and take it out. A reader that
+ * also gave up would leave the file unrepairable from the app. Only a list
+ * that is not a list of strings is still corruption.
+ */
+function parseStoredBlocklistArray(
+	raw: unknown,
+): { ok: true; list: string[]; malformed: string[] } | { ok: false } {
+	if (raw === undefined) {
+		return { ok: true, list: [], malformed: [] };
+	}
+	if (!Array.isArray(raw)) {
+		return { ok: false };
+	}
+	const list: string[] = [];
+	const malformed: string[] = [];
+	for (const item of raw) {
+		if (typeof item !== "string") {
+			return { ok: false };
+		}
+		if (isForbiddenRawAppId(item)) {
+			malformed.push(item);
+		} else {
+			list.push(item);
+		}
+	}
+	return { ok: true, list, malformed };
+}
+
+/**
+ * Read an app list from a BACKEND RESPONSE. Strict, unlike the file reader:
+ * core never lists an id that breaks the rule, so one here means the response
+ * is not what it claims to be.
+ */
+function parseBlocklistStringArray(
+	raw: unknown,
+): { ok: true; list: string[] } | { ok: false } {
+	if (!Array.isArray(raw)) {
+		return { ok: false };
+	}
+	const list: string[] = [];
+	for (const item of raw) {
+		if (typeof item !== "string" || isForbiddenRawAppId(item)) {
+			return { ok: false };
+		}
+		list.push(item);
+	}
+	return { ok: true, list };
+}
+
+export type LocalComputerAppPolicyDecision =
+	| { allowed: true }
+	| {
+			allowed: false;
+			code: "policy_denied" | "hard_denied_surface";
+			message: string;
+	  };
+
+/**
+ * Evaluate whether `appId` is permitted under the blanket access + local user
+ * blocklist model. Fails closed (`policy_denied`) on control, invisible format
+ * or line-separator characters, identifiers exceeding 256 characters, empty
+ * IDs, corrupt/symlink policy files, a policy file holding a malformed entry,
+ * or user-blocked apps, and denies built-in hard-denied surfaces
+ * (`hard_denied_surface`).
+ */
+export function evaluateLocalComputerAppPolicy(
+	appId: string,
+	env: NodeJS.ProcessEnv = process.env,
+): LocalComputerAppPolicyDecision {
+	if (typeof appId !== "string" || isForbiddenRawAppId(appId)) {
+		return {
+			allowed: false,
+			code: "policy_denied",
+			message:
+				"Application identifier contains forbidden control characters or exceeds 256 characters.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+		};
+	}
+	const normalized = normalizeComputerAppId(appId);
+	if (!normalized) {
+		return {
+			allowed: false,
+			code: "policy_denied",
+			message: "Application identifier must not be empty.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+		};
+	}
+	if (isHardDeniedComputerApp(appId)) {
+		return {
+			allowed: false,
+			code: "hard_denied_surface",
+			message:
+				"This system or credential app is always protected and cannot be controlled.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+		};
+	}
+	const local = readLocalComputerPolicy(env);
+	if (!local.ok) {
+		return {
+			allowed: false,
+			code: "policy_denied",
+			message: local.errorMessage,
+		};
+	}
+	if (local.malformedApps.length > 0) {
+		// Same answer core gives for this file: nothing is allowed until the
+		// entry is removed. Listing the entry (below) is for repair, not a
+		// reason to start allowing apps the file's owner may have meant to block.
+		return {
+			allowed: false,
+			code: "policy_denied",
+			message:
+				"Computer-use policy file contains an invalid app entry; remove it in Settings -> Computer.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+		};
+	}
+	const forms = new Set(computerAppIdMatchForms(normalized));
+	if (
+		local.blockedApps.some((entry) =>
+			computerAppIdMatchForms(entry).some((form) => forms.has(form)),
+		)
+	) {
+		return {
+			allowed: false,
+			code: "policy_denied",
+			message: "Target application is blocked by computer-use policy.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+		};
+	}
+	return { allowed: true };
+}
+
+type LocalPolicyReadResult =
+	| {
+			ok: true;
+			/** Valid IDs followed by repairable entries, which must remain verbatim. */
+			blockedApps: string[];
+			malformedApps: string[];
+			revision: string | null;
+	  }
+	| {
+			ok: false;
+			errorCode: string;
+			errorMessage: string;
+			resetRevision?: string;
+	  };
+
+/** Never follow the policy path or let a FIFO substituted after lstat block main. */
+function readPolicySource(filePath: string) {
+	let stat: ReturnType<typeof lstatSync>;
+	try {
+		stat = lstatSync(filePath);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+		throw error;
+	}
+	if (!stat.isFile()) return { regular: false } as const;
+	const fd = openSync(
+		filePath,
+		constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+	);
+	try {
+		const opened = fstatSync(fd);
+		if (
+			!opened.isFile() ||
+			opened.dev !== stat.dev ||
+			opened.ino !== stat.ino
+		) {
+			return { regular: false } as const;
+		}
+		const bytes = readFileSync(fd);
+		const revision = createHash("sha256")
+			.update(`${opened.dev}:${opened.ino}:`)
+			.update(bytes)
+			.digest("hex");
+		return { regular: true, bytes, revision } as const;
+	} finally {
+		closeSync(fd);
+	}
+}
+
+/** A missing file means an empty list. Unsafe or unreadable paths cannot be reset.
+ * Corrupt regular files can be backed up; individual bad IDs are repaired one at a time. */
+export function readLocalComputerPolicy(
+	env: NodeJS.ProcessEnv = process.env,
+): LocalPolicyReadResult {
+	let source: ReturnType<typeof readPolicySource>;
+	try {
+		source = readPolicySource(computerPolicyPath(env));
+	} catch {
+		return {
+			ok: false,
+			errorCode: "policy_unreadable",
+			errorMessage: "Could not read computer-use policy file.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+		};
+	}
+	if (!source)
+		return { ok: true, blockedApps: [], malformedApps: [], revision: null };
+	const corrupt = {
+		ok: false,
+		errorCode: "policy_corrupt",
+		errorMessage: "Invalid computer-use policy file.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+	} as const;
+	if (!source.regular) return corrupt;
+	const repairable = { ...corrupt, resetRevision: source.revision };
+	let parsed: unknown;
+	try {
+		// Core rejects a BOM, invalid UTF-8 and non-integer version tokens.
+		// JSON.parse otherwise silently turns 2.0 / 2e0 into the integer 2.
+		const text = new TextDecoder("utf-8", {
+			fatal: true,
+			ignoreBOM: true,
+		}).decode(source.bytes);
+		parsed = JSON.parse(text, (key, value, context?: { source?: string }) =>
+			key === "version" &&
+			typeof value === "number" &&
+			context?.source &&
+			context.source !== String(value)
+				? null
+				: value,
+		);
+	} catch {
+		return repairable;
+	}
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+		return repairable;
+	const obj = parsed as Record<string, unknown>;
+	if (
+		obj.version !== undefined &&
+		obj.version !== 1 &&
+		obj.version !== POLICY_VERSION
+	) {
+		// A newer writer may understand protections that this one does not.
+		return typeof obj.version === "number" && obj.version > POLICY_VERSION
+			? corrupt
+			: repairable;
+	}
+	const blocked = parseStoredBlocklistArray(obj.blocked_apps);
+	const denied = parseStoredBlocklistArray(obj.denied_apps);
+	if (!blocked.ok || !denied.ok) return repairable;
+	const malformedApps = [...blocked.malformed, ...denied.malformed];
+	return {
+		ok: true,
+		blockedApps: [
+			...normalizeBlocklistArray([...blocked.list, ...denied.list]),
+			...malformedApps,
+		],
+		malformedApps,
+		revision: source.revision,
+	};
+}
+
+/** Only a targeted repair may retain malformed IDs. All other edits require a
+ * healthy list, and a changed file must be reloaded rather than clobbered. */
+function writeLocalComputerPolicy(
+	env: NodeJS.ProcessEnv,
+	blockedApps: readonly string[],
+	revision: string | null,
+	preservedInvalid: readonly string[] = [],
+):
+	| { ok: true; blockedApps: string[] }
+	| { ok: false; errorCode: string; errorMessage: string } {
+	const filePath = computerPolicyPath(env);
+	const configDir = dirname(filePath);
+	const normalized = [
+		...normalizeBlocklistArray(blockedApps),
+		...preservedInvalid,
+	];
+	const payload = `${JSON.stringify({ version: POLICY_VERSION, blocked_apps: normalized }, null, 2)}\n`;
+	const tmpPath = join(configDir, `.${POLICY_FILENAME}.tmp.${randomUUID()}`);
+	try {
+		mkdirSync(configDir, { recursive: true, mode: 0o700 });
+		writeFileSync(tmpPath, payload, { flag: "wx", mode: 0o600 });
+		const current = readPolicySource(filePath);
+		if (
+			current
+				? !current.regular || current.revision !== revision
+				: revision !== null
+		) {
+			rmSync(tmpPath, { force: true });
+			return {
+				ok: false,
+				errorCode: "policy_changed",
+				errorMessage: "Computer-use policy changed.",
+			}; // i18n: ignore main-process diagnostic
+		}
+		renameSync(tmpPath, filePath);
+		return { ok: true, blockedApps: normalized };
+	} catch {
+		try {
+			rmSync(tmpPath, { force: true });
+		} catch {
+			// Best-effort cleanup of temp file.
+		}
+		return {
+			ok: false,
+			errorCode: "policy_write_failed",
+			errorMessage: "Failed to save computer-use policy file.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+		};
+	}
+}
+
+function decodeXmlEntities(raw: string): string {
+	return raw
+		.replaceAll("&amp;", "&")
+		.replaceAll("&lt;", "<")
+		.replaceAll("&gt;", ">")
+		.replaceAll("&quot;", '"')
+		.replaceAll("&apos;", "'");
+}
+
+function extractXmlPlistString(xml: string, key: string): string | null {
+	const pattern = new RegExp(
+		`<key>\\s*${key}\\s*</key>\\s*<string>([\\s\\S]*?)</string>`,
+	);
+	const match = pattern.exec(xml);
+	if (!match) return null;
+	const decoded = decodeXmlEntities(match[1]).trim();
+	return decoded.length > 0 ? decoded : null;
+}
+
+function readBinaryPlistJson(
+	plistPath: string,
+): Promise<Record<string, unknown> | null> {
+	return new Promise((resolvePromise) => {
+		execFile(
+			"/usr/bin/plutil",
+			["-convert", "json", "-o", "-", plistPath],
+			{ timeout: 1_500, maxBuffer: 512 * 1024 },
+			(error, stdout) => {
+				if (error || !stdout) {
+					resolvePromise(null);
+					return;
+				}
+				try {
+					const parsed = JSON.parse(stdout);
+					if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+						resolvePromise(parsed as Record<string, unknown>);
+						return;
+					}
+				} catch {
+					// Ignore malformed plist JSON conversion.
+				}
+				resolvePromise(null);
+			},
+		);
+	});
+}
+
+async function readMacAppBundleEntry(
+	bundlePath: string,
+): Promise<ComputerAppEntry | null> {
+	const plistPath = join(bundlePath, "Contents", "Info.plist");
+	let buf: Buffer;
+	try {
+		buf = readFileSync(plistPath);
+	} catch {
+		return null;
+	}
+	if (buf.length === 0) return null;
+
+	const fallbackName = basename(bundlePath, ".app").trim();
+	let bundleId: string | null = null;
+	let displayName: string | null = null;
+
+	// Binary plist (`bplist00`) uses async `plutil`; XML plist parses directly with zero subprocess overhead.
+	if (buf.subarray(0, 6).toString("ascii") === "bplist") {
+		const json = await readBinaryPlistJson(plistPath);
+		if (json) {
+			if (typeof json.CFBundleIdentifier === "string") {
+				bundleId = json.CFBundleIdentifier.trim() || null;
+			}
+			const rawName =
+				(typeof json.CFBundleDisplayName === "string" &&
+					json.CFBundleDisplayName.trim()) ||
+				(typeof json.CFBundleName === "string" && json.CFBundleName.trim()) ||
+				fallbackName;
+			displayName = rawName || null;
+		}
+	} else {
+		const xml = buf.toString("utf8");
+		bundleId = extractXmlPlistString(xml, "CFBundleIdentifier");
+		displayName =
+			extractXmlPlistString(xml, "CFBundleDisplayName") ??
+			extractXmlPlistString(xml, "CFBundleName") ??
+			(fallbackName || null);
+	}
+
+	if (!bundleId || isForbiddenRawAppId(bundleId)) {
+		return null;
+	}
+	return {
+		appId: bundleId,
+		name: displayName || bundleId,
+		running: false,
+	};
+}
+
+/**
+ * Discover installed macOS `.app` bundles from standard application folders
+ * (`/Applications`, `/System/Applications`, `/System/Applications/Utilities`,
+ * `~/Applications`), reading `Info.plist` for human-friendly names and bundle
+ * IDs. Protected apps remain discoverable so Settings can explain the refusal.
+ */
+export async function discoverInstalledMacApps(
+	dirs: readonly string[],
+): Promise<ComputerAppEntry[]> {
+	const bundlePaths: string[] = [];
+	const scanDir = (dirPath: string, allowSubdirUtilities: boolean) => {
+		let entries: string[];
+		try {
+			entries = readdirSync(dirPath);
+		} catch {
+			return;
+		}
+		for (const entry of entries) {
+			if (entry.endsWith(".app")) {
+				bundlePaths.push(join(dirPath, entry));
+			} else if (allowSubdirUtilities && entry === "Utilities") {
+				scanDir(join(dirPath, entry), false);
+			}
+		}
+	};
+
+	for (const dirPath of dirs) {
+		scanDir(dirPath, true);
+	}
+
+	const entries = await Promise.all(
+		bundlePaths.map((p) => readMacAppBundleEntry(p)),
+	);
+	const byId = new Map<string, ComputerAppEntry>();
+	for (const entry of entries) {
+		if (!entry) continue;
+		const key = normalizeComputerAppId(entry.appId);
+		if (!byId.has(key)) {
+			byId.set(key, entry);
+		}
+	}
+	return [...byId.values()];
 }
 
 interface PersistedShortcutRecord {
@@ -970,12 +1495,61 @@ export function readHostDiscoveryRecord(
 	}
 }
 
+export const VOICE_LOCK_FAIL_CLOSED_CODES: ReadonlySet<string> = new Set([
+	"voice_profile_not_found",
+	"voice_profile_recalibration_required",
+	"personal_auth_required",
+	"consent_required",
+	"consent_version_stale",
+	"isolation_unavailable",
+	"isolation_unacknowledged",
+	"speaker_isolation_unsupported_provider",
+	"speaker_isolation_unsupported_model",
+]);
+
+export interface ComputerVoiceLockStats {
+	filteredCount: number;
+	insufficientAudioCount: number;
+	failClosedCount: number;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Concise single-line HUD/notice status for Voice Lock fail-closed errors
+ * (never leaks raw JSON envelopes onto the pill HUD; renderer localizes by `code`).
+ */
+function formatVoiceLockFailClosedStatus(code: string): string {
+	switch (code) {
+		case "voice_profile_not_found":
+		case "voice_profile_recalibration_required":
+			return "Voice Lock requires calibration in Settings › Speech."; // i18n: ignore main-process HUD fallback, renderer localizes by notice.code
+		case "personal_auth_required":
+			return "Voice Lock requires a personal Radient sign-in."; // i18n: ignore main-process HUD fallback, renderer localizes by notice.code
+		case "consent_required":
+		case "consent_version_stale":
+			return "Voice Lock needs updated consent in Settings › Speech."; // i18n: ignore main-process HUD fallback, renderer localizes by notice.code
+		case "isolation_unavailable":
+			return "Voice Lock is temporarily unavailable."; // i18n: ignore main-process HUD fallback, renderer localizes by notice.code
+		case "isolation_unacknowledged":
+			return "Voice Lock could not verify speaker filtering."; // i18n: ignore main-process HUD fallback, renderer localizes by notice.code
+		case "speaker_isolation_unsupported_provider":
+		case "speaker_isolation_unsupported_model":
+			return "Voice Lock is not supported by the active speech provider."; // i18n: ignore main-process HUD fallback, renderer localizes by notice.code
+		default:
+			return "Voice Lock blocked dictation — check Settings › Speech."; // i18n: ignore main-process HUD fallback, renderer localizes by notice.code
+	}
+}
+
 export interface ComputerVoiceDispatchMetrics {
 	seq: number;
 	kind: "voice_onset" | "voice_utterance";
 	queueToHostMs: number | null;
 	hostToDispatchMs: number | null;
 	voiceMetrics: ComputerVoiceLatencyMetrics | null;
+	voiceLockStats?: ComputerVoiceLockStats;
 }
 
 export interface ComputerHostManagerOptions {
@@ -1001,12 +1575,24 @@ export interface ComputerHostManagerOptions {
 		warn: (msg: string) => void;
 		error: (msg: string, err?: unknown) => void;
 	};
-	/** Push callback to broadcast status/shortcut changes to the main window. */
+	/** Push callback to broadcast status/shortcut/Voice Lock notices to the main window. */
 	onStatusChange?: (status: ComputerCompanionStatus) => void;
 	onShortcutChange?: (state: ComputerShortcutState) => void;
+	onVoiceLockNotice?: (notice: ComputerVoiceLockNotice) => void;
 	execRunner?: ExecRunner;
 	spawnImpl?: typeof spawn;
 	fetchImpl?: typeof fetch;
+	/** Optional WebSocket factory override for Stage B live bridge tests (defaults to native WebSocket). */
+	createWebSocket?: VoiceLockLiveWebSocketFactory;
+	/** Optional drain timeout after `session.flush` on continuous-listening stop (default 1200 ms). */
+	liveFlushDrainMs?: number;
+	/** Optional override for installed macOS `.app` discovery directories (used in tests). */
+	installedAppDirs?: string[];
+}
+
+interface VoiceOwner {
+	id: ComputerVoiceCaptureId;
+	controller: AbortController;
 }
 
 interface ActiveDirectTask {
@@ -1014,6 +1600,8 @@ interface ActiveDirectTask {
 	requestId: string;
 	sessionId: string | null;
 	controller: AbortController;
+	/** A live turn keeps its original wire identity even if the mic is restarted. */
+	voiceOwner?: VoiceOwner;
 	/** True once `/messages` or `/v1/desktop/voice/utterance` POST has been dispatched. */
 	submitted: boolean;
 }
@@ -1048,9 +1636,19 @@ export class ComputerHostManager {
 	};
 	private readonly onStatusChange?: (status: ComputerCompanionStatus) => void;
 	private readonly onShortcutChange?: (state: ComputerShortcutState) => void;
+	private readonly onVoiceLockNotice?: (
+		notice: ComputerVoiceLockNotice,
+	) => void;
 	private readonly execRunner: ExecRunner;
 	private readonly spawnImpl?: typeof spawn;
 	private readonly fetchImpl: typeof fetch;
+	private readonly createWebSocket?: VoiceLockLiveWebSocketFactory;
+	private readonly liveFlushDrainMs?: number;
+	private readonly installedAppDirs?: string[];
+	private installedAppsCache: {
+		fetchedAtMs: number;
+		apps: ComputerAppEntry[];
+	} | null = null;
 
 	/** Process-bound private direct-control key — NEVER exposed to renderer or host.json. */
 	private readonly controlKey: string;
@@ -1074,6 +1672,32 @@ export class ComputerHostManager {
 	private lastDirectPollDelayMs = DIRECT_POLL_REARM_MS;
 	private lastVoicePrewarmAtMs = 0;
 	private lastVoiceDispatchMetrics: ComputerVoiceDispatchMetrics | null = null;
+	private voiceLockStats: ComputerVoiceLockStats = {
+		filteredCount: 0,
+		insufficientAudioCount: 0,
+		failClosedCount: 0,
+	};
+	private pendingVoiceClaim: ComputerVoiceCaptureId | null = null;
+	private voiceOwner: VoiceOwner | null = null;
+	private voiceLockLiveBridge: VoiceLockLiveBridge | null = null;
+	private voiceLockLiveCue: VoiceLockLiveStatusCue | null = null;
+	private voiceLockLiveMode:
+		| "idle"
+		| "live"
+		| "stage_a_fallback"
+		| "failed_closed" = "idle";
+	private voiceLockLiveBaselineAssistantIds = new Set<string>();
+	/** Last `voice_lock_live_supported` reading from `GET /v1/desktop/voice`. */
+	private voiceLiveSupported = false;
+	private voiceLiveProbeAtMs = 0;
+	private voiceLiveProbeInFlight: Promise<void> | null = null;
+	private voiceLiveDarkUntilMs = 0;
+	/** What the companion was last told on `/direct/events`; `null` before the first poll. */
+	private declaredHostVoiceRouting: boolean | null = null;
+	/** Last live cue relayed to the HUD, so a repeat costs no request. */
+	private lastRelayedLiveCue: string | null = null;
+	/** Serializes `/voice/cue` posts: two cues 100 ms apart must land in order. */
+	private liveCueChain: Promise<unknown> = Promise.resolve();
 	private lastDirectEventSeq = 0;
 	private ackedDirectEventSeq = 0;
 	/** Tracked concurrent direct_submit / voice_utterance tasks keyed by bindingId so direct_cancel aborts immediately. */
@@ -1111,9 +1735,13 @@ export class ComputerHostManager {
 		};
 		this.onStatusChange = options.onStatusChange;
 		this.onShortcutChange = options.onShortcutChange;
+		this.onVoiceLockNotice = options.onVoiceLockNotice;
 		this.execRunner = options.execRunner ?? defaultExecRunner;
 		this.spawnImpl = options.spawnImpl;
 		this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
+		this.createWebSocket = options.createWebSocket;
+		this.liveFlushDrainMs = options.liveFlushDrainMs;
+		this.installedAppDirs = options.installedAppDirs;
 
 		this.controlKey = randomBytes(32).toString("hex");
 		// U1 explicit opt-in invariant: fresh state defaults to enabled=false and NEVER
@@ -1626,8 +2254,19 @@ export class ComputerHostManager {
 	}
 
 	private updateStatus(status: ComputerCompanionStatus): void {
+		const couldRoute = this.lastStatus.capabilities.includes(
+			VOICE_HOST_ROUTING_CAPABILITY,
+		);
 		this.lastStatus = status;
 		this.onStatusChange?.(status);
+		// The first status from a companion that can route Pill mic presses: find out now
+		// whether live mode is available, rather than on the next poll up to 15 s away.
+		if (
+			!couldRoute &&
+			status.capabilities.includes(VOICE_HOST_ROUTING_CAPABILITY)
+		) {
+			this.refreshVoiceLiveSupport(true);
+		}
 	}
 
 	getStatusSnapshot(): ComputerCompanionStatus {
@@ -2026,33 +2665,24 @@ export class ComputerHostManager {
 	}
 
 	/**
-	 * Approval Card -> Drag-to-Settings follow-through:
-	 * 1. App approval failure (`appId` provided, backend unavailable / 4xx / 5xx /
-	 *    network error / malformed 2xx JSON / `approved !== true`): returns an
-	 *    explicit error (`errorCode`, `errorMessage`, `guideOpened: false`,
-	 *    `ready: false`) and NEVER falls through to standalone OS setup or opens
-	 *    the settings guide.
-	 * 2. App approval succeeded (`approved === true`, or backend-managed OS-only
-	 *    request): if `missingPermissions` is non-empty and backend returned
-	 *    `guide_opened: false`, falls back to `openPermissionsGuide(firstMissing)`
-	 *    on the managed companion and refreshes status.
-	 * 3. OS-only standalone setup (`appId == null`, no backend relay): inspects
-	 *    companion permissions directly and opens the guide for the first missing
-	 *    permission; returns explicit `companion_unavailable` or `guide_failed`
-	 *    when offline or guide opening fails.
+	 * OS Permissions Setup -> Drag-to-Settings follow-through (blanket access model):
+	 * Per-app approvals have been removed completely. Once OS permissions are
+	 * granted to Local Operator Computer, agents can access all non-blocked,
+	 * non-hard-denied apps automatically.
+	 *
+	 * 1. Backend relay available: calls `POST /v1/desktop/computer/permissions/guide`
+	 *    with `{ required_permissions }`. Passes through explicit 4xx/5xx/network
+	 *    or schema-invalid errors cleanly. If `missingPermissions` remain and
+	 *    backend returned `guide_opened: false`, falls back to opening the guide
+	 *    directly on the managed companion.
+	 * 2. Standalone (no backend relay): inspects live companion permissions
+	 *    directly and opens the native Drag-to-Settings guide for the first
+	 *    missing permission; returns explicit `companion_unavailable` or
+	 *    `guide_failed` on failure.
 	 */
 	async approveAndGuidePermissions(
 		req: ComputerApproveAndGuideRequest = {},
 	): Promise<ComputerApproveAndGuideResponse> {
-		const appId =
-			typeof req.appId === "string" && req.appId.trim().length > 0
-				? req.appId.trim()
-				: null;
-		const sessionId =
-			typeof req.sessionId === "string" && req.sessionId.trim().length > 0
-				? req.sessionId.trim()
-				: this.getActiveSessionId?.()?.trim() || null;
-		const scope = req.scope === "session" ? "session" : "persistent";
 		const requiredPermissions: ComputerPermissionName[] = [];
 		if (Array.isArray(req.requiredPermissions)) {
 			for (const perm of req.requiredPermissions) {
@@ -2095,8 +2725,6 @@ export class ComputerHostManager {
 			permissions?: Partial<ComputerPermissionsSnapshot>;
 			missingPermissions?: ComputerPermissionName[];
 		}): ComputerApproveAndGuideResponse => ({
-			approved: false,
-			appId,
 			missingPermissions: params.missingPermissions ?? [],
 			permissions: params.permissions ?? {},
 			guideOpened: false,
@@ -2111,20 +2739,8 @@ export class ComputerHostManager {
 		const relay = this.getBackendRelay?.();
 		const hasBackendRelay = Boolean(relay?.url && relay.token);
 
-		// Mode 1a: App approval requested without a backend relay -> fail explicitly,
-		// never falling through into standalone OS setup or opening the guide.
-		if (appId && !hasBackendRelay) {
-			const live = await readLivePermissions();
-			return makeFailure({
-				errorCode: "backend_unavailable",
-				errorMessage: "Local Operator backend is unavailable for app approval.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
-				permissions: live.permissions,
-				missingPermissions: live.missingPermissions,
-			});
-		}
-
 		if (hasBackendRelay && relay?.url && relay.token) {
-			const endpoint = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/computer/permissions/approve-and-guide`;
+			const endpoint = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/computer/permissions/guide`;
 			let res: Response;
 			try {
 				res = await this.fetchImpl(endpoint, {
@@ -2134,22 +2750,19 @@ export class ComputerHostManager {
 						Authorization: `Bearer ${relay.token}`,
 					},
 					body: JSON.stringify({
-						...(appId ? { app_id: appId } : {}),
-						...(sessionId ? { session_id: sessionId } : {}),
-						scope,
 						required_permissions: requiredPermissions,
 					}),
 					signal: AbortSignal.timeout(10_000),
 				});
 			} catch (error) {
 				this.log.warn(
-					`[computer] approve-and-guide backend request failed (${safeErrorReason(error)})`,
+					`[computer] permissions/guide backend request failed (${safeErrorReason(error)})`,
 				);
 				const live = await readLivePermissions();
 				return makeFailure({
 					errorCode: "backend_unreachable",
 					errorMessage:
-						"Could not reach Local Operator backend for computer permission approval.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+						"Could not reach Local Operator backend for computer permissions setup.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
 					permissions: live.permissions,
 					missingPermissions: live.missingPermissions,
 				});
@@ -2169,8 +2782,6 @@ export class ComputerHostManager {
 			const body = (jsonValid ? parsedBody : {}) as {
 				result?: unknown;
 				detail?: { code?: string; message?: string } | string;
-				approved?: unknown;
-				app_id?: unknown;
 				missing_permissions?: unknown;
 				permissions?: unknown;
 				guide_opened?: unknown;
@@ -2178,8 +2789,6 @@ export class ComputerHostManager {
 				ready?: unknown;
 			};
 
-			// Mode 1b: Pass through ALL 4xx and 5xx backend failures explicitly
-			// without opening the permission guide or claiming approval.
 			if (!res.ok) {
 				const detailObj =
 					typeof body.detail === "object" &&
@@ -2196,7 +2805,7 @@ export class ComputerHostManager {
 						? detailObj.message.trim()
 						: typeof body.detail === "string" && body.detail.trim()
 							? body.detail.trim()
-							: `Backend refused computer permission approval (${res.status})`; // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+							: `Backend refused computer permissions setup (${res.status})`; // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
 				const live = await readLivePermissions();
 				return makeFailure({
 					status: res.status,
@@ -2207,7 +2816,6 @@ export class ComputerHostManager {
 				});
 			}
 
-			// Mode 1c: Reject malformed or schema-invalid 2xx responses explicitly.
 			const unwrapped = (
 				body.result &&
 				typeof body.result === "object" &&
@@ -2215,36 +2823,27 @@ export class ComputerHostManager {
 					? body.result
 					: body
 			) as Record<string, unknown>;
-			if (!jsonValid || typeof unwrapped.approved !== "boolean") {
+			const hasExpectedShape =
+				typeof unwrapped.ready === "boolean" ||
+				Array.isArray(unwrapped.missing_permissions) ||
+				(unwrapped.permissions !== null &&
+					typeof unwrapped.permissions === "object" &&
+					!Array.isArray(unwrapped.permissions));
+			if (!jsonValid || !hasExpectedShape) {
 				this.log.warn(
-					`[computer] approve-and-guide returned invalid 2xx payload (status=${res.status})`,
+					`[computer] permissions/guide returned invalid 2xx payload (status=${res.status})`,
 				);
 				const live = await readLivePermissions();
 				return makeFailure({
 					status: res.status,
 					errorCode: "invalid_backend_response",
 					errorMessage:
-						"Local Operator backend returned an invalid approval response.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+						"Local Operator backend returned an invalid permissions response.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
 					permissions: live.permissions,
 					missingPermissions: live.missingPermissions,
 				});
 			}
 
-			const approved = unwrapped.approved;
-			// If app approval was requested, backend MUST confirm `approved === true`.
-			if (appId && !approved) {
-				const live = await readLivePermissions();
-				return makeFailure({
-					status: res.status,
-					errorCode: "approval_not_granted",
-					errorMessage: "Backend did not confirm app approval.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
-					permissions: live.permissions,
-					missingPermissions: live.missingPermissions,
-				});
-			}
-
-			const resolvedAppId =
-				typeof unwrapped.app_id === "string" ? unwrapped.app_id : appId;
 			let permissions: Partial<ComputerPermissionsSnapshot> =
 				unwrapped.permissions &&
 				typeof unwrapped.permissions === "object" &&
@@ -2271,9 +2870,6 @@ export class ComputerHostManager {
 					? (unwrapped.guide_permission as ComputerPermissionName)
 					: null;
 
-			// Mode 2: App approval succeeded (or backend OS-only request), OS
-			// permissions are still missing, and backend did not open the guide ->
-			// fall back to opening the guide directly on the managed companion.
 			if (!guideOpened && missingPermissions.length > 0) {
 				const firstMissing = missingPermissions[0];
 				const guide = await this.openPermissionsGuide({
@@ -2293,12 +2889,9 @@ export class ComputerHostManager {
 			}
 			const ready =
 				missingPermissions.length === 0 &&
-				(Boolean(unwrapped.ready) ||
-					(appId ? approved : Boolean(refreshed?.running)));
+				(Boolean(unwrapped.ready) || Boolean(refreshed?.running));
 
 			return {
-				approved,
-				appId: resolvedAppId,
 				missingPermissions,
 				permissions,
 				guideOpened,
@@ -2309,8 +2902,7 @@ export class ComputerHostManager {
 			};
 		}
 
-		// Mode 3: OS-only standalone setup (`appId == null`, no backend relay) —
-		// inspect companion permissions directly and open the guide if missing.
+		// Standalone OS-permission guide setup when backend relay is absent.
 		const live = await readLivePermissions();
 		if (!live.running) {
 			return makeFailure({
@@ -2322,8 +2914,6 @@ export class ComputerHostManager {
 		}
 		if (live.missingPermissions.length === 0) {
 			return {
-				approved: false,
-				appId: null,
 				missingPermissions: [],
 				permissions: live.permissions,
 				guideOpened: false,
@@ -2347,22 +2937,862 @@ export class ComputerHostManager {
 				missingPermissions: live.missingPermissions,
 			});
 		}
-		await this.refreshStatus().catch(() => null);
+		// The grant can arrive while the guide opens. Don't overwrite the
+		// post-guide status broadcast with a stale denial in the IPC reply.
+		const refreshed = await readLivePermissions();
 		return {
-			approved: false,
-			appId: null,
-			missingPermissions: live.missingPermissions,
-			permissions: live.permissions,
+			missingPermissions: refreshed.missingPermissions,
+			permissions: refreshed.permissions,
 			guideOpened: true,
 			guidePermission: firstMissing,
-			ready: false,
+			ready: refreshed.running && refreshed.missingPermissions.length === 0,
 			errorCode: null,
 			errorMessage: null,
 		};
 	}
 
+	private async discoverAvailableApps(): Promise<ComputerAppEntry[]> {
+		const byKey = new Map<string, ComputerAppEntry>();
+
+		// 1. Live running apps from companion `POST /apps` `{ operation: "list" }` (best-effort).
+		const companionApps = await this.postCompanionRpc<{
+			apps?: Array<{ app_id?: unknown; name?: unknown }>;
+		}>(
+			"/apps",
+			{ operation: "list" },
+			{
+				includeControlKey: false,
+				invocationSource: "direct_ui",
+				timeoutMs: 2_500,
+			},
+		).catch(() => null);
+
+		if (companionApps?.ok && Array.isArray(companionApps.result?.apps)) {
+			for (const raw of companionApps.result.apps) {
+				if (
+					typeof raw?.app_id !== "string" ||
+					isForbiddenRawAppId(raw.app_id)
+				) {
+					continue;
+				}
+				const rawId = raw.app_id.trim();
+				if (!rawId) continue;
+				const key = normalizeComputerAppId(rawId);
+				const name =
+					typeof raw?.name === "string" && raw.name.trim()
+						? raw.name.trim()
+						: rawId;
+				byKey.set(key, {
+					appId: rawId,
+					name,
+					running: true,
+				});
+			}
+		}
+
+		// 2. Installed macOS `.app` bundles from /Applications, /System/Applications, ~/Applications.
+		const appDirs =
+			this.installedAppDirs ??
+			(this.platform === "darwin"
+				? [
+						"/Applications",
+						"/System/Applications",
+						join(this.home, "Applications"),
+					]
+				: []);
+		if (appDirs.length > 0) {
+			const now = Date.now();
+			let installed: ComputerAppEntry[];
+			if (
+				this.installedAppsCache &&
+				now - this.installedAppsCache.fetchedAtMs < INSTALLED_APPS_CACHE_TTL_MS
+			) {
+				installed = this.installedAppsCache.apps;
+			} else {
+				installed = await discoverInstalledMacApps(appDirs);
+				this.installedAppsCache = { fetchedAtMs: now, apps: installed };
+			}
+			for (const entry of installed) {
+				const key = normalizeComputerAppId(entry.appId);
+				const existing = byKey.get(key);
+				if (existing) {
+					// Preserve running=true; upgrade fallback ID name to display name when helpful.
+					if (existing.name === existing.appId && entry.name !== entry.appId) {
+						byKey.set(key, { ...existing, name: entry.name });
+					}
+				} else {
+					byKey.set(key, entry);
+				}
+			}
+		}
+
+		return [...byKey.values()].sort((a, b) => {
+			if (a.running !== b.running) return a.running ? -1 : 1;
+			const byName = a.name.localeCompare(b.name, undefined, {
+				sensitivity: "base",
+			});
+			return byName !== 0 ? byName : a.appId.localeCompare(b.appId);
+		});
+	}
+
+	/**
+	 * Read user-blocked apps (`GET /v1/desktop/computer/blocklist` when backend
+	 * relay is available, else direct `<config_dir>/computer-use-policy.json`
+	 * fallback) plus human-friendly running & installed apps for Settings -> Computer.
+	 */
+	async getBlocklist(): Promise<ComputerBlocklistSnapshot> {
+		const appsPromise = this.discoverAvailableApps();
+		const relay = this.getBackendRelay?.();
+		const hasBackendRelay = Boolean(relay?.url && relay.token);
+		let blockedApps: string[] = [];
+		let hardDeniedApps: string[] = [...COMPUTER_HARD_DENIED_APP_IDS];
+		let error: string | undefined;
+		let resetRevision: string | undefined;
+		// A file with a malformed entry is listed in full AND reported as
+		// `policy_corrupt`: core is refusing every call because of it, and the
+		// list is where the entry gets removed.
+		const applyLocal = (local: LocalPolicyReadResult) => {
+			if (!local.ok) {
+				error = local.errorCode;
+				resetRevision = local.resetRevision;
+				return;
+			}
+			blockedApps = local.blockedApps;
+			error = local.malformedApps.length > 0 ? "policy_corrupt" : undefined;
+		};
+
+		if (hasBackendRelay && relay?.url && relay.token) {
+			const endpoint = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/computer/blocklist`;
+			try {
+				const res = await this.fetchImpl(endpoint, {
+					method: "GET",
+					headers: {
+						Authorization: `Bearer ${relay.token}`,
+					},
+					signal: AbortSignal.timeout(5_000),
+				});
+				const parsed = (await res.json().catch(() => null)) as {
+					result?: Record<string, unknown>;
+					detail?: { code?: string; message?: string } | string;
+					blocked_apps?: unknown;
+					hard_denied_apps?: unknown;
+				} | null;
+				if (res.ok && parsed && typeof parsed === "object") {
+					const payload = (
+						parsed.result &&
+						typeof parsed.result === "object" &&
+						!Array.isArray(parsed.result)
+							? parsed.result
+							: parsed
+					) as Record<string, unknown>;
+					const blockedRes = parseBlocklistStringArray(payload.blocked_apps);
+					if (blockedRes.ok) {
+						blockedApps = normalizeBlocklistArray(blockedRes.list);
+					} else {
+						error = "invalid_backend_response";
+					}
+					const hardRes = parseBlocklistStringArray(payload.hard_denied_apps);
+					if (hardRes.ok && hardRes.list.length > 0) {
+						hardDeniedApps = hardRes.list;
+					}
+				} else if (res.status === 404) {
+					applyLocal(readLocalComputerPolicy(this.env));
+				} else {
+					const detailObj =
+						parsed &&
+						typeof parsed.detail === "object" &&
+						parsed.detail !== null &&
+						!Array.isArray(parsed.detail)
+							? parsed.detail
+							: null;
+					error =
+						(typeof detailObj?.code === "string" && detailObj.code.trim()) ||
+						`http_${res.status}`;
+					// Core answers this way when it refuses the policy file. If the
+					// file holds a malformed entry, that entry is why, and core can
+					// neither list nor remove it; show the file's own contents so the
+					// person can. Any other failure keeps the backend's error as is.
+					const local = readLocalComputerPolicy(this.env);
+					if (!local.ok || local.malformedApps.length > 0) {
+						applyLocal(local);
+					}
+				}
+			} catch (err) {
+				this.log.warn(
+					`[computer] blocklist GET failed (${safeErrorReason(err)}); falling back to local policy file`,
+				);
+				applyLocal(readLocalComputerPolicy(this.env));
+			}
+		} else {
+			applyLocal(readLocalComputerPolicy(this.env));
+		}
+
+		const availableApps = await appsPromise;
+		return {
+			blockedApps,
+			availableApps,
+			hardDeniedApps,
+			...(resetRevision ? { resetRevision } : {}),
+			...(error ? { error } : {}),
+		};
+	}
+
+	/** Confirmation is bound to the exact corrupt bytes seen by Settings.
+	 * No path comes from renderer IPC. A failed backup or changed source leaves
+	 * the original in place, and no normal mutation can invoke this path. */
+	resetBlocklist(revision: string): boolean {
+		const policy = readLocalComputerPolicy(this.env);
+		if (policy.ok || !policy.resetRevision || revision !== policy.resetRevision)
+			return false;
+		const path = computerPolicyPath(this.env);
+		try {
+			const source = readPolicySource(path);
+			if (!source?.regular || source.revision !== revision) return false;
+			writeFileSync(`${path}.${randomUUID()}.bak`, source.bytes, {
+				flag: "wx",
+				mode: 0o600,
+				flush: true,
+			});
+			return writeLocalComputerPolicy(this.env, [], revision).ok;
+		} catch {
+			return false;
+		}
+	}
+
+	async showBlocklistFolder(
+		openFolder: ((path: string) => Promise<string>) | undefined,
+	): Promise<boolean> {
+		const path = dirname(computerPolicyPath(this.env));
+		try {
+			// Reveal the containing directory, never open the suspect file or a symlink.
+			return Boolean(
+				openFolder &&
+					lstatSync(path).isDirectory() &&
+					(await openFolder(path)) === "",
+			);
+		} catch {
+			return false;
+		}
+	}
+
+	/**
+	 * Add an application ID to the user blocklist (`POST /v1/desktop/computer/blocklist`
+	 * when backend relay is available, else atomic `0600` local policy file write).
+	 */
+	async addBlockedApp(
+		rawAppId: string,
+	): Promise<ComputerBlocklistMutationResult> {
+		const rawStr = String(rawAppId ?? "");
+		if (isForbiddenRawAppId(rawStr)) {
+			const current = readLocalComputerPolicy(this.env);
+			return {
+				ok: false,
+				blockedApps: current.ok ? current.blockedApps : [],
+				errorCode: "policy_denied",
+				errorMessage:
+					"Application identifier contains forbidden control characters or exceeds 256 characters.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+			};
+		}
+		const normalized = normalizeComputerAppId(rawStr);
+		if (!normalized) {
+			const current = readLocalComputerPolicy(this.env);
+			return {
+				ok: false,
+				blockedApps: current.ok ? current.blockedApps : [],
+				errorCode: "invalid_app_id",
+				errorMessage: "Enter a valid application identifier.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+			};
+		}
+		if (isHardDeniedComputerApp(normalized)) {
+			const current = readLocalComputerPolicy(this.env);
+			return {
+				ok: false,
+				blockedApps: current.ok ? current.blockedApps : [],
+				errorCode: "hard_denied_surface",
+				errorMessage:
+					"This system or credential app is always protected and cannot be changed here.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+			};
+		}
+
+		const relay = this.getBackendRelay?.();
+		const hasBackendRelay = Boolean(relay?.url && relay.token);
+		if (hasBackendRelay && relay?.url && relay.token) {
+			const endpoint = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/computer/blocklist`;
+			try {
+				const res = await this.fetchImpl(endpoint, {
+					method: "POST",
+					headers: {
+						"Content-Type": "application/json",
+						Authorization: `Bearer ${relay.token}`,
+					},
+					body: JSON.stringify({ app_id: normalized }),
+					signal: AbortSignal.timeout(5_000),
+				});
+				const parsed = (await res.json().catch(() => null)) as {
+					result?: Record<string, unknown>;
+					detail?: { code?: string; message?: string } | string;
+					blocked_apps?: unknown;
+				} | null;
+				if (res.ok && parsed && typeof parsed === "object") {
+					const payload = (
+						parsed.result &&
+						typeof parsed.result === "object" &&
+						!Array.isArray(parsed.result)
+							? parsed.result
+							: parsed
+					) as Record<string, unknown>;
+					const blockedRes = parseBlocklistStringArray(payload.blocked_apps);
+					if (blockedRes.ok) {
+						return {
+							ok: true,
+							blockedApps: normalizeBlocklistArray(blockedRes.list),
+							errorCode: null,
+							errorMessage: null,
+						};
+					}
+					return {
+						ok: false,
+						blockedApps: [],
+						errorCode: "invalid_backend_response",
+						errorMessage:
+							"Local Operator backend returned an invalid blocklist response.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+					};
+				}
+				const detailObj =
+					parsed &&
+					typeof parsed.detail === "object" &&
+					parsed.detail !== null &&
+					!Array.isArray(parsed.detail)
+						? parsed.detail
+						: null;
+				const current = readLocalComputerPolicy(this.env);
+				return {
+					ok: false,
+					blockedApps: current.ok ? current.blockedApps : [],
+					errorCode:
+						(typeof detailObj?.code === "string" && detailObj.code.trim()) ||
+						`http_${res.status}`,
+					errorMessage:
+						(typeof detailObj?.message === "string" &&
+							detailObj.message.trim()) ||
+						(typeof parsed?.detail === "string" && parsed.detail.trim()) ||
+						`Backend rejected blocklist update (${res.status}).`, // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+				};
+			} catch (err) {
+				this.log.warn(
+					`[computer] blocklist POST failed (${safeErrorReason(err)})`,
+				);
+				const current = readLocalComputerPolicy(this.env);
+				return {
+					ok: false,
+					blockedApps: current.ok ? current.blockedApps : [],
+					errorCode: "backend_unreachable",
+					errorMessage: "Could not reach Local Operator backend.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+				};
+			}
+		}
+
+		const local = readLocalComputerPolicy(this.env);
+		if (!local.ok) {
+			return {
+				ok: false,
+				blockedApps: [],
+				errorCode: local.errorCode,
+				errorMessage: local.errorMessage,
+			};
+		}
+		if (local.malformedApps.length) {
+			return {
+				ok: false,
+				blockedApps: local.blockedApps,
+				errorCode: "policy_corrupt",
+			};
+		}
+		const saved = writeLocalComputerPolicy(
+			this.env,
+			[...local.blockedApps, normalized],
+			local.revision,
+		);
+		if (!saved.ok) {
+			return {
+				ok: false,
+				blockedApps: local.blockedApps,
+				errorCode: saved.errorCode,
+				errorMessage: saved.errorMessage,
+			};
+		}
+		return {
+			ok: true,
+			blockedApps: saved.blockedApps,
+			errorCode: null,
+			errorMessage: null,
+		};
+	}
+
+	/**
+	 * Remove an application ID from the user blocklist
+	 * (`DELETE /v1/desktop/computer/blocklist/:appId` when backend relay is
+	 * available, else atomic `0600` local policy file write).
+	 */
+	async removeBlockedApp(
+		rawAppId: string,
+	): Promise<ComputerBlocklistMutationResult> {
+		const rawStr = String(rawAppId ?? "");
+		if (isForbiddenRawAppId(rawStr)) {
+			const current = readLocalComputerPolicy(this.env);
+			// Core cannot edit a file it rejects. Remove exactly one matching
+			// stored value; keep any other invalid rows verbatim and stay paused.
+			if (current.ok && current.malformedApps.includes(rawStr)) {
+				const remaining = [...current.malformedApps];
+				remaining.splice(remaining.indexOf(rawStr), 1);
+				const saved = writeLocalComputerPolicy(
+					this.env,
+					current.blockedApps.filter((id) => !isForbiddenRawAppId(id)),
+					current.revision,
+					remaining,
+				);
+				return saved.ok
+					? saved
+					: { ...saved, blockedApps: current.blockedApps };
+			}
+			return {
+				ok: false,
+				blockedApps: current.ok ? current.blockedApps : [],
+				errorCode: "policy_denied",
+				errorMessage:
+					"Application identifier contains forbidden control characters or exceeds 256 characters.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+			};
+		}
+		const normalized = normalizeComputerAppId(rawStr);
+		if (!normalized) {
+			const current = readLocalComputerPolicy(this.env);
+			return {
+				ok: false,
+				blockedApps: current.ok ? current.blockedApps : [],
+				errorCode: "invalid_app_id",
+				errorMessage: "Enter a valid application identifier.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+			};
+		}
+		if (isHardDeniedComputerApp(normalized)) {
+			const current = readLocalComputerPolicy(this.env);
+			return {
+				ok: false,
+				blockedApps: current.ok ? current.blockedApps : [],
+				errorCode: "hard_denied_surface",
+				errorMessage: "Built-in protected apps cannot be unblocked.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+			};
+		}
+
+		const relay = this.getBackendRelay?.();
+		const hasBackendRelay = Boolean(relay?.url && relay.token);
+		if (hasBackendRelay && relay?.url && relay.token) {
+			const endpoint = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/computer/blocklist/${encodeURIComponent(normalized)}`;
+			try {
+				const res = await this.fetchImpl(endpoint, {
+					method: "DELETE",
+					headers: {
+						Authorization: `Bearer ${relay.token}`,
+					},
+					signal: AbortSignal.timeout(5_000),
+				});
+				const parsed = (await res.json().catch(() => null)) as {
+					result?: Record<string, unknown>;
+					detail?: { code?: string; message?: string } | string;
+					blocked_apps?: unknown;
+				} | null;
+				if (res.ok && parsed && typeof parsed === "object") {
+					const payload = (
+						parsed.result &&
+						typeof parsed.result === "object" &&
+						!Array.isArray(parsed.result)
+							? parsed.result
+							: parsed
+					) as Record<string, unknown>;
+					const blockedRes = parseBlocklistStringArray(payload.blocked_apps);
+					if (blockedRes.ok) {
+						return {
+							ok: true,
+							blockedApps: normalizeBlocklistArray(blockedRes.list),
+							errorCode: null,
+							errorMessage: null,
+						};
+					}
+					return {
+						ok: false,
+						blockedApps: [],
+						errorCode: "invalid_backend_response",
+						errorMessage:
+							"Local Operator backend returned an invalid blocklist response.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+					};
+				}
+				const detailObj =
+					parsed &&
+					typeof parsed.detail === "object" &&
+					parsed.detail !== null &&
+					!Array.isArray(parsed.detail)
+						? parsed.detail
+						: null;
+				const current = readLocalComputerPolicy(this.env);
+				return {
+					ok: false,
+					blockedApps: current.ok ? current.blockedApps : [],
+					errorCode:
+						(typeof detailObj?.code === "string" && detailObj.code.trim()) ||
+						`http_${res.status}`,
+					errorMessage:
+						(typeof detailObj?.message === "string" &&
+							detailObj.message.trim()) ||
+						(typeof parsed?.detail === "string" && parsed.detail.trim()) ||
+						`Backend rejected blocklist removal (${res.status}).`, // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+				};
+			} catch (err) {
+				this.log.warn(
+					`[computer] blocklist DELETE failed (${safeErrorReason(err)})`,
+				);
+				const current = readLocalComputerPolicy(this.env);
+				return {
+					ok: false,
+					blockedApps: current.ok ? current.blockedApps : [],
+					errorCode: "backend_unreachable",
+					errorMessage: "Could not reach Local Operator backend.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+				};
+			}
+		}
+
+		const local = readLocalComputerPolicy(this.env);
+		if (!local.ok) {
+			return {
+				ok: false,
+				blockedApps: [],
+				errorCode: local.errorCode,
+				errorMessage: local.errorMessage,
+			};
+		}
+		if (local.malformedApps.length) {
+			return {
+				ok: false,
+				blockedApps: local.blockedApps,
+				errorCode: "policy_corrupt",
+			};
+		}
+		const remaining = local.blockedApps.filter(
+			(item) => normalizeComputerAppId(item) !== normalized,
+		);
+		const saved = writeLocalComputerPolicy(this.env, remaining, local.revision);
+		if (!saved.ok) {
+			return {
+				ok: false,
+				blockedApps: local.blockedApps,
+				errorCode: saved.errorCode,
+				errorMessage: saved.errorMessage,
+			};
+		}
+		return {
+			ok: true,
+			blockedApps: saved.blockedApps,
+			errorCode: null,
+			errorMessage: null,
+		};
+	}
+
+	/** Returns numeric-only Voice Lock filter/abstain/fail-closed counters (never audio or transcripts). */
+	getVoiceLockStats(): ComputerVoiceLockStats {
+		return { ...this.voiceLockStats };
+	}
+
+	getVoiceLockLiveState(): {
+		mode: "idle" | "live" | "stage_a_fallback" | "failed_closed";
+		cue: VoiceLockLiveStatusCue | null;
+		liveSessionId: string | null;
+		bindingId: string | null;
+		sessionId: string | null;
+	} {
+		return {
+			mode: this.voiceLockLiveMode,
+			cue: this.voiceLockLiveCue,
+			liveSessionId: this.voiceLockLiveBridge?.currentLiveSessionId ?? null,
+			bindingId: this.voiceLockLiveBridge?.bindingId ?? null,
+			sessionId: this.voiceLockLiveBridge?.sessionId ?? null,
+		};
+	}
+
+	/**
+	 * Drives bounded, memory-only native CoreAudio (`AUVoiceIO`) calibration sample
+	 * capture on the macOS companion (`POST /voice/sample`). Strictly gated to trusted
+	 * main-frame IPC and fails cleanly with `unsupported` when unavailable.
+	 */
+	async captureVoiceSample(
+		req: ComputerVoiceSampleRequest,
+	): Promise<ComputerVoiceSampleResponse> {
+		const action = req?.action;
+		if (action !== "start" && action !== "stop" && action !== "cancel") {
+			return {
+				ok: false,
+				recording: false,
+				errorCode: "invalid_action",
+				message: "Voice sample action must be start, stop, or cancel.", // i18n: ignore main-process diagnostic
+			};
+		}
+
+		let status = this.lastStatus;
+		if (!status.running || !status.capabilities.includes("voice_sample")) {
+			status = await this.refreshStatus().catch(() => this.lastStatus);
+		}
+		if (!status.running || !status.capabilities.includes("voice_sample")) {
+			return {
+				ok: false,
+				recording: false,
+				errorCode: "unsupported",
+				message: "Computer.app microphone sample capture is not available.", // i18n: ignore main-process diagnostic
+			};
+		}
+
+		const payload: Record<string, unknown> = { action };
+		if (typeof req.sampleId === "string" && req.sampleId.trim().length > 0) {
+			payload.sample_id = req.sampleId.trim();
+		}
+		if (
+			action === "start" &&
+			typeof req.maxDurationMs === "number" &&
+			Number.isFinite(req.maxDurationMs)
+		) {
+			payload.max_duration_ms = Math.max(
+				3_000,
+				Math.min(15_000, Math.round(req.maxDurationMs)),
+			);
+		}
+
+		const res = await this.postDirectControl<{
+			recording?: boolean;
+			sample_id?: string | null;
+			cancelled?: boolean;
+			audio_b64?: string | null;
+			sample_rate?: number | null;
+			duration_ms?: number | null;
+			peak_rms?: number | null;
+		}>("/voice/sample", payload);
+
+		if (!res.ok) {
+			return {
+				ok: false,
+				recording: false,
+				errorCode: res.code,
+				message: res.message,
+			};
+		}
+
+		return {
+			ok: true,
+			recording: Boolean(res.result.recording),
+			sampleId: res.result.sample_id ?? null,
+			cancelled: Boolean(res.result.cancelled),
+			audioB64: res.result.audio_b64 ?? null,
+			sampleRate:
+				typeof res.result.sample_rate === "number"
+					? res.result.sample_rate
+					: null,
+			durationMs:
+				typeof res.result.duration_ms === "number"
+					? res.result.duration_ms
+					: null,
+			peakRms:
+				typeof res.result.peak_rms === "number" ? res.result.peak_rms : null,
+		};
+	}
+
 	async toggleVoice(
 		req: ComputerVoiceToggleRequest,
+	): Promise<ComputerVoiceToggleResponse> {
+		const enabled = Boolean(req.enabled);
+		this.pendingVoiceClaim = null;
+		if (!enabled) {
+			const owner = this.voiceOwner;
+			// Revoke pending starts now, while still delivering an intentional flush.
+			owner?.controller.abort();
+			if (this.voiceLockLiveBridge) {
+				let toggleResult: {
+					enabled?: boolean;
+					session_id?: string | null;
+					sessionId?: string | null;
+					binding_id?: string | null;
+				} | null = null;
+				await this.stopVoiceLiveBridge({
+					flush: true,
+					disableCompanion: async () => {
+						if (owner !== this.voiceOwner) return;
+						const res = await this.postDirectControl<{
+							enabled?: boolean;
+							session_id?: string | null;
+							sessionId?: string | null;
+							binding_id?: string | null;
+						}>("/voice/toggle", {
+							enabled: false,
+							binding_id: req.bindingId,
+							...this.voiceScope(owner),
+						});
+						if (res.ok) {
+							toggleResult = res.result;
+						}
+					},
+				});
+				await this.refreshStatus().catch(() => {});
+				const r = toggleResult as {
+					enabled?: boolean;
+					session_id?: string | null;
+					sessionId?: string | null;
+					binding_id?: string | null;
+				} | null;
+				return {
+					enabled: false,
+					sessionId: r?.session_id ?? r?.sessionId ?? r?.binding_id ?? null,
+				};
+			}
+			this.voiceLockLiveMode = "idle";
+			this.voiceLockLiveCue = null;
+			const res = await this.postDirectControl<{
+				enabled?: boolean;
+				session_id?: string | null;
+				sessionId?: string | null;
+				binding_id?: string | null;
+			}>("/voice/toggle", {
+				enabled: false,
+				binding_id: req.bindingId,
+				...(await this.userVoiceScope(req.bindingId, owner)),
+			});
+			if (!res.ok) {
+				throw new Error(`${res.code}: ${res.message}`);
+			}
+			await this.refreshStatus();
+			return {
+				enabled: Boolean(res.result.enabled),
+				sessionId:
+					res.result.session_id ??
+					res.result.sessionId ??
+					res.result.binding_id ??
+					null,
+			};
+		}
+
+		return this.enableVoice(this.reserveVoice(req.bindingId));
+	}
+
+	/** Reserve before the first await. A HUD binding can outlive many mic generations. */
+	private reserveVoice(
+		bindingId: string,
+		claim?: ComputerVoiceCaptureId,
+	): VoiceOwner {
+		this.voiceOwner?.controller.abort();
+		const owner = {
+			id: claim ?? {
+				binding_id: bindingId,
+				generation: randomUUID(),
+				standalone: true,
+			},
+			controller: new AbortController(),
+		};
+		this.voiceOwner = owner;
+		return owner;
+	}
+
+	private voiceScope(owner: VoiceOwner | null) {
+		return owner &&
+			(owner.id.request_id ||
+				this.lastStatus.capabilities.includes(VOICE_HOST_ROUTING_CAPABILITY))
+			? { voice_capture: owner.id }
+			: {};
+	}
+
+	/** Only a fresh Stop/Hide can target a Pill-local capture. Teardowns and queued work
+	 * keep their original generation. A zero-wait, zero-ack snapshot neither consumes
+	 * events nor races the long-poll to discover a local re-press after a 4501. */
+	private async userVoiceScope(bindingId: string, owner: VoiceOwner | null) {
+		const issued = process.hrtime.bigint();
+		const scope = this.voiceScope(owner);
+		if (!this.lastStatus.capabilities.includes(VOICE_HOST_ROUTING_CAPABILITY))
+			return scope;
+		const snapshot = await this.postDirectControl<{
+			local_voice_capture?: ComputerVoiceCaptureId;
+		}>("/direct/events", {
+			after_seq: Number.MAX_SAFE_INTEGER,
+			ack_seq: 0,
+			wait_ms: 0,
+		}).catch(() => null);
+		const local = snapshot?.ok && snapshot.result?.local_voice_capture;
+		// Darwin hrtime and the companion's MONOTONIC_RAW share the continuous clock.
+		// Never adopt a generation created while this control was in flight.
+		return local &&
+			local.binding_id === bindingId &&
+			local.request_id == null &&
+			local.standalone == null &&
+			typeof local.generation === "string" &&
+			LOCAL_VOICE_GENERATION_RE.test(local.generation) &&
+			BigInt(local.generation) < issued
+			? { voice_capture: local }
+			: scope;
+	}
+
+	private async enableVoice(
+		owner: VoiceOwner,
+	): Promise<ComputerVoiceToggleResponse> {
+		const { binding_id: bindingId, request_id: routed } = owner.id;
+		const { signal } = owner.controller;
+		const off = { enabled: false, sessionId: null };
+		await this.stopVoiceLiveBridge({ flush: false });
+		if (signal.aborted) return off;
+		this.voiceLockLiveMode = "idle";
+		this.voiceLockLiveCue = null;
+
+		let capabilities = this.lastStatus.capabilities;
+		if (capabilities.length === 0 && this.ownedInstanceId) {
+			const refreshed = await this.refreshStatus().catch(() => null);
+			if (signal.aborted) return off;
+			if (refreshed) capabilities = refreshed.capabilities;
+		}
+		const relay = this.getBackendRelay?.();
+		if (relay?.url && relay.token && capabilities.includes("voice_stream")) {
+			const backend = { url: relay.url, token: relay.token };
+			const info = await this.fetchVoiceLiveSupport(backend);
+			if (signal.aborted) return off;
+			this.voiceLiveProbeAtMs = Date.now();
+			if (info.liveSupported !== null)
+				this.applyVoiceLiveSupported(info.liveSupported);
+			if (info.liveSupported) {
+				const bound = await this.bindSessionOnce(bindingId, signal).catch(
+					() => null,
+				);
+				if (signal.aborted) return off;
+				const sessionId = bound?.sessionId ?? info.activeSlotSessionId;
+				if (sessionId && !isPlaceholderBindingId(sessionId)) {
+					const baseline =
+						bound?.baselineAssistantIds ??
+						(await this.readBaselineAssistantIds(sessionId, signal).catch(
+							() => new Set<string>(),
+						));
+					if (signal.aborted) return off;
+					const current = this.getBackendRelay?.();
+					if (current?.url !== backend.url || current.token !== backend.token)
+						return off;
+					if (!this.bindingSessions.has(bindingId))
+						this.bindingSessions.set(bindingId, sessionId);
+					if (this.bindingSessions.get(bindingId) !== sessionId) return off;
+					this.voiceLockLiveBaselineAssistantIds = new Set(baseline);
+					return this.startVoiceLiveSession({
+						bindingId,
+						sessionId,
+						relay: backend,
+						owner,
+					});
+				}
+			}
+		}
+		// A routed press was for live mode. Only the WS's explicit 4501 + stage_a
+		// outcome may switch it to local capture, never a failed or negative probe.
+		return routed ? off : this.enableStageAVoiceToggle(owner);
+	}
+
+	private async enableStageAVoiceToggle(
+		owner: VoiceOwner,
+		includeStreamModeFalse = false,
 	): Promise<ComputerVoiceToggleResponse> {
 		const res = await this.postDirectControl<{
 			enabled?: boolean;
@@ -2370,12 +3800,16 @@ export class ComputerHostManager {
 			sessionId?: string | null;
 			binding_id?: string | null;
 		}>("/voice/toggle", {
-			enabled: Boolean(req.enabled),
-			binding_id: req.bindingId,
+			enabled: true,
+			binding_id: owner.id.binding_id,
+			...this.voiceScope(owner),
+			...(includeStreamModeFalse ? { stream_mode: false } : {}),
 		});
 		if (!res.ok) {
 			throw new Error(`${res.code}: ${res.message}`);
 		}
+		if (owner.controller.signal.aborted)
+			return { enabled: false, sessionId: null };
 		await this.refreshStatus();
 		return {
 			enabled: Boolean(res.result.enabled),
@@ -2385,6 +3819,800 @@ export class ComputerHostManager {
 				res.result.binding_id ??
 				null,
 		};
+	}
+
+	/**
+	 * Whether a Pill mic press should come to main instead of enabling capture inside the
+	 * companion. `null` means "say nothing": the companion does not know the field (it would
+	 * reject the whole poll as an unknown parameter) or its capabilities are not known yet.
+	 *
+	 * True only while the daemon reports `voice_lock_live_supported` and the hub has not just
+	 * told us live is off (`4501`). In every other case (Voice Lock off, an older daemon, a dark
+	 * hub) the Pill keeps the exact local path it had before Stage B.
+	 */
+	private hostVoiceRoutingDeclaration(): boolean | null {
+		if (!this.lastStatus.capabilities.includes(VOICE_HOST_ROUTING_CAPABILITY)) {
+			return null;
+		}
+		return this.voiceLiveSupported && Date.now() >= this.voiceLiveDarkUntilMs;
+	}
+
+	private applyVoiceLiveSupported(supported: boolean): void {
+		this.voiceLiveSupported = supported;
+		this.syncHostVoiceRoutingDeclaration();
+	}
+
+	/**
+	 * The declaration rides on the `/direct/events` long-poll, which can be parked for 15 s.
+	 * When the answer changes, end the parked request so the next one carries it now: a user
+	 * who just summoned the HUD presses the mic well inside 15 s.
+	 */
+	private syncHostVoiceRoutingDeclaration(): void {
+		const next = this.hostVoiceRoutingDeclaration();
+		// A companion that has been told nothing behaves as if told `false`.
+		if (next !== null && next !== (this.declaredHostVoiceRouting ?? false)) {
+			this.directPollAbortController?.abort();
+		}
+	}
+
+	/**
+	 * Re-reads `voice_lock_live_supported` in the background. Runs when the poll loop starts,
+	 * when the HUD is summoned (`force`), and otherwise at most once per TTL. Skipped entirely
+	 * for a companion that cannot route, so nothing changes for it, not even one extra request.
+	 */
+	private refreshVoiceLiveSupport(force = false): void {
+		if (!this.lastStatus.capabilities.includes(VOICE_HOST_ROUTING_CAPABILITY)) {
+			return;
+		}
+		if (this.voiceLiveProbeInFlight) return;
+		const now = Date.now();
+		if (!force && now - this.voiceLiveProbeAtMs < VOICE_LIVE_PROBE_TTL_MS) {
+			return;
+		}
+		this.voiceLiveProbeAtMs = now;
+		const relay = this.getBackendRelay?.();
+		if (!relay?.url || !relay.token) {
+			// An unavailable relay says nothing about support. Preserve the last declaration.
+			return;
+		}
+		const owner = this.voiceOwner;
+		this.voiceLiveProbeInFlight = this.fetchVoiceLiveSupport({
+			url: relay.url,
+			token: relay.token,
+		})
+			.then((info) => {
+				if (owner === this.voiceOwner && info.liveSupported !== null)
+					this.applyVoiceLiveSupported(info.liveSupported);
+			})
+			.catch(() => {
+				// `fetchVoiceLiveSupport` resolves on every failure; this only guarantees a
+				// background probe can never surface as an unhandled rejection.
+			})
+			.finally(() => {
+				this.voiceLiveProbeInFlight = null;
+			});
+	}
+
+	private async fetchVoiceLiveSupport(relay: {
+		url: string;
+		token: string;
+	}): Promise<{
+		liveSupported: boolean | null;
+		activeSlotSessionId: string | null;
+	}> {
+		try {
+			const endpoint = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/voice`;
+			const res = await this.fetchImpl(endpoint, {
+				method: "GET",
+				headers: {
+					Authorization: `Bearer ${relay.token}`,
+				},
+				signal: AbortSignal.timeout(3_000),
+			});
+			if (!res.ok) {
+				return { liveSupported: null, activeSlotSessionId: null };
+			}
+			const body = (await res.json().catch(() => ({}))) as {
+				result?: {
+					voice_lock_live_supported?: unknown;
+					active?: { session_id?: unknown } | null;
+				};
+				voice_lock_live_supported?: unknown;
+				active?: { session_id?: unknown } | null;
+			};
+			const data =
+				body.result && typeof body.result === "object" ? body.result : body;
+			const liveSupported =
+				typeof data.voice_lock_live_supported === "boolean"
+					? data.voice_lock_live_supported
+					: null;
+			const activeSlotSessionId =
+				typeof data.active?.session_id === "string" &&
+				data.active.session_id.trim().length > 0
+					? data.active.session_id.trim()
+					: null;
+			return { liveSupported, activeSlotSessionId };
+		} catch {
+			return { liveSupported: null, activeSlotSessionId: null };
+		}
+	}
+
+	/**
+	 * Relays one server-verified live state to the HUD (`POST /voice/cue`).
+	 *
+	 * Returns `"unsupported"` for a companion without the endpoint so the caller can fall
+	 * back to `/hud/display`; `"stale"` means the companion has it but the HUD has moved on
+	 * (hidden, or another binding), in which case nothing should be shown at all.
+	 */
+	private postVoiceCue(
+		bindingId: string,
+		cue: string,
+		extra: {
+			code?: string;
+			text?: string;
+			requestId?: string;
+			task?: ActiveDirectTask;
+		} = {},
+	): Promise<"applied" | "stale" | "unsupported"> {
+		if (!this.lastStatus.capabilities.includes(VOICE_HOST_ROUTING_CAPABILITY)) {
+			return Promise.resolve("unsupported");
+		}
+		const owner = extra.task?.voiceOwner ?? this.voiceOwner;
+		const send = async (): Promise<"applied" | "stale" | "unsupported"> => {
+			if (!owner || (owner !== this.voiceOwner && cue !== "settled"))
+				return "stale";
+			if (extra.task) {
+				const current = this.activeDirectTasks.get(bindingId);
+				if (
+					this.bindingSessions.get(bindingId) !== extra.task.sessionId ||
+					(cue === "working"
+						? !this.isDirectTaskActive(bindingId, extra.task)
+						: current && current !== extra.task)
+				)
+					return "stale";
+			}
+			const res = await this.postDirectControl<{ applied?: boolean }>(
+				"/voice/cue",
+				{
+					binding_id: bindingId,
+					...this.voiceScope(owner),
+					cue,
+					...(extra.code ? { code: extra.code } : {}),
+					...(extra.text ? { text: extra.text } : {}),
+					...(extra.requestId ? { request_id: extra.requestId } : {}),
+				},
+			).catch(() => null);
+			// An applied working cue still needs a completion if the mic changed during the POST.
+			if (!extra.task && owner !== this.voiceOwner) return "stale";
+			if (!res?.ok) return "unsupported";
+			return res.result.applied === false ? "stale" : "applied";
+		};
+		// One at a time, in call order: `speech_detected` then `verifying` can be 100 ms
+		// apart, and two concurrent loopback requests are not guaranteed to land in order.
+		const queued = this.liveCueChain.then(send, send);
+		this.liveCueChain = queued.catch(() => {});
+		return queued;
+	}
+
+	/** Relays a mic-state cue, skipping a repeat of the one the HUD already shows. */
+	private relayLiveCue(
+		bindingId: string,
+		cue: "listening" | "speech_detected" | "verifying" | "reconnecting",
+	): void {
+		if (this.lastRelayedLiveCue === cue) return;
+		this.lastRelayedLiveCue = cue;
+		void this.postVoiceCue(bindingId, cue);
+	}
+
+	/**
+	 * Silences the agent's speech because the user started talking. Shared by Stage A's
+	 * local `voice_onset` and by live mode's server-verified `speech_detected`, so the two
+	 * modes interrupt through one path.
+	 */
+	private cutPlaybackForSpeechOnset(bindingId: string, source: string): void {
+		const activeTask = this.activeDirectTasks.get(bindingId);
+		const sessionId =
+			this.bindingSessions.get(bindingId) ??
+			activeTask?.sessionId ??
+			this.getActiveSessionId?.()?.trim() ??
+			null;
+		try {
+			this.onCancelPlayback?.(sessionId);
+		} catch (error) {
+			this.log.warn(
+				`[computer] onCancelPlayback hook failed on ${source}: ${String(error)}`,
+			);
+		}
+	}
+
+	private async ackVoiceToggle(
+		id: ComputerVoiceCaptureId,
+		accepted: boolean,
+	): Promise<boolean> {
+		if (!this.ownedInstanceId) return false;
+		const res = await this.postDirectControl<{
+			ok?: boolean;
+			request_id?: string;
+			voice_claim?: ComputerVoiceCaptureId;
+		}>("/direct/ack", {
+			request_id: id.request_id,
+			accepted,
+			voice_capture: id,
+			error: null,
+			partial_transcript: null,
+		}).catch(() => null);
+		if (
+			!res?.ok ||
+			res.result?.ok !== true ||
+			res.result.request_id !== id.request_id
+		)
+			return false;
+		const claim = res.result.voice_claim;
+		return (
+			claim?.request_id === id.request_id &&
+			claim?.generation === id.generation &&
+			claim?.binding_id === id.binding_id
+		);
+	}
+
+	private async routeVoicePress(id: ComputerVoiceCaptureId): Promise<void> {
+		// Reserve pending work before the ack. A rejected or forgotten request cannot
+		// replace the current capture's teardown identity, even on the same binding.
+		this.pendingVoiceClaim = id;
+		const claimed = await this.ackVoiceToggle(id, true);
+		const current = this.pendingVoiceClaim === id;
+		if (current) this.pendingVoiceClaim = null;
+		if (!claimed || !current) {
+			await this.ackVoiceToggle(id, false);
+			return;
+		}
+		const owner = this.reserveVoice(id.binding_id, id);
+		let enabled = false;
+		try {
+			enabled = (await this.enableVoice(owner)).enabled;
+		} catch (error) {
+			if (owner.controller.signal.aborted) return;
+			this.log.warn(
+				`[computer] voice_toggle for ${id.binding_id} failed: ${safeErrorReason(error)}`,
+			);
+			await this.closeCompanionMicAfterRemoteEnd(owner);
+		} finally {
+			if (!enabled) {
+				if (this.voiceOwner === owner) this.voiceOwner = null;
+				await this.ackVoiceToggle(id, false);
+			}
+		}
+	}
+
+	/**
+	 * The live session ended without either side asking (the hub closing `1000`, for example
+	 * at its maximum duration). Nothing consumes the companion's audio any more, so close the
+	 * microphone and let the Pill show it off rather than leave it capturing into nothing.
+	 */
+	private async closeCompanionMicAfterRemoteEnd(
+		owner: VoiceOwner,
+	): Promise<void> {
+		if (owner.controller.signal.aborted) return;
+		await this.postDirectControl("/voice/toggle", {
+			enabled: false,
+			binding_id: owner.id.binding_id,
+			...this.voiceScope(owner),
+		}).catch(() => {});
+		if (owner === this.voiceOwner) await this.refreshStatus().catch(() => {});
+	}
+
+	/** `4501`: the hub has live transcription off. Stop routing Pill presses for a while. */
+	private latchVoiceLiveDark(): void {
+		this.voiceLiveDarkUntilMs = Date.now() + VOICE_LIVE_DARK_LATCH_MS;
+		this.syncHostVoiceRoutingDeclaration();
+	}
+
+	/**
+	 * Opens the authenticated `direct_ui` HTTP/1.1 chunked binary audio stream
+	 * (`POST /voice/stream`) on our OWNED companion instance (enforcing M6
+	 * `controlKey` ownership isolation).
+	 */
+	private async openCompanionVoiceStream(
+		owner: VoiceOwner,
+		signal: AbortSignal,
+	): Promise<Response> {
+		owner.controller.signal.throwIfAborted();
+		const record = readHostDiscoveryRecord(this.env);
+		if (!record) {
+			throw new Error(
+				"host_unavailable: Local Operator Computer companion is not running.",
+			);
+		}
+		// SECURITY INVARIANT (M6): NEVER transmit process-bound `controlKey` to an
+		// unowned or mismatched `host.json` instance.
+		if (!this.ownedInstanceId || record.instance_id !== this.ownedInstanceId) {
+			throw new Error(
+				"host_unowned: Companion instance is not owned by this desktop process.",
+			);
+		}
+		const envelope = {
+			proto: COMPUTER_PROTO_VERSION,
+			request_id: randomUUID(),
+			invocation_source: "direct_ui",
+			session_id: "desktop-ui",
+			turn_id: null,
+			worker_id: null,
+			lease_id: null,
+			params: {
+				binding_id: owner.id.binding_id,
+				...this.voiceScope(owner),
+				stream_mode: true,
+			},
+		};
+		// Return non-OK HTTP responses directly so VoiceLockLiveBridge.start() preserves
+		// structured companion error codes (e.g. `409 calibration_in_progress`, `403 source_forbidden`)
+		// instead of collapsing them into `host_unavailable`.
+		return await this.fetchImpl(
+			`http://127.0.0.1:${record.port}/voice/stream`,
+			{
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					[HEADER_SESSION_KEY]: record.session_key,
+					[HEADER_INSTANCE_ID]: record.instance_id,
+					[HEADER_CONTROL_KEY]: this.controlKey,
+				},
+				body: JSON.stringify(envelope),
+				signal,
+			},
+		);
+	}
+
+	private async startVoiceLiveSession(params: {
+		owner: VoiceOwner;
+		bindingId: string;
+		sessionId: string;
+		relay: { url: string; token: string };
+	}): Promise<ComputerVoiceToggleResponse> {
+		const { bindingId, sessionId, relay, owner } = params;
+		let startupSettledOutcome: VoiceLockLiveClosedOutcome | null = null;
+		let startupActive = true;
+
+		const bridge = new VoiceLockLiveBridge({
+			bindingId,
+			sessionId,
+			daemonBaseUrl: relay.url,
+			daemonToken: relay.token,
+			openCompanionStream: (signal) =>
+				this.openCompanionVoiceStream(owner, signal),
+			createWebSocket: this.createWebSocket,
+			flushDrainMs: this.liveFlushDrainMs,
+			log: this.log,
+			onReady: (ev) => {
+				if (this.voiceLockLiveBridge !== bridge || this.voiceOwner !== owner)
+					return;
+				this.voiceLockLiveCue = "listening";
+				// Also the way back from `session.reconnecting`: the Pill returns to listening.
+				this.relayLiveCue(bindingId, "listening");
+				this.log.info(
+					`[computer] voice_lock_live ready live_session_id=${ev.live_session_id} sensitivity=${ev.sensitivity} resumed=${Boolean(ev.resumed)}`,
+				);
+			},
+			onStatus: (ev) => {
+				if (this.voiceLockLiveBridge !== bridge || this.voiceOwner !== owner)
+					return;
+				this.voiceLockLiveCue = ev.state;
+				// In live mode the companion's squelch (0.0025 RMS) only decides what to upload,
+				// and anyone in the room crosses it. So nothing local may interrupt the agent or
+				// light the Pill's speech state: both are driven from here, by the hub, which
+				// sends `speech_detected` only after its voiceprint pre-gate matched the enrolled
+				// user.
+				//
+				// Deliberate trade-off: that match needs about 0.8 s of voiced audio, so the
+				// interruption lands roughly 0.8 to 1.0 s after the user starts speaking, where
+				// Stage A's local onset takes about 20 ms. A bystander never being able to cut
+				// the agent off is worth that delay.
+				if (ev.state === "speech_detected") {
+					// Same interrupt path as Stage A's `voice_onset`, minus the STT pre-warm (the
+					// live socket is already open). The cue then runs the companion's own onset
+					// handling: Pill speech state, and `barge_in` if the agent is talking.
+					this.cutPlaybackForSpeechOnset(bindingId, "speech_detected");
+					this.relayLiveCue(bindingId, "speech_detected");
+				} else if (ev.state === "listening" || ev.state === "verifying") {
+					this.relayLiveCue(bindingId, ev.state);
+				} else {
+					// `filtered_bystander` / `insufficient_audio`: counted, never shown. No toast,
+					// no card, and for a bystander-only sequence no request to the HUD at all,
+					// because the Pill never left listening. Only if the user's own speech had
+					// moved it (speech or verifying) does it need bringing back.
+					if (ev.state === "filtered_bystander") {
+						this.voiceLockStats.filteredCount += 1;
+					} else {
+						this.voiceLockStats.insufficientAudioCount += 1;
+					}
+					this.log.info(
+						`[computer] voice_lock_live ${ev.state} ${JSON.stringify(this.voiceLockStats)}`,
+					);
+					this.relayLiveCue(bindingId, "listening");
+				}
+			},
+			onTranscriptAdmitted: (ev) => {
+				if (this.voiceLockLiveBridge !== bridge || this.voiceOwner !== owner)
+					return;
+				this.handleLiveTranscriptAdmitted(bindingId, sessionId, relay, ev);
+			},
+			onTranscriptRefused: (ev) => {
+				if (this.voiceLockLiveBridge !== bridge || this.voiceOwner !== owner)
+					return;
+				this.handleLiveTranscriptRefused(bindingId, ev);
+			},
+			onReconnecting: (ev) => {
+				if (this.voiceLockLiveBridge !== bridge || this.voiceOwner !== owner)
+					return;
+				// Nothing said now is being checked, so the Pill must not look live. It returns
+				// to listening on the next `session.ready`.
+				this.relayLiveCue(bindingId, "reconnecting");
+				this.log.info(
+					`[computer] voice_lock_live reconnecting reason=${ev.reason ?? "unknown"} code=${ev.close_code ?? 0} attempt=${ev.attempt ?? 0}`,
+				);
+			},
+			onClosed: (outcome) => {
+				if (startupActive) {
+					startupSettledOutcome = outcome;
+					return;
+				}
+				void this.handleLiveBridgeClosed(bridge, owner, outcome);
+			},
+		});
+
+		if (owner.controller.signal.aborted)
+			return { enabled: false, sessionId: null };
+		this.voiceLockLiveBridge = bridge;
+		// `/voice/stream` itself puts the Pill into listening, so that is the cue the HUD
+		// starts from; the first `session.ready` then costs no request.
+		this.lastRelayedLiveCue = "listening";
+		const startRes = await bridge.start();
+		startupActive = false;
+		if (
+			owner.controller.signal.aborted ||
+			this.voiceLockLiveBridge !== bridge
+		) {
+			return { enabled: false, sessionId: null };
+		}
+
+		if (!startRes.ok) {
+			if (this.voiceLockLiveBridge === bridge) {
+				this.voiceLockLiveBridge = null;
+				this.voiceLockLiveCue = null;
+			}
+			if ("companionError" in startRes) {
+				if (this.voiceLockLiveBridge === null) {
+					this.voiceLockLiveMode = "idle";
+				}
+				throw new Error(
+					`${startRes.companionError.code}: ${startRes.companionError.message}`,
+				);
+			}
+			const outcome = startRes.outcome;
+			if (outcome.normal) {
+				if (this.voiceLockLiveBridge === null) {
+					this.voiceLockLiveMode = "idle";
+				}
+				// A user stop during startup (`initiator: "local"`) already closed the
+				// microphone on its own path. A daemon `1000` landing while `/voice/stream`
+				// was opening did not: the companion may have started capturing for a session
+				// that no longer exists.
+				if (outcome.initiator === "remote") {
+					await this.closeCompanionMicAfterRemoteEnd(owner);
+				}
+				return { enabled: false, sessionId: null };
+			}
+			if (
+				outcome.fallbackToStageA &&
+				outcome.closeCode === VOICE_LOCK_LIVE_STAGE_A_FALLBACK_CODE
+			) {
+				this.voiceLockLiveMode = "stage_a_fallback";
+				this.latchVoiceLiveDark();
+				this.log.info(
+					`[computer] voice_lock_live closed 4501 on startup (${outcome.reason ?? "live_transcription_disabled"}) — falling back to Stage A /v1/desktop/voice/utterance`,
+				);
+				return await this.enableStageAVoiceToggle(owner, true);
+			}
+			await this.applyLiveBridgeFailClosed(owner, outcome);
+			return { enabled: false, sessionId: null };
+		}
+
+		const closedAfterStart =
+			startupSettledOutcome as VoiceLockLiveClosedOutcome | null;
+		if (closedAfterStart) {
+			if (this.voiceLockLiveBridge === bridge) {
+				this.voiceLockLiveBridge = null;
+				this.voiceLockLiveCue = null;
+			}
+			if (
+				closedAfterStart.fallbackToStageA &&
+				closedAfterStart.closeCode === VOICE_LOCK_LIVE_STAGE_A_FALLBACK_CODE
+			) {
+				this.voiceLockLiveMode = "stage_a_fallback";
+				this.latchVoiceLiveDark();
+				return await this.enableStageAVoiceToggle(owner, true);
+			}
+			if (!closedAfterStart.normal) {
+				await this.applyLiveBridgeFailClosed(owner, closedAfterStart);
+			} else if (closedAfterStart.initiator === "remote") {
+				if (this.voiceLockLiveBridge === null) {
+					this.voiceLockLiveMode = "idle";
+				}
+				await this.closeCompanionMicAfterRemoteEnd(owner);
+			}
+			return { enabled: false, sessionId: null };
+		}
+
+		this.voiceLockLiveMode = "live";
+		// The hub accepted a live session, so any earlier `4501` no longer describes it.
+		this.voiceLiveDarkUntilMs = 0;
+		await this.refreshStatus().catch(() => {});
+		if (owner.controller.signal.aborted)
+			return { enabled: false, sessionId: null };
+		return {
+			enabled: true,
+			sessionId,
+		};
+	}
+
+	private handleLiveTranscriptAdmitted(
+		bindingId: string,
+		sessionId: string,
+		relay: { url: string; token: string },
+		event: VoiceLockLiveTranscriptAdmittedEvent,
+	): void {
+		const owner = this.voiceOwner;
+		if (!owner) return;
+		const requestId = randomUUID();
+		const baselineSnapshot = new Set(this.voiceLockLiveBaselineAssistantIds);
+		// The hub's verdict is in, so the Pill leaves "checking your voice" whether or not a
+		// separate `listening` status follows.
+		this.relayLiveCue(bindingId, "listening");
+		this.launchDirectTask(bindingId, requestId, async (task) => {
+			task.voiceOwner = owner;
+			task.sessionId = sessionId;
+			task.submitted = true;
+			// Show the working state at once, exactly as a typed submit does. Without it the
+			// Pill sat on "Listening…" with no Stop button for the whole agent turn (up to two
+			// minutes), which looks the same as being ignored and invites repeating the
+			// request. The cue carries no text: the user's words are never shown.
+			// The answer clears working. Even a synchronous reply must not overtake it.
+			const working = await this.postVoiceCue(bindingId, "working", {
+				requestId,
+				task,
+			});
+			let answered = false;
+			try {
+				if (
+					working === "stale" ||
+					this.bindingSessions.get(bindingId) !== sessionId ||
+					!this.isDirectTaskActive(bindingId, task)
+				)
+					return;
+				// U2: Display ONLY the actual assistant answer on `/hud/display` — NEVER the user's own transcript!
+				const syncReply = extractSynchronousAssistantReply(
+					event.admission,
+					event.text,
+				);
+				const assistantReply =
+					syncReply ||
+					(await this.observeAssistantReply(
+						relay,
+						sessionId,
+						baselineSnapshot,
+						task.controller.signal,
+						event.text,
+					));
+				if (
+					assistantReply &&
+					this.isDirectTaskActive(bindingId, task) &&
+					this.bindingSessions.get(bindingId) === sessionId
+				) {
+					// The answer card ends the working state by itself (`/hud/display`).
+					answered = await this.displayHud(
+						bindingId,
+						randomUUID(),
+						assistantReply,
+						requestId,
+						undefined,
+						owner,
+					).then(
+						(result) => result.displayed !== false,
+						() => false,
+					);
+					const refreshedBaseline = await this.readBaselineAssistantIds(
+						sessionId,
+						task.controller.signal,
+					).catch(() => null);
+					if (
+						refreshedBaseline &&
+						owner === this.voiceOwner &&
+						this.isDirectTaskActive(bindingId, task)
+					) {
+						this.voiceLockLiveBaselineAssistantIds = refreshedBaseline;
+					}
+				}
+			} finally {
+				// No answer to show (timed out, cancelled, or the card was refused): clear the
+				// working state, or Stop would stay up for a turn that is over. Skipped when a
+				// newer request has taken over the binding, since the working state is now its.
+				const current = this.activeDirectTasks.get(bindingId);
+				if (
+					!answered &&
+					working !== "stale" &&
+					this.bindingSessions.get(bindingId) === sessionId &&
+					(current === undefined || current === task)
+				) {
+					await this.postVoiceCue(bindingId, "settled", { requestId, task });
+				}
+			}
+		});
+	}
+
+	private handleLiveTranscriptRefused(
+		bindingId: string,
+		event: VoiceLockLiveTranscriptRefusedEvent,
+	): void {
+		this.log.info(
+			`[computer] voice_lock_live transcript.refused code=${event.code} status=${event.status}`,
+		);
+		this.relayLiveCue(bindingId, "listening");
+		const rawText = (event.text ?? "").trim();
+		// The daemon's sentence is already in the user's language and never contains what
+		// they said. It is absent for `admission_failed`; the HUD then localizes from `code`.
+		const daemonText = rawText && !rawText.startsWith("{") ? rawText : null;
+		const waitsOnUser = event.code === "approval_pending";
+		const owner = this.voiceOwner;
+		void (async () => {
+			const relayed = await this.postVoiceCue(bindingId, "refused", {
+				code: event.code,
+				...(daemonText ? { text: daemonText } : {}),
+			});
+			if (relayed !== "unsupported" || owner !== this.voiceOwner) return;
+			// A companion without `/voice/cue` cannot localize, so it gets the daemon's
+			// sentence or plain English. One refused request is a note, not an error: only
+			// `approval_pending` (the user has to act first) keeps the card up.
+			const hudLine =
+				daemonText ??
+				(waitsOnUser
+					? "Answer the question or approval on screen first." // i18n: ignore main-process HUD fallback for a companion without /voice/cue
+					: "That wasn't sent. Try saying it again."); // i18n: ignore main-process HUD fallback for a companion without /voice/cue
+			await this.displayHud(
+				bindingId,
+				randomUUID(),
+				hudLine,
+				undefined,
+				waitsOnUser ? "paused" : undefined,
+				owner,
+			).catch(() => {});
+		})();
+	}
+
+	private async handleLiveBridgeClosed(
+		bridge: VoiceLockLiveBridge,
+		owner: VoiceOwner,
+		outcome: VoiceLockLiveClosedOutcome,
+	): Promise<void> {
+		if (
+			this.voiceLockLiveBridge !== bridge ||
+			owner.controller.signal.aborted
+		) {
+			return;
+		}
+		this.voiceLockLiveBridge = null;
+		this.voiceLockLiveCue = null;
+
+		if (outcome.normal) {
+			this.voiceLockLiveMode = "idle";
+			// A stop from this side, or the companion ending its own stream, already closed
+			// the microphone. An unsolicited `1000` from the daemon (the hub ending the session,
+			// for instance at its maximum duration) did not: close it and show it off, with no
+			// error, since nothing went wrong.
+			if (outcome.initiator === "remote") {
+				await this.closeCompanionMicAfterRemoteEnd(owner);
+			}
+			return;
+		}
+
+		// CRITICAL FAIL-CLOSED RULE: `4501` (`live_transcription_disabled` /
+		// `live_disabled_locally`) is the ONLY close code permitting Stage A fallback.
+		if (
+			outcome.fallbackToStageA &&
+			outcome.closeCode === VOICE_LOCK_LIVE_STAGE_A_FALLBACK_CODE
+		) {
+			this.voiceLockLiveMode = "stage_a_fallback";
+			this.latchVoiceLiveDark();
+			this.log.info(
+				`[computer] voice_lock_live closed 4501 (${outcome.reason ?? "live_transcription_disabled"}) — falling back to Stage A /v1/desktop/voice/utterance`,
+			);
+			await this.enableStageAVoiceToggle(owner, true).catch(async () => {
+				if (owner.controller.signal.aborted) return;
+				this.voiceLockLiveMode = "idle";
+				await this.closeCompanionMicAfterRemoteEnd(owner);
+			});
+			return;
+		}
+
+		// Every other close code MUST fail closed: stop companion mic (never fall
+		// back to Stage A or unfiltered STT), notify main window, and surface HUD notice.
+		await this.applyLiveBridgeFailClosed(owner, outcome);
+	}
+
+	private async applyLiveBridgeFailClosed(
+		owner: VoiceOwner,
+		outcome: VoiceLockLiveClosedOutcome,
+	): Promise<void> {
+		if (owner.controller.signal.aborted) return;
+		const bindingId = owner.id.binding_id;
+		this.voiceLockLiveMode = "failed_closed";
+		this.voiceLockStats.failClosedCount += 1;
+		const notice = mapLiveCloseToFailClosedNotice(
+			outcome.closeCode,
+			outcome.reason,
+		);
+		this.log.warn(
+			`[computer] voice_lock_live failed closed code=${outcome.closeCode} reason=${outcome.reason ?? "unknown"} notice=${notice.code}`,
+		);
+		await this.postDirectControl("/voice/toggle", {
+			enabled: false,
+			binding_id: bindingId,
+			...this.voiceScope(owner),
+		}).catch(() => {});
+		if (owner.controller.signal.aborted) return;
+		try {
+			this.onVoiceLockNotice?.(notice);
+		} catch {
+			// Renderer notice delivery failure never blocks fail-closed teardown.
+		}
+		// The HUD localizes the ending from `notice.code` (`Localizable.strings`), so it reads
+		// in the user's language like the renderer toast does. Only a companion without
+		// `/voice/cue` still gets the English sentence through `/hud/display`.
+		const relayed = await this.postVoiceCue(bindingId, "ended", {
+			code: notice.code,
+		});
+		if (owner.controller.signal.aborted) return;
+		if (relayed === "unsupported") {
+			await this.displayHud(
+				bindingId,
+				randomUUID(),
+				notice.message,
+				undefined,
+				notice.severity === "info" ? undefined : "error",
+				owner,
+			).catch(() => {});
+		}
+		await this.refreshStatus().catch(() => {});
+	}
+
+	private async stopVoiceLiveBridge(options: {
+		flush: boolean;
+		disableCompanion?: () => Promise<void>;
+	}): Promise<void> {
+		const bridge = this.voiceLockLiveBridge;
+		if (!bridge) {
+			this.voiceLockLiveCue = null;
+			return;
+		}
+		this.voiceLockLiveCue = null;
+		// Keep `this.voiceLockLiveBridge === bridge` while `bridge.stop()` awaits the
+		// `session.flush` drain window so final flushed `transcript.admitted` and
+		// `transcript.refused` frames are delivered instead of silently dropped.
+		try {
+			await bridge.stop({
+				flush: options.flush,
+				disableCompanion: options.disableCompanion,
+			});
+		} finally {
+			if (this.voiceLockLiveBridge === bridge) {
+				this.voiceLockLiveBridge = null;
+			}
+			if (
+				this.voiceLockLiveMode === "live" &&
+				this.voiceLockLiveBridge === null
+			) {
+				this.voiceLockLiveMode = "idle";
+			}
+		}
 	}
 
 	async showHud(bindingId: string): Promise<{ visible: boolean }> {
@@ -2398,12 +4626,38 @@ export class ComputerHostManager {
 	}
 
 	async hideHud(bindingId: string): Promise<{ visible: boolean }> {
+		// Dismissing the HUD cancels active voice interaction: tear down the live WS bridge
+		// immediately (`flush: false`, <1 ms) instead of blocking `/hud/hide` and keeping the
+		// companion mic open for a 1,200 ms `session.flush` drain window.
+		const pending =
+			this.pendingVoiceClaim?.binding_id === bindingId
+				? this.pendingVoiceClaim
+				: null;
+		if (pending) this.pendingVoiceClaim = null;
+		const owner =
+			this.voiceOwner?.id.binding_id === bindingId ? this.voiceOwner : null;
+		if (owner) {
+			owner.controller.abort();
+			this.voiceOwner = null;
+		}
 		this.bindingSessions.delete(bindingId);
 		this.pendingBinds.delete(bindingId);
+		const stopping =
+			this.voiceLockLiveBridge?.bindingId === bindingId
+				? this.stopVoiceLiveBridge({ flush: false })
+				: undefined;
 		const res = await this.postDirectControl<{ visible: boolean }>(
 			"/hud/hide",
-			{ binding_id: bindingId },
+			{
+				binding_id: bindingId,
+				...(pending
+					? { voice_capture: pending }
+					: stopping
+						? this.voiceScope(owner)
+						: await this.userVoiceScope(bindingId, owner)),
+			},
 		);
+		await stopping;
 		if (!res.ok) throw new Error(`${res.code}: ${res.message}`);
 		return res.result;
 	}
@@ -2413,13 +4667,17 @@ export class ComputerHostManager {
 		messageId: string,
 		text: string,
 		requestId?: string,
+		state?: string,
+		owner: VoiceOwner | null = null,
 	): Promise<{ displayed: boolean }> {
 		const res = await this.postDirectControl<{ displayed: boolean }>(
 			"/hud/display",
 			{
 				binding_id: bindingId,
 				message_id: messageId,
+				...this.voiceScope(owner),
 				...(requestId ? { request_id: requestId } : {}),
+				...(state ? { state } : {}),
 				text,
 			},
 		);
@@ -2510,6 +4768,9 @@ export class ComputerHostManager {
 	}
 
 	private stopDirectEventPoller(): void {
+		this.pendingVoiceClaim = null;
+		this.voiceOwner?.controller.abort();
+		this.voiceOwner = null;
 		if (this.directPollTimer) {
 			clearTimeout(this.directPollTimer);
 			this.directPollTimer = null;
@@ -2568,9 +4829,17 @@ export class ComputerHostManager {
 		const clampedWaitMs = Math.max(0, Math.min(30_000, Math.round(waitMs)));
 		const startedAt = performance.now();
 		try {
+			this.refreshVoiceLiveSupport();
+			const hostVoiceRouting = this.hostVoiceRoutingDeclaration();
+			this.declaredHostVoiceRouting = hostVoiceRouting;
 			const baseParams = {
 				after_seq: this.lastDirectEventSeq,
 				ack_seq: this.ackedDirectEventSeq,
+				// Restated on every poll (only to a companion that knows the field), so a
+				// restarted companion learns it at once and a dead main stops asserting it.
+				...(hostVoiceRouting === null
+					? {}
+					: { host_voice_routing: hostVoiceRouting }),
 			};
 			const sendWaitMs = !this.legacyDirectEventsNoWaitMs;
 			let res = await this.postDirectControl<{
@@ -2716,6 +4985,7 @@ export class ComputerHostManager {
 					? metrics.hostToDispatchMs
 					: null,
 			voiceMetrics: sanitizeVoiceMetrics(metrics.voiceMetrics),
+			voiceLockStats: { ...this.voiceLockStats },
 		};
 		this.lastVoiceDispatchMetrics = safeMetrics;
 		this.log.info(
@@ -2724,6 +4994,7 @@ export class ComputerHostManager {
 				queueToHostMs: safeMetrics.queueToHostMs,
 				hostToDispatchMs: safeMetrics.hostToDispatchMs,
 				voiceMetrics: safeMetrics.voiceMetrics,
+				voiceLockStats: safeMetrics.voiceLockStats,
 			})}`,
 		);
 		try {
@@ -3289,6 +5560,29 @@ export class ComputerHostManager {
 		switch (event.kind) {
 			case "shortcut_delivered": {
 				this.notifyShortcutDelivered();
+				// The HUD was just summoned and a mic press may follow within a second: re-read
+				// whether live mode is available now instead of waiting out the probe's TTL.
+				this.refreshVoiceLiveSupport(true);
+				return;
+			}
+			case "voice_toggle": {
+				const id = event.voice_capture;
+				if (
+					event.enabled !== true ||
+					!event.request_id ||
+					!event.binding_id ||
+					id?.request_id !== event.request_id ||
+					id.binding_id !== event.binding_id ||
+					typeof id.generation !== "string" ||
+					!id.generation.trim()
+				)
+					return;
+				// Keep polling during the claim and probe so Esc/Stop can revoke either.
+				void this.routeVoicePress({
+					request_id: id.request_id,
+					binding_id: bindingId,
+					generation: id.generation,
+				});
 				return;
 			}
 			case "restart_requested": {
@@ -3296,20 +5590,8 @@ export class ComputerHostManager {
 				return;
 			}
 			case "voice_onset": {
-				const activeTask = this.activeDirectTasks.get(bindingId);
-				const sessionId =
-					this.bindingSessions.get(bindingId) ??
-					activeTask?.sessionId ??
-					this.getActiveSessionId?.()?.trim() ??
-					null;
 				// Immediately cut TTS playback (< 20 ms barge-in) the moment speech starts.
-				try {
-					this.onCancelPlayback?.(sessionId);
-				} catch (error) {
-					this.log.warn(
-						`[computer] onCancelPlayback hook failed on voice_onset: ${String(error)}`,
-					);
-				}
+				this.cutPlaybackForSpeechOnset(bindingId, "voice_onset");
 				// Fire lightweight debounced (10 s) STT/voice connection pre-warm.
 				this.triggerVoicePrewarm();
 				const queueToHostMs =
@@ -3330,6 +5612,39 @@ export class ComputerHostManager {
 				return;
 			}
 			case "direct_cancel": {
+				// Esc mid-utterance and a dismissed HUD mean "drop what I was saying": end the
+				// live session WITHOUT `session.flush` before cancelling, so the half sentence
+				// cannot be admitted as a new turn behind the cancel. The companion also marks
+				// the stream itself (`stream.discard`), which covers the case where its EOF beats
+				// this event here. A `barge_in` cancel is the opposite case (the user is speaking
+				// the next request) and must leave the session alone.
+				if (
+					event.reason &&
+					(LIVE_DISCARD_CANCEL_REASONS.has(event.reason) ||
+						(event.voice_capture && event.reason !== "barge_in"))
+				) {
+					const owner = this.voiceOwner;
+					const pending = this.pendingVoiceClaim;
+					const id = pending ?? owner?.id;
+					if (
+						event.voice_capture &&
+						id &&
+						(id.generation !== event.voice_capture.generation ||
+							id.binding_id !== bindingId ||
+							id.request_id !== event.voice_capture.request_id)
+					)
+						return;
+					if (pending?.binding_id === bindingId) this.pendingVoiceClaim = null;
+					if (owner?.id.binding_id === bindingId) {
+						owner.controller.abort();
+						this.voiceOwner = null;
+					}
+					if (this.voiceLockLiveBridge?.bindingId === bindingId) {
+						this.voiceLockLiveBridge.requestDiscard();
+						await this.stopVoiceLiveBridge({ flush: false });
+						if (this.voiceOwner) return;
+					}
+				}
 				const existingTask = this.activeDirectTasks.get(bindingId);
 				// U3 immutable ownership: read ONLY the bound session for this bindingId
 				// (never re-query /v1/desktop/sessions or active session on cancel!).
@@ -3432,6 +5747,57 @@ export class ComputerHostManager {
 						task.controller.signal,
 					);
 					if (!this.isDirectTaskActive(bindingId, task)) return;
+
+					// Silent bystander rejection & quiet short-clip abstention: ack cleanly,
+					// NEVER pop up the response HUD error card, and keep Continuous Listening armed.
+					if (relayRes.ignoredReason === "voice_lock_filtered") {
+						this.voiceLockStats.filteredCount += 1;
+						this.log.info(
+							`[computer] voice_lock_filtered ${JSON.stringify(this.voiceLockStats)}`,
+						);
+						await this.ackDirectEvent(ackId, true, null, null);
+						return;
+					}
+					if (relayRes.ignoredReason === "voice_lock_insufficient_audio") {
+						this.voiceLockStats.insufficientAudioCount += 1;
+						this.log.info(
+							`[computer] voice_lock_insufficient_audio ${JSON.stringify(this.voiceLockStats)}`,
+						);
+						await this.ackDirectEvent(ackId, true, null, null);
+						return;
+					}
+
+					// Fail-closed Voice Lock configuration/availability refusal: notify main window
+					// with a 1-click jump to Settings › Speech and show a concise status line on HUD.
+					if (
+						!relayRes.ok &&
+						relayRes.errorCode &&
+						VOICE_LOCK_FAIL_CLOSED_CODES.has(relayRes.errorCode)
+					) {
+						this.voiceLockStats.failClosedCount += 1;
+						const statusLine = formatVoiceLockFailClosedStatus(
+							relayRes.errorCode,
+						);
+						try {
+							this.onVoiceLockNotice?.({
+								code: relayRes.errorCode,
+								message: statusLine,
+								canOpenSettings: true,
+							});
+						} catch {
+							// Renderer notice delivery failure never blocks ack or HUD feedback.
+						}
+						await this.ackDirectEvent(ackId, false, statusLine, null);
+						if (this.isDirectTaskActive(bindingId, task)) {
+							await this.displayHud(
+								bindingId,
+								randomUUID(),
+								statusLine,
+								requestId,
+							).catch(() => {});
+						}
+						return;
+					}
 
 					// U2: Pass dictated transcript ONLY as `partial_transcript` in `/direct/ack`
 					// — NEVER display the user's own transcript as the assistant answer on `/hud/display`!
@@ -3674,30 +6040,64 @@ export class ComputerHostManager {
 					: AbortSignal.timeout(15_000),
 			});
 			const body = (await res.json().catch(() => ({}))) as {
-				result?: { text?: string; admission?: unknown };
+				result?: {
+					text?: string;
+					admission?: unknown;
+					speaker_isolation?: Record<string, unknown> | null;
+				};
 				text?: string;
 				admission?: unknown;
-				detail?: { code?: string; message?: string } | string;
+				speaker_isolation?: Record<string, unknown> | null;
+				detail?:
+					| {
+							code?: string;
+							message?: string;
+							speaker_isolation?: Record<string, unknown> | null;
+					  }
+					| string;
 			};
 			if (res.ok) {
-				// FastAPI wraps responses in `CRUDResponse { status, message, result: { text, path, admission } }`.
+				// FastAPI wraps responses in `CRUDResponse { status, message, result: { text, path, admission, speaker_isolation } }`.
 				const data =
 					body.result && typeof body.result === "object" ? body.result : body;
+				const speakerIsolation = isPlainRecord(data.speaker_isolation)
+					? data.speaker_isolation
+					: null;
 				return {
 					ok: true,
 					status: res.status,
 					text: data.text ?? trimmed,
 					admission: data.admission,
+					...(speakerIsolation ? { speakerIsolation } : {}),
 				};
 			}
 			const detailObj =
 				typeof body.detail === "object" && body.detail !== null
 					? body.detail
 					: null;
+			const errorCode =
+				typeof detailObj?.code === "string" && detailObj.code.trim().length > 0
+					? detailObj.code.trim()
+					: `http_${res.status}`;
+			const speakerIsolation = isPlainRecord(detailObj?.speaker_isolation)
+				? detailObj.speaker_isolation
+				: isPlainRecord(body.speaker_isolation)
+					? body.speaker_isolation
+					: null;
+			let ignoredReason: ComputerVoiceLockIgnoredReason | undefined;
+			if (
+				res.status === 422 &&
+				(errorCode === "voice_lock_filtered" ||
+					errorCode === "voice_lock_insufficient_audio")
+			) {
+				ignoredReason = errorCode;
+			}
 			return {
 				ok: false,
 				status: res.status,
-				errorCode: detailObj?.code ?? `http_${res.status}`,
+				...(ignoredReason ? { ignoredReason } : {}),
+				...(speakerIsolation ? { speakerIsolation } : {}),
+				errorCode,
 				message:
 					detailObj?.message ??
 					(typeof body.detail === "string"
@@ -3729,6 +6129,7 @@ export class ComputerHostManager {
 			}
 			this.stopPidWatch();
 			this.stopDirectEventPoller();
+			await this.stopVoiceLiveBridge({ flush: false }).catch(() => {});
 			this.cleanupPendingControlToken();
 			this.bindingSessions.clear();
 			this.pendingBinds.clear();
@@ -3820,6 +6221,9 @@ export class ComputerHostManager {
 		}
 		this.stopPidWatch();
 		this.stopDirectEventPoller();
+		this.voiceLockLiveBridge?.stopNow();
+		this.voiceLockLiveBridge = null;
+		this.voiceLockLiveCue = null;
 		this.cleanupPendingControlToken();
 		const child = this.child;
 		const ownedPid = this.ownedPid;
@@ -3851,6 +6255,7 @@ export class ComputerHostManager {
 export function registerComputerHostIPC(options: {
 	ipcMain: Electron.IpcMain;
 	manager: ComputerHostManager;
+	openFolder?: (path: string) => Promise<string>;
 	isAuthorizedSender: (event: Electron.IpcMainInvokeEvent) => boolean;
 }): () => void {
 	const { ipcMain, manager, isAuthorizedSender } = options;
@@ -3870,7 +6275,13 @@ export function registerComputerHostIPC(options: {
 		COMPUTER_IPC_CHANNELS.shortcutSave,
 		COMPUTER_IPC_CHANNELS.permissionsGuide,
 		COMPUTER_IPC_CHANNELS.approveAndGuide,
+		COMPUTER_IPC_CHANNELS.blocklistGet,
+		COMPUTER_IPC_CHANNELS.blocklistAdd,
+		COMPUTER_IPC_CHANNELS.blocklistRemove,
+		COMPUTER_IPC_CHANNELS.blocklistReset,
+		COMPUTER_IPC_CHANNELS.blocklistFolder,
 		COMPUTER_IPC_CHANNELS.voiceToggle,
+		COMPUTER_IPC_CHANNELS.voiceSample,
 		COMPUTER_IPC_CHANNELS.hudShow,
 		COMPUTER_IPC_CHANNELS.hudHide,
 		COMPUTER_IPC_CHANNELS.hudDisplay,
@@ -3929,10 +6340,46 @@ export function registerComputerHostIPC(options: {
 		},
 	);
 	ipcMain.handle(
+		COMPUTER_IPC_CHANNELS.blocklistReset,
+		async (event, revision: string) => {
+			assertTrusted(event);
+			return manager.resetBlocklist(revision);
+		},
+	);
+	ipcMain.handle(COMPUTER_IPC_CHANNELS.blocklistFolder, async (event) => {
+		assertTrusted(event);
+		return manager.showBlocklistFolder(options.openFolder);
+	});
+	ipcMain.handle(COMPUTER_IPC_CHANNELS.blocklistGet, async (event) => {
+		assertTrusted(event);
+		return await manager.getBlocklist();
+	});
+	ipcMain.handle(
+		COMPUTER_IPC_CHANNELS.blocklistAdd,
+		async (event, appId: string) => {
+			assertTrusted(event);
+			return await manager.addBlockedApp(String(appId ?? ""));
+		},
+	);
+	ipcMain.handle(
+		COMPUTER_IPC_CHANNELS.blocklistRemove,
+		async (event, appId: string) => {
+			assertTrusted(event);
+			return await manager.removeBlockedApp(String(appId ?? ""));
+		},
+	);
+	ipcMain.handle(
 		COMPUTER_IPC_CHANNELS.voiceToggle,
 		async (event, req: ComputerVoiceToggleRequest) => {
 			assertTrusted(event);
 			return await manager.toggleVoice(req);
+		},
+	);
+	ipcMain.handle(
+		COMPUTER_IPC_CHANNELS.voiceSample,
+		async (event, req: ComputerVoiceSampleRequest) => {
+			assertTrusted(event);
+			return await manager.captureVoiceSample(req);
 		},
 	);
 	ipcMain.handle(

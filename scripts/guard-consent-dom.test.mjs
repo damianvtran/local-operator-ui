@@ -123,6 +123,12 @@ const bundle = await build({
 			import { createElement } from "react";
 			export { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 			export { GuardPromptEntries } from "./src/renderer/src/features/guard/guard-prompt-entries";
+			export { GuardRequestNotice } from "./src/renderer/src/features/guard/guard-request-notice";
+			export { guardKeys, isGuardNoticeCurrent } from "./src/renderer/src/features/guard/guard-hooks";
+			export { desktopKeys } from "./src/renderer/src/shared/api/local-operator/desktop-hooks";
+			export { useSettingsDialogStore } from "./src/renderer/src/features/settings/settings-dialog-store";
+			export { radientUserKeys, beginRadientAuthoritySignOut, beginRadientAuthorityTransition, settleRadientAuthority } from "./src/renderer/src/shared/hooks/radient-account-authority";
+			export { suppressBrowserView } from "./src/renderer/src/shared/browser-view-policy";
 			export { GuardSettingsView, GuardNonTeamCardView, guardRevokeBody, guardIndicatorText, guardViewerRole } from "./src/renderer/src/features/guard/guard-settings-view";
 			export { useGuardStatus, useGuardNonTeamCard, useGuardRevoke, useGuardWaitingCount } from "./src/renderer/src/features/guard/guard-hooks";
 			export { guardPromptView, guardShareRequest, guardWaitingViews, guardApplyRequest, guardSettingsRoute } from "./src/renderer/src/features/guard/guard-prompt-model";
@@ -174,6 +180,16 @@ const {
 	QueryClient,
 	QueryClientProvider,
 	GuardPromptEntries,
+	GuardRequestNotice,
+	guardKeys,
+	isGuardNoticeCurrent,
+	desktopKeys,
+	useSettingsDialogStore,
+	radientUserKeys,
+	beginRadientAuthoritySignOut,
+	beginRadientAuthorityTransition,
+	settleRadientAuthority,
+	suppressBrowserView,
 	GuardSettingsView,
 	guardRevokeBody,
 	guardIndicatorText,
@@ -388,6 +404,481 @@ async function press(key) {
 	await settle();
 }
 const GUARD_PLANE = { approvals: 1, guard: 1 };
+
+/* ------------------------------------------- passive Team request notice */
+const requestNotice = () => q('[data-testid="guard-request-notice"]');
+const waitingStatus = (over = {}) =>
+	status({
+		badge: "waiting",
+		orgs: [
+			org({
+				state: "waiting",
+				prompt: {
+					approval_id: ID,
+					collection_rev: 3,
+					reason: "new_org",
+					widening: false,
+					asked_scopes: ["decisions", "task_time"],
+					grant_scopes: ["decisions", "task_time"],
+				},
+				...over,
+			}),
+		],
+	});
+async function noticeHost(blocked = false) {
+	script = {
+		capabilities: caps(GUARD_PLANE),
+		"approvals.list": list(guardRow()),
+		"guard.status": ok(waitingStatus()),
+	};
+	await render(createElement(GuardRequestNotice, { blocked }));
+}
+async function identify(id) {
+	await act(async () => {
+		client.setQueryData(radientUserKeys.user(), { account: { id } });
+	});
+	await settle();
+}
+async function pollNotice(...rows) {
+	script["approvals.list"] = list(...rows);
+	await act(async () => {
+		await client.invalidateQueries({ queryKey: meshApprovalKeys.approvals });
+	});
+	await settle();
+}
+
+test("Guard notice waits for identity and onboarding, yields to overlays and leaves focus and the question intact on Later", async () => {
+	await noticeHost(true);
+	const draft = document.createElement("input");
+	document.body.append(draft);
+	draft.focus();
+	assert.equal(requestNotice(), null);
+	await identify("member-one");
+	assert.equal(requestNotice(), null);
+	await act(async () =>
+		root.render(
+			createElement(
+				QueryClientProvider,
+				{ client },
+				createElement(GuardRequestNotice, { blocked: false }),
+			),
+		),
+	);
+	await until(requestNotice, "pending Guard notice");
+	assert.equal(document.activeElement, draft);
+	assert.equal(requestNotice().querySelector("bdi").textContent, "Acme");
+	assert.ok(requestNotice().closest('[aria-live="polite"]'));
+	assert.equal(requestNotice().querySelectorAll("button").length, 2);
+	assert.equal(q('[role="dialog"]'), null);
+	let release;
+	await act(async () => {
+		release = suppressBrowserView("dialog:settings");
+	});
+	assert.equal(requestNotice(), null);
+	await act(async () => release());
+	await until(requestNotice, "resumed notice");
+	await click(requestNotice().querySelector("button"));
+	assert.equal(
+		document.activeElement,
+		draft,
+		"Later must not steal outside focus",
+	);
+	await pollNotice(guardRow());
+	assert.equal(requestNotice(), null);
+	assert.equal(useSettingsDialogStore.getState().open, false);
+	assert.equal(
+		guardWaitingViews(client.getQueryData(meshApprovalKeys.approvals)).length,
+		1,
+	);
+	assert.deepEqual(ops(), [
+		"capabilities",
+		"approvals.list",
+		"guard.status",
+		"approvals.list",
+	]);
+});
+
+const statusReads = () => ops().filter((op) => op === "guard.status").length;
+
+test("Guard notice starts a new confirmation when credentials change during the first read", async () => {
+	await noticeHost();
+	const first = HELD();
+	script["guard.status"] = () => first.promise;
+	await identify("member-one");
+	assert.equal(statusReads(), 1);
+	assert.equal(requestNotice(), null);
+	// A second, long-lived observer must not allow B to adopt A's pending read.
+	await mountNoticeReview();
+	script["guard.status"] = ok({ mode: "none", orgs: [], can_answer: false });
+	await act(async () => beginRadientAuthorityTransition(client));
+	await act(async () => settleRadientAuthority(client, 1, "member-two"));
+	await identify("member-two");
+	await act(async () => first.release(ok(waitingStatus())));
+	await settle();
+	assert.equal(
+		requestNotice()?.querySelector("bdi")?.textContent,
+		undefined,
+		"A's late confirmation is not B's",
+	);
+	assert.ok(statusReads() >= 2, "B must have its own confirmation");
+	assert.equal(q('[role="dialog"]'), null);
+});
+
+test("Guard notice confirms a replacement without waiting for the obsolete response", async () => {
+	await noticeHost();
+	const first = HELD();
+	script["guard.status"] = () => first.promise;
+	await identify("member-one");
+	assert.equal(statusReads(), 1);
+	const id = `${ID.slice(0, -1)}1`;
+	const replacement = guardRow(
+		{ approval_id: id },
+		{
+			approval_id: id,
+			tenant: "ten_beta",
+			org_display_name: "Beta",
+		},
+	);
+	script["guard.status"] = ok(
+		waitingStatus({
+			tenant: "ten_beta",
+			org: "Beta",
+			prompt: { ...waitingStatus().orgs[0].prompt, approval_id: id },
+		}),
+	);
+	await pollNotice(replacement);
+	assert.equal(statusReads(), 2);
+	await until(requestNotice, "replacement confirmation");
+	await act(async () => first.release(ok(waitingStatus())));
+	await settle();
+	assert.equal(requestNotice().querySelector("bdi").textContent, "Beta");
+	await click(requestNotice().querySelector('[aria-haspopup="dialog"]'));
+	try {
+		await mountNoticeReview();
+		assert.equal(q('[role="dialog"] bdi')?.textContent, "Beta");
+		assert.ok(
+			ops().every((op) =>
+				["capabilities", "approvals.list", "guard.status"].includes(op),
+			),
+		);
+	} finally {
+		await act(async () => useSettingsDialogStore.getState().closeSettings());
+	}
+});
+
+test("Guard notice recovers a failed confirmation on an unchanged successful approvals refresh only", async () => {
+	await noticeHost();
+	script["guard.status"] = { status: 503, body: { detail: "unavailable" } };
+	await identify("member-one");
+	assert.equal(requestNotice(), null);
+	assert.equal(statusReads(), 1);
+	script["guard.status"] = ok({ mode: "unavailable" });
+	await pollNotice(guardRow());
+	assert.equal(statusReads(), 2, "one attempt per successful approvals read");
+	assert.ok(!requestNotice());
+	script["guard.status"] = ok(waitingStatus());
+	await pollNotice(guardRow());
+	await until(requestNotice, "recovered confirmation");
+	await pollNotice(guardRow());
+	assert.equal(statusReads(), 3, "successful reads do not start a new poller");
+	await click(requestNotice().querySelector("button"));
+	await pollNotice(guardRow());
+	assert.ok(!requestNotice());
+	assert.equal(statusReads(), 3);
+});
+
+for (const fallback of [false, true]) {
+	test(`Guard notice keyboard Later restores ${fallback ? "the gear if the opener left" : "the prior work control"}`, async () => {
+		await noticeHost();
+		const draft = document.createElement("input");
+		const gear = document.createElement("button");
+		gear.dataset.tourTag = "nav-item-settings";
+		document.body.append(draft, gear);
+		draft.focus();
+		await identify("member-one");
+		await until(requestNotice, "confirmed request");
+		assert.equal(document.activeElement, draft);
+		const [later, review] = requestNotice().querySelectorAll("button");
+		review.focus();
+		later.focus();
+		if (fallback) draft.remove();
+		await click(later);
+		assert.equal(requestNotice(), null);
+		assert.ok(
+			document.activeElement === (fallback ? gear : draft),
+			`focus landed on ${document.activeElement?.tagName}`,
+		);
+		assert.deepEqual(ops(), ["capabilities", "approvals.list", "guard.status"]);
+	});
+}
+
+async function mountNoticeReview() {
+	// Mount on the same cache, after the lazy Settings boundary.
+	await act(async () =>
+		root.render(
+			createElement(
+				QueryClientProvider,
+				{ client },
+				createElement(GuardRequestNotice, { blocked: false }),
+				createElement("h3", { "data-guard-heading": "true", tabIndex: -1 }),
+				createElement(GuardPromptEntries),
+			),
+		),
+	);
+	await settle();
+}
+
+for (const change of ["credential epoch", "request digest"]) {
+	test(`Guard notice Review cannot transfer across a new ${change} with the same account and row id`, async () => {
+		await noticeHost();
+		await identify("member-one");
+		await until(requestNotice, "confirmed request");
+		await click(requestNotice().querySelector('[aria-haspopup="dialog"]'));
+		try {
+			if (change === "credential epoch") {
+				await act(async () => beginRadientAuthorityTransition(client));
+				await act(async () => settleRadientAuthority(client, 1, "member-one"));
+			} else {
+				await pollNotice(guardRow({}, {}, { request_digest: sha("e") }));
+			}
+			await mountNoticeReview();
+			assert.equal(useSettingsDialogStore.getState().panel, "account");
+			assert.ok(
+				!q('[role="dialog"]'),
+				"a new confirmation needs its own Review",
+			);
+			assert.equal(statusReads(), 2);
+		} finally {
+			await act(async () => useSettingsDialogStore.getState().closeSettings());
+		}
+	});
+}
+
+for (const features of [{ guard: 1 }, { approvals: 1 }, {}]) {
+	test(`Guard notice Review fails closed if capabilities change to ${JSON.stringify(features)} before Settings mounts`, async () => {
+		await noticeHost();
+		await identify("member-one");
+		await until(requestNotice, "confirmed request");
+		await click(requestNotice().querySelector('[aria-haspopup="dialog"]'));
+		try {
+			script.capabilities = caps(features);
+			await act(async () => {
+				await client.invalidateQueries({ queryKey: desktopKeys.capabilities });
+			});
+			await mountNoticeReview();
+			assert.equal(useSettingsDialogStore.getState().panel, "account");
+			assert.ok(
+				!q('[role="dialog"]'),
+				"withdrawn capability opened disclosure",
+			);
+			assert.deepEqual(ops(), [
+				"capabilities",
+				"approvals.list",
+				"guard.status",
+				"capabilities",
+			]);
+		} finally {
+			await act(async () => useSettingsDialogStore.getState().closeSettings());
+		}
+	});
+}
+
+async function reviewFromNotice(t) {
+	await noticeHost();
+	await identify("member-one");
+	await until(requestNotice, "confirmed request");
+	await click(requestNotice().querySelector('[aria-haspopup="dialog"]'));
+	t.after(() =>
+		act(async () => useSettingsDialogStore.getState().closeSettings()),
+	);
+	return useSettingsDialogStore.getState().request.guardReview.scope;
+}
+
+function assertReviewWithdrawn() {
+	assert.ok(!q('[role="dialog"]'), "stale disclosure is still mounted");
+	focusIs(q('[data-guard-heading="true"]'));
+	assert.ok(
+		ops().every((op) =>
+			["capabilities", "approvals.list", "guard.status"].includes(op),
+		),
+		`withdrawal must not answer: ${ops()}`,
+	);
+}
+
+async function refreshNoticeGates(features) {
+	script.capabilities = caps(features);
+	await act(async () => {
+		await client.invalidateQueries({ queryKey: desktopKeys.capabilities });
+	});
+}
+
+for (const [change, withdraw] of Object.entries({
+	account: async () => {
+		script["guard.status"] = ok({ mode: "none", orgs: [], can_answer: false });
+		await identify("member-two");
+		assert.equal(statusReads(), 2);
+	},
+	"credential epoch": () =>
+		act(async () => {
+			beginRadientAuthorityTransition(client);
+			settleRadientAuthority(client, 1, "member-one");
+		}),
+	"Guard capability": () => refreshNoticeGates({ approvals: 1 }),
+	"approvals capability": () => refreshNoticeGates({ guard: 1 }),
+	signability: () => pollNotice(guardRow({}, {}, { signable_here: false })),
+	"request digest": () =>
+		pollNotice(guardRow({}, {}, { request_digest: sha("e") })),
+	"disclosure digest": () =>
+		pollNotice(guardRow({}, {}, { disclosure_digest: sha("f") })),
+	"approval id": () => {
+		const approval_id = `${ID.slice(0, -1)}1`;
+		return pollNotice(guardRow({ approval_id }, { approval_id }));
+	},
+})) {
+	test(`Guard notice closes the mounted disclosure on changed ${change}`, async (t) => {
+		await reviewFromNotice(t);
+		await mountNoticeReview();
+		focusIs(q('[data-testid="guard-no"]'));
+		assert.ok(q('[data-testid="guard-yes"]:enabled'));
+		await withdraw();
+		await settle();
+		assertReviewWithdrawn();
+	});
+}
+
+test("Guard notice retires the mounted disclosure when the stale confirmation refetch denies it", async (t) => {
+	const key = [...guardKeys.status, await reviewFromNotice(t)];
+	// Age only the confirmation beyond Settings' 10 s stale time. Let mount
+	// start the real refetch while its previous successful result is visible.
+	client.setQueryData(key, client.getQueryData(key), {
+		updatedAt: Date.now() - 10_001,
+	});
+	const fresh = HELD();
+	script["guard.status"] = () => fresh.promise;
+	await mountNoticeReview();
+	assert.equal(statusReads(), 2);
+	focusIs(q('[data-testid="guard-no"]'));
+	const paused = waitingStatus({ state: "paused", prompt: null });
+	await act(async () => fresh.release(ok({ ...paused, can_answer: false })));
+	await settle();
+	assertReviewWithdrawn();
+	// Returning to an eligible state is not a second press on Review.
+	script["guard.status"] = ok(waitingStatus());
+	await act(async () => {
+		await client.invalidateQueries({ queryKey: key });
+	});
+	await settle();
+	assertReviewWithdrawn();
+});
+
+for (const action of ["guard-yes", "guard-no"]) {
+	test(`Guard notice blocks ${action} when the cache changes before React renders`, async (t) => {
+		let now = Date.now();
+		t.mock.method(Date, "now", () => now);
+		const scope = await reviewFromNotice(t);
+		await mountNoticeReview();
+		const button = q(`[data-testid="${action}"]:enabled`);
+		const [view] = guardWaitingViews(
+			client.getQueryData(meshApprovalKeys.approvals),
+		);
+		assert.ok(isGuardNoticeCurrent(client, scope, view));
+		now += 501; // Beyond the typed-ahead guard, so only the live check can stop this click.
+		const [key, withdrawn] =
+			action === "guard-yes"
+				? [
+						[...guardKeys.status, scope],
+						guardStatus({ ...waitingStatus(), can_answer: false }),
+					]
+				: [
+						meshApprovalKeys.approvals,
+						approvalRows([guardRow({}, {}, { signable_here: false })]),
+					];
+		const original = client.getQueryData(key);
+		await act(async () => {
+			client.setQueryData(key, withdrawn);
+			button.click();
+			// React sees the original data again; only the click saw the loss.
+			client.setQueryData(key, original);
+		});
+		await settle();
+		assertReviewWithdrawn();
+	});
+}
+
+test("Guard notice opens the Radient settings review without answering or repeating", async () => {
+	await noticeHost();
+	assert.equal(requestNotice(), null);
+	await identify("member-one");
+	await until(requestNotice, "local member request");
+	await click(requestNotice().querySelector('[aria-haspopup="dialog"]'));
+	const settings = useSettingsDialogStore.getState();
+	assert.equal(settings.open, true);
+	assert.equal(settings.panel, "account");
+	await mountNoticeReview();
+	await until(
+		() => q('[data-testid="guard-no"]'),
+		"explicitly opened disclosure",
+	);
+	focusIs(q('[data-testid="guard-no"]'));
+	await act(async () => settings.closeSettings());
+	await pollNotice(guardRow());
+	assert.equal(requestNotice(), null);
+	assert.deepEqual(ops(), [
+		"capabilities",
+		"approvals.list",
+		"guard.status",
+		"approvals.list",
+	]);
+});
+
+test("Guard notice rejects expired, opaque, non-local, settled and revoked requests; withdraws on identity loss", async () => {
+	await noticeHost();
+	await pollNotice(
+		guardRow({ state: "denied" }),
+		guardRow({}, { expires_at: 1 }),
+		guardRow({}, {}, { signable_here: false }),
+		guardRow({}, { approval_id: "different" }),
+		guardRow({}, { reason: "unknown" }),
+	);
+	await identify("member-one");
+	assert.equal(requestNotice(), null);
+	assert.ok(!ops().includes("guard.status"));
+	await pollNotice(guardRow());
+	await until(requestNotice, "confirmed pending request");
+	for (const next of [
+		waitingStatus({ state: "not_sharing" }),
+		waitingStatus({ state: "paused" }),
+		waitingStatus({ tenant: "other" }),
+		waitingStatus({ prompt: null }),
+		{ ...waitingStatus(), can_answer: false },
+		{ mode: "unavailable" },
+	]) {
+		script["guard.status"] = ok(next);
+		await act(async () => {
+			await client.invalidateQueries({ queryKey: guardKeys.status });
+		});
+		await settle();
+		assert.equal(requestNotice(), null);
+	}
+	script["guard.status"] = ok(waitingStatus());
+	await act(async () => {
+		await client.invalidateQueries({ queryKey: guardKeys.status });
+	});
+	await until(requestNotice, "restored eligible request");
+	await act(async () => beginRadientAuthorityTransition(client));
+	assert.equal(requestNotice(), null);
+	script["guard.status"] = ok(waitingStatus({ tenant: "other" }));
+	await act(async () => settleRadientAuthority(client, 1, "member-two"));
+	await identify("member-two");
+	assert.equal(
+		requestNotice(),
+		null,
+		"old approvals cannot speak for a new account",
+	);
+	await act(async () => beginRadientAuthoritySignOut(client));
+	await pollNotice(guardRow());
+	assert.equal(requestNotice(), null);
+});
 
 /* ------------------------------------------------------------ the model */
 

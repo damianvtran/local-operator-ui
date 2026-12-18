@@ -48,7 +48,7 @@ after(() => {
 	Reflect.deleteProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT");
 });
 
-function mount({ start = -3000, reducedMotion = false, count = 1 } = {}) {
+function mount({ start = 2200, reducedMotion = false, count = 1 } = {}) {
 	const dom = new JSDOM(
 		'<!doctype html><div id="root"></div><div id="scroller"></div>',
 		{ url: "http://localhost/", pretendToBeVisual: true },
@@ -65,7 +65,11 @@ function mount({ start = -3000, reducedMotion = false, count = 1 } = {}) {
 			configurable: true,
 			get: () => top,
 			set: (value) => {
-				top = Math.min(0, value);
+				const maxTop = Math.max(
+					0,
+					scroller.scrollHeight - scroller.clientHeight,
+				);
+				top = Math.max(0, Math.min(maxTop, value));
 				writes.push(top);
 			},
 		},
@@ -79,9 +83,25 @@ function mount({ start = -3000, reducedMotion = false, count = 1 } = {}) {
 		return id;
 	};
 	const caf = (id) => frames.delete(id);
+	const observed = new Map();
+	const content = () => scroller.querySelector("[data-lo-transcript-content]");
+	const mountContent = () => {
+		const column = window.document.createElement("div");
+		column.setAttribute("data-lo-transcript-content", "");
+		scroller.replaceChildren(window.document.createElement("output"), column);
+	};
+	if (count) mountContent();
 	window.ResizeObserver = class {
-		observe() {}
-		disconnect() {}
+		constructor(callback) {
+			this.callback = callback;
+		}
+		observe(node) {
+			observed.set(node, this.callback);
+		}
+		disconnect() {
+			for (const [node, callback] of observed)
+				if (callback === this.callback) observed.delete(node);
+		}
 	};
 	const originals = new Map();
 	const globals = {
@@ -130,6 +150,16 @@ function mount({ start = -3000, reducedMotion = false, count = 1 } = {}) {
 	return {
 		scroller,
 		writes,
+		content,
+		mountContent,
+		observed: (node) => observed.has(node),
+		resizeContent: (growth) => {
+			Object.defineProperty(scroller, "scrollHeight", {
+				configurable: true,
+				value: scroller.scrollHeight + growth,
+			});
+			act(() => observed.get(content())?.());
+		},
 		get top() {
 			return top;
 		},
@@ -143,11 +173,18 @@ function mount({ start = -3000, reducedMotion = false, count = 1 } = {}) {
 		append: ({ echo = false, growth = 400, resize = 0, anchored = 0 } = {}) => {
 			act(() => {
 				if (echo) handle.scrollToBottom("echo");
+				if (!content()) mountContent();
 				Object.defineProperties(scroller, {
-					scrollHeight: { value: scroller.scrollHeight + growth },
-					clientHeight: { value: scroller.clientHeight + resize },
+					scrollHeight: {
+						configurable: true,
+						value: scroller.scrollHeight + growth,
+					},
+					clientHeight: {
+						configurable: true,
+						value: scroller.clientHeight + resize,
+					},
 				});
-				top -= anchored;
+				top += anchored;
 				activity = {
 					count: activity.count + 1,
 					newestId: `message-${activity.count}`,
@@ -159,6 +196,7 @@ function mount({ start = -3000, reducedMotion = false, count = 1 } = {}) {
 		step,
 		switchConversation: (key) => {
 			contentKey = key;
+			mountContent();
 			render();
 		},
 		gesture: (type) =>
@@ -177,76 +215,157 @@ function mount({ start = -3000, reducedMotion = false, count = 1 } = {}) {
 	};
 }
 
+test("the chip tracks both disclosure edges without scroll or activity changes", async (t) => {
+	const h = mount({ start: 5200, count: 0 });
+	t.after(() => {
+		h.unmount();
+		h.close();
+	});
+	h.step();
+	// The transcript supplies its wrapper without a parent rerender.
+	await act(async () => h.mountContent());
+	assert.equal(h.observed(h.content()), true);
+	assert.equal(h.chip, false);
+	h.resizeContent(318);
+	h.step();
+	assert.equal(h.chip, true, "the expanded gap is reachable");
+	h.setTop(5191);
+	h.gesture("scroll");
+	h.step();
+	assert.equal(h.chip, true);
+	h.resizeContent(-318);
+	h.step();
+	assert.equal(h.chip, false, "9px off tail is inside the visibility band");
+	assert.equal(h.top, 5191);
+	assert.deepEqual(h.writes, [], "neither measurement moved the reader");
+});
+
+test("extent reads wait for the paging resize pass, respect a flight and retire on switch", (t) => {
+	const h = mount({ start: 5200 });
+	t.after(() => {
+		h.unmount();
+		h.close();
+	});
+	h.step();
+	h.resizeContent(79);
+	assert.equal(
+		h.chip,
+		false,
+		"no transient chip before the pager's resize callback",
+	);
+	h.setTop(5279);
+	h.step();
+	assert.equal(h.chip, false);
+	h.setTop(3000);
+	h.gesture("scroll");
+	h.step();
+	assert.equal(h.chip, true);
+	h.scrollToBottom();
+	h.resizeContent(50);
+	h.step();
+	assert.equal(h.chip, false, "a passing offset is not a departure");
+	const previous = h.content();
+	h.switchConversation("conversation-b");
+	assert.equal(h.observed(previous), false);
+	assert.equal(h.observed(h.content()), true);
+	h.setTop(5329);
+	h.step();
+	assert.equal(h.chip, false);
+	h.resizeContent(318);
+	h.step();
+	assert.equal(h.chip, true, "the new conversation owns the observation");
+});
+
 test("a pinned send holds the previous view before paint, then eases into the reserved room", (t) => {
-	const h = mount({ start: 0 });
+	const h = mount({ start: 5200 });
 	t.after(() => {
 		h.unmount();
 		h.close();
 	});
 	h.append({ echo: true });
-	assert.equal(h.top, -400, "the echo commit did not jump to the new tail");
+	assert.equal(
+		h.top,
+		5200,
+		"the echo commit did not jump to the new tail (5600)",
+	);
 	assert.equal(h.chip, false);
-	// A compact chat acquiring its history slot can cause a transient
-	// native correction before the reserve's ResizeObserver runs.
-	h.setTop(-356);
+	// A transient native shift before the first frame is overwritten by the echo origin.
+	h.setTop(5244);
 	h.step();
-	assert.equal(h.top, -400, "the first frame starts where the reader was");
+	assert.equal(h.top, 5200, "the first frame starts where the reader was");
 	h.step();
-	assert.ok(h.top > -400 && h.top < 0);
+	assert.ok(h.top > 5200 && h.top < 5600);
 	const mid = h.top;
 	h.append({ echo: true, growth: 120 });
 	assert.equal(
 		h.top,
-		mid - 120,
-		"a second send departs from the current frame",
+		mid,
+		"a second send departs from the current frame toward the grown tail (5720)",
 	);
-	for (let i = 0; i < 60 && h.top !== 0; i++) {
+	for (let i = 0; i < 60 && h.top !== 5720; i++) {
 		const previous = h.top;
 		h.step();
 		assert.ok(h.top >= previous, "one uninterrupted descent");
 		assert.equal(h.chip, false);
 	}
-	assert.equal(h.top, 0);
+	assert.equal(h.top, 5720);
 });
 
-test("a scrolled-back send counts native anchoring and composer resize only once", (t) => {
-	const h = mount({ start: -520 });
+test("a scrolled-back send keeps its pre-send origin across anchoring and composer resize", (t) => {
+	const h = mount({ start: 4680 });
 	t.after(() => {
 		h.unmount();
 		h.close();
 	});
 	h.append({ echo: true, growth: 400, resize: 80, anchored: 175 });
-	assert.equal(h.top, -840);
+	assert.equal(h.top, 4680);
 	assert.equal(h.chip, false);
 	// The textarea may finish shrinking in a nested commit before takeoff.
-	Object.defineProperty(h.scroller, "clientHeight", { value: 900 });
+	Object.defineProperty(h.scroller, "clientHeight", {
+		configurable: true,
+		value: 900,
+	});
 	h.step();
-	assert.equal(h.top, -820);
+	assert.equal(h.top, 4680);
 	h.step();
-	assert.ok(h.top > -820 && h.top < 0);
+	assert.ok(h.top > 4680 && h.top < 5500);
 	h.gesture("wheel");
-	h.setTop(-600);
+	h.setTop(4600);
 	h.append();
 	h.step();
-	assert.equal(h.top, -600, "a later arrival cannot restart a cancelled send");
+	assert.equal(h.top, 4600, "a later arrival cannot restart a cancelled send");
 	assert.equal(h.chip, true);
 });
 
-for (const options of [{ reducedMotion: true }, { count: 0 }]) {
-	test(`no send flight with ${JSON.stringify(options)}`, (t) => {
-		const h = mount({ start: 0, ...options });
-		t.after(() => {
-			h.unmount();
-			h.close();
-		});
-		h.append({ echo: true });
-		h.append();
-		h.step();
-		h.step();
-		assert.equal(h.top, 0);
-		assert.deepEqual(h.writes, []);
+test("no animated send flight with reducedMotion (snaps directly to new tail)", (t) => {
+	const h = mount({ start: 5200, reducedMotion: true });
+	t.after(() => {
+		h.unmount();
+		h.close();
 	});
-}
+	h.append({ echo: true });
+	assert.equal(h.top, 5600);
+	assert.deepEqual(h.writes, [5600]);
+	h.append();
+	h.step();
+	h.step();
+	assert.equal(h.top, 5600);
+	assert.deepEqual(h.writes, [5600]);
+});
+
+test("no send flight when count === 0 (opening message)", (t) => {
+	const h = mount({ start: 5200, count: 0 });
+	t.after(() => {
+		h.unmount();
+		h.close();
+	});
+	h.append({ echo: true });
+	h.append();
+	h.step();
+	h.step();
+	assert.equal(h.top, 5200);
+	assert.deepEqual(h.writes, []);
+});
 
 test("the chip retires at takeoff, stays down mid-flight, and the flight lands", () => {
 	const h = mount();
@@ -256,10 +375,10 @@ test("the chip retires at takeoff, stays down mid-flight, and the flight lands",
 		assert.equal(h.chip, false, "retired in the same tick as the request");
 		h.step();
 		h.step();
-		assert.ok(h.top > -3000 && h.top < 0, "mid-flight");
+		assert.ok(h.top > 2200 && h.top < 5200, "mid-flight");
 		assert.equal(h.chip, false, "not re-read from a passing offset");
-		for (let i = 0; i < 60 && h.top !== 0; i++) h.step();
-		assert.equal(h.top, 0);
+		for (let i = 0; i < 60 && h.top !== 5200; i++) h.step();
+		assert.equal(h.top, 5200);
 		assert.equal(h.chip, false);
 	} finally {
 		h.unmount();
@@ -274,9 +393,9 @@ test("a gesture cancels the flight and the chip is re-read from the real offset"
 		h.step();
 		h.step();
 		h.gesture("wheel");
-		h.setTop(-2500); // where the reader's own wheel took them
+		h.setTop(2700); // where the reader's own wheel took them
 		h.step();
-		assert.equal(h.top, -2500, "the flight never writes again");
+		assert.equal(h.top, 2700, "the flight never writes again");
 		assert.equal(h.chip, true, "the chip is back for a reader left away");
 	} finally {
 		h.unmount();

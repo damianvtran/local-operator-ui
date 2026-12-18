@@ -39,9 +39,11 @@
  *   tells the renderer the playback was cancelled.
  */
 
-import type {
-	QwenByokMessage,
-	VoiceProviderStatus,
+import {
+	type QwenByokMessage,
+	type VoiceProviderStatus,
+	type VoiceRefusalCode,
+	isVoiceRefusalCode,
 } from "../../shared/desktop-contract";
 import type { SpeechProvider } from "../../shared/desktop-control-contract";
 import type { PlayMessage } from "../../voice-page/channels";
@@ -115,6 +117,8 @@ export interface ByokPagePort {
 	play(message: PlayMessage): void;
 	stop(): void;
 	setMuted(muted: boolean): void;
+	/** The person's output level, a whole percent (0 to 100). */
+	setVolume(percent: number): void;
 	prepareMicrophone(options?: MicrophonePreflight): Promise<QwenMicAccess>;
 }
 
@@ -173,10 +177,11 @@ type Reply = {
 };
 
 /** A refusal's declared word, or "failed" for anything undeclared. */
-function codeOf(response: DesktopMediaResponse): string {
-	return response.kind === "error"
-		? (response.voiceCode ?? "failed")
-		: "failed";
+function codeOf(response: DesktopMediaResponse): VoiceRefusalCode | "failed" {
+	if (response.kind !== "error") return "failed";
+	if (response.voiceCode !== undefined) return response.voiceCode;
+	const refusalCode = response.refusal?.code;
+	return isVoiceRefusalCode(refusalCode) ? refusalCode : "failed";
 }
 
 /**
@@ -406,6 +411,13 @@ export class ByokVoice implements ByokVoicePort {
 				reply.started = true;
 				this.event("realtime.playback.started");
 			}
+			// Which part is playing, for the reading highlight; the renderer holds
+			// the words, main sends only the index.
+			this.send({
+				kind: "segment_start",
+				sessionId: reply.sessionId,
+				index: value.index,
+			});
 			reply.waiting.get(value.index)?.();
 			reply.waiting.delete(value.index);
 			return;

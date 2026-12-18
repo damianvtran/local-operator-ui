@@ -14,7 +14,15 @@ import { Tooltip } from "@shared/components/ui/tooltip";
 import { isolateLtr, t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
-import { LogOut, Search, UserPlus, UserRoundX, X } from "lucide-react";
+import { openConsolePage } from "@shared/utils/radient-account-copy";
+import {
+	ExternalLink,
+	LogOut,
+	Search,
+	UserPlus,
+	UserRoundX,
+	X,
+} from "lucide-react";
 import {
 	type ReactNode,
 	useCallback,
@@ -34,6 +42,12 @@ import type {
  * row's action.
  */
 import { actionRowVisibility } from "../chat/canonical/message-actions";
+import {
+	crossingChannelConsoleUrl,
+	isExternalConversation,
+	partitionMembersByOrganization,
+	resolveCrossTenantMember,
+} from "./team-bridge-crossing-model";
 import {
 	MEMBER_PANEL_SEARCH_THRESHOLD,
 	type TeamBridgeMemberPanelRow,
@@ -100,35 +114,40 @@ export type TeamBridgeMembersPanelProps = {
 
 const GROUP_HEADING = "px-5 pt-3 pb-1 text-meta text-ink-dim";
 
-/** The rows' avatar: the directory row is the photo's only source. */
+/** The rows' avatar: directory photo first, else cross-tenant wire avatar/endpoint fallback. */
 function MemberAvatar({
 	row,
 	people,
+	conversationTenantId,
 }: {
 	row: TeamBridgeMemberPanelRow;
 	people: readonly TeamBridgeDirectoryMember[];
+	conversationTenantId?: string;
 }) {
 	const { member } = row;
-	/* A participant missing from the directory (a departed account, a roster
-	   still loading) gets a minimal synthetic row with no `avatar_url`, so the
-	   plate falls back to the initial / Bot glyph, never a broken image. */
-	const person = people.find(
-		(entry) => entry.account_id === member.account_id,
-	) ?? {
+	const resolved = resolveCrossTenantMember(
+		member,
+		people,
+		conversationTenantId,
+	);
+	/* A participant missing from both directory and wire avatar gets a minimal
+	   synthetic row with no `avatar_url`, so the plate falls back to initial / Bot. */
+	const person = resolved ?? {
 		account_id: member.account_id,
 		display_label: row.label,
 		role: "member",
 		bridge_enabled: false,
 		bridge_state: "none" as const,
 	};
-	const endpoint = (member as { endpoint_id?: unknown }).endpoint_id;
+	const endpoint =
+		typeof member.endpoint_id === "string" ? member.endpoint_id : undefined;
 	return (
 		<TeamBridgeAvatar
 			member={person}
 			kind={member.kind}
 			/* The plate asks `useIdentityAvatar` for the DPR-appropriate variant of
 			   this CSS size, so a 28px row on a 2x panel reads the sharper file. */
-			endpointId={typeof endpoint === "string" ? endpoint : undefined}
+			endpointId={endpoint}
 			label={row.label}
 			size={28}
 			/* No radius here: the plate is `rounded-full` since #1668 (§ 5's avatar
@@ -204,10 +223,19 @@ export function TeamBridgeMembersPanel({
 	const shownRows = searchable
 		? rows.filter(({ label }) => matchesMemberQuery(label, query))
 		: rows;
+	const external = isExternalConversation(conversation);
+	const partitioned = useMemo(
+		() => partitionMembersByOrganization(shownRows, conversation),
+		[shownRows, conversation],
+	);
 	const { people: humans, agents } = groupByKind(
-		shownRows,
+		external ? partitioned.own : shownRows,
 		(row) => row.member.kind,
 	);
+	const ownOrgLabel =
+		conversation.connected_tenants?.find(
+			(tenant) => tenant.is_self || tenant.tenant_id === conversation.tenant_id,
+		)?.tenant_name || t("ui.teamBridgeCrossing.members.own_org");
 	const groups = [
 		{
 			key: "people",
@@ -221,6 +249,8 @@ export function TeamBridgeMembersPanel({
 		},
 		// A heading over nothing reads as a load failure, so an empty group is dropped.
 	].filter((group) => group.rows.length > 0);
+	const hasAnyVisibleRows =
+		groups.length > 0 || partitioned.externalGroups.length > 0;
 	const note = memberPanelNote(conversation);
 
 	const [confirm, setConfirm] = useState<{
@@ -373,128 +403,232 @@ export function TeamBridgeMembersPanel({
 			)}
 			{/* The scroll area spans the panel's full width and the rows carry the
 			    horizontal padding, so the scrollbar sits in the gutter and never
-			    narrows the measure when it appears. */}
+			    narrows the measure when it appears. Connected organizations sit inside
+			    the scrollport so up to 10 connected orgs never starve member rows. */}
 			<ScrollArea className="min-h-0 flex-1">
 				<div className="pb-4">
-					{groups.length === 0 ? (
+					{external && (conversation.connected_tenants?.length ?? 0) > 0 && (
+						<div
+							data-crossing-members-orgs=""
+							className="border-b border-hairline px-5 pb-3 pt-1"
+						>
+							<div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 pb-1">
+								<h3 className="text-meta font-semibold text-ink-dim">
+									{t("ui.teamBridgeCrossing.members.connected_orgs")}
+								</h3>
+								{conversation.can_administer && (
+									<Button
+										type="button"
+										size="sm"
+										variant="ghost"
+										className="-me-2 h-6 px-2 text-meta-sm"
+										onClick={() =>
+											openConsolePage(
+												crossingChannelConsoleUrl(
+													conversation.id,
+													conversation.tenant_id,
+												),
+											)
+										}
+									>
+										{t("ui.teamBridgeCrossing.console.manage_short")}
+										<ExternalLink size={11} aria-hidden="true" />
+									</Button>
+								)}
+							</div>
+							<ul className="flex flex-col gap-1">
+								{(conversation.connected_tenants ?? []).map((tenant) => {
+									const isSelf =
+										tenant.is_self ||
+										tenant.tenant_id === conversation.tenant_id;
+									const tenantInactive = tenant.status !== "active";
+									return (
+										<li
+											key={tenant.tenant_id}
+											className="flex items-center justify-between gap-2 text-body-sm text-ink"
+										>
+											<span className="flex min-w-0 items-center gap-1.5">
+												<span className="truncate">
+													{tenant.tenant_name || tenant.tenant_id}
+												</span>
+												{isSelf && (
+													<Badge variant="neutral">
+														{t("ui.teamBridgeCrossing.badge.you")}
+													</Badge>
+												)}
+											</span>
+											<span className="shrink-0 text-meta-sm text-ink-dim">
+												{tenantInactive
+													? t("ui.teamBridgeCrossing.badge.inactive")
+													: t("ui.teamBridgeCrossing.badge.active")}
+											</span>
+										</li>
+									);
+								})}
+							</ul>
+						</div>
+					)}
+					{!hasAnyVisibleRows ? (
 						<p className="px-5 py-3 text-body-sm text-ink-dim">
 							{t("ui.teamBridge.members.current_no_matches")}
 						</p>
 					) : (
-						groups.map((group) => (
-							<section key={group.key} aria-label={group.heading}>
-								<h3 className={GROUP_HEADING}>{group.heading}</h3>
-								<ul>
-									{group.rows.map((row) => {
-										const action = onAction ? row.action : null;
-										const presentation = action
-											? actionPresentation(action, row.label)
-											: null;
-										const armed = confirm?.row.key === row.key;
-										return (
-											<li
-												key={row.key}
-												/* `group` scopes the action's reveal to this row;
-												   hover is a colour step only, nothing moves.
-												   THE STEP IS UP FROM THIS GROUND (design review round 1,
-												   D2: fill vs ground >= ~1.05:1 in light). The aside is
-												   `surface` since #1668, so the step is `elevated` - the
-												   same hover the thread pane's compact rows make on the same
-												   ground. `elevated` on `surface` measures min 1.062:1 across
-												   all 59 palettes (cyberpunk; light min mintLight 1.065:1),
-												   where `row-hover` on `surface` dips to 1.045:1 (rosePine).
-												   Coupled to the aside's `bg-surface`: change them together. */
-												className={cn(
-													"group flex min-h-10 items-center gap-2.5 px-5 py-1.5 hover:bg-elevated",
-												)}
-											>
-												<MemberAvatar row={row} people={people} />
-												<p className="min-w-0 flex-1 truncate text-body-sm text-ink">
-													{row.label}
-													{row.self && (
-														<span className="text-ink-dim">
-															{" "}
-															{t("ui.teamBridge.members.you")}
-														</span>
+						<>
+							{external && groups.length > 0 && (
+								<p className="px-5 pt-3 text-meta font-semibold text-ink-muted">
+									{ownOrgLabel}
+								</p>
+							)}
+							{groups.map((group) => (
+								<section key={group.key} aria-label={group.heading}>
+									<h3 className={GROUP_HEADING}>{group.heading}</h3>
+									<ul>
+										{group.rows.map((row) => {
+											const action = onAction ? row.action : null;
+											const presentation = action
+												? actionPresentation(action, row.label)
+												: null;
+											const armed = confirm?.row.key === row.key;
+											return (
+												<li
+													key={row.key}
+													className={cn(
+														"group flex min-h-10 items-center gap-2.5 px-5 py-1.5 hover:bg-elevated",
 													)}
-													{/* OWNER IS A ROLE, NOT A STATE (design review round 1, D4):
-													    quiet text after the name, the way "(you)" reads, so the
-													    end column's chips are only the states that want action. */}
-													{row.member.role === "owner" && (
-														<span className="text-ink-dim">
-															{" · "}
-															{t("ui.teamBridge.members.role.owner")}
-														</span>
-													)}
-												</p>
-												{row.member.kind === "agent" &&
-													agentIdentityChip?.(row)}
-												{row.state === "invited" && (
-													<Badge variant="neutral" className="shrink-0">
-														{t("ui.teamBridge.members.state.invited_short")}
-													</Badge>
-												)}
-												{row.state === "pending_approval" && (
-													<Badge variant="neutral" className="shrink-0">
-														{t(
-															"ui.teamBridge.members_panel.state.pending_approval",
+												>
+													<MemberAvatar
+														row={row}
+														people={people}
+														conversationTenantId={conversation.tenant_id}
+													/>
+													<p className="min-w-0 flex-1 truncate text-body-sm text-ink">
+														{row.label}
+														{row.self && (
+															<span className="text-ink-dim">
+																{" "}
+																{t("ui.teamBridge.members.you")}
+															</span>
 														)}
-													</Badge>
-												)}
-												{/* ONE ACTION SLOT ON EVERY ROW, filled or not, so the role and
-												    state chips share one end edge down the list instead of
-												    stepping in wherever a hidden action reserves its width. */}
-												<span className="flex size-7 shrink-0 items-center justify-center">
-													{action && presentation && (
-														<span
-															className={cn(
-																"shrink-0",
-																actionRowVisibility(armed),
-															)}
-														>
-															<Tooltip
-																content={presentation.tooltip}
-																suppressed={quietTooltip === row.key}
-																discardWhileSuppressed
-															>
-																<Button
-																	ref={(node) => {
-																		if (node)
-																			actionButtons.current.set(row.key, node);
-																		else actionButtons.current.delete(row.key);
-																	}}
-																	type="button"
-																	size="icon-sm"
-																	variant="ghost"
-																	disabled={pending}
-																	aria-label={presentation.name}
-																	aria-haspopup="dialog"
-																	onPointerEnter={() => {
-																		if (quietTooltip === row.key)
-																			setQuietTooltip(null);
-																	}}
-																	onBlur={() => {
-																		if (quietTooltip === row.key)
-																			setQuietTooltip(null);
-																	}}
-																	onClick={() => {
-																		returnTo.current = row.key;
-																		setFailed(false);
-																		setConfirm({ row, action });
-																	}}
-																>
-																	{presentation.icon}
-																</Button>
-															</Tooltip>
-														</span>
+														{row.member.role === "owner" && (
+															<span className="text-ink-dim">
+																{" · "}
+																{t("ui.teamBridge.members.role.owner")}
+															</span>
+														)}
+													</p>
+													{row.member.kind === "agent" &&
+														agentIdentityChip?.(row)}
+													{row.state === "invited" && (
+														<Badge variant="neutral" className="shrink-0">
+															{t("ui.teamBridge.members.state.invited_short")}
+														</Badge>
 													)}
-												</span>
-											</li>
-										);
-									})}
-								</ul>
-							</section>
-						))
+													{row.state === "pending_approval" && (
+														<Badge variant="neutral" className="shrink-0">
+															{t(
+																"ui.teamBridge.members_panel.state.pending_approval",
+															)}
+														</Badge>
+													)}
+													<span className="flex size-7 shrink-0 items-center justify-center">
+														{action && presentation && (
+															<span
+																className={cn(
+																	"shrink-0",
+																	actionRowVisibility(armed),
+																)}
+															>
+																<Tooltip
+																	content={presentation.tooltip}
+																	suppressed={quietTooltip === row.key}
+																	discardWhileSuppressed
+																>
+																	<Button
+																		ref={(node) => {
+																			if (node)
+																				actionButtons.current.set(
+																					row.key,
+																					node,
+																				);
+																			else
+																				actionButtons.current.delete(row.key);
+																		}}
+																		type="button"
+																		size="icon-sm"
+																		variant="ghost"
+																		disabled={pending}
+																		aria-label={presentation.name}
+																		aria-haspopup="dialog"
+																		onPointerEnter={() => {
+																			if (quietTooltip === row.key)
+																				setQuietTooltip(null);
+																		}}
+																		onBlur={() => {
+																			if (quietTooltip === row.key)
+																				setQuietTooltip(null);
+																		}}
+																		onClick={() => {
+																			returnTo.current = row.key;
+																			setFailed(false);
+																			setConfirm({ row, action });
+																		}}
+																	>
+																		{presentation.icon}
+																	</Button>
+																</Tooltip>
+															</span>
+														)}
+													</span>
+												</li>
+											);
+										})}
+									</ul>
+								</section>
+							))}
+							{external && partitioned.externalGroups.length > 0 && (
+								<div
+									data-crossing-external-members=""
+									className="mt-3 border-t border-hairline pt-2"
+								>
+									<p className="px-5 pt-1 text-meta font-semibold text-ink-muted">
+										{t("ui.teamBridgeCrossing.members.external_heading")}
+									</p>
+									{partitioned.externalGroups.map((extGroup) => (
+										<section
+											key={extGroup.tenantId}
+											aria-label={extGroup.tenantName}
+											data-crossing-external-org={extGroup.tenantId}
+										>
+											<h3 className={GROUP_HEADING}>{extGroup.tenantName}</h3>
+											<ul>
+												{extGroup.rows.map((row) => (
+													<li
+														key={`${extGroup.tenantId}:${row.key}`}
+														className="flex min-h-10 items-center gap-2.5 px-5 py-1.5"
+													>
+														<MemberAvatar
+															row={row}
+															people={people}
+															conversationTenantId={conversation.tenant_id}
+														/>
+														<p className="min-w-0 flex-1 truncate text-body-sm text-ink">
+															{row.label}
+														</p>
+														{row.member.kind === "agent" &&
+															agentIdentityChip?.(row)}
+													</li>
+												))}
+											</ul>
+											<p className="px-5 pb-2 text-meta-sm text-ink-dim">
+												{t("ui.teamBridgeCrossing.members.managed_by", {
+													org: extGroup.tenantName,
+												})}
+											</p>
+										</section>
+									))}
+								</div>
+							)}
+						</>
 					)}
 				</div>
 			</ScrollArea>

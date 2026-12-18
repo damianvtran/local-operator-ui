@@ -1,61 +1,25 @@
 /**
- * The rail's reader-side cue: the checkpoint the reader is LOOKING AT, and the
- * record ids the store holds (design round 1, D2 + U1).
+ * One reading position for the rail, whether or not the DOM is windowed.
+ * Use the user turn that owns the middle of the readable viewport: a prompt
+ * peeking in at the bottom shouldn't take over a long answer, nor should a
+ * sliver of the old answer above a new prompt keep its dot lit.
  *
- * Derived from the transcript's own store and layout because that is where the
- * two meet: `loadedIds` is the record ids this store holds (everything else in
- * the manifest wears the light "unloaded" arm), and `activeId` is the last
- * loaded checkpoint whose row has crossed the reading line - the scroller's top
- * edge PLUS the top-fade depth, because the jump lands a target at exactly that
- * inset (design round 1's D1 correction: a line at `top + 1` fails a landing at
- * `top + INSET` and lights the tick BEFORE the target) - with the two ENDS OF
- * THE SCROLLER resolved by their own arms, because the line rule alone cannot
- * light them (see the ends note below). The position
- * read is viewport-based (rects, not scrollTop) so it holds under either scroll
- * direction, and it is rAF-throttled: a scroll frame asks the DOM for the
- * loaded checkpoints' tops (bounded by the mounted window, not by the
- * manifest) and sets state only when the answer CHANGES.
- *
- * THE ENDS, NOT ONLY THE LINE (operator report, 2026-09-29). Measured live with
- * `--scoped-case rail-cue-probe`: at the BOTTOM the last loaded checkpoint's row
- * sits INSIDE the final viewport whenever the tail after it is shorter than one,
- * so it has never crossed the top edge and every tick within the last screenful
- * of content is unreachable for the cue - on the 6-turn fixture the active mark
- * was the SECOND checkpoint (`qn0002`) while the rail's last tick (`qn0006`) sat
- * four marks away; on the 402-mark fixture it was `u0196` against a last tick of
- * `n0200`. The operator's read - "off by a screen" - is exact: the arm is off by
- * up to one viewport. So a read that finds the scroller AT an end resolves to
- * that end's checkpoint: bottom -> the LAST loaded checkpoint with a mounted
- * row, top -> the FIRST. The ends are read per read (leading and settle), so a
- * view pinned at the bottom keeps the arm across appends and prepends.
- *
- * THE SCROLLER'S OWN ENDS ARITHMETIC. The transcript's scroller rests at its
- * BOTTOM at `scrollTop === 0`, with its span above held NEGATIVE (the app's own
- * inverted layout - `scrollTop` runs [-max, 0]), so "at the bottom" is
- * `|scrollTop| <= EPS` and "at the top" is `|scrollTop + max| <= EPS`. EPS
- * tolerates a fractional scrollTop sitting a fraction short of the arithmetic
- * end; it is 2px, the fraction measured in the probe (top read back exactly
- * -max; bottom exactly 0).
- *
- * THE SETTLE RE-READ (UX round 1, N1). A gesture that ends while the walk's
- * pages are still landing leaves the leading read - one animation frame behind
- * the last scroll event - looking at a transient: measured live, one -1600 px
- * wheel left the cue null for the whole rest window while a fresh read of the
- * SAME settled state found `u0188` (the read was timed wrong, not answered
- * wrong). The listener therefore arms a trailing read a settle window after
- * the LAST event as well, so a gesture that ends on such a transient still
- * lands on one active mark; the leading read stays - it is what keeps the cue
- * tracking live DURING the gesture.
- *
- * WHY IT IS ITS OWN MODULE: this contract is stated in time (when a read runs
- * relative to the event stream), and a claim about timing can only be pinned
- * where the clock is controllable - `scripts/use-active-checkpoint.test.mjs`
- * drives this hook under fake timers and jsdom, which the wiring inlined in a
- * component this size could not offer.
+ * The transcript scrolls normally (0 at the top, positive toward the tail).
+ * Move the reading point toward the corresponding edge over the first/last
+ * half-screen, so short turns there get a turn too. Pin the ends exactly;
+ * an explicit jump identifies its target even when several jumps would all
+ * clamp at the same scrollTop.
  */
 
 import { TRANSCRIPT_TOP_FADE_PX } from "@shared/lib/transcript-fade";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import type { RefObject } from "react";
 import type { Checkpoint } from "../../../../../shared/desktop-contract";
 
@@ -71,16 +35,91 @@ import type { Checkpoint } from "../../../../../shared/desktop-contract";
  */
 export const ACTIVE_CUE_SETTLE_MS = 160;
 
-/**
- * How close to an END of the scroller counts as AT that end.
- *
- * The transcript's scroller rests at its bottom at `scrollTop === 0` with its
- * span above held negative, so a fractional scrollTop can sit a fraction short
- * of the arithmetic end; 2px covers the fraction measured in the probe rather
- * than letting rounding decide which tick is lit. See the ends note in the
- * module header.
- */
+/** Allow the same fractional rounding at a turn boundary as at a scroll end. */
 export const ACTIVE_CUE_EDGE_EPSILON_PX = 2;
+
+/**
+ * In the interior, both sides contribute half a viewport. On a short page
+ * the two ramps meet at half the available travel rather than overlapping.
+ * There is no jump from the middle to the last prompt on the final pixel.
+ */
+function readingOffset(
+	height: number,
+	scrollTop: number,
+	span: number,
+): number {
+	const reach = Math.min(height, span) / 2;
+	const inset = Math.min(TRANSCRIPT_TOP_FADE_PX, height / 2);
+	const progress =
+		(Math.min(reach, scrollTop) + Math.max(0, reach - (span - scrollTop))) /
+		(2 * reach);
+	return inset + (height - 2 * inset) * progress;
+}
+
+interface Landing {
+	id: string;
+	tail: string;
+	scrollTop: number;
+	offset: number;
+}
+
+/**
+ * A jump deliberately puts the reader away from the usual midpoint. Ease the
+ * reading point back over the same half-screen of travel as an end (or the
+ * remaining scroll range if shorter). Interpolate in document coordinates,
+ * not time: scrolling up must not cross a *later* prompt, even if several fit
+ * between the clicked prompt and the middle of the screen.
+ */
+function fromLanding(
+	landing: Landing,
+	line: number,
+	scrollTop: number,
+	height: number,
+	span: number,
+): number {
+	const delta = scrollTop - landing.scrollTop;
+	const origin = landing.offset - delta;
+	const remaining = delta > 0 ? span - landing.scrollTop : landing.scrollTop;
+	const fraction = Math.abs(delta) / Math.min(height / 2, remaining);
+	const travel = (line - origin) * fraction;
+	return origin + (delta > 0 ? Math.max(0, travel) : Math.min(0, travel));
+}
+
+/** Slots are in normal flow, but there can be spacers between pinned islands. */
+function entryAt(
+	region: HTMLElement,
+	line: number,
+	top: number,
+): HTMLElement | null {
+	const entries = region.querySelectorAll<HTMLElement>("[data-lo-entry-key]");
+	let lo = 0;
+	let hi = entries.length;
+	while (lo < hi) {
+		const mid = (lo + hi) >>> 1;
+		if (entries[mid].getBoundingClientRect().bottom <= line) lo = mid + 1;
+		else hi = mid;
+	}
+	// The start header and the reserved space below a short last answer
+	// belong to their adjacent entry. A spacer or a distant pinned island
+	// during a window swap, on the other hand, is not a reading position.
+	const entry = entries[lo];
+	if (!entry) {
+		const last = entries[lo - 1];
+		if (
+			!last ||
+			last.nextElementSibling?.hasAttribute("data-lo-transcript-spacer")
+		)
+			return null;
+		return last.getBoundingClientRect().bottom > top ? last : null;
+	}
+	const start = entry.getBoundingClientRect().top;
+	if (start <= line) return entry;
+	return lo === 0 &&
+		start < top + region.clientHeight &&
+		!entry.previousElementSibling?.hasAttribute("data-lo-transcript-spacer")
+		? entry
+		: null;
+}
 
 /** The one field the cue needs from a transcript row. */
 export interface ActiveCueRow {
@@ -136,162 +175,180 @@ export const useActiveCheckpoint = (
 		() => new Set(rows.map((row) => row.record.id)),
 		[loadedIdSignature, checkpoints],
 	);
-	const loadedCheckpoints = useMemo(
-		() =>
-			checkpoints.filter((checkpoint) =>
-				loadedCheckpointIds.has(checkpoint.id),
-			),
-		[checkpoints, loadedCheckpointIds],
-	);
 	const modelRows = useRef(rows);
 	modelRows.current = rows;
-	const syncActiveCheckpoint = useCallback(() => {
-		const region = regionRef.current;
-		if (region === null) return;
-		if (loadedCheckpoints.length === 0) {
-			setActiveCheckpointId((previous) =>
-				previous === null ? previous : null,
-			);
-			return;
+	// The rail can jump to every loaded record, but the reader sees only a
+	// suffix. Descriptors cover that suffix in order, even outside overscan.
+	// Key the read on its first record, not the per-token descriptor map.
+	const head = virtualModel?.current?.entryIds.values().next().value?.[0];
+	const readingCheckpoints = useMemo(() => {
+		const loaded = checkpoints.filter((checkpoint) =>
+			loadedCheckpointIds.has(checkpoint.id),
+		);
+		if (head === undefined || head === loaded[0]?.id) return loaded;
+		const order =
+			virtualModel?.current?.order ??
+			new Map(modelRows.current.map((row, i) => [row.record.id, i]));
+		const start = order.get(head);
+		if (start === undefined) return loaded;
+		// Keep the owner of a leading answer, even when its prompt is hidden.
+		// Nothing before that turn can own the header or first slot's padding.
+		for (let i = loaded.length - 1; i > 0; i -= 1) {
+			const position = order.get(loaded[i].id);
+			if (position !== undefined && position <= start) return loaded.slice(i);
 		}
-		dbgActiveCueScans.count += 1;
-		const span = region.scrollHeight - region.clientHeight;
-		const atBottom = Math.abs(region.scrollTop) <= ACTIVE_CUE_EDGE_EPSILON_PX;
-		const atTop =
-			Math.abs(region.scrollTop + span) <= ACTIVE_CUE_EDGE_EPSILON_PX;
-		const virtual = virtualModel?.current;
-		const slotElements = virtual?.slotElements;
-		const findCheckpointElement = (id: string): Element | null => {
-			const slotEl = slotElements?.get(id);
-			if (slotEl?.isConnected) {
-				if (slotEl.getAttribute("data-record-id") === id) return slotEl;
-				const inner = slotEl.querySelector(
-					`[data-record-id="${CSS.escape(id)}"]`,
-				);
-				if (inner !== null) return inner;
+		return loaded;
+	}, [checkpoints, loadedCheckpointIds, head, virtualModel]);
+	const current = useRef<string | null>(null);
+	const landing = useRef<Landing | null>(null);
+	const syncActiveCheckpoint = useCallback(
+		(jump?: HTMLElement) => {
+			const region = regionRef.current;
+			if (region === null) return;
+			const publish = (id: string | null) => {
+				if (id === current.current) return;
+				current.current = id;
+				setActiveCheckpointId(id);
+			};
+			if (readingCheckpoints.length === 0) {
+				landing.current = null;
+				publish(null);
+				return;
 			}
-			return region.querySelector(`[data-record-id="${CSS.escape(id)}"]`);
-		};
-		let best: string | null = null;
-		if (!virtual?.enabled) {
-			// Check scroll ends before scanning every checkpoint's bounding rect:
-			// at the bottom (the common live/idle state) or top we only need the
-			// extreme mounted checkpoint and zero `getBoundingClientRect` calls.
-			if (atBottom) {
-				for (let i = loadedCheckpoints.length - 1; i >= 0; i -= 1) {
-					const id = loadedCheckpoints[i].id;
-					if (findCheckpointElement(id) !== null) {
-						best = id;
-						break;
-					}
-				}
-			} else if (atTop) {
-				for (let i = 0; i < loadedCheckpoints.length; i += 1) {
-					const id = loadedCheckpoints[i].id;
-					if (findCheckpointElement(id) !== null) {
-						best = id;
-						break;
-					}
-				}
-			} else {
-				const top = region.getBoundingClientRect().top;
-				const readingLine = top + TRANSCRIPT_TOP_FADE_PX + 1;
-				let bestTop = Number.NEGATIVE_INFINITY;
-				for (const checkpoint of loadedCheckpoints) {
-					const element = findCheckpointElement(checkpoint.id);
-					if (element === null) continue;
-					const elementTop = element.getBoundingClientRect().top;
-					if (elementTop <= readingLine && elementTop > bestTop) {
-						bestTop = elementTop;
-						best = checkpoint.id;
-					}
+			dbgActiveCueScans.count += 1;
+			const { scrollTop, clientHeight } = region;
+			const first = readingCheckpoints[0].id;
+			const last = readingCheckpoints[readingCheckpoints.length - 1].id;
+			const isReadable = (id: string) =>
+				readingCheckpoints.some((user) => user.id === id);
+			if (clientHeight === 0) {
+				// A first send is unambiguous before layout. A hidden pane with
+				// several turns can keep its selection, but not a jump's geometry.
+				landing.current = null;
+				if (readingCheckpoints.length === 1) return publish(first);
+				const previous = current.current;
+				return publish(previous && isReadable(previous) ? previous : null);
+			}
+			const span = Math.max(0, region.scrollHeight - clientHeight);
+			const epsilon = ACTIVE_CUE_EDGE_EPSILON_PX;
+			if (jump) {
+				const id = jump.dataset.recordId;
+				landing.current = null;
+				if (id && isReadable(id)) {
+					const top = region.getBoundingClientRect().top + region.clientTop;
+					const rect = jump.getBoundingClientRect();
+					// Use the centre of the visible part, including tall prompts.
+					const offset =
+						(Math.max(0, rect.top - top) +
+							Math.min(clientHeight, rect.bottom - top)) /
+						2;
+					landing.current = { id, tail: last, scrollTop, offset };
 				}
 			}
-		} else {
-			// The user checkpoint may be several screens outside overscan. Use
-			// the first intersecting record's predecessor in FULL model order;
-			// never infer 'unloaded' or pin every checkpoint from DOM absence.
-			const ordered =
-				virtual.order ??
-				new Map(modelRows.current.map((row, index) => [row.record.id, index]));
-			if (atBottom || atTop) {
-				let first: string | null = null;
-				let last: string | null = null;
-				let firstIndex = Number.POSITIVE_INFINITY;
-				let lastIndex = -1;
-				for (const checkpoint of loadedCheckpoints) {
-					const index = ordered.get(checkpoint.id);
-					if (index === undefined) continue;
-					if (index < firstIndex) {
-						first = checkpoint.id;
-						firstIndex = index;
-					}
-					if (index > lastIndex) {
-						last = checkpoint.id;
-						lastIndex = index;
-					}
-				}
-				best = atBottom ? last : first;
-			} else {
-				const top = region.getBoundingClientRect().top;
-				const readingLine = top + TRANSCRIPT_TOP_FADE_PX + 1;
-				const entryNodes = region.querySelectorAll<HTMLElement>(
-					"[data-lo-entry-key]",
-				);
-				let firstIntersecting: HTMLElement | null = null;
-				if (entryNodes.length > 8) {
-					// Mounted entry slots are vertically monotonic inside the normal-flow
-					// column; binary search avoids O(M) layout reads mid-scroll.
-					let lo = 0;
-					let hi = entryNodes.length;
-					while (lo < hi) {
-						const mid = (lo + hi) >>> 1;
-						if (entryNodes[mid].getBoundingClientRect().bottom <= readingLine) {
-							lo = mid + 1;
-						} else {
-							hi = mid;
-						}
-					}
-					if (lo < entryNodes.length) firstIntersecting = entryNodes[lo];
-				} else {
-					for (const entry of entryNodes) {
-						if (entry.getBoundingClientRect().bottom > readingLine) {
-							firstIntersecting = entry;
-							break;
-						}
-					}
-				}
-				let readingIndex = -1;
-				if (firstIntersecting !== null) {
-					let intersecting: HTMLElement | undefined;
-					for (const element of firstIntersecting.querySelectorAll<HTMLElement>(
+			const target = landing.current;
+			if (target) {
+				const moved = Math.abs(scrollTop - target.scrollTop);
+				if (
+					(target.tail !== last && span - scrollTop <= epsilon) ||
+					!isReadable(target.id)
+				)
+					landing.current = null;
+				else if (moved <= epsilon) return publish(target.id);
+				else if (
+					moved >= clientHeight / 2 ||
+					span - scrollTop <= epsilon ||
+					scrollTop <= epsilon
+				)
+					landing.current = null;
+			}
+			// A screen that fits is the live tail. No row rect reads at either end.
+			if (span - scrollTop <= epsilon) return publish(last);
+			if (scrollTop <= epsilon) return publish(first);
+
+			const top = region.getBoundingClientRect().top + region.clientTop;
+			const offset = readingOffset(clientHeight, scrollTop, span);
+			const line =
+				top +
+				(landing.current
+					? fromLanding(landing.current, offset, scrollTop, clientHeight, span)
+					: offset);
+			// Only the incumbent wins ties. A fractional correction either side of
+			// a boundary cannot oscillate the dot, but a real crossing is live.
+			const crossed = (id: string, y: number) =>
+				y <= line + (id === current.current ? epsilon : -epsilon);
+			const virtual = virtualModel?.current;
+			let best: string | null = null;
+			if (virtual?.enabled) {
+				const entry = entryAt(region, line + epsilon, top);
+				if (entry) {
+					// A slot starts at its padding, not its message. Inside that gap
+					// the preceding turn still owns the line. For a collapsed slot
+					// without individual rows use its first model record instead.
+					const ordered =
+						virtual.order ??
+						new Map(modelRows.current.map((row, i) => [row.record.id, i]));
+					const firstId = virtual.entryIds.get(
+						entry.dataset.loEntryKey ?? "",
+					)?.[0];
+					let index = firstId === undefined ? undefined : ordered.get(firstId);
+					for (const record of entry.querySelectorAll<HTMLElement>(
 						"[data-record-id]",
 					)) {
-						if (element.getBoundingClientRect().bottom > readingLine) {
-							intersecting = element;
+						const id = record.dataset.recordId;
+						if (!id) continue;
+						const position = ordered.get(id);
+						if (position === undefined) continue;
+						if (!crossed(id, record.getBoundingClientRect().top)) {
+							index = position - 1;
 							break;
 						}
+						index = position;
 					}
-					const id =
-						intersecting?.dataset.recordId ??
-						virtual.entryIds.get(
-							firstIntersecting.dataset.loEntryKey ?? "",
-						)?.[0];
-					readingIndex = id ? (ordered.get(id) ?? -1) : -1;
+					if (index !== undefined) {
+						// Resolve in the full model: the user owning an answer can be
+						// many screens outside the mounted window.
+						let predecessor = -1;
+						for (const checkpoint of readingCheckpoints) {
+							const position = ordered.get(checkpoint.id);
+							if (
+								position !== undefined &&
+								position <= index &&
+								position > predecessor
+							) {
+								best = checkpoint.id;
+								predecessor = position;
+							}
+						}
+						best ??= first;
+					}
 				}
-				let predecessorIndex = -1;
-				for (const checkpoint of loadedCheckpoints) {
-					const index = ordered.get(checkpoint.id);
-					if (index === undefined) continue;
-					if (index <= readingIndex && index > predecessorIndex) {
-						best = checkpoint.id;
-						predecessorIndex = index;
+			} else {
+				// The navigation list is chronological. Stop at the newest crossed
+				// user, without measuring the rest of the transcript behind it.
+				for (let i = readingCheckpoints.length - 1; i >= 0; i -= 1) {
+					const { id } = readingCheckpoints[i];
+					const slot = virtual?.slotElements?.get(id);
+					const selector = `[data-record-id="${CSS.escape(id)}"]`;
+					const element =
+						(slot?.isConnected && slot.querySelector(selector)) ||
+						region.querySelector(selector);
+					if (!element) continue;
+					if (crossed(id, element.getBoundingClientRect().top)) {
+						best = id;
+						break;
 					}
+					// No prompt crossed yet: the head may itself be an answer
+					// whose user has no element in this window.
+					best = first;
 				}
 			}
-		}
-		setActiveCheckpointId((previous) => (previous === best ? previous : best));
-	}, [regionRef, loadedCheckpoints, virtualModel]);
+			// A window swap may temporarily expose only spacers; do not publish a
+			// blank frame or carry an outgoing session's mark into a different list.
+			const previous = current.current;
+			publish(best ?? (previous && isReadable(previous) ? previous : first));
+		},
+		[regionRef, readingCheckpoints, virtualModel],
+	);
 	/*
 	 * The scroll listener reads the scan through a ref (UI perf audit A2): the
 	 * listener must be attached ONCE per region, but the scan it calls changes
@@ -306,7 +363,7 @@ export const useActiveCheckpoint = (
 	syncRef.current = syncActiveCheckpoint;
 	/*
 	 * The listener, attached once per region. Its rAF leading read and its 160ms
-	 * trailing read are unchanged (the header's N1 measurement); only the
+	 * trailing read are unchanged (the N1 measurement); only the
 	 * attachment cadence moved.
 	 */
 	useEffect(() => {
@@ -323,7 +380,7 @@ export const useActiveCheckpoint = (
 			}
 			/*
 			 * The trailing read: re-armed by every event, so it fires once the
-			 * stream goes idle. See the header's N1 note for the measurement.
+			 * stream goes idle. See ACTIVE_CUE_SETTLE_MS for the measurement.
 			 */
 			window.clearTimeout(settle);
 			settle = window.setTimeout(() => {
@@ -332,22 +389,34 @@ export const useActiveCheckpoint = (
 			}, ACTIVE_CUE_SETTLE_MS);
 		};
 		region.addEventListener("scroll", onScroll, { passive: true });
+		// The jump owns its actual landing, including a clamped or unchanged
+		// scrollTop. Resume normal reading by distance, never by timeout.
+		const onJump = (event: Event) =>
+			syncRef.current((event as CustomEvent<HTMLElement>).detail);
+		region.addEventListener("lo:transcript-jump", onJump);
 		const onLayout = () => syncRef.current();
 		region.addEventListener("lo:transcript-layout", onLayout);
+		// The composer can resize the scrollport without scrolling or changing
+		// any rows. Observe the port, not every streamed token in its content.
+		const resize =
+			typeof ResizeObserver === "undefined"
+				? null
+				: new ResizeObserver(onLayout);
+		resize?.observe(region);
 		return () => {
+			resize?.disconnect();
 			region.removeEventListener("scroll", onScroll);
 			region.removeEventListener("lo:transcript-layout", onLayout);
+			region.removeEventListener("lo:transcript-jump", onJump);
 			if (frame !== 0) window.cancelAnimationFrame(frame);
 			window.clearTimeout(settle);
 		};
 	}, [regionRef]);
 	/*
-	 * The LOAD's own read, kept separate from the listener because it has a
-	 * different clock: a page that lands without a scroll must still re-read (the
-	 * loaded set is this effect's dependency), and it is now the only thing that
-	 * re-runs per loaded-set change — the mount read rides on it too.
+	 * A page load or a wider presented window can land without a scroll.
+	 * Re-read on either change without reattaching the listener.
 	 */
-	useEffect(() => {
+	useLayoutEffect(() => {
 		syncActiveCheckpoint();
 	}, [syncActiveCheckpoint]);
 	return { activeId: activeCheckpointId, loadedIds: loadedCheckpointIds };

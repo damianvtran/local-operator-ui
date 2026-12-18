@@ -135,6 +135,8 @@ export const agentMessagesStatusSchema = z
 		status: z
 			.object({
 				tenants: z.array(tenantSchema),
+				/* Team Bridge Crossing flag from agent-server GET /status; optional & fail-soft. */
+				crossing_enabled: z.boolean().optional().catch(undefined),
 			})
 			.passthrough()
 			.nullable(),
@@ -179,6 +181,8 @@ export const agentMessagesStatusSchema = z
 			.catch(null),
 		delivery_hold: agentMessagesDeliveryHoldSchema,
 		default_on: agentMessagesDefaultOnSchema,
+		/* Team Bridge Crossing top-level flag mirror; optional & backwards-compatible. */
+		crossing_enabled: z.boolean().optional().catch(undefined),
 	})
 	.passthrough();
 export type AgentMessagesStatus = z.infer<typeof agentMessagesStatusSchema>;

@@ -292,7 +292,7 @@ async fn coordinate_mapping_golden_vectors_ax_diff_lease_and_batch_partial_recei
         (HEADER_SESSION_KEY, session_key.as_str()),
         (HEADER_INSTANCE_ID, instance_id.as_str()),
     ];
-    let target = json!({"app_id": "com.example.editor", "window_id": "w1"});
+    let target = json!({"app_id": "com.example.editor", "window_id": "win-1"});
 
     // Acquire input lease for session s1
     let acquire = envelope(
@@ -686,7 +686,7 @@ async fn direct_ui_shortcuts_events_ack_restart_checkpoint_and_return_diff() {
     assert_eq!(backend.direct_acks.lock().unwrap().len(), 1);
 
     // 4. Optional target cross-check + return_diff on /act and /batch + lease acquire resets interruption.
-    let target = json!({"app_id": "com.example.editor", "window_id": "w1"});
+    let target = json!({"app_id": "com.example.editor", "window_id": "win-1"});
     backend.physical_interrupted.store(true, Ordering::SeqCst);
     let acquire = envelope(
         "agent_tool",
@@ -1171,6 +1171,791 @@ async fn unsupported_cursor_backend_omits_cursor_capability_and_reports_honest_s
     assert_eq!(resp["result"]["supported"], false);
     assert_eq!(resp["result"]["visible"], false);
     assert_eq!(resp["result"]["mode"], "click");
+
+    running.shutdown();
+}
+
+#[tokio::test]
+async fn live_user_blocklist_hot_reload_and_corrupt_policy_fail_closed() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let policy_path = dir.path().join("computer-use-policy.json");
+
+    let backend = Arc::new(MockBackend::new());
+    let session_key = generate_hex_key().unwrap();
+    let control_key = generate_hex_key().unwrap();
+    let instance_id = "inst-policy-blocklist".to_string();
+
+    let running = start_loopback_server(
+        ServerConfig {
+            instance_id: instance_id.clone(),
+            session_key: session_key.clone(),
+            control_key,
+            app_version: "0.1.0".to_string(),
+            config_dir: Some(dir.path().to_path_buf()),
+        },
+        backend,
+    )
+    .await
+    .unwrap();
+    let port = running.addr.port();
+
+    let headers = [
+        (HEADER_SESSION_KEY, session_key.as_str()),
+        (HEADER_INSTANCE_ID, instance_id.as_str()),
+    ];
+
+    let observe_notes = envelope(
+        "agent_tool",
+        "s1",
+        None,
+        json!({"target": {"app_id": "com.example.notes"}, "mode": "ax"}),
+    );
+
+    // 1. Missing policy file => blanket allow for ordinary app.
+    let (status, resp) = send_http(port, Method::POST, "/observe", &headers, Some(&observe_notes)).await;
+    assert_eq!(status, StatusCode::OK, "unexpected response: {resp}");
+
+    // 2. Write blocked_apps => immediately enforced on live server without restart.
+    std::fs::write(
+        &policy_path,
+        r#"{"version": 2, "blocked_apps": ["com.example.notes"]}"#,
+    )
+    .unwrap();
+    let (status, resp) = send_http(port, Method::POST, "/observe", &headers, Some(&observe_notes)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(resp["error"]["code"], "policy_denied");
+
+    // 3. Remove from blocked_apps => immediately allowed again.
+    std::fs::write(&policy_path, r#"{"version": 2, "blocked_apps": []}"#).unwrap();
+    let (status, resp) = send_http(port, Method::POST, "/observe", &headers, Some(&observe_notes)).await;
+    assert_eq!(status, StatusCode::OK, "unexpected response: {resp}");
+
+    // 4. Corrupt JSON => fails closed with 403 policy_denied.
+    std::fs::write(&policy_path, "{broken").unwrap();
+    let (status, resp) = send_http(port, Method::POST, "/observe", &headers, Some(&observe_notes)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(resp["error"]["code"], "policy_denied");
+
+    running.shutdown();
+}
+
+/// POST one `agent_tool` envelope and return `(status, body)`.
+async fn agent_call(
+    port: u16,
+    headers: &[(&str, &str)],
+    path: &str,
+    lease_id: Option<&str>,
+    params: Value,
+) -> (StatusCode, Value) {
+    let body = envelope("agent_tool", "s1", lease_id, params);
+    send_http(port, Method::POST, path, headers, Some(&body)).await
+}
+
+#[tokio::test]
+async fn background_lease_is_window_worker_and_semantics_bound_over_http() {
+    let backend = Arc::new(MockBackend::new());
+    let session = generate_hex_key().unwrap();
+    let running = start_loopback_server(
+        ServerConfig {
+            instance_id: "semantic-test".into(),
+            session_key: session.clone(),
+            control_key: generate_hex_key().unwrap(),
+            app_version: "test".into(),
+            config_dir: None,
+        },
+        backend.clone(),
+    )
+    .await
+    .unwrap();
+    let port = running.addr.port();
+    let headers = [
+        (HEADER_SESSION_KEY, session.as_str()),
+        (HEADER_INSTANCE_ID, "semantic-test"),
+        ("X-Lop-Cursor-Scope", "desktop"),
+        ("X-Lop-Cursor-Intent", "U2F2ZQ=="),
+    ];
+    let call = async |path: &str, worker: Option<&str>, lease: Option<&str>, params: Value| {
+        let mut request: Value = serde_json::from_str(&envelope("agent_tool", "s1", lease, params)).unwrap();
+        request["worker_id"] = json!(worker);
+        send_http(port, Method::POST, path, &headers, Some(&request.to_string())).await
+    };
+    let worker = Some("w1");
+    let target = json!({"app_id":"com.example.editor", "window_id":"win-1"});
+    let acquire = json!({"operation":"acquire", "mode":"background", "target":target});
+    // Non-supporting backends (Linux) cannot convert this into an input lease.
+    let (status, reply) = call("/lease", worker, None, acquire.clone()).await;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{reply}");
+    assert_eq!(reply["error"]["code"], "capability_unsupported");
+    assert_eq!(backend.lease_acquire_resets.load(Ordering::SeqCst), 0);
+    backend.background_supported.store(true, Ordering::SeqCst);
+    for (bad, expected) in [
+        (json!({"app_id":"com.example.editor"}), StatusCode::BAD_REQUEST),
+        (json!({"app_id":"com.example.editor", "window_id":"win-2"}), StatusCode::NOT_FOUND),
+        (json!({"app_id":"1password.exe", "window_id":"win-1"}), StatusCode::FORBIDDEN),
+    ] {
+        let mut request = acquire.clone();
+        request["target"] = bad;
+        let (status, reply) = call("/lease", worker, None, request).await;
+        assert_eq!(status, expected, "{reply}");
+    }
+    let observe = json!({"mode":"ax", "target":target});
+    let (_, wrong) = call(
+        "/observe",
+        worker,
+        None,
+        json!({"mode":"ax", "target":{
+        "app_id":"com.example.notes", "window_id":"win-2"}}),
+    )
+    .await;
+    let wrong_id = wrong["result"]["observation_id"].as_str().unwrap();
+    let (status, reply) = call("/lease", worker, None, acquire.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    let id = Some(reply["result"]["lease_id"].as_str().unwrap());
+    let (_, renewed) = call("/lease", worker, id, json!({"operation":"renew"})).await;
+    for lease in [&reply["result"]["lease"], &renewed["result"]["lease"]] {
+        assert_eq!(lease["lease_id"].as_str(), id);
+        assert_eq!(lease["session_id"], "s1");
+        assert_eq!(lease["worker_id"], "w1");
+        assert_eq!(lease["mode"], "background");
+        assert_eq!(lease["target"], target);
+        assert!(lease.get("background_pid").is_none() && lease.get("desktop_cursor").is_none());
+    }
+    for other in [None, Some("w2"), worker] {
+        let mut input = acquire.clone();
+        input["mode"] = json!("input");
+        assert!(!call("/lease", other, None, input).await.0.is_success());
+        for operation in ["focus", "launch"] {
+            let params = json!({"operation":operation, "target":target});
+            assert!(!call("/apps", other, None, params.clone()).await.0.is_success());
+            assert!(!call("/apps", other, id, params).await.0.is_success());
+        }
+        if other != worker {
+            for op in ["renew", "release"] {
+                assert!(!call("/lease", other, id, json!({"operation":op})).await.0.is_success());
+            }
+        }
+    }
+    let mut nodes = backend.ax_nodes.lock().unwrap().clone();
+    let mut edit = nodes[1].clone();
+    edit.stable_key = "edit".into();
+    edit.name = "Document title".into();
+    edit.role = "AXTextField".into();
+    edit.actions = vec!["set_value".into()];
+    nodes.push(edit);
+    backend.set_ax_nodes(nodes);
+    let (status, observed) = call("/observe", worker, id, observe).await;
+    assert_eq!(status, StatusCode::OK, "{observed}");
+    let obs = observed["result"]["observation_id"].as_str().unwrap();
+    let action = json!({"kind":"ax_action", "observation_id":obs, "ref":"e2", "ax_op":"press"});
+    let act = json!({"action":action});
+    assert!(!call("/act", None, id, act.clone()).await.0.is_success());
+    for unsafe_action in [
+        json!({"kind":"type", "text":"not sent", "observation_id":obs}),
+        json!({"kind":"key", "keys":["enter"], "observation_id":obs}),
+        json!({"kind":"click", "x":1, "y":1, "frame_id":"other", "observation_id":obs}),
+        json!({"kind":"ax_action", "ref":"e2", "ax_op":"focus", "observation_id":obs}),
+        json!({"kind":"ax_action", "ref":"e3", "ax_op":"set_value", "value":"not sent", "observation_id":obs}),
+        json!({"kind":"ax_action", "ref":"e2", "ax_op":"press", "observation_id":wrong_id}),
+    ] {
+        let (status, reply) = call("/batch", worker, id, json!({"actions":[action, unsafe_action]})).await;
+        assert!(!status.is_success(), "{reply}");
+        assert_eq!(reply["error"]["details"]["completed"], 0);
+        assert!(!call("/act", worker, id, json!({"action":unsafe_action})).await.0.is_success());
+    }
+    assert!(backend.executed_actions().is_empty());
+    assert_eq!(backend.focus_changes.load(Ordering::SeqCst), 0);
+    let (status, reply) = call("/act", worker, id, act.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    let cue = running.state.cursor.snapshot();
+    let anchor = cue.anchor.unwrap();
+    assert!(!anchor.desktop, "the header never promotes a background cue");
+    assert_eq!((anchor.window_id.as_str(), anchor.pid), ("win-1", 4242));
+    assert_eq!(cue.mode, CursorMode::Click);
+    assert_eq!(cue.label.as_deref(), Some("Save"));
+    assert!(cue.x.is_some() && cue.y.is_some());
+    let (status, reply) = call("/batch", worker, id, json!({"actions":[
+        {"kind":"wait", "observation_id":obs, "duration_ms":0},
+        {"kind":"ax_action", "observation_id":obs, "ref":"e4", "ax_op":"set_value", "value":"private content"}
+    ]})).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(reply["result"]["completed"], 2);
+    assert_eq!(running.state.cursor.snapshot().mode, CursorMode::Typing);
+    assert_eq!(running.state.cursor.snapshot().label.as_deref(), Some("Save"));
+    // A stable runtime ID does not imply stable screen geometry. Dispatch
+    // can move or remove the button without undoing the successful press.
+    *backend.after_semantic.lock().unwrap() = Some(|backend| {
+        backend.ax_nodes.lock().unwrap()[1].bounds.as_mut().unwrap().x += 100.;
+    });
+    assert_eq!(call("/act", worker, id, act.clone()).await.0, StatusCode::OK);
+    let moved = running.state.cursor.snapshot();
+    assert_eq!((moved.mode, moved.x, moved.y), (CursorMode::Click, Some(156.), Some(32.)));
+    *backend.after_semantic.lock().unwrap() = Some(|backend| {
+        backend.ax_nodes.lock().unwrap()[1].bounds = None;
+    });
+    assert_eq!(call("/act", worker, id, act.clone()).await.0, StatusCode::OK);
+    assert_eq!(running.state.cursor.snapshot().mode, CursorMode::Hidden);
+    // A wait returning after the owner changed cannot claim a match or
+    // trigger a follow-up read on the replacement process.
+    *backend.after_semantic.lock().unwrap() = Some(|backend| {
+        backend.set_apps(vec![MockBackend::app("com.example.editor", "Sample Editor", 5000, "win-1")]);
+    });
+    let wait = json!({"kind":"wait_until", "observation_id":obs, "until":"window_title", "timeout_ms":450});
+    let before = backend.target_calls.load(Ordering::SeqCst);
+    let (status, result) = call("/act", worker, id, json!({"action":wait, "return_diff":true})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{result}");
+    assert_eq!(result["error"]["code"], "target_mismatch");
+    assert_eq!(backend.target_calls.load(Ordering::SeqCst), before + 1);
+    assert_eq!(running.state.cursor.snapshot().mode, CursorMode::Hidden);
+    assert_eq!(call("/act", worker, id, act.clone()).await.1["error"]["code"], "target_mismatch");
+    backend.physical_interrupted.store(true, Ordering::SeqCst);
+    for _ in 0..2 {
+        assert_eq!(call("/act", worker, id, act.clone()).await.1["error"]["code"], "user_interrupted");
+    }
+    assert_eq!(backend.executed_actions().len(), 5);
+    assert_eq!(running.state.cursor.snapshot().mode, CursorMode::Hidden);
+    running.shutdown();
+}
+
+async fn pending_action(path: &str, mode: &str, loss: &str) {
+    let backend = Arc::new(MockBackend::new());
+    backend.background_supported.store(true, Ordering::SeqCst);
+    let session = generate_hex_key().unwrap();
+    let running = start_loopback_server(
+        ServerConfig {
+            instance_id: "pending".into(),
+            session_key: session.clone(),
+            control_key: generate_hex_key().unwrap(),
+            app_version: "test".into(),
+            config_dir: None,
+        },
+        backend.clone(),
+    )
+    .await
+    .unwrap();
+    let port = running.addr.port();
+    let headers = [
+        (HEADER_SESSION_KEY, session.as_str()),
+        (HEADER_INSTANCE_ID, "pending"),
+        ("X-Lop-Cursor-Scope", "desktop"),
+    ];
+    let target = json!({"app_id":"com.example.editor", "window_id":"win-1"});
+    let ttl = if loss == "expire" { 1 } else { 30 };
+    let acquire = json!({"operation":"acquire", "mode":mode, "target":target, "ttl_s":ttl});
+    let (_, lease) = agent_call(port, &headers, "/lease", None, acquire.clone()).await;
+    let id = Some(lease["result"]["lease_id"].as_str().unwrap());
+    let observe = json!({"mode":"ax", "target":target});
+    let (_, observed) = agent_call(port, &headers, "/observe", id, observe.clone()).await;
+    let obs = observed["result"]["observation_id"].as_str().unwrap();
+    let press = json!({"kind":"ax_action", "observation_id":obs, "ref":"e2", "ax_op":"press"});
+    let wait = matches!(loss, "expire" | "wait_pid" | "replace");
+    let action = if wait {
+        json!({"kind":"wait", "observation_id":obs, "duration_ms":if loss == "expire" { 60000 } else { 450 }})
+    } else {
+        press.clone()
+    };
+    let mut params = json!({"settle":"idle", "return_diff":true});
+    if path == "/act" {
+        params["action"] = action;
+    } else {
+        params["actions"] = if wait { json!([press, action]) } else { json!([action]) };
+    }
+    // Synchronize on dispatch, not a guessed delay. Mutate the synthetic
+    // environment while the actual HTTP request is waiting or settling.
+    let pending = agent_call(port, &headers, path, id, params);
+    tokio::pin!(pending);
+    let expected = if wait { CursorMode::Thinking } else { CursorMode::Click };
+    tokio::select! {
+        result = &mut pending => panic!("action completed before {expected:?}: {result:?}"),
+        _ = async {
+            while running.state.cursor.snapshot().mode != expected {
+                tokio::task::yield_now().await;
+            }
+        } => {}
+    }
+    assert_eq!(running.state.cursor.snapshot().anchor.unwrap().desktop, mode == "input");
+    match loss {
+        "pid" | "wait_pid" => {
+            backend.set_apps(vec![MockBackend::app("com.example.editor", "Sample Editor", 5252, "win-1")]);
+            backend.ax_nodes.lock().unwrap()[1].name = "Replacement-PID-5252".into();
+        }
+        "during_read" => {
+            *backend.after_observe.lock().unwrap() = Some(|backend| {
+                backend.set_apps(vec![MockBackend::app("com.example.editor", "Sample Editor", 5252, "win-1")]);
+                backend.ax_nodes.lock().unwrap()[1].name = "Replacement-PID-5252".into();
+            });
+        }
+        "human" => {
+            backend.physical_interrupted.store(true, Ordering::SeqCst);
+            let (status, reply) = agent_call(port, &headers, "/status", None, json!({})).await;
+            assert_eq!(status, StatusCode::OK, "{reply}");
+        }
+        "release" | "replace" => {
+            let release = json!({"operation":"release"});
+            assert_eq!(agent_call(port, &headers, "/lease", id, release).await.0, StatusCode::OK);
+            if loss == "replace" {
+                let (_, next) = agent_call(port, &headers, "/lease", None, acquire).await;
+                let new_id = Some(next["result"]["lease_id"].as_str().unwrap());
+                let (_, result) = agent_call(port, &headers, "/act", new_id, json!({"action":press})).await;
+                assert_eq!(result["ok"], true, "{result}");
+            }
+        }
+        "expire" | "none" => {}
+        _ => unreachable!(),
+    }
+    let before = backend.target_calls.load(Ordering::SeqCst);
+    let (status, reply) = pending.await;
+    let after = backend.target_calls.load(Ordering::SeqCst);
+    let cue = running.state.cursor.snapshot();
+    running.shutdown();
+    let permitted_read = matches!(loss, "none" | "during_read");
+    assert_eq!(after - before, usize::from(permitted_read), "{path}/{loss}: {reply}");
+    if wait {
+        assert_eq!(status, StatusCode::CONFLICT, "{reply}");
+        let code = match loss {
+            "expire" => "lease_expired",
+            "replace" => "lease_required",
+            _ => "target_mismatch",
+        };
+        assert_eq!(reply["error"]["code"], code, "{reply}");
+        if path == "/batch" {
+            let partial = &reply["error"]["details"];
+            assert_eq!(partial["completed"], 1);
+            assert_eq!(partial["receipts"][0]["ok"], true);
+        }
+        assert_eq!(cue.mode, if loss == "replace" { CursorMode::Click } else { CursorMode::Hidden });
+    } else {
+        assert_eq!(status, StatusCode::OK, "{reply}");
+        let result = &reply["result"];
+        let receipt = if path == "/act" { result } else { &result["receipts"][0] };
+        assert_eq!(receipt["ok"], true);
+        assert_eq!(result["post_observation"].is_object(), loss == "none");
+        assert!(!reply.to_string().contains("Replacement-PID-5252"));
+    }
+}
+
+#[tokio::test]
+async fn background_post_diff_stops_after_loss_without_erasing_confirmed_presses() {
+    for path in ["/act", "/batch"] {
+        for loss in ["pid", "human", "release", "during_read", "none", "wait_pid"] {
+            pending_action(path, "background", loss).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn expired_wait_hides_only_its_own_generation_in_either_scope() {
+    tokio::join!(
+        pending_action("/act", "background", "expire"),
+        pending_action("/act", "input", "expire"),
+        pending_action("/act", "background", "replace"),
+    );
+}
+
+#[tokio::test]
+async fn cursor_metadata_is_optional_and_scope_does_not_grant_control() {
+    let backend = Arc::new(MockBackend::new());
+    let key = generate_hex_key().unwrap();
+    let running = start_loopback_server(
+        ServerConfig {
+            instance_id: "visual-test".into(),
+            session_key: key.clone(),
+            control_key: generate_hex_key().unwrap(),
+            app_version: "test".into(),
+            config_dir: None,
+        },
+        backend.clone(),
+    )
+    .await
+    .unwrap();
+    let port = running.addr.port();
+    let mut headers = vec![(HEADER_SESSION_KEY, key.as_str()), (HEADER_INSTANCE_ID, "visual-test")];
+    let target = json!({"app_id":"com.example.editor", "window_id":"win-1"});
+    let observe = json!({"mode":"ax", "target":target});
+    for (scope, intent, desktop, label) in [
+        (None, "!bad", false, None),
+        (Some("DESKTOP"), "U2F2ZQ==", false, Some("Save")),
+        (Some("desktop"), "YTpiCg==", true, None),
+        (Some("desktop"), "4oCu", true, None), // bidi override
+    ] {
+        headers.truncate(2);
+        if let Some(scope) = scope {
+            headers.push(("X-Lop-Cursor-Scope", scope));
+        }
+        headers.push(("X-Lop-Cursor-Intent", intent));
+        let (status, body) = agent_call(port, &headers, "/observe", None, observe.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let cue = running.state.cursor.snapshot();
+        assert_eq!(cue.anchor.unwrap().desktop, desktop);
+        assert_eq!(cue.label.as_deref(), label);
+        assert!(cue.x.is_none() && cue.y.is_none());
+    }
+    headers.push(("X-Lop-Cursor-Scope", "desktop"));
+    headers.push(("X-Lop-Cursor-Intent", "U2F2ZQ=="));
+    let (_, observed) = agent_call(port, &headers, "/observe", None, observe).await;
+    let cue = running.state.cursor.snapshot();
+    assert!(!cue.anchor.unwrap().desktop && cue.label.is_none());
+    headers.truncate(2);
+    headers.push(("X-Lop-Cursor-Scope", "desktop"));
+    let action = json!({"action":{"kind":"key", "keys":["enter"],
+        "observation_id":observed["result"]["observation_id"]}});
+    assert_eq!(agent_call(port, &headers, "/act", None, action.clone()).await.0, StatusCode::CONFLICT);
+    let (_, lease) = agent_call(
+        port,
+        &headers,
+        "/lease",
+        None,
+        json!({"operation":"acquire", "mode":"input", "target":target}),
+    )
+    .await;
+    let id = lease["result"]["lease_id"].as_str();
+    headers.truncate(2);
+    let (status, body) = agent_call(port, &headers, "/act", id, action).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let cue = running.state.cursor.snapshot();
+    assert!(cue.anchor.unwrap().desktop, "scope is preserved for the lease");
+    assert!(cue.x.is_none() && cue.y.is_none());
+    assert_eq!(backend.executed_actions().len(), 1);
+    running.shutdown();
+}
+
+/// Blanket access removed per-app approval, so target resolution is the gate:
+/// the app a request resolves to is the app that gets observed and typed into.
+/// These run through the real HTTP server and the mock backend, which resolves
+/// with the same `platform::resolve` selector the Windows and Linux backends
+/// call, over a fabricated Windows-shaped desktop.
+#[tokio::test]
+async fn targets_bind_to_the_requested_app_and_policy_follows_the_resolved_app() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let policy_path = dir.path().join("computer-use-policy.json");
+
+    let backend = Arc::new(MockBackend::new());
+    backend.set_apps(vec![
+        MockBackend::app("notepad.exe", "notepad.exe", 100, "0x10"),
+        MockBackend::app("1password.exe", "1Password.exe", 200, "0x20"),
+        // Display name differs from the process name, as it can on Linux.
+        MockBackend::app("slack.exe", "Slack Technologies", 300, "0x30"),
+        // A window whose owning process the platform could not name.
+        MockBackend::app("pid:500", "Mystery Window", 500, "0x50"),
+        // A credential app behind a display name no list mentions.
+        MockBackend::app("keepassxc", "Vault", 600, "0x60"),
+    ]);
+    let session_key = generate_hex_key().unwrap();
+    let control_key = generate_hex_key().unwrap();
+    let instance_id = "inst-target-binding".to_string();
+    let running = start_loopback_server(
+        ServerConfig {
+            instance_id: instance_id.clone(),
+            session_key: session_key.clone(),
+            control_key,
+            app_version: "0.1.0".to_string(),
+            config_dir: Some(dir.path().to_path_buf()),
+        },
+        backend.clone(),
+    )
+    .await
+    .unwrap();
+    let port = running.addr.port();
+    let headers = [
+        (HEADER_SESSION_KEY, session_key.as_str()),
+        (HEADER_INSTANCE_ID, instance_id.as_str()),
+    ];
+    let observe = |target: Value, mode: &'static str| {
+        agent_call(port, &headers, "/observe", None, json!({"target": target, "mode": mode}))
+    };
+    let backend_calls = || backend.target_calls.load(Ordering::SeqCst);
+
+    // --- Positive control: an ordinary app, named in another spelling, with
+    // its own window, observes; the response echoes the caller's target.
+    let wanted = json!({"app_id": "Notepad.EXE", "window_id": "0x10"});
+    let (status, resp) = observe(wanted.clone(), "ax").await;
+    assert_eq!(status, StatusCode::OK, "unexpected response: {resp}");
+    assert_eq!(resp["result"]["target"], wanted);
+    assert_eq!(resp["result"]["window_title"], "notepad.exe");
+    let (status, resp) = observe(wanted.clone(), "window_screenshot").await;
+    assert_eq!(status, StatusCode::OK, "unexpected response: {resp}");
+    assert_eq!(resp["result"]["target"], wanted);
+    assert_eq!(backend.resolved_app_ids(), vec!["notepad.exe", "notepad.exe"]);
+    assert_eq!(backend.screenshot_calls.load(Ordering::SeqCst), 1);
+    let calls_after_control = backend_calls();
+    assert_eq!(calls_after_control, 2);
+
+    // --- 1. `window_id` no longer wins over `app_id`: Notepad's name with the
+    // password manager's window is not found, in both observation tiers.
+    for mode in ["ax", "window_screenshot"] {
+        let (status, resp) =
+            observe(json!({"app_id": "notepad.exe", "window_id": "0x20"}), mode).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{mode}: {resp}");
+        assert_eq!(resp["error"]["code"], "target_not_found", "{mode}");
+    }
+    // Nor does a window nobody owns fall back to the app's first window.
+    let (status, resp) = observe(json!({"app_id": "notepad.exe", "window_id": "0xdead"}), "ax").await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{resp}");
+    assert_eq!(resp["error"]["code"], "target_not_found");
+
+    // --- 2. No substring matching: these used to resolve to 1password.exe,
+    // slack.exe and notepad.exe through `name.contains(needle)`.
+    for needle in ["pass", "1pass", "password", "sla", "lack", "Technologies", "note", "exe"] {
+        let (status, resp) = observe(json!({"app_id": needle}), "ax").await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{needle:?}: {resp}");
+        assert_eq!(resp["error"]["code"], "target_not_found", "{needle:?}");
+    }
+
+    // --- 3. Credential apps are denied by process name in every spelling...
+    for spelling in [
+        "1password",
+        "1Password.exe",
+        "C:\\Program Files\\1Password\\app\\8\\1Password.exe",
+        "KEEPASSXC",
+        "/usr/bin/keepassxc",
+    ] {
+        let (status, resp) = observe(json!({"app_id": spelling}), "ax").await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{spelling:?}: {resp}");
+        assert_eq!(resp["error"]["code"], "hard_denied_surface", "{spelling:?}");
+    }
+    // ...and when reached through a display name no list mentions: the request
+    // string is clean, the app it resolves to is not.
+    let (status, resp) = observe(json!({"app_id": "Vault"}), "ax").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{resp}");
+    assert_eq!(resp["error"]["code"], "hard_denied_surface");
+    let (status, resp) = observe(json!({"app_id": "vault", "window_id": "0x60"}), "window_screenshot").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{resp}");
+    assert_eq!(resp["error"]["code"], "hard_denied_surface");
+
+    // --- 4. An app the platform could not name cannot be checked, so it is
+    // refused, by id and by display name. It is still listed.
+    for spelling in ["pid:500", "Mystery Window"] {
+        let (status, resp) = observe(json!({"app_id": spelling}), "ax").await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{spelling:?}: {resp}");
+        assert_eq!(resp["error"]["code"], "policy_denied", "{spelling:?}");
+        assert!(
+            resp["error"]["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("could not be identified"),
+            "{spelling:?}: {resp}"
+        );
+    }
+    let (status, listed) =
+        agent_call(port, &headers, "/apps", None, json!({"operation": "list"})).await;
+    assert_eq!(status, StatusCode::OK);
+    let listed_ids: Vec<&str> = listed["result"]["apps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|app| app["app_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        listed_ids,
+        vec!["notepad.exe", "1password.exe", "slack.exe", "pid:500", "keepassxc"]
+    );
+
+    // --- 5. The user block list holds under every spelling, including against
+    // the RESOLVED app when the request names it some other way.
+    let (status, resp) = observe(json!({"app_id": "slack"}), "ax").await;
+    assert_eq!(status, StatusCode::OK, "control before blocking: {resp}");
+    let calls_before_block = backend_calls();
+    std::fs::write(&policy_path, r#"{"version": 2, "blocked_apps": ["Slack"]}"#).unwrap();
+    for spelling in [
+        "slack",
+        "Slack.EXE",
+        "C:\\Users\\me\\AppData\\Local\\slack\\slack.exe",
+        // Not the blocked string in any form; it RESOLVES to slack.exe.
+        "Slack Technologies",
+    ] {
+        let (status, resp) = observe(json!({"app_id": spelling}), "ax").await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{spelling:?}: {resp}");
+        assert_eq!(resp["error"]["code"], "policy_denied", "{spelling:?}");
+    }
+    // Blocking the display name protects the process name too.
+    std::fs::write(
+        &policy_path,
+        r#"{"version": 2, "blocked_apps": ["slack technologies"]}"#,
+    )
+    .unwrap();
+    let (status, resp) = observe(json!({"app_id": "slack.exe", "window_id": "0x30"}), "ax").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{resp}");
+    assert_eq!(resp["error"]["code"], "policy_denied");
+    assert_eq!(backend_calls(), calls_before_block);
+    // The neighbour is untouched by either block.
+    let (status, resp) = observe(json!({"app_id": "notepad"}), "ax").await;
+    assert_eq!(status, StatusCode::OK, "{resp}");
+    std::fs::write(&policy_path, r#"{"version": 2, "blocked_apps": []}"#).unwrap();
+    let (status, resp) = observe(json!({"app_id": "Slack Technologies"}), "ax").await;
+    assert_eq!(status, StatusCode::OK, "unblocked again: {resp}");
+
+    // Every refusal above was decided by the daemon before any backend was
+    // asked to touch an application: only the 200s reached it.
+    assert_eq!(
+        backend.resolved_app_ids(),
+        vec!["notepad.exe", "notepad.exe", "slack.exe", "notepad.exe", "slack.exe"]
+    );
+    assert_eq!(backend_calls(), calls_after_control + 3);
+    assert_eq!(backend.screenshot_calls.load(Ordering::SeqCst), 1);
+
+    // --- 6. Focus is bound and policy-checked the same way.
+    for (target, status_want, code) in [
+        (json!({"app_id": "notepad.exe", "window_id": "0x20"}), StatusCode::NOT_FOUND, "target_not_found"),
+        (json!({"app_id": "pass"}), StatusCode::NOT_FOUND, "target_not_found"),
+        (json!({"app_id": "Vault"}), StatusCode::FORBIDDEN, "hard_denied_surface"),
+        (json!({"app_id": "Mystery Window"}), StatusCode::FORBIDDEN, "policy_denied"),
+    ] {
+        let (status, resp) = agent_call(
+            port,
+            &headers,
+            "/apps",
+            None,
+            json!({"operation": "focus", "target": target}),
+        )
+        .await;
+        assert_eq!(status, status_want, "{target}: {resp}");
+        assert_eq!(resp["error"]["code"], code, "{target}");
+    }
+    assert_eq!(backend.focus_changes.load(Ordering::SeqCst), 0);
+    let (status, resp) = agent_call(
+        port,
+        &headers,
+        "/apps",
+        None,
+        json!({"operation": "focus", "target": {"app_id": "Notepad"}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{resp}");
+    assert_eq!(resp["result"]["focused_window_id"], "0x10");
+    assert_eq!(backend.focus_changes.load(Ordering::SeqCst), 1);
+
+    running.shutdown();
+}
+
+/// Input is re-bound at the moment it is synthesized: an observation taken
+/// while the app was allowed does not authorize typing after the app was
+/// blocked, after its window passed to another app, or after it became
+/// unidentifiable.
+#[tokio::test]
+async fn input_is_refused_when_the_observed_target_no_longer_resolves_to_an_allowed_app() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let policy_path = dir.path().join("computer-use-policy.json");
+
+    let backend = Arc::new(MockBackend::new());
+    let desktop = || {
+        vec![
+            MockBackend::app("notepad.exe", "notepad.exe", 100, "0x10"),
+            MockBackend::app("1password.exe", "1Password.exe", 200, "0x20"),
+        ]
+    };
+    backend.set_apps(desktop());
+    let session_key = generate_hex_key().unwrap();
+    let control_key = generate_hex_key().unwrap();
+    let instance_id = "inst-input-binding".to_string();
+    let running = start_loopback_server(
+        ServerConfig {
+            instance_id: instance_id.clone(),
+            session_key: session_key.clone(),
+            control_key,
+            app_version: "0.1.0".to_string(),
+            config_dir: Some(dir.path().to_path_buf()),
+        },
+        backend.clone(),
+    )
+    .await
+    .unwrap();
+    let port = running.addr.port();
+    let headers = [
+        (HEADER_SESSION_KEY, session_key.as_str()),
+        (HEADER_INSTANCE_ID, instance_id.as_str()),
+    ];
+    let target = json!({"app_id": "notepad.exe", "window_id": "0x10"});
+
+    let (status, lease) = agent_call(
+        port,
+        &headers,
+        "/lease",
+        None,
+        json!({"operation": "acquire", "mode": "input", "target": target, "ttl_s": 30}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{lease}");
+    let lease_id = lease["result"]["lease_id"].as_str().unwrap().to_string();
+    let (status, obs) = agent_call(
+        port,
+        &headers,
+        "/observe",
+        Some(&lease_id),
+        json!({"target": target, "mode": "ax"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{obs}");
+    let obs_id = obs["result"]["observation_id"].as_str().unwrap().to_string();
+    let type_text = |text: &'static str| {
+        agent_call(
+            port,
+            &headers,
+            "/act",
+            Some(&lease_id),
+            json!({"action": {"kind": "type", "observation_id": obs_id, "text": text}}),
+        )
+    };
+
+    // Positive control: typing into the observed, allowed app works.
+    let (status, resp) = type_text("hello").await;
+    assert_eq!(status, StatusCode::OK, "{resp}");
+    assert_eq!(backend.executed_actions().len(), 1);
+
+    // The user blocks the app, spelled differently from the observed target.
+    std::fs::write(&policy_path, r#"{"version": 2, "blocked_apps": ["NOTEPAD"]}"#).unwrap();
+    let (status, resp) = type_text("blocked").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{resp}");
+    assert_eq!(resp["error"]["code"], "policy_denied");
+    std::fs::write(&policy_path, r#"{"version": 2, "blocked_apps": []}"#).unwrap();
+
+    // The observed window id now belongs to the password manager.
+    backend.set_apps(vec![
+        MockBackend::app("notepad.exe", "notepad.exe", 100, "0x11"),
+        MockBackend::app("1password.exe", "1Password.exe", 200, "0x10"),
+    ]);
+    let (status, resp) = type_text("wrong window").await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{resp}");
+    assert_eq!(resp["error"]["code"], "target_not_found");
+    // `return_diff` must not read the other app either.
+    let (status, resp) = agent_call(
+        port,
+        &headers,
+        "/act",
+        Some(&lease_id),
+        json!({
+            "return_diff": true,
+            "action": {"kind": "wait", "observation_id": obs_id, "duration_ms": 0}
+        }),
+    )
+    .await;
+    // A plain wait touches no application, so it still succeeds...
+    assert_eq!(status, StatusCode::OK, "{resp}");
+    // ...and the post-action observation is withheld, not taken from 0x10's new owner.
+    assert!(resp["result"]["post_observation"].is_null(), "{resp}");
+
+    // The window is still there but its process can no longer be named: the
+    // observed id only matches the display name, and the resolved id is opaque.
+    backend.set_apps(vec![MockBackend::app("pid:100", "notepad.exe", 100, "0x10")]);
+    let (status, resp) = type_text("unidentified").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{resp}");
+    assert_eq!(resp["error"]["code"], "policy_denied");
+    assert!(
+        resp["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("could not be identified"),
+        "{resp}"
+    );
+
+    // Nothing but the control keystroke ever reached the backend, and the
+    // password manager was never resolved by anything.
+    assert_eq!(backend.executed_actions().len(), 1);
+    assert_eq!(backend.resolved_app_ids(), vec!["notepad.exe"]);
+
+    // Back to the original desktop: the same observation types again.
+    backend.set_apps(desktop());
+    let (status, resp) = type_text("again").await;
+    assert_eq!(status, StatusCode::OK, "{resp}");
+    assert_eq!(backend.executed_actions().len(), 2);
 
     running.shutdown();
 }

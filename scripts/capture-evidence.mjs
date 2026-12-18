@@ -9946,7 +9946,7 @@ export const STORIES = [
 	   missing, then present — so the pair is what carries it, and both are built
 	   by the production reducer from wire-shaped frames (the way
 	   `chat-tool-rows--joined-mid-turn` is). Sized to their own content: the
-	   transcript is `overflow-auto` with `column-reverse`, so a viewport shorter
+	   transcript is `overflow-auto` and opens on its tail, so a viewport shorter
 	   than the rows photographs a scrolled corner of it and cuts off the oldest
 	   rows — which are exactly the ones in question. */
 	["chat-reconnect-gap--gap", 1024, 480],

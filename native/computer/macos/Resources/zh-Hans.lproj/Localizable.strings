@@ -13,6 +13,12 @@
 "pill.mic.a11y_listening" = "已开启，正在聆听";
 "pill.mic.a11y_speech" = "已开启，检测到语音";
 
+/* HUD Pill: Voice Lock live listening. Shown while the microphone is on. */
+"pill.placeholder.verifying" = "正在验证你的声纹……";
+"pill.placeholder.reconnecting" = "正在重新连接……";
+"pill.mic.a11y_verifying" = "已开启，正在验证你的声纹";
+"pill.mic.a11y_reconnecting" = "已开启，正在重新连接";
+
 /* Direct Response Card */
 "card.a11y_label" = "助手回复";
 "card.a11y_speaking" = "正在说话";
@@ -20,8 +26,22 @@
 "card.status.paused" = "已暂停。输入新指令即可继续。";
 "card.error.send_failed" = "无法发送指令。修改后按Enter重试。";
 
+/* Direct Response Card: Voice Lock live listening was turned off. Each line says why and what to do next. */
+"voice_lock.ended.insufficient_credits" = "Radient额度已用完，聆听已关闭。充值后即可重新开启。";
+"voice_lock.ended.stream_limit_reached" = "Voice Lock已在另外两个窗口或设备上聆听。先在其中一处停止聆听，再重试。";
+"voice_lock.ended.superseded" = "聆听已切换到另一个窗口，当前窗口的聆听已关闭。";
+"voice_lock.ended.voice_not_enabled" = "此对话的语音功能已关闭。";
+"voice_lock.ended.profile_needed" = "Voice Lock需要已校准的语音档案。在“设置”→“语音播报”中校准你的声音。";
+"voice_lock.ended.personal_auth" = "要使用Voice Lock，需在“设置”中登录你的Radient个人账户。";
+"voice_lock.ended.unavailable" = "Voice Lock未能验证你的声纹，已停止聆听。稍后再试。";
+
+/* Direct Response Card: one spoken request was not accepted. The microphone stays on and the note dismisses itself. */
+"voice_lock.refused.generic" = "这条消息未发送。再说一遍试试。";
+"voice_lock.refused.approval_pending" = "先在屏幕上回答问题或处理审批请求。";
+
 /* Permission Onboarding Titles & Explanations */
 "perm.title.accessibility" = "无障碍";
+"perm.title.device_control" = "设备控制和数据访问";
 "perm.title.screen_recording" = "录屏与系统录音";
 "perm.title.microphone" = "麦克风";
 
@@ -41,10 +61,23 @@
 "perm.status.pending_app" = "然后开启Local Operator Computer。";
 "perm.status.pending_mic" = "除非你主动开启，否则语音保持关闭。";
 "perm.status.denied_mic" = "麦克风访问权限已被拒绝。";
-"perm.status.drop_rejected" = "使用列表下方的+添加此应用。";
+"perm.status.drop_rejected" = "在列表中找到Local Operator Computer并开启。";
 "perm.status.restarting_tcc" = "仅重启Local Operator Computer——主应用保持打开";
 "perm.status.open_pane_hint" = "打开“隐私与安全”→“%@”。";
 "perm.status.still_off_after_restart" = "系统设置中仍未开启。重新打开设置，或仅用无障碍完成。";
+
+/* Repair of this helper’s control permission only. */
+"perm.repair.action" = "修复访问权限……";
+"perm.repair.hint" = "开启Local Operator Computer。如果已经开启，试试修复访问权限。";
+"perm.repair.title" = "要修复控制这台Mac的权限吗？";
+"perm.repair.body" = "此操作只会清除你对“是否允许Local Operator Computer控制这台Mac”的选择，不会更改其他权限。我们会请求macOS再次提示你，由你决定是否允许访问。";
+"perm.repair.cancel" = "取消";
+"perm.repair.confirm" = "清除并重新询问";
+"perm.repair.busy" = "Local Operator Computer正在使用中。完成任务并停止聆听后再试。";
+"perm.repair.unavailable" = "无法验证这个Local Operator Computer副本。从已安装的Local Operator应用中打开设置向导。";
+"perm.repair.progress" = "正在刷新权限请求……";
+"perm.repair.failed" = "macOS无法刷新请求。检查系统设置或重试。";
+"perm.repair.waiting" = "正在等待授权。在系统设置中开启Local Operator Computer。";
 
 /* Permission Action Buttons */
 "perm.btn.allow_mic" = "允许使用麦克风";
@@ -60,6 +93,26 @@
 
 /* Read-only /permissions/guide instructions */
 "perm.guide.granted" = "已授予访问权限。";
-"perm.guide.accessibility" = "打开“系统设置”→“隐私与安全”→“无障碍”，将Local Operator Computer拖入列表（或点按+），然后将其开启。";
+"perm.guide.accessibility" = "打开“系统设置”→“隐私与安全”→“%@”，开启Local Operator Computer。如果列表中没有这个应用，将它拖入列表。";
 "perm.guide.screen_recording" = "打开“系统设置”→“隐私与安全”→“录屏与系统录音”，将Local Operator Computer拖入列表、开启它，并仅允许Local Operator Computer重启。";
 "perm.guide.microphone" = "系统提示时允许访问麦克风，或在“系统设置”→“隐私与安全”→“麦克风”中启用Local Operator Computer。";
+
+/* Agent cursor. Generic public intent only; never include input text, key names or window titles. */
+"cursor.launch" = "正在打开应用";
+"cursor.focus" = "正在切换应用";
+"cursor.observe" = "正在读取窗口";
+"cursor.click" = "正在单击";
+"cursor.double_click" = "正在双击";
+"cursor.scroll" = "正在滚动";
+"cursor.drag" = "正在拖动";
+"cursor.type" = "正在输入";
+"cursor.paste" = "正在粘贴";
+"cursor.key" = "正在按键";
+"cursor.wait" = "正在等待";
+"cursor.press" = "正在按下控件";
+"cursor.show_menu" = "正在打开菜单";
+"cursor.set_value" = "正在设置值";
+"cursor.focus_element" = "正在聚焦控件";
+"cursor.raise" = "正在将窗口置于最前";
+/* %1$@ is the app's display name, %2$@ is the public intent. */
+"cursor.app_intent" = "%1$@ · %2$@";

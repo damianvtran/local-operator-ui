@@ -172,6 +172,26 @@ pub struct PermissionGuideOutcome {
     pub instructions: String,
 }
 
+/// A provider can block or queue behind another request. Recheck the original
+/// lease on that thread, not just when scheduling the request. During a tree
+/// walk the platform can check the HWND/PID directly, without enumerating all
+/// desktop windows once per element. Full checks also refresh app policy.
+pub enum GuardScope {
+    Lease,
+    Target,
+}
+
+pub type BackgroundCheck = Box<dyn Fn(GuardScope) -> Result<(), BackendError> + Send + Sync>;
+
+/// Private presentation data, never serialized into the action receipt.
+#[derive(Debug, Clone, Copy)]
+pub struct ControlCue {
+    pub point: (i64, i64),
+    pub pane: [i32; 4],
+}
+
+pub type SemanticResult = Result<(Value, Option<ControlCue>), BackendError>;
+
 /// Platform-specific desktop automation and native HUD/voice hooks.
 ///
 /// Every method MUST obey the hard safety invariants:
@@ -183,6 +203,24 @@ pub trait ComputerBackend: Send + Sync {
 
     fn list_apps(&self) -> Result<(Vec<AppInfo>, Option<String>), BackendError>;
 
+    /// The running app `target` names, chosen by the shared selector
+    /// (`platform::resolve`) over this backend's own app list.
+    ///
+    /// The daemon calls this BEFORE any observation, capture or input so that
+    /// the hard deny-list and the user blocklist are applied to the app that
+    /// will really be used, not just to the id the caller sent. It is a default
+    /// method, built only on `list_apps`, so every platform resolves by the same
+    /// rule and a new backend cannot ship its own looser matching by accident.
+    ///
+    /// Errors: `target_not_found` when no listed app matches (or the requested
+    /// `window_id` is not one of the matched app's windows); whatever
+    /// `list_apps` returns when the session has no window list at all
+    /// (`capability_unsupported` on Wayland/headless Linux).
+    fn resolve_target_app(&self, target: &Target) -> Result<AppInfo, BackendError> {
+        let (apps, _) = self.list_apps()?;
+        crate::platform::resolve::select_app(apps, target)
+    }
+
     fn focus_app(&self, target: &Target) -> Result<(Vec<AppInfo>, Option<String>), BackendError>;
 
     fn launch_app(&self, target: &Target) -> Result<(Vec<AppInfo>, Option<String>), BackendError>;
@@ -192,6 +230,18 @@ pub trait ComputerBackend: Send + Sync {
         target: &Target,
         max_depth: Option<usize>,
     ) -> Result<AxObservationRaw, BackendError>;
+
+    /// Queued providers must also check on dequeue, before reading the app.
+    fn observe_bound_ax(
+        &self,
+        target: &Target,
+        max_depth: Option<usize>,
+        _pid: u32,
+        check: BackgroundCheck,
+    ) -> Result<AxObservationRaw, BackendError> {
+        check(GuardScope::Target)?;
+        self.observe_ax(target, max_depth)
+    }
 
     /// Tier-1 single-frame window-scoped capture. MUST NOT open a persistent stream.
     /// On Wayland without target-scoped capture guarantee, MUST return
@@ -207,6 +257,32 @@ pub trait ComputerBackend: Send + Sync {
         target: &Target,
         action: &ResolvedAction,
     ) -> Result<Value, BackendError>;
+
+    fn execute_foreground_semantic(
+        &self,
+        target: &Target,
+        _pid: Option<u32>,
+        action: &ResolvedAction,
+        _check: BackgroundCheck,
+    ) -> SemanticResult {
+        self.execute_action(target, action).map(|details| (details, None))
+    }
+
+    // Separate dispatch, not a flag on execute_action: a backend without
+    // semantic background support must never reach a global input fallback.
+    fn supports_background_ax(&self) -> bool {
+        false
+    }
+
+    fn execute_background_action(
+        &self,
+        _target: &Target,
+        _pid: u32,
+        _action: &ResolvedAction,
+        _check: BackgroundCheck,
+    ) -> SemanticResult {
+        Err(BackendError::unsupported("background_ax is unavailable"))
+    }
 
     fn permissions_guide(
         &self,

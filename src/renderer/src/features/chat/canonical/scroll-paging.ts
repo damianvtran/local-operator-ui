@@ -157,9 +157,8 @@ export const TRAVEL_MIN_PX = 64;
 /**
  * Distance from the top edge within which the content counts as clamped.
  *
- * Not zero: fractional device pixels and the sub-pixel arithmetic of a
- * `column-reverse` scroller mean the hard top is reached at 0.5px as often as
- * at exactly 0.
+ * Not zero: fractional device pixels and sub-pixel layout rounding mean the
+ * hard top is reached at 0.5px as often as at exactly 0.
  */
 export const HARD_TOP_PX = 2;
 
@@ -1703,18 +1702,18 @@ export const anchorDriftForCurrentInput = (
  * Zero unless the content actually grew. That guard is the whole correctness
  * argument, not an optimisation: with a stable extent, any change in the
  * anchor's viewport offset is the READER scrolling, and "correcting" that would
- * be this module scrolling the transcript back out from under them. The
- * transcript's `column-reverse` origin already holds the anchor for a
- * well-behaved prepend — the measured drift on that path is 0 — so this exists
- * as the guard for the paths where it does not: a row whose measured height
- * changes after mount, and a browser that re-clamps the offset when the
- * scrollable extent crosses the viewport for the first time.
+ * be this module scrolling the transcript back out from under them. Away from
+ * the top wall, CSS `overflow-anchor: auto` on the normal `flex-col` scroller
+ * already holds the anchor for a well-behaved prepend — so this exists as the
+ * guard for the paths where it does not: the hard top wall (`scrollTop === 0`,
+ * where Blink suppresses scroll anchoring), a row whose measured height changes
+ * after mount, and a browser that re-clamps the offset when the scrollable
+ * extent crosses the viewport for the first time.
  *
  * Returns the signed displacement in scroller pixels. The DOM caller applies it
- * as `scrollTop += drift`: this transcript uses `column-reverse`, so `scrollTop`
- * is negative and making it less negative moves the held row up by the measured
- * displacement. Keep the sign at the call site paired with the real-DOM geometry
- * check; the normal-scroller intuition would choose the wrong direction here.
+ * as `scrollTop += drift`: in normal top-down flow, a positive drift means the
+ * held row was pushed down by content above it, so increasing `scrollTop` by
+ * `drift` moves the row back up by the measured displacement.
  */
 export const anchorDrift = (
 	before: AnchorSample | null,

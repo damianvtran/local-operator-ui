@@ -1422,6 +1422,11 @@ function createWindow(
 			mode: chrome.mode,
 			colors: chrome.colors,
 			headless: windowLaunch.mode === "headless",
+			// Match ComputerHostManager.start's ownership gate and config root.
+			// A headless/inactive profile must not recolour a live companion.
+			computerConfigDir: hotkeysAllowed(windowLaunch.mode)
+				? quickSendConfigDir()
+				: undefined,
 			log: (line) => logger.info(line, LogFileType.BACKEND),
 		},
 		log: (line) => logger.info(line, LogFileType.BACKEND),
@@ -2167,8 +2172,24 @@ const qwenMemBudgetBytes = qwenMemoryBudget(process.env);
  * process.
  */
 let byokPageInstance: ByokVoicePage | null = null;
+/**
+ * The person's voice level, held HERE until a page exists. The renderer pushes
+ * it on mount, which is before voice is ever on; building the page (its session
+ * partition and its permission handlers) for a number would make every launch
+ * pay for a voice nobody started. The page takes it when it is created, and
+ * again on every recreate (`ByokVoicePage` re-applies it on load).
+ */
+let byokVolumePercent = 100;
 const byokPage = (): ByokVoicePage => {
-	byokPageInstance ??= new ByokVoicePage({
+	if (byokPageInstance === null) {
+		byokPageInstance = createByokPage();
+		if (byokVolumePercent !== 100)
+			byokPageInstance.setVolume(byokVolumePercent);
+	}
+	return byokPageInstance;
+};
+const createByokPage = (): ByokVoicePage => {
+	return new ByokVoicePage({
 		session: session.fromPartition(
 			BYOK_VOICE_PARTITION,
 		) as unknown as VoicePageSession,
@@ -2186,7 +2207,6 @@ const byokPage = (): ByokVoicePage => {
 		onStopped: (reason) => byokVoice.pageStopped(reason),
 		onRestarted: () => byokVoice.pageRestarted(),
 	});
-	return byokPageInstance;
 };
 const byokPagePort: ByokPagePort = voicePageAllowed(
 	windowLaunch.mode,
@@ -2199,6 +2219,10 @@ const byokPagePort: ByokPagePort = voicePageAllowed(
 			play: (message) => byokPageInstance?.play(message),
 			stop: () => byokPageInstance?.stop(),
 			setMuted: (muted) => byokPage().setMuted(muted),
+			setVolume: (percent) => {
+				byokVolumePercent = percent;
+				byokPageInstance?.setVolume(percent);
+			},
 			prepareMicrophone: (options) => byokPage().prepareMicrophone(options),
 		}
 	: {
@@ -2208,6 +2232,7 @@ const byokPagePort: ByokPagePort = voicePageAllowed(
 			play: () => {},
 			stop: () => {},
 			setMuted: () => {},
+			setVolume: () => {},
 			prepareMicrophone: async (_options) => "unknown",
 		};
 const byokVoice: ByokVoice = new ByokVoice({
@@ -4420,10 +4445,19 @@ app
 					);
 				}
 			},
+			onVoiceLockNotice: (notice) => {
+				if (mainWindow && !mainWindow.isDestroyed()) {
+					mainWindow.webContents.send(
+						COMPUTER_IPC_CHANNELS.voiceLockNotice,
+						notice,
+					);
+				}
+			},
 		});
 		registerComputerHostIPC({
 			ipcMain,
 			manager: computerHost,
+			openFolder: (path) => shell.openPath(path),
 			isAuthorizedSender: (event) => {
 				const owner = mainWindow;
 				return Boolean(
@@ -4895,6 +4929,8 @@ app
 			pause: () => qwenVoice.pause(),
 			resume: () => qwenVoice.resume(),
 			setMuted: (muted) => qwenVoice.setMuted(muted),
+			setVolume: (percent) => byokPagePort.setVolume(percent),
+			cancelPlayback: () => qwenVoice.cancelPlayback(),
 		});
 
 		// Both app documents may read recording state; only the main window's

@@ -2594,12 +2594,15 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			() => openConversationBrowserTab(conversationId),
 			[conversationId],
 		);
-		const handleOverviewOpenConsole = useCallback(() => {
-			useCanvasStore
-				.getState()
-				.openCanvasTab(conversationId, CONSOLE_CANVAS_TAB);
-			requestConsoleOpen(consoleOwner);
-		}, [conversationId, requestConsoleOpen, consoleOwner]);
+		const handleOverviewOpenConsole = useCallback(
+			(pressedUnread: boolean) => {
+				useCanvasStore
+					.getState()
+					.openCanvasTab(conversationId, CONSOLE_CANVAS_TAB);
+				requestConsoleOpen(consoleOwner, pressedUnread);
+			},
+			[conversationId, requestConsoleOpen, consoleOwner],
+		);
 		const handleOverviewOpenFiles = useCallback(
 			() => openWorkspaceCanvasView("files", conversationId),
 			[conversationId],

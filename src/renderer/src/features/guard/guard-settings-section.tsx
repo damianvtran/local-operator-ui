@@ -11,6 +11,7 @@ import type { GuardRevokeResult } from "../../../../shared/guard-status";
 import { isGuardOrgSharing } from "../../../../shared/guard-work-scope";
 import {
 	useGuardNonTeamCard,
+	useGuardNoticeContext,
 	useGuardPrompts,
 	useGuardRevoke,
 	useGuardRoutes,
@@ -34,11 +35,13 @@ import { GuardOrgWorkSessions } from "./guard-work-sessions-card";
 export const GuardSettingsSection: FC = () => {
 	const routes = useGuardRoutes();
 	const prompts = useGuardPrompts({ poll: false });
-	const status = useGuardStatus({ poll: false });
+	const views = guardWaitingViews(prompts.data ?? []);
+	const { scope } = useGuardNoticeContext(views);
+	const status = useGuardStatus({ poll: false, scope });
 	const revoke = useGuardRevoke();
 	const shareAgain = useGuardShareAgain();
 	const { user } = useRadientAuth();
-	const waiting = guardWaitingViews(prompts.data ?? []).length;
+	const waiting = views.length;
 	const nonTeam = routes && status.data?.mode === "non_team";
 	const memberships = useMembershipsQuery({ enabled: nonTeam === true });
 	const tenantId = user?.radientUser?.account.tenant_id;

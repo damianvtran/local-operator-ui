@@ -1,0 +1,56 @@
+{
+	"auditor": "i18n-auditor",
+	"model": "google/gemini",
+	"instance": "alert-visuals-audit-r1-zh-CN-fbba674e",
+	"locale": "zh-CN",
+	"namespace": "ui.teamBridge.alerts",
+	"date": "2026-12-18",
+	"base_head": "b7deaf698f9ace94f561b57bdad85786322599a8",
+	"head": "435db45b3b08ce9ef373558d76a32258580aa948",
+	"status": "passed",
+	"sha256": {
+		"zh-CN": "5736d2edd8a1c1f5b279f03b65ca92d9c77be4c545ef1afee138cca701867ec7",
+		"en": "01f68f08382122d042345a1d4677f70a8590f080632cb4b79edabe5bd38e9c1b"
+	},
+	"context_sha256": "fee06fcd42b7bd85914932fe21a000508d379e445f9e873c976943479181b4a7",
+	"references": {
+		"repo": "local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary": "i18n/glossary.md",
+		"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+		"style_guide": "i18n/style-guides/zh-CN.md",
+		"style_guide_sha256": "8f95d89debbd0af848e72e4805e256ef9566632e520a5c6d9b37928cd617142c"
+	},
+	"scope": "Wave 1 independent audit of all 23 new Phase 2 alert visuals keys in zh-CN/ui.teamBridge.alerts.json (b7deaf698f..435db45b3b); verified all 40 prior keys untouched.",
+	"audited_keys": [
+		"ui.teamBridge.alerts.details_show_all_with_visuals",
+		"ui.teamBridge.alerts.details_show_labels_and_visuals",
+		"ui.teamBridge.alerts.details_show_body_and_visuals",
+		"ui.teamBridge.alerts.details_show_visuals",
+		"ui.teamBridge.alerts.visual.threshold_short",
+		"ui.teamBridge.alerts.visual.threshold_tag",
+		"ui.teamBridge.alerts.visual.threshold_off_scale",
+		"ui.teamBridge.alerts.visual.breach_status",
+		"ui.teamBridge.alerts.visual.breach_margin_over",
+		"ui.teamBridge.alerts.visual.breach_margin_under",
+		"ui.teamBridge.alerts.visual.current_label",
+		"ui.teamBridge.alerts.visual.value_column",
+		"ui.teamBridge.alerts.visual.time_column",
+		"ui.teamBridge.alerts.visual.item_column",
+		"ui.teamBridge.alerts.visual.showing_top",
+		"ui.teamBridge.alerts.visual.window_caption",
+		"ui.teamBridge.alerts.visual.figure_timeseries",
+		"ui.teamBridge.alerts.visual.figure_timeseries_summary",
+		"ui.teamBridge.alerts.visual.figure_threshold_gauge",
+		"ui.teamBridge.alerts.visual.figure_threshold_rule",
+		"ui.teamBridge.alerts.visual.figure_bar",
+		"ui.teamBridge.alerts.visual.figure_metrics",
+		"ui.teamBridge.alerts.visual.extra_visuals_heading"
+	],
+	"checks": [
+		"Verified mainland Simplified Chinese conventions per zh-CN.md: full-width punctuation ('：', '，', '、', '（', '）'), zero spaces between CJK and Latin/digit runs, natural classifiers ('个', '项'), CLDR other-only plurals, and sibling consistency ('已恢复', '告警', '警告', '严重', '图表').",
+		"Verified ultra-compact threshold_short/threshold_tag fit ('严重', '警告', '目标' = 2 chars) against the 108px right gutter and 320px narrow de-collision.",
+		"Verified NFC normalization, zero bidi/Cc/Cf controls, exact ICU placeholder/select parity, sample IntlMessageFormat renders, and passing generate/check-duplicates/context-parity/check-coverage/check-strings + 85/85 i18n unit tests."
+	],
+	"findings": []
+}

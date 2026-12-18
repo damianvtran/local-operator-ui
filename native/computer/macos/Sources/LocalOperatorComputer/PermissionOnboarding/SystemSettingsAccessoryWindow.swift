@@ -1,4 +1,5 @@
 import AppKit
+import ComputerCore
 import Foundation
 
 /// Onboarding step modeled in `SystemSettingsAccessoryWindow`.
@@ -16,9 +17,8 @@ public enum OnboardingStepDisplayState: Equatable, Sendable {
     case denied
 }
 
-/// High-contrast primary button whose darkened teal gradient (`#00526B` → `#003E52`)
-/// guarantees `>= 8.5:1` white-text contrast even at the top edge (far above WCAG AA `4.5:1`
-/// and the `>= 5.5:1` remediation target), avoiding AppKit's bright accent upper highlight.
+/// Draw both gradient stops ourselves: the native highlight can erode title contrast.
+/// The accent palette holds at least 5.5:1 in all three enabled states.
 public final class OnboardingActionButton: NSButton {
     public enum Style {
         case primary
@@ -50,6 +50,7 @@ public final class OnboardingActionButton: NSButton {
     }
 
     private func commonInit() {
+        observeComputerAccent()
         isBordered = false
         bezelStyle = .regularSquare
         wantsLayer = true
@@ -101,33 +102,20 @@ public final class OnboardingActionButton: NSButton {
         let textColor: NSColor
         switch visualStyle {
         case .primary:
-            // Darkened upper/lower gradient: `#00526B` (top) -> `#003E52` (bottom).
-            // Luminance of `#00526B` is ~0.071 -> white text contrast ratio ~8.6:1 (>= 5.5:1).
-            let topHex: UInt32
-            let botHex: UInt32
+            let (start, end) = tokens.accent.buttonGradient(hovered: isHovered, pressed: isPressedState)
             if !isEnabled {
-                topHex = 0x2A3D45
-                botHex = 0x22323A
-            } else if isPressedState {
-                topHex = 0x004156
-                botHex = 0x003040
-            } else if isHovered {
-                topHex = 0x005C78
-                botHex = 0x00465C
-            } else {
-                topHex = 0x00526B
-                botHex = 0x003E52
-            }
-            if let gradient = NSGradient(starting: HUDPalette.hex(topHex), ending: HUDPalette.hex(botHex)) {
+                tokens.liveInk.withAlphaComponent(0.14).setFill()
+                path.fill()
+            } else if let gradient = NSGradient(starting: start, ending: end) {
                 gradient.draw(in: path, angle: 90)
             } else {
-                HUDPalette.hex(topHex).setFill()
+                start.setFill()
                 path.fill()
             }
             HUDPalette.hex(0xFFFFFF, alpha: 0.14).setStroke()
             path.lineWidth = 0.5
             path.stroke()
-            textColor = HUDPalette.hex(0xFFFFFF, alpha: isEnabled ? 1.0 : 0.65)
+            textColor = isEnabled ? tokens.accent.onFill : tokens.primaryInk.withAlphaComponent(0.55)
 
         case .secondary:
             let fill: NSColor
@@ -152,7 +140,8 @@ public final class OnboardingActionButton: NSButton {
         if window?.firstResponder === self {
             let ring = NSBezierPath(roundedRect: bounds.insetBy(dx: 1.5, dy: 1.5), xRadius: radius, yRadius: radius)
             ring.lineWidth = 2.0
-            tokens.liveInk.setStroke()
+            // The ring is inset, so it must contrast with the fill, not the panel.
+            (visualStyle == .primary && isEnabled ? tokens.accent.onFill : tokens.liveInk).setStroke()
             ring.stroke()
         }
 
@@ -176,7 +165,7 @@ public final class OnboardingActionButton: NSButton {
     }
 }
 
-/// Floating nonactivating `NSPanel` (`304 × 244`, radius `16`, padding `16`) docked beside System Settings
+/// Floating nonactivating `NSPanel` (`304` wide, content-sized height) docked beside System Settings
 /// or shown as a movable standalone/detached setup card (`isMovableByWindowBackground = true` when detached).
 public final class SystemSettingsAccessoryPanel: NSPanel {
     public override var canBecomeKey: Bool { true }
@@ -211,7 +200,39 @@ public final class SystemSettingsAccessoryPanel: NSPanel {
     }
 }
 
-/// Content stack view for `SystemSettingsAccessoryWindow` matching Native UX Spec §3 verbatim,
+/// The confirmation is its own native sheet, not a toggle on the setup card. Return
+/// always cancels; only an explicit second-button response authorizes the operation.
+@MainActor
+enum RepairConfirmation {
+    static func makeAlert() -> NSAlert {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.icon = ComputerAppIcon.image
+        alert.messageText = L10n.t("perm.repair.title")
+        alert.informativeText = L10n.t("perm.repair.body")
+        let cancel = alert.addButton(withTitle: L10n.t("perm.repair.cancel"))
+        cancel.keyEquivalent = "\r"
+        cancel.bezelColor = ComputerAccent.light.fill
+        cancel.observeComputerAccent(#selector(NSButton.refreshRepairAccent))
+        let confirm = alert.addButton(withTitle: L10n.t("perm.repair.confirm"))
+        // The destructive tint is low contrast on the Mac's inactive dark sheet.
+        // Keep a warning alert with an explicit action label and no shortcut.
+        confirm.keyEquivalent = ""
+        return alert
+    }
+}
+
+private extension NSButton {
+    // AppKit may ignore bezelColor on NSAlert buttons. Where supported, choose
+    // the shade for the active white title; otherwise retain the system rendering.
+    // Never retint or replace the destructive action, or change the sheet's focus.
+    @objc func refreshRepairAccent(_ note: Notification) {
+        bezelColor = ComputerAccent.light.fill
+        needsDisplay = true
+    }
+}
+
+/// Content stack view for `SystemSettingsAccessoryWindow`,
 /// built with Auto Layout (`leadingAnchor`/`trailingAnchor`) for full RTL (`ur`) mirroring,
 /// localized strings (`L10n`), and WCAG AA/AAA high-contrast primary button (`OnboardingActionButton`).
 public final class SystemSettingsAccessoryContentView: NSView {
@@ -230,8 +251,12 @@ public final class SystemSettingsAccessoryContentView: NSView {
     public var onReopenSettings: (() -> Void)?
     public var onFinishAccessibilityOnly: (() -> Void)?
     public var onDropRejected: (() -> Void)?
+    var onRepair: (() -> Void)?
+    var onShowConsentPane: (() -> Void)?
+    var repairPhase: AccessibilityRepair.Phase?
+    let repairButton = OnboardingActionButton(frame: .zero)
 
-    private let titleLabel = NSTextField(labelWithString: "")
+    private let titleLabel = NSTextField(wrappingLabelWithString: "")
     private let bodyLabel = NSTextField(wrappingLabelWithString: "")
     public let dragTile = DraggableApplicationView(frame: .zero)
     private let micRequestButton = OnboardingActionButton(frame: .zero)
@@ -240,6 +265,9 @@ public final class SystemSettingsAccessoryContentView: NSView {
     public let leadingButton = OnboardingActionButton(frame: .zero)
     public let trailingButton = OnboardingActionButton(frame: .zero)
 
+    private var titleHeightConstraint: NSLayoutConstraint?
+    private var leadingTopConstraint: NSLayoutConstraint?
+    private var trailingTopConstraint: NSLayoutConstraint?
     private var bodyHeightConstraint: NSLayoutConstraint?
     private var statusHeightConstraint: NSLayoutConstraint?
     private var statusLabelLeadingWithIcon: NSLayoutConstraint?
@@ -265,16 +293,17 @@ public final class SystemSettingsAccessoryContentView: NSView {
     }
 
     private func setupViews() {
+        observeComputerAccent(#selector(refreshGrantAccent))
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
-        titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.maximumNumberOfLines = 1
+        titleLabel.lineBreakMode = .byWordWrapping
+        titleLabel.maximumNumberOfLines = 0
         titleLabel.alignment = .natural
         addSubview(titleLabel)
 
         bodyLabel.translatesAutoresizingMaskIntoConstraints = false
         bodyLabel.font = NSFont.systemFont(ofSize: 13, weight: .regular)
-        bodyLabel.maximumNumberOfLines = 3
+        bodyLabel.maximumNumberOfLines = 0
         bodyLabel.lineBreakMode = .byWordWrapping
         bodyLabel.alignment = .natural
         addSubview(bodyLabel)
@@ -303,9 +332,14 @@ public final class SystemSettingsAccessoryContentView: NSView {
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
         statusLabel.font = NSFont.systemFont(ofSize: 12, weight: .regular)
         statusLabel.lineBreakMode = .byWordWrapping
-        statusLabel.maximumNumberOfLines = 2
+        statusLabel.maximumNumberOfLines = 0
         statusLabel.alignment = .natural
         addSubview(statusLabel)
+
+        repairButton.translatesAutoresizingMaskIntoConstraints = false
+        repairButton.target = self
+        repairButton.action = #selector(handleRepairButton)
+        addSubview(repairButton)
 
         leadingButton.translatesAutoresizingMaskIntoConstraints = false
         leadingButton.visualStyle = .secondary
@@ -319,6 +353,12 @@ public final class SystemSettingsAccessoryContentView: NSView {
         trailingButton.action = #selector(handleTrailingButton)
         addSubview(trailingButton)
 
+        let titleH = titleLabel.heightAnchor.constraint(equalToConstant: 24)
+        let leadingTop = leadingButton.topAnchor.constraint(equalTo: statusLabel.bottomAnchor, constant: 12)
+        let trailingTop = trailingButton.topAnchor.constraint(equalTo: statusLabel.bottomAnchor, constant: 12)
+        titleHeightConstraint = titleH
+        leadingTopConstraint = leadingTop
+        trailingTopConstraint = trailingTop
         let bodyH = bodyLabel.heightAnchor.constraint(equalToConstant: 36)
         let statusH = statusLabel.heightAnchor.constraint(equalToConstant: 16)
         let statusWithIcon = statusLabel.leadingAnchor.constraint(equalTo: statusIconView.trailingAnchor, constant: 4)
@@ -336,13 +376,13 @@ public final class SystemSettingsAccessoryContentView: NSView {
         leadingWidthConstraint = leadingW
 
         NSLayoutConstraint.activate([
-            // 1. Title: y = 16, h = 24
+            // The localized Settings pane name may need more than one line.
             titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.padding),
             titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.padding),
             titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 16),
-            titleLabel.heightAnchor.constraint(equalToConstant: 24),
+            titleH,
 
-            // 2. Body: y = 48 (8 pt below title), h >= 36
+            // 2. Body: 8 pt below title, h >= 36
             bodyLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.padding),
             bodyLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.padding),
             bodyLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 8),
@@ -370,14 +410,19 @@ public final class SystemSettingsAccessoryContentView: NSView {
             statusH,
             statusNoIcon,
 
-            // 5. Action row: 12 pt below status row, h = 32
+            // Keep the optional repair action distinct from Finder and dismissal.
+            repairButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.padding),
+            repairButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.padding),
+            repairButton.topAnchor.constraint(equalTo: statusLabel.bottomAnchor, constant: 12),
+            repairButton.heightAnchor.constraint(equalToConstant: 32),
+
             leadingButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.padding),
-            leadingButton.topAnchor.constraint(equalTo: statusLabel.bottomAnchor, constant: 12),
+            leadingTop,
             leadingButton.heightAnchor.constraint(equalToConstant: 32),
             leadingW,
 
             trailingButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.padding),
-            trailingButton.topAnchor.constraint(equalTo: statusLabel.bottomAnchor, constant: 12),
+            trailingTop,
             trailingButton.heightAnchor.constraint(equalToConstant: 32),
             trailingSplit,
         ])
@@ -416,18 +461,29 @@ public final class SystemSettingsAccessoryContentView: NSView {
         _ = applyLayoutAndCopy()
     }
 
+    @objc private func refreshGrantAccent(_ note: Notification) {
+        guard currentState == .granted else { return }
+        applyGrantAccent(HUDPalette.tokens(for: effectiveAppearance))
+    }
+
+    private func applyGrantAccent(_ tokens: HUDPalette.AppearanceTokens) {
+        statusIconView.contentTintColor = tokens.liveInk
+        statusLabel.textColor = tokens.liveInk
+    }
+
     @discardableResult
     private func applyLayoutAndCopy() -> CGFloat {
         let tokens = HUDPalette.tokens(for: effectiveAppearance)
         let isRTL = (userInterfaceLayoutDirection == .rightToLeft)
         let textAlignment: NSTextAlignment = isRTL ? .right : .left
 
-        // 1. Title: y = 16, h = 24
         titleLabel.stringValue = Self.title(for: currentStep)
+        let titleHeight = max(24, wrappedHeight(titleLabel))
+        titleHeightConstraint?.constant = titleHeight
         titleLabel.textColor = tokens.primaryInk
         titleLabel.alignment = textAlignment
 
-        // 2. Body: y = 48, h >= 36
+        // 2. Body: h >= 36
         let bodyStr = Self.explanation(for: currentStep)
         let para = NSMutableParagraphStyle()
         para.minimumLineHeight = 18
@@ -444,11 +500,7 @@ public final class SystemSettingsAccessoryContentView: NSView {
             ]
         )
         statusLabel.alignment = textAlignment
-        let bodyMeasured = bodyLabel.attributedStringValue.boundingRect(
-            with: NSSize(width: Self.contentWidth, height: 72),
-            options: [.usesLineFragmentOrigin, .usesFontLeading]
-        ).height
-        let bodyHeight = max(36, ceil(bodyMeasured))
+        let bodyHeight = max(36, wrappedHeight(bodyLabel))
         bodyHeightConstraint?.constant = bodyHeight
 
         // 3. Center interactive slot
@@ -476,6 +528,8 @@ public final class SystemSettingsAccessoryContentView: NSView {
         }
 
         // 4. Status line
+        repairButton.isHidden = true
+        leadingButton.isEnabled = true
         var statusHeight: CGFloat = 16
         switch currentState {
         case .granted:
@@ -484,12 +538,11 @@ public final class SystemSettingsAccessoryContentView: NSView {
             let check = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: L10n.t("perm.status.a11y_granted"))?
                 .withSymbolConfiguration(symCfg)
             statusIconView.image = check
-            statusIconView.contentTintColor = tokens.liveInk
             statusLabelLeadingNoIcon?.isActive = false
             statusLabelLeadingWithIcon?.isActive = true
 
             statusLabel.stringValue = L10n.t("perm.status.granted")
-            statusLabel.textColor = tokens.liveInk
+            applyGrantAccent(tokens)
 
         case .restartingForTCC:
             statusIconView.isHidden = true
@@ -497,7 +550,7 @@ public final class SystemSettingsAccessoryContentView: NSView {
             statusLabelLeadingNoIcon?.isActive = true
             statusLabel.stringValue = L10n.t("perm.status.restarting_tcc")
             statusLabel.textColor = tokens.primaryInk
-            statusHeight = measureStatusHeight(statusLabel.stringValue)
+            statusHeight = max(16, wrappedHeight(statusLabel))
 
         case .stillOffAfterRestart:
             statusIconView.isHidden = true
@@ -505,7 +558,7 @@ public final class SystemSettingsAccessoryContentView: NSView {
             statusLabelLeadingNoIcon?.isActive = true
             statusLabel.stringValue = L10n.t("perm.status.still_off_after_restart")
             statusLabel.textColor = tokens.hintInk
-            statusHeight = measureStatusHeight(statusLabel.stringValue)
+            statusHeight = max(16, wrappedHeight(statusLabel))
 
         case .denied:
             statusIconView.isHidden = true
@@ -515,7 +568,7 @@ public final class SystemSettingsAccessoryContentView: NSView {
                 ? L10n.t("perm.status.denied_mic")
                 : L10n.t("perm.status.drop_rejected")
             statusLabel.textColor = tokens.hintInk
-            statusHeight = measureStatusHeight(statusLabel.stringValue)
+            statusHeight = max(16, wrappedHeight(statusLabel))
 
         case let .pending(hint):
             statusIconView.isHidden = true
@@ -524,27 +577,68 @@ public final class SystemSettingsAccessoryContentView: NSView {
             let defaultHint = currentStep == .microphone
                 ? L10n.t("perm.status.pending_mic")
                 : L10n.t("perm.status.pending_app")
-            statusLabel.stringValue = hint ?? defaultHint
+            if currentStep == .accessibility, let repairPhase {
+                statusLabel.stringValue = configureRepair(repairPhase, hint: hint)
+            } else {
+                statusLabel.stringValue = hint ?? defaultHint
+            }
             statusLabel.textColor = tokens.hintInk
-            statusHeight = measureStatusHeight(statusLabel.stringValue)
+            statusHeight = max(16, wrappedHeight(statusLabel))
         }
         statusHeightConstraint?.constant = statusHeight
 
         // 5. Action row
         configureActionButtons()
 
-        // 16 top + 24 title + 8 gap + bodyHeight + 12 gap + 64 slot + 8 gap + statusHeight + 12 gap + 32 buttons + 16 bottom
-        let total = 16 + 24 + 8 + bodyHeight + 12 + 64 + 8 + statusHeight + 12 + 32 + 16
+        let actionsHeight = sizeActionRows()
+        let total = 16 + titleHeight + 8 + bodyHeight + 12 + 64 + 8 + statusHeight + 12 + actionsHeight + 16
         return max(Self.nominalHeight, total)
     }
 
-    private func measureStatusHeight(_ text: String) -> CGFloat {
-        let h = ceil((text as NSString).boundingRect(
-            with: NSSize(width: Self.contentWidth, height: 40),
-            options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .regular)]
-        ).height)
-        return max(16, h)
+    private func wrappedHeight(_ label: NSTextField) -> CGFloat {
+        let available = NSRect(x: 0, y: 0, width: Self.contentWidth, height: .greatestFiniteMagnitude)
+        return ceil(label.cell?.cellSize(forBounds: available).height ?? label.intrinsicContentSize.height)
+    }
+
+    private func configureRepair(_ phase: AccessibilityRepair.Phase, hint: String?) -> String {
+        repairButton.isHidden = phase == .unavailable || phase == .granted
+        repairButton.title = phase == .waiting ? L10n.t("perm.btn.open_system_settings") : L10n.t("perm.repair.action")
+        repairButton.isEnabled = phase.canBegin || phase == .waiting
+        if phase == .checking || phase == .confirming || phase == .refreshing {
+            dragTile.isEnabled = false
+            leadingButton.isEnabled = false
+        }
+        switch phase {
+        case .refreshing: return L10n.t("perm.repair.progress")
+        case .busy: return L10n.t("perm.repair.busy")
+        case .unavailable: return L10n.t("perm.repair.unavailable")
+        case .failed: return L10n.t("perm.repair.failed")
+        case .waiting: return L10n.t("perm.repair.waiting")
+        case .ready, .checking, .confirming, .granted: return hint ?? L10n.t("perm.repair.hint")
+        }
+    }
+
+    private func sizeActionRows() -> CGFloat {
+        // Stack instead of truncating when a translation no longer fits two columns.
+        let repairHeight: CGFloat = repairButton.isHidden ? 0 : 40
+        leadingTopConstraint?.constant = 12 + repairHeight
+        trailingTopConstraint?.constant = 12 + repairHeight
+        guard !leadingButton.isHidden else { return 32 + repairHeight }
+        func requiredWidth(_ button: OnboardingActionButton) -> CGFloat {
+            let font = NSFont.systemFont(ofSize: 13, weight: button.visualStyle == .primary ? .semibold : .medium)
+            return ceil((button.title as NSString).size(withAttributes: [.font: font]).width) + 20
+        }
+        let minimum = requiredWidth(leadingButton)
+        let maximum = Self.contentWidth - 8 - requiredWidth(trailingButton)
+        if minimum > maximum {
+            trailingSplitLeading?.isActive = false
+            trailingFullWidthLeading?.isActive = true
+            leadingWidthConstraint?.constant = Self.contentWidth
+            trailingTopConstraint?.constant = 12 + repairHeight + 40
+            return 72 + repairHeight
+        }
+        leadingWidthConstraint?.constant = min(max(minimum, leadingWidthConstraint?.constant ?? minimum), maximum)
+        return 32 + repairHeight
     }
 
     private func configureActionButtons() {
@@ -625,6 +719,13 @@ public final class SystemSettingsAccessoryContentView: NSView {
         }
     }
 
+    @objc private func handleRepairButton() {
+        guard currentStep == .accessibility, case .pending = currentState,
+              !repairButton.isHidden, repairButton.isEnabled, let repairPhase else { return }
+        if repairPhase == .waiting { onShowConsentPane?() }
+        else if repairPhase.canBegin { onRepair?() }
+    }
+
     @objc private func handleLeadingButton() {
         switch (currentStep, currentState) {
         case (.accessibility, .granted):
@@ -651,10 +752,14 @@ public final class SystemSettingsAccessoryContentView: NSView {
 
     public static func title(for step: OnboardingStep) -> String {
         switch step {
-        case .accessibility: return L10n.t("perm.title.accessibility")
+        case .accessibility: return Self.controlPaneTitle()
         case .screenRecording: return L10n.t("perm.title.screen_recording")
         case .microphone: return L10n.t("perm.title.microphone")
         }
+    }
+
+    nonisolated static func controlPaneTitle(majorVersion: Int = ProcessInfo.processInfo.operatingSystemVersion.majorVersion) -> String {
+        majorVersion >= 27 ? L10n.t("perm.title.device_control") : L10n.t("perm.title.accessibility")
     }
 
     public static func explanation(for step: OnboardingStep) -> String {

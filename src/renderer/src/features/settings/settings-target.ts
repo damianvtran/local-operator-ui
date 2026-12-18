@@ -51,6 +51,7 @@ export const SETTINGS_PANEL_IDS = [
 	"integrations",
 	"agent-messages",
 	"account",
+	"computer",
 	"advanced",
 	"imports",
 	"privacy",
@@ -69,6 +70,8 @@ export const DEFAULT_SETTINGS_PANEL: SettingsPanelId = "general";
 export type SettingsTarget = {
 	/** A panel id OR a legacy `?section=` id (resolved through the alias table). */
 	panel?: string;
+	/** In-memory only, never parsed from a URL: a member pressed Review on this offer. */
+	guardReview?: { scope: string; tenant: string; approvalId: string };
 	/** A registry key to reveal and focus (`?setting=`). */
 	setting?: string;
 	/** The Advanced (backend registry) filter text (`?filter=`). */

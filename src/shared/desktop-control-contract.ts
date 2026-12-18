@@ -779,6 +779,12 @@ export type DesktopVoiceState = {
 	provider?: SpeechProvider | null;
 	/** Whether each provider can both hear and speak right now, and why not. */
 	providers?: Record<SpeechProvider, SpeechProviderReadiness>;
+	/**
+	 * Stage B Voice Lock live streaming availability on this daemon (`desktop_voice.py`).
+	 * True when `stt.voice_lock.mode == "voiceprint"` and `LOP_VOICE_LOCK_LIVE` is not off;
+	 * does NOT guarantee hub enablement (which is learned from WS close `4501`).
+	 */
+	voice_lock_live_supported?: boolean;
 };
 
 /** The two speech providers a person can choose; there is no third. */
@@ -818,6 +824,13 @@ export type DesktopVoiceText = {
 	 * cut at the cap; with `reply` it says the reply's tail was.
 	 */
 	spoken_source?: "summary" | "reply";
+	/**
+	 * `text` cut into the pieces the speech route speaks one at a time (the
+	 * server's own cut, joined with "" they equal `text`). The reading highlight
+	 * needs them to know which part of the card is playing; absent on a server
+	 * from before the field, where nothing is highlighted.
+	 */
+	segments?: string[];
 };
 
 /**

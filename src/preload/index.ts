@@ -58,17 +58,23 @@ import {
 	COMPUTER_IPC_CHANNELS,
 	type ComputerApproveAndGuideRequest,
 	type ComputerApproveAndGuideResponse,
+	type ComputerBlocklistMutationResult,
+	type ComputerBlocklistSnapshot,
 	type ComputerCompanionStatus,
 	type ComputerMenuAction,
 	type ComputerPermissionGuideRequest,
 	type ComputerPermissionGuideResponse,
 	type ComputerRestartResponse,
 	type ComputerShortcutState,
+	type ComputerVoiceLockNotice,
+	type ComputerVoiceSampleRequest,
+	type ComputerVoiceSampleResponse,
 	type ComputerVoiceToggleRequest,
 	type ComputerVoiceToggleResponse,
 	type ComputerVoiceUtteranceRequest,
 	type ComputerVoiceUtteranceResponse,
 	type ValidateComputerShortcutResult,
+	usesDeviceControlPane,
 } from "../shared/computer-use";
 import {
 	type DesktopMediaRequest,
@@ -452,6 +458,10 @@ const api = {
 				ipcRenderer.invoke("voice.qwen.resume"),
 			setMuted: (muted: boolean): Promise<QwenVoiceStatus> =>
 				ipcRenderer.invoke("voice.qwen.mute", muted === true),
+			setVolume: (percent: number): Promise<void> =>
+				ipcRenderer.invoke("voice.qwen.volume", percent),
+			cancelPlayback: (): Promise<void> =>
+				ipcRenderer.invoke("voice.qwen.cancel-playback"),
 			onStatus: (listener: (status: QwenVoiceStatus) => void) => {
 				const handler = (_event: unknown, status: QwenVoiceStatus) =>
 					listener(status);
@@ -720,6 +730,7 @@ const api = {
 		report: (report: {
 			themeId?: string;
 			colors?: Partial<WindowChromeColors>;
+			accent?: string;
 			cornerGround?: string;
 		}): Promise<boolean> =>
 			ipcRenderer.invoke(WINDOW_CHROME_REPORT_CHANNEL, report),
@@ -2077,6 +2088,12 @@ const api = {
 
 	/** Local Operator Computer companion Settings & direct-control bridge. */
 	computer: {
+		// Electron reports the product version, not the kernel or user agent.
+		// Share only the label decision, even before the companion connects.
+		usesDeviceControlPane: usesDeviceControlPane(
+			process.platform,
+			process.getSystemVersion?.(),
+		),
 		getStatus: (): Promise<ComputerCompanionStatus> =>
 			ipcRenderer.invoke(COMPUTER_IPC_CHANNELS.status),
 		onStatusChanged: (
@@ -2144,10 +2161,52 @@ const api = {
 			request?: ComputerApproveAndGuideRequest,
 		): Promise<ComputerApproveAndGuideResponse> =>
 			ipcRenderer.invoke(COMPUTER_IPC_CHANNELS.approveAndGuide, request ?? {}),
+		getBlocklist: (): Promise<ComputerBlocklistSnapshot> =>
+			ipcRenderer.invoke(COMPUTER_IPC_CHANNELS.blocklistGet),
+		resetBlocklist: (revision: string): Promise<boolean> =>
+			ipcRenderer.invoke(COMPUTER_IPC_CHANNELS.blocklistReset, revision),
+		showBlocklistFolder: (): Promise<boolean> =>
+			ipcRenderer.invoke(COMPUTER_IPC_CHANNELS.blocklistFolder),
+		addBlockedApp: (appId: string): Promise<ComputerBlocklistMutationResult> =>
+			ipcRenderer.invoke(COMPUTER_IPC_CHANNELS.blocklistAdd, appId),
+		removeBlockedApp: (
+			appId: string,
+		): Promise<ComputerBlocklistMutationResult> =>
+			ipcRenderer.invoke(COMPUTER_IPC_CHANNELS.blocklistRemove, appId),
 		toggleVoice: (
 			request: ComputerVoiceToggleRequest,
 		): Promise<ComputerVoiceToggleResponse> =>
 			ipcRenderer.invoke(COMPUTER_IPC_CHANNELS.voiceToggle, request),
+		voiceSample: (
+			request: ComputerVoiceSampleRequest,
+		): Promise<ComputerVoiceSampleResponse> =>
+			ipcRenderer.invoke(COMPUTER_IPC_CHANNELS.voiceSample, request),
+		onVoiceLockNotice: (
+			callback: (notice: ComputerVoiceLockNotice) => void,
+		): (() => void) => {
+			const handler = (_event: IpcRendererEvent, notice: unknown) => {
+				if (
+					notice !== null &&
+					typeof notice === "object" &&
+					typeof (notice as ComputerVoiceLockNotice).code === "string" &&
+					typeof (notice as ComputerVoiceLockNotice).message === "string"
+				) {
+					callback({
+						code: (notice as ComputerVoiceLockNotice).code,
+						message: (notice as ComputerVoiceLockNotice).message,
+						canOpenSettings: Boolean(
+							(notice as ComputerVoiceLockNotice).canOpenSettings,
+						),
+					});
+				}
+			};
+			ipcRenderer.on(COMPUTER_IPC_CHANNELS.voiceLockNotice, handler);
+			return () =>
+				ipcRenderer.removeListener(
+					COMPUTER_IPC_CHANNELS.voiceLockNotice,
+					handler,
+				);
+		},
 		showHud: (bindingId: string): Promise<{ visible: boolean }> =>
 			ipcRenderer.invoke(COMPUTER_IPC_CHANNELS.hudShow, bindingId),
 		hideHud: (bindingId: string): Promise<{ visible: boolean }> =>
@@ -2171,7 +2230,8 @@ const api = {
 				if (
 					action === "open-pill" ||
 					action === "permissions" ||
-					action === "shortcuts"
+					action === "shortcuts" ||
+					action === "voice-lock"
 				) {
 					callback(action);
 				}

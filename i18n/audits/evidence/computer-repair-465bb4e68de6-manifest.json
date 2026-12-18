@@ -1,0 +1,205 @@
+{
+	"schema": 1,
+	"date": "2026-12-17",
+	"reviewed_worktree_base": "47d886360895dc65039fc4c13928d174fd6e4f08",
+	"namespace": "ui.computer",
+	"scope": "One independent audit of the frozen desktop and companion repair delta only. No live OS actions, UI frame review or release sign-off.",
+	"canonical_evidence_root": "i18n/audits/evidence/<locale>/ui.computer/<audit-id>/",
+	"equivalent_evidence_root": "i18n/receipts/",
+	"mapping": "Each canonical_record is represented by the corresponding immutable receipt. Native hashes and the translator receipt are included in that record.",
+	"source": {
+		"path": "src/i18n/catalogues/en/ui.computer.json",
+		"sha256": "496dbb2a52084a635313383428f142bab00989d4a4e356bbf9811fdc16062c1e"
+	},
+	"context": {
+		"path": "src/i18n/catalogues/en/ui.computer.context.json",
+		"sha256": "a381e22b9be4d720a98184909a1fa8569035f4f76aa56baa604b6e97058486de"
+	},
+	"native_source": {
+		"path": "native/computer/macos/Resources/en.lproj/Localizable.strings",
+		"sha256": "a3cb388c2e1a6779d39c284222311a8a3f578c245ef2d80d93477391889c7500"
+	},
+	"pane_lookup": {
+		"reference": "macOS 27 SecurityPrivacyExtension.appex/Contents/Resources/Localizable.loctable",
+		"sha256": "33615afa62de327cace0501b592a83448f08488df79491f77345102236e03d40",
+		"key": "ACCESSIBILITY",
+		"exception": "No Urdu table; the desktop and native Urdu translations agree."
+	},
+	"records": [
+		{
+			"locale": "es",
+			"session": "465bb4e68de6",
+			"agent": "i18n-auditor",
+			"model": "openai/gpt-6.3-astra",
+			"instance": "465bb4e68de6-computer-repair-es-computer",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			},
+			"canonical_record": "i18n/audits/evidence/es/ui.computer/465bb4e68de6-computer-repair-es-computer/record.json",
+			"receipt": "i18n/receipts/465bb4e68de6-computer-repair-es-computer.json",
+			"receipt_sha256": "30d919e092e0b8db7930453e2b5bbafb3ac2ccc11eb83ce2eb7e9536f65d3d4c",
+			"target": {
+				"path": "src/i18n/catalogues/es/ui.computer.json",
+				"sha256": "5caa5bc8cf88f361f02a1c4e33ba76e31750f3e2a2a174f16bd77f43af124bc3"
+			},
+			"native_target": {
+				"path": "native/computer/macos/Resources/es.lproj/Localizable.strings",
+				"sha256": "e77eb340020272b4c1ec1b486ac1a360dcc7853bc13c2b1da79852a3b1786e4a"
+			}
+		},
+		{
+			"locale": "fr",
+			"session": "465bb4e68de6",
+			"agent": "i18n-auditor",
+			"model": "openai/gpt-6.3-astra",
+			"instance": "465bb4e68de6-computer-repair-fr-computer",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			},
+			"canonical_record": "i18n/audits/evidence/fr/ui.computer/465bb4e68de6-computer-repair-fr-computer/record.json",
+			"receipt": "i18n/receipts/465bb4e68de6-computer-repair-fr-computer.json",
+			"receipt_sha256": "1d356c893781d4d9a639aad3e265260f77274abf509e0ea4aa3fb1a553b54a46",
+			"target": {
+				"path": "src/i18n/catalogues/fr/ui.computer.json",
+				"sha256": "d62a619648a360e00101f09ebf36cbdddebc0494e847711ec9ca0686d496065c"
+			},
+			"native_target": {
+				"path": "native/computer/macos/Resources/fr.lproj/Localizable.strings",
+				"sha256": "29177903cb46f0560ba6ad7ee2fd5bca76002add72ae4ff9abf87f3999018c71"
+			}
+		},
+		{
+			"locale": "hi",
+			"session": "465bb4e68de6",
+			"agent": "i18n-auditor",
+			"model": "openai/gpt-6.3-astra",
+			"instance": "465bb4e68de6-computer-repair-hi-computer",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			},
+			"canonical_record": "i18n/audits/evidence/hi/ui.computer/465bb4e68de6-computer-repair-hi-computer/record.json",
+			"receipt": "i18n/receipts/465bb4e68de6-computer-repair-hi-computer.json",
+			"receipt_sha256": "653efe5247f76282a36454108d503e5aa961aae2ccd3681766d31e7c568efe95",
+			"target": {
+				"path": "src/i18n/catalogues/hi/ui.computer.json",
+				"sha256": "0fab9e8ff6ef0d21cbce1e796e8a3d2a67de450211b31b8daa46e9598a8e3b80"
+			},
+			"native_target": {
+				"path": "native/computer/macos/Resources/hi.lproj/Localizable.strings",
+				"sha256": "ddc5df6c258f863ebe8159c587fe21855fbb51190e17a1b27ada92d60ecc28c0"
+			}
+		},
+		{
+			"locale": "ru",
+			"session": "465bb4e68de6",
+			"agent": "i18n-auditor",
+			"model": "openai/gpt-6.3-astra",
+			"instance": "465bb4e68de6-computer-repair-ru-computer",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			},
+			"canonical_record": "i18n/audits/evidence/ru/ui.computer/465bb4e68de6-computer-repair-ru-computer/record.json",
+			"receipt": "i18n/receipts/465bb4e68de6-computer-repair-ru-computer.json",
+			"receipt_sha256": "26c7da0806c8d33e04f9fe9132a079d58a3aa132be0d365ae3bf3ad3a9fd572b",
+			"target": {
+				"path": "src/i18n/catalogues/ru/ui.computer.json",
+				"sha256": "e6891193b703b900ddfae6b93247f8ee8fcbfb6ce76e220cafec80342fc053fc"
+			},
+			"native_target": {
+				"path": "native/computer/macos/Resources/ru.lproj/Localizable.strings",
+				"sha256": "8ef337dcb638411b18df4a0740aa73a693c5c64fdc69ae5ac7990b9e0adb61af"
+			}
+		},
+		{
+			"locale": "ur",
+			"session": "465bb4e68de6",
+			"agent": "i18n-auditor",
+			"model": "openai/gpt-6.3-astra",
+			"instance": "465bb4e68de6-computer-repair-ur-computer",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			},
+			"canonical_record": "i18n/audits/evidence/ur/ui.computer/465bb4e68de6-computer-repair-ur-computer/record.json",
+			"receipt": "i18n/receipts/465bb4e68de6-computer-repair-ur-computer.json",
+			"receipt_sha256": "3a9c57ced4308f795732be53dd11e22918b841392eca30a93db0178ba96c3a2d",
+			"target": {
+				"path": "src/i18n/catalogues/ur/ui.computer.json",
+				"sha256": "4408289e128f7f53cba9f5fa5905e4fca75a28a8357ca78c121aaa2369d540f5"
+			},
+			"native_target": {
+				"path": "native/computer/macos/Resources/ur.lproj/Localizable.strings",
+				"sha256": "d3c1694a0ba768ccfd3f4a8e92d0abd18beccbfa3f6e9aa2624d07679aa0e2ba"
+			}
+		},
+		{
+			"locale": "vi",
+			"session": "465bb4e68de6",
+			"agent": "i18n-auditor",
+			"model": "openai/gpt-6.3-astra",
+			"instance": "465bb4e68de6-computer-repair-vi-computer",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			},
+			"canonical_record": "i18n/audits/evidence/vi/ui.computer/465bb4e68de6-computer-repair-vi-computer/record.json",
+			"receipt": "i18n/receipts/465bb4e68de6-computer-repair-vi-computer.json",
+			"receipt_sha256": "d66c36e784e6251db84d665527c1c6d248ca1451bc67286ec2a1a2f064e4626a",
+			"target": {
+				"path": "src/i18n/catalogues/vi/ui.computer.json",
+				"sha256": "2bb473d2cb180825be086aa633eb8bb0313e1248570ea7300a5b5f277f18f192"
+			},
+			"native_target": {
+				"path": "native/computer/macos/Resources/vi.lproj/Localizable.strings",
+				"sha256": "1bfe816a05f889d18b9c00676c6b0d8200858fcd509bf7dfb1930fcba7156422"
+			}
+		},
+		{
+			"locale": "zh-CN",
+			"session": "465bb4e68de6",
+			"agent": "i18n-auditor",
+			"model": "openai/gpt-6.3-astra",
+			"instance": "465bb4e68de6-computer-repair-zh-CN-computer",
+			"result": "clean",
+			"findings": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			},
+			"canonical_record": "i18n/audits/evidence/zh-CN/ui.computer/465bb4e68de6-computer-repair-zh-CN-computer/record.json",
+			"receipt": "i18n/receipts/465bb4e68de6-computer-repair-zh-CN-computer.json",
+			"receipt_sha256": "92a22f273f9a7a9a75dea749a21a93e2bf225877fedca544d87608c099773875",
+			"target": {
+				"path": "src/i18n/catalogues/zh-CN/ui.computer.json",
+				"sha256": "0788cb81d2cfd8ac004598a477aac6edaf37ead88aa003dc639323310abd7a6d"
+			},
+			"native_target": {
+				"path": "native/computer/macos/Resources/zh-Hans.lproj/Localizable.strings",
+				"sha256": "b22544e4357d7b74fe907a416216f9dd90b5df455a028a185119067d936ffde2"
+			}
+		}
+	]
+}

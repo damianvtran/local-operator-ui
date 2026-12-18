@@ -1597,39 +1597,25 @@ main[data-workspace-full-height] > [data-chrome-route-band] {
 		 * come from that element's own scrollport. `linear` because the fade should
 		 * be a function of scroll distance and nothing else.
 		 *
-		 * THE RAMP IS ANCHORED AT THE OLDEST END, AND THAT IS THE WHOLE GEOMETRY.
-		 * This container is `flex-col-reverse`, so 0% of the timeline is the NEWEST
-		 * row at rest and 100% is the oldest end - `use-scroll-paging.ts` reads the
-		 * same origin when it computes `distanceFromTopPx`. The content scrolled
-		 * under the bar is therefore MAXIMAL at 0% and zero only at 100%, which is
-		 * why the ramp belongs to the last 24px and not to the first: with the range
-		 * off the tail the backwards fill holds 24px at rest and all the way up, and
-		 * the animation is spent on the only stretch where there is nothing left to
-		 * dissolve. Measured in this app's own engine (Electron 44.3.0, this
-		 * stylesheet's own text, a 1300px-scrollable transcript in a 300px pane):
-		 * 24px at every offset from rest through 480px up - the resting tail is the
-		 * state the operator's report is about and it is fully faded - and
-		 * 24/12/6/0px at 48/12/6/0px above the oldest end, i.e. exactly
-		 * `clamp(distance above the fold, 0, 24)`, with 0px at every offset of a
-		 * transcript that does not overflow. Anchoring the ramp at the TAIL instead
-		 * (`animation-range: 0 24px`) was measured on the same page and is the defect
-		 * this replaces: 0px at rest, so a resting conversation cuts its top row
-		 * under a rule-less bar. Anchoring it at the near end of the travel
-		 * (`0 calc(100% - 24px)`, 24px -> 0px) was measured too and does not hold the
-		 * fade while content remains above the fold - 23.6px at 24px from rest and
-		 * 15px halfway up, so a row cut at the top of a half-scrolled conversation
-		 * would be faded to two thirds.
+		 * THE RAMP IS ANCHORED AT THE OLDEST END (`scrollTop = 0`), AND THAT IS THE
+		 * WHOLE GEOMETRY. This container is a normal top-down `flex-col` scroller,
+		 * so 0% of the timeline is the oldest end (`scrollTop = 0`) and 100% is the
+		 * newest row at rest (`scrollTop = scrollHeight - clientHeight`). Content
+		 * scrolled above the fold is zero at 0% and >= 24px from 24px onward (filled
+		 * forward to 100% at rest), so `animation-range: 0px 24px` produces exactly
+		 * `clamp(distance above the fold, 0, 24)` — 0px at the oldest end, 24px at
+		 * the resting tail, and 0px when unscrollable.
 		 */
 		animation-timeline: scroll(self);
-		animation-range: calc(100% - 24px) 100%;
+		animation-range: 0px 24px;
 	}
 
 	@keyframes transcript-top-fade {
 		from {
-			--lo-transcript-top-fade: 24px;
+			--lo-transcript-top-fade: 0px;
 		}
 		to {
-			--lo-transcript-top-fade: 0px;
+			--lo-transcript-top-fade: 24px;
 		}
 	}
 }
@@ -3421,6 +3407,44 @@ html[data-glass~="pane"] [data-glass-region="pane"] {
 		in srgb,
 		var(--lo-ink) calc(var(--lo-glass-control-mix) * 100%),
 		var(--lo-border-control)
+	);
+}
+/* Framed inline cards, conversation todos, and the unanswered-cards bar's
+ * vertical hairline divider (`[data-inline-unanswered]`, `bg-hairline`) rely
+ * on `--color-hairline` on translucent glass. Unmixed `--lo-hairline` drops to
+ * 1.09:1 on localOperatorDark and fails HAIRLINE_RATIO_FLOOR (1.15:1) or
+ * LINE_SEPARATION_FLOOR (ΔE00 4.0) on 47/59 palettes at the under-window
+ * floor. Nudging toward `ink` by half `--lo-glass-control-mix` clears 59/59
+ * palettes at the clearest floor (>=1.17:1, ΔE00 >=5.46) while staying
+ * <=1.99:1 at the opaque slider end, and leaves `glass: off` unchanged. */
+html[data-glass~="canvas"]
+	:is(
+		[data-glass-region="canvas"],
+		[data-glass-region="canvas-content"],
+		:is(
+				main,
+				:where([data-workspace-frame])
+			)[data-glass-region="canvas-backing"],
+		[data-glass-region="panel"]
+	)
+	:is(
+		[data-lo-inline-ui="actions"],
+		[data-lo-inline-ui="preferences"],
+		[data-inline-todos],
+		[data-inline-unanswered]
+	),
+html[data-glass~="pane"]
+	[data-glass-region="pane"]
+	:is(
+		[data-lo-inline-ui="actions"],
+		[data-lo-inline-ui="preferences"],
+		[data-inline-todos],
+		[data-inline-unanswered]
+	) {
+	--color-hairline: color-mix(
+		in srgb,
+		var(--lo-ink) calc(var(--lo-glass-control-mix) * 50%),
+		var(--lo-hairline)
 	);
 }
 /* Skeleton callers sometimes request a different SOLID ground (for example
@@ -6441,14 +6465,14 @@ html[data-glass~="sidebar"] [data-workspace-header] {
 	[data-lo-child-transcript-fade] [data-lo-canonical-transcript] {
 		animation-name: transcript-top-fade, workspace-transcript-bottom-fade;
 		animation-timeline: scroll(self), scroll(self);
-		animation-range: calc(100% - 24px) 100%, 0px 24px;
+		animation-range: 0px 24px, calc(100% - 24px) 100%;
 	}
 	@keyframes workspace-transcript-bottom-fade {
 		from {
-			--lo-workspace-bottom-fade: 0px;
+			--lo-workspace-bottom-fade: 24px;
 		}
 		to {
-			--lo-workspace-bottom-fade: 24px;
+			--lo-workspace-bottom-fade: 0px;
 		}
 	}
 }
@@ -6841,5 +6865,47 @@ html[data-glass~="sidebar"] [data-workspace-header] {
 	[data-session-label-fade],
 	[data-entity-label-fade] {
 		mask-image: none;
+	}
+}
+
+/*
+ * THE READING HIGHLIGHT on a spoken-summary card (`read-along.ts`). The part the
+ * voice is saying carries a faint accent wash and a hair of extra weight; what
+ * was said steps back to ink-dim; what is still to come stays plain ink. The
+ * weight is drawn with a text-shadow rather than `font-weight`: a heavier face is
+ * wider, so every change of part would re-wrap the lines. The wash is the accent
+ * role mixed at paint time (12% is the ceiling the Team Bridge target cue found
+ * for the accent over a solid ground). All of it is dropped when the voice stops,
+ * so the card at rest is back to a record. The colour fade is skipped under
+ * reduced motion: the part still changes, it just does not animate.
+ */
+.lo-read-part {
+	border-radius: 3px;
+	padding: 0 1px;
+	margin: 0 -1px;
+	-webkit-box-decoration-break: clone;
+	box-decoration-break: clone;
+}
+.lo-read-part[data-read="done"] {
+	color: var(--color-ink-dim);
+}
+.lo-read-part[data-read="now"] {
+	color: var(--color-ink);
+	background-color: color-mix(in srgb, var(--color-accent) 12%, transparent);
+	text-shadow: 0.35px 0 0 currentColor, -0.35px 0 0 currentColor;
+}
+@media (prefers-reduced-motion: no-preference) {
+	.lo-read-part {
+		transition: background-color 120ms ease, color 120ms ease;
+	}
+}
+
+/* Forced colours (Windows High Contrast) overrides the wash, the ink and the
+ * text-shadow, so the part being read keeps a mark the mode does not remove. */
+@media (forced-colors: active) {
+	.lo-read-part[data-read="now"] {
+		text-decoration: underline;
+		text-decoration-thickness: 2px;
+		text-underline-offset: 3px;
 	}
 }

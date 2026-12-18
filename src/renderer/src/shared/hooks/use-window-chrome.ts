@@ -176,9 +176,13 @@ export function reportWindowChromeColors(themeId: string): void {
 	const symbol = styles.getPropertyValue("--lo-ink-muted").trim();
 	const symbolInactive = styles.getPropertyValue("--lo-ink-dim").trim();
 	if (!ground || !symbol || !symbolInactive) return;
+	// Computer follows the final composition, including saved-theme edits that
+	// change neither the theme id nor any of the three caption colours.
+	const accent = styles.getPropertyValue("--lo-accent").trim();
 	void api.report({
 		themeId,
 		colors: { ground, symbol, symbolInactive },
+		accent,
 	});
 }
 
@@ -237,9 +241,8 @@ export function useWindowChrome(): void {
  * route change and a banner appearing, and the caller re-renders on a theme change
  * anyway (its ink is a role).
  *
- * The report also carries the palette's three colours, so a mount of the owner
- * after a theme switch re-states both halves at once - the alternative is two
- * independent channels that can disagree about which palette is current.
+ * Only report the corner here. The theme provider owns the palette report;
+ * remounting a pane must not replay an old palette or Computer accent.
  */
 export function useCornerGround(
 	ref: RefObject<HTMLElement | null>,
