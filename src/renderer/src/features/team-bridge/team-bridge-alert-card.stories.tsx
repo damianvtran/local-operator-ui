@@ -5,6 +5,7 @@ import { type FC, useLayoutEffect, useRef, useState } from "react";
 import type {
 	TeamBridgeAlertMeta,
 	TeamBridgeMessage,
+	TeamBridgeVisual,
 } from "../../../../shared/team-bridge-contract";
 import {
 	TeamBridgeAlertActionsContext,
@@ -697,4 +698,526 @@ export const ChannelMenuWithIntegrations: Story = {
 			</div>
 		);
 	},
+};
+
+/*
+ * PHASE 2 ALERT & INTEGRATION VISUALS STORIES (Unified Spec §5).
+ * Covers all 4 visual families (`timeseries`, `threshold` B1/B2, `bar`,
+ * `metrics`), off-scale protection, sparse/gapped series, resolved
+ * de-escalation, multi-visual folding (Zone 4), narrow 320px matrix,
+ * keyboard/tooltip interaction, RTL Urdu, H3 bodyWithheld, and 0px claim reflow.
+ */
+
+const tsStep = (startMinute: number, count: number) =>
+	Array.from({ length: count }, (_, i) => at(startMinute + i * 2));
+
+const latencySpikeVisual: TeamBridgeVisual = {
+	kind: "timeseries",
+	title: "HTTP p99 latency",
+	subtitle: "/v1/search-sync",
+	unit: "s",
+	window: "20m",
+	timestamps: tsStep(0, 11),
+	series: [
+		{
+			label: "p99",
+			values: [1.8, 2.1, 2.3, 3.2, 4.6, 6.1, 8.9, 10.4, 11.8, 12.1, 12.4],
+		},
+	],
+	thresholds: [
+		{ level: "warning", value: 4, operator: ">" },
+		{ level: "critical", value: 8, operator: ">" },
+	],
+	current_value: 12.4,
+	breached_level: "critical",
+};
+
+const offScaleCriticalVisual: TeamBridgeVisual = {
+	kind: "timeseries",
+	title: "Work-queue projection removals",
+	unit: "count",
+	window: "1h",
+	timestamps: tsStep(0, 8),
+	series: [
+		{
+			label: "Removals/hr",
+			values: [4, 7, 11, 16, 22, 31, 39, 44],
+		},
+	],
+	thresholds: [
+		{ level: "warning", value: 25, operator: ">" },
+		{ level: "critical", value: 250_000, operator: ">" },
+	],
+	current_value: 44,
+	breached_level: "warning",
+};
+
+const multiSeriesGapsVisual: TeamBridgeVisual = {
+	kind: "timeseries",
+	title: "Cluster ingress error rate by AZ",
+	unit: "%",
+	window: "30m",
+	timestamps: tsStep(0, 10),
+	series: [
+		{
+			label: "ca-central-1a",
+			values: [0.4, 0.5, 1.2, null, null, 3.8, 4.9, 5.4, 5.1, 5.6],
+		},
+		{
+			label: "ca-central-1b",
+			values: [0.3, 0.4, 0.7, 1.1, 1.9, 2.3, null, 2.8, 3.1, 2.9],
+		},
+		{
+			label: "ca-central-1d",
+			values: [0.2, 0.2, 0.3, 0.4, 0.5, 0.6, 0.8, 0.9, 0.7, 0.8],
+		},
+	],
+	thresholds: [{ level: "critical", value: 5, operator: ">" }],
+	current_value: 5.6,
+	breached_level: "critical",
+};
+
+const sparseCloudWatchVisual: TeamBridgeVisual = {
+	kind: "timeseries",
+	title: "5XXError rate spike (2 of 5 datapoints)",
+	unit: "%",
+	sparse: true,
+	timestamps: [at(10), at(14), at(18)],
+	series: [{ label: "ALB 5XX", values: [6.2, 7.4, 8.5] }],
+	thresholds: [{ level: "critical", value: 5, operator: ">" }],
+	current_value: 8.5,
+	breached_level: "critical",
+};
+
+const bulletGaugeVisual: TeamBridgeVisual = {
+	kind: "threshold",
+	title: "Container memory utilization",
+	metric: "container_memory_working_set_bytes",
+	unit: "%",
+	window: "10m",
+	min: 0,
+	max: 100,
+	current_value: 94.2,
+	breached_level: "critical",
+	thresholds: [
+		{ level: "warning", value: 80, operator: ">" },
+		{ level: "critical", value: 90, operator: ">" },
+	],
+};
+
+const ruleOnlySingleVisual: TeamBridgeVisual = {
+	kind: "threshold",
+	title: "HTTP p99 latency",
+	unit: "s",
+	window: "15m",
+	breached_level: "critical",
+	thresholds: [{ level: "critical", value: 8, operator: ">" }],
+};
+
+const ruleOnlyTwoStageVisual: TeamBridgeVisual = {
+	kind: "threshold",
+	title: "work-queue projection rows removed by the reconciler",
+	metric: "clm.reconciler.rows_deleted",
+	unit: "count",
+	window: "1h",
+	breached_level: "warning",
+	thresholds: [
+		{ level: "warning", value: 25, operator: ">" },
+		{ level: "critical", value: 250_000, operator: ">" },
+	],
+};
+
+const breakdownSemanticVisual: TeamBridgeVisual = {
+	kind: "bar",
+	title: "Node disk utilization across EKS pool",
+	unit: "%",
+	orientation: "horizontal",
+	palette: "semantic",
+	min: 0,
+	max: 100,
+	thresholds: [
+		{ level: "warning", value: 75, operator: ">" },
+		{ level: "critical", value: 85, operator: ">" },
+	],
+	items: [
+		{ label: "ip-10-0-14-88", value: 93.4 },
+		{ label: "ip-10-0-18-12", value: 88.1 },
+		{ label: "ip-10-0-11-45", value: 79.5 },
+		{ label: "ip-10-0-15-03", value: 64.2 },
+		{ label: "ip-10-0-19-77", value: 58.0 },
+		{ label: "ip-10-0-12-91", value: 49.6 },
+		{ label: "ip-10-0-16-24", value: 41.3 },
+		{ label: "ip-10-0-17-50", value: 33.8 },
+	],
+};
+
+const breakdownCategoricalVisual: TeamBridgeVisual = {
+	kind: "bar",
+	title: "Failed requests by upstream route",
+	unit: "count",
+	orientation: "horizontal",
+	palette: "categorical",
+	items: [
+		{ label: "/v1/search-sync", value: 412 },
+		{ label: "/v1/entities/resolve", value: 289 },
+		{ label: "/v1/watchlists/screen", value: 164 },
+		{ label: "/v1/adverse-media", value: 92 },
+	],
+};
+
+const metricsStripVisual: TeamBridgeVisual = {
+	kind: "metrics",
+	title: "Ingest service health snapshot",
+	window: "5m",
+	stats: [
+		{
+			label: "Error rate",
+			value: 4.1,
+			unit: "%",
+			delta: 3.9,
+			delta_label: "vs baseline",
+			tone: "danger",
+		},
+		{
+			label: "p99 latency",
+			value: 12.4,
+			unit: "s",
+			delta: 4.4,
+			tone: "warning",
+		},
+		{ label: "Affected pods", value: 6, unit: "count" },
+		{ label: "DLQ depth", value: 1420, unit: "count", delta: 310 },
+	],
+};
+
+export const VisualTimeseriesLatencySpike: Story = {
+	args: {
+		messages: [
+			alert(
+				{
+					severity: "sev1",
+					title: "Core search p99 latency spike",
+					summary: "Elevated tail latency after the 18:55 canary rollout.",
+					visuals: [latencySpikeVisual],
+				},
+				{ id: "bcmsg_vis_ts_spike" },
+			),
+		],
+	},
+};
+
+export const VisualTimeseriesOffScaleCritical: Story = {
+	args: {
+		messages: [
+			alert(
+				{
+					severity: "sev2",
+					title: "Reconciler removals above warning tier",
+					summary:
+						"Warning tier breached while critical ceiling sits far off scale.",
+					visuals: [offScaleCriticalVisual],
+				},
+				{ id: "bcmsg_vis_ts_offscale" },
+			),
+		],
+	},
+};
+
+export const VisualTimeseriesMultiSeriesAndGaps: Story = {
+	args: {
+		messages: [
+			alert(
+				{
+					severity: "sev1",
+					title: "Ingress error rate & sparse CloudWatch datapoints",
+					summary:
+						"Multi-series plot with null gaps paired with sparse M-of-N CloudWatch markers.",
+					visuals: [multiSeriesGapsVisual, sparseCloudWatchVisual],
+				},
+				{ id: "bcmsg_vis_ts_multi" },
+			),
+		],
+	},
+};
+
+export const VisualTimeseriesResolved: Story = {
+	args: {
+		messages: [
+			alert(
+				{
+					severity: "sev1",
+					status: "resolved",
+					resolved_at: at(24),
+					claim_summary: claimed,
+					title: "Core search p99 latency spike",
+					summary: "Latency returned below threshold after rollback.",
+					visuals: [latencySpikeVisual],
+				},
+				{ id: "bcmsg_vis_ts_resolved" },
+			),
+		],
+	},
+};
+
+export const VisualThresholdBulletGauge: Story = {
+	args: {
+		messages: [
+			alert(
+				{
+					severity: "sev1",
+					title: "entity-resolution-svc memory saturation",
+					summary:
+						"Working set approached container limit during batch index load.",
+					visuals: [bulletGaugeVisual],
+				},
+				{ id: "bcmsg_vis_bullet" },
+			),
+		],
+	},
+};
+
+export const VisualThresholdRuleOnly: Story = {
+	args: {
+		messages: [
+			alert(
+				{
+					app_id: ALERTMANAGER,
+					app_name: "Alertmanager",
+					source: "alertmanager",
+					severity: "sev2",
+					title: "Prod2CoreSvcHighLatencyP99",
+					summary: "[core][prod-2][P2] HTTP p99 latency >8s for 15m",
+					visuals: [ruleOnlySingleVisual],
+				},
+				{ id: "bcmsg_vis_rule_single", seq: 1 },
+			),
+			alert(
+				{
+					severity: "sev3",
+					title: "Work-queue projection rows removed by the reconciler",
+					summary: "The work-queue reconciler DELETED work_items rows.",
+					visuals: [ruleOnlyTwoStageVisual],
+				},
+				{ id: "bcmsg_vis_rule_twostage", seq: 2, created_at: at(5) },
+			),
+		],
+	},
+};
+
+export const VisualBreakdownWithThreshold: Story = {
+	args: {
+		messages: [
+			alert(
+				{
+					severity: "sev2",
+					title: "EKS node disk pressure across worker pool",
+					summary: "Two nodes crossed the 85% critical threshold.",
+					visuals: [breakdownSemanticVisual, breakdownCategoricalVisual],
+				},
+				{ id: "bcmsg_vis_bar" },
+			),
+		],
+	},
+};
+
+export const VisualMetricsStrip: Story = {
+	args: {
+		messages: [
+			alert(
+				{
+					severity: "sev1",
+					title: "Ingest service degraded",
+					summary:
+						"Error rate and tail latency spiked across six pods in prod-2.",
+					visuals: [metricsStripVisual],
+				},
+				{ id: "bcmsg_vis_metrics" },
+			),
+		],
+	},
+};
+
+export const VisualPrimaryPlusSecondary: Story = {
+	args: { messages: [] },
+	render: () => {
+		const message = alert(
+			{
+				severity: "sev1",
+				title: "Multi-visual incident with overflow folded in Zone 4",
+				summary:
+					"Primary timeseries and secondary metrics render inline; visuals 2..3 fold into expanded details.",
+				visuals: [
+					latencySpikeVisual,
+					metricsStripVisual,
+					breakdownCategoricalVisual,
+					bulletGaugeVisual,
+				],
+			},
+			{ id: "bcmsg_vis_multi_fold" },
+		);
+		const card = teamBridgeAlertCard(message);
+		if (!card) throw new Error("VisualPrimaryPlusSecondary requires a card");
+		return (
+			<div className="w-[760px] bg-canvas p-3">
+				<TeamBridgeAlertCard
+					card={card}
+					defaultExpanded
+					onResponders={() => {}}
+				/>
+			</div>
+		);
+	},
+};
+
+export const VisualNarrow320Matrix: Story = {
+	args: {
+		width: 320,
+		messages: [
+			alert(
+				{
+					severity: "sev1",
+					title: "Latency spike (narrow)",
+					summary: "Narrow in-plot de-collision and Mode C-Stacked bars.",
+					visuals: [latencySpikeVisual, breakdownSemanticVisual],
+				},
+				{ id: "bcmsg_vis_narrow_1", seq: 1 },
+			),
+			alert(
+				{
+					severity: "sev2",
+					title: "Bullet gauge & metrics (narrow)",
+					summary: "Under-track key row fallback and 2-column KPI grid.",
+					visuals: [bulletGaugeVisual, metricsStripVisual],
+				},
+				{ id: "bcmsg_vis_narrow_2", seq: 2, created_at: at(6) },
+			),
+			alert(
+				{
+					severity: "sev3",
+					title: "Two-stage rule strip (narrow)",
+					summary: "Rule chips wrap cleanly at 320px.",
+					visuals: [ruleOnlyTwoStageVisual],
+				},
+				{ id: "bcmsg_vis_narrow_3", seq: 3, created_at: at(10) },
+			),
+		],
+	},
+};
+
+export const VisualActiveTooltipAndKeyboard: Story = {
+	args: {
+		messages: [
+			alert(
+				{
+					severity: "sev1",
+					title: "Focus or hover chart to scrub points",
+					summary:
+						"Tab to the chart region and press ArrowRight / End / Escape to inspect marks.",
+					visuals: [latencySpikeVisual, bulletGaugeVisual],
+				},
+				{ id: "bcmsg_vis_interactive" },
+			),
+		],
+	},
+};
+
+export const VisualRtlUrdu: Story = {
+	args: { messages: [] },
+	render: () => {
+		const messages = [
+			alert(
+				{
+					severity: "sev1",
+					title: "API latency spike in prod-2",
+					summary: "Headers mirror in Urdu RTL while SVG plots stay LTR.",
+					visuals: [latencySpikeVisual, bulletGaugeVisual],
+				},
+				{ id: "bcmsg_vis_rtl_1", seq: 1 },
+			),
+			alert(
+				{
+					severity: "sev2",
+					title: "Two-stage rule & KPI strip (RTL)",
+					summary: "Numeric and operator tokens stay isolated LTR.",
+					visuals: [ruleOnlyTwoStageVisual, metricsStripVisual],
+				},
+				{ id: "bcmsg_vis_rtl_2", seq: 2, created_at: at(5) },
+			),
+		];
+		return (
+			<div dir="rtl" lang="ur" className="w-[640px] bg-canvas p-3 text-ink">
+				<div className="flex flex-col gap-3">
+					{messages.map((msg) => {
+						const card = teamBridgeAlertCard(msg);
+						return card ? (
+							<TeamBridgeAlertCard
+								key={msg.id}
+								card={card}
+								locale="ur"
+								onResponders={() => {}}
+							/>
+						) : null;
+					})}
+				</div>
+			</div>
+		);
+	},
+};
+
+export const VisualBodyWithheldH3: Story = {
+	args: {
+		messages: [
+			alert(
+				{
+					severity: "sev1",
+					title: "Withheld root must never leak visuals",
+					visuals: [latencySpikeVisual, metricsStripVisual],
+				},
+				{ id: "bcmsg_vis_withheld", body: null },
+			),
+		],
+	},
+};
+
+const ReflowFrameWithVisual: FC = () => {
+	const ref = useRef<HTMLDivElement>(null);
+	const [heights, setHeights] = useState<string[]>([]);
+	useLayoutEffect(() => {
+		const cards = ref.current?.querySelectorAll("[data-alert-card]") ?? [];
+		setHeights(
+			Array.from(cards).map(
+				(card) => `${card.getBoundingClientRect().height.toFixed(2)}px`,
+			),
+		);
+	}, []);
+	return (
+		<div ref={ref} className="flex flex-col gap-1">
+			<ListFrame
+				width={620}
+				messages={claimStates.map(([name, summary], index) =>
+					alert(
+						{ claim_summary: summary, visuals: [latencySpikeVisual] },
+						{
+							id: `bcmsg_vis_reflow_${name}`,
+							seq: index + 1,
+							created_at: at(2 + index * 10),
+						},
+					),
+				)}
+			/>
+			<output
+				data-reflow-heights={heights.join(",")}
+				className="font-mono text-ink-muted text-meta"
+			>
+				{claimStates
+					.map(([name], i) => `${name}=${heights[i] ?? "?"}`)
+					.join("  ")}
+			</output>
+		</div>
+	);
+};
+
+export const ClaimStatesShareOneHeightWithVisual: Story = {
+	args: { messages: [] },
+	render: () => <ReflowFrameWithVisual />,
 };

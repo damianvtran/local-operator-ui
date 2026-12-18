@@ -1235,6 +1235,20 @@ const STRUCTURAL_CALL_SITES = [
 		must: "animate-install-turn absolute -top-2.5 left-0.5 size-3 rounded-full border-2 border-control border-t-accent",
 		why: "the head mark is the running mark at the rail's head - the same object in the same stroke - and a single pin would stay green while this site regressed",
 	},
+	{
+		/*
+		 * TEAM BRIDGE ALERT VISUAL BULLET TRACK (`team-bridge-visual.tsx`, Phase 2
+		 * Unified Spec §5.2). The horizontal bullet gauge track is `sunken` on the
+		 * card's `surface` ground, whose fill step alone is under 3:1; the 1px
+		 * `border-control` (`var(--color-control)`) stroke is what holds WCAG
+		 * 1.4.11 3:1 across all 59 palettes x 4 contrast presets.
+		 */
+		what: "team bridge alert visual bullet track wears border-control edge",
+		file: "src/renderer/src/features/team-bridge/team-bridge-visual.tsx",
+		must: 'export const BULLET_TRACK_STROKE = "var(--color-control)";',
+		also: ["stroke={BULLET_TRACK_STROKE}"],
+		why: "the bullet gauge track sits on `surface` with a `sunken` fill; dropping its edge from `border-control` to `hairline` or removing it breaks WCAG 1.4.11 3:1 while palette rows stay green",
+	},
 ];
 
 /* ---- 5. the run --------------------------------------------------------- */
