@@ -535,7 +535,7 @@ test("a blob already at the current version is passed through untouched", () => 
  */
 test("the persist version is 8, retiring workspace tabs and seeding minimal-chrome overview state", () => {
 	/* Each step moves this number; the cells below pin what each one does. */
-	assert.equal(UI_PREFERENCES_VERSION, 8);
+	assert.equal(UI_PREFERENCES_VERSION, 9);
 });
 
 test("a v1 blob loses only the retired chatMeasureWidth (#895) and gains v5/v7/v8 defaults", () => {

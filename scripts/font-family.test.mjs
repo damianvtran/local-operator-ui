@@ -182,7 +182,7 @@ test("persistedUiPreferences and mergePersistedUiPreferences round-trip fontFami
 		mergePersistedUiPreferences,
 	} = mod;
 
-	assert.equal(UI_PREFERENCES_VERSION, 8);
+	assert.equal(UI_PREFERENCES_VERSION, 9);
 
 	const fakeCurrent = {
 		themeName: "localOperatorDark",

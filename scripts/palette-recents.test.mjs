@@ -415,7 +415,7 @@ test("the palette's order is a persisted preference, defaulting to relevance", (
 });
 
 test("a v6 blob without the key migrates to the default, and a hand-edited blob cannot pick a third order", async () => {
-	assert.equal(UI_PREFERENCES_VERSION, 8);
+	assert.equal(UI_PREFERENCES_VERSION, 9);
 	memory.set(
 		"ui-preferences-storage",
 		JSON.stringify({
