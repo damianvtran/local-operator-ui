@@ -65,10 +65,6 @@ export const RUNTIME_DEPENDENCIES = [
 		why: "src/main/update-service.ts:23 imports `autoUpdater` at runtime; src/preload/index.ts imports only its types",
 	},
 	{
-		name: "posthog-node",
-		why: "src/main/index.ts (main-process telemetry)",
-	},
-	{
 		name: "zod",
 		why: "src/main/backend/config.ts, src/main/desktop-media.ts, src/shared/desktop-contract.ts",
 	},
