@@ -120,6 +120,62 @@ struct DogfoodFixesTests {
             alpha: 1.0,
             ownerName: "Local Operator"
         )
+        // macOS-realistic attached AXSheet: omitted from kAXWindowsAttribute (`isAXWindow: false`),
+        // empty title, Layer 0, opaque, sub-window size (320x180 inside 1440x900).
+        let realisticAXSheet = CursorWindow(
+            pid: 4200,
+            id: "204",
+            bounds: CGRect(x: 300, y: 260, width: 320, height: 180),
+            layer: 0,
+            isAXWindow: false,
+            title: "",
+            alpha: 1.0,
+            ownerName: "Local Operator"
+        )
+        // macOS-realistic _NSPopoverWindow: omitted from kAXWindowsAttribute (`isAXWindow: false`),
+        // empty title, Layer 0, alpha 0.90, sub-window size (240x168).
+        let realisticNSPopover = CursorWindow(
+            pid: 4200,
+            id: "205",
+            bounds: CGRect(x: 320, y: 280, width: 240, height: 168),
+            layer: 0,
+            isAXWindow: false,
+            title: "",
+            alpha: 0.90,
+            ownerName: "Local Operator"
+        )
+        // macOS-realistic floating Layer 3 NSPanel: omitted from kAXWindowsAttribute (`isAXWindow: false`),
+        // empty title, Layer 3, opaque (both sub-window and full-window MUST occlude!).
+        let realisticFloatingPanel = CursorWindow(
+            pid: 4200,
+            id: "206",
+            bounds: CGRect(x: 300, y: 270, width: 300, height: 184),
+            layer: 3,
+            isAXWindow: false,
+            title: "",
+            alpha: 1.0,
+            ownerName: "Local Operator"
+        )
+        let fullWindowLayer3Panel = CursorWindow(
+            pid: 4200,
+            id: "207",
+            bounds: targetBounds,
+            layer: 3,
+            isAXWindow: false,
+            title: "",
+            alpha: 1.0,
+            ownerName: "Local Operator"
+        )
+        let fullWindowLayer1Panel = CursorWindow(
+            pid: 4200,
+            id: "208",
+            bounds: targetBounds,
+            layer: 1,
+            isAXWindow: false,
+            title: "",
+            alpha: 1.0,
+            ownerName: "Local Operator"
+        )
         let unknownAXSamePID = CursorWindow(
             pid: 4200,
             id: "201",
@@ -173,6 +229,11 @@ struct DogfoodFixesTests {
 
         for occluder in [
             realSamePIDSheet,
+            realisticAXSheet,
+            realisticNSPopover,
+            realisticFloatingPanel,
+            fullWindowLayer3Panel,
+            fullWindowLayer1Panel,
             unknownAXSamePID,
             titledNonAXSamePID,
             opaqueHighLayerSamePID,
@@ -213,6 +274,73 @@ struct DogfoodFixesTests {
             #expect(details["occluder_owner"] == .string(occluder.ownerName ?? ""))
             #expect(details["occluder_layer"] == .int(Int64(occluder.layer)))
             #expect(details["occluder_alpha"] == .double(occluder.alpha))
+        }
+
+        // 7. Unpinned (`windowID == nil`) and `.app`-scoped clicks targeting an 800x632 main
+        // window covered by realistic macOS AXSheet (320x180), NSPopover (240x168), or Layer 3
+        // NSPanel (300x184) with `isAXWindow: false` MUST ALSO fail closed with `occluded_by_window`.
+        let smallMainBounds = CGRect(x: 100, y: 80, width: 800, height: 632)
+        let smallMainWin = CursorWindow(
+            pid: 5100,
+            id: "4514",
+            bounds: smallMainBounds,
+            layer: 0,
+            isAXWindow: true,
+            title: "Document",
+            alpha: 1.0,
+            ownerName: "TestApp"
+        )
+        let macOSSheet = CursorWindow(
+            pid: 5100,
+            id: "4515",
+            bounds: CGRect(x: 340, y: 120, width: 320, height: 180),
+            layer: 0,
+            isAXWindow: false,
+            title: "",
+            alpha: 1.0,
+            ownerName: "TestApp"
+        )
+        let macOSPopover = CursorWindow(
+            pid: 5100,
+            id: "4497",
+            bounds: CGRect(x: 360, y: 140, width: 240, height: 168),
+            layer: 0,
+            isAXWindow: false,
+            title: "",
+            alpha: 0.90,
+            ownerName: "TestApp"
+        )
+        let macOSPanel = CursorWindow(
+            pid: 5100,
+            id: "4516",
+            bounds: CGRect(x: 350, y: 130, width: 300, height: 184),
+            layer: 3,
+            isAXWindow: false,
+            title: "",
+            alpha: 1.0,
+            ownerName: "TestApp"
+        )
+        let coveredPoint = CGPoint(x: 460, y: 200)
+        for overlay in [macOSSheet, macOSPopover, macOSPanel] {
+            for scope in [CursorScope.desktop, CursorScope.app] {
+                let res = CursorAnchor.diagnose(
+                    pid: 5100,
+                    frontmostPID: 5100,
+                    windowID: nil,
+                    windowBounds: nil,
+                    point: coveredPoint,
+                    windows: [overlay, smallMainWin],
+                    scope: scope,
+                    onDisplay: { _ in true }
+                )
+                guard case let .failed(failure) = res else {
+                    Issue.record("Expected unpinned \(scope) occlusion failure for overlay id=\(overlay.id)")
+                    continue
+                }
+                #expect(failure.reason == "occluded_by_window")
+                #expect(failure.occluderWindowID == overlay.id)
+                #expect(failure.occluderLayer == overlay.layer)
+            }
         }
     }
 
@@ -430,8 +558,8 @@ struct DogfoodFixesTests {
         #expect(sorted.map(\.text) == ["Allow", "Continue", "Select all"])
     }
 
-    @Test("VisionOCREngine recognizes text labels on a synthetically rendered CGImage in top-left coordinates")
-    func visionOCREngineRecognizesSyntheticImage() throws {
+    @Test("VisionOCREngine recognizes text labels asynchronously on a dedicated GCD queue in top-left coordinates")
+    func visionOCREngineRecognizesSyntheticImage() async throws {
         let width = 800
         let height = 480
         let image = try makeSyntheticTextImage(
@@ -452,7 +580,7 @@ struct DogfoodFixesTests {
             captureBounds: captureBounds
         )
 
-        let result = try VisionOCREngine.recognizeText(cgImage: image, geometry: geometry)
+        let result = try await VisionOCREngine.recognizeText(cgImage: image, geometry: geometry)
         #expect(result.latencyMs >= 0.0)
         #expect(result.blocks.count >= 3)
 
@@ -662,16 +790,42 @@ struct DogfoodFixesTests {
             onscreen: true,
             layer: 3
         )
+        // Untitled Layer 3 floating panel and Layer 0 sub-window sheet/popover MUST be preserved!
+        let untitledFloatingPanel = WindowInfo(
+            windowId: "105",
+            title: "",
+            bounds: Rect(x: 350, y: 180, width: 300, height: 184),
+            focused: false,
+            minimized: false,
+            isMain: false,
+            hasAxWindow: false,
+            onscreen: true,
+            layer: 3
+        )
+        let untitledSubwindowSheet = WindowInfo(
+            windowId: "106",
+            title: "",
+            bounds: Rect(x: 340, y: 120, width: 320, height: 180),
+            focused: false,
+            minimized: false,
+            isMain: false,
+            hasAxWindow: false,
+            onscreen: true,
+            layer: 0
+        )
 
         let sorted = WindowPIDResolver.filterAndSortWindows([
             electronInsetOverlay,
             tinyHelper,
             titledNonAXPanel,
+            untitledFloatingPanel,
+            untitledSubwindowSheet,
             secondaryAXWin,
             mainWin,
         ])
-        // Overlays & tiny empty helpers removed; real main AXWindow guaranteed at index 0.
-        #expect(sorted.map(\.windowId) == ["100", "103", "104"])
+        // Near-full-window Layer 0 Electron overlay & tiny empty helpers removed;
+        // real main AXWindow guaranteed at index 0; floating panels & sub-window sheets retained.
+        #expect(sorted.map(\.windowId) == ["100", "103", "104", "106", "105"])
 
         // Focused window always beats non-focused even if smaller / non-main.
         let focusedSecondary = WindowInfo(
@@ -781,6 +935,272 @@ struct DogfoodFixesTests {
         #expect(apiErr.details["window_id"] == .string("8421"))
         #expect(apiErr.details["sc_error_code"] == .int(-3811))
         #expect(apiErr.details["reason"] == .string("sc_stream_error_off_space"))
+    }
+
+    @Test("Capture-eligible off-Space classifier never misclassifies on-screen Layer 1..3 windows or host windows as window_off_space")
+    func captureEligibleOffSpaceExcludesOnScreenLayerPanelsAndHostWindows() {
+        let onScreenLayer3 = WindowPIDResolver.CaptureWindowCandidate(
+            pid: 3100,
+            bundleId: "com.example.App",
+            windowId: "55",
+            layer: 3,
+            width: 320,
+            height: 200
+        )
+        let onScreenLayer0 = WindowPIDResolver.CaptureWindowCandidate(
+            pid: 3100,
+            bundleId: "com.example.App",
+            windowId: "10",
+            layer: 0,
+            width: 1200,
+            height: 800
+        )
+        let offSpaceLayer0 = WindowPIDResolver.CaptureWindowCandidate(
+            pid: 3100,
+            bundleId: "com.example.App",
+            windowId: "77",
+            layer: 0,
+            width: 1200,
+            height: 800
+        )
+        let offSpaceHostLayer0 = WindowPIDResolver.CaptureWindowCandidate(
+            pid: 9999,
+            bundleId: ComputerProtocol.bundleID,
+            windowId: "88",
+            layer: 0,
+            width: 400,
+            height: 300
+        )
+
+        // 1. Pinned on-screen Layer 3 floating panel MUST NOT be classified as window_off_space.
+        #expect(
+            WindowPIDResolver.isCaptureEligibleWindowOffSpace(
+                appId: "com.example.App",
+                windowId: "55",
+                onScreenWindows: [onScreenLayer3, onScreenLayer0],
+                allSpaceWindows: [onScreenLayer3, onScreenLayer0, offSpaceLayer0],
+                ownPID: 9999
+            ) == false
+        )
+
+        // 2. Unpinned app whose ONLY window anywhere is a Layer 3 panel is NOT off-Space.
+        #expect(
+            WindowPIDResolver.isCaptureEligibleWindowOffSpace(
+                appId: "com.example.App",
+                windowId: nil,
+                onScreenWindows: [onScreenLayer3],
+                allSpaceWindows: [onScreenLayer3],
+                ownPID: 9999
+            ) == false
+        )
+
+        // 3. Pinned Layer 0 window present only in allSpaceWindows IS off-Space.
+        #expect(
+            WindowPIDResolver.isCaptureEligibleWindowOffSpace(
+                appId: "com.example.App",
+                windowId: "77",
+                onScreenWindows: [onScreenLayer3, onScreenLayer0],
+                allSpaceWindows: [onScreenLayer3, onScreenLayer0, offSpaceLayer0],
+                ownPID: 9999
+            ) == true
+        )
+
+        // 4. Pinned Layer 0 window that IS on-screen MUST NOT be classified as off-Space.
+        #expect(
+            WindowPIDResolver.isCaptureEligibleWindowOffSpace(
+                appId: "com.example.App",
+                windowId: "10",
+                onScreenWindows: [onScreenLayer0],
+                allSpaceWindows: [onScreenLayer0, offSpaceLayer0],
+                ownPID: 9999
+            ) == false
+        )
+
+        // 5. Companion host application windows are excluded from off-Space classification.
+        #expect(
+            WindowPIDResolver.isCaptureEligibleWindowOffSpace(
+                appId: ComputerProtocol.bundleID,
+                windowId: "88",
+                onScreenWindows: [],
+                allSpaceWindows: [offSpaceHostLayer0],
+                ownPID: 9999
+            ) == false
+        )
+    }
+
+    @Test("InputEngine.wrapBatchFailure preserves inner stale_observation diagnostics alongside authoritative batch keys")
+    func batchFailurePreservesStructuredDiagnostics() {
+        let priorReceipt = ActionReceipt(actionKind: "click", observationId: "obs_1")
+        let innerDetails: [String: JSONValue] = [
+            "reason": .string("occluded_by_window"),
+            "target_pid": .int(4200),
+            "frontmost_pid": .int(4200),
+            "target_window_id": .string("100"),
+            "occluder_window_id": .string("4516"),
+            "occluder_pid": .int(4200),
+            "occluder_owner": .string("TestApp"),
+            "occluder_layer": .int(3),
+            "occluder_alpha": .double(1.0),
+            // Conflicting batch keys from inner details must be overwritten authoritatively.
+            "completed": .integer(999),
+            "failed_index": .integer(999),
+        ]
+
+        let wrapped = InputEngine.wrapBatchFailure(
+            httpStatus: 409,
+            code: "stale_observation",
+            message: "Input target lost focus or is covered.",
+            retryable: true,
+            extraDetails: innerDetails,
+            receipts: [priorReceipt],
+            failedIndex: 1,
+            total: 3
+        )
+
+        #expect(wrapped.httpStatus == 409)
+        #expect(wrapped.code == "stale_observation")
+        // Retrying a partially committed batch is disallowed.
+        #expect(wrapped.retryable == false)
+        // Inner diagnostic keys are preserved verbatim.
+        #expect(wrapped.details["reason"] == .string("occluded_by_window"))
+        #expect(wrapped.details["target_pid"] == .int(4200))
+        #expect(wrapped.details["frontmost_pid"] == .int(4200))
+        #expect(wrapped.details["target_window_id"] == .string("100"))
+        #expect(wrapped.details["occluder_window_id"] == .string("4516"))
+        #expect(wrapped.details["occluder_pid"] == .int(4200))
+        #expect(wrapped.details["occluder_owner"] == .string("TestApp"))
+        #expect(wrapped.details["occluder_layer"] == .int(3))
+        #expect(wrapped.details["occluder_alpha"] == .double(1.0))
+        // Authoritative batch progress keys win.
+        #expect(wrapped.details["completed"] == .integer(1))
+        #expect(wrapped.details["failed_index"] == .integer(1))
+        #expect(wrapped.details["remaining"] == .integer(2))
+        if case let .array(receiptsArr) = wrapped.details["receipts"] {
+            #expect(receiptsArr.count == 1)
+        } else {
+            Issue.record("Expected receipts array in wrapped batch error details")
+        }
+
+        // When zero actions committed, inner retryable=true is preserved.
+        let firstStepFail = InputEngine.wrapBatchFailure(
+            httpStatus: 409,
+            code: "window_off_space",
+            message: "Off Space",
+            retryable: true,
+            extraDetails: ["app_id": .string("com.google.Chrome"), "window_id": .string("77")],
+            receipts: [],
+            failedIndex: 0,
+            total: 2
+        )
+        #expect(firstStepFail.retryable == true)
+        #expect(firstStepFail.details["app_id"] == .string("com.google.Chrome"))
+        #expect(firstStepFail.details["window_id"] == .string("77"))
+        #expect(firstStepFail.details["failed_index"] == .integer(0))
+        #expect(firstStepFail.details["remaining"] == .integer(2))
+    }
+
+    @Test("ScreenCaptureEngine enforces policy and Secure Input refusal on both mode='ocr' (includeImageData=false) and screenshot+OCR paths")
+    func screenCaptureEngineOCRPolicyAndSecureInputRefusal() async {
+        let policy = PolicyEngine(userConfig: UserPolicyConfig(blockedApps: ["com.example.user-blocked-app"]))
+
+        // 1. Secure Input active MUST refuse fail-closed with 403 secure_input_active
+        //    before ScreenCaptureKit or Screen Recording TCC is touched.
+        let secureEngine = ScreenCaptureEngine(policy: policy, secureInputProvider: { true })
+        for includeData in [false, true] {
+            do {
+                _ = try await secureEngine.captureSingleFrame(
+                    observationId: "obs_sec",
+                    target: Target(appId: "com.apple.Finder"),
+                    windowScoped: true,
+                    includeImageData: includeData
+                )
+                Issue.record("Expected secure_input_active refusal for includeImageData=\(includeData)")
+            } catch let err as ComputerAPIError {
+                #expect(err.httpStatus == 403)
+                #expect(err.code == "secure_input_active")
+            } catch {
+                Issue.record("Unexpected error: \(error)")
+            }
+        }
+
+        // 2. Hard-denied & user-blocked apps MUST refuse fail-closed with 403 policy_denied
+        //    on both OCR-only (`includeImageData: false`) and screenshot+OCR (`includeImageData: true`).
+        let normalEngine = ScreenCaptureEngine(policy: policy, secureInputProvider: { false })
+        for deniedBundle in [
+            "com.apple.SecurityAgent",
+            "com.agilebits.onepassword7",
+            "com.apple.systempreferences",
+            "com.example.user-blocked-app",
+        ] {
+            for includeData in [false, true] {
+                do {
+                    _ = try await normalEngine.captureSingleFrame(
+                        observationId: "obs_pol",
+                        target: Target(appId: deniedBundle),
+                        windowScoped: true,
+                        includeImageData: includeData
+                    )
+                    Issue.record("Expected policy_denied for \(deniedBundle) includeImageData=\(includeData)")
+                } catch let err as ComputerAPIError {
+                    #expect(err.httpStatus == 403)
+                    #expect(err.code == "policy_denied")
+                } catch {
+                    Issue.record("Unexpected error: \(error)")
+                }
+            }
+        }
+    }
+
+    @Test("OCRTextBlock.bounds maps through FrameGeometry.modelToDesktopLogical to exact ClickAction desktop_bounds")
+    func ocrBoundsAlignWithClickActionModelToDesktopLogical() throws {
+        // Case A: Retina 2x full-window capture (2880x1800 native -> 1440x900 model_visible)
+        let fullCaptureBounds = Rect(x: 184.0, y: 95.0, width: 1440.0, height: 900.0)
+        let fullGeometry = FrameGeometry(
+            native: try FrameSize(width: 2880, height: 1800),
+            modelVisible: try FrameSize(width: 1440, height: 900),
+            captureBounds: fullCaptureBounds
+        )
+        let allowBlock = OCRGeometry.makeBlock(
+            text: "Allow",
+            confidence: 0.98,
+            visionBoundingBox: CGRect(x: 0.425, y: 0.440, width: 0.047, height: 0.027),
+            geometry: fullGeometry
+        )
+        let allowDesktop = try #require(allowBlock.desktopBounds)
+        let clickX = Int((allowBlock.bounds.x + allowBlock.bounds.width / 2.0).rounded())
+        let clickY = Int((allowBlock.bounds.y + allowBlock.bounds.height / 2.0).rounded())
+        let mappedFull = try fullGeometry.modelToDesktopLogical(
+            x: clickX,
+            y: clickY,
+            captureBounds: fullCaptureBounds
+        )
+        #expect(abs(mappedFull.x - (allowDesktop.x + allowDesktop.width / 2.0)) <= 1.0)
+        #expect(abs(mappedFull.y - (allowDesktop.y + allowDesktop.height / 2.0)) <= 1.0)
+
+        // Case B: Cropped & downscaled capture (2000x1200 native -> 1000x600 model_visible, offset crop)
+        let croppedBounds = Rect(x: 284.0, y: 195.0, width: 1000.0, height: 600.0)
+        let croppedGeometry = FrameGeometry(
+            native: try FrameSize(width: 2000, height: 1200),
+            modelVisible: try FrameSize(width: 1000, height: 600),
+            captureBounds: croppedBounds,
+            cropRect: Rect(x: 100.0, y: 100.0, width: 1000.0, height: 600.0)
+        )
+        let continueBlock = OCRGeometry.makeBlock(
+            text: "Continue",
+            confidence: 0.97,
+            visionBoundingBox: CGRect(x: 0.62, y: 0.18, width: 0.15, height: 0.06),
+            geometry: croppedGeometry
+        )
+        let continueDesktop = try #require(continueBlock.desktopBounds)
+        let cropClickX = Int((continueBlock.bounds.x + continueBlock.bounds.width / 2.0).rounded())
+        let cropClickY = Int((continueBlock.bounds.y + continueBlock.bounds.height / 2.0).rounded())
+        let mappedCrop = try croppedGeometry.modelToDesktopLogical(
+            x: cropClickX,
+            y: cropClickY,
+            captureBounds: croppedBounds
+        )
+        #expect(abs(mappedCrop.x - (continueDesktop.x + continueDesktop.width / 2.0)) <= 1.0)
+        #expect(abs(mappedCrop.y - (continueDesktop.y + continueDesktop.height / 2.0)) <= 1.0)
     }
 
     @Test("ComputerHTTPServer round-trips POST /observe with mode='ocr' and include_ocr=true over loopback")

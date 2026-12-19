@@ -1463,7 +1463,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
 
     public func handleApps(context: AuthenticatedRequestContext, params: AppsParams) async throws -> AppsResult {
         if params.operation == .list {
-            return await MainActor.run { axEngine.listApps() }
+            return await axEngine.listAppsAsync()
         }
         guard let requested = params.target else {
             throw ComputerAPIError(httpStatus: 400, code: "invalid_params", message: "apps \(params.operation.rawValue) requires a target.")
@@ -1569,7 +1569,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         switch params.mode {
         case .ax, .axDiff:
             // Strict Tier 0: NEVER calls ScreenCaptureKit!
-            let axRes = try axEngine.observeAX(
+            let axRes = try await axEngine.observeAX(
                 target: params.target,
                 observationId: obsId,
                 mode: params.mode,
@@ -1624,7 +1624,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             var ocrBlocks: [OCRTextBlock]?
             var ocrLatencyMs: Double?
             if params.includeOcr == true, let cgImage = captured.cgImage {
-                let ocrOut = try runVisionOCRWithSecureFence(cgImage: cgImage, geometry: captured.frame.geometry)
+                let ocrOut = try await runVisionOCRWithSecureFence(cgImage: cgImage, geometry: captured.frame.geometry)
                 ocrBlocks = ocrOut.blocks
                 ocrLatencyMs = ocrOut.latencyMs
             }
@@ -1688,7 +1688,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                     retryable: true
                 )
             }
-            let ocrOut = try runVisionOCRWithSecureFence(cgImage: cgImage, geometry: captured.frame.geometry)
+            let ocrOut = try await runVisionOCRWithSecureFence(cgImage: cgImage, geometry: captured.frame.geometry)
             await showReadingCue(
                 context: context, target: params.target,
                 bounds: windowScoped ? captured.windowBounds : nil, ticket: ticket
@@ -1742,7 +1742,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     private func runVisionOCRWithSecureFence(
         cgImage: CGImage,
         geometry: FrameGeometry
-    ) throws -> VisionOCREngine.OCRResult {
+    ) async throws -> VisionOCREngine.OCRResult {
         if IsSecureEventInputEnabled() {
             throw ComputerAPIError(
                 httpStatus: 403,
@@ -1752,7 +1752,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         }
         let ocrResult: VisionOCREngine.OCRResult
         do {
-            ocrResult = try VisionOCREngine.recognizeText(cgImage: cgImage, geometry: geometry)
+            ocrResult = try await VisionOCREngine.recognizeText(cgImage: cgImage, geometry: geometry)
         } catch {
             throw ComputerAPIError(
                 httpStatus: 500,

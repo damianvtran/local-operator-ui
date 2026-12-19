@@ -973,45 +973,61 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
         return CursorWindow.select(appWindows, id: target.windowId) { $0.windowID }
     }
 
-    /// Checks whether a Layer 0..3 window for `(appId, windowId)` exists anywhere across
-    /// all macOS Spaces (`.optionAll`) so off-Space windows produce `409 window_off_space`
-    /// instead of a misleading `404 target_not_found`.
+    /// Checks whether a ScreenCaptureKit-eligible window (`layer == 0`, non-host, >= 10×10)
+    /// for `(appId, windowId)` exists on another macOS Space (`.optionAll` AND absent from
+    /// `.optionOnScreenOnly`) so off-Space windows produce `409 window_off_space` without
+    /// misclassifying on-screen Layer 1..3 panels or host windows.
     static func windowExistsInAllSpaces(appId: String?, windowId: String?) -> Bool {
-        guard let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
-            return false
-        }
-        let matchingPIDs: Set<pid_t>?
-        if let appId, !appId.isEmpty {
-            let pids = NSWorkspace.shared.runningApplications.compactMap { app -> pid_t? in
-                guard !app.isTerminated, app.bundleIdentifier == appId else { return nil }
-                return app.processIdentifier
-            }
-            guard !pids.isEmpty else { return false }
-            matchingPIDs = Set(pids)
-        } else {
-            matchingPIDs = nil
-        }
-
-        for dict in list {
-            guard let pidNum = dict[kCGWindowOwnerPID as String] as? NSNumber,
-                  let winNum = dict[kCGWindowNumber as String] as? NSNumber
-            else { continue }
-            let layer = (dict[kCGWindowLayer as String] as? NSNumber)?.intValue ?? -1
-            guard (0...3).contains(layer) else { continue }
-            let pid = pid_t(pidNum.int32Value)
-            if let matchingPIDs, !matchingPIDs.contains(pid) { continue }
-            let winIdStr = String(winNum.uint32Value)
-            if let windowId, !windowId.isEmpty, winIdStr != windowId { continue }
-            if let boundsDict = dict[kCGWindowBounds as String] as? NSDictionary {
-                var cgRect = CGRect.zero
-                if CGRectMakeWithDictionaryRepresentation(boundsDict, &cgRect),
-                   cgRect.width >= 10, cgRect.height >= 10
-                {
-                    return true
+        let runningApps = NSWorkspace.shared.runningApplications
+        var bundleByPID: [pid_t: String] = [:]
+        var hasMatchingApp = (appId == nil || appId?.isEmpty == true)
+        for app in runningApps where !app.isTerminated {
+            if let bid = app.bundleIdentifier, !bid.isEmpty {
+                bundleByPID[app.processIdentifier] = bid
+                if let appId, !appId.isEmpty, bid == appId {
+                    hasMatchingApp = true
                 }
             }
         }
-        return false
+        guard hasMatchingApp else { return false }
+
+        func parseCandidates(options: CGWindowListOption) -> [WindowPIDResolver.CaptureWindowCandidate] {
+            guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
+                return []
+            }
+            var result: [WindowPIDResolver.CaptureWindowCandidate] = []
+            result.reserveCapacity(list.count)
+            for dict in list {
+                guard let pidNum = dict[kCGWindowOwnerPID as String] as? NSNumber,
+                      let winNum = dict[kCGWindowNumber as String] as? NSNumber,
+                      let boundsDict = dict[kCGWindowBounds as String] as? NSDictionary
+                else { continue }
+                var cgRect = CGRect.zero
+                guard CGRectMakeWithDictionaryRepresentation(boundsDict, &cgRect) else { continue }
+                let pid = pid_t(pidNum.int32Value)
+                let layer = (dict[kCGWindowLayer as String] as? NSNumber)?.intValue ?? -1
+                result.append(
+                    WindowPIDResolver.CaptureWindowCandidate(
+                        pid: pid,
+                        bundleId: bundleByPID[pid],
+                        windowId: String(winNum.uint32Value),
+                        layer: layer,
+                        width: Double(cgRect.size.width),
+                        height: Double(cgRect.size.height)
+                    )
+                )
+            }
+            return result
+        }
+
+        let onScreen = parseCandidates(options: [.optionOnScreenOnly, .excludeDesktopElements])
+        let allSpaces = parseCandidates(options: [.optionAll, .excludeDesktopElements])
+        return WindowPIDResolver.isCaptureEligibleWindowOffSpace(
+            appId: appId,
+            windowId: windowId,
+            onScreenWindows: onScreen,
+            allSpaceWindows: allSpaces
+        )
     }
 
     private func bestDisplay(for rect: CGRect, in displays: [SCDisplay]) -> SCDisplay? {

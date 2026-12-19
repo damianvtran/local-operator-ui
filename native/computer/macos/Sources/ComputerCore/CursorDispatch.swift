@@ -144,14 +144,19 @@ public struct CursorWindow: Equatable, Sendable {
         return windows.first { number($0) != kCGNullWindowID && String(number($0)) == id }
     }
 
-    /// Returns `true` ONLY when `self` is a same-PID non-AX child overlay window
-    /// (for example Electron/Chromium inset vibrancy, shadow, or backdrop helpers)
-    /// that must not cause false occlusion or break 1-to-1 AX↔CG window matching.
+    /// Returns `true` ONLY when `self` is a same-PID non-AX structural child overlay
+    /// (for example Electron/Chromium Layer 0 near-full-window inset vibrancy/backdrop
+    /// helpers, or ultra-low-alpha `< 0.15` invisible same-PID helpers) that must not
+    /// cause false occlusion or break 1-to-1 AX↔CG window matching.
     ///
     /// Safety invariants:
     /// - Cross-PID windows are NEVER excluded, regardless of alpha or layer.
-    /// - Real same-PID `AXWindow` siblings, sheets, modals, titled windows, and
+    /// - Real same-PID `AXWindow` siblings, sheets, popovers, titled windows, and
     ///   windows whose AX membership is unknown (`isAXWindow == nil`) are NEVER excluded.
+    /// - Opaque (`alpha >= 0.15`) exclusions apply ONLY to `layer == 0` near-full-window
+    ///   inset overlays (>= 85% of both target width and height, contained within
+    ///   `targetBounds` expanded by 2pt tolerance) — never Layer 1..3 floating panels
+    ///   or sub-window sheets/popovers (e.g. `AXSheet` 320×180 or `NSPopover` 240×168).
     public func isSamePIDNonAXChildOverlay(pid targetPID: Int32, containingBounds targetBounds: CGRect) -> Bool {
         guard self.pid == targetPID else { return false }
         guard self.isAXWindow == false else { return false }
@@ -162,10 +167,16 @@ public struct CursorWindow: Equatable, Sendable {
         if self.alpha < 0.15 && self.bounds.intersects(targetBounds) {
             return true
         }
-        // Standard Layer 0..3 untitled non-AX child overlays contained within or equal to
-        // the target window's bounds (allowing 1pt rounding tolerance for fractional edges).
-        let toleranceBounds = targetBounds.insetBy(dx: -1.0, dy: -1.0)
-        return (0...3).contains(self.layer) && toleranceBounds.contains(self.bounds)
+        // Opaque same-PID non-AX overlays must be Layer 0 and near-full-window inset overlays
+        // (matching Electron's 1428×892 inside 1440×900 = 99.2% × 99.1%), never Layer 1..3
+        // floating panels or smaller modal sheets/popovers.
+        guard self.layer == 0, targetBounds.width > 0, targetBounds.height > 0 else {
+            return false
+        }
+        let toleranceBounds = targetBounds.insetBy(dx: -2.0, dy: -2.0)
+        return toleranceBounds.contains(self.bounds)
+            && self.bounds.width >= targetBounds.width * 0.85
+            && self.bounds.height >= targetBounds.height * 0.85
     }
 
     /// AX doesn't expose a public CGWindowID bridge. A title (or the first

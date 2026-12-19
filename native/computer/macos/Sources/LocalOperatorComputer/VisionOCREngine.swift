@@ -20,32 +20,50 @@ public enum VisionOCREngine {
         }
     }
 
-    /// Resolve supported languages once per process so per-frame OCR never repeats
-    /// Vision's framework capability enumeration.
-    private static let preferredRecognitionLanguages: [String] = {
-        let probe = VNRecognizeTextRequest()
-        probe.recognitionLevel = .accurate
-        if let supported = try? probe.supportedRecognitionLanguages(), supported.contains("en-US") {
-            return ["en-US"]
-        }
-        return []
-    }()
+    /// Dedicated GCD queue for synchronous Vision `VNImageRequestHandler.perform` work.
+    /// Apple's TextRecognition calls `Task.unsafeSynchronous` internally (blocking on a
+    /// semaphore while another Swift Task compiles ANE models), which can starve or deadlock
+    /// Swift Concurrency's cooperative thread pool if executed directly on a Task thread.
+    private static let ocrQueue = DispatchQueue(
+        label: "com.local-operator.computer.vision-ocr",
+        qos: .userInitiated
+    )
 
     /// Runs `VNRecognizeTextRequest` (accurate, language correction disabled for UI
-    /// labels/buttons/identifiers) on `cgImage` and returns reading-order `OCRTextBlock`s
+    /// labels/buttons/identifiers, automatic multilingual detection enabled) on a dedicated
+    /// GCD queue off Swift's cooperative pool, returning reading-order `OCRTextBlock`s
     /// capped at `maxBlocks` along with measured latency in milliseconds.
     public static func recognizeText(
         cgImage: CGImage,
         geometry: FrameGeometry,
         maxBlocks: Int = defaultMaxBlocks
+    ) async throws -> OCRResult {
+        try await withCheckedThrowingContinuation { continuation in
+            ocrQueue.async {
+                do {
+                    let result = try recognizeTextSync(
+                        cgImage: cgImage,
+                        geometry: geometry,
+                        maxBlocks: maxBlocks
+                    )
+                    continuation.resume(returning: result)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    private static func recognizeTextSync(
+        cgImage: CGImage,
+        geometry: FrameGeometry,
+        maxBlocks: Int
     ) throws -> OCRResult {
         let started = ProcessInfo.processInfo.systemUptime
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
-        if !preferredRecognitionLanguages.isEmpty {
-            request.recognitionLanguages = preferredRecognitionLanguages
-        }
+        request.automaticallyDetectsLanguage = true
 
         let handler = VNImageRequestHandler(cgImage: cgImage, orientation: .up, options: [:])
         try handler.perform([request])

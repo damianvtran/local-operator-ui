@@ -207,18 +207,19 @@ public final class InputEngine: @unchecked Sendable {
                 lastPresentation = result.presentedAt
                 onActionCompleted?(action, result.receipt, ProcessInfo.processInfo.systemUptime)
             } catch let apiErr as ComputerAPIError {
-                throw wrapBatchFailure(
+                throw Self.wrapBatchFailure(
                     httpStatus: apiErr.httpStatus,
                     code: apiErr.code,
                     message: apiErr.message,
                     retryable: apiErr.retryable,
+                    extraDetails: apiErr.details,
                     receipts: receipts,
                     failedIndex: index,
                     total: actions.count
                 )
             } catch let leaseErr as LeaseError {
                 let (status, code, msg, retryable) = mapLeaseError(leaseErr)
-                throw wrapBatchFailure(
+                throw Self.wrapBatchFailure(
                     httpStatus: status,
                     code: code,
                     message: msg,
@@ -228,7 +229,7 @@ public final class InputEngine: @unchecked Sendable {
                     total: actions.count
                 )
             } catch {
-                throw wrapBatchFailure(
+                throw Self.wrapBatchFailure(
                     httpStatus: 500,
                     code: "action_failed",
                     message: error.localizedDescription,
@@ -242,7 +243,7 @@ public final class InputEngine: @unchecked Sendable {
 
         let postObs: ObservationResult?
         if returnDiff, let lease = lastLease, let lastAction = actions.last, canContinue(lease) {
-            postObs = buildPostDiffObservation(target: try lease.dispatchTarget(requestedTarget), baseObservationId: lastAction.observationId)
+            postObs = await buildPostDiffObservation(target: try lease.dispatchTarget(requestedTarget), baseObservationId: lastAction.observationId)
         } else {
             postObs = nil
         }
@@ -279,8 +280,48 @@ public final class InputEngine: @unchecked Sendable {
         let metadata = axEngine.findWindowMetadata(target: target)
         if lease.mode == .background {
             try lease.validateBackgroundOwner(pid: axEngine.runningAppPID(target: target), window: metadata?.windowId)
-        } else if target.windowId != nil && metadata?.windowId != target.windowId {
-            throw ComputerAPIError(httpStatus: 409, code: "stale_observation", message: "Leased window is unavailable.")
+        } else if let pinnedWindowId = target.windowId, metadata?.windowId != pinnedWindowId {
+            if axEngine.windowPresence(target: target) == .offSpace {
+                throw ScreenCaptureErrorClassifier.makeWindowOffSpaceError(
+                    appId: target.appId,
+                    windowId: pinnedWindowId,
+                    reason: "window_off_space"
+                )
+            }
+            switch axEngine.diagnoseInputDestination(target: target, at: nil) {
+            case let .stale(message, details):
+                var enriched = details
+                enriched["app_id"] = .string(target.appId)
+                if enriched["target_window_id"] == nil {
+                    enriched["target_window_id"] = .string(pinnedWindowId)
+                }
+                throw ComputerAPIError(
+                    httpStatus: 409,
+                    code: "stale_observation",
+                    message: message,
+                    retryable: true,
+                    details: enriched
+                )
+            case .valid:
+                var details: [String: JSONValue] = [
+                    "reason": .string("target_window_unavailable"),
+                    "app_id": .string(target.appId),
+                    "target_window_id": .string(pinnedWindowId),
+                ]
+                if let targetPID = axEngine.runningAppPID(target: target) {
+                    details["target_pid"] = .int(Int64(targetPID))
+                }
+                if let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier {
+                    details["frontmost_pid"] = .int(Int64(frontPID))
+                }
+                throw ComputerAPIError(
+                    httpStatus: 409,
+                    code: "stale_observation",
+                    message: "Leased window '\(pinnedWindowId)' is unavailable.",
+                    retryable: true,
+                    details: details
+                )
+            }
         }
         let isKeyboardAction: Bool
         switch action {
@@ -519,7 +560,7 @@ public final class InputEngine: @unchecked Sendable {
                 )
             },
             postObservation: {
-                returnDiff ? buildPostDiffObservation(target: target, baseObservationId: action.observationId) : nil
+                returnDiff ? await buildPostDiffObservation(target: target, baseObservationId: action.observationId) : nil
             }
         )
     }
@@ -530,9 +571,9 @@ public final class InputEngine: @unchecked Sendable {
         )
     }
 
-    private func buildPostDiffObservation(target: Target, baseObservationId: String) -> ObservationResult? {
+    private func buildPostDiffObservation(target: Target, baseObservationId: String) async -> ObservationResult? {
         let obsId = "obs_\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16).lowercased())"
-        guard let axRes = try? axEngine.observeAX(
+        guard let axRes = try? await axEngine.observeAX(
             target: target,
             observationId: obsId,
             mode: .axDiff,
@@ -1403,11 +1444,12 @@ public final class InputEngine: @unchecked Sendable {
         }
     }
 
-    private func wrapBatchFailure(
+    package static func wrapBatchFailure(
         httpStatus: Int,
         code: String,
         message: String,
         retryable: Bool,
+        extraDetails: [String: JSONValue] = [:],
         receipts: [ActionReceipt],
         failedIndex: Int,
         total: Int
@@ -1420,18 +1462,20 @@ public final class InputEngine: @unchecked Sendable {
         } else {
             receiptsJSON = .array([])
         }
+        // Preserve structured diagnostics from the failing action (e.g. stale_observation
+        // reason/occluder_* or window_off_space metadata) while keeping batch progress keys authoritative.
+        var mergedDetails = extraDetails
+        mergedDetails["receipts"] = receiptsJSON
+        mergedDetails["completed"] = .integer(receipts.count)
+        mergedDetails["failed_index"] = .integer(failedIndex)
+        mergedDetails["remaining"] = .integer(max(0, total - receipts.count))
         return ComputerAPIError(
             httpStatus: httpStatus,
             code: code,
             message: message,
             // Retrying the request would also replay its committed prefix.
             retryable: retryable && receipts.isEmpty,
-            details: [
-                "receipts": receiptsJSON,
-                "completed": .integer(receipts.count),
-                "failed_index": .integer(failedIndex),
-                "remaining": .integer(max(0, total - receipts.count)),
-            ]
+            details: mergedDetails
         )
     }
 
