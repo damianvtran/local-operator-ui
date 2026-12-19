@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import Testing
 @testable import ComputerCore
+@testable import LocalOperatorComputer
 
 // MARK: - Minimal Mock Handlers for Recording HTTPServer Tests
 
@@ -72,7 +73,7 @@ private final class MockRecordingHostHandler: ComputerHostHandler, @unchecked Se
     private var activeWidth: Int = 1920
     private var activeHeight: Int = 1080
     private var activeFPS: Int = 30
-    private var lastStopped: RecordStopResult?
+    private var unconsumedAutoStop: RecordStopResult?
 
     func isReady() async -> Bool { true }
     func handleStatus(context: AuthenticatedRequestContext, params: StatusParams) async throws -> StatusResult {
@@ -142,6 +143,7 @@ private final class MockRecordingHostHandler: ComputerHostHandler, @unchecked Se
             activeWidth = min(params.maxWidth, 1920)
             activeHeight = 1080
             activeFPS = params.fps
+            unconsumedAutoStop = nil
             return false
         }
         if alreadyActive {
@@ -166,32 +168,65 @@ private final class MockRecordingHostHandler: ComputerHostHandler, @unchecked Se
         )
     }
 
-    func handleRecordStop(context: AuthenticatedRequestContext, params: RecordStopParams) async throws -> RecordStopResult {
-        let stopped: RecordStopResult? = lock.withLock {
-            guard let id = activeId, let path = activePath else { return nil }
-            if let reqId = params.recordingId, reqId != id { return nil }
-            let result = RecordStopResult(
+    func simulateAutoStop(status: RecordStopStatus = .timedOut) {
+        lock.withLock {
+            guard let id = activeId, let path = activePath else { return }
+            unconsumedAutoStop = RecordStopResult(
                 recordingId: id,
                 path: path,
                 eventsPath: activeEventsPath,
-                status: .stopped,
-                durationS: 2.5,
-                frameCount: 75,
+                status: status,
+                durationS: 1.0,
+                frameCount: 30,
                 measuredFps: 30.0,
-                bytes: 2_100_000,
+                bytes: 512_000,
                 width: activeWidth,
                 height: activeHeight,
                 codec: "h264",
                 droppedSecureFrames: 0,
-                eventCount: 4,
+                eventCount: 0,
                 captureBounds: Rect(x: 0, y: 0, width: 1440, height: 900),
                 backingScale: 2.0
             )
             activeId = nil
             activePath = nil
             activeEventsPath = nil
-            lastStopped = result
-            return result
+        }
+    }
+
+    func handleRecordStop(context: AuthenticatedRequestContext, params: RecordStopParams) async throws -> RecordStopResult {
+        let stopped: RecordStopResult? = lock.withLock {
+            if let id = activeId, let path = activePath {
+                if let reqId = params.recordingId, reqId != id { return nil }
+                let result = RecordStopResult(
+                    recordingId: id,
+                    path: path,
+                    eventsPath: activeEventsPath,
+                    status: .stopped,
+                    durationS: 2.5,
+                    frameCount: 75,
+                    measuredFps: 30.0,
+                    bytes: 2_100_000,
+                    width: activeWidth,
+                    height: activeHeight,
+                    codec: "h264",
+                    droppedSecureFrames: 0,
+                    eventCount: 4,
+                    captureBounds: Rect(x: 0, y: 0, width: 1440, height: 900),
+                    backingScale: 2.0
+                )
+                activeId = nil
+                activePath = nil
+                activeEventsPath = nil
+                unconsumedAutoStop = nil
+                return result
+            }
+            if let receipt = unconsumedAutoStop {
+                if let reqId = params.recordingId, reqId != receipt.recordingId { return nil }
+                unconsumedAutoStop = nil
+                return receipt
+            }
+            return nil
         }
         guard let stopped else {
             throw ComputerAPIError(httpStatus: 404, code: RecordingErrorCode.recordingNotFound, message: "No active recording.")
@@ -213,7 +248,7 @@ private final class MockRecordingHostHandler: ComputerHostHandler, @unchecked Se
                     width: activeWidth,
                     height: activeHeight,
                     fps: activeFPS,
-                    lastStopped: lastStopped
+                    lastStopped: unconsumedAutoStop
                 )
             }
             return RecordStatusResult(
@@ -227,7 +262,7 @@ private final class MockRecordingHostHandler: ComputerHostHandler, @unchecked Se
                 width: nil,
                 height: nil,
                 fps: nil,
-                lastStopped: lastStopped
+                lastStopped: unconsumedAutoStop
             )
         }
     }
@@ -319,6 +354,58 @@ struct ScreenRecordingTests {
         #expect(throws: RecordingPathValidationError.parentIsSymlink) {
             try RecordingPathValidator.validateOutputPath("\(symParent.path)/nested/out.mp4")
         }
+
+        // Consecutive slashes ('//', '///') and '.' segments must NEVER bypass symlink checks.
+        #expect(throws: RecordingPathValidationError.invalidPath) {
+            try RecordingPathValidator.validateOutputPath("\(symParent.path)//out.mp4")
+        }
+        #expect(throws: RecordingPathValidationError.invalidPath) {
+            try RecordingPathValidator.validateOutputPath("\(symParent.path)///out.mp4")
+        }
+        #expect(throws: RecordingPathValidationError.invalidPath) {
+            try RecordingPathValidator.validateOutputPath("\(symParent.path)//nested/out.mp4")
+        }
+        #expect(throws: RecordingPathValidationError.invalidPath) {
+            try RecordingPathValidator.validateOutputPath("\(symParent.path)/./out.mp4")
+        }
+        #expect(throws: RecordingPathValidationError.invalidPath) {
+            try RecordingPathValidator.validateOutputPath("/tmp//out.mp4")
+        }
+        #expect(throws: RecordingPathValidationError.invalidPath) {
+            try RecordingPathValidator.validateOutputPath("/tmp/./out.mp4")
+        }
+        #expect(throws: RecordingPathValidationError.invalidPath) {
+            try RecordingPathValidator.validateOutputPath("//\(baseDir.path)/out.mp4")
+        }
+        #expect(throws: RecordingPathValidationError.invalidPath) {
+            try RecordingPathValidator.validateOutputPath("\(baseDir.path)//out.mp4")
+        }
+        #expect(throws: RecordingPathValidationError.invalidPath) {
+            try RecordingPathValidator.validateOutputPath("\(baseDir.path)/./out.mp4")
+        }
+
+        // Defense-in-depth: validateParentAndAncestors trims trailing slashes before lstat so
+        // POSIX cannot follow a trailing-slash symlink to S_IFDIR, and rejects direct /tmp.
+        #expect(throws: RecordingPathValidationError.parentIsSymlink) {
+            _ = try RecordingPathValidator.validateParentAndAncestors("\(symParent.path)/")
+        }
+        #expect(throws: RecordingPathValidationError.parentIsSymlink) {
+            _ = try RecordingPathValidator.validateParentAndAncestors("\(symParent.path)///")
+        }
+        #expect(throws: RecordingPathValidationError.parentIsSymlink) {
+            _ = try RecordingPathValidator.validateParentAndAncestors("\(symParent.path)/nested/")
+        }
+        #expect(throws: RecordingPathValidationError.parentIsSymlink) {
+            _ = try RecordingPathValidator.validateParentAndAncestors("/tmp")
+        }
+        #expect(throws: RecordingPathValidationError.parentIsSymlink) {
+            _ = try RecordingPathValidator.validateParentAndAncestors("/tmp/")
+        }
+        #expect(throws: RecordingPathValidationError.parentMissingOrNotDirectory) {
+            _ = try RecordingPathValidator.validateParentAndAncestors("\(baseDir.path)/does-not-exist/")
+        }
+        let trimmedParent = try RecordingPathValidator.validateParentAndAncestors("\(baseDir.path)/")
+        #expect(trimmedParent == baseDir.path)
 
         // Read-only parent directory (only test when not running as root)
         if geteuid() != 0 {
@@ -475,8 +562,8 @@ struct ScreenRecordingTests {
         #expect(winParams.scope == .window)
         #expect(winParams.windowId == "42")
 
-        // Explicit display scope overrides default even when app_id is present
-        let explicitDisplay = Data(#"{"path":"/private/tmp/out.mp4","scope":"display","app_id":"com.apple.Safari"}"#.utf8)
+        // Explicit display scope with no app_id/window_id succeeds
+        let explicitDisplay = Data(#"{"path":"/private/tmp/out.mp4","scope":"display"}"#.utf8)
         let displayParams = try JSONDecoder().decode(RecordStartParams.self, from: explicitDisplay)
         #expect(displayParams.scope == .display)
 
@@ -485,6 +572,8 @@ struct ScreenRecordingTests {
             #"{}"#, // missing path
             #"{"path":"/a.mp4","unknown_key":1}"#, // unknown field
             #"{"path":"/a.mp4","scope":"window"}"#, // window scope with neither app_id nor window_id
+            #"{"path":"/a.mp4","scope":"display","app_id":"com.apple.Safari"}"#, // display scope combined with app_id
+            #"{"path":"/a.mp4","scope":"display","window_id":"42"}"#, // display scope combined with window_id
             #"{"path":"/a.mp4","fps":4}"#, // fps below 5
             #"{"path":"/a.mp4","fps":61}"#, // fps above 60
             #"{"path":"/a.mp4","max_width":1919}"#, // odd max_width
@@ -762,11 +851,12 @@ struct ScreenRecordingTests {
         let instanceId = "inst-\(UUID().uuidString.lowercased())"
         let sessionKey = DiscoveryStore.generateHexKey()
         let controlKey = DiscoveryStore.generateHexKey()
+        let mockHandler = MockRecordingHostHandler()
         let server = ComputerHTTPServer(
             instanceId: instanceId,
             sessionKey: sessionKey,
             controlKey: controlKey,
-            handler: MockRecordingHostHandler()
+            handler: mockHandler
         )
         let port = try await server.start()
         let session = URLSession(configuration: .ephemeral)
@@ -830,11 +920,253 @@ struct ScreenRecordingTests {
         #expect(stopEnv.result.codec == "h264")
         #expect(stopEnv.result.frameCount == 75)
 
-        // Status after stop -> active == false, last_stopped populated
+        // Status after explicit stop -> active == false, last_stopped == nil (no stale receipt)
         let (afterCode, afterData) = try await post(path: "record/status", params: "{}")
         #expect(afterCode == 200)
         let afterEnv = try JSONDecoder().decode(SuccessEnvelope<RecordStatusResult>.self, from: afterData)
         #expect(afterEnv.result.active == false)
-        #expect(afterEnv.result.lastStopped?.recordingId == "rec_mock_001")
+        #expect(afterEnv.result.lastStopped == nil)
+
+        // Start a second session and simulate an auto-stop (timed_out):
+        // status().last_stopped MUST surface the unconsumed auto-stop receipt until collected via /record/stop.
+        let (start2Code, _) = try await post(path: "record/start", params: #"{"path":"/private/tmp/demo_auto.mp4"}"#)
+        #expect(start2Code == 200)
+        mockHandler.simulateAutoStop(status: .timedOut)
+
+        let (autoStatusCode, autoStatusData) = try await post(path: "record/status", params: "{}")
+        #expect(autoStatusCode == 200)
+        let autoStatusEnv = try JSONDecoder().decode(SuccessEnvelope<RecordStatusResult>.self, from: autoStatusData)
+        #expect(autoStatusEnv.result.active == false)
+        #expect(autoStatusEnv.result.lastStopped?.recordingId == "rec_mock_001")
+        #expect(autoStatusEnv.result.lastStopped?.status == .timedOut)
+
+        // Collecting the auto-stop receipt via /record/stop clears status().last_stopped
+        let (collectCode, collectData) = try await post(path: "record/stop", params: "{}")
+        #expect(collectCode == 200)
+        let collectEnv = try JSONDecoder().decode(SuccessEnvelope<RecordStopResult>.self, from: collectData)
+        #expect(collectEnv.result.status == .timedOut)
+
+        let (clearedCode, clearedData) = try await post(path: "record/status", params: "{}")
+        #expect(clearedCode == 200)
+        let clearedEnv = try JSONDecoder().decode(SuccessEnvelope<RecordStatusResult>.self, from: clearedData)
+        #expect(clearedEnv.result.active == false)
+        #expect(clearedEnv.result.lastStopped == nil)
+
+        // Repeat /record/stop after collection -> 404 recording_not_found
+        let (repeatStopCode, repeatStopData) = try await post(path: "record/stop", params: "{}")
+        #expect(repeatStopCode == 404)
+        #expect(try JSONDecoder().decode(ErrorEnvelope.self, from: repeatStopData).error.code == "recording_not_found")
+    }
+
+    // MARK: 7. ScreenRecordingEngine Lifecycle, Secure Input & Stride Regression Tests
+
+    @Test("ScreenRecordingEngine status exposes only unconsumed auto-stop receipts and clears on collection")
+    func engineLastStoppedUnconsumedReceiptSemantics() async throws {
+        let engine = ScreenRecordingEngine(policy: PolicyEngine())
+        #expect(engine.status().active == false)
+        #expect(engine.status().lastStopped == nil)
+
+        let autoReceipt = RecordStopResult(
+            recordingId: "rec_auto_123",
+            path: "/private/tmp/auto.mp4",
+            eventsPath: nil,
+            status: .timedOut,
+            durationS: 1.0,
+            frameCount: 30,
+            measuredFps: 30.0,
+            bytes: 120_000,
+            width: 1280,
+            height: 720,
+            codec: RecordingConstants.codecName,
+            droppedSecureFrames: 0,
+            eventCount: 0,
+            captureBounds: Rect(x: 0, y: 0, width: 1280, height: 720),
+            backingScale: 2.0
+        )
+        engine.storeUnconsumedAutoStopReceipt(autoReceipt)
+
+        // Unconsumed auto-stop receipt is surfaced by status()
+        let beforeCollect = engine.status()
+        #expect(beforeCollect.active == false)
+        #expect(beforeCollect.lastStopped == autoReceipt)
+
+        // Wrong recording_id does NOT consume or clear the receipt
+        do {
+            _ = try await engine.stopRecording(params: RecordStopParams(recordingId: "rec_other"))
+            Issue.record("Expected recording_not_found for mismatched recording_id")
+        } catch let apiErr as ComputerAPIError {
+            #expect(apiErr.httpStatus == 404)
+            #expect(apiErr.code == RecordingErrorCode.recordingNotFound)
+        }
+        #expect(engine.status().lastStopped == autoReceipt)
+
+        // Collecting via stopRecording returns receipt and clears status().lastStopped
+        let collected = try await engine.stopRecording(params: RecordStopParams())
+        #expect(collected == autoReceipt)
+        #expect(engine.status().lastStopped == nil)
+
+        // Second stopRecording returns 404 recording_not_found
+        do {
+            _ = try await engine.stopRecording(params: RecordStopParams())
+            Issue.record("Expected recording_not_found after auto-stop receipt was consumed")
+        } catch let apiErr as ComputerAPIError {
+            #expect(apiErr.httpStatus == 404)
+            #expect(apiErr.code == RecordingErrorCode.recordingNotFound)
+        }
+    }
+
+    @Test("ScreenRecordingEngine serializes concurrent stopRecording against in-flight startup")
+    func engineSerializesStopWhileStartupInProgress() async throws {
+        let engine = ScreenRecordingEngine(policy: PolicyEngine())
+
+        // Reserve startup slot (simulating SCStream.startCapture() in flight)
+        try engine.beginStartupReservation()
+        #expect(engine.isRecording == false)
+        #expect(engine.status().active == false)
+
+        // Duplicate startup attempt fails fast with 409 recording_active
+        do {
+            try engine.beginStartupReservation()
+            Issue.record("Expected 409 recording_active during in-flight startup")
+        } catch let apiErr as ComputerAPIError {
+            #expect(apiErr.httpStatus == 409)
+            #expect(apiErr.code == RecordingErrorCode.recordingActive)
+        }
+
+        // Launch concurrent stopRecording while startup is in flight: must wait for settlement
+        let stopTask = Task<Int, Never> {
+            do {
+                _ = try await engine.stopRecording(params: RecordStopParams())
+                return 200
+            } catch let apiErr as ComputerAPIError {
+                return apiErr.httpStatus
+            } catch {
+                return 500
+            }
+        }
+
+        // Give stopTask a moment to park on startupWaiters, then settle startup cleanly as failure
+        try await Task.sleep(nanoseconds: 30_000_000)
+        engine.finishStartupFailure()
+
+        let stopStatus = await stopTask.value
+        #expect(stopStatus == 404)
+
+        // Verify a second startup reservation succeeds once the previous startup settled
+        try engine.beginStartupReservation()
+        let autoReceipt = RecordStopResult(
+            recordingId: "rec_early_max",
+            path: "/private/tmp/early.mp4",
+            eventsPath: nil,
+            status: .maxBytes,
+            durationS: 0.2,
+            frameCount: 6,
+            measuredFps: 30.0,
+            bytes: 1_048_576,
+            width: 1280,
+            height: 720,
+            codec: RecordingConstants.codecName,
+            droppedSecureFrames: 0,
+            eventCount: 0,
+            captureBounds: Rect(x: 0, y: 0, width: 1280, height: 720),
+            backingScale: 2.0
+        )
+        let stopCollectTask = Task<RecordStopResult?, Never> {
+            try? await engine.stopRecording(params: RecordStopParams())
+        }
+        try await Task.sleep(nanoseconds: 30_000_000)
+        engine.storeUnconsumedAutoStopReceipt(autoReceipt)
+        engine.finishStartupFailure()
+
+        let collected = await stopCollectTask.value
+        #expect(collected == autoReceipt)
+        #expect(engine.status().lastStopped == nil)
+    }
+
+    @Test("Secure Input suppression during finalization records dropped frame, emits marker, and resolves to secure_input_stopped")
+    func secureInputSuppressionDuringFinalizationAndZeroFrameStatus() throws {
+        let fm = FileManager.default
+        let baseDir = fm.temporaryDirectory
+            .appendingPathComponent("lop-rec-secure-test-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: baseDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: baseDir) }
+
+        let sidecarPath = "\(baseDir.path)/secure.events.jsonl"
+        let eventWriter = try RecordingEventWriter(path: sidecarPath)
+        let startedUptime: TimeInterval = 1000.0
+        let bounds = Rect(x: 0, y: 0, width: 1280, height: 720)
+        let tracker = RecordingSecureInputTracker(
+            startedUptime: startedUptime,
+            appId: "com.apple.Safari",
+            windowId: "42",
+            captureBounds: bounds,
+            eventWriter: eventWriter
+        )
+
+        // Transition to stopping (as performFinalize does BEFORE static fallback capture)
+        tracker.markStopping()
+        #expect(tracker.isStopping == true)
+
+        // Late live sample-queue drop while stopping is ignored
+        tracker.recordDroppedSecureFrame(duringFinalization: false, atUptime: 1000.25)
+        #expect(tracker.droppedSecureFrames == 0)
+        #expect(eventWriter.count == 0)
+
+        // Finalization fallback Secure Input suppression MUST increment counter and emit monotonic marker
+        tracker.recordDroppedSecureFrame(duringFinalization: true, atUptime: 1000.50)
+        #expect(tracker.droppedSecureFrames == 1)
+        #expect(eventWriter.count == 1)
+
+        // Once finalized (eventWriter closed), further drops are ignored
+        tracker.markFinalized()
+        eventWriter.close()
+        tracker.recordDroppedSecureFrame(duringFinalization: true, atUptime: 1000.75)
+        #expect(tracker.droppedSecureFrames == 1)
+
+        // Inspect written sidecar JSONL line for monotonic t_ms (500 ms) and kind
+        let raw = try String(contentsOfFile: sidecarPath, encoding: .utf8)
+        let lines = raw.split(separator: "\n", omittingEmptySubsequences: true)
+        #expect(lines.count == 1)
+        let ev = try JSONDecoder().decode(RecordingActionEvent.self, from: Data(lines[0].utf8))
+        #expect(ev.kind == "secure_input_skipped")
+        #expect(ev.tMs == 500)
+        #expect(ev.appId == "com.apple.Safari")
+        #expect(ev.windowId == "42")
+
+        // Verify 0-frame terminal status mapping (MAJOR-4 & Minor-2)
+        #expect(
+            ScreenRecordingEngine.resolveZeroFrameStopStatus(
+                reason: .stopped,
+                droppedSecureFrames: tracker.droppedSecureFrames,
+                secureInputEnabled: false
+            ) == .secureInputStopped
+        )
+        #expect(
+            ScreenRecordingEngine.resolveZeroFrameStopStatus(
+                reason: .stopped,
+                droppedSecureFrames: 0,
+                secureInputEnabled: true
+            ) == .secureInputStopped
+        )
+        #expect(
+            ScreenRecordingEngine.resolveZeroFrameStopStatus(
+                reason: .stopped,
+                droppedSecureFrames: 0,
+                secureInputEnabled: false
+            ) == .streamError
+        )
+        #expect(
+            ScreenRecordingEngine.resolveZeroFrameStopStatus(
+                reason: .timedOut,
+                droppedSecureFrames: 0,
+                secureInputEnabled: false
+            ) == .streamError
+        )
+
+        // Verify FPS-scaled max_bytes check stride (Minor-3)
+        #expect(RecordingConstants.maxBytesCheckStride(fps: 5) == 1)
+        #expect(RecordingConstants.maxBytesCheckStride(fps: 10) == 2)
+        #expect(RecordingConstants.maxBytesCheckStride(fps: 30) == 7)
+        #expect(RecordingConstants.maxBytesCheckStride(fps: 60) == 15)
     }
 }

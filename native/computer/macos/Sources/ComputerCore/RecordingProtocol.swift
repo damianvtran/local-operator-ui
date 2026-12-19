@@ -28,6 +28,12 @@ public enum RecordingConstants {
     public static let defaultShowCursor: Bool = true
     public static let defaultRecordEvents: Bool = true
     public static let codecName: String = "h264"
+
+    /// FPS-scaled cadence for checking live staging file size against `max_bytes`
+    /// (~4 checks/sec across 5...60 fps so low-FPS recordings do not wait 3 s between checks).
+    public static func maxBytesCheckStride(fps: Int) -> Int {
+        max(1, fps / 4)
+    }
 }
 
 public enum RecordingErrorCode {
@@ -154,6 +160,11 @@ public struct RecordStartParams: Codable, Equatable, Sendable {
         if parsedScope == .window && parsedAppId == nil && parsedWindowId == nil {
             throw RequestValidationError.invalidParams(
                 "/record/start with scope='window' requires 'app_id' or 'window_id'."
+            )
+        }
+        if parsedScope == .display && (parsedAppId != nil || parsedWindowId != nil) {
+            throw RequestValidationError.invalidParams(
+                "/record/start with scope='display' cannot be combined with 'app_id' or 'window_id'; omit 'scope' or pass scope='window' to target one app/window."
             )
         }
         self.scope = parsedScope
@@ -724,6 +735,7 @@ public enum RecordingPathValidationError: Error, Equatable, Sendable, LocalizedE
     case forbiddenCharacters
     case notAbsolute
     case containsParentTraversal
+    case invalidPath
     case invalidExtension
     case emptyFilenameStem
     case parentMissingOrNotDirectory
@@ -745,6 +757,8 @@ public enum RecordingPathValidationError: Error, Equatable, Sendable, LocalizedE
             return "Recording output path must be an absolute path."
         case .containsParentTraversal:
             return "Recording output path must not contain '..' segments."
+        case .invalidPath:
+            return "Recording output path must not contain empty ('//') or '.' segments."
         case .invalidExtension:
             return "Recording output path must end with '.mp4'."
         case .emptyFilenameStem:
@@ -795,10 +809,16 @@ public enum RecordingPathValidator {
             throw RecordingPathValidationError.invalidExtension
         }
 
-        // Inspect raw string segments BEFORE any URL normalization so '..' is never silently collapsed.
+        // Inspect raw string segments BEFORE any URL normalization so '..' is never silently
+        // collapsed and empty ('//') or '.' segments can never confuse POSIX trailing-slash lstat
+        // semantics (e.g. `lstat("symlink_dir/")` resolving to S_IFDIR instead of S_IFLNK).
         let rawSegments = rawPath.split(separator: "/", omittingEmptySubsequences: false)
-        if rawSegments.contains("..") {
+        let pathSegments = rawSegments.dropFirst()
+        if pathSegments.contains("..") {
             throw RecordingPathValidationError.containsParentTraversal
+        }
+        if pathSegments.contains("") || pathSegments.contains(".") {
+            throw RecordingPathValidationError.invalidPath
         }
 
         guard let lastSlash = rawPath.lastIndex(of: "/") else {
@@ -814,33 +834,16 @@ public enum RecordingPathValidator {
             throw RecordingPathValidationError.emptyFilenameStem
         }
 
-        let parentPath: String
+        let rawParentPath: String
         if lastSlash == rawPath.startIndex {
-            parentPath = "/"
+            rawParentPath = "/"
         } else {
-            parentPath = String(rawPath[..<lastSlash])
+            rawParentPath = String(rawPath[..<lastSlash])
         }
 
-        // 1. Validate leaf parent directory via lstat (rejects missing, non-dir, and direct symlinks).
-        var parentStat = stat()
-        if lstat(parentPath, &parentStat) != 0 {
-            let err = errno
-            if err == ENOENT || err == ENOTDIR {
-                throw RecordingPathValidationError.parentMissingOrNotDirectory
-            }
-            throw RecordingPathValidationError.filesystemError("lstat(parent) errno \(err)")
-        }
-        let parentType = parentStat.st_mode & S_IFMT
-        if parentType == S_IFLNK {
-            throw RecordingPathValidationError.parentIsSymlink
-        }
-        if parentType != S_IFDIR {
-            throw RecordingPathValidationError.parentMissingOrNotDirectory
-        }
-
-        // Also walk strict ancestors of parentPath to catch nested symlink traversal
-        // (e.g. /real/symlink_dir/sub/out.mp4) without rejecting macOS /var/folders/... paths.
-        try validateNonSystemAncestors(parentPath)
+        // 1. Validate EVERY ancestor and the leaf parent directory via slash-trimmed lstat
+        //    (rejects missing, non-dir, direct symlinks, and non-system ancestor symlinks; fails closed).
+        let parentPath = try validateParentAndAncestors(rawParentPath)
 
         guard access(parentPath, W_OK | X_OK) == 0 else {
             throw RecordingPathValidationError.parentNotWritable
@@ -876,20 +879,60 @@ public enum RecordingPathValidator {
         )
     }
 
-    private static func validateNonSystemAncestors(_ parentPath: String) throws {
-        let components = parentPath.split(separator: "/", omittingEmptySubsequences: true)
-        guard components.count > 1 else { return }
+    /// Defense-in-depth parent and ancestor validator: trims trailing slashes before `lstat` so
+    /// POSIX never follows a trailing-slash symlink (`sym_dir/` -> `S_IFDIR`), checks every path
+    /// component up to and including the leaf parent, exempts `macOSRootSystemSymlinks` ONLY for
+    /// strict ancestors (never for a direct parent such as `/tmp`), and fails closed on any
+    /// non-zero `lstat` return.
+    internal static func validateParentAndAncestors(_ rawParentPath: String) throws -> String {
+        var normalizedParent = rawParentPath
+        while normalizedParent.count > 1 && normalizedParent.hasSuffix("/") {
+            normalizedParent.removeLast()
+        }
+
+        let components = normalizedParent.split(separator: "/", omittingEmptySubsequences: true)
         var current = ""
-        for idx in 0..<(components.count - 1) {
-            current += "/" + components[idx]
-            if macOSRootSystemSymlinks.contains(current) {
+        for (idx, component) in components.enumerated() {
+            current += "/" + component
+            let isStrictAncestor = idx < (components.count - 1)
+            if isStrictAncestor && macOSRootSystemSymlinks.contains(current) {
                 continue
             }
             var st = stat()
-            if lstat(current, &st) == 0 && (st.st_mode & S_IFMT) == S_IFLNK {
+            if lstat(current, &st) != 0 {
+                let err = errno
+                if err == ENOENT || err == ENOTDIR {
+                    throw RecordingPathValidationError.parentMissingOrNotDirectory
+                }
+                throw RecordingPathValidationError.filesystemError("lstat(\(current)) errno \(err)")
+            }
+            let fileType = st.st_mode & S_IFMT
+            if fileType == S_IFLNK {
                 throw RecordingPathValidationError.parentIsSymlink
             }
+            if fileType != S_IFDIR {
+                throw RecordingPathValidationError.parentMissingOrNotDirectory
+            }
         }
+
+        // Verify the leaf parent itself (also handles normalizedParent == "/").
+        var parentStat = stat()
+        if lstat(normalizedParent, &parentStat) != 0 {
+            let err = errno
+            if err == ENOENT || err == ENOTDIR {
+                throw RecordingPathValidationError.parentMissingOrNotDirectory
+            }
+            throw RecordingPathValidationError.filesystemError("lstat(parent) errno \(err)")
+        }
+        let parentType = parentStat.st_mode & S_IFMT
+        if parentType == S_IFLNK {
+            throw RecordingPathValidationError.parentIsSymlink
+        }
+        if parentType != S_IFDIR {
+            throw RecordingPathValidationError.parentMissingOrNotDirectory
+        }
+
+        return normalizedParent
     }
 
     private static func ensurePathAbsentAndNotSymlink(

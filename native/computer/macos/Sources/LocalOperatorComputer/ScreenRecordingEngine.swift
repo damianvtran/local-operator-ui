@@ -42,9 +42,19 @@ public final class ScreenRecordingEngine: NSObject, @unchecked Sendable, SCStrea
     )
 
     private var startingInProgress = false
+    /// Session under construction while `SCStream.startCapture()` is in flight.
+    /// Kept separate from `activeSession` so `/record/stop` and `/record/status` never race
+    /// `startCapture()` or `timeoutTimer` setup, while early `SCStream` sample callbacks can
+    /// still match and append frames cleanly.
+    private var startingSession: RecordingSession?
+    /// Early stop reason recorded if `didStopWithError`, `max_bytes`, `writerFailed`, or
+    /// `stopRecordingSync()` occurs while `startCapture()` is still awaiting completion.
+    private var pendingStartupStopReason: RecordStopStatus?
+    /// Continuations for concurrent `/record/stop` (or shutdown) callers awaiting startup settlement.
+    private var startupWaiters: [CheckedContinuation<Void, Never>] = []
     private var activeSession: RecordingSession?
     private var pendingFinalization: (recordingId: String, session: RecordingSession, task: Task<RecordStopResult, Never>)?
-    private var lastStoppedReceipt: RecordStopResult?
+    /// Only populated for auto-stopped sessions whose receipt has NOT yet been consumed by `/record/stop`.
     private var unconsumedAutoStopReceipt: RecordStopResult?
 
     public init(policy: PolicyEngine) {
@@ -105,37 +115,12 @@ public final class ScreenRecordingEngine: NSObject, @unchecked Sendable, SCStrea
         }
 
         // 4. Reserve single active recording slot atomically so concurrent /record/start calls cannot race.
-        try lock.withLock {
-            if let existing = activeSession {
-                throw ComputerAPIError(
-                    httpStatus: 409,
-                    code: RecordingErrorCode.recordingActive,
-                    message: "A screen recording ('\(existing.recordingId)') is already active.",
-                    details: ["recording_id": .string(existing.recordingId)]
-                )
-            }
-            if let pending = pendingFinalization {
-                throw ComputerAPIError(
-                    httpStatus: 409,
-                    code: RecordingErrorCode.recordingActive,
-                    message: "Previous screen recording ('\(pending.recordingId)') is still finalizing.",
-                    details: ["recording_id": .string(pending.recordingId)]
-                )
-            }
-            if startingInProgress {
-                throw ComputerAPIError(
-                    httpStatus: 409,
-                    code: RecordingErrorCode.recordingActive,
-                    message: "A screen recording startup is already in progress."
-                )
-            }
-            startingInProgress = true
-        }
+        try beginStartupReservation()
 
-        var startupCommitted = false
+        var startupSettled = false
         defer {
-            if !startupCommitted {
-                lock.withLock { startingInProgress = false }
+            if !startupSettled {
+                finishStartupFailure()
             }
         }
 
@@ -289,23 +274,23 @@ public final class ScreenRecordingEngine: NSObject, @unchecked Sendable, SCStrea
             videoInput: videoInput
         )
 
-        // Register session BEFORE `startCapture()` so the initial frame delivered by SCStream
-        // immediately sees `activeSession === session`.
+        // Hold the session in `startingSession` (NOT `activeSession`) while `startCapture()` runs:
+        // early frames on `sampleQueue` immediately see `startingSession`, while concurrent
+        // `/record/stop` and `/record/status` never observe a half-initialized session or race
+        // `stopCapture()` / `timeoutTimer` setup against `startCapture()`.
         lock.withLock {
-            activeSession = session
-            unconsumedAutoStopReceipt = nil
-            startingInProgress = false
-            startupCommitted = true
+            startingSession = session
         }
 
         do {
             try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: sampleQueue)
             try await stream.startCapture()
         } catch {
-            // Tear down cleanly if SCStream failed to start.
+            // Stop routing samples first while keeping `startingInProgress == true` until cleanup finishes
+            // so no concurrent `/record/start` or `/record/stop` can race writer teardown or file unlinks.
             lock.withLock {
-                if activeSession === session {
-                    activeSession = nil
+                if startingSession === session {
+                    startingSession = nil
                 }
             }
             session.markStopping()
@@ -320,15 +305,67 @@ public final class ScreenRecordingEngine: NSObject, @unchecked Sendable, SCStrea
             )
         }
 
-        // 9. Arm bounded timeout timer (`timeout_s`).
-        let timer = DispatchSource.makeTimerSource(queue: controlQueue)
-        timer.schedule(deadline: .now() + .seconds(params.timeoutS))
-        timer.setEventHandler { [weak self, weak session] in
-            guard let self, let session else { return }
-            self.triggerAutoStop(session: session, reason: .timedOut)
+        // 9. Atomically check for early startup errors, arm `timeoutTimer`, publish `activeSession`,
+        //    and wake any `/record/stop` callers waiting for startup settlement.
+        let startupOutcome: (earlyStreamError: Bool, waiters: [CheckedContinuation<Void, Never>]) = lock.withLock {
+            let earlyReason = pendingStartupStopReason
+            if earlyReason == .streamError {
+                // Keep `startingInProgress == true` until stream stop & artifact cleanup finish below.
+                startingSession = nil
+                pendingStartupStopReason = nil
+                return (true, [])
+            }
+
+            startingSession = nil
+            pendingStartupStopReason = nil
+            startingInProgress = false
+            startupSettled = true
+            let waiters = startupWaiters
+            startupWaiters.removeAll()
+            unconsumedAutoStopReceipt = nil
+
+            if let earlyReason {
+                // Startup completed, but `max_bytes` or shutdown (`stopRecordingSync`) triggered
+                // during `startCapture()`. Transition straight into finalization without leaking
+                // an armed timer or leaving `SCStream` running.
+                if earlyReason == .stopped {
+                    _ = session.claimExplicitStopConsumption()
+                }
+                _ = ensureFinalizationTaskLocked(for: session, reason: earlyReason)
+                return (false, waiters)
+            }
+
+            // Create, attach, and resume timeoutTimer BEFORE publishing `activeSession` so
+            // `cancelTimer()` on any subsequent stop always sees a live, resumed DispatchSource.
+            let timer = DispatchSource.makeTimerSource(queue: controlQueue)
+            timer.schedule(deadline: .now() + .seconds(params.timeoutS))
+            timer.setEventHandler { [weak self, weak session] in
+                guard let self, let session else { return }
+                self.triggerAutoStop(session: session, reason: .timedOut)
+            }
+            session.setTimer(timer)
+            timer.resume()
+            activeSession = session
+            return (false, waiters)
         }
-        session.setTimer(timer)
-        timer.resume()
+
+        if startupOutcome.earlyStreamError {
+            session.markStopping()
+            try? await stream.stopCapture()
+            await drainSampleQueue()
+            writer.cancelWriting()
+            cleanupStartupArtifacts()
+            throw ComputerAPIError(
+                httpStatus: 500,
+                code: "capture_failed",
+                message: "ScreenCaptureKit recording stream failed during startup.",
+                retryable: true
+            )
+        }
+
+        for waiter in startupOutcome.waiters {
+            waiter.resume()
+        }
 
         return RecordStartResult(
             recordingId: recordingId,
@@ -350,6 +387,10 @@ public final class ScreenRecordingEngine: NSObject, @unchecked Sendable, SCStrea
     }
 
     public func stopRecording(params: RecordStopParams) async throws -> RecordStopResult {
+        // Serialize against any in-flight `startRecording()` so `stopCapture()`, `timeoutTimer`,
+        // and `AVAssetWriter` teardown never race `stream.startCapture()`.
+        await waitForStartupSettlementIfNeeded()
+
         enum StopAction {
             case finalizeSession(RecordingSession)
             case awaitPending(Task<RecordStopResult, Never>)
@@ -421,7 +462,9 @@ public final class ScreenRecordingEngine: NSObject, @unchecked Sendable, SCStrea
     }
 
     public func status() -> RecordStatusResult {
-        let (session, lastStopped) = lock.withLock { (activeSession, lastStoppedReceipt) }
+        // Expose ONLY an unconsumed auto-stop receipt via `last_stopped` so callers never observe
+        // a stale consumed receipt or receive HTTP 404 when following up with `/record/stop`.
+        let (session, lastStopped) = lock.withLock { (activeSession, unconsumedAutoStopReceipt) }
         guard let session else {
             return RecordStatusResult(
                 active: false,
@@ -457,18 +500,20 @@ public final class ScreenRecordingEngine: NSObject, @unchecked Sendable, SCStrea
     }
 
     /// Appends one sanitized action telemetry event to the active recording's `.events.jsonl` sidecar.
+    /// Computes `t_ms` from monotonic `ProcessInfo.processInfo.systemUptime` relative to session start
+    /// so sidecar timestamps align monotonically with `duration_s` and are immune to wall-clock jumps.
     /// No-ops immediately when no recording is active or when `record_events == false`.
     public func recordActionEvent(
         action: ComputerAction,
         appId: String?,
         windowId: String?,
         desktopPoint: CGPoint?,
-        atTimestamp: TimeInterval? = nil
+        atUptime: TimeInterval? = nil
     ) {
         let session = lock.withLock { activeSession }
         guard let session, let writer = session.eventWriter else { return }
-        let now = atTimestamp ?? Date().timeIntervalSince1970
-        let tMs = max(0, Int64(((now - session.startedAt) * 1000.0).rounded()))
+        let nowUptime = atUptime ?? ProcessInfo.processInfo.systemUptime
+        let tMs = session.elapsedMs(atUptime: nowUptime)
         let event = RecordingActionEvent.fromAction(
             action,
             tMs: tMs,
@@ -483,24 +528,129 @@ public final class ScreenRecordingEngine: NSObject, @unchecked Sendable, SCStrea
     /// Synchronous bounded teardown invoked from `deinit` and `CompanionAppDelegate.shutdownCleanly()`
     /// so active streams and `AVAssetWriter` finalize cleanly before process exit.
     public func stopRecordingSync() {
-        let taskToAwait: Task<RecordStopResult, Never>? = lock.withLock {
+        let (taskToAwait, shouldWaitForStartup): (Task<RecordStopResult, Never>?, Bool) = lock.withLock {
             if let session = activeSession {
                 _ = session.claimExplicitStopConsumption()
-                return ensureFinalizationTaskLocked(for: session, reason: .stopped)
+                return (ensureFinalizationTaskLocked(for: session, reason: .stopped), false)
             }
             if let pending = pendingFinalization {
-                return pending.task
+                return (pending.task, false)
             }
-            return nil
+            if startingInProgress {
+                pendingStartupStopReason = .stopped
+                startingSession?.markStopping()
+                return (nil, true)
+            }
+            return (nil, false)
         }
-        guard let taskToAwait else { return }
+        guard taskToAwait != nil || shouldWaitForStartup else { return }
 
         let sem = DispatchSemaphore(value: 0)
-        Task.detached(priority: .userInitiated) {
-            _ = await taskToAwait.value
+        Task.detached(priority: .userInitiated) { [weak self] in
+            if let taskToAwait {
+                _ = await taskToAwait.value
+            } else if shouldWaitForStartup, let self {
+                await self.waitForStartupSettlementIfNeeded()
+                let postStartupTask: Task<RecordStopResult, Never>? = self.lock.withLock {
+                    if let session = self.activeSession {
+                        _ = session.claimExplicitStopConsumption()
+                        return self.ensureFinalizationTaskLocked(for: session, reason: .stopped)
+                    }
+                    return self.pendingFinalization?.task
+                }
+                if let postStartupTask {
+                    _ = await postStartupTask.value
+                }
+            }
             sem.signal()
         }
         _ = sem.wait(timeout: .now() + 5.0)
+    }
+
+    // MARK: - Internal Lifecycle Helpers (Shared by Production & Unit Tests)
+
+    internal func beginStartupReservation() throws {
+        try lock.withLock {
+            if let existing = activeSession {
+                throw ComputerAPIError(
+                    httpStatus: 409,
+                    code: RecordingErrorCode.recordingActive,
+                    message: "A screen recording ('\(existing.recordingId)') is already active.",
+                    details: ["recording_id": .string(existing.recordingId)]
+                )
+            }
+            if let pending = pendingFinalization {
+                throw ComputerAPIError(
+                    httpStatus: 409,
+                    code: RecordingErrorCode.recordingActive,
+                    message: "Previous screen recording ('\(pending.recordingId)') is still finalizing.",
+                    details: ["recording_id": .string(pending.recordingId)]
+                )
+            }
+            if startingInProgress {
+                throw ComputerAPIError(
+                    httpStatus: 409,
+                    code: RecordingErrorCode.recordingActive,
+                    message: "A screen recording startup is already in progress."
+                )
+            }
+            startingInProgress = true
+            startingSession = nil
+            pendingStartupStopReason = nil
+        }
+    }
+
+    internal func finishStartupFailure() {
+        let waiters: [CheckedContinuation<Void, Never>] = lock.withLock {
+            startingSession = nil
+            pendingStartupStopReason = nil
+            startingInProgress = false
+            let w = startupWaiters
+            startupWaiters.removeAll()
+            return w
+        }
+        for waiter in waiters {
+            waiter.resume()
+        }
+    }
+
+    internal func waitForStartupSettlementIfNeeded() async {
+        while true {
+            let isStarting = lock.withLock { startingInProgress }
+            if !isStarting { return }
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                let resumeNow: Bool = lock.withLock {
+                    if startingInProgress {
+                        startupWaiters.append(cont)
+                        return false
+                    }
+                    return true
+                }
+                if resumeNow {
+                    cont.resume()
+                }
+            }
+        }
+    }
+
+    internal func storeUnconsumedAutoStopReceipt(_ receipt: RecordStopResult) {
+        lock.withLock {
+            unconsumedAutoStopReceipt = receipt
+        }
+    }
+
+    /// Resolves the terminal `RecordStopStatus` whenever 0 video frames were encoded (and therefore
+    /// no playable MP4 exists on disk). Reports `.secureInputStopped` if Secure Input suppressed
+    /// capture; otherwise `.streamError` (never falsely claiming `.stopped` or `.timedOut` with 0 B).
+    internal static func resolveZeroFrameStopStatus(
+        reason: RecordStopStatus,
+        droppedSecureFrames: Int,
+        secureInputEnabled: Bool
+    ) -> RecordStopStatus {
+        if droppedSecureFrames > 0 || secureInputEnabled {
+            return .secureInputStopped
+        }
+        return .streamError
     }
 
     // MARK: - SCStreamOutput & SCStreamDelegate
@@ -530,7 +680,7 @@ public final class ScreenRecordingEngine: NSObject, @unchecked Sendable, SCStrea
             return
         }
 
-        let session = lock.withLock { activeSession }
+        let session = lock.withLock { activeSession ?? startingSession }
         guard let session, session.stream === stream else { return }
 
         // Fail-closed Secure Input check on EVERY incoming complete frame.
@@ -551,7 +701,7 @@ public final class ScreenRecordingEngine: NSObject, @unchecked Sendable, SCStrea
     }
 
     public func stream(_ stream: SCStream, didStopWithError error: Error) {
-        let session = lock.withLock { activeSession }
+        let session = lock.withLock { activeSession ?? startingSession }
         guard let session, session.stream === stream else { return }
         triggerAutoStop(session: session, reason: .streamError)
     }
@@ -559,6 +709,19 @@ public final class ScreenRecordingEngine: NSObject, @unchecked Sendable, SCStrea
     // MARK: - Finalization State Machine
 
     private func triggerAutoStop(session: RecordingSession, reason: RecordStopStatus) {
+        let deferredToStartup: Bool = lock.withLock {
+            if startingSession === session && activeSession == nil {
+                // Do NOT call `stream.stopCapture()` concurrently with in-flight `startCapture()`;
+                // record the reason so `startRecording()` handles teardown once `startCapture()` settles.
+                session.markStopping()
+                if pendingStartupStopReason == nil {
+                    pendingStartupStopReason = reason
+                }
+                return true
+            }
+            return false
+        }
+        if deferredToStartup { return }
         _ = ensureFinalizationTask(for: session, reason: reason)
     }
 
@@ -615,13 +778,22 @@ public final class ScreenRecordingEngine: NSObject, @unchecked Sendable, SCStrea
         // 3. Static-screen instant-stop fallback: if 0 frames arrived AND no frames were suppressed
         //    for Secure Input AND Secure Input is not currently enabled, capture one single frame so
         //    the caller still receives a valid playable MP4 rather than a 0-frame failure.
+        //    If Secure Input is already active (or turns on during fallback capture), explicitly record
+        //    the suppression during finalization so `dropped_secure_frames` and `secure_input_skipped`
+        //    are accurate and status becomes `.secureInputStopped`.
         let initialCounts = session.snapshotStatus()
+        var secureInputBlockedFallback = false
         if initialCounts.frameCount == 0
             && initialCounts.droppedSecureFrames == 0
             && reason != .streamError
-            && !IsSecureEventInputEnabled()
         {
-            await appendStaticFallbackFrameIfPossible(session: session, elapsed: elapsed)
+            if IsSecureEventInputEnabled() {
+                session.recordDroppedSecureFrame(duringFinalization: true)
+                secureInputBlockedFallback = true
+            } else {
+                let blockedBySecureInput = await appendStaticFallbackFrameIfPossible(session: session, elapsed: elapsed)
+                secureInputBlockedFallback = blockedBySecureInput
+            }
         }
 
         // 4. Finalize AVAssetWriter cleanly (+faststart moov relocation) and atomically move into place.
@@ -632,11 +804,11 @@ public final class ScreenRecordingEngine: NSObject, @unchecked Sendable, SCStrea
         if counts.frameCount == 0 {
             session.writer.cancelWriting()
             _ = unlink(session.tempVideoPath)
-            if counts.droppedSecureFrames > 0 {
-                finalStatus = .secureInputStopped
-            } else if reason == .stopped {
-                finalStatus = .streamError
-            }
+            finalStatus = Self.resolveZeroFrameStopStatus(
+                reason: reason,
+                droppedSecureFrames: counts.droppedSecureFrames,
+                secureInputEnabled: secureInputBlockedFallback || IsSecureEventInputEnabled()
+            )
         } else if session.writer.status == .writing {
             await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
                 sampleQueue.async {
@@ -663,7 +835,8 @@ public final class ScreenRecordingEngine: NSObject, @unchecked Sendable, SCStrea
             finalStatus = .streamError
         }
 
-        // 5. Close optional NDJSON event sidecar and collect event count.
+        // 5. Mark session finalized, close optional NDJSON event sidecar, and collect event count.
+        session.markFinalized()
         session.eventWriter?.close()
         let eventCount = session.eventWriter?.count ?? 0
 
@@ -696,7 +869,6 @@ public final class ScreenRecordingEngine: NSObject, @unchecked Sendable, SCStrea
             if pendingFinalization?.recordingId == session.recordingId {
                 pendingFinalization = nil
             }
-            lastStoppedReceipt = result
             if !session.wasConsumedByExplicitStop {
                 unconsumedAutoStopReceipt = result
             }
@@ -713,8 +885,14 @@ public final class ScreenRecordingEngine: NSObject, @unchecked Sendable, SCStrea
         }
     }
 
-    private func appendStaticFallbackFrameIfPossible(session: RecordingSession, elapsed: TimeInterval) async {
-        guard !IsSecureEventInputEnabled() else { return }
+    /// Captures one static fallback frame when 0 live frames arrived before stop.
+    /// Returns `true` if Secure Input prevented capturing/appending the fallback frame.
+    @discardableResult
+    private func appendStaticFallbackFrameIfPossible(session: RecordingSession, elapsed: TimeInterval) async -> Bool {
+        guard !IsSecureEventInputEnabled() else {
+            session.recordDroppedSecureFrame(duringFinalization: true)
+            return true
+        }
         let shotConfig = SCStreamConfiguration()
         shotConfig.width = session.width
         shotConfig.height = session.height
@@ -726,12 +904,12 @@ public final class ScreenRecordingEngine: NSObject, @unchecked Sendable, SCStrea
             contentFilter: session.contentFilter,
             configuration: shotConfig
         ) else {
-            return
+            return false
         }
         // Re-check Secure Input immediately after capture so a transition during screenshot never leaks.
         guard !IsSecureEventInputEnabled() else {
-            session.recordDroppedSecureFrame()
-            return
+            session.recordDroppedSecureFrame(duringFinalization: true)
+            return true
         }
 
         let frameDuration = CMTime(value: 1, timescale: CMTimeScale(session.fps))
@@ -760,6 +938,7 @@ public final class ScreenRecordingEngine: NSObject, @unchecked Sendable, SCStrea
                 cont.resume()
             }
         }
+        return false
     }
 
     private static func makeSampleBuffer(
@@ -1022,6 +1201,94 @@ public final class ScreenRecordingEngine: NSObject, @unchecked Sendable, SCStrea
     }
 }
 
+// MARK: - Secure Input Suppression State (Shared by RecordingSession & Unit Tests)
+
+/// Tracks Secure Input frame drops and sidecar `secure_input_skipped` emission while keeping
+/// `stopping` (rejecting live stream callbacks) distinct from `finalized` (event sidecar closed),
+/// so fallback screenshot suppression during `performFinalize` is never silently swallowed.
+internal final class RecordingSecureInputTracker: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stopping = false
+    private var finalized = false
+    private var droppedCount = 0
+    private var inSecureInputSpan = false
+
+    private let startedUptime: TimeInterval
+    private let appId: String?
+    private let windowId: String?
+    private let captureBounds: Rect
+    private let eventWriter: RecordingEventWriter?
+
+    init(
+        startedUptime: TimeInterval,
+        appId: String?,
+        windowId: String?,
+        captureBounds: Rect,
+        eventWriter: RecordingEventWriter?
+    ) {
+        self.startedUptime = startedUptime
+        self.appId = appId
+        self.windowId = windowId
+        self.captureBounds = captureBounds
+        self.eventWriter = eventWriter
+    }
+
+    var isStopping: Bool {
+        lock.withLock { stopping }
+    }
+
+    var droppedSecureFrames: Int {
+        lock.withLock { droppedCount }
+    }
+
+    func markStopping() {
+        lock.withLock { stopping = true }
+    }
+
+    func markFinalized() {
+        lock.withLock {
+            stopping = true
+            finalized = true
+        }
+    }
+
+    func resetSpanOnAppendedFrame() {
+        lock.withLock { inSecureInputSpan = false }
+    }
+
+    func elapsedMs(atUptime uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Int64 {
+        max(0, Int64(((uptime - startedUptime) * 1000.0).rounded()))
+    }
+
+    func recordDroppedSecureFrame(
+        duringFinalization: Bool = false,
+        atUptime uptime: TimeInterval = ProcessInfo.processInfo.systemUptime
+    ) {
+        let shouldEmitMarker: Bool = lock.withLock {
+            guard !finalized else { return false }
+            if !duringFinalization && stopping {
+                return false
+            }
+            droppedCount += 1
+            if !inSecureInputSpan {
+                inSecureInputSpan = true
+                return true
+            }
+            return false
+        }
+        if shouldEmitMarker, let eventWriter {
+            eventWriter.append(
+                RecordingActionEvent.secureInputSkipped(
+                    tMs: elapsedMs(atUptime: uptime),
+                    appId: appId,
+                    windowId: windowId,
+                    captureBounds: captureBounds
+                )
+            )
+        }
+    }
+}
+
 // MARK: - Active Recording Session
 
 private final class RecordingSession: @unchecked Sendable {
@@ -1055,9 +1322,9 @@ private final class RecordingSession: @unchecked Sendable {
     let stream: SCStream
     let writer: AVAssetWriter
     let videoInput: AVAssetWriterInput
+    let secureInputTracker: RecordingSecureInputTracker
 
     private let lock = NSLock()
-    private var stopping = false
     private var consumedByExplicitStop = false
     private var finalizationTask: Task<RecordStopResult, Never>?
     private var timeoutTimer: DispatchSourceTimer?
@@ -1066,8 +1333,6 @@ private final class RecordingSession: @unchecked Sendable {
     private var sessionStarted = false
     private var lastPTS: CMTime?
     private var frameCount = 0
-    private var droppedSecureFrames = 0
-    private var inSecureInputSpan = false
     private var cachedBytes = 0
     /// Cached path of `AVAssetWriter`'s `+faststart` sibling staging file (`<tempFileName>.sb-*`)
     /// so periodic `max_bytes` and `/record/status` size checks stay O(1) `stat(2)` calls.
@@ -1120,6 +1385,13 @@ private final class RecordingSession: @unchecked Sendable {
         self.stream = stream
         self.writer = writer
         self.videoInput = videoInput
+        self.secureInputTracker = RecordingSecureInputTracker(
+            startedUptime: startedUptime,
+            appId: appId,
+            windowId: windowId,
+            captureBounds: captureBounds,
+            eventWriter: eventWriter
+        )
     }
 
     func setTimer(_ timer: DispatchSourceTimer) {
@@ -1138,7 +1410,15 @@ private final class RecordingSession: @unchecked Sendable {
     }
 
     func markStopping() {
-        lock.withLock { stopping = true }
+        secureInputTracker.markStopping()
+    }
+
+    func markFinalized() {
+        secureInputTracker.markFinalized()
+    }
+
+    func elapsedMs(atUptime uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Int64 {
+        secureInputTracker.elapsedMs(atUptime: uptime)
     }
 
     @discardableResult
@@ -1165,36 +1445,17 @@ private final class RecordingSession: @unchecked Sendable {
     }
 
     func snapshotStatus() -> (frameCount: Int, droppedSecureFrames: Int, cachedBytes: Int) {
-        lock.withLock { (frameCount, droppedSecureFrames, cachedBytes) }
+        let (frames, bytes) = lock.withLock { (frameCount, cachedBytes) }
+        return (frames, secureInputTracker.droppedSecureFrames, bytes)
     }
 
-    func recordDroppedSecureFrame() {
-        let shouldEmitMarker: Bool = lock.withLock {
-            guard !stopping else { return false }
-            droppedSecureFrames += 1
-            if !inSecureInputSpan {
-                inSecureInputSpan = true
-                return true
-            }
-            return false
-        }
-        if shouldEmitMarker, let eventWriter {
-            let tMs = max(0, Int64(((Date().timeIntervalSince1970 - startedAt) * 1000.0).rounded()))
-            eventWriter.append(
-                RecordingActionEvent.secureInputSkipped(
-                    tMs: tMs,
-                    appId: appId,
-                    windowId: windowId,
-                    captureBounds: captureBounds
-                )
-            )
-        }
+    func recordDroppedSecureFrame(duringFinalization: Bool = false) {
+        secureInputTracker.recordDroppedSecureFrame(duringFinalization: duringFinalization)
     }
 
     /// Invoked strictly on `ScreenRecordingEngine.sampleQueue`.
     func appendSampleBufferOnSampleQueue(_ sampleBuffer: CMSampleBuffer) -> AppendOutcome {
-        let isStoppingNow = lock.withLock { stopping }
-        guard !isStoppingNow else { return .skipped }
+        guard !secureInputTracker.isStopping else { return .skipped }
         guard writer.status == .writing else { return .writerFailed }
 
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
@@ -1212,19 +1473,20 @@ private final class RecordingSession: @unchecked Sendable {
 
         if videoInput.append(sampleBuffer) {
             lastPTS = pts
+            secureInputTracker.resetSpanOnAppendedFrame()
             let newCount: Int = lock.withLock {
-                inSecureInputSpan = false
                 frameCount += 1
                 return frameCount
             }
 
             // Periodically check live staging bytes (including AVAssetWriter's `+faststart`
-            // `.sb-*` sibling file) against `max_bytes` every 15 frames.
-            if newCount % 15 == 0 {
+            // `.sb-*` sibling file) against `max_bytes` on an FPS-scaled cadence (~4 checks/sec).
+            let stride = RecordingConstants.maxBytesCheckStride(fps: params.fps)
+            if newCount % stride == 0 {
                 let currentBytes = measureLiveBytes()
                 lock.withLock { cachedBytes = currentBytes }
                 if currentBytes >= params.maxBytes {
-                    lock.withLock { stopping = true }
+                    secureInputTracker.markStopping()
                     return .hitMaxBytes
                 }
             }

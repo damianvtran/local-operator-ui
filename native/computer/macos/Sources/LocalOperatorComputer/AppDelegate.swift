@@ -1362,7 +1362,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             emitRecordingTelemetry(
                 for: params.action,
                 requestedTarget: params.target,
-                executedAt: Date().timeIntervalSince1970
+                executedUptime: ProcessInfo.processInfo.systemUptime
             )
         }
         return receipt
@@ -1372,33 +1372,29 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         if !options.isHeadless {
             await ensureAppKitBooted()
         }
-        let batchStart = Date().timeIntervalSince1970
+        let requestedTarget = params.target
         let result = try await inputEngine.executeBatch(
             context: context,
             actions: params.actions,
             settle: params.settle ?? .none,
-            requestedTarget: params.target,
-            returnDiff: params.returnDiff ?? false
-        )
-        if recordingEngine.isRecording {
-            let batchEnd = Date().timeIntervalSince1970
-            var cursorTime = batchStart
-            for (action, receipt) in zip(params.actions, result.receipts) {
-                cursorTime = min(batchEnd, cursorTime + max(0.0, receipt.elapsedMs / 1000.0))
-                emitRecordingTelemetry(
+            requestedTarget: requestedTarget,
+            returnDiff: params.returnDiff ?? false,
+            onActionCompleted: { [weak self] action, _, completedUptime in
+                guard let self, self.recordingEngine.isRecording else { return }
+                self.emitRecordingTelemetry(
                     for: action,
-                    requestedTarget: params.target,
-                    executedAt: cursorTime
+                    requestedTarget: requestedTarget,
+                    executedUptime: completedUptime
                 )
             }
-        }
+        )
         return result
     }
 
     private func emitRecordingTelemetry(
         for action: ComputerAction,
         requestedTarget: Target?,
-        executedAt: Double
+        executedUptime: TimeInterval
     ) {
         let fallbackTarget = requestedTarget ?? leaseManager.currentLease()?.target
         var resolvedAppId = fallbackTarget?.appId
@@ -1433,7 +1429,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             appId: resolvedAppId,
             windowId: resolvedWindowId,
             desktopPoint: desktopPoint,
-            atTimestamp: executedAt
+            atUptime: executedUptime
         )
     }
 
