@@ -228,7 +228,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     }
 
     public var shouldTransitionToAppKit: Bool {
-        stateLock.withLock { appKitTransitionRequested }
+        stateLock.withLock { appKitTransitionRequested && !supersededByNewerInstance }
     }
 
     /// Starts HTTP RPC, discovery, signal handlers, and status caches WITHOUT initializing
@@ -1005,19 +1005,25 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
 
     private func handleHostSuperseded() {
         fputs("[computer] host.json superseded by newer companion; shutting down cleanly\n", stderr)
-        let runningAppKit = stateLock.withLock { () -> Bool in
+        stateLock.withLock {
             supersededByNewerInstance = true
-            return appKitStarted
+            appKitTransitionRequested = false
         }
-        shutdownCleanly()
-        if runningAppKit {
-            DispatchQueue.main.async {
+        // Dispatch cleanup onto the main thread because Carbon `hotkeyManager.unregisterAll()`
+        // and `workspaceObservers` mutations are main-thread affine; the 0.5 s fallback ensures
+        // prompt exit if the main run loop is stalled.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let hasAppKit = self.stateLock.withLock { self.appKitStarted }
+            self.shutdownCleanly()
+            if hasAppKit {
                 NSApplication.shared.terminate(nil)
-            }
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.5) {
+            } else {
+                CFRunLoopStop(CFRunLoopGetMain())
                 exit(0)
             }
-        } else {
+        }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.5) {
             exit(0)
         }
     }
