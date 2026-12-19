@@ -77,6 +77,8 @@ const TODAY = {
 	rowDots: "unread",
 	tagHeadings: "standard",
 	foldHeadings: false,
+	navStyle: "list",
+	badgeStyle: "count",
 };
 
 // What the store needs to be merged over; the same shape font-family.test.mjs uses.
@@ -158,6 +160,18 @@ test("hand-edited values fall back FIELD BY FIELD, not all at once", () => {
 			{ rowDots: "huge", tagHeadings: "clear", foldHeadings: true },
 			{ ...TODAY, tagHeadings: "clear", foldHeadings: true },
 		],
+		// The two navigation fields are judged on their own too.
+		[{ navStyle: "grid" }, TODAY],
+		[{ badgeStyle: "loud" }, TODAY],
+		[{ navStyle: 1, badgeStyle: null }, TODAY],
+		[
+			{ navStyle: "icons", badgeStyle: "loud" },
+			{ ...TODAY, navStyle: "icons" },
+		],
+		[
+			{ navStyle: "icons", density: "huge", badgeStyle: "off" },
+			{ ...TODAY, navStyle: "icons", badgeStyle: "off" },
+		],
 		["compact", TODAY],
 		[null, TODAY],
 		[[], TODAY],
@@ -196,6 +210,8 @@ test("a non-default value survives write -> JSON -> read", () => {
 		rowDots: "unread-tag",
 		tagHeadings: "clear",
 		foldHeadings: true,
+		navStyle: "icons",
+		badgeStyle: "dot",
 	};
 	const persisted = mod.persistedUiPreferences({
 		...current(),
@@ -249,6 +265,33 @@ test("the live store starts at the defaults, and the setter merges one field", (
 		rowDots: "unread-tag",
 		tagHeadings: "clear",
 		foldHeadings: true,
+		navStyle: "list",
+		badgeStyle: "count",
+	});
+	useUiPreferencesStore.getState().setSidebarAppearance({ navStyle: "icons" });
+	useUiPreferencesStore.getState().setSidebarAppearance({ badgeStyle: "off" });
+	assert.equal(
+		useUiPreferencesStore.getState().sidebarAppearance.navStyle,
+		"icons",
+	);
+	assert.equal(
+		useUiPreferencesStore.getState().sidebarAppearance.badgeStyle,
+		"off",
+	);
+	// A bad write to a navigation field cannot undo the good one either.
+	useUiPreferencesStore.getState().setSidebarAppearance({ navStyle: "grid" });
+	useUiPreferencesStore.getState().setSidebarAppearance({ badgeStyle: 3 });
+	assert.equal(
+		useUiPreferencesStore.getState().sidebarAppearance.navStyle,
+		"icons",
+	);
+	assert.equal(
+		useUiPreferencesStore.getState().sidebarAppearance.badgeStyle,
+		"off",
+	);
+	useUiPreferencesStore.getState().setSidebarAppearance({
+		navStyle: "list",
+		badgeStyle: "count",
 	});
 	// A bad write to one of them cannot undo the good ones.
 	useUiPreferencesStore.getState().setSidebarAppearance({ rowDots: "x" });

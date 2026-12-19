@@ -30,5 +30,14 @@
 	"ui.settings.appearance.sidebar.tag_headings_standard": "मानक",
 	"ui.settings.appearance.sidebar.tag_headings_clear": "स्पष्ट",
 	"ui.settings.appearance.sidebar.fold_label": "समेटे जा सकने वाले शीर्षक",
-	"ui.settings.appearance.sidebar.fold_description": "बंद होने पर शीर्षक सादे लेबल रहते हैं, जैसा अभी है। चालू होने पर आप “आपका ध्यान चाहिए”, “पिन किए हुए”, “चल रहे” और समय के शीर्षकों को समेट सकते हैं। जो आप समेटते हैं, वह याद रखा जाता है।"
+	"ui.settings.appearance.sidebar.fold_description": "बंद होने पर शीर्षक सादे लेबल रहते हैं, जैसा अभी है। चालू होने पर आप “आपका ध्यान चाहिए”, “पिन किए हुए”, “चल रहे” और समय के शीर्षकों को समेट सकते हैं। जो आप समेटते हैं, वह याद रखा जाता है।",
+	"ui.settings.appearance.sidebar.nav_style_label": "नेविगेशन शैली",
+	"ui.settings.appearance.sidebar.nav_style_description": "“सूची” मौजूदा रूप है। “आइकन” नेविगेशन लिंक को आइकनों की एक पंक्ति में दिखाता है; किसी आइकन का नाम देखने के लिए उस पर माउस ले जाएँ या उस पर फ़ोकस करें।",
+	"ui.settings.appearance.sidebar.nav_style_list": "सूची",
+	"ui.settings.appearance.sidebar.nav_style_icons": "आइकन",
+	"ui.settings.appearance.sidebar.badges_label": "बैज",
+	"ui.settings.appearance.sidebar.badges_description": "“संख्या” मौजूदा रूप है: एक संख्या। “बिंदु” उसकी जगह एक छोटा बिंदु दिखाता है। “बंद” सिर्फ़ जानकारी देने वाली संख्याएँ छिपा देता है, और आपके फ़ैसले का इंतज़ार कर रही हर चीज़ के लिए फिर भी बिंदु दिखाता है।",
+	"ui.settings.appearance.sidebar.badges_count": "संख्या",
+	"ui.settings.appearance.sidebar.badges_dot": "बिंदु",
+	"ui.settings.appearance.sidebar.badges_off": "बंद"
 }

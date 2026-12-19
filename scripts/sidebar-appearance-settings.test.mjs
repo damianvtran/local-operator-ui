@@ -179,6 +179,8 @@ test("density, time and pictures write sidebarAppearance, one field each", async
 		rowDots: "unread-tag",
 		tagHeadings: "clear",
 		foldHeadings: true,
+		navStyle: "list",
+		badgeStyle: "count",
 	});
 	await press(tab(container, "appearance.sidebar-density", "Comfortable"));
 	assert.equal(store.getState().sidebarAppearance.density, "comfortable");
@@ -558,4 +560,70 @@ test("colour, row dots, tag headings and fold update the SAME preview nodes, and
 		"tag headings only",
 	);
 	assert.equal(root.innerHTML.includes("--lo-tag"), false);
+});
+
+test("navigation style and badges update the SAME preview nodes: list by default, one row of icons on request, a dot for what needs you under Off", async (t) => {
+	reset();
+	const { container } = await mount(t, settings(true));
+	const root = container.querySelector("[data-sidebar-appearance-preview]");
+	const rowNodes = [...root.querySelectorAll("[data-preview-row]")];
+	const nav = root.querySelector("[data-preview-navigation]");
+	const items = [...root.querySelectorAll("[data-preview-nav-item]")];
+	const same = () => {
+		assert.ok(
+			container.querySelector("[data-sidebar-appearance-preview]") === root,
+			"the preview root was replaced",
+		);
+		assert.ok(
+			root.querySelector("[data-preview-navigation]") === nav,
+			"the navigation list was replaced",
+		);
+		for (const node of rowNodes)
+			assert.ok(root.contains(node), "a chat row node was replaced");
+		for (const node of items)
+			assert.ok(root.contains(node), "a destination node was replaced");
+	};
+	const q = (selector) => root.querySelectorAll(selector).length;
+	const labels = () => items.map((item) => item.textContent);
+
+	// DEFAULTS: a list with its labels, and today's numbered pills.
+	assert.equal(nav.getAttribute("data-preview-navigation"), "list");
+	assert.equal(items.length, 4);
+	assert.ok(
+		labels().every((text) => text.length > 0),
+		"list rows carry text",
+	);
+	assert.equal(q("[data-attention-badge]"), 3, "three samples carry a count");
+	assert.equal(q("[data-attention-dot]"), 0);
+	assert.equal(q("[data-preview-nav-item].size-8"), 0);
+
+	await press(tab(container, "appearance.sidebar-nav-style", "Icons"));
+	same();
+	assert.equal(nav.getAttribute("data-preview-navigation"), "icons");
+	assert.ok(nav.className.includes("flex-row"), "one line");
+	assert.equal(q("[data-preview-nav-item].size-8"), 4, "icon boxes");
+	assert.equal(q("[data-attention-badge]"), 3, "the pills move to the corners");
+
+	await press(tab(container, "appearance.sidebar-badges", "Dot"));
+	same();
+	assert.equal(q("[data-attention-badge]"), 0);
+	assert.equal(q("[data-attention-dot]"), 3, "a dot per count, none for zero");
+
+	await press(tab(container, "appearance.sidebar-badges", "Off"));
+	same();
+	assert.equal(
+		q("[data-attention-dot]"),
+		2,
+		"Off keeps the two that wait on the reader and hides the one that informs",
+	);
+	assert.equal(q("[data-attention-badge]"), 0);
+
+	// Back to today's.
+	await press(tab(container, "appearance.sidebar-nav-style", "List"));
+	await press(tab(container, "appearance.sidebar-badges", "Count"));
+	same();
+	assert.equal(nav.getAttribute("data-preview-navigation"), "list");
+	assert.equal(q("[data-attention-badge]"), 3);
+	assert.equal(q("[data-attention-dot]"), 0);
+	assert.equal(q("button, a, input, [tabindex]"), 0, "still nothing to focus");
 });
