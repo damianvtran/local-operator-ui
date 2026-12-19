@@ -18,5 +18,17 @@
 	"ui.settings.appearance.sidebar.preview_chat_question": "Câu hỏi nhanh",
 	"ui.settings.appearance.sidebar.preview_chat_budget": "Ghi chú ngân sách",
 	"ui.settings.appearance.sidebar.preview_tag_work": "Công việc",
-	"ui.settings.appearance.sidebar.preview_tag_home": "Gia đình"
+	"ui.settings.appearance.sidebar.preview_tag_home": "Gia đình",
+	"ui.settings.appearance.sidebar.colour_label": "Thanh bên có màu",
+	"ui.settings.appearance.sidebar.colour_description": "Tắt giữ nguyên màu của thanh bên, như hiện nay. Bật thêm màu cho tiêu đề mục, tên nhãn và ảnh mặc định của tác nhân. Cảnh báo và lỗi vẫn giữ màu riêng.",
+	"ui.settings.appearance.sidebar.row_dots_label": "Chấm trên hàng",
+	"ui.settings.appearance.sidebar.row_dots_description": "Chỉ chưa đọc là giao diện hiện tại của các hàng: một chấm cho cuộc trò chuyện chưa đọc. Chưa đọc + nhãn còn hiện thêm một chấm có màu của nhãn cuộc trò chuyện.",
+	"ui.settings.appearance.sidebar.row_dots_unread": "Chỉ chưa đọc",
+	"ui.settings.appearance.sidebar.row_dots_unread_tag": "Chưa đọc + nhãn",
+	"ui.settings.appearance.sidebar.tag_headings_label": "Tiêu đề nhãn",
+	"ui.settings.appearance.sidebar.tag_headings_description": "Chuẩn là giao diện hiện tại của tiêu đề nhãn. Nổi bật thêm biểu tượng nhãn và một đường mảnh để nhóm nhãn khác biệt với tiêu đề thời gian.",
+	"ui.settings.appearance.sidebar.tag_headings_standard": "Chuẩn",
+	"ui.settings.appearance.sidebar.tag_headings_clear": "Nổi bật",
+	"ui.settings.appearance.sidebar.fold_label": "Tiêu đề thu gọn được",
+	"ui.settings.appearance.sidebar.fold_description": "Tắt giữ tiêu đề như nhãn thường, như hiện nay. Bật cho phép thu gọn “Cần bạn xử lý”, “Đã ghim”, “Đang chạy” và các tiêu đề thời gian. Những gì bạn thu gọn sẽ được ghi nhớ."
 }

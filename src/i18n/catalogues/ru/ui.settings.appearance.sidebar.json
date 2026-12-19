@@ -18,5 +18,17 @@
 	"ui.settings.appearance.sidebar.preview_chat_question": "Быстрый вопрос",
 	"ui.settings.appearance.sidebar.preview_chat_budget": "Заметки по бюджету",
 	"ui.settings.appearance.sidebar.preview_tag_work": "Работа",
-	"ui.settings.appearance.sidebar.preview_tag_home": "Дом"
+	"ui.settings.appearance.sidebar.preview_tag_home": "Дом",
+	"ui.settings.appearance.sidebar.colour_label": "Цветная боковая панель",
+	"ui.settings.appearance.sidebar.colour_description": "«Выкл.» оставляет цвета боковой панели как сейчас. «Вкл.» добавляет цвет заголовкам разделов, названиям тегов и стандартным фото агентов. Предупреждения и ошибки сохраняют свои цвета.",
+	"ui.settings.appearance.sidebar.row_dots_label": "Точки в строках",
+	"ui.settings.appearance.sidebar.row_dots_description": "«Непрочитанные» — так строки выглядят сейчас: одна точка только для непрочитанного чата. «Непрочитанные + тег» показывает ещё и точку цвета тега чата.",
+	"ui.settings.appearance.sidebar.row_dots_unread": "Непрочитанные",
+	"ui.settings.appearance.sidebar.row_dots_unread_tag": "Непрочитанные + тег",
+	"ui.settings.appearance.sidebar.tag_headings_label": "Заголовки тегов",
+	"ui.settings.appearance.sidebar.tag_headings_description": "«Стандартные» — так заголовки тегов выглядят сейчас. «Выделенные» добавляют значок тега и тонкую линию, чтобы группа тега выделялась среди заголовков времени.",
+	"ui.settings.appearance.sidebar.tag_headings_standard": "Стандартные",
+	"ui.settings.appearance.sidebar.tag_headings_clear": "Выделенные",
+	"ui.settings.appearance.sidebar.fold_label": "Сворачиваемые заголовки",
+	"ui.settings.appearance.sidebar.fold_description": "«Выкл.» оставляет заголовки простыми подписями, как сейчас. «Вкл.» позволяет сворачивать «Ждут вас», «Закреплённые», «В работе» и заголовки времени. Что вы свернули, запоминается."
 }
