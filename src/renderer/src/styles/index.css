@@ -2068,6 +2068,8 @@ html[data-glass~="sidebar"] [data-sidebar-sticky-heading] {
  *                      grounds on all 59 themes.
  *   --lo-tag-ink-<n>   the name: the slot mixed halfway toward the theme's ink.
  *                      Held to 4.5:1.
+ *   --lo-tag-plate-<n> a fallback picture plate: a quarter of the dot over
+ *                      `sunken`. Its glyph is the name's colour, held to 3:1.
  *
  * `scripts/check-sidebar-tag-contrast.mjs` reads THESE declarations and fails on
  * a miss, so a number changed here is measured, not trusted. Hues keep clear of
@@ -2091,6 +2093,46 @@ html[data-glass~="sidebar"] [data-sidebar-sticky-heading] {
 	--lo-tag-ink-5: color-mix(in oklab, var(--lo-tag-5) 50%, var(--color-ink));
 	--lo-tag-ink-6: color-mix(in oklab, var(--lo-tag-6) 50%, var(--color-ink));
 	--lo-tag-ink-7: color-mix(in oklab, var(--lo-tag-7) 50%, var(--color-ink));
+	--lo-tag-plate-0: color-mix(
+		in oklab,
+		var(--lo-tag-0) 25%,
+		var(--color-sunken)
+	);
+	--lo-tag-plate-1: color-mix(
+		in oklab,
+		var(--lo-tag-1) 25%,
+		var(--color-sunken)
+	);
+	--lo-tag-plate-2: color-mix(
+		in oklab,
+		var(--lo-tag-2) 25%,
+		var(--color-sunken)
+	);
+	--lo-tag-plate-3: color-mix(
+		in oklab,
+		var(--lo-tag-3) 25%,
+		var(--color-sunken)
+	);
+	--lo-tag-plate-4: color-mix(
+		in oklab,
+		var(--lo-tag-4) 25%,
+		var(--color-sunken)
+	);
+	--lo-tag-plate-5: color-mix(
+		in oklab,
+		var(--lo-tag-5) 25%,
+		var(--color-sunken)
+	);
+	--lo-tag-plate-6: color-mix(
+		in oklab,
+		var(--lo-tag-6) 25%,
+		var(--color-sunken)
+	);
+	--lo-tag-plate-7: color-mix(
+		in oklab,
+		var(--lo-tag-7) 25%,
+		var(--color-sunken)
+	);
 }
 @media (forced-colors: active) {
 	/* A dot is decoration beside the name; the system palette keeps today's rows. */

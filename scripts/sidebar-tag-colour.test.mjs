@@ -133,8 +133,8 @@ test("every one of the 59 themes x 8 slots x each ground clears its floor", () =
 	assert.equal(result.slots, 8);
 	assert.equal(
 		result.pairs,
-		59 * 8 * GROUNDS.length * 2,
-		"dot and name, each on every ground",
+		59 * 8 * (GROUNDS.length * 2 + 1),
+		"dot and name on every ground, plus the plate glyph",
 	);
 	assert.deepEqual(result.misses, []);
 	assert.ok(result.min.dot.ratio >= DOT_FLOOR, `${result.min.dot.ratio}`);

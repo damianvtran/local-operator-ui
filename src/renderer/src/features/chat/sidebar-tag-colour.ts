@@ -9,6 +9,8 @@
  *   `--lo-tag-<n>`      the DOT, used as is (a shape, held to 3:1)
  *   `--lo-tag-ink-<n>`  the NAME, the dot mixed halfway toward the theme's ink
  *                       (text, held to 4.5:1)
+ *   `--lo-tag-plate-<n>` a picture's fallback PLATE: a quarter of the dot over the
+ *                       theme's `sunken`, with the name's colour as its glyph (3:1)
  *
  * `scripts/check-sidebar-tag-contrast.mjs` measures both against the sidebar's
  * ground on every shipped theme, so the numbers live in the stylesheet and the proof
@@ -53,4 +55,39 @@ export function tagDotColour(tagId: string): string {
 /** The name's colour: the slot mixed toward ink, so it reads as text. */
 export function tagNameColour(tagId: string): string {
 	return `var(--lo-tag-ink-${tagColourSlot(tagId)})`;
+}
+
+/** The fallback picture plate for an id (an agent's): its fill and its glyph. */
+export function tagPlateColours(id: string): {
+	backgroundColor: string;
+	color: string;
+} {
+	const slot = tagColourSlot(id);
+	return {
+		backgroundColor: `var(--lo-tag-plate-${slot})`,
+		color: `var(--lo-tag-ink-${slot})`,
+	};
+}
+
+/**
+ * The accent a section HEADING takes when the sidebar is colourful, by section
+ * key. A heading with no entry keeps its ink: `needs_you` is deliberately absent
+ * (the one section that is a warning is never recoloured), and so are the Agents
+ * and Teams headings, which are not chat groups. Fixed slots, not hashes, so two
+ * neighbouring headings never land on the same colour by accident and the time
+ * headings read as one family.
+ */
+const SECTION_SLOT: Record<string, number> = {
+	pinned: 6,
+	unread: 1,
+	running: 4,
+	today: 5,
+	yesterday: 5,
+	week: 5,
+	older: 5,
+};
+
+export function sectionHeadingColour(sectionKey: string): string | undefined {
+	const slot = SECTION_SLOT[sectionKey];
+	return slot === undefined ? undefined : `var(--lo-tag-ink-${slot})`;
 }
