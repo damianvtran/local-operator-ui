@@ -32,6 +32,10 @@ import { newChatCurrent } from "@features/chat/draft-rows";
 import { newChatShortcutCap } from "@features/chat/new-chat-shortcut";
 import { openConversation } from "@features/chat/open-conversation";
 import {
+	sanitizeSidebarAppearance,
+	sidebarBadgeMark,
+} from "@features/chat/sidebar-appearance";
+import {
 	prefetchLibraryListing,
 	preloadLibraryPage,
 } from "@features/library/hooks/use-library-queries";
@@ -57,6 +61,7 @@ import { useSidebarLayout } from "@shared/api/local-operator/sidebar-layout";
 import { useSidebarFrame } from "@shared/components/common/chat-layout";
 import { KeyboardShortcut } from "@shared/components/common/keyboard-shortcut";
 import { UpdateFootIcon } from "@shared/components/common/update-foot-icon";
+import { SidebarAttentionMark } from "@shared/components/navigation/sidebar-attention-mark";
 import {
 	DEFAULT_SIDEBAR_LAYOUT,
 	type SidebarDestinationId,
@@ -210,6 +215,21 @@ type NavItem = {
 	 * without one would draw a badge its name could not state.
 	 */
 	attentionName?: (count: number) => string;
+	/**
+	 * WHETHER ANY PART OF `attention` WAITS ON THE USER TO ACT, which is what the
+	 * Badge style `off` keeps a dot for (`sidebarBadgeMark`). It is the code's own
+	 * line between a request and an update, not a new one:
+	 *
+	 *   - needs you: browser approvals and the holds and popups counted with them,
+	 *     Aida's missed messages (the chief of staff is waiting on an answer), agent
+	 *     proposals, mesh approvals and pairings, a Team Bridge request or
+	 *     invitation, and a notification count that includes a waiting ask;
+	 *   - informs only: unread notification updates and unread Team Bridge
+	 *     messages. These are the counts `off` hides.
+	 *
+	 * Unset is false; a row sets it beside `attention`, from the same fact.
+	 */
+	needsYou?: boolean;
 	/**
 	 * Whether the row's thing is working RIGHT NOW - a turn in flight, the user's
 	 * or a proactive wake's. It draws the app's busy mark (the sidebar's spinning
@@ -538,6 +558,16 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 	const overflowExpanded = useUiPreferencesStore(
 		(state) => state.sidebarOverflowExpanded,
 	);
+	/*
+	 * HOW THE EXPANDED DESTINATIONS' COUNTS ARE DRAWN (Settings > Appearance >
+	 * Sidebar). Judged on READ as well as on write: this column must draw today's
+	 * rows for a store holding anything unusable, and the defaults draw no new
+	 * class, attribute or element (`sidebar-appearance.ts`). The collapsed strip
+	 * does not take it.
+	 */
+	const { badgeStyle } = sanitizeSidebarAppearance(
+		useUiPreferencesStore((state) => state.sidebarAppearance),
+	);
 	const setOverflowExpanded = useUiPreferencesStore(
 		(state) => state.setSidebarOverflowExpanded,
 	);
@@ -640,6 +670,7 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 			 * `rowName` the name/badge rules these three fields inherit.
 			 */
 			attention: aidaMissed,
+			needsYou: true,
 			attentionTag: "nav-aida-badge",
 			attentionName: (count: number) =>
 				t("ui.shell.sidebar_navigation.aida_missed", {
@@ -680,6 +711,11 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 			isActive: currentView === "notifications",
 			tourTag: "nav-item-notifications",
 			attention: notificationsBadge,
+			/* The count is unread updates PLUS unread waiting asks; an ask waits on
+			   the user, an update only informs. */
+			needsYou:
+				notificationsEnabled &&
+				Math.max(0, notificationsCount.data?.waiting_unread_count ?? 0) > 0,
 			attentionTag: "nav-notifications-badge",
 			attentionName: (count: number) =>
 				t("ui.notifications.nav.unread", {
@@ -729,6 +765,7 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 		isActive: currentView === "agents",
 		tourTag: "nav-item-agents",
 		attention: proposalCount,
+		needsYou: true,
 		attentionTag: "nav-agents-badge",
 		attentionName: (count) => t("ui.agents.proposals.waiting", { count }),
 	});
@@ -749,6 +786,7 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 		isActive: currentView === "browser",
 		tourTag: "nav-item-browser",
 		attention: browserApprovals,
+		needsYou: true,
 		/*
 		 * This row's badge words and handle, beside the count they serve (see
 		 * `rowName` for why the name carries the number).
@@ -801,6 +839,7 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 			isActive: currentView === "mesh",
 			tourTag: "nav-item-mesh",
 			attention: meshWaiting,
+			needsYou: true,
 			attentionTag: "nav-mesh-badge",
 			attentionName: (count: number) =>
 				t("ui.shell.sidebar_navigation.mesh_waiting", {
@@ -1532,6 +1571,12 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 		const atTop = index <= 0;
 		const atBottom = index === -1 || index >= regionRows.length - 1;
 		const attention = item.attention ?? 0;
+		/* What the EXPANDED row's trailing count draws; the strip keeps its pill. */
+		const trailingMark = sidebarBadgeMark(
+			badgeStyle,
+			attention,
+			item.needsYou === true,
+		);
 		const markLabel = rowName(item);
 		const held = dragId === id;
 		/*
@@ -1889,21 +1934,24 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 				 * chevron. `pointer-events-none`: the count is a status glyph, and the
 				 * row's button (which names it) is the control.
 				 */}
-				{expanded && (attention > 0 || item.working) && (
+				{expanded && (trailingMark !== null || item.working) && (
 					<span
 						aria-hidden="true"
 						className="pointer-events-none inline-flex shrink-0 items-center gap-1 pe-2"
 					>
-						{attention > 0 && (
+						{trailingMark !== null && (
 							/*
 							 * THE SHARED ACCENT COUNT (operator, 2026-10-28): every row's
 							 * attention count is the one `AttentionBadge`, the filled accent
 							 * pill Notifications introduced. This reverses the 2026-09-30
 							 * quiet register and notifications decision D5 (Notifications
 							 * alone loud); see `attention-badge.tsx` for the why.
+							 * `SidebarAttentionMark` draws it, or the dot a Badge style asks for.
 							 */
-							<AttentionBadge
+							<SidebarAttentionMark
 								count={attention}
+								needsYou={item.needsYou === true}
+								style={badgeStyle}
 								data-tour-tag={item.attentionTag}
 							/>
 						)}
@@ -2214,6 +2262,11 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 		 * waits inside it.
 		 */
 		const moreMark = overflowRevealed ? 0 : moreAttention;
+		/* The fold needs the user when any hidden row that carries a count does. */
+		const moreNeedsYou = hiddenItems.some(
+			(item) => (item.attention ?? 0) > 0 && item.needsYou === true,
+		);
+		const moreBadge = sidebarBadgeMark(badgeStyle, moreMark, moreNeedsYou);
 		const moreWorking = hiddenItems.some((item) => item.working === true);
 		const moreName =
 			moreAttention > 0
@@ -2248,11 +2301,13 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 						<span className="min-w-0 flex-1 truncate text-start">
 							{t("ui.library.page.more")}
 						</span>
-						{(moreMark > 0 || moreWorking) && (
+						{(moreBadge !== null || moreWorking) && (
 							<span className="inline-flex shrink-0 items-center gap-1">
-								{moreMark > 0 && (
-									<AttentionBadge
+								{moreBadge !== null && (
+									<SidebarAttentionMark
 										count={moreMark}
+										needsYou={moreNeedsYou}
+										style={badgeStyle}
 										data-tour-tag="nav-more-badge"
 									/>
 								)}
