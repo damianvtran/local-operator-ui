@@ -12,7 +12,8 @@
  *   - the NAME  (`--lo-tag-ink-<n>`)  against each sidebar ground, floor 4.5:1
  *     (text),
  *
- * and exits 1 on any miss. The grounds are the ones a chat row sits on: the
+ * and the plate glyph (`--lo-tag-ink-<n>` on `--lo-tag-plate-<n>`, floor 3:1), and
+ * exits 1 on any miss. The grounds are the ones a chat row sits on: the
  * sidebar's own `surface`, the row's `row-hover` and `row-selected` fills, and
  * `canvas` (the page rung a narrow window can show the sidebar over).
  *
@@ -48,6 +49,8 @@ const COLOR_SCHEME = /color-scheme:\s*(light|dark)/;
 export const SLOTS = 8;
 export const DOT_FLOOR = 3;
 export const NAME_FLOOR = 4.5;
+/** The glyph on a fallback picture plate: a non-text mark, so the dot's floor. */
+export const GLYPH_FLOOR = 3;
 export const GROUNDS = ["surface", "row-hover", "row-selected", "canvas"];
 
 /* ------------------------------------------------------------ colour maths */
@@ -132,10 +135,18 @@ export function readSlots(indexCss) {
 			throw new Error(
 				`--lo-tag-ink-${n} is not a color-mix toward --color-ink`,
 			);
+		const plate = new RegExp(
+			`--lo-tag-plate-${n}:\\s*color-mix\\(\\s*in oklab,\\s*var\\(--lo-tag-${n}\\)\\s+([\\d.]+)%,\\s*var\\(--color-sunken\\)\\s*\\)\\s*;`,
+		).exec(indexCss);
+		if (!plate)
+			throw new Error(
+				`--lo-tag-plate-${n} is not a color-mix toward --color-sunken`,
+			);
 		slots.push({
 			light: nums.slice(0, 3),
 			dark: nums.slice(3, 6),
 			dotShare: Number(name[1]) / 100,
+			plateShare: Number(plate[1]) / 100,
 		});
 	}
 	return slots;
@@ -159,7 +170,7 @@ export function readThemes(themesCss) {
 }
 
 /** The measured colours of one slot in one scheme and theme: dot and name, as linear sRGB. */
-export function slotColours(slot, scheme, ink) {
+export function slotColours(slot, scheme, ink, sunken) {
 	const dotLab = oklchToOklab(slot[scheme]);
 	const dot = quantise(oklabToLinear(dotLab));
 	// `color-mix(in oklab, dot <share>, ink)`: mixed from the colour as authored.
@@ -168,7 +179,15 @@ export function slotColours(slot, scheme, ink) {
 		(v, i) => v * slot.dotShare + inkLab[i] * (1 - slot.dotShare),
 	);
 	const name = quantise(oklabToLinear(mixed));
-	return { dot, name };
+	const sunkenLab = linearToOklab(sunken);
+	const plate = quantise(
+		oklabToLinear(
+			dotLab.map(
+				(v, i) => v * slot.plateShare + sunkenLab[i] * (1 - slot.plateShare),
+			),
+		),
+	);
+	return { dot, name, plate };
 }
 
 /** Measure everything; `misses` is empty when every theme x slot x ground clears its floor. */
@@ -182,6 +201,7 @@ export function measure(
 	const min = {
 		dot: { ratio: Number.POSITIVE_INFINITY },
 		name: { ratio: Number.POSITIVE_INFINITY },
+		glyph: { ratio: Number.POSITIVE_INFINITY },
 	};
 	const minBy = {
 		light: { dot: Number.POSITIVE_INFINITY, name: Number.POSITIVE_INFINITY },
@@ -190,8 +210,21 @@ export function measure(
 	let pairs = 0;
 	for (const theme of themes) {
 		const ink = hexToLinear(theme.tokens.ink);
+		const sunken = hexToLinear(theme.tokens.sunken);
 		slots.forEach((slot, n) => {
-			const { dot, name } = slotColours(slot, theme.scheme, ink);
+			const { dot, name, plate } = slotColours(slot, theme.scheme, ink, sunken);
+			const glyph = contrast(name.linear, plate.linear);
+			pairs++;
+			if (glyph < min.glyph.ratio)
+				min.glyph = { ratio: glyph, theme: theme.name, slot: n };
+			if (glyph < GLYPH_FLOOR)
+				misses.push({
+					theme: theme.name,
+					slot: n,
+					kind: "glyph",
+					ratio: Number(glyph.toFixed(2)),
+					floor: GLYPH_FLOOR,
+				});
 			for (const [kind, colour, floor] of [
 				["dot", dot, DOT_FLOOR],
 				["name", name, NAME_FLOOR],
@@ -249,6 +282,9 @@ if (isEntryPoint(import.meta.url)) {
 	);
 	console.log(
 		`min name ${r(result.min.name.ratio)}:1 (floor ${NAME_FLOOR}) at ${result.min.name.theme} slot ${result.min.name.slot} on ${result.min.name.ground}; light ${r(result.minBy.light.name)}, dark ${r(result.minBy.dark.name)}`,
+	);
+	console.log(
+		`min glyph ${r(result.min.glyph.ratio)}:1 (floor ${GLYPH_FLOOR}) at ${result.min.glyph.theme} slot ${result.min.glyph.slot}`,
 	);
 	if (result.misses.length > 0) {
 		console.error(`${result.misses.length} misses, first 15:`);

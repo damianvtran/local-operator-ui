@@ -845,3 +845,163 @@ test("a setting changed while the sidebar is mounted updates the SAME rows: time
 	});
 	assert.ok(checked, "the in-mount checks ran");
 });
+
+/* ------------------------------------- colour, row dots and tag headings */
+
+/*
+ * The slots the fixture's tags derive to (`sidebar-tag-colour.test.mjs` freezes
+ * the mapping): tag-review -> 7, tag-project -> 1.
+ */
+const SLOT = { "tag-review": 7, "tag-project": 1 };
+const FLAT = MODES.find((m) => m.groupBy === "flat");
+const TAG = MODES.find((m) => m.groupBy === "tag");
+
+/** What these cases read out of one mounted sidebar. */
+async function look(appearance, mode = SECTION) {
+	let seen;
+	const html = await renderToday(agentRows(), mode, {
+		appearance,
+		withDom: (container) => {
+			const rows = [...container.querySelectorAll("[data-chat-row]")].filter(
+				(node) =>
+					node.hasAttribute("data-session-label-fade") ||
+					node.querySelector("[data-session-label-fade]"),
+			);
+			seen = {
+				tagDots: [...container.querySelectorAll("[data-sidebar-tag-dot]")].map(
+					(dot) => ({
+						colour: dot.style.backgroundColor,
+						hidden: dot.getAttribute("aria-hidden"),
+						title: dot
+							.closest("[data-chat-row]")
+							?.querySelector("[data-session-label-fade] span span:last-child")
+							?.textContent,
+					}),
+				),
+				unreadDots: container.querySelectorAll("[data-unread-dot]").length,
+				glyphs: [...container.querySelectorAll("[data-chat-tag-glyph]")].map(
+					(glyph) =>
+						glyph
+							.closest("[data-chat-tag-group]")
+							?.getAttribute("data-chat-tag-group"),
+				),
+				tagNames: [...container.querySelectorAll("[data-chat-tag-group]")].map(
+					(group) => ({
+						id: group.getAttribute("data-chat-tag-group"),
+						colour: group.querySelector("h3[title], span[title]")?.style?.color ?? "",
+					}),
+				),
+				headings: [
+					...container.querySelectorAll("[data-sidebar-section-heading] h3"),
+				].map((h3) => ({
+					text: h3.textContent,
+					colour: h3.style.color,
+					inSection: h3
+						.closest("[data-chat-section]")
+						?.getAttribute("data-chat-section"),
+				})),
+				plates: [
+					...container.querySelectorAll(
+						"[data-session-mark='plate'] [data-agent-mark] > *",
+					),
+				].map((plate) => plate.getAttribute("style") ?? ""),
+				srOnly: rows.map((row) =>
+					[...row.querySelectorAll(".sr-only")].map((n) => n.textContent),
+				),
+			};
+		},
+	});
+	return { html, ...seen };
+}
+
+test("the tag colour, dot and heading settings each draw NOTHING at their defaults", async () => {
+	const base = await look({ ...DEFAULTS }, SECTION);
+	assert.equal(base.html, golden["section|active-first"]);
+	assert.equal(base.tagDots.length, 0);
+	assert.equal(base.glyphs.length, 0);
+	assert.ok(!base.html.includes("--lo-tag"), "no tag token anywhere");
+	assert.ok(!base.html.includes("data-sidebar-tag-dot"));
+	assert.ok(!base.html.includes("data-chat-tag-glyph"));
+	assert.ok(base.headings.every((h) => h.colour === ""));
+});
+
+test("colourful: section headings take their accent, Needs you never does, tag names take the tag's colour", async () => {
+	const on = await look({ ...DEFAULTS, colourful: true }, SECTION);
+	const by = Object.fromEntries(
+		on.headings.map((h) => [h.inSection, h.colour]),
+	);
+	assert.equal(by.needs_you, "", "the warning section keeps its ink");
+	assert.equal(by.pinned, "var(--lo-tag-ink-6)");
+	assert.match(by.today ?? by.unread ?? by.running, /^var\(--lo-tag-ink-\d\)$/);
+	// Tag names are drawn by Tag grouping (time sections draw no tag headers here).
+	const grouped = await look({ ...DEFAULTS, colourful: true }, TAG);
+	const names = Object.fromEntries(
+		grouped.tagNames.map((n) => [n.id, n.colour]),
+	);
+	for (const [id, slot] of Object.entries(SLOT))
+		assert.equal(names[id], `var(--lo-tag-ink-${slot})`, id);
+	assert.equal(names.untagged, "", "Untagged has no colour");
+	// Only colour: the same rows, in the same order, with the same spoken text.
+	const off = await look({ ...DEFAULTS }, SECTION);
+	assert.deepEqual(on.srOnly, off.srOnly);
+	assert.equal(on.unreadDots, off.unreadDots);
+});
+
+test("colourful: the default plate takes the agent's colour, and only then", async () => {
+	const off = await look({ ...DEFAULTS, agentPictures: true }, FLAT);
+	const on = await look(
+		{ ...DEFAULTS, agentPictures: true, colourful: true },
+		FLAT,
+	);
+	assert.ok(off.plates.length > 0, "the fixture draws plates");
+	assert.ok(off.plates.every((style) => style === ""));
+	assert.ok(on.plates.length === off.plates.length);
+	assert.ok(
+		on.plates.every(
+			(style) =>
+				style.includes("--lo-tag-plate-") && style.includes("--lo-tag-ink-"),
+		),
+	);
+});
+
+test("row dots 'unread + tag': one aria-hidden dot per tagged row in the primary tag's colour; untagged none; unread dot kept", async () => {
+	const off = await look({ ...DEFAULTS }, FLAT);
+	const on = await look({ ...DEFAULTS, rowDots: "unread-tag" }, FLAT);
+	const tagged = agentRows().filter((r) => r.primary).length;
+	assert.equal(on.tagDots.length, tagged);
+	assert.ok(on.tagDots.every((d) => d.hidden === "true"));
+	for (const d of on.tagDots)
+		assert.ok(
+			[7, 1].some((slot) => d.colour === `var(--lo-tag-${slot})`),
+			d.colour,
+		);
+	assert.equal(
+		on.unreadDots,
+		off.unreadDots,
+		"the accent unread dot is untouched",
+	);
+	assert.deepEqual(on.srOnly, off.srOnly, "no second announcement");
+});
+
+test("row dots: not doubled where the tag header already carries the colour", async () => {
+	const plain = await look({ ...DEFAULTS, rowDots: "unread-tag" }, TAG);
+	const colourful = await look(
+		{ ...DEFAULTS, rowDots: "unread-tag", colourful: true },
+		TAG,
+	);
+	assert.ok(plain.tagDots.length > 0, "header uncoloured: the dot says it");
+	assert.equal(colourful.tagDots.length, 0, "header coloured: no second dot");
+});
+
+test("tag headings 'clear': a glyph on every tag group, never on Untagged", async () => {
+	const clear = await look({ ...DEFAULTS, tagHeadings: "clear" }, TAG);
+	assert.ok(clear.glyphs.length > 0);
+	assert.ok(clear.glyphs.every((id) => id !== "untagged"));
+	assert.ok(
+		clear.tagNames.some((n) => n.id === "untagged"),
+		"Untagged still draws",
+	);
+	const standard = await look({ ...DEFAULTS }, TAG);
+	assert.equal(standard.glyphs.length, 0);
+	assert.equal(standard.html, golden["tag|active-first"]);
+});
