@@ -368,7 +368,7 @@ export function toggleTagDisclosure(
  * key, and no preference and no migration is involved.
  */
 export function sectionFoldKey(sectionKey: string): string {
-	return `section:${sectionKey}`;
+	return `section:${sectionKey}`; // i18n: ignore a storage key, never shown
 }
 
 export function sectionFolded(
