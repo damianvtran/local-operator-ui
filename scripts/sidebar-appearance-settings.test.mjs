@@ -184,6 +184,8 @@ test("density, time and pictures write sidebarAppearance, one field each", async
 		rowDots: "unread-tag",
 		tagHeadings: "clear",
 		foldHeadings: true,
+		navStyle: "list",
+		badgeStyle: "count",
 	});
 	await press(tab(container, "appearance.sidebar-density", "Comfortable"));
 	assert.equal(store.getState().sidebarAppearance.density, "comfortable");
