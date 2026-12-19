@@ -1969,6 +1969,357 @@ struct DogfoodFixesTests {
         #expect((comboResult["ocr_blocks"] as? [[String: Any]])?.count == 1)
     }
 
+    @Test("ObserveParams optional target decodes, round-trips, and validates all 6 modes + display_id combinations")
+    func observeParamsOptionalTargetValidationAndWireContract() throws {
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+
+        // 1. Targetless display screenshot (with and without display_id) decodes and validates.
+        let screenshotNoDisplay = try decoder.decode(ObserveParams.self, from: Data(#"{"mode":"screenshot"}"#.utf8))
+        #expect(screenshotNoDisplay.target == nil)
+        #expect(screenshotNoDisplay.mode == .screenshot)
+        #expect(screenshotNoDisplay.displayId == nil)
+        try screenshotNoDisplay.validateTargetRequirement()
+
+        let screenshotWithDisplay = try decoder.decode(
+            ObserveParams.self,
+            from: Data(#"{"mode":"screenshot","display_id":"1","include_ocr":true}"#.utf8)
+        )
+        #expect(screenshotWithDisplay.target == nil)
+        #expect(screenshotWithDisplay.mode == .screenshot)
+        #expect(screenshotWithDisplay.displayId == "1")
+        #expect(screenshotWithDisplay.includeOcr == true)
+        try screenshotWithDisplay.validateTargetRequirement()
+
+        // Round-trip encode/decode preserves target == nil and display_id.
+        let encoded = try encoder.encode(screenshotWithDisplay)
+        let roundTripped = try decoder.decode(ObserveParams.self, from: encoded)
+        #expect(roundTripped == screenshotWithDisplay)
+
+        // 2. Targetless OCR is allowed ONLY with a non-empty display_id.
+        let ocrWithDisplay = try decoder.decode(
+            ObserveParams.self,
+            from: Data(#"{"mode":"ocr","display_id":"display-1"}"#.utf8)
+        )
+        #expect(ocrWithDisplay.target == nil)
+        #expect(ocrWithDisplay.mode == .ocr)
+        #expect(ocrWithDisplay.displayId == "display-1")
+        try ocrWithDisplay.validateTargetRequirement()
+
+        for badOCRJSON in [
+            #"{"mode":"ocr"}"#,
+            #"{"mode":"ocr","display_id":""}"#,
+            #"{"mode":"ocr","display_id":"   "}"#,
+        ] {
+            let params = try decoder.decode(ObserveParams.self, from: Data(badOCRJSON.utf8))
+            do {
+                try params.validateTargetRequirement()
+                Issue.record("Expected validateTargetRequirement() to fail for \(badOCRJSON)")
+            } catch let err as ComputerAPIError {
+                #expect(err.httpStatus == 400)
+                #expect(err.code == "invalid_params")
+            }
+        }
+
+        // 3. Modes ax, ax_diff, window_screenshot, and stream_frames ALWAYS require target (even with display_id).
+        for mode in [ObserveMode.ax, .axDiff, .windowScreenshot, .streamFrames] {
+            for displayId in [nil, "1"] {
+                let targetless = ObserveParams(target: nil, mode: mode, displayId: displayId)
+                do {
+                    try targetless.validateTargetRequirement()
+                    Issue.record("Expected targetless \(mode.rawValue) (displayId=\(String(describing: displayId))) to throw 400 invalid_params")
+                } catch let err as ComputerAPIError {
+                    #expect(err.httpStatus == 400)
+                    #expect(err.code == "invalid_params")
+                }
+            }
+        }
+
+        // 4. All 6 modes succeed validation when a target is provided.
+        let target = Target(appId: "com.example.App", windowId: "9")
+        for mode in [ObserveMode.ax, .axDiff, .windowScreenshot, .screenshot, .streamFrames, .ocr] {
+            let targeted = ObserveParams(target: target, mode: mode)
+            try targeted.validateTargetRequirement()
+        }
+
+        // 5. ObservationResult with target == nil encodes and decodes cleanly.
+        let obs = ObservationResult(
+            observationId: "obs_display_1",
+            target: nil,
+            capturedAt: 1797350200.0,
+            mode: .screenshot,
+            tree: nil,
+            frame: nil,
+            windowTitle: nil,
+            secureInput: false
+        )
+        let obsData = try encoder.encode(obs)
+        let obsRT = try decoder.decode(ObservationResult.self, from: obsData)
+        #expect(obsRT == obs)
+        #expect(obsRT.target == nil)
+    }
+
+    @Test("Targetless display capture enforces fail-closed Secure Input, corrupt policy, and display window exclusion fences")
+    func targetlessDisplayCaptureFailClosedFences() async throws {
+        // 1. PolicyEngine display visual evaluation + exclusion helper.
+        let policy = PolicyEngine(userConfig: UserPolicyConfig(blockedApps: ["com.example.user-blocked"]))
+        #expect(policy.evaluateDisplayVisualObservation(secureInputActive: false) == .allow)
+        if case let .deny(code, _) = policy.evaluateDisplayVisualObservation(secureInputActive: true) {
+            #expect(code == "secure_input_active")
+        } else {
+            Issue.record("Expected secure_input_active denial when Secure Input is active")
+        }
+
+        #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.apple.SecurityAgent") == true)
+        #expect(policy.shouldExcludeFromDisplayCapture(bundleId: ComputerProtocol.bundleID) == true)
+        #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.apple.systempreferences") == true)
+        #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.apple.SystemSettings") == true)
+        #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.1password.1password") == true)
+        #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.example.user-blocked") == true)
+        #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.example.SafeApp", windowTitle: "Enter your password") == true)
+        #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.example.SafeApp", windowTitle: "Touch ID") == true)
+        #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.apple.Finder", windowTitle: "Privacy & Security") == true)
+        #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.example.SafeApp", windowTitle: "Release Notes") == false)
+
+        // 2. ScreenCaptureEngine with target == nil + windowScoped == true refuses with 400 invalid_params.
+        let normalEngine = ScreenCaptureEngine(policy: policy, secureInputProvider: { false })
+        do {
+            _ = try await normalEngine.captureSingleFrame(
+                observationId: "obs_win_nil",
+                target: nil,
+                windowScoped: true
+            )
+            Issue.record("Expected 400 invalid_params for windowScoped targetless capture")
+        } catch let err as ComputerAPIError {
+            #expect(err.httpStatus == 400)
+            #expect(err.code == "invalid_params")
+        }
+
+        // 3. ScreenCaptureEngine with target == nil refuses fail-closed when Secure Input is active.
+        let secureEngine = ScreenCaptureEngine(policy: policy, secureInputProvider: { true })
+        for includeData in [false, true] {
+            do {
+                _ = try await secureEngine.captureSingleFrame(
+                    observationId: "obs_disp_sec",
+                    target: nil,
+                    windowScoped: false,
+                    displayId: "1",
+                    includeImageData: includeData
+                )
+                Issue.record("Expected 403 secure_input_active for targetless display capture (includeImageData=\(includeData))")
+            } catch let err as ComputerAPIError {
+                #expect(err.httpStatus == 403)
+                #expect(err.code == "secure_input_active")
+            }
+        }
+
+        // 4. Corrupt policy file on disk MUST fail closed with 403 policy_denied for targetless display capture.
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lop-corrupt-policy-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        try Data("{not valid json".utf8).write(to: tmpDir.appendingPathComponent("computer-use-policy.json"))
+
+        let corruptPolicy = PolicyEngine(configDir: tmpDir)
+        #expect(corruptPolicy.isFailClosed == true)
+        if case let .deny(code, _) = corruptPolicy.evaluateDisplayVisualObservation(secureInputActive: false) {
+            #expect(code == "policy_denied")
+        } else {
+            Issue.record("Expected policy_denied for corrupt policy file")
+        }
+        let corruptEngine = ScreenCaptureEngine(policy: corruptPolicy, secureInputProvider: { false })
+        do {
+            _ = try await corruptEngine.captureSingleFrame(
+                observationId: "obs_disp_corrupt",
+                target: nil,
+                windowScoped: false,
+                displayId: "1",
+                includeImageData: true
+            )
+            Issue.record("Expected 403 policy_denied when policy file is corrupt")
+        } catch let err as ComputerAPIError {
+            #expect(err.httpStatus == 403)
+            #expect(err.code == "policy_denied")
+        }
+    }
+
+    @Test("ComputerHTTPServer accepts targetless display POST /observe and rejects targetless non-display modes")
+    func httpServerTargetlessDisplayObserveRoundTrip() async throws {
+        final class TargetlessObserveHandler: ComputerHostHandler, @unchecked Sendable {
+            func isReady() async -> Bool { true }
+            func handleStatus(context: AuthenticatedRequestContext, params: StatusParams) async throws -> StatusResult {
+                StatusResult(
+                    platform: "darwin", arch: "arm64", appVersion: "0.1.0",
+                    capabilities: ComputerProtocol.defaultCapabilities,
+                    permissions: PermissionsSnapshot(accessibility: .granted, screenRecording: .granted, microphone: .notDetermined, input: .granted),
+                    frontmostAppId: nil, displays: [], activeLease: nil, listening: false, captureTier: 0
+                )
+            }
+            func handleApps(context: AuthenticatedRequestContext, params: AppsParams) async throws -> AppsResult {
+                AppsResult(apps: [], focusedWindowId: nil)
+            }
+            func handleObserve(context: AuthenticatedRequestContext, params: ObserveParams) async throws -> ObservationResult {
+                try params.validateTargetRequirement()
+                let geom = FrameGeometry(
+                    native: try FrameSize(width: 2560, height: 1440),
+                    modelVisible: try FrameSize(width: 1600, height: 900),
+                    captureBounds: Rect(x: 0, y: 0, width: 1280, height: 720)
+                )
+                let frame = FramePayload(
+                    frameId: "f-display-1",
+                    mimeType: "image/png",
+                    dataB64: params.mode == .ocr ? nil : "iVBORw0KGgo=",
+                    artifactPath: nil,
+                    sha256: "deadbeef",
+                    geometry: geom
+                )
+                return ObservationResult(
+                    observationId: "obs_display_http",
+                    target: params.target,
+                    capturedAt: 1797350300.0,
+                    mode: params.mode,
+                    tree: nil,
+                    frame: frame,
+                    windowTitle: nil,
+                    secureInput: false,
+                    ocrBlocks: params.mode == .ocr ? [] : nil,
+                    ocrLatencyMs: params.mode == .ocr ? 12.0 : nil
+                )
+            }
+            func handleAct(context: AuthenticatedRequestContext, params: ActParams) async throws -> ActionReceipt {
+                ActionReceipt(actionKind: params.action.kind, observationId: params.action.observationId)
+            }
+            func handleBatch(context: AuthenticatedRequestContext, params: BatchParams) async throws -> BatchResult {
+                BatchResult(receipts: [], completed: 0, failedIndex: nil, remaining: 0)
+            }
+            func handleLease(context: AuthenticatedRequestContext, params: LeaseParams) async throws -> LeaseResult {
+                LeaseResult(leaseId: "l1", lease: nil)
+            }
+            func handlePermissionsGuide(context: AuthenticatedRequestContext, params: PermissionsGuideParams) async throws -> PermissionsGuideResult {
+                PermissionsGuideResult(permission: params.permission, state: .granted, opened: false, restartRequired: false, instructions: "")
+            }
+            func handleHUDShow(context: AuthenticatedRequestContext, params: HUDShowParams) async throws -> HUDVisibilityResult { HUDVisibilityResult(visible: true) }
+            func handleHUDHide(context: AuthenticatedRequestContext, params: HUDHideParams) async throws -> HUDVisibilityResult { HUDVisibilityResult(visible: false) }
+            func handleHUDDisplay(context: AuthenticatedRequestContext, params: HUDDisplayParams) async throws -> HUDDisplayResult { HUDDisplayResult(displayed: true) }
+            func handleVoiceToggle(context: AuthenticatedRequestContext, params: VoiceToggleParams) async throws -> VoiceToggleResult { VoiceToggleResult(enabled: params.enabled, sessionId: context.sessionId) }
+            func handleShortcutConfigure(context: AuthenticatedRequestContext, params: ShortcutConfigureParams) async throws -> ShortcutConfigureResult { ShortcutConfigureResult(ok: true, registered: false, shortcut: params.shortcut, enabled: params.enabled, error: nil) }
+            func handleShortcutTest(context: AuthenticatedRequestContext, params: ShortcutTestParams) async throws -> ShortcutTestResult { ShortcutTestResult(ok: true, armed: false, registered: false, shortcut: "", deliveryCount: 0, lastDeliveredAt: nil) }
+            func handleDirectEvents(context: AuthenticatedRequestContext, params: DirectEventsParams) async throws -> DirectEventsResult { DirectEventsResult(events: [], latestSeq: 0) }
+            func handleDirectAck(context: AuthenticatedRequestContext, params: DirectAckParams) async throws -> DirectAckResult { DirectAckResult(ok: true, requestId: params.requestId) }
+            func handleRestart(context: AuthenticatedRequestContext, params: RestartParams) async throws -> RestartResult { RestartResult(accepted: true, oldInstanceId: "old") }
+        }
+
+        let instanceId = "inst-disp-\(UUID().uuidString.lowercased())"
+        let sessionKey = DiscoveryStore.generateHexKey()
+        let controlKey = DiscoveryStore.generateHexKey()
+        let server = ComputerHTTPServer(
+            instanceId: instanceId,
+            sessionKey: sessionKey,
+            controlKey: controlKey,
+            handler: TargetlessObserveHandler()
+        )
+        let port = try await server.start()
+        defer { server.stop() }
+
+        func postObserveRaw(_ paramsJSON: String) async throws -> (Int, [String: Any]) {
+            var req = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/observe")!)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue(sessionKey, forHTTPHeaderField: ComputerProtocol.keyHeader)
+            req.setValue(instanceId, forHTTPHeaderField: ComputerProtocol.instanceHeader)
+            let body = """
+            {"proto":1,"request_id":"req-\(UUID().uuidString)","invocation_source":"agent_tool","session_id":"sess-disp","params":\(paramsJSON)}
+            """
+            req.httpBody = Data(body.utf8)
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            let httpResp = try #require(resp as? HTTPURLResponse)
+            let root = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+            return (httpResp.statusCode, root)
+        }
+
+        // 1. mode="screenshot" without target succeeds with 200 and nil target.
+        let (scStatus, scBody) = try await postObserveRaw(#"{"mode":"screenshot"}"#)
+        #expect(scStatus == 200)
+        let scResult = try #require(scBody["result"] as? [String: Any])
+        #expect(scResult["mode"] as? String == "screenshot")
+        #expect(scResult["target"] == nil || scResult["target"] is NSNull)
+
+        // 2. mode="ocr" with display_id and no target succeeds with 200.
+        let (ocrStatus, ocrBody) = try await postObserveRaw(#"{"mode":"ocr","display_id":"1"}"#)
+        #expect(ocrStatus == 200)
+        let ocrResult = try #require(ocrBody["result"] as? [String: Any])
+        #expect(ocrResult["mode"] as? String == "ocr")
+        #expect(ocrResult["target"] == nil || ocrResult["target"] is NSNull)
+
+        // 3. mode="ax" without target fails with 400 invalid_params.
+        let (axStatus, axBody) = try await postObserveRaw(#"{"mode":"ax"}"#)
+        #expect(axStatus == 400)
+        let axError = try #require(axBody["error"] as? [String: Any])
+        #expect(axError["code"] as? String == "invalid_params")
+
+        // 4. mode="ocr" without target AND without display_id fails with 400 invalid_params.
+        let (ocrNoDispStatus, ocrNoDispBody) = try await postObserveRaw(#"{"mode":"ocr"}"#)
+        #expect(ocrNoDispStatus == 400)
+        let ocrNoDispError = try #require(ocrNoDispBody["error"] as? [String: Any])
+        #expect(ocrNoDispError["code"] as? String == "invalid_params")
+    }
+
+    @Test("LeaseInfo.validateTargetlessObserve enforces non-background and stream-or-desktop scope")
+    func leaseValidateTargetlessObserveRules() throws {
+        let leaseManager = LeaseManager()
+        let leasedTarget = Target(appId: "com.example.Editor", windowId: "42")
+
+        // 1. Background lease MUST refuse targetless screenshot and display OCR.
+        let bgLease = try leaseManager.acquire(
+            sessionId: "s1", turnId: nil, workerId: "w1", mode: .background,
+            target: leasedTarget, ttlSeconds: 30, cursorScope: .desktop, backgroundPID: 101
+        )
+        for (mode, disp) in [(ObserveMode.screenshot, nil as String?), (.ocr, "1")] {
+            do {
+                try bgLease.validateTargetlessObserve(mode: mode, displayId: disp)
+                Issue.record("Expected background lease to refuse targetless \(mode.rawValue)")
+            } catch let err as ComputerAPIError {
+                #expect(err.httpStatus == 409)
+                #expect(err.code == "stale_observation")
+            }
+        }
+        _ = try leaseManager.release(leaseId: bgLease.leaseId, sessionId: "s1")
+
+        // 2. App-scoped input lease MUST refuse targetless display capture.
+        let appInputLease = try leaseManager.acquire(
+            sessionId: "s1", turnId: nil, workerId: "w1", mode: .input,
+            target: leasedTarget, ttlSeconds: 30, cursorScope: .app
+        )
+        for (mode, disp) in [(ObserveMode.screenshot, nil as String?), (.ocr, "1")] {
+            do {
+                try appInputLease.validateTargetlessObserve(mode: mode, displayId: disp)
+                Issue.record("Expected app-scoped input lease to refuse targetless \(mode.rawValue)")
+            } catch let err as ComputerAPIError {
+                #expect(err.httpStatus == 409)
+                #expect(err.code == "stale_observation")
+            }
+        }
+        _ = try leaseManager.release(leaseId: appInputLease.leaseId, sessionId: "s1")
+
+        // 3. Desktop-scoped input lease ALLOWS targetless screenshot and display OCR.
+        let desktopInputLease = try leaseManager.acquire(
+            sessionId: "s1", turnId: nil, workerId: "w1", mode: .input,
+            target: leasedTarget, ttlSeconds: 30, cursorScope: .desktop
+        )
+        try desktopInputLease.validateTargetlessObserve(mode: .screenshot, displayId: nil)
+        try desktopInputLease.validateTargetlessObserve(mode: .ocr, displayId: "1")
+        _ = try leaseManager.release(leaseId: desktopInputLease.leaseId, sessionId: "s1")
+
+        // 4. Stream lease ALLOWS targetless screenshot and display OCR even with cursorScope == .app.
+        let streamLease = try leaseManager.acquire(
+            sessionId: "s1", turnId: nil, workerId: "w1", mode: .stream,
+            target: leasedTarget, ttlSeconds: 30, cursorScope: .app
+        )
+        try streamLease.validateTargetlessObserve(mode: .screenshot, displayId: nil)
+        try streamLease.validateTargetlessObserve(mode: .ocr, displayId: "1")
+        _ = try leaseManager.release(leaseId: streamLease.leaseId, sessionId: "s1")
+    }
+
     // MARK: - Synthetic CoreGraphics + CoreText Image Renderer for Vision OCR Test
 
     private func makeSyntheticTextImage(

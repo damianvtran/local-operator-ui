@@ -1808,7 +1808,7 @@ public enum ObserveMode: String, Codable, Equatable, Sendable {
 }
 
 public struct ObserveParams: Codable, Equatable, Sendable {
-    public let target: Target
+    public let target: Target?
     public let mode: ObserveMode
     public let baseObservationId: String?
     public let maxDepth: Int?
@@ -1843,7 +1843,7 @@ public struct ObserveParams: Codable, Equatable, Sendable {
     }
 
     public init(
-        target: Target,
+        target: Target? = nil,
         mode: ObserveMode,
         baseObservationId: String? = nil,
         maxDepth: Int? = nil,
@@ -1874,6 +1874,27 @@ public struct ObserveParams: Codable, Equatable, Sendable {
         self.waitMs = waitMs
         self.maxFrames = maxFrames
         self.includeOcr = includeOcr
+    }
+
+    /// Validates whether `target` may be omitted for the requested observation `mode`.
+    /// Targetless capture is allowed ONLY for display-scoped `screenshot` or `ocr` with a non-empty `display_id`.
+    public func validateTargetRequirement() throws {
+        if target != nil {
+            return
+        }
+        let hasDisplayId = !(displayId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        switch mode {
+        case .screenshot:
+            return
+        case .ocr where hasDisplayId:
+            return
+        case .ax, .axDiff, .windowScreenshot, .streamFrames, .ocr:
+            throw ComputerAPIError(
+                httpStatus: 400,
+                code: "invalid_params",
+                message: "Observation mode '\(mode.rawValue)' requires 'target'."
+            )
+        }
     }
 }
 

@@ -15,7 +15,7 @@ import ComputerCore
 public struct RecordedFrameMetadata: Sendable {
     public let observationId: String
     public let frameId: String
-    public let target: Target
+    public let target: Target?
     public let geometry: FrameGeometry
     public let captureBounds: Rect
     public let capturedAt: Double
@@ -35,7 +35,7 @@ public struct RecordedFrameMetadata: Sendable {
 ///   Torn down synchronously BEFORE acknowledging lease release, expiry, Secure Input activation, or user interruption.
 public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamOutput, SCStreamDelegate {
     private struct CachedContentFilter {
-        let appId: String
+        let appId: String?
         let windowId: String?
         let windowScoped: Bool
         let displayId: String?
@@ -263,7 +263,7 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
     /// and post-window-match.
     public func captureSingleFrame(
         observationId: String,
-        target: Target,
+        target: Target?,
         windowScoped: Bool,
         scale: Double? = nil,
         displayId: String? = nil,
@@ -273,12 +273,26 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
         jpegQuality: Double? = nil,
         includeImageData: Bool = true
     ) async throws -> CaptureOutput {
-        // P0 Stop-Ship: Refuse visual capture immediately if Secure Input or app policy denies it.
-        let preflightDecision = policy.evaluateVisualObservation(
-            bundleId: target.appId,
-            windowTitle: nil,
-            secureInputActive: secureInputProvider()
-        )
+        if windowScoped, target == nil {
+            throw ComputerAPIError(
+                httpStatus: 400,
+                code: "invalid_params",
+                message: "Window-scoped visual capture requires 'target'."
+            )
+        }
+        // P0 Stop-Ship: Refuse visual capture immediately if Secure Input or policy denies it.
+        let preflightDecision: PolicyDecision
+        if let target {
+            preflightDecision = policy.evaluateVisualObservation(
+                bundleId: target.appId,
+                windowTitle: nil,
+                secureInputActive: secureInputProvider()
+            )
+        } else {
+            preflightDecision = policy.evaluateDisplayVisualObservation(
+                secureInputActive: secureInputProvider()
+            )
+        }
         if case let .deny(code, message) = preflightDecision {
             throw ComputerAPIError(httpStatus: 403, code: code, message: message)
         }
@@ -308,11 +322,18 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
         )
 
         // Post-window-match policy + Secure Input check with the exact matched window title.
-        let postMatchDecision = policy.evaluateVisualObservation(
-            bundleId: target.appId,
-            windowTitle: resolvedFilter.windowTitle,
-            secureInputActive: secureInputProvider()
-        )
+        let postMatchDecision: PolicyDecision
+        if let target {
+            postMatchDecision = policy.evaluateVisualObservation(
+                bundleId: target.appId,
+                windowTitle: resolvedFilter.windowTitle,
+                secureInputActive: secureInputProvider()
+            )
+        } else {
+            postMatchDecision = policy.evaluateDisplayVisualObservation(
+                secureInputActive: secureInputProvider()
+            )
+        }
         if case let .deny(code, message) = postMatchDecision {
             throw ComputerAPIError(httpStatus: 403, code: code, message: message)
         }
@@ -346,8 +367,8 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
             invalidateFilterCache()
             if let scCode = ScreenCaptureErrorClassifier.offSpaceSCErrorCode(from: error) {
                 throw ScreenCaptureErrorClassifier.makeWindowOffSpaceError(
-                    appId: target.appId,
-                    windowId: target.windowId,
+                    appId: target?.appId,
+                    windowId: target?.windowId,
                     scErrorCode: scCode,
                     reason: "sc_stream_error_off_space"
                 )
@@ -834,7 +855,7 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
     // MARK: - Filter Caching & Frame Cache
 
     private func resolveOrCacheFilter(
-        target: Target,
+        target: Target?,
         windowScoped: Bool,
         displayId: String?
     ) async throws -> CachedContentFilter {
@@ -842,8 +863,8 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
         let now = ProcessInfo.processInfo.systemUptime
         if let hit = lock.withLock({ () -> CachedContentFilter? in
             guard let c = cachedFilter,
-                  c.appId == target.appId,
-                  c.windowId == target.windowId,
+                  c.appId == target?.appId,
+                  c.windowId == target?.windowId,
                   c.windowScoped == windowScoped,
                   c.displayId == displayId,
                   c.epoch == currentEpoch,
@@ -859,20 +880,29 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
         let logicalBounds: Rect
         let backingScale: Double
         let resolvedTitle: String?
+        var shouldCacheFilter = true
 
-        let targetWindow = findSCWindow(in: shareable, target: target)
-        guard targetWindow != nil || (!windowScoped && target.windowId == nil) else {
-            if Self.windowExistsInAllSpaces(appId: target.appId, windowId: target.windowId) {
-                throw ScreenCaptureErrorClassifier.makeWindowOffSpaceError(
-                    appId: target.appId,
-                    windowId: target.windowId,
-                    reason: "window_off_space"
+        let targetWindow = target.flatMap { findSCWindow(in: shareable, target: $0) }
+        if let target {
+            guard targetWindow != nil || (!windowScoped && target.windowId == nil) else {
+                if Self.windowExistsInAllSpaces(appId: target.appId, windowId: target.windowId) {
+                    throw ScreenCaptureErrorClassifier.makeWindowOffSpaceError(
+                        appId: target.appId,
+                        windowId: target.windowId,
+                        reason: "window_off_space"
+                    )
+                }
+                throw ComputerAPIError(
+                    httpStatus: 404,
+                    code: "target_not_found",
+                    message: "No on-screen window found for app '\(target.appId)' (window_id: \(target.windowId ?? "frontmost"))."
                 )
             }
+        } else if windowScoped {
             throw ComputerAPIError(
-                httpStatus: 404,
-                code: "target_not_found",
-                message: "No on-screen window found for app '\(target.appId)' (window_id: \(target.windowId ?? "frontmost"))."
+                httpStatus: 400,
+                code: "invalid_params",
+                message: "Window-scoped visual capture requires 'target'."
             )
         }
 
@@ -904,21 +934,56 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
                       let best = bestDisplay(for: win.frame, in: shareable.displays)
             {
                 display = best
+            } else if let main = shareable.displays.first(where: { $0.displayID == CGMainDisplayID() }) {
+                display = main
             } else if let first = shareable.displays.first {
                 display = first
             } else {
                 throw ComputerAPIError(httpStatus: 500, code: "no_display", message: "No active display available for screenshot.")
             }
 
+            // Exclude host companion windows, hard-denied/credential/System Settings apps,
+            // and user-blocked apps at the compositor level. If any otherwise-allowed app
+            // currently has a sensitive consent/password window open on screen, exclude both
+            // blocked-app windows and those sensitive windows explicitly and bypass filter caching.
             let blockedApps = shareable.applications.filter { app in
                 CursorFeedback.isHostApplication(pid: app.processID, bundleID: app.bundleIdentifier)
-                    || policy.isBlocked(bundleId: app.bundleIdentifier)
+                    || policy.shouldExcludeFromDisplayCapture(bundleId: app.bundleIdentifier)
             }
-            filter = SCContentFilter(
-                display: display,
-                excludingApplications: blockedApps,
-                exceptingWindows: []
-            )
+            let blockedAppPIDs = Set(blockedApps.map(\.processID))
+            let hasSensitiveTitledWindow = shareable.windows.contains { win in
+                guard let owner = win.owningApplication, !blockedAppPIDs.contains(owner.processID) else {
+                    return false
+                }
+                return policy.shouldExcludeFromDisplayCapture(
+                    bundleId: owner.bundleIdentifier,
+                    windowTitle: win.title
+                )
+            }
+            if hasSensitiveTitledWindow {
+                let excludedWindows = shareable.windows.filter { win in
+                    guard let owner = win.owningApplication else { return false }
+                    if blockedAppPIDs.contains(owner.processID) {
+                        return true
+                    }
+                    return policy.shouldExcludeFromDisplayCapture(
+                        bundleId: owner.bundleIdentifier,
+                        windowTitle: win.title
+                    )
+                }
+                filter = SCContentFilter(
+                    display: display,
+                    excludingWindows: excludedWindows
+                )
+                // Do not cache window-list snapshots across calls when sensitive sheets are present.
+                shouldCacheFilter = false
+            } else {
+                filter = SCContentFilter(
+                    display: display,
+                    excludingApplications: blockedApps,
+                    exceptingWindows: []
+                )
+            }
             logicalBounds = Rect(
                 x: Double(display.frame.origin.x),
                 y: Double(display.frame.origin.y),
@@ -930,8 +995,8 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
         }
 
         let entry = CachedContentFilter(
-            appId: target.appId,
-            windowId: target.windowId,
+            appId: target?.appId,
+            windowId: target?.windowId,
             windowScoped: windowScoped,
             displayId: displayId,
             epoch: focusEpoch.currentEpoch,
@@ -941,8 +1006,10 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
             backingScale: backingScale,
             windowTitle: resolvedTitle
         )
-        lock.withLock {
-            cachedFilter = entry
+        if shouldCacheFilter {
+            lock.withLock {
+                cachedFilter = entry
+            }
         }
         return entry
     }

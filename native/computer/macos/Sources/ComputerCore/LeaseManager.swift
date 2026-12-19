@@ -24,6 +24,23 @@ extension LeaseInfo {
         return target.windowId == nil ? requested : target
     }
 
+    /// Validates whether a targetless display observation is permitted under this lease.
+    /// Permitted ONLY when non-background AND (`mode == .stream` or `cursorScope == .desktop`).
+    package func validateTargetlessObserve(mode observeMode: ObserveMode, displayId: String?) throws {
+        let hasDisplayId = !(displayId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let isDisplayScoped = (observeMode == .screenshot) || (observeMode == .ocr && hasDisplayId)
+        guard isDisplayScoped,
+              mode != .background,
+              mode == .stream || cursorScope == .desktop
+        else {
+            throw ComputerAPIError(
+                httpStatus: 409,
+                code: "stale_observation",
+                message: "Observation must stay within the leased target."
+            )
+        }
+    }
+
     /// A relaunch may recycle window IDs. No mutation or renewal may silently
     /// transfer a semantic lease to another process, even for the same bundle.
     package func validateBackgroundOwner(pid: Int32?, window: String?) throws {

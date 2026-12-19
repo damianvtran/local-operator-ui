@@ -131,7 +131,11 @@ import {
 } from "./browser/consent-click";
 import { browserUserAgent } from "./browser/profile";
 import { createSessionCookieQuitHold } from "./browser/session-cookie-quit-hold";
-import { ComputerHostManager, registerComputerHostIPC } from "./computer-host";
+import {
+	ComputerHostManager,
+	registerComputerHostIPC,
+	resolveComputerHostAutoStart,
+} from "./computer-host";
 import { consoleCaptureUrlFor } from "./console/capture-url";
 import {
 	guardForegroundReceipts,
@@ -921,7 +925,15 @@ function createApplicationMenu(): void {
 							id: "app-computer-open",
 							label: t("ui.command_palette.command_palette.open"),
 							click: () => {
-								if (hotkeysAllowed(windowLaunch.mode)) {
+								if (
+									resolveComputerHostAutoStart({
+										hotkeysEnabled: hotkeysAllowed(windowLaunch.mode),
+										argv: process.argv,
+										// Read launchEnv (pre-dotenv snapshot) so a cwd .env cannot
+										// alter companion disable/isolated-launch policy.
+										env: launchEnv,
+									}).allow
+								) {
 									void computerHost?.showHud("desktop-ui").catch(() => {});
 								}
 								if (mainWindow && !mainWindow.isDestroyed()) {
@@ -936,7 +948,13 @@ function createApplicationMenu(): void {
 							id: "app-computer-permissions",
 							label: t("ui.browser.extensions.details_permissions"),
 							click: () => {
-								if (hotkeysAllowed(windowLaunch.mode)) {
+								if (
+									resolveComputerHostAutoStart({
+										hotkeysEnabled: hotkeysAllowed(windowLaunch.mode),
+										argv: process.argv,
+										env: launchEnv,
+									}).allow
+								) {
 									void computerHost
 										?.openPermissionsGuide({
 											permission: "accessibility",
@@ -1423,8 +1441,14 @@ function createWindow(
 			colors: chrome.colors,
 			headless: windowLaunch.mode === "headless",
 			// Match ComputerHostManager.start's ownership gate and config root.
-			// A headless/inactive profile must not recolour a live companion.
-			computerConfigDir: hotkeysAllowed(windowLaunch.mode)
+			// A headless/inactive, disabled, or isolated `--user-data-dir` profile
+			// must not recolour a live companion. Read `launchEnv` (pre-dotenv) so
+			// a cwd `.env` cannot alter companion auto-start policy.
+			computerConfigDir: resolveComputerHostAutoStart({
+				hotkeysEnabled: hotkeysAllowed(windowLaunch.mode),
+				argv: process.argv,
+				env: launchEnv,
+			}).allow
 				? quickSendConfigDir()
 				: undefined,
 			log: (line) => logger.info(line, LogFileType.BACKEND),
@@ -4487,13 +4511,26 @@ app
 				);
 			},
 		});
-		if (hotkeysAllowed(windowLaunch.mode)) {
+		// Read `launchEnv` (pre-dotenv snapshot) so a cwd `.env` can never disable
+		// or alter LOCAL_OPERATOR_COMPUTER_DISABLE / LOCAL_OPERATOR_COMPUTER_ALLOW_ISOLATED.
+		const computerAutoStart = resolveComputerHostAutoStart({
+			hotkeysEnabled: hotkeysAllowed(windowLaunch.mode),
+			argv: process.argv,
+			env: launchEnv,
+		});
+		if (computerAutoStart.allow) {
 			void computerHost.start().catch((error) => {
 				logger.warn(
 					`computer-host: startup deferred/failed: ${String(error)}`,
 					LogFileType.BACKEND,
 				);
 			});
+		} else if (hotkeysAllowed(windowLaunch.mode) && computerAutoStart.reason) {
+			logger.info(
+				`computer-host: skipping companion auto-start (${computerAutoStart.reason})`,
+				LogFileType.BACKEND,
+			);
+			computerHost.markOffline(computerAutoStart.reason);
 		}
 
 		/*
