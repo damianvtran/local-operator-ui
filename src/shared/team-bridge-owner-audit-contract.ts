@@ -169,3 +169,13 @@ export const ownerAuditThreadSchema = z
 		has_more: z.boolean().default(false),
 	})
 	.passthrough();
+
+export const ownerAuditMessageLookupSchema = z
+	.object({
+		root: ownerAuditMessageSchema,
+		message: ownerAuditMessageSchema,
+	})
+	.passthrough();
+export type OwnerAuditMessageLookup = z.infer<
+	typeof ownerAuditMessageLookupSchema
+>;

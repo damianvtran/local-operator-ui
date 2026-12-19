@@ -4652,6 +4652,38 @@ test("team_bridge threads: replies maps to the replies route and send carries th
 	assert.throws(() => jobsCancelSchema.parse({ ...thread, after_seq: -1 }));
 	assert.throws(() => jobsCancelSchema.parse({ ...thread, unknown_key: true }));
 
+	for (const [op, expectedPath] of [
+		[
+			"team_bridge.messages.get",
+			"/v1/desktop/team-bridge/conversations/bcv_abc12345/messages/bcmsg_reply0001?expected_account_id=acct_1&tenant_id=tnt_2",
+		],
+		[
+			"team_bridge.owner_audit.message",
+			"/v1/desktop/team-bridge/owner-audit/conversations/bcv_abc12345/messages/bcmsg_reply0001?expected_account_id=acct_1&tenant_id=tnt_2",
+		],
+	]) {
+		const lookupInput = {
+			op,
+			conversation_id: "bcv_abc12345",
+			message_id: "bcmsg_reply0001",
+			expected_account_id: "acct_1",
+			tenant_id: "tnt_2",
+		};
+		const lookup = jobsCancelEndpoint(jobsCancelSchema.parse(lookupInput));
+		assert.equal(lookup.method, "GET");
+		assert.equal(lookup.path, expectedPath);
+		for (const receipt of ["expected_account_id", "tenant_id"]) {
+			const { [receipt]: _dropped, ...withoutReceipt } = lookupInput;
+			assert.throws(
+				() => jobsCancelSchema.parse(withoutReceipt),
+				new RegExp(`"${receipt}"`),
+			);
+		}
+		assert.throws(() =>
+			jobsCancelSchema.parse({ ...lookupInput, unknown_key: true }),
+		);
+	}
+
 	const reply = jobsCancelEndpoint(
 		jobsCancelSchema.parse({
 			op: "team_bridge.messages.send",

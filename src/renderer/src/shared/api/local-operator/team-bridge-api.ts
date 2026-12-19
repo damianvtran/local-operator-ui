@@ -28,6 +28,7 @@ import {
 	type TeamBridgeConversationList,
 	type TeamBridgeDirectory,
 	type TeamBridgeMemberInput,
+	type TeamBridgeMessageLookup,
 	type TeamBridgeMessagePage,
 	type TeamBridgeNotify,
 	type TeamBridgeReadScope,
@@ -41,6 +42,7 @@ import {
 	teamBridgeConversationSchema,
 	teamBridgeDirectorySchema,
 	teamBridgeIdentitySchema,
+	teamBridgeMessageLookupSchema,
 	teamBridgeMessagePageSchema,
 	teamBridgeReactionsSchema,
 	teamBridgeReadStateSchema,
@@ -405,6 +407,26 @@ export const TeamBridgeApi = {
 			...(options.order === undefined ? {} : { order: options.order }),
 		});
 		return teamBridgeThreadPageSchema.parse(answer);
+	},
+
+	/** Single-message O(1) lookup: returns `{ root, message }` under the same
+	 * captured-account + target-tenant guard as `listReplies`. */
+	async getMessage(
+		conversationId: string,
+		messageId: string,
+		options: {
+			tenantId: string;
+			accountId: string;
+		},
+	): Promise<TeamBridgeMessageLookup> {
+		const answer = await desktopResult<unknown>({
+			op: "team_bridge.messages.get",
+			conversation_id: conversationId,
+			message_id: messageId,
+			tenant_id: options.tenantId,
+			expected_account_id: options.accountId,
+		});
+		return teamBridgeMessageLookupSchema.parse(answer);
 	},
 
 	async send(

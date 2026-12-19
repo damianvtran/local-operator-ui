@@ -1229,6 +1229,18 @@ export const teamBridgeThreadPageSchema = z
 	.passthrough();
 export type TeamBridgeThreadPage = z.infer<typeof teamBridgeThreadPageSchema>;
 
+/** Single-message O(1) lookup (`team_bridge_message_lookup`): target message
+ * paired with its thread root (equal when the target is a standalone root). */
+export const teamBridgeMessageLookupSchema = z
+	.object({
+		root: teamBridgeMessageSchema,
+		message: teamBridgeMessageSchema,
+	})
+	.passthrough();
+export type TeamBridgeMessageLookup = z.infer<
+	typeof teamBridgeMessageLookupSchema
+>;
+
 /*
  * MEMBERSHIP EVENTS (agent-server feat/bridge-owner-consent-events): who was
  * invited, joined, left, was removed, consented, declined or withdrew.

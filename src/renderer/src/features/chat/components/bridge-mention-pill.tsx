@@ -105,6 +105,7 @@ function BridgePill({ mention, children }: Props) {
 	if (!destination) return <>{children}</>;
 	const { title, kind, summary, pending, error, path } = destination;
 	const alert = summary?.alert;
+	const isReply = Boolean(mention.replyId || summary?.isReply);
 	const status =
 		alert && t("ui.teamBridge.alerts.status", { status: alert.status });
 	const resolved = alert?.status === "resolved";
@@ -117,7 +118,7 @@ function BridgePill({ mention, children }: Props) {
 		? resolved
 			? CheckCircle2
 			: CircleAlert
-		: mention.replyId
+		: isReply
 			? Reply
 			: mention.rootId
 				? MessagesSquare
@@ -129,7 +130,7 @@ function BridgePill({ mention, children }: Props) {
 		title ||
 		t("ui.teamBridge.page.title");
 	const details = alert
-		? [mention.replyId && summary?.sender, alert.service, alert.environment]
+		? [isReply && summary?.sender, alert.service, alert.environment]
 		: [
 				summary?.sender || t("ui.teamBridge.replies.title"),
 				summary?.replies
