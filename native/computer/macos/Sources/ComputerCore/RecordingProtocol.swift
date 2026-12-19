@@ -40,6 +40,65 @@ public enum RecordingErrorCode {
     public static let capabilityUnsupported = "capability_unsupported"
     public static let recordingActive = "recording_active"
     public static let recordingNotFound = "recording_not_found"
+    public static let windowOffSpace = "window_off_space"
+}
+
+/// Classifies ScreenCaptureKit errors that correspond to off-Space or non-shareable windows
+/// (`SCStreamErrorDomain` codes `-3811`, `-3805`, `-3807`) and builds consistent HTTP 409
+/// `window_off_space` diagnostics shared across `ScreenCaptureEngine`, `ScreenRecordingEngine`,
+/// and `AccessibilityEngine`.
+public enum ScreenCaptureErrorClassifier {
+    public static let scStreamErrorDomain = "com.apple.ScreenCaptureKit.SCStreamErrorDomain"
+    public static let offSpaceSCErrorCodes: Set<Int> = [-3811, -3805, -3807]
+
+    public static func offSpaceSCErrorCode(from error: Error) -> Int? {
+        let nsErr = error as NSError
+        if isSCStreamDomain(nsErr.domain), offSpaceSCErrorCodes.contains(nsErr.code) {
+            return nsErr.code
+        }
+        if let underlying = nsErr.userInfo[NSUnderlyingErrorKey] as? NSError,
+           isSCStreamDomain(underlying.domain),
+           offSpaceSCErrorCodes.contains(underlying.code)
+        {
+            return underlying.code
+        }
+        return nil
+    }
+
+    private static func isSCStreamDomain(_ domain: String) -> Bool {
+        domain == scStreamErrorDomain
+            || domain == "SCStreamErrorDomain"
+            || domain.hasSuffix(".SCStreamErrorDomain")
+    }
+
+    public static func makeWindowOffSpaceError(
+        appId: String?,
+        windowId: String?,
+        scErrorCode: Int? = nil,
+        reason: String = "window_off_space"
+    ) -> ComputerAPIError {
+        var details: [String: JSONValue] = [
+            "reason": .string(reason),
+        ]
+        if let appId, !appId.isEmpty {
+            details["app_id"] = .string(appId)
+        }
+        if let windowId, !windowId.isEmpty {
+            details["window_id"] = .string(windowId)
+        }
+        if let scErrorCode {
+            details["sc_error_code"] = .int(Int64(scErrorCode))
+        }
+        let appDesc = appId ?? "target application"
+        let winDesc = windowId ?? "frontmost"
+        return ComputerAPIError(
+            httpStatus: 409,
+            code: RecordingErrorCode.windowOffSpace,
+            message: "Window '\(winDesc)' of '\(appDesc)' is on another macOS Space and not currently capturable. Focus the window or switch to its Space first.",
+            retryable: true,
+            details: details
+        )
+    }
 }
 
 // MARK: - Wire Enums

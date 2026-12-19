@@ -374,7 +374,7 @@ public final class LeaseManager: @unchecked Sendable {
         resolvedPoint: PixelPoint?, targetRef: String?, settle: SettleMode,
         extraDetails: [String: JSONValue] = [:],
         feedback: () async -> TimeInterval?, settleAction: () async throws -> Bool,
-        postObservation: () -> ObservationResult?
+        postObservation: () async -> ObservationResult?
     ) async throws -> (receipt: ActionReceipt, presentedAt: TimeInterval?) {
         func check() throws {
             _ = try validateRequest(context)
@@ -391,7 +391,7 @@ public final class LeaseManager: @unchecked Sendable {
                 settled = try await settleAction()
                 try check()
             }
-            post = postObservation()
+            post = await postObservation()
         } catch {
             guard error is LeaseError || error is CancellationError else { throw error }
             switch action {

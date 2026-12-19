@@ -83,6 +83,19 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
         public let frame: CapturedFrame
         public let windowTitle: String?
         public let windowBounds: Rect
+        public let cgImage: CGImage?
+
+        public init(
+            frame: CapturedFrame,
+            windowTitle: String?,
+            windowBounds: Rect,
+            cgImage: CGImage? = nil
+        ) {
+            self.frame = frame
+            self.windowTitle = windowTitle
+            self.windowBounds = windowBounds
+            self.cgImage = cgImage
+        }
     }
 
     public struct StreamFramesOutput: Sendable {
@@ -257,7 +270,8 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
         crop: Rect? = nil,
         maxEdge: Int? = nil,
         format: String? = nil,
-        jpegQuality: Double? = nil
+        jpegQuality: Double? = nil,
+        includeImageData: Bool = true
     ) async throws -> CaptureOutput {
         // P0 Stop-Ship: Refuse visual capture immediately if Secure Input or app policy denies it.
         let preflightDecision = policy.evaluateVisualObservation(
@@ -330,6 +344,14 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
             )
         } catch {
             invalidateFilterCache()
+            if let scCode = ScreenCaptureErrorClassifier.offSpaceSCErrorCode(from: error) {
+                throw ScreenCaptureErrorClassifier.makeWindowOffSpaceError(
+                    appId: target.appId,
+                    windowId: target.windowId,
+                    scErrorCode: scCode,
+                    reason: "sc_stream_error_off_space"
+                )
+            }
             throw ComputerAPIError(
                 httpStatus: 500,
                 code: "capture_failed",
@@ -348,13 +370,33 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
             )
         }
 
-        let (encodedData, mimeType) = try HFRFrameRingBuffer.encodeCGImage(
-            cgImage,
-            format: outputFormat,
-            jpegQuality: resolvedQuality
-        )
-        let digest = SHA256.hash(data: encodedData)
-        let sha256Hex = digest.map { String(format: "%02x", $0) }.joined()
+        let mimeType: String
+        let dataB64: String?
+        let sha256Hex: String
+        if includeImageData {
+            let (encodedData, encodedMime) = try HFRFrameRingBuffer.encodeCGImage(
+                cgImage,
+                format: outputFormat,
+                jpegQuality: resolvedQuality
+            )
+            let digest = SHA256.hash(data: encodedData)
+            sha256Hex = digest.map { String(format: "%02x", $0) }.joined()
+            mimeType = encodedMime
+            dataB64 = encodedData.base64EncodedString()
+        } else {
+            // For `mode="ocr"` we omit base64 image bytes to keep payloads tiny while
+            // still emitting a deterministic pixel-content SHA-256 and caching `frame_id`.
+            mimeType = (outputFormat == "jpeg") ? "image/jpeg" : "image/png"
+            dataB64 = nil
+            if let cfData = cgImage.dataProvider?.data as Data?, !cfData.isEmpty {
+                let digest = SHA256.hash(data: cfData)
+                sha256Hex = digest.map { String(format: "%02x", $0) }.joined()
+            } else {
+                let fallback = Data("\(cgImage.width)x\(cgImage.height):\(observationId)".utf8)
+                let digest = SHA256.hash(data: fallback)
+                sha256Hex = digest.map { String(format: "%02x", $0) }.joined()
+            }
+        }
 
         let geometry = try FrameGeometry(
             native: FrameSize(width: geo.nativeWidth, height: geo.nativeHeight),
@@ -377,7 +419,7 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
         let payload = CapturedFrame(
             frameId: frameId,
             mimeType: mimeType,
-            dataB64: encodedData.base64EncodedString(),
+            dataB64: dataB64,
             artifactPath: nil,
             sha256: sha256Hex,
             geometry: geometry
@@ -385,7 +427,8 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
         return CaptureOutput(
             frame: payload,
             windowTitle: resolvedFilter.windowTitle,
-            windowBounds: resolvedFilter.logicalBounds
+            windowBounds: resolvedFilter.logicalBounds,
+            cgImage: cgImage
         )
     }
 
@@ -458,8 +501,21 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
         ringBuffer.configure(config: streamConfig)
 
         let stream = SCStream(filter: resolvedFilter.filter, configuration: scConfig, delegate: self)
-        try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: streamSampleQueue)
-        try await stream.startCapture()
+        do {
+            try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: streamSampleQueue)
+            try await stream.startCapture()
+        } catch {
+            invalidateFilterCache()
+            if let scCode = ScreenCaptureErrorClassifier.offSpaceSCErrorCode(from: error) {
+                throw ScreenCaptureErrorClassifier.makeWindowOffSpaceError(
+                    appId: target.appId,
+                    windowId: target.windowId,
+                    scErrorCode: scCode,
+                    reason: "sc_stream_error_off_space"
+                )
+            }
+            throw error
+        }
 
         lock.withLock {
             activeStream = stream
@@ -806,6 +862,13 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
 
         let targetWindow = findSCWindow(in: shareable, target: target)
         guard targetWindow != nil || (!windowScoped && target.windowId == nil) else {
+            if Self.windowExistsInAllSpaces(appId: target.appId, windowId: target.windowId) {
+                throw ScreenCaptureErrorClassifier.makeWindowOffSpaceError(
+                    appId: target.appId,
+                    windowId: target.windowId,
+                    reason: "window_off_space"
+                )
+            }
             throw ComputerAPIError(
                 httpStatus: 404,
                 code: "target_not_found",
@@ -908,6 +971,63 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
                 && win.frame.height >= 10
         }
         return CursorWindow.select(appWindows, id: target.windowId) { $0.windowID }
+    }
+
+    /// Checks whether a ScreenCaptureKit-eligible window (`layer == 0`, non-host, >= 10×10)
+    /// for `(appId, windowId)` exists on another macOS Space (`.optionAll` AND absent from
+    /// `.optionOnScreenOnly`) so off-Space windows produce `409 window_off_space` without
+    /// misclassifying on-screen Layer 1..3 panels or host windows.
+    static func windowExistsInAllSpaces(appId: String?, windowId: String?) -> Bool {
+        let runningApps = NSWorkspace.shared.runningApplications
+        var bundleByPID: [pid_t: String] = [:]
+        var hasMatchingApp = (appId == nil || appId?.isEmpty == true)
+        for app in runningApps where !app.isTerminated {
+            if let bid = app.bundleIdentifier, !bid.isEmpty {
+                bundleByPID[app.processIdentifier] = bid
+                if let appId, !appId.isEmpty, bid == appId {
+                    hasMatchingApp = true
+                }
+            }
+        }
+        guard hasMatchingApp else { return false }
+
+        func parseCandidates(options: CGWindowListOption) -> [WindowPIDResolver.CaptureWindowCandidate] {
+            guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
+                return []
+            }
+            var result: [WindowPIDResolver.CaptureWindowCandidate] = []
+            result.reserveCapacity(list.count)
+            for dict in list {
+                guard let pidNum = dict[kCGWindowOwnerPID as String] as? NSNumber,
+                      let winNum = dict[kCGWindowNumber as String] as? NSNumber,
+                      let boundsDict = dict[kCGWindowBounds as String] as? NSDictionary
+                else { continue }
+                var cgRect = CGRect.zero
+                guard CGRectMakeWithDictionaryRepresentation(boundsDict, &cgRect) else { continue }
+                let pid = pid_t(pidNum.int32Value)
+                let layer = (dict[kCGWindowLayer as String] as? NSNumber)?.intValue ?? -1
+                result.append(
+                    WindowPIDResolver.CaptureWindowCandidate(
+                        pid: pid,
+                        bundleId: bundleByPID[pid],
+                        windowId: String(winNum.uint32Value),
+                        layer: layer,
+                        width: Double(cgRect.size.width),
+                        height: Double(cgRect.size.height)
+                    )
+                )
+            }
+            return result
+        }
+
+        let onScreen = parseCandidates(options: [.optionOnScreenOnly, .excludeDesktopElements])
+        let allSpaces = parseCandidates(options: [.optionAll, .excludeDesktopElements])
+        return WindowPIDResolver.isCaptureEligibleWindowOffSpace(
+            appId: appId,
+            windowId: windowId,
+            onScreenWindows: onScreen,
+            allSpaceWindows: allSpaces
+        )
     }
 
     private func bestDisplay(for rect: CGRect, in displays: [SCDisplay]) -> SCDisplay? {

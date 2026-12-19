@@ -1463,7 +1463,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
 
     public func handleApps(context: AuthenticatedRequestContext, params: AppsParams) async throws -> AppsResult {
         if params.operation == .list {
-            return await MainActor.run { axEngine.listApps() }
+            return await axEngine.listAppsAsync()
         }
         guard let requested = params.target else {
             throw ComputerAPIError(httpStatus: 400, code: "invalid_params", message: "apps \(params.operation.rawValue) requires a target.")
@@ -1475,17 +1475,24 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         let target = try lease.dispatchTarget(requested)
         if target.windowId != nil {
             // launchApp activates an entire application and cannot honor a window pin.
-            guard params.operation == .focus, axEngine.findWindowMetadata(target: target) != nil else {
+            guard params.operation == .focus else {
                 throw ComputerAPIError(httpStatus: 409, code: "stale_observation",
                                        message: "Cannot activate the specified window.")
+            }
+            // Do NOT reject off-Space windows before attempting Space-switching activation;
+            // only nonexistent windows fail fast with 404 window_not_found.
+            if axEngine.windowPresence(target: target) == .notFound {
+                throw ComputerAPIError(
+                    httpStatus: 404,
+                    code: "window_not_found",
+                    message: "Window '\(target.windowId ?? "")' not found in '\(target.appId)'."
+                )
             }
         }
         let result: AppsResult
         if params.operation == .focus {
-            result = try await MainActor.run {
-                _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: .input)
-                return try axEngine.focusApp(target: target)
-            }
+            _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: .input)
+            result = try await axEngine.focusApp(target: target)
         } else {
             _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: .input)
             result = try await axEngine.launchApp(target: target)
@@ -1540,8 +1547,9 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         let started = ProcessInfo.processInfo.systemUptime
         if context.leaseId != nil {
             let lease = try leaseManager.validateRequest(context)
+            let isDisplayScopedCapture = (params.mode == .screenshot) || (params.mode == .ocr && params.displayId != nil)
             guard try lease.dispatchTarget(params.target) == params.target,
-                  !(lease.mode == .background && params.mode == .screenshot) else {
+                  !(lease.mode == .background && isDisplayScopedCapture) else {
                 throw ComputerAPIError(httpStatus: 409, code: "stale_observation",
                                        message: "Observation must stay within the leased target.")
             }
@@ -1561,7 +1569,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         switch params.mode {
         case .ax, .axDiff:
             // Strict Tier 0: NEVER calls ScreenCaptureKit!
-            let axRes = try axEngine.observeAX(
+            let axRes = try await axEngine.observeAX(
                 target: params.target,
                 observationId: obsId,
                 mode: params.mode,
@@ -1582,9 +1590,17 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             )
 
         case .windowScreenshot, .screenshot:
-            // Reject a vanished or replaced window even when capture spanned a move.
+            // Reject a vanished or replaced window even when capture spanned a move,
+            // surfacing off-Space windows as structured 409 `window_off_space`.
             let pinned = params.mode == .windowScreenshot && params.target.windowId != nil
             if pinned && axEngine.findWindowMetadata(target: params.target) == nil {
+                if axEngine.windowPresence(target: params.target) == .offSpace {
+                    throw ScreenCaptureErrorClassifier.makeWindowOffSpaceError(
+                        appId: params.target.appId,
+                        windowId: params.target.windowId,
+                        reason: "window_off_space"
+                    )
+                }
                 throw ComputerAPIError(httpStatus: 409, code: "stale_observation", message: "Window is unavailable.")
             }
             let captured = try await captureEngine.captureSingleFrame(
@@ -1596,13 +1612,23 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 crop: params.crop,
                 maxEdge: params.maxEdge,
                 format: params.format,
-                jpegQuality: params.jpegQuality
+                jpegQuality: params.jpegQuality,
+                includeImageData: true
             )
             if pinned && params.crop == nil,
                axEngine.findWindowMetadata(target: params.target)?.bounds?.cgRect.integral != captured.windowBounds.cgRect.integral
             {
                 throw ComputerAPIError(httpStatus: 409, code: "stale_observation", message: "Window changed during capture.")
             }
+
+            var ocrBlocks: [OCRTextBlock]?
+            var ocrLatencyMs: Double?
+            if params.includeOcr == true, let cgImage = captured.cgImage {
+                let ocrOut = try await runVisionOCRWithSecureFence(cgImage: cgImage, geometry: captured.frame.geometry)
+                ocrBlocks = ocrOut.blocks
+                ocrLatencyMs = ocrOut.latencyMs
+            }
+
             // Emit only after the frame is packaged. A display capture's bounds describe
             // the display, not the target window, so never aim at the display midpoint.
             await showReadingCue(
@@ -1617,7 +1643,67 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 tree: nil,
                 frame: captured.frame,
                 windowTitle: captured.windowTitle,
-                secureInput: secureActive
+                secureInput: IsSecureEventInputEnabled(),
+                ocrBlocks: ocrBlocks,
+                ocrLatencyMs: ocrLatencyMs
+            )
+
+        case .ocr:
+            let windowScoped = (params.displayId == nil)
+            let pinned = windowScoped && params.target.windowId != nil
+            if pinned && axEngine.findWindowMetadata(target: params.target) == nil {
+                if axEngine.windowPresence(target: params.target) == .offSpace {
+                    throw ScreenCaptureErrorClassifier.makeWindowOffSpaceError(
+                        appId: params.target.appId,
+                        windowId: params.target.windowId,
+                        reason: "window_off_space"
+                    )
+                }
+                throw ComputerAPIError(httpStatus: 409, code: "stale_observation", message: "Window is unavailable.")
+            }
+            // Capture frame with full policy + Secure Input fences and cache `frame_id` for
+            // immediate pointer clicks, while omitting `data_b64` so OCR responses stay tiny.
+            let captured = try await captureEngine.captureSingleFrame(
+                observationId: obsId,
+                target: params.target,
+                windowScoped: windowScoped,
+                scale: params.scale,
+                displayId: params.displayId,
+                crop: params.crop,
+                maxEdge: params.maxEdge,
+                format: params.format,
+                jpegQuality: params.jpegQuality,
+                includeImageData: false
+            )
+            if pinned && params.crop == nil,
+               axEngine.findWindowMetadata(target: params.target)?.bounds?.cgRect.integral != captured.windowBounds.cgRect.integral
+            {
+                throw ComputerAPIError(httpStatus: 409, code: "stale_observation", message: "Window changed during capture.")
+            }
+            guard let cgImage = captured.cgImage else {
+                throw ComputerAPIError(
+                    httpStatus: 500,
+                    code: "ocr_failed",
+                    message: "Captured frame image was unavailable for Vision OCR.",
+                    retryable: true
+                )
+            }
+            let ocrOut = try await runVisionOCRWithSecureFence(cgImage: cgImage, geometry: captured.frame.geometry)
+            await showReadingCue(
+                context: context, target: params.target,
+                bounds: windowScoped ? captured.windowBounds : nil, ticket: ticket
+            )
+            return ObservationResult(
+                observationId: obsId,
+                target: params.target,
+                capturedAt: now,
+                mode: .ocr,
+                tree: nil,
+                frame: captured.frame,
+                windowTitle: captured.windowTitle,
+                secureInput: false,
+                ocrBlocks: ocrOut.blocks,
+                ocrLatencyMs: ocrOut.latencyMs
             )
 
         case .streamFrames:
@@ -1651,6 +1737,40 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 streamTelemetry: streamOut.telemetry
             )
         }
+    }
+
+    private func runVisionOCRWithSecureFence(
+        cgImage: CGImage,
+        geometry: FrameGeometry
+    ) async throws -> VisionOCREngine.OCRResult {
+        if IsSecureEventInputEnabled() {
+            throw ComputerAPIError(
+                httpStatus: 403,
+                code: "secure_input_active",
+                message: "Vision OCR refused while macOS Secure Event Input (password entry) is active."
+            )
+        }
+        let ocrResult: VisionOCREngine.OCRResult
+        do {
+            ocrResult = try await VisionOCREngine.recognizeText(cgImage: cgImage, geometry: geometry)
+        } catch {
+            throw ComputerAPIError(
+                httpStatus: 500,
+                code: "ocr_failed",
+                message: "Vision OCR recognition failed: \(error.localizedDescription)",
+                retryable: true
+            )
+        }
+        // Final post-OCR Secure Input fence so a password dialog that appeared while OCR
+        // was running can never leak recognized characters into the response.
+        if IsSecureEventInputEnabled() {
+            throw ComputerAPIError(
+                httpStatus: 403,
+                code: "secure_input_active",
+                message: "Vision OCR refused while macOS Secure Event Input (password entry) is active."
+            )
+        }
+        return ocrResult
     }
 
     public func handleAct(context: AuthenticatedRequestContext, params: ActParams) async throws -> ActionReceipt {

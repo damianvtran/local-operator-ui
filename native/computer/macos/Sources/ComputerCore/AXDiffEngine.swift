@@ -215,6 +215,24 @@ public final class AXDiffEngine: @unchecked Sendable {
         self.maxCachedObservationsPerTarget = max(1, maxCachedObservationsPerTarget)
     }
 
+    /// Heuristic detecting a cold Chromium/Electron AX shell that exposed only native
+    /// chrome (`<= 60` nodes, zero `AXWebArea` nodes, and a large blank leaf
+    /// `AXGroup`/`AXScrollArea` >= 300×200) while web accessibility is still initializing.
+    public static func looksLikeSparseWebShell(nodes: [RawAXNode]) -> Bool {
+        guard nodes.count <= 60 else { return false }
+        if nodes.contains(where: { $0.role == "AXWebArea" }) {
+            return false
+        }
+        let parentKeys = Set(nodes.compactMap(\.parentIdentityKey))
+        return nodes.contains { node in
+            guard node.role == "AXGroup" || node.role == "AXScrollArea",
+                  !parentKeys.contains(node.identityKey),
+                  let bounds = node.bounds
+            else { return false }
+            return bounds.width >= 300.0 && bounds.height >= 200.0
+        }
+    }
+
     /// Issues refs in preorder and builds either a full tree or a diff against `baseObservationId`.
     /// Returns both the wire `AXTree` and the mapping `ref -> identityKey` for `ax_action` lookup.
     public func buildTree(

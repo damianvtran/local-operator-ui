@@ -106,4 +106,159 @@ public enum WindowPIDResolver {
         }
         return matching.first?.pid
     }
+
+    /// Distinguishes an on-screen window from one living on another macOS Space
+    /// (present in `.optionAll` but absent from `.optionOnScreenOnly`) vs nonexistent.
+    public enum WindowPresence: Equatable, Sendable {
+        case onScreen
+        case offSpace
+        case notFound
+    }
+
+    /// Classifies window presence for `targetPID` and optional `windowId` using
+    /// on-screen vs all-Space window ID sets.
+    public static func classifyWindowPresence(
+        windowId: String?,
+        targetPID: pid_t,
+        onScreenWindowIDsByPID: [pid_t: Set<String>],
+        allWindowIDsByPID: [pid_t: Set<String>]
+    ) -> WindowPresence {
+        let onScreen = onScreenWindowIDsByPID[targetPID] ?? []
+        let all = allWindowIDsByPID[targetPID] ?? []
+        if let windowId, !windowId.isEmpty {
+            if onScreen.contains(windowId) { return .onScreen }
+            if all.contains(windowId) { return .offSpace }
+            return .notFound
+        }
+        if !onScreen.isEmpty { return .onScreen }
+        if !all.isEmpty { return .offSpace }
+        return .notFound
+    }
+
+    /// Minimal Quartz window descriptor used to classify whether a ScreenCaptureKit-eligible
+    /// window (`layer == 0`, non-host, >= 10×10) lives on another macOS Space (present in
+    /// `.optionAll` and absent from `.optionOnScreenOnly`).
+    public struct CaptureWindowCandidate: Equatable, Sendable {
+        public let pid: pid_t
+        public let bundleId: String?
+        public let windowId: String
+        public let layer: Int
+        public let width: Double
+        public let height: Double
+
+        public init(
+            pid: pid_t,
+            bundleId: String?,
+            windowId: String,
+            layer: Int,
+            width: Double,
+            height: Double
+        ) {
+            self.pid = pid
+            self.bundleId = bundleId
+            self.windowId = windowId
+            self.layer = layer
+            self.width = width
+            self.height = height
+        }
+    }
+
+    /// Returns `true` ONLY when a capture-eligible window matching `(appId, windowId)`
+    /// (`layer == 0`, non-host application, `width >= 10 && height >= 10`) exists in
+    /// `allSpaceWindows` AND is absent from `onScreenWindows`.
+    ///
+    /// Keeps off-Space classification aligned with `findSCWindow`'s `windowLayer == 0`
+    /// eligibility so on-screen Layer 1..3 panels or host windows are NEVER misclassified
+    /// as `409 window_off_space`.
+    public static func isCaptureEligibleWindowOffSpace(
+        appId: String?,
+        windowId: String?,
+        onScreenWindows: [CaptureWindowCandidate],
+        allSpaceWindows: [CaptureWindowCandidate],
+        ownPID: pid_t = getpid()
+    ) -> Bool {
+        func matchesEligibleTarget(_ win: CaptureWindowCandidate) -> Bool {
+            guard win.layer == 0, win.width >= 10.0, win.height >= 10.0 else { return false }
+            let bundle = win.bundleId ?? ""
+            guard !CursorFeedback.isHostApplication(pid: win.pid, bundleID: bundle, ownPID: ownPID) else {
+                return false
+            }
+            if let appId, !appId.isEmpty, win.bundleId != appId {
+                return false
+            }
+            if let windowId, !windowId.isEmpty, win.windowId != windowId {
+                return false
+            }
+            return true
+        }
+
+        // If any matching eligible window is already on-screen, it is NOT off-Space.
+        if onScreenWindows.contains(where: matchesEligibleTarget) {
+            return false
+        }
+        // If a specific pinned windowId is currently on-screen at ANY layer (e.g. an
+        // on-screen Layer 1..3 floating panel), never misclassify it as off-Space.
+        if let windowId, !windowId.isEmpty,
+           onScreenWindows.contains(where: { $0.windowId == windowId })
+        {
+            return false
+        }
+        return allSpaceWindows.contains(where: matchesEligibleTarget)
+    }
+
+    /// Filters out empty Layer 0 non-AX structural child overlays (e.g. Electron near-full-window
+    /// inset overlays or tiny helper windows) when the same PID owns at least one real `AXWindow`,
+    /// preserving Layer 1..3 floating panels and sub-window sheets/popovers, then sorts
+    /// deterministically so index 0 is always the real primary window:
+    /// `focused` first → `isMain == true` → `hasAxWindow == true` → largest area descending.
+    public static func filterAndSortWindows(_ windows: [WindowInfo]) -> [WindowInfo] {
+        let realAXWindows = windows.filter { $0.hasAxWindow == true }
+        let filtered: [WindowInfo]
+        if realAXWindows.isEmpty {
+            filtered = windows
+        } else {
+            filtered = windows.filter { win in
+                guard win.hasAxWindow == false else { return true }
+                let trimmedTitle = win.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard trimmedTitle.isEmpty else { return true }
+                // Never strip Layer 1..3 floating panels/popovers/sheets from apps(list).
+                guard (win.layer ?? 0) == 0 else { return true }
+                // Filter tiny empty Layer 0 non-AX helper windows when a real AXWindow exists.
+                if win.bounds.width < 50.0 && win.bounds.height < 50.0 {
+                    return false
+                }
+                // Filter ONLY Layer 0 empty non-AX near-full-window inset overlays (>= 85% width
+                // and height, contained within 2pt tolerance) of a real AXWindow of this PID.
+                let isInsetOverlay = realAXWindows.contains { axWin in
+                    axWin.bounds.width > 0
+                        && axWin.bounds.height > 0
+                        && rectContains(outer: axWin.bounds, inner: win.bounds, tolerance: 2.0)
+                        && win.bounds.width >= axWin.bounds.width * 0.85
+                        && win.bounds.height >= axWin.bounds.height * 0.85
+                }
+                return !isInsetOverlay
+            }
+        }
+
+        return filtered.sorted { lhs, rhs in
+            if lhs.focused != rhs.focused { return lhs.focused }
+            let lhsMain = lhs.isMain == true
+            let rhsMain = rhs.isMain == true
+            if lhsMain != rhsMain { return lhsMain }
+            let lhsAX = lhs.hasAxWindow == true
+            let rhsAX = rhs.hasAxWindow == true
+            if lhsAX != rhsAX { return lhsAX }
+            let lhsArea = lhs.bounds.width * lhs.bounds.height
+            let rhsArea = rhs.bounds.width * rhs.bounds.height
+            if lhsArea != rhsArea { return lhsArea > rhsArea }
+            return lhs.windowId < rhs.windowId
+        }
+    }
+
+    private static func rectContains(outer: Rect, inner: Rect, tolerance: Double) -> Bool {
+        inner.x >= outer.x - tolerance
+            && inner.y >= outer.y - tolerance
+            && (inner.x + inner.width) <= (outer.x + outer.width) + tolerance
+            && (inner.y + inner.height) <= (outer.y + outer.height) + tolerance
+    }
 }
