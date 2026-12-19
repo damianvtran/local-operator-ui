@@ -763,7 +763,7 @@ test("Work sessions card renders empty and selected states, disclosure copy, 4 p
 	);
 	assert.equal(
 		q('[data-testid="guard-work-disclosure"]').textContent,
-		"Nothing is shared until a work session is finished and checked on this device. Temporary and private sessions never share. The local check excludes personal, mixed, and uncertain sessions, but can miss context.",
+		"Work session activity is shared only after a session is finished and checked on this device, except for any mistaken-block reports you've allowed agents to send. Making a session private stops further sharing. The local check excludes personal, mixed, and uncertain sessions, but can miss context.",
 	);
 
 	// Open Team Picker -> verify all 4 grouped sections & disabled other-org local team.
@@ -1041,7 +1041,7 @@ test("Keep private asks with irreversible hint (Cancel focused) and marks sessio
 	);
 	assert.equal(
 		q('[data-testid="guard-session-status"]').textContent,
-		"Private session · Not shared",
+		"Private session · No further sharing from this session",
 	);
 	assert.equal(control.readOnly, false);
 	assert.equal(sent.filter((r) => r.op === "guard.sessions.private").length, 1);
@@ -1144,7 +1144,7 @@ test("reopened read-only Not shared and Queued banners render exact copy with Co
 	);
 	assert.equal(
 		q('[data-testid="guard-session-status"]').textContent,
-		"Read-only · Not shared",
+		"Read-only · No further sharing from this session",
 	);
 	assert.ok(q('[data-testid="guard-session-continue-new"]'));
 

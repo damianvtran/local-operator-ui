@@ -634,6 +634,18 @@ export function registerDesktopIPC(
 		(event, rawInput: unknown, rawAbortId?: unknown) => {
 			authorize(event);
 			const { input, abortId } = extractAbortId(rawInput, rawAbortId);
+			// Only the Settings shell may read receipts or negotiate this grant.
+			// Quick send is admitted for chat, not for member privacy choices.
+			if (
+				input !== null &&
+				typeof input === "object" &&
+				"op" in input &&
+				typeof input.op === "string" &&
+				input.op.startsWith("guard.workFalsePositive.") &&
+				!isAdmittedSender(event, [{ window: window(), url: expectedUrl }])
+			) {
+				throw new Error("This window cannot use desktop controls.");
+			}
 			if (isMeshPairingMainOp(input)) {
 				const parsed = desktopRequestSchema.safeParse(input);
 				// The transport's own refusal for a malformed op (no Zod text: it can

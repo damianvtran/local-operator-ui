@@ -227,6 +227,12 @@ export type GuardSettingsViewProps = {
 	prompts?: React.ReactNode;
 	/** Optional C4 work-sessions card rendered inside each sharing org block. */
 	renderWorkSessions?: (org: GuardOrg) => React.ReactNode;
+	/**
+	 * Optional note under the Stop-sharing confirm's lines (a slot because it needs a
+	 * host read): the agent-report timing / no-recall limitation, drawn only while the
+	 * host says that purpose may be sending for this org.
+	 */
+	renderRevokeNote?: (org: GuardOrg) => React.ReactNode;
 };
 
 const OrgBlock: FC<{
@@ -382,6 +388,7 @@ export const GuardSettingsView: FC<GuardSettingsViewProps> = ({
 	onShareAgain,
 	prompts,
 	renderWorkSessions,
+	renderRevokeNote,
 }) => {
 	useI18nLocale();
 	const [confirm, setConfirm] = useState<string | null>(null);
@@ -516,6 +523,7 @@ export const GuardSettingsView: FC<GuardSettingsViewProps> = ({
 												<p key={line}>{line}</p>
 											),
 										)}
+										{renderRevokeNote?.(confirmOrg)}
 									</div>
 								</DialogDescription>
 							</DialogHeader>

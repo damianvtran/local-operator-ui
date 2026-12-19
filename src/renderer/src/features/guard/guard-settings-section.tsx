@@ -21,6 +21,7 @@ import {
 import { GuardPromptEntries } from "./guard-prompt-entries";
 import { guardWaitingViews } from "./guard-prompt-model";
 import { GuardSettingsView, guardViewerRole } from "./guard-settings-view";
+import { GuardFalsePositiveLimitsFor } from "./guard-work-false-positive-section";
 import { GuardOrgWorkSessions } from "./guard-work-sessions-card";
 
 /**
@@ -44,6 +45,7 @@ export const GuardSettingsSection: FC = () => {
 	const nonTeam = routes && status.data?.mode === "non_team";
 	const memberships = useMembershipsQuery({ enabled: nonTeam === true });
 	const tenantId = user?.radientUser?.account.tenant_id;
+	const accountId = user?.radientUser?.account.id;
 	// While the membership read is in flight the role is UNKNOWN: the section draws
 	// nothing until it settles (design D2), so a member never sees an empty "Radient
 	// Guard" heading and an owner never sees one that then jumps when the card loads.
@@ -95,11 +97,20 @@ export const GuardSettingsSection: FC = () => {
 			renderWorkSessions={(org) =>
 				isGuardOrgSharing(org) ? (
 					<GuardOrgWorkSessions
+						accountId={accountId}
 						org={org}
 						canAnswer={status.data?.can_answer === true}
 					/>
 				) : null
 			}
+			renderRevokeNote={(org) => (
+				<GuardFalsePositiveLimitsFor
+					tenantId={org.tenant}
+					accountId={accountId}
+					testId="guard-revoke-fp-limits"
+					className="text-body-sm text-ink-muted"
+				/>
+			)}
 			onRevoke={(tenant) => {
 				setFailed(null);
 				setRevoked(null);

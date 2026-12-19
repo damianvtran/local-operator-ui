@@ -12891,48 +12891,46 @@
 		{
 			"locale": "es",
 			"namespace": "ui.guard",
-			"source_sha256": "c0127c75befa7e1023def3d369f724d3d2d574cfd9609cdb1a643658d8e92db5",
-			"target_sha256": "92fc4dd73bc71acd1b8afd0196b863585e5f87b4d0ce90d1b496b064dcdc2c70",
+			"source_sha256": "4ac6afd288d48a87fe552744937686d5182b6a44eb74800713f6d0d3f09b0191",
+			"target_sha256": "915f45e49f75126458cb3c2dcf7d36e7e886a6f5592e047ebd2844f8cfbb82a1",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
 				"date": "2026-12-15",
-				"note": "Guard optional consent; translator session cabc0663729e, 2 revised messages; rounded counts, percentages, retained usage records and stopping, no fallback reported."
+				"note": "Guard C4 ui.guard delta: 31 new and 3 revised messages. Translator job d8769b73ea75, session 2dc221aa1511; direct LLM, no fallback. Core glossary/style b42471d3935cb7e95d64428af27c32626665f4c0."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.3-astra",
 					"date": "2026-12-15",
-					"result": "clean",
-					"instance": "4f259e973a0a-guard-c1-r1-es",
+					"result": "clean-with-findings",
+					"instance": "88b301dbf6b7-guard-fp-a-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/4f259e973a0a-guard-c1-r1-es.json",
-					"receipt_sha256": "2f658598c1af79fa748418d5242dfaf5f6f127a9f083cb07497b2483b0fac498",
-					"scope": "Guard optional consent, es: 2 revised AI disclosure messages: rounded counts and rates, metering and stopping (translation audit, wave 1).",
-					"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+					"receipt": "i18n/receipts/88b301dbf6b7-guard-fp-a-es.json",
+					"receipt_sha256": "d778ac092294928dc0ef1d3675e3cf6fb7abb003d561977db1d03e3ff7d266d8",
+					"scope": "Guard C4 primary independent translation audit, 52ef0f8830d..working ui.guard only: 31 new fp_* keys plus work_disclosure, session_private_status, session_readonly_not_shared. No native, rendered, consent or send run."
 				},
 				{
 					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.3-astra",
 					"date": "2026-12-15",
 					"result": "clean",
-					"instance": "d3f347bee81e-guard-c1-r1-es",
+					"instance": "e35c012e5785-guard-fp-b-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d3f347bee81e-guard-c1-r1-es.json",
-					"receipt_sha256": "f9553932e9fdabd74a2f3493b5e015b548f644f9019c8b1fd336b4c88ec20faa",
-					"scope": "Guard optional consent, es: 2 revised AI disclosure messages: rounded counts and rates, metering and stopping (translation audit, wave 1).",
-					"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+					"receipt": "i18n/receipts/e35c012e5785-guard-fp-b-es.json",
+					"receipt_sha256": "9e9e4e5aa9b4ea13fce8dbf435f893613d7946d13ac2ead526ade1515c2c73b9",
+					"scope": "Guard C4, secondary independent language audit, round 1. 52ef0f8830d..working: 31 new ui.guard.fp_* keys plus work_disclosure, session_private_status and session_readonly_not_shared only. No rendered, runtime, send or consent test."
 				}
 			],
 			"status": "audited",
@@ -13124,6 +13122,47 @@
 							"receipt": "i18n/receipts/a55ae4af27a5-guard-clearance-r1-es.json",
 							"receipt_sha256": "b2ad811ffe1ce7539e4585837fc3fc948e33e308819465fda69c169f97a4be67",
 							"scope": "Guard optional consent, es: 3 revised ui.guard.optional_* messages for activity cutoff and team-specific uploads (translation audit, wave 1).",
+							"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "c0127c75befa7e1023def3d369f724d3d2d574cfd9609cdb1a643658d8e92db5",
+					"target_sha256": "92fc4dd73bc71acd1b8afd0196b863585e5f87b4d0ce90d1b496b064dcdc2c70",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-15",
+							"result": "clean",
+							"instance": "4f259e973a0a-guard-c1-r1-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/4f259e973a0a-guard-c1-r1-es.json",
+							"receipt_sha256": "2f658598c1af79fa748418d5242dfaf5f6f127a9f083cb07497b2483b0fac498",
+							"scope": "Guard optional consent, es: 2 revised AI disclosure messages: rounded counts and rates, metering and stopping (translation audit, wave 1).",
+							"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-15",
+							"result": "clean",
+							"instance": "d3f347bee81e-guard-c1-r1-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d3f347bee81e-guard-c1-r1-es.json",
+							"receipt_sha256": "f9553932e9fdabd74a2f3493b5e015b548f644f9019c8b1fd336b4c88ec20faa",
+							"scope": "Guard optional consent, es: 2 revised AI disclosure messages: rounded counts and rates, metering and stopping (translation audit, wave 1).",
 							"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
 						}
 					],
@@ -35698,13 +35737,13 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.guard",
-			"source_sha256": "c0127c75befa7e1023def3d369f724d3d2d574cfd9609cdb1a643658d8e92db5",
-			"target_sha256": "9df921349719cf17b99d2539308dbcc33ecdddb85da684c74e5789389f34595c",
+			"source_sha256": "4ac6afd288d48a87fe552744937686d5182b6a44eb74800713f6d0d3f09b0191",
+			"target_sha256": "0869a7d2314b6dbf3db6eadd37c37d52547990078a2e1c409c2110295b89b355",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
 				"date": "2026-12-15",
-				"note": "Guard optional consent; translator session cabc0663729e, 2 revised messages; rounded counts, percentages, retained usage records and stopping, no fallback reported."
+				"note": "Guard C4 ui.guard delta: 31 new and 3 revised messages. Translator job d8769b73ea75, session 2dc221aa1511; direct LLM, no fallback. Core glossary/style b42471d3935cb7e95d64428af27c32626665f4c0."
 			},
 			"auditors": [
 				{
@@ -35712,34 +35751,32 @@
 					"model": "openai/gpt-6.3-astra",
 					"date": "2026-12-15",
 					"result": "clean",
-					"instance": "4f259e973a0a-guard-c1-r1-fr",
+					"instance": "88b301dbf6b7-guard-fp-a-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/4f259e973a0a-guard-c1-r1-fr.json",
-					"receipt_sha256": "e97d380ecc849683b1485c2372d3f51744a00b765014440a9322767003b98c15",
-					"scope": "Guard optional consent, fr: 2 revised AI disclosure messages: rounded counts and rates, metering and stopping (translation audit, wave 1).",
-					"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+					"receipt": "i18n/receipts/88b301dbf6b7-guard-fp-a-fr.json",
+					"receipt_sha256": "7928b3d0ba2adddfc774f83498702bfc5ec825c74736aea2d09502664baf6bb3",
+					"scope": "Guard C4 primary independent translation audit, 52ef0f8830d..working ui.guard only: 31 new fp_* keys plus work_disclosure, session_private_status, session_readonly_not_shared. No native, rendered, consent or send run."
 				},
 				{
 					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.3-astra",
 					"date": "2026-12-15",
 					"result": "clean",
-					"instance": "d3f347bee81e-guard-c1-r1-fr",
+					"instance": "e35c012e5785-guard-fp-b-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d3f347bee81e-guard-c1-r1-fr.json",
-					"receipt_sha256": "b2aa2017fb47364f2137219405139ff5d173a50d18f09decfec3d0faee230176",
-					"scope": "Guard optional consent, fr: 2 revised AI disclosure messages: rounded counts and rates, metering and stopping (translation audit, wave 1).",
-					"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+					"receipt": "i18n/receipts/e35c012e5785-guard-fp-b-fr.json",
+					"receipt_sha256": "393029d6bff514b7e38b0d18d009c4ee3080c269fe033c9ffc589cfc3713380e",
+					"scope": "Guard C4, secondary independent language audit, round 1. 52ef0f8830d..working: 31 new ui.guard.fp_* keys plus work_disclosure, session_private_status and session_readonly_not_shared only. No rendered, runtime, send or consent test."
 				}
 			],
 			"status": "audited",
@@ -35972,6 +36009,47 @@
 							"receipt": "i18n/receipts/a55ae4af27a5-guard-clearance-r1-fr.json",
 							"receipt_sha256": "1b0c23041e415026a34511415738b63ace096b0801199b5c1f734e1d98d65248",
 							"scope": "Guard optional consent, fr: 3 revised ui.guard.optional_* messages for activity cutoff and team-specific uploads (translation audit, wave 1).",
+							"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "c0127c75befa7e1023def3d369f724d3d2d574cfd9609cdb1a643658d8e92db5",
+					"target_sha256": "9df921349719cf17b99d2539308dbcc33ecdddb85da684c74e5789389f34595c",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-15",
+							"result": "clean",
+							"instance": "4f259e973a0a-guard-c1-r1-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/4f259e973a0a-guard-c1-r1-fr.json",
+							"receipt_sha256": "e97d380ecc849683b1485c2372d3f51744a00b765014440a9322767003b98c15",
+							"scope": "Guard optional consent, fr: 2 revised AI disclosure messages: rounded counts and rates, metering and stopping (translation audit, wave 1).",
+							"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-15",
+							"result": "clean",
+							"instance": "d3f347bee81e-guard-c1-r1-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d3f347bee81e-guard-c1-r1-fr.json",
+							"receipt_sha256": "b2aa2017fb47364f2137219405139ff5d173a50d18f09decfec3d0faee230176",
+							"scope": "Guard optional consent, fr: 2 revised AI disclosure messages: rounded counts and rates, metering and stopping (translation audit, wave 1).",
 							"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
 						}
 					],
@@ -58618,48 +58696,46 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.guard",
-			"source_sha256": "c0127c75befa7e1023def3d369f724d3d2d574cfd9609cdb1a643658d8e92db5",
-			"target_sha256": "7475a5e38ea4ce10aa8ead2f958805ec750ecac3b1a9f54a685973e30d2e6a15",
+			"source_sha256": "4ac6afd288d48a87fe552744937686d5182b6a44eb74800713f6d0d3f09b0191",
+			"target_sha256": "629962d56fbb3eaddcae457aa19936f0a61ff46eec318fed63b19c6c55958be8",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
 				"date": "2026-12-15",
-				"note": "Guard optional consent; translator session cabc0663729e, 2 revised messages; rounded counts, percentages, retained usage records and stopping, no fallback reported."
+				"note": "Guard C4 ui.guard delta: 31 new and 3 revised messages. Translator job d8769b73ea75, session 2dc221aa1511; direct LLM, no fallback. Core glossary/style b42471d3935cb7e95d64428af27c32626665f4c0."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.3-astra",
 					"date": "2026-12-15",
-					"result": "clean",
-					"instance": "4f259e973a0a-guard-c1-r1-hi",
+					"result": "clean-with-findings",
+					"instance": "88b301dbf6b7-guard-fp-a-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/4f259e973a0a-guard-c1-r1-hi.json",
-					"receipt_sha256": "af1650cf2a259578d679cf0c0b658e5089775c21a29884a299b13c4bbe7f4402",
-					"scope": "Guard optional consent, hi: 2 revised AI disclosure messages: rounded counts and rates, metering and stopping (translation audit, wave 1).",
-					"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+					"receipt": "i18n/receipts/88b301dbf6b7-guard-fp-a-hi.json",
+					"receipt_sha256": "f2f60992e2180c279c116030a4e108bcf5ece7aa5a1f2f386690388dcd8df965",
+					"scope": "Guard C4 primary independent translation audit, 52ef0f8830d..working ui.guard only: 31 new fp_* keys plus work_disclosure, session_private_status, session_readonly_not_shared. No native, rendered, consent or send run."
 				},
 				{
 					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.3-astra",
 					"date": "2026-12-15",
-					"result": "clean",
-					"instance": "d3f347bee81e-guard-c1-r1-hi",
+					"result": "clean-with-findings",
+					"instance": "e35c012e5785-guard-fp-b-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 0
+						"nit": 1
 					},
-					"receipt": "i18n/receipts/d3f347bee81e-guard-c1-r1-hi.json",
-					"receipt_sha256": "d6f17ceb7a6e9432f40d2cd5eff7c953d95578d3353dd7aa9c375dc74b803fe2",
-					"scope": "Guard optional consent, hi: 2 revised AI disclosure messages: rounded counts and rates, metering and stopping (translation audit, wave 1).",
-					"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+					"receipt": "i18n/receipts/e35c012e5785-guard-fp-b-hi.json",
+					"receipt_sha256": "b3277cae1cb595c42743515e04db694327ed39348c6376e96708d4152ad976f3",
+					"scope": "Guard C4, secondary independent language audit, round 1. 52ef0f8830d..working: 31 new ui.guard.fp_* keys plus work_disclosure, session_private_status and session_readonly_not_shared only. No rendered, runtime, send or consent test."
 				}
 			],
 			"status": "audited",
@@ -58892,6 +58968,47 @@
 							"receipt": "i18n/receipts/a55ae4af27a5-guard-clearance-r1-hi.json",
 							"receipt_sha256": "b8f252b5e38dcee9a4cc083ce1916612845e35a4f212549a4ab9b93507768f13",
 							"scope": "Guard optional consent, hi: 3 revised ui.guard.optional_* messages for activity cutoff and team-specific uploads (translation audit, wave 1).",
+							"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "c0127c75befa7e1023def3d369f724d3d2d574cfd9609cdb1a643658d8e92db5",
+					"target_sha256": "7475a5e38ea4ce10aa8ead2f958805ec750ecac3b1a9f54a685973e30d2e6a15",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-15",
+							"result": "clean",
+							"instance": "4f259e973a0a-guard-c1-r1-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/4f259e973a0a-guard-c1-r1-hi.json",
+							"receipt_sha256": "af1650cf2a259578d679cf0c0b658e5089775c21a29884a299b13c4bbe7f4402",
+							"scope": "Guard optional consent, hi: 2 revised AI disclosure messages: rounded counts and rates, metering and stopping (translation audit, wave 1).",
+							"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-15",
+							"result": "clean",
+							"instance": "d3f347bee81e-guard-c1-r1-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d3f347bee81e-guard-c1-r1-hi.json",
+							"receipt_sha256": "d6f17ceb7a6e9432f40d2cd5eff7c953d95578d3353dd7aa9c375dc74b803fe2",
+							"scope": "Guard optional consent, hi: 2 revised AI disclosure messages: rounded counts and rates, metering and stopping (translation audit, wave 1).",
 							"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
 						}
 					],
@@ -81171,13 +81288,13 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.guard",
-			"source_sha256": "c0127c75befa7e1023def3d369f724d3d2d574cfd9609cdb1a643658d8e92db5",
-			"target_sha256": "347c86d549c8bfcb812b30384e4f3f5ddce2d37ccef54edc2c9646c2b79354c6",
+			"source_sha256": "4ac6afd288d48a87fe552744937686d5182b6a44eb74800713f6d0d3f09b0191",
+			"target_sha256": "e4eeedb6c6323260149eccd48a2e8a6745531568055a53957b1cf398bfa58f13",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
 				"date": "2026-12-15",
-				"note": "Guard optional consent; translator session cabc0663729e, 2 revised messages; rounded counts, percentages, retained usage records and stopping, no fallback reported."
+				"note": "Guard C4 ui.guard delta: 31 new and 3 revised messages. Translator job d8769b73ea75, session 2dc221aa1511; direct LLM, no fallback. Core glossary/style b42471d3935cb7e95d64428af27c32626665f4c0."
 			},
 			"auditors": [
 				{
@@ -81185,34 +81302,32 @@
 					"model": "openai/gpt-6.3-astra",
 					"date": "2026-12-15",
 					"result": "clean",
-					"instance": "4f259e973a0a-guard-c1-r1-ru",
+					"instance": "88b301dbf6b7-guard-fp-a-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/4f259e973a0a-guard-c1-r1-ru.json",
-					"receipt_sha256": "20ed41d8f5d93a24172ce0a78a39d42cfa861089be789050ba082a91512415ca",
-					"scope": "Guard optional consent, ru: 2 revised AI disclosure messages: rounded counts and rates, metering and stopping (translation audit, wave 1).",
-					"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+					"receipt": "i18n/receipts/88b301dbf6b7-guard-fp-a-ru.json",
+					"receipt_sha256": "900070f96b6d156f92b2f3d81401c586bcae1751f34f2e847a15de0b749786f0",
+					"scope": "Guard C4 primary independent translation audit, 52ef0f8830d..working ui.guard only: 31 new fp_* keys plus work_disclosure, session_private_status, session_readonly_not_shared. No native, rendered, consent or send run."
 				},
 				{
 					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.3-astra",
 					"date": "2026-12-15",
 					"result": "clean",
-					"instance": "d3f347bee81e-guard-c1-r1-ru",
+					"instance": "e35c012e5785-guard-fp-b-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d3f347bee81e-guard-c1-r1-ru.json",
-					"receipt_sha256": "c9e2c7d33054c5d1d112da89533857fb35a4e577afabdd120885bb5337a4fb7d",
-					"scope": "Guard optional consent, ru: 2 revised AI disclosure messages: rounded counts and rates, metering and stopping (translation audit, wave 1).",
-					"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+					"receipt": "i18n/receipts/e35c012e5785-guard-fp-b-ru.json",
+					"receipt_sha256": "bbcd24c66b5f58e313337dc7d050737a521901b6338790b302dd1b5cee70d835",
+					"scope": "Guard C4, secondary independent language audit, round 1. 52ef0f8830d..working: 31 new ui.guard.fp_* keys plus work_disclosure, session_private_status and session_readonly_not_shared only. No rendered, runtime, send or consent test."
 				}
 			],
 			"status": "audited",
@@ -81451,6 +81566,47 @@
 							"receipt": "i18n/receipts/a55ae4af27a5-guard-clearance-r1-ru.json",
 							"receipt_sha256": "6d3e0407bb65804aae91c3b0c67d2132cc3c85cc5caba101f3202b3d55a8f902",
 							"scope": "Guard optional consent, ru: 3 revised ui.guard.optional_* messages for activity cutoff and team-specific uploads (translation audit, wave 1).",
+							"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "c0127c75befa7e1023def3d369f724d3d2d574cfd9609cdb1a643658d8e92db5",
+					"target_sha256": "347c86d549c8bfcb812b30384e4f3f5ddce2d37ccef54edc2c9646c2b79354c6",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-15",
+							"result": "clean",
+							"instance": "4f259e973a0a-guard-c1-r1-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/4f259e973a0a-guard-c1-r1-ru.json",
+							"receipt_sha256": "20ed41d8f5d93a24172ce0a78a39d42cfa861089be789050ba082a91512415ca",
+							"scope": "Guard optional consent, ru: 2 revised AI disclosure messages: rounded counts and rates, metering and stopping (translation audit, wave 1).",
+							"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-15",
+							"result": "clean",
+							"instance": "d3f347bee81e-guard-c1-r1-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d3f347bee81e-guard-c1-r1-ru.json",
+							"receipt_sha256": "c9e2c7d33054c5d1d112da89533857fb35a4e577afabdd120885bb5337a4fb7d",
+							"scope": "Guard optional consent, ru: 2 revised AI disclosure messages: rounded counts and rates, metering and stopping (translation audit, wave 1).",
 							"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
 						}
 					],
@@ -103868,13 +104024,13 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.guard",
-			"source_sha256": "c0127c75befa7e1023def3d369f724d3d2d574cfd9609cdb1a643658d8e92db5",
-			"target_sha256": "3c1c85ca3cf4c943017c330309869971cf6c45a2d581bbd71abe1b9d6b5f8fa8",
+			"source_sha256": "4ac6afd288d48a87fe552744937686d5182b6a44eb74800713f6d0d3f09b0191",
+			"target_sha256": "7417a206730d6f64f6e23d37ef1a8c87bbb56221995eaa9efb6289e4ac94eccf",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
 				"date": "2026-12-15",
-				"note": "Guard optional consent; translator session cabc0663729e, 2 revised messages; rounded counts, percentages, retained usage records and stopping, no fallback reported."
+				"note": "Guard C4 ui.guard delta: 31 new and 3 revised messages. Translator job d8769b73ea75, session 2dc221aa1511; direct LLM, no fallback. Core glossary/style b42471d3935cb7e95d64428af27c32626665f4c0."
 			},
 			"auditors": [
 				{
@@ -103882,34 +104038,32 @@
 					"model": "openai/gpt-6.3-astra",
 					"date": "2026-12-15",
 					"result": "clean",
-					"instance": "4f259e973a0a-guard-c1-r1-ur",
+					"instance": "88b301dbf6b7-guard-fp-a-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/4f259e973a0a-guard-c1-r1-ur.json",
-					"receipt_sha256": "00ccad48839e39a9e691b0443c9c5a9c7ee7af781685db646a660398081d31bf",
-					"scope": "Guard optional consent, ur: 2 revised AI disclosure messages: rounded counts and rates, metering and stopping (translation audit, wave 1).",
-					"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+					"receipt": "i18n/receipts/88b301dbf6b7-guard-fp-a-ur.json",
+					"receipt_sha256": "1146c959274307aba84cf19e10a822f7a2760621bd7e3f578c3284f2292e6841",
+					"scope": "Guard C4 primary independent translation audit, 52ef0f8830d..working ui.guard only: 31 new fp_* keys plus work_disclosure, session_private_status, session_readonly_not_shared. No native, rendered, consent or send run."
 				},
 				{
 					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.3-astra",
 					"date": "2026-12-15",
 					"result": "clean",
-					"instance": "d3f347bee81e-guard-c1-r1-ur",
+					"instance": "e35c012e5785-guard-fp-b-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d3f347bee81e-guard-c1-r1-ur.json",
-					"receipt_sha256": "cdca6644fbc6ee341cead72c1471dddafc8038a947100457fe6e92e8bb454b7f",
-					"scope": "Guard optional consent, ur: 2 revised AI disclosure messages: rounded counts and rates, metering and stopping (translation audit, wave 1).",
-					"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+					"receipt": "i18n/receipts/e35c012e5785-guard-fp-b-ur.json",
+					"receipt_sha256": "c09e7a3247efbf6db008b88bbac1e164acd6b4c768f6665d85535928153d3ac4",
+					"scope": "Guard C4, secondary independent language audit, round 1. 52ef0f8830d..working: 31 new ui.guard.fp_* keys plus work_disclosure, session_private_status and session_readonly_not_shared only. No rendered, runtime, send or consent test."
 				}
 			],
 			"status": "audited",
@@ -104142,6 +104296,47 @@
 							"receipt": "i18n/receipts/a55ae4af27a5-guard-clearance-r1-ur.json",
 							"receipt_sha256": "d0e0e467d45237d8c1cb2d0232c21c1ae7361e05cb19ddcde058ce8b0dd1c0a8",
 							"scope": "Guard optional consent, ur: 3 revised ui.guard.optional_* messages for activity cutoff and team-specific uploads (translation audit, wave 1).",
+							"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "c0127c75befa7e1023def3d369f724d3d2d574cfd9609cdb1a643658d8e92db5",
+					"target_sha256": "3c1c85ca3cf4c943017c330309869971cf6c45a2d581bbd71abe1b9d6b5f8fa8",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-15",
+							"result": "clean",
+							"instance": "4f259e973a0a-guard-c1-r1-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/4f259e973a0a-guard-c1-r1-ur.json",
+							"receipt_sha256": "00ccad48839e39a9e691b0443c9c5a9c7ee7af781685db646a660398081d31bf",
+							"scope": "Guard optional consent, ur: 2 revised AI disclosure messages: rounded counts and rates, metering and stopping (translation audit, wave 1).",
+							"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-15",
+							"result": "clean",
+							"instance": "d3f347bee81e-guard-c1-r1-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d3f347bee81e-guard-c1-r1-ur.json",
+							"receipt_sha256": "cdca6644fbc6ee341cead72c1471dddafc8038a947100457fe6e92e8bb454b7f",
+							"scope": "Guard optional consent, ur: 2 revised AI disclosure messages: rounded counts and rates, metering and stopping (translation audit, wave 1).",
 							"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
 						}
 					],
@@ -126664,48 +126859,46 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.guard",
-			"source_sha256": "c0127c75befa7e1023def3d369f724d3d2d574cfd9609cdb1a643658d8e92db5",
-			"target_sha256": "1a2a59c8925bbafe45c21243092f6b58d8a5a7b723c1c356b6edf38eb9c2cc33",
+			"source_sha256": "4ac6afd288d48a87fe552744937686d5182b6a44eb74800713f6d0d3f09b0191",
+			"target_sha256": "19cb751a75637ac3175b87094d1cb502f166f2df3a44cc27988ed5deb012dec4",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
 				"date": "2026-12-15",
-				"note": "Guard optional consent; translator session cabc0663729e, 2 revised messages; rounded counts, percentages, retained usage records and stopping, no fallback reported."
+				"note": "Guard C4 ui.guard delta: 31 new and 3 revised messages. Translator job d8769b73ea75, session 2dc221aa1511; direct LLM, no fallback. Core glossary/style b42471d3935cb7e95d64428af27c32626665f4c0."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.3-astra",
 					"date": "2026-12-15",
-					"result": "clean",
-					"instance": "4f259e973a0a-guard-c1-r1-vi",
+					"result": "clean-with-findings",
+					"instance": "88b301dbf6b7-guard-fp-a-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/4f259e973a0a-guard-c1-r1-vi.json",
-					"receipt_sha256": "6bab64dd0aa49266c071064481e2b879ef30b18341d218771e8cd467590de373",
-					"scope": "Guard optional consent, vi: 2 revised AI disclosure messages: rounded counts and rates, metering and stopping (translation audit, wave 1).",
-					"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+					"receipt": "i18n/receipts/88b301dbf6b7-guard-fp-a-vi.json",
+					"receipt_sha256": "a60137daaee3ac0275a67b4c38d04458e68a8461f5cdc600c16992e9ef238d21",
+					"scope": "Guard C4 primary independent translation audit, 52ef0f8830d..working ui.guard only: 31 new fp_* keys plus work_disclosure, session_private_status, session_readonly_not_shared. No native, rendered, consent or send run."
 				},
 				{
 					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.3-astra",
 					"date": "2026-12-15",
-					"result": "clean",
-					"instance": "d3f347bee81e-guard-c1-r1-vi",
+					"result": "clean-with-findings",
+					"instance": "e35c012e5785-guard-fp-b-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d3f347bee81e-guard-c1-r1-vi.json",
-					"receipt_sha256": "32b37c7ca1c39a670ef1927b6f9a920df9fd5e1137a3ce67ba5ce17d0482353f",
-					"scope": "Guard optional consent, vi: 2 revised AI disclosure messages: rounded counts and rates, metering and stopping (translation audit, wave 1).",
-					"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+					"receipt": "i18n/receipts/e35c012e5785-guard-fp-b-vi.json",
+					"receipt_sha256": "061bb17fb279fcea2008d9a1decf23d7ef68fab203ec3119427fec6e78b1e124",
+					"scope": "Guard C4, secondary independent language audit, round 1. 52ef0f8830d..working: 31 new ui.guard.fp_* keys plus work_disclosure, session_private_status and session_readonly_not_shared only. No rendered, runtime, send or consent test."
 				}
 			],
 			"status": "audited",
@@ -126938,6 +127131,47 @@
 							"receipt": "i18n/receipts/a55ae4af27a5-guard-clearance-r1-vi.json",
 							"receipt_sha256": "fb31ed153e84eb6206b9c2910992b8c0770f712ad1f9c5d3ce26413f51dd19a8",
 							"scope": "Guard optional consent, vi: 3 revised ui.guard.optional_* messages for activity cutoff and team-specific uploads (translation audit, wave 1).",
+							"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "c0127c75befa7e1023def3d369f724d3d2d574cfd9609cdb1a643658d8e92db5",
+					"target_sha256": "1a2a59c8925bbafe45c21243092f6b58d8a5a7b723c1c356b6edf38eb9c2cc33",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-15",
+							"result": "clean",
+							"instance": "4f259e973a0a-guard-c1-r1-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/4f259e973a0a-guard-c1-r1-vi.json",
+							"receipt_sha256": "6bab64dd0aa49266c071064481e2b879ef30b18341d218771e8cd467590de373",
+							"scope": "Guard optional consent, vi: 2 revised AI disclosure messages: rounded counts and rates, metering and stopping (translation audit, wave 1).",
+							"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-15",
+							"result": "clean",
+							"instance": "d3f347bee81e-guard-c1-r1-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d3f347bee81e-guard-c1-r1-vi.json",
+							"receipt_sha256": "32b37c7ca1c39a670ef1927b6f9a920df9fd5e1137a3ce67ba5ce17d0482353f",
+							"scope": "Guard optional consent, vi: 2 revised AI disclosure messages: rounded counts and rates, metering and stopping (translation audit, wave 1).",
 							"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
 						}
 					],
@@ -150044,13 +150278,13 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.guard",
-			"source_sha256": "c0127c75befa7e1023def3d369f724d3d2d574cfd9609cdb1a643658d8e92db5",
-			"target_sha256": "0ea712f3035fcb3519e8ee1020b2ceae3eda96f5192089338053644199cae6e1",
+			"source_sha256": "4ac6afd288d48a87fe552744937686d5182b6a44eb74800713f6d0d3f09b0191",
+			"target_sha256": "c2aa1f1d8aae91cb0e60df87e68960fb5633b579e8acfb57502a8e895d84f8a8",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
 				"date": "2026-12-15",
-				"note": "Guard optional consent; translator session cabc0663729e, 2 revised messages; rounded counts, percentages, retained usage records and stopping, no fallback reported."
+				"note": "Guard C4 ui.guard delta: 31 new and 3 revised messages. Translator job d8769b73ea75, session 2dc221aa1511; direct LLM, no fallback. Core glossary/style b42471d3935cb7e95d64428af27c32626665f4c0."
 			},
 			"auditors": [
 				{
@@ -150058,34 +150292,32 @@
 					"model": "openai/gpt-6.3-astra",
 					"date": "2026-12-15",
 					"result": "clean",
-					"instance": "4f259e973a0a-guard-c1-r1-zh-CN",
+					"instance": "88b301dbf6b7-guard-fp-a-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/4f259e973a0a-guard-c1-r1-zh-CN.json",
-					"receipt_sha256": "d73a220e54932d9d39ec5cc0877534ea3c579a1267ced615b6c3fab6df8cee86",
-					"scope": "Guard optional consent, zh-CN: 2 revised AI disclosure messages: rounded counts and rates, metering and stopping (translation audit, wave 1).",
-					"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+					"receipt": "i18n/receipts/88b301dbf6b7-guard-fp-a-zh-CN.json",
+					"receipt_sha256": "8ac28f44d1478af38edc476028f95f0f4831305c42854a5ba1a1604e80b1e093",
+					"scope": "Guard C4 primary independent translation audit, 52ef0f8830d..working ui.guard only: 31 new fp_* keys plus work_disclosure, session_private_status, session_readonly_not_shared. No native, rendered, consent or send run."
 				},
 				{
 					"agent": "i18n-auditor",
 					"model": "openai/gpt-6.3-astra",
 					"date": "2026-12-15",
 					"result": "clean",
-					"instance": "d3f347bee81e-guard-c1-r1-zh-CN",
+					"instance": "e35c012e5785-guard-fp-b-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d3f347bee81e-guard-c1-r1-zh-CN.json",
-					"receipt_sha256": "8618077fc96f6ab703338a95877a3ff9eb7336afcadce706b084ba17f02b8239",
-					"scope": "Guard optional consent, zh-CN: 2 revised AI disclosure messages: rounded counts and rates, metering and stopping (translation audit, wave 1).",
-					"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+					"receipt": "i18n/receipts/e35c012e5785-guard-fp-b-zh-CN.json",
+					"receipt_sha256": "f1de2070ddde60717713933afdcd296e9f36df27ca4f2bdf1c2cbcf0e72199eb",
+					"scope": "Guard C4, secondary independent language audit, round 1. 52ef0f8830d..working: 31 new ui.guard.fp_* keys plus work_disclosure, session_private_status and session_readonly_not_shared only. No rendered, runtime, send or consent test."
 				}
 			],
 			"status": "audited",
@@ -150277,6 +150509,47 @@
 							"receipt": "i18n/receipts/a55ae4af27a5-guard-clearance-r1-zh-CN.json",
 							"receipt_sha256": "6ca67ff6da6038379465e58307ced98fa4fd9f9a87eccd8686339dcef962be7a",
 							"scope": "Guard optional consent, zh-CN: 3 revised ui.guard.optional_* messages for activity cutoff and team-specific uploads (translation audit, wave 1).",
+							"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "c0127c75befa7e1023def3d369f724d3d2d574cfd9609cdb1a643658d8e92db5",
+					"target_sha256": "0ea712f3035fcb3519e8ee1020b2ceae3eda96f5192089338053644199cae6e1",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-15",
+							"result": "clean",
+							"instance": "4f259e973a0a-guard-c1-r1-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/4f259e973a0a-guard-c1-r1-zh-CN.json",
+							"receipt_sha256": "d73a220e54932d9d39ec5cc0877534ea3c579a1267ced615b6c3fab6df8cee86",
+							"scope": "Guard optional consent, zh-CN: 2 revised AI disclosure messages: rounded counts and rates, metering and stopping (translation audit, wave 1).",
+							"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-15",
+							"result": "clean",
+							"instance": "d3f347bee81e-guard-c1-r1-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d3f347bee81e-guard-c1-r1-zh-CN.json",
+							"receipt_sha256": "8618077fc96f6ab703338a95877a3ff9eb7336afcadce706b084ba17f02b8239",
+							"scope": "Guard optional consent, zh-CN: 2 revised AI disclosure messages: rounded counts and rates, metering and stopping (translation audit, wave 1).",
 							"note": "High-visibility consent; separate audit instances. Native UI evidence is a separate release check."
 						}
 					],

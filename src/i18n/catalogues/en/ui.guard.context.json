@@ -472,7 +472,7 @@
 	"ui.guard.work_disclosure": {
 		"role": "Honest disclosure copy in Settings Guard work sessions (C4 Addendum §4)",
 		"tone": "plain, calm, factual; honest privacy disclosure",
-		"note": "Explains local check on finish, temporary/private exclusion, and that the local check can miss context."
+		"note": "Explains local check on finish, the exception for agent-reported mistaken blocks (a separate choice the member may have made), that making a session private stops further sharing, and that the local check can miss context. Do not translate it as 'nothing is shared until finish'."
 	},
 	"ui.guard.work_teams_saved": {
 		"role": "Polite live-region announcement after saving work-session teams",
@@ -647,7 +647,7 @@
 	"ui.guard.session_private_status": {
 		"role": "Calm status text for a session that was marked private",
 		"tone": "plain, calm, factual; privacy copy",
-		"note": ""
+		"note": "Reworded: 'Not shared' would be false where an agent report may already have been sent before the session was made private. Say that nothing more will be shared, not that nothing ever was."
 	},
 	"ui.guard.session_checking": {
 		"role": "Status text while the zero-egress local check runs after Finish",
@@ -672,7 +672,7 @@
 	"ui.guard.session_readonly_not_shared": {
 		"role": "Read-only banner status after a finished work session was excluded by the local check",
 		"tone": "plain, calm, factual; privacy copy",
-		"note": ""
+		"note": "Reworded for the same reason as ui.guard.session_private_status: do not claim nothing was ever shared."
 	},
 	"ui.guard.session_continue_new": {
 		"role": "Button on a read-only finished work session to open a fresh unshared session without history",
@@ -815,6 +815,243 @@
 		"tone": "Calm, factual, neutral. No pressure to share.",
 		"width": "Wraps in a narrow desktop dialog.",
 		"note": "Previously accepted permissions stay in effect.",
+		"placeholders": {}
+	},
+	"ui.guard.fp_title": {
+		"role": "Label of the UNCHECKED checkbox (and heading) of the Settings > Guard > Work sessions choice that lets agents report a mistaken Guard block on their own",
+		"tone": "plain, calm, factual; honest privacy copy, no pressure to share",
+		"width": "Single line label; may wrap.",
+		"note": "This is a real opt-in label for a privacy grant: never imply it is already on, never shorten it to 'Report blocks'. 'Agents' are the AI agents running in this app; 'mistaken block' means Guard blocked something it should not have.",
+		"placeholders": {}
+	},
+	"ui.guard.fp_choice_body": {
+		"role": "The reviewed, localized text of the choice, shown beside the exact English wording the server records (ui.guard.fp_disclosure_heading).",
+		"tone": "plain, calm, factual; honest privacy copy, no pressure to share",
+		"width": "Wraps in a narrow Settings card.",
+		"note": "Every sentence is a privacy commitment or limit; translate each one fully and in order, never merge or drop one. Keep 180 as a number. 'Delegated work' means work handed to other agents. 'Category' is the kind of report. 'Reporting day' is the UTC day the report was made. The exact English wording shown next to this text is digest-bound server text and is never translated.",
+		"placeholders": {
+			"org": "{org} is the organization's display name, verbatim."
+		}
+	},
+	"ui.guard.fp_context": {
+		"role": "Destination and device scope line under the agent-report choice",
+		"tone": "plain, calm, factual; honest privacy copy, no pressure to share",
+		"width": "Wraps in a narrow Settings card.",
+		"note": "'On this computer' states that the choice applies only to this device, not the account's other computers. Keep the ' · ' separator.",
+		"placeholders": {
+			"org": "{org} is the organization's display name, verbatim."
+		}
+	},
+	"ui.guard.fp_disclosure_heading": {
+		"role": "Small heading above the server's verbatim English disclosure for the agent-report choice",
+		"tone": "plain, calm, factual; honest privacy copy, no pressure to share",
+		"width": "Single line; may wrap.",
+		"note": "The text under this heading is always English, digest-bound, and is NOT a translation key; the heading must say so ('English'). Do not translate the server text that follows it.",
+		"placeholders": {}
+	},
+	"ui.guard.fp_offer_loading": {
+		"role": "Status text while the host prepares a fresh offer for the agent-report choice",
+		"tone": "plain, calm, factual; honest privacy copy, no pressure to share",
+		"width": "Wraps in a narrow Settings card.",
+		"note": "The checkbox stays disabled until the wording has loaded.",
+		"placeholders": {}
+	},
+	"ui.guard.fp_offer_failed": {
+		"role": "Alert when the host could not provide the offer for the agent-report choice",
+		"tone": "plain, calm, factual; honest privacy copy, no pressure to share",
+		"width": "Wraps in a narrow Settings card.",
+		"note": "'Nothing was changed' means agent reports remain off.",
+		"placeholders": {}
+	},
+	"ui.guard.fp_confirm_button": {
+		"role": "Primary button that records the member's choice after the unchecked checkbox has been ticked",
+		"tone": "plain, calm, factual; honest privacy copy, no pressure to share",
+		"width": "Button label, one line.",
+		"note": "The single affirmative gesture. It is enabled only after the checkbox is checked.",
+		"placeholders": {}
+	},
+	"ui.guard.fp_state_off": {
+		"role": "Current-state line of the agent-report choice when it is off",
+		"tone": "plain, calm, factual; honest privacy copy, no pressure to share",
+		"width": "Wraps in a narrow Settings card.",
+		"note": "Status prefix 'Agent reports' followed by the state, as in ui.guard.work_summary_none.",
+		"placeholders": {}
+	},
+	"ui.guard.fp_state_active": {
+		"role": "Current-state line when the host says the choice is on",
+		"tone": "plain, calm, factual; honest privacy copy, no pressure to share",
+		"width": "Wraps in a narrow Settings card.",
+		"note": "Only shown when the host itself reports active.",
+		"placeholders": {}
+	},
+	"ui.guard.fp_state_pending": {
+		"role": "Current-state line while a withdrawal is waiting for the host to confirm",
+		"tone": "plain, calm, factual; honest privacy copy, no pressure to share",
+		"width": "Wraps in a narrow Settings card.",
+		"note": "Do not say reports have stopped; the host has not confirmed yet.",
+		"placeholders": {}
+	},
+	"ui.guard.fp_state_unavailable": {
+		"role": "Current-state line on a disabled row when the host cannot offer the choice",
+		"tone": "plain, calm, factual; honest privacy copy, no pressure to share",
+		"width": "Wraps in a narrow Settings card.",
+		"note": "Deliberately gives no reason. Do not add one.",
+		"placeholders": {}
+	},
+	"ui.guard.fp_state_unreadable": {
+		"role": "Current-state line when the host's answer could not be read",
+		"tone": "plain, calm, factual; honest privacy copy, no pressure to share",
+		"width": "Wraps in a narrow Settings card.",
+		"note": "Used with a Retry button. Make no claim that reports are on or off.",
+		"placeholders": {}
+	},
+	"ui.guard.fp_paused_note": {
+		"role": "Note shown with the agent-report choice while work sharing is paused",
+		"tone": "plain, calm, factual; honest privacy copy, no pressure to share",
+		"width": "Wraps in a narrow Settings card.",
+		"note": "Two commitments: no sends or retries while paused, and no revival of earlier items after resume.",
+		"placeholders": {}
+	},
+	"ui.guard.fp_limits": {
+		"role": "Timing and in-flight limitation repeated near privacy, Pause, Stop sharing, Finish and the receipt",
+		"tone": "plain, calm, factual; honest privacy copy, no pressure to share",
+		"width": "Short meta line; wraps.",
+		"note": "Appears next to several controls; keep it short and identical in meaning everywhere. 'In transit' means on its way and not yet confirmed received.",
+		"placeholders": {}
+	},
+	"ui.guard.fp_receipt_label": {
+		"role": "Label before the receipt id of the member's agent-report choice",
+		"tone": "plain, calm, factual; honest privacy copy, no pressure to share",
+		"width": "Short label.",
+		"note": "The receipt id follows in a separate, untranslated element; do not add punctuation that assumes its position.",
+		"placeholders": {}
+	},
+	"ui.guard.fp_report_receipt_label": {
+		"role": "Label before the receipt id of the last agent report",
+		"tone": "plain, calm, factual; honest privacy copy, no pressure to share",
+		"width": "Short label.",
+		"note": "The receipt id follows in a separate, untranslated element.",
+		"placeholders": {}
+	},
+	"ui.guard.fp_delivery_submitted": {
+		"role": "Delivery status line: the last agent report was committed",
+		"tone": "plain, calm, factual; honest privacy copy, no pressure to share",
+		"width": "Wraps in a narrow Settings card.",
+		"note": "{day} is a UTC calendar day in the host's own format (for example 2026-12-15), verbatim; keep 'UTC' next to it.",
+		"placeholders": {
+			"day": "A UTC calendar day string, verbatim."
+		}
+	},
+	"ui.guard.fp_delivery_already": {
+		"role": "Delivery status line: a repeat of an already-committed report",
+		"tone": "plain, calm, factual; honest privacy copy, no pressure to share",
+		"width": "Wraps in a narrow Settings card.",
+		"note": "{day} is a UTC calendar day in the host's own format (for example 2026-12-15), verbatim; keep 'UTC' next to it.",
+		"placeholders": {
+			"day": "A UTC calendar day string, verbatim."
+		}
+	},
+	"ui.guard.fp_delivery_pending": {
+		"role": "Delivery status line: a report is being sent right now",
+		"tone": "plain, calm, factual; honest privacy copy, no pressure to share",
+		"width": "Wraps in a narrow Settings card.",
+		"note": "{day} is a UTC calendar day in the host's own format (for example 2026-12-15), verbatim; keep 'UTC' next to it.",
+		"placeholders": {
+			"day": "A UTC calendar day string, verbatim."
+		}
+	},
+	"ui.guard.fp_delivery_unknown": {
+		"role": "Delivery status line (alert): the outcome is unknown",
+		"tone": "plain, calm, factual; honest privacy copy, no pressure to share",
+		"width": "Wraps in a narrow Settings card.",
+		"note": "{day} is a UTC calendar day in the host's own format (for example 2026-12-15), verbatim; keep 'UTC' next to it. Do not say it was or was not sent.",
+		"placeholders": {
+			"day": "A UTC calendar day string, verbatim."
+		}
+	},
+	"ui.guard.fp_delivery_refused": {
+		"role": "Delivery status line: the report was not accepted",
+		"tone": "plain, calm, factual; honest privacy copy, no pressure to share",
+		"width": "Wraps in a narrow Settings card.",
+		"note": "{day} is a UTC calendar day in the host's own format (for example 2026-12-15), verbatim; keep 'UTC' next to it. Give no reason.",
+		"placeholders": {
+			"day": "A UTC calendar day string, verbatim."
+		}
+	},
+	"ui.guard.fp_delivery_expired": {
+		"role": "Delivery status line: the report was no longer current when it could be sent",
+		"tone": "plain, calm, factual; honest privacy copy, no pressure to share",
+		"width": "Wraps in a narrow Settings card.",
+		"note": "{day} is a UTC calendar day in the host's own format (for example 2026-12-15), verbatim; keep 'UTC' next to it.",
+		"placeholders": {
+			"day": "A UTC calendar day string, verbatim."
+		}
+	},
+	"ui.guard.fp_delivery_quota": {
+		"role": "Delivery status line: the organization's daily agent-report limit was reached",
+		"tone": "plain, calm, factual; honest privacy copy, no pressure to share",
+		"width": "Wraps in a narrow Settings card.",
+		"note": "{day} is a UTC calendar day in the host's own format (for example 2026-12-15), verbatim; keep 'UTC' next to it.",
+		"placeholders": {
+			"day": "A UTC calendar day string, verbatim."
+		}
+	},
+	"ui.guard.fp_delivery_failed": {
+		"role": "Delivery status line (alert): sending failed",
+		"tone": "plain, calm, factual; honest privacy copy, no pressure to share",
+		"width": "Wraps in a narrow Settings card.",
+		"note": "{day} is a UTC calendar day in the host's own format (for example 2026-12-15), verbatim; keep 'UTC' next to it.",
+		"placeholders": {
+			"day": "A UTC calendar day string, verbatim."
+		}
+	},
+	"ui.guard.fp_accepted_announced": {
+		"role": "Screen-reader announcement after the host confirms the member turned agent reports on",
+		"tone": "plain, calm, factual; honest privacy copy, no pressure to share",
+		"width": "Wraps in a narrow Settings card.",
+		"note": "Spoken once in a polite live region.",
+		"placeholders": {}
+	},
+	"ui.guard.fp_accept_failed": {
+		"role": "Alert after the choice could not be confirmed by the host",
+		"tone": "plain, calm, factual; honest privacy copy, no pressure to share",
+		"width": "Wraps in a narrow Settings card.",
+		"note": "Fail-closed wording: the choice may or may not have been saved. Never say it was saved and never say it was not.",
+		"placeholders": {}
+	},
+	"ui.guard.fp_withdraw_button": {
+		"role": "Separate button that withdraws the agent-report choice",
+		"tone": "plain, calm, factual; honest privacy copy, no pressure to share",
+		"width": "Button label, one line.",
+		"note": "Independent of Pause and Stop sharing. Safe direction; acts immediately without a confirmation dialog.",
+		"placeholders": {}
+	},
+	"ui.guard.fp_withdrawn_announced": {
+		"role": "Screen-reader announcement after the host confirms agent reports are off",
+		"tone": "plain, calm, factual; honest privacy copy, no pressure to share",
+		"width": "Wraps in a narrow Settings card.",
+		"note": "Spoken once in a polite live region.",
+		"placeholders": {}
+	},
+	"ui.guard.fp_withdraw_pending_announced": {
+		"role": "Screen-reader announcement when the host accepted the withdrawal but has not finished it",
+		"tone": "plain, calm, factual; honest privacy copy, no pressure to share",
+		"width": "Wraps in a narrow Settings card.",
+		"note": "Spoken once in a polite live region.",
+		"placeholders": {}
+	},
+	"ui.guard.fp_withdraw_failed": {
+		"role": "Alert after a withdrawal could not be confirmed",
+		"tone": "plain, calm, factual; honest privacy copy, no pressure to share",
+		"width": "Wraps in a narrow Settings card.",
+		"note": "Do not claim reports are off.",
+		"placeholders": {}
+	},
+	"ui.guard.fp_limits_conditional": {
+		"role": "Limitation sentence beside privacy, Pause, Stop and Finish controls while agent reports are off or their state is unknown",
+		"tone": "plain, calm, factual; honest privacy copy, no pressure to share",
+		"width": "Wraps in a narrow Settings card or dialog.",
+		"note": "Same facts as ui.guard.fp_limits but conditional on the member allowing agent reports. Keep the two aligned.",
 		"placeholders": {}
 	}
 }

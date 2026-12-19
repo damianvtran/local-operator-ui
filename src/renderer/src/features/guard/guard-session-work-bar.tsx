@@ -40,6 +40,7 @@ import {
 	DropdownMenuSubContent,
 	DropdownMenuSubTrigger,
 } from "@shared/components/ui";
+import { useObservedRadientAuthority } from "@shared/hooks/radient-account-authority";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
@@ -57,6 +58,7 @@ import {
 import {
 	type EligibleWorkOrg,
 	type GuardSessionScope,
+	type GuardWorkFalsePositiveLimitsMode,
 	eligibleWorkOrgs,
 	isGuardSessionReadOnly,
 } from "../../../../shared/guard-work-scope";
@@ -66,11 +68,13 @@ import {
 	useGuardRoutes,
 	useGuardSessionScope,
 	useGuardStatus,
+	useGuardWorkFalsePositiveLimitsMode,
 	useGuardWorkScopes,
 	useMarkGuardSessionPrivate,
 } from "./guard-hooks";
 import { ORG_MARK, plainOrgText } from "./guard-org-mark";
 import { OrgText } from "./guard-org-text";
+import { GuardFalsePositiveLimits } from "./guard-work-false-positive-section";
 
 export type GuardSessionWorkBarProps = {
 	/** Current session work-scope status, or `null` for a fresh/unbound draft. */
@@ -86,6 +90,13 @@ export type GuardSessionWorkBarProps = {
 	initialKeepPrivateOpen?: boolean;
 	/** Single polite live-region announcement text. */
 	announcement?: string;
+	/**
+	 * Limitation copy mode for agent-reported mistaken blocks on this session's org:
+	 * `"active"` when reports may leave before Finish (`active` / `withdrawal_pending`),
+	 * `"conditional"` when the feature is advertised in any other or unknown state,
+	 * and `"none"` (default) when the feature is absent (no extra limitation line).
+	 */
+	falsePositiveLimits?: GuardWorkFalsePositiveLimitsMode;
 	onMarkPrivate: () => void;
 	onFinish: () => void;
 	onContinueInNewSession: () => void;
@@ -132,6 +143,7 @@ export const GuardSessionWorkBar: FC<GuardSessionWorkBarProps> = ({
 	actionFailed = false,
 	initialKeepPrivateOpen = false,
 	announcement = "",
+	falsePositiveLimits = "none",
 	onMarkPrivate,
 	onFinish,
 	onContinueInNewSession,
@@ -229,6 +241,10 @@ export const GuardSessionWorkBar: FC<GuardSessionWorkBarProps> = ({
 							? t("ui.guard.session_keep_private_post_finish_hint")
 							: t("ui.guard.session_keep_private_hint")}
 					</DialogDescription>
+					<GuardFalsePositiveLimits
+						mode={falsePositiveLimits}
+						testId="guard-session-keep-private-fp-limits"
+					/>
 				</DialogHeader>
 				<DialogFooter className="shrink-0">
 					<Button
@@ -364,6 +380,12 @@ export const GuardSessionWorkBar: FC<GuardSessionWorkBarProps> = ({
 						</Button>
 					</div>
 				</div>
+
+				{/* Finish is NOT the first moment anything can leave while agent reports are on. */}
+				<GuardFalsePositiveLimits
+					mode={falsePositiveLimits}
+					testId="guard-session-fp-limits"
+				/>
 
 				{actionFailed ? (
 					<Alert
@@ -567,6 +589,7 @@ export type GuardSessionWorkControlResult = {
 
 export function useGuardSessionWorkControl({
 	sessionId,
+	accountId,
 	isFreshSession,
 	isTemporary,
 	onCreateWorkSession,
@@ -574,6 +597,7 @@ export function useGuardSessionWorkControl({
 	onContinueInNewSession,
 }: {
 	sessionId?: string;
+	accountId?: string;
 	isFreshSession: boolean;
 	isTemporary: boolean;
 	/** Called when binding from a draft without an existing `sessionId`. */
@@ -585,6 +609,8 @@ export function useGuardSessionWorkControl({
 }): GuardSessionWorkControlResult {
 	const routes = useGuardRoutes();
 	const status = useGuardStatus({ poll: false });
+	const observedAccountId = useObservedRadientAuthority().accountId;
+	const effectiveAccountId = accountId || observedAccountId;
 	const hasOrgs = routes && status.data?.mode === "orgs";
 	const canAnswer = status.data?.can_answer === true;
 	const orgs = status.data?.orgs ?? [];
@@ -595,6 +621,15 @@ export function useGuardSessionWorkControl({
 	const sessionScope = useGuardSessionScope(sessionId, {
 		enabled: hasOrgs && !isTemporary,
 	});
+
+	// Read only for a bound session: a fresh draft has no org yet and asks nothing.
+	const falsePositiveLimits = useGuardWorkFalsePositiveLimitsMode(
+		sessionScope.data?.tenant_id,
+		{
+			enabled: hasOrgs && !isTemporary && Boolean(sessionScope.data?.bound),
+			accountId: effectiveAccountId,
+		},
+	);
 
 	const bindMutation = useBindGuardSession();
 	const privateMutation = useMarkGuardSessionPrivate();
@@ -763,6 +798,7 @@ export function useGuardSessionWorkControl({
 				finishing={finishMutation.isPending}
 				actionFailed={actionFailed}
 				announcement={announcement}
+				falsePositiveLimits={falsePositiveLimits}
 				onMarkPrivate={handleMarkPrivate}
 				onFinish={handleFinish}
 				onContinueInNewSession={onContinueInNewSession}

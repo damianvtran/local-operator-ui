@@ -2191,6 +2191,34 @@ test("a second admitted window passes the gate, and only on its own document", a
 		1,
 		"neither refusal reached the transport, so nothing was answered behind the gate",
 	);
+
+	// A real admitted mini window can send chat requests above, but never read
+	// receipts, obtain offers, or change this purpose on behalf of Settings.
+	for (const action of ["get", "offer", "accept", "withdraw"]) {
+		const request = {
+			op: `guard.workFalsePositive.${action}`,
+			tenantId: "ten_acme",
+			...(action === "accept"
+				? {
+						offerId: "a".repeat(32),
+						disclosureDigest: `sha256:${"b".repeat(64)}`,
+					}
+				: {}),
+		};
+		const before = calls.length;
+		for (const event of [
+			{ sender: miniContents, senderFrame: miniFrame },
+			{ sender: mainContents, senderFrame: { url: mainFrame.url } },
+		]) {
+			assert.throws(
+				() => invoke(event, request),
+				/This window cannot use desktop controls/,
+			);
+		}
+		assert.equal(calls.length, before);
+		await invoke({ sender: mainContents, senderFrame: mainFrame }, request);
+		assert.deepEqual(calls.slice(before), [request]);
+	}
 });
 
 test("chat dictation probes and uploads on the paired plane; prompts carry only receipt IDs", async () => {
@@ -5100,4 +5128,28 @@ test("bedrock connect and check wait longer than the daemon's bounded worst case
 	}
 	// The context read and the SSO start answer without waiting on AWS.
 	assert.equal(desktopRequestDeadlineMs("auth.bedrock.context"), 20000);
+});
+
+test("guard false-positive remote writes use the 90 s write budget while local get keeps 20 s read-only", () => {
+	assert.equal(desktopRequestDeadlineMs("guard.workFalsePositive.get"), 20000);
+	const readDetail = desktopRequestDeadlineDetail(
+		"guard.workFalsePositive.get",
+		20000,
+	);
+	assert.equal(readDetail.code, DESKTOP_DEADLINE_EXCEEDED_CODE);
+	assert.match(readDetail.message, /20 seconds/);
+	assert.match(readDetail.message, /Nothing was read/);
+
+	for (const op of [
+		"guard.workFalsePositive.offer",
+		"guard.workFalsePositive.accept",
+		"guard.workFalsePositive.withdraw",
+	]) {
+		assert.equal(desktopRequestDeadlineMs(op), 90000, op);
+		const detail = desktopRequestDeadlineDetail(op, 90000);
+		assert.equal(detail.code, DESKTOP_DEADLINE_EXCEEDED_CODE, op);
+		assert.match(detail.message, /90 seconds/, op);
+		assert.match(detail.message, /may or may not have reached the server/, op);
+		assert.doesNotMatch(detail.message, /Nothing was read/, op);
+	}
 });

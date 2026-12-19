@@ -435,6 +435,14 @@ const guardTeamId = z
 	.refine((value) => value !== "." && value !== ".." && !value.includes(".."));
 /** Closed report-kind enum for deliberate Guard reports (zero free text). */
 const guardReportKind = z.enum(GUARD_REPORT_KINDS);
+/**
+ * Host-issued offer id and disclosure digest, echoed by `accept` and never computed
+ * here. The grammars mirror core `server/models/desktop_guard.py` (32 hex; `sha256:`
+ * + 64 hex): a value off-grammar is refused HERE by name rather than by the daemon's
+ * generic 422, and nothing else (a sentence, a control character) can ride the body.
+ */
+const guardOfferId = z.string().regex(/^[a-f0-9]{32}$/);
+const guardDisclosureDigest = z.string().regex(/^sha256:[a-f0-9]{64}$/);
 /** Core's pairing id/nonce grammar (`network/pairing_attest.py` `_ID`). */
 export const MESH_PAIRING_ID = /^[A-Za-z0-9_.:-]{1,128}$/;
 /**
@@ -6253,9 +6261,12 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 	 * RADIENT GUARD (`features.guard`, core `server/routes/desktop_guard.py`, design
 	 * `docs/design/guard-desktop-routes.md`). Reads and the two SAFE-DIRECTION writes
 	 * the terminal's /guard screen also has: stop sharing, and lift a sticky answer.
-	 * THERE IS NO GRANT OP HERE, deliberately: a grant is answered only by the typed
-	 * `guard_consent` approval card (`approvals.approveOperation`), so nothing in this
-	 * family can carry a scope, a digest or a signature. `tenant` is an org id the
+	 * THERE IS NO SCOPE-GRANT OP HERE, deliberately: a Guard scope grant is answered
+	 * only by the typed `guard_consent` approval card (`approvals.approveOperation`), so
+	 * nothing in this family can carry a scope or a signature. The ONE exception is the
+	 * purpose-limited `guard.workFalsePositive.accept` below (agents reporting mistaken
+	 * blocks): it grants that single purpose and nothing else, and it is the member's
+	 * one gesture for it. `tenant` is an org id the
 	 * backend gave this app; it is pattern-bounded and `encodeURIComponent`ed into
 	 * the path, never composed into a fragment.
 	 */
@@ -6293,6 +6304,41 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			op: z.literal("guard.reports.send"),
 			tenantId: guardTenant,
 			kind: guardReportKind,
+		})
+		.strict(),
+	/*
+	 * RADIENT GUARD "AGENT-REPORTED MISTAKEN BLOCKS" (`features.guard_work_false_positive`
+	 * >= 1, desktop-only). `get` reads the host's state; `offer` asks the host for a FRESH
+	 * offer on every open (an offer id is never reused across opens); `accept` is the
+	 * member's single affirmative gesture and echoes the offer's id and digest exactly as
+	 * served (opaque, never computed here); `withdraw` is the independent safe-direction
+	 * undo. THERE IS NO SEND OP: the host's agent tool is the only sender, and a client
+	 * that could post an incident would be a second, ungated writer for this purpose.
+	 */
+	z
+		.object({
+			op: z.literal("guard.workFalsePositive.get"),
+			tenantId: guardTenant,
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("guard.workFalsePositive.offer"),
+			tenantId: guardTenant,
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("guard.workFalsePositive.accept"),
+			tenantId: guardTenant,
+			offerId: guardOfferId,
+			disclosureDigest: guardDisclosureDigest,
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("guard.workFalsePositive.withdraw"),
+			tenantId: guardTenant,
 		})
 		.strict(),
 	z.object({ op: z.literal("guard.sessions.get"), sessionId }).strict(),
@@ -9332,6 +9378,15 @@ const LONG_CONTROL_OPS: ReadonlySet<string> = new Set([
 	// (which may invoke a local LLM classifier), so it needs the long budget.
 	// Deliberately NOT in READ_ONLY_OPS: it mutates session state.
 	"guard.sessions.finish",
+	// Network-reaching Guard false-positive consent ops talk to Radient's
+	// remote API (offer, accept, withdraw) and can exceed the 20 s local
+	// control budget under network latency or retries. Deliberately NOT in
+	// READ_ONLY_OPS: each is a POST whose timeout must keep the write
+	// uncertainty sentence rather than claiming nothing changed.
+	// `guard.workFalsePositive.get` stays local-only on the 20 s read budget.
+	"guard.workFalsePositive.offer",
+	"guard.workFalsePositive.accept",
+	"guard.workFalsePositive.withdraw",
 ]);
 
 /*
@@ -9708,6 +9763,7 @@ const READ_ONLY_OPS: ReadonlySet<string> = new Set([
 	"guard.status",
 	"guard.nonTeamCard",
 	"guard.workScope.get",
+	"guard.workFalsePositive.get",
 	"guard.sessions.get",
 	"profileProposals.list",
 	"profileProposals.get",
@@ -11921,6 +11977,35 @@ export function desktopEndpoint(request: DesktopRequest): {
 					tenant_id: request.tenantId,
 					kind: request.kind,
 				},
+			};
+		case "guard.workFalsePositive.get":
+			return {
+				path: `/v1/desktop/guard/work-false-positive?tenant_id=${encodeURIComponent(request.tenantId)}`,
+				method: "GET",
+			};
+		case "guard.workFalsePositive.offer":
+			return {
+				path: "/v1/desktop/guard/work-false-positive/offer",
+				method: "POST",
+				body: { tenant_id: request.tenantId },
+			};
+		case "guard.workFalsePositive.accept":
+			return {
+				path: "/v1/desktop/guard/work-false-positive/accept",
+				method: "POST",
+				// The offer's own values, unchanged: the host binds the grant to exactly
+				// the disclosure it served and refuses a stale or altered pair.
+				body: {
+					tenant_id: request.tenantId,
+					offer_id: request.offerId,
+					disclosure_digest: request.disclosureDigest,
+				},
+			};
+		case "guard.workFalsePositive.withdraw":
+			return {
+				path: "/v1/desktop/guard/work-false-positive/withdraw",
+				method: "POST",
+				body: { tenant_id: request.tenantId },
 			};
 		case "guard.sessions.get":
 			return {
