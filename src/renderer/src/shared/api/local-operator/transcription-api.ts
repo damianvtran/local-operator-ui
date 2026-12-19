@@ -9,8 +9,16 @@ import {
 } from "./transcription-failure";
 import type {
 	CRUDResponse,
+	CompleteTranscriptionSessionParams,
 	CreateTranscriptionParams,
+	CreateTranscriptionSessionParams,
 	RadientTranscriptionResponseData,
+	TranscriptionSessionCancelData,
+	TranscriptionSessionChunkData,
+	TranscriptionSessionCompleteData,
+	TranscriptionSessionCreateData,
+	TranscriptionSessionStatusData,
+	UploadTranscriptionSessionChunkParams,
 } from "./types";
 
 /**
@@ -282,5 +290,178 @@ export const TranscriptionApi = {
 				signal?.throwIfAborted();
 			}
 		}
+	},
+
+	/**
+	 * Create a long-form chunked transcription session (`POST /v1/stt/sessions`).
+	 *
+	 * Preserves HTTP status codes (`501` dark-flag rollout, `404` older daemon,
+	 * `402`/`409`/`429`/`503`) and structured `refusalCode` (such as
+	 * `transcription_sessions_disabled`) on `TranscriptionRequestError` so
+	 * callers can fall back to single-shot dictation with zero audio loss.
+	 */
+	async createTranscriptionSession(
+		_baseUrl: string,
+		params: CreateTranscriptionSessionParams = {},
+	): Promise<CRUDResponse<TranscriptionSessionCreateData>> {
+		const request: CreateTranscriptionSessionParams = {};
+		if (params.provider !== undefined) request.provider = params.provider;
+		if (params.model !== undefined) request.model = params.model;
+		if (params.language !== undefined) request.language = params.language;
+		if (params.vad_mode !== undefined) request.vad_mode = params.vad_mode;
+		if (params.cleanup !== undefined) request.cleanup = params.cleanup;
+		if (params.remove_disfluencies !== undefined)
+			request.remove_disfluencies = params.remove_disfluencies;
+		if (params.include_audio_events !== undefined)
+			request.include_audio_events = params.include_audio_events;
+		if (params.idempotency_key !== undefined)
+			request.idempotency_key = params.idempotency_key;
+		if (params.session_id !== undefined) request.session_id = params.session_id;
+
+		const result = await desktopMedia(
+			{
+				op: "stt.session.create",
+				...(Object.keys(request).length > 0 ? { request } : {}),
+			},
+			null,
+		);
+		if (result.kind !== "json") {
+			const failure = mediaError(result);
+			throw new TranscriptionRequestError(
+				result.status,
+				failure.message,
+				failure instanceof UserFacingError ? failure.code : undefined,
+				result.kind === "error" ? result.refusal?.code : undefined,
+			);
+		}
+		return result.body as CRUDResponse<TranscriptionSessionCreateData>;
+	},
+
+	/**
+	 * Upload one complete container audio chunk (`POST /v1/stt/sessions/:id/chunks`).
+	 */
+	async uploadTranscriptionSessionChunk(
+		_baseUrl: string,
+		params: UploadTranscriptionSessionChunkParams,
+	): Promise<CRUDResponse<TranscriptionSessionChunkData>> {
+		const bytes = new Uint8Array(await params.file.arrayBuffer());
+		const result = await desktopMedia(
+			{
+				op: "stt.session.chunk",
+				sessionId: params.sessionId,
+				fileName: params.file.name || `chunk-${params.chunkIndex}.webm`,
+				mimeType: params.file.type || "audio/webm",
+				chunkIndex: params.chunkIndex,
+				idempotencyKey: params.idempotencyKey,
+				...(params.chatSessionId
+					? { chatSessionId: params.chatSessionId }
+					: {}),
+			},
+			bytes,
+		);
+		if (result.kind !== "json") {
+			const failure = mediaError(result);
+			throw new TranscriptionRequestError(
+				result.status,
+				failure.message,
+				failure instanceof UserFacingError ? failure.code : undefined,
+				result.kind === "error" ? result.refusal?.code : undefined,
+			);
+		}
+		return result.body as CRUDResponse<TranscriptionSessionChunkData>;
+	},
+
+	/**
+	 * Complete a chunked transcription session and drain any trailing audio (`POST .../complete`).
+	 */
+	async completeTranscriptionSession(
+		_baseUrl: string,
+		params: CompleteTranscriptionSessionParams,
+	): Promise<CRUDResponse<TranscriptionSessionCompleteData>> {
+		const result = await desktopMedia(
+			{
+				op: "stt.session.complete",
+				sessionId: params.sessionId,
+				...(params.chatSessionId
+					? { chatSessionId: params.chatSessionId }
+					: {}),
+			},
+			null,
+		);
+		if (result.kind !== "json") {
+			const failure = mediaError(result);
+			throw new TranscriptionRequestError(
+				result.status,
+				failure.message,
+				failure instanceof UserFacingError ? failure.code : undefined,
+				result.kind === "error" ? result.refusal?.code : undefined,
+			);
+		}
+		return result.body as CRUDResponse<TranscriptionSessionCompleteData>;
+	},
+
+	/**
+	 * Retrieve the current state of a chunked transcription session (`GET /v1/stt/sessions/:id`).
+	 */
+	async getTranscriptionSession(
+		_baseUrl: string,
+		sessionId: string,
+	): Promise<CRUDResponse<TranscriptionSessionStatusData>> {
+		const result = await desktopMedia(
+			{
+				op: "stt.session.get",
+				sessionId,
+			},
+			null,
+		);
+		if (result.kind !== "json") {
+			const failure = mediaError(result);
+			throw new TranscriptionRequestError(
+				result.status,
+				failure.message,
+				failure instanceof UserFacingError ? failure.code : undefined,
+				result.kind === "error" ? result.refusal?.code : undefined,
+			);
+		}
+		return result.body as CRUDResponse<TranscriptionSessionStatusData>;
+	},
+
+	/**
+	 * Cancel a chunked transcription session and release server-side buffers (`DELETE /v1/stt/sessions/:id`).
+	 */
+	async cancelTranscriptionSession(
+		_baseUrl: string,
+		sessionId: string,
+	): Promise<CRUDResponse<TranscriptionSessionCancelData | null>> {
+		const result = await desktopMedia(
+			{
+				op: "stt.session.cancel",
+				sessionId,
+			},
+			null,
+		);
+		if (result.kind === "error") {
+			const failure = mediaError(result);
+			throw new TranscriptionRequestError(
+				result.status,
+				failure.message,
+				failure instanceof UserFacingError ? failure.code : undefined,
+				result.refusal?.code,
+			);
+		}
+		if (result.status === 204 || result.kind !== "json") {
+			return {
+				status: result.status,
+				message: "",
+				result: null,
+			};
+		}
+		return (
+			(result.body as CRUDResponse<TranscriptionSessionCancelData | null>) ?? {
+				status: result.status,
+				message: "",
+				result: null,
+			}
+		);
 	},
 };

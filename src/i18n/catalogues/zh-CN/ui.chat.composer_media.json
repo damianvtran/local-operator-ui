@@ -1,5 +1,7 @@
 {
 	"ui.chat.composer_media.recording": "录音中",
+	"ui.chat.composer_media.paused": "已暂停",
+	"ui.chat.composer_media.silence_skipped": "已跳过{duration}静默",
 	"ui.chat.composer_media.confirms": "插入",
 	"ui.chat.composer_media.cancels": "取消",
 	"ui.chat.composer_media.sends_now": "立即发送",

@@ -96,6 +96,7 @@ import {
 	type SendRecordingPhase,
 	dictatedSendCheck,
 	dictatedWouldAnswerGate,
+	pauseSlotRole,
 	sendRecordingNext,
 	slotARole,
 	slotBRole,
@@ -152,11 +153,19 @@ import {
 	desktopResult,
 } from "@shared/api/local-operator/desktop-api";
 import { TranscriptionApi } from "@shared/api/local-operator/transcription-api";
-import { retakeOfferFor } from "@shared/api/local-operator/transcription-failure";
-import type { AgentDetails } from "@shared/api/local-operator/types";
+import {
+	emptyTranscriptionMessage,
+	retakeOfferFor,
+	transcriptionFailureMessage,
+} from "@shared/api/local-operator/transcription-failure";
+import type {
+	AgentDetails,
+	RadientTranscriptionResponseData,
+} from "@shared/api/local-operator/types";
 import { ErrorBoundary } from "@shared/components/common/error-boundary";
 import { Spinner } from "@shared/components/common/spinner";
 import { DictationTakeRow } from "@shared/components/composer/dictation-take-row";
+import { LongTranscriptCard } from "@shared/components/composer/long-transcript-card";
 import { desktopHistoryKeepsFocus } from "@shared/components/navigation/desktop-navigation-focus";
 import { Button, Tooltip } from "@shared/components/ui";
 import { apiConfig } from "@shared/config/api-config";
@@ -184,6 +193,12 @@ import {
 import { type WithoutParams, isolateLtr, t, translateRaw } from "@shared/i18n";
 import { ShortcutText } from "@shared/i18n/shortcut-text";
 import { useI18nLocale } from "@shared/i18n/use-locale";
+import {
+	LongDictationController,
+	type LongDictationFinishResult,
+	createDesktopLongDictationTransport,
+	shouldCollapseLongTranscript,
+} from "@shared/lib/long-dictation";
 import {
 	type RadientSpeechBlock,
 	speechUnavailableReason,
@@ -229,6 +244,8 @@ import {
 	Check,
 	CircleAlert,
 	Mic,
+	Pause,
+	Play,
 	Plus,
 	Square,
 	X,
@@ -238,6 +255,7 @@ import {
 	memo,
 	useCallback,
 	useEffect,
+	useId,
 	useImperativeHandle,
 	useLayoutEffect,
 	useMemo,
@@ -2375,6 +2393,37 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			onCredentialsStoredRef.current = onCredentialsStored;
 		});
 		const [isRecording, setIsRecording] = useState(false);
+		const [isPaused, setIsPaused] = useState(false);
+		const [dictationElapsedSeconds, setDictationElapsedSeconds] = useState(0);
+		const [dictationSilenceSkippedSecs, setDictationSilenceSkippedSecs] =
+			useState(0);
+		const composerTextareaId = useId();
+		const storeHasDictatedDraft = useConversationInputStore(
+			useCallback(
+				(state) =>
+					conversationId
+						? Boolean(
+								state.inputByConversation[conversationId]?.hasDictatedDraft,
+							)
+						: false,
+				[conversationId],
+			),
+		);
+		const [localHasDictatedDraft, setLocalHasDictatedDraft] = useState(false);
+		const hasDictatedDraft = conversationId
+			? storeHasDictatedDraft
+			: localHasDictatedDraft;
+		const markDictatedDraft = useCallback((destination?: string) => {
+			if (destination) {
+				useConversationInputStore
+					.getState()
+					.setHasDictatedDraft(destination, true);
+			} else {
+				setLocalHasDictatedDraft(true);
+			}
+		}, []);
+		const [longTranscriptCollapsed, setLongTranscriptCollapsed] =
+			useState(true);
 		/*
 		 * THE ACKNOWLEDGMENT THE PRESS GETS BEFORE THE RECORDER EXISTS (operator
 		 * feedback via Aida, 2026-10-01: the mic "sometimes lags on click").
@@ -2442,6 +2491,16 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 */
 		const dictatedSendRef = useRef<{
 			draftAtPress: string;
+			/** Expected live draft as post-press chunked segments append without user edits. */
+			expectedDraft: string;
+			/** Cumulative transcript text emitted after "Send recording" was pressed. */
+			postPressTranscript: string;
+			/** Post-press chunks buffered while away so `deliverAway` writes + checks atomically. */
+			awayTranscript: string;
+			/** Latched true if the user manually edited the draft while chunks were in flight. */
+			draftEdited: boolean;
+			/** True when the box held non-dictated typed text before "Send recording" was pressed. */
+			hadTypedDraftAtPress: boolean;
 			transcript: string | null;
 			/**
 			 * The conversation-wide record this press armed (`dictated-send.ts`), or
@@ -2564,6 +2623,11 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			return () => window.clearTimeout(timer);
 		}, [refusedPresses]);
 		const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+		const recordingStreamRef = useRef<MediaStream | null>(null);
+		const longDictationRef = useRef<LongDictationController | null>(null);
+		const finishingLongDictationRef = useRef<LongDictationController | null>(
+			null,
+		);
 		const audioChunksRef = useRef<Blob[]>([]);
 		const [platform, setPlatform] = useState("");
 		/*
@@ -8253,8 +8317,15 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				tail.value !== newMessage
 			)
 				return;
-			field.setSelectionRange(field.value.length, field.value.length);
-			field.scrollTop = field.scrollHeight;
+			if (tail.scrollToTail) {
+				field.setSelectionRange(field.value.length, field.value.length);
+				field.scrollTop = field.scrollHeight;
+			} else if (tail.restoreSelection) {
+				const start = Math.min(tail.restoreSelection.start, field.value.length);
+				const end = Math.min(tail.restoreSelection.end, field.value.length);
+				field.setSelectionRange(start, end);
+				field.scrollTop = tail.restoreSelection.scrollTop;
+			}
 		}, [conversationId, newMessage, textareaRef, transcriptTail]);
 		useEffect(
 			() =>
@@ -8439,7 +8510,11 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		const replyTakes = useRef(
 			new WeakMap<Blob, NonNullable<typeof inlineTarget>>(),
 		);
-		type RecordingAttempt = { startedAt: number | null; seconds?: number };
+		type RecordingAttempt = {
+			startedAt: number | null;
+			seconds?: number;
+			target?: typeof inlineTarget;
+		};
 		const recordingAttemptRef = useRef<RecordingAttempt | null>(null);
 		/**
 		 * The minimum take, in milliseconds: below it the capture is the tail of a
@@ -8485,12 +8560,61 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		useEffect(() => {
 			onDictationStateChangeRef.current?.(isRecording);
 		}, [isRecording]);
+		useEffect(() => {
+			if (!isRecording || isPaused) return;
+			let lastSeconds = Math.floor(
+				(longDictationRef.current?.getElapsedMs() ?? 0) / 1000,
+			);
+			setDictationElapsedSeconds(lastSeconds);
+			const timer = window.setInterval(() => {
+				const next = Math.floor(
+					(longDictationRef.current?.getElapsedMs() ?? 0) / 1000,
+				);
+				if (next !== lastSeconds) {
+					lastSeconds = next;
+					setDictationElapsedSeconds(next);
+				}
+			}, 250);
+			return () => window.clearInterval(timer);
+		}, [isRecording, isPaused]);
+		useEffect(() => {
+			if (newMessage.length === 0) {
+				setLocalHasDictatedDraft(false);
+				setLongTranscriptCollapsed(true);
+				if (!isRecording) {
+					setDictationSilenceSkippedSecs(0);
+				}
+			} else if (!shouldCollapseLongTranscript(newMessage, hasDictatedDraft)) {
+				setLongTranscriptCollapsed(true);
+			}
+		}, [newMessage, hasDictatedDraft, isRecording]);
+		const prevDictationConversationIdRef = useRef(conversationId);
+		useEffect(() => {
+			if (prevDictationConversationIdRef.current === conversationId) return;
+			prevDictationConversationIdRef.current = conversationId;
+			setLocalHasDictatedDraft(false);
+			setLongTranscriptCollapsed(true);
+			if (!isRecording) {
+				setDictationSilenceSkippedSecs(0);
+			}
+		}, [conversationId, isRecording]);
+
+		const completeLongTakeRef = useRef<
+			(
+				controller: LongDictationController,
+				outcome: LongDictationFinishResult,
+				target: typeof inlineTarget,
+			) => void
+		>(() => {});
+		const failLongTakeRef = useRef<
+			(controller: LongDictationController, error: unknown) => void
+		>(() => {});
 
 		/**
 		 * Stop the take the current attempt owns, keeping it only when it is long
 		 * enough to hold words and was not aborted. The discard arm reuses the
-		 * cancel path's own cleanup (tracks stopped, no blob), so a discarded take
-		 * never reaches the transcription request.
+		 * cancel path's own cleanup (tracks stopped, session cancelled, no blob),
+		 * so a discarded take never reaches the transcription request.
 		 */
 		const settleRecordingAttempt = useCallback(
 			(reason: "release" | "abort") => {
@@ -8501,12 +8625,37 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				 * the acknowledgment must not outlive the attempt it belongs to.
 				 */
 				setIsPreparing(false);
+				const controller = longDictationRef.current;
+				const finishingController = finishingLongDictationRef.current;
 				const recorder = mediaRecorderRef.current;
-				if (!recorder) return;
+				if (!controller && !finishingController && !recorder) return;
+				if (!controller && finishingController) {
+					if (reason === "abort") {
+						finishingLongDictationRef.current = null;
+						recordingStreamRef.current = null;
+						setIsRecording(false);
+						setIsPaused(false);
+						setFinishingTake(false);
+						setIsTranscribingOwn(false);
+						setDictationElapsedSeconds(0);
+						setDictationSilenceSkippedSecs(0);
+						setAudioBlob(null);
+						audioChunksRef.current = [];
+						const discarded = dictatedSendRef.current?.intentId;
+						dictatedSendRef.current = null;
+						if (discarded) dictatedSends.end(discarded);
+						setSendRecordingPhase((phase) =>
+							sendRecordingNext(phase, { type: "discarded" }),
+						);
+						void finishingController.discard();
+					}
+					return;
+				}
 				const attempt = recordingAttemptRef.current;
 				const startedAt = attempt?.startedAt ?? null;
-				const elapsed =
-					startedAt === null
+				const elapsed = controller
+					? controller.getElapsedMs()
+					: startedAt === null
 						? Number.POSITIVE_INFINITY
 						: performance.now() - startedAt;
 				// Stop time, not the later blob callback or upload completion. This
@@ -8523,8 +8672,57 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				 * listener. There is nothing left to stop or discard, so only the state
 				 * flag is settled.
 				 */
-				if (recorder.state === "inactive") {
+				if (controller) {
+					const controllerState = controller.getState();
+					if (controllerState !== "recording" && controllerState !== "paused") {
+						setIsRecording(false);
+						setIsPaused(false);
+						return;
+					}
+					const tooShort =
+						elapsed < MIN_DICTATION_CLIP_MS &&
+						controller.getStats().chunksUploaded === 0 &&
+						controllerState !== "paused";
+					longDictationRef.current = null;
+					recordingStreamRef.current = null;
 					setIsRecording(false);
+					setIsPaused(false);
+					if (reason === "abort" || tooShort) {
+						setDictationElapsedSeconds(0);
+						setDictationSilenceSkippedSecs(0);
+						setAudioBlob(null);
+						audioChunksRef.current = [];
+						const discarded = dictatedSendRef.current?.intentId;
+						dictatedSendRef.current = null;
+						if (discarded) dictatedSends.end(discarded);
+						setSendRecordingPhase((phase) =>
+							sendRecordingNext(phase, { type: "discarded" }),
+						);
+						void controller.discard();
+						return;
+					}
+					finishingLongDictationRef.current = controller;
+					setFinishingTake(true);
+					// Mark transcribing immediately even when `mode === "pending"` (e.g.
+					// Confirm during pre-rotation session open) so the composer never
+					// flashes idle before `/complete` or single-shot handoff settles.
+					setIsTranscribingOwn(true);
+					const armed = dictatedSendRef.current?.intentId;
+					if (armed) dictatedSends.markTranscribing(armed);
+					const targetAtFinish = attempt?.target ?? null;
+					void controller
+						.finish()
+						.then((outcome) => {
+							completeLongTakeRef.current(controller, outcome, targetAtFinish);
+						})
+						.catch((error) => {
+							failLongTakeRef.current(controller, error);
+						});
+					return;
+				}
+				if (!recorder || recorder.state === "inactive") {
+					setIsRecording(false);
+					setIsPaused(false);
 					return;
 				}
 				if (reason === "release" && elapsed >= MIN_DICTATION_CLIP_MS)
@@ -8555,6 +8753,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				}
 				recorder.stop();
 				setIsRecording(false);
+				setIsPaused(false);
 			},
 			[],
 		);
@@ -8584,6 +8783,21 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				 * reads, so it is cleared before any settle can run.
 				 */
 				recordingAttemptRef.current = null;
+				const activeController = longDictationRef.current;
+				if (
+					activeController &&
+					(activeController.getState() === "recording" ||
+						activeController.getState() === "paused")
+				) {
+					settleRecordingAttempt("abort");
+					return;
+				}
+				const finishingController = finishingLongDictationRef.current;
+				if (finishingController && !dictatedSendRef.current?.intentId) {
+					finishingLongDictationRef.current = null;
+					void finishingController.discard();
+					return;
+				}
 				/*
 				 * NOT A LIVENESS READING (agent review round 1, minor): nothing nulls
 				 * `mediaRecorderRef` when a take settles, so from the first recording
@@ -8654,6 +8868,13 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			previousTarget.current = inlineTarget;
 			if (!previous || previous === inlineTarget) return;
 			handleStopRecording("abort");
+			const finishingController = finishingLongDictationRef.current;
+			if (finishingController) {
+				finishingLongDictationRef.current = null;
+				setFinishingTake(false);
+				setIsTranscribingOwn(false);
+				void finishingController.discard();
+			}
 			transcriptionAbortRef.current?.abort();
 			setAudioBlob(null);
 			setDictationFailure(null);
@@ -8704,7 +8925,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				 * until the recorder is actually running - the mark a
 				 * release-before-start is read against below.
 				 */
-				const attempt: RecordingAttempt = { startedAt: null };
+				const attempt: RecordingAttempt = { startedAt: null, target };
 				recordingAttemptRef.current = attempt;
 				/*
 				 * THE PRESS'S OWN FRAME. This must stay before the first `await`: the
@@ -8733,58 +8954,184 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 						return;
 					}
 					granted = stream;
-					mediaRecorderRef.current = new MediaRecorder(stream);
+					recordingStreamRef.current = stream;
 					audioChunksRef.current = [];
-
-					mediaRecorderRef.current.ondataavailable = (event) => {
-						audioChunksRef.current.push(event.data);
-					};
-
-					mediaRecorderRef.current.onstop = () => {
-						const completeAudioBlob = new Blob(audioChunksRef.current, {
-							type: "audio/webm",
-						});
-						setFinishingTake(false);
-						if (target) replyTakes.current.set(completeAudioBlob, target);
-						if (attempt.seconds)
-							takeSeconds.current.set(completeAudioBlob, attempt.seconds);
-						// A new take supersedes any offer to resend the last one or prior Voice Lock hint.
-						setDictationFailure(null);
-						setVoiceLockNotice(null);
-						// Stop all tracks on the stream to release the microphone
-						for (const track of stream.getTracks()) {
-							track.stop();
-						}
-						/*
-						 * A TAKE STOPPED ON A TREE THAT IS ALREADY GONE STILL HAS TO BE SENT (bug
-						 * 2). The press releases the recorder, and a session switch landing in the
-						 * window between that release and this event replaced the panel: setting
-						 * `audioBlob` on that dead tree left the recording in a state nothing could
-						 * reach, so the user's speech - which they asked to send - was never even
-						 * transcribed. With an armed dictated send the bytes go straight to the
-						 * transcription instead; on every other path (a plain Confirm, a
-						 * discarded take) this is the same write it always was.
-						 *
-						 * AND THE INTENT IS THE GATE, NOT THE REF (round-1 finding, reviewer M3).
-						 * `dictatedSendRef` is written by every press on every host - it is how the
-						 * stay path arms itself - so `dictatedSendRef.current` alone was true on a
-						 * host that never opted in (`dictatedAwayDelivery` absent: the mini view,
-						 * config, library, project quick-send). A press that raced an unmount there
-						 * transcribed the take and appended the words to the draft, which is a
-						 * behaviour those hosts did not have and this change promised they would not
-						 * gain (`shared-composer.test.mjs` case 11: the media stub is never called).
-						 * Only an armed intent - the opt-in's own record, created by
-						 * `dictatedSends.begin` - authorises a take from a dead tree.
-						 */
-						if (dictatedSendRef.current?.intentId && !mountedRef.current) {
-							audioChunksRef.current = [];
-							transcribeTakeRef.current(completeAudioBlob);
-							return;
-						}
-						if (target === inlineOwner.current) setAudioBlob(completeAudioBlob);
-					};
-
-					mediaRecorderRef.current.start();
+					const takeOriginId = conversationIdRef.current;
+					const controller = new LongDictationController({
+						stream,
+						transport: createDesktopLongDictationTransport(apiConfig.baseUrl),
+						voiceprintActive: getVoiceLockConfig().mode === "voiceprint",
+						// Open the chunked session proactively before the first 30 s
+						// rotation (or immediately on Pause) so short uninterrupted takes
+						// keep the 1-RTT single-shot fast path (with full Voice Lock,
+						// #5334 spend attribution, and Send-recording parity).
+						sessionOpenStrategy: "pre-rotation",
+						chatSessionId: chatDictation?.sessionId,
+						resolveChatSessionId: chatDictation?.pendingSession,
+						onRecorderChange: (next) => {
+							if (next) {
+								mediaRecorderRef.current = next;
+							}
+						},
+						onStateChange: (nextState) => {
+							if (
+								longDictationRef.current !== controller &&
+								finishingLongDictationRef.current !== controller
+							) {
+								return;
+							}
+							if (nextState === "paused") {
+								setIsPaused(true);
+								return;
+							}
+							if (nextState === "recording") {
+								setIsPaused(false);
+								return;
+							}
+							if (nextState === "finishing") {
+								// Switch UI to transcribing immediately (including on ceiling
+								// auto-finish) while retaining `finishingLongDictationRef` so
+								// Cancel/Escape and unmount teardown can still call `discard()`.
+								if (longDictationRef.current === controller) {
+									longDictationRef.current = null;
+								}
+								finishingLongDictationRef.current = controller;
+								recordingStreamRef.current = null;
+								setIsRecording(false);
+								setIsPaused(false);
+								setFinishingTake(true);
+								setIsTranscribingOwn(true);
+								return;
+							}
+							if (nextState === "failed") {
+								if (longDictationRef.current === controller) {
+									longDictationRef.current = null;
+									recordingStreamRef.current = null;
+									recordingAttemptRef.current = null;
+									setIsRecording(false);
+									setIsPaused(false);
+									setFinishingTake(false);
+									setIsTranscribingOwn(false);
+								}
+							}
+						},
+						onStatsChange: (stats) => {
+							setDictationSilenceSkippedSecs(stats.silenceSkippedSecs);
+						},
+						onChunkTranscript: (chunkText, stats) => {
+							// Intermediate chunks stream progressively into the draft and
+							// MUST NEVER trigger an automatic message send.
+							setDictationSilenceSkippedSecs(stats.silenceSkippedSecs);
+							if (target) {
+								if (target === inlineOwner.current) {
+									appendInline(target, chunkText);
+								}
+								return;
+							}
+							const destination = chatDictation?.sessionId ?? takeOriginId;
+							const pending = dictatedSendRef.current;
+							const isArmedForOrigin =
+								pending !== null &&
+								(pending.originId === destination ||
+									pending.originId === takeOriginId);
+							const alive =
+								mountedRef.current &&
+								(!pending || conversationIdRef.current === pending.originId);
+							if (isArmedForOrigin && pending.intentId && !alive) {
+								// Away-delivery path: hold post-press chunks so `deliverAway`
+								// verifies the origin draft was unedited and writes + submits
+								// atomically without misreading our own chunk append as an edit.
+								pending.postPressTranscript = joinTranscript(
+									pending.postPressTranscript,
+									chunkText,
+								);
+								pending.awayTranscript = joinTranscript(
+									pending.awayTranscript,
+									chunkText,
+								);
+								return;
+							}
+							if (isArmedForOrigin) {
+								const currentBeforeAppend = pending.originId
+									? useConversationInputStore
+											.getState()
+											.getCurrentInput(pending.originId)
+									: bufferNow.current;
+								if (currentBeforeAppend !== pending.expectedDraft) {
+									pending.draftEdited = true;
+								} else {
+									pending.expectedDraft = joinTranscript(
+										pending.expectedDraft,
+										chunkText,
+									);
+									if (pending.intentId) {
+										dictatedSends.advanceDraft(
+											pending.intentId,
+											pending.expectedDraft,
+										);
+									}
+								}
+								pending.postPressTranscript = joinTranscript(
+									pending.postPressTranscript,
+									chunkText,
+								);
+							}
+							if (conversationIdRef.current === destination) {
+								sawDictationRef.current = true;
+							}
+							markDictatedDraft(destination);
+							appendTranscriptText(
+								chunkText,
+								Boolean(chatDictation),
+								destination,
+							);
+						},
+						onChunkError: (error) => {
+							// If `finish()` is already awaiting uploadChain, `failLongTakeRef`
+							// owns teardown and the single failure notification.
+							if (finishingLongDictationRef.current === controller) return;
+							if (longDictationRef.current === controller) {
+								longDictationRef.current = null;
+								recordingStreamRef.current = null;
+								recordingAttemptRef.current = null;
+								setIsRecording(false);
+								setIsPaused(false);
+								setFinishingTake(false);
+								setIsTranscribingOwn(false);
+							}
+							console.error("Error uploading dictation chunk:", error);
+							endDictatedSend();
+							showErrorToast(transcriptionFailureMessage(error));
+						},
+						onAutoFinish: (outcome) => {
+							if (longDictationRef.current === controller) {
+								longDictationRef.current = null;
+								recordingStreamRef.current = null;
+								recordingAttemptRef.current = null;
+								setIsRecording(false);
+								setIsPaused(false);
+							}
+							if (finishingLongDictationRef.current === controller) {
+								finishingLongDictationRef.current = null;
+							}
+							completeLongTakeRef.current(controller, outcome, target);
+						},
+						onAutoFinishError: (error) => {
+							if (longDictationRef.current === controller) {
+								longDictationRef.current = null;
+								recordingStreamRef.current = null;
+								recordingAttemptRef.current = null;
+								setIsRecording(false);
+								setIsPaused(false);
+							}
+							if (finishingLongDictationRef.current === controller) {
+								finishingLongDictationRef.current = null;
+							}
+							failLongTakeRef.current(controller, error);
+						},
+					});
+					longDictationRef.current = controller;
+					controller.start();
 					/* `attempt` is this press's own object, still the ref's (the identity check above). */
 					attempt.startedAt = performance.now();
 					/*
@@ -8803,6 +9150,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					 * silence. Pinned by `shared-composer.test.mjs`'s busy-transition case.
 					 */
 					setIsRecording(true);
+					setIsPaused(false);
+					setDictationElapsedSeconds(0);
+					setDictationSilenceSkippedSecs(0);
 					setAudioBlob(null); // Clear previous blob
 					/*
 					 * NOTHING TO SETTLE HERE ANY MORE (UX round 2, U6). The only path that
@@ -8825,7 +9175,10 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					 */
 					if (recordingAttemptRef.current !== attempt) return;
 					recordingAttemptRef.current = null;
+					longDictationRef.current = null;
+					recordingStreamRef.current = null;
 					setIsPreparing(false);
+					setIsPaused(false);
 					console.error("Error accessing microphone:", err);
 					showErrorToast(
 						t(
@@ -8848,7 +9201,25 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			inlineSpeechBlocked,
 			finishingTake,
 			inlineOwner,
+			appendInline,
+			appendTranscriptText,
+			chatDictation,
+			markDictatedDraft,
 		]);
+
+		const handlePauseRecording = useCallback(() => {
+			const controller = longDictationRef.current;
+			if (!isRecording || !controller || controller.getState() !== "recording")
+				return;
+			void controller.pause();
+		}, [isRecording]);
+
+		const handleResumeRecording = useCallback(() => {
+			const controller = longDictationRef.current;
+			if (!isRecording || !controller || controller.getState() !== "paused")
+				return;
+			void controller.resume();
+		}, [isRecording]);
 
 		const handleConfirmRecording = useCallback(() => {
 			if (!isRecording) return;
@@ -8856,7 +9227,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		}, [isRecording, settleRecordingAttempt]);
 
 		const handleCancelRecording = useCallback(() => {
-			if (!isRecording) return;
+			if (!isRecording && !finishingLongDictationRef.current) return;
 			settleRecordingAttempt("abort");
 		}, [isRecording, settleRecordingAttempt]);
 
@@ -8879,7 +9250,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			 * phase would hold slot B and the mic inert until a remount. Settle it as
 			 * Insert transcript would and send nothing.
 			 */
-			if (mediaRecorderRef.current?.state !== "recording") {
+			if (!isPaused && mediaRecorderRef.current?.state !== "recording") {
 				settleRecordingAttempt("release");
 				return;
 			}
@@ -8907,6 +9278,11 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			if (dictatedAwayDelivery && intentId === null) return;
 			dictatedSendRef.current = {
 				draftAtPress: newMessage,
+				expectedDraft: newMessage,
+				postPressTranscript: "",
+				awayTranscript: "",
+				draftEdited: false,
+				hadTypedDraftAtPress: newMessage.trim().length > 0 && !hasDictatedDraft,
 				transcript: null,
 				intentId,
 				originId: conversationId ?? "",
@@ -8917,6 +9293,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			settleRecordingAttempt("release");
 		}, [
 			isRecording,
+			isPaused,
+			hasDictatedDraft,
 			sendRecordingPhase,
 			inlineOwner,
 			isInputDisabled,
@@ -8939,7 +9317,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			 * Enter is deliberately NOT claimed here: there is nothing yet to confirm,
 			 * and the box is writable, so Enter stays the draft's key.
 			 */
-			if (!isRecording && !isPreparing) return undefined;
+			if (!isRecording && !isPreparing && !finishingTake) return undefined;
 
 			const handleKeyDown = (event: globalThis.KeyboardEvent) => {
 				if (isRecording) {
@@ -8964,6 +9342,15 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 						event.preventDefault();
 						handleCancelRecording();
 					}
+					return;
+				}
+
+				if (finishingTake && !isPreparing) {
+					if (event.key !== "Escape" || !finishingLongDictationRef.current) {
+						return;
+					}
+					event.preventDefault();
+					handleCancelRecording();
 					return;
 				}
 
@@ -8995,6 +9382,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		}, [
 			isRecording,
 			isPreparing,
+			finishingTake,
 			handleConfirmRecording,
 			handleCancelRecording,
 			handleStopRecording,
@@ -9233,6 +9621,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 								return;
 							}
 							sawDictationRef.current = true;
+							markDictatedDraft(destination);
 							appendTranscriptText(
 								newText,
 								Boolean(chatDictation),
@@ -9240,8 +9629,10 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 							);
 							return;
 						}
-						if (conversationIdRef.current === destination)
+						if (conversationIdRef.current === destination) {
 							sawDictationRef.current = true;
+						}
+						markDictatedDraft(destination);
 						if (verdict.hint !== null) {
 							setVoiceLockNotice({ kind: "info", message: verdict.hint });
 						} else {
@@ -9375,6 +9766,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				conversationId,
 				inlineOwner,
 				appendInline,
+				markDictatedDraft,
 			],
 		);
 		/*
@@ -9385,6 +9777,119 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 */
 		transcribeTakeRef.current = (take: Blob) => {
 			void transcribeTake(take);
+		};
+		completeLongTakeRef.current = (controller, outcome, target) => {
+			if (finishingLongDictationRef.current === controller) {
+				finishingLongDictationRef.current = null;
+			}
+			setFinishingTake(false);
+			if (outcome.mode === "cancelled") {
+				setIsTranscribingOwn(false);
+				endDictatedSend();
+				return;
+			}
+			if (outcome.mode === "single-shot") {
+				const completeAudioBlob = outcome.blob;
+				if (target) replyTakes.current.set(completeAudioBlob, target);
+				if (outcome.durationSecs > 0) {
+					takeSeconds.current.set(completeAudioBlob, outcome.durationSecs);
+				}
+				// A new take supersedes any offer to resend the last one or prior Voice Lock hint.
+				setDictationFailure(null);
+				setVoiceLockNotice(null);
+				if (dictatedSendRef.current?.intentId && !mountedRef.current) {
+					audioChunksRef.current = [];
+					transcribeTakeRef.current(completeAudioBlob);
+					return;
+				}
+				if (target === inlineOwner.current) {
+					setAudioBlob(completeAudioBlob);
+				} else {
+					setIsTranscribingOwn(false);
+				}
+				return;
+			}
+			// Chunked session completed cleanly: progressive chunks + trailing flush
+			// already landed in the draft via `onChunkTranscript` (or buffered in
+			// `pending.awayTranscript` when the user switched away after "Send recording").
+			setIsTranscribingOwn(false);
+			setDictationFailure(null);
+			setVoiceLockNotice(null);
+			setDictationSilenceSkippedSecs(outcome.stats.silenceSkippedSecs);
+			if (
+				!chatDictation?.sessionId &&
+				(outcome.complete.spend || outcome.complete.stt_receipt_id)
+			) {
+				chatDictation?.record?.({
+					text: outcome.transcript,
+					provider: "radient",
+					status: outcome.complete.state,
+					spend: outcome.complete.spend,
+					stt_receipt_id: outcome.complete.stt_receipt_id,
+				} as RadientTranscriptionResponseData);
+			}
+			const pending = dictatedSendRef.current;
+			const alive =
+				mountedRef.current &&
+				(!pending || conversationIdRef.current === pending.originId);
+			if (!outcome.transcript.trim()) {
+				if (pending?.intentId && !alive) {
+					dictatedSendRef.current = null;
+					dictatedSends.failAway(pending.intentId, "transcription");
+					return;
+				}
+				showInfoToast(emptyTranscriptionMessage());
+				endDictatedSend();
+				return;
+			}
+			if (pending) {
+				if (pending.intentId && !alive) {
+					dictatedSendRef.current = null;
+					void dictatedSends.deliverAway(
+						pending.intentId,
+						pending.awayTranscript,
+						sawTypingRef.current || pending.hadTypedDraftAtPress
+							? "mixed"
+							: "dictated",
+					);
+					return;
+				}
+				pending.transcript = pending.postPressTranscript;
+				setSendRecordingPhase((phase) =>
+					sendRecordingNext(phase, { type: "transcript", usable: true }),
+				);
+			}
+		};
+		failLongTakeRef.current = (controller, error) => {
+			if (finishingLongDictationRef.current === controller) {
+				finishingLongDictationRef.current = null;
+			}
+			setFinishingTake(false);
+			setIsTranscribingOwn(false);
+			console.error("Error completing long dictation session:", error);
+			const failedAway = dictatedSendRef.current;
+			if (
+				failedAway?.intentId &&
+				(!mountedRef.current ||
+					conversationIdRef.current !== failedAway.originId)
+			) {
+				if (failedAway.awayTranscript && failedAway.originId) {
+					const box = useConversationInputStore.getState();
+					box.setComposerText(
+						failedAway.originId,
+						joinTranscript(
+							box.getCurrentInput(failedAway.originId),
+							failedAway.awayTranscript,
+						),
+					);
+					box.setHasDictatedDraft(failedAway.originId, true);
+				}
+				dictatedSendRef.current = null;
+				dictatedSends.failAway(failedAway.intentId, "transcription");
+				return;
+			}
+			endDictatedSend();
+			showErrorToast(transcriptionFailureMessage(error));
 		};
 		const handleSendAudio = useCallback(() => {
 			if (!audioBlob) return;
@@ -9821,12 +10326,13 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					setSendRecordingPhase("idle");
 					return;
 				}
-				const { intact } = dictatedSendCheck({
+				const { intact: draftMatches } = dictatedSendCheck({
 					draftAtPress: pending.draftAtPress,
 					transcript: pending.transcript,
 					current: newMessage,
 					join: joinTranscript,
 				});
+				const intact = !pending.draftEdited && draftMatches;
 				/*
 				 * THE STAY PATH RETIRES THE CONVERSATION-WIDE RECORD TOO (bug 2). This
 				 * composer was still the one holding the conversation when the words landed,
@@ -10805,7 +11311,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 * click on another, because the old element unmounts.
 		 */
 		const dictationPhase = isRecording
-			? "recording"
+			? isPaused
+				? "paused"
+				: "recording"
 			: isTranscribing
 				? "transcribing"
 				: isPreparing
@@ -10816,6 +11324,10 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			: newMessage.trim() !== "" || attachments.length > 0;
 		const slotA = slotARole(dictationPhase, sendRecordingPhase);
 		const slotC = slotCRole(dictationPhase);
+		const slotPause = pauseSlotRole(dictationPhase);
+		const showLongTranscriptCard =
+			!inline.active &&
+			shouldCollapseLongTranscript(newMessage, hasDictatedDraft);
 		const slotB = slotBRole({
 			dictation: dictationPhase,
 			alive: Boolean(canonicalStop?.active),
@@ -10854,7 +11366,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 * the user blurred it on purpose (a focusout whose target is still mounted).
 		 */
 		const clusterHadFocusRef = useRef(false);
-		const rolesKey = `${slotA}|${slotB.role}|${slotC}`;
+		const rolesKey = `${slotA}|${slotB.role}|${slotC}|${slotPause}`;
 		// biome-ignore lint/correctness/useExhaustiveDependencies: `rolesKey` is the trigger; the body reads only refs and the document
 		useEffect(() => {
 			if (!clusterHadFocusRef.current) return;
@@ -11780,6 +12292,17 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 							 * on screen to say why (CSS 2.1 appendix E: negative-z children come
 							 * before in-flow block backgrounds).
 							 */}
+							{showLongTranscriptCard && (
+								<LongTranscriptCard
+									text={newMessage}
+									collapsed={longTranscriptCollapsed}
+									controlsId={composerTextareaId}
+									onToggle={() =>
+										setLongTranscriptCollapsed((collapsed) => !collapsed)
+									}
+									silenceSkippedSecs={dictationSilenceSkippedSecs}
+								/>
+							)}
 							<div className="composer-dock-field relative isolate w-full">
 								<CredentialOverlay
 									text={newMessage}
@@ -11829,6 +12352,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 									refused={isInputDisabled}
 								>
 									<textarea
+										id={composerTextareaId}
 										ref={textareaRef}
 										data-region-entry
 										/*
@@ -11871,7 +12395,13 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 											// field states its own display rather than depending on a parent's
 											// formatting context to do it.
 											"block",
-											isSmallView ? "max-h-24" : "max-h-28",
+											showLongTranscriptCard
+												? longTranscriptCollapsed
+													? "max-h-14"
+													: "max-h-72"
+												: isSmallView
+													? "max-h-24"
+													: "max-h-28",
 											"resize-none overflow-y-auto bg-transparent",
 											/*
 											 * THE HIGHLIGHT'S OWN SWITCH. `caret-ink` is explicit because `caret-color: auto`
@@ -11950,7 +12480,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 											 * control row hold their position through it (design round 1, D4).
 											 */
 											isRecording
-												? t(COMPOSER_PLACEHOLDER.recording)
+												? isPaused
+													? t("ui.chat.composer_media.paused")
+													: t(COMPOSER_PLACEHOLDER.recording)
 												: inline.active
 													? inline.placeholder
 													: composerPlaceholder({
@@ -12656,9 +13188,14 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 							{(isRecording || (isPreparing && micControlShown)) && (
 								<AudioRecordingIndicator
 									isRecording={isRecording}
+									isPaused={isPaused}
+									elapsedSeconds={dictationElapsedSeconds}
+									silenceSkippedSecs={dictationSilenceSkippedSecs}
 									stream={
 										isRecording
-											? (mediaRecorderRef.current?.stream ?? null)
+											? (recordingStreamRef.current ??
+												mediaRecorderRef.current?.stream ??
+												null)
 											: null
 									}
 									preparingLabel={
@@ -12805,6 +13342,42 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 									}}
 									className="ms-auto flex shrink-0 items-center gap-1"
 								>
+									{slotPause !== null && (
+										<Tooltip
+											key="pause-toggle"
+											content={
+												slotPause === "resume"
+													? t("ui.chat.composer.resume_recording")
+													: t("ui.chat.composer.pause_recording")
+											}
+										>
+											<span>
+												<Button
+													data-composer-slot="pause"
+													variant="ghost"
+													size={isSmallView ? "icon-sm" : "icon"}
+													type="button"
+													className={COMPOSER_UTILITY_BUTTON}
+													aria-pressed={slotPause === "resume"}
+													onClick={() => {
+														if (slotPause === "resume") handleResumeRecording();
+														else handlePauseRecording();
+													}}
+													aria-label={
+														slotPause === "resume"
+															? t("ui.chat.composer.resume_recording")
+															: t("ui.chat.composer.pause_recording")
+													}
+												>
+													{slotPause === "resume" ? (
+														<Play aria-hidden="true" />
+													) : (
+														<Pause aria-hidden="true" />
+													)}
+												</Button>
+											</span>
+										</Tooltip>
+									)}
 									{slotC === "confirm" && (
 										<Tooltip
 											key="confirm"

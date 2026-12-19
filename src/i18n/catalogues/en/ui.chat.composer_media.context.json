@@ -5,6 +5,21 @@
 		"maxCells": 18,
 		"note": "Status beside the recording dot; shrink-0, so it must not wrap or truncate. maxCells is an advisory translation target, not measured fit."
 	},
+	"ui.chat.composer_media.paused": {
+		"role": "paused recording status",
+		"tone": "short state label, sentence case",
+		"maxCells": 18,
+		"note": "Replaces Recording beside the indicator dot while a long-form dictation session is paused."
+	},
+	"ui.chat.composer_media.silence_skipped": {
+		"role": "subtle metadata readout showing server-side VAD silence skipped during long dictation",
+		"tone": "compact metadata phrase, lowercase trailing words",
+		"maxCells": 32,
+		"placeholders": {
+			"duration": "Compact formatted duration such as '15s' or '2m 15s'"
+		},
+		"note": "Shown in the recording status bar when server-side VAD has skipped at least 5 seconds of silence (e.g. '2m 15s silence skipped')."
+	},
 	"ui.chat.composer_media.confirms": {
 		"role": "keyboard hint after Enter keycap",
 		"tone": "lowercase verb; no capital or trailing punctuation",

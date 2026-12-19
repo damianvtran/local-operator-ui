@@ -45,6 +45,32 @@ const id = z
 	.regex(/^[a-zA-Z0-9_-]+$/);
 
 const MAX_UPLOAD_BYTES = 16 * 1024 * 1024;
+/** Long-form transcription session chunks match daemon/Radient's 25 MiB cap. */
+const STT_SESSION_CHUNK_MAX_BYTES = 25 * 1024 * 1024;
+/** Long-form chunk upload and completion may run up to 180 s server-side (VAD + upstream STT). */
+const STT_SESSION_LONG_TIMEOUT_MS = 210_000;
+/** Strict grammar for Radient transcription session IDs; rejects path traversal before URL assembly. */
+const sttSessionId = z
+	.string()
+	.min(7)
+	.max(128)
+	.regex(/^tsess_[0-9a-fA-F-]+$/);
+const sttSessionCreateRequest = z
+	.object({
+		provider: z.string().min(1).max(64).optional(),
+		model: z.string().min(1).max(128).optional(),
+		language: z.string().min(1).max(32).optional(),
+		vad_mode: z
+			.string()
+			.regex(/^[a-z0-9_-]{1,32}$/)
+			.optional(),
+		cleanup: z.string().min(1).max(32).optional(),
+		remove_disfluencies: z.boolean().optional(),
+		include_audio_events: z.boolean().optional(),
+		idempotency_key: z.string().min(1).max(128).optional(),
+		session_id: id.optional(),
+	})
+	.strict();
 /** Stage A Voice Lock caps each enrollment/sample/test clip at 10 MiB (RFC §5.2). */
 const VOICE_PROFILE_SINGLE_MAX_BYTES = 10 * 1024 * 1024;
 /** Up to 2 enrollment clips (2 × 10 MiB) packed into one `voice_profile.create` relay call. */
@@ -203,6 +229,47 @@ const mediaRequestSchema = z.discriminatedUnion("op", [
 			fileName: z.string().min(1).max(255),
 			mimeType: z.string().min(1).max(128),
 			fields: z.record(z.string().max(4096)),
+		})
+		.strict(),
+	/*
+	 * Long-form chunked transcription sessions (`/v1/stt/sessions*`, PR 4/5):
+	 * every session lifecycle request rides the authenticated desktop relay so
+	 * Radient credentials stay in the local daemon and never reach the renderer.
+	 */
+	z
+		.object({
+			op: z.literal("stt.session.create"),
+			request: sttSessionCreateRequest.optional(),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("stt.session.chunk"),
+			sessionId: sttSessionId,
+			fileName: z.string().min(1).max(255),
+			mimeType: z.string().min(1).max(128),
+			chunkIndex: z.number().int().min(0).max(10_000),
+			idempotencyKey: z.string().min(1).max(128),
+			chatSessionId: id.optional(),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("stt.session.complete"),
+			sessionId: sttSessionId,
+			chatSessionId: id.optional(),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("stt.session.get"),
+			sessionId: sttSessionId,
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("stt.session.cancel"),
+			sessionId: sttSessionId,
 		})
 		.strict(),
 	z
@@ -717,6 +784,30 @@ function endpoint(request: DesktopMediaRequest): {
 			return { path: "/v1/stt/transcriptions", method: "POST" };
 		case "transcription.create":
 			return { path: "/v1/transcriptions", method: "POST" };
+		case "stt.session.create":
+			return { path: "/v1/stt/sessions", method: "POST" };
+		case "stt.session.chunk":
+			return {
+				path: `/v1/stt/sessions/${encodeURIComponent(request.sessionId)}/chunks`,
+				method: "POST",
+			};
+		case "stt.session.complete":
+			return {
+				path: request.chatSessionId
+					? `/v1/stt/sessions/${encodeURIComponent(request.sessionId)}/complete?${new URLSearchParams({ chat_session_id: request.chatSessionId })}`
+					: `/v1/stt/sessions/${encodeURIComponent(request.sessionId)}/complete`,
+				method: "POST",
+			};
+		case "stt.session.get":
+			return {
+				path: `/v1/stt/sessions/${encodeURIComponent(request.sessionId)}`,
+				method: "GET",
+			};
+		case "stt.session.cancel":
+			return {
+				path: `/v1/stt/sessions/${encodeURIComponent(request.sessionId)}`,
+				method: "DELETE",
+			};
 		case "agent.import":
 			return { path: "/v1/agents/import", method: "POST" };
 		case "agent.export":
@@ -1021,12 +1112,14 @@ export async function requestDesktopMediaOutcome(
 	}
 	const request = parsed.data;
 	const uploadCap =
-		request.op === "voice_profile.create"
-			? VOICE_PROFILE_ENROLL_MAX_BYTES
-			: request.op === "voice_profile.add_sample" ||
-					request.op === "voice_profile.test"
-				? VOICE_PROFILE_SINGLE_MAX_BYTES
-				: MAX_UPLOAD_BYTES;
+		request.op === "stt.session.chunk"
+			? STT_SESSION_CHUNK_MAX_BYTES
+			: request.op === "voice_profile.create"
+				? VOICE_PROFILE_ENROLL_MAX_BYTES
+				: request.op === "voice_profile.add_sample" ||
+						request.op === "voice_profile.test"
+					? VOICE_PROFILE_SINGLE_MAX_BYTES
+					: MAX_UPLOAD_BYTES;
 	if (bytes && bytes.byteLength > uploadCap) {
 		// Never sent: refused on this side of the socket.
 		return {
@@ -1142,10 +1235,37 @@ export async function requestDesktopMediaOutcome(
 		request.op === "sessions.notification_avatar" ||
 		request.op === "voice_profile.consent" ||
 		request.op === "voice_profile.list" ||
-		request.op === "voice_profile.delete"
+		request.op === "voice_profile.delete" ||
+		request.op === "stt.session.get" ||
+		request.op === "stt.session.cancel"
 	) {
 		// A GET/DELETE carries no body; `fetch` rejects one on GET outright.
 		body = undefined;
+	} else if (request.op === "stt.session.create") {
+		body = JSON.stringify(request.request ?? {});
+		contentType = "application/json";
+	} else if (request.op === "stt.session.complete") {
+		// Optional `chat_session_id` travels in the query string; no JSON body is contracted.
+		body = undefined;
+	} else if (request.op === "stt.session.chunk") {
+		if (!bytes || bytes.byteLength === 0) {
+			return {
+				response: { status: 422, kind: "error", detail: "A file is required." },
+				answered: false,
+			};
+		}
+		const form = new FormData();
+		form.append(
+			"file",
+			new Blob([bytes], { type: request.mimeType }),
+			request.fileName,
+		);
+		form.append("chunk_index", String(request.chunkIndex));
+		form.append("idempotency_key", request.idempotencyKey);
+		if (request.chatSessionId) {
+			form.append("chat_session_id", request.chatSessionId);
+		}
+		body = form;
 	} else if (request.op === "voice_profile.update") {
 		body = JSON.stringify(request.fields);
 		contentType = "application/json";
@@ -1407,7 +1527,10 @@ export async function requestDesktopMediaOutcome(
 				request.op === "team_bridge.notification_avatar" ||
 					request.op === "sessions.notification_avatar"
 					? 1500
-					: 120000,
+					: request.op === "stt.session.chunk" ||
+							request.op === "stt.session.complete"
+						? STT_SESSION_LONG_TIMEOUT_MS
+						: 120000,
 			),
 		});
 		answered = true;
@@ -1669,6 +1792,7 @@ export async function requestDesktopMediaOutcome(
 						request.op === "sessions.files.content" ||
 						request.op === "stt.transcribe" ||
 						request.op === "transcription.create" ||
+						request.op.startsWith("stt.session.") ||
 						request.op.startsWith("voice_profile.")) &&
 					declaredCode !== undefined
 						? {
@@ -1678,6 +1802,16 @@ export async function requestDesktopMediaOutcome(
 								},
 							}
 						: {}),
+				},
+				answered: true,
+			};
+		}
+		if (response.status === 204 && request.op === "stt.session.cancel") {
+			return {
+				response: {
+					status: 204,
+					kind: "json",
+					body: null,
 				},
 				answered: true,
 			};

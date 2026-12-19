@@ -8,13 +8,13 @@
  * its place - Stop, when a turn started. The old answer held an invisible third
  * box for a grace window; that moved the hazard rather than removing it. Here
  * Send and Stop are ONE slot (never drawn together), the dictation control owns
- * the slot beside it, and the only slot that ever appears (Insert transcript,
- * while recording) appears to the LEFT of both. So the x of slot A (mic /
- * Cancel) and slot B (Send / Steer / Stop / Send recording) is the same in every
- * state.
+ * the slot beside it, and the recording-only controls (Pause/Resume and Insert
+ * transcript, while recording or paused) appear to the LEFT of both. So the x
+ * of slot A (mic / Cancel) and slot B (Send / Steer / Stop / Send recording) is
+ * the same in every state.
  *
- *     idle, working, stopping:   [A mic][B primary]                    68px
- *     recording:     [C Insert][A Cancel][B Send recording]            104px
+ *     idle, working, stopping:                      [A mic][B primary]          68px
+ *     recording, paused: [Pause/Resume][C Insert][A Cancel][B Send recording]  140px
  *
  * THE RECORDING ORDER IS main's OWN, with one control added. On main the row was
  * [Confirm][Cancel] with Cancel on the mic's spot; here Confirm is "Insert
@@ -38,13 +38,17 @@ export type DictationPhase =
 	| "idle"
 	| "preparing"
 	| "recording"
+	| "paused"
 	| "transcribing";
 
 /** Slot A: the mic's own press point. */
 export type SlotARole = "mic" | "mic-preparing" | "cancel" | "spinner";
 
-/** Slot C: drawn only while recording, left of A. */
+/** Slot C: drawn only while recording or paused, left of A. */
 export type SlotCRole = "confirm";
+
+/** Pause/Resume toggle drawn to the left of Slot C while a take is open. */
+export type PauseSlotRole = "pause" | "resume";
 
 /**
  * Slot B: the rightmost, "send" position. `connecting` is the inert busy face
@@ -150,7 +154,7 @@ export function slotBRole(input: SlotBInput): SlotBResult {
 		// which would be false until the submit actually starts.
 		return { role: "send-recording-busy", enabled: false };
 	}
-	if (input.dictation === "recording") {
+	if (input.dictation === "recording" || input.dictation === "paused") {
 		return {
 			role: "send-recording",
 			// `sendBusy`: a transcript that arrives while another send of this
@@ -189,16 +193,23 @@ export function slotARole(
 	dictation: DictationPhase,
 	sendRecording: SendRecordingPhase = "idle",
 ): SlotARole {
-	if (dictation === "recording") return "cancel";
+	if (dictation === "recording" || dictation === "paused") return "cancel";
 	if (dictation === "transcribing" || sendRecording !== "idle")
 		return "spinner";
 	if (dictation === "preparing") return "mic-preparing";
 	return "mic";
 }
 
-/** Slot C exists only while recording. */
+/** Slot C exists while a take is open (recording or paused). */
 export function slotCRole(dictation: DictationPhase): SlotCRole | null {
-	return dictation === "recording" ? "confirm" : null;
+	return dictation === "recording" || dictation === "paused" ? "confirm" : null;
+}
+
+/** Pause/Resume control drawn left of Slot C so Slots A and B never shift. */
+export function pauseSlotRole(dictation: DictationPhase): PauseSlotRole | null {
+	if (dictation === "recording") return "pause";
+	if (dictation === "paused") return "resume";
+	return null;
 }
 
 /**

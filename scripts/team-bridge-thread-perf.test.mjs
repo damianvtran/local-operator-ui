@@ -388,6 +388,8 @@ const MARKDOWN_RE = /team-bridge-markdown\.tsx$/;
 const SCHEDULED_RE = /team-bridge-scheduled\.tsx$/;
 const THREAD_PANE_RE = /team-bridge-thread-pane\.tsx$/;
 const DICTATION_CONTROLS_RE = /team-bridge-dictation-controls\.tsx$/;
+const ELAPSED_READOUT_FN_RE =
+	/(function RecordingElapsedReadout\([^)]*\)\s*\{)/;
 const OVERLAY_RE = /mention-highlight-overlay\.tsx$/;
 
 const bundle = await build({
@@ -462,12 +464,17 @@ export { setLocale } from "./src/i18n";
 					return { contents: src, loader: "tsx" };
 				});
 				pluginBuild.onLoad({ filter: DICTATION_CONTROLS_RE }, (args) => {
-					let src = readFileSync(args.path, "utf8");
-					src = src.replace(
-						"function RecordingElapsedReadout() {",
-						"function RecordingElapsedReadout() { if (globalThis.__tbThreadPerf?.active()) globalThis.__tbThreadPerf.counts.elapsedReadout++;",
+					const src = readFileSync(args.path, "utf8");
+					const instrumented = src.replace(
+						ELAPSED_READOUT_FN_RE,
+						"$1 if (globalThis.__tbThreadPerf?.active()) globalThis.__tbThreadPerf.counts.elapsedReadout++;",
 					);
-					return { contents: src, loader: "tsx" };
+					if (instrumented === src) {
+						throw new Error(
+							"team-bridge-thread-perf: failed to instrument RecordingElapsedReadout",
+						);
+					}
+					return { contents: instrumented, loader: "tsx" };
 				});
 				pluginBuild.onLoad({ filter: OVERLAY_RE }, (args) => {
 					let src = readFileSync(args.path, "utf8");

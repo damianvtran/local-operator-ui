@@ -96,5 +96,11 @@
 	"ui.chat.composer.dictated_away.untitled_chat": "未命名对话",
 	"ui.chat.composer.dictated_away.origin_gone": "未发送到“{title}”：该对话已不存在，听写内容也随之丢失。",
 	"ui.chat.composer.dictated_away.origin_gone_body": "未发送：该对话已不存在，听写内容也随之丢失。",
-	"ui.chat.composer.placeholder.aida_waking": "随时回复{name}……"
+	"ui.chat.composer.placeholder.aida_waking": "随时回复{name}……",
+	"ui.chat.composer.pause_recording": "暂停录音",
+	"ui.chat.composer.resume_recording": "继续录音",
+	"ui.chat.composer.long_transcript.title": "听写文字",
+	"ui.chat.composer.long_transcript.stats": "{words, plural, other {#个词}} · {chars, plural, other {#个字符}}",
+	"ui.chat.composer.long_transcript.expand": "展开",
+	"ui.chat.composer.long_transcript.collapse": "收起"
 }

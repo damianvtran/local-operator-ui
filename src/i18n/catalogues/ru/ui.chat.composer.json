@@ -96,5 +96,11 @@
 	"ui.chat.composer.dictated_away.untitled_chat": "Чат без названия",
 	"ui.chat.composer.dictated_away.origin_gone": "Не отправлено в «{title}»: этого чата больше нет, поэтому надиктованный текст тоже потерян.",
 	"ui.chat.composer.dictated_away.origin_gone_body": "Не отправлено: этого чата больше нет, поэтому надиктованный текст тоже потерян.",
-	"ui.chat.composer.placeholder.aida_waking": "Ответьте {name} в любой момент…"
+	"ui.chat.composer.placeholder.aida_waking": "Ответьте {name} в любой момент…",
+	"ui.chat.composer.pause_recording": "Приостановить запись",
+	"ui.chat.composer.resume_recording": "Возобновить запись",
+	"ui.chat.composer.long_transcript.title": "Расшифровка диктовки",
+	"ui.chat.composer.long_transcript.stats": "{words, plural, one {# слово} few {# слова} many {# слов} other {# слова}} · {chars, plural, one {# символ} few {# символа} many {# символов} other {# символа}}",
+	"ui.chat.composer.long_transcript.expand": "Развернуть",
+	"ui.chat.composer.long_transcript.collapse": "Свернуть"
 }

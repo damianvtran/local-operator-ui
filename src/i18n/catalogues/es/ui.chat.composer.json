@@ -96,5 +96,11 @@
 	"ui.chat.composer.dictated_away.untitled_chat": "Chat sin título",
 	"ui.chat.composer.dictated_away.origin_gone": "No se envió a “{title}”: ese chat ya no existe, así que el texto dictado también se ha perdido.",
 	"ui.chat.composer.dictated_away.origin_gone_body": "No se envió: ese chat ya no existe, así que el texto dictado también se ha perdido.",
-	"ui.chat.composer.placeholder.aida_waking": "Responde a {name} en cualquier momento…"
+	"ui.chat.composer.placeholder.aida_waking": "Responde a {name} en cualquier momento…",
+	"ui.chat.composer.pause_recording": "Pausar grabación",
+	"ui.chat.composer.resume_recording": "Reanudar grabación",
+	"ui.chat.composer.long_transcript.title": "Transcripción del dictado",
+	"ui.chat.composer.long_transcript.stats": "{words, plural, one {# palabra} many {# de palabras} other {# palabras}} · {chars, plural, one {# carácter} many {# de caracteres} other {# caracteres}}",
+	"ui.chat.composer.long_transcript.expand": "Expandir",
+	"ui.chat.composer.long_transcript.collapse": "Contraer"
 }

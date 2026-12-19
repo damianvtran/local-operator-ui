@@ -1,5 +1,7 @@
 {
 	"ui.chat.composer_media.recording": "रिकॉर्डिंग",
+	"ui.chat.composer_media.paused": "रुकी हुई",
+	"ui.chat.composer_media.silence_skipped": "{duration} की ख़ामोशी छोड़ी गई",
 	"ui.chat.composer_media.confirms": "डालता है",
 	"ui.chat.composer_media.cancels": "रद्द करता है",
 	"ui.chat.composer_media.sends_now": "अभी भेजता है",

@@ -320,12 +320,14 @@ export function desktopProxyPlugin(): Plugin {
 							? (operation as { op?: unknown }).op
 							: undefined;
 					const uploadLimit =
-						opName === "voice_profile.create"
-							? 20 * 1024 * 1024
-							: opName === "voice_profile.add_sample" ||
-									opName === "voice_profile.test"
-								? 10 * 1024 * 1024
-								: 16 * 1024 * 1024;
+						opName === "stt.session.chunk"
+							? 25 * 1024 * 1024
+							: opName === "voice_profile.create"
+								? 20 * 1024 * 1024
+								: opName === "voice_profile.add_sample" ||
+										opName === "voice_profile.test"
+									? 10 * 1024 * 1024
+									: 16 * 1024 * 1024;
 					const chunks: Buffer[] = [];
 					let total = 0;
 					for await (const chunk of req) {
@@ -347,6 +349,11 @@ export function desktopProxyPlugin(): Plugin {
 							"http://127.0.0.1:1111",
 						process.env.LOCAL_OPERATOR_DESKTOP_TOKEN || null,
 					);
+					if (result.status === 204) {
+						res.statusCode = 204;
+						res.end();
+						return;
+					}
 					res.statusCode = result.status;
 					if (result.kind === "bytes") {
 						res.setHeader("Content-Type", result.mimeType);

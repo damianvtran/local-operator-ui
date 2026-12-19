@@ -7,7 +7,7 @@ import { useDraftDictation } from "@shared/hooks/use-draft-dictation";
 import { t } from "@shared/i18n";
 import { speechUnavailableReason } from "@shared/lib/speech-gate";
 import { cn } from "@shared/lib/utils";
-import { Check, CircleAlert, Mic, X } from "lucide-react";
+import { Check, CircleAlert, Mic, Pause, Play, X } from "lucide-react";
 import {
 	type KeyboardEvent,
 	type RefObject,
@@ -42,6 +42,16 @@ export function useAskDictationScope() {
 	} | null>(null);
 	const onKeyDownCapture = (event: KeyboardEvent<HTMLElement>) => {
 		if (!active || (event.key !== "Enter" && event.key !== "Escape")) return;
+		// Let Enter activate the focused Pause/Resume toggle natively rather than
+		// confirming the recording (Reviewer M1 / Designer D2).
+		if (
+			event.key === "Enter" &&
+			(event.target as HTMLElement | null)?.closest?.(
+				"[data-ask-recording-pause]",
+			)
+		) {
+			return;
+		}
 		event.stopPropagation();
 		if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)
 			return;
@@ -85,8 +95,13 @@ export function AskDictation({
 	const micBusy = useAskMicBusy();
 	const {
 		start,
+		pause,
+		resume,
 		isPreparing,
 		isRecording,
+		isPaused,
+		getElapsedMs,
+		silenceSkippedSecs,
 		isTranscribing,
 		stream,
 		cancel,
@@ -244,6 +259,9 @@ export function AskDictation({
 				<AudioRecordingIndicator
 					wrapHints
 					isRecording={isRecording}
+					isPaused={isPaused}
+					getElapsedMs={getElapsedMs}
+					silenceSkippedSecs={silenceSkippedSecs}
 					stream={stream}
 					preparingLabel={
 						isPreparing ? t("ui.chat.composer.starting_recording") : null
@@ -252,6 +270,35 @@ export function AskDictation({
 			)}
 			<div className="flex items-center justify-end gap-1">
 				{isPreparing && <Spinner size="sm" />}
+				{isRecording && (
+					<Button
+						type="button"
+						variant="ghost"
+						size="icon-sm"
+						data-ask-recording-pause=""
+						aria-pressed={isPaused}
+						aria-label={
+							isPaused
+								? t("ui.chat.composer.resume_recording")
+								: t("ui.chat.composer.pause_recording")
+						}
+						title={
+							isPaused
+								? t("ui.chat.composer.resume_recording")
+								: t("ui.chat.composer.pause_recording")
+						}
+						onClick={() => {
+							if (isPaused) resume();
+							else pause();
+						}}
+					>
+						{isPaused ? (
+							<Play aria-hidden="true" />
+						) : (
+							<Pause aria-hidden="true" />
+						)}
+					</Button>
+				)}
 				{isRecording && (
 					<Button
 						type="button"

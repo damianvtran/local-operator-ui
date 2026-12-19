@@ -96,5 +96,11 @@
 	"ui.chat.composer.dictated_away.untitled_chat": "Untitled chat",
 	"ui.chat.composer.dictated_away.origin_gone": "Not sent to “{title}”: that chat no longer exists, so the dictated text is gone too.",
 	"ui.chat.composer.dictated_away.origin_gone_body": "Not sent: that chat no longer exists, so the dictated text is gone too.",
-	"ui.chat.composer.placeholder.aida_waking": "Reply to {name} anytime…"
+	"ui.chat.composer.placeholder.aida_waking": "Reply to {name} anytime…",
+	"ui.chat.composer.pause_recording": "Pause recording",
+	"ui.chat.composer.resume_recording": "Resume recording",
+	"ui.chat.composer.long_transcript.title": "Dictated transcript",
+	"ui.chat.composer.long_transcript.stats": "{words, plural, one {# word} other {# words}} · {chars, plural, one {# character} other {# characters}}",
+	"ui.chat.composer.long_transcript.expand": "Expand",
+	"ui.chat.composer.long_transcript.collapse": "Collapse"
 }

@@ -928,6 +928,127 @@ export type RadientTranscriptionResponseData = {
 	[key: string]: unknown;
 };
 
+/** Parameters for `POST /v1/stt/sessions` (long-form chunked transcription). */
+export type CreateTranscriptionSessionParams = {
+	provider?: string;
+	model?: string;
+	language?: string;
+	vad_mode?: string;
+	cleanup?: string;
+	remove_disfluencies?: boolean;
+	include_audio_events?: boolean;
+	idempotency_key?: string;
+	/** Optional Local Operator chat session ID for voice spend attribution. */
+	session_id?: string;
+};
+
+/** Data returned by `POST /v1/stt/sessions`. */
+export type TranscriptionSessionCreateData = {
+	session_id: string;
+	state: string;
+	provider?: string;
+	model?: string;
+	language?: string | null;
+	vad_mode?: string;
+	next_chunk_index?: number;
+	[key: string]: unknown;
+};
+
+/** Parameters for `POST /v1/stt/sessions/{sessionId}/chunks`. */
+export type UploadTranscriptionSessionChunkParams = {
+	/** Radient transcription session ID (`tsess_...`). */
+	sessionId: string;
+	file: File;
+	chunkIndex: number;
+	idempotencyKey: string;
+	/** Optional Local Operator chat session ID for voice spend attribution. */
+	chatSessionId?: string;
+};
+
+/** Data returned by `POST /v1/stt/sessions/{sessionId}/chunks`. */
+export type TranscriptionSessionChunkData = {
+	chunk_index: number;
+	text: string;
+	raw_text?: string | null;
+	source_secs?: number;
+	voiced_secs?: number;
+	silence_skipped_secs?: number;
+	skipped_silence?: boolean;
+	skipped_reason?: string | null;
+	is_flush?: boolean;
+	next_chunk_index?: number;
+	cost_usd?: number | null;
+	billed_secs?: number;
+	provider?: string;
+	model?: string;
+	spend?: Record<string, unknown> | null;
+	[key: string]: unknown;
+};
+
+/** Parameters for `POST /v1/stt/sessions/{sessionId}/complete`. */
+export type CompleteTranscriptionSessionParams = {
+	/** Radient transcription session ID (`tsess_...`). */
+	sessionId: string;
+	/** Optional Local Operator chat session ID for voice spend attribution. */
+	chatSessionId?: string;
+};
+
+/** Data returned by `POST /v1/stt/sessions/{sessionId}/complete`. */
+export type TranscriptionSessionCompleteData = {
+	session_id: string;
+	state: string;
+	transcript?: string | null;
+	/** Optional explicit trailing flush text emitted on session completion. */
+	flush_text?: string | null;
+	trailing_text?: string | null;
+	text?: string | null;
+	/** Chunk list returned by agent-server/Radient on `/complete` (flush chunks marked `is_flush: true`). */
+	chunks?: TranscriptionSessionChunkData[];
+	source_secs_total?: number;
+	voiced_secs_total?: number;
+	silence_skipped_secs_total?: number;
+	cost_usd_total?: number | null;
+	reduction_pct?: number;
+	total_source_secs?: number;
+	total_voiced_secs?: number;
+	total_silence_skipped_secs?: number;
+	cost_reduction_pct?: number;
+	total_cost_usd?: number | null;
+	spend?: Record<string, unknown> | null;
+	stt_receipt_id?: string | null;
+	[key: string]: unknown;
+};
+
+/** Data returned by `GET /v1/stt/sessions/{sessionId}`. */
+export type TranscriptionSessionStatusData = {
+	session_id: string;
+	state: string;
+	provider?: string;
+	model?: string;
+	language?: string | null;
+	vad_mode?: string;
+	next_chunk_index?: number;
+	transcript?: string;
+	source_secs_total?: number;
+	voiced_secs_total?: number;
+	silence_skipped_secs_total?: number;
+	cost_usd_total?: number | null;
+	reduction_pct?: number;
+	total_source_secs?: number;
+	total_voiced_secs?: number;
+	total_silence_skipped_secs?: number;
+	total_cost_usd?: number | null;
+	[key: string]: unknown;
+};
+
+/** Data returned by `DELETE /v1/stt/sessions/{sessionId}`. */
+export type TranscriptionSessionCancelData = {
+	session_id?: string;
+	state?: string;
+	cancelled?: boolean;
+	[key: string]: unknown;
+};
+
 // --- End Transcription & Voice Lock API Types ---
 
 // --- Speech API Types ---

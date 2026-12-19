@@ -1,5 +1,7 @@
 {
 	"ui.chat.composer_media.recording": "Grabando",
+	"ui.chat.composer_media.paused": "En pausa",
+	"ui.chat.composer_media.silence_skipped": "{duration} de silencio omitido",
 	"ui.chat.composer_media.confirms": "inserta",
 	"ui.chat.composer_media.cancels": "cancela",
 	"ui.chat.composer_media.sends_now": "envía ahora",

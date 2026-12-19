@@ -1,0 +1,43 @@
+{
+  "instance": "1f5ef4ddcafd-es",
+  "auditor": "i18n-auditor",
+  "model": "google-vertex/gemini-4-neon",
+  "date": "2026-12-18",
+  "locale": "es",
+  "repo": "damianvtran/local-operator-ui",
+  "base_head": "a1e61940c7a6cd39ab484cc6589e767c2bc5807c",
+  "independence": "Independent i18n-auditor delta audit (session 1f5ef4ddcafd, model google-vertex/gemini-4-neon); did not author or edit any translations or source files.",
+  "scope": "Independent delta audit of 8 new long-voice-transcription keys across ui.chat.composer (6 keys) and ui.chat.composer_media (2 keys) for es against en catalogues, .context.json sidecars, i18n/glossary.md, and i18n/style-guides/es.md; prior keys verified byte-identical to HEAD a1e61940c7.",
+  "namespaces": {
+    "ui.chat.composer": {
+      "status": "passed",
+      "sha256": {
+        "en": "3ab394c18193d8eda6aa4157db7d99e1172ff1e0bacb2f156b397ec058186239",
+        "es": "bc4255caafea2f8e4bbb95140ba80c8da1f97ed29d920620d21e28d07f3aabff"
+      },
+      "context_sha256": "7aa726e3825c34b489b9cf2ca97e77ce97a39ce07954600a7a9a43025427b933",
+      "reviewed_keys": [
+        "ui.chat.composer.pause_recording",
+        "ui.chat.composer.resume_recording",
+        "ui.chat.composer.long_transcript.title",
+        "ui.chat.composer.long_transcript.stats",
+        "ui.chat.composer.long_transcript.expand",
+        "ui.chat.composer.long_transcript.collapse"
+      ],
+      "findings": []
+    },
+    "ui.chat.composer_media": {
+      "status": "passed",
+      "sha256": {
+        "en": "62144c3b1d817da5cb368e54cd5f2ed7a5c33bc80536aed368e454f1feb17e78",
+        "es": "54578b59cd221c6afe4fa04c9fc8e4e1b1d994def78444eb66487b032dafef4d"
+      },
+      "context_sha256": "31fb951e073bc2a6f740a12acf9bfbd0febfb43afac272911fbd385b3c724a61",
+      "reviewed_keys": [
+        "ui.chat.composer_media.paused",
+        "ui.chat.composer_media.silence_skipped"
+      ],
+      "findings": []
+    }
+  }
+}
