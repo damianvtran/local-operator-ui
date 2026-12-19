@@ -1093,8 +1093,11 @@ const RE_PLAIN_COMPANION_EXEC =
 // (e.g. `/usr/bin/codesign --verify /path/...`, `/usr/bin/lldb /path/...`, `/bin/sh script /path/...`).
 const RE_PRECEDING_ARG_OR_PATH = /\s[/-]/;
 const RE_SYSTEM_BIN_PREFIX = /^(?:\/usr)?\/s?bin\/[^\s]+\s/;
+// Escape `"` / `'` as hex so lightweight JS comment/string scanners (e.g.
+// `scripts/python-bytecode-cache.test.mjs`) never misread the odd quote count
+// inside this regex literal as an unterminated string literal.
 const RE_CONFIG_DIR_ARG =
-	/(?:^|\s)--config-dir(?:=|\s+)(?:"([^"]+)"|'([^']+)'|(.+?))(?=\s+--|$)/;
+	/(?:^|\s)--config-dir(?:=|\s+)(?:\x22([^\x22]+)\x22|\x27([^\x27]+)\x27|(.+?))(?=\s+--|$)/;
 
 const TRANSIENT_COMPANION_FLAG_RES: readonly RegExp[] = [
 	/(?:^|\s)--lo-computer-probe(?:$|\s|=)/,
@@ -1268,38 +1271,15 @@ export function parsePsProcessList(
 	return entries;
 }
 
-function defaultPsExecRunner(
-	command: string,
-	args: string[],
-): { status: number | null; stdout: string; stderr: string } {
-	try {
-		const stdout = execFileSync(command, args, {
-			encoding: "utf8",
-			stdio: ["ignore", "pipe", "pipe"],
-			timeout: 3_000,
-			maxBuffer: 8 * 1024 * 1024,
-		});
-		return { status: 0, stdout, stderr: "" };
-	} catch (error) {
-		const err = error as {
-			status?: number | null;
-			stdout?: string | Buffer;
-			stderr?: string | Buffer;
-			message?: string;
-		};
-		return {
-			status: typeof err.status === "number" ? err.status : 1,
-			stdout: String(err.stdout ?? ""),
-			stderr: String(err.stderr ?? err.message ?? ""),
-		};
-	}
-}
+const PS_EXEC_TIMEOUT_MS = 3_000;
 
 function defaultListPosixProcesses(
 	platform: string = process.platform,
 	run?: ExecRunner,
 ): ProcessListEntry[] {
-	const runner = run ?? defaultPsExecRunner;
+	const runner: ExecRunner =
+		run ??
+		((command, args) => defaultExecRunner(command, args, PS_EXEC_TIMEOUT_MS));
 	const cmdRes = runner("/bin/ps", ["-ww", "-axo", "pid=,command="]);
 	if (cmdRes.status !== 0 || !cmdRes.stdout) {
 		return [];
@@ -1322,7 +1302,9 @@ function queryDarwinProcessEnv(
 	command: string,
 	run?: ExecRunner,
 ): Record<string, string> | null {
-	const runner = run ?? defaultPsExecRunner;
+	const runner: ExecRunner =
+		run ??
+		((command, args) => defaultExecRunner(command, args, PS_EXEC_TIMEOUT_MS));
 	const res = runner("/bin/ps", ["eww", "-p", String(pid), "-o", "command="]);
 	if (res.status !== 0 || !res.stdout) {
 		return null;
@@ -1852,15 +1834,18 @@ export type ExecRunner = (
 	args: string[],
 ) => { status: number | null; stdout: string; stderr: string };
 
+// Shared synchronous execFileSync runner for native macOS system utilities
+// (`/usr/bin/codesign` at 30s default; `/bin/ps` at 3s via `PS_EXEC_TIMEOUT_MS`).
 function defaultExecRunner(
 	command: string,
 	args: string[],
+	timeoutMs = 30_000,
 ): { status: number | null; stdout: string; stderr: string } {
 	try {
 		const stdout = execFileSync(command, args, {
 			encoding: "utf8",
 			stdio: ["ignore", "pipe", "pipe"],
-			timeout: 30_000,
+			timeout: timeoutMs,
 			maxBuffer: 8 * 1024 * 1024,
 		});
 		return { status: 0, stdout, stderr: "" };

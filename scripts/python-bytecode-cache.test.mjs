@@ -2506,7 +2506,7 @@ const SPAWN_SITES = [
 		"execFileSync",
 		1,
 		/^\s*command,\s*args,/,
-		"`defaultExecRunner` behind `verifyMacosBundleSignature`: runs `/usr/bin/codesign` (`--verify --deep --strict` and `-dvv`) to validate the signed `Local Operator Computer.app` Swift bundle and extract its CDHash before atomic staging; `/usr/bin/codesign` is a macOS system utility and starts no Python interpreter",
+		"`defaultExecRunner` backs `verifyMacosBundleSignature` (running `/usr/bin/codesign` with `--verify --deep --strict` and `-dvv` to validate the signed `Local Operator Computer.app` Swift bundle and extract its CDHash before atomic staging) and `defaultListPosixProcesses` / `queryDarwinProcessEnv` (running `/bin/ps` for macOS companion process discovery and environment verification); `/usr/bin/codesign` and `/bin/ps` are macOS system utilities and start no Python interpreter",
 	),
 	runsCommand(
 		"src/main/computer-host.ts",
