@@ -77,12 +77,27 @@ export function SidebarSectionHeading({
 						!disclosure.open &&
 						disclosure.fold.attention > 0
 							? {
-									"aria-label": `${label}, ${t("ui.chat.sidebar.groups.attention", { count: disclosure.fold.attention })}`,
+									/*
+									 * The badge replaces the count's text while folded, so the
+									 * name would lose the section's size; it is spoken again here.
+									 */
+									"aria-label": `${label}, ${disclosure.fold.count}, ${t("ui.chat.sidebar.groups.attention", { count: disclosure.fold.attention })}`,
 								}
 							: {})}
 						onClick={disclosure.toggle}
-						className="flex h-6 w-full min-w-0 items-center gap-1 rounded-sm text-start focus-visible:-outline-offset-2!"
+						className={
+							disclosure.fold
+								? /*
+									 * A chat section's fold reads like a tag group's: chevron first, a
+									 * row-hover wash, and the same 24px-tall target. `-mx-1 px-1`
+									 * keeps the chevron on the heading's own 12px lead while moving
+									 * the focus ring (inset 2px) clear of the glyph and the label.
+									 */
+									"-mx-1 flex h-6 w-[calc(100%+0.5rem)] min-w-0 items-center gap-1 rounded-sm px-1 text-start hover:bg-row-hover focus-visible:-outline-offset-2!"
+								: "flex h-6 w-full min-w-0 items-center gap-1 rounded-sm text-start focus-visible:-outline-offset-2!"
+						}
 					>
+						{disclosure.fold && disclosure.glyph}
 						<span className={labelStyle} {...toneStyle}>
 							{label}
 						</span>
@@ -100,7 +115,7 @@ export function SidebarSectionHeading({
 									{disclosure.fold.count}
 								</span>
 							))}
-						{disclosure.glyph}
+						{!disclosure.fold && disclosure.glyph}
 					</button>
 				</h3>
 			) : (
