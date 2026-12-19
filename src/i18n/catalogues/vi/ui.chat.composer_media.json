@@ -1,5 +1,7 @@
 {
 	"ui.chat.composer_media.recording": "Đang ghi âm",
+	"ui.chat.composer_media.paused": "Đã tạm dừng",
+	"ui.chat.composer_media.silence_skipped": "đã bỏ qua {duration} khoảng lặng",
 	"ui.chat.composer_media.confirms": "chèn",
 	"ui.chat.composer_media.cancels": "hủy",
 	"ui.chat.composer_media.sends_now": "gửi ngay",

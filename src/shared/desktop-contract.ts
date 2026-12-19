@@ -10218,6 +10218,42 @@ export type DesktopMediaRequest =
 			mimeType: string;
 			fields: Record<string, string>;
 	  }
+	| {
+			op: "stt.session.create";
+			request?: {
+				provider?: string;
+				model?: string;
+				language?: string;
+				vad_mode?: string;
+				cleanup?: string;
+				remove_disfluencies?: boolean;
+				include_audio_events?: boolean;
+				idempotency_key?: string;
+				session_id?: string;
+			};
+	  }
+	| {
+			op: "stt.session.chunk";
+			sessionId: string;
+			fileName: string;
+			mimeType: string;
+			chunkIndex: number;
+			idempotencyKey: string;
+			chatSessionId?: string;
+	  }
+	| {
+			op: "stt.session.complete";
+			sessionId: string;
+			chatSessionId?: string;
+	  }
+	| {
+			op: "stt.session.get";
+			sessionId: string;
+	  }
+	| {
+			op: "stt.session.cancel";
+			sessionId: string;
+	  }
 	| { op: "agent.import"; fileName: string }
 	| { op: "agent.export"; agentId: string }
 	/*

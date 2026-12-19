@@ -1043,6 +1043,8 @@ export const useMessageInput = ({
 	const transcriptTail = useRef<{
 		conversationId: string;
 		value: string;
+		scrollToTail: boolean;
+		restoreSelection: { start: number; end: number; scrollTop: number } | null;
 	} | null>(null);
 	const sendClearPendingRef = useRef(false);
 
@@ -1050,6 +1052,27 @@ export const useMessageInput = ({
 		const pending = pendingTranscriptRef.current;
 		pendingTranscriptRef.current = [];
 		const live = writer.current;
+		// Capture pre-append focus/selection once before any batch writes mutate
+		// the controlled textarea so mid-draft editing is never yanked to the tail.
+		const field = textareaRef.current;
+		const wasFocused = Boolean(field && document.activeElement === field);
+		const preBatchSelection =
+			wasFocused && field
+				? {
+						start: field.selectionStart ?? field.value.length,
+						end: field.selectionEnd ?? field.value.length,
+						scrollTop: field.scrollTop,
+						length: field.value.length,
+					}
+				: null;
+		let batchDecision: {
+			scrollToTail: boolean;
+			restoreSelection: {
+				start: number;
+				end: number;
+				scrollTop: number;
+			} | null;
+		} | null = null;
 		for (const { destination, text, follow } of pending) {
 			if (live.conversationId !== destination) {
 				// An unrelated navigation must not overwrite the new box. The
@@ -1067,9 +1090,34 @@ export const useMessageInput = ({
 				setInputValue((current) => joinTranscript(current, text));
 				continue;
 			}
-			const value = joinTranscript(getCurrentInput(destination), text);
-			if (follow)
-				transcriptTail.current = { conversationId: destination, value };
+			const prev = getCurrentInput(destination);
+			const value = joinTranscript(prev, text);
+			if (batchDecision === null) {
+				const wasAtTail =
+					!preBatchSelection ||
+					(preBatchSelection.start >= prev.length &&
+						preBatchSelection.end >= prev.length);
+				if (follow && wasAtTail) {
+					batchDecision = { scrollToTail: true, restoreSelection: null };
+				} else if (preBatchSelection && !wasAtTail) {
+					batchDecision = {
+						scrollToTail: false,
+						restoreSelection: {
+							start: preBatchSelection.start,
+							end: preBatchSelection.end,
+							scrollTop: preBatchSelection.scrollTop,
+						},
+					};
+				}
+			}
+			if (batchDecision) {
+				transcriptTail.current = {
+					conversationId: destination,
+					value,
+					scrollToTail: batchDecision.scrollToTail,
+					restoreSelection: batchDecision.restoreSelection,
+				};
+			}
 			live.handleChange(value);
 		}
 	}, [getCurrentInput]);

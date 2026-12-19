@@ -1981,10 +1981,11 @@ export async function desktopMedia(
 			...(request.op.startsWith("voice.") && isVoiceRefusalCode(declaredCode)
 				? { voiceCode: declaredCode }
 				: {}),
-			// The upload/Voice Lock refusal code, as main's relay forwards it (dev-proxy twin).
+			// The upload/Voice Lock/session refusal code, as main's relay forwards it (dev-proxy twin).
 			...((request.op === "notification_sounds.upload" ||
 				request.op === "stt.transcribe" ||
 				request.op === "transcription.create" ||
+				request.op.startsWith("stt.session.") ||
 				request.op.startsWith("voice_profile.")) &&
 			declaredCode !== undefined
 				? {
@@ -1994,6 +1995,13 @@ export async function desktopMedia(
 						},
 					}
 				: {}),
+		};
+	}
+	if (response.status === 204) {
+		return {
+			status: 204,
+			kind: "json",
+			body: null,
 		};
 	}
 	if (type.includes("application/json")) {

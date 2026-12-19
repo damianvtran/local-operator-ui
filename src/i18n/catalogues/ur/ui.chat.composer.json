@@ -96,5 +96,11 @@
 	"ui.chat.composer.dictated_away.untitled_chat": "بلا عنوان چیٹ",
 	"ui.chat.composer.dictated_away.origin_gone": "“{title}” کو نہیں بھیجا گیا: وہ چیٹ اب موجود نہیں، اس لیے لکھوایا ہوا متن بھی ضائع ہو گیا۔",
 	"ui.chat.composer.dictated_away.origin_gone_body": "نہیں بھیجا گیا: وہ چیٹ اب موجود نہیں، اس لیے لکھوایا ہوا متن بھی ضائع ہو گیا۔",
-	"ui.chat.composer.placeholder.aida_waking": "{name} کو کسی بھی وقت جواب دیں…"
+	"ui.chat.composer.placeholder.aida_waking": "{name} کو کسی بھی وقت جواب دیں…",
+	"ui.chat.composer.pause_recording": "ریکارڈنگ موقوف کریں",
+	"ui.chat.composer.resume_recording": "ریکارڈنگ بحال کریں",
+	"ui.chat.composer.long_transcript.title": "ڈکٹیشن ٹرانسکرپٹ",
+	"ui.chat.composer.long_transcript.stats": "{words, plural, one {# لفظ} other {# الفاظ}} · {chars, plural, one {# حرف} other {# حروف}}",
+	"ui.chat.composer.long_transcript.expand": "پھیلائیں",
+	"ui.chat.composer.long_transcript.collapse": "سمیٹیں"
 }

@@ -1,8 +1,10 @@
 import { Send } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 
 import { KeyboardShortcut } from "@shared/components/common/keyboard-shortcut";
-import { t } from "@shared/i18n";
+import { formatDuration, t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
+import { formatLongDuration } from "@shared/lib/long-dictation";
 import { cn } from "@shared/lib/utils";
 
 import {
@@ -16,8 +18,17 @@ import { DICTATION_WAVEFORM_LAYOUT } from "./audio-recording-waveform-layout";
  */
 type AudioRecordingIndicatorProps = {
 	isRecording: boolean;
+	/** True when an active long-dictation take is paused (mic stays open, timer frozen). */
+	isPaused?: boolean;
 	/** Borrowed from the recorder; absent while a press is preparing. */
 	stream: MediaStream | null;
+	/**
+	 * Active recording duration in whole seconds (excludes paused intervals).
+	 * When omitted during recording, an isolated 1 Hz leaf timer counts locally.
+	 */
+	elapsedSeconds?: number;
+	/** Cumulative server-side VAD silence skipped in seconds; shown at >= 5 s. */
+	silenceSkippedSecs?: number;
 	/**
 	 * The host draws a "Send recording" control beside Confirm, so the hint line
 	 * names it. The one irreversible action of the three (it transcribes AND
@@ -35,6 +46,48 @@ type AudioRecordingIndicatorProps = {
 	 */
 	preparingLabel?: string | null;
 };
+
+/** Threshold (seconds) above which the subtle silence-saved indicator renders. */
+const SILENCE_SKIPPED_DISPLAY_MIN_SECS = 5;
+
+/** Sub-second poll so whole-second transitions land promptly without 5 Hz React commits. */
+const ELAPSED_POLL_MS = 250;
+
+/**
+ * Isolated leaf timer: commits only when the displayed whole second changes
+ * (1 Hz) so ticking never re-renders the composer or waveform canvas.
+ */
+function FallbackElapsedReadout({ paused }: { paused: boolean }) {
+	const [seconds, setSeconds] = useState(0);
+	const accumulatedRef = useRef(0);
+	useEffect(() => {
+		if (paused) return;
+		const segmentStart = performance.now();
+		const baseSeconds = accumulatedRef.current;
+		let lastSeconds = baseSeconds;
+		const tick = window.setInterval(() => {
+			const next =
+				baseSeconds + Math.floor((performance.now() - segmentStart) / 1000);
+			if (next !== lastSeconds) {
+				lastSeconds = next;
+				accumulatedRef.current = next;
+				setSeconds(next);
+			}
+		}, ELAPSED_POLL_MS);
+		return () => {
+			accumulatedRef.current = lastSeconds;
+			window.clearInterval(tick);
+		};
+	}, [paused]);
+	return (
+		<span
+			data-dictation-elapsed=""
+			className="shrink-0 font-mono text-meta-sm tabular-nums text-ink-muted"
+		>
+			{formatLongDuration(seconds)}
+		</span>
+	);
+}
 
 const MIN_BAR_HEIGHT = 2; // Minimum height of a bar in pixels
 const MAX_BAR_HEIGHT = 34; // Maximum height of a bar in pixels
@@ -57,7 +110,10 @@ const WAVEFORM_CLASS = "block h-9 w-full text-accent";
  */
 export const AudioRecordingIndicator = ({
 	isRecording,
+	isPaused = false,
 	stream,
+	elapsedSeconds,
+	silenceSkippedSecs = 0,
 	sendsNow = false,
 	wrapHints = false,
 	preparingLabel = null,
@@ -69,6 +125,9 @@ export const AudioRecordingIndicator = ({
 	if (!isRecording && !preparing) {
 		return null;
 	}
+	const paused = isRecording && isPaused;
+	const showSilenceSkipped =
+		!preparing && silenceSkippedSecs >= SILENCE_SKIPPED_DISPLAY_MIN_SECS;
 
 	return (
 		/*
@@ -110,60 +169,86 @@ export const AudioRecordingIndicator = ({
 			// recording exists can read the press as one.
 			{...(preparing
 				? { "data-preparing-lane": "" }
-				: { "data-recording-indicator": "" })}
+				: {
+						"data-recording-indicator": "",
+						...(paused ? { "data-recording-paused": "" } : {}),
+					})}
 			className={cn(
 				"mt-2 flex w-full min-w-0 flex-col gap-2 px-2",
-				preparing ? "text-ink-muted" : "text-accent",
+				preparing || paused ? "text-ink-muted" : "text-accent",
 			)}
 		>
 			<div
 				className={cn(
-					"flex min-w-0 items-center gap-2",
+					"flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1",
 					wrapHints && "flex-wrap",
 				)}
 			>
-				<RecordingPulseDot preparing={preparing} />
-				{preparing ? (
-					/*
-					 * THE STATE IS ANNOUNCED, not merely painted: the words are only
-					 * announced if they ARE a live region - an `<output>`, this file's
-					 * spelling of `role="status"`. No pulse and no waveform yet: the one
-					 * indeterminate element on the surface is the ring on the mic's own
-					 * busy face (branding 5).
-					 */
-					<output
-						data-preparing-indicator=""
-						className="shrink-0 font-medium text-body-sm text-ink-muted"
+				<RecordingPulseDot preparing={preparing} paused={paused} />
+				{/*
+				 * THE STATE IS ANNOUNCED, not merely painted: ONE persistent `<output>`
+				 * (`role="status"`, polite live region) stays mounted across
+				 * preparing -> recording -> paused -> recording so screen readers
+				 * announce every transition while the 1 Hz elapsed timer remains
+				 * outside the live region.
+				 */}
+				<output
+					data-recording-status=""
+					className={cn(
+						"shrink-0 font-medium text-body-sm",
+						preparing || paused ? "text-ink-muted" : "text-accent",
+					)}
+				>
+					{preparing ? (
+						<span data-preparing-indicator="">{preparingLabel}</span>
+					) : paused ? (
+						t("ui.chat.composer_media.paused")
+					) : (
+						t("ui.chat.composer_media.recording")
+					)}
+				</output>
+				{!preparing &&
+					(elapsedSeconds !== undefined ? (
+						<span
+							data-dictation-elapsed=""
+							className="shrink-0 font-mono text-meta-sm tabular-nums text-ink-muted"
+						>
+							{formatLongDuration(elapsedSeconds)}
+						</span>
+					) : (
+						<FallbackElapsedReadout paused={paused} />
+					))}
+				{showSilenceSkipped && (
+					<span
+						data-silence-skipped=""
+						className="max-w-full truncate whitespace-nowrap text-meta-sm text-ink-dim"
 					>
-						{preparingLabel}
-					</output>
-				) : (
-					<span className="shrink-0 font-medium text-body-sm text-accent">
-						{t("ui.chat.composer_media.recording")}
+						{t("ui.chat.composer_media.silence_skipped", {
+							duration: formatDuration(silenceSkippedSecs),
+						})}
 					</span>
 				)}
 				<span
 					className={cn(
-						"ms-auto flex min-w-0 items-center gap-1.5 text-body-sm text-ink-dim",
-						wrapHints && "flex-wrap",
+						"ms-auto flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-body-sm text-ink-dim",
 						// Not offered before there is anything to press them on; the
 						// row keeps its height either way.
 						preparing && "invisible",
 					)}
 				>
-					<span className="flex items-center gap-1">
+					<span className="flex items-center gap-1 whitespace-nowrap">
 						<KeyboardShortcut shortcut="Enter" />
 						{t("ui.chat.composer_media.confirms")}
 					</span>
 					<span aria-hidden="true">·</span>
-					<span className="flex items-center gap-1">
+					<span className="flex items-center gap-1 whitespace-nowrap">
 						<KeyboardShortcut shortcut="Esc" />
 						{t("ui.chat.composer_media.cancels")}
 					</span>
 					{sendsNow && (
 						<>
 							<span aria-hidden="true">·</span>
-							<span className="flex items-center gap-1">
+							<span className="flex items-center gap-1 whitespace-nowrap">
 								<Send aria-hidden="true" className="size-3.5" />
 								{t("ui.chat.composer_media.sends_now")}
 							</span>
@@ -186,8 +271,8 @@ export const AudioRecordingIndicator = ({
 					<div className={WAVEFORM_CLASS} />
 				) : (
 					<AudioRecordingWaveform
-						isRecording={isRecording}
-						stream={stream ?? null}
+						isRecording={isRecording && !paused}
+						stream={paused ? null : (stream ?? null)}
 						{...DICTATION_WAVEFORM_LAYOUT}
 						minBarHeight={MIN_BAR_HEIGHT}
 						maxBarHeight={MAX_BAR_HEIGHT}

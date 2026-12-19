@@ -692,10 +692,24 @@ test("Q1/R2-1/D9/D14: the press opens the recording lane at its final height; th
 		"src/renderer/src/features/chat/components/audio-recording-indicator.tsx",
 		"utf8",
 	);
-	// The words live in the lane's label row, as a live region.
+	// The words live in the lane's label row, as ONE persistent live region
+	// covering preparing, recording, and paused states (D8) while keeping the
+	// 1 Hz elapsed readout outside it.
 	const at = lane.indexOf('data-preparing-indicator=""');
 	assert.ok(at > -1, "the preparing sentence is gone from the lane");
-	assert.ok(lane.lastIndexOf("<output", at) > lane.indexOf("preparing ?"));
+	const outputStart = lane.lastIndexOf("<output", at);
+	const outputEnd = lane.indexOf("</output>", at);
+	assert.ok(
+		outputStart > -1 && outputEnd > at,
+		"preparing indicator must live inside the persistent <output> live region",
+	);
+	const outputSlice = lane.slice(outputStart, outputEnd);
+	assert.ok(outputSlice.includes("ui.chat.composer_media.paused"));
+	assert.ok(outputSlice.includes("ui.chat.composer_media.recording"));
+	assert.ok(
+		!outputSlice.includes("data-dictation-elapsed"),
+		"1 Hz elapsed timer must stay outside the <output> live region",
+	);
 	// The preparing lane is the recording lane's own block: same wrapper, same
 	// waveform height (the empty box takes the canvas's class), so nothing moves
 	// at the handover.

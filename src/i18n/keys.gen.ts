@@ -6506,7 +6506,12 @@ export type MessageParams = {
 	"ui.chat.composer.dictation_failed_transient_take_kept": undefined;
 	"ui.chat.composer.insert_transcript": undefined;
 	"ui.chat.composer.insert_transcript_hint": undefined;
+	"ui.chat.composer.long_transcript.collapse": undefined;
+	"ui.chat.composer.long_transcript.expand": undefined;
+	"ui.chat.composer.long_transcript.stats": { words: number; chars: number };
+	"ui.chat.composer.long_transcript.title": undefined;
 	"ui.chat.composer.message": undefined;
+	"ui.chat.composer.pause_recording": undefined;
 	"ui.chat.composer.placeholder.aida_waking": { name: string };
 	"ui.chat.composer.placeholder.answer": undefined;
 	"ui.chat.composer.placeholder.aside": undefined;
@@ -6525,6 +6530,7 @@ export type MessageParams = {
 	"ui.chat.composer.placeholder.waiting_queue": undefined;
 	"ui.chat.composer.placeholder.waiting_steer": undefined;
 	"ui.chat.composer.processing_audio": undefined;
+	"ui.chat.composer.resume_recording": undefined;
 	"ui.chat.composer.secret_ask_notice": undefined;
 	"ui.chat.composer.secret_ask_open": undefined;
 	"ui.chat.composer.secret_closure_notice": undefined;
@@ -6583,10 +6589,12 @@ export type MessageParams = {
 	"ui.chat.composer_media.pasted_file": undefined;
 	"ui.chat.composer_media.pasted_image": undefined;
 	"ui.chat.composer_media.pasted_type": { mimeType: string };
+	"ui.chat.composer_media.paused": undefined;
 	"ui.chat.composer_media.preview_failed": undefined;
 	"ui.chat.composer_media.recording": undefined;
 	"ui.chat.composer_media.remove_attachment": undefined;
 	"ui.chat.composer_media.sends_now": undefined;
+	"ui.chat.composer_media.silence_skipped": { duration: string };
 	"ui.chat.composer_notes.default_not_saved": { reason: string };
 	"ui.chat.composer_notes.default_not_saved_fallback": undefined;
 	"ui.chat.composer_notes.default_saved": { model: string };

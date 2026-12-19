@@ -96,5 +96,11 @@
 	"ui.chat.composer.dictated_away.untitled_chat": "बिना शीर्षक वाली चैट",
 	"ui.chat.composer.dictated_away.origin_gone": "“{title}” को नहीं भेजा गया: वह चैट अब मौजूद नहीं है, इसलिए बोला हुआ टेक्स्ट भी चला गया।",
 	"ui.chat.composer.dictated_away.origin_gone_body": "नहीं भेजा गया: वह चैट अब मौजूद नहीं है, इसलिए बोला हुआ टेक्स्ट भी चला गया।",
-	"ui.chat.composer.placeholder.aida_waking": "{name} को कभी भी जवाब दें…"
+	"ui.chat.composer.placeholder.aida_waking": "{name} को कभी भी जवाब दें…",
+	"ui.chat.composer.pause_recording": "रिकॉर्डिंग रोकें",
+	"ui.chat.composer.resume_recording": "रिकॉर्डिंग जारी रखें",
+	"ui.chat.composer.long_transcript.title": "डिक्टेशन ट्रांसक्रिप्ट",
+	"ui.chat.composer.long_transcript.stats": "{words, plural, one {# शब्द} other {# शब्द}} · {chars, plural, one {# अक्षर} other {# अक्षर}}",
+	"ui.chat.composer.long_transcript.expand": "फैलाएँ",
+	"ui.chat.composer.long_transcript.collapse": "समेटें"
 }

@@ -72,6 +72,12 @@ export type ConversationInputState = {
 	 */
 	attachments: Attachment[];
 	/**
+	 * True when `currentInput` contains dictated speech (so a >2,000-char draft
+	 * renders the collapsible `LongTranscriptCard` even after switching
+	 * conversations and returning; cleared automatically on submit/empty/clear).
+	 */
+	hasDictatedDraft?: boolean;
+	/**
 	 * How many characters of `currentInput` are characters an Esc unredacted back
 	 * into the composer as PLAIN TEXT, or 0/absent when the draft holds none.
 	 *
@@ -647,6 +653,16 @@ type ConversationInputStoreState = {
 	 * defect that shipped without it.
 	 */
 	setComposerText: (conversationId: string, value: string) => void;
+
+	/**
+	 * Mark whether a conversation's current draft includes dictated speech.
+	 * Persisted per conversation so switching chats and returning keeps the
+	 * collapsible `LongTranscriptCard` visible; cleared on empty/submit/clear.
+	 */
+	setHasDictatedDraft: (
+		conversationId: string,
+		hasDictatedDraft: boolean,
+	) => void;
 
 	/**
 	 * How many characters of a conversation's draft are disclosed plain text.
@@ -1564,6 +1580,7 @@ export const useConversationInputStore = create<ConversationInputStoreState>()(
 									? undefined
 									: existing.lateDelivered,
 							currentInput: value,
+							hasDictatedDraft: value ? existing.hasDictatedDraft : undefined,
 							/*
 							 * AN EMPTY DRAFT DISCLOSES NOTHING, enforced here rather than at each
 							 * writer so it cannot be forgotten by one of them: the sentence says
@@ -1575,6 +1592,27 @@ export const useConversationInputStore = create<ConversationInputStoreState>()(
 							 * nothing.
 							 */
 							unredactedChars: value ? unredactedChars : 0,
+						},
+					},
+				});
+			},
+
+			setHasDictatedDraft: (conversationId, hasDictatedDraft) => {
+				const existing = get().inputByConversation[conversationId] || {
+					currentInput: "",
+					submittedMessages: [],
+					currentHistoryIndex: null,
+					replies: [],
+					attachments: [],
+				};
+				const nextFlag = hasDictatedDraft ? true : undefined;
+				if (existing.hasDictatedDraft === nextFlag) return;
+				set({
+					inputByConversation: {
+						...get().inputByConversation,
+						[conversationId]: {
+							...existing,
+							hasDictatedDraft: nextFlag,
 						},
 					},
 				});
@@ -1747,6 +1785,7 @@ export const useConversationInputStore = create<ConversationInputStoreState>()(
 						[conversationId]: {
 							...row,
 							currentInput: textLeaves ? "" : row.currentInput,
+							hasDictatedDraft: textLeaves ? undefined : row.hasDictatedDraft,
 							unredactedChars: textLeaves ? 0 : row.unredactedChars,
 							/*
 							 * The echo took the text out of the box, so the store is the author of a
@@ -2043,6 +2082,7 @@ export const useConversationInputStore = create<ConversationInputStoreState>()(
 						[conversationId]: {
 							...row,
 							currentInput: "",
+							hasDictatedDraft: undefined,
 							unredactedChars: 0,
 							attachments: [],
 							replies: [],
@@ -2107,6 +2147,7 @@ export const useConversationInputStore = create<ConversationInputStoreState>()(
 						[conversationId]: {
 							...existing,
 							currentInput: value,
+							hasDictatedDraft: value ? existing.hasDictatedDraft : undefined,
 							/*
 							 * KEPT, NOT ZEROED (agent review round 2, N-3): the store's own
 							 * convention, set by `beginInFlight`, is that a disclosure survives

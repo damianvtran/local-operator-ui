@@ -486,6 +486,16 @@ export const dictatedSends = {
 		patchIntent(id, { stage: "transcribing" });
 	},
 
+	/**
+	 * Advance the recorded expected draft as post-press chunks land while the user
+	 * is still on the origin conversation without manually editing, so a later
+	 * switch away before `/complete` settles does not misread our own chunk append
+	 * as a user edit.
+	 */
+	advanceDraft(id: string, draftAtPress: string): void {
+		patchIntent(id, { draftAtPress });
+	},
+
 	/** The page refused a send it was asked to make for an origin it is not showing. */
 	refuseAway(
 		originId: string,

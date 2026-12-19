@@ -96,5 +96,11 @@
 	"ui.chat.composer.dictated_away.untitled_chat": "Cuộc trò chuyện chưa đặt tên",
 	"ui.chat.composer.dictated_away.origin_gone": "Chưa gửi tới “{title}”: cuộc trò chuyện đó không còn nữa, nên nội dung đã đọc chính tả cũng mất.",
 	"ui.chat.composer.dictated_away.origin_gone_body": "Chưa gửi: cuộc trò chuyện đó không còn nữa, nên nội dung đã đọc chính tả cũng mất.",
-	"ui.chat.composer.placeholder.aida_waking": "Trả lời {name} bất cứ lúc nào…"
+	"ui.chat.composer.placeholder.aida_waking": "Trả lời {name} bất cứ lúc nào…",
+	"ui.chat.composer.pause_recording": "Tạm dừng ghi âm",
+	"ui.chat.composer.resume_recording": "Tiếp tục ghi âm",
+	"ui.chat.composer.long_transcript.title": "Bản chép lời đọc chính tả",
+	"ui.chat.composer.long_transcript.stats": "{words, plural, other {# từ}} · {chars, plural, other {# ký tự}}",
+	"ui.chat.composer.long_transcript.expand": "Mở rộng",
+	"ui.chat.composer.long_transcript.collapse": "Thu gọn"
 }

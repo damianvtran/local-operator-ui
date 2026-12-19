@@ -1,5 +1,6 @@
 import { TranscriptionApi } from "@shared/api/local-operator/transcription-api";
 import {
+	emptyTranscriptionMessage,
 	isTransientTranscriptionFailure,
 	transcriptionFailureMessage,
 	transcriptionFailureRowMessage,
@@ -12,6 +13,12 @@ import {
 	setDictationActive,
 } from "@shared/hooks/use-speech-to-text-manager";
 import { t } from "@shared/i18n";
+import {
+	CHUNK_ROTATION_MS,
+	LongDictationController,
+	type LongDictationFinishResult,
+	createDesktopLongDictationTransport,
+} from "@shared/lib/long-dictation";
 import {
 	VOICE_LOCK_AUDIO_CONSTRAINTS,
 	type VoiceLockNotice,
@@ -53,8 +60,14 @@ import {
 export const MIN_DICTATION_CLIP_MS = 250;
 
 export type DraftDictation = {
-	/** The recorder is running: the strip is up and the field takes no keys. */
+	/** The recorder is running or paused: the strip is up and the field takes no keys. */
 	isRecording: boolean;
+	/** The active take is paused (mic tracks stay open, timer frozen). */
+	isPaused: boolean;
+	/** Active recording duration in whole seconds (excludes paused intervals). */
+	elapsedSeconds: number;
+	/** Cumulative silence skipped by server-side VAD during a chunked session. */
+	silenceSkippedSecs: number;
 	/** The microphone is still being acquired: said out loud, never silent. */
 	isPreparing: boolean;
 	/** A take is in flight to the transcription service. */
@@ -79,6 +92,10 @@ export type DraftDictation = {
 	dismissVoiceLockNotice: () => void;
 	/** Begin a take (the mic's press, or the push-to-talk hold's start). */
 	start: () => Promise<void>;
+	/** Pause an active recording while keeping the microphone open for Resume. */
+	pause: () => void;
+	/** Resume a paused recording into the same session/take. */
+	resume: () => void;
 	/** The hold contract's release (`release` keeps the take, `abort` drops it). */
 	stop: (reason?: "release" | "abort") => void;
 	/** End the take and transcribe it. */
@@ -98,12 +115,18 @@ export function useDraftDictation(args: {
 	canRecord: boolean;
 	/** Synchronously reserve a shared mic until its tracks stop, or refuse. */
 	claimMicrophone?: () => (() => void) | null;
-	/** Where a finished transcript goes: the host's own draft writer. */
+	/** Where a finished or streamed transcript goes: the host's own draft writer. */
 	onTranscript: (text: string) => void;
+	/** Optional rotation interval override (defaults to `CHUNK_ROTATION_MS`, 30 s). */
+	chunkRotationMs?: number;
 }): DraftDictation {
-	const { id, canRecord, claimMicrophone, onTranscript } = args;
+	const { id, canRecord, claimMicrophone, onTranscript, chunkRotationMs } =
+		args;
 	const [isPreparing, setIsPreparing] = useState(false);
 	const [isRecording, setIsRecording] = useState(false);
+	const [isPaused, setIsPaused] = useState(false);
+	const [elapsedSeconds, setElapsedSeconds] = useState(0);
+	const [silenceSkippedSecs, setSilenceSkippedSecs] = useState(0);
 	const [isTranscribing, setIsTranscribing] = useState(false);
 	const [failure, setFailure] = useState<string | null>(null);
 	const [voiceLockNotice, setVoiceLockNotice] =
@@ -123,8 +146,9 @@ export function useDraftDictation(args: {
 
 	/*
 	 * THE TAKE IN FLIGHT: the attempt (which may exist before a recorder does),
-	 * the recorder that attempt produced, its chunks, and the retained bytes a
-	 * failed transcription may offer back.
+	 * the long-dictation controller that owns the MediaRecorder lifecycle and
+	 * chunked session rotation, and the retained bytes a failed single-shot take
+	 * may offer back.
 	 */
 	type Attempt = { startedAt: number | null; release?: () => void };
 	const attempt = useRef<Attempt | null>(null);
@@ -132,7 +156,8 @@ export function useDraftDictation(args: {
 		attempt.current?.release?.();
 		attempt.current = null;
 	}, []);
-	const recorder = useRef<MediaRecorder | null>(null);
+	const controllerRef = useRef<LongDictationController | null>(null);
+	const finishingControllerRef = useRef<LongDictationController | null>(null);
 	const retained = useRef<Blob | null>(null);
 	/*
 	 * THE BURST BELONGS TO THIS COMPOSER: a second transcription supersedes the
@@ -259,12 +284,15 @@ export function useDraftDictation(args: {
 	// stop() queues a final dataavailable and stop event. A change of question
 	// in that gap must release the track *and* invalidate the queued callback.
 	const discard = useCallback(() => {
-		const live = recorder.current;
-		recorder.current = null;
+		const live = controllerRef.current;
+		const finishing = finishingControllerRef.current;
+		controllerRef.current = null;
+		finishingControllerRef.current = null;
 		if (live) {
-			live.onstop = null;
-			if (live.state !== "inactive") live.stop();
-			for (const track of live.stream?.getTracks() ?? []) track.stop();
+			void live.discard();
+		}
+		if (finishing && finishing !== live) {
+			void finishing.discard();
 		}
 		endAttempt();
 		burst.current?.abort();
@@ -282,6 +310,9 @@ export function useDraftDictation(args: {
 		discard();
 		setIsPreparing(false);
 		setIsRecording(false);
+		setIsPaused(false);
+		setElapsedSeconds(0);
+		setSilenceSkippedSecs(0);
 		setStream(null);
 		setIsTranscribing(false);
 	}, [discard]);
@@ -296,26 +327,86 @@ export function useDraftDictation(args: {
 		if (!canRecord) reset();
 	}, [canRecord, reset]);
 
+	const handleFinishOutcome = useCallback(
+		(live: LongDictationController, outcome: LongDictationFinishResult) => {
+			if (controllerRef.current === live) {
+				controllerRef.current = null;
+			}
+			if (finishingControllerRef.current === live) {
+				finishingControllerRef.current = null;
+			}
+			endAttempt();
+			setIsRecording(false);
+			setIsPaused(false);
+			setStream(null);
+			if (outcome.mode === "cancelled") {
+				setIsTranscribing(false);
+				return;
+			}
+			if (outcome.mode === "single-shot") {
+				void transcribe(outcome.blob);
+				return;
+			}
+			// Chunked session completed: progressive chunks + trailing flush already
+			// streamed into the host draft via `onChunkTranscript`.
+			setSilenceSkippedSecs(outcome.stats.silenceSkippedSecs);
+			setIsTranscribing(false);
+			if (!outcome.transcript.trim()) {
+				showInfoToast(emptyTranscriptionMessage());
+			}
+		},
+		[endAttempt, transcribe],
+	);
+
+	const handleFinishError = useCallback(
+		(live: LongDictationController, error: unknown) => {
+			if (controllerRef.current === live) {
+				controllerRef.current = null;
+			}
+			if (finishingControllerRef.current === live) {
+				finishingControllerRef.current = null;
+			}
+			endAttempt();
+			setIsRecording(false);
+			setIsPaused(false);
+			setStream(null);
+			setIsTranscribing(false);
+			console.error("Error completing long dictation session:", error);
+			showErrorToast(transcriptionFailureMessage(error));
+		},
+		[endAttempt],
+	);
+
 	const settle = useCallback(
 		(reason: "release" | "abort") => {
-			const live = recorder.current;
+			const live = controllerRef.current;
 			const startedAt = attempt.current?.startedAt;
-			if (!live || live.state === "inactive" || startedAt == null) return;
+			if (!live || startedAt == null) return;
+			const state = live.getState();
+			if (state !== "recording" && state !== "paused") return;
+			const elapsedMs = live.getElapsedMs();
 			if (
 				reason === "abort" ||
-				performance.now() - startedAt < MIN_DICTATION_CLIP_MS
+				(elapsedMs < MIN_DICTATION_CLIP_MS &&
+					live.getStats().chunksUploaded === 0 &&
+					state !== "paused")
 			) {
 				cancel();
 				return;
 			}
-			// Keep the mic reserved until onstop actually releases the tracks.
-			// Own Enter continuously through the asynchronous stop → request handoff.
+			// Keep the mic reserved and controller cancelable until finish() settles.
+			// Own Enter continuously through the asynchronous stop -> request handoff.
+			finishingControllerRef.current = live;
 			setIsTranscribing(true);
 			setIsRecording(false);
+			setIsPaused(false);
 			setStream(null);
-			live.stop();
+			void live
+				.finish()
+				.then((outcome) => handleFinishOutcome(live, outcome))
+				.catch((error) => handleFinishError(live, error));
 		},
-		[cancel],
+		[cancel, handleFinishError, handleFinishOutcome],
 	);
 
 	const stop = useCallback(
@@ -345,7 +436,12 @@ export function useDraftDictation(args: {
 		 * The button's own gate, the hold contract's, and the manager's: this
 		 * callback is reachable without any control's `disabled` being consulted.
 		 */
-		if (!canRecord || attempt.current || recorder.current || isTranscribing)
+		if (
+			!canRecord ||
+			attempt.current ||
+			controllerRef.current ||
+			isTranscribing
+		)
 			return;
 		if (!navigator?.mediaDevices?.getUserMedia) {
 			console.error("This runtime exposes no MediaRecorder");
@@ -383,29 +479,85 @@ export function useDraftDictation(args: {
 				return;
 			}
 			granted = mediaStream;
-			const live = new MediaRecorder(mediaStream);
-			recorder.current = live;
-			const chunks: Blob[] = [];
-			live.ondataavailable = (event) => {
-				if (event.data.size > 0) chunks.push(event.data);
-			};
-			live.onstop = () => {
-				if (recorder.current !== live) return;
-				recorder.current = null;
-				const take = new Blob(chunks, { type: "audio/webm" });
-				for (const track of mediaStream.getTracks()) track.stop();
-				endAttempt();
-				// The device itself may have ended the recording.
-				setIsRecording(false);
-				setStream(null);
-				void transcribe(take);
-			};
-			live.start();
+			const controller = new LongDictationController({
+				stream: mediaStream,
+				transport: createDesktopLongDictationTransport(apiConfig.baseUrl),
+				voiceprintActive: getVoiceLockConfig().mode === "voiceprint",
+				sessionOpenStrategy: "pre-rotation",
+				chunkRotationMs: chunkRotationMs ?? CHUNK_ROTATION_MS,
+				onChunkTranscript: (text, stats) => {
+					if (controllerRef.current !== controller) return;
+					setSilenceSkippedSecs(stats.silenceSkippedSecs);
+					onTranscriptRef.current(text);
+				},
+				onStatsChange: (stats) => {
+					if (controllerRef.current !== controller) return;
+					setSilenceSkippedSecs(stats.silenceSkippedSecs);
+				},
+				onStateChange: (nextState) => {
+					if (
+						controllerRef.current !== controller &&
+						finishingControllerRef.current !== controller
+					) {
+						return;
+					}
+					if (nextState === "paused") {
+						setIsPaused(true);
+						return;
+					}
+					if (nextState === "recording") {
+						setIsPaused(false);
+						return;
+					}
+					if (nextState === "finishing") {
+						// Switch UI to transcribing immediately (e.g. on duration-ceiling
+						// auto-finish) while keeping `controllerRef`/`finishingControllerRef`
+						// armed so Cancel/Escape still calls `discard()`.
+						finishingControllerRef.current = controller;
+						setIsTranscribing(true);
+						setIsRecording(false);
+						setIsPaused(false);
+						setStream(null);
+						return;
+					}
+					if (nextState === "failed") {
+						setIsRecording(false);
+						setIsPaused(false);
+						setStream(null);
+					}
+				},
+				onChunkError: (error) => {
+					// If `finish()` is already awaiting uploadChain, `handleFinishError`
+					// owns teardown and the single error toast; only handle live-take
+					// terminal chunk failures here (preserving all streamed draft text).
+					if (finishingControllerRef.current === controller) return;
+					if (controllerRef.current !== controller) return;
+					controllerRef.current = null;
+					endAttempt();
+					setIsRecording(false);
+					setIsPaused(false);
+					setStream(null);
+					setIsTranscribing(false);
+					console.error("Error uploading dictation chunk:", error);
+					showErrorToast(transcriptionFailureMessage(error));
+				},
+				onAutoFinish: (outcome) => {
+					handleFinishOutcome(controller, outcome);
+				},
+				onAutoFinishError: (error) => {
+					handleFinishError(controller, error);
+				},
+			});
+			controllerRef.current = controller;
+			controller.start();
 			mine.startedAt = performance.now();
 			// One commit: the acknowledgment is replaced by the recording state and
 			// its borrowed stream arrives in the same render, never a frame apart.
 			setIsPreparing(false);
 			setIsRecording(true);
+			setIsPaused(false);
+			setElapsedSeconds(0);
+			setSilenceSkippedSecs(0);
 			setStream(mediaStream);
 		} catch (error) {
 			// Construction or start() can fail AFTER permission was granted.
@@ -416,9 +568,10 @@ export function useDraftDictation(args: {
 			 * must not clear the ref its SUCCESSOR put there.
 			 */
 			if (attempt.current !== mine) return;
-			recorder.current = null;
+			controllerRef.current = null;
 			endAttempt();
 			setIsPreparing(false);
+			setIsPaused(false);
 			setStream(null);
 			console.error("Error accessing microphone:", error);
 			showErrorToast(
@@ -427,7 +580,27 @@ export function useDraftDictation(args: {
 				),
 			);
 		}
-	}, [canRecord, claimMicrophone, endAttempt, isTranscribing, transcribe]);
+	}, [
+		canRecord,
+		chunkRotationMs,
+		claimMicrophone,
+		endAttempt,
+		handleFinishError,
+		handleFinishOutcome,
+		isTranscribing,
+	]);
+
+	const pause = useCallback(() => {
+		const live = controllerRef.current;
+		if (!live || live.getState() !== "recording") return;
+		void live.pause();
+	}, []);
+
+	const resume = useCallback(() => {
+		const live = controllerRef.current;
+		if (!live || live.getState() !== "paused") return;
+		void live.resume();
+	}, []);
 
 	const confirm = useCallback(() => {
 		if (!isRecording) return;
@@ -439,6 +612,24 @@ export function useDraftDictation(args: {
 		if (!canRecord || !take || attempt.current || isTranscribing) return;
 		void transcribe(take);
 	}, [canRecord, isTranscribing, transcribe]);
+
+	useEffect(() => {
+		if (!isRecording || isPaused) return;
+		let lastSeconds = Math.floor(
+			(controllerRef.current?.getElapsedMs() ?? 0) / 1000,
+		);
+		setElapsedSeconds(lastSeconds);
+		const timer = window.setInterval(() => {
+			const next = Math.floor(
+				(controllerRef.current?.getElapsedMs() ?? 0) / 1000,
+			);
+			if (next !== lastSeconds) {
+				lastSeconds = next;
+				setElapsedSeconds(next);
+			}
+		}, 250);
+		return () => window.clearInterval(timer);
+	}, [isRecording, isPaused]);
 
 	/*
 	 * THE PRESENCE COVERS THE PRESS, NOT THE TAKE, and it is keyed by this
@@ -452,6 +643,9 @@ export function useDraftDictation(args: {
 
 	return {
 		isRecording,
+		isPaused,
+		elapsedSeconds,
+		silenceSkippedSecs,
 		isPreparing,
 		isTranscribing,
 		failure: isPreparing || isRecording || isTranscribing ? null : failure,
@@ -459,6 +653,8 @@ export function useDraftDictation(args: {
 		dismissVoiceLockNotice,
 		stream,
 		start,
+		pause,
+		resume,
 		stop,
 		confirm,
 		cancel,

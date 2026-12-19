@@ -609,5 +609,43 @@
 		"placeholders": {
 			"name": "The chief of staff display name, usually Aida"
 		}
+	},
+	"ui.chat.composer.pause_recording": {
+		"role": "control tooltip and accessible name",
+		"tone": "short imperative action, sentence case; no trailing punctuation",
+		"maxCells": 24,
+		"note": "Pauses an active voice dictation session while keeping the microphone open so the user can resume later."
+	},
+	"ui.chat.composer.resume_recording": {
+		"role": "control tooltip and accessible name",
+		"tone": "short imperative action, sentence case; no trailing punctuation",
+		"maxCells": 24,
+		"note": "Resumes a paused voice dictation session into the same transcript."
+	},
+	"ui.chat.composer.long_transcript.title": {
+		"role": "collapsible long-transcript summary banner heading",
+		"tone": "short noun phrase, sentence case",
+		"maxCells": 28,
+		"note": "Heading shown above the composer field when a dictated draft exceeds 2,000 characters."
+	},
+	"ui.chat.composer.long_transcript.stats": {
+		"role": "collapsible long-transcript word and character count readout",
+		"tone": "compact metadata phrase, sentence case",
+		"maxCells": 48,
+		"placeholders": {
+			"words": "Total word count in the dictated draft",
+			"chars": "Total character count in the dictated draft"
+		},
+		"note": "Keep both ICU plural forms intact; rendered beside the long-transcript banner heading."
+	},
+	"ui.chat.composer.long_transcript.expand": {
+		"role": "toggle button label to expand a collapsed long dictated transcript",
+		"tone": "short imperative action, sentence case",
+		"maxCells": 16
+	},
+	"ui.chat.composer.long_transcript.collapse": {
+		"role": "toggle button label to collapse an expanded long dictated transcript",
+		"tone": "short imperative action, sentence case",
+		"maxCells": 16
 	}
 }

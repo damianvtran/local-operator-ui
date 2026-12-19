@@ -71,6 +71,12 @@ export type RecordingPulseDotProps = {
 	 * expanding `border-accent` ring.
 	 */
 	preparing?: boolean;
+	/**
+	 * While a live dictation take is paused, render a high-contrast static
+	 * `bg-ink-muted` pause indicator (>= 6.76:1 across all palettes, WCAG 1.4.11)
+	 * with no pulse ring so paused is visually distinct from preparing and active.
+	 */
+	paused?: boolean;
 };
 
 /**
@@ -79,23 +85,40 @@ export type RecordingPulseDotProps = {
  */
 export const RecordingPulseDot = ({
 	preparing = false,
-}: RecordingPulseDotProps): JSX.Element => (
-	<>
-		{/* i18n: ignore CSS @keyframes style sheet, not user-facing copy. */}
-		{!preparing && <style>{PULSE_KEYFRAMES}</style>}
-		<span className="relative block size-2 shrink-0" aria-hidden="true">
-			{!preparing && (
-				<span className="absolute inset-0 rounded-full border border-accent opacity-0 animate-[recording-ping_1.6s_ease-out_infinite]" />
-			)}
+	paused = false,
+}: RecordingPulseDotProps): JSX.Element => {
+	const live = !preparing && !paused;
+	return (
+		<>
+			{/* i18n: ignore CSS @keyframes style sheet, not user-facing copy. */}
+			{live && <style>{PULSE_KEYFRAMES}</style>}
 			<span
-				className={cn(
-					"block size-2 rounded-full",
-					preparing ? "bg-ink-disabled" : "bg-accent",
+				data-recording-dot={
+					preparing ? "preparing" : paused ? "paused" : "live"
+				}
+				className="relative flex size-2 shrink-0 items-center justify-center"
+				aria-hidden="true"
+			>
+				{live && (
+					<span className="absolute inset-0 rounded-full border border-accent opacity-0 animate-[recording-ping_1.6s_ease-out_infinite]" />
 				)}
-			/>
-		</span>
-	</>
-);
+				{!preparing && paused ? (
+					<span className="flex size-2 items-center justify-center gap-0.5">
+						<span className="h-2 w-0.5 rounded-[0.5px] bg-ink-muted" />
+						<span className="h-2 w-0.5 rounded-[0.5px] bg-ink-muted" />
+					</span>
+				) : (
+					<span
+						className={cn(
+							"block size-2 rounded-full",
+							preparing ? "bg-ink-disabled" : "bg-accent",
+						)}
+					/>
+				)}
+			</span>
+		</>
+	);
+};
 
 RecordingPulseDot.displayName = "RecordingPulseDot";
 

@@ -2,13 +2,14 @@ import { Spinner } from "@shared/components/common/spinner";
 import { Button } from "@shared/components/ui/button";
 import { useRecordingShortcutLabel } from "@shared/hooks/use-recording-shortcut";
 import { resolvePushToTalkBinding } from "@shared/hooks/use-speech-to-text-manager";
-import { isolateLtr, t } from "@shared/i18n";
+import { formatDuration, isolateLtr, t } from "@shared/i18n";
+import { formatLongDuration } from "@shared/lib/long-dictation";
 import {
 	type RadientSpeechBlock,
 	speechUnavailableReason,
 } from "@shared/lib/speech-gate";
 import { cn } from "@shared/lib/utils";
-import { Check, CircleAlert, Mic, X } from "lucide-react";
+import { Check, CircleAlert, Mic, Pause, Play, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { recordingHintParts } from "../../../../shared/recording-shortcut";
 import { rendererPlatform } from "../../mini-view/renderer-platform";
@@ -28,20 +29,27 @@ export type TeamBridgeRecordingProbe = {
 const ELAPSED_POLL_MS = 200;
 
 /**
- * A take's elapsed time as `m:ss`. A numeral in the machine register rather
- * than a sentence: there is no copy to translate, and the strip's label beside
- * it is what says what the number is.
+ * A take's elapsed time as `m:ss` (under 1h) or `h:mm:ss` (at >= 1h). A numeral
+ * in the machine register rather than a sentence: there is no copy to translate,
+ * and the strip's label beside it is what says what the number is.
  */
 const formatElapsedSeconds = (totalSeconds: number): string =>
-	`${Math.floor(totalSeconds / 60)}:${String(totalSeconds % 60).padStart(2, "0")}`;
+	formatLongDuration(totalSeconds);
 
 /**
  * Isolated leaf timer: commits only when the displayed whole second changes
  * (1 Hz) so ticking never re-renders the composer, waveform, or thread pane.
  */
-function RecordingElapsedReadout() {
+function RecordingElapsedReadout({
+	elapsedSeconds,
+	paused,
+}: {
+	elapsedSeconds?: number;
+	paused?: boolean;
+}) {
 	const [seconds, setSeconds] = useState(0);
 	useEffect(() => {
+		if (elapsedSeconds !== undefined || paused) return;
 		const started = performance.now();
 		let lastSeconds = 0;
 		const tick = window.setInterval(() => {
@@ -52,13 +60,13 @@ function RecordingElapsedReadout() {
 			}
 		}, ELAPSED_POLL_MS);
 		return () => window.clearInterval(tick);
-	}, []);
+	}, [elapsedSeconds, paused]);
 	return (
 		<span
 			data-dictation-elapsed=""
 			className="shrink-0 font-mono text-meta-sm tabular-nums text-ink-muted"
 		>
-			{formatElapsedSeconds(seconds)}
+			{formatElapsedSeconds(elapsedSeconds ?? seconds)}
 		</span>
 	);
 }
@@ -143,31 +151,51 @@ export function TeamBridgeRecordingStrip({
 			 */}
 			<div
 				data-dictation-strip=""
-				className="flex min-w-0 flex-1 items-center gap-2 ps-1.5"
+				className="@container/dictstrip flex min-w-0 flex-1 items-center gap-2 overflow-hidden ps-1.5"
 			>
-				<RecordingPulseDot preparing={dictation.isPreparing} />
+				<RecordingPulseDot
+					preparing={dictation.isPreparing}
+					paused={dictation.isPaused}
+				/>
 				<span
 					aria-live="polite"
 					className={cn(
 						"min-w-0 truncate font-medium text-meta-sm",
-						dictation.isPreparing ? "text-ink-muted" : "text-accent",
+						dictation.isPreparing || dictation.isPaused
+							? "text-ink-muted"
+							: "text-accent",
 					)}
 				>
 					{dictation.isPreparing
 						? t("ui.chat.composer.starting_recording")
-						: t("ui.chat.composer.placeholder.recording")}
+						: dictation.isPaused
+							? t("ui.chat.composer_media.paused")
+							: t("ui.chat.composer.placeholder.recording")}
 				</span>
 				{dictation.isRecording && (
 					<>
-						<RecordingElapsedReadout />
+						<RecordingElapsedReadout
+							elapsedSeconds={dictation.elapsedSeconds}
+							paused={dictation.isPaused}
+						/>
+						{dictation.silenceSkippedSecs >= 5 && (
+							<span
+								data-silence-skipped=""
+								className="hidden min-w-0 truncate whitespace-nowrap text-meta-sm text-ink-dim @min-[280px]/dictstrip:inline"
+							>
+								{t("ui.chat.composer_media.silence_skipped", {
+									duration: formatDuration(dictation.silenceSkippedSecs),
+								})}
+							</span>
+						)}
 						<div
 							data-dictation-waveform=""
 							aria-hidden="true"
 							className="min-w-0 flex-1 overflow-hidden px-1"
 						>
 							<AudioRecordingWaveform
-								isRecording={dictation.isRecording}
-								stream={dictation.stream}
+								isRecording={dictation.isRecording && !dictation.isPaused}
+								stream={dictation.isPaused ? null : dictation.stream}
 								className="block h-6 w-full text-accent"
 								maxBarHeight={22}
 								barPitch={5}
@@ -176,6 +204,33 @@ export function TeamBridgeRecordingStrip({
 					</>
 				)}
 			</div>
+			{dictation.isRecording && (
+				<Button
+					variant="ghost"
+					size="icon-sm"
+					data-dictation-pause=""
+					aria-pressed={dictation.isPaused}
+					className="shrink-0 text-ink-muted hover:text-ink"
+					aria-label={
+						dictation.isPaused
+							? t("ui.chat.composer.resume_recording")
+							: t("ui.chat.composer.pause_recording")
+					}
+					title={
+						dictation.isPaused
+							? t("ui.chat.composer.resume_recording")
+							: t("ui.chat.composer.pause_recording")
+					}
+					onFocus={dictation.onActionFocus}
+					onClick={dictation.isPaused ? dictation.resume : dictation.pause}
+				>
+					{dictation.isPaused ? (
+						<Play aria-hidden="true" />
+					) : (
+						<Pause aria-hidden="true" />
+					)}
+				</Button>
+			)}
 			{dictation.isRecording && (
 				<Button
 					variant="ghost"
