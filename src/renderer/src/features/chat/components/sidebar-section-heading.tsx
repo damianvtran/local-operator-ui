@@ -8,6 +8,7 @@ export function SidebarSectionHeading({
 	action,
 	disclosure,
 	sticky = true,
+	tone,
 }: {
 	label: string;
 	action?: ReactNode;
@@ -19,7 +20,13 @@ export function SidebarSectionHeading({
 	};
 	/** Stick to the top of the sidebar scroller while its section scrolls. */
 	sticky?: boolean;
+	/**
+	 * A colour for the label (Colourful sidebar). Absent draws today's `ink-dim`: no
+	 * `style` attribute is emitted, so a heading without a tone is byte-identical.
+	 */
+	tone?: string;
 }) {
+	const toneStyle = tone ? { style: { color: tone } } : {};
 	return (
 		<div
 			data-sidebar-section-heading=""
@@ -56,12 +63,16 @@ export function SidebarSectionHeading({
 						onClick={disclosure.toggle}
 						className="flex h-6 w-full min-w-0 items-center gap-1 rounded-sm text-start focus-visible:-outline-offset-2!"
 					>
-						<span className={labelStyle}>{label}</span>
+						<span className={labelStyle} {...toneStyle}>
+							{label}
+						</span>
 						{disclosure.glyph}
 					</button>
 				</h3>
 			) : (
-				<h3 className={labelStyle}>{label}</h3>
+				<h3 className={labelStyle} {...toneStyle}>
+					{label}
+				</h3>
 			)}
 			{action}
 		</div>

@@ -382,6 +382,7 @@ import {
 	tailExtendDue,
 } from "../sidebar-scope-paging";
 import { sidebarScrollerSpaceIsDead } from "../sidebar-space-dead";
+import { sectionHeadingColour, tagDotColour } from "../sidebar-tag-colour";
 import { mergeSidebarCallouts } from "../use-sidebar-callout-visit";
 import { builtinOfferSentence } from "./builtin-offer-sentence";
 import { ChatRemoteMark } from "./chat-remote-mark";
@@ -1960,7 +1961,18 @@ export const ChatSidebar = memo(function ChatSidebar({
 		density: rowDensity,
 		timeOnRows,
 		agentPictures,
+		colourful,
+		rowDots,
+		tagHeadings,
 	} = sanitizeSidebarAppearance(rawSidebarAppearance);
+	/*
+	 * Tag headers and tag dots read these. `undefined` at the defaults, so the
+	 * header gets no prop and draws today's markup.
+	 */
+	const tagHeaderLook =
+		colourful || tagHeadings === "clear"
+			? { colourful, clear: tagHeadings === "clear" }
+			: undefined;
 	const rowDensityClass = sidebarRowDensityClass(rowDensity);
 	const [viewOpen, setViewOpen] = useState(false);
 	const [expanded, setExpanded] = useState<Record<string, boolean>>(() => {
@@ -5231,6 +5243,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 						below={visibleTags[visibleTags.indexOf(bucket.id) + 1] ?? null}
 						announce={announcePinMove}
 						headingId={headingId}
+						look={tagHeaderLook}
 					/>
 					<div
 						id={bodyId}
@@ -5268,6 +5281,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 						below={visibleTags[visibleTags.indexOf(bucket.id) + 1] ?? null}
 						announce={announcePinMove}
 						headingId={headingId}
+						look={tagHeaderLook}
 						live={topLevel ? foldedLiveCue(bucket.rows, collapsed) : null}
 						attentionCount={
 							collapsed ? bucket.rows.filter(needsSidebarAttention).length : 0
@@ -5426,6 +5440,20 @@ export const ChatSidebar = memo(function ChatSidebar({
 		 * name the same row differently. */
 		const label =
 			firstSendTitle(start, row) ?? conversationTitleForDisplay(row.title);
+		/*
+		 * THE ROW'S TAG DOT (Settings > Appearance > Sidebar > "Row dots"). Only the
+		 * PRIMARY tag, and none for an untagged chat. Not drawn when the row already
+		 * sits under its tag's header (`tagDraggable` is exactly the tag-group body)
+		 * AND that header carries the colour: two dots for one fact. The tag's name
+		 * is already in the row's spoken text and its group, so the dot is
+		 * `aria-hidden` and adds no second announcement.
+		 */
+		const rowTagBucket =
+			rowDots === "unread-tag" ? chatTagBucket(row, tagCategories) : "untagged";
+		const tagDotId =
+			rowTagBucket !== "untagged" && !(tagDraggable && colourful)
+				? rowTagBucket
+				: null;
 		if (start && !start.sessionId) {
 			// Same footprint as the session button. Before create, no server
 			// action (including hover prewarm) has a session to address.
@@ -6032,7 +6060,11 @@ export const ChatSidebar = memo(function ChatSidebar({
 					className="flex min-w-0 flex-1 items-center gap-1.5 [@media(hover:none)]:pe-8"
 				>
 					<span className="flex min-w-0 flex-1 items-center gap-1.5">
-						<ChatSessionPicture row={row} always={agentPictures} />
+						<ChatSessionPicture
+							row={row}
+							always={agentPictures}
+							colourful={colourful}
+						/>
 						<ChatRowTitle text={label} />
 					</span>
 					{/*
@@ -6056,6 +6088,14 @@ export const ChatSidebar = memo(function ChatSidebar({
 							menuOpen && "pointer-events-none opacity-0",
 						)}
 					>
+						{tagDotId !== null && (
+							<span
+								aria-hidden="true"
+								data-sidebar-tag-dot=""
+								className="size-1.5 shrink-0 rounded-full"
+								style={{ backgroundColor: tagDotColour(tagDotId) }}
+							/>
+						)}
 						{voiceEnabled && activeVoiceSessionId === row.session_id && (
 							<VoiceRowMarker sessionId={row.session_id} />
 						)}
@@ -7660,8 +7700,17 @@ export const ChatSidebar = memo(function ChatSidebar({
 			</>
 		);
 	};
-	const sectionLabel = (label: string, action?: ReactNode) => (
-		<SidebarSectionHeading label={label} action={action} />
+	/*
+	 * `key` is the section's own key, passed only by the chat sections: with the
+	 * Colourful sidebar on, it picks the heading's accent (`sectionHeadingColour`,
+	 * which has no entry for Needs you). Absent or off draws today's heading.
+	 */
+	const sectionLabel = (label: string, action?: ReactNode, key?: string) => (
+		<SidebarSectionHeading
+			label={label}
+			action={action}
+			tone={colourful && key ? sectionHeadingColour(key) : undefined}
+		/>
 	);
 	/*
 	 * THE LIST'S ONE TAB STOP (§C4 and UX-BASELINE U6; the U2 walk's 70 presses).
@@ -9915,6 +9964,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 					{sectionLabel(
 						t(SIDEBAR_SECTION_LABEL.pinned),
 						firstSection === null ? markAllReadControl : undefined,
+						"pinned",
 					)}
 					{taggedRows(orderedPinned, "pinned", false, pinnedTagGroups)}
 					{/*
@@ -9948,7 +9998,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 						 */
 						return (
 							<section key={key}>
-								{sectionLabel(t(CHAT_LIST_SECTION_LABEL[key]))}
+								{sectionLabel(t(CHAT_LIST_SECTION_LABEL[key]), undefined, key)}
 								<p className="px-2 text-meta text-ink-dim">
 									{livenessUnread
 										? t("ui.chat.sidebar_notes.running_unread")
@@ -9971,6 +10021,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 								 * One gesture, one control, never on a row.
 								 */
 								key === firstSection ? markAllReadControl : undefined,
+								key,
 							)}
 							{key === "unread" &&
 								sectionTagGroups?.questions.map((row) => sessionRow(row))}
