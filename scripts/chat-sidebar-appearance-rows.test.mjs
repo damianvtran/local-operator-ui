@@ -587,6 +587,8 @@ const DEFAULTS = {
 	rowDots: "unread",
 	tagHeadings: "standard",
 	foldHeadings: false,
+	navStyle: "list",
+	badgeStyle: "count",
 };
 const MODES = ["section", "tag", "agent", "flat"].flatMap((groupBy) =>
 	["active-first", "recent"].map((orderBy) => ({ groupBy, orderBy })),
@@ -618,6 +620,8 @@ test("a store holding something unusable draws Today's sidebar too", async () =>
 			rowDots: "all",
 			tagHeadings: 3,
 			foldHeadings: null,
+			navStyle: "grid",
+			badgeStyle: 7,
 		},
 	});
 	assert.equal(html, golden["section|active-first"]);
