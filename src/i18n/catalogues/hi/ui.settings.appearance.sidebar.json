@@ -18,5 +18,17 @@
 	"ui.settings.appearance.sidebar.preview_chat_question": "छोटा-सा सवाल",
 	"ui.settings.appearance.sidebar.preview_chat_budget": "बजट नोट्स",
 	"ui.settings.appearance.sidebar.preview_tag_work": "काम",
-	"ui.settings.appearance.sidebar.preview_tag_home": "घर"
+	"ui.settings.appearance.sidebar.preview_tag_home": "घर",
+	"ui.settings.appearance.sidebar.colour_label": "रंगीन साइडबार",
+	"ui.settings.appearance.sidebar.colour_description": "बंद होने पर साइडबार के रंग वैसे ही रहते हैं, जैसे अभी हैं। चालू होने पर खंड के शीर्षकों, टैग के नामों और एजेंट की डिफ़ॉल्ट तस्वीरों में रंग जुड़ जाता है। चेतावनियाँ और त्रुटियाँ अपने ही रंग रखती हैं।",
+	"ui.settings.appearance.sidebar.row_dots_label": "पंक्तियों के बिंदु",
+	"ui.settings.appearance.sidebar.row_dots_description": "“सिर्फ़ अपठित” पंक्तियों का मौजूदा रूप है: अपठित चैट के लिए एक बिंदु। “अपठित + टैग” में चैट के टैग के रंग का एक बिंदु भी दिखता है।",
+	"ui.settings.appearance.sidebar.row_dots_unread": "सिर्फ़ अपठित",
+	"ui.settings.appearance.sidebar.row_dots_unread_tag": "अपठित + टैग",
+	"ui.settings.appearance.sidebar.tag_headings_label": "टैग के शीर्षक",
+	"ui.settings.appearance.sidebar.tag_headings_description": "“मानक” टैग शीर्षकों का मौजूदा रूप है। “स्पष्ट” एक टैग आइकन और पतली रेखा जोड़ता है, ताकि टैग का समूह समय के शीर्षकों से अलग दिखे।",
+	"ui.settings.appearance.sidebar.tag_headings_standard": "मानक",
+	"ui.settings.appearance.sidebar.tag_headings_clear": "स्पष्ट",
+	"ui.settings.appearance.sidebar.fold_label": "समेटे जा सकने वाले शीर्षक",
+	"ui.settings.appearance.sidebar.fold_description": "बंद होने पर शीर्षक सादे लेबल रहते हैं, जैसा अभी है। चालू होने पर आप “आपका ध्यान चाहिए”, “पिन किए हुए”, “चल रहे” और समय के शीर्षकों को समेट सकते हैं। जो आप समेटते हैं, वह याद रखा जाता है।"
 }
