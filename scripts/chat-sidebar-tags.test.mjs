@@ -212,7 +212,21 @@ test("grouping is suspended under Agent and team, In one list, and while searchi
 		source,
 		/groupChatsByTag\(rows, tagCategories, tagRowsGrouped\)/,
 	);
-	assert.match(source, /enabled: tagRowsGrouped,/);
+	/*
+	 * The Pinned section's own split (Settings > Appearance > Sidebar > Pinned
+	 * chats) is the one other reader: `today` IS `tagRowsGrouped`, `tag` skips only
+	 * the switch (never the backend gate or the search suspension), and the drag
+	 * bucketing, the groups and the re-tag drag all read the one predicate.
+	 */
+	assert.match(
+		source,
+		/const pinnedByTag =\s*groupBy === "section" &&\s*\(pinnedChats === "tag"\s*\? tagsAvailable && !query\.trim\(\)\s*: pinnedChats === "today" && tagRowsGrouped\);/,
+	);
+	assert.match(source, /enabled: tagRowsGrouped \|\| pinnedByTag,/);
+	assert.match(
+		source,
+		/groupChatsByTag\(orderedPinned, tagCategories, pinnedByTag\)/,
+	);
 });
 /*
  * ISSUE #1639: a fold is keyed by TAG, so one press folds that tag's header in

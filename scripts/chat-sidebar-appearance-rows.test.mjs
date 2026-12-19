@@ -513,12 +513,12 @@ const normalise = (html) =>
 async function renderToday(
 	rows,
 	{ groupBy, orderBy },
-	{ appearance, withDom, selected, view } = {},
+	{ appearance, withDom, selected, view, tags = TAGS } = {},
 ) {
-	globalThis.__tags = TAGS;
+	globalThis.__tags = tags;
 	globalThis.__rows = rows;
 	lib.useSessionTagsStore.setState({
-		categories: TAGS,
+		categories: tags,
 		loading: false,
 		error: null,
 	});
@@ -1586,3 +1586,473 @@ test("a row whose agent HAS a picture draws the same markup at the defaults", as
 });
 const PICTURED_ROW_DEFAULT =
 	'<span data-session-mark="avatar" class="relative flex shrink-0 size-4"><span class="relative flex shrink-0 overflow-hidden border border-control bg-sunken size-4 rounded-full" aria-hidden="true" data-agent-mark=""><span class="flex size-full items-center justify-center rounded-full bg-sunken font-medium text-ink-muted text-meta"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-bot size-2.5" aria-hidden="true"><path d="M12 8V4H8"></path><rect width="16" height="12" x="4" y="8" rx="2"></rect><path d="M2 14h2"></path><path d="M20 14h2"></path><path d="M15 13v2"></path><path d="M9 13v2"></path></svg></span></span></span>';
+
+/* ---------------------------------------------------------- Pinned chats */
+
+/*
+ * THE PINNED SETTING acts on one thing: how the Pinned section of Time sections is
+ * split. Pins here, in the user's own order:
+ *
+ *   aa..11 (untagged), aa..02 (Project), aa..10 (Project), aa..03 (Review),
+ *
+ * so a split by tag (registry order, Untagged last) reads Review, Project,
+ * Untagged and is a DIFFERENT order from the pin order, which is what lets a case
+ * tell "one list" from "by tag" from the rows alone. aa..09 is pinned too and
+ * waits on the reader, so it is in Needs you and never in Pinned.
+ */
+const PIN_IDS = [
+	"aa0000000011",
+	"aa0000000002",
+	"aa0000000010",
+	"aa0000000003",
+];
+const PIN_PINS = ["aa0000000009", ...PIN_IDS];
+const pinnedFixtureRows = () => [
+	...fixtureRows(),
+	{
+		session_id: "aa0000000010",
+		title: "Pinned project two",
+		pinned: true,
+		updated_at: ago(5 * HOUR),
+		created_at: ago(7 * DAY),
+		...tagged("tag-project"),
+	},
+	{
+		session_id: "aa0000000011",
+		title: "Pinned loose chat",
+		pinned: true,
+		updated_at: ago(7 * HOUR),
+		created_at: ago(7 * HOUR),
+	},
+];
+const PINNED = (pinnedChats, extra = {}) => ({
+	...DEFAULTS,
+	pinnedChats,
+	...extra,
+});
+const TAGS_ON = { tagsEnabled: true, pins: PIN_PINS };
+const TAGS_OFF = { tagsEnabled: false, pins: PIN_PINS };
+
+/** What the Pinned section draws: its rows in drawn order and the groups they sit in. */
+const pinnedShape = (container) => {
+	const section = container.querySelector('[data-chat-section="pinned"]');
+	if (!section) return null;
+	const ids = (node) =>
+		[...node.querySelectorAll("[data-session-row]")].map((row) =>
+			row.getAttribute("data-session-row"),
+		);
+	const groups = [...section.querySelectorAll("[data-chat-tag-group]")].map(
+		(group) => ({
+			id: group.getAttribute("data-chat-tag-group"),
+			count: group.querySelector(
+				"[data-sidebar-heading-count], [data-chat-tag-count]",
+			)?.textContent,
+			rows: ids(group),
+		}),
+	);
+	return {
+		rows: ids(section),
+		groups: groups.map((group) => group.id),
+		grouped: groups.map((group) => group.rows),
+		// Every tag group anywhere in the list, by the section it sits in.
+		allGroups: [...container.querySelectorAll("[data-chat-tag-group]")].map(
+			(group) =>
+				group.closest("[data-chat-section]")?.getAttribute("data-chat-section"),
+		),
+		html: normalise(section.outerHTML),
+	};
+};
+async function pinnedOf(appearance, view, mode = SECTION, opts = {}) {
+	let shape;
+	let list;
+	const html = await renderToday(opts.rows ?? pinnedFixtureRows(), mode, {
+		appearance,
+		view,
+		tags: opts.tags,
+		withDom: async (container) => {
+			if (opts.query !== undefined) await typeQuery(container, opts.query);
+			shape = pinnedShape(container);
+			list = normalise(container.innerHTML);
+		},
+	});
+	return { html, shape, list };
+}
+const PIN_ORDER_FLAT = PIN_IDS;
+const BY_TAG = {
+	groups: ["tag-review", "tag-project", "untagged"],
+	grouped: [
+		["aa0000000003"],
+		["aa0000000002", "aa0000000010"],
+		["aa0000000011"],
+	],
+};
+
+test("pinned chats 'today' is Today's Pinned section: split by tag exactly when the time sections are", async () => {
+	const off = (await pinnedOf(PINNED("today"), TAGS_OFF)).shape;
+	assert.deepEqual(off.rows, PIN_ORDER_FLAT, "tags off: the pin order, flat");
+	assert.deepEqual(off.groups, []);
+	const on = (await pinnedOf(PINNED("today"), TAGS_ON)).shape;
+	assert.deepEqual(on.groups, BY_TAG.groups);
+	assert.deepEqual(on.grouped, BY_TAG.grouped);
+	assert.ok(
+		!on.rows.includes("aa0000000009"),
+		"a pin that needs the reader is in Needs you, not Pinned",
+	);
+});
+
+test("pinned chats 'list': one flat list in pin order, never split by tag, tags drawn or not", async () => {
+	for (const view of [TAGS_ON, TAGS_OFF]) {
+		const { shape } = await pinnedOf(PINNED("list"), view);
+		assert.deepEqual(shape.rows, PIN_ORDER_FLAT, JSON.stringify(view));
+		assert.deepEqual(shape.groups, [], "no tag group inside Pinned");
+	}
+	// The time sections keep their own split: the setting reaches Pinned only.
+	const on = (await pinnedOf(PINNED("list"), TAGS_ON)).shape;
+	assert.ok(
+		on.allGroups.some((section) => section !== "pinned"),
+		"control: the time sections are still split by tag",
+	);
+	// And it is today's flat Pinned, byte for byte, when tags are off.
+	const today = await pinnedOf(PINNED("today"), TAGS_OFF);
+	const list = await pinnedOf(PINNED("list"), TAGS_OFF);
+	assert.equal(list.html, today.html);
+});
+
+test("pinned chats 'tag': always split by tag, Untagged last, pin order inside a group - even with the time sections unsplit", async () => {
+	const off = await pinnedOf(PINNED("tag"), TAGS_OFF);
+	assert.deepEqual(off.shape.groups, BY_TAG.groups);
+	assert.deepEqual(off.shape.grouped, BY_TAG.grouped);
+	assert.deepEqual(
+		off.shape.allGroups.filter((section) => section !== "pinned"),
+		[],
+		"nothing outside Pinned is split: Split time sections by tag is still off",
+	);
+	// With them split, it is Today's Pinned section byte for byte.
+	const on = await pinnedOf(PINNED("tag"), TAGS_ON);
+	const today = await pinnedOf(PINNED("today"), TAGS_ON);
+	assert.equal(on.shape.html, today.shape.html);
+	assert.equal(on.html, today.html, "the whole sidebar is Today's, here");
+});
+
+test("pinned chats 'tag' keeps each tag heading's count, disclosure key and fold, in Pinned and in a time section", async () => {
+	const { shape } = await pinnedOf(PINNED("tag"), {
+		...TAGS_ON,
+	});
+	// Project draws a header in Pinned and one in a time section; one key serves both.
+	const html = shape.html;
+	for (const id of ["tag-review", "tag-project"]) {
+		assert.ok(html.includes(`data-chat-tag-group="${id}"`), id);
+	}
+	let folds;
+	await renderToday(pinnedFixtureRows(), SECTION, {
+		appearance: PINNED("tag"),
+		view: TAGS_OFF,
+		withDom: (container) => {
+			folds = [
+				...container.querySelectorAll(
+					'[data-chat-section="pinned"] [data-chat-tag-group]',
+				),
+			].map((group) => ({
+				id: group.getAttribute("data-chat-tag-group"),
+				toggle: group
+					.querySelector("[aria-expanded]")
+					?.getAttribute("aria-expanded"),
+				body: group.querySelector("[data-tag-drop-body]")?.id,
+			}));
+		},
+	});
+	assert.deepEqual(
+		folds.map((fold) => [fold.id, fold.toggle]),
+		[
+			["tag-review", "true"],
+			["tag-project", "true"],
+			["untagged", "true"],
+		],
+		"each heading is a real, open disclosure",
+	);
+	assert.ok(
+		folds.every((fold) => fold.body),
+		"each body is mounted",
+	);
+});
+
+test("pinned chats: a tag fold is the saved map's, so folding Project in Pinned folds it in the sections too", async () => {
+	values.set(FOLD_KEY, JSON.stringify({ "tag:tag-project": false }));
+	let facts;
+	try {
+		await renderToday(pinnedFixtureRows(), SECTION, {
+			appearance: PINNED("tag"),
+			view: TAGS_OFF,
+			withDom: (container) => {
+				facts = [
+					...container.querySelectorAll(
+						'[data-chat-section="pinned"] [data-chat-tag-group]',
+					),
+				].map((group) => ({
+					id: group.getAttribute("data-chat-tag-group"),
+					collapsed: group.hasAttribute("data-chat-tag-collapsed"),
+					rows: group.querySelectorAll("[data-session-row]").length,
+				}));
+			},
+		});
+	} finally {
+		values.delete(FOLD_KEY);
+	}
+	assert.deepEqual(facts, [
+		{ id: "tag-review", collapsed: false, rows: 1 },
+		{ id: "tag-project", collapsed: true, rows: 0 },
+		{ id: "untagged", collapsed: false, rows: 1 },
+	]);
+});
+
+test("pinned chats under every value: Tag, Agent and flat arrangements draw the same markup", async () => {
+	for (const groupBy of ["tag", "agent", "flat"]) {
+		const mode = MODES.find((m) => m.groupBy === groupBy);
+		for (const view of [TAGS_ON, TAGS_OFF]) {
+			const base = (await pinnedOf(PINNED("today"), view, mode)).list;
+			for (const value of ["list", "tag"]) {
+				const other = (await pinnedOf(PINNED(value), view, mode)).list;
+				assert.ok(
+					other === base,
+					`${groupBy}/${value}/tagsEnabled=${view.tagsEnabled}: unchanged`,
+				);
+			}
+		}
+	}
+});
+
+test("pinned chats 'tag' with no tags at all is the flat list Today draws, with no lone Untagged group", async () => {
+	const rows = pinnedFixtureRows().map(({ tags, primary, ...row }) => row);
+	const today = await pinnedOf(PINNED("today"), TAGS_ON, SECTION, {
+		rows,
+		tags: [],
+	});
+	assert.deepEqual(today.shape.groups, [], "control: Today draws it flat too");
+	for (const view of [TAGS_ON, TAGS_OFF]) {
+		const tag = await pinnedOf(PINNED("tag"), view, SECTION, {
+			rows,
+			tags: [],
+		});
+		assert.deepEqual(tag.shape.rows, PIN_ORDER_FLAT);
+		assert.deepEqual(tag.shape.groups, []);
+		assert.equal(tag.shape.html, today.shape.html);
+	}
+});
+
+test("pinned chats 'tag' with tags in the registry but every pin untagged draws what Today draws with tags on", async () => {
+	const rows = pinnedFixtureRows().map(({ tags, primary, ...row }) => row);
+	const today = await pinnedOf(PINNED("today"), TAGS_ON, SECTION, { rows });
+	const tag = await pinnedOf(PINNED("tag"), TAGS_OFF, SECTION, { rows });
+	assert.deepEqual(tag.shape.groups, ["untagged"]);
+	assert.deepEqual(tag.shape.groups, today.shape.groups);
+	assert.equal(tag.shape.html, today.shape.html);
+});
+
+test("pinned chats: a search is flat and in the pin order under every value", async () => {
+	for (const value of ["today", "list", "tag"]) {
+		const { shape } = await pinnedOf(PINNED(value), TAGS_ON, SECTION, {
+			query: "pinned",
+		});
+		assert.deepEqual(shape.groups, [], value);
+		assert.ok(shape.rows.length >= 2, value);
+	}
+});
+
+test("pinned chats 'tag' folds with the Pinned heading: a folded section draws one flat row, a query unfolds it", async () => {
+	const foldedPinned = { "section:pinned": false };
+	const { out } = await folded(
+		{ ...FOLD_ON, pinnedChats: "tag" },
+		foldedPinned,
+		(container) => pinnedShape(container),
+		"aa0000000002",
+		TAGS_OFF,
+	);
+	assert.deepEqual(out.groups, [], "folded: no tag group");
+	assert.deepEqual(out.rows, ["aa0000000002"], "folded: the current row only");
+	const open = await folded(
+		{ ...FOLD_ON, pinnedChats: "tag" },
+		{},
+		(container) => pinnedShape(container),
+		"aa0000000002",
+		TAGS_OFF,
+	);
+	// `folded` mounts the base fixture, which has no untagged pin.
+	assert.deepEqual(open.out.groups, ["tag-review", "tag-project"]);
+});
+
+test("pinned chats 'tag': the heading colour and Clear headings reach the Pinned groups as they do in a time section", async () => {
+	const look = { colourful: true, tagHeadings: "clear" };
+	const tagOff = await pinnedOf(PINNED("tag", look), TAGS_OFF);
+	const today = await pinnedOf(PINNED("today", look), TAGS_ON);
+	assert.equal(tagOff.shape.html, today.shape.html);
+	assert.ok(
+		tagOff.shape.html.includes("data-chat-tag-glyph"),
+		"control: the Clear glyph is drawn in Pinned",
+	);
+});
+
+test("negative control: a class on the default Pinned section defeats the identity, and 'list' is not 'today'", async () => {
+	const base = (await pinnedOf(PINNED("today"), TAGS_ON)).shape.html;
+	assert.notEqual(
+		(await pinnedOf(PINNED("list"), TAGS_ON)).shape.html,
+		base,
+		"list changes the markup when tags are drawn",
+	);
+	assert.notEqual(
+		(await pinnedOf(PINNED("tag"), TAGS_OFF)).shape.html,
+		(await pinnedOf(PINNED("today"), TAGS_OFF)).shape.html,
+		"tag changes the markup when time sections are unsplit",
+	);
+});
+
+/** The pointer fields jsdom's MouseEvent lacks, which React's handlers read. */
+const pointerAt = (type, y) => {
+	const event = new DOM.window.MouseEvent(type, {
+		bubbles: true,
+		cancelable: true,
+		button: 0,
+		clientX: 40,
+		clientY: y,
+	});
+	Object.defineProperties(event, {
+		pointerId: { value: 9 },
+		isPrimary: { value: true },
+	});
+	return event;
+};
+
+/**
+ * Drag a pinned row by its grip onto `overId`'s box, then release there. jsdom has
+ * no layout, so each pinned row box gets a 30px slot by drawn position and the
+ * pointer's y is the middle of the target's, or `y` when given.
+ */
+async function gripDrag(container, id, overId, y) {
+	const section = container.querySelector('[data-chat-section="pinned"]');
+	const boxes = [...section.querySelectorAll("[data-session-row]")];
+	boxes.forEach((box, index) => {
+		const top = index * 30;
+		box.getBoundingClientRect = () => ({
+			top,
+			bottom: top + 28,
+			left: 0,
+			right: 200,
+			width: 200,
+			height: 28,
+		});
+	});
+	const target = section.querySelector(
+		`[data-session-row="${overId}"] [data-chat-row]`,
+	);
+	document.elementFromPoint = () => target;
+	const grip = section.querySelector(
+		`[data-session-row="${id}"] [data-session-pin-grip]`,
+	);
+	assert.ok(grip, `row ${id} has a grip`);
+	Object.assign(grip, {
+		setPointerCapture: () => undefined,
+		releasePointerCapture: () => undefined,
+		hasPointerCapture: () => false,
+	});
+	const at =
+		y ??
+		(() => {
+			const index = boxes.findIndex(
+				(box) => box.getAttribute("data-session-row") === overId,
+			);
+			return index * 30 + 14;
+		})();
+	await act(async () => {
+		grip.dispatchEvent(pointerAt("pointerdown", at));
+	});
+	await act(async () => {
+		grip.dispatchEvent(pointerAt("pointermove", at));
+	});
+	await act(async () => {
+		grip.dispatchEvent(pointerAt("pointerup", at));
+	});
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 30));
+	});
+	return pinOrder().filter((entry) => PIN_IDS.includes(entry));
+}
+const dragged = (appearance, view, id, overId, y) => {
+	let order;
+	return renderToday(pinnedFixtureRows(), SECTION, {
+		appearance,
+		view,
+		withDom: async (container) => {
+			order = await gripDrag(container, id, overId, y);
+		},
+	}).then(() => order);
+};
+
+test("dragging a pin by its grip: 'list' reorders across the whole list, as a flat Pinned always did", async () => {
+	for (const view of [TAGS_ON, TAGS_OFF]) {
+		// Review's pin dropped above the first row, across every other tag.
+		const order = await dragged(
+			PINNED("list"),
+			view,
+			"aa0000000003",
+			"aa0000000011",
+			-5,
+		);
+		assert.deepEqual(
+			order,
+			["aa0000000003", "aa0000000011", "aa0000000002", "aa0000000010"],
+			`tagsEnabled=${view.tagsEnabled}`,
+		);
+	}
+});
+
+test("dragging a pin by its grip: 'tag' moves a row inside its tag group only, with the time sections unsplit too", async () => {
+	for (const view of [TAGS_ON, TAGS_OFF]) {
+		// Project's first pin dropped below Project's second: allowed, one group.
+		const within = await dragged(
+			PINNED("tag"),
+			view,
+			"aa0000000002",
+			"aa0000000010",
+			999,
+		);
+		assert.deepEqual(
+			within,
+			["aa0000000011", "aa0000000010", "aa0000000002", "aa0000000003"],
+			`within: tagsEnabled=${view.tagsEnabled}`,
+		);
+		// ... dropped onto another group's row: refused, the order is untouched.
+		const across = await dragged(
+			PINNED("tag"),
+			view,
+			"aa0000000002",
+			"aa0000000003",
+		);
+		assert.deepEqual(
+			across,
+			PIN_IDS,
+			`across: tagsEnabled=${view.tagsEnabled}`,
+		);
+	}
+});
+
+test("the row menu's Move chord is one global pin order in all three values, as it is Today", async () => {
+	const seen = {};
+	for (const value of ["today", "list", "tag"]) {
+		await renderToday(pinnedFixtureRows(), SECTION, {
+			appearance: PINNED(value),
+			view: TAGS_ON,
+			selected: "aa0000000002",
+			withDom: async (container) => {
+				await chord(container, "aa0000000010", "ArrowUp");
+				seen[value] = pinOrder().filter((entry) => PIN_IDS.includes(entry));
+			},
+		});
+	}
+	assert.deepEqual(seen.today, [
+		"aa0000000011",
+		"aa0000000010",
+		"aa0000000002",
+		"aa0000000003",
+	]);
+	assert.deepEqual(seen.list, seen.today);
+	assert.deepEqual(seen.tag, seen.today);
+});

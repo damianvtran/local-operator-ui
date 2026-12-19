@@ -1971,6 +1971,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 		rowDots,
 		tagHeadings,
 		foldHeadings,
+		pinnedChats,
 	} = sanitizeSidebarAppearance(rawSidebarAppearance);
 	/*
 	 * Tag headers and tag dots read these. `undefined` at the defaults, so the
@@ -3496,6 +3497,24 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 */
 	const tagRowsGrouped = tagsGrouped && !query.trim();
 	/*
+	 * WHETHER THE PINNED SECTION IS DRAWN UNDER TAG HEADERS (Settings > Appearance >
+	 * Sidebar > Pinned chats). `today` follows the time sections' own split
+	 * (`tagRowsGrouped`), which is how Pinned has always been drawn. `list` never
+	 * splits, so the pin order reads straight down. `tag` splits whenever the tag
+	 * registry exists, even with "Split time sections by tag" off; it needs
+	 * `tagsAvailable` because the registry is only fetched on a backend that has it,
+	 * and search still suspends it, as it suspends every tag arrangement. Only Time
+	 * section has a Pinned section, so the other arrangements never read this.
+	 *
+	 * ONE SPELLING for the bucketing, the pin drag's slot and the re-tag drag, so a
+	 * header is never drawn where its drop target is not armed.
+	 */
+	const pinnedByTag =
+		groupBy === "section" &&
+		(pinnedChats === "tag"
+			? tagsAvailable && !query.trim()
+			: pinnedChats === "today" && tagRowsGrouped);
+	/*
 	 * A pin pressed in this panel is written at the BOTTOM of the stored order (issue
 	 * #1067, rule 3; the WHY is on `appendPinnedOrder`). Kept out of the pin control's
 	 * handler so that handler stays short beside the row markup it sits in.
@@ -3735,15 +3754,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * row the pointer cannot cross.
 	 */
 	const pinBucketIds = (id: string) =>
-		tagBucketRowIds(
-			orderedPinned,
-			tagCategories,
-			tagsAvailable &&
-				view.tagsEnabled &&
-				groupBy === "section" &&
-				!query.trim(),
-			id,
-		);
+		tagBucketRowIds(orderedPinned, tagCategories, pinnedByTag, id);
 
 	const pinDropTargetRef = useRef<string | null>(null);
 	const [pinHeaderTarget, setPinHeaderTarget] = useState(false);
@@ -4037,7 +4048,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 		 * Both tag arrangements re-tag by drag (design §2.8): in Tag mode a drop onto
 		 * a header or body is the most direct gesture the list has.
 		 */
-		enabled: tagRowsGrouped,
+		enabled: tagRowsGrouped || pinnedByTag,
 		arm: (id) => {
 			announcePinMove(t("ui.chat.tags.move_armed", { name: rowLabel(id) }));
 			/*
@@ -5173,7 +5184,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 	const pinnedTagGroups = useMemo(
 		() =>
 			pinnedShown && groupBy === "section" && pinned.length > 0
-				? groupChatsByTag(orderedPinned, tagCategories, tagRowsGrouped)
+				? groupChatsByTag(orderedPinned, tagCategories, pinnedByTag)
 				: null,
 		[
 			pinnedShown,
@@ -5181,7 +5192,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 			pinned.length,
 			orderedPinned,
 			tagCategories,
-			tagRowsGrouped,
+			pinnedByTag,
 		],
 	);
 	const sectionTagGroups = useMemo(() => {
@@ -7878,11 +7889,14 @@ export const ChatSidebar = memo(function ChatSidebar({
 			if (target && !target.closest("[hidden]")) {
 				holdPageAnchor(list, anchor);
 				target.focus({ preventScroll: true });
-			} else if (sectionTagGroups) {
+			} else if (sectionTagGroups || pinnedTagGroups) {
 				// The last question can return to a folded folder. The same tag
 				// occurs in multiple sections; follow the actual destination,
 				// not the first chevron with its name. Never unfold on expiry.
-				const folders = { pinned: pinnedTagGroups, ...sectionTagGroups.groups };
+				const folders = {
+					pinned: pinnedTagGroups,
+					...sectionTagGroups?.groups,
+				};
 				for (const [scope, groups] of Object.entries(folders)) {
 					const folder = groups?.find((group) =>
 						group.rows.some((row) => row.session_id === anchor.id),
