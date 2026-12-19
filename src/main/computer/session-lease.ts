@@ -37,6 +37,10 @@ const PLACEHOLDER_BINDING_IDS = new Set([
 
 /** Default abortable retry backoffs for transient timeout/5xx ensure failures (CODE-1/D1). */
 export const DEFAULT_SESSION_RETRY_DELAYS_MS: readonly number[] = [150, 450];
+/** Default server-side resident lease TTL in seconds (renewed every 30 s — 3x safety margin). */
+export const DEFAULT_RESIDENT_LEASE_TTL_S = 90;
+/** Bounded shutdown release timeout for `DELETE /v1/desktop/computer/session/resident`. */
+export const DEFAULT_RESIDENT_RELEASE_TIMEOUT_MS = 1_000;
 
 /** Safe allowlisted error codes permitted to cross `/direct/ack` to HUD copy (D4). */
 const SAFE_DIRECT_ACK_ERROR_CODES = new Set([
@@ -72,6 +76,28 @@ export interface ComputerSessionLease {
 	verified: boolean;
 	requestSeq: number;
 	relay: BackendRelay;
+	/** True when backed by a server-side TTL-bounded resident pin (`POST /resident`). */
+	resident?: boolean;
+	/** Server-advertised resident lease expiration timestamp in epoch milliseconds. */
+	leaseExpiresAtMs?: number | null;
+	/** Effective resident lease TTL in seconds. */
+	leaseTtlS?: number | null;
+	/** Server-reported warm state for the resident runtime. */
+	warmState?: "warm" | "warming" | null;
+}
+
+export interface ResidentSessionOptions {
+	bindingId?: string;
+	binding?: string;
+	signal?: AbortSignal;
+	leaseTtlS?: number;
+	/** Override retry backoff schedule (primarily for deterministic timing tests). */
+	retryDelaysMs?: readonly number[];
+}
+
+export interface ComputerResidentReleaseResult {
+	released: boolean;
+	sessionId: string | null;
 }
 
 export interface BoundSessionInfo {
@@ -95,6 +121,10 @@ export interface ComputerSessionEnsureResult {
 	replayed: boolean;
 	key: string;
 	relay: BackendRelay;
+	resident?: boolean;
+	leaseExpiresAtMs?: number | null;
+	leaseTtlS?: number | null;
+	warmState?: "warm" | "warming" | null;
 }
 
 export interface SessionVerification {
@@ -277,6 +307,14 @@ function cloneHints(hints: ComputerSessionHints): ComputerSessionHints {
 	};
 }
 
+function parseLeaseExpiresAtMs(raw: unknown): number | null {
+	if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) {
+		return null;
+	}
+	// Normalize Unix seconds (< 1e12) to epoch milliseconds; accept ms verbatim.
+	return raw < 1_000_000_000_000 ? Math.round(raw * 1000) : Math.round(raw);
+}
+
 function sessionVerificationFailure(
 	error: ComputerSessionRelayError | null = null,
 	missing = false,
@@ -321,6 +359,13 @@ export class ComputerSessionLeaseManager {
 	private firstUseHintsSnapshot: ComputerSessionHints | null = null;
 	private firstUseHintsInFlight: Promise<ComputerSessionHints | null> | null =
 		null;
+
+	/**
+	 * Cached backward-compatibility marker when an older Core daemon answers HTTP 404/405
+	 * on `POST /v1/desktop/computer/session/resident`. Reset on relay URL/token/generation change.
+	 */
+	private residentEndpointUnsupportedForUrl: string | null = null;
+	private residentEndpointUnsupportedToken: string | null = null;
 
 	private mutationChain: Promise<void> = Promise.resolve();
 	private readonly inFlightBinds = new Set<InFlightBind>();
@@ -388,6 +433,207 @@ export class ComputerSessionLeaseManager {
 		this.bindingSessions.clear();
 		this.firstUseHintsSnapshot = null;
 		this.firstUseHintsInFlight = null;
+		this.residentEndpointUnsupportedForUrl = null;
+		this.residentEndpointUnsupportedToken = null;
+	}
+
+	/** Clear cached `/resident` 404/405 marker (e.g. after daemon restart/upgrade). */
+	clearResidentUnsupportedCache(): void {
+		this.residentEndpointUnsupportedForUrl = null;
+		this.residentEndpointUnsupportedToken = null;
+	}
+
+	isResidentEndpointUnsupported(relay: BackendRelay): boolean {
+		return (
+			this.residentEndpointUnsupportedForUrl !== null &&
+			this.residentEndpointUnsupportedForUrl === relay.url &&
+			this.residentEndpointUnsupportedToken === relay.token
+		);
+	}
+
+	private markResidentEndpointUnsupported(
+		relay: BackendRelay,
+		epoch: number,
+	): void {
+		if (epoch !== this.cacheEpoch) return;
+		this.residentEndpointUnsupportedForUrl = relay.url;
+		this.residentEndpointUnsupportedToken = relay.token;
+	}
+
+	private hasForegroundBindInFlight(): boolean {
+		return this.inFlightBinds.size > 0 || this.coldCreateFlights.size > 0;
+	}
+
+	/**
+	 * Eagerly ensure and attach the TTL-bounded server-side resident Computer session
+	 * (`POST /v1/desktop/computer/session/resident`).
+	 *
+	 * - Uses operation-scoped pinned `relay` auth (SEC-1) and generation fencing (SEC-2).
+	 * - Backward compatible: HTTP 404/405 caches `residentEndpointUnsupportedForUrl`
+	 *   (reset on relay URL/token/generation change) and falls back seamlessly to
+	 *   `bindSessionOnce("desktop-ui", signal, false)` with zero error spam.
+	 * - Honors HTTP 409 (`computer_session_receipt_unsafe` / `computer_session_owner_unknown`)
+	 *   as non-retryable fail-closed errors.
+	 * - Immediately notifies `onLeaseVerified` on HTTP 200 so persistent SSE opens eagerly
+	 *   before the first hotkey press (0 ms bind + 0 ms SSE connect on hotkey).
+	 */
+	async ensureResidentSession(
+		options: ResidentSessionOptions = {},
+	): Promise<BoundSessionInfo | null> {
+		const bindingId = options.bindingId ?? "desktop-ui";
+		const binding = options.binding ?? "default";
+		const signal = options.signal;
+		const leaseTtlS = options.leaseTtlS ?? DEFAULT_RESIDENT_LEASE_TTL_S;
+		if (signal?.aborted) return null;
+
+		const liveRelay = this.readRelay();
+		if (!liveRelay) return null;
+
+		// Never clobber an active foreground user bind by allocating a competing requestSeq.
+		if (this.hasForegroundBindInFlight()) {
+			return null;
+		}
+
+		// Older Core daemon cached as lacking `/resident`: fall back seamlessly to read-only probe.
+		if (this.isResidentEndpointUnsupported(liveRelay)) {
+			if (
+				this.lease?.verified &&
+				this.lease.relay.url === liveRelay.url &&
+				this.lease.relay.token === liveRelay.token
+			) {
+				return {
+					sessionId: this.lease.sessionId,
+					baselineAssistantIds: new Set(this.lease.baselineAssistantIds),
+					rootKey: this.lease.rootKey,
+					revision: this.lease.revision,
+					lease: this.lease,
+					relay: this.lease.relay,
+					requestSeq: this.lease.requestSeq,
+				};
+			}
+			return await this.bindSessionOnce(bindingId, signal, false);
+		}
+
+		return await this.runResidentBindAttempt({
+			bindingId,
+			binding,
+			signal,
+			leaseTtlS,
+			retryDelaysMs: options.retryDelaysMs ?? this.retryDelaysMs,
+			isRenewal: false,
+		});
+	}
+
+	/**
+	 * Renew an active resident lease (called every 30 s — 3x safety margin inside 90 s TTL).
+	 *
+	 * - When `(key, sessionId)` matches an already-verified lease, refreshes TTL metadata and
+	 *   relay credentials in place WITHOUT bumping `requestSeqCounter` (zero disruption to any
+	 *   in-flight user turn) and re-attaches SSE if dropped or token-rotated.
+	 * - When the daemon restarted with a new session/revision or no lease exists yet, runs the
+	 *   full fenced verification + eager SSE attach path.
+	 */
+	async renewResidentSession(
+		options: ResidentSessionOptions = {},
+	): Promise<BoundSessionInfo | null> {
+		const bindingId = options.bindingId ?? "desktop-ui";
+		const binding = options.binding ?? "default";
+		const signal = options.signal;
+		const leaseTtlS = options.leaseTtlS ?? DEFAULT_RESIDENT_LEASE_TTL_S;
+		if (signal?.aborted) return null;
+
+		const liveRelay = this.readRelay();
+		if (!liveRelay) return null;
+
+		if (this.hasForegroundBindInFlight()) {
+			return null;
+		}
+
+		if (this.isResidentEndpointUnsupported(liveRelay)) {
+			// Re-attach SSE if a verified lease exists on the same legacy daemon; otherwise no-op.
+			if (
+				this.lease?.verified &&
+				this.lease.relay.url === liveRelay.url &&
+				this.lease.relay.token === liveRelay.token
+			) {
+				if (!this.deps.isStreamConnectedForLease(this.lease)) {
+					this.deps.onLeaseVerified(this.lease);
+				}
+				return {
+					sessionId: this.lease.sessionId,
+					baselineAssistantIds: new Set(this.lease.baselineAssistantIds),
+					rootKey: this.lease.rootKey,
+					revision: this.lease.revision,
+					lease: this.lease,
+					relay: this.lease.relay,
+					requestSeq: this.lease.requestSeq,
+				};
+			}
+			return null;
+		}
+
+		return await this.runResidentBindAttempt({
+			bindingId,
+			binding,
+			signal,
+			leaseTtlS,
+			retryDelaysMs: options.retryDelaysMs ?? [],
+			isRenewal: true,
+		});
+	}
+
+	/**
+	 * Release the server-side resident pin (`DELETE /v1/desktop/computer/session/resident?binding=default`)
+	 * with a bounded `1_000 ms` timeout BEFORE detaching SSE and resetting the lease manager.
+	 * Swallows network, timeout, and 404/405 errors cleanly so shutdown never blocks.
+	 */
+	async releaseResidentSession(
+		options: { binding?: string; timeoutMs?: number } = {},
+	): Promise<ComputerResidentReleaseResult> {
+		const binding = options.binding ?? "default";
+		const timeoutMs = options.timeoutMs ?? DEFAULT_RESIDENT_RELEASE_TIMEOUT_MS;
+		const currentLease = this.lease;
+		const sessionId = currentLease?.sessionId ?? null;
+		const relay = currentLease?.relay ?? this.readRelay();
+		if (currentLease) {
+			currentLease.resident = false;
+		}
+		if (!relay || this.isResidentEndpointUnsupported(relay)) {
+			return { released: false, sessionId };
+		}
+
+		const fetchImpl = this.deps.getFetch();
+		const baseUrl = relay.url.replace(TRAILING_SLASH_RE, "");
+		const url = `${baseUrl}/v1/desktop/computer/session/resident?binding=${encodeURIComponent(binding)}`;
+		try {
+			const res = await fetchImpl(url, {
+				method: "DELETE",
+				headers: {
+					Authorization: `Bearer ${relay.token}`,
+				},
+				signal: AbortSignal.timeout(timeoutMs),
+			});
+			if (res.status === 404 || res.status === 405) {
+				this.markResidentEndpointUnsupported(relay, this.cacheEpoch);
+				return { released: false, sessionId };
+			}
+			const body = await res.json().catch(() => null);
+			if (!res.ok) {
+				return { released: false, sessionId };
+			}
+			const root = isPlainRecord(body) ? body : null;
+			const data = root && isPlainRecord(root.result) ? root.result : root;
+			const released =
+				typeof data?.released === "boolean" ? data.released : true;
+			const reportedSessionId =
+				typeof data?.session_id === "string" && data.session_id.trim()
+					? data.session_id.trim()
+					: sessionId;
+			return { released, sessionId: reportedSessionId };
+		} catch {
+			// Shutdown must never block or throw on unreachable/restarting daemons.
+			return { released: false, sessionId };
+		}
 	}
 
 	/** Revoke ONLY the matching lease revision (e.g. on SSE `session_deleted` or 404/410). */
@@ -958,6 +1204,18 @@ export class ComputerSessionLeaseManager {
 				throw invalidSessionResponse();
 			}
 			this.lease.relay = ensured.relay;
+			if (ensured.resident !== undefined) {
+				this.lease.resident = ensured.resident;
+			}
+			if (ensured.leaseExpiresAtMs !== undefined) {
+				this.lease.leaseExpiresAtMs = ensured.leaseExpiresAtMs;
+			}
+			if (ensured.leaseTtlS !== undefined) {
+				this.lease.leaseTtlS = ensured.leaseTtlS;
+			}
+			if (ensured.warmState !== undefined) {
+				this.lease.warmState = ensured.warmState;
+			}
 			return { lease: this.lease, stale: false };
 		}
 
@@ -988,12 +1246,442 @@ export class ComputerSessionLeaseManager {
 			verified: false,
 			requestSeq,
 			relay: ensured.relay,
+			...(ensured.resident !== undefined ? { resident: ensured.resident } : {}),
+			...(ensured.leaseExpiresAtMs !== undefined
+				? { leaseExpiresAtMs: ensured.leaseExpiresAtMs }
+				: {}),
+			...(ensured.leaseTtlS !== undefined
+				? { leaseTtlS: ensured.leaseTtlS }
+				: {}),
+			...(ensured.warmState !== undefined
+				? { warmState: ensured.warmState }
+				: {}),
 		};
 		this.lease = nextLease;
 		this.leaseKey = key;
 		this.leaseMutationSeq = requestSeq;
 		this.leaseRevoked = false;
 		return { lease: nextLease, stale: false };
+	}
+
+	private async runResidentBindAttempt(params: {
+		bindingId: string;
+		binding: string;
+		signal?: AbortSignal;
+		leaseTtlS: number;
+		retryDelaysMs: readonly number[];
+		isRenewal: boolean;
+	}): Promise<BoundSessionInfo | null> {
+		const { bindingId, binding, signal, leaseTtlS, retryDelaysMs, isRenewal } =
+			params;
+		if (signal?.aborted) return null;
+		const epoch = this.cacheEpoch;
+		const hints = cloneHints(this.firstUseHintsSnapshot ?? { cwd: "~" });
+		let pinnedRelay: BackendRelay | null = null;
+		let verifyAuthRetryUsed = false;
+		let retryAttempt = 0;
+
+		// Only allocate a fenced requestSeq/InFlightBind when creating or replacing a lease;
+		// in-place renewal of an already-verified lease with unchanged (key, sessionId) updates
+		// TTL & relay metadata under `mutate()` without disturbing active foreground turns.
+		let flight: InFlightBind | null = null;
+		let requestSeq = 0;
+
+		const allocateFlight = (): AbortSignal => {
+			if (flight) {
+				return signal
+					? AbortSignal.any([signal, flight.controller.signal])
+					: flight.controller.signal;
+			}
+			requestSeq = ++this.requestSeqCounter;
+			this.bindingRequestSeq.set(bindingId, requestSeq);
+			const controller = new AbortController();
+			flight = {
+				requestSeq,
+				bindingId,
+				controller,
+				superseded: false,
+			};
+			this.inFlightBinds.add(flight);
+			return signal
+				? AbortSignal.any([signal, controller.signal])
+				: controller.signal;
+		};
+
+		try {
+			while (true) {
+				try {
+					if (signal?.aborted || epoch !== this.cacheEpoch) return null;
+					if (flight?.superseded) {
+						throw new ComputerSessionRelayError(
+							"stale_session_generation",
+							"stale_session_generation",
+						);
+					}
+					if (!pinnedRelay) {
+						const live = this.readRelay();
+						if (!live) return null;
+						pinnedRelay = live;
+					}
+
+					const residentRes = await this.postResidentSession(
+						binding,
+						hints,
+						leaseTtlS,
+						pinnedRelay,
+						signal,
+					);
+					if (signal?.aborted || epoch !== this.cacheEpoch) return null;
+
+					if (residentRes.unsupported) {
+						this.markResidentEndpointUnsupported(residentRes.relay, epoch);
+						if (isRenewal) return null;
+						// Yield cleanly if a foreground user bind started while /resident was in flight.
+						if (this.hasForegroundBindInFlight()) {
+							return null;
+						}
+						// If a lease is already verified on the exact same relay, return it directly;
+						// otherwise fall back seamlessly to read-only bindSessionOnce to refresh relay.
+						const current = this.lease;
+						if (
+							current?.verified &&
+							current.relay.url === residentRes.relay.url &&
+							current.relay.token === residentRes.relay.token
+						) {
+							return {
+								sessionId: current.sessionId,
+								baselineAssistantIds: new Set(current.baselineAssistantIds),
+								rootKey: current.rootKey,
+								revision: current.revision,
+								lease: current,
+								relay: current.relay,
+								requestSeq: current.requestSeq,
+							};
+						}
+						return await this.bindSessionOnce(bindingId, signal, false);
+					}
+
+					const ensured = residentRes.ensured;
+					pinnedRelay = ensured.relay;
+
+					// Fast in-place renewal path when the verified lease identity did NOT change:
+					// updates TTL/relay metadata and ensures SSE is attached (handling token rotation
+					// or dropped streams) without bumping requestSeqCounter or issuing redundant GET.
+					const renewedInPlace = await this.mutate(async () => {
+						if (epoch !== this.cacheEpoch) return null;
+						const current = this.lease;
+						if (
+							current?.verified &&
+							current.key === ensured.key &&
+							current.sessionId === ensured.sessionId
+						) {
+							current.relay = ensured.relay;
+							current.resident = ensured.resident ?? true;
+							current.leaseExpiresAtMs = ensured.leaseExpiresAtMs ?? null;
+							current.leaseTtlS = ensured.leaseTtlS ?? leaseTtlS;
+							current.warmState = ensured.warmState ?? null;
+							this.bindingSessions.set(bindingId, current.sessionId);
+							return current;
+						}
+						return null;
+					});
+
+					if (renewedInPlace) {
+						this.deps.onLeaseVerified(renewedInPlace);
+						return {
+							sessionId: renewedInPlace.sessionId,
+							baselineAssistantIds: new Set(
+								renewedInPlace.baselineAssistantIds,
+							),
+							rootKey: renewedInPlace.rootKey,
+							revision: renewedInPlace.revision,
+							lease: renewedInPlace,
+							relay: renewedInPlace.relay,
+							requestSeq: renewedInPlace.requestSeq,
+						};
+					}
+
+					// Cold attach or daemon restarted with a new session/revision.
+					// Yield if a foreground bind started while our `/resident` POST was in flight.
+					if (!flight && this.hasForegroundBindInFlight()) {
+						return null;
+					}
+					const effectiveSignal = allocateFlight();
+
+					const applied = await this.mutate(() =>
+						this.applyEnsureResult(ensured, bindingId, requestSeq, epoch),
+					);
+					if (applied.stale) {
+						throw new ComputerSessionRelayError(
+							"stale_session_generation",
+							"stale_session_generation",
+						);
+					}
+					const lease = applied.lease;
+					if (!lease || signal?.aborted) return null;
+
+					// Verify session servability & populate baselineAssistantIds using pinned relay (SEC-1).
+					const dedicated = await this.verifySessionAndReadBaseline(
+						lease.sessionId,
+						pinnedRelay,
+						effectiveSignal,
+					);
+					if (dedicated.aborted || signal?.aborted) {
+						if (signal?.aborted) return null;
+						if (flight?.superseded || epoch !== this.cacheEpoch) {
+							throw new ComputerSessionRelayError(
+								"stale_session_generation",
+								"stale_session_generation",
+							);
+						}
+						return null;
+					}
+					if (dedicated.error) {
+						if (isAuthSessionError(dedicated.error) && !verifyAuthRetryUsed) {
+							const refreshed = this.readRelay();
+							if (
+								refreshed &&
+								(refreshed.url !== pinnedRelay.url ||
+									refreshed.token !== pinnedRelay.token)
+							) {
+								pinnedRelay = refreshed;
+								verifyAuthRetryUsed = true;
+								continue;
+							}
+						}
+						throw dedicated.error;
+					}
+					if (dedicated.missing) {
+						await this.mutate(() =>
+							this.revokeLeaseIfCurrent(lease, bindingId, requestSeq, epoch),
+						);
+						return null;
+					}
+					if (!dedicated.ok) {
+						throw invalidSessionResponse();
+					}
+
+					// SEC-2: Strict completion fence before publishing verified resident lease.
+					const verifiedLease = await this.mutate(async () => {
+						if (
+							epoch !== this.cacheEpoch ||
+							this.lease !== lease ||
+							requestSeq !== this.requestSeqCounter ||
+							this.bindingRequestSeq.get(bindingId) !== requestSeq ||
+							flight?.superseded
+						) {
+							return null;
+						}
+						lease.baselineAssistantIds = new Set(
+							dedicated.baselineAssistantIds,
+						);
+						lease.relay = pinnedRelay as BackendRelay;
+						lease.requestSeq = requestSeq;
+						lease.verified = true;
+						lease.resident = ensured.resident ?? true;
+						lease.leaseExpiresAtMs = ensured.leaseExpiresAtMs ?? null;
+						lease.leaseTtlS = ensured.leaseTtlS ?? leaseTtlS;
+						lease.warmState = ensured.warmState ?? null;
+						this.bindingSessions.set(bindingId, lease.sessionId);
+						return lease;
+					});
+
+					if (!verifiedLease) {
+						if (signal?.aborted) return null;
+						throw new ComputerSessionRelayError(
+							"stale_session_generation",
+							"stale_session_generation",
+						);
+					}
+
+					// Immediately attach persistent SSE so first hotkey press pays 0 ms bind & 0 ms SSE connect!
+					this.deps.onLeaseVerified(verifiedLease);
+
+					return {
+						sessionId: verifiedLease.sessionId,
+						baselineAssistantIds: new Set(dedicated.baselineAssistantIds),
+						rootKey: verifiedLease.rootKey,
+						revision: verifiedLease.revision,
+						lease: verifiedLease,
+						relay: pinnedRelay,
+						requestSeq,
+					};
+				} catch (error) {
+					if (signal?.aborted) return null;
+					if (
+						error instanceof ComputerSessionRelayError &&
+						error.code === "stale_session_generation"
+					) {
+						throw error;
+					}
+					if (
+						flight?.superseded ||
+						epoch !== this.cacheEpoch ||
+						(flight !== null &&
+							(requestSeq !== this.requestSeqCounter ||
+								this.bindingRequestSeq.get(bindingId) !== requestSeq))
+					) {
+						throw new ComputerSessionRelayError(
+							"stale_session_generation",
+							"stale_session_generation",
+						);
+					}
+					// Fail-closed on 409 (e.g. computer_session_receipt_unsafe / computer_session_owner_unknown)
+					// and any non-retryable 4xx; retry only transient timeout/unreachable/5xx.
+					if (
+						isRetryableSessionError(error) &&
+						retryAttempt < retryDelaysMs.length
+					) {
+						const delayMs = retryDelaysMs[retryAttempt];
+						retryAttempt += 1;
+						const waitSignal =
+							flight && signal
+								? AbortSignal.any([signal, flight.controller.signal])
+								: (flight?.controller.signal ?? signal);
+						await sleepAbortable(delayMs, waitSignal);
+						if (signal?.aborted || epoch !== this.cacheEpoch) return null;
+						const latestRelay = this.readRelay();
+						if (latestRelay) pinnedRelay = latestRelay;
+						continue;
+					}
+					throw error;
+				}
+			}
+		} finally {
+			if (flight) {
+				this.inFlightBinds.delete(flight);
+			}
+		}
+	}
+
+	private async postResidentSession(
+		binding: string,
+		hints: ComputerSessionHints,
+		leaseTtlS: number,
+		initialRelay: BackendRelay,
+		signal?: AbortSignal,
+	): Promise<
+		| { unsupported: true; relay: BackendRelay }
+		| { unsupported: false; ensured: ComputerSessionEnsureResult }
+	> {
+		let relay: BackendRelay = initialRelay;
+		let authRetryUsed = false;
+		const fetchImpl = this.deps.getFetch();
+
+		while (true) {
+			let res: Response;
+			try {
+				const fetchSignal = signal
+					? AbortSignal.any([signal, AbortSignal.timeout(5_000)])
+					: AbortSignal.timeout(5_000);
+				res = await fetchImpl(
+					`${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/computer/session/resident`,
+					{
+						method: "POST",
+						headers: {
+							"Content-Type": "application/json",
+							Authorization: `Bearer ${relay.token}`,
+						},
+						body: JSON.stringify({
+							binding,
+							cwd: hints.cwd,
+							...(hints.model ? { model: hints.model } : {}),
+							lease_ttl_s: leaseTtlS,
+						}),
+						signal: fetchSignal,
+					},
+				);
+			} catch (error) {
+				if (signal?.aborted) {
+					throw new ComputerSessionRelayError(
+						"stale_session_generation",
+						"stale_session_generation",
+					);
+				}
+				throw sessionThrowableError(error);
+			}
+
+			if (res.status === 404 || res.status === 405) {
+				await res.arrayBuffer().catch(() => {});
+				return { unsupported: true, relay };
+			}
+
+			const body = await res.json().catch(() => null);
+			if (!res.ok) {
+				const error = sessionHttpError(body, res.status);
+				if (isAuthSessionError(error) && !authRetryUsed) {
+					const refreshed = this.readRelay();
+					if (
+						refreshed &&
+						(refreshed.url !== relay.url || refreshed.token !== relay.token)
+					) {
+						// SEC-1: Single bounded retry with rotated relay auth & identical request body.
+						relay = refreshed;
+						authRetryUsed = true;
+						continue;
+					}
+				}
+				throw error;
+			}
+
+			const root = isPlainRecord(body) ? body : null;
+			const data = root && isPlainRecord(root.result) ? root.result : root;
+			if (!data) throw invalidSessionResponse();
+			const rawSessionId = data.session_id;
+			const normalizedId =
+				typeof rawSessionId === "string" ? rawSessionId.trim() : "";
+			const returnedBinding = data.binding;
+			const rootKey = data.root_key;
+			const revision = data.revision;
+			const created = data.created === undefined ? false : data.created;
+			const replayed = data.replayed === undefined ? false : data.replayed;
+			const resident = data.resident === undefined ? true : data.resident;
+			if (
+				!COMPUTER_SESSION_ID_RE.test(normalizedId) ||
+				returnedBinding !== binding ||
+				typeof rootKey !== "string" ||
+				!COMPUTER_ROOT_KEY_RE.test(rootKey) ||
+				typeof revision !== "string" ||
+				!COMPUTER_REVISION_RE.test(revision) ||
+				typeof created !== "boolean" ||
+				typeof replayed !== "boolean" ||
+				typeof resident !== "boolean"
+			) {
+				throw invalidSessionResponse();
+			}
+
+			const leaseExpiresAtMs = parseLeaseExpiresAtMs(
+				data.lease_expires_at_ms ?? data.lease_expires_at,
+			);
+			const reportedTtl =
+				typeof data.lease_ttl_s === "number" &&
+				Number.isFinite(data.lease_ttl_s) &&
+				data.lease_ttl_s > 0
+					? data.lease_ttl_s
+					: leaseTtlS;
+			const warmState =
+				data.warm_state === "warm" || data.warm_state === "warming"
+					? data.warm_state
+					: null;
+
+			return {
+				unsupported: false,
+				ensured: {
+					sessionId: normalizedId,
+					binding: returnedBinding,
+					rootKey,
+					revision,
+					created,
+					replayed,
+					key: sessionLeaseKey(rootKey, returnedBinding, revision),
+					relay,
+					resident,
+					leaseExpiresAtMs,
+					leaseTtlS: reportedTtl,
+					warmState,
+				},
+			};
+		}
 	}
 
 	private async ensureDedicatedSession(

@@ -34,12 +34,107 @@ import {
 	safeDirectAckError,
 } from "./session-lease";
 import {
+	type ComputerHudDisplayEvent,
 	type ComputerSessionStreamManager,
+	type ObserveTurnSettlement,
 	extractSynchronousAssistantReply,
 } from "./session-stream";
 
 const TRAILING_SLASH_RE = /\/$/;
 export const THINKING_FALLBACK_DELAY_MS = 180;
+
+export interface HudStepLabels {
+	thinking: string;
+	working: string;
+	updating: string;
+}
+
+const DEFAULT_HUD_STEP_LABELS: HudStepLabels = {
+	thinking: "Thinking\u2026",
+	working: "Working\u2026",
+	updating: "Updating\u2026",
+};
+
+export interface MappedSwiftHudDisplay {
+	text: string;
+	state: string | undefined;
+	step: string | undefined;
+	announce: boolean;
+	persist: boolean;
+}
+
+/**
+ * Authoritative mapping from Core `computer_hud_display` events to Swift `/hud/display`.
+ *
+ * CRITICAL SWIFT SUBTLETY (`AppDelegate.swift:1960-1987`):
+ * - Swift clears `activeDirectRequestId = nil` the instant any `/hud/display` maps to
+ *   `taskState == .idle`, causing later frames on the same turn to fail `409 stale_request`.
+ * - Furthermore, `AppDelegate.swift:1963` checks `else if let step = params.step, !step.isEmpty`
+ *   BEFORE `state == "error"` and the `.idle` fallback!
+ * - Therefore:
+ *   1. ALL non-terminal states (`ack`, `thinking`, `acting`, `delegated`, `answering`) MUST map
+ *      to `state: "streaming"`, keeping `activeDirectRequestId` live across System-1 -> System-2!
+ *   2. Terminal `"done"` and `"error"` omit `step` (falling back into `text` only when `text` is
+ *      empty) so Swift is guaranteed to transition to `.idle` cleanly even if a model supplied `step`.
+ */
+export function mapHudDisplayToSwift(
+	ev: ComputerHudDisplayEvent,
+	labels: HudStepLabels = DEFAULT_HUD_STEP_LABELS,
+): MappedSwiftHudDisplay {
+	if (ev.mode === "clear") {
+		return {
+			text: "",
+			state: undefined,
+			step: undefined,
+			announce: false,
+			persist: false,
+		};
+	}
+	switch (ev.state) {
+		case "ack":
+		case "thinking":
+			return {
+				text: ev.text,
+				state: "streaming",
+				step: ev.step ?? labels.thinking,
+				announce: false,
+				persist: true,
+			};
+		case "acting":
+		case "delegated":
+			return {
+				text: ev.text,
+				state: "streaming",
+				step: ev.step ?? labels.working,
+				announce: false,
+				persist: true,
+			};
+		case "answering":
+			return {
+				text: ev.text,
+				state: "streaming",
+				step: ev.step ?? undefined,
+				announce: false,
+				persist: true,
+			};
+		case "done":
+			return {
+				text: ev.text || ev.step || "",
+				state: undefined,
+				step: undefined,
+				announce: true,
+				persist: false,
+			};
+		case "error":
+			return {
+				text: ev.text || ev.step || "",
+				state: "error",
+				step: undefined,
+				announce: true,
+				persist: true,
+			};
+	}
+}
 
 export interface TurnVoiceOwner {
 	id: ComputerVoiceCaptureId;
@@ -113,6 +208,20 @@ export interface TurnDispatcherDeps {
 	) => void;
 	onTaskLaunched: () => void;
 	onMarkLiveCueConsumed: () => void;
+	/** Check whether voice output is currently enabled and unmuted for this session (V8). */
+	isVoiceSpeakEligible?: (bindingId: string, sessionId: string) => boolean;
+	/**
+	 * Trigger server-verified voice output for an assistant `messageId` via
+	 * `POST /v1/desktop/voice/text` -> `voice/speakable.py` (V8 — never raw HUD prose).
+	 */
+	requestVoiceSpeak?: (params: {
+		bindingId: string;
+		sessionId: string;
+		messageId: string;
+		relay: BackendRelay;
+	}) => Promise<void> | void;
+	/** Optional localized HUD step fallback labels (`Thinking…`, `Working…`, `Updating…`). */
+	getHudStepLabels?: () => HudStepLabels;
 	thinkingFallbackDelayMs?: number;
 	log: {
 		info: (msg: string) => void;
@@ -215,6 +324,7 @@ export class ComputerTurnDispatcher {
 			) {
 				return;
 			}
+			const labels = this.deps.getHudStepLabels?.() ?? DEFAULT_HUD_STEP_LABELS;
 			void this.deps
 				.displayHud(
 					params.bindingId,
@@ -225,7 +335,7 @@ export class ComputerTurnDispatcher {
 					params.owner,
 					{
 						announce: false,
-						step: params.isSteer ? "Updating\u2026" : "Thinking\u2026",
+						step: params.isSteer ? labels.updating : labels.thinking,
 					},
 				)
 				.catch(() => {});
@@ -369,7 +479,8 @@ export class ComputerTurnDispatcher {
 				);
 		}
 
-		// Arm 180ms `"Thinking…"` / `"Updating…"` fallback timer; cancelled immediately on first delta.
+		// Arm 180ms `"Thinking…"` / `"Updating…"` fallback timer; cancelled immediately on
+		// the VERY FIRST streaming delta OR accepted `computer_hud_display` (either lane).
 		this.armThinkingTimer({
 			bindingId,
 			task,
@@ -378,6 +489,43 @@ export class ComputerTurnDispatcher {
 			isSteer,
 			owner,
 		});
+
+		// Serialize `/hud/display` writes per turn so back-to-back System-1 -> System-2 -> done
+		// frames land on Swift in exact monotonic SSE order without out-of-order 409 races.
+		let hudChain: Promise<void> = Promise.resolve();
+		let settlement: ObserveTurnSettlement | null = null;
+		let terminalHudDispatched = false;
+		let terminalHudDisplayed = false;
+		let pendingSpeakAfterMessageId = false;
+		const spokenMessageIds = new Set<string>();
+
+		const enqueueHudWrite = (work: () => Promise<void>): void => {
+			hudChain = hudChain.then(work, work);
+		};
+
+		const tryRequestServerVoiceSpeak = (durableMessageId: string): void => {
+			const cleanId = durableMessageId.trim();
+			if (!cleanId || spokenMessageIds.has(cleanId)) return;
+			if (
+				!this.isDirectTaskActive(bindingId, task) ||
+				this.bargeInPendingBindings.has(bindingId) ||
+				this.deps.leaseManager.getBindingSessionId(bindingId) !== sessionId
+			) {
+				return;
+			}
+			if (this.deps.isVoiceSpeakEligible?.(bindingId, sessionId) !== true) {
+				return;
+			}
+			spokenMessageIds.add(cleanId);
+			void Promise.resolve(
+				this.deps.requestVoiceSpeak?.({
+					bindingId,
+					sessionId,
+					messageId: cleanId,
+					relay: bound.relay,
+				}),
+			).catch(() => {});
+		};
 
 		try {
 			const assistantReply = await this.deps.streamManager.observeTurn({
@@ -396,26 +544,150 @@ export class ComputerTurnDispatcher {
 					) {
 						return;
 					}
-					void this.deps
-						.displayHud(
-							bindingId,
-							messageId,
-							deltaText,
-							requestId,
-							"streaming",
-							owner,
-							{ announce: false },
-						)
-						.catch(() => {});
+					enqueueHudWrite(async () => {
+						if (
+							!this.isDirectTaskActive(bindingId, task) ||
+							this.bargeInPendingBindings.has(bindingId) ||
+							this.deps.leaseManager.getBindingSessionId(bindingId) !==
+								sessionId
+						) {
+							return;
+						}
+						await this.deps
+							.displayHud(
+								bindingId,
+								messageId,
+								deltaText,
+								requestId,
+								"streaming",
+								owner,
+								{ announce: false },
+							)
+							.catch(() => {});
+					});
+				},
+				onHudDisplay: (ev) => {
+					// Cancel generic `"Thinking…"` timer immediately on the VERY FIRST HUD event!
+					this.clearThinkingTimer(bindingId);
+					if (
+						!this.isDirectTaskActive(bindingId, task) ||
+						this.bargeInPendingBindings.has(bindingId) ||
+						this.deps.leaseManager.getBindingSessionId(bindingId) !== sessionId
+					) {
+						return;
+					}
+					const labels =
+						this.deps.getHudStepLabels?.() ?? DEFAULT_HUD_STEP_LABELS;
+					const mapped = mapHudDisplayToSwift(ev, labels);
+					if (ev.isTerminal) {
+						terminalHudDispatched = true;
+					} else {
+						terminalHudDispatched = false;
+						terminalHudDisplayed = false;
+					}
+					enqueueHudWrite(async () => {
+						if (ev.isTerminal && beforeFinalDisplay) {
+							const ok = await beforeFinalDisplay();
+							if (!ok) return;
+						}
+						if (
+							!this.isDirectTaskActive(bindingId, task) ||
+							this.bargeInPendingBindings.has(bindingId) ||
+							this.deps.leaseManager.getBindingSessionId(bindingId) !==
+								sessionId
+						) {
+							return;
+						}
+						const displayed = await this.deps
+							.displayHud(
+								bindingId,
+								messageId,
+								mapped.text,
+								requestId,
+								mapped.state,
+								owner,
+								{
+									announce: mapped.announce,
+									persist: mapped.persist,
+									...(mapped.step !== undefined ? { step: mapped.step } : {}),
+								},
+							)
+							.then(
+								(result) => result.displayed !== false,
+								() => false,
+							);
+						if (ev.isTerminal && displayed) {
+							terminalHudDisplayed = true;
+						}
+					});
+					// V8 speech hint: NEVER speak raw HUD prose — route ONLY through server-verified
+					// `POST /v1/desktop/voice/text` -> `voice/speakable.py` when voice output is active.
+					if (ev.speak && ev.mode !== "clear") {
+						if (ev.messageId) {
+							tryRequestServerVoiceSpeak(ev.messageId);
+						} else {
+							pendingSpeakAfterMessageId = true;
+						}
+					}
+				},
+				onTurnSettled: (settled) => {
+					settlement = settled;
 				},
 			});
 
 			this.clearThinkingTimer(bindingId);
+			await hudChain;
+
+			const settled: ObserveTurnSettlement | null = settlement;
 			if (
-				!assistantReply ||
 				!this.isDirectTaskActive(bindingId, task) ||
 				this.deps.leaseManager.getBindingSessionId(bindingId) !== sessionId
 			) {
+				return false;
+			}
+
+			if (pendingSpeakAfterMessageId && settled?.latestAssistantMessageId) {
+				tryRequestServerVoiceSpeak(settled.latestAssistantMessageId);
+			}
+
+			if (settled?.explicitHudSeen) {
+				// Terminal `done`/`error`/`clear` already transitioned Swift cleanly to `.idle`.
+				if (settled.lastHudTerminal && terminalHudDispatched) {
+					return terminalHudDisplayed;
+				}
+				// Terminal safety net on `turn_end`/`agent_end`: emit ONE final `.idle` frame
+				// carrying `lastHudText` (or fallback assistant text) so Swift never stays stuck
+				// in `.thinking` / holding a stale `activeDirectRequestId`.
+				const safetyText = settled.system2HudOwned
+					? settled.lastHudText || assistantReply
+					: assistantReply || settled.lastHudText;
+				if (beforeFinalDisplay) {
+					const ok = await beforeFinalDisplay();
+					if (!ok) return false;
+				}
+				if (
+					!this.isDirectTaskActive(bindingId, task) ||
+					this.deps.leaseManager.getBindingSessionId(bindingId) !== sessionId
+				) {
+					return false;
+				}
+				return await this.deps
+					.displayHud(
+						bindingId,
+						messageId,
+						safetyText,
+						requestId,
+						undefined,
+						owner,
+						{ announce: true, persist: false },
+					)
+					.then(
+						(result) => result.displayed !== false,
+						() => false,
+					);
+			}
+
+			if (!assistantReply) {
 				return false;
 			}
 			if (beforeFinalDisplay) {
@@ -551,18 +823,32 @@ export class ComputerTurnDispatcher {
 				};
 
 				let effectiveMode = initialMode;
+				const preObserveSeq = this.deps.streamManager.armPreObserveBuffer({
+					isSteer: effectiveMode === "steer",
+				});
 				let { res, body } = await postMessage(effectiveMode, requestId);
-				if (!this.isDirectTaskActive(bindingId, task)) return;
+				if (!this.isDirectTaskActive(bindingId, task)) {
+					this.deps.streamManager.clearPreObserveBuffer(preObserveSeq);
+					return;
+				}
 
 				// Single automatic 409 state-flip retry (`prompt <-> steer`) when turn state
 				// flipped between client check and Core admission (never retries approval_pending).
 				if (res.status === 409 && shouldFlipModeOn409(body)) {
+					this.deps.streamManager.clearPreObserveBuffer(preObserveSeq);
 					effectiveMode = effectiveMode === "steer" ? "prompt" : "steer";
+					this.deps.streamManager.armPreObserveBuffer({
+						isSteer: effectiveMode === "steer",
+					});
 					({ res, body } = await postMessage(effectiveMode, randomUUID()));
-					if (!this.isDirectTaskActive(bindingId, task)) return;
+					if (!this.isDirectTaskActive(bindingId, task)) {
+						this.deps.streamManager.clearPreObserveBuffer();
+						return;
+					}
 				}
 
 				if (res.status === 404 || res.status === 410) {
+					this.deps.streamManager.clearPreObserveBuffer();
 					await this.deps.leaseManager.revokeMatchingLease(
 						lease.rootKey,
 						lease.revision,
@@ -578,6 +864,7 @@ export class ComputerTurnDispatcher {
 				}
 
 				if (!res.ok) {
+					this.deps.streamManager.clearPreObserveBuffer();
 					const detailCode = extractBodyErrorCode(body);
 					this.deps.log.warn(
 						`[computer] direct_submit /messages rejected status=${res.status} code=${detailCode || "unknown"}`,
@@ -592,26 +879,43 @@ export class ComputerTurnDispatcher {
 					return;
 				}
 
-				// Admit confirmed -> clear pill draft via `/direct/ack`.
-				await this.deps.ackDirectEvent(ackId, true, null, null);
-				if (!this.isDirectTaskActive(bindingId, task)) return;
+				// Admit confirmed -> clear pill draft via `/direct/ack` IN PARALLEL with
+				// registering the SSE turn observer so 0 ms Lane-1 HUD updates are never
+				// delayed or missed behind the companion `/direct/ack` round-trip!
+				const ackPromise = this.deps
+					.ackDirectEvent(ackId, true, null, null)
+					.catch(() => {});
+				if (!this.isDirectTaskActive(bindingId, task)) {
+					this.deps.streamManager.clearPreObserveBuffer();
+					await ackPromise;
+					return;
+				}
 
 				const syncReply = extractSynchronousAssistantReply(
 					body.result ?? body,
 					promptText,
 				);
-				await this.observeAndDisplayTurn({
-					bindingId,
-					requestId,
-					sessionId,
-					bound,
-					task,
-					userPrompt: promptText,
-					syncReply,
-					isSteer: effectiveMode === "steer",
-					owner: null,
-				});
+				try {
+					await this.observeAndDisplayTurn({
+						bindingId,
+						requestId,
+						sessionId,
+						bound,
+						task,
+						userPrompt: promptText,
+						syncReply,
+						isSteer: effectiveMode === "steer",
+						owner: null,
+						beforeFinalDisplay: async () => {
+							await ackPromise;
+							return this.isDirectTaskActive(bindingId, task);
+						},
+					});
+				} finally {
+					await ackPromise;
+				}
 			} catch (error) {
+				this.deps.streamManager.clearPreObserveBuffer();
 				if (task.controller.signal.aborted) return;
 				this.deps.log.warn(
 					`[computer] direct_submit transport error: ${error instanceof Error ? error.message : String(error)}`,

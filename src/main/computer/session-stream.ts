@@ -22,10 +22,86 @@ import type { BackendRelay, ComputerSessionLease } from "./session-lease";
 const TRAILING_SLASH_RE = /\/$/;
 /** Wire text cap for `/hud/display` — raised from 240 -> 2,000 chars (no silent 240-char truncation). */
 export const HUD_TEXT_MAX_CHARS = 2_000;
+/** Wire step label cap for `computer_hud_display.step`. */
+export const HUD_STEP_MAX_CHARS = 120;
 const ASSISTANT_REPLY_TIMEOUT_MS = 120_000;
 const ASSISTANT_POLL_INTERVAL_MS = 200;
 const DELTA_COALESCE_MS = 35;
 const RECONNECT_BACKOFF_MS: readonly number[] = [150, 400, 1_000, 2_500, 5_000];
+
+export type ComputerHudState =
+	| "ack"
+	| "acting"
+	| "thinking"
+	| "answering"
+	| "delegated"
+	| "done"
+	| "error";
+
+export type ComputerHudMode = "replace" | "append" | "clear";
+
+export type ComputerHudSource = "system1" | "system2";
+
+export interface ComputerHudDisplayPayload {
+	text: string;
+	state: ComputerHudState;
+	step?: string | null;
+	speak?: boolean;
+	mode?: ComputerHudMode;
+	turn_id?: string;
+	message_id?: string;
+	generation: number;
+	hud_seq: number;
+	source: ComputerHudSource;
+}
+
+export interface ComputerHudDisplayEvent {
+	text: string;
+	state: ComputerHudState;
+	step: string | null;
+	speak: boolean;
+	mode: ComputerHudMode;
+	turnId: string;
+	messageId: string;
+	generation: number;
+	hudSeq: number;
+	source: ComputerHudSource;
+	isTerminal: boolean;
+}
+
+export interface ObserveTurnSettlement {
+	answer: string;
+	explicitHudSeen: boolean;
+	lastHudText: string;
+	lastHudTerminal: boolean;
+	system2HudOwned: boolean;
+	latestAssistantMessageId: string;
+}
+
+const VALID_HUD_STATES = new Set<ComputerHudState>([
+	"ack",
+	"acting",
+	"thinking",
+	"answering",
+	"delegated",
+	"done",
+	"error",
+]);
+
+const VALID_HUD_MODES = new Set<ComputerHudMode>([
+	"replace",
+	"append",
+	"clear",
+]);
+
+const VALID_HUD_SOURCES = new Set<ComputerHudSource>(["system1", "system2"]);
+
+const CONTROL_CHARS_EXCEPT_NEWLINE_TAB_RE =
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: intentional D4 HUD control-char strip
+	/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g;
+const ALL_CONTROL_CHARS_RE =
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: intentional D4 HUD step control-char strip
+	/[\x00-\x1f\x7f]/g;
 
 const NON_PUBLIC_EVENT_TYPES = new Set([
 	"thinking_delta",
@@ -60,10 +136,102 @@ const SESSION_DELETED_CODES = new Set([
 ]);
 
 export function compactHudText(raw: string): string {
-	const clean = raw.replace(/\s+/g, " ").trim();
+	const clean = raw
+		.replace(ALL_CONTROL_CHARS_RE, " ")
+		.replace(/\s+/g, " ")
+		.trim();
 	return clean.length > HUD_TEXT_MAX_CHARS
 		? `${clean.slice(0, HUD_TEXT_MAX_CHARS - 3)}...`
 		: clean;
+}
+
+/**
+ * D4 sanitizer for structured `computer_hud_display` text: strips control chars,
+ * preserves intentional line breaks (for multi-line / `append` cards), and clamps
+ * strictly to `HUD_TEXT_MAX_CHARS` (2,000).
+ */
+export function sanitizeHudDisplayText(raw: string): string {
+	const normalized = raw
+		.replace(/\r\n?/g, "\n")
+		.replace(CONTROL_CHARS_EXCEPT_NEWLINE_TAB_RE, "")
+		.replace(/\t/g, " ")
+		.split("\n")
+		.map((line) => line.replace(/ {2,}/g, " ").trim())
+		.join("\n")
+		.replace(/\n{3,}/g, "\n\n")
+		.trim();
+	return normalized.length > HUD_TEXT_MAX_CHARS
+		? `${normalized.slice(0, HUD_TEXT_MAX_CHARS - 3)}...`
+		: normalized;
+}
+
+export function sanitizeHudStep(raw: unknown): string | null {
+	if (typeof raw !== "string") return null;
+	const clean = raw
+		.replace(ALL_CONTROL_CHARS_RE, " ")
+		.replace(/\s+/g, " ")
+		.trim();
+	if (!clean) return null;
+	return clean.length > HUD_STEP_MAX_CHARS
+		? `${clean.slice(0, HUD_STEP_MAX_CHARS - 3)}...`
+		: clean;
+}
+
+function parseComputerHudDisplayPayload(
+	payload: Record<string, unknown>,
+): ComputerHudDisplayPayload | null {
+	const state = payload.state;
+	if (
+		typeof state !== "string" ||
+		!VALID_HUD_STATES.has(state as ComputerHudState)
+	) {
+		return null;
+	}
+	const source = payload.source;
+	if (
+		typeof source !== "string" ||
+		!VALID_HUD_SOURCES.has(source as ComputerHudSource)
+	) {
+		return null;
+	}
+	const rawMode = payload.mode === undefined ? "replace" : payload.mode;
+	if (
+		typeof rawMode !== "string" ||
+		!VALID_HUD_MODES.has(rawMode as ComputerHudMode)
+	) {
+		return null;
+	}
+	const generation = payload.generation;
+	const hudSeq = payload.hud_seq;
+	if (
+		typeof generation !== "number" ||
+		!Number.isInteger(generation) ||
+		generation < 0 ||
+		typeof hudSeq !== "number" ||
+		!Number.isInteger(hudSeq) ||
+		hudSeq < 0
+	) {
+		return null;
+	}
+	const text = typeof payload.text === "string" ? payload.text : "";
+	const step = sanitizeHudStep(payload.step);
+	const speak = payload.speak === true;
+	const turnId =
+		typeof payload.turn_id === "string" ? payload.turn_id.trim() : "";
+	const messageId =
+		typeof payload.message_id === "string" ? payload.message_id.trim() : "";
+	return {
+		text,
+		state: state as ComputerHudState,
+		step,
+		speak,
+		mode: rawMode as ComputerHudMode,
+		turn_id: turnId,
+		message_id: messageId,
+		generation,
+		hud_seq: hudSeq,
+		source: source as ComputerHudSource,
+	};
 }
 
 export function extractRawTextFromContent(content: unknown): string {
@@ -318,6 +486,8 @@ export interface ObserveTurnOptions {
 	signal: AbortSignal;
 	userPrompt?: string;
 	onStreamingDelta?: (text: string) => void;
+	onHudDisplay?: (event: ComputerHudDisplayEvent) => void;
+	onTurnSettled?: (settlement: ObserveTurnSettlement) => void;
 }
 
 type ConnectOutcome =
@@ -335,12 +505,21 @@ interface ActiveTurnObserver {
 	baselineIds: Set<string>;
 	streamingText: string;
 	latestAssistantText: string;
+	latestAssistantMessageId: string;
 	sawStreamingTrue: boolean;
 	firstDeltaEmitted: boolean;
 	lastEmittedDelta: string;
+	lastHudGeneration: number;
+	lastHudSeq: number;
+	system2HudOwned: boolean;
+	explicitHudSeen: boolean;
+	lastHudText: string;
+	lastHudTerminal: boolean;
 	coalesceTimer: ReturnType<typeof setTimeout> | null;
 	timeoutTimer: ReturnType<typeof setTimeout> | null;
 	onStreamingDelta?: (text: string) => void;
+	onHudDisplay?: (event: ComputerHudDisplayEvent) => void;
+	onTurnSettled?: (settlement: ObserveTurnSettlement) => void;
 	finished: boolean;
 	resolve: (result: { answer: string; fallbackToHistory: boolean }) => void;
 	cleanupAbort: () => void;
@@ -381,6 +560,22 @@ export class ComputerSessionStreamManager {
 
 	private turnSeqCounter = 0;
 	private activeTurn: ActiveTurnObserver | null = null;
+	/**
+	 * Bounded pre-observe buffer capturing ultra-fast (<1 ms) Lane-1 SSE frames emitted
+	 * by Core while `POST /messages` HTTP 200 is still decoding, before `observeTurn()`
+	 * registers `this.activeTurn`. Cleared on turn advance, barge-in, detach, or failure.
+	 */
+	private preObserveBuffer: {
+		turnSeq: number;
+		minHudGeneration: number;
+		hudOnly: boolean;
+		frames: Array<{
+			frameType: string;
+			frame: Record<string, unknown>;
+			payload: Record<string, unknown>;
+		}>;
+	} | null = null;
+	private lastObservedHudGeneration = -1;
 
 	constructor(deps: ComputerSessionStreamManagerDeps) {
 		this.deps = deps;
@@ -416,6 +611,7 @@ export class ComputerSessionStreamManager {
 	 */
 	fenceForBargeIn(): void {
 		this.bargeInPending = true;
+		this.preObserveBuffer = null;
 		if (this.activeTurn?.coalesceTimer) {
 			clearTimeout(this.activeTurn.coalesceTimer);
 			this.activeTurn.coalesceTimer = null;
@@ -426,10 +622,37 @@ export class ComputerSessionStreamManager {
 	advanceTurnSequence(): number {
 		this.turnSeqCounter += 1;
 		this.bargeInPending = false;
+		this.preObserveBuffer = null;
 		if (this.activeTurn && !this.activeTurn.finished) {
 			this.settleActiveTurn(this.activeTurn, "", false);
 		}
 		return this.turnSeqCounter;
+	}
+
+	/**
+	 * Arm bounded pre-observe buffering right before `POST /messages` so 0 ms Lane-1
+	 * `computer_hud_display` frames arriving while HTTP 200 decodes are never missed.
+	 */
+	armPreObserveBuffer(options: { isSteer?: boolean } = {}): number {
+		const turnSeq = this.turnSeqCounter;
+		const isSteer = options.isSteer === true;
+		this.preObserveBuffer = {
+			turnSeq,
+			minHudGeneration: isSteer ? this.lastObservedHudGeneration + 1 : 0,
+			hudOnly: isSteer,
+			frames: [],
+		};
+		return turnSeq;
+	}
+
+	/** Discard any buffered pre-observe frames (e.g. when `POST /messages` fails or aborts). */
+	clearPreObserveBuffer(expectedTurnSeq?: number): void {
+		if (
+			expectedTurnSeq === undefined ||
+			this.preObserveBuffer?.turnSeq === expectedTurnSeq
+		) {
+			this.preObserveBuffer = null;
+		}
 	}
 
 	/**
@@ -505,6 +728,8 @@ export class ComputerSessionStreamManager {
 		this.streaming = false;
 		this.activeWorker = null;
 		this.bargeInPending = false;
+		this.preObserveBuffer = null;
+		this.lastObservedHudGeneration = -1;
 		this.attachedLease = null;
 		this.attachedRelay = null;
 		this.resolveConnectWaiters("aborted");
@@ -529,6 +754,11 @@ export class ComputerSessionStreamManager {
 		} = options;
 		if (signal.aborted) return "";
 
+		const pendingPreObserve =
+			this.preObserveBuffer &&
+			this.preObserveBuffer.turnSeq === this.turnSeqCounter
+				? this.preObserveBuffer.frames
+				: [];
 		const turnSeq = this.advanceTurnSequence();
 		const cleanPrompt = userPrompt ? compactHudText(userPrompt) : "";
 
@@ -569,12 +799,21 @@ export class ComputerSessionStreamManager {
 				baselineIds: mergedBaseline,
 				streamingText: "",
 				latestAssistantText: "",
+				latestAssistantMessageId: "",
 				sawStreamingTrue: false,
 				firstDeltaEmitted: false,
 				lastEmittedDelta: "",
+				lastHudGeneration: -1,
+				lastHudSeq: 0,
+				system2HudOwned: false,
+				explicitHudSeen: false,
+				lastHudText: "",
+				lastHudTerminal: false,
 				coalesceTimer: null,
 				timeoutTimer,
 				onStreamingDelta: options.onStreamingDelta,
+				onHudDisplay: options.onHudDisplay,
+				onTurnSettled: options.onTurnSettled,
 				finished: false,
 				resolve,
 				cleanupAbort: () => {
@@ -582,6 +821,14 @@ export class ComputerSessionStreamManager {
 				},
 			};
 		});
+
+		// Replay any ultra-fast (<1 ms) Lane-1 frames buffered while POST /messages decoded.
+		if (pendingPreObserve.length > 0 && this.activeTurn?.turnSeq === turnSeq) {
+			const replayRaw = pendingPreObserve
+				.map((item) => `data: ${JSON.stringify(item.frame)}\n\n`)
+				.join("");
+			await this.drainSseBuffer(replayRaw, lease, () => {});
+		}
 
 		if (!this.connected && !signal.aborted) {
 			const outcome = await this.waitForInitialConnect(signal);
@@ -962,6 +1209,23 @@ export class ComputerSessionStreamManager {
 			const turn =
 				this.activeTurn && !this.activeTurn.finished ? this.activeTurn : null;
 
+			if (!turn && this.preObserveBuffer && !this.bargeInPending) {
+				const buf = this.preObserveBuffer;
+				if (buf.frames.length < 32) {
+					const evType =
+						frameType === "event" ? String(payload.type ?? "") : "";
+					if (frameType === "event" && evType === "computer_hud_display") {
+						const gen =
+							typeof payload.generation === "number" ? payload.generation : -1;
+						if (gen >= buf.minHudGeneration) {
+							buf.frames.push({ frameType, frame, payload });
+						}
+					} else if (!buf.hudOnly) {
+						buf.frames.push({ frameType, frame, payload });
+					}
+				}
+			}
+
 			if (frameType === "snapshot") {
 				const snapStreaming = readSnapshotStreamingFlag(payload);
 				if (typeof snapStreaming === "boolean") {
@@ -1004,6 +1268,8 @@ export class ComputerSessionStreamManager {
 							turn.latestAssistantText;
 						if (finalAnswer) {
 							chunkFinishedAnswer = finalAnswer;
+						} else if (turn.explicitHudSeen && turn.lastHudTerminal) {
+							chunkFinishedAnswer = turn.lastHudText;
 						}
 					}
 				}
@@ -1015,6 +1281,90 @@ export class ComputerSessionStreamManager {
 				if (NON_PUBLIC_EVENT_TYPES.has(evType)) {
 					continue;
 				}
+				if (evType === "computer_hud_display") {
+					if (!turn || this.bargeInPending) {
+						continue;
+					}
+					const hud = parseComputerHudDisplayPayload(payload);
+					if (!hud) {
+						continue;
+					}
+					// Monotonic (generation, hud_seq) fence: drop out-of-order or duplicate frames.
+					if (
+						hud.generation < turn.lastHudGeneration ||
+						(hud.generation === turn.lastHudGeneration &&
+							hud.hud_seq <= turn.lastHudSeq)
+					) {
+						continue;
+					}
+					// System-2 supremacy within the same generation: drop late System-1 updates
+					// once System 2 has claimed HUD ownership for this generation.
+					if (
+						hud.generation === turn.lastHudGeneration &&
+						turn.system2HudOwned &&
+						hud.source === "system1"
+					) {
+						continue;
+					}
+					// Mid-turn user steer generation bump: reset per-generation locks & text so
+					// fresh Lane 1 ack at `gen_new` is accepted cleanly!
+					if (hud.generation > turn.lastHudGeneration) {
+						turn.system2HudOwned = false;
+						turn.lastHudTerminal = false;
+						turn.lastHudText = "";
+					}
+					turn.lastHudGeneration = hud.generation;
+					turn.lastHudSeq = hud.hud_seq;
+					if (hud.generation > this.lastObservedHudGeneration) {
+						this.lastObservedHudGeneration = hud.generation;
+					}
+					turn.explicitHudSeen = true;
+					if (hud.source === "system2") {
+						turn.system2HudOwned = true;
+						if (turn.coalesceTimer) {
+							clearTimeout(turn.coalesceTimer);
+							turn.coalesceTimer = null;
+						}
+					}
+					const mode: ComputerHudMode = hud.mode ?? "replace";
+					if (mode === "clear") {
+						turn.lastHudText = "";
+					} else if (mode === "append") {
+						turn.lastHudText = this.appendHudDisplayText(
+							turn.lastHudText,
+							hud.text,
+							turn.cleanPrompt,
+						);
+					} else {
+						turn.lastHudText = this.acceptHudDisplayText(
+							hud.text,
+							turn.cleanPrompt,
+						);
+					}
+					const isTerminal =
+						hud.state === "done" || hud.state === "error" || mode === "clear";
+					turn.lastHudTerminal = isTerminal;
+					if (!isTerminal) {
+						this.streaming = true;
+						turn.sawStreamingTrue = true;
+					}
+					const eventMsgId =
+						hud.message_id || turn.latestAssistantMessageId || "";
+					turn.onHudDisplay?.({
+						text: turn.lastHudText,
+						state: hud.state,
+						step: mode === "clear" ? null : (hud.step ?? null),
+						speak: mode === "clear" ? false : Boolean(hud.speak),
+						mode,
+						turnId: hud.turn_id ?? "",
+						messageId: eventMsgId,
+						generation: hud.generation,
+						hudSeq: hud.hud_seq,
+						source: hud.source,
+						isTerminal,
+					});
+					continue;
+				}
 				if (evType === "message_start") {
 					const msg =
 						payload.message && typeof payload.message === "object"
@@ -1023,9 +1373,14 @@ export class ComputerSessionStreamManager {
 					if (msg?.role === "assistant") {
 						this.streaming = true;
 						if (turn) {
+							if (typeof msg.id === "string" && msg.id.trim()) {
+								turn.latestAssistantMessageId = msg.id.trim();
+							}
 							turn.sawStreamingTrue = true;
 							turn.streamingText = extractRawTextFromContent(msg.content);
-							if (turn.streamingText) chunkTextUpdated = true;
+							if (turn.streamingText && !turn.system2HudOwned) {
+								chunkTextUpdated = true;
+							}
 						}
 					}
 				} else if (evType === "message_update" || evType === "text_delta") {
@@ -1043,6 +1398,14 @@ export class ComputerSessionStreamManager {
 					if (!msg || msg.role === "assistant") {
 						this.streaming = true;
 						if (turn) {
+							const msgId =
+								typeof msg?.id === "string" && msg.id.trim()
+									? msg.id.trim()
+									: typeof payload.message_id === "string" &&
+											payload.message_id.trim()
+										? payload.message_id.trim()
+										: "";
+							if (msgId) turn.latestAssistantMessageId = msgId;
 							turn.sawStreamingTrue = true;
 							// Keep raw concatenation untrimmed so inter-word spaces across
 							// chunks ("Hello " + "world ") survive; compact only for display.
@@ -1050,7 +1413,11 @@ export class ComputerSessionStreamManager {
 							turn.streamingText = base
 								? `${base}${delta}`
 								: `${turn.streamingText}${delta}`;
-							if (delta || base) chunkTextUpdated = true;
+							// Chatter suppression: while System 2 owns HUD via `computer_hud`,
+							// never overwrite intentional card copy with raw narration deltas.
+							if ((delta || base) && !turn.system2HudOwned) {
+								chunkTextUpdated = true;
+							}
 						}
 					}
 				} else if (evType === "message_end") {
@@ -1069,7 +1436,10 @@ export class ComputerSessionStreamManager {
 							this.streaming = false;
 						}
 						if (turn) {
-							if (msgId) turn.baselineIds.add(msgId);
+							if (msgId) {
+								turn.baselineIds.add(msgId);
+								turn.latestAssistantMessageId = msgId;
+							}
 							const rawMsg =
 								extractRawTextFromContent(msg.content) || turn.streamingText;
 							const msgText = this.acceptCandidate(rawMsg, turn.cleanPrompt);
@@ -1097,7 +1467,10 @@ export class ComputerSessionStreamManager {
 								turn.cleanPrompt,
 							);
 							if (candidate) {
-								if (id) turn.baselineIds.add(id);
+								if (id) {
+									turn.baselineIds.add(id);
+									turn.latestAssistantMessageId = id;
+								}
 								turn.latestAssistantText = candidate;
 								break;
 							}
@@ -1146,7 +1519,11 @@ export class ComputerSessionStreamManager {
 		if (turn) {
 			if (chunkFinishedAnswer !== null) {
 				this.settleActiveTurn(turn, chunkFinishedAnswer, false);
-			} else if (chunkTextUpdated && !this.bargeInPending) {
+			} else if (
+				chunkTextUpdated &&
+				!this.bargeInPending &&
+				!turn.system2HudOwned
+			) {
 				this.emitStreamingDelta(turn);
 			}
 		}
@@ -1223,6 +1600,7 @@ export class ComputerSessionStreamManager {
 	}
 
 	private emitStreamingDelta(turn: ActiveTurnObserver): void {
+		if (turn.system2HudOwned) return;
 		const candidate = this.acceptCandidate(
 			turn.streamingText,
 			turn.cleanPrompt,
@@ -1244,6 +1622,7 @@ export class ComputerSessionStreamManager {
 			turn.coalesceTimer = null;
 			if (
 				turn.finished ||
+				turn.system2HudOwned ||
 				this.bargeInPending ||
 				this.activeTurn?.turnSeq !== capturedSeq
 			) {
@@ -1277,6 +1656,16 @@ export class ComputerSessionStreamManager {
 		if (this.activeTurn === turn) {
 			this.activeTurn = null;
 		}
+		if (!fallbackToHistory) {
+			turn.onTurnSettled?.({
+				answer,
+				explicitHudSeen: turn.explicitHudSeen,
+				lastHudText: turn.lastHudText,
+				lastHudTerminal: turn.lastHudTerminal,
+				system2HudOwned: turn.system2HudOwned,
+				latestAssistantMessageId: turn.latestAssistantMessageId,
+			});
+		}
 		turn.resolve({ answer, fallbackToHistory });
 	}
 
@@ -1285,6 +1674,32 @@ export class ComputerSessionStreamManager {
 		if (!clean) return "";
 		if (cleanPrompt && clean === cleanPrompt) return "";
 		return clean;
+	}
+
+	private acceptHudDisplayText(raw: string, cleanPrompt: string): string {
+		const clean = sanitizeHudDisplayText(raw);
+		if (!clean) return "";
+		if (cleanPrompt && compactHudText(clean) === cleanPrompt) return "";
+		return clean;
+	}
+
+	private appendHudDisplayText(
+		prev: string,
+		rawAddition: string,
+		cleanPrompt: string,
+	): string {
+		const addition = this.acceptHudDisplayText(rawAddition, cleanPrompt);
+		if (!addition) return prev;
+		if (!prev) return addition;
+		const sep =
+			rawAddition.startsWith("\n") || rawAddition.startsWith("\r") ? "\n" : " ";
+		const combined = `${prev}${sep}${addition}`;
+		const clamped =
+			combined.length > HUD_TEXT_MAX_CHARS
+				? `${combined.slice(0, HUD_TEXT_MAX_CHARS - 3)}...`
+				: combined;
+		if (cleanPrompt && compactHudText(clamped) === cleanPrompt) return "";
+		return clamped;
 	}
 
 	/**

@@ -88,9 +88,11 @@ import {
 	type BackendRelay,
 	type BindSessionOptions,
 	type BoundSessionInfo,
+	type ComputerResidentReleaseResult,
 	type ComputerSessionLease,
 	ComputerSessionLeaseManager,
 	ComputerSessionRelayError,
+	DEFAULT_RESIDENT_LEASE_TTL_S,
 	isRetryableSessionError,
 } from "./computer/session-lease";
 import {
@@ -98,12 +100,14 @@ import {
 	HUD_TEXT_MAX_CHARS,
 	compactHudText,
 	extractTextFromContent,
+	sanitizeHudDisplayText,
 } from "./computer/session-stream";
 import {
 	type ActiveDirectTask,
 	ComputerTurnDispatcher,
 	type HudDisplayOptions,
 	THINKING_FALLBACK_DELAY_MS,
+	mapHudDisplayToSwift,
 } from "./computer/turn-dispatcher";
 import { quickSendConfigDir, readQuickSendValue } from "./local-config";
 import {
@@ -118,10 +122,13 @@ import {
 
 export {
 	ComputerSessionRelayError,
+	DEFAULT_RESIDENT_LEASE_TTL_S,
 	HUD_TEXT_MAX_CHARS,
 	THINKING_FALLBACK_DELAY_MS,
 	compactHudText,
 	extractTextFromContent,
+	mapHudDisplayToSwift,
+	sanitizeHudDisplayText,
 };
 
 const HEADER_SESSION_KEY = "X-Local-Operator-Computer-Key";
@@ -1439,6 +1446,17 @@ export interface ComputerHostManagerOptions {
 	thinkingFallbackDelayMs?: number;
 	/** Optional override for bounded session ensure retry backoffs (used in tests). */
 	sessionRetryDelaysMs?: readonly number[];
+	/** Optional override for the 15 s companion health monitor cadence (used in tests). */
+	healthMonitorIntervalMs?: number;
+	/** Optional override for resident session lease TTL in seconds (default 90 s). */
+	residentLeaseTtlS?: number;
+	/** Optional predicate reporting whether desktop voice output is currently enabled (V8). */
+	isVoiceOutputEnabled?: () => boolean;
+	/** Optional server-verified voice speech hook (`voice.text` -> `qwenVoice.speak`, V8). */
+	onSpeakMessage?: (
+		sessionId: string,
+		messageId: string,
+	) => Promise<void> | void;
 }
 
 interface VoiceOwner {
@@ -1493,6 +1511,13 @@ export class ComputerHostManager {
 	private readonly createWebSocket?: VoiceLockLiveWebSocketFactory;
 	private readonly liveFlushDrainMs?: number;
 	private readonly installedAppDirs?: string[];
+	private readonly healthMonitorIntervalMs: number;
+	private readonly residentLeaseTtlS: number;
+	private readonly isVoiceOutputEnabled?: () => boolean;
+	private readonly onSpeakMessage?: (
+		sessionId: string,
+		messageId: string,
+	) => Promise<void> | void;
 	private installedAppsCache: {
 		fetchedAtMs: number;
 		apps: ComputerAppEntry[];
@@ -1508,8 +1533,10 @@ export class ComputerHostManager {
 	private ownedInstanceId: string | null = null;
 	private ownedPid: number | null = null;
 	private pendingControlTokenPath: string | null = null;
+	private started = false;
 	private stopping = false;
 	private healthTimer: ReturnType<typeof setInterval> | null = null;
+	private healthTickCount = 0;
 	private pidWatchTimer: ReturnType<typeof setInterval> | null = null;
 	private directPollTimer: ReturnType<typeof setTimeout> | null = null;
 	private directPollImmediate: ReturnType<typeof setImmediate> | null = null;
@@ -1600,6 +1627,11 @@ export class ComputerHostManager {
 		this.createWebSocket = options.createWebSocket;
 		this.liveFlushDrainMs = options.liveFlushDrainMs;
 		this.installedAppDirs = options.installedAppDirs;
+		this.healthMonitorIntervalMs = options.healthMonitorIntervalMs ?? 15_000;
+		this.residentLeaseTtlS =
+			options.residentLeaseTtlS ?? DEFAULT_RESIDENT_LEASE_TTL_S;
+		this.isVoiceOutputEnabled = options.isVoiceOutputEnabled;
+		this.onSpeakMessage = options.onSpeakMessage;
 
 		this.controlKey = randomBytes(32).toString("hex");
 		// U1 explicit opt-in invariant: fresh state defaults to enabled=false and NEVER
@@ -1750,6 +1782,13 @@ export class ComputerHostManager {
 			onMarkLiveCueConsumed: () => {
 				this.lastRelayedLiveCue = "listening";
 			},
+			isVoiceSpeakEligible: (_bindingId, sessionId) =>
+				!this.voiceMuted &&
+				(this.isVoiceOutputEnabled
+					? this.isVoiceOutputEnabled()
+					: this.companionVoiceLease?.sessionId === sessionId),
+			requestVoiceSpeak: ({ sessionId, messageId, relay }) =>
+				this.requestServerVoiceSpeak(sessionId, messageId, relay),
 			thinkingFallbackDelayMs: options.thinkingFallbackDelayMs,
 			log: this.log,
 		});
@@ -1778,6 +1817,91 @@ export class ComputerHostManager {
 			create,
 			options,
 		);
+	}
+
+	/** Eagerly attach the TTL-bounded resident Computer session (with 404 fallback). */
+	async ensureResidentSession(
+		signal?: AbortSignal,
+	): Promise<BoundSessionInfo | null> {
+		return await this.leaseManager.ensureResidentSession({
+			bindingId: "desktop-ui",
+			binding: "default",
+			signal,
+			leaseTtlS: this.residentLeaseTtlS,
+		});
+	}
+
+	/** Renew the active resident Computer session lease and re-attach SSE if needed. */
+	async renewResidentSession(
+		signal?: AbortSignal,
+	): Promise<BoundSessionInfo | null> {
+		return await this.leaseManager.renewResidentSession({
+			bindingId: "desktop-ui",
+			binding: "default",
+			signal,
+			leaseTtlS: this.residentLeaseTtlS,
+		});
+	}
+
+	/** Release the server-side resident lease with a bounded 1,000 ms timeout. */
+	async releaseResidentSession(): Promise<ComputerResidentReleaseResult> {
+		return await this.leaseManager.releaseResidentSession({
+			binding: "default",
+		});
+	}
+
+	/**
+	 * Invoked when the backend relay connects or restarts so the resident Computer
+	 * session re-attaches warmly off the hotkey critical path.
+	 */
+	onBackendConnected(): void {
+		if (this.stopping || (!this.started && this.ownedInstanceId === null)) {
+			return;
+		}
+		this.leaseManager.clearResidentUnsupportedCache();
+		void this.ensureResidentSession().catch((error) => {
+			this.log.warn(
+				`[computer] resident session attach after backend connect failed (${safeErrorReason(error)})`,
+			);
+		});
+	}
+
+	/**
+	 * V8 speech helper: routes `computer_hud_display(speak=true)` ONLY through the
+	 * server-side `/v1/desktop/voice/text` -> `voice/speakable.py` path using the
+	 * durable assistant `messageId` (never raw HUD prose).
+	 */
+	private async requestServerVoiceSpeak(
+		sessionId: string,
+		messageId: string,
+		relay: BackendRelay,
+	): Promise<void> {
+		if (this.voiceMuted) return;
+		if (this.onSpeakMessage) {
+			await this.onSpeakMessage(sessionId, messageId);
+			return;
+		}
+		const baseUrl = relay.url.replace(TRAILING_SLASH_RE, "");
+		try {
+			const res = await this.fetchImpl(`${baseUrl}/v1/desktop/voice/text`, {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					Authorization: `Bearer ${relay.token}`,
+				},
+				body: JSON.stringify({
+					session_id: sessionId,
+					source: {
+						kind: "message",
+						message_id: messageId,
+					},
+				}),
+				signal: AbortSignal.timeout(5_000),
+			});
+			await res.arrayBuffer().catch(() => {});
+		} catch {
+			// Best-effort speech hint; never disrupt HUD updates.
+		}
 	}
 
 	/**
@@ -1931,6 +2055,7 @@ export class ComputerHostManager {
 		}
 
 		if (ready) {
+			this.started = true;
 			this.lastDirectEventSeq = 0;
 			this.ackedDirectEventSeq = 0;
 			this.legacyDirectEventsNoWaitMs = false;
@@ -1942,7 +2067,14 @@ export class ComputerHostManager {
 			await this.syncShortcutToCompanion();
 			this.startDirectEventPoller();
 			await this.refreshStatus();
-			await this.probeDedicatedSessionAfterRestart();
+			await this.resetVoiceStateAfterRestart();
+			// Background, non-blocking to hotkey readiness: eagerly attach the resident session
+			// so persistent SSE opens before the first hotkey press (graceful 404 fallback).
+			void this.ensureResidentSession().catch((error) => {
+				this.log.warn(
+					`[computer] eager resident session attach failed (${safeErrorReason(error)})`,
+				);
+			});
 		} else if (launched.mode === "launchservices") {
 			this.ownedPid = null;
 			this.ownedInstanceId = null;
@@ -2190,6 +2322,7 @@ export class ComputerHostManager {
 		detail: string,
 	): void {
 		this.log.info(`[computer] companion exited (${detail})`);
+		this.started = false;
 		this.child = null;
 		this.ownedPid = null;
 		this.ownedInstanceId = null;
@@ -2306,10 +2439,21 @@ export class ComputerHostManager {
 
 	private startHealthMonitor(): void {
 		if (this.healthTimer) return;
+		this.healthTickCount = 0;
 		this.healthTimer = setInterval(() => {
 			if (!this.checkOwnedPidLiveness()) return;
 			void this.refreshStatus();
-		}, 15_000);
+			this.healthTickCount += 1;
+			// Every 2nd tick (30 s — 3x safety margin inside 90 s TTL), renew the resident lease
+			// and re-attach persistent SSE if the daemon restarted or relay auth rotated.
+			if (this.healthTickCount % 2 === 0) {
+				void this.renewResidentSession().catch((error) => {
+					this.log.warn(
+						`[computer] resident session renewal failed (${safeErrorReason(error)})`,
+					);
+				});
+			}
+		}, this.healthMonitorIntervalMs);
 		this.healthTimer.unref?.();
 	}
 
@@ -5380,9 +5524,9 @@ export class ComputerHostManager {
 		}
 	}
 
-	private async probeDedicatedSessionAfterRestart(): Promise<void> {
-		// A reconnect/restart may discover the durable record, but never resumes
-		// capture automatically. The next explicit mic action must ensure again.
+	private async resetVoiceStateAfterRestart(): Promise<void> {
+		// A reconnect/restart never resumes live capture automatically; the next
+		// explicit mic action must ensure again.
 		const owner = this.voiceOwner;
 		const bridge = this.voiceLockLiveBridge;
 		if (owner || bridge) {
@@ -5402,15 +5546,6 @@ export class ComputerHostManager {
 		this.voiceOwner = null;
 		this.voiceLockLiveMode = "idle";
 		this.voiceLockLiveCue = null;
-		const relay = this.getBackendRelay?.();
-		if (!relay?.url || !relay.token) return;
-		try {
-			await this.bindSessionOnce("desktop-ui", undefined, false);
-		} catch (error) {
-			this.log.warn(
-				`[computer] dedicated session restart probe failed (${safeErrorReason(error)})`,
-			);
-		}
 	}
 
 	async showHud(bindingId: string): Promise<{ visible: boolean }> {
@@ -6500,16 +6635,21 @@ export class ComputerHostManager {
 	 */
 	async stop(options: { force?: boolean } = {}): Promise<void> {
 		this.stopping = true;
+		this.started = false;
 		try {
 			if (this.healthTimer) {
 				clearInterval(this.healthTimer);
 				this.healthTimer = null;
 			}
+			this.healthTickCount = 0;
 			this.stopPidWatch();
 			this.stopDirectEventPoller();
 			await this.stopVoiceLiveBridge({ flush: false }).catch(() => {});
 			void this.releaseOwnedVoiceSlot();
 			this.cleanupPendingControlToken();
+			// Release server-side resident pin BEFORE detaching SSE and resetting the lease
+			// (bounded 1,000 ms AbortSignal.timeout; swallows network/404 errors cleanly).
+			await this.releaseResidentSession();
 			this.sessionStream.detach();
 			this.turnDispatcher.abortAll();
 			this.leaseManager.reset();
@@ -6597,16 +6737,19 @@ export class ComputerHostManager {
 
 	/** Synchronous emergency cleanup for `process.on("exit")`. */
 	stopNow(): void {
+		this.started = false;
 		if (this.healthTimer) {
 			clearInterval(this.healthTimer);
 			this.healthTimer = null;
 		}
+		this.healthTickCount = 0;
 		this.stopPidWatch();
 		this.stopDirectEventPoller();
 		this.voiceLockLiveBridge?.stopNow();
 		this.voiceLockLiveBridge = null;
 		this.voiceLockLiveCue = null;
 		this.cleanupPendingControlToken();
+		void this.releaseResidentSession();
 		this.sessionStream.detach();
 		this.turnDispatcher.abortAll();
 		this.leaseManager.reset();

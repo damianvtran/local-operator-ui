@@ -3908,6 +3908,7 @@ app
 			// is minted inside `start()`.
 			void backendService.getDesktopFeedRelay().start();
 			void publishViewerPresence();
+			computerHost?.onBackendConnected();
 		});
 		backendService.observeStream((sessionId, data) =>
 			desktopNotifier.observeRaw(sessionId, data),
@@ -4426,6 +4427,21 @@ app
 			},
 			onCompanionVoiceActiveChange: (active) => {
 				qwenVoice.setCompanionMicActive(active);
+			},
+			isVoiceOutputEnabled: () => qwenVoice.isEnabled(),
+			onSpeakMessage: async (sessionId, messageId) => {
+				if (!qwenVoice.isEnabled()) return;
+				const response = await sendDesktop({
+					op: "voice.text",
+					sessionId,
+					source: { kind: "message", messageId },
+				});
+				if (response.status < 200 || response.status >= 300) return;
+				const text = (response.body as { result?: { text?: unknown } } | null)
+					?.result?.text;
+				if (typeof text === "string" && text.trim()) {
+					qwenVoice.speak({ text, kind: "reply" });
+				}
 			},
 			log: {
 				info: (line) => logger.info(line, LogFileType.BACKEND),

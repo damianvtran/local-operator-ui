@@ -264,6 +264,8 @@ async function startSyntheticCoreServer() {
 	let mode = "fast"; // "fast" | "slow_thinking" | "worker_active"
 	const received = {
 		ensures: 0,
+		residentEnsures: 0,
+		residentReleases: 0,
 		warms: 0,
 		messages: [],
 		workerSteers: [],
@@ -318,6 +320,47 @@ async function startSyntheticCoreServer() {
 				} catch {
 					parsed = {};
 				}
+			}
+
+			if (
+				req.method === "POST" &&
+				pathname === "/v1/desktop/computer/session/resident"
+			) {
+				received.residentEnsures += 1;
+				const ttlS =
+					typeof parsed.lease_ttl_s === "number" ? parsed.lease_ttl_s : 90;
+				res.writeHead(200, { "Content-Type": "application/json" });
+				res.end(
+					JSON.stringify({
+						result: {
+							session_id: sessionId,
+							binding: parsed.binding ?? "default",
+							created: received.residentEnsures === 1 && received.ensures === 0,
+							replayed: false,
+							root_key: BENCH_ROOT_KEY,
+							revision: BENCH_REVISION,
+							resident: true,
+							warm_state: "warm",
+							lease_ttl_s: ttlS,
+							lease_expires_at_ms: Date.now() + ttlS * 1000,
+						},
+					}),
+				);
+				return;
+			}
+
+			if (
+				req.method === "DELETE" &&
+				pathname === "/v1/desktop/computer/session/resident"
+			) {
+				received.residentReleases += 1;
+				res.writeHead(200, { "Content-Type": "application/json" });
+				res.end(
+					JSON.stringify({
+						result: { released: true, session_id: sessionId },
+					}),
+				);
+				return;
 			}
 
 			if (
@@ -518,6 +561,97 @@ async function startSyntheticCoreServer() {
 							});
 						}, 6);
 					});
+				} else if (mode === "dual_process_hud") {
+					const gen = nextMsgIdx;
+					const msgSnippet = String(parsed.text ?? parsed.content ?? "").slice(
+						0,
+						48,
+					);
+					setImmediate(() => {
+						pushSse({
+							type: "event",
+							payload: {
+								type: "computer_hud_display",
+								text: `On it: ${msgSnippet}`,
+								state: "ack",
+								step: "Checking\u2026",
+								mode: "replace",
+								generation: gen,
+								hud_seq: 1,
+								source: "system1",
+							},
+						});
+						pushSse({
+							type: "event",
+							payload: {
+								type: "computer_hud_display",
+								text: `Running action: ${msgSnippet}`,
+								state: "acting",
+								step: "Working\u2026",
+								mode: "replace",
+								generation: gen,
+								hud_seq: 2,
+								source: "system1",
+							},
+						});
+						setTimeout(() => {
+							pushSse({
+								type: "event",
+								payload: {
+									type: "computer_hud_display",
+									text: `Drafting result: ${msgSnippet}`,
+									state: "answering",
+									mode: "replace",
+									generation: gen,
+									hud_seq: 3,
+									source: "system2",
+								},
+							});
+							// Stale System-1 frame + raw chatter delta MUST be dropped/suppressed!
+							pushSse({
+								type: "event",
+								payload: {
+									type: "computer_hud_display",
+									text: "STALE_S1_DROPPED",
+									state: "acting",
+									mode: "replace",
+									generation: gen,
+									hud_seq: 4,
+									source: "system1",
+								},
+							});
+							pushSse({
+								type: "event",
+								payload: {
+									type: "text_delta",
+									message_id: msgId,
+									delta: "RAW_CHATTER_SUPPRESSED",
+								},
+							});
+							setTimeout(() => {
+								pushSse({
+									type: "event",
+									payload: {
+										type: "computer_hud_display",
+										text: `Completed: ${msgSnippet}`,
+										state: "done",
+										mode: "replace",
+										generation: gen,
+										hud_seq: 5,
+										source: "system2",
+									},
+								});
+								pushSse({
+									type: "event",
+									payload: { type: "turn_end" },
+								});
+								pushSse({
+									type: "frontend.update",
+									payload: { changes: { streaming: false } },
+								});
+							}, 4);
+						}, 3);
+					});
 				}
 				return;
 			}
@@ -648,7 +782,11 @@ async function main() {
 			if (urlStr.endsWith("/hud/display")) {
 				try {
 					const parsed = JSON.parse(String(init?.body ?? "{}"));
-					hudDisplayEvents.push({ at: now, params: parsed.params ?? {} });
+					hudDisplayEvents.push({
+						at: now,
+						status: resp.status,
+						params: parsed.params ?? {},
+					});
 				} catch {
 					// Ignore
 				}
@@ -1198,6 +1336,121 @@ async function main() {
 				WARMUP_ITERS,
 				300.0,
 				"Typed direct_submit while streaming -> automatic mode='steer' -> Core SSE first delta -> Swift POST /hud/display",
+			),
+		);
+
+		// 9. SLO 4a: resident_warm_zero_spinup (W = 5, N = 50: eager POST /resident attach -> hotkey + command with 0 bind/SSE overhead!)
+		core.setMode("fast");
+		const residentBound = await hostManager.ensureResidentSession();
+		if (!residentBound || !hostManager.sessionLease?.resident) {
+			throw new Error("ensureResidentSession did not attach resident lease");
+		}
+		await delay(20);
+		const ensuresBeforeResident = core.received.ensures;
+		const residentPostsBeforeBench = core.received.residentEnsures;
+		const residentWarmSamples = [];
+		for (let i = 0; i < WARMUP_ITERS + MEASURE_ITERS; i++) {
+			const hudIdx = hudDisplayEvents.length;
+			const t0 = performance.now();
+			const showRes = await hostManager.showHud(bindingId);
+			if (!showRes || showRes.visible !== true) {
+				throw new Error("showHud failed during resident_warm_zero_spinup");
+			}
+			hostManager.turnDispatcher.dispatchDirectSubmit(
+				bindingId,
+				`bench-res-${i}`,
+				`bench-res-${i}`,
+				`Resident command ${i}`,
+			);
+			const deltaEv = await waitForHudDisplay(
+				hudIdx,
+				(e) =>
+					typeof e.params.text === "string" &&
+					e.params.text.includes(`Resident command ${i}`),
+			);
+			await waitForTaskIdle();
+			if (i >= WARMUP_ITERS) residentWarmSamples.push(deltaEv.at - t0);
+		}
+		if (
+			core.received.ensures !== ensuresBeforeResident ||
+			core.received.residentEnsures !== residentPostsBeforeBench
+		) {
+			throw new Error(
+				`resident_warm_zero_spinup triggered redundant bind calls (ensures=${core.received.ensures - ensuresBeforeResident}, resident=${core.received.residentEnsures - residentPostsBeforeBench})`,
+			);
+		}
+		benchmarks.push(
+			summarize(
+				"resident_warm_zero_spinup",
+				"slo_4_dual_process",
+				"real_electron_to_swift_loopback",
+				residentWarmSamples,
+				WARMUP_ITERS,
+				300.0,
+				"Eager POST /resident attach -> hotkey showHud + direct_submit executes with 0 bind/SSE overhead -> Swift POST /hud/display",
+			),
+		);
+
+		// 10. SLO 4b: dual_process_hud_handoff (W = 5, N = 50: real Electron -> live Swift companion loopback:
+		//     System-1 ack/acting -> System-2 answering -> done, verifying 0 409 stale_request & <300ms first HUD paint!)
+		core.setMode("dual_process_hud");
+		const dualProcessHudSamples = [];
+		let stale409Errors = 0;
+		for (let i = 0; i < WARMUP_ITERS + MEASURE_ITERS; i++) {
+			const hudIdx = hudDisplayEvents.length;
+			const reqId = `bench-dual-${i}`;
+			const t0 = performance.now();
+			hostManager.turnDispatcher.dispatchDirectSubmit(
+				bindingId,
+				reqId,
+				reqId,
+				`Dual handoff task ${i}`,
+			);
+			const firstHudEv = await waitForHudDisplay(
+				hudIdx,
+				(e) =>
+					e.params.state === "streaming" &&
+					typeof e.params.text === "string" &&
+					e.params.text.includes(`On it: Dual handoff task ${i}`),
+			);
+			await waitForHudDisplay(
+				hudIdx,
+				(e) =>
+					e.params.state === undefined &&
+					e.params.announce === true &&
+					typeof e.params.text === "string" &&
+					e.params.text.includes(`Completed: Dual handoff task ${i}`),
+			);
+			await waitForTaskIdle();
+			const slice = hudDisplayEvents.slice(hudIdx);
+			for (const ev of slice) {
+				if (ev.status === 409) stale409Errors += 1;
+				if (
+					typeof ev.params.text === "string" &&
+					(ev.params.text.includes("STALE_S1_DROPPED") ||
+						ev.params.text.includes("RAW_CHATTER_SUPPRESSED"))
+				) {
+					throw new Error(
+						`Fencing violation in dual_process_hud_handoff: ${ev.params.text}`,
+					);
+				}
+			}
+			if (i >= WARMUP_ITERS) dualProcessHudSamples.push(firstHudEv.at - t0);
+		}
+		if (stale409Errors > 0) {
+			throw new Error(
+				`dual_process_hud_handoff observed ${stale409Errors} HTTP 409 stale_request errors from Swift`,
+			);
+		}
+		benchmarks.push(
+			summarize(
+				"dual_process_hud_handoff",
+				"slo_4_dual_process",
+				"real_electron_to_swift_loopback",
+				dualProcessHudSamples,
+				WARMUP_ITERS,
+				300.0,
+				"Real Electron -> live Swift companion loopback: System-1 ack/acting -> System-2 answering -> done (0 HTTP 409 stale_request, 0 stale S1/chatter leaks)",
 			),
 		);
 
