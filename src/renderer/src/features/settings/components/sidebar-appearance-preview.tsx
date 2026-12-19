@@ -35,11 +35,17 @@ import {
 	type SidebarAppearance,
 	sidebarRowDensityClass,
 } from "@features/chat/sidebar-appearance";
+import {
+	sectionHeadingColour,
+	tagDotColour,
+	tagNameColour,
+	tagPlateColours,
+} from "@features/chat/sidebar-tag-colour";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import type { CanonicalSessionRow } from "@shared/store/canonical-sessions-store";
-import { Bot } from "lucide-react";
+import { Bot, ChevronRight, Tag } from "lucide-react";
 import type { FC } from "react";
 
 const BASE = "ui.settings.appearance.sidebar";
@@ -56,6 +62,12 @@ type Sample = {
 	running?: boolean;
 	time?: { unit: "minute" | "hour" | "day"; count: number };
 };
+
+/**
+ * The ids the two sample tags are coloured from. Any id derives a colour; these two
+ * land on different slots, so the preview shows two colours, as a real list does.
+ */
+const TAG_ID = { work: "tag-review", home: "tag-project" } as const;
 
 const samples = (): readonly Sample[] => [
 	{
@@ -111,14 +123,20 @@ const OwnPicture: FC = () => (
 const PreviewRow: FC<{
 	sample: Sample;
 	appearance: SidebarAppearance;
-}> = ({ sample, appearance }) => {
+	/** The real row's rule: no second dot where the tag heading carries the colour. */
+	tagDot: boolean;
+}> = ({ sample, appearance, tagDot }) => {
 	const density = sidebarRowDensityClass(appearance.density);
 	const mark =
 		sample.agent === "own" ? (
 			<OwnPicture />
 		) : appearance.agentPictures ? (
 			sample.agent === "plain" ? (
-				<SessionMarkPlate />
+				<SessionMarkPlate
+					tint={
+						appearance.colourful ? tagPlateColours("preview-agent") : undefined
+					}
+				/>
 			) : (
 				<SessionMarkSpacer />
 			)
@@ -137,6 +155,14 @@ const PreviewRow: FC<{
 						<span className="min-w-0 flex-1 truncate">{sample.title}</span>
 					</span>
 					<span className="ms-auto flex shrink-0 items-center gap-1.5 ps-2">
+						{tagDot ? (
+							<span
+								aria-hidden="true"
+								data-sidebar-tag-dot=""
+								className="size-1.5 shrink-0 rounded-full"
+								style={{ backgroundColor: tagDotColour(TAG_ID[sample.tag]) }}
+							/>
+						) : null}
 						{sample.running ? (
 							<ChatSessionStatus row={RUNNING_ROW} variant="row" />
 						) : null}
@@ -148,6 +174,71 @@ const PreviewRow: FC<{
 					</span>
 				</span>
 			</div>
+		</div>
+	);
+};
+
+/**
+ * A heading as the real list draws it under the current settings. ONE wrapper per
+ * heading whatever the setting (so no node is added or removed by a change); the
+ * wrapper carries the Clear look's inset line, the heading's `action` slot carries
+ * the Clear look's tag glyph (moved to the front with `order-first`) or the fold
+ * chevron and count. Static spans, not a button: the whole card is `inert`.
+ */
+const PreviewHeading: FC<{
+	label: string;
+	/** The tag id this heading names, or null for a time heading. */
+	tag: string | null;
+	section: string | null;
+	count: number;
+	appearance: SidebarAppearance;
+	clear: boolean;
+}> = ({ label, tag, section, count, appearance, clear }) => {
+	const tone = !appearance.colourful
+		? undefined
+		: tag !== null
+			? tagNameColour(tag)
+			: section !== null
+				? sectionHeadingColour(section)
+				: undefined;
+	const tagGlyph = tag !== null && clear;
+	const fold = tag === null && appearance.foldHeadings;
+	return (
+		<div
+			data-preview-heading=""
+			className={cn(
+				"relative",
+				tagGlyph &&
+					"before:pointer-events-none before:absolute before:inset-x-2 before:top-0 before:h-px before:bg-hairline",
+			)}
+		>
+			<SidebarSectionHeading
+				label={label}
+				sticky={false}
+				tone={tone}
+				action={
+					tagGlyph ? (
+						<Tag
+							aria-hidden="true"
+							data-chat-tag-glyph=""
+							className="order-first -me-1 size-3 shrink-0 text-ink-dim"
+							style={
+								appearance.colourful && tag !== null
+									? { color: tagDotColour(tag) }
+									: undefined
+							}
+						/>
+					) : fold ? (
+						<span className="flex shrink-0 items-center gap-1 text-ink-dim text-meta">
+							<span data-sidebar-heading-count="">{count}</span>
+							<ChevronRight
+								aria-hidden="true"
+								className="size-3.5 shrink-0 rotate-90"
+							/>
+						</span>
+					) : undefined
+				}
+			/>
 		</div>
 	);
 };
@@ -168,11 +259,13 @@ export const SidebarAppearancePreview: FC<{
 			? [
 					{
 						key: "tag-work",
+						tag: "work" as const,
 						label: t(`${BASE}.preview_tag_work`),
 						rows: all.filter((s) => s.tag === "work"),
 					},
 					{
 						key: "tag-home",
+						tag: "home" as const,
 						label: t(`${BASE}.preview_tag_home`),
 						rows: all.filter((s) => s.tag === "home"),
 					},
@@ -207,6 +300,10 @@ export const SidebarAppearancePreview: FC<{
 								rows: all.filter((s) => s.section === "week"),
 							},
 						];
+	const tagDot =
+		appearance.rowDots === "unread-tag" &&
+		!(groupBy === "tag" && appearance.colourful);
+	const clear = appearance.tagHeadings === "clear";
 	return (
 		<div
 			data-sidebar-appearance-preview=""
@@ -239,10 +336,14 @@ export const SidebarAppearancePreview: FC<{
 					...(group.label === null
 						? []
 						: [
-								<SidebarSectionHeading
+								<PreviewHeading
 									key={`heading-${group.key}`}
 									label={group.label}
-									sticky={false}
+									tag={"tag" in group ? TAG_ID[group.tag] : null}
+									section={"tag" in group ? null : group.key}
+									count={group.rows.length}
+									appearance={appearance}
+									clear={clear}
 								/>,
 							]),
 					...group.rows.map((sample) => (
@@ -250,6 +351,7 @@ export const SidebarAppearancePreview: FC<{
 							key={`row-${sample.id}`}
 							sample={sample}
 							appearance={appearance}
+							tagDot={tagDot}
 						/>
 					)),
 				])}

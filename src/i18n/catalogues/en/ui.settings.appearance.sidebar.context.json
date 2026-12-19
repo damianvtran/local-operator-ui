@@ -118,5 +118,77 @@
 		"tone": "Single word, sentence case.",
 		"length": "A group heading in a narrow list; English is 4 characters.",
 		"note": "Made-up example of a tag name, shown as a group heading when the preview is grouped by tag."
+	},
+	"ui.settings.appearance.sidebar.colour_label": {
+		"role": "Row label for the switch that adds colour to the chat sidebar",
+		"tone": "Neutral noun phrase in sentence case.",
+		"length": "Field or row label beside an On/Off switch; one line. English is 17 characters.",
+		"note": "Names the switch that colours section headings, tag names and default agent pictures in the sidebar. Warnings and errors never change colour."
+	},
+	"ui.settings.appearance.sidebar.colour_description": {
+		"role": "Help text under the Colourful sidebar switch",
+		"tone": "Plain explanatory prose.",
+		"length": "Two or three short sentences; no length cap, keep every fact. English is 159 characters.",
+		"note": "\"Off\" and \"On\" are the labels of the two tabs; \"today\" means how the sidebar looks now, before the reader changes anything."
+	},
+	"ui.settings.appearance.sidebar.row_dots_label": {
+		"role": "Row label for the control that picks which small dots a chat row shows",
+		"tone": "Neutral noun phrase in sentence case.",
+		"length": "Field or row label beside a two-way control; one line. English is 8 characters.",
+		"note": "The dots are the small round marks at the end of a chat row in the sidebar."
+	},
+	"ui.settings.appearance.sidebar.row_dots_description": {
+		"role": "Help text under the Row dots control",
+		"tone": "Plain explanatory prose.",
+		"length": "Two short sentences; no length cap, keep every fact. English is 126 characters.",
+		"note": "\"Unread only\" and \"Unread + tag\" are the labels of the two tabs; keep the \"+\"."
+	},
+	"ui.settings.appearance.sidebar.row_dots_unread": {
+		"role": "Tab label: show only the unread dot on chat rows",
+		"tone": "Short option label, sentence case.",
+		"length": "Segmented-control tab; one or two words. English is 11 characters.",
+		"note": "Today's setting. Pairs with \"Unread + tag\"."
+	},
+	"ui.settings.appearance.sidebar.row_dots_unread_tag": {
+		"role": "Tab label: show the unread dot and a dot for the chat's tag colour",
+		"tone": "Short option label, sentence case.",
+		"length": "Segmented-control tab; two or three words. English is 12 characters.",
+		"note": "Keep the \"+\"; it means \"and\". Pairs with \"Unread only\"."
+	},
+	"ui.settings.appearance.sidebar.tag_headings_label": {
+		"role": "Row label for the control that picks how tag group headings look",
+		"tone": "Neutral noun phrase in sentence case.",
+		"length": "Field or row label beside a two-way control; one line. English is 12 characters.",
+		"note": "A tag heading is the line that names a tag above the chats filed under it."
+	},
+	"ui.settings.appearance.sidebar.tag_headings_description": {
+		"role": "Help text under the Tag headings control",
+		"tone": "Plain explanatory prose.",
+		"length": "Two short sentences; no length cap, keep every fact. English is 128 characters.",
+		"note": "\"Standard\" and \"Clear\" are the labels of the two tabs. \"Time headings\" are Today, This week and so on."
+	},
+	"ui.settings.appearance.sidebar.tag_headings_standard": {
+		"role": "Tab label: tag headings as they look today",
+		"tone": "Short option label, sentence case.",
+		"length": "Segmented-control tab; one word. English is 8 characters.",
+		"note": "Today's setting. Pairs with \"Clear\"."
+	},
+	"ui.settings.appearance.sidebar.tag_headings_clear": {
+		"role": "Tab label: tag headings that stand out from other headings",
+		"tone": "Short option label, sentence case.",
+		"length": "Segmented-control tab; one word. English is 5 characters.",
+		"note": "Means easy to tell apart, not empty. Pairs with \"Standard\"."
+	},
+	"ui.settings.appearance.sidebar.fold_label": {
+		"role": "Row label for the switch that lets sidebar section headings fold",
+		"tone": "Neutral noun phrase in sentence case.",
+		"length": "Field or row label beside an On/Off switch; one line. English is 17 characters.",
+		"note": "Names the switch that lets the reader fold Needs you, Pinned, Running and the time headings."
+	},
+	"ui.settings.appearance.sidebar.fold_description": {
+		"role": "Help text under the Foldable headings switch",
+		"tone": "Plain explanatory prose.",
+		"length": "Three short sentences; no length cap, keep every fact. English is 141 characters.",
+		"note": "\"Needs you\", \"Pinned\" and \"Running\" are the sidebar's own heading names; keep them matching. \"Off\" and \"On\" are the labels of the two tabs."
 	}
 }

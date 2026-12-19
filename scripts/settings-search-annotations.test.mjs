@@ -368,6 +368,10 @@ test("a shared row component's searchRow prop is what paints the markers", async
 		"appearance.sidebar-density",
 		"appearance.sidebar-time",
 		"appearance.sidebar-pictures",
+		"appearance.sidebar-colour",
+		"appearance.sidebar-row-dots",
+		"appearance.sidebar-tag-headings",
+		"appearance.sidebar-fold-headings",
 	]) {
 		assert.equal(
 			sidebar.querySelector(`[data-search-row='${id}']`) !== null,
