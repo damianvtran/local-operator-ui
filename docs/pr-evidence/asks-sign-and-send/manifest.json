@@ -1,0 +1,3010 @@
+{
+ "pr": 2570,
+ "base": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+ "head": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+ "theme": "preview default (DEFAULT_THEME)",
+ "frames": [
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "menu",
+   "locale": "en",
+   "html_dir": "ltr",
+   "frame": "frames/before/menu-en.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "cd06bcbe10c7440485b8802b479d8daaca09c2075564a2e4a87567d044700866",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=menu&locale=en&w=400",
+   "changed_text": "Confirm and send…",
+   "text_rect": {
+    "x": 146,
+    "y": 242.5,
+    "w": 141.8,
+    "h": 31.9
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 32,
+   "client_h": 32,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "menu",
+   "locale": "en",
+   "html_dir": "ltr",
+   "frame": "frames/after/menu-en.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "c873baeea996d098aed368bd10d96256d06b3ec0b974eb2dac6207671088da3a",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=menu&locale=en&w=400",
+   "changed_text": "Sign and send…",
+   "text_rect": {
+    "x": 146,
+    "y": 242.5,
+    "w": 120,
+    "h": 31.9
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 32,
+   "client_h": 32,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "menu",
+   "locale": "es",
+   "html_dir": "ltr",
+   "frame": "frames/before/menu-es.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "f7bdce15507770ea810a973d5d9db3de3cd1155ac385ecc40eb77a7f62bc6464",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=menu&locale=es&w=400",
+   "changed_text": "Confirmar y enviar…",
+   "text_rect": {
+    "x": 170,
+    "y": 242.5,
+    "w": 144.7,
+    "h": 31.9
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 32,
+   "client_h": 32,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "menu",
+   "locale": "es",
+   "html_dir": "ltr",
+   "frame": "frames/after/menu-es.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "bf2bfa4d18defef2ff4226f0a503b4e851af54470026920a8d8dc49c6ef3ad2c",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=menu&locale=es&w=400",
+   "changed_text": "Firmar y enviar…",
+   "text_rect": {
+    "x": 170,
+    "y": 242.5,
+    "w": 121.6,
+    "h": 31.9
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 32,
+   "client_h": 32,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "menu",
+   "locale": "fr",
+   "html_dir": "ltr",
+   "frame": "frames/before/menu-fr.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "b94a0922a9fb83e3a3b738912e8f8536dde2d2c8f9636ac58cfb216de31e2d3e",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=menu&locale=fr&w=400",
+   "changed_text": "Confirmer et envoyer…",
+   "text_rect": {
+    "x": 29,
+    "y": 300.5,
+    "w": 162,
+    "h": 31.9
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 32,
+   "client_h": 32,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "menu",
+   "locale": "fr",
+   "html_dir": "ltr",
+   "frame": "frames/after/menu-fr.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "7efbf65582422c6e87636e29ea3d1c5fd229afb965020ce9224299a1c034ec87",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=menu&locale=fr&w=400",
+   "changed_text": "Signer et envoyer…",
+   "text_rect": {
+    "x": 29,
+    "y": 300.5,
+    "w": 138.9,
+    "h": 31.9
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 32,
+   "client_h": 32,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "menu",
+   "locale": "hi",
+   "html_dir": "ltr",
+   "frame": "frames/before/menu-hi.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "0563218d07d0912e011f816a406ee55ac610590acac5225fc6f2c750140bec0c",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=menu&locale=hi&w=400",
+   "changed_text": "पुष्टि करके भेजें…",
+   "text_rect": {
+    "x": 116.5,
+    "y": 242.5,
+    "w": 120,
+    "h": 31.9
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 32,
+   "client_h": 32,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "menu",
+   "locale": "hi",
+   "html_dir": "ltr",
+   "frame": "frames/after/menu-hi.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "e40a6ca007b7d16b0fd8b27479cd69bec9a9a0f15ded5d9382c4bd25e969cb88",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=menu&locale=hi&w=400",
+   "changed_text": "हस्ताक्षर करके भेजें…",
+   "text_rect": {
+    "x": 116.5,
+    "y": 242.5,
+    "w": 125.7,
+    "h": 31.9
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 32,
+   "client_h": 32,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "menu",
+   "locale": "ru",
+   "html_dir": "ltr",
+   "frame": "frames/before/menu-ru.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "b3177bc47267972fc7f06c39d333026b552820bada37bdbc05b4f2a32fe6a196",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=menu&locale=ru&w=400",
+   "changed_text": "Подтвердить и отправить…",
+   "text_rect": {
+    "x": 175,
+    "y": 260.5,
+    "w": 200,
+    "h": 31.9
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 32,
+   "client_h": 32,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "menu",
+   "locale": "ru",
+   "html_dir": "ltr",
+   "frame": "frames/after/menu-ru.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "dd958705433d6daa3628074dffa7d7048a0a1fd842cd87cc6862ed912caf719a",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=menu&locale=ru&w=400",
+   "changed_text": "Подписать и отправить…",
+   "text_rect": {
+    "x": 175,
+    "y": 260.5,
+    "w": 184.8,
+    "h": 31.9
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 32,
+   "client_h": 32,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "menu",
+   "locale": "ur",
+   "html_dir": "rtl",
+   "frame": "frames/before/menu-ur.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "8dc290bf389d446896f4e620232e7ff4ba7d796e0e406704cded8c69a0454a83",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=menu&locale=ur&w=400",
+   "changed_text": "تصدیق کر کے بھیجیں…",
+   "text_rect": {
+    "x": 995,
+    "y": 260.5,
+    "w": 145.1,
+    "h": 31.9
+   },
+   "text_dir": "rtl",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 32,
+   "client_h": 32,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "menu",
+   "locale": "ur",
+   "html_dir": "rtl",
+   "frame": "frames/after/menu-ur.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "3dc920b374833ecf3cd527be1bd1a07e7f4d6d64228e7a4725233ad78356077b",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=menu&locale=ur&w=400",
+   "changed_text": "دستخط کر کے بھیجیں…",
+   "text_rect": {
+    "x": 990.5,
+    "y": 260.5,
+    "w": 149.8,
+    "h": 31.9
+   },
+   "text_dir": "rtl",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 32,
+   "client_h": 32,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "menu",
+   "locale": "vi",
+   "html_dir": "ltr",
+   "frame": "frames/before/menu-vi.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "0b76f6fabfa16e16a93c9b3807abb7ba32299a2aafe5914a34d4787d46d6bfc2",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=menu&locale=vi&w=400",
+   "changed_text": "Xác nhận và gửi…",
+   "text_rect": {
+    "x": 152.5,
+    "y": 260.5,
+    "w": 129.8,
+    "h": 31.9
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 32,
+   "client_h": 32,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "menu",
+   "locale": "vi",
+   "html_dir": "ltr",
+   "frame": "frames/after/menu-vi.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "19e9dc9d31f73e655fd9a7b614b3f6cf674c5bd3db66ec28dc7eea980706d34b",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=menu&locale=vi&w=400",
+   "changed_text": "Ký và gửi…",
+   "text_rect": {
+    "x": 152.5,
+    "y": 260.5,
+    "w": 120,
+    "h": 31.9
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 32,
+   "client_h": 32,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "menu",
+   "locale": "zh-CN",
+   "html_dir": "ltr",
+   "frame": "frames/before/menu-zh-CN.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "1c2533dc5242491c5ff882adbb83503a7fcda17e7e6e996b7426283a84c6decb",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=menu&locale=zh-CN&w=400",
+   "changed_text": "确认并发送…",
+   "text_rect": {
+    "x": 120,
+    "y": 242.5,
+    "w": 120,
+    "h": 31.9
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 32,
+   "client_h": 32,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "menu",
+   "locale": "zh-CN",
+   "html_dir": "ltr",
+   "frame": "frames/after/menu-zh-CN.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "408b13aaa6abeea138e1d739bda06b2257912d080c9ebc6b4eb36e0cb0a787c9",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=menu&locale=zh-CN&w=400",
+   "changed_text": "签名并发送……",
+   "text_rect": {
+    "x": 120,
+    "y": 242.5,
+    "w": 120,
+    "h": 31.9
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 32,
+   "client_h": 32,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "bar",
+   "locale": "en",
+   "html_dir": "ltr",
+   "frame": "frames/before/bar-en.png",
+   "frame_px": [
+    1344,
+    720
+   ],
+   "frame_sha256": "53e691b6e7c67e40fce1ca30a6a206c921b4dc07bacc7a91be990cfebc38a4d8",
+   "css_width": 672,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=bar&locale=en&w=400",
+   "changed_text": "Confirm and send…",
+   "text_rect": {
+    "x": 441.4,
+    "y": 312,
+    "w": 136.8,
+    "h": 28
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 28,
+   "client_h": 28,
+   "line_clamp": "none",
+   "overflowing_in_surface": [
+    "SPAN.sr-only 99>1"
+   ]
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "bar",
+   "locale": "en",
+   "html_dir": "ltr",
+   "frame": "frames/after/bar-en.png",
+   "frame_px": [
+    1344,
+    720
+   ],
+   "frame_sha256": "6e96a8fd85da9afdfbf33eb726b7c6093983aa40b6e769d1da54192eb2521c33",
+   "css_width": 672,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=bar&locale=en&w=400",
+   "changed_text": "Sign and send…",
+   "text_rect": {
+    "x": 463.6,
+    "y": 312,
+    "w": 114.6,
+    "h": 28
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 28,
+   "client_h": 28,
+   "line_clamp": "none",
+   "overflowing_in_surface": [
+    "SPAN.sr-only 99>1"
+   ]
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "bar",
+   "locale": "es",
+   "html_dir": "ltr",
+   "frame": "frames/before/bar-es.png",
+   "frame_px": [
+    1344,
+    720
+   ],
+   "frame_sha256": "a7dd62b025611a80d3a1930944818a5b0aa2b4498466fc5823fad7b41f926138",
+   "css_width": 672,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=bar&locale=es&w=400",
+   "changed_text": "Confirmar y enviar…",
+   "text_rect": {
+    "x": 443.9,
+    "y": 312,
+    "w": 140.1,
+    "h": 28
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 28,
+   "client_h": 28,
+   "line_clamp": "none",
+   "overflowing_in_surface": [
+    "SPAN.sr-only 126>1"
+   ]
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "bar",
+   "locale": "es",
+   "html_dir": "ltr",
+   "frame": "frames/after/bar-es.png",
+   "frame_px": [
+    1344,
+    720
+   ],
+   "frame_sha256": "51a5f9f8466c2d9def72729c7d1d1f57fd62035ccda88015c9949d0a072e75cd",
+   "css_width": 672,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=bar&locale=es&w=400",
+   "changed_text": "Firmar y enviar…",
+   "text_rect": {
+    "x": 466,
+    "y": 312,
+    "w": 117.9,
+    "h": 28
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 28,
+   "client_h": 28,
+   "line_clamp": "none",
+   "overflowing_in_surface": [
+    "SPAN.sr-only 126>1"
+   ]
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "bar",
+   "locale": "fr",
+   "html_dir": "ltr",
+   "frame": "frames/before/bar-fr.png",
+   "frame_px": [
+    1344,
+    720
+   ],
+   "frame_sha256": "dae9682cd5bb572c2283bff3ae4d876732af9bf7d3d171a3441091af33f84a26",
+   "css_width": 672,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=bar&locale=fr&w=400",
+   "changed_text": "Confirmer et envoyer…",
+   "text_rect": {
+    "x": 416.4,
+    "y": 312,
+    "w": 156.5,
+    "h": 28
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 28,
+   "client_h": 28,
+   "line_clamp": "none",
+   "overflowing_in_surface": [
+    "SPAN.sr-only 122>1"
+   ]
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "bar",
+   "locale": "fr",
+   "html_dir": "ltr",
+   "frame": "frames/after/bar-fr.png",
+   "frame_px": [
+    1344,
+    720
+   ],
+   "frame_sha256": "9ee0eebbd90f70a68b506bfd648a143f220ea012b7ba9a7757fc835bfdd709f2",
+   "css_width": 672,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=bar&locale=fr&w=400",
+   "changed_text": "Signer et envoyer…",
+   "text_rect": {
+    "x": 438.6,
+    "y": 312,
+    "w": 134.2,
+    "h": 28
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 28,
+   "client_h": 28,
+   "line_clamp": "none",
+   "overflowing_in_surface": [
+    "SPAN.sr-only 122>1"
+   ]
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "bar",
+   "locale": "hi",
+   "html_dir": "ltr",
+   "frame": "frames/before/bar-hi.png",
+   "frame_px": [
+    1344,
+    720
+   ],
+   "frame_sha256": "38ce7e00d50ffd8f9d997dc165c26b6eda2b60486cc631822ead247a8b42d61c",
+   "css_width": 672,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=bar&locale=hi&w=400",
+   "changed_text": "पुष्टि करके भेजें…",
+   "text_rect": {
+    "x": 460.9,
+    "y": 312,
+    "w": 104,
+    "h": 28
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 28,
+   "client_h": 28,
+   "line_clamp": "none",
+   "overflowing_in_surface": [
+    "SPAN.sr-only 134>1"
+   ]
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "bar",
+   "locale": "hi",
+   "html_dir": "ltr",
+   "frame": "frames/after/bar-hi.png",
+   "frame_px": [
+    1344,
+    720
+   ],
+   "frame_sha256": "3a3aa071dce3486cea7278c2cdf80fbb4b5b6b0568593421bfc2e507226909bd",
+   "css_width": 672,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=bar&locale=hi&w=400",
+   "changed_text": "हस्ताक्षर करके भेजें…",
+   "text_rect": {
+    "x": 444.6,
+    "y": 312,
+    "w": 120.3,
+    "h": 28
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 28,
+   "client_h": 28,
+   "line_clamp": "none",
+   "overflowing_in_surface": [
+    "SPAN.sr-only 134>1"
+   ]
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "bar",
+   "locale": "ru",
+   "html_dir": "ltr",
+   "frame": "frames/before/bar-ru.png",
+   "frame_px": [
+    1344,
+    720
+   ],
+   "frame_sha256": "7540d511231879c4d0aeb68dc401d3c90e81cb5b50e62072b779aaac0bd4decd",
+   "css_width": 672,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=bar&locale=ru&w=400",
+   "changed_text": "Подтвердить и отправить…",
+   "text_rect": {
+    "x": 360.5,
+    "y": 312,
+    "w": 192.7,
+    "h": 28
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 28,
+   "client_h": 28,
+   "line_clamp": "none",
+   "overflowing_in_surface": [
+    "SPAN.sr-only 104>1"
+   ]
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "bar",
+   "locale": "ru",
+   "html_dir": "ltr",
+   "frame": "frames/after/bar-ru.png",
+   "frame_px": [
+    1344,
+    720
+   ],
+   "frame_sha256": "077aeb213cdc77c7082c697780ed5e3061ae2ffc5be88fc94fe568a9dd2b9345",
+   "css_width": 672,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=bar&locale=ru&w=400",
+   "changed_text": "Подписать и отправить…",
+   "text_rect": {
+    "x": 375.2,
+    "y": 312,
+    "w": 177.9,
+    "h": 28
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 28,
+   "client_h": 28,
+   "line_clamp": "none",
+   "overflowing_in_surface": [
+    "SPAN.sr-only 104>1"
+   ]
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "bar",
+   "locale": "ur",
+   "html_dir": "rtl",
+   "frame": "frames/before/bar-ur.png",
+   "frame_px": [
+    1344,
+    720
+   ],
+   "frame_sha256": "0fc8aa30f76c573003a63ae6240a0cf9259da07ce0276cf9c97c976371b2b77c",
+   "css_width": 672,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=bar&locale=ur&w=400",
+   "changed_text": "تصدیق کر کے بھیجیں…",
+   "text_rect": {
+    "x": 723.6,
+    "y": 312,
+    "w": 139.9,
+    "h": 28
+   },
+   "text_dir": "rtl",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 28,
+   "client_h": 28,
+   "line_clamp": "none",
+   "overflowing_in_surface": [
+    "SPAN.sr-only 163>1"
+   ]
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "bar",
+   "locale": "ur",
+   "html_dir": "rtl",
+   "frame": "frames/after/bar-ur.png",
+   "frame_px": [
+    1344,
+    720
+   ],
+   "frame_sha256": "0e047c8db35196e9b5c834f41c8b0f9d81e56b0d84f77a4520f3ffe51ed46b29",
+   "css_width": 672,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=bar&locale=ur&w=400",
+   "changed_text": "دستخط کر کے بھیجیں…",
+   "text_rect": {
+    "x": 723.6,
+    "y": 312,
+    "w": 144.2,
+    "h": 28
+   },
+   "text_dir": "rtl",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 28,
+   "client_h": 28,
+   "line_clamp": "none",
+   "overflowing_in_surface": [
+    "SPAN.sr-only 163>1"
+   ]
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "bar",
+   "locale": "vi",
+   "html_dir": "ltr",
+   "frame": "frames/before/bar-vi.png",
+   "frame_px": [
+    1344,
+    720
+   ],
+   "frame_sha256": "60590e0b1560f15a75cf229fa84a47ce857cfef67243a7e817e965fd27768741",
+   "css_width": 672,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=bar&locale=vi&w=400",
+   "changed_text": "Xác nhận và gửi…",
+   "text_rect": {
+    "x": 475.5,
+    "y": 312,
+    "w": 125.1,
+    "h": 28
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 28,
+   "client_h": 28,
+   "line_clamp": "none",
+   "overflowing_in_surface": [
+    "SPAN.sr-only 80>1"
+   ]
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "bar",
+   "locale": "vi",
+   "html_dir": "ltr",
+   "frame": "frames/after/bar-vi.png",
+   "frame_px": [
+    1344,
+    720
+   ],
+   "frame_sha256": "f9647c30ea9d8255277a7af8af4d874b41bac1d9214428278d96efd4786d191b",
+   "css_width": 672,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=bar&locale=vi&w=400",
+   "changed_text": "Ký và gửi…",
+   "text_rect": {
+    "x": 517.6,
+    "y": 312,
+    "w": 83,
+    "h": 28
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 28,
+   "client_h": 28,
+   "line_clamp": "none",
+   "overflowing_in_surface": [
+    "SPAN.sr-only 80>1"
+   ]
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "bar",
+   "locale": "zh-CN",
+   "html_dir": "ltr",
+   "frame": "frames/before/bar-zh-CN.png",
+   "frame_px": [
+    1344,
+    720
+   ],
+   "frame_sha256": "aa42fbf2388242d50b405e3d14d7d32a2e5cff5bc887bdceaa4f62cfdd76a5e9",
+   "css_width": 672,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=bar&locale=zh-CN&w=400",
+   "changed_text": "确认并发送…",
+   "text_rect": {
+    "x": 502.1,
+    "y": 312,
+    "w": 93.3,
+    "h": 28
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 28,
+   "client_h": 28,
+   "line_clamp": "none",
+   "overflowing_in_surface": [
+    "SPAN.sr-only 60>1"
+   ]
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "bar",
+   "locale": "zh-CN",
+   "html_dir": "ltr",
+   "frame": "frames/after/bar-zh-CN.png",
+   "frame_px": [
+    1344,
+    720
+   ],
+   "frame_sha256": "8235ed74da7a0d477b0c37796087a591c84d02086adae8b32ba2da690d8ffb08",
+   "css_width": 672,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=bar&locale=zh-CN&w=400",
+   "changed_text": "签名并发送……",
+   "text_rect": {
+    "x": 491.1,
+    "y": 312,
+    "w": 104.4,
+    "h": 28
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 28,
+   "client_h": 28,
+   "line_clamp": "none",
+   "overflowing_in_surface": [
+    "SPAN.sr-only 60>1"
+   ]
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "unconfirmed",
+   "locale": "en",
+   "html_dir": "ltr",
+   "frame": "frames/before/unconfirmed-en.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "f4f8b5f96951188296739905153d35b779b7989f12dfa37a850beb599a7d0409",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=unconfirmed&locale=en&w=400",
+   "changed_text": "Your answer was sent without confirming, so changing it can't make it count as your approval. Ask the agent to ask again, then use Confirm and send.",
+   "text_rect": {
+    "x": 25,
+    "y": 538.8,
+    "w": 350,
+    "h": 53.8
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 54,
+   "client_h": 54,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "unconfirmed",
+   "locale": "en",
+   "html_dir": "ltr",
+   "frame": "frames/after/unconfirmed-en.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "ee9b488b66f125cfcd818cf89e8288495248a4e44ccc1f563782eeeab349847e",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=unconfirmed&locale=en&w=400",
+   "changed_text": "Your answer was sent without confirming, so changing it can't make it count as your approval. Ask the agent to ask again, then use Sign and send.",
+   "text_rect": {
+    "x": 25,
+    "y": 538.8,
+    "w": 350,
+    "h": 53.8
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 54,
+   "client_h": 54,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "unconfirmed",
+   "locale": "es",
+   "html_dir": "ltr",
+   "frame": "frames/before/unconfirmed-es.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "d38d890cae366704ec507ca5b6c88e60319d9dd655bb12579b4fa6f8fc4c2a69",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=unconfirmed&locale=es&w=400",
+   "changed_text": "Tu respuesta se envió sin confirmar, así que cambiarla no hará que cuente como tu aprobación. Pide al agente que vuelva a preguntar y usa “Confirmar y enviar”.",
+   "text_rect": {
+    "x": 25,
+    "y": 538.8,
+    "w": 350,
+    "h": 53.8
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 54,
+   "client_h": 54,
+   "line_clamp": "none",
+   "overflowing_in_surface": [
+    "SPAN.min-w-0 truncate @min-[520px]/asks:hidde 344>328"
+   ]
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "unconfirmed",
+   "locale": "es",
+   "html_dir": "ltr",
+   "frame": "frames/after/unconfirmed-es.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "34e16a8e65b055ea8867a69362a5d8c9ccaaf7e31971b000b5edeebed73ef971",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=unconfirmed&locale=es&w=400",
+   "changed_text": "Tu respuesta se envió sin confirmar, así que cambiarla no hará que cuente como tu aprobación. Pide al agente que vuelva a preguntar y usa “Firmar y enviar”.",
+   "text_rect": {
+    "x": 25,
+    "y": 538.8,
+    "w": 350,
+    "h": 53.8
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 54,
+   "client_h": 54,
+   "line_clamp": "none",
+   "overflowing_in_surface": [
+    "SPAN.min-w-0 truncate @min-[520px]/asks:hidde 344>328"
+   ]
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "unconfirmed",
+   "locale": "fr",
+   "html_dir": "ltr",
+   "frame": "frames/before/unconfirmed-fr.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "ca314d319a22903b8c868e655e8d7bdf9a69b34439322688f5f9518bda5f7ab5",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=unconfirmed&locale=fr&w=400",
+   "changed_text": "Votre réponse a été envoyée sans confirmation : la modifier ne la fera pas compter comme votre approbation. Demandez à l’agent de reposer la question, puis utilisez « Confirmer et envoyer ».",
+   "text_rect": {
+    "x": 25,
+    "y": 538.8,
+    "w": 350,
+    "h": 71.8
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 72,
+   "client_h": 72,
+   "line_clamp": "none",
+   "overflowing_in_surface": [
+    "SPAN.min-w-0 truncate @min-[520px]/asks:hidde 380>328"
+   ]
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "unconfirmed",
+   "locale": "fr",
+   "html_dir": "ltr",
+   "frame": "frames/after/unconfirmed-fr.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "6569545ae4a32921853b433ed30f97c669934cd9e7b5de89f498bef936ead4e1",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=unconfirmed&locale=fr&w=400",
+   "changed_text": "Votre réponse a été envoyée sans confirmation : la modifier ne la fera pas compter comme votre approbation. Demandez à l’agent de reposer la question, puis utilisez « Signer et envoyer ».",
+   "text_rect": {
+    "x": 25,
+    "y": 538.8,
+    "w": 350,
+    "h": 71.8
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 72,
+   "client_h": 72,
+   "line_clamp": "none",
+   "overflowing_in_surface": [
+    "SPAN.min-w-0 truncate @min-[520px]/asks:hidde 380>328"
+   ]
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "unconfirmed",
+   "locale": "hi",
+   "html_dir": "ltr",
+   "frame": "frames/before/unconfirmed-hi.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "1ecccdf344a93584a903f2c7fac428925b30369de4c2a5450bdf0a48cfc25c07",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=unconfirmed&locale=hi&w=400",
+   "changed_text": "आपका जवाब बिना पुष्टि के भेजा गया था, इसलिए उसे बदलने से वह आपकी स्वीकृति नहीं माना जाएगा। एजेंट से दोबारा पूछने को कहें, फिर “पुष्टि करके भेजें” का इस्तेमाल करें।",
+   "text_rect": {
+    "x": 25,
+    "y": 538.8,
+    "w": 350,
+    "h": 53.8
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 54,
+   "client_h": 54,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "unconfirmed",
+   "locale": "hi",
+   "html_dir": "ltr",
+   "frame": "frames/after/unconfirmed-hi.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "2b40804bb8549447175b54053d64fa29822d1d9aa7ff07e78cf2a7cae3e5f37f",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=unconfirmed&locale=hi&w=400",
+   "changed_text": "आपका जवाब बिना पुष्टि के भेजा गया था, इसलिए उसे बदलने से वह आपकी स्वीकृति नहीं माना जाएगा। एजेंट से दोबारा पूछने को कहें, फिर “हस्ताक्षर करके भेजें” का इस्तेमाल करें।",
+   "text_rect": {
+    "x": 25,
+    "y": 538.8,
+    "w": 350,
+    "h": 53.8
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 54,
+   "client_h": 54,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "unconfirmed",
+   "locale": "ru",
+   "html_dir": "ltr",
+   "frame": "frames/before/unconfirmed-ru.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "c5023e1d9e977144443c811f3aa03160fc7cc1cfca48efc006ef79d2f533e9df",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=unconfirmed&locale=ru&w=400",
+   "changed_text": "Ваш ответ был отправлен без подтверждения, поэтому изменение не сделает его вашим одобрением. Попросите агента задать вопрос снова, затем нажмите «Подтвердить и отправить».",
+   "text_rect": {
+    "x": 25,
+    "y": 538.8,
+    "w": 350,
+    "h": 71.8
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 72,
+   "client_h": 72,
+   "line_clamp": "none",
+   "overflowing_in_surface": [
+    "SPAN.min-w-0 truncate @min-[520px]/asks:hidde 344>328"
+   ]
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "unconfirmed",
+   "locale": "ru",
+   "html_dir": "ltr",
+   "frame": "frames/after/unconfirmed-ru.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "d30aa180905b50ea2bb8be9313755141f0214adb6add28b8cd5eb03211b94b38",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=unconfirmed&locale=ru&w=400",
+   "changed_text": "Ваш ответ был отправлен без подтверждения, поэтому изменение не сделает его вашим одобрением. Попросите агента задать вопрос снова, затем нажмите «Подписать и отправить».",
+   "text_rect": {
+    "x": 25,
+    "y": 538.8,
+    "w": 350,
+    "h": 71.8
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 72,
+   "client_h": 72,
+   "line_clamp": "none",
+   "overflowing_in_surface": [
+    "SPAN.min-w-0 truncate @min-[520px]/asks:hidde 344>328"
+   ]
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "unconfirmed",
+   "locale": "ur",
+   "html_dir": "rtl",
+   "frame": "frames/before/unconfirmed-ur.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "3bfa708d1ab88b069326314601129ec9b74595712e04bb0cecdda144f5b196da",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=unconfirmed&locale=ur&w=400",
+   "changed_text": "آپ کا جواب بغیر تصدیق کے بھیجا گیا تھا، اس لیے اسے بدلنے سے وہ آپ کی منظوری نہیں مانا جائے گا۔ ایجنٹ سے دوبارہ پوچھنے کو کہیں، پھر “تصدیق کر کے بھیجیں” استعمال کریں۔",
+   "text_rect": {
+    "x": 905,
+    "y": 520.9,
+    "w": 350,
+    "h": 53.8
+   },
+   "text_dir": "rtl",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 54,
+   "client_h": 54,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "unconfirmed",
+   "locale": "ur",
+   "html_dir": "rtl",
+   "frame": "frames/after/unconfirmed-ur.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "2e6a6c7039429ad103713ae6bc79b2675af2559692aac8c67eaa2468bf21249e",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=unconfirmed&locale=ur&w=400",
+   "changed_text": "آپ کا جواب بغیر تصدیق کے بھیجا گیا تھا، اس لیے اسے بدلنے سے وہ آپ کی منظوری نہیں مانا جائے گا۔ ایجنٹ سے دوبارہ پوچھنے کو کہیں، پھر “دستخط کر کے بھیجیں” استعمال کریں۔",
+   "text_rect": {
+    "x": 905,
+    "y": 520.9,
+    "w": 350,
+    "h": 53.8
+   },
+   "text_dir": "rtl",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 54,
+   "client_h": 54,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "unconfirmed",
+   "locale": "vi",
+   "html_dir": "ltr",
+   "frame": "frames/before/unconfirmed-vi.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "33cef59c8e2fba96762f69357b113603102ac01ff4237f21ef7faaf7692cfdba",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=unconfirmed&locale=vi&w=400",
+   "changed_text": "Câu trả lời của bạn đã được gửi mà không xác nhận, nên thay đổi nó cũng không thể khiến nó được tính là sự phê duyệt của bạn. Hãy yêu cầu tác nhân hỏi lại, rồi dùng “Xác nhận và gửi”.",
+   "text_rect": {
+    "x": 25,
+    "y": 538.8,
+    "w": 350,
+    "h": 71.8
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 72,
+   "client_h": 72,
+   "line_clamp": "none",
+   "overflowing_in_surface": [
+    "SPAN.min-w-0 truncate @min-[520px]/asks:hidde 331>328"
+   ]
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "unconfirmed",
+   "locale": "vi",
+   "html_dir": "ltr",
+   "frame": "frames/after/unconfirmed-vi.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "d9a20fc0b2ef4651dc868ed860c57a9db10cc1a6464d481b8b96b7d6eada8468",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=unconfirmed&locale=vi&w=400",
+   "changed_text": "Câu trả lời của bạn đã được gửi mà không xác nhận, nên thay đổi nó cũng không thể khiến nó được tính là sự phê duyệt của bạn. Hãy yêu cầu tác nhân hỏi lại, rồi dùng “Ký và gửi”.",
+   "text_rect": {
+    "x": 25,
+    "y": 538.8,
+    "w": 350,
+    "h": 71.8
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 72,
+   "client_h": 72,
+   "line_clamp": "none",
+   "overflowing_in_surface": [
+    "SPAN.min-w-0 truncate @min-[520px]/asks:hidde 331>328"
+   ]
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "unconfirmed",
+   "locale": "zh-CN",
+   "html_dir": "ltr",
+   "frame": "frames/before/unconfirmed-zh-CN.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "f07a9918de7dd4170c4bf370d07d899ce67d2593440c983daedd7719aef8c888",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=unconfirmed&locale=zh-CN&w=400",
+   "changed_text": "你的回答未经确认就已发送，因此修改它也无法算作你的批准。请让智能体重新提问，然后使用“确认并发送”。",
+   "text_rect": {
+    "x": 25,
+    "y": 520.9,
+    "w": 350,
+    "h": 35.9
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 36,
+   "client_h": 36,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "unconfirmed",
+   "locale": "zh-CN",
+   "html_dir": "ltr",
+   "frame": "frames/after/unconfirmed-zh-CN.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "60ea6f200b4d11d0b4894849452456538cb72546761dfab0b2be90b7ea0887f3",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=unconfirmed&locale=zh-CN&w=400",
+   "changed_text": "回答未经确认就已发送，因此即使修改也无法算作你的审批。请让智能体重新提问，然后使用“签名并发送”。",
+   "text_rect": {
+    "x": 25,
+    "y": 520.9,
+    "w": 350,
+    "h": 35.9
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 36,
+   "client_h": 36,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "refused",
+   "locale": "en",
+   "html_dir": "ltr",
+   "frame": "frames/before/refused-en.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "18beac722e5b75f2d5727fe58a7c9f7b2ad7501c2d70b60e59b488aced26c50b",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=refused&locale=en&w=400",
+   "changed_text": "Your answer was sent, but it wasn't confirmed as yours, so it won't count as your approval. Ask the agent to ask again, then use Confirm and send.",
+   "text_rect": {
+    "x": 25,
+    "y": 307.4,
+    "w": 350,
+    "h": 59.6
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 60,
+   "client_h": 60,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "refused",
+   "locale": "en",
+   "html_dir": "ltr",
+   "frame": "frames/after/refused-en.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "386d713c66aa88c74af19e55e9a0259d7ab2469f4a6358c83793b3350ea9b882",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=refused&locale=en&w=400",
+   "changed_text": "Your answer was sent, but it wasn't confirmed as yours, so it won't count as your approval. Ask the agent to ask again, then use Sign and send.",
+   "text_rect": {
+    "x": 25,
+    "y": 307.4,
+    "w": 350,
+    "h": 59.6
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 60,
+   "client_h": 60,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "refused",
+   "locale": "es",
+   "html_dir": "ltr",
+   "frame": "frames/before/refused-es.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "a28d8281e4dea0af6b14fed5767d6eca46b9c9a06ecd5d2b0244d79ca3dd1b44",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=refused&locale=es&w=400",
+   "changed_text": "Tu respuesta se envió, pero no se confirmó como tuya, así que no contará como tu aprobación. Pide al agente que vuelva a preguntar y usa “Confirmar y enviar”.",
+   "text_rect": {
+    "x": 25,
+    "y": 307.4,
+    "w": 350,
+    "h": 79.5
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 80,
+   "client_h": 80,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "refused",
+   "locale": "es",
+   "html_dir": "ltr",
+   "frame": "frames/after/refused-es.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "2e26a21ec85113173b8c05b87d54b419a090dcf32c8fc0be4ff7bb0e4aadf3ba",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=refused&locale=es&w=400",
+   "changed_text": "Tu respuesta se envió, pero no se confirmó como tuya, así que no contará como tu aprobación. Pide al agente que vuelva a preguntar y usa “Firmar y enviar”.",
+   "text_rect": {
+    "x": 25,
+    "y": 307.4,
+    "w": 350,
+    "h": 59.6
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 60,
+   "client_h": 60,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "refused",
+   "locale": "fr",
+   "html_dir": "ltr",
+   "frame": "frames/before/refused-fr.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "2e18e83be63b823f9d93c45c361679ba9f490c6cad987c684e8b521250b2bda1",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=refused&locale=fr&w=400",
+   "changed_text": "Votre réponse a été envoyée, mais elle n’a pas été confirmée comme la vôtre : elle ne comptera pas comme votre approbation. Demandez à l’agent de reposer la question, puis utilisez « Confirmer et envoyer ».",
+   "text_rect": {
+    "x": 25,
+    "y": 325.3,
+    "w": 350,
+    "h": 99.4
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 99,
+   "client_h": 99,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "refused",
+   "locale": "fr",
+   "html_dir": "ltr",
+   "frame": "frames/after/refused-fr.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "50cb0593840888fc179b194bc3a34cfa58ac114267e3384e0011f864f6bb1f2c",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=refused&locale=fr&w=400",
+   "changed_text": "Votre réponse a été envoyée, mais elle n’a pas été confirmée comme la vôtre : elle ne comptera pas comme votre approbation. Demandez à l’agent de reposer la question, puis utilisez « Signer et envoyer ».",
+   "text_rect": {
+    "x": 25,
+    "y": 325.3,
+    "w": 350,
+    "h": 99.4
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 99,
+   "client_h": 99,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "refused",
+   "locale": "hi",
+   "html_dir": "ltr",
+   "frame": "frames/before/refused-hi.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "c0e883723d6bec675d3fb6db81435ab1a33f1f964cf924409e738a6025eef579",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=refused&locale=hi&w=400",
+   "changed_text": "आपका जवाब भेज दिया गया, लेकिन उसकी पुष्टि आपके जवाब के रूप में नहीं हुई, इसलिए वह आपकी स्वीकृति नहीं माना जाएगा। एजेंट से दोबारा पूछने को कहें, फिर “पुष्टि करके भेजें” का इस्तेमाल करें।",
+   "text_rect": {
+    "x": 25,
+    "y": 307.4,
+    "w": 350,
+    "h": 79.5
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 80,
+   "client_h": 80,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "refused",
+   "locale": "hi",
+   "html_dir": "ltr",
+   "frame": "frames/after/refused-hi.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "205e738c716b877c0bd21f0c78035243ffb510790d8a70fb17368e1646ece651",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=refused&locale=hi&w=400",
+   "changed_text": "आपका जवाब भेज दिया गया, लेकिन उसकी पुष्टि आपके जवाब के रूप में नहीं हुई, इसलिए वह आपकी स्वीकृति नहीं माना जाएगा। एजेंट से दोबारा पूछने को कहें, फिर “हस्ताक्षर करके भेजें” का इस्तेमाल करें।",
+   "text_rect": {
+    "x": 25,
+    "y": 307.4,
+    "w": 350,
+    "h": 79.5
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 80,
+   "client_h": 80,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "refused",
+   "locale": "ru",
+   "html_dir": "ltr",
+   "frame": "frames/before/refused-ru.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "ffb7a60cb57a734ae3e7d54c840ffcfeee0b3053bf438f0d6d0bb27d5d010e96",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=refused&locale=ru&w=400",
+   "changed_text": "Ваш ответ отправлен, но не подтверждён как ваш, поэтому он не будет считаться вашим одобрением. Попросите агента задать вопрос снова, затем нажмите «Подтвердить и отправить».",
+   "text_rect": {
+    "x": 25,
+    "y": 325.3,
+    "w": 350,
+    "h": 99.4
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 99,
+   "client_h": 99,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "refused",
+   "locale": "ru",
+   "html_dir": "ltr",
+   "frame": "frames/after/refused-ru.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "a1265dd364f8aefcac958c48cf53c1b00b47222301db9100e11ca1cf3d4a6bd2",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=refused&locale=ru&w=400",
+   "changed_text": "Ваш ответ отправлен, но не подтверждён как ваш, поэтому он не будет считаться вашим одобрением. Попросите агента задать вопрос снова, затем нажмите «Подписать и отправить».",
+   "text_rect": {
+    "x": 25,
+    "y": 325.3,
+    "w": 350,
+    "h": 79.5
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 80,
+   "client_h": 80,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "refused",
+   "locale": "ur",
+   "html_dir": "rtl",
+   "frame": "frames/before/refused-ur.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "504dcb6e3afa8b6429ddab9e3468ad0f7ca9d4951e08f2d0714278c3f6007ffb",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=refused&locale=ur&w=400",
+   "changed_text": "آپ کا جواب بھیج دیا گیا، لیکن اس کی تصدیق آپ کے جواب کے طور پر نہیں ہوئی، اس لیے وہ آپ کی منظوری نہیں مانا جائے گا۔ ایجنٹ سے دوبارہ پوچھنے کو کہیں، پھر “تصدیق کر کے بھیجیں” استعمال کریں۔",
+   "text_rect": {
+    "x": 905,
+    "y": 325.3,
+    "w": 350,
+    "h": 79.5
+   },
+   "text_dir": "rtl",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 80,
+   "client_h": 80,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "refused",
+   "locale": "ur",
+   "html_dir": "rtl",
+   "frame": "frames/after/refused-ur.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "0a972d0665ffc673276c560508273728375f120bc283aa43241c142b7db7ff38",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=refused&locale=ur&w=400",
+   "changed_text": "آپ کا جواب بھیج دیا گیا، لیکن اس کی تصدیق آپ کے جواب کے طور پر نہیں ہوئی، اس لیے وہ آپ کی منظوری نہیں مانا جائے گا۔ ایجنٹ سے دوبارہ پوچھنے کو کہیں، پھر “دستخط کر کے بھیجیں” استعمال کریں۔",
+   "text_rect": {
+    "x": 905,
+    "y": 325.3,
+    "w": 350,
+    "h": 79.5
+   },
+   "text_dir": "rtl",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 80,
+   "client_h": 80,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "refused",
+   "locale": "vi",
+   "html_dir": "ltr",
+   "frame": "frames/before/refused-vi.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "28e117cdd9abc76fef1da3342456e9dca25515c874fb1ec4e47b9dec08da7268",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=refused&locale=vi&w=400",
+   "changed_text": "Câu trả lời của bạn đã được gửi nhưng chưa được xác nhận là của bạn, nên sẽ không được tính là sự phê duyệt của bạn. Hãy yêu cầu tác nhân hỏi lại, rồi dùng “Xác nhận và gửi”.",
+   "text_rect": {
+    "x": 25,
+    "y": 325.3,
+    "w": 350,
+    "h": 79.5
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 80,
+   "client_h": 80,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "refused",
+   "locale": "vi",
+   "html_dir": "ltr",
+   "frame": "frames/after/refused-vi.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "c38033e6926c6849e3961e0f5030381e629d979f6340eae7896f45792a166c7f",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=refused&locale=vi&w=400",
+   "changed_text": "Câu trả lời của bạn đã được gửi nhưng chưa được xác nhận là của bạn, nên sẽ không được tính là sự phê duyệt của bạn. Hãy yêu cầu tác nhân hỏi lại, rồi dùng “Ký và gửi”.",
+   "text_rect": {
+    "x": 25,
+    "y": 325.3,
+    "w": 350,
+    "h": 79.5
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 80,
+   "client_h": 80,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "refused",
+   "locale": "zh-CN",
+   "html_dir": "ltr",
+   "frame": "frames/before/refused-zh-CN.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "7b0f81556212d27e756093fe1a5487374633688f1e0d5dbc53f20b6aced56ebd",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=refused&locale=zh-CN&w=400",
+   "changed_text": "你的回答已发送，但未被确认为你本人的回答，因此不会算作你的批准。请让智能体重新提问，然后使用“确认并发送”。",
+   "text_rect": {
+    "x": 25,
+    "y": 307.4,
+    "w": 350,
+    "h": 59.6
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 60,
+   "client_h": 60,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "refused",
+   "locale": "zh-CN",
+   "html_dir": "ltr",
+   "frame": "frames/after/refused-zh-CN.png",
+   "frame_px": [
+    800,
+    1280
+   ],
+   "frame_sha256": "ea68f433115a5b8aba8eb35469b035384b94ad500a27bb146bb3924daf1c851e",
+   "css_width": 400,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=refused&locale=zh-CN&w=400",
+   "changed_text": "回答已发送，但未确认来自本人，因此不会算作你的审批。请让智能体重新提问，然后使用“签名并发送”。",
+   "text_rect": {
+    "x": 25,
+    "y": 307.4,
+    "w": 350,
+    "h": 39.8
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 40,
+   "client_h": 40,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "bar-refused",
+   "locale": "en",
+   "html_dir": "ltr",
+   "frame": "frames/before/bar-refused-en.png",
+   "frame_px": [
+    1344,
+    720
+   ],
+   "frame_sha256": "0086868262811843271b06ff7b916058e2734c51314d649b5b4c223d2d0d8623",
+   "css_width": 672,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=bar-refused&locale=en&w=400",
+   "changed_text": "Your answer was sent, but it wasn't confirmed as yours, so it won't count as your approval. Ask the agent to ask again, then use Confirm and send.",
+   "text_rect": {
+    "x": 28,
+    "y": 304.1,
+    "w": 405.4,
+    "h": 35.9
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": true,
+   "scroll_h": 54,
+   "client_h": 36,
+   "line_clamp": "2",
+   "overflowing_in_surface": [
+    "SPAN.sr-only 99>1"
+   ]
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "bar-refused",
+   "locale": "en",
+   "html_dir": "ltr",
+   "frame": "frames/after/bar-refused-en.png",
+   "frame_px": [
+    1344,
+    720
+   ],
+   "frame_sha256": "5fde8d432c66e8e2b8f4d04bbb1cdac638e7b90bcafcef837493ada223be72be",
+   "css_width": 672,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=bar-refused&locale=en&w=400",
+   "changed_text": "Your answer was sent, but it wasn't confirmed as yours, so it won't count as your approval. Ask the agent to ask again, then use Sign and send.",
+   "text_rect": {
+    "x": 28,
+    "y": 304.1,
+    "w": 427.6,
+    "h": 35.9
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": true,
+   "scroll_h": 54,
+   "client_h": 36,
+   "line_clamp": "2",
+   "overflowing_in_surface": [
+    "SPAN.sr-only 99>1"
+   ]
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "bar-refused",
+   "locale": "es",
+   "html_dir": "ltr",
+   "frame": "frames/before/bar-refused-es.png",
+   "frame_px": [
+    1344,
+    720
+   ],
+   "frame_sha256": "398a60811f761f6fd3e2668df610e98fca3e327854bf2e4488cdce82f555ab98",
+   "css_width": 672,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=bar-refused&locale=es&w=400",
+   "changed_text": "Tu respuesta se envió, pero no se confirmó como tuya, así que no contará como tu aprobación. Pide al agente que vuelva a preguntar y usa “Confirmar y enviar”.",
+   "text_rect": {
+    "x": 28,
+    "y": 304.1,
+    "w": 407.9,
+    "h": 35.9
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": true,
+   "scroll_h": 54,
+   "client_h": 36,
+   "line_clamp": "2",
+   "overflowing_in_surface": [
+    "SPAN.sr-only 126>1"
+   ]
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "bar-refused",
+   "locale": "es",
+   "html_dir": "ltr",
+   "frame": "frames/after/bar-refused-es.png",
+   "frame_px": [
+    1344,
+    720
+   ],
+   "frame_sha256": "0d4f510eebda3eba2366000962e68c26cfbedd12614b1a5566b82d550e8d1045",
+   "css_width": 672,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=bar-refused&locale=es&w=400",
+   "changed_text": "Tu respuesta se envió, pero no se confirmó como tuya, así que no contará como tu aprobación. Pide al agente que vuelva a preguntar y usa “Firmar y enviar”.",
+   "text_rect": {
+    "x": 28,
+    "y": 304.1,
+    "w": 430,
+    "h": 35.9
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": true,
+   "scroll_h": 54,
+   "client_h": 36,
+   "line_clamp": "2",
+   "overflowing_in_surface": [
+    "SPAN.sr-only 126>1"
+   ]
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "bar-refused",
+   "locale": "fr",
+   "html_dir": "ltr",
+   "frame": "frames/before/bar-refused-fr.png",
+   "frame_px": [
+    1344,
+    720
+   ],
+   "frame_sha256": "b39a7ce4bd0d24e0f25b3d41e5f66b84264aebf0559999c03d85b7120ed5bc20",
+   "css_width": 672,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=bar-refused&locale=fr&w=400",
+   "changed_text": "Votre réponse a été envoyée, mais elle n’a pas été confirmée comme la vôtre : elle ne comptera pas comme votre approbation. Demandez à l’agent de reposer la question, puis utilisez « Confirmer et envoyer ».",
+   "text_rect": {
+    "x": 28,
+    "y": 304.1,
+    "w": 380.4,
+    "h": 35.9
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": true,
+   "scroll_h": 72,
+   "client_h": 36,
+   "line_clamp": "2",
+   "overflowing_in_surface": [
+    "SPAN.sr-only 122>1"
+   ]
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "bar-refused",
+   "locale": "fr",
+   "html_dir": "ltr",
+   "frame": "frames/after/bar-refused-fr.png",
+   "frame_px": [
+    1344,
+    720
+   ],
+   "frame_sha256": "5e280be3ccef5e917b11c6b765059e0b512f8678353b862b0e0aff14e94164c0",
+   "css_width": 672,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=bar-refused&locale=fr&w=400",
+   "changed_text": "Votre réponse a été envoyée, mais elle n’a pas été confirmée comme la vôtre : elle ne comptera pas comme votre approbation. Demandez à l’agent de reposer la question, puis utilisez « Signer et envoyer ».",
+   "text_rect": {
+    "x": 28,
+    "y": 304.1,
+    "w": 402.6,
+    "h": 35.9
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": true,
+   "scroll_h": 72,
+   "client_h": 36,
+   "line_clamp": "2",
+   "overflowing_in_surface": [
+    "SPAN.sr-only 122>1"
+   ]
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "bar-refused",
+   "locale": "hi",
+   "html_dir": "ltr",
+   "frame": "frames/before/bar-refused-hi.png",
+   "frame_px": [
+    1344,
+    720
+   ],
+   "frame_sha256": "bd1df2cf89aa699fb5b72dd11b3a9a3140416ce07389ee4cba4a262bcb4c0403",
+   "css_width": 672,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=bar-refused&locale=hi&w=400",
+   "changed_text": "आपका जवाब भेज दिया गया, लेकिन उसकी पुष्टि आपके जवाब के रूप में नहीं हुई, इसलिए वह आपकी स्वीकृति नहीं माना जाएगा। एजेंट से दोबारा पूछने को कहें, फिर “पुष्टि करके भेजें” का इस्तेमाल करें।",
+   "text_rect": {
+    "x": 28,
+    "y": 304.1,
+    "w": 424.9,
+    "h": 35.9
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": true,
+   "scroll_h": 54,
+   "client_h": 36,
+   "line_clamp": "2",
+   "overflowing_in_surface": [
+    "SPAN.sr-only 134>1"
+   ]
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "bar-refused",
+   "locale": "hi",
+   "html_dir": "ltr",
+   "frame": "frames/after/bar-refused-hi.png",
+   "frame_px": [
+    1344,
+    720
+   ],
+   "frame_sha256": "1be9dea642c3f4f8a5d29385ac9ef59b49b9a6f736e55aa2a8a6f38f9d1fb922",
+   "css_width": 672,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=bar-refused&locale=hi&w=400",
+   "changed_text": "आपका जवाब भेज दिया गया, लेकिन उसकी पुष्टि आपके जवाब के रूप में नहीं हुई, इसलिए वह आपकी स्वीकृति नहीं माना जाएगा। एजेंट से दोबारा पूछने को कहें, फिर “हस्ताक्षर करके भेजें” का इस्तेमाल करें।",
+   "text_rect": {
+    "x": 28,
+    "y": 304.1,
+    "w": 408.6,
+    "h": 35.9
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": true,
+   "scroll_h": 54,
+   "client_h": 36,
+   "line_clamp": "2",
+   "overflowing_in_surface": [
+    "SPAN.sr-only 134>1"
+   ]
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "bar-refused",
+   "locale": "ru",
+   "html_dir": "ltr",
+   "frame": "frames/before/bar-refused-ru.png",
+   "frame_px": [
+    1344,
+    720
+   ],
+   "frame_sha256": "29d74e9f59f57e9ec301796632750644dc8138a632e968d4e9eaba9d4badb6fc",
+   "css_width": 672,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=bar-refused&locale=ru&w=400",
+   "changed_text": "Ваш ответ отправлен, но не подтверждён как ваш, поэтому он не будет считаться вашим одобрением. Попросите агента задать вопрос снова, затем нажмите «Подтвердить и отправить».",
+   "text_rect": {
+    "x": 28,
+    "y": 304.1,
+    "w": 324.5,
+    "h": 35.9
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": true,
+   "scroll_h": 90,
+   "client_h": 36,
+   "line_clamp": "2",
+   "overflowing_in_surface": [
+    "SPAN.sr-only 104>1"
+   ]
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "bar-refused",
+   "locale": "ru",
+   "html_dir": "ltr",
+   "frame": "frames/after/bar-refused-ru.png",
+   "frame_px": [
+    1344,
+    720
+   ],
+   "frame_sha256": "238860aa75823301075ce282bbb66e520a08b38d403b716a0fb403ad403a962c",
+   "css_width": 672,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=bar-refused&locale=ru&w=400",
+   "changed_text": "Ваш ответ отправлен, но не подтверждён как ваш, поэтому он не будет считаться вашим одобрением. Попросите агента задать вопрос снова, затем нажмите «Подписать и отправить».",
+   "text_rect": {
+    "x": 28,
+    "y": 304.1,
+    "w": 339.2,
+    "h": 35.9
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": true,
+   "scroll_h": 72,
+   "client_h": 36,
+   "line_clamp": "2",
+   "overflowing_in_surface": [
+    "SPAN.sr-only 104>1"
+   ]
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "bar-refused",
+   "locale": "ur",
+   "html_dir": "rtl",
+   "frame": "frames/before/bar-refused-ur.png",
+   "frame_px": [
+    1344,
+    720
+   ],
+   "frame_sha256": "9b1af5fcc5735499769d834290296403c1867d58a7b5efd534a2f32997ccbd1a",
+   "css_width": 672,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=bar-refused&locale=ur&w=400",
+   "changed_text": "آپ کا جواب بھیج دیا گیا، لیکن اس کی تصدیق آپ کے جواب کے طور پر نہیں ہوئی، اس لیے وہ آپ کی منظوری نہیں مانا جائے گا۔ ایجنٹ سے دوبارہ پوچھنے کو کہیں، پھر “تصدیق کر کے بھیجیں” استعمال کریں۔",
+   "text_rect": {
+    "x": 871.4,
+    "y": 304.1,
+    "w": 380.6,
+    "h": 35.9
+   },
+   "text_dir": "rtl",
+   "h_overflow": false,
+   "v_clipped": true,
+   "scroll_h": 54,
+   "client_h": 36,
+   "line_clamp": "2",
+   "overflowing_in_surface": [
+    "SPAN.sr-only 163>1"
+   ]
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "bar-refused",
+   "locale": "ur",
+   "html_dir": "rtl",
+   "frame": "frames/after/bar-refused-ur.png",
+   "frame_px": [
+    1344,
+    720
+   ],
+   "frame_sha256": "d18d8d0a84eb1b361940476c542c9a0a6884de870ed87b4628606eb64b8d5e03",
+   "css_width": 672,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=bar-refused&locale=ur&w=400",
+   "changed_text": "آپ کا جواب بھیج دیا گیا، لیکن اس کی تصدیق آپ کے جواب کے طور پر نہیں ہوئی، اس لیے وہ آپ کی منظوری نہیں مانا جائے گا۔ ایجنٹ سے دوبارہ پوچھنے کو کہیں، پھر “دستخط کر کے بھیجیں” استعمال کریں۔",
+   "text_rect": {
+    "x": 875.7,
+    "y": 304.1,
+    "w": 376.3,
+    "h": 35.9
+   },
+   "text_dir": "rtl",
+   "h_overflow": false,
+   "v_clipped": true,
+   "scroll_h": 54,
+   "client_h": 36,
+   "line_clamp": "2",
+   "overflowing_in_surface": [
+    "SPAN.sr-only 163>1"
+   ]
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "bar-refused",
+   "locale": "vi",
+   "html_dir": "ltr",
+   "frame": "frames/before/bar-refused-vi.png",
+   "frame_px": [
+    1344,
+    720
+   ],
+   "frame_sha256": "67610f0dc2547b1e8128ac57c08f5184b8d8a4ff367c200b4d71b076a61a21ff",
+   "css_width": 672,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=bar-refused&locale=vi&w=400",
+   "changed_text": "Câu trả lời của bạn đã được gửi nhưng chưa được xác nhận là của bạn, nên sẽ không được tính là sự phê duyệt của bạn. Hãy yêu cầu tác nhân hỏi lại, rồi dùng “Xác nhận và gửi”.",
+   "text_rect": {
+    "x": 28,
+    "y": 304.1,
+    "w": 439.5,
+    "h": 35.9
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": true,
+   "scroll_h": 54,
+   "client_h": 36,
+   "line_clamp": "2",
+   "overflowing_in_surface": [
+    "SPAN.sr-only 80>1"
+   ]
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "bar-refused",
+   "locale": "vi",
+   "html_dir": "ltr",
+   "frame": "frames/after/bar-refused-vi.png",
+   "frame_px": [
+    1344,
+    720
+   ],
+   "frame_sha256": "d2ecb8dfe7b83f5bacfa93b2e03cbf0570f2d154aaea2b9bc6d295a9e07d7373",
+   "css_width": 672,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=bar-refused&locale=vi&w=400",
+   "changed_text": "Câu trả lời của bạn đã được gửi nhưng chưa được xác nhận là của bạn, nên sẽ không được tính là sự phê duyệt của bạn. Hãy yêu cầu tác nhân hỏi lại, rồi dùng “Ký và gửi”.",
+   "text_rect": {
+    "x": 28,
+    "y": 304.1,
+    "w": 481.6,
+    "h": 35.9
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": true,
+   "scroll_h": 54,
+   "client_h": 36,
+   "line_clamp": "2",
+   "overflowing_in_surface": [
+    "SPAN.sr-only 80>1"
+   ]
+  },
+  {
+   "rig": "before",
+   "sha": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+   "state": "bar-refused",
+   "locale": "zh-CN",
+   "html_dir": "ltr",
+   "frame": "frames/before/bar-refused-zh-CN.png",
+   "frame_px": [
+    1344,
+    720
+   ],
+   "frame_sha256": "964bf2477aa7dad84ec9a00a3feb0db9bf6a956f2661d593ad8b25ecf8fe0835",
+   "css_width": 672,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=bar-refused&locale=zh-CN&w=400",
+   "changed_text": "你的回答已发送，但未被确认为你本人的回答，因此不会算作你的批准。请让智能体重新提问，然后使用“确认并发送”。",
+   "text_rect": {
+    "x": 28,
+    "y": 304.1,
+    "w": 466.1,
+    "h": 35.9
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 36,
+   "client_h": 36,
+   "line_clamp": "2",
+   "overflowing_in_surface": [
+    "SPAN.sr-only 60>1"
+   ]
+  },
+  {
+   "rig": "after",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "bar-refused",
+   "locale": "zh-CN",
+   "html_dir": "ltr",
+   "frame": "frames/after/bar-refused-zh-CN.png",
+   "frame_px": [
+    1344,
+    720
+   ],
+   "frame_sha256": "6f190d6a8e6119f2c9cb5c608cc9a01a043c4709af682c9fe8eb3777895a001b",
+   "css_width": 672,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=bar-refused&locale=zh-CN&w=400",
+   "changed_text": "回答已发送，但未确认来自本人，因此不会算作你的审批。请让智能体重新提问，然后使用“签名并发送”。",
+   "text_rect": {
+    "x": 28,
+    "y": 304.1,
+    "w": 455.1,
+    "h": 35.9
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 36,
+   "client_h": 36,
+   "line_clamp": "2",
+   "overflowing_in_surface": [
+    "SPAN.sr-only 60>1"
+   ]
+  },
+  {
+   "rig": "after-356",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "menu",
+   "locale": "en",
+   "html_dir": "ltr",
+   "frame": "frames/after-356/menu-en.png",
+   "frame_px": [
+    712,
+    1280
+   ],
+   "frame_sha256": "42e9baad209320204e685a3957b0bcf2729b8546718c909661a0b689be4f9aea",
+   "css_width": 356,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=menu&locale=en&w=356",
+   "changed_text": "Sign and send…",
+   "text_rect": {
+    "x": 146,
+    "y": 260.5,
+    "w": 120,
+    "h": 31.9
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 32,
+   "client_h": 32,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "after-356",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "refused",
+   "locale": "en",
+   "html_dir": "ltr",
+   "frame": "frames/after-356/refused-en.png",
+   "frame_px": [
+    712,
+    1280
+   ],
+   "frame_sha256": "2c67f7bb99e6aed6478e041082c3b4f3c3458dbfee9770c028b314fb6df695d7",
+   "css_width": 356,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=refused&locale=en&w=356",
+   "changed_text": "Your answer was sent, but it wasn't confirmed as yours, so it won't count as your approval. Ask the agent to ask again, then use Sign and send.",
+   "text_rect": {
+    "x": 25,
+    "y": 325.3,
+    "w": 306,
+    "h": 79.5
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 80,
+   "client_h": 80,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "after-356",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "menu",
+   "locale": "es",
+   "html_dir": "ltr",
+   "frame": "frames/after-356/menu-es.png",
+   "frame_px": [
+    712,
+    1280
+   ],
+   "frame_sha256": "169b18a4502a5407b5e4771e983868ca4e4371ba95a3655a1ebb31125e541b38",
+   "css_width": 356,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=menu&locale=es&w=356",
+   "changed_text": "Firmar y enviar…",
+   "text_rect": {
+    "x": 170,
+    "y": 260.5,
+    "w": 121.6,
+    "h": 31.9
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 32,
+   "client_h": 32,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "after-356",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "refused",
+   "locale": "es",
+   "html_dir": "ltr",
+   "frame": "frames/after-356/refused-es.png",
+   "frame_px": [
+    712,
+    1280
+   ],
+   "frame_sha256": "01a513ee3ec2fecba8ee1f420367df99264e2d7d21c651b98690716e8405838e",
+   "css_width": 356,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=refused&locale=es&w=356",
+   "changed_text": "Tu respuesta se envió, pero no se confirmó como tuya, así que no contará como tu aprobación. Pide al agente que vuelva a preguntar y usa “Firmar y enviar”.",
+   "text_rect": {
+    "x": 25,
+    "y": 325.3,
+    "w": 306,
+    "h": 79.5
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 80,
+   "client_h": 80,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "after-356",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "menu",
+   "locale": "fr",
+   "html_dir": "ltr",
+   "frame": "frames/after-356/menu-fr.png",
+   "frame_px": [
+    712,
+    1280
+   ],
+   "frame_sha256": "3c4b5779d8d40756ec4b58f23a3bbfcd5b95399fe84bacc6f0f2dfed55a049c1",
+   "css_width": 356,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=menu&locale=fr&w=356",
+   "changed_text": "Signer et envoyer…",
+   "text_rect": {
+    "x": 29,
+    "y": 300.5,
+    "w": 138.9,
+    "h": 31.9
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 32,
+   "client_h": 32,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "after-356",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "refused",
+   "locale": "fr",
+   "html_dir": "ltr",
+   "frame": "frames/after-356/refused-fr.png",
+   "frame_px": [
+    712,
+    1280
+   ],
+   "frame_sha256": "a8ce2706f94c83057ff36d9c51102f427046b1e82de4a7dce7585b3ae19953f4",
+   "css_width": 356,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=refused&locale=fr&w=356",
+   "changed_text": "Votre réponse a été envoyée, mais elle n’a pas été confirmée comme la vôtre : elle ne comptera pas comme votre approbation. Demandez à l’agent de reposer la question, puis utilisez « Signer et envoyer ».",
+   "text_rect": {
+    "x": 25,
+    "y": 325.3,
+    "w": 306,
+    "h": 99.4
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 99,
+   "client_h": 99,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "after-356",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "menu",
+   "locale": "hi",
+   "html_dir": "ltr",
+   "frame": "frames/after-356/menu-hi.png",
+   "frame_px": [
+    712,
+    1280
+   ],
+   "frame_sha256": "4981d1e6dface508131e30e467e61770e3601aa34e412d45a2fc0c4433feac0f",
+   "css_width": 356,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=menu&locale=hi&w=356",
+   "changed_text": "हस्ताक्षर करके भेजें…",
+   "text_rect": {
+    "x": 116.5,
+    "y": 260.5,
+    "w": 125.7,
+    "h": 31.9
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 32,
+   "client_h": 32,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "after-356",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "refused",
+   "locale": "hi",
+   "html_dir": "ltr",
+   "frame": "frames/after-356/refused-hi.png",
+   "frame_px": [
+    712,
+    1280
+   ],
+   "frame_sha256": "3eeda77ae168154f1a6725ae042667c7ab95c7ff2957cb126fadf7dcec8e59e0",
+   "css_width": 356,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=refused&locale=hi&w=356",
+   "changed_text": "आपका जवाब भेज दिया गया, लेकिन उसकी पुष्टि आपके जवाब के रूप में नहीं हुई, इसलिए वह आपकी स्वीकृति नहीं माना जाएगा। एजेंट से दोबारा पूछने को कहें, फिर “हस्ताक्षर करके भेजें” का इस्तेमाल करें।",
+   "text_rect": {
+    "x": 25,
+    "y": 325.3,
+    "w": 306,
+    "h": 79.5
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 80,
+   "client_h": 80,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "after-356",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "menu",
+   "locale": "ru",
+   "html_dir": "ltr",
+   "frame": "frames/after-356/menu-ru.png",
+   "frame_px": [
+    712,
+    1280
+   ],
+   "frame_sha256": "42715996dbe8103fc332e92a7b9c2892748b2f44137e401608ad417e43a2ab53",
+   "css_width": 356,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=menu&locale=ru&w=356",
+   "changed_text": "Подписать и отправить…",
+   "text_rect": {
+    "x": 29,
+    "y": 300.5,
+    "w": 184.8,
+    "h": 31.9
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 32,
+   "client_h": 32,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "after-356",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "refused",
+   "locale": "ru",
+   "html_dir": "ltr",
+   "frame": "frames/after-356/refused-ru.png",
+   "frame_px": [
+    712,
+    1280
+   ],
+   "frame_sha256": "f59f2762694bc24f312d3745066431a638db7d4b04c32734759276751d5aef89",
+   "css_width": 356,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=refused&locale=ru&w=356",
+   "changed_text": "Ваш ответ отправлен, но не подтверждён как ваш, поэтому он не будет считаться вашим одобрением. Попросите агента задать вопрос снова, затем нажмите «Подписать и отправить».",
+   "text_rect": {
+    "x": 25,
+    "y": 325.3,
+    "w": 306,
+    "h": 99.4
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 99,
+   "client_h": 99,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "after-356",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "menu",
+   "locale": "ur",
+   "html_dir": "rtl",
+   "frame": "frames/after-356/menu-ur.png",
+   "frame_px": [
+    712,
+    1280
+   ],
+   "frame_sha256": "40f7d18805f96fb5caed8d36643a21908f983e4138a6de3e82dd0e6b4b7826d1",
+   "css_width": 356,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=menu&locale=ur&w=356",
+   "changed_text": "دستخط کر کے بھیجیں…",
+   "text_rect": {
+    "x": 990.5,
+    "y": 260.5,
+    "w": 149.8,
+    "h": 31.9
+   },
+   "text_dir": "rtl",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 32,
+   "client_h": 32,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "after-356",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "refused",
+   "locale": "ur",
+   "html_dir": "rtl",
+   "frame": "frames/after-356/refused-ur.png",
+   "frame_px": [
+    712,
+    1280
+   ],
+   "frame_sha256": "33f07ae4df8fdbfd517c7bb5b27bdf5019125d9833442d4d2da37c7543b0040c",
+   "css_width": 356,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=refused&locale=ur&w=356",
+   "changed_text": "آپ کا جواب بھیج دیا گیا، لیکن اس کی تصدیق آپ کے جواب کے طور پر نہیں ہوئی، اس لیے وہ آپ کی منظوری نہیں مانا جائے گا۔ ایجنٹ سے دوبارہ پوچھنے کو کہیں، پھر “دستخط کر کے بھیجیں” استعمال کریں۔",
+   "text_rect": {
+    "x": 949,
+    "y": 325.3,
+    "w": 306,
+    "h": 79.5
+   },
+   "text_dir": "rtl",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 80,
+   "client_h": 80,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "after-356",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "menu",
+   "locale": "vi",
+   "html_dir": "ltr",
+   "frame": "frames/after-356/menu-vi.png",
+   "frame_px": [
+    712,
+    1280
+   ],
+   "frame_sha256": "7b17e4a400e410559773cac0cc4824aff65817a2b6976504555eda36286c43d6",
+   "css_width": 356,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=menu&locale=vi&w=356",
+   "changed_text": "Ký và gửi…",
+   "text_rect": {
+    "x": 152.5,
+    "y": 260.5,
+    "w": 120,
+    "h": 31.9
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 32,
+   "client_h": 32,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "after-356",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "refused",
+   "locale": "vi",
+   "html_dir": "ltr",
+   "frame": "frames/after-356/refused-vi.png",
+   "frame_px": [
+    712,
+    1280
+   ],
+   "frame_sha256": "117d018b81629dc3e9f714e8091db68e9cc8e1b49084ea78f8fb1c1019a9de60",
+   "css_width": 356,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=refused&locale=vi&w=356",
+   "changed_text": "Câu trả lời của bạn đã được gửi nhưng chưa được xác nhận là của bạn, nên sẽ không được tính là sự phê duyệt của bạn. Hãy yêu cầu tác nhân hỏi lại, rồi dùng “Ký và gửi”.",
+   "text_rect": {
+    "x": 25,
+    "y": 325.3,
+    "w": 306,
+    "h": 79.5
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 80,
+   "client_h": 80,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "after-356",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "menu",
+   "locale": "zh-CN",
+   "html_dir": "ltr",
+   "frame": "frames/after-356/menu-zh-CN.png",
+   "frame_px": [
+    712,
+    1280
+   ],
+   "frame_sha256": "f067c1045c9b845888687bf1ea82f39a3fe12030ba698c2796643059e3dd1706",
+   "css_width": 356,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=menu&locale=zh-CN&w=356",
+   "changed_text": "签名并发送……",
+   "text_rect": {
+    "x": 120,
+    "y": 242.5,
+    "w": 120,
+    "h": 31.9
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 32,
+   "client_h": 32,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  },
+  {
+   "rig": "after-356",
+   "sha": "603df4bdcecc6b8c8b353495b193f8ec634a3475",
+   "state": "refused",
+   "locale": "zh-CN",
+   "html_dir": "ltr",
+   "frame": "frames/after-356/refused-zh-CN.png",
+   "frame_px": [
+    712,
+    1280
+   ],
+   "frame_sha256": "a616a9b6c5a4965c2d660acbb14b9ff149c3964fcf317cf4d69da1d97f6fdc99",
+   "css_width": 356,
+   "dpr": 2,
+   "url": "http://127.0.0.1:6230/__rig?state=refused&locale=zh-CN&w=356",
+   "changed_text": "回答已发送，但未确认来自本人，因此不会算作你的审批。请让智能体重新提问，然后使用“签名并发送”。",
+   "text_rect": {
+    "x": 25,
+    "y": 307.4,
+    "w": 306,
+    "h": 59.6
+   },
+   "text_dir": "ltr",
+   "h_overflow": false,
+   "v_clipped": false,
+   "scroll_h": 60,
+   "client_h": 60,
+   "line_clamp": "none",
+   "overflowing_in_surface": []
+  }
+ ],
+ "sheets": {
+  "menu": {
+   "path": "compare/menu.png",
+   "sha256": "4797eb13fe5f8e7219e0612d478a6cc3c3a0d3c3524b8b1c00217158190fc94c",
+   "px": [
+    3330,
+    922
+   ]
+  },
+  "bar": {
+   "path": "compare/bar.png",
+   "sha256": "5f4198eef961f9e0f84bde9eb0262ebe58abd68b9e5a9199e607da16a61b30c3",
+   "px": [
+    2758,
+    1074
+   ]
+  },
+  "unconfirmed": {
+   "path": "compare/unconfirmed.png",
+   "sha256": "ff7d55ae3e1361a9bee71e21f003edd627a41140dcc6c57ce6e838a29f9c04f5",
+   "px": [
+    3330,
+    1362
+   ]
+  },
+  "refused": {
+   "path": "compare/refused.png",
+   "sha256": "7a58d2cab8febd4c5bc58b88623e587aebd775d24ce3379fb899c2b5bb99586a",
+   "px": [
+    3330,
+    1122
+   ]
+  },
+  "bar-refused": {
+   "path": "compare/bar-refused.png",
+   "sha256": "e591f440a2d45e43e5e0f1687c9a80ba7090a1fd436ec93f18d04665c40f95ca",
+   "px": [
+    2758,
+    1074
+   ]
+  }
+ }
+}
