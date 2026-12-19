@@ -537,7 +537,8 @@ async function renderToday(
 		await act(async () => {
 			await new Promise((resolve) => setTimeout(resolve, 20));
 		});
-		if (withDom) withDom(container);
+		// Awaited: a case may change a setting while the sidebar is mounted.
+		if (withDom) await withDom(container);
 		return normalise(container.innerHTML);
 	} finally {
 		await act(async () => root.unmount());
@@ -700,4 +701,108 @@ test("negative control: the compact class on the default sidebar defeats the gol
 		appearance: { ...DEFAULTS, density: "compact" },
 	});
 	assert.notEqual(html, golden["section|active-first"]);
+});
+
+/* ------------------------------------------- a setting changed while mounted */
+
+/**
+ * The rows are memoised, so a setting that reaches them only by a prop must be a
+ * prop the memo sees: dropping `sidebarAppearance={...}` from the row's call
+ * site leaves every case above green (each mounts with the value already set).
+ * These cases change the store while the real sidebar is up and read the SAME
+ * row nodes afterwards.
+ */
+test("a setting changed while the sidebar is mounted updates the SAME rows: density", async () => {
+	let checked = false;
+	await renderToday(fixtureRows(), SECTION, {
+		appearance: { ...DEFAULTS },
+		withDom: async (container) => {
+			const buttons = [...container.querySelectorAll("[data-chat-row]")];
+			assert.ok(buttons.length >= 8, "the fixture's rows are on screen");
+			assert.ok(!hasClass(buttons[0].className, "min-h-7"));
+			await act(async () => {
+				lib.useUiPreferencesStore
+					.getState()
+					.setSidebarAppearance({ density: "compact" });
+			});
+			const after = [...container.querySelectorAll("[data-chat-row]")];
+			assert.ok(
+				after.length === buttons.length &&
+					after.every((node, i) => node === buttons[i]),
+				"the compact change kept every existing row node",
+			);
+			for (const button of buttons) {
+				assert.ok(
+					hasClass(button.className, "min-h-7"),
+					`row button not compact: ${button.className}`,
+				);
+				assert.ok(
+					hasClass(button.parentElement.className, "min-h-7"),
+					`row box not compact: ${button.parentElement.className}`,
+				);
+			}
+			await act(async () => {
+				lib.useUiPreferencesStore
+					.getState()
+					.setSidebarAppearance({ density: "comfortable" });
+			});
+			for (const button of buttons) {
+				assert.ok(
+					!hasClass(button.className, "min-h-7") &&
+						!hasClass(button.parentElement.className, "min-h-7"),
+					`row still compact after going back: ${button.className}`,
+				);
+			}
+			checked = true;
+		},
+	});
+	assert.ok(checked, "the in-mount checks ran");
+});
+
+test("a setting changed while the sidebar is mounted updates the SAME rows: time on rows", async () => {
+	let checked = false;
+	await renderToday(fixtureRows(), SECTION, {
+		appearance: { ...DEFAULTS },
+		withDom: async (container) => {
+			const buttons = [...container.querySelectorAll("[data-chat-row]")];
+			const timed = (button) => button.querySelector("[data-session-time]");
+			const sentences = () =>
+				buttons.map((button) =>
+					[...button.querySelectorAll(".sr-only")].map((n) => n.textContent),
+				);
+			const before = sentences();
+			assert.ok(buttons.some(timed), "the fixture draws times by default");
+			assert.ok(
+				before.some((list) => list.length > 0),
+				"a timed row carries its sentence",
+			);
+			await act(async () => {
+				lib.useUiPreferencesStore
+					.getState()
+					.setSidebarAppearance({ timeOnRows: false });
+			});
+			const after = [...container.querySelectorAll("[data-chat-row]")];
+			assert.ok(
+				after.length === buttons.length &&
+					after.every((node, i) => node === buttons[i]),
+				"hiding the time kept every existing row node",
+			);
+			assert.ok(
+				buttons.every((button) => !timed(button)),
+				"a drawn time survived timeOnRows: false",
+			);
+			assert.deepEqual(sentences(), before);
+			await act(async () => {
+				lib.useUiPreferencesStore
+					.getState()
+					.setSidebarAppearance({ timeOnRows: true });
+			});
+			assert.ok(
+				buttons.some(timed),
+				"the drawn times came back with timeOnRows: true",
+			);
+			checked = true;
+		},
+	});
+	assert.ok(checked, "the in-mount checks ran");
 });
