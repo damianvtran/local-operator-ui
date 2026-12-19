@@ -133,6 +133,14 @@ export type InlinePreferences = {
 	fields: InlinePreferenceField[];
 };
 
+export type InlineComputerSetup = {
+	type: "computer_setup";
+	title: string;
+	description?: string;
+	suggestedShortcut?: string;
+	ctaLabel?: string;
+};
+
 export type InlineUi =
 	| CategoryChart
 	| Scatter
@@ -141,7 +149,8 @@ export type InlineUi =
 	| Heatmap
 	| InlineSeries
 	| InlineActions
-	| InlinePreferences;
+	| InlinePreferences
+	| InlineComputerSetup;
 export type InlineUiPlacement = { offset: number; value: InlineUi };
 export type InlineUiOverlay = { text: string; widgets: InlineUiPlacement[] };
 
@@ -153,11 +162,26 @@ const MAX_PREFERENCE_FIELDS = 6;
 const MIN_PREFERENCE_OPTIONS = 2;
 const MAX_PREFERENCE_OPTIONS = 10;
 const MAX_FIELD_ID_LENGTH = 64;
+const MAX_SHORT_LABEL_LENGTH = 64;
 const MAX_PROMPT_LENGTH = 512;
+const SHORTCUT_CHORD_RE = /^[A-Za-z0-9]+(?:\+[A-Za-z0-9]+)*$/;
+const COMPUTER_SETUP_KEYS = new Set([
+	"type",
+	"title",
+	"description",
+	"suggestedShortcut",
+	"ctaLabel",
+]);
 const isText = (value: unknown): value is string =>
 	typeof value === "string" && value.length <= 256;
 const isLabel = (value: unknown): value is string =>
 	isText(value) && value.trim().length > 0;
+const isShortLabel = (value: unknown): value is string =>
+	typeof value === "string" &&
+	value.trim().length > 0 &&
+	value.length <= MAX_SHORT_LABEL_LENGTH;
+const isShortcutChord = (value: unknown): value is string =>
+	isShortLabel(value) && SHORTCUT_CHORD_RE.test(value.trim());
 const RESERVED_FIELD_IDS = new Set([
 	"__proto__",
 	"constructor",
@@ -423,6 +447,38 @@ function decodePreferences(
 	};
 }
 
+function decodeComputerSetup(
+	title: string,
+	record: Record<string, unknown>,
+): InlineComputerSetup | null {
+	for (const key of Object.keys(record)) {
+		if (!COMPUTER_SETUP_KEYS.has(key)) return null;
+	}
+	const { description, suggestedShortcut, ctaLabel } = record;
+	if (description !== undefined && !isText(description)) return null;
+	if (suggestedShortcut !== undefined && !isShortcutChord(suggestedShortcut)) {
+		return null;
+	}
+	if (ctaLabel !== undefined && !isShortLabel(ctaLabel)) return null;
+	const trimmedDescription =
+		typeof description === "string" && description.trim().length > 0
+			? description.trim()
+			: undefined;
+	const normalizedShortcut =
+		typeof suggestedShortcut === "string"
+			? suggestedShortcut.trim().toLowerCase()
+			: undefined;
+	const trimmedCtaLabel =
+		typeof ctaLabel === "string" ? ctaLabel.trim() : undefined;
+	return {
+		type: "computer_setup",
+		title: title.trim(),
+		...(trimmedDescription ? { description: trimmedDescription } : {}),
+		...(normalizedShortcut ? { suggestedShortcut: normalizedShortcut } : {}),
+		...(trimmedCtaLabel ? { ctaLabel: trimmedCtaLabel } : {}),
+	};
+}
+
 function decode(value: unknown): InlineUi | null {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return null;
 	const record = value as Record<string, unknown>;
@@ -432,6 +488,7 @@ function decode(value: unknown): InlineUi | null {
 	if (!isLabel(title)) return null;
 	if (type === "actions") return decodeActions(title, record);
 	if (type === "preferences") return decodePreferences(title, record);
+	if (type === "computer_setup") return decodeComputerSetup(title, record);
 	if (
 		type === "bar" ||
 		type === "line" ||

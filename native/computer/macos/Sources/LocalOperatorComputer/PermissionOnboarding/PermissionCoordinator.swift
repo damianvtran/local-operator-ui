@@ -63,6 +63,7 @@ public final class PermissionCoordinator {
 
     public var onDismissed: (() -> Void)?
     public var onRequestManagedRestart: ((String) -> Void)?
+    public var onPermissionGranted: ((OnboardingStep) -> Void)?
 
     public init(
         discoveryStore: DiscoveryStore,
@@ -286,6 +287,14 @@ public final class PermissionCoordinator {
         )
     }
 
+    /// Closes the onboarding panel if it is currently showing a completed Microphone step,
+    /// so a user who clicked "Allow" in macOS's prompt and immediately clicks the Pill mic
+    /// does not leave a stale permission card open.
+    public func closeIfCompletedMicrophoneStep() {
+        guard isOpen, currentStep == .microphone, Self.permissionState(for: .microphone) == .granted else { return }
+        close()
+    }
+
     /// Closes the onboarding panel cleanly without revoking any existing permission grants.
     public func close() {
         isOpen = false
@@ -489,7 +498,11 @@ public final class PermissionCoordinator {
             if status == .notDetermined {
                 AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
                     Task { @MainActor in
-                        guard let self, self.isOpen, self.currentStep == .microphone else { return }
+                        guard let self else { return }
+                        if granted {
+                            self.onPermissionGranted?(.microphone)
+                        }
+                        guard self.isOpen, self.currentStep == .microphone else { return }
                         self.currentState = granted ? .granted : .denied
                         self.updateCurrentPanelHeight()
                     }
@@ -587,6 +600,7 @@ public final class PermissionCoordinator {
             updateCurrentPanelHeight()
             if nextDisplayState == .granted {
                 arrowController.hide()
+                onPermissionGranted?(currentStep)
             } else if !isStandaloneMode {
                 settingsObserver.pollOnce()
             }

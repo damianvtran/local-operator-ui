@@ -6,6 +6,7 @@ import { InlineHeatmapChart } from "./inline-heatmap-chart";
 import { InlineScatterChart } from "./inline-scatter-chart";
 import { InlineSeriesChart } from "./inline-series-chart";
 import { InlineActionsCard } from "./inline-ui-actions-card";
+import { InlineComputerSetupCard } from "./inline-ui-computer-setup-card";
 import type { InlineUi } from "./inline-ui-parts";
 import { InlinePreferencesCard } from "./inline-ui-preferences-card";
 
@@ -160,6 +161,8 @@ export const InlineUiHost = memo(function InlineUiHost({
 			return <InlineActionsCard slot={slot} value={value} />;
 		case "preferences":
 			return <InlinePreferencesCard slot={slot} value={value} />;
+		case "computer_setup":
+			return <InlineComputerSetupCard slot={slot} value={value} />;
 		default: {
 			const exhaustive: never = value;
 			return exhaustive;
