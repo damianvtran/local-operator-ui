@@ -86,7 +86,13 @@ import {
 	MessageCircleQuestion,
 	Shield,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 import { Link } from "react-router-dom";
 import type { PendingDesktopGate } from "../../../../../../shared/desktop-session-contract";
 import {
@@ -110,6 +116,13 @@ import {
 import { MarkdownRenderer } from "../markdown-renderer";
 import { ApprovalEscape, ApprovalLatchedNote } from "./approval-escape";
 import { AskOptions } from "./ask-options";
+
+const DIRECT_OPTION_DIGIT = /^[1-9]$/;
+
+type PagingFocusIntent =
+	| { targetRequestId: string; kind: "option"; optionIndex: number }
+	| { targetRequestId: string; kind: "chevron"; direction: "prev" | "next" }
+	| { targetRequestId: string; kind: "card" };
 
 export type QuestionDockBatchStatus = {
 	verdict: boolean;
@@ -450,6 +463,7 @@ export const QuestionDock = ({
 	const cardRef = useRef<HTMLElement>(null);
 	const expandButtonRef = useRef<HTMLButtonElement>(null);
 	const focusExpandAfterCollapseRef = useRef(false);
+	const pagingFocusIntentRef = useRef<PagingFocusIntent | null>(null);
 	const [expandedByPress, setExpandedByPress] = useState(false);
 
 	useEffect(() => {
@@ -515,19 +529,109 @@ export const QuestionDock = ({
 		totalCount >= queue.length
 			? totalCount
 			: queue.length;
-	const isPaging = isApproval && queue.length > 1 && !busy;
+	const isPaging = isApproval && queue.length > 1 && !sending;
 
 	const goToGate = useCallback(
 		(nextIndex: number) => {
 			if (queue.length <= 1) return;
 			const clamped = Math.max(0, Math.min(nextIndex, queue.length - 1));
 			const target = queue[clamped];
-			if (!target) return;
+			if (!target || target.request_id === gate.request_id) return;
+			/*
+			 * Retain focus inside `cardRef` whenever paging starts from inside the
+			 * card: option buttons unmount across key changes (`${requestId}-${i}`)
+			 * and boundary chevrons become `disabled`, both of which otherwise drop
+			 * `document.activeElement` to `document.body` and break keyboard paging,
+			 * `1`/`2`, and `Escape` (especially in `[data-side-session]` panes).
+			 * Never steal focus when paging started from the composer or outside.
+			 */
+			const card = cardRef.current;
+			const active = document.activeElement;
+			if (card && active instanceof HTMLElement && card.contains(active)) {
+				const optionBtn = active.closest<HTMLButtonElement>(
+					"button[data-ask-option]",
+				);
+				if (optionBtn) {
+					const optionButtons = Array.from(
+						card.querySelectorAll<HTMLButtonElement>("button[data-ask-option]"),
+					);
+					const optionIndex = optionButtons.indexOf(optionBtn);
+					pagingFocusIntentRef.current = {
+						targetRequestId: target.request_id,
+						kind: "option",
+						optionIndex: optionIndex >= 0 ? optionIndex : 0,
+					};
+				} else if (active.closest("[data-lo-approval-prev]") !== null) {
+					pagingFocusIntentRef.current = {
+						targetRequestId: target.request_id,
+						kind: "chevron",
+						direction: "prev",
+					};
+				} else if (active.closest("[data-lo-approval-next]") !== null) {
+					pagingFocusIntentRef.current = {
+						targetRequestId: target.request_id,
+						kind: "chevron",
+						direction: "next",
+					};
+				} else {
+					pagingFocusIntentRef.current = {
+						targetRequestId: target.request_id,
+						kind: "card",
+					};
+				}
+			} else {
+				pagingFocusIntentRef.current = null;
+			}
 			setInternalCursor({ index: clamped, requestId: target.request_id });
 			onSelectRequestId?.(target.request_id);
 		},
-		[queue, onSelectRequestId],
+		[queue, gate.request_id, onSelectRequestId],
 	);
+
+	useLayoutEffect(() => {
+		const intent = pagingFocusIntentRef.current;
+		if (!intent || collapsed) return;
+		if (gate.request_id !== intent.targetRequestId) return;
+		pagingFocusIntentRef.current = null;
+		const card = cardRef.current;
+		if (!card) return;
+		if (intent.kind === "option") {
+			const optionButtons = Array.from(
+				card.querySelectorAll<HTMLButtonElement>("button[data-ask-option]"),
+			);
+			const sameIndex = optionButtons[intent.optionIndex];
+			const landing =
+				(sameIndex && !sameIndex.disabled ? sameIndex : null) ??
+				optionButtons.find((btn) => !btn.disabled) ??
+				card;
+			landing.focus();
+			return;
+		}
+		if (intent.kind === "chevron") {
+			const prevBtn = card.querySelector<HTMLButtonElement>(
+				"[data-lo-approval-prev]",
+			);
+			const nextBtn = card.querySelector<HTMLButtonElement>(
+				"[data-lo-approval-next]",
+			);
+			const preferred = intent.direction === "prev" ? prevBtn : nextBtn;
+			const sibling = intent.direction === "prev" ? nextBtn : prevBtn;
+			if (preferred && !preferred.disabled) {
+				if (document.activeElement !== preferred) preferred.focus();
+			} else if (sibling && !sibling.disabled) {
+				sibling.focus();
+			} else {
+				card.focus();
+			}
+			return;
+		}
+		if (
+			!(document.activeElement instanceof HTMLElement) ||
+			!card.contains(document.activeElement)
+		) {
+			card.focus();
+		}
+	}, [gate.request_id, collapsed]);
 
 	const stepDirection = useCallback(
 		(keyName: "ArrowLeft" | "ArrowRight") => {
@@ -547,13 +651,16 @@ export const QuestionDock = ({
 	// on `window`, mirroring AskBar's listener so overlays, editable inputs, and
 	// card-local handlers always run first). Keeps caret in the composer when
 	// invoked from an empty composer so repeated `1`/`2` walks the queue smoothly.
-	const externalKeyActive =
-		!collapsed &&
+	// Digit claiming gates on `!busy && !held`, while arrow paging stays available
+	// whenever `isPaging` (`!sending`) so a single held/refused gate never traps
+	// the user away from other queued approvals.
+	const canAnswerExternally =
 		options.length > 0 &&
 		!busy &&
 		!held &&
 		!gateIsSecret(gate) &&
 		Boolean(onAnswer);
+	const externalKeyActive = !collapsed && (canAnswerExternally || isPaging);
 
 	useEffect(() => {
 		if (!externalKeyActive) return;
@@ -563,7 +670,7 @@ export const QuestionDock = ({
 					event,
 					root: dockRef.current,
 					pairedComposer: composerField(sessionId),
-					optionCount: options.length,
+					optionCount: canAnswerExternally ? options.length : 0,
 					isPaging,
 				})
 			) {
@@ -574,6 +681,7 @@ export const QuestionDock = ({
 				stepDirection(event.key);
 				return;
 			}
+			if (!canAnswerExternally) return;
 			const index = Number(event.key) - 1;
 			const option = options[index];
 			if (!option) return;
@@ -584,6 +692,7 @@ export const QuestionDock = ({
 		return () => window.removeEventListener("keydown", onWindowKeyDown);
 	}, [
 		externalKeyActive,
+		canAnswerExternally,
 		sessionId,
 		options,
 		isPaging,
@@ -727,7 +836,7 @@ export const QuestionDock = ({
 						!gateIsSecret(gate) &&
 						!event.repeat &&
 						options.length > 0 &&
-						/^[1-9]$/.test(event.key)
+						DIRECT_OPTION_DIGIT.test(event.key)
 					) {
 						const index = Number(event.key) - 1;
 						const option = options[index];
@@ -806,7 +915,7 @@ export const QuestionDock = ({
 										data-lo-approval-prev=""
 										aria-label={t("ui.chat.approval.queue.prev")}
 										title={t("ui.chat.approval.queue.prev")}
-										disabled={activeIndex <= 0 || busy}
+										disabled={activeIndex <= 0 || sending}
 										onClick={() => goToGate(activeIndex - 1)}
 									>
 										<ChevronLeft
@@ -831,7 +940,7 @@ export const QuestionDock = ({
 										data-lo-approval-next=""
 										aria-label={t("ui.chat.approval.queue.next")}
 										title={t("ui.chat.approval.queue.next")}
-										disabled={activeIndex >= queue.length - 1 || busy}
+										disabled={activeIndex >= queue.length - 1 || sending}
 										onClick={() => goToGate(activeIndex + 1)}
 									>
 										<ChevronRight

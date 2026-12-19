@@ -1212,6 +1212,189 @@ export const answerGateBatch = async (
 };
 
 /**
+ * Which gate a press belongs to.
+ *
+ * `request_id` alone is not enough: a multi-question ask advances through its
+ * questions under ONE request id, and the second question is a fresh thing to
+ * answer even though the id is unchanged. Both fields together are what an
+ * answer addresses, so both together are what the card's own state is keyed by.
+ */
+export const gateKeyOf = (gate: {
+	request_id: string;
+	question_index: number;
+}): string => `${gate.request_id}:${gate.question_index}`;
+
+export type ApprovalGateAnswerState = {
+	key: string;
+	/** Additional gate keys settled together (e.g. a completed batch awaiting SSE removal). */
+	keys?: readonly string[];
+	sending: boolean;
+	refused: string | null;
+	retryable: boolean;
+	muted: boolean;
+	keepInteractive?: boolean;
+};
+
+/**
+ * Project the pane's gate answer state onto the currently displayed gate key.
+ * Returns `null` for any other queued gate so paging away from a single held
+ * or refused gate immediately exposes answerable sibling gates.
+ */
+export const answerForGateKey = (
+	state: ApprovalGateAnswerState | null,
+	gateKey: string | null,
+): {
+	sending: boolean;
+	refused: string | null;
+	retryable: boolean;
+	muted: boolean;
+	keepInteractive?: boolean;
+} | null => {
+	if (!gateKey || !state) return null;
+	if (state.key !== gateKey && !state.keys?.includes(gateKey)) return null;
+	return {
+		sending: state.sending,
+		refused: state.refused,
+		retryable: state.retryable,
+		muted: state.muted,
+		keepInteractive: state.keepInteractive,
+	};
+};
+
+export type ApprovalBatchController = {
+	gates: readonly PendingDesktopGate[];
+	activeGateKey?: string | null;
+	sessionId?: string | null;
+	epoch?: string | null;
+	verdict: boolean;
+	lock: SendLock;
+	fallbackErrorMessage: string;
+	getLiveEpoch?: () => string | null;
+	onStart?: () => void;
+	onFinish?: () => void;
+	setAnswerState: (state: ApprovalGateAnswerState | null) => void;
+	setBatchStatus: (
+		status: { verdict: boolean; done: number; total: number } | null,
+	) => void;
+	onSelectFailedGate: (cursor: { index: number; requestId: string }) => void;
+	onFallbackError?: (refused: string, muted: boolean) => void;
+	onSent?: () => void;
+};
+
+/**
+ * Shared state controller for `Approve all (N)` / `Deny all (N)` across the
+ * primary chat pane and side-conversation panes.
+ *
+ * - Clears any stale refusal state immediately when a retry batch starts so
+ *   prior `422 keepInteractive` text never lingers during or after retry.
+ * - On `sent`, records a non-refused settled hold across every gate in the
+ *   snapshotted batch (`refused: null, keepInteractive: false`) so buttons stay
+ *   cleanly disabled until SSE removes those gates while late-arriving gates
+ *   remain interactive.
+ * - On `partial`, jumps the queue cursor to the stopped gate and records its
+ *   per-gate refusal (keeping `keepInteractive: true` for definite `422` /
+ *   `still_pending` stops).
+ */
+export const runApprovalBatchAnswer = async (
+	controller: ApprovalBatchController,
+	send: (request: GateAnswerRequest) => Promise<unknown>,
+): Promise<BatchAnswerOutcome> => {
+	const {
+		gates,
+		activeGateKey,
+		sessionId,
+		epoch,
+		verdict,
+		lock,
+		fallbackErrorMessage,
+		getLiveEpoch,
+		onStart,
+		onFinish,
+		setAnswerState,
+		setBatchStatus,
+		onSelectFailedGate,
+		onFallbackError,
+		onSent,
+	} = controller;
+	if (!epoch || !sessionId || lock.held) return { status: "refused" };
+	const approvalGates = gates.filter((item) => item.kind === "approval");
+	if (approvalGates.length < 2) return { status: "refused" };
+	onStart?.();
+	setAnswerState(null);
+	setBatchStatus({ verdict, done: 0, total: approvalGates.length });
+	let outcome: BatchAnswerOutcome;
+	try {
+		outcome = await answerGateBatch(
+			{
+				gates: approvalGates,
+				sessionId,
+				epoch,
+				verdict,
+				lock,
+				onProgress: (done, total) => setBatchStatus({ verdict, done, total }),
+				getLiveEpoch,
+			},
+			send,
+		);
+	} finally {
+		setBatchStatus(null);
+		onFinish?.();
+	}
+	if (outcome.status === "sent") {
+		const settledKeys = approvalGates.map((item) => gateKeyOf(item));
+		const primaryKey =
+			activeGateKey && settledKeys.includes(activeGateKey)
+				? activeGateKey
+				: settledKeys[0];
+		setAnswerState({
+			key: primaryKey,
+			keys: settledKeys,
+			sending: false,
+			refused: null,
+			retryable: false,
+			muted: false,
+			keepInteractive: false,
+		});
+		onSent?.();
+		return outcome;
+	}
+	if (outcome.status === "partial") {
+		const failedIndex = approvalGates.findIndex(
+			(item) => item.request_id === outcome.failedRequestId,
+		);
+		const failedGate = failedIndex >= 0 ? approvalGates[failedIndex] : null;
+		onSelectFailedGate({
+			index: failedIndex >= 0 ? failedIndex : 0,
+			requestId: outcome.failedRequestId,
+		});
+		const detail = userFacingMessage(outcome.error, fallbackErrorMessage);
+		const refused =
+			outcome.done > 0
+				? t("ui.chat.approval.bulk.partial_refusal", {
+						done: outcome.done,
+						total: outcome.total,
+						detail,
+					})
+				: detail;
+		const muted = answerOwnerIsBusy(outcome.error);
+		if (failedGate) {
+			const stillPending = isApprovalStillPendingError(outcome.error);
+			setAnswerState({
+				key: gateKeyOf(failedGate),
+				sending: false,
+				refused,
+				retryable: stillPending,
+				muted,
+				keepInteractive: stillPending,
+			});
+		} else {
+			onFallbackError?.(refused, muted);
+		}
+	}
+	return outcome;
+};
+
+/**
  * Send a TYPED secret as the answer to a pending `secret` ask gate.
  *
  * A SIBLING OF `answerGateOption`, not a second implementation of it: the same

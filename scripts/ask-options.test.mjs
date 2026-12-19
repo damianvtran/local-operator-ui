@@ -1057,8 +1057,8 @@ test("the press's report is routed by the LIVE card's identity, at the call site
 	// 2, U7 / QA Q1).
 	assert.match(
 		code,
-		/case "card":[\s\S]{0,600}?setAnswerState\(\{\s*key: pressedKey,\s*sending: false,\s*refused: report\.refused,\s*retryable: report\.retryable,\s*muted: report\.muted,\s*\}\);/,
-		"the card arm must write the report's own sentence, its retryable classification and its register onto the press's card state - the classification is what lets a definite refusal release the secret field while an unknowable one keeps the hold, and the register is what keeps an absorbed failure out of the danger band",
+		/case "card":[\s\S]{0,600}?setAnswerState\(\{\s*key: pressedKey,\s*sending: false,\s*refused: report\.refused,\s*retryable: report\.retryable,\s*muted: report\.muted,\s*keepInteractive:\s*outcome\.status === "failed" &&\s*isApprovalStillPendingError\(outcome\.error\),\s*\}\);/,
+		"the card arm must write the report's own sentence, its retryable classification, its register, and still-pending interactivity onto the press's card state",
 	);
 	assert.doesNotMatch(
 		code,

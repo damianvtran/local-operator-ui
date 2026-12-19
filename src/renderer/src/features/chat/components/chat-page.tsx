@@ -152,9 +152,9 @@ import {
 } from "../aside";
 import {
 	type AnswerOutcome,
-	type BatchAnswerOutcome,
+	type ApprovalGateAnswerState,
 	type SendLock,
-	answerGateBatch,
+	answerForGateKey,
 	answerGateOption,
 	answerGateSecret,
 	answerOwnerIsBusy,
@@ -167,8 +167,10 @@ import {
 	declineQueuedAsk,
 	dismissQueuedAsk,
 	gateIsSecret,
+	gateKeyOf,
 	isApprovalStillPendingError,
 	reviseQueuedAsk,
+	runApprovalBatchAnswer,
 	secretAnswerDockedMessage,
 } from "../ask-answer";
 import {
@@ -316,17 +318,6 @@ import {
 } from "./use-session-composer-controls";
 
 const SESSION_ID = /^[a-f0-9]{12}$/;
-
-/**
- * Which gate a press belongs to.
- *
- * `request_id` alone is not enough: a multi-question ask advances through its
- * questions under ONE request id, and the second question is a fresh thing to
- * answer even though the id is unchanged. Both fields together are what an
- * answer addresses, so both together are what the card's own state is keyed by.
- */
-const gateKeyOf = (gate: { request_id: string; question_index: number }) =>
-	`${gate.request_id}:${gate.question_index}`;
 
 /** Each displayed identity owns its stream and composer. A candidate open is
  * prepared by the store first; changing rows never stops the outgoing runtime. */
@@ -871,26 +862,8 @@ function SessionPanel({
 	 * for a one-shot question (code review round 1, R-MINOR). Keyed by the gate
 	 * itself, so the next gate or the next question clears it by construction.
 	 */
-	const [answerState, setAnswerState] = useState<{
-		key: string;
-		sending: boolean;
-		refused: string | null;
-		/**
-		 * Whether a DEFINITE not-sent refusal leaves the kept value sendable again
-		 * (`answerReport`'s classification, on the card arm). The secret card is
-		 * the one reader: it releases its field for a retry on `true` and holds on
-		 * `false`, because an unknowable outcome may have landed and a retry could
-		 * send it twice (see `question-dock.tsx`).
-		 */
-		retryable: boolean;
-		/**
-		 * The arm's register, straight from `answerReport`: the retryable-busy
-		 * refusal is a failure the app is absorbing and paints muted, every other
-		 * arm is the user's to read as a failure (design round 1, D4).
-		 */
-		muted: boolean;
-		keepInteractive?: boolean;
-	} | null>(null);
+	const [answerState, setAnswerState] =
+		useState<ApprovalGateAnswerState | null>(null);
 	const [batchStatus, setBatchStatus] = useState<{
 		verdict: boolean;
 		done: number;
@@ -1061,16 +1034,10 @@ function SessionPanel({
 		liveGateKey.current = gateKey;
 		liveOwnerEpoch.current = canonical.ownerEpoch;
 	});
-	const answerForThisGate =
-		pendingGate && answerState?.key === gateKey
-			? {
-					sending: answerState.sending,
-					refused: answerState.refused,
-					retryable: answerState.retryable,
-					muted: answerState.muted,
-					keepInteractive: answerState.keepInteractive,
-				}
-			: null;
+	const answerForThisGate = answerForGateKey(
+		answerState,
+		pendingGate ? gateKey : null,
+	);
 	const lastCatalogueState = useRef<{
 		marker: string;
 		hydrated: boolean;
@@ -3531,6 +3498,9 @@ function SessionPanel({
 					refused: report.refused,
 					retryable: report.retryable,
 					muted: report.muted,
+					keepInteractive:
+						outcome.status === "failed" &&
+						isApprovalStillPendingError(outcome.error),
 				});
 				return;
 			case "composer":
@@ -3685,82 +3655,43 @@ function SessionPanel({
 		verdict: boolean,
 		gates: readonly PendingDesktopGate[],
 	) => {
-		if (!canonical.ownerEpoch || !sessionId) return;
-		if (sendLock.held) return;
-		const approvalGates = gates.filter((item) => item.kind === "approval");
-		if (approvalGates.length < 2) return;
-		const active = document.activeElement;
-		const fromCard =
-			active instanceof HTMLElement &&
-			active.closest("[data-lo-question-dock]") !== null;
-		if (fromCard) {
-			restoreFocus.current = true;
-			input.current?.focusInput();
-		}
-		setAdmitting(true);
-		setBatchStatus({ verdict, done: 0, total: approvalGates.length });
-		setSendError(null);
-		setSendErrorCode(undefined);
-		let outcome: BatchAnswerOutcome;
-		try {
-			outcome = await answerGateBatch(
-				{
-					gates: approvalGates,
-					sessionId,
-					epoch: canonical.ownerEpoch,
-					verdict,
-					lock: sendLock,
-					onProgress: (done, total) => setBatchStatus({ verdict, done, total }),
-					getLiveEpoch: () => liveOwnerEpoch.current,
+		await runApprovalBatchAnswer(
+			{
+				gates,
+				activeGateKey: gateKey,
+				sessionId,
+				epoch: canonical.ownerEpoch,
+				verdict,
+				lock: sendLock,
+				fallbackErrorMessage: t("ui.chat.ask_answer.request_failed"),
+				getLiveEpoch: () => liveOwnerEpoch.current,
+				onStart: () => {
+					const active = document.activeElement;
+					const fromCard =
+						active instanceof HTMLElement &&
+						active.closest("[data-lo-question-dock]") !== null;
+					if (fromCard) {
+						restoreFocus.current = true;
+						input.current?.focusInput();
+					}
+					setAdmitting(true);
+					setSendError(null);
+					setSendErrorCode(undefined);
 				},
-				(request) => desktopResult(request),
-			);
-		} finally {
-			setBatchStatus(null);
-			setAdmitting(false);
-		}
-		if (outcome.status === "sent") {
-			input.current?.consumeApprovalAnswerDraft();
-			return;
-		}
-		if (outcome.status === "partial") {
-			const failedIndex = approvalGates.findIndex(
-				(item) => item.request_id === outcome.failedRequestId,
-			);
-			const failedGate = failedIndex >= 0 ? approvalGates[failedIndex] : null;
-			setApprovalCursor({
-				index: failedIndex >= 0 ? failedIndex : 0,
-				requestId: outcome.failedRequestId,
-			});
-			const detail = userFacingMessage(
-				outcome.error,
-				t("ui.chat.ask_answer.request_failed"),
-			);
-			const refused =
-				outcome.done > 0
-					? t("ui.chat.approval.bulk.partial_refusal", {
-							done: outcome.done,
-							total: outcome.total,
-							detail,
-						})
-					: detail;
-			if (failedGate) {
-				const stillPending = isApprovalStillPendingError(outcome.error);
-				setAnswerState({
-					key: gateKeyOf(failedGate),
-					sending: false,
-					refused,
-					retryable: stillPending,
-					muted: answerOwnerIsBusy(outcome.error),
-					keepInteractive: stillPending,
-				});
-			} else {
-				setSendError(refused);
-				setSendErrorCode(undefined);
-				setSendErrorRetry(false);
-				setSendErrorMuted(answerOwnerIsBusy(outcome.error));
-			}
-		}
+				onFinish: () => setAdmitting(false),
+				setAnswerState,
+				setBatchStatus,
+				onSelectFailedGate: setApprovalCursor,
+				onFallbackError: (refused, muted) => {
+					setSendError(refused);
+					setSendErrorCode(undefined);
+					setSendErrorRetry(false);
+					setSendErrorMuted(muted);
+				},
+				onSent: () => input.current?.consumeApprovalAnswerDraft(),
+			},
+			(request) => desktopResult(request),
+		);
 	};
 
 	/**

@@ -95,13 +95,17 @@ window.api = {
 	},
 };
 
+const SPEECH_FIXTURE =
+	/^@shared\/hooks\/use-credentials$|^@features\/voice\/use-voice-status$/;
+
 const bundle = await build({
 	stdin: {
 		contents: [
 			'export * from "./src/renderer/src/features/chat/approval-card-model";',
 			'export { askBarClaimsExternalDigitKey } from "./src/renderer/src/features/chat/components/asks/ask-bar-model";',
-			'export { pendingApprovalGates } from "./src/renderer/src/features/chat/ask-queue";',
-			'export { answerGateBatch, createSendLock, isApprovalStillPendingError } from "./src/renderer/src/features/chat/ask-answer";',
+			'export { AskBar } from "./src/renderer/src/features/chat/components/asks/ask-bar";',
+			'export { askQueueView, pendingApprovalGates } from "./src/renderer/src/features/chat/ask-queue";',
+			'export { answerForGateKey, answerGateBatch, createSendLock, gateKeyOf, isApprovalStillPendingError, runApprovalBatchAnswer } from "./src/renderer/src/features/chat/ask-answer";',
 			'export { DesktopControlError } from "./src/renderer/src/shared/api/local-operator/desktop-api";',
 			'export { QuestionDock, questionDockHint } from "./src/renderer/src/features/chat/components/trace/question-dock";',
 			'export { registerComposerFocus } from "./src/renderer/src/features/chat/composer-field";',
@@ -143,6 +147,22 @@ const bundle = await build({
 				plugin.onLoad({ filter: /.*/, namespace: "stub-electron" }, () => ({
 					contents:
 						"export class Notification { static isSupported() { return false; } }",
+					loader: "js",
+				}));
+			},
+		},
+		{
+			name: "stub-ask-speech",
+			setup(plugin) {
+				plugin.onResolve({ filter: SPEECH_FIXTURE }, ({ importer }) => {
+					if (!importer.endsWith("ask-dictation.tsx")) return;
+					return { path: "eligibility", namespace: "stub-ask-speech" };
+				});
+				plugin.onLoad({ filter: /.*/, namespace: "stub-ask-speech" }, () => ({
+					contents: [
+						'export const useRadientCredentialProbe = () => ({ canUseRadientSpeech: false, speechBlock: "sign-in" });',
+						"export const useVoiceCapability = () => false;",
+					].join("\n"),
 					loader: "js",
 				}));
 			},
@@ -566,7 +586,8 @@ test("approvalCardClaimsExternalKey matrix and AskBar precedence", () => {
 			false,
 		);
 
-		// AskBar yields while expanded blocking QuestionDock has a live option in same pane!
+		// AskBar yields while expanded blocking QuestionDock exists in same pane,
+		// even when the dock's option buttons are disabled (settling or held).
 		assert.equal(
 			M.askBarClaimsExternalDigitKey({
 				event: keyEvent("1", composer),
@@ -577,6 +598,18 @@ test("approvalCardClaimsExternalKey matrix and AskBar precedence", () => {
 			false,
 			"AskBar yields to expanded live blocking approval card",
 		);
+		optBtn.disabled = true;
+		assert.equal(
+			M.askBarClaimsExternalDigitKey({
+				event: keyEvent("1", composer),
+				root: askBar,
+				pairedComposer: composer,
+				doc: window.document,
+			}),
+			false,
+			"AskBar still yields when expanded blocking dock options are disabled",
+		);
+		optBtn.disabled = false;
 		// Once dock is collapsed, AskBar reclaims.
 		dock.setAttribute("data-lo-question-dock", "collapsed");
 		assert.equal(
@@ -1240,4 +1273,744 @@ test("QuestionDock DOM: collapsed single preview, batch progress, truncated disa
 	await act(async () => approveBtn.click());
 	assert.deepEqual(clicked, [["Approve", "s-2"]]);
 	await partialView.unmount();
+});
+
+test("QuestionDock + AskBar DOM: AskBar does not steal 1/2 during post-2xx settle wait or held refusal", async () => {
+	const sessionId = "sess-askbar-precedence";
+	const composer = window.document.createElement("textarea");
+	composer.setAttribute("data-composer-input", sessionId);
+	composer.value = "";
+	window.document.body.append(composer);
+	const unregister = M.registerComposerFocus(
+		() => composer.focus(),
+		() => composer,
+		sessionId,
+	);
+
+	const gate = makeGate({
+		request_id: "prec-1",
+		title: "bash",
+		detail: "run: echo ok",
+	});
+	const ask = {
+		ask_id: "ask-bg-1",
+		created_at: 1_760_000_000_000,
+		expires_at: 1_760_000_600_000,
+		timeout_s: 600,
+		urgent: false,
+		status: "open",
+		delivered: false,
+		questions: [
+			{
+				id: "q1",
+				question: "Pick an environment",
+				options: [{ label: "Alpha" }, { label: "Beta" }],
+				multi_select: false,
+				allow_other: false,
+				secret: false,
+			},
+		],
+	};
+	const openRows = M.askQueueView({ asks: [ask], asks_open: 1 }).rows.filter(
+		(row) => row.canAnswer,
+	);
+	const dockAnswers = [];
+	const askDraftsLog = [];
+
+	const renderBoth = (dockAnswer) =>
+		h(
+			"div",
+			null,
+			h(M.QuestionDock, {
+				gate,
+				gates: [gate],
+				sessionId,
+				answer: dockAnswer,
+				onAnswer: (label, target) =>
+					dockAnswers.push([label, target?.request_id]),
+			}),
+			h(M.AskBar, {
+				sessionId,
+				openRows,
+				expanded: true,
+				onSetExpanded: () => {},
+				drafts: {},
+				onDraftChange: (askId, next) => askDraftsLog.push({ askId, next }),
+				onAnswer: async () => true,
+			}),
+		);
+
+	// 1. Post-2xx / pre-SSE settle wait (`sending: false, refused: null`).
+	const view = await mountDock(
+		renderBoth({
+			sending: false,
+			refused: null,
+			retryable: false,
+			muted: false,
+		}),
+	);
+	try {
+		assert.equal(
+			view.host.querySelector("[data-lo-question-dock] button[data-ask-option]")
+				.disabled,
+			true,
+			"dock options are disabled during post-2xx settle wait",
+		);
+		composer.focus();
+		await act(async () => {
+			composer.dispatchEvent(
+				new window.KeyboardEvent("keydown", {
+					key: "1",
+					bubbles: true,
+					cancelable: true,
+				}),
+			);
+			composer.dispatchEvent(
+				new window.KeyboardEvent("keydown", {
+					key: "2",
+					bubbles: true,
+					cancelable: true,
+				}),
+			);
+		});
+		assert.equal(
+			askDraftsLog.length,
+			0,
+			"AskBar must not claim 1/2 during post-2xx settle wait",
+		);
+		assert.equal(dockAnswers.length, 0);
+		assert.equal(
+			window.document.activeElement === composer,
+			true,
+			"focus stays in composer during settle wait",
+		);
+
+		// 2. Held / refused approval gate (`keepInteractive: false`).
+		await view.rerender(
+			renderBoth({
+				sending: false,
+				refused: "Transport failed",
+				retryable: false,
+				muted: false,
+				keepInteractive: false,
+			}),
+		);
+		composer.focus();
+		await act(async () => {
+			composer.dispatchEvent(
+				new window.KeyboardEvent("keydown", {
+					key: "1",
+					bubbles: true,
+					cancelable: true,
+				}),
+			);
+		});
+		assert.equal(
+			askDraftsLog.length,
+			0,
+			"AskBar must not claim 1/2 while blocking approval dock is held/refused",
+		);
+		assert.equal(
+			window.document.activeElement === composer,
+			true,
+			"focus stays in composer while blocking dock is held/refused",
+		);
+
+		// 3. Once the dock is minimized, AskBar reclaims external digits.
+		await act(async () => {
+			view.host.querySelector("[data-lo-approval-minimize]").click();
+		});
+		composer.focus();
+		await act(async () => {
+			composer.dispatchEvent(
+				new window.KeyboardEvent("keydown", {
+					key: "1",
+					bubbles: true,
+					cancelable: true,
+				}),
+			);
+		});
+		assert.equal(
+			askDraftsLog.length,
+			1,
+			"AskBar reclaims digit once blocking dock is collapsed",
+		);
+	} finally {
+		await view.unmount();
+		unregister();
+		composer.remove();
+	}
+});
+
+test("QuestionDock DOM: paging retains focus inside side-pane option buttons and at chevron boundaries without stealing composer focus", async () => {
+	// (a) Controlled queue inside `[data-side-session]`: stepping from a focused
+	// option button keeps focus on the new card's option button so subsequent
+	// ArrowRight/ArrowLeft/1/Escape all keep working.
+	const sideSessionId = "sess-side-focus";
+	const sideHost = window.document.createElement("div");
+	sideHost.setAttribute("data-side-session", sideSessionId);
+	const sideComposer = window.document.createElement("textarea");
+	sideComposer.setAttribute("data-composer-input", sideSessionId);
+	sideComposer.value = "";
+	const sideMount = window.document.createElement("div");
+	sideHost.append(sideMount, sideComposer);
+	window.document.body.append(sideHost);
+	const unregisterSide = M.registerComposerFocus(
+		() => sideComposer.focus(),
+		() => sideComposer,
+		sideSessionId,
+	);
+
+	const g1 = makeGate({ request_id: "f-1", title: "bash", detail: "cmd 1" });
+	const g2 = makeGate({ request_id: "f-2", title: "write", detail: "cmd 2" });
+	const g3 = makeGate({ request_id: "f-3", title: "edit", detail: "cmd 3" });
+	const sideAnswered = [];
+
+	const ControlledQueue = ({ gates, sessionId, onAnswer }) => {
+		const [selectedId, setSelectedId] = React.useState(gates[0].request_id);
+		const current =
+			gates.find((item) => item.request_id === selectedId) ?? gates[0];
+		return h(M.QuestionDock, {
+			gate: current,
+			gates,
+			selectedRequestId: current.request_id,
+			onSelectRequestId: setSelectedId,
+			totalCount: gates.length,
+			sessionId,
+			onAnswer,
+		});
+	};
+
+	const sideRoot = createRoot(sideMount);
+	try {
+		await act(async () => {
+			sideRoot.render(
+				h(
+					QueryClientProvider,
+					{ client: queryClient },
+					h(
+						MemoryRouter,
+						null,
+						h(ControlledQueue, {
+							gates: [g1, g2, g3],
+							sessionId: sideSessionId,
+							onAnswer: (label, target) =>
+								sideAnswered.push([label, target?.request_id]),
+						}),
+					),
+				),
+			);
+		});
+
+		const firstDeny = sideMount.querySelectorAll("button[data-ask-option]")[1];
+		firstDeny.focus();
+		assert.equal(window.document.activeElement === firstDeny, true);
+
+		// Step 1/3 -> 2/3 via ArrowRight on the focused option button.
+		await act(async () => {
+			window.document.activeElement.dispatchEvent(
+				new window.KeyboardEvent("keydown", {
+					key: "ArrowRight",
+					bubbles: true,
+					cancelable: true,
+				}),
+			);
+		});
+		assert.equal(
+			sideMount.querySelector("[data-lo-approval-counter]")?.textContent,
+			"2 / 3",
+		);
+		const sectionAfter1 = sideMount.querySelector("section");
+		const secondOptions = sideMount.querySelectorAll("button[data-ask-option]");
+		assert.equal(
+			sectionAfter1.contains(window.document.activeElement),
+			true,
+			"focus stays inside side-pane card after ArrowRight from option button",
+		);
+		assert.equal(
+			window.document.activeElement === secondOptions[1],
+			true,
+			"focus lands on matching option index on new card",
+		);
+
+		// Second ArrowRight advances 2/3 -> 3/3 (proving focus did not drop to BODY).
+		await act(async () => {
+			window.document.activeElement.dispatchEvent(
+				new window.KeyboardEvent("keydown", {
+					key: "ArrowRight",
+					bubbles: true,
+					cancelable: true,
+				}),
+			);
+		});
+		assert.equal(
+			sideMount.querySelector("[data-lo-approval-counter]")?.textContent,
+			"3 / 3",
+		);
+
+		// ArrowLeft returns 3/3 -> 2/3, then "1" approves f-2, then Escape collapses.
+		await act(async () => {
+			window.document.activeElement.dispatchEvent(
+				new window.KeyboardEvent("keydown", {
+					key: "ArrowLeft",
+					bubbles: true,
+					cancelable: true,
+				}),
+			);
+		});
+		assert.equal(
+			sideMount.querySelector("[data-lo-approval-counter]")?.textContent,
+			"2 / 3",
+		);
+		await act(async () => {
+			window.document.activeElement.dispatchEvent(
+				new window.KeyboardEvent("keydown", {
+					key: "1",
+					bubbles: true,
+					cancelable: true,
+				}),
+			);
+		});
+		assert.deepEqual(sideAnswered, [["Approve", "f-2"]]);
+
+		await act(async () => {
+			window.document.activeElement.dispatchEvent(
+				new window.KeyboardEvent("keydown", {
+					key: "Escape",
+					bubbles: true,
+					cancelable: true,
+				}),
+			);
+		});
+		assert.ok(
+			sideMount.querySelector('[data-lo-approval-card="collapsed"]'),
+			"Escape still collapses after keyboard paging in side pane",
+		);
+		assert.equal(window.document.activeElement === sideComposer, true);
+	} finally {
+		await act(async () => sideRoot.unmount());
+		unregisterSide();
+		sideHost.remove();
+	}
+
+	// (b) Boundary chevron clicks move focus to the enabled sibling chevron so
+	// Escape still collapses; paging from empty composer never steals focus.
+	const mainSessionId = "sess-boundary-focus";
+	const mainComposer = window.document.createElement("textarea");
+	mainComposer.setAttribute("data-composer-input", mainSessionId);
+	mainComposer.value = "";
+	window.document.body.append(mainComposer);
+	const unregisterMain = M.registerComposerFocus(
+		() => mainComposer.focus(),
+		() => mainComposer,
+		mainSessionId,
+	);
+	const view = await mountDock(
+		h(ControlledQueue, {
+			gates: [g1, g2],
+			sessionId: mainSessionId,
+			onAnswer: () => {},
+		}),
+	);
+	try {
+		// Focus Next chevron at 1/2 and click onto boundary 2/2.
+		const nextBtn = view.host.querySelector("[data-lo-approval-next]");
+		const prevBtn = view.host.querySelector("[data-lo-approval-prev]");
+		nextBtn.focus();
+		await act(async () => nextBtn.click());
+		assert.equal(
+			view.host.querySelector("[data-lo-approval-counter]")?.textContent,
+			"2 / 2",
+		);
+		assert.equal(nextBtn.disabled, true);
+		assert.equal(
+			window.document.activeElement === prevBtn,
+			true,
+			"boundary Next click shifts focus to enabled Prev chevron inside dock",
+		);
+		await act(async () => {
+			window.document.activeElement.dispatchEvent(
+				new window.KeyboardEvent("keydown", {
+					key: "Escape",
+					bubbles: true,
+					cancelable: true,
+				}),
+			);
+		});
+		assert.ok(
+			view.host.querySelector('[data-lo-approval-card="collapsed"]'),
+			"Escape collapses card after boundary Next click",
+		);
+		assert.equal(window.document.activeElement === mainComposer, true);
+
+		// Re-expand (still at 2/2), focus Prev chevron and click onto boundary 1/2.
+		await act(async () => {
+			view.host.querySelector("[data-lo-approval-expand]").click();
+		});
+		const prevBtn2 = view.host.querySelector("[data-lo-approval-prev]");
+		const nextBtn2 = view.host.querySelector("[data-lo-approval-next]");
+		prevBtn2.focus();
+		await act(async () => prevBtn2.click());
+		assert.equal(
+			view.host.querySelector("[data-lo-approval-counter]")?.textContent,
+			"1 / 2",
+		);
+		assert.equal(prevBtn2.disabled, true);
+		assert.equal(
+			window.document.activeElement === nextBtn2,
+			true,
+			"boundary Prev click shifts focus to enabled Next chevron inside dock",
+		);
+		await act(async () => {
+			window.document.activeElement.dispatchEvent(
+				new window.KeyboardEvent("keydown", {
+					key: "Escape",
+					bubbles: true,
+					cancelable: true,
+				}),
+			);
+		});
+		assert.ok(
+			view.host.querySelector('[data-lo-approval-card="collapsed"]'),
+			"Escape collapses card after boundary Prev click",
+		);
+
+		// Re-expand and page from empty paired composer: zero focus theft.
+		await act(async () => {
+			view.host.querySelector("[data-lo-approval-expand]").click();
+		});
+		mainComposer.focus();
+		await act(async () => {
+			mainComposer.dispatchEvent(
+				new window.KeyboardEvent("keydown", {
+					key: "ArrowRight",
+					bubbles: true,
+					cancelable: true,
+				}),
+			);
+		});
+		assert.equal(
+			view.host.querySelector("[data-lo-approval-counter]")?.textContent,
+			"2 / 2",
+		);
+		assert.equal(
+			window.document.activeElement === mainComposer,
+			true,
+			"paging from composer must never steal focus",
+		);
+	} finally {
+		await view.unmount();
+		unregisterMain();
+		mainComposer.remove();
+	}
+});
+
+test("QuestionDock + runApprovalBatchAnswer DOM: retrying batch after 422 clears refusal on start and holds settled state on sent", async () => {
+	const g1 = makeGate({ request_id: "br-1", title: "bash", detail: "step 1" });
+	const g2 = makeGate({ request_id: "br-2", title: "bash", detail: "step 2" });
+	const g3 = makeGate({ request_id: "br-3", title: "bash", detail: "step 3" });
+	const g4 = makeGate({ request_id: "br-4", title: "bash", detail: "late 4" });
+	const lock = M.createSendLock();
+	let sendImpl;
+	let consumedDraftCount = 0;
+	let setExternalGates;
+
+	const BatchHarness = () => {
+		const [gates, setGates] = React.useState([g1, g2, g3]);
+		setExternalGates = setGates;
+		const [cursor, setCursor] = React.useState({
+			index: 0,
+			requestId: g1.request_id,
+		});
+		const [admitting, setAdmitting] = React.useState(false);
+		const [batchStatus, setBatchStatus] = React.useState(null);
+		const [answerState, setAnswerState] = React.useState(null);
+
+		const activeIndex = M.resolveApprovalIndex(gates, cursor);
+		const activeGate = gates[activeIndex] ?? gates[0];
+		const activeKey = M.gateKeyOf(activeGate);
+
+		return h(M.QuestionDock, {
+			gate: activeGate,
+			gates,
+			selectedRequestId: activeGate.request_id,
+			onSelectRequestId: (requestId) => {
+				const idx = gates.findIndex((item) => item.request_id === requestId);
+				setCursor({ index: idx >= 0 ? idx : 0, requestId });
+			},
+			totalCount: gates.length,
+			answering: admitting,
+			batchStatus,
+			answer: M.answerForGateKey(answerState, activeKey),
+			onAnswer: () => {},
+			onBatchAnswer: (verdict, list) =>
+				void M.runApprovalBatchAnswer(
+					{
+						gates: list,
+						activeGateKey: activeKey,
+						sessionId: "sess-batch-retry",
+						epoch: "epoch-1",
+						verdict,
+						lock,
+						fallbackErrorMessage: "Request failed.",
+						onStart: () => setAdmitting(true),
+						onFinish: () => setAdmitting(false),
+						setAnswerState,
+						setBatchStatus,
+						onSelectFailedGate: setCursor,
+						onSent: () => {
+							consumedDraftCount += 1;
+						},
+					},
+					(req) => sendImpl(req),
+				),
+		});
+	};
+
+	const view = await mountDock(h(BatchHarness));
+	try {
+		// 1. First batch stops on br-2 with 422 still_pending.
+		sendImpl = async (req) => {
+			if (req.requestId === "br-2") {
+				throw new M.DesktopControlError(
+					422,
+					"Review changes before approving.",
+					undefined,
+					"approval_detail_review_required",
+					undefined,
+					{ still_pending: true },
+				);
+			}
+		};
+		await act(async () => {
+			view.host.querySelector("[data-lo-approval-approve-all]").click();
+		});
+		assert.equal(
+			view.host.querySelector("[data-lo-approval-counter]")?.textContent,
+			"2 / 3",
+		);
+		assert.ok(
+			view.host
+				.querySelector("[data-lo-approval-refusal]")
+				?.textContent.includes("Review changes before approving."),
+		);
+		assert.equal(
+			view.host.querySelector("[data-lo-approval-approve-all]").disabled,
+			false,
+			"422 still_pending keeps bulk retry interactive",
+		);
+
+		// 2. Simulate SSE removing settled br-1 -> queue is [br-2, br-3], refusal still on br-2.
+		await act(async () => setExternalGates([g2, g3]));
+		assert.ok(
+			view.host.querySelector("[data-lo-approval-refusal]"),
+			"refusal still visible on br-2 before retry",
+		);
+
+		// 3. Retry Approve all (2) and suspend mid-flight: stale refusal MUST clear immediately!
+		let releaseRetry;
+		const retryGate = new Promise((resolve) => {
+			releaseRetry = resolve;
+		});
+		sendImpl = async (req) => {
+			if (req.requestId === "br-2") await retryGate;
+		};
+		await act(async () => {
+			view.host.querySelector("[data-lo-approval-approve-all]").click();
+		});
+		assert.equal(
+			view.host.querySelector("[data-lo-approval-refusal]"),
+			null,
+			"stale 422 refusal clears immediately on retry batch start",
+		);
+		assert.ok(
+			view.host
+				.querySelector("[data-lo-approval-status]")
+				?.textContent.includes("Approving 0 of 2…"),
+		);
+
+		// 4. Complete retry batch -> sent: refusal stays cleared and settled gates hold disabled until SSE.
+		await act(async () => {
+			releaseRetry();
+			await Promise.resolve();
+		});
+		assert.equal(
+			view.host.querySelector("[data-lo-approval-refusal]"),
+			null,
+			"refusal stays cleared after retry batch succeeds",
+		);
+		assert.equal(consumedDraftCount, 1);
+		assert.equal(
+			view.host.querySelector("button[data-ask-option]").disabled,
+			true,
+			"settled gate holds options disabled awaiting SSE removal",
+		);
+		assert.equal(
+			view.host.querySelector("[data-lo-approval-approve-all]").disabled,
+			true,
+			"bulk controls stay disabled on settled batch awaiting SSE removal",
+		);
+
+		// 5. A newly arriving gate br-4 (outside the settled batch) is immediately interactive!
+		await act(async () => setExternalGates([g4]));
+		assert.equal(
+			view.host.querySelector("button[data-ask-option]").disabled,
+			false,
+			"late-arriving gate is unaffected by previous settled batch hold",
+		);
+	} finally {
+		await view.unmount();
+	}
+});
+
+test("QuestionDock DOM: held/refused gate still allows paging via chevrons and ArrowLeft/ArrowRight to answer sibling gate", async () => {
+	const sessionId = "sess-held-paging";
+	const composer = window.document.createElement("textarea");
+	composer.setAttribute("data-composer-input", sessionId);
+	composer.value = "";
+	window.document.body.append(composer);
+	const unregister = M.registerComposerFocus(
+		() => composer.focus(),
+		() => composer,
+		sessionId,
+	);
+
+	const g1 = makeGate({ request_id: "h-1", title: "bash", detail: "held 1" });
+	const g2 = makeGate({ request_id: "h-2", title: "write", detail: "live 2" });
+	const answered = [];
+	const heldState = {
+		key: M.gateKeyOf(g1),
+		sending: false,
+		refused: "Transport failed",
+		retryable: false,
+		muted: false,
+		keepInteractive: false,
+	};
+
+	const HeldQueueHarness = ({ answering = false }) => {
+		const [selectedId, setSelectedId] = React.useState(g1.request_id);
+		const gates = [g1, g2];
+		const current =
+			gates.find((item) => item.request_id === selectedId) ?? gates[0];
+		return h(M.QuestionDock, {
+			gate: current,
+			gates,
+			selectedRequestId: current.request_id,
+			onSelectRequestId: setSelectedId,
+			totalCount: 2,
+			sessionId,
+			answering,
+			answer: M.answerForGateKey(heldState, M.gateKeyOf(current)),
+			onAnswer: (label, target) => answered.push([label, target?.request_id]),
+		});
+	};
+
+	const view = await mountDock(h(HeldQueueHarness));
+	try {
+		// On held card #1: options are disabled, refusal is shown, yet Next chevron is enabled.
+		assert.equal(
+			view.host.querySelector("[data-lo-approval-counter]")?.textContent,
+			"1 / 2",
+		);
+		assert.equal(
+			view.host.querySelector("button[data-ask-option]").disabled,
+			true,
+		);
+		assert.equal(
+			view.host.querySelector("[data-lo-approval-refusal]")?.textContent,
+			"Transport failed",
+		);
+		assert.equal(
+			view.host.querySelector("[data-lo-approval-next]").disabled,
+			false,
+			"Next chevron stays enabled on a held/refused gate",
+		);
+
+		// Digit "1" from composer does NOT answer the held card, while ArrowRight pages to #2.
+		composer.focus();
+		await act(async () => {
+			composer.dispatchEvent(
+				new window.KeyboardEvent("keydown", {
+					key: "1",
+					bubbles: true,
+					cancelable: true,
+				}),
+			);
+		});
+		assert.equal(answered.length, 0, "held card rejects digit 1");
+		await act(async () => {
+			composer.dispatchEvent(
+				new window.KeyboardEvent("keydown", {
+					key: "ArrowRight",
+					bubbles: true,
+					cancelable: true,
+				}),
+			);
+		});
+		assert.equal(
+			view.host.querySelector("[data-lo-approval-counter]")?.textContent,
+			"2 / 2",
+		);
+		assert.equal(
+			view.host.querySelector("button[data-ask-option]").disabled,
+			false,
+			"sibling card #2 is immediately interactive",
+		);
+		assert.equal(view.host.querySelector("[data-lo-approval-refusal]"), null);
+
+		// Press "1" from composer to approve card #2.
+		await act(async () => {
+			composer.dispatchEvent(
+				new window.KeyboardEvent("keydown", {
+					key: "1",
+					bubbles: true,
+					cancelable: true,
+				}),
+			);
+		});
+		assert.deepEqual(answered, [["Approve", "h-2"]]);
+
+		// Click Prev back to held #1, focus section, press ArrowRight -> #2, click Deny.
+		await act(async () => {
+			view.host.querySelector("[data-lo-approval-prev]").click();
+		});
+		assert.equal(
+			view.host.querySelector("[data-lo-approval-counter]")?.textContent,
+			"1 / 2",
+		);
+		const section = view.host.querySelector("section");
+		section.focus();
+		await act(async () => {
+			section.dispatchEvent(
+				new window.KeyboardEvent("keydown", {
+					key: "ArrowRight",
+					bubbles: true,
+					cancelable: true,
+				}),
+			);
+		});
+		assert.equal(
+			view.host.querySelector("[data-lo-approval-counter]")?.textContent,
+			"2 / 2",
+		);
+		await act(async () => {
+			view.host.querySelectorAll("button[data-ask-option]")[1].click();
+		});
+		assert.deepEqual(answered, [
+			["Approve", "h-2"],
+			["Deny", "h-2"],
+		]);
+
+		// Negative control: while actively sending (`answering: true`), chevrons disable.
+		await view.rerender(h(HeldQueueHarness, { answering: true }));
+		assert.equal(
+			view.host.querySelector("[data-lo-approval-prev]").disabled,
+			true,
+			"Prev chevron disables while sending",
+		);
+	} finally {
+		await view.unmount();
+		unregister();
+		composer.remove();
+	}
 });

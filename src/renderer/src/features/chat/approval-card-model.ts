@@ -377,9 +377,13 @@ export function editableTargetAllowsExternalShortcut(
 }
 
 /**
- * Whether an expanded blocking `QuestionDock` with at least one enabled option
- * exists in the same pane scope as `root`. Used by `askBarClaimsExternalDigitKey`
- * so a blocking approval card takes precedence over non-blocking `AskBar`.
+ * Whether an expanded, visible blocking `QuestionDock` exists in the same pane
+ * scope as `root`. Used by `askBarClaimsExternalDigitKey` so a blocking
+ * approval/gate card takes precedence over non-blocking `AskBar` even while the
+ * dock's options are momentarily disabled (sending, post-2xx/pre-SSE settle wait,
+ * held refusal, or secret gate). Minimizing the dock switches its attribute to
+ * `"collapsed"` so `AskBar` reclaims external digits, and presses inside
+ * `AskBar` itself continue to work via React `onKeyDown`.
  */
 export function hasLiveExpandedQuestionDockInPane(
 	root: HTMLElement,
@@ -398,11 +402,7 @@ export function hasLiveExpandedQuestionDockInPane(
 		if (dock.closest('[hidden], [inert], [aria-hidden="true"]') !== null) {
 			continue;
 		}
-		if (
-			dock.querySelector("button[data-ask-option]:not([disabled])") !== null
-		) {
-			return true;
-		}
+		return true;
 	}
 	return false;
 }
@@ -423,7 +423,7 @@ const APPROVAL_OPTION_DIGIT = /^[1-9]$/;
  * should be claimed by an expanded `QuestionDock` approval/gate card (`root`).
  *
  * - Claims bare `"1"`..`String(Math.min(optionCount, 9))` (for approvals: `"1"`
- *   and `"2"` only) and, when `isPaging` (`N > 1 && !busy`), `"ArrowLeft"` and
+ *   and `"2"` only) and, when `isPaging` (`N > 1 && !sending`), `"ArrowLeft"` and
  *   `"ArrowRight"`.
  * - Rejects `defaultPrevented`, IME composition, modifiers, and `event.repeat`
  *   (holding `1` must never cascade through queued approvals).

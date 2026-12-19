@@ -51,10 +51,10 @@ import {
 import {
 	APPROVAL_OPTIONS,
 	type AnswerOutcome,
-	answerGateBatch,
+	type ApprovalGateAnswerState,
+	answerForGateKey,
 	answerGateOption,
 	answerGateSecret,
-	answerOwnerIsBusy,
 	answerQueuedAsk,
 	answerValue,
 	approvalAnswerValue,
@@ -62,7 +62,8 @@ import {
 	createSendLock,
 	declineQueuedAsk,
 	gateIsSecret,
-	isApprovalStillPendingError,
+	gateKeyOf,
+	runApprovalBatchAnswer,
 } from "../../ask-answer";
 import {
 	type AskDraft,
@@ -380,12 +381,9 @@ function SideSession({
 		done: number;
 		total: number;
 	} | null>(null);
-	const [batchRefusal, setBatchRefusal] = useState<{
-		requestId: string;
-		refused: string;
-		muted: boolean;
-		keepInteractive: boolean;
-	} | null>(null);
+	const [gateAnswer, setGateAnswer] = useState<ApprovalGateAnswerState | null>(
+		null,
+	);
 	const gateQueue = useMemo(
 		() => pendingApprovalGates(view.frontend),
 		[view.frontend],
@@ -546,76 +544,56 @@ function SideSession({
 			setAction(null);
 		}
 	}
-	function answerOption(label: string, targetGate?: PendingDesktopGate) {
+	async function answerOption(label: string, targetGate?: PendingDesktopGate) {
 		const active = targetGate ?? gate;
 		if (!active) return;
-		setBatchRefusal(null);
-		return answer(() =>
+		setGateAnswer(null);
+		const result = await answer(() =>
 			answerGateOption(
 				{ sessionId, gate: active, epoch: view.ownerEpoch, label, lock },
 				(request) => desktopResult(request),
 			),
 		);
+		if (result?.status === "sent") {
+			setGateAnswer({
+				key: gateKeyOf(active),
+				sending: false,
+				refused: null,
+				retryable: false,
+				muted: false,
+				keepInteractive: false,
+			});
+		}
+		return result;
 	}
 	async function answerBatch(
 		verdict: boolean,
 		gates: readonly PendingDesktopGate[],
 	) {
-		if (action || lock.held || !view.ownerEpoch) return;
-		const approvalGates = gates.filter((item) => item.kind === "approval");
-		if (approvalGates.length < 2) return;
-		setAction("answer");
-		setError(null);
-		setBatchRefusal(null);
-		setBatchStatus({ verdict, done: 0, total: approvalGates.length });
-		try {
-			const outcome = await answerGateBatch(
-				{
-					gates: approvalGates,
-					sessionId,
-					epoch: view.ownerEpoch,
-					verdict,
-					lock,
-					onProgress: (done, total) => setBatchStatus({ verdict, done, total }),
-					getLiveEpoch: () => liveOwnerEpochRef.current,
+		if (action) return;
+		await runApprovalBatchAnswer(
+			{
+				gates,
+				activeGateKey: gate ? gateKeyOf(gate) : null,
+				sessionId,
+				epoch: view.ownerEpoch,
+				verdict,
+				lock,
+				fallbackErrorMessage: t("ui.chat.canonical.send_failure.generic"),
+				getLiveEpoch: () => liveOwnerEpochRef.current,
+				onStart: () => {
+					setAction("answer");
+					setError(null);
 				},
-				(request) => desktopResult(request),
-			);
-			if (outcome.status === "sent") {
-				host.input.current?.consumeApprovalAnswerDraft();
-				return;
-			}
-			if (outcome.status === "partial") {
-				const failedIndex = approvalGates.findIndex(
-					(item) => item.request_id === outcome.failedRequestId,
-				);
-				setApprovalCursor({
-					index: failedIndex >= 0 ? failedIndex : 0,
-					requestId: outcome.failedRequestId,
-				});
-				const detail = userFacingMessage(
-					outcome.error,
-					t("ui.chat.canonical.send_failure.generic"),
-				);
-				const refused =
-					outcome.done > 0
-						? t("ui.chat.approval.bulk.partial_refusal", {
-								done: outcome.done,
-								total: outcome.total,
-								detail,
-							})
-						: detail;
-				setBatchRefusal({
-					requestId: outcome.failedRequestId,
-					refused,
-					muted: answerOwnerIsBusy(outcome.error),
-					keepInteractive: isApprovalStillPendingError(outcome.error),
-				});
-			}
-		} finally {
-			setBatchStatus(null);
-			setAction(null);
-		}
+				onFinish: () => setAction(null),
+				setAnswerState: setGateAnswer,
+				setBatchStatus,
+				onSelectFailedGate: setApprovalCursor,
+				onFallbackError: (refused) => setError(refused),
+				onSent: () => host.input.current?.consumeApprovalAnswerDraft(),
+			},
+			(request) => desktopResult(request),
+		);
 	}
 	function replyToAsk(taskId: string, answers: Record<string, string[]>) {
 		return answer(() =>
@@ -759,17 +737,7 @@ function SideSession({
 						sessionId={sessionId}
 						answering={Boolean(action)}
 						batchStatus={batchStatus}
-						answer={
-							batchRefusal && batchRefusal.requestId === gate.request_id
-								? {
-										sending: false,
-										refused: batchRefusal.refused,
-										retryable: batchRefusal.keepInteractive,
-										muted: batchRefusal.muted,
-										keepInteractive: batchRefusal.keepInteractive,
-									}
-								: null
-						}
+						answer={answerForGateKey(gateAnswer, gateKeyOf(gate))}
 						onBatchAnswer={(verdict, gates) => void answerBatch(verdict, gates)}
 						onAnswer={async (label, targetGate) => {
 							const active = targetGate ?? gate;
