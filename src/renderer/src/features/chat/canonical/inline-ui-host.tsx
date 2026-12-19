@@ -5,6 +5,7 @@ import { InlineCartesianChart } from "./inline-cartesian-chart";
 import { InlineDonutChart } from "./inline-donut-chart";
 import { InlineHeatmapChart } from "./inline-heatmap-chart";
 import { useInlineProviderLoginHost } from "./inline-provider-login-host-context";
+import { InlineProviderLoginPlaceholder } from "./inline-provider-login-placeholder";
 import { InlineProviderLoginSettingsFallback } from "./inline-provider-login-settings-fallback";
 import { InlineScatterChart } from "./inline-scatter-chart";
 import { InlineSeriesChart } from "./inline-series-chart";
@@ -143,7 +144,9 @@ function ProviderLoginGate({ value }: { value: InlineProviderLogin }) {
 	// to the same Settings destination instead of taking the pane down.
 	return (
 		<ErrorBoundary fallback={settings}>
-			<Suspense fallback={null}>
+			<Suspense
+				fallback={<InlineProviderLoginPlaceholder kind={value.target.kind} />}
+			>
 				<Host value={value} />
 			</Suspense>
 		</ErrorBoundary>

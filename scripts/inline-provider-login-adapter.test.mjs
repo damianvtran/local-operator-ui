@@ -9,6 +9,7 @@ const { outputFiles } = await build({
 		contents: `
 			export { resolveModelProviderLogin, resolveMcpPluginLogin, providerLoginPluginArtwork } from "./src/renderer/src/features/chat/canonical/inline-provider-login-model";
 			export { providerLoginIntentInput, stageProviderLoginIntent, consumeCurrentProviderLoginIntent, useProviderLoginIntentStore } from "./src/renderer/src/features/chat/canonical/inline-provider-login-intent";
+			export { openSettings, showSettingsPanel, closeSettingsDialog, useSettingsDialogStore } from "./src/renderer/src/features/settings/settings-dialog-store";
 			export { pluginArtwork } from "./src/renderer/src/assets/plugin-logos";
 		`,
 		resolveDir: process.cwd(),
@@ -121,6 +122,11 @@ test("model provider states come from redacted authoritative rows, never configu
 	assert.equal(disconnected.status, "disconnected");
 	assert.equal(disconnected.action.kind, "sign_in");
 	assert.equal(disconnected.action.methodId, "synthetic-browser");
+	assert.equal(
+		disconnected.action.startId,
+		"synthetic-method",
+		"auth.start takes method.id, distinct from chooser method_id (m3)",
+	);
 
 	const stale = m.resolveModelProviderLogin(
 		"synthetic-provider",
@@ -528,4 +534,95 @@ test("dedicated dark artwork and shared-light fallback stay distinct, including 
 	assert.deepEqual(m.providerLoginPluginArtwork("missing", "dark"), {
 		kind: "unavailable",
 	});
+});
+
+test("B1: closing, switching, or reopening Settings synchronously clears any staged provider-login intent", () => {
+	m.useProviderLoginIntentStore.getState().clear();
+	const resolution = m.resolveModelProviderLogin(
+		"synthetic-provider",
+		[provider()],
+		"working",
+	);
+	const input = m.providerLoginIntentInput(resolution);
+
+	m.openSettings({ panel: "models" });
+	m.stageProviderLoginIntent(input);
+	assert.ok(m.useProviderLoginIntentStore.getState().current);
+	m.closeSettingsDialog();
+	assert.equal(
+		m.useProviderLoginIntentStore.getState().current,
+		null,
+		"closing Settings must leave zero ghost intent even if SettingsPage unmounts",
+	);
+
+	m.openSettings({ panel: "models" });
+	m.stageProviderLoginIntent(input);
+	m.showSettingsPanel("appearance");
+	assert.equal(
+		m.useProviderLoginIntentStore.getState().current,
+		null,
+		"switching Settings panel must clear any pending intent",
+	);
+
+	m.stageProviderLoginIntent(input);
+	m.openSettings({ panel: "models" });
+	assert.equal(
+		m.useProviderLoginIntentStore.getState().current,
+		null,
+		"a plain Settings reopen must clear any stale intent",
+	);
+});
+
+test("m3: method.id is validated, pinned in identity, and exposed separately from method_id", () => {
+	m.useProviderLoginIntentStore.getState().clear();
+	const blankId = provider({
+		auth_methods: [{ ...provider().auth_methods[0], id: "   " }],
+	});
+	assert.equal(
+		m.resolveModelProviderLogin("synthetic-provider", [blankId], "working")
+			.fallback,
+		true,
+		"blank method.id must fail closed to fallback",
+	);
+
+	const initial = m.resolveModelProviderLogin(
+		"synthetic-provider",
+		[provider()],
+		"working",
+	);
+	const staged = m.stageProviderLoginIntent(
+		m.providerLoginIntentInput(initial),
+	).intent;
+	const changedStartId = m.resolveModelProviderLogin(
+		"synthetic-provider",
+		[
+			provider({
+				auth_methods: [
+					{ ...provider().auth_methods[0], id: "different-auth-id" },
+				],
+			}),
+		],
+		"working",
+	);
+	assert.notEqual(changedStartId.identity, initial.identity);
+	assert.equal(
+		m.consumeCurrentProviderLoginIntent(staged, changedStartId),
+		null,
+		"a changed method.id must reject the staged intent",
+	);
+});
+
+test("m4: uninstalled MCP plugin downgrades install to settings when catalog route is unavailable", () => {
+	const onSessionRoute = m.resolveMcpPluginLogin(
+		"notion",
+		[plugin({ installed: false, server_name: null })],
+		[],
+		[],
+		undefined,
+		{ catalogAvailable: false },
+	);
+	assert.equal(onSessionRoute.fallback, false);
+	assert.equal(onSessionRoute.status, "disconnected");
+	assert.equal(onSessionRoute.action?.kind, "settings");
+	assert.equal(m.providerLoginIntentInput(onSessionRoute), null);
 });

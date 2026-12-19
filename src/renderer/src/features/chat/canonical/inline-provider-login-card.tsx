@@ -18,8 +18,24 @@ export type InlineProviderLoginView = {
 	status: InlineProviderLoginStatus;
 	statusLabel: string;
 	actionLabel?: string;
+	/** Explicit button emphasis; defaults to primary for actionable disconnected/stale states. */
+	actionVariant?: "primary" | "outline";
 	onAction?: () => void;
 	actionDisabled?: boolean;
+};
+
+const STATUS_DOT: Record<InlineProviderLoginStatus, string> = {
+	connected: "bg-success",
+	stale: "bg-warning",
+	disconnected: "bg-ink-dim",
+	unknown: "bg-ink-dim",
+};
+
+const STATUS_INK: Record<InlineProviderLoginStatus, string> = {
+	connected: "text-ink-muted",
+	stale: "text-warning",
+	disconnected: "text-ink-muted",
+	unknown: "text-ink-dim",
 };
 
 export type InlineProviderLoginCardProps = {
@@ -38,6 +54,11 @@ export function InlineProviderLoginCard({
 	const titleId = useId();
 	const descriptionId = useId();
 	const statusId = useId();
+	const buttonVariant =
+		view.actionVariant ??
+		(view.status === "disconnected" || view.status === "stale"
+			? "primary"
+			: "outline");
 	return (
 		<section
 			aria-labelledby={titleId}
@@ -84,21 +105,32 @@ export function InlineProviderLoginCard({
 							aria-atomic="true"
 							data-provider-login-status-label=""
 							className={cn(
-								"mt-1 block wrap-anywhere text-meta text-ink-muted",
+								"mt-1.5 inline-flex max-w-full items-center gap-1.5 wrap-anywhere text-meta font-medium",
+								STATUS_INK[view.status],
 							)}
 						>
-							{view.statusLabel}
+							<span
+								aria-hidden="true"
+								data-provider-login-status-dot={view.status}
+								className={cn(
+									"size-1.5 shrink-0 rounded-full",
+									STATUS_DOT[view.status],
+								)}
+							/>
+							<span>{view.statusLabel}</span>
 						</output>
 					</div>
 				</div>
 				{view.actionLabel ? (
 					<div
 						data-provider-login-action=""
-						className={cn("-m-1 p-1 ps-11 @min-[400px]/providerlogin:ps-1")}
+						className={cn(
+							"self-start ps-11 @min-[400px]/providerlogin:self-center @min-[400px]/providerlogin:ps-0",
+						)}
 					>
 						<Button
 							type="button"
-							variant={view.status === "disconnected" ? "primary" : "outline"}
+							variant={buttonVariant}
 							size="md"
 							disabled={view.actionDisabled || !view.onAction}
 							onClick={view.onAction}

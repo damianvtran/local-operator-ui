@@ -2594,3 +2594,67 @@ test("MINOR-2 & MINOR-4: same-sequence cold->warm update reconciles when !attach
 	// Leaving while still attaching disqualifies deltaResume.
 	assert.equal(canDeltaResumePaint(readPaint(SESSION)), false);
 });
+
+test("m2: useCanonicalSessionStream defaults inlineUiProviderLogin false (read-only opt-out), forwards it on reads, and reopens on capability flip", async (t) => {
+	resetHarness();
+	let streamOptions = { inlineUi: true };
+	const runtime = makeRuntime();
+	let view;
+	runtime.render = () => {
+		view = useCanonicalSessionStream(
+			SESSION,
+			true,
+			true,
+			SESSION,
+			streamOptions,
+		);
+		return view;
+	};
+	runtime.rerender();
+	t.after(() => runtime.unmount());
+
+	// Omitted option fails closed to false so read-only panes never request provider login overlays.
+	assert.equal(subscriptions.length, 1);
+	assert.equal(subscriptions[0].args.inlineUi, true);
+	assert.equal(subscriptions[0].args.inlineUiProviderLogin, false);
+
+	deliver(openFrame(2));
+	deliver(
+		snapshotFrame(2, {
+			entries: [makeDurableEntry("e1", "First")],
+			hasMore: true,
+		}),
+	);
+	await pump();
+	await view.loadOlder();
+	assert.equal(historyRequests.at(-1).inlineUi, true);
+	assert.equal(historyRequests.at(-1).inlineUiProviderLogin, false);
+
+	// Capability flip false -> true reopens the subscription with inlineUiProviderLogin: true.
+	streamOptions = { inlineUi: true, inlineUiProviderLogin: true };
+	runtime.rerender();
+	assert.equal(
+		subscriptions.length,
+		2,
+		"flipping inlineUiProviderLogin must reopen the stream with the fresh declaration",
+	);
+	assert.equal(subscriptions[1].args.inlineUi, true);
+	assert.equal(subscriptions[1].args.inlineUiProviderLogin, true);
+
+	deliver(openFrame(2));
+	deliver(
+		snapshotFrame(2, {
+			entries: [makeDurableEntry("e2", "Second")],
+			hasMore: true,
+		}),
+	);
+	await pump();
+	await view.loadOlder();
+	assert.equal(historyRequests.at(-1).inlineUiProviderLogin, true);
+
+	// Revocation true -> false reopens back to false.
+	streamOptions = { inlineUi: true, inlineUiProviderLogin: false };
+	runtime.rerender();
+	assert.equal(subscriptions.length, 3);
+	assert.equal(subscriptions[2].args.inlineUiProviderLogin, false);
+});

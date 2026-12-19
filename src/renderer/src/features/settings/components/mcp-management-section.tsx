@@ -727,6 +727,14 @@ const PluginsManagement: FC<
 		action: "login" | "reauth",
 		target: DeclarationTarget,
 	) => {
+		// Pre-start credential pinning was verified in `onPrimary`; once control
+		// fires, match only static row identity so `status -> connecting` does not
+		// tear down the fallback dialog or direct watcher (M2).
+		const activeTarget: DeclarationTarget = {
+			name: target.name,
+			identity: target.identity,
+			grouped: target.grouped,
+		};
 		setPending(row.name);
 		setFailures(({ [row.name]: _cleared, ...rest }) => rest);
 		let openedFallback = false;
@@ -740,12 +748,12 @@ const PluginsManagement: FC<
 				openedFallback = true;
 				setSignIn({ kind: "running", operation: op });
 				setSignInOperation(op.id);
-				openDialog({ kind: "sign_in", ...target, action });
+				openDialog({ kind: "sign_in", ...activeTarget, action });
 				return;
 			}
 			if (!op || op.status === "running") {
 				setDirectSignIn({
-					...target,
+					...activeTarget,
 					action,
 					operationId: id ?? op?.id ?? null,
 				});
@@ -799,7 +807,9 @@ const PluginsManagement: FC<
 					setSignInOperation(running.id);
 					openDialog({
 						kind: "sign_in",
-						...target,
+						name: target.name,
+						identity: target.identity,
+						grouped: target.grouped,
 						action: actionKind,
 					});
 					return;
@@ -1732,9 +1742,18 @@ const PluginsManagement: FC<
 					keyRoute={offersKey(dialogRow)}
 					phase={signIn}
 					onStart={() => {
-						if (isCurrentDeclaration(dialog))
+						if (isCurrentDeclaration(dialog)) {
+							// After confirmation passes, drop volatile credential pinning so
+							// `row.status -> connecting` never dismisses the active dialog (M2).
+							if (dialog.providerLoginIdentity !== undefined) {
+								setDialog((current) =>
+									current && current.providerLoginIdentity !== undefined
+										? { ...current, providerLoginIdentity: undefined }
+										: current,
+								);
+							}
 							void startSignIn(dialog.name, dialog.action);
-						else closeDialog();
+						} else closeDialog();
 					}}
 					onCancel={(operationId) =>
 						void control({ action: "cancel", operationId }).catch(

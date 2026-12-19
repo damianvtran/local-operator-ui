@@ -39,7 +39,12 @@ export type ModelProviderLoginResolution = {
 	/** True means render only the non-auth Settings destination, not a provider card. */
 	fallback: boolean;
 	identity: string | null;
-	action: { kind: "sign_in" | "settings"; methodId: string | null } | null;
+	action: {
+		kind: "sign_in" | "settings";
+		methodId: string | null;
+		/** The provider identifier `auth.start` takes (`method.id`, distinct from chooser `method_id`). */
+		startId: string | null;
+	} | null;
 };
 
 const modelFallback = (id: string): ModelProviderLoginResolution => ({
@@ -50,7 +55,7 @@ const modelFallback = (id: string): ModelProviderLoginResolution => ({
 	status: "unknown",
 	fallback: true,
 	identity: null,
-	action: { kind: "settings", methodId: null },
+	action: { kind: "settings", methodId: null, startId: null },
 });
 
 /** Only redacted census fields participate; grants and configured never do. */
@@ -66,9 +71,14 @@ export function modelProviderLoginIdentity(
 		row.state ?? null,
 		row.sign_in_required ?? null,
 		row.has_credential,
+		method?.id ?? null,
 		method?.method_id ?? null,
 		method?.kind ?? null,
-		row.auth_methods.map((candidate) => [candidate.method_id, candidate.kind]),
+		row.auth_methods.map((candidate) => [
+			candidate.id,
+			candidate.method_id,
+			candidate.kind,
+		]),
 	]);
 }
 
@@ -101,6 +111,8 @@ export function resolveModelProviderLogin(
 		row.credential_optional ||
 		!method ||
 		(method.kind !== "browser" && method.kind !== "device") ||
+		typeof method.id !== "string" ||
+		!method.id.trim() ||
 		typeof method.method_id !== "string" ||
 		!method.method_id.trim() ||
 		typeof method.label !== "string"
@@ -120,7 +132,7 @@ export function resolveModelProviderLogin(
 		status: "unknown",
 		fallback: false,
 		identity,
-		action: { kind: "settings", methodId: null },
+		action: { kind: "settings", methodId: null, startId: null },
 	};
 	if (signIn === null || signIn === "unverified") return settings;
 
@@ -173,6 +185,10 @@ export function resolveModelProviderLogin(
 		status,
 		fallback: false,
 		identity,
-		action: { kind: "sign_in", methodId: method.method_id },
+		action: {
+			kind: "sign_in",
+			methodId: method.method_id,
+			startId: method.id,
+		},
 	};
 }

@@ -37,6 +37,13 @@ const meta = {
 	component: InlineProviderLoginCard,
 	parameters: { layout: "centered" },
 	args: { value, view: disconnected },
+	// Give centered stories a real transcript column width so container queries
+	// never collapse them to intrinsic minimum width.
+	render: (args: InlineProviderLoginCardProps) => (
+		<div style={{ width: 520 }}>
+			<InlineProviderLoginCard {...args} />
+		</div>
+	),
 } satisfies Meta<typeof InlineProviderLoginCard>;
 export default meta;
 type Story = StoryObj<typeof meta>;
@@ -49,7 +56,8 @@ export const Connected: Story = {
 			...disconnected,
 			status: "connected",
 			statusLabel: "Connected", // i18n: ignore synthetic story copy
-			actionLabel: "Manage connection", // i18n: ignore synthetic story copy
+			actionLabel: undefined,
+			onAction: undefined,
 		},
 	},
 };
@@ -59,8 +67,8 @@ export const Stale: Story = {
 		view: {
 			...disconnected,
 			status: "stale",
-			statusLabel: "Connection status may be out of date", // i18n: ignore synthetic story copy
-			actionLabel: "Try again", // i18n: ignore synthetic story copy
+			statusLabel: "Needs re-authentication", // i18n: ignore synthetic story copy
+			actionLabel: "Sign in again", // i18n: ignore synthetic story copy
 		},
 	},
 };
@@ -70,9 +78,9 @@ export const Unknown: Story = {
 		view: {
 			...disconnected,
 			status: "unknown",
-			statusLabel: "Connection status is unknown", // i18n: ignore synthetic story copy
-			actionLabel: undefined,
-			onAction: undefined,
+			statusLabel: "Status unavailable", // i18n: ignore synthetic story copy
+			actionLabel: "Open Settings", // i18n: ignore synthetic story copy
+			onAction: () => undefined,
 		},
 	},
 };

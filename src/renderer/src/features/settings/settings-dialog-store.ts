@@ -24,6 +24,7 @@
  * a request to re-focus anything.
  */
 
+import { clearProviderLoginIntent } from "@features/chat/canonical/inline-provider-login-intent";
 import type { NavigateFunction, NavigateOptions } from "react-router-dom";
 import { create } from "zustand";
 import {
@@ -78,6 +79,9 @@ export const useSettingsDialogStore = create<SettingsDialogState>()(
 		request: null,
 		isPanelVisible: () => true,
 		openSettings: (target) => {
+			// Clear any prior staged provider-login intent synchronously so closing
+			// or re-opening Settings can never replay a stale handoff (B1).
+			clearProviderLoginIntent();
 			const { panel: previous, isPanelVisible } = get();
 			const panel = resolveSettingsPanel(
 				target,
@@ -97,8 +101,14 @@ export const useSettingsDialogStore = create<SettingsDialogState>()(
 						: null,
 			});
 		},
-		showPanel: (id) => set({ panel: id, request: null }),
-		closeSettings: () => set({ open: false, request: null }),
+		showPanel: (id) => {
+			clearProviderLoginIntent();
+			set({ panel: id, request: null });
+		},
+		closeSettings: () => {
+			clearProviderLoginIntent();
+			set({ open: false, request: null });
+		},
 		setPanelVisibility: (visible) => {
 			set({ isPanelVisible: visible });
 			const { panel } = get();

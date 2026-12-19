@@ -359,6 +359,7 @@ export const ProviderGrid: FC<ProviderGridProps> = ({
 		id: string;
 		methodId: string;
 		identity: string;
+		nonce: number;
 	} | null>(null);
 	const handledProviderLogin = useRef<number | null>(null);
 	/*
@@ -449,6 +450,7 @@ export const ProviderGrid: FC<ProviderGridProps> = ({
 			id: intent.id,
 			methodId: intent.methodId,
 			identity: intent.identity,
+			nonce: intent.nonce,
 		});
 	}, [
 		providerLoginIntent,
@@ -685,6 +687,11 @@ export const ProviderGrid: FC<ProviderGridProps> = ({
 					autoStartIdentity={
 						autoStartIntent?.id === provider.id
 							? autoStartIntent.identity
+							: undefined
+					}
+					autoStartNonce={
+						autoStartIntent?.id === provider.id
+							? autoStartIntent.nonce
 							: undefined
 					}
 					onConnected={onConnected}

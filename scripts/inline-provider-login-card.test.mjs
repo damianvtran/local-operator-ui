@@ -132,10 +132,20 @@ test("the shell renders trusted props, one polite status, and one native action"
 				.getAttribute("aria-hidden"),
 			"true",
 		);
-		assert.ok(
-			card
-				.querySelector("[data-provider-login-action]")
-				.className.includes("ps-11"),
+		const actionCell = card.querySelector("[data-provider-login-action]");
+		assert.ok(actionCell.className.includes("self-start"));
+		assert.ok(actionCell.className.includes("ps-11"));
+		assert.ok(actionCell.className.includes("@min-[400px]/providerlogin:ps-0"));
+		assert.equal(
+			actionCell.className.includes("-m-1"),
+			false,
+			"D6: no negative horizontal margin offsets the stacked CTA off the text spine",
+		);
+		const statusDot = card.querySelector("[data-provider-login-status-dot]");
+		assert.equal(statusDot.getAttribute("aria-hidden"), "true");
+		assert.equal(
+			statusDot.getAttribute("data-provider-login-status-dot"),
+			"disconnected",
 		);
 		assert.equal(card.querySelector("p").className.includes("truncate"), false);
 	} finally {
@@ -190,6 +200,62 @@ test("mount, render, and replay have no auth effect; only the action callback ru
 		await m.render({ ...active, onAction: undefined });
 		assert.equal(m.host.querySelector("button").disabled, true);
 		assert.equal(calls, 1);
+	} finally {
+		await m.close();
+	}
+});
+
+test("D5: stale uses primary emphasis by default, honours explicit outline fallback, and binds status dots", async () => {
+	const m = mount();
+	try {
+		await m.render({ ...view, status: "disconnected" });
+		const primaryClass = m.host.querySelector("button").className;
+
+		await m.render({
+			...view,
+			status: "stale",
+			statusLabel: "Needs re-authentication",
+			actionLabel: "Sign in again",
+		});
+		const staleButton = m.host.querySelector("button");
+		assert.equal(
+			staleButton.className,
+			primaryClass,
+			"stale actionable sign-in shares primary emphasis with disconnected",
+		);
+		const staleDot = m.host.querySelector("[data-provider-login-status-dot]");
+		assert.ok(staleDot.className.includes("bg-warning"));
+		assert.equal(
+			m.host.querySelector("output").textContent,
+			"Needs re-authentication",
+		);
+
+		await m.render({
+			...view,
+			status: "stale",
+			statusLabel: "Needs re-authentication",
+			actionLabel: "Open Settings",
+			actionVariant: "outline",
+		});
+		const outlineFallbackClass = m.host.querySelector("button").className;
+		assert.notEqual(
+			outlineFallbackClass,
+			primaryClass,
+			"explicit outline variant keeps settings fallbacks secondary",
+		);
+
+		await m.render({
+			...view,
+			status: "connected",
+			statusLabel: "Connected",
+			actionLabel: undefined,
+			onAction: undefined,
+		});
+		assert.ok(
+			m.host
+				.querySelector("[data-provider-login-status-dot]")
+				.className.includes("bg-success"),
+		);
 	} finally {
 		await m.close();
 	}

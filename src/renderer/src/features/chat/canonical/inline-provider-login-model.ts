@@ -111,6 +111,10 @@ export function resolveMcpPluginLogin(
 	rows: readonly IntegrationRow[],
 	operations: readonly McpCatalogOperation[] = [],
 	memories?: RowMemories,
+	options?: {
+		/** Session-route fallbacks cannot run `plugins.install`; downgrade install to Settings. */
+		catalogAvailable?: boolean;
+	},
 ): McpPluginLoginResolution {
 	const plugin = plugins.find(
 		(candidate) => candidate?.id === id && candidate?.kind === "mcp",
@@ -158,6 +162,7 @@ export function resolveMcpPluginLogin(
 			return mcpFallback(id, plugin);
 		}
 		if (!canInstallPlugin(plugin)) return mcpFallback(id, plugin);
+		const canCatalogInstall = options?.catalogAvailable !== false;
 		return {
 			kind: "mcp_plugin",
 			id,
@@ -166,7 +171,9 @@ export function resolveMcpPluginLogin(
 			status: "disconnected",
 			fallback: false,
 			identity: pluginIdentity(plugin),
-			action: { kind: "install", serverName: null },
+			action: canCatalogInstall
+				? { kind: "install", serverName: null }
+				: { kind: "settings", serverName: null },
 			grouped: false,
 		};
 	}

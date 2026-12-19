@@ -73,14 +73,22 @@ globalThis.__providerAuthCalls = 0;
 
 const require = createRequire(import.meta.url);
 const { createRoot } = require("react-dom/client");
+const { QueryClient, QueryClientProvider } = require("@tanstack/react-query");
 const { outputFiles } = await build({
 	stdin: {
 		contents: `
 			export { InlineUiHost } from "./src/renderer/src/features/chat/canonical/inline-ui-host";
 			export { InlineUiProvider } from "./src/renderer/src/features/chat/canonical/inline-ui-context";
 			export { InlineProviderLoginHostProvider } from "./src/renderer/src/features/chat/canonical/inline-provider-login-host-context";
+			export { InlineProviderLoginHost } from "./src/renderer/src/features/chat/canonical/inline-provider-login-host";
+			export { InlineProviderLoginPlaceholder } from "./src/renderer/src/features/chat/canonical/inline-provider-login-placeholder";
 			export { IntegrationSignInDialog } from "./src/renderer/src/features/settings/components/integrations/integration-sign-in-dialog";
 			export { InlineProviderLoginSettingsFallback } from "./src/renderer/src/features/chat/canonical/inline-provider-login-settings-fallback";
+			export { useSettingsDialogStore } from "./src/renderer/src/features/settings/settings-dialog-store";
+			export { ProviderDetail } from "./src/renderer/src/features/providers/provider-detail";
+			export { resolveModelProviderLogin } from "./src/renderer/src/features/chat/canonical/inline-provider-login-census";
+			export { resetSignInSessions } from "./src/renderer/src/features/providers/sign-in-sessions";
+			export { resetSignInRegistry } from "./src/renderer/src/features/providers/sign-in-flow";
 			export { t } from "./src/i18n/messages";
 		`,
 		resolveDir: process.cwd(),
@@ -207,12 +215,20 @@ test("a lazily loaded host suspends locally, then renders without any auth call"
 		host.querySelector("[data-sibling]"),
 		"loading the host never replaces the surrounding transcript",
 	);
+	const placeholder = host.querySelector("[data-provider-login-placeholder]");
+	assert.ok(
+		placeholder,
+		"D3: Suspense renders the fixed-height placeholder frame instead of null",
+	);
+	assert.equal(placeholder.getAttribute("aria-busy"), "true");
+	assert.ok(placeholder.className.includes("min-h-[96px]"));
 	assert.equal(host.querySelector("[data-provider-adapter]"), null);
 	assert.equal(host.querySelector("[data-provider-login-fallback]"), null);
 	await act(async () => {
 		release();
 		await gate;
 	});
+	assert.equal(host.querySelector("[data-provider-login-placeholder]"), null);
 	assert.ok(host.querySelector("[data-provider-adapter]"));
 	assert.equal(globalThis.__providerAuthCalls, 0);
 	await act(async () => root.unmount());
@@ -260,7 +276,7 @@ test("a host that fails to load or render degrades to the Settings destination",
 	assert.equal(globalThis.__providerAuthCalls, 0);
 });
 
-test("unknown targets render only localized non-auth Settings fallbacks", () => {
+test("unknown targets render only localized non-auth Settings fallbacks with descendant container query and landmarks (D1/m1/D8)", async () => {
 	for (const [kind, labelKey, descriptionKey] of [
 		[
 			"model_provider",
@@ -273,14 +289,54 @@ test("unknown targets render only localized non-auth Settings fallbacks", () => 
 			"ui.plugins.intro",
 		],
 	]) {
-		const markup = renderToStaticMarkup(
-			h(m.InlineProviderLoginSettingsFallback, { kind }),
-		);
-		assert.ok(markup.includes(`data-provider-login-fallback="${kind}"`));
-		assert.ok(markup.includes(m.t(labelKey)));
-		assert.ok(markup.includes(m.t(descriptionKey)));
-		assert.ok(markup.includes(m.t("ui.chat.voice.open_settings")));
-		assert.equal(markup.includes("Synthetic provider"), false);
+		const host = document.createElement("div");
+		document.body.append(host);
+		const root = createRoot(host);
+		try {
+			await act(async () => {
+				root.render(h(m.InlineProviderLoginSettingsFallback, { kind }));
+			});
+			const section = host.querySelector(
+				`section[data-provider-login-fallback="${kind}"]`,
+			);
+			assert.ok(section);
+			assert.equal(
+				section.getAttribute("data-lo-inline-ui"),
+				"provider-login",
+				"D8: fallback carries the inline-ui marker",
+			);
+			assert.ok(section.className.includes("@container/providerlogin"));
+			assert.equal(
+				section.className.includes("@min-[400px]/providerlogin:flex-row"),
+				false,
+				"D1: container query variant must not sit on the container itself",
+			);
+			assert.ok(
+				section.firstElementChild.className.includes(
+					"@min-[400px]/providerlogin:flex-row",
+				),
+				"D1: responsive row switch sits on the inner descendant wrapper",
+			);
+			const heading = section.querySelector("h3");
+			const description = section.querySelector("p");
+			assert.ok(heading.id);
+			assert.ok(description.id);
+			assert.equal(section.getAttribute("aria-labelledby"), heading.id);
+			assert.equal(section.getAttribute("aria-describedby"), description.id);
+			const actionCell = section.querySelector("[data-provider-login-action]");
+			assert.ok(actionCell);
+			assert.ok(actionCell.className.includes("self-start"));
+			assert.ok(actionCell.className.includes("ps-11"));
+			assert.ok(section.textContent.includes(m.t(labelKey)));
+			assert.ok(section.textContent.includes(m.t(descriptionKey)));
+			assert.ok(
+				section.textContent.includes(m.t("ui.chat.voice.open_settings")),
+			);
+			assert.equal(section.textContent.includes("Synthetic provider"), false);
+		} finally {
+			await act(async () => root.unmount());
+			host.remove();
+		}
 	}
 	assert.equal(globalThis.__providerAuthCalls, 0);
 });
@@ -360,4 +416,729 @@ test("reauth intent opens confirmation with zero grant calls until Replace is pr
 	assert.equal(starts, 1);
 	await act(async () => remounted.root.unmount());
 	remounted.host.remove();
+});
+
+const ok = (result) => ({ status: 200, body: { result } });
+const waitFor = async (predicate, label, timeoutMs = 4000) => {
+	const deadline = Date.now() + timeoutMs;
+	while (Date.now() < deadline) {
+		const found = predicate();
+		if (found) return found;
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 15));
+		});
+	}
+	throw new Error(`Timed out waiting for ${label}`);
+};
+
+const syntheticProvider = (overrides = {}) => ({
+	id: "synthetic-provider",
+	storage_id: "synthetic-storage",
+	name: "Synthetic (Browser)",
+	brand: "Synthetic",
+	state: "needs_login",
+	local: false,
+	credential_optional: false,
+	has_credential: false,
+	configured: false,
+	auth_methods: [
+		{
+			id: "synthetic-auth-id",
+			method_id: "synthetic-browser",
+			kind: "browser",
+			label: "Browser",
+			requires_secret_input: false,
+			paste_fallback: false,
+		},
+	],
+	...overrides,
+});
+
+const syntheticPlugin = (overrides = {}) => ({
+	id: "notion",
+	name: "Notion",
+	kind: "mcp",
+	description: "Synthetic plugin",
+	installed: true,
+	enabled: true,
+	server_name: "notion-main",
+	setup_action: "oauth",
+	docs_url: null,
+	...overrides,
+});
+
+const syntheticIntegration = (overrides = {}) => ({
+	id: "notion-main",
+	name: "notion-main",
+	scope: "global",
+	project_cwd: null,
+	source: {
+		kind: "local-operator",
+		path: "/synthetic/mcp.json",
+		editable: true,
+		owned_scope: "global",
+	},
+	transport: "remote_url",
+	endpoint: {
+		command: null,
+		url: "https://mcp.notion.com/mcp",
+		endpoint_redacted: false,
+	},
+	status: "needs_sign_in",
+	status_reason: null,
+	status_observed_at: null,
+	status_basis: "stored",
+	auth: { kind: "oauth", signed_in: false, secret_refs: [] },
+	tool_count: null,
+	tool_count_basis: null,
+	actions: ["test", "sign_in", "remove"],
+	credential_state: "needs_operator_login",
+	credential_reason: "",
+	...overrides,
+});
+
+test("D3/D4/M1/m3: ModelProviderLoginAdapter reserves placeholder, runs browser sign-in directly in chat with method.id, retries after failure, and re-auths stale after prior success", async () => {
+	m.resetSignInSessions();
+	m.resetSignInRegistry();
+	m.useSettingsDialogStore.setState({
+		open: false,
+		panel: "models",
+		request: null,
+	});
+
+	const started = [];
+	const providersGate = Promise.withResolvers();
+	let currentProviders = [syntheticProvider()];
+	let attempt = 0;
+	let opStates = [];
+
+	dom.window.api = {
+		desktop: {
+			request: async (request) => {
+				switch (request.op) {
+					case "capabilities":
+						return ok({
+							desktop_contract: 1,
+							desktop_available: true,
+							desktop_auth: "bearer",
+							features: { auth: 1, config: 1, tunnel: 1 },
+						});
+					case "accounts.list":
+						return ok({
+							accounts: [],
+							radient_login: { state: "ok", credential_id: 1 },
+						});
+					case "providers.list":
+						await providersGate.promise;
+						return ok({ providers: currentProviders });
+					case "config.get":
+						return ok({
+							version: 1,
+							metadata: {},
+							values: { hosting: "openai", model: "gpt-5" },
+						});
+					case "auth.start": {
+						started.push(request.provider);
+						attempt += 1;
+						const nextState = opStates.shift() ?? "succeeded";
+						return ok({
+							id: `op-${attempt}`,
+							provider: request.provider,
+							state: nextState,
+							message:
+								nextState === "failed"
+									? "Provider refused."
+									: "Sign-in complete.",
+							auth_url:
+								nextState === "waiting"
+									? "https://synthetic.example.test/oauth"
+									: null,
+							instructions: null,
+							input_required: false,
+							prompt_id: null,
+							expires_in: 300,
+						});
+					}
+					case "auth.status": {
+						const nextState = opStates.shift() ?? "succeeded";
+						return ok({
+							id: request.id,
+							provider: "synthetic-auth-id",
+							state: nextState,
+							message:
+								nextState === "failed"
+									? "Provider refused."
+									: "Sign-in complete.",
+							auth_url: "https://synthetic.example.test/oauth",
+							instructions: null,
+							input_required: false,
+							prompt_id: null,
+							expires_in: 300,
+						});
+					}
+					case "auth.cancel":
+						return ok({ id: request.id, state: "cancelled" });
+					default:
+						return ok(null);
+				}
+			},
+			openAuthorization: async () => ({ opened: true }),
+		},
+	};
+
+	const client = new QueryClient({
+		defaultOptions: {
+			queries: { retry: false, gcTime: 0 },
+			mutations: { gcTime: 0 },
+		},
+	});
+	const host = document.createElement("div");
+	document.body.append(host);
+	const root = createRoot(host);
+	try {
+		await act(async () => {
+			root.render(
+				h(
+					QueryClientProvider,
+					{ client },
+					h(
+						m.InlineUiProvider,
+						{ providerLoginEnabled: true },
+						h(m.InlineProviderLoginHost, { value }),
+					),
+				),
+			);
+		});
+		// D3: pending census query renders placeholder instead of null.
+		assert.ok(
+			host.querySelector('[data-provider-login-placeholder][aria-busy="true"]'),
+			"D3: pending providers.list shows placeholder frame",
+		);
+		assert.equal(started.length, 0);
+
+		providersGate.resolve();
+		const signInBtn = await waitFor(
+			() => host.querySelector("button"),
+			"model provider Sign in button",
+		);
+		assert.equal(started.length, 0, "render never starts auth");
+
+		// Attempt 1: fails -> settled state.
+		opStates = ["failed"];
+		await act(async () => {
+			signInBtn.click();
+		});
+		await waitFor(() => started.length === 1, "first auth.start");
+		assert.deepEqual(
+			started,
+			["synthetic-auth-id"],
+			"m3: auth.start receives method.id, not chooser method_id",
+		);
+		assert.equal(
+			m.useSettingsDialogStore.getState().open,
+			false,
+			"D4: browser sign-in executes directly in chat with zero Settings detour",
+		);
+
+		// Attempt 2 (M1): retry after failure from settled state -> succeeds -> Connected.
+		opStates = ["succeeded"];
+		const retryBtn = await waitFor(() => {
+			const btn = host.querySelector("button");
+			return btn && !btn.disabled ? btn : null;
+		}, "re-enabled Sign in button after failure");
+		currentProviders = [
+			syntheticProvider({ state: "logged_in", has_credential: true }),
+		];
+		await act(async () => {
+			retryBtn.click();
+		});
+		await waitFor(
+			() =>
+				started.length === 2 &&
+				host
+					.querySelector('[data-lo-inline-ui="provider-login"]')
+					?.getAttribute("data-provider-login-status") === "connected",
+			"M1 retry succeeded and card flipped to Connected",
+		);
+		assert.equal(host.querySelector("button"), null);
+
+		// Attempt 3 (M1): provider becomes stale while session is still settled (succeeded).
+		currentProviders = [
+			syntheticProvider({
+				state: "needs_login",
+				has_credential: true,
+				sign_in_required: true,
+			}),
+		];
+		await act(async () => {
+			await client.invalidateQueries({
+				queryKey: ["desktop", "auth", "providers"],
+			});
+		});
+		const reauthBtn = await waitFor(
+			() => host.querySelector("button"),
+			"stale Sign in again button",
+		);
+		assert.equal(
+			reauthBtn.textContent,
+			m.t("ui.providers.provider_detail.sign_in_again"),
+		);
+		opStates = ["succeeded"];
+		await act(async () => {
+			reauthBtn.click();
+		});
+		await waitFor(
+			() => started.length === 3,
+			"M1 stale re-auth starts cleanly after prior succeeded login",
+		);
+		assert.equal(m.useSettingsDialogStore.getState().open, false);
+	} finally {
+		await act(async () => root.unmount());
+		host.remove();
+		await client.cancelQueries();
+		client.clear();
+		m.resetSignInSessions();
+		m.resetSignInRegistry();
+		dom.window.api = undefined;
+	}
+});
+
+test("M1/m3: ProviderDetail nonced autoStart retries from settled state using method.id and never replays on remount", async () => {
+	m.resetSignInSessions();
+	m.resetSignInRegistry();
+	const started = [];
+	dom.window.api = {
+		desktop: {
+			request: async (request) => {
+				switch (request.op) {
+					case "capabilities":
+						return ok({
+							desktop_contract: 1,
+							desktop_available: true,
+							desktop_auth: "bearer",
+							features: { auth: 1, config: 1, tunnel: 1 },
+						});
+					case "accounts.list":
+						return ok({
+							accounts: [],
+							radient_login: { state: "ok", credential_id: 1 },
+						});
+					case "config.get":
+						return ok({
+							version: 1,
+							metadata: {},
+							values: { hosting: "openai", model: "gpt-5" },
+						});
+					case "auth.start":
+						started.push(request.provider);
+						return ok({
+							id: `detail-op-${started.length}`,
+							provider: request.provider,
+							state: started.length === 1 ? "failed" : "succeeded",
+							message:
+								started.length === 1 ? "Sign-in failed." : "Sign-in complete.",
+							auth_url: null,
+							instructions: null,
+							input_required: false,
+							prompt_id: null,
+							expires_in: 300,
+						});
+					default:
+						return ok(null);
+				}
+			},
+			openAuthorization: async () => ({ opened: true }),
+		},
+	};
+	const client = new QueryClient({
+		defaultOptions: {
+			queries: { retry: false, gcTime: 0 },
+			mutations: { gcTime: 0 },
+		},
+	});
+	const row = syntheticProvider();
+	const res = m.resolveModelProviderLogin(
+		"synthetic-provider",
+		[row],
+		"working",
+	);
+	const host = document.createElement("div");
+	document.body.append(host);
+	const root = createRoot(host);
+	const renderDetail = (props) =>
+		act(async () => {
+			root.render(
+				h(
+					QueryClientProvider,
+					{ client },
+					h(m.ProviderDetail, { provider: row, ...props }),
+				),
+			);
+		});
+	try {
+		// Nonce 101 fails -> session settles.
+		await renderDetail({
+			key: "m1",
+			autoStart: true,
+			autoStartMethodId: res.action.methodId,
+			autoStartIdentity: res.identity,
+			autoStartNonce: 101,
+		});
+		await waitFor(() => started.length === 1, "first nonced autoStart");
+		assert.deepEqual(started, ["synthetic-auth-id"]);
+
+		// Remount with SAME nonce 101 must NOT replay.
+		await renderDetail({
+			key: "m2",
+			autoStart: true,
+			autoStartMethodId: res.action.methodId,
+			autoStartIdentity: res.identity,
+			autoStartNonce: 101,
+		});
+		assert.equal(started.length, 1, "same nonce never replays on remount");
+
+		// New deliberate nonce 102 retries cleanly from `settled` state!
+		await renderDetail({
+			key: "m3",
+			autoStart: true,
+			autoStartMethodId: res.action.methodId,
+			autoStartIdentity: res.identity,
+			autoStartNonce: 102,
+		});
+		await waitFor(() => started.length === 2, "M1 second nonced retry");
+		assert.deepEqual(started, ["synthetic-auth-id", "synthetic-auth-id"]);
+	} finally {
+		await act(async () => root.unmount());
+		host.remove();
+		await client.cancelQueries();
+		client.clear();
+		m.resetSignInSessions();
+		m.resetSignInRegistry();
+		dom.window.api = undefined;
+	}
+});
+
+test("D3/D4/M2/m4/D9: McpPluginLoginAdapter installs & logs in directly in chat, keeps dialogs alive across connecting, confirms reauth with zero nested Settings modal, and guards status/route", async () => {
+	m.useSettingsDialogStore.setState({
+		open: false,
+		panel: "integrations",
+		request: null,
+	});
+	const installs = [];
+	const controls = [];
+	const catalogGate = Promise.withResolvers();
+	let plugins = [syntheticPlugin({ installed: false, server_name: null })];
+	let catalogDoc = { cwd: null, servers: [], operations: [] };
+
+	dom.window.api = {
+		desktop: {
+			request: async (request) => {
+				switch (request.op) {
+					case "capabilities":
+						return ok({
+							desktop_contract: 1,
+							desktop_available: true,
+							desktop_auth: "bearer",
+							features: { plugins: 1, mcp_catalog: 1 },
+						});
+					case "plugins.list":
+						await catalogGate.promise;
+						return ok({ data: { items: plugins } });
+					case "plugins.install":
+						installs.push(request.id);
+						plugins = [syntheticPlugin()];
+						catalogDoc = {
+							cwd: null,
+							servers: [syntheticIntegration()],
+							operations: [],
+						};
+						return ok({ data: { items: plugins } });
+					case "mcp.catalog":
+						await catalogGate.promise;
+						return ok({ data: catalogDoc });
+					case "mcp.catalog.control": {
+						controls.push(request.control);
+						const opId = `mcp-op-${controls.length}`;
+						const action = request.control.action;
+						if (action === "login" || action === "reauth") {
+							const op = {
+								id: opId,
+								name: request.control.name,
+								action,
+								status: "running",
+								browser_opened: false,
+								authorization_url: "https://mcp.notion.com/oauth/start",
+								created_at: controls.length,
+								credential_removed: false,
+							};
+							// Immediately transition row to `connecting` and strip login/reauth
+							// from actions — reproducing M2!
+							catalogDoc = {
+								cwd: null,
+								servers: [
+									syntheticIntegration({
+										status: "connecting",
+										actions: ["test", "remove"],
+										auth: {
+											kind: "oauth",
+											signed_in: action === "reauth",
+											secret_refs: [],
+										},
+										credential_state:
+											action === "reauth" ? "expired" : "needs_operator_login",
+									}),
+								],
+								operations: [op],
+							};
+							return ok({ data: { ...catalogDoc, operation: op } });
+						}
+						return ok({ data: catalogDoc });
+					}
+					default:
+						return ok(null);
+				}
+			},
+		},
+	};
+
+	const findDocButton = (label) =>
+		[...document.querySelectorAll("button")].find(
+			(candidate) => candidate.textContent === label,
+		);
+	const mcpValue = {
+		type: "provider-login",
+		target: { kind: "mcp_plugin", id: "notion" },
+	};
+	const client = new QueryClient({
+		defaultOptions: {
+			queries: { retry: false, gcTime: 0 },
+			mutations: { gcTime: 0 },
+		},
+	});
+	const host = document.createElement("div");
+	document.body.append(host);
+	const root = createRoot(host);
+	try {
+		await act(async () => {
+			root.render(
+				h(
+					QueryClientProvider,
+					{ client },
+					h(
+						m.InlineUiProvider,
+						{ providerLoginEnabled: true },
+						h(m.InlineProviderLoginHost, { value: mcpValue }),
+					),
+				),
+			);
+		});
+		// D3: pending catalog/plugin queries render placeholder.
+		assert.ok(
+			host.querySelector('[data-provider-login-placeholder][aria-busy="true"]'),
+			"D3: pending MCP queries show placeholder frame",
+		);
+		catalogGate.resolve();
+
+		// D9 + D4: uninstalled plugin shows "Not connected" + "Install & sign in",
+		// installs in place with zero Settings modal, then starts login directly!
+		const installBtn = await waitFor(
+			() => findDocButton(m.t("ui.plugins.install_and_sign_in")),
+			"Install & sign in button",
+		);
+		assert.equal(
+			host.querySelector("output")?.textContent,
+			m.t("ui.settings.integrations.integration_model.not_connected"),
+			"D9: uninstalled plugin displays Not connected",
+		);
+		await act(async () => {
+			installBtn.click();
+		});
+		await waitFor(
+			() => installs.length === 1 && controls.length === 1,
+			"direct install followed by direct login",
+		);
+		assert.equal(controls[0].action, "login");
+		assert.equal(
+			m.useSettingsDialogStore.getState().open,
+			false,
+			"D4: install + login stays directly in chat without opening Settings",
+		);
+		// M2: browser_opened === false opened the single-layer fallback dialog AND
+		// survived row.status -> "connecting"!
+		await waitFor(
+			() =>
+				document.body.textContent.includes(
+					"https://mcp.notion.com/oauth/start",
+				),
+			"M2: fallback sign-in dialog survives row.status -> connecting",
+		);
+
+		// Complete login -> dialog auto-closes and card turns Connected!
+		catalogDoc = {
+			cwd: null,
+			servers: [
+				syntheticIntegration({
+					status: "connected",
+					status_basis: "probe",
+					auth: { kind: "oauth", signed_in: true, secret_refs: [] },
+					actions: ["test", "reauth", "sign_out", "remove"],
+					credential_state: "synced",
+				}),
+			],
+			operations: [
+				{
+					id: "mcp-op-1",
+					name: "notion-main",
+					action: "login",
+					status: "complete",
+					created_at: 1,
+					credential_removed: false,
+				},
+			],
+		};
+		await act(async () => {
+			await client.invalidateQueries({
+				queryKey: ["desktop", "mcp-catalog"],
+			});
+		});
+		await waitFor(
+			() =>
+				!document.body.textContent.includes(
+					"https://mcp.notion.com/oauth/start",
+				) &&
+				host
+					.querySelector('[data-lo-inline-ui="provider-login"]')
+					?.getAttribute("data-provider-login-status") === "connected",
+			"auto-closed dialog and Connected card",
+		);
+
+		// m4: installed disconnected row with status="not_started" ("Ready") OR
+		// status="connected" (tone="success") must show "Needs sign-in", never "Ready"/"Connected".
+		for (const misleadingStatus of ["not_started", "connected"]) {
+			catalogDoc = {
+				cwd: null,
+				servers: [
+					syntheticIntegration({
+						status: misleadingStatus,
+						status_basis: misleadingStatus === "connected" ? "probe" : "stored",
+						auth: { kind: "oauth", signed_in: false, secret_refs: [] },
+						actions: ["test", "sign_in", "remove"],
+						credential_state: "needs_operator_login",
+					}),
+				],
+				operations: [],
+			};
+			await act(async () => {
+				await client.invalidateQueries({
+					queryKey: ["desktop", "mcp-catalog"],
+				});
+			});
+			await waitFor(
+				() =>
+					host.querySelector("output")?.textContent ===
+					m.t("ui.settings.integrations.integration_model.needs_sign_in"),
+				`m4: disconnected row with status=${misleadingStatus} shows Needs sign-in`,
+			);
+		}
+
+		// D4 + M2 (stale reauth): opens single-layer confirm_reauth dialog directly
+		// over chat (zero Settings modal!), zero control calls before Replace grant,
+		// and survives status -> connecting after Replace grant!
+		catalogDoc = {
+			cwd: null,
+			servers: [
+				syntheticIntegration({
+					status: "connected",
+					status_basis: "probe",
+					auth: { kind: "oauth", signed_in: true, secret_refs: [] },
+					actions: ["test", "reauth", "sign_out", "remove"],
+					credential_state: "expired",
+				}),
+			],
+			operations: [],
+		};
+		await act(async () => {
+			await client.invalidateQueries({
+				queryKey: ["desktop", "mcp-catalog"],
+			});
+		});
+		const reauthBtn = await waitFor(
+			() =>
+				findDocButton(
+					m.t("ui.settings.integrations.integration_model.sign_in_again"),
+				),
+			"stale MCP Sign in again button",
+		);
+		await act(async () => {
+			reauthBtn.click();
+		});
+		const replaceBtn = await waitFor(
+			() => findDocButton(m.t("ui.chat.run_details.mcp_auth.replace_grant")),
+			"single-layer Replace grant confirmation button",
+		);
+		assert.equal(
+			m.useSettingsDialogStore.getState().open,
+			false,
+			"D4: zero nested Settings modal under reauth confirm dialog",
+		);
+		assert.equal(controls.length, 1, "zero control calls before Replace grant");
+
+		await act(async () => {
+			replaceBtn.click();
+		});
+		await waitFor(() => controls.length === 2, "reauth control after confirm");
+		assert.equal(controls[1].action, "reauth");
+		await waitFor(
+			() =>
+				document.body.textContent.includes(
+					"https://mcp.notion.com/oauth/start",
+				),
+			"M2: post-confirm reauth dialog survives row.status -> connecting",
+		);
+
+		// Complete reauth -> dialog auto-closes.
+		catalogDoc = {
+			cwd: null,
+			servers: [
+				syntheticIntegration({
+					status: "connected",
+					status_basis: "probe",
+					auth: { kind: "oauth", signed_in: true, secret_refs: [] },
+					actions: ["test", "reauth", "sign_out", "remove"],
+					credential_state: "synced",
+				}),
+			],
+			operations: [
+				{
+					id: "mcp-op-2",
+					name: "notion-main",
+					action: "reauth",
+					status: "complete",
+					created_at: 2,
+					credential_removed: false,
+				},
+			],
+		};
+		await act(async () => {
+			await client.invalidateQueries({
+				queryKey: ["desktop", "mcp-catalog"],
+			});
+		});
+		await waitFor(
+			() =>
+				!document.body.textContent.includes(
+					"https://mcp.notion.com/oauth/start",
+				) &&
+				host
+					.querySelector('[data-lo-inline-ui="provider-login"]')
+					?.getAttribute("data-provider-login-status") === "connected",
+			"auto-closed reauth dialog on completion",
+		);
+	} finally {
+		await act(async () => root.unmount());
+		host.remove();
+		await client.cancelQueries();
+		client.clear();
+		dom.window.api = undefined;
+	}
 });

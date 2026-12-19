@@ -118,6 +118,43 @@ export function usePluginItems({
 	return { list, queryKey, catalogCwd, cwdArg };
 }
 
+/** Share the curated shelf's install mutation between Settings and inline UI. */
+export function usePluginInstall({
+	enabled,
+	queryKey,
+	catalogCwd,
+	cwdArg,
+	onInstalled,
+}: {
+	enabled: boolean;
+	queryKey: readonly unknown[];
+	catalogCwd: string | null;
+	cwdArg: { cwd?: string };
+	onInstalled?: (items: DesktopPlugin[], id: string) => void;
+}) {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: (id: string) => {
+			if (!enabled) throw new Error("Plugins capability unavailable");
+			// The install is still global. Lending cwd asks the server to check for
+			// a project shadow as well as a collision in the home configuration.
+			return pluginItems({ op: "plugins.install", id, ...cwdArg });
+		},
+		onMutate: () => queryClient.cancelQueries({ queryKey, exact: true }),
+		onSuccess: async (items, id) => {
+			queryClient.setQueryData(queryKey, items);
+			// A global install can affect both lenses and the composer MCP picker.
+			void queryClient.invalidateQueries({
+				queryKey: pluginsQueryKey,
+				predicate: (query) =>
+					query.queryKey.at(pluginsQueryKey.length) !== catalogCwd,
+			});
+			await queryClient.invalidateQueries({ queryKey: mcpCatalogKeys.all });
+			onInstalled?.(items, id);
+		},
+	});
+}
+
 export function usePluginDirectory({
 	servers,
 	keepStandalone,
@@ -134,7 +171,6 @@ export function usePluginDirectory({
 	setupController: ProviderSetupController;
 }) {
 	useI18nLocale();
-	const queryClient = useQueryClient();
 	const navigate = useNavigate();
 	const capabilities = useDesktopCapabilities();
 	const enabled = desktopFeatureEnabled(capabilities.data, "plugins");
@@ -159,24 +195,13 @@ export function usePluginDirectory({
 	const installTrigger = useRef<HTMLButtonElement | null>(null);
 	const grid = useRef<HTMLUListElement | null>(null);
 	const [installFocus, setInstallFocus] = useState<InstallFocus | null>(null);
-	const install = useMutation({
-		mutationFn: (id: string) => {
-			if (!enabled) throw new Error("Plugins capability unavailable");
-			// The install is still global. Lending cwd asks the server to check for
-			// a project shadow as well as a collision in the home configuration.
-			return pluginItems({ op: "plugins.install", id, ...cwdArg });
-		},
-		onMutate: () => queryClient.cancelQueries({ queryKey, exact: true }),
-		onSuccess: async (items, id) => {
+	const install = usePluginInstall({
+		enabled,
+		queryKey,
+		catalogCwd,
+		cwdArg,
+		onInstalled: (items, id) => {
 			const restoreFocus = document.activeElement === installTrigger.current;
-			queryClient.setQueryData(queryKey, items);
-			// A global install can affect both lenses and the composer MCP picker.
-			void queryClient.invalidateQueries({
-				queryKey: pluginsQueryKey,
-				predicate: (query) =>
-					query.queryKey.at(pluginsQueryKey.length) !== catalogCwd,
-			});
-			await queryClient.invalidateQueries({ queryKey: mcpCatalogKeys.all });
 			const installed = items.find((item) => item.id === id && item.installed);
 			if (restoreFocus && installed) {
 				setInstallFocus({

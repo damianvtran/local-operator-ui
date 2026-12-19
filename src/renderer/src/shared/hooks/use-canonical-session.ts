@@ -3043,6 +3043,8 @@ export function useCanonicalSessionStream(
 		 */
 		openFrame?: boolean;
 		inlineUi?: boolean;
+		/** Dependent provider-login read opt-in; defaults false for read-only panes (m2). */
+		inlineUiProviderLogin?: boolean;
 		journalOrder?: boolean;
 		/**
 		 * THE COMPLETE PEER-SOURCE CAPABILITY (`features.peer_journal_source`),
@@ -3077,6 +3079,8 @@ export function useCanonicalSessionStream(
 	const sideConversation = options.sideConversation === true;
 	const openFrame = options.openFrame === true;
 	const inlineUi = options.inlineUi === true;
+	const inlineUiProviderLogin =
+		inlineUi && options.inlineUiProviderLogin === true;
 	const journalOrder = options.journalOrder === true;
 	const journalOrderRef = useRef(journalOrder);
 	journalOrderRef.current = journalOrder;
@@ -3084,6 +3088,8 @@ export function useCanonicalSessionStream(
 	openFrameRef.current = openFrame;
 	const inlineUiRef = useRef(inlineUi);
 	inlineUiRef.current = inlineUi;
+	const inlineUiProviderLoginRef = useRef(inlineUiProviderLogin);
+	inlineUiProviderLoginRef.current = inlineUiProviderLogin;
 	const condensedHistory = options.condensedHistory === true;
 	const condensedHistoryRef = useRef(condensedHistory);
 	condensedHistoryRef.current = condensedHistory;
@@ -4578,6 +4584,7 @@ export function useCanonicalSessionStream(
 						{
 							op: "sessions.history",
 							inlineUi: true,
+							inlineUiProviderLogin: inlineUiProviderLoginRef.current,
 							sessionId,
 							...(beforeId ? { beforeId } : {}),
 							// Never past the walk's own bound: the route clamps at 500 anyway,
@@ -7189,6 +7196,7 @@ export function useCanonicalSessionStream(
 					...(deltaResume ? { deltaResume: true } : {}),
 					openFrame: openFrameRef.current,
 					inlineUi,
+					inlineUiProviderLogin,
 					...condensedArgs,
 					...(journalOrderRef.current
 						? {
@@ -7951,6 +7959,7 @@ export function useCanonicalSessionStream(
 		// An initial legacy-shaped subscription cannot acquire overlays simply
 		// because the capability poll finished; reopen with the fresh declaration.
 		inlineUi,
+		inlineUiProviderLogin,
 		sideConversation,
 		journalOrder,
 		peerDeclarable,
@@ -8925,7 +8934,12 @@ export function useCanonicalSessionStream(
 					const page = await desktopResult<DesktopHistoryPage>(
 						{
 							op: "sessions.history",
-							...(kind === "payload" ? { inlineUi: true } : {}),
+							...(kind === "payload"
+								? {
+										inlineUi: true,
+										inlineUiProviderLogin: inlineUiProviderLoginRef.current,
+									}
+								: {}),
 							sessionId: requested,
 							limit: 100,
 							journalOrder: true,
@@ -8948,6 +8962,7 @@ export function useCanonicalSessionStream(
 					{
 						op: "sessions.get",
 						inlineUi: true,
+						inlineUiProviderLogin: inlineUiProviderLoginRef.current,
 						sessionId: requested,
 						journalOrder: true,
 						orderIds,
@@ -9088,6 +9103,7 @@ export function useCanonicalSessionStream(
 						{
 							op: "sessions.history",
 							inlineUi: true,
+							inlineUiProviderLogin: inlineUiProviderLoginRef.current,
 							sessionId: requested,
 							beforeId,
 							limit: condensedArgs.condensed ? 12 : 100,
@@ -9284,6 +9300,7 @@ export function useCanonicalSessionStream(
 					{
 						op: "sessions.history",
 						inlineUi: true,
+						inlineUiProviderLogin: inlineUiProviderLoginRef.current,
 						sessionId: requested,
 						limit: condensedArgs.condensed ? 12 : 100,
 						openFrame: projected,
@@ -9596,6 +9613,7 @@ export function useCanonicalSessionStream(
 							toId: spanEndId,
 							...(afterId ? { afterId } : {}),
 							inlineUi: inlineUiRef.current,
+							inlineUiProviderLogin: inlineUiProviderLoginRef.current,
 							journalOrder: journalOrderRef.current,
 						},
 						{ signal: getSessionSignal() },
@@ -9647,6 +9665,7 @@ export function useCanonicalSessionStream(
 					{
 						op: "sessions.history",
 						inlineUi: inlineUiRef.current,
+						inlineUiProviderLogin: inlineUiProviderLoginRef.current,
 						sessionId: requested,
 						aroundId,
 						limit: 12,
@@ -9843,6 +9862,7 @@ export function useCanonicalSessionStream(
 							{
 								op: "sessions.history",
 								inlineUi: inlineUiRef.current,
+								inlineUiProviderLogin: inlineUiProviderLoginRef.current,
 								sessionId: requested,
 								aroundId,
 								limit: 12,
@@ -9993,6 +10013,7 @@ export function useCanonicalSessionStream(
 			{
 				op: "sessions.history",
 				inlineUi: inlineUiRef.current,
+				inlineUiProviderLogin: inlineUiProviderLoginRef.current,
 				sessionId: requested,
 				limit: loadedRuns,
 				openFrame: openFrameRef.current,

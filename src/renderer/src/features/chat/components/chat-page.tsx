@@ -623,6 +623,7 @@ function SessionPanel({
 			displayMode: parseTranscriptDisplayMode(transcriptDisplayMode),
 			hideCrossSession: crossSessionVisibility !== "visible",
 			inlineUi,
+			inlineUiProviderLogin: providerLoginEnabled,
 			journalOrder: desktopFeatureEnabled(
 				panelCapabilities.data,
 				"journal_order",

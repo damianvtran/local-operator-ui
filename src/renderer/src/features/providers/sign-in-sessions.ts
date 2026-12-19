@@ -176,7 +176,10 @@ export function attachSignInSession(
 			 * idle view before the shutter). `start()` and `reset()` are what clear.
 			 */
 			session.listeners.delete(listener);
-			session.flow.pause();
+			// Pause polling only once the last mounted observer detaches: an inline
+			// chat card and an over-chat detail dialog can observe one session
+			// simultaneously, and closing the dialog must not freeze the card's poll.
+			if (session.listeners.size === 0) session.flow.pause();
 		},
 	};
 }
