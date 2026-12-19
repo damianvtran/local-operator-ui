@@ -167,3 +167,30 @@ export function sidebarRowDensityClass(
 ): string {
 	return density === "compact" ? "min-h-7" : "";
 }
+
+/** What a destination's waiting count draws: the numbered pill, a bare dot, or nothing. */
+export type SidebarBadgeMark = "count" | "dot" | null;
+
+/**
+ * WHAT A DESTINATION'S COUNT DRAWS UNDER A BADGE STYLE.
+ *
+ * THE RULE THAT THE `off` STYLE CANNOT BREAK: something waiting on the user's own
+ * decision never disappears from the sidebar. `needsYou` is the caller's answer to
+ * "does any part of this count wait on the user to act" (an approval, a missed
+ * message from the chief of staff, an agent proposal, a Team Bridge request or
+ * invitation, a notification ask that is still waiting), as against a figure that
+ * only informs (an unread update, an unread message). `off` hides the second kind
+ * and keeps a dot for the first; `dot` shows a dot for both; `count` is today.
+ *
+ * Zero draws nothing in every style, as `AttentionBadge` has always done.
+ */
+export function sidebarBadgeMark(
+	style: SidebarBadgeStyle,
+	count: number,
+	needsYou: boolean,
+): SidebarBadgeMark {
+	if (!(count > 0)) return null;
+	if (style === "dot") return "dot";
+	if (style === "off") return needsYou ? "dot" : null;
+	return "count";
+}

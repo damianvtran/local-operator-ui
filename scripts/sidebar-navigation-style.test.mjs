@@ -1,0 +1,677 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { unlink, writeFile } from "node:fs/promises";
+import { after, test } from "node:test";
+import { build } from "esbuild";
+import { JSDOM } from "jsdom";
+import React, { act } from "react";
+
+/*
+ * THE EXPANDED SIDEBAR NAVIGATION'S TWO APPEARANCE SETTINGS, mounted on the REAL
+ * `SidebarNavigation` (nothing stubbed; the rail's reads are answered through the
+ * query cache the way a connected backend would, the recipe
+ * `chat-sidebar-today-identity.test.mjs` uses):
+ *
+ *   - Badge style (`count` / `dot` / `off`): what a destination's count draws, and
+ *     the rule that something waiting on the user never disappears;
+ *   - Navigation style (`list` / `icons`): the destinations as one row of icon
+ *     buttons.
+ *
+ * DEFAULTS DRAW TODAY'S MARKUP: every case that holds the defaults compares the
+ * whole mount with `chat-sidebar-today.golden.json`, which this file never
+ * records. The collapsed strip is compared with its own golden under every
+ * non-default value: the strip ignores both settings.
+ *
+ * The harness (jsdom, the Mac platform pin, the frozen clock) is the identity
+ * test's, so the bytes compared are the bytes it records.
+ */
+
+// React DOM feature-detects at import time, so the document exists first.
+const DOM = new JSDOM("<!doctype html><html><body></body></html>", {
+	url: "http://localhost/chats",
+});
+/*
+ * jsdom's own constructors are FORCED onto the global - Node 26 defines `Event`
+ * and `CustomEvent` itself, and a React tree whose events are built from Node's
+ * classes fails inside the commit phase with an error that reads like a
+ * component bug. The recipe is `typed-row-call-sites.test.mjs`'s, adopted by
+ * `mark-all-read-control.test.mjs` and reused here.
+ */
+const FORCE_FROM_JSDOM = [
+	"Event",
+	"CustomEvent",
+	"UIEvent",
+	"MouseEvent",
+	"PointerEvent",
+	"KeyboardEvent",
+	"FocusEvent",
+	"InputEvent",
+	"CompositionEvent",
+	"HTMLElement",
+	"Element",
+	"Node",
+	"DocumentFragment",
+	"Range",
+	"Selection",
+	"DOMRect",
+	"DOMRectReadOnly",
+	"getComputedStyle",
+	"requestAnimationFrame",
+	"cancelAnimationFrame",
+];
+for (const key of Object.getOwnPropertyNames(DOM.window)) {
+	if (key === "window" || key === "self" || key === "globalThis") continue;
+	if (key in globalThis && !FORCE_FROM_JSDOM.includes(key)) continue;
+	try {
+		globalThis[key] = DOM.window[key];
+	} catch {
+		// jsdom's own accessors refuse to be read out of scope.
+	}
+}
+globalThis.window = DOM.window;
+globalThis.document = DOM.window.document;
+/*
+ * THE PLATFORM THIS HARNESS PINS. The golden records the Mac spelling of every
+ * platform-dependent string (the row menu hint says "Shift+F10 (with Fn on most
+ * Mac keyboards)", the shortcut caps use the Mac glyphs), and the components
+ * read the platform from node's own global `navigator`, whose `platform` is the
+ * HOST's (`MacIntel` on macOS, `Linux x64` on a Linux runner). Without this pin
+ * the same bytes pass on a Mac and fail on CI at the first platform-dependent
+ * string. `defineProperty`, not assignment: node's `navigator` is an accessor
+ * with no setter. Set before any sidebar module is built or imported, and put
+ * back in `after()` below so a file sharing this process sees the host again.
+ */
+const HOST_NAVIGATOR = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+Object.defineProperty(globalThis, "navigator", {
+	value: {
+		platform: "MacIntel",
+		userAgent:
+			"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+		language: "en-US",
+		languages: ["en-US"],
+	},
+	configurable: true,
+	writable: true,
+});
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+/*
+ * THE FRAME LOOP THIS HARNESS OWNS, AND WHY IT QUEUES RATHER THAN RUNS.
+ *
+ * `toast.dismiss` does not remove a toast by itself: sonner's observer notifies
+ * its subscribers from a `requestAnimationFrame`, and jsdom without
+ * `pretendToBeVisual` has no frame at all - the globals promotion above assigns
+ * `undefined`, so an effect that retires a toast threw `ReferenceError:
+ * requestAnimationFrame is not defined` from inside a commit phase. The queue
+ * answers the dependency without pretending to be a browser, and it is never
+ * drained here: nothing in this file dismisses a toast, so no case races a real
+ * frame clock.
+ */
+const queuedFrames = [];
+globalThis.requestAnimationFrame = (callback) => {
+	queuedFrames.push(callback);
+	return queuedFrames.length;
+};
+globalThis.cancelAnimationFrame = () => {};
+// jsdom implements no layout, so no scrolling: the panel's own effects would
+// throw on the first render otherwise.
+DOM.window.Element.prototype.scrollIntoView = () => {};
+/*
+ * jsdom ships no `ResizeObserver`, and the sidebar needs one on every mount: it
+ * measures its own column to derive the split's capacity. A no-op is the honest
+ * stub here rather than a recording one - jsdom computes no layout, so a case
+ * that wanted the capacity would be asserting against zeroes it invented.
+ */
+globalThis.ResizeObserver = class {
+	observe() {}
+	unobserve() {}
+	disconnect() {}
+};
+/*
+ * `useMediaQuery` is a `useSyncExternalStore` over `window.matchMedia`, and
+ * jsdom implements none. Set on the jsdom window rather than on `globalThis`
+ * for the reason the hooks read it there.
+ */
+DOM.window.matchMedia = (query) => ({
+	media: query,
+	matches: false,
+	addEventListener: () => {},
+	removeEventListener: () => {},
+	dispatchEvent: () => false,
+});
+
+/**
+ * The store's persistence needs this, and the cases read it back: the point of
+ * the dismissal is that it PERSISTS, so one case asserts the envelope the
+ * shipped store writes rather than only the store's in-memory state.
+ */
+const values = new Map();
+globalThis.localStorage = {
+	getItem: (key) => values.get(key) ?? null,
+	setItem: (key, value) => values.set(key, value),
+	removeItem: (key) => values.delete(key),
+};
+
+process.env.TZ = "UTC";
+const NOW_MS = Date.UTC(2026, 11, 18, 17, 0, 0);
+Date.now = () => NOW_MS;
+const ago = (seconds) => NOW_MS / 1000 - seconds;
+
+const { createRoot } = await import("react-dom/client");
+
+async function loadNavigation() {
+	const result = await build({
+		stdin: {
+			contents: `
+				import { SidebarNavigation } from "./src/renderer/src/shared/components/navigation/sidebar-navigation";
+				import { ChatLayout } from "./src/renderer/src/shared/components/common/chat-layout";
+				import { useCanonicalSessionsStore } from "./src/renderer/src/shared/store/canonical-sessions-store";
+				import { useUiPreferencesStore } from "./src/renderer/src/shared/store/ui-preferences-store";
+				import { aidaStatusKey } from "./src/renderer/src/features/aida/use-aida-target";
+				import { desktopKeys } from "./src/renderer/src/shared/api/local-operator/desktop-hooks";
+				import { sidebarLayoutKeys } from "./src/renderer/src/shared/api/local-operator/sidebar-layout";
+				import { profileProposalKeys } from "./src/renderer/src/shared/api/local-operator/profile-proposal-hooks";
+				import { notificationKeys } from "./src/renderer/src/features/notifications/notifications-api";
+				import { DEFAULT_SIDEBAR_LAYOUT } from "./src/renderer/src/shared/components/navigation/sidebar-destinations";
+				import { DEFAULT_SIDEBAR_APPEARANCE } from "./src/renderer/src/features/chat/sidebar-appearance";
+				import { MemoryRouter } from "react-router-dom";
+				import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+				export { SidebarNavigation, ChatLayout, useCanonicalSessionsStore, useUiPreferencesStore, aidaStatusKey, desktopKeys, sidebarLayoutKeys, profileProposalKeys, notificationKeys, DEFAULT_SIDEBAR_LAYOUT, DEFAULT_SIDEBAR_APPEARANCE, MemoryRouter, QueryClient, QueryClientProvider };
+			`,
+			resolveDir: process.cwd(),
+		},
+		bundle: true,
+		format: "esm",
+		platform: "node",
+		write: false,
+		alias: {
+			"@shared": `${process.cwd()}/src/renderer/src/shared`,
+			"@features": `${process.cwd()}/src/renderer/src/features`,
+			"@assets": `${process.cwd()}/src/renderer/src/assets`,
+		},
+		mainFields: ["module", "main"],
+		conditions: ["import"],
+		external: ["react", "react/jsx-runtime", "react-dom"],
+		define: { "import.meta.env": "__viteEnv" },
+		banner: {
+			js: 'const __viteEnv = { VITE_LOCAL_OPERATOR_API_URL: "http://127.0.0.1:45998" };',
+		},
+		loader: { ".css": "empty", ".png": "empty" },
+		jsx: "automatic",
+	});
+	const path = new URL(
+		"._sidebar-navigation-style.bundle.mjs",
+		import.meta.url,
+	);
+	await writeFile(path, result.outputFiles[0].text);
+	after(() => unlink(path).catch(() => {}));
+	return import(path.href);
+}
+const nav = await loadNavigation();
+
+const NORMALISE = [[/(?:radix-)?(?::r[0-9a-z]+:|«r[0-9a-z]+»)/g, "ID"]];
+const normalise = (html) =>
+	NORMALISE.reduce((out, [pattern, to]) => out.replace(pattern, to), html);
+
+const golden = JSON.parse(
+	readFileSync(
+		new URL("./fixtures/chat-sidebar-today.golden.json", import.meta.url),
+		"utf8",
+	),
+);
+/* The five `nav|*` entries, in the order the identity test records them: default
+   More closed / open, the collapsed rail, Aida in More closed / open. */
+const NAV_GOLDEN = Object.keys(golden).filter((key) => key.startsWith("nav"));
+assert.equal(NAV_GOLDEN.length, 5);
+const NAV_MODES = [
+	{ collapsed: false, moreOpen: false },
+	{ collapsed: false, moreOpen: true },
+	{ collapsed: true, moreOpen: false },
+	{ collapsed: false, moreOpen: false, aidaInMore: true },
+	{ collapsed: false, moreOpen: true, aidaInMore: true },
+];
+
+const AIDA_ID = "f37a9d713040";
+const AIDA_ROW = {
+	session_id: AIDA_ID,
+	title: "Aida",
+	name: "Aida",
+	preview: "",
+	updated_at: ago(60),
+	mtime: ago(60),
+	pinned: true,
+	archived: false,
+	active: false,
+	live_state: "",
+	pending: null,
+	binding: { agent: "aida", team: null },
+	opened_by: null,
+	status: { code: "complete", label: "Unseen completion" },
+	attention: {
+		conversation_id: `session/${AIDA_ID}`,
+		completion_token: "[redacted]",
+		anchor_id: "629f859db46345348aadbe1cd2edb21a",
+		kind: "complete",
+		unseen: true,
+		revision: [1, 0],
+	},
+};
+const aidaInMoreLayout = () => ({
+	visible: nav.DEFAULT_SIDEBAR_LAYOUT.visible.filter((id) => id !== "aida"),
+	more: ["aida", ...nav.DEFAULT_SIDEBAR_LAYOUT.more],
+});
+
+/**
+ * Mount the shipped `SidebarNavigation`, hand the live container to `inspect`, and
+ * unmount. `extra` seeds the reads a backend would answer: the notifications
+ * count, pending agent proposals, a stored layout, the capabilities.
+ */
+async function withNavigation(
+	{
+		collapsed = false,
+		moreOpen = false,
+		appearance,
+		layout,
+		aida = true,
+		notifications,
+		proposals = 0,
+		route = "/",
+	},
+	inspect,
+) {
+	nav.useCanonicalSessionsStore.setState({ sessions: aida ? [AIDA_ROW] : [] });
+	nav.useUiPreferencesStore.setState({
+		isSidebarCollapsed: collapsed,
+		sidebarOverflowExpanded: moreOpen,
+		...(appearance === undefined ? {} : { sidebarAppearance: appearance }),
+	});
+	const client = new nav.QueryClient({
+		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+	});
+	client.setQueryData(nav.desktopKeys.capabilities, {
+		desktop_available: true,
+		features: {
+			aida: 1,
+			...(layout ? { sidebar_layout: 1 } : {}),
+			...(notifications ? { notifications: 1 } : {}),
+			...(proposals ? { profile_proposals: 1 } : {}),
+		},
+	});
+	if (layout) client.setQueryData(nav.sidebarLayoutKeys.layout, layout);
+	if (notifications) {
+		client.setQueryData(nav.notificationKeys.count, {
+			unread_count: 0,
+			waiting_unread_count: 0,
+			low_unread_count: 0,
+			...notifications,
+		});
+	}
+	if (proposals) {
+		client.setQueryData(nav.profileProposalKeys.list, {
+			proposals: Array.from({ length: proposals }, (_, index) => ({
+				id: `p${index}`,
+				kind: "agent",
+				name: `Agent ${index}`,
+				state: "pending",
+			})),
+			counts: {},
+		});
+	}
+	if (aida) {
+		client.setQueryData(nav.aidaStatusKey, {
+			enabled: true,
+			session_id: AIDA_ID,
+			paused: false,
+			greeted: false,
+			name: "Aida",
+		});
+	}
+	const container = document.createElement("div");
+	document.body.append(container);
+	const root = createRoot(container);
+	try {
+		await act(async () => {
+			root.render(
+				React.createElement(
+					nav.QueryClientProvider,
+					{ client },
+					React.createElement(
+						nav.MemoryRouter,
+						{ initialEntries: [route] },
+						React.createElement(nav.ChatLayout, {
+							sidebar: React.createElement(nav.SidebarNavigation),
+							content: null,
+						}),
+					),
+				),
+			);
+		});
+		await act(async () => {});
+		return await inspect(container, { root, act });
+	} finally {
+		await act(async () => root.unmount());
+		client.clear();
+		container.remove();
+	}
+}
+const htmlOf = (options) =>
+	withNavigation(options, (container) => normalise(container.innerHTML));
+
+const withDefaults = (patch = {}) => ({
+	...nav.DEFAULT_SIDEBAR_APPEARANCE,
+	...patch,
+});
+const modeOptions = (mode, appearance) => ({
+	collapsed: mode.collapsed,
+	moreOpen: mode.moreOpen,
+	layout: mode.aidaInMore ? aidaInMoreLayout() : undefined,
+	appearance,
+});
+
+/* ----------------------------------------------------------- the reading */
+
+/** The mark a destination row draws, as a comparable fact. */
+const markOf = (scope) => {
+	const badge = scope.querySelector("[data-attention-badge]");
+	if (badge) return `count:${badge.textContent}`;
+	if (scope.querySelector("[data-attention-dot]")) return "dot";
+	return null;
+};
+/** Every destination row as drawn, by id. */
+const rowsOf = (container) =>
+	Object.fromEntries(
+		[...container.querySelectorAll("[data-sidebar-row]")].map((row) => [
+			row.dataset.sidebarRow,
+			{
+				region: row.dataset.sidebarRegion,
+				mark: markOf(row),
+				name:
+					row
+						.querySelector("[data-tour-tag^='nav-item-']")
+						?.getAttribute("aria-label") ?? null,
+			},
+		]),
+	);
+const moreMark = (container) => {
+	const more = container.querySelector("[data-sidebar-more]");
+	return more ? markOf(more) : null;
+};
+
+/* ------------------------------------------------- today's markup, held */
+
+const GOLDEN = golden;
+const NAV_KEYS = NAV_GOLDEN;
+test("the navigation golden has the five entries this file reads", () => {
+	assert.equal(NAV_KEYS.length, NAV_MODES.length);
+});
+
+for (const [index, mode] of NAV_MODES.entries()) {
+	test(`defaults set EXPLICITLY draw today's navigation (golden ${index})`, async () => {
+		const html = await htmlOf(modeOptions(mode, withDefaults()));
+		assert.ok(
+			html === GOLDEN[NAV_KEYS[index]],
+			"markup differs from the golden",
+		);
+	});
+	test(`a store holding something unusable draws today's navigation (golden ${index})`, async () => {
+		const html = await htmlOf(
+			modeOptions(mode, {
+				...withDefaults(),
+				navStyle: "grid",
+				badgeStyle: 7,
+			}),
+		);
+		assert.ok(
+			html === GOLDEN[NAV_KEYS[index]],
+			"markup differs from the golden",
+		);
+	});
+}
+
+/*
+ * THE COLLAPSED STRIP IGNORES BOTH SETTINGS. Its golden entry (index 2) must pass
+ * under every non-default value, with a count waiting (Aida's), so a dot or an
+ * absent badge there would show.
+ */
+for (const patch of [
+	{ badgeStyle: "dot" },
+	{ badgeStyle: "off" },
+	{ navStyle: "icons" },
+	{ navStyle: "icons", badgeStyle: "off" },
+]) {
+	test(`the collapsed strip is unchanged under ${JSON.stringify(patch)}`, async () => {
+		const html = await htmlOf(modeOptions(NAV_MODES[2], withDefaults(patch)));
+		assert.ok(html === GOLDEN[NAV_KEYS[2]], "the strip moved with a setting");
+	});
+}
+
+/* ----------------------------------------------------------- badge style */
+
+const BADGES = ["count", "dot", "off"];
+
+test("count draws the numbered pill; dot a bare dot; off keeps a dot for Aida (needs you)", async () => {
+	const seen = {};
+	for (const badgeStyle of BADGES) {
+		seen[badgeStyle] = await withNavigation(
+			{ appearance: withDefaults({ badgeStyle }) },
+			(container) => ({
+				aida: rowsOf(container).aida,
+				badge: container.querySelector('[data-tour-tag="nav-aida-badge"]'),
+				badgeAttrs: container
+					.querySelector('[data-tour-tag="nav-aida-badge"]')
+					?.getAttributeNames(),
+				badgeText: container.querySelector('[data-tour-tag="nav-aida-badge"]')
+					?.textContent,
+			}),
+		);
+	}
+	assert.equal(seen.count.aida.mark, "count:1");
+	assert.equal(seen.count.badgeText, "1");
+	assert.equal(seen.dot.aida.mark, "dot");
+	assert.equal(seen.dot.badgeText, "");
+	assert.ok(
+		seen.dot.badgeAttrs.includes("aria-hidden"),
+		"the dot is decorative; the name carries the count",
+	);
+	// A missed message from the chief of staff needs the user: `off` keeps its dot.
+	assert.equal(seen.off.aida.mark, "dot");
+});
+
+test("the row's accessible name states the count whatever the style draws", async () => {
+	const names = [];
+	for (const badgeStyle of BADGES) {
+		names.push(
+			await withNavigation(
+				{ appearance: withDefaults({ badgeStyle }) },
+				(container) => rowsOf(container).aida.name,
+			),
+		);
+	}
+	assert.match(names[0], /1/, "the count form of the name");
+	assert.deepEqual(names, [names[0], names[0], names[0]]);
+});
+
+/*
+ * THE CLASSIFICATION, per attention kind (see `NavItem.needsYou`): with `off`,
+ * what informs hides and what waits on the user keeps a dot.
+ */
+test("off hides an informational notification count and keeps a dot for a waiting ask", async () => {
+	const off = withDefaults({ badgeStyle: "off" });
+	const informs = await withNavigation(
+		{ appearance: off, aida: false, notifications: { unread_count: 3 } },
+		(container) => rowsOf(container).notifications,
+	);
+	assert.equal(informs.mark, null, "unread updates only inform");
+	const asks = await withNavigation(
+		{
+			appearance: off,
+			aida: false,
+			notifications: { unread_count: 3, waiting_unread_count: 2 },
+		},
+		(container) => rowsOf(container).notifications,
+	);
+	assert.equal(asks.mark, "dot", "a waiting ask needs the user");
+	// The same two states under the other styles.
+	const count = await withNavigation(
+		{
+			appearance: withDefaults(),
+			aida: false,
+			notifications: { unread_count: 3 },
+		},
+		(container) => rowsOf(container).notifications,
+	);
+	assert.equal(count.mark, "count:3");
+	const dot = await withNavigation(
+		{
+			appearance: withDefaults({ badgeStyle: "dot" }),
+			aida: false,
+			notifications: { unread_count: 3 },
+		},
+		(container) => rowsOf(container).notifications,
+	);
+	assert.equal(dot.mark, "dot");
+});
+
+test("off keeps a dot for a pending agent proposal; zero draws nothing in every style", async () => {
+	for (const badgeStyle of BADGES) {
+		const waiting = await withNavigation(
+			{ appearance: withDefaults({ badgeStyle }), aida: false, proposals: 2 },
+			(container) => rowsOf(container).agents.mark,
+		);
+		assert.equal(waiting, badgeStyle === "count" ? "count:2" : "dot");
+		const none = await withNavigation(
+			{ appearance: withDefaults({ badgeStyle }), aida: false },
+			(container) => rowsOf(container).agents.mark,
+		);
+		assert.equal(none, null);
+	}
+});
+
+test("the More fold's aggregate follows the same rule", async () => {
+	const inMore = (id, extra = {}) => ({
+		visible: nav.DEFAULT_SIDEBAR_LAYOUT.visible.filter((x) => x !== id),
+		more: [id, ...nav.DEFAULT_SIDEBAR_LAYOUT.more.filter((x) => x !== id)],
+		...extra,
+	});
+	// Needs the user (Aida) inside the fold: a dot under `off`, the sum under count.
+	for (const [badgeStyle, expected] of [
+		["count", "count:1"],
+		["dot", "dot"],
+		["off", "dot"],
+	]) {
+		const mark = await withNavigation(
+			{ appearance: withDefaults({ badgeStyle }), layout: inMore("aida") },
+			(container) => moreMark(container),
+		);
+		assert.equal(mark, expected, `Aida in More under ${badgeStyle}`);
+	}
+	// Only informs (unread notifications) inside the fold: `off` shows nothing.
+	for (const [badgeStyle, expected] of [
+		["count", "count:4"],
+		["dot", "dot"],
+		["off", null],
+	]) {
+		const mark = await withNavigation(
+			{
+				appearance: withDefaults({ badgeStyle }),
+				aida: false,
+				notifications: { unread_count: 4 },
+				layout: inMore("notifications"),
+			},
+			(container) => moreMark(container),
+		);
+		assert.equal(
+			mark,
+			expected,
+			`unread notifications in More under ${badgeStyle}`,
+		);
+	}
+	// One that informs next to one that needs the user: the user's need wins.
+	const mixed = await withNavigation(
+		{
+			appearance: withDefaults({ badgeStyle: "off" }),
+			notifications: { unread_count: 4 },
+			layout: {
+				visible: nav.DEFAULT_SIDEBAR_LAYOUT.visible.filter(
+					(x) => x !== "aida" && x !== "notifications",
+				),
+				more: [
+					"aida",
+					"notifications",
+					...nav.DEFAULT_SIDEBAR_LAYOUT.more.filter(
+						(x) => x !== "aida" && x !== "notifications",
+					),
+				],
+			},
+		},
+		(container) => moreMark(container),
+	);
+	assert.equal(mixed, "dot");
+});
+
+test("an open More shows each hidden row's own mark, and the fold draws none (as today)", async () => {
+	const layout = aidaInMoreLayout();
+	for (const badgeStyle of BADGES) {
+		const read = await withNavigation(
+			{ appearance: withDefaults({ badgeStyle }), layout, moreOpen: true },
+			(container) => ({
+				more: moreMark(container),
+				aida: rowsOf(container).aida.mark,
+			}),
+		);
+		assert.equal(read.more, null);
+		assert.equal(read.aida, badgeStyle === "count" ? "count:1" : "dot");
+	}
+});
+
+/*
+ * THE REST OF THE ATTENTION KINDS (browser approvals, mesh approvals and pairings,
+ * a Team Bridge request or invitation) need a live projection or backend a unit
+ * mount cannot give, so their classification is pinned where it is written: every
+ * row that draws a waiting count sets `needsYou` beside it, and the one row that
+ * mixes kinds (notifications) derives it from the waiting asks.
+ */
+test("every attention row states its classification beside its count", () => {
+	const code = readFileSync(
+		"src/renderer/src/shared/components/navigation/sidebar-navigation.tsx",
+		"utf8",
+	)
+		.replace(/\/\*[\s\S]*?\*\//g, "")
+		.replace(/^\s*\/\/.*$/gm, "");
+	// `moreMark` is the strip's fold button, which takes no style.
+	const sites = [
+		...code.matchAll(/^\s*attention: ([A-Za-z]+),\n\s*(needsYou[^\n]*)?/gm),
+	].filter((match) => match[1] !== "moreMark");
+	assert.deepEqual(
+		sites.map((match) => match[1]),
+		[
+			"aidaMissed",
+			"notificationsBadge",
+			"proposalCount",
+			"browserApprovals",
+			"meshWaiting",
+		],
+	);
+	for (const match of sites) {
+		if (match[1] === "notificationsBadge") continue;
+		assert.match(
+			match[2] ?? "",
+			/^needsYou: true,$/,
+			`${match[1]} needs the user`,
+		);
+	}
+	assert.match(
+		code,
+		/needsYou:\s*notificationsEnabled &&\s*Math\.max\(0, notificationsCount\.data\?\.waiting_unread_count \?\? 0\) > 0,/,
+	);
+	const bridge = readFileSync(
+		"src/renderer/src/features/team-bridge/team-bridge-nav.ts",
+		"utf8",
+	);
+	assert.match(bridge, /needsYou: waiting > 0 \|\| invitations > 0,/);
+});
+
+after(() => {
+	if (HOST_NAVIGATOR)
+		Object.defineProperty(globalThis, "navigator", HOST_NAVIGATOR);
+	else Reflect.deleteProperty(globalThis, "navigator");
+});
