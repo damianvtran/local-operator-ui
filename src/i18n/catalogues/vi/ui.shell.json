@@ -13,6 +13,8 @@
 	"ui.shell.sidebar_navigation.expand_sidebar": "Mở rộng thanh bên",
 	"ui.shell.sidebar_navigation.mesh": "Mạng lưới",
 	"ui.shell.sidebar_navigation.mesh_waiting": "Mạng lưới, {count, plural, other {{countText} đang chờ}}",
+	"ui.shell.sidebar_navigation.less_waiting": "Thu gọn, {count, plural, other {{countText} đang chờ}}",
+	"ui.shell.sidebar_navigation.less_working": "Thu gọn, đang làm việc",
 	"ui.shell.sidebar_navigation.more_waiting": "Khác, {count, plural, other {{countText} đang chờ}}",
 	"ui.shell.sidebar_navigation.more_working": "Khác, đang làm việc",
 	"ui.shell.sidebar_navigation.move_down": "Chuyển xuống",

@@ -1,0 +1,41 @@
+{
+	"locale": "ur",
+	"namespace": "ui.shell",
+	"date": "2026-12-18",
+	"reviewed_head": "a84f4bb26c03f6f0ca105302fe36cb06e3271065",
+	"base": "606c971c54",
+	"branch": "fix/sidebar-nav-more-less",
+	"round": 1,
+	"scope": "Independent audit, round 1, of the sidebar nav fold Less copy: ui.shell.sidebar_navigation.less_waiting, ui.shell.sidebar_navigation.less_working only (uncommitted translator edits on a84f4bb26c). Meaning, tone, label-in-name, plural categories, RTL, hidden characters. No rendered or runtime test.",
+	"translator": {
+		"agent": "i18n-translator",
+		"model": "anthropic/claude-sonnet-5-5",
+		"job": "ab59c5403e22",
+		"session": null,
+		"date": "2026-12-18",
+		"fallback": null
+	},
+	"source_path": "src/i18n/catalogues/en/ui.shell.json",
+	"source_sha256": "d0f933b9e218e830d846cb379ad165fcd7836c54d51ad3d8906c66280c1b3ee3",
+	"context_path": "src/i18n/catalogues/en/ui.shell.context.json",
+	"context_sha256": "b089c63bfa5997a49c186f94aabd3e8e81a5174020f2107b7c8fd20cdcd0f21e",
+	"target_path": "src/i18n/catalogues/ur/ui.shell.json",
+	"target_sha256": "53c0746834dcb4be09b1659944d2b82c1c34cb7ed6ae099b71025d82171fbfcd",
+	"sha256": {
+		"en": "d0f933b9e218e830d846cb379ad165fcd7836c54d51ad3d8906c66280c1b3ee3",
+		"ur": "53c0746834dcb4be09b1659944d2b82c1c34cb7ed6ae099b71025d82171fbfcd"
+	},
+	"auditor": "i18n-auditor",
+	"instance": "35de2ca45a87-nav-less-ur-shell",
+	"session": "35de2ca45a87",
+	"model": "anthropic/claude-opus-5-5",
+	"fallback": null,
+	"independence": "Independent auditor session; did not author the translations; no translator edits made by the auditor.",
+	"reviewed_keys": [
+		"ui.shell.sidebar_navigation.less_waiting",
+		"ui.shell.sidebar_navigation.less_working"
+	],
+	"status": "passed",
+	"result": "clean",
+	"findings": []
+}

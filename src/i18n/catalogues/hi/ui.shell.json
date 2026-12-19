@@ -13,6 +13,8 @@
 	"ui.shell.sidebar_navigation.expand_sidebar": "साइडबार फैलाएँ",
 	"ui.shell.sidebar_navigation.mesh": "मेश",
 	"ui.shell.sidebar_navigation.mesh_waiting": "मेश, {count, plural, one {{countText} इंतज़ार में} other {{countText} इंतज़ार में}}",
+	"ui.shell.sidebar_navigation.less_waiting": "कम, {count, plural, one {{countText} इंतज़ार में} other {{countText} इंतज़ार में}}",
+	"ui.shell.sidebar_navigation.less_working": "कम, काम जारी है",
 	"ui.shell.sidebar_navigation.more_waiting": "और, {count, plural, one {{countText} इंतज़ार में} other {{countText} इंतज़ार में}}",
 	"ui.shell.sidebar_navigation.more_working": "और, काम जारी है",
 	"ui.shell.sidebar_navigation.move_down": "नीचे ले जाएँ",

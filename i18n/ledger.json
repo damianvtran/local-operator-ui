@@ -14287,31 +14287,30 @@
 		{
 			"locale": "es",
 			"namespace": "ui.library",
-			"source_sha256": "0282c9aad7868a3697aa958e6f671168ca714389c77ee373ea5334b3d162013a",
-			"target_sha256": "b795b86b3618da30c06ff0105ae387051eb3a347af865b3fab166dc237631b27",
+			"source_sha256": "3bc0288a94adf576624e721edef8164d3a15cf70b8acf65efeee1f22364fae0e",
+			"target_sha256": "32897a7d7197e99f5457cd75aa05c739873c2d813632654dbdc244c336249c01",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
-				"date": "2026-11-11",
-				"note": "PR P7 6 keys (organized_by_{user,librarian,agent,system}, organized_unattributed, audio.position_value): i18n-translator anthropic/claude-sonnet-5-5 (session id not supplied). Earlier keys: see superseded rows."
+				"date": "2026-12-18",
+				"note": "Nav fold Less delta: 2 new keys. i18n-translator anthropic/claude-sonnet-5-5, job ab59c5403e22 (manager session; session id not supplied). Earlier keys: see superseded rows."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-10",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-12-18",
 					"result": "clean",
-					"instance": "2b07dd171228-library-blended-es",
+					"instance": "35de2ca45a87-nav-less-es-library",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/2b07dd171228-library-blended-es.json",
-					"receipt_sha256": "7585957cedf7a634c63d368c0ba954381e76eeb6f2f50ea621f106b35a4c73bd",
-					"scope": "Delta audit of 12 blended Library card & info drawer keys in ui.library (e37c1642ec..e6415dd6ea)",
-					"note": "Independent 7-locale pass on 12 new ui.library keys (commit e6415dd6ea); 0 findings; fr cognates Conversations & Dimensions confirmed."
+					"receipt": "i18n/receipts/35de2ca45a87-nav-less-es-library.json",
+					"receipt_sha256": "09934d7149ab20798ac2fe71babc5f4e1992bb6faaf05cbbe0293f39c56a9f0c",
+					"scope": "Round 1 nav fold Less delta (606c971c54..a84f4bb26c+uncommitted): less, less_destinations."
 				}
 			],
 			"status": "audited",
@@ -14444,6 +14443,30 @@
 							"receipt_sha256": "0eaf7148149f5d0afa31538b8225d9c864f6e5b0fa89e2478da7491e7e66452c",
 							"scope": "P7 6 keys (5 ui.library organized-by actor sentences, 1 ui.chat audio.position_value); single independent auditor",
 							"note": "P7 audit of 6 candidate values; binding receipt by integrating coder; see i18n/audits/evidence/es/ui.library/038190a408cf/verify.log"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "0282c9aad7868a3697aa958e6f671168ca714389c77ee373ea5334b3d162013a",
+					"target_sha256": "b795b86b3618da30c06ff0105ae387051eb3a347af865b3fab166dc237631b27",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "2b07dd171228-library-blended-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/2b07dd171228-library-blended-es.json",
+							"receipt_sha256": "7585957cedf7a634c63d368c0ba954381e76eeb6f2f50ea621f106b35a4c73bd",
+							"scope": "Delta audit of 12 blended Library card & info drawer keys in ui.library (e37c1642ec..e6415dd6ea)",
+							"note": "Independent 7-locale pass on 12 new ui.library keys (commit e6415dd6ea); 0 findings; fr cognates Conversations & Dimensions confirmed."
 						}
 					],
 					"status": "audited"
@@ -19084,29 +19107,30 @@
 		{
 			"locale": "es",
 			"namespace": "ui.shell",
-			"source_sha256": "d7a160a03c6ed57080add996bab52ad2a1100a5747ebb5c979b17e631c56c244",
-			"target_sha256": "75128803e42f09a94918236f51cc13da79791be77f8ce407cd4f7cbd674f0457",
+			"source_sha256": "d0f933b9e218e830d846cb379ad165fcd7836c54d51ad3d8906c66280c1b3ee3",
+			"target_sha256": "986239dea99f3b15c53a30bdb2d6b00decbcd7f9e090b043a2c9a2e1073d2659",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-10-18"
+				"model": "anthropic/claude-sonnet-5-5",
+				"date": "2026-12-18",
+				"note": "Nav fold Less delta: 2 new keys. i18n-translator anthropic/claude-sonnet-5-5, job ab59c5403e22 (manager session; session id not supplied). Earlier keys: see superseded rows."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-10-20",
+					"agent": "i18n-auditor",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-12-18",
 					"result": "clean",
-					"instance": "e4bca926019d",
+					"instance": "35de2ca45a87-nav-less-es-shell",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e4bca926019d.json",
-					"receipt_sha256": "d162c861c35d883c828841376a71dec1ac1429911a2515ad21064f98fff94952",
-					"scope": "sidebar customisation keys and Agent Hub source-copy change; full ui.shell source/target audit"
+					"receipt": "i18n/receipts/35de2ca45a87-nav-less-es-shell.json",
+					"receipt_sha256": "528a33cb1a45c78fffdd30d5f52a3573dc981b2202c1dea625e1ecb2ea160c81",
+					"scope": "Round 1 nav fold Less delta (606c971c54..a84f4bb26c+uncommitted): less_waiting, less_working."
 				}
 			],
 			"status": "audited",
@@ -19131,6 +19155,29 @@
 								"minor": 0,
 								"nit": 0
 							}
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "d7a160a03c6ed57080add996bab52ad2a1100a5747ebb5c979b17e631c56c244",
+					"target_sha256": "75128803e42f09a94918236f51cc13da79791be77f8ce407cd4f7cbd674f0457",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-10-20",
+							"result": "clean",
+							"instance": "e4bca926019d",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e4bca926019d.json",
+							"receipt_sha256": "d162c861c35d883c828841376a71dec1ac1429911a2515ad21064f98fff94952",
+							"scope": "sidebar customisation keys and Agent Hub source-copy change; full ui.shell source/target audit"
 						}
 					],
 					"status": "audited"
@@ -37200,31 +37247,30 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.library",
-			"source_sha256": "0282c9aad7868a3697aa958e6f671168ca714389c77ee373ea5334b3d162013a",
-			"target_sha256": "b9b9b4b1b575bca0e738406eca7645f5dd974f14045c024585ee4cf5cba5820d",
+			"source_sha256": "3bc0288a94adf576624e721edef8164d3a15cf70b8acf65efeee1f22364fae0e",
+			"target_sha256": "c073368cb4c3cf8bffc51cdb68ee4fed2990de771c0e7144cadd97c5a8f45ba2",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
-				"date": "2026-11-11",
-				"note": "PR P7 6 keys (organized_by_{user,librarian,agent,system}, organized_unattributed, audio.position_value): i18n-translator anthropic/claude-sonnet-5-5 (session id not supplied). Earlier keys: see superseded rows."
+				"date": "2026-12-18",
+				"note": "Nav fold Less delta: 2 new keys. i18n-translator anthropic/claude-sonnet-5-5, job ab59c5403e22 (manager session; session id not supplied). Earlier keys: see superseded rows."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-10",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-12-18",
 					"result": "clean",
-					"instance": "2b07dd171228-library-blended-fr",
+					"instance": "35de2ca45a87-nav-less-fr-library",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/2b07dd171228-library-blended-fr.json",
-					"receipt_sha256": "80e09eb6e2c4657c120479163bee6e7ee7bcd73ba68c2bca528e1b5079a2dbf3",
-					"scope": "Delta audit of 12 blended Library card & info drawer keys in ui.library (e37c1642ec..e6415dd6ea)",
-					"note": "Independent 7-locale pass on 12 new ui.library keys (commit e6415dd6ea); 0 findings; fr cognates Conversations & Dimensions confirmed."
+					"receipt": "i18n/receipts/35de2ca45a87-nav-less-fr-library.json",
+					"receipt_sha256": "ab40aaed0a5d112a3416de53f5cd1a6e10b860bb727377ccbf1780ee53d39371",
+					"scope": "Round 1 nav fold Less delta (606c971c54..a84f4bb26c+uncommitted): less, less_destinations."
 				}
 			],
 			"status": "audited",
@@ -37357,6 +37403,30 @@
 							"receipt_sha256": "5b20220d5396d696835c378e258b5deecf66fd90b0450bdf907337b37adcbe78",
 							"scope": "P7 6 keys (5 ui.library organized-by actor sentences, 1 ui.chat audio.position_value); single independent auditor",
 							"note": "P7 audit of 6 candidate values; binding receipt by integrating coder; see i18n/audits/evidence/fr/ui.library/430117b1a63a/verify.log"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "0282c9aad7868a3697aa958e6f671168ca714389c77ee373ea5334b3d162013a",
+					"target_sha256": "b9b9b4b1b575bca0e738406eca7645f5dd974f14045c024585ee4cf5cba5820d",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "2b07dd171228-library-blended-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/2b07dd171228-library-blended-fr.json",
+							"receipt_sha256": "80e09eb6e2c4657c120479163bee6e7ee7bcd73ba68c2bca528e1b5079a2dbf3",
+							"scope": "Delta audit of 12 blended Library card & info drawer keys in ui.library (e37c1642ec..e6415dd6ea)",
+							"note": "Independent 7-locale pass on 12 new ui.library keys (commit e6415dd6ea); 0 findings; fr cognates Conversations & Dimensions confirmed."
 						}
 					],
 					"status": "audited"
@@ -42196,29 +42266,30 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.shell",
-			"source_sha256": "d7a160a03c6ed57080add996bab52ad2a1100a5747ebb5c979b17e631c56c244",
-			"target_sha256": "1ed870c3a8b0fb4eedc7d0479ba5985f1d567de1834e6c4ee79c6e6cff07d25c",
+			"source_sha256": "d0f933b9e218e830d846cb379ad165fcd7836c54d51ad3d8906c66280c1b3ee3",
+			"target_sha256": "ae2aad34361956cfabf938d522c994e030613a3c96412b1a9dbfdedc89c5d194",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-10-18"
+				"model": "anthropic/claude-sonnet-5-5",
+				"date": "2026-12-18",
+				"note": "Nav fold Less delta: 2 new keys. i18n-translator anthropic/claude-sonnet-5-5, job ab59c5403e22 (manager session; session id not supplied). Earlier keys: see superseded rows."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-10-20",
+					"agent": "i18n-auditor",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-12-18",
 					"result": "clean",
-					"instance": "e4bca926019d",
+					"instance": "35de2ca45a87-nav-less-fr-shell",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e4bca926019d.json",
-					"receipt_sha256": "d162c861c35d883c828841376a71dec1ac1429911a2515ad21064f98fff94952",
-					"scope": "sidebar customisation keys and Agent Hub source-copy change; full ui.shell source/target audit"
+					"receipt": "i18n/receipts/35de2ca45a87-nav-less-fr-shell.json",
+					"receipt_sha256": "2f97ac464053b624f29984c6d7e3b1115d6fe7957aa4606dee660beabe10b414",
+					"scope": "Round 1 nav fold Less delta (606c971c54..a84f4bb26c+uncommitted): less_waiting, less_working."
 				}
 			],
 			"status": "audited",
@@ -42243,6 +42314,29 @@
 							"receipt_sha256": "dde82d4ba9d9c519e8826e898cdd847e36a5a8888032cc6d7407d2c08e3ef6c3",
 							"scope": "718219be27f3b17e605f2c2af35a20c0c19af88e..1346a7755ae170935be57a7bd74c09c74857af7d; one Mesh → Maillage label per namespace; unchanged audit coverage retained",
 							"note": "New delta run, same auditor session 7c40d1c357cf; actual quota-fallback model openai/gpt-6.1-sol. Existing F3 note retained for palette."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "d7a160a03c6ed57080add996bab52ad2a1100a5747ebb5c979b17e631c56c244",
+					"target_sha256": "1ed870c3a8b0fb4eedc7d0479ba5985f1d567de1834e6c4ee79c6e6cff07d25c",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-10-20",
+							"result": "clean",
+							"instance": "e4bca926019d",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e4bca926019d.json",
+							"receipt_sha256": "d162c861c35d883c828841376a71dec1ac1429911a2515ad21064f98fff94952",
+							"scope": "sidebar customisation keys and Agent Hub source-copy change; full ui.shell source/target audit"
 						}
 					],
 					"status": "audited"
@@ -60137,31 +60231,30 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.library",
-			"source_sha256": "0282c9aad7868a3697aa958e6f671168ca714389c77ee373ea5334b3d162013a",
-			"target_sha256": "13356c20ab52f2362b9670cc978e49b06782a7aca9efb21071fa5d68f8a1727a",
+			"source_sha256": "3bc0288a94adf576624e721edef8164d3a15cf70b8acf65efeee1f22364fae0e",
+			"target_sha256": "b8f75f8430ad619081f20951ff7f74fc7a40cfca6c64e150403a1e98c5bc2939",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
-				"date": "2026-11-11",
-				"note": "PR P7 6 keys (organized_by_{user,librarian,agent,system}, organized_unattributed, audio.position_value): i18n-translator anthropic/claude-sonnet-5-5 (session id not supplied). Earlier keys: see superseded rows."
+				"date": "2026-12-18",
+				"note": "Nav fold Less delta: 2 new keys. i18n-translator anthropic/claude-sonnet-5-5, job ab59c5403e22 (manager session; session id not supplied). Earlier keys: see superseded rows."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-10",
-					"result": "clean",
-					"instance": "2b07dd171228-library-blended-hi",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-12-18",
+					"result": "clean-with-findings",
+					"instance": "35de2ca45a87-nav-less-hi-library",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 0
+						"nit": 1
 					},
-					"receipt": "i18n/receipts/2b07dd171228-library-blended-hi.json",
-					"receipt_sha256": "03c398c5b24f7bda724b889c7d6df64420fb563a56b2f8c5285ac42dea13c4cf",
-					"scope": "Delta audit of 12 blended Library card & info drawer keys in ui.library (e37c1642ec..e6415dd6ea)",
-					"note": "Independent 7-locale pass on 12 new ui.library keys (commit e6415dd6ea); 0 findings; fr cognates Conversations & Dimensions confirmed."
+					"receipt": "i18n/receipts/35de2ca45a87-nav-less-hi-library.json",
+					"receipt_sha256": "9821d88c44323fb3a9533c69b55eb55c33582045721fb38d9e7a9185be9f2f1c",
+					"scope": "Round 1 nav fold Less delta (606c971c54..a84f4bb26c+uncommitted): less, less_destinations."
 				}
 			],
 			"status": "audited",
@@ -60318,6 +60411,30 @@
 							"receipt_sha256": "2633e61feb5efe87d0f16d3fdd34680abb27a40cae918470727b496205370df5",
 							"scope": "P7 6 keys (5 ui.library organized-by actor sentences, 1 ui.chat audio.position_value); single independent auditor",
 							"note": "P7 audit of 6 candidate values; binding receipt by integrating coder; see i18n/audits/evidence/hi/ui.library/c3a0aa29dee6/verify.log"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "0282c9aad7868a3697aa958e6f671168ca714389c77ee373ea5334b3d162013a",
+					"target_sha256": "13356c20ab52f2362b9670cc978e49b06782a7aca9efb21071fa5d68f8a1727a",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "2b07dd171228-library-blended-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/2b07dd171228-library-blended-hi.json",
+							"receipt_sha256": "03c398c5b24f7bda724b889c7d6df64420fb563a56b2f8c5285ac42dea13c4cf",
+							"scope": "Delta audit of 12 blended Library card & info drawer keys in ui.library (e37c1642ec..e6415dd6ea)",
+							"note": "Independent 7-locale pass on 12 new ui.library keys (commit e6415dd6ea); 0 findings; fr cognates Conversations & Dimensions confirmed."
 						}
 					],
 					"status": "audited"
@@ -65027,29 +65144,30 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.shell",
-			"source_sha256": "d7a160a03c6ed57080add996bab52ad2a1100a5747ebb5c979b17e631c56c244",
-			"target_sha256": "9cef3b9bb9e822ba4c5ad16df4e9040c1704909a5ecc7b5806aeaad8945aa0cd",
+			"source_sha256": "d0f933b9e218e830d846cb379ad165fcd7836c54d51ad3d8906c66280c1b3ee3",
+			"target_sha256": "ac035f0d8680bf5fbe5cd7b857950128ee08dac85d78531623a8e116eb4443c1",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-10-19"
+				"model": "anthropic/claude-sonnet-5-5",
+				"date": "2026-12-18",
+				"note": "Nav fold Less delta: 2 new keys. i18n-translator anthropic/claude-sonnet-5-5, job ab59c5403e22 (manager session; session id not supplied). Earlier keys: see superseded rows."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-10-20",
+					"agent": "i18n-auditor",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-12-18",
 					"result": "clean",
-					"instance": "e4bca926019d",
+					"instance": "35de2ca45a87-nav-less-hi-shell",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e4bca926019d.json",
-					"receipt_sha256": "d162c861c35d883c828841376a71dec1ac1429911a2515ad21064f98fff94952",
-					"scope": "sidebar customisation keys and Agent Hub source-copy change; full ui.shell source/target audit"
+					"receipt": "i18n/receipts/35de2ca45a87-nav-less-hi-shell.json",
+					"receipt_sha256": "50d7886c6a4c39f869a6123ccc86fb6b7ae4c782acf5051dc0d8631766885774",
+					"scope": "Round 1 nav fold Less delta (606c971c54..a84f4bb26c+uncommitted): less_waiting, less_working."
 				}
 			],
 			"status": "audited",
@@ -65074,6 +65192,29 @@
 							"receipt_sha256": "ec989e0af2c264081d50d722bc33a6d7956f94477723b0e330af5e1c2101b07d",
 							"scope": "hi ui.shell vs en source — round 1 independent full pass, 29 keys",
 							"note": "Independent audit on openai/gpt-6.1-sol after the pinned anthropic/claude-sonnet-5-5 quota fallback."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "d7a160a03c6ed57080add996bab52ad2a1100a5747ebb5c979b17e631c56c244",
+					"target_sha256": "9cef3b9bb9e822ba4c5ad16df4e9040c1704909a5ecc7b5806aeaad8945aa0cd",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-10-20",
+							"result": "clean",
+							"instance": "e4bca926019d",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e4bca926019d.json",
+							"receipt_sha256": "d162c861c35d883c828841376a71dec1ac1429911a2515ad21064f98fff94952",
+							"scope": "sidebar customisation keys and Agent Hub source-copy change; full ui.shell source/target audit"
 						}
 					],
 					"status": "audited"
@@ -82733,31 +82874,30 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.library",
-			"source_sha256": "0282c9aad7868a3697aa958e6f671168ca714389c77ee373ea5334b3d162013a",
-			"target_sha256": "00b448521b0646ff9bb38fc3766d7bd977020538b3f5a36f10e94b87751bcbe5",
+			"source_sha256": "3bc0288a94adf576624e721edef8164d3a15cf70b8acf65efeee1f22364fae0e",
+			"target_sha256": "ad7509bb4f673c67aac34d1705fe46505b4b13e3d2bf4069ab9247891eb5511b",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
-				"date": "2026-11-11",
-				"note": "PR P7 6 keys (organized_by_{user,librarian,agent,system}, organized_unattributed, audio.position_value): i18n-translator anthropic/claude-sonnet-5-5 (session id not supplied). Earlier keys: see superseded rows."
+				"date": "2026-12-18",
+				"note": "Nav fold Less delta: 2 new keys. i18n-translator anthropic/claude-sonnet-5-5, job ab59c5403e22 (manager session; session id not supplied). Earlier keys: see superseded rows."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-10",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-12-18",
 					"result": "clean",
-					"instance": "2b07dd171228-library-blended-ru",
+					"instance": "35de2ca45a87-nav-less-ru-library",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/2b07dd171228-library-blended-ru.json",
-					"receipt_sha256": "08dbf524f3a710f2e9436b3be53d13f61174902caf5421e74ec53e6f1a68d9d4",
-					"scope": "Delta audit of 12 blended Library card & info drawer keys in ui.library (e37c1642ec..e6415dd6ea)",
-					"note": "Independent 7-locale pass on 12 new ui.library keys (commit e6415dd6ea); 0 findings; fr cognates Conversations & Dimensions confirmed."
+					"receipt": "i18n/receipts/35de2ca45a87-nav-less-ru-library.json",
+					"receipt_sha256": "cb8f9b7aa0745cbadd3078b8a3f2095f3602e24f45ae18e44752a95cd4192ce1",
+					"scope": "Round 1 nav fold Less delta (606c971c54..a84f4bb26c+uncommitted): less, less_destinations."
 				}
 			],
 			"status": "audited",
@@ -82890,6 +83030,30 @@
 							"receipt_sha256": "6c54dda6f1f60634d666a3caf080b21841c303cc2f9793b227287904849ec0e4",
 							"scope": "P7 6 keys (5 ui.library organized-by actor sentences, 1 ui.chat audio.position_value); single independent auditor",
 							"note": "P7 audit of 6 candidate values; binding receipt by integrating coder; see i18n/audits/evidence/ru/ui.library/47c96c4bfbc3/verify.log"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "0282c9aad7868a3697aa958e6f671168ca714389c77ee373ea5334b3d162013a",
+					"target_sha256": "00b448521b0646ff9bb38fc3766d7bd977020538b3f5a36f10e94b87751bcbe5",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "2b07dd171228-library-blended-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/2b07dd171228-library-blended-ru.json",
+							"receipt_sha256": "08dbf524f3a710f2e9436b3be53d13f61174902caf5421e74ec53e6f1a68d9d4",
+							"scope": "Delta audit of 12 blended Library card & info drawer keys in ui.library (e37c1642ec..e6415dd6ea)",
+							"note": "Independent 7-locale pass on 12 new ui.library keys (commit e6415dd6ea); 0 findings; fr cognates Conversations & Dimensions confirmed."
 						}
 					],
 					"status": "audited"
@@ -87523,30 +87687,30 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.shell",
-			"source_sha256": "d7a160a03c6ed57080add996bab52ad2a1100a5747ebb5c979b17e631c56c244",
-			"target_sha256": "5cbe5c9e9ec094e5e182a50dff66d2172c6760198abe071c438ccc86fcdc6cc1",
+			"source_sha256": "d0f933b9e218e830d846cb379ad165fcd7836c54d51ad3d8906c66280c1b3ee3",
+			"target_sha256": "6e5af5456b998c0a09170e2cd15f094bb0d867c32dccc500105f061f0fdec23a",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-10-18",
-				"note": "Translator receipt i18n/receipts/ui-ru-batch.json; SHA256 bfb725f6f76dbccc8ecdb5b585ccc43f60b6cdf6415099a0ed80291d0e94fc2f."
+				"model": "anthropic/claude-sonnet-5-5",
+				"date": "2026-12-18",
+				"note": "Nav fold Less delta: 2 new keys. i18n-translator anthropic/claude-sonnet-5-5, job ab59c5403e22 (manager session; session id not supplied). Earlier keys: see superseded rows."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-10-20",
+					"agent": "i18n-auditor",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-12-18",
 					"result": "clean",
-					"instance": "e4bca926019d",
+					"instance": "35de2ca45a87-nav-less-ru-shell",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e4bca926019d.json",
-					"receipt_sha256": "d162c861c35d883c828841376a71dec1ac1429911a2515ad21064f98fff94952",
-					"scope": "sidebar customisation keys and Agent Hub source-copy change; full ui.shell source/target audit"
+					"receipt": "i18n/receipts/35de2ca45a87-nav-less-ru-shell.json",
+					"receipt_sha256": "5fd5a83576fa18e827381d013322d25a76f3f62f2fd6e39e0756f3148c4ce555",
+					"scope": "Round 1 nav fold Less delta (606c971c54..a84f4bb26c+uncommitted): less_waiting, less_working."
 				}
 			],
 			"status": "audited",
@@ -87571,6 +87735,29 @@
 								"nit": 0
 							},
 							"note": "Automatic fallback from anthropic/claude-sonnet-5-5 due to quota. Copy audit only; rendered and second high-visibility audit gates remain separate."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "d7a160a03c6ed57080add996bab52ad2a1100a5747ebb5c979b17e631c56c244",
+					"target_sha256": "5cbe5c9e9ec094e5e182a50dff66d2172c6760198abe071c438ccc86fcdc6cc1",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-10-20",
+							"result": "clean",
+							"instance": "e4bca926019d",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e4bca926019d.json",
+							"receipt_sha256": "d162c861c35d883c828841376a71dec1ac1429911a2515ad21064f98fff94952",
+							"scope": "sidebar customisation keys and Agent Hub source-copy change; full ui.shell source/target audit"
 						}
 					],
 					"status": "audited"
@@ -105516,31 +105703,30 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.library",
-			"source_sha256": "0282c9aad7868a3697aa958e6f671168ca714389c77ee373ea5334b3d162013a",
-			"target_sha256": "2642bf1e1f8d8b68db8589c7633d8e91bf2d1de689608f57de037a5b3c6aac18",
+			"source_sha256": "3bc0288a94adf576624e721edef8164d3a15cf70b8acf65efeee1f22364fae0e",
+			"target_sha256": "44b4107f63e2fcf39db6fe2f6a5f6da1bfe04ff5041cd3d08b8f8772e2daece7",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
-				"date": "2026-11-11",
-				"note": "PR P7 6 keys (organized_by_{user,librarian,agent,system}, organized_unattributed, audio.position_value): i18n-translator anthropic/claude-sonnet-5-5 (session id not supplied). Earlier keys: see superseded rows."
+				"date": "2026-12-18",
+				"note": "Nav fold Less delta: 2 new keys. i18n-translator anthropic/claude-sonnet-5-5, job ab59c5403e22 (manager session; session id not supplied). Earlier keys: see superseded rows."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-10",
-					"result": "clean",
-					"instance": "2b07dd171228-library-blended-ur",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-12-18",
+					"result": "clean-with-findings",
+					"instance": "35de2ca45a87-nav-less-ur-library",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 0
+						"nit": 1
 					},
-					"receipt": "i18n/receipts/2b07dd171228-library-blended-ur.json",
-					"receipt_sha256": "c1b3e78bafe1baff553f2ccdea19392245f134a10f7591e1a876ee19cbd7d0d8",
-					"scope": "Delta audit of 12 blended Library card & info drawer keys in ui.library (e37c1642ec..e6415dd6ea)",
-					"note": "Independent 7-locale pass on 12 new ui.library keys (commit e6415dd6ea); 0 findings; fr cognates Conversations & Dimensions confirmed."
+					"receipt": "i18n/receipts/35de2ca45a87-nav-less-ur-library.json",
+					"receipt_sha256": "95cf47fcab5d1970bceb983ab1d6dc6a830d0a89a7805cf60c7d179a71709fd3",
+					"scope": "Round 1 nav fold Less delta (606c971c54..a84f4bb26c+uncommitted): less, less_destinations."
 				}
 			],
 			"status": "audited",
@@ -105697,6 +105883,30 @@
 							"receipt_sha256": "ca120719e2db6fd8698b75eb6f8aed3378b0df0cce9931d9198877f343f42f77",
 							"scope": "P7 6 keys (5 ui.library organized-by actor sentences, 1 ui.chat audio.position_value); single independent auditor",
 							"note": "P7 audit of 6 candidate values; binding receipt by integrating coder; see i18n/audits/evidence/ur/ui.library/b74a8f46648f/verify.log"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "0282c9aad7868a3697aa958e6f671168ca714389c77ee373ea5334b3d162013a",
+					"target_sha256": "2642bf1e1f8d8b68db8589c7633d8e91bf2d1de689608f57de037a5b3c6aac18",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "2b07dd171228-library-blended-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/2b07dd171228-library-blended-ur.json",
+							"receipt_sha256": "c1b3e78bafe1baff553f2ccdea19392245f134a10f7591e1a876ee19cbd7d0d8",
+							"scope": "Delta audit of 12 blended Library card & info drawer keys in ui.library (e37c1642ec..e6415dd6ea)",
+							"note": "Independent 7-locale pass on 12 new ui.library keys (commit e6415dd6ea); 0 findings; fr cognates Conversations & Dimensions confirmed."
 						}
 					],
 					"status": "audited"
@@ -110275,29 +110485,30 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.shell",
-			"source_sha256": "d7a160a03c6ed57080add996bab52ad2a1100a5747ebb5c979b17e631c56c244",
-			"target_sha256": "81dd63881cd9d98a261878f7404dd687cad18315215ee1744082da26da0b86d6",
+			"source_sha256": "d0f933b9e218e830d846cb379ad165fcd7836c54d51ad3d8906c66280c1b3ee3",
+			"target_sha256": "53c0746834dcb4be09b1659944d2b82c1c34cb7ed6ae099b71025d82171fbfcd",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-10-19"
+				"model": "anthropic/claude-sonnet-5-5",
+				"date": "2026-12-18",
+				"note": "Nav fold Less delta: 2 new keys. i18n-translator anthropic/claude-sonnet-5-5, job ab59c5403e22 (manager session; session id not supplied). Earlier keys: see superseded rows."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-10-20",
+					"agent": "i18n-auditor",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-12-18",
 					"result": "clean",
-					"instance": "e4bca926019d",
+					"instance": "35de2ca45a87-nav-less-ur-shell",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e4bca926019d.json",
-					"receipt_sha256": "d162c861c35d883c828841376a71dec1ac1429911a2515ad21064f98fff94952",
-					"scope": "sidebar customisation keys and Agent Hub source-copy change; full ui.shell source/target audit"
+					"receipt": "i18n/receipts/35de2ca45a87-nav-less-ur-shell.json",
+					"receipt_sha256": "771f185c6174ffc056441b16a9e228dc228167a82e4a5586f7331027e7aa8673",
+					"scope": "Round 1 nav fold Less delta (606c971c54..a84f4bb26c+uncommitted): less_waiting, less_working."
 				}
 			],
 			"status": "audited",
@@ -110322,6 +110533,29 @@
 							"receipt_sha256": "329c276e130179237d9a211a060c0ebcdbeccb09d80e70a4c335375e52610103",
 							"scope": "Full independent copy audit of the namespace at the recorded bytes; zero findings.",
 							"note": "Independent auditor post-dates the translator; all findings remediated and re-audited to zero. Audit model fell back from anthropic/claude-sonnet-5-5 to openai/gpt-6.1-sol due to provider quota."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "d7a160a03c6ed57080add996bab52ad2a1100a5747ebb5c979b17e631c56c244",
+					"target_sha256": "81dd63881cd9d98a261878f7404dd687cad18315215ee1744082da26da0b86d6",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-10-20",
+							"result": "clean",
+							"instance": "e4bca926019d",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e4bca926019d.json",
+							"receipt_sha256": "d162c861c35d883c828841376a71dec1ac1429911a2515ad21064f98fff94952",
+							"scope": "sidebar customisation keys and Agent Hub source-copy change; full ui.shell source/target audit"
 						}
 					],
 					"status": "audited"
@@ -128345,31 +128579,30 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.library",
-			"source_sha256": "0282c9aad7868a3697aa958e6f671168ca714389c77ee373ea5334b3d162013a",
-			"target_sha256": "7331795b18c52b21dadbd72564bcc8222db78ef118c6f9f2aaf8c0f18cbd140b",
+			"source_sha256": "3bc0288a94adf576624e721edef8164d3a15cf70b8acf65efeee1f22364fae0e",
+			"target_sha256": "6781de45af155a78647dbd80425d2a101f15ec765ebb98a87e45c89134b3eb9d",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
-				"date": "2026-11-11",
-				"note": "PR P7 6 keys (organized_by_{user,librarian,agent,system}, organized_unattributed, audio.position_value): i18n-translator anthropic/claude-sonnet-5-5 (session id not supplied). Earlier keys: see superseded rows."
+				"date": "2026-12-18",
+				"note": "Nav fold Less delta: 2 new keys. i18n-translator anthropic/claude-sonnet-5-5, job ab59c5403e22 (manager session; session id not supplied). Earlier keys: see superseded rows."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-10",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-12-18",
 					"result": "clean",
-					"instance": "2b07dd171228-library-blended-vi",
+					"instance": "35de2ca45a87-nav-less-vi-library",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/2b07dd171228-library-blended-vi.json",
-					"receipt_sha256": "3eb51f447b9e8adf52608ea1473fcb686560d9813e4ff913dc3b8e34f79c6989",
-					"scope": "Delta audit of 12 blended Library card & info drawer keys in ui.library (e37c1642ec..e6415dd6ea)",
-					"note": "Independent 7-locale pass on 12 new ui.library keys (commit e6415dd6ea); 0 findings; fr cognates Conversations & Dimensions confirmed."
+					"receipt": "i18n/receipts/35de2ca45a87-nav-less-vi-library.json",
+					"receipt_sha256": "1fd4f59e5641caf9f4d5e8b2d01d303348283b16c26c17f495096a5267d28a3f",
+					"scope": "Round 1 nav fold Less delta (606c971c54..a84f4bb26c+uncommitted): less, less_destinations."
 				}
 			],
 			"status": "audited",
@@ -128503,6 +128736,30 @@
 							"receipt_sha256": "146adc4589697e990a621c395fdc437ca45c78eb3c043393c6421df619a20f38",
 							"scope": "P7 6 keys (5 ui.library organized-by actor sentences, 1 ui.chat audio.position_value); single independent auditor",
 							"note": "P7 audit of 6 candidate values; binding receipt by integrating coder; see i18n/audits/evidence/vi/ui.library/db2300288a4e/verify.log"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "0282c9aad7868a3697aa958e6f671168ca714389c77ee373ea5334b3d162013a",
+					"target_sha256": "7331795b18c52b21dadbd72564bcc8222db78ef118c6f9f2aaf8c0f18cbd140b",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "2b07dd171228-library-blended-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/2b07dd171228-library-blended-vi.json",
+							"receipt_sha256": "3eb51f447b9e8adf52608ea1473fcb686560d9813e4ff913dc3b8e34f79c6989",
+							"scope": "Delta audit of 12 blended Library card & info drawer keys in ui.library (e37c1642ec..e6415dd6ea)",
+							"note": "Independent 7-locale pass on 12 new ui.library keys (commit e6415dd6ea); 0 findings; fr cognates Conversations & Dimensions confirmed."
 						}
 					],
 					"status": "audited"
@@ -133398,29 +133655,30 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.shell",
-			"source_sha256": "d7a160a03c6ed57080add996bab52ad2a1100a5747ebb5c979b17e631c56c244",
-			"target_sha256": "011b3bdb11ce2badf4fbff76bbdb6bafe5d474745ffb816e74bd1253a84d7210",
+			"source_sha256": "d0f933b9e218e830d846cb379ad165fcd7836c54d51ad3d8906c66280c1b3ee3",
+			"target_sha256": "6a4f8664b84dcc794140c0920100f98b7f2f6b52140b3d2e6cdaa46f78903af9",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-10-18"
+				"model": "anthropic/claude-sonnet-5-5",
+				"date": "2026-12-18",
+				"note": "Nav fold Less delta: 2 new keys. i18n-translator anthropic/claude-sonnet-5-5, job ab59c5403e22 (manager session; session id not supplied). Earlier keys: see superseded rows."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-10-20",
+					"agent": "i18n-auditor",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-12-18",
 					"result": "clean",
-					"instance": "e4bca926019d",
+					"instance": "35de2ca45a87-nav-less-vi-shell",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e4bca926019d.json",
-					"receipt_sha256": "d162c861c35d883c828841376a71dec1ac1429911a2515ad21064f98fff94952",
-					"scope": "sidebar customisation keys and Agent Hub source-copy change; full ui.shell source/target audit"
+					"receipt": "i18n/receipts/35de2ca45a87-nav-less-vi-shell.json",
+					"receipt_sha256": "6c5761cc1e2a757f7deac81d4cd57b5bc4c6b5d1b4e6e2cf0a4e6ef9cb4f1ed1",
+					"scope": "Round 1 nav fold Less delta (606c971c54..a84f4bb26c+uncommitted): less_waiting, less_working."
 				}
 			],
 			"status": "audited",
@@ -133445,6 +133703,29 @@
 							"receipt_sha256": "b89d416d59d13757353b742e959568d2ff0fd3f8ca34203ad18c4d69af997958",
 							"scope": "full namespace; post-remediation verification of round-1 native audit findings",
 							"note": "Full-UI vi tranche. Independent audit of the English source, context sidecar and Vietnamese bytes. Translator and auditor both ran on the harness-reported fallback model openai/gpt-6.1-sol after the pinned Anthropic model was unavailable."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "d7a160a03c6ed57080add996bab52ad2a1100a5747ebb5c979b17e631c56c244",
+					"target_sha256": "011b3bdb11ce2badf4fbff76bbdb6bafe5d474745ffb816e74bd1253a84d7210",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-10-20",
+							"result": "clean",
+							"instance": "e4bca926019d",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e4bca926019d.json",
+							"receipt_sha256": "d162c861c35d883c828841376a71dec1ac1429911a2515ad21064f98fff94952",
+							"scope": "sidebar customisation keys and Agent Hub source-copy change; full ui.shell source/target audit"
 						}
 					],
 					"status": "audited"
@@ -151804,31 +152085,30 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.library",
-			"source_sha256": "0282c9aad7868a3697aa958e6f671168ca714389c77ee373ea5334b3d162013a",
-			"target_sha256": "b81fea9fedcc25064500e766ffd9fc8b840aee82ddb03ac75a623563b0f987eb",
+			"source_sha256": "3bc0288a94adf576624e721edef8164d3a15cf70b8acf65efeee1f22364fae0e",
+			"target_sha256": "8c394396d685cd3ff582a4ddf59630b4a5ec435de369fed5a51b8f943acf5220",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
-				"date": "2026-11-11",
-				"note": "PR P7 6 keys (organized_by_{user,librarian,agent,system}, organized_unattributed, audio.position_value): i18n-translator anthropic/claude-sonnet-5-5 (session id not supplied). Earlier keys: see superseded rows."
+				"date": "2026-12-18",
+				"note": "Nav fold Less delta: 2 new keys. i18n-translator anthropic/claude-sonnet-5-5, job ab59c5403e22 (manager session; session id not supplied). Earlier keys: see superseded rows."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-10",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-12-18",
 					"result": "clean",
-					"instance": "2b07dd171228-library-blended-zh-CN",
+					"instance": "35de2ca45a87-nav-less-zh-CN-library",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/2b07dd171228-library-blended-zh-CN.json",
-					"receipt_sha256": "3c9d83eb1313308014329c3fdc69eeb1be6a99073a08f3f5ca0db25032d04047",
-					"scope": "Delta audit of 12 blended Library card & info drawer keys in ui.library (e37c1642ec..e6415dd6ea)",
-					"note": "Independent 7-locale pass on 12 new ui.library keys (commit e6415dd6ea); 0 findings; fr cognates Conversations & Dimensions confirmed."
+					"receipt": "i18n/receipts/35de2ca45a87-nav-less-zh-CN-library.json",
+					"receipt_sha256": "10f0aa2df8fdf8e1cf83d6ffc0b2fdb71659b223f69470a852ad4932b060f1ea",
+					"scope": "Round 1 nav fold Less delta (606c971c54..a84f4bb26c+uncommitted): less, less_destinations."
 				}
 			],
 			"status": "audited",
@@ -151963,6 +152243,30 @@
 							"receipt_sha256": "348cc9d80ecece920537a7085922ee5a5aef540e23059ed21a431e42f06f85af",
 							"scope": "P7 6 keys (5 ui.library organized-by actor sentences, 1 ui.chat audio.position_value); single independent auditor",
 							"note": "P7 audit of 6 candidate values; binding receipt by integrating coder; see i18n/audits/evidence/zh-CN/ui.library/dc18aac381f5/verify.log"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "0282c9aad7868a3697aa958e6f671168ca714389c77ee373ea5334b3d162013a",
+					"target_sha256": "b81fea9fedcc25064500e766ffd9fc8b840aee82ddb03ac75a623563b0f987eb",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "2b07dd171228-library-blended-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/2b07dd171228-library-blended-zh-CN.json",
+							"receipt_sha256": "3c9d83eb1313308014329c3fdc69eeb1be6a99073a08f3f5ca0db25032d04047",
+							"scope": "Delta audit of 12 blended Library card & info drawer keys in ui.library (e37c1642ec..e6415dd6ea)",
+							"note": "Independent 7-locale pass on 12 new ui.library keys (commit e6415dd6ea); 0 findings; fr cognates Conversations & Dimensions confirmed."
 						}
 					],
 					"status": "audited"
@@ -157012,29 +157316,30 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.shell",
-			"source_sha256": "d7a160a03c6ed57080add996bab52ad2a1100a5747ebb5c979b17e631c56c244",
-			"target_sha256": "30e8cb8ce2ab975499410424169a74daee4e8c33ec764246265c3d17240b30c0",
+			"source_sha256": "d0f933b9e218e830d846cb379ad165fcd7836c54d51ad3d8906c66280c1b3ee3",
+			"target_sha256": "355be82ffa6fe832ca78ae575bc4b184a0f1490a45aca149d4c82bb55caf62be",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-10-18"
+				"model": "anthropic/claude-sonnet-5-5",
+				"date": "2026-12-18",
+				"note": "Nav fold Less delta: 2 new keys. i18n-translator anthropic/claude-sonnet-5-5, job ab59c5403e22 (manager session; session id not supplied). Earlier keys: see superseded rows."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-10-20",
+					"agent": "i18n-auditor",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-12-18",
 					"result": "clean",
-					"instance": "e4bca926019d",
+					"instance": "35de2ca45a87-nav-less-zh-CN-shell",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e4bca926019d.json",
-					"receipt_sha256": "d162c861c35d883c828841376a71dec1ac1429911a2515ad21064f98fff94952",
-					"scope": "sidebar customisation keys and Agent Hub source-copy change; full ui.shell source/target audit"
+					"receipt": "i18n/receipts/35de2ca45a87-nav-less-zh-CN-shell.json",
+					"receipt_sha256": "6a60cbefec36df17be632e171ae3776667bf5db6cf259785e956aaa4c8988c50",
+					"scope": "Round 1 nav fold Less delta (606c971c54..a84f4bb26c+uncommitted): less_waiting, less_working."
 				}
 			],
 			"status": "audited",
@@ -157059,6 +157364,29 @@
 							"receipt_sha256": "35d802cb2f5c2117e83a58e7cd3819479964cdfc14cae977896e692286bfe9d6",
 							"scope": "round 2: remediation delta 1844a072210c29a34ea1462d0ee31333d4407575..44e22f031ddaee2b3e10a0cd5b8f5a773cfe6d84",
 							"note": "Full independent pass; zero findings. Translated by a task subagent on the actual fallback model openai/gpt-6.1-sol after Anthropic quota exhaustion."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "d7a160a03c6ed57080add996bab52ad2a1100a5747ebb5c979b17e631c56c244",
+					"target_sha256": "30e8cb8ce2ab975499410424169a74daee4e8c33ec764246265c3d17240b30c0",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-10-20",
+							"result": "clean",
+							"instance": "e4bca926019d",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e4bca926019d.json",
+							"receipt_sha256": "d162c861c35d883c828841376a71dec1ac1429911a2515ad21064f98fff94952",
+							"scope": "sidebar customisation keys and Agent Hub source-copy change; full ui.shell source/target audit"
 						}
 					],
 					"status": "audited"

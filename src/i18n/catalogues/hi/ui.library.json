@@ -146,6 +146,8 @@
 	"ui.library.preview.pptx_preparing": "प्रस्तुति तैयार हो रही है…",
 	"ui.library.preview.read_only_markdown": "यह फ़ाइल लिखने योग्य स्थानीय पाथ पर नहीं है, इसलिए प्रीव्यू में बदलाव नहीं किए जा सकते।",
 	"ui.library.preview.expand": "पूरा दृश्य खोलें",
+	"ui.library.page.less": "कम",
+	"ui.library.page.less_destinations": "कम गंतव्य",
 	"ui.library.page.more": "और",
 	"ui.library.page.more_destinations": "और गंतव्य",
 	"ui.library.preview.breadcrumb": "लाइब्रेरी / {name}",

@@ -146,6 +146,8 @@
 	"ui.library.preview.pptx_preparing": "Préparation de la présentation…",
 	"ui.library.preview.read_only_markdown": "Ce fichier n’est pas sur un chemin local inscriptible ; l’aperçu est donc en lecture seule.",
 	"ui.library.preview.expand": "Ouvrir en plein écran",
+	"ui.library.page.less": "Moins",
+	"ui.library.page.less_destinations": "Moins de destinations",
 	"ui.library.page.more": "Plus",
 	"ui.library.page.more_destinations": "Plus de destinations",
 	"ui.library.preview.breadcrumb": "Bibliothèque / {name}",

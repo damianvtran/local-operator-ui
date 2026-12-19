@@ -146,6 +146,8 @@
 	"ui.library.preview.pptx_preparing": "پریزنٹیشن تیار ہو رہی ہے…",
 	"ui.library.preview.read_only_markdown": "یہ فائل ایسے مقامی راستے پر نہیں جہاں لکھا جا سکے، اس لیے پیش منظر صرف پڑھنے کے لیے ہے۔",
 	"ui.library.preview.expand": "مکمل منظر کھولیں",
+	"ui.library.page.less": "کم",
+	"ui.library.page.less_destinations": "کم منزلیں",
 	"ui.library.page.more": "مزید",
 	"ui.library.page.more_destinations": "مزید منزلیں",
 	"ui.library.preview.breadcrumb": "لائبریری / {name}",
