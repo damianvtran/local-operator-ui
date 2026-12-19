@@ -1,6 +1,7 @@
 import AppKit
 import Carbon
 import CoreGraphics
+import Darwin
 import Foundation
 import ComputerCore
 
@@ -141,6 +142,8 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     private var appKitTransitionRequested = false
     private var appKitWaiters: [CheckedContinuation<Void, Never>] = []
     private var displayReconfigRegistered = false
+    private var supersededByNewerInstance = false
+    private var didShutdown = false
 
     public init(options: CompanionLaunchOptions) {
         self.options = options
@@ -225,7 +228,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     }
 
     public var shouldTransitionToAppKit: Bool {
-        stateLock.withLock { appKitTransitionRequested }
+        stateLock.withLock { appKitTransitionRequested && !supersededByNewerInstance }
     }
 
     /// Starts HTTP RPC, discovery, signal handlers, and status caches WITHOUT initializing
@@ -237,6 +240,10 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             return true
         }
         guard shouldStart else { return }
+
+        // Displace any stale same-configDir companion BEFORE binding hotkeys or publishing host.json
+        // so an old daemon can never steal hotkeys, hijack host.json, or leave CoreAudio muted.
+        displaceStaleCompanionIfNeeded()
 
         installSignalHandlers()
         installStatusCacheObservers()
@@ -342,7 +349,8 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         // U4: Atomically persist durable 0600 `restart-intent.json` BEFORE closing HTTP or exiting
         // so Electron's owned-child exit handler reliably respawns once with preserved controlKey.
         MainActor.assumeIsolated {
-            if self.permissionCoordinator?.shouldCheckpointOnTermination == true {
+            let wasSuperseded = self.stateLock.withLock { self.supersededByNewerInstance }
+            if !wasSuperseded && self.permissionCoordinator?.shouldCheckpointOnTermination == true {
                 try? self.discoveryStore.saveRestartIntent(
                     reason: "after_tcc_restart",
                     oldInstanceId: self.instanceId
@@ -574,6 +582,9 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             return existing
         }
         let pill = PillWindowController()
+        pill.setLevelProvider { [weak self] in
+            self?.voiceManager.latestInputRMS ?? 0.0
+        }
 
         // Keep ResponseCard locked 8 pt below Pill across display changes & re-summons (D3).
         pill.onFrameChanged = { [weak self] newFrame in
@@ -930,7 +941,9 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 heartbeatAt: now,
                 capabilities: ComputerProtocol.defaultCapabilities
             )
-            try discoveryStore.publish(record: record)
+            try discoveryStore.publish(record: record) { [weak self] in
+                self?.handleHostSuperseded()
+            }
 
             stateLock.withLock {
                 ready = true
@@ -941,10 +954,88 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         }
     }
 
-    private func shutdownCleanly() {
-        stateLock.withLock {
-            ready = false
+    private static func executableBasename(forPID pid: Int32) -> String? {
+        guard pid > 0 else { return nil }
+        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
+        let len = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+        guard len > 0 else { return nil }
+        let bytes = buffer.prefix(Int(len)).map { UInt8(bitPattern: $0) }
+        let path = String(decoding: bytes, as: UTF8.self)
+        return URL(fileURLWithPath: path).lastPathComponent
+    }
+
+    /// Displaces a stale companion sharing THIS exact `configDir`'s `host.json` when we are
+    /// launched `--managed` by Desktop or running a newer version. Strictly verifies the target
+    /// PID's executable basename via `proc_pidpath` so a recycled or unrelated PID is never signaled.
+    private func displaceStaleCompanionIfNeeded() {
+        guard let existing = try? discoveryStore.readHostRecord() else { return }
+        let selfPid = getpid()
+        let oldPid = existing.pid
+        guard oldPid > 0, oldPid != selfPid else { return }
+        guard isManagedByHost || existing.appVersion != appVersion else { return }
+        guard Self.executableBasename(forPID: oldPid) == "LocalOperatorComputer" else { return }
+
+        fputs(
+            "[computer] displacing stale companion pid=\(oldPid) version=\(existing.appVersion) (self=\(selfPid) version=\(appVersion) managed=\(isManagedByHost))\n",
+            stderr
+        )
+        _ = kill(oldPid, SIGTERM)
+
+        let termDeadline = Date().timeIntervalSinceReferenceDate + 1.5
+        while Date().timeIntervalSinceReferenceDate < termDeadline {
+            if !DiscoveryStore.defaultIsPidAlive(oldPid) {
+                return
+            }
+            usleep(50_000)
         }
+
+        if DiscoveryStore.defaultIsPidAlive(oldPid),
+           Self.executableBasename(forPID: oldPid) == "LocalOperatorComputer"
+        {
+            _ = kill(oldPid, SIGKILL)
+            let killDeadline = Date().timeIntervalSinceReferenceDate + 0.3
+            while Date().timeIntervalSinceReferenceDate < killDeadline {
+                if !DiscoveryStore.defaultIsPidAlive(oldPid) {
+                    return
+                }
+                usleep(25_000)
+            }
+        }
+    }
+
+    private func handleHostSuperseded() {
+        fputs("[computer] host.json superseded by newer companion; shutting down cleanly\n", stderr)
+        stateLock.withLock {
+            supersededByNewerInstance = true
+            appKitTransitionRequested = false
+        }
+        // Dispatch cleanup onto the main thread because Carbon `hotkeyManager.unregisterAll()`
+        // and `workspaceObservers` mutations are main-thread affine; the 0.5 s fallback ensures
+        // prompt exit if the main run loop is stalled.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let hasAppKit = self.stateLock.withLock { self.appKitStarted }
+            self.shutdownCleanly()
+            if hasAppKit {
+                NSApplication.shared.terminate(nil)
+            } else {
+                CFRunLoopStop(CFRunLoopGetMain())
+                exit(0)
+            }
+        }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.5) {
+            exit(0)
+        }
+    }
+
+    private func shutdownCleanly() {
+        let shouldRun = stateLock.withLock { () -> Bool in
+            ready = false
+            if didShutdown { return false }
+            didShutdown = true
+            return true
+        }
+        guard shouldRun else { return }
 
         if displayReconfigRegistered {
             displayReconfigRegistered = false
@@ -1108,6 +1199,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                     try voiceManager.enable(bindingId: binding)
                 }
                 stateLock.withLock { currentMicState = .listening }
+                pillController?.resignEmptyInputFocusForVoice()
                 pillController?.updateState(source: .directUI, micState: .listening, taskState: task)
             } catch {
                 if PermissionCoordinator.permissionState(for: .microphone) != .granted {
@@ -1167,7 +1259,9 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 currentMicState = .listening
                 return directTaskState
             }
-            ensurePillController().updateState(source: .directUI, micState: .listening, taskState: task)
+            let pill = ensurePillController()
+            pill.resignEmptyInputFocusForVoice()
+            pill.updateState(source: .directUI, micState: .listening, taskState: task)
         } catch {
             if PermissionCoordinator.permissionState(for: .microphone) != .granted {
                 ensurePermissionCoordinator().openOnboarding(for: .microphone, openSystemSettings: true)
@@ -2373,6 +2467,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             if pill.presentationMode == .hidden {
                 pill.show(source: context.invocationSource, focusField: false)
             }
+            pill.resignEmptyInputFocusForVoice()
             pill.updateState(source: context.invocationSource, micState: .listening, taskState: task)
             return VoiceToggleResult(enabled: true, sessionId: context.sessionId)
         } else {
@@ -2419,6 +2514,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         if pill.presentationMode == .hidden {
             pill.show(source: context.invocationSource, focusField: false)
         }
+        pill.resignEmptyInputFocusForVoice()
         pill.updateState(source: context.invocationSource, micState: .listening, taskState: task)
         return stream
     }

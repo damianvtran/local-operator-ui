@@ -9,6 +9,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
 import {
 	chmodSync,
 	existsSync,
@@ -22,7 +23,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -15260,6 +15261,1167 @@ test("isolated --user-data-dir and LOCAL_OPERATOR_COMPUTER_DISABLE skip companio
 				"every resolveComputerHostAutoStart call in src/main/index.ts must read pre-dotenv launchEnv",
 			);
 		}
+	} finally {
+		cleanup();
+	}
+});
+
+const RE_EXTERNAL_LEASE_SESSION = /cli-agent-session-42/;
+const RE_DEFERRING_LAUNCH = /deferring managed companion launch/i;
+const RE_SESSION_KEY_HEADER = /^x-local-operator-computer-key$/i;
+const RE_INSTANCE_ID_HEADER = /^x-local-operator-computer-instance$/i;
+const RE_CONTENT_TYPE_HEADER = /^content-type$/i;
+const RE_UUID_V4 =
+	/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function getHeaderCaseInsensitive(headers, pattern) {
+	if (!headers) return undefined;
+	for (const [key, value] of Object.entries(headers)) {
+		if (pattern.test(key)) return value;
+	}
+	return undefined;
+}
+
+test("Stale same-configDir companion cleanup: kills same-configDir daemon/old-version, preserves other --config-dir, probes, unrelated PIDs, and external active leases", async () => {
+	const { host, cleanup } = await loadModules();
+	try {
+		await withTempDir(async (dir) => {
+			const fakeHome = join(dir, "home");
+			const defaultConfigDir = join(fakeHome, ".local-operator");
+			const isolatedConfigDir = join(dir, "isolated-config");
+			const otherConfigDir = join(dir, "other-config");
+
+			const psEntries = [
+				{
+					pid: 1001,
+					command:
+						"/Users/damian/.local/share/lop/computer/Local Operator Computer.app/Contents/MacOS/LocalOperatorComputer --daemon",
+					env: { HOME: fakeHome },
+				},
+				{
+					pid: 1002,
+					command: `/Users/damian/.local/share/lop/computer/Local Operator Computer.app/Contents/MacOS/LocalOperatorComputer --config-dir ${defaultConfigDir} --managed`,
+				},
+				{
+					pid: 1003,
+					command: `/Users/damian/.local/share/lop/computer/Local Operator Computer.app/Contents/MacOS/LocalOperatorComputer --config-dir ${isolatedConfigDir} --managed`,
+				},
+				{
+					pid: 1004,
+					command: `/Users/damian/.local/share/lop/computer/Local Operator Computer.app/Contents/MacOS/LocalOperatorComputer --config-dir ${otherConfigDir} --daemon`,
+				},
+				{
+					pid: 1005,
+					command:
+						"/Users/damian/.local/share/lop/computer/Local Operator Computer.app/Contents/MacOS/LocalOperatorComputer --lo-computer-probe",
+				},
+				{
+					pid: 1006,
+					command: `/Users/damian/.local/share/lop/computer/Local Operator Computer.app/Contents/MacOS/LocalOperatorComputer --config-dir ${isolatedConfigDir} --verify-pill-editing`,
+				},
+				{
+					pid: 1007,
+					command:
+						"/bin/bash -c echo /Users/damian/LocalOperatorComputer --daemon",
+				},
+				{
+					pid: 1008,
+					command: "node /tmp/unrelated.mjs LocalOperatorComputer",
+				},
+			];
+
+			// 1. Default configDir matches omitted --config-dir daemon (1001) + explicit default --config-dir (1002),
+			//    never other --config-dir (1003, 1004), transient probes (1005, 1006), or unrelated processes (1007, 1008).
+			const defaultMatches = host.findStaleCompanionPidsForConfigDir({
+				configDir: defaultConfigDir,
+				defaultConfigDir,
+				home: fakeHome,
+				selfPid: 9999,
+				platform: "darwin",
+				listProcesses: () => psEntries,
+			});
+			assert.deepEqual(
+				defaultMatches.sort((a, b) => a - b),
+				[1001, 1002],
+			);
+
+			// 2. Isolated configDir matches ONLY pid 1003 (NEVER omitted --config-dir daemon 1001 or other 1004!).
+			const isolatedMatches = host.findStaleCompanionPidsForConfigDir({
+				configDir: isolatedConfigDir,
+				defaultConfigDir,
+				home: fakeHome,
+				selfPid: 9999,
+				platform: "darwin",
+				listProcesses: () => psEntries,
+			});
+			assert.deepEqual(isolatedMatches, [1003]);
+
+			// 3. terminateStaleCompanionsForConfigDir sends SIGTERM and escalates stubborn PID to SIGKILL.
+			const alive = new Set([1001, 1002]);
+			const signals = [];
+			const res1 = await host.terminateStaleCompanionsForConfigDir({
+				configDir: defaultConfigDir,
+				defaultConfigDir,
+				home: fakeHome,
+				selfPid: 9999,
+				platform: "darwin",
+				termWaitMs: 60,
+				killWaitMs: 40,
+				sleepMs: async () => {
+					await new Promise((r) => setTimeout(r, 15));
+				},
+				listProcesses: () => psEntries,
+				isAlive: (pid) => alive.has(pid),
+				killProcess: (pid, sig) => {
+					signals.push({ pid, sig });
+					if (pid === 1001 && sig === "SIGTERM") {
+						alive.delete(1001);
+					}
+					if (pid === 1002 && sig === "SIGKILL") {
+						alive.delete(1002);
+					}
+				},
+			});
+			assert.deepEqual(
+				res1.terminatedPids.sort((a, b) => a - b),
+				[1001, 1002],
+			);
+			assert.deepEqual(res1.skippedLeasePids, []);
+			assert.equal(
+				signals.some((s) => s.pid === 1001 && s.sig === "SIGTERM"),
+				true,
+			);
+			assert.equal(
+				signals.some((s) => s.pid === 1001 && s.sig === "SIGKILL"),
+				false,
+				"pid 1001 exited cleanly on SIGTERM and must not receive SIGKILL",
+			);
+			assert.equal(
+				signals.some((s) => s.pid === 1002 && s.sig === "SIGTERM"),
+				true,
+			);
+			assert.equal(
+				signals.some((s) => s.pid === 1002 && s.sig === "SIGKILL"),
+				true,
+				"stubborn pid 1002 escalates to SIGKILL after termWaitMs",
+			);
+
+			// 4. Same-version companion holding an active external agent_tool lease is preserved when bundleWillUpdate === false,
+			//    using the real POST /status RequestEnvelope + instance/session headers protocol.
+			const leaseSignals = [];
+			const warnings = [];
+			const statusRequests = [];
+			const hostRecord = {
+				host: "computer",
+				proto: 1,
+				instance_id: "inst-ext-lease",
+				pid: 1003,
+				port: 49123,
+				session_key: "a".repeat(64),
+				platform: "darwin",
+				arch: "arm64",
+				app_version: "0.79.30",
+				bundle_id: "com.local-operator.computer",
+				started_at: Date.now() / 1000,
+				heartbeat_at: Date.now() / 1000,
+				capabilities: ["ax", "hud", "voice"],
+			};
+			const resLeaseSkip = await host.terminateStaleCompanionsForConfigDir({
+				configDir: isolatedConfigDir,
+				defaultConfigDir,
+				home: fakeHome,
+				selfPid: 9999,
+				platform: "darwin",
+				hostRecord,
+				appVersion: "0.79.30",
+				bundleWillUpdate: false,
+				listProcesses: () => psEntries,
+				fetchImpl: async (url, init) => {
+					statusRequests.push({ url, init });
+					return new Response(
+						JSON.stringify({
+							proto: 1,
+							instance_id: hostRecord.instance_id,
+							request_id: "req-1",
+							ok: true,
+							result: {
+								active_lease: { session_id: "cli-agent-session-42" },
+							},
+						}),
+						{ status: 200, headers: { "content-type": "application/json" } },
+					);
+				},
+				killProcess: (pid, sig) => leaseSignals.push({ pid, sig }),
+				isAlive: () => false,
+				log: {
+					info: () => {},
+					warn: (msg) => warnings.push(msg),
+					error: () => {},
+				},
+			});
+			assert.equal(statusRequests.length, 1);
+			assert.equal(statusRequests[0].url, "http://127.0.0.1:49123/status");
+			assert.equal(statusRequests[0].init.method, "POST");
+			assert.equal(
+				getHeaderCaseInsensitive(
+					statusRequests[0].init.headers,
+					RE_CONTENT_TYPE_HEADER,
+				),
+				"application/json",
+			);
+			assert.equal(
+				getHeaderCaseInsensitive(
+					statusRequests[0].init.headers,
+					RE_SESSION_KEY_HEADER,
+				),
+				hostRecord.session_key,
+			);
+			assert.equal(
+				getHeaderCaseInsensitive(
+					statusRequests[0].init.headers,
+					RE_INSTANCE_ID_HEADER,
+				),
+				hostRecord.instance_id,
+			);
+			const sentEnvelope = JSON.parse(statusRequests[0].init.body);
+			assert.equal(sentEnvelope.proto, 1);
+			assert.match(sentEnvelope.request_id, RE_UUID_V4);
+			assert.equal(sentEnvelope.invocation_source, "direct_ui");
+			assert.equal(sentEnvelope.session_id, "desktop-ui");
+			assert.equal(sentEnvelope.turn_id, null);
+			assert.equal(sentEnvelope.worker_id, null);
+			assert.equal(sentEnvelope.lease_id, null);
+			assert.deepEqual(sentEnvelope.params, {});
+			assert.deepEqual(resLeaseSkip.terminatedPids, []);
+			assert.deepEqual(resLeaseSkip.skippedLeasePids, [1003]);
+			assert.equal(leaseSignals.length, 0);
+			assert.equal(warnings.length, 1);
+			assert.match(warnings[0], RE_EXTERNAL_LEASE_SESSION);
+
+			// 5. Same companion IS terminated when bundleWillUpdate === true (must stop before replacing .app bundle on disk!).
+			const resBundleUpdate = await host.terminateStaleCompanionsForConfigDir({
+				configDir: isolatedConfigDir,
+				defaultConfigDir,
+				home: fakeHome,
+				selfPid: 9999,
+				platform: "darwin",
+				hostRecord,
+				appVersion: "0.79.30",
+				bundleWillUpdate: true,
+				listProcesses: () => psEntries,
+				killProcess: (pid, sig) => leaseSignals.push({ pid, sig }),
+				isAlive: () => false,
+			});
+			assert.deepEqual(resBundleUpdate.terminatedPids, [1003]);
+			assert.deepEqual(leaseSignals, [{ pid: 1003, sig: "SIGTERM" }]);
+
+			// 6. ComputerHostManager.start() terminates stale same-configDir companion BEFORE staging & spawning.
+			const events = [];
+			const bundleSrc = join(dir, "Local Operator Computer.app");
+			const execDir = join(bundleSrc, "Contents", "MacOS");
+			mkdirSync(execDir, { recursive: true });
+			writeFileSync(join(execDir, "LocalOperatorComputer"), "#!/bin/sh\n", {
+				mode: 0o755,
+			});
+			const mgrConfigDir = join(dir, "mgr-cfg");
+			mkdirSync(join(mgrConfigDir, "run", "computer-use"), { recursive: true });
+			const staleAlive = new Set([2026]);
+			const manager = new host.ComputerHostManager({
+				isPackaged: false,
+				platform: "darwin",
+				arch: "arm64",
+				appRoot: REPO_ROOT,
+				resourcesPath: join(REPO_ROOT, "resources"),
+				appVersion: "0.79.30",
+				home: fakeHome,
+				env: {
+					LOCAL_OPERATOR_CONFIG_DIR: mgrConfigDir,
+					LOCAL_OPERATOR_COMPUTER_BIN: bundleSrc,
+				},
+				listProcesses: () => [
+					{
+						pid: 2026,
+						command: `/Users/damian/.local/share/lop/computer/Local Operator Computer.app/Contents/MacOS/LocalOperatorComputer --config-dir ${mgrConfigDir} --daemon`,
+					},
+					{
+						pid: 2027,
+						command: `/Users/damian/.local/share/lop/computer/Local Operator Computer.app/Contents/MacOS/LocalOperatorComputer --config-dir ${otherConfigDir} --daemon`,
+					},
+				],
+				killProcess: (pid, sig) => {
+					events.push(`kill:${pid}:${sig}`);
+					staleAlive.delete(pid);
+				},
+				isProcessAliveImpl: (pid) => staleAlive.has(pid),
+				spawnImpl: (cmd, args) => {
+					events.push(`spawn:${cmd}:${args[0]}`);
+					const child = new EventEmitter();
+					child.stderr = new EventEmitter();
+					queueMicrotask(() => child.emit("exit", 1, null));
+					return child;
+				},
+				log: { info: () => {}, warn: () => {}, error: () => {} },
+			});
+			const started = await manager.start();
+			assert.equal(started, false);
+			assert.deepEqual(events, ["kill:2026:SIGTERM", "spawn:/usr/bin/open:-g"]);
+		});
+	} finally {
+		cleanup();
+	}
+});
+
+test("Wave 1 BLOCKER-1 + MAJOR-2: ps comm+command matching rejects unrelated tools, matches --config-dir .../LocalOperatorComputer, and canonicalizes /tmp vs /private/tmp", async () => {
+	const { host, cleanup } = await loadModules();
+	try {
+		await withTempDir(async (dir) => {
+			const fakeHome = join(dir, "home");
+			const defaultConfigDir = join(fakeHome, ".local-operator");
+
+			// 1. Command-only fallback rejects unrelated binaries whose args mention LocalOperatorComputer.
+			const unrelatedEntries = [
+				{
+					pid: 3001,
+					command:
+						"/usr/bin/codesign --verify --deep --strict /Users/damian/.local/share/lop/computer/Local Operator Computer.app/Contents/MacOS/LocalOperatorComputer",
+				},
+				{
+					pid: 3002,
+					command:
+						"/usr/bin/lldb /Users/damian/.local/share/lop/computer/Local Operator Computer.app/Contents/MacOS/LocalOperatorComputer",
+				},
+				{
+					pid: 3003,
+					command:
+						"/bin/sh /tmp/run.sh /Users/damian/.local/share/lop/computer/Local Operator Computer.app/Contents/MacOS/LocalOperatorComputer",
+				},
+				{
+					pid: 3004,
+					command: "/bin/cp /a/LocalOperatorComputer /b/LocalOperatorComputer",
+				},
+				{
+					pid: 3005,
+					command: "/usr/bin/file /a/LocalOperatorComputer",
+				},
+				{
+					pid: 3006,
+					command: "/usr/bin/codesign /a/LocalOperatorComputer",
+				},
+				{
+					pid: 3007,
+					command: "/bin/sh /tmp/run.sh /a/LocalOperatorComputer",
+				},
+			];
+			assert.deepEqual(
+				host.findStaleCompanionPidsForConfigDir({
+					configDir: defaultConfigDir,
+					defaultConfigDir,
+					home: fakeHome,
+					selfPid: 9999,
+					platform: "darwin",
+					listProcesses: () => unrelatedEntries,
+				}),
+				[],
+				"command-only fallback must reject codesign, lldb, sh, cp, and file",
+			);
+
+			// 2. Real companions with --config-dir ending in /LocalOperatorComputer and spaces in .app path DO match.
+			const cfgEndingInExec = "/tmp/foo/LocalOperatorComputer";
+			const realCompanionEntries = [
+				{
+					pid: 3101,
+					command: `/Users/damian/.local/share/lop/computer/Local Operator Computer.app/Contents/MacOS/LocalOperatorComputer --config-dir ${cfgEndingInExec} --daemon`,
+				},
+				{
+					pid: 3102,
+					command: `/Users/damian/build/LocalOperatorComputer --config-dir ${cfgEndingInExec}`,
+				},
+				{
+					pid: 3103,
+					command:
+						"/Users/damian/.local/share/lop/computer/Local Operator Computer.app/Contents/MacOS/LocalOperatorComputer --daemon",
+					env: { HOME: fakeHome },
+				},
+			];
+			assert.deepEqual(
+				host.findStaleCompanionPidsForConfigDir({
+					configDir: cfgEndingInExec,
+					defaultConfigDir,
+					home: fakeHome,
+					selfPid: 9999,
+					platform: "darwin",
+					listProcesses: () => realCompanionEntries,
+				}),
+				[3101, 3102],
+				"must match real companions whose --config-dir ends in /LocalOperatorComputer without swallowing args",
+			);
+			assert.deepEqual(
+				host.findStaleCompanionPidsForConfigDir({
+					configDir: defaultConfigDir,
+					defaultConfigDir,
+					home: fakeHome,
+					selfPid: 9999,
+					platform: "darwin",
+					listProcesses: () => realCompanionEntries,
+				}),
+				[3103],
+				"must match real .app companion path with spaces",
+			);
+
+			// 3. Darwin production path queries BOTH `ps -ww -axo pid=,comm=` AND `ps -ww -axo pid=,command=` via `run`.
+			//    Use a real temp symlink so symlink canonicalization works identically on Linux and macOS CI.
+			const realRoot = join(dir, "real-root");
+			const linkRoot = join(dir, "link-root");
+			mkdirSync(realRoot, { recursive: true });
+			symlinkSync(realRoot, linkRoot);
+			const realCfgEndingInExec = join(
+				realRoot,
+				"foo",
+				"LocalOperatorComputer",
+			);
+			const linkCfgEndingInExec = join(
+				linkRoot,
+				"foo",
+				"LocalOperatorComputer",
+			);
+			const psCalls = [];
+			const psCommandStdout = [
+				" 4001 /usr/bin/codesign --verify /Users/damian/.local/share/lop/computer/Local Operator Computer.app/Contents/MacOS/LocalOperatorComputer",
+				` 4002 /Users/damian/.local/share/lop/computer/Local Operator Computer.app/Contents/MacOS/LocalOperatorComputer --config-dir ${linkCfgEndingInExec} --daemon`,
+				` 4003 /Users/damian/My Apps/LocalOperatorComputer --config-dir ${linkCfgEndingInExec}`,
+				" 4004 /bin/cp /a/LocalOperatorComputer /b/LocalOperatorComputer",
+			].join("\n");
+			const psCommStdout = [
+				" 4001 /usr/bin/codesign",
+				" 4002 /Users/damian/.local/share/lop/computer/Local Operator Computer.app/Contents/MacOS/LocalOperatorComputer",
+				" 4003 /Users/damian/My Apps/LocalOperatorComputer",
+				" 4004 /bin/cp",
+			].join("\n");
+			const darwinRun = (cmd, args) => {
+				psCalls.push([cmd, ...args]);
+				if (args.includes("pid=,comm=")) {
+					return { status: 0, stdout: psCommStdout, stderr: "" };
+				}
+				if (args.includes("pid=,command=")) {
+					return { status: 0, stdout: psCommandStdout, stderr: "" };
+				}
+				return { status: 1, stdout: "", stderr: "unexpected" };
+			};
+			const darwinMatches = host.findStaleCompanionPidsForConfigDir({
+				configDir: realCfgEndingInExec,
+				defaultConfigDir,
+				home: fakeHome,
+				selfPid: 9999,
+				platform: "darwin",
+				run: darwinRun,
+			});
+			assert.deepEqual(
+				darwinMatches,
+				[4002, 4003],
+				"darwin ps comm+command must verify basename(comm), slice args cleanly, and canonicalize symlinks",
+			);
+			assert.equal(
+				psCalls.some((c) => c[0] === "/bin/ps" && c.includes("pid=,comm=")),
+				true,
+				"darwin must query ps -ww -axo pid=,comm=",
+			);
+			assert.equal(
+				psCalls.some((c) => c[0] === "/bin/ps" && c.includes("pid=,command=")),
+				true,
+				"darwin must query ps -ww -axo pid=,command=",
+			);
+
+			// 3b. MINOR-A: darwin MUST fail closed (`[]`) when `ps -ww -axo pid=,comm=` exits non-zero
+			//     rather than falling back to command-only regex matching.
+			const failCommRun = (_cmd, args) => {
+				if (args.includes("pid=,command=")) {
+					return { status: 0, stdout: psCommandStdout, stderr: "" };
+				}
+				if (args.includes("pid=,comm=")) {
+					return { status: 1, stdout: "", stderr: "ps comm unavailable" };
+				}
+				return { status: 1, stdout: "", stderr: "unexpected" };
+			};
+			assert.deepEqual(
+				host.findStaleCompanionPidsForConfigDir({
+					configDir: realCfgEndingInExec,
+					defaultConfigDir,
+					home: fakeHome,
+					selfPid: 9999,
+					platform: "darwin",
+					run: failCommRun,
+				}),
+				[],
+				"darwin must fail closed when ps pid=,comm= exits non-zero",
+			);
+
+			// 4. Direct commOutput + psOutput deterministic API rejects non-matching comm even on crafted command.
+			assert.deepEqual(
+				host.findStaleCompanionPidsForConfigDir({
+					configDir: defaultConfigDir,
+					defaultConfigDir,
+					home: fakeHome,
+					selfPid: 9999,
+					platform: "darwin",
+					psOutput:
+						" 4101 /Users/damian/.local/share/lop/computer/Local Operator Computer.app/Contents/MacOS/LocalOperatorComputer --daemon\n",
+					commOutput: " 4101 /usr/bin/lldb\n",
+				}),
+				[],
+				"explicit non-matching comm must always reject even if argv[0] spoofs LocalOperatorComputer",
+			);
+
+			// 5. MAJOR-2: cross-platform symlink canonicalization (existing AND non-existent nested subdirs).
+			const realExistingSubdir = join(realRoot, "existing", "cfg");
+			const linkExistingSubdir = join(linkRoot, "existing", "cfg");
+			mkdirSync(realExistingSubdir, { recursive: true });
+			assert.equal(
+				host.canonicalizePath(realExistingSubdir, fakeHome),
+				host.canonicalizePath(linkExistingSubdir, fakeHome),
+				"existing nested subdir across symlink must canonicalize identically",
+			);
+			assert.deepEqual(
+				host.findStaleCompanionPidsForConfigDir({
+					configDir: linkExistingSubdir,
+					defaultConfigDir,
+					home: fakeHome,
+					selfPid: 9999,
+					platform: "darwin",
+					listProcesses: () => [
+						{
+							pid: 5101,
+							command: `/Users/damian/.local/share/lop/computer/Local Operator Computer.app/Contents/MacOS/LocalOperatorComputer --config-dir ${realExistingSubdir} --daemon`,
+						},
+					],
+				}),
+				[5101],
+				"symlinked existing configDir must match real-path --config-dir",
+			);
+			assert.deepEqual(
+				host.findStaleCompanionPidsForConfigDir({
+					configDir: realExistingSubdir,
+					defaultConfigDir,
+					home: fakeHome,
+					selfPid: 9999,
+					platform: "darwin",
+					listProcesses: () => [
+						{
+							pid: 5102,
+							command: `/Users/damian/.local/share/lop/computer/Local Operator Computer.app/Contents/MacOS/LocalOperatorComputer --config-dir ${linkExistingSubdir} --daemon`,
+						},
+					],
+				}),
+				[5102],
+				"real-path existing configDir must match symlinked --config-dir",
+			);
+
+			const realMissingSubdir = join(realRoot, "missing", "nested", "dir");
+			const linkMissingSubdir = join(linkRoot, "missing", "nested", "dir");
+			assert.equal(
+				host.canonicalizePath(realMissingSubdir, fakeHome),
+				host.canonicalizePath(linkMissingSubdir, fakeHome),
+				"non-existent nested subdir across symlink must canonicalize identically",
+			);
+			assert.deepEqual(
+				host.findStaleCompanionPidsForConfigDir({
+					configDir: linkMissingSubdir,
+					defaultConfigDir,
+					home: fakeHome,
+					selfPid: 9999,
+					platform: "darwin",
+					listProcesses: () => [
+						{
+							pid: 5103,
+							command: `/Users/damian/.local/share/lop/computer/Local Operator Computer.app/Contents/MacOS/LocalOperatorComputer --config-dir ${realMissingSubdir} --daemon`,
+						},
+					],
+				}),
+				[5103],
+				"symlinked non-existent nested configDir must match real-path --config-dir",
+			);
+			assert.deepEqual(
+				host.findStaleCompanionPidsForConfigDir({
+					configDir: realMissingSubdir,
+					defaultConfigDir,
+					home: fakeHome,
+					selfPid: 9999,
+					platform: "darwin",
+					listProcesses: () => [
+						{
+							pid: 5104,
+							command: `/Users/damian/.local/share/lop/computer/Local Operator Computer.app/Contents/MacOS/LocalOperatorComputer --config-dir ${linkMissingSubdir} --daemon`,
+						},
+					],
+				}),
+				[5104],
+				"real-path non-existent nested configDir must match symlinked --config-dir",
+			);
+
+			// Additional macOS-specific `/tmp` <-> `/private/tmp` symlink check.
+			if (process.platform === "darwin") {
+				const uniqueName = `lo-test-cfg-${process.pid}-${Date.now()}`;
+				const tmpNonExistent = `/tmp/${uniqueName}/nested/dir`;
+				const privateTmpNonExistent = `/private/tmp/${uniqueName}/nested/dir`;
+				assert.equal(
+					host.canonicalizePath(tmpNonExistent, fakeHome),
+					host.canonicalizePath(privateTmpNonExistent, fakeHome),
+				);
+				assert.deepEqual(
+					host.findStaleCompanionPidsForConfigDir({
+						configDir: `/tmp/${uniqueName}`,
+						defaultConfigDir,
+						home: fakeHome,
+						selfPid: 9999,
+						platform: "darwin",
+						listProcesses: () => [
+							{
+								pid: 5001,
+								command: `/Users/damian/.local/share/lop/computer/Local Operator Computer.app/Contents/MacOS/LocalOperatorComputer --config-dir /private/tmp/${uniqueName} --daemon`,
+							},
+						],
+					}),
+					[5001],
+					"/tmp/<cfg> must match --config-dir /private/tmp/<cfg>",
+				);
+				assert.deepEqual(
+					host.findStaleCompanionPidsForConfigDir({
+						configDir: privateTmpNonExistent,
+						defaultConfigDir,
+						home: fakeHome,
+						selfPid: 9999,
+						platform: "darwin",
+						listProcesses: () => [
+							{
+								pid: 5002,
+								command: `/Users/damian/.local/share/lop/computer/Local Operator Computer.app/Contents/MacOS/LocalOperatorComputer --config-dir ${tmpNonExistent} --daemon`,
+							},
+						],
+					}),
+					[5002],
+					"non-existent subdirs under /private/tmp must match /tmp",
+				);
+			}
+		});
+	} finally {
+		cleanup();
+	}
+});
+
+test("Wave 1 BLOCKER-2: isolated home + empty env reads ONLY <tempHome>/.local-operator/run/computer-use/host.json and never matches os.homedir()", async () => {
+	const { host, cleanup } = await loadModules();
+	try {
+		await withTempDir(async (dir) => {
+			const isolatedHome = join(dir, "isolated-home");
+			const isolatedRunDir = join(
+				isolatedHome,
+				".local-operator",
+				"run",
+				"computer-use",
+			);
+			mkdirSync(isolatedRunDir, { recursive: true });
+
+			// When isolatedHome has no host.json, readHostDiscoveryRecord({}, isolatedHome) MUST return null
+			// even if the real os.homedir() has a live host.json!
+			assert.equal(host.readHostDiscoveryRecord({}, isolatedHome), null);
+
+			// When isolatedHome DOES have a host.json, readHostDiscoveryRecord({}, isolatedHome) reads ONLY it.
+			const nowS = Date.now() / 1000;
+			const isoRecord = {
+				host: "computer",
+				proto: 1,
+				instance_id: "inst-isolated-home",
+				pid: 6060,
+				port: 51234,
+				session_key: "b".repeat(64),
+				platform: "darwin",
+				arch: "arm64",
+				app_version: "0.79.30",
+				bundle_id: "com.local-operator.computer",
+				started_at: nowS,
+				heartbeat_at: nowS,
+				capabilities: ["ax", "hud", "voice"],
+			};
+			writeFileSync(
+				join(isolatedRunDir, "host.json"),
+				JSON.stringify(isoRecord),
+				{ mode: 0o600 },
+			);
+			const loaded = host.readHostDiscoveryRecord({}, isolatedHome);
+			assert.equal(loaded?.instance_id, "inst-isolated-home");
+			assert.equal(loaded?.pid, 6060);
+
+			// ComputerHostManager.start() with isolated home and NO LOCAL_OPERATOR_CONFIG_DIR
+			// must NEVER read os.homedir()'s host.json or signal a live os.homedir() companion PID.
+			rmSync(join(isolatedRunDir, "host.json"), { force: true });
+			const bundleSrc = join(dir, "Local Operator Computer.app");
+			const execDir = join(bundleSrc, "Contents", "MacOS");
+			mkdirSync(execDir, { recursive: true });
+			writeFileSync(join(execDir, "LocalOperatorComputer"), "#!/bin/sh\n", {
+				mode: 0o755,
+			});
+			const realHostRecord = host.readHostDiscoveryRecord({}, homedir());
+			const hostHomePid = realHostRecord?.pid ?? 77777;
+			const killedPids = [];
+			const manager = new host.ComputerHostManager({
+				isPackaged: false,
+				platform: "darwin",
+				arch: "arm64",
+				appRoot: REPO_ROOT,
+				resourcesPath: join(REPO_ROOT, "resources"),
+				appVersion: "0.79.30",
+				home: isolatedHome,
+				env: {
+					LOCAL_OPERATOR_COMPUTER_BIN: bundleSrc,
+				},
+				listProcesses: () => [
+					{
+						pid: hostHomePid,
+						comm: "/Users/damian/.local/share/lop/computer/Local Operator Computer.app/Contents/MacOS/LocalOperatorComputer",
+						command: `/Users/damian/.local/share/lop/computer/Local Operator Computer.app/Contents/MacOS/LocalOperatorComputer --config-dir ${join(homedir(), ".local-operator")} --daemon`,
+					},
+				],
+				killProcess: (pid) => {
+					killedPids.push(pid);
+				},
+				isProcessAliveImpl: () => false,
+				spawnImpl: () => {
+					const child = new EventEmitter();
+					child.stderr = new EventEmitter();
+					queueMicrotask(() => child.emit("exit", 1, null));
+					return child;
+				},
+				log: { info: () => {}, warn: () => {}, error: () => {} },
+			});
+			await manager.start();
+			assert.deepEqual(
+				killedPids,
+				[],
+				"isolated home must NEVER signal a companion running under os.homedir()",
+			);
+		});
+	} finally {
+		cleanup();
+	}
+});
+
+test("Wave 1 MAJOR-1 + MINOR-2: ComputerHostManager.start() defers launch on active external lease & willMacosCompanionRestage returns false on bad source codesign", async () => {
+	const { host, cleanup } = await loadModules();
+	try {
+		await withTempDir(async (dir) => {
+			const fakeHome = join(dir, "home");
+			const cfgDir = join(dir, "lease-cfg");
+			const runDir = join(cfgDir, "run", "computer-use");
+			mkdirSync(runDir, { recursive: true });
+
+			const bundleSrc = join(dir, "Local Operator Computer.app");
+			const execDir = join(bundleSrc, "Contents", "MacOS");
+			mkdirSync(execDir, { recursive: true });
+			writeFileSync(join(execDir, "LocalOperatorComputer"), "#!/bin/sh\n", {
+				mode: 0o755,
+			});
+
+			// Pre-stage matching version so bundleWillUpdate === false.
+			host.stageMacosCompanion({
+				bundledAppPath: bundleSrc,
+				appVersion: "0.79.30",
+				home: fakeHome,
+				requireSignature: false,
+			});
+
+			const nowS = Date.now() / 1000;
+			const hostRecord = {
+				host: "computer",
+				proto: 1,
+				instance_id: "inst-active-ext-lease",
+				pid: 8081,
+				port: 51881,
+				session_key: "c".repeat(64),
+				platform: "darwin",
+				arch: "arm64",
+				app_version: "0.79.30",
+				bundle_id: "com.local-operator.computer",
+				started_at: nowS,
+				heartbeat_at: nowS,
+				capabilities: ["ax", "hud", "voice"],
+			};
+			writeFileSync(join(runDir, "host.json"), JSON.stringify(hostRecord), {
+				mode: 0o600,
+			});
+
+			const infoLogs = [];
+			const killed = [];
+			let spawnCalls = 0;
+			const observedStatusCalls = [];
+
+			const manager = new host.ComputerHostManager({
+				isPackaged: false,
+				platform: "darwin",
+				arch: "arm64",
+				appRoot: REPO_ROOT,
+				resourcesPath: join(REPO_ROOT, "resources"),
+				appVersion: "0.79.30",
+				home: fakeHome,
+				env: {
+					LOCAL_OPERATOR_CONFIG_DIR: cfgDir,
+					LOCAL_OPERATOR_COMPUTER_BIN: bundleSrc,
+				},
+				listProcesses: () => [
+					{
+						pid: 8081,
+						comm: "/Users/damian/.local/share/lop/computer/Local Operator Computer.app/Contents/MacOS/LocalOperatorComputer",
+						command: `/Users/damian/.local/share/lop/computer/Local Operator Computer.app/Contents/MacOS/LocalOperatorComputer --config-dir ${cfgDir} --daemon`,
+					},
+				],
+				fetchImpl: async (url, init) => {
+					observedStatusCalls.push({ url, init });
+					assert.equal(init.method, "POST");
+					assert.equal(
+						getHeaderCaseInsensitive(init.headers, RE_INSTANCE_ID_HEADER),
+						hostRecord.instance_id,
+					);
+					assert.equal(
+						getHeaderCaseInsensitive(init.headers, RE_SESSION_KEY_HEADER),
+						hostRecord.session_key,
+					);
+					return new Response(
+						JSON.stringify({
+							proto: 1,
+							instance_id: hostRecord.instance_id,
+							request_id: JSON.parse(init.body).request_id,
+							ok: true,
+							result: {
+								platform: "darwin",
+								arch: "arm64",
+								app_version: "0.79.30",
+								capabilities: ["ax", "hud", "voice"],
+								permissions: {
+									accessibility: "granted",
+									screen_recording: "granted",
+									microphone: "granted",
+									input: "granted",
+								},
+								frontmost_app_id: "com.apple.Terminal",
+								displays: [],
+								active_lease: { session_id: "cli-agent-session-42" },
+								listening: false,
+								capture_tier: 0,
+							},
+						}),
+						{ status: 200, headers: { "content-type": "application/json" } },
+					);
+				},
+				killProcess: (pid, sig) => killed.push({ pid, sig }),
+				isProcessAliveImpl: () => true,
+				spawnImpl: () => {
+					spawnCalls += 1;
+					throw new Error(
+						"spawnCompanion must NOT run when external lease is active",
+					);
+				},
+				log: {
+					info: (msg) => infoLogs.push(msg),
+					warn: () => {},
+					error: () => {},
+				},
+			});
+
+			const started = await manager.start();
+			assert.equal(started, false);
+			assert.equal(spawnCalls, 0, "must NOT spawn replacement companion");
+			assert.deepEqual(killed, [], "must NOT kill external lease holder");
+			assert.equal(
+				infoLogs.some((m) => RE_DEFERRING_LAUNCH.test(m)),
+				true,
+				"must log deferral message",
+			);
+			assert.equal(
+				observedStatusCalls.length >= 2,
+				true,
+				"must query POST /status for lease check and read-only status refresh",
+			);
+			const snap = manager.getStatusSnapshot();
+			assert.equal(snap.running, true);
+			assert.equal(snap.activeLeaseSessionId, "cli-agent-session-42");
+			// Preserve M6/SEC-3 strict ownership: ownedInstanceId stays null -> postDirectControl refuses host_unowned.
+			const directRes = await manager.postDirectControl("/hud/dismiss", {});
+			assert.equal(directRes.ok, false);
+			assert.equal(directRes.code, "host_unowned");
+
+			// MINOR-2: willMacosCompanionRestage MUST return false when source bundle fails codesign,
+			// both when a staged bundle already exists and when no staged bundle exists yet.
+			const failCodesign = () => ({
+				status: 1,
+				stdout: "",
+				stderr: "code object is not signed at all",
+			});
+			assert.equal(
+				host.willMacosCompanionRestage({
+					bundledAppPath: bundleSrc,
+					appVersion: "0.79.30",
+					home: fakeHome,
+					run: failCodesign,
+					requireSignature: true,
+				}),
+				false,
+				"willMacosCompanionRestage must return false when source codesign fails (staged bundle present)",
+			);
+			assert.equal(
+				host.willMacosCompanionRestage({
+					bundledAppPath: bundleSrc,
+					appVersion: "0.79.30",
+					home: join(dir, "fresh-unstaged-home"),
+					run: failCodesign,
+					requireSignature: true,
+				}),
+				false,
+				"willMacosCompanionRestage must return false when source codesign fails (no staged bundle yet)",
+			);
+		});
+	} finally {
+		cleanup();
+	}
+});
+
+test("Round 2 BLOCKER-2: no---config-dir live host daemon is NEVER matched/killed under isolated home + empty env (ps eww, resolveProcessEnv, unreadable env)", async () => {
+	const { host, cleanup } = await loadModules();
+	try {
+		await withTempDir(async (dir) => {
+			const isolatedHome = join(dir, "iso-home");
+			const isolatedConfigDir = join(isolatedHome, ".local-operator");
+			const otherConfigDir = join(dir, "other-cfg");
+			mkdirSync(join(isolatedConfigDir, "run", "computer-use"), {
+				recursive: true,
+			});
+
+			const daemonBin =
+				"/Users/real-operator/.local/share/lop/computer/Local Operator Computer.app/Contents/MacOS/LocalOperatorComputer";
+			const daemonCmd = `${daemonBin} --daemon`;
+
+			// 1. Pure parsePsEwwEnv unit checks (including spaces in env values and failure modes).
+			const ewwWithSpaces = `${daemonCmd} OSLogRateLimit=64 LO_UPDATE_INSTALLER_STATE=/Users/real-operator/Library/Application Support/Local Operator/state.plist HOME=/Users/real-operator LOCAL_OPERATOR_CONFIG_DIR=/Users/real-operator/My Config Dir/lop EMPTY_VAR= PATH=/usr/bin:/bin\n`;
+			assert.deepEqual(host.parsePsEwwEnv(ewwWithSpaces, daemonCmd), {
+				HOME: "/Users/real-operator",
+				LOCAL_OPERATOR_CONFIG_DIR: "/Users/real-operator/My Config Dir/lop",
+			});
+			assert.deepEqual(
+				host.parsePsEwwEnv(`${daemonCmd} PATH=/usr/bin USER=real`, daemonCmd),
+				{},
+				"valid env tail without HOME/LOCAL_OPERATOR_CONFIG_DIR returns empty object (non-null)",
+			);
+			assert.equal(
+				host.parsePsEwwEnv(`${daemonCmd}\n`, daemonCmd),
+				null,
+				"ps eww without env tail returns null",
+			);
+			assert.equal(
+				host.parsePsEwwEnv("", daemonCmd),
+				null,
+				"empty ps eww stdout returns null",
+			);
+			assert.equal(
+				host.parsePsEwwEnv(
+					"/usr/bin/other-binary --daemon HOME=/Users/real-operator",
+					daemonCmd,
+				),
+				null,
+				"mismatched command prefix (PID reuse) returns null",
+			);
+
+			// 2. Mocked `ps eww` via `run`:
+			//    - PID 7001: live host daemon under HOME=/Users/real-operator (no --config-dir) -> MUST NOT match
+			//    - PID 7002: unreadable env (ps eww exits 1) -> MUST fail closed and NOT match
+			//    - PID 7003: unreadable env (ps eww prints command with no env tail) -> MUST fail closed and NOT match
+			//    - PID 7004: daemon under HOME=<isolatedHome> -> MUST match
+			//    - PID 7005: daemon under HOME=/Users/real-operator + LOCAL_OPERATOR_CONFIG_DIR=<isolatedConfigDir> -> MUST match
+			//    - PID 7006: daemon under HOME=<isolatedHome> + LOCAL_OPERATOR_CONFIG_DIR=<otherConfigDir> -> MUST NOT match
+			const psCommandStdout = [
+				` 7001 ${daemonCmd}`,
+				` 7002 ${daemonCmd}`,
+				` 7003 ${daemonCmd}`,
+				` 7004 ${daemonCmd}`,
+				` 7005 ${daemonCmd}`,
+				` 7006 ${daemonCmd}`,
+			].join("\n");
+			const psCommStdout = [
+				` 7001 ${daemonBin}`,
+				` 7002 ${daemonBin}`,
+				` 7003 ${daemonBin}`,
+				` 7004 ${daemonBin}`,
+				` 7005 ${daemonBin}`,
+				` 7006 ${daemonBin}`,
+			].join("\n");
+			const ewwQueries = [];
+			const mockRun = (_cmd, args) => {
+				if (args.includes("pid=,command=")) {
+					return { status: 0, stdout: psCommandStdout, stderr: "" };
+				}
+				if (args.includes("pid=,comm=")) {
+					return { status: 0, stdout: psCommStdout, stderr: "" };
+				}
+				if (args[0] === "eww" && args[1] === "-p") {
+					const pid = args[2];
+					ewwQueries.push(pid);
+					if (pid === "7001") {
+						return {
+							status: 0,
+							stdout: `${daemonCmd} OSLogRateLimit=64 HOME=/Users/real-operator PATH=/usr/bin\n`,
+							stderr: "",
+						};
+					}
+					if (pid === "7002") {
+						return { status: 1, stdout: "", stderr: "permission denied" };
+					}
+					if (pid === "7003") {
+						return { status: 0, stdout: `${daemonCmd}\n`, stderr: "" };
+					}
+					if (pid === "7004") {
+						return {
+							status: 0,
+							stdout: `${daemonCmd} HOME=${isolatedHome} PATH=/usr/bin\n`,
+							stderr: "",
+						};
+					}
+					if (pid === "7005") {
+						return {
+							status: 0,
+							stdout: `${daemonCmd} HOME=/Users/real-operator LOCAL_OPERATOR_CONFIG_DIR=${isolatedConfigDir}\n`,
+							stderr: "",
+						};
+					}
+					if (pid === "7006") {
+						return {
+							status: 0,
+							stdout: `${daemonCmd} HOME=${isolatedHome} LOCAL_OPERATOR_CONFIG_DIR=${otherConfigDir}\n`,
+							stderr: "",
+						};
+					}
+				}
+				return { status: 1, stdout: "", stderr: "unexpected" };
+			};
+			assert.deepEqual(
+				host.findStaleCompanionPidsForConfigDir({
+					configDir: isolatedConfigDir,
+					defaultConfigDir: isolatedConfigDir,
+					home: isolatedHome,
+					selfPid: 9999,
+					platform: "darwin",
+					run: mockRun,
+				}),
+				[7004, 7005],
+				"ps eww env verification must reject live host daemon (7001), unreadable env (7002/7003), and other LOCAL_OPERATOR_CONFIG_DIR (7006), while matching HOME/LOCAL_OPERATOR_CONFIG_DIR for isolatedConfigDir (7004/7005)",
+			);
+			assert.deepEqual(
+				ewwQueries.sort(),
+				["7001", "7002", "7003", "7004", "7005", "7006"],
+				"ps eww must be queried per no---config-dir candidate PID",
+			);
+
+			// 3. `resolveProcessEnv` + synthetic `listProcesses` under isolated home:
+			//    live host daemon (`HOME=/Users/real-operator`) and unreadable (`null`) return `[]`;
+			//    matching `HOME` or `LOCAL_OPERATOR_CONFIG_DIR` IS matched.
+			const noCfgEntries = [
+				{ pid: 7101, comm: daemonBin, command: daemonCmd },
+				{ pid: 7102, comm: daemonBin, command: daemonCmd },
+			];
+			assert.deepEqual(
+				host.findStaleCompanionPidsForConfigDir({
+					configDir: isolatedConfigDir,
+					defaultConfigDir: isolatedConfigDir,
+					home: isolatedHome,
+					selfPid: 9999,
+					platform: "darwin",
+					listProcesses: () => noCfgEntries,
+					resolveProcessEnv: (pid) =>
+						pid === 7101 ? { HOME: "/Users/real-operator" } : null,
+				}),
+				[],
+				"resolveProcessEnv must reject other-HOME daemon and fail closed on unreadable env",
+			);
+			assert.deepEqual(
+				host.findStaleCompanionPidsForConfigDir({
+					configDir: isolatedConfigDir,
+					defaultConfigDir: isolatedConfigDir,
+					home: isolatedHome,
+					selfPid: 9999,
+					platform: "darwin",
+					listProcesses: () => noCfgEntries,
+					resolveProcessEnv: (pid) =>
+						pid === 7101
+							? { HOME: isolatedHome }
+							: {
+									HOME: "/Users/real-operator",
+									LOCAL_OPERATOR_CONFIG_DIR: isolatedConfigDir,
+								},
+				}),
+				[7101, 7102],
+				"resolveProcessEnv must match both HOME=<isoHome> and LOCAL_OPERATOR_CONFIG_DIR=<isoConfigDir>",
+			);
+
+			// 4. Real OS user default `~/.local-operator` STILL matches an unreadable-env no---config-dir daemon
+			//    (preserves production cleanup if `ps eww` is unavailable for the real user's default config dir).
+			const osRealHome = userInfo().homedir;
+			const osDefaultConfigDir = join(osRealHome, ".local-operator");
+			assert.deepEqual(
+				host.findStaleCompanionPidsForConfigDir({
+					configDir: osDefaultConfigDir,
+					defaultConfigDir: osDefaultConfigDir,
+					home: osRealHome,
+					selfPid: 9999,
+					platform: "darwin",
+					listProcesses: () => [
+						{ pid: 7201, comm: daemonBin, command: daemonCmd },
+					],
+					resolveProcessEnv: () => null,
+				}),
+				[7201],
+				"real OS default configDir preserves match when candidate env is unreadable",
+			);
+
+			// 5. End-to-end ComputerHostManager.start() with isolated home + empty env (no LOCAL_OPERATOR_CONFIG_DIR)
+			//    must NEVER signal a no---config-dir live host daemon (whether real-operator HOME or unreadable env).
+			const bundleSrc = join(dir, "Local Operator Computer.app");
+			const execDir = join(bundleSrc, "Contents", "MacOS");
+			mkdirSync(execDir, { recursive: true });
+			writeFileSync(join(execDir, "LocalOperatorComputer"), "#!/bin/sh\n", {
+				mode: 0o755,
+			});
+			const killedPids = [];
+			const manager = new host.ComputerHostManager({
+				isPackaged: false,
+				platform: "darwin",
+				arch: "arm64",
+				appRoot: REPO_ROOT,
+				resourcesPath: join(REPO_ROOT, "resources"),
+				appVersion: "0.79.30",
+				home: isolatedHome,
+				env: {
+					LOCAL_OPERATOR_COMPUTER_BIN: bundleSrc,
+				},
+				listProcesses: () => [
+					{ pid: 76731, comm: daemonBin, command: daemonCmd },
+					{ pid: 76732, comm: daemonBin, command: daemonCmd },
+				],
+				resolveProcessEnv: (pid) =>
+					pid === 76731 ? { HOME: "/Users/real-operator" } : null,
+				killProcess: (pid) => {
+					killedPids.push(pid);
+				},
+				isProcessAliveImpl: () => false,
+				spawnImpl: () => {
+					const child = new EventEmitter();
+					child.stderr = new EventEmitter();
+					queueMicrotask(() => child.emit("exit", 1, null));
+					return child;
+				},
+				log: { info: () => {}, warn: () => {}, error: () => {} },
+			});
+			await manager.start();
+			assert.deepEqual(
+				killedPids,
+				[],
+				"ComputerHostManager.start() with isolated home + empty env must NEVER kill no---config-dir live host daemons",
+			);
+		});
 	} finally {
 		cleanup();
 	}

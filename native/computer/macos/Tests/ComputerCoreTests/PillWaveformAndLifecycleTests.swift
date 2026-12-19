@@ -1,0 +1,471 @@
+import ComputerCore
+import CoreGraphics
+import Foundation
+import Testing
+
+@Suite("Pill Waveform, VoiceProcessingIO Fallback & DiscoveryStore Supersession")
+struct PillWaveformAndLifecycleTests {
+
+    // MARK: - 1. PillWaveformLevel
+
+    @Test("PillWaveformLevel gates room tone to 0 and keeps quiet speech clearly visible")
+    func waveformLevelNoiseGateAndQuietSpeech() {
+        var level = PillWaveformLevel()
+
+        // Room tone below noiseFloor (0.0035) stays cleanly at 0.0.
+        for rms: Float in [0.0, 0.001, 0.002, 0.003, 0.0035] {
+            let out = level.advance(rawRMS: rms)
+            #expect(out == 0.0, "Room tone RMS \(rms) must gate to 0.0, got \(out)")
+        }
+
+        // Quiet speech (~0.012 RMS) produces a clearly visible bar (> 0.25).
+        let quiet = level.advance(rawRMS: 0.012)
+        #expect(quiet > 0.25 && quiet <= 1.0, "Quiet speech (0.012) should be visibly active (> 0.25), got \(quiet)")
+    }
+
+    @Test("PillWaveformLevel bounds loud speech, decays smoothly on silence, ages skipped ticks, and handles non-finite inputs")
+    func waveformLevelBoundsDecayAndSanitization() {
+        var level = PillWaveformLevel()
+
+        // Loud and extreme inputs remain strictly bounded in 0...1 and never clip or produce NaN.
+        for rms: Float in [0.5, 0.85, 1.0, 4.0] {
+            let out = level.advance(rawRMS: rms)
+            #expect(out.isFinite && out > 0.5 && out <= 1.0, "Loud RMS \(rms) must stay bounded in (0.5, 1.0], got \(out)")
+        }
+
+        // Silence release decays monotonically toward 0.
+        let peak = level.shown
+        let step1 = level.advance(rawRMS: 0.0)
+        let step2 = level.advance(rawRMS: 0.0)
+        #expect(step1 < peak && step2 < step1 && step2 >= 0.0, "Silence should decay monotonically (\(peak) -> \(step1) -> \(step2))")
+
+        // skippedTicks ages stale peak rapidly (never replays stale peak after hidden/suspended window).
+        _ = level.advance(rawRMS: 0.6)
+        let afterSuspend = level.advance(rawRMS: 0.0, skippedTicks: 20)
+        #expect(afterSuspend < 0.001, "20 skipped silent ticks should decay stale peak near 0, got \(afterSuspend)")
+
+        // NaN, +Inf, -Inf, and negative values are sanitized cleanly to silence without poisoning state.
+        for bad: Float in [.nan, .infinity, -.infinity, -0.5] {
+            let out = level.advance(rawRMS: bad)
+            #expect(out.isFinite && out >= 0.0 && out <= 1.0, "Non-finite/negative input \(bad) must sanitize cleanly, got \(out)")
+        }
+
+        // reset() restores baseline referenceFloor and shown == 0.
+        _ = level.advance(rawRMS: 0.9)
+        level.reset()
+        #expect(level.reference == PillWaveformLevel.referenceFloor)
+        #expect(level.shown == 0.0)
+    }
+
+    // MARK: - 2. PillWaveformGeometry
+
+    @Test("PillWaveformGeometry computes exact symmetric odd counts for 272pt and 232pt lanes")
+    func waveformGeometryCountsAndSymmetry() {
+        let full = PillWaveformGeometry(laneWidth: 272.0)
+        #expect(full.capsuleCount == 33, "272 pt lane must produce exact 33 capsules, got \(full.capsuleCount)")
+        #expect(full.capsuleCount % 2 == 1)
+        #expect(abs(full.x(at: 0) - 8.0) < 0.001, "First capsule starts at exact 8 pt inset")
+        let lastRight = full.x(at: full.capsuleCount - 1) + PillWaveformGeometry.capsuleWidth
+        #expect(abs((272.0 - lastRight) - 8.0) < 0.001, "Last capsule ends at exact 8 pt trailing inset")
+
+        // Exact mirror symmetry around the center capsule.
+        let mid = full.capsuleCount / 2
+        let midCenter = full.x(at: mid) + PillWaveformGeometry.capsuleWidth / 2.0
+        #expect(abs(midCenter - 136.0) < 0.001, "Center capsule aligns with exact 136 pt lane midpoint")
+
+        let compactLane = PillWaveformGeometry(laneWidth: 232.0)
+        #expect(compactLane.capsuleCount == 27, "232 pt lane (Stop visible) must produce exact 27 capsules, got \(compactLane.capsuleCount)")
+        #expect(compactLane.capsuleCount % 2 == 1)
+        let compactLastRight = compactLane.x(at: compactLane.capsuleCount - 1) + PillWaveformGeometry.capsuleWidth
+        #expect(abs((232.0 - compactLastRight) - 8.0) < 0.001)
+
+        // Narrow/zero/negative/NaN lanes never crash and produce 0 capsules below capsuleWidth.
+        #expect(PillWaveformGeometry(laneWidth: 0).capsuleCount == 0)
+        #expect(PillWaveformGeometry(laneWidth: 16).capsuleCount == 0)
+        #expect(PillWaveformGeometry(laneWidth: 18).capsuleCount == 0)
+        #expect(PillWaveformGeometry(laneWidth: -10).capsuleCount == 0)
+        #expect(PillWaveformGeometry(laneWidth: .nan).capsuleCount == 0)
+        #expect(PillWaveformGeometry(laneWidth: 19).capsuleCount == 1)
+    }
+
+    @Test("PillWaveformGeometry bar heights stay within 3...22pt and respect Reduce Motion")
+    func waveformGeometryHeightsAndReduceMotion() {
+        let geom = PillWaveformGeometry(laneWidth: 272.0)
+        let centerIdx = geom.capsuleCount / 2
+
+        // Reduce Motion disables idle breathing (level == 0 -> exact 3.0 pt everywhere) and ripple.
+        for idx in 0..<geom.capsuleCount {
+            let silent = geom.barHeight(at: idx, level: 0.0, phaseSeconds: 1.7, reducedMotion: true)
+            #expect(abs(silent - PillWaveformGeometry.minBarHeight) < 0.0001)
+
+            let peakT1 = geom.barHeight(at: idx, level: 1.0, phaseSeconds: 0.1, reducedMotion: true)
+            let peakT2 = geom.barHeight(at: idx, level: 1.0, phaseSeconds: 2.3, reducedMotion: true)
+            #expect(abs(peakT1 - peakT2) < 0.0001, "Reduce Motion height must be phase-invariant")
+            #expect(peakT1 >= PillWaveformGeometry.minBarHeight && peakT1 <= PillWaveformGeometry.maxBarHeight)
+        }
+
+        // Center capsule hits exact 22.0 pt at level == 1.0 (Reduce Motion), tapering symmetrically outward.
+        let centerPeak = geom.barHeight(at: centerIdx, level: 1.0, phaseSeconds: 0.0, reducedMotion: true)
+        let edgePeak = geom.barHeight(at: 0, level: 1.0, phaseSeconds: 0.0, reducedMotion: true)
+        let oppositeEdgePeak = geom.barHeight(at: geom.capsuleCount - 1, level: 1.0, phaseSeconds: 0.0, reducedMotion: true)
+        #expect(abs(centerPeak - PillWaveformGeometry.maxBarHeight) < 0.001)
+        #expect(abs(edgePeak - oppositeEdgePeak) < 0.001)
+        #expect(edgePeak < centerPeak && edgePeak > PillWaveformGeometry.minBarHeight)
+
+        // Normal motion stays strictly within [3.0, 22.0] across all levels & phases.
+        for level: CGFloat in [0.0, 0.25, 0.65, 1.0, 2.0] {
+            for t: CGFloat in [0.0, 0.4, 1.2, 2.1] {
+                for idx in 0..<geom.capsuleCount {
+                    let h = geom.barHeight(at: idx, level: level, phaseSeconds: t, reducedMotion: false)
+                    #expect(h >= PillWaveformGeometry.minBarHeight && h <= PillWaveformGeometry.maxBarHeight)
+                }
+            }
+        }
+    }
+
+    // MARK: - 3. VoiceCaptureCoordinator RMS Metering & VoiceProcessingIO Silent-Stream Fallback
+
+    @Test("VoiceCaptureCoordinator meters live PCM RMS and resets cleanly on disable")
+    func voiceCoordinatorMetersLiveRMS() throws {
+        let clock = TestVoiceClock()
+        let backend = TestVoiceFallbackBackend(supportsFallback: true)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: clock)
+
+        #expect(coordinator.latestInputRMS == 0.0)
+        try coordinator.enable(bindingId: "b-rms", streamMode: true)
+        #expect(coordinator.latestInputRMS == 0.0)
+
+        // Feed a 20 ms 440 Hz sine wave at 0.20 peak amplitude (~0.1414 RMS).
+        let samples: [Int16] = (0..<320).map { i in
+            Int16(sin(2.0 * .pi * 440.0 * Double(i) / 16_000.0) * 0.20 * 32767.0)
+        }
+        backend.pushPCM(samples)
+        let measured = coordinator.latestInputRMS
+        #expect(measured > 0.12 && measured < 0.16, "Expected ~0.1414 RMS, got \(measured)")
+
+        // Digital silence buffer drops RMS back to 0.0.
+        backend.pushPCM([Int16](repeating: 0, count: 320))
+        #expect(coordinator.latestInputRMS == 0.0)
+
+        // Disable resets RMS cleanly even after loud speech.
+        backend.pushPCM(samples)
+        #expect(coordinator.latestInputRMS > 0.1)
+        coordinator.disable()
+        #expect(coordinator.latestInputRMS == 0.0)
+    }
+
+    @Test("VoiceCaptureCoordinator falls back to standard audio input after 1.2s of VoiceProcessingIO digital silence while preserving stream subscriber")
+    func voiceCoordinatorSilentVPFallbackPreservesStream() async throws {
+        let clock = TestVoiceClock()
+        let backend = TestVoiceFallbackBackend(supportsFallback: true)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: clock)
+
+        let stream = try coordinator.openVoiceStream(bindingId: "b-vp-fallback", streamMode: true)
+        let collector = Task { () -> [Data] in
+            var received: [Data] = []
+            for await frame in stream {
+                received.append(frame)
+            }
+            return received
+        }
+
+        // Initial start must request voiceProcessing == true.
+        #expect(backend.startVoiceProcessingFlags == [true])
+        #expect(backend.handles.count == 1)
+        #expect(backend.handles[0].stopped == false)
+
+        // Simulate CoreAudio VoiceProcessingIO delivering digital zeros for 1.1 s (not yet 1.2 s).
+        let zeros = [Int16](repeating: 0, count: 320)
+        backend.pushPCM(zeros)
+        clock.advance(byMs: 1_100)
+        #expect(backend.startVoiceProcessingFlags == [true], "Fallback must not fire before 1200 ms")
+
+        // Advance past 1200 ms -> watchdog stops wedged VP engine and starts standard engine (voiceProcessing == false).
+        clock.advance(byMs: 150)
+        #expect(backend.startVoiceProcessingFlags == [true, false], "Watchdog must restart once with voiceProcessing: false")
+        #expect(backend.handles.count == 2)
+        #expect(backend.handles[0].stopped == true, "Wedged VoiceProcessingIO handle must be stopped")
+        #expect(backend.handles[1].stopped == false)
+        #expect(coordinator.isListening == true && coordinator.isStreamMode == true)
+
+        // Push real speech on the fallback standard engine -> existing AsyncStream subscriber still receives PCM frames!
+        let speech400ms: [Int16] = (0..<6_400).map { i in
+            Int16(sin(2.0 * .pi * 260.0 * Double(i) / 16_000.0) * 0.16 * 32767.0)
+        }
+        backend.pushPCM(speech400ms)
+        #expect(coordinator.latestInputRMS > 0.08)
+
+        coordinator.disable()
+        let rawFrames = await collector.value
+        let decodedPCM = try rawFrames
+            .flatMap { try VoiceStreamWireCodec.decodeFrames(from: $0).frames }
+            .filter { $0.type == .pcm16 }
+        #expect(decodedPCM.count >= 6, "Preserved stream subscriber must receive speech frames after VP fallback (got \(decodedPCM.count))")
+    }
+
+    @Test("VoiceCaptureCoordinator does NOT fall back when VoiceProcessingIO delivers non-zero audio before 1.2s")
+    func voiceCoordinatorNoFallbackWhenAudioArrives() throws {
+        let clock = TestVoiceClock()
+        let backend = TestVoiceFallbackBackend(supportsFallback: true)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: clock)
+
+        try coordinator.enable(bindingId: "b-vp-healthy", streamMode: true)
+        #expect(backend.startVoiceProcessingFlags == [true])
+
+        // Even subtle non-zero room noise cancels the silent-VP watchdog.
+        let roomNoise: [Int16] = (0..<320).map { i in Int16((i % 2 == 0) ? 18 : -18) }
+        backend.pushPCM(roomNoise)
+
+        // Advance well past 1.2 s -> still on the original VoiceProcessingIO engine.
+        clock.advance(byMs: 5_000)
+        #expect(backend.startVoiceProcessingFlags == [true], "Healthy non-zero audio must cancel VP fallback watchdog")
+        #expect(backend.handles.count == 1 && backend.handles[0].stopped == false)
+        coordinator.disable()
+    }
+
+    // MARK: - 4. DiscoveryStore Supersession Protection
+
+    @Test("DiscoveryStore yields without clobbering host.json when superseded by a newer live instance")
+    func discoveryStoreYieldsOnLiveSupersession() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lo-discovery-supersede-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let aliveSet = TestPidSet([1001, 2002])
+        let probe: DiscoveryStore.PidLivenessProbe = { pid in
+            aliveSet.contains(pid)
+        }
+
+        let oldStore = DiscoveryStore(configDir: tmpDir, isPidAlive: probe)
+        let newStore = DiscoveryStore(configDir: tmpDir, isPidAlive: probe)
+
+        let oldRecord = DiscoveryRecord(
+            instanceId: "inst-old",
+            pid: 1001,
+            port: 41001,
+            sessionKey: DiscoveryStore.generateHexKey(),
+            platform: "darwin",
+            arch: "arm64",
+            appVersion: "0.79.28",
+            bundleId: ComputerProtocol.bundleID,
+            startedAt: 1_000,
+            heartbeatAt: 1_000,
+            capabilities: ComputerProtocol.defaultCapabilities
+        )
+        let newRecord = DiscoveryRecord(
+            instanceId: "inst-new",
+            pid: 2002,
+            port: 42002,
+            sessionKey: DiscoveryStore.generateHexKey(),
+            platform: "darwin",
+            arch: "arm64",
+            appVersion: "0.79.29",
+            bundleId: ComputerProtocol.bundleID,
+            startedAt: 1_010,
+            heartbeatAt: 1_010,
+            capabilities: ComputerProtocol.defaultCapabilities
+        )
+
+        let oldCounter = TestAtomicCounter()
+        try oldStore.publish(record: oldRecord) {
+            oldCounter.increment()
+        }
+        try newStore.publish(record: newRecord)
+
+        // Old instance's heartbeat fires -> detects live newer PID 2002, refuses to overwrite host.json,
+        // stops its heartbeat state, and fires onSuperseded exactly once.
+        try oldStore.refreshHeartbeat(now: 1_025)
+        try oldStore.refreshHeartbeat(now: 1_040)
+
+        let onDisk = try newStore.readHostRecord()
+        #expect(onDisk.instanceId == "inst-new", "Old heartbeat must never overwrite newer live host.json")
+        #expect(onDisk.pid == 2002 && onDisk.port == 42002)
+        #expect(oldCounter.value == 1, "onSuperseded must fire exactly once")
+
+        // Dead PID on disk is NOT treated as supersession (normal recovery still works).
+        aliveSet.remove(3003)
+        let deadRecord = DiscoveryRecord(
+            instanceId: "inst-dead",
+            pid: 3003,
+            port: 43003,
+            sessionKey: DiscoveryStore.generateHexKey(),
+            platform: "darwin",
+            arch: "arm64",
+            appVersion: "0.79.28",
+            bundleId: ComputerProtocol.bundleID,
+            startedAt: 900,
+            heartbeatAt: 900,
+            capabilities: ComputerProtocol.defaultCapabilities
+        )
+        let deadWriter = DiscoveryStore(configDir: tmpDir, isPidAlive: probe)
+        let newCounter = TestAtomicCounter()
+        try newStore.publish(record: newRecord) {
+            newCounter.increment()
+        }
+        try deadWriter.publish(record: deadRecord)
+        deadWriter.removeIfOwned(instanceId: "never-matches") // stops deadWriter's timer without deleting host.json
+
+        try newStore.refreshHeartbeat(now: 1_055)
+        let recovered = try newStore.readHostRecord()
+        #expect(recovered.instanceId == "inst-new", "Dead PID on disk must NOT trigger supersession")
+        #expect(newCounter.value == 0)
+        newStore.removeIfOwned(instanceId: "inst-new")
+    }
+}
+
+// MARK: - Deterministic Test Doubles
+
+private final class TestPidSet: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pids: Set<Int32>
+
+    init(_ initial: Set<Int32>) {
+        self.pids = initial
+    }
+
+    func contains(_ pid: Int32) -> Bool {
+        lock.withLock { pids.contains(pid) }
+    }
+
+    func remove(_ pid: Int32) {
+        lock.withLock { _ = pids.remove(pid) }
+    }
+}
+
+private final class TestAtomicCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    var value: Int {
+        lock.withLock { count }
+    }
+
+    func increment() {
+        lock.withLock { count += 1 }
+    }
+}
+
+private final class TestVoiceCancellable: VoiceCaptureCancellable, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _cancelled = false
+    let fireAtMs: Int64
+    let work: @Sendable () -> Void
+
+    init(fireAtMs: Int64, work: @escaping @Sendable () -> Void) {
+        self.fireAtMs = fireAtMs
+        self.work = work
+    }
+
+    func cancel() {
+        lock.withLock { _cancelled = true }
+    }
+
+    func claimFire() -> Bool {
+        lock.withLock {
+            if _cancelled { return false }
+            _cancelled = true
+            return true
+        }
+    }
+}
+
+private final class TestVoiceClock: VoiceCaptureClock, @unchecked Sendable {
+    private let lock = NSLock()
+    private var currentMs: Int64 = 1_000
+    private var scheduled: [TestVoiceCancellable] = []
+
+    func nowMs() -> Int64 {
+        lock.withLock { currentMs }
+    }
+
+    func scheduleAfter(milliseconds: Int, _ work: @escaping @Sendable () -> Void) -> any VoiceCaptureCancellable {
+        let entry = TestVoiceCancellable(fireAtMs: nowMs() + Int64(max(0, milliseconds)), work: work)
+        lock.withLock { scheduled.append(entry) }
+        return entry
+    }
+
+    func dispatchAsync(_ work: @escaping @Sendable () -> Void) {
+        work()
+    }
+
+    func advance(byMs delta: Int64) {
+        let target = lock.withLock { () -> Int64 in
+            currentMs += delta
+            return currentMs
+        }
+        while true {
+            let next: TestVoiceCancellable? = lock.withLock {
+                let due = scheduled.enumerated().filter { $0.element.fireAtMs <= target }
+                guard let earliest = due.min(by: { $0.element.fireAtMs < $1.element.fireAtMs }) else {
+                    return nil
+                }
+                scheduled.remove(at: earliest.offset)
+                return earliest.element
+            }
+            guard let entry = next else { break }
+            if entry.claimFire() {
+                entry.work()
+            }
+        }
+    }
+}
+
+private final class TestVoiceEngineHandle: VoiceAudioEngineHandle, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _stopped = false
+    let onPCM: @Sendable (UnsafeBufferPointer<Int16>) -> Void
+
+    init(onPCM: @escaping @Sendable (UnsafeBufferPointer<Int16>) -> Void) {
+        self.onPCM = onPCM
+    }
+
+    var stopped: Bool {
+        lock.withLock { _stopped }
+    }
+
+    func stop() {
+        lock.withLock { _stopped = true }
+    }
+}
+
+private final class TestVoiceFallbackBackend: VoiceCaptureBackend, @unchecked Sendable {
+    private let lock = NSLock()
+    let supportsVoiceProcessingFallback: Bool
+    private var _handles: [TestVoiceEngineHandle] = []
+    private var _flags: [Bool] = []
+
+    init(supportsFallback: Bool) {
+        self.supportsVoiceProcessingFallback = supportsFallback
+    }
+
+    var handles: [TestVoiceEngineHandle] {
+        lock.withLock { _handles }
+    }
+
+    var startVoiceProcessingFlags: [Bool] {
+        lock.withLock { _flags }
+    }
+
+    func microphonePermissionState() -> PermissionState { .granted }
+
+    func startAudioEngine(onPCM: @escaping @Sendable (UnsafeBufferPointer<Int16>) -> Void) throws -> any VoiceAudioEngineHandle {
+        try startAudioEngine(voiceProcessing: true, onPCM: onPCM)
+    }
+
+    func startAudioEngine(
+        voiceProcessing: Bool,
+        onPCM: @escaping @Sendable (UnsafeBufferPointer<Int16>) -> Void
+    ) throws -> any VoiceAudioEngineHandle {
+        let handle = TestVoiceEngineHandle(onPCM: onPCM)
+        lock.withLock {
+            _handles.append(handle)
+            _flags.append(voiceProcessing)
+        }
+        return handle
+    }
+
+    func pushPCM(_ samples: [Int16]) {
+        guard let latest = handles.last, !latest.stopped else { return }
+        samples.withUnsafeBufferPointer { latest.onPCM($0) }
+    }
+}

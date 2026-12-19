@@ -38,11 +38,12 @@ import {
 	openSync,
 	readFileSync,
 	readdirSync,
+	realpathSync,
 	renameSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { t } from "../i18n/index";
 import {
@@ -418,18 +419,24 @@ function isPlaceholderBindingId(bindingId: string): boolean {
 	);
 }
 
-function shortcutStorePath(env: NodeJS.ProcessEnv = process.env): string {
+function shortcutStorePath(
+	env: NodeJS.ProcessEnv = process.env,
+	home: string = homedir(),
+): string {
 	return join(
-		quickSendConfigDir(env),
+		resolveComputerConfigDir(env, home),
 		"run",
 		"computer-use",
 		SHORTCUT_STORE_FILENAME,
 	);
 }
 
-function restartIntentPath(env: NodeJS.ProcessEnv = process.env): string {
+function restartIntentPath(
+	env: NodeJS.ProcessEnv = process.env,
+	home: string = homedir(),
+): string {
 	return join(
-		quickSendConfigDir(env),
+		resolveComputerConfigDir(env, home),
 		"run",
 		"computer-use",
 		RESTART_INTENT_FILENAME,
@@ -920,8 +927,9 @@ interface PersistedShortcutRecord {
 
 function readPersistedShortcut(
 	env: NodeJS.ProcessEnv = process.env,
+	home: string = homedir(),
 ): PersistedShortcutRecord {
-	const filePath = shortcutStorePath(env);
+	const filePath = shortcutStorePath(env, home);
 	try {
 		if (!existsSync(filePath)) {
 			return { present: false, enabled: false, value: "" };
@@ -951,8 +959,9 @@ function writePersistedShortcut(
 	value: string,
 	enabled: boolean,
 	env: NodeJS.ProcessEnv = process.env,
+	home: string = homedir(),
 ): void {
-	const filePath = shortcutStorePath(env);
+	const filePath = shortcutStorePath(env, home);
 	const dir = dirname(filePath);
 	mkdirSync(dir, { recursive: true, mode: 0o700 });
 	const normalizedEnabled = Boolean(enabled && value.length > 0);
@@ -973,9 +982,12 @@ function writePersistedShortcut(
 	renameSync(tmp, filePath);
 }
 
-function removePersistedShortcut(env: NodeJS.ProcessEnv = process.env): void {
+function removePersistedShortcut(
+	env: NodeJS.ProcessEnv = process.env,
+	home: string = homedir(),
+): void {
 	try {
-		rmSync(shortcutStorePath(env), { force: true });
+		rmSync(shortcutStorePath(env, home), { force: true });
 	} catch {
 		// Best-effort rollback when no prior store existed.
 	}
@@ -995,9 +1007,10 @@ export function consumeRestartIntent(
 	expectedInstanceId: string,
 	env: NodeJS.ProcessEnv = process.env,
 	nowUnixS: number = Date.now() / 1000,
+	home: string = homedir(),
 ): RestartIntentRecord | null {
 	if (!expectedInstanceId) return null;
-	const intentPath = restartIntentPath(env);
+	const intentPath = restartIntentPath(env, home);
 	const dir = dirname(intentPath);
 	const claimPath = join(
 		dir,
@@ -1046,11 +1059,685 @@ export function consumeRestartIntent(
 	}
 }
 
-function clearRestartIntent(env: NodeJS.ProcessEnv = process.env): void {
+function clearRestartIntent(
+	env: NodeJS.ProcessEnv = process.env,
+	home: string = homedir(),
+): void {
 	try {
-		rmSync(restartIntentPath(env), { force: true });
+		rmSync(restartIntentPath(env, home), { force: true });
 	} catch {
 		// Best effort when no intent exists.
+	}
+}
+
+export interface ProcessListEntry {
+	pid: number;
+	command: string;
+	comm?: string;
+	env?: Record<string, string>;
+}
+
+const RE_PS_NEWLINE = /\r?\n/;
+const RE_PS_ENTRY = /^(\d+)\s+(.+)$/;
+const RE_LEADING_WHITESPACE = /^\s/;
+const RE_PS_EWW_ENV_TOKEN = /(?:^| )([A-Za-z_][A-Za-z0-9_]*)=/g;
+// Non-greedy `.app/Contents/MacOS/LocalOperatorComputer` match so trailing
+// `--config-dir .../LocalOperatorComputer` arguments are never swallowed.
+const APP_COMPANION_SUFFIX = `.app/Contents/MacOS/${COMPUTER_MACOS_EXECUTABLE}`;
+const RE_APP_COMPANION_EXEC =
+	/^(\/[^\n]+?\.app\/Contents\/MacOS\/LocalOperatorComputer)(?:\s+(.*))?$/;
+// Non-`.app` executable token with zero internal whitespace.
+const RE_PLAIN_COMPANION_EXEC =
+	/^(?:\/(?:[^\s]*\/)?LocalOperatorComputer|LocalOperatorComputer)(?:\s+(.*))?$/;
+// Reject any leading unrelated binary/flag token before `.app/Contents/MacOS/LocalOperatorComputer`
+// (e.g. `/usr/bin/codesign --verify /path/...`, `/usr/bin/lldb /path/...`, `/bin/sh script /path/...`).
+const RE_PRECEDING_ARG_OR_PATH = /\s[/-]/;
+const RE_SYSTEM_BIN_PREFIX = /^(?:\/usr)?\/s?bin\/[^\s]+\s/;
+// Escape `"` / `'` as hex so lightweight JS comment/string scanners (e.g.
+// `scripts/python-bytecode-cache.test.mjs`) never misread the odd quote count
+// inside this regex literal as an unterminated string literal.
+const RE_CONFIG_DIR_ARG =
+	/(?:^|\s)--config-dir(?:=|\s+)(?:\x22([^\x22]+)\x22|\x27([^\x27]+)\x27|(.+?))(?=\s+--|$)/;
+
+const TRANSIENT_COMPANION_FLAG_RES: readonly RegExp[] = [
+	/(?:^|\s)--lo-computer-probe(?:$|\s|=)/,
+	/(?:^|\s)--render-qa-snapshots(?:$|\s|=)/,
+	/(?:^|\s)--verify-pill-editing(?:$|\s|=)/,
+	/(?:^|\s)--benchmark-actions(?:$|\s|=)/,
+	/(?:^|\s)--qa-render-cursor(?:$|\s|=)/,
+];
+
+function expandTildePath(inputPath: string, home: string): string {
+	if (inputPath === "~") return home;
+	if (inputPath.startsWith("~/")) {
+		return join(home, inputPath.slice(2));
+	}
+	return inputPath;
+}
+
+/**
+ * Canonicalize a filesystem path across symlinks (e.g. macOS `/tmp` ↔ `/private/tmp`
+ * and `/var` ↔ `/private/var`), even when trailing segments do not yet exist on disk.
+ */
+export function canonicalizePath(
+	inputPath: string,
+	home: string = homedir(),
+): string {
+	const resolved = resolve(expandTildePath(inputPath, home));
+	let cursor = resolved;
+	const trailing: string[] = [];
+	while (!existsSync(cursor)) {
+		const parent = dirname(cursor);
+		if (parent === cursor) break;
+		trailing.unshift(basename(cursor));
+		cursor = parent;
+	}
+	let realBase = cursor;
+	if (existsSync(cursor)) {
+		try {
+			realBase =
+				typeof realpathSync.native === "function"
+					? realpathSync.native(cursor)
+					: realpathSync(cursor);
+		} catch {
+			try {
+				realBase = realpathSync(cursor);
+			} catch {
+				realBase = resolve(cursor);
+			}
+		}
+	}
+	return trailing.length > 0
+		? resolve(join(realBase, ...trailing))
+		: resolve(realBase);
+}
+
+/** Resolve the canonical Computer config dir matching Swift's `DiscoveryStore.defaultConfigDir`. */
+export function resolveComputerConfigDir(
+	env: NodeJS.ProcessEnv = process.env,
+	home: string = homedir(),
+): string {
+	const raw = env.LOCAL_OPERATOR_CONFIG_DIR?.trim();
+	if (raw) {
+		return resolve(expandTildePath(raw, home));
+	}
+	return resolve(join(home, ".local-operator"));
+}
+
+function resolveOsRealHome(): string {
+	try {
+		const infoHome = userInfo().homedir;
+		if (infoHome) return infoHome;
+	} catch {
+		// Fall back to os.homedir() if passwd lookup is unavailable (e.g. minimal containers).
+	}
+	return homedir();
+}
+
+/**
+ * Parse `HOME` and `LOCAL_OPERATOR_CONFIG_DIR` from the single-line output of
+ * `/bin/ps eww -p <pid> -o command=`.
+ *
+ * Scans `(?:^| )([A-Za-z_][A-Za-z0-9_]*)=` boundaries in the env tail right after
+ * `command` so values containing spaces (e.g. `Application Support`) never corrupt
+ * neighboring keys. Returns `null` when the output is empty, does not begin with
+ * `command` (e.g. PID reuse), or contains no environment tail.
+ */
+export function parsePsEwwEnv(
+	ewwStdout: string,
+	command: string,
+): Record<string, string> | null {
+	const trimmedEww = ewwStdout.trim();
+	if (!trimmedEww) return null;
+	const trimmedCmd = command.trim();
+	let envTail: string;
+	if (trimmedCmd.length > 0) {
+		if (!trimmedEww.startsWith(trimmedCmd)) {
+			return null;
+		}
+		const remainder = trimmedEww.slice(trimmedCmd.length);
+		if (!remainder || !RE_LEADING_WHITESPACE.test(remainder)) {
+			return null;
+		}
+		envTail = remainder.trim();
+	} else {
+		envTail = trimmedEww;
+	}
+	if (!envTail) return null;
+
+	const matches = [...envTail.matchAll(RE_PS_EWW_ENV_TOKEN)];
+	if (matches.length === 0) return null;
+
+	const parsed: Record<string, string> = {};
+	for (let i = 0; i < matches.length; i += 1) {
+		const match = matches[i];
+		const key = match[1];
+		if (key !== "HOME" && key !== "LOCAL_OPERATOR_CONFIG_DIR") {
+			continue;
+		}
+		const valueStart = (match.index ?? 0) + match[0].length;
+		const valueEnd =
+			i + 1 < matches.length
+				? (matches[i + 1].index ?? envTail.length)
+				: envTail.length;
+		parsed[key] = envTail.slice(valueStart, valueEnd);
+	}
+	return parsed;
+}
+
+/** Parse POSIX `ps -ww -axo pid=,comm=` output into a `pid -> comm` map. */
+export function parsePsCommMap(stdout: string): Map<number, string> {
+	const commMap = new Map<number, string>();
+	for (const rawLine of stdout.split(RE_PS_NEWLINE)) {
+		const line = rawLine.trim();
+		if (!line) continue;
+		const match = RE_PS_ENTRY.exec(line);
+		if (!match) continue;
+		const pid = Number.parseInt(match[1], 10);
+		if (!Number.isInteger(pid) || pid <= 0) continue;
+		commMap.set(pid, match[2].trim());
+	}
+	return commMap;
+}
+
+/** Parse POSIX `ps -ww -axo pid=,command=` (and optional `pid=,comm=`) output into structured entries. */
+export function parsePsProcessList(
+	stdout: string,
+	commStdout?: string,
+): ProcessListEntry[] {
+	const commMap =
+		typeof commStdout === "string" ? parsePsCommMap(commStdout) : null;
+	const entries: ProcessListEntry[] = [];
+	for (const rawLine of stdout.split(RE_PS_NEWLINE)) {
+		const line = rawLine.trim();
+		if (!line) continue;
+		const match = RE_PS_ENTRY.exec(line);
+		if (!match) continue;
+		const pid = Number.parseInt(match[1], 10);
+		if (!Number.isInteger(pid) || pid <= 0) continue;
+		const comm = commMap?.get(pid);
+		if (commMap !== null && comm === undefined) {
+			// When kernel `comm` was queried, skip PIDs absent from `commMap`
+			// (e.g. process exited between the two `ps` calls) instead of falling
+			// back to command-only regex matching.
+			continue;
+		}
+		entries.push(
+			comm !== undefined
+				? { pid, command: match[2], comm }
+				: { pid, command: match[2] },
+		);
+	}
+	return entries;
+}
+
+const PS_EXEC_TIMEOUT_MS = 3_000;
+
+function defaultListPosixProcesses(
+	platform: string = process.platform,
+	run?: ExecRunner,
+): ProcessListEntry[] {
+	const runner: ExecRunner =
+		run ??
+		((command, args) => defaultExecRunner(command, args, PS_EXEC_TIMEOUT_MS));
+	const cmdRes = runner("/bin/ps", ["-ww", "-axo", "pid=,command="]);
+	if (cmdRes.status !== 0 || !cmdRes.stdout) {
+		return [];
+	}
+	let commStdout: string | undefined;
+	if (platform === "darwin") {
+		const commRes = runner("/bin/ps", ["-ww", "-axo", "pid=,comm="]);
+		// Fail closed on darwin when kernel `comm` cannot be read rather than
+		// falling back to command-only regex matching.
+		if (commRes.status !== 0 || !commRes.stdout) {
+			return [];
+		}
+		commStdout = commRes.stdout;
+	}
+	return parsePsProcessList(cmdRes.stdout, commStdout);
+}
+
+function queryDarwinProcessEnv(
+	pid: number,
+	command: string,
+	run?: ExecRunner,
+): Record<string, string> | null {
+	const runner: ExecRunner =
+		run ??
+		((command, args) => defaultExecRunner(command, args, PS_EXEC_TIMEOUT_MS));
+	const res = runner("/bin/ps", ["eww", "-p", String(pid), "-o", "command="]);
+	if (res.status !== 0 || !res.stdout) {
+		return null;
+	}
+	return parsePsEwwEnv(res.stdout, command);
+}
+
+interface ParsedCompanionCommand {
+	explicitConfigDir: string | null;
+	effectiveConfigDir: string;
+}
+
+/**
+ * Fallback command-only executable extractor (when kernel `comm` is absent in
+ * synthetic unit tests or non-darwin listings). Rejects any leading unrelated
+ * executable (e.g. `codesign`, `lldb`, `sh`, `cp`, `file`) and matches `.app`
+ * bundle paths non-greedily so `--config-dir .../LocalOperatorComputer` is
+ * never swallowed into the executable path.
+ */
+function extractCompanionArgsFromCommandOnly(trimmed: string): string | null {
+	const appMatch = RE_APP_COMPANION_EXEC.exec(trimmed);
+	if (appMatch) {
+		const execPath = appMatch[1];
+		const beforeApp = execPath.slice(
+			0,
+			execPath.length - APP_COMPANION_SUFFIX.length,
+		);
+		if (
+			execPath.includes('"') ||
+			execPath.includes("'") ||
+			RE_PRECEDING_ARG_OR_PATH.test(beforeApp) ||
+			RE_SYSTEM_BIN_PREFIX.test(beforeApp)
+		) {
+			return null;
+		}
+		return appMatch[2] ?? "";
+	}
+	const plainMatch = RE_PLAIN_COMPANION_EXEC.exec(trimmed);
+	if (plainMatch) {
+		return plainMatch[1] ?? "";
+	}
+	return null;
+}
+
+/**
+ * Parses a POSIX process command line if and only if it runs a persistent
+ * `LocalOperatorComputer` companion (excluding transient probe/QA/benchmark flags
+ * and unrelated processes that happen to mention `LocalOperatorComputer`).
+ */
+function parsePersistentCompanionCommand(
+	command: string,
+	options: { defaultConfigDir: string; home: string; comm?: string },
+): ParsedCompanionCommand | null {
+	const trimmed = command.trim();
+	let argsPart: string;
+	if (typeof options.comm === "string") {
+		const trimmedComm = options.comm.trim();
+		if (!trimmedComm || basename(trimmedComm) !== COMPUTER_MACOS_EXECUTABLE) {
+			return null;
+		}
+		if (trimmed === trimmedComm) {
+			argsPart = "";
+		} else if (
+			trimmed.startsWith(trimmedComm) &&
+			RE_LEADING_WHITESPACE.test(trimmed.slice(trimmedComm.length))
+		) {
+			argsPart = trimmed.slice(trimmedComm.length).trim();
+		} else {
+			// Symlinked or relative argv[0] mismatching kernel `comm`: still require a
+			// strict companion prefix match and never regex-search the argument tail.
+			const extracted = extractCompanionArgsFromCommandOnly(trimmed);
+			if (extracted === null) return null;
+			argsPart = extracted;
+		}
+	} else {
+		const extracted = extractCompanionArgsFromCommandOnly(trimmed);
+		if (extracted === null) return null;
+		argsPart = extracted;
+	}
+
+	for (const flagRe of TRANSIENT_COMPANION_FLAG_RES) {
+		if (flagRe.test(argsPart)) {
+			return null;
+		}
+	}
+
+	let explicitConfigDir: string | null = null;
+	const cfgMatch = RE_CONFIG_DIR_ARG.exec(argsPart);
+	if (cfgMatch) {
+		const rawDir = (cfgMatch[1] ?? cfgMatch[2] ?? cfgMatch[3] ?? "").trim();
+		if (rawDir && !rawDir.startsWith("--")) {
+			explicitConfigDir = canonicalizePath(rawDir, options.home);
+		}
+	}
+	return {
+		explicitConfigDir,
+		effectiveConfigDir: explicitConfigDir ?? options.defaultConfigDir,
+	};
+}
+
+export interface FindStaleCompanionOptions {
+	configDir: string;
+	defaultConfigDir?: string;
+	home?: string;
+	selfPid?: number;
+	hostRecord?: HostDiscoveryRecord | null;
+	platform?: string;
+	run?: ExecRunner;
+	psOutput?: string;
+	commOutput?: string;
+	listProcesses?: () => ProcessListEntry[];
+	resolveProcessEnv?: (
+		pid: number,
+		command: string,
+	) => Record<string, string> | null;
+}
+
+/**
+ * Returns PIDs of stale persistent `LocalOperatorComputer` companions bound to THIS exact
+ * `configDir` (never touches companions bound to any other `--config-dir`, transient probe/QA
+ * runs, `selfPid`, or unrelated processes).
+ */
+export function findStaleCompanionPidsForConfigDir(
+	options: FindStaleCompanionOptions,
+): number[] {
+	const platform = options.platform ?? process.platform;
+	if (platform === "win32") return [];
+	const home = options.home ?? homedir();
+	const selfPid = options.selfPid ?? process.pid;
+	const targetConfigDir = canonicalizePath(options.configDir, home);
+	const defaultConfigDir = canonicalizePath(
+		options.defaultConfigDir ?? join(home, ".local-operator"),
+		home,
+	);
+	// Always compare against the real OS user's home (via passwd, not overridden `options.home`
+	// or `process.env.HOME`) so an isolated scratch `home` can never mistakenly match a live
+	// host daemon launched without `--config-dir`.
+	const osRealHome = resolveOsRealHome();
+	const osDefaultConfigDir = canonicalizePath(
+		join(osRealHome, ".local-operator"),
+		osRealHome,
+	);
+	const hasSyntheticProcessSource =
+		Boolean(options.listProcesses) || typeof options.psOutput === "string";
+	const commMap =
+		typeof options.commOutput === "string"
+			? parsePsCommMap(options.commOutput)
+			: null;
+	let processes: ProcessListEntry[];
+	if (options.listProcesses) {
+		processes = options.listProcesses();
+	} else if (typeof options.psOutput === "string") {
+		processes = parsePsProcessList(options.psOutput, options.commOutput);
+	} else {
+		processes = defaultListPosixProcesses(platform, options.run);
+	}
+	const matched = new Set<number>();
+
+	for (const entry of processes) {
+		if (
+			!Number.isInteger(entry.pid) ||
+			entry.pid <= 0 ||
+			entry.pid === selfPid
+		) {
+			continue;
+		}
+		const effectiveComm = entry.comm ?? commMap?.get(entry.pid);
+		const parsed = parsePersistentCompanionCommand(entry.command, {
+			defaultConfigDir,
+			home,
+			comm: effectiveComm,
+		});
+		if (!parsed) continue;
+
+		// Explicit `--config-dir <dir>` on argv unambiguously binds the companion.
+		if (parsed.explicitConfigDir !== null) {
+			if (parsed.explicitConfigDir === targetConfigDir) {
+				matched.add(entry.pid);
+			}
+			continue;
+		}
+
+		// Handle env-configured companions (`LOCAL_OPERATOR_CONFIG_DIR=<target>`) that omitted
+		// `--config-dir` on argv but explicitly published `host.json` inside `targetConfigDir`.
+		if (options.hostRecord && entry.pid === options.hostRecord.pid) {
+			matched.add(entry.pid);
+			continue;
+		}
+
+		// Omitted `--config-dir` and not recorded in `targetConfigDir`'s `host.json`:
+		// on darwin, inspect the candidate's actual env (`HOME` / `LOCAL_OPERATOR_CONFIG_DIR`)
+		// so an isolated `home` can never signal a live host `--daemon` running under the
+		// real OS user's `~/.local-operator`.
+		if (platform === "darwin") {
+			let candEnv: Record<string, string> | null = null;
+			if (entry.env !== undefined) {
+				candEnv = entry.env;
+			} else if (options.resolveProcessEnv) {
+				candEnv = options.resolveProcessEnv(entry.pid, entry.command);
+			} else if (!hasSyntheticProcessSource || options.run) {
+				candEnv = queryDarwinProcessEnv(entry.pid, entry.command, options.run);
+			}
+
+			if (candEnv !== null) {
+				const candConfigEnv = candEnv.LOCAL_OPERATOR_CONFIG_DIR?.trim();
+				const candHome = candEnv.HOME?.trim() || osRealHome;
+				const candEffectiveConfigDir = candConfigEnv
+					? canonicalizePath(candConfigEnv, candHome)
+					: canonicalizePath(join(candHome, ".local-operator"), candHome);
+				if (candEffectiveConfigDir === targetConfigDir) {
+					matched.add(entry.pid);
+				}
+				continue;
+			}
+
+			// Candidate env could not be read: fail closed unless targeting the real OS user's
+			// default `~/.local-operator`.
+			if (
+				targetConfigDir === osDefaultConfigDir &&
+				parsed.effectiveConfigDir === targetConfigDir
+			) {
+				matched.add(entry.pid);
+			}
+			continue;
+		}
+
+		if (parsed.effectiveConfigDir === targetConfigDir) {
+			matched.add(entry.pid);
+		}
+	}
+
+	return [...matched].sort((a, b) => a - b);
+}
+
+export interface TerminateStaleCompanionsOptions
+	extends FindStaleCompanionOptions {
+	appVersion?: string;
+	bundleWillUpdate?: boolean;
+	fetchImpl?: typeof fetch;
+	killProcess?: (pid: number, signal: NodeJS.Signals) => void;
+	isAlive?: (pid: number) => boolean;
+	sleepMs?: (ms: number) => Promise<void>;
+	termWaitMs?: number;
+	killWaitMs?: number;
+	log?: { info: (msg: string) => void; warn: (msg: string) => void };
+}
+
+/**
+ * Terminates stale same-`configDir` `LocalOperatorComputer` processes cleanly (`SIGTERM`,
+ * waiting up to `termWaitMs`, then `SIGKILL` fallback) BEFORE staging replaces the `.app`
+ * bundle on disk or LaunchServices spawns a fresh `--managed` companion.
+ *
+ * Preserves an active external (`session_id !== "desktop-ui"`) `agent_tool` lease holder
+ * when running the same version and the `.app` bundle does not need restaging.
+ */
+export async function terminateStaleCompanionsForConfigDir(
+	options: TerminateStaleCompanionsOptions,
+): Promise<{ terminatedPids: number[]; skippedLeasePids: number[] }> {
+	const candidates = findStaleCompanionPidsForConfigDir({
+		configDir: options.configDir,
+		defaultConfigDir: options.defaultConfigDir,
+		home: options.home,
+		selfPid: options.selfPid,
+		hostRecord: options.hostRecord,
+		platform: options.platform,
+		run: options.run,
+		psOutput: options.psOutput,
+		commOutput: options.commOutput,
+		listProcesses: options.listProcesses,
+		resolveProcessEnv: options.resolveProcessEnv,
+	});
+	if (candidates.length === 0) {
+		return { terminatedPids: [], skippedLeasePids: [] };
+	}
+
+	const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+	const killProcess =
+		options.killProcess ??
+		((pid: number, signal: NodeJS.Signals) => {
+			process.kill(pid, signal);
+		});
+	const isAlive = options.isAlive ?? isProcessAlive;
+	const sleepMs =
+		options.sleepMs ??
+		((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+	const termWaitMs = options.termWaitMs ?? 1_500;
+	const killWaitMs = options.killWaitMs ?? 300;
+	const skippedLeasePids: number[] = [];
+	const toTerminate: number[] = [];
+
+	for (const pid of candidates) {
+		if (
+			options.hostRecord &&
+			pid === options.hostRecord.pid &&
+			!options.bundleWillUpdate &&
+			options.appVersion &&
+			options.hostRecord.app_version === options.appVersion
+		) {
+			let externalLeaseSessionId: string | null = null;
+			try {
+				const res = await fetchImpl(
+					`http://127.0.0.1:${options.hostRecord.port}/status`,
+					{
+						method: "POST",
+						headers: {
+							"Content-Type": "application/json",
+							[HEADER_SESSION_KEY]: options.hostRecord.session_key,
+							[HEADER_INSTANCE_ID]: options.hostRecord.instance_id,
+						},
+						body: JSON.stringify({
+							proto: COMPUTER_PROTO_VERSION,
+							request_id: randomUUID(),
+							invocation_source: "direct_ui",
+							session_id: "desktop-ui",
+							turn_id: null,
+							worker_id: null,
+							lease_id: null,
+							params: {},
+						}),
+						signal: AbortSignal.timeout(1_000),
+					},
+				);
+				if (res.ok) {
+					const body = (await res.json()) as {
+						ok?: boolean;
+						result?: {
+							active_lease?: { session_id?: string | null } | null;
+						} | null;
+					};
+					const sid =
+						body?.ok === true ? body.result?.active_lease?.session_id : null;
+					if (
+						typeof sid === "string" &&
+						sid.length > 0 &&
+						sid !== "desktop-ui"
+					) {
+						externalLeaseSessionId = sid;
+					}
+				}
+			} catch {
+				// Unreachable status means stale companion — proceed with cleanup.
+			}
+			if (externalLeaseSessionId) {
+				options.log?.warn(
+					`[computer] skipping displacement of same-version companion pid=${pid} holding external lease ${externalLeaseSessionId}`,
+				);
+				skippedLeasePids.push(pid);
+				continue;
+			}
+		}
+		toTerminate.push(pid);
+	}
+
+	if (toTerminate.length === 0) {
+		return { terminatedPids: [], skippedLeasePids };
+	}
+
+	for (const pid of toTerminate) {
+		try {
+			killProcess(pid, "SIGTERM");
+		} catch {
+			// Process may have already exited.
+		}
+	}
+
+	const termDeadline = Date.now() + termWaitMs;
+	let remaining = toTerminate.filter((pid) => isAlive(pid));
+	while (remaining.length > 0 && Date.now() < termDeadline) {
+		await sleepMs(50);
+		remaining = remaining.filter((pid) => isAlive(pid));
+	}
+
+	if (remaining.length > 0) {
+		for (const pid of remaining) {
+			try {
+				killProcess(pid, "SIGKILL");
+			} catch {
+				// Already exited.
+			}
+		}
+		const killDeadline = Date.now() + killWaitMs;
+		while (remaining.some((pid) => isAlive(pid)) && Date.now() < killDeadline) {
+			await sleepMs(25);
+		}
+	}
+
+	options.log?.info(
+		`[computer] terminated stale same-configDir companion pid(s): ${toTerminate.join(", ")}`,
+	);
+	return { terminatedPids: toTerminate, skippedLeasePids };
+}
+
+/** Check whether `stageMacosCompanion` will replace the staged `.app` bundle on disk. */
+export function willMacosCompanionRestage(options: {
+	bundledAppPath: string;
+	appVersion: string;
+	home?: string;
+	run?: ExecRunner;
+	requireSignature?: boolean;
+}): boolean {
+	const home = options.home ?? homedir();
+	const run = options.run ?? defaultExecRunner;
+	const requireSignature = options.requireSignature ?? true;
+	if (!existsSync(options.bundledAppPath)) return false;
+
+	let srcSig: ReturnType<typeof verifyMacosBundleSignature> | null = null;
+	if (requireSignature) {
+		srcSig = verifyMacosBundleSignature(options.bundledAppPath, run);
+		// Invalid source signature causes `stageMacosCompanion` to throw before
+		// touching disk — never treat it as a restage that kills a live companion.
+		if (!srcSig.ok) return false;
+	}
+
+	const root = macosStagingRoot(home);
+	const destApp = join(root, COMPUTER_MACOS_APP_NAME);
+	const receiptPath = join(root, "receipt.json");
+	const execRel = join("Contents", "MacOS", COMPUTER_MACOS_EXECUTABLE);
+	if (!existsSync(destApp) || !existsSync(receiptPath)) return true;
+	if (!existsSync(join(destApp, execRel))) return true;
+	try {
+		const receipt = JSON.parse(
+			readFileSync(receiptPath, "utf8"),
+		) as StagedReceipt;
+		if (receipt.version !== options.appVersion) return true;
+		if (!requireSignature || !srcSig) return false;
+		if (srcSig.cdhash !== null && receipt.cdhash !== srcSig.cdhash) return true;
+		const stagedSig = verifyMacosBundleSignature(destApp, run);
+		return (
+			!stagedSig.ok ||
+			(srcSig.cdhash !== null && stagedSig.cdhash !== srcSig.cdhash)
+		);
+	} catch {
+		return true;
 	}
 }
 
@@ -1147,15 +1834,19 @@ export type ExecRunner = (
 	args: string[],
 ) => { status: number | null; stdout: string; stderr: string };
 
+// Shared synchronous execFileSync runner for native macOS system utilities
+// (`/usr/bin/codesign` at 30s default; `/bin/ps` at 3s via `PS_EXEC_TIMEOUT_MS`).
 function defaultExecRunner(
 	command: string,
 	args: string[],
+	timeoutMs = 30_000,
 ): { status: number | null; stdout: string; stderr: string } {
 	try {
 		const stdout = execFileSync(command, args, {
 			encoding: "utf8",
 			stdio: ["ignore", "pipe", "pipe"],
-			timeout: 30_000,
+			timeout: timeoutMs,
+			maxBuffer: 8 * 1024 * 1024,
 		});
 		return { status: 0, stdout, stderr: "" };
 	} catch (error) {
@@ -1441,10 +2132,11 @@ export function stageMacosCompanion(options: {
 /** Read and validate `<config_dir>/run/computer-use/host.json`. Never trusts any path in it. */
 export function readHostDiscoveryRecord(
 	env: NodeJS.ProcessEnv = process.env,
+	home: string = homedir(),
 	nowUnixS: number = Date.now() / 1000,
 ): HostDiscoveryRecord | null {
 	const hostPath = join(
-		quickSendConfigDir(env),
+		resolveComputerConfigDir(env, home),
 		"run",
 		"computer-use",
 		"host.json",
@@ -1571,6 +2263,14 @@ export interface ComputerHostManagerOptions {
 	execRunner?: ExecRunner;
 	spawnImpl?: typeof spawn;
 	fetchImpl?: typeof fetch;
+	/** Optional process list / env / signal hooks for stale companion cleanup tests. */
+	listProcesses?: () => ProcessListEntry[];
+	resolveProcessEnv?: (
+		pid: number,
+		command: string,
+	) => Record<string, string> | null;
+	killProcess?: (pid: number, signal: NodeJS.Signals) => void;
+	isProcessAliveImpl?: (pid: number) => boolean;
 	/** Optional WebSocket factory override for Stage B live bridge tests (defaults to native WebSocket). */
 	createWebSocket?: VoiceLockLiveWebSocketFactory;
 	/** Optional drain timeout after `session.flush` on continuous-listening stop (default 1200 ms). */
@@ -1641,8 +2341,16 @@ export class ComputerHostManager {
 		notice: ComputerVoiceLockNotice,
 	) => void;
 	private readonly execRunner: ExecRunner;
+	private readonly hasCustomExecRunner: boolean;
 	private readonly spawnImpl?: typeof spawn;
 	private readonly fetchImpl: typeof fetch;
+	private readonly listProcesses?: () => ProcessListEntry[];
+	private readonly resolveProcessEnv?: (
+		pid: number,
+		command: string,
+	) => Record<string, string> | null;
+	private readonly killProcess?: (pid: number, signal: NodeJS.Signals) => void;
+	private readonly isProcessAliveImpl?: (pid: number) => boolean;
 	private readonly createWebSocket?: VoiceLockLiveWebSocketFactory;
 	private readonly liveFlushDrainMs?: number;
 	private readonly installedAppDirs?: string[];
@@ -1757,8 +2465,13 @@ export class ComputerHostManager {
 		this.onShortcutChange = options.onShortcutChange;
 		this.onVoiceLockNotice = options.onVoiceLockNotice;
 		this.execRunner = options.execRunner ?? defaultExecRunner;
+		this.hasCustomExecRunner = options.execRunner !== undefined;
 		this.spawnImpl = options.spawnImpl;
 		this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
+		this.listProcesses = options.listProcesses;
+		this.resolveProcessEnv = options.resolveProcessEnv;
+		this.killProcess = options.killProcess;
+		this.isProcessAliveImpl = options.isProcessAliveImpl;
 		this.createWebSocket = options.createWebSocket;
 		this.liveFlushDrainMs = options.liveFlushDrainMs;
 		this.installedAppDirs = options.installedAppDirs;
@@ -1771,7 +2484,7 @@ export class ComputerHostManager {
 		this.controlKey = randomBytes(32).toString("hex");
 		// U1 explicit opt-in invariant: fresh state defaults to enabled=false and NEVER
 		// auto-claims alt+space/ctrl+space until the user explicitly enables and saves it.
-		const persisted = readPersistedShortcut(this.env);
+		const persisted = readPersistedShortcut(this.env, this.home);
 		const optedIn =
 			persisted.present && persisted.enabled && persisted.value.length > 0;
 		this.shortcutState = optedIn
@@ -2049,7 +2762,7 @@ export class ComputerHostManager {
 		options: { forceReload?: boolean } = {},
 	): HostDiscoveryRecord | null {
 		const hostPath = join(
-			quickSendConfigDir(this.env),
+			resolveComputerConfigDir(this.env, this.home),
 			"run",
 			"computer-use",
 			"host.json",
@@ -2082,7 +2795,7 @@ export class ComputerHostManager {
 			this.cachedDiscovery = null;
 			return null;
 		}
-		const record = readHostDiscoveryRecord(this.env, nowUnixS);
+		const record = readHostDiscoveryRecord(this.env, this.home, nowUnixS);
 		if (!record) {
 			this.cachedDiscovery = null;
 			return null;
@@ -2153,8 +2866,50 @@ export class ComputerHostManager {
 			return false;
 		}
 
+		const isMacosBundle =
+			this.platform === "darwin" && this.bundledPath.endsWith(".app");
+		const bundleWillUpdate = isMacosBundle
+			? willMacosCompanionRestage({
+					bundledAppPath: this.bundledPath,
+					appVersion: this.appVersion,
+					home: this.home,
+					run: this.execRunner,
+					requireSignature: this.isPackaged,
+				})
+			: false;
+
+		// Terminate stale same-configDir companions BEFORE replacing the staged `.app` bundle
+		// on disk (so CoreAudio never silently mutes an old running companion to -120 dBFS) and
+		// BEFORE LaunchServices spawns the fresh `--managed` instance (preventing duplicate
+		// companions fighting over host.json and hotkeys).
+		const staleCleanup = await terminateStaleCompanionsForConfigDir({
+			configDir: resolveComputerConfigDir(this.env, this.home),
+			defaultConfigDir: join(this.home, ".local-operator"),
+			home: this.home,
+			hostRecord: readHostDiscoveryRecord(this.env, this.home),
+			appVersion: this.appVersion,
+			bundleWillUpdate,
+			platform: this.platform,
+			run: this.hasCustomExecRunner ? this.execRunner : undefined,
+			fetchImpl: this.fetchImpl,
+			listProcesses: this.listProcesses,
+			resolveProcessEnv: this.resolveProcessEnv,
+			killProcess: this.killProcess,
+			isAlive: this.isProcessAliveImpl,
+			log: this.log,
+		});
+		if (staleCleanup.skippedLeasePids.length > 0) {
+			this.ownedInstanceId = null;
+			this.ownedPid = null;
+			this.log.info(
+				`[computer] deferring managed companion launch while external agent_tool lease is active (pids=${staleCleanup.skippedLeasePids.join(",")})`,
+			);
+			await this.refreshStatus().catch(() => {});
+			return false;
+		}
+
 		try {
-			if (this.platform === "darwin" && this.bundledPath.endsWith(".app")) {
+			if (isMacosBundle) {
 				const staged = stageMacosCompanion({
 					bundledAppPath: this.bundledPath,
 					appVersion: this.appVersion,
@@ -2270,7 +3025,7 @@ export class ComputerHostManager {
 		const executablePath = this.executablePath;
 		if (!executablePath) return { ok: false };
 
-		const configDir = quickSendConfigDir(this.env);
+		const configDir = resolveComputerConfigDir(this.env, this.home);
 		const useLaunchServices =
 			this.platform === "darwin" &&
 			MACOS_APP_EXECUTABLE_RE.test(executablePath) &&
@@ -2280,7 +3035,7 @@ export class ComputerHostManager {
 		if (useLaunchServices && this.stagedBundlePath) {
 			const bundlePath = this.stagedBundlePath;
 			const previousInstanceId =
-				readHostDiscoveryRecord(this.env)?.instance_id ?? null;
+				readHostDiscoveryRecord(this.env, this.home)?.instance_id ?? null;
 			const launchStartedAtS = Date.now() / 1000;
 			let tokenPath: string;
 			try {
@@ -2489,7 +3244,12 @@ export class ComputerHostManager {
 		// companion after it persisted `restart-intent.json`, atomically claim &
 		// consume the intent once and spawn ONE replacement with preserved controlKey.
 		if (!this.stopping && !this.restartInFlight && exitedInstanceId) {
-			const intent = consumeRestartIntent(exitedInstanceId, this.env);
+			const intent = consumeRestartIntent(
+				exitedInstanceId,
+				this.env,
+				Date.now() / 1000,
+				this.home,
+			);
 			if (intent) {
 				void this.respawnFromIntent(intent).catch((error) => {
 					this.log.warn(
@@ -2661,7 +3421,7 @@ export class ComputerHostManager {
 	 */
 	private async syncShortcutToCompanion(): Promise<void> {
 		if (!this.ownedInstanceId) return;
-		const persisted = readPersistedShortcut(this.env);
+		const persisted = readPersistedShortcut(this.env, this.home);
 		if (!persisted.present || !persisted.enabled || !persisted.value) {
 			this.shortcutState = {
 				enabled: false,
@@ -2779,11 +3539,11 @@ export class ComputerHostManager {
 			};
 		}
 
-		const previousPersisted = readPersistedShortcut(this.env);
+		const previousPersisted = readPersistedShortcut(this.env, this.home);
 		const previousState = this.shortcutState;
 		const enabled = verdict.normalized.length > 0;
 
-		writePersistedShortcut(verdict.normalized, enabled, this.env);
+		writePersistedShortcut(verdict.normalized, enabled, this.env, this.home);
 
 		if (this.ownedInstanceId) {
 			const configured = await this.postDirectControl<{
@@ -2808,9 +3568,10 @@ export class ComputerHostManager {
 						previousPersisted.value,
 						previousPersisted.enabled,
 						this.env,
+						this.home,
 					);
 				} else {
-					removePersistedShortcut(this.env);
+					removePersistedShortcut(this.env, this.home);
 				}
 				this.shortcutState = previousState;
 				const failureReason = configured.ok
@@ -5855,7 +6616,7 @@ export class ComputerHostManager {
 				});
 			}
 			// Consume any durable intent file so the child exit handler never double-spawns.
-			clearRestartIntent(this.env);
+			clearRestartIntent(this.env, this.home);
 			await this.stop({ force: true });
 			const started = await this.start({
 				afterTccRestart: reason === "after_tcc_restart",

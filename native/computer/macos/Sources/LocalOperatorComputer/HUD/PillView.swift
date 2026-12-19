@@ -11,6 +11,7 @@ public final class PillIconButton: NSButton {
     private var isPressedState = false
     private var trackingAreaRef: NSTrackingArea?
     private var symbolName: String = "mic.slash"
+    public var currentSymbolName: String { symbolName }
     private var symbolTint: NSColor = .white
     private var hoverColor: NSColor = NSColor.white.withAlphaComponent(0.08)
     private var pressedColor: NSColor = NSColor.white.withAlphaComponent(0.14)
@@ -146,8 +147,39 @@ public final class PillIconButton: NSButton {
 /// so paste/copy/select-all work reliably inside an `LSUIElement` `.accessory` daemon
 /// even without a visible menu bar.
 public final class PillTextField: NSTextField {
+    /// Fires immediately when the field attaches/detaches its field editor (including click focus
+    /// before the first character is typed) so `PillRowView` can hide/restore the live waveform.
+    public var onFocusStateChanged: (() -> Void)?
+    /// Transiently `true` during synchronous `becomeFirstResponder` / `cell.select` / `cell.edit`
+    /// notifications that run just before AppKit finishes assigning `window.firstResponder` to the
+    /// field editor (when `currentEditor()` is still briefly `nil`).
+    private var isActivatingEditor = false
+
+    public var isEditingOrActivating: Bool {
+        currentEditor() != nil || isActivatingEditor
+    }
+
+    fileprivate func notifyEditorActivating() {
+        isActivatingEditor = true
+        onFocusStateChanged?()
+        isActivatingEditor = false
+    }
+
     public override var acceptsFirstResponder: Bool {
         isEnabled && isEditable
+    }
+
+    public override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted {
+            notifyEditorActivating()
+        }
+        return accepted
+    }
+
+    public override func textDidEndEditing(_ notification: Notification) {
+        super.textDidEndEditing(notification)
+        onFocusStateChanged?()
     }
 
     // Recolour the existing field editor, never resign it or reassign its string:
@@ -263,7 +295,10 @@ private final class CenteredPillTextFieldCell: NSTextFieldCell {
         event: NSEvent?
     ) {
         super.edit(withFrame: centeredRect(forBounds: rect), in: controlView, editor: textObj, delegate: delegate, event: event)
-        (controlView as? PillTextField)?.tintEditor(textObj)
+        if let pillField = controlView as? PillTextField {
+            pillField.tintEditor(textObj)
+            pillField.notifyEditorActivating()
+        }
     }
 
     override func select(
@@ -282,7 +317,10 @@ private final class CenteredPillTextFieldCell: NSTextFieldCell {
             start: selStart,
             length: selLength
         )
-        (controlView as? PillTextField)?.tintEditor(textObj)
+        if let pillField = controlView as? PillTextField {
+            pillField.tintEditor(textObj)
+            pillField.notifyEditorActivating()
+        }
     }
 }
 
@@ -302,6 +340,7 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
     public var onDismissFromCompact: (() -> Void)?
 
     private let brandView = BrandMotifView(frame: .zero)
+    public let waveformView = PillWaveformView(frame: .zero)
     public let inputField = PillTextField(frame: .zero)
     public let stopButton = PillIconButton(frame: .zero)
     public let micButton = PillIconButton(frame: .zero)
@@ -353,9 +392,18 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
         inputField.cell?.isScrollable = true
         inputField.cell?.wraps = false
         inputField.delegate = self
+        inputField.onFocusStateChanged = { [weak self] in
+            self?.applyState()
+        }
         inputField.translatesAutoresizingMaskIntoConstraints = false
         inputField.setAccessibilityLabel(L10n.t("pill.input.a11y_label"))
         addSubview(inputField)
+
+        // Placed below transparent `inputField` so clicking anywhere on the waveform lane
+        // naturally hits `inputField` and focuses it for typing.
+        waveformView.translatesAutoresizingMaskIntoConstraints = false
+        waveformView.isHidden = true
+        addSubview(waveformView, positioned: .below, relativeTo: inputField)
 
         stopButton.target = self
         stopButton.action = #selector(handleStopClick)
@@ -391,6 +439,11 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
             inputField.leadingAnchor.constraint(equalTo: brandView.trailingAnchor, constant: 8),
             inputField.topAnchor.constraint(equalTo: topAnchor, constant: 4),
             inputField.heightAnchor.constraint(equalToConstant: 32),
+
+            waveformView.leadingAnchor.constraint(equalTo: inputField.leadingAnchor),
+            waveformView.trailingAnchor.constraint(equalTo: inputField.trailingAnchor),
+            waveformView.topAnchor.constraint(equalTo: inputField.topAnchor),
+            waveformView.bottomAnchor.constraint(equalTo: inputField.bottomAnchor),
         ]
         self.fullModeConstraints = fullConstraints
 
@@ -412,7 +465,41 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyState()
+        waveformView.needsDisplay = true
         inputField.tintEditor(inputField.currentEditor())
+    }
+
+    /// True whenever the full-width listening waveform owns the input lane instead of placeholder copy.
+    public var showsWaveform: Bool {
+        guard !isCompactMicMode else { return false }
+        guard micState == .listening || micState == .speechDetected else { return false }
+        guard liveCue == nil else { return false }
+        guard taskState == .idle || taskState == .paused else { return false }
+        guard !isSendingDraft else { return false }
+        guard (partialSpeechText ?? "").isEmpty else { return false }
+        guard (finalizedUserLine ?? "").isEmpty else { return false }
+        guard inputField.stringValue.isEmpty else { return false }
+        guard !inputField.isEditingOrActivating else { return false }
+        return true
+    }
+
+    /// Resigns `inputField`'s field editor when entering voice listening with an empty draft so
+    /// clicking the mic button after summoning via `⌥Space` immediately reveals the live waveform.
+    public func resignEmptyInputFocusForVoice() {
+        guard inputField.stringValue.isEmpty else { return }
+        if inputField.currentEditor() != nil {
+            window?.makeFirstResponder(nil)
+        }
+        applyState()
+    }
+
+    public func stopWaveformAnimation() {
+        waveformView.configure(active: false, verifiedSpeech: false)
+    }
+
+    public func refreshAccessibilityMotion() {
+        waveformView.refreshAccessibilityMotion()
+        applyState()
     }
 
     public func update(
@@ -523,6 +610,8 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
             NSLayoutConstraint.deactivate(fullModeConstraints)
             brandView.isHidden = true
             inputField.isHidden = true
+            waveformView.configure(active: false, verifiedSpeech: false)
+            waveformView.isHidden = true
             stopButton.isHidden = true
             micButton.menu = buildCompactContextMenu()
         } else {
@@ -552,6 +641,7 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
 
     @objc private func refreshAccent(_ note: Notification) {
         updateIcons(HUDPalette.tokens(for: effectiveAppearance))
+        waveformView.needsDisplay = true
         inputField.tintEditor(inputField.currentEditor())
     }
 
@@ -623,7 +713,8 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
                 ? L10n.t("pill.mic.a11y_continuous")
                 : L10n.t("pill.mic.a11y_listening")
         case .speechDetected:
-            micSymbol = "waveform"
+            // Keep `mic.fill` on the right button so it never duplicates the live full-width waveform bar.
+            micSymbol = "mic.fill"
             micTint = tokens.liveInk
             micAccessValue = L10n.t("pill.mic.a11y_speech")
         }
@@ -646,6 +737,21 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
     private func updateInput(_ tokens: HUDPalette.AppearanceTokens) {
         // Input placeholder & text color (live partial shown ONLY in empty field, never replacing typed draft).
         inputField.textColor = tokens.primaryInk
+
+        let isRTL = (userInterfaceLayoutDirection == .rightToLeft)
+        inputField.alignment = isRTL ? .right : .left
+
+        if showsWaveform {
+            waveformView.isHidden = false
+            waveformView.configure(active: true, verifiedSpeech: micState == .speechDetected)
+            inputField.placeholderAttributedString = nil
+            inputField.setAccessibilityLabel(L10n.t("pill.input.a11y_label"))
+            return
+        }
+
+        waveformView.configure(active: false, verifiedSpeech: false)
+        waveformView.isHidden = true
+
         let placeholderText: String
         let placeholderColor: NSColor
         if let partial = partialSpeechText, !partial.isEmpty,
@@ -692,8 +798,6 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
             inputField.setAccessibilityLabel(L10n.t("pill.input.a11y_label"))
         }
 
-        let isRTL = (userInterfaceLayoutDirection == .rightToLeft)
-        inputField.alignment = isRTL ? .right : .left
         let para = NSMutableParagraphStyle()
         para.alignment = isRTL ? .right : .left
         para.baseWritingDirection = isRTL ? .rightToLeft : .leftToRight
@@ -708,7 +812,19 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
         )
     }
 
-    // MARK: - NSTextFieldDelegate (Enter / Esc respecting IME composition)
+    // MARK: - NSTextFieldDelegate (Enter / Esc respecting IME composition & waveform focus sync)
+
+    public func controlTextDidBeginEditing(_ obj: Notification) {
+        applyState()
+    }
+
+    public func controlTextDidChange(_ obj: Notification) {
+        applyState()
+    }
+
+    public func controlTextDidEndEditing(_ obj: Notification) {
+        applyState()
+    }
 
     public func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         if commandSelector == #selector(NSResponder.insertNewline(_:)) {
@@ -730,6 +846,9 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
     }
 
     @objc private func handleMicClick() {
+        if micState == .off || micState == .muted {
+            resignEmptyInputFocusForVoice()
+        }
         onToggleMic?()
     }
 

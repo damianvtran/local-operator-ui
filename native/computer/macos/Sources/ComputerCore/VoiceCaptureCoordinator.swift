@@ -23,6 +23,22 @@ public protocol VoiceCaptureClock: Sendable {
 public protocol VoiceCaptureBackend: Sendable {
     func microphonePermissionState() -> PermissionState
     func startAudioEngine(onPCM: @escaping @Sendable (UnsafeBufferPointer<Int16>) -> Void) throws -> any VoiceAudioEngineHandle
+    func startAudioEngine(
+        voiceProcessing: Bool,
+        onPCM: @escaping @Sendable (UnsafeBufferPointer<Int16>) -> Void
+    ) throws -> any VoiceAudioEngineHandle
+    var supportsVoiceProcessingFallback: Bool { get }
+}
+
+public extension VoiceCaptureBackend {
+    func startAudioEngine(
+        voiceProcessing: Bool,
+        onPCM: @escaping @Sendable (UnsafeBufferPointer<Int16>) -> Void
+    ) throws -> any VoiceAudioEngineHandle {
+        try startAudioEngine(onPCM: onPCM)
+    }
+
+    var supportsVoiceProcessingFallback: Bool { false }
 }
 
 private final class DispatchWorkItemCancellable: VoiceCaptureCancellable, @unchecked Sendable {
@@ -110,6 +126,10 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
     public typealias SilenceGapCallback = @Sendable (_ bindingId: String, _ gap: VoiceVADEngine.SilenceGap) -> Void
 
     public static let completedSampleExpiryMs: Int = 30_000
+    /// If CoreAudio `VoiceProcessingIO` delivers 1.2 s of pure digital zeros (all samples == 0
+    /// or a stalled tap after `.app` bundle replacement / aggregate route glitch), restart once
+    /// with standard non-VP audio input while keeping the listening session and stream alive.
+    public static let voiceProcessingSilenceFallbackMs: Int = 1_200
 
     private let backend: any VoiceCaptureBackend
     private let clock: any VoiceCaptureClock
@@ -130,6 +150,14 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
     /// Stream mode only: `true` between a server-verified `speech_detected` cue and the cue that
     /// ends it. The local squelch never sets this (see `ingestPCM`).
     private var verifiedSpeechActive = false
+    /// Latest live input RMS (`0.0...1.0`) computed with zero heap allocations from the active
+    /// listening PCM tap so the Pill waveform can meter speech reactively.
+    private var _latestInputRMS: Float = 0.0
+    /// Tracks whether the current `VoiceProcessingIO` engine has ever delivered a non-zero PCM
+    /// sample so the 1.2 s silent-stream watchdog falls back to standard audio input at most once.
+    private var seenNonZeroSampleForCurrentEngine = false
+    private var hasFallenBackFromVoiceProcessing = false
+    private var silentVPWatchdog: (generation: UInt64, handle: any VoiceCaptureCancellable)?
 
     // Active Stage B `/voice/stream` subscriber (single owner at a time; bounded FIFO prevents tap blocking).
     private var activeStreamSubscriber: (id: UInt64, continuation: AsyncStream<Data>.Continuation)?
@@ -229,6 +257,12 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         return engineHandle != nil
     }
 
+    public var latestInputRMS: Float {
+        lock.lock()
+        defer { lock.unlock() }
+        return _latestInputRMS
+    }
+
     public func setPlaybackSpeaking(_ speaking: Bool) {
         lock.lock()
         isSpeakingPlayback = speaking
@@ -281,6 +315,7 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
                 vadEngine.transitionBinding(to: bindingId)
                 streamVadEngine.reset()
                 streamVadEngine.transitionBinding(to: bindingId)
+                _latestInputRMS = 0.0
                 activeBindingId = bindingId
                 activeStreamMode = streamMode
             }
@@ -295,7 +330,7 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         startGen = engineGeneration
         lock.unlock()
 
-        let handle = try backend.startAudioEngine { [weak self] pcm in
+        let handle = try backend.startAudioEngine(voiceProcessing: true) { [weak self] pcm in
             self?.ingestPCM(pcm)
         }
 
@@ -323,6 +358,17 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         enabled = true
         activeStreamMode = streamMode
         activeBindingId = bindingId
+        _latestInputRMS = 0.0
+        seenNonZeroSampleForCurrentEngine = false
+        hasFallenBackFromVoiceProcessing = false
+        silentVPWatchdog?.handle.cancel()
+        silentVPWatchdog = nil
+        if backend.supportsVoiceProcessingFallback {
+            let watchdog = clock.scheduleAfter(milliseconds: Self.voiceProcessingSilenceFallbackMs) { [weak self] in
+                self?.handleSilentVoiceProcessingWatchdog(expectedGeneration: startGen)
+            }
+            silentVPWatchdog = (generation: startGen, handle: watchdog)
+        }
         lock.unlock()
     }
 
@@ -390,6 +436,9 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         completedSample = nil
         activeSample = accumulator
         activeSampleDeadlineMs = deadlineMs
+        _latestInputRMS = 0.0
+        silentVPWatchdog?.handle.cancel()
+        silentVPWatchdog = nil
 
         if enabled, engineHandle != nil {
             // Pause continuous-listening VAD dispatch and flush partial speech so zero calibration audio leaks.
@@ -614,6 +663,11 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         enabled = false
         activeStreamMode = false
         activeBindingId = nil
+        _latestInputRMS = 0.0
+        seenNonZeroSampleForCurrentEngine = false
+        hasFallenBackFromVoiceProcessing = false
+        silentVPWatchdog?.handle.cancel()
+        silentVPWatchdog = nil
         activeSample = nil
         completedSample = nil
         activeSampleWatchdog?.handle.cancel()
@@ -688,6 +742,20 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
     public func ingestPCM(_ buffer: UnsafeBufferPointer<Int16>) {
         guard !buffer.isEmpty else { return }
 
+        // Zero-allocation buffer RMS and non-zero sample probe before acquiring the lock.
+        var sumSq: Double = 0.0
+        var hasNonZero = false
+        for sample in buffer {
+            if sample != 0 {
+                hasNonZero = true
+                let s = Double(sample)
+                sumSq += s * s
+            }
+        }
+        let bufferRMS: Float = hasNonZero
+            ? min(1.0, max(0.0, Float(sqrt(sumSq / Double(buffer.count))) / 32768.0))
+            : 0.0
+
         var triggerBargeIn = false
         var onsetEvents: [(bindingId: String, onsetDetectMs: Double)] = []
         var speechTransitions: [Bool] = []
@@ -706,6 +774,7 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
 
         lock.lock()
         if activeSample != nil {
+            _latestInputRMS = 0.0
             let hitCap = activeSample?.append(buffer) ?? false
             if hitCap {
                 autoCapSampleId = activeSample?.sampleId
@@ -722,6 +791,12 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         guard enabled, let activeBinding = activeBindingId else {
             lock.unlock()
             return
+        }
+        _latestInputRMS = bufferRMS
+        if hasNonZero && !seenNonZeroSampleForCurrentEngine {
+            seenNonZeroSampleForCurrentEngine = true
+            silentVPWatchdog?.handle.cancel()
+            silentVPWatchdog = nil
         }
         stateCb = onSpeechStateChanged
         onsetCb = onSpeechOnset
@@ -854,6 +929,69 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         lock.unlock()
 
         engineToStop?.stop()
+    }
+
+    /// Restarts capture once with standard (non-VoiceProcessingIO) audio input if `VoiceProcessingIO`
+    /// has delivered 1.2 s of digital silence (or a stalled tap) without a single non-zero sample.
+    /// Preserves `enabled`, `activeBindingId`, `activeStreamMode`, and `activeStreamSubscriber`.
+    private func handleSilentVoiceProcessingWatchdog(expectedGeneration: UInt64) {
+        let oldHandle: (any VoiceAudioEngineHandle)?
+        let fallbackGen: UInt64
+
+        lock.lock()
+        guard enabled,
+              activeSample == nil,
+              engineGeneration == expectedGeneration,
+              !seenNonZeroSampleForCurrentEngine,
+              !hasFallenBackFromVoiceProcessing
+        else {
+            if silentVPWatchdog?.generation == expectedGeneration {
+                silentVPWatchdog = nil
+            }
+            lock.unlock()
+            return
+        }
+        hasFallenBackFromVoiceProcessing = true
+        silentVPWatchdog = nil
+        engineGeneration &+= 1
+        fallbackGen = engineGeneration
+        oldHandle = engineHandle
+        engineHandle = nil
+        _latestInputRMS = 0.0
+        lock.unlock()
+
+        oldHandle?.stop()
+
+        let newHandle: any VoiceAudioEngineHandle
+        do {
+            newHandle = try backend.startAudioEngine(voiceProcessing: false) { [weak self] pcm in
+                self?.ingestPCM(pcm)
+            }
+        } catch {
+            var streamToFinish: AsyncStream<Data>.Continuation?
+            lock.lock()
+            if engineGeneration == fallbackGen {
+                enabled = false
+                activeStreamMode = false
+                activeBindingId = nil
+                streamToFinish = activeStreamSubscriber?.continuation
+                activeStreamSubscriber = nil
+            }
+            lock.unlock()
+            streamToFinish?.finish()
+            fputs("[voice] VoiceProcessingIO fallback to standard audio input failed: \(error)\n", stderr)
+            return
+        }
+
+        lock.lock()
+        guard enabled, activeSample == nil, engineGeneration == fallbackGen else {
+            lock.unlock()
+            newHandle.stop()
+            return
+        }
+        engineHandle = newHandle
+        lock.unlock()
+        fputs("[voice] VoiceProcessingIO delivered 1200ms of digital silence; switched to standard audio input\n", stderr)
     }
 
     private func requireMicrophonePermission(_ message: String) throws {

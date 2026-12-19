@@ -77,6 +77,11 @@ public final class VoiceCaptureManager: @unchecked Sendable {
         coordinator.isStreamMode
     }
 
+    /// Latest live input RMS (`0.0...1.0`) from the active listening PCM tap.
+    public var latestInputRMS: Float {
+        coordinator.latestInputRMS
+    }
+
     public func setPlaybackSpeaking(_ speaking: Bool) {
         coordinator.setPlaybackSpeaking(speaking)
     }
@@ -235,19 +240,30 @@ private final class AVFoundationVoiceBackend: VoiceCaptureBackend, @unchecked Se
         }
     }
 
+    var supportsVoiceProcessingFallback: Bool { true }
+
     func startAudioEngine(onPCM: @escaping @Sendable (UnsafeBufferPointer<Int16>) -> Void) throws -> any VoiceAudioEngineHandle {
+        try startAudioEngine(voiceProcessing: true, onPCM: onPCM)
+    }
+
+    func startAudioEngine(
+        voiceProcessing: Bool,
+        onPCM: @escaping @Sendable (UnsafeBufferPointer<Int16>) -> Void
+    ) throws -> any VoiceAudioEngineHandle {
         var engine = AVAudioEngine()
         var inputNode = engine.inputNode
 
-        // Enable Apple VoiceProcessingIO AEC when supported so TTS playback doesn't re-trigger VAD
+        // Enable Apple VoiceProcessingIO AEC when requested so TTS playback doesn't re-trigger VAD
         // and calibration samples use the exact same AUVoiceIO acoustic path as Continuous Listening.
-        try? inputNode.setVoiceProcessingEnabled(true)
+        if voiceProcessing {
+            try? inputNode.setVoiceProcessingEnabled(true)
+        }
 
         var hardwareFormat = inputNode.outputFormat(forBus: 0)
         // Right after a fresh macOS Microphone TCC grant (or on some aggregate/Bluetooth routes),
         // VoiceProcessingIO can briefly report a 0 Hz / 0 ch hardware format. Fall back cleanly
         // to a standard input engine without VoiceProcessingIO before reporting unavailable.
-        if hardwareFormat.sampleRate <= 0 || hardwareFormat.channelCount == 0 {
+        if voiceProcessing && (hardwareFormat.sampleRate <= 0 || hardwareFormat.channelCount == 0) {
             engine.stop()
             engine.reset()
             engine = AVAudioEngine()

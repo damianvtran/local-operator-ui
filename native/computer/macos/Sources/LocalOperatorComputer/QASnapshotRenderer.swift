@@ -53,7 +53,7 @@ public final class QASnapshotRenderer {
             description: "Liquid Glass Pill (352×40, radius 20) in Idle state over light backdrop"
         ))
 
-        // 2. Pill — Listening (Dark & Light backdrops)
+        // 2. Pill — Listening (Dark & Light backdrops, full-width baseline waveform)
         artifacts.append(try renderPillSnapshot(
             to: outputDir,
             filename: "pill-listening-dark.png",
@@ -63,7 +63,8 @@ public final class QASnapshotRenderer {
             taskState: .idle,
             partialSpeech: nil,
             draft: nil,
-            description: "Liquid Glass Pill in Listening state (live accent, mic.fill, 36% figure)"
+            waveformPreview: (level: 0.0, phase: 0.0, reducedMotion: false),
+            description: "Liquid Glass Pill in Listening state (full-width baseline waveform in hintInk, mic.fill, 36% figure)"
         ))
         artifacts.append(try renderPillSnapshot(
             to: outputDir,
@@ -74,7 +75,117 @@ public final class QASnapshotRenderer {
             taskState: .idle,
             partialSpeech: nil,
             draft: nil,
-            description: "Liquid Glass Pill in Listening state over light backdrop (live accent)"
+            waveformPreview: (level: 0.0, phase: 0.0, reducedMotion: false),
+            description: "Liquid Glass Pill in Listening state over light backdrop (full-width baseline waveform in hintInk)"
+        ))
+
+        // 2b. Pill — Speech-reactive full-width waveform QA suite (active, peak, busy, RTL, Reduce Motion, draft, thinking+Stop)
+        artifacts.append(try renderPillSnapshot(
+            to: outputDir,
+            filename: "pill-wave-active-dark.png",
+            appearance: .darkAqua,
+            backdrop: .dark,
+            micState: .speechDetected,
+            taskState: .idle,
+            partialSpeech: nil,
+            draft: nil,
+            waveformPreview: (level: 0.58, phase: 0.35, reducedMotion: false),
+            description: "Pill full-width speech waveform (active level=0.58, liveInk, mic.fill, dark)"
+        ))
+        artifacts.append(try renderPillSnapshot(
+            to: outputDir,
+            filename: "pill-wave-active-light.png",
+            appearance: .aqua,
+            backdrop: .light,
+            micState: .speechDetected,
+            taskState: .idle,
+            partialSpeech: nil,
+            draft: nil,
+            waveformPreview: (level: 0.58, phase: 0.35, reducedMotion: false),
+            description: "Pill full-width speech waveform (active level=0.58, liveInk, mic.fill, light)"
+        ))
+        artifacts.append(try renderPillSnapshot(
+            to: outputDir,
+            filename: "pill-wave-peak-dark.png",
+            appearance: .darkAqua,
+            backdrop: .dark,
+            micState: .speechDetected,
+            taskState: .idle,
+            partialSpeech: nil,
+            draft: nil,
+            waveformPreview: (level: 1.0, phase: 0.20, reducedMotion: false),
+            description: "Pill full-width speech waveform (peak level=1.0, max 22pt center capsule, dark)"
+        ))
+        artifacts.append(try renderPillSnapshot(
+            to: outputDir,
+            filename: "pill-wave-peak-light.png",
+            appearance: .aqua,
+            backdrop: .light,
+            micState: .speechDetected,
+            taskState: .idle,
+            partialSpeech: nil,
+            draft: nil,
+            waveformPreview: (level: 1.0, phase: 0.20, reducedMotion: false),
+            description: "Pill full-width speech waveform (peak level=1.0, max 22pt center capsule, light)"
+        ))
+        artifacts.append(try renderPillSnapshot(
+            to: outputDir,
+            filename: "pill-wave-busy-dark.png",
+            appearance: .darkAqua,
+            backdrop: .busy,
+            micState: .speechDetected,
+            taskState: .idle,
+            partialSpeech: nil,
+            draft: nil,
+            waveformPreview: (level: 0.65, phase: 0.35, reducedMotion: false),
+            description: "Pill full-width speech waveform contrast validation over busy striped backdrop"
+        ))
+        artifacts.append(try renderPillSnapshot(
+            to: outputDir,
+            filename: "pill-wave-rtl-dark.png",
+            appearance: .darkAqua,
+            backdrop: .dark,
+            micState: .speechDetected,
+            taskState: .idle,
+            partialSpeech: nil,
+            draft: nil,
+            rtl: true,
+            waveformPreview: (level: 0.62, phase: 0.35, reducedMotion: false),
+            description: "Pill full-width speech waveform mirrored cleanly under RTL layout direction"
+        ))
+        artifacts.append(try renderPillSnapshot(
+            to: outputDir,
+            filename: "pill-wave-reduced-motion-dark.png",
+            appearance: .darkAqua,
+            backdrop: .dark,
+            micState: .speechDetected,
+            taskState: .idle,
+            partialSpeech: nil,
+            draft: nil,
+            waveformPreview: (level: 0.62, phase: 0.35, reducedMotion: true),
+            description: "Pill full-width speech waveform under Reduce Motion (static symmetric envelope, no ripple)"
+        ))
+        artifacts.append(try renderPillSnapshot(
+            to: outputDir,
+            filename: "pill-wave-draft-dark.png",
+            appearance: .darkAqua,
+            backdrop: .dark,
+            micState: .listening,
+            taskState: .idle,
+            partialSpeech: nil,
+            draft: "Open Numbers",
+            description: "Pill while listening with typed draft (waveform hidden, typed text takes priority)"
+        ))
+        artifacts.append(try renderPillSnapshot(
+            to: outputDir,
+            filename: "pill-wave-thinking-stop-dark.png",
+            appearance: .darkAqua,
+            backdrop: .dark,
+            micState: .listening,
+            taskState: .thinking(step: "Step 1 · Opening Numbers"),
+            partialSpeech: nil,
+            draft: nil,
+            description: "Pill while listening + thinking (Stop visible, 232pt lane shows 'Steer this task…', waveform hidden)"
         ))
 
         // 3. Pill — Speech detected (44% live motif + waveform + partial)
@@ -275,7 +386,8 @@ public final class QASnapshotRenderer {
                 taskState: .idle,
                 partialSpeech: nil,
                 draft: nil,
-                description: "Voice Lock live: verified speech with no partial text keeps the Listening hint (waveform, 44% live motif)"
+                waveformPreview: (level: 0.62, phase: 0.35, reducedMotion: false),
+                description: "Voice Lock live: verified speech with no partial text renders full-width liveInk waveform + mic.fill"
             ))
             artifacts.append(try renderPillSnapshot(
                 to: outputDir,
@@ -1146,9 +1258,12 @@ public final class QASnapshotRenderer {
         check(caretB == CGPoint(x: 721, y: 549) && caretA != caretB, "Two distinct carets inside 800x600 field produce distinct points")
         check(fallbackPt == CGPoint(x: 500, y: 400), "Empty caret rect falls back to 800x600 element midpoint")
 
-        // Voice Lock live-mode Pill states (Stage B). Read back the real placeholder, mic glyph
-        // value and Stop visibility instead of trusting the switch arms by inspection.
+        // Voice Lock live-mode Pill states & speech-reactive waveform bar. Read back the real
+        // placeholder, waveform visibility/geometry/color, mic glyph and Stop visibility directly.
+        let livePanel = PillPanel(contentRect: NSRect(x: -10_000, y: -10_000, width: 352, height: 40))
         let liveRow = PillRowView(frame: NSRect(x: 0, y: 0, width: 352, height: 40))
+        liveRow.appearance = NSAppearance(named: .darkAqua)
+        livePanel.contentView = liveRow
         liveRow.layoutSubtreeIfNeeded()
         func placeholder(_ view: PillRowView) -> String {
             view.inputField.placeholderAttributedString?.string ?? ""
@@ -1156,36 +1271,124 @@ public final class QASnapshotRenderer {
         func micValue(_ view: PillRowView) -> String {
             (view.micButton.accessibilityValue() as? String) ?? ""
         }
-        let listeningHint = L10n.t("pill.placeholder.listening")
-        liveRow.update(micState: .speechDetected, taskState: .idle, partialSpeech: nil)
+        let darkTokens = HUDPalette.tokens(for: NSAppearance(named: .darkAqua))
+
+        liveRow.update(micState: .listening, taskState: .idle, partialSpeech: nil)
+        liveRow.layoutSubtreeIfNeeded()
         check(
-            placeholder(liveRow) == listeningHint,
-            "Speech detected with no partial text keeps the Listening hint (got '\(placeholder(liveRow))')"
+            liveRow.showsWaveform
+                && !liveRow.waveformView.isHidden
+                && placeholder(liveRow).isEmpty
+                && liveRow.waveformView.currentCapsuleCount == 33
+                && liveRow.waveformView.currentFillColor == darkTokens.hintInk
+                && liveRow.micButton.currentSymbolName == "mic.fill"
+                && !liveRow.waveformView.isDisplayLinkActive,
+            "Listening state shows 33-capsule hintInk waveform with empty placeholder, mic.fill, and inactive offscreen displayLink (placeholder='\(placeholder(liveRow))', capsules=\(liveRow.waveformView.currentCapsuleCount))"
+        )
+
+        liveRow.update(micState: .speechDetected, taskState: .idle, partialSpeech: nil)
+        liveRow.layoutSubtreeIfNeeded()
+        check(
+            liveRow.showsWaveform
+                && !liveRow.waveformView.isHidden
+                && placeholder(liveRow).isEmpty
+                && liveRow.waveformView.currentCapsuleCount == 33
+                && liveRow.waveformView.currentFillColor == darkTokens.liveInk
+                && liveRow.micButton.currentSymbolName == "mic.fill"
+                && !liveRow.waveformView.isDisplayLinkActive,
+            "Speech detected with no partial text shows 33-capsule liveInk waveform, empty placeholder, and mic.fill (symbol='\(liveRow.micButton.currentSymbolName)')"
+        )
+
+        // Focusing the empty input field immediately hides the waveform; resignEmptyInputFocusForVoice restores it.
+        check(
+            livePanel.makeFirstResponder(liveRow.inputField)
+                && !livePanel.isVisible
+                && liveRow.inputField.currentEditor() != nil
+                && !liveRow.showsWaveform
+                && liveRow.waveformView.isHidden
+                && !liveRow.waveformView.isDisplayLinkActive,
+            "Focusing inputField while listening immediately attaches field editor offscreen and hides waveform"
+        )
+        liveRow.resignEmptyInputFocusForVoice()
+        check(
+            liveRow.inputField.currentEditor() == nil && liveRow.showsWaveform && !liveRow.waveformView.isHidden,
+            "resignEmptyInputFocusForVoice detaches empty field editor and restores waveform"
+        )
+
+        // Non-empty draft hides waveform cleanly even while listening.
+        liveRow.inputField.stringValue = "Open Numbers"
+        liveRow.applyState()
+        check(
+            !liveRow.showsWaveform && liveRow.waveformView.isHidden && !liveRow.waveformView.isDisplayLinkActive,
+            "Non-empty draft hides waveform while listening"
+        )
+        liveRow.inputField.stringValue = ""
+        liveRow.applyState()
+        check(liveRow.showsWaveform && !liveRow.waveformView.isHidden, "Clearing draft while listening restores waveform")
+
+        // Partial speech, cues, busy task states, off/muted, and compact mode all hide waveform & stop displayLink.
+        liveRow.update(micState: .speechDetected, taskState: .idle, partialSpeech: "Open Numbers")
+        check(
+            !liveRow.showsWaveform && liveRow.waveformView.isHidden && placeholder(liveRow) == "Open Numbers"
+                && !liveRow.waveformView.isDisplayLinkActive,
+            "Partial speech hides waveform and renders live transcript"
         )
         liveRow.update(micState: .listening, taskState: .idle, partialSpeech: nil, liveCue: .verifying)
         check(
-            placeholder(liveRow) == L10n.t("pill.placeholder.verifying")
+            !liveRow.showsWaveform && liveRow.waveformView.isHidden
+                && !liveRow.waveformView.isDisplayLinkActive
+                && placeholder(liveRow) == L10n.t("pill.placeholder.verifying")
                 && micValue(liveRow) == L10n.t("pill.mic.a11y_verifying"),
-            "Verifying cue shows its own hint and VoiceOver value"
+            "Verifying cue hides waveform and shows its own hint and VoiceOver value"
         )
         liveRow.update(micState: .listening, taskState: .idle, partialSpeech: nil, liveCue: .reconnecting)
         check(
-            placeholder(liveRow) == L10n.t("pill.placeholder.reconnecting")
+            !liveRow.showsWaveform && liveRow.waveformView.isHidden
+                && !liveRow.waveformView.isDisplayLinkActive
+                && placeholder(liveRow) == L10n.t("pill.placeholder.reconnecting")
                 && micValue(liveRow) == L10n.t("pill.mic.a11y_reconnecting"),
-            "Reconnecting cue shows its own hint and VoiceOver value"
+            "Reconnecting cue hides waveform and shows its own hint and VoiceOver value"
         )
         liveRow.update(micState: .off, taskState: .idle, partialSpeech: nil, liveCue: .reconnecting)
         check(
-            placeholder(liveRow) == L10n.t("pill.placeholder.idle")
+            !liveRow.showsWaveform && liveRow.waveformView.isHidden
+                && !liveRow.waveformView.isDisplayLinkActive
+                && placeholder(liveRow) == L10n.t("pill.placeholder.idle")
                 && micValue(liveRow) == L10n.t("pill.mic.a11y_off"),
-            "A live cue never survives the microphone closing"
+            "A live cue never survives the microphone closing and waveform stays hidden"
+        )
+        liveRow.update(micState: .muted, taskState: .idle, partialSpeech: nil)
+        check(
+            !liveRow.showsWaveform && liveRow.waveformView.isHidden && !liveRow.waveformView.isDisplayLinkActive,
+            "Muted mic hides waveform and keeps displayLink inactive"
         )
         liveRow.update(micState: .listening, taskState: .thinking(step: L10n.t("card.status.sending")), partialSpeech: nil)
+        liveRow.layoutSubtreeIfNeeded()
         check(
-            !liveRow.stopButton.isHidden && placeholder(liveRow) == L10n.t("pill.placeholder.steer")
-                && micValue(liveRow) == L10n.t("pill.mic.a11y_listening"),
-            "Working after an admitted transcript shows Stop, the steer hint and a truthful listening mic"
+            !liveRow.stopButton.isHidden
+                && !liveRow.showsWaveform
+                && liveRow.waveformView.isHidden
+                && !liveRow.waveformView.isDisplayLinkActive
+                && placeholder(liveRow) == L10n.t("pill.placeholder.steer")
+                && micValue(liveRow) == L10n.t("pill.mic.a11y_listening")
+                && PillWaveformGeometry(laneWidth: liveRow.waveformView.bounds.width).capsuleCount == 27,
+            "Working after an admitted transcript shows Stop (232pt lane -> 27-capsule geometry), hides waveform, shows steer hint, and keeps truthful listening mic"
         )
+        liveRow.update(micState: .listening, taskState: .speaking, partialSpeech: nil)
+        check(
+            !liveRow.showsWaveform && liveRow.waveformView.isHidden
+                && !liveRow.waveformView.isDisplayLinkActive
+                && placeholder(liveRow) == L10n.t("pill.placeholder.steer"),
+            "Speaking state hides waveform and shows steer hint"
+        )
+        // Preview override keeps displayLink inactive.
+        liveRow.update(micState: .speechDetected, taskState: .idle, partialSpeech: nil)
+        liveRow.waveformView.setPreview(level: 0.75, phase: 0.3, reducedMotion: false)
+        check(
+            !liveRow.waveformView.isDisplayLinkActive,
+            "Preview override keeps CADisplayLink strictly inactive"
+        )
+        liveRow.waveformView.setPreview(level: nil, phase: nil, reducedMotion: false)
         // Every code main can send must resolve to a real sentence: a missing key renders its own name.
         // The card truncates at three body lines, and `computeHeight` clamps to that cap, so it
         // cannot tell "fits" from "cut off". Measure the unclamped wrap independently instead.
@@ -1246,8 +1449,16 @@ public final class QASnapshotRenderer {
         compactRow.layoutSubtreeIfNeeded()
         check(
             compactRow.micButton.frame == NSRect(x: 4, y: 4, width: 32, height: 32)
-                && micValue(compactRow) == L10n.t("pill.mic.a11y_muted"),
-            "Compact mic row positions 32×32 micButton at (4,4) with muted accessibility value"
+                && micValue(compactRow) == L10n.t("pill.mic.a11y_muted")
+                && !compactRow.showsWaveform
+                && compactRow.waveformView.isHidden
+                && !compactRow.waveformView.isDisplayLinkActive,
+            "Compact mic row positions 32×32 micButton at (4,4) with muted accessibility value and hidden waveform"
+        )
+        compactRow.update(micState: .listening, taskState: .idle)
+        check(
+            !compactRow.showsWaveform && compactRow.waveformView.isHidden && !compactRow.waveformView.isDisplayLinkActive,
+            "Compact mic row while listening keeps waveform hidden and displayLink inactive"
         )
 
         let userLineRow = PillRowView(frame: NSRect(x: 0, y: 0, width: 352, height: 40))
@@ -1335,6 +1546,7 @@ public final class QASnapshotRenderer {
         rtl: Bool = false,
         liveCue: PillLiveCue? = nil,
         finalizedUserLine: String? = nil,
+        waveformPreview: (level: CGFloat, phase: CGFloat, reducedMotion: Bool)? = nil,
         description: String
     ) throws -> RenderedArtifact {
         let canvasSize = NSSize(width: 432, height: 120)
@@ -1353,6 +1565,13 @@ public final class QASnapshotRenderer {
             }
             row.setFinalizedUserLine(finalizedUserLine)
             row.update(micState: micState, taskState: taskState, partialSpeech: partialSpeech, liveCue: liveCue)
+            if let preview = waveformPreview {
+                row.waveformView.setPreview(
+                    level: preview.level,
+                    phase: preview.phase,
+                    reducedMotion: preview.reducedMotion
+                )
+            }
             row.layoutSubtreeIfNeeded()
             cardBg.addSubview(row)
             container.addSubview(cardBg)
