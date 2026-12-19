@@ -1,5 +1,7 @@
 import AppKit
+import Carbon
 import CoreGraphics
+import CoreVideo
 import CryptoKit
 import Foundation
 import ImageIO
@@ -19,36 +21,63 @@ public struct RecordedFrameMetadata: Sendable {
     public let capturedAt: Double
 }
 
-/// Strict 3-tier Screen Capture Engine enforcing zero idle recording.
+/// Strict 3-tier Screen Capture Engine enforcing zero idle recording and fail-closed
+/// macOS Secure Input refusal on BOTH single-shot screenshots and HFR video streams.
 ///
 /// Hard invariants:
 /// - **Tier 0 (`ax`, `ax_diff`)**: NEVER calls any ScreenCaptureKit API.
-/// - **Tier 1 (`window_screenshot`, `screenshot`)**: Takes ONE on-demand frame via
+/// - **Tier 1 (`window_screenshot`, `screenshot`)**: Takes ONE on-demand GPU-scaled frame via
 ///   `SCScreenshotManager.captureImage(contentFilter:configuration:)` while excluding
-///   `com.local-operator.computer`'s own windows. Allocates ZERO persistent `SCStream`.
-/// - **Tier 2 (`mode: "stream"` lease)**: Explicit opt-in TTL-bounded `SCStream`
-///   (default 60s, max 300s). Torn down synchronously BEFORE acknowledging lease
-///   release, expiry, or user interruption.
+///   `com.local-operator.computer`'s own windows and hard-denied apps. Allocates ZERO persistent `SCStream`.
+/// - **Tier 2 (`mode: "stream"` read-only lease OR opt-in `capture_stream` on `mode: "input"` lease)**:
+///   Explicit opt-in TTL-bounded `SCStream` (1–30 fps, `queueDepth = 4`, ≤64 MB zero-copy `CVPixelBuffer`
+///   ring buffer, lazy JPEG/PNG encode ONLY on `observe(mode: "stream_frames")` read).
+///   Torn down synchronously BEFORE acknowledging lease release, expiry, Secure Input activation, or user interruption.
 public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamOutput, SCStreamDelegate {
+    private struct CachedContentFilter {
+        let appId: String
+        let windowId: String?
+        let windowScoped: Bool
+        let displayId: String?
+        let epoch: UInt64
+        let createdAt: Double
+        let filter: SCContentFilter
+        let logicalBounds: Rect
+        let backingScale: Double
+        let windowTitle: String?
+    }
+
     private let policy: PolicyEngine
+    private let focusEpoch: FocusEpochTracker
+    private let secureInputProvider: @Sendable () -> Bool
     private let lock = NSLock()
 
-    /// Active Tier 2 stream (MUST be `nil` whenever no active stream lease exists).
+    /// Active Tier 2 stream (MUST be `nil` whenever no active stream/input+capture_stream lease exists).
     private var activeStream: SCStream?
     private var activeStreamLeaseId: String?
     private var activeStreamTarget: Target?
-    private var latestStreamImage: CGImage?
-    private var latestStreamBounds: Rect?
+    private var activeStreamConfig: CaptureStreamConfig?
+    private var activeStreamBounds: Rect?
+    private var activeStreamCropRect: Rect?
+    private var activeStreamNativeWidth: Int = 1
+    private var activeStreamNativeHeight: Int = 1
+    private var activeStreamWindowTitle: String?
+    private var activeStreamPaused: Bool = false
     private let streamSampleQueue = DispatchQueue(label: "com.local-operator.computer.scstream.samples")
 
-    /// Bounded LRU of recent captured frames so pointer actions resolve exact coordinates.
+    /// Bounded ≤64 MB zero-copy `CVPixelBuffer` ring buffer for HFR watch-and-act video.
+    public let ringBuffer: HFRFrameRingBuffer
+
+    /// Cached `SCContentFilter` for the active leased window/display, invalidated immediately
+    /// on `focusEpoch` changes or after 500 ms so repeated screenshots skip `SCShareableContent` enumeration.
+    private var cachedFilter: CachedContentFilter?
+    private static let filterCacheTTLSeconds: Double = 0.50
+
+    /// Bounded LRU of recent captured frames (single-shot + HFR stream frames) so pointer
+    /// actions resolve exact coordinates immediately without re-capturing.
     private var frameCache: [String: RecordedFrameMetadata] = [:]
     private var frameCacheOrder: [String] = []
-    private let maxCachedFrames = 32
-
-    /// Lazily-allocated reused CoreImage context for Tier 2 SCStream frames (zero idle RAM at rest,
-    /// avoids per-frame Metal/CIContext allocation churn under streaming).
-    private var sharedStreamCIContext: CIContext?
+    private let maxCachedFrames = 64
 
     public struct CaptureOutput: Sendable {
         public let frame: CapturedFrame
@@ -56,8 +85,22 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
         public let windowBounds: Rect
     }
 
-    public init(policy: PolicyEngine) {
+    public struct StreamFramesOutput: Sendable {
+        public let frames: [StreamFrameItem]
+        public let telemetry: StreamTelemetry
+        public let windowTitle: String?
+        public let windowBounds: Rect?
+    }
+
+    public init(
+        policy: PolicyEngine,
+        focusEpoch: FocusEpochTracker = FocusEpochTracker(),
+        secureInputProvider: @escaping @Sendable () -> Bool = { IsSecureEventInputEnabled() }
+    ) {
         self.policy = policy
+        self.focusEpoch = focusEpoch
+        self.secureInputProvider = secureInputProvider
+        self.ringBuffer = HFRFrameRingBuffer()
         super.init()
     }
 
@@ -80,25 +123,149 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
         return activeStream != nil ? 2 : 0
     }
 
+    public var isStreamActive: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return activeStream != nil
+    }
+
+    public func isStreamActiveForLease(_ leaseId: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return activeStream != nil && activeStreamLeaseId == leaseId
+    }
+
+    public var isStreamPaused: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return activeStreamPaused
+    }
+
+    public func activeStreamOwnerLeaseId() -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return activeStreamLeaseId
+    }
+
+    public func invalidateFilterCache() {
+        lock.lock()
+        cachedFilter = nil
+        lock.unlock()
+    }
+
     public func lookupFrame(observationId: String, frameId: String) -> RecordedFrameMetadata? {
         lock.lock()
         defer { lock.unlock() }
         return frameCache["\(observationId)::\(frameId)"]
     }
 
-    // MARK: - Tier 1 Single-Shot Screenshot (Zero Persistent SCStream)
+    /// Looks up a cached frame by `frameId` alone when an agent acts directly on a streamed
+    /// video frame whose `observation_id` matches the `stream_frames` batch observation.
+    public func lookupFrameById(_ frameId: String) -> RecordedFrameMetadata? {
+        lock.lock()
+        defer { lock.unlock() }
+        for (key, meta) in frameCache where key.hasSuffix("::\(frameId)") {
+            return meta
+        }
+        return nil
+    }
 
-    /// Captures a single on-demand frame (`window_screenshot` or display `screenshot`)
-    /// using `SCScreenshotManager.captureImage(contentFilter:configuration:)`, excluding
-    /// Local Operator Computer's own windows.
+    // MARK: - Dimension & Crop Math (GPU Scaling Before Capture)
+
+    /// Computes exact `(nativeW, nativeH, modelW, modelH, effectiveBounds, sourceRect)` BEFORE
+    /// invoking ScreenCaptureKit so scaling and cropping happen on the GPU (zero CPU resize).
+    public static func computeCaptureGeometry(
+        logicalBounds: Rect,
+        backingScale: Double,
+        crop: Rect?,
+        scale: Double?,
+        maxEdge: Int?
+    ) throws -> (
+        nativeWidth: Int,
+        nativeHeight: Int,
+        modelWidth: Int,
+        modelHeight: Int,
+        effectiveBounds: Rect,
+        sourceRect: CGRect?,
+        cropRect: Rect?
+    ) {
+        let effectiveBounds: Rect
+        let sourceRect: CGRect?
+        let normalizedCrop: Rect?
+
+        if let crop {
+            guard crop.width > 0, crop.height > 0 else {
+                throw ComputerAPIError(
+                    httpStatus: 400,
+                    code: "invalid_params",
+                    message: "Screenshot 'crop' width and height must be positive."
+                )
+            }
+            // Interpret `crop` as relative to the target window/display top-left origin, clamped
+            // strictly inside the captured logical surface.
+            let cx = max(0.0, min(crop.x, logicalBounds.width - 1.0))
+            let cy = max(0.0, min(crop.y, logicalBounds.height - 1.0))
+            let cw = max(1.0, min(crop.width, logicalBounds.width - cx))
+            let ch = max(1.0, min(crop.height, logicalBounds.height - cy))
+            normalizedCrop = Rect(x: cx, y: cy, width: cw, height: ch)
+            sourceRect = CGRect(x: cx, y: cy, width: cw, height: ch)
+            effectiveBounds = Rect(
+                x: logicalBounds.x + cx,
+                y: logicalBounds.y + cy,
+                width: cw,
+                height: ch
+            )
+        } else {
+            normalizedCrop = nil
+            sourceRect = nil
+            effectiveBounds = logicalBounds
+        }
+
+        let nativeW = max(1, Int((effectiveBounds.width * backingScale).rounded()))
+        let nativeH = max(1, Int((effectiveBounds.height * backingScale).rounded()))
+
+        let resolvedScale: Double
+        if let maxEdge, maxEdge >= 64 {
+            let cap = min(4096, maxEdge)
+            let longEdge = max(nativeW, nativeH)
+            resolvedScale = longEdge > cap ? (Double(cap) / Double(longEdge)) : 1.0
+        } else if let scale, scale > 0.0, scale <= 1.0 {
+            resolvedScale = scale
+        } else {
+            let longEdge = max(nativeW, nativeH)
+            resolvedScale = longEdge > 1600 ? (1600.0 / Double(longEdge)) : 1.0
+        }
+
+        let modelW = max(1, Int((Double(nativeW) * resolvedScale).rounded()))
+        let modelH = max(1, Int((Double(nativeH) * resolvedScale).rounded()))
+
+        return (nativeW, nativeH, modelW, modelH, effectiveBounds, sourceRect, normalizedCrop)
+    }
+
+    // MARK: - Tier 1 Single-Shot GPU-Scaled Screenshot (Zero Persistent SCStream)
+
+    /// Captures a single on-demand GPU-scaled frame (`window_screenshot` or display `screenshot`)
+    /// using `SCScreenshotManager.captureImage(contentFilter:configuration:)`, enforcing
+    /// `PolicyEngine.evaluateVisualObservation` + `IsSecureEventInputEnabled()` both pre-flight
+    /// and post-window-match.
     public func captureSingleFrame(
         observationId: String,
         target: Target,
         windowScoped: Bool,
-        scale: Double?
+        scale: Double? = nil,
+        displayId: String? = nil,
+        crop: Rect? = nil,
+        maxEdge: Int? = nil,
+        format: String? = nil,
+        jpegQuality: Double? = nil
     ) async throws -> CaptureOutput {
-        let decision = policy.evaluateObservation(bundleId: target.appId, windowTitle: nil)
-        if case let .deny(code, message) = decision {
+        // P0 Stop-Ship: Refuse visual capture immediately if Secure Input or app policy denies it.
+        let preflightDecision = policy.evaluateVisualObservation(
+            bundleId: target.appId,
+            windowTitle: nil,
+            secureInputActive: secureInputProvider()
+        )
+        if case let .deny(code, message) = preflightDecision {
             throw ComputerAPIError(httpStatus: 403, code: code, message: message)
         }
         guard CGPreflightScreenCaptureAccess() else {
@@ -108,6 +275,527 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
                 message: "Screen Recording permission is required for visual screenshots. Use mode='ax' for zero-recording semantic observation, or grant Screen Recording in System Settings.",
                 details: ["permission": .string("screen_recording")]
             )
+        }
+
+        let outputFormat = (format ?? "png").lowercased()
+        guard outputFormat == "png" || outputFormat == "jpeg" else {
+            throw ComputerAPIError(
+                httpStatus: 400,
+                code: "invalid_params",
+                message: "Screenshot 'format' must be 'png' or 'jpeg'."
+            )
+        }
+        let resolvedQuality = max(0.5, min(0.95, jpegQuality ?? 0.80))
+
+        let resolvedFilter = try await resolveOrCacheFilter(
+            target: target,
+            windowScoped: windowScoped,
+            displayId: displayId
+        )
+
+        // Post-window-match policy + Secure Input check with the exact matched window title.
+        let postMatchDecision = policy.evaluateVisualObservation(
+            bundleId: target.appId,
+            windowTitle: resolvedFilter.windowTitle,
+            secureInputActive: secureInputProvider()
+        )
+        if case let .deny(code, message) = postMatchDecision {
+            throw ComputerAPIError(httpStatus: 403, code: code, message: message)
+        }
+
+        let geo = try Self.computeCaptureGeometry(
+            logicalBounds: resolvedFilter.logicalBounds,
+            backingScale: resolvedFilter.backingScale,
+            crop: crop,
+            scale: scale,
+            maxEdge: maxEdge
+        )
+
+        // GPU downscaling & cropping directly in ScreenCaptureKit (eliminates CPU resizeCGImage).
+        let config = SCStreamConfiguration()
+        config.width = geo.modelWidth
+        config.height = geo.modelHeight
+        config.showsCursor = false
+        config.scalesToFit = true
+        config.pixelFormat = kCVPixelFormatType_32BGRA
+        if let srcRect = geo.sourceRect {
+            config.sourceRect = srcRect
+        }
+
+        let cgImage: CGImage
+        do {
+            cgImage = try await SCScreenshotManager.captureImage(
+                contentFilter: resolvedFilter.filter,
+                configuration: config
+            )
+        } catch {
+            invalidateFilterCache()
+            throw ComputerAPIError(
+                httpStatus: 500,
+                code: "capture_failed",
+                message: "ScreenCaptureKit single-shot capture failed: \(error.localizedDescription)",
+                retryable: true
+            )
+        }
+
+        // Final Secure Input fence right after GPU capture so a password dialog that appeared
+        // mid-capture can never leak pixels into the response.
+        if secureInputProvider() {
+            throw ComputerAPIError(
+                httpStatus: 403,
+                code: "secure_input_active",
+                message: "Visual capture refused while macOS Secure Event Input (password entry) is active."
+            )
+        }
+
+        let (encodedData, mimeType) = try HFRFrameRingBuffer.encodeCGImage(
+            cgImage,
+            format: outputFormat,
+            jpegQuality: resolvedQuality
+        )
+        let digest = SHA256.hash(data: encodedData)
+        let sha256Hex = digest.map { String(format: "%02x", $0) }.joined()
+
+        let geometry = try FrameGeometry(
+            native: FrameSize(width: geo.nativeWidth, height: geo.nativeHeight),
+            modelVisible: FrameSize(width: cgImage.width, height: cgImage.height),
+            captureBounds: geo.effectiveBounds,
+            cropRect: geo.cropRect
+        )
+        let frameId = "f-\(UUID().uuidString.lowercased())"
+
+        let meta = RecordedFrameMetadata(
+            observationId: observationId,
+            frameId: frameId,
+            target: target,
+            geometry: geometry,
+            captureBounds: geo.effectiveBounds,
+            capturedAt: Date().timeIntervalSince1970
+        )
+        cacheFrame(meta)
+
+        let payload = CapturedFrame(
+            frameId: frameId,
+            mimeType: mimeType,
+            dataB64: encodedData.base64EncodedString(),
+            artifactPath: nil,
+            sha256: sha256Hex,
+            geometry: geometry
+        )
+        return CaptureOutput(
+            frame: payload,
+            windowTitle: resolvedFilter.windowTitle,
+            windowBounds: resolvedFilter.logicalBounds
+        )
+    }
+
+    // MARK: - Tier 2 Explicit TTL-Bounded HFR Stream (Read-Only Stream OR Opt-In Input Capture Stream)
+
+    /// Starts a Tier 2 GPU-scaled `SCStream` feeding the ≤64 MB zero-copy `HFRFrameRingBuffer`.
+    /// Permitted ONLY on an authorized `mode: "stream"` lease OR an `input` lease with explicit
+    /// `capture_stream.enabled == true`.
+    public func startTier2Stream(
+        leaseId: String,
+        target: Target,
+        config streamConfig: CaptureStreamConfig = CaptureStreamConfig()
+    ) async throws {
+        // P0 Stop-Ship: Enforce visual policy + Secure Input before starting capture.
+        let decision = policy.evaluateVisualObservation(
+            bundleId: target.appId,
+            windowTitle: nil,
+            secureInputActive: secureInputProvider()
+        )
+        if case let .deny(code, message) = decision {
+            throw ComputerAPIError(httpStatus: 403, code: code, message: message)
+        }
+        guard CGPreflightScreenCaptureAccess() else {
+            throw ComputerAPIError(
+                httpStatus: 403,
+                code: "permission_denied",
+                message: "Screen Recording permission is required to acquire a stream lease or capture stream.",
+                details: ["permission": .string("screen_recording")]
+            )
+        }
+
+        // Ensure any stale stream is cleanly stopped first.
+        await stopTier2Stream()
+
+        let resolvedFilter = try await resolveOrCacheFilter(
+            target: target,
+            windowScoped: streamConfig.displayId == nil,
+            displayId: streamConfig.displayId
+        )
+
+        let postMatchDecision = policy.evaluateVisualObservation(
+            bundleId: target.appId,
+            windowTitle: resolvedFilter.windowTitle,
+            secureInputActive: secureInputProvider()
+        )
+        if case let .deny(code, message) = postMatchDecision {
+            throw ComputerAPIError(httpStatus: 403, code: code, message: message)
+        }
+
+        let geo = try Self.computeCaptureGeometry(
+            logicalBounds: resolvedFilter.logicalBounds,
+            backingScale: resolvedFilter.backingScale,
+            crop: streamConfig.crop,
+            scale: nil,
+            maxEdge: streamConfig.maxEdge
+        )
+
+        let scConfig = SCStreamConfiguration()
+        scConfig.width = geo.modelWidth
+        scConfig.height = geo.modelHeight
+        scConfig.minimumFrameInterval = CMTime(value: 1, timescale: Int32(streamConfig.targetFps))
+        scConfig.showsCursor = false
+        scConfig.scalesToFit = true
+        scConfig.queueDepth = 4
+        scConfig.pixelFormat = kCVPixelFormatType_32BGRA
+        if let srcRect = geo.sourceRect {
+            scConfig.sourceRect = srcRect
+        }
+
+        ringBuffer.configure(config: streamConfig)
+
+        let stream = SCStream(filter: resolvedFilter.filter, configuration: scConfig, delegate: self)
+        try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: streamSampleQueue)
+        try await stream.startCapture()
+
+        lock.withLock {
+            activeStream = stream
+            activeStreamLeaseId = leaseId
+            activeStreamTarget = target
+            activeStreamConfig = streamConfig
+            activeStreamBounds = geo.effectiveBounds
+            activeStreamCropRect = geo.cropRect
+            activeStreamNativeWidth = geo.nativeWidth
+            activeStreamNativeHeight = geo.nativeHeight
+            activeStreamWindowTitle = resolvedFilter.windowTitle
+            activeStreamPaused = false
+        }
+    }
+
+    /// Pauses frame ingestion into the ring buffer without releasing the underlying lease.
+    public func pauseStream() {
+        lock.withLock {
+            activeStreamPaused = true
+        }
+        ringBuffer.setPaused(true)
+    }
+
+    /// Resumes frame ingestion into the ring buffer (refuses if Secure Input is active).
+    public func resumeStream() throws {
+        if secureInputProvider() {
+            throw ComputerAPIError(
+                httpStatus: 403,
+                code: "secure_input_active",
+                message: "Cannot resume visual stream while macOS Secure Event Input is active."
+            )
+        }
+        lock.withLock {
+            activeStreamPaused = false
+        }
+        ringBuffer.setPaused(false)
+    }
+
+    /// Lazily encodes and returns sequenced frames from the zero-copy ring buffer, caching
+    /// every returned `frame_id` in the LRU so subsequent `click`/`drag` actions work immediately.
+    public func readStreamFrames(
+        observationId: String,
+        afterSeq: UInt64 = 0,
+        maxFrames: Int = 8,
+        waitMs: Int = 0,
+        format: String? = nil,
+        jpegQuality: Double? = nil
+    ) throws -> StreamFramesOutput {
+        if secureInputProvider() {
+            ringBuffer.handleSecureInputActivation()
+            stopTier2StreamSync()
+            throw ComputerAPIError(
+                httpStatus: 403,
+                code: "secure_input_active",
+                message: "Visual capture stream stopped because macOS Secure Event Input became active."
+            )
+        }
+
+        let (cfg, target, title, bounds) = lock.withLock {
+            (activeStreamConfig, activeStreamTarget, activeStreamWindowTitle, activeStreamBounds)
+        }
+        let resolvedFormat = (format ?? cfg?.format ?? "jpeg").lowercased()
+        let resolvedQuality = jpegQuality ?? cfg?.jpegQuality ?? 0.78
+
+        let (items, telemetry) = try ringBuffer.readFrames(
+            afterSeq: afterSeq,
+            maxFrames: maxFrames,
+            waitMs: waitMs,
+            format: resolvedFormat,
+            jpegQuality: resolvedQuality
+        )
+
+        if let target {
+            for item in items {
+                let frameBounds = item.frame.geometry.captureBounds ?? bounds ?? Rect(x: 0, y: 0, width: 1, height: 1)
+                cacheFrame(RecordedFrameMetadata(
+                    observationId: observationId,
+                    frameId: item.frame.frameId,
+                    target: target,
+                    geometry: item.frame.geometry,
+                    captureBounds: frameBounds,
+                    capturedAt: item.capturedAt
+                ))
+            }
+        }
+
+        return StreamFramesOutput(
+            frames: items,
+            telemetry: telemetry,
+            windowTitle: title,
+            windowBounds: bounds
+        )
+    }
+
+    /// Evaluates a native local visual trigger (`visual_change` | `motion_stop`) directly
+    /// over the zero-copy `CVPixelBuffer` ring buffer (`<1 ms` per frame).
+    public func waitForVisualTrigger(
+        kind: WaitUntilCondition,
+        region: Rect?,
+        threshold: Double?,
+        timeoutMs: Int,
+        shouldContinue: () -> Bool
+    ) throws -> VisualTriggerOutcome {
+        guard isStreamActive || ringBuffer.telemetrySnapshot().latestSeq > 0 else {
+            throw ComputerAPIError(
+                httpStatus: 409,
+                code: "stream_not_active",
+                message: "Visual wait trigger '\(kind.rawValue)' requires an active capture_stream on the lease."
+            )
+        }
+        return ringBuffer.waitForVisualTrigger(
+            kind: kind,
+            region: region,
+            threshold: threshold,
+            timeoutMs: timeoutMs,
+            shouldContinue: {
+                if self.secureInputProvider() {
+                    self.ringBuffer.handleSecureInputActivation()
+                    self.stopTier2StreamSync()
+                    return false
+                }
+                return shouldContinue()
+            }
+        )
+    }
+
+    /// Asynchronously stops and destroys the active Tier 2 `SCStream` and wipes the ring buffer.
+    public func stopTier2Stream() async {
+        let stream: SCStream? = lock.withLock {
+            let existing = activeStream
+            activeStream = nil
+            activeStreamLeaseId = nil
+            activeStreamTarget = nil
+            activeStreamConfig = nil
+            activeStreamBounds = nil
+            activeStreamCropRect = nil
+            activeStreamWindowTitle = nil
+            activeStreamPaused = false
+            return existing
+        }
+        ringBuffer.clear()
+
+        if let stream {
+            try? await stream.stopCapture()
+        }
+    }
+
+    /// Synchronous teardown invoked from `LeaseManager` revocation callbacks so `SCStream`
+    /// is guaranteed stopped and ring buffer zeroed before lease revocation returns.
+    public func stopTier2StreamSync() {
+        lock.lock()
+        let stream = activeStream
+        activeStream = nil
+        activeStreamLeaseId = nil
+        activeStreamTarget = nil
+        activeStreamConfig = nil
+        activeStreamBounds = nil
+        activeStreamCropRect = nil
+        activeStreamWindowTitle = nil
+        activeStreamPaused = false
+        lock.unlock()
+
+        ringBuffer.clear()
+
+        guard let stream else { return }
+        let sem = DispatchSemaphore(value: 0)
+        Task.detached {
+            try? await stream.stopCapture()
+            sem.signal()
+        }
+        _ = sem.wait(timeout: .now() + 2.0)
+    }
+
+    // MARK: - SCStreamOutput / SCStreamDelegate
+
+    public func stream(
+        _ stream: SCStream,
+        didOutputSampleBuffer sampleBuffer: CMSampleBuffer,
+        of type: SCStreamOutputType
+    ) {
+        // P0 Stop-Ship: Check Secure Input FIRST before touching CMSampleBuffer or CVPixelBuffer!
+        if secureInputProvider() {
+            handleMidStreamSecureInput(stream: stream)
+            return
+        }
+        guard type == .screen,
+              let imageBuffer = CMSampleBufferGetImageBuffer(sampleBuffer)
+        else { return }
+
+        let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        let ptsNs: Int64
+        if pts.isValid && pts.timescale > 0 {
+            ptsNs = Int64((Double(pts.value) / Double(pts.timescale)) * 1_000_000_000.0)
+        } else {
+            ptsNs = Int64(ProcessInfo.processInfo.systemUptime * 1_000_000_000.0)
+        }
+
+        ingestStreamPixelBuffer(imageBuffer, ptsNs: ptsNs, forStream: stream)
+    }
+
+    /// Shared zero-copy ingestion core invoked by `SCStreamOutput` AND directly testable in
+    /// unit tests without live Screen Recording TCC!
+    public func ingestStreamPixelBuffer(
+        _ pixelBuffer: CVPixelBuffer,
+        ptsNs: Int64,
+        forStream stream: SCStream? = nil
+    ) {
+        // P0 Stop-Ship: Secure Input check ALWAYS runs first before retaining any pixel buffer!
+        if secureInputProvider() {
+            handleMidStreamSecureInput(stream: stream)
+            return
+        }
+
+        let (matches, paused, target, bounds, cropRect, nativeW, nativeH) = lock.withLock {
+            let ok = (stream == nil) || (activeStream === stream)
+            return (
+                ok,
+                activeStreamPaused,
+                activeStreamTarget ?? Target(appId: "unknown"),
+                activeStreamBounds ?? Rect(x: 0, y: 0, width: Double(CVPixelBufferGetWidth(pixelBuffer)), height: Double(CVPixelBufferGetHeight(pixelBuffer))),
+                activeStreamCropRect,
+                activeStreamNativeWidth > 1 ? activeStreamNativeWidth : CVPixelBufferGetWidth(pixelBuffer),
+                activeStreamNativeHeight > 1 ? activeStreamNativeHeight : CVPixelBufferGetHeight(pixelBuffer)
+            )
+        }
+        guard matches, !paused else { return }
+
+        let modelW = CVPixelBufferGetWidth(pixelBuffer)
+        let modelH = CVPixelBufferGetHeight(pixelBuffer)
+        guard modelW > 0, modelH > 0,
+              let nativeSize = try? FrameSize(width: max(1, nativeW), height: max(1, nativeH)),
+              let modelSize = try? FrameSize(width: modelW, height: modelH)
+        else { return }
+
+        let geometry = FrameGeometry(
+            native: nativeSize,
+            modelVisible: modelSize,
+            captureBounds: bounds,
+            cropRect: cropRect
+        )
+        _ = ringBuffer.push(
+            pixelBuffer: pixelBuffer,
+            ptsNs: ptsNs,
+            wallTs: Date().timeIntervalSince1970,
+            target: target,
+            geometry: geometry,
+            captureBounds: bounds
+        )
+    }
+
+    /// Deterministic test hook verifying that mid-stream Secure Input activation
+    /// drops the sample, wipes the ring buffer, increments `droppedSecureInput`,
+    /// and invokes the stream-stop callback before retaining any pixels.
+    public func ingestStreamSampleForTesting(
+        pixelBuffer: CVPixelBuffer,
+        ptsNs: Int64,
+        wallTs: Double,
+        target: Target,
+        geometry: FrameGeometry,
+        captureBounds: Rect,
+        onSecureStop: () -> Void
+    ) -> Bool {
+        if secureInputProvider() {
+            handleMidStreamSecureInput(stream: nil)
+            onSecureStop()
+            return false
+        }
+        return ringBuffer.push(
+            pixelBuffer: pixelBuffer,
+            ptsNs: ptsNs,
+            wallTs: wallTs,
+            target: target,
+            geometry: geometry,
+            captureBounds: captureBounds
+        ) != nil
+    }
+
+    private func handleMidStreamSecureInput(stream: SCStream?) {
+        ringBuffer.handleSecureInputActivation()
+        let toStop: SCStream? = lock.withLock {
+            guard stream == nil || activeStream === stream else { return nil }
+            let existing = activeStream
+            activeStream = nil
+            activeStreamLeaseId = nil
+            activeStreamTarget = nil
+            activeStreamConfig = nil
+            activeStreamBounds = nil
+            activeStreamCropRect = nil
+            activeStreamWindowTitle = nil
+            activeStreamPaused = false
+            return existing
+        }
+        if let toStop {
+            Task.detached {
+                try? await toStop.stopCapture()
+            }
+        }
+    }
+
+    public func stream(_ stream: SCStream, didStopWithError error: Error) {
+        lock.lock()
+        if activeStream === stream {
+            activeStream = nil
+            activeStreamLeaseId = nil
+            activeStreamTarget = nil
+            activeStreamConfig = nil
+            activeStreamBounds = nil
+            activeStreamCropRect = nil
+            activeStreamWindowTitle = nil
+            activeStreamPaused = false
+        }
+        lock.unlock()
+        ringBuffer.clear()
+    }
+
+    // MARK: - Filter Caching & Frame Cache
+
+    private func resolveOrCacheFilter(
+        target: Target,
+        windowScoped: Bool,
+        displayId: String?
+    ) async throws -> CachedContentFilter {
+        let currentEpoch = focusEpoch.currentEpoch
+        let now = ProcessInfo.processInfo.systemUptime
+        if let hit = lock.withLock({ () -> CachedContentFilter? in
+            guard let c = cachedFilter,
+                  c.appId == target.appId,
+                  c.windowId == target.windowId,
+                  c.windowScoped == windowScoped,
+                  c.displayId == displayId,
+                  c.epoch == currentEpoch,
+                  (now - c.createdAt) <= Self.filterCacheTTLSeconds
+            else { return nil }
+            return c
+        }) {
+            return hit
         }
 
         let shareable = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -124,12 +812,8 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
                 message: "No on-screen window found for app '\(target.appId)' (window_id: \(target.windowId ?? "frontmost"))."
             )
         }
+
         if windowScoped, let matchedWindow = targetWindow {
-            // Enforce consent-sheet / sensitive-title block before capturing pixels.
-            let winDecision = policy.evaluateObservation(bundleId: target.appId, windowTitle: matchedWindow.title)
-            if case let .deny(code, message) = winDecision {
-                throw ComputerAPIError(httpStatus: 403, code: code, message: message)
-            }
             filter = SCContentFilter(desktopIndependentWindow: matchedWindow)
             let frame = matchedWindow.frame
             logicalBounds = Rect(
@@ -141,10 +825,20 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
             backingScale = backingScaleForRect(frame)
             resolvedTitle = matchedWindow.title
         } else {
-            // Display-level capture excluding Local Operator Computer's own windows and hard-denied apps.
             let display: SCDisplay
-            if let win = targetWindow,
-               let best = bestDisplay(for: win.frame, in: shareable.displays)
+            if let displayId, !displayId.isEmpty {
+                guard let matchedDisplay = shareable.displays.first(where: {
+                    String($0.displayID) == displayId || "display-\($0.displayID)" == displayId
+                }) else {
+                    throw ComputerAPIError(
+                        httpStatus: 404,
+                        code: "display_not_found",
+                        message: "Display '\(displayId)' was not found among active displays."
+                    )
+                }
+                display = matchedDisplay
+            } else if let win = targetWindow,
+                      let best = bestDisplay(for: win.frame, in: shareable.displays)
             {
                 display = best
             } else if let first = shareable.displays.first {
@@ -172,239 +866,25 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
             resolvedTitle = targetWindow?.title
         }
 
-        let nativeWidth = max(1, Int((logicalBounds.width * backingScale).rounded()))
-        let nativeHeight = max(1, Int((logicalBounds.height * backingScale).rounded()))
-
-        let config = SCStreamConfiguration()
-        config.width = nativeWidth
-        config.height = nativeHeight
-        config.showsCursor = false
-        config.scalesToFit = true
-        config.pixelFormat = kCVPixelFormatType_32BGRA
-
-        let cgImage: CGImage
-        do {
-            cgImage = try await SCScreenshotManager.captureImage(
-                contentFilter: filter,
-                configuration: config
-            )
-        } catch {
-            throw ComputerAPIError(
-                httpStatus: 500,
-                code: "capture_failed",
-                message: "ScreenCaptureKit single-shot capture failed: \(error.localizedDescription)",
-                retryable: true
-            )
-        }
-
-        let framePayload = try packageCapturedImage(
-            cgImage,
-            observationId: observationId,
-            target: target,
+        let entry = CachedContentFilter(
+            appId: target.appId,
+            windowId: target.windowId,
+            windowScoped: windowScoped,
+            displayId: displayId,
+            epoch: focusEpoch.currentEpoch,
+            createdAt: ProcessInfo.processInfo.systemUptime,
+            filter: filter,
             logicalBounds: logicalBounds,
-            scale: scale
+            backingScale: backingScale,
+            windowTitle: resolvedTitle
         )
-        return CaptureOutput(frame: framePayload, windowTitle: resolvedTitle, windowBounds: logicalBounds)
-    }
-
-    // MARK: - Tier 2 Explicit TTL-Bounded Stream Lease
-
-    /// Starts a Tier 2 `SCStream` ONLY when an authorized `mode: "stream"` lease is acquired.
-    public func startTier2Stream(leaseId: String, target: Target) async throws {
-        let decision = policy.evaluateObservation(bundleId: target.appId, windowTitle: nil)
-        if case let .deny(code, message) = decision {
-            throw ComputerAPIError(httpStatus: 403, code: code, message: message)
-        }
-        guard CGPreflightScreenCaptureAccess() else {
-            throw ComputerAPIError(
-                httpStatus: 403,
-                code: "permission_denied",
-                message: "Screen Recording permission is required to acquire a stream lease.",
-                details: ["permission": .string("screen_recording")]
-            )
-        }
-
-        // Ensure any stale stream is cleanly stopped first.
-        await stopTier2Stream()
-
-        let shareable = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        guard let matchedWindow = findSCWindow(in: shareable, target: target) else {
-            throw ComputerAPIError(
-                httpStatus: 404,
-                code: "target_not_found",
-                message: "No on-screen window found for stream target '\(target.appId)'."
-            )
-        }
-
-        let filter = SCContentFilter(desktopIndependentWindow: matchedWindow)
-        let bounds = Rect(
-            x: Double(matchedWindow.frame.origin.x),
-            y: Double(matchedWindow.frame.origin.y),
-            width: Double(matchedWindow.frame.size.width),
-            height: Double(matchedWindow.frame.size.height)
-        )
-        let scale = backingScaleForRect(matchedWindow.frame)
-        let config = SCStreamConfiguration()
-        config.width = max(1, Int((bounds.width * scale).rounded()))
-        config.height = max(1, Int((bounds.height * scale).rounded()))
-        config.minimumFrameInterval = CMTime(value: 1, timescale: 2) // 2 fps cap
-        config.showsCursor = false
-        config.queueDepth = 2
-        config.pixelFormat = kCVPixelFormatType_32BGRA
-
-        let stream = SCStream(filter: filter, configuration: config, delegate: self)
-        try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: streamSampleQueue)
-        try await stream.startCapture()
-
         lock.withLock {
-            activeStream = stream
-            activeStreamLeaseId = leaseId
-            activeStreamTarget = target
-            latestStreamBounds = bounds
-            latestStreamImage = nil
+            cachedFilter = entry
         }
+        return entry
     }
 
-    /// Asynchronously stops and destroys the active Tier 2 `SCStream`.
-    public func stopTier2Stream() async {
-        let stream: SCStream? = lock.withLock {
-            let existing = activeStream
-            activeStream = nil
-            activeStreamLeaseId = nil
-            activeStreamTarget = nil
-            latestStreamImage = nil
-            latestStreamBounds = nil
-            return existing
-        }
-
-        if let stream {
-            try? await stream.stopCapture()
-        }
-    }
-
-    /// Synchronous teardown invoked from `LeaseManager` revocation callbacks so `SCStream`
-    /// is guaranteed stopped before lease revocation / interruption returns.
-    public func stopTier2StreamSync() {
-        lock.lock()
-        let stream = activeStream
-        activeStream = nil
-        activeStreamLeaseId = nil
-        activeStreamTarget = nil
-        latestStreamImage = nil
-        latestStreamBounds = nil
-        lock.unlock()
-
-        guard let stream else { return }
-        let sem = DispatchSemaphore(value: 0)
-        Task.detached {
-            try? await stream.stopCapture()
-            sem.signal()
-        }
-        _ = sem.wait(timeout: .now() + 2.0)
-    }
-
-    // MARK: - SCStreamOutput / SCStreamDelegate
-
-    public func stream(
-        _ stream: SCStream,
-        didOutputSampleBuffer sampleBuffer: CMSampleBuffer,
-        of type: SCStreamOutputType
-    ) {
-        guard type == .screen,
-              let imageBuffer = CMSampleBufferGetImageBuffer(sampleBuffer)
-        else { return }
-        let ciImage = CIImage(cvImageBuffer: imageBuffer)
-        // Reuse one lazily-allocated CIContext on the serial streamSampleQueue across Tier 2 frames.
-        let ctx: CIContext
-        if let existing = sharedStreamCIContext {
-            ctx = existing
-        } else {
-            let created = CIContext(options: [.cacheIntermediates: false])
-            sharedStreamCIContext = created
-            ctx = created
-        }
-        guard let cg = ctx.createCGImage(ciImage, from: ciImage.extent) else { return }
-        lock.lock()
-        if activeStream === stream {
-            latestStreamImage = cg
-        }
-        lock.unlock()
-    }
-
-    public func stream(_ stream: SCStream, didStopWithError error: Error) {
-        lock.lock()
-        if activeStream === stream {
-            activeStream = nil
-            activeStreamLeaseId = nil
-            activeStreamTarget = nil
-            latestStreamImage = nil
-            latestStreamBounds = nil
-        }
-        lock.unlock()
-    }
-
-    // MARK: - Frame Packaging & Rescaling
-
-    private func packageCapturedImage(
-        _ nativeImage: CGImage,
-        observationId: String,
-        target: Target,
-        logicalBounds: Rect,
-        scale: Double?
-    ) throws -> CapturedFrame {
-        let nativeW = nativeImage.width
-        let nativeH = nativeImage.height
-
-        let clampedScale: Double
-        if let scale, scale > 0.0, scale <= 1.0 {
-            clampedScale = scale
-        } else {
-            // Default: keep native up to 1600px on long edge; downscale cleanly if larger.
-            let maxEdge = max(nativeW, nativeH)
-            clampedScale = maxEdge > 1600 ? (1600.0 / Double(maxEdge)) : 1.0
-        }
-
-        let modelW = max(1, Int((Double(nativeW) * clampedScale).rounded()))
-        let modelH = max(1, Int((Double(nativeH) * clampedScale).rounded()))
-
-        let outputImage: CGImage
-        if modelW == nativeW && modelH == nativeH {
-            outputImage = nativeImage
-        } else {
-            outputImage = try resizeCGImage(nativeImage, width: modelW, height: modelH)
-        }
-
-        let pngData = try encodePNG(outputImage)
-        let digest = SHA256.hash(data: pngData)
-        let sha256Hex = digest.map { String(format: "%02x", $0) }.joined()
-
-        let geometry = try FrameGeometry(
-            native: FrameSize(width: nativeW, height: nativeH),
-            modelVisible: FrameSize(width: modelW, height: modelH)
-        )
-        let frameId = "f-\(UUID().uuidString.lowercased())"
-
-        let meta = RecordedFrameMetadata(
-            observationId: observationId,
-            frameId: frameId,
-            target: target,
-            geometry: geometry,
-            captureBounds: logicalBounds,
-            capturedAt: Date().timeIntervalSince1970
-        )
-        cacheFrame(meta)
-
-        return CapturedFrame(
-            frameId: frameId,
-            mimeType: "image/png",
-            dataB64: pngData.base64EncodedString(),
-            artifactPath: nil,
-            sha256: sha256Hex,
-            geometry: geometry
-        )
-    }
-
-    private func cacheFrame(_ meta: RecordedFrameMetadata) {
+    public func cacheFrame(_ meta: RecordedFrameMetadata) {
         let key = "\(meta.observationId)::\(meta.frameId)"
         lock.lock()
         frameCache[key] = meta
@@ -414,44 +894,6 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
             frameCache.removeValue(forKey: oldest)
         }
         lock.unlock()
-    }
-
-    private func resizeCGImage(_ image: CGImage, width: Int, height: Int) throws -> CGImage {
-        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-        guard let ctx = CGContext(
-            data: nil,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: colorSpace,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else {
-            throw ComputerAPIError(httpStatus: 500, code: "encode_failed", message: "Failed to allocate resize context.")
-        }
-        ctx.interpolationQuality = .high
-        ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        guard let scaled = ctx.makeImage() else {
-            throw ComputerAPIError(httpStatus: 500, code: "encode_failed", message: "Failed to produce resized CGImage.")
-        }
-        return scaled
-    }
-
-    private func encodePNG(_ image: CGImage) throws -> Data {
-        let mutable = NSMutableData()
-        guard let dest = CGImageDestinationCreateWithData(
-            mutable as CFMutableData,
-            UTType.png.identifier as CFString,
-            1,
-            nil
-        ) else {
-            throw ComputerAPIError(httpStatus: 500, code: "encode_failed", message: "Failed to initialize PNG encoder.")
-        }
-        CGImageDestinationAddImage(dest, image, nil)
-        guard CGImageDestinationFinalize(dest) else {
-            throw ComputerAPIError(httpStatus: 500, code: "encode_failed", message: "Failed to finalize PNG encoding.")
-        }
-        return mutable as Data
     }
 
     // MARK: - Window & Display Resolution

@@ -2133,6 +2133,18 @@ fn capture_post_diff_observation(
     })
 }
 
+/// Stream leases are strictly read-only. Reject every `/act` and `/batch`
+/// step before resolving a target, checking observations, or synthesizing input.
+fn ensure_lease_can_execute_action(lease: &crate::protocol::LeaseInfo, _action: &Action) -> Result<(), BackendError> {
+    if lease.mode == "stream" {
+        return Err(BackendError::forbidden(
+            "stream_lease_read_only",
+            "Stream leases are read-only; release the stream lease and acquire an input lease before acting.",
+        ));
+    }
+    Ok(())
+}
+
 async fn execute_single_action(
     state: &Arc<DaemonState>,
     envelope: &RequestEnvelope,
@@ -2160,6 +2172,10 @@ async fn execute_single_action(
             .leases
             .require_owner(envelope)
             .map_err(|e| BackendError::conflict(e.code(), e.message(), false))?;
+
+        // A stream lease is read-only: refuse before target resolution or any
+        // input synthesis, even if the caller also supplies a valid observation.
+        ensure_lease_can_execute_action(&lease, action)?;
 
         let obs_id = action.observation_id();
         let obs = m.observations.get(obs_id).cloned().ok_or_else(|| {
@@ -2503,4 +2519,58 @@ fn resolve_frame_point(
         .map_point(x, y)
         .map_err(|e| BackendError::bad_request("out_of_bounds", e.to_string()))?;
     Ok((obs.window_bounds_origin.0 + nx, obs.window_bounds_origin.1 + ny))
+}
+
+
+#[cfg(test)]
+mod stream_lease_tests {
+    use super::*;
+    use crate::protocol::LeaseInfo;
+
+    fn stream_lease() -> LeaseInfo {
+        LeaseInfo {
+            lease_id: "lease-stream".to_string(),
+            mode: "stream".to_string(),
+            background_pid: None,
+            desktop_cursor: false,
+            session_id: "session-1".to_string(),
+            turn_id: None,
+            worker_id: None,
+            target: Some(Target {
+                app_id: "com.apple.TextEdit".to_string(),
+                window_id: Some("w1".to_string()),
+            }),
+            acquired_at: 100.0,
+            expires_at: 160.0,
+            interrupted: false,
+        }
+    }
+
+    #[test]
+    fn stream_lease_rejects_all_actions_before_target_resolution() {
+        let lease = stream_lease();
+        let click = Action::Click {
+            observation_id: "obs-1".to_string(),
+            frame_id: "f-1".to_string(),
+            x: 10,
+            y: 20,
+            button: crate::protocol::MouseButton::Left,
+            modifiers: vec![],
+        };
+        let err = ensure_lease_can_execute_action(&lease, &click).unwrap_err();
+        assert_eq!(err.http_status, 403);
+        assert_eq!(err.code, "stream_lease_read_only");
+
+        // Even a pure wait is rejected under a stream lease: it is not an input lease.
+        let wait = Action::Wait { observation_id: "obs-1".to_string(), duration_ms: 1 };
+        let err = ensure_lease_can_execute_action(&lease, &wait).unwrap_err();
+        assert_eq!(err.code, "stream_lease_read_only");
+
+        // The same helper allows input and background leases through.
+        for mode in ["input", "background"] {
+            let mut other = lease.clone();
+            other.mode = mode.to_string();
+            assert!(ensure_lease_can_execute_action(&other, &click).is_ok());
+        }
+    }
 }

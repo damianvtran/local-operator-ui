@@ -71,6 +71,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     private let policyEngine: PolicyEngine
     private let diffEngine: AXDiffEngine
     private let leaseManager: LeaseManager
+    private let focusEpoch: FocusEpochTracker
     private let axEngine: AccessibilityEngine
     private let captureEngine: ScreenCaptureEngine
     private let recordingEngine: ScreenRecordingEngine
@@ -176,8 +177,9 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         self.policyEngine = PolicyEngine.load(fromConfigDir: configURL)
         self.diffEngine = AXDiffEngine()
         self.leaseManager = LeaseManager()
-        self.axEngine = AccessibilityEngine(policy: policyEngine, diffEngine: diffEngine)
-        self.captureEngine = ScreenCaptureEngine(policy: policyEngine)
+        self.focusEpoch = FocusEpochTracker()
+        self.axEngine = AccessibilityEngine(policy: policyEngine, diffEngine: diffEngine, focusEpoch: focusEpoch)
+        self.captureEngine = ScreenCaptureEngine(policy: policyEngine, focusEpoch: focusEpoch)
         self.recordingEngine = ScreenRecordingEngine(policy: policyEngine)
         self.physicalMonitor = PhysicalInputMonitor()
         self.cursorOverlay = AgentCursorOverlay(isHeadless: options.isHeadless)
@@ -188,7 +190,8 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             captureEngine: captureEngine,
             physicalMonitor: physicalMonitor,
             cursorOverlay: options.isHeadless ? nil : cursorOverlay,
-            observations: diffEngine
+            observations: diffEngine,
+            focusEpoch: focusEpoch
         )
         self.hotkeyManager = HotkeyManager(disabledByLaunchFlag: options.disableHotkey)
         self.voiceManager = VoiceCaptureManager()
@@ -359,6 +362,8 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         if flags.contains(.beginConfigurationFlag) { return }
         let delegate = Unmanaged<CompanionAppDelegate>.fromOpaque(userInfo).takeUnretainedValue()
         let updated = CompanionAppDelegate.queryDisplaysViaCoreGraphics()
+        delegate.focusEpoch.invalidate()
+        delegate.captureEngine.invalidateFilterCache()
         delegate.statusCacheLock.withLock {
             delegate.cachedDisplays = updated
         }
@@ -383,6 +388,8 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         ) { [weak self] note in
             let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
             let bundleId = app?.bundleIdentifier
+            self?.focusEpoch.invalidate()
+            self?.captureEngine.invalidateFilterCache()
             self?.statusCacheLock.withLock {
                 self?.cachedFrontmostAppId = bundleId
             }
@@ -721,7 +728,11 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 self.cursorOverlay.hideImmediately()
             }
 
-            if lease.mode == .stream {
+            // Stop any active Tier 2 / input-lease HFR stream synchronously BEFORE acknowledging
+            // lease revocation, expiry, or user interruption, and invalidate cached focus snapshots.
+            self.focusEpoch.invalidate()
+            self.captureEngine.invalidateFilterCache()
+            if lease.mode == .stream || self.captureEngine.isStreamActive {
                 self.captureEngine.stopTier2StreamSync()
             }
             // An AX-only lease never owned a hardware input. In particular, do not
@@ -743,6 +754,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         // 2. Physical user input monitor -> instant yield (`user_interrupted`), never auto-resume.
         physicalMonitor.setInterruptHandler { [weak self] reason in
             guard let self else { return }
+            self.focusEpoch.invalidate()
             self.stateLock.withLock { self.cursorEpoch &+= 1 }
             self.cursorOverlay.hideImmediately()
             self.leaseManager.interruptByUser(reason: reason)
@@ -1564,9 +1576,16 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 observationId: obsId,
                 target: params.target,
                 windowScoped: (params.mode == .windowScreenshot),
-                scale: params.scale
+                scale: params.scale,
+                displayId: params.displayId,
+                crop: params.crop,
+                maxEdge: params.maxEdge,
+                format: params.format,
+                jpegQuality: params.jpegQuality
             )
-            if pinned && axEngine.findWindowMetadata(target: params.target)?.bounds?.cgRect.integral != captured.windowBounds.cgRect.integral {
+            if pinned && params.crop == nil,
+               axEngine.findWindowMetadata(target: params.target)?.bounds?.cgRect.integral != captured.windowBounds.cgRect.integral
+            {
                 throw ComputerAPIError(httpStatus: 409, code: "stale_observation", message: "Window changed during capture.")
             }
             // Emit only after the frame is packaged. A display capture's bounds describe
@@ -1584,6 +1603,37 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 frame: captured.frame,
                 windowTitle: captured.windowTitle,
                 secureInput: secureActive
+            )
+
+        case .streamFrames:
+            // Reading HFR stream frames requires an active lease owning the running capture stream.
+            let lease = try leaseManager.validateRequest(context)
+            guard captureEngine.isStreamActiveForLease(lease.leaseId) else {
+                throw ComputerAPIError(
+                    httpStatus: 409,
+                    code: "stream_not_active",
+                    message: "No active HFR capture stream for this lease. Acquire a stream lease or an input lease with capture_stream.enabled=true."
+                )
+            }
+            let streamOut = try captureEngine.readStreamFrames(
+                observationId: obsId,
+                afterSeq: params.afterSeq ?? 0,
+                maxFrames: params.maxFrames ?? 4,
+                waitMs: params.waitMs ?? 0,
+                format: params.format,
+                jpegQuality: params.jpegQuality
+            )
+            return ObservationResult(
+                observationId: obsId,
+                target: params.target,
+                capturedAt: now,
+                mode: .streamFrames,
+                tree: nil,
+                frame: streamOut.frames.last?.frame,
+                windowTitle: streamOut.windowTitle,
+                secureInput: secureActive,
+                frames: streamOut.frames,
+                streamTelemetry: streamOut.telemetry
             )
         }
     }
@@ -1653,7 +1703,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                     desktopPoint = CGPoint(x: pt.x, y: pt.y)
                 }
             }
-        case let .drag(obsId, frameId, _, _, endX, endY, _, _, _):
+        case let .drag(obsId, frameId, _, _, endX, endY, _, _, _, _):
             if let meta = captureEngine.lookupFrame(observationId: obsId, frameId: frameId) {
                 resolvedAppId = resolvedAppId ?? meta.target.appId
                 resolvedWindowId = resolvedWindowId ?? meta.target.windowId
@@ -1776,9 +1826,31 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 }
                 // Human input can win the race with monitor / hotkey setup.
                 _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: context.sessionId, requiredMode: mode)
+
+                // Opt-in watch-and-act HFR capture stream on a single-writer `input` lease
+                // (never allowed on semantic `background` leases).
+                if mode == .input, let streamConfig = params.captureStream, streamConfig.enabled {
+                    do {
+                        try await captureEngine.startTier2Stream(
+                            leaseId: lease.leaseId,
+                            target: target,
+                            config: streamConfig
+                        )
+                    } catch {
+                        physicalMonitor.setLeaseActive(false)
+                        hotkeyManager.setEmergencyStopActive(false)
+                        _ = stateLock.withLock { leaseOriginByLeaseId.removeValue(forKey: lease.leaseId) }
+                        _ = try? leaseManager.release(leaseId: lease.leaseId, sessionId: context.sessionId)
+                        throw error
+                    }
+                }
             } else if mode == .stream {
                 do {
-                    try await captureEngine.startTier2Stream(leaseId: lease.leaseId, target: target)
+                    try await captureEngine.startTier2Stream(
+                        leaseId: lease.leaseId,
+                        target: target,
+                        config: params.captureStream ?? CaptureStreamConfig(enabled: true)
+                    )
                 } catch {
                     _ = try? leaseManager.release(leaseId: lease.leaseId, sessionId: context.sessionId)
                     throw error
@@ -1806,6 +1878,74 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 sessionId: context.sessionId
             )
             return LeaseResult(leaseId: released.leaseId, lease: nil)
+        }
+    }
+
+    public func handleLeaseUpdate(
+        context: AuthenticatedRequestContext,
+        params: LeaseUpdateParams
+    ) async throws -> LeaseUpdateResult {
+        let active = try leaseManager.validateRequest(context)
+        switch params.operation {
+        case .renew:
+            if active.mode == .background {
+                try active.validateBackgroundOwner(
+                    pid: axEngine.runningAppPID(bundleId: active.target.appId),
+                    window: axEngine.findWindowMetadata(target: active.target)?.windowId
+                )
+            }
+            let renewed = try leaseManager.renew(
+                leaseId: active.leaseId,
+                sessionId: context.sessionId,
+                ttlSeconds: params.ttlSeconds
+            )
+            return LeaseUpdateResult(
+                leaseId: renewed.leaseId,
+                lease: renewed,
+                streamActive: captureEngine.isStreamActiveForLease(renewed.leaseId),
+                streamPaused: captureEngine.isStreamPaused
+            )
+
+        case .pauseStream:
+            guard captureEngine.isStreamActiveForLease(active.leaseId) else {
+                throw ComputerAPIError(
+                    httpStatus: 409,
+                    code: "stream_not_active",
+                    message: "No active capture stream to pause on this lease."
+                )
+            }
+            captureEngine.pauseStream()
+            return LeaseUpdateResult(
+                leaseId: active.leaseId,
+                lease: active,
+                streamActive: true,
+                streamPaused: true
+            )
+
+        case .resumeStream:
+            guard captureEngine.isStreamActiveForLease(active.leaseId) else {
+                throw ComputerAPIError(
+                    httpStatus: 409,
+                    code: "stream_not_active",
+                    message: "No active capture stream to resume on this lease."
+                )
+            }
+            // Re-verify visual policy (including Secure Input) before resuming stream frames.
+            let decision = policyEngine.evaluateVisualObservation(
+                bundleId: active.target.appId,
+                windowTitle: nil,
+                secureInputActive: IsSecureEventInputEnabled()
+            )
+            if case let .deny(code, message) = decision {
+                throw ComputerAPIError(httpStatus: 403, code: code, message: message)
+            }
+            try captureEngine.resumeStream()
+            return LeaseUpdateResult(
+                leaseId: active.leaseId,
+                lease: active,
+                streamActive: true,
+                streamPaused: false
+            )
         }
     }
 

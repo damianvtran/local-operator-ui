@@ -40,6 +40,11 @@ public enum ComputerProtocol {
         "voice_host_routing",
         "cursor",
         "screen_recording_video",
+        "key_phases",
+        "drag_waypoints",
+        "hfr_stream",
+        "visual_triggers",
+        "lease_update",
     ]
 }
 
@@ -1151,10 +1156,18 @@ public enum AXOperation: String, Codable, Equatable, Sendable {
     case raise
 }
 
+public enum KeyPhase: String, Codable, Equatable, Sendable {
+    case press
+    case down
+    case up
+}
+
 public enum WaitUntilCondition: String, Codable, Equatable, Sendable {
     case axChange = "ax_change"
     case windowTitle = "window_title"
     case elementPresent = "element_present"
+    case visualChange = "visual_change"
+    case motionStop = "motion_stop"
 }
 
 public enum ComputerAction: Decodable, Equatable, Sendable {
@@ -1174,7 +1187,8 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
         endY: Int,
         button: MouseButton,
         durationMs: Int,
-        modifiers: [String]
+        modifiers: [String],
+        waypoints: [PixelPoint] = []
     )
     case scroll(
         observationId: String,
@@ -1186,11 +1200,18 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
         modifiers: [String]
     )
     case type(observationId: String, text: String)
-    case key(observationId: String, keys: [String])
+    case key(observationId: String, keys: [String], phase: KeyPhase = .press)
     case pasteText(observationId: String, text: String, keys: [String], clipboardPolicy: String)
     case wait(observationId: String, durationMs: Int)
     case axAction(observationId: String, ref: String, axOp: AXOperation, value: String?)
-    case waitUntil(observationId: String, until: WaitUntilCondition, match: String?, timeoutMs: Int)
+    case waitUntil(
+        observationId: String,
+        until: WaitUntilCondition,
+        match: String?,
+        timeoutMs: Int,
+        region: Rect? = nil,
+        threshold: Double? = nil
+    )
 
     public var kind: String {
         switch self {
@@ -1211,14 +1232,14 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
         switch self {
         case let .click(obs, _, _, _, _, _),
              let .doubleClick(obs, _, _, _, _, _),
-             let .drag(obs, _, _, _, _, _, _, _, _),
+             let .drag(obs, _, _, _, _, _, _, _, _, _),
              let .scroll(obs, _, _, _, _, _, _),
              let .type(obs, _),
-             let .key(obs, _),
+             let .key(obs, _, _),
              let .pasteText(obs, _, _, _),
              let .wait(obs, _),
              let .axAction(obs, _, _, _),
-             let .waitUntil(obs, _, _, _):
+             let .waitUntil(obs, _, _, _, _, _):
             return obs
         }
     }
@@ -1316,12 +1337,27 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
                 modifiers: try optionalModifiers()
             )
         case "drag":
-            try checkAllowedKeys(["kind", "observation_id", "frame_id", "start_x", "start_y", "end_x", "end_y", "button", "duration_ms", "modifiers"])
+            try checkAllowedKeys(["kind", "observation_id", "frame_id", "start_x", "start_y", "end_x", "end_y", "button", "duration_ms", "modifiers", "waypoints"])
             let duration = try optionalInt("duration_ms", default: 500)
             guard (ComputerProtocol.minDragMs...ComputerProtocol.maxDragMs).contains(duration) else {
                 throw RequestValidationError.invalidParams(
                     "Drag 'duration_ms' must be in \(ComputerProtocol.minDragMs)...\(ComputerProtocol.maxDragMs)."
                 )
+            }
+            var waypoints: [PixelPoint] = []
+            if let wpVal = dict["waypoints"], wpVal != .null {
+                guard case let .array(arr) = wpVal, arr.count <= 64 else {
+                    throw RequestValidationError.invalidParams("Drag 'waypoints' must be an array of at most 64 points.")
+                }
+                for item in arr {
+                    guard case let .object(ptObj) = item,
+                          case let .int(px) = ptObj["x"],
+                          case let .int(py) = ptObj["y"]
+                    else {
+                        throw RequestValidationError.invalidParams("Each drag waypoint must be an object with integer 'x' and 'y'.")
+                    }
+                    waypoints.append(PixelPoint(x: Int(px), y: Int(py)))
+                }
             }
             return .drag(
                 observationId: observationId,
@@ -1332,7 +1368,8 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
                 endY: try requireInt("end_y"),
                 button: try optionalButton(),
                 durationMs: duration,
-                modifiers: try optionalModifiers()
+                modifiers: try optionalModifiers(),
+                waypoints: waypoints
             )
         case "scroll":
             try checkAllowedKeys(["kind", "observation_id", "frame_id", "x", "y", "delta_x", "delta_y", "modifiers"])
@@ -1357,7 +1394,7 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
             }
             return .type(observationId: observationId, text: text)
         case "key":
-            try checkAllowedKeys(["kind", "observation_id", "keys"])
+            try checkAllowedKeys(["kind", "observation_id", "keys", "phase"])
             guard case let .array(arr) = dict["keys"] else {
                 throw RequestValidationError.invalidParams("Key action requires string array 'keys'.")
             }
@@ -1367,7 +1404,16 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
                 }
                 return s
             }
-            return .key(observationId: observationId, keys: try CanonicalKeys.normalizeChord(rawKeys))
+            let phase: KeyPhase
+            if let phaseVal = dict["phase"], phaseVal != .null {
+                guard case let .string(rawPhase) = phaseVal, let parsed = KeyPhase(rawValue: rawPhase) else {
+                    throw RequestValidationError.invalidParams("Key action 'phase' must be 'press', 'down', or 'up'.")
+                }
+                phase = parsed
+            } else {
+                phase = .press
+            }
+            return .key(observationId: observationId, keys: try CanonicalKeys.normalizeChord(rawKeys), phase: phase)
         case "paste_text":
             try checkAllowedKeys(["kind", "observation_id", "text", "keys", "clipboard_policy"])
             guard case let .string(text) = dict["text"], !text.isEmpty, text.count <= ComputerProtocol.maxTextLength else {
@@ -1420,7 +1466,7 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
             }
             return .axAction(observationId: observationId, ref: ref, axOp: op, value: val)
         case "wait_until":
-            try checkAllowedKeys(["kind", "observation_id", "until", "match", "timeout_ms"])
+            try checkAllowedKeys(["kind", "observation_id", "until", "match", "timeout_ms", "region", "threshold"])
             guard case let .string(untilRaw) = dict["until"], let until = WaitUntilCondition(rawValue: untilRaw) else {
                 throw RequestValidationError.invalidParams("wait_until requires valid 'until'.")
             }
@@ -1437,7 +1483,40 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
             } else {
                 matchStr = nil
             }
-            return .waitUntil(observationId: observationId, until: until, match: matchStr, timeoutMs: timeoutMs)
+            let region: Rect?
+            if let r = dict["region"], r != .null {
+                region = try r.decode(as: Rect.self)
+            } else {
+                region = nil
+            }
+            let threshold: Double?
+            if let t = dict["threshold"], t != .null {
+                switch t {
+                case let .double(d):
+                    guard d >= 0.0001 && d <= 1.0 else {
+                        throw RequestValidationError.invalidParams("wait_until 'threshold' must be in 0.0001...1.0.")
+                    }
+                    threshold = d
+                case let .int(i):
+                    let d = Double(i)
+                    guard d >= 0.0001 && d <= 1.0 else {
+                        throw RequestValidationError.invalidParams("wait_until 'threshold' must be in 0.0001...1.0.")
+                    }
+                    threshold = d
+                default:
+                    throw RequestValidationError.invalidParams("wait_until 'threshold' must be a number.")
+                }
+            } else {
+                threshold = nil
+            }
+            return .waitUntil(
+                observationId: observationId,
+                until: until,
+                match: matchStr,
+                timeoutMs: timeoutMs,
+                region: region,
+                threshold: threshold
+            )
         default:
             throw RequestValidationError.invalidParams("Unsupported action kind '\(kind)'.")
         }
@@ -1688,6 +1767,7 @@ public enum ObserveMode: String, Codable, Equatable, Sendable {
     case axDiff = "ax_diff"
     case windowScreenshot = "window_screenshot"
     case screenshot
+    case streamFrames = "stream_frames"
 }
 
 public struct ObserveParams: Codable, Equatable, Sendable {
@@ -1697,6 +1777,14 @@ public struct ObserveParams: Codable, Equatable, Sendable {
     public let maxDepth: Int?
     public let lineBudget: Int?
     public let scale: Double?
+    public let displayId: String?
+    public let crop: Rect?
+    public let maxEdge: Int?
+    public let format: String?
+    public let jpegQuality: Double?
+    public let afterSeq: UInt64?
+    public let waitMs: Int?
+    public let maxFrames: Int?
 
     enum CodingKeys: String, CodingKey {
         case target
@@ -1705,6 +1793,14 @@ public struct ObserveParams: Codable, Equatable, Sendable {
         case maxDepth = "max_depth"
         case lineBudget = "line_budget"
         case scale
+        case displayId = "display_id"
+        case crop
+        case maxEdge = "max_edge"
+        case format
+        case jpegQuality = "jpeg_quality"
+        case afterSeq = "after_seq"
+        case waitMs = "wait_ms"
+        case maxFrames = "max_frames"
     }
 
     public init(
@@ -1713,7 +1809,15 @@ public struct ObserveParams: Codable, Equatable, Sendable {
         baseObservationId: String? = nil,
         maxDepth: Int? = nil,
         lineBudget: Int? = nil,
-        scale: Double? = nil
+        scale: Double? = nil,
+        displayId: String? = nil,
+        crop: Rect? = nil,
+        maxEdge: Int? = nil,
+        format: String? = nil,
+        jpegQuality: Double? = nil,
+        afterSeq: UInt64? = nil,
+        waitMs: Int? = nil,
+        maxFrames: Int? = nil
     ) {
         self.target = target
         self.mode = mode
@@ -1721,6 +1825,14 @@ public struct ObserveParams: Codable, Equatable, Sendable {
         self.maxDepth = maxDepth
         self.lineBudget = lineBudget
         self.scale = scale
+        self.displayId = displayId
+        self.crop = crop
+        self.maxEdge = maxEdge
+        self.format = format
+        self.jpegQuality = jpegQuality
+        self.afterSeq = afterSeq
+        self.waitMs = waitMs
+        self.maxFrames = maxFrames
     }
 }
 
@@ -1777,6 +1889,8 @@ public struct ObservationResult: Codable, Equatable, Sendable {
     public let frame: FramePayload?
     public let windowTitle: String?
     public let secureInput: Bool
+    public let frames: [StreamFrameItem]?
+    public let streamTelemetry: StreamTelemetry?
 
     enum CodingKeys: String, CodingKey {
         case observationId = "observation_id"
@@ -1787,6 +1901,8 @@ public struct ObservationResult: Codable, Equatable, Sendable {
         case frame
         case windowTitle = "window_title"
         case secureInput = "secure_input"
+        case frames
+        case streamTelemetry = "stream_telemetry"
     }
 
     public init(
@@ -1797,7 +1913,9 @@ public struct ObservationResult: Codable, Equatable, Sendable {
         tree: AXTree?,
         frame: FramePayload?,
         windowTitle: String? = nil,
-        secureInput: Bool = false
+        secureInput: Bool = false,
+        frames: [StreamFrameItem]? = nil,
+        streamTelemetry: StreamTelemetry? = nil
     ) {
         self.observationId = observationId
         self.target = target
@@ -1807,6 +1925,8 @@ public struct ObservationResult: Codable, Equatable, Sendable {
         self.frame = frame
         self.windowTitle = windowTitle
         self.secureInput = secureInput
+        self.frames = frames
+        self.streamTelemetry = streamTelemetry
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -1819,6 +1939,8 @@ public struct ObservationResult: Codable, Equatable, Sendable {
         try c.encodeIfPresent(frame, forKey: .frame)
         try c.encodeIfPresent(windowTitle, forKey: .windowTitle)
         try c.encode(secureInput, forKey: .secureInput)
+        try c.encodeIfPresent(frames, forKey: .frames)
+        try c.encodeIfPresent(streamTelemetry, forKey: .streamTelemetry)
     }
 }
 
@@ -1874,9 +1996,10 @@ public struct Receipt: Codable, Equatable, Sendable {
         settled: Bool = false,
         settleMode: String? = nil,
         newObservationId: String? = nil,
-        postObservation: ObservationResult? = nil
+        postObservation: ObservationResult? = nil,
+        extraDetails: [String: JSONValue] = [:]
     ) {
-        var extra: [String: JSONValue] = [:]
+        var extra = extraDetails
         if let executedAt {
             extra["executed_at"] = .double(executedAt)
         }
@@ -1966,19 +2089,70 @@ public struct LeaseParams: Codable, Equatable, Sendable {
     public let mode: LeaseMode?
     public let target: Target?
     public let ttlSeconds: Int?
+    public let captureStream: CaptureStreamConfig?
 
     enum CodingKeys: String, CodingKey {
         case operation
         case mode
         case target
         case ttlSeconds = "ttl_s"
+        case captureStream = "capture_stream"
     }
 
-    public init(operation: LeaseOperation, mode: LeaseMode? = nil, target: Target? = nil, ttlSeconds: Int? = nil) {
+    public init(
+        operation: LeaseOperation,
+        mode: LeaseMode? = nil,
+        target: Target? = nil,
+        ttlSeconds: Int? = nil,
+        captureStream: CaptureStreamConfig? = nil
+    ) {
         self.operation = operation
         self.mode = mode
         self.target = target
         self.ttlSeconds = ttlSeconds
+        self.captureStream = captureStream
+    }
+}
+
+public enum LeaseUpdateOperation: String, Codable, Equatable, Sendable {
+    case renew
+    case pauseStream = "pause_stream"
+    case resumeStream = "resume_stream"
+}
+
+public struct LeaseUpdateParams: Codable, Equatable, Sendable {
+    public let operation: LeaseUpdateOperation
+    public let ttlSeconds: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case operation
+        case ttlSeconds = "ttl_s"
+    }
+
+    public init(operation: LeaseUpdateOperation, ttlSeconds: Int? = nil) {
+        self.operation = operation
+        self.ttlSeconds = ttlSeconds
+    }
+}
+
+public struct LeaseUpdateResult: Codable, Equatable, Sendable {
+    public let leaseId: String
+    public let lease: LeaseInfo
+    public let streamActive: Bool
+    public let streamPaused: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case leaseId = "lease_id"
+        case lease
+        case streamActive = "stream_active"
+        case streamPaused = "stream_paused"
+    }
+
+    public init(leaseId: String, lease: LeaseInfo, streamActive: Bool, streamPaused: Bool) {
+        self.leaseId = leaseId
+        self.lease = lease
+        self.streamActive = streamActive
+        self.streamPaused = streamPaused
     }
 }
 

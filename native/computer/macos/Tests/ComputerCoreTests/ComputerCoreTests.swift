@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import CoreVideo
 import Foundation
 import Testing
 @testable import ComputerCore
@@ -16,6 +17,7 @@ private final class MockComputerHostHandler: ComputerHostHandler, @unchecked Sen
     var voiceSampleCalls = 0
     var voiceStreamCalls = 0
     var voiceCueParams: [VoiceCueParams] = []
+    var leaseUpdateCalls: [LeaseUpdateParams] = []
     var lastVoiceToggleParams: VoiceToggleParams?
     var voiceStreamCoordinator: VoiceCaptureCoordinator?
     var shortcutConfigureCalls = 0
@@ -138,6 +140,28 @@ private final class MockComputerHostHandler: ComputerHostHandler, @unchecked Sen
 
     func handleLease(context: AuthenticatedRequestContext, params: LeaseParams) async throws -> LeaseResult {
         LeaseResult(leaseId: "lease_mock", lease: nil)
+    }
+
+    func handleLeaseUpdate(context: AuthenticatedRequestContext, params: LeaseUpdateParams) async throws -> LeaseUpdateResult {
+        lock.withLock { leaseUpdateCalls.append(params) }
+        let now = Date().timeIntervalSince1970
+        let lease = LeaseInfo(
+            leaseId: context.leaseId ?? "lease_mock",
+            mode: .input,
+            sessionId: context.sessionId,
+            turnId: context.turnId,
+            workerId: context.workerId,
+            target: Target(appId: "com.apple.TextEdit"),
+            acquiredAt: now,
+            expiresAt: now + Double(params.ttlSeconds ?? 30),
+            interrupted: false
+        )
+        return LeaseUpdateResult(
+            leaseId: lease.leaseId,
+            lease: lease,
+            streamActive: true,
+            streamPaused: params.operation == .pauseStream
+        )
     }
 
     func handlePermissionsGuide(
@@ -3354,6 +3378,356 @@ struct ComputerCoreTests {
         #expect(controller.presentationMode == .hidden)
         #expect(controller.isVisible == false)
     }
+
+    // MARK: - Wave C Hardware Security, Full Input, FocusEpoch, HFR Ring Buffer & Lease Update
+
+    @Test("Wave C: Secure Input visual refusal (single-shot + mid-stream ring wipe) and F21-F24 rejection")
+    func waveCSecureInputVisualRefusalAndKeyRejection() async throws {
+        // 1. Single-shot visual capture MUST refuse when Secure Input is active (P0 fix).
+        let policy = PolicyEngine()
+        let secureActive = LockedBoolBox(true)
+        let captureEngine = ScreenCaptureEngine(
+            policy: policy,
+            focusEpoch: FocusEpochTracker(),
+            secureInputProvider: { secureActive.get() }
+        )
+        let target = Target(appId: "com.apple.TextEdit", windowId: "w1")
+        do {
+            _ = try await captureEngine.captureSingleFrame(
+                observationId: "obs_sec",
+                target: target,
+                windowScoped: true,
+                scale: nil
+            )
+            Issue.record("Expected captureSingleFrame to refuse while Secure Input is active")
+        } catch let err as ComputerAPIError {
+            #expect(err.httpStatus == 403)
+            #expect(err.code == "secure_input_active")
+        }
+
+        // 2. Mid-stream Secure Input activation wipes ring buffer, increments droppedSecureInput, and triggers stop.
+        let ring = HFRFrameRingBuffer(maxMemoryBytes: 64 * 1024 * 1024)
+        ring.configure(config: CaptureStreamConfig(enabled: true, targetFps: 30, maxEdge: 640, format: "jpeg", jpegQuality: 0.78, ringCapacity: 10))
+        let pb = try makeTestPixelBuffer(width: 128, height: 128, r: 40, g: 120, b: 200)
+        let geom = FrameGeometry(
+            native: try FrameSize(width: 128, height: 128),
+            modelVisible: try FrameSize(width: 128, height: 128),
+            captureBounds: Rect(x: 0, y: 0, width: 128, height: 128)
+        )
+        let seq1 = ring.push(
+            pixelBuffer: pb,
+            ptsNs: 1_000_000,
+            wallTs: 100.0,
+            target: target,
+            geometry: geom,
+            captureBounds: Rect(x: 0, y: 0, width: 128, height: 128)
+        )
+        #expect(seq1 == 1)
+        #expect(ring.slotCount == 1)
+        #expect(ring.currentRingBytes > 0)
+
+        let stopCalled = LockedBoolBox(false)
+        captureEngine.ringBuffer.configure(config: CaptureStreamConfig(enabled: true, targetFps: 30, maxEdge: 640, ringCapacity: 10))
+        _ = captureEngine.ringBuffer.push(
+            pixelBuffer: pb,
+            ptsNs: 2_000_000,
+            wallTs: 100.1,
+            target: target,
+            geometry: geom,
+            captureBounds: Rect(x: 0, y: 0, width: 128, height: 128)
+        )
+        #expect(captureEngine.ringBuffer.slotCount == 1)
+        let accepted = captureEngine.ingestStreamSampleForTesting(
+            pixelBuffer: pb,
+            ptsNs: 3_000_000,
+            wallTs: 100.2,
+            target: target,
+            geometry: geom,
+            captureBounds: Rect(x: 0, y: 0, width: 128, height: 128),
+            onSecureStop: { stopCalled.set(true) }
+        )
+        #expect(accepted == false)
+        #expect(stopCalled.get() == true)
+        #expect(captureEngine.ringBuffer.slotCount == 0, "Secure Input must wipe HFR ring buffer")
+        #expect(captureEngine.ringBuffer.currentRingBytes == 0)
+        #expect(captureEngine.ringBuffer.telemetrySnapshot().droppedSecureInput == 1)
+
+        // 3. F21-F24 rejected with HTTP 400 unsupported_key; F1-F20 still accepted.
+        for unsupported in ["f21", "F22", "f23", "F24"] {
+            do {
+                _ = try InputEngine.resolveMacOSKeyCode(for: unsupported)
+                Issue.record("Expected \(unsupported) to throw unsupported_key")
+            } catch let err as ComputerAPIError {
+                #expect(err.httpStatus == 400)
+                #expect(err.code == "unsupported_key")
+            }
+        }
+        let (f20Code, f20Shift) = try InputEngine.resolveMacOSKeyCode(for: "f20")
+        #expect(f20Code == CGKeyCode(90)) // kVK_F20
+        #expect(f20Shift == false)
+    }
+
+    @Test("Wave C: Key phases, simultaneous chords, LIFO held-key cleanup, drag waypoints, and FocusEpochTracker")
+    func waveCKeyPhasesWaypointsAndFocusEpoch() throws {
+        // 1. LeaseManager tracks held keys by canonical identity and releases strictly LIFO
+        //    on explicit up, normal release, and physical-input interruption.
+        let nowBox = LockedDoubleBox(1000.0)
+        let mgr = LeaseManager(clock: { nowBox.get() })
+        let target = Target(appId: "com.apple.TextEdit", windowId: "w1")
+        let lease = try mgr.acquire(sessionId: "s1", turnId: "t1", workerId: nil, mode: .input, target: target, ttlSeconds: 30)
+
+        let releaseLog = LockedArrayBox<String>()
+        _ = try mgr.postGlobalInput(lease: lease, keyIdentity: "meta", post: {}, release: { releaseLog.append("meta") })
+        _ = try mgr.postGlobalInput(lease: lease, keyIdentity: "shift", post: {}, release: { releaseLog.append("shift") })
+        _ = try mgr.postGlobalInput(lease: lease, keyIdentity: "space", post: {}, release: { releaseLog.append("space") })
+        #expect(mgr.heldKeyIdentities(leaseId: lease.leaseId) == ["meta", "shift", "space"])
+
+        // Explicit key_up for "space" releases just space.
+        #expect(mgr.releaseHeldKey(leaseId: lease.leaseId, keyIdentity: "space") == true)
+        #expect(releaseLog.values() == ["space"])
+        #expect(mgr.heldKeyIdentities(leaseId: lease.leaseId) == ["meta", "shift"])
+
+        // User interruption releases remaining held keys strictly LIFO (shift -> meta).
+        _ = mgr.interruptByUser(reason: "physical key")
+        #expect(releaseLog.values() == ["space", "shift", "meta"])
+        #expect(mgr.heldKeyIdentities(leaseId: nil).isEmpty)
+
+        // Normal lease release also cleans up held keys LIFO.
+        let lease2 = try mgr.acquire(sessionId: "s2", turnId: "t2", workerId: nil, mode: .input, target: target, ttlSeconds: 30)
+        let releaseLog2 = LockedArrayBox<String>()
+        _ = try mgr.postGlobalInput(lease: lease2, keyIdentity: "j", post: {}, release: { releaseLog2.append("j") })
+        _ = try mgr.postGlobalInput(lease: lease2, keyIdentity: "k", post: {}, release: { releaseLog2.append("k") })
+        _ = try mgr.release(leaseId: lease2.leaseId, sessionId: "s2")
+        #expect(releaseLog2.values() == ["k", "j"])
+
+        // 2. Protocol decodes key phase & drag waypoints cleanly while preserving defaults.
+        let keyDownAction = try JSONDecoder().decode(
+            ComputerAction.self,
+            from: Data(#"{"kind":"key","observation_id":"obs_1","keys":["space"],"phase":"down"}"#.utf8)
+        )
+        #expect(keyDownAction == .key(observationId: "obs_1", keys: ["space"], phase: .down))
+
+        let dragWaypoints = try JSONDecoder().decode(
+            ComputerAction.self,
+            from: Data(#"{"kind":"drag","observation_id":"obs_1","frame_id":"f1","start_x":10,"start_y":20,"end_x":200,"end_y":120,"waypoints":[{"x":80,"y":20},{"x":150,"y":90}],"duration_ms":240}"#.utf8)
+        )
+        if case let .drag(_, _, sx, sy, ex, ey, _, dur, _, wps) = dragWaypoints {
+            #expect(sx == 10 && sy == 20 && ex == 200 && ey == 120 && dur == 240)
+            #expect(wps == [PixelPoint(x: 80, y: 20), PixelPoint(x: 150, y: 90)])
+        } else {
+            Issue.record("Expected .drag action with waypoints")
+        }
+
+        // 3. Polyline interpolation hits every waypoint proportionally and ends on exact target point.
+        let poly = InputEngine.interpolatePolyline(
+            start: CGPoint(x: 0, y: 0),
+            waypoints: [CGPoint(x: 100, y: 0), CGPoint(x: 100, y: 100)],
+            end: CGPoint(x: 200, y: 100),
+            totalSteps: 15
+        )
+        #expect(poly.count == 15)
+        #expect(poly.contains(where: { abs($0.x - 100) < 0.01 && abs($0.y - 0) < 0.01 }))
+        #expect(poly.contains(where: { abs($0.x - 100) < 0.01 && abs($0.y - 100) < 0.01 }))
+        #expect(poly.last == CGPoint(x: 200, y: 100))
+
+        // 4. FocusEpochTracker caches within TTL, enforces bounds, and invalidates immediately.
+        let uptimeBox = LockedDoubleBox(10.0)
+        let tracker = FocusEpochTracker(ttlSeconds: 0.025, clock: { uptimeBox.get() })
+        let ep1 = tracker.currentEpoch
+        let bounds = Rect(x: 100, y: 100, width: 400, height: 300)
+        tracker.recordValidated(leaseId: "l1", target: target, observedEpoch: ep1, windowBounds: bounds)
+        #expect(tracker.validSnapshot(leaseId: "l1", target: target, at: (200, 200)) != nil)
+        #expect(tracker.validSnapshot(leaseId: "l1", target: target, at: (600, 200)) == nil, "Out-of-bounds point must miss cache")
+        uptimeBox.add(0.030)
+        #expect(tracker.validSnapshot(leaseId: "l1", target: target, at: (200, 200)) == nil, "Expired TTL must miss cache")
+        tracker.recordValidated(leaseId: "l1", target: target, observedEpoch: ep1, windowBounds: bounds)
+        #expect(tracker.validSnapshot(leaseId: "l1", target: target, at: (200, 200)) != nil)
+        let ep2 = tracker.invalidate()
+        #expect(ep2 == ep1 + 1)
+        #expect(tracker.validSnapshot(leaseId: "l1", target: target, at: (200, 200)) == nil, "Epoch bump must immediately invalidate")
+        // Stale record from old epoch must be ignored.
+        tracker.recordValidated(leaseId: "l1", target: target, observedEpoch: ep1, windowBounds: bounds)
+        #expect(tracker.validSnapshot(leaseId: "l1", target: target, at: (200, 200)) == nil)
+        nowBox.add(1.0)
+    }
+
+    @Test("Wave C: HFR <=64 MB ring buffer bounds, overwrite drops, lazy JPEG encode, <1ms wakeup, local visual triggers & /lease/update")
+    func waveCHFRRingBufferVisualTriggersAndLeaseUpdate() async throws {
+        // 1. Strict memory cap enforcement & overwrite drop telemetry.
+        //    Each 256x256 32BGRA buffer is ~262 KB. With a 1 MB cap, ring holds at most 3-4 slots.
+        let smallCapRing = HFRFrameRingBuffer(maxMemoryBytes: 1024 * 1024)
+        smallCapRing.configure(config: CaptureStreamConfig(enabled: true, targetFps: 30, maxEdge: 640, format: "jpeg", jpegQuality: 0.78, ringCapacity: 30))
+        let target = Target(appId: "com.apple.TextEdit", windowId: "w1")
+        let geom = FrameGeometry(
+            native: try FrameSize(width: 256, height: 256),
+            modelVisible: try FrameSize(width: 256, height: 256),
+            captureBounds: Rect(x: 0, y: 0, width: 256, height: 256)
+        )
+        for i in 0..<8 {
+            let pb = try makeTestPixelBuffer(width: 256, height: 256, r: UInt8(i * 30), g: 100, b: 150)
+            _ = smallCapRing.push(
+                pixelBuffer: pb,
+                ptsNs: Int64(i) * 33_333_333,
+                wallTs: 200.0 + Double(i) * 0.033,
+                target: target,
+                geometry: geom,
+                captureBounds: Rect(x: 0, y: 0, width: 256, height: 256)
+            )
+            #expect(smallCapRing.currentRingBytes <= 1024 * 1024)
+        }
+        let stats = smallCapRing.telemetrySnapshot()
+        #expect(stats.latestSeq == 8)
+        #expect(stats.droppedRingOverwrite >= 4, "Memory budget eviction must increment droppedRingOverwrite")
+
+        // 2. Lazy JPEG encoding returns valid base64 JPEG with truthful mime_type and FrameGeometry.
+        let (frames, telemetry) = try smallCapRing.readFrames(
+            afterSeq: 6,
+            maxFrames: 4,
+            waitMs: 0,
+            format: "jpeg",
+            jpegQuality: 0.80
+        )
+        #expect(frames.count == 2)
+        #expect(frames[0].seq == 7 && frames[1].seq == 8)
+        #expect(frames[0].frame.mimeType == "image/jpeg")
+        let decodedBytes = try #require(Data(base64Encoded: frames[0].frame.dataB64 ?? ""))
+        #expect(decodedBytes.prefix(2) == Data([0xFF, 0xD8]), "JPEG payload must start with SOI marker")
+        #expect(telemetry.captureToEncodeMs >= 0.0)
+
+        // 3. Local visual triggers (`visual_change` and `motion_stop`) scan locally in <16ms/frame.
+        let trigRing = HFRFrameRingBuffer(maxMemoryBytes: 64 * 1024 * 1024)
+        trigRing.configure(config: CaptureStreamConfig(enabled: true, targetFps: 30, maxEdge: 640, format: "jpeg", ringCapacity: 20))
+        let basePB = try makeTestPixelBuffer(width: 160, height: 120, r: 20, g: 20, b: 20)
+        let changedPB = try makeTestPixelBuffer(width: 160, height: 120, r: 220, g: 220, b: 220)
+        let g160 = FrameGeometry(
+            native: try FrameSize(width: 160, height: 120),
+            modelVisible: try FrameSize(width: 160, height: 120),
+            captureBounds: Rect(x: 0, y: 0, width: 160, height: 120)
+        )
+        _ = trigRing.push(pixelBuffer: basePB, ptsNs: 1_000_000, wallTs: 1.0, target: target, geometry: g160, captureBounds: Rect(x: 0, y: 0, width: 160, height: 120))
+
+        let changedBox = UncheckedSendablePixelBuffer(changedPB)
+        // Push changed frame asynchronously after 20 ms -> visual_change wakes cleanly.
+        DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + .milliseconds(20)) {
+            _ = trigRing.push(pixelBuffer: changedBox.buffer, ptsNs: 20_000_000, wallTs: 1.02, target: target, geometry: g160, captureBounds: Rect(x: 0, y: 0, width: 160, height: 120))
+        }
+        let changeHit = trigRing.waitForVisualTrigger(
+            kind: .visualChange,
+            region: Rect(x: 0.1, y: 0.1, width: 0.8, height: 0.8),
+            threshold: 0.10,
+            timeoutMs: 1_000,
+            shouldContinue: { true }
+        )
+        #expect(changeHit.matched == true)
+        #expect(changeHit.matchedSeq == 2)
+        #expect(changeHit.delta > 0.5)
+        #expect(changeHit.meanScanMs < 16.0)
+
+        // Push 2 identical frames -> motion_stop triggers cleanly.
+        DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + .milliseconds(15)) {
+            _ = trigRing.push(pixelBuffer: changedBox.buffer, ptsNs: 40_000_000, wallTs: 1.04, target: target, geometry: g160, captureBounds: Rect(x: 0, y: 0, width: 160, height: 120))
+            _ = trigRing.push(pixelBuffer: changedBox.buffer, ptsNs: 60_000_000, wallTs: 1.06, target: target, geometry: g160, captureBounds: Rect(x: 0, y: 0, width: 160, height: 120))
+        }
+        let stopHit = trigRing.waitForVisualTrigger(
+            kind: .motionStop,
+            region: nil,
+            threshold: 0.01,
+            timeoutMs: 1_000,
+            shouldContinue: { true }
+        )
+        #expect(stopHit.matched == true)
+        #expect(stopHit.delta < 0.01)
+        #expect(stopHit.meanScanMs < 16.0)
+
+        // 4. POST /lease/update HTTP wire round-trip (pause_stream, resume_stream, renew) + capabilities.
+        #expect(ComputerProtocol.defaultCapabilities.contains("key_phases"))
+        #expect(ComputerProtocol.defaultCapabilities.contains("drag_waypoints"))
+        #expect(ComputerProtocol.defaultCapabilities.contains("hfr_stream"))
+        #expect(ComputerProtocol.defaultCapabilities.contains("visual_triggers"))
+        #expect(ComputerProtocol.defaultCapabilities.contains("lease_update"))
+
+        let mock = MockComputerHostHandler()
+        let sessionKey = DiscoveryStore.generateHexKey()
+        let controlKey = DiscoveryStore.generateHexKey()
+        let instanceId = "inst-wave-c-lease-update"
+        let server = ComputerHTTPServer(
+            instanceId: instanceId,
+            sessionKey: sessionKey,
+            controlKey: controlKey,
+            handler: mock
+        )
+        let port = try await server.start()
+        defer { server.stop() }
+
+        for op in ["pause_stream", "resume_stream", "renew"] {
+            var req = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/lease/update")!)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue(sessionKey, forHTTPHeaderField: ComputerProtocol.keyHeader)
+            req.setValue(instanceId, forHTTPHeaderField: ComputerProtocol.instanceHeader)
+            let ttlPart = op == "renew" ? ",\"ttl_s\":60" : ""
+            req.httpBody = Data(#"{"proto":1,"request_id":"req-lu-\#(op)","invocation_source":"agent_tool","session_id":"s-lu","lease_id":"lease-lu-1","params":{"operation":"\#(op)"\#(ttlPart)}}"#.utf8)
+            let (body, resp) = try await URLSession.shared.data(for: req)
+            #expect((resp as? HTTPURLResponse)?.statusCode == 200)
+            let bodyStr = String(decoding: body, as: UTF8.self)
+            #expect(bodyStr.contains(#""stream_active":true"#))
+            #expect(bodyStr.contains(#""stream_paused":\#(op == "pause_stream" ? "true" : "false")"#))
+        }
+        #expect(mock.leaseUpdateCalls.map(\.operation) == [.pauseStream, .resumeStream, .renew])
+    }
+
+    private func makeTestPixelBuffer(width: Int, height: Int, r: UInt8, g: UInt8, b: UInt8) throws -> CVPixelBuffer {
+        var pb: CVPixelBuffer?
+        let status = CVPixelBufferCreate(
+            kCFAllocatorDefault,
+            width,
+            height,
+            kCVPixelFormatType_32BGRA,
+            nil,
+            &pb
+        )
+        guard status == kCVReturnSuccess, let buffer = pb else {
+            throw NSError(domain: "WaveCTest", code: Int(status))
+        }
+        CVPixelBufferLockBaseAddress(buffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        if let base = CVPixelBufferGetBaseAddress(buffer) {
+            let bpr = CVPixelBufferGetBytesPerRow(buffer)
+            let ptr = base.assumingMemoryBound(to: UInt8.self)
+            for y in 0..<height {
+                let row = ptr.advanced(by: y * bpr)
+                for x in 0..<width {
+                    let off = x * 4
+                    row[off] = b
+                    row[off + 1] = g
+                    row[off + 2] = r
+                    row[off + 3] = 255
+                }
+            }
+        }
+        return buffer
+    }
+}
+
+private final class LockedBoolBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Bool
+    init(_ initial: Bool) { self.value = initial }
+    func get() -> Bool { lock.withLock { value } }
+    func set(_ v: Bool) { lock.withLock { value = v } }
+}
+
+private final class LockedDoubleBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Double
+    init(_ initial: Double) { self.value = initial }
+    func get() -> Double { lock.withLock { value } }
+    func add(_ delta: Double) { lock.withLock { value += delta } }
+}
+
+private struct UncheckedSendablePixelBuffer: @unchecked Sendable {
+    let buffer: CVPixelBuffer
+    init(_ buffer: CVPixelBuffer) { self.buffer = buffer }
 }
 
 private final class FakeAudioEngineHandle: VoiceAudioEngineHandle, @unchecked Sendable {

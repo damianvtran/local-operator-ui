@@ -1618,6 +1618,85 @@ async fn cursor_metadata_is_optional_and_scope_does_not_grant_control() {
     running.shutdown();
 }
 
+#[tokio::test]
+async fn stream_lease_refuses_all_actions_before_target_resolution_over_http() {
+    let backend = Arc::new(MockBackend::new());
+    let key = generate_hex_key().unwrap();
+    let running = start_loopback_server(
+        ServerConfig {
+            instance_id: "stream-ro-test".into(),
+            session_key: key.clone(),
+            control_key: generate_hex_key().unwrap(),
+            app_version: "test".into(),
+            config_dir: None,
+        },
+        backend.clone(),
+    )
+    .await
+    .unwrap();
+    let port = running.addr.port();
+    let headers = [
+        (HEADER_SESSION_KEY, key.as_str()),
+        (HEADER_INSTANCE_ID, "stream-ro-test"),
+    ];
+    let target = json!({"app_id": "com.example.editor", "window_id": "win-1"});
+
+    // Acquire a read-only Tier 2 stream lease.
+    let (status, lease_resp) = agent_call(
+        port,
+        &headers,
+        "/lease",
+        None,
+        json!({"operation": "acquire", "mode": "stream", "target": target, "ttl_s": 60}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{lease_resp}");
+    let lease_id = lease_resp["result"]["lease_id"].as_str().unwrap();
+
+    // Capture an observation first so failure cannot be attributed to stale_observation.
+    let (status, obs_resp) = agent_call(
+        port,
+        &headers,
+        "/observe",
+        Some(lease_id),
+        json!({"mode": "window_screenshot", "target": target}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{obs_resp}");
+    let obs_id = obs_resp["result"]["observation_id"].as_str().unwrap();
+    let frame_id = obs_resp["result"]["frame"]["frame_id"].as_str().unwrap();
+
+    // Every /act attempt on a stream lease must be refused with 403 stream_lease_read_only
+    // BEFORE target resolution or any input synthesis.
+    let before_target_calls = backend.target_calls.load(Ordering::SeqCst);
+    for action in [
+        json!({"kind": "click", "observation_id": obs_id, "frame_id": frame_id, "x": 10, "y": 10}),
+        json!({"kind": "type", "observation_id": obs_id, "text": "blocked"}),
+        json!({"kind": "key", "observation_id": obs_id, "keys": ["enter"]}),
+        json!({"kind": "wait", "observation_id": obs_id, "duration_ms": 1}),
+    ] {
+        let (status, err) = agent_call(
+            port,
+            &headers,
+            "/act",
+            Some(lease_id),
+            json!({"action": action}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{err}");
+        assert_eq!(err["error"]["code"], "stream_lease_read_only", "{err}");
+    }
+    assert!(backend.executed_actions().is_empty());
+    assert_eq!(
+        backend.target_calls.load(Ordering::SeqCst),
+        before_target_calls,
+        "stream lease refusal must short-circuit before target resolution"
+    );
+
+    running.shutdown();
+}
+
+
 /// Blanket access removed per-app approval, so target resolution is the gate:
 /// the app a request resolves to is the app that gets observed and typed into.
 /// These run through the real HTTP server and the mock backend, which resolves

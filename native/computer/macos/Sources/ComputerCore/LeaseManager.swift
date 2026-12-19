@@ -110,7 +110,7 @@ public final class LeaseManager: @unchecked Sendable {
     // Only paired synthetic downs create a release obligation. Serialize the final
     // validity check, post and registration against revoke; both ordinary defer and
     // emergency cleanup consume the same entry exactly once, in reverse order.
-    private var held: [(id: UUID, leaseID: String, release: () -> Void)] = []
+    private var held: [(id: UUID, leaseID: String, keyIdentity: String?, release: () -> Void)] = []
     private var expiryTimer: DispatchSourceTimer?
     private let timerQueue = DispatchQueue(label: "com.local-operator.computer.lease-timer")
 
@@ -142,6 +142,7 @@ public final class LeaseManager: @unchecked Sendable {
         result = active
         lock.unlock()
         if let (lease, callback) = revoked {
+            releaseHeldInputs(leaseId: lease.leaseId)
             callback?(lease, "expired")
         }
         return result
@@ -203,6 +204,7 @@ public final class LeaseManager: @unchecked Sendable {
         lock.unlock()
 
         if let (lease, callback) = revoked {
+            releaseHeldInputs(leaseId: lease.leaseId)
             callback?(lease, "expired")
         }
         return created
@@ -298,9 +300,15 @@ public final class LeaseManager: @unchecked Sendable {
         releasedRevoked = (existing, onRevoke)
         lock.unlock()
 
-        if let (lease, cb) = expiredRevoked { cb?(lease, "expired") }
-        // Invoke teardown synchronously BEFORE acknowledging release so Tier 2 SCStream is dead.
-        if let (lease, cb) = releasedRevoked { cb?(lease, "released") }
+        if let (lease, cb) = expiredRevoked {
+            releaseHeldInputs(leaseId: lease.leaseId)
+            cb?(lease, "expired")
+        }
+        // Invoke teardown synchronously BEFORE acknowledging release so Tier 2 SCStream & held keys are dead.
+        if let (lease, cb) = releasedRevoked {
+            releaseHeldInputs(leaseId: lease.leaseId)
+            cb?(lease, "released")
+        }
         return existing
     }
 
@@ -364,6 +372,7 @@ public final class LeaseManager: @unchecked Sendable {
     package func finishAction(
         context: AuthenticatedRequestContext, action: ComputerAction, started: Date,
         resolvedPoint: PixelPoint?, targetRef: String?, settle: SettleMode,
+        extraDetails: [String: JSONValue] = [:],
         feedback: () async -> TimeInterval?, settleAction: () async throws -> Bool,
         postObservation: () -> ObservationResult?
     ) async throws -> (receipt: ActionReceipt, presentedAt: TimeInterval?) {
@@ -394,7 +403,8 @@ public final class LeaseManager: @unchecked Sendable {
             actionKind: action.kind, observationId: action.observationId,
             elapsedMs: max(0, Date().timeIntervalSince(started) * 1000),
             resolvedPoint: resolvedPoint, targetRef: targetRef, settled: settled,
-            settleMode: settle.rawValue, newObservationId: post?.observationId, postObservation: post
+            settleMode: settle.rawValue, newObservationId: post?.observationId, postObservation: post,
+            extraDetails: extraDetails
         )
         return (receipt, presentedAt)
     }
@@ -442,7 +452,12 @@ public final class LeaseManager: @unchecked Sendable {
 
     /// The closures must only post prepared events, never query AX or reenter this manager.
     @discardableResult
-    package func postGlobalInput(lease: LeaseInfo, post: () -> Void, release: (() -> Void)? = nil) throws -> UUID? {
+    public func postGlobalInput(
+        lease: LeaseInfo,
+        keyIdentity: String? = nil,
+        post: () -> Void,
+        release: (() -> Void)? = nil
+    ) throws -> UUID? {
         lock.lock()
         defer { lock.unlock() }
         if let reason = interruptedLeaseIDs[lease.leaseId] { throw LeaseError.userInterrupted(reason: reason) }
@@ -452,11 +467,11 @@ public final class LeaseManager: @unchecked Sendable {
         post()
         guard let release else { return nil }
         let id = UUID()
-        held.append((id, active.leaseId, release))
+        held.append((id, active.leaseId, keyIdentity?.lowercased(), release))
         return id
     }
 
-    package func finishInput(_ id: UUID?) {
+    public func finishInput(_ id: UUID?) {
         lock.lock()
         defer { lock.unlock() }
         if let id, let index = held.lastIndex(where: { $0.id == id }) {
@@ -464,7 +479,30 @@ public final class LeaseManager: @unchecked Sendable {
         }
     }
 
-    package func releaseHeldInputs(leaseId: String?) {
+    /// Releases the most recent held key matching `keyIdentity` on `leaseId` in LIFO order.
+    @discardableResult
+    public func releaseHeldKey(leaseId: String, keyIdentity: String) -> Bool {
+        let canonical = keyIdentity.lowercased()
+        lock.lock()
+        defer { lock.unlock() }
+        guard let index = held.lastIndex(where: { $0.leaseID == leaseId && $0.keyIdentity == canonical }) else {
+            return false
+        }
+        held.remove(at: index).release()
+        return true
+    }
+
+    /// Inspects canonical identities of currently held keys for deterministic tests & diagnostics.
+    public func heldKeyIdentities(leaseId: String? = nil) -> [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return held.compactMap { entry in
+            guard leaseId == nil || entry.leaseID == leaseId else { return nil }
+            return entry.keyIdentity
+        }
+    }
+
+    public func releaseHeldInputs(leaseId: String?) {
         lock.lock()
         defer { lock.unlock() }
         for index in held.indices.reversed() where leaseId == nil || held[index].leaseID == leaseId {
@@ -506,6 +544,7 @@ public final class LeaseManager: @unchecked Sendable {
         lock.unlock()
 
         if let (lease, callback) = revoked {
+            releaseHeldInputs(leaseId: lease.leaseId)
             callback?(lease, "user_interrupted")
             return lease
         }
@@ -548,6 +587,7 @@ public final class LeaseManager: @unchecked Sendable {
             }
             self.lock.unlock()
             if let (expiredLease, callback) = expired {
+                self.releaseHeldInputs(leaseId: expiredLease.leaseId)
                 callback?(expiredLease, "expired")
             }
         }
