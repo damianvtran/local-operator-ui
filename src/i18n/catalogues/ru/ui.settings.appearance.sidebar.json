@@ -30,5 +30,14 @@
 	"ui.settings.appearance.sidebar.tag_headings_standard": "Стандартные",
 	"ui.settings.appearance.sidebar.tag_headings_clear": "Выделенные",
 	"ui.settings.appearance.sidebar.fold_label": "Сворачиваемые заголовки",
-	"ui.settings.appearance.sidebar.fold_description": "«Выкл.» оставляет заголовки простыми подписями, как сейчас. «Вкл.» позволяет сворачивать «Ждут вас», «Закреплённые», «В работе» и заголовки времени. Что вы свернули, запоминается."
+	"ui.settings.appearance.sidebar.fold_description": "«Выкл.» оставляет заголовки простыми подписями, как сейчас. «Вкл.» позволяет сворачивать «Ждут вас», «Закреплённые», «В работе» и заголовки времени. Что вы свернули, запоминается.",
+	"ui.settings.appearance.sidebar.nav_style_label": "Стиль навигации",
+	"ui.settings.appearance.sidebar.nav_style_description": "«Список» — так выглядит сейчас. «Значки» показывают пункты навигации одной строкой значков; чтобы увидеть название, наведите курсор на значок или поставьте на него фокус.",
+	"ui.settings.appearance.sidebar.nav_style_list": "Список",
+	"ui.settings.appearance.sidebar.nav_style_icons": "Значки",
+	"ui.settings.appearance.sidebar.badges_label": "Индикаторы",
+	"ui.settings.appearance.sidebar.badges_description": "«Число» — так выглядит сейчас: показывается число. «Точка» вместо числа показывает маленькую точку. «Выкл.» скрывает числа, которые только информируют, а точку для всего, что ждёт вашего решения, всё равно показывает.",
+	"ui.settings.appearance.sidebar.badges_count": "Число",
+	"ui.settings.appearance.sidebar.badges_dot": "Точка",
+	"ui.settings.appearance.sidebar.badges_off": "Выкл."
 }
