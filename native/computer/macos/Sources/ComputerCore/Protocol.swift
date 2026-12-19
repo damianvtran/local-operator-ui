@@ -45,6 +45,7 @@ public enum ComputerProtocol {
         "hfr_stream",
         "visual_triggers",
         "lease_update",
+        "vision_ocr",
     ]
 }
 
@@ -684,6 +685,10 @@ public struct WindowInfo: Codable, Equatable, Sendable {
     public let bounds: Rect
     public let focused: Bool
     public let minimized: Bool
+    public let isMain: Bool?
+    public let hasAxWindow: Bool?
+    public let onscreen: Bool?
+    public let layer: Int?
 
     enum CodingKeys: String, CodingKey {
         case windowId = "window_id"
@@ -691,14 +696,45 @@ public struct WindowInfo: Codable, Equatable, Sendable {
         case bounds
         case focused
         case minimized
+        case isMain = "is_main"
+        case hasAxWindow = "has_ax_window"
+        case onscreen
+        case layer
     }
 
-    public init(windowId: String, title: String, bounds: Rect, focused: Bool, minimized: Bool) {
+    public init(
+        windowId: String,
+        title: String,
+        bounds: Rect,
+        focused: Bool,
+        minimized: Bool,
+        isMain: Bool? = nil,
+        hasAxWindow: Bool? = nil,
+        onscreen: Bool? = nil,
+        layer: Int? = nil
+    ) {
         self.windowId = windowId
         self.title = title
         self.bounds = bounds
         self.focused = focused
         self.minimized = minimized
+        self.isMain = isMain
+        self.hasAxWindow = hasAxWindow
+        self.onscreen = onscreen
+        self.layer = layer
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(windowId, forKey: .windowId)
+        try c.encode(title, forKey: .title)
+        try c.encode(bounds, forKey: .bounds)
+        try c.encode(focused, forKey: .focused)
+        try c.encode(minimized, forKey: .minimized)
+        try c.encodeIfPresent(isMain, forKey: .isMain)
+        try c.encodeIfPresent(hasAxWindow, forKey: .hasAxWindow)
+        try c.encodeIfPresent(onscreen, forKey: .onscreen)
+        try c.encodeIfPresent(layer, forKey: .layer)
     }
 }
 
@@ -1768,6 +1804,7 @@ public enum ObserveMode: String, Codable, Equatable, Sendable {
     case windowScreenshot = "window_screenshot"
     case screenshot
     case streamFrames = "stream_frames"
+    case ocr
 }
 
 public struct ObserveParams: Codable, Equatable, Sendable {
@@ -1785,6 +1822,7 @@ public struct ObserveParams: Codable, Equatable, Sendable {
     public let afterSeq: UInt64?
     public let waitMs: Int?
     public let maxFrames: Int?
+    public let includeOcr: Bool?
 
     enum CodingKeys: String, CodingKey {
         case target
@@ -1801,6 +1839,7 @@ public struct ObserveParams: Codable, Equatable, Sendable {
         case afterSeq = "after_seq"
         case waitMs = "wait_ms"
         case maxFrames = "max_frames"
+        case includeOcr = "include_ocr"
     }
 
     public init(
@@ -1817,7 +1856,8 @@ public struct ObserveParams: Codable, Equatable, Sendable {
         jpegQuality: Double? = nil,
         afterSeq: UInt64? = nil,
         waitMs: Int? = nil,
-        maxFrames: Int? = nil
+        maxFrames: Int? = nil,
+        includeOcr: Bool? = nil
     ) {
         self.target = target
         self.mode = mode
@@ -1833,6 +1873,48 @@ public struct ObserveParams: Codable, Equatable, Sendable {
         self.afterSeq = afterSeq
         self.waitMs = waitMs
         self.maxFrames = maxFrames
+        self.includeOcr = includeOcr
+    }
+}
+
+/// On-device Vision OCR text block with top-left coordinates in model-visible pixel space,
+/// normalized `[0..1]` space, and optional top-left logical desktop space.
+public struct OCRTextBlock: Codable, Equatable, Sendable {
+    public let text: String
+    public let confidence: Double
+    public let bounds: Rect
+    public let normalizedBounds: Rect
+    public let desktopBounds: Rect?
+
+    enum CodingKeys: String, CodingKey {
+        case text
+        case confidence
+        case bounds
+        case normalizedBounds = "normalized_bounds"
+        case desktopBounds = "desktop_bounds"
+    }
+
+    public init(
+        text: String,
+        confidence: Double,
+        bounds: Rect,
+        normalizedBounds: Rect,
+        desktopBounds: Rect? = nil
+    ) {
+        self.text = text
+        self.confidence = confidence
+        self.bounds = bounds
+        self.normalizedBounds = normalizedBounds
+        self.desktopBounds = desktopBounds
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(text, forKey: .text)
+        try c.encode(confidence, forKey: .confidence)
+        try c.encode(bounds, forKey: .bounds)
+        try c.encode(normalizedBounds, forKey: .normalizedBounds)
+        try c.encodeIfPresent(desktopBounds, forKey: .desktopBounds)
     }
 }
 
@@ -1891,6 +1973,8 @@ public struct ObservationResult: Codable, Equatable, Sendable {
     public let secureInput: Bool
     public let frames: [StreamFrameItem]?
     public let streamTelemetry: StreamTelemetry?
+    public let ocrBlocks: [OCRTextBlock]?
+    public let ocrLatencyMs: Double?
 
     enum CodingKeys: String, CodingKey {
         case observationId = "observation_id"
@@ -1903,6 +1987,8 @@ public struct ObservationResult: Codable, Equatable, Sendable {
         case secureInput = "secure_input"
         case frames
         case streamTelemetry = "stream_telemetry"
+        case ocrBlocks = "ocr_blocks"
+        case ocrLatencyMs = "ocr_latency_ms"
     }
 
     public init(
@@ -1915,7 +2001,9 @@ public struct ObservationResult: Codable, Equatable, Sendable {
         windowTitle: String? = nil,
         secureInput: Bool = false,
         frames: [StreamFrameItem]? = nil,
-        streamTelemetry: StreamTelemetry? = nil
+        streamTelemetry: StreamTelemetry? = nil,
+        ocrBlocks: [OCRTextBlock]? = nil,
+        ocrLatencyMs: Double? = nil
     ) {
         self.observationId = observationId
         self.target = target
@@ -1927,6 +2015,8 @@ public struct ObservationResult: Codable, Equatable, Sendable {
         self.secureInput = secureInput
         self.frames = frames
         self.streamTelemetry = streamTelemetry
+        self.ocrBlocks = ocrBlocks
+        self.ocrLatencyMs = ocrLatencyMs
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -1941,6 +2031,8 @@ public struct ObservationResult: Codable, Equatable, Sendable {
         try c.encode(secureInput, forKey: .secureInput)
         try c.encodeIfPresent(frames, forKey: .frames)
         try c.encodeIfPresent(streamTelemetry, forKey: .streamTelemetry)
+        try c.encodeIfPresent(ocrBlocks, forKey: .ocrBlocks)
+        try c.encodeIfPresent(ocrLatencyMs, forKey: .ocrLatencyMs)
     }
 }
 

@@ -56,6 +56,7 @@ let package = Package(
                 .linkedFramework("ServiceManagement"),
                 .linkedFramework("CryptoKit"),
                 .linkedFramework("UniformTypeIdentifiers"),
+                .linkedFramework("Vision"),
             ]
         ),
         .executableTarget(

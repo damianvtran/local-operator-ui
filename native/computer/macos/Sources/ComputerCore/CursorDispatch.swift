@@ -118,12 +118,24 @@ package struct CursorReadTicket: Sendable {
     }
 }
 
-/// Quartz window metadata in front-to-back order, without titles or any pixel data.
+/// Quartz window metadata in front-to-back order, without pixel data.
+///
+/// Equality intentionally compares geometric identity `(pid, id, bounds, layer)` so
+/// AX-annotated anchors created during input validation remain equal to lightweight
+/// frame-tick `CursorWindow` rows (which never query AX during 60 Hz paint passes).
 public struct CursorWindow: Equatable, Sendable {
     public let pid: Int32
     public let id: String
     public let bounds: CGRect
     public let layer: Int
+    public let isAXWindow: Bool?
+    public let title: String?
+    public let alpha: Double
+    public let ownerName: String?
+
+    public static func == (lhs: CursorWindow, rhs: CursorWindow) -> Bool {
+        lhs.pid == rhs.pid && lhs.id == rhs.id && lhs.bounds == rhs.bounds && lhs.layer == rhs.layer
+    }
 
     /// Only an unpinned capture may choose the first window. Compare the
     /// canonical decimal ID so malformed requests never turn into a match.
@@ -132,22 +144,135 @@ public struct CursorWindow: Equatable, Sendable {
         return windows.first { number($0) != kCGNullWindowID && String(number($0)) == id }
     }
 
+    /// Returns `true` ONLY when `self` is a same-PID non-AX child overlay window
+    /// (for example Electron/Chromium inset vibrancy, shadow, or backdrop helpers)
+    /// that must not cause false occlusion or break 1-to-1 AX↔CG window matching.
+    ///
+    /// Safety invariants:
+    /// - Cross-PID windows are NEVER excluded, regardless of alpha or layer.
+    /// - Real same-PID `AXWindow` siblings, sheets, modals, titled windows, and
+    ///   windows whose AX membership is unknown (`isAXWindow == nil`) are NEVER excluded.
+    public func isSamePIDNonAXChildOverlay(pid targetPID: Int32, containingBounds targetBounds: CGRect) -> Bool {
+        guard self.pid == targetPID else { return false }
+        guard self.isAXWindow == false else { return false }
+        let trimmedTitle = (self.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmedTitle.isEmpty else { return false }
+        // Ultra-low-alpha same-PID non-AX untitled helpers (e.g. invisible vibrancy/drag overlays)
+        // overlapping the target window never represent an interactive window or modal sheet.
+        if self.alpha < 0.15 && self.bounds.intersects(targetBounds) {
+            return true
+        }
+        // Standard Layer 0..3 untitled non-AX child overlays contained within or equal to
+        // the target window's bounds (allowing 1pt rounding tolerance for fractional edges).
+        let toleranceBounds = targetBounds.insetBy(dx: -1.0, dy: -1.0)
+        return (0...3).contains(self.layer) && toleranceBounds.contains(self.bounds)
+    }
+
     /// AX doesn't expose a public CGWindowID bridge. A title (or the first
     /// window in the list) is not identity. Reject ambiguous stacked windows
-    /// even when a requested ID would have picked one of the two.
+    /// even when a requested ID would have picked one of the two, while ignoring
+    /// confirmed same-PID non-AX child overlays.
     package static func matchingAXWindow(pid: Int32, id: String?, bounds: CGRect, windows: [CursorWindow]) -> CursorWindow? {
         guard CursorCaretGeometry.isValidElementRect(bounds) else { return nil }
-        let matches = windows.filter { $0.pid == pid && (0...3).contains($0.layer) && $0.bounds.integral == bounds.integral }
+        let matches = windows.filter {
+            $0.pid == pid
+                && (0...3).contains($0.layer)
+                && !$0.isSamePIDNonAXChildOverlay(pid: pid, containingBounds: bounds)
+                && $0.bounds.integral == bounds.integral
+        }
         guard matches.count == 1, let match = matches.first, id == nil || match.id == id else { return nil }
         return match
     }
 
-    public init(pid: Int32, id: String, bounds: CGRect, layer: Int = 0) {
+    public init(
+        pid: Int32,
+        id: String,
+        bounds: CGRect,
+        layer: Int = 0,
+        isAXWindow: Bool? = nil,
+        title: String? = nil,
+        alpha: Double = 1.0,
+        ownerName: String? = nil
+    ) {
         self.pid = pid
         self.id = id
         self.bounds = bounds
         self.layer = layer
+        self.isAXWindow = isAXWindow
+        self.title = title
+        self.alpha = alpha
+        self.ownerName = ownerName
     }
+}
+
+/// Structured diagnostic details produced when `CursorAnchor.diagnose` rejects a target
+/// point or window (lost focus, missing target window, off-display point, or occluder).
+public struct CursorAnchorFailure: Equatable, Sendable {
+    public let reason: String
+    public let targetPID: Int32
+    public let frontmostPID: Int32?
+    public let targetWindowID: String?
+    public let occluderWindowID: String?
+    public let occluderPID: Int32?
+    public let occluderOwner: String?
+    public let occluderLayer: Int?
+    public let occluderAlpha: Double?
+
+    public init(
+        reason: String,
+        targetPID: Int32,
+        frontmostPID: Int32?,
+        targetWindowID: String?,
+        occluderWindowID: String? = nil,
+        occluderPID: Int32? = nil,
+        occluderOwner: String? = nil,
+        occluderLayer: Int? = nil,
+        occluderAlpha: Double? = nil
+    ) {
+        self.reason = reason
+        self.targetPID = targetPID
+        self.frontmostPID = frontmostPID
+        self.targetWindowID = targetWindowID
+        self.occluderWindowID = occluderWindowID
+        self.occluderPID = occluderPID
+        self.occluderOwner = occluderOwner
+        self.occluderLayer = occluderLayer
+        self.occluderAlpha = occluderAlpha
+    }
+
+    public func toErrorDetails() -> [String: JSONValue] {
+        var details: [String: JSONValue] = [
+            "reason": .string(reason),
+            "target_pid": .int(Int64(targetPID)),
+        ]
+        if let frontmostPID {
+            details["frontmost_pid"] = .int(Int64(frontmostPID))
+        }
+        if let targetWindowID {
+            details["target_window_id"] = .string(targetWindowID)
+        }
+        if let occluderWindowID {
+            details["occluder_window_id"] = .string(occluderWindowID)
+        }
+        if let occluderPID {
+            details["occluder_pid"] = .int(Int64(occluderPID))
+        }
+        if let occluderOwner, !occluderOwner.isEmpty {
+            details["occluder_owner"] = .string(occluderOwner)
+        }
+        if let occluderLayer {
+            details["occluder_layer"] = .int(Int64(occluderLayer))
+        }
+        if let occluderAlpha {
+            details["occluder_alpha"] = .double(occluderAlpha)
+        }
+        return details
+    }
+}
+
+public enum CursorAnchorResolution: Equatable, Sendable {
+    case anchored(CursorAnchor)
+    case failed(CursorAnchorFailure)
 }
 
 /// An AX point alone is not enough: an app can be activated in the background, covered by a
@@ -156,23 +281,103 @@ public struct CursorAnchor: Equatable, Sendable {
     public let point: CGPoint
     public let window: CursorWindow
 
+    public static func diagnose(
+        pid: Int32, frontmostPID: Int32?, windowID: String?, windowBounds: CGRect?,
+        point: CGPoint?, windows: [CursorWindow], scope: CursorScope = .desktop, onDisplay: (CGPoint) -> Bool
+    ) -> CursorAnchorResolution {
+        // App feedback is relative to that window's own plane. It doesn't
+        // require application focus, but never bypasses the z-order test.
+        guard scope == .app || pid == frontmostPID else {
+            return .failed(CursorAnchorFailure(
+                reason: "not_frontmost_pid",
+                targetPID: pid,
+                frontmostPID: frontmostPID,
+                targetWindowID: windowID
+            ))
+        }
+
+        let candidates = windows.filter {
+            $0.pid == pid
+                && (0...3).contains($0.layer)
+                && (windowID == nil || $0.id == windowID)
+                && (windowBounds == nil || $0.bounds.integral == windowBounds?.integral)
+                && (point.map($0.bounds.contains) ?? true)
+                && CursorCaretGeometry.isValidElementRect($0.bounds)
+        }
+        // When unpinned (`windowID == nil`), avoid latching onto a confirmed non-AX child overlay
+        // sitting in front of the real AX window.
+        let chosen: CursorWindow? = (windowID == nil)
+            ? (candidates.first(where: { $0.isAXWindow != false }) ?? candidates.first)
+            : candidates.first
+        guard let window = chosen else {
+            let hasTargetWindow = windows.contains {
+                $0.pid == pid && (0...3).contains($0.layer) && (windowID == nil || $0.id == windowID)
+            }
+            let reason: String
+            if let point, hasTargetWindow {
+                reason = (point.x.isFinite && point.y.isFinite) ? "point_outside_target_window" : "invalid_point"
+            } else {
+                reason = "target_window_not_found"
+            }
+            return .failed(CursorAnchorFailure(
+                reason: reason,
+                targetPID: pid,
+                frontmostPID: frontmostPID,
+                targetWindowID: windowID
+            ))
+        }
+
+        // A window-level operation may indicate the window itself. Callers must NOT pass a
+        // missing element point here: a window midpoint is never a substitute for a control.
+        let hotspot = point ?? CGPoint(x: window.bounds.midX, y: window.bounds.midY)
+        guard hotspot.x.isFinite, hotspot.y.isFinite, onDisplay(hotspot) else {
+            return .failed(CursorAnchorFailure(
+                reason: "point_off_display",
+                targetPID: pid,
+                frontmostPID: frontmostPID,
+                targetWindowID: window.id
+            ))
+        }
+
+        guard let firstHit = windows.first(where: { candidate in
+            if candidate == window { return true }
+            guard candidate.bounds.contains(hotspot) else { return false }
+            return !candidate.isSamePIDNonAXChildOverlay(pid: window.pid, containingBounds: window.bounds)
+        }) else {
+            return .failed(CursorAnchorFailure(
+                reason: "target_window_not_found",
+                targetPID: pid,
+                frontmostPID: frontmostPID,
+                targetWindowID: window.id
+            ))
+        }
+
+        if firstHit == window {
+            return .anchored(CursorAnchor(point: hotspot, window: window))
+        }
+        return .failed(CursorAnchorFailure(
+            reason: "occluded_by_window",
+            targetPID: pid,
+            frontmostPID: frontmostPID,
+            targetWindowID: window.id,
+            occluderWindowID: firstHit.id,
+            occluderPID: firstHit.pid,
+            occluderOwner: firstHit.ownerName,
+            occluderLayer: firstHit.layer,
+            occluderAlpha: firstHit.alpha
+        ))
+    }
+
     public static func resolve(
         pid: Int32, frontmostPID: Int32?, windowID: String?, windowBounds: CGRect?,
         point: CGPoint?, windows: [CursorWindow], scope: CursorScope = .desktop, onDisplay: (CGPoint) -> Bool
     ) -> CursorAnchor? {
-        // App feedback is relative to that window's own plane. It doesn't
-        // require application focus, but never bypasses the z-order test.
-        guard scope == .app || pid == frontmostPID,
-              let window = windows.first(where: {
-                  $0.pid == pid && (0...3).contains($0.layer) && (windowID == nil || $0.id == windowID)
-                      && (windowBounds == nil || $0.bounds.integral == windowBounds?.integral)
-                      && (point.map($0.bounds.contains) ?? true)
-              }), CursorCaretGeometry.isValidElementRect(window.bounds) else { return nil }
-        // A window-level operation may indicate the window itself. Callers must NOT pass a
-        // missing element point here: a window midpoint is never a substitute for a control.
-        let hotspot = point ?? CGPoint(x: window.bounds.midX, y: window.bounds.midY)
-        guard hotspot.x.isFinite, hotspot.y.isFinite, onDisplay(hotspot),
-              windows.first(where: { $0.bounds.contains(hotspot) }) == window else { return nil }
-        return CursorAnchor(point: hotspot, window: window)
+        switch diagnose(
+            pid: pid, frontmostPID: frontmostPID, windowID: windowID, windowBounds: windowBounds,
+            point: point, windows: windows, scope: scope, onDisplay: onDisplay
+        ) {
+        case let .anchored(anchor): return anchor
+        case .failed: return nil
+        }
     }
 }

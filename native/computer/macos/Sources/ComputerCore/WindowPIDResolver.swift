@@ -106,4 +106,80 @@ public enum WindowPIDResolver {
         }
         return matching.first?.pid
     }
+
+    /// Distinguishes an on-screen window from one living on another macOS Space
+    /// (present in `.optionAll` but absent from `.optionOnScreenOnly`) vs nonexistent.
+    public enum WindowPresence: Equatable, Sendable {
+        case onScreen
+        case offSpace
+        case notFound
+    }
+
+    /// Classifies window presence for `targetPID` and optional `windowId` using
+    /// on-screen vs all-Space window ID sets.
+    public static func classifyWindowPresence(
+        windowId: String?,
+        targetPID: pid_t,
+        onScreenWindowIDsByPID: [pid_t: Set<String>],
+        allWindowIDsByPID: [pid_t: Set<String>]
+    ) -> WindowPresence {
+        let onScreen = onScreenWindowIDsByPID[targetPID] ?? []
+        let all = allWindowIDsByPID[targetPID] ?? []
+        if let windowId, !windowId.isEmpty {
+            if onScreen.contains(windowId) { return .onScreen }
+            if all.contains(windowId) { return .offSpace }
+            return .notFound
+        }
+        if !onScreen.isEmpty { return .onScreen }
+        if !all.isEmpty { return .offSpace }
+        return .notFound
+    }
+
+    /// Filters out empty non-AX child overlay windows (e.g. Electron inset overlays
+    /// or tiny helper windows) when the same PID owns at least one real `AXWindow`,
+    /// then sorts deterministically so index 0 is always the real primary window:
+    /// `focused` first → `isMain == true` → `hasAxWindow == true` → largest area descending.
+    public static func filterAndSortWindows(_ windows: [WindowInfo]) -> [WindowInfo] {
+        let realAXWindows = windows.filter { $0.hasAxWindow == true }
+        let filtered: [WindowInfo]
+        if realAXWindows.isEmpty {
+            filtered = windows
+        } else {
+            filtered = windows.filter { win in
+                guard win.hasAxWindow == false else { return true }
+                let trimmedTitle = win.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard trimmedTitle.isEmpty else { return true }
+                // Filter tiny empty non-AX helper windows when a real AXWindow exists.
+                if win.bounds.width < 50.0 && win.bounds.height < 50.0 {
+                    return false
+                }
+                // Filter empty non-AX overlays contained inside or equal to any real AXWindow of this PID.
+                let isInsetOverlay = realAXWindows.contains { axWin in
+                    rectContains(outer: axWin.bounds, inner: win.bounds, tolerance: 1.0)
+                }
+                return !isInsetOverlay
+            }
+        }
+
+        return filtered.sorted { lhs, rhs in
+            if lhs.focused != rhs.focused { return lhs.focused }
+            let lhsMain = lhs.isMain == true
+            let rhsMain = rhs.isMain == true
+            if lhsMain != rhsMain { return lhsMain }
+            let lhsAX = lhs.hasAxWindow == true
+            let rhsAX = rhs.hasAxWindow == true
+            if lhsAX != rhsAX { return lhsAX }
+            let lhsArea = lhs.bounds.width * lhs.bounds.height
+            let rhsArea = rhs.bounds.width * rhs.bounds.height
+            if lhsArea != rhsArea { return lhsArea > rhsArea }
+            return lhs.windowId < rhs.windowId
+        }
+    }
+
+    private static func rectContains(outer: Rect, inner: Rect, tolerance: Double) -> Bool {
+        inner.x >= outer.x - tolerance
+            && inner.y >= outer.y - tolerance
+            && (inner.x + inner.width) <= (outer.x + outer.width) + tolerance
+            && (inner.y + inner.height) <= (outer.y + outer.height) + tolerance
+    }
 }

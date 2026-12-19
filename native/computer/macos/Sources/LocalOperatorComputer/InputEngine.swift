@@ -1260,19 +1260,20 @@ public final class InputEngine: @unchecked Sendable {
             throw ComputerAPIError(httpStatus: 403, code: "secure_input_active", message: "Secure input is active.")
         }
         // Use the stricter frontmost hit test for physical dispatch regardless of
-        // presentation scope. An exposed sibling or another app under a point fails.
-        let anchorForPoint = point.flatMap { axEngine.cursorAnchor(target: target, point: $0, scope: .desktop) }
-        guard axEngine.isFocusedInputWindow(target: target),
-              point == nil || anchorForPoint != nil else {
-            throw ComputerAPIError(httpStatus: 409, code: "stale_observation",
-                                   message: "Input target lost focus or is covered; no input sent to another window.")
-        }
+        // presentation scope. An exposed sibling or another app under a point fails
+        // with structured focus/occlusion diagnostics.
         let windowBounds: Rect?
-        if let anchor = anchorForPoint {
-            let b = anchor.window.bounds
-            windowBounds = Rect(x: Double(b.origin.x), y: Double(b.origin.y), width: Double(b.size.width), height: Double(b.size.height))
-        } else {
-            windowBounds = axEngine.findWindowMetadata(target: target)?.bounds
+        switch axEngine.diagnoseInputDestination(target: target, at: point) {
+        case let .valid(_, bounds):
+            windowBounds = bounds
+        case let .stale(message, details):
+            throw ComputerAPIError(
+                httpStatus: 409,
+                code: "stale_observation",
+                message: message,
+                retryable: true,
+                details: details
+            )
         }
         focusEpoch.recordValidated(
             leaseId: lease.leaseId,

@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import Carbon
 import CoreGraphics
+import Darwin
 import Foundation
 import ComputerCore
 
@@ -44,6 +45,66 @@ public final class AccessibilityEngine: @unchecked Sendable {
         kAXPlaceholderValueAttribute,
     ]
 
+    public enum InputDestinationResolution: Sendable {
+        case valid(anchor: CursorAnchor?, windowBounds: Rect?)
+        case stale(message: String, details: [String: JSONValue])
+    }
+
+    private typealias AXUIElementGetWindowFn = @convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError
+
+    /// Lazy `dlsym` lookup for private HIServices `_AXUIElementGetWindow`, enabling exact
+    /// `AXUIElement <-> CGWindowID` mapping even when Electron spawns child overlays or
+    /// identical-bounds windows. Safely returns `nil` if the symbol is absent.
+    private static let axUIElementGetWindowFn: AXUIElementGetWindowFn? = {
+        guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "_AXUIElementGetWindow") else {
+            return nil
+        }
+        return unsafeBitCast(sym, to: AXUIElementGetWindowFn.self)
+    }()
+
+    package static func cgWindowID(for element: AXUIElement) -> CGWindowID? {
+        guard let fn = axUIElementGetWindowFn else { return nil }
+        var winID: CGWindowID = kCGNullWindowID
+        let err = fn(element, &winID)
+        guard err == .success, winID != kCGNullWindowID else { return nil }
+        return winID
+    }
+
+    private static let visibleChildrenPreferredRoles: Set<String> = [
+        "AXScrollArea",
+        "AXWebArea",
+        "AXTable",
+        "AXOutline",
+        "AXList",
+    ]
+
+    private static let fallbackContainerRoles: Set<String> = [
+        "AXGroup",
+        "AXScrollArea",
+        "AXSplitGroup",
+    ]
+
+    private static let knownWebCapableBundlePrefixes: [String] = [
+        "com.google.Chrome",
+        "org.chromium.Chromium",
+        "com.brave.Browser",
+        "company.thebrowser.Browser",
+        "com.microsoft.edgemac",
+        "com.operasoftware.Opera",
+        "com.vivaldi.Vivaldi",
+        "com.github.Electron",
+        "com.microsoft.VSCode",
+        "com.todesktop.",
+        "com.tinyspeck.slackmacgap",
+        "com.hnc.Discord",
+        "notion.id",
+        "com.figma.Desktop",
+        "com.linear",
+        "com.local-operator",
+        "com.apple.Safari",
+        "org.mozilla.firefox",
+    ]
+
     private let policy: PolicyEngine
     private let diffEngine: AXDiffEngine
     private let focusEpoch: FocusEpochTracker
@@ -53,6 +114,9 @@ public final class AccessibilityEngine: @unchecked Sendable {
 
     /// Active AXObservers keyed by PID so we don't leak duplicate observers.
     private var observersByPID: [pid_t: (observer: AXObserver, target: Target)] = [:]
+    /// Tracks PIDs where `AXManualAccessibility` / `AXEnhancedUserInterface` has already
+    /// been asserted so cold Chromium/Electron windows get a bounded settle only once.
+    private var enhancedAXEnabledPIDs: Set<pid_t> = []
 
     public init(
         policy: PolicyEngine,
@@ -144,12 +208,22 @@ public final class AccessibilityEngine: @unchecked Sendable {
 
     /// Lists running GUI applications and their visible on-screen windows using `NSWorkspace`
     /// and `CGWindowListCopyWindowInfo` (Tier 0 metadata — zero Screen Recording).
+    ///
+    /// When Accessibility permission is granted, enriches each listed app's windows with
+    /// `has_ax_window` and `is_main`, filters out empty non-AX child overlays (such as
+    /// Electron inset backdrops), and sorts so index 0 is always the real primary window.
     public func listApps() -> AppsResult {
         let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let windowList = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
 
-        var windowsByPID: [pid_t: [AppWindowInfo]] = [:]
-        var focusedWindowId: String?
+        struct RawCGWindow {
+            let windowId: String
+            let title: String
+            let bounds: Rect
+            let layer: Int
+        }
+
+        var rawWindowsByPID: [pid_t: [RawCGWindow]] = [:]
 
         for dict in windowList {
             guard let pidNum = dict[kCGWindowOwnerPID as String] as? NSNumber,
@@ -175,39 +249,88 @@ public final class AccessibilityEngine: @unchecked Sendable {
                     )
                 }
             }
-            let isFrontWindow = (pid == frontPID && focusedWindowId == nil)
-            if isFrontWindow {
-                focusedWindowId = winId
-            }
-            windowsByPID[pid, default: []].append(
-                AppWindowInfo(
-                    windowId: winId,
-                    title: title,
-                    bounds: bounds ?? Rect(x: 0, y: 0, width: 0, height: 0),
-                    focused: isFrontWindow,
-                    minimized: false
-                )
+            guard let resolvedBounds = bounds else { continue }
+            rawWindowsByPID[pid, default: []].append(
+                RawCGWindow(windowId: winId, title: title, bounds: resolvedBounds, layer: layer)
             )
         }
+
+        let axTrusted = AXIsProcessTrusted()
+        var focusedWindowId: String?
 
         let runningApps = NSWorkspace.shared.runningApplications
             .compactMap { app -> AppInfo? in
                 let pid = app.processIdentifier
-                let appWindows = windowsByPID[pid] ?? []
+                let rawWindows = rawWindowsByPID[pid] ?? []
                 guard WindowPIDResolver.shouldListApp(
                     bundleId: app.bundleIdentifier,
                     isRegularActivationPolicy: app.activationPolicy == .regular,
-                    hasVisibleWindows: !appWindows.isEmpty,
+                    hasVisibleWindows: !rawWindows.isEmpty,
                     isTerminated: app.isTerminated
                 ), let bundleId = app.bundleIdentifier else {
                     return nil
                 }
+
+                let axSnapshot: AXWindowSnapshot? = (axTrusted && !rawWindows.isEmpty)
+                    ? inspectAXWindows(forPID: pid, timeout: 0.25)
+                    : nil
+                let isFrontApp = (pid == frontPID)
+
+                let annotated: [AppWindowInfo] = rawWindows.map { raw in
+                    let hasAX: Bool? = axSnapshot.flatMap { $0.matchesAXWindow(windowId: raw.windowId, bounds: raw.bounds.cgRect) }
+                    let isMain: Bool? = axSnapshot.flatMap { $0.matchesMainWindow(windowId: raw.windowId, bounds: raw.bounds.cgRect) }
+                    let isFocused: Bool
+                    if isFrontApp {
+                        if let axFocused = axSnapshot?.matchesFocusedWindow(windowId: raw.windowId, bounds: raw.bounds.cgRect) {
+                            isFocused = axFocused
+                        } else {
+                            isFocused = false
+                        }
+                    } else {
+                        isFocused = false
+                    }
+                    return AppWindowInfo(
+                        windowId: raw.windowId,
+                        title: raw.title,
+                        bounds: raw.bounds,
+                        focused: isFocused,
+                        minimized: false,
+                        isMain: isMain,
+                        hasAxWindow: hasAX,
+                        onscreen: true,
+                        layer: raw.layer
+                    )
+                }
+
+                var sortedWindows = WindowPIDResolver.filterAndSortWindows(annotated)
+                if isFrontApp && !sortedWindows.isEmpty {
+                    if let existingIdx = sortedWindows.firstIndex(where: { $0.focused }) {
+                        focusedWindowId = sortedWindows[existingIdx].windowId
+                    } else {
+                        // Promote index 0 (guaranteed real main/AX window after filter+sort)
+                        // as the focused window when AX focused attribute was unavailable.
+                        let top = sortedWindows[0]
+                        sortedWindows[0] = AppWindowInfo(
+                            windowId: top.windowId,
+                            title: top.title,
+                            bounds: top.bounds,
+                            focused: true,
+                            minimized: top.minimized,
+                            isMain: top.isMain,
+                            hasAxWindow: top.hasAxWindow,
+                            onscreen: top.onscreen,
+                            layer: top.layer
+                        )
+                        focusedWindowId = top.windowId
+                    }
+                }
+
                 return AppInfo(
                     appId: bundleId,
                     name: app.localizedName ?? bundleId,
                     pid: pid,
-                    frontmost: pid == frontPID,
-                    windows: appWindows
+                    frontmost: isFrontApp,
+                    windows: sortedWindows
                 )
             }
             .sorted {
@@ -218,30 +341,117 @@ public final class AccessibilityEngine: @unchecked Sendable {
         return AppsResult(apps: runningApps, focusedWindowId: focusedWindowId)
     }
 
-    public func focusApp(target: Target) throws -> AppsResult {
+    /// Distinguishes an on-screen window from one living on another macOS Space
+    /// (`.optionAll` without `.optionOnScreenOnly`) vs a nonexistent window.
+    public func windowPresence(target: Target) -> WindowPIDResolver.WindowPresence {
+        guard let app = findRunningApp(bundleId: target.appId, windowId: target.windowId) else {
+            return .notFound
+        }
+        let pid = app.processIdentifier
+        let onScreenIDs = Self.windowIDs(forPID: pid, options: [.optionOnScreenOnly, .excludeDesktopElements])
+        if let wanted = target.windowId, !wanted.isEmpty {
+            if onScreenIDs.contains(wanted) { return .onScreen }
+        } else if !onScreenIDs.isEmpty {
+            return .onScreen
+        }
+        let allIDs = Self.windowIDs(forPID: pid, options: [.optionAll, .excludeDesktopElements])
+        return WindowPIDResolver.classifyWindowPresence(
+            windowId: target.windowId,
+            targetPID: pid,
+            onScreenWindowIDsByPID: [pid: onScreenIDs],
+            allWindowIDsByPID: [pid: allIDs]
+        )
+    }
+
+    public func focusApp(target: Target) async throws -> AppsResult {
         if case let .deny(code, msg) = policy.evaluateInput(target: target, isSecureEventInputEnabled: false) {
             throw ComputerAPIError(httpStatus: 403, code: code, message: msg)
         }
+        if let winId = target.windowId, !winId.isEmpty, windowPresence(target: target) == .notFound {
+            throw ComputerAPIError(
+                httpStatus: 404,
+                code: "window_not_found",
+                message: "Window '\(winId)' not found in '\(target.appId)'."
+            )
+        }
+
         let app = try resolveRunningApp(target: target)
-        if app.isHidden {
-            app.unhide()
+        let pid = app.processIdentifier
+
+        // Activate owning app on MainActor (works across macOS Spaces when combined with AX raise).
+        let activated = await MainActor.run { () -> Bool in
+            if app.isHidden {
+                app.unhide()
+            }
+            return app.activate(options: [.activateAllWindows])
         }
-        let activated = app.activate(options: [.activateAllWindows])
-        if !activated {
-            // Best-effort raise via AX if activate returned false.
-            if AXIsProcessTrusted() {
-                let axApp = AXUIElementCreateApplication(app.processIdentifier)
-                AXUIElementSetMessagingTimeout(axApp, Self.messagingTimeoutSeconds)
-                AXUIElementSetAttributeValue(axApp, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+
+        let axTrusted = AXIsProcessTrusted()
+        if axTrusted {
+            let axApp = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(axApp, Self.messagingTimeoutSeconds)
+            if !activated || windowPresence(target: target) == .offSpace {
+                _ = AXUIElementSetAttributeValue(axApp, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
             }
         }
-        // If a specific window_id was requested, raise it via AX if available.
-        if let windowId = target.windowId, AXIsProcessTrusted() {
-            if let windowEl = findAXWindow(pid: app.processIdentifier, windowId: windowId) {
-                AXUIElementPerformAction(windowEl, kAXRaiseAction as CFString)
+
+        var raisedTargetWindow = false
+        func attemptRaiseTargetWindow() {
+            guard axTrusted, let windowId = target.windowId, !windowId.isEmpty else { return }
+            if let windowEl = findAXWindow(pid: pid, windowId: windowId) {
+                if copyBoolAttribute(windowEl, attribute: kAXMinimizedAttribute as CFString) == true {
+                    _ = AXUIElementSetAttributeValue(windowEl, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+                }
+                _ = AXUIElementPerformAction(windowEl, kAXRaiseAction as CFString)
+                _ = AXUIElementSetAttributeValue(windowEl, kAXMainAttribute as CFString, kCFBooleanTrue)
+                raisedTargetWindow = true
             }
         }
-        return listApps()
+        attemptRaiseTargetWindow()
+
+        func realActivationObserved() -> Bool {
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+                return false
+            }
+            guard target.windowId != nil else { return true }
+            guard windowPresence(target: target) == .onScreen else { return false }
+            return !axTrusted || isFocusedInputWindow(target: target)
+        }
+
+        // Bounded settle up to ~400 ms (16 × 25 ms) so macOS Space switches and window
+        // raises complete before returning, while already-focused windows exit in 0 ms.
+        if !realActivationObserved() {
+            for _ in 0..<16 {
+                try await Task.sleep(nanoseconds: 25_000_000)
+                if !raisedTargetWindow && target.windowId != nil {
+                    attemptRaiseTargetWindow()
+                }
+                if realActivationObserved() {
+                    break
+                }
+            }
+        }
+
+        if let winId = target.windowId, !winId.isEmpty {
+            switch windowPresence(target: target) {
+            case .onScreen:
+                break
+            case .offSpace:
+                throw ScreenCaptureErrorClassifier.makeWindowOffSpaceError(
+                    appId: target.appId,
+                    windowId: winId,
+                    reason: "window_off_space"
+                )
+            case .notFound:
+                throw ComputerAPIError(
+                    httpStatus: 404,
+                    code: "window_not_found",
+                    message: "Window '\(winId)' not found in '\(target.appId)'."
+                )
+            }
+        }
+
+        return await MainActor.run { listApps() }
     }
 
     public func launchApp(target: Target) async throws -> AppsResult {
@@ -327,7 +537,9 @@ public final class AccessibilityEngine: @unchecked Sendable {
         AXUIElementSetMessagingTimeout(axApp, Self.messagingTimeoutSeconds)
 
         // Assert Chromium/Electron accessibility enablement so full trees are exposed.
+        var justEnabled = false
         if !probe {
+            justEnabled = markEnhancedAXEnabled(pid: pid)
             assertEnhancedAccessibility(on: axApp)
             ensureObserverInstalled(pid: pid, target: target)
         }
@@ -344,6 +556,10 @@ public final class AccessibilityEngine: @unchecked Sendable {
             rootElement = found
         } else {
             rootElement = focusedOrMainAXWindow(axApp: axApp) ?? axApp
+        }
+
+        if !probe && !CFEqual(rootElement, axApp) {
+            assertEnhancedAccessibility(on: rootElement)
         }
 
         // Check actual AX window title against consent/security sheet policy too.
@@ -368,6 +584,51 @@ public final class AccessibilityEngine: @unchecked Sendable {
             identityToElement: &identityToElement,
             truncated: &truncated
         )
+
+        // Bounded settle ONLY when `!probe` and either:
+        // - the traversal looks like a cold Chromium/Electron shell (<= 60 nodes, no AXWebArea,
+        //   large blank AXGroup >= 300x200), OR
+        // - a known web-capable/Electron PID was JUST enabled for the first time and has no AXWebArea yet.
+        // Non-Chromium native apps incur zero wait.
+        if !probe {
+            let initialHasWebArea = rawNodes.contains { $0.role == "AXWebArea" }
+            let needsSettle = AXDiffEngine.looksLikeSparseWebShell(nodes: rawNodes)
+                || (justEnabled && rawNodes.count <= 60 && !initialHasWebArea && Self.isWebCapableApp(runningApp))
+            if needsSettle {
+                let initialCount = rawNodes.count
+                let materialGrowthTarget = initialCount + max(10, initialCount / 2)
+                for _ in 0..<9 {
+                    Thread.sleep(forTimeInterval: 0.05)
+                    assertEnhancedAccessibility(on: axApp)
+                    if !CFEqual(rootElement, axApp) {
+                        assertEnhancedAccessibility(on: rootElement)
+                    }
+                    var retryNodes: [RawAXNode] = []
+                    var retryControls: [String: AXControl] = [:]
+                    var retryTruncated = false
+                    traverse(
+                        element: rootElement,
+                        parentIdentity: nil,
+                        indexInParent: 0,
+                        pathPrefix: "0",
+                        depth: 0,
+                        maxDepth: depthLimit,
+                        rawNodes: &retryNodes,
+                        identityToElement: &retryControls,
+                        truncated: &retryTruncated
+                    )
+                    let retryHasWebArea = retryNodes.contains { $0.role == "AXWebArea" }
+                    if retryHasWebArea || retryNodes.count > rawNodes.count {
+                        rawNodes = retryNodes
+                        identityToElement = retryControls
+                        truncated = retryTruncated
+                    }
+                    if retryHasWebArea || rawNodes.count >= materialGrowthTarget {
+                        break
+                    }
+                }
+            }
+        }
 
         return Capture(nodes: rawNodes, controls: identityToElement, truncated: truncated, title: resolvedTitle,
                        bounds: probe ? nil : (copyBounds(rootElement) ?? windowMeta?.bounds))
@@ -464,7 +725,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
                   AXUIElementGetPid(element, &pid) == .success, pid == backgroundPID,
                   findBundleId(pid: pid) == target.appId,
                   let window = owningWindow(element), !CFEqual(window, element),
-                  let expected = findAXWindow(pid: pid, windowId: id), CFEqual(window, expected) else {
+                  let expected = findAXWindow(pid: pid, windowId: id), Self.axWindowsEqual(window, expected) else {
                 throw staleRef()
             }
             if case let .deny(code, message) = policy.evaluateInput(
@@ -730,7 +991,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
         guard let point,
               let anchor = cursorAnchor(target: target, point: point, windowBounds: bounds, scope: scope),
               anchor.window.pid == pid,
-              let verified = findAXWindow(pid: pid, windowId: anchor.window.id), CFEqual(verified, window) else { return nil }
+              let verified = findAXWindow(pid: pid, windowId: anchor.window.id), Self.axWindowsEqual(verified, window) else { return nil }
         // A control can be clipped or covered even *inside* its window. Check the handle
         // (or a child label/icon), rather than just the window enclosing its bounds.
         if !caret && !CFEqual(window, element) {
@@ -749,12 +1010,14 @@ public final class AccessibilityEngine: @unchecked Sendable {
     }
 
     /// Include other windows of the same PID, sheets and higher layers as
-    /// occluders. Only the click-through agent panel is transparent to this test.
+    /// occluders. Only companion windows and confirmed same-PID non-AX child
+    /// overlays are transparent to this test.
     func cursorAnchor(target: Target, point: CGPoint? = nil, windowBounds: CGRect? = nil,
                       scope: CursorScope = .app) -> CursorAnchor? {
         guard let app = findRunningApp(bundleId: target.appId, windowId: target.windowId), !app.isHidden,
-              let windows = Self.cursorWindows() else { return nil }
+              let rawWindows = Self.cursorWindows() else { return nil }
         let pid = app.processIdentifier
+        let windows = annotateAXWindowMembership(in: rawWindows, forPID: pid)
         if let windowBounds, CursorWindow.matchingAXWindow(pid: pid, id: target.windowId, bounds: windowBounds,
                                                           windows: windows) == nil { return nil }
         return CursorAnchor.resolve(
@@ -776,7 +1039,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
         let options: CGWindowListOption = id == nil ? [.optionOnScreenOnly, .excludeDesktopElements]
             : [.optionOnScreenAboveWindow, .optionIncludingWindow, .excludeDesktopElements]
         guard let list = CGWindowListCopyWindowInfo(options, id ?? kCGNullWindowID) as? [NSDictionary] else { return nil }
-        let panelID = AgentCursorPanel.overlayWindowID
+        let ownPID = getpid()
         var windows: [CursorWindow] = []
         for row in list {
             guard let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
@@ -784,14 +1047,28 @@ public final class AccessibilityEngine: @unchecked Sendable {
                   let layer = (row[kCGWindowLayer as String] as? NSNumber)?.intValue,
                   let alpha = row[kCGWindowAlpha as String] as? NSNumber,
                   let raw = row[kCGWindowBounds as String] as? NSDictionary else { return nil }
-            if alpha.doubleValue == 0 || (!includeOverlay && pid == getpid() && number == panelID) { continue }
+            // When `!includeOverlay`, exclude ALL windows owned by our own companion process
+            // (`PillPanel`, `ResponseCardPanel`, permission guides, and `AgentCursorPanel`)
+            // so companion HUD chrome can never cause false input occlusion.
+            if alpha.doubleValue == 0 || (!includeOverlay && pid == ownPID) { continue }
             // The relative-window option can explicitly include an off-Space
             // or minimized window; never infer its visibility from membership.
             if id == number && (row[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue != true { return nil }
             var rect = CGRect.zero
             guard CGRectMakeWithDictionaryRepresentation(raw, &rect) else { return nil }
             if rect.isEmpty { continue }
-            windows.append(CursorWindow(pid: pid, id: String(number), bounds: rect, layer: layer))
+            let ownerName = row[kCGWindowOwnerName as String] as? String
+            let title = row[kCGWindowName as String] as? String
+            windows.append(CursorWindow(
+                pid: pid,
+                id: String(number),
+                bounds: rect,
+                layer: layer,
+                isAXWindow: nil,
+                title: title,
+                alpha: alpha.doubleValue,
+                ownerName: ownerName
+            ))
         }
         return windows
     }
@@ -912,12 +1189,21 @@ public final class AccessibilityEngine: @unchecked Sendable {
             identifier = arr[10] as? String
             placeholder = arr[11] as? String
         } else {
+            // Fallback when batched IPC fails (common on Chromium/Electron nodes rejecting one
+            // attribute in the batch): read EVERY attribute individually including children,
+            // position, size, value, enabled, and focused so subtrees are never silently dropped.
             role = copyStringAttribute(element, attribute: kAXRoleAttribute as CFString) ?? "AXUnknown"
             subrole = copyStringAttribute(element, attribute: kAXSubroleAttribute as CFString)
             title = copyStringAttribute(element, attribute: kAXTitleAttribute as CFString)
             desc = copyStringAttribute(element, attribute: kAXDescriptionAttribute as CFString)
             identifier = copyStringAttribute(element, attribute: kAXIdentifierAttribute as CFString)
             placeholder = copyStringAttribute(element, attribute: kAXPlaceholderValueAttribute as CFString)
+            valueStr = copyRawAttribute(element, attribute: kAXValueAttribute as CFString).flatMap(Self.stringifyAXValue)
+            enabled = copyBoolAttribute(element, attribute: kAXEnabledAttribute as CFString) ?? true
+            focused = copyBoolAttribute(element, attribute: kAXFocusedAttribute as CFString) ?? false
+            pos = copyPointAttribute(element, attribute: kAXPositionAttribute as CFString)
+            size = copySizeAttribute(element, attribute: kAXSizeAttribute as CFString)
+            children = copyElementArrayAttribute(element, attribute: kAXChildrenAttribute as CFString)
         }
 
         let actions = copyActionNames(element)
@@ -933,6 +1219,10 @@ public final class AccessibilityEngine: @unchecked Sendable {
         } else {
             bounds = nil
         }
+
+        // Resolve smart children (visible-only on large scroll/list/web containers +
+        // AXContents / AXChildrenInNavigationOrder fallback on large empty Chromium containers).
+        children = resolveChildren(of: element, role: role, bounds: bounds, initialChildren: children)
 
         let identityKey = "\(pathPrefix)#\(role)#\(subrole ?? "")"
         let node = policy.sanitizeAXNode(
@@ -981,10 +1271,89 @@ public final class AccessibilityEngine: @unchecked Sendable {
         }
     }
 
-    private func assertEnhancedAccessibility(on axApp: AXUIElement) {
+    private func assertEnhancedAccessibility(on element: AXUIElement) {
         // Enables full semantic AX trees on Electron, Chromium, Chrome, VS Code, Slack.
-        _ = AXUIElementSetAttributeValue(axApp, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
-        _ = AXUIElementSetAttributeValue(axApp, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        _ = AXUIElementSetAttributeValue(element, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        _ = AXUIElementSetAttributeValue(element, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+    }
+
+    private func markEnhancedAXEnabled(pid: pid_t) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if enhancedAXEnabledPIDs.count > 64 {
+            enhancedAXEnabledPIDs = enhancedAXEnabledPIDs.filter { existingPID in
+                kill(existingPID, 0) == 0 || errno != ESRCH
+            }
+        }
+        return enhancedAXEnabledPIDs.insert(pid).inserted
+    }
+
+    private static func isWebCapableApp(_ app: NSRunningApplication) -> Bool {
+        if let bundleId = app.bundleIdentifier {
+            for prefix in knownWebCapableBundlePrefixes where bundleId == prefix || bundleId.hasPrefix(prefix) {
+                return true
+            }
+        }
+        if let bundleURL = app.bundleURL {
+            let frameworksDir = bundleURL.appendingPathComponent("Contents/Frameworks")
+            let fm = FileManager.default
+            if fm.fileExists(atPath: frameworksDir.appendingPathComponent("Electron Framework.framework").path)
+                || fm.fileExists(atPath: frameworksDir.appendingPathComponent("Chromium Framework.framework").path)
+            {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func resolveChildren(
+        of element: AXUIElement,
+        role: String,
+        bounds: Rect?,
+        initialChildren: [AXUIElement]
+    ) -> [AXUIElement] {
+        var resolved = initialChildren
+
+        // For large scroll/web/list containers, prefer AXVisibleChildren when non-empty so
+        // huge virtualized lists (Gmail, Slack, Electron) don't exhaust maxNodeTraversalCap
+        // on thousands of off-screen rows.
+        if Self.visibleChildrenPreferredRoles.contains(role) {
+            let visible = copyElementArrayAttribute(element, attribute: kAXVisibleChildrenAttribute as CFString)
+            if !visible.isEmpty {
+                resolved = visible
+            }
+        }
+
+        // If batched read left children empty (e.g. AXError sentinel inside batch array),
+        // retry single-attribute kAXChildrenAttribute once before container fallbacks.
+        if resolved.isEmpty {
+            resolved = copyElementArrayAttribute(element, attribute: kAXChildrenAttribute as CFString)
+        }
+
+        // Chromium `ContentsContainerView` / `RenderWidgetHostViewCocoa` sometimes expose
+        // their web subtree via `AXContents` or `AXChildrenInNavigationOrder` when `AXChildren`
+        // is empty or contains only zero-size placeholders.
+        if Self.fallbackContainerRoles.contains(role),
+           let b = bounds, b.width >= 200.0, b.height >= 200.0
+        {
+            let needsFallback = resolved.isEmpty || resolved.allSatisfy { child in
+                guard let sz = copySizeAttribute(child, attribute: kAXSizeAttribute as CFString) else {
+                    return true
+                }
+                return sz.width <= 0 || sz.height <= 0
+            }
+            if needsFallback {
+                let extraContents = copyElementArrayAttribute(element, attribute: kAXContentsAttribute as CFString)
+                let extraNav = copyElementArrayAttribute(element, attribute: "AXChildrenInNavigationOrder" as CFString)
+                for candidate in extraContents + extraNav {
+                    if !resolved.contains(where: { CFEqual($0, candidate) }) {
+                        resolved.append(candidate)
+                    }
+                }
+            }
+        }
+
+        return resolved
     }
 
     private func ensureObserverInstalled(pid: pid_t, target: Target) {
@@ -1137,15 +1506,169 @@ public final class AccessibilityEngine: @unchecked Sendable {
     /// Input still needs actual focus; a visible sibling (even in the same
     /// process) is not permission to dispatch to the key window.
     func isFocusedInputWindow(target: Target) -> Bool {
-        guard let front = NSWorkspace.shared.frontmostApplication, front.bundleIdentifier == target.appId else { return false }
-        guard let id = target.windowId else { return true }
-        let app = AXUIElementCreateApplication(front.processIdentifier)
+        guard let expectedApp = findRunningApp(bundleId: target.appId, windowId: target.windowId) else { return false }
+        let expectedPID = expectedApp.processIdentifier
+        guard let front = NSWorkspace.shared.frontmostApplication,
+              front.processIdentifier == expectedPID
+        else { return false }
+        guard let id = target.windowId, !id.isEmpty else { return true }
+        return checkFocusedAXWindow(pid: expectedPID, windowId: id) == nil
+    }
+
+    /// Validates frontmost PID, focused AX window, and z-order occlusion for physical input,
+    /// returning structured `stale_observation` diagnostics when focus is lost or occluded.
+    public func diagnoseInputDestination(target: Target, at point: CGPoint?) -> InputDestinationResolution {
+        let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        guard let expectedApp = findRunningApp(bundleId: target.appId, windowId: target.windowId) else {
+            var details: [String: JSONValue] = [
+                "reason": .string("target_not_running"),
+            ]
+            if let frontPID {
+                details["frontmost_pid"] = .int(Int64(frontPID))
+            }
+            if let winId = target.windowId {
+                details["target_window_id"] = .string(winId)
+            }
+            return .stale(
+                message: "Input target '\(target.appId)' (window_id: \(target.windowId ?? "frontmost")) is not running or window no longer exists.",
+                details: details
+            )
+        }
+
+        let expectedPID = expectedApp.processIdentifier
+        guard frontPID == expectedPID else {
+            var details: [String: JSONValue] = [
+                "reason": .string("not_frontmost_pid"),
+                "target_pid": .int(Int64(expectedPID)),
+            ]
+            if let frontPID {
+                details["frontmost_pid"] = .int(Int64(frontPID))
+            }
+            if let winId = target.windowId {
+                details["target_window_id"] = .string(winId)
+            }
+            return .stale(
+                message: "Input target PID \(expectedPID) is not frontmost (frontmost PID: \(frontPID.map(String.init) ?? "none")); no input sent to another window.",
+                details: details
+            )
+        }
+
+        if let winId = target.windowId, !winId.isEmpty,
+           let focusFailureReason = checkFocusedAXWindow(pid: expectedPID, windowId: winId)
+        {
+            var details: [String: JSONValue] = [
+                "reason": .string(focusFailureReason),
+                "target_pid": .int(Int64(expectedPID)),
+                "target_window_id": .string(winId),
+            ]
+            if let currentFront = NSWorkspace.shared.frontmostApplication?.processIdentifier {
+                details["frontmost_pid"] = .int(Int64(currentFront))
+            }
+            return .stale(
+                message: "Input target window '\(winId)' is not the focused window (\(focusFailureReason)); no input sent to another window.",
+                details: details
+            )
+        }
+
+        if let point {
+            guard let rawStack = Self.cursorWindows() else {
+                var details: [String: JSONValue] = [
+                    "reason": .string("window_list_unavailable"),
+                    "target_pid": .int(Int64(expectedPID)),
+                ]
+                if let frontPID {
+                    details["frontmost_pid"] = .int(Int64(frontPID))
+                }
+                if let winId = target.windowId {
+                    details["target_window_id"] = .string(winId)
+                }
+                return .stale(
+                    message: "Unable to verify window z-order before input dispatch.",
+                    details: details
+                )
+            }
+            let annotatedStack = annotateAXWindowMembership(in: rawStack, forPID: expectedPID)
+            let liveFrontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            switch CursorAnchor.diagnose(
+                pid: expectedPID,
+                frontmostPID: liveFrontPID,
+                windowID: target.windowId,
+                windowBounds: nil,
+                point: point,
+                windows: annotatedStack,
+                scope: .desktop,
+                onDisplay: Self.onDisplay
+            ) {
+            case let .anchored(anchor):
+                let b = anchor.window.bounds
+                let bounds = Rect(x: Double(b.origin.x), y: Double(b.origin.y), width: Double(b.size.width), height: Double(b.size.height))
+                return .valid(anchor: anchor, windowBounds: bounds)
+            case let .failed(failure):
+                let occluderSummary: String
+                if let occId = failure.occluderWindowID {
+                    let owner = failure.occluderOwner ?? "pid \(failure.occluderPID.map(String.init) ?? "?")"
+                    occluderSummary = " (occluded by window \(occId) owned by \(owner), layer \(failure.occluderLayer ?? 0))"
+                } else {
+                    occluderSummary = " (\(failure.reason))"
+                }
+                return .stale(
+                    message: "Input target lost focus or is covered\(occluderSummary); no input sent to another window.",
+                    details: failure.toErrorDetails()
+                )
+            }
+        }
+
+        return .valid(anchor: nil, windowBounds: findWindowMetadata(target: target)?.bounds)
+    }
+
+    /// Returns `nil` when `windowId` of `pid` is verified as the focused input window,
+    /// otherwise returns a machine-readable failure reason string.
+    ///
+    /// Falls back to `kAXMainWindowAttribute` ONLY when `kAXFocusedWindowAttribute` returns
+    /// `.noValue` or `.attributeUnsupported` (and `frontmostApplication.processIdentifier == pid`),
+    /// NEVER when `kAXFocusedWindowAttribute` returned a different window!
+    private func checkFocusedAXWindow(pid: pid_t, windowId: String) -> String? {
+        guard AXIsProcessTrusted() else { return "accessibility_untrusted" }
+        guard let expected = findAXWindow(pid: pid, windowId: windowId) else {
+            return "target_ax_window_not_found"
+        }
+        let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, Self.messagingTimeoutSeconds)
-        var focused: CFTypeRef?
-        guard AXIsProcessTrusted(), let expected = findAXWindow(pid: front.processIdentifier, windowId: id),
-              AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &focused) == .success,
-              let focused, CFEqual(expected, focused) else { return false }
-        return NSWorkspace.shared.frontmostApplication?.processIdentifier == front.processIdentifier
+
+        var focusedRef: CFTypeRef?
+        let focusedErr = AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &focusedRef)
+        if focusedErr == .success, let focusedRef, CFGetTypeID(focusedRef) == AXUIElementGetTypeID() {
+            let focusedEl = focusedRef as! AXUIElement
+            guard Self.axWindowsEqual(expected, focusedEl) else {
+                return "focused_window_mismatch"
+            }
+        } else if focusedErr == .noValue || focusedErr == .attributeUnsupported {
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+                return "not_frontmost_pid"
+            }
+            var mainRef: CFTypeRef?
+            let mainErr = AXUIElementCopyAttributeValue(app, kAXMainWindowAttribute as CFString, &mainRef)
+            guard mainErr == .success, let mainRef, CFGetTypeID(mainRef) == AXUIElementGetTypeID(),
+                  Self.axWindowsEqual(expected, mainRef as! AXUIElement)
+            else {
+                return "main_window_mismatch"
+            }
+        } else {
+            return "ax_focused_window_error"
+        }
+
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+            return "focus_changed_during_check"
+        }
+        return nil
+    }
+
+    private static func axWindowsEqual(_ lhs: AXUIElement, _ rhs: AXUIElement) -> Bool {
+        if CFEqual(lhs, rhs) { return true }
+        if let lID = cgWindowID(for: lhs), let rID = cgWindowID(for: rhs) {
+            return lID == rID
+        }
+        return false
     }
 
     private func findAXWindow(pid: pid_t, windowId: String) -> AXUIElement? {
@@ -1153,26 +1676,280 @@ public final class AccessibilityEngine: @unchecked Sendable {
         AXUIElementSetMessagingTimeout(axApp, Self.messagingTimeoutSeconds)
         var obj: CFTypeRef?
         guard AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &obj) == .success,
-              let windows = obj as? [AXUIElement], let stack = Self.cursorWindows(),
-              let candidate = stack.first(where: { $0.pid == pid && $0.id == windowId }),
-              CursorWindow.matchingAXWindow(pid: pid, id: windowId, bounds: candidate.bounds, windows: stack) != nil
+              let windows = obj as? [AXUIElement], !windows.isEmpty
         else { return nil }
 
-        // Titles can be absent, identical, or stale. The public AX and CG
-        // descriptions must agree one-to-one, in BOTH directions.
-        let matches = windows.filter { copyBounds($0)?.cgRect.integral == candidate.bounds.integral }
-        guard matches.count == 1, let window = matches.first else { return nil }
-        return window
+        // 1. Exact CGWindowID match via lazy `_AXUIElementGetWindow` (works even with
+        //    Electron child overlays, identical-bounds windows, and off-Space windows).
+        if let wantedNum = CGWindowID(windowId), wantedNum != kCGNullWindowID {
+            for win in windows {
+                if Self.cgWindowID(for: win) == wantedNum {
+                    return win
+                }
+            }
+        }
+
+        // 2. Fallback: 1-to-1 bounds matching ignoring confirmed same-PID non-AX overlays.
+        guard let rawStack = Self.cursorWindows(),
+              let candidate = rawStack.first(where: { $0.pid == pid && $0.id == windowId })
+        else { return nil }
+        let stack = annotateAXWindowMembership(in: rawStack, forPID: pid, axWindows: windows)
+        guard CursorWindow.matchingAXWindow(pid: pid, id: windowId, bounds: candidate.bounds, windows: stack) != nil else {
+            return nil
+        }
+
+        // Prefer exact integral bounds match; fall back to 1pt tolerance if still unique.
+        let exactMatches = windows.filter { copyBounds($0)?.cgRect.integral == candidate.bounds.integral }
+        if exactMatches.count == 1 {
+            return exactMatches[0]
+        }
+        if exactMatches.isEmpty {
+            let approxMatches = windows.filter { win in
+                guard let rect = copyBounds(win)?.cgRect else { return false }
+                return Self.rectsMatchWithinTolerance(rect, candidate.bounds, tolerance: 1.0)
+            }
+            if approxMatches.count == 1 {
+                return approxMatches[0]
+            }
+        }
+        return nil
+    }
+
+    private struct AXWindowSnapshot {
+        let axWindowIDs: Set<String>
+        let axFallbackBounds: [CGRect]
+        let hasAXData: Bool
+        let mainWindowID: String?
+        let mainWindowBounds: CGRect?
+        let focusedWindowID: String?
+        let focusedWindowBounds: CGRect?
+
+        func matchesAXWindow(windowId: String, bounds: CGRect) -> Bool? {
+            guard hasAXData else { return nil }
+            if axWindowIDs.contains(windowId) { return true }
+            if axFallbackBounds.contains(where: { AccessibilityEngine.rectsMatchWithinTolerance($0, bounds, tolerance: 1.0) }) {
+                return true
+            }
+            return false
+        }
+
+        func matchesMainWindow(windowId: String, bounds: CGRect) -> Bool? {
+            if let mainWindowID { return mainWindowID == windowId }
+            if let mainWindowBounds {
+                return AccessibilityEngine.rectsMatchWithinTolerance(mainWindowBounds, bounds, tolerance: 1.0)
+            }
+            return nil
+        }
+
+        func matchesFocusedWindow(windowId: String, bounds: CGRect) -> Bool? {
+            if let focusedWindowID { return focusedWindowID == windowId }
+            if let focusedWindowBounds {
+                return AccessibilityEngine.rectsMatchWithinTolerance(focusedWindowBounds, bounds, tolerance: 1.0)
+            }
+            return nil
+        }
+    }
+
+    private func inspectAXWindows(forPID pid: pid_t, timeout: Float = AccessibilityEngine.messagingTimeoutSeconds) -> AXWindowSnapshot? {
+        guard AXIsProcessTrusted() else { return nil }
+        let axApp = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(axApp, timeout)
+
+        var windowsRef: CFTypeRef?
+        let axWindows: [AXUIElement]
+        if AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windowsRef) == .success,
+           let list = windowsRef as? [AXUIElement]
+        {
+            axWindows = list
+        } else {
+            axWindows = []
+        }
+
+        var axIDs: Set<String> = []
+        var fallbackBounds: [CGRect] = []
+        for win in axWindows {
+            if let winID = Self.cgWindowID(for: win) {
+                axIDs.insert(String(winID))
+            } else if let b = copyBounds(win)?.cgRect {
+                fallbackBounds.append(b)
+            }
+        }
+        let hasAXData = !axIDs.isEmpty || !fallbackBounds.isEmpty
+
+        var mainID: String?
+        var mainBounds: CGRect?
+        var mainRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(axApp, kAXMainWindowAttribute as CFString, &mainRef) == .success,
+           let mainRef, CFGetTypeID(mainRef) == AXUIElementGetTypeID()
+        {
+            let mainEl = mainRef as! AXUIElement
+            if let id = Self.cgWindowID(for: mainEl) {
+                mainID = String(id)
+            } else {
+                mainBounds = copyBounds(mainEl)?.cgRect
+            }
+        }
+
+        var focusedID: String?
+        var focusedBounds: CGRect?
+        var focusedRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(axApp, kAXFocusedWindowAttribute as CFString, &focusedRef) == .success,
+           let focusedRef, CFGetTypeID(focusedRef) == AXUIElementGetTypeID()
+        {
+            let focusedEl = focusedRef as! AXUIElement
+            if let id = Self.cgWindowID(for: focusedEl) {
+                focusedID = String(id)
+            } else {
+                focusedBounds = copyBounds(focusedEl)?.cgRect
+            }
+        }
+
+        guard hasAXData || mainID != nil || mainBounds != nil || focusedID != nil || focusedBounds != nil else {
+            return nil
+        }
+        return AXWindowSnapshot(
+            axWindowIDs: axIDs,
+            axFallbackBounds: fallbackBounds,
+            hasAXData: hasAXData,
+            mainWindowID: mainID,
+            mainWindowBounds: mainBounds,
+            focusedWindowID: focusedID,
+            focusedWindowBounds: focusedBounds
+        )
+    }
+
+    /// Annotates same-PID windows in `windows` with `isAXWindow` (`true`/`false`) ONLY when
+    /// `kAXWindowsAttribute` cleanly resolved at least one AX window for `pid`; otherwise
+    /// leaves `isAXWindow` as `nil` (fail-closed) so real sibling windows are never excluded.
+    private func annotateAXWindowMembership(
+        in windows: [CursorWindow],
+        forPID pid: pid_t,
+        axWindows preloaded: [AXUIElement]? = nil
+    ) -> [CursorWindow] {
+        guard AXIsProcessTrusted() else { return windows }
+        let resolvedAXWindows: [AXUIElement]
+        if let preloaded {
+            resolvedAXWindows = preloaded
+        } else {
+            let axApp = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(axApp, Self.messagingTimeoutSeconds)
+            var ref: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &ref) == .success,
+                  let list = ref as? [AXUIElement], !list.isEmpty
+            else { return windows }
+            resolvedAXWindows = list
+        }
+
+        var axIDs: Set<String> = []
+        var fallbackBounds: [CGRect] = []
+        for win in resolvedAXWindows {
+            if let winID = Self.cgWindowID(for: win) {
+                axIDs.insert(String(winID))
+            } else if let b = copyBounds(win)?.cgRect {
+                fallbackBounds.append(b)
+            }
+        }
+        guard !axIDs.isEmpty || !fallbackBounds.isEmpty else { return windows }
+
+        return windows.map { w in
+            guard w.pid == pid else { return w }
+            let matched = axIDs.contains(w.id)
+                || fallbackBounds.contains(where: { Self.rectsMatchWithinTolerance($0, w.bounds, tolerance: 1.0) })
+            return CursorWindow(
+                pid: w.pid,
+                id: w.id,
+                bounds: w.bounds,
+                layer: w.layer,
+                isAXWindow: matched,
+                title: w.title,
+                alpha: w.alpha,
+                ownerName: w.ownerName
+            )
+        }
+    }
+
+    private static func windowIDs(forPID pid: pid_t, options: CGWindowListOption) -> Set<String> {
+        guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
+            return []
+        }
+        var ids: Set<String> = []
+        for dict in list {
+            guard let ownerPID = (dict[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+                  ownerPID == pid,
+                  let winNum = dict[kCGWindowNumber as String] as? NSNumber
+            else { continue }
+            let layer = (dict[kCGWindowLayer as String] as? NSNumber)?.intValue ?? -1
+            guard (0...3).contains(layer) else { continue }
+            if let boundsDict = dict[kCGWindowBounds as String] as? NSDictionary {
+                var cgRect = CGRect.zero
+                if CGRectMakeWithDictionaryRepresentation(boundsDict, &cgRect),
+                   cgRect.width >= 1, cgRect.height >= 1
+                {
+                    ids.insert(String(winNum.uint32Value))
+                }
+            }
+        }
+        return ids
+    }
+
+    private static func rectsMatchWithinTolerance(_ lhs: CGRect, _ rhs: CGRect, tolerance: CGFloat) -> Bool {
+        abs(lhs.origin.x - rhs.origin.x) <= tolerance
+            && abs(lhs.origin.y - rhs.origin.y) <= tolerance
+            && abs(lhs.size.width - rhs.size.width) <= tolerance
+            && abs(lhs.size.height - rhs.size.height) <= tolerance
     }
 
     private func findBundleId(pid: pid_t) -> String? {
         NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
     }
 
+    private func copyRawAttribute(_ element: AXUIElement, attribute: CFString) -> Any? {
+        var obj: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute, &obj) == .success else { return nil }
+        return obj
+    }
+
     private func copyStringAttribute(_ element: AXUIElement, attribute: CFString) -> String? {
         var obj: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attribute, &obj) == .success else { return nil }
         return obj as? String
+    }
+
+    private func copyBoolAttribute(_ element: AXUIElement, attribute: CFString) -> Bool? {
+        var obj: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute, &obj) == .success,
+              let num = obj as? NSNumber,
+              CFGetTypeID(num) == CFBooleanGetTypeID()
+        else { return nil }
+        return num.boolValue
+    }
+
+    private func copyPointAttribute(_ element: AXUIElement, attribute: CFString) -> CGPoint? {
+        var obj: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute, &obj) == .success,
+              let obj, CFGetTypeID(obj) == AXValueGetTypeID()
+        else { return nil }
+        var pt = CGPoint.zero
+        guard AXValueGetValue(obj as! AXValue, .cgPoint, &pt) else { return nil }
+        return pt
+    }
+
+    private func copySizeAttribute(_ element: AXUIElement, attribute: CFString) -> CGSize? {
+        var obj: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute, &obj) == .success,
+              let obj, CFGetTypeID(obj) == AXValueGetTypeID()
+        else { return nil }
+        var sz = CGSize.zero
+        guard AXValueGetValue(obj as! AXValue, .cgSize, &sz) else { return nil }
+        return sz
+    }
+
+    private func copyElementArrayAttribute(_ element: AXUIElement, attribute: CFString) -> [AXUIElement] {
+        var obj: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute, &obj) == .success,
+              let arr = obj as? [AXUIElement]
+        else { return [] }
+        return arr
     }
 
     private func copyBounds(_ element: AXUIElement) -> Rect? {

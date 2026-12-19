@@ -297,6 +297,14 @@ public final class ScreenRecordingEngine: NSObject, @unchecked Sendable, SCStrea
             await drainSampleQueue()
             writer.cancelWriting()
             cleanupStartupArtifacts()
+            if let scCode = ScreenCaptureErrorClassifier.offSpaceSCErrorCode(from: error) {
+                throw ScreenCaptureErrorClassifier.makeWindowOffSpaceError(
+                    appId: targetSpec.appId,
+                    windowId: targetSpec.windowId,
+                    scErrorCode: scCode,
+                    reason: "sc_stream_error_off_space"
+                )
+            }
             throw ComputerAPIError(
                 httpStatus: 500,
                 code: "capture_failed",
@@ -1024,6 +1032,13 @@ public final class ScreenRecordingEngine: NSObject, @unchecked Sendable, SCStrea
         switch params.scope {
         case .window:
             guard let win = matchedWindow else {
+                if ScreenCaptureEngine.windowExistsInAllSpaces(appId: params.appId, windowId: params.windowId) {
+                    throw ScreenCaptureErrorClassifier.makeWindowOffSpaceError(
+                        appId: params.appId,
+                        windowId: params.windowId,
+                        reason: "window_off_space"
+                    )
+                }
                 let targetDesc = params.appId ?? "any"
                 throw ComputerAPIError(
                     httpStatus: 404,
@@ -1056,6 +1071,13 @@ public final class ScreenRecordingEngine: NSObject, @unchecked Sendable, SCStrea
 
         case .display:
             if params.windowId != nil && matchedWindow == nil {
+                if ScreenCaptureEngine.windowExistsInAllSpaces(appId: params.appId, windowId: params.windowId) {
+                    throw ScreenCaptureErrorClassifier.makeWindowOffSpaceError(
+                        appId: params.appId,
+                        windowId: params.windowId,
+                        reason: "window_off_space"
+                    )
+                }
                 throw ComputerAPIError(
                     httpStatus: 404,
                     code: "target_not_found",
