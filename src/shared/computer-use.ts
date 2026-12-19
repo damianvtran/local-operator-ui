@@ -33,8 +33,13 @@ export const DEFAULT_COMPUTER_SHORTCUT_BY_PLATFORM = {
 	linux: "ctrl+space",
 } as const;
 
+const DEFAULT_COMPUTER_PLATFORM: string =
+	typeof process !== "undefined" && typeof process.platform === "string"
+		? process.platform
+		: "linux";
+
 export function defaultComputerShortcut(
-	platform: NodeJS.Platform | string = process.platform,
+	platform: NodeJS.Platform | string = DEFAULT_COMPUTER_PLATFORM,
 ): string {
 	if (platform === "darwin") {
 		return DEFAULT_COMPUTER_SHORTCUT_BY_PLATFORM.darwin;
@@ -668,7 +673,7 @@ const SINGLE_KEY_RE = /^[a-z0-9]$/;
  */
 export function normalizeShortcutChord(
 	raw: string,
-	platform: NodeJS.Platform | string = process.platform,
+	platform: NodeJS.Platform | string = DEFAULT_COMPUTER_PLATFORM,
 ):
 	| { normalized: string; modifiers: string[]; key: string }
 	| { error: string } {
@@ -741,7 +746,7 @@ export function normalizeShortcutChord(
 
 export function formatComputerShortcutDisplay(
 	chord: string,
-	platform: NodeJS.Platform | string = process.platform,
+	platform: NodeJS.Platform | string = DEFAULT_COMPUTER_PLATFORM,
 ): string {
 	const parsed = normalizeShortcutChord(chord, platform);
 	if ("error" in parsed || !parsed.normalized) return "";
@@ -799,7 +804,7 @@ export function validateComputerShortcut(
 	raw: string,
 	options: ValidateComputerShortcutOptions = {},
 ): ValidateComputerShortcutResult {
-	const platform = options.platform ?? process.platform;
+	const platform = options.platform ?? DEFAULT_COMPUTER_PLATFORM;
 	const parsed = normalizeShortcutChord(raw, platform);
 	if ("error" in parsed) {
 		return {

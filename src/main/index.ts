@@ -4424,6 +4424,9 @@ app
 			onCancelPlayback: () => {
 				qwenVoice.cancelPlayback();
 			},
+			onCompanionVoiceActiveChange: (active) => {
+				qwenVoice.setCompanionMicActive(active);
+			},
 			log: {
 				info: (line) => logger.info(line, LogFileType.BACKEND),
 				warn: (line) => logger.warn(line, LogFileType.BACKEND),

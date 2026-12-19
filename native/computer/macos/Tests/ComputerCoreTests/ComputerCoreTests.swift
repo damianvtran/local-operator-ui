@@ -2998,6 +2998,19 @@ struct ComputerCoreTests {
         #expect(router.permitsHide(c, bindingId: "b"))
         router.abandonPending()
         #expect(router.localCapture == nil)
+
+        // Startup failure cues (`.ended`) can arrive while a routed press is still pending
+        // (before `/voice/stream` opens). `owns(..., allowPending: true)` admits them and
+        // `finish` retires the pending claim cleanly so the Pill displays the ending notice.
+        router.setHostRouting(true)
+        guard case let .requested(pendingId) = router.beginEnable(bindingId: "b-pending") else {
+            Issue.record("Expected pending routed request")
+            return
+        }
+        #expect(router.owns(pendingId, bindingId: "b-pending", allowEnded: true, allowPending: false) == false)
+        #expect(router.owns(pendingId, bindingId: "b-pending", allowEnded: true, allowPending: true) == true)
+        #expect(router.finish(bindingId: "b-pending", capture: pendingId) {})
+        #expect(router.owns(pendingId, bindingId: "b-pending", allowEnded: true, allowPending: true) == true)
     }
 
     @Test("Stage B D2: the stream-mode squelch never interrupts or lights speech; only the verified cue does; Stage A is unchanged")
