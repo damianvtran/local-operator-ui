@@ -48,7 +48,8 @@ const bundle = await build({
 			export { SidebarAppearancePreview } from "./src/renderer/src/features/settings/components/sidebar-appearance-preview";
 			export { ChatSidebarViewMenu } from "./src/renderer/src/features/chat/components/chat-sidebar-view-menu";
 			export { DEFAULT_SIDEBAR_VIEW, parseSidebarView } from "./src/renderer/src/features/chat/chat-sidebar-view";
-			export { DEFAULT_SIDEBAR_APPEARANCE } from "./src/renderer/src/features/chat/sidebar-appearance";
+			export { DEFAULT_SIDEBAR_APPEARANCE, SIDEBAR_ROW_BOX_STYLE, SIDEBAR_ROW_STYLE, sidebarRowDensityClass } from "./src/renderer/src/features/chat/sidebar-appearance";
+			export { SIDEBAR_DEFAULT_WIDTH } from "./src/renderer/src/features/chat/chat-sidebar-layout";
 			export { useUiPreferencesStore } from "./src/renderer/src/shared/store/ui-preferences-store";
 		`,
 		resolveDir: process.cwd(),
@@ -199,7 +200,10 @@ test("Tag is absent, not disabled, without the tag capability, and Time stays se
 		chatSidebarView: { ...lib.DEFAULT_SIDEBAR_VIEW, groupBy: "tag" },
 	});
 	const { container } = await mount(t, settings(false));
-	assert.equal(tab(container, "appearance.sidebar-group-by", "Tag"), undefined);
+	assert.ok(
+		tab(container, "appearance.sidebar-group-by", "Tag") === undefined,
+		"the Tag option is drawn without the tag capability",
+	);
 	assert.deepEqual(selected(container, "appearance.sidebar-group-by"), [
 		"Time section",
 	]);
@@ -243,11 +247,16 @@ test("the preview is ONE DOM node, updated in place, whichever setting changes",
 	assert.equal(rowNodes.length, 4);
 	assert.equal(samples.getAttribute("aria-hidden"), "true");
 	const same = () => {
-		assert.equal(
-			container.querySelector("[data-sidebar-appearance-preview]"),
-			root,
+		// `ok(a === b)`, never `equal(a, b)`: a failed `equal` makes Node print
+		// both DOM nodes, which once ran a forced remount out of memory.
+		assert.ok(
+			container.querySelector("[data-sidebar-appearance-preview]") === root,
+			"the preview root was replaced by a different DOM node",
 		);
-		assert.equal(root.querySelector("[inert]"), samples);
+		assert.ok(
+			root.querySelector("[inert]") === samples,
+			"the inert sample list was replaced by a different DOM node",
+		);
 		// Rows survive too, regrouping included: they are moved, not rebuilt.
 		assert.deepEqual(
 			[...root.querySelectorAll("[data-preview-row]")]
@@ -322,5 +331,80 @@ test("the preview has no tab stop, and nothing but the running mark's own spinne
 	assert.ok(
 		moving.every((name) => name.includes("animate-spin")),
 		JSON.stringify(moving),
+	);
+});
+
+test("the preview is drawn like the sidebar: its rows' classes and height pitch, its width and edge", async (t) => {
+	reset();
+	const { container } = await mount(t, settings(true));
+	const root = container.querySelector("[data-sidebar-appearance-preview]");
+	const sidebar = root.querySelector("[data-preview-sidebar]");
+	const classes = (node) => node.className.split(" ").filter(Boolean);
+	// Rows are drawn from the sidebar's own shared styles and density class, so
+	// their height is the real row's (32px, 28px compact) in both densities.
+	const floors = ["min-h-8", "min-h-7"];
+	for (const density of ["comfortable", "compact"]) {
+		await press(
+			tab(
+				container,
+				"appearance.sidebar-density",
+				density === "compact" ? "Compact" : "Comfortable",
+			),
+		);
+		const extra = lib.sidebarRowDensityClass(density);
+		const wanted = extra === "" ? "min-h-8" : extra;
+		const rows = [...root.querySelectorAll("[data-preview-row]")];
+		assert.equal(rows.length, 4);
+		for (const box of rows) {
+			const button = box.firstElementChild;
+			// The shared styles minus the height floor and the classes `cn` merges.
+			for (const [node, style] of [
+				[box, lib.SIDEBAR_ROW_BOX_STYLE],
+				[button, lib.SIDEBAR_ROW_STYLE],
+			])
+				for (const name of style.split(" ")) {
+					if (floors.includes(name) || name.startsWith("focus-visible:"))
+						continue;
+					assert.ok(
+						classes(node).includes(name),
+						`a preview row lost the sidebar's ${name}: ${node.className}`,
+					);
+				}
+			for (const node of [box, button]) {
+				assert.ok(
+					classes(node).includes(wanted) &&
+						floors
+							.filter((f) => f !== wanted)
+							.every((f) => !classes(node).includes(f)),
+					`${density} preview row needs only ${wanted}: ${node.className}`,
+				);
+			}
+		}
+	}
+	// Row pitch is the row's own height: nothing between rows adds to it.
+	assert.ok(
+		!classes(sidebar).some(
+			(name) => name.startsWith("gap-") || name.startsWith("space-y"),
+		),
+		`the sample list adds spacing between rows: ${sidebar.className}`,
+	);
+	// A real sidebar's width, with its own right edge for the time and status.
+	assert.ok(
+		sidebar.style.width === `${lib.SIDEBAR_DEFAULT_WIDTH}px`,
+		`the sample sidebar is ${sidebar.style.width} wide, not the default sidebar width`,
+	);
+	assert.ok(classes(sidebar).includes("border-e"), "no right edge");
+	// The Agent picture size sample's card: surface, border and padding.
+	for (const name of [
+		"bg-surface",
+		"border",
+		"border-hairline",
+		"rounded-md",
+		"p-3",
+	])
+		assert.ok(classes(root).includes(name), `the card lacks ${name}`);
+	assert.ok(
+		classes(root).includes("w-fit"),
+		"the card stretches under the controls",
 	);
 });

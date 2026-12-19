@@ -20,6 +20,7 @@
  * and the visible caption names the card.
  */
 
+import { SIDEBAR_DEFAULT_WIDTH } from "@features/chat/chat-sidebar-layout";
 import type { SidebarGroupBy } from "@features/chat/chat-sidebar-view";
 import {
 	SessionMarkPlate,
@@ -195,15 +196,23 @@ export const SidebarAppearancePreview: FC<{
 			data-sidebar-appearance-preview=""
 			data-preview-group-by={groupBy}
 			data-preview-density={appearance.density}
-			className="rounded-md border border-hairline"
+			// The card of the Agent picture size sample (`agent-avatar-size-setting`):
+			// the same surface, border and padding. `w-fit max-w-full` keeps it in the
+			// text column and no wider than the sidebar it holds.
+			className="w-fit max-w-full rounded-md border border-hairline bg-surface p-3"
 		>
-			<div className="px-2 pt-1.5 pb-1 text-ink-dim text-meta">
+			<div className="pb-2 text-ink-dim text-meta">
 				{t(`${BASE}.preview_caption`)}
 			</div>
 			<div
 				ref={setInert}
 				aria-hidden="true"
-				className="flex max-w-sm flex-col gap-1 p-2 text-ink"
+				data-preview-sidebar=""
+				// A real sidebar's width and its right edge, so a row's time and status
+				// sit where they do in the app. No gap between rows: the row's own
+				// `min-h-8` / `min-h-7` is the pitch, as in the list.
+				style={{ width: SIDEBAR_DEFAULT_WIDTH }}
+				className="flex max-w-full flex-col border-hairline border-e p-2 text-ink"
 			>
 				{/*
 				 * ONE FLAT LIST of keyed siblings, headings among the rows: a row that
