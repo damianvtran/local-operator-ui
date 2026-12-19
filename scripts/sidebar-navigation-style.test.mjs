@@ -173,9 +173,9 @@ async function loadNavigation() {
 				import { notificationKeys } from "./src/renderer/src/features/notifications/notifications-api";
 				import { DEFAULT_SIDEBAR_LAYOUT } from "./src/renderer/src/shared/components/navigation/sidebar-destinations";
 				import { DEFAULT_SIDEBAR_APPEARANCE } from "./src/renderer/src/features/chat/sidebar-appearance";
-				import { MemoryRouter } from "react-router-dom";
+				import { MemoryRouter, useLocation } from "react-router-dom";
 				import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-				export { SidebarNavigation, ChatLayout, useCanonicalSessionsStore, useUiPreferencesStore, aidaStatusKey, desktopKeys, sidebarLayoutKeys, profileProposalKeys, notificationKeys, DEFAULT_SIDEBAR_LAYOUT, DEFAULT_SIDEBAR_APPEARANCE, MemoryRouter, QueryClient, QueryClientProvider };
+				export { SidebarNavigation, ChatLayout, useCanonicalSessionsStore, useUiPreferencesStore, aidaStatusKey, desktopKeys, sidebarLayoutKeys, profileProposalKeys, notificationKeys, DEFAULT_SIDEBAR_LAYOUT, DEFAULT_SIDEBAR_APPEARANCE, MemoryRouter, useLocation, QueryClient, QueryClientProvider };
 			`,
 			resolveDir: process.cwd(),
 		},
@@ -283,6 +283,13 @@ globalThis.fetch = async (_url, init) => {
 	return reply(404, { detail: "not answered in this test" });
 };
 
+/** The router's own location, for the cases that must see a click navigate. */
+let routerPath = null;
+function RouterPath() {
+	routerPath = nav.useLocation().pathname;
+	return null;
+}
+
 /**
  * Mount the shipped `SidebarNavigation`, hand the live container to `inspect`, and
  * unmount. `extra` seeds the reads a backend would answer: the notifications
@@ -299,6 +306,7 @@ async function withNavigation(
 		proposals = 0,
 		route,
 		features = {},
+		probe = false,
 	},
 	inspect,
 ) {
@@ -373,7 +381,9 @@ async function withNavigation(
 						null,
 						React.createElement(nav.ChatLayout, {
 							sidebar: React.createElement(nav.SidebarNavigation),
-							content: null,
+							/* Opt-in: a probe changes the layout's content slot, which the
+							   golden-compared cases must keep empty. */
+							content: probe ? React.createElement(RouterPath) : null,
 						}),
 					),
 				),
@@ -1039,6 +1049,83 @@ test("the list keeps its drag band, indicator hook and area attribute when icons
 	assert.equal(read.area, true);
 	assert.ok(read.rows > 3);
 	assert.equal(read.iconButtons, 0);
+});
+
+test("no row in the icon row's More popover can be dragged, and a click there still navigates", async () => {
+	const layout = aidaInMoreLayout();
+	/* jsdom has no hit test; the drop reads one while a drag is armed. */
+	document.elementFromPoint = () => null;
+	const read = await withNavigation(
+		{ appearance: ICONS, layout, probe: true },
+		async (container, { act }) => {
+			await click(act, container.querySelector("[data-sidebar-more]"));
+			const area = container.querySelector("[data-sidebar-destinations-area]");
+			const row = (id) =>
+				document.body.querySelector(`[data-sidebar-row="${id}"] button`);
+			/* jsdom has no PointerEvent: a mouse event that carries the id a real
+			   pointer always has (the window-level gesture doors read it). */
+			const fire = (node, type, x, y) =>
+				act(async () => {
+					const event = new window.MouseEvent(type, {
+						bubbles: true,
+						cancelable: true,
+						button: 0,
+						clientX: x,
+						clientY: y,
+					});
+					Object.defineProperty(event, "pointerId", { value: 1 });
+					node.dispatchEvent(event);
+				});
+			const aida = row("aida");
+			const out = { inPopover: aida !== null };
+			await fire(aida, "pointerdown", 0, 0);
+			await fire(aida, "pointermove", 20, 0);
+			out.draggingMid = area.hasAttribute("data-sidebar-dragging");
+			await fire(aida, "pointerup", 20, 0);
+			await act(async () => {});
+			out.draggingAfter = area.hasAttribute("data-sidebar-dragging");
+			out.written = storedLayout;
+			// A plain press and release on another popover row is still a navigation.
+			const schedules = row("schedules");
+			await fire(schedules, "pointerdown", 0, 0);
+			await fire(schedules, "pointerup", 0, 0);
+			await click(act, schedules);
+			out.path = routerPath;
+			return out;
+		},
+	);
+	Reflect.deleteProperty(document, "elementFromPoint");
+	assert.equal(read.inPopover, true, "Aida's row is drawn in the popover");
+	assert.equal(read.draggingMid, false, "a 20px move arms no drag");
+	assert.equal(read.draggingAfter, false);
+	assert.deepEqual(read.written, layout, "no drop wrote a new layout");
+	assert.equal(read.path, "/schedules", "the click navigates");
+});
+
+test("the More icon is the current page when the page lives inside More (icons only)", async () => {
+	const more = (appearance) =>
+		withNavigation(
+			{ appearance, route: "/schedules", layout: aidaInMoreLayout() },
+			(container) => {
+				const button = container.querySelector("[data-sidebar-more]");
+				return {
+					current: button.getAttribute("aria-current"),
+					folded: container.querySelector(
+						'[data-sidebar-destinations] [data-tour-tag="nav-item-schedules"]',
+					),
+				};
+			},
+		);
+	const inMore = await more(ICONS);
+	assert.equal(inMore.current, "page");
+	const elsewhere = await withNavigation(
+		{ appearance: ICONS, route: "/agents", layout: aidaInMoreLayout() },
+		(container) =>
+			container
+				.querySelector("[data-sidebar-more]")
+				.getAttribute("aria-current"),
+	);
+	assert.equal(elsewhere, null, "no aria-current when the page is visible");
 });
 
 after(() => {
