@@ -183,23 +183,29 @@ public final class AccessibilityEngine: @unchecked Sendable {
         }
 
         let runningApps = NSWorkspace.shared.runningApplications
-            .filter { $0.activationPolicy == .regular }
             .compactMap { app -> AppInfo? in
-                guard let bundleId = app.bundleIdentifier, !bundleId.isEmpty else { return nil }
-                // Omit hard-denied OS security/self surfaces from automation discovery where appropriate,
-                // or still omit companion's own helper.
-                if bundleId == ComputerProtocol.bundleID || bundleId == "com.local-operator.computer.hotkey-helper" {
+                let pid = app.processIdentifier
+                let appWindows = windowsByPID[pid] ?? []
+                guard WindowPIDResolver.shouldListApp(
+                    bundleId: app.bundleIdentifier,
+                    isRegularActivationPolicy: app.activationPolicy == .regular,
+                    hasVisibleWindows: !appWindows.isEmpty,
+                    isTerminated: app.isTerminated
+                ), let bundleId = app.bundleIdentifier else {
                     return nil
                 }
                 return AppInfo(
                     appId: bundleId,
                     name: app.localizedName ?? bundleId,
-                    pid: app.processIdentifier,
-                    frontmost: app.processIdentifier == frontPID,
-                    windows: windowsByPID[app.processIdentifier] ?? []
+                    pid: pid,
+                    frontmost: pid == frontPID,
+                    windows: appWindows
                 )
             }
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            .sorted {
+                let cmp = $0.name.localizedCaseInsensitiveCompare($1.name)
+                return cmp == .orderedSame ? $0.pid < $1.pid : cmp == .orderedAscending
+            }
 
         return AppsResult(apps: runningApps, focusedWindowId: focusedWindowId)
     }
@@ -208,13 +214,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
         if case let .deny(code, msg) = policy.evaluateInput(target: target, isSecureEventInputEnabled: false) {
             throw ComputerAPIError(httpStatus: 403, code: code, message: msg)
         }
-        guard let app = findRunningApp(bundleId: target.appId) else {
-            throw ComputerAPIError(
-                httpStatus: 404,
-                code: "app_not_running",
-                message: "Application '\(target.appId)' is not currently running."
-            )
-        }
+        let app = try resolveRunningApp(target: target)
         if app.isHidden {
             app.unhide()
         }
@@ -239,6 +239,12 @@ public final class AccessibilityEngine: @unchecked Sendable {
     public func launchApp(target: Target) async throws -> AppsResult {
         if case let .deny(code, msg) = policy.evaluateInput(target: target, isSecureEventInputEnabled: false) {
             throw ComputerAPIError(httpStatus: 403, code: code, message: msg)
+        }
+        if let winId = target.windowId, !winId.isEmpty {
+            let existing = try resolveRunningApp(target: target)
+            existing.unhide()
+            existing.activate(options: [.activateAllWindows])
+            return listApps()
         }
         if let existing = findRunningApp(bundleId: target.appId) {
             existing.unhide()
@@ -306,13 +312,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 ]
             )
         }
-        guard let runningApp = findRunningApp(bundleId: target.appId) else {
-            throw ComputerAPIError(
-                httpStatus: 404,
-                code: "app_not_running",
-                message: "Application '\(target.appId)' is not currently running."
-            )
-        }
+        let runningApp = try resolveRunningApp(target: target)
 
         let pid = runningApp.processIdentifier
         let axApp = AXUIElementCreateApplication(pid)
@@ -571,7 +571,8 @@ public final class AccessibilityEngine: @unchecked Sendable {
         if isFocusedElementSecureField() {
             return true
         }
-        guard AXIsProcessTrusted(), let target, let app = findRunningApp(bundleId: target.appId) else {
+        guard AXIsProcessTrusted(), let target,
+              let app = findRunningApp(bundleId: target.appId, windowId: target.windowId) else {
             return false
         }
         let axApp = AXUIElementCreateApplication(app.processIdentifier)
@@ -592,14 +593,19 @@ public final class AccessibilityEngine: @unchecked Sendable {
         CursorCaretGeometry.resolveInsertionPoint(caretBounds: caretBounds, elementBounds: elementBounds)
     }
 
-    /// Resolves the PID of a running application matching `bundleId`, if any.
-    public func runningAppPID(bundleId: String) -> pid_t? {
-        findRunningApp(bundleId: bundleId)?.processIdentifier
+    /// Resolves the PID of a running application matching `bundleId` (and optional `windowId`), if any.
+    public func runningAppPID(bundleId: String, windowId: String? = nil) -> pid_t? {
+        findRunningApp(bundleId: bundleId, windowId: windowId)?.processIdentifier
+    }
+
+    /// Resolves the PID of a running application for `target`, honoring `target.windowId` when set.
+    public func runningAppPID(target: Target) -> pid_t? {
+        runningAppPID(bundleId: target.appId, windowId: target.windowId)
     }
 
     /// Query only the target PID. A system-wide focused element may belong to the operator.
     func focusedCursorAnchor(target: Target, scope: CursorScope = .app) -> CursorAnchor? {
-        guard let app = findRunningApp(bundleId: target.appId), app.isActive else { return nil }
+        guard let app = findRunningApp(bundleId: target.appId, windowId: target.windowId), app.isActive else { return nil }
         let axApp = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(axApp, 0.2)
         var focusedRef: CFTypeRef?
@@ -712,7 +718,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
     /// occluders. Only the click-through agent panel is transparent to this test.
     func cursorAnchor(target: Target, point: CGPoint? = nil, windowBounds: CGRect? = nil,
                       scope: CursorScope = .app) -> CursorAnchor? {
-        guard let app = findRunningApp(bundleId: target.appId), !app.isHidden,
+        guard let app = findRunningApp(bundleId: target.appId, windowId: target.windowId), !app.isHidden,
               let windows = Self.cursorWindows() else { return nil }
         let pid = app.processIdentifier
         if let windowBounds, CursorWindow.matchingAXWindow(pid: pid, id: target.windowId, bounds: windowBounds,
@@ -765,14 +771,14 @@ public final class AccessibilityEngine: @unchecked Sendable {
     }
 
     func appScopedIntent(target: Target, label: String) -> String {
-        guard let raw = findRunningApp(bundleId: target.appId)?.localizedName,
+        guard let raw = findRunningApp(bundleId: target.appId, windowId: target.windowId)?.localizedName,
               let name = CursorFeedback.publicLabel(raw), name != target.appId else { return label }
         return AgentCursorView.appScopedIntent(name: name, intent: label)
     }
 
     /// Locates window metadata (title & bounds) from `CGWindowListCopyWindowInfo` (no AX or Screen Recording needed).
     public func findWindowMetadata(target: Target) -> (windowId: String, title: String, bounds: Rect?)? {
-        guard let app = findRunningApp(bundleId: target.appId) else { return nil }
+        guard let app = findRunningApp(bundleId: target.appId, windowId: target.windowId) else { return nil }
         let pid = app.processIdentifier
         let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
         for dict in list {
@@ -992,8 +998,80 @@ public final class AccessibilityEngine: @unchecked Sendable {
         // stays useful, only on explicit window teardown or target invalidation.
     }
 
-    private func findRunningApp(bundleId: String) -> NSRunningApplication? {
-        NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == bundleId }
+    /// Resolves the `NSRunningApplication` for `target`, distinguishing an unresolvable
+    /// explicit `windowId` (`window_not_found`) from a bundle that is not running at all.
+    private func resolveRunningApp(target: Target) throws -> NSRunningApplication {
+        if let app = findRunningApp(bundleId: target.appId, windowId: target.windowId) {
+            return app
+        }
+        if let winId = target.windowId, !winId.isEmpty, hasRunningApp(bundleId: target.appId) {
+            throw ComputerAPIError(
+                httpStatus: 404,
+                code: "window_not_found",
+                message: "Window '\(winId)' not found in '\(target.appId)'."
+            )
+        }
+        throw ComputerAPIError(
+            httpStatus: 404,
+            code: "app_not_running",
+            message: "Application '\(target.appId)' is not currently running."
+        )
+    }
+
+    private func hasRunningApp(bundleId: String) -> Bool {
+        NSWorkspace.shared.runningApplications.contains { !$0.isTerminated && $0.bundleIdentifier == bundleId }
+    }
+
+    private func findRunningApp(bundleId: String, windowId: String? = nil) -> NSRunningApplication? {
+        let running = NSWorkspace.shared.runningApplications
+        let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let candidates: [(pid: pid_t, bundleId: String, isActive: Bool)] = running.compactMap { app in
+            guard !app.isTerminated, let bid = app.bundleIdentifier, !bid.isEmpty else { return nil }
+            return (
+                pid: app.processIdentifier,
+                bundleId: bid,
+                isActive: app.isActive || (frontPID != nil && app.processIdentifier == frontPID)
+            )
+        }
+        // Only query WindowServer when an explicit window_id must be disambiguated/verified.
+        // `.optionAll` covers hidden, minimized, and off-Space windows as well as on-screen ones.
+        let windowOwners: [String: pid_t]
+        if let windowId, !windowId.isEmpty {
+            windowOwners = Self.windowOwnerPIDMap()
+        } else {
+            windowOwners = [:]
+        }
+        guard let pid = WindowPIDResolver.resolveTargetPID(
+            bundleId: bundleId,
+            windowId: windowId,
+            runningCandidates: candidates,
+            windowOwners: windowOwners
+        ) else {
+            return nil
+        }
+        return running.first { !$0.isTerminated && $0.processIdentifier == pid && $0.bundleIdentifier == bundleId }
+    }
+
+    /// Maps Layer 0..3 `CGWindowID` strings to their owning PID across all Spaces and states.
+    private static func windowOwnerPIDMap() -> [String: pid_t] {
+        guard let list = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] else {
+            return [:]
+        }
+        var owners: [String: pid_t] = [:]
+        owners.reserveCapacity(list.count)
+        for dict in list {
+            guard let pidNum = dict[kCGWindowOwnerPID as String] as? NSNumber,
+                  let winNum = dict[kCGWindowNumber as String] as? NSNumber
+            else { continue }
+            let winNumber = winNum.uint32Value
+            guard winNumber != kCGNullWindowID else { continue }
+            let layer = (dict[kCGWindowLayer as String] as? NSNumber)?.intValue ?? -1
+            guard (0...3).contains(layer) else { continue }
+            let pid = pid_t(pidNum.int32Value)
+            guard pid > 0 else { continue }
+            owners[String(winNumber)] = pid
+        }
+        return owners
     }
 
     private func focusedOrMainAXWindow(axApp: AXUIElement) -> AXUIElement? {
