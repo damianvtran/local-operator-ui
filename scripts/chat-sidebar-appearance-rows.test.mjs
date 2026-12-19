@@ -589,6 +589,7 @@ const DEFAULTS = {
 	foldHeadings: false,
 	navStyle: "list",
 	badgeStyle: "count",
+	pinnedChats: "today",
 };
 const MODES = ["section", "tag", "agent", "flat"].flatMap((groupBy) =>
 	["active-first", "recent"].map((orderBy) => ({ groupBy, orderBy })),
@@ -622,6 +623,7 @@ test("a store holding something unusable draws Today's sidebar too", async () =>
 			foldHeadings: null,
 			navStyle: "grid",
 			badgeStyle: 7,
+			pinnedChats: "grid",
 		},
 	});
 	assert.equal(html, golden["section|active-first"]);
