@@ -278,7 +278,7 @@ public final class InputEngine: @unchecked Sendable {
 
         let metadata = axEngine.findWindowMetadata(target: target)
         if lease.mode == .background {
-            try lease.validateBackgroundOwner(pid: axEngine.runningAppPID(bundleId: target.appId), window: metadata?.windowId)
+            try lease.validateBackgroundOwner(pid: axEngine.runningAppPID(target: target), window: metadata?.windowId)
         } else if target.windowId != nil && metadata?.windowId != target.windowId {
             throw ComputerAPIError(httpStatus: 409, code: "stale_observation", message: "Leased window is unavailable.")
         }

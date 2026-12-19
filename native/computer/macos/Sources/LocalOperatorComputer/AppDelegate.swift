@@ -1510,7 +1510,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     ) async {
         let active = leaseManager.currentLease()
         guard !options.isHeadless, !Task.isCancelled, ticket.permits(active: active),
-              axEngine.runningAppPID(bundleId: target.appId) != nil else { return }
+              axEngine.runningAppPID(target: target) != nil else { return }
         let scope = active?.cursorScope ?? context.presentationScope
         await ensureAppKitBooted()
         let label = context.cursorIntent ?? L10n.t("cursor.observe")
@@ -1524,7 +1524,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                       ticket.isCurrent(epoch: self.stateLock.withLock { self.cursorEpoch },
                                        generation: self.cursorOverlay.stateGeneration),
                       ticket.permits(active: self.leaseManager.currentLease()),
-                      self.axEngine.runningAppPID(bundleId: target.appId) != nil else { return }
+                      self.axEngine.runningAppPID(target: target) != nil else { return }
                 let anchor = self.axEngine.cursorAnchor(target: target, windowBounds: bounds?.cgRect, scope: scope)
                 let text = anchor == nil && scope == .desktop ? self.axEngine.appScopedIntent(target: target, label: label) : label
                 self.cursorOverlay.showReading(at: anchor?.point, label: text, ticket: ticket,
@@ -1546,7 +1546,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                                        message: "Observation must stay within the leased target.")
             }
             if lease.mode == .background {
-                try lease.validateBackgroundOwner(pid: axEngine.runningAppPID(bundleId: params.target.appId),
+                try lease.validateBackgroundOwner(pid: axEngine.runningAppPID(target: params.target),
                                                   window: axEngine.findWindowMetadata(target: params.target)?.windowId)
             }
         }
@@ -1795,9 +1795,9 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             if mode == .background {
                 // No probing by activation, and no implicit "frontmost" fallback.
                 guard let id = target.windowId, !id.isEmpty else { throw LeaseError.missingTarget }
-                guard let pid = axEngine.runningAppPID(bundleId: target.appId), pid > 0,
+                guard let pid = axEngine.runningAppPID(target: target), pid > 0,
                       let window = axEngine.findWindowMetadata(target: target), window.windowId == id,
-                      axEngine.runningAppPID(bundleId: target.appId) == pid else {
+                      axEngine.runningAppPID(target: target) == pid else {
                     throw ComputerAPIError(httpStatus: 409, code: "stale_observation",
                                            message: "A running application and exact window are required for background control.")
                 }
@@ -1876,7 +1876,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         case .renew:
             let active = try leaseManager.validateRequest(context, params: params)
             if active.mode == .background {
-                try active.validateBackgroundOwner(pid: axEngine.runningAppPID(bundleId: active.target.appId),
+                try active.validateBackgroundOwner(pid: axEngine.runningAppPID(target: active.target),
                                                    window: axEngine.findWindowMetadata(target: active.target)?.windowId)
             }
             let lease = try leaseManager.renew(
