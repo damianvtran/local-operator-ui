@@ -74,5 +74,11 @@
 	"ui.teamBridge.vault.picker.open_console": "Radient Console میں Vault کھولیں",
 	"ui.teamBridge.vault.staged.list_label": "منسلک Vault آئٹمز",
 	"ui.teamBridge.vault.staged.remove": "Vault آئٹم ہٹائیں",
-	"ui.teamBridge.vault.staged.no_schedule": "Vault آئٹمز والے پیغامات ابھی شیڈول نہیں کیے جا سکتے۔"
+	"ui.teamBridge.vault.staged.no_schedule": "Vault آئٹمز والے پیغامات ابھی شیڈول نہیں کیے جا سکتے۔",
+	"ui.teamBridge.vault.transfer.sent": "سند بھیج دی گئی",
+	"ui.teamBridge.vault.transfer.received": "سند موصول ہوئی",
+	"ui.teamBridge.vault.transfer.shared": "سند شیئر کی گئی",
+	"ui.teamBridge.vault.transfer.from": "{sender} کی طرف سے",
+	"ui.teamBridge.vault.transfer.to": "{recipient} کے لیے",
+	"ui.teamBridge.vault.transfer.delivered": "بحفاظت پہنچا دی گئی — مواد کبھی نہیں دکھایا جاتا"
 }

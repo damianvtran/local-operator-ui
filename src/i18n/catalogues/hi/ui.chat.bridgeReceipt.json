@@ -17,5 +17,7 @@
 	"ui.chat.bridgeReceipt.show_more": "ज़्यादा दिखाएँ",
 	"ui.chat.bridgeReceipt.show_less": "कम दिखाएँ",
 	"ui.chat.bridgeReceipt.more": "{count, plural, one {{count, number} और संदेश} other {{count, number} और संदेश}}",
-	"ui.chat.bridgeReceipt.thread_reply": "थ्रेड में जवाब"
+	"ui.chat.bridgeReceipt.thread_reply": "थ्रेड में जवाब",
+	"ui.chat.bridgeReceipt.transfer_saved": "{sender} से क्रेडेंशियल प्राप्त हुआ · सुरक्षित रूप से सहेजा गया",
+	"ui.chat.bridgeReceipt.transfer_received": "{sender} से क्रेडेंशियल प्राप्त हुआ"
 }

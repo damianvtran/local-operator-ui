@@ -74,5 +74,11 @@
 	"ui.teamBridge.vault.picker.open_console": "在Radient Console中打开Vault",
 	"ui.teamBridge.vault.staged.list_label": "已附加的Vault条目",
 	"ui.teamBridge.vault.staged.remove": "移除Vault条目",
-	"ui.teamBridge.vault.staged.no_schedule": "包含Vault条目的消息暂不支持定时发送。"
+	"ui.teamBridge.vault.staged.no_schedule": "包含Vault条目的消息暂不支持定时发送。",
+	"ui.teamBridge.vault.transfer.sent": "凭据已发送",
+	"ui.teamBridge.vault.transfer.received": "凭据已接收",
+	"ui.teamBridge.vault.transfer.shared": "凭据已共享",
+	"ui.teamBridge.vault.transfer.from": "来自{sender}",
+	"ui.teamBridge.vault.transfer.to": "发给{recipient}",
+	"ui.teamBridge.vault.transfer.delivered": "已安全送达——内容不会显示"
 }

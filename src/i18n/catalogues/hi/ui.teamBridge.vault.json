@@ -74,5 +74,11 @@
 	"ui.teamBridge.vault.picker.open_console": "Radient Console में Vault खोलें",
 	"ui.teamBridge.vault.staged.list_label": "संलग्न Vault आइटम",
 	"ui.teamBridge.vault.staged.remove": "Vault आइटम हटाएँ",
-	"ui.teamBridge.vault.staged.no_schedule": "Vault आइटम वाले संदेश अभी शेड्यूल नहीं किए जा सकते।"
+	"ui.teamBridge.vault.staged.no_schedule": "Vault आइटम वाले संदेश अभी शेड्यूल नहीं किए जा सकते।",
+	"ui.teamBridge.vault.transfer.sent": "क्रेडेंशियल भेजा गया",
+	"ui.teamBridge.vault.transfer.received": "क्रेडेंशियल प्राप्त हुआ",
+	"ui.teamBridge.vault.transfer.shared": "क्रेडेंशियल साझा किया गया",
+	"ui.teamBridge.vault.transfer.from": "{sender} की ओर से",
+	"ui.teamBridge.vault.transfer.to": "{recipient} के लिए",
+	"ui.teamBridge.vault.transfer.delivered": "सुरक्षित रूप से पहुँचा दिया गया — सामग्री कभी नहीं दिखाई जाती"
 }

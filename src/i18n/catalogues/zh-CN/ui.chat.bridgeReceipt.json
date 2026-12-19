@@ -17,5 +17,7 @@
 	"ui.chat.bridgeReceipt.show_more": "展开",
 	"ui.chat.bridgeReceipt.show_less": "收起",
 	"ui.chat.bridgeReceipt.more": "{count, plural, other {另有{count, number}条消息}}",
-	"ui.chat.bridgeReceipt.thread_reply": "讨论串回复"
+	"ui.chat.bridgeReceipt.thread_reply": "讨论串回复",
+	"ui.chat.bridgeReceipt.transfer_saved": "已收到来自{sender}的凭据 · 已安全存储",
+	"ui.chat.bridgeReceipt.transfer_received": "已收到来自{sender}的凭据"
 }
