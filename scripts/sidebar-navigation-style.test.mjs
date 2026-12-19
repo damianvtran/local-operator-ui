@@ -260,6 +260,29 @@ const aidaInMoreLayout = () => ({
 	more: ["aida", ...nav.DEFAULT_SIDEBAR_LAYOUT.more],
 });
 
+/*
+ * THE BACKEND THIS FILE ANSWERS WITH: the layout read and write, and a plain 404
+ * (no retry) for anything else. A reorder writes the layout and re-reads it; with
+ * no answer at all that pair retries on timers that outlive the file.
+ */
+let storedLayout = null;
+globalThis.fetch = async (_url, init) => {
+	const request = JSON.parse(init?.body ?? "{}");
+	/* The dev transport's wire: HTTP 200 carrying the desktop response itself. */
+	const reply = (status, body) =>
+		new Response(JSON.stringify({ status, body }), {
+			status: 200,
+			headers: { "Content-Type": "application/json" },
+		});
+	if (request.op === "sidebar_layout.set") {
+		storedLayout = request.layout;
+		return reply(200, { result: { layout: request.layout } });
+	}
+	if (request.op === "sidebar_layout.get")
+		return reply(200, { result: { layout: storedLayout } });
+	return reply(404, { detail: "not answered in this test" });
+};
+
 /**
  * Mount the shipped `SidebarNavigation`, hand the live container to `inspect`, and
  * unmount. `extra` seeds the reads a backend would answer: the notifications
@@ -274,7 +297,8 @@ async function withNavigation(
 		aida = true,
 		notifications,
 		proposals = 0,
-		route = "/",
+		route,
+		features = {},
 	},
 	inspect,
 ) {
@@ -285,7 +309,12 @@ async function withNavigation(
 		...(appearance === undefined ? {} : { sidebarAppearance: appearance }),
 	});
 	const client = new nav.QueryClient({
-		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+		/* Mutations keep a 5-minute collection timer by default, which holds this
+		   process open after the last case (the layout write is one). */
+		defaultOptions: {
+			queries: { retry: false, gcTime: 0 },
+			mutations: { gcTime: 0 },
+		},
 	});
 	client.setQueryData(nav.desktopKeys.capabilities, {
 		desktop_available: true,
@@ -294,8 +323,10 @@ async function withNavigation(
 			...(layout ? { sidebar_layout: 1 } : {}),
 			...(notifications ? { notifications: 1 } : {}),
 			...(proposals ? { profile_proposals: 1 } : {}),
+			...features,
 		},
 	});
+	storedLayout = layout ?? null;
 	if (layout) client.setQueryData(nav.sidebarLayoutKeys.layout, layout);
 	if (notifications) {
 		client.setQueryData(nav.notificationKeys.count, {
@@ -328,6 +359,9 @@ async function withNavigation(
 	const container = document.createElement("div");
 	document.body.append(container);
 	const root = createRoot(container);
+	/* The view is read from the window's own location, not from the router. */
+	const startPath = window.location.pathname;
+	if (route) window.history.pushState({}, "", route);
 	try {
 		await act(async () => {
 			root.render(
@@ -336,7 +370,7 @@ async function withNavigation(
 					{ client },
 					React.createElement(
 						nav.MemoryRouter,
-						{ initialEntries: [route] },
+						null,
 						React.createElement(nav.ChatLayout, {
 							sidebar: React.createElement(nav.SidebarNavigation),
 							content: null,
@@ -351,6 +385,7 @@ async function withNavigation(
 		await act(async () => root.unmount());
 		client.clear();
 		container.remove();
+		window.history.pushState({}, "", startPath);
 	}
 }
 const htmlOf = (options) =>
@@ -668,6 +703,342 @@ test("every attention row states its classification beside its count", () => {
 		"utf8",
 	);
 	assert.match(bridge, /needsYou: waiting > 0 \|\| invitations > 0,/);
+});
+
+/* ------------------------------------------------------ navigation style */
+
+const ICONS = withDefaults({ navStyle: "icons" });
+/** The destinations a connected backend would add to the default five. */
+const FEATURES = { notifications: 1, library: 1, projects: 1 };
+/** A stored order that is NOT the default: Library first, Browser folded. */
+const CUSTOM_LAYOUT = () => ({
+	visible: ["library", "aida", "notifications", "agents", "projects"],
+	more: ["browser", "schedules", "team-bridge", "agent-hub", "mesh", "plugins"],
+});
+const ids = (scope) =>
+	[...scope.querySelectorAll("[data-sidebar-row]")].map(
+		(row) => row.dataset.sidebarRow,
+	);
+const click = (act, node) => act(async () => node.click());
+const contextMenu = (act, node) =>
+	act(async () => {
+		node.dispatchEvent(
+			new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+		);
+	});
+
+test("Alt+Right moves an icon one place later, Alt+Left earlier, and the line follows", async () => {
+	const read = await withNavigation(
+		{ appearance: ICONS, layout: CUSTOM_LAYOUT(), features: FEATURES },
+		async (container, { act }) => {
+			const line = container.querySelector("[data-sidebar-destinations]");
+			const before = ids(line);
+			const button = line.querySelector('[data-tour-tag="nav-item-library"]');
+			await act(async () =>
+				button.dispatchEvent(
+					new window.KeyboardEvent("keydown", {
+						key: "ArrowRight",
+						altKey: true,
+						bubbles: true,
+						cancelable: true,
+					}),
+				),
+			);
+			await act(async () => {});
+			return { before, after: ids(line) };
+		},
+	);
+	assert.deepEqual(read.before.slice(0, 3), [
+		"library",
+		"aida",
+		"notifications",
+	]);
+	assert.deepEqual(read.after.slice(0, 3), [
+		"aida",
+		"library",
+		"notifications",
+	]);
+});
+
+test("icons draw ONE line of icon buttons in the list's order, with the same visible/More split", async () => {
+	for (const layout of [undefined, CUSTOM_LAYOUT()]) {
+		const list = await withNavigation(
+			{
+				appearance: withDefaults(),
+				layout,
+				moreOpen: true,
+				notifications: { unread_count: 1 },
+				features: FEATURES,
+			},
+			(container) => ({
+				visible: [...container.querySelectorAll("[data-sidebar-row]")]
+					.filter((row) => row.dataset.sidebarRegion === "visible")
+					.map((row) => row.dataset.sidebarRow),
+				more: [...container.querySelectorAll("[data-sidebar-row]")]
+					.filter((row) => row.dataset.sidebarRegion === "more")
+					.map((row) => row.dataset.sidebarRow),
+			}),
+		);
+		const icons = await withNavigation(
+			{
+				appearance: ICONS,
+				layout,
+				notifications: { unread_count: 1 },
+				features: FEATURES,
+			},
+			async (container, { act }) => {
+				const line = container.querySelector("[data-sidebar-destinations]");
+				const visible = ids(line);
+				const moreButton = line.querySelector("[data-sidebar-more]");
+				await click(act, moreButton);
+				const more = ids(document.querySelector("#sidebar-more-destinations"));
+				const expanded = moreButton.getAttribute("aria-expanded");
+				return {
+					visible,
+					wraps: line.className.includes("flex-wrap"),
+					oneLine: line.className.includes("flex-row"),
+					labelsInLine: line.querySelectorAll(".truncate").length,
+					more,
+					expanded,
+				};
+			},
+		);
+		assert.deepEqual(icons.visible, list.visible);
+		assert.deepEqual(icons.more, list.more);
+		assert.ok(
+			icons.oneLine && icons.wraps,
+			"one flex line that only then wraps",
+		);
+		assert.equal(icons.labelsInLine, 0, "no text labels in the icon line");
+		assert.equal(icons.expanded, "true");
+	}
+});
+
+test("each icon is a button with the destination's own name, the tour handle and aria-current", async () => {
+	const read = await withNavigation(
+		{
+			appearance: ICONS,
+			route: "/agents",
+			notifications: { unread_count: 2 },
+			features: FEATURES,
+		},
+		(container) => {
+			const line = container.querySelector("[data-sidebar-destinations]");
+			return [...line.querySelectorAll("[data-sidebar-row]")].map((row) => {
+				const button = row.querySelector("button[data-tour-tag]");
+				return {
+					id: row.dataset.sidebarRow,
+					tag: button.getAttribute("data-tour-tag"),
+					name: button.getAttribute("aria-label"),
+					current: button.getAttribute("aria-current"),
+					type: button.tagName,
+				};
+			});
+		},
+	);
+	assert.ok(read.length >= 5);
+	for (const icon of read) {
+		assert.equal(icon.type, "BUTTON");
+		assert.match(icon.tag, /^nav-item-/, icon.id);
+		assert.ok(icon.name, `${icon.id} has an aria-label`);
+	}
+	assert.deepEqual(
+		read.filter((icon) => icon.current === "page").map((icon) => icon.id),
+		["agents"],
+	);
+	// The names are the list's own labels (the list shows them as text).
+	const listLabels = await withNavigation(
+		{ appearance: withDefaults(), features: FEATURES },
+		(container) =>
+			Object.fromEntries(
+				[...container.querySelectorAll("[data-sidebar-row]")].map((row) => [
+					row.dataset.sidebarRow,
+					row.querySelector("button[data-tour-tag] .truncate")?.textContent,
+				]),
+			),
+	);
+	for (const icon of read) {
+		// A row with a count names it after the label ("Aida, 1 missed message").
+		assert.ok(
+			icon.name.startsWith(listLabels[icon.id]),
+			`${icon.id}: ${icon.name} vs ${listLabels[icon.id]}`,
+		);
+	}
+});
+
+test("the tooltip carries the destination's name (hover/focus)", async () => {
+	const tip = await withNavigation(
+		{ appearance: ICONS },
+		async (container, { act }) => {
+			const button = container.querySelector(
+				'[data-sidebar-destinations] [data-tour-tag="nav-item-aida"]',
+			);
+			await act(async () => button.focus());
+			await act(async () => {});
+			return document.querySelector('[role="tooltip"]')?.textContent ?? null;
+		},
+	);
+	assert.ok(tip?.includes("Aida"), `tooltip said ${JSON.stringify(tip)}`);
+});
+
+test("the attention badge sits on the icon in every style, with its tour handle", async () => {
+	for (const [badgeStyle, mark] of [
+		["count", "count:1"],
+		["dot", "dot"],
+		["off", "dot"],
+	]) {
+		const read = await withNavigation(
+			{ appearance: withDefaults({ navStyle: "icons", badgeStyle }) },
+			(container) => {
+				const button = container.querySelector(
+					'[data-sidebar-destinations] [data-tour-tag="nav-item-aida"]',
+				);
+				return {
+					mark: markOf(button),
+					tagged:
+						button.querySelector('[data-tour-tag="nav-aida-badge"]') !== null,
+					name: button.getAttribute("aria-label"),
+				};
+			},
+		);
+		assert.equal(read.mark, mark, badgeStyle);
+		assert.ok(read.tagged, "nav-aida-badge survives on the icon");
+		assert.match(read.name, /1/, "the name states the count");
+	}
+	// And `off` still hides what only informs.
+	const informs = await withNavigation(
+		{
+			appearance: withDefaults({ navStyle: "icons", badgeStyle: "off" }),
+			aida: false,
+			notifications: { unread_count: 3 },
+		},
+		(container) => rowsOf(container).notifications.mark,
+	);
+	assert.equal(informs, null);
+});
+
+test("the More icon counts what is folded away, and its popover shows the hidden rows", async () => {
+	const read = await withNavigation(
+		{ appearance: ICONS, layout: aidaInMoreLayout() },
+		async (container, { act }) => {
+			const more = container.querySelector("[data-sidebar-more]");
+			const closed = {
+				mark: markOf(more),
+				name: more.getAttribute("aria-label"),
+				expanded: more.getAttribute("aria-expanded"),
+			};
+			await click(act, more);
+			const open = {
+				expanded: more.getAttribute("aria-expanded"),
+				mark: markOf(more),
+				aida: document.body.querySelector(
+					'[data-sidebar-row="aida"] [data-tour-tag="nav-aida-badge"]',
+				)
+					? "has its own badge"
+					: null,
+			};
+			await click(act, more);
+			return { closed, open, reclosed: more.getAttribute("aria-expanded") };
+		},
+	);
+	assert.equal(read.closed.mark, "count:1");
+	assert.match(read.closed.name, /1/);
+	assert.equal(read.closed.expanded, "false");
+	assert.equal(read.open.expanded, "true");
+	assert.equal(read.open.mark, null, "the aggregate is for a closed fold");
+	assert.equal(read.open.aida, "has its own badge");
+	assert.equal(read.reclosed, "false");
+});
+
+test("the row menu is reachable from each icon (right-click and the menu keys), Reset included", async () => {
+	const read = await withNavigation(
+		{ appearance: ICONS, layout: CUSTOM_LAYOUT(), features: FEATURES },
+		async (container, { act }) => {
+			const out = {};
+			const line = container.querySelector("[data-sidebar-destinations]");
+			const row = line.querySelector('[data-sidebar-row="aida"]');
+			await contextMenu(act, row);
+			out.items = [...document.querySelectorAll('[role="menuitem"]')].map(
+				(item) => item.textContent,
+			);
+			await act(async () =>
+				document.dispatchEvent(
+					new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+				),
+			);
+			const button = line.querySelector('[data-tour-tag="nav-item-library"]');
+			await act(async () =>
+				button.dispatchEvent(
+					new window.KeyboardEvent("keydown", {
+						key: "F10",
+						shiftKey: true,
+						bubbles: true,
+						cancelable: true,
+					}),
+				),
+			);
+			out.byKey = document.querySelectorAll('[role="menuitem"]').length;
+			return out;
+		},
+	);
+	for (const label of ["Move up", "Move down", "Move to More", "Reset"]) {
+		assert.ok(
+			read.items.some((item) => item.includes(label)),
+			`${label} in ${JSON.stringify(read.items)}`,
+		);
+	}
+	assert.ok(read.byKey > 0, "Shift+F10 opens the same menu");
+});
+
+test("there is no drag in the icon row: a pointer drag arms nothing", async () => {
+	const read = await withNavigation(
+		{ appearance: ICONS, layout: CUSTOM_LAYOUT(), features: FEATURES },
+		async (container, { act }) => {
+			const button = container.querySelector(
+				'[data-sidebar-destinations] [data-tour-tag="nav-item-aida"]',
+			);
+			const fire = (type, x, y) =>
+				act(async () =>
+					button.dispatchEvent(
+						new window.MouseEvent(type, {
+							bubbles: true,
+							clientX: x,
+							clientY: y,
+						}),
+					),
+				);
+			await fire("pointerdown", 0, 0);
+			await fire("pointermove", 40, 0);
+			await fire("pointermove", 80, 0);
+			return {
+				dragging: container
+					.querySelector("[data-sidebar-destinations-area]")
+					.hasAttribute("data-sidebar-dragging"),
+				band: container.querySelector("[data-sidebar-drop-band]"),
+				indicator: container.querySelector("[data-sidebar-drop-indicator]"),
+			};
+		},
+	);
+	assert.equal(read.dragging, false);
+	assert.equal(read.band, null);
+	assert.equal(read.indicator, null);
+});
+
+test("the list keeps its drag band, indicator hook and area attribute when icons are off", async () => {
+	const read = await withNavigation(
+		{ appearance: withDefaults(), layout: CUSTOM_LAYOUT(), features: FEATURES },
+		(container) => ({
+			area:
+				container.querySelector("[data-sidebar-destinations-area]") !== null,
+			rows: container.querySelectorAll("li[data-sidebar-row]").length,
+			iconButtons: container.querySelectorAll(
+				"[data-sidebar-destinations] .size-8",
+			).length,
+		}),
+	);
+	assert.equal(read.area, true);
+	assert.ok(read.rows > 3);
+	assert.equal(read.iconButtons, 0);
 });
 
 after(() => {
