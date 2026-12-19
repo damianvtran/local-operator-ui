@@ -76,6 +76,7 @@ import { redactToken, surfaceToken } from "./registry";
 import type { PersistedTab } from "./session-store";
 import { permittedScheme } from "./settle";
 import { TabAudioTracker } from "./tab-audio";
+import { TabFaviconStore } from "./tab-favicon";
 import type { UserAttentionEntry } from "./user-attention";
 import { ACCESS_RESULT_TTL_MS } from "./vendor/driver/access-queue";
 import { SCRIPTING_DEADLINE_MS, deadline } from "./vendor/driver/deadline";
@@ -778,6 +779,9 @@ export class BrowserHost implements BrowserActionContext {
 	 * (`new X(() => ...)`) or sitting inside an object/array literal value is
 	 * refused by the same rule (2026-10-18). */
 	readonly tabAudio: TabAudioTracker;
+	/** Per-tab sanitized PNG favicon data URLs (`tab-favicon.ts`). Owned by main
+	 * so the renderer never fetches remote icon URLs or relaxes CSP. */
+	readonly tabFavicons = new TabFaviconStore();
 	/** Agent tab -> the user's passkey-continue copy, and the one safe refresh
 	 * the copy's finished sign-in earns the agent's tab
 	 * (`passkey-continue-link.ts`). Constructed in the constructor for the
@@ -1809,6 +1813,7 @@ export class BrowserHost implements BrowserActionContext {
 						: this.titleForChrome(entry.title) ||
 							t("ui.browser.browser_tab_strip.new_tab"),
 					url: entry.url,
+					...this.tabFavicons.viewFor(entry.tabId),
 					browserHandoff: this.browserHandoffIdentity(entry.tabId) ?? undefined,
 					owner: entry.owner,
 					// WHICH CONVERSATION THIS TAB BELONGS TO, and the ONLY new field this

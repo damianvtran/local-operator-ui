@@ -1441,7 +1441,7 @@ test(
  * aggregate read. The aggregate is frozen at its first answer so the overlay is the
  * only thing that could paint the answer.
  */
-const SECRET_VALUE = "sk-live-9f2c4e1a7b3d";
+const SECRET_VALUE = "synthetic-edge-key-for-test";
 const secretSeed = (asks) => {
 	asks[0].questions = [
 		{ id: "edge_key", question: "Paste the edge key", secret: true },
@@ -2001,12 +2001,29 @@ for (const surface of ["pane", "fleet"]) {
 	);
 }
 
-function assertBrowserHandoffCue(button, host, tab, presentation) {
+const BORDER_UTILITY_RE = /(^|\s)border(-|\s|$)/;
+const HOVER_BG_RE = /hover:bg-/;
+const OPACITY_UTILITY_RE = /opacity-/;
+const TEXT_ACCENT_RE = /text-accent/;
+
+function assertBrowserHandoffCue(
+	button,
+	host,
+	tab,
+	presentation,
+	density = "card",
+) {
 	assert.equal(button?.tagName, "BUTTON");
 	assert.equal(button.tabIndex, 0);
 	assert.equal(button.disabled, false);
 	assert.equal(button.getAttribute("aria-label"), null);
 	assert.equal(button.title, "");
+	assert.equal(button.dataset.density, density);
+	assert.doesNotMatch(button.className, BORDER_UTILITY_RE);
+	assert.doesNotMatch(button.className, HOVER_BG_RE);
+	assert.doesNotMatch(button.className, OPACITY_UTILITY_RE);
+	assert.doesNotMatch(button.className, TEXT_ACCENT_RE);
+	assert.equal(button.hasAttribute("data-glass-well"), false);
 	assert.deepEqual(
 		Array.from(
 			button.querySelectorAll('bdi[dir="ltr"]'),
@@ -2015,11 +2032,19 @@ function assertBrowserHandoffCue(button, host, tab, presentation) {
 		[host, `#${tab.tabId}`],
 	);
 	const canvas = presentation === "canvas";
+	const rawTitle = (tab.title ?? "").trim();
+	const hasDistinctTitle =
+		rawTitle.length > 0 &&
+		rawTitle !== host &&
+		rawTitle !== tab.url &&
+		rawTitle !== "New tab";
 	assert.equal(
 		button.textContent,
-		`Open in browser ${canvas ? "Canvas · " : ""}${host} #${tab.tabId}`,
+		hasDistinctTitle
+			? `Open in browser ${rawTitle} ${host} · #${tab.tabId}`
+			: `Open in browser ${host} #${tab.tabId}`,
 	);
-	for (const privateValue of [tab.browserHandoff.key, tab.title, tab.url])
+	for (const privateValue of [tab.browserHandoff.key, tab.url])
 		assert.ok(!button.outerHTML.includes(privateValue));
 	const icon = canvas ? "panel-right-open" : "app-window";
 	assert.equal(
@@ -3038,8 +3063,15 @@ test("dashboard Ask row and detail independently open the same existing tab in t
 						await view.settle(() => action() && action("a-2222")),
 						true,
 					);
-					assertBrowserHandoffCue(action(), host, tab, "route");
-					assertBrowserHandoffCue(action("a-2222"), host, neighbor, "route");
+					const density = surface === "row" ? "row" : "card";
+					assertBrowserHandoffCue(action(), host, tab, "route", density);
+					assertBrowserHandoffCue(
+						action("a-2222"),
+						host,
+						neighbor,
+						"route",
+						density,
+					);
 					const keyOnFocus = async (key) => {
 						const event = new window.KeyboardEvent("keydown", {
 							key,
@@ -3079,7 +3111,13 @@ test("dashboard Ask row and detail independently open the same existing tab in t
 						"a changed tab identity removes the shortcut without hiding the Ask",
 					);
 					assert.ok(!source().textContent.includes("handoff.example.test"));
-					assertBrowserHandoffCue(action("a-2222"), host, neighbor, "route");
+					assertBrowserHandoffCue(
+						action("a-2222"),
+						host,
+						neighbor,
+						"route",
+						density,
+					);
 					await publishTabs([neighbor, tab, ordinary]);
 					assert.equal(await view.settle(action), true);
 					assert.deepEqual(
@@ -3089,7 +3127,13 @@ test("dashboard Ask row and detail independently open the same existing tab in t
 					);
 					await act(async () => action().focus());
 					assert.ok(document.activeElement === action());
-					assertBrowserHandoffCue(document.activeElement, host, tab, "route");
+					assertBrowserHandoffCue(
+						document.activeElement,
+						host,
+						tab,
+						"route",
+						density,
+					);
 					if (surface === "row") {
 						for (const key of [" ", "Enter"]) {
 							const event = await keyOnFocus(key);

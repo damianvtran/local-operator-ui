@@ -1074,6 +1074,11 @@ function mountBrowserAsks(
 	};
 }
 
+const BORDER_UTILITY_RE = /(^|\s)border(-|\s|$)/;
+const HOVER_BG_RE = /hover:bg-/;
+const OPACITY_UTILITY_RE = /opacity-/;
+const TEXT_ACCENT_RE = /text-accent/;
+
 test("pending Ask: deliberate expansion, addressed focus and stack navigation each select the exact same-title tab once", async (t) => {
 	const rig = mountBrowserAsks(t);
 	const { press, get, focus, calls, acknowledge } = rig;
@@ -1087,10 +1092,22 @@ test("pending Ask: deliberate expansion, addressed focus and stack navigation ea
 	press("expand");
 	await acknowledge(7);
 	const cue = get("[data-lo-ask-browser-handoff]");
+	assert.equal(cue.tagName, "BUTTON");
 	assert.equal(cue.tabIndex, 0);
-	assert.equal(cue.querySelector("bdi").textContent, "fixture.test");
-	assert.ok(cue.textContent.includes("#7"));
-	assert.ok(!cue.textContent.includes(rig.proof(7).key));
+	assert.equal(cue.dataset.density, "card");
+	assert.doesNotMatch(cue.className, BORDER_UTILITY_RE);
+	assert.doesNotMatch(cue.className, HOVER_BG_RE);
+	assert.doesNotMatch(cue.className, OPACITY_UTILITY_RE);
+	assert.doesNotMatch(cue.className, TEXT_ACCENT_RE);
+	assert.deepEqual(
+		Array.from(
+			cue.querySelectorAll('bdi[dir="ltr"]'),
+			(run) => run.textContent,
+		),
+		["fixture.test", "#7"],
+	);
+	assert.equal(cue.textContent, "Open in browser Review fixture.test · #7");
+	assert.ok(!cue.outerHTML.includes(rig.proof(7).key));
 	press("next");
 	await acknowledge(8);
 	keyDown(get("[data-lo-ask-bar]"), "ArrowLeft");
@@ -2996,4 +3013,106 @@ test("chat-content.tsx mounts AskBar and no longer mounts session AskDrawer", ()
 		true,
 		"AskBar mounted in chat-content.tsx",
 	);
+});
+
+test("AskBrowserHandoffButton renders sanitized PNG favicon with TabMark fallback, deduplicates non-distinct titles, and keeps same-title tab indices distinct", async (t) => {
+	const rig = mountBrowserAsks(t);
+	await rig.flush();
+	const validPng =
+		"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==";
+
+	const pushTabs = async (tabs) => {
+		// Override the browser projection read and trigger onStateChanged subscribers.
+		const currentState = await window.api.browser.state();
+		window.api.browser.state = async () => ({ ...currentState, tabs });
+		await rig.project();
+	};
+
+	// Two tabs with identical titles show distinct #7 vs #8 indices.
+	const cue7 = rig.get("[data-lo-ask-browser-handoff]");
+	assert.equal(cue7.textContent, "Open in browser Review fixture.test · #7");
+	assert.ok(
+		cue7.querySelector('[data-tour-tag="browser-tab-mark"]'),
+		"absent favicon renders TabMark fallback",
+	);
+	assert.equal(cue7.querySelector("[data-lo-ask-browser-favicon]"), null);
+
+	rig.press("next");
+	await rig.acknowledge(8);
+	const cue8 = rig.get("[data-lo-ask-browser-handoff]");
+	assert.equal(cue8.textContent, "Open in browser Review fixture.test · #8");
+	rig.press("prev");
+	await rig.acknowledge(7);
+
+	const baseTab = {
+		tabId: 7,
+		title: "Review",
+		url: "https://fixture.test/private/path?secret=1",
+		sessionId: rig.owner,
+		owner: "agent",
+		active: false,
+		restored: false,
+		handedOver: false,
+		failed: false,
+		loading: false,
+		audible: false,
+		muted: false,
+		browserHandoff: { origin: rig.proof(7).origin, key: rig.proof(7).key },
+	};
+
+	// Valid PNG data URL renders favicon img; error falls back to TabMark.
+	await pushTabs([{ ...baseTab, favicon: validPng }]);
+	const img = rig.get(
+		"[data-lo-ask-browser-handoff] [data-lo-ask-browser-favicon]",
+	);
+	assert.equal(img?.tagName, "IMG");
+	assert.equal(img.getAttribute("src"), validPng);
+	assert.equal(img.getAttribute("alt"), "");
+	assert.ok(
+		!rig.get("[data-lo-ask-browser-handoff]").outerHTML.includes(baseTab.url),
+	);
+	await act(async () => {
+		img.dispatchEvent(new window.Event("error"));
+	});
+	assert.equal(
+		rig.get("[data-lo-ask-browser-handoff] [data-lo-ask-browser-favicon]"),
+		null,
+		"broken favicon falls back to TabMark",
+	);
+	assert.ok(
+		rig.get('[data-lo-ask-browser-handoff] [data-tour-tag="browser-tab-mark"]'),
+	);
+
+	// Non-PNG-data-URL favicons (remote URL or SVG data URL) are rejected defensively.
+	for (const badFavicon of [
+		"https://fixture.test/favicon.png",
+		"data:image/svg+xml;base64,PHN2Zy8+",
+	]) {
+		await pushTabs([{ ...baseTab, favicon: badFavicon }]);
+		assert.equal(
+			rig.get("[data-lo-ask-browser-handoff] [data-lo-ask-browser-favicon]"),
+			null,
+			`must reject non-PNG-data-URL favicon ${badFavicon}`,
+		);
+		assert.ok(
+			rig.get(
+				'[data-lo-ask-browser-handoff] [data-tour-tag="browser-tab-mark"]',
+			),
+		);
+	}
+
+	// Empty, generic "New tab", host-equal, and url-equal titles fall back to host without duplicating it.
+	for (const title of ["", "   ", "New tab", "fixture.test", baseTab.url]) {
+		await pushTabs([{ ...baseTab, title, favicon: validPng }]);
+		const cue = rig.get("[data-lo-ask-browser-handoff]");
+		assert.equal(cue.textContent, "Open in browser fixture.test #7");
+		assert.deepEqual(
+			Array.from(
+				cue.querySelectorAll('bdi[dir="ltr"]'),
+				(run) => run.textContent,
+			),
+			["fixture.test", "#7"],
+		);
+		assert.ok(!cue.outerHTML.includes(baseTab.url));
+	}
 });

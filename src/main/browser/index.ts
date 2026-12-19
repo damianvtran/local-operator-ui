@@ -205,6 +205,10 @@ import {
 	mintSessionKey,
 	stateFilePath,
 } from "./state-file";
+import {
+	makeFaviconFetch,
+	makeNativeImageDecoder,
+} from "./tab-favicon-electron";
 import { HeldPopups, holdsPopup } from "./user-attention";
 import {
 	configurePslRules,
@@ -1993,6 +1997,7 @@ async function initializeBrowserHost(
 		// temporal-dead-zone throw that skips the rest of the release; before the
 		// host exists there are no links to forget, so the no-op is exact.
 		let forgetPasskeyContinue: (tabId: number) => void = () => {};
+		let forgetFavicon: (tabId: number) => void = () => {};
 		function releaseTab(tabId: number, webContentsId: number): void {
 			// Revoke clipboard authority before handoff invalidation can publish.
 			humanClipboardActivations.clear(webContentsId);
@@ -2030,6 +2035,7 @@ async function initializeBrowserHost(
 			// harness composed for a call that is now over, and the arm exists only as long
 			// as the tab it belongs to (see `DownloadArmer`'s one-arm-per-tab rule).
 			downloads.forget(tabId);
+			forgetFavicon(tabId);
 			const release = cdp
 				.detach(webContentsId)
 				.finally(() => releaseView(options.window, view));
@@ -2199,6 +2205,9 @@ async function initializeBrowserHost(
 		registry.beforeSelection = () => host.invalidateBrowserHandoff();
 		forgetPasskeyContinue = (tabId) =>
 			host.passkeyContinueLinks.forgetTab(tabId);
+		forgetFavicon = (tabId) => host.tabFavicons.forget(tabId);
+		const fetchFaviconBytes = makeFaviconFetch(browserSession);
+		const faviconDecoder = makeNativeImageDecoder();
 		// Main can resolve language after renderer renegotiation. Publish from the
 		// actual locale owner, not from the renderer's earlier request or a timer.
 		const stopLocaleUpdates = observeBrowserLocale(options.window);
@@ -3554,6 +3563,7 @@ async function initializeBrowserHost(
 			contents.on("render-process-gone", () => {
 				host.invalidateBrowserHandoff(tabId);
 				addressOverlay?.onPageGone(tabId);
+				if (host.tabFavicons.onGone(tabId)) notifyChrome();
 			});
 			contents.on(
 				"did-fail-load",
@@ -3597,6 +3607,7 @@ async function initializeBrowserHost(
 				// The tab is on a document now, so whatever the last navigation was refused
 				// for no longer describes what is on screen.
 				host.clearLoadFailure(tabId);
+				host.tabFavicons.onNavigate(tabId, url);
 				webauthn.cancelForTab(tabId);
 				nativePasskeyNotice.clearTab(tabId);
 				// Every frame of the old document is gone, including a provider frame
@@ -3655,6 +3666,7 @@ async function initializeBrowserHost(
 				clearHostClipboardArm(contents.id);
 				passkeyNotices.forget(tabId);
 				mediaPermissions.forget(tabId);
+				host.tabFavicons.forget(tabId);
 				// A focus fact must not outlive the view whose focus it recorded.
 				host.setPageFocused(tabId, false);
 				// A failure recorded against a tab whose view died describes nothing.
@@ -3663,6 +3675,19 @@ async function initializeBrowserHost(
 				// already destroyed makes the detach's own `try` a no-op and the child-view
 				// removal a no-op too, so this is safe to run on a death we did not ask for.
 				releaseTab(tabId, contents.id);
+			});
+			contents.on("page-favicon-updated", (_event, favicons) => {
+				if (contents.isDestroyed() || !registry.get(tabId)) return;
+				void host.tabFavicons.handleUrls(tabId, favicons, contents.getURL(), {
+					fetchBytes: fetchFaviconBytes,
+					decodeBuffer: faviconDecoder.decodeBuffer,
+					decodeBitmap: faviconDecoder.decodeBitmap,
+					isLive: () => !contents.isDestroyed() && Boolean(registry.get(tabId)),
+					currentUrl: () => (contents.isDestroyed() ? "" : contents.getURL()),
+					onChange: () => {
+						if (!options.window.isDestroyed()) notifyChrome();
+					},
+				});
 			});
 		}
 

@@ -59,6 +59,8 @@ export interface BrowserTabView {
 	tabId: number;
 	title: string;
 	url: string;
+	/** Main-owned re-encoded PNG data URL (<=32x32), omitted when absent. */
+	favicon?: string;
 	/** Native proof of a live allocation and committed origin. Never a capability. */
 	browserHandoff?: { key: string; origin: string };
 	/** Who created it. An AGENT tab is marked in the strip (design 11.8). */

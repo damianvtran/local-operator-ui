@@ -374,6 +374,7 @@ export const NotificationRow: FC<NotificationRowProps> = ({
 				{liveAsk && browserHandoff && (
 					<AskBrowserHandoffButton
 						{...browserHandoff}
+						density="row"
 						className="self-start"
 						isolateRowActivation
 					/>

@@ -1451,7 +1451,6 @@ export const AskBar: FC<AskBarProps> = memo(
 						{currentStep.presentation.canAnswer ? (
 							<div className="min-w-0 px-3">
 								<AskBrowserHandoffButton
-									inBar
 									ask={askWithLocalSettle(
 										currentStep.ask,
 										currentOutcome,

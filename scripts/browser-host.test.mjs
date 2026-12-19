@@ -18272,3 +18272,58 @@ test("S1-2: click file-chooser intercept fails closed, omits userGesture in chil
 		assert.equal(pool.isFileChooserInterceptActive(wc.id), false);
 	}
 });
+
+test("chromeState omits favicon when absent and projects it when populated in host.tabFavicons", async () => {
+	const { host, registry } = makeHost();
+	const record = registry.create("user", "https://favicon.example/", null);
+	const initialTab = host
+		.chromeState()
+		.tabs.find((tab) => tab.tabId === record.tabId);
+	assert.ok(initialTab);
+	assert.equal(
+		Object.hasOwn(initialTab, "favicon"),
+		false,
+		"tabs without a favicon must omit the key entirely",
+	);
+
+	// Minimal 1x1 PNG header + valid IHDR for the fake decoder.
+	const png1x1 = new Uint8Array([
+		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+		0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+	]);
+	const dataUrl = `data:image/png;base64,${Buffer.from(png1x1).toString("base64")}`;
+	let changed = 0;
+	await host.tabFavicons.handleUrls(
+		record.tabId,
+		[dataUrl],
+		"https://favicon.example/",
+		{
+			fetchBytes: async () => null,
+			decodeBuffer: () => ({
+				isEmpty: () => false,
+				getSize: () => ({ width: 1, height: 1 }),
+				resize: function () {
+					return this;
+				},
+				toPNG: () => png1x1,
+			}),
+			isLive: () => true,
+			currentUrl: () => "https://favicon.example/",
+			onChange: () => {
+				changed += 1;
+			},
+		},
+	);
+	assert.equal(changed, 1);
+
+	const populatedTab = host
+		.chromeState()
+		.tabs.find((tab) => tab.tabId === record.tabId);
+	assert.equal(populatedTab?.favicon, dataUrl);
+
+	host.tabFavicons.forget(record.tabId);
+	const clearedTab = host
+		.chromeState()
+		.tabs.find((tab) => tab.tabId === record.tabId);
+	assert.equal(Object.hasOwn(clearedTab, "favicon"), false);
+});

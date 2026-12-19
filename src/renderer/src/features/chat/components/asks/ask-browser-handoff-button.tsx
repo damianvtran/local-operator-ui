@@ -1,6 +1,6 @@
+import { TabMark } from "@features/browser/components/browser-tab-strip";
 import { useBrowserProjectionStore } from "@features/browser/model/browser-projection-store";
 import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
-import { Button } from "@shared/components/ui/button";
 import { t } from "@shared/i18n";
 import { cn } from "@shared/lib/utils";
 import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
@@ -17,16 +17,18 @@ import {
 import { readAskAgentPlacement } from "../../ask-command-actions";
 import { useAskClock } from "../../use-ask-clock";
 
+export type AskBrowserHandoffDensity = "card" | "row";
+
 export function AskBrowserHandoffButton({
 	ask,
 	action,
 	disabled,
 	className,
 	isolateRowActivation,
-	inBar,
+	density = "card",
 }: {
 	ask: PendingAsk;
-	inBar?: boolean;
+	density?: AskBrowserHandoffDensity;
 	action?: AskBrowserHandoffAction;
 	disabled?: boolean;
 	className?: string;
@@ -44,7 +46,7 @@ export function AskBrowserHandoffButton({
 				className,
 				sessionId,
 				isolateRowActivation,
-				inBar,
+				density,
 			}}
 		/>
 	);
@@ -57,10 +59,10 @@ function LiveHandoffButton({
 	className,
 	sessionId,
 	isolateRowActivation,
-	inBar,
+	density,
 }: {
 	ask: PendingAsk;
-	inBar?: boolean;
+	density: AskBrowserHandoffDensity;
 	action: AskBrowserHandoffAction;
 	disabled?: boolean;
 	className?: string;
@@ -76,25 +78,47 @@ function LiveHandoffButton({
 	);
 	const pending = useRef(false);
 	const [opening, setOpening] = useState(false);
+	const [failedFavicon, setFailedFavicon] = useState<string | null>(null);
 	const now = useAskClock(local && ask.expires_at !== undefined);
 	const target = askBrowserHandoffOf(ask, sessionId, now);
-	if (
-		!target ||
-		!local ||
-		readError !== null ||
-		!browserHandoffAvailable() ||
-		state?.handoffSelection === undefined ||
-		state.handoffLayoutFence === undefined ||
-		!browserTabForHandoff(state, sessionId, target)
-	)
-		return null;
+	const tab =
+		target &&
+		local &&
+		readError === null &&
+		browserHandoffAvailable() &&
+		state?.handoffSelection !== undefined &&
+		state.handoffLayoutFence !== undefined
+			? browserTabForHandoff(state, sessionId, target)
+			: undefined;
+	if (!target || !tab) return null;
 
 	// Keep the cue behind the exact same eligibility checks as the action. The
-	// parsed origin preserves non-default ports without exposing page text,
-	// credentials, paths or the proof. Match the number on both tab strips.
+	// parsed origin preserves non-default ports without exposing credentials,
+	// paths, full URLs, or the handoff proof. The tab title and main-sanitized
+	// PNG favicon match the tab-strip identity alongside the `#N` tab index.
 	const host = new URL(target.origin).host;
+	const rawTitle = (tab.title ?? "").trim();
+	const newTabTitle = t("ui.browser.browser_tab_strip.new_tab");
+	const hasDistinctTitle =
+		rawTitle.length > 0 &&
+		rawTitle !== host &&
+		rawTitle !== tab.url &&
+		rawTitle !== newTabTitle;
+	const showHost = hasDistinctTitle;
+
+	const favicon =
+		typeof tab.favicon === "string" &&
+		tab.favicon.startsWith("data:image/png;base64,")
+			? tab.favicon
+			: null;
+	const showFavicon =
+		favicon !== null &&
+		failedFavicon !== favicon &&
+		!tab.failed &&
+		!(tab.loading && !tab.failed);
+
 	const inCanvas = action.presentation !== "route";
-	const Icon = inCanvas ? PanelRightOpen : AppWindow;
+	const Cue = inCanvas ? PanelRightOpen : AppWindow;
 
 	const handleOpen = async () => {
 		if (disabled || pending.current) return;
@@ -111,19 +135,22 @@ function LiveHandoffButton({
 		showErrorToast(t("ui.browser.errors.browser_unavailable"));
 	};
 	const isDisabled = disabled || opening;
+
 	return (
-		<Button
+		<button
 			type="button"
-			variant={inBar ? "ghost" : "outline"}
-			size="sm"
+			data-lo-ask-browser-handoff=""
+			data-density={density}
+			disabled={isDisabled}
+			aria-busy={opening || undefined}
 			className={cn(
-				"my-1 h-auto min-h-8 max-w-full whitespace-normal py-1 text-start",
-				inBar &&
-					"w-full min-w-0 flex-wrap justify-start gap-x-2 gap-y-1 rounded-md border border-hairline bg-sunken px-2 py-1.5",
+				"group flex min-w-0 max-w-full items-center gap-2 bg-sunken text-start transition-colors duration-fast ease-out-quart focus-visible:-outline-offset-2!",
+				isDisabled ? "cursor-default" : "cursor-pointer",
+				density === "card"
+					? "@container/handoff my-1 w-full rounded-md px-2.5 py-1.5"
+					: "h-7 rounded-full ps-1.5 pe-2.5",
 				className,
 			)}
-			disabled={isDisabled}
-			data-lo-ask-browser-handoff=""
 			onClick={(event) => {
 				if (isolateRowActivation) event.stopPropagation();
 				void handleOpen();
@@ -139,51 +166,75 @@ function LiveHandoffButton({
 					: undefined
 			}
 		>
-			<Icon
-				aria-hidden="true"
-				className={inCanvas ? "rtl:-scale-x-100" : undefined}
-			/>
+			<span className="order-last ms-auto flex shrink-0 items-center gap-1 text-meta text-ink-muted transition-colors duration-fast ease-out-quart group-hover:text-ink group-disabled:text-ink-disabled">
+				<span
+					className={
+						density === "row"
+							? "sr-only"
+							: "sr-only @[18rem]/handoff:not-sr-only"
+					}
+				>
+					{t("ui.chat.canonical.link_actions.open_in_browser")}
+				</span>
+				<Cue
+					aria-hidden="true"
+					className={cn("size-3.5 shrink-0", inCanvas && "rtl:-scale-x-100")}
+				/>
+			</span>{" "}
+			{showFavicon ? (
+				<span
+					className="inline-flex size-5 shrink-0 items-center justify-center"
+					aria-hidden="true"
+				>
+					<img
+						src={favicon}
+						alt=""
+						data-lo-ask-browser-favicon=""
+						draggable={false}
+						className="size-4 rounded-xs object-contain"
+						onError={() => setFailedFavicon(favicon)}
+					/>
+				</span>
+			) : (
+				<TabMark tab={tab} showOwnership={false} />
+			)}
 			<span
 				className={cn(
-					"min-w-0 [overflow-wrap:anywhere]",
-					inBar &&
-						"flex flex-1 flex-wrap items-center justify-between gap-x-2 gap-y-1",
+					"min-w-0 flex-1",
+					density === "card" ? "flex flex-col" : "flex items-baseline gap-1.5",
 				)}
 			>
 				<span
+					dir={hasDistinctTitle ? "auto" : undefined}
 					className={cn(
-						"block",
-						inBar && "order-last ms-auto",
-						inBar && !isDisabled && "text-accent",
-					)}
-				>
-					{t("ui.chat.canonical.link_actions.open_in_browser")}
-				</span>{" "}
-				<span
-					className={cn(
-						"block min-w-0 font-normal",
-						!isDisabled && "text-ink-muted",
+						"min-w-0 truncate font-medium text-body-sm text-ink group-disabled:text-ink-disabled",
 						USER_CONTENT_CLASS,
 					)}
 				>
-					{inCanvas && (
-						<>
-							{t("ui.canvas.shell.canvas")} <span aria-hidden="true">
-								·
-							</span>{" "}
-						</>
+					{hasDistinctTitle ? rawTitle : <bdi dir="ltr">{host}</bdi>}
+				</span>{" "}
+				<span
+					className={cn(
+						"flex min-w-0 items-baseline gap-1 text-meta-sm text-ink-dim transition-colors duration-fast ease-out-quart group-hover:text-ink-muted group-disabled:text-ink-disabled",
+						density === "card" ? "shrink-0" : "shrink",
 					)}
-					<bdi
-						dir="ltr"
-						className={inBar ? "font-mono text-mono-sm" : undefined}
-					>
-						{host}
-					</bdi>{" "}
-					<bdi dir="ltr" className="whitespace-nowrap font-mono text-mono-sm">
+				>
+					{showHost ? (
+						<>
+							<bdi
+								dir="ltr"
+								className={cn("min-w-0 truncate", USER_CONTENT_CLASS)}
+							>
+								{host}
+							</bdi>{" "}
+							<span aria-hidden="true">·</span>{" "}
+						</>
+					) : null}
+					<bdi dir="ltr" className="shrink-0 font-mono">
 						#{target.tabId}
 					</bdi>
 				</span>
 			</span>
-		</Button>
+		</button>
 	);
 }

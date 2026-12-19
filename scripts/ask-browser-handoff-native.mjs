@@ -15,6 +15,7 @@ import {
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
+import { deflateSync } from "node:zlib";
 import {
 	ASK_SESSION_IDS,
 	askFixture,
@@ -477,10 +478,91 @@ async function until(probe, message) {
 	throw Error(message);
 }
 
+const FAVICON_CRC_TABLE = (() => {
+	const table = new Uint32Array(256);
+	for (let n = 0; n < 256; n++) {
+		let c = n;
+		for (let k = 0; k < 8; k++) {
+			c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+		}
+		table[n] = c >>> 0;
+	}
+	return table;
+})();
+
+function faviconPngChunk(type, data) {
+	const typeBytes = Buffer.from(type, "ascii");
+	const out = Buffer.alloc(12 + data.length);
+	out.writeUInt32BE(data.length, 0);
+	typeBytes.copy(out, 4);
+	data.copy(out, 8);
+	const crcInput = Buffer.concat([typeBytes, data]);
+	let c = 0xffffffff;
+	for (let i = 0; i < crcInput.length; i++) {
+		c = FAVICON_CRC_TABLE[(c ^ crcInput[i]) & 0xff] ^ (c >>> 8);
+	}
+	out.writeUInt32BE((c ^ 0xffffffff) >>> 0, 8 + data.length);
+	return out;
+}
+
+/** Generate a tiny (~90 byte) valid 16x16 solid RGBA PNG for the fixture favicon. */
+function solidFaviconPng(r, g, b) {
+	const size = 16;
+	const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+	const ihdr = Buffer.alloc(13);
+	ihdr.writeUInt32BE(size, 0);
+	ihdr.writeUInt32BE(size, 4);
+	ihdr[8] = 8;
+	ihdr[9] = 6;
+	const rowLen = 1 + size * 4;
+	const raw = Buffer.alloc(rowLen * size);
+	for (let y = 0; y < size; y++) {
+		const row = y * rowLen;
+		raw[row] = 0;
+		for (let x = 0; x < size; x++) {
+			raw[row + 1 + x * 4] = r;
+			raw[row + 2 + x * 4] = g;
+			raw[row + 3 + x * 4] = b;
+			raw[row + 4 + x * 4] = 255;
+		}
+	}
+	return Buffer.concat([
+		sig,
+		faviconPngChunk("IHDR", ihdr),
+		faviconPngChunk("IDAT", deflateSync(raw)),
+		faviconPngChunk("IEND", Buffer.alloc(0)),
+	]);
+}
+
+const FIXTURE_FAVICONS = {
+	A: solidFaviconPng(45, 114, 210),
+	B: solidFaviconPng(217, 95, 76),
+};
+
+function faviconDigest(value) {
+	const valid =
+		typeof value === "string" && value.startsWith("data:image/png;base64,");
+	return {
+		faviconPresent: valid,
+		faviconHash: valid
+			? createHash("sha256").update(value).digest("hex").slice(0, 12)
+			: null,
+	};
+}
+
 async function ownedPage(name) {
 	let requests = 0;
+	const icon = FIXTURE_FAVICONS[name] ?? FIXTURE_FAVICONS.A;
 	const server = createServer((req, res) => {
 		const url = new URL(req.url, "http://127.0.0.1");
+		if (req.method === "GET" && url.pathname === "/favicon.png") {
+			res.writeHead(200, {
+				"Content-Type": "image/png",
+				"Cache-Control": "no-store",
+			});
+			res.end(icon);
+			return;
+		}
 		if (req.method !== "GET" || url.pathname !== `/${name}`) {
 			res.writeHead(404).end();
 			return;
@@ -490,11 +572,11 @@ async function ownedPage(name) {
 			"Content-Type": "text/html",
 			"Cache-Control": "no-store",
 			"Content-Security-Policy":
-				"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+				"default-src 'none'; img-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'",
 		});
 		// Identical chrome titles on purpose. Only the committed document and
 		// allocation identify the page; the heading makes the native frame legible.
-		res.end(`<!doctype html><title>${PAGE_TITLE}</title>
+		res.end(`<!doctype html><head><title>${PAGE_TITLE}</title><link rel="icon" type="image/png" href="/favicon.png"></head>
 			<body style="background:${name === "A" ? "#d2e6fd" : "#f4ded5"};padding:12px"><h1 data-demo-page="${name}">Demo sign-in - Page ${name}</h1>
 			<label>Native input <input id="field"></label>
 			<script>window.mediaState='not-requested';window.requestSyntheticCamera=()=>{window.mediaState='pending';navigator.mediaDevices.getUserMedia({video:true}).then(stream=>{for(const track of stream.getTracks())track.stop();window.mediaState='UNEXPECTED-ALLOW';},error=>{window.mediaState=error.name;});return true;};</script>`);
@@ -1453,10 +1535,12 @@ async function connectScene({
 					sessionId: tab?.sessionId ?? active?.sessionId ?? null,
 					loading: typeof s.loading === "boolean" ? s.loading : null,
 					proofPresent: Boolean(tab?.browserHandoff),
+					...faviconDigest(tab?.favicon),
 					tabs: tabs.map((item) => ({
 						tabId: item?.tabId ?? null,
 						sessionId: item?.sessionId ?? null,
 						proofPresent: Boolean(item?.browserHandoff),
+						...faviconDigest(item?.favicon),
 					})),
 				};
 			});
@@ -2456,6 +2540,32 @@ async function driveCandidate({ A, B, setup }) {
 				(await dom()).besideAsk,
 				"fresh Ask was not in compact split mode",
 			);
+			const favicons = await until(async () => {
+				const s = await state();
+				const tabs = Array.isArray(s?.tabs) ? s.tabs : [];
+				const tabA = tabs.find((item) => item.tabId === A.tab);
+				const tabB = tabs.find((item) => item.tabId === B.tab);
+				const digestA = faviconDigest(tabA?.favicon);
+				const digestB = faviconDigest(tabB?.favicon);
+				return digestA.faviconPresent &&
+					digestB.faviconPresent &&
+					digestA.faviconHash !== digestB.faviconHash
+					? { A: digestA, B: digestB }
+					: null;
+			}, "candidate tabs A and B did not publish distinct main-owned PNG favicons");
+			const cueFavicon = await until(
+				() =>
+					ui(`(() => {
+						const img = document.querySelector(${q(`${ASK} ${OPEN} [data-lo-ask-browser-favicon]`)});
+						if (!img) return null;
+						const src = img.getAttribute("src") ?? "";
+						if (!src.startsWith("data:image/png;base64,")) return null;
+						if (!img.complete || img.naturalWidth <= 0) return null;
+						return { rendered: true, naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight };
+					})()`),
+				"candidate Ask handoff cue did not render its main-owned PNG favicon",
+			);
+			record("candidate-favicons", { ...favicons, cue: cueFavicon });
 			await setup.geometry(
 				"candidate-chat-live-ask-canvas-b",
 				{ cue: `${ASK} ${OPEN}`, marker: marker(selected(B)), submit: SUBMIT },
