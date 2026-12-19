@@ -465,6 +465,48 @@ export const Restored: Story = {
 	args: strip([tab(1, "Dashboard"), tab(2, "Inbox", { restored: true })], 1),
 };
 
+const STORY_FAVICON_BLUE =
+	"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAHUlEQVR4nGP8/+8fAzUYlcCoBEalBCoBEalBCwAATQ8E8K1eB2QAAAAASUVORK5CYII=";
+const STORY_FAVICON_CORAL =
+	"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAHUlEQVR4nGP8/5+BGYwKYFQCo1IClYCIFKMFAAAV1gL8m1J2AAAAAElFTkSuQmCC";
+
+/** Realistic favicon specimens across ordinary, agent-owned, handed-over,
+ * restored, loading, and failed tabs showing corner badge priority. */
+export const WithFavicons: Story = {
+	args: strip(
+		[
+			tab(1, "GitHub", { favicon: STORY_FAVICON_BLUE }),
+			tab(2, "Linear", {
+				owner: "agent",
+				sessionId: "session-reports",
+				favicon: STORY_FAVICON_CORAL,
+			}),
+			tab(3, "Docs", {
+				owner: "agent",
+				handedOver: true,
+				sessionId: "session-invoices",
+				favicon: STORY_FAVICON_BLUE,
+			}),
+			tab(4, "Calendar", {
+				restored: true,
+				favicon: STORY_FAVICON_CORAL,
+			}),
+			tab(5, "Loading Page", {
+				owner: "agent",
+				loading: true,
+				favicon: STORY_FAVICON_BLUE,
+			}),
+			tab(6, "Offline Page", {
+				failed: true,
+				favicon: STORY_FAVICON_CORAL,
+			}),
+		],
+		1,
+		{ 2: 1 },
+		SESSIONS,
+	),
+};
+
 /*
  * THE ACTIONS MENU HAS NO STORY ANY MORE (LOH-13 operator report, 2026-10-25).
  * It is a NATIVE Electron menu, drawn by the OS above the app's own surface, so

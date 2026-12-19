@@ -17,6 +17,7 @@ import {
 	ipcMain,
 	nativeImage,
 	nativeTheme,
+	protocol,
 	session,
 	shell,
 	systemPreferences,
@@ -111,6 +112,7 @@ import { engageSessionThroughStream } from "./backend/session-engage";
 import {
 	browserHostEnabled,
 	browserHostStopPending,
+	getActiveBrowserFaviconStore,
 	routeBrowserMenu,
 	routeBrowserZoomInput,
 	startBrowserHost,
@@ -173,6 +175,10 @@ import {
 	resolveUserPath as resolveUserPathWith,
 } from "./directory-listing";
 import {
+	FAVICON_SCHEME_ENTRY,
+	installFaviconProtocol,
+} from "./favicon-protocol";
+import {
 	readHeifPreview,
 	stopHeifPreviews,
 	stopHeifPreviewsNow,
@@ -232,8 +238,8 @@ import {
 } from "./shell-path";
 import { SupplementFrameMounts } from "./supplement-mounts";
 import {
+	SUPPLEMENT_SCHEME_ENTRY,
 	installSupplementProtocol,
-	registerSupplementScheme,
 } from "./supplement-protocol";
 import { TeamBridgeImageCache } from "./team-bridge-image-cache";
 import { TeamBridgeNotificationImages } from "./team-bridge-notification-images";
@@ -2454,17 +2460,16 @@ const stopVoiceOnTerminatingSignal = (signal: NodeJS.Signals): void => {
 const supplementMounts = new SupplementFrameMounts();
 
 /*
- * THE SUPPLEMENT FRAME'S DOCUMENT SCHEME, registered at module scope because
- * Electron accepts `registerSchemesAsPrivileged` only before the app is ready
- * (it must run while the default session's protocol registry is still being
- * built). `installSupplementProtocol` — the handler that actually serves the
- * stored digests — runs in `whenReady` below, beside the other desktop-plane
- * wiring. Together they are the app path's delivery for supplement frames
- * (memo §4.1's fixed Option 2): the renderer's own CSP is inherited by local
- * (data:/blob:) child documents and blocks the vendored prelude, which
- * Storybook never showed because Storybook carries no such policy.
+ * CUSTOM PRIVILEGED SCHEMES (`lo-supplement:` and `lo-favicon:`), registered at
+ * module scope in ONE `protocol.registerSchemesAsPrivileged` call because
+ * Electron accepts `registerSchemesAsPrivileged` only ONCE before `app.ready`.
+ * Both handlers (`installSupplementProtocol` and `installFaviconProtocol`) are
+ * installed in `whenReady` below before creating the first window.
  */
-registerSupplementScheme();
+protocol.registerSchemesAsPrivileged([
+	SUPPLEMENT_SCHEME_ENTRY,
+	FAVICON_SCHEME_ENTRY,
+]);
 
 /*
  * The quick-send mini view and its registration (design D6/§G.1). Module scope
@@ -4554,6 +4559,14 @@ app
 			},
 			(m) => logger.warn(m, LogFileType.BACKEND),
 		);
+
+		/*
+		 * The `lo-favicon:` protocol handler, installed BEFORE the first window is
+		 * created so restored tabs can load persistent origin-cached icons on
+		 * Frame 1. Resolves strictly against the active browser host's sanitized
+		 * `TabFaviconStore` (404 before startup or after teardown).
+		 */
+		installFaviconProtocol(getActiveBrowserFaviconStore);
 
 		const linkPreview = createLinkPreviewService({
 			transport: {

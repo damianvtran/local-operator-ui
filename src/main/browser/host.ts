@@ -629,6 +629,10 @@ export interface BrowserHostOptions {
 	 * is recorded or written. The production wiring passes
 	 * `<userData>/browser-history.json`. */
 	historyFilePath?: string;
+	/** Where the persistent origin-keyed favicon cache lives. Absent keeps the
+	 * favicon store purely in memory (tests and stories). Production wiring
+	 * passes `<userData>/browser-favicons.json`. */
+	faviconFilePath?: string;
 	/**
 	 * S6b: the native approvals card, when the launch opt-in built one. Absent
 	 * means the shield keeps using the DOM tray/dock, so an ordinary launch is
@@ -779,9 +783,10 @@ export class BrowserHost implements BrowserActionContext {
 	 * (`new X(() => ...)`) or sitting inside an object/array literal value is
 	 * refused by the same rule (2026-10-18). */
 	readonly tabAudio: TabAudioTracker;
-	/** Per-tab sanitized PNG favicon data URLs (`tab-favicon.ts`). Owned by main
-	 * so the renderer never fetches remote icon URLs or relaxes CSP. */
-	readonly tabFavicons = new TabFaviconStore();
+	/** Per-tab sanitized favicon store (`lo-favicon://` registry + 3-tier cache).
+	 * Owned by main so the renderer never fetches remote icon URLs or relaxes CSP.
+	 * Constructed in the constructor for the `vite:bytecode` rule above. */
+	readonly tabFavicons: TabFaviconStore;
 	/** Agent tab -> the user's passkey-continue copy, and the one safe refresh
 	 * the copy's finished sign-in earns the agent's tab
 	 * (`passkey-continue-link.ts`). Constructed in the constructor for the
@@ -981,6 +986,10 @@ export class BrowserHost implements BrowserActionContext {
 		this.historyStore = options.historyFilePath
 			? createBrowserHistoryStore(options.historyFilePath)
 			: null;
+		this.tabFavicons = new TabFaviconStore({
+			filePath: options.faviconFilePath,
+			log: options.log,
+		});
 	}
 
 	/** Answer one wire request. The only place a method name becomes an action. */
@@ -2515,6 +2524,15 @@ export class BrowserHost implements BrowserActionContext {
 			}).tabId,
 			recorded,
 		}));
+		// Seed restored tabs from the persistent origin favicon cache before the
+		// first chrome projection so known sites paint icons on Frame 1.
+		for (const entry of created) {
+			const activeUrl =
+				entry.recorded.entries[entry.recorded.activeIndex]?.url ?? "";
+			if (activeUrl) {
+				this.tabFavicons.seedFromOriginCache(entry.tabId, activeUrl);
+			}
+		}
 		const wanted =
 			created.find((entry) => entry.recorded.active)?.tabId ??
 			created.at(-1)?.tabId;
@@ -3064,6 +3082,25 @@ export class BrowserHost implements BrowserActionContext {
 	/** "Forget this site" drops that origin's rows; other origins stay. */
 	clearOriginHistory(origin: string): void {
 		this.historyStore?.clearOrigin(origin);
+	}
+
+	/** Write any debounced favicon disk cache change now (quit and host stop). */
+	flushFavicons(): void {
+		this.tabFavicons.flush();
+	}
+
+	/** "Clear everything" also forgets all cached favicons (memory + disk). */
+	clearFavicons(): void {
+		if (this.tabFavicons.clear()) {
+			this.onChanged();
+		}
+	}
+
+	/** "Forget this site" drops that origin's cached favicons; others stay. */
+	clearOriginFavicons(origin: string): void {
+		if (this.tabFavicons.clearOrigin(origin)) {
+			this.onChanged();
+		}
 	}
 
 	/**

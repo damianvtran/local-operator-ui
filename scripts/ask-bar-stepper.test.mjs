@@ -3088,16 +3088,29 @@ test("AskBrowserHandoffButton renders sanitized PNG favicon with TabMark fallbac
 		rig.get('[data-lo-ask-browser-handoff] [data-tour-tag="browser-tab-mark"]'),
 	);
 
-	// Non-PNG-data-URL favicons (remote URL or SVG data URL) are rejected defensively.
+	// Valid lo-favicon://<32-hex>/ URL renders favicon img too.
+	const validProtocolFavicon = `lo-favicon://${"a1b2c3d4".repeat(4)}/`;
+	await pushTabs([{ ...baseTab, favicon: validProtocolFavicon }]);
+	const protoImg = rig.get(
+		"[data-lo-ask-browser-handoff] [data-lo-ask-browser-favicon]",
+	);
+	assert.equal(protoImg?.tagName, "IMG");
+	assert.equal(protoImg.getAttribute("src"), validProtocolFavicon);
+	assert.equal(protoImg.getAttribute("alt"), "");
+
+	// Non-allowlisted favicons (remote URL, SVG data URL, or malformed lo-favicon://) are rejected defensively.
 	for (const badFavicon of [
 		"https://fixture.test/favicon.png",
 		"data:image/svg+xml;base64,PHN2Zy8+",
+		"lo-favicon://bad/",
+		`lo-favicon://${"a1b2c3d4".repeat(4)}/?q=1`,
+		`lo-favicon://${"A1B2C3D4".repeat(4)}/`,
 	]) {
 		await pushTabs([{ ...baseTab, favicon: badFavicon }]);
 		assert.equal(
 			rig.get("[data-lo-ask-browser-handoff] [data-lo-ask-browser-favicon]"),
 			null,
-			`must reject non-PNG-data-URL favicon ${badFavicon}`,
+			`must reject non-allowlisted favicon ${badFavicon}`,
 		);
 		assert.ok(
 			rig.get(

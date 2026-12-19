@@ -51,6 +51,7 @@ import type {
 	QuietGroupFamily,
 	SegmentLabelKind,
 } from "../../canonical/turn-segments";
+import { ActiveBrowserFavicon } from "./active-browser-favicon";
 import {
 	ACTIVITY_ROW_HEIGHT,
 	ACTIVITY_ROW_MEASURE,
@@ -123,6 +124,8 @@ export type TurnSummaryProps = {
 	activePhaseLabel?: string;
 	/** Newest in-flight tool inside the span, when active. */
 	activeTool?: ActiveToolFacts | null;
+	/** Canonical session ID for scoping active browser-tool favicon matching. */
+	sessionId?: string | null;
 	/** Count of in-flight composing tools (for plural composing fallback). */
 	inFlightComposingCount?: number;
 	/** Clean 1-2 class prose summary (`Explored 4 files, ran 3 commands`), or null. */
@@ -229,7 +232,9 @@ const activeToolEqual = (
 		a.intent === b.intent &&
 		a.phase === b.phase &&
 		a.summary === b.summary &&
-		a.op === b.op);
+		a.op === b.op &&
+		a.browsingUrl === b.browsingUrl &&
+		a.browsingTabId === b.browsingTabId);
 
 const spanExpansionEqual = (
 	a: TurnSummaryProps["spanExpansion"],
@@ -267,6 +272,7 @@ const turnSummaryPropsEqual = (
 		prev.completed !== next.completed ||
 		prev.active !== next.active ||
 		prev.turnActive !== next.turnActive ||
+		prev.sessionId !== next.sessionId ||
 		prev.activeStartedAtMs !== next.activeStartedAtMs ||
 		prev.activeElapsedBaseS !== next.activeElapsedBaseS ||
 		prev.firstTs !== next.firstTs ||
@@ -318,6 +324,7 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 	latestIntent,
 	activePhaseLabel,
 	activeTool = null,
+	sessionId = null,
 	inFlightComposingCount = 0,
 	proseSummary = null,
 	receiptSender = null,
@@ -333,6 +340,7 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 	useI18nLocale();
 
 	const isActive = active ?? episode?.active === true;
+	const isBrowsing = activeTool?.toolName.trim().toLowerCase() === "browser";
 	const [nowMs, setNowMs] = useState<number>(() => Date.now());
 	const shouldTickElapsed = isActive && activeStartedAtMs != null;
 
@@ -573,40 +581,50 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 					"text-ink-disabled group-hover/toolgroup:text-ink-dim group-focus-visible/toolgroup:text-ink-dim",
 				)}
 				summary={(mark) => (
-					<IntentShimmer
-						text={header.text}
-						active={isActive}
-						thinkingGap={header.kind === "thinking-gap"}
-						elapsed={
-							showActiveElapsed && elapsedS !== null
-								? formatDuration(elapsedS)
-								: undefined
-						}
-						chevron={mark}
-						expanded={open}
-						suffix={
-							<>
-								{!isActive &&
-									header.mediaClause !== null &&
-									header.text !== header.mediaClause && (
+					<span className="flex min-w-0 items-center">
+						<ActiveBrowserFavicon
+							active={isActive}
+							isBrowsing={isBrowsing}
+							thinkingGap={header.kind === "thinking-gap"}
+							sessionId={sessionId}
+							browsingUrl={activeTool?.browsingUrl}
+							browsingTabId={activeTool?.browsingTabId}
+						/>
+						<IntentShimmer
+							text={header.text}
+							active={isActive}
+							thinkingGap={header.kind === "thinking-gap"}
+							elapsed={
+								showActiveElapsed && elapsedS !== null
+									? formatDuration(elapsedS)
+									: undefined
+							}
+							chevron={mark}
+							expanded={open}
+							suffix={
+								<>
+									{!isActive &&
+										header.mediaClause !== null &&
+										header.text !== header.mediaClause && (
+											<>
+												<Dot />
+												<span className="shrink-0 text-[var(--lo-activity-ink)] transition-colors duration-fast group-hover/toolgroup:text-ink-muted group-focus-visible/toolgroup:text-ink-muted">
+													{header.mediaClause}
+												</span>
+											</>
+										)}
+									{completed && !isActive && (
 										<>
-											<Dot />
-											<span className="shrink-0 text-[var(--lo-activity-ink)] transition-colors duration-fast group-hover/toolgroup:text-ink-muted group-focus-visible/toolgroup:text-ink-muted">
-												{header.mediaClause}
+											{" "}
+											<span className="sr-only">
+												{t("ui.chat.canonical.turn_summary.completed")}
 											</span>
 										</>
 									)}
-								{completed && !isActive && (
-									<>
-										{" "}
-										<span className="sr-only">
-											{t("ui.chat.canonical.turn_summary.completed")}
-										</span>
-									</>
-								)}
-							</>
-						}
-					/>
+								</>
+							}
+						/>
+					</span>
 				)}
 			>
 				{/*

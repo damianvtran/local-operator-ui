@@ -37,6 +37,7 @@ import type {
 	TabActionsMenuRequest,
 	TabActionsMenuSelection,
 } from "../../../../../shared/browser-tab-actions-menu";
+import { isSafeFaviconSrc } from "../../../../../shared/favicon-url";
 import type { BrowserTabView } from "../hooks/use-browser-chrome";
 import { buildTabActionsMenuItems } from "../model/tab-actions-menu-model";
 import {
@@ -55,6 +56,7 @@ import {
 	physicalScrollEdges,
 	pointerIsAfterTab,
 } from "./browser-tab-direction";
+import { SiteFavicon } from "./site-favicon";
 
 export { captureBrowserTabWidthLock };
 
@@ -215,31 +217,25 @@ type CloseFocusPending = {
 	decided: boolean;
 };
 
-/** One fixed-size identity slot also anchors the existing actions menu. A text
- * chip plus a separate page mark used to erase the title at the 144px floor.
- * Distinct ownership glyphs are not colour-only; the tab's complete accessible
- * name and menu retain every state when the single compact badge has to choose.
- * No favicon bytes are published by main, so this never fetches a remote icon.
+/** One fixed-size 20x20 identity slot shared by `/browser`, its overflow list,
+ * and `RightCanvasTabStrip`, also anchoring the existing actions menu.
  *
- * FAVICON: DEFERRED (LOH-13 slice C). Electron's `page-favicon-updated`
- * delivers favicon URLs, but rendering one here would be a RENDERER fetch
- * of a page-chosen URL — the frozen design brief rules that out ("never a
- * renderer fetch"; a favicon is "main-owned, consent/origin-gated,
- * degrading to the state glyph"). An honest favicon therefore needs a
- * main-side fetch/cache that publishes bytes or a data URL through this
- * projection, behind the same origin/consent floor as the embedded
- * browser — a broader change than this slice, and the brief's own open
- * question. Until that lands the state glyph below is the tab's icon,
- * which has the virtue of never claiming a site identity the app has not
- * actually verified. */
-// The `animate` prop this slot used to take is gone with the pulse it drove:
-// loading now spins for every tab (below), so there is no per-call-site
-// motion left to switch.
+ * MAIN-OWNED FAVICON CONTRACT: Main fetches, sniffs, sanitizes, and caches site
+ * icons behind the `lo-favicon://<32-hex>/` custom scheme (`tab-favicon.ts`,
+ * `favicon-protocol.ts`) — the renderer never fetches remote icon URLs and
+ * `isSafeFaviconSrc` guards every `<img src>`. Primary 16x16 slot priority is
+ * `loading spinner -> failed fallback -> website favicon -> ownership/globe
+ * fallback`. A single 12x12 corner badge carries status or ownership with
+ * priority `request -> failed -> restored -> ownership (when favicon occupies
+ * the primary slot)`. Complete accessible names and menus still retain every
+ * state when the compact badge has to choose. */
 export const TabMark: FC<{
 	tab: BrowserTabView;
 	showOwnership?: boolean;
+	showFavicon?: boolean;
 	waitingOrdinal?: number;
-}> = ({ tab, showOwnership = true, waitingOrdinal }) => {
+}> = ({ tab, showOwnership = true, showFavicon = true, waitingOrdinal }) => {
+	const [failedSrc, setFailedSrc] = useState<string | null>(null);
 	const { shown, collapsed } = stateChips(tab, waitingOrdinal);
 	const states = [...shown, ...collapsed];
 	const status = states.find(
@@ -247,77 +243,92 @@ export const TabMark: FC<{
 			state === "request" || state === "failed" || state === "restored",
 	);
 	const owned = showOwnership && (tab.owner === "agent" || tab.handedOver);
-	// THE LOADING GLYPH WINS OVER THE OWNERSHIP GLYPH, and that reconciliation is
-	// the fix for the non-gating round-1 finding: the `owned` branch used to pick
-	// `Bot`/`Hand` FIRST, so a loading AGENT tab painted a spinning robot — motion
-	// on a glyph that means "an agent owns this tab", which is neither progress
-	// nor anything the motion explains. The spinner and the owner mark are two
-	// different facts about one tab and a mark slot holds one glyph, so the
-	// question is which fact is lost if the other is drawn. Ownership is NOT lost
-	// by drawing the spinner: it is carried by the `Agent`/`Shared` chip in the
-	// row and by the tab's own accessible name (`stateChips`, below), both of
-	// which survive regardless of the glyph. The loading state has no other
-	// per-tab signal at all — that is the whole premise of the per-tab spinner
-	// (spec §8.3) — so it is the fact that cannot be dropped, and the spinner is
-	// therefore drawn for every loading tab, agent-owned included.
-	const Icon =
-		tab.loading && !tab.failed
-			? LoaderCircle
-			: owned
-				? tab.handedOver
-					? Hand
-					: Bot
-				: Globe;
-	const Status =
+	const isLoading = tab.loading && !tab.failed;
+	const safeFavicon =
+		showFavicon && isSafeFaviconSrc(tab.favicon) ? tab.favicon : null;
+	const renderFavicon =
+		!isLoading &&
+		!tab.failed &&
+		safeFavicon !== null &&
+		failedSrc !== safeFavicon;
+
+	// Loading always owns the primary glyph so a background agent tab never
+	// paints a spinning robot; when a valid favicon renders on a settled owned
+	// tab, ownership steps cleanly into the 12x12 corner badge unless a higher-
+	// priority status (`request` / `failed` / `restored`) occupies that corner.
+	const FallbackIcon = isLoading
+		? LoaderCircle
+		: owned
+			? tab.handedOver
+				? Hand
+				: Bot
+			: Globe;
+
+	const cornerBadge =
 		status === "request"
-			? CircleHelp
+			? {
+					Icon: CircleHelp,
+					tag: "browser-tab-request",
+					color: "text-ink-muted",
+				}
 			: status === "failed"
-				? CircleAlert
-				: History;
+				? {
+						Icon: CircleAlert,
+						tag: "browser-tab-failed",
+						color: "text-danger",
+					}
+				: status === "restored"
+					? {
+							Icon: History,
+							tag: "browser-tab-restored",
+							color: "text-ink-muted",
+						}
+					: renderFavicon && owned
+						? {
+								Icon: tab.handedOver ? Hand : Bot,
+								tag: "browser-tab-ownership",
+								color:
+									"text-[color:var(--browser-tab-accent,var(--lo-accent))]",
+							}
+						: null;
+
 	return (
 		<span
 			className="relative inline-flex size-5 shrink-0 items-center justify-center"
 			aria-hidden
 			data-tour-tag="browser-tab-mark"
 		>
-			<Icon
-				data-tour-tag={
-					tab.loading && !tab.failed
-						? "browser-tab-spinner"
-						: owned
-							? "browser-tab-ownership"
-							: undefined
-				}
-				className={cn(
-					"size-4 shrink-0",
-					// The colour follows the GLYPH, not the ownership: a spinner is a
-					// progress mark and wears the register the strip gives progress
-					// (`ink-dim`), while the ownership glyph keeps `accent`. Painting a
-					// loading agent tab's spinner `accent` would make the one moving
-					// thing on the strip the loudest, which is the opposite of what an
-					// indeterminate background load should be.
-					owned && (!tab.loading || tab.failed)
-						? "text-[color:var(--browser-tab-accent,var(--lo-accent))]"
-						: "text-[color:var(--browser-tab-ink-dim,var(--lo-ink-dim))]",
-					// The per-tab loading spinner (brief 2.2): it must actually
-					// turn — a static dashed circle reads as a state glyph, not
-					// as progress — and under `prefers-reduced-motion` the global
-					// cap in `styles/index.css` freezes the rotation, leaving
-					// this same glyph standing as the static mark the brief
-					// requires, so the tab's loading state never disappears
-					// with the animation. The old `animate-pulse` on the active
-					// tab only was neither a spinner nor that fallback.
-					tab.loading && !tab.failed && "animate-spin",
-				)}
-			/>
-			{status && (
-				<Status
-					data-tour-tag={`browser-tab-${status}`}
+			{renderFavicon ? (
+				<SiteFavicon
+					src={safeFavicon}
+					dataTourTag="browser-tab-favicon"
+					onError={() => setFailedSrc(safeFavicon)}
+				/>
+			) : (
+				<FallbackIcon
+					data-tour-tag={
+						isLoading
+							? "browser-tab-spinner"
+							: owned
+								? "browser-tab-ownership"
+								: undefined
+					}
 					className={cn(
-						"absolute bottom-0 end-0 size-2.5 rounded-full bg-elevated",
-						status === "failed" ? "text-danger" : "text-ink-muted",
+						"size-4 shrink-0",
+						owned && !isLoading
+							? "text-[color:var(--browser-tab-accent,var(--lo-accent))]"
+							: "text-[color:var(--browser-tab-ink-dim,var(--lo-ink-dim))]",
+						isLoading && "animate-spin",
 					)}
 				/>
+			)}
+			{cornerBadge && (
+				<span className="absolute -bottom-0.5 -end-0.5 inline-flex size-3 items-center justify-center rounded-full bg-elevated">
+					<cornerBadge.Icon
+						data-tour-tag={cornerBadge.tag}
+						className={cn("size-2.5 shrink-0", cornerBadge.color)}
+					/>
+				</span>
 			)}
 		</span>
 	);

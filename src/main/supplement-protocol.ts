@@ -66,23 +66,27 @@ export type SupplementDocumentFetch = (
 ) => Promise<{ html: string | null }>;
 
 /**
+ * Scheme entry shared with the single pre-ready
+ * `protocol.registerSchemesAsPrivileged` call in `src/main/index.ts`.
+ */
+export const SUPPLEMENT_SCHEME_ENTRY = {
+	scheme: SUPPLEMENT_SCHEME,
+	privileges: {
+		standard: true,
+		secure: false,
+		corsEnabled: false,
+		bypassCSP: false,
+	},
+} as const;
+
+/**
  * Register the scheme as privileged. MUST run before the app is ready —
  * Electron accepts `registerSchemesAsPrivileged` only up to that point — which
  * is why this is a module-scope call in `index.ts`, beside the other
  * pre-ready wiring.
  */
 export function registerSupplementScheme(): void {
-	protocol.registerSchemesAsPrivileged([
-		{
-			scheme: SUPPLEMENT_SCHEME,
-			privileges: {
-				standard: true,
-				secure: false,
-				corsEnabled: false,
-				bypassCSP: false,
-			},
-		},
-	]);
+	protocol.registerSchemesAsPrivileged([SUPPLEMENT_SCHEME_ENTRY]);
 }
 
 /**

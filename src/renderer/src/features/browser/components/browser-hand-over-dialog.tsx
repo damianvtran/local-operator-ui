@@ -17,6 +17,7 @@ import {
 import type { FC } from "react";
 import { useEffect, useState } from "react";
 import type { BrowserTabView } from "../hooks/use-browser-chrome";
+import { TabMark } from "./browser-tab-strip";
 
 /**
  * Handing a tab the USER opened to a session. Design: docs/design/ui-browser-tab.md
@@ -115,9 +116,12 @@ export const BrowserHandOverDialog: FC<BrowserHandOverDialogProps> = ({
 					)}
 				</p>
 				{tab && (
-					<p className="truncate font-mono text-mono-sm text-ink-dim">
-						{tab.title}
-					</p>
+					<div className="flex min-w-0 items-center gap-2">
+						<TabMark tab={tab} showOwnership={false} />
+						<p className="min-w-0 truncate font-mono text-mono-sm text-ink-dim">
+							{tab.title}
+						</p>
+					</div>
 				)}
 				<div className="flex flex-col gap-1.5">
 					<Label htmlFor="browser-hand-over-session">

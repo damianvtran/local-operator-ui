@@ -62,6 +62,10 @@ export type ActiveToolFacts = {
 	phase: "composing" | "queued" | "running";
 	summary: string;
 	op: string;
+	/** Target URL from `browser` tool args (`open`/`goto`), omitted for other tools. */
+	browsingUrl?: string | null;
+	/** Target numeric tab ID from `browser` tool args when explicitly numeric. */
+	browsingTabId?: number | null;
 };
 
 export type ToolGroupHeaderInput = {
