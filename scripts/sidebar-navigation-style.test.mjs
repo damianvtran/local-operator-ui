@@ -1128,6 +1128,124 @@ test("the More icon is the current page when the page lives inside More (icons o
 	assert.equal(elsewhere, null, "no aria-current when the page is visible");
 });
 
+/*
+ * THE ICON ROW'S DRAWING (design pass, PR 4). jsdom has no layout, so the
+ * geometry the pass measured in the real Storybook is pinned by the classes that
+ * make it: a scroll box with room for the badges, a ring inside the button, a
+ * badge that stays inside the gap, and a shape (not only a fill) on the current
+ * icon. Every class below is read off the real mount.
+ */
+const WHITESPACE = /\s+/;
+const tokens = (node) => (node?.getAttribute("class") ?? "").split(WHITESPACE);
+const CURRENT_BAR = [
+	"after:absolute",
+	"after:inset-x-3",
+	"after:bottom-0",
+	"after:h-0.5",
+	"after:bg-accent",
+];
+
+test("the icon row's scroll box has room for the corner badges; the list's box is unchanged", async () => {
+	const area = (appearance) =>
+		withNavigation({ appearance, features: FEATURES }, (container) =>
+			tokens(container.querySelector("[data-sidebar-destinations-area]")),
+		);
+	const icons = await area(ICONS);
+	for (const token of ["-mx-1", "px-1", "py-1"]) {
+		assert.ok(icons.includes(token), `icons box has ${token}`);
+	}
+	// It stays a scroller with its cap: only room was added.
+	assert.ok(icons.includes("overflow-y-auto"));
+	assert.ok(icons.includes("max-h-[50dvh]"));
+	const list = await withNavigation(
+		{ appearance: withDefaults(), features: FEATURES },
+		(container) =>
+			container
+				.querySelector("[data-sidebar-destinations-area]")
+				.getAttribute("class"),
+	);
+	assert.equal(
+		list,
+		"relative min-h-0 max-h-[50dvh] overflow-y-auto select-none",
+		"the list's scroll box is today's, byte for byte",
+	);
+});
+
+test("the icon row's focus ring is inside the button and its badge stays inside the 2px gap", async () => {
+	const read = await withNavigation(
+		{ appearance: ICONS, features: FEATURES },
+		(container) => {
+			const line = container.querySelector("[data-sidebar-destinations]");
+			const buttons = [...line.querySelectorAll("button[data-tour-tag]")];
+			return {
+				gap: tokens(line),
+				buttons: buttons.map((button) => tokens(button)),
+				more: tokens(line.querySelector("[data-sidebar-more]")),
+				badge: tokens(
+					line
+						.querySelector('[data-tour-tag="nav-item-aida"]')
+						?.querySelector(".absolute.-top-1"),
+				),
+			};
+		},
+	);
+	assert.ok(
+		read.gap.includes("gap-0.5"),
+		"the gap is the 2px the row fits 7 in",
+	);
+	for (const classes of [...read.buttons, read.more]) {
+		assert.ok(
+			classes.includes("focus-visible:-outline-offset-2"),
+			"ring drawn inside",
+		);
+		assert.ok(
+			!classes.includes("focus-visible:outline-offset-2"),
+			"no outside ring left in the gap",
+		);
+	}
+	assert.ok(read.badge.includes("-end-1"), "badge reaches 2px, not 4px");
+	assert.ok(!read.badge.includes("-end-1.5"));
+	// The strip's 4px reach is pinned by its golden (chat-sidebar-today-identity).
+});
+
+test("the current icon carries an accent bar as well as its fill; the list's current row does not", async () => {
+	const read = await withNavigation(
+		{ appearance: ICONS, route: "/agents", features: FEATURES },
+		(container) => {
+			const line = container.querySelector("[data-sidebar-destinations]");
+			return [...line.querySelectorAll("button[data-tour-tag]")].map(
+				(button) => ({
+					current: button.getAttribute("aria-current") === "page",
+					classes: tokens(button),
+				}),
+			);
+		},
+	);
+	assert.equal(read.filter((icon) => icon.current).length, 1);
+	for (const icon of read) {
+		for (const token of CURRENT_BAR) {
+			assert.equal(
+				icon.classes.includes(token),
+				icon.current,
+				`${token} only on the current icon`,
+			);
+		}
+	}
+	// The More icon wears it too when the page is folded inside it.
+	const more = await withNavigation(
+		{ appearance: ICONS, route: "/schedules", layout: aidaInMoreLayout() },
+		(container) => tokens(container.querySelector("[data-sidebar-more]")),
+	);
+	for (const token of CURRENT_BAR) assert.ok(more.includes(token), token);
+	// List mode: no bar anywhere in the destinations.
+	const list = await withNavigation(
+		{ appearance: withDefaults(), route: "/agents", features: FEATURES },
+		(container) =>
+			container.querySelector("[data-sidebar-destinations]").outerHTML,
+	);
+	assert.ok(!list.includes("after:"), "no pseudo-element bar in the list");
+});
+
 after(() => {
 	if (HOST_NAVIGATOR)
 		Object.defineProperty(globalThis, "navigator", HOST_NAVIGATOR);

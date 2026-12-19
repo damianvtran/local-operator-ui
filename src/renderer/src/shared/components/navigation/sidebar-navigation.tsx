@@ -402,6 +402,27 @@ export const StripFeedKeeper: FC = () => {
 const DESTINATION_ROW =
 	"flex min-h-[30px] w-full items-stretch rounded-md text-body-sm transition-colors duration-fast ease-out-quart";
 const EXPANDED_BUTTON_SPACING = "gap-2 px-2";
+
+/*
+ * THE ICON ROW'S OWN SHAPES (Navigation style `icons`; the list never wears
+ * them). Measured in the real Storybook (design pass, PR 4):
+ *
+ * - THE FOCUS RING IS INSET. An outside ring (offset 2px + 2px line) reached 4px
+ *   into the 2px gap and drew over the PREVIOUS icon's corner badge, and was
+ *   cut off by the scroll box at the row's ends. Inside the 32px button it
+ *   needs no room of its own, so the gap stays 2px and a 244px line still takes
+ *   seven icons.
+ * - THE CURRENT PAGE IS MARKED BY SHAPE. `row-selected` is 1.11:1 (dark) /
+ *   1.13:1 (light) against the sidebar, so the fill alone is nearly invisible on
+ *   a square button with no label to take the weight. A 2px `accent` bar under
+ *   the glyph is a mark colour-blindness and a low-contrast screen cannot lose;
+ *   it is 10px wide and centred so the busy mark in the other corner stays
+ *   clear of it.
+ */
+const ICON_BUTTON_FOCUS =
+	"focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:-outline-offset-2";
+const ICON_CURRENT_BAR =
+	"relative after:pointer-events-none after:absolute after:inset-x-3 after:bottom-0 after:h-0.5 after:rounded-full after:bg-accent";
 const STANDALONE_ROW = cn(
 	"group flex min-h-[30px] w-full items-center rounded-md py-1 text-body-sm transition-colors duration-fast ease-out-quart",
 	EXPANDED_BUTTON_SPACING,
@@ -1763,7 +1784,11 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 					icon
 						? /* An icon has no text, so its box is the strip button's 32px
 						     square and it always carries the name. */
-							"flex size-8 items-center justify-center rounded-md text-body-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2"
+							cn(
+								"flex size-8 items-center justify-center rounded-md text-body-sm",
+								ICON_BUTTON_FOCUS,
+								item.isActive && ICON_CURRENT_BAR,
+							)
 						: "flex min-h-[30px] min-w-0 flex-1 items-center rounded-md text-body-sm",
 					!icon &&
 						(expanded
@@ -1795,7 +1820,14 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 					<span className="relative flex size-7 shrink-0 items-center justify-center">
 						{glyph}
 						{cornerMark !== null && (
-							<span className="pointer-events-none absolute -top-1 -end-1.5 flex">
+							<span
+								className={cn(
+									"pointer-events-none absolute -top-1",
+									/* The icon row's mark reaches 2px past its button, not 4px:
+									   the 2px gap is all there is before the next icon. */
+									icon ? "-end-1 flex" : "-end-1.5 flex",
+								)}
+							>
 								<SidebarAttentionMark
 									count={attention}
 									needsYou={item.needsYou === true}
@@ -2490,9 +2522,9 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 								className={cn(
 									"flex size-8 items-center justify-center rounded-md",
 									"transition-colors duration-fast ease-out-quart",
-									"focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2",
+									ICON_BUTTON_FOCUS,
 									reveals
-										? rowCurrent
+										? cn(rowCurrent, ICON_CURRENT_BAR)
 										: "text-ink-muted hover:bg-row-hover hover:text-ink",
 								)}
 							>
@@ -2500,7 +2532,7 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 									<Ellipsis size={16} aria-hidden="true" />
 									{sidebarBadgeMark(badgeStyle, moreMark, moreNeedsYou) !==
 										null && (
-										<span className="pointer-events-none absolute -top-1 -end-1.5 flex">
+										<span className="pointer-events-none absolute -top-1 -end-1 flex">
 											<SidebarAttentionMark
 												count={moreMark}
 												needsYou={moreNeedsYou}
@@ -2677,7 +2709,18 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 						ref={destinationsRef}
 						data-sidebar-destinations-area=""
 						data-sidebar-dragging={dragId !== null ? "" : undefined}
-						className="relative min-h-0 max-h-[50dvh] overflow-y-auto select-none"
+						className={cn(
+							"relative min-h-0 max-h-[50dvh] overflow-y-auto select-none",
+							/*
+							 * THE ICON ROW'S BREATHING ROOM. `overflow-y-auto` clips on both
+							 * axes, and the corner badges stand 2px above and 2px past their
+							 * 32px buttons, so a flush box cut a dot to a half circle and a
+							 * count pill by 2px. 4px all round clears them and keeps the row
+							 * off New chat; `-mx-1` takes the side room out of the column's
+							 * own padding so the line is as wide as the list's.
+							 */
+							iconMode && "-mx-1 px-1 py-1",
+						)}
 					>
 						<ul
 							data-sidebar-destinations=""
