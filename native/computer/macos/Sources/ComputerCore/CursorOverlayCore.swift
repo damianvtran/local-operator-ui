@@ -79,7 +79,10 @@ package struct CursorExposure: Equatable, Sendable {
     package let covers: [CGRect]
     package let panelOrdered: Bool
 
-    package init?(anchor: CursorAnchor, windows: [CursorWindow], screen: CGRect, ignoringPanel: CGWindowID? = nil) {
+    package init?(
+        anchor: CursorAnchor, windows: [CursorWindow], screen: CGRect,
+        ignoringPanel: CGWindowID? = nil, displayBounds: [CGRect] = []
+    ) {
         guard let index = windows.firstIndex(of: anchor.window), (0...3).contains(anchor.window.layer) else { return nil }
         let rect = screen.intersection(anchor.window.bounds)
         guard CursorCaretGeometry.isValidElementRect(rect) else { return nil }
@@ -90,6 +93,7 @@ package struct CursorExposure: Equatable, Sendable {
         panelOrdered = panel != nil && above.last?.id == panel
         covers = above.compactMap { window in
             if window.id == panel { return nil }
+            if window.isSystemCompositorBackdrop(displayBounds: displayBounds) { return nil }
             let overlap = window.bounds.integral.intersection(rect)
             return overlap.isEmpty ? nil : overlap
         }

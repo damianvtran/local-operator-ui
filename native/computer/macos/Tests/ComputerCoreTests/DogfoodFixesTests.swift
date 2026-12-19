@@ -406,6 +406,414 @@ struct DogfoodFixesTests {
         }
     }
 
+    // MARK: - macOS 27.2 Permanent System Compositor Backdrop Exclusion
+
+    @Test("macOS 27 permanent system compositor backdrops (Notification Centre, Dock, Window Server Cursor) are excluded with displayBounds while real UI overlays stay fail-closed")
+    func macOS27CompositorBackdropsVsRealOccluders() throws {
+        let primaryDisplay = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+        let targetBounds = CGRect(x: 120, y: 90, width: 1440, height: 900)
+        // Intentionally inside the 28×40 hardware cursor sprite at (420, 566, 28, 40).
+        let clickPoint = CGPoint(x: 430, y: 580)
+
+        let targetWin = CursorWindow(
+            pid: 4200,
+            id: "100",
+            bounds: targetBounds,
+            layer: 0,
+            isAXWindow: true,
+            title: "Local Operator",
+            alpha: 1.0,
+            ownerName: "Local Operator",
+            ownerBundleId: "com.local-operator.desktop"
+        )
+        let cursorSprite = CursorWindow(
+            pid: 424,
+            id: "6",
+            bounds: CGRect(x: 420, y: 566, width: 28, height: 40),
+            layer: 2_147_483_630,
+            isAXWindow: nil,
+            title: "Cursor",
+            alpha: 1.0,
+            ownerName: "Window Server",
+            ownerBundleId: nil
+        )
+        let cursorSpriteEmptyBundle = CursorWindow(
+            pid: 424,
+            id: "6",
+            bounds: CGRect(x: 420, y: 566, width: 28, height: 40),
+            layer: 2_147_483_630,
+            isAXWindow: nil,
+            title: "Cursor",
+            alpha: 1.0,
+            ownerName: "Window Server",
+            ownerBundleId: ""
+        )
+        let notificationCentreBackdrop = CursorWindow(
+            pid: 1185,
+            id: "62",
+            bounds: primaryDisplay,
+            layer: 23,
+            isAXWindow: nil,
+            title: "Notification Center",
+            alpha: 1.0,
+            ownerName: "Notification Centre",
+            ownerBundleId: "com.apple.notificationcenterui"
+        )
+        let dockBackdrop = CursorWindow(
+            pid: 955,
+            id: "27",
+            bounds: primaryDisplay,
+            layer: 20,
+            isAXWindow: nil,
+            title: "Dock",
+            alpha: 1.0,
+            ownerName: "Dock",
+            ownerBundleId: "com.apple.dock"
+        )
+
+        // 1. Live macOS 27.2 compositor stack above target window MUST NOT occlude clicks or cursor overlays.
+        #expect(cursorSprite.isSystemCompositorBackdrop(displayBounds: [primaryDisplay]) == true)
+        #expect(cursorSpriteEmptyBundle.isSystemCompositorBackdrop(displayBounds: [primaryDisplay]) == true)
+        #expect(notificationCentreBackdrop.isSystemCompositorBackdrop(displayBounds: [primaryDisplay]) == true)
+        #expect(dockBackdrop.isSystemCompositorBackdrop(displayBounds: [primaryDisplay]) == true)
+
+        let liveStack = [cursorSprite, notificationCentreBackdrop, dockBackdrop, targetWin]
+        let expectedAnchor = CursorAnchor(point: clickPoint, window: targetWin)
+
+        let diagRes = CursorAnchor.diagnose(
+            pid: 4200,
+            frontmostPID: 4200,
+            windowID: "100",
+            windowBounds: targetBounds,
+            point: clickPoint,
+            windows: liveStack,
+            scope: .desktop,
+            displayBounds: [primaryDisplay],
+            onDisplay: { _ in true }
+        )
+        #expect(diagRes == .anchored(expectedAnchor))
+
+        let resolved = CursorAnchor.resolve(
+            pid: 4200,
+            frontmostPID: 4200,
+            windowID: "100",
+            windowBounds: targetBounds,
+            point: clickPoint,
+            windows: liveStack,
+            scope: .desktop,
+            displayBounds: [primaryDisplay],
+            onDisplay: { _ in true }
+        )
+        #expect(resolved == expectedAnchor)
+
+        let exposure = try #require(
+            CursorExposure(
+                anchor: expectedAnchor,
+                windows: liveStack,
+                screen: primaryDisplay,
+                displayBounds: [primaryDisplay]
+            )
+        )
+        #expect(exposure.covers.isEmpty)
+        #expect(exposure.contains(clickPoint))
+
+        // Frame-tick equality invariant remains unaffected by `ownerBundleId`.
+        let frameTickTarget = CursorWindow(pid: 4200, id: "100", bounds: targetBounds, layer: 0)
+        #expect(targetWin == frameTickTarget)
+
+        // 2. Locale and nil-bundle-ID fallback cases.
+        let ncNilBundleCA = CursorWindow(
+            pid: 1185, id: "63", bounds: primaryDisplay, layer: 23,
+            title: "Notification Center", alpha: 1.0, ownerName: "Notification Centre", ownerBundleId: nil
+        )
+        let ncNilBundleUS = CursorWindow(
+            pid: 1185, id: "64", bounds: primaryDisplay, layer: 23,
+            title: "Notification Center", alpha: 1.0, ownerName: "Notification Center", ownerBundleId: nil
+        )
+        let ncLocalizedFR = CursorWindow(
+            pid: 1185, id: "65", bounds: primaryDisplay, layer: 23,
+            title: "Centre de notifications", alpha: 1.0, ownerName: "Centre de notifications",
+            ownerBundleId: "com.apple.notificationcenterui"
+        )
+        let dockNilBundle = CursorWindow(
+            pid: 955, id: "28", bounds: primaryDisplay, layer: 20,
+            title: "Dock", alpha: 1.0, ownerName: "Dock", ownerBundleId: ""
+        )
+        for backdrop in [ncNilBundleCA, ncNilBundleUS, ncLocalizedFR, dockNilBundle] {
+            #expect(backdrop.isSystemCompositorBackdrop(displayBounds: [primaryDisplay]) == true)
+        }
+
+        // 3. Empty `displayBounds` MUST strictly fail closed for shell canvases, while hardware Cursor still passes.
+        #expect(notificationCentreBackdrop.isSystemCompositorBackdrop(displayBounds: []) == false)
+        #expect(dockBackdrop.isSystemCompositorBackdrop(displayBounds: []) == false)
+        #expect(cursorSprite.isSystemCompositorBackdrop(displayBounds: []) == true)
+
+        for shellBackdrop in [notificationCentreBackdrop, dockBackdrop] {
+            let emptyBoundsRes = CursorAnchor.diagnose(
+                pid: 4200,
+                frontmostPID: 4200,
+                windowID: "100",
+                windowBounds: targetBounds,
+                point: clickPoint,
+                windows: [shellBackdrop, targetWin],
+                scope: .desktop,
+                displayBounds: [],
+                onDisplay: { _ in true }
+            )
+            guard case let .failed(failure) = emptyBoundsRes else {
+                Issue.record("Expected fail-closed occlusion when displayBounds is empty for id=\(shellBackdrop.id)")
+                continue
+            }
+            #expect(failure.reason == "occluded_by_window")
+            #expect(failure.occluderWindowID == shellBackdrop.id)
+            #expect(
+                CursorExposure(
+                    anchor: expectedAnchor,
+                    windows: [shellBackdrop, targetWin],
+                    screen: primaryDisplay,
+                    displayBounds: []
+                ) == nil
+            )
+        }
+
+        // 4. EVERY real system and app UI overlay MUST STILL OCCLUDE fail-closed even with `displayBounds`.
+        let smallNCBanner = CursorWindow(
+            pid: 1185, id: "701",
+            bounds: CGRect(x: 350, y: 540, width: 360, height: 100),
+            layer: 23, title: "Banner", alpha: 1.0,
+            ownerName: "Notification Centre", ownerBundleId: "com.apple.notificationcenterui"
+        )
+        let ncSidePanel = CursorWindow(
+            pid: 1185, id: "702",
+            bounds: CGRect(x: 200, y: 33, width: 380, height: 1080),
+            layer: 23, title: "Today", alpha: 1.0,
+            ownerName: "Notification Centre", ownerBundleId: "com.apple.notificationcenterui"
+        )
+        let ncBelow95Width = CursorWindow(
+            pid: 1185, id: "703",
+            bounds: CGRect(x: 0, y: 0, width: 1640, height: 1117),
+            layer: 23, title: "Notification Center", alpha: 1.0,
+            ownerName: "Notification Centre", ownerBundleId: "com.apple.notificationcenterui"
+        )
+        let ncBelow95Height = CursorWindow(
+            pid: 1185, id: "704",
+            bounds: CGRect(x: 0, y: 0, width: 1728, height: 1060),
+            layer: 23, title: "Notification Center", alpha: 1.0,
+            ownerName: "Notification Centre", ownerBundleId: "com.apple.notificationcenterui"
+        )
+        let visibleDockStrip = CursorWindow(
+            pid: 955, id: "705",
+            bounds: CGRect(x: 200, y: 550, width: 900, height: 70),
+            layer: 20, title: "Dock", alpha: 1.0,
+            ownerName: "Dock", ownerBundleId: "com.apple.dock"
+        )
+        let fullWidthDockStrip = CursorWindow(
+            pid: 955, id: "706",
+            bounds: CGRect(x: 0, y: 550, width: 1728, height: 70),
+            layer: 20, title: "Dock", alpha: 1.0,
+            ownerName: "Dock", ownerBundleId: "com.apple.dock"
+        )
+        let dockFolderPopup = CursorWindow(
+            pid: 955, id: "707",
+            bounds: CGRect(x: 300, y: 400, width: 320, height: 340),
+            layer: 20, title: "Applications", alpha: 1.0,
+            ownerName: "Dock", ownerBundleId: "com.apple.dock"
+        )
+        let userNotificationModal = CursorWindow(
+            pid: 1200, id: "708",
+            bounds: CGRect(x: 300, y: 300, width: 410, height: 514),
+            layer: 8, title: "Alert", alpha: 1.0,
+            ownerName: "UserNotificationCenter", ownerBundleId: "com.apple.UserNotificationCenter"
+        )
+        let windowServerMenubar = CursorWindow(
+            pid: 424, id: "7",
+            bounds: CGRect(x: 0, y: 560, width: 1728, height: 33),
+            layer: 24, title: "Menubar", alpha: 1.0,
+            ownerName: "Window Server", ownerBundleId: nil
+        )
+        let windowServerNonCursorHighLayer = CursorWindow(
+            pid: 424, id: "709",
+            bounds: CGRect(x: 400, y: 550, width: 120, height: 80),
+            layer: 2_147_483_630, title: "Shield", alpha: 1.0,
+            ownerName: "Window Server", ownerBundleId: nil
+        )
+        let securityAgentSheet = CursorWindow(
+            pid: 1300, id: "710",
+            bounds: primaryDisplay,
+            layer: 1000, title: "SecurityAgent", alpha: 1.0,
+            ownerName: "SecurityAgent", ownerBundleId: "com.apple.SecurityAgent"
+        )
+        let coreServicesUIAgent = CursorWindow(
+            pid: 1301, id: "711",
+            bounds: CGRect(x: 300, y: 400, width: 460, height: 260),
+            layer: 8, title: "Authentication", alpha: 1.0,
+            ownerName: "CoreServicesUIAgent", ownerBundleId: "com.apple.coreservices.uiagent"
+        )
+        let spoofedDockApp = CursorWindow(
+            pid: 9991, id: "712",
+            bounds: primaryDisplay,
+            layer: 20, title: "Dock", alpha: 1.0,
+            ownerName: "Dock", ownerBundleId: "com.evil.overlay"
+        )
+        let spoofedNCApp = CursorWindow(
+            pid: 9992, id: "713",
+            bounds: primaryDisplay,
+            layer: 23, title: "Notification Center", alpha: 1.0,
+            ownerName: "Notification Centre", ownerBundleId: "com.evil.overlay"
+        )
+        let spoofedCursorApp = CursorWindow(
+            pid: 9993, id: "714",
+            bounds: CGRect(x: 400, y: 550, width: 80, height: 80),
+            layer: 2_147_483_630, title: "Cursor", alpha: 1.0,
+            ownerName: "Window Server", ownerBundleId: "com.evil.overlay"
+        )
+        let samePIDSheet = CursorWindow(
+            pid: 4200, id: "715",
+            bounds: CGRect(x: 320, y: 500, width: 320, height: 180),
+            layer: 0, isAXWindow: false, title: "", alpha: 1.0,
+            ownerName: "Local Operator", ownerBundleId: "com.local-operator.desktop"
+        )
+        let samePIDFloatingPanel = CursorWindow(
+            pid: 4200, id: "716",
+            bounds: CGRect(x: 320, y: 500, width: 300, height: 184),
+            layer: 3, isAXWindow: false, title: "", alpha: 1.0,
+            ownerName: "Local Operator", ownerBundleId: "com.local-operator.desktop"
+        )
+        let crossAppLayer0 = CursorWindow(
+            pid: 8888, id: "717",
+            bounds: CGRect(x: 200, y: 300, width: 600, height: 400),
+            layer: 0, isAXWindow: nil, title: "Finder", alpha: 1.0,
+            ownerName: "Finder", ownerBundleId: "com.apple.finder"
+        )
+
+        let realOccluders = [
+            smallNCBanner,
+            ncSidePanel,
+            ncBelow95Width,
+            ncBelow95Height,
+            visibleDockStrip,
+            fullWidthDockStrip,
+            dockFolderPopup,
+            userNotificationModal,
+            windowServerMenubar,
+            windowServerNonCursorHighLayer,
+            securityAgentSheet,
+            coreServicesUIAgent,
+            spoofedDockApp,
+            spoofedNCApp,
+            spoofedCursorApp,
+            samePIDSheet,
+            samePIDFloatingPanel,
+            crossAppLayer0,
+        ]
+        for occluder in realOccluders {
+            #expect(
+                occluder.isSystemCompositorBackdrop(displayBounds: [primaryDisplay]) == false,
+                "Real occluder id=\(occluder.id) owner=\(occluder.ownerName ?? "?") must NOT be classified as a backdrop"
+            )
+            // Place real occluder underneath the 3 permanent backdrops and above targetWin:
+            // diagnosis MUST skip the backdrops and report the exact real occluder!
+            let res = CursorAnchor.diagnose(
+                pid: 4200,
+                frontmostPID: 4200,
+                windowID: "100",
+                windowBounds: targetBounds,
+                point: clickPoint,
+                windows: [cursorSprite, notificationCentreBackdrop, dockBackdrop, occluder, targetWin],
+                scope: .desktop,
+                displayBounds: [primaryDisplay],
+                onDisplay: { _ in true }
+            )
+            guard case let .failed(failure) = res else {
+                Issue.record("Expected real occluder id=\(occluder.id) to block input")
+                continue
+            }
+            #expect(failure.reason == "occluded_by_window")
+            #expect(failure.occluderWindowID == occluder.id)
+            #expect(failure.occluderLayer == occluder.layer)
+        }
+    }
+
+    @Test("Multi-display compositor backdrop geometry checks per-display intersection cleanly")
+    func multiDisplayCompositorBackdropGeometry() {
+        let primary = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+        let externalRight = CGRect(x: 1728, y: 0, width: 2560, height: 1440)
+        let externalLeft = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
+        let allDisplays = [primary, externalRight, externalLeft]
+
+        let dockOnExternalRight = CursorWindow(
+            pid: 955, id: "801", bounds: externalRight, layer: 20,
+            title: "Dock", alpha: 1.0, ownerName: "Dock", ownerBundleId: "com.apple.dock"
+        )
+        let ncOnExternalLeft = CursorWindow(
+            pid: 1185, id: "802", bounds: externalLeft, layer: 23,
+            title: "Notification Center", alpha: 1.0, ownerName: "Notification Centre",
+            ownerBundleId: "com.apple.notificationcenterui"
+        )
+        // Backdrop inset beneath a 33pt menu bar on primary (100% width × 97.0% height -> >= 95%).
+        let ncBelowMenubar = CursorWindow(
+            pid: 1185, id: "803", bounds: CGRect(x: 0, y: 33, width: 1728, height: 1084), layer: 23,
+            title: "Notification Center", alpha: 1.0, ownerName: "Notification Centre",
+            ownerBundleId: "com.apple.notificationcenterui"
+        )
+        // A 1728×1117 window placed on the larger 2560×1440 display covers only 67.5% × 77.6% of
+        // `externalRight` and 0% of `primary` — MUST NOT match `primary`'s dimensions!
+        let partialWindowOnLargeDisplay = CursorWindow(
+            pid: 955, id: "804", bounds: CGRect(x: 1728, y: 0, width: 1728, height: 1117), layer: 20,
+            title: "Dock", alpha: 1.0, ownerName: "Dock", ownerBundleId: "com.apple.dock"
+        )
+        // Degenerate zero-sized display entry must never trigger a false backdrop match.
+        let smallBanner = CursorWindow(
+            pid: 1185, id: "805", bounds: CGRect(x: 10, y: 10, width: 360, height: 100), layer: 23,
+            title: "Banner", alpha: 1.0, ownerName: "Notification Centre",
+            ownerBundleId: "com.apple.notificationcenterui"
+        )
+
+        #expect(dockOnExternalRight.isSystemCompositorBackdrop(displayBounds: allDisplays) == true)
+        #expect(ncOnExternalLeft.isSystemCompositorBackdrop(displayBounds: allDisplays) == true)
+        #expect(ncBelowMenubar.isSystemCompositorBackdrop(displayBounds: allDisplays) == true)
+        #expect(partialWindowOnLargeDisplay.isSystemCompositorBackdrop(displayBounds: allDisplays) == false)
+        #expect(smallBanner.isSystemCompositorBackdrop(displayBounds: [CGRect.zero, CGRect.null]) == false)
+
+        // End-to-end check on external right display target window.
+        let externalWin = CursorWindow(
+            pid: 6100, id: "900", bounds: CGRect(x: 1900, y: 100, width: 1600, height: 1000),
+            layer: 0, isAXWindow: true, title: "IDE", alpha: 1.0,
+            ownerName: "IDE", ownerBundleId: "com.example.ide"
+        )
+        let extPoint = CGPoint(x: 2400, y: 500)
+        let extRes = CursorAnchor.diagnose(
+            pid: 6100,
+            frontmostPID: 6100,
+            windowID: "900",
+            windowBounds: externalWin.bounds,
+            point: extPoint,
+            windows: [dockOnExternalRight, externalWin],
+            scope: .desktop,
+            displayBounds: allDisplays,
+            onDisplay: { _ in true }
+        )
+        #expect(extRes == .anchored(CursorAnchor(point: extPoint, window: externalWin)))
+
+        let partialFail = CursorAnchor.diagnose(
+            pid: 6100,
+            frontmostPID: 6100,
+            windowID: "900",
+            windowBounds: externalWin.bounds,
+            point: extPoint,
+            windows: [partialWindowOnLargeDisplay, externalWin],
+            scope: .desktop,
+            displayBounds: allDisplays,
+            onDisplay: { _ in true }
+        )
+        if case let .failed(f) = partialFail {
+            #expect(f.reason == "occluded_by_window")
+            #expect(f.occluderWindowID == "804")
+        } else {
+            Issue.record("Expected partialWindowOnLargeDisplay to occlude")
+        }
+    }
+
     // MARK: - Defect 3: Sparse Chromium/Electron Web Shell Detection
 
     @Test("AXDiffEngine.looksLikeSparseWebShell detects cold empty Chromium/Electron shells without slowing native apps")

@@ -132,6 +132,7 @@ public struct CursorWindow: Equatable, Sendable {
     public let title: String?
     public let alpha: Double
     public let ownerName: String?
+    public let ownerBundleId: String?
 
     public static func == (lhs: CursorWindow, rhs: CursorWindow) -> Bool {
         lhs.pid == rhs.pid && lhs.id == rhs.id && lhs.bounds == rhs.bounds && lhs.layer == rhs.layer
@@ -179,6 +180,70 @@ public struct CursorWindow: Equatable, Sendable {
             && self.bounds.height >= targetBounds.height * 0.85
     }
 
+    /// Returns `true` ONLY for permanent macOS system compositor canvases that always
+    /// sit above normal app windows in `CGWindowListCopyWindowInfo` (macOS 27's full-display
+    /// transparent `Notification Centre` / `Dock` shell backdrops and the Window Server
+    /// hardware `Cursor` sprite) and must not cause false click/cursor occlusion.
+    ///
+    /// Safety invariants (strictly fail-closed for all real UI overlays):
+    /// - Real Notification Center banners (e.g. 360×100), Notification Center Today/widget
+    ///   side panels (e.g. 380×1080), visible Dock strips/popups (e.g. 900×70),
+    ///   `com.apple.UserNotificationCenter` modal alerts (layer 8), `Window Server`
+    ///   `Menubar` (layer 24), `SecurityAgent` / `CoreServicesUIAgent` password sheets
+    ///   (layer 1000 or any layer), and all third-party/same-PID windows return `false`.
+    /// - Full-display shell canvases require BOTH an allowlisted system identity AND
+    ///   >= 95% coverage of BOTH width and height of an active display in `displayBounds`.
+    ///   When `displayBounds` is empty, shell canvases always fail closed (`false`).
+    public func isSystemCompositorBackdrop(displayBounds: [CGRect]) -> Bool {
+        let trimmedBundleID = (self.ownerBundleId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // 1. Hardware cursor sprite (`CGWindowLevelForKey(.cursorWindow)` = 2_147_483_630).
+        // Never excludes `Window Server` `Menubar` (layer 24) or `SecurityAgent` (layer 1000),
+        // and rejects third-party app bundle IDs spoofing the `"Window Server"` name.
+        if self.layer >= 1_000_000
+            && self.title == "Cursor"
+            && (trimmedBundleID.isEmpty
+                || (trimmedBundleID == "com.apple.WindowServer" && self.ownerName == "Window Server"))
+        {
+            return true
+        }
+
+        // 2. Permanent full-display transparent desktop shell canvases (`Notification Centre`
+        //    at layer 23 and `Dock` at layer 20 on macOS 27+). Fail closed without display bounds.
+        guard (20...23).contains(self.layer), !displayBounds.isEmpty else {
+            return false
+        }
+
+        let isShellCanvasOwner: Bool
+        if !trimmedBundleID.isEmpty {
+            isShellCanvasOwner =
+                trimmedBundleID == "com.apple.notificationcenterui"
+                || trimmedBundleID == "com.apple.dock"
+        } else {
+            let trimmedOwner = (self.ownerName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let loweredOwner = trimmedOwner.lowercased()
+            isShellCanvasOwner =
+                loweredOwner == "notification center"
+                || loweredOwner == "notification centre"
+                || trimmedOwner == "Dock"
+        }
+        guard isShellCanvasOwner else {
+            return false
+        }
+
+        guard CursorCaretGeometry.isValidElementRect(self.bounds) else {
+            return false
+        }
+
+        return displayBounds.contains { display in
+            guard CursorCaretGeometry.isValidElementRect(display) else { return false }
+            let overlap = self.bounds.intersection(display)
+            guard !overlap.isNull, !overlap.isEmpty else { return false }
+            return overlap.width >= display.width * 0.95
+                && overlap.height >= display.height * 0.95
+        }
+    }
+
     /// AX doesn't expose a public CGWindowID bridge. A title (or the first
     /// window in the list) is not identity. Reject ambiguous stacked windows
     /// even when a requested ID would have picked one of the two, while ignoring
@@ -203,7 +268,8 @@ public struct CursorWindow: Equatable, Sendable {
         isAXWindow: Bool? = nil,
         title: String? = nil,
         alpha: Double = 1.0,
-        ownerName: String? = nil
+        ownerName: String? = nil,
+        ownerBundleId: String? = nil
     ) {
         self.pid = pid
         self.id = id
@@ -213,6 +279,7 @@ public struct CursorWindow: Equatable, Sendable {
         self.title = title
         self.alpha = alpha
         self.ownerName = ownerName
+        self.ownerBundleId = ownerBundleId
     }
 }
 
@@ -294,7 +361,8 @@ public struct CursorAnchor: Equatable, Sendable {
 
     public static func diagnose(
         pid: Int32, frontmostPID: Int32?, windowID: String?, windowBounds: CGRect?,
-        point: CGPoint?, windows: [CursorWindow], scope: CursorScope = .desktop, onDisplay: (CGPoint) -> Bool
+        point: CGPoint?, windows: [CursorWindow], scope: CursorScope = .desktop,
+        displayBounds: [CGRect] = [], onDisplay: (CGPoint) -> Bool
     ) -> CursorAnchorResolution {
         // App feedback is relative to that window's own plane. It doesn't
         // require application focus, but never bypasses the z-order test.
@@ -353,7 +421,13 @@ public struct CursorAnchor: Equatable, Sendable {
         guard let firstHit = windows.first(where: { candidate in
             if candidate == window { return true }
             guard candidate.bounds.contains(hotspot) else { return false }
-            return !candidate.isSamePIDNonAXChildOverlay(pid: window.pid, containingBounds: window.bounds)
+            if candidate.isSamePIDNonAXChildOverlay(pid: window.pid, containingBounds: window.bounds) {
+                return false
+            }
+            if candidate.isSystemCompositorBackdrop(displayBounds: displayBounds) {
+                return false
+            }
+            return true
         }) else {
             return .failed(CursorAnchorFailure(
                 reason: "target_window_not_found",
@@ -381,11 +455,12 @@ public struct CursorAnchor: Equatable, Sendable {
 
     public static func resolve(
         pid: Int32, frontmostPID: Int32?, windowID: String?, windowBounds: CGRect?,
-        point: CGPoint?, windows: [CursorWindow], scope: CursorScope = .desktop, onDisplay: (CGPoint) -> Bool
+        point: CGPoint?, windows: [CursorWindow], scope: CursorScope = .desktop,
+        displayBounds: [CGRect] = [], onDisplay: (CGPoint) -> Bool
     ) -> CursorAnchor? {
         switch diagnose(
             pid: pid, frontmostPID: frontmostPID, windowID: windowID, windowBounds: windowBounds,
-            point: point, windows: windows, scope: scope, onDisplay: onDisplay
+            point: point, windows: windows, scope: scope, displayBounds: displayBounds, onDisplay: onDisplay
         ) {
         case let .anchored(anchor): return anchor
         case .failed: return nil

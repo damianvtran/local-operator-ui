@@ -1063,7 +1063,8 @@ public final class AgentCursorOverlay: @unchecked Sendable {
             guard let id = CGWindowID(binding.window.id), id != kCGNullWindowID,
                   let stack = AccessibilityEngine.cursorWindows(aboveAndIncluding: id, includeOverlay: true),
                   let plane = CursorExposure(anchor: binding, windows: stack, screen: screen,
-                                             ignoringPanel: AgentCursorPanel.overlayWindowID) else {
+                                             ignoringPanel: AgentCursorPanel.overlayWindowID,
+                                             displayBounds: AccessibilityEngine.activeDisplayBounds()) else {
                 // Preserve the original clock on temporary occlusion, never
                 // replay a click, rebind to a replacement window or extend TTL.
                 if playback.motion.mode == .click || playback.motion.mode == .doubleClick || playback.tail != nil {

@@ -1177,8 +1177,32 @@ public final class AccessibilityEngine: @unchecked Sendable {
         return CursorAnchor.resolve(
             pid: pid, frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
             windowID: target.windowId, windowBounds: windowBounds, point: point, windows: windows, scope: scope,
-            onDisplay: Self.onDisplay
+            displayBounds: Self.activeDisplayBounds(), onDisplay: Self.onDisplay
         )
+    }
+
+    /// Thread-safe pure CoreGraphics enumeration of active display bounds in top-left Quartz
+    /// global coordinates (`CGDisplayBounds`). Returns `[]` on error so callers fail closed
+    /// on system compositor backdrop checks.
+    static func activeDisplayBounds() -> [CGRect] {
+        var displayCount: UInt32 = 0
+        guard CGGetActiveDisplayList(0, nil, &displayCount) == .success, displayCount > 0 else {
+            return []
+        }
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(displayCount))
+        guard CGGetActiveDisplayList(displayCount, &ids, &displayCount) == .success else {
+            return []
+        }
+        let resolvedCount = min(Int(displayCount), ids.count)
+        var result: [CGRect] = []
+        result.reserveCapacity(resolvedCount)
+        for i in 0..<resolvedCount {
+            let rect = CGDisplayBounds(ids[i])
+            if CursorCaretGeometry.isValidElementRect(rect) {
+                result.append(rect)
+            }
+        }
+        return result
     }
 
     private static func onDisplay(_ point: CGPoint) -> Bool {
@@ -1194,7 +1218,21 @@ public final class AccessibilityEngine: @unchecked Sendable {
             : [.optionOnScreenAboveWindow, .optionIncludingWindow, .excludeDesktopElements]
         guard let list = CGWindowListCopyWindowInfo(options, id ?? kCGNullWindowID) as? [NSDictionary] else { return nil }
         let ownPID = getpid()
+        // Pre-populate per-call PID → bundle ID cache from NSWorkspace (with `""` as negative-cache
+        // sentinel) so resolving `ownerBundleId` does zero per-window Mach IPC on repeated PIDs.
+        var bundleIDByPID: [pid_t: String] = [:]
+        let runningApps = NSWorkspace.shared.runningApplications
+        bundleIDByPID.reserveCapacity(runningApps.count)
+        for app in runningApps {
+            let appPID = app.processIdentifier
+            if let bid = app.bundleIdentifier, !bid.isEmpty {
+                bundleIDByPID[appPID] = bid
+            } else if bundleIDByPID[appPID] == nil {
+                bundleIDByPID[appPID] = ""
+            }
+        }
         var windows: [CursorWindow] = []
+        windows.reserveCapacity(list.count)
         for row in list {
             guard let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
                   let number = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
@@ -1213,6 +1251,14 @@ public final class AccessibilityEngine: @unchecked Sendable {
             if rect.isEmpty { continue }
             let ownerName = row[kCGWindowOwnerName as String] as? String
             let title = row[kCGWindowName as String] as? String
+            let cachedBundleID: String
+            if let existing = bundleIDByPID[pid] {
+                cachedBundleID = existing
+            } else {
+                let resolved = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? ""
+                bundleIDByPID[pid] = resolved
+                cachedBundleID = resolved
+            }
             windows.append(CursorWindow(
                 pid: pid,
                 id: String(number),
@@ -1221,7 +1267,8 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 isAXWindow: nil,
                 title: title,
                 alpha: alpha.doubleValue,
-                ownerName: ownerName
+                ownerName: ownerName,
+                ownerBundleId: cachedBundleID.isEmpty ? nil : cachedBundleID
             ))
         }
         return windows
@@ -1232,7 +1279,8 @@ public final class AccessibilityEngine: @unchecked Sendable {
         guard let id = CGWindowID(window.id), let windows = cursorWindows(aboveAndIncluding: id) else { return false }
         return CursorAnchor.resolve(pid: window.pid, frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
                                     windowID: window.id, windowBounds: window.bounds, point: anchor.point,
-                                    windows: windows, scope: .desktop, onDisplay: onDisplay) == anchor
+                                    windows: windows, scope: .desktop, displayBounds: activeDisplayBounds(),
+                                    onDisplay: onDisplay) == anchor
     }
 
     func appScopedIntent(target: Target, label: String) -> String {
@@ -1775,6 +1823,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 point: point,
                 windows: annotatedStack,
                 scope: .desktop,
+                displayBounds: Self.activeDisplayBounds(),
                 onDisplay: Self.onDisplay
             ) {
             case let .anchored(anchor):
@@ -2119,7 +2168,8 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 isAXWindow: matched,
                 title: w.title,
                 alpha: w.alpha,
-                ownerName: w.ownerName
+                ownerName: w.ownerName,
+                ownerBundleId: w.ownerBundleId
             )
         }
     }
