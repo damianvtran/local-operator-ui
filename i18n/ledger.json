@@ -2994,30 +2994,31 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat",
-			"source_sha256": "8df5c141f0c8c15126dfea4a5695918a1145b4823148f91b876a0bbf9b34a933",
-			"target_sha256": "7cc61a3a8f22823a60772f57892fdf5f2b8ce9ee963dfd7c63d51e249f425484",
+			"source_sha256": "3da88cee6895bd8ea8962fa6b6958bf78223fb807e544aceecb704bf56c04e22",
+			"target_sha256": "d18a950a7248ab6841659c34391a5d38791c5696666af822239e13ba5ea80fc6",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "OpenAI GPT-6",
-				"date": "2026-12-15",
-				"note": "New notification chat keys by /root/translate, remaining keys unchanged."
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-19",
+				"note": "2 approval question-dock hint keys translated in a34124e810; prior keys unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "OpenAI GPT-6",
-					"date": "2026-12-15",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-19",
 					"result": "clean",
-					"instance": "f90d6f3bdbfe-es",
+					"instance": "2ae64e56ceb2-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/f90d6f3bdbfe-es.json",
-					"receipt_sha256": "41559f2981d4c798fb4b30bad14e4c037be43ab8871059d1d095ff469456a475",
-					"scope": "Delta audit of ui.chat.reply.notification_text, ui.chat.reply.remove_notification"
+					"receipt": "i18n/receipts/2ae64e56ceb2-es.json",
+					"receipt_sha256": "1c009f5b35f1f38d89a3482871004f7f10184ba7035f58a31c4704680156f0e9",
+					"scope": "2 approval question-dock hint keys (a34124e810); unchanged keys byte-verified",
+					"note": "Audited 2 approval dock hint keys (a34124e810); remaining keys verified byte-identical. 0 blocker/major/minor/nit."
 				}
 			],
 			"status": "audited",
@@ -3476,6 +3477,29 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "8df5c141f0c8c15126dfea4a5695918a1145b4823148f91b876a0bbf9b34a933",
+					"target_sha256": "7cc61a3a8f22823a60772f57892fdf5f2b8ce9ee963dfd7c63d51e249f425484",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "OpenAI GPT-6",
+							"date": "2026-12-15",
+							"result": "clean",
+							"instance": "f90d6f3bdbfe-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/f90d6f3bdbfe-es.json",
+							"receipt_sha256": "41559f2981d4c798fb4b30bad14e4c037be43ab8871059d1d095ff469456a475",
+							"scope": "Delta audit of ui.chat.reply.notification_text, ui.chat.reply.remove_notification"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
@@ -3531,30 +3555,31 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.approval",
-			"source_sha256": "03af42a63a603e6e438779abc5b3098f2a450730460cf4e0d7c1fa4850e0c6fa",
-			"target_sha256": "47ab9ad749ebd6f85cf0d8490b0656db1cddd4e25269675cbab5e1afcf3c91e4",
+			"source_sha256": "36790a9215ebac7cce7c351bbed722159008d33f6d00fdbe5872630653ab0ddd",
+			"target_sha256": "c9f7ddba47e0cbab0269d1d53f43384daa6288bf32007031ede6f9da43f6027e",
 			"translator": {
-				"agent": "translator",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10",
-				"note": "Translation session a210fb983178. French, Russian and Vietnamese incorporated Wave 1 feedback and passed a separate delta audit."
+				"agent": "i18n-translator",
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-19",
+				"note": "15 new approval bulk/queue keys translated in a34124e810; prior keys unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
-					"result": "clean-with-findings",
-					"instance": "6c743634ca7f-approval-punctuation-es",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-19",
+					"result": "clean",
+					"instance": "2ae64e56ceb2-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 2,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/6c743634ca7f-approval-punctuation-es.json",
-					"receipt_sha256": "76f2f3eda36f9296f4df6ccd0c1e7109eca4407dea6dcaa75ae52309a2049458",
-					"scope": "Approval policy punctuation: six revised values audited, nineteen unchanged values carried"
+					"receipt": "i18n/receipts/2ae64e56ceb2-es.json",
+					"receipt_sha256": "1c009f5b35f1f38d89a3482871004f7f10184ba7035f58a31c4704680156f0e9",
+					"scope": "15 new approval bulk/queue keys (a34124e810); unchanged keys byte-verified",
+					"note": "Audited 15 new approval bulk/queue keys (a34124e810); 25 unchanged keys verified byte-identical. 0 blocker/major/minor/nit."
 				}
 			],
 			"status": "audited",
@@ -3648,6 +3673,29 @@
 							"receipt": "i18n/receipts/12abfd116490-apprmode-r3-es.json",
 							"receipt_sha256": "f094e973c7162cf371f85acc6b17a99d53d245dee80f12417966678d9448ea00",
 							"scope": "ui.chat.approval: PR #2093 copy round 3 — 1 new key (escape.always_ask_scope) audited; 24 others byte-identical to round-2-audited bytes, carried"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "03af42a63a603e6e438779abc5b3098f2a450730460cf4e0d7c1fa4850e0c6fa",
+					"target_sha256": "47ab9ad749ebd6f85cf0d8490b0656db1cddd4e25269675cbab5e1afcf3c91e4",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean-with-findings",
+							"instance": "6c743634ca7f-approval-punctuation-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 2,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/6c743634ca7f-approval-punctuation-es.json",
+							"receipt_sha256": "76f2f3eda36f9296f4df6ccd0c1e7109eca4407dea6dcaa75ae52309a2049458",
+							"scope": "Approval policy punctuation: six revised values audited, nineteen unchanged values carried"
 						}
 					],
 					"status": "audited"
@@ -25669,30 +25717,31 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.chat",
-			"source_sha256": "8df5c141f0c8c15126dfea4a5695918a1145b4823148f91b876a0bbf9b34a933",
-			"target_sha256": "a45418c585ab97fc000d59395cc3487a926b8dea950974283802df940d040fd7",
+			"source_sha256": "3da88cee6895bd8ea8962fa6b6958bf78223fb807e544aceecb704bf56c04e22",
+			"target_sha256": "7b2c94eb7648f4637d59ea420cd377691658fb2b0a80802cacf720cd5c0d3e49",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "OpenAI GPT-6",
-				"date": "2026-12-15",
-				"note": "New notification chat keys by /root/translate, remaining keys unchanged."
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-19",
+				"note": "2 approval question-dock hint keys translated in a34124e810; prior keys unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "OpenAI GPT-6",
-					"date": "2026-12-15",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-19",
 					"result": "clean",
-					"instance": "f90d6f3bdbfe-fr",
+					"instance": "2ae64e56ceb2-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/f90d6f3bdbfe-fr.json",
-					"receipt_sha256": "13ec87fb214655f7cc8933dda77bfd77186ca09bbd1b0104993937d53767e0bc",
-					"scope": "Delta audit of ui.chat.reply.notification_text, ui.chat.reply.remove_notification"
+					"receipt": "i18n/receipts/2ae64e56ceb2-fr.json",
+					"receipt_sha256": "f7eb2211c991eec121cecafcec3ef47588c0ec5b0e2d099686d9bb2cad94f82c",
+					"scope": "2 approval question-dock hint keys (a34124e810); unchanged keys byte-verified",
+					"note": "Audited 2 approval dock hint keys (a34124e810); remaining keys verified byte-identical. 0 blocker/major/minor/nit."
 				}
 			],
 			"status": "audited",
@@ -26151,6 +26200,29 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "8df5c141f0c8c15126dfea4a5695918a1145b4823148f91b876a0bbf9b34a933",
+					"target_sha256": "a45418c585ab97fc000d59395cc3487a926b8dea950974283802df940d040fd7",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "OpenAI GPT-6",
+							"date": "2026-12-15",
+							"result": "clean",
+							"instance": "f90d6f3bdbfe-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/f90d6f3bdbfe-fr.json",
+							"receipt_sha256": "13ec87fb214655f7cc8933dda77bfd77186ca09bbd1b0104993937d53767e0bc",
+							"scope": "Delta audit of ui.chat.reply.notification_text, ui.chat.reply.remove_notification"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
@@ -26206,30 +26278,31 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.approval",
-			"source_sha256": "03af42a63a603e6e438779abc5b3098f2a450730460cf4e0d7c1fa4850e0c6fa",
-			"target_sha256": "367f501c6dcc98712e91f36aafa4377d8b87337e1a9237016e6a511b1c735e97",
+			"source_sha256": "36790a9215ebac7cce7c351bbed722159008d33f6d00fdbe5872630653ab0ddd",
+			"target_sha256": "efbd7e02188decb8ae716f379e7dbad5ea23cb5a0dc7ec85bce46bd2919d8f29",
 			"translator": {
-				"agent": "translator",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10",
-				"note": "Translation session a210fb983178. French, Russian and Vietnamese incorporated Wave 1 feedback and passed a separate delta audit."
+				"agent": "i18n-translator",
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-19",
+				"note": "15 new approval bulk/queue keys translated in a34124e810; prior keys unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
-					"result": "clean",
-					"instance": "da434f05d515-approval-punctuation-r2-fr",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-19",
+					"result": "clean-with-findings",
+					"instance": "2ae64e56ceb2-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 0
+						"nit": 1
 					},
-					"receipt": "i18n/receipts/da434f05d515-approval-punctuation-r2-fr.json",
-					"receipt_sha256": "51dc13808aea1636276a611ffc043ba88b9670fe519f533b245e32475aa483a7",
-					"scope": "Retested the corrected Always ask confirmation; 24 other messages carry their wave 1 verdict"
+					"receipt": "i18n/receipts/2ae64e56ceb2-fr.json",
+					"receipt_sha256": "f7eb2211c991eec121cecafcec3ef47588c0ec5b0e2d099686d9bb2cad94f82c",
+					"scope": "15 new approval bulk/queue keys (a34124e810); unchanged keys byte-verified",
+					"note": "Audited 15 new approval bulk/queue keys (a34124e810); 25 unchanged keys verified byte-identical. 1 non-blocking NIT on truncated_title."
 				}
 			],
 			"status": "audited",
@@ -26349,6 +26422,29 @@
 						}
 					],
 					"status": "changes_requested"
+				},
+				{
+					"source_sha256": "03af42a63a603e6e438779abc5b3098f2a450730460cf4e0d7c1fa4850e0c6fa",
+					"target_sha256": "367f501c6dcc98712e91f36aafa4377d8b87337e1a9237016e6a511b1c735e97",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "da434f05d515-approval-punctuation-r2-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/da434f05d515-approval-punctuation-r2-fr.json",
+							"receipt_sha256": "51dc13808aea1636276a611ffc043ba88b9670fe519f533b245e32475aa483a7",
+							"scope": "Retested the corrected Always ask confirmation; 24 other messages carry their wave 1 verdict"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
@@ -49004,30 +49100,31 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.chat",
-			"source_sha256": "8df5c141f0c8c15126dfea4a5695918a1145b4823148f91b876a0bbf9b34a933",
-			"target_sha256": "9e4078aa89f1da42e4e2542b9d3c087498b4c56754a9339f872873b5040e1431",
+			"source_sha256": "3da88cee6895bd8ea8962fa6b6958bf78223fb807e544aceecb704bf56c04e22",
+			"target_sha256": "e1e89af159e77e87032d6cae2b92267bd57bcc45c0ce792549e982557c39ea26",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "OpenAI GPT-6",
-				"date": "2026-12-15",
-				"note": "New notification chat keys by /root/translate, remaining keys unchanged."
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-19",
+				"note": "2 approval question-dock hint keys translated in a34124e810; prior keys unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "OpenAI GPT-6",
-					"date": "2026-12-15",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-19",
 					"result": "clean",
-					"instance": "f90d6f3bdbfe-hi",
+					"instance": "2ae64e56ceb2-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/f90d6f3bdbfe-hi.json",
-					"receipt_sha256": "6c6d739055c4d04a6ad7446c4c9559acb9132280a471851b01faed3b8dc3d6b2",
-					"scope": "Delta audit of ui.chat.reply.notification_text, ui.chat.reply.remove_notification"
+					"receipt": "i18n/receipts/2ae64e56ceb2-hi.json",
+					"receipt_sha256": "d11670dd13401c6ed1d6e070a2d39e89d7608fae03d12639693bbdd563fda20f",
+					"scope": "2 approval question-dock hint keys (a34124e810); unchanged keys byte-verified",
+					"note": "Audited 2 approval dock hint keys (a34124e810); remaining keys verified byte-identical. 0 blocker/major/minor/nit."
 				}
 			],
 			"status": "audited",
@@ -49465,6 +49562,29 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "8df5c141f0c8c15126dfea4a5695918a1145b4823148f91b876a0bbf9b34a933",
+					"target_sha256": "9e4078aa89f1da42e4e2542b9d3c087498b4c56754a9339f872873b5040e1431",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "OpenAI GPT-6",
+							"date": "2026-12-15",
+							"result": "clean",
+							"instance": "f90d6f3bdbfe-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/f90d6f3bdbfe-hi.json",
+							"receipt_sha256": "6c6d739055c4d04a6ad7446c4c9559acb9132280a471851b01faed3b8dc3d6b2",
+							"scope": "Delta audit of ui.chat.reply.notification_text, ui.chat.reply.remove_notification"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
@@ -49520,30 +49640,31 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.approval",
-			"source_sha256": "03af42a63a603e6e438779abc5b3098f2a450730460cf4e0d7c1fa4850e0c6fa",
-			"target_sha256": "5f11567c890fb6cd0b24764e54f21b9121b4fdd751d7890b638c8b8fce3af5e7",
+			"source_sha256": "36790a9215ebac7cce7c351bbed722159008d33f6d00fdbe5872630653ab0ddd",
+			"target_sha256": "4c22b475ebf2ae25d813464557614af3d10e33bd28f719f5ac854181db0b0261",
 			"translator": {
-				"agent": "translator",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10",
-				"note": "Translation session a210fb983178. French, Russian and Vietnamese incorporated Wave 1 feedback and passed a separate delta audit."
+				"agent": "i18n-translator",
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-19",
+				"note": "15 new approval bulk/queue keys translated in a34124e810; prior keys unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-19",
 					"result": "clean",
-					"instance": "6c743634ca7f-approval-punctuation-hi",
+					"instance": "2ae64e56ceb2-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/6c743634ca7f-approval-punctuation-hi.json",
-					"receipt_sha256": "37b94921b5c8a5db38fa5dd44b088f65d58294992d8327b9f95d73c7a2f02d24",
-					"scope": "Approval policy punctuation: six revised values audited, nineteen unchanged values carried"
+					"receipt": "i18n/receipts/2ae64e56ceb2-hi.json",
+					"receipt_sha256": "d11670dd13401c6ed1d6e070a2d39e89d7608fae03d12639693bbdd563fda20f",
+					"scope": "15 new approval bulk/queue keys (a34124e810); unchanged keys byte-verified",
+					"note": "Audited 15 new approval bulk/queue keys (a34124e810); 25 unchanged keys verified byte-identical. 0 blocker/major/minor/nit."
 				}
 			],
 			"status": "audited",
@@ -49637,6 +49758,29 @@
 							"receipt": "i18n/receipts/12abfd116490-apprmode-r3-hi.json",
 							"receipt_sha256": "c4665d3822786e5a2db751f88d5c018971beedf20e0d2c598d187cfe24bd0341",
 							"scope": "ui.chat.approval: PR #2093 copy round 3 — 1 new key (escape.always_ask_scope) audited; 24 others byte-identical to round-2-audited bytes, carried"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "03af42a63a603e6e438779abc5b3098f2a450730460cf4e0d7c1fa4850e0c6fa",
+					"target_sha256": "5f11567c890fb6cd0b24764e54f21b9121b4fdd751d7890b638c8b8fce3af5e7",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "6c743634ca7f-approval-punctuation-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/6c743634ca7f-approval-punctuation-hi.json",
+							"receipt_sha256": "37b94921b5c8a5db38fa5dd44b088f65d58294992d8327b9f95d73c7a2f02d24",
+							"scope": "Approval policy punctuation: six revised values audited, nineteen unchanged values carried"
 						}
 					],
 					"status": "audited"
@@ -71866,30 +72010,31 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.chat",
-			"source_sha256": "8df5c141f0c8c15126dfea4a5695918a1145b4823148f91b876a0bbf9b34a933",
-			"target_sha256": "cf441a0e368bf08ea940e98ac33cfc8c6cc82b35122ec61ab4eec9b334bfd18a",
+			"source_sha256": "3da88cee6895bd8ea8962fa6b6958bf78223fb807e544aceecb704bf56c04e22",
+			"target_sha256": "94e1b28a51b43a4dfe5656c462b133774fe932d2d4aedcdc062accaab9752dc6",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "OpenAI GPT-6",
-				"date": "2026-12-15",
-				"note": "New notification chat keys by /root/translate, remaining keys unchanged."
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-19",
+				"note": "2 approval question-dock hint keys translated in a34124e810; prior keys unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "OpenAI GPT-6",
-					"date": "2026-12-15",
-					"result": "clean",
-					"instance": "f90d6f3bdbfe-ru",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-19",
+					"result": "clean-with-findings",
+					"instance": "2ae64e56ceb2-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/f90d6f3bdbfe-ru.json",
-					"receipt_sha256": "0a0b2b2ab0e1bf5f90a03a915994dfe7c9171907f536a46b5177346eb2ecb525",
-					"scope": "Delta audit of ui.chat.reply.notification_text, ui.chat.reply.remove_notification"
+					"receipt": "i18n/receipts/2ae64e56ceb2-ru.json",
+					"receipt_sha256": "07ba04df3bc97ead1abc79fec802ac8935b00fad43c1c49ea852b452642eb812",
+					"scope": "2 approval question-dock hint keys (a34124e810); unchanged keys byte-verified",
+					"note": "Audited 2 approval dock hint keys (a34124e810); remaining keys verified byte-identical. 1 non-blocking MINOR on hint.approval."
 				}
 			],
 			"status": "audited",
@@ -72349,6 +72494,29 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "8df5c141f0c8c15126dfea4a5695918a1145b4823148f91b876a0bbf9b34a933",
+					"target_sha256": "cf441a0e368bf08ea940e98ac33cfc8c6cc82b35122ec61ab4eec9b334bfd18a",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "OpenAI GPT-6",
+							"date": "2026-12-15",
+							"result": "clean",
+							"instance": "f90d6f3bdbfe-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/f90d6f3bdbfe-ru.json",
+							"receipt_sha256": "0a0b2b2ab0e1bf5f90a03a915994dfe7c9171907f536a46b5177346eb2ecb525",
+							"scope": "Delta audit of ui.chat.reply.notification_text, ui.chat.reply.remove_notification"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
@@ -72404,30 +72572,31 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.approval",
-			"source_sha256": "03af42a63a603e6e438779abc5b3098f2a450730460cf4e0d7c1fa4850e0c6fa",
-			"target_sha256": "fdd7bf3781fb467f44fc50aca3204a23a6dec2918b1b4661ee3fa7cdbe37f603",
+			"source_sha256": "36790a9215ebac7cce7c351bbed722159008d33f6d00fdbe5872630653ab0ddd",
+			"target_sha256": "4864f2209219b0c002d1a45f042ddf93a8828416abc763ea278108aae4f68e7c",
 			"translator": {
-				"agent": "translator",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10",
-				"note": "Translation session a210fb983178. French, Russian and Vietnamese incorporated Wave 1 feedback and passed a separate delta audit."
+				"agent": "i18n-translator",
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-19",
+				"note": "15 new approval bulk/queue keys translated in a34124e810; prior keys unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-19",
 					"result": "clean",
-					"instance": "da434f05d515-approval-punctuation-r2-ru",
+					"instance": "2ae64e56ceb2-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/da434f05d515-approval-punctuation-r2-ru.json",
-					"receipt_sha256": "2645b5e893d36053d3d7023a999a996dba230bbd1c16b7289ba7a4ca1e7be04e",
-					"scope": "Retested the corrected Always ask confirmation; 24 other messages carry their wave 1 verdict"
+					"receipt": "i18n/receipts/2ae64e56ceb2-ru.json",
+					"receipt_sha256": "07ba04df3bc97ead1abc79fec802ac8935b00fad43c1c49ea852b452642eb812",
+					"scope": "15 new approval bulk/queue keys (a34124e810); unchanged keys byte-verified",
+					"note": "Audited 15 new approval bulk/queue keys (a34124e810); 25 unchanged keys verified byte-identical. 0 blocker/major/minor/nit."
 				}
 			],
 			"status": "audited",
@@ -72547,6 +72716,29 @@
 						}
 					],
 					"status": "changes_requested"
+				},
+				{
+					"source_sha256": "03af42a63a603e6e438779abc5b3098f2a450730460cf4e0d7c1fa4850e0c6fa",
+					"target_sha256": "fdd7bf3781fb467f44fc50aca3204a23a6dec2918b1b4661ee3fa7cdbe37f603",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "da434f05d515-approval-punctuation-r2-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/da434f05d515-approval-punctuation-r2-ru.json",
+							"receipt_sha256": "2645b5e893d36053d3d7023a999a996dba230bbd1c16b7289ba7a4ca1e7be04e",
+							"scope": "Retested the corrected Always ask confirmation; 24 other messages carry their wave 1 verdict"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
@@ -94681,30 +94873,31 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.chat",
-			"source_sha256": "8df5c141f0c8c15126dfea4a5695918a1145b4823148f91b876a0bbf9b34a933",
-			"target_sha256": "8eccd2c29a24eafe82d53da36b8ab109ad06280f0e8a1962df16ef0e1f821755",
+			"source_sha256": "3da88cee6895bd8ea8962fa6b6958bf78223fb807e544aceecb704bf56c04e22",
+			"target_sha256": "97a4b9568f30179c9c007c9963cee7d9c2ee4109b6cce3fe5d7abea68780abff",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "OpenAI GPT-6",
-				"date": "2026-12-15",
-				"note": "New notification chat keys by /root/translate, remaining keys unchanged."
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-19",
+				"note": "2 approval question-dock hint keys translated in a34124e810; prior keys unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "OpenAI GPT-6",
-					"date": "2026-12-15",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-19",
 					"result": "clean",
-					"instance": "f90d6f3bdbfe-ur",
+					"instance": "2ae64e56ceb2-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/f90d6f3bdbfe-ur.json",
-					"receipt_sha256": "6a6ede295476bfa6c41a7f40955197dcb293c63abad041d8025fbc4ce968006c",
-					"scope": "Delta audit of ui.chat.reply.notification_text, ui.chat.reply.remove_notification"
+					"receipt": "i18n/receipts/2ae64e56ceb2-ur.json",
+					"receipt_sha256": "7669f665d209a8dbc823843733438b317fd667b23aaefa6e3d21fe82b3a35115",
+					"scope": "2 approval question-dock hint keys (a34124e810); unchanged keys byte-verified",
+					"note": "Audited 2 approval dock hint keys (a34124e810); remaining keys verified byte-identical. 0 blocker/major/minor/nit."
 				}
 			],
 			"status": "audited",
@@ -95187,6 +95380,29 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "8df5c141f0c8c15126dfea4a5695918a1145b4823148f91b876a0bbf9b34a933",
+					"target_sha256": "8eccd2c29a24eafe82d53da36b8ab109ad06280f0e8a1962df16ef0e1f821755",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "OpenAI GPT-6",
+							"date": "2026-12-15",
+							"result": "clean",
+							"instance": "f90d6f3bdbfe-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/f90d6f3bdbfe-ur.json",
+							"receipt_sha256": "6a6ede295476bfa6c41a7f40955197dcb293c63abad041d8025fbc4ce968006c",
+							"scope": "Delta audit of ui.chat.reply.notification_text, ui.chat.reply.remove_notification"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
@@ -95242,30 +95458,31 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.approval",
-			"source_sha256": "03af42a63a603e6e438779abc5b3098f2a450730460cf4e0d7c1fa4850e0c6fa",
-			"target_sha256": "d8e94066c1c13590516fa0e4af780feb41af75c7836fd8d77c77f60ad6168ba9",
+			"source_sha256": "36790a9215ebac7cce7c351bbed722159008d33f6d00fdbe5872630653ab0ddd",
+			"target_sha256": "a6e710106ea2a12acc92e279b8cbd2a70996cef3fbd037f46671b7779cceae28",
 			"translator": {
-				"agent": "translator",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10",
-				"note": "Translation session a210fb983178. French, Russian and Vietnamese incorporated Wave 1 feedback and passed a separate delta audit."
+				"agent": "i18n-translator",
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-19",
+				"note": "15 new approval bulk/queue keys translated in a34124e810; prior keys unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-19",
 					"result": "clean",
-					"instance": "6c743634ca7f-approval-punctuation-ur",
+					"instance": "2ae64e56ceb2-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/6c743634ca7f-approval-punctuation-ur.json",
-					"receipt_sha256": "0cfc64b492e637f208797fe7d555b258fcc6a7feae68cb6a8cf21a342c2a5219",
-					"scope": "Approval policy punctuation: six revised values audited, nineteen unchanged values carried"
+					"receipt": "i18n/receipts/2ae64e56ceb2-ur.json",
+					"receipt_sha256": "7669f665d209a8dbc823843733438b317fd667b23aaefa6e3d21fe82b3a35115",
+					"scope": "15 new approval bulk/queue keys (a34124e810); unchanged keys byte-verified",
+					"note": "Audited 15 new approval bulk/queue keys (a34124e810); 25 unchanged keys verified byte-identical. 0 blocker/major/minor/nit."
 				}
 			],
 			"status": "audited",
@@ -95359,6 +95576,29 @@
 							"receipt": "i18n/receipts/12abfd116490-apprmode-r3-ur.json",
 							"receipt_sha256": "6cfd22bfaf902bd86e1edeb04354ab6d269088632899ea6172fc4c1ba0d393e2",
 							"scope": "ui.chat.approval: PR #2093 copy round 3 — 1 new key (escape.always_ask_scope) audited; 24 others byte-identical to round-2-audited bytes, carried"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "03af42a63a603e6e438779abc5b3098f2a450730460cf4e0d7c1fa4850e0c6fa",
+					"target_sha256": "d8e94066c1c13590516fa0e4af780feb41af75c7836fd8d77c77f60ad6168ba9",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "6c743634ca7f-approval-punctuation-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/6c743634ca7f-approval-punctuation-ur.json",
+							"receipt_sha256": "0cfc64b492e637f208797fe7d555b258fcc6a7feae68cb6a8cf21a342c2a5219",
+							"scope": "Approval policy punctuation: six revised values audited, nineteen unchanged values carried"
 						}
 					],
 					"status": "audited"
@@ -117565,30 +117805,31 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.chat",
-			"source_sha256": "8df5c141f0c8c15126dfea4a5695918a1145b4823148f91b876a0bbf9b34a933",
-			"target_sha256": "3dfd58df636298da577fe09a220b87e93df1a745d7710b0b27aa7be4da40693d",
+			"source_sha256": "3da88cee6895bd8ea8962fa6b6958bf78223fb807e544aceecb704bf56c04e22",
+			"target_sha256": "e36627befa5fce76322e22e50407fdb658c5c2e40fa755c432f7b2e575eb72bb",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "OpenAI GPT-6",
-				"date": "2026-12-15",
-				"note": "New notification chat keys by /root/translate, remaining keys unchanged."
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-19",
+				"note": "2 approval question-dock hint keys translated in a34124e810; prior keys unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "OpenAI GPT-6",
-					"date": "2026-12-15",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-19",
 					"result": "clean",
-					"instance": "f90d6f3bdbfe-vi",
+					"instance": "2ae64e56ceb2-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/f90d6f3bdbfe-vi.json",
-					"receipt_sha256": "1d4ee0fe01eb2aad01324911d5a27f9e4d6f0ec3bc25d793a5b83bbdcba993b8",
-					"scope": "Delta audit of ui.chat.reply.notification_text, ui.chat.reply.remove_notification"
+					"receipt": "i18n/receipts/2ae64e56ceb2-vi.json",
+					"receipt_sha256": "c0c99e673ca5611bd025910158a36065d2ae932e332d750e27861508c1bb9f60",
+					"scope": "2 approval question-dock hint keys (a34124e810); unchanged keys byte-verified",
+					"note": "Audited 2 approval dock hint keys (a34124e810); remaining keys verified byte-identical. 0 blocker/major/minor/nit."
 				}
 			],
 			"status": "audited",
@@ -118048,6 +118289,29 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "8df5c141f0c8c15126dfea4a5695918a1145b4823148f91b876a0bbf9b34a933",
+					"target_sha256": "3dfd58df636298da577fe09a220b87e93df1a745d7710b0b27aa7be4da40693d",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "OpenAI GPT-6",
+							"date": "2026-12-15",
+							"result": "clean",
+							"instance": "f90d6f3bdbfe-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/f90d6f3bdbfe-vi.json",
+							"receipt_sha256": "1d4ee0fe01eb2aad01324911d5a27f9e4d6f0ec3bc25d793a5b83bbdcba993b8",
+							"scope": "Delta audit of ui.chat.reply.notification_text, ui.chat.reply.remove_notification"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
@@ -118103,30 +118367,31 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.approval",
-			"source_sha256": "03af42a63a603e6e438779abc5b3098f2a450730460cf4e0d7c1fa4850e0c6fa",
-			"target_sha256": "ba7b0bc373ccb754357f835c141f8f1d710623de653dc5c8717acfdae3c3153b",
+			"source_sha256": "36790a9215ebac7cce7c351bbed722159008d33f6d00fdbe5872630653ab0ddd",
+			"target_sha256": "f5b1c803636d1865b9db36ecc0e32d777e88896bdf58f35a92ac159c503efcaa",
 			"translator": {
-				"agent": "translator",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10",
-				"note": "Translation session a210fb983178. French, Russian and Vietnamese incorporated Wave 1 feedback and passed a separate delta audit."
+				"agent": "i18n-translator",
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-19",
+				"note": "15 new approval bulk/queue keys translated in a34124e810; prior keys unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-19",
 					"result": "clean",
-					"instance": "da434f05d515-approval-punctuation-r2-vi",
+					"instance": "2ae64e56ceb2-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/da434f05d515-approval-punctuation-r2-vi.json",
-					"receipt_sha256": "da3116985b61352b9784df73c1fa5d34229ac05c6d19d5ce4c1aa6a99589da25",
-					"scope": "Retested the corrected Always ask confirmation; 24 other messages carry their wave 1 verdict"
+					"receipt": "i18n/receipts/2ae64e56ceb2-vi.json",
+					"receipt_sha256": "c0c99e673ca5611bd025910158a36065d2ae932e332d750e27861508c1bb9f60",
+					"scope": "15 new approval bulk/queue keys (a34124e810); unchanged keys byte-verified",
+					"note": "Audited 15 new approval bulk/queue keys (a34124e810); 25 unchanged keys verified byte-identical. 0 blocker/major/minor/nit."
 				}
 			],
 			"status": "audited",
@@ -118246,6 +118511,29 @@
 						}
 					],
 					"status": "changes_requested"
+				},
+				{
+					"source_sha256": "03af42a63a603e6e438779abc5b3098f2a450730460cf4e0d7c1fa4850e0c6fa",
+					"target_sha256": "ba7b0bc373ccb754357f835c141f8f1d710623de653dc5c8717acfdae3c3153b",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean",
+							"instance": "da434f05d515-approval-punctuation-r2-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/da434f05d515-approval-punctuation-r2-vi.json",
+							"receipt_sha256": "da3116985b61352b9784df73c1fa5d34229ac05c6d19d5ce4c1aa6a99589da25",
+							"scope": "Retested the corrected Always ask confirmation; 24 other messages carry their wave 1 verdict"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
@@ -141153,30 +141441,31 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat",
-			"source_sha256": "8df5c141f0c8c15126dfea4a5695918a1145b4823148f91b876a0bbf9b34a933",
-			"target_sha256": "e2370f46c43c3d86e3ba6ad448ca226990009398c9f9bed309263610d36c3b35",
+			"source_sha256": "3da88cee6895bd8ea8962fa6b6958bf78223fb807e544aceecb704bf56c04e22",
+			"target_sha256": "546c0b35b54d50d2ee5cf8ee672ac6e793a69e2ff42b4897581119c40dba7de3",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "OpenAI GPT-6",
-				"date": "2026-12-15",
-				"note": "New notification chat keys by /root/translate, remaining keys unchanged."
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-19",
+				"note": "2 approval question-dock hint keys translated in a34124e810; prior keys unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "OpenAI GPT-6",
-					"date": "2026-12-15",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-19",
 					"result": "clean",
-					"instance": "f90d6f3bdbfe-zh-CN",
+					"instance": "2ae64e56ceb2-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/f90d6f3bdbfe-zh-CN.json",
-					"receipt_sha256": "981d1cc52390210b8095b3bb5d7a69a393ed4446f99d57ed5d67fdab6268ff2c",
-					"scope": "Delta audit of ui.chat.reply.notification_text, ui.chat.reply.remove_notification"
+					"receipt": "i18n/receipts/2ae64e56ceb2-zh-CN.json",
+					"receipt_sha256": "6220c213a7dee50d1a693d7950711ab369084f487a8218c855135e31d76b1230",
+					"scope": "2 approval question-dock hint keys (a34124e810); unchanged keys byte-verified",
+					"note": "Audited 2 approval dock hint keys (a34124e810); remaining keys verified byte-identical. 0 blocker/major/minor/nit."
 				}
 			],
 			"status": "audited",
@@ -141635,6 +141924,29 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "8df5c141f0c8c15126dfea4a5695918a1145b4823148f91b876a0bbf9b34a933",
+					"target_sha256": "e2370f46c43c3d86e3ba6ad448ca226990009398c9f9bed309263610d36c3b35",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "OpenAI GPT-6",
+							"date": "2026-12-15",
+							"result": "clean",
+							"instance": "f90d6f3bdbfe-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/f90d6f3bdbfe-zh-CN.json",
+							"receipt_sha256": "981d1cc52390210b8095b3bb5d7a69a393ed4446f99d57ed5d67fdab6268ff2c",
+							"scope": "Delta audit of ui.chat.reply.notification_text, ui.chat.reply.remove_notification"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
@@ -141690,30 +142002,31 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.approval",
-			"source_sha256": "03af42a63a603e6e438779abc5b3098f2a450730460cf4e0d7c1fa4850e0c6fa",
-			"target_sha256": "67d869d8e720df4175ccfa035f4b6ea10462ce867cd99ecb8585067de713d07a",
+			"source_sha256": "36790a9215ebac7cce7c351bbed722159008d33f6d00fdbe5872630653ab0ddd",
+			"target_sha256": "a9ac980546cebfbd2b89a2ba0bb3e38e41b696bb199574841bb5a31f3356d132",
 			"translator": {
-				"agent": "translator",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10",
-				"note": "Translation session a210fb983178. French, Russian and Vietnamese incorporated Wave 1 feedback and passed a separate delta audit."
+				"agent": "i18n-translator",
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-19",
+				"note": "15 new approval bulk/queue keys translated in a34124e810; prior keys unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-12-10",
-					"result": "clean-with-findings",
-					"instance": "6c743634ca7f-approval-punctuation-zh-CN",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-19",
+					"result": "clean",
+					"instance": "2ae64e56ceb2-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 2,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/6c743634ca7f-approval-punctuation-zh-CN.json",
-					"receipt_sha256": "309cf500b00e30639dc7e9250b01ab6c543e521ed30ddae94352b4c1a5f0d8bd",
-					"scope": "Approval policy punctuation: six revised values audited, nineteen unchanged values carried"
+					"receipt": "i18n/receipts/2ae64e56ceb2-zh-CN.json",
+					"receipt_sha256": "6220c213a7dee50d1a693d7950711ab369084f487a8218c855135e31d76b1230",
+					"scope": "15 new approval bulk/queue keys (a34124e810); unchanged keys byte-verified",
+					"note": "Audited 15 new approval bulk/queue keys (a34124e810); 25 unchanged keys verified byte-identical. 0 blocker/major/minor/nit."
 				}
 			],
 			"status": "audited",
@@ -141807,6 +142120,29 @@
 							"receipt": "i18n/receipts/12abfd116490-apprmode-r3-zh-CN.json",
 							"receipt_sha256": "6c7f4998486eee6210695a8366ef2fc20d06ffd951cdd0faadeaf2cf5c2aebae",
 							"scope": "ui.chat.approval: PR #2093 copy round 3 — 1 new key (escape.always_ask_scope) audited; 24 others byte-identical to round-2-audited bytes, carried"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "03af42a63a603e6e438779abc5b3098f2a450730460cf4e0d7c1fa4850e0c6fa",
+					"target_sha256": "67d869d8e720df4175ccfa035f4b6ea10462ce867cd99ecb8585067de713d07a",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-12-10",
+							"result": "clean-with-findings",
+							"instance": "6c743634ca7f-approval-punctuation-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 2,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/6c743634ca7f-approval-punctuation-zh-CN.json",
+							"receipt_sha256": "309cf500b00e30639dc7e9250b01ab6c543e521ed30ddae94352b4c1a5f0d8bd",
+							"scope": "Approval policy punctuation: six revised values audited, nineteen unchanged values carried"
 						}
 					],
 					"status": "audited"

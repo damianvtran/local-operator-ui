@@ -1,0 +1,89 @@
+{
+	"auditor": "i18n-auditor",
+	"model": "google-vertex/gemini-4-neon",
+	"instance": "2ae64e56ceb2-vi",
+	"date": "2026-12-19",
+	"locale": "vi",
+	"base": "612741b82cebe3a877f27c5b4a973f195951d775",
+	"audited_commit": "a34124e810b5874ae65ba46c5e6c6fa81bd0a1c4",
+	"translator": {
+		"agent": "i18n-translator",
+		"model": "google-vertex/gemini-4-neon",
+		"commit": "a34124e810b5874ae65ba46c5e6c6fa81bd0a1c4"
+	},
+	"independence": "Independent single-pass delta audit by i18n-auditor (session 2ae64e56ceb2); no catalogue edits by auditor.",
+	"scope": "17 new/updated approval card keys (15 in ui.chat.approval, 2 in ui.chat) translated in a34124e810; unchanged catalogue keys byte-verified identical to 9da9c238c1.",
+	"references": {
+		"repo": "damianvtran/local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary": {
+			"path": "i18n/glossary.md",
+			"sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+		},
+		"style_guide": {
+			"path": "i18n/style-guides/vi.md",
+			"sha256": "e4901497ed553e2b2ae4a2660bf776adb787b89e11d7eb0f8d08f3da4b227888"
+		}
+	},
+	"checks_performed": [
+		"Independent linguistic, register, glossary, and UI-behavior audit of all 17 keys against glossary.md, locale style guide, English context sidecars, and question-dock.tsx/chat-page.tsx call sites.",
+		"Exact ICU AST placeholder, ::group-off number skeleton, and CLDR plural-arm verification plus runtime IntlMessageFormat rendering across counts 0, 1, 2, 4, 5, 21, 1200, 1000000.",
+		"Unicode NFC normalization, bidi control character absence, and locale typography verification (plus runtime messages.translate bidi isolation check for ur).",
+		"Byte-level verification that unchanged keys in both catalogues remained identical to 9da9c238c1."
+	],
+	"checks_not_performed": [
+		"Rendered pixel/font/browser layout geometry checks (owned by independent reviewer/designer streams).",
+		"Machine translation or external translation APIs; linguistic judgment was independent reasoning only."
+	],
+	"namespaces": {
+		"ui.chat.approval": {
+			"status": "passed",
+			"audited_keys": [
+				"ui.chat.approval.bulk.approve_all",
+				"ui.chat.approval.bulk.approving",
+				"ui.chat.approval.bulk.approving_progress",
+				"ui.chat.approval.bulk.deny_all",
+				"ui.chat.approval.bulk.denying",
+				"ui.chat.approval.bulk.denying_progress",
+				"ui.chat.approval.bulk.partial_refusal",
+				"ui.chat.approval.bulk.truncated_title",
+				"ui.chat.approval.queue.expand",
+				"ui.chat.approval.queue.live_announcement",
+				"ui.chat.approval.queue.minimize",
+				"ui.chat.approval.queue.minimized_count",
+				"ui.chat.approval.queue.minimized_one_preview",
+				"ui.chat.approval.queue.next",
+				"ui.chat.approval.queue.prev"
+			],
+			"paths": {
+				"en": "src/i18n/catalogues/en/ui.chat.approval.json",
+				"en_context": "src/i18n/catalogues/en/ui.chat.approval.context.json",
+				"vi": "src/i18n/catalogues/vi/ui.chat.approval.json"
+			},
+			"sha256": {
+				"en": "36790a9215ebac7cce7c351bbed722159008d33f6d00fdbe5872630653ab0ddd",
+				"en_context": "8b2d3b593ac10171e97dac158753c93eff19533ae33bf9f8f3f0c8ed81864a54",
+				"vi": "f5b1c803636d1865b9db36ecc0e32d777e88896bdf58f35a92ac159c503efcaa"
+			},
+			"findings": []
+		},
+		"ui.chat": {
+			"status": "passed",
+			"audited_keys": [
+				"ui.chat.question_dock.hint.approval",
+				"ui.chat.question_dock.hint.approval_queued"
+			],
+			"paths": {
+				"en": "src/i18n/catalogues/en/ui.chat.json",
+				"en_context": "src/i18n/catalogues/en/ui.chat.context.json",
+				"vi": "src/i18n/catalogues/vi/ui.chat.json"
+			},
+			"sha256": {
+				"en": "3da88cee6895bd8ea8962fa6b6958bf78223fb807e544aceecb704bf56c04e22",
+				"en_context": "38b60dc50a4f68d629495c5cc537c1abf7fcc782d4362bf6c821b6af54b7c833",
+				"vi": "e36627befa5fce76322e22e50407fdb658c5c2e40fa755c432f7b2e575eb72bb"
+			},
+			"findings": []
+		}
+	}
+}
