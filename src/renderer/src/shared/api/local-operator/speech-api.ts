@@ -37,6 +37,7 @@ const FILTERED_ISOLATION_OUTCOMES: ReadonlySet<SpeakerIsolationOutcome> =
 	]);
 
 const VOICE_PROFILE_SINGLE_MAX_BYTES = 10 * 1024 * 1024;
+const DEGRADED_REASON_RE = /^[a-z0-9_]{1,64}$/;
 
 function parseOptionalStringField(
 	record: Record<string, unknown>,
@@ -224,6 +225,16 @@ export function parseSpeakerIsolation(
 		filterLatencyMs = value.filter_latency_ms;
 	}
 
+	// S-5: degraded_reason is an advisory machine token only valid on degraded
+	// payloads. Strictly match bounded snake_case and silently omit anything
+	// else so malformed or non-degraded payloads never leak untrusted strings.
+	const degradedReason =
+		value.degraded === true &&
+		typeof value.degraded_reason === "string" &&
+		DEGRADED_REASON_RE.test(value.degraded_reason)
+			? value.degraded_reason
+			: undefined;
+
 	return {
 		applied: value.applied,
 		mode: value.mode,
@@ -232,6 +243,9 @@ export function parseSpeakerIsolation(
 		...(sensitivity !== undefined ? { sensitivity } : {}),
 		outcome: value.outcome,
 		degraded: value.degraded,
+		...(degradedReason !== undefined
+			? { degraded_reason: degradedReason }
+			: {}),
 		speakers_detected: speakersDetected,
 		target_speakers_kept: targetSpeakersKept,
 		target_confidence: targetConfidence,
@@ -370,6 +384,21 @@ export function parseVoiceProfileTestResult(
 	) {
 		return null;
 	}
+	let effectiveThreshold: number | undefined;
+	if (
+		value.effective_threshold !== undefined &&
+		value.effective_threshold !== null
+	) {
+		if (
+			typeof value.effective_threshold !== "number" ||
+			!Number.isFinite(value.effective_threshold) ||
+			value.effective_threshold < -1 ||
+			value.effective_threshold > 1
+		) {
+			return null;
+		}
+		effectiveThreshold = value.effective_threshold;
+	}
 	if (typeof value.matched !== "boolean") return null;
 	if (typeof value.snr_db !== "number" || !Number.isFinite(value.snr_db)) {
 		return null;
@@ -404,6 +433,9 @@ export function parseVoiceProfileTestResult(
 		sensitivity: value.sensitivity,
 		score: value.score,
 		threshold: value.threshold,
+		...(effectiveThreshold !== undefined
+			? { effective_threshold: effectiveThreshold }
+			: {}),
 		matched: value.matched,
 		preset_matches: presetMatches,
 		snr_db: value.snr_db,

@@ -2,7 +2,12 @@ import { MessageInput } from "@shared/components/composer/message-input";
 import "../components/story-electron-shim";
 import type { Meta, StoryObj } from "@storybook/react";
 import { waitFor } from "@storybook/test";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+	type ComputerShortcutState,
+	formatComputerShortcutDisplay,
+	validateComputerShortcut,
+} from "../../../../../shared/computer-use";
 import { CanonicalTranscript } from "./canonical-transcript";
 import type { ComposeInlineReply } from "./inline-ui-context";
 import {
@@ -432,6 +437,14 @@ const projectPreferences = {
 		},
 	],
 };
+const computerSetup = {
+	type: "computer_setup",
+	title: "Enable Local Operator Computer",
+	description:
+		"Turn on the global shortcut to summon or dismiss the floating command bar from anywhere.",
+	suggestedShortcut: "alt+space",
+	ctaLabel: "Enable",
+};
 const scenarios = {
 	catalog: [
 		sample,
@@ -487,6 +500,10 @@ const scenarios = {
 	preferences: [
 		"Share a few quick details below and I will remember them across future sessions.\n\n",
 		aidaPreferences,
+	],
+	computerSetup: [
+		"Press Option+Space once enabled to summon or dismiss Local Operator Computer.\n\n",
+		computerSetup,
 	],
 };
 
@@ -566,6 +583,78 @@ function Fixture({
 	const [sent, setSent] = useState<string[]>([]);
 	const [attempts, setAttempts] = useState(0);
 	const [storyId] = useState(() => `inline-story-${crypto.randomUUID()}`);
+	useLayoutEffect(() => {
+		if (scenario !== "computerSetup") return;
+		const api = window.api as Record<string, unknown> | undefined;
+		if (!api) return;
+		const prev = api.computer;
+		let current: ComputerShortcutState = {
+			enabled: false,
+			value: "",
+			display: "",
+			status: "unavailable",
+			deliveryVerified: false,
+		};
+		const listeners = new Set<(state: ComputerShortcutState) => void>();
+		const notify = () => {
+			for (const fn of listeners) fn(current);
+		};
+		api.computer = {
+			getShortcut: async () => current,
+			validateShortcut: async (chord: string) => {
+				const v = validateComputerShortcut(chord, { platform: "darwin" });
+				return {
+					ok: v.ok,
+					normalized: v.normalized,
+					display: v.display,
+					status: v.ok ? "registered" : v.status,
+					reason: v.ok ? undefined : v.reason,
+				};
+			},
+			saveShortcut: async (chord: string) => {
+				const trimmed = chord.trim();
+				if (!trimmed) {
+					current = {
+						enabled: false,
+						value: "",
+						display: "",
+						status: "unavailable",
+						deliveryVerified: false,
+					};
+				} else {
+					const v = validateComputerShortcut(trimmed, { platform: "darwin" });
+					current = v.ok
+						? {
+								enabled: true,
+								value: v.normalized,
+								display:
+									v.display ||
+									formatComputerShortcutDisplay(v.normalized, "darwin"),
+								status: "registered",
+								deliveryVerified: false,
+							}
+						: {
+								enabled: true,
+								value: v.normalized || trimmed,
+								display: v.display,
+								status: v.status,
+								deliveryVerified: false,
+							};
+				}
+				notify();
+				return current;
+			},
+			showHud: async () => ({ visible: true }),
+			onShortcutChanged: (cb: (state: ComputerShortcutState) => void) => {
+				listeners.add(cb);
+				return () => listeners.delete(cb);
+			},
+			onStatusChanged: () => () => {},
+		};
+		return () => {
+			api.computer = prev;
+		};
+	}, [scenario]);
 	const storyRoot = useRef<HTMLElement>(null);
 	const [progress, setProgress] = useState<"append" | "end" | "refresh">();
 	useEffect(() => {
@@ -1140,4 +1229,21 @@ export const PreferencesLight: Story = {
 export const PreferencesNarrow: Story = {
 	args: { ...PreferencesDark.args, refuseFirst: false, width: 360 },
 	play: measureInteractive,
+};
+export const ComputerSetupDark: Story = {
+	args: {
+		scenario: "computerSetup",
+		theme: "localOperatorDark",
+		glass: "on",
+	},
+};
+export const ComputerSetupLight: Story = {
+	args: {
+		scenario: "computerSetup",
+		theme: "localOperatorLight",
+		glass: "off",
+	},
+};
+export const ComputerSetupNarrow: Story = {
+	args: { ...ComputerSetupDark.args, width: 360 },
 };

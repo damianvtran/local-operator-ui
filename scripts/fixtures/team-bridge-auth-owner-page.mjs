@@ -133,7 +133,7 @@ const bundle = await build({
  export {teamBridgeViewingConversation} from './src/renderer/src/features/team-bridge/team-bridge-viewing';
  export {resetTeamBridgePrefetch} from './src/renderer/src/features/team-bridge/team-bridge-prefetch';
  export {QueryClient,QueryClientProvider} from '@tanstack/react-query';
- export {MemoryRouter} from 'react-router-dom';
+ export {MemoryRouter, useLocation} from 'react-router-dom';
  export {usePendingSends, resetPendingSendsForTest} from './src/renderer/src/features/team-bridge/team-bridge-pending-sends';
  export {resetHeldRailScrollForTest} from './src/renderer/src/features/team-bridge/team-bridge-rail-scroll';
  export {LeftSidebarHostContext} from './src/renderer/src/shared/components/navigation/left-sidebar-host';
@@ -425,6 +425,7 @@ async function mount({
 	empty = false,
 	lifecycle = null,
 	path = null,
+	initialEntries = null,
 	tenants = null,
 	memberships = [],
 	membershipsGate = null,
@@ -721,6 +722,27 @@ async function mount({
 							has_more: false,
 							next_cursor: null,
 						});
+					case "team_bridge.owner_audit.messages":
+						return reply({
+							messages:
+								fixture.ownerAuditMessages?.get(request.conversation_id) ?? [],
+							has_more: false,
+							next_before_seq: null,
+						});
+					case "team_bridge.owner_audit.replies": {
+						if (fixture.ownerAuditReplies)
+							return reply(fixture.ownerAuditReplies(request));
+						const rows =
+							fixture.ownerAuditMessages?.get(request.conversation_id) ?? [];
+						const root = rows.find((row) => row.id === request.message_id);
+						if (!root) return { status: 404, body: { detail: "Not found" } };
+						return reply({
+							root,
+							replies: [],
+							has_more: false,
+							order: request.order ?? "asc",
+						});
+					}
 					case "team_bridge.directory":
 						if (fixture.directoryMembers)
 							return reply({ members: fixture.directoryMembers });
@@ -915,6 +937,13 @@ async function mount({
 		.getQueryCache()
 		.subscribe((event) => ownedQueries.add(event.query));
 	const frames = [];
+	const currentLocation = { pathname: "", search: "" };
+	function LocationObserver() {
+		const loc = ui.useLocation();
+		currentLocation.pathname = loc.pathname;
+		currentLocation.search = loc.search;
+		return null;
+	}
 	const render = () =>
 		root.render(
 			React.createElement(
@@ -923,7 +952,7 @@ async function mount({
 				React.createElement(
 					ui.MemoryRouter,
 					{
-						initialEntries: [
+						initialEntries: initialEntries ?? [
 							path ??
 								(empty || lifecycle
 									? "/team-bridge?tenant=org_shared"
@@ -972,6 +1001,7 @@ async function mount({
 						React.createElement(
 							React.Fragment,
 							null,
+							React.createElement(LocationObserver),
 							React.createElement(ui.AuthPrincipal, { receiptNav }),
 							watcher ? React.createElement(ui.ShellWatcher) : null,
 							fixture.away
@@ -1002,6 +1032,7 @@ async function mount({
 		fixture,
 		client,
 		frames,
+		location: () => ({ ...currentLocation }),
 		laneBuildIdentity,
 		laneAttempts: () => laneAttempts.slice(laneStart),
 		laneObserverFailed: () => laneObserverError,

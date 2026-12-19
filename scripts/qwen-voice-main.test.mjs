@@ -3037,3 +3037,50 @@ test("SWITCH: off then on during that window leaves exactly one s2s", async () =
 	await t.proc.stop();
 	assert.equal(t.alive.size, 0);
 });
+
+test("setCompanionMicActive suppresses competing BYOK/Qwen mic capture when Computer companion activates the voice slot", async () => {
+	const applied = [];
+	const r = rig({
+		rigAllowed: false,
+		byok: {
+			apply(state) {
+				applied.push(state);
+			},
+			setProvider() {},
+			speak() {
+				return { spoken: false, reason: "off" };
+			},
+			retry() {},
+			stop() {},
+		},
+	});
+	r.voice.setCompanionMicActive(true);
+	r.voice.observeFrame(voiceFrame("cccccccccccc"));
+	await settle();
+	assert.equal(
+		applied.some((entry) => entry.active),
+		false,
+		"companion mic ownership must prevent BYOK voice page from opening a second microphone",
+	);
+	assert.equal(r.calls.gatewayStart, 0);
+	r.voice.observeFrame(voiceFrame(null));
+	r.voice.setCompanionMicActive(false);
+	assert.equal(applied.at(-1)?.active, false);
+
+	// Also verify rigAllowed: true closes an open hidden page on companion activation
+	// and cancelPlayback() does not reopen it while the companion holds the microphone.
+	const qwenRig = rig({ rigAllowed: true });
+	qwenRig.voice.observeFrame(voiceFrame("dddddddddddd"));
+	await settle();
+	const closesBefore = qwenRig.closed.length;
+	const opensBefore = qwenRig.opened.length;
+	qwenRig.voice.setCompanionMicActive(true);
+	assert.equal(qwenRig.closed.length, closesBefore + 1);
+	qwenRig.voice.cancelPlayback();
+	assert.equal(
+		qwenRig.opened.length,
+		opensBefore,
+		"cancelPlayback must not reopen the Qwen hidden page while companionMicActive is true",
+	);
+	qwenRig.voice.setCompanionMicActive(false);
+});

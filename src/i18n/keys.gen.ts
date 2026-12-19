@@ -10070,6 +10070,8 @@ export type MessageParams = {
 	"ui.common.speech.speak_control.stop": undefined;
 	"ui.common.speech.voice_lock.add_credits": undefined;
 	"ui.common.speech.voice_lock.degraded_warning": undefined;
+	"ui.common.speech.voice_lock.degraded_warning_profile": undefined;
+	"ui.common.speech.voice_lock.degraded_warning_short_audio": undefined;
 	"ui.common.speech.voice_lock.error_consent_needed": undefined;
 	"ui.common.speech.voice_lock.error_personal_auth": undefined;
 	"ui.common.speech.voice_lock.error_profile_needed": undefined;
@@ -15470,6 +15472,7 @@ export type MessageParams = {
 	"ui.settings.speech.voice_lock.add_sample": undefined;
 	"ui.settings.speech.voice_lock.advanced_options": undefined;
 	"ui.settings.speech.voice_lock.advanced_passthrough_badge": undefined;
+	"ui.settings.speech.voice_lock.advanced_strict_badge": undefined;
 	"ui.settings.speech.voice_lock.back": undefined;
 	"ui.settings.speech.voice_lock.calibrate": undefined;
 	"ui.settings.speech.voice_lock.computer_sample_failed": undefined;

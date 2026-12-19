@@ -115,6 +115,7 @@ const rendererBundle = await build({
 				DEFAULT_VOICE_LOCK_CONFIG,
 				evaluateTranscriptionVoiceLock,
 				hasVoiceLockRegistrySettings,
+				normalizeVoiceLockFailMode,
 				voiceLockConfigFromSettings,
 				voiceLockFailureMessage,
 			} from "./src/renderer/src/shared/lib/voice-lock-dictation";
@@ -211,7 +212,9 @@ const {
 	speechFailureCopy,
 	VOICE_LOCK_AUDIO_CONSTRAINTS,
 	VOICE_LOCK_SETTING_KEYS,
+	DEFAULT_VOICE_LOCK_CONFIG,
 	evaluateTranscriptionVoiceLock,
+	normalizeVoiceLockFailMode,
 	voiceLockConfigFromSettings,
 	createSpeechDetector,
 	encodePcm16Wav,
@@ -442,6 +445,103 @@ test("parseSpeakerIsolation validates every field strictly and rejects malformed
 		parseVoiceProfileList({
 			profiles: [makeProfile({ last_used_at: {} })],
 		}),
+		null,
+	);
+
+	// S-5: degraded_reason is preserved ONLY when degraded === true AND strictly
+	// matches /^[a-z0-9_]{1,64}$/; invalid or non-degraded values are omitted.
+	const degradedBase = {
+		applied: false,
+		mode: "voiceprint",
+		profile_id: "vp_01JXYZ",
+		outcome: "degraded_passthrough",
+		degraded: true,
+		speakers_detected: 1,
+		target_speakers_kept: [],
+		target_confidence: null,
+		background_words_filtered: 0,
+	};
+	for (const validReason of [
+		"insufficient_audio",
+		"low_confidence_short_audio",
+		"profile_not_found",
+		"profile_recalibration_required",
+		"personal_auth_required",
+		"consent_required",
+		"service_unavailable",
+		"a".repeat(64),
+	]) {
+		const parsed = parseSpeakerIsolation({
+			...degradedBase,
+			degraded_reason: validReason,
+		});
+		assert.equal(parsed?.degraded_reason, validReason);
+	}
+	for (const invalidReason of [
+		"",
+		"INSUFFICIENT_AUDIO",
+		"short-audio",
+		"short audio",
+		"<script>alert(1)</script>",
+		"a".repeat(65),
+		123,
+		true,
+		{},
+		null,
+		undefined,
+	]) {
+		const parsed = parseSpeakerIsolation({
+			...degradedBase,
+			degraded_reason: invalidReason,
+		});
+		assert.ok(
+			parsed !== null,
+			`valid degraded payload kept for ${String(invalidReason)}`,
+		);
+		assert.equal("degraded_reason" in parsed, false);
+	}
+	// Strip degraded_reason when degraded === false even if token syntax is valid.
+	const nonDegradedWithReason = parseSpeakerIsolation({
+		...valid,
+		degraded_reason: "insufficient_audio",
+	});
+	assert.ok(nonDegradedWithReason !== null);
+	assert.equal("degraded_reason" in nonDegradedWithReason, false);
+
+	// VoiceProfileTestResult optional effective_threshold parsing (keeps threshold intact).
+	const testWithoutEffective = parseVoiceProfileTestResult(makeTestResponse());
+	assert.equal(testWithoutEffective?.threshold, 0.65);
+	assert.equal("effective_threshold" in testWithoutEffective, false);
+	const testWithEffective = parseVoiceProfileTestResult(
+		makeTestResponse({ threshold: 0.65, effective_threshold: 0.72 }),
+	);
+	assert.equal(testWithEffective?.threshold, 0.65);
+	assert.equal(testWithEffective?.effective_threshold, 0.72);
+	const testWithNullEffective = parseVoiceProfileTestResult(
+		makeTestResponse({ effective_threshold: null }),
+	);
+	assert.ok(testWithNullEffective !== null);
+	assert.equal("effective_threshold" in testWithNullEffective, false);
+	assert.equal(
+		parseVoiceProfileTestResult(makeTestResponse({ effective_threshold: 1.5 })),
+		null,
+	);
+	assert.equal(
+		parseVoiceProfileTestResult(
+			makeTestResponse({ effective_threshold: -1.5 }),
+		),
+		null,
+	);
+	assert.equal(
+		parseVoiceProfileTestResult(
+			makeTestResponse({ effective_threshold: Number.NaN }),
+		),
+		null,
+	);
+	assert.equal(
+		parseVoiceProfileTestResult(
+			makeTestResponse({ effective_threshold: "0.72" }),
+		),
 		null,
 	);
 });
@@ -781,8 +881,126 @@ test("evaluateTranscriptionVoiceLock enforces fail-closed outcomes and attended 
 	assert.equal(attendedWarn.text, "unverified dictation");
 	assert.equal(
 		attendedWarn.degradedWarning,
-		"Voice Lock unavailable — unfiltered dictation",
+		"Voice Lock couldn't verify — inserted without filtering",
 	);
+
+	// Default posture is best-effort ("degraded_passthrough"), and S-4 requires a
+	// non-null degradedWarning for EVERY degraded_reason on attended_composer while
+	// still rejecting on autonomous and explicit strict ("closed") configs.
+	assert.equal(DEFAULT_VOICE_LOCK_CONFIG.failMode, "degraded_passthrough");
+	const defaultVoiceprintCfg = {
+		...DEFAULT_VOICE_LOCK_CONFIG,
+		mode: "voiceprint",
+	};
+	const degradedReasonCases = [
+		["insufficient_audio", "Short clip — inserted without Voice Lock"],
+		["low_confidence_short_audio", "Short clip — inserted without Voice Lock"],
+		[
+			"profile_not_found",
+			"Voice Lock isn't ready — inserted without filtering",
+		],
+		[
+			"profile_recalibration_required",
+			"Voice Lock isn't ready — inserted without filtering",
+		],
+		[
+			"personal_auth_required",
+			"Voice Lock isn't ready — inserted without filtering",
+		],
+		["consent_required", "Voice Lock isn't ready — inserted without filtering"],
+		[
+			"service_unavailable",
+			"Voice Lock couldn't verify — inserted without filtering",
+		],
+		[
+			"future_unknown_reason",
+			"Voice Lock couldn't verify — inserted without filtering",
+		],
+		[
+			"<script>malformed</script>",
+			"Voice Lock couldn't verify — inserted without filtering",
+		],
+		[undefined, "Voice Lock couldn't verify — inserted without filtering"],
+	];
+	for (const [reason, expectedWarning] of degradedReasonCases) {
+		const payload = {
+			...degradedPayload,
+			speaker_isolation: {
+				...degradedPayload.speaker_isolation,
+				...(reason !== undefined ? { degraded_reason: reason } : {}),
+			},
+		};
+		const attended = evaluateTranscriptionVoiceLock(
+			payload,
+			defaultVoiceprintCfg,
+			"attended_composer",
+		);
+		assert.equal(
+			attended.kind,
+			"insert",
+			`attended insert for ${String(reason)}`,
+		);
+		assert.equal(attended.text, "unverified dictation");
+		assert.equal(typeof attended.degradedWarning, "string");
+		assert.ok(
+			attended.degradedWarning && attended.degradedWarning.length > 0,
+			`S-4 non-null degradedWarning for ${String(reason)}`,
+		);
+		assert.equal(attended.degradedWarning, expectedWarning);
+
+		const autonomous = evaluateTranscriptionVoiceLock(
+			payload,
+			defaultVoiceprintCfg,
+			"autonomous",
+		);
+		assert.equal(
+			autonomous.kind,
+			"reject",
+			`autonomous reject for ${String(reason)}`,
+		);
+		assert.equal(autonomous.code, "isolation_unavailable");
+
+		const strict = evaluateTranscriptionVoiceLock(
+			payload,
+			voiceprintCfg,
+			"attended_composer",
+		);
+		assert.equal(strict.kind, "reject", `strict reject for ${String(reason)}`);
+		assert.equal(strict.code, "isolation_unavailable");
+	}
+
+	// Mode "off" receiving server-reported degraded_passthrough respects failMode,
+	// surface, and reason-specific warning copy as well.
+	const offDegradedShort = evaluateTranscriptionVoiceLock(
+		{
+			...degradedPayload,
+			speaker_isolation: {
+				...degradedPayload.speaker_isolation,
+				degraded_reason: "insufficient_audio",
+			},
+		},
+		{ ...DEFAULT_VOICE_LOCK_CONFIG, mode: "off" },
+		"attended_composer",
+	);
+	assert.equal(offDegradedShort.kind, "insert");
+	assert.equal(
+		offDegradedShort.degradedWarning,
+		"Short clip — inserted without Voice Lock",
+	);
+	const offDegradedAutonomous = evaluateTranscriptionVoiceLock(
+		degradedPayload,
+		{ ...DEFAULT_VOICE_LOCK_CONFIG, mode: "off" },
+		"autonomous",
+	);
+	assert.equal(offDegradedAutonomous.kind, "reject");
+	assert.equal(offDegradedAutonomous.code, "isolation_unavailable");
+	const offDegradedClosed = evaluateTranscriptionVoiceLock(
+		degradedPayload,
+		{ ...DEFAULT_VOICE_LOCK_CONFIG, mode: "off", failMode: "closed" },
+		"attended_composer",
+	);
+	assert.equal(offDegradedClosed.kind, "reject");
+	assert.equal(offDegradedClosed.code, "isolation_unavailable");
 
 	// Missing speaker_isolation receipt when Voice Lock is active -> FAIL CLOSED
 	const unacknowledged = evaluateTranscriptionVoiceLock(
@@ -883,6 +1101,61 @@ test("evaluateTranscriptionVoiceLock enforces fail-closed outcomes and attended 
 		noiseSuppression: true,
 		autoGainControl: true,
 	});
+});
+
+test("normalizeVoiceLockFailMode defaults omitted/blank to degraded_passthrough and fails closed on malformed values (S-7)", () => {
+	assert.equal(normalizeVoiceLockFailMode(undefined), "degraded_passthrough");
+	assert.equal(normalizeVoiceLockFailMode(null), "degraded_passthrough");
+	assert.equal(normalizeVoiceLockFailMode(""), "degraded_passthrough");
+	assert.equal(normalizeVoiceLockFailMode("   "), "degraded_passthrough");
+	assert.equal(
+		normalizeVoiceLockFailMode("degraded_passthrough"),
+		"degraded_passthrough",
+	);
+	assert.equal(normalizeVoiceLockFailMode("closed"), "closed");
+
+	for (const malformed of [
+		"open",
+		"allow_all",
+		"CLOSED",
+		" degraded_passthrough ",
+		123,
+		true,
+		false,
+		{},
+		[],
+	]) {
+		assert.equal(
+			normalizeVoiceLockFailMode(malformed),
+			"closed",
+			`malformed failMode ${JSON.stringify(malformed)} must fail closed`,
+		);
+	}
+
+	assert.deepEqual(voiceLockConfigFromSettings([]), {
+		mode: "off",
+		sensitivity: "standard",
+		profileId: "default",
+		failMode: "degraded_passthrough",
+	});
+	assert.equal(
+		voiceLockConfigFromSettings([
+			{ key: VOICE_LOCK_SETTING_KEYS.failMode, value: "" },
+		]).failMode,
+		"degraded_passthrough",
+	);
+	assert.equal(
+		voiceLockConfigFromSettings([
+			{ key: VOICE_LOCK_SETTING_KEYS.failMode, value: "closed" },
+		]).failMode,
+		"closed",
+	);
+	assert.equal(
+		voiceLockConfigFromSettings([
+			{ key: VOICE_LOCK_SETTING_KEYS.failMode, value: "open" },
+		]).failMode,
+		"closed",
+	);
 });
 
 // ---------------------------------------------------------------------------
@@ -1150,7 +1423,7 @@ function makeVoiceLockSettings(overrides = {}) {
 		},
 		{
 			key: VOICE_LOCK_SETTING_KEYS.failMode,
-			value: overrides.failMode ?? "closed",
+			value: overrides.failMode ?? "degraded_passthrough",
 		},
 	];
 }
@@ -1356,28 +1629,66 @@ test("VoiceLockCard edits registry settings, runs server-consent 2-step calibrat
 		value: "strict",
 	});
 
-	// Fail-mode toggle inside Advanced options disclosure binds to stt.voice_lock.fail_mode
+	// Fail-mode toggle inside Advanced options disclosure: best-effort default
+	// shows no badge and sits FIRST; opting into Strict ("closed") shows the
+	// Strict badge on the Advanced summary and persists stt.voice_lock.fail_mode.
 	const advancedToggle = container.querySelector(
 		"[data-voice-lock-advanced-toggle]",
 	);
 	assert.ok(advancedToggle, "Advanced options disclosure toggle rendered");
+	assert.equal(
+		container.querySelector("[data-voice-lock-strict-badge]"),
+		null,
+		"default best-effort mode must not show Strict badge",
+	);
 	await act(async () => {
 		advancedToggle.click();
 	});
 	await flush();
+	const failModeLabels = Array.from(
+		container.querySelectorAll("[data-voice-lock-fail-mode]"),
+	);
+	assert.deepEqual(
+		failModeLabels.map((el) => el.getAttribute("data-voice-lock-fail-mode")),
+		["degraded_passthrough", "closed"],
+		"Best effort (recommended) renders first, Strict (fail closed) second",
+	);
 	const degradedInput = container.querySelector(
 		'[data-voice-lock-fail-mode="degraded_passthrough"] input[type="radio"]',
 	);
+	const closedInput = container.querySelector(
+		'[data-voice-lock-fail-mode="closed"] input[type="radio"]',
+	);
 	assert.ok(degradedInput);
+	assert.ok(closedInput);
+	assert.equal(degradedInput.checked, true);
+	assert.equal(closedInput.checked, false);
 	await act(async () => {
-		degradedInput.click();
+		closedInput.click();
 	});
 	await flush();
 	await renderCard();
 	assert.deepEqual(edits[2], {
 		key: "stt.voice_lock.fail_mode",
+		value: "closed",
+	});
+	const strictBadge = container.querySelector("[data-voice-lock-strict-badge]");
+	assert.ok(strictBadge, "Strict badge appears when opted out of default");
+	assert.ok(strictBadge.textContent.includes("Strict"));
+	await act(async () => {
+		degradedInput.click();
+	});
+	await flush();
+	await renderCard();
+	assert.deepEqual(edits[3], {
+		key: "stt.voice_lock.fail_mode",
 		value: "degraded_passthrough",
 	});
+	assert.equal(
+		container.querySelector("[data-voice-lock-strict-badge]"),
+		null,
+		"Strict badge disappears when restored to default best-effort mode",
+	);
 
 	// Open 2-step guided walkthrough modal -> fetches server consent without touching mic
 	const calibrateBtn = container.querySelector("[data-voice-lock-calibrate]");
@@ -1607,13 +1918,25 @@ test("VoiceLockCard edits registry settings, runs server-consent 2-step calibrat
 		"Deleting the last active profile resets stt.voice_lock.mode to off",
 	);
 
-	// VoiceLock config parser handles unknown values by falling back safely
+	// VoiceLock config parser defaults omitted settings to best-effort and fails
+	// closed on malformed fail_mode values (S-7).
 	assert.deepEqual(voiceLockConfigFromSettings([]), {
 		mode: "off",
 		sensitivity: "standard",
 		profileId: "default",
-		failMode: "closed",
+		failMode: "degraded_passthrough",
 	});
+	assert.deepEqual(
+		voiceLockConfigFromSettings([
+			{ key: VOICE_LOCK_SETTING_KEYS.failMode, value: "allow_all" },
+		]),
+		{
+			mode: "off",
+			sensitivity: "standard",
+			profileId: "default",
+			failMode: "closed",
+		},
+	);
 	assert.equal(parseVoiceProfileList({ profiles: "bad" }), null);
 	assert.equal(
 		new VoiceProfileRequestError(
@@ -4039,6 +4362,68 @@ test("Wave 1 regressions: stale-consent clears immediately, closed-modal session
 		0,
 		"MINOR 2: late resolution after modal close MUST NOT call onSuccess",
 	);
+});
+
+test("VoiceLockCard Test Mic prefers effective_threshold over threshold when returned", async (t) => {
+	const prevMedia = globalThis.window.api.desktop.media;
+	t.after(() => {
+		globalThis.window.api.desktop.media = prevMedia;
+	});
+	globalThis.window.api.desktop.media = async (op) => {
+		if (op.op === "voice_profile.list") {
+			return {
+				status: 200,
+				kind: "json",
+				body: { result: { profiles: [makeProfile()] } },
+			};
+		}
+		return { status: 200, kind: "json", body: { result: {} } };
+	};
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+	});
+	const container = document.createElement("div");
+	document.body.appendChild(container);
+	const root = createRoot(container);
+	t.after(async () => {
+		await act(async () => {
+			root.unmount();
+		});
+		client.clear();
+		container.remove();
+	});
+	await act(async () => {
+		root.render(
+			createElement(
+				QueryClientProvider,
+				{ client },
+				createElement(VoiceLockCard, {
+					settings: makeVoiceLockSettings({
+						mode: "voiceprint",
+						profileId: "vp_calibrated",
+					}),
+					hasRadientSession: true,
+					onSettingsChanged: async () => {},
+					initialTestResult: makeTestResponse({
+						score: 0.88,
+						threshold: 0.65,
+						effective_threshold: 0.72,
+					}),
+				}),
+			),
+		);
+	});
+	await flush();
+
+	const testResultEl = container.querySelector(
+		'[data-voice-lock-test-result="matched"]',
+	);
+	assert.ok(testResultEl, "matched Test Mic result rendered");
+	assert.ok(testResultEl.textContent.includes("0.72"));
+	assert.equal(testResultEl.textContent.includes("0.65"), false);
+	const marker = container.querySelector("[data-voice-lock-threshold-marker]");
+	assert.ok(marker, "threshold marker rendered");
+	assert.equal(marker.style.insetInlineStart, "72%");
 });
 
 test("Voice Lock files introduce zero client-side ML weights or runtimes", () => {

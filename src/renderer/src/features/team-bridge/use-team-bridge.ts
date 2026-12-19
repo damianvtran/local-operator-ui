@@ -320,6 +320,7 @@ export function useBridgeConversationLookup(
 	return {
 		row,
 		pending,
+		failed: Boolean(cursor && more.isError),
 		// Refresh the page that supplied the chip. Restarting at page one
 		// would unmount a focused off-page anchor during its own preview.
 		refresh: () => (cursor ? more : list).refetch({ cancelRefetch: false }),

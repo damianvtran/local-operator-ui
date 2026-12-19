@@ -160,22 +160,22 @@
 		}
 	},
 	"ui.settings.speech.voice_lock.fail_mode_label": {
-		"role": "Fieldset legend for Voice Lock fail-closed vs pass-through toggle",
+		"role": "Fieldset legend for Voice Lock best-effort vs strict fail-closed toggle",
 		"tone": "Neutral conditional label.",
-		"length": "Field label; one line. English is 30 characters.",
-		"note": "Labels the setting that decides what dictation does if Voice Lock is unreachable."
+		"length": "Field label; one line. English is 28 characters.",
+		"note": "Labels the setting that decides what attended dictation does when Voice Lock cannot verify the speaker (for example short clips, unready profile, or service outage). Keep \"Voice Lock\" as the product feature name."
 	},
 	"ui.settings.speech.voice_lock.fail_mode_closed": {
-		"role": "Radio option label for fail-closed Voice Lock mode",
-		"tone": "Plain, trustworthy recommendation.",
-		"length": "One line beside a radio button. English is 25 characters.",
-		"note": "Default safe option: refuses unfiltered dictation when Voice Lock cannot verify."
+		"role": "Radio option label for strict fail-closed Voice Lock mode",
+		"tone": "Plain, explicit about blocking unfiltered dictation.",
+		"length": "One line beside a radio button. English is 49 characters.",
+		"note": "Opt-in strict option: blocks unfiltered dictation whenever Voice Lock cannot verify."
 	},
 	"ui.settings.speech.voice_lock.fail_mode_passthrough": {
-		"role": "Radio option label for attended degraded passthrough mode",
-		"tone": "Plain, explicit about scope limit.",
-		"length": "One line beside a radio button. English is 45 characters.",
-		"note": "Opt-in option that shows a warning banner before inserting unfiltered text on attended human composers only."
+		"role": "Radio option label for default best-effort attended passthrough mode",
+		"tone": "Plain, trustworthy recommendation, explicit about attended scope.",
+		"length": "One line beside a radio button. English is 69 characters.",
+		"note": "Recommended default option: shows a warning banner before inserting unfiltered text on attended human composers only (autonomous surfaces still fail closed)."
 	},
 	"ui.settings.speech.voice_lock.profile_summary": {
 		"role": "Active voice profile metadata summary line",
@@ -557,13 +557,19 @@
 		"role": "Disclosure trigger label for advanced Voice Lock fallback settings",
 		"tone": "Neutral noun phrase in sentence case.",
 		"length": "Short disclosure label; one line. English is 16 characters.",
-		"note": "Expands the fail-closed vs warn-and-pass-through unavailable behavior control."
+		"note": "Expands the best-effort vs strict fail-closed verification fallback control."
 	},
 	"ui.settings.speech.voice_lock.advanced_passthrough_badge": {
 		"role": "Quiet trailing indicator next to Advanced options when non-default pass-through fallback is enabled",
 		"tone": "Compact setting summary.",
 		"length": "Short phrase; one line. English is 19 characters.",
-		"note": "Matches the pass-through option label so users notice at a glance that fail-closed is overridden."
+		"note": "Legacy badge retained for compatibility while locales migrate to advanced_strict_badge."
+	},
+	"ui.settings.speech.voice_lock.advanced_strict_badge": {
+		"role": "Quiet trailing indicator next to Advanced options when non-default strict fail-closed mode is enabled",
+		"tone": "Compact setting summary.",
+		"length": "Single word badge; one line. English is 6 characters.",
+		"note": "Shown beside Advanced options only when the user opts out of the best-effort default into Strict (fail closed)."
 	},
 	"ui.settings.speech.voice_lock.test_mic_prompt": {
 		"role": "Prompt shown inside the live Test Mic waveform strip while recording",

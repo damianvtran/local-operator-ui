@@ -1078,8 +1078,11 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 	const scorePct = testResult
 		? Math.max(0, Math.min(100, Math.round(testResult.score * 100)))
 		: 0;
+	const displayThreshold = testResult
+		? (testResult.effective_threshold ?? testResult.threshold)
+		: 0;
 	const thresholdPct = testResult
-		? Math.max(0, Math.min(100, Math.round(testResult.threshold * 100)))
+		? Math.max(0, Math.min(100, Math.round(displayThreshold * 100)))
 		: 0;
 	const liveLevelPct = Math.max(
 		0,
@@ -1221,12 +1224,12 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 					summary={
 						<span className="flex min-w-0 flex-wrap items-baseline gap-1.5 text-body-sm text-ink-muted">
 							<span>{t("ui.settings.speech.voice_lock.advanced_options")}</span>
-							{config.failMode === "degraded_passthrough" && (
-								<span className="text-meta text-ink-dim">
-									·{" "}
-									{t(
-										"ui.settings.speech.voice_lock.advanced_passthrough_badge",
-									)}
+							{config.failMode === "closed" && (
+								<span
+									data-voice-lock-strict-badge=""
+									className="text-meta text-ink-dim"
+								>
+									· {t("ui.settings.speech.voice_lock.advanced_strict_badge")}
 								</span>
 							)}
 						</span>
@@ -1237,28 +1240,9 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 							{t("ui.settings.speech.voice_lock.fail_mode_label")}
 						</legend>
 						<label
-							data-voice-lock-fail-mode="closed"
-							className={cn(
-								"flex items-center gap-2 text-body-sm",
-								saving || registryDisabled
-									? "cursor-not-allowed text-ink-disabled"
-									: "cursor-pointer text-ink",
-							)}
-						>
-							<input
-								type="radio"
-								name={failModeGroupId}
-								value="closed"
-								checked={config.failMode === "closed"}
-								disabled={saving || registryDisabled}
-								onChange={() => void handleFailModeChange("closed")}
-							/>
-							<span>{t("ui.settings.speech.voice_lock.fail_mode_closed")}</span>
-						</label>
-						<label
 							data-voice-lock-fail-mode="degraded_passthrough"
 							className={cn(
-								"flex items-center gap-2 text-body-sm",
+								"flex items-start gap-2 text-body-sm",
 								saving || registryDisabled
 									? "cursor-not-allowed text-ink-disabled"
 									: "cursor-pointer text-ink",
@@ -1273,10 +1257,31 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 								onChange={() =>
 									void handleFailModeChange("degraded_passthrough")
 								}
+								className="mt-0.5"
 							/>
 							<span>
 								{t("ui.settings.speech.voice_lock.fail_mode_passthrough")}
 							</span>
+						</label>
+						<label
+							data-voice-lock-fail-mode="closed"
+							className={cn(
+								"flex items-start gap-2 text-body-sm",
+								saving || registryDisabled
+									? "cursor-not-allowed text-ink-disabled"
+									: "cursor-pointer text-ink",
+							)}
+						>
+							<input
+								type="radio"
+								name={failModeGroupId}
+								value="closed"
+								checked={config.failMode === "closed"}
+								disabled={saving || registryDisabled}
+								onChange={() => void handleFailModeChange("closed")}
+								className="mt-0.5"
+							/>
+							<span>{t("ui.settings.speech.voice_lock.fail_mode_closed")}</span>
 						</label>
 					</fieldset>
 				</Disclosure>
@@ -1599,7 +1604,7 @@ export const VoiceLockCard: FC<VoiceLockCardProps> = ({
 												minimumFractionDigits: 2,
 												maximumFractionDigits: 2,
 											}),
-											threshold: formatNumber(testResult.threshold, {
+											threshold: formatNumber(displayThreshold, {
 												minimumFractionDigits: 2,
 												maximumFractionDigits: 2,
 											}),

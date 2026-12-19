@@ -7,6 +7,7 @@ import { Button } from "@shared/components/ui/button";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { composeRefs } from "@shared/lib/compose-refs";
+import { JUMP_HIGHLIGHT_MS } from "@shared/lib/jump-highlight";
 import { cn } from "@shared/lib/utils";
 import { Eye, RefreshCw } from "lucide-react";
 import {
@@ -28,6 +29,7 @@ import { SettingsAwareLink } from "../settings/components/settings-aware-link";
 import { toBridgeFileDescriptor } from "./attachments/attachment-model";
 import { AuditAttachmentGroup } from "./attachments/audit-attachment-group";
 import { auditMessageScope } from "./attachments/audit-attachment-scope";
+import type { TeamBridgeAuditTarget } from "./team-bridge-deep-link";
 import { TeamBridgeMessageList } from "./team-bridge-message-list";
 import type { ChiefLabels } from "./team-bridge-model";
 import {
@@ -57,7 +59,10 @@ import {
 	useOwnerAuditMessages,
 	useOwnerAuditReplies,
 } from "./use-team-bridge-owner-audit";
-import { replyPageOutsideViewport } from "./use-thread-reply-window";
+import {
+	THREAD_WINDOW_PAGES,
+	replyPageOutsideViewport,
+} from "./use-thread-reply-window";
 
 export type ReadState = "loading" | "ready" | AuditFailureState;
 const failedState = (state: ReadState): state is AuditFailureState =>
@@ -341,6 +346,7 @@ function AuditTranscript({
 	people,
 	renderReplies,
 	density,
+	highlightId,
 }: {
 	attachmentScope: OwnerAuditScope | null;
 	conversation: OwnerAuditConversation;
@@ -350,6 +356,7 @@ function AuditTranscript({
 		message: ReturnType<typeof ownerAuditToBridgeMessage>,
 	) => ReactNode;
 	density?: "regular" | "compact";
+	highlightId?: string | null;
 }) {
 	const wire = new Map(messages.map((message) => [message.id, message]));
 	const chiefLabels = ownerAuditChiefLabels();
@@ -370,6 +377,7 @@ function AuditTranscript({
 			profileFor={(sender) => ownerAuditSenderProfile(sender, people)}
 			tenantId={conversation.tenant_id}
 			density={density}
+			highlightId={highlightId}
 			/* A distinct stream, and no arrival motion: an audit is a paged read of
 			   history, and sharing the member stream's key would let this read write
 			   that conversation's arrival journal. */
@@ -538,6 +546,9 @@ export function OwnerAuditPanelView({
 	people = EMPTY_PEOPLE,
 	latestPageAvailable = true,
 	scrollHostRef,
+	initialThreadId,
+	initialMessageId,
+	deepLinkKey,
 }: {
 	/** The same captured human account/tenant used by the owning query. No
 	 * receipt means metadata-only; never infer byte authority from a sender. */
@@ -570,9 +581,20 @@ export function OwnerAuditPanelView({
 	 * then falls back to the stored labels rather than leaving names blank.
 	 */
 	people?: readonly TeamBridgeDirectoryMember[];
+	/** One-shot deep-link targets from `?tenant=…&audit=…[&thread=…][&message=…]`. */
+	initialThreadId?: string;
+	initialMessageId?: string;
+	deepLinkKey?: string;
 }) {
 	const locale = useI18nLocale();
 	const [selectedRootId, setSelectedRootId] = useState<string | null>(null);
+	const [threadFocusId, setThreadFocusId] = useState<string | undefined>(
+		undefined,
+	);
+	const [highlightMessageId, setHighlightMessageId] = useState<string | null>(
+		null,
+	);
+	const appliedDeepLink = useRef<string | null>(null);
 	const refreshThread = useRef<(() => void) | null>(null);
 	const auditViewport = useRef<HTMLDivElement>(null);
 	const refreshButton = useRef<HTMLButtonElement>(null);
@@ -584,8 +606,19 @@ export function OwnerAuditPanelView({
 	const blocked = failedState(state) || !readScope;
 	const rootId = blocked ? null : selectedRootId;
 	useEffect(() => {
-		if (blocked) setSelectedRootId(null);
+		if (blocked) {
+			setSelectedRootId(null);
+			setThreadFocusId(undefined);
+		}
 	}, [blocked]);
+	useEffect(() => {
+		if (!highlightMessageId) return;
+		const timer = setTimeout(
+			() => setHighlightMessageId(null),
+			JUMP_HIGHLIGHT_MS,
+		);
+		return () => clearTimeout(timer);
+	}, [highlightMessageId]);
 	const restoreThreadFocus = useCallback(() => {
 		// Refresh can remount the transcript or evict this old root. Prefer a
 		// current opener for that ID, then the surviving conversation control.
@@ -618,6 +651,68 @@ export function OwnerAuditPanelView({
 		() => composeRefs(timeline.rootRef, scrollHostRef, auditViewport),
 		[timeline.rootRef, scrollHostRef],
 	);
+	/*
+	 * Apply a deep-link thread/message focus once per link key:
+	 * - A reply (`message !== thread`) opens the audited thread pane immediately
+	 *   and focuses that reply inside it.
+	 * - A top-level message in the loaded timeline scrolls to and highlights the
+	 *   row, opening the thread pane only when it actually has replies (a
+	 *   standalone DM message with 0 replies stays focused in the timeline).
+	 * - A linked thread root that aged out of the newest timeline page opens the
+	 *   thread pane directly so `AuditReplies` can load `page.root`.
+	 */
+	const timelineHold = timeline.hold;
+	useEffect(() => {
+		if (!deepLinkKey || appliedDeepLink.current === deepLinkKey) return;
+		if (!initialThreadId && !initialMessageId) {
+			appliedDeepLink.current = deepLinkKey;
+			return;
+		}
+		if (
+			initialThreadId &&
+			initialMessageId &&
+			initialMessageId !== initialThreadId
+		) {
+			if (blocked) return;
+			appliedDeepLink.current = deepLinkKey;
+			setSelectedRootId(initialThreadId);
+			setThreadFocusId(initialMessageId);
+			return;
+		}
+		if (state !== "ready") return;
+		appliedDeepLink.current = deepLinkKey;
+		const targetId = initialMessageId ?? initialThreadId;
+		const found = targetId
+			? messages.find((row) => row.id === targetId)
+			: undefined;
+		if (found) {
+			timelineHold();
+			setHighlightMessageId(found.id);
+			const element = [
+				...(auditViewport.current?.querySelectorAll<HTMLElement>(
+					"[data-message-id]",
+				) ?? []),
+			].find((node) => node.dataset.messageId === found.id);
+			element?.scrollIntoView?.({ block: "center" });
+			if (initialThreadId && (found.reply_count ?? 0) > 0 && !blocked) {
+				setSelectedRootId(initialThreadId);
+				setThreadFocusId(initialMessageId);
+			}
+			return;
+		}
+		if (initialThreadId && !blocked) {
+			setSelectedRootId(initialThreadId);
+			setThreadFocusId(initialMessageId);
+		}
+	}, [
+		deepLinkKey,
+		initialThreadId,
+		initialMessageId,
+		state,
+		blocked,
+		messages,
+		timelineHold,
+	]);
 	/*
 	 * WHO ELSE CAN READ THIS. `viewers` is the server's own answer, one entry per
 	 * agent owner whose agent is (or was) in the conversation. It includes the
@@ -751,6 +846,7 @@ export function OwnerAuditPanelView({
 									conversation={conversation}
 									messages={messages}
 									people={people}
+									highlightId={highlightMessageId}
 									renderReplies={
 										readScope
 											? (message) => (
@@ -760,6 +856,7 @@ export function OwnerAuditPanelView({
 														expanded={rootId === message.id}
 														onOpen={() => {
 															timeline.hold();
+															setThreadFocusId(undefined);
 															setSelectedRootId(message.id);
 														}}
 													/>
@@ -795,7 +892,10 @@ export function OwnerAuditPanelView({
 				<TeamBridgeThreadDock>
 					<TeamBridgeThreadReader
 						key={rootId}
-						onClose={() => setSelectedRootId(null)}
+						onClose={() => {
+							setSelectedRootId(null);
+							setThreadFocusId(undefined);
+						}}
 						restoreFocusTo={restoreThreadFocus}
 					>
 						<AuditReplies
@@ -804,6 +904,7 @@ export function OwnerAuditPanelView({
 							rootId={rootId}
 							people={people}
 							refreshRef={refreshThread}
+							focusId={threadFocusId}
 						/>
 					</TeamBridgeThreadReader>
 				</TeamBridgeThreadDock>
@@ -820,15 +921,19 @@ function AuditReplies({
 	rootId,
 	people,
 	refreshRef,
+	focusId,
 }: {
 	scope: OwnerAuditScope;
 	conversation: OwnerAuditConversation;
 	rootId: string;
 	people: readonly TeamBridgeDirectoryMember[];
 	refreshRef: Ref<() => void>;
+	focusId?: string;
 }) {
 	const viewport = useRef<HTMLDivElement>(null);
 	const pinnedGetter = useRef<() => boolean>(() => true);
+	const landedFocus = useRef<string | undefined>(undefined);
+	const [highlightId, setHighlightId] = useState<string | null>(null);
 	const query = useOwnerAuditReplies(
 		scope,
 		conversation.id,
@@ -863,12 +968,75 @@ function AuditReplies({
 	const refresh = () => void query.resetLatest();
 	useImperativeHandle(refreshRef, () => refresh);
 	const count = root?.reply_count ?? query.replies.length;
-	const more = () => {
+	const more = useCallback(() => {
 		timeline.hold();
 		void query.fetchNextPage();
-	};
+	}, [timeline.hold, query.fetchNextPage]);
+	useEffect(() => {
+		if (!highlightId) return;
+		const timer = setTimeout(() => setHighlightId(null), JUMP_HIGHLIGHT_MS);
+		return () => clearTimeout(timer);
+	}, [highlightId]);
+	const replyMissingFocus = Boolean(
+		focusId &&
+			root?.id !== focusId &&
+			!query.replies.some((row) => row.id === focusId),
+	);
+	const pageCount = query.data?.pages.length ?? 0;
+	// Mirror `TeamBridgeThreadPane`: cap auto-seeking at the 6-page window so a
+	// missing or older target neither evicts the newest replies nor loops on
+	// `CancelledError({ revert: true })` when `canEvict` protects visible rows.
+	const canSeek = pageCount < THREAD_WINDOW_PAGES;
+	const replyHold = timeline.hold;
+	useEffect(() => {
+		if (!focusId || state !== "ready" || landedFocus.current === focusId)
+			return;
+		const element = [
+			...(viewport.current?.querySelectorAll<HTMLElement>(
+				"[data-message-id]",
+			) ?? []),
+		].find((node) => node.dataset.messageId === focusId);
+		if (element) {
+			landedFocus.current = focusId;
+			replyHold();
+			element.scrollIntoView?.({ block: "center" });
+			setHighlightId(focusId);
+		} else if (
+			replyMissingFocus &&
+			pageCount < THREAD_WINDOW_PAGES &&
+			query.hasNextPage &&
+			!query.isFetchingNextPage &&
+			!query.isError
+		) {
+			more();
+		}
+	}, [
+		focusId,
+		state,
+		replyMissingFocus,
+		pageCount,
+		query.hasNextPage,
+		query.isFetchingNextPage,
+		query.isError,
+		replyHold,
+		more,
+	]);
 	return (
 		<>
+			{replyMissingFocus &&
+				state === "ready" &&
+				!query.isFetchingNextPage &&
+				!query.keepWindowOnError &&
+				!query.isError &&
+				(!query.hasNextPage || !canSeek) && (
+					<output
+						data-thread-target-missing=""
+						className="px-5 py-2 text-meta text-ink-muted"
+					>
+						{t("ui.teamBridge.schedule.edit_body")} ·{" "}
+						{t("ui.common.forms.searchable_select.no_matches")}
+					</output>
+				)}
 			{query.mode === "legacy" && state === "ready" && (
 				<p className="px-5 py-2 text-meta text-ink-dim">
 					{t("ui.teamBridge.replies.legacy_window")}
@@ -887,6 +1055,7 @@ function AuditReplies({
 							messages={[root]}
 							people={people}
 							density="compact"
+							highlightId={highlightId}
 						/>
 						{count > 0 && (
 							<p className="px-5 py-3 text-meta text-ink-dim">
@@ -926,6 +1095,7 @@ function AuditReplies({
 							messages={query.replies}
 							people={people}
 							density="compact"
+							highlightId={highlightId}
 						/>
 					)}
 				</div>
@@ -979,7 +1149,16 @@ function AuditReplies({
 function OwnerAuditPanel({
 	scope,
 	conversation,
-}: { scope: OwnerAuditScope; conversation: OwnerAuditConversation }) {
+	initialThreadId,
+	initialMessageId,
+	deepLinkKey,
+}: {
+	scope: OwnerAuditScope;
+	conversation: OwnerAuditConversation;
+	initialThreadId?: string;
+	initialMessageId?: string;
+	deepLinkKey?: string;
+}) {
 	const scrollHostRef = useRef<HTMLDivElement>(null);
 	const query = useOwnerAuditMessages(scope, conversation.id, (page) => {
 		const host = scrollHostRef.current;
@@ -1022,6 +1201,9 @@ function OwnerAuditPanel({
 			loadMore={() => void query.fetchNextPage()}
 			readerAccountId={scope.accountId}
 			people={people}
+			initialThreadId={initialThreadId}
+			initialMessageId={initialMessageId}
+			deepLinkKey={deepLinkKey}
 		/>
 	);
 }
@@ -1063,18 +1245,64 @@ export function useOwnerAuditSurface({
 	enabled,
 	scopeKey,
 	organizations,
+	organizationsPending = false,
 	onSelect,
+	deepLink = null,
+	onClearDeepLink,
 }: {
 	accountId?: string;
 	enabled: boolean;
 	scopeKey: string;
 	organizations: { tenantId: string; name: string }[];
+	organizationsPending?: boolean;
 	onSelect: () => void;
+	deepLink?: TeamBridgeAuditTarget | null;
+	onClearDeepLink?: () => void;
 }): OwnerAuditSlot | undefined {
 	const [selection, setSelection] = useState<{
 		scopeKey: string;
 		conversation: OwnerAuditConversation;
 	} | null>(null);
+	const deepLinkOrg =
+		enabled && accountId && deepLink
+			? organizations.find((org) => org.tenantId === deepLink.tenantId)
+			: undefined;
+	// Share the rail's exact Owner Audit conversations cache key for this org so
+	// resolving an audit deep link never doubles requests or touches member state.
+	const deepLinkQuery = useOwnerAuditConversations(
+		{
+			accountId: accountId ?? "",
+			tenantId: deepLinkOrg?.tenantId ?? "",
+		},
+		Boolean(enabled && accountId && deepLinkOrg),
+	);
+	const matchedDeepLink =
+		deepLink && deepLinkOrg
+			? deepLinkQuery.data?.pages
+					.flatMap((page) => page.conversations)
+					.find(
+						(row) =>
+							row.id === deepLink.conversationId &&
+							row.tenant_id === deepLinkOrg.tenantId,
+					)
+			: undefined;
+	const deepLinkPages = deepLinkQuery.data?.pages.length ?? 0;
+	const deepLinkCanPage =
+		Boolean(deepLinkOrg) &&
+		!matchedDeepLink &&
+		!deepLinkQuery.auditAuthRequired &&
+		!deepLinkQuery.isError &&
+		deepLinkQuery.hasNextPage &&
+		deepLinkPages < THREAD_WINDOW_PAGES;
+	const {
+		fetchNextPage: fetchDeepLinkNext,
+		isFetchingNextPage: fetchingDeepLinkNext,
+	} = deepLinkQuery;
+	useEffect(() => {
+		if (deepLinkCanPage && !fetchingDeepLinkNext) {
+			void fetchDeepLinkNext();
+		}
+	}, [deepLinkCanPage, fetchingDeepLinkNext, fetchDeepLinkNext]);
 	const selected =
 		selection?.scopeKey === scopeKey &&
 		organizations.some(
@@ -1083,16 +1311,73 @@ export function useOwnerAuditSurface({
 			? selection.conversation
 			: null;
 	if (!enabled || !accountId) return undefined;
+	const activeConversation = deepLink ? (matchedDeepLink ?? null) : selected;
+	// Only stay in loading for an unresolved org while memberships are still
+	// pending: foreign/unknown `?tenant=` links and settled 0-org accounts must
+	// resolve to `not-found`. Likewise, `auditAuthRequired` disables the query
+	// (`isPending: true`), so it must not shadow the `auth` failure state.
+	const deepLinkPending = Boolean(
+		deepLink &&
+			!matchedDeepLink &&
+			(deepLinkOrg
+				? !deepLinkQuery.auditAuthRequired &&
+					!deepLinkQuery.isError &&
+					(deepLinkQuery.isPending || deepLinkCanPage)
+				: organizationsPending),
+	);
+	const deepLinkFailure: AuditFailureState = deepLinkQuery.auditAuthRequired
+		? "auth"
+		: deepLinkOrg && deepLinkQuery.isError
+			? auditFailureState(deepLinkQuery.error)
+			: "not-found";
+	const deepLinkKey = deepLink
+		? JSON.stringify([
+				deepLink.tenantId,
+				deepLink.conversationId,
+				deepLink.threadId ?? null,
+				deepLink.messageId ?? null,
+			])
+		: undefined;
 	return {
-		active: selected !== null,
-		clear: () => setSelection(null),
-		panel: selected && (
+		active: activeConversation !== null || Boolean(deepLink),
+		clear: () => {
+			setSelection(null);
+			onClearDeepLink?.();
+		},
+		panel: activeConversation ? (
 			<OwnerAuditPanel
-				key={`${accountId}:${selected.tenant_id}:${selected.id}`}
-				scope={{ accountId, tenantId: selected.tenant_id }}
-				conversation={selected}
+				key={`${accountId}:${activeConversation.tenant_id}:${activeConversation.id}`}
+				scope={{ accountId, tenantId: activeConversation.tenant_id }}
+				conversation={activeConversation}
+				initialThreadId={deepLink?.threadId}
+				initialMessageId={deepLink?.messageId}
+				deepLinkKey={deepLinkKey}
 			/>
-		),
+		) : deepLink ? (
+			<section
+				className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-canvas"
+				aria-label={t("ui.ownerAudit.title")}
+			>
+				{deepLinkPending ? (
+					<output className="block px-5 py-8 text-body-sm text-ink-muted">
+						{t("ui.ownerAudit.loading")}
+					</output>
+				) : (
+					<div className="py-4">
+						<AuditFailure
+							state={deepLinkFailure}
+							retry={() => {
+								// TanStack Query v5 `.refetch()` runs `queryFn` even when
+								// `enabled: false`, which would issue `tenant_id: ""`.
+								if (deepLinkOrg && !deepLinkQuery.auditAuthRequired)
+									void deepLinkQuery.refetch();
+							}}
+							inset="px-5"
+						/>
+					</div>
+				)}
+			</section>
+		) : null,
 		rail: (beforeSelect) => (
 			/*
 			 * THE SHARED SIDEBAR INSET (operator, 2026-11-04): this section used to
@@ -1123,13 +1408,14 @@ export function useOwnerAuditSurface({
 						<OwnerAuditRail
 							scope={{ accountId, tenantId: organization.tenantId }}
 							selectedId={
-								selected?.tenant_id === organization.tenantId
-									? selected.id
+								activeConversation?.tenant_id === organization.tenantId
+									? activeConversation.id
 									: undefined
 							}
 							onSelect={(conversation) => {
 								beforeSelect();
 								onSelect();
+								onClearDeepLink?.();
 								setSelection({ scopeKey, conversation });
 							}}
 						/>

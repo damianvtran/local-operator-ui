@@ -15,6 +15,8 @@ public final class PillPanel: NSPanel {
     public override var canBecomeKey: Bool { true }
     public override var canBecomeMain: Bool { false }
 
+    public var onEscape: (() -> Void)?
+
     public init(contentRect: NSRect) {
         super.init(
             contentRect: contentRect,
@@ -29,6 +31,18 @@ public final class PillPanel: NSPanel {
         isMovable = false
         hidesOnDeactivate = false
         collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
+    }
+
+    public override func cancelOperation(_ sender: Any?) {
+        onEscape?()
+    }
+
+    public override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 {
+            onEscape?()
+            return
+        }
+        super.keyDown(with: event)
     }
 }
 
@@ -187,6 +201,7 @@ public final class PillWindowController {
     private func buildPanel(frame: NSRect) {
         Self.ensureStandardEditMenuInstalled()
         let p = PillPanel(contentRect: frame)
+        p.onEscape = { [weak self] in self?.onEscape?() }
         let surface = NativeGlassSurfaceView(
             frame: NSRect(origin: .zero, size: frame.size),
             cornerRadius: Self.cornerRadius
