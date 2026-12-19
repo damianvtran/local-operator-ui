@@ -4228,6 +4228,12 @@ export class ComputerHostManager {
 			let enabledBackendSlot = false;
 			try {
 				const endpoint = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/voice`;
+				// Do NOT wire the owner's `signal` into `POST enable` itself: aborting a
+				// loopback request mid-flight (`hideHud()` racing with `enable`) throws
+				// `AbortError` locally even after the daemon already enabled the slot,
+				// leaving an orphaned desktop voice slot. Let the short 3s loopback
+				// timeout settle so we observe `res.ok` accurately and immediately issue
+				// `POST disable` below when the owner was aborted or superseded.
 				const res = await this.fetchImpl(endpoint, {
 					method: "POST",
 					headers: {
@@ -4235,9 +4241,7 @@ export class ComputerHostManager {
 						"Content-Type": "application/json",
 					},
 					body: JSON.stringify({ op: "enable", session_id: sessionId }),
-					signal: signal
-						? AbortSignal.any([signal, AbortSignal.timeout(3_000)])
-						: AbortSignal.timeout(3_000),
+					signal: AbortSignal.timeout(3_000),
 				});
 				if (!res.ok) {
 					if (this.voiceSlotEpoch === epoch) {
@@ -4258,7 +4262,14 @@ export class ComputerHostManager {
 				(owner && this.voiceOwner !== owner) ||
 				this.voiceSlotEpoch !== epoch
 			) {
-				if (enabledBackendSlot && this.voiceSlotEpoch === epoch) {
+				// Even if `hideHud` / `stopDirectEventPoller` bumped `voiceSlotEpoch`
+				// while `POST /v1/desktop/voice { op: "enable" }` was in flight, we still
+				// enabled the backend slot on the wire and must release it unless a newer
+				// active lease has already claimed the same `sessionId`.
+				if (
+					enabledBackendSlot &&
+					this.companionVoiceLease?.sessionId !== sessionId
+				) {
 					const endpoint = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/voice`;
 					await this.fetchImpl(endpoint, {
 						method: "POST",
@@ -4269,9 +4280,9 @@ export class ComputerHostManager {
 						body: JSON.stringify({ op: "disable", session_id: sessionId }),
 						signal: AbortSignal.timeout(2_000),
 					}).catch(() => {});
-					if (this.voiceSlotEpoch === epoch) {
-						this.notifyCompanionVoiceActive(false, null);
-					}
+				}
+				if (this.voiceSlotEpoch === epoch) {
+					this.notifyCompanionVoiceActive(false, null);
 				}
 				return null;
 			}

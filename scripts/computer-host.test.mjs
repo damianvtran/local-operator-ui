@@ -9280,6 +9280,7 @@ test("Voice slot Wave 1 regressions: companion EOF, startup 503 failure, and hid
 			const companionMicStates = [];
 			let activeSlotSessionId = null;
 			let failNextStream503 = false;
+			let delayEnableResolve = null;
 			let delayDisableResolve = null;
 			let currentStreamRes = null;
 
@@ -9422,6 +9423,10 @@ test("Voice slot Wave 1 regressions: companion EOF, startup 503 failure, and hid
 								}),
 							);
 						};
+						if (body.op === "enable" && delayEnableResolve === "ARMED") {
+							delayEnableResolve = finish;
+							return;
+						}
 						if (body.op === "disable" && delayDisableResolve === "ARMED") {
 							delayDisableResolve = finish;
 							return;
@@ -9594,6 +9599,48 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 			assert.equal(on4.enabled, true);
 			assert.equal(activeSlotSessionId, "sess-reg");
 			assert.equal(companionMicStates.at(-1)?.active, true);
+			await manager.toggleVoice({ enabled: false, bindingId: "b-race" });
+			assert.equal(activeSlotSessionId, null);
+
+			// REPRO 6 (hide-during-enable): hideHud() racing while POST /v1/desktop/voice { op: "enable" }
+			// completes on the wire must still tear down the orphaned backend slot so re-enable + mic-off work cleanly.
+			delayEnableResolve = "ARMED";
+			const racingEnable = manager.toggleVoice({
+				enabled: true,
+				bindingId: "b-hide-enable",
+			});
+			await waitUntil(
+				() => typeof delayEnableResolve === "function",
+				2_000,
+				"delayed enable in flight",
+			);
+			const releaseDelayedEnable = delayEnableResolve;
+			delayEnableResolve = null;
+			// Complete POST enable on the wire and immediately hideHud before the promise returns.
+			releaseDelayedEnable();
+			await manager.hideHud("b-hide-enable");
+			const hideResult = await racingEnable;
+			assert.equal(hideResult.enabled, false);
+			await waitUntil(
+				() =>
+					activeSlotSessionId === null &&
+					companionMicStates.at(-1)?.active === false,
+				3_000,
+				"hide-during-enable tears down orphaned backend slot",
+			);
+			// Re-enable and then turn mic off: backend slot must be owned and cleanly released.
+			const on5 = await manager.toggleVoice({
+				enabled: true,
+				bindingId: "b-hide-enable",
+			});
+			assert.equal(on5.enabled, true);
+			assert.equal(activeSlotSessionId, "sess-reg");
+			await manager.toggleVoice({
+				enabled: false,
+				bindingId: "b-hide-enable",
+			});
+			assert.equal(activeSlotSessionId, null);
+			assert.equal(companionMicStates.at(-1)?.active, false);
 		});
 	} finally {
 		if (manager) await manager.stop().catch(() => {});
