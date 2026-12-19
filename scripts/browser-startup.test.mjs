@@ -41,10 +41,12 @@ export const webFrameMain = { fromId: (processId, routingId) => f().frames?.get(
 export class Notification { static isSupported() { return false; } }
 export const safeStorage = { isEncryptionAvailable: () => false };
 export const protocol = { registerSchemesAsPrivileged() {} };
-// Tab favicon decoding (browser/tab-favicon-electron.ts) imports nativeImage at
-// module load; startup fetches no favicons, so empty image stubs satisfy the import.
+// Tab favicon decoding & fetching (browser/tab-favicon-electron.ts) imports
+// nativeImage and net at module load; startup fetches no favicons, so inert
+// stubs satisfy the import.
 const emptyNativeImage = () => ({ isEmpty: () => true, getSize: () => ({ width: 0, height: 0 }), resize() { return this; }, toPNG: () => Buffer.alloc(0) });
 export const nativeImage = { createFromBuffer: emptyNativeImage, createFromBitmap: emptyNativeImage };
+export const net = { request: () => { throw new Error('unused'); } };
 export const ipcMain = {
  handle: (name, fn) => { if (f().handlers.has(name)) throw new Error("Attempted to register a second handler for '" + name + "'"); f().handlers.set(name, fn); },
  removeHandler: name => f().handlers.delete(name),

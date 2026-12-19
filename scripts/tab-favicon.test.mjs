@@ -53,6 +53,7 @@ const bundle = await build({
 					contents: [
 						"export const protocol = { handle: () => {}, registerSchemesAsPrivileged: () => {} };",
 						"export const nativeImage = { createFromBuffer: () => { throw new Error('unused'); }, createFromBitmap: () => { throw new Error('unused'); } };",
+						"export const net = { request: () => { throw new Error('unused'); } };",
 					].join("\n"),
 					loader: "js",
 				}));
@@ -66,6 +67,7 @@ const mod = await import(
 );
 
 const {
+	FAVICON_MEMORY_MAX_BYTES,
 	FAVICON_MEMORY_MAX_UNPINNED,
 	FAVICON_NEGATIVE_TTL_MS,
 	FAVICON_SCHEME,
@@ -73,6 +75,7 @@ const {
 	FAVICON_SVG_CSP,
 	MAX_FAVICON_CANDIDATES,
 	MAX_FAVICON_DATA_URL_CHARS,
+	MAX_FAVICON_DIRECT_RASTER_BYTES,
 	MAX_FAVICON_INPUT_BYTES,
 	MAX_FAVICON_OUTPUT_BYTES,
 	MAX_FAVICON_SVG_INPUT_BYTES,
@@ -240,13 +243,14 @@ function makeWebpVp8L(width, height) {
 	return new Uint8Array(buf);
 }
 
-function makeWebpVp8X(width, height) {
+function makeWebpVp8X(width, height, flags = 0x00) {
 	const buf = Buffer.alloc(30);
 	buf.write("RIFF", 0, "ascii");
 	buf.writeUInt32LE(22, 4);
 	buf.write("WEBP", 8, "ascii");
 	buf.write("VP8X", 12, "ascii");
 	buf.writeUInt32LE(10, 16);
+	buf[20] = flags;
 	const w = width - 1;
 	const h = height - 1;
 	buf[24] = w & 0xff;
@@ -396,30 +400,107 @@ function makeFakeDecoder(options = {}) {
 	};
 }
 
-function makeStreamResponse(status, bodyBytes, headers = {}) {
-	let canceled = false;
-	const hdrs = new Headers(headers);
-	const body =
-		bodyBytes === null
-			? null
-			: new ReadableStream({
-					start(controller) {
-						if (bodyBytes.byteLength > 0) controller.enqueue(bodyBytes);
-						controller.close();
+/** Build a lightweight mock Electron ClientRequest driven by a handler map. */
+function makeMockNetRequestFactory(handler) {
+	const calls = [];
+	const factory = (options) => {
+		const listeners = new Map();
+		const headers = {};
+		let aborted = false;
+		let followed = false;
+		const emit = (event, ...args) => {
+			for (const fn of listeners.get(event) ?? []) {
+				fn(...args);
+			}
+		};
+		const req = {
+			setHeader(name, value) {
+				headers[name] = value;
+			},
+			on(event, fn) {
+				const list = listeners.get(event) ?? [];
+				list.push(fn);
+				listeners.set(event, list);
+				return req;
+			},
+			followRedirect() {
+				followed = true;
+			},
+			abort() {
+				if (aborted) return;
+				aborted = true;
+				emit("abort");
+			},
+			end() {
+				const record = {
+					options,
+					headers,
+					get aborted() {
+						return aborted;
 					},
-					cancel() {
-						canceled = true;
+					get followed() {
+						return followed;
 					},
+				};
+				calls.push(record);
+				// Mimic Electron 45's Node Writable ClientRequest emitting `finish` and
+				// `close` right after `req.end()` before the HTTP response arrives.
+				emit("finish");
+				emit("close");
+				queueMicrotask(() => {
+					if (aborted) return;
+					const plan = handler(options.url, options, headers);
+					if (!plan) {
+						emit("error", new Error("network error"));
+						return;
+					}
+					if (plan.redirect) {
+						emit(
+							"redirect",
+							plan.status ?? 302,
+							"GET",
+							plan.redirect,
+							plan.responseHeaders ?? {},
+						);
+						// Mimic Electron 45 cancelling manual redirects unless followRedirect() ran.
+						if (!followed) {
+							emit("error", new Error("Redirect was cancelled"));
+						}
+						return;
+					}
+					const respListeners = new Map();
+					const respEmit = (event, ...args) => {
+						for (const fn of respListeners.get(event) ?? []) {
+							fn(...args);
+						}
+					};
+					const response = {
+						statusCode: plan.status ?? 200,
+						headers: plan.headers ?? {},
+						on(event, fn) {
+							const list = respListeners.get(event) ?? [];
+							list.push(fn);
+							respListeners.set(event, list);
+							return response;
+						},
+					};
+					emit("response", response);
+					if (aborted) return;
+					const chunks =
+						plan.chunks ?? (plan.body ? [Buffer.from(plan.body)] : []);
+					for (const chunk of chunks) {
+						if (aborted) return;
+						respEmit("data", chunk);
+					}
+					if (!aborted) {
+						respEmit("end");
+					}
 				});
-	return {
-		ok: status >= 200 && status < 300,
-		status,
-		headers: hdrs,
-		body,
-		get canceled() {
-			return canceled;
-		},
+			},
+		};
+		return req;
 	};
+	return { factory, calls };
 }
 
 /* ---- shared URL contract & protocol handler ------------------------------ */
@@ -480,12 +561,18 @@ test("favicon-protocol serves 200 PNG/SVG with security headers and 400/404/405 
 	const svgBytes = new TextEncoder().encode(
 		'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>',
 	);
+	const gifBytes = makeGif(16, 16);
+	const webpBytes = makeWebpVp8L(16, 16);
 	const pngKey = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 	const svgKey = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+	const gifKey = "dddddddddddddddddddddddddddddddd";
+	const webpKey = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
 	const missingKey = "cccccccccccccccccccccccccccccccc";
 	const entries = new Map([
 		[pngKey, { contentType: "image/png", bytes: pngBytes }],
 		[svgKey, { contentType: "image/svg+xml", bytes: svgBytes }],
+		[gifKey, { contentType: "image/gif", bytes: gifBytes }],
+		[webpKey, { contentType: "image/webp", bytes: webpBytes }],
 	]);
 	let currentStore = {
 		resolveFavicon: (key) => entries.get(key) ?? null,
@@ -528,6 +615,28 @@ test("favicon-protocol serves 200 PNG/SVG with security headers and 400/404/405 
 	assert.equal(okSvg.headers.get("content-type"), "image/svg+xml");
 	assert.equal(okSvg.headers.get("content-security-policy"), FAVICON_SVG_CSP);
 	assert.deepEqual(new Uint8Array(await okSvg.arrayBuffer()), svgBytes);
+
+	const okGif = handleFaviconProtocolRequest(
+		{ method: "GET", url: buildFaviconUrl(gifKey) },
+		() => currentStore,
+	);
+	assert.equal(okGif.status, 200);
+	assert.equal(okGif.headers.get("content-type"), "image/gif");
+	assert.equal(okGif.headers.get("x-content-type-options"), "nosniff");
+	assert.equal(okGif.headers.get("content-security-policy"), FAVICON_SVG_CSP);
+	assert.equal(okGif.headers.get("cache-control"), "no-store");
+	assert.deepEqual(new Uint8Array(await okGif.arrayBuffer()), gifBytes);
+
+	const okWebp = handleFaviconProtocolRequest(
+		{ method: "GET", url: buildFaviconUrl(webpKey) },
+		() => currentStore,
+	);
+	assert.equal(okWebp.status, 200);
+	assert.equal(okWebp.headers.get("content-type"), "image/webp");
+	assert.equal(okWebp.headers.get("x-content-type-options"), "nosniff");
+	assert.equal(okWebp.headers.get("content-security-policy"), FAVICON_SVG_CSP);
+	assert.equal(okWebp.headers.get("cache-control"), "no-store");
+	assert.deepEqual(new Uint8Array(await okWebp.arrayBuffer()), webpBytes);
 
 	// Cleared or uninitialized store fails closed with 404.
 	currentStore = null;
@@ -618,89 +727,215 @@ test("faviconFetchPolicy allows same-origin HTTP(S) & cross-origin public HTTPS 
 	assert.equal(isBlockedCrossOriginHost("metadata.google.internal"), true);
 });
 
-test("makeFaviconFetch follows up to 3 redirects and aborts on private DNS or redirect-to-private", async () => {
+test("makeFaviconFetch uses net.request manual redirects, enforces sticky cross-origin SSRF/DNS checks, and bounds stalled DNS by timeout", async () => {
 	const pngBytes = makePng(16, 16);
-	const visited = [];
-	const mockSession = {
-		fetch: async (url) => {
-			visited.push(url);
-			if (url === "https://cdn.example.com/hop1") {
-				return makeStreamResponse(302, null, {
-					location: "https://cdn2.example.com/hop2",
-				});
-			}
-			if (url === "https://cdn2.example.com/hop2") {
-				return makeStreamResponse(301, null, {
-					location: "/hop3",
-				});
-			}
-			if (url === "https://cdn2.example.com/hop3") {
-				return makeStreamResponse(307, null, {
-					location: "https://cdn3.example.com/final.png",
-				});
-			}
-			if (url === "https://cdn3.example.com/final.png") {
-				return makeStreamResponse(200, pngBytes);
-			}
-			if (url === "https://cdn.example.com/loop") {
-				return makeStreamResponse(302, null, {
-					location: "https://cdn.example.com/loop",
-				});
-			}
-			if (url === "https://cdn.example.com/to-private") {
-				return makeStreamResponse(302, null, {
-					location: "https://127.0.0.1/secret.png",
-				});
-			}
-			return makeStreamResponse(404, null);
-		},
-	};
+	const mockSession = { tag: "browser-session" };
+	const { factory, calls } = makeMockNetRequestFactory((url) => {
+		if (url === "https://cdn.example.com/hop1") {
+			return { status: 302, redirect: "https://cdn2.example.com/hop2" };
+		}
+		if (url === "https://cdn2.example.com/hop2") {
+			return { status: 301, redirect: "/hop3" };
+		}
+		if (url === "https://cdn2.example.com/hop3") {
+			return { status: 307, redirect: "https://cdn3.example.com/final.png" };
+		}
+		if (url === "https://cdn3.example.com/final.png") {
+			return { status: 200, body: pngBytes };
+		}
+		if (url === "https://cdn.example.com/loop") {
+			return { status: 302, redirect: "https://cdn.example.com/loop" };
+		}
+		if (url === "https://cdn.example.com/to-private") {
+			return { status: 302, redirect: "https://127.0.0.1/secret.png" };
+		}
+		if (url === "https://cdn.example.com/to-metadata") {
+			return {
+				status: 302,
+				redirect: "https://169.254.169.254/latest/meta-data/",
+			};
+		}
+		if (url === "https://cdn.example.com/to-http") {
+			return { status: 302, redirect: "http://cdn3.example.com/final.png" };
+		}
+		if (url === "http://127.0.0.1:3000/start-bounce") {
+			return { status: 302, redirect: "https://cdn.example.com/bounce-back" };
+		}
+		if (url === "https://cdn.example.com/bounce-back") {
+			return { status: 302, redirect: "http://127.0.0.1:3000/secret.png" };
+		}
+		if (url === "https://internal.corp/start-bounce") {
+			return {
+				status: 302,
+				redirect: "https://cdn.example.com/bounce-internal",
+			};
+		}
+		if (url === "https://cdn.example.com/bounce-internal") {
+			return { status: 302, redirect: "https://internal.corp/secret.png" };
+		}
+		if (url === "https://cdn.example.com/too-big-header") {
+			return {
+				status: 200,
+				headers: { "content-length": String(MAX_FAVICON_INPUT_BYTES + 1) },
+				body: pngBytes,
+			};
+		}
+		if (url === "https://cdn.example.com/too-big-stream") {
+			return {
+				status: 200,
+				chunks: [Buffer.alloc(MAX_FAVICON_INPUT_BYTES), Buffer.alloc(1)],
+			};
+		}
+		return { status: 404 };
+	});
 	const publicDns = async (hostname) => {
-		if (hostname === "rebind.example.com") {
+		if (hostname === "rebind.example.com" || hostname === "internal.corp") {
 			return [{ address: "10.0.0.5" }];
 		}
 		return [{ address: "93.184.216.34" }];
 	};
-	const fetcher = makeFaviconFetch(mockSession, { dnsLookup: publicDns });
+	const fetcher = makeFaviconFetch(mockSession, {
+		dnsLookup: publicDns,
+		requestFactory: factory,
+	});
 
-	// 3 redirect hops succeed.
+	// 3 redirect hops succeed via manual abort-and-revalidate (never followRedirect).
 	const got = await fetcher(
 		"https://cdn.example.com/hop1",
 		new AbortController().signal,
 		"https://app.example",
 	);
 	assert.deepEqual(got, pngBytes);
-	assert.equal(visited.length, 4);
+	assert.equal(calls.length, 4);
+	for (const call of calls) {
+		assert.equal(call.options.method, "GET");
+		assert.equal(call.options.session, mockSession);
+		assert.equal(call.options.redirect, "manual");
+		assert.equal(call.options.credentials, "omit");
+		assert.equal(call.options.useSessionCookies, false);
+		assert.equal(call.options.cache, "force-cache");
+		assert.equal(call.options.bypassCustomProtocolHandlers, true);
+		assert.equal(call.followed, false, "must never call req.followRedirect()");
+		assert.ok(call.headers.Accept?.includes("image/webp"));
+	}
 
 	// >3 redirect hops fail closed.
-	visited.length = 0;
+	calls.length = 0;
 	const looped = await fetcher(
 		"https://cdn.example.com/loop",
 		new AbortController().signal,
 		"https://app.example",
 	);
 	assert.equal(looped, null);
-	assert.equal(visited.length, 4);
+	assert.equal(calls.length, 4);
 
-	// Redirect to private IP fails before fetching private IP.
-	visited.length = 0;
-	const bounced = await fetcher(
+	// Redirect to private IP, cloud metadata, or HTTP downgrade fails before fetching target.
+	for (const target of [
 		"https://cdn.example.com/to-private",
-		new AbortController().signal,
-		"https://app.example",
-	);
-	assert.equal(bounced, null);
-	assert.deepEqual(visited, ["https://cdn.example.com/to-private"]);
+		"https://cdn.example.com/to-metadata",
+		"https://cdn.example.com/to-http",
+	]) {
+		calls.length = 0;
+		assert.equal(
+			await fetcher(
+				target,
+				new AbortController().signal,
+				"https://app.example",
+			),
+			null,
+			`must block redirect from ${target}`,
+		);
+		assert.deepEqual(
+			calls.map((c) => c.options.url),
+			[target],
+		);
+	}
 
-	// DNS resolving to private IP fails before fetching.
-	visited.length = 0;
+	// Sticky cross-origin enforcement: once a same-origin request redirects to
+	// a cross-origin CDN, redirecting back to same-origin HTTP/loopback or
+	// same-origin private-DNS host is blocked.
+	calls.length = 0;
+	assert.equal(
+		await fetcher(
+			"http://127.0.0.1:3000/start-bounce",
+			new AbortController().signal,
+			"http://127.0.0.1:3000",
+		),
+		null,
+		"must block cross-origin bounce-back to same-origin HTTP loopback",
+	);
+	assert.deepEqual(
+		calls.map((c) => c.options.url),
+		[
+			"http://127.0.0.1:3000/start-bounce",
+			"https://cdn.example.com/bounce-back",
+		],
+	);
+
+	calls.length = 0;
+	assert.equal(
+		await fetcher(
+			"https://internal.corp/start-bounce",
+			new AbortController().signal,
+			"https://internal.corp",
+		),
+		null,
+		"must block cross-origin bounce-back to same-origin private-DNS host",
+	);
+	assert.deepEqual(
+		calls.map((c) => c.options.url),
+		[
+			"https://internal.corp/start-bounce",
+			"https://cdn.example.com/bounce-internal",
+		],
+	);
+
+	// DNS resolving to private IP fails before issuing any HTTP request.
+	calls.length = 0;
 	const rebind = await fetcher(
 		"https://rebind.example.com/icon.png",
 		new AbortController().signal,
 		"https://app.example",
 	);
 	assert.equal(rebind, null);
-	assert.deepEqual(visited, []);
+	assert.deepEqual(calls, []);
+
+	// Oversized Content-Length header or streaming body aborts immediately.
+	assert.equal(
+		await fetcher(
+			"https://cdn.example.com/too-big-header",
+			new AbortController().signal,
+			"https://app.example",
+		),
+		null,
+	);
+	assert.equal(
+		await fetcher(
+			"https://cdn.example.com/too-big-stream",
+			new AbortController().signal,
+			"https://app.example",
+		),
+		null,
+	);
+
+	// Stalled DNS lookup is cut short by timeoutMs rather than hanging forever.
+	const stalledFetcher = makeFaviconFetch(mockSession, {
+		timeoutMs: 40,
+		dnsLookup: () => new Promise(() => {}),
+		requestFactory: factory,
+	});
+	const start = Date.now();
+	const timedOut = await stalledFetcher(
+		"https://stalled.example.com/icon.png",
+		new AbortController().signal,
+		"https://app.example",
+	);
+	const elapsed = Date.now() - start;
+	assert.equal(timedOut, null);
+	assert.ok(
+		elapsed < 500,
+		`stalled DNS must abort promptly on timeout (took ${elapsed}ms)`,
+	);
 });
 
 test("selectFaviconCandidates admits raster + SVG data URLs, cross-origin HTTPS CDNs, .svg paths, and appends /favicon.ico fallback", () => {
@@ -898,31 +1133,58 @@ test("sanitizeSvgFavicon admits safe static SVGs (including internal #fragment r
 		),
 	);
 
-	// Dangerous or malformed SVGs must be rejected.
+	assert.ok(
+		sanitizeSvgFavicon(
+			enc(
+				'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" data-name="Layer 1"><defs><linearGradient id="grad-1"><stop offset="0%" stop-color="#0af"/></linearGradient><circle id="shape" r="4"/></defs><style>.a{fill:#0af;}</style><rect class="a" style="fill:url(#grad-1);stroke:none" width="16" height="16"/><use href="#shape"/><use xlink:href="#shape"/></svg>',
+			),
+		),
+		"legitimate static SVG with xmlns:xlink, defs, linearGradient, inline style, data-name, and internal #fragment refs must pass",
+	);
+
+	// Dangerous or malformed SVGs (including all Wave 1 adversarial bypasses) must be rejected.
 	for (const bad of [
 		"<!doctype html><html></html>",
 		"<!DOCTYPE svg PUBLIC '-//W3C//DTD SVG 1.1//EN'><svg/>",
 		"<!ENTITY xxe SYSTEM 'file:///etc/passwd'><svg/>",
 		'<?xml-stylesheet type="text/xsl" href="evil.xsl"?><svg/>',
+		'<?xml version="1.0"?><?xml-stylesheet type="text/xsl" href="evil.xsl"?><svg/>',
 		"<svg><script>alert(1)</script></svg>",
+		'<svg xmlns:s="http://www.w3.org/2000/svg"><s:script>alert(1)</s:script></svg>',
+		'<svg xmlns:é="http://www.w3.org/2000/svg"><é:script>alert(1)</é:script></svg>',
 		"<svg onload='alert(1)'></svg>",
 		'<svg><circle onclick="alert(1)"/></svg>',
 		"<svg><foreignObject><div>hi</div></foreignObject></svg>",
+		'<svg xmlns:s="http://www.w3.org/2000/svg"><s:foreignObject><div>hi</div></s:foreignObject></svg>',
 		"<svg><iframe src='https://evil.test'/></svg>",
+		'<svg xmlns:h="http://www.w3.org/1999/xhtml"><h:iframe src="https://evil.test"/></svg>',
 		"<svg><embed src='https://evil.test'/></svg>",
 		"<svg><object data='https://evil.test'/></svg>",
 		"<svg><animate attributeName='x' to='10'/></svg>",
+		'<svg xmlns:s="http://www.w3.org/2000/svg"><s:animate attributeName="x" to="10"/></svg>',
 		"<svg><set attributeName='href' to='javascript:alert(1)'/></svg>",
+		'<svg xmlns:s="http://www.w3.org/2000/svg"><s:set attributeName="fill" to="red"/></svg>',
 		"<svg><a href='javascript:alert(1)'><rect/></a></svg>",
 		"<svg><a href='https://evil.test/'><rect/></a></svg>",
 		"<svg><image xlink:href='https://evil.test/x.png'/></svg>",
 		"<svg><image href='data:image/png;base64,AAAA'/></svg>",
+		'<svg xmlns:xl="http://www.w3.org/1999/xlink"><use xl:href="https://evil.test/x.svg#i"/></svg>',
+		'<svg><use href="&#x68;ttps://evil.test/a.png"/></svg>',
+		"<svg><feImage href='#a'/></svg>",
+		'<svg xmlns:s="http://www.w3.org/2000/svg"><s:feImage href="#a"/></svg>',
 		"<svg><style>@import url(https://evil.test/a.css);</style></svg>",
+		"<svg><style>@imp<![CDATA[ort]]> url(https://evil.test/a.css);</style></svg>",
+		"<svg><style><![CDATA[@import url(https://evil.test/a.css);]]></style></svg>",
+		"<svg><style>rect { background: image-set('https://evil.test/a.png' 1x); }</style></svg>",
 		"<svg><rect fill='url(https://evil.test/a.svg#g)'/></svg>",
 		"<svg><rect fill='url(//evil.test/a.svg#g)'/></svg>",
 		"<svg><rect fill='url(relative.svg#g)'/></svg>",
+		"<svg><rect fill='&#x75;rl(https://evil.test/a.png)'/></svg>",
 		"<svg><style>rect { \\75rl(https://evil.test/x); }</style></svg>",
+		'<svg><rect style="fill:\\75 rl(https://evil.test/a.png)"/></svg>',
+		'<svg><rect style="fill:&#x5c;75 rl(https://evil.test/a.png)"/></svg>',
 		"<svg><a href='&#106;avascript:alert(1)'><rect/></a></svg>",
+		"<svg>&#0;<rect/></svg>",
 		`<svg>${"a".repeat(MAX_FAVICON_SVG_OUTPUT_BYTES + 10)}</svg>`,
 	]) {
 		assert.equal(
@@ -958,17 +1220,55 @@ test("sanitizeFavicon supports PNG, JPEG, GIF, WebP, ICO, and SVG with proportio
 	});
 	assert.deepEqual(parsePngDimensions(wide.bytes), { width: 32, height: 16 });
 
-	// GIF & WebP decode and re-encode to <=32 PNG.
-	const gifOut = sanitizeFavicon(makeGif(64, 64), decoder);
-	assert.equal(gifOut?.contentType, "image/png");
-	assert.deepEqual(parsePngDimensions(gifOut.bytes), { width: 32, height: 32 });
+	// GIF & WebP are validated and served directly with their sniffed MIME
+	// (even when `decodeBuffer` returns empty, matching real Electron `nativeImage`).
+	const emptyDecoder = {
+		decodeBuffer: () => ({
+			isEmpty: () => true,
+			getSize: () => ({ width: 0, height: 0 }),
+			resize: () => {
+				throw new Error("unused");
+			},
+			toPNG: () => new Uint8Array(0),
+		}),
+	};
+	const gifInput = makeGif(64, 64);
+	const gifOut = sanitizeFavicon(gifInput, emptyDecoder);
+	assert.equal(gifOut?.contentType, "image/gif");
+	assert.deepEqual(gifOut?.bytes, gifInput);
 
-	const webpOut = sanitizeFavicon(makeWebpVp8L(48, 24), decoder);
-	assert.equal(webpOut?.contentType, "image/png");
-	assert.deepEqual(parsePngDimensions(webpOut.bytes), {
-		width: 32,
-		height: 16,
-	});
+	const webpInput = makeWebpVp8L(48, 24);
+	const webpOut = sanitizeFavicon(webpInput, emptyDecoder);
+	assert.equal(webpOut?.contentType, "image/webp");
+	assert.deepEqual(webpOut?.bytes, webpInput);
+
+	const vp8xStatic = makeWebpVp8X(32, 32, 0x10); // alpha only, not animated
+	assert.equal(
+		sanitizeFavicon(vp8xStatic, emptyDecoder)?.contentType,
+		"image/webp",
+	);
+
+	// Animated VP8X WebP (flag bit 0x02) and >32 KiB direct GIF/WebP are rejected.
+	const vp8xAnimated = makeWebpVp8X(32, 32, 0x02);
+	assert.equal(
+		sanitizeFavicon(vp8xAnimated, emptyDecoder),
+		null,
+		"animated VP8X WebP must be rejected",
+	);
+	const oversizedGif = new Uint8Array(MAX_FAVICON_DIRECT_RASTER_BYTES + 1);
+	oversizedGif.set(makeGif(32, 32), 0);
+	assert.equal(
+		sanitizeFavicon(oversizedGif, emptyDecoder),
+		null,
+		"oversized GIF (>32 KiB) must be rejected",
+	);
+	const oversizedWebp = new Uint8Array(MAX_FAVICON_DIRECT_RASTER_BYTES + 1);
+	oversizedWebp.set(makeWebpVp8L(32, 32), 0);
+	assert.equal(
+		sanitizeFavicon(oversizedWebp, emptyDecoder),
+		null,
+		"oversized WebP (>32 KiB) must be rejected",
+	);
 
 	// SVG returns sanitized image/svg+xml while sanitizeFaviconToDataUrl remains PNG-only.
 	const svgBytes = new TextEncoder().encode(
@@ -1165,9 +1465,197 @@ test("TabFaviconStore handles lo-favicon keys, in-flight dedupe, negative cache 
 	});
 	assert.equal(fallbackCalls, 1, "already-resolved fallback must be a no-op");
 
+	// Regression B1: ensureOriginFallback aborted by immediate page-favicon-updated
+	// for the SAME /favicon.ico URL must never leave an aborted slot in inflightByUrl.
+	let raceCalls = 0;
+	let releaseFirst = () => {};
+	const firstGate = new Promise((resolve) => {
+		releaseFirst = resolve;
+	});
+	const raceTabId = 7;
+	let raceChanges = 0;
+	const raceDeps = {
+		fetchBytes: async (_url, signal) => {
+			raceCalls += 1;
+			if (raceCalls === 1) {
+				await firstGate;
+				return signal.aborted ? null : pngA;
+			}
+			assert.equal(
+				signal.aborted,
+				false,
+				"second fetch must use a fresh non-aborted signal",
+			);
+			return pngB;
+		},
+		decodeBuffer: decoder.decodeBuffer,
+		isLive: () => true,
+		currentUrl: () => "https://race.example/p",
+		onChange: () => {
+			raceChanges += 1;
+		},
+	};
+	const pendingFallback = store.ensureOriginFallback(
+		raceTabId,
+		"https://race.example/p",
+		raceDeps,
+	);
+	const declaredWin = store.handleUrls(
+		raceTabId,
+		["https://race.example/favicon.ico"],
+		"https://race.example/p",
+		raceDeps,
+	);
+	releaseFirst();
+	await Promise.all([pendingFallback, declaredWin]);
+	assert.equal(raceCalls, 2);
+	assert.ok(
+		store.get(raceTabId),
+		"handleUrls racing ensureOriginFallback on /favicon.ico must populate favicon",
+	);
+	assert.equal(raceChanges, 1);
+
+	// Regression m1: same-origin cache & in-flight entries must never satisfy a
+	// cross-origin tab without running cross-origin fetch/DNS validation.
+	const splitSeen = [];
+	await store.handleUrls(
+		8,
+		["https://split.internal.test/icon.png"],
+		"https://split.internal.test/dashboard",
+		{
+			fetchBytes: async (url, _signal, pageOrigin) => {
+				splitSeen.push({ url, pageOrigin });
+				return pngA;
+			},
+			decodeBuffer: decoder.decodeBuffer,
+			isLive: () => true,
+			currentUrl: () => "https://split.internal.test/dashboard",
+			onChange: () => {},
+		},
+	);
+	await store.handleUrls(
+		9,
+		["https://split.internal.test/icon.png"],
+		"https://other-site.example/page",
+		{
+			fetchBytes: async (url, _signal, pageOrigin) => {
+				splitSeen.push({ url, pageOrigin });
+				// Cross-origin fetch fails DNS check -> returns null (and fallback fails too).
+				return null;
+			},
+			decodeBuffer: decoder.decodeBuffer,
+			isLive: () => true,
+			currentUrl: () => "https://other-site.example/page",
+			onChange: () => {},
+		},
+	);
+	assert.deepEqual(
+		splitSeen,
+		[
+			{
+				url: "https://split.internal.test/icon.png",
+				pageOrigin: "https://split.internal.test",
+			},
+			{
+				url: "https://split.internal.test/icon.png",
+				pageOrigin: "https://other-site.example",
+			},
+			{
+				url: "https://other-site.example/favicon.ico",
+				pageOrigin: "https://other-site.example",
+			},
+		],
+		"cross-origin tab must NOT reuse same-origin Tier 2 URL cache",
+	);
+	assert.equal(
+		store.get(9),
+		undefined,
+		"blocked cross-origin tab must not inherit same-origin cached favicon",
+	);
+
+	// Concurrent in-flight isolation: same-origin and cross-origin tabs for the
+	// same URL must NOT coalesce onto the same in-flight slot.
+	let releaseSplitInflight = () => {};
+	const splitInflightGate = new Promise((resolve) => {
+		releaseSplitInflight = resolve;
+	});
+	const inflightSeen = [];
+	const pSameInflight = store.handleUrls(
+		18,
+		["https://split-live.internal.test/icon.png"],
+		"https://split-live.internal.test/app",
+		{
+			fetchBytes: async (url, _signal, pageOrigin) => {
+				inflightSeen.push({ url, pageOrigin });
+				await splitInflightGate;
+				return pngA;
+			},
+			decodeBuffer: decoder.decodeBuffer,
+			isLive: () => true,
+			currentUrl: () => "https://split-live.internal.test/app",
+			onChange: () => {},
+		},
+	);
+	const pCrossInflight = store.handleUrls(
+		19,
+		["https://split-live.internal.test/icon.png"],
+		"https://untrusted.example/page",
+		{
+			fetchBytes: async (url, _signal, pageOrigin) => {
+				inflightSeen.push({ url, pageOrigin });
+				return null;
+			},
+			decodeBuffer: decoder.decodeBuffer,
+			isLive: () => true,
+			currentUrl: () => "https://untrusted.example/page",
+			onChange: () => {},
+		},
+	);
+	releaseSplitInflight();
+	await Promise.all([pSameInflight, pCrossInflight]);
+	assert.ok(
+		inflightSeen.some(
+			(e) =>
+				e.url === "https://split-live.internal.test/icon.png" &&
+				e.pageOrigin === "https://untrusted.example",
+		),
+		"cross-origin tab must issue its own fetch instead of joining same-origin inflight slot",
+	);
+	assert.ok(store.get(18));
+	assert.equal(store.get(19), undefined);
+
 	// onNavigate to cached origin seeds immediately with zero fetch.
 	assert.equal(store.onNavigate(6, "https://alpha.example/settings"), true);
 	assert.equal(store.get(6), url1);
+
+	// Regression m3: newly inserted favicon must never be self-evicted even when
+	// pinned tabs already exceed FAVICON_MEMORY_MAX_BYTES (4 MiB).
+	const heavyStore = new TabFaviconStore();
+	const padLen = 15_500;
+	const heavyTabsNeeded = Math.ceil(FAVICON_MEMORY_MAX_BYTES / padLen) + 2;
+	for (let i = 0; i < heavyTabsNeeded; i++) {
+		const tag = `t${i}`;
+		const payload = `<svg xmlns="http://www.w3.org/2000/svg"><desc>${tag}${"x".repeat(padLen - tag.length)}</desc></svg>`;
+		const dataUrl = `data:image/svg+xml;base64,${Buffer.from(payload).toString("base64")}`;
+		await heavyStore.handleUrls(
+			5000 + i,
+			[dataUrl],
+			`https://heavy-${i}.example/`,
+			{
+				fetchBytes: async () => null,
+				decodeBuffer: decoder.decodeBuffer,
+				isLive: () => true,
+				currentUrl: () => `https://heavy-${i}.example/`,
+				onChange: () => {},
+			},
+		);
+	}
+	const lastHeavyUrl = heavyStore.get(5000 + heavyTabsNeeded - 1);
+	assert.ok(
+		lastHeavyUrl,
+		"newly inserted entry must not be self-evicted when pinned memory > 4 MiB",
+	);
+	assert.ok(heavyStore.resolveFavicon(parseFaviconUrl(lastHeavyUrl)));
 
 	// LRU eviction caps unpinned keys while keeping live pinned tab keys intact.
 	const pinnedKey = parseFaviconUrl(store.get(1));
@@ -1226,6 +1714,77 @@ test("TabFaviconStore persists origin-only disk cache (0600), survives restart, 
 				onChange: () => {},
 			},
 		);
+		await store1.handleUrls(
+			12,
+			[
+				`data:image/webp;base64,${Buffer.from(makeWebpVp8L(24, 24)).toString("base64")}`,
+			],
+			"https://webp.example/page",
+			{
+				fetchBytes: async () => null,
+				decodeBuffer: decoder.decodeBuffer,
+				isLive: () => true,
+				currentUrl: () => "https://webp.example/page",
+				onChange: () => {},
+			},
+		);
+		await store1.handleUrls(
+			13,
+			[
+				`data:image/gif;base64,${Buffer.from(makeGif(16, 16)).toString("base64")}`,
+			],
+			"https://gif.example/page",
+			{
+				fetchBytes: async () => null,
+				decodeBuffer: decoder.decodeBuffer,
+				isLive: () => true,
+				currentUrl: () => "https://gif.example/page",
+				onChange: () => {},
+			},
+		);
+		store1.flush();
+
+		// Regression N1: identical origin bytes must skip redundant disk write.
+		rmSync(filePath);
+		await store1.handleUrls(
+			10,
+			[`data:image/png;base64,${Buffer.from(pngBytes).toString("base64")}`],
+			"https://bank.example/other-path",
+			{
+				fetchBytes: async () => null,
+				decodeBuffer: decoder.decodeBuffer,
+				isLive: () => true,
+				currentUrl: () => "https://bank.example/other-path",
+				onChange: () => {},
+			},
+		);
+		store1.flush();
+		let existsAfterIdentical = true;
+		try {
+			statSync(filePath);
+		} catch {
+			existsAfterIdentical = false;
+		}
+		assert.equal(
+			existsAfterIdentical,
+			false,
+			"re-saving identical origin bytes must skip redundant disk write",
+		);
+		// Re-write disk cache with changed bytes so subsequent restart checks read it.
+		await store1.handleUrls(
+			10,
+			[
+				`data:image/png;base64,${Buffer.from(makePng(16, 16, [13, 99, 180, 255])).toString("base64")}`,
+			],
+			"https://bank.example/updated",
+			{
+				fetchBytes: async () => null,
+				decodeBuffer: decoder.decodeBuffer,
+				isLive: () => true,
+				currentUrl: () => "https://bank.example/updated",
+				onChange: () => {},
+			},
+		);
 		store1.flush();
 
 		const rawText = readFileSync(filePath, "utf8");
@@ -1251,9 +1810,11 @@ test("TabFaviconStore persists origin-only disk cache (0600), survives restart, 
 		assert.deepEqual(parsed.entries.map((e) => e.origin).sort(), [
 			"https://bank.example",
 			"https://docs.example",
+			"https://gif.example",
+			"https://webp.example",
 		]);
 
-		// Cold restart loads persistent cache and seeds restored tabs synchronously.
+		// Cold restart loads persistent cache (PNG, SVG, WebP, GIF) and seeds restored tabs synchronously.
 		const store2 = new TabFaviconStore({ filePath });
 		assert.equal(
 			store2.seedFromOriginCache(20, "https://bank.example/any"),
@@ -1263,10 +1824,22 @@ test("TabFaviconStore persists origin-only disk cache (0600), survives restart, 
 			store2.seedFromOriginCache(21, "https://docs.example/any"),
 			true,
 		);
+		assert.equal(
+			store2.seedFromOriginCache(22, "https://webp.example/any"),
+			true,
+		);
+		assert.equal(
+			store2.seedFromOriginCache(23, "https://gif.example/any"),
+			true,
+		);
 		const bankKey = parseFaviconUrl(store2.get(20));
 		const docsKey = parseFaviconUrl(store2.get(21));
+		const webpKey = parseFaviconUrl(store2.get(22));
+		const gifKey = parseFaviconUrl(store2.get(23));
 		assert.equal(store2.resolveFavicon(bankKey)?.contentType, "image/png");
 		assert.equal(store2.resolveFavicon(docsKey)?.contentType, "image/svg+xml");
+		assert.equal(store2.resolveFavicon(webpKey)?.contentType, "image/webp");
+		assert.equal(store2.resolveFavicon(gifKey)?.contentType, "image/gif");
 
 		// clearOrigin drops only bank.example synchronously on disk and in memory.
 		assert.equal(store2.clearOrigin("https://bank.example"), true);
@@ -1274,10 +1847,11 @@ test("TabFaviconStore persists origin-only disk cache (0600), survives restart, 
 		assert.equal(store2.resolveFavicon(bankKey), null);
 		assert.ok(store2.get(21));
 		const afterOriginDisk = JSON.parse(readFileSync(filePath, "utf8"));
-		assert.deepEqual(
-			afterOriginDisk.entries.map((e) => e.origin),
-			["https://docs.example"],
-		);
+		assert.deepEqual(afterOriginDisk.entries.map((e) => e.origin).sort(), [
+			"https://docs.example",
+			"https://gif.example",
+			"https://webp.example",
+		]);
 
 		// clear drops everything synchronously on disk and in memory.
 		assert.equal(store2.clear(), true);
@@ -1312,6 +1886,20 @@ test("TabFaviconStore persists origin-only disk cache (0600), survives restart, 
 						),
 						savedAt: Date.now(),
 					},
+					{
+						origin: "https://anim-webp.example",
+						contentType: "image/webp",
+						data: Buffer.from(makeWebpVp8X(32, 32, 0x02)).toString("base64"),
+						savedAt: Date.now(),
+					},
+					{
+						origin: "https://commented-svg.example",
+						contentType: "image/svg+xml",
+						data: Buffer.from(
+							'<?xml version="1.0"?><!-- strip me --><svg xmlns="http://www.w3.org/2000/svg"><circle r="4"/></svg>',
+						).toString("base64"),
+						savedAt: Date.now(),
+					},
 				],
 			}),
 			"utf8",
@@ -1326,6 +1914,28 @@ test("TabFaviconStore persists origin-only disk cache (0600), survives restart, 
 			storePoison.seedFromOriginCache(32, "https://xss.example/"),
 			false,
 		);
+		assert.equal(
+			storePoison.seedFromOriginCache(33, "https://anim-webp.example/"),
+			false,
+			"animated VP8X WebP poisoned on disk must be rejected",
+		);
+		// Regression m5: loadFromDisk must store trimmed/sanitized SVG bytes, not raw bytes.
+		assert.equal(
+			storePoison.seedFromOriginCache(34, "https://commented-svg.example/"),
+			true,
+		);
+		const sanitizedDiskSvg = storePoison.resolveFavicon(
+			parseFaviconUrl(storePoison.get(34)),
+		);
+		const sanitizedDiskSvgText = new TextDecoder().decode(
+			sanitizedDiskSvg?.bytes ?? new Uint8Array(),
+		);
+		assert.ok(sanitizedDiskSvgText.startsWith("<svg"));
+		assert.ok(
+			!sanitizedDiskSvgText.includes("<!--"),
+			"loadFromDisk must store sanitized SVG bytes without comments or XML decl",
+		);
+		assert.ok(!sanitizedDiskSvgText.includes("<?xml"));
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

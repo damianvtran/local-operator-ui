@@ -8,7 +8,8 @@
  *   on the embedded browser's `persist:local-operator-browser` partition.
  * - Accepts strictly `GET lo-favicon://<32 lowercase hex>/` (`parseFaviconUrl`).
  * - Serves ONLY bytes already validated and sanitized in `TabFaviconStore`
- *   (`image/png` re-encoded <=32x32, or sanitized static `image/svg+xml`).
+ *   (`image/png` re-encoded <=32x32, bounded validated static `image/webp` or
+ *   `image/gif`, or sanitized static `image/svg+xml`).
  * - Every 200 response carries `X-Content-Type-Options: nosniff`,
  *   `Content-Security-Policy: default-src 'none'; sandbox`, and
  *   `Cache-Control: no-store`.
@@ -38,7 +39,7 @@ export const FAVICON_SCHEME_ENTRY = {
 export const FAVICON_SVG_CSP = "default-src 'none'; sandbox";
 
 export interface FaviconProtocolEntry {
-	contentType: "image/png" | "image/svg+xml";
+	contentType: "image/png" | "image/svg+xml" | "image/webp" | "image/gif";
 	bytes: Uint8Array;
 }
 

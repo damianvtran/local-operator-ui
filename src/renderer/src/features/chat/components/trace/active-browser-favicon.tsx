@@ -202,7 +202,7 @@ export const ActiveBrowserFavicon: FC<ActiveBrowserFaviconProps> = ({
 		if (thinkingExpired) setThinkingExpired(false);
 		if (validLiveSrc !== null) {
 			if (heldSrc !== validLiveSrc) setHeldSrc(validLiveSrc);
-		} else if (browsingUrl && heldSrc !== null) {
+		} else if (heldSrc !== null) {
 			setHeldSrc(null);
 		}
 	}

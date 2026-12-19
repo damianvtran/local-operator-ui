@@ -29,6 +29,7 @@ export const MAX_FAVICON_INPUT_BYTES = 131_072;
 export const MAX_FAVICON_DIMENSION = 512;
 export const TARGET_FAVICON_SIZE = 32;
 export const MAX_FAVICON_OUTPUT_BYTES = 8_192;
+export const MAX_FAVICON_DIRECT_RASTER_BYTES = 32_768;
 export const MAX_FAVICON_SVG_INPUT_BYTES = 65_536;
 export const MAX_FAVICON_SVG_OUTPUT_BYTES = 16_384;
 export const MAX_ICO_ENTRIES = 64;
@@ -61,46 +62,58 @@ const CLOUD_METADATA_HOSTS = new Set([
 	"metadata.goog",
 ]);
 
-const XML_DECL_RE = /^<\?xml\s[^?]*\?>/i;
+const XML_DECL_RE = /^<\?xml\s[^<>?]*\?>/i;
+const XML_CDATA_OR_COND_RE = /<!\[/i;
 const XML_COMMENT_RE = /<!--[\s\S]*?-->/g;
 const SVG_START_RE = /^<svg(?:\s|>|\/)/i;
 const SVG_END_RE = /<\/svg>$/i;
 const SVG_SELF_CLOSING_RE = /^<svg(?:\s[^<>]*)?\/>$/i;
+const SVG_SAFE_FRAGMENT_RE = /^#[A-Za-z_][\w.-]*$/;
 
+// Defense-in-depth SVG static-only denylist: optional XML namespace prefixes
+// `(?:[^\s<>"'/=:]+:)?` (covering ASCII and Unicode XML NCNames) are matched
+// on every forbidden element and dangerous attribute so `<s:script>`,
+// `<s:animate>`, `<s:set>`, `<s:foreignObject>`, `<h:iframe>`, and `xl:href`
+// cannot smuggle active or external behavior.
 const SVG_DANGEROUS_PATTERNS: readonly RegExp[] = [
-	/<!doctype\b/i,
-	/<!entity\b/i,
+	/<!/,
 	/<\?/,
-	/<script\b/i,
-	/<foreignobject\b/i,
-	/<iframe\b/i,
-	/<embed\b/i,
-	/<object\b/i,
-	/<audio\b/i,
-	/<video\b/i,
-	/<link\b/i,
-	/<meta\b/i,
-	/<base\b/i,
-	/<animate[a-z]*\b/i,
-	/<set\b/i,
-	/<style\b[\s\S]*?\\[\da-f]/i,
-	/(?:^|[\s/"'])on[a-z]+\s*=/i,
+	/<(?:[^\s<>"'/=:]+:)?(?:script|foreignobject|iframe|frame|frameset|embed|object|applet|param|audio|video|source|track|animate|animatemotion|animatetransform|set|discard|handler|listener|feimage|image|link|meta|base|form|input|button|textarea|select|a)(?=[\s/>]|$)/i,
+	/(?:^|[\s/"'])(?:[^\s<>"'/=:]+:)?on[a-z]+\s*=/i,
+	/(?:^|[\s/"'])(?:[^\s<>"'/=:]+:)?(?:src|srcset|action|formaction|poster|ping|data)\s*=/i,
 	/javascript\s*:/i,
 	/vbscript\s*:/i,
 	/data\s*:/i,
 	/@import\b/i,
+	/@font-face\b/i,
+	/@namespace\b/i,
+	/image-set\s*\(/i,
+	/expression\s*\(/i,
+	/-moz-binding\b/i,
+	/behavior\s*:/i,
 ];
 
 const SVG_HREF_ATTR_RE =
-	/(?:^|[\s/"'])(?:xlink:)?href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]*))/gi;
-const SVG_RAW_HREF_RE = /(?:^|[\s/"'])(?:xlink:)?href\s*=/gi;
-const SVG_CSS_URL_RE = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)'"]*))\s*\)/gi;
+	/(?:^|[\s/"'])(?:[^\s<>"'/=:]+:)?href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]*))/gi;
+const SVG_RAW_HREF_RE = /(?:^|[\s/"'])(?:[^\s<>"'/=:]+:)?href\s*=/gi;
+const SVG_STYLE_OPEN_RE = /<(?:[^\s<>"'/=:]+:)?style(?:\s[^>]*)?(?<!\/)>/gi;
+const SVG_STYLE_BLOCK_RE =
+	/<(?:[^\s<>"'/=:]+:)?style(?:\s[^>]*)?>([\s\S]*?)<\/(?:[^\s<>"'/=:]+:)?style\s*>/gi;
+const SVG_STYLE_ATTR_RE =
+	/(?:^|[\s/"'])(?:[^\s<>"'/=:]+:)?style\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]*))/gi;
+const SVG_RAW_STYLE_ATTR_RE = /(?:^|[\s/"'])(?:[^\s<>"'/=:]+:)?style\s*=/gi;
+const SVG_TAG_WITH_BACKSLASH_RE = /<[^>]*\\[^>]*>/;
+const SVG_CSS_URL_RE = /url\s*\(\s*(?:"([^"]*)"|'([^']*)'|([^)'"]*))\s*\)/gi;
 const SVG_RAW_CSS_URL_RE = /url\s*\(/gi;
 
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
 const utf8Encoder = new TextEncoder();
 
-export type FaviconContentType = "image/png" | "image/svg+xml";
+export type FaviconContentType =
+	| "image/png"
+	| "image/svg+xml"
+	| "image/webp"
+	| "image/gif";
 
 export interface SanitizedFavicon {
 	contentType: FaviconContentType;
@@ -1105,22 +1118,96 @@ export function extractIcoImage(bytes: Uint8Array): ExtractedIcoImage | null {
 	return bestBitmap;
 }
 
-function decodeNumericXmlEntities(text: string): string {
-	return text.replace(/&#(?:x([0-9a-f]+)|(\d+));/gi, (match, hex, dec) => {
-		const codePoint = hex ? Number.parseInt(hex, 16) : Number.parseInt(dec, 10);
-		if (!Number.isFinite(codePoint) || codePoint <= 0 || codePoint > 0x10ffff) {
-			return match;
+function isAnimatedWebp(bytes: Uint8Array): boolean {
+	return (
+		bytes.byteLength >= 30 &&
+		bytes[12] === 0x56 &&
+		bytes[13] === 0x50 &&
+		bytes[14] === 0x38 &&
+		bytes[15] === 0x58 &&
+		(bytes[20] & 0x02) !== 0
+	);
+}
+
+function hasForbiddenControlChar(text: string): boolean {
+	for (let i = 0; i < text.length; i++) {
+		const code = text.charCodeAt(i);
+		if (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) {
+			return true;
 		}
-		try {
-			return String.fromCodePoint(codePoint);
-		} catch {
-			return match;
-		}
-	});
+	}
+	return false;
+}
+
+function decodeNumericXmlEntities(text: string): string | null {
+	let invalid = false;
+	const decoded = text.replace(
+		/&#(?:x([0-9a-f]+)|(\d+));?/gi,
+		(_match, hex, dec) => {
+			const codePoint = hex
+				? Number.parseInt(hex, 16)
+				: Number.parseInt(dec, 10);
+			if (
+				!Number.isFinite(codePoint) ||
+				codePoint <= 0 ||
+				codePoint > 0x10ffff ||
+				(codePoint >= 0xd800 && codePoint <= 0xdfff) ||
+				(codePoint < 0x20 &&
+					codePoint !== 0x09 &&
+					codePoint !== 0x0a &&
+					codePoint !== 0x0d)
+			) {
+				invalid = true;
+				return "";
+			}
+			try {
+				return String.fromCodePoint(codePoint);
+			} catch {
+				invalid = true;
+				return "";
+			}
+		},
+	);
+	if (invalid || hasForbiddenControlChar(decoded)) return null;
+	return decoded;
+}
+
+function hasCssBackslashEscape(input: string): boolean {
+	// Reject CSS hex/character escapes inside `<style>` elements (including
+	// namespace-prefixed `<s:style>`), inline `style=...` attributes, and any
+	// XML tag (which also covers SVG presentation attributes like `fill=...`).
+	const rawStyleOpens = input.match(SVG_STYLE_OPEN_RE)?.length ?? 0;
+	let matchedStyleBlocks = 0;
+	SVG_STYLE_BLOCK_RE.lastIndex = 0;
+	for (
+		let m = SVG_STYLE_BLOCK_RE.exec(input);
+		m !== null;
+		m = SVG_STYLE_BLOCK_RE.exec(input)
+	) {
+		matchedStyleBlocks += 1;
+		if ((m[1] ?? "").includes("\\")) return true;
+	}
+	if (matchedStyleBlocks !== rawStyleOpens) return true;
+
+	const rawStyleAttrs = input.match(SVG_RAW_STYLE_ATTR_RE)?.length ?? 0;
+	let parsedStyleAttrs = 0;
+	SVG_STYLE_ATTR_RE.lastIndex = 0;
+	for (
+		let m = SVG_STYLE_ATTR_RE.exec(input);
+		m !== null;
+		m = SVG_STYLE_ATTR_RE.exec(input)
+	) {
+		parsedStyleAttrs += 1;
+		const value = m[1] ?? m[2] ?? m[3] ?? "";
+		if (value.includes("\\")) return true;
+	}
+	if (parsedStyleAttrs !== rawStyleAttrs) return true;
+
+	return SVG_TAG_WITH_BACKSLASH_RE.test(input);
 }
 
 function hasOnlySafeFragmentRefs(input: string): boolean {
-	// Every `href=` / `xlink:href=` must parse cleanly and target an internal
+	// Every `href=` / `<prefix>:href=` must parse cleanly and target an internal
 	// `#fragment` reference only (never external URLs, paths, or empty values).
 	const rawHrefs = input.match(SVG_RAW_HREF_RE)?.length ?? 0;
 	let parsedHrefs = 0;
@@ -1132,7 +1219,7 @@ function hasOnlySafeFragmentRefs(input: string): boolean {
 	) {
 		parsedHrefs += 1;
 		const value = (m[1] ?? m[2] ?? m[3] ?? "").trim();
-		if (!value.startsWith("#") || value.length < 2) {
+		if (!SVG_SAFE_FRAGMENT_RE.test(value)) {
 			return false;
 		}
 	}
@@ -1149,7 +1236,7 @@ function hasOnlySafeFragmentRefs(input: string): boolean {
 	) {
 		parsedUrls += 1;
 		const value = (m[1] ?? m[2] ?? m[3] ?? "").trim();
-		if (!value.startsWith("#") || value.length < 2) {
+		if (!SVG_SAFE_FRAGMENT_RE.test(value)) {
 			return false;
 		}
 	}
@@ -1162,9 +1249,9 @@ function hasOnlySafeFragmentRefs(input: string): boolean {
  * Validate and sanitize a static SVG favicon.
  *
  * Accepts bounded UTF-8 SVG documents (<=64 KiB input, <=16 KiB trimmed output)
- * with no null bytes, no active scripting/event handlers/SMIL animations, no
- * external resource fetches (`href` / `xlink:href` / `url()` allow internal
- * `#fragment` references only), and no DOCTYPE/ENTITY/processing instructions.
+ * with no null/control bytes, no CDATA or processing instructions, no active
+ * scripting/event handlers/SMIL animations (including namespace-prefixed tags),
+ * no CSS backslash escapes, and internal `#fragment` references only.
  */
 export function sanitizeSvgFavicon(bytes: Uint8Array): Uint8Array | null {
 	if (
@@ -1175,7 +1262,10 @@ export function sanitizeSvgFavicon(bytes: Uint8Array): Uint8Array | null {
 		return null;
 	}
 	for (let i = 0; i < bytes.byteLength; i++) {
-		if (bytes[i] === 0x00) return null;
+		const b = bytes[i];
+		if (b < 0x20 && b !== 0x09 && b !== 0x0a && b !== 0x0d) {
+			return null;
+		}
 	}
 
 	let text: string;
@@ -1189,6 +1279,12 @@ export function sanitizeSvgFavicon(bytes: Uint8Array): Uint8Array | null {
 		text = text.slice(1);
 	}
 	text = text.trim();
+
+	// Reject any CDATA or conditional section BEFORE stripping comments so
+	// CDATA cannot split tokens or hide markup.
+	if (XML_CDATA_OR_COND_RE.test(text)) {
+		return null;
+	}
 
 	// Strip at most one leading XML declaration; any other processing instruction
 	// (such as `<?xml-stylesheet ...?>`) is rejected by `SVG_DANGEROUS_PATTERNS`.
@@ -1208,11 +1304,17 @@ export function sanitizeSvgFavicon(bytes: Uint8Array): Uint8Array | null {
 		return null;
 	}
 
+	if (hasForbiddenControlChar(text)) return null;
 	const entityDecoded = decodeNumericXmlEntities(text);
+	if (entityDecoded === null) return null;
+
 	for (const pattern of SVG_DANGEROUS_PATTERNS) {
 		if (pattern.test(text) || pattern.test(entityDecoded)) {
 			return null;
 		}
+	}
+	if (hasCssBackslashEscape(text) || hasCssBackslashEscape(entityDecoded)) {
+		return null;
 	}
 	if (
 		!hasOnlySafeFragmentRefs(text) ||
@@ -1232,8 +1334,10 @@ export function sanitizeSvgFavicon(bytes: Uint8Array): Uint8Array | null {
 }
 
 /**
- * Validate, decode/sanitize untrusted favicon bytes into either a <=32x32
- * re-encoded PNG or a sanitized static SVG payload.
+ * Validate, decode/sanitize untrusted favicon bytes into a <=32x32 re-encoded
+ * PNG (for PNG/JPEG/ICO), a bounded validated static WebP or GIF (served with
+ * `nosniff` + sandbox CSP because Electron's `nativeImage.createFromBuffer`
+ * only decodes PNG and JPEG), or a sanitized static SVG payload.
  */
 export function sanitizeFavicon(
 	bytes: Uint8Array,
@@ -1257,15 +1361,29 @@ export function sanitizeFavicon(
 		return svgBytes ? { contentType: "image/svg+xml", bytes: svgBytes } : null;
 	}
 
+	// Electron's `nativeImage.createFromBuffer` only decodes PNG and JPEG.
+	// Validated, bounded static WebP and GIF payloads are served directly over
+	// `lo-favicon://` with their sniffed MIME, `nosniff`, and sandbox CSP so
+	// Chromium's sandboxed `<img>` renders them natively across all platforms.
+	if (parseGifDimensions(bytes, maxDimension)) {
+		if (bytes.byteLength > MAX_FAVICON_DIRECT_RASTER_BYTES) return null;
+		return { contentType: "image/gif", bytes: new Uint8Array(bytes) };
+	}
+	if (parseWebpDimensions(bytes, maxDimension)) {
+		if (
+			bytes.byteLength > MAX_FAVICON_DIRECT_RASTER_BYTES ||
+			isAnimatedWebp(bytes)
+		) {
+			return null;
+		}
+		return { contentType: "image/webp", bytes: new Uint8Array(bytes) };
+	}
+
 	let image: DecodedFaviconImage;
 	try {
 		if (parsePngDimensions(bytes, maxDimension)) {
 			image = deps.decodeBuffer(bytes);
 		} else if (parseJpegDimensions(bytes, maxDimension)) {
-			image = deps.decodeBuffer(bytes);
-		} else if (parseGifDimensions(bytes, maxDimension)) {
-			image = deps.decodeBuffer(bytes);
-		} else if (parseWebpDimensions(bytes, maxDimension)) {
 			image = deps.decodeBuffer(bytes);
 		} else {
 			const ico = extractIcoImage(bytes);
@@ -1350,6 +1468,43 @@ function hashFavicon(favicon: SanitizedFavicon): string {
 
 function mintFaviconKey(): string {
 	return randomBytes(16).toString("hex");
+}
+
+function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+	if (a.byteLength !== b.byteLength) return false;
+	for (let i = 0; i < a.byteLength; i++) {
+		if (a[i] !== b[i]) return false;
+	}
+	return true;
+}
+
+/**
+ * Scope URL cache, negative cache, and in-flight dedupe keys by origin policy
+ * so a same-origin tab's cached/in-flight icon for a split-horizon internal
+ * host can never satisfy a cross-origin tab without cross-origin DNS checks.
+ */
+function scopedUrlCacheKey(
+	sourceUrl: string,
+	pageOrigin: string | null,
+	crossOrigin?: boolean,
+): string {
+	const isCrossOrigin =
+		crossOrigin ?? (pageOrigin === null || originOf(sourceUrl) !== pageOrigin);
+	if (!isCrossOrigin && pageOrigin !== null) {
+		return `same:${pageOrigin}\0${sourceUrl}`;
+	}
+	return `cross\0${sourceUrl}`;
+}
+
+function urlFromScopedKey(scopedKey: string): string {
+	const sep = scopedKey.indexOf("\0");
+	return sep === -1 ? scopedKey : scopedKey.slice(sep + 1);
+}
+
+function sameOriginFromScopedKey(scopedKey: string): string | null {
+	if (!scopedKey.startsWith("same:")) return null;
+	const sep = scopedKey.indexOf("\0");
+	return sep === -1 ? null : scopedKey.slice(5, sep);
 }
 
 /**
@@ -1448,8 +1603,11 @@ export class TabFaviconStore {
 		}
 	}
 
-	private evictMemoryIfNeeded(): void {
+	private evictMemoryIfNeeded(protectedKey?: string): void {
 		const pinned = this.pinnedKeySet();
+		if (protectedKey) {
+			pinned.add(protectedKey);
+		}
 		let unpinnedCount = 0;
 		for (const key of this.byKey.keys()) {
 			if (!pinned.has(key)) unpinnedCount += 1;
@@ -1495,6 +1653,13 @@ export class TabFaviconStore {
 
 	private upsertDiskOrigin(origin: string, favicon: SanitizedFavicon): void {
 		const prev = this.diskByOrigin.get(origin);
+		if (
+			prev &&
+			prev.contentType === favicon.contentType &&
+			bytesEqual(prev.bytes, favicon.bytes)
+		) {
+			return;
+		}
 		if (prev) {
 			this.diskDecodedBytes = Math.max(
 				0,
@@ -1529,7 +1694,7 @@ export class TabFaviconStore {
 
 	private putSanitized(
 		favicon: SanitizedFavicon,
-		meta: { origin: string | null; sourceUrl?: string; persist?: boolean },
+		meta: { origin: string | null; sourceUrlKey?: string; persist?: boolean },
 	): string {
 		const contentHash = hashFavicon(favicon);
 		let key = this.byContentHash.get(contentHash);
@@ -1557,14 +1722,14 @@ export class TabFaviconStore {
 			record.savedAt = this.now();
 		}
 
-		if (meta.sourceUrl) {
-			const prevUrlKey = this.bySourceUrl.get(meta.sourceUrl);
+		if (meta.sourceUrlKey) {
+			const prevUrlKey = this.bySourceUrl.get(meta.sourceUrlKey);
 			if (prevUrlKey && prevUrlKey !== record.key) {
-				this.byKey.get(prevUrlKey)?.sourceUrls.delete(meta.sourceUrl);
+				this.byKey.get(prevUrlKey)?.sourceUrls.delete(meta.sourceUrlKey);
 			}
-			this.bySourceUrl.set(meta.sourceUrl, record.key);
-			record.sourceUrls.add(meta.sourceUrl);
-			this.negativeByUrl.delete(meta.sourceUrl);
+			this.bySourceUrl.set(meta.sourceUrlKey, record.key);
+			record.sourceUrls.add(meta.sourceUrlKey);
+			this.negativeByUrl.delete(meta.sourceUrlKey);
 		}
 
 		if (meta.origin) {
@@ -1579,7 +1744,9 @@ export class TabFaviconStore {
 			}
 		}
 
-		this.evictMemoryIfNeeded();
+		// Protect the newly inserted key from self-eviction before the caller
+		// pins it in `this.entries` even when pinned tabs already exceed 4 MiB.
+		this.evictMemoryIfNeeded(record.key);
 		return record.key;
 	}
 
@@ -1656,7 +1823,9 @@ export class TabFaviconStore {
 			if (canonical === null || canonical !== raw.origin) continue;
 			if (
 				raw.contentType !== "image/png" &&
-				raw.contentType !== "image/svg+xml"
+				raw.contentType !== "image/svg+xml" &&
+				raw.contentType !== "image/webp" &&
+				raw.contentType !== "image/gif"
 			) {
 				continue;
 			}
@@ -1676,6 +1845,7 @@ export class TabFaviconStore {
 				decoded.byteOffset,
 				decoded.byteLength,
 			);
+			let validatedBytes: Uint8Array = bytes;
 			if (raw.contentType === "image/png") {
 				if (
 					bytes.byteLength === 0 ||
@@ -1684,11 +1854,34 @@ export class TabFaviconStore {
 				) {
 					continue;
 				}
-			} else {
+			} else if (raw.contentType === "image/svg+xml") {
 				const sanitizedSvg = sanitizeSvgFavicon(bytes);
 				if (!sanitizedSvg) continue;
+				validatedBytes = sanitizedSvg;
+			} else if (raw.contentType === "image/gif") {
+				if (
+					bytes.byteLength === 0 ||
+					bytes.byteLength > MAX_FAVICON_DIRECT_RASTER_BYTES ||
+					looksLikeMarkup(bytes) ||
+					parseGifDimensions(bytes, MAX_FAVICON_DIMENSION) === null
+				) {
+					continue;
+				}
+			} else {
+				if (
+					bytes.byteLength === 0 ||
+					bytes.byteLength > MAX_FAVICON_DIRECT_RASTER_BYTES ||
+					looksLikeMarkup(bytes) ||
+					parseWebpDimensions(bytes, MAX_FAVICON_DIMENSION) === null ||
+					isAnimatedWebp(bytes)
+				) {
+					continue;
+				}
 			}
-			if (this.diskDecodedBytes + bytes.byteLength > FAVICON_DISK_MAX_BYTES) {
+			if (
+				this.diskDecodedBytes + validatedBytes.byteLength >
+				FAVICON_DISK_MAX_BYTES
+			) {
 				continue;
 			}
 			const prev = this.diskByOrigin.get(canonical);
@@ -1700,22 +1893,26 @@ export class TabFaviconStore {
 			}
 			this.diskByOrigin.set(canonical, {
 				contentType: raw.contentType,
-				bytes,
+				bytes: validatedBytes,
 				savedAt: raw.savedAt,
 			});
-			this.diskDecodedBytes += bytes.byteLength;
+			this.diskDecodedBytes += validatedBytes.byteLength;
 		}
 	}
 
 	/**
-	 * Fetch and sanitize a remote favicon URL with cross-tab in-flight dedupe.
+	 * Fetch and sanitize a remote favicon URL with policy-scoped cross-tab
+	 * in-flight dedupe.
 	 *
-	 * Multiple tabs requesting the same URL share ONE network fetch. Aborting
-	 * one tab only cancels the shared fetch if no other tab is still waiting,
-	 * and cancelled fetches never populate the negative cache.
+	 * Multiple tabs requesting the same URL under the same origin policy share
+	 * ONE network fetch. Aborting one tab only cancels the shared fetch if no
+	 * other tab is still waiting, evicting the slot BEFORE aborting so a
+	 * synchronous replacement fetch (e.g. `page-favicon-updated` racing
+	 * `did-finish-load` `/favicon.ico` fallback) never joins an aborted slot.
 	 */
 	private fetchRemoteDeduped(
 		url: string,
+		inflightKey: string,
 		pageOrigin: string | null,
 		callerSignal: AbortSignal,
 		deps: TabFaviconHandleDeps,
@@ -1724,10 +1921,20 @@ export class TabFaviconStore {
 			return Promise.resolve({ status: "aborted" });
 		}
 
-		let slot = this.inflightByUrl.get(url);
+		let slot = this.inflightByUrl.get(inflightKey);
+		if (slot?.controller.signal.aborted) {
+			this.inflightByUrl.delete(inflightKey);
+			slot = undefined;
+		}
 		if (!slot) {
 			const sharedController = new AbortController();
-			const promise = (async (): Promise<InflightFetchOutcome> => {
+			const createdSlot: InflightFetchSlot = {
+				controller: sharedController,
+				waiters: 0,
+				promise: Promise.resolve({ status: "aborted" }),
+			};
+			this.inflightByUrl.set(inflightKey, createdSlot);
+			createdSlot.promise = (async (): Promise<InflightFetchOutcome> => {
 				try {
 					const bytes = await deps.fetchBytes(
 						url,
@@ -1738,7 +1945,7 @@ export class TabFaviconStore {
 						return { status: "aborted" };
 					}
 					if (!bytes) {
-						this.recordNegative(url);
+						this.recordNegative(inflightKey);
 						return { status: "failed" };
 					}
 					const sanitized = sanitizeFavicon(bytes, {
@@ -1746,7 +1953,7 @@ export class TabFaviconStore {
 						decodeBitmap: deps.decodeBitmap,
 					});
 					if (!sanitized) {
-						this.recordNegative(url);
+						this.recordNegative(inflightKey);
 						return { status: "failed" };
 					}
 					return { status: "ok", favicon: sanitized };
@@ -1757,16 +1964,15 @@ export class TabFaviconStore {
 					if (isAbort) {
 						return { status: "aborted" };
 					}
-					this.recordNegative(url);
+					this.recordNegative(inflightKey);
 					return { status: "failed" };
 				} finally {
-					if (this.inflightByUrl.get(url) === slot) {
-						this.inflightByUrl.delete(url);
+					if (this.inflightByUrl.get(inflightKey) === createdSlot) {
+						this.inflightByUrl.delete(inflightKey);
 					}
 				}
 			})();
-			slot = { controller: sharedController, waiters: 0, promise };
-			this.inflightByUrl.set(url, slot);
+			slot = createdSlot;
 		}
 
 		const activeSlot = slot;
@@ -1783,6 +1989,9 @@ export class TabFaviconStore {
 				cleanup();
 				activeSlot.waiters = Math.max(0, activeSlot.waiters - 1);
 				if (activeSlot.waiters === 0) {
+					if (this.inflightByUrl.get(inflightKey) === activeSlot) {
+						this.inflightByUrl.delete(inflightKey);
+					}
 					activeSlot.controller.abort();
 				}
 				resolve({ status: "aborted" });
@@ -1828,8 +2037,14 @@ export class TabFaviconStore {
 				if (candidate.kind === "remote") {
 					if (originOf(deps.currentUrl()) !== candidate.origin) return;
 
-					// Tier 2 URL cache hit: skip network fetch entirely.
-					const cachedKey = this.bySourceUrl.get(candidate.sourceUrl);
+					const urlCacheKey = scopedUrlCacheKey(
+						candidate.sourceUrl,
+						pageOrigin,
+						candidate.crossOrigin,
+					);
+
+					// Tier 2 policy-scoped URL cache hit: skip network fetch entirely.
+					const cachedKey = this.bySourceUrl.get(urlCacheKey);
 					const cachedRecord = cachedKey ? this.touchKey(cachedKey) : null;
 					if (cachedRecord) {
 						if (pageOrigin) {
@@ -1857,12 +2072,13 @@ export class TabFaviconStore {
 						return;
 					}
 
-					if (this.isNegativelyCached(candidate.sourceUrl)) {
+					if (this.isNegativelyCached(urlCacheKey)) {
 						continue;
 					}
 
 					const outcome = await this.fetchRemoteDeduped(
 						candidate.sourceUrl,
+						urlCacheKey,
 						pageOrigin,
 						controller.signal,
 						deps,
@@ -1879,7 +2095,7 @@ export class TabFaviconStore {
 
 					const key = this.putSanitized(outcome.favicon, {
 						origin: pageOrigin,
-						sourceUrl: candidate.sourceUrl,
+						sourceUrlKey: urlCacheKey,
 					});
 					const prev = this.entries.get(tabId);
 					this.entries.set(tabId, {
@@ -2173,16 +2389,22 @@ export class TabFaviconStore {
 			);
 		}
 
-		for (const [sourceUrl, key] of [...this.bySourceUrl.entries()]) {
-			if (originOf(sourceUrl) === canonical) {
-				this.bySourceUrl.delete(sourceUrl);
-				this.byKey.get(key)?.sourceUrls.delete(sourceUrl);
+		for (const [scopedKey, key] of [...this.bySourceUrl.entries()]) {
+			if (
+				sameOriginFromScopedKey(scopedKey) === canonical ||
+				originOf(urlFromScopedKey(scopedKey)) === canonical
+			) {
+				this.bySourceUrl.delete(scopedKey);
+				this.byKey.get(key)?.sourceUrls.delete(scopedKey);
 			}
 		}
 
-		for (const url of [...this.negativeByUrl.keys()]) {
-			if (originOf(url) === canonical) {
-				this.negativeByUrl.delete(url);
+		for (const scopedKey of [...this.negativeByUrl.keys()]) {
+			if (
+				sameOriginFromScopedKey(scopedKey) === canonical ||
+				originOf(urlFromScopedKey(scopedKey)) === canonical
+			) {
+				this.negativeByUrl.delete(scopedKey);
 			}
 		}
 

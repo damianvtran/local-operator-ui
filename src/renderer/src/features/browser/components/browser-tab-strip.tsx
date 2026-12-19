@@ -323,7 +323,7 @@ export const TabMark: FC<{
 				/>
 			)}
 			{cornerBadge && (
-				<span className="absolute -bottom-0.5 -end-0.5 inline-flex size-3 items-center justify-center rounded-full bg-elevated">
+				<span className="absolute -bottom-0.5 -end-0.5 inline-flex size-3 items-center justify-center rounded-full bg-elevated ring-1 ring-surface [&_svg]:size-2.5!">
 					<cornerBadge.Icon
 						data-tour-tag={cornerBadge.tag}
 						className={cn("size-2.5 shrink-0", cornerBadge.color)}

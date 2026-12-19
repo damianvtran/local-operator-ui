@@ -159,7 +159,24 @@ test("TabMark displays favicons on ordinary, agent, handed-over, and restored ta
 		);
 	});
 	assert.ok(container.querySelector('[data-tour-tag="browser-tab-favicon"]'));
-	assert.ok(container.querySelector('[data-tour-tag="browser-tab-ownership"]'));
+	const ownershipBadgeIcon = container.querySelector(
+		'[data-tour-tag="browser-tab-ownership"]',
+	);
+	assert.ok(ownershipBadgeIcon);
+	const badgePlate = ownershipBadgeIcon.parentElement;
+	assert.ok(
+		badgePlate?.className.includes("[&_svg]:size-2.5!"),
+		"corner badge plate must pin inner SVG to 10x10 inside Button size='icon-sm' (D1)",
+	);
+	assert.ok(
+		badgePlate?.className.includes("ring-1") &&
+			badgePlate?.className.includes("ring-surface"),
+		"corner badge plate must carry ring-1 ring-surface separation (D2)",
+	);
+	assert.ok(
+		ownershipBadgeIcon.getAttribute("class")?.includes("size-2.5"),
+		"corner badge icon must carry size-2.5",
+	);
 
 	// Handed-over tab with favicon: favicon + ownership corner badge
 	await act(async () => {
@@ -616,6 +633,66 @@ test("ActiveBrowserFavicon handles zero-cost idle, enter, site-to-site swap, 400
 		await new Promise((r) => setTimeout(r, 240));
 	});
 	assert.equal(container.querySelector("img"), null);
+
+	// Regression m4: entering an active browsing call with validLiveSrc === null
+	// (including URL-less calls or tabs without a favicon) must clear heldSrc so
+	// a prior site's icon cannot flash back during a subsequent 400ms thinking gap.
+	await act(async () => {
+		root.render(
+			createElement(ActiveBrowserFavicon, {
+				active: true,
+				isBrowsing: true,
+				thinkingGap: false,
+				sessionId: "sess-live",
+				browsingUrl: "https://site-a.example/",
+			}),
+		);
+	});
+	assert.equal(
+		container
+			.querySelector(".lo-activity-site-icon")
+			?.getAttribute("data-shown"),
+		"true",
+	);
+	await act(async () => {
+		root.render(
+			createElement(ActiveBrowserFavicon, {
+				active: true,
+				isBrowsing: true,
+				thinkingGap: false,
+				sessionId: "sess-live",
+				browsingUrl: null,
+				browsingTabId: 999,
+			}),
+		);
+	});
+	assert.equal(
+		container
+			.querySelector(".lo-activity-site-icon")
+			?.getAttribute("data-shown"),
+		null,
+		"browsing a tab without a favicon must hide the icon",
+	);
+	await act(async () => {
+		root.render(
+			createElement(ActiveBrowserFavicon, {
+				active: true,
+				isBrowsing: false,
+				thinkingGap: true,
+				sessionId: "sess-live",
+			}),
+		);
+	});
+	assert.equal(
+		container
+			.querySelector(".lo-activity-site-icon")
+			?.getAttribute("data-shown"),
+		null,
+		"subsequent thinking gap must NOT flash back prior site's favicon (m4)",
+	);
+	await act(async () => {
+		await new Promise((r) => setTimeout(r, 240));
+	});
 
 	// Enter again, then settle (active=false): collapses immediately and unmounts after 200ms
 	await act(async () => {
