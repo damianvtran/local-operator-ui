@@ -160,8 +160,8 @@ const PreviewRow: FC<{
 							<span
 								aria-hidden="true"
 								data-sidebar-tag-dot=""
-								// A rounded square, as the real row's: the unread dot is the round one.
-								className="size-1.5 shrink-0 rounded-[2px]"
+								// A sharp square, as the real row's: the unread dot is the round one.
+								className="size-1.5 shrink-0 rounded-none"
 								style={{ backgroundColor: tagDotColour(TAG_RANK[sample.tag]) }}
 							/>
 						) : null}
@@ -184,8 +184,8 @@ const PreviewRow: FC<{
  * A heading as the real list draws it under the current settings. ONE wrapper per
  * heading whatever the setting (so no node is added or removed by a change); the
  * wrapper carries the Clear look's inset line, the heading's `action` slot carries
- * the Foldable chevron (moved to the front with `order-first`, as the real heading
- * puts it), the Clear look's tag glyph (after the chevron) and the Foldable count.
+ * the disclosure chevron (moved to the front with `order-first`, as the real heading
+ * puts it), the Clear look's tag glyph (after the chevron) and the count. Tag headings always draw the chevron and count; Foldable adds them to the section headings.
  * Static spans, not a button: the whole card is `inert`.
  */
 const PreviewHeading: FC<{
@@ -205,7 +205,9 @@ const PreviewHeading: FC<{
 				? sectionHeadingColour(section)
 				: undefined;
 	const tagGlyph = tag !== null && clear;
-	const fold = appearance.foldHeadings;
+	// A tag heading is always a disclosure in the real list (`ChatTagHeader` is
+	// given `disclosure` unconditionally); Foldable only adds it to the sections.
+	const fold = appearance.foldHeadings || tag !== null;
 	return (
 		<div
 			data-preview-heading=""
