@@ -1244,8 +1244,8 @@ export const AskBar: FC<AskBarProps> = memo(
 					)}
 				>
 					<div className="min-h-0 overflow-hidden">
-						{/* Header Row */}
-						<div className="flex h-9 items-center justify-between gap-2 px-3">
+						{/* Header Row — compact <= 760px budget mirrors AskPanel's sticky action band so AskBar stays inside short viewports */}
+						<div className="flex h-9 [@media(max-height:760px)]:h-8 items-center justify-between gap-2 px-3">
 							<div className="flex shrink-0 items-center gap-0.5">
 								<Button
 									type="button"
@@ -1394,7 +1394,7 @@ export const AskBar: FC<AskBarProps> = memo(
 						<div
 							data-lo-ask-bar-body=""
 							className={cn(
-								"overflow-y-auto overscroll-contain px-3 pt-0.5 pb-2",
+								"overflow-y-auto overscroll-contain px-3 pt-0.5 pb-2 [@media(max-height:760px)]:pb-1",
 								// The adjacent page narrows the question. Borrow the trace detail
 								// viewport allowance for its extra lines; keep Submit outside.
 								browserHandoff &&
@@ -1463,7 +1463,7 @@ export const AskBar: FC<AskBarProps> = memo(
 						) : null}
 
 						{/* Footer */}
-						<div className="flex items-center justify-between gap-2 px-3 py-2">
+						<div className="flex items-center justify-between gap-2 px-3 py-2 [@media(max-height:760px)]:py-1">
 							<div className="min-w-0 flex-1">
 								{currentOutcome?.refused ? (
 									<p

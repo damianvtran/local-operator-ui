@@ -1385,9 +1385,9 @@ async function connectScene({
 			);
 		await paint();
 	};
-	const pageJs = (tab, code) =>
+	const pageJs = (tab, code, userGesture = false) =>
 		mainEval(
-			`const c=E.webContents.fromId(${tab.id});if(!c||!c.getURL().startsWith(${q(tab.url)}))throw Error('wrong fixture page');return c.executeJavaScript(${q(code)});`,
+			`const c=E.webContents.fromId(${tab.id});if(!c||!c.getURL().startsWith(${q(tab.url)}))throw Error('wrong fixture page');return c.executeJavaScript(${q(code)}, ${Boolean(userGesture)});`,
 		);
 	const documentIdentity = async (tab) => {
 		const page = await pageJs(
@@ -2793,10 +2793,13 @@ async function driveCandidate({ A, B, setup }) {
 			);
 		}, `no native focus on ${tab.name}`);
 	};
+	// Pass userGesture=true so Chromium's History Manipulation Intervention does
+	// not mark the synthetic pushState entry skippable on native Cmd+[ back.
 	const prepareHistory = (tab) =>
 		pageJs(
 			tab,
 			"history.pushState(null,'',location.pathname+'?history=second');true",
+			true,
 		);
 	const zoomUserA = async (before) => {
 		assert.equal((await state()).pageControls.zoomAllowed, true);

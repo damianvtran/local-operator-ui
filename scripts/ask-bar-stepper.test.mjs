@@ -225,6 +225,8 @@ const RE_SHADOW_OVERLAY = /\bshadow-overlay\b/;
 const RE_BORDER_UTILITY = /(?:^|\s)border(?:-[a-z0-9[\]-]+)?(?:\s|$)/;
 const RE_ASK_DRAWER_MOUNT = /<AskDrawer\b/;
 const RE_ASK_BAR_MOUNT = /<AskBar\b/;
+const RE_ASK_BAR_COMPACT_WRAPPER =
+	/"w-full shrink-0 pt-2 \[@media\(max-height:760px\)\]:pt-1"[\s\S]{0,120}<AskBar\b/;
 const RE_BACKEND_REJECTED = /Backend rejected token/;
 const RE_FIRST_QUESTION = /First question/;
 
@@ -3162,5 +3164,55 @@ test("AskBrowserHandoffButton renders sanitized PNG favicon with TabMark fallbac
 	assert.ok(
 		slashCue.innerHTML.includes("@[22rem]/handoff:not-sr-only"),
 		"card density reveals 'Open in browser' only at >= 22rem",
+	);
+});
+
+test("AskBar and card-density AskBrowserHandoffButton apply compact-height (<= 760px) spacing budget", async (t) => {
+	const rig = mountBrowserAsks(t);
+	await rig.flush();
+	const bar = rig.get("[data-lo-ask-bar]");
+	const cue = rig.get("[data-lo-ask-browser-handoff]");
+	const body = rig.get("[data-lo-ask-bar-body]");
+	const header = rig.get("[data-lo-ask-bar-counter]")?.parentElement
+		?.parentElement;
+	const footer = rig.get("[data-lo-ask-bar-status]")?.parentElement
+		?.parentElement;
+
+	assert.ok(bar.contains(header), "header belongs to AskBar");
+	assert.ok(bar.contains(footer), "footer belongs to AskBar");
+	assert.equal(
+		cue.classList.contains("my-1"),
+		false,
+		"card-density handoff button drops redundant outer my-1",
+	);
+	assert.equal(
+		cue.classList.contains("[@media(max-height:760px)]:py-1"),
+		true,
+		"card-density handoff button tightens vertical padding at <= 760px",
+	);
+	assert.equal(
+		header?.classList.contains("[@media(max-height:760px)]:h-8"),
+		true,
+		"AskBar header row compacts from h-9 to h-8 at <= 760px",
+	);
+	assert.equal(
+		body.classList.contains("[@media(max-height:760px)]:pb-1"),
+		true,
+		"AskBar scroll body compacts bottom padding at <= 760px",
+	);
+	assert.equal(
+		footer?.classList.contains("[@media(max-height:760px)]:py-1"),
+		true,
+		"AskBar footer row compacts vertical padding at <= 760px",
+	);
+
+	const chatContent = readFileSync(
+		"src/renderer/src/features/chat/components/chat-content.tsx",
+		"utf8",
+	);
+	assert.equal(
+		RE_ASK_BAR_COMPACT_WRAPPER.test(chatContent),
+		true,
+		"chat-content.tsx AskBar outer wrapper compacts top padding at <= 760px",
 	);
 });

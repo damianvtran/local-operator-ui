@@ -163,8 +163,11 @@ function LiveHandoffButton({
 			className={cn(
 				"group relative flex min-w-0 max-w-full items-center gap-2 bg-sunken text-start transition-colors duration-fast ease-out-quart focus-visible:-outline-offset-2!",
 				isDisabled ? "cursor-default" : "cursor-pointer",
+				// Card hosts (AskBar and AskPanel's sticky action band) own outer vertical
+				// spacing; keep the button marginless and tighten padding on short windows
+				// (<= 760px) to stay within the compact AskBar vertical budget.
 				density === "card"
-					? "@container/handoff my-1 w-full rounded-md px-2.5 py-1.5"
+					? "@container/handoff w-full rounded-md px-2.5 py-1.5 [@media(max-height:760px)]:py-1"
 					: "h-7 rounded-full ps-1.5 pe-2.5",
 				className,
 			)}

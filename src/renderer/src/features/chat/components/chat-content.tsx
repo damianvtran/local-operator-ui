@@ -3555,7 +3555,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 									className={cn(
 										CHAT_COLUMN_CONTAINER,
 										CHAT_COLUMN_INSET,
-										"w-full shrink-0 pt-2",
+										"w-full shrink-0 pt-2 [@media(max-height:760px)]:pt-1",
 									)}
 								>
 									<AskBar

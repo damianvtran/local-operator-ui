@@ -1199,13 +1199,6 @@ const AskRow = ({
 					))}
 				</div>
 			) : null}
-			{canAnswer ? (
-				<AskBrowserHandoffButton
-					ask={ask}
-					action={browserHandoff}
-					disabled={busy}
-				/>
-			) : null}
 			{/*
 			 * THE CONTEXT LINE MOVED under the status line (design spec S2/D11) - see the
 			 * status block above. Nothing sits between the last question and the pinned
@@ -1383,6 +1376,18 @@ const AskRow = ({
 					data-glass-plane="band-backdrop"
 					className="sticky bottom-0 z-[1] -mx-3 -mb-3 flex flex-col gap-1.5 border-hairline border-t bg-surface px-3 pt-2 pb-3"
 				>
+					{/*
+					 * Pin the browser handoff cue inside the sticky action band so short
+					 * viewports never slide it under `Send answer` / `More actions` and
+					 * `useAskActionsHeight` automatically measures it into `--lo-ask-actions-h`.
+					 */}
+					{canAnswer ? (
+						<AskBrowserHandoffButton
+							ask={ask}
+							action={browserHandoff}
+							disabled={busy}
+						/>
+					) : null}
 					{remoteApproval ? (
 						<p id={remoteNoticeId} className="text-ink-muted text-meta">
 							{t("ui.chat.ask_attest.action.remote_hint")}

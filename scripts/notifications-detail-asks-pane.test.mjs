@@ -2402,6 +2402,15 @@ test("Fleet Ask browser handoff waits for exact Canvas geometry and drafts follo
 				`[data-lo-ask-row="${row.ask_id}"] [data-lo-ask-browser-handoff]`,
 			);
 		await see(() => cueFor(ask) && cueFor(twin) && field());
+		for (const row of [ask, twin]) {
+			const actions = shell.querySelector(
+				`[data-lo-ask-row="${row.ask_id}"] [data-lo-ask-actions]`,
+			);
+			assert.ok(
+				actions?.contains(cueFor(row)),
+				`AskPanel (${row.ask_id}) pins browser handoff cue inside [data-lo-ask-actions] when canAnswer is true`,
+			);
+		}
 		assertBrowserHandoffCue(cueFor(ask), host, tab, "canvas");
 		assertBrowserHandoffCue(cueFor(twin), host, otherTab, "canvas");
 		await setRows([ask]);
@@ -3078,6 +3087,17 @@ test("dashboard Ask row and detail independently open the same existing tab in t
 						true,
 					);
 					const density = surface === "row" ? "row" : "card";
+					if (surface === "detail") {
+						for (const askId of ["a-1111", "a-2222"]) {
+							const actions = source(askId)?.querySelector(
+								"[data-lo-ask-actions]",
+							);
+							assert.ok(
+								actions?.contains(action(askId)),
+								`AskPanel (${askId}) pins browser handoff cue inside [data-lo-ask-actions] when canAnswer is true`,
+							);
+						}
+					}
 					assertBrowserHandoffCue(action(), host, tab, "route", density);
 					assertBrowserHandoffCue(
 						action("a-2222"),
