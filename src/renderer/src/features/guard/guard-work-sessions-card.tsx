@@ -95,11 +95,11 @@ export type GuardWorkSessionsCardProps = {
 	/** Message spoken by the card's single polite live region. */
 	announcement?: string;
 	/**
-	 * The host says agents may be reporting mistaken blocks for this org
-	 * (`active` / `withdrawal_pending`). It changes two claims on this card: the
-	 * disclosure no longer says "nothing is shared until Finish", and the timing /
-	 * no-recall limitation is repeated beside Pause. Left false whenever the host has
-	 * not said so, so the legacy copy is shown unchanged.
+	 * Limitation copy mode for agent-reported mistaken blocks: `"active"` when the
+	 * host says reports may be sending (`active` / `withdrawal_pending`),
+	 * `"conditional"` when the host advertises the feature in any other or unknown
+	 * state, and `"none"` (default) when the host does not advertise the feature at
+	 * all (hiding the extra Pause limitation sentence).
 	 */
 	falsePositiveLimits?: GuardWorkFalsePositiveLimitsMode;
 	/** Open Team Picker on initial render (for Storybook and deterministic tests). */
@@ -876,7 +876,7 @@ export const GuardOrgWorkSessions: FC<{
 	const resumeWork = useResumeGuardWork();
 	const sendReport = useSendGuardReport();
 	const falsePositiveLimits = useGuardWorkFalsePositiveLimitsMode(org.tenant, {
-		enabled: sharing,
+		enabled: sharing && Boolean(workScope.data),
 		accountId,
 	});
 

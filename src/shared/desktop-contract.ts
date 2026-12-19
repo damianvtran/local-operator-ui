@@ -9378,6 +9378,15 @@ const LONG_CONTROL_OPS: ReadonlySet<string> = new Set([
 	// (which may invoke a local LLM classifier), so it needs the long budget.
 	// Deliberately NOT in READ_ONLY_OPS: it mutates session state.
 	"guard.sessions.finish",
+	// Network-reaching Guard false-positive consent ops talk to Radient's
+	// remote API (offer, accept, withdraw) and can exceed the 20 s local
+	// control budget under network latency or retries. Deliberately NOT in
+	// READ_ONLY_OPS: each is a POST whose timeout must keep the write
+	// uncertainty sentence rather than claiming nothing changed.
+	// `guard.workFalsePositive.get` stays local-only on the 20 s read budget.
+	"guard.workFalsePositive.offer",
+	"guard.workFalsePositive.accept",
+	"guard.workFalsePositive.withdraw",
 ]);
 
 /*

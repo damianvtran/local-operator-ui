@@ -5129,3 +5129,27 @@ test("bedrock connect and check wait longer than the daemon's bounded worst case
 	// The context read and the SSO start answer without waiting on AWS.
 	assert.equal(desktopRequestDeadlineMs("auth.bedrock.context"), 20000);
 });
+
+test("guard false-positive remote writes use the 90 s write budget while local get keeps 20 s read-only", () => {
+	assert.equal(desktopRequestDeadlineMs("guard.workFalsePositive.get"), 20000);
+	const readDetail = desktopRequestDeadlineDetail(
+		"guard.workFalsePositive.get",
+		20000,
+	);
+	assert.equal(readDetail.code, DESKTOP_DEADLINE_EXCEEDED_CODE);
+	assert.match(readDetail.message, /20 seconds/);
+	assert.match(readDetail.message, /Nothing was read/);
+
+	for (const op of [
+		"guard.workFalsePositive.offer",
+		"guard.workFalsePositive.accept",
+		"guard.workFalsePositive.withdraw",
+	]) {
+		assert.equal(desktopRequestDeadlineMs(op), 90000, op);
+		const detail = desktopRequestDeadlineDetail(op, 90000);
+		assert.equal(detail.code, DESKTOP_DEADLINE_EXCEEDED_CODE, op);
+		assert.match(detail.message, /90 seconds/, op);
+		assert.match(detail.message, /may or may not have reached the server/, op);
+		assert.doesNotMatch(detail.message, /Nothing was read/, op);
+	}
+});

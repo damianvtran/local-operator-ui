@@ -40,6 +40,7 @@ import {
 	DropdownMenuSubContent,
 	DropdownMenuSubTrigger,
 } from "@shared/components/ui";
+import { useObservedRadientAuthority } from "@shared/hooks/radient-account-authority";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
@@ -90,9 +91,10 @@ export type GuardSessionWorkBarProps = {
 	/** Single polite live-region announcement text. */
 	announcement?: string;
 	/**
-	 * The host says agents may be reporting mistaken blocks for this session's org.
-	 * Reports can leave BEFORE Finish and cannot be recalled once sent, so the
-	 * limitation is repeated beside Keep private and Finish. False => legacy copy.
+	 * Limitation copy mode for agent-reported mistaken blocks on this session's org:
+	 * `"active"` when reports may leave before Finish (`active` / `withdrawal_pending`),
+	 * `"conditional"` when the feature is advertised in any other or unknown state,
+	 * and `"none"` (default) when the feature is absent (no extra limitation line).
 	 */
 	falsePositiveLimits?: GuardWorkFalsePositiveLimitsMode;
 	onMarkPrivate: () => void;
@@ -587,6 +589,7 @@ export type GuardSessionWorkControlResult = {
 
 export function useGuardSessionWorkControl({
 	sessionId,
+	accountId,
 	isFreshSession,
 	isTemporary,
 	onCreateWorkSession,
@@ -594,6 +597,7 @@ export function useGuardSessionWorkControl({
 	onContinueInNewSession,
 }: {
 	sessionId?: string;
+	accountId?: string;
 	isFreshSession: boolean;
 	isTemporary: boolean;
 	/** Called when binding from a draft without an existing `sessionId`. */
@@ -605,6 +609,8 @@ export function useGuardSessionWorkControl({
 }): GuardSessionWorkControlResult {
 	const routes = useGuardRoutes();
 	const status = useGuardStatus({ poll: false });
+	const observedAccountId = useObservedRadientAuthority().accountId;
+	const effectiveAccountId = accountId || observedAccountId;
 	const hasOrgs = routes && status.data?.mode === "orgs";
 	const canAnswer = status.data?.can_answer === true;
 	const orgs = status.data?.orgs ?? [];
@@ -619,7 +625,10 @@ export function useGuardSessionWorkControl({
 	// Read only for a bound session: a fresh draft has no org yet and asks nothing.
 	const falsePositiveLimits = useGuardWorkFalsePositiveLimitsMode(
 		sessionScope.data?.tenant_id,
-		{ enabled: hasOrgs && !isTemporary && Boolean(sessionScope.data?.bound) },
+		{
+			enabled: hasOrgs && !isTemporary && Boolean(sessionScope.data?.bound),
+			accountId: effectiveAccountId,
+		},
 	);
 
 	const bindMutation = useBindGuardSession();

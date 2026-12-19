@@ -588,6 +588,17 @@ function readWorkFalsePositive(
 export const GUARD_FALSE_POSITIVE_ACTIVE_POLL_MS = 5_000;
 
 /**
+ * Resolve the effective Radient member id for per-account Guard caches: prefer an
+ * explicit prop when supplied, otherwise fall back to the observed Radient account
+ * authority so sibling observers (Settings, Stop sharing, Session bar) share one
+ * query key and stay isolated across member switches.
+ */
+function useEffectiveGuardAccountId(accountId?: string): string {
+	const observed = useObservedRadientAuthority().accountId;
+	return accountId || observed || "";
+}
+
+/**
  * Host state of the purpose for one org (`GET /v1/desktop/guard/work-false-positive`).
  * `null` data = the host answered something this app will not claim anything from.
  * It never carries a usable OFFER: the member-facing offer is always the separate,
@@ -595,15 +606,13 @@ export const GUARD_FALSE_POSITIVE_ACTIVE_POLL_MS = 5_000;
  */
 export function useGuardWorkFalsePositive(
 	tenantId: string | undefined,
-	{
-		enabled = true,
-		accountId = "",
-	}: { enabled?: boolean; accountId?: string } = {},
+	{ enabled = true, accountId }: { enabled?: boolean; accountId?: string } = {},
 ) {
 	const routes = useGuardWorkFalsePositiveRoutes();
+	const effectiveAccountId = useEffectiveGuardAccountId(accountId);
 	const active = routes && enabled && Boolean(tenantId);
 	return useQuery<GuardWorkFalsePositive | null>({
-		queryKey: guardKeys.workChoice(tenantId ?? "", accountId),
+		queryKey: guardKeys.workChoice(tenantId ?? "", effectiveAccountId),
 		enabled: active,
 		queryFn: async () =>
 			tenantId
@@ -638,10 +647,7 @@ export function useGuardWorkFalsePositive(
  */
 export function useGuardWorkFalsePositiveLimitsMode(
 	tenantId: string | undefined,
-	{
-		enabled = true,
-		accountId = "",
-	}: { enabled?: boolean; accountId?: string } = {},
+	{ enabled = true, accountId }: { enabled?: boolean; accountId?: string } = {},
 ): GuardWorkFalsePositiveLimitsMode {
 	const routes = useGuardWorkFalsePositiveRoutes();
 	const state = useGuardWorkFalsePositive(tenantId, { enabled, accountId });
@@ -678,8 +684,9 @@ export function useOfferGuardWorkFalsePositive() {
  * digest are echoed exactly as the fresh offer served them; nothing is hashed or
  * rewritten here. Fired only from the section's explicit confirm button.
  */
-export function useAcceptGuardWorkFalsePositive(accountId: string) {
+export function useAcceptGuardWorkFalsePositive(accountId?: string) {
 	const client = useQueryClient();
+	const effectiveAccountId = useEffectiveGuardAccountId(accountId);
 	return useMutation({
 		retry: false,
 		mutationFn: async ({
@@ -702,7 +709,10 @@ export function useAcceptGuardWorkFalsePositive(accountId: string) {
 			),
 		onSuccess: (updated, { tenantId }) => {
 			if (updated?.state === "active") {
-				client.setQueryData(guardKeys.workChoice(tenantId, accountId), updated);
+				client.setQueryData(
+					guardKeys.workChoice(tenantId, effectiveAccountId),
+					updated,
+				);
 			}
 		},
 		onSettled: (_data, _error, { tenantId }) => {
@@ -714,8 +724,9 @@ export function useAcceptGuardWorkFalsePositive(accountId: string) {
 }
 
 /** Independent withdrawal (`POST .../withdraw`): the safe-direction undo, never gated on a fresh offer. */
-export function useWithdrawGuardWorkFalsePositive(accountId: string) {
+export function useWithdrawGuardWorkFalsePositive(accountId?: string) {
 	const client = useQueryClient();
+	const effectiveAccountId = useEffectiveGuardAccountId(accountId);
 	return useMutation({
 		retry: false,
 		mutationFn: async (
@@ -729,8 +740,17 @@ export function useWithdrawGuardWorkFalsePositive(accountId: string) {
 				}),
 			),
 		onSuccess: (updated, tenantId) => {
-			if (updated) {
-				client.setQueryData(guardKeys.workChoice(tenantId, accountId), updated);
+			// Only explicit off or withdrawal_pending replies may replace the cached
+			// choice: a daemon HTTP 200 `{ state: "unavailable" }` error fallback must
+			// not clobber cached `active`/`granting` and hide Withdraw + the failure alert.
+			if (
+				updated &&
+				(updated.state === "off" || updated.state === "withdrawal_pending")
+			) {
+				client.setQueryData(
+					guardKeys.workChoice(tenantId, effectiveAccountId),
+					updated,
+				);
 			}
 		},
 		onSettled: (_data, _error, tenantId) => {

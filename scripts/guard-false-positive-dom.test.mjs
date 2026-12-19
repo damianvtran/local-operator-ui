@@ -78,10 +78,12 @@ const bundle = await build({
 		contents: `
 			import { createElement } from "react";
 			export { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-			export { desktopEndpoint, desktopRequestSchema } from "./src/shared/desktop-contract";
+			export { desktopEndpoint, desktopRequestDeadlineDetail, desktopRequestDeadlineMs, desktopRequestSchema } from "./src/shared/desktop-contract";
+			export { radientUserKeys } from "./src/renderer/src/shared/hooks/radient-account-authority";
 			export { guardWorkFalsePositive, guardWorkFalsePositiveMaySend, guardWorkFalsePositiveOffer, guardWorkScope } from "./src/shared/guard-work-scope";
-			export { GuardWorkFalsePositiveSection, GuardOrgWorkFalsePositive } from "./src/renderer/src/features/guard/guard-work-false-positive-section";
-			export { GuardWorkSessionsCard } from "./src/renderer/src/features/guard/guard-work-sessions-card";
+			export { GuardFalsePositiveLimitsFor, GuardWorkFalsePositiveSection, GuardOrgWorkFalsePositive } from "./src/renderer/src/features/guard/guard-work-false-positive-section";
+			export { GuardOrgWorkSessions, GuardWorkSessionsCard } from "./src/renderer/src/features/guard/guard-work-sessions-card";
+			export { useGuardSessionWorkControl } from "./src/renderer/src/features/guard/guard-session-work-bar";
 			export { createElement };
 		`,
 		resolveDir: process.cwd(),
@@ -125,14 +127,20 @@ const {
 	QueryClient,
 	QueryClientProvider,
 	desktopEndpoint,
+	desktopRequestDeadlineDetail,
+	desktopRequestDeadlineMs,
 	desktopRequestSchema,
+	radientUserKeys,
 	guardWorkFalsePositive,
 	guardWorkFalsePositiveMaySend,
 	guardWorkFalsePositiveOffer,
 	guardWorkScope,
+	GuardFalsePositiveLimitsFor,
 	GuardWorkFalsePositiveSection,
 	GuardOrgWorkFalsePositive,
+	GuardOrgWorkSessions,
 	GuardWorkSessionsCard,
+	useGuardSessionWorkControl,
 	createElement,
 } = await import(bundlePath.href);
 await unlink(bundlePath);
@@ -891,4 +899,635 @@ test("account changes and wrong-tenant replies cannot expose prior receipts", as
 	await mount({ accountId: "member_two" });
 	await until(() => q('[data-fp-state="unreadable"]'), "mismatched reply");
 	assert.equal(q('[data-testid="guard-fp-receipt"]'), null);
+});
+
+/* ------------------------------------------- Wave 1 regression coverage */
+
+function deferred() {
+	let resolve;
+	let reject;
+	const promise = new Promise((res, rej) => {
+		resolve = res;
+		reject = rej;
+	});
+	return { promise, resolve, reject };
+}
+
+test("M2: network-reaching false-positive mutations use the 90 s write budget; local get stays 20 s read-only", () => {
+	assert.equal(desktopRequestDeadlineMs("guard.workFalsePositive.get"), 20_000);
+	const readDetail = desktopRequestDeadlineDetail(
+		"guard.workFalsePositive.get",
+		20_000,
+	);
+	assert.match(readDetail.message, /20 seconds/);
+	assert.match(readDetail.message, /Nothing was read/);
+
+	for (const op of [
+		"guard.workFalsePositive.offer",
+		"guard.workFalsePositive.accept",
+		"guard.workFalsePositive.withdraw",
+	]) {
+		assert.equal(desktopRequestDeadlineMs(op), 90_000, op);
+		const detail = desktopRequestDeadlineDetail(op, 90_000);
+		assert.match(detail.message, /90 seconds/, op);
+		assert.match(detail.message, /may or may not have reached the server/, op);
+		assert.doesNotMatch(detail.message, /Nothing was read/, op);
+	}
+});
+
+test("M1a: in-flight accept from off renders neutral working state and never flashes unreadable", async () => {
+	let current = fp();
+	let getCount = 0;
+	const acceptGate = deferred();
+	const refetchGate = deferred();
+	script = STATE_ROUTES(
+		() => {
+			getCount += 1;
+			if (getCount === 1) return ok(current);
+			return refetchGate.promise;
+		},
+		{
+			"guard.workFalsePositive.offer": () => ok(freshOffer()),
+			"guard.workFalsePositive.accept": () => acceptGate.promise,
+		},
+	);
+
+	const seenStates = [];
+	const seenText = [];
+	const observer = new dom.window.MutationObserver(() => {
+		const sec = q('[data-testid="guard-fp-section"]');
+		if (sec) {
+			seenStates.push(sec.getAttribute("data-fp-state"));
+			seenText.push(sec.textContent ?? "");
+		}
+	});
+	observer.observe(container, {
+		subtree: true,
+		childList: true,
+		attributes: true,
+		attributeFilter: ["data-fp-state"],
+	});
+
+	await mount();
+	await click(await until(readyBox, "offer ready"));
+	await click(q('[data-testid="guard-fp-confirm"]'));
+
+	await until(() => q('[data-fp-state="accepting"]'), "neutral working state");
+	const duringAccept = q('[data-testid="guard-fp-section"]').textContent;
+	assert.match(duringAccept, /Working…/);
+	assert.doesNotMatch(duringAccept, /Couldn't read this choice/);
+	assert.doesNotMatch(duringAccept, /Agent reports: (On|Off)/);
+	assert.equal(q('[data-testid="guard-fp-retry-read"]'), null);
+
+	// Resolve accept while read.refetch() is still pending: still neutral working state.
+	current = fp({ state: "active", receipt_id: "rcpt_m1" });
+	await act(async () => {
+		acceptGate.resolve(ok(current));
+		await wall(30);
+	});
+	assert.equal(
+		q('[data-testid="guard-fp-section"]').getAttribute("data-fp-state"),
+		"accepting",
+	);
+	assert.equal(q('[data-testid="guard-fp-retry-read"]'), null);
+
+	// Settle refetch -> transitions cleanly to active.
+	await act(async () => {
+		refetchGate.resolve(ok(current));
+	});
+	await until(() => q('[data-fp-state="active"]'), "settled active");
+	observer.disconnect();
+
+	assert.equal(
+		seenStates.includes("unreadable"),
+		false,
+		`never flashes unreadable; saw ${seenStates.join(",")}`,
+	);
+	assert.equal(
+		seenText.some((text) => text.includes("Couldn't read this choice")),
+		false,
+	);
+});
+
+test("M1b: mounting and remounting inside a parent-warmed cache (GuardOrgWorkSessions / policyGen bump) loads cleanly without unreadable flash", async () => {
+	let scopeGen = 1;
+	let getCount = 0;
+	let remountGate = null;
+	const org = {
+		tenant: "ten_acme",
+		org: "Acme Robotics",
+		state: "sharing",
+		scopes: ["decisions"],
+		paused: false,
+	};
+	const makeScope = (gen) => ({
+		tenant_id: "ten_acme",
+		available: true,
+		paused: false,
+		policy_gen: gen,
+		selected_team_ids: ["tm_platform"],
+		teams: [
+			{
+				id: "tm_platform",
+				name: "Platform",
+				source: "org",
+				assigned_tenant_id: "ten_acme",
+				needs_reselect: false,
+			},
+		],
+		local_checker_status: "local_llm",
+	});
+
+	script = {
+		capabilities: caps(WITH_FEATURE),
+		"guard.workScope.get": () => ok(makeScope(scopeGen)),
+		"guard.workFalsePositive.get": () => {
+			getCount += 1;
+			if (remountGate) return remountGate.promise;
+			return ok(fp({ state: "off" }));
+		},
+		"guard.workFalsePositive.offer": () => ok(freshOffer()),
+	};
+
+	const seenStates = [];
+	const observer = new dom.window.MutationObserver(() => {
+		const sec = q('[data-testid="guard-fp-section"]');
+		if (sec) seenStates.push(sec.getAttribute("data-fp-state"));
+	});
+	observer.observe(container, {
+		subtree: true,
+		childList: true,
+		attributes: true,
+		attributeFilter: ["data-fp-state"],
+	});
+
+	// Pre-warm the query cache as a parent/sibling observer does.
+	client.setQueryData(
+		["desktop", "guard", "work-false-positive", "ten_acme", "member_warm"],
+		fp({ state: "off" }),
+	);
+	remountGate = deferred();
+	await render(
+		createElement(GuardOrgWorkSessions, {
+			org,
+			accountId: "member_warm",
+		}),
+	);
+	await until(
+		() => q('[data-testid="guard-work-sessions-card"]'),
+		"sessions card mounted",
+	);
+	// While MemberChoice's mount refetch is in flight against the warmed cache,
+	// it stays in loading (null), NEVER unreadable.
+	await act(async () => {
+		await wall(30);
+	});
+	assert.equal(q('[data-fp-state="unreadable"]'), null);
+	assert.equal(q('[data-testid="guard-fp-section"]'), null);
+
+	await act(async () => {
+		remountGate.resolve(ok(fp({ state: "off" })));
+	});
+	await until(() => q('[data-fp-state="off"]'), "initial settled off");
+
+	// Now bump policy_gen so MemberChoice remounts while parent keeps the cache warm.
+	remountGate = deferred();
+	scopeGen = 2;
+	await act(async () => {
+		await client.invalidateQueries({
+			queryKey: ["desktop", "guard", "work-scope"],
+		});
+		await wall(30);
+	});
+	assert.equal(q('[data-fp-state="unreadable"]'), null);
+	assert.equal(q('[data-testid="guard-fp-section"]'), null);
+
+	await act(async () => {
+		remountGate.resolve(ok(fp({ state: "off" })));
+	});
+	await until(() => q('[data-fp-state="off"]'), "remount settled off");
+	observer.disconnect();
+
+	assert.ok(getCount >= 2);
+	assert.equal(
+		seenStates.includes("unreadable"),
+		false,
+		`never flashes unreadable; saw ${seenStates.join(",")}`,
+	);
+});
+
+test("M3: off -> granting keeps focus on status alert; Retry surfaces loading, failed, unresolved and unavailable feedback", async () => {
+	let state = "off";
+	let offerHandler = () => ok({ ...freshOffer(), state });
+	script = STATE_ROUTES(() => ok(fp({ state })), {
+		"guard.workFalsePositive.offer": () => offerHandler(),
+		"guard.workFalsePositive.accept": () => {
+			state = "granting";
+			return ok(fp({ state }));
+		},
+	});
+	await mount();
+	await click(await until(readyBox, "initial offer"));
+	await click(q('[data-testid="guard-fp-confirm"]'));
+
+	const grantingAlert = await until(
+		() => q('[data-testid="guard-fp-granting"]'),
+		"granting alert",
+	);
+	assert.equal(grantingAlert.getAttribute("tabindex"), "-1");
+	assert.equal(
+		document.activeElement,
+		grantingAlert,
+		"focus must land on granting status alert instead of dropping to <body>",
+	);
+
+	// 1. Retry loading feedback (deferred offer) -> button shows Working… + aria-live loading status.
+	const loadingGate = deferred();
+	offerHandler = () => loadingGate.promise;
+	await click(q('[data-testid="guard-fp-retry-offer"]'));
+	const loadingEl = await until(
+		() => q('[data-testid="guard-fp-offer-loading"]'),
+		"retry loading indicator",
+	);
+	assert.equal(loadingEl.getAttribute("aria-live"), "polite");
+	assert.equal(q('[data-testid="guard-fp-retry-offer"]').disabled, true);
+	assert.match(
+		q('[data-testid="guard-fp-retry-offer"]').textContent,
+		/Working…/,
+	);
+
+	// 2. Retry failure (HTTP 500) -> visible alert feedback with role="alert".
+	await act(async () => {
+		loadingGate.resolve({ status: 500, body: { detail: "boom" } });
+	});
+	const failedEl = await until(
+		() => q('[data-testid="guard-fp-offer-failed"]'),
+		"retry failed alert",
+	);
+	assert.equal(failedEl.getAttribute("role"), "alert");
+	assert.match(failedEl.textContent, /Couldn't load this choice/);
+
+	// 3. Retry returns still-unresolved granting without usable offer triple -> visible alert feedback.
+	offerHandler = () => ok(fp({ state: "granting" }));
+	await click(q('[data-testid="guard-fp-retry-offer"]'));
+	const unresolvedFailed = await until(
+		() => q('[data-testid="guard-fp-offer-failed"]'),
+		"unresolved retry alert",
+	);
+	assert.equal(unresolvedFailed.getAttribute("role"), "alert");
+
+	// 4. Retry returns unavailable -> visible polite live feedback.
+	offerHandler = () => ok(fp({ state: "unavailable" }));
+	await click(q('[data-testid="guard-fp-retry-offer"]'));
+	const unavailEl = await until(
+		() => q('[data-testid="guard-fp-offer-unavailable"]'),
+		"retry unavailable feedback",
+	);
+	assert.equal(unavailEl.getAttribute("aria-live"), "polite");
+	assert.match(unavailEl.textContent, /Not available/);
+});
+
+test("M4a: withdraw returning HTTP 200 unavailable fallback preserves active/granting state, Withdraw button and failure alert", async () => {
+	for (const initialState of ["active", "granting"]) {
+		sent = [];
+		client.clear();
+		script = STATE_ROUTES(
+			() =>
+				ok(
+					fp({
+						state: initialState,
+						receipt_id: initialState === "active" ? "rcpt_keep" : null,
+					}),
+				),
+			{
+				"guard.workFalsePositive.withdraw": () =>
+					ok(fp({ state: "unavailable" })),
+			},
+		);
+		await mount({ accountId: `member_${initialState}` });
+		const btn = await until(
+			() => q('[data-testid="guard-fp-withdraw"]'),
+			`withdraw button in ${initialState}`,
+		);
+		await click(btn);
+		const failed = await until(
+			() => q('[data-testid="guard-fp-withdraw-failed"]'),
+			`withdraw failed alert in ${initialState}`,
+		);
+		assert.equal(failed.getAttribute("role"), "alert");
+		assert.equal(
+			q('[data-testid="guard-fp-section"]').getAttribute("data-fp-state"),
+			initialState,
+			`must not clobber ${initialState} with unavailable`,
+		);
+		assert.ok(
+			q('[data-testid="guard-fp-withdraw"]'),
+			"Withdraw button must remain visible for retry",
+		);
+		await act(async () => {
+			root.unmount();
+		});
+		root = createRoot(container);
+	}
+});
+
+test("M4b: sibling readers share one cache key (1 GET, not 2) and isolate across member switches via observed authority", async () => {
+	const currentByAccount = {
+		member_one: fp({ state: "active", receipt_id: "rcpt_one" }),
+		member_two: fp({ state: "off" }),
+	};
+	let activeMember = "member_one";
+	client.setQueryData(radientUserKeys.user(), {
+		account: { id: "member_one", tenant_id: "ten_acme" },
+	});
+	script = {
+		capabilities: caps(WITH_FEATURE),
+		"guard.status": () =>
+			ok({
+				mode: "orgs",
+				can_answer: true,
+				orgs: [
+					{
+						tenant: "ten_acme",
+						org: "Acme Robotics",
+						role: "member",
+						state: "sharing",
+						scopes_shared: ["decisions"],
+						can_revoke: true,
+						can_share_again: false,
+					},
+				],
+			}),
+		"guard.sessions.get": () =>
+			ok({
+				session_id: "a1b2c3d4e5f6",
+				bound: true,
+				tenant_id: "ten_acme",
+				org_name: "Acme Robotics",
+				team_id: "tm_platform",
+				team_name: "Platform",
+				private: false,
+				temporary: false,
+				sealed: false,
+				share_state: "eligible",
+			}),
+		"guard.workFalsePositive.get": () => ok(currentByAccount[activeMember]),
+		"guard.workFalsePositive.offer": () => ok(freshOffer()),
+	};
+
+	const SessionProbe = () => {
+		const ctrl = useGuardSessionWorkControl({
+			sessionId: "a1b2c3d4e5f6",
+			isFreshSession: false,
+			isTemporary: false,
+			onContinueInNewSession: () => {},
+		});
+		return createElement("div", null, ctrl.bar);
+	};
+
+	await render(
+		createElement(
+			"div",
+			null,
+			createElement(GuardOrgWorkFalsePositive, {
+				tenantId: "ten_acme",
+				orgName: "Acme Robotics",
+				accountId: "member_one",
+			}),
+			// Omit explicit accountId on GuardFalsePositiveLimitsFor to prove it
+			// defaults to observed Radient authority and shares the same cache key.
+			createElement(GuardFalsePositiveLimitsFor, {
+				tenantId: "ten_acme",
+				testId: "revoke-limits-probe",
+			}),
+			createElement(SessionProbe),
+		),
+	);
+
+	await until(() => q('[data-fp-state="active"]'), "member_one active");
+	await until(
+		() =>
+			q('[data-testid="revoke-limits-probe"]')?.getAttribute(
+				"data-fp-limits",
+			) === "active",
+		"revoke limits active",
+	);
+	await until(
+		() =>
+			q('[data-testid="guard-session-fp-limits"]')?.getAttribute(
+				"data-fp-limits",
+			) === "active",
+		"session bar limits active",
+	);
+	const getsForMemberOne = ops().filter(
+		(op) => op === "guard.workFalsePositive.get",
+	).length;
+	assert.equal(
+		getsForMemberOne,
+		1,
+		`expected 1 deduplicated GET across shared observers, got ${getsForMemberOne}`,
+	);
+
+	// Switch Radient account authority to member_two (whose choice is off).
+	activeMember = "member_two";
+	await act(async () => {
+		client.setQueryData(radientUserKeys.user(), {
+			account: { id: "member_two", tenant_id: "ten_acme" },
+		});
+	});
+	await until(
+		() =>
+			q('[data-testid="revoke-limits-probe"]')?.getAttribute(
+				"data-fp-limits",
+			) === "conditional",
+		"member_two revoke limits isolated to conditional",
+	);
+	await until(
+		() =>
+			q('[data-testid="guard-session-fp-limits"]')?.getAttribute(
+				"data-fp-limits",
+			) === "conditional",
+		"member_two session bar limits isolated to conditional",
+	);
+});
+
+test("D1: active and withdrawal_pending status columns use min-w-48 so long localized buttons wrap cleanly", async () => {
+	for (const st of ["active", "withdrawal_pending"]) {
+		await render(
+			createElement(GuardWorkFalsePositiveSection, {
+				orgName: "Acme Robotics",
+				falsePositive: guardWorkFalsePositive(fp({ state: st })),
+				onAccept: () => {},
+				onWithdraw: () => {},
+				onRetryOffer: () => {},
+				onRetryRead: () => {},
+			}),
+		);
+		const statusCol = q('[data-testid="guard-fp-status"]').parentElement;
+		assert.ok(
+			statusCol.className.includes("min-w-48"),
+			`${st} status column must include min-w-48, got "${statusCol.className}"`,
+		);
+		assert.equal(
+			statusCol.className.includes("min-w-0"),
+			false,
+			`${st} status column must not collapse with min-w-0`,
+		);
+	}
+});
+
+test("m1: synchronous double-click on Withdraw sends at most 1 POST and re-arms after settlement", async () => {
+	let withdrawPosts = 0;
+	let gate = deferred();
+	let current = fp({ state: "active", receipt_id: "rcpt_1" });
+	script = STATE_ROUTES(() => ok(current), {
+		"guard.workFalsePositive.withdraw": () => {
+			withdrawPosts += 1;
+			return gate.promise;
+		},
+	});
+	await mount();
+	const btn = await until(
+		() => q('[data-testid="guard-fp-withdraw"]'),
+		"withdraw button",
+	);
+	await act(async () => {
+		btn.click();
+		btn.click();
+	});
+	assert.equal(withdrawPosts, 1, "synchronous double-click must send 1 POST");
+
+	// Settle into withdrawal_pending so Withdraw remains available, then verify re-arm.
+	current = fp({ state: "withdrawal_pending", receipt_id: "rcpt_1" });
+	await act(async () => {
+		gate.resolve(ok(current));
+	});
+	await until(
+		() => q('[data-fp-state="withdrawal_pending"]'),
+		"withdrawal_pending",
+	);
+	gate = deferred();
+	await act(async () => {
+		q('[data-testid="guard-fp-withdraw"]').click();
+	});
+	assert.equal(withdrawPosts, 2, "latch must re-arm after previous settle");
+	current = fp({ state: "off" });
+	await act(async () => {
+		gate.resolve(ok(current));
+	});
+	await until(() => q('[data-fp-state="off"]'), "settled off");
+});
+
+test("m2: stale acceptFailed clears on confirmed active and on withdraw; stale withdrawFailed clears on accept", async () => {
+	// Part A: accept fails once, then Retry reconciles to active, then Withdraw to off -> no stale acceptFailed.
+	let state = "off";
+	let failAccept = true;
+	let offerMode = "normal";
+	script = STATE_ROUTES(() => ok(fp({ state })), {
+		"guard.workFalsePositive.offer": () => {
+			if (offerMode === "reconcile_active") {
+				state = "active";
+				return ok(fp({ state: "active", receipt_id: "rcpt_reconciled" }));
+			}
+			return ok({ ...freshOffer(), state });
+		},
+		"guard.workFalsePositive.accept": () => {
+			if (failAccept) {
+				state = "granting";
+				return ok(fp({ state: "granting" }));
+			}
+			state = "active";
+			return ok(fp({ state: "active", receipt_id: "rcpt_ok" }));
+		},
+		"guard.workFalsePositive.withdraw": () => {
+			state = "off";
+			return ok(fp({ state: "off" }));
+		},
+	});
+
+	await mount({ accountId: "member_m2a" });
+	await click(await until(readyBox, "first offer"));
+	await click(q('[data-testid="guard-fp-confirm"]'));
+	await until(() => q('[data-testid="guard-fp-granting"]'), "granting state");
+
+	// Reconcile to active via Retry -> clears stale acceptFailed.
+	offerMode = "reconcile_active";
+	await click(q('[data-testid="guard-fp-retry-offer"]'));
+	await until(() => q('[data-fp-state="active"]'), "reconciled active");
+
+	// Withdraw back to off -> must NOT resurface stale acceptFailed alert.
+	offerMode = "normal";
+	await click(q('[data-testid="guard-fp-withdraw"]'));
+	await until(() => q('[data-fp-state="off"]'), "back to off");
+	assert.equal(q('[data-testid="guard-fp-accept-failed"]'), null);
+
+	// Part B: withdraw fails in granting -> recover fresh offer and accept -> clears stale withdrawFailed.
+	await act(async () => {
+		root.unmount();
+	});
+	root = createRoot(container);
+	client.clear();
+	state = "granting";
+	failAccept = false;
+	let failWithdraw = true;
+	script = STATE_ROUTES(() => ok(fp({ state })), {
+		"guard.workFalsePositive.offer": () => ok({ ...freshOffer(), state }),
+		"guard.workFalsePositive.accept": () => {
+			state = "active";
+			return ok(fp({ state: "active", receipt_id: "rcpt_clean" }));
+		},
+		"guard.workFalsePositive.withdraw": () => {
+			if (failWithdraw) return { status: 500, body: { detail: "fail" } };
+			state = "off";
+			return ok(fp({ state: "off" }));
+		},
+	});
+	await mount({ accountId: "member_m2b" });
+	await until(() => q('[data-testid="guard-fp-granting"]'), "initial granting");
+	await click(q('[data-testid="guard-fp-withdraw"]'));
+	await until(
+		() => q('[data-testid="guard-fp-withdraw-failed"]'),
+		"withdraw failed alert",
+	);
+	await click(q('[data-testid="guard-fp-retry-offer"]'));
+	await click(await until(readyBox, "recovery offer box"));
+	await click(q('[data-testid="guard-fp-confirm"]'));
+	await until(() => q('[data-fp-state="active"]'), "accepted active");
+	assert.equal(
+		q('[data-testid="guard-fp-withdraw-failed"]'),
+		null,
+		"handleAccept must clear stale withdrawFailed",
+	);
+
+	// Part C: accept fails in off -> explicit Withdraw from granting clears stale acceptFailed.
+	await act(async () => {
+		root.unmount();
+	});
+	root = createRoot(container);
+	client.clear();
+	state = "off";
+	failAccept = true;
+	failWithdraw = false;
+	script = STATE_ROUTES(() => ok(fp({ state })), {
+		"guard.workFalsePositive.offer": () => ok({ ...freshOffer(), state }),
+		"guard.workFalsePositive.accept": () => {
+			state = "granting";
+			return ok(fp({ state: "granting" }));
+		},
+		"guard.workFalsePositive.withdraw": () => {
+			state = "off";
+			return ok(fp({ state: "off" }));
+		},
+	});
+	await mount({ accountId: "member_m2c" });
+	await click(await until(readyBox, "part c offer"));
+	await click(q('[data-testid="guard-fp-confirm"]'));
+	await until(() => q('[data-testid="guard-fp-granting"]'), "part c granting");
+	await click(q('[data-testid="guard-fp-withdraw"]'));
+	await until(() => q('[data-fp-state="off"]'), "part c withdrawn off");
+	assert.equal(
+		q('[data-testid="guard-fp-accept-failed"]'),
+		null,
+		"handleWithdraw must clear stale acceptFailed",
+	);
 });

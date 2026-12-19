@@ -33,6 +33,7 @@
  */
 
 import { Alert, Button, Checkbox, Label } from "@shared/components/ui";
+import { useObservedRadientAuthority } from "@shared/hooks/radient-account-authority";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
@@ -216,10 +217,14 @@ export const GuardWorkFalsePositiveSection: FC<
 		offer && canAnswer && !falsePositive?.paused && !accepting && !withdrawing,
 	);
 	const acceptLatch = useRef(false);
-	const statusRef = useRef<HTMLParagraphElement | null>(null);
+	const statusRef = useRef<HTMLElement | null>(null);
+	const setStatusEl = useCallback((el: HTMLElement | null) => {
+		statusRef.current = el;
+	}, []);
 	const interactedRef = useRef(false);
 
 	const state = falsePositive?.state ?? null;
+	const hasOffer = offer !== null;
 
 	// A consumed offer (accepted, or replaced after a failure) re-arms the latch.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: re-arm exactly when the offer or in-flight flag changes.
@@ -227,14 +232,21 @@ export const GuardWorkFalsePositiveSection: FC<
 		if (!accepting) acceptLatch.current = false;
 	}, [accepting, offer]);
 
-	// The pressed button unmounts as the state changes; hand focus to the status line
-	// instead of letting it fall to <body>.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: `state` is the trigger (the unmounting button changes with it), not a value the body reads.
+	// The pressed button unmounts as the state changes; hand focus to the status/alert
+	// element instead of letting it fall to <body>. While `accepting` is in flight,
+	// focus the neutral working line immediately and keep the interaction armed so
+	// focus moves again to the settled state once the fresh read lands.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `state` and `hasOffer` are triggers (the unmounting button changes with them), not values the body reads.
 	useEffect(() => {
-		if (!interactedRef.current || accepting || withdrawing) return;
+		if (!interactedRef.current || withdrawing || offerPhase === "loading")
+			return;
+		if (accepting) {
+			statusRef.current?.focus();
+			return;
+		}
 		interactedRef.current = false;
 		statusRef.current?.focus();
-	}, [state, accepting, withdrawing]);
+	}, [state, hasOffer, accepting, withdrawing, offerPhase]);
 
 	const handleAccept = useCallback(() => {
 		if (!checked || !canTick) return;
@@ -251,21 +263,14 @@ export const GuardWorkFalsePositiveSection: FC<
 		onWithdraw();
 	};
 
+	const handleRetryOffer = () => {
+		if (offerPhase === "loading") return;
+		interactedRef.current = true;
+		onRetryOffer();
+	};
+
 	if (loading) return null;
 
-	const withdrawButton = (
-		<Button
-			variant="secondary"
-			size="sm"
-			disabled={withdrawing || accepting}
-			data-testid="guard-fp-withdraw"
-			onClick={handleWithdraw}
-		>
-			{withdrawing
-				? t("ui.guard.screen_working")
-				: t("ui.guard.fp_withdraw_button")}
-		</Button>
-	);
 	const liveRegion = (
 		<output
 			aria-live="polite"
@@ -285,7 +290,8 @@ export const GuardWorkFalsePositiveSection: FC<
 		>
 			{liveRegion}
 			{children}
-			{(state === "active" ||
+			{!accepting &&
+			(state === "active" ||
 				state === "withdrawal_pending" ||
 				state === "granting") &&
 			withdrawFailed ? (
@@ -302,7 +308,7 @@ export const GuardWorkFalsePositiveSection: FC<
 
 	const statusLine = (text: string, tone: "muted" | "ink" = "ink") => (
 		<p
-			ref={statusRef}
+			ref={setStatusEl}
 			tabIndex={-1}
 			className={cn(
 				"text-body-sm outline-none",
@@ -370,6 +376,40 @@ export const GuardWorkFalsePositiveSection: FC<
 		falsePositive?.receipt_id || falsePositive?.delivery,
 	);
 
+	/* ---------------- Accepting: neutral working state until fresh read settles ---------------- */
+	if (accepting) {
+		return frame(
+			<>
+				{heading}
+				<output
+					ref={setStatusEl}
+					aria-live="polite"
+					tabIndex={-1}
+					className="block text-body-sm text-ink-muted outline-none"
+					data-testid="guard-fp-status"
+				>
+					{t("ui.guard.screen_working")}
+				</output>
+				{receiptBlock}
+			</>,
+			"accepting",
+		);
+	}
+
+	const withdrawButton = (
+		<Button
+			variant="secondary"
+			size="sm"
+			disabled={withdrawing}
+			data-testid="guard-fp-withdraw"
+			onClick={handleWithdraw}
+		>
+			{withdrawing
+				? t("ui.guard.screen_working")
+				: t("ui.guard.fp_withdraw_button")}
+		</Button>
+	);
+
 	/* ---------------- Unreadable: claim nothing, offer a re-read ---------------- */
 	if (falsePositive === null) {
 		return frame(
@@ -412,7 +452,7 @@ export const GuardWorkFalsePositiveSection: FC<
 					</Label>
 					<p
 						id={`${bodyId}-status`}
-						ref={statusRef}
+						ref={setStatusEl}
 						tabIndex={-1}
 						className="text-ink-muted text-meta outline-none"
 						data-testid="guard-fp-status"
@@ -435,7 +475,7 @@ export const GuardWorkFalsePositiveSection: FC<
 			<>
 				{heading}
 				<div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
-					<div className="flex min-w-0 flex-1 flex-col gap-0.5 break-words">
+					<div className="flex min-w-48 flex-1 flex-col gap-0.5 break-words">
 						{statusLine(
 							pending
 								? t("ui.guard.fp_state_pending")
@@ -470,9 +510,48 @@ export const GuardWorkFalsePositiveSection: FC<
 		return frame(
 			<>
 				{heading}
-				<Alert variant="warning" role="alert" data-testid="guard-fp-granting">
+				<Alert
+					ref={setStatusEl}
+					tabIndex={-1}
+					variant="warning"
+					role="alert"
+					className="outline-none"
+					data-testid="guard-fp-granting"
+				>
 					{t("ui.guard.fp_accept_failed")}
 				</Alert>
+				{falsePositive.paused ? (
+					<p className="text-ink-muted text-meta" data-testid="guard-fp-paused">
+						{t("ui.guard.fp_paused_note")}
+					</p>
+				) : null}
+				{offerPhase === "loading" ? (
+					<output
+						aria-live="polite"
+						className="block text-ink-dim text-meta"
+						data-testid="guard-fp-offer-loading"
+					>
+						{t("ui.guard.fp_offer_loading")}
+					</output>
+				) : null}
+				{offerPhase === "unavailable" ? (
+					<output
+						aria-live="polite"
+						className="block text-ink-muted text-meta"
+						data-testid="guard-fp-offer-unavailable"
+					>
+						{t("ui.guard.fp_state_unavailable")}
+					</output>
+				) : null}
+				{offerPhase === "failed" ? (
+					<Alert
+						variant="warning"
+						role="alert"
+						data-testid="guard-fp-offer-failed"
+					>
+						{t("ui.guard.fp_offer_failed")}
+					</Alert>
+				) : null}
 				{receiptBlock}
 				<GuardFalsePositiveLimits mode="conditional" />
 				<div className="flex flex-wrap items-center gap-2">
@@ -484,13 +563,14 @@ export const GuardWorkFalsePositiveSection: FC<
 							offerPhase === "loading" ||
 							!canAnswer ||
 							falsePositive.paused ||
-							accepting ||
 							withdrawing
 						}
 						data-testid="guard-fp-retry-offer"
-						onClick={onRetryOffer}
+						onClick={handleRetryOffer}
 					>
-						{t("ui.guard.work_button_retry")}
+						{offerPhase === "loading"
+							? t("ui.guard.screen_working")
+							: t("ui.guard.work_button_retry")}
 					</Button>
 					{withdrawButton}
 				</div>
@@ -528,7 +608,7 @@ export const GuardWorkFalsePositiveSection: FC<
 						{t("ui.guard.fp_title")}
 					</Label>
 					<p
-						ref={statusRef}
+						ref={setStatusEl}
 						tabIndex={-1}
 						className="text-ink-muted text-meta outline-none"
 						role={grantingWithOffer ? "alert" : undefined}
@@ -560,6 +640,7 @@ export const GuardWorkFalsePositiveSection: FC<
 
 			{offerPhase === "loading" ? (
 				<output
+					aria-live="polite"
 					className="block text-ink-dim text-meta"
 					data-testid="guard-fp-offer-loading"
 				>
@@ -572,19 +653,20 @@ export const GuardWorkFalsePositiveSection: FC<
 				</p>
 			) : null}
 			{offerPhase === "unavailable" ? (
-				<p
-					className="text-ink-muted text-meta"
+				<output
+					aria-live="polite"
+					className="block text-ink-muted text-meta"
 					data-testid="guard-fp-offer-unavailable"
 				>
 					{t("ui.guard.fp_state_unavailable")}
-				</p>
+				</output>
 			) : null}
 			{offerPhase === "failed" ? (
 				<div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
 					<Alert
 						variant="warning"
 						role="alert"
-						className="min-w-0 flex-1"
+						className="min-w-48 flex-1"
 						data-testid="guard-fp-offer-failed"
 					>
 						{t("ui.guard.fp_offer_failed")}
@@ -593,7 +675,7 @@ export const GuardWorkFalsePositiveSection: FC<
 						variant="secondary"
 						size="sm"
 						data-testid="guard-fp-retry-offer"
-						onClick={onRetryOffer}
+						onClick={handleRetryOffer}
 					>
 						{t("ui.guard.work_button_retry")}
 					</Button>
@@ -647,9 +729,7 @@ export const GuardWorkFalsePositiveSection: FC<
 					data-testid="guard-fp-confirm"
 					onClick={handleAccept}
 				>
-					{accepting
-						? t("ui.guard.screen_working")
-						: t("ui.guard.fp_confirm_button")}
+					{t("ui.guard.fp_confirm_button")}
 				</Button>
 				{grantingWithOffer ? withdrawButton : null}
 			</div>
@@ -676,14 +756,24 @@ type ChoiceProps = {
 	canAnswer?: boolean;
 };
 
-// Unmount the local gesture (including any pending offer) on identity or
-// selection changes, even when the next member belongs to the same org.
-export const GuardOrgWorkFalsePositive: FC<ChoiceProps> = (props) => (
-	<MemberChoice
-		key={JSON.stringify([props.accountId, props.tenantId, props.policyGen])}
-		{...props}
-	/>
-);
+// Unmount the local gesture (including any pending offer) on identity,
+// capability, or selection changes, even when the next member belongs to the
+// same org. Gating `routes` here also guarantees `MemberChoice` mounts fresh
+// once capabilities settle so `refetchOnMount: "always"` fires even against a
+// parent-warmed cache.
+export const GuardOrgWorkFalsePositive: FC<ChoiceProps> = (props) => {
+	const routes = useGuardWorkFalsePositiveRoutes();
+	const observedAccountId = useObservedRadientAuthority().accountId;
+	const accountId = props.accountId || observedAccountId || "";
+	if (!routes) return null;
+	return (
+		<MemberChoice
+			key={JSON.stringify([accountId, props.tenantId, props.policyGen])}
+			{...props}
+			accountId={accountId}
+		/>
+	);
+};
 
 const MemberChoice: FC<ChoiceProps> = ({
 	tenantId,
@@ -693,9 +783,8 @@ const MemberChoice: FC<ChoiceProps> = ({
 	workPaused = false,
 }) => {
 	const client = useQueryClient();
-	const routes = useGuardWorkFalsePositiveRoutes();
 	const read = useGuardWorkFalsePositive(tenantId, {
-		enabled: routes,
+		enabled: true,
 		accountId,
 	});
 	const offerMutation = useOfferGuardWorkFalsePositive();
@@ -713,12 +802,12 @@ const MemberChoice: FC<ChoiceProps> = ({
 	const [awaitingFresh, setAwaitingFresh] = useState(false);
 	const offerSeq = useRef(0);
 	const acceptingRef = useRef(false);
+	const withdrawingRef = useRef(false);
 	const usedOffers = useRef(new Set<string>());
 	const current =
 		read.isError || !read.isFetchedAfterMount ? null : (read.data ?? null);
 	const state = current?.state;
 	const mayOffer =
-		routes &&
 		canAnswer &&
 		!workPaused &&
 		!current?.paused &&
@@ -726,6 +815,13 @@ const MemberChoice: FC<ChoiceProps> = ({
 		!withdrawMutation.isPending &&
 		(state === "off" || state === "granting");
 	const visibleOffer = mayOffer && offer?.state === state ? offer : null;
+
+	// Clear stale opposite-direction failure banners once the host confirms the
+	// reconciled state (e.g., via refetch, Recovery retry, or background poll).
+	useEffect(() => {
+		if (state === "active") setAcceptFailed(false);
+		if (state === "off") setWithdrawFailed(false);
+	}, [state]);
 
 	// Only an explicit Retry may reconcile an unresolved grant. A local GET is
 	// authoritative for the existing choice; /offer can still be unavailable
@@ -751,6 +847,10 @@ const MemberChoice: FC<ChoiceProps> = ({
 					disclosure_digest: null,
 					disclosure: null,
 				});
+				if (reply.state === "active") {
+					setAcceptFailed(false);
+					setAnnouncement(t("ui.guard.fp_accepted_announced"));
+				}
 				setOfferPhase("idle");
 				return;
 			}
@@ -784,6 +884,7 @@ const MemberChoice: FC<ChoiceProps> = ({
 		setOffer(null);
 		setAwaitingFresh(true);
 		setAcceptFailed(false);
+		setWithdrawFailed(false);
 		setAnnouncement("");
 		try {
 			const reply = await acceptMutation.mutateAsync({
@@ -795,10 +896,11 @@ const MemberChoice: FC<ChoiceProps> = ({
 		} catch {
 			setAcceptFailed(true);
 		} finally {
-			// A lost response is not a refusal. Do not offer again on the
-			// previous off state; a failed read renders the unreadable row.
+			// A lost response is not a refusal. Stay in the neutral working state
+			// until the fresh GET settles; a failed read renders the unreadable row.
 			const fresh = await read.refetch();
 			if (!fresh.isError && fresh.data?.state === "active") {
+				setAcceptFailed(false);
 				setAnnouncement(t("ui.guard.fp_accepted_announced"));
 			}
 			setAwaitingFresh(false);
@@ -807,8 +909,11 @@ const MemberChoice: FC<ChoiceProps> = ({
 	};
 
 	const handleWithdraw = () => {
+		if (withdrawingRef.current) return;
+		withdrawingRef.current = true;
 		offerSeq.current += 1;
 		setOffer(null);
+		setAcceptFailed(false);
 		setWithdrawFailed(false);
 		setAnnouncement("");
 		void withdrawMutation
@@ -825,18 +930,22 @@ const MemberChoice: FC<ChoiceProps> = ({
 			.catch(() => {
 				setWithdrawFailed(true);
 				void read.refetch();
+			})
+			.finally(() => {
+				withdrawingRef.current = false;
 			});
 	};
-
-	if (!routes) return null;
 
 	return (
 		<GuardWorkFalsePositiveSection
 			orgName={orgName}
-			falsePositive={awaitingFresh && state === "off" ? null : current}
-			loading={read.isPending && read.fetchStatus !== "idle"}
+			falsePositive={current}
+			loading={
+				read.fetchStatus !== "idle" &&
+				(read.isPending || !read.isFetchedAfterMount)
+			}
 			offer={visibleOffer}
-			offerPhase={awaitingFresh ? "loading" : offerPhase}
+			offerPhase={offerPhase}
 			canAnswer={mayOffer}
 			accepting={awaitingFresh || acceptMutation.isPending}
 			acceptFailed={acceptFailed}
@@ -858,10 +967,11 @@ const MemberChoice: FC<ChoiceProps> = ({
  */
 export const GuardFalsePositiveLimitsFor: FC<{
 	tenantId: string;
+	accountId?: string;
 	testId?: string;
 	className?: string;
-}> = ({ tenantId, testId, className }) => {
-	const mode = useGuardWorkFalsePositiveLimitsMode(tenantId);
+}> = ({ tenantId, accountId, testId, className }) => {
+	const mode = useGuardWorkFalsePositiveLimitsMode(tenantId, { accountId });
 	return (
 		<GuardFalsePositiveLimits
 			mode={mode}

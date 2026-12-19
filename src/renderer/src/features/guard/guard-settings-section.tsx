@@ -106,6 +106,7 @@ export const GuardSettingsSection: FC = () => {
 			renderRevokeNote={(org) => (
 				<GuardFalsePositiveLimitsFor
 					tenantId={org.tenant}
+					accountId={accountId}
 					testId="guard-revoke-fp-limits"
 					className="text-body-sm text-ink-muted"
 				/>
