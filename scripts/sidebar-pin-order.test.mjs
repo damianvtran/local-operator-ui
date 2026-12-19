@@ -930,6 +930,25 @@ test("the grip is a drag handle: pointer-only, hover-revealed, and one write per
  * or a live reading failed on the round-1 head - so the fix is pinned where it is
  * written, and the frames and the driver's walk are what show it working.
  */
+/*
+ * A folded Pinned section draws its rows flat, outside any tag group, so a hold on one
+ * cannot start a gesture today and no rendered case can reach the arm callback's gate.
+ * The gate is what keeps it so if that drawing ever changes (a slot counted over the one
+ * drawn row would move it to the top of every pin the reader cannot see), so it is pinned
+ * here, with the offered-move predicate that already carries the same term.
+ */
+test("a hold never arms a pin drag while Pinned is folded", () => {
+	const source = SOURCE(SIDEBAR);
+	assert.match(
+		source,
+		/if \(\s*groupBy === "section" &&\s*!pinsFolded &&\s*pinnedDrawnIds\.includes\(id\)\s*\) \{\s*pinDragRef\.current = \{/,
+	);
+	assert.match(
+		source,
+		/!nested &&\s*!pinsFolded &&\s*pinnedIndex\.has\(sessionId\)/,
+	);
+});
+
 test("round 1's fixes are where they are written", () => {
 	const source = SOURCE(SIDEBAR);
 

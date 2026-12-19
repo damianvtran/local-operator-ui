@@ -513,7 +513,7 @@ const normalise = (html) =>
 async function renderToday(
 	rows,
 	{ groupBy, orderBy },
-	{ appearance, withDom, selected } = {},
+	{ appearance, withDom, selected, view } = {},
 ) {
 	globalThis.__tags = TAGS;
 	globalThis.__rows = rows;
@@ -530,6 +530,7 @@ async function renderToday(
 			groupBy,
 			orderBy,
 			pins: PINS_ORDER,
+			...view,
 		},
 	});
 	lib.useCanonicalSessionsStore.setState({
@@ -865,6 +866,9 @@ const FLAT = MODES.find((m) => m.groupBy === "flat");
 const TAG = MODES.find((m) => m.groupBy === "tag");
 
 /** What these cases read out of one mounted sidebar. */
+const WHITESPACE = /\s+/;
+// Any radius utility but `rounded-none`: the tag mark must be a sharp square.
+const ANY_RADIUS = /(^|\s)rounded(-|\s|$)(?!none)/;
 async function look(appearance, mode = SECTION) {
 	let seen;
 	const html = await renderToday(agentRows(), mode, {
@@ -992,10 +996,12 @@ test("row dots 'unread + tag': one aria-hidden dot per tagged row in the primary
 			Object.values(SLOT).some((slot) => d.colour === `var(--lo-tag-${slot})`),
 			d.colour,
 		);
-	// A rounded SQUARE, so a read chat with a tag never looks unread: the unread
-	// dot is the round one, whatever the two colours are.
+	// A sharp SQUARE, so a read chat with a tag never looks unread: the unread
+	// dot is the round one, whatever the two colours are. Any radius at all (the
+	// 2px it once had was 32/36 pixels identical to the dot) fails.
 	for (const d of on.tagDots) {
-		assert.ok(d.shape.includes("rounded-[2px]"), d.shape);
+		assert.ok(d.shape.split(WHITESPACE).includes("rounded-none"), d.shape);
+		assert.ok(!ANY_RADIUS.test(d.shape), d.shape);
 		assert.ok(!d.shape.includes("rounded-full"), d.shape);
 	}
 	assert.equal(
@@ -1088,12 +1094,13 @@ const FOLD_KEY = "chat-sidebar-disclosures";
 const FOLD_ON = { ...DEFAULTS, foldHeadings: true };
 
 /** Mount with the fold map preset, read what a case asks, return the saved map. */
-async function folded(appearance, preset, read, selected) {
+async function folded(appearance, preset, read, selected, view) {
 	values.set(FOLD_KEY, JSON.stringify(preset));
 	let out;
 	await renderToday(fixtureRows(), SECTION, {
 		appearance,
 		selected,
+		view,
 		withDom: async (container) => {
 			out = await read(container);
 		},
@@ -1323,6 +1330,51 @@ test("a query unfolds every section: the folded heading never hides a match, and
 	});
 });
 
+test("a query unfolds a folded time section and a folded Needs you, and clearing restores both folds", async () => {
+	const sectionRows = (container, key) =>
+		[
+			...container.querySelectorAll(
+				`[data-chat-section="${key}"] [data-session-row]`,
+			),
+		].map((node) => node.getAttribute("data-session-row"));
+	const { out, saved } = await folded(
+		FOLD_ON,
+		{ "section:today": false, "section:needs_you": false },
+		async (container) => {
+			const read = () => ({
+				today: sectionRows(container, "today"),
+				needs: sectionRows(container, "needs_you"),
+				buttons: container.querySelectorAll("[data-chat-heading-fold]").length,
+			});
+			const before = read();
+			// Today holds aa0000000006 only; Needs you holds aa0000000001 (and a pin).
+			await typeQuery(container, "scratch");
+			const today = read();
+			await typeQuery(container, "deploy plan");
+			const needs = read();
+			await typeQuery(container, "");
+			return { before, today, needs, after: read() };
+		},
+	);
+	assert.deepEqual(out.before.today, [], "control: Today is folded");
+	assert.deepEqual(out.before.needs, [], "control: Needs you is folded");
+	assert.ok(out.before.buttons >= 2, "folding is on and the headings fold");
+	assert.ok(
+		out.today.today.includes("aa0000000006"),
+		"the match in the folded Today is drawn",
+	);
+	assert.ok(
+		out.needs.needs.includes("aa0000000001"),
+		"the match in the folded Needs you is drawn",
+	);
+	assert.equal(out.today.buttons, 0, "no heading is a button under a query");
+	assert.deepEqual(out.after, out.before, "both folds are back once it clears");
+	assert.deepEqual(saved, {
+		"section:today": false,
+		"section:needs_you": false,
+	});
+});
+
 const chord = (container, id, key) => {
 	const row = container.querySelector(
 		`[data-session-row="${id}"] [data-chat-row]`,
@@ -1377,6 +1429,83 @@ test("a folded Pinned section offers no pin reordering and leaves the saved orde
 		"aa0000000002",
 	);
 	assert.equal(closed.out.grips, 0, "no grip while Pinned is folded");
+	assert.deepEqual(
+		closed.out.order,
+		PINS_ORDER,
+		"the saved order is untouched",
+	);
+});
+
+/** Hold the pointer on a row's button past the drag's hold time, then release it. */
+async function holdAndDrop(container, id) {
+	const button = container.querySelector(
+		`[data-session-row="${id}"] [data-chat-row]`,
+	);
+	assert.ok(button, `row ${id} is drawn`);
+	// jsdom ships no PointerEvent: a MouseEvent carrying the pointer fields the
+	// hook reads.
+	const pointer = (type) => {
+		const event = new DOM.window.MouseEvent(type, {
+			bubbles: true,
+			cancelable: true,
+			button: 0,
+			clientX: 40,
+			clientY: 40,
+		});
+		Object.defineProperties(event, {
+			pointerId: { value: 7 },
+			isPrimary: { value: true },
+		});
+		return event;
+	};
+	// Nor pointer capture or hit testing: the hook asks for both.
+	Object.assign(button, {
+		setPointerCapture: () => undefined,
+		releasePointerCapture: () => undefined,
+		hasPointerCapture: () => false,
+	});
+	document.elementFromPoint = () => null;
+	await act(async () => {
+		button.dispatchEvent(pointer("pointerdown"));
+	});
+	// Real timers: the hold is 180 ms, so wait it out.
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 260));
+	});
+	const indicator = container.querySelectorAll(
+		"[data-session-pin-indicator]",
+	).length;
+	await act(async () => {
+		window.dispatchEvent(pointer("pointerup"));
+	});
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 60));
+	});
+	return { indicator, order: pinOrder() };
+}
+
+test("a folded Pinned section arms no pin drag from a hold, and a drop leaves the saved order alone", async () => {
+	// Tags on, so the pinned rows sit in tag groups and a hold CAN arm a drag.
+	const open = await folded(
+		FOLD_ON,
+		{},
+		(container) => holdAndDrop(container, "aa0000000002"),
+		"aa0000000002",
+		{ tagsEnabled: true },
+	);
+	assert.equal(
+		open.out.indicator,
+		1,
+		"control: a hold on a pinned row arms the pin drag while Pinned is open",
+	);
+	const closed = await folded(
+		FOLD_ON,
+		{ "section:pinned": false },
+		(container) => holdAndDrop(container, "aa0000000002"),
+		"aa0000000002",
+		{ tagsEnabled: true },
+	);
+	assert.equal(closed.out.indicator, 0, "no pin drag while Pinned is folded");
 	assert.deepEqual(
 		closed.out.order,
 		PINS_ORDER,

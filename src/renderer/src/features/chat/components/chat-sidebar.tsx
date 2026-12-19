@@ -6112,8 +6112,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 							<span
 								aria-hidden="true"
 								data-sidebar-tag-dot=""
-								/* A rounded SQUARE: the unread dot is round, so a read chat with a tag never looks unread whatever the two colours are. */
-								className="size-1.5 shrink-0 rounded-[2px]"
+								/* A sharp SQUARE (radius 0): the unread dot is round, so a read chat with a tag never looks unread whatever the two colours are. */
+								className="size-1.5 shrink-0 rounded-none"
 								style={{ backgroundColor: tagDotColour(tagDotRank) }}
 							/>
 						)}
