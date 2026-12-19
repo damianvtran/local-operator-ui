@@ -1544,18 +1544,31 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     }
 
     public func handleObserve(context: AuthenticatedRequestContext, params: ObserveParams) async throws -> ObservationResult {
+        try params.validateTargetRequirement()
+        let trimmedDisplayId = params.displayId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedDisplayId = (trimmedDisplayId?.isEmpty == false) ? trimmedDisplayId : nil
+
         let started = ProcessInfo.processInfo.systemUptime
         if context.leaseId != nil {
             let lease = try leaseManager.validateRequest(context)
-            let isDisplayScopedCapture = (params.mode == .screenshot) || (params.mode == .ocr && params.displayId != nil)
-            guard try lease.dispatchTarget(params.target) == params.target,
-                  !(lease.mode == .background && isDisplayScopedCapture) else {
+            let isDisplayScopedCapture = (params.mode == .screenshot) || (params.mode == .ocr && normalizedDisplayId != nil)
+            if lease.mode == .background && isDisplayScopedCapture {
                 throw ComputerAPIError(httpStatus: 409, code: "stale_observation",
                                        message: "Observation must stay within the leased target.")
             }
-            if lease.mode == .background {
-                try lease.validateBackgroundOwner(pid: axEngine.runningAppPID(target: params.target),
-                                                  window: axEngine.findWindowMetadata(target: params.target)?.windowId)
+            if let reqTarget = params.target {
+                guard try lease.dispatchTarget(reqTarget) == reqTarget else {
+                    throw ComputerAPIError(httpStatus: 409, code: "stale_observation",
+                                           message: "Observation must stay within the leased target.")
+                }
+                if lease.mode == .background {
+                    try lease.validateBackgroundOwner(pid: axEngine.runningAppPID(target: reqTarget),
+                                                      window: axEngine.findWindowMetadata(target: reqTarget)?.windowId)
+                }
+            } else {
+                // Targetless display capture under an active lease is permitted ONLY when the lease
+                // is non-background and either stream-mode or desktop-scoped.
+                try lease.validateTargetlessObserve(mode: params.mode, displayId: normalizedDisplayId)
             }
         }
         // Only an authorized request may supersede an older deferred cue. An
@@ -1568,19 +1581,26 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
 
         switch params.mode {
         case .ax, .axDiff:
+            guard let target = params.target else {
+                throw ComputerAPIError(
+                    httpStatus: 400,
+                    code: "invalid_params",
+                    message: "Observation mode '\(params.mode.rawValue)' requires 'target'."
+                )
+            }
             // Strict Tier 0: NEVER calls ScreenCaptureKit!
             let axRes = try await axEngine.observeAX(
-                target: params.target,
+                target: target,
                 observationId: obsId,
                 mode: params.mode,
                 baseObservationId: params.baseObservationId,
                 maxDepth: params.maxDepth,
                 lineBudget: params.lineBudget
             )
-            await showReadingCue(context: context, target: params.target, bounds: axRes.windowBounds, ticket: ticket)
+            await showReadingCue(context: context, target: target, bounds: axRes.windowBounds, ticket: ticket)
             return ObservationResult(
                 observationId: obsId,
-                target: params.target,
+                target: target,
                 capturedAt: now,
                 mode: params.mode,
                 tree: axRes.tree,
@@ -1590,14 +1610,22 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             )
 
         case .windowScreenshot, .screenshot:
+            let windowScoped = (params.mode == .windowScreenshot)
+            if windowScoped, params.target == nil {
+                throw ComputerAPIError(
+                    httpStatus: 400,
+                    code: "invalid_params",
+                    message: "Observation mode '\(params.mode.rawValue)' requires 'target'."
+                )
+            }
             // Reject a vanished or replaced window even when capture spanned a move,
             // surfacing off-Space windows as structured 409 `window_off_space`.
-            let pinned = params.mode == .windowScreenshot && params.target.windowId != nil
-            if pinned && axEngine.findWindowMetadata(target: params.target) == nil {
-                if axEngine.windowPresence(target: params.target) == .offSpace {
+            let pinnedTarget: Target? = if windowScoped, let t = params.target, t.windowId != nil { t } else { nil }
+            if let pinned = pinnedTarget, axEngine.findWindowMetadata(target: pinned) == nil {
+                if axEngine.windowPresence(target: pinned) == .offSpace {
                     throw ScreenCaptureErrorClassifier.makeWindowOffSpaceError(
-                        appId: params.target.appId,
-                        windowId: params.target.windowId,
+                        appId: pinned.appId,
+                        windowId: pinned.windowId,
                         reason: "window_off_space"
                     )
                 }
@@ -1606,17 +1634,17 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             let captured = try await captureEngine.captureSingleFrame(
                 observationId: obsId,
                 target: params.target,
-                windowScoped: (params.mode == .windowScreenshot),
+                windowScoped: windowScoped,
                 scale: params.scale,
-                displayId: params.displayId,
+                displayId: normalizedDisplayId,
                 crop: params.crop,
                 maxEdge: params.maxEdge,
                 format: params.format,
                 jpegQuality: params.jpegQuality,
                 includeImageData: true
             )
-            if pinned && params.crop == nil,
-               axEngine.findWindowMetadata(target: params.target)?.bounds?.cgRect.integral != captured.windowBounds.cgRect.integral
+            if let pinned = pinnedTarget, params.crop == nil,
+               axEngine.findWindowMetadata(target: pinned)?.bounds?.cgRect.integral != captured.windowBounds.cgRect.integral
             {
                 throw ComputerAPIError(httpStatus: 409, code: "stale_observation", message: "Window changed during capture.")
             }
@@ -1630,11 +1658,14 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             }
 
             // Emit only after the frame is packaged. A display capture's bounds describe
-            // the display, not the target window, so never aim at the display midpoint.
-            await showReadingCue(
-                context: context, target: params.target,
-                bounds: params.mode == .windowScreenshot ? captured.windowBounds : nil, ticket: ticket
-            )
+            // the display, not the target window, so never aim at the display midpoint,
+            // and skip the reading cue when no app target anchors it.
+            if let target = params.target {
+                await showReadingCue(
+                    context: context, target: target,
+                    bounds: windowScoped ? captured.windowBounds : nil, ticket: ticket
+                )
+            }
             return ObservationResult(
                 observationId: obsId,
                 target: params.target,
@@ -1649,13 +1680,20 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             )
 
         case .ocr:
-            let windowScoped = (params.displayId == nil)
-            let pinned = windowScoped && params.target.windowId != nil
-            if pinned && axEngine.findWindowMetadata(target: params.target) == nil {
-                if axEngine.windowPresence(target: params.target) == .offSpace {
+            let windowScoped = (normalizedDisplayId == nil)
+            if windowScoped, params.target == nil {
+                throw ComputerAPIError(
+                    httpStatus: 400,
+                    code: "invalid_params",
+                    message: "Observation mode '\(params.mode.rawValue)' requires 'target'."
+                )
+            }
+            let pinnedTarget: Target? = if windowScoped, let t = params.target, t.windowId != nil { t } else { nil }
+            if let pinned = pinnedTarget, axEngine.findWindowMetadata(target: pinned) == nil {
+                if axEngine.windowPresence(target: pinned) == .offSpace {
                     throw ScreenCaptureErrorClassifier.makeWindowOffSpaceError(
-                        appId: params.target.appId,
-                        windowId: params.target.windowId,
+                        appId: pinned.appId,
+                        windowId: pinned.windowId,
                         reason: "window_off_space"
                     )
                 }
@@ -1668,15 +1706,15 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 target: params.target,
                 windowScoped: windowScoped,
                 scale: params.scale,
-                displayId: params.displayId,
+                displayId: normalizedDisplayId,
                 crop: params.crop,
                 maxEdge: params.maxEdge,
                 format: params.format,
                 jpegQuality: params.jpegQuality,
                 includeImageData: false
             )
-            if pinned && params.crop == nil,
-               axEngine.findWindowMetadata(target: params.target)?.bounds?.cgRect.integral != captured.windowBounds.cgRect.integral
+            if let pinned = pinnedTarget, params.crop == nil,
+               axEngine.findWindowMetadata(target: pinned)?.bounds?.cgRect.integral != captured.windowBounds.cgRect.integral
             {
                 throw ComputerAPIError(httpStatus: 409, code: "stale_observation", message: "Window changed during capture.")
             }
@@ -1689,10 +1727,12 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 )
             }
             let ocrOut = try await runVisionOCRWithSecureFence(cgImage: cgImage, geometry: captured.frame.geometry)
-            await showReadingCue(
-                context: context, target: params.target,
-                bounds: windowScoped ? captured.windowBounds : nil, ticket: ticket
-            )
+            if let target = params.target {
+                await showReadingCue(
+                    context: context, target: target,
+                    bounds: windowScoped ? captured.windowBounds : nil, ticket: ticket
+                )
+            }
             return ObservationResult(
                 observationId: obsId,
                 target: params.target,
@@ -1832,16 +1872,16 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
              let .doubleClick(obsId, frameId, x, y, _, _),
              let .scroll(obsId, frameId, x, y, _, _, _):
             if let meta = captureEngine.lookupFrame(observationId: obsId, frameId: frameId) {
-                resolvedAppId = resolvedAppId ?? meta.target.appId
-                resolvedWindowId = resolvedWindowId ?? meta.target.windowId
+                resolvedAppId = resolvedAppId ?? meta.target?.appId
+                resolvedWindowId = resolvedWindowId ?? meta.target?.windowId
                 if let pt = try? meta.geometry.modelToDesktopLogical(x: x, y: y, captureBounds: meta.captureBounds) {
                     desktopPoint = CGPoint(x: pt.x, y: pt.y)
                 }
             }
         case let .drag(obsId, frameId, _, _, endX, endY, _, _, _, _):
             if let meta = captureEngine.lookupFrame(observationId: obsId, frameId: frameId) {
-                resolvedAppId = resolvedAppId ?? meta.target.appId
-                resolvedWindowId = resolvedWindowId ?? meta.target.windowId
+                resolvedAppId = resolvedAppId ?? meta.target?.appId
+                resolvedWindowId = resolvedWindowId ?? meta.target?.windowId
                 if let pt = try? meta.geometry.modelToDesktopLogical(x: endX, y: endY, captureBounds: meta.captureBounds) {
                     desktopPoint = CGPoint(x: pt.x, y: pt.y)
                 }

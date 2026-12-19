@@ -46,6 +46,10 @@ const RE_BACKEND_TIMEOUT = /backend_timeout/;
 const RE_INVALID_RESPONSE = /invalid_response/;
 const RE_HOST_UNOWNED = /host_unowned/;
 const RE_BEARER_PREFIX = /^Bearer /;
+const RE_COMPUTER_CONFIG_DIR_GATE =
+	/computerConfigDir:\s*resolveComputerHostAutoStart\(/;
+const RE_COMPUTER_HOST_START_GATE =
+	/const computerAutoStart = resolveComputerHostAutoStart\([\s\S]*?if \(computerAutoStart\.allow\) \{\s*void computerHost\.start\(\)/;
 
 let cachedHostModulesPromise = null;
 let cachedHostOutDir = null;
@@ -14948,6 +14952,299 @@ test("Wave 2 (D7): barge_in followed by filtered_bystander releases HUD hold so 
 		});
 	} finally {
 		await closeServer(backendServer);
+		cleanup();
+	}
+});
+
+test("isolated --user-data-dir and LOCAL_OPERATOR_COMPUTER_DISABLE skip companion auto-start and staging", async () => {
+	const { host, cleanup } = await loadModules();
+	try {
+		assert.equal(host.COMPUTER_DISABLE_ENV, "LOCAL_OPERATOR_COMPUTER_DISABLE");
+		assert.equal(
+			host.COMPUTER_ALLOW_ISOLATED_ENV,
+			"LOCAL_OPERATOR_COMPUTER_ALLOW_ISOLATED",
+		);
+
+		// Env flag truthiness checks (case-insensitive, trimmed).
+		for (const truthy of ["1", "true", "TRUE", " yes ", "On"]) {
+			assert.equal(
+				host.isComputerHostDisabled({
+					LOCAL_OPERATOR_COMPUTER_DISABLE: truthy,
+				}),
+				true,
+				`expected disable truthy for ${JSON.stringify(truthy)}`,
+			);
+			assert.equal(
+				host.isIsolatedComputerHostAllowed({
+					LOCAL_OPERATOR_COMPUTER_ALLOW_ISOLATED: truthy,
+				}),
+				true,
+				`expected allow-isolated truthy for ${JSON.stringify(truthy)}`,
+			);
+		}
+		for (const falsy of [
+			undefined,
+			"",
+			"   ",
+			"0",
+			"false",
+			"no",
+			"off",
+			"2",
+		]) {
+			const env =
+				falsy === undefined
+					? {}
+					: {
+							LOCAL_OPERATOR_COMPUTER_DISABLE: falsy,
+							LOCAL_OPERATOR_COMPUTER_ALLOW_ISOLATED: falsy,
+						};
+			assert.equal(host.isComputerHostDisabled(env), false);
+			assert.equal(host.isIsolatedComputerHostAllowed(env), false);
+		}
+
+		// `--user-data-dir` argv detection (both `--flag=value` and `--flag value`, stopping at `--`).
+		assert.equal(
+			host.hasIsolatedUserDataDirArg([
+				"electron",
+				".",
+				"--user-data-dir=/tmp/qa-profile",
+			]),
+			true,
+		);
+		assert.equal(
+			host.hasIsolatedUserDataDirArg([
+				"electron",
+				".",
+				"--window-mode=normal",
+				"--user-data-dir",
+				"/tmp/qa-profile",
+			]),
+			true,
+		);
+		assert.equal(host.hasIsolatedUserDataDirArg(["electron", "."]), false);
+		assert.equal(
+			host.hasIsolatedUserDataDirArg(["electron", ".", "--user-data-dir="]),
+			false,
+		);
+		assert.equal(
+			host.hasIsolatedUserDataDirArg(["electron", ".", "--user-data-dir=   "]),
+			false,
+		);
+		assert.equal(
+			host.hasIsolatedUserDataDirArg(["electron", ".", "--user-data-dir"]),
+			false,
+		);
+		assert.equal(
+			host.hasIsolatedUserDataDirArg([
+				"electron",
+				".",
+				"--user-data-dir",
+				"--window-mode=normal",
+			]),
+			false,
+		);
+		assert.equal(
+			host.hasIsolatedUserDataDirArg([
+				"electron",
+				".",
+				"--user-data-dir",
+				"   ",
+			]),
+			false,
+		);
+		assert.equal(
+			host.hasIsolatedUserDataDirArg([
+				"electron",
+				".",
+				"--",
+				"--user-data-dir=/tmp/positional",
+			]),
+			false,
+		);
+		assert.equal(
+			host.hasIsolatedUserDataDirArg([
+				"electron",
+				".",
+				"--",
+				"--user-data-dir",
+				"/tmp/positional",
+			]),
+			false,
+		);
+
+		// Combined auto-start resolver precedence.
+		assert.deepEqual(
+			host.resolveComputerHostAutoStart({
+				hotkeysEnabled: true,
+				argv: ["electron", "."],
+				env: {},
+			}),
+			{ allow: true, reason: null },
+		);
+		assert.deepEqual(
+			host.resolveComputerHostAutoStart({
+				hotkeysEnabled: false,
+				argv: ["electron", "."],
+				env: {},
+			}),
+			{
+				allow: false,
+				reason: "window mode disables global companion ownership",
+			},
+		);
+		assert.deepEqual(
+			host.resolveComputerHostAutoStart({
+				hotkeysEnabled: true,
+				argv: ["electron", "."],
+				env: { LOCAL_OPERATOR_COMPUTER_DISABLE: "1" },
+			}),
+			{
+				allow: false,
+				reason: "disabled via LOCAL_OPERATOR_COMPUTER_DISABLE",
+			},
+		);
+		assert.deepEqual(
+			host.resolveComputerHostAutoStart({
+				hotkeysEnabled: true,
+				argv: ["electron", ".", "--user-data-dir=/tmp/qa"],
+				env: {
+					LOCAL_OPERATOR_COMPUTER_DISABLE: "true",
+					LOCAL_OPERATOR_COMPUTER_ALLOW_ISOLATED: "1",
+				},
+			}),
+			{
+				allow: false,
+				reason: "disabled via LOCAL_OPERATOR_COMPUTER_DISABLE",
+			},
+		);
+		assert.deepEqual(
+			host.resolveComputerHostAutoStart({
+				hotkeysEnabled: true,
+				argv: ["electron", ".", "--user-data-dir=/tmp/qa"],
+				env: {},
+			}),
+			{
+				allow: false,
+				reason: "isolated --user-data-dir profile skips companion auto-start",
+			},
+		);
+		assert.deepEqual(
+			host.resolveComputerHostAutoStart({
+				hotkeysEnabled: true,
+				argv: ["electron", ".", "--user-data-dir", "/tmp/qa"],
+				env: {},
+			}),
+			{
+				allow: false,
+				reason: "isolated --user-data-dir profile skips companion auto-start",
+			},
+		);
+		assert.deepEqual(
+			host.resolveComputerHostAutoStart({
+				hotkeysEnabled: true,
+				argv: ["electron", ".", "--user-data-dir=/tmp/qa"],
+				env: { LOCAL_OPERATOR_COMPUTER_ALLOW_ISOLATED: "1" },
+			}),
+			{ allow: true, reason: null },
+		);
+		assert.deepEqual(
+			host.resolveComputerHostAutoStart({
+				hotkeysEnabled: true,
+				argv: ["electron", ".", "--", "--user-data-dir=/tmp/positional"],
+				env: {},
+			}),
+			{ allow: true, reason: null },
+		);
+
+		// Defense-in-depth: ComputerHostManager.start() refuses to stage or spawn when disabled.
+		await withTempDir(async (dir) => {
+			const fakeHome = join(dir, "home");
+			const configDir = join(dir, "config");
+			const fakeBundle = join(dir, "Local Operator Computer.app");
+			const fakeBinDir = join(fakeBundle, "Contents", "MacOS");
+			mkdirSync(fakeHome, { recursive: true });
+			mkdirSync(configDir, { recursive: true });
+			mkdirSync(fakeBinDir, { recursive: true });
+			const fakeBin = join(fakeBinDir, "LocalOperatorComputer");
+			writeFileSync(fakeBin, "#!/bin/sh\nexit 0\n");
+			chmodSync(fakeBin, 0o755);
+
+			let execCalls = 0;
+			let spawnCalls = 0;
+			const logs = [];
+			const manager = new host.ComputerHostManager({
+				platform: "darwin",
+				arch: "arm64",
+				isPackaged: false,
+				appRoot: dir,
+				resourcesPath: dir,
+				appVersion: "0.79.27",
+				home: fakeHome,
+				env: {
+					LOCAL_OPERATOR_CONFIG_DIR: configDir,
+					LOCAL_OPERATOR_COMPUTER_BIN: fakeBundle,
+					LOCAL_OPERATOR_COMPUTER_DISABLE: "1",
+				},
+				log: {
+					info: (line) => logs.push(line),
+					warn: (line) => logs.push(line),
+					error: (line) => logs.push(line),
+				},
+				execRunner: () => {
+					execCalls += 1;
+					throw new Error("execRunner must not be called when disabled");
+				},
+				spawnImpl: () => {
+					spawnCalls += 1;
+					throw new Error("spawnImpl must not be called when disabled");
+				},
+			});
+
+			const started = await manager.start();
+			assert.equal(started, false);
+			assert.equal(execCalls, 0);
+			assert.equal(spawnCalls, 0);
+			assert.equal(
+				existsSync(join(fakeHome, ".local", "share", "lop", "computer")),
+				false,
+				"disabled start() must not create staged companion directory",
+			);
+			const snap = manager.getStatusSnapshot();
+			assert.equal(snap.running, false);
+			assert.equal(snap.error, "Companion disabled");
+			assert.equal(
+				logs.some((line) => line.includes("LOCAL_OPERATOR_COMPUTER_DISABLE")),
+				true,
+			);
+
+			manager.markOffline(
+				"isolated --user-data-dir profile skips companion auto-start",
+			);
+			assert.equal(manager.getStatusSnapshot().running, false);
+			assert.equal(
+				manager.getStatusSnapshot().error,
+				"isolated --user-data-dir profile skips companion auto-start",
+			);
+		});
+
+		// Main entry-point wiring invariant: both `computerConfigDir` and `computerHost.start()`
+		// are gated through `resolveComputerHostAutoStart`.
+		const mainSource = readFileSync(
+			join(REPO_ROOT, "src/main/index.ts"),
+			"utf8",
+		);
+		assert.match(
+			mainSource,
+			RE_COMPUTER_CONFIG_DIR_GATE,
+			"attachWindowSurface must gate computerConfigDir with resolveComputerHostAutoStart",
+		);
+		assert.match(
+			mainSource,
+			RE_COMPUTER_HOST_START_GATE,
+			"main startup must gate computerHost.start() with resolveComputerHostAutoStart",
+		);
+	} finally {
 		cleanup();
 	}
 });

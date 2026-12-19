@@ -167,6 +167,103 @@ const HEADER_INSTANCE_ID = "X-Local-Operator-Computer-Instance";
 const HEADER_CONTROL_KEY = "X-Local-Operator-Computer-Control-Key";
 const CONTROL_KEY_ENV = "LOCAL_OPERATOR_COMPUTER_CONTROL_KEY";
 const MANAGED_ENV = "LOCAL_OPERATOR_COMPUTER_MANAGED";
+export const COMPUTER_DISABLE_ENV = "LOCAL_OPERATOR_COMPUTER_DISABLE";
+export const COMPUTER_ALLOW_ISOLATED_ENV =
+	"LOCAL_OPERATOR_COMPUTER_ALLOW_ISOLATED";
+
+const TRUTHY_ENV_VALUES = new Set(["1", "true", "yes", "on"]);
+
+function isTruthyEnvFlag(raw: string | undefined): boolean {
+	if (typeof raw !== "string") return false;
+	return TRUTHY_ENV_VALUES.has(raw.trim().toLowerCase());
+}
+
+/** True when the operator or harness explicitly disabled the native companion via env. */
+export function isComputerHostDisabled(
+	env: NodeJS.ProcessEnv = process.env,
+): boolean {
+	return isTruthyEnvFlag(env[COMPUTER_DISABLE_ENV]);
+}
+
+/** True when an isolated `--user-data-dir` launch explicitly opts into spawning its own companion. */
+export function isIsolatedComputerHostAllowed(
+	env: NodeJS.ProcessEnv = process.env,
+): boolean {
+	return isTruthyEnvFlag(env[COMPUTER_ALLOW_ISOLATED_ENV]);
+}
+
+/**
+ * Detects an explicit isolated Electron profile switch (`--user-data-dir=<path>` or
+ * `--user-data-dir <path>`), stopping at `--` so positional arguments are never misread.
+ */
+export function hasIsolatedUserDataDirArg(
+	argv: readonly string[] = process.argv,
+): boolean {
+	for (let i = 0; i < argv.length; i += 1) {
+		const arg = argv[i];
+		if (arg === "--") {
+			break;
+		}
+		if (arg.startsWith("--user-data-dir=")) {
+			if (arg.slice("--user-data-dir=".length).trim().length > 0) {
+				return true;
+			}
+			continue;
+		}
+		if (arg === "--user-data-dir") {
+			const next = argv[i + 1];
+			if (
+				typeof next === "string" &&
+				next !== "--" &&
+				!next.startsWith("-") &&
+				next.trim().length > 0
+			) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+export interface ComputerHostAutoStartDecision {
+	allow: boolean;
+	reason: string | null;
+}
+
+/**
+ * Decides whether this Desktop launch owns and auto-starts the native companion.
+ *
+ * Isolated `--user-data-dir` launches (QA/dogfood/demo profiles) skip staging and
+ * spawning a duplicate `Local Operator Computer.app` by default so macOS TCC does
+ * not pop redundant Screen Recording consent dialogs or leave orphaned companions.
+ */
+export function resolveComputerHostAutoStart(options: {
+	hotkeysEnabled: boolean;
+	argv?: readonly string[];
+	env?: NodeJS.ProcessEnv;
+}): ComputerHostAutoStartDecision {
+	if (!options.hotkeysEnabled) {
+		return {
+			allow: false,
+			reason: "window mode disables global companion ownership",
+		};
+	}
+	const env = options.env ?? process.env;
+	if (isComputerHostDisabled(env)) {
+		return {
+			allow: false,
+			reason: `disabled via ${COMPUTER_DISABLE_ENV}`,
+		};
+	}
+	const argv = options.argv ?? process.argv;
+	if (hasIsolatedUserDataDirArg(argv) && !isIsolatedComputerHostAllowed(env)) {
+		return {
+			allow: false,
+			reason: "isolated --user-data-dir profile skips companion auto-start",
+		};
+	}
+	return { allow: true, reason: null };
+}
 const SHORTCUT_STORE_FILENAME = "computer-shortcut.json";
 const POLICY_FILENAME = "computer-use-policy.json";
 const POLICY_VERSION = 2;
@@ -2025,10 +2122,22 @@ export class ComputerHostManager {
 		};
 	}
 
+	/** Record an explicit offline status when auto-start is skipped by the launch gate. */
+	markOffline(error?: string): void {
+		this.updateStatus(this.buildOfflineStatus(error));
+	}
+
 	/** Locate and (on macOS) atomically stage the companion, then spawn it. */
 	async start(
 		options: { afterTccRestart?: boolean; noHotkey?: boolean } = {},
 	): Promise<boolean> {
+		if (isComputerHostDisabled(this.env)) {
+			this.log.info(
+				`[computer] disabled via ${COMPUTER_DISABLE_ENV}; staying inert`,
+			);
+			this.updateStatus(this.buildOfflineStatus("Companion disabled"));
+			return false;
+		}
 		this.bundledPath = resolveBundledCompanionPath({
 			platform: this.platform,
 			isPackaged: this.isPackaged,

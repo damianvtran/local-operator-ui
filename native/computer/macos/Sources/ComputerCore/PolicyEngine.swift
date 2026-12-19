@@ -359,6 +359,42 @@ public final class PolicyEngine: @unchecked Sendable {
         return .allow
     }
 
+    /// Evaluates whether a targetless display-scoped visual screenshot/OCR may be taken.
+    /// Fails closed if the disk-backed policy file is corrupt/unreadable or if macOS Secure Event Input is active.
+    public func evaluateDisplayVisualObservation(
+        secureInputActive: Bool = false
+    ) -> PolicyDecision {
+        if case let .failClosed(reason) = currentLoadState() {
+            return .deny(
+                code: "policy_denied",
+                message: "Computer-use policy failed closed: \(reason)"
+            )
+        }
+        if secureInputActive {
+            return .deny(
+                code: "secure_input_active",
+                message: "Visual capture refused while macOS Secure Event Input (password entry) is active."
+            )
+        }
+        return .allow
+    }
+
+    /// Returns true if an application or specific window title must be excluded from a
+    /// display-scoped visual capture (hard-denied, System Settings, credential apps,
+    /// user-blocked apps, fail-closed policy, or sensitive consent/password sheets).
+    public func shouldExcludeFromDisplayCapture(
+        bundleId: String,
+        windowTitle: String? = nil
+    ) -> Bool {
+        if isBlocked(bundleId: bundleId) {
+            return true
+        }
+        if case .deny = evaluateObservation(bundleId: bundleId, windowTitle: windowTitle) {
+            return true
+        }
+        return false
+    }
+
     /// Evaluates whether synthetic input or AX actions may be sent to a target.
     public func evaluateInput(
         bundleId: String,
