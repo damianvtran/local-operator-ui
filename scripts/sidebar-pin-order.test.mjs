@@ -722,11 +722,22 @@ test("the move is a row control: a menu, a chord, and a live region", () => {
 	// The flat path and every occupied bucket still use the same row renderer;
 	// the tag grouping lane separately pins stable order within each bucket.
 	// Accepts pre-memoized `pinnedTagGroups` argument alongside `orderedPinned`.
+	// "Fold headings" adds a ternary: the folded arm draws only the rows a fold
+	// keeps (`foldedBody` over the SAME ranked `orderedPinned`, never catalogue
+	// order), and the unfolded arm is still the one original call.
 	assert.ok(
 		source.includes(`{taggedRows(orderedPinned, "pinned")}`) ||
 			source.includes(
 				`{taggedRows(orderedPinned, "pinned", false, pinnedTagGroups)}`,
+			) ||
+			source.includes(
+				`: taggedRows(orderedPinned, "pinned", false, pinnedTagGroups)}`,
 			),
+	);
+	assert.match(
+		source,
+		/sectionFolded\(expanded, "pinned"\) && foldHeadings\s*\?\s*taggedRows\(\s*\[\.\.\.foldedBody\(orderedPinned, "pinned"\)\]/,
+		"the folded pinned arm must fold the ranked pinned rows",
 	);
 	const grouping = source.slice(
 		source.indexOf("const taggedRows = ("),
