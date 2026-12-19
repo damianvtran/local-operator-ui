@@ -1,0 +1,268 @@
+{
+  "schema": 1,
+  "auditor": {
+    "agent": "i18n-auditor",
+    "session_id": "799057bd551f",
+    "model": "openrouter/mistralai/mistral-5-flash",
+    "actual_model": "openrouter/mistralai/mistral-5-flash",
+    "model_source": "runtime session context",
+    "runtime_origin": "subagent",
+    "fallback": "none reported in runtime session context"
+  },
+  "model": "openrouter/mistralai/mistral-5-flash",
+  "instance": "799057bd551f-hi",
+  "audit_session": "799057bd551f",
+  "independent_audit": "B",
+  "date": "2026-12-17",
+  "locale": "hi",
+  "namespace": "ui.chat.ask_attest",
+  "scope": "Independent audit B of exactly three changed keys for hi; English source 1c399c2e01a2055a1f9d784733b204ca166b00e6, translation head 0d6e59d6eb23506ad4318eb405623bf1a73011a2; no other value semantically audited.",
+  "source_commit": "1c399c2e01a2055a1f9d784733b204ca166b00e6",
+  "audited_head": "0d6e59d6eb23506ad4318eb405623bf1a73011a2",
+  "status": "passed",
+  "note": "Audit B passed: exactly three hi keys checked against pinned source/context/glossary/style bytes. Structural, label-reuse, punctuation, NFC and scope checks passed. Rendered fit, native OS-sheet behavior and visual RTL are not claimed.",
+  "findings": [],
+  "sha256": {
+    "en": "e7fe55268103a25a975b02b5bcfae1e77567446e99fd0132444d95f266721489",
+    "source": "e7fe55268103a25a975b02b5bcfae1e77567446e99fd0132444d95f266721489",
+    "en_context": "91db192cfa407109994ce845f28cada4fc87b811cdf8b0b3e8a84e7b4b540590",
+    "hi": "e226d138c5555723a124143fd8f14cd2f3fa53bc169f15f00670e3c32eba84e7",
+    "target": "e226d138c5555723a124143fd8f14cd2f3fa53bc169f15f00670e3c32eba84e7"
+  },
+  "source_sha256": "e7fe55268103a25a975b02b5bcfae1e77567446e99fd0132444d95f266721489",
+  "target_sha256": "e226d138c5555723a124143fd8f14cd2f3fa53bc169f15f00670e3c32eba84e7",
+  "context_sha256": "91db192cfa407109994ce845f28cada4fc87b811cdf8b0b3e8a84e7b4b540590",
+  "raw_bytes": {
+    "english": {
+      "path": "src/i18n/catalogues/en/ui.chat.ask_attest.json",
+      "commit": "1c399c2e01a2055a1f9d784733b204ca166b00e6",
+      "sha256": "e7fe55268103a25a975b02b5bcfae1e77567446e99fd0132444d95f266721489",
+      "bytes": 3545
+    },
+    "english_context": {
+      "path": "src/i18n/catalogues/en/ui.chat.ask_attest.context.json",
+      "commit": "1c399c2e01a2055a1f9d784733b204ca166b00e6",
+      "sha256": "91db192cfa407109994ce845f28cada4fc87b811cdf8b0b3e8a84e7b4b540590",
+      "bytes": 13009
+    },
+    "target": {
+      "path": "src/i18n/catalogues/hi/ui.chat.ask_attest.json",
+      "commit": "0d6e59d6eb23506ad4318eb405623bf1a73011a2",
+      "sha256": "e226d138c5555723a124143fd8f14cd2f3fa53bc169f15f00670e3c32eba84e7",
+      "bytes": 7022
+    }
+  },
+  "references": {
+    "core_commit": "d056671f4d8b38e48fa031b0bcad1d8ac33bdfb1",
+    "glossary": {
+      "path": "i18n/glossary.md",
+      "sha256": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7",
+      "bytes": 14891
+    },
+    "english_style_guide": {
+      "path": "i18n/style-guides/en.md",
+      "sha256": "c967c91037be79a7b184b3288b8c0326a261e4adae95b7db06d83e96f8ea6ec7",
+      "bytes": 3182
+    },
+    "locale_style_guide": {
+      "path": "i18n/style-guides/hi.md",
+      "sha256": "82292dc8d13fcc93dc752457719264aed3cc20bb65ecfaba0f0e5a31f4cb40d5",
+      "bytes": 4215
+    }
+  },
+  "audited_keys": [
+    {
+      "key": "ui.chat.ask_attest.action.confirm",
+      "value": "हस्ताक्षर करके भेजें…"
+    },
+    {
+      "key": "ui.chat.ask_attest.refusal.answer_unconfirmed",
+      "value": "आपका जवाब बिना पुष्टि के भेजा गया था, इसलिए उसे बदलने से वह आपकी स्वीकृति नहीं माना जाएगा। एजेंट से दोबारा पूछने को कहें, फिर “हस्ताक्षर करके भेजें” का इस्तेमाल करें।"
+    },
+    {
+      "key": "ui.chat.ask_attest.refusal.not_consent_bearing",
+      "value": "आपका जवाब भेज दिया गया, लेकिन उसकी पुष्टि आपके जवाब के रूप में नहीं हुई, इसलिए वह आपकी स्वीकृति नहीं माना जाएगा। एजेंट से दोबारा पूछने को कहें, फिर “हस्ताक्षर करके भेजें” का इस्तेमाल करें।"
+    }
+  ],
+  "translator": {
+    "agent": "i18n-translator",
+    "session_id": "a6bccace9822",
+    "job": "7a45b1d6e5bf",
+    "job_source": "audit task assignment; job id is not stored in the provenance JSON",
+    "model": "openrouter/mistralai/mistral-5-flash",
+    "model_source": "runtime session context",
+    "fallback": "none; direct LLM reasoning only; no translation API, SDK, or MT service used",
+    "provenance_path": "~/.local-operator/sessions/a6bccace9822/scratchpad/i18n-translator-sign-and-send/translator-provenance.json",
+    "provenance_sha256": "93fba34d4c2ae3477c32921699a9a4fff8d45d59c916244e4939e2036d3ae608"
+  },
+  "independence": "Independent audit B instance 799057bd551f-hi (i18n-auditor session 799057bd551f) is distinct from translator instance a6bccace9822 (i18n-translator job 7a45b1d6e5bf); the same served model is disclosed. The semantic verdict was saved before translator provenance was read (verdict SHA-256 43c3906e4c010cb8a0ff5f68aff23a16ea6df2b3e3f224bfb5ff758da9646596). No audit A verdict was used, no MT service was called, and this auditor edited no catalogue, ledger or repo receipt.",
+  "verdict_provenance": {
+    "path": "$LOCAL_OPERATOR_SCRATCHPAD/sign-send-audit-b/semantic-verdict-pre-provenance.json",
+    "sha256": "43c3906e4c010cb8a0ff5f68aff23a16ea6df2b3e3f224bfb5ff758da9646596",
+    "formed_before_translator_provenance": true
+  },
+  "semantic_checks": {
+    "hardware_signing_and_consent": "PASS — the action denotes signing before sending; sent-without-confirmation and not-confirmed-as-yours remain distinct, with no polarity flip or delivery promise.",
+    "action_label_reuse": "PASS — each refusal contains the exact quoted action label once, without the action ellipsis; the old Confirm label is absent.",
+    "idiom_register_and_terminology": "PASS — हस्ताक्षर distinguishes signature from पुष्टि; एजेंट/स्वीकृति terminology, polite register, curly quotes and dandas are correct.",
+    "quotation_marks_and_punctuation": "PASS — हस्ताक्षर distinguishes signature from पुष्टि; एजेंट/स्वीकृति terminology, polite register, curly quotes and dandas are correct.",
+    "nfc": "PASS — all three scoped target values are NFC.",
+    "rtl": "Not applicable; this locale is LTR.",
+    "native_idiom_summary": "हस्ताक्षर distinguishes signature from पुष्टि; एजेंट/स्वीकृति terminology, polite register, curly quotes and dandas are correct."
+  },
+  "structural_checks": {
+    "evidence": "$LOCAL_OPERATOR_SCRATCHPAD/sign-send-audit-b/structural-results.json",
+    "evidence_sha256": "13ec51d33b601d8fb1a41df7a51765237de39891d1a077f6cf450d5364888e2f",
+    "changed_values": [
+      "ui.chat.ask_attest.action.confirm",
+      "ui.chat.ask_attest.refusal.answer_unconfirmed",
+      "ui.chat.ask_attest.refusal.not_consent_bearing"
+    ],
+    "exactly_three_changed_values": true,
+    "unchanged_raw_lines_outside_scope": true,
+    "unchanged_other_values": 30,
+    "key_parity_with_english": true,
+    "key_count": 33,
+    "icu_exact_shape_parity": {
+      "ui.chat.ask_attest.action.confirm": true,
+      "ui.chat.ask_attest.refusal.answer_unconfirmed": true,
+      "ui.chat.ask_attest.refusal.not_consent_bearing": true
+    },
+    "icu_note": "All three English and target values parse with @formatjs/icu-messageformat-parser and contain zero arguments, plurals, selects or rich tags; CLDR categories are therefore not applicable.",
+    "nfc": {
+      "ui.chat.ask_attest.action.confirm": true,
+      "ui.chat.ask_attest.refusal.answer_unconfirmed": true,
+      "ui.chat.ask_attest.refusal.not_consent_bearing": true
+    },
+    "controls": {
+      "ui.chat.ask_attest.action.confirm": {
+        "manual_bidi": false,
+        "any_Cc_or_Cf": false
+      },
+      "ui.chat.ask_attest.refusal.answer_unconfirmed": {
+        "manual_bidi": false,
+        "any_Cc_or_Cf": false
+      },
+      "ui.chat.ask_attest.refusal.not_consent_bearing": {
+        "manual_bidi": false,
+        "any_Cc_or_Cf": false
+      }
+    },
+    "context_maxCells": {
+      "ui.chat.ask_attest.action.confirm": null,
+      "ui.chat.ask_attest.refusal.answer_unconfirmed": null,
+      "ui.chat.ask_attest.refusal.not_consent_bearing": null
+    },
+    "action_label": {
+      "action": "हस्ताक्षर करके भेजें…",
+      "label_without_ellipsis": "हस्ताक्षर करके भेजें",
+      "trailing_ellipsis_count": 1,
+      "expected_trailing_ellipsis_count": 1,
+      "old_label_absent_from_all_head_values": true,
+      "refusals": {
+        "ui.chat.ask_attest.refusal.answer_unconfirmed": {
+          "expected_quoted_label": "“हस्ताक्षर करके भेजें”",
+          "exact_quoted_label_occurrences": 1,
+          "contains_unellipsed_label": true,
+          "contains_full_action_with_ellipsis": false,
+          "ends_with_locale_full_stop": true
+        },
+        "ui.chat.ask_attest.refusal.not_consent_bearing": {
+          "expected_quoted_label": "“हस्ताक्षर करके भेजें”",
+          "exact_quoted_label_occurrences": 1,
+          "contains_unellipsed_label": true,
+          "contains_full_action_with_ellipsis": false,
+          "ends_with_locale_full_stop": true
+        }
+      }
+    },
+    "punctuation": {
+      "dandas": 4,
+      "ascii_commas": 5,
+      "zwj_or_zwnj": false
+    },
+    "pseudo_localization": {
+      "method": "Custom deterministic source-only stress probe: ⟦/⟧ brackets and duplication of every third letter/number; no MT and no rendering.",
+      "results": {
+        "ui.chat.ask_attest.action.confirm": {
+          "original_codepoints": 21,
+          "pseudo_codepoints": 27,
+          "ratio_without_brackets": 1.19,
+          "pseudo": "⟦हहस्ताकक्षर ककरके भभेजें…⟧",
+          "nfc": true,
+          "no_manual_bidi": true,
+          "icu_tokens_in_source": 0
+        },
+        "ui.chat.ask_attest.refusal.answer_unconfirmed": {
+          "original_codepoints": 166,
+          "pseudo_codepoints": 194,
+          "ratio_without_brackets": 1.157,
+          "pseudo": "⟦आआपका जजवाब बबिना पुषष्टि के भभेजा गयया था, इससलिए उउसे बददलने ससे वह आआपकी सस्वीकृतति नहीं ममाना जाएएगा। एजजेंट से ददोबारा पपूछने कको कहें, फफिर “हसस्ताक्षषर कररके भेजजें” का इसस्तेमालल करें।⟧",
+          "nfc": true,
+          "no_manual_bidi": true,
+          "icu_tokens_in_source": 0
+        },
+        "ui.chat.ask_attest.refusal.not_consent_bearing": {
+          "original_codepoints": 188,
+          "pseudo_codepoints": 220,
+          "ratio_without_brackets": 1.16,
+          "pseudo": "⟦आआपका जजवाब भभेज दियया गया, ललेकिन उउसकी पपुष्टि आआपके जजवाब कके रूप ममें नहीं हहुई, इससलिए ववह आपपकी स्ववीकृति ननहीं मानना जाएगगा। एजेंटट से दोबबारा पूछछने को ककहें, फिरर “हस्तताक्षरर करकके भेजें” कका इस्ततेमाल ककरें।⟧",
+          "nfc": true,
+          "no_manual_bidi": true,
+          "icu_tokens_in_source": 0
+        }
+      },
+      "rendered_fit_claimed": false
+    }
+  },
+  "command_evidence": {
+    "cwd": "~/local-operator-ui/.worktrees/sign-and-send-copy",
+    "isolation": "Commands ran with only HOME, LOCAL_OPERATOR_CONFIG_DIR, PATH and TERM=xterm-256color (env -i equivalent); NO_COLOR was absent. ISO=$LOCAL_OPERATOR_SCRATCHPAD/sign-send-audit-b/isolated-home-1.",
+    "logs_root": "$LOCAL_OPERATOR_SCRATCHPAD/sign-send-audit-b/validator-logs",
+    "commands": [
+      {
+        "command": "git -C ~/local-operator-ui/.worktrees/sign-and-send-copy diff --name-status 1c399c2e01a2055a1f9d784733b204ca166b00e6..0d6e59d6eb23506ad4318eb405623bf1a73011a2",
+        "exit_code": 0,
+        "result": "Exactly seven target catalogues changed; no English/context/other path changed. Companion numstat measured 21 insertions and 21 deletions (3+3 per locale)."
+      },
+      {
+        "command": "env -i HOME=\"$ISO\" LOCAL_OPERATOR_CONFIG_DIR=\"$ISO/.local-operator\" PATH=\"$PATH\" TERM=xterm-256color node \"$LOCAL_OPERATOR_SCRATCHPAD/sign-send-audit-b/structural-audit.cjs\"",
+        "exit_code": 0,
+        "result": "failures: []; raw Git-object bytes; exact three changed values/raw lines per locale; key/ICU shape parity; NFC; no Cc/Cf or manual bidi; label reuse; locale punctuation; reference hashes; deterministic pseudo-expansion."
+      },
+      {
+        "command": "pnpm check-i18n:catalogues",
+        "exit_code": 1,
+        "result": "Generator byte-identical; check-duplicates 1908 files/0 duplicates; check-strings 2131 files/0 literals at or below baseline. ledger-check then reported exactly 21 pre-assembly stale source/target/receipt findings (3 for each of 7 ask_attest rows). Context parity was run separately below. This is not counted as a copy defect; manager assembly and rerun remain."
+      },
+      {
+        "command": "node scripts/i18n/context-parity.mjs",
+        "exit_code": 0,
+        "result": "PASS: every English key covered apart from 122 existing allowed gaps in 4 namespaces."
+      },
+      {
+        "command": "node --test scripts/i18n/locale-parity.test.mjs",
+        "exit_code": 0,
+        "result": "PASS: 45 tests, 45 pass, 0 fail; all locales key-complete and ICU placeholder parity."
+      },
+      {
+        "command": "node --test scripts/i18n/ur-activation.test.mjs",
+        "exit_code": 0,
+        "result": "PASS: 3 tests, 3 pass, 0 fail; 12,000 bundled Urdu values checked for manual bidi controls, forbidden script and NFC."
+      },
+      {
+        "command": "node --test scripts/i18n/bidi-isolation.test.mjs",
+        "exit_code": 0,
+        "result": "PASS: 18 tests, 18 pass, 0 fail, including the fribidi token-order probe and bundled Urdu runtime-isolation checks; not a visual app-rendering claim."
+      }
+    ]
+  },
+  "non_claims": [
+    "No rendered fit, clipping/overflow, screenshot, geometry, font fallback/shaping or native OS hardware-signature sheet behavior is claimed; those belong to the separate designer/QA lane.",
+    "No visual RTL rendering or native-app mirroring claim is made. Urdu evidence is logical source order, punctuation/control inspection and runtime bidi tests only.",
+    "Pseudo-localization is a custom source-only expansion probe, not a repository pseudo-locale or rendered long-text proof. No maxCells is declared for these keys.",
+    "Only the exact three keys per locale received semantic review; all other values received raw equality/scope checks only.",
+    "No ledger-assemble command was run and no worktree file, ledger, catalogue or repo receipt was edited. Manager receipt copying, assembly and gate rerun remain.",
+    "No full desktop suite, full pnpm check-i18n or CI success is claimed. The scoped catalogue gate stopped at the expected stale pre-assembly ledger; see command_evidence."
+  ]
+}

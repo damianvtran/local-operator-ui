@@ -1,0 +1,315 @@
+{
+  "schema": 1,
+  "auditor": {
+    "agent": "i18n-auditor",
+    "session_id": "799057bd551f",
+    "model": "openrouter/mistralai/mistral-5-flash",
+    "actual_model": "openrouter/mistralai/mistral-5-flash",
+    "model_source": "runtime session context",
+    "runtime_origin": "subagent",
+    "fallback": "none reported in runtime session context"
+  },
+  "model": "openrouter/mistralai/mistral-5-flash",
+  "instance": "799057bd551f-zh-CN",
+  "audit_session": "799057bd551f",
+  "independent_audit": "B",
+  "date": "2026-12-17",
+  "locale": "zh-CN",
+  "namespace": "ui.chat.ask_attest",
+  "scope": "Independent audit B of exactly three changed keys for zh-CN; English source 1c399c2e01a2055a1f9d784733b204ca166b00e6, translation head 0d6e59d6eb23506ad4318eb405623bf1a73011a2; no other value semantically audited.",
+  "source_commit": "1c399c2e01a2055a1f9d784733b204ca166b00e6",
+  "audited_head": "0d6e59d6eb23506ad4318eb405623bf1a73011a2",
+  "status": "changes_requested",
+  "note": "Audit B requests zh-CN changes: 2 MAJOR approval-glossary findings (批准 vs pinned 审批) and 2 MINOR repeated-你 findings. Structural, double-ellipsis, label-reuse, NFC and scope checks passed; rendered checks are not claimed.",
+  "findings": [
+    {
+      "id": "ZH-01",
+      "severity": "MAJOR",
+      "key": "ui.chat.ask_attest.refusal.answer_unconfirmed",
+      "evidence": {
+        "current": "你的回答未经确认就已发送，因此修改它也无法算作你的批准。请让智能体重新提问，然后使用“签名并发送”。",
+        "problem": "批准 is a different term from the pinned glossary and zh-CN style-guide rendering 审批 for approval; this is not a grammatical inflection.",
+        "reference": "i18n/glossary.md line 66 and i18n/style-guides/zh-CN.md line 75 at d056671f4d8b38e48fa031b0bcad1d8ac33bdfb1"
+      },
+      "replacement": "回答未经确认就已发送，因此即使修改也无法算作你的审批。请让智能体重新提问，然后使用“签名并发送”。",
+      "minimum_change": "Replace 批准 with 审批; the consolidated replacement also resolves the pronoun-repetition finding."
+    },
+    {
+      "id": "ZH-02",
+      "severity": "MAJOR",
+      "key": "ui.chat.ask_attest.refusal.not_consent_bearing",
+      "evidence": {
+        "current": "你的回答已发送，但未被确认为你本人的回答，因此不会算作你的批准。请让智能体重新提问，然后使用“签名并发送”。",
+        "problem": "批准 is a different term from the pinned glossary and zh-CN style-guide rendering 审批 for approval; this is not a grammatical inflection.",
+        "reference": "i18n/glossary.md line 66 and i18n/style-guides/zh-CN.md line 75 at d056671f4d8b38e48fa031b0bcad1d8ac33bdfb1"
+      },
+      "replacement": "回答已发送，但未确认来自本人，因此不会算作你的审批。请让智能体重新提问，然后使用“签名并发送”。",
+      "minimum_change": "Replace 批准 with 审批; the consolidated replacement also resolves the pronoun-repetition finding."
+    },
+    {
+      "id": "ZH-03",
+      "severity": "MINOR",
+      "key": "ui.chat.ask_attest.refusal.answer_unconfirmed",
+      "evidence": {
+        "current": "你的回答未经确认就已发送，因此修改它也无法算作你的批准。请让智能体重新提问，然后使用“签名并发送”。",
+        "problem": "你的回答 and 你的批准 repeat 你 in one sentence; the zh-CN guide explicitly says no 您/你 repetition and prefers verb-forward phrasing.",
+        "reference": "i18n/style-guides/zh-CN.md lines 63-64 at d056671f4d8b38e48fa031b0bcad1d8ac33bdfb1"
+      },
+      "replacement": "回答未经确认就已发送，因此即使修改也无法算作你的审批。请让智能体重新提问，然后使用“签名并发送”。"
+    },
+    {
+      "id": "ZH-04",
+      "severity": "MINOR",
+      "key": "ui.chat.ask_attest.refusal.not_consent_bearing",
+      "evidence": {
+        "current": "你的回答已发送，但未被确认为你本人的回答，因此不会算作你的批准。请让智能体重新提问，然后使用“签名并发送”。",
+        "problem": "你的回答, 你本人 and 你的批准 repeat 你 in one sentence; the zh-CN guide explicitly says no 您/你 repetition and prefers verb-forward phrasing.",
+        "reference": "i18n/style-guides/zh-CN.md lines 63-64 at d056671f4d8b38e48fa031b0bcad1d8ac33bdfb1"
+      },
+      "replacement": "回答已发送，但未确认来自本人，因此不会算作你的审批。请让智能体重新提问，然后使用“签名并发送”。"
+    }
+  ],
+  "sha256": {
+    "en": "e7fe55268103a25a975b02b5bcfae1e77567446e99fd0132444d95f266721489",
+    "source": "e7fe55268103a25a975b02b5bcfae1e77567446e99fd0132444d95f266721489",
+    "en_context": "91db192cfa407109994ce845f28cada4fc87b811cdf8b0b3e8a84e7b4b540590",
+    "zh-CN": "c7b9744deb4e14ff87a1d0891cb2bf839fb3d556dbb23b1d527e1518d26345a0",
+    "target": "c7b9744deb4e14ff87a1d0891cb2bf839fb3d556dbb23b1d527e1518d26345a0"
+  },
+  "source_sha256": "e7fe55268103a25a975b02b5bcfae1e77567446e99fd0132444d95f266721489",
+  "target_sha256": "c7b9744deb4e14ff87a1d0891cb2bf839fb3d556dbb23b1d527e1518d26345a0",
+  "context_sha256": "91db192cfa407109994ce845f28cada4fc87b811cdf8b0b3e8a84e7b4b540590",
+  "raw_bytes": {
+    "english": {
+      "path": "src/i18n/catalogues/en/ui.chat.ask_attest.json",
+      "commit": "1c399c2e01a2055a1f9d784733b204ca166b00e6",
+      "sha256": "e7fe55268103a25a975b02b5bcfae1e77567446e99fd0132444d95f266721489",
+      "bytes": 3545
+    },
+    "english_context": {
+      "path": "src/i18n/catalogues/en/ui.chat.ask_attest.context.json",
+      "commit": "1c399c2e01a2055a1f9d784733b204ca166b00e6",
+      "sha256": "91db192cfa407109994ce845f28cada4fc87b811cdf8b0b3e8a84e7b4b540590",
+      "bytes": 13009
+    },
+    "target": {
+      "path": "src/i18n/catalogues/zh-CN/ui.chat.ask_attest.json",
+      "commit": "0d6e59d6eb23506ad4318eb405623bf1a73011a2",
+      "sha256": "c7b9744deb4e14ff87a1d0891cb2bf839fb3d556dbb23b1d527e1518d26345a0",
+      "bytes": 3450
+    }
+  },
+  "references": {
+    "core_commit": "d056671f4d8b38e48fa031b0bcad1d8ac33bdfb1",
+    "glossary": {
+      "path": "i18n/glossary.md",
+      "sha256": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7",
+      "bytes": 14891
+    },
+    "english_style_guide": {
+      "path": "i18n/style-guides/en.md",
+      "sha256": "c967c91037be79a7b184b3288b8c0326a261e4adae95b7db06d83e96f8ea6ec7",
+      "bytes": 3182
+    },
+    "locale_style_guide": {
+      "path": "i18n/style-guides/zh-CN.md",
+      "sha256": "6d9b370681d5d7fa19659240c4286a0617b303c44965b5804f4a763a2df17b52",
+      "bytes": 7164
+    }
+  },
+  "audited_keys": [
+    {
+      "key": "ui.chat.ask_attest.action.confirm",
+      "value": "签名并发送……"
+    },
+    {
+      "key": "ui.chat.ask_attest.refusal.answer_unconfirmed",
+      "value": "你的回答未经确认就已发送，因此修改它也无法算作你的批准。请让智能体重新提问，然后使用“签名并发送”。"
+    },
+    {
+      "key": "ui.chat.ask_attest.refusal.not_consent_bearing",
+      "value": "你的回答已发送，但未被确认为你本人的回答，因此不会算作你的批准。请让智能体重新提问，然后使用“签名并发送”。"
+    }
+  ],
+  "translator": {
+    "agent": "i18n-translator",
+    "session_id": "a6bccace9822",
+    "job": "7a45b1d6e5bf",
+    "job_source": "audit task assignment; job id is not stored in the provenance JSON",
+    "model": "openrouter/mistralai/mistral-5-flash",
+    "model_source": "runtime session context",
+    "fallback": "none; direct LLM reasoning only; no translation API, SDK, or MT service used",
+    "provenance_path": "~/.local-operator/sessions/a6bccace9822/scratchpad/i18n-translator-sign-and-send/translator-provenance.json",
+    "provenance_sha256": "93fba34d4c2ae3477c32921699a9a4fff8d45d59c916244e4939e2036d3ae608"
+  },
+  "independence": "Independent audit B instance 799057bd551f-zh-CN (i18n-auditor session 799057bd551f) is distinct from translator instance a6bccace9822 (i18n-translator job 7a45b1d6e5bf); the same served model is disclosed. The semantic verdict was saved before translator provenance was read (verdict SHA-256 43c3906e4c010cb8a0ff5f68aff23a16ea6df2b3e3f224bfb5ff758da9646596). No audit A verdict was used, no MT service was called, and this auditor edited no catalogue, ledger or repo receipt.",
+  "verdict_provenance": {
+    "path": "$LOCAL_OPERATOR_SCRATCHPAD/sign-send-audit-b/semantic-verdict-pre-provenance.json",
+    "sha256": "43c3906e4c010cb8a0ff5f68aff23a16ea6df2b3e3f224bfb5ff758da9646596",
+    "formed_before_translator_provenance": true
+  },
+  "semantic_checks": {
+    "hardware_signing_and_consent": "PASS — the action denotes signing before sending; sent-without-confirmation and not-confirmed-as-yours remain distinct, with no polarity flip or delivery promise.",
+    "action_label_reuse": "PASS — each refusal contains the exact quoted action label once, without the action ellipsis; the old Confirm label is absent.",
+    "idiom_register_and_terminology": "CHANGES REQUESTED — ZH-01 through ZH-04.",
+    "quotation_marks_and_punctuation": "PASS — two U+2026 ellipsis marks on the action; full-width prose punctuation and “…” quotes.",
+    "nfc": "PASS — all three scoped target values are NFC.",
+    "rtl": "Not applicable; this locale is LTR.",
+    "native_idiom_summary": "签名并发送…… preserves signing and uses the required double ellipsis; consent meaning and label reuse pass, but approval terminology and pronoun repetition do not."
+  },
+  "structural_checks": {
+    "evidence": "$LOCAL_OPERATOR_SCRATCHPAD/sign-send-audit-b/structural-results.json",
+    "evidence_sha256": "13ec51d33b601d8fb1a41df7a51765237de39891d1a077f6cf450d5364888e2f",
+    "changed_values": [
+      "ui.chat.ask_attest.action.confirm",
+      "ui.chat.ask_attest.refusal.answer_unconfirmed",
+      "ui.chat.ask_attest.refusal.not_consent_bearing"
+    ],
+    "exactly_three_changed_values": true,
+    "unchanged_raw_lines_outside_scope": true,
+    "unchanged_other_values": 30,
+    "key_parity_with_english": true,
+    "key_count": 33,
+    "icu_exact_shape_parity": {
+      "ui.chat.ask_attest.action.confirm": true,
+      "ui.chat.ask_attest.refusal.answer_unconfirmed": true,
+      "ui.chat.ask_attest.refusal.not_consent_bearing": true
+    },
+    "icu_note": "All three English and target values parse with @formatjs/icu-messageformat-parser and contain zero arguments, plurals, selects or rich tags; CLDR categories are therefore not applicable.",
+    "nfc": {
+      "ui.chat.ask_attest.action.confirm": true,
+      "ui.chat.ask_attest.refusal.answer_unconfirmed": true,
+      "ui.chat.ask_attest.refusal.not_consent_bearing": true
+    },
+    "controls": {
+      "ui.chat.ask_attest.action.confirm": {
+        "manual_bidi": false,
+        "any_Cc_or_Cf": false
+      },
+      "ui.chat.ask_attest.refusal.answer_unconfirmed": {
+        "manual_bidi": false,
+        "any_Cc_or_Cf": false
+      },
+      "ui.chat.ask_attest.refusal.not_consent_bearing": {
+        "manual_bidi": false,
+        "any_Cc_or_Cf": false
+      }
+    },
+    "context_maxCells": {
+      "ui.chat.ask_attest.action.confirm": null,
+      "ui.chat.ask_attest.refusal.answer_unconfirmed": null,
+      "ui.chat.ask_attest.refusal.not_consent_bearing": null
+    },
+    "action_label": {
+      "action": "签名并发送……",
+      "label_without_ellipsis": "签名并发送",
+      "trailing_ellipsis_count": 2,
+      "expected_trailing_ellipsis_count": 2,
+      "old_label_absent_from_all_head_values": true,
+      "refusals": {
+        "ui.chat.ask_attest.refusal.answer_unconfirmed": {
+          "expected_quoted_label": "“签名并发送”",
+          "exact_quoted_label_occurrences": 1,
+          "contains_unellipsed_label": true,
+          "contains_full_action_with_ellipsis": false,
+          "ends_with_locale_full_stop": true
+        },
+        "ui.chat.ask_attest.refusal.not_consent_bearing": {
+          "expected_quoted_label": "“签名并发送”",
+          "exact_quoted_label_occurrences": 1,
+          "contains_unellipsed_label": true,
+          "contains_full_action_with_ellipsis": false,
+          "ends_with_locale_full_stop": true
+        }
+      }
+    },
+    "punctuation": {
+      "fullwidth_commas": 5,
+      "fullwidth_stops": 4,
+      "ascii_stops": 0
+    },
+    "pseudo_localization": {
+      "method": "Custom deterministic source-only stress probe: ⟦/⟧ brackets and duplication of every third letter/number; no MT and no rendering.",
+      "results": {
+        "ui.chat.ask_attest.action.confirm": {
+          "original_codepoints": 7,
+          "pseudo_codepoints": 11,
+          "ratio_without_brackets": 1.286,
+          "pseudo": "⟦签签名并发发送……⟧",
+          "nfc": true,
+          "no_manual_bidi": true,
+          "icu_tokens_in_source": 0
+        },
+        "ui.chat.ask_attest.refusal.answer_unconfirmed": {
+          "original_codepoints": 50,
+          "pseudo_codepoints": 67,
+          "ratio_without_brackets": 1.3,
+          "pseudo": "⟦你你的回答答未经确确认就已已发送，因因此修改改它也无无法算作作你的批批准。请让让智能体体重新提提问，然后后使用“签签名并发发送”。⟧",
+          "nfc": true,
+          "no_manual_bidi": true,
+          "icu_tokens_in_source": 0
+        },
+        "ui.chat.ask_attest.refusal.not_consent_bearing": {
+          "original_codepoints": 54,
+          "pseudo_codepoints": 72,
+          "ratio_without_brackets": 1.296,
+          "pseudo": "⟦你你的回答答已发送送，但未被被确认为为你本人人的回答答，因此不不会算作作你的批批准。请让让智能体体重新提提问，然后后使用“签签名并发发送”。⟧",
+          "nfc": true,
+          "no_manual_bidi": true,
+          "icu_tokens_in_source": 0
+        }
+      },
+      "rendered_fit_claimed": false
+    }
+  },
+  "command_evidence": {
+    "cwd": "~/local-operator-ui/.worktrees/sign-and-send-copy",
+    "isolation": "Commands ran with only HOME, LOCAL_OPERATOR_CONFIG_DIR, PATH and TERM=xterm-256color (env -i equivalent); NO_COLOR was absent. ISO=$LOCAL_OPERATOR_SCRATCHPAD/sign-send-audit-b/isolated-home-1.",
+    "logs_root": "$LOCAL_OPERATOR_SCRATCHPAD/sign-send-audit-b/validator-logs",
+    "commands": [
+      {
+        "command": "git -C ~/local-operator-ui/.worktrees/sign-and-send-copy diff --name-status 1c399c2e01a2055a1f9d784733b204ca166b00e6..0d6e59d6eb23506ad4318eb405623bf1a73011a2",
+        "exit_code": 0,
+        "result": "Exactly seven target catalogues changed; no English/context/other path changed. Companion numstat measured 21 insertions and 21 deletions (3+3 per locale)."
+      },
+      {
+        "command": "env -i HOME=\"$ISO\" LOCAL_OPERATOR_CONFIG_DIR=\"$ISO/.local-operator\" PATH=\"$PATH\" TERM=xterm-256color node \"$LOCAL_OPERATOR_SCRATCHPAD/sign-send-audit-b/structural-audit.cjs\"",
+        "exit_code": 0,
+        "result": "failures: []; raw Git-object bytes; exact three changed values/raw lines per locale; key/ICU shape parity; NFC; no Cc/Cf or manual bidi; label reuse; locale punctuation; reference hashes; deterministic pseudo-expansion."
+      },
+      {
+        "command": "pnpm check-i18n:catalogues",
+        "exit_code": 1,
+        "result": "Generator byte-identical; check-duplicates 1908 files/0 duplicates; check-strings 2131 files/0 literals at or below baseline. ledger-check then reported exactly 21 pre-assembly stale source/target/receipt findings (3 for each of 7 ask_attest rows). Context parity was run separately below. This is not counted as a copy defect; manager assembly and rerun remain."
+      },
+      {
+        "command": "node scripts/i18n/context-parity.mjs",
+        "exit_code": 0,
+        "result": "PASS: every English key covered apart from 122 existing allowed gaps in 4 namespaces."
+      },
+      {
+        "command": "node --test scripts/i18n/locale-parity.test.mjs",
+        "exit_code": 0,
+        "result": "PASS: 45 tests, 45 pass, 0 fail; all locales key-complete and ICU placeholder parity."
+      },
+      {
+        "command": "node --test scripts/i18n/ur-activation.test.mjs",
+        "exit_code": 0,
+        "result": "PASS: 3 tests, 3 pass, 0 fail; 12,000 bundled Urdu values checked for manual bidi controls, forbidden script and NFC."
+      },
+      {
+        "command": "node --test scripts/i18n/bidi-isolation.test.mjs",
+        "exit_code": 0,
+        "result": "PASS: 18 tests, 18 pass, 0 fail, including the fribidi token-order probe and bundled Urdu runtime-isolation checks; not a visual app-rendering claim."
+      }
+    ]
+  },
+  "non_claims": [
+    "No rendered fit, clipping/overflow, screenshot, geometry, font fallback/shaping or native OS hardware-signature sheet behavior is claimed; those belong to the separate designer/QA lane.",
+    "No visual RTL rendering or native-app mirroring claim is made. Urdu evidence is logical source order, punctuation/control inspection and runtime bidi tests only.",
+    "Pseudo-localization is a custom source-only expansion probe, not a repository pseudo-locale or rendered long-text proof. No maxCells is declared for these keys.",
+    "Only the exact three keys per locale received semantic review; all other values received raw equality/scope checks only.",
+    "No ledger-assemble command was run and no worktree file, ledger, catalogue or repo receipt was edited. Manager receipt copying, assembly and gate rerun remain.",
+    "No full desktop suite, full pnpm check-i18n or CI success is claimed. The scoped catalogue gate stopped at the expected stale pre-assembly ledger; see command_evidence."
+  ]
+}

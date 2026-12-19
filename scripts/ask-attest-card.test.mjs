@@ -16,7 +16,7 @@ import { build } from "esbuild";
  *  - main's keyed refusals become the reader's sentence (`askAttestRefusalSentence`,
  *    through the shared `askRefusalSentence`), and none of them is an owner verdict
  *    that could shut the change door.
- *  - the card draws "Confirm and send…" beside Send answer ONLY where a surface
+ *  - the card draws "Sign and send…" beside Send answer ONLY where a surface
  *    wires `onConfirm`, and plain Send answer is unchanged beside it.
  */
 
@@ -76,7 +76,7 @@ await unlink(bundlePath);
 
 const SESSION = "0f9c1e2d3a4b";
 const NOW = 1_700_000_000_000;
-const CONFIRM_LABEL = "Confirm and send…";
+const CONFIRM_LABEL = "Sign and send…";
 const HINT =
 	"Only a confirmed answer counts as your approval for deleting or moving files.";
 
@@ -261,7 +261,7 @@ test("main's refusals read as keyed copy, never as an owner verdict", () => {
 		["answer_too_long", /too long to show in full/],
 		[
 			"answer_unconfirmed",
-			/sent without confirming, so changing it can't make it count.*Confirm and send\.$/,
+			/sent without confirming, so changing it can't make it count.*Sign and send\.$/,
 		],
 		[
 			"not_consent_bearing",
@@ -289,9 +289,9 @@ test("main's refusals read as keyed copy, never as an owner verdict", () => {
 
 /* ------------------------------------------------------------- the card ---- */
 
-test("the card offers Confirm and send… only where a surface wires onConfirm", () => {
+test("the card offers Sign and send… only where a surface wires onConfirm", () => {
 	/*
-	 * `Confirm and send…` is an item of the `More actions` menu (2026-11-24
+	 * `Sign and send…` is an item of the `More actions` menu (2026-11-24
 	 * consult), so it is not in static markup while the menu is closed. The item's
 	 * gate (present only with onConfirm) is pinned on the mounted card in
 	 * `ask-dismiss-panel.test.mjs`; what static markup shows is the hint that

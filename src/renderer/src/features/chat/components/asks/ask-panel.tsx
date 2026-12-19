@@ -204,7 +204,7 @@ export type AskPanelProps = {
 	onDismiss?: (ask: PendingAsk, reason: AskDismissReason) => void;
 	/**
 	 * SEND THE ANSWER AS THE OPERATOR (`asks.attestedAnswer`, `src/main/ask-attest.ts`):
-	 * the "Confirm and send…" / "Confirm change…" control beside Send answer / Update answer. Main
+	 * the "Sign and send…" / "Confirm change…" control beside Send answer / Update answer. Main
 	 * shows a native sheet and, on the person's confirm, attests the exact answer to
 	 * the runtime, so it is stamped as the operator's rather than `unverified` and the
 	 * dangerous-delete guard can count it as consent. `revise` is true from the change
@@ -750,7 +750,7 @@ const AskRow = ({
 	 * `Send answer` does" because it calls this, with the same gate.
 	 */
 	/*
-	 * Whether `More actions` has anything to hold: Confirm and send… where main
+	 * Whether `More actions` has anything to hold: Sign and send… where main
 	 * offers its sheet, Decline where the ask can be declined, Dismiss… where the
 	 * backend advertises it. The same three gates the buttons carried.
 	 */
@@ -1427,7 +1427,7 @@ const AskRow = ({
 							/*
 							 * ONE PRIMARY, ONE DOOR (the 2026-11-24 ask-panel consult, adopted by
 							 * the operator): the row held four competing controls - Send answer,
-							 * Confirm and send…, Decline and a far-right Dismiss… - and wrapped
+							 * Sign and send…, Decline and a far-right Dismiss… - and wrapped
 							 * to three lines at the drawer's 356 px floor. `More actions` now
 							 * holds the three that are not the ordinary answer; each stays a
 							 * DISTINCT action with its own outcome, so the menu merges nothing

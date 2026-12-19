@@ -1,0 +1,261 @@
+{
+  "schema": 1,
+  "auditor": {
+    "agent": "i18n-auditor",
+    "session_id": "799057bd551f",
+    "model": "openrouter/mistralai/mistral-5-flash",
+    "actual_model": "openrouter/mistralai/mistral-5-flash",
+    "model_source": "runtime session context",
+    "runtime_origin": "subagent",
+    "fallback": "none reported in runtime session context"
+  },
+  "model": "openrouter/mistralai/mistral-5-flash",
+  "instance": "799057bd551f-zh-CN-r2",
+  "audit_session": "799057bd551f",
+  "independent_audit": "B",
+  "wave": 2,
+  "date": "2026-12-17",
+  "locale": "zh-CN",
+  "namespace": "ui.chat.ask_attest",
+  "scope": "Wave-2 focused delta 0d6e59d6eb23506ad4318eb405623bf1a73011a2..c6285fb015c5bc8260b0370b8b12ca463c79cc92 for zh-CN/ui.chat.ask_attest: only ui.chat.ask_attest.refusal.answer_unconfirmed and ui.chat.ask_attest.refusal.not_consent_bearing; verifies prior ZH-01..ZH-04 and direct regressions. Action and every other locale/value unchanged; prior clean locale verdicts retained.",
+  "source_commit": "1c399c2e01a2055a1f9d784733b204ca166b00e6",
+  "delta_base": "0d6e59d6eb23506ad4318eb405623bf1a73011a2",
+  "audited_head": "c6285fb015c5bc8260b0370b8b12ca463c79cc92",
+  "status": "passed",
+  "note": "Wave 2 passed: ZH-01..ZH-04 fixed in the two zh-CN refusals. 审批, verb-forward/no repeated 你, bare label reuse, double ellipsis, JSON/key/ICU, NFC and unchanged scope verified; no rendered claims.",
+  "findings": [],
+  "sha256": {
+    "en": "e7fe55268103a25a975b02b5bcfae1e77567446e99fd0132444d95f266721489",
+    "source": "e7fe55268103a25a975b02b5bcfae1e77567446e99fd0132444d95f266721489",
+    "en_context": "91db192cfa407109994ce845f28cada4fc87b811cdf8b0b3e8a84e7b4b540590",
+    "zh-CN": "69ca018d9401182a2041b7316de6b7e8a56d62eff7eae484fbd1b04b0d5a937a",
+    "target": "69ca018d9401182a2041b7316de6b7e8a56d62eff7eae484fbd1b04b0d5a937a"
+  },
+  "source_sha256": "e7fe55268103a25a975b02b5bcfae1e77567446e99fd0132444d95f266721489",
+  "target_sha256": "69ca018d9401182a2041b7316de6b7e8a56d62eff7eae484fbd1b04b0d5a937a",
+  "context_sha256": "91db192cfa407109994ce845f28cada4fc87b811cdf8b0b3e8a84e7b4b540590",
+  "raw_bytes": {
+    "english": {
+      "path": "src/i18n/catalogues/en/ui.chat.ask_attest.json",
+      "commit": "c6285fb015c5bc8260b0370b8b12ca463c79cc92",
+      "original_source_commit": "1c399c2e01a2055a1f9d784733b204ca166b00e6",
+      "sha256": "e7fe55268103a25a975b02b5bcfae1e77567446e99fd0132444d95f266721489",
+      "bytes": 3545,
+      "unchanged_from_original_source": true
+    },
+    "english_context": {
+      "path": "src/i18n/catalogues/en/ui.chat.ask_attest.context.json",
+      "commit": "c6285fb015c5bc8260b0370b8b12ca463c79cc92",
+      "original_source_commit": "1c399c2e01a2055a1f9d784733b204ca166b00e6",
+      "sha256": "91db192cfa407109994ce845f28cada4fc87b811cdf8b0b3e8a84e7b4b540590",
+      "bytes": 13009,
+      "unchanged_from_original_source": true
+    },
+    "target": {
+      "path": "src/i18n/catalogues/zh-CN/ui.chat.ask_attest.json",
+      "commit": "c6285fb015c5bc8260b0370b8b12ca463c79cc92",
+      "sha256": "69ca018d9401182a2041b7316de6b7e8a56d62eff7eae484fbd1b04b0d5a937a",
+      "bytes": 3429
+    },
+    "target_base": {
+      "path": "src/i18n/catalogues/zh-CN/ui.chat.ask_attest.json",
+      "commit": "0d6e59d6eb23506ad4318eb405623bf1a73011a2",
+      "sha256": "c7b9744deb4e14ff87a1d0891cb2bf839fb3d556dbb23b1d527e1518d26345a0",
+      "bytes": 3450
+    }
+  },
+  "references": {
+    "core_commit": "d056671f4d8b38e48fa031b0bcad1d8ac33bdfb1",
+    "glossary": {
+      "path": "i18n/glossary.md",
+      "sha256": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7",
+      "bytes": 14891
+    },
+    "english_style_guide": {
+      "path": "i18n/style-guides/en.md",
+      "sha256": "c967c91037be79a7b184b3288b8c0326a261e4adae95b7db06d83e96f8ea6ec7",
+      "bytes": 3182
+    },
+    "locale_style_guide": {
+      "path": "i18n/style-guides/zh-CN.md",
+      "sha256": "6d9b370681d5d7fa19659240c4286a0617b303c44965b5804f4a763a2df17b52",
+      "bytes": 7164
+    }
+  },
+  "audited_keys": [
+    {
+      "key": "ui.chat.ask_attest.refusal.answer_unconfirmed",
+      "value": "回答未经确认就已发送，因此即使修改也无法算作你的审批。请让智能体重新提问，然后使用“签名并发送”。"
+    },
+    {
+      "key": "ui.chat.ask_attest.refusal.not_consent_bearing",
+      "value": "回答已发送，但未确认来自本人，因此不会算作你的审批。请让智能体重新提问，然后使用“签名并发送”。"
+    }
+  ],
+  "regression_action": {
+    "key": "ui.chat.ask_attest.action.confirm",
+    "value": "签名并发送……",
+    "unchanged_from_delta_base": true,
+    "trailing_u2026_count": 2
+  },
+  "prior_receipt": {
+    "instance": "799057bd551f-zh-CN",
+    "path": "$LOCAL_OPERATOR_SCRATCHPAD/sign-send-audit-b/receipts/799057bd551f-zh-CN.json",
+    "sha256": "64c9cb737862a3c576728d845d20a7ec61aa30da4e76906553a7dd29d126e957",
+    "preserved_byte_identical": true
+  },
+  "prior_finding_dispositions": [
+    {
+      "id": "ZH-01",
+      "severity": "MAJOR",
+      "key": "ui.chat.ask_attest.refusal.answer_unconfirmed",
+      "disposition": "fixed",
+      "evidence": "Verified value uses 审批 exactly once and contains no 批准.",
+      "verified_value": "回答未经确认就已发送，因此即使修改也无法算作你的审批。请让智能体重新提问，然后使用“签名并发送”。"
+    },
+    {
+      "id": "ZH-02",
+      "severity": "MAJOR",
+      "key": "ui.chat.ask_attest.refusal.not_consent_bearing",
+      "disposition": "fixed",
+      "evidence": "Verified value uses 审批 exactly once and contains no 批准.",
+      "verified_value": "回答已发送，但未确认来自本人，因此不会算作你的审批。请让智能体重新提问，然后使用“签名并发送”。"
+    },
+    {
+      "id": "ZH-03",
+      "severity": "MINOR",
+      "key": "ui.chat.ask_attest.refusal.answer_unconfirmed",
+      "disposition": "fixed",
+      "evidence": "Opening is verb-forward 回答; exactly one 你 remains (你的审批), with no 您 or repeated pronoun construction.",
+      "verified_value": "回答未经确认就已发送，因此即使修改也无法算作你的审批。请让智能体重新提问，然后使用“签名并发送”。"
+    },
+    {
+      "id": "ZH-04",
+      "severity": "MINOR",
+      "key": "ui.chat.ask_attest.refusal.not_consent_bearing",
+      "disposition": "fixed",
+      "evidence": "Opening is verb-forward 回答; exactly one 你 remains (你的审批), with no 您 or repeated pronoun construction.",
+      "verified_value": "回答已发送，但未确认来自本人，因此不会算作你的审批。请让智能体重新提问，然后使用“签名并发送”。"
+    }
+  ],
+  "independence": "Independent wave-2 audit B instance 799057bd551f-zh-CN-r2 (i18n-auditor session 799057bd551f) is a new read-only run, distinct from wave-one instance 799057bd551f-zh-CN. This auditor did not author or edit the remediation; no remediation translator identity was supplied, so no translator-session equivalence is asserted. The verdict derives only from scoped Git bytes and this auditor's prior findings; no other auditor's new receipt/verdict or MT service was used.",
+  "verdict_provenance": {
+    "path": "$LOCAL_OPERATOR_SCRATCHPAD/sign-send-audit-b/wave2-verdict-pre-receipt.json",
+    "sha256": "6448bc8f2293e1b09985b1da8da0c3dcc62d6114fa6fa8ddb1432fe648c242fb",
+    "formed_before_receipt": true
+  },
+  "semantic_checks": {
+    "approval_terminology": "PASS — ZH-01 and ZH-02 fixed: each refusal uses 审批 once and contains no 批准.",
+    "verb_forward_pronoun_style": "PASS — ZH-03 and ZH-04 fixed: both values open with 回答; exactly one 你 remains (你的审批), with no 您 or repeated-pronoun construction.",
+    "accuracy_and_consent": "PASS — sent-without-confirmation versus not-confirmed-as-yours remains distinct; changing the answer cannot retroactively create approval; the ask-again/use-Sign-and-send next step and polarity are preserved.",
+    "action_label_reuse": "PASS — each refusal contains exactly one “签名并发送” and neither contains the full ellipsis-bearing action or the old Confirm label.",
+    "quotation_and_punctuation": "PASS — mainland “…” quotes, full-width commas/stops, and the unchanged action 签名并发送…… with exactly two U+2026 marks.",
+    "native_idiom": "PASS — the revised clauses are concise and verb-forward; 本人所发 is expressed naturally as 来自本人, and no new calque or register issue was found."
+  },
+  "structural_checks": {
+    "evidence": "$LOCAL_OPERATOR_SCRATCHPAD/sign-send-audit-b/wave2-structural-results.json",
+    "evidence_sha256": "0850e97a40fb422b7d23e0c1b5acc0c3968097086a9ce1d7cf0648dcf325ae95",
+    "changed_paths": [
+      "src/i18n/catalogues/zh-CN/ui.chat.ask_attest.json"
+    ],
+    "changed_values": [
+      "ui.chat.ask_attest.refusal.answer_unconfirmed",
+      "ui.chat.ask_attest.refusal.not_consent_bearing"
+    ],
+    "changed_raw_line_keys": [
+      "ui.chat.ask_attest.refusal.answer_unconfirmed",
+      "ui.chat.ask_attest.refusal.not_consent_bearing"
+    ],
+    "unchanged_other_values": 31,
+    "other_locales_unchanged_by_path_delta": true,
+    "action_unchanged": true,
+    "key_count": 33,
+    "key_parity_with_english": true,
+    "icu_exact_shape_parity": {
+      "ui.chat.ask_attest.action.confirm": true,
+      "ui.chat.ask_attest.refusal.answer_unconfirmed": true,
+      "ui.chat.ask_attest.refusal.not_consent_bearing": true
+    },
+    "icu_note": "English and target values for the action and two refusals parse with @formatjs/icu-messageformat-parser and contain zero arguments, plurals, selects, categories, or rich tags.",
+    "nfc": {
+      "ui.chat.ask_attest.action.confirm": true,
+      "ui.chat.ask_attest.refusal.answer_unconfirmed": true,
+      "ui.chat.ask_attest.refusal.not_consent_bearing": true
+    },
+    "controls": {
+      "ui.chat.ask_attest.action.confirm": {
+        "manual_bidi": false,
+        "any_Cc_or_Cf": false
+      },
+      "ui.chat.ask_attest.refusal.answer_unconfirmed": {
+        "manual_bidi": false,
+        "any_Cc_or_Cf": false
+      },
+      "ui.chat.ask_attest.refusal.not_consent_bearing": {
+        "manual_bidi": false,
+        "any_Cc_or_Cf": false
+      }
+    },
+    "refusal_checks": {
+      "ui.chat.ask_attest.refusal.answer_unconfirmed": {
+        "value": "回答未经确认就已发送，因此即使修改也无法算作你的审批。请让智能体重新提问，然后使用“签名并发送”。",
+        "approval_term_审批": 1,
+        "old_term_批准": 0,
+        "pronoun_你": 1,
+        "formal_pronoun_您": 0,
+        "pronoun_free_opening": true,
+        "exact_quoted_bare_label_occurrences": 1,
+        "contains_full_action_with_ellipsis": false,
+        "old_confirm_label_absent": true,
+        "ends_with_fullwidth_stop": true,
+        "ascii_stop_absent": true,
+        "fullwidth_comma_count": 2,
+        "fullwidth_stop_count": 2
+      },
+      "ui.chat.ask_attest.refusal.not_consent_bearing": {
+        "value": "回答已发送，但未确认来自本人，因此不会算作你的审批。请让智能体重新提问，然后使用“签名并发送”。",
+        "approval_term_审批": 1,
+        "old_term_批准": 0,
+        "pronoun_你": 1,
+        "formal_pronoun_您": 0,
+        "pronoun_free_opening": true,
+        "exact_quoted_bare_label_occurrences": 1,
+        "contains_full_action_with_ellipsis": false,
+        "old_confirm_label_absent": true,
+        "ends_with_fullwidth_stop": true,
+        "ascii_stop_absent": true,
+        "fullwidth_comma_count": 3,
+        "fullwidth_stop_count": 2
+      }
+    },
+    "failures": []
+  },
+  "command_evidence": {
+    "cwd": "~/local-operator-ui/.worktrees/sign-and-send-copy",
+    "isolation": "The verification script ran with env -i and HOME/LOCAL_OPERATOR_CONFIG_DIR under $LOCAL_OPERATOR_SCRATCHPAD/sign-send-audit-b/isolated-home-1; PATH and TERM=xterm-256color were supplied and NO_COLOR was absent.",
+    "commands": [
+      {
+        "command": "git -C ~/local-operator-ui/.worktrees/sign-and-send-copy diff --name-status 0d6e59d6eb23506ad4318eb405623bf1a73011a2..c6285fb015c5bc8260b0370b8b12ca463c79cc92",
+        "exit_code": 0,
+        "result": "Only M src/i18n/catalogues/zh-CN/ui.chat.ask_attest.json. Companion --numstat measured 2 insertions and 2 deletions."
+      },
+      {
+        "command": "node --check $LOCAL_OPERATOR_SCRATCHPAD/sign-send-audit-b/wave2-verify.cjs",
+        "exit_code": 0,
+        "result": "Helper syntax valid."
+      },
+      {
+        "command": "env -i HOME=\"$ISO\" LOCAL_OPERATOR_CONFIG_DIR=\"$ISO/.local-operator\" PATH=\"$PATH\" TERM=xterm-256color node \"$LOCAL_OPERATOR_SCRATCHPAD/sign-send-audit-b/wave2-verify.cjs\"",
+        "exit_code": 0,
+        "result": "failures: []. Exactly two changed values/raw lines; 31 other zh-CN values and all other locale paths unchanged; action unchanged; key/ICU parity, NFC, controls, 审批, pronoun, bare-label and punctuation checks passed."
+      }
+    ]
+  },
+  "non_claims": [
+    "Only the two remediation values and direct action/structural regressions were reviewed; fr, es, ru, vi, ur and hi verdicts were retained without reopening.",
+    "No other auditor's new receipt or verdict was read or used.",
+    "No rendered fit, overflow, screenshot, geometry, font shaping, native OS-sheet behavior, pseudo-localization or visual RTL claim is made.",
+    "No full-namespace semantic re-audit, full desktop suite, CI run, or repository ledger-gate success is claimed.",
+    "No ledger-assemble command was run and no worktree, catalogue, ledger, or repo receipt was edited; the wave-one receipt remains byte-identical."
+  ]
+}

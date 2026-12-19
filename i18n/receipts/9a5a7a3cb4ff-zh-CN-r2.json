@@ -1,0 +1,284 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "model": "openrouter/mistralai/mistral-5-flash",
+  "instance": "9a5a7a3cb4ff-zh-CN-r2",
+  "audit_session": "9a5a7a3cb4ff",
+  "auditor_provenance": {
+    "agent": "i18n-auditor",
+    "session_id": "9a5a7a3cb4ff",
+    "runtime_origin": "subagent",
+    "runtime_identity": "openrouter/mistralai/mistral-5-flash",
+    "served_model": "mistralai/mistral-5-flash",
+    "model_source": "current runtime context and sanitized transcript identity/usage metadata",
+    "fallback": "none observed; identity and served model agree; zero fallback metadata in 265 records",
+    "fallback_metadata_count": 0,
+    "transcript_lines_scanned": 265,
+    "evidence_path": "/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/r2/evidence/auditor-runtime.json",
+    "evidence_sha256": "9e14f27916231ea4784220435b629e875ac751a876ced707ec99137eb06dea42",
+    "mt_service_used": false
+  },
+  "date": "2026-12-17",
+  "locale": "zh-CN",
+  "namespace": "ui.chat.ask_attest",
+  "repo": "damianvtran/local-operator-ui",
+  "scope": "Wave 2 focused delta 0d6e59d6eb23506ad4318eb405623bf1a73011a2..c6285fb015c5bc8260b0370b8b12ca463c79cc92: only two zh-CN refusal values changed; verify ZH-01, ZH-02, ZH-03, ZH-04 remediation and direct regressions. Action and every other locale/value are unchanged.",
+  "scope_details": {
+    "delta_base": "0d6e59d6eb23506ad4318eb405623bf1a73011a2",
+    "delta_head": "c6285fb015c5bc8260b0370b8b12ca463c79cc92",
+    "changed_keys": [
+      "ui.chat.ask_attest.refusal.answer_unconfirmed",
+      "ui.chat.ask_attest.refusal.not_consent_bearing"
+    ],
+    "changed_key_count": 2,
+    "unchanged_zh_values": 31,
+    "action_unchanged": true,
+    "prior_finding_ids": [
+      "ZH-01",
+      "ZH-02",
+      "ZH-03",
+      "ZH-04"
+    ],
+    "other_locales_byte_identical": [
+      "fr",
+      "es",
+      "ru",
+      "vi",
+      "ur",
+      "hi"
+    ],
+    "other_locale_verdicts": "retained; not reopened"
+  },
+  "audited_head": "c6285fb015c5bc8260b0370b8b12ca463c79cc92",
+  "previous_audited_head": "0d6e59d6eb23506ad4318eb405623bf1a73011a2",
+  "english_source_commit": "1c399c2e01a2055a1f9d784733b204ca166b00e6",
+  "status": "passed",
+  "findings": [],
+  "note": "Audit A r2 zh-CN: passed; ZH-01..ZH-04 verified fixed; 审批 and no repeated 你 confirmed; action/ICU/NFC/scope clean. Other locales retained; render/native OS not claimed.",
+  "sha256": {
+    "en": "e7fe55268103a25a975b02b5bcfae1e77567446e99fd0132444d95f266721489",
+    "source": "e7fe55268103a25a975b02b5bcfae1e77567446e99fd0132444d95f266721489",
+    "en_context": "91db192cfa407109994ce845f28cada4fc87b811cdf8b0b3e8a84e7b4b540590",
+    "zh-CN": "69ca018d9401182a2041b7316de6b7e8a56d62eff7eae484fbd1b04b0d5a937a",
+    "target": "69ca018d9401182a2041b7316de6b7e8a56d62eff7eae484fbd1b04b0d5a937a"
+  },
+  "context_sha256": "91db192cfa407109994ce845f28cada4fc87b811cdf8b0b3e8a84e7b4b540590",
+  "byte_hashes": {
+    "english": {
+      "path": "src/i18n/catalogues/en/ui.chat.ask_attest.json",
+      "commit": "c6285fb015c5bc8260b0370b8b12ca463c79cc92",
+      "source_commit": "1c399c2e01a2055a1f9d784733b204ca166b00e6",
+      "previous_head": "0d6e59d6eb23506ad4318eb405623bf1a73011a2",
+      "sha256": "e7fe55268103a25a975b02b5bcfae1e77567446e99fd0132444d95f266721489",
+      "raw_bytes": "NEW Git object; identical to OLD and original English source"
+    },
+    "english_context": {
+      "path": "src/i18n/catalogues/en/ui.chat.ask_attest.context.json",
+      "commit": "c6285fb015c5bc8260b0370b8b12ca463c79cc92",
+      "source_commit": "1c399c2e01a2055a1f9d784733b204ca166b00e6",
+      "previous_head": "0d6e59d6eb23506ad4318eb405623bf1a73011a2",
+      "sha256": "91db192cfa407109994ce845f28cada4fc87b811cdf8b0b3e8a84e7b4b540590",
+      "raw_bytes": "NEW Git object; identical to OLD and original context"
+    },
+    "target": {
+      "path": "src/i18n/catalogues/zh-CN/ui.chat.ask_attest.json",
+      "commit": "c6285fb015c5bc8260b0370b8b12ca463c79cc92",
+      "previous_head": "0d6e59d6eb23506ad4318eb405623bf1a73011a2",
+      "sha256": "69ca018d9401182a2041b7316de6b7e8a56d62eff7eae484fbd1b04b0d5a937a",
+      "old_sha256": "c7b9744deb4e14ff87a1d0891cb2bf839fb3d556dbb23b1d527e1518d26345a0",
+      "raw_bytes": "NEW Git object; identical to worktree"
+    }
+  },
+  "audited_keys": [
+    "ui.chat.ask_attest.refusal.answer_unconfirmed",
+    "ui.chat.ask_attest.refusal.not_consent_bearing"
+  ],
+  "audited_values": {
+    "ui.chat.ask_attest.refusal.answer_unconfirmed": "回答未经确认就已发送，因此即使修改也无法算作你的审批。请让智能体重新提问，然后使用“签名并发送”。",
+    "ui.chat.ask_attest.refusal.not_consent_bearing": "回答已发送，但未确认来自本人，因此不会算作你的审批。请让智能体重新提问，然后使用“签名并发送”。"
+  },
+  "action_regression": {
+    "key": "ui.chat.ask_attest.action.confirm",
+    "value": "签名并发送……",
+    "unchanged": true,
+    "U+2026_count": 2,
+    "bare_label": "签名并发送",
+    "quoted_label": "“签名并发送”",
+    "occurrences_in_each_refusal": 1,
+    "ellipsis_in_either_refusal": false
+  },
+  "references": {
+    "core_sha": "d056671f4d8b38e48fa031b0bcad1d8ac33bdfb1",
+    "glossary": {
+      "path": "i18n/glossary.md",
+      "core_sha": "d056671f4d8b38e48fa031b0bcad1d8ac33bdfb1",
+      "sha256": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7"
+    },
+    "style_guide": {
+      "path": "i18n/style-guides/zh-CN.md",
+      "core_sha": "d056671f4d8b38e48fa031b0bcad1d8ac33bdfb1",
+      "sha256": "6d9b370681d5d7fa19659240c4286a0617b303c44965b5804f4a763a2df17b52"
+    },
+    "content_basis": "Pinned glossary/style rules read in wave 1 and reapplied only to this delta; other locales not reopened."
+  },
+  "prior_wave": {
+    "instance": "9a5a7a3cb4ff-zh-CN",
+    "receipt_path": "/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/receipts/9a5a7a3cb4ff-zh-CN.json",
+    "receipt_sha256": "9a7f021e2bd17feef617b2c325d0ae12c90f0e1a34f500a8d8f9930eecc7186b",
+    "status": "passed",
+    "preserved_byte_identical": true
+  },
+  "prior_finding_dispositions": {
+    "ZH-01": {
+      "disposition": "verified_fixed",
+      "evidence_refs": [
+        "approval_terminology",
+        "pronoun_style"
+      ],
+      "evidence": {
+        "approval_terminology": "Both new refusals contain 审批 once and 批准 zero times; pinned glossary zh-CN approvals term is 审批.",
+        "pronoun_style": "你 counts changed 2→1 (answer_unconfirmed) and 3→1 (not_consent_bearing); 您=0. Opening 你的回答 was removed. One 你的审批 remains per value; no 你/您 repetition remains, and the style guide does not ban a single pronoun."
+      }
+    },
+    "ZH-02": {
+      "disposition": "verified_fixed",
+      "evidence_refs": [
+        "approval_terminology",
+        "pronoun_style"
+      ],
+      "evidence": {
+        "approval_terminology": "Both new refusals contain 审批 once and 批准 zero times; pinned glossary zh-CN approvals term is 审批.",
+        "pronoun_style": "你 counts changed 2→1 (answer_unconfirmed) and 3→1 (not_consent_bearing); 您=0. Opening 你的回答 was removed. One 你的审批 remains per value; no 你/您 repetition remains, and the style guide does not ban a single pronoun."
+      }
+    },
+    "ZH-03": {
+      "disposition": "verified_fixed",
+      "evidence_refs": [
+        "approval_terminology",
+        "pronoun_style"
+      ],
+      "evidence": {
+        "approval_terminology": "Both new refusals contain 审批 once and 批准 zero times; pinned glossary zh-CN approvals term is 审批.",
+        "pronoun_style": "你 counts changed 2→1 (answer_unconfirmed) and 3→1 (not_consent_bearing); 您=0. Opening 你的回答 was removed. One 你的审批 remains per value; no 你/您 repetition remains, and the style guide does not ban a single pronoun."
+      }
+    },
+    "ZH-04": {
+      "disposition": "verified_fixed",
+      "evidence_refs": [
+        "approval_terminology",
+        "pronoun_style"
+      ],
+      "evidence": {
+        "approval_terminology": "Both new refusals contain 审批 once and 批准 zero times; pinned glossary zh-CN approvals term is 审批.",
+        "pronoun_style": "你 counts changed 2→1 (answer_unconfirmed) and 3→1 (not_consent_bearing); 您=0. Opening 你的回答 was removed. One 你的审批 remains per value; no 你/您 repetition remains, and the style guide does not ban a single pronoun."
+      }
+    }
+  },
+  "disposition_mapping_note": "The operator brief supplied ZH-01..ZH-04 and two category pairs but no original ID-to-key map. Audit B's new receipt/verdict was not read. Both briefed categories were independently verified in both changed values, so every ID is dispositioned without inventing the unread original mapping.",
+  "semantic_verdict": {
+    "path": "/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/r2/verdict.json",
+    "sha256": "01304cb23624f0f86e00fb8b21b7b5dcc19bf1e0222e19f32d93f84c414243de",
+    "status": "passed",
+    "findings": []
+  },
+  "semantic_checks": {
+    "approval_terminology": {
+      "status": "pass",
+      "evidence": "Both new refusals contain 审批 once and 批准 zero times; pinned glossary zh-CN approvals term is 审批."
+    },
+    "verb_forward_no_repeated_pronoun": {
+      "status": "pass",
+      "evidence": "你 counts changed 2→1 (answer_unconfirmed) and 3→1 (not_consent_bearing); 您=0. Opening 你的回答 was removed. One 你的审批 remains per value; no 你/您 repetition remains, and the style guide does not ban a single pronoun."
+    },
+    "meaning_and_consent": {
+      "status": "pass",
+      "evidence": "回答未经确认就已发送／即使修改也无法算作你的审批 preserves the unconfirmed-send and no-retroactive-approval meaning. 回答已发送／但未确认来自本人／不会算作你的审批 preserves sent-but-not-attested authorship and no approval. Directives and polarity are unchanged."
+    },
+    "exact_bare_action_reuse": {
+      "status": "pass",
+      "evidence": "Both refusals contain “签名并发送” exactly once with no ellipsis."
+    },
+    "two_U+2026_action_ellipsis": {
+      "status": "pass",
+      "evidence": "签名并发送…… is unchanged and contains exactly two U+2026; no ASCII three-dot ellipsis."
+    },
+    "json_key_ICU_NFC": {
+      "status": "pass",
+      "evidence": "Valid flat JSON, 33-key English parity, 6/6 real-ICU parses, zero arguments/plurals/selects, and all 33 zh-CN values NFC."
+    },
+    "unchanged_scope": {
+      "status": "pass",
+      "evidence": "Only the zh-CN catalogue path changed; exactly two values changed, 31 remained equal, action unchanged, and English/context/six other locales are byte-identical."
+    }
+  },
+  "independence": "Audit instance 9a5a7a3cb4ff-zh-CN-r2 is a focused follow-up by independent audit A session 9a5a7a3cb4ff, distinct from translation agent i18n-translator (wave-one instance a6bccace9822); remediation authorship is not inferred. The wave-one shared model identity is disclosed. No audit B new receipt/verdict or external MT service was used.",
+  "command_evidence": [
+    {
+      "command": "env -i HOME=/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/r2/isolated-home/mechanical LOCAL_OPERATOR_CONFIG_DIR=/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/r2/isolated-home/mechanical/.local-operator PATH=\"$PATH\" TERM=xterm-256color PYTHONDONTWRITEBYTECODE=1 /opt/homebrew/bin/python3 /Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/r2/mechanical_r2.py",
+      "cwd": "/Users/damian",
+      "exit_code": 0,
+      "result": "0 problems; exactly two refusal changes, 31 unchanged zh-CN values, action/other locales byte-identical; 审批, pronoun, label, ellipsis and NFC checks passed.",
+      "log_path": "/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/r2/evidence/mechanical.log",
+      "log_sha256": "ac70bfb3aea220294c8fc6812072058b1cf8ac4db45b50aa02cf82245cb07b5f",
+      "isolation": "env -i with dedicated HOME and LOCAL_OPERATOR_CONFIG_DIR under r2 scratch",
+      "data_path": "/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/r2/evidence/mechanical.json",
+      "data_sha256": "27e261c593f9a69d43acf2d98067bdc57c5f01e70ee5e653fe3e525a580e69f9"
+    },
+    {
+      "command": "env -i HOME=/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/r2/isolated-home/icu LOCAL_OPERATOR_CONFIG_DIR=/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/r2/isolated-home/icu/.local-operator PATH=\"$PATH\" TERM=xterm-256color node /Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/r2/icu_r2.mjs",
+      "cwd": "/Users/damian",
+      "exit_code": 0,
+      "result": "6/6 English/zh-CN values parsed; zero arguments and zero plural/select structures; zero problems.",
+      "log_path": "/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/r2/evidence/icu.log",
+      "log_sha256": "1ae7f799627ea25d7eb952a1a333e9f217ec60e337471a35c0ef671748e0dbbe",
+      "isolation": "env -i with dedicated HOME and LOCAL_OPERATOR_CONFIG_DIR under r2 scratch",
+      "data_path": "/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/r2/evidence/icu.json",
+      "data_sha256": "e523b29ba8144ef9bfc58d6b771122d1983f1f162de8d1f9b3e68e6601cda92b"
+    },
+    {
+      "command": "env -i HOME=/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/r2/isolated-home/locale-parity LOCAL_OPERATOR_CONFIG_DIR=/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/r2/isolated-home/locale-parity/.local-operator PATH=\"$PATH\" TERM=xterm-256color node --test --test-name-pattern='^\\[zh-CN\\]' scripts/i18n/locale-parity.test.mjs",
+      "cwd": "/Users/damian/local-operator-ui/.worktrees/sign-and-send-copy",
+      "exit_code": 0,
+      "result": "Focused repository validator: 6 zh-CN tests passed, 0 failed.",
+      "log_path": "/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/r2/evidence/locale-parity-zh.log",
+      "log_sha256": "3b5178730a7bab78578fe6ccca4b3767a15bdff029d21c7bd6cfb883a7f0fb1e",
+      "isolation": "env -i with dedicated HOME and LOCAL_OPERATOR_CONFIG_DIR under r2 scratch"
+    },
+    {
+      "command": "git -C /Users/damian/local-operator-ui/.worktrees/sign-and-send-copy diff --check 0d6e59d6eb23506ad4318eb405623bf1a73011a2..c6285fb015c5bc8260b0370b8b12ca463c79cc92",
+      "cwd": "/Users/damian/local-operator-ui/.worktrees/sign-and-send-copy",
+      "exit_code": 0,
+      "result": "Exit 0 with no output.",
+      "log_path": "/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/r2/evidence/git-diff-check.log",
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "isolation": "Read-only Git check; no product config accessed"
+    },
+    {
+      "command": "git -C /Users/damian/local-operator-ui/.worktrees/sign-and-send-copy diff --name-status 0d6e59d6eb23506ad4318eb405623bf1a73011a2..c6285fb015c5bc8260b0370b8b12ca463c79cc92",
+      "cwd": "/Users/damian/local-operator-ui/.worktrees/sign-and-send-copy",
+      "exit_code": 0,
+      "result": "Only M src/i18n/catalogues/zh-CN/ui.chat.ask_attest.json.",
+      "log_path": "/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/r2/evidence/delta-paths.log",
+      "log_sha256": "548dedd0334814721e9a0c5d02ea09747a95ba9a57fcc459b684351b842f71fb",
+      "isolation": "Read-only Git check; no product config accessed"
+    },
+    {
+      "command": "env -i HOME=/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/r2/isolated-home/runtime LOCAL_OPERATOR_CONFIG_DIR=/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/r2/isolated-home/runtime/.local-operator PATH=\"$PATH\" TERM=xterm-256color PYTHONDONTWRITEBYTECODE=1 /opt/homebrew/bin/python3 /Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/r2/runtime_metadata_r2.py",
+      "cwd": "/Users/damian",
+      "exit_code": 0,
+      "result": "Actual runtime identity openrouter/mistralai/mistral-5-flash; served mistralai/mistral-5-flash; zero fallback metadata in 265 records.",
+      "log_path": "/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/r2/evidence/auditor-runtime.log",
+      "log_sha256": "9e14f27916231ea4784220435b629e875ac751a876ced707ec99137eb06dea42",
+      "isolation": "env -i with dedicated HOME and LOCAL_OPERATOR_CONFIG_DIR under r2 scratch",
+      "data_path": "/Users/damian/.local-operator/sessions/9a5a7a3cb4ff/scratchpad/sign-send-audit-a/r2/evidence/auditor-runtime.json",
+      "data_sha256": "9e14f27916231ea4784220435b629e875ac751a876ced707ec99137eb06dea42"
+    }
+  ],
+  "non_claims": [
+    "Other locale verdicts were retained, not reopened; their raw catalogues are byte-identical across this delta.",
+    "No rendered fit, clipping, geometry, native OS/hardware-signature sheet, visual UI or visual RTL claim.",
+    "No new full-suite or pseudo-localization run; this was a focused two-value delta and direct-regression pass.",
+    "Audit B's original ID-to-key map was not read or inferred; both briefed remediation categories were verified in both values.",
+    "ledger-assemble was not run; no worktree, catalogue, ledger or repo receipt was edited; no activation or release claim."
+  ]
+}

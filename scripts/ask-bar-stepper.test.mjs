@@ -1762,7 +1762,7 @@ test("AskBar gates dismiss menu on onDismiss, hides Confirm when remoteApproval 
 		assert.equal(
 			view.host.querySelector("[data-lo-ask-bar-confirm]"),
 			null,
-			"Confirm and send is hidden when remoteApproval is true",
+			"Sign and send is hidden when remoteApproval is true",
 		);
 
 		const body = view.host.querySelector("[data-lo-ask-bar-body]");
@@ -1800,7 +1800,7 @@ test("AskBar gates dismiss menu on onDismiss, hides Confirm when remoteApproval 
 		);
 		assert.ok(
 			view.host.querySelector("[data-lo-ask-bar-confirm]"),
-			"Confirm and send renders when local and ask is complete",
+			"Sign and send renders when local and ask is complete",
 		);
 	} finally {
 		view.unmount();
