@@ -30,6 +30,11 @@ import {
 	sanitizeFinderPreferences,
 } from "@features/chat/components/canvas/finder-layout";
 import {
+	DEFAULT_SIDEBAR_APPEARANCE,
+	type SidebarAppearance,
+	sanitizeSidebarAppearance,
+} from "@features/chat/sidebar-appearance";
+import {
 	DEFAULT_SIDEBAR_REGIONS,
 	type SidebarOrder,
 	type SidebarRegions,
@@ -1012,6 +1017,15 @@ type UiPreferencesState = {
 	chatSidebarView: SidebarView;
 
 	/**
+	 * How the sidebar's chat rows look (row height, the time, agent pictures); see
+	 * `sidebar-appearance.ts`, which owns the fields, the defaults and the
+	 * judgement. Default = today's sidebar, and a blob saved before this field
+	 * existed lacks the key, so `mergePersistedUiPreferences` supplies the defaults
+	 * and no version step is needed (`UI_PREFERENCES_VERSION` stays where it is).
+	 */
+	sidebarAppearance: SidebarAppearance;
+
+	/**
 	 * The built-ins offer the reader dismissed, as the SIGNATURE of the offer
 	 * they dismissed — `features/agents/builtin-offer.ts` derives the value from
 	 * the names on offer and holds the read-side guard. `""` means nothing has
@@ -1091,6 +1105,12 @@ type UiPreferencesState = {
 	 * `toggleSection`/`moveSection`, which each return a complete next view.
 	 */
 	setChatSidebarView: (view: SidebarView) => void;
+
+	/**
+	 * Change some of the row appearance fields. Takes a patch: a field it leaves
+	 * out, or names with a value the field does not allow, keeps its current value.
+	 */
+	setSidebarAppearance: (patch: Partial<SidebarAppearance>) => void;
 
 	/**
 	 * Record the built-ins offer's signature as dismissed. Takes the resolved
@@ -2214,6 +2234,7 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 			 */
 			chatSidebarRegions: DEFAULT_SIDEBAR_REGIONS,
 			chatSidebarView: DEFAULT_SIDEBAR_VIEW,
+			sidebarAppearance: DEFAULT_SIDEBAR_APPEARANCE,
 			chatSidebarListHeight: null,
 			chatSidebarOrder: "entities-first",
 			dismissedBuiltinOfferSignature: "",
@@ -2659,6 +2680,15 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 				});
 			},
 
+			setSidebarAppearance: (patch: Partial<SidebarAppearance>) => {
+				set((state) => ({
+					sidebarAppearance: sanitizeSidebarAppearance(
+						patch,
+						sanitizeSidebarAppearance(state.sidebarAppearance),
+					),
+				}));
+			},
+
 			dismissBuiltinOffer: (signature: string) => {
 				set({
 					dismissedBuiltinOfferSignature: signature,
@@ -3099,6 +3129,8 @@ export function mergePersistedUiPreferences(
 		customThemeId: sanitizeCustomThemeId(blob.customThemeId),
 		fontScale: sanitizeFontScale(blob.fontScale),
 		fontFamily: sanitizeFontFamily(blob.fontFamily),
+		/* Per field, from what the BLOB says: an absent key is today's sidebar. */
+		sidebarAppearance: sanitizeSidebarAppearance(blob.sidebarAppearance),
 	};
 }
 

@@ -682,9 +682,23 @@ test("overview card and sidebar headers use calm low-cognitive-load muted tones"
 		sidebarHeadingSrc.includes("font-normal text-ink-dim"),
 		"Sidebar section headers use quiet normal weight and text-ink-dim",
 	);
+	/*
+	 * The row class is declared once in `sidebar-appearance.ts` (shared with the Settings
+	 * preview) and bound by `chat-sidebar.tsx`, so the calm resting tone is read from the
+	 * declaration and the binding is asserted beside it.
+	 */
+	const sidebarAppearanceSrc = read(
+		"src/renderer/src/features/chat/sidebar-appearance.ts",
+	);
 	assert.ok(
-		sidebarSrc.includes("text-body-sm text-ink-muted hover:bg-row-hover"),
+		sidebarAppearanceSrc.includes(
+			"text-body-sm text-ink-muted hover:bg-row-hover",
+		),
 		"Resting unselected sidebar rows sit calmly in text-ink-muted until hovered or selected",
+	);
+	assert.ok(
+		sidebarSrc.includes("const rowStyle = SIDEBAR_ROW_STYLE;"),
+		"The sidebar's rows take that shared calm style rather than a copy of it",
 	);
 });
 

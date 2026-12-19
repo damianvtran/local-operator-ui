@@ -362,6 +362,13 @@ import {
 	unreadMarkKind,
 } from "../mark-all-read";
 import { readAckCopy, readAckNoticeSentence } from "../read-ack-notice";
+import {
+	SIDEBAR_ROW_BOX_STYLE,
+	SIDEBAR_ROW_STYLE,
+	SIDEBAR_ROW_TIME_STYLE,
+	sanitizeSidebarAppearance,
+	sidebarRowDensityClass,
+} from "../sidebar-appearance";
 import { catalogueGate, cataloguePlaceholder } from "../sidebar-catalogue-gate";
 import {
 	catalogueTailView,
@@ -446,8 +453,7 @@ type Props = {
 	) => void;
 	onStageDraft: (target?: ChatTarget, fresh?: boolean) => void;
 };
-const rowStyle =
-	"flex min-h-8 min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-body-sm text-ink-muted hover:bg-row-hover hover:text-ink group-hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2";
+const rowStyle = SIDEBAR_ROW_STYLE;
 
 /*
  * The conversation row's BOX - the element main's `ce5fd9578` put around the button,
@@ -466,8 +472,7 @@ const rowStyle =
  * the picture, and only reachable while this wrapper is hovered or the link
  * itself holds focus - which is why the class is here rather than on the button.
  */
-const rowBoxStyle =
-	"group/row relative flex min-h-8 items-center gap-1 rounded-md";
+const rowBoxStyle = SIDEBAR_ROW_BOX_STYLE;
 
 /*
  * Where the bulk read receipt's label stops fitting, in the width of the header
@@ -1119,6 +1124,8 @@ type MemoizedSessionRowProps = {
 	basis: string;
 	groupBy: string;
 	chatSidebarView: unknown;
+	/* A change must reach the memoised row: its closure reads the setting. */
+	sidebarAppearance: unknown;
 	pinsEnabled: boolean;
 	archiveEnabled: boolean;
 	tagsAvailable: boolean;
@@ -1939,6 +1946,22 @@ export const ChatSidebar = memo(function ChatSidebar({
 	const setChatSidebarView = useUiPreferencesStore(
 		(state) => state.setChatSidebarView,
 	);
+	/*
+	 * HOW A CHAT ROW LOOKS (Settings > Appearance > Sidebar). Every field's default
+	 * is today's row, and each one draws NOTHING at its default: an empty class
+	 * (`rowDensityClass`), the time span and the leading picture exactly as they
+	 * were. `sanitize` rather than a raw read because a rehydrated or replaced state
+	 * is not the setter's path.
+	 */
+	const rawSidebarAppearance = useUiPreferencesStore(
+		(state) => state.sidebarAppearance,
+	);
+	const {
+		density: rowDensity,
+		timeOnRows,
+		agentPictures,
+	} = sanitizeSidebarAppearance(rawSidebarAppearance);
+	const rowDensityClass = sidebarRowDensityClass(rowDensity);
 	const [viewOpen, setViewOpen] = useState(false);
 	const [expanded, setExpanded] = useState<Record<string, boolean>>(() => {
 		try {
@@ -5360,6 +5383,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 				basis={view.basis}
 				groupBy={groupBy}
 				chatSidebarView={chatSidebarView}
+				sidebarAppearance={rawSidebarAppearance}
 				pinsEnabled={pinsEnabled}
 				archiveEnabled={archiveEnabled}
 				tagsAvailable={tagsAvailable}
@@ -5407,7 +5431,12 @@ export const ChatSidebar = memo(function ChatSidebar({
 			// action (including hover prewarm) has a session to address.
 			return (
 				<div
-					className={cn(rowBoxStyle, current && rowCurrent, USER_CONTENT_CLASS)}
+					className={cn(
+						rowBoxStyle,
+						rowDensityClass,
+						current && rowCurrent,
+						USER_CONTENT_CLASS,
+					)}
 					data-workspace-current={current ? "" : undefined}
 				>
 					<button
@@ -5415,7 +5444,12 @@ export const ChatSidebar = memo(function ChatSidebar({
 						data-chat-row
 						data-starting-draft={start.key}
 						aria-current={current ? "page" : undefined}
-						className={cn(rowStyle, "grow text-start", current && rowCurrent)}
+						className={cn(
+							rowStyle,
+							rowDensityClass,
+							"grow text-start",
+							current && rowCurrent,
+						)}
 						onClick={() => {
 							openDraft(start.key);
 							navigate("/chat");
@@ -5878,6 +5912,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 				data-session-archived={archived ? "true" : undefined}
 				className={cn(
 					rowStyle,
+					rowDensityClass,
 					// `w-full` became `min-w-0 grow` when the wrapper arrived: the button shares
 					// the row's box with whatever the wrapper carries beside it, and a full-width
 					// button inside a flex wrapper with a sibling is a row that overflows.
@@ -5997,7 +6032,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 					className="flex min-w-0 flex-1 items-center gap-1.5 [@media(hover:none)]:pe-8"
 				>
 					<span className="flex min-w-0 flex-1 items-center gap-1.5">
-						<ChatSessionPicture row={row} />
+						<ChatSessionPicture row={row} always={agentPictures} />
 						<ChatRowTitle text={label} />
 					</span>
 					{/*
@@ -6124,12 +6159,15 @@ export const ChatSidebar = memo(function ChatSidebar({
 									nowSeconds={listNow / 1000}
 									variant="row"
 								/>
-								{!isRunningRow(row) &&
+								{/* Off hides the DRAWN time only: the `sr-only` sentence at the end of the
+								    row button stays, so the row's accessible name does not change. */}
+								{timeOnRows &&
+									!isRunningRow(row) &&
 									relativeTime(row, listNow, view.basis) && (
 										<span
 											aria-hidden="true"
 											data-session-time
-											className="shrink-0 font-mono text-ink-dim text-mono-sm tabular-nums"
+											className={SIDEBAR_ROW_TIME_STYLE}
 										>
 											{relativeTime(row, listNow, view.basis)}
 										</span>
@@ -6439,7 +6477,12 @@ export const ChatSidebar = memo(function ChatSidebar({
 					onBlur={keepFlyoutWhileFocusStaysInRow}
 					/* User content, as the menu path's row box below (round 1, M1). */
 					data-workspace-current={current ? "" : undefined}
-					className={cn(rowBoxStyle, current && rowCurrent, USER_CONTENT_CLASS)}
+					className={cn(
+						rowBoxStyle,
+						rowDensityClass,
+						current && rowCurrent,
+						USER_CONTENT_CLASS,
+					)}
 				>
 					{rowButton}
 					{/*
@@ -6498,6 +6541,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 					!current && "hover:bg-row-hover",
 					menuOpen && !current && "bg-row-hover",
 					rowBoxStyle,
+					rowDensityClass,
 					current && rowCurrent,
 					dragging && rowDragging,
 					dragging && rowDraggingMark,
@@ -9423,6 +9467,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 										data-workspace-current={current ? "" : undefined}
 										className={cn(
 											rowBoxStyle,
+											rowDensityClass,
 											"group",
 											// A draft's title and its discard act's label name it (round 1, M1).
 											USER_CONTENT_CLASS,
@@ -9454,6 +9499,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 											}}
 											className={cn(
 												rowStyle,
+												rowDensityClass,
 												"min-w-0 flex-1 text-start",
 												current && rowCurrent,
 											)}

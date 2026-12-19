@@ -1,0 +1,410 @@
+import assert from "node:assert/strict";
+import { unlink, writeFile } from "node:fs/promises";
+import { after, test } from "node:test";
+import { build } from "esbuild";
+import { JSDOM } from "jsdom";
+import React, { act } from "react";
+
+/*
+ * Settings > Appearance > Sidebar, mounted for real: the four rows write the
+ * stores they claim to, group by goes through the SAME `chatSidebarView` the View
+ * options menu reads, and the preview is one DOM node that is updated in place.
+ */
+
+const dom = new JSDOM("<!doctype html><html><body></body></html>", {
+	url: "http://localhost/",
+});
+for (const key of Object.getOwnPropertyNames(dom.window)) {
+	if (key === "window" || key === "self" || key === "globalThis") continue;
+	if (key in globalThis) continue;
+	try {
+		globalThis[key] = dom.window[key];
+	} catch {
+		// jsdom's own accessors refuse to be read out of scope.
+	}
+}
+globalThis.window = dom.window;
+globalThis.document = dom.window.document;
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+dom.window.matchMedia = (query) => ({
+	media: query,
+	matches: false,
+	addEventListener: () => {},
+	removeEventListener: () => {},
+});
+globalThis.ResizeObserver = class {
+	observe() {}
+	unobserve() {}
+	disconnect() {}
+};
+globalThis.localStorage = dom.window.localStorage;
+const { createRoot } = await import("react-dom/client");
+after(() => dom.window.close());
+
+const bundle = await build({
+	stdin: {
+		contents: `
+			export { SidebarAppearanceSettingsFor } from "./src/renderer/src/features/settings/components/sidebar-appearance-setting";
+			export { SidebarAppearancePreview } from "./src/renderer/src/features/settings/components/sidebar-appearance-preview";
+			export { ChatSidebarViewMenu } from "./src/renderer/src/features/chat/components/chat-sidebar-view-menu";
+			export { DEFAULT_SIDEBAR_VIEW, parseSidebarView } from "./src/renderer/src/features/chat/chat-sidebar-view";
+			export { DEFAULT_SIDEBAR_APPEARANCE, SIDEBAR_ROW_BOX_STYLE, SIDEBAR_ROW_STYLE, sidebarRowDensityClass } from "./src/renderer/src/features/chat/sidebar-appearance";
+			export { SIDEBAR_DEFAULT_WIDTH } from "./src/renderer/src/features/chat/chat-sidebar-layout";
+			export { useUiPreferencesStore } from "./src/renderer/src/shared/store/ui-preferences-store";
+		`,
+		resolveDir: process.cwd(),
+	},
+	bundle: true,
+	format: "esm",
+	platform: "node",
+	mainFields: ["module", "main"],
+	conditions: ["import"],
+	alias: {
+		"@shared": "./src/renderer/src/shared",
+		"@features": "./src/renderer/src/features",
+		"@assets": "./src/renderer/src/assets",
+		"@renderer": "./src/renderer/src",
+	},
+	external: ["react", "react-dom", "react/jsx-runtime"],
+	loader: {
+		".css": "empty",
+		".png": "empty",
+		".svg": "empty",
+		".webp": "empty",
+	},
+	jsx: "automatic",
+	write: false,
+});
+const bundlePath = new URL(
+	"./_sidebar-appearance-settings.bundle.mjs",
+	import.meta.url,
+);
+await writeFile(bundlePath, bundle.outputFiles[0].text);
+after(() => unlink(bundlePath).catch(() => {}));
+const lib = await import(bundlePath.href);
+const store = lib.useUiPreferencesStore;
+
+async function mount(t, element) {
+	const container = document.createElement("div");
+	document.body.append(container);
+	const root = createRoot(container);
+	t.after(async () => {
+		await act(async () => root.unmount());
+		container.remove();
+	});
+	await act(async () => root.render(element));
+	return { container, root };
+}
+const reset = () => {
+	store.setState({
+		chatSidebarView: lib.DEFAULT_SIDEBAR_VIEW,
+		sidebarAppearance: lib.DEFAULT_SIDEBAR_APPEARANCE,
+	});
+};
+/** Radix tabs activate on a primary-button mousedown. */
+async function press(trigger) {
+	await act(async () => {
+		trigger.dispatchEvent(
+			new dom.window.MouseEvent("mousedown", { bubbles: true, button: 0 }),
+		);
+	});
+}
+const row = (container, id) =>
+	container.querySelector(`[data-search-row="${id}"]`);
+const tab = (container, id, label) =>
+	[...row(container, id).querySelectorAll('[role="tab"]')].find(
+		(node) => node.textContent === label,
+	);
+const selected = (container, id) =>
+	[...row(container, id).querySelectorAll('[role="tab"]')]
+		.filter((node) => node.getAttribute("aria-selected") === "true")
+		.map((node) => node.textContent);
+
+const settings = (tagsAvailable) =>
+	React.createElement(lib.SidebarAppearanceSettingsFor, { tagsAvailable });
+
+test("every control starts on the value that draws today's sidebar", async (t) => {
+	reset();
+	const { container } = await mount(t, settings(true));
+	assert.deepEqual(selected(container, "appearance.sidebar-group-by"), [
+		"Time section",
+	]);
+	assert.deepEqual(selected(container, "appearance.sidebar-density"), [
+		"Comfortable",
+	]);
+	assert.deepEqual(selected(container, "appearance.sidebar-time"), ["On"]);
+	assert.deepEqual(selected(container, "appearance.sidebar-pictures"), ["Off"]);
+});
+
+test("density, time and pictures write sidebarAppearance, one field each", async (t) => {
+	reset();
+	const { container } = await mount(t, settings(true));
+	await press(tab(container, "appearance.sidebar-density", "Compact"));
+	assert.deepEqual(store.getState().sidebarAppearance, {
+		...lib.DEFAULT_SIDEBAR_APPEARANCE,
+		density: "compact",
+	});
+	await press(tab(container, "appearance.sidebar-time", "Off"));
+	await press(tab(container, "appearance.sidebar-pictures", "On"));
+	assert.deepEqual(store.getState().sidebarAppearance, {
+		density: "compact",
+		timeOnRows: false,
+		agentPictures: true,
+	});
+	await press(tab(container, "appearance.sidebar-density", "Comfortable"));
+	assert.equal(store.getState().sidebarAppearance.density, "comfortable");
+});
+
+test("group by writes the whole next chatSidebarView, and the View options menu shows it", async (t) => {
+	reset();
+	const pins = ["a", "b"];
+	store.setState({
+		chatSidebarView: { ...lib.DEFAULT_SIDEBAR_VIEW, orderBy: "recent", pins },
+	});
+	const before = store.getState().chatSidebarView;
+	const { container } = await mount(t, settings(true));
+	await press(tab(container, "appearance.sidebar-group-by", "Tag"));
+	const view = store.getState().chatSidebarView;
+	assert.equal(view.groupBy, "tag");
+	assert.deepEqual(
+		{ ...view, groupBy: before.groupBy },
+		before,
+		"only groupBy moved",
+	);
+	// The menu, read from the same store, ticks Tag.
+	const menu = await mount(
+		t,
+		React.createElement(lib.ChatSidebarViewMenu, {
+			view: lib.parseSidebarView(view),
+			onView: () => {},
+			tagsAvailable: true,
+		}),
+	);
+	const checked = [
+		...menu.container.querySelectorAll(
+			'[data-sidebar-view-choice][aria-checked="true"]',
+		),
+	].map((node) => node.getAttribute("data-sidebar-view-choice"));
+	assert.ok(checked.includes("tag"), checked.join());
+	// And back: the Settings row reflects a write the menu would make.
+	store.setState({ chatSidebarView: { ...view, groupBy: "section" } });
+	await act(async () => {});
+	assert.deepEqual(selected(container, "appearance.sidebar-group-by"), [
+		"Time section",
+	]);
+});
+
+test("Tag is absent, not disabled, without the tag capability, and Time stays selected", async (t) => {
+	reset();
+	store.setState({
+		chatSidebarView: { ...lib.DEFAULT_SIDEBAR_VIEW, groupBy: "tag" },
+	});
+	const { container } = await mount(t, settings(false));
+	assert.ok(
+		tab(container, "appearance.sidebar-group-by", "Tag") === undefined,
+		"the Tag option is drawn without the tag capability",
+	);
+	assert.deepEqual(selected(container, "appearance.sidebar-group-by"), [
+		"Time section",
+	]);
+	// The stored value is NOT rewritten by looking at the page.
+	assert.equal(store.getState().chatSidebarView.groupBy, "tag");
+});
+
+test("a list grouped another way is shown truthfully, unselectable here, and never rewritten", async (t) => {
+	for (const [groupBy, label] of [
+		["agent", "Agent and team"],
+		["flat", "In one list"],
+	]) {
+		reset();
+		store.setState({
+			chatSidebarView: { ...lib.DEFAULT_SIDEBAR_VIEW, groupBy },
+		});
+		const { container } = await mount(t, settings(true));
+		assert.deepEqual(selected(container, "appearance.sidebar-group-by"), [
+			label,
+		]);
+		assert.equal(
+			tab(container, "appearance.sidebar-group-by", label).disabled,
+			true,
+		);
+		assert.ok(
+			row(container, "appearance.sidebar-group-by").textContent.includes(
+				"View options",
+			),
+		);
+		await press(tab(container, "appearance.sidebar-group-by", label));
+		assert.equal(store.getState().chatSidebarView.groupBy, groupBy);
+	}
+});
+
+test("the preview is ONE DOM node, updated in place, whichever setting changes", async (t) => {
+	reset();
+	const { container } = await mount(t, settings(true));
+	const root = container.querySelector("[data-sidebar-appearance-preview]");
+	const samples = root.querySelector("[inert]");
+	const rowNodes = [...root.querySelectorAll("[data-preview-row]")];
+	assert.equal(rowNodes.length, 4);
+	assert.equal(samples.getAttribute("aria-hidden"), "true");
+	const same = () => {
+		// `ok(a === b)`, never `equal(a, b)`: a failed `equal` makes Node print
+		// both DOM nodes, which once ran a forced remount out of memory.
+		assert.ok(
+			container.querySelector("[data-sidebar-appearance-preview]") === root,
+			"the preview root was replaced by a different DOM node",
+		);
+		assert.ok(
+			root.querySelector("[inert]") === samples,
+			"the inert sample list was replaced by a different DOM node",
+		);
+		// Rows survive too, regrouping included: they are moved, not rebuilt.
+		assert.deepEqual(
+			[...root.querySelectorAll("[data-preview-row]")]
+				.map((n) => n.getAttribute("data-preview-row"))
+				.sort(),
+			rowNodes.map((n) => n.getAttribute("data-preview-row")).sort(),
+		);
+		for (const node of rowNodes)
+			assert.ok(root.contains(node), "a row node was replaced");
+	};
+	assert.ok(root.textContent.includes("Preview with sample chats"));
+	const heads = () =>
+		[...root.querySelectorAll("[data-sidebar-section-heading]")].map(
+			(n) => n.textContent,
+		);
+	assert.deepEqual(heads(), ["Today", "This week"]);
+	const timed = () => root.querySelectorAll("[data-preview-time]").length;
+	const marks = () =>
+		root.querySelectorAll(
+			'[data-session-mark="plate"], [data-session-mark="spacer"]',
+		).length;
+	const compact = () => rowNodes.map((n) => n.className.includes("min-h-7"));
+	assert.equal(timed(), 3);
+	assert.equal(marks(), 0);
+	assert.deepEqual(compact(), [false, false, false, false]);
+
+	await press(tab(container, "appearance.sidebar-group-by", "Tag"));
+	same();
+	assert.deepEqual(heads(), ["Work", "Home"]);
+	await press(tab(container, "appearance.sidebar-density", "Compact"));
+	same();
+	assert.deepEqual(compact(), [true, true, true, true]);
+	await press(tab(container, "appearance.sidebar-time", "Off"));
+	same();
+	assert.equal(timed(), 0);
+	await press(tab(container, "appearance.sidebar-pictures", "On"));
+	same();
+	assert.equal(
+		marks(),
+		3,
+		"the plain agents get a plate, the no-agent chat a spacer",
+	);
+	// And back to today's.
+	await press(tab(container, "appearance.sidebar-group-by", "Time section"));
+	await press(tab(container, "appearance.sidebar-density", "Comfortable"));
+	await press(tab(container, "appearance.sidebar-time", "On"));
+	await press(tab(container, "appearance.sidebar-pictures", "Off"));
+	same();
+	assert.deepEqual(heads(), ["Today", "This week"]);
+	assert.equal(timed(), 3);
+	assert.equal(marks(), 0);
+});
+
+test("the preview has no tab stop, and nothing but the running mark's own spinner moves", async (t) => {
+	reset();
+	const { container } = await mount(t, settings(true));
+	const root = container.querySelector("[data-sidebar-appearance-preview]");
+	assert.equal(root.querySelectorAll("button, a, input, [tabindex]").length, 0);
+	const moving = [...root.querySelectorAll("[class]")]
+		.filter((node) =>
+			node
+				.getAttribute("class")
+				.split(" ")
+				.some(
+					(name) =>
+						name.startsWith("transition") || name.startsWith("animate-"),
+				),
+		)
+		.map((node) => node.getAttribute("class"));
+	// Whatever moves is the shared status mark (a running chat's spinner), which
+	// moves the same with every setting; no row, box, heading or time does.
+	assert.ok(
+		moving.every((name) => name.includes("animate-spin")),
+		JSON.stringify(moving),
+	);
+});
+
+test("the preview is drawn like the sidebar: its rows' classes and height pitch, its width and edge", async (t) => {
+	reset();
+	const { container } = await mount(t, settings(true));
+	const root = container.querySelector("[data-sidebar-appearance-preview]");
+	const sidebar = root.querySelector("[data-preview-sidebar]");
+	const classes = (node) => node.className.split(" ").filter(Boolean);
+	// Rows are drawn from the sidebar's own shared styles and density class, so
+	// their height is the real row's (32px, 28px compact) in both densities.
+	const floors = ["min-h-8", "min-h-7"];
+	for (const density of ["comfortable", "compact"]) {
+		await press(
+			tab(
+				container,
+				"appearance.sidebar-density",
+				density === "compact" ? "Compact" : "Comfortable",
+			),
+		);
+		const extra = lib.sidebarRowDensityClass(density);
+		const wanted = extra === "" ? "min-h-8" : extra;
+		const rows = [...root.querySelectorAll("[data-preview-row]")];
+		assert.equal(rows.length, 4);
+		for (const box of rows) {
+			const button = box.firstElementChild;
+			// The shared styles minus the height floor and the classes `cn` merges.
+			for (const [node, style] of [
+				[box, lib.SIDEBAR_ROW_BOX_STYLE],
+				[button, lib.SIDEBAR_ROW_STYLE],
+			])
+				for (const name of style.split(" ")) {
+					if (floors.includes(name) || name.startsWith("focus-visible:"))
+						continue;
+					assert.ok(
+						classes(node).includes(name),
+						`a preview row lost the sidebar's ${name}: ${node.className}`,
+					);
+				}
+			for (const node of [box, button]) {
+				assert.ok(
+					classes(node).includes(wanted) &&
+						floors
+							.filter((f) => f !== wanted)
+							.every((f) => !classes(node).includes(f)),
+					`${density} preview row needs only ${wanted}: ${node.className}`,
+				);
+			}
+		}
+	}
+	// Row pitch is the row's own height: nothing between rows adds to it.
+	assert.ok(
+		!classes(sidebar).some(
+			(name) => name.startsWith("gap-") || name.startsWith("space-y"),
+		),
+		`the sample list adds spacing between rows: ${sidebar.className}`,
+	);
+	// A real sidebar's width, with its own right edge for the time and status.
+	assert.ok(
+		sidebar.style.width === `${lib.SIDEBAR_DEFAULT_WIDTH}px`,
+		`the sample sidebar is ${sidebar.style.width} wide, not the default sidebar width`,
+	);
+	assert.ok(classes(sidebar).includes("border-e"), "no right edge");
+	// The Agent picture size sample's card: surface, border and padding.
+	for (const name of [
+		"bg-surface",
+		"border",
+		"border-hairline",
+		"rounded-md",
+		"p-3",
+	])
+		assert.ok(classes(root).includes(name), `the card lacks ${name}`);
+	assert.ok(
+		classes(root).includes("w-fit"),
+		"the card stretches under the controls",
+	);
+});
