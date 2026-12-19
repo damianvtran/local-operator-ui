@@ -21,6 +21,7 @@ import type {
 	TeamBridgeDirectoryMember,
 	TeamBridgeEvent,
 	TeamBridgeMessage,
+	TeamBridgeParticipant,
 } from "../../../../shared/team-bridge-contract";
 import { TeamBridgeMessageAttachments } from "./attachments/member-attachments";
 import { InlineDataBody } from "./inline-data-receipt";
@@ -82,7 +83,13 @@ import { TeamBridgeThreadRow } from "./team-bridge-thread-row";
 import { threadSummary } from "./team-bridge-threads-model";
 import { windowEntryKey } from "./team-bridge-window";
 import { useTimelineWindow } from "./use-team-bridge-timeline-window";
-import { TeamBridgeVaultPills } from "./vault";
+import {
+	TeamBridgeTransferPill,
+	TeamBridgeVaultPills,
+	isTeamBridgeTransfer,
+	teamBridgeTransferCounterpart,
+	teamBridgeTransferDirection,
+} from "./vault";
 
 /**
  * The thread, drawn the way Slack and Discord draw a channel, not a messenger.
@@ -336,6 +343,13 @@ type TeamBridgeMessageListProps = {
 	arrivalKey?: string;
 	/** A paged read restores history; it never introduces a live arrival. */
 	arrivalsEnabled?: boolean;
+	/*
+	 * The conversation's members, used ONLY to name the other party of a
+	 * credential transfer in its pill's tooltip (`teamBridgeTransferCounterpart`).
+	 * Absent (thread pane, audit, stories) = the loaded timeline is asked
+	 * instead, and an unnameable recipient is omitted rather than guessed.
+	 */
+	participants?: readonly TeamBridgeParticipant[];
 	/** Read-only per-row additions; see `TeamBridgeRowDecoration`. */
 	decorate?: (
 		message: TeamBridgeMessage,
@@ -410,6 +424,7 @@ const TeamBridgeMessageListImpl: FC<TeamBridgeMessageListProps> = ({
 	),
 	arrivalsEnabled = true,
 	decorate,
+	participants,
 	events,
 	highlightId = null,
 	presentationOf,
@@ -561,6 +576,23 @@ const TeamBridgeMessageListImpl: FC<TeamBridgeMessageListProps> = ({
 	 * where the item starts. Both elements of an item carry it - the divider and
 	 * the row are one item's worth of height.
 	 */
+	/* A transfer pill's "To" line. Resolved here, where the members and the
+	   whole loaded timeline are in scope, and handed to the row as a plain
+	   string so the memoized row is not invalidated by a fresh array. Named
+	   through `labelFor` like every other party, so an agent reads as the
+	   rail's Chiefs row names it. */
+	const transferRecipientOf = (message: TeamBridgeMessage) => {
+		if (!isTeamBridgeTransfer(message)) return undefined;
+		const party = teamBridgeTransferCounterpart(
+			message.sender,
+			participants,
+			messages,
+		);
+		if (!party) return null;
+		return (
+			labelFor(party as TeamBridgeMessage["sender"]) ?? party.display_label
+		);
+	};
 	const rowFor = (
 		item: Extract<ThreadItem, { type: "message" }>,
 		windowItem?: string,
@@ -593,6 +625,7 @@ const TeamBridgeMessageListImpl: FC<TeamBridgeMessageListProps> = ({
 					   session line the core does not populate yet, so every agent
 					   message read as the human's. */
 					label={labelFor(item.message.sender)}
+					transferRecipient={transferRecipientOf(item.message)}
 					member={profileFor?.(item.message.sender)}
 					profileFor={profileFor}
 					onMessagePerson={onMessagePerson}
@@ -1065,6 +1098,8 @@ const MessageRow: FC<{
 	threadRoot?: TeamBridgeMessage | null;
 	continuation: boolean;
 	label: string | null;
+	/** A transfer row's other party; `null` = unnameable, absent = not a transfer. */
+	transferRecipient?: string | null;
 	member?: TeamBridgeDirectoryMember;
 	/* The thread row's facepile resolves repliers through the same lookup. */
 	profileFor?: (
@@ -1148,6 +1183,8 @@ type MessageRowProps = {
 	threadRoot?: TeamBridgeMessage | null;
 	continuation: boolean;
 	label: string | null;
+	/** A transfer row's other party; `null` = unnameable, absent = not a transfer. */
+	transferRecipient?: string | null;
 	member?: TeamBridgeDirectoryMember;
 	profileFor?: (
 		sender: TeamBridgeMessage["sender"],
@@ -1181,6 +1218,7 @@ const MessageRowView: FC<MessageRowProps> = ({
 	threadRoot,
 	continuation,
 	label: callerLabel,
+	transferRecipient = null,
 	member: callerMember,
 	profileFor,
 	onMessagePerson,
@@ -1389,12 +1427,17 @@ const MessageRowView: FC<MessageRowProps> = ({
 	);
 	const messagePerson = () => onMessagePerson?.(message.sender);
 	const hasVaultItems = (message.vault_items?.length ?? 0) > 0;
+	/* A credential transfer is an empty-body DM by construction: the pill below
+	   is its content, so it is neither a blank "withheld" body nor an empty
+	   prose block (it used to render as an empty bubble). */
+	const transfer = isTeamBridgeTransfer(message);
 	const blankAuditWithheld =
 		decoration?.withheldCopy !== undefined &&
 		message.body !== null &&
 		message.body.trim() === "" &&
 		(message.attachments?.length ?? 0) === 0 &&
 		!hasVaultItems &&
+		!transfer &&
 		decoration.attachments === undefined;
 	const bodyWithheld = message.body === null || blankAuditWithheld;
 	const resolution = teamBridgeAlertResolution(message, threadRoot);
@@ -1416,6 +1459,7 @@ const MessageRowView: FC<MessageRowProps> = ({
 		) : alertCard ? null : message.body.trim() === "" &&
 			((message.attachments?.length ?? 0) > 0 ||
 				hasVaultItems ||
+				transfer ||
 				decoration?.attachments !== undefined) ? null : (
 			/* An image-only message has an empty body: no empty prose block. */
 			/*
@@ -1786,6 +1830,27 @@ const MessageRowView: FC<MessageRowProps> = ({
 							key={tenantId}
 							items={message.vault_items}
 							accountId={accountId}
+						/>
+					) : (
+						<p className="text-meta text-ink-muted">
+							{t("ui.teamBridge.vault.pill.not_found")}
+						</p>
+					))}
+				{/* A credential transfer draws a pill from the structured marker only,
+				    never from the body. External channels refuse transfers on the
+				    hub, so a marker there is a stale or malformed projection: it gets
+				    the same "not available" line as a vault ref, never a claim that a
+				    credential was delivered. */}
+				{transfer &&
+					(!external ? (
+						<TeamBridgeTransferPill
+							direction={teamBridgeTransferDirection(
+								message.sender.account_id,
+								accountId,
+							)}
+							senderLabel={label}
+							recipientLabel={transferRecipient}
+							createdAt={message.created_at}
 						/>
 					) : (
 						<p className="text-meta text-ink-muted">

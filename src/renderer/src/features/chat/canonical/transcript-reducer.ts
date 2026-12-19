@@ -136,6 +136,11 @@ import {
 	supplementRecordFromDetails,
 	supplementRecordKey,
 } from "./supplement-model";
+import {
+	TRANSFER_NOTICE_CUSTOM_TYPE,
+	type TransferNotice,
+	transferNoticeOf,
+} from "./transfer-notice-model";
 import type { InternalEpisodeFacts, QuietGroup } from "./turn-collapse-model";
 import type { QuietGroupFamily, SegmentLabelKind } from "./turn-segments";
 
@@ -832,6 +837,8 @@ type TranscriptPayloadRecord =
 			receipt?: HubReceipt;
 			/** Display-only Bridge facts; never a model-context admission grant. */
 			bridgeReceipt?: BridgeReceipt;
+			/** A credential transfer notice's display facts (`transfer-notice-model.ts`). */
+			transferNotice?: TransferNotice;
 			music?: MusicReceipt;
 			video?: VideoReceipt;
 			/** Original generation on receipt-less observer failures. */
@@ -4945,6 +4952,29 @@ function durableRecordBody(
 		// durable page cannot produce two different records.
 		if (customType === SUPPLEMENT_CUSTOM_TYPE) {
 			return supplementRecordFromDetails(ts, details, previous);
+		}
+		/*
+		 * A credential transfer notice is painted from its structured fields,
+		 * never from `details.text` (the model-facing sentence, kept only as the
+		 * row's raw source). Built BEFORE the generic arm, which would either paint
+		 * that sentence or, with no text, drop the row: this notice is always one
+		 * visible line.
+		 */
+		if (customType === TRANSFER_NOTICE_CUSTOM_TYPE) {
+			return {
+				kind: "custom",
+				id: entry.id,
+				ts,
+				customType,
+				text: typeof details.text === "string" ? details.text : "",
+				transferNotice: transferNoticeOf(details),
+				attribution: "system",
+				level: "info",
+				headline: "",
+				detail: null,
+				category: null,
+				provider: null,
+			};
 		}
 		// Terminal audio settlements deliberately have an empty `detail`.
 		// Their explicit amount/basis is the receipt, not absence of a row.

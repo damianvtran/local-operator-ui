@@ -717,3 +717,54 @@ export const ProviderFailureSwitchModelActions: Story = {
 export const ProviderFailureSwitchModelReadOnly: Story = {
 	render: () => <Frame records={switchModelMatrixTranscript()} height={920} />,
 };
+
+/**
+ * The credential transfer notice (`team_bridge_transfer_notice`): the harness
+ * row a RECEIVING agent's session gets when another agent's Team Bridge
+ * credential transfer was saved as a local secret. One localized line from the
+ * structured facts; the model-facing `text` (an instruction to the agent) is
+ * never the words. Three shapes: saved, the neutral form (no `status`), and an
+ * unnamed sender. Payloads are constructed (the producer is a parallel core PR)
+ * with synthetic names only.
+ */
+export const CredentialTransferNotices: Story = {
+	render: () => (
+		<Frame
+			height={260}
+			records={
+				applyHistoryPage(EMPTY_TRANSCRIPT, {
+					entries: [
+						custom(
+							"constructed-transfer-saved",
+							1789100014.1,
+							"team_bridge_transfer_notice",
+							{
+								text: "[transfer notice] A credential from Aida (Ola Fagbemi) was saved as a local secret. Use it from bash; never print it.",
+								sender_label: "Aida (Ola Fagbemi)",
+								status: "saved",
+							},
+						),
+						custom(
+							"constructed-transfer-neutral",
+							1789100015.1,
+							"team_bridge_transfer_notice",
+							{
+								sender_label: "Santa Claus (Ben Tran)",
+							},
+						),
+						custom(
+							"constructed-transfer-unnamed",
+							1789100016.1,
+							"team_bridge_transfer_notice",
+							{
+								status: "saved",
+							},
+						),
+					],
+					has_more: false,
+					cursor_missing: false,
+				}).records
+			}
+		/>
+	),
+};

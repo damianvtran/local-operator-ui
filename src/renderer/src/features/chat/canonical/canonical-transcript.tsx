@@ -422,6 +422,7 @@ import {
 	TranscriptViewStateContext,
 	useTranscriptViewBoolean,
 } from "./transcript-view-state";
+import { transferNoticeText } from "./transfer-notice-model";
 import { turnAnswerMarkClass } from "./turn-answer-rail";
 import {
 	ALIGN_WALK_MAX_PAGES,
@@ -3550,6 +3551,26 @@ const NoticeRow = memo(function NoticeRow({
 			return (
 				<MessageContainer isUser={false} isSmallView={isSmallView}>
 					<VideoResult receipt={record.video} scope={scope} />
+				</MessageContainer>
+			);
+		}
+		// A credential transfer notice is one localized line from its structured
+		// facts. The model-facing `text` is deliberately not the source: it can
+		// carry instructions to the agent, and it is never a provider failure.
+		if (record.transferNotice) {
+			return (
+				<MessageContainer isUser={false} isSmallView={isSmallView}>
+					<div
+						data-transfer-notice={
+							record.transferNotice.saved ? "saved" : "received"
+						}
+					>
+						<TranscriptNotice
+							text={transferNoticeText(record.transferNotice)}
+							level="info"
+							suppressProviderActions
+						/>
+					</div>
 				</MessageContainer>
 			);
 		}

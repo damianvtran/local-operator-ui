@@ -46,6 +46,7 @@ import {
 import { noticeText } from "./notice-copy";
 import { displayTextOf } from "./skill-row";
 import type { TranscriptRecord } from "./transcript-reducer";
+import { transferNoticeText } from "./transfer-notice-model";
 
 /** The row's output without the newline its transport always leaves. */
 const TRAILING_WHITESPACE = /\s+$/;
@@ -143,6 +144,10 @@ export function copyTextForRecord(record: TranscriptRecord): string {
 		case "tool":
 			return toolText(record);
 		case "custom":
+			// The transfer notice's words are resolved at render, so copy resolves
+			// them the same way rather than copying the model-facing source.
+			if (record.transferNotice)
+				return transferNoticeText(record.transferNotice);
 			return [record.headline, record.detail].filter(Boolean).join("\n\n");
 		case "peer":
 			return record.body;

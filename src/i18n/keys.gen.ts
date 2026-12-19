@@ -5767,6 +5767,8 @@ export type MessageParams = {
 	"ui.chat.bridgeReceipt.show_less": undefined;
 	"ui.chat.bridgeReceipt.show_more": undefined;
 	"ui.chat.bridgeReceipt.thread_reply": undefined;
+	"ui.chat.bridgeReceipt.transfer_received": { sender: string };
+	"ui.chat.bridgeReceipt.transfer_saved": { sender: string };
 	"ui.chat.bridgeReceipt.unavailable": undefined;
 	"ui.chat.bridgeReceipt.unavailable_reason.deleted": undefined;
 	"ui.chat.bridgeReceipt.unavailable_reason.hub_unsupported": undefined;
@@ -16727,6 +16729,12 @@ export type MessageParams = {
 	"ui.teamBridge.vault.staged.list_label": undefined;
 	"ui.teamBridge.vault.staged.no_schedule": undefined;
 	"ui.teamBridge.vault.staged.remove": undefined;
+	"ui.teamBridge.vault.transfer.delivered": undefined;
+	"ui.teamBridge.vault.transfer.from": { sender: string };
+	"ui.teamBridge.vault.transfer.received": undefined;
+	"ui.teamBridge.vault.transfer.sent": undefined;
+	"ui.teamBridge.vault.transfer.shared": undefined;
+	"ui.teamBridge.vault.transfer.to": { recipient: string };
 	"ui.teamBridgeCrossing.accept_dialog.accepting": undefined;
 	"ui.teamBridgeCrossing.accept_dialog.channel_label": undefined;
 	"ui.teamBridgeCrossing.accept_dialog.confirm": undefined;

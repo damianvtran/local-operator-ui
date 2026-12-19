@@ -74,5 +74,11 @@
 	"ui.teamBridge.vault.picker.open_console": "Open Vault in Console",
 	"ui.teamBridge.vault.staged.list_label": "Staged vault items",
 	"ui.teamBridge.vault.staged.remove": "Remove vault item",
-	"ui.teamBridge.vault.staged.no_schedule": "Messages with vault items cannot be scheduled yet."
+	"ui.teamBridge.vault.staged.no_schedule": "Messages with vault items cannot be scheduled yet.",
+	"ui.teamBridge.vault.transfer.sent": "Credential sent",
+	"ui.teamBridge.vault.transfer.received": "Credential received",
+	"ui.teamBridge.vault.transfer.shared": "Credential shared",
+	"ui.teamBridge.vault.transfer.from": "From {sender}",
+	"ui.teamBridge.vault.transfer.to": "To {recipient}",
+	"ui.teamBridge.vault.transfer.delivered": "Delivered securely — contents never shown"
 }

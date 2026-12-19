@@ -4956,6 +4956,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 									<TeamBridgeAlertActionsContext.Provider value={alertActions}>
 										<TeamBridgeMessageList
 											messages={merged.messages}
+											participants={shown?.members}
 											external={shownExternal}
 											unreadAfterSeq={unreadAfterSeq}
 											events={events}

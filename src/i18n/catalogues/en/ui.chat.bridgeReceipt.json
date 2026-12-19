@@ -17,5 +17,7 @@
 	"ui.chat.bridgeReceipt.show_more": "Show more",
 	"ui.chat.bridgeReceipt.show_less": "Show less",
 	"ui.chat.bridgeReceipt.more": "{count, plural, one {And {count, number} more message} other {And {count, number} more messages}}",
-	"ui.chat.bridgeReceipt.thread_reply": "Thread reply"
+	"ui.chat.bridgeReceipt.thread_reply": "Thread reply",
+	"ui.chat.bridgeReceipt.transfer_saved": "Credential received from {sender} · saved securely",
+	"ui.chat.bridgeReceipt.transfer_received": "Credential received from {sender}"
 }
