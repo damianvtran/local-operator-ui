@@ -11620,6 +11620,8 @@ export type MessageParams = {
 	"ui.library.page.empty_title": undefined;
 	"ui.library.page.filters": undefined;
 	"ui.library.page.grid_view": undefined;
+	"ui.library.page.less": undefined;
+	"ui.library.page.less_destinations": undefined;
 	"ui.library.page.list_view": undefined;
 	"ui.library.page.load_failed": undefined;
 	"ui.library.page.load_more_failed": undefined;
@@ -15630,6 +15632,11 @@ export type MessageParams = {
 	"ui.shell.sidebar_navigation.collapse_sidebar": undefined;
 	"ui.shell.sidebar_navigation.drag_armed": { name: string };
 	"ui.shell.sidebar_navigation.expand_sidebar": undefined;
+	"ui.shell.sidebar_navigation.less_waiting": {
+		count: number;
+		countText: string;
+	};
+	"ui.shell.sidebar_navigation.less_working": undefined;
 	"ui.shell.sidebar_navigation.mesh": undefined;
 	"ui.shell.sidebar_navigation.mesh_waiting": {
 		count: number;
