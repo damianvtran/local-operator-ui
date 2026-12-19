@@ -146,6 +146,8 @@
 	"ui.library.preview.pptx_preparing": "Подготовка презентации…",
 	"ui.library.preview.read_only_markdown": "Файл находится не на локальном пути с правом записи, поэтому предпросмотр работает только для чтения.",
 	"ui.library.preview.expand": "Открыть полностью",
+	"ui.library.page.less": "Свернуть",
+	"ui.library.page.less_destinations": "Свернуть разделы",
 	"ui.library.page.more": "Ещё",
 	"ui.library.page.more_destinations": "Другие разделы",
 	"ui.library.preview.breadcrumb": "Библиотека / {name}",

@@ -1131,6 +1131,11 @@ test("the working selector reads the one busy code, not a second working rule", 
  * group holds, not what is painted on it. Checked at both widths: the expanded
  * row and the collapsed strip are separate render branches.
  */
+const LESS_WITH_COUNT = /^Less\b.*\b1\b/;
+const MORE_WITH_COUNT = /^More\b.*\b1\b/;
+const MORE_LEADS = /^More\b/;
+const LESS_LEAD = /^Less/;
+
 const aidaInMore = () => ({
 	visible: DEFAULT_SIDEBAR_LAYOUT.visible.filter((id) => id !== "aida"),
 	more: ["aida", ...DEFAULT_SIDEBAR_LAYOUT.more],
@@ -1199,10 +1204,16 @@ for (const collapsed of [false, true]) {
 				/1/,
 				`the closed control's name states the count (${closedName})`,
 			);
+			const openName = more.getAttribute("aria-label") ?? "";
+			assert.match(
+				openName,
+				LESS_WITH_COUNT,
+				`and the open control's name keeps the count, behind the visible word Less (${openName})`,
+			);
 			assert.equal(
-				more.getAttribute("aria-label"),
+				openName.replace(LESS_LEAD, "More"),
 				closedName,
-				"and the open control's name is the same sentence",
+				"the two names differ only in that leading word",
 			);
 		} finally {
 			await teardown();
@@ -1239,3 +1250,104 @@ for (const collapsed of [false, true]) {
 		}
 	});
 }
+
+/* ------------------------------------------- More reads Less while it is open */
+
+/*
+ * THE FOLD'S VISIBLE WORD FOLLOWS ITS STATE: More while closed, Less while open.
+ * The control's accessible name must open with that same word (label-in-name),
+ * and keeps the hidden attention in both states. These cases PRESS the control
+ * in a real mount rather than rendering each state apart, so the flip is the
+ * click's own effect on the store, not two hand-set snapshots.
+ */
+const pressMore = async (document) => {
+	await act(async () => {
+		document.querySelector("[data-sidebar-more]").click();
+	});
+};
+
+const moreLabel = (document) =>
+	document
+		.querySelector("[data-sidebar-more]")
+		?.querySelector("span")
+		?.textContent?.trim();
+
+test("expanded: pressing More reads Less, and pressing again reads More", async () => {
+	const { document, teardown } = await mountRail({
+		collapsed: false,
+		row: herRow(unseen()),
+		layout: aidaInMore(),
+		moreOpen: false,
+	});
+	try {
+		const control = () => document.querySelector("[data-sidebar-more]");
+		assert.equal(moreLabel(document), "More");
+		assert.equal(control().getAttribute("aria-expanded"), "false");
+		assert.match(control().getAttribute("aria-label") ?? "", MORE_LEADS);
+
+		await pressMore(document);
+		assert.equal(moreLabel(document), "Less");
+		assert.equal(control().getAttribute("aria-expanded"), "true");
+		const openName = control().getAttribute("aria-label") ?? "";
+		assert.match(
+			openName,
+			LESS_WITH_COUNT,
+			`the open name begins with the visible word and keeps the count (${openName})`,
+		);
+		assert.ok(
+			openName.startsWith(moreLabel(document)),
+			"label-in-name: the accessible name contains the visible label",
+		);
+
+		await pressMore(document);
+		assert.equal(moreLabel(document), "More");
+		assert.equal(control().getAttribute("aria-expanded"), "false");
+		assert.match(control().getAttribute("aria-label") ?? "", MORE_WITH_COUNT);
+	} finally {
+		await teardown();
+	}
+});
+
+test("expanded, nothing waiting or working: the open name is Less destinations; working keeps its word", async () => {
+	const nameWhen = async (row, moreOpen) => {
+		const mounted = await mountRail({
+			collapsed: false,
+			row,
+			layout: aidaInMore(),
+			moreOpen,
+		});
+		try {
+			return mounted.document
+				.querySelector("[data-sidebar-more]")
+				?.getAttribute("aria-label");
+		} finally {
+			await mounted.teardown();
+		}
+	};
+	const resting = herRow(unseen({ unseen: false }));
+	assert.equal(await nameWhen(resting, false), "More destinations");
+	assert.equal(await nameWhen(resting, true), "Less destinations");
+	assert.equal(await nameWhen(busy(), false), "More, working");
+	assert.equal(await nameWhen(busy(), true), "Less, working");
+});
+
+test("collapsed: the strip button's name flips with the state and keeps the count", async () => {
+	const { document, teardown } = await mountRail({
+		collapsed: true,
+		row: herRow(unseen()),
+		layout: aidaInMore(),
+		moreOpen: false,
+	});
+	try {
+		const control = () => document.querySelector("[data-sidebar-more]");
+		assert.match(control().getAttribute("aria-label") ?? "", MORE_WITH_COUNT);
+		assert.equal(control().getAttribute("aria-expanded"), "false");
+		await pressMore(document);
+		assert.match(control().getAttribute("aria-label") ?? "", LESS_WITH_COUNT);
+		assert.equal(control().getAttribute("aria-expanded"), "true");
+		await pressMore(document);
+		assert.match(control().getAttribute("aria-label") ?? "", MORE_WITH_COUNT);
+	} finally {
+		await teardown();
+	}
+});

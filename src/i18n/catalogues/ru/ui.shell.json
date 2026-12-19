@@ -13,6 +13,8 @@
 	"ui.shell.sidebar_navigation.expand_sidebar": "Развернуть боковую панель",
 	"ui.shell.sidebar_navigation.mesh": "Меш-сеть",
 	"ui.shell.sidebar_navigation.mesh_waiting": "Меш-сеть, {count, plural, one {ожидает {countText}} few {ожидают {countText}} many {ожидают {countText}} other {ожидают {countText}}}",
+	"ui.shell.sidebar_navigation.less_waiting": "Свернуть, {count, plural, one {ожидает {countText}} few {ожидают {countText}} many {ожидают {countText}} other {ожидают {countText}}}",
+	"ui.shell.sidebar_navigation.less_working": "Свернуть, идёт работа",
 	"ui.shell.sidebar_navigation.more_waiting": "Ещё, {count, plural, one {ожидает {countText}} few {ожидают {countText}} many {ожидают {countText}} other {ожидают {countText}}}",
 	"ui.shell.sidebar_navigation.more_working": "Ещё, идёт работа",
 	"ui.shell.sidebar_navigation.move_down": "Переместить ниже",

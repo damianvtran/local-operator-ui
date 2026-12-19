@@ -13,6 +13,8 @@
 	"ui.shell.sidebar_navigation.expand_sidebar": "展开侧边栏",
 	"ui.shell.sidebar_navigation.mesh": "网格",
 	"ui.shell.sidebar_navigation.mesh_waiting": "网格，{count, plural, other {{countText}项待处理}}",
+	"ui.shell.sidebar_navigation.less_waiting": "收起，{count, plural, other {{countText}项待处理}}",
+	"ui.shell.sidebar_navigation.less_working": "收起，工作中",
 	"ui.shell.sidebar_navigation.more_waiting": "更多，{count, plural, other {{countText}项待处理}}",
 	"ui.shell.sidebar_navigation.more_working": "更多，工作中",
 	"ui.shell.sidebar_navigation.move_down": "下移",

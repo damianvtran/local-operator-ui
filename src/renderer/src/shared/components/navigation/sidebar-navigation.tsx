@@ -2212,11 +2212,24 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 		 * speak. The accessible name keeps the sum in both states: it describes the
 		 * control, and a reader tabbing past an open More still learns how much
 		 * waits inside it.
+		 *
+		 * THE VISIBLE WORD FOLLOWS THE STATE (More closed, Less open), so the name
+		 * has to open with the same word in each state - a speech-control user says
+		 * what they read (label-in-name). The sum and the working state ride in
+		 * both variants; only the leading word flips.
 		 */
 		const moreMark = overflowRevealed ? 0 : moreAttention;
 		const moreWorking = hiddenItems.some((item) => item.working === true);
-		const moreName =
-			moreAttention > 0
+		const moreName = overflowRevealed
+			? moreAttention > 0
+				? t("ui.shell.sidebar_navigation.less_waiting", {
+						count: moreAttention,
+						countText: String(moreAttention),
+					})
+				: moreWorking
+					? t("ui.shell.sidebar_navigation.less_working")
+					: t("ui.library.page.less_destinations")
+			: moreAttention > 0
 				? t("ui.shell.sidebar_navigation.more_waiting", {
 						count: moreAttention,
 						countText: String(moreAttention),
@@ -2246,7 +2259,9 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 							className="shrink-0 text-ink-dim transition-colors group-hover:text-ink-muted"
 						/>
 						<span className="min-w-0 flex-1 truncate text-start">
-							{t("ui.library.page.more")}
+							{overflowRevealed
+								? t("ui.library.page.less")
+								: t("ui.library.page.more")}
 						</span>
 						{(moreMark > 0 || moreWorking) && (
 							<span className="inline-flex shrink-0 items-center gap-1">

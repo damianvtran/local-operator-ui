@@ -940,6 +940,18 @@
 		"note": "English source: Open full view. Dynamic values are bindings; do not translate their names.",
 		"length": "English is 14 source characters. Keep the same shape and a comparable width."
 	},
+	"ui.library.page.less": {
+		"role": "Library page chrome: title, search, sort, state or navigation",
+		"tone": "Concise neutral desktop UI copy, sentence case, no exclamation marks.",
+		"note": "English source: Less. The sidebar navigation fold's visible label while it is open; the opposite of More, shown in its place. Dynamic values are bindings; do not translate their names.",
+		"length": "English is 4 source characters. Keep the same shape and a comparable width."
+	},
+	"ui.library.page.less_destinations": {
+		"role": "Library page chrome: title, search, sort, state or navigation",
+		"tone": "Concise neutral desktop UI copy, sentence case, no exclamation marks.",
+		"note": "English source: Less destinations. Accessible name of the open navigation fold; it must open with the same word as the visible label (Less) and mirrors More destinations. Dynamic values are bindings; do not translate their names.",
+		"length": "English is 17 source characters. Keep the same shape and a comparable width."
+	},
 	"ui.library.page.more": {
 		"role": "Library page chrome: title, search, sort, state or navigation",
 		"tone": "Concise neutral desktop UI copy, sentence case, no exclamation marks.",

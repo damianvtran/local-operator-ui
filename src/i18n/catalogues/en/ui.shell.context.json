@@ -92,6 +92,20 @@
 			"countText": "Existing decimal display string, without English grouping punctuation."
 		}
 	},
+	"ui.shell.sidebar_navigation.less_waiting": {
+		"role": "navigation accessible name",
+		"tone": "Pending-work status, not an error.",
+		"note": "Names the navigation fold while it is open (its visible label then reads Less), with the summed attention count of the destinations folded inside it. Opens with the same word as the visible label so a spoken command matches what is read. The count is never hidden by customisation: an unread chief of staff must stay reachable. English waiting is count-invariant but both grammatical branches are intentional. Plural: English one/other is source grammar, not a target-locale limit. Russian needs native few/many; Arabic needs zero/two and native few/many where appropriate. Keep count-invariant English status words unchanged while allowing native agreement.",
+		"placeholders": {
+			"count": "Uncapped pending cardinal count for grammatical number.",
+			"countText": "Existing decimal display string, without English grouping punctuation."
+		}
+	},
+	"ui.shell.sidebar_navigation.less_working": {
+		"role": "navigation accessible name",
+		"tone": "Quiet in-progress status; no completion implied.",
+		"note": "Names the navigation fold while it is open (its visible label then reads Less) and at least one folded destination is working. Opens with the same word as the visible label. Mirrors the working glyph the row carries so hidden activity is still announced."
+	},
 	"ui.shell.sidebar_navigation.more_waiting": {
 		"role": "navigation accessible name",
 		"tone": "Pending-work status, not an error.",

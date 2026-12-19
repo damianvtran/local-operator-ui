@@ -146,6 +146,8 @@
 	"ui.library.preview.pptx_preparing": "Đang chuẩn bị bản trình bày…",
 	"ui.library.preview.read_only_markdown": "Tệp này không nằm trên đường dẫn cục bộ có thể ghi, nên bản xem trước chỉ để đọc.",
 	"ui.library.preview.expand": "Mở chế độ xem đầy đủ",
+	"ui.library.page.less": "Thu gọn",
+	"ui.library.page.less_destinations": "Thu gọn điểm đến",
 	"ui.library.page.more": "Khác",
 	"ui.library.page.more_destinations": "Các điểm đến khác",
 	"ui.library.preview.breadcrumb": "Thư viện / {name}",

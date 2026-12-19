@@ -146,6 +146,8 @@
 	"ui.library.preview.pptx_preparing": "正在准备演示文稿……",
 	"ui.library.preview.read_only_markdown": "此文件不在可写的本地路径上，因此预览为只读。",
 	"ui.library.preview.expand": "打开完整视图",
+	"ui.library.page.less": "收起",
+	"ui.library.page.less_destinations": "收起入口",
 	"ui.library.page.more": "更多",
 	"ui.library.page.more_destinations": "更多入口",
 	"ui.library.preview.breadcrumb": "资源库/{name}",

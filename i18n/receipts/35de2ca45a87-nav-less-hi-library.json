@@ -1,0 +1,51 @@
+{
+	"locale": "hi",
+	"namespace": "ui.library",
+	"date": "2026-12-18",
+	"reviewed_head": "a84f4bb26c03f6f0ca105302fe36cb06e3271065",
+	"base": "606c971c54",
+	"branch": "fix/sidebar-nav-more-less",
+	"round": 1,
+	"scope": "Independent audit, round 1, of the sidebar nav fold Less copy: ui.library.page.less, ui.library.page.less_destinations only (uncommitted translator edits on a84f4bb26c). Meaning, tone, label-in-name, plural categories, RTL, hidden characters. No rendered or runtime test.",
+	"translator": {
+		"agent": "i18n-translator",
+		"model": "anthropic/claude-sonnet-5-5",
+		"job": "ab59c5403e22",
+		"session": null,
+		"date": "2026-12-18",
+		"fallback": null
+	},
+	"source_path": "src/i18n/catalogues/en/ui.library.json",
+	"source_sha256": "3bc0288a94adf576624e721edef8164d3a15cf70b8acf65efeee1f22364fae0e",
+	"context_path": "src/i18n/catalogues/en/ui.library.context.json",
+	"context_sha256": "9618d1e02e1a76aaac28ca76bba16e28be7df58d620dfa54d614b2f249ff50ca",
+	"target_path": "src/i18n/catalogues/hi/ui.library.json",
+	"target_sha256": "b8f75f8430ad619081f20951ff7f74fc7a40cfca6c64e150403a1e98c5bc2939",
+	"sha256": {
+		"en": "3bc0288a94adf576624e721edef8164d3a15cf70b8acf65efeee1f22364fae0e",
+		"hi": "b8f75f8430ad619081f20951ff7f74fc7a40cfca6c64e150403a1e98c5bc2939"
+	},
+	"auditor": "i18n-auditor",
+	"instance": "35de2ca45a87-nav-less-hi-library",
+	"session": "35de2ca45a87",
+	"model": "anthropic/claude-opus-5-5",
+	"fallback": null,
+	"independence": "Independent auditor session; did not author the translations; no translator edits made by the auditor.",
+	"reviewed_keys": [
+		"ui.library.page.less",
+		"ui.library.page.less_destinations"
+	],
+	"status": "passed",
+	"result": "clean-with-findings",
+	"findings": [
+		{
+			"id": "NAVLESS-hi-01",
+			"severity": "NIT",
+			"key": "ui.library.page.less",
+			"current": "कम",
+			"problem": "Bare कम also serves as effort level 'low' (ui.chat.session_status.effort_level.low); the established show-less phrase is कम दिखाएँ. Beside the bare more-label और and as a fold toggle it reads acceptably and keeps width and label-in-name parity, so no change.",
+			"replacement": "कम दिखाएँ (would also need less_destinations/less_waiting/less_working to open with it)",
+			"disposition": "Non-blocking suggestion; not applied by auditor."
+		}
+	]
+}
