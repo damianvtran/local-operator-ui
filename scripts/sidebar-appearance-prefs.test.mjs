@@ -234,8 +234,12 @@ test("the live store starts at the defaults, and the setter merges one field", (
 	});
 	// Each new field is written alone and leaves the others where they were.
 	useUiPreferencesStore.getState().setSidebarAppearance({ colourful: true });
-	useUiPreferencesStore.getState().setSidebarAppearance({ rowDots: "unread-tag" });
-	useUiPreferencesStore.getState().setSidebarAppearance({ tagHeadings: "clear" });
+	useUiPreferencesStore
+		.getState()
+		.setSidebarAppearance({ rowDots: "unread-tag" });
+	useUiPreferencesStore
+		.getState()
+		.setSidebarAppearance({ tagHeadings: "clear" });
 	useUiPreferencesStore.getState().setSidebarAppearance({ foldHeadings: true });
 	assert.deepEqual(useUiPreferencesStore.getState().sidebarAppearance, {
 		density: "compact",

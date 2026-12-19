@@ -24,6 +24,15 @@ export const SIDEBAR_DENSITIES: readonly SidebarDensity[] = [
 	"compact",
 ];
 
+/**
+ * What a chat row's leading dot says. `unread` is today's single accent dot for an
+ * unread answer; `unread-tag` ALSO draws the chat's primary tag colour.
+ */
+export type SidebarRowDots = "unread" | "unread-tag";
+
+/** `standard` is today's tag group header; `clear` marks it apart from the time headings. */
+export type SidebarTagHeadings = "standard" | "clear";
+
 export type SidebarAppearance = {
 	/** Row height. `comfortable` is today's `min-h-8` (32px). */
 	density: SidebarDensity;
@@ -34,16 +43,35 @@ export type SidebarAppearance = {
 	 * its own picture draws one.
 	 */
 	agentPictures: boolean;
+	/**
+	 * Colour on the headings, tag names and the picture plate. Warnings and errors
+	 * never take it: those keep the colour that says "look here".
+	 */
+	colourful: boolean;
+	rowDots: SidebarRowDots;
+	tagHeadings: SidebarTagHeadings;
+	/**
+	 * Needs you, Pinned, Running and the time headings fold, like a tag group does.
+	 * Off keeps today's static headings.
+	 */
+	foldHeadings: boolean;
 };
 
 export const DEFAULT_SIDEBAR_APPEARANCE: SidebarAppearance = {
 	density: "comfortable",
 	timeOnRows: true,
 	agentPictures: false,
+	colourful: false,
+	rowDots: "unread",
+	tagHeadings: "standard",
+	foldHeadings: false,
 };
 
 const isDensity = (value: unknown): value is SidebarDensity =>
 	value === "comfortable" || value === "compact";
+
+const flag = (value: unknown, fallback: boolean): boolean =>
+	typeof value === "boolean" ? value : fallback;
 
 /**
  * Judge a stored (or about-to-be-written) value, field by field.
@@ -62,14 +90,18 @@ export function sanitizeSidebarAppearance(
 	const raw = value as Partial<Record<keyof SidebarAppearance, unknown>>;
 	return {
 		density: isDensity(raw.density) ? raw.density : fallback.density,
-		timeOnRows:
-			typeof raw.timeOnRows === "boolean"
-				? raw.timeOnRows
-				: fallback.timeOnRows,
-		agentPictures:
-			typeof raw.agentPictures === "boolean"
-				? raw.agentPictures
-				: fallback.agentPictures,
+		timeOnRows: flag(raw.timeOnRows, fallback.timeOnRows),
+		agentPictures: flag(raw.agentPictures, fallback.agentPictures),
+		colourful: flag(raw.colourful, fallback.colourful),
+		rowDots:
+			raw.rowDots === "unread" || raw.rowDots === "unread-tag"
+				? raw.rowDots
+				: fallback.rowDots,
+		tagHeadings:
+			raw.tagHeadings === "standard" || raw.tagHeadings === "clear"
+				? raw.tagHeadings
+				: fallback.tagHeadings,
+		foldHeadings: flag(raw.foldHeadings, fallback.foldHeadings),
 	};
 }
 

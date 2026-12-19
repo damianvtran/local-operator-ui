@@ -2057,6 +2057,47 @@ html[data-glass~="sidebar"] [data-sidebar-sticky-heading] {
 		color-mix(in oklab, var(--lo-ink-dim) 85%, var(--lo-canvas))
 	);
 }
+/*
+ * The sidebar's TAG COLOURS (Settings > Appearance > Sidebar > Colourful). A tag
+ * has no colour of its own: `sidebar-tag-colour.ts` hashes its id onto one of
+ * these eight slots. Hand-written, not part of any theme: the lightness and
+ * chroma are per light and dark (`light-dark()`, resolved by each theme's
+ * `color-scheme`), the hue is the slot's, and no value here is a hex.
+ *
+ *   --lo-tag-<n>       the dot, used as is. Held to 3:1 against the sidebar's
+ *                      grounds on all 59 themes.
+ *   --lo-tag-ink-<n>   the name: the slot mixed halfway toward the theme's ink.
+ *                      Held to 4.5:1.
+ *
+ * `scripts/check-sidebar-tag-contrast.mjs` reads THESE declarations and fails on
+ * a miss, so a number changed here is measured, not trusted. Hues keep clear of
+ * the status colours' own neighbourhoods only by the slots' spread: a warning or
+ * an error never takes a tag colour (it keeps `--lo-warning` / `--lo-danger`).
+ */
+:root {
+	--lo-tag-0: light-dark(oklch(0.52 0.15 10), oklch(0.72 0.15 10));
+	--lo-tag-1: light-dark(oklch(0.52 0.11 55), oklch(0.72 0.14 55));
+	--lo-tag-2: light-dark(oklch(0.52 0.09 100), oklch(0.72 0.12 100));
+	--lo-tag-3: light-dark(oklch(0.52 0.12 150), oklch(0.72 0.15 150));
+	--lo-tag-4: light-dark(oklch(0.52 0.075 195), oklch(0.72 0.1 195));
+	--lo-tag-5: light-dark(oklch(0.52 0.1 240), oklch(0.72 0.13 240));
+	--lo-tag-6: light-dark(oklch(0.52 0.14 285), oklch(0.72 0.12 285));
+	--lo-tag-7: light-dark(oklch(0.52 0.14 330), oklch(0.72 0.15 330));
+	--lo-tag-ink-0: color-mix(in oklab, var(--lo-tag-0) 50%, var(--color-ink));
+	--lo-tag-ink-1: color-mix(in oklab, var(--lo-tag-1) 50%, var(--color-ink));
+	--lo-tag-ink-2: color-mix(in oklab, var(--lo-tag-2) 50%, var(--color-ink));
+	--lo-tag-ink-3: color-mix(in oklab, var(--lo-tag-3) 50%, var(--color-ink));
+	--lo-tag-ink-4: color-mix(in oklab, var(--lo-tag-4) 50%, var(--color-ink));
+	--lo-tag-ink-5: color-mix(in oklab, var(--lo-tag-5) 50%, var(--color-ink));
+	--lo-tag-ink-6: color-mix(in oklab, var(--lo-tag-6) 50%, var(--color-ink));
+	--lo-tag-ink-7: color-mix(in oklab, var(--lo-tag-7) 50%, var(--color-ink));
+}
+@media (forced-colors: active) {
+	/* A dot is decoration beside the name; the system palette keeps today's rows. */
+	[data-sidebar-tag-dot] {
+		display: none;
+	}
+}
 /* Window Glass canvas alphas are solved against full --lo-ink-dim; never attenuate
  * further over translucent desktop backdrops. */
 html[data-glass~="canvas"] {
