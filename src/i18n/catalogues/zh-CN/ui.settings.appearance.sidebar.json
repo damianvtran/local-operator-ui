@@ -30,5 +30,14 @@
 	"ui.settings.appearance.sidebar.tag_headings_standard": "标准",
 	"ui.settings.appearance.sidebar.tag_headings_clear": "醒目",
 	"ui.settings.appearance.sidebar.fold_label": "可折叠标题",
-	"ui.settings.appearance.sidebar.fold_description": "关闭时，标题只是普通文字，与现在一致。开启后，可以折叠“待你处理”“已置顶”“运行中”和时间标题。折叠的状态会被记住。"
+	"ui.settings.appearance.sidebar.fold_description": "关闭时，标题只是普通文字，与现在一致。开启后，可以折叠“待你处理”“已置顶”“运行中”和时间标题。折叠的状态会被记住。",
+	"ui.settings.appearance.sidebar.nav_style_label": "导航样式",
+	"ui.settings.appearance.sidebar.nav_style_description": "“列表”是目前的样子。“图标”会把导航链接显示为一排图标；将鼠标悬停或聚焦在图标上即可查看其名称。",
+	"ui.settings.appearance.sidebar.nav_style_list": "列表",
+	"ui.settings.appearance.sidebar.nav_style_icons": "图标",
+	"ui.settings.appearance.sidebar.badges_label": "角标",
+	"ui.settings.appearance.sidebar.badges_description": "“数量”是目前的样子：显示一个数字。“圆点”则改为显示一个小圆点。“关闭”会隐藏只起提示作用的数量，但凡是等待你决定的内容，仍会显示圆点。",
+	"ui.settings.appearance.sidebar.badges_count": "数量",
+	"ui.settings.appearance.sidebar.badges_dot": "圆点",
+	"ui.settings.appearance.sidebar.badges_off": "关闭"
 }

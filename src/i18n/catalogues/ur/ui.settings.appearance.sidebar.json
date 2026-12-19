@@ -30,5 +30,14 @@
 	"ui.settings.appearance.sidebar.tag_headings_standard": "معیاری",
 	"ui.settings.appearance.sidebar.tag_headings_clear": "نمایاں",
 	"ui.settings.appearance.sidebar.fold_label": "سمیٹی جا سکنے والی سرخیاں",
-	"ui.settings.appearance.sidebar.fold_description": "بند ہو تو سرخیاں سادہ لیبل رہتی ہیں، جیسا ابھی ہے۔ چالو ہو تو آپ “آپ کی توجہ درکار”، “پن شدہ”، “جاری” اور وقت کی سرخیاں سمیٹ سکتے ہیں۔ جو آپ سمیٹتے ہیں وہ یاد رکھا جاتا ہے۔"
+	"ui.settings.appearance.sidebar.fold_description": "بند ہو تو سرخیاں سادہ لیبل رہتی ہیں، جیسا ابھی ہے۔ چالو ہو تو آپ “آپ کی توجہ درکار”، “پن شدہ”، “جاری” اور وقت کی سرخیاں سمیٹ سکتے ہیں۔ جو آپ سمیٹتے ہیں وہ یاد رکھا جاتا ہے۔",
+	"ui.settings.appearance.sidebar.nav_style_label": "نیویگیشن کا انداز",
+	"ui.settings.appearance.sidebar.nav_style_description": "“فہرست” موجودہ شکل ہے۔ “آئیکنز” نیویگیشن لنکس کو آئیکنز کی ایک قطار میں دکھاتا ہے؛ نام دیکھنے کے لیے کسی آئیکن پر ماؤس لے جائیں یا اس پر فوکس کریں۔",
+	"ui.settings.appearance.sidebar.nav_style_list": "فہرست",
+	"ui.settings.appearance.sidebar.nav_style_icons": "آئیکنز",
+	"ui.settings.appearance.sidebar.badges_label": "بیجز",
+	"ui.settings.appearance.sidebar.badges_description": "“تعداد” موجودہ شکل ہے: ایک عدد۔ “نقطہ” اس کی جگہ ایک چھوٹا نقطہ دکھاتا ہے۔ “بند” صرف معلومات دینے والی تعداد چھپا دیتا ہے، اور جو کچھ آپ کے فیصلے کا منتظر ہو اس کے لیے پھر بھی نقطہ دکھاتا ہے۔",
+	"ui.settings.appearance.sidebar.badges_count": "تعداد",
+	"ui.settings.appearance.sidebar.badges_dot": "نقطہ",
+	"ui.settings.appearance.sidebar.badges_off": "بند"
 }
