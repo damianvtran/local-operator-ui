@@ -443,6 +443,27 @@ test("sanitizeFaviconToDataUrl rejects SVG/HTML/GIF/WEBP, resizes >32 proportion
 	assert.ok(dibUrl?.startsWith("data:image/png;base64,"));
 	assert.equal(decoder.bitmapCalls.length, 1);
 
+	// 32bpp DIB ICO semi-transparent and zero-alpha pixels are premultiplied for createFromBitmap.
+	const semiTransparentDibIco = makeIco([
+		{
+			width: 2,
+			height: 2,
+			payload: make32bppDib(2, 2, [
+				// top row: semi-transparent red [0, 0, 128, 128], fully transparent with non-zero RGB [200, 150, 100, 0]
+				[0, 0, 128, 128, 200, 150, 100, 0],
+				// bottom row: semi-transparent [255, 128, 64, 128], opaque [10, 20, 30, 255]
+				[255, 128, 64, 128, 10, 20, 30, 255],
+			]),
+		},
+	]);
+	const semiUrl = sanitizeFaviconToDataUrl(semiTransparentDibIco, decoder);
+	assert.ok(semiUrl?.startsWith("data:image/png;base64,"));
+	assert.equal(decoder.bitmapCalls.length, 2);
+	assert.deepEqual(
+		Array.from(decoder.bitmapCalls[1].bgra),
+		[0, 0, 64, 128, 0, 0, 0, 0, 128, 64, 32, 128, 10, 20, 30, 255],
+	);
+
 	// Output PNG > 8192 bytes is rejected.
 	const oversizedOutput = makeFakeDecoder({
 		overridePng: () => new Uint8Array(MAX_FAVICON_OUTPUT_BYTES + 1),

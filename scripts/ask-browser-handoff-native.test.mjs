@@ -26,6 +26,7 @@ import { test } from "node:test";
 import {
 	createBlockRunner,
 	describeBlockFailures,
+	measureControls,
 } from "./ask-browser-handoff-native.mjs";
 
 const NEVER = () => new Promise(() => {});
@@ -528,4 +529,279 @@ test("describeBlockFailures reads a multi-line assertion, caps its length and ma
 	).split("\n")[1];
 	assert.equal(long.length, "- x: ".length + 240);
 	assert.ok(long.endsWith("..."));
+});
+
+/** Build a minimal DOM box matching DOMRect + toJSON for measureControls tests. */
+function makeRect(x, y, width, height) {
+	const rect = {
+		x,
+		y,
+		left: x,
+		top: y,
+		width,
+		height,
+		right: x + width,
+		bottom: y + height,
+		toJSON() {
+			return {
+				x: rect.x,
+				y: rect.y,
+				left: rect.left,
+				top: rect.top,
+				width: rect.width,
+				height: rect.height,
+				right: rect.right,
+				bottom: rect.bottom,
+			};
+		},
+	};
+	return rect;
+}
+
+/**
+ * Run the serialized `measureControls.toString()` against a tiny synthetic DOM,
+ * proving both standalone renderer evaluation and `.sr-only` vs clipped-text rules.
+ */
+function runMeasureControlsScene({ buttonRect, nodes, hitForPoint }) {
+	const visibleStyle = {
+		visibility: "visible",
+		opacity: "1",
+		display: "flex",
+		position: "relative",
+		overflowX: "visible",
+		overflowY: "visible",
+		clipPath: "none",
+		clip: "auto",
+	};
+
+	const bdis = [];
+	const textNodes = [];
+
+	const button = {
+		tagName: "BUTTON",
+		parentElement: null,
+		innerText: "",
+		style: visibleStyle,
+		rect: buttonRect,
+		getBoundingClientRect: () => buttonRect,
+		matches: () => false,
+		closest: () => null,
+		contains: (target) => target === button || target?._root === button,
+		querySelectorAll: (sel) => (sel === "bdi" ? bdis : []),
+	};
+
+	const attach = (parent, spec) => {
+		if (typeof spec.text === "string") {
+			const node = {
+				textContent: spec.text,
+				parentElement: parent,
+				_rects: spec.rects,
+			};
+			textNodes.push(node);
+			return;
+		}
+		const el = {
+			tagName: spec.tagName ?? "SPAN",
+			parentElement: parent,
+			_root: button,
+			style: { ...visibleStyle, ...spec.style },
+			rect: spec.rect ?? buttonRect,
+			innerText: spec.innerText ?? "",
+			getBoundingClientRect: () => el.rect,
+		};
+		if (el.tagName === "BDI") bdis.push(el);
+		for (const child of spec.children ?? []) attach(el, child);
+	};
+
+	for (const spec of nodes) attach(button, spec);
+	button.innerText = textNodes.map((n) => n.textContent).join(" ");
+
+	const saved = {
+		document: globalThis.document,
+		NodeFilter: globalThis.NodeFilter,
+		getComputedStyle: globalThis.getComputedStyle,
+		innerWidth: globalThis.innerWidth,
+		innerHeight: globalThis.innerHeight,
+	};
+	globalThis.NodeFilter = { SHOW_TEXT: 4 };
+	globalThis.innerWidth = 1280;
+	globalThis.innerHeight = 800;
+	globalThis.getComputedStyle = (el) => el.style;
+	globalThis.document = {
+		activeElement: null,
+		hasFocus: () => true,
+		querySelector: (selector) =>
+			selector === "[data-lo-ask-browser-handoff]" ? button : null,
+		elementFromPoint: (x, y) =>
+			hitForPoint ? hitForPoint(x, y, button) : button,
+		createTreeWalker: () => {
+			let index = 0;
+			return {
+				nextNode: () => (index < textNodes.length ? textNodes[index++] : null),
+			};
+		},
+		createRange: () => {
+			let current = null;
+			return {
+				selectNodeContents: (node) => {
+					current = node;
+				},
+				getClientRects: () => current?._rects ?? [],
+			};
+		},
+	};
+	try {
+		// Evaluate via `.toString()` just like the Electron renderer injection does.
+		const serialized = new Function(`return (${measureControls.toString()})`)();
+		return serialized({ cue: "[data-lo-ask-browser-handoff]" }, [], 1);
+	} finally {
+		for (const [key, value] of Object.entries(saved)) {
+			if (value === undefined) delete globalThis[key];
+			else globalThis[key] = value;
+		}
+	}
+}
+
+test("measureControls skips intentional .sr-only text while still flagging clipped, overflowing, or absent visible text", () => {
+	const buttonRect = makeRect(20, 40, 260, 28);
+	const srOnlyV4 = {
+		position: "absolute",
+		overflowX: "hidden",
+		overflowY: "hidden",
+		clipPath: "inset(50%)",
+		clip: "auto",
+	};
+	const srOnlyLegacy = {
+		position: "absolute",
+		overflowX: "hidden",
+		overflowY: "hidden",
+		clipPath: "none",
+		clip: "rect(0px, 0px, 0px, 0px)",
+	};
+	const srRect = makeRect(20, 40, 1, 1);
+
+	// Intentional `.sr-only` text (Tailwind v4 direct + nested `<bdi>` + legacy clip)
+	// is skipped even when its text range extends past the 1x1 box, while visible text passes.
+	const clean = runMeasureControlsScene({
+		buttonRect,
+		nodes: [
+			{
+				tagName: "SPAN",
+				style: srOnlyV4,
+				rect: srRect,
+				children: [
+					{ text: "Open in browser", rects: [makeRect(20, 40, 110, 16)] },
+				],
+			},
+			{
+				tagName: "SPAN",
+				style: srOnlyV4,
+				rect: srRect,
+				children: [
+					{
+						tagName: "BDI",
+						innerText: "fixture.test",
+						rect: srRect,
+						children: [
+							{ text: "fixture.test", rects: [makeRect(20, 40, 90, 16)] },
+						],
+					},
+				],
+			},
+			{
+				tagName: "SPAN",
+				style: srOnlyLegacy,
+				rect: srRect,
+				children: [{ text: "Legacy sr", rects: [makeRect(20, 40, 80, 16)] }],
+			},
+			{
+				tagName: "SPAN",
+				rect: makeRect(48, 44, 150, 20),
+				children: [
+					{ text: "Demo sign-in", rects: [makeRect(48, 46, 110, 16)] },
+				],
+			},
+			{
+				tagName: "BDI",
+				innerText: "#2",
+				rect: makeRect(204, 44, 24, 20),
+				children: [{ text: "#2", rects: [makeRect(204, 46, 18, 16)] }],
+			},
+		],
+	});
+	assert.deepEqual(clean.issues, []);
+	assert.equal(clean.boxes.cue.lines.length, 2);
+	assert.deepEqual(clean.boxes.cue.identity, ["fixture.test", "#2"]);
+
+	// A cue whose ONLY text is `.sr-only` still fails the visible-text guard.
+	const noVisible = runMeasureControlsScene({
+		buttonRect,
+		nodes: [
+			{
+				tagName: "SPAN",
+				style: srOnlyV4,
+				rect: srRect,
+				children: [
+					{ text: "Open in browser", rects: [makeRect(20, 40, 110, 16)] },
+				],
+			},
+		],
+	});
+	assert.ok(noVisible.issues.includes("cue: no visible text"));
+
+	// Genuinely clipped visible text in a regular `overflow: hidden` wrapper is still flagged.
+	const clipped = runMeasureControlsScene({
+		buttonRect,
+		nodes: [
+			{
+				tagName: "SPAN",
+				style: { position: "static", overflowX: "hidden", overflowY: "hidden" },
+				rect: makeRect(48, 44, 60, 20),
+				children: [
+					{
+						text: "Very long clipped title",
+						rects: [makeRect(48, 46, 160, 16)],
+					},
+				],
+			},
+		],
+	});
+	assert.ok(clipped.issues.includes("cue: hidden or clipped by SPAN"));
+
+	// An accidentally collapsed 1x1 absolute box WITHOUT `.sr-only` clip-path/clip is still flagged.
+	const accidentalCollapse = runMeasureControlsScene({
+		buttonRect,
+		nodes: [
+			{
+				tagName: "SPAN",
+				style: {
+					position: "absolute",
+					overflowX: "hidden",
+					overflowY: "hidden",
+					clipPath: "none",
+					clip: "auto",
+				},
+				rect: srRect,
+				children: [{ text: "Broken label", rects: [makeRect(20, 40, 80, 16)] }],
+			},
+		],
+	});
+	assert.ok(
+		accidentalCollapse.issues.includes("cue: hidden or clipped by SPAN"),
+	);
+
+	// Visible text overflowing the button bounds is still flagged.
+	const overflowing = runMeasureControlsScene({
+		buttonRect,
+		nodes: [
+			{
+				tagName: "SPAN",
+				rect: makeRect(200, 44, 120, 20),
+				children: [
+					{ text: "Overflows right", rects: [makeRect(200, 46, 120, 16)] },
+				],
+			},
+		],
+	});
+	assert.ok(overflowing.issues.includes("cue: text overflows control"));
 });

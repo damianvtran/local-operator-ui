@@ -3101,8 +3101,20 @@ test("AskBrowserHandoffButton renders sanitized PNG favicon with TabMark fallbac
 		);
 	}
 
-	// Empty, generic "New tab", host-equal, and url-equal titles fall back to host without duplicating it.
-	for (const title of ["", "   ", "New tab", "fixture.test", baseTab.url]) {
+	// Empty, generic "New tab", host-equal, url-equal, and Chromium scheme-stripped
+	// URL titles fall back to host without duplicating host or leaking path/query.
+	for (const title of [
+		"",
+		"   ",
+		"New tab",
+		"fixture.test",
+		baseTab.url,
+		"fixture.test/oauth/callback?code=secret123",
+		"fixture.test/",
+		"https://fixture.test/sign-in?token=abc",
+		"fixture.test?code=secret123",
+		"fixture.test#frag",
+	]) {
 		await pushTabs([{ ...baseTab, title, favicon: validPng }]);
 		const cue = rig.get("[data-lo-ask-browser-handoff]");
 		assert.equal(cue.textContent, "Open in browser fixture.test #7");
@@ -3113,6 +3125,42 @@ test("AskBrowserHandoffButton renders sanitized PNG favicon with TabMark fallbac
 			),
 			["fixture.test", "#7"],
 		);
-		assert.ok(!cue.outerHTML.includes(baseTab.url));
+		for (const leaked of [
+			baseTab.url,
+			"/oauth/callback",
+			"secret123",
+			"fixture.test/",
+			"/sign-in",
+			"token=abc",
+			"?code=",
+			"#frag",
+		]) {
+			assert.ok(
+				!cue.outerHTML.includes(leaked),
+				`cue outerHTML must not leak ${leaked} for title ${JSON.stringify(title)}`,
+			);
+		}
 	}
+
+	// Trailing-slash mismatch against a scheme-stripped tab.url is also rejected.
+	await pushTabs([
+		{
+			...baseTab,
+			url: "https://fixture.test/oauth/callback?code=secret123/",
+			title: "fixture.test/oauth/callback?code=secret123",
+			favicon: validPng,
+		},
+	]);
+	const slashCue = rig.get("[data-lo-ask-browser-handoff]");
+	assert.equal(slashCue.textContent, "Open in browser fixture.test #7");
+	assert.ok(!slashCue.outerHTML.includes("/oauth/callback"));
+	assert.ok(!slashCue.outerHTML.includes("secret123"));
+	assert.ok(
+		slashCue.classList.contains("relative"),
+		"handoff button anchors .sr-only children via position: relative",
+	);
+	assert.ok(
+		slashCue.innerHTML.includes("@[22rem]/handoff:not-sr-only"),
+		"card density reveals 'Open in browser' only at >= 22rem",
+	);
 });

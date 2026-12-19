@@ -372,12 +372,14 @@ export const NotificationRow: FC<NotificationRowProps> = ({
 					<span className="min-w-0 truncate">{line2}</span>
 				</div>
 				{liveAsk && browserHandoff && (
-					<AskBrowserHandoffButton
-						{...browserHandoff}
-						density="row"
-						className="self-start"
-						isolateRowActivation
-					/>
+					<div className="@container/handoff-row flex min-w-0 max-w-full empty:hidden">
+						<AskBrowserHandoffButton
+							{...browserHandoff}
+							density="row"
+							className="self-start"
+							isolateRowActivation
+						/>
+					</div>
 				)}
 			</div>
 			<div

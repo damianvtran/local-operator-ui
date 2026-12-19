@@ -2019,6 +2019,20 @@ function assertBrowserHandoffCue(
 	assert.equal(button.getAttribute("aria-label"), null);
 	assert.equal(button.title, "");
 	assert.equal(button.dataset.density, density);
+	assert.ok(button.classList.contains("relative"));
+	if (density === "row") {
+		assert.ok(
+			button.parentElement?.classList.contains("@container/handoff-row"),
+			"row density pill sits inside a full-width @container/handoff-row wrapper",
+		);
+		const bdis = button.querySelectorAll('bdi[dir="ltr"]');
+		const indexBdi = bdis[bdis.length - 1];
+		assert.ok(indexBdi?.classList.contains("shrink-0"));
+		assert.ok(
+			indexBdi?.parentElement?.classList.contains("items-baseline"),
+			"#N is a direct non-shrinking sibling in row density",
+		);
+	}
 	assert.doesNotMatch(button.className, BORDER_UTILITY_RE);
 	assert.doesNotMatch(button.className, HOVER_BG_RE);
 	assert.doesNotMatch(button.className, OPACITY_UTILITY_RE);

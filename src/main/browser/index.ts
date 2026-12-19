@@ -3563,7 +3563,8 @@ async function initializeBrowserHost(
 			contents.on("render-process-gone", () => {
 				host.invalidateBrowserHandoff(tabId);
 				addressOverlay?.onPageGone(tabId);
-				if (host.tabFavicons.onGone(tabId)) notifyChrome();
+				if (host.tabFavicons.onGone(tabId) && !options.window.isDestroyed())
+					notifyChrome();
 			});
 			contents.on(
 				"did-fail-load",

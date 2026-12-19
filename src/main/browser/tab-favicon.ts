@@ -429,6 +429,21 @@ export function extractIcoImage(bytes: Uint8Array): ExtractedIcoImage | null {
 			}
 		}
 
+		// Electron's `nativeImage.createFromBitmap` expects premultiplied BGRA
+		// pixels, whereas 32bpp ICO DIBs store straight (unpremultiplied) alpha.
+		for (let dst = 0; dst < pixelBytes; dst += 4) {
+			const a = bgra[dst + 3];
+			if (a === 0) {
+				bgra[dst] = 0;
+				bgra[dst + 1] = 0;
+				bgra[dst + 2] = 0;
+			} else if (a < 255) {
+				bgra[dst] = Math.round((bgra[dst] * a) / 255);
+				bgra[dst + 1] = Math.round((bgra[dst + 1] * a) / 255);
+				bgra[dst + 2] = Math.round((bgra[dst + 2] * a) / 255);
+			}
+		}
+
 		bestBitmapScore = score;
 		bestBitmap = {
 			kind: "bitmap",

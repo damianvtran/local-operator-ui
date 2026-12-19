@@ -19,6 +19,9 @@ import { useAskClock } from "../../use-ask-clock";
 
 export type AskBrowserHandoffDensity = "card" | "row";
 
+const HTTP_SCHEME_PREFIX_RE = /^https?:\/\//i;
+const TRAILING_SLASH_RE = /\/$/;
+
 export function AskBrowserHandoffButton({
 	ask,
 	action,
@@ -94,16 +97,30 @@ function LiveHandoffButton({
 
 	// Keep the cue behind the exact same eligibility checks as the action. The
 	// parsed origin preserves non-default ports without exposing credentials,
-	// paths, full URLs, or the handoff proof. The tab title and main-sanitized
-	// PNG favicon match the tab-strip identity alongside the `#N` tab index.
+	// paths, full URLs, or the handoff proof. Chromium falls back to a
+	// scheme-stripped URL (`host/path?query`) when a document has no `<title>`,
+	// so reject scheme-prefixed, URL-equivalent, and host-path/query/hash titles
+	// too. The tab title and main-sanitized PNG favicon match the tab-strip
+	// identity alongside the `#N` tab index.
 	const host = new URL(target.origin).host;
 	const rawTitle = (tab.title ?? "").trim();
 	const newTabTitle = t("ui.browser.browser_tab_strip.new_tab");
+	const normalizedTabUrl = (tab.url ?? "")
+		.replace(HTTP_SCHEME_PREFIX_RE, "")
+		.replace(TRAILING_SLASH_RE, "");
 	const hasDistinctTitle =
 		rawTitle.length > 0 &&
 		rawTitle !== host &&
 		rawTitle !== tab.url &&
-		rawTitle !== newTabTitle;
+		rawTitle !== newTabTitle &&
+		!HTTP_SCHEME_PREFIX_RE.test(rawTitle) &&
+		!(
+			normalizedTabUrl.length > 0 &&
+			rawTitle.replace(TRAILING_SLASH_RE, "") === normalizedTabUrl
+		) &&
+		!rawTitle.startsWith(`${host}/`) &&
+		!rawTitle.startsWith(`${host}?`) &&
+		!rawTitle.startsWith(`${host}#`);
 	const showHost = hasDistinctTitle;
 
 	const favicon =
@@ -144,7 +161,7 @@ function LiveHandoffButton({
 			disabled={isDisabled}
 			aria-busy={opening || undefined}
 			className={cn(
-				"group flex min-w-0 max-w-full items-center gap-2 bg-sunken text-start transition-colors duration-fast ease-out-quart focus-visible:-outline-offset-2!",
+				"group relative flex min-w-0 max-w-full items-center gap-2 bg-sunken text-start transition-colors duration-fast ease-out-quart focus-visible:-outline-offset-2!",
 				isDisabled ? "cursor-default" : "cursor-pointer",
 				density === "card"
 					? "@container/handoff my-1 w-full rounded-md px-2.5 py-1.5"
@@ -171,7 +188,7 @@ function LiveHandoffButton({
 					className={
 						density === "row"
 							? "sr-only"
-							: "sr-only @[18rem]/handoff:not-sr-only"
+							: "sr-only @[22rem]/handoff:not-sr-only"
 					}
 				>
 					{t("ui.chat.canonical.link_actions.open_in_browser")}
@@ -198,43 +215,71 @@ function LiveHandoffButton({
 			) : (
 				<TabMark tab={tab} showOwnership={false} />
 			)}
-			<span
-				className={cn(
-					"min-w-0 flex-1",
-					density === "card" ? "flex flex-col" : "flex items-baseline gap-1.5",
-				)}
-			>
-				<span
-					dir={hasDistinctTitle ? "auto" : undefined}
-					className={cn(
-						"min-w-0 truncate font-medium text-body-sm text-ink group-disabled:text-ink-disabled",
-						USER_CONTENT_CLASS,
-					)}
-				>
-					{hasDistinctTitle ? rawTitle : <bdi dir="ltr">{host}</bdi>}
-				</span>{" "}
-				<span
-					className={cn(
-						"flex min-w-0 items-baseline gap-1 text-meta-sm text-ink-dim transition-colors duration-fast ease-out-quart group-hover:text-ink-muted group-disabled:text-ink-disabled",
-						density === "card" ? "shrink-0" : "shrink",
-					)}
-				>
+			{density === "card" ? (
+				<span className="flex min-w-0 flex-1 flex-col">
+					<span
+						dir={hasDistinctTitle ? "auto" : undefined}
+						className={cn(
+							"min-w-0 truncate font-medium text-body-sm text-ink group-disabled:text-ink-disabled",
+							USER_CONTENT_CLASS,
+						)}
+					>
+						{hasDistinctTitle ? rawTitle : <bdi dir="ltr">{host}</bdi>}
+					</span>{" "}
+					<span className="flex min-w-0 shrink-0 items-baseline gap-1 text-meta-sm text-ink-dim transition-colors duration-fast ease-out-quart group-hover:text-ink-muted group-disabled:text-ink-disabled">
+						{showHost ? (
+							<>
+								<bdi
+									dir="ltr"
+									className={cn("min-w-0 truncate", USER_CONTENT_CLASS)}
+								>
+									{host}
+								</bdi>{" "}
+								<span aria-hidden="true">·</span>{" "}
+							</>
+						) : null}
+						<bdi dir="ltr" className="shrink-0 font-mono">
+							#{target.tabId}
+						</bdi>
+					</span>
+				</span>
+			) : (
+				<span className="flex min-w-0 flex-1 items-baseline gap-1.5">
+					<span
+						dir={hasDistinctTitle ? "auto" : undefined}
+						className={cn(
+							"min-w-0 shrink truncate font-medium text-body-sm text-ink group-disabled:text-ink-disabled",
+							USER_CONTENT_CLASS,
+						)}
+					>
+						{hasDistinctTitle ? rawTitle : <bdi dir="ltr">{host}</bdi>}
+					</span>{" "}
 					{showHost ? (
 						<>
-							<bdi
-								dir="ltr"
-								className={cn("min-w-0 truncate", USER_CONTENT_CLASS)}
+							<span
+								className={cn(
+									"sr-only text-meta-sm text-ink-dim transition-colors duration-fast ease-out-quart group-hover:text-ink-muted group-disabled:text-ink-disabled @[26rem]/handoff-row:not-sr-only @[26rem]/handoff-row:inline-block @[26rem]/handoff-row:min-w-0 @[26rem]/handoff-row:max-w-[11rem] @[26rem]/handoff-row:shrink-[4] @[26rem]/handoff-row:truncate",
+									USER_CONTENT_CLASS,
+								)}
 							>
-								{host}
-							</bdi>{" "}
-							<span aria-hidden="true">·</span>{" "}
+								<bdi dir="ltr">{host}</bdi>
+							</span>{" "}
+							<span
+								aria-hidden="true"
+								className="hidden shrink-0 text-meta-sm text-ink-dim transition-colors duration-fast ease-out-quart group-hover:text-ink-muted group-disabled:text-ink-disabled @[26rem]/handoff-row:inline"
+							>
+								·
+							</span>{" "}
 						</>
 					) : null}
-					<bdi dir="ltr" className="shrink-0 font-mono">
+					<bdi
+						dir="ltr"
+						className="shrink-0 font-mono text-meta-sm text-ink-dim transition-colors duration-fast ease-out-quart group-hover:text-ink-muted group-disabled:text-ink-disabled"
+					>
 						#{target.tabId}
 					</bdi>
 				</span>
-			</span>
+			)}
 		</button>
 	);
 }

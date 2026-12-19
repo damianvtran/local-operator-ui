@@ -970,7 +970,9 @@ function armMediaTripwire() {
 // Run in the owner renderer, without scrolling anything for the shutter. A
 // renderer screenshot cannot see a WebContentsView over the Ask, so intersect
 // the actual native bounds as well as checking every clipping ancestor and hit.
-function measureControls(selectors, views, zoom) {
+// Exported for unit tests and serialized via `.toString()` into the renderer,
+// so keep all helpers self-contained inside this function body.
+export function measureControls(selectors, views, zoom) {
 	const issues = [];
 	const boxes = {};
 	const scrim = document
@@ -984,6 +986,26 @@ function measureControls(selectors, views, zoom) {
 		);
 		if (!hit || !el.contains(hit))
 			issues.push(`${key}: covered by ${hit?.tagName ?? "nothing"}`);
+	};
+	// Intentional `.sr-only` text (1×1 clipped absolute box) lives inside a
+	// control for screen readers without occupying visible geometry. Skip only
+	// those text nodes so visible text and the non-empty-lines guard stay strict.
+	const isVisuallyHidden = (node, root) => {
+		for (let p = node.parentElement; p && p !== root; p = p.parentElement) {
+			const css = getComputedStyle(p);
+			const b = p.getBoundingClientRect();
+			if (
+				css.position === "absolute" &&
+				b.width <= 1 &&
+				b.height <= 1 &&
+				css.overflowX === "hidden" &&
+				(css.clipPath === "inset(50%)" ||
+					css.clip === "rect(0px, 0px, 0px, 0px)")
+			) {
+				return true;
+			}
+		}
+		return false;
 	};
 	for (const [key, selector] of Object.entries(selectors)) {
 		const el = document.querySelector(selector);
@@ -1044,6 +1066,7 @@ function measureControls(selectors, views, zoom) {
 			const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
 			for (let node = walker.nextNode(); node; node = walker.nextNode()) {
 				if (!node.textContent.trim()) continue;
+				if (isVisuallyHidden(node, el)) continue;
 				const range = document.createRange();
 				range.selectNodeContents(node);
 				for (const line of range.getClientRects()) {
