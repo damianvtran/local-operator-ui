@@ -49,12 +49,12 @@ export function tagColourSlot(tagId: string): number {
 
 /** The dot's colour: a `var()` into the stylesheet's slot token. */
 export function tagDotColour(tagId: string): string {
-	return `var(--lo-tag-${tagColourSlot(tagId)})`;
+	return `var(--lo-tag-${tagColourSlot(tagId)})`; // i18n: ignore a CSS variable name, never shown
 }
 
 /** The name's colour: the slot mixed toward ink, so it reads as text. */
 export function tagNameColour(tagId: string): string {
-	return `var(--lo-tag-ink-${tagColourSlot(tagId)})`;
+	return `var(--lo-tag-ink-${tagColourSlot(tagId)})`; // i18n: ignore a CSS variable name, never shown
 }
 
 /** The fallback picture plate for an id (an agent's): its fill and its glyph. */

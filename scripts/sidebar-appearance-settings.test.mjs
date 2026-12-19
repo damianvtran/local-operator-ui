@@ -134,6 +134,16 @@ test("every control starts on the value that draws today's sidebar", async (t) =
 	]);
 	assert.deepEqual(selected(container, "appearance.sidebar-time"), ["On"]);
 	assert.deepEqual(selected(container, "appearance.sidebar-pictures"), ["Off"]);
+	assert.deepEqual(selected(container, "appearance.sidebar-colour"), ["Off"]);
+	assert.deepEqual(selected(container, "appearance.sidebar-row-dots"), [
+		"Unread only",
+	]);
+	assert.deepEqual(selected(container, "appearance.sidebar-tag-headings"), [
+		"Standard",
+	]);
+	assert.deepEqual(selected(container, "appearance.sidebar-fold-headings"), [
+		"Off",
+	]);
 });
 
 test("density, time and pictures write sidebarAppearance, one field each", async (t) => {
@@ -147,9 +157,24 @@ test("density, time and pictures write sidebarAppearance, one field each", async
 	await press(tab(container, "appearance.sidebar-time", "Off"));
 	await press(tab(container, "appearance.sidebar-pictures", "On"));
 	assert.deepEqual(store.getState().sidebarAppearance, {
+		...lib.DEFAULT_SIDEBAR_APPEARANCE,
 		density: "compact",
 		timeOnRows: false,
 		agentPictures: true,
+	});
+	// The four newer rows write their own field and nothing else.
+	await press(tab(container, "appearance.sidebar-colour", "On"));
+	await press(tab(container, "appearance.sidebar-row-dots", "Unread + tag"));
+	await press(tab(container, "appearance.sidebar-tag-headings", "Clear"));
+	await press(tab(container, "appearance.sidebar-fold-headings", "On"));
+	assert.deepEqual(store.getState().sidebarAppearance, {
+		density: "compact",
+		timeOnRows: false,
+		agentPictures: true,
+		colourful: true,
+		rowDots: "unread-tag",
+		tagHeadings: "clear",
+		foldHeadings: true,
 	});
 	await press(tab(container, "appearance.sidebar-density", "Comfortable"));
 	assert.equal(store.getState().sidebarAppearance.density, "comfortable");
@@ -407,4 +432,68 @@ test("the preview is drawn like the sidebar: its rows' classes and height pitch,
 		classes(root).includes("w-fit"),
 		"the card stretches under the controls",
 	);
+});
+
+test("colour, row dots, tag headings and fold update the SAME preview nodes, and defaults draw none of them", async (t) => {
+	reset();
+	const { container } = await mount(t, settings(true));
+	const root = container.querySelector("[data-sidebar-appearance-preview]");
+	const rowNodes = [...root.querySelectorAll("[data-preview-row]")];
+	// Headings are keyed by group, so a REGROUPING replaces them (rows are moved);
+	// the four settings under test never regroup, and the nodes are re-read after
+	// each Group by change.
+	let headNodes = [...root.querySelectorAll("[data-preview-heading]")];
+	assert.equal(headNodes.length, 2);
+	const same = () => {
+		assert.ok(
+			container.querySelector("[data-sidebar-appearance-preview]") === root,
+			"the preview root was replaced",
+		);
+		for (const node of rowNodes)
+			assert.ok(root.contains(node), "a row node was replaced");
+		for (const node of headNodes)
+			assert.ok(root.contains(node), "a heading node was replaced");
+	};
+	const q = (selector) => root.querySelectorAll(selector).length;
+	// DEFAULTS: nothing the four settings add is in the card.
+	assert.equal(q("[data-sidebar-tag-dot]"), 0);
+	assert.equal(q("[data-chat-tag-glyph]"), 0);
+	assert.equal(q("[data-sidebar-heading-count]"), 0);
+	assert.equal(root.innerHTML.includes("--lo-tag"), false);
+
+	await press(tab(container, "appearance.sidebar-colour", "On"));
+	same();
+	assert.ok(
+		root.innerHTML.includes("var(--lo-tag-ink-5)"),
+		"the time heading takes its accent",
+	);
+	await press(tab(container, "appearance.sidebar-row-dots", "Unread + tag"));
+	same();
+	assert.equal(q("[data-sidebar-tag-dot]"), 4, "one dot per sample chat");
+	await press(tab(container, "appearance.sidebar-fold-headings", "On"));
+	same();
+	assert.equal(q("[data-sidebar-heading-count]"), 2);
+	await press(tab(container, "appearance.sidebar-group-by", "Tag"));
+	headNodes = [...root.querySelectorAll("[data-preview-heading]")];
+	await press(tab(container, "appearance.sidebar-tag-headings", "Clear"));
+	same();
+	assert.equal(q("[data-chat-tag-glyph]"), 2, "a glyph on each tag heading");
+	assert.equal(
+		q("[data-sidebar-tag-dot]"),
+		0,
+		"colourful tag headings carry the colour: no second dot",
+	);
+	assert.equal(q("button, a, input, [tabindex]"), 0, "still nothing to focus");
+	// And back to today's.
+	await press(tab(container, "appearance.sidebar-colour", "Off"));
+	await press(tab(container, "appearance.sidebar-row-dots", "Unread only"));
+	await press(tab(container, "appearance.sidebar-tag-headings", "Standard"));
+	await press(tab(container, "appearance.sidebar-fold-headings", "Off"));
+	await press(tab(container, "appearance.sidebar-group-by", "Time section"));
+	headNodes = [...root.querySelectorAll("[data-preview-heading]")];
+	same();
+	assert.equal(q("[data-sidebar-tag-dot]"), 0);
+	assert.equal(q("[data-chat-tag-glyph]"), 0);
+	assert.equal(q("[data-sidebar-heading-count]"), 0);
+	assert.equal(root.innerHTML.includes("--lo-tag"), false);
 });

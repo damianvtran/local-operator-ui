@@ -18,5 +18,17 @@
 	"ui.settings.appearance.sidebar.preview_chat_question": "Quick question",
 	"ui.settings.appearance.sidebar.preview_chat_budget": "Budget notes",
 	"ui.settings.appearance.sidebar.preview_tag_work": "Work",
-	"ui.settings.appearance.sidebar.preview_tag_home": "Home"
+	"ui.settings.appearance.sidebar.preview_tag_home": "Home",
+	"ui.settings.appearance.sidebar.colour_label": "Colourful sidebar",
+	"ui.settings.appearance.sidebar.colour_description": "Off keeps the sidebar's colours as today. On adds colour to section headings, tag names and default agent pictures. Warnings and errors keep their own colours.",
+	"ui.settings.appearance.sidebar.row_dots_label": "Row dots",
+	"ui.settings.appearance.sidebar.row_dots_description": "Unread only is how rows look today: one dot for an unread chat. Unread + tag also shows a dot in the colour of the chat's tag.",
+	"ui.settings.appearance.sidebar.row_dots_unread": "Unread only",
+	"ui.settings.appearance.sidebar.row_dots_unread_tag": "Unread + tag",
+	"ui.settings.appearance.sidebar.tag_headings_label": "Tag headings",
+	"ui.settings.appearance.sidebar.tag_headings_description": "Standard is how tag headings look today. Clear adds a tag icon and a thin line so a tag group stands out from the time headings.",
+	"ui.settings.appearance.sidebar.tag_headings_standard": "Standard",
+	"ui.settings.appearance.sidebar.tag_headings_clear": "Clear",
+	"ui.settings.appearance.sidebar.fold_label": "Foldable headings",
+	"ui.settings.appearance.sidebar.fold_description": "Off keeps headings as plain labels, as today. On lets you fold Needs you, Pinned, Running and the time headings. What you fold is remembered."
 }
