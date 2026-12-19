@@ -1,10 +1,13 @@
 import "../../../styles/index.css";
 import "@features/chat/components/story-electron-shim";
+import { DEFAULT_SIDEBAR_APPEARANCE } from "@features/chat/sidebar-appearance";
 import { ChatLayout } from "@shared/components/common/chat-layout";
+import { DEFAULT_SIDEBAR_LAYOUT } from "@shared/components/navigation/sidebar-destinations";
 import { SidebarNavigation } from "@shared/components/navigation/sidebar-navigation";
 import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
 import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
 import type { Meta, StoryObj } from "@storybook/react";
+import { fireEvent, waitFor } from "@storybook/test";
 import { useQueryClient } from "@tanstack/react-query";
 import { type FC, useLayoutEffect, useState } from "react";
 import statusFixture from "../../../../../../scripts/fixtures/agent-messages-status.json";
@@ -60,6 +63,12 @@ type Counts = {
 	teamBridgeHolds?: number;
 	/** Draw a passkey hold and a held popup beside the approvals. */
 	waits?: boolean;
+	/**
+	 * Advertise `sidebar_layout` and answer its read with EVERY destination in the
+	 * visible region. Without the capability the rail cannot be customised, so no
+	 * row menu, no reorder and no "Show in sidebar" exists to be drawn.
+	 */
+	customisable?: boolean;
 };
 
 const ok = (result: unknown): DesktopResponse => ({
@@ -88,6 +97,7 @@ const route =
 						team_bridge: 1,
 						team_bridge_conversations: 1,
 						team_bridge_conversation_owner_guard: 1,
+						...(counts.customisable ? { sidebar_layout: 1 } : {}),
 						...(counts.teamBridgeHolds ? { team_bridge_hold_release: 1 } : {}),
 					},
 				});
@@ -186,7 +196,21 @@ const route =
 					),
 				});
 			case "sidebar_layout.get":
-				return ok({ layout: null });
+				return ok({
+					layout: counts.customisable
+						? {
+								visible: [
+									...DEFAULT_SIDEBAR_LAYOUT.visible,
+									...DEFAULT_SIDEBAR_LAYOUT.more,
+								],
+								more: [],
+							}
+						: null,
+				});
+			/* A picture of the tree, not a store: the write is echoed and the
+			   re-read that follows it answers the fixed layout again. */
+			case "sidebar_layout.set":
+				return ok({ layout: (request as { layout: unknown }).layout });
 			default:
 				return { status: 404, body: { detail: `story bridge: ${op}` } };
 		}
@@ -276,7 +300,9 @@ const Scene: FC<{
 	counts: Counts;
 	collapsed: boolean;
 	moreOpen: boolean;
-}> = ({ counts, collapsed, moreOpen }) => {
+	/** The Navigation style `icons`: the destinations as one line of icon buttons. */
+	icons?: boolean;
+}> = ({ counts, collapsed, moreOpen, icons = false }) => {
 	const client = useQueryClient();
 	const [ready, setReady] = useState(false);
 	useLayoutEffect(() => {
@@ -305,13 +331,21 @@ const Scene: FC<{
 		});
 		useUiPreferencesStore.getState().setSidebarCollapsed(collapsed);
 		useUiPreferencesStore.getState().setSidebarOverflowExpanded(moreOpen);
+		/* The store persists, so a frame states its style and puts it back. */
+		useUiPreferencesStore.getState().setSidebarAppearance({
+			...DEFAULT_SIDEBAR_APPEARANCE,
+			...(icons ? { navStyle: "icons" as const } : {}),
+		});
 		setReady(true);
 		return () => {
+			useUiPreferencesStore
+				.getState()
+				.setSidebarAppearance(DEFAULT_SIDEBAR_APPEARANCE);
 			useCanonicalSessionsStore.setState({ sessions: [] });
 			useUiPreferencesStore.getState().setSidebarCollapsed(false);
 			useUiPreferencesStore.getState().setSidebarOverflowExpanded(false);
 		};
-	}, [client, counts, collapsed, moreOpen]);
+	}, [client, counts, collapsed, moreOpen, icons]);
 	if (!ready) return null;
 	return (
 		<div className="relative flex h-screen flex-col overflow-hidden">
@@ -474,4 +508,32 @@ export const Collapsed12: Story = {
 /** Three digits in the strip: still `9+`, never the `99+` lid. */
 export const Collapsed125: Story = {
 	render: () => <Scene counts={scaled(125)} collapsed moreOpen={false} />,
+};
+
+/**
+ * THE ICON ROW WITH THE ROW MENU AVAILABLE (design pass, PR 4): Navigation style
+ * `icons`, `sidebar_layout` advertised and every destination shown, so the line
+ * wraps and each icon carries reorder / "Move to More". The play function opens
+ * the menu on Notifications, a middle icon, the way a right-click does; the
+ * badges stand on their icons and the focus ring is the one the menu returns to.
+ */
+export const IconsAllShownRowMenu: Story = {
+	render: () => (
+		<Scene
+			counts={{ ...SMALL, customisable: true }}
+			collapsed={false}
+			moreOpen={false}
+			icons
+		/>
+	),
+	play: async ({ canvasElement }) => {
+		const row = await waitFor(() => {
+			const found = canvasElement.querySelector(
+				'[data-sidebar-destinations] [data-sidebar-row="notifications"]',
+			);
+			if (found === null) throw new Error("the icon row has not drawn yet");
+			return found;
+		});
+		fireEvent.contextMenu(row);
+	},
 };
