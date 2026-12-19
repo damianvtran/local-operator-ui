@@ -6055,20 +6055,33 @@ const TeamBridgeOwnedPage: FC<{
 	 * effect below, then are cleared so a refetch cannot re-select it.
 	 */
 	const [searchParams, setSearchParams] = useSearchParams();
-	const requestedConversation = searchParams.get("conversation");
-	const requestedTenant = searchParams.get("tenant");
-	const requestedRoot = searchParams.get("thread");
-	const requestedMessage = searchParams.get("message");
 	/*
 	 * A PERSON OR CHIEF-OF-STAFF ROW named by the link (`?tenant=&person=` or
 	 * `&chief=`, the command palette's door, `team-bridge-deep-link.ts`). It opens
 	 * the way a click on that rail row does - the person is selected and the pane
 	 * shows their DM, or an empty draft addressed to them - so nothing is created
-	 * by the link itself. Parsed by the module that builds it, and only when no
-	 * conversation is named: a conversation link keeps every rule below as shipped.
+	 * by the link itself. Both human targets (including `conversation=`) and
+	 * Owner Audit addresses go through the shared parsers so mutually exclusive
+	 * combinations (`audit=` + a human row parameter) are rejected consistently
+	 * rather than leaking `conversation=` or `tenant=`.
 	 */
 	const requestedLink = teamBridgeTargetFromSearch(searchParams);
 	const requestedAudit = teamBridgeAuditTargetFromSearch(searchParams);
+	const rejectedAuditSearch =
+		!requestedLink && !requestedAudit && searchParams.has("audit");
+	const requestedConversation =
+		requestedLink?.target.type === "conversation"
+			? requestedLink.target.id
+			: null;
+	const requestedTenant = rejectedAuditSearch
+		? null
+		: searchParams.get("tenant");
+	const requestedRoot = requestedConversation
+		? searchParams.get("thread")
+		: null;
+	const requestedMessage = requestedConversation
+		? searchParams.get("message")
+		: null;
 	const requestedAuditTenant = requestedAudit?.tenantId ?? null;
 	const requestedAuditId = requestedAudit?.conversationId ?? null;
 	const requestedAuditThread = requestedAudit?.threadId ?? null;
@@ -6776,6 +6789,7 @@ const TeamBridgeOwnedPage: FC<{
 		organizations: mergedView
 			? organizations
 			: organizations.filter((row) => row.tenantId === scope),
+		organizationsPending,
 		deepLink: auditLink,
 		onClearDeepLink: () => setAuditLink(null),
 		onSelect: () => {

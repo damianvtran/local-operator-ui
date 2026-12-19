@@ -134,6 +134,8 @@ const uiBundle = await build({
 			'export { desktopKeys } from "@shared/api/local-operator/desktop-hooks";',
 			'export { teamBridgeKeys } from "@features/team-bridge/team-bridge-keys";',
 			'export { ProjectUpdates } from "@features/projects/components/project-updates";',
+			'export { ProjectDetailScreen } from "@features/projects/components/project-detail";',
+			'export { projectKeys } from "@features/projects/hooks/use-projects-queries";',
 			'export { NotificationDetail } from "@features/notifications/components/notification-detail";',
 			'export { bridgeRootSummary } from "@features/team-bridge/use-bridge-mention";',
 			'export { ownerAuditMessageAdmittedForPreview } from "@features/team-bridge/team-bridge-owner-audit-model";',
@@ -856,6 +858,7 @@ async function mountOwnerAuditMentions(
 		auditConversationsByTenant,
 		auditNextPage,
 		auditRepliesByRoot,
+		projectsByKey,
 		content,
 		extraElements = [],
 		localEnabled = true,
@@ -935,6 +938,11 @@ async function mountOwnerAuditMentions(
 	);
 	if (!memberListPromise) {
 		client.setQueryData(key, memberList);
+	}
+	if (projectsByKey) {
+		for (const [projectKey, detail] of Object.entries(projectsByKey)) {
+			client.setQueryData(uiMod.projectKeys.detail(projectKey), detail);
+		}
 	}
 	const defaultDm = {
 		id: dmId,
@@ -1086,6 +1094,9 @@ async function mountOwnerAuditMentions(
 							},
 						},
 					};
+				}
+				if (req.op === "projects.get" && projectsByKey?.[req.key]) {
+					return { status: 200, body: { result: projectsByKey[req.key] } };
 				}
 				return { status: 200, body: { result: {} } };
 			},
@@ -1622,6 +1633,171 @@ test("NotificationDetail renders interactive bridge:// chips only for positive l
 		);
 		assert.ok(section?.textContent.includes("Ops"));
 		assert.ok(section?.textContent.includes("Aida (Sana)"));
+	}
+});
+
+test("m1: ProjectDetailScreen renders interactive bridge:// chips in project.progress only for verified local-session provenance", async (t) => {
+	const memberId = "bcv_memberproj1";
+	const dmId = "bcv_1f343049e46f4a548e394282628c5511";
+	const dmMsgId = "bcmsg_3b0a206ea6f64282a271ae792c49b868";
+	const nowMs = 1_760_000_060_000;
+	const origElectron = window.electron;
+	const origMatchMedia = window.matchMedia;
+	window.electron = {
+		ipcRenderer: {
+			on: () => () => {},
+			once: () => () => {},
+			removeListener: () => {},
+			removeAllListeners: () => {},
+			send: () => {},
+			invoke: async () => null,
+		},
+	};
+	window.matchMedia ??= (query) => ({
+		matches: false,
+		media: query,
+		onchange: null,
+		addEventListener() {},
+		removeEventListener() {},
+		addListener() {},
+		removeListener() {},
+		dispatchEvent: () => false,
+	});
+	t.after(() => {
+		window.electron = origElectron;
+		window.matchMedia = origMatchMedia;
+	});
+
+	seedSessions([
+		makeSessionRow({ session_id: "sess_local_progress", locality: "local" }),
+		makeSessionRow({ session_id: "sess_remote_progress", locality: "remote" }),
+		makeSessionRow({
+			session_id: "sess_fact_remote_progress",
+			locality: "local",
+		}),
+	]);
+	uiMod.useCanonicalSessionsStore.setState((state) => ({
+		placementFacts: {
+			...state.placementFacts,
+			sess_fact_remote_progress: { locality: "remote", owner_device: "peer-1" },
+		},
+	}));
+
+	const cases = [
+		{ key: "proj_local", reporter: "sess_local_progress", allowed: true },
+		{ key: "proj_empty", reporter: "", allowed: false },
+		{ key: "proj_operator", reporter: "operator", allowed: false },
+		{ key: "proj_remote", reporter: "sess_remote_progress", allowed: false },
+		{
+			key: "proj_fact_remote",
+			reporter: "sess_fact_remote_progress",
+			allowed: false,
+		},
+		{
+			key: "proj_unloaded",
+			reporter: "sess_unloaded_progress",
+			allowed: false,
+		},
+	];
+	const projectsByKey = Object.fromEntries(
+		cases.map(({ key, reporter }) => [
+			key,
+			{
+				project: {
+					id: key,
+					name: key,
+					title: `Project ${key}`,
+					description: "",
+					owner: null,
+					team: null,
+					status: "active",
+					tags: [],
+					start_date: null,
+					target_date: null,
+					completed_at: null,
+					estimate: null,
+					estimate_unit: "points",
+					milestones_completed: 0,
+					milestones_total: 0,
+					sessions: 0,
+					live_sessions: 0,
+					progress_stale: false,
+					progress: `Updates from [Ops](bridge://${memberId}) and [Aida (Sana)](bridge://${dmId}/${dmMsgId}).`,
+					progress_reported_by: reporter,
+					progress_updated_at: nowMs / 1000 - 60,
+					created_at: nowMs / 1000 - 3600,
+					updated_at: nowMs / 1000 - 60,
+					milestones: [],
+					updates: [],
+				},
+				links: [],
+			},
+		]),
+	);
+	const memberRow = {
+		id: memberId,
+		kind: "channel",
+		tenant_id: "org_a",
+		status: "open",
+		member: true,
+		name: "Ops",
+		visibility: "private",
+		agent_capable: true,
+		created_by: "acct_owner",
+		last_message_at: "2026-12-18T10:00:00Z",
+		latest_seq: 1,
+		last_read_seq: 1,
+		unread_count: 0,
+		muted: false,
+		members: [],
+	};
+	const { node, observe, settle } = await mountOwnerAuditMentions(t, {
+		content: "no markdown mentions",
+		memberList: { conversations: [memberRow] },
+		projectsByKey,
+		extraElements: cases.map(({ key }) =>
+			React.createElement(
+				"div",
+				{ key, "data-project-detail-case": key },
+				React.createElement(uiMod.ProjectDetailScreen, {
+					projectKey: key,
+					nowMs,
+				}),
+			),
+		),
+	});
+	// Wait for projects.get queries to settle, then trigger IntersectionObserver
+	// for any newly mounted BridgeMentionPill nodes inside ProjectDetailScreen.
+	await settle();
+	await observe(true);
+	await settle();
+
+	for (const { key, allowed } of cases) {
+		const wrapper = node.querySelector(`[data-project-detail-case="${key}"]`);
+		assert.ok(wrapper, `rendered ProjectDetailScreen for ${key}`);
+		assert.ok(
+			wrapper.textContent.includes("Ops") &&
+				wrapper.textContent.includes("Aida (Sana)"),
+			`progress text renders for ${key}`,
+		);
+		const pills = Array.from(wrapper.querySelectorAll("[data-lo-bridge-pill]"));
+		if (allowed) {
+			assert.equal(
+				pills.length,
+				2,
+				"verified local progress reporter renders both member and Owner Audit bridge:// chips",
+			);
+			assert.ok(
+				pills[0].getAttribute("href")?.includes(`conversation=${memberId}`),
+			);
+			assert.ok(pills[1].getAttribute("href")?.includes(`audit=${dmId}`));
+		} else {
+			assert.equal(
+				pills.length,
+				0,
+				`${key} must fail closed and degrade bridge:// links to plain text`,
+			);
+		}
 	}
 });
 

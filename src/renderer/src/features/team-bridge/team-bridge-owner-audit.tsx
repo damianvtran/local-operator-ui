@@ -982,6 +982,11 @@ function AuditReplies({
 			root?.id !== focusId &&
 			!query.replies.some((row) => row.id === focusId),
 	);
+	const pageCount = query.data?.pages.length ?? 0;
+	// Mirror `TeamBridgeThreadPane`: cap auto-seeking at the 6-page window so a
+	// missing or older target neither evicts the newest replies nor loops on
+	// `CancelledError({ revert: true })` when `canEvict` protects visible rows.
+	const canSeek = pageCount < THREAD_WINDOW_PAGES;
 	const replyHold = timeline.hold;
 	useEffect(() => {
 		if (!focusId || state !== "ready" || landedFocus.current === focusId)
@@ -998,6 +1003,7 @@ function AuditReplies({
 			setHighlightId(focusId);
 		} else if (
 			replyMissingFocus &&
+			pageCount < THREAD_WINDOW_PAGES &&
 			query.hasNextPage &&
 			!query.isFetchingNextPage &&
 			!query.isError
@@ -1008,6 +1014,7 @@ function AuditReplies({
 		focusId,
 		state,
 		replyMissingFocus,
+		pageCount,
 		query.hasNextPage,
 		query.isFetchingNextPage,
 		query.isError,
@@ -1016,6 +1023,20 @@ function AuditReplies({
 	]);
 	return (
 		<>
+			{replyMissingFocus &&
+				state === "ready" &&
+				!query.isFetchingNextPage &&
+				!query.keepWindowOnError &&
+				!query.isError &&
+				(!query.hasNextPage || !canSeek) && (
+					<output
+						data-thread-target-missing=""
+						className="px-5 py-2 text-meta text-ink-muted"
+					>
+						{t("ui.teamBridge.schedule.edit_body")} ·{" "}
+						{t("ui.common.forms.searchable_select.no_matches")}
+					</output>
+				)}
 			{query.mode === "legacy" && state === "ready" && (
 				<p className="px-5 py-2 text-meta text-ink-dim">
 					{t("ui.teamBridge.replies.legacy_window")}
@@ -1224,6 +1245,7 @@ export function useOwnerAuditSurface({
 	enabled,
 	scopeKey,
 	organizations,
+	organizationsPending = false,
 	onSelect,
 	deepLink = null,
 	onClearDeepLink,
@@ -1232,6 +1254,7 @@ export function useOwnerAuditSurface({
 	enabled: boolean;
 	scopeKey: string;
 	organizations: { tenantId: string; name: string }[];
+	organizationsPending?: boolean;
 	onSelect: () => void;
 	deepLink?: TeamBridgeAuditTarget | null;
 	onClearDeepLink?: () => void;
@@ -1267,6 +1290,7 @@ export function useOwnerAuditSurface({
 	const deepLinkCanPage =
 		Boolean(deepLinkOrg) &&
 		!matchedDeepLink &&
+		!deepLinkQuery.auditAuthRequired &&
 		!deepLinkQuery.isError &&
 		deepLinkQuery.hasNextPage &&
 		deepLinkPages < THREAD_WINDOW_PAGES;
@@ -1288,16 +1312,22 @@ export function useOwnerAuditSurface({
 			: null;
 	if (!enabled || !accountId) return undefined;
 	const activeConversation = deepLink ? (matchedDeepLink ?? null) : selected;
+	// Only stay in loading for an unresolved org while memberships are still
+	// pending: foreign/unknown `?tenant=` links and settled 0-org accounts must
+	// resolve to `not-found`. Likewise, `auditAuthRequired` disables the query
+	// (`isPending: true`), so it must not shadow the `auth` failure state.
 	const deepLinkPending = Boolean(
 		deepLink &&
 			!matchedDeepLink &&
 			(deepLinkOrg
-				? !deepLinkQuery.isError && (deepLinkQuery.isPending || deepLinkCanPage)
-				: organizations.length === 0),
+				? !deepLinkQuery.auditAuthRequired &&
+					!deepLinkQuery.isError &&
+					(deepLinkQuery.isPending || deepLinkCanPage)
+				: organizationsPending),
 	);
 	const deepLinkFailure: AuditFailureState = deepLinkQuery.auditAuthRequired
 		? "auth"
-		: deepLinkQuery.isError
+		: deepLinkOrg && deepLinkQuery.isError
 			? auditFailureState(deepLinkQuery.error)
 			: "not-found";
 	const deepLinkKey = deepLink
@@ -1336,7 +1366,12 @@ export function useOwnerAuditSurface({
 					<div className="py-4">
 						<AuditFailure
 							state={deepLinkFailure}
-							retry={() => void deepLinkQuery.refetch()}
+							retry={() => {
+								// TanStack Query v5 `.refetch()` runs `queryFn` even when
+								// `enabled: false`, which would issue `tenant_id: ""`.
+								if (deepLinkOrg && !deepLinkQuery.auditAuthRequired)
+									void deepLinkQuery.refetch();
+							}}
 							inset="px-5"
 						/>
 					</div>
