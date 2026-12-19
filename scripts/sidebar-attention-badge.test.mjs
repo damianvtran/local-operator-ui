@@ -175,8 +175,11 @@ const code = (path) =>
  * make a site silently reverting to a hand-rolled `<Badge>` fail twice.
  */
 const HOSTS = {
-	// expanded row, collapsed strip corner, strip-button corner (More), More row
-	"src/renderer/src/shared/components/navigation/sidebar-navigation.tsx": 4,
+	// collapsed strip corner and strip-button corner (More); the expanded row and
+	// the More row draw through `SidebarAttentionMark` (the next host)
+	"src/renderer/src/shared/components/navigation/sidebar-navigation.tsx": 2,
+	// the expanded destinations' count, which a Badge style may draw as a dot
+	"src/renderer/src/shared/components/navigation/sidebar-attention-mark.tsx": 1,
 	// the shared `Unread` pill (channels, groups, people, chiefs of staff)
 	"src/renderer/src/features/team-bridge/team-bridge-rail.tsx": 1,
 	// all-organizations total unread, per-organization unread, per-community unread
@@ -267,6 +270,13 @@ test("the sidebar draws no <Badge> of its own at all", () => {
 	);
 	assert.doesNotMatch(src, /<Badge\b/);
 	assert.doesNotMatch(src, /\bbadgeVariants\(/);
+});
+
+test("the expanded row and the More row draw their count through SidebarAttentionMark", () => {
+	const src = code(
+		"src/renderer/src/shared/components/navigation/sidebar-navigation.tsx",
+	);
+	assert.equal((src.match(/<SidebarAttentionMark\b/g) ?? []).length, 2);
 });
 
 test("the More aggregate is computed by moreAttentionCount, not inline", () => {
