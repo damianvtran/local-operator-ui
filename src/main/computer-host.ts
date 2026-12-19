@@ -43,7 +43,7 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { t } from "../i18n/index";
 import {
@@ -1074,11 +1074,13 @@ export interface ProcessListEntry {
 	pid: number;
 	command: string;
 	comm?: string;
+	env?: Record<string, string>;
 }
 
 const RE_PS_NEWLINE = /\r?\n/;
 const RE_PS_ENTRY = /^(\d+)\s+(.+)$/;
 const RE_LEADING_WHITESPACE = /^\s/;
+const RE_PS_EWW_ENV_TOKEN = /(?:^| )([A-Za-z_][A-Za-z0-9_]*)=/g;
 // Non-greedy `.app/Contents/MacOS/LocalOperatorComputer` match so trailing
 // `--config-dir .../LocalOperatorComputer` arguments are never swallowed.
 const APP_COMPANION_SUFFIX = `.app/Contents/MacOS/${COMPUTER_MACOS_EXECUTABLE}`;
@@ -1159,6 +1161,67 @@ export function resolveComputerConfigDir(
 	return resolve(join(home, ".local-operator"));
 }
 
+function resolveOsRealHome(): string {
+	try {
+		const infoHome = userInfo().homedir;
+		if (infoHome) return infoHome;
+	} catch {
+		// Fall back to os.homedir() if passwd lookup is unavailable (e.g. minimal containers).
+	}
+	return homedir();
+}
+
+/**
+ * Parse `HOME` and `LOCAL_OPERATOR_CONFIG_DIR` from the single-line output of
+ * `/bin/ps eww -p <pid> -o command=`.
+ *
+ * Scans `(?:^| )([A-Za-z_][A-Za-z0-9_]*)=` boundaries in the env tail right after
+ * `command` so values containing spaces (e.g. `Application Support`) never corrupt
+ * neighboring keys. Returns `null` when the output is empty, does not begin with
+ * `command` (e.g. PID reuse), or contains no environment tail.
+ */
+export function parsePsEwwEnv(
+	ewwStdout: string,
+	command: string,
+): Record<string, string> | null {
+	const trimmedEww = ewwStdout.trim();
+	if (!trimmedEww) return null;
+	const trimmedCmd = command.trim();
+	let envTail: string;
+	if (trimmedCmd.length > 0) {
+		if (!trimmedEww.startsWith(trimmedCmd)) {
+			return null;
+		}
+		const remainder = trimmedEww.slice(trimmedCmd.length);
+		if (!remainder || !RE_LEADING_WHITESPACE.test(remainder)) {
+			return null;
+		}
+		envTail = remainder.trim();
+	} else {
+		envTail = trimmedEww;
+	}
+	if (!envTail) return null;
+
+	const matches = [...envTail.matchAll(RE_PS_EWW_ENV_TOKEN)];
+	if (matches.length === 0) return null;
+
+	const parsed: Record<string, string> = {};
+	for (let i = 0; i < matches.length; i += 1) {
+		const match = matches[i];
+		const key = match[1];
+		if (key !== "HOME" && key !== "LOCAL_OPERATOR_CONFIG_DIR") {
+			continue;
+		}
+		const valueStart = (match.index ?? 0) + match[0].length;
+		const valueEnd =
+			i + 1 < matches.length
+				? (matches[i + 1].index ?? envTail.length)
+				: envTail.length;
+		parsed[key] = envTail.slice(valueStart, valueEnd);
+	}
+	return parsed;
+}
+
 /** Parse POSIX `ps -ww -axo pid=,comm=` output into a `pid -> comm` map. */
 export function parsePsCommMap(stdout: string): Map<number, string> {
 	const commMap = new Map<number, string>();
@@ -1190,6 +1253,12 @@ export function parsePsProcessList(
 		const pid = Number.parseInt(match[1], 10);
 		if (!Number.isInteger(pid) || pid <= 0) continue;
 		const comm = commMap?.get(pid);
+		if (commMap !== null && comm === undefined) {
+			// When kernel `comm` was queried, skip PIDs absent from `commMap`
+			// (e.g. process exited between the two `ps` calls) instead of falling
+			// back to command-only regex matching.
+			continue;
+		}
 		entries.push(
 			comm !== undefined
 				? { pid, command: match[2], comm }
@@ -1238,11 +1307,27 @@ function defaultListPosixProcesses(
 	let commStdout: string | undefined;
 	if (platform === "darwin") {
 		const commRes = runner("/bin/ps", ["-ww", "-axo", "pid=,comm="]);
-		if (commRes.status === 0 && commRes.stdout) {
-			commStdout = commRes.stdout;
+		// Fail closed on darwin when kernel `comm` cannot be read rather than
+		// falling back to command-only regex matching.
+		if (commRes.status !== 0 || !commRes.stdout) {
+			return [];
 		}
+		commStdout = commRes.stdout;
 	}
 	return parsePsProcessList(cmdRes.stdout, commStdout);
+}
+
+function queryDarwinProcessEnv(
+	pid: number,
+	command: string,
+	run?: ExecRunner,
+): Record<string, string> | null {
+	const runner = run ?? defaultPsExecRunner;
+	const res = runner("/bin/ps", ["eww", "-p", String(pid), "-o", "command="]);
+	if (res.status !== 0 || !res.stdout) {
+		return null;
+	}
+	return parsePsEwwEnv(res.stdout, command);
 }
 
 interface ParsedCompanionCommand {
@@ -1338,12 +1423,7 @@ function parsePersistentCompanionCommand(
 	};
 }
 
-/**
- * Returns PIDs of stale persistent `LocalOperatorComputer` companions bound to THIS exact
- * `configDir` (never touches companions bound to any other `--config-dir`, transient probe/QA
- * runs, `selfPid`, or unrelated processes).
- */
-export function findStaleCompanionPidsForConfigDir(options: {
+export interface FindStaleCompanionOptions {
 	configDir: string;
 	defaultConfigDir?: string;
 	home?: string;
@@ -1354,7 +1434,20 @@ export function findStaleCompanionPidsForConfigDir(options: {
 	psOutput?: string;
 	commOutput?: string;
 	listProcesses?: () => ProcessListEntry[];
-}): number[] {
+	resolveProcessEnv?: (
+		pid: number,
+		command: string,
+	) => Record<string, string> | null;
+}
+
+/**
+ * Returns PIDs of stale persistent `LocalOperatorComputer` companions bound to THIS exact
+ * `configDir` (never touches companions bound to any other `--config-dir`, transient probe/QA
+ * runs, `selfPid`, or unrelated processes).
+ */
+export function findStaleCompanionPidsForConfigDir(
+	options: FindStaleCompanionOptions,
+): number[] {
 	const platform = options.platform ?? process.platform;
 	if (platform === "win32") return [];
 	const home = options.home ?? homedir();
@@ -1364,6 +1457,16 @@ export function findStaleCompanionPidsForConfigDir(options: {
 		options.defaultConfigDir ?? join(home, ".local-operator"),
 		home,
 	);
+	// Always compare against the real OS user's home (via passwd, not overridden `options.home`
+	// or `process.env.HOME`) so an isolated scratch `home` can never mistakenly match a live
+	// host daemon launched without `--config-dir`.
+	const osRealHome = resolveOsRealHome();
+	const osDefaultConfigDir = canonicalizePath(
+		join(osRealHome, ".local-operator"),
+		osRealHome,
+	);
+	const hasSyntheticProcessSource =
+		Boolean(options.listProcesses) || typeof options.psOutput === "string";
 	const commMap =
 		typeof options.commOutput === "string"
 			? parsePsCommMap(options.commOutput)
@@ -1393,22 +1496,78 @@ export function findStaleCompanionPidsForConfigDir(options: {
 			comm: effectiveComm,
 		});
 		if (!parsed) continue;
-		if (parsed.effectiveConfigDir === targetConfigDir) {
+
+		// Explicit `--config-dir <dir>` on argv unambiguously binds the companion.
+		if (parsed.explicitConfigDir !== null) {
+			if (parsed.explicitConfigDir === targetConfigDir) {
+				matched.add(entry.pid);
+			}
+			continue;
+		}
+
+		// Handle env-configured companions (`LOCAL_OPERATOR_CONFIG_DIR=<target>`) that omitted
+		// `--config-dir` on argv but explicitly published `host.json` inside `targetConfigDir`.
+		if (options.hostRecord && entry.pid === options.hostRecord.pid) {
 			matched.add(entry.pid);
 			continue;
 		}
-		// Handle env-configured companions (`LOCAL_OPERATOR_CONFIG_DIR=<target>`) that omitted
-		// `--config-dir` on argv but explicitly published `host.json` inside `targetConfigDir`.
-		if (
-			options.hostRecord &&
-			entry.pid === options.hostRecord.pid &&
-			parsed.explicitConfigDir === null
-		) {
+
+		// Omitted `--config-dir` and not recorded in `targetConfigDir`'s `host.json`:
+		// on darwin, inspect the candidate's actual env (`HOME` / `LOCAL_OPERATOR_CONFIG_DIR`)
+		// so an isolated `home` can never signal a live host `--daemon` running under the
+		// real OS user's `~/.local-operator`.
+		if (platform === "darwin") {
+			let candEnv: Record<string, string> | null = null;
+			if (entry.env !== undefined) {
+				candEnv = entry.env;
+			} else if (options.resolveProcessEnv) {
+				candEnv = options.resolveProcessEnv(entry.pid, entry.command);
+			} else if (!hasSyntheticProcessSource || options.run) {
+				candEnv = queryDarwinProcessEnv(entry.pid, entry.command, options.run);
+			}
+
+			if (candEnv !== null) {
+				const candConfigEnv = candEnv.LOCAL_OPERATOR_CONFIG_DIR?.trim();
+				const candHome = candEnv.HOME?.trim() || osRealHome;
+				const candEffectiveConfigDir = candConfigEnv
+					? canonicalizePath(candConfigEnv, candHome)
+					: canonicalizePath(join(candHome, ".local-operator"), candHome);
+				if (candEffectiveConfigDir === targetConfigDir) {
+					matched.add(entry.pid);
+				}
+				continue;
+			}
+
+			// Candidate env could not be read: fail closed unless targeting the real OS user's
+			// default `~/.local-operator`.
+			if (
+				targetConfigDir === osDefaultConfigDir &&
+				parsed.effectiveConfigDir === targetConfigDir
+			) {
+				matched.add(entry.pid);
+			}
+			continue;
+		}
+
+		if (parsed.effectiveConfigDir === targetConfigDir) {
 			matched.add(entry.pid);
 		}
 	}
 
 	return [...matched].sort((a, b) => a - b);
+}
+
+export interface TerminateStaleCompanionsOptions
+	extends FindStaleCompanionOptions {
+	appVersion?: string;
+	bundleWillUpdate?: boolean;
+	fetchImpl?: typeof fetch;
+	killProcess?: (pid: number, signal: NodeJS.Signals) => void;
+	isAlive?: (pid: number) => boolean;
+	sleepMs?: (ms: number) => Promise<void>;
+	termWaitMs?: number;
+	killWaitMs?: number;
+	log?: { info: (msg: string) => void; warn: (msg: string) => void };
 }
 
 /**
@@ -1419,27 +1578,9 @@ export function findStaleCompanionPidsForConfigDir(options: {
  * Preserves an active external (`session_id !== "desktop-ui"`) `agent_tool` lease holder
  * when running the same version and the `.app` bundle does not need restaging.
  */
-export async function terminateStaleCompanionsForConfigDir(options: {
-	configDir: string;
-	defaultConfigDir?: string;
-	home?: string;
-	selfPid?: number;
-	hostRecord?: HostDiscoveryRecord | null;
-	appVersion?: string;
-	bundleWillUpdate?: boolean;
-	platform?: string;
-	run?: ExecRunner;
-	psOutput?: string;
-	commOutput?: string;
-	fetchImpl?: typeof fetch;
-	listProcesses?: () => ProcessListEntry[];
-	killProcess?: (pid: number, signal: NodeJS.Signals) => void;
-	isAlive?: (pid: number) => boolean;
-	sleepMs?: (ms: number) => Promise<void>;
-	termWaitMs?: number;
-	killWaitMs?: number;
-	log?: { info: (msg: string) => void; warn: (msg: string) => void };
-}): Promise<{ terminatedPids: number[]; skippedLeasePids: number[] }> {
+export async function terminateStaleCompanionsForConfigDir(
+	options: TerminateStaleCompanionsOptions,
+): Promise<{ terminatedPids: number[]; skippedLeasePids: number[] }> {
 	const candidates = findStaleCompanionPidsForConfigDir({
 		configDir: options.configDir,
 		defaultConfigDir: options.defaultConfigDir,
@@ -1451,6 +1592,7 @@ export async function terminateStaleCompanionsForConfigDir(options: {
 		psOutput: options.psOutput,
 		commOutput: options.commOutput,
 		listProcesses: options.listProcesses,
+		resolveProcessEnv: options.resolveProcessEnv,
 	});
 	if (candidates.length === 0) {
 		return { terminatedPids: [], skippedLeasePids: [] };
@@ -2136,8 +2278,12 @@ export interface ComputerHostManagerOptions {
 	execRunner?: ExecRunner;
 	spawnImpl?: typeof spawn;
 	fetchImpl?: typeof fetch;
-	/** Optional process list / signal hooks for stale companion cleanup tests. */
+	/** Optional process list / env / signal hooks for stale companion cleanup tests. */
 	listProcesses?: () => ProcessListEntry[];
+	resolveProcessEnv?: (
+		pid: number,
+		command: string,
+	) => Record<string, string> | null;
 	killProcess?: (pid: number, signal: NodeJS.Signals) => void;
 	isProcessAliveImpl?: (pid: number) => boolean;
 	/** Optional WebSocket factory override for Stage B live bridge tests (defaults to native WebSocket). */
@@ -2214,6 +2360,10 @@ export class ComputerHostManager {
 	private readonly spawnImpl?: typeof spawn;
 	private readonly fetchImpl: typeof fetch;
 	private readonly listProcesses?: () => ProcessListEntry[];
+	private readonly resolveProcessEnv?: (
+		pid: number,
+		command: string,
+	) => Record<string, string> | null;
 	private readonly killProcess?: (pid: number, signal: NodeJS.Signals) => void;
 	private readonly isProcessAliveImpl?: (pid: number) => boolean;
 	private readonly createWebSocket?: VoiceLockLiveWebSocketFactory;
@@ -2334,6 +2484,7 @@ export class ComputerHostManager {
 		this.spawnImpl = options.spawnImpl;
 		this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
 		this.listProcesses = options.listProcesses;
+		this.resolveProcessEnv = options.resolveProcessEnv;
 		this.killProcess = options.killProcess;
 		this.isProcessAliveImpl = options.isProcessAliveImpl;
 		this.createWebSocket = options.createWebSocket;
@@ -2757,6 +2908,7 @@ export class ComputerHostManager {
 			run: this.hasCustomExecRunner ? this.execRunner : undefined,
 			fetchImpl: this.fetchImpl,
 			listProcesses: this.listProcesses,
+			resolveProcessEnv: this.resolveProcessEnv,
 			killProcess: this.killProcess,
 			isAlive: this.isProcessAliveImpl,
 			log: this.log,
