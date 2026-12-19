@@ -716,7 +716,7 @@ test("the move is a row control: a menu, a chord, and a live region", () => {
 	);
 	assert.match(
 		source,
-		/const offersPinnedMove = \(sessionId: string, nested = false\) =>\s*pinsEnabled &&\s*groupBy === "section" &&\s*!nested &&\s*pinnedIndex\.has\(sessionId\)/,
+		/const offersPinnedMove = \(sessionId: string, nested = false\) =>\s*pinsEnabled &&\s*groupBy === "section" &&\s*!nested &&\s*!pinsFolded &&\s*pinnedIndex\.has\(sessionId\)/,
 	);
 	// Tags subdivide the ranked input, never replace it with catalogue order.
 	// The flat path and every occupied bucket still use the same row renderer;
@@ -736,7 +736,7 @@ test("the move is a row control: a menu, a chord, and a live region", () => {
 	);
 	assert.match(
 		source,
-		/sectionFolded\(expanded, "pinned"\) && foldHeadings\s*\?\s*taggedRows\(\s*\[\.\.\.foldedBody\(orderedPinned, "pinned"\)\]/,
+		/\{pinsFolded\s*\?\s*taggedRows\(\s*\[\.\.\.foldedBody\(orderedPinned, "pinned"\)\]/,
 		"the folded pinned arm must fold the ranked pinned rows",
 	);
 	const grouping = source.slice(

@@ -297,7 +297,7 @@ test("the preview is ONE DOM node, updated in place, whichever setting changes",
 		[...root.querySelectorAll("[data-sidebar-section-heading]")].map(
 			(n) => n.textContent,
 		);
-	assert.deepEqual(heads(), ["Today", "This week"]);
+	assert.deepEqual(heads(), ["Today", "Work", "Home", "This week"]);
 	const timed = () => root.querySelectorAll("[data-preview-time]").length;
 	const marks = () =>
 		root.querySelectorAll(
@@ -330,7 +330,7 @@ test("the preview is ONE DOM node, updated in place, whichever setting changes",
 	await press(tab(container, "appearance.sidebar-time", "On"));
 	await press(tab(container, "appearance.sidebar-pictures", "Off"));
 	same();
-	assert.deepEqual(heads(), ["Today", "This week"]);
+	assert.deepEqual(heads(), ["Today", "Work", "Home", "This week"]);
 	assert.equal(timed(), 3);
 	assert.equal(marks(), 0);
 });
@@ -476,7 +476,9 @@ test("colour, row dots, tag headings and fold update the SAME preview nodes, and
 	// the four settings under test never regroup, and the nodes are re-read after
 	// each Group by change.
 	let headNodes = [...root.querySelectorAll("[data-preview-heading]")];
-	assert.equal(headNodes.length, 2);
+	// Time: Today, its two tag sub-headings (the real list draws them inside a time
+	// section), This week.
+	assert.equal(headNodes.length, 4);
 	const same = () => {
 		assert.ok(
 			container.querySelector("[data-sidebar-appearance-preview]") === root,
@@ -497,15 +499,42 @@ test("colour, row dots, tag headings and fold update the SAME preview nodes, and
 	await press(tab(container, "appearance.sidebar-colour", "On"));
 	same();
 	assert.ok(
-		root.innerHTML.includes("var(--lo-tag-ink-5)"),
+		root.innerHTML.includes("var(--lo-section-ink-time)"),
 		"the time heading takes its accent",
 	);
 	await press(tab(container, "appearance.sidebar-row-dots", "Unread + tag"));
 	same();
 	assert.equal(q("[data-sidebar-tag-dot]"), 4, "one dot per sample chat");
+	assert.ok(
+		[...root.querySelectorAll("[data-sidebar-tag-dot]")].every((d) =>
+			d.className.includes("rounded-[2px]"),
+		),
+		"a tag dot is a rounded square, never the round unread dot",
+	);
+	// Time mode: Tag headings has the sub-headings to restyle, so Clear shows.
+	await press(tab(container, "appearance.sidebar-tag-headings", "Clear"));
+	same();
+	assert.equal(
+		q("[data-chat-tag-glyph]"),
+		2,
+		"a glyph on each tag sub-heading",
+	);
+	await press(tab(container, "appearance.sidebar-tag-headings", "Standard"));
+	assert.equal(q("[data-chat-tag-glyph]"), 0);
 	await press(tab(container, "appearance.sidebar-fold-headings", "On"));
 	same();
-	assert.equal(q("[data-sidebar-heading-count]"), 2);
+	assert.equal(
+		q("[data-sidebar-heading-count]"),
+		4,
+		"a count on every heading",
+	);
+	assert.equal(q("[data-preview-heading] svg.rotate-90"), 4, "and a chevron");
+	assert.ok(
+		[...root.querySelectorAll("[data-preview-heading]")].every((h) =>
+			h.querySelector("svg.rotate-90")?.classList.contains("order-first"),
+		),
+		"the chevron is laid out before the name",
+	);
 	await press(tab(container, "appearance.sidebar-group-by", "Tag"));
 	headNodes = [...root.querySelectorAll("[data-preview-heading]")];
 	await press(tab(container, "appearance.sidebar-tag-headings", "Clear"));
@@ -513,8 +542,16 @@ test("colour, row dots, tag headings and fold update the SAME preview nodes, and
 	assert.equal(q("[data-chat-tag-glyph]"), 2, "a glyph on each tag heading");
 	assert.equal(
 		q("[data-sidebar-tag-dot]"),
-		0,
-		"colourful tag headings carry the colour: no second dot",
+		4,
+		"the Row dots setting alone decides: colourful tag headings do not hide it",
+	);
+	assert.equal(q("[data-sidebar-heading-count]"), 2, "Tag mode: count on each");
+	assert.equal(q("[data-preview-heading] svg.rotate-90"), 2, "and a chevron");
+	assert.ok(
+		![...root.querySelectorAll("[data-chat-tag-glyph]")].some((g) =>
+			g.getAttribute("class").includes("-me-"),
+		),
+		"the tag glyph has a real gap to the name",
 	);
 	assert.equal(q("button, a, input, [tabindex]"), 0, "still nothing to focus");
 	// And back to today's.
