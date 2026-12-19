@@ -14644,6 +14644,11 @@ export type MessageParams = {
 	"ui.settings.appearance.sidebar.on": undefined;
 	"ui.settings.appearance.sidebar.pictures_description": undefined;
 	"ui.settings.appearance.sidebar.pictures_label": undefined;
+	"ui.settings.appearance.sidebar.pinned_description": undefined;
+	"ui.settings.appearance.sidebar.pinned_label": undefined;
+	"ui.settings.appearance.sidebar.pinned_list": undefined;
+	"ui.settings.appearance.sidebar.pinned_tag": undefined;
+	"ui.settings.appearance.sidebar.pinned_today": undefined;
 	"ui.settings.appearance.sidebar.preview_caption": undefined;
 	"ui.settings.appearance.sidebar.preview_chat_budget": undefined;
 	"ui.settings.appearance.sidebar.preview_chat_launch": undefined;

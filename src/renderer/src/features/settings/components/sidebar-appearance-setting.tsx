@@ -23,6 +23,7 @@ import type {
 	SidebarBadgeStyle,
 	SidebarDensity,
 	SidebarNavStyle,
+	SidebarPinnedChats,
 	SidebarRowDots,
 	SidebarTagHeadings,
 } from "@features/chat/sidebar-appearance";
@@ -356,6 +357,28 @@ export const SidebarBadgeStyleSetting: FC<{
 	);
 };
 
+export const SidebarPinnedChatsSetting: FC<{
+	value: SidebarPinnedChats;
+	onChange: (next: SidebarPinnedChats) => void;
+	searchRow?: string;
+}> = ({ value, onChange, searchRow = "appearance.sidebar-pinned" }) => {
+	useI18nLocale();
+	return (
+		<ChoiceRow
+			label={t(`${BASE}.pinned_label`)}
+			description={t(`${BASE}.pinned_description`)}
+			choices={[
+				{ value: "today", label: t(`${BASE}.pinned_today`) },
+				{ value: "list", label: t(`${BASE}.pinned_list`) },
+				{ value: "tag", label: t(`${BASE}.pinned_tag`) },
+			]}
+			value={value}
+			onChange={onChange}
+			searchRow={searchRow}
+		/>
+	);
+};
+
 /**
  * The Sidebar group of Settings > Appearance, bound to the real stores: the four
  * rows, then the preview that follows them.
@@ -420,6 +443,10 @@ export const SidebarAppearanceSettingsFor: FC<{ tagsAvailable: boolean }> = ({
 			<SidebarFoldSetting
 				value={appearance.foldHeadings}
 				onChange={(foldHeadings) => setAppearance({ foldHeadings })}
+			/>
+			<SidebarPinnedChatsSetting
+				value={appearance.pinnedChats}
+				onChange={(pinnedChats) => setAppearance({ pinnedChats })}
 			/>
 			<SidebarNavStyleSetting
 				value={appearance.navStyle}
