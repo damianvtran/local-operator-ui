@@ -18,5 +18,17 @@
 	"ui.settings.appearance.sidebar.preview_chat_question": "Question rapide",
 	"ui.settings.appearance.sidebar.preview_chat_budget": "Notes de budget",
 	"ui.settings.appearance.sidebar.preview_tag_work": "Travail",
-	"ui.settings.appearance.sidebar.preview_tag_home": "Maison"
+	"ui.settings.appearance.sidebar.preview_tag_home": "Maison",
+	"ui.settings.appearance.sidebar.colour_label": "Barre latérale colorée",
+	"ui.settings.appearance.sidebar.colour_description": "Désactivé garde les couleurs de la barre latérale comme actuellement. Activé ajoute de la couleur aux titres de section, aux noms d’étiquette et aux photos par défaut des agents. Les avertissements et les erreurs gardent leurs propres couleurs.",
+	"ui.settings.appearance.sidebar.row_dots_label": "Pastilles des lignes",
+	"ui.settings.appearance.sidebar.row_dots_description": "Non lues seules correspond à l’aspect actuel des lignes : une pastille pour une conversation non lue. Non lues + étiquette affiche aussi une pastille de la couleur de l’étiquette de la conversation.",
+	"ui.settings.appearance.sidebar.row_dots_unread": "Non lues seules",
+	"ui.settings.appearance.sidebar.row_dots_unread_tag": "Non lues + étiquette",
+	"ui.settings.appearance.sidebar.tag_headings_label": "Titres d’étiquette",
+	"ui.settings.appearance.sidebar.tag_headings_description": "Normal correspond à l’aspect actuel des titres d’étiquette. Distinct ajoute une icône d’étiquette et un trait fin pour qu’un groupe d’étiquette se démarque des titres de période.",
+	"ui.settings.appearance.sidebar.tag_headings_standard": "Normal",
+	"ui.settings.appearance.sidebar.tag_headings_clear": "Distinct",
+	"ui.settings.appearance.sidebar.fold_label": "Titres repliables",
+	"ui.settings.appearance.sidebar.fold_description": "Désactivé garde les titres comme de simples libellés, comme actuellement. Activé permet de replier « Action requise », « Épinglées », « En cours » et les titres de période. Ce que vous repliez est mémorisé."
 }
