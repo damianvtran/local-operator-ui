@@ -1,4 +1,5 @@
 import { TabMark } from "@features/browser/components/browser-tab-strip";
+import { SiteFavicon } from "@features/browser/components/site-favicon";
 import { useBrowserProjectionStore } from "@features/browser/model/browser-projection-store";
 import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
 import { t } from "@shared/i18n";
@@ -8,6 +9,7 @@ import { showErrorToast } from "@shared/utils/toast-manager";
 import { AppWindow, PanelRightOpen } from "lucide-react";
 import { useRef, useState, useSyncExternalStore } from "react";
 import type { PendingAsk } from "../../../../../../shared/desktop-session-contract";
+import { isSafeFaviconSrc } from "../../../../../../shared/favicon-url";
 import {
 	type AskBrowserHandoffAction,
 	askBrowserHandoffOf,
@@ -123,11 +125,7 @@ function LiveHandoffButton({
 		!rawTitle.startsWith(`${host}#`);
 	const showHost = hasDistinctTitle;
 
-	const favicon =
-		typeof tab.favicon === "string" &&
-		tab.favicon.startsWith("data:image/png;base64,")
-			? tab.favicon
-			: null;
+	const favicon = isSafeFaviconSrc(tab.favicon) ? tab.favicon : null;
 	const showFavicon =
 		favicon !== null &&
 		failedFavicon !== favicon &&
@@ -206,17 +204,14 @@ function LiveHandoffButton({
 					className="inline-flex size-5 shrink-0 items-center justify-center"
 					aria-hidden="true"
 				>
-					<img
+					<SiteFavicon
 						src={favicon}
-						alt=""
-						data-lo-ask-browser-favicon=""
-						draggable={false}
-						className="size-4 rounded-xs object-contain"
+						dataAskFavicon
 						onError={() => setFailedFavicon(favicon)}
 					/>
 				</span>
 			) : (
-				<TabMark tab={tab} showOwnership={false} />
+				<TabMark tab={tab} showOwnership={false} showFavicon={false} />
 			)}
 			{density === "card" ? (
 				<span className="flex min-w-0 flex-1 flex-col">

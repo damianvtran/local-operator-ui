@@ -112,6 +112,8 @@ import {
 	triggerOf,
 } from "./turn-segments";
 
+const BROWSER_TAB_ID_RE = /^#?(\d+)$/;
+
 /**
  * Whether a record stays on screen while its run is collapsed.
  *
@@ -3324,16 +3326,46 @@ function factsOf(
 	const chosenActive = latestRunning ?? latestComposing ?? latestQueued;
 	const activeTool: ActiveToolFacts | null =
 		chosenActive !== null && isInFlightToolPhase(chosenActive.phase)
-			? {
-					toolName: chosenActive.toolName,
-					intent: chosenActive.intent ?? null,
-					phase: chosenActive.phase,
-					summary:
-						chosenActive.phase === "running"
-							? summaryFromArgs(chosenActive.toolName, chosenActive.args)
-							: "",
-					op: toolOp(chosenActive.args),
-				}
+			? (() => {
+					const base: ActiveToolFacts = {
+						toolName: chosenActive.toolName,
+						intent: chosenActive.intent ?? null,
+						phase: chosenActive.phase,
+						summary:
+							chosenActive.phase === "running"
+								? summaryFromArgs(chosenActive.toolName, chosenActive.args)
+								: "",
+						op: toolOp(chosenActive.args),
+					};
+					if (chosenActive.toolName.trim().toLowerCase() === "browser") {
+						const args = chosenActive.args;
+						if (args && typeof args === "object" && !Array.isArray(args)) {
+							const record = args as Record<string, unknown>;
+							if (
+								typeof record.url === "string" &&
+								record.url.trim().length > 0
+							) {
+								base.browsingUrl = record.url.trim();
+							}
+							if (
+								typeof record.tab === "number" &&
+								Number.isInteger(record.tab) &&
+								record.tab > 0
+							) {
+								base.browsingTabId = record.tab;
+							} else if (typeof record.tab === "string") {
+								const tabMatch = BROWSER_TAB_ID_RE.exec(record.tab.trim());
+								if (tabMatch) {
+									const parsedTab = Number.parseInt(tabMatch[1], 10);
+									if (Number.isSafeInteger(parsedTab) && parsedTab > 0) {
+										base.browsingTabId = parsedTab;
+									}
+								}
+							}
+						}
+					}
+					return base;
+				})()
 			: null;
 	return {
 		/*

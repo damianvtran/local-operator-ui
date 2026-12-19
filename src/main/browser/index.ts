@@ -427,7 +427,16 @@ let activeHost: BrowserHostHandle | null = null;
  */
 app.on("before-quit", () => {
 	activeHost?.host.flushHistory();
+	activeHost?.host.flushFavicons();
 });
+
+/**
+ * Return the active browser host's sanitized favicon store for the renderer's
+ * `lo-favicon://` protocol handler, or `null` before startup / after teardown.
+ */
+export function getActiveBrowserFaviconStore() {
+	return activeHost?.host.tabFavicons ?? null;
+}
 
 /** Explicit menu clicks use the same owner decision as keys. Outside the browser
  * the caller retains its original app-window action, never a global tab binding. */
@@ -2169,6 +2178,7 @@ async function initializeBrowserHost(
 				return clearOriginData(browserSession, origin, historyClearer.current);
 			},
 			historyFilePath: join(options.userDataDir, "browser-history.json"),
+			faviconFilePath: join(options.userDataDir, "browser-favicons.json"),
 			addressOverlayMode: () =>
 				addressOverlay
 					? addressOverlay.mode()
@@ -2218,8 +2228,14 @@ async function initializeBrowserHost(
 		// together with `historyFilePath`, so a host without a store leaves the
 		// slot null and the clear paths simply do not touch history.
 		historyClearer.current = {
-			clear: () => host.clearHistory(),
-			clearOrigin: (origin) => host.clearOriginHistory(origin),
+			clear: () => {
+				host.clearHistory();
+				host.clearFavicons();
+			},
+			clearOrigin: (origin) => {
+				host.clearOriginHistory(origin);
+				host.clearOriginFavicons(origin);
+			},
 		};
 
 		// Logical ownership includes the standalone BODY / pane header. Native
@@ -2716,6 +2732,7 @@ async function initializeBrowserHost(
 				await extensions.dispose();
 				detachChords();
 				host.flushHistory();
+				host.flushFavicons();
 				/*
 				 * The quit-time capture, taken BEFORE the views are destroyed
 				 * (`captureTabs` reads each view's live navigation history and a destroyed
@@ -3677,18 +3694,32 @@ async function initializeBrowserHost(
 				// removal a no-op too, so this is safe to run on a death we did not ask for.
 				releaseTab(tabId, contents.id);
 			});
+			const faviconDeps = {
+				fetchBytes: fetchFaviconBytes,
+				decodeBuffer: faviconDecoder.decodeBuffer,
+				decodeBitmap: faviconDecoder.decodeBitmap,
+				isLive: () => !contents.isDestroyed() && Boolean(registry.get(tabId)),
+				currentUrl: () => (contents.isDestroyed() ? "" : contents.getURL()),
+				onChange: () => {
+					if (!options.window.isDestroyed()) notifyChrome();
+				},
+			};
+			contents.on("did-finish-load", () => {
+				if (contents.isDestroyed() || !registry.get(tabId)) return;
+				void host.tabFavicons.ensureOriginFallback(
+					tabId,
+					contents.getURL(),
+					faviconDeps,
+				);
+			});
 			contents.on("page-favicon-updated", (_event, favicons) => {
 				if (contents.isDestroyed() || !registry.get(tabId)) return;
-				void host.tabFavicons.handleUrls(tabId, favicons, contents.getURL(), {
-					fetchBytes: fetchFaviconBytes,
-					decodeBuffer: faviconDecoder.decodeBuffer,
-					decodeBitmap: faviconDecoder.decodeBitmap,
-					isLive: () => !contents.isDestroyed() && Boolean(registry.get(tabId)),
-					currentUrl: () => (contents.isDestroyed() ? "" : contents.getURL()),
-					onChange: () => {
-						if (!options.window.isDestroyed()) notifyChrome();
-					},
-				});
+				void host.tabFavicons.handleUrls(
+					tabId,
+					favicons,
+					contents.getURL(),
+					faviconDeps,
+				);
 			});
 		}
 

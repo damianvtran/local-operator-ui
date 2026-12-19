@@ -59,7 +59,7 @@ export interface BrowserTabView {
 	tabId: number;
 	title: string;
 	url: string;
-	/** Main-owned re-encoded PNG data URL (<=32x32), omitted when absent. */
+	/** Main-owned `lo-favicon://<32-hex>/` URL (or bounded PNG data URL in stories/tests), omitted when absent. */
 	favicon?: string;
 	/** Native proof of a live allocation and committed origin. Never a capability. */
 	browserHandoff?: { key: string; origin: string };

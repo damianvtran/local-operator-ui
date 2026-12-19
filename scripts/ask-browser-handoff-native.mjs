@@ -539,9 +539,18 @@ const FIXTURE_FAVICONS = {
 	B: solidFaviconPng(217, 95, 76),
 };
 
+const LO_FAVICON_URL_RE = /^lo-favicon:\/\/[0-9a-f]{32}\/$/;
+
+function isValidFaviconUrl(value) {
+	return (
+		typeof value === "string" &&
+		(LO_FAVICON_URL_RE.test(value) ||
+			value.startsWith("data:image/png;base64,"))
+	);
+}
+
 function faviconDigest(value) {
-	const valid =
-		typeof value === "string" && value.startsWith("data:image/png;base64,");
+	const valid = isValidFaviconUrl(value);
 	return {
 		faviconPresent: valid,
 		faviconHash: valid
@@ -2605,7 +2614,12 @@ async function driveCandidate({ A, B, setup }) {
 						const img = document.querySelector(${q(`${ASK} ${OPEN} [data-lo-ask-browser-favicon]`)});
 						if (!img) return null;
 						const src = img.getAttribute("src") ?? "";
-						if (!src.startsWith("data:image/png;base64,")) return null;
+						if (
+							!/^lo-favicon:\/\/[0-9a-f]{32}\/$/.test(src) &&
+							!src.startsWith("data:image/png;base64,")
+						) {
+							return null;
+						}
 						if (!img.complete || img.naturalWidth <= 0) return null;
 						return { rendered: true, naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight };
 					})()`),

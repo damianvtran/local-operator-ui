@@ -5144,6 +5144,7 @@ const CollapsedBarEntry = memo(function CollapsedBarEntry({
 	isActivityBar,
 	activityWorking,
 	activeTurnStartedAtMs,
+	sessionId,
 	isOpen,
 	marksHead,
 	agentMark,
@@ -5168,6 +5169,7 @@ const CollapsedBarEntry = memo(function CollapsedBarEntry({
 	isActivityBar: boolean;
 	activityWorking: WorkingLineProps | null;
 	activeTurnStartedAtMs?: number | null;
+	sessionId?: string | null;
 	isOpen: boolean;
 	marksHead: boolean;
 	agentMark: AvatarMark | null;
@@ -5282,6 +5284,7 @@ const CollapsedBarEntry = memo(function CollapsedBarEntry({
 					intents={segment.facts.intents}
 					latestIntent={segment.facts.latestIntent}
 					activeTool={segment.facts.activeTool}
+					sessionId={sessionId}
 					inFlightComposingCount={segment.facts.inFlightComposingCount}
 					proseSummary={segment.facts.proseSummary}
 					receiptSender={segment.facts.receiptSender}
@@ -5398,6 +5401,7 @@ type UnifiedTranscriptSlotProps =
 			isActivityBar: boolean;
 			activityWorking: WorkingLineProps | null;
 			activeTurnStartedAtMs?: number | null;
+			sessionId?: string | null;
 			marksHead: boolean;
 			agentMark: AvatarMark | null;
 			agentName: string | null;
@@ -5511,6 +5515,7 @@ const UnifiedTranscriptSlot = memo(function UnifiedTranscriptSlot(
 				isActivityBar={props.isActivityBar}
 				activityWorking={props.activityWorking}
 				activeTurnStartedAtMs={props.activeTurnStartedAtMs}
+				sessionId={props.sessionId}
 				isOpen={props.expanded}
 				marksHead={props.marksHead}
 				agentMark={props.agentMark}
@@ -10511,6 +10516,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 						intents={entry.segment.facts.intents}
 						latestIntent={entry.segment.facts.latestIntent}
 						activeTool={entry.segment.facts.activeTool}
+						sessionId={sessionId ?? conversationId ?? null}
 						inFlightComposingCount={entry.segment.facts.inFlightComposingCount}
 						proseSummary={entry.segment.facts.proseSummary}
 						receiptSender={entry.segment.facts.receiptSender}
@@ -11560,6 +11566,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 															activeTurnStartedAtMs={
 																isActivityBar ? activeTurnStartedAtMs : null
 															}
+															sessionId={sessionId ?? conversationId ?? null}
 															marksHead={firstFact.marksHead}
 															agentMark={agentMark}
 															agentName={agentName}

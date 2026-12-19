@@ -18273,7 +18273,7 @@ test("S1-2: click file-chooser intercept fails closed, omits userGesture in chil
 	}
 });
 
-test("chromeState omits favicon when absent and projects it when populated in host.tabFavicons", async () => {
+test("chromeState omits favicon when absent and projects lo-favicon URL when populated in host.tabFavicons", async () => {
 	const { host, registry } = makeHost();
 	const record = registry.create("user", "https://favicon.example/", null);
 	const initialTab = host
@@ -18319,11 +18319,135 @@ test("chromeState omits favicon when absent and projects it when populated in ho
 	const populatedTab = host
 		.chromeState()
 		.tabs.find((tab) => tab.tabId === record.tabId);
-	assert.equal(populatedTab?.favicon, dataUrl);
+	assert.match(
+		populatedTab?.favicon ?? "",
+		/^lo-favicon:\/\/[0-9a-f]{32}\/$/,
+		"chromeState must project an opaque lo-favicon:// URL",
+	);
+	const key = populatedTab.favicon.slice("lo-favicon://".length, -1);
+	const resolved = host.tabFavicons.resolveFavicon(key);
+	assert.equal(resolved?.contentType, "image/png");
+	assert.deepEqual(resolved?.bytes, png1x1);
 
 	host.tabFavicons.forget(record.tabId);
 	const clearedTab = host
 		.chromeState()
 		.tabs.find((tab) => tab.tabId === record.tabId);
 	assert.equal(Object.hasOwn(clearedTab, "favicon"), false);
+});
+
+test("restoreTabs seeds persistent origin favicons on Frame 1 and clearFavicons/clearOriginFavicons drop live icons", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "lo-browser-host-favicon-"));
+	const faviconFilePath = join(dir, "browser-favicons.json");
+	const pngA = new Uint8Array([
+		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+		0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+		0xaa,
+	]);
+	const pngB = new Uint8Array([
+		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+		0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+		0xbb,
+	]);
+	const fakeDecode = (out) => () => ({
+		isEmpty: () => false,
+		getSize: () => ({ width: 1, height: 1 }),
+		resize: function () {
+			return this;
+		},
+		toPNG: () => out,
+	});
+	try {
+		// Session 1: populate two origins and flush to disk.
+		const first = makeHost({ faviconFilePath });
+		const tab1 = first.registry.create("user", "https://alpha.example/", null);
+		const tab2 = first.registry.create("user", "https://beta.example/", null);
+		await first.host.tabFavicons.handleUrls(
+			tab1.tabId,
+			[`data:image/png;base64,${Buffer.from(pngA).toString("base64")}`],
+			"https://alpha.example/home",
+			{
+				fetchBytes: async () => null,
+				decodeBuffer: fakeDecode(pngA),
+				isLive: () => true,
+				currentUrl: () => "https://alpha.example/home",
+				onChange: () => {},
+			},
+		);
+		await first.host.tabFavicons.handleUrls(
+			tab2.tabId,
+			[`data:image/png;base64,${Buffer.from(pngB).toString("base64")}`],
+			"https://beta.example/app",
+			{
+				fetchBytes: async () => null,
+				decodeBuffer: fakeDecode(pngB),
+				isLive: () => true,
+				currentUrl: () => "https://beta.example/app",
+				onChange: () => {},
+			},
+		);
+		first.host.flushFavicons();
+
+		// Session 2: cold restart restores tabs and projects cached icons immediately.
+		const second = makeHost({ faviconFilePath });
+		const restored = second.host.restoreTabs([
+			{
+				entries: [{ url: "https://alpha.example/dashboard", title: "Alpha" }],
+				activeIndex: 0,
+				active: true,
+			},
+			{
+				entries: [{ url: "https://beta.example/docs", title: "Beta" }],
+				activeIndex: 0,
+				active: false,
+			},
+			{
+				entries: [{ url: "https://gamma.example/", title: "Gamma" }],
+				activeIndex: 0,
+				active: false,
+			},
+		]);
+		const alphaTab = restored.tabs.find((t) =>
+			t.url.startsWith("https://alpha.example"),
+		);
+		const betaTab = restored.tabs.find((t) =>
+			t.url.startsWith("https://beta.example"),
+		);
+		const gammaTab = restored.tabs.find((t) =>
+			t.url.startsWith("https://gamma.example"),
+		);
+		assert.match(alphaTab?.favicon ?? "", /^lo-favicon:\/\/[0-9a-f]{32}\/$/);
+		assert.match(betaTab?.favicon ?? "", /^lo-favicon:\/\/[0-9a-f]{32}\/$/);
+		assert.notEqual(alphaTab?.favicon, betaTab?.favicon);
+		assert.equal(Object.hasOwn(gammaTab ?? {}, "favicon"), false);
+
+		// Per-origin clear removes only alpha, preserving beta.
+		second.host.clearOriginFavicons("https://alpha.example");
+		const afterOriginClear = second.host.chromeState().tabs;
+		assert.equal(
+			Object.hasOwn(
+				afterOriginClear.find((t) => t.tabId === alphaTab.tabId) ?? {},
+				"favicon",
+			),
+			false,
+		);
+		assert.equal(
+			afterOriginClear.find((t) => t.tabId === betaTab.tabId)?.favicon,
+			betaTab.favicon,
+		);
+
+		// Full clear removes remaining beta favicon too.
+		second.host.clearFavicons();
+		const afterFullClear = second.host.chromeState().tabs;
+		assert.equal(
+			Object.hasOwn(
+				afterFullClear.find((t) => t.tabId === betaTab.tabId) ?? {},
+				"favicon",
+			),
+			false,
+		);
+		await second.host.whenRestored();
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 });
