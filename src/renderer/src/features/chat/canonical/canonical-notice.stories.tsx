@@ -18,8 +18,12 @@
 import type { Meta, StoryObj } from "@storybook/react";
 import { useEffect, useRef } from "react";
 import "../../../styles/index.css";
-import type { DesktopHistoryPage } from "../../../../../shared/desktop-session-contract";
+import type {
+	CanonicalFrontendState,
+	DesktopHistoryPage,
+} from "../../../../../shared/desktop-session-contract";
 import { CanonicalTranscript } from "./canonical-transcript";
+import type { ProviderRecovery } from "./provider-recovery";
 import {
 	EMPTY_TRANSCRIPT,
 	type TranscriptRecord,
@@ -58,10 +62,23 @@ function transcriptOf(records: TranscriptRecord[]): TranscriptState {
 	} as TranscriptState;
 }
 
+const STORY_SESSION_ID = "story-canonical-notices";
+const STORY_FRONTEND = {
+	session_id: STORY_SESSION_ID,
+	cwd: "/workspace/demo",
+	epoch: 1,
+} as unknown as CanonicalFrontendState;
+const STORY_RECOVERY: ProviderRecovery = {
+	sessionId: STORY_SESSION_ID,
+	switchModel: () => {},
+	askFailover: () => {},
+};
+
 const Frame = ({
 	records,
 	height = 600,
 	expand = null,
+	writable = false,
 }: {
 	records: TranscriptRecord[];
 	/** The viewport the rows are captured in, sized to what they hold. */
@@ -76,6 +93,8 @@ const Frame = ({
 	 * stopped reaching the body, this frame comes back collapsed.
 	 */
 	expand?: string | null;
+	/** Provide a matching writable pane recovery context when true. */
+	writable?: boolean;
 }) => {
 	const containerRef = useRef<HTMLDivElement>(null);
 	useEffect(() => {
@@ -95,6 +114,8 @@ const Frame = ({
 	return (
 		<div className="overflow-y-auto p-6" style={{ height }} ref={containerRef}>
 			<CanonicalTranscript
+				frontend={writable ? STORY_FRONTEND : undefined}
+				providerRecovery={writable ? STORY_RECOVERY : null}
 				transcript={transcriptOf(records)}
 				gate={null}
 				waiting={false}
@@ -619,3 +640,80 @@ function providerAccountTranscript(): TranscriptRecord[] {
 		cursor_missing: false,
 	}).records;
 }
+
+const SWITCH_MODEL_MATRIX_HISTORY: DesktopHistoryPage["entries"] = [
+	custom("sw-rate-limit-429", 1789114001.0, "session_incident", {
+		text: "[session incident (anthropic/claude-opus-5)] rate-limit: HTTP 429: rate limit or quota exceeded\nsuggested action: Back off and retry later; if it persists, tell the user which provider hit the limit — they may need to switch model or top up quota.\nThis is why the previous turn ended. Take it into account before repeating the same request.",
+		raw: "HTTP 429: rate limit or quota exceeded",
+	}),
+	custom("sw-provider-502", 1789114002.0, "session_incident", {
+		text: "[session incident (openrouter/qwen/qwen3.8-max)] provider: transient provider error (HTTP 502): provider_unavailable: Network connection lost.\nsuggested action: The provider is failing server-side: a retry may work; if it repeats, suggest switching model or provider.\nThis is why the previous turn ended. Take it into account before repeating the same request.",
+		raw: "transient provider error (HTTP 502): provider_unavailable: Network connection lost.",
+	}),
+	custom("sw-network-attributed", 1789114003.0, "session_incident", {
+		text: "[session incident (anthropic/claude-opus-4-8)] network: provider timeout: ReadTimeout: stream stalled: no data for 180s\nsuggested action: The connection failed mid-stream: retrying is usually right; if it repeats, check connectivity.\nThis is why the previous turn ended. Take it into account before repeating the same request.",
+		raw: "provider timeout: ReadTimeout: stream stalled: no data for 180s",
+	}),
+	custom("sw-auth-radient", 1789114004.0, "session_incident", {
+		text: "[session incident (radient/auto)] auth: 401 Unauthorized: Sign in to Radient to access your account\nsuggested action: Credentials were rejected: tell the user which provider and suggest `local-operator login <provider>`. Do not retry the identical request.\nThis is why the previous turn ended. Take it into account before repeating the same request.",
+		raw: "401 Unauthorized: Sign in to Radient to access your account",
+	}),
+	custom("sw-billing-non-radient", 1789114005.0, "session_incident", {
+		text: "[session incident (anthropic/claude-opus-5)] billing: HTTP 402: credit balance is too low\nsuggested action: The provider account cannot pay for this request: report it and wait for the user.\nThis is why the previous turn ended. Take it into account before repeating the same request.",
+		raw: "HTTP 402: credit balance is too low",
+	}),
+	custom("sw-unknown-structured", 1789114006.0, "session_incident", {
+		text: "[session incident (meta/muse-ember-1.1)] unknown: Failover exhausted for 'meta/muse-ember-1.1'\nThis is why the previous turn ended. Take it into account before repeating the same request.",
+		raw: "Failover exhausted for 'meta/muse-ember-1.1'",
+		provider_failure: {
+			provider: "meta",
+			model_id: "muse-ember-1.1",
+			kind: "transient",
+			switch_model_suggested: true,
+		},
+	}),
+	// Negative controls: must NEVER show Switch model even on a writable pane.
+	custom("sw-neg-network-bare", 1789114007.0, "session_incident", {
+		text: "[session incident] network: connection reset while relaying: insufficient credits\nThis is why the previous turn ended. Take it into account before repeating the same request.",
+		raw: "connection reset while relaying: insufficient credits",
+	}),
+	custom("sw-neg-mcp", 1789114008.0, "session_incident", {
+		text: "[session incident (anthropic/claude-opus-5)] mcp: MCP server 'notion': MCP authorization failed\nThis is why the previous turn ended. Take it into account before repeating the same request.",
+		raw: "MCP server 'notion': MCP authorization failed",
+	}),
+	custom("sw-neg-context-length", 1789114009.0, "session_incident", {
+		text: "[session incident (deepseek/deepseek-flash)] context-length: invalid request: prompt is too large\nThis is why the previous turn ended. Take it into account before repeating the same request.",
+		raw: "invalid request: prompt is too large",
+	}),
+	custom("sw-neg-cut-off", 1789114010.0, "session_incident", {
+		text: "[session incident] cut-off: the turn was cut off and the cause could not be determined\nThis is why the previous turn ended. Take it into account before repeating the same request.",
+		raw: "the turn was cut off and the cause could not be determined",
+	}),
+];
+
+function switchModelMatrixTranscript(): TranscriptRecord[] {
+	return applyHistoryPage(EMPTY_TRANSCRIPT, {
+		entries: SWITCH_MODEL_MATRIX_HISTORY,
+		has_more: false,
+		cursor_missing: false,
+	}).records;
+}
+
+/**
+ * Writable-pane provider failures with the primary Switch model CTA across
+ * rate-limit, provider 5xx, provider-attributed network, auth, billing, and
+ * structured unknown rows — alongside excluded negative controls.
+ */
+export const ProviderFailureSwitchModelActions: Story = {
+	render: () => (
+		<Frame records={switchModelMatrixTranscript()} height={920} writable />
+	),
+};
+
+/**
+ * Read-only control for the same failure matrix: Switch model and Ask agent
+ * about failover stay hidden while safe settings links remain visible.
+ */
+export const ProviderFailureSwitchModelReadOnly: Story = {
+	render: () => <Frame records={switchModelMatrixTranscript()} height={920} />,
+};

@@ -3718,3 +3718,168 @@ test("startup scene waits for actual capability and settled account before navig
 		window.__loDevDriver = previous;
 	}
 });
+
+test("M1: useOwnerAuditSurface deep link resolves foreign tenant, auditAuthRequired, and guards disabled retry", async () => {
+	const findRetryProp = (node) => {
+		if (!node || typeof node !== "object") return undefined;
+		if (typeof node.props?.retry === "function") return node.props.retry;
+		const children = node.props?.children;
+		if (Array.isArray(children)) {
+			for (const child of children) {
+				const found = findRetryProp(child);
+				if (found) return found;
+			}
+		} else if (children) {
+			return findRetryProp(children);
+		}
+		return undefined;
+	};
+
+	const host = document.createElement("div");
+	document.body.append(host);
+	const root = createRoot(host);
+	const client = new m.QueryClient({
+		defaultOptions: {
+			queries: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+		},
+	});
+	let latestSlot;
+	const renderSlot = (props) =>
+		act(async () => {
+			root.render(
+				h(
+					m.QueryClientProvider,
+					{ client },
+					h(
+						m.MemoryRouter,
+						null,
+						h(SlotHost, {
+							props,
+							onSlot: (slot) => {
+								latestSlot = slot;
+							},
+						}),
+					),
+				),
+			);
+		});
+	const auditConvCalls = () =>
+		requests.filter(
+			(req) => req.op === "team_bridge.owner_audit.conversations",
+		);
+	try {
+		// 1. Foreign/unknown ?tenant= while organizationsPending=true stays loading,
+		//    then settles to not-found once organizationsPending=false, and invoking
+		//    retry while deepLinkOrg is missing never calls queryFn with tenant_id="".
+		requests.length = 0;
+		answer = () => json(conversationPage);
+		client.setQueryData(m.radientUserKeys.user(), {
+			account: { id: OWNER, email: "damian@gominerva.com" },
+		});
+		client.setQueryData(m.teamBridgeKeys.statusFor(OWNER), {
+			account_id: OWNER,
+			state: "ready",
+			read_only: false,
+			local: { enabled: true, session_id: "sess_1" },
+		});
+		const foreignLink = {
+			tenantId: "org_foreign",
+			conversationId: "bcv_audit_1",
+		};
+		await renderSlot({
+			accountId: OWNER,
+			enabled: true,
+			scopeKey: "org_foreign",
+			organizations: [],
+			organizationsPending: true,
+			deepLink: foreignLink,
+			onSelect: () => {},
+		});
+		await settleTimes();
+		assert.ok(
+			host.querySelector("[data-panel='active'] output"),
+			"shows loading while organizationsPending is true",
+		);
+		assert.equal(
+			host.querySelector("[data-panel='active'] [role='alert']"),
+			null,
+		);
+
+		await renderSlot({
+			accountId: OWNER,
+			enabled: true,
+			scopeKey: "org_foreign",
+			organizations: [],
+			organizationsPending: false,
+			deepLink: foreignLink,
+			onSelect: () => {},
+		});
+		await settleTimes();
+		const notFoundAlert = host.querySelector(
+			"[data-panel='active'] [role='alert']",
+		);
+		assert.ok(notFoundAlert, "settled foreign tenant renders AuditFailure");
+		assert.ok(
+			notFoundAlert.textContent.includes(m.t("ui.ownerAudit.not_found")),
+		);
+		assert.equal(
+			host.querySelector("[data-panel='active'] output"),
+			null,
+			"loading indicator clears once organizationsPending is false",
+		);
+		assert.equal(auditConvCalls().length, 0);
+		const missingOrgRetry = findRetryProp(latestSlot?.panel);
+		assert.equal(typeof missingOrgRetry, "function");
+		await act(async () => missingOrgRetry());
+		await settleTimes();
+		assert.equal(
+			auditConvCalls().length,
+			0,
+			"guarded retry never issues owner_audit.conversations with empty tenant_id",
+		);
+
+		// 2. Valid deepLinkOrg with auditAuthRequired===true (status authority missing)
+		//    must render AuditFailure state="auth" immediately (never shadowed by
+		//    TanStack Query's disabled isPending: true) and guard retry.
+		requests.length = 0;
+		client.removeQueries({
+			queryKey: m.teamBridgeKeys.statusFor(OWNER),
+			exact: true,
+		});
+		await renderSlot({
+			accountId: OWNER,
+			enabled: true,
+			scopeKey: TENANT,
+			organizations: [{ tenantId: TENANT, name: "Minerva" }],
+			organizationsPending: false,
+			deepLink: { tenantId: TENANT, conversationId: "bcv_audit_1" },
+			onSelect: () => {},
+		});
+		await settleTimes();
+		const authAlert = host.querySelector(
+			"[data-panel='active'] [role='alert']",
+		);
+		assert.ok(
+			authAlert,
+			"auditAuthRequired===true renders auth failure instead of hanging on loading",
+		);
+		assert.ok(
+			authAlert.textContent.includes(m.t("ui.ownerAudit.auth_required")),
+		);
+		assert.equal(host.querySelector("[data-panel='active'] output"), null);
+		assert.equal(auditConvCalls().length, 0);
+		const authBlockedRetry = findRetryProp(latestSlot?.panel);
+		assert.equal(typeof authBlockedRetry, "function");
+		await act(async () => authBlockedRetry());
+		await settleTimes();
+		assert.equal(
+			auditConvCalls().length,
+			0,
+			"guarded retry never refetches while auditAuthRequired is true",
+		);
+	} finally {
+		await act(async () => root.unmount());
+		client.clear();
+		host.remove();
+	}
+});

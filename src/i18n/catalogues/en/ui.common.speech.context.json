@@ -118,10 +118,22 @@
 		"note": "Shown when speaker_isolation.outcome is matched and background_words_filtered > 0."
 	},
 	"ui.common.speech.voice_lock.degraded_warning": {
-		"role": "Visible pre-insertion warning banner when attended dictation fell through unfiltered",
-		"tone": "Clear warning; factual, no alarmism.",
-		"length": "Single-line warning banner above/below composer before text is inserted. English is 43 characters.",
-		"note": "Shown only on attended human composers when the user opted into degraded_passthrough and Voice Lock was unavailable. Keep \"Voice Lock\" as the product feature name."
+		"role": "Visible pre-insertion warning banner when attended dictation fell through unfiltered because Voice Lock could not verify",
+		"tone": "Calm, factual warning; no alarmism.",
+		"length": "Single-line warning banner above/below composer before text is inserted. English is 55 characters.",
+		"note": "Default fallback warning on attended human composers when Voice Lock falls through in best-effort mode (degraded_passthrough) for an unspecified, service-unavailable, or unknown reason. Keep \"Voice Lock\" as the product feature name."
+	},
+	"ui.common.speech.voice_lock.degraded_warning_short_audio": {
+		"role": "Visible pre-insertion warning banner when a short attended dictation clip fell through unfiltered",
+		"tone": "Calm, factual warning; no alarmism.",
+		"length": "Single-line warning banner above/below composer before text is inserted. English is 40 characters.",
+		"note": "Shown on attended human composers in best-effort mode when degraded_reason is insufficient_audio or low_confidence_short_audio. Keep \"Voice Lock\" as the product feature name."
+	},
+	"ui.common.speech.voice_lock.degraded_warning_profile": {
+		"role": "Visible pre-insertion warning banner when attended dictation fell through unfiltered because Voice Lock setup is incomplete",
+		"tone": "Calm, factual warning; no alarmism.",
+		"length": "Single-line warning banner above/below composer before text is inserted. English is 51 characters.",
+		"note": "Shown on attended human composers in best-effort mode when degraded_reason is profile_not_found, profile_recalibration_required, personal_auth_required, or consent_required. Keep \"Voice Lock\" as the product feature name."
 	},
 	"ui.common.speech.voice_lock.error_unavailable": {
 		"role": "Actionable dictation failure message on HTTP 503 isolation_unavailable",

@@ -82,6 +82,17 @@ function ownerAuditHold(message: OwnerAuditMessage) {
 	return holdBadge(entry.hold_class);
 }
 
+/** Whether an audited message's text was admitted for (or sent by) the audited
+ * agent, so a hover preview may quote it without exposing held, rejected,
+ * unscreened, or unrecognized-verdict bodies. */
+export function ownerAuditMessageAdmittedForPreview(
+	message: OwnerAuditMessage,
+	agentAccountId: string,
+): boolean {
+	const delivery = ownerAuditDelivery(message, agentAccountId);
+	return (delivery === "admitted" || delivery === "own") && !message.hold_class;
+}
+
 export function ownerAuditTitle(
 	conversation: OwnerAuditConversation,
 	fallback: string,
@@ -205,6 +216,7 @@ export function ownerAuditToBridgeMessage(
 		// Carried so the owner sees why their agent refused or is holding a
 		// message (`TeamBridgeDeliveryAnnotation`); the hub scopes the entries.
 		delivery_states: message.delivery_states ?? undefined,
+		...(message.alert_meta ? { alert_meta: message.alert_meta } : {}),
 	};
 }
 

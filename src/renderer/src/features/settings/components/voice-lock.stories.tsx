@@ -114,8 +114,8 @@ function makeStorySettings(mode: "off" | "voiceprint"): BackendSetting[] {
 		makeStorySetting(
 			VOICE_LOCK_SETTING_KEYS.failMode,
 			"enum",
-			"closed",
-			"closed",
+			"degraded_passthrough",
+			"degraded_passthrough",
 		),
 	];
 }

@@ -1,3 +1,4 @@
+import { TEAM_BRIDGE_THREADS_SHIPPED_IN_THIS_BUILD } from "../../../../shared/team-bridge-notify";
 import type { TeamBridgeTarget } from "./team-bridge-model";
 import { TEAM_BRIDGE_PATH } from "./team-bridge-nav";
 
@@ -46,11 +47,21 @@ export type TeamBridgeLink = {
 	target: TeamBridgeLinkTarget;
 };
 
+export type TeamBridgeAuditTarget = {
+	tenantId: string;
+	conversationId: string;
+	threadId?: string;
+	messageId?: string;
+};
+
 export function teamBridgeTargetFromSearch(
 	params: URLSearchParams,
 ): TeamBridgeLink | null {
 	const tenantId = params.get("tenant");
 	if (!tenantId) return null;
+	// Owner Audit links are mutually exclusive with human member targets so an
+	// ambiguous URL never opens a member pane on top of an audit address.
+	if (params.get("audit")) return null;
 	const present = TEAM_BRIDGE_ROW_PARAMS.filter((key) => params.get(key));
 	if (present.length !== 1) return null;
 	const [key] = present;
@@ -62,6 +73,42 @@ export function teamBridgeTargetFromSearch(
 				? { type: "conversation", id: value }
 				: { type: key, accountId: value },
 	};
+}
+
+/**
+ * Owner Audit deep-link parser (`?tenant=<tenantId>&audit=<conversationId>[&thread=…][&message=…]`).
+ * Kept separate from `TeamBridgeTarget` so an audited conversation never enters
+ * member selection state or advances human read cursors.
+ */
+export function teamBridgeAuditTargetFromSearch(
+	params: URLSearchParams,
+): TeamBridgeAuditTarget | null {
+	const tenantId = params.get("tenant");
+	const conversationId = params.get("audit");
+	if (!tenantId || !conversationId) return null;
+	if (TEAM_BRIDGE_ROW_PARAMS.some((key) => params.get(key))) return null;
+	const threadId = TEAM_BRIDGE_THREADS_SHIPPED_IN_THIS_BUILD
+		? params.get("thread") || undefined
+		: undefined;
+	const messageId = params.get("message") || undefined;
+	return {
+		tenantId,
+		conversationId,
+		...(threadId ? { threadId } : {}),
+		...(messageId ? { messageId } : {}),
+	};
+}
+
+export function teamBridgeAuditOpenPath(target: TeamBridgeAuditTarget): string {
+	const query = new URLSearchParams({
+		tenant: target.tenantId,
+		audit: target.conversationId,
+		...(TEAM_BRIDGE_THREADS_SHIPPED_IN_THIS_BUILD && target.threadId
+			? { thread: target.threadId }
+			: {}),
+		...(target.messageId ? { message: target.messageId } : {}),
+	});
+	return `${TEAM_BRIDGE_PATH}?${query.toString()}`;
 }
 
 export function teamBridgeTargetPath(link: TeamBridgeLink): string {
