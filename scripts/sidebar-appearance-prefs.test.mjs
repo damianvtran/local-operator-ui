@@ -73,6 +73,10 @@ const TODAY = {
 	density: "comfortable",
 	timeOnRows: true,
 	agentPictures: false,
+	colourful: false,
+	rowDots: "unread",
+	tagHeadings: "standard",
+	foldHeadings: false,
 };
 
 // What the store needs to be merged over; the same shape font-family.test.mjs uses.
@@ -140,7 +144,19 @@ test("hand-edited values fall back FIELD BY FIELD, not all at once", () => {
 		],
 		[
 			{ density: "compact", timeOnRows: false, agentPictures: null },
-			{ density: "compact", timeOnRows: false, agentPictures: false },
+			{ ...TODAY, density: "compact", timeOnRows: false },
+		],
+		// The four colour / dot / heading fields are judged on their own too.
+		[{ rowDots: "all" }, TODAY],
+		[{ tagHeadings: "bold" }, TODAY],
+		[{ colourful: "on", foldHeadings: 1 }, TODAY],
+		[
+			{ colourful: true, rowDots: "unread-tag", tagHeadings: 7 },
+			{ ...TODAY, colourful: true, rowDots: "unread-tag" },
+		],
+		[
+			{ rowDots: "huge", tagHeadings: "clear", foldHeadings: true },
+			{ ...TODAY, tagHeadings: "clear", foldHeadings: true },
 		],
 		["compact", TODAY],
 		[null, TODAY],
@@ -162,7 +178,7 @@ test("hand-edited values fall back FIELD BY FIELD, not all at once", () => {
 
 test("unknown keys are dropped, so a later build's key cannot reach this one", () => {
 	const merged = mod.mergePersistedUiPreferences(
-		{ sidebarAppearance: { density: "compact", colourful: true } },
+		{ sidebarAppearance: { density: "compact", photo: true } },
 		current(),
 	);
 	assert.deepEqual(merged.sidebarAppearance, {
@@ -172,7 +188,15 @@ test("unknown keys are dropped, so a later build's key cannot reach this one", (
 });
 
 test("a non-default value survives write -> JSON -> read", () => {
-	const chosen = { density: "compact", timeOnRows: false, agentPictures: true };
+	const chosen = {
+		density: "compact",
+		timeOnRows: false,
+		agentPictures: true,
+		colourful: true,
+		rowDots: "unread-tag",
+		tagHeadings: "clear",
+		foldHeadings: true,
+	};
 	const persisted = mod.persistedUiPreferences({
 		...current(),
 		sidebarAppearance: chosen,
@@ -204,10 +228,35 @@ test("the live store starts at the defaults, and the setter merges one field", (
 	});
 	useUiPreferencesStore.getState().setSidebarAppearance({ timeOnRows: false });
 	assert.deepEqual(useUiPreferencesStore.getState().sidebarAppearance, {
+		...TODAY,
+		density: "compact",
+		timeOnRows: false,
+	});
+	// Each new field is written alone and leaves the others where they were.
+	useUiPreferencesStore.getState().setSidebarAppearance({ colourful: true });
+	useUiPreferencesStore.getState().setSidebarAppearance({ rowDots: "unread-tag" });
+	useUiPreferencesStore.getState().setSidebarAppearance({ tagHeadings: "clear" });
+	useUiPreferencesStore.getState().setSidebarAppearance({ foldHeadings: true });
+	assert.deepEqual(useUiPreferencesStore.getState().sidebarAppearance, {
 		density: "compact",
 		timeOnRows: false,
 		agentPictures: false,
+		colourful: true,
+		rowDots: "unread-tag",
+		tagHeadings: "clear",
+		foldHeadings: true,
 	});
+	// A bad write to one of them cannot undo the good ones.
+	useUiPreferencesStore.getState().setSidebarAppearance({ rowDots: "x" });
+	useUiPreferencesStore.getState().setSidebarAppearance({ colourful: "yes" });
+	assert.equal(
+		useUiPreferencesStore.getState().sidebarAppearance.rowDots,
+		"unread-tag",
+	);
+	assert.equal(
+		useUiPreferencesStore.getState().sidebarAppearance.colourful,
+		true,
+	);
 	// An unknown step cannot be written through the setter either.
 	useUiPreferencesStore.getState().setSidebarAppearance({ density: "huge" });
 	assert.equal(
