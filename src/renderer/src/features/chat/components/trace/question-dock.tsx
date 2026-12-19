@@ -858,7 +858,7 @@ export const QuestionDock = ({
 					"flex min-h-0 flex-col gap-2 overflow-y-auto overscroll-contain",
 					ASK_CARD_MAX_H,
 					// Approval cards use AskBar's borderless `bg-surface` ground step
-					// (`rounded-md`, zero border, zero shadow-overlay). Legacy blocking
+					// (`rounded-md`, zero border, zero shadow). Legacy blocking
 					// asks keep their elevated accent-bordered card.
 					isApproval
 						? cn(
