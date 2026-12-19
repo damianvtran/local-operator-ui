@@ -4971,6 +4971,9 @@ export class ComputerHostManager {
 			if (expectedEpoch === undefined) {
 				this.voiceSlotEpoch += 1;
 				this.notifyCompanionVoiceActive(false, null);
+				// Drain any in-flight `/v1/desktop/voice { op: "disable" }` already queued
+				// by a concurrent bridge `onClosed` callback before returning to callers.
+				await this.voiceSlotChain;
 			}
 			return;
 		}
@@ -5620,7 +5623,8 @@ export class ComputerHostManager {
 		if (
 			owner ||
 			stopping ||
-			(hiddenSessionId && hiddenSessionId === this.companionVoiceLease?.sessionId)
+			(hiddenSessionId &&
+				hiddenSessionId === this.companionVoiceLease?.sessionId)
 		) {
 			void this.releaseOwnedVoiceSlot();
 		}
@@ -6340,7 +6344,7 @@ export class ComputerHostManager {
 						this.voiceLockLiveBridge.requestDiscard();
 						discardBridge = this.voiceLockLiveBridge;
 					}
-					await this.releaseOwnedVoiceSlot();
+					void this.releaseOwnedVoiceSlot();
 				}
 
 				// 4. Only interrupt the backend on explicit user Stop OR an active submitted

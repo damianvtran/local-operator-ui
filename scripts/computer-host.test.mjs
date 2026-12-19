@@ -6503,6 +6503,7 @@ async function startLiveRound2Harness(host, dir, bearer, options = {}) {
 		hudDisplayCalls: [],
 		hudHideCalls: [],
 		voiceProbeCount: 0,
+		activeVoiceSlotSessionId: null,
 		voiceSlotCalls: [],
 		voiceSlotHandler: null,
 		ensureCalls: [],
@@ -6750,14 +6751,18 @@ async function startLiveRound2Harness(host, dir, bearer, options = {}) {
 					h.voiceSlotHandler(parsed, req, res);
 					return;
 				}
+				h.activeVoiceSlotSessionId =
+					parsed.op === "enable" ? (parsed.session_id ?? null) : null;
 				res.writeHead(200, { "content-type": "application/json" });
 				res.end(
 					JSON.stringify({
 						result: {
-							active:
-								parsed.op === "enable"
-									? { session_id: parsed.session_id, enabled_at: Date.now() }
-									: null,
+							active: h.activeVoiceSlotSessionId
+								? {
+										session_id: h.activeVoiceSlotSessionId,
+										enabled_at: Date.now(),
+									}
+								: null,
 							replaced: null,
 						},
 					}),
@@ -6778,7 +6783,12 @@ async function startLiveRound2Harness(host, dir, bearer, options = {}) {
 				res.end(
 					JSON.stringify({
 						result: {
-							active: { session_id: "b1b2c3d4e508", enabled_at: Date.now() },
+							active: h.activeVoiceSlotSessionId
+								? {
+										session_id: h.activeVoiceSlotSessionId,
+										enabled_at: Date.now(),
+									}
+								: null,
 							settings: { max_spoken_chars: 1200 },
 							voice_lock_live_supported: h.liveSupported,
 						},
@@ -9291,6 +9301,12 @@ test("Voice slot auto-activation: enables backend desktop voice slot before live
 					try {
 						body = raw ? JSON.parse(raw) : {};
 					} catch {}
+					if (req.url?.startsWith("/v1/desktop/computer/session/resident")) {
+						res.writeHead(404, { "content-type": "application/json" });
+						res.end(JSON.stringify({ detail: "Not Found" }));
+						return;
+					}
+					if (replyComputerSessionEnsure(req, res, "a1b2c3d4e501")) return;
 					if (req.method === "GET" && req.url === "/v1/desktop/voice") {
 						res.writeHead(200, { "content-type": "application/json" });
 						res.end(
@@ -9330,7 +9346,7 @@ test("Voice slot auto-activation: enables backend desktop voice slot before live
 						req.method === "POST" &&
 						req.url === "/v1/desktop/voice/utterance"
 					) {
-						if (activeSlotSessionId !== "sess-auto-slot") {
+						if (activeSlotSessionId !== "a1b2c3d4e501") {
 							res.writeHead(409, { "content-type": "application/json" });
 							res.end(
 								JSON.stringify({
@@ -9401,7 +9417,7 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 					url: `http://127.0.0.1:${backendPort}`,
 					token: "tok-auto-slot",
 				}),
-				getActiveSessionId: () => "sess-auto-slot",
+				getActiveSessionId: () => "a1b2c3d4e501",
 				onCompanionVoiceActiveChange: (active, sessionId) => {
 					companionMicStates.push({ active, sessionId });
 				},
@@ -9433,7 +9449,7 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 						activeSlotAtConnect: activeSlotSessionId,
 					});
 					queueMicrotask(() => {
-						if (activeSlotSessionId !== "sess-auto-slot") {
+						if (activeSlotSessionId !== "a1b2c3d4e501") {
 							ws.readyState = 3;
 							for (const fn of listeners.get("message") ?? []) {
 								fn({
@@ -9456,7 +9472,7 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 							fn({
 								data: JSON.stringify({
 									type: "session.ready",
-									session_id: "sess-auto-slot",
+									session_id: "a1b2c3d4e501",
 									live_session_id: "vls_auto_1",
 									sensitivity: "standard",
 									heartbeat_interval_ms: 25000,
@@ -9475,19 +9491,19 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 				bindingId: "direct-auto-slot",
 			});
 			assert.equal(enabledRes.enabled, true);
-			assert.equal(enabledRes.sessionId, "sess-auto-slot");
+			assert.equal(enabledRes.sessionId, "a1b2c3d4e501");
 			assert.equal(wsConnections.length, 1);
 			assert.equal(
 				wsConnections[0].activeSlotAtConnect,
-				"sess-auto-slot",
+				"a1b2c3d4e501",
 				"desktop voice slot must be enabled BEFORE WS /v1/desktop/voice/live connects",
 			);
 			assert.deepEqual(voiceSlotOps, [
-				{ op: "enable", session_id: "sess-auto-slot" },
+				{ op: "enable", session_id: "a1b2c3d4e501" },
 			]);
 			assert.deepEqual(companionMicStates[0], {
 				active: true,
-				sessionId: "sess-auto-slot",
+				sessionId: "a1b2c3d4e501",
 			});
 			assert.equal(streamRequests.length, 1);
 
@@ -9496,8 +9512,8 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 				bindingId: "direct-auto-slot",
 			});
 			assert.deepEqual(voiceSlotOps, [
-				{ op: "enable", session_id: "sess-auto-slot" },
-				{ op: "disable", session_id: "sess-auto-slot" },
+				{ op: "enable", session_id: "a1b2c3d4e501" },
+				{ op: "disable", session_id: "a1b2c3d4e501" },
 			]);
 			assert.equal(activeSlotSessionId, null);
 			assert.deepEqual(companionMicStates.at(-1), {
@@ -9506,7 +9522,7 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 			});
 
 			const stageARes = await manager.relayVoiceUtterance({
-				sessionId: "sess-auto-slot",
+				sessionId: "a1b2c3d4e501",
 				requestId: "11111111-1111-4111-8111-111111111111",
 				text: "open safari",
 			});
@@ -9651,6 +9667,12 @@ test("Voice slot Wave 1 regressions: companion EOF, startup 503 failure, and hid
 					try {
 						body = raw ? JSON.parse(raw) : {};
 					} catch {}
+					if (req.url?.startsWith("/v1/desktop/computer/session/resident")) {
+						res.writeHead(404, { "content-type": "application/json" });
+						res.end(JSON.stringify({ detail: "Not Found" }));
+						return;
+					}
+					if (replyComputerSessionEnsure(req, res, "a1b2c3d4e502")) return;
 					if (req.method === "GET" && req.url === "/v1/desktop/voice") {
 						res.writeHead(200, { "content-type": "application/json" });
 						res.end(
@@ -9743,7 +9765,7 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 					url: `http://127.0.0.1:${backendPort}`,
 					token: "tok-reg",
 				}),
-				getActiveSessionId: () => "sess-reg",
+				getActiveSessionId: () => "a1b2c3d4e502",
 				onCompanionVoiceActiveChange: (active, sessionId) => {
 					companionMicStates.push({ active, sessionId });
 				},
@@ -9771,7 +9793,7 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 						},
 					};
 					queueMicrotask(() => {
-						if (activeSlotSessionId !== "sess-reg") {
+						if (activeSlotSessionId !== "a1b2c3d4e502") {
 							ws.readyState = 3;
 							for (const fn of listeners.get("message") ?? []) {
 								fn({
@@ -9794,7 +9816,7 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 							fn({
 								data: JSON.stringify({
 									type: "session.ready",
-									session_id: "sess-reg",
+									session_id: "a1b2c3d4e502",
 									live_session_id: "vls_reg",
 									sensitivity: "standard",
 									heartbeat_interval_ms: 25000,
@@ -9815,7 +9837,7 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 				bindingId: "b-eof",
 			});
 			assert.equal(on1.enabled, true);
-			assert.equal(activeSlotSessionId, "sess-reg");
+			assert.equal(activeSlotSessionId, "a1b2c3d4e502");
 			assert.equal(companionMicStates.at(-1)?.active, true);
 			currentStreamRes.end();
 			await waitUntil(
@@ -9841,7 +9863,7 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 				bindingId: "b-race",
 			});
 			assert.equal(on3.enabled, true);
-			assert.equal(activeSlotSessionId, "sess-reg");
+			assert.equal(activeSlotSessionId, "a1b2c3d4e502");
 			delayDisableResolve = "ARMED";
 			await manager.hideHud("b-race");
 			const reEnablePromise = manager.toggleVoice({
@@ -9858,7 +9880,7 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 			releaseDelayedDisable();
 			const on4 = await reEnablePromise;
 			assert.equal(on4.enabled, true);
-			assert.equal(activeSlotSessionId, "sess-reg");
+			assert.equal(activeSlotSessionId, "a1b2c3d4e502");
 			assert.equal(companionMicStates.at(-1)?.active, true);
 			await manager.toggleVoice({ enabled: false, bindingId: "b-race" });
 			assert.equal(activeSlotSessionId, null);
@@ -9895,7 +9917,7 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 				bindingId: "b-hide-enable",
 			});
 			assert.equal(on5.enabled, true);
-			assert.equal(activeSlotSessionId, "sess-reg");
+			assert.equal(activeSlotSessionId, "a1b2c3d4e502");
 			await manager.toggleVoice({
 				enabled: false,
 				bindingId: "b-hide-enable",

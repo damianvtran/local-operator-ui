@@ -493,7 +493,10 @@ export class ComputerTurnDispatcher {
 		// Serialize `/hud/display` writes per turn so back-to-back System-1 -> System-2 -> done
 		// frames land on Swift in exact monotonic SSE order without out-of-order 409 races.
 		let hudChain: Promise<void> = Promise.resolve();
-		let settlement: ObserveTurnSettlement | null = null;
+		// Boxed in a mutable holder so TypeScript does not narrow `onTurnSettled` writes to `never`.
+		const settlementRef: { current: ObserveTurnSettlement | null } = {
+			current: null,
+		};
 		let terminalHudDispatched = false;
 		let terminalHudDisplayed = false;
 		let pendingSpeakAfterMessageId = false;
@@ -631,14 +634,14 @@ export class ComputerTurnDispatcher {
 					}
 				},
 				onTurnSettled: (settled) => {
-					settlement = settled;
+					settlementRef.current = settled;
 				},
 			});
 
 			this.clearThinkingTimer(bindingId);
 			await hudChain;
 
-			const settled: ObserveTurnSettlement | null = settlement;
+			const settled = settlementRef.current;
 			if (
 				!this.isDirectTaskActive(bindingId, task) ||
 				this.deps.leaseManager.getBindingSessionId(bindingId) !== sessionId

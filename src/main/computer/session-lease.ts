@@ -1305,25 +1305,28 @@ export class ComputerSessionLeaseManager {
 		// Only allocate a fenced requestSeq/InFlightBind when creating or replacing a lease;
 		// in-place renewal of an already-verified lease with unchanged (key, sessionId) updates
 		// TTL & relay metadata under `mutate()` without disturbing active foreground turns.
-		let flight: InFlightBind | null = null;
+		// Boxed in a mutable holder so TypeScript does not narrow assignments inside `allocateFlight`.
+		const flightRef: { current: InFlightBind | null } = { current: null };
 		let requestSeq = 0;
 
 		const allocateFlight = (): AbortSignal => {
-			if (flight) {
+			const existing = flightRef.current;
+			if (existing) {
 				return signal
-					? AbortSignal.any([signal, flight.controller.signal])
-					: flight.controller.signal;
+					? AbortSignal.any([signal, existing.controller.signal])
+					: existing.controller.signal;
 			}
 			requestSeq = ++this.requestSeqCounter;
 			this.bindingRequestSeq.set(bindingId, requestSeq);
 			const controller = new AbortController();
-			flight = {
+			const created: InFlightBind = {
 				requestSeq,
 				bindingId,
 				controller,
 				superseded: false,
 			};
-			this.inFlightBinds.add(flight);
+			flightRef.current = created;
+			this.inFlightBinds.add(created);
 			return signal
 				? AbortSignal.any([signal, controller.signal])
 				: controller.signal;
@@ -1333,7 +1336,7 @@ export class ComputerSessionLeaseManager {
 			while (true) {
 				try {
 					if (signal?.aborted || epoch !== this.cacheEpoch) return null;
-					if (flight?.superseded) {
+					if (flightRef.current?.superseded) {
 						throw new ComputerSessionRelayError(
 							"stale_session_generation",
 							"stale_session_generation",
@@ -1424,7 +1427,7 @@ export class ComputerSessionLeaseManager {
 
 					// Cold attach or daemon restarted with a new session/revision.
 					// Yield if a foreground bind started while our `/resident` POST was in flight.
-					if (!flight && this.hasForegroundBindInFlight()) {
+					if (!flightRef.current && this.hasForegroundBindInFlight()) {
 						return null;
 					}
 					const effectiveSignal = allocateFlight();
@@ -1449,7 +1452,7 @@ export class ComputerSessionLeaseManager {
 					);
 					if (dedicated.aborted || signal?.aborted) {
 						if (signal?.aborted) return null;
-						if (flight?.superseded || epoch !== this.cacheEpoch) {
+						if (flightRef.current?.superseded || epoch !== this.cacheEpoch) {
 							throw new ComputerSessionRelayError(
 								"stale_session_generation",
 								"stale_session_generation",
@@ -1489,7 +1492,7 @@ export class ComputerSessionLeaseManager {
 							this.lease !== lease ||
 							requestSeq !== this.requestSeqCounter ||
 							this.bindingRequestSeq.get(bindingId) !== requestSeq ||
-							flight?.superseded
+							flightRef.current?.superseded
 						) {
 							return null;
 						}
@@ -1535,10 +1538,11 @@ export class ComputerSessionLeaseManager {
 					) {
 						throw error;
 					}
+					const activeFlight = flightRef.current;
 					if (
-						flight?.superseded ||
+						activeFlight?.superseded ||
 						epoch !== this.cacheEpoch ||
-						(flight !== null &&
+						(activeFlight !== null &&
 							(requestSeq !== this.requestSeqCounter ||
 								this.bindingRequestSeq.get(bindingId) !== requestSeq))
 					) {
@@ -1556,9 +1560,9 @@ export class ComputerSessionLeaseManager {
 						const delayMs = retryDelaysMs[retryAttempt];
 						retryAttempt += 1;
 						const waitSignal =
-							flight && signal
-								? AbortSignal.any([signal, flight.controller.signal])
-								: (flight?.controller.signal ?? signal);
+							activeFlight && signal
+								? AbortSignal.any([signal, activeFlight.controller.signal])
+								: (activeFlight?.controller.signal ?? signal);
 						await sleepAbortable(delayMs, waitSignal);
 						if (signal?.aborted || epoch !== this.cacheEpoch) return null;
 						const latestRelay = this.readRelay();
@@ -1569,8 +1573,8 @@ export class ComputerSessionLeaseManager {
 				}
 			}
 		} finally {
-			if (flight) {
-				this.inFlightBinds.delete(flight);
+			if (flightRef.current) {
+				this.inFlightBinds.delete(flightRef.current);
 			}
 		}
 	}
