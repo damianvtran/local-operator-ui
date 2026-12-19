@@ -346,6 +346,9 @@ const merged = (file, expression, stubs) => {
 		menuOpen: true,
 		pinned: true,
 		unreadDot: true,
+		// `sidebarRowDensityClass(...)`'s result, which is "" at the default density and so
+		// adds no class: the row expressions are resolved as the default sidebar paints them.
+		rowDensityClass: "",
 		USER_CONTENT_CLASS: "ph-sensitive ph-mask",
 		...stubs,
 	};
@@ -355,12 +358,47 @@ const merged = (file, expression, stubs) => {
 	return call(cn, ...names.map((name) => withDefaults[name]));
 };
 
+/*
+ * The row classes moved to this module so the Settings preview draws the same strings;
+ * `chat-sidebar.tsx` now binds `const rowStyle = SIDEBAR_ROW_STYLE;`. The guard reads
+ * through that one hop and nowhere else, so the ground is still pinned to a literal.
+ */
+const SIDEBAR_APPEARANCE =
+	"src/renderer/src/features/chat/sidebar-appearance.ts";
+
 /** The literal class strings a row declares, comments removed. */
 const literalOf = (file, name) => {
 	const source = sourceOf(file);
 	const at = source.indexOf(`const ${name} =`);
 	assert.notEqual(at, -1, `${file} no longer declares \`${name}\``);
-	const match = source.slice(at, source.indexOf(";", at)).match(/"([^"]*)"/);
+	const declaration = source.slice(at, source.indexOf(";", at));
+	const alias = declaration.match(/=\s*([A-Z][A-Z0-9_]*)\s*$/);
+	if (alias !== null && file !== SIDEBAR_APPEARANCE) {
+		const imported = new RegExp(
+			`import\\s*\\{[^}]*\\b${alias[1]}\\b[^}]*\\}\\s*from\\s*"\\.\\./sidebar-appearance"`,
+		);
+		assert.match(
+			source,
+			imported,
+			`\`${name}\` aliases \`${alias[1]}\`, which \`${file}\` no longer imports from sidebar-appearance`,
+		);
+		const shared = sourceOf(SIDEBAR_APPEARANCE);
+		const sharedAt = shared.indexOf(`export const ${alias[1]} =`);
+		assert.notEqual(
+			sharedAt,
+			-1,
+			`${SIDEBAR_APPEARANCE} no longer exports \`${alias[1]}\``,
+		);
+		return literalFrom(
+			shared.slice(sharedAt, shared.indexOf(";", sharedAt)),
+			alias[1],
+		);
+	}
+	return literalFrom(declaration, name);
+};
+
+const literalFrom = (declaration, name) => {
+	const match = declaration.match(/"([^"]*)"/);
 	assert.notEqual(
 		match,
 		null,
@@ -1011,7 +1049,10 @@ test("the file accounts for every hover ground the two panels declare", () => {
 				// `sectionLabel` on every route - and its toggle carried one.
 				// MINUS TWO (toolbar removal): the two rows of the band's create popover
 				// (`data-sidebar-create-agent`, `data-sidebar-create-team`) are gone with it.
-				"hover:bg-row-hover": 15,
+				// MINUS ONE (sidebar appearance): `rowStyle`'s own literal - the first of the
+				// list above - moved to `sidebar-appearance.ts` so the Settings preview draws
+				// the same string; that file's single literal is accounted for below.
+				"hover:bg-row-hover": 14,
 				// `rowCurrent` (1), the ground that beats the step above by merge order.
 				// PLUS ONE: the band's view-options button paints `row-selected` while the
 				// view differs from the default (`viewIsCustom`) - the mode's own
@@ -1066,7 +1107,15 @@ test("the file accounts for every hover ground the two panels declare", () => {
 				"hover:bg-row-hover": 1,
 			},
 		],
+		[
+			SIDEBAR_APPEARANCE,
+			{
+				// `SIDEBAR_ROW_STYLE`'s step: the `rowStyle` literal counted above before it moved.
+				"hover:bg-row-hover": 1,
+			},
+		],
 	]);
+	sourceOf(SIDEBAR_APPEARANCE);
 	for (const [file, expected] of declared) {
 		const found = {};
 		for (const match of code.get(file).matchAll(/hover:bg-[a-z-]+/g)) {

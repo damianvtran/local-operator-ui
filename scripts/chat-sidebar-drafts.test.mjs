@@ -124,7 +124,7 @@ test("the discard control is a SIBLING of the row's button, and the wrapper carr
 	const wrapper = section.slice(0, section.indexOf("data-draft-row={row.key}"));
 	assert.match(
 		wrapper,
-		/className=\{cn\(\s*rowBoxStyle,\s*"group",/,
+		/className=\{cn\(\s*rowBoxStyle,\s*(?:rowDensityClass,\s*)?"group",/,
 		"the row's box is the group carrier the reveal reads",
 	);
 });
