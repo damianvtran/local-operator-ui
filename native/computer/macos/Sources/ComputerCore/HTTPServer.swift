@@ -132,6 +132,9 @@ public protocol ComputerHostHandler: Sendable {
     func handleDirectEvents(context: AuthenticatedRequestContext, params: DirectEventsParams) async throws -> DirectEventsResult
     func handleDirectAck(context: AuthenticatedRequestContext, params: DirectAckParams) async throws -> DirectAckResult
     func handleCursorState(context: AuthenticatedRequestContext, params: CursorStateParams) async throws -> CursorStateResult
+    func handleRecordStart(context: AuthenticatedRequestContext, params: RecordStartParams) async throws -> RecordStartResult
+    func handleRecordStop(context: AuthenticatedRequestContext, params: RecordStopParams) async throws -> RecordStopResult
+    func handleRecordStatus(context: AuthenticatedRequestContext, params: RecordStatusParams) async throws -> RecordStatusResult
     func handleRestart(context: AuthenticatedRequestContext, params: RestartParams) async throws -> RestartResult
     /// Invoked after the HTTP `/restart` JSON response has been flushed to the socket.
     func didFlushRestartResponse(params: RestartParams)
@@ -142,6 +145,27 @@ public protocol ComputerHostHandler: Sendable {
 public extension ComputerHostHandler {
     func handleCursorState(context: AuthenticatedRequestContext, params: CursorStateParams) async throws -> CursorStateResult {
         CursorStateResult(ok: true, visible: params.mode != .hidden, mode: params.mode)
+    }
+    func handleRecordStart(context: AuthenticatedRequestContext, params: RecordStartParams) async throws -> RecordStartResult {
+        throw ComputerAPIError(
+            httpStatus: 501,
+            code: RecordingErrorCode.capabilityUnsupported,
+            message: "Native screen recording is not supported by this handler."
+        )
+    }
+    func handleRecordStop(context: AuthenticatedRequestContext, params: RecordStopParams) async throws -> RecordStopResult {
+        throw ComputerAPIError(
+            httpStatus: 501,
+            code: RecordingErrorCode.capabilityUnsupported,
+            message: "Native screen recording is not supported by this handler."
+        )
+    }
+    func handleRecordStatus(context: AuthenticatedRequestContext, params: RecordStatusParams) async throws -> RecordStatusResult {
+        throw ComputerAPIError(
+            httpStatus: 501,
+            code: RecordingErrorCode.capabilityUnsupported,
+            message: "Native screen recording is not supported by this handler."
+        )
     }
     func handleVoiceSample(context: AuthenticatedRequestContext, params: VoiceSampleParams) async throws -> VoiceSampleResult {
         throw ComputerAPIError(httpStatus: 501, code: "unsupported", message: "Voice sample capture is not supported by this handler.")
@@ -1062,6 +1086,33 @@ public final class ComputerHTTPServer: @unchecked Sendable {
                 // Authorized for any valid session key (both agent_tool and direct_ui).
                 let params = try decodeParams(CursorStateParams.self, from: headerEnvelope.params)
                 let res = try await handler.handleCursorState(context: context, params: params)
+                return DispatchOutcome(
+                    responseData: makeSuccessHTTPResponse(requestId: context.requestId, result: res, keepAlive: keepAlive),
+                    keepAlive: keepAlive,
+                    postFlush: nil
+                )
+
+            case "/record/start":
+                let params = try decodeParams(RecordStartParams.self, from: headerEnvelope.params)
+                let res = try await handler.handleRecordStart(context: context, params: params)
+                return DispatchOutcome(
+                    responseData: makeSuccessHTTPResponse(requestId: context.requestId, result: res, keepAlive: keepAlive),
+                    keepAlive: keepAlive,
+                    postFlush: nil
+                )
+
+            case "/record/stop":
+                let params = try decodeParams(RecordStopParams.self, from: headerEnvelope.params)
+                let res = try await handler.handleRecordStop(context: context, params: params)
+                return DispatchOutcome(
+                    responseData: makeSuccessHTTPResponse(requestId: context.requestId, result: res, keepAlive: keepAlive),
+                    keepAlive: keepAlive,
+                    postFlush: nil
+                )
+
+            case "/record/status":
+                let params = try decodeParams(RecordStatusParams.self, from: headerEnvelope.params)
+                let res = try await handler.handleRecordStatus(context: context, params: params)
                 return DispatchOutcome(
                     responseData: makeSuccessHTTPResponse(requestId: context.requestId, result: res, keepAlive: keepAlive),
                     keepAlive: keepAlive,

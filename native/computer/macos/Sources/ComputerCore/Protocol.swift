@@ -39,6 +39,7 @@ public enum ComputerProtocol {
         // only declares host routing to a companion that advertises this capability.
         "voice_host_routing",
         "cursor",
+        "screen_recording_video",
     ]
 }
 
