@@ -25,6 +25,8 @@
  * mounted page, which is the renderer's own view state; nothing is written to
  * disk and no message body is included in the unread read at all.
  */
+import type { DesktopCapabilities } from "@shared/api/local-operator/desktop-api";
+import { desktopKeys } from "@shared/api/local-operator/desktop-hooks";
 import {
 	TeamBridgeApi,
 	type TeamBridgeMentionRow,
@@ -834,6 +836,97 @@ export function useTeamBridgeDirectories(
 	}, [results, tenantIds]);
 }
 
+// Mirrors core `StatusDiscipline.cached_conversation_features()` allowlist:
+// `[featureKey, exactVersionOne]`.
+const HUB_CONVERSATION_CAPABILITY_KEYS = [
+	["team_bridge_thread_reads", false],
+	["team_bridge_message_lookup", false],
+	["team_bridge_endpoint_member_removal", true],
+	["team_bridge_leave_withdraws_agent", true],
+] as const;
+
+const syncedStatusCapabilities = new WeakMap<QueryClient, Set<string>>();
+
+/**
+ * True when a ready hub status advertises a core-allowlisted conversation
+ * feature that the cached `/v1/capabilities` snapshot does not yet reflect.
+ */
+export function hubFeaturesMissingFromCapabilities(
+	status: AgentMessagesStatus | undefined,
+	capabilities: DesktopCapabilities | undefined,
+): boolean {
+	if (!status || status.state !== "ready") return false;
+	const raw = (status.status as { features?: unknown } | null | undefined)
+		?.features;
+	if (!raw || typeof raw !== "object") return false;
+	const hubFeatures = raw as Record<string, unknown>;
+	const cached = capabilities?.features;
+	return HUB_CONVERSATION_CAPABILITY_KEYS.some(([key, exactOne]) => {
+		const advertised = hubFeatures[key];
+		if (
+			typeof advertised !== "number" ||
+			!Number.isInteger(advertised) ||
+			(exactOne ? advertised !== 1 : advertised < 1)
+		)
+			return false;
+		const current = cached?.[key];
+		return exactOne
+			? current !== 1
+			: typeof current !== "number" || current < 1;
+	});
+}
+
+/**
+ * Refresh `/v1/capabilities` once per `(accountId, statusUpdatedAt)` when a
+ * ready `team_bridge.status` answer advertises hub conversation features not
+ * yet present in the cold-start capabilities snapshot. Core serves
+ * `/v1/capabilities` from its in-memory `StatusDiscipline` cache with zero hub
+ * I/O, and the per-client guard prevents loops against an older core that does
+ * not merge those flags yet.
+ */
+export function syncHubConversationCapabilities(
+	client: QueryClient,
+	accountId: string | undefined,
+	status: AgentMessagesStatus | undefined,
+	statusUpdatedAt: number,
+	capabilities?: DesktopCapabilities,
+): void {
+	if (
+		!accountId ||
+		statusUpdatedAt <= 0 ||
+		!status ||
+		status.state !== "ready" ||
+		status.account_id !== accountId
+	)
+		return;
+	let currentCapabilities = capabilities;
+	if (!currentCapabilities) {
+		const capabilitiesState = client.getQueryState<DesktopCapabilities>(
+			desktopKeys.capabilities,
+		);
+		if (
+			capabilitiesState?.status !== "success" ||
+			capabilitiesState.fetchStatus === "fetching"
+		)
+			return;
+		currentCapabilities = capabilitiesState.data;
+	}
+	if (!hubFeaturesMissingFromCapabilities(status, currentCapabilities)) return;
+	let seen = syncedStatusCapabilities.get(client);
+	if (!seen) {
+		seen = new Set();
+		syncedStatusCapabilities.set(client, seen);
+	}
+	const token = `${accountId}:${statusUpdatedAt}`;
+	if (seen.has(token)) return;
+	if (seen.size >= 64) seen.clear();
+	seen.add(token);
+	void client.invalidateQueries({
+		queryKey: desktopKeys.capabilities,
+		exact: true,
+	});
+}
+
 /**
  * The bridge's platform state, for the page's plan/sign-in cue.
  *
@@ -850,7 +943,7 @@ export function useTeamBridgeStatus(
 ): UseQueryResult<AgentMessagesStatus> {
 	const client = useQueryClient();
 	const { accountId } = useTeamBridgeAccount();
-	return useQuery({
+	const status = useQuery({
 		queryKey: teamBridgeKeys.statusFor(accountId),
 		queryFn: () => ownedStatusRead(client, accountId),
 		enabled: enabled && Boolean(accountId),
@@ -870,6 +963,15 @@ export function useTeamBridgeStatus(
 		retry: (failures, error) =>
 			teamBridgeRateLimit(null, error) === null && failures < 1,
 	});
+	useEffect(() => {
+		syncHubConversationCapabilities(
+			client,
+			accountId,
+			status.data,
+			status.dataUpdatedAt,
+		);
+	}, [client, accountId, status.data, status.dataUpdatedAt]);
+	return status;
 }
 
 /**

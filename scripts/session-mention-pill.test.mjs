@@ -1157,7 +1157,8 @@ test("O(1) lookup resolves 3-segment deep-thread reply in 1 call, keeps duplicat
 		["resolved", "resolved", "resolved"],
 	);
 
-	// Mismatched root.id !== link.rootId on a 3-segment link fails closed and never leaks foreign body!
+	// Mismatched root.id !== link.rootId on a 3-segment link fails closed, never
+	// leaks foreign body, and keeps valid sibling pills' live alert status intact!
 	returnMismatchedRoot = true;
 	act(() => pills()[3].focus());
 	await act(async () => {
@@ -1167,10 +1168,749 @@ test("O(1) lookup resolves 3-segment deep-thread reply in 1 call, keeps duplicat
 	const errCard = document.querySelector("[data-lo-floating]");
 	assert.ok(errCard?.textContent.includes("Messages could not be loaded."));
 	assert.ok(!errCard?.textContent.includes("FOREIGN THREAD SECRET"));
+	assert.deepEqual(
+		pills()
+			.slice(0, 3)
+			.map((p) => p.dataset.alertStatus),
+		["resolved", "resolved", "resolved"],
+		"valid sibling pills keep live alert status while bad 3-segment reply is hovered",
+	);
 	act(() => pills()[3].blur());
 	await act(async () => {
 		await new Promise((resolve) => setTimeout(resolve, 200));
 	});
+	assert.deepEqual(
+		pills()
+			.slice(0, 3)
+			.map((p) => p.dataset.alertStatus),
+		["resolved", "resolved", "resolved"],
+		"valid sibling pills retain live alert status after blurring bad 3-segment reply",
+	);
+});
+
+test("Cold-start team_bridge.status refreshes capabilities once, promotes 2-segment reply pills from 404 to O(1) lookup, and never loops", async (t) => {
+	const {
+		QueryClient,
+		QueryClientProvider,
+		MemoryRouter,
+		useLocation,
+		radientUserKeys,
+	} = uiMod;
+	const account = "acct_cold";
+	const tenant = "org_cold";
+	const id = "bcv_1234abcd";
+	const alertRootId = "bcmsg_alert";
+	const alertReplyId = "bcmsg_540a";
+	const humanRootId = "bcmsg_humanroot";
+	const humanReplyId = "bcmsg_humanreply";
+	const auditDmId = "bcv_1f343049e46f4a548e394282628c5511";
+	const auditRootId = "bcmsg_3b0a206ea6f64282a271ae792c49b868";
+	const auditReplyId = "bcmsg_auditreply1";
+	const agentAccount = "acct_agent_aida";
+	const alertRoot = {
+		id: alertRootId,
+		conversation_id: id,
+		seq: 3,
+		body: "PRIVATE DIAGNOSTICS",
+		sender: {
+			account_id: "integration",
+			kind: "integration",
+			display_label: "Monitor",
+		},
+		origin: "integration",
+		created_at: "2026-12-16T20:32:00Z",
+		alert_meta: {
+			severity: "sev1",
+			status: "resolved",
+			title: "Elevated latency",
+		},
+	};
+	const alertReply = {
+		id: alertReplyId,
+		conversation_id: id,
+		seq: 549,
+		thread_root_id: alertRootId,
+		body: "Cold-start recovered reply body.",
+		sender: {
+			account_id: "acct_aida",
+			kind: "agent",
+			display_label: "Aida",
+		},
+		origin: "agent",
+		created_at: "2026-12-16T20:42:00Z",
+	};
+	const humanRoot = {
+		id: humanRootId,
+		conversation_id: id,
+		seq: 10,
+		body: "Thread root body",
+		sender: {
+			account_id: "acct_lead",
+			kind: "human",
+			display_label: "Damian",
+		},
+		origin: "human",
+		created_at: "2026-12-16T20:40:00Z",
+		reply_count: 2,
+	};
+	const humanReply = {
+		id: humanReplyId,
+		conversation_id: id,
+		seq: 11,
+		thread_root_id: humanRootId,
+		body: "Recovered human reply excerpt.",
+		sender: {
+			account_id: "acct_mira",
+			kind: "human",
+			display_label: "Mira",
+		},
+		origin: "human",
+		created_at: "2026-12-16T20:41:00Z",
+	};
+	const auditRoot = {
+		id: auditRootId,
+		conversation_id: auditDmId,
+		seq: 5,
+		sender: {
+			account_id: "acct_sana_agent",
+			kind: "agent",
+			display_label: "Aida (Sana)",
+		},
+		body: "Audit root body",
+		origin: "agent",
+		created_at: "2026-12-18T10:00:00Z",
+		reply_count: 1,
+		agent_delivery_status: "admitted",
+	};
+	const auditReply = {
+		id: auditReplyId,
+		conversation_id: auditDmId,
+		seq: 6,
+		thread_root_id: auditRootId,
+		sender: {
+			account_id: agentAccount,
+			kind: "agent",
+			display_label: "Aida",
+		},
+		body: "Recovered Owner Audit reply excerpt.",
+		origin: "agent",
+		created_at: "2026-12-18T10:01:00Z",
+	};
+	const origApi = window.api;
+	const originalObserver = globalThis.IntersectionObserver;
+	t.after(async () => {
+		await unmountAll();
+		window.api = origApi;
+		if (originalObserver) globalThis.IntersectionObserver = originalObserver;
+		else Reflect.deleteProperty(globalThis, "IntersectionObserver");
+	});
+
+	const mountColdStart = async ({
+		hubAdvertisesLookup,
+		corePropagatesLookup,
+		holdSecondCapabilities = null,
+		content,
+	}) => {
+		const client = new QueryClient({
+			defaultOptions: { queries: { gcTime: 0, retry: false } },
+		});
+		const calls = [];
+		const observers = new Set();
+		let statusWarmed = false;
+		let capabilitiesCalls = 0;
+		globalThis.IntersectionObserver = class {
+			constructor(callback) {
+				this.callback = callback;
+			}
+			observe() {
+				observers.add(this);
+			}
+			disconnect() {
+				observers.delete(this);
+			}
+		};
+		client.setQueryData(radientUserKeys.user(), { account: { id: account } });
+		window.api = {
+			desktop: {
+				request: async (req) => {
+					calls.push(req);
+					if (req.op === "capabilities") {
+						capabilitiesCalls += 1;
+						if (capabilitiesCalls === 2 && holdSecondCapabilities) {
+							await holdSecondCapabilities;
+						}
+						return {
+							status: 200,
+							body: {
+								result: {
+									desktop_available: true,
+									features: {
+										team_bridge_conversations: 1,
+										team_bridge_threads: 1,
+										team_bridge_conversation_owner_guard: 1,
+										team_bridge_owner_audit: 1,
+										radient: 1,
+										...(statusWarmed &&
+										hubAdvertisesLookup &&
+										corePropagatesLookup
+											? { team_bridge_message_lookup: 1 }
+											: {}),
+									},
+								},
+							},
+						};
+					}
+					if (req.op === "team_bridge.status") {
+						statusWarmed = true;
+						return {
+							status: 200,
+							body: {
+								result: {
+									capability: 1,
+									state: "ready",
+									account_id: account,
+									tenant_id: tenant,
+									surface_state: "C",
+									visibility: {
+										settings: true,
+										inbox: true,
+										account_door: true,
+										onboarding: false,
+									},
+									update_required: false,
+									local: {
+										enabled: true,
+										onboarding: "done",
+										session: "present",
+									},
+									status: {
+										tenants: [
+											{
+												tenant_id: tenant,
+												tenant_name: "Ops",
+												eligible: true,
+												endpoint: null,
+											},
+										],
+										features: hubAdvertisesLookup
+											? { team_bridge_message_lookup: 1 }
+											: {},
+									},
+									consent: null,
+									error: null,
+								},
+							},
+						};
+					}
+					if (req.op === "team_bridge.conversations.list") {
+						return {
+							status: 200,
+							body: {
+								result: {
+									conversations: [
+										{
+											id,
+											kind: "channel",
+											tenant_id: tenant,
+											status: "open",
+											member: true,
+											name: "Operations",
+											visibility: "private",
+											agent_capable: true,
+											created_by: account,
+											last_message_at: "2026-12-16T20:32:00Z",
+											latest_seq: 11,
+											last_read_seq: 11,
+											unread_count: 0,
+											muted: false,
+											members: [],
+										},
+									],
+									has_more: false,
+								},
+							},
+						};
+					}
+					if (req.op === "team_bridge.owner_audit.conversations") {
+						return {
+							status: 200,
+							body: {
+								result: {
+									conversations: [
+										{
+											id: auditDmId,
+											tenant_id: tenant,
+											kind: "dm",
+											name: null,
+											visibility: "private",
+											status: "active",
+											members: [
+												{
+													account_id: agentAccount,
+													kind: "agent",
+													display_label: "Aida",
+													role: "member",
+													state: "active",
+												},
+												{
+													account_id: "acct_sana_agent",
+													kind: "agent",
+													display_label: "Aida (Sana)",
+													role: "member",
+													state: "active",
+												},
+											],
+											member_count: 2,
+											agent: {
+												account_id: agentAccount,
+												display_label: "Aida",
+												state: "active",
+												joined_seq: 1,
+											},
+										},
+									],
+									has_more: false,
+								},
+							},
+						};
+					}
+					if (
+						req.op === "team_bridge.messages.replies" ||
+						req.op === "team_bridge.owner_audit.replies"
+					) {
+						// 2-segment reply IDs are not roots, so /replies fails with 404.
+						return {
+							status: 404,
+							body: {
+								detail: {
+									code: "message_not_found",
+									message: "Not a thread root",
+								},
+							},
+						};
+					}
+					if (req.op === "team_bridge.messages.get") {
+						if (req.message_id === alertReplyId) {
+							return {
+								status: 200,
+								body: {
+									result: structuredClone({
+										root: alertRoot,
+										message: alertReply,
+									}),
+								},
+							};
+						}
+						if (req.message_id === humanReplyId) {
+							return {
+								status: 200,
+								body: {
+									result: structuredClone({
+										root: humanRoot,
+										message: humanReply,
+									}),
+								},
+							};
+						}
+					}
+					if (
+						req.op === "team_bridge.owner_audit.message" &&
+						req.message_id === auditReplyId
+					) {
+						return {
+							status: 200,
+							body: {
+								result: structuredClone({
+									root: auditRoot,
+									message: auditReply,
+								}),
+							},
+						};
+					}
+					return { status: 404, body: { detail: "Not found" } };
+				},
+			},
+		};
+		let latestLocation = null;
+		function LocationTracker() {
+			latestLocation = useLocation();
+			return null;
+		}
+		const node = renderInto(
+			React.createElement(
+				QueryClientProvider,
+				{ client },
+				React.createElement(
+					MemoryRouter,
+					{ future: { v7_startTransition: true, v7_relativeSplatPath: true } },
+					React.createElement(LocationTracker),
+					React.createElement(MarkdownRenderer, {
+						content,
+						bridgeMentions: true,
+					}),
+				),
+			),
+		);
+		const settle = () =>
+			act(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 0));
+			});
+		await act(async () => {
+			for (const o of observers) o.callback([{ isIntersecting: true }]);
+		});
+		for (let i = 0; i < 6; i += 1) await settle();
+		return {
+			client,
+			calls,
+			pills: () => Array.from(node.querySelectorAll("[data-lo-bridge-pill]")),
+			settle,
+			location: () => latestLocation,
+			capabilitiesCount: () => capabilitiesCalls,
+		};
+	};
+
+	// 1. Real cold start: initial capabilities lacks team_bridge_message_lookup,
+	//    2-segment reply pills initially 404 on /replies, then status-triggered
+	//    capabilities refresh promotes them automatically to O(1) lookup!
+	const secondCapsGate = Promise.withResolvers();
+	t.after(() => secondCapsGate.resolve());
+	const cold = await mountColdStart({
+		hubAdvertisesLookup: true,
+		corePropagatesLookup: true,
+		holdSecondCapabilities: secondCapsGate.promise,
+		content: `[seq 549](bridge://${id}/${alertReplyId}) [human reply](bridge://${id}/${humanReplyId}) [audit reply](bridge://${auditDmId}/${auditReplyId})`,
+	});
+	// Before the invalidated capabilities refresh returns, cold /replies ran and
+	// 404'd on all three 2-segment reply links, leaving them without resolved
+	// root/status/Reply icon.
+	assert.equal(
+		cold.capabilitiesCount(),
+		2,
+		"ready status with unreflected hub features immediately triggers one capabilities refresh",
+	);
+	assert.ok(
+		cold.calls.some(
+			(c) =>
+				c.op === "team_bridge.messages.replies" &&
+				c.message_id === alertReplyId,
+		),
+		"cold-start member 2-segment reply hit /replies before capabilities promoted",
+	);
+	assert.ok(
+		cold.calls.some(
+			(c) =>
+				c.op === "team_bridge.owner_audit.replies" &&
+				c.message_id === auditReplyId,
+		),
+		"cold-start Owner Audit 2-segment reply hit owner_audit.replies before capabilities promoted",
+	);
+	assert.equal(cold.pills().length, 3);
+	assert.equal(cold.pills()[0].dataset.alertStatus, undefined);
+	assert.equal(cold.pills()[1].querySelector("svg.lucide-reply"), null);
+	assert.equal(cold.pills()[2].querySelector("svg.lucide-reply"), null);
+
+	// Releasing the capabilities refresh promotes messageLookupCapable false -> true
+	// and recovers all three 2-segment reply pills automatically!
+	await act(async () => secondCapsGate.resolve());
+	for (let i = 0; i < 6; i += 1) await cold.settle();
+
+	assert.equal(
+		cold.capabilitiesCount(),
+		2,
+		"capabilities settled after exactly one refresh with zero loops",
+	);
+	assert.equal(cold.pills()[0].dataset.alertStatus, "resolved");
+	assert.equal(
+		cold.pills()[0].getAttribute("href"),
+		`#/team-bridge?tenant=${tenant}&conversation=${id}&thread=${alertRootId}&message=${alertReplyId}`,
+	);
+	assert.ok(
+		cold.pills()[1].querySelector("svg.lucide-reply"),
+		"member 2-segment human reply recovers Reply icon after capabilities promotion",
+	);
+	assert.equal(
+		cold.pills()[1].getAttribute("href"),
+		`#/team-bridge?tenant=${tenant}&conversation=${id}&thread=${humanRootId}&message=${humanReplyId}`,
+	);
+	assert.ok(
+		cold.pills()[2].querySelector("svg.lucide-reply"),
+		"Owner Audit 2-segment reply recovers Reply icon after capabilities promotion",
+	);
+	assert.equal(
+		cold.pills()[2].getAttribute("href"),
+		`#${uiMod.teamBridgeAuditOpenPath({
+			tenantId: tenant,
+			conversationId: auditDmId,
+			threadId: auditRootId,
+			messageId: auditReplyId,
+		})}`,
+	);
+
+	// Hover preview works cleanly after recovery (zero error copy).
+	act(() => cold.pills()[0].focus());
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 300));
+	});
+	await cold.settle();
+	const recoveredCard = document.querySelector("[data-lo-floating]");
+	assert.ok(recoveredCard?.textContent.includes(alertReply.body));
+	assert.ok(recoveredCard?.textContent.includes("Aida"));
+	assert.ok(
+		!recoveredCard?.textContent.includes("Messages could not be loaded."),
+	);
+	act(() => cold.pills()[0].blur());
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 200));
+	});
+
+	// Click navigates to the resolved true root thread + reply message.
+	await act(async () => {
+		cold
+			.pills()[0]
+			.dispatchEvent(
+				new window.MouseEvent("click", { bubbles: true, cancelable: true }),
+			);
+	});
+	assert.equal(
+		`${cold.location().pathname}${cold.location().search}`,
+		`/team-bridge?tenant=${tenant}&conversation=${id}&thread=${alertRootId}&message=${alertReplyId}`,
+	);
+	await unmountAll();
+	cold.client.clear();
+
+	// 2. Older hub genuinely omitting team_bridge_message_lookup: zero extra capabilities refetches!
+	const oldHub = await mountColdStart({
+		hubAdvertisesLookup: false,
+		corePropagatesLookup: true,
+		content: `[seq 549](bridge://${id}/${alertReplyId})`,
+	});
+	for (let i = 0; i < 4; i += 1) await oldHub.settle();
+	assert.equal(
+		oldHub.capabilitiesCount(),
+		1,
+		"older hub lacking team_bridge_message_lookup triggers zero extra capabilities reads",
+	);
+	await unmountAll();
+	oldHub.client.clear();
+
+	// 3. Older core failing to propagate hub's team_bridge_message_lookup:
+	//    at most one guarded capabilities refresh per status read, never a loop!
+	const oldCore = await mountColdStart({
+		hubAdvertisesLookup: true,
+		corePropagatesLookup: false,
+		content: `[seq 549](bridge://${id}/${alertReplyId})`,
+	});
+	for (let i = 0; i < 6; i += 1) await oldCore.settle();
+	assert.equal(
+		oldCore.capabilitiesCount(),
+		2,
+		"older core triggers exactly one guarded capabilities refresh and never loops",
+	);
+	await unmountAll();
+	oldCore.client.clear();
+});
+
+test("3-segment reply 404 and root mismatch isolate error to hovered card while preserving sibling alert status, polling, and 403 revocation", async (t) => {
+	const id = "bcv_1234abcd";
+	const root = "bcmsg_alert";
+	const missingReplyId = "bcmsg_deleted404";
+	const mismatchReplyId = "bcmsg_wrongroot";
+	const { msg, wire, client, pills, settle } = await mountBridgeMentions(t, {
+		messageLookupCapability: 1,
+		content: `[Alert A](bridge://${id}/${root}) [missing](bridge://${id}/${root}/${missingReplyId}) [wrong root](bridge://${id}/${root}/${mismatchReplyId})`,
+		onRequest: (req, { msg: rootMsg, wire: liveWire }) => {
+			if (req.op !== "team_bridge.messages.get") return null;
+			if (liveWire.denied)
+				return { status: 403, body: { detail: "Not a member" } };
+			if (req.message_id === root) {
+				return {
+					status: 200,
+					body: {
+						result: structuredClone({ root: rootMsg, message: rootMsg }),
+					},
+				};
+			}
+			if (req.message_id === missingReplyId) {
+				return {
+					status: 404,
+					body: {
+						detail: { code: "message_not_found", message: "Reply deleted" },
+					},
+				};
+			}
+			if (req.message_id === mismatchReplyId) {
+				return {
+					status: 200,
+					body: {
+						result: structuredClone({
+							root: { ...rootMsg, id: "bcmsg_otherroot" },
+							message: {
+								id: mismatchReplyId,
+								conversation_id: id,
+								seq: 99,
+								thread_root_id: "bcmsg_otherroot",
+								body: "OTHER ROOT SECRET",
+								sender: {
+									account_id: "acct_mira",
+									kind: "human",
+									display_label: "Mira",
+								},
+								origin: "human",
+								created_at: "2026-12-16T21:00:00Z",
+							},
+						}),
+					},
+				};
+			}
+			return null;
+		},
+	});
+	assert.equal(pills()[0].dataset.alertStatus, "firing");
+
+	const mentionQuery = () =>
+		client
+			.getQueryCache()
+			.findAll({ queryKey: [...uiMod.teamBridgeKeys.all, "mention"] })[0];
+
+	// Hovering a 404 3-segment reply shows error ONLY in its hover card while
+	// sibling [Alert A] keeps live status and active polling before, during, and after blur.
+	for (const badIndex of [1, 2]) {
+		act(() => pills()[badIndex].focus());
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 300));
+		});
+		await settle();
+		const card = document.querySelector("[data-lo-floating]");
+		assert.ok(card?.textContent.includes("Messages could not be loaded."));
+		assert.ok(!card?.textContent.includes("OTHER ROOT SECRET"));
+		assert.equal(
+			pills()[0].dataset.alertStatus,
+			"firing",
+			`sibling alert pill keeps firing status during bad reply hover #${badIndex}`,
+		);
+		assert.equal(
+			mentionQuery()?.state.status,
+			"success",
+			"shared root query stays in success state so polling continues",
+		);
+		act(() => pills()[badIndex].blur());
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 200));
+		});
+		assert.equal(document.querySelector("[data-lo-floating]"), null);
+		assert.equal(
+			pills()[0].dataset.alertStatus,
+			"firing",
+			`sibling alert pill keeps firing status after blurring bad reply #${badIndex}`,
+		);
+	}
+
+	// Polling / refetch on the shared root query continues cleanly and picks up live updates.
+	assert.equal(mentionQuery()?.state.status, "success");
+	msg.alert_meta.status = "resolved";
+	await act(async () =>
+		client.invalidateQueries({
+			queryKey: [...uiMod.teamBridgeKeys.all, "mention"],
+		}),
+	);
+	await settle();
+	assert.equal(pills()[0].dataset.alertStatus, "resolved");
+
+	// 403 revocation on a 3-segment reply STILL throws on the shared root query
+	// and clears live alert status across all sibling pills.
+	wire.denied = true;
+	act(() => pills()[1].focus());
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 300));
+	});
+	await settle();
+	assert.equal(pills()[0].dataset.alertStatus, undefined);
+	act(() => pills()[1].blur());
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 200));
+	});
+	assert.equal(pills()[0].dataset.alertStatus, undefined);
+	await unmountAll();
+
+	// Cold hover on a 404 3-segment reply before initial root data arrives falls
+	// back to reading rootId so valid siblings still populate live status while
+	// the hovered 404 reply shows error copy.
+	const initialGate = Promise.withResolvers();
+	t.after(() => initialGate.resolve());
+	const coldHover = await mountBridgeMentions(t, {
+		messageLookupCapability: 1,
+		hold: initialGate.promise,
+		content: `[Alert A](bridge://${id}/${root}) [missing](bridge://${id}/${root}/${missingReplyId})`,
+		onRequest: (req, { msg: rootMsg }) => {
+			if (req.op !== "team_bridge.messages.get") return null;
+			if (req.message_id === root) {
+				return {
+					status: 200,
+					body: {
+						result: structuredClone({ root: rootMsg, message: rootMsg }),
+					},
+				};
+			}
+			if (req.message_id === missingReplyId) {
+				return {
+					status: 404,
+					body: {
+						detail: { code: "message_not_found", message: "Not found" },
+					},
+				};
+			}
+			return null;
+		},
+	});
+	coldHover.wire.hold = null;
+	act(() => coldHover.pills()[1].focus());
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 300));
+	});
+	await coldHover.settle();
+	await act(async () => initialGate.resolve());
+	await coldHover.settle();
+	assert.ok(
+		document
+			.querySelector("[data-lo-floating]")
+			?.textContent.includes("Messages could not be loaded."),
+	);
+	assert.equal(
+		coldHover.pills()[0].dataset.alertStatus,
+		"firing",
+		"cold-hover 404 reply falls back to rootId so sibling alert pill populates",
+	);
+	act(() => coldHover.pills()[1].blur());
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 200));
+	});
+	await unmountAll();
+
+	// Rapid hover + immediate blur while initial mount read is held in flight
+	// never strands the shared query idle in pending.
+	const rapidGate = Promise.withResolvers();
+	t.after(() => rapidGate.resolve());
+	const rapid = await mountBridgeMentions(t, {
+		messageLookupCapability: 1,
+		hold: rapidGate.promise,
+		content: `[Alert A](bridge://${id}/${root})`,
+	});
+	rapid.wire.hold = null;
+	act(() => rapid.pills()[0].focus());
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 260));
+	});
+	act(() => rapid.pills()[0].blur());
+	await act(async () => rapidGate.resolve());
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 250));
+	});
+	await rapid.settle();
+	assert.equal(
+		rapid.pills()[0].dataset.alertStatus,
+		"firing",
+		"rapid hover+blur during initial fetch resumes and populates root status",
+	);
 });
 
 test("Fallback thread reader handles member 422 legacy retry, bounded multi-page walk, and cursor cycles without team_bridge_message_lookup", async (t) => {
@@ -2172,6 +2912,74 @@ test("Owner Audit 2-segment reply link resolves via O(1) lookup, navigates to tr
 		);
 	});
 	assert.equal(`${location().pathname}${location().search}`, expectedPath);
+	await unmountAll();
+
+	// Owner Audit 3-segment 404 reply isolates error to the hovered card without
+	// clearing live alert status on a sibling Owner Audit root chip.
+	const auditIsolation = await mountOwnerAuditMentions(t, {
+		messageLookupCapability: 1,
+		content: `[Audit Alert](bridge://${dmId}/${dmMsgId}) [Missing Audit Reply](bridge://${dmId}/${dmMsgId}/bcmsg_missingaudit)`,
+		auditMessageById: (req, liveWire) => {
+			if (req.message_id === dmMsgId) {
+				return {
+					status: 200,
+					body: {
+						result: structuredClone({
+							root: {
+								...liveWire.root,
+								origin: "integration",
+								alert_meta: {
+									severity: "sev1",
+									status: "firing",
+									title: "Audit queue lag",
+								},
+							},
+							message: {
+								...liveWire.root,
+								origin: "integration",
+								alert_meta: {
+									severity: "sev1",
+									status: "firing",
+									title: "Audit queue lag",
+								},
+							},
+						}),
+					},
+				};
+			}
+			return {
+				status: 404,
+				body: {
+					detail: { code: "message_not_found", message: "Outside window" },
+				},
+			};
+		},
+	});
+	assert.equal(auditIsolation.pills()[0].dataset.alertStatus, "firing");
+	act(() => auditIsolation.pills()[1].focus());
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 300));
+	});
+	await auditIsolation.settle();
+	assert.ok(
+		document
+			.querySelector("[data-lo-floating]")
+			?.textContent.includes("Messages could not be loaded."),
+	);
+	assert.equal(
+		auditIsolation.pills()[0].dataset.alertStatus,
+		"firing",
+		"Owner Audit sibling root chip keeps live alert status while bad 3-segment reply is hovered",
+	);
+	act(() => auditIsolation.pills()[1].blur());
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 200));
+	});
+	assert.equal(
+		auditIsolation.pills()[0].dataset.alertStatus,
+		"firing",
+		"Owner Audit sibling root chip keeps live alert status after blur",
+	);
 });
 
 test("NotificationDetail renders interactive bridge:// chips only for positive local-session provenance", async (t) => {

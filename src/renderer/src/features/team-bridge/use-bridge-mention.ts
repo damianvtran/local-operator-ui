@@ -1,3 +1,4 @@
+import { DesktopControlError } from "@shared/api/local-operator/desktop-api";
 import {
 	desktopFeatureEnabled,
 	desktopFeatureState,
@@ -36,7 +37,12 @@ import {
 	hubTenantList,
 	teamBridgeEligibility,
 } from "./team-bridge-model";
-import { bridgeStatusAuthority, readForBridgeOwner } from "./team-bridge-owner";
+import {
+	assertBridgeReadOwner,
+	bridgeStatusAuthority,
+	captureBridgeStatusAuthority,
+	readForBridgeOwner,
+} from "./team-bridge-owner";
 import {
 	ownerAuditMessageAdmittedForPreview,
 	ownerAuditTitle,
@@ -45,6 +51,7 @@ import {
 import { teamBridgeThreadsAvailable } from "./team-bridge-thread-gate";
 import { loadThreadPage } from "./team-bridge-thread-read";
 import {
+	syncHubConversationCapabilities,
 	teamBridgeKeys,
 	useBridgeConversationLookup,
 	useTeamBridgeConversations,
@@ -107,6 +114,9 @@ function canPreview(message: TeamBridgeMessage) {
 
 type RootSummary = ReturnType<typeof bridgeRootSummary>;
 type Preview = Pick<RootSummary, "sender" | "excerpt">;
+type CardResult =
+	| { preview: Preview; error?: false }
+	| { error: true; preview?: undefined };
 type MentionSummaryData = Omit<RootSummary, keyof Preview> & {
 	resolvedRootId: string;
 	/** True only when the mention's own `rootId` segment resolved to a reply
@@ -116,14 +126,15 @@ type MentionSummaryData = Omit<RootSummary, keyof Preview> & {
 	isReply: boolean;
 };
 
-// Any duplicate's observer can win the next poll. Route only the excerpt to
-// the open card, by the actual Query instance (client + owner epoch + root).
-// Neither a second status nor a message body lives in the shared cache.
+// Any duplicate's observer can win the next poll. Route only the excerpt (or
+// a reply-scoped lookup error) to the open card, by the actual Query instance
+// (client + owner epoch + root). Neither a second status nor a message body
+// lives in the shared cache.
 const previews = new WeakMap<
 	object,
 	{
 		replyId?: string;
-		publish: (preview: Preview) => void;
+		publish: (result: CardResult) => void;
 	}
 >();
 
@@ -170,6 +181,15 @@ function assertOwnerAuditThreadPage(
 	return page;
 }
 
+class MessageLookupMismatchError extends Error {}
+
+function isReplyScopedLookupFailure(error: unknown): boolean {
+	return (
+		error instanceof MessageLookupMismatchError ||
+		(error instanceof DesktopControlError && error.status === 404)
+	);
+}
+
 /** Validate a single-message `{ root, message }` lookup before admitting it
  * into a mention chip: rejects cross-conversation rows, reply-shaped roots,
  * root/message mismatches, and 3-segment links whose reply belongs to another
@@ -203,7 +223,7 @@ function assertMessageLookup<
 			(root.id !== target.expectedRootId ||
 				message.thread_root_id !== target.expectedRootId))
 	) {
-		throw new Error("Message lookup identity mismatch");
+		throw new MessageLookupMismatchError("Message lookup identity mismatch");
 	}
 	return lookup;
 }
@@ -478,6 +498,27 @@ export function useBridgeMention(mention: BridgeMention, open: boolean) {
 		capable &&
 		(capabilities.data?.features?.team_bridge_message_lookup ?? 0) >= 1;
 	const status = useTeamBridgeStatus(capable);
+	// Cover the reversed cold-start race where another surface resolved status
+	// while an earlier cold `/v1/capabilities` read was still in flight.
+	useEffect(() => {
+		if (!capabilities.isSuccess || capabilities.fetchStatus === "fetching")
+			return;
+		syncHubConversationCapabilities(
+			client,
+			accountId,
+			status.data,
+			status.dataUpdatedAt,
+			capabilities.data,
+		);
+	}, [
+		client,
+		accountId,
+		status.data,
+		status.dataUpdatedAt,
+		capabilities.isSuccess,
+		capabilities.fetchStatus,
+		capabilities.data,
+	]);
 	const ready =
 		capable &&
 		!!accountId &&
@@ -558,6 +599,10 @@ export function useBridgeMention(mention: BridgeMention, open: boolean) {
 			"success" &&
 		client.getQueryData(teamBridgeKeys.statusFor(accountId)) === status.data;
 	const current = () => (isAudit ? auditLookup.current() : memberCurrent());
+	// Include lookup mode in the query key so cold-start promotion of
+	// `team_bridge_message_lookup` (`false -> true`) switches immediately from a
+	// failed `/replies` entry to O(1) lookup and recovers 2-segment reply pills.
+	const lookupMode = messageLookupCapable ? "lookup" : "replies";
 	const scope = useMemo(
 		() =>
 			isAudit
@@ -571,6 +616,7 @@ export function useBridgeMention(mention: BridgeMention, open: boolean) {
 						tenantId,
 						conversationId,
 						rootId,
+						lookupMode,
 					] as const)
 				: ([
 						...teamBridgeKeys.all,
@@ -579,18 +625,29 @@ export function useBridgeMention(mention: BridgeMention, open: boolean) {
 						tenantId,
 						conversationId,
 						rootId,
+						lookupMode,
 					] as const),
-		[isAudit, accountId, token, bridgeToken, tenantId, conversationId, rootId],
+		[
+			isAudit,
+			accountId,
+			token,
+			bridgeToken,
+			tenantId,
+			conversationId,
+			rootId,
+			lookupMode,
+		],
 	);
-	const [detail, setDetail] = useState<{
-		scope: typeof scope;
-		replyId?: string;
-		preview: Preview;
-	}>();
-	const preview =
+	const [detail, setDetail] = useState<
+		({ scope: typeof scope; replyId?: string } & CardResult) | undefined
+	>();
+	const activeDetail =
 		open && detail?.scope === scope && detail.replyId === replyId
-			? detail.preview
+			? detail
 			: undefined;
+	const preview =
+		activeDetail && !activeDetail.error ? activeDetail.preview : undefined;
+	const previewError = Boolean(activeDetail?.error);
 	const auditAgentAccountId = auditRow?.agent.account_id;
 	const summary = useQuery<MentionSummaryData>({
 		queryKey: scope,
@@ -618,40 +675,92 @@ export function useBridgeMention(mention: BridgeMention, open: boolean) {
 								: {}),
 						}
 					: undefined;
+			const readMessageLookup = async <
+				M extends {
+					id: string;
+					conversation_id: string;
+					thread_root_id?: string | null;
+				},
+			>(
+				fetchMessage: (targetId: string) => Promise<{ root: M; message: M }>,
+				toBridgeRoot: (raw: M) => TeamBridgeMessage,
+				toBridgeSelected: (raw: M | undefined) => TeamBridgeMessage | undefined,
+			): Promise<MentionSummaryData> => {
+				const targetId = card?.replyId ?? rootId;
+				const authorityHolds = captureBridgeStatusAuthority(client, accountId);
+				try {
+					const result = await readForBridgeOwner(client, accountId, async () =>
+						assertMessageLookup(await fetchMessage(targetId), {
+							conversationId,
+							targetId,
+							expectedRootId: card?.replyId ? rootId : undefined,
+						}),
+					);
+					// A canceled IPC response can still arrive. Only the same open card
+					// may take an excerpt, and only after the post-read owner fence.
+					signal.throwIfAborted();
+					if (isAudit && !current()) throw new Error("Inactive Bridge mention");
+					const { sender, excerpt, ...root } = bridgeRootSummary(
+						toBridgeRoot(result.root),
+						toBridgeSelected(card ? result.message : undefined),
+					);
+					if (card && previews.get(query) === card)
+						card.publish({ preview: { sender, excerpt } });
+					return {
+						...root,
+						resolvedRootId: result.root.id,
+						isReply: result.root.id !== rootId,
+					};
+				} catch (error) {
+					// Keep 401/403/5xx/authority failures throwing on the shared root
+					// query so revocations propagate across duplicates. Isolate only
+					// 3-segment reply-specific 404s and root mismatches to the hovered
+					// card so sibling root pills keep live alert status and polling.
+					if (!card?.replyId || !isReplyScopedLookupFailure(error)) throw error;
+					signal.throwIfAborted();
+					assertBridgeReadOwner(client, accountId);
+					if (!authorityHolds() || (isAudit && !current()))
+						throw new Error("Team Bridge read authority changed");
+					if (query.state.data !== undefined) {
+						if (previews.get(query) === card) card.publish({ error: true });
+						return query.state.data as MentionSummaryData;
+					}
+					const rootResult = await readForBridgeOwner(
+						client,
+						accountId,
+						async () =>
+							assertMessageLookup(await fetchMessage(rootId), {
+								conversationId,
+								targetId: rootId,
+							}),
+					);
+					signal.throwIfAborted();
+					if (isAudit && !current()) throw new Error("Inactive Bridge mention");
+					if (previews.get(query) === card) card.publish({ error: true });
+					const {
+						sender: _sender,
+						excerpt: _excerpt,
+						...root
+					} = bridgeRootSummary(toBridgeRoot(rootResult.root), undefined);
+					return {
+						...root,
+						resolvedRootId: rootResult.root.id,
+						isReply: rootResult.root.id !== rootId,
+					};
+				}
+			};
 			if (isAudit) {
 				if (messageLookupCapable) {
-					const targetId = card?.replyId ?? rootId;
-					const lookup = await readForBridgeOwner(client, accountId, async () =>
-						assertMessageLookup(
-							await TeamBridgeOwnerAuditApi.message(
+					return readMessageLookup(
+						(targetId) =>
+							TeamBridgeOwnerAuditApi.message(
 								{ accountId, tenantId },
 								conversationId,
 								targetId,
 							),
-							{
-								conversationId,
-								targetId,
-								expectedRootId: card?.replyId ? rootId : undefined,
-							},
-						),
+						ownerAuditToBridgeMessage,
+						buildAuditSelected,
 					);
-					signal.throwIfAborted();
-					if (!current()) throw new Error("Inactive Bridge mention");
-					const rootMsg = ownerAuditToBridgeMessage(lookup.root);
-					const selectedMsg = buildAuditSelected(
-						card ? lookup.message : undefined,
-					);
-					const { sender, excerpt, ...root } = bridgeRootSummary(
-						rootMsg,
-						selectedMsg,
-					);
-					if (card && previews.get(query) === card)
-						card.publish({ sender, excerpt });
-					return {
-						...root,
-						resolvedRootId: lookup.root.id,
-						isReply: lookup.root.id !== rootId,
-					};
 				}
 				const auditTarget = { conversationId, rootId };
 				const { root: rawRoot, selected: rawSelected } =
@@ -682,7 +791,7 @@ export function useBridgeMention(mention: BridgeMention, open: boolean) {
 					selectedMsg,
 				);
 				if (card && previews.get(query) === card)
-					card.publish({ sender, excerpt });
+					card.publish({ preview: { sender, excerpt } });
 				return {
 					...root,
 					resolvedRootId: rawRoot.id,
@@ -690,35 +799,15 @@ export function useBridgeMention(mention: BridgeMention, open: boolean) {
 				};
 			}
 			if (messageLookupCapable) {
-				const targetId = card?.replyId ?? rootId;
-				const lookup = await readForBridgeOwner(client, accountId, async () =>
-					assertMessageLookup(
-						await TeamBridgeApi.getMessage(conversationId, targetId, {
+				return readMessageLookup(
+					(targetId) =>
+						TeamBridgeApi.getMessage(conversationId, targetId, {
 							tenantId,
 							accountId,
 						}),
-						{
-							conversationId,
-							targetId,
-							expectedRootId: card?.replyId ? rootId : undefined,
-						},
-					),
+					(raw) => raw,
+					(raw) => raw,
 				);
-				// A canceled IPC response can still arrive. Only the same open card
-				// may take an excerpt, and only after the post-read owner fence.
-				signal.throwIfAborted();
-				const selected = card ? lookup.message : undefined;
-				const { sender, excerpt, ...root } = bridgeRootSummary(
-					lookup.root,
-					selected,
-				);
-				if (card && previews.get(query) === card)
-					card.publish({ sender, excerpt });
-				return {
-					...root,
-					resolvedRootId: lookup.root.id,
-					isReply: lookup.root.id !== rootId,
-				};
 			}
 			const { root: pageRoot, selected: foundSelected } =
 				await readThreadPageForMention(
@@ -742,7 +831,7 @@ export function useBridgeMention(mention: BridgeMention, open: boolean) {
 				selected,
 			);
 			if (card && previews.get(query) === card)
-				card.publish({ sender, excerpt });
+				card.publish({ preview: { sender, excerpt } });
 			return {
 				...root,
 				resolvedRootId: pageRoot.id,
@@ -758,18 +847,37 @@ export function useBridgeMention(mention: BridgeMention, open: boolean) {
 		let cancelled = false;
 		const card = {
 			replyId,
-			publish: (preview: Preview) => {
-				if (!cancelled) setDetail({ scope, replyId, preview });
+			publish: (result: CardResult) => {
+				if (!cancelled) setDetail({ scope, replyId, ...result });
 			},
 		};
 		previews.set(query, card);
-		// Supersede even an unfinished initial read: a refetch alone can join
-		// that promise, which knows nothing about the newly requested reply.
-		// Wait for cancellation to settle before refetching so an in-flight
-		// promise is never rejoined, and skip refetch if the card already closed.
-		void client.cancelQueries({ queryKey: scope, exact: true }).then(() => {
-			if (!cancelled && previews.get(query) === card) void refetch();
-		});
+		if (query.state.fetchStatus === "fetching") {
+			// Supersede even an unfinished initial read: a refetch alone can join
+			// that promise, which knows nothing about the newly requested reply.
+			// Wait for cancellation to settle before refetching so an in-flight
+			// promise is never rejoined. If the card already closed before any
+			// initial data arrived, resume the root read cleanly so the query is
+			// never stranded idle in `pending`.
+			void client.cancelQueries({ queryKey: scope, exact: true }).then(() => {
+				if (!cancelled && previews.get(query) === card) {
+					void refetch();
+					return;
+				}
+				if (
+					cancelled &&
+					!previews.has(query) &&
+					query.state.data === undefined &&
+					query.state.status === "pending" &&
+					query.state.fetchStatus === "idle" &&
+					query.getObserversCount() > 0
+				) {
+					void refetch();
+				}
+			});
+		} else {
+			void refetch();
+		}
 		return () => {
 			cancelled = true;
 			if (previews.get(query) === card) previews.delete(query);
@@ -824,8 +932,8 @@ export function useBridgeMention(mention: BridgeMention, open: boolean) {
 			!!rootId &&
 			(summary.isPending ||
 				summary.isPaused ||
-				(open && !preview && !summary.isError)),
-		error: !!rootId && summary.isError,
+				(open && !preview && !previewError && !summary.isError)),
+		error: !!rootId && (summary.isError || previewError),
 		summary:
 			rootId && summary.isSuccess && !summary.isPaused
 				? { ...summary.data, ...preview }
