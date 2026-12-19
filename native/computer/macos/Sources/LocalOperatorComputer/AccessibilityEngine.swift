@@ -1177,8 +1177,60 @@ public final class AccessibilityEngine: @unchecked Sendable {
         return CursorAnchor.resolve(
             pid: pid, frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
             windowID: target.windowId, windowBounds: windowBounds, point: point, windows: windows, scope: scope,
+            displayBounds: Self.activeDisplayBounds(), hotspotHitPID: Self.systemWideHitTestPID,
             onDisplay: Self.onDisplay
         )
+    }
+
+    /// Queries macOS's system-wide Accessibility hit-test at global top-left Quartz `point`
+    /// and returns the PID of the interactive element that would actually receive a click
+    /// there, or `nil` on any failure / untrusted state (strict fail-closed).
+    ///
+    /// Used exclusively to verify that a macOS 27+ full-display `Dock` / `Notification Centre`
+    /// shell canvas is transparent pass-through at the hotspot rather than hosting a painted
+    /// Notification Centre banner, visible Dock icon strip, or Mission Control overlay.
+    /// Never invoke this inside the 60 Hz `AgentCursorOverlay` visual paint tick.
+    private static func systemWideHitTestPID(at point: CGPoint) -> pid_t? {
+        guard AXIsProcessTrusted(), point.x.isFinite, point.y.isFinite else {
+            return nil
+        }
+        let systemWide = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(systemWide, 0.25)
+        var hitRef: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(systemWide, Float(point.x), Float(point.y), &hitRef) == .success,
+              let hitEl = hitRef
+        else {
+            return nil
+        }
+        var hitPid: pid_t = 0
+        guard AXUIElementGetPid(hitEl, &hitPid) == .success, hitPid > 0 else {
+            return nil
+        }
+        return hitPid
+    }
+
+    /// Thread-safe pure CoreGraphics enumeration of active display bounds in top-left Quartz
+    /// global coordinates (`CGDisplayBounds`). Returns `[]` on error so callers fail closed
+    /// on full-display shell canvas checks.
+    static func activeDisplayBounds() -> [CGRect] {
+        var displayCount: UInt32 = 0
+        guard CGGetActiveDisplayList(0, nil, &displayCount) == .success, displayCount > 0 else {
+            return []
+        }
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(displayCount))
+        guard CGGetActiveDisplayList(displayCount, &ids, &displayCount) == .success else {
+            return []
+        }
+        let resolvedCount = min(Int(displayCount), ids.count)
+        var result: [CGRect] = []
+        result.reserveCapacity(resolvedCount)
+        for i in 0..<resolvedCount {
+            let rect = CGDisplayBounds(ids[i])
+            if CursorCaretGeometry.isValidElementRect(rect) {
+                result.append(rect)
+            }
+        }
+        return result
     }
 
     private static func onDisplay(_ point: CGPoint) -> Bool {
@@ -1194,7 +1246,21 @@ public final class AccessibilityEngine: @unchecked Sendable {
             : [.optionOnScreenAboveWindow, .optionIncludingWindow, .excludeDesktopElements]
         guard let list = CGWindowListCopyWindowInfo(options, id ?? kCGNullWindowID) as? [NSDictionary] else { return nil }
         let ownPID = getpid()
+        // Pre-populate per-call PID → bundle ID cache from NSWorkspace (with `""` as negative-cache
+        // sentinel) so resolving `ownerBundleId` does zero per-window Mach IPC on repeated PIDs.
+        var bundleIDByPID: [pid_t: String] = [:]
+        let runningApps = NSWorkspace.shared.runningApplications
+        bundleIDByPID.reserveCapacity(runningApps.count)
+        for app in runningApps {
+            let appPID = app.processIdentifier
+            if let bid = app.bundleIdentifier, !bid.isEmpty {
+                bundleIDByPID[appPID] = bid
+            } else if bundleIDByPID[appPID] == nil {
+                bundleIDByPID[appPID] = ""
+            }
+        }
         var windows: [CursorWindow] = []
+        windows.reserveCapacity(list.count)
         for row in list {
             guard let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
                   let number = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
@@ -1213,6 +1279,14 @@ public final class AccessibilityEngine: @unchecked Sendable {
             if rect.isEmpty { continue }
             let ownerName = row[kCGWindowOwnerName as String] as? String
             let title = row[kCGWindowName as String] as? String
+            let cachedBundleID: String
+            if let existing = bundleIDByPID[pid] {
+                cachedBundleID = existing
+            } else {
+                let resolved = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? ""
+                bundleIDByPID[pid] = resolved
+                cachedBundleID = resolved
+            }
             windows.append(CursorWindow(
                 pid: pid,
                 id: String(number),
@@ -1221,18 +1295,33 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 isAXWindow: nil,
                 title: title,
                 alpha: alpha.doubleValue,
-                ownerName: ownerName
+                ownerName: ownerName,
+                ownerBundleId: cachedBundleID.isEmpty ? nil : cachedBundleID
             ))
         }
         return windows
     }
 
-    static func isCursorAnchorVisible(_ anchor: CursorAnchor) -> Bool {
+    /// Purely visual 60 Hz overlay mount visibility check (zero input clicks pass through
+    /// this path; physical click dispatch enforces `systemWideHitTestPID(at:) == target.pid`).
+    ///
+    /// Never queries AX on a frame tick. Full-display macOS 27+ `Dock` / `Notification Centre`
+    /// canvases are treated as transparent ONLY when `anchor.point` lies inside an active
+    /// display's `visibleDisplayBounds` (`NSScreen.visibleFrame` in top-left Quartz coords),
+    /// keeping the Dock strip and menu-bar bands fail-closed. Fails closed when
+    /// `visibleDisplayBounds` is empty.
+    static func isCursorAnchorVisible(_ anchor: CursorAnchor, visibleDisplayBounds: [CGRect] = []) -> Bool {
         let window = anchor.window
         guard let id = CGWindowID(window.id), let windows = cursorWindows(aboveAndIncluding: id) else { return false }
+        let visualPassThrough: ((CGPoint) -> pid_t?)? = visibleDisplayBounds.isEmpty
+            ? nil
+            : { point in
+                visibleDisplayBounds.contains { $0.contains(point) } ? window.pid : nil
+            }
         return CursorAnchor.resolve(pid: window.pid, frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
                                     windowID: window.id, windowBounds: window.bounds, point: anchor.point,
-                                    windows: windows, scope: .desktop, onDisplay: onDisplay) == anchor
+                                    windows: windows, scope: .desktop, displayBounds: activeDisplayBounds(),
+                                    hotspotHitPID: visualPassThrough, onDisplay: onDisplay) == anchor
     }
 
     func appScopedIntent(target: Target, label: String) -> String {
@@ -1775,6 +1864,8 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 point: point,
                 windows: annotatedStack,
                 scope: .desktop,
+                displayBounds: Self.activeDisplayBounds(),
+                hotspotHitPID: Self.systemWideHitTestPID,
                 onDisplay: Self.onDisplay
             ) {
             case let .anchored(anchor):
@@ -2119,7 +2210,8 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 isAXWindow: matched,
                 title: w.title,
                 alpha: w.alpha,
-                ownerName: w.ownerName
+                ownerName: w.ownerName,
+                ownerBundleId: w.ownerBundleId
             )
         }
     }

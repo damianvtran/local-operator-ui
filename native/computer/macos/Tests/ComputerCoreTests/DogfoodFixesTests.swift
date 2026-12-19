@@ -406,6 +406,647 @@ struct DogfoodFixesTests {
         }
     }
 
+    // MARK: - macOS 27.2 Full-Display Shell Canvas & Hardware Cursor Occlusion
+
+    @Test("macOS 27 hardware Cursor sprite and AX-verified full-display shell canvases pass through while banners, Dock, Mission Control, spoofs, and real overlays fail closed")
+    func macOS27ShellCanvasesVsRealOccluders() throws {
+        let primaryDisplay = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+        let visibleFrame = CGRect(x: 0, y: 33, width: 1728, height: 1004) // 33pt menubar top, 80pt Dock bottom
+        let targetBounds = CGRect(x: 120, y: 90, width: 1440, height: 900)
+        // Intentionally inside the 28×40 hardware cursor sprite at (420, 566, 28, 40).
+        let clickPoint = CGPoint(x: 430, y: 580)
+        let targetHitProbe: (CGPoint) -> pid_t? = { _ in 4200 }
+
+        let targetWin = CursorWindow(
+            pid: 4200,
+            id: "100",
+            bounds: targetBounds,
+            layer: 0,
+            isAXWindow: true,
+            title: "Local Operator",
+            alpha: 1.0,
+            ownerName: "Local Operator",
+            ownerBundleId: "com.local-operator.desktop"
+        )
+        let cursorSprite = CursorWindow(
+            pid: 424,
+            id: "6",
+            bounds: CGRect(x: 420, y: 566, width: 28, height: 40),
+            layer: 2_147_483_630,
+            isAXWindow: nil,
+            title: "Cursor",
+            alpha: 1.0,
+            ownerName: "Window Server",
+            ownerBundleId: nil
+        )
+        let cursorSpriteEmptyBundle = CursorWindow(
+            pid: 424,
+            id: "6",
+            bounds: CGRect(x: 420, y: 566, width: 28, height: 40),
+            layer: 2_147_483_630,
+            isAXWindow: nil,
+            title: "Cursor",
+            alpha: 1.0,
+            ownerName: "Window Server",
+            ownerBundleId: ""
+        )
+        let cursorSpriteAppleBundle = CursorWindow(
+            pid: 424,
+            id: "6",
+            bounds: CGRect(x: 420, y: 566, width: 28, height: 40),
+            layer: 2_147_483_630,
+            isAXWindow: nil,
+            title: "Cursor",
+            alpha: 1.0,
+            ownerName: "Window Server",
+            ownerBundleId: "com.apple.WindowServer"
+        )
+        let notificationCentreCanvas = CursorWindow(
+            pid: 1185,
+            id: "62",
+            bounds: primaryDisplay,
+            layer: 23,
+            isAXWindow: nil,
+            title: "Notification Center",
+            alpha: 1.0,
+            ownerName: "Notification Centre",
+            ownerBundleId: "com.apple.notificationcenterui"
+        )
+        let dockCanvas = CursorWindow(
+            pid: 955,
+            id: "27",
+            bounds: primaryDisplay,
+            layer: 20,
+            isAXWindow: nil,
+            title: "Dock",
+            alpha: 1.0,
+            ownerName: "Dock",
+            ownerBundleId: "com.apple.dock"
+        )
+
+        // 1. Distinct predicates: hardware Cursor sprite vs full-display shell canvases.
+        #expect(cursorSprite.isHardwareCursorSprite == true)
+        #expect(cursorSpriteEmptyBundle.isHardwareCursorSprite == true)
+        #expect(cursorSpriteAppleBundle.isHardwareCursorSprite == true)
+        #expect(cursorSprite.isFullDisplayShellCanvas(displayBounds: [primaryDisplay]) == false)
+
+        #expect(notificationCentreCanvas.isHardwareCursorSprite == false)
+        #expect(dockCanvas.isHardwareCursorSprite == false)
+        #expect(notificationCentreCanvas.isFullDisplayShellCanvas(displayBounds: [primaryDisplay]) == true)
+        #expect(dockCanvas.isFullDisplayShellCanvas(displayBounds: [primaryDisplay]) == true)
+
+        // Localized ownerName STILL works via exact Apple bundle ID.
+        let ncLocalizedFR = CursorWindow(
+            pid: 1185, id: "65", bounds: primaryDisplay, layer: 23,
+            title: "Centre de notifications", alpha: 1.0, ownerName: "Centre de notifications",
+            ownerBundleId: "com.apple.notificationcenterui"
+        )
+        #expect(ncLocalizedFR.isFullDisplayShellCanvas(displayBounds: [primaryDisplay]) == true)
+
+        // Hardware cursor sprite alone NEVER occludes, even without `hotspotHitPID` or `displayBounds`.
+        let expectedAnchor = CursorAnchor(point: clickPoint, window: targetWin)
+        let cursorOnlyDiag = CursorAnchor.diagnose(
+            pid: 4200,
+            frontmostPID: 4200,
+            windowID: "100",
+            windowBounds: targetBounds,
+            point: clickPoint,
+            windows: [cursorSprite, targetWin],
+            scope: .desktop,
+            displayBounds: [],
+            hotspotHitPID: nil,
+            onDisplay: { _ in true }
+        )
+        #expect(cursorOnlyDiag == .anchored(expectedAnchor))
+
+        // 2. Live macOS 27.2 stack passes through ONLY when `hotspotHitPID(hotspot) == target.pid`,
+        //    and caches the probe across multiple shell canvases (1 Mach IPC round-trip, not 2).
+        let liveStack = [cursorSprite, notificationCentreCanvas, dockCanvas, targetWin]
+        var probeCallCount = 0
+        var probedPoint: CGPoint?
+        let diagRes = CursorAnchor.diagnose(
+            pid: 4200,
+            frontmostPID: 4200,
+            windowID: "100",
+            windowBounds: targetBounds,
+            point: clickPoint,
+            windows: liveStack,
+            scope: .desktop,
+            displayBounds: [primaryDisplay],
+            hotspotHitPID: { pt in
+                probeCallCount += 1
+                probedPoint = pt
+                return 4200
+            },
+            onDisplay: { _ in true }
+        )
+        #expect(diagRes == .anchored(expectedAnchor))
+        #expect(probeCallCount == 1)
+        #expect(probedPoint == clickPoint)
+
+        let resolved = CursorAnchor.resolve(
+            pid: 4200,
+            frontmostPID: 4200,
+            windowID: "100",
+            windowBounds: targetBounds,
+            point: clickPoint,
+            windows: liveStack,
+            scope: .desktop,
+            displayBounds: [primaryDisplay],
+            hotspotHitPID: targetHitProbe,
+            onDisplay: { _ in true }
+        )
+        #expect(resolved == expectedAnchor)
+
+        // Frame-tick equality invariant remains unaffected by `ownerBundleId`.
+        let frameTickTarget = CursorWindow(pid: 4200, id: "100", bounds: targetBounds, layer: 0)
+        #expect(targetWin == frameTickTarget)
+
+        // 3. CRITICAL: macOS 27.2 paints Notification Centre banners, the Dock icon strip, and
+        //    Mission Control directly INSIDE those full-display canvases. Whenever `hotspotHitPID`
+        //    is omitted (`nil`), fails (`nil`), or returns ANY PID != `target.pid`, MUST FAIL CLOSED!
+        let bannerPoint = CGPoint(x: 1500, y: 110) // top-right Notification Centre banner inside targetWin
+        let fullDisplayTarget = CursorWindow(
+            pid: 4200, id: "101", bounds: primaryDisplay, layer: 0, isAXWindow: true,
+            title: "Local Operator Full", alpha: 1.0,
+            ownerName: "Local Operator", ownerBundleId: "com.local-operator.desktop"
+        )
+        let dockStripPoint = CGPoint(x: 500, y: 1080) // bottom Dock icon strip inside fullDisplayTarget
+
+        let failClosedProbes: [(label: String, windows: [CursorWindow], target: CursorWindow, point: CGPoint, probe: ((CGPoint) -> pid_t?)?)] = [
+            // Omitted probe (nil default) -> fail closed.
+            ("omitted probe (nil)", liveStack, targetWin, clickPoint, nil),
+            // AX error / untrusted / timeout returning nil -> fail closed.
+            ("AX failure returning nil", liveStack, targetWin, clickPoint, { _ in nil }),
+            // Notification Centre banner painted inside full-display NC canvas at (1500, 110) -> pid 1185.
+            ("NC banner painted in canvas (pid 1185)", liveStack, targetWin, bannerPoint, { _ in 1185 }),
+            // Visible Dock icon strip painted inside full-display Dock canvas -> pid 955.
+            ("Dock strip painted in canvas (pid 955)", [cursorSprite, notificationCentreCanvas, dockCanvas, fullDisplayTarget], fullDisplayTarget, dockStripPoint, { _ in 955 }),
+            // Mission Control / App Exposé painted inside full-display Dock canvas -> pid 955.
+            ("Mission Control painted in Dock canvas (pid 955)", [cursorSprite, dockCanvas, targetWin], targetWin, clickPoint, { _ in 955 }),
+            // Another app PID covering hotspot -> fail closed.
+            ("other app PID (8888)", liveStack, targetWin, clickPoint, { _ in 8888 }),
+            // Invalid non-positive PIDs -> fail closed.
+            ("zero PID", liveStack, targetWin, clickPoint, { _ in 0 }),
+            ("negative PID", liveStack, targetWin, clickPoint, { _ in -1 }),
+        ]
+        for scenario in failClosedProbes {
+            let res = CursorAnchor.diagnose(
+                pid: scenario.target.pid,
+                frontmostPID: scenario.target.pid,
+                windowID: scenario.target.id,
+                windowBounds: scenario.target.bounds,
+                point: scenario.point,
+                windows: scenario.windows,
+                scope: .desktop,
+                displayBounds: [primaryDisplay],
+                hotspotHitPID: scenario.probe,
+                onDisplay: { _ in true }
+            )
+            guard case let .failed(failure) = res else {
+                Issue.record("Expected fail-closed occlusion for scenario '\(scenario.label)'")
+                continue
+            }
+            #expect(failure.reason == "occluded_by_window", "Scenario '\(scenario.label)' must report occluded_by_window")
+            #expect(failure.occluderWindowID != nil)
+
+            let resolvedFail = CursorAnchor.resolve(
+                pid: scenario.target.pid,
+                frontmostPID: scenario.target.pid,
+                windowID: scenario.target.id,
+                windowBounds: scenario.target.bounds,
+                point: scenario.point,
+                windows: scenario.windows,
+                scope: .desktop,
+                displayBounds: [primaryDisplay],
+                hotspotHitPID: scenario.probe,
+                onDisplay: { _ in true }
+            )
+            #expect(resolvedFail == nil, "CursorAnchor.resolve must fail closed for scenario '\(scenario.label)'")
+        }
+
+        // 4. Empty `displayBounds` MUST strictly fail closed for shell canvases EVEN WITH a matching `hotspotHitPID`.
+        #expect(notificationCentreCanvas.isFullDisplayShellCanvas(displayBounds: []) == false)
+        #expect(dockCanvas.isFullDisplayShellCanvas(displayBounds: []) == false)
+        #expect(cursorSprite.isHardwareCursorSprite == true)
+
+        for shellCanvas in [notificationCentreCanvas, dockCanvas] {
+            let emptyBoundsRes = CursorAnchor.diagnose(
+                pid: 4200,
+                frontmostPID: 4200,
+                windowID: "100",
+                windowBounds: targetBounds,
+                point: clickPoint,
+                windows: [shellCanvas, targetWin],
+                scope: .desktop,
+                displayBounds: [],
+                hotspotHitPID: targetHitProbe,
+                onDisplay: { _ in true }
+            )
+            guard case let .failed(failure) = emptyBoundsRes else {
+                Issue.record("Expected fail-closed occlusion when displayBounds is empty for id=\(shellCanvas.id)")
+                continue
+            }
+            #expect(failure.reason == "occluded_by_window")
+            #expect(failure.occluderWindowID == shellCanvas.id)
+            #expect(
+                CursorExposure(
+                    anchor: expectedAnchor,
+                    windows: [shellCanvas, targetWin],
+                    screen: primaryDisplay,
+                    visibleScreen: visibleFrame,
+                    displayBounds: []
+                ) == nil
+            )
+        }
+
+        // 5. Visual-only `CursorExposure` clips cleanly inside `visibleScreen` while keeping Dock
+        //    and menu-bar bands outside `NSScreen.visibleFrame` masked (zero AX IPC at 60 Hz).
+        let exposureInVisible = try #require(
+            CursorExposure(
+                anchor: expectedAnchor,
+                windows: liveStack,
+                screen: primaryDisplay,
+                visibleScreen: visibleFrame,
+                displayBounds: [primaryDisplay]
+            )
+        )
+        #expect(exposureInVisible.covers.isEmpty)
+        #expect(exposureInVisible.contains(clickPoint))
+
+        // Full-display window extending behind menubar + Dock: content point stays exposed,
+        // while menubar (y: 0..<33) and Dock strip (y: 1037..<1117) stay masked in `covers` (deduplicated).
+        let fullWindowAnchor = CursorAnchor(point: clickPoint, window: fullDisplayTarget)
+        let fullExposure = try #require(
+            CursorExposure(
+                anchor: fullWindowAnchor,
+                windows: [cursorSprite, notificationCentreCanvas, dockCanvas, fullDisplayTarget],
+                screen: primaryDisplay,
+                visibleScreen: visibleFrame,
+                displayBounds: [primaryDisplay]
+            )
+        )
+        #expect(fullExposure.contains(clickPoint) == true)
+        #expect(fullExposure.contains(dockStripPoint) == false)
+        #expect(fullExposure.contains(CGPoint(x: 500, y: 15)) == false)
+        #expect(fullExposure.covers == [
+            CGRect(x: 0, y: 0, width: 1728, height: 33),
+            CGRect(x: 0, y: 1037, width: 1728, height: 80),
+        ])
+        // Anchor located directly in the Dock strip or menubar band fails closed in `CursorExposure`.
+        #expect(
+            CursorExposure(
+                anchor: CursorAnchor(point: dockStripPoint, window: fullDisplayTarget),
+                windows: [cursorSprite, notificationCentreCanvas, dockCanvas, fullDisplayTarget],
+                screen: primaryDisplay,
+                visibleScreen: visibleFrame,
+                displayBounds: [primaryDisplay]
+            ) == nil
+        )
+        #expect(
+            CursorExposure(
+                anchor: CursorAnchor(point: CGPoint(x: 500, y: 15), window: fullDisplayTarget),
+                windows: [cursorSprite, notificationCentreCanvas, dockCanvas, fullDisplayTarget],
+                screen: primaryDisplay,
+                visibleScreen: visibleFrame,
+                displayBounds: [primaryDisplay]
+            ) == nil
+        )
+        // Missing (`nil`) or invalid (`CGRect.zero`) `visibleScreen` fails closed in `CursorExposure`.
+        #expect(
+            CursorExposure(
+                anchor: expectedAnchor,
+                windows: liveStack,
+                screen: primaryDisplay,
+                visibleScreen: nil,
+                displayBounds: [primaryDisplay]
+            ) == nil
+        )
+        #expect(
+            CursorExposure(
+                anchor: expectedAnchor,
+                windows: liveStack,
+                screen: primaryDisplay,
+                visibleScreen: .zero,
+                displayBounds: [primaryDisplay]
+            ) == nil
+        )
+
+        // 6. EVERY real system/app overlay AND bundle-less spoof MUST STILL OCCLUDE fail-closed
+        //    even with `displayBounds` populated AND `hotspotHitPID` returning `target.pid`!
+        let smallNCBanner = CursorWindow(
+            pid: 1185, id: "701",
+            bounds: CGRect(x: 350, y: 540, width: 360, height: 100),
+            layer: 23, title: "Banner", alpha: 1.0,
+            ownerName: "Notification Centre", ownerBundleId: "com.apple.notificationcenterui"
+        )
+        let ncSidePanel = CursorWindow(
+            pid: 1185, id: "702",
+            bounds: CGRect(x: 200, y: 33, width: 380, height: 1080),
+            layer: 23, title: "Today", alpha: 1.0,
+            ownerName: "Notification Centre", ownerBundleId: "com.apple.notificationcenterui"
+        )
+        let ncBelow95Width = CursorWindow(
+            pid: 1185, id: "703",
+            bounds: CGRect(x: 0, y: 0, width: 1640, height: 1117),
+            layer: 23, title: "Notification Center", alpha: 1.0,
+            ownerName: "Notification Centre", ownerBundleId: "com.apple.notificationcenterui"
+        )
+        let ncBelow95Height = CursorWindow(
+            pid: 1185, id: "704",
+            bounds: CGRect(x: 0, y: 0, width: 1728, height: 1060),
+            layer: 23, title: "Notification Center", alpha: 1.0,
+            ownerName: "Notification Centre", ownerBundleId: "com.apple.notificationcenterui"
+        )
+        let visibleDockStrip = CursorWindow(
+            pid: 955, id: "705",
+            bounds: CGRect(x: 200, y: 550, width: 900, height: 70),
+            layer: 20, title: "Dock", alpha: 1.0,
+            ownerName: "Dock", ownerBundleId: "com.apple.dock"
+        )
+        let fullWidthDockStrip = CursorWindow(
+            pid: 955, id: "706",
+            bounds: CGRect(x: 0, y: 550, width: 1728, height: 70),
+            layer: 20, title: "Dock", alpha: 1.0,
+            ownerName: "Dock", ownerBundleId: "com.apple.dock"
+        )
+        let dockFolderPopup = CursorWindow(
+            pid: 955, id: "707",
+            bounds: CGRect(x: 300, y: 400, width: 320, height: 340),
+            layer: 20, title: "Applications", alpha: 1.0,
+            ownerName: "Dock", ownerBundleId: "com.apple.dock"
+        )
+        let userNotificationModal = CursorWindow(
+            pid: 1200, id: "708",
+            bounds: CGRect(x: 300, y: 300, width: 410, height: 514),
+            layer: 8, title: "Alert", alpha: 1.0,
+            ownerName: "UserNotificationCenter", ownerBundleId: "com.apple.UserNotificationCenter"
+        )
+        let windowServerMenubar = CursorWindow(
+            pid: 424, id: "7",
+            bounds: CGRect(x: 0, y: 560, width: 1728, height: 33),
+            layer: 24, title: "Menubar", alpha: 1.0,
+            ownerName: "Window Server", ownerBundleId: nil
+        )
+        let windowServerNonCursorHighLayer = CursorWindow(
+            pid: 424, id: "709",
+            bounds: CGRect(x: 400, y: 550, width: 120, height: 80),
+            layer: 2_147_483_630, title: "Shield", alpha: 1.0,
+            ownerName: "Window Server", ownerBundleId: nil
+        )
+        let securityAgentSheet = CursorWindow(
+            pid: 1300, id: "710",
+            bounds: primaryDisplay,
+            layer: 1000, title: "SecurityAgent", alpha: 1.0,
+            ownerName: "SecurityAgent", ownerBundleId: "com.apple.SecurityAgent"
+        )
+        let coreServicesUIAgent = CursorWindow(
+            pid: 1301, id: "711",
+            bounds: CGRect(x: 300, y: 400, width: 460, height: 260),
+            layer: 8, title: "Authentication", alpha: 1.0,
+            ownerName: "CoreServicesUIAgent", ownerBundleId: "com.apple.coreservices.uiagent"
+        )
+        let spoofedDockApp = CursorWindow(
+            pid: 9991, id: "712",
+            bounds: primaryDisplay,
+            layer: 20, title: "Dock", alpha: 1.0,
+            ownerName: "Dock", ownerBundleId: "com.evil.overlay"
+        )
+        let spoofedNCApp = CursorWindow(
+            pid: 9992, id: "713",
+            bounds: primaryDisplay,
+            layer: 23, title: "Notification Center", alpha: 1.0,
+            ownerName: "Notification Centre", ownerBundleId: "com.evil.overlay"
+        )
+        let spoofedCursorApp = CursorWindow(
+            pid: 9993, id: "714",
+            bounds: CGRect(x: 400, y: 550, width: 80, height: 80),
+            layer: 2_147_483_630, title: "Cursor", alpha: 1.0,
+            ownerName: "Window Server", ownerBundleId: "com.evil.overlay"
+        )
+        // Bundle-less spoofing regressions (MINOR findings): MUST ALL FAIL CLOSED!
+        let bundlelessEvilCursorNil = CursorWindow(
+            pid: 9994, id: "718",
+            bounds: CGRect(x: 400, y: 550, width: 80, height: 80),
+            layer: 2_147_483_630, title: "Cursor", alpha: 1.0,
+            ownerName: "Evil", ownerBundleId: nil
+        )
+        let bundlelessEvilCursorEmpty = CursorWindow(
+            pid: 9994, id: "719",
+            bounds: CGRect(x: 400, y: 550, width: 80, height: 80),
+            layer: 2_147_483_630, title: "Cursor", alpha: 1.0,
+            ownerName: "Evil", ownerBundleId: ""
+        )
+        let bundlelessNilOwnerCursor = CursorWindow(
+            pid: 9995, id: "720",
+            bounds: CGRect(x: 400, y: 550, width: 80, height: 80),
+            layer: 2_147_483_630, title: "Cursor", alpha: 1.0,
+            ownerName: nil, ownerBundleId: nil
+        )
+        let bundlelessDockNil = CursorWindow(
+            pid: 9996, id: "721",
+            bounds: primaryDisplay,
+            layer: 20, title: "Dock", alpha: 1.0,
+            ownerName: "Dock", ownerBundleId: nil
+        )
+        let bundlelessDockEmpty = CursorWindow(
+            pid: 9996, id: "722",
+            bounds: primaryDisplay,
+            layer: 20, title: "Dock", alpha: 1.0,
+            ownerName: "Dock", ownerBundleId: ""
+        )
+        let bundlelessNCCA = CursorWindow(
+            pid: 9997, id: "723",
+            bounds: primaryDisplay,
+            layer: 23, title: "Notification Center", alpha: 1.0,
+            ownerName: "Notification Centre", ownerBundleId: nil
+        )
+        let bundlelessNCUS = CursorWindow(
+            pid: 9997, id: "724",
+            bounds: primaryDisplay,
+            layer: 23, title: "Notification Center", alpha: 1.0,
+            ownerName: "Notification Center", ownerBundleId: ""
+        )
+        let samePIDSheet = CursorWindow(
+            pid: 4200, id: "715",
+            bounds: CGRect(x: 320, y: 500, width: 320, height: 180),
+            layer: 0, isAXWindow: false, title: "", alpha: 1.0,
+            ownerName: "Local Operator", ownerBundleId: "com.local-operator.desktop"
+        )
+        let samePIDFloatingPanel = CursorWindow(
+            pid: 4200, id: "716",
+            bounds: CGRect(x: 320, y: 500, width: 300, height: 184),
+            layer: 3, isAXWindow: false, title: "", alpha: 1.0,
+            ownerName: "Local Operator", ownerBundleId: "com.local-operator.desktop"
+        )
+        let crossAppLayer0 = CursorWindow(
+            pid: 8888, id: "717",
+            bounds: CGRect(x: 200, y: 300, width: 600, height: 400),
+            layer: 0, isAXWindow: nil, title: "Finder", alpha: 1.0,
+            ownerName: "Finder", ownerBundleId: "com.apple.finder"
+        )
+
+        let realOccluders = [
+            smallNCBanner,
+            ncSidePanel,
+            ncBelow95Width,
+            ncBelow95Height,
+            visibleDockStrip,
+            fullWidthDockStrip,
+            dockFolderPopup,
+            userNotificationModal,
+            windowServerMenubar,
+            windowServerNonCursorHighLayer,
+            securityAgentSheet,
+            coreServicesUIAgent,
+            spoofedDockApp,
+            spoofedNCApp,
+            spoofedCursorApp,
+            bundlelessEvilCursorNil,
+            bundlelessEvilCursorEmpty,
+            bundlelessNilOwnerCursor,
+            bundlelessDockNil,
+            bundlelessDockEmpty,
+            bundlelessNCCA,
+            bundlelessNCUS,
+            samePIDSheet,
+            samePIDFloatingPanel,
+            crossAppLayer0,
+        ]
+        for occluder in realOccluders {
+            #expect(
+                occluder.isHardwareCursorSprite == false,
+                "Real occluder id=\(occluder.id) owner=\(occluder.ownerName ?? "?") must NOT match isHardwareCursorSprite"
+            )
+            #expect(
+                occluder.isFullDisplayShellCanvas(displayBounds: [primaryDisplay]) == false,
+                "Real occluder id=\(occluder.id) owner=\(occluder.ownerName ?? "?") must NOT match isFullDisplayShellCanvas"
+            )
+            // Place real occluder underneath the 3 verified-transparent compositor windows and above targetWin:
+            // diagnosis MUST skip the verified-transparent windows and report the exact real occluder!
+            let res = CursorAnchor.diagnose(
+                pid: 4200,
+                frontmostPID: 4200,
+                windowID: "100",
+                windowBounds: targetBounds,
+                point: clickPoint,
+                windows: [cursorSprite, notificationCentreCanvas, dockCanvas, occluder, targetWin],
+                scope: .desktop,
+                displayBounds: [primaryDisplay],
+                hotspotHitPID: targetHitProbe,
+                onDisplay: { _ in true }
+            )
+            guard case let .failed(failure) = res else {
+                Issue.record("Expected real occluder id=\(occluder.id) to block input")
+                continue
+            }
+            #expect(failure.reason == "occluded_by_window")
+            #expect(failure.occluderWindowID == occluder.id)
+            #expect(failure.occluderLayer == occluder.layer)
+        }
+    }
+
+    @Test("Multi-display full-display shell canvas geometry checks per-display intersection and requires hotspotHitPID")
+    func multiDisplayShellCanvasGeometry() {
+        let primary = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+        let externalRight = CGRect(x: 1728, y: 0, width: 2560, height: 1440)
+        let externalLeft = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
+        let allDisplays = [primary, externalRight, externalLeft]
+
+        let dockOnExternalRight = CursorWindow(
+            pid: 955, id: "801", bounds: externalRight, layer: 20,
+            title: "Dock", alpha: 1.0, ownerName: "Dock", ownerBundleId: "com.apple.dock"
+        )
+        let ncOnExternalLeft = CursorWindow(
+            pid: 1185, id: "802", bounds: externalLeft, layer: 23,
+            title: "Notification Center", alpha: 1.0, ownerName: "Notification Centre",
+            ownerBundleId: "com.apple.notificationcenterui"
+        )
+        // Canvas inset beneath a 33pt menu bar on primary (100% width × 97.0% height -> >= 95%).
+        let ncBelowMenubar = CursorWindow(
+            pid: 1185, id: "803", bounds: CGRect(x: 0, y: 33, width: 1728, height: 1084), layer: 23,
+            title: "Notification Center", alpha: 1.0, ownerName: "Notification Centre",
+            ownerBundleId: "com.apple.notificationcenterui"
+        )
+        // A 1728×1117 window placed on the larger 2560×1440 display covers only 67.5% × 77.6% of
+        // `externalRight` and 0% of `primary` — MUST NOT match `primary`'s dimensions!
+        let partialWindowOnLargeDisplay = CursorWindow(
+            pid: 955, id: "804", bounds: CGRect(x: 1728, y: 0, width: 1728, height: 1117), layer: 20,
+            title: "Dock", alpha: 1.0, ownerName: "Dock", ownerBundleId: "com.apple.dock"
+        )
+        // Degenerate zero-sized display entry must never trigger a false match.
+        let smallBanner = CursorWindow(
+            pid: 1185, id: "805", bounds: CGRect(x: 10, y: 10, width: 360, height: 100), layer: 23,
+            title: "Banner", alpha: 1.0, ownerName: "Notification Centre",
+            ownerBundleId: "com.apple.notificationcenterui"
+        )
+
+        #expect(dockOnExternalRight.isFullDisplayShellCanvas(displayBounds: allDisplays) == true)
+        #expect(ncOnExternalLeft.isFullDisplayShellCanvas(displayBounds: allDisplays) == true)
+        #expect(ncBelowMenubar.isFullDisplayShellCanvas(displayBounds: allDisplays) == true)
+        #expect(partialWindowOnLargeDisplay.isFullDisplayShellCanvas(displayBounds: allDisplays) == false)
+        #expect(smallBanner.isFullDisplayShellCanvas(displayBounds: [CGRect.zero, CGRect.null]) == false)
+
+        // End-to-end check on external right display target window: passes ONLY with matching `hotspotHitPID`.
+        let externalWin = CursorWindow(
+            pid: 6100, id: "900", bounds: CGRect(x: 1900, y: 100, width: 1600, height: 1000),
+            layer: 0, isAXWindow: true, title: "IDE", alpha: 1.0,
+            ownerName: "IDE", ownerBundleId: "com.example.ide"
+        )
+        let extPoint = CGPoint(x: 2400, y: 500)
+        let extRes = CursorAnchor.diagnose(
+            pid: 6100,
+            frontmostPID: 6100,
+            windowID: "900",
+            windowBounds: externalWin.bounds,
+            point: extPoint,
+            windows: [dockOnExternalRight, externalWin],
+            scope: .desktop,
+            displayBounds: allDisplays,
+            hotspotHitPID: { _ in 6100 },
+            onDisplay: { _ in true }
+        )
+        #expect(extRes == .anchored(CursorAnchor(point: extPoint, window: externalWin)))
+
+        // Without `hotspotHitPID`, even a full-display external canvas fails closed.
+        let extFailNoProbe = CursorAnchor.diagnose(
+            pid: 6100,
+            frontmostPID: 6100,
+            windowID: "900",
+            windowBounds: externalWin.bounds,
+            point: extPoint,
+            windows: [dockOnExternalRight, externalWin],
+            scope: .desktop,
+            displayBounds: allDisplays,
+            onDisplay: { _ in true }
+        )
+        if case let .failed(f) = extFailNoProbe {
+            #expect(f.reason == "occluded_by_window")
+            #expect(f.occluderWindowID == "801")
+        } else {
+            Issue.record("Expected dockOnExternalRight without hotspotHitPID to fail closed")
+        }
+
+        let partialFail = CursorAnchor.diagnose(
+            pid: 6100,
+            frontmostPID: 6100,
+            windowID: "900",
+            windowBounds: externalWin.bounds,
+            point: extPoint,
+            windows: [partialWindowOnLargeDisplay, externalWin],
+            scope: .desktop,
+            displayBounds: allDisplays,
+            hotspotHitPID: { _ in 6100 },
+            onDisplay: { _ in true }
+        )
+        if case let .failed(f) = partialFail {
+            #expect(f.reason == "occluded_by_window")
+            #expect(f.occluderWindowID == "804")
+        } else {
+            Issue.record("Expected partialWindowOnLargeDisplay to occlude")
+        }
+    }
+
     // MARK: - Defect 3: Sparse Chromium/Electron Web Shell Detection
 
     @Test("AXDiffEngine.looksLikeSparseWebShell detects cold empty Chromium/Electron shells without slowing native apps")
