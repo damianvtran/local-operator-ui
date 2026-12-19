@@ -1620,8 +1620,13 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 		 * insertion line, the trailing band) is a vertical list's. Reordering there
 		 * is the row menu (right-click, Shift+F10, the menu key) and the
 		 * Alt+Left / Alt+Right chord, which share `runRowAction` with the list.
+		 *
+		 * THE GATE IS THE COLUMN'S MODE, NOT THE ROW'S `icon` FLAG: the More
+		 * popover draws list-shaped rows (`icon` false) in the same mode, and a drop
+		 * there is worked out against the icon line's boxes - it saved a layout the
+		 * reader never asked for (agent review round 1).
 		 */
-		const dragEnabled = canCustomise && !icon;
+		const dragEnabled = canCustomise && !(expanded && navStyle === "icons");
 		/*
 		 * THE MENU OPENS AWAY FROM THE COLUMN'S INLINE-END EDGE (D5). `right` is a
 		 * physical side: in an RTL column the rail sits at the window's right edge,
@@ -2480,6 +2485,8 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 								data-tour-tag="nav-item-more"
 								data-sidebar-more=""
 								aria-label={moreName}
+								/* The current page is folded away: say so beyond the look. */
+								aria-current={reveals ? "page" : undefined}
 								className={cn(
 									"flex size-8 items-center justify-center rounded-md",
 									"transition-colors duration-fast ease-out-quart",
