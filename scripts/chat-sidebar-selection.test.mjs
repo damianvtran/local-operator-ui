@@ -1599,6 +1599,9 @@ const ROW_STATE_GROUNDS = [
 		stubs: {
 			DESTINATION_ROW: literalOf(APP_RAIL, "DESTINATION_ROW"),
 			expanded: true,
+			// The list's row. The icon row's `<li>` takes the same `rowState` and
+			// `held` clauses on the same ground; only its box class differs.
+			icon: false,
 			rowState: rowCurrent,
 			held: true,
 			rowDragging,
