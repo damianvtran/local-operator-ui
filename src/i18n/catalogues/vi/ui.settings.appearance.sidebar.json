@@ -30,5 +30,14 @@
 	"ui.settings.appearance.sidebar.tag_headings_standard": "Chuẩn",
 	"ui.settings.appearance.sidebar.tag_headings_clear": "Nổi bật",
 	"ui.settings.appearance.sidebar.fold_label": "Tiêu đề thu gọn được",
-	"ui.settings.appearance.sidebar.fold_description": "Tắt giữ tiêu đề như nhãn thường, như hiện nay. Bật cho phép thu gọn “Cần bạn xử lý”, “Đã ghim”, “Đang chạy” và các tiêu đề thời gian. Những gì bạn thu gọn sẽ được ghi nhớ."
+	"ui.settings.appearance.sidebar.fold_description": "Tắt giữ tiêu đề như nhãn thường, như hiện nay. Bật cho phép thu gọn “Cần bạn xử lý”, “Đã ghim”, “Đang chạy” và các tiêu đề thời gian. Những gì bạn thu gọn sẽ được ghi nhớ.",
+	"ui.settings.appearance.sidebar.nav_style_label": "Kiểu điều hướng",
+	"ui.settings.appearance.sidebar.nav_style_description": "Danh sách là giao diện hiện tại. Biểu tượng hiện các liên kết điều hướng thành một hàng biểu tượng; di chuột hoặc đưa tiêu điểm vào một biểu tượng để xem tên của nó.",
+	"ui.settings.appearance.sidebar.nav_style_list": "Danh sách",
+	"ui.settings.appearance.sidebar.nav_style_icons": "Biểu tượng",
+	"ui.settings.appearance.sidebar.badges_label": "Huy hiệu",
+	"ui.settings.appearance.sidebar.badges_description": "Số lượng là giao diện hiện tại: một con số. Chấm hiện một chấm nhỏ thay cho con số. Tắt ẩn các số chỉ mang tính thông báo, và vẫn hiện chấm cho mọi thứ đang chờ bạn quyết định.",
+	"ui.settings.appearance.sidebar.badges_count": "Số lượng",
+	"ui.settings.appearance.sidebar.badges_dot": "Chấm",
+	"ui.settings.appearance.sidebar.badges_off": "Tắt"
 }

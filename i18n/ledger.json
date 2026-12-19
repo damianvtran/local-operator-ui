@@ -164537,8 +164537,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.settings.appearance.sidebar",
-			"source_sha256": "25fb98fda44b3380fa16e6851474a6fcf87a9d7f3f1b91d6802024f9220ac641",
-			"target_sha256": "2979ea74785599caa3b4d629f9b94d9fad0625dd9d18a4d27b2e0d6bf9ff8ccd",
+			"source_sha256": "523874d3894c41e9c448802cb1122ec2297e284650bb7ea5ab1c6543f24b35bd",
+			"target_sha256": "f7abce4d734c90f41d2a4903ea4cd4344476208582289a82b389053725e0041e",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -164550,16 +164550,16 @@
 					"model": "anthropic/claude-opus-5-5",
 					"date": "2026-12-18",
 					"result": "clean-with-findings",
-					"instance": "e611c8bf3321-sbapp3-es",
+					"instance": "a0a9d269ed01-sbapp4-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e611c8bf3321-sbapp3-es.json",
-					"receipt_sha256": "73c031023503ab91c9e0b68dea7f42f4499aac18b266d551b86faad95db2c1a0",
-					"scope": "All 32 keys of ui.settings.appearance.sidebar: 12 new keys (colour, row dots, tag headings, foldable headings) reviewed; 20 PR2 keys value-identical to their prior audit."
+					"receipt": "i18n/receipts/a0a9d269ed01-sbapp4-es.json",
+					"receipt_sha256": "ec0e0a4a5171ce43b5dc5d9621914c2747fb35a5bc2a15d1f04a8f2fc566a046",
+					"scope": "All 41 keys of ui.settings.appearance.sidebar: 9 new keys (navigation style, badges) reviewed; 32 earlier keys value-identical to their prior audit."
 				}
 			],
 			"status": "audited",
@@ -164586,14 +164586,37 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "25fb98fda44b3380fa16e6851474a6fcf87a9d7f3f1b91d6802024f9220ac641",
+					"target_sha256": "2979ea74785599caa3b4d629f9b94d9fad0625dd9d18a4d27b2e0d6bf9ff8ccd",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-12-18",
+							"result": "clean-with-findings",
+							"instance": "e611c8bf3321-sbapp3-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e611c8bf3321-sbapp3-es.json",
+							"receipt_sha256": "73c031023503ab91c9e0b68dea7f42f4499aac18b266d551b86faad95db2c1a0",
+							"scope": "All 32 keys of ui.settings.appearance.sidebar: 12 new keys (colour, row dots, tag headings, foldable headings) reviewed; 20 PR2 keys value-identical to their prior audit."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "fr",
 			"namespace": "ui.settings.appearance.sidebar",
-			"source_sha256": "25fb98fda44b3380fa16e6851474a6fcf87a9d7f3f1b91d6802024f9220ac641",
-			"target_sha256": "71263d7f3f7e44eaad07a588b0300061ccbf822f2f593b161798a5e2f8ccc719",
+			"source_sha256": "523874d3894c41e9c448802cb1122ec2297e284650bb7ea5ab1c6543f24b35bd",
+			"target_sha256": "6289ba29b1c88aa5204ddecb5d00091e2ff7ebe284ce1ead131dd3663df82b4e",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -164605,16 +164628,16 @@
 					"model": "anthropic/claude-opus-5-5",
 					"date": "2026-12-18",
 					"result": "clean-with-findings",
-					"instance": "e611c8bf3321-sbapp3-fr",
+					"instance": "a0a9d269ed01-sbapp4-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
-						"nit": 1
+						"minor": 1,
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/e611c8bf3321-sbapp3-fr.json",
-					"receipt_sha256": "7bc7709a6fafece1fcab6b055226005d1bf993943309c217dc73ec04dd3c8dd7",
-					"scope": "All 32 keys of ui.settings.appearance.sidebar: 12 new keys (colour, row dots, tag headings, foldable headings) reviewed; 20 PR2 keys value-identical to their prior audit."
+					"receipt": "i18n/receipts/a0a9d269ed01-sbapp4-fr.json",
+					"receipt_sha256": "d78b42d0867ade929b0a3c666c45e266fb49761e0f767a10f9cc54f3495c0e27",
+					"scope": "All 41 keys of ui.settings.appearance.sidebar: 9 new keys (navigation style, badges) reviewed; 32 earlier keys value-identical to their prior audit."
 				}
 			],
 			"status": "audited",
@@ -164641,14 +164664,37 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "25fb98fda44b3380fa16e6851474a6fcf87a9d7f3f1b91d6802024f9220ac641",
+					"target_sha256": "71263d7f3f7e44eaad07a588b0300061ccbf822f2f593b161798a5e2f8ccc719",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-12-18",
+							"result": "clean-with-findings",
+							"instance": "e611c8bf3321-sbapp3-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/e611c8bf3321-sbapp3-fr.json",
+							"receipt_sha256": "7bc7709a6fafece1fcab6b055226005d1bf993943309c217dc73ec04dd3c8dd7",
+							"scope": "All 32 keys of ui.settings.appearance.sidebar: 12 new keys (colour, row dots, tag headings, foldable headings) reviewed; 20 PR2 keys value-identical to their prior audit."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "hi",
 			"namespace": "ui.settings.appearance.sidebar",
-			"source_sha256": "25fb98fda44b3380fa16e6851474a6fcf87a9d7f3f1b91d6802024f9220ac641",
-			"target_sha256": "6a2ce01be0067608e6bb9b253b65bac397394e90b82693ba96e1ec9769ebf286",
+			"source_sha256": "523874d3894c41e9c448802cb1122ec2297e284650bb7ea5ab1c6543f24b35bd",
+			"target_sha256": "98b4041da2f86b6be9b767743bdbc0f82ff0709fed269531818ceb5ae33623fe",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -164659,17 +164705,17 @@
 					"agent": "i18n-auditor",
 					"model": "anthropic/claude-opus-5-5",
 					"date": "2026-12-18",
-					"result": "clean-with-findings",
-					"instance": "e611c8bf3321-sbapp3-hi",
+					"result": "clean",
+					"instance": "a0a9d269ed01-sbapp4-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 1,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e611c8bf3321-sbapp3-hi.json",
-					"receipt_sha256": "9bd427265a48057690b96509c2f145da5b984831d3456d388b35ce6760ef9a13",
-					"scope": "All 32 keys of ui.settings.appearance.sidebar: 12 new keys (colour, row dots, tag headings, foldable headings) reviewed; 20 PR2 keys value-identical to their prior audit."
+					"receipt": "i18n/receipts/a0a9d269ed01-sbapp4-hi.json",
+					"receipt_sha256": "d4399b437a4b1b1a752979162dfccbc39fe43df5037fb525e92151f33971e4ea",
+					"scope": "All 41 keys of ui.settings.appearance.sidebar: 9 new keys (navigation style, badges) reviewed; 32 earlier keys value-identical to their prior audit."
 				}
 			],
 			"status": "audited",
@@ -164696,14 +164742,37 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "25fb98fda44b3380fa16e6851474a6fcf87a9d7f3f1b91d6802024f9220ac641",
+					"target_sha256": "6a2ce01be0067608e6bb9b253b65bac397394e90b82693ba96e1ec9769ebf286",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-12-18",
+							"result": "clean-with-findings",
+							"instance": "e611c8bf3321-sbapp3-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e611c8bf3321-sbapp3-hi.json",
+							"receipt_sha256": "9bd427265a48057690b96509c2f145da5b984831d3456d388b35ce6760ef9a13",
+							"scope": "All 32 keys of ui.settings.appearance.sidebar: 12 new keys (colour, row dots, tag headings, foldable headings) reviewed; 20 PR2 keys value-identical to their prior audit."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "ru",
 			"namespace": "ui.settings.appearance.sidebar",
-			"source_sha256": "25fb98fda44b3380fa16e6851474a6fcf87a9d7f3f1b91d6802024f9220ac641",
-			"target_sha256": "13a2d2c0628dd532546826602f4356ffe6bcec7698db1486b10e9267caf1e5d3",
+			"source_sha256": "523874d3894c41e9c448802cb1122ec2297e284650bb7ea5ab1c6543f24b35bd",
+			"target_sha256": "c7c685608210abe008f31bf15d2dfb0599e5d6a22ab8dbeccfb5922a0fae4a0e",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -164715,16 +164784,16 @@
 					"model": "anthropic/claude-opus-5-5",
 					"date": "2026-12-18",
 					"result": "clean",
-					"instance": "e611c8bf3321-sbapp3-ru",
+					"instance": "a0a9d269ed01-sbapp4-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e611c8bf3321-sbapp3-ru.json",
-					"receipt_sha256": "e323ba2b6dd27f9617b8abce8d1f19531a03a3c74873b568b07eac29179f2d04",
-					"scope": "All 32 keys of ui.settings.appearance.sidebar: 12 new keys (colour, row dots, tag headings, foldable headings) reviewed; 20 PR2 keys value-identical to their prior audit."
+					"receipt": "i18n/receipts/a0a9d269ed01-sbapp4-ru.json",
+					"receipt_sha256": "38a58aa2cc7f4c3bd64b4c10391127a26376ef4cd2886fcc4407cc22f5bb0a13",
+					"scope": "All 41 keys of ui.settings.appearance.sidebar: 9 new keys (navigation style, badges) reviewed; 32 earlier keys value-identical to their prior audit."
 				}
 			],
 			"status": "audited",
@@ -164751,14 +164820,37 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "25fb98fda44b3380fa16e6851474a6fcf87a9d7f3f1b91d6802024f9220ac641",
+					"target_sha256": "13a2d2c0628dd532546826602f4356ffe6bcec7698db1486b10e9267caf1e5d3",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-12-18",
+							"result": "clean",
+							"instance": "e611c8bf3321-sbapp3-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e611c8bf3321-sbapp3-ru.json",
+							"receipt_sha256": "e323ba2b6dd27f9617b8abce8d1f19531a03a3c74873b568b07eac29179f2d04",
+							"scope": "All 32 keys of ui.settings.appearance.sidebar: 12 new keys (colour, row dots, tag headings, foldable headings) reviewed; 20 PR2 keys value-identical to their prior audit."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "ur",
 			"namespace": "ui.settings.appearance.sidebar",
-			"source_sha256": "25fb98fda44b3380fa16e6851474a6fcf87a9d7f3f1b91d6802024f9220ac641",
-			"target_sha256": "8bb2491f87ec474828066b3d57171c10baa1e18f7b2619dc6cd11a3dafbbf23b",
+			"source_sha256": "523874d3894c41e9c448802cb1122ec2297e284650bb7ea5ab1c6543f24b35bd",
+			"target_sha256": "9e2ef1e7aa49a6db4bfe659d897a5bc0597ac2323416161734a0efc6c3521db0",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -164770,16 +164862,16 @@
 					"model": "anthropic/claude-opus-5-5",
 					"date": "2026-12-18",
 					"result": "clean",
-					"instance": "e611c8bf3321-sbapp3-ur",
+					"instance": "a0a9d269ed01-sbapp4-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e611c8bf3321-sbapp3-ur.json",
-					"receipt_sha256": "8c29e1ce722b0991723d25fc28b76ec3891c6dea632ab901f6e9f49bfdae7138",
-					"scope": "All 32 keys of ui.settings.appearance.sidebar: 12 new keys (colour, row dots, tag headings, foldable headings) reviewed; 20 PR2 keys value-identical to their prior audit."
+					"receipt": "i18n/receipts/a0a9d269ed01-sbapp4-ur.json",
+					"receipt_sha256": "f6440c818ec80fe427a58e85d2fcb9ce723fe094c00153477878073ef99872bd",
+					"scope": "All 41 keys of ui.settings.appearance.sidebar: 9 new keys (navigation style, badges) reviewed; 32 earlier keys value-identical to their prior audit."
 				}
 			],
 			"status": "audited",
@@ -164806,14 +164898,37 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "25fb98fda44b3380fa16e6851474a6fcf87a9d7f3f1b91d6802024f9220ac641",
+					"target_sha256": "8bb2491f87ec474828066b3d57171c10baa1e18f7b2619dc6cd11a3dafbbf23b",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-12-18",
+							"result": "clean",
+							"instance": "e611c8bf3321-sbapp3-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e611c8bf3321-sbapp3-ur.json",
+							"receipt_sha256": "8c29e1ce722b0991723d25fc28b76ec3891c6dea632ab901f6e9f49bfdae7138",
+							"scope": "All 32 keys of ui.settings.appearance.sidebar: 12 new keys (colour, row dots, tag headings, foldable headings) reviewed; 20 PR2 keys value-identical to their prior audit."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "vi",
 			"namespace": "ui.settings.appearance.sidebar",
-			"source_sha256": "25fb98fda44b3380fa16e6851474a6fcf87a9d7f3f1b91d6802024f9220ac641",
-			"target_sha256": "9c06c53845e2794ad33c1aef304c3cb87debd62a326f0a007485c23bf26224b2",
+			"source_sha256": "523874d3894c41e9c448802cb1122ec2297e284650bb7ea5ab1c6543f24b35bd",
+			"target_sha256": "1bd6ad251a187d055011b1a1c52dfffda5b9f9319605b331fb8d30bb65f6c16d",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -164825,16 +164940,16 @@
 					"model": "anthropic/claude-opus-5-5",
 					"date": "2026-12-18",
 					"result": "clean",
-					"instance": "e611c8bf3321-sbapp3-vi",
+					"instance": "a0a9d269ed01-sbapp4-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e611c8bf3321-sbapp3-vi.json",
-					"receipt_sha256": "7749908f4ea450c515f086726cafd1d78ef041d67cab732bf11a4355e97ad7bf",
-					"scope": "All 32 keys of ui.settings.appearance.sidebar: 12 new keys (colour, row dots, tag headings, foldable headings) reviewed; 20 PR2 keys value-identical to their prior audit."
+					"receipt": "i18n/receipts/a0a9d269ed01-sbapp4-vi.json",
+					"receipt_sha256": "66a7908d507ad5d7e572f88659db4144107c1d28abf4cfcbf6716c9f2e27f3ff",
+					"scope": "All 41 keys of ui.settings.appearance.sidebar: 9 new keys (navigation style, badges) reviewed; 32 earlier keys value-identical to their prior audit."
 				}
 			],
 			"status": "audited",
@@ -164861,14 +164976,37 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "25fb98fda44b3380fa16e6851474a6fcf87a9d7f3f1b91d6802024f9220ac641",
+					"target_sha256": "9c06c53845e2794ad33c1aef304c3cb87debd62a326f0a007485c23bf26224b2",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-12-18",
+							"result": "clean",
+							"instance": "e611c8bf3321-sbapp3-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e611c8bf3321-sbapp3-vi.json",
+							"receipt_sha256": "7749908f4ea450c515f086726cafd1d78ef041d67cab732bf11a4355e97ad7bf",
+							"scope": "All 32 keys of ui.settings.appearance.sidebar: 12 new keys (colour, row dots, tag headings, foldable headings) reviewed; 20 PR2 keys value-identical to their prior audit."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.settings.appearance.sidebar",
-			"source_sha256": "25fb98fda44b3380fa16e6851474a6fcf87a9d7f3f1b91d6802024f9220ac641",
-			"target_sha256": "89619b6649a9a0e9721c7c6c65e12424506e45f1d53684fdc5a9636f93ec0c05",
+			"source_sha256": "523874d3894c41e9c448802cb1122ec2297e284650bb7ea5ab1c6543f24b35bd",
+			"target_sha256": "2a6878ee0ddae160c903baaaedac3c0e9b4bf7cc96ad59547abd2a16e68a76ac",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -164880,16 +165018,16 @@
 					"model": "anthropic/claude-opus-5-5",
 					"date": "2026-12-18",
 					"result": "clean",
-					"instance": "e611c8bf3321-sbapp3-zh-CN",
+					"instance": "a0a9d269ed01-sbapp4-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e611c8bf3321-sbapp3-zh-CN.json",
-					"receipt_sha256": "d6ccfc519eab43eab20f32b237ee3455ea9f16b57889fa1f97277490a36ca51b",
-					"scope": "All 32 keys of ui.settings.appearance.sidebar: 12 new keys (colour, row dots, tag headings, foldable headings) reviewed; 20 PR2 keys value-identical to their prior audit."
+					"receipt": "i18n/receipts/a0a9d269ed01-sbapp4-zh-CN.json",
+					"receipt_sha256": "65832825c55fd5881b728b81b3f2e7ecfb24b47fc8dacf008aeae2db53d2d9a1",
+					"scope": "All 41 keys of ui.settings.appearance.sidebar: 9 new keys (navigation style, badges) reviewed; 32 earlier keys value-identical to their prior audit."
 				}
 			],
 			"status": "audited",
@@ -164913,6 +165051,29 @@
 							"receipt": "i18n/receipts/4c34a5d5de68-sbapp-zh-CN.json",
 							"receipt_sha256": "cc6d0e30a1f46c02334bb0ae9eeaaf55d5fe6eaccdf27ecc540bf027320c907c",
 							"scope": "All 20 new keys of ui.settings.appearance.sidebar (Sidebar group in Settings > Appearance and its preview)."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "25fb98fda44b3380fa16e6851474a6fcf87a9d7f3f1b91d6802024f9220ac641",
+					"target_sha256": "89619b6649a9a0e9721c7c6c65e12424506e45f1d53684fdc5a9636f93ec0c05",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-12-18",
+							"result": "clean",
+							"instance": "e611c8bf3321-sbapp3-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e611c8bf3321-sbapp3-zh-CN.json",
+							"receipt_sha256": "d6ccfc519eab43eab20f32b237ee3455ea9f16b57889fa1f97277490a36ca51b",
+							"scope": "All 32 keys of ui.settings.appearance.sidebar: 12 new keys (colour, row dots, tag headings, foldable headings) reviewed; 20 PR2 keys value-identical to their prior audit."
 						}
 					],
 					"status": "audited"

@@ -30,5 +30,14 @@
 	"ui.settings.appearance.sidebar.tag_headings_standard": "Normal",
 	"ui.settings.appearance.sidebar.tag_headings_clear": "Distinct",
 	"ui.settings.appearance.sidebar.fold_label": "Titres repliables",
-	"ui.settings.appearance.sidebar.fold_description": "Désactivé garde les titres comme de simples libellés, comme actuellement. Activé permet de replier « Action requise », « Épinglées », « En cours » et les titres de période. Ce que vous repliez est mémorisé."
+	"ui.settings.appearance.sidebar.fold_description": "Désactivé garde les titres comme de simples libellés, comme actuellement. Activé permet de replier « Action requise », « Épinglées », « En cours » et les titres de période. Ce que vous repliez est mémorisé.",
+	"ui.settings.appearance.sidebar.nav_style_label": "Style de navigation",
+	"ui.settings.appearance.sidebar.nav_style_description": "Liste correspond à l’aspect actuel. Icônes affiche les liens de navigation sur une seule ligne d’icônes ; survolez une icône ou placez-y le focus pour voir son nom.",
+	"ui.settings.appearance.sidebar.nav_style_list": "Liste",
+	"ui.settings.appearance.sidebar.nav_style_icons": "Icônes",
+	"ui.settings.appearance.sidebar.badges_label": "Indicateurs",
+	"ui.settings.appearance.sidebar.badges_description": "Nombre correspond à l’aspect actuel : un chiffre. Point affiche un petit point à la place. Désactivé masque les nombres qui ne font qu’informer, et affiche toujours un point pour tout ce qui attend votre décision.",
+	"ui.settings.appearance.sidebar.badges_count": "Nombre",
+	"ui.settings.appearance.sidebar.badges_dot": "Point",
+	"ui.settings.appearance.sidebar.badges_off": "Désactivé"
 }
