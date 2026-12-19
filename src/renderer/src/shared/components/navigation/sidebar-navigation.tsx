@@ -88,6 +88,11 @@ import {
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from "@shared/components/ui/dropdown-menu";
+import {
+	Popover,
+	PopoverContent,
+	PopoverTrigger,
+} from "@shared/components/ui/popover";
 import { useDesktopFeed } from "@shared/hooks/use-desktop-feed";
 import { useOptionalQueryClient } from "@shared/hooks/use-optional-query-client";
 import { useCurrentView } from "@shared/hooks/use-route-params";
@@ -565,7 +570,7 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 	 * class, attribute or element (`sidebar-appearance.ts`). The collapsed strip
 	 * does not take it.
 	 */
-	const { badgeStyle } = sanitizeSidebarAppearance(
+	const { badgeStyle, navStyle } = sanitizeSidebarAppearance(
 		useUiPreferencesStore((state) => state.sidebarAppearance),
 	);
 	const setOverflowExpanded = useUiPreferencesStore(
@@ -908,6 +913,18 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 	 * and so does the More press.
 	 */
 	const [dragFoldOpen, setDragFoldOpen] = useState(false);
+	/*
+	 * THE ICON ROW'S MORE POPOVER, transient on purpose: the list's More is a
+	 * disclosure PREFERENCE the reader saved (`overflowExpanded`), and a popover
+	 * that re-opened itself on every launch because of it would be a dialog nobody
+	 * asked for. It closes when the fold empties (a move out of it, or a capability
+	 * leaving), so it cannot come back open with the next row.
+	 */
+	const [iconMoreOpen, setIconMoreOpen] = useState(false);
+	const iconMoreHasRows = moreRows.length > 0;
+	useEffect(() => {
+		if (!iconMoreHasRows) setIconMoreOpen(false);
+	}, [iconMoreHasRows]);
 	/*
 	 * A DIRECT ROUTE TO A HIDDEN DESTINATION REVEALS ITS GROUP for that visit,
 	 * without overwriting the saved preference: a reader who lands on Agent Hub
@@ -1555,7 +1572,15 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 	 * adds the outline the pinned reorder uses; the ellipsis stands down for the
 	 * gesture so the mark is the only trailing thing drawn.
 	 */
-	const renderDestinationRowForWidth = (id: SidebarDestinationId) => {
+	const renderDestinationRowForWidth = (id: SidebarDestinationId) =>
+		renderDestinationRow(id, false);
+	/*
+	 * `icon` is the Navigation style `icons` row: ONE icon button in the line of
+	 * them, the same destination with the same menu, handlers, handle and name.
+	 * Only ever true for the visible region while the column is expanded; More's
+	 * rows inside the icon row's popover are ordinary list rows (`icon` false).
+	 */
+	const renderDestinationRow = (id: SidebarDestinationId, icon: boolean) => {
 		const item = destinationItems.get(id);
 		if (item === undefined) return null;
 		const region: SidebarRegion = regionOf(effectiveLayout, id);
@@ -1571,6 +1596,17 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 		const atTop = index <= 0;
 		const atBottom = index === -1 || index >= regionRows.length - 1;
 		const attention = item.attention ?? 0;
+		/*
+		 * The corner mark is the strip's AND the icon row's. The strip never takes a
+		 * Badge style (its pill is what the setting's default means there), so it
+		 * asks for `count`; the icon row follows the setting.
+		 */
+		const cornerStyle = icon ? badgeStyle : "count";
+		const cornerMark = sidebarBadgeMark(
+			cornerStyle,
+			attention,
+			item.needsYou === true,
+		);
 		/* What the EXPANDED row's trailing count draws; the strip keeps its pill. */
 		const trailingMark = sidebarBadgeMark(
 			badgeStyle,
@@ -1579,6 +1615,13 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 		);
 		const markLabel = rowName(item);
 		const held = dragId === id;
+		/*
+		 * NO DRAG IN THE ICON ROW: the gesture's geometry (`pinDragSlot`, the
+		 * insertion line, the trailing band) is a vertical list's. Reordering there
+		 * is the row menu (right-click, Shift+F10, the menu key) and the
+		 * Alt+Left / Alt+Right chord, which share `runRowAction` with the list.
+		 */
+		const dragEnabled = canCustomise && !icon;
 		/*
 		 * THE MENU OPENS AWAY FROM THE COLUMN'S INLINE-END EDGE (D5). `right` is a
 		 * physical side: in an RTL column the rail sits at the window's right edge,
@@ -1633,11 +1676,11 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 				onPointerEnter={item.onWarm}
 				onFocus={item.onWarm}
 				onPointerDown={
-					canCustomise ? (event) => startRowDrag(id, event) : undefined
+					dragEnabled ? (event) => startRowDrag(id, event) : undefined
 				}
-				onPointerMove={canCustomise ? moveRowDrag : undefined}
+				onPointerMove={dragEnabled ? moveRowDrag : undefined}
 				onPointerUp={
-					canCustomise
+					dragEnabled
 						? (event) => {
 								if (dragRef.current?.pointerId !== event.pointerId) return;
 								settleDrag(true);
@@ -1645,7 +1688,7 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 						: undefined
 				}
 				onPointerCancel={
-					canCustomise ? () => settleDrag(false, true) : undefined
+					dragEnabled ? () => settleDrag(false, true) : undefined
 				}
 				onKeyDown={
 					canCustomise
@@ -1664,14 +1707,20 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 									return;
 								}
 								/* Alt+Arrow reorders within the row's own region, the chord
-								   twin of the menu's two Move items. */
+								   twin of the menu's two Move items. The icon row runs along
+								   the inline axis, so its keys are Left and Right (flipped in
+								   RTL, where "earlier" is on the right). */
 								if (!event.altKey) return;
-								if (event.key !== "ArrowUp" && event.key !== "ArrowDown")
-									return;
+								const [backKey, forwardKey] = icon
+									? rtl
+										? ["ArrowRight", "ArrowLeft"]
+										: ["ArrowLeft", "ArrowRight"]
+									: ["ArrowUp", "ArrowDown"];
+								if (event.key !== backKey && event.key !== forwardKey) return;
 								event.preventDefault();
 								runRowAction(id, {
 									kind: "move",
-									delta: event.key === "ArrowUp" ? -1 : 1,
+									delta: event.key === backKey ? -1 : 1,
 								});
 							}
 						: undefined
@@ -1703,16 +1752,21 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 				 * widths - while a row is working, the sentence names the state.
 				 */
 				aria-label={
-					expanded && markLabel === item.label ? undefined : markLabel
+					expanded && !icon && markLabel === item.label ? undefined : markLabel
 				}
 				className={cn(
-					"flex min-h-[30px] min-w-0 flex-1 items-center rounded-md text-body-sm",
-					expanded
-						? cn("py-1", EXPANDED_BUTTON_SPACING)
-						: "justify-center gap-2 px-0",
+					icon
+						? /* An icon has no text, so its box is the strip button's 32px
+						     square and it always carries the name. */
+							"flex size-8 items-center justify-center rounded-md text-body-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2"
+						: "flex min-h-[30px] min-w-0 flex-1 items-center rounded-md text-body-sm",
+					!icon &&
+						(expanded
+							? cn("py-1", EXPANDED_BUTTON_SPACING)
+							: "justify-center gap-2 px-0"),
 				)}
 			>
-				{expanded ? (
+				{expanded && !icon ? (
 					glyph
 				) : (
 					/*
@@ -1735,12 +1789,25 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 					 */
 					<span className="relative flex size-7 shrink-0 items-center justify-center">
 						{glyph}
-						{attention > 0 && (
+						{cornerMark !== null && (
 							<span className="pointer-events-none absolute -top-1 -end-1.5 flex">
-								<AttentionBadge
+								<SidebarAttentionMark
 									count={attention}
+									needsYou={item.needsYou === true}
+									style={cornerStyle}
 									placement="corner"
 									data-tour-tag={item.attentionTag}
+								/>
+							</span>
+						)}
+						{icon && item.working && (
+							/* The icon has no trailing lane for the busy mark either, so it
+							   takes the other corner, as the collapsed More does. */
+							<span className="pointer-events-none absolute -bottom-0.5 -end-0.5 flex">
+								<LoaderCircle
+									size={12}
+									aria-hidden="true"
+									className="text-accent motion-safe:animate-spin"
 								/>
 							</span>
 						)}
@@ -1761,7 +1828,7 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 						/>
 					</span>
 				)}
-				{expanded && <span className="truncate">{item.label}</span>}
+				{expanded && !icon && <span className="truncate">{item.label}</span>}
 			</button>
 		);
 		const menu = canCustomise ? (
@@ -1786,7 +1853,7 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 				onOpenChange={(open) => setMenuRow(open ? id : null)}
 			>
 				<DropdownMenuTrigger asChild>
-					{expanded ? (
+					{expanded && !icon ? (
 						<button
 							type="button"
 							data-sidebar-row-menu=""
@@ -1809,13 +1876,17 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 					) : (
 						<span
 							aria-hidden="true"
-							className="pointer-events-none absolute inset-y-1 end-0 w-0"
+							className={cn(
+								"pointer-events-none absolute",
+								/* An icon's menu hangs under the icon it acts on. */
+								icon ? "inset-0" : "inset-y-1 end-0 w-0",
+							)}
 						/>
 					)}
 				</DropdownMenuTrigger>
 				<DropdownMenuContent
 					align="start"
-					side={menuSide}
+					side={icon ? "bottom" : menuSide}
 					sideOffset={expanded ? 6 : 16}
 					className="min-w-44"
 					/*
@@ -1898,7 +1969,7 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 						: undefined
 				}
 				className={cn(
-					DESTINATION_ROW,
+					icon ? "rounded-md" : DESTINATION_ROW,
 					"group/row relative",
 					rowState,
 					held && rowDragging,
@@ -1915,12 +1986,12 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 				 * and closes the panel. It wraps the BUTTON, inside the row's own item
 				 * (R1-3), never a second `<li>`.
 				 */}
-				{expanded ? (
+				{expanded && !icon ? (
 					button
 				) : (
 					<BrowserSafeTooltip
 						content={rowName(item)}
-						side={menuSide}
+						side={icon ? "bottom" : menuSide}
 						suppressed={dragId !== null}
 					>
 						{button}
@@ -1934,7 +2005,7 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 				 * chevron. `pointer-events-none`: the count is a status glyph, and the
 				 * row's button (which names it) is the control.
 				 */}
-				{expanded && (trailingMark !== null || item.working) && (
+				{expanded && !icon && (trailingMark !== null || item.working) && (
 					<span
 						aria-hidden="true"
 						className="pointer-events-none inline-flex shrink-0 items-center gap-1 pe-2"
@@ -2216,6 +2287,8 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 		);
 	};
 
+	/* The expanded column's Navigation style; the strip never takes it. */
+	const iconMode = expanded && navStyle === "icons";
 	const destinationStack = expanded
 		? "flex flex-col gap-0.5"
 		: "flex flex-col items-center gap-1";
@@ -2367,6 +2440,105 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 		);
 	};
 
+	/*
+	 * THE ICON ROW'S MORE: one more icon at the end of the line, and a popover for
+	 * the destinations behind it. The popover holds the ordinary list rows, so a
+	 * hidden destination keeps its label, its own count and its whole row menu
+	 * ("Show in sidebar", Move, Reset) with no second menu to maintain. The name,
+	 * the aggregate count (`moreAttentionCount`) and the working mark are the
+	 * list's More, said the same way; only the "closed" the aggregate waits for is
+	 * the popover's, not the saved fold preference's.
+	 */
+	const renderIconOverflow = () => {
+		if (moreRows.length === 0) return null;
+		const hiddenItems = moreRows
+			.map((id) => destinationItems.get(id))
+			.filter((item): item is NavItem => item !== undefined);
+		const moreAttention = moreAttentionCount(hiddenItems);
+		const moreMark = iconMoreOpen ? 0 : moreAttention;
+		const moreNeedsYou = hiddenItems.some(
+			(item) => (item.attention ?? 0) > 0 && item.needsYou === true,
+		);
+		const moreWorking = hiddenItems.some((item) => item.working === true);
+		const moreName =
+			moreAttention > 0
+				? t("ui.shell.sidebar_navigation.more_waiting", {
+						count: moreAttention,
+						countText: String(moreAttention),
+					})
+				: moreWorking
+					? t("ui.shell.sidebar_navigation.more_working")
+					: t("ui.library.page.more_destinations");
+		const reveals = moreRows.some((id) => destinationItems.get(id)?.isActive);
+		return (
+			<li key="nav-overflow" className="relative">
+				<Popover open={iconMoreOpen} onOpenChange={setIconMoreOpen}>
+					<BrowserSafeTooltip content={moreName} side="bottom">
+						<PopoverTrigger asChild>
+							<button
+								type="button"
+								data-tour-tag="nav-item-more"
+								data-sidebar-more=""
+								aria-label={moreName}
+								className={cn(
+									"flex size-8 items-center justify-center rounded-md",
+									"transition-colors duration-fast ease-out-quart",
+									"focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2",
+									reveals
+										? rowCurrent
+										: "text-ink-muted hover:bg-row-hover hover:text-ink",
+								)}
+							>
+								<span className="relative flex size-7 items-center justify-center">
+									<Ellipsis size={16} aria-hidden="true" />
+									{sidebarBadgeMark(badgeStyle, moreMark, moreNeedsYou) !==
+										null && (
+										<span className="pointer-events-none absolute -top-1 -end-1.5 flex">
+											<SidebarAttentionMark
+												count={moreMark}
+												needsYou={moreNeedsYou}
+												style={badgeStyle}
+												placement="corner"
+												data-tour-tag="nav-more-badge"
+											/>
+										</span>
+									)}
+									{moreWorking && (
+										<span className="pointer-events-none absolute -bottom-0.5 -end-0.5 flex">
+											<LoaderCircle
+												size={12}
+												aria-hidden="true"
+												className="text-accent motion-safe:animate-spin"
+											/>
+										</span>
+									)}
+								</span>
+							</button>
+						</PopoverTrigger>
+					</BrowserSafeTooltip>
+					<PopoverContent
+						align="start"
+						side="bottom"
+						className="w-60 p-1"
+						/* Choosing a destination is the end of the visit to the popover. */
+						onClickCapture={(event) => {
+							if (
+								(event.target as Element).closest(
+									"[data-tour-tag^='nav-item-']",
+								)
+							)
+								setIconMoreOpen(false);
+						}}
+					>
+						<ul id="sidebar-more-destinations" className={destinationStack}>
+							{moreRows.map(renderDestinationRowForWidth)}
+						</ul>
+					</PopoverContent>
+				</Popover>
+			</li>
+		);
+	};
+
 	if (!expanded) {
 		/*
 		 * The 56px strip. 48 would be the VS Code activity bar's width and what the
@@ -2500,9 +2672,18 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 						data-sidebar-dragging={dragId !== null ? "" : undefined}
 						className="relative min-h-0 max-h-[50dvh] overflow-y-auto select-none"
 					>
-						<ul data-sidebar-destinations="" className={destinationStack}>
-							{visibleRows.map(renderDestinationRowForWidth)}
-							{renderOverflowGroup()}
+						<ul
+							data-sidebar-destinations=""
+							className={
+								iconMode
+									? "flex flex-row flex-wrap items-center gap-0.5"
+									: destinationStack
+							}
+						>
+							{iconMode
+								? visibleRows.map((id) => renderDestinationRow(id, true))
+								: visibleRows.map(renderDestinationRowForWidth)}
+							{iconMode ? renderIconOverflow() : renderOverflowGroup()}
 						</ul>
 						{dropIndicator}
 					</div>
