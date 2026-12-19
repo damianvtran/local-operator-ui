@@ -24,6 +24,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+	armMediaTripwire,
 	createBlockRunner,
 	describeBlockFailures,
 	measureControls,
@@ -37,6 +38,11 @@ const ONE_OF_TWO = /1 of 2 candidate blocks failed/;
 const ONE_OF_TWO_NAMING_A = /1 of 2 candidate blocks failed:\n- a: boom/;
 const THREE_OF_THREE = /3 of 3 candidate blocks failed/;
 const DISK_FULL = /disk full/;
+const NO_OS_MEDIA_ACCESS =
+	/This synthetic proof may not request OS media access/;
+const SYNTHETIC_DEVICE_REQUIRED =
+	/expected a synthetic device and the original permission UI/;
+const TRIPWIRE_NOT_INSTALLED = /media safety tripwire did not install/;
 
 /** A runner whose every collaborator is observable, in the order it was called. */
 function harness(overrides = {}) {
@@ -804,4 +810,110 @@ test("measureControls skips intentional .sr-only text while still flagging clipp
 		],
 	});
 	assert.ok(overflowing.issues.includes("cue: text overflows control"));
+});
+
+test("armMediaTripwire traps preexisting runner camera grants and OS media prompts when serialized", () => {
+	const savedNative = globalThis.__askNative;
+	globalThis.__askNative = { mediaOSAttempts: [] };
+	try {
+		const originalAskCalls = [];
+		const makeElectron = ({
+			fakeDevice = true,
+			fakeUi = false,
+			cameraStatus = "granted",
+			micStatus = "denied",
+			writableStatus = true,
+		} = {}) => {
+			const systemPreferences = {
+				askForMediaAccess(device) {
+					originalAskCalls.push(device);
+					return Promise.resolve(true);
+				},
+			};
+			Object.defineProperty(systemPreferences, "getMediaAccessStatus", {
+				value(device) {
+					assert.equal(
+						this,
+						systemPreferences,
+						"delegated calls must stay bound to systemPreferences",
+					);
+					return device === "camera" ? cameraStatus : micStatus;
+				},
+				writable: writableStatus,
+				configurable: true,
+			});
+			return {
+				app: {
+					commandLine: {
+						hasSwitch: (flag) =>
+							(flag === "use-fake-device-for-media-stream" && fakeDevice) ||
+							(flag === "use-fake-ui-for-media-stream" && fakeUi),
+					},
+				},
+				systemPreferences,
+			};
+		};
+
+		// Evaluate through the exact `mainEval` wrapper with zero arguments.
+		const runInMainEval = new Function(
+			"process",
+			`const E=process.mainModule.require("electron");return (${armMediaTripwire.toString()})();`,
+		);
+		const stub = makeElectron();
+		const receipt = runInMainEval({
+			mainModule: {
+				require(id) {
+					assert.equal(id, "electron");
+					return stub;
+				},
+			},
+		});
+
+		assert.deepEqual(receipt, {
+			cameraStatus: "granted",
+			trappedCameraStatus: "not-determined",
+			syntheticDevice: true,
+			fakePermissionUi: false,
+		});
+		assert.equal(
+			stub.systemPreferences.getMediaAccessStatus("camera"),
+			"not-determined",
+		);
+		assert.equal(
+			stub.systemPreferences.getMediaAccessStatus("microphone"),
+			"denied",
+		);
+		assert.throws(
+			() => stub.systemPreferences.askForMediaAccess("camera"),
+			NO_OS_MEDIA_ACCESS,
+		);
+		assert.deepEqual(globalThis.__askNative.mediaOSAttempts, ["camera"]);
+		assert.deepEqual(originalAskCalls, []);
+
+		// Missing synthetic device switch or enabling fake permission UI still fails closed.
+		assert.throws(
+			() => armMediaTripwire(makeElectron({ fakeDevice: false })),
+			SYNTHETIC_DEVICE_REQUIRED,
+		);
+		assert.throws(
+			() => armMediaTripwire(makeElectron({ fakeUi: true })),
+			SYNTHETIC_DEVICE_REQUIRED,
+		);
+
+		// A non-writable `getMediaAccessStatus` fails the post-install check in sloppy `mainEval`.
+		const locked = makeElectron({ writableStatus: false });
+		assert.throws(
+			() =>
+				runInMainEval({
+					mainModule: { require: () => locked },
+				}),
+			TRIPWIRE_NOT_INSTALLED,
+		);
+	} finally {
+		if (savedNative === undefined) {
+			Reflect.deleteProperty(globalThis, "__askNative");
+		} else {
+			globalThis.__askNative = savedNative;
+		}
+	}
 });

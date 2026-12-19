@@ -942,29 +942,47 @@ function installBarriers(ownerId, windowId, pageIds, sessionId) {
 
 // Separate from the UI rows so a missing media prerequisite leaves their actual
 // receipts intact. It is still a failing lane, not permission to try OS grants.
-function armMediaTripwire() {
-	const E = process.mainModule.require("electron");
+// Exported for unit tests and serialized via `.toString()` into `mainEval`,
+// so keep all logic self-contained inside this function body.
+export function armMediaTripwire(E = process.mainModule.require("electron")) {
 	if (
 		!E.app.commandLine.hasSwitch("use-fake-device-for-media-stream") ||
 		E.app.commandLine.hasSwitch("use-fake-ui-for-media-stream")
 	) {
 		throw Error("expected a synthetic device and the original permission UI");
 	}
-	const cameraStatus = E.systemPreferences.getMediaAccessStatus("camera");
-	if (cameraStatus === "granted") {
-		throw Error(
-			"refusing a runner app identity with a preexisting camera grant",
-		);
-	}
+	const runnerCameraStatus = E.systemPreferences.getMediaAccessStatus("camera");
+	// Hosted macOS runners (e.g. GitHub Actions macos-15) report `"granted"` for
+	// camera on the runner app identity even with no hardware camera. Trap camera
+	// TCC status to `"not-determined"` so `MediaPermissions.check()` can never
+	// auto-grant on preexisting runner state and any regressed stale Allow hits
+	// `askForMediaAccess` and trips `askTrap`.
+	const originalGetMediaAccessStatus =
+		E.systemPreferences.getMediaAccessStatus.bind(E.systemPreferences);
+	const statusTrap = (device) =>
+		device === "camera"
+			? "not-determined"
+			: originalGetMediaAccessStatus(device);
 	// A stale Allow in a regressed build is a failing observation, not a prompt.
-	const trap = (device) => {
+	const askTrap = (device) => {
 		globalThis.__askNative.mediaOSAttempts.push(device);
 		throw Error("This synthetic proof may not request OS media access");
 	};
-	E.systemPreferences.askForMediaAccess = trap;
-	if (E.systemPreferences.askForMediaAccess !== trap)
+	E.systemPreferences.getMediaAccessStatus = statusTrap;
+	E.systemPreferences.askForMediaAccess = askTrap;
+	if (
+		E.systemPreferences.getMediaAccessStatus !== statusTrap ||
+		E.systemPreferences.askForMediaAccess !== askTrap ||
+		E.systemPreferences.getMediaAccessStatus("camera") !== "not-determined"
+	) {
 		throw Error("media safety tripwire did not install");
-	return { cameraStatus, syntheticDevice: true, fakePermissionUi: false };
+	}
+	return {
+		cameraStatus: runnerCameraStatus,
+		trappedCameraStatus: "not-determined",
+		syntheticDevice: true,
+		fakePermissionUi: false,
+	};
 }
 
 // Run in the owner renderer, without scrolling anything for the shutter. A
