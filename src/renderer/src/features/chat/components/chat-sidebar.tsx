@@ -312,6 +312,7 @@ import {
 	parseSidebarView,
 	raiseSectionCap,
 	rosterFieldShown,
+	sectionFolded,
 	sectionIsGrown,
 	sectionMoreLabel,
 	sectionMoreName,
@@ -321,6 +322,7 @@ import {
 	tagGroupCollapsed,
 	tagSurfaceOn,
 	toggleSectionDisclosure,
+	toggleSectionFold,
 	toggleTagDisclosure,
 	withholdPastHorizon,
 } from "../chat-sidebar-view";
@@ -1964,6 +1966,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 		colourful,
 		rowDots,
 		tagHeadings,
+		foldHeadings,
 	} = sanitizeSidebarAppearance(rawSidebarAppearance);
 	/*
 	 * Tag headers and tag dots read these. `undefined` at the defaults, so the
@@ -7701,17 +7704,65 @@ export const ChatSidebar = memo(function ChatSidebar({
 		);
 	};
 	/*
-	 * `key` is the section's own key, passed only by the chat sections: with the
-	 * Colourful sidebar on, it picks the heading's accent (`sectionHeadingColour`,
-	 * which has no entry for Needs you). Absent or off draws today's heading.
+	 * `key` is the section's own key, passed only by the chat sections. With the
+	 * Colourful sidebar on it picks the heading's accent (`sectionHeadingColour`,
+	 * which has no entry for Needs you). With "Fold headings" on, `fold` makes the
+	 * heading a disclosure for that key (`section:<key>` in the same
+	 * `chat-sidebar-disclosures` map the tag groups use). Both off, or no key:
+	 * today's static heading.
 	 */
-	const sectionLabel = (label: string, action?: ReactNode, key?: string) => (
-		<SidebarSectionHeading
-			label={label}
-			action={action}
-			tone={colourful && key ? sectionHeadingColour(key) : undefined}
-		/>
-	);
+	const sectionLabel = (
+		label: string,
+		action?: ReactNode,
+		key?: string,
+		fold?: readonly CanonicalSessionRow[],
+	) => {
+		const open = !(key && foldHeadings && sectionFolded(expanded, key));
+		return (
+			<SidebarSectionHeading
+				label={label}
+				action={action}
+				tone={colourful && key ? sectionHeadingColour(key) : undefined}
+				disclosure={
+					foldHeadings && key && fold
+						? {
+								key,
+								open,
+								toggle: () => setExpanded((cur) => toggleSectionFold(cur, key)),
+								glyph: (
+									<ChevronRight
+										aria-hidden="true"
+										className={cn(
+											"size-3.5 shrink-0 text-ink-dim rtl:-scale-x-100",
+											open && "rotate-90 rtl:-rotate-90",
+										)}
+									/>
+								),
+								fold: {
+									count: fold.length,
+									attention: fold.filter(needsSidebarAttention).length,
+								},
+							}
+						: undefined
+				}
+			/>
+		);
+	};
+	/*
+	 * THE ROWS A FOLDED SECTION STILL DRAWS: none, except the CURRENT row. Folding
+	 * must not make the chat the reader is in unreachable (the sidebar's own
+	 * keyboard walk and "where am I" both read the drawn rows), so a folded section
+	 * keeps that one row, and the count on its heading stays the whole section's.
+	 * Collapsed rows are not in the DOM, so the up/down walk skips them by itself.
+	 * With the setting off this returns `rows` untouched.
+	 */
+	const foldedBody = <T extends { session_id: string }>(
+		rows: readonly T[],
+		key: string,
+	): readonly T[] =>
+		foldHeadings && sectionFolded(expanded, key)
+			? rows.filter((row) => row.session_id === currentRowId)
+			: rows;
 	/*
 	 * THE LIST'S ONE TAB STOP (§C4 and UX-BASELINE U6; the U2 walk's 70 presses).
 	 *
@@ -9942,8 +9993,13 @@ export const ChatSidebar = memo(function ChatSidebar({
 			)}
 			{needsYouShown && needsYouRows.length > 0 && (
 				<section ref={needsYouSectionRef} data-chat-section="needs_you">
-					{sectionLabel(t(SIDEBAR_SECTION_LABEL.needs_you))}
-					{needsYouRows.map((row) =>
+					{sectionLabel(
+						t(SIDEBAR_SECTION_LABEL.needs_you),
+						undefined,
+						"needs_you",
+						needsYouRows,
+					)}
+					{foldedBody(needsYouRows, "needs_you").map((row) =>
 						sessionRow(row, false, false, "needs_you"),
 					)}
 				</section>
@@ -9965,8 +10021,16 @@ export const ChatSidebar = memo(function ChatSidebar({
 						t(SIDEBAR_SECTION_LABEL.pinned),
 						firstSection === null ? markAllReadControl : undefined,
 						"pinned",
+						orderedPinned,
 					)}
-					{taggedRows(orderedPinned, "pinned", false, pinnedTagGroups)}
+					{sectionFolded(expanded, "pinned") && foldHeadings
+						? taggedRows(
+								[...foldedBody(orderedPinned, "pinned")],
+								"pinned",
+								false,
+								null,
+							)
+						: taggedRows(orderedPinned, "pinned", false, pinnedTagGroups)}
 					{/*
 					 * THE INSERTION INDICATOR, and it exists ONLY while a drag does: a 2px line in
 					 * the gap the row would land in, `bg-accent`'s colour step and nothing else -
@@ -10022,16 +10086,23 @@ export const ChatSidebar = memo(function ChatSidebar({
 								 */
 								key === firstSection ? markAllReadControl : undefined,
 								key,
+								rows,
 							)}
-							{key === "unread" &&
-								sectionTagGroups?.questions.map((row) => sessionRow(row))}
-							{taggedRows(
-								key === "unread" && sectionTagGroups
-									? sectionTagGroups.ordinary
-									: rows,
-								key,
-								false,
-								sectionTagGroups?.groups[key] ?? null,
+							{foldHeadings && sectionFolded(expanded, key) ? (
+								taggedRows([...foldedBody(rows, key)], key, false, null)
+							) : (
+								<>
+									{key === "unread" &&
+										sectionTagGroups?.questions.map((row) => sessionRow(row))}
+									{taggedRows(
+										key === "unread" && sectionTagGroups
+											? sectionTagGroups.ordinary
+											: rows,
+										key,
+										false,
+										sectionTagGroups?.groups[key] ?? null,
+									)}
+								</>
 							)}
 						</section>
 					);

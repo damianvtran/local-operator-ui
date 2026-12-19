@@ -513,7 +513,7 @@ const normalise = (html) =>
 async function renderToday(
 	rows,
 	{ groupBy, orderBy },
-	{ appearance, withDom } = {},
+	{ appearance, withDom, selected } = {},
 ) {
 	globalThis.__tags = TAGS;
 	globalThis.__rows = rows;
@@ -533,6 +533,8 @@ async function renderToday(
 		},
 	});
 	lib.useCanonicalSessionsStore.setState({
+		// A viewed chat is the current row only when no draft holds the focus.
+		...(selected === undefined ? {} : { activeDraftKey: null }),
 		sessions: rows,
 		loading: false,
 		error: null,
@@ -553,7 +555,7 @@ async function renderToday(
 					lib.QueryClientProvider,
 					{ client: queryClient },
 					React.createElement(lib.ChatSidebar, {
-						selectedConversation: undefined,
+						selectedConversation: selected,
 						onSelectConversation: () => undefined,
 						onStageDraft: () => undefined,
 					}),
@@ -852,6 +854,10 @@ test("a setting changed while the sidebar is mounted updates the SAME rows: time
  * The slots the fixture's tags derive to (`sidebar-tag-colour.test.mjs` freezes
  * the mapping): tag-review -> 7, tag-project -> 1.
  */
+const TAG_INK_VAR = /^var\(--lo-tag-ink-\d\)$/;
+const DIGITS = /^\d+$/;
+const NEEDS_YOU_LABEL = /Needs you, /;
+const A_DIGIT = /\d/;
 const SLOT = { "tag-review": 7, "tag-project": 1 };
 const FLAT = MODES.find((m) => m.groupBy === "flat");
 const TAG = MODES.find((m) => m.groupBy === "tag");
@@ -888,7 +894,8 @@ async function look(appearance, mode = SECTION) {
 				tagNames: [...container.querySelectorAll("[data-chat-tag-group]")].map(
 					(group) => ({
 						id: group.getAttribute("data-chat-tag-group"),
-						colour: group.querySelector("h3[title], span[title]")?.style?.color ?? "",
+						colour:
+							group.querySelector("h3[title], span[title]")?.style?.color ?? "",
 					}),
 				),
 				headings: [
@@ -932,7 +939,7 @@ test("colourful: section headings take their accent, Needs you never does, tag n
 	);
 	assert.equal(by.needs_you, "", "the warning section keeps its ink");
 	assert.equal(by.pinned, "var(--lo-tag-ink-6)");
-	assert.match(by.today ?? by.unread ?? by.running, /^var\(--lo-tag-ink-\d\)$/);
+	assert.match(by.today ?? by.unread ?? by.running, TAG_INK_VAR);
 	// Tag names are drawn by Tag grouping (time sections draw no tag headers here).
 	const grouped = await look({ ...DEFAULTS, colourful: true }, TAG);
 	const names = Object.fromEntries(
@@ -1004,4 +1011,189 @@ test("tag headings 'clear': a glyph on every tag group, never on Untagged", asyn
 	const standard = await look({ ...DEFAULTS }, TAG);
 	assert.equal(standard.glyphs.length, 0);
 	assert.equal(standard.html, golden["tag|active-first"]);
+});
+
+/* ------------------------------------------------------ foldable headings */
+
+const FOLD_KEY = "chat-sidebar-disclosures";
+const FOLD_ON = { ...DEFAULTS, foldHeadings: true };
+
+/** Mount with the fold map preset, read what a case asks, return the saved map. */
+async function folded(appearance, preset, read, selected) {
+	values.set(FOLD_KEY, JSON.stringify(preset));
+	let out;
+	await renderToday(fixtureRows(), SECTION, {
+		appearance,
+		selected,
+		withDom: async (container) => {
+			out = await read(container);
+		},
+	});
+	const saved = JSON.parse(values.get(FOLD_KEY) ?? "{}");
+	values.delete(FOLD_KEY);
+	return { out, saved };
+}
+const headingFacts = (container) =>
+	[...container.querySelectorAll("[data-chat-heading-fold]")].map((button) => ({
+		key: button.getAttribute("data-chat-heading-fold"),
+		expanded: button.getAttribute("aria-expanded"),
+		count:
+			button.querySelector("[data-sidebar-heading-count]")?.textContent ?? null,
+		name: button.getAttribute("aria-label"),
+		isRow: button.hasAttribute("data-chat-row"),
+		rows: [
+			...(button
+				.closest("[data-chat-section]")
+				?.querySelectorAll("[data-chat-row]:not([data-chat-heading-fold])") ??
+				[]),
+		].length,
+	}));
+
+test("fold headings off: no heading is a button, whatever the saved map holds", async () => {
+	const { out } = await folded(DEFAULTS, { "section:pinned": false }, (c) => ({
+		buttons: c.querySelectorAll("[data-chat-heading-fold]").length,
+		pinnedRows: c.querySelectorAll(
+			'[data-chat-section="pinned"] [data-chat-row]',
+		).length,
+	}));
+	assert.equal(out.buttons, 0);
+	assert.ok(
+		out.pinnedRows > 0,
+		"a stale fold key does nothing while the setting is off",
+	);
+});
+
+test("fold headings on: Needs you, Pinned and the time headings are open disclosures with a count", async () => {
+	const { out } = await folded(FOLD_ON, {}, headingFacts);
+	const keys = out.map((h) => h.key);
+	for (const key of ["needs_you", "pinned"]) assert.ok(keys.includes(key), key);
+	assert.ok(
+		keys.some((k) =>
+			["today", "yesterday", "week", "older", "unread", "running"].includes(k),
+		),
+	);
+	for (const h of out) {
+		assert.equal(h.expanded, "true");
+		assert.equal(h.isRow, true, "in the up/down walk like a tag header");
+		assert.ok(DIGITS.test(h.count), `${h.key} count ${h.count}`);
+		assert.equal(
+			h.rows,
+			Number(h.count),
+			`${h.key}: open section draws all its rows`,
+		);
+	}
+});
+
+test("a folded section draws no rows, keeps its count, and the choice is the saved map's", async () => {
+	const open = await folded(FOLD_ON, {}, headingFacts);
+	const pinnedOpen = open.out.find((h) => h.key === "pinned");
+	const { out, saved } = await folded(
+		FOLD_ON,
+		{ "section:pinned": false },
+		headingFacts,
+	);
+	const pinned = out.find((h) => h.key === "pinned");
+	assert.equal(pinned.expanded, "false");
+	assert.equal(
+		pinned.rows,
+		0,
+		"the folded rows are not drawn, so the walk skips them",
+	);
+	assert.equal(
+		pinned.count,
+		pinnedOpen.count,
+		"the whole section's count survives the fold",
+	);
+	for (const h of out.filter((x) => x.key !== "pinned"))
+		assert.equal(h.expanded, "true");
+	// Reload keeps it: the same map is read and written back unchanged.
+	assert.deepEqual(saved, { "section:pinned": false });
+});
+
+test("pressing a heading folds it, writes section:<key>, and an unfold removes the key", async () => {
+	const { out, saved } = await folded(
+		FOLD_ON,
+		{ "tag:keep": false, "agent:a": true },
+		async (container) => {
+			const button = container.querySelector(
+				'[data-chat-heading-fold="pinned"]',
+			);
+			await act(async () => button.click());
+			const after = headingFacts(container).find((h) => h.key === "pinned");
+			const mid = JSON.parse(values.get(FOLD_KEY) ?? "{}");
+			await act(async () =>
+				container.querySelector('[data-chat-heading-fold="pinned"]').click(),
+			);
+			return {
+				after,
+				mid,
+				reopened: headingFacts(container).find((h) => h.key === "pinned"),
+			};
+		},
+	);
+	assert.equal(out.after.expanded, "false");
+	assert.equal(out.after.rows, 0);
+	assert.equal(out.mid["section:pinned"], false);
+	assert.equal(out.reopened.expanded, "true");
+	assert.ok(out.reopened.rows > 0);
+	// Other writers' keys are untouched, and the unfold left no `true` behind.
+	assert.deepEqual(saved, { "tag:keep": false, "agent:a": true });
+});
+
+test("a folded Needs you keeps its attention count on the heading", async () => {
+	const { out } = await folded(FOLD_ON, { "section:needs_you": false }, (c) => {
+		const button = c.querySelector('[data-chat-heading-fold="needs_you"]');
+		return {
+			label: button.getAttribute("aria-label"),
+			badge: button.textContent,
+			rows: c.querySelectorAll(
+				'[data-chat-section="needs_you"] [data-chat-row]:not([data-chat-heading-fold])',
+			).length,
+		};
+	});
+	assert.equal(out.rows, 0);
+	assert.match(out.label, NEEDS_YOU_LABEL);
+	assert.match(out.badge, A_DIGIT);
+});
+
+test("the current row stays reachable inside a folded section", async () => {
+	const { out } = await folded(
+		FOLD_ON,
+		{ "section:pinned": false },
+		(c) => ({
+			rows: [
+				...c.querySelectorAll(
+					'[data-chat-section="pinned"] [data-chat-row]:not([data-chat-heading-fold])',
+				),
+			].length,
+			count: c.querySelector(
+				'[data-chat-heading-fold="pinned"] [data-sidebar-heading-count]',
+			)?.textContent,
+		}),
+		"aa0000000002",
+	);
+	assert.equal(out.rows, 1, "only the viewed chat is kept");
+	assert.ok(Number(out.count) > 1, "the count is still the whole section's");
+});
+
+test("folding keeps the mark-all-read control and the heading is still sticky", async () => {
+	const off = await folded(
+		DEFAULTS,
+		{},
+		(c) => c.querySelectorAll("[data-mark-all-read]").length,
+	);
+	const on = await folded(
+		FOLD_ON,
+		{ "section:needs_you": false, "section:pinned": false },
+		(c) => ({
+			control: c.querySelectorAll("[data-mark-all-read]").length,
+			sticky: c.querySelectorAll("[data-sidebar-sticky-heading]").length,
+		}),
+	);
+	assert.equal(
+		on.out.control,
+		off.out,
+		"the bulk read control is where it was",
+	);
+	assert.ok(on.out.sticky >= 3);
 });
