@@ -24,9 +24,9 @@
  * a request to re-focus anything.
  */
 
-import { clearProviderLoginIntent } from "@features/chat/canonical/inline-provider-login-intent";
 import type { NavigateFunction, NavigateOptions } from "react-router-dom";
 import { create } from "zustand";
+import { clearProviderLoginIntent } from "../chat/canonical/inline-provider-login-intent";
 import {
 	DEFAULT_SETTINGS_PANEL,
 	type SettingsPanelId,

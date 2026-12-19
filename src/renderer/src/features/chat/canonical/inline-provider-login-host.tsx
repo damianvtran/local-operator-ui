@@ -46,6 +46,7 @@ import {
 	useDesktopProviders,
 } from "@shared/api/local-operator/desktop-hooks";
 import { mcpCatalogKeys } from "@shared/api/local-operator/mcp-catalog";
+import { mcpKeys } from "@shared/api/local-operator/mcp-list";
 import { BaseDialog } from "@shared/components/common/base-dialog";
 import { getModelsForHostingProvider } from "@shared/components/hosting/hosting-model-manifest";
 import { apiConfig } from "@shared/config/api-config";
@@ -63,7 +64,7 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
 import { useModelsStore } from "@shared/store/models-store";
 import { useAppearanceIsDark } from "@shared/themes/use-resolved-appearance";
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DefaultsApplied } from "../../../../../shared/desktop-contract";
 import type { DesktopPlugin } from "../../../../../shared/desktop-control-contract";
 import { InlineProviderLoginCard } from "./inline-provider-login-card";
@@ -97,6 +98,10 @@ type DirectMcpSignIn = {
 	identity: string;
 	action: "login" | "reauth";
 	operationId: string | null;
+	/** Whether an active operation or `connecting` row was already observed. */
+	seenActive: boolean;
+	/** Active integrations query `dataUpdateCount` when this watch was armed. */
+	armedUpdateCount: number;
 };
 
 const mcpTargetMatches = (
@@ -431,7 +436,20 @@ function McpPluginLoginAdapter({ value }: { value: InlineProviderLogin }) {
 	const [directSignIn, setDirectSignIn] = useState<DirectMcpSignIn | null>(
 		null,
 	);
+	const [observedUpdateCount, setObservedUpdateCount] = useState(0);
 	const [dialog, setDialog] = useState<McpSignInTarget | null>(null);
+	const integrationsQueryKey = useMemo(
+		() =>
+			integrations.route === "catalog"
+				? mcpCatalogKeys.catalog(
+						integrations.catalogCwd,
+						integrations.sessionId,
+					)
+				: integrations.route === "session" && integrations.sessionId
+					? mcpKeys.list(integrations.sessionId)
+					: null,
+		[integrations.route, integrations.catalogCwd, integrations.sessionId],
+	);
 	const [signInPhase, setSignInPhase] = useState<SignInPhase>({
 		kind: "starting",
 	});
@@ -517,11 +535,40 @@ function McpPluginLoginAdapter({ value }: { value: InlineProviderLogin }) {
 		}
 	}, [dialog, signInPhase.kind, resolution.status, closeDialog]);
 
+	// Observe cache updates (including deeply-equal refetches where structural
+	// sharing preserves the document reference) while a direct sign-in is active.
+	const watchingDirectSignIn = directSignIn !== null;
+	useEffect(() => {
+		if (!watchingDirectSignIn || !integrationsQueryKey) {
+			setObservedUpdateCount(0);
+			return;
+		}
+		return queryClient.getQueryCache().subscribe((event) => {
+			if (
+				event.type === "updated" &&
+				event.action.type === "success" &&
+				event.query ===
+					queryClient
+						.getQueryCache()
+						.find({ queryKey: integrationsQueryKey, exact: true })
+			) {
+				setObservedUpdateCount(event.query.state.dataUpdateCount);
+			}
+		});
+	}, [watchingDirectSignIn, integrationsQueryKey, queryClient]);
+
 	// Watch an in-flight direct sign-in using static `visibleIntegrationIdentity`
 	// so `row.status -> connecting` never drops the fallback watcher (M2).
 	useEffect(() => {
 		if (!directSignIn) return;
-		const matchingRow = servers.find(
+		if (resolution.status === "connected") {
+			setDirectSignIn(null);
+			return;
+		}
+		const liveDocument = integrations.readDocument() ?? document;
+		const liveServers = liveDocument?.servers ?? servers;
+		const liveOperations = liveDocument?.operations ?? operations;
+		const matchingRow = liveServers.find(
 			(server) =>
 				server.name === directSignIn.name &&
 				visibleIntegrationIdentity(server) === directSignIn.identity,
@@ -531,28 +578,72 @@ function McpPluginLoginAdapter({ value }: { value: InlineProviderLogin }) {
 			return;
 		}
 		const op = directSignIn.operationId
-			? (operations.find((item) => item.id === directSignIn.operationId) ??
+			? (liveOperations.find((item) => item.id === directSignIn.operationId) ??
 				null)
-			: runningOperationFor(directSignIn.name, operations);
-		if (!op) return;
-		if (op.status === "running") {
-			if (op.browser_opened === false) {
-				setDirectSignIn(null);
-				setSignInPhase({ kind: "running", operation: op });
-				setSignInOperationId(op.id);
-				setDialog({
-					name: directSignIn.name,
-					identity: directSignIn.identity,
-					action: directSignIn.action,
-				});
+			: runningOperationFor(directSignIn.name, liveOperations);
+		if (op) {
+			if (op.status === "running") {
+				if (op.browser_opened === false) {
+					setDirectSignIn(null);
+					setSignInPhase({ kind: "running", operation: op });
+					setSignInOperationId(op.id);
+					setDialog({
+						name: directSignIn.name,
+						identity: directSignIn.identity,
+						action: directSignIn.action,
+					});
+					return;
+				}
+				if (!directSignIn.seenActive) {
+					setDirectSignIn((current) =>
+						current ? { ...current, seenActive: true } : current,
+					);
+				}
+				return;
+			}
+			setDirectSignIn(null);
+			return;
+		}
+		if (matchingRow.status === "connecting") {
+			if (!directSignIn.seenActive) {
+				setDirectSignIn((current) =>
+					current ? { ...current, seenActive: true } : current,
+				);
 			}
 			return;
 		}
-		setDirectSignIn(null);
-	}, [directSignIn, operations, servers]);
+		const currentUpdateCount = Math.max(
+			observedUpdateCount,
+			integrationsQueryKey
+				? (queryClient.getQueryState(integrationsQueryKey)?.dataUpdateCount ??
+						0)
+				: 0,
+		);
+		// Wait for a post-start refresh (or a previously observed active operation
+		// or `connecting` row) before treating an absent operation as settled so an
+		// immediate pre-refetch render with `operations: []` keeps watching.
+		if (
+			directSignIn.seenActive ||
+			currentUpdateCount > directSignIn.armedUpdateCount
+		) {
+			setDirectSignIn(null);
+		}
+	}, [
+		directSignIn,
+		resolution.status,
+		integrations.readDocument,
+		document,
+		operations,
+		servers,
+		integrationsQueryKey,
+		queryClient,
+		observedUpdateCount,
+	]);
 
 	const startDialogSignIn = useCallback(
 		async (name: string, action: "login" | "reauth") => {
+			if (inFlightRef.current) return;
+			inFlightRef.current = true;
 			setSignInPhase({ kind: "starting" });
 			setSignInOperationId(null);
 			try {
@@ -572,6 +663,8 @@ function McpPluginLoginAdapter({ value }: { value: InlineProviderLogin }) {
 					kind: "refused",
 					message: integrationFailureMessage("grant", cause, grantRunning),
 				});
+			} finally {
+				inFlightRef.current = false;
 			}
 		},
 		[integrations.control, integrations.markNeedsKey, grantRunning],
@@ -593,8 +686,14 @@ function McpPluginLoginAdapter({ value }: { value: InlineProviderLogin }) {
 					name: row.name,
 				});
 				if (!mountedRef.current) return;
-				const liveOps =
-					(integrations.readDocument() ?? document)?.operations ?? operations;
+				const liveDocument = integrations.readDocument() ?? document;
+				const liveOps = liveDocument?.operations ?? operations;
+				const liveRow =
+					liveDocument?.servers.find(
+						(server) =>
+							server.name === staticTarget.name &&
+							visibleIntegrationIdentity(server) === staticTarget.identity,
+					) ?? null;
 				const op =
 					(operationId
 						? liveOps.find((item) => item.id === operationId)
@@ -606,9 +705,17 @@ function McpPluginLoginAdapter({ value }: { value: InlineProviderLogin }) {
 					return;
 				}
 				if (!op || op.status === "running") {
+					if (!op && resolveCurrent().status === "connected") return;
+					const armedUpdateCount = integrationsQueryKey
+						? (queryClient.getQueryState(integrationsQueryKey)
+								?.dataUpdateCount ?? 0)
+						: 0;
+					setObservedUpdateCount(armedUpdateCount);
 					setDirectSignIn({
 						...staticTarget,
 						operationId: operationId ?? op?.id ?? null,
+						seenActive: Boolean(op) || liveRow?.status === "connecting",
+						armedUpdateCount,
 					});
 				}
 			} catch (cause) {
@@ -639,6 +746,9 @@ function McpPluginLoginAdapter({ value }: { value: InlineProviderLogin }) {
 			document,
 			operations,
 			grantRunning,
+			resolveCurrent,
+			integrationsQueryKey,
+			queryClient,
 		],
 	);
 
@@ -797,15 +907,21 @@ function McpPluginLoginAdapter({ value }: { value: InlineProviderLogin }) {
 	const statusView = resolution.row
 		? integrationStatus(resolution.row, operations, integrations.memories)
 		: null;
+	const isConnected = resolution.status === "connected";
 	const busy =
-		starting ||
-		installing ||
-		install.isPending ||
-		directSignIn !== null ||
-		Boolean(statusView?.busy);
+		!isConnected &&
+		(starting ||
+			installing ||
+			install.isPending ||
+			directSignIn !== null ||
+			Boolean(statusView?.busy));
 
-	const statusLabel =
-		installing || install.isPending
+	// A connected card is authoritative and never displays "Signing in…" while
+	// an earlier `directSignIn` watch clears.
+	const statusLabel = isConnected
+		? (statusView?.label ??
+			t("ui.settings.integrations.integration_model.connected"))
+		: installing || install.isPending
 			? t("ui.plugins.installing")
 			: installError
 				? installError
@@ -886,6 +1002,7 @@ function McpPluginLoginAdapter({ value }: { value: InlineProviderLogin }) {
 					keyRoute={offersKey(dialogRow)}
 					phase={signInPhase}
 					onStart={() => {
+						if (inFlightRef.current) return;
 						const liveRow = (
 							integrations.readDocument() ?? document
 						)?.servers.find((server) => mcpTargetMatches(server, dialog));

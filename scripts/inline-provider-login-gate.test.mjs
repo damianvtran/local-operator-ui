@@ -1142,3 +1142,502 @@ test("D3/D4/M2/m4/D9: McpPluginLoginAdapter installs & logs in directly in chat,
 		dom.window.api = undefined;
 	}
 });
+
+test("W2-M1: McpPluginLoginAdapter clears directSignIn when browser_opened=true refreshes with operations: [] to Connected or failed retry, while keeping pre-refetch watcher alive", async () => {
+	const controls = [];
+	let controlMode = "running_browser_opened";
+	let catalogDoc = {
+		cwd: null,
+		servers: [syntheticIntegration()],
+		operations: [],
+	};
+	dom.window.api = {
+		desktop: {
+			request: async (request) => {
+				switch (request.op) {
+					case "capabilities":
+						return ok({
+							desktop_contract: 1,
+							desktop_available: true,
+							desktop_auth: "bearer",
+							features: { plugins: 1, mcp_catalog: 1 },
+						});
+					case "plugins.list":
+						return ok({ data: { items: [syntheticPlugin()] } });
+					case "mcp.catalog":
+						return ok({ data: catalogDoc });
+					case "mcp.catalog.control": {
+						controls.push(request.control);
+						const opId = `w2-m1-op-${controls.length}`;
+						if (controlMode === "running_browser_opened") {
+							const op = {
+								id: opId,
+								name: request.control.name,
+								action: request.control.action,
+								status: "running",
+								browser_opened: true,
+								authorization_url: "https://mcp.notion.com/oauth/browser",
+								created_at: controls.length,
+								credential_removed: false,
+							};
+							catalogDoc = {
+								cwd: null,
+								servers: [
+									syntheticIntegration({
+										status: "connecting",
+										actions: ["test", "remove"],
+									}),
+								],
+								operations: [op],
+							};
+							return ok({ data: { ...catalogDoc, operation: op } });
+						}
+						// Pre-refetch shape: control returns `operation` while `operations`
+						// is still `[]` and the row has not transitioned to `connecting`.
+						const preRefetchOp = {
+							id: opId,
+							name: request.control.name,
+							action: request.control.action,
+							status: "running",
+							browser_opened: true,
+							authorization_url: "https://mcp.notion.com/oauth/pre-refetch",
+							created_at: controls.length,
+							credential_removed: false,
+						};
+						catalogDoc = {
+							cwd: null,
+							servers: [syntheticIntegration()],
+							operations: [],
+						};
+						return ok({ data: { ...catalogDoc, operation: preRefetchOp } });
+					}
+					default:
+						return ok(null);
+				}
+			},
+		},
+	};
+
+	const findDocButton = (label) =>
+		[...document.querySelectorAll("button")].find(
+			(candidate) => candidate.textContent === label,
+		);
+	const mcpValue = {
+		type: "provider-login",
+		target: { kind: "mcp_plugin", id: "notion" },
+	};
+	const client = new QueryClient({
+		defaultOptions: {
+			queries: { retry: false, gcTime: 0 },
+			mutations: { gcTime: 0 },
+		},
+	});
+	const host = document.createElement("div");
+	document.body.append(host);
+	const root = createRoot(host);
+	try {
+		await act(async () => {
+			root.render(
+				h(
+					QueryClientProvider,
+					{ client },
+					h(
+						m.InlineUiProvider,
+						{ providerLoginEnabled: true },
+						h(m.InlineProviderLoginHost, { value: mcpValue }),
+					),
+				),
+			);
+		});
+
+		const signInLabel = m.t(
+			"ui.settings.integrations.integration_model.sign_in",
+		);
+		const signingInLabel = m.t(
+			"ui.settings.integrations.integration_model.signing_in",
+		);
+		const connectedLabel = m.t(
+			"ui.settings.integrations.integration_model.connected",
+		);
+		const needsSignInLabel = m.t(
+			"ui.settings.integrations.integration_model.needs_sign_in",
+		);
+
+		// 1) browser_opened=true -> catalog refresh with operations: [] + Connected
+		// must show Connected (NEVER "Signing in…"), clear directSignIn, and have no action button.
+		const firstSignInBtn = await waitFor(
+			() => findDocButton(signInLabel),
+			"initial Sign in button",
+		);
+		await act(async () => {
+			firstSignInBtn.click();
+		});
+		await waitFor(
+			() =>
+				controls.length === 1 &&
+				host.querySelector("output")?.textContent === signingInLabel,
+			"browser_opened=true directSignIn active",
+		);
+
+		catalogDoc = {
+			cwd: null,
+			servers: [
+				syntheticIntegration({
+					status: "connected",
+					status_basis: "probe",
+					auth: { kind: "oauth", signed_in: true, secret_refs: [] },
+					actions: ["test", "reauth", "sign_out", "remove"],
+					credential_state: "synced",
+				}),
+			],
+			operations: [],
+		};
+		await act(async () => {
+			await client.invalidateQueries({
+				queryKey: ["desktop", "mcp-catalog"],
+			});
+		});
+		await waitFor(
+			() =>
+				host
+					.querySelector('[data-lo-inline-ui="provider-login"]')
+					?.getAttribute("data-provider-login-status") === "connected",
+			"Connected card after operations: [] refresh",
+		);
+		assert.equal(
+			host.querySelector("output")?.textContent,
+			connectedLabel,
+			"W2-M1: Connected card displays connected label, never Signing in…",
+		);
+		assert.equal(
+			host.querySelector("button"),
+			null,
+			"W2-M1: Connected card renders no action button",
+		);
+
+		// 2) browser_opened=true -> catalog refresh with operations: [] + needs_sign_in
+		// (failed/cancelled & pruned) must clear directSignIn, re-enable button, and allow fresh retry.
+		catalogDoc = {
+			cwd: null,
+			servers: [syntheticIntegration()],
+			operations: [],
+		};
+		await act(async () => {
+			await client.invalidateQueries({
+				queryKey: ["desktop", "mcp-catalog"],
+			});
+		});
+		const secondSignInBtn = await waitFor(() => {
+			const btn = findDocButton(signInLabel);
+			return btn && !btn.disabled ? btn : null;
+		}, "re-enabled Sign in button after returning to needs_sign_in");
+		await act(async () => {
+			secondSignInBtn.click();
+		});
+		await waitFor(
+			() =>
+				controls.length === 2 &&
+				host.querySelector("output")?.textContent === signingInLabel,
+			"second browser_opened=true directSignIn active",
+		);
+
+		catalogDoc = {
+			cwd: null,
+			servers: [syntheticIntegration()],
+			operations: [],
+		};
+		await act(async () => {
+			await client.invalidateQueries({
+				queryKey: ["desktop", "mcp-catalog"],
+			});
+		});
+		const retryBtn = await waitFor(() => {
+			const btn = findDocButton(signInLabel);
+			return btn && !btn.disabled ? btn : null;
+		}, "W2-M1: Sign in button re-enabled after pruned failed/cancelled operation");
+		assert.equal(
+			host.querySelector("output")?.textContent,
+			needsSignInLabel,
+			"W2-M1: status returns to Needs sign-in once directSignIn clears",
+		);
+		await act(async () => {
+			retryBtn.click();
+		});
+		await waitFor(
+			() => controls.length === 3,
+			"W2-M1: clicking re-enabled Sign in dispatches a fresh retry login control",
+		);
+		assert.equal(controls[2].action, "login");
+
+		// Settle retry back to needs_sign_in so we can exercise the pre-refetch case.
+		catalogDoc = {
+			cwd: null,
+			servers: [syntheticIntegration()],
+			operations: [],
+		};
+		await act(async () => {
+			await client.invalidateQueries({
+				queryKey: ["desktop", "mcp-catalog"],
+			});
+		});
+		const preRefetchBtn = await waitFor(() => {
+			const btn = findDocButton(signInLabel);
+			return btn && !btn.disabled ? btn : null;
+		}, "Sign in button ready for pre-refetch check");
+
+		// 3) Immediate pre-refetch render with operations: [] and status="needs_sign_in"
+		// must NOT falsely drop the directSignIn fallback watcher before the next refresh settles.
+		controlMode = "pre_refetch_empty_ops";
+		await act(async () => {
+			preRefetchBtn.click();
+		});
+		await waitFor(
+			() =>
+				controls.length === 4 &&
+				host.querySelector("output")?.textContent === signingInLabel,
+			"W2-M1: pre-refetch operations: [] keeps directSignIn watcher alive",
+		);
+		assert.equal(
+			findDocButton(signInLabel)?.disabled,
+			true,
+			"W2-M1: action stays disabled while pre-refetch directSignIn watcher is armed",
+		);
+
+		// Next catalog refresh reveals browser_opened=false -> watcher opens fallback dialog.
+		catalogDoc = {
+			cwd: null,
+			servers: [
+				syntheticIntegration({
+					status: "connecting",
+					actions: ["test", "remove"],
+				}),
+			],
+			operations: [
+				{
+					id: "w2-m1-op-4",
+					name: "notion-main",
+					action: "login",
+					status: "running",
+					browser_opened: false,
+					authorization_url:
+						"https://mcp.notion.com/oauth/pre-refetch-fallback",
+					created_at: 4,
+					credential_removed: false,
+				},
+			],
+		};
+		await act(async () => {
+			await client.invalidateQueries({
+				queryKey: ["desktop", "mcp-catalog"],
+			});
+		});
+		await waitFor(
+			() =>
+				document.body.textContent.includes(
+					"https://mcp.notion.com/oauth/pre-refetch-fallback",
+				),
+			"W2-M1: preserved directSignIn watcher opens fallback dialog on subsequent refresh",
+		);
+
+		// 4) Pre-refetch empty-ops followed by a structurally identical needs_sign_in
+		// refresh (operations: []) clears directSignIn via query cache update count so
+		// the button re-enables for retry.
+		catalogDoc = {
+			cwd: null,
+			servers: [syntheticIntegration()],
+			operations: [
+				{
+					id: "w2-m1-op-4",
+					name: "notion-main",
+					action: "login",
+					status: "complete",
+					created_at: 4,
+					credential_removed: false,
+				},
+			],
+		};
+		await act(async () => {
+			await client.invalidateQueries({
+				queryKey: ["desktop", "mcp-catalog"],
+			});
+		});
+		const equalRefreshBtn = await waitFor(() => {
+			const btn = findDocButton(signInLabel);
+			return btn &&
+				!btn.disabled &&
+				!document.body.textContent.includes(
+					"https://mcp.notion.com/oauth/pre-refetch-fallback",
+				)
+				? btn
+				: null;
+		}, "Sign in button ready for structurally identical refresh check");
+		await act(async () => {
+			equalRefreshBtn.click();
+		});
+		await waitFor(
+			() =>
+				controls.length === 5 &&
+				host.querySelector("output")?.textContent === signingInLabel,
+			"fifth login armed with pre-refetch empty ops",
+		);
+		// Refetch returns the exact same needs_sign_in + operations: [] payload.
+		await act(async () => {
+			await client.invalidateQueries({
+				queryKey: ["desktop", "mcp-catalog"],
+			});
+		});
+		await waitFor(() => {
+			const btn = findDocButton(signInLabel);
+			return btn && !btn.disabled ? btn : null;
+		}, "W2-M1: structurally identical post-start refresh clears directSignIn");
+	} finally {
+		await act(async () => root.unmount());
+		host.remove();
+		await client.cancelQueries();
+		client.clear();
+		dom.window.api = undefined;
+	}
+});
+
+test("W2-m1: same-tick double-click on Replace grant and sign in dispatches exactly 1 reauth control call", async () => {
+	const controls = [];
+	const controlGate = Promise.withResolvers();
+	let catalogDoc = {
+		cwd: null,
+		servers: [
+			syntheticIntegration({
+				status: "connected",
+				status_basis: "probe",
+				auth: { kind: "oauth", signed_in: true, secret_refs: [] },
+				actions: ["test", "reauth", "sign_out", "remove"],
+				credential_state: "expired",
+			}),
+		],
+		operations: [],
+	};
+
+	dom.window.api = {
+		desktop: {
+			request: async (request) => {
+				switch (request.op) {
+					case "capabilities":
+						return ok({
+							desktop_contract: 1,
+							desktop_available: true,
+							desktop_auth: "bearer",
+							features: { plugins: 1, mcp_catalog: 1 },
+						});
+					case "plugins.list":
+						return ok({ data: { items: [syntheticPlugin()] } });
+					case "mcp.catalog":
+						return ok({ data: catalogDoc });
+					case "mcp.catalog.control": {
+						controls.push(request.control);
+						await controlGate.promise;
+						const op = {
+							id: `reauth-op-${controls.length}`,
+							name: request.control.name,
+							action: request.control.action,
+							status: "running",
+							browser_opened: false,
+							authorization_url: "https://mcp.notion.com/oauth/reauth-dedupe",
+							created_at: controls.length,
+							credential_removed: false,
+						};
+						catalogDoc = {
+							cwd: null,
+							servers: [
+								syntheticIntegration({
+									status: "connecting",
+									actions: ["test", "remove"],
+									auth: { kind: "oauth", signed_in: true, secret_refs: [] },
+									credential_state: "expired",
+								}),
+							],
+							operations: [op],
+						};
+						return ok({ data: { ...catalogDoc, operation: op } });
+					}
+					default:
+						return ok(null);
+				}
+			},
+		},
+	};
+
+	const findDocButton = (label) =>
+		[...document.querySelectorAll("button")].find(
+			(candidate) => candidate.textContent === label,
+		);
+	const mcpValue = {
+		type: "provider-login",
+		target: { kind: "mcp_plugin", id: "notion" },
+	};
+	const client = new QueryClient({
+		defaultOptions: {
+			queries: { retry: false, gcTime: 0 },
+			mutations: { gcTime: 0 },
+		},
+	});
+	const host = document.createElement("div");
+	document.body.append(host);
+	const root = createRoot(host);
+	try {
+		await act(async () => {
+			root.render(
+				h(
+					QueryClientProvider,
+					{ client },
+					h(
+						m.InlineUiProvider,
+						{ providerLoginEnabled: true },
+						h(m.InlineProviderLoginHost, { value: mcpValue }),
+					),
+				),
+			);
+		});
+
+		const reauthBtn = await waitFor(
+			() =>
+				findDocButton(
+					m.t("ui.settings.integrations.integration_model.sign_in_again"),
+				),
+			"stale MCP Sign in again button",
+		);
+		await act(async () => {
+			reauthBtn.click();
+		});
+		const replaceBtn = await waitFor(
+			() => findDocButton(m.t("ui.chat.run_details.mcp_auth.replace_grant")),
+			"Replace grant and sign in button",
+		);
+
+		// Two synchronous clicks in the same tick before React hides the confirm button.
+		await act(async () => {
+			replaceBtn.click();
+			replaceBtn.click();
+		});
+		assert.equal(
+			controls.length,
+			1,
+			"W2-m1: synchronous double-click dispatches exactly 1 reauth control call",
+		);
+		assert.equal(controls[0].action, "reauth");
+
+		controlGate.resolve();
+		await waitFor(
+			() =>
+				document.body.textContent.includes(
+					"https://mcp.notion.com/oauth/reauth-dedupe",
+				),
+			"reauth dialog reaches running state",
+		);
+		assert.equal(controls.length, 1, "still exactly 1 reauth control call");
+	} finally {
+		await act(async () => root.unmount());
+		host.remove();
+		await client.cancelQueries();
+		client.clear();
+		dom.window.api = undefined;
+	}
+});
