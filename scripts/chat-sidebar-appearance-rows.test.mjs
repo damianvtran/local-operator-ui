@@ -580,6 +580,10 @@ const DEFAULTS = {
 	density: "comfortable",
 	timeOnRows: true,
 	agentPictures: false,
+	colourful: false,
+	rowDots: "unread",
+	tagHeadings: "standard",
+	foldHeadings: false,
 };
 const MODES = ["section", "tag", "agent", "flat"].flatMap((groupBy) =>
 	["active-first", "recent"].map((orderBy) => ({ groupBy, orderBy })),
@@ -603,7 +607,15 @@ for (const mode of MODES) {
 
 test("a store holding something unusable draws Today's sidebar too", async () => {
 	const html = await renderToday(fixtureRows(), SECTION, {
-		appearance: { density: "huge", timeOnRows: "no", agentPictures: 1 },
+		appearance: {
+			density: "huge",
+			timeOnRows: "no",
+			agentPictures: 1,
+			colourful: "yes",
+			rowDots: "all",
+			tagHeadings: 3,
+			foldHeadings: null,
+		},
 	});
 	assert.equal(html, golden["section|active-first"]);
 });
