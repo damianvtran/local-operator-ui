@@ -14,7 +14,7 @@
 "pill.mic.a11y_off" = "desactivada";
 "pill.mic.a11y_listening" = "activada, escuchando";
 "pill.mic.a11y_continuous" = "activada, escucha continua";
-"pill.mic.a11y_muted" = "silenciada, haz clic para activar";
+"pill.mic.a11y_muted" = "silenciada, haz clic para reactivar";
 "pill.mic.a11y_speech" = "activada, voz detectada";
 
 /* HUD Pill: Voice Lock live listening. Shown while the microphone is on. */

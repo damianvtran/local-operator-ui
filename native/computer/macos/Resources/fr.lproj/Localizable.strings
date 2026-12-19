@@ -2,9 +2,9 @@
 
 /* HUD Pill */
 "pill.input.a11y_label" = "Saisie d’instruction";
-"pill.input.a11y_user" = "Votre instruction : %@";
+"pill.input.a11y_user" = "Votre instruction : %@";
 "pill.placeholder.idle" = "Demandez ou donnez une instruction…";
-"pill.placeholder.user" = "Vous : %@";
+"pill.placeholder.user" = "Vous : %@";
 "pill.placeholder.listening" = "À l’écoute…";
 "pill.placeholder.steer" = "Orientez cette tâche…";
 "pill.placeholder.sending" = "Envoi…";

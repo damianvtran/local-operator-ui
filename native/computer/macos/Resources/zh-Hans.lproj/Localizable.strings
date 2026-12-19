@@ -29,7 +29,7 @@
 "card.status.sending" = "正在发送指令……";
 "card.status.thinking" = "正在思考……";
 "card.status.steering" = "正在更新……";
-"card.status.full_answer" = "打开 Local Operator 查看完整回复。";
+"card.status.full_answer" = "打开Local Operator查看完整回复。";
 "card.status.paused" = "已暂停。输入新指令即可继续。";
 "card.error.send_failed" = "无法发送指令。修改后按Enter重试。";
 

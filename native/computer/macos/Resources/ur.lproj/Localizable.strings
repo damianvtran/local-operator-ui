@@ -28,7 +28,7 @@
 "card.a11y_speaking" = "بول رہا ہے";
 "card.status.sending" = "ہدایت بھیجی جا رہی ہے…";
 "card.status.thinking" = "سوچ رہا ہے…";
-"card.status.steering" = "اپ ڈیٹ کیا جا رہا ہے…";
+"card.status.steering" = "اپ ڈیٹ ہو رہا ہے…";
 "card.status.full_answer" = "مکمل جواب پڑھنے کے لیے Local Operator کھولیں۔";
 "card.status.paused" = "موقوف ہے۔ جاری رکھنے کے لیے نئی ہدایت درج کریں۔";
 "card.error.send_failed" = "ہدایت بھیجی نہیں جا سکی۔ ترمیم کر کے دوبارہ کوشش کے لیے Enter دبائیں۔";

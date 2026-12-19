@@ -27,9 +27,9 @@
 "card.a11y_label" = "Ответ ассистента";
 "card.a11y_speaking" = "Говорит";
 "card.status.sending" = "Отправка инструкции…";
-"card.status.thinking" = "Думаю…";
-"card.status.steering" = "Обновляю…";
-"card.status.full_answer" = "Откройте Local Operator, чтобы прочитать весь ответ.";
+"card.status.thinking" = "Думает…";
+"card.status.steering" = "Обновление…";
+"card.status.full_answer" = "Откройте Local Operator, чтобы дочитать ответ.";
 "card.status.paused" = "На паузе. Введите новую инструкцию для продолжения.";
 "card.error.send_failed" = "Не удалось отправить инструкцию. Измените её и нажмите Enter для повтора.";
 
