@@ -485,6 +485,10 @@ export interface ObserveTurnOptions {
 	baselineAssistantIds: Set<string>;
 	signal: AbortSignal;
 	userPrompt?: string;
+	/** Minimum accepted `computer_hud_display` generation for steered turns (ARCH-3/CODE-W2-3). */
+	minHudGeneration?: number;
+	/** When true, rejects pre-steer `computer_hud_display` frames with `generation <= lastObservedHudGeneration`. */
+	isSteer?: boolean;
 	onStreamingDelta?: (text: string) => void;
 	onHudDisplay?: (event: ComputerHudDisplayEvent) => void;
 	onTurnSettled?: (settlement: ObserveTurnSettlement) => void;
@@ -509,12 +513,15 @@ interface ActiveTurnObserver {
 	sawStreamingTrue: boolean;
 	firstDeltaEmitted: boolean;
 	lastEmittedDelta: string;
+	minHudGeneration: number;
 	lastHudGeneration: number;
 	lastHudSeq: number;
 	system2HudOwned: boolean;
 	explicitHudSeen: boolean;
 	lastHudText: string;
 	lastHudTerminal: boolean;
+	heldHudDisplay: ComputerHudDisplayEvent | null;
+	heldStreamingDirty: boolean;
 	coalesceTimer: ReturnType<typeof setTimeout> | null;
 	timeoutTimer: ReturnType<typeof setTimeout> | null;
 	onStreamingDelta?: (text: string) => void;
@@ -615,6 +622,28 @@ export class ComputerSessionStreamManager {
 		if (this.activeTurn?.coalesceTimer) {
 			clearTimeout(this.activeTurn.coalesceTimer);
 			this.activeTurn.coalesceTimer = null;
+		}
+	}
+
+	/**
+	 * D7: Release a temporary barge-in HUD hold when interrupting speech was NOT admitted
+	 * (`filtered_bystander`, `insufficient_audio`, `transcript.refused`), replaying the
+	 * latest held HUD update or streaming delta so the still-running turn resumes cleanly.
+	 */
+	releaseBargeInFence(): void {
+		if (!this.bargeInPending) return;
+		this.bargeInPending = false;
+		const turn =
+			this.activeTurn && !this.activeTurn.finished ? this.activeTurn : null;
+		if (!turn) return;
+		const heldHud = turn.heldHudDisplay;
+		turn.heldHudDisplay = null;
+		if (heldHud) {
+			turn.onHudDisplay?.(heldHud);
+		}
+		if (turn.heldStreamingDirty && !turn.system2HudOwned) {
+			turn.heldStreamingDirty = false;
+			this.emitStreamingDelta(turn);
 		}
 	}
 
@@ -754,11 +783,18 @@ export class ComputerSessionStreamManager {
 		} = options;
 		if (signal.aborted) return "";
 
-		const pendingPreObserve =
+		const matchingPreObserve =
 			this.preObserveBuffer &&
 			this.preObserveBuffer.turnSeq === this.turnSeqCounter
-				? this.preObserveBuffer.frames
-				: [];
+				? this.preObserveBuffer
+				: null;
+		const pendingPreObserve = matchingPreObserve?.frames ?? [];
+		const minHudGeneration = Math.max(
+			0,
+			options.minHudGeneration ??
+				matchingPreObserve?.minHudGeneration ??
+				(options.isSteer ? this.lastObservedHudGeneration + 1 : 0),
+		);
 		const turnSeq = this.advanceTurnSequence();
 		const cleanPrompt = userPrompt ? compactHudText(userPrompt) : "";
 
@@ -803,12 +839,15 @@ export class ComputerSessionStreamManager {
 				sawStreamingTrue: false,
 				firstDeltaEmitted: false,
 				lastEmittedDelta: "",
-				lastHudGeneration: -1,
+				minHudGeneration,
+				lastHudGeneration: minHudGeneration - 1,
 				lastHudSeq: 0,
 				system2HudOwned: false,
 				explicitHudSeen: false,
 				lastHudText: "",
 				lastHudTerminal: false,
+				heldHudDisplay: null,
+				heldStreamingDirty: false,
 				coalesceTimer: null,
 				timeoutTimer,
 				onStreamingDelta: options.onStreamingDelta,
@@ -1282,15 +1321,17 @@ export class ComputerSessionStreamManager {
 					continue;
 				}
 				if (evType === "computer_hud_display") {
-					if (!turn || this.bargeInPending) {
+					if (!turn) {
 						continue;
 					}
 					const hud = parseComputerHudDisplayPayload(payload);
 					if (!hud) {
 						continue;
 					}
-					// Monotonic (generation, hud_seq) fence: drop out-of-order or duplicate frames.
+					// ARCH-3 / CODE-W2-3: Drop pre-steer frames below this turn's `minHudGeneration`,
+					// and enforce monotonic (generation, hud_seq) fencing.
 					if (
+						hud.generation < turn.minHudGeneration ||
 						hud.generation < turn.lastHudGeneration ||
 						(hud.generation === turn.lastHudGeneration &&
 							hud.hud_seq <= turn.lastHudSeq)
@@ -1350,7 +1391,7 @@ export class ComputerSessionStreamManager {
 					}
 					const eventMsgId =
 						hud.message_id || turn.latestAssistantMessageId || "";
-					turn.onHudDisplay?.({
+					const hudEvent: ComputerHudDisplayEvent = {
 						text: turn.lastHudText,
 						state: hud.state,
 						step: mode === "clear" ? null : (hud.step ?? null),
@@ -1362,7 +1403,14 @@ export class ComputerSessionStreamManager {
 						hudSeq: hud.hud_seq,
 						source: hud.source,
 						isTerminal,
-					});
+					};
+					if (this.bargeInPending) {
+						// D7: Hold HUD emission while interrupting speech is evaluated; if speech
+						// is rejected/bystander, `releaseBargeInFence()` replays the latest frame.
+						turn.heldHudDisplay = hudEvent;
+					} else {
+						turn.onHudDisplay?.(hudEvent);
+					}
 					continue;
 				}
 				if (evType === "message_start") {
@@ -1519,12 +1567,12 @@ export class ComputerSessionStreamManager {
 		if (turn) {
 			if (chunkFinishedAnswer !== null) {
 				this.settleActiveTurn(turn, chunkFinishedAnswer, false);
-			} else if (
-				chunkTextUpdated &&
-				!this.bargeInPending &&
-				!turn.system2HudOwned
-			) {
-				this.emitStreamingDelta(turn);
+			} else if (chunkTextUpdated && !turn.system2HudOwned) {
+				if (this.bargeInPending) {
+					turn.heldStreamingDirty = true;
+				} else {
+					this.emitStreamingDelta(turn);
+				}
 			}
 		}
 

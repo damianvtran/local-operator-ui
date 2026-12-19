@@ -3707,6 +3707,91 @@ struct ComputerCoreTests {
         }
         return buffer
     }
+
+    // MARK: - Wave-2 Remediation Regression Tests (ARCH-2, D5, D8)
+
+    @Test("Wave 2 (ARCH-2): splitTypeSegments isolates Tab/Return/CR and FocusEpochTracker invalidates immediately across field switches")
+    func wave2TypeSegmentsAndFocusEpochInvalidation() throws {
+        // "user\tsecret\nnext\rline" MUST split every \t, \n, \r into its own control segment
+        // so performType invalidates FocusEpochTracker and forces uncached AX secure-field checks
+        // BEFORE typing "secret" into a newly focused AXSecureTextField!
+        let segs = InputEngine.splitTypeSegments(for: "user\tsecret\nnext\rline")
+        #expect(segs == [
+            .text(Array("user".utf16)),
+            .tab,
+            .text(Array("secret".utf16)),
+            .returnKey,
+            .text(Array("next".utf16)),
+            .returnKey,
+            .text(Array("line".utf16)),
+        ])
+
+        // FocusEpochTracker: cached snapshot is immediately invalidated on Tab/Return focus change
+        // and rejects points outside cached window bounds (click/scroll destination guard).
+        let tracker = FocusEpochTracker(ttlSeconds: 0.05)
+        let target = Target(appId: "com.apple.TextEdit", windowId: "w-1")
+        let bounds = Rect(x: 100, y: 100, width: 400, height: 300)
+        tracker.recordValidated(
+            leaseId: "lease-1",
+            target: target,
+            observedEpoch: tracker.currentEpoch,
+            windowBounds: bounds
+        )
+        #expect(tracker.validSnapshot(leaseId: "lease-1", target: target, at: (200, 200)) != nil)
+        // Point outside window bounds MUST fail cached validation (obscured/off-window guard).
+        #expect(tracker.validSnapshot(leaseId: "lease-1", target: target, at: (999, 999)) == nil)
+        // Invalidating epoch (as performType does after \t/\n/\r and AXObserver does on kAXFocusedUIElementChangedNotification)
+        // MUST immediately reject the previous snapshot even 1 ms later!
+        tracker.invalidate()
+        #expect(tracker.validSnapshot(leaseId: "lease-1", target: target, at: (200, 200)) == nil)
+    }
+
+    @Test("Wave 2 (D5/D8): empty ResponseCard hides cleanly (0 height) and all 8 .lproj bundles carry compact menu keys")
+    @MainActor
+    func wave2EmptyResponseCardHidesAndCompactMenuLocalized() throws {
+        // D5: Both empty text and empty/nil step compute 0 height and hide cleanly.
+        #expect(ResponseCardContentView.computeHeight(width: 352, text: "", step: nil, speaking: false) == 0)
+        #expect(ResponseCardContentView.computeHeight(width: 352, text: "   \n ", step: "   ", speaking: false) == 0)
+        #expect(ResponseCardContentView.computeHeight(width: 352, text: "", step: "Thinking…", speaking: false) == 40)
+
+        let controller = ResponseCardController()
+        controller.display(
+            source: .directUI,
+            pillFrame: NSRect(x: 100, y: 100, width: 352, height: 48),
+            text: "   ",
+            step: nil,
+            speaking: false,
+            persist: false
+        )
+        #expect(!controller.isVisible)
+
+        // D8: Verify dedicated Verb + Noun compact menu keys exist with 100% parity across all 8 locales.
+        let locales = ["en", "es", "fr", "hi", "ru", "ur", "vi", "zh-Hans"]
+        let resourcesDir = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent() // ComputerCoreTests
+            .deletingLastPathComponent() // Tests
+            .deletingLastPathComponent() // macos
+            .appendingPathComponent("Resources", isDirectory: true)
+        var keyCounts: [String: Int] = [:]
+        var enKeys: Set<String> = []
+        for locale in locales {
+            let fileURL = resourcesDir
+                .appendingPathComponent("\(locale).lproj", isDirectory: true)
+                .appendingPathComponent("Localizable.strings")
+            let dict = try #require(NSDictionary(contentsOf: fileURL) as? [String: String])
+            let expand = try #require(dict["pill.compact.menu_expand"])
+            let dismiss = try #require(dict["pill.compact.menu_dismiss"])
+            #expect(!expand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            #expect(!dismiss.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            keyCounts[locale] = dict.count
+            if locale == "en" {
+                enKeys = Set(dict.keys)
+            } else {
+                #expect(Set(dict.keys) == enKeys, "Locale \(locale) key parity mismatch against en.lproj")
+            }
+        }
+        #expect(keyCounts.count == 8)
+    }
 }
 
 private final class LockedBoolBox: @unchecked Sendable {

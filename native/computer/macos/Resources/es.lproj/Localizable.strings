@@ -16,6 +16,8 @@
 "pill.mic.a11y_continuous" = "activada, escucha continua";
 "pill.mic.a11y_muted" = "silenciada, haz clic para reactivar";
 "pill.mic.a11y_speech" = "activada, voz detectada";
+"pill.compact.menu_expand" = "Mostrar barra de entrada";
+"pill.compact.menu_dismiss" = "Dejar de escuchar y cerrar";
 
 /* HUD Pill: Voice Lock live listening. Shown while the microphone is on. */
 "pill.placeholder.verifying" = "Verificando tu voz…";

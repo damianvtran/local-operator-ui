@@ -601,6 +601,9 @@ public final class InputEngine: @unchecked Sendable {
         clickCount: Int,
         modifiers: [String]
     ) async throws {
+        // ARCH-2: Always run fresh frontmost point hit-testing BEFORE click synthesis
+        // (matching `performDrag`), so obscured points never skip destination validation.
+        try validateDestination(input, at: point, allowEpochCache: false)
         let source = CGEventSource(stateID: .hidSystemState)
         let modFlags = try modifierFlags(for: modifiers)
         let (downType, upType, cgBtn) = mouseEventTypes(for: button)
@@ -834,6 +837,9 @@ public final class InputEngine: @unchecked Sendable {
         deltaY: Int,
         modifiers: [String]
     ) throws {
+        // ARCH-2: Always run fresh frontmost point hit-testing BEFORE scroll synthesis
+        // (matching `performDrag`), so obscured points never skip destination validation.
+        try validateDestination(input, at: point, allowEpochCache: false)
         let source = CGEventSource(stateID: .hidSystemState)
         let modFlags = try modifierFlags(for: modifiers)
         let held = try pressModifiers(modifiers.map { ($0, try keyCode(for: $0)) }, source: source, input: input, at: point)
@@ -862,42 +868,28 @@ public final class InputEngine: @unchecked Sendable {
 
     // MARK: - Keyboard Primitives
 
-    private func performType(input: InputDestination, text: String) async throws {
-        let source = CGEventSource(stateID: .hidSystemState)
-        let utf16 = Array(text.utf16)
+    /// Splits a typed string into ordered segments isolating focus-changing control keys
+    /// (`\t`, `\n`, `\r`) so `performType` can invalidate `focusEpoch` and force an
+    /// uncached `axEngine.isFocusedElementSecure(target:)` check before any subsequent
+    /// characters (e.g. `"user\tsecret"` moving focus into an `AXSecureTextField`).
+    public enum TypeSegment: Equatable, Sendable {
+        case text([UniChar])
+        case tab
+        case returnKey
+    }
 
-        // Batch safe Unicode BMP/surrogate runs (up to 8 UTF-16 code units per CGEvent) while
-        // re-verifying IsSecureEventInputEnabled() + leaseManager.validate + focusEpoch on EVERY event,
-        // and refreshing full AX secure-field checks every 16 characters or on focusEpoch change.
+    public static func splitTypeSegments(for text: String) -> [TypeSegment] {
+        let utf16 = Array(text.utf16)
+        var segments: [TypeSegment] = []
         var idx = 0
-        var charsSinceFullCheck = 0
         while idx < utf16.count {
             let unit = utf16[idx]
-            let forceFullCheck = (charsSinceFullCheck >= 16)
-            if forceFullCheck { charsSinceFullCheck = 0 }
-
             if unit == 0x000A || unit == 0x000D {
-                try await postKeyPress(
-                    input: input,
-                    keyCode: CGKeyCode(kVK_Return),
-                    keyIdentity: "enter",
-                    flags: [],
-                    source: source,
-                    allowEpochCache: !forceFullCheck
-                )
+                segments.append(.returnKey)
                 idx += 1
-                charsSinceFullCheck += 1
             } else if unit == 0x0009 {
-                try await postKeyPress(
-                    input: input,
-                    keyCode: CGKeyCode(kVK_Tab),
-                    keyIdentity: "tab",
-                    flags: [],
-                    source: source,
-                    allowEpochCache: !forceFullCheck
-                )
+                segments.append(.tab)
                 idx += 1
-                charsSinceFullCheck += 1
             } else {
                 var chunk: [UniChar] = []
                 chunk.reserveCapacity(8)
@@ -910,13 +902,65 @@ public final class InputEngine: @unchecked Sendable {
                         chunk.append(u)
                         chunk.append(utf16[idx + 1])
                         idx += 2
-                        charsSinceFullCheck += 1
                     } else {
                         chunk.append(u)
                         idx += 1
-                        charsSinceFullCheck += 1
                     }
                 }
+                if !chunk.isEmpty {
+                    segments.append(.text(chunk))
+                }
+            }
+        }
+        return segments
+    }
+
+    private func performType(input: InputDestination, text: String) async throws {
+        let source = CGEventSource(stateID: .hidSystemState)
+        let segments = Self.splitTypeSegments(for: text)
+
+        // Batch safe Unicode BMP/surrogate runs (up to 8 UTF-16 code units per CGEvent) while
+        // re-verifying IsSecureEventInputEnabled() + leaseManager.validate + focusEpoch on EVERY event,
+        // refreshing full AX secure-field checks every 16 characters, and IMMEDIATELY invalidating
+        // `focusEpoch` + forcing `allowEpochCache: false` after every `\t`, `\n`, or `\r` (ARCH-2)!
+        var charsProcessed = 0
+        var charsSinceFullCheck = 0
+        var forceNextFullCheck = false
+        for segment in segments {
+            let forceFullCheck = forceNextFullCheck || (charsSinceFullCheck >= 16)
+            if forceFullCheck {
+                charsSinceFullCheck = 0
+                forceNextFullCheck = false
+            }
+
+            switch segment {
+            case .returnKey:
+                try await postKeyPress(
+                    input: input,
+                    keyCode: CGKeyCode(kVK_Return),
+                    keyIdentity: "enter",
+                    flags: [],
+                    source: source,
+                    allowEpochCache: !forceFullCheck
+                )
+                focusEpoch.invalidate()
+                forceNextFullCheck = true
+                charsSinceFullCheck = 0
+                charsProcessed += 1
+            case .tab:
+                try await postKeyPress(
+                    input: input,
+                    keyCode: CGKeyCode(kVK_Tab),
+                    keyIdentity: "tab",
+                    flags: [],
+                    source: source,
+                    allowEpochCache: !forceFullCheck
+                )
+                focusEpoch.invalidate()
+                forceNextFullCheck = true
+                charsSinceFullCheck = 0
+                charsProcessed += 1
+            case let .text(chunk):
                 guard let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
                       let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false)
                 else {
@@ -930,8 +974,10 @@ public final class InputEngine: @unchecked Sendable {
                 }
                 let press = try post(down, input: input, release: up, allowEpochCache: !forceFullCheck)
                 leaseManager.finishInput(press)
+                charsSinceFullCheck += chunk.count
+                charsProcessed += chunk.count
             }
-            if idx < utf16.count && (idx % 32 == 0) {
+            if charsProcessed > 0 && (charsProcessed % 32 == 0) {
                 try await Task.sleep(nanoseconds: 2_000_000)
             }
         }

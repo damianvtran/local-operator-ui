@@ -237,6 +237,7 @@ export class ComputerTurnDispatcher {
 	/** Tracked concurrent tasks keyed by bindingId (publicly inspectable via manager). */
 	readonly activeDirectTasks = new Map<string, ActiveDirectTask>();
 	private readonly bargeInPendingBindings = new Set<string>();
+	private readonly bargeInReleaseWaiters = new Map<string, Set<() => void>>();
 	private readonly turnTimers = new Map<
 		string,
 		ReturnType<typeof setTimeout>
@@ -262,9 +263,66 @@ export class ComputerTurnDispatcher {
 		this.deps.streamManager.fenceForBargeIn();
 	}
 
+	/**
+	 * D7: Release temporary barge-in HUD hold when interrupting speech was NOT admitted
+	 * (`filtered_bystander`, `insufficient_audio`, `transcript.refused`, or Stage A filter),
+	 * letting the still-running backend task resume HUD updates and paint its final answer.
+	 */
+	releaseBargeInPending(bindingId: string): void {
+		if (!this.bargeInPendingBindings.delete(bindingId)) {
+			this.deps.streamManager.releaseBargeInFence();
+			return;
+		}
+		this.deps.streamManager.releaseBargeInFence();
+		const waiters = this.bargeInReleaseWaiters.get(bindingId);
+		if (waiters) {
+			this.bargeInReleaseWaiters.delete(bindingId);
+			for (const wake of waiters) {
+				wake();
+			}
+		}
+	}
+
+	private waitForBargeInRelease(
+		bindingId: string,
+		signal: AbortSignal,
+	): Promise<boolean> {
+		if (!this.bargeInPendingBindings.has(bindingId)) {
+			return Promise.resolve(!signal.aborted);
+		}
+		if (signal.aborted) {
+			return Promise.resolve(false);
+		}
+		return new Promise<boolean>((resolve) => {
+			let settled = false;
+			const finish = (released: boolean) => {
+				if (settled) return;
+				settled = true;
+				signal.removeEventListener("abort", onAbort);
+				const set = this.bargeInReleaseWaiters.get(bindingId);
+				set?.delete(onRelease);
+				if (set && set.size === 0) {
+					this.bargeInReleaseWaiters.delete(bindingId);
+				}
+				resolve(released);
+			};
+			const onRelease = () => finish(!signal.aborted);
+			const onAbort = () => finish(false);
+			let set = this.bargeInReleaseWaiters.get(bindingId);
+			if (!set) {
+				set = new Set();
+				this.bargeInReleaseWaiters.set(bindingId, set);
+			}
+			set.add(onRelease);
+			signal.addEventListener("abort", onAbort, { once: true });
+		});
+	}
+
 	/** Abort and remove any active task for `bindingId` synchronously. */
 	abortBindingTask(bindingId: string): ActiveDirectTask | undefined {
 		this.clearThinkingTimer(bindingId);
+		this.bargeInPendingBindings.delete(bindingId);
+		this.bargeInReleaseWaiters.delete(bindingId);
 		const existing = this.activeDirectTasks.get(bindingId);
 		if (existing) {
 			existing.controller.abort();
@@ -290,6 +348,7 @@ export class ComputerTurnDispatcher {
 		}
 		this.turnTimers.clear();
 		this.bargeInPendingBindings.clear();
+		this.bargeInReleaseWaiters.clear();
 		for (const task of this.activeDirectTasks.values()) {
 			task.controller.abort();
 		}
@@ -311,6 +370,7 @@ export class ComputerTurnDispatcher {
 		requestId: string;
 		isSteer: boolean;
 		owner: TurnVoiceOwner | null;
+		enqueueHudWrite: (work: () => Promise<void>) => void;
 	}): void {
 		this.clearThinkingTimer(params.bindingId);
 		if (this.thinkingFallbackDelayMs <= 0) return;
@@ -325,20 +385,28 @@ export class ComputerTurnDispatcher {
 				return;
 			}
 			const labels = this.deps.getHudStepLabels?.() ?? DEFAULT_HUD_STEP_LABELS;
-			void this.deps
-				.displayHud(
-					params.bindingId,
-					params.messageId,
-					"",
-					params.requestId,
-					"streaming",
-					params.owner,
-					{
-						announce: false,
-						step: params.isSteer ? labels.updating : labels.thinking,
-					},
-				)
-				.catch(() => {});
+			params.enqueueHudWrite(async () => {
+				if (
+					!this.isDirectTaskActive(params.bindingId, params.task) ||
+					this.bargeInPendingBindings.has(params.bindingId)
+				) {
+					return;
+				}
+				await this.deps
+					.displayHud(
+						params.bindingId,
+						params.messageId,
+						"",
+						params.requestId,
+						"streaming",
+						params.owner,
+						{
+							announce: false,
+							step: params.isSteer ? labels.updating : labels.thinking,
+						},
+					)
+					.catch(() => {});
+			});
 		}, this.thinkingFallbackDelayMs);
 		timer.unref?.();
 		this.turnTimers.set(params.bindingId, timer);
@@ -351,6 +419,7 @@ export class ComputerTurnDispatcher {
 	): void {
 		this.clearThinkingTimer(bindingId);
 		this.bargeInPendingBindings.delete(bindingId);
+		this.bargeInReleaseWaiters.delete(bindingId);
 		const previous = this.activeDirectTasks.get(bindingId);
 		if (previous) {
 			previous.controller.abort();
@@ -434,6 +503,13 @@ export class ComputerTurnDispatcher {
 		syncReply: string;
 		isSteer: boolean;
 		owner: TurnVoiceOwner | null;
+		/**
+		 * CODE-W2-2: Promise that registers `activeDirectRequestId` in Swift
+		 * (e.g. `POST /voice/cue(working, request_id)` or `/direct/ack`). Every
+		 * `/hud/display` write (180 ms fallback, streaming deltas, `computer_hud_display`,
+		 * and terminal frames) chains behind this while SSE subscription starts immediately!
+		 */
+		beforeFirstDisplay?: Promise<unknown>;
 		beforeFinalDisplay?: () => Promise<boolean>;
 	}): Promise<boolean> {
 		const {
@@ -446,6 +522,7 @@ export class ComputerTurnDispatcher {
 			syncReply,
 			isSteer,
 			owner,
+			beforeFirstDisplay,
 			beforeFinalDisplay,
 		} = params;
 		const messageId = randomUUID();
@@ -479,20 +556,15 @@ export class ComputerTurnDispatcher {
 				);
 		}
 
-		// Arm 180ms `"Thinking…"` / `"Updating…"` fallback timer; cancelled immediately on
-		// the VERY FIRST streaming delta OR accepted `computer_hud_display` (either lane).
-		this.armThinkingTimer({
-			bindingId,
-			task,
-			messageId,
-			requestId,
-			isSteer,
-			owner,
-		});
-
-		// Serialize `/hud/display` writes per turn so back-to-back System-1 -> System-2 -> done
-		// frames land on Swift in exact monotonic SSE order without out-of-order 409 races.
-		let hudChain: Promise<void> = Promise.resolve();
+		// Serialize `/hud/display` writes per turn behind `beforeFirstDisplay` so fast
+		// Stage B `computer_hud_display` / delta frames NEVER overtake `POST /voice/cue(working)`
+		// (zero `409 stale_request`) while SSE subscription starts immediately with zero drop!
+		let hudChain: Promise<void> = beforeFirstDisplay
+			? beforeFirstDisplay.then(
+					() => undefined,
+					() => undefined,
+				)
+			: Promise.resolve();
 		// Boxed in a mutable holder so TypeScript does not narrow `onTurnSettled` writes to `never`.
 		const settlementRef: { current: ObserveTurnSettlement | null } = {
 			current: null,
@@ -505,6 +577,18 @@ export class ComputerTurnDispatcher {
 		const enqueueHudWrite = (work: () => Promise<void>): void => {
 			hudChain = hudChain.then(work, work);
 		};
+
+		// Arm 180ms `"Thinking…"` / `"Updating…"` fallback timer; cancelled immediately on
+		// the VERY FIRST streaming delta OR accepted `computer_hud_display` (either lane).
+		this.armThinkingTimer({
+			bindingId,
+			task,
+			messageId,
+			requestId,
+			isSteer,
+			owner,
+			enqueueHudWrite,
+		});
 
 		const tryRequestServerVoiceSpeak = (durableMessageId: string): void => {
 			const cleanId = durableMessageId.trim();
@@ -538,6 +622,7 @@ export class ComputerTurnDispatcher {
 				baselineAssistantIds: bound.baselineAssistantIds,
 				signal: task.controller.signal,
 				userPrompt,
+				isSteer,
 				onStreamingDelta: (deltaText) => {
 					this.clearThinkingTimer(bindingId);
 					if (
@@ -640,6 +725,18 @@ export class ComputerTurnDispatcher {
 
 			this.clearThinkingTimer(bindingId);
 			await hudChain;
+
+			// D7: If this turn settled while interrupting speech is still being evaluated,
+			// wait for the barge-in hold to either clear (bystander/refused -> paint final
+			// answer!) or abort (new turn admitted -> exit silently without touching Turn 2).
+			if (this.bargeInPendingBindings.has(bindingId)) {
+				const resumed = await this.waitForBargeInRelease(
+					bindingId,
+					task.controller.signal,
+				);
+				if (!resumed) return false;
+				await hudChain;
+			}
 
 			const settled = settlementRef.current;
 			if (
@@ -919,6 +1016,7 @@ export class ComputerTurnDispatcher {
 						syncReply,
 						isSteer: effectiveMode === "steer",
 						owner: null,
+						beforeFirstDisplay: ackPromise,
 						beforeFinalDisplay: async () => {
 							await ackPromise;
 							return this.isDirectTaskActive(bindingId, task);
@@ -949,6 +1047,162 @@ export class ComputerTurnDispatcher {
 		const initialRelay = this.deps.getBackendRelay();
 		if (!initialRelay?.url || !initialRelay.token) {
 			void this.deps.ackDirectEvent(ackId, false, null, event.text ?? null);
+			return;
+		}
+
+		// D7: If a Stage A voice utterance arrives while an active turn is paused under
+		// a temporary barge-in hold, evaluate admission BEFORE superseding the existing
+		// task so bystander / insufficient-audio clips restore the original turn cleanly!
+		const heldExistingTask = this.bargeInPendingBindings.has(bindingId)
+			? this.activeDirectTasks.get(bindingId)
+			: undefined;
+		if (heldExistingTask && !heldExistingTask.controller.signal.aborted) {
+			const probeController = new AbortController();
+			const onExistingAbort = () => probeController.abort();
+			heldExistingTask.controller.signal.addEventListener(
+				"abort",
+				onExistingAbort,
+				{ once: true },
+			);
+			void (async () => {
+				try {
+					let bound: BoundSessionInfo | null;
+					try {
+						bound = await this.deps.leaseManager.bindSessionOnce(
+							bindingId,
+							probeController.signal,
+							true,
+						);
+					} catch (error) {
+						if (probeController.signal.aborted) return;
+						await this.deps.ackDirectEvent(
+							ackId,
+							false,
+							safeDirectAckError(error),
+							event.text ?? null,
+						);
+						this.releaseBargeInPending(bindingId);
+						return;
+					}
+					if (probeController.signal.aborted) return;
+					if (!bound) {
+						await this.deps.ackDirectEvent(
+							ackId,
+							false,
+							safeDirectAckError("no_active_session"),
+							event.text ?? null,
+						);
+						this.releaseBargeInPending(bindingId);
+						return;
+					}
+					const { sessionId, lease, relay, requestSeq } = bound;
+					if (
+						!this.deps.leaseManager.isLeaseStillCurrent(
+							lease,
+							bindingId,
+							requestSeq,
+						)
+					) {
+						this.releaseBargeInPending(bindingId);
+						return;
+					}
+					this.deps.recordVoiceUtteranceMetrics(event, receivedAtMs);
+					const relayRes = await this.deps.relayVoiceUtterance(
+						{
+							sessionId,
+							requestId,
+							text: event.text ?? "",
+							audioBase64: event.audio_b64 ?? undefined,
+							sampleRate: event.sample_rate ?? undefined,
+						},
+						probeController.signal,
+						relay,
+					);
+					if (probeController.signal.aborted) return;
+					if (relayRes.status === 404 || relayRes.status === 410) {
+						await this.deps.leaseManager.revokeMatchingLease(
+							lease.rootKey,
+							lease.revision,
+							lease.sessionId,
+						);
+					}
+					const probeTask: ActiveDirectTask = {
+						bindingId,
+						requestId,
+						sessionId,
+						controller: probeController,
+						submitted: true,
+					};
+					if (
+						await this.deps.handleVoiceLockRefusal(
+							bindingId,
+							requestId,
+							ackId,
+							relayRes,
+							probeTask,
+						)
+					) {
+						this.releaseBargeInPending(bindingId);
+						return;
+					}
+					if (!relayRes.ok) {
+						this.deps.log.warn(
+							`[computer] voice_utterance rejected status=${relayRes.status} code=${relayRes.errorCode ?? "unknown"}`,
+						);
+						await this.deps.ackDirectEvent(
+							ackId,
+							false,
+							safeDirectAckError(relayRes.errorCode ?? null),
+							relayRes.text ?? null,
+						);
+						this.releaseBargeInPending(bindingId);
+						return;
+					}
+					const activeWorkerId = this.deps.streamManager.activeWorkerId;
+					const steerText = event.text?.trim() || relayRes.text?.trim() || "";
+					if (activeWorkerId && steerText) {
+						this.fireBackupWorkerSteer(relay, activeWorkerId, steerText);
+					}
+					// Admitted -> supersede held turn cleanly and observe the steered turn!
+					this.deps.streamManager.advanceTurnSequence();
+					this.launchDirectTask(bindingId, requestId, async (task) => {
+						task.sessionId = sessionId;
+						task.submitted = true;
+						const ackPromise = this.deps
+							.ackDirectEvent(ackId, true, null, relayRes.text ?? null)
+							.catch(() => {});
+						if (!this.isDirectTaskActive(bindingId, task)) {
+							await ackPromise;
+							return;
+						}
+						const syncReply = extractSynchronousAssistantReply(
+							relayRes.admission,
+							relayRes.text,
+						);
+						try {
+							await this.observeAndDisplayTurn({
+								bindingId,
+								requestId,
+								sessionId,
+								bound,
+								task,
+								userPrompt: relayRes.text,
+								syncReply,
+								isSteer: true,
+								owner: null,
+								beforeFirstDisplay: ackPromise,
+							});
+						} finally {
+							await ackPromise;
+						}
+					});
+				} finally {
+					heldExistingTask.controller.signal.removeEventListener(
+						"abort",
+						onExistingAbort,
+					);
+				}
+			})();
 			return;
 		}
 
@@ -1108,7 +1362,9 @@ export class ComputerTurnDispatcher {
 		const trimmedUserText = event.text.trim();
 		const activeWorkerId = this.deps.streamManager.activeWorkerId;
 		const isSteer =
-			this.deps.streamManager.isStreaming || activeWorkerId !== null;
+			this.deps.streamManager.isStreaming ||
+			activeWorkerId !== null ||
+			this.activeDirectTasks.has(bindingId);
 
 		// Synchronously advance turnSeq so late deltas from a superseded turn drop immediately.
 		this.deps.streamManager.advanceTurnSequence();
@@ -1150,6 +1406,9 @@ export class ComputerTurnDispatcher {
 					syncReply,
 					isSteer,
 					owner,
+					// CODE-W2-2: Chain ALL `/hud/display` writes behind `workingCuePromise` so fast
+					// Stage B `computer_hud_display` / delta frames NEVER overtake `POST /voice/cue(working)`.
+					beforeFirstDisplay: workingCuePromise,
 					// Guarantee `"working"` cue lands before final `"answer"` even for 0ms sync replies!
 					beforeFinalDisplay: async () => {
 						workingResult = await workingCuePromise;

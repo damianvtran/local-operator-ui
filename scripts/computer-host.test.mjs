@@ -47,79 +47,115 @@ const RE_INVALID_RESPONSE = /invalid_response/;
 const RE_HOST_UNOWNED = /host_unowned/;
 const RE_BEARER_PREFIX = /^Bearer /;
 
+let cachedHostModulesPromise = null;
+let cachedHostOutDir = null;
+let cachedShortcutModulePromise = null;
+let cachedShortcutOutDir = null;
+
+process.once("exit", () => {
+	if (cachedHostOutDir) {
+		rmSync(cachedHostOutDir, { recursive: true, force: true });
+		cachedHostOutDir = null;
+	}
+	if (cachedShortcutOutDir) {
+		rmSync(cachedShortcutOutDir, { recursive: true, force: true });
+		cachedShortcutOutDir = null;
+	}
+});
+
 async function loadModules() {
-	const cacheBase = join(REPO_ROOT, "node_modules", ".cache");
-	mkdirSync(cacheBase, { recursive: true });
-	const outDir = mkdtempSync(join(cacheBase, "lo-computer-host-build-"));
-	const sharedOut = join(outDir, "computer-use.mjs");
-	const hostOut = join(outDir, "computer-host.mjs");
+	if (!cachedHostModulesPromise) {
+		cachedHostModulesPromise = (async () => {
+			const cacheBase = join(REPO_ROOT, "node_modules", ".cache");
+			mkdirSync(cacheBase, { recursive: true });
+			const outDir = mkdtempSync(join(cacheBase, "lo-computer-host-build-"));
+			cachedHostOutDir = outDir;
+			const sharedOut = join(outDir, "computer-use.mjs");
+			const hostOut = join(outDir, "computer-host.mjs");
 
-	await esbuild.build({
-		entryPoints: [join(REPO_ROOT, "src/shared/computer-use.ts")],
-		outfile: sharedOut,
-		bundle: true,
-		format: "esm",
-		platform: "node",
-		packages: "external",
-	});
-	await esbuild.build({
-		entryPoints: [join(REPO_ROOT, "src/main/computer-host.ts")],
-		outfile: hostOut,
-		bundle: true,
-		format: "esm",
-		platform: "node",
-		packages: "external",
-	});
+			await esbuild.build({
+				entryPoints: [join(REPO_ROOT, "src/shared/computer-use.ts")],
+				outfile: sharedOut,
+				bundle: true,
+				format: "esm",
+				platform: "node",
+				packages: "external",
+			});
+			await esbuild.build({
+				entryPoints: [join(REPO_ROOT, "src/main/computer-host.ts")],
+				outfile: hostOut,
+				bundle: true,
+				format: "esm",
+				platform: "node",
+				packages: "external",
+			});
 
-	const shared = await import(pathToFileURL(sharedOut).href);
-	const host = await import(pathToFileURL(hostOut).href);
+			const shared = await import(pathToFileURL(sharedOut).href);
+			const host = await import(pathToFileURL(hostOut).href);
+			return { shared, host };
+		})();
+	}
+	const { shared, host } = await cachedHostModulesPromise;
 	return {
 		shared,
 		host,
-		cleanup: () => rmSync(outDir, { recursive: true, force: true }),
+		// Shared build dir is cleaned once on process exit so V8 never accumulates
+		// 55+ duplicate ESM module graphs (eliminates 512 MB OOM across the suite).
+		cleanup: () => {},
 	};
 }
 
 async function loadShortcutGroupModule() {
-	const cacheBase = join(REPO_ROOT, "node_modules", ".cache");
-	mkdirSync(cacheBase, { recursive: true });
-	const outDir = mkdtempSync(join(cacheBase, "lo-computer-shortcut-group-"));
-	const outFile = join(outDir, "shortcut-group.mjs");
-	const uiStub = join(outDir, "ui-stub.mjs");
-	const useLocaleStub = join(outDir, "use-locale-stub.mjs");
-	writeFileSync(
-		uiStub,
-		"export const Badge = () => null; export const Button = () => null; export const Input = () => null; export const Label = () => null; export const Switch = () => null;\n",
-	);
-	writeFileSync(useLocaleStub, 'export const useI18nLocale = () => "en";\n');
+	if (!cachedShortcutModulePromise) {
+		cachedShortcutModulePromise = (async () => {
+			const cacheBase = join(REPO_ROOT, "node_modules", ".cache");
+			mkdirSync(cacheBase, { recursive: true });
+			const outDir = mkdtempSync(
+				join(cacheBase, "lo-computer-shortcut-group-"),
+			);
+			cachedShortcutOutDir = outDir;
+			const outFile = join(outDir, "shortcut-group.mjs");
+			const uiStub = join(outDir, "ui-stub.mjs");
+			const useLocaleStub = join(outDir, "use-locale-stub.mjs");
+			writeFileSync(
+				uiStub,
+				"export const Badge = () => null; export const Button = () => null; export const Input = () => null; export const Label = () => null; export const Switch = () => null;\n",
+			);
+			writeFileSync(
+				useLocaleStub,
+				'export const useI18nLocale = () => "en";\n',
+			);
 
-	await esbuild.build({
-		stdin: {
-			contents: [
-				'export * from "./src/renderer/src/features/settings/components/computer-shortcut-group.tsx";',
-				'export * from "./src/renderer/src/features/computer/components/computer-permission-handoff-card.tsx";',
-				'export { setLocale, t } from "@shared/i18n";',
-			].join("\n"),
-			resolveDir: REPO_ROOT,
-			loader: "ts",
-		},
-		outfile: outFile,
-		bundle: true,
-		format: "esm",
-		platform: "node",
-		jsx: "automatic",
-		packages: "external",
-		alias: {
-			"@shared/components/ui": uiStub,
-			"@shared/i18n/use-locale": useLocaleStub,
-			"@shared": join(REPO_ROOT, "src/renderer/src/shared"),
-		},
-	});
+			await esbuild.build({
+				stdin: {
+					contents: [
+						'export * from "./src/renderer/src/features/settings/components/computer-shortcut-group.tsx";',
+						'export * from "./src/renderer/src/features/computer/components/computer-permission-handoff-card.tsx";',
+						'export { setLocale, t } from "@shared/i18n";',
+					].join("\n"),
+					resolveDir: REPO_ROOT,
+					loader: "ts",
+				},
+				outfile: outFile,
+				bundle: true,
+				format: "esm",
+				platform: "node",
+				jsx: "automatic",
+				packages: "external",
+				alias: {
+					"@shared/components/ui": uiStub,
+					"@shared/i18n/use-locale": useLocaleStub,
+					"@shared": join(REPO_ROOT, "src/renderer/src/shared"),
+				},
+			});
 
-	const mod = await import(pathToFileURL(outFile).href);
+			return await import(pathToFileURL(outFile).href);
+		})();
+	}
+	const mod = await cachedShortcutModulePromise;
 	return {
 		mod,
-		cleanup: () => rmSync(outDir, { recursive: true, force: true }),
+		cleanup: () => {},
 	};
 }
 
@@ -7694,6 +7730,9 @@ test("Stage B round 2 (D2/D3/D5): only server-verified speech interrupts; verify
 			);
 
 			// --- Admitted with no answer yet, then the user speaks over it (barge_in) ---
+			// D7: barge_in cuts playback and sets a temporary HUD hold WITHOUT prematurely
+			// aborting the pending turn (so bystanders/refusals resume cleanly), and never
+			// drops the live WS; an explicit user stop cancels and settles the pending turn.
 			h.reset();
 			conn.sendJson({
 				type: "transcript.admitted",
@@ -7719,21 +7758,40 @@ test("Stage B round 2 (D2/D3/D5): only server-verified speech interrupts; verify
 				reason: "barge_in",
 			});
 			await waitUntil(
+				() => h.cancelPlaybackCalls >= 1,
+				WAIT_MS,
+				"barge_in cuts playback",
+			);
+			await new Promise((ok) => setTimeout(ok, 120));
+			assert.equal(
+				h.cues().includes("settled"),
+				false,
+				"D7: barge_in holds the pending turn without prematurely aborting/settling it",
+			);
+			assert.equal(
+				h.manager.getVoiceLockLiveState().mode,
+				"live",
+				"barge_in holds the turn, not the listening session",
+			);
+			assert.equal(conn.closedByClient, false);
+			assert.equal(h.flushed(conn), false);
+
+			// Explicit stop button cancels the held turn and emits `settled` with pendingRequestId.
+			h.pushEvent({
+				kind: "direct_cancel",
+				request_id: pendingRequestId,
+				binding_id: bindingId,
+				reason: "stop_button",
+			});
+			await waitUntil(
 				() => h.cues().includes("settled"),
 				WAIT_MS,
-				"a cancelled turn clears the working state",
+				"explicit stop clears the working state",
 			);
 			assert.equal(
 				h.cueCalls.find((c) => c.cue === "settled").request_id,
 				pendingRequestId,
 			);
-			assert.equal(
-				h.manager.getVoiceLockLiveState().mode,
-				"live",
-				"barge_in cancels the turn, not the listening session",
-			);
-			assert.equal(conn.closedByClient, false);
-			assert.equal(h.flushed(conn), false);
 
 			// --- Refused: a note by code, localized on the HUD; the daemon's own sentence if any ---
 			h.reset();
@@ -13957,5 +14015,939 @@ test("Wave E i18n: localized getHudStepLabels via main-process t() and localized
 		}
 	} finally {
 		rmSync(i18nOutDir, { recursive: true, force: true });
+	}
+});
+
+test("Wave 2 (ARCH-1): delayed stale POST /resident resolving after newer foreground bind never revokes or overwrites foreground lease", async () => {
+	const { host, cleanup } = await loadModules();
+	let backendServer = null;
+	try {
+		await withTempDir(async (dir) => {
+			let releaseStaleResident = null;
+			let residentInFlight = false;
+			let sseAttachCount = 0;
+
+			backendServer = createServer((req, res) => {
+				const chunks = [];
+				req.on("data", (c) => chunks.push(c));
+				req.on("end", async () => {
+					if (
+						req.method === "POST" &&
+						req.url === "/v1/desktop/computer/session/resident"
+					) {
+						residentInFlight = true;
+						await new Promise((ok) => {
+							releaseStaleResident = ok;
+						});
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								result: {
+									session_id: "aa0000000001",
+									binding: "default",
+									root_key: "a".repeat(64),
+									revision: "1".repeat(32),
+									resident: true,
+									lease_ttl_s: 90,
+									lease_expires_at: Date.now() / 1000 + 90,
+								},
+							}),
+						);
+						return;
+					}
+					if (
+						req.method === "POST" &&
+						req.url === "/v1/desktop/computer/session"
+					) {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								result: {
+									session_id: "bb0000000002",
+									binding: "default",
+									root_key: "b".repeat(64),
+									revision: "2".repeat(32),
+									created: true,
+									replayed: false,
+								},
+							}),
+						);
+						return;
+					}
+					if (
+						req.method === "GET" &&
+						req.url?.startsWith("/v1/desktop/sessions/") &&
+						!req.url.endsWith("/events")
+					) {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								result: {
+									payload: { history: { entries: [] } },
+								},
+							}),
+						);
+						return;
+					}
+					if (req.url?.endsWith("/events")) {
+						sseAttachCount += 1;
+						res.writeHead(200, {
+							"content-type": "text/event-stream",
+							"cache-control": "no-cache",
+						});
+						res.write(": ok\n\n");
+						return;
+					}
+					res.writeHead(200, { "content-type": "application/json" });
+					res.end(JSON.stringify({ result: {} }));
+				});
+			});
+			await new Promise((ok) => backendServer.listen(0, "127.0.0.1", ok));
+			const backendUrl = `http://127.0.0.1:${backendServer.address().port}`;
+
+			const manager = new host.ComputerHostManager({
+				isPackaged: false,
+				platform: "linux",
+				arch: process.arch,
+				appRoot: REPO_ROOT,
+				resourcesPath: join(REPO_ROOT, "resources"),
+				appVersion: "0.79.21",
+				home: dir,
+				env: { LOCAL_OPERATOR_CONFIG_DIR: join(dir, "config") },
+				getBackendRelay: () => ({ url: backendUrl, token: "arch1-tok" }),
+				log: { info: () => {}, warn: () => {}, error: () => {} },
+			});
+
+			try {
+				const staleResidentPromise = manager.ensureResidentSession();
+				await waitUntil(
+					() => residentInFlight && typeof releaseStaleResident === "function",
+					3_000,
+					"stale resident POST in flight",
+				);
+
+				// Foreground bind wins while stale background POST /resident is still in flight.
+				const fg = await manager.bindSessionOnce("desktop-ui", undefined, true);
+				assert.equal(fg?.sessionId, "bb0000000002");
+				assert.equal(manager.sessionLease?.sessionId, "bb0000000002");
+				const sseBeforeStaleResolves = sseAttachCount;
+
+				// Now let the delayed stale POST /resident resolve!
+				releaseStaleResident();
+				const staleRes = await staleResidentPromise;
+				assert.equal(
+					staleRes,
+					null,
+					"stale POST /resident must abort cleanly without returning a superseded lease",
+				);
+				assert.equal(
+					manager.sessionLease?.sessionId,
+					"bb0000000002",
+					"newer foreground lease MUST remain intact",
+				);
+				assert.equal(
+					manager.sessionLease?.revision,
+					"2".repeat(32),
+					"foreground lease revision MUST not be overwritten",
+				);
+				assert.equal(
+					sseAttachCount,
+					sseBeforeStaleResolves,
+					"stale resident resolution MUST NOT detach/reattach SSE",
+				);
+			} finally {
+				await manager.stop().catch(() => {});
+			}
+		});
+	} finally {
+		await closeServer(backendServer);
+		cleanup();
+	}
+});
+
+test("Wave 2 (ARCH-3/CODE-W2-3 + D5): steered Turn-2 drops late Turn-1 done frame and mode:clear routes clean empty hide", async () => {
+	const { host, cleanup } = await loadModules();
+	let backendServer = null;
+	try {
+		await withTempDir(async (dir) => {
+			const sid = "cc0000000003";
+			let sseRes = null;
+			const sendSse = (obj) => {
+				sseRes?.write(`data: ${JSON.stringify(obj)}\n\n`);
+			};
+			let postCount = 0;
+
+			backendServer = createServer((req, res) => {
+				const chunks = [];
+				req.on("data", (c) => chunks.push(c));
+				req.on("end", () => {
+					if (replyComputerSessionEnsure(req, res, sid)) return;
+					if (req.url === `/v1/desktop/sessions/${sid}/events`) {
+						res.writeHead(200, {
+							"content-type": "text/event-stream",
+							"cache-control": "no-cache",
+						});
+						res.flushHeaders?.();
+						sseRes = res;
+						res.write(": connected\n\n");
+						return;
+					}
+					if (
+						req.method === "POST" &&
+						req.url === `/v1/desktop/sessions/${sid}/messages`
+					) {
+						postCount += 1;
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(JSON.stringify({ status: 200, result: { queued: true } }));
+						if (postCount === 1) {
+							setTimeout(() => {
+								sendSse({
+									type: "event",
+									payload: {
+										type: "computer_hud_display",
+										text: "Turn 1 working...",
+										state: "acting",
+										generation: 1,
+										hud_seq: 1,
+										source: "system1",
+									},
+								});
+							}, 15);
+						} else if (postCount === 2) {
+							setTimeout(() => {
+								// Late stale Turn-1 terminal frame arriving AFTER Turn-2 observeTurn registered!
+								sendSse({
+									type: "event",
+									payload: {
+										type: "computer_hud_display",
+										text: "Stale Turn 1 done",
+										state: "done",
+										generation: 1,
+										hud_seq: 2,
+										source: "system2",
+									},
+								});
+								// Valid Turn-2 generation 2 clear + final answer!
+								sendSse({
+									type: "event",
+									payload: {
+										type: "computer_hud_display",
+										text: "",
+										state: "answering",
+										mode: "clear",
+										generation: 2,
+										hud_seq: 1,
+										source: "system2",
+									},
+								});
+								sendSse({
+									type: "event",
+									payload: {
+										type: "computer_hud_display",
+										text: "Turn 2 steered answer!",
+										state: "done",
+										generation: 2,
+										hud_seq: 2,
+										source: "system2",
+									},
+								});
+								sendSse({
+									type: "event",
+									payload: { type: "turn_end" },
+								});
+							}, 25);
+						}
+						return;
+					}
+					if (req.url === `/v1/desktop/sessions/${sid}`) {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								result: { payload: { history: { entries: [] } } },
+							}),
+						);
+						return;
+					}
+					res.writeHead(200, { "content-type": "application/json" });
+					res.end(JSON.stringify({ result: {} }));
+				});
+			});
+			await new Promise((ok) => backendServer.listen(0, "127.0.0.1", ok));
+			const backendUrl = `http://127.0.0.1:${backendServer.address().port}`;
+
+			const hudCalls = [];
+			const manager = new host.ComputerHostManager({
+				isPackaged: false,
+				platform: "linux",
+				arch: process.arch,
+				appRoot: REPO_ROOT,
+				resourcesPath: join(REPO_ROOT, "resources"),
+				appVersion: "0.79.21",
+				home: dir,
+				env: { LOCAL_OPERATOR_CONFIG_DIR: join(dir, "config") },
+				getBackendRelay: () => ({ url: backendUrl, token: "arch3-tok" }),
+				log: { info: () => {}, warn: () => {}, error: () => {} },
+			});
+			manager.postDirectControl = async (endpoint, params) => {
+				if (endpoint === "/hud/display") {
+					hudCalls.push(params);
+					return { ok: true, result: { displayed: true } };
+				}
+				return { ok: true, result: { ok: true } };
+			};
+
+			try {
+				const req1 = "11111111-1111-4111-8111-111111111101";
+				const req2 = "22222222-2222-4222-8222-222222222202";
+				manager.handleDirectEvent({
+					seq: 1,
+					kind: "direct_submit",
+					request_id: req1,
+					binding_id: "steer-gen",
+					text: "Start task one",
+					timestamp: Date.now() / 1000,
+				});
+				await waitUntil(
+					() => hudCalls.some((c) => c.text === "Turn 1 working..."),
+					3_000,
+					"Turn 1 generation 1 frame observed",
+				);
+
+				// Steer Turn 2 while Turn 1 is still active.
+				manager.handleDirectEvent({
+					seq: 2,
+					kind: "direct_submit",
+					request_id: req2,
+					binding_id: "steer-gen",
+					text: "Switch to task two",
+					timestamp: Date.now() / 1000,
+				});
+				await waitUntil(
+					() => hudCalls.some((c) => c.text === "Turn 2 steered answer!"),
+					3_000,
+					"Turn 2 generation 2 done frame painted",
+				);
+
+				const turn2Calls = hudCalls.filter((c) => c.request_id === req2);
+				assert.equal(
+					turn2Calls.some((c) => c.text === "Stale Turn 1 done"),
+					false,
+					"ARCH-3: Turn-2 MUST drop stale pre-steer generation=1 done frame!",
+				);
+				// D5: mode="clear" sends empty text + no step + idle state so Swift hides cleanly.
+				const clearCall = turn2Calls.find((c) => c.text === "");
+				assert.ok(clearCall, "D5: mode:clear must dispatch empty clear frame");
+				assert.equal(clearCall.step, undefined);
+				assert.equal(clearCall.state, undefined);
+				const finalCall = turn2Calls.at(-1);
+				assert.equal(finalCall.text, "Turn 2 steered answer!");
+				assert.equal(finalCall.state, undefined);
+			} finally {
+				sseRes?.end();
+				await manager.stop().catch(() => {});
+			}
+		});
+	} finally {
+		await closeServer(backendServer);
+		cleanup();
+	}
+});
+
+test("Wave 2 (ARCH-4): Stage A enableStageAVoiceToggle throw (409/403) releases backend voice slot and resets companionMicActive", async () => {
+	const { host, cleanup } = await loadModules();
+	let backendServer = null;
+	try {
+		await withTempDir(async (dir) => {
+			const sid = "dd0000000004";
+			let activeSlotSessionId = null;
+			let disableCalls = 0;
+
+			backendServer = createServer((req, res) => {
+				const chunks = [];
+				req.on("data", (c) => chunks.push(c));
+				req.on("end", () => {
+					if (replyComputerSessionEnsure(req, res, sid)) return;
+					if (req.url === "/v1/desktop/voice") {
+						if (req.method === "GET") {
+							res.writeHead(200, { "content-type": "application/json" });
+							res.end(
+								JSON.stringify({
+									result: {
+										active: activeSlotSessionId
+											? { session_id: activeSlotSessionId }
+											: null,
+										voice_lock_live_supported: false,
+									},
+								}),
+							);
+							return;
+						}
+						const body = JSON.parse(
+							Buffer.concat(chunks).toString("utf8") || "{}",
+						);
+						if (body.op === "enable") {
+							activeSlotSessionId = body.session_id;
+						} else if (body.op === "disable") {
+							disableCalls += 1;
+							if (activeSlotSessionId === body.session_id) {
+								activeSlotSessionId = null;
+							}
+						}
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								result: {
+									active: activeSlotSessionId
+										? { session_id: activeSlotSessionId }
+										: null,
+								},
+							}),
+						);
+						return;
+					}
+					if (req.url === `/v1/desktop/sessions/${sid}`) {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								result: { payload: { history: { entries: [] } } },
+							}),
+						);
+						return;
+					}
+					res.writeHead(200, { "content-type": "application/json" });
+					res.end(JSON.stringify({ result: {} }));
+				});
+			});
+			await new Promise((ok) => backendServer.listen(0, "127.0.0.1", ok));
+			const backendUrl = `http://127.0.0.1:${backendServer.address().port}`;
+
+			const micStates = [];
+			const manager = new host.ComputerHostManager({
+				isPackaged: false,
+				platform: "linux",
+				arch: process.arch,
+				appRoot: REPO_ROOT,
+				resourcesPath: join(REPO_ROOT, "resources"),
+				appVersion: "0.79.21",
+				home: dir,
+				env: { LOCAL_OPERATOR_CONFIG_DIR: join(dir, "config") },
+				getBackendRelay: () => ({ url: backendUrl, token: "arch4-tok" }),
+				onCompanionMicActiveChange: (state) => micStates.push(state),
+				log: { info: () => {}, warn: () => {}, error: () => {} },
+			});
+			manager.ownedInstanceId = "inst-arch4";
+			manager.getDiscoveryRecord = () => ({
+				instance_id: "inst-arch4",
+				pid: process.pid,
+				port: 1,
+				session_key: "0".repeat(64),
+			});
+			manager.lastStatus.running = true;
+			manager.postDirectControl = async (endpoint) => {
+				if (endpoint === "/voice/toggle") {
+					throw new Error("calibration_in_progress: HTTP 409");
+				}
+				return { ok: true, result: {} };
+			};
+
+			try {
+				await assert.rejects(
+					manager.toggleVoice({ enabled: true, bindingId: "stage-a-throw" }),
+					{ message: RE_CALIBRATION_IN_PROGRESS },
+				);
+				assert.equal(
+					activeSlotSessionId,
+					null,
+					"ARCH-4: throwing Stage A /voice/toggle MUST release backend voice slot",
+				);
+				assert.ok(
+					disableCalls >= 1,
+					"ARCH-4: backend voice slot disable POST must have fired",
+				);
+				assert.equal(
+					micStates.at(-1)?.active ?? false,
+					false,
+					"ARCH-4: companionMicActive must not leak as true on throw",
+				);
+			} finally {
+				await manager.stop().catch(() => {});
+			}
+		});
+	} finally {
+		await closeServer(backendServer);
+		cleanup();
+	}
+});
+
+test("Wave 2 (CODE-W2-1): canonical stop reasons (stop_button, emergency_stop, escape_while_thinking) interrupt backend and stop active ComputerUseWorker even with null existingTask", async () => {
+	const { host, cleanup } = await loadModules();
+	let backendServer = null;
+	try {
+		await withTempDir(async (dir) => {
+			const sid = "ee0000000005";
+			let sseRes = null;
+			const interrupts = [];
+			const workerStops = [];
+
+			backendServer = createServer((req, res) => {
+				const chunks = [];
+				req.on("data", (c) => chunks.push(c));
+				req.on("end", () => {
+					if (replyComputerSessionEnsure(req, res, sid)) return;
+					if (req.url === `/v1/desktop/sessions/${sid}/events`) {
+						res.writeHead(200, {
+							"content-type": "text/event-stream",
+							"cache-control": "no-cache",
+						});
+						res.flushHeaders?.();
+						sseRes = res;
+						res.write(": ok\n\n");
+						return;
+					}
+					if (req.url === `/v1/desktop/sessions/${sid}/interrupt`) {
+						interrupts.push(req.url);
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(JSON.stringify({ result: { interrupted: true } }));
+						return;
+					}
+					if (
+						req.url?.startsWith("/v1/desktop/computer/workers/") &&
+						req.url.endsWith("/stop")
+					) {
+						workerStops.push({
+							url: req.url,
+							body: JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"),
+						});
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(JSON.stringify({ result: { ok: true } }));
+						return;
+					}
+					if (req.url === `/v1/desktop/sessions/${sid}`) {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								result: { payload: { history: { entries: [] } } },
+							}),
+						);
+						return;
+					}
+					res.writeHead(200, { "content-type": "application/json" });
+					res.end(JSON.stringify({ result: {} }));
+				});
+			});
+			await new Promise((ok) => backendServer.listen(0, "127.0.0.1", ok));
+			const backendUrl = `http://127.0.0.1:${backendServer.address().port}`;
+
+			const manager = new host.ComputerHostManager({
+				isPackaged: false,
+				platform: "linux",
+				arch: process.arch,
+				appRoot: REPO_ROOT,
+				resourcesPath: join(REPO_ROOT, "resources"),
+				appVersion: "0.79.21",
+				home: dir,
+				env: { LOCAL_OPERATOR_CONFIG_DIR: join(dir, "config") },
+				getBackendRelay: () => ({ url: backendUrl, token: "w2-1-tok" }),
+				log: { info: () => {}, warn: () => {}, error: () => {} },
+			});
+			manager.postDirectControl = async () => ({
+				ok: true,
+				result: { ok: true },
+			});
+
+			try {
+				await manager.bindSessionOnce("stop-bind", undefined, true);
+				await waitUntil(() => sseRes !== null, 3_000, "SSE connected");
+
+				const reasons = [
+					"stop_button",
+					"emergency_stop",
+					"escape_while_thinking",
+				];
+				for (let i = 0; i < reasons.length; i += 1) {
+					const workerId = `worker-w2-${i + 1}`;
+					sseRes.write(
+						`data: ${JSON.stringify({ type: "event", payload: { type: "computer_worker_started", worker_id: workerId } })}\n\n`,
+					);
+					await waitUntil(
+						() => manager.sessionStream.activeWorkerId === workerId,
+						3_000,
+						`worker ${workerId} tracked`,
+					);
+
+					// Note: existingTask is intentionally NULL for stop-bind!
+					manager.handleDirectEvent({
+						seq: i + 1,
+						kind: "direct_cancel",
+						request_id: `33333333-3333-4333-8333-33333333330${i + 1}`,
+						binding_id: "stop-bind",
+						reason: reasons[i],
+						timestamp: Date.now() / 1000,
+					});
+
+					await waitUntil(
+						() => interrupts.length === i + 1 && workerStops.length === i + 1,
+						3_000,
+						`stop reason ${reasons[i]} interrupts backend and stops worker`,
+					);
+					assert.ok(workerStops[i].url.includes(`${workerId}/stop`));
+				}
+			} finally {
+				sseRes?.end();
+				await manager.stop().catch(() => {});
+			}
+		});
+	} finally {
+		await closeServer(backendServer);
+		cleanup();
+	}
+});
+
+test("Wave 2 (CODE-W2-2): fast Stage B computer_hud_display frame never overtakes slow POST /voice/cue(working, request_id)", async () => {
+	const { host, cleanup } = await loadModules();
+	let backendServer = null;
+	try {
+		await withTempDir(async (dir) => {
+			const sid = "ff0000000006";
+			let sseRes = null;
+			backendServer = createServer((req, res) => {
+				const chunks = [];
+				req.on("data", (c) => chunks.push(c));
+				req.on("end", () => {
+					if (replyComputerSessionEnsure(req, res, sid)) return;
+					if (req.url === `/v1/desktop/sessions/${sid}/events`) {
+						res.writeHead(200, {
+							"content-type": "text/event-stream",
+							"cache-control": "no-cache",
+						});
+						res.flushHeaders?.();
+						sseRes = res;
+						res.write(": ok\n\n");
+						return;
+					}
+					if (req.url === `/v1/desktop/sessions/${sid}`) {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								result: { payload: { history: { entries: [] } } },
+							}),
+						);
+						return;
+					}
+					res.writeHead(200, { "content-type": "application/json" });
+					res.end(JSON.stringify({ result: {} }));
+				});
+			});
+			await new Promise((ok) => backendServer.listen(0, "127.0.0.1", ok));
+			const backendUrl = `http://127.0.0.1:${backendServer.address().port}`;
+
+			const order = [];
+			let registeredRequestId = null;
+			let staleErrors = 0;
+			let releaseWorkingCue = null;
+
+			const manager = new host.ComputerHostManager({
+				isPackaged: false,
+				platform: "linux",
+				arch: process.arch,
+				appRoot: REPO_ROOT,
+				resourcesPath: join(REPO_ROOT, "resources"),
+				appVersion: "0.79.21",
+				home: dir,
+				env: { LOCAL_OPERATOR_CONFIG_DIR: join(dir, "config") },
+				getBackendRelay: () => ({ url: backendUrl, token: "w2-2-tok" }),
+				log: { info: () => {}, warn: () => {}, error: () => {} },
+			});
+			manager.lastStatus.capabilities = [
+				"ax",
+				"hud",
+				"voice",
+				"voice_host_routing",
+			];
+			manager.postDirectControl = async (endpoint, params) => {
+				if (endpoint === "/voice/cue" && params?.cue === "working") {
+					order.push("working_start");
+					await new Promise((ok) => {
+						releaseWorkingCue = ok;
+					});
+					registeredRequestId = params.request_id;
+					order.push("working_done");
+					return { ok: true, result: { applied: true } };
+				}
+				if (endpoint === "/hud/display") {
+					if (params.request_id !== registeredRequestId) {
+						staleErrors += 1;
+						throw new Error("stale_request: 409");
+					}
+					order.push(`hud:${params.text}`);
+					return { ok: true, result: { displayed: true } };
+				}
+				return { ok: true, result: { applied: true } };
+			};
+
+			try {
+				const bound = await manager.bindSessionOnce(
+					"stage-b-order",
+					undefined,
+					true,
+				);
+				await waitUntil(() => sseRes !== null, 3_000, "SSE connected");
+				manager.voiceOwner = {
+					id: {
+						binding_id: "stage-b-order",
+						generation: 1,
+						standalone: true,
+					},
+					controller: new AbortController(),
+				};
+
+				manager.turnDispatcher.dispatchLiveTranscriptAdmitted(
+					"stage-b-order",
+					bound,
+					{
+						type: "transcript.admitted",
+						segment_seq: 1,
+						episode_id: "ep-1",
+						text: "Open Notes",
+						path: "radient_voice_lock_live",
+						admission: { admitted: true },
+						speaker_isolation: {},
+					},
+				);
+
+				await waitUntil(
+					() => typeof releaseWorkingCue === "function",
+					3_000,
+					"working cue POST started",
+				);
+
+				// Fire fast System-1 ack + System-2 done BEFORE working cue returns!
+				sseRes.write(
+					`data: ${JSON.stringify({
+						type: "event",
+						payload: {
+							type: "computer_hud_display",
+							text: "Opening Notes...",
+							state: "acting",
+							generation: 1,
+							hud_seq: 1,
+							source: "system1",
+						},
+					})}\n\n`,
+				);
+				sseRes.write(
+					`data: ${JSON.stringify({
+						type: "event",
+						payload: {
+							type: "computer_hud_display",
+							text: "Opened Notes.",
+							state: "done",
+							generation: 1,
+							hud_seq: 2,
+							source: "system2",
+						},
+					})}\n\n`,
+				);
+				sseRes.write(
+					`data: ${JSON.stringify({ type: "event", payload: { type: "turn_end" } })}\n\n`,
+				);
+
+				await new Promise((ok) => setTimeout(ok, 40));
+				assert.deepEqual(
+					order,
+					["working_start"],
+					"CODE-W2-2: NO /hud/display may fire before /voice/cue(working) finishes!",
+				);
+
+				releaseWorkingCue();
+				await waitUntil(
+					() => order.includes("hud:Opened Notes."),
+					3_000,
+					"queued HUD frames flushed after working cue",
+				);
+				assert.equal(staleErrors, 0, "Zero 409 stale_request errors");
+				assert.deepEqual(order, [
+					"working_start",
+					"working_done",
+					"hud:Opening Notes...",
+					"hud:Opened Notes.",
+				]);
+			} finally {
+				sseRes?.end();
+				await manager.stop().catch(() => {});
+			}
+		});
+	} finally {
+		await closeServer(backendServer);
+		cleanup();
+	}
+});
+
+test("Wave 2 (D7): barge_in followed by filtered_bystander releases HUD hold so original backend turn paints final answer", async () => {
+	const { host, cleanup } = await loadModules();
+	let backendServer = null;
+	try {
+		await withTempDir(async (dir) => {
+			const sid = "a00000000007";
+			let sseRes = null;
+			backendServer = createServer((req, res) => {
+				const chunks = [];
+				req.on("data", (c) => chunks.push(c));
+				req.on("end", () => {
+					if (replyComputerSessionEnsure(req, res, sid)) return;
+					if (req.url === `/v1/desktop/sessions/${sid}/events`) {
+						res.writeHead(200, {
+							"content-type": "text/event-stream",
+							"cache-control": "no-cache",
+						});
+						res.flushHeaders?.();
+						sseRes = res;
+						res.write(": ok\n\n");
+						return;
+					}
+					if (
+						req.method === "POST" &&
+						req.url === `/v1/desktop/sessions/${sid}/messages`
+					) {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(JSON.stringify({ status: 200, result: { queued: true } }));
+						return;
+					}
+					if (req.url === `/v1/desktop/sessions/${sid}`) {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(
+							JSON.stringify({
+								result: { payload: { history: { entries: [] } } },
+							}),
+						);
+						return;
+					}
+					res.writeHead(200, { "content-type": "application/json" });
+					res.end(JSON.stringify({ result: {} }));
+				});
+			});
+			await new Promise((ok) => backendServer.listen(0, "127.0.0.1", ok));
+			const backendUrl = `http://127.0.0.1:${backendServer.address().port}`;
+
+			const hudCalls = [];
+			let cancelPlaybackCalls = 0;
+			const manager = new host.ComputerHostManager({
+				isPackaged: false,
+				platform: "linux",
+				arch: process.arch,
+				appRoot: REPO_ROOT,
+				resourcesPath: join(REPO_ROOT, "resources"),
+				appVersion: "0.79.21",
+				home: dir,
+				env: { LOCAL_OPERATOR_CONFIG_DIR: join(dir, "config") },
+				getBackendRelay: () => ({ url: backendUrl, token: "d7-tok" }),
+				onCancelPlayback: () => {
+					cancelPlaybackCalls += 1;
+				},
+				log: { info: () => {}, warn: () => {}, error: () => {} },
+			});
+			manager.postDirectControl = async (endpoint, params) => {
+				if (endpoint === "/hud/display") {
+					hudCalls.push(params);
+					return { ok: true, result: { displayed: true } };
+				}
+				return { ok: true, result: { ok: true, applied: true } };
+			};
+
+			try {
+				await manager.bindSessionOnce("d7-bind", undefined, true);
+				await waitUntil(() => sseRes !== null, 3_000, "SSE connected");
+
+				const req1 = "44444444-4444-4444-8444-444444444401";
+				manager.handleDirectEvent({
+					seq: 1,
+					kind: "direct_submit",
+					request_id: req1,
+					binding_id: "d7-bind",
+					text: "Summarize my notes",
+					timestamp: Date.now() / 1000,
+				});
+				await waitUntil(
+					() => manager.turnDispatcher.activeDirectTasks.has("d7-bind"),
+					3_000,
+					"original turn active",
+				);
+
+				// Interrupting speech triggers barge_in (cuts TTS, holds HUD, MUST NOT abort task!).
+				manager.handleDirectEvent({
+					seq: 2,
+					kind: "direct_cancel",
+					request_id: req1,
+					binding_id: "d7-bind",
+					reason: "barge_in",
+					timestamp: Date.now() / 1000,
+				});
+				assert.equal(cancelPlaybackCalls, 1);
+				assert.equal(
+					manager.turnDispatcher.activeDirectTasks.get("d7-bind")?.controller
+						.signal.aborted,
+					false,
+					"D7: barge_in MUST NOT abort existingTask",
+				);
+
+				// While held, a mid-speech streaming delta is fenced (not painted).
+				sseRes.write(
+					`data: ${JSON.stringify({
+						type: "event",
+						payload: {
+							type: "message_update",
+							assistantMessageEvent: {
+								type: "text_delta",
+								delta: "Summary: ",
+							},
+						},
+					})}\n\n`,
+				);
+				await new Promise((ok) => setTimeout(ok, 60));
+				assert.equal(
+					hudCalls.length,
+					0,
+					"D7: deltas during barge-in hold are suppressed",
+				);
+
+				// Interrupting speech turns out to be a bystander -> release hold!
+				manager.turnDispatcher.releaseBargeInPending("d7-bind");
+
+				// Original backend turn completes -> MUST render final answer on HUD!
+				sseRes.write(
+					`data: ${JSON.stringify({
+						type: "event",
+						payload: {
+							type: "message_end",
+							message: {
+								id: "msg-d7-1",
+								role: "assistant",
+								content: "Summary: 3 notes reviewed.",
+							},
+						},
+					})}\n\n`,
+				);
+				sseRes.write(
+					`data: ${JSON.stringify({ type: "event", payload: { type: "turn_end" } })}\n\n`,
+				);
+
+				await waitUntil(
+					() =>
+						hudCalls.some(
+							(c) =>
+								c.request_id === req1 &&
+								c.text === "Summary: 3 notes reviewed.",
+						),
+					3_000,
+					"D7: original task completes and paints final answer after bystander release",
+				);
+			} finally {
+				sseRes?.end();
+				await manager.stop().catch(() => {});
+			}
+		});
+	} finally {
+		await closeServer(backendServer);
+		cleanup();
 	}
 });

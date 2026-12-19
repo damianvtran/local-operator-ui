@@ -16,6 +16,8 @@
 "pill.mic.a11y_continuous" = "включено, непрерывное прослушивание";
 "pill.mic.a11y_muted" = "микрофон выключен, нажмите, чтобы включить";
 "pill.mic.a11y_speech" = "включено, обнаружена речь";
+"pill.compact.menu_expand" = "Показать строку ввода";
+"pill.compact.menu_dismiss" = "Остановить прослушивание и закрыть";
 
 /* HUD Pill: Voice Lock live listening. Shown while the microphone is on. */
 "pill.placeholder.verifying" = "Проверяю ваш голос…";

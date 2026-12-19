@@ -16,6 +16,8 @@
 "pill.mic.a11y_continuous" = "on, continuous listening";
 "pill.mic.a11y_muted" = "muted, click to unmute";
 "pill.mic.a11y_speech" = "on, speech detected";
+"pill.compact.menu_expand" = "Show input bar";
+"pill.compact.menu_dismiss" = "Stop listening and close";
 
 /* HUD Pill: Voice Lock live listening. Shown while the microphone is on. */
 "pill.placeholder.verifying" = "Checking your voice…";

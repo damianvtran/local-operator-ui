@@ -16,6 +16,8 @@
 "pill.mic.a11y_continuous" = "آن، مسلسل سن رہا ہے";
 "pill.mic.a11y_muted" = "خاموش ہے، آن کرنے کے لیے کلک کریں";
 "pill.mic.a11y_speech" = "آن، بولنے کی آواز ملی";
+"pill.compact.menu_expand" = "ان پٹ بار دکھائیں";
+"pill.compact.menu_dismiss" = "سننا بند کریں اور بند کریں";
 
 /* HUD Pill: Voice Lock live listening. Shown while the microphone is on. */
 "pill.placeholder.verifying" = "آپ کی آواز کی تصدیق ہو رہی ہے…";

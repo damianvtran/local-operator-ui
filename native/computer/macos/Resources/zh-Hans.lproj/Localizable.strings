@@ -16,6 +16,8 @@
 "pill.mic.a11y_continuous" = "已开启，持续聆听";
 "pill.mic.a11y_muted" = "已静音，点击取消静音";
 "pill.mic.a11y_speech" = "已开启，检测到语音";
+"pill.compact.menu_expand" = "显示输入框";
+"pill.compact.menu_dismiss" = "停止聆听并关闭";
 
 /* HUD Pill: Voice Lock live listening. Shown while the microphone is on. */
 "pill.placeholder.verifying" = "正在验证你的声纹……";

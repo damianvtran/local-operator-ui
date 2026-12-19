@@ -367,6 +367,17 @@ public final class QASnapshotRenderer {
                 cardStep: nil,
                 description: "40×40 Compact Mic (muted) + 8pt gap + full 352pt centered Response Card over \(variant.suffix) backdrop"
             ))
+            // D11: Compact Mic in active `.listening` state paired with 352 pt centered Response Card.
+            artifacts.append(try renderCompactMicAndCardSnapshot(
+                to: outputDir,
+                filename: "compact-mic-listening-with-card-\(variant.suffix).png",
+                appearance: variant.name,
+                backdrop: variant.backdrop,
+                micState: .listening,
+                cardText: "Listening while finishing the calendar summary for tomorrow afternoon.",
+                cardStep: L10n.t("card.status.thinking"),
+                description: "40×40 Compact Mic (listening) + 8pt gap + full 352pt centered Response Card over \(variant.suffix) backdrop"
+            ))
         }
 
         artifacts.append(try renderPillSnapshot(
@@ -378,8 +389,8 @@ public final class QASnapshotRenderer {
             taskState: .thinking(step: L10n.t("card.status.thinking")),
             partialSpeech: nil,
             draft: nil,
-            finalizedUserLine: "Make the header dark blue instead",
-            description: "Pill showing finalized spoken user line ('You: …') while working (typed drafts still win)"
+            finalizedUserLine: "Make the header dark blue instead and update every contrast token across settings",
+            description: "Pill showing long finalized spoken user line ('You: …') with crisp D6 tail ellipsis (typed drafts still win)"
         ))
         artifacts.append(try renderPillAndCardSnapshot(
             to: outputDir,
@@ -421,6 +432,24 @@ public final class QASnapshotRenderer {
         ))
 
         let localizedCases: [(locale: String, rtl: Bool, userText: String, cardText: String)] = [
+            (
+                "es",
+                false,
+                "Revisa las reuniones de mañana y avísame si hay conflictos",
+                "Mañana tienes la revisión de diseño a las 10:00 y la sincronización del equipo a las 14:00."
+            ),
+            (
+                "fr",
+                false,
+                "Vérifie les réunions de demain et signale tout conflit",
+                "Demain, la revue de design est à 10 h 00 et le point d’équipe à 14 h 00."
+            ),
+            (
+                "zh-Hans",
+                false,
+                "查看明天的会议安排并检查是否有时间冲突",
+                "明天上午10:00有设计评审，下午2:00有团队同步会。"
+            ),
             (
                 "ur",
                 true,

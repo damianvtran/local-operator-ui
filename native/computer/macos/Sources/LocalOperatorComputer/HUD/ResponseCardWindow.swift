@@ -186,6 +186,9 @@ public final class ResponseCardContentView: NSView {
         let trimmedStep = resolved.step ?? ""
         let hasStep = !trimmedStep.isEmpty
 
+        if trimmedBody.isEmpty && !hasStep {
+            return 0
+        }
         if trimmedBody.isEmpty && hasStep {
             return verticalInset * 2 + stepLineHeight // 12 + 16 + 12 = 40
         }
@@ -438,6 +441,14 @@ public final class ResponseCardController {
         announce: Bool = true
     ) {
         guard source == .directUI else { return }
+
+        // D5: Never display an empty blank 352×44 pt card when both text and step are blank.
+        let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedStep = step?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if trimmedText.isEmpty && trimmedStep.isEmpty {
+            hide(source: source)
+            return
+        }
 
         lastText = text
         lastStep = step

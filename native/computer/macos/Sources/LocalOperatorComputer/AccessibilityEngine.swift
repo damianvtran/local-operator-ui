@@ -1007,6 +1007,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
             kAXWindowCreatedNotification as CFString,
             kAXUIElementDestroyedNotification as CFString,
             kAXFocusedWindowChangedNotification as CFString,
+            kAXFocusedUIElementChangedNotification as CFString,
             kAXTitleChangedNotification as CFString,
             kAXWindowMovedNotification as CFString,
             kAXWindowResizedNotification as CFString,

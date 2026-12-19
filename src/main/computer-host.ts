@@ -198,7 +198,8 @@ const VOICE_LIVE_PROBE_TTL_MS = 60_000;
 const VOICE_LIVE_DARK_LATCH_MS = 5 * 60_000;
 /** `direct_cancel` reasons that mean "drop what I was saying", not "I am speaking over you". */
 const LIVE_DISCARD_CANCEL_REASONS = new Set(["esc_stop_voice", "hud_hidden"]);
-/** Explicit user-initiated Stop reasons allowed to interrupt the backend even when no task object is tracked. */
+/** Explicit user-initiated Stop reasons allowed to interrupt the backend even when no task object is tracked.
+ * Includes canonical machine codes AND legacy Swift prose strings for backward compatibility with older companions. */
 const EXPLICIT_STOP_CANCEL_REASONS = new Set([
 	"stop_button",
 	"emergency_stop",
@@ -206,12 +207,18 @@ const EXPLICIT_STOP_CANCEL_REASONS = new Set([
 	"user_escape",
 	"user_stop",
 	"esc_stop_voice",
+	"Stopped by user from pill.",
+	"Emergency stop (⌘.) pressed by user.",
+	"Interrupted via Esc.",
 ]);
 /** Hard stop reasons that also immediately cancel any running `ComputerUseWorker`. */
 const HARD_WORKER_STOP_REASONS = new Set([
 	"stop_button",
 	"emergency_stop",
 	"escape_while_thinking",
+	"Stopped by user from pill.",
+	"Emergency stop (⌘.) pressed by user.",
+	"Interrupted via Esc.",
 ]);
 /** Passive cancel reasons that must NEVER send `POST /interrupt` to the backend. */
 const PASSIVE_NO_INTERRUPT_REASONS = new Set([
@@ -4417,6 +4424,7 @@ export class ComputerHostManager {
 			}
 		};
 
+		let stageASlotEpoch: number | undefined;
 		try {
 			if (liveSupported && backend) {
 				// startVoiceLiveSession performs create=true (or warm-lease reuse) before WS.
@@ -4471,6 +4479,7 @@ export class ComputerHostManager {
 					}
 					return off;
 				}
+				stageASlotEpoch = slotRes.slotEpoch;
 				if (
 					signal.aborted ||
 					!this.leaseManager.isLeaseStillCurrent(
@@ -4479,11 +4488,14 @@ export class ComputerHostManager {
 						bound.requestSeq,
 					)
 				) {
-					await this.releaseOwnedVoiceSlot(slotRes.slotEpoch);
+					await this.releaseOwnedVoiceSlot(stageASlotEpoch);
 					return off;
 				}
 			}
 		} catch (error) {
+			if (stageASlotEpoch !== undefined) {
+				await this.releaseOwnedVoiceSlot(stageASlotEpoch);
+			}
 			if (signal.aborted) {
 				this.voiceLockLiveMode = "idle";
 				this.voiceLockLiveCue = null;
@@ -4508,38 +4520,67 @@ export class ComputerHostManager {
 			}
 			throw error;
 		}
-		return routed ? off : this.enableStageAVoiceToggle(owner);
+		if (routed) {
+			if (stageASlotEpoch !== undefined) {
+				await this.releaseOwnedVoiceSlot(stageASlotEpoch);
+			}
+			return off;
+		}
+		return this.enableStageAVoiceToggle(owner, false, stageASlotEpoch);
 	}
 
 	private async enableStageAVoiceToggle(
 		owner: VoiceOwner,
 		includeStreamModeFalse = false,
+		slotEpoch?: number,
 	): Promise<ComputerVoiceToggleResponse> {
-		const res = await this.postDirectControl<{
-			enabled?: boolean;
-			session_id?: string | null;
-			sessionId?: string | null;
-			binding_id?: string | null;
-		}>("/voice/toggle", {
-			enabled: true,
-			binding_id: owner.id.binding_id,
-			...this.voiceScope(owner),
-			...(includeStreamModeFalse ? { stream_mode: false } : {}),
-		});
-		if (!res.ok) {
-			throw new Error(`${res.code}: ${res.message}`);
+		try {
+			const res = await this.postDirectControl<{
+				enabled?: boolean;
+				session_id?: string | null;
+				sessionId?: string | null;
+				binding_id?: string | null;
+			}>("/voice/toggle", {
+				enabled: true,
+				binding_id: owner.id.binding_id,
+				...this.voiceScope(owner),
+				...(includeStreamModeFalse ? { stream_mode: false } : {}),
+			});
+			if (!res.ok) {
+				throw new Error(`${res.code}: ${res.message}`);
+			}
+			if (owner.controller.signal.aborted || this.voiceOwner !== owner) {
+				if (slotEpoch !== undefined) {
+					await this.releaseOwnedVoiceSlot(slotEpoch);
+				}
+				return { enabled: false, sessionId: null };
+			}
+			await this.refreshStatus();
+			const enabled = Boolean(res.result.enabled);
+			if (
+				!enabled ||
+				owner.controller.signal.aborted ||
+				this.voiceOwner !== owner
+			) {
+				if (slotEpoch !== undefined) {
+					await this.releaseOwnedVoiceSlot(slotEpoch);
+				}
+				return { enabled: false, sessionId: null };
+			}
+			return {
+				enabled,
+				sessionId:
+					res.result.session_id ??
+					res.result.sessionId ??
+					res.result.binding_id ??
+					null,
+			};
+		} catch (error) {
+			if (slotEpoch !== undefined) {
+				await this.releaseOwnedVoiceSlot(slotEpoch);
+			}
+			throw error;
 		}
-		if (owner.controller.signal.aborted)
-			return { enabled: false, sessionId: null };
-		await this.refreshStatus();
-		return {
-			enabled: Boolean(res.result.enabled),
-			sessionId:
-				res.result.session_id ??
-				res.result.sessionId ??
-				res.result.binding_id ??
-				null,
-		};
 	}
 
 	/**
@@ -5219,7 +5260,10 @@ export class ComputerHostManager {
 					this.log.info(
 						`[computer] voice_lock_live ${ev.state} ${JSON.stringify(this.voiceLockStats)}`,
 					);
+					// D7: Unadmitted interrupting speech — release temporary barge-in hold so
+					// the still-running backend task resumes HUD updates cleanly!
 					this.relayLiveCue(bindingId, "listening");
+					this.turnDispatcher.releaseBargeInPending(bindingId);
 				}
 			},
 			onTranscriptAdmitted: (ev) => {
@@ -5311,7 +5355,7 @@ export class ComputerHostManager {
 					`[computer] voice_lock_live closed 4501 on startup (${outcome.reason ?? "live_transcription_disabled"}) — falling back to Stage A /v1/desktop/voice/utterance`,
 				);
 				try {
-					return await this.enableStageAVoiceToggle(owner, true);
+					return await this.enableStageAVoiceToggle(owner, true, slotEpoch);
 				} finally {
 					this.latchVoiceLiveDark();
 				}
@@ -5333,7 +5377,7 @@ export class ComputerHostManager {
 			) {
 				this.voiceLockLiveMode = "stage_a_fallback";
 				try {
-					return await this.enableStageAVoiceToggle(owner, true);
+					return await this.enableStageAVoiceToggle(owner, true, slotEpoch);
 				} finally {
 					this.latchVoiceLiveDark();
 				}
@@ -5382,6 +5426,10 @@ export class ComputerHostManager {
 		// they said. It is absent for `admission_failed`; the HUD then localizes from `code`.
 		const daemonText = rawText && !rawText.startsWith("{") ? rawText : null;
 		const waitsOnUser = event.code === "approval_pending";
+		if (!waitsOnUser) {
+			// D7: Refused interrupting speech must not keep the still-running turn wedged!
+			this.turnDispatcher.releaseBargeInPending(bindingId);
+		}
 		const owner = this.voiceOwner;
 		void (async () => {
 			const relayed = await this.postVoiceCue(bindingId, "refused", {
@@ -5449,14 +5497,16 @@ export class ComputerHostManager {
 				`[computer] voice_lock_live closed 4501 (${outcome.reason ?? "live_transcription_disabled"}) — falling back to Stage A /v1/desktop/voice/utterance`,
 			);
 			try {
-				await this.enableStageAVoiceToggle(owner, true).catch(async () => {
-					if (owner.controller.signal.aborted) {
-						await this.releaseOwnedVoiceSlot(slotEpoch);
-						return;
-					}
-					this.voiceLockLiveMode = "idle";
-					await this.closeCompanionMicAfterRemoteEnd(owner, slotEpoch);
-				});
+				await this.enableStageAVoiceToggle(owner, true, slotEpoch).catch(
+					async () => {
+						if (owner.controller.signal.aborted) {
+							await this.releaseOwnedVoiceSlot(slotEpoch);
+							return;
+						}
+						this.voiceLockLiveMode = "idle";
+						await this.closeCompanionMicAfterRemoteEnd(owner, slotEpoch);
+					},
+				);
 			} finally {
 				this.latchVoiceLiveDark();
 			}
@@ -6301,16 +6351,14 @@ export class ComputerHostManager {
 					);
 				}
 
-				// 2. For barge-in: cut TTS + fence old HUD deltas + abort superseded reply
-				// observer so old working cue settles — DO NOT call POST /interrupt or tear
-				// down the live WS / warm lease / running worker!
+				// 2. D7 non-destructive barge-in: cut local TTS playback + hold HUD updates
+				// WITHOUT aborting or deleting `existingTask`! `launchDirectTask` only replaces
+				// `existingTask` once a new turn is actually admitted, so unadmitted interrupting
+				// speech (`filtered_bystander`, `insufficient_audio`, `transcript.refused`) lets
+				// the still-running backend task resume and render its final answer cleanly.
 				if (isBargeIn) {
 					this.turnDispatcher.markBargeInPending(bindingId);
 					this.sessionStream.fenceForBargeIn();
-					if (existingTask) {
-						existingTask.controller.abort();
-						this.turnDispatcher.activeDirectTasks.delete(bindingId);
-					}
 					void this.ackDirectEvent(ackId, true, null, null);
 					return;
 				}

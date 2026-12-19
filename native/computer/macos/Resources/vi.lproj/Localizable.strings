@@ -16,6 +16,8 @@
 "pill.mic.a11y_continuous" = "bật, nghe liên tục";
 "pill.mic.a11y_muted" = "đã tắt tiếng, nhấp để bật lại";
 "pill.mic.a11y_speech" = "bật, phát hiện giọng nói";
+"pill.compact.menu_expand" = "Hiện thanh nhập";
+"pill.compact.menu_dismiss" = "Dừng nghe và đóng";
 
 /* HUD Pill: Voice Lock live listening. Shown while the microphone is on. */
 "pill.placeholder.verifying" = "Đang xác minh giọng của bạn…";

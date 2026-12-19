@@ -234,6 +234,27 @@ private final class CenteredPillTextFieldCell: NSTextFieldCell {
         centeredRect(forBounds: rect)
     }
 
+    /// D6: Draw empty-field placeholderAttributedString directly inside `drawingRect(forBounds:)`
+    /// with `.truncatesLastVisibleLine` + `.byTruncatingTail` so long `"You: %@"` user lines
+    /// always end with a crisp `…` ellipsis instead of hard mid-glyph clipping!
+    override func drawInterior(withFrame cellFrame: NSRect, in controlView: NSView) {
+        let isEditing = (controlView as? NSTextField)?.currentEditor() != nil
+            && controlView.window?.firstResponder === (controlView as? NSTextField)?.currentEditor()
+        if stringValue.isEmpty, !isEditing, let placeholder = placeholderAttributedString, placeholder.length > 0 {
+            let drawRect = drawingRect(forBounds: cellFrame)
+            let mutable = NSMutableAttributedString(attributedString: placeholder)
+            let fullRange = NSRange(location: 0, length: mutable.length)
+            let existingPara = (mutable.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)
+                .map { $0.mutableCopy() as! NSMutableParagraphStyle }
+                ?? NSMutableParagraphStyle()
+            existingPara.lineBreakMode = .byTruncatingTail
+            mutable.addAttribute(.paragraphStyle, value: existingPara, range: fullRange)
+            mutable.draw(with: drawRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+            return
+        }
+        super.drawInterior(withFrame: cellFrame, in: controlView)
+    }
+
     override func edit(
         withFrame rect: NSRect,
         in controlView: NSView,
@@ -436,14 +457,14 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
     private func buildCompactContextMenu() -> NSMenu {
         let menu = NSMenu()
         let expandItem = NSMenuItem(
-            title: L10n.t("pill.input.a11y_label"),
+            title: L10n.t("pill.compact.menu_expand"),
             action: #selector(handleExpandFromCompactMenu),
             keyEquivalent: ""
         )
         expandItem.target = self
         menu.addItem(expandItem)
         let dismissItem = NSMenuItem(
-            title: L10n.t("perm.repair.cancel"),
+            title: L10n.t("pill.compact.menu_dismiss"),
             action: #selector(handleDismissFromCompactMenu),
             keyEquivalent: ""
         )

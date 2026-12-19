@@ -1348,6 +1348,11 @@ export class ComputerSessionLeaseManager {
 						pinnedRelay = live;
 					}
 
+					// ARCH-1: Snapshot sequence counters BEFORE the background `/resident` POST so
+					// a delayed response resolving after a newer foreground bind/mutation can NEVER
+					// allocate a higher requestSeq, revoke the newer foreground lease, or detach SSE!
+					const startReqSeq = this.requestSeqCounter;
+					const startMutationSeq = this.leaseMutationSeq;
 					const residentRes = await this.postResidentSession(
 						binding,
 						hints,
@@ -1359,7 +1364,14 @@ export class ComputerSessionLeaseManager {
 
 					if (residentRes.unsupported) {
 						this.markResidentEndpointUnsupported(residentRes.relay, epoch);
-						if (isRenewal) return null;
+						if (
+							isRenewal ||
+							(!flightRef.current &&
+								(this.requestSeqCounter !== startReqSeq ||
+									this.leaseMutationSeq !== startMutationSeq))
+						) {
+							return null;
+						}
 						// Yield cleanly if a foreground user bind started while /resident was in flight.
 						if (this.hasForegroundBindInFlight()) {
 							return null;
@@ -1385,6 +1397,14 @@ export class ComputerSessionLeaseManager {
 						return await this.bindSessionOnce(bindingId, signal, false);
 					}
 
+					if (
+						!flightRef.current &&
+						(this.requestSeqCounter !== startReqSeq ||
+							this.leaseMutationSeq !== startMutationSeq)
+					) {
+						return null;
+					}
+
 					const ensured = residentRes.ensured;
 					pinnedRelay = ensured.relay;
 
@@ -1392,7 +1412,14 @@ export class ComputerSessionLeaseManager {
 					// updates TTL/relay metadata and ensures SSE is attached (handling token rotation
 					// or dropped streams) without bumping requestSeqCounter or issuing redundant GET.
 					const renewedInPlace = await this.mutate(async () => {
-						if (epoch !== this.cacheEpoch) return null;
+						if (
+							epoch !== this.cacheEpoch ||
+							(!flightRef.current &&
+								(this.requestSeqCounter !== startReqSeq ||
+									this.leaseMutationSeq !== startMutationSeq))
+						) {
+							return null;
+						}
 						const current = this.lease;
 						if (
 							current?.verified &&
@@ -1426,15 +1453,52 @@ export class ComputerSessionLeaseManager {
 					}
 
 					// Cold attach or daemon restarted with a new session/revision.
-					// Yield if a foreground bind started while our `/resident` POST was in flight.
-					if (!flightRef.current && this.hasForegroundBindInFlight()) {
+					// Yield if a foreground bind started or completed while `/resident` was in flight.
+					if (
+						!flightRef.current &&
+						(this.hasForegroundBindInFlight() ||
+							this.requestSeqCounter !== startReqSeq ||
+							this.leaseMutationSeq !== startMutationSeq)
+					) {
 						return null;
 					}
-					const effectiveSignal = allocateFlight();
 
-					const applied = await this.mutate(() =>
-						this.applyEnsureResult(ensured, bindingId, requestSeq, epoch),
+					// Allocate flight AND apply lease atomically under `mutate()` so a foreground
+					// bind racing into `mutate()` cannot slip between the seq check and `applyEnsureResult`.
+					const effectiveSignalRef: { current: AbortSignal | null } = {
+						current: null,
+					};
+					const applied = await this.mutate(
+						async (): Promise<{
+							lease: ComputerSessionLease | null;
+							stale: boolean;
+							yielded: boolean;
+						}> => {
+							if (
+								epoch !== this.cacheEpoch ||
+								(!flightRef.current &&
+									(this.hasForegroundBindInFlight() ||
+										this.requestSeqCounter !== startReqSeq ||
+										this.leaseMutationSeq !== startMutationSeq))
+							) {
+								return { lease: null, stale: false, yielded: true };
+							}
+							effectiveSignalRef.current = allocateFlight();
+							const appliedRes = await this.applyEnsureResult(
+								ensured,
+								bindingId,
+								requestSeq,
+								epoch,
+							);
+							return {
+								...appliedRes,
+								yielded: false,
+							};
+						},
 					);
+					if (applied.yielded) {
+						return null;
+					}
 					if (applied.stale) {
 						throw new ComputerSessionRelayError(
 							"stale_session_generation",
@@ -1442,7 +1506,8 @@ export class ComputerSessionLeaseManager {
 						);
 					}
 					const lease = applied.lease;
-					if (!lease || signal?.aborted) return null;
+					const effectiveSignal = effectiveSignalRef.current;
+					if (!lease || !effectiveSignal || signal?.aborted) return null;
 
 					// Verify session servability & populate baselineAssistantIds using pinned relay (SEC-1).
 					const dedicated = await this.verifySessionAndReadBaseline(
