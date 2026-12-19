@@ -39,6 +39,10 @@ globalThis.ResizeObserver = class {
 };
 globalThis.localStorage = dom.window.localStorage;
 const { createRoot } = await import("react-dom/client");
+const TRAILING_COUNT = /\d+$/;
+const WHITESPACE = /\s+/;
+// Any radius utility but `rounded-none`: the tag mark must be a sharp square.
+const ANY_RADIUS = /(^|\s)rounded(-|\s|$)(?!none)/;
 after(() => dom.window.close());
 
 const bundle = await build({
@@ -293,9 +297,10 @@ test("the preview is ONE DOM node, updated in place, whichever setting changes",
 			assert.ok(root.contains(node), "a row node was replaced");
 	};
 	assert.ok(root.textContent.includes("Preview with sample chats"));
+	// The name only: a tag heading's count is part of its text.
 	const heads = () =>
-		[...root.querySelectorAll("[data-sidebar-section-heading]")].map(
-			(n) => n.textContent,
+		[...root.querySelectorAll("[data-sidebar-section-heading]")].map((n) =>
+			n.textContent.replace(TRAILING_COUNT, ""),
 		);
 	assert.deepEqual(heads(), ["Today", "Work", "Home", "This week"]);
 	const timed = () => root.querySelectorAll("[data-preview-time]").length;
@@ -460,7 +465,16 @@ test("colour, row dots, tag headings and fold update the SAME preview nodes, and
 	// DEFAULTS: nothing the four settings add is in the card.
 	assert.equal(q("[data-sidebar-tag-dot]"), 0);
 	assert.equal(q("[data-chat-tag-glyph]"), 0);
-	assert.equal(q("[data-sidebar-heading-count]"), 0);
+	// The real tag heading always draws its chevron and count (`ChatTagHeader`
+	// gets `disclosure` unconditionally): the two tag sub-headings do, the two
+	// section headings, which Foldable owns, do not.
+	assert.equal(q("[data-sidebar-heading-count]"), 2, "tag headings only");
+	assert.equal(
+		q("[data-preview-heading] svg.rotate-90"),
+		2,
+		"tag headings only",
+	);
+	assert.equal(q("[data-preview-heading]"), 4, "two section and two tag");
 	assert.equal(root.innerHTML.includes("--lo-tag"), false);
 
 	await press(tab(container, "appearance.sidebar-colour", "On"));
@@ -474,9 +488,15 @@ test("colour, row dots, tag headings and fold update the SAME preview nodes, and
 	assert.equal(q("[data-sidebar-tag-dot]"), 4, "one dot per sample chat");
 	assert.ok(
 		[...root.querySelectorAll("[data-sidebar-tag-dot]")].every((d) =>
-			d.className.includes("rounded-[2px]"),
+			d.className.split(WHITESPACE).includes("rounded-none"),
 		),
-		"a tag dot is a rounded square, never the round unread dot",
+		"a tag dot is a sharp square, never the round unread dot",
+	);
+	assert.ok(
+		[...root.querySelectorAll("[data-sidebar-tag-dot]")].every(
+			(d) => !ANY_RADIUS.test(d.className),
+		),
+		"and carries no radius at all: 2px was 32/36 pixels the unread dot",
 	);
 	// Time mode: Tag headings has the sub-headings to restyle, so Clear shows.
 	await press(tab(container, "appearance.sidebar-tag-headings", "Clear"));
@@ -493,7 +513,7 @@ test("colour, row dots, tag headings and fold update the SAME preview nodes, and
 	assert.equal(
 		q("[data-sidebar-heading-count]"),
 		4,
-		"a count on every heading",
+		"Foldable adds the section headings' counts to the tag headings'",
 	);
 	assert.equal(q("[data-preview-heading] svg.rotate-90"), 4, "and a chevron");
 	assert.ok(
@@ -531,6 +551,11 @@ test("colour, row dots, tag headings and fold update the SAME preview nodes, and
 	same();
 	assert.equal(q("[data-sidebar-tag-dot]"), 0);
 	assert.equal(q("[data-chat-tag-glyph]"), 0);
-	assert.equal(q("[data-sidebar-heading-count]"), 0);
+	assert.equal(q("[data-sidebar-heading-count]"), 2, "tag headings only");
+	assert.equal(
+		q("[data-preview-heading] svg.rotate-90"),
+		2,
+		"tag headings only",
+	);
 	assert.equal(root.innerHTML.includes("--lo-tag"), false);
 });
