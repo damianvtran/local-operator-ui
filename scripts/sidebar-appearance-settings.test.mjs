@@ -311,7 +311,14 @@ test("the preview is ONE DOM node, updated in place, whichever setting changes",
 		[...root.querySelectorAll("[data-sidebar-section-heading]")].map((n) =>
 			n.textContent.replace(TRAILING_COUNT, ""),
 		);
-	assert.deepEqual(heads(), ["Today", "Work", "Home", "This week"]);
+	assert.deepEqual(heads(), [
+		"Pinned",
+		"Work",
+		"Home",
+		"Today",
+		"Work",
+		"This week",
+	]);
 	const timed = () => root.querySelectorAll("[data-preview-time]").length;
 	const marks = () =>
 		root.querySelectorAll(
@@ -344,7 +351,14 @@ test("the preview is ONE DOM node, updated in place, whichever setting changes",
 	await press(tab(container, "appearance.sidebar-time", "On"));
 	await press(tab(container, "appearance.sidebar-pictures", "Off"));
 	same();
-	assert.deepEqual(heads(), ["Today", "Work", "Home", "This week"]);
+	assert.deepEqual(heads(), [
+		"Pinned",
+		"Work",
+		"Home",
+		"Today",
+		"Work",
+		"This week",
+	]);
 	assert.equal(timed(), 3);
 	assert.equal(marks(), 0);
 });
@@ -380,6 +394,87 @@ test("the preview under Agent and team grouping shows agent headings, never the 
 		),
 		["Today", "This week"],
 	);
+});
+
+test("pinned chats writes its own field, and the preview's Pinned sample splits in place", async (t) => {
+	reset();
+	const { container } = await mount(t, settings(true));
+	const root = container.querySelector("[data-sidebar-appearance-preview]");
+	const rowNodes = [...root.querySelectorAll("[data-preview-row]")];
+	const headNodes = () => [...root.querySelectorAll("[data-preview-heading]")];
+	const timeHeadings = () =>
+		headNodes().filter((node) =>
+			["Pinned", "Today", "This week"].includes(
+				node.textContent.replace(TRAILING_COUNT, ""),
+			),
+		);
+	let sections = timeHeadings();
+	assert.equal(sections.length, 3);
+	const same = () => {
+		// `ok(a === b)`, never `equal(a, b)`: see the first preview test.
+		assert.ok(
+			container.querySelector("[data-sidebar-appearance-preview]") === root,
+			"the preview root was replaced",
+		);
+		for (const node of rowNodes)
+			assert.ok(root.contains(node), "a row node was replaced");
+		for (const node of sections)
+			assert.ok(root.contains(node), "a time heading node was replaced");
+	};
+	const names = () =>
+		headNodes().map((node) => node.textContent.replace(TRAILING_COUNT, ""));
+	// The sample chats in the order the card draws them, with the heading above each.
+	const order = () =>
+		[
+			...root.querySelectorAll("[data-preview-heading], [data-preview-row]"),
+		].map(
+			(node) =>
+				node.getAttribute("data-preview-row") ??
+				node.textContent.replace(TRAILING_COUNT, ""),
+		);
+	const today = () => ({ ...lib.DEFAULT_SIDEBAR_APPEARANCE });
+	assert.deepEqual(store.getState().sidebarAppearance, today());
+	// "As today": Pinned follows the sample's own split by tag.
+	assert.deepEqual(order().slice(0, 5), [
+		"Pinned",
+		"Work",
+		"launch",
+		"Home",
+		"report",
+	]);
+	await press(tab(container, "appearance.sidebar-pinned", "One list"));
+	same();
+	assert.deepEqual(store.getState().sidebarAppearance, {
+		...today(),
+		pinnedChats: "list",
+	});
+	// One list: the pin order, no tag heading inside Pinned; Today still splits.
+	assert.deepEqual(order().slice(0, 4), [
+		"Pinned",
+		"report",
+		"launch",
+		"Today",
+	]);
+	assert.deepEqual(names(), ["Pinned", "Today", "Work", "This week"]);
+	await press(tab(container, "appearance.sidebar-pinned", "By tag"));
+	same();
+	assert.equal(store.getState().sidebarAppearance.pinnedChats, "tag");
+	assert.deepEqual(order().slice(0, 5), [
+		"Pinned",
+		"Work",
+		"launch",
+		"Home",
+		"report",
+	]);
+	// It acts on Time section only: Tag and One list have no Pinned section.
+	await press(tab(container, "appearance.sidebar-group-by", "Tag"));
+	assert.deepEqual(names(), ["Work", "Home"]);
+	await press(tab(container, "appearance.sidebar-group-by", "Time section"));
+	// A regrouping replaces the headings (rows are moved), so read them again.
+	sections = timeHeadings();
+	await press(tab(container, "appearance.sidebar-pinned", "As today"));
+	same();
+	assert.deepEqual(store.getState().sidebarAppearance, today());
 });
 
 test("the preview has no tab stop, and nothing but the running mark's own spinner moves", async (t) => {
@@ -491,9 +586,9 @@ test("colour, row dots, tag headings and fold update the SAME preview nodes, and
 	// the four settings under test never regroup, and the nodes are re-read after
 	// each Group by change.
 	let headNodes = [...root.querySelectorAll("[data-preview-heading]")];
-	// Time: Today, its two tag sub-headings (the real list draws them inside a time
-	// section), This week.
-	assert.equal(headNodes.length, 4);
+	// Time: Pinned and its two tag sub-headings, Today and its one (the real list
+	// draws them inside a time section), This week.
+	assert.equal(headNodes.length, 6);
 	const same = () => {
 		assert.ok(
 			container.querySelector("[data-sidebar-appearance-preview]") === root,
@@ -511,13 +606,13 @@ test("colour, row dots, tag headings and fold update the SAME preview nodes, and
 	// The real tag heading always draws its chevron and count (`ChatTagHeader`
 	// gets `disclosure` unconditionally): the two tag sub-headings do, the two
 	// section headings, which Foldable owns, do not.
-	assert.equal(q("[data-sidebar-heading-count]"), 2, "tag headings only");
+	assert.equal(q("[data-sidebar-heading-count]"), 3, "tag headings only");
 	assert.equal(
 		q("[data-preview-heading] svg.rotate-90"),
-		2,
+		3,
 		"tag headings only",
 	);
-	assert.equal(q("[data-preview-heading]"), 4, "two section and two tag");
+	assert.equal(q("[data-preview-heading]"), 6, "three section and three tag");
 	assert.equal(root.innerHTML.includes("--lo-tag"), false);
 
 	await press(tab(container, "appearance.sidebar-colour", "On"));
@@ -546,7 +641,7 @@ test("colour, row dots, tag headings and fold update the SAME preview nodes, and
 	same();
 	assert.equal(
 		q("[data-chat-tag-glyph]"),
-		2,
+		3,
 		"a glyph on each tag sub-heading",
 	);
 	await press(tab(container, "appearance.sidebar-tag-headings", "Standard"));
@@ -555,10 +650,10 @@ test("colour, row dots, tag headings and fold update the SAME preview nodes, and
 	same();
 	assert.equal(
 		q("[data-sidebar-heading-count]"),
-		4,
+		6,
 		"Foldable adds the section headings' counts to the tag headings'",
 	);
-	assert.equal(q("[data-preview-heading] svg.rotate-90"), 4, "and a chevron");
+	assert.equal(q("[data-preview-heading] svg.rotate-90"), 6, "and a chevron");
 	assert.ok(
 		[...root.querySelectorAll("[data-preview-heading]")].every((h) =>
 			h.querySelector("svg.rotate-90")?.classList.contains("order-first"),
@@ -594,10 +689,10 @@ test("colour, row dots, tag headings and fold update the SAME preview nodes, and
 	same();
 	assert.equal(q("[data-sidebar-tag-dot]"), 0);
 	assert.equal(q("[data-chat-tag-glyph]"), 0);
-	assert.equal(q("[data-sidebar-heading-count]"), 2, "tag headings only");
+	assert.equal(q("[data-sidebar-heading-count]"), 3, "tag headings only");
 	assert.equal(
 		q("[data-preview-heading] svg.rotate-90"),
-		2,
+		3,
 		"tag headings only",
 	);
 	assert.equal(root.innerHTML.includes("--lo-tag"), false);

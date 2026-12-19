@@ -21,7 +21,10 @@
  */
 
 import { SIDEBAR_DEFAULT_WIDTH } from "@features/chat/chat-sidebar-layout";
-import type { SidebarGroupBy } from "@features/chat/chat-sidebar-view";
+import {
+	SIDEBAR_SECTION_LABEL,
+	type SidebarGroupBy,
+} from "@features/chat/chat-sidebar-view";
 import {
 	SessionMarkPlate,
 	SessionMarkSpacer,
@@ -63,6 +66,8 @@ type Sample = {
 	/** A running chat draws its status and no time, as the real row does. */
 	running?: boolean;
 	time?: { unit: "minute" | "hour" | "day"; count: number };
+	/** Where the user's own pin order puts it; absent = not pinned. */
+	pin?: number;
 };
 
 /**
@@ -80,6 +85,7 @@ const samples = (): readonly Sample[] => [
 		tag: "work",
 		agent: "own",
 		time: { unit: "minute", count: 5 },
+		pin: 1,
 	},
 	{
 		id: "report",
@@ -88,6 +94,7 @@ const samples = (): readonly Sample[] => [
 		tag: "home",
 		agent: "plain",
 		running: true,
+		pin: 0,
 	},
 	{
 		id: "question",
@@ -408,21 +415,29 @@ export const SidebarAppearancePreview: FC<{
 		count: rows.length,
 		rows,
 	});
-	const today = all.filter((s) => s.section === "today");
+	/*
+	 * Pinned is a Time-section thing (Tag mode has no Pinned section), so the two
+	 * pinned samples leave their time section only there. In the user's pin order
+	 * they read Home then Work; split by tag they read Work then Home, which is what
+	 * lets the Pinned chats setting show. The sample's time sections always split by
+	 * tag, so "As today" and "By tag" look the same here, and "One list" is the one
+	 * that differs.
+	 */
+	const pinned = all
+		.filter((s) => s.pin !== undefined)
+		.sort((a, b) => (a.pin ?? 0) - (b.pin ?? 0));
+	const timed = all.filter((s) => s.pin === undefined);
+	const today = timed.filter((s) => s.section === "today");
+	const week = timed.filter((s) => s.section === "week");
+	/** One group per tag that holds a row, as the real list omits an empty one. */
+	const tagGroups = (prefix: string, rows: readonly Sample[]): Group[] =>
+		(["work", "home"] as const).flatMap((tag) => {
+			const held = rows.filter((s) => s.tag === tag);
+			return held.length > 0 ? [tagGroup(`${prefix}-${tag}`, tag, held)] : [];
+		});
 	const groups: Group[] =
 		groupBy === "tag"
-			? [
-					tagGroup(
-						"tag-work",
-						"work",
-						all.filter((s) => s.tag === "work"),
-					),
-					tagGroup(
-						"tag-home",
-						"home",
-						all.filter((s) => s.tag === "home"),
-					),
-				]
+			? tagGroups("tag", all)
 			: groupBy === "flat"
 				? [{ key: "flat", label: null, count: all.length, rows: all }]
 				: groupBy === "agent"
@@ -442,32 +457,29 @@ export const SidebarAppearancePreview: FC<{
 						]
 					: [
 							{
+								key: "pinned",
+								label: t(SIDEBAR_SECTION_LABEL.pinned),
+								section: "pinned",
+								count: pinned.length,
+								rows: appearance.pinnedChats === "list" ? pinned : [],
+							},
+							...(appearance.pinnedChats === "list"
+								? []
+								: tagGroups("pinned-tag", pinned)),
+							{
 								key: "today",
 								label: t("ui.chat.sidebar_view.section.today"),
 								section: "today",
 								count: today.length,
-								rows: tagsInSections ? [] : today,
+								rows: [],
 							},
-							...(tagsInSections
-								? [
-										tagGroup(
-											"today-tag-work",
-											"work",
-											today.filter((s) => s.tag === "work"),
-										),
-										tagGroup(
-											"today-tag-home",
-											"home",
-											today.filter((s) => s.tag === "home"),
-										),
-									]
-								: []),
+							...tagGroups("today-tag", today),
 							{
 								key: "week",
 								label: t("ui.chat.sidebar_view.section.week"),
 								section: "week",
-								count: all.filter((s) => s.section === "week").length,
-								rows: all.filter((s) => s.section === "week"),
+								count: week.length,
+								rows: week,
 							},
 						];
 	const tagDot = appearance.rowDots === "unread-tag";
