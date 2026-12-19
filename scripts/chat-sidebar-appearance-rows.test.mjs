@@ -66,6 +66,33 @@ for (const key of Object.getOwnPropertyNames(DOM.window)) {
 }
 globalThis.window = DOM.window;
 globalThis.document = DOM.window.document;
+/*
+ * THE PLATFORM THIS HARNESS PINS, as `chat-sidebar-today-identity.test.mjs` pins
+ * it (copied: that file is the golden's owner and is not edited here). The golden
+ * records the Mac spelling of platform-dependent copy (the row menu hint, the
+ * shortcut caps) and the sidebar reads the platform from node's own global
+ * `navigator`, which is the HOST's (`MacIntel` on macOS, `Linux x64` on a Linux
+ * runner). Unpinned, the identity cases pass on a Mac and fail on CI.
+ * `defineProperty`, not assignment: node's `navigator` is an accessor with no
+ * setter. Set before any sidebar module is built, put back in `after()`.
+ */
+const HOST_NAVIGATOR = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+Object.defineProperty(globalThis, "navigator", {
+	value: {
+		platform: "MacIntel",
+		userAgent:
+			"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+		language: "en-US",
+		languages: ["en-US"],
+	},
+	configurable: true,
+	writable: true,
+});
+after(() => {
+	if (HOST_NAVIGATOR)
+		Object.defineProperty(globalThis, "navigator", HOST_NAVIGATOR);
+	else Reflect.deleteProperty(globalThis, "navigator");
+});
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 /*
  * THE FRAME LOOP THIS HARNESS OWNS, AND WHY IT QUEUES RATHER THAN RUNS.
