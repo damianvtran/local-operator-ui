@@ -840,7 +840,8 @@ export class LongDictationController {
 		this.currentChunks = [];
 		this.onRecorderChange?.(null);
 		if (activeRecorder) {
-			activeRecorder.ondataavailable = null;
+			// Assign a no-op rather than null so queued dataavailable events during stop() cannot throw.
+			activeRecorder.ondataavailable = () => {};
 			activeRecorder.onstop = null;
 			if (activeRecorder.state !== "inactive") {
 				try {
@@ -1223,7 +1224,8 @@ export class LongDictationController {
 		this.currentChunks = [];
 		this.onRecorderChange?.(null);
 		if (activeRecorder) {
-			activeRecorder.ondataavailable = null;
+			// Assign a no-op rather than null so queued dataavailable events during stop() cannot throw.
+			activeRecorder.ondataavailable = () => {};
 			activeRecorder.onstop = null;
 			if (activeRecorder.state !== "inactive") {
 				try {

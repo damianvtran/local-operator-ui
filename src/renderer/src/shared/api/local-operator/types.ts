@@ -997,7 +997,7 @@ export type CompleteTranscriptionSessionParams = {
 export type TranscriptionSessionCompleteData = {
 	session_id: string;
 	state: string;
-	transcript: string;
+	transcript?: string | null;
 	/** Optional explicit trailing flush text emitted on session completion. */
 	flush_text?: string | null;
 	trailing_text?: string | null;

@@ -446,10 +446,13 @@ function mountDictation(t, asks, { panel = false, allowed = true } = {}) {
 			now += mod.MIN_DICTATION_CLIP_MS + 1;
 			return track.stop.mock;
 		},
-		flushStop: () =>
-			act(() => {
+		flushStop: async () => {
+			await act(async () => {
 				stops.shift()();
-			}),
+				await Promise.resolve();
+				await Promise.resolve();
+			});
+		},
 		transcript: async (text) => {
 			await act(async () =>
 				requests.at(-1).response.resolve({ result: { text } }),
@@ -483,7 +486,7 @@ test("Other: only fresh Enter after a transcript commits the editable typed + di
 	keyDown(field, "Enter");
 	keyDown(field, "Enter"); // stop queued, transcription has not even started
 	assert.equal(rig.requests.length, 0);
-	rig.flushStop();
+	await rig.flushStop();
 	assert.equal(stopped.callCount(), 1);
 	assert.equal(rig.requests[0].file.type, "audio/webm");
 	keyDown(field, "Enter");
@@ -496,7 +499,7 @@ test("Other: only fresh Enter after a transcript commits the editable typed + di
 	clickEl(rig.mic());
 	await rig.grant();
 	clickEl(rig.find('button[aria-label="Confirm recording"]'));
-	rig.flushStop();
+	await rig.flushStop();
 	await rig.transcript("Add tests");
 	assert.equal(field.value, "Keep this version\nAdd tests");
 	assert.equal(document.activeElement, field);
@@ -528,7 +531,7 @@ test("AskBar cancels preparation, live audio and pending results without collaps
 	const cancelled = await rig.grant();
 	keyDown(rig.field(), "Escape");
 	assert.equal(cancelled.callCount(), 1);
-	rig.flushStop();
+	await rig.flushStop();
 	assert.equal(mod.isDictationActive(), false);
 	assert.equal(rig.props.onSetExpanded.mock.callCount(), 0);
 	assert.equal(rig.field().value, "Draft");
@@ -536,7 +539,7 @@ test("AskBar cancels preparation, live audio and pending results without collaps
 	const stopped = await rig.grant();
 	keyDown(rig.field(), "Enter");
 	clickEl(rig.find("[data-lo-ask-bar-next]"));
-	rig.flushStop();
+	await rig.flushStop();
 	assert.equal(stopped.callCount(), 1);
 	assert.equal(
 		rig.requests.length,
@@ -547,7 +550,7 @@ test("AskBar cancels preparation, live audio and pending results without collaps
 	clickEl(rig.mic());
 	await rig.grant();
 	keyDown(rig.field(), "Enter");
-	rig.flushStop();
+	await rig.flushStop();
 	clickEl(rig.find("[data-lo-ask-bar-prev]"));
 	assert.equal(rig.requests[0].signal.aborted, true);
 	await rig.transcript("Stale");
@@ -574,7 +577,7 @@ test("Minimize discards the live take; Enter belongs to Expand, not the mounted 
 	expand.focus();
 	assert.equal(keyDown(expand, "Enter").defaultPrevented, false);
 	assert.equal(document.activeElement, expand);
-	rig.flushStop();
+	await rig.flushStop();
 	assert.equal(rig.requests.length, 0);
 	assert.equal(rig.props.onAnswer.mock.callCount(), 0);
 	rig.rerender({ expanded: true });
@@ -596,12 +599,12 @@ test("Controlled collapse invalidates permission, a queued stop and a late trans
 	rig.rerender({ expanded: false });
 	assert.equal(stopped.callCount(), 1);
 	rig.rerender({ expanded: true });
-	rig.flushStop();
+	await rig.flushStop();
 	assert.equal(rig.requests.length, 0);
 	clickEl(rig.mic());
 	await rig.grant();
 	keyDown(rig.field(), "Enter");
-	rig.flushStop();
+	await rig.flushStop();
 	rig.rerender({ expanded: false });
 	assert.equal(rig.requests[0].signal.aborted, true);
 	rig.rerender({ expanded: true });
@@ -620,7 +623,7 @@ test("Mounted Ask surfaces stop recording when covered or switched to Updates", 
 		);
 		assert.equal(stopped.callCount(), 1);
 		assert.equal(mod.isDictationActive(), false);
-		rig.flushStop();
+		await rig.flushStop();
 		rig.host.removeAttribute(attr);
 	}
 	assert.equal(rig.requests.length, 0);
@@ -676,7 +679,7 @@ test("Only writable, speech-eligible, non-secret answers accept a take; losing e
 	clickEl(rig.mic());
 	await rig.grant();
 	keyDown(rig.field(), "Enter");
-	rig.flushStop();
+	await rig.flushStop();
 	rig.rerender({ answering: true });
 	assert.equal(rig.requests[0].signal.aborted, true);
 	await rig.transcript("Discarded");
@@ -687,7 +690,7 @@ test("Only writable, speech-eligible, non-secret answers accept a take; losing e
 	clickEl(rig.mic());
 	await rig.grant();
 	keyDown(rig.field(), "Enter");
-	rig.flushStop();
+	await rig.flushStop();
 	await rig.transcript("more than fits");
 	assert.equal(rig.field().value.length, mod.ASK_ANSWER_MAX_CHARS);
 	assert.equal(rig.mic().disabled, true);
@@ -722,7 +725,7 @@ test("Fleet cards share capture through stop, but not their Enter or Send handle
 	assert.equal(stopped.callCount(), 0, "other card's Enter cannot confirm");
 	keyDown(field(first), "Enter");
 	assert.equal(mic(second).disabled, true, "tracks are live until stop fires");
-	rig.flushStop();
+	await rig.flushStop();
 	assert.equal(stopped.callCount(), 1);
 	assert.equal(mod.isDictationActive(), false);
 	assert.equal(mic(second).disabled, false);
@@ -757,7 +760,7 @@ test("Fleet: dictating Other keeps the whole card unsent and preserves multi-sel
 	clickEl(rig.mic());
 	await rig.grant();
 	keyDown(next, "Enter");
-	rig.flushStop();
+	await rig.flushStop();
 	keyDown(next, "Enter");
 	await rig.transcript("else");
 	assert.equal(rig.props.onAnswer.mock.callCount(), 0);
