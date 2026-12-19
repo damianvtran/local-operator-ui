@@ -73,6 +73,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     private let leaseManager: LeaseManager
     private let axEngine: AccessibilityEngine
     private let captureEngine: ScreenCaptureEngine
+    private let recordingEngine: ScreenRecordingEngine
     private let physicalMonitor: PhysicalInputMonitor
     private let cursorOverlay: AgentCursorOverlay
     private let inputEngine: InputEngine
@@ -167,6 +168,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         self.leaseManager = LeaseManager()
         self.axEngine = AccessibilityEngine(policy: policyEngine, diffEngine: diffEngine)
         self.captureEngine = ScreenCaptureEngine(policy: policyEngine)
+        self.recordingEngine = ScreenRecordingEngine(policy: policyEngine)
         self.physicalMonitor = PhysicalInputMonitor()
         self.cursorOverlay = AgentCursorOverlay(isHeadless: options.isHeadless)
         self.inputEngine = InputEngine(
@@ -821,6 +823,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         voiceToggleRouter.abandonPending()
         voiceManager.disable()
         captureEngine.stopTier2StreamSync()
+        recordingEngine.stopRecordingSync()
         physicalMonitor.stop()
         hotkeyManager.unregisterAll()
         httpServer?.stop()
@@ -1348,26 +1351,107 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         if !options.isHeadless {
             await ensureAppKitBooted()
         }
-        return try await inputEngine.execute(
+        let receipt = try await inputEngine.execute(
             context: context,
             action: params.action,
             settle: params.settle ?? .none,
             requestedTarget: params.target,
             returnDiff: params.returnDiff ?? false
         )
+        if recordingEngine.isRecording {
+            emitRecordingTelemetry(
+                for: params.action,
+                requestedTarget: params.target,
+                executedUptime: ProcessInfo.processInfo.systemUptime
+            )
+        }
+        return receipt
     }
 
     public func handleBatch(context: AuthenticatedRequestContext, params: BatchParams) async throws -> BatchResult {
         if !options.isHeadless {
             await ensureAppKitBooted()
         }
-        return try await inputEngine.executeBatch(
+        let requestedTarget = params.target
+        let result = try await inputEngine.executeBatch(
             context: context,
             actions: params.actions,
             settle: params.settle ?? .none,
-            requestedTarget: params.target,
-            returnDiff: params.returnDiff ?? false
+            requestedTarget: requestedTarget,
+            returnDiff: params.returnDiff ?? false,
+            onActionCompleted: { [weak self] action, _, completedUptime in
+                guard let self, self.recordingEngine.isRecording else { return }
+                self.emitRecordingTelemetry(
+                    for: action,
+                    requestedTarget: requestedTarget,
+                    executedUptime: completedUptime
+                )
+            }
         )
+        return result
+    }
+
+    private func emitRecordingTelemetry(
+        for action: ComputerAction,
+        requestedTarget: Target?,
+        executedUptime: TimeInterval
+    ) {
+        let fallbackTarget = requestedTarget ?? leaseManager.currentLease()?.target
+        var resolvedAppId = fallbackTarget?.appId
+        var resolvedWindowId = fallbackTarget?.windowId
+        var desktopPoint: CGPoint?
+
+        switch action {
+        case let .click(obsId, frameId, x, y, _, _),
+             let .doubleClick(obsId, frameId, x, y, _, _),
+             let .scroll(obsId, frameId, x, y, _, _, _):
+            if let meta = captureEngine.lookupFrame(observationId: obsId, frameId: frameId) {
+                resolvedAppId = resolvedAppId ?? meta.target.appId
+                resolvedWindowId = resolvedWindowId ?? meta.target.windowId
+                if let pt = try? meta.geometry.modelToDesktopLogical(x: x, y: y, captureBounds: meta.captureBounds) {
+                    desktopPoint = CGPoint(x: pt.x, y: pt.y)
+                }
+            }
+        case let .drag(obsId, frameId, _, _, endX, endY, _, _, _):
+            if let meta = captureEngine.lookupFrame(observationId: obsId, frameId: frameId) {
+                resolvedAppId = resolvedAppId ?? meta.target.appId
+                resolvedWindowId = resolvedWindowId ?? meta.target.windowId
+                if let pt = try? meta.geometry.modelToDesktopLogical(x: endX, y: endY, captureBounds: meta.captureBounds) {
+                    desktopPoint = CGPoint(x: pt.x, y: pt.y)
+                }
+            }
+        default:
+            break
+        }
+
+        recordingEngine.recordActionEvent(
+            action: action,
+            appId: resolvedAppId,
+            windowId: resolvedWindowId,
+            desktopPoint: desktopPoint,
+            atUptime: executedUptime
+        )
+    }
+
+    public func handleRecordStart(
+        context: AuthenticatedRequestContext,
+        params: RecordStartParams
+    ) async throws -> RecordStartResult {
+        try await recordingEngine.startRecording(params: params)
+    }
+
+    public func handleRecordStop(
+        context: AuthenticatedRequestContext,
+        params: RecordStopParams
+    ) async throws -> RecordStopResult {
+        try await recordingEngine.stopRecording(params: params)
+    }
+
+    public func handleRecordStatus(
+        context: AuthenticatedRequestContext,
+        params: RecordStatusParams
+    ) async throws -> RecordStatusResult {
+        recordingEngine.status()
     }
 
     public func handleCursorState(context: AuthenticatedRequestContext, params: CursorStateParams) async throws -> CursorStateResult {

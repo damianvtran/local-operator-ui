@@ -161,7 +161,8 @@ public final class InputEngine: @unchecked Sendable {
         actions: [ComputerAction],
         settle: SettleMode,
         requestedTarget: Target? = nil,
-        returnDiff: Bool = false
+        returnDiff: Bool = false,
+        onActionCompleted: (@Sendable (ComputerAction, ActionReceipt, TimeInterval) -> Void)? = nil
     ) async throws -> BatchResult {
         let batchLease = try leaseManager.validateRequest(context)
         _ = try batchLease.dispatchTarget(requestedTarget)
@@ -205,6 +206,7 @@ public final class InputEngine: @unchecked Sendable {
                 )
                 receipts.append(result.receipt)
                 lastPresentation = result.presentedAt
+                onActionCompleted?(action, result.receipt, ProcessInfo.processInfo.systemUptime)
             } catch let apiErr as ComputerAPIError {
                 throw wrapBatchFailure(
                     httpStatus: apiErr.httpStatus,

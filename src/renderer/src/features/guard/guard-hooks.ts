@@ -69,10 +69,15 @@ import {
 	type GuardReportKind,
 	type GuardReportReceipt,
 	type GuardSessionScope,
+	type GuardWorkFalsePositive,
+	type GuardWorkFalsePositiveLimitsMode,
 	type GuardWorkScope,
 	type GuardWorkToggleAck,
 	guardReportReceipt,
 	guardSessionScope,
+	guardWorkFalsePositive,
+	guardWorkFalsePositiveLimitsMode,
+	guardWorkFalsePositiveMaySend,
 	guardWorkScope,
 	guardWorkToggleAck,
 	isGuardOrgSharing,
@@ -96,6 +101,12 @@ export const guardKeys = {
 	workScopeAll: ["desktop", "guard", "work-scope"] as const,
 	workScope: (tenantId: string) =>
 		["desktop", "guard", "work-scope", tenantId] as const,
+	workFalsePositive: (tenantId: string) =>
+		["desktop", "guard", "work-false-positive", tenantId] as const,
+	// A member change need not change the tenant. Keep prior receipts and late
+	// mutation replies out of the next account's Settings observer.
+	workChoice: (tenantId: string, accountId: string) =>
+		["desktop", "guard", "work-false-positive", tenantId, accountId] as const,
 	sessionScopeAll: ["desktop", "guard", "session"] as const,
 	sessionScope: (sessionId: string) =>
 		["desktop", "guard", "session", sessionId] as const,
@@ -110,6 +121,19 @@ export const GUARD_SESSION_PROGRESS_POLL_MS = 2_500;
 export function useGuardRoutes(): boolean {
 	const capabilities = useDesktopCapabilities();
 	return desktopFeatureEnabled(capabilities.data, "guard");
+}
+
+/**
+ * `features.guard_work_false_positive`: the agent-reported-mistaken-blocks routes
+ * exist. Absent => the whole control is hidden (not drawn disabled): a host without
+ * the feature must not be offered a choice it cannot describe or honour.
+ */
+export function useGuardWorkFalsePositiveRoutes(): boolean {
+	const capabilities = useDesktopCapabilities();
+	return (
+		desktopFeatureEnabled(capabilities.data, "guard") &&
+		desktopFeatureEnabled(capabilities.data, "guard_work_false_positive")
+	);
 }
 
 /** `features.approvals`: the pending `guard_consent` card can be read and answered. */
@@ -443,6 +467,9 @@ export function useSaveGuardWorkTeams() {
 			void client.invalidateQueries({
 				queryKey: guardKeys.workScope(tenantId),
 			});
+			void client.invalidateQueries({
+				queryKey: guardKeys.workFalsePositive(tenantId),
+			});
 			void client.invalidateQueries({ queryKey: guardKeys.status });
 		},
 	});
@@ -473,6 +500,9 @@ export function usePauseGuardWork() {
 		onSettled: (_data, _error, tenantId) => {
 			void client.invalidateQueries({
 				queryKey: guardKeys.workScope(tenantId),
+			});
+			void client.invalidateQueries({
+				queryKey: guardKeys.workFalsePositive(tenantId),
 			});
 			void client.invalidateQueries({ queryKey: guardKeys.status });
 			void client.invalidateQueries({ queryKey: guardKeys.sessionScopeAll });
@@ -506,6 +536,9 @@ export function useResumeGuardWork() {
 			void client.invalidateQueries({
 				queryKey: guardKeys.workScope(tenantId),
 			});
+			void client.invalidateQueries({
+				queryKey: guardKeys.workFalsePositive(tenantId),
+			});
 			void client.invalidateQueries({ queryKey: guardKeys.status });
 		},
 	});
@@ -533,6 +566,198 @@ export function useSendGuardReport() {
 					kind,
 				}),
 			),
+	});
+}
+
+/* ------------------------------------ Agent-reported mistaken blocks */
+
+/**
+ * Parse one host reply for the REQUESTED org only. A reply that names another
+ * tenant is dropped to `null` ("never display another account's result"), as is
+ * anything malformed: the caller then claims nothing.
+ */
+function readWorkFalsePositive(
+	tenantId: string,
+	value: unknown,
+): GuardWorkFalsePositive | null {
+	const parsed = guardWorkFalsePositive(value);
+	return parsed && parsed.tenant_id === tenantId ? parsed : null;
+}
+
+/** Cadence while a report is in flight or the purpose may still send: delivery receipts arrive on their own. */
+export const GUARD_FALSE_POSITIVE_ACTIVE_POLL_MS = 5_000;
+
+/**
+ * Resolve the effective Radient member id for per-account Guard caches: prefer an
+ * explicit prop when supplied, otherwise fall back to the observed Radient account
+ * authority so sibling observers (Settings, Stop sharing, Session bar) share one
+ * query key and stay isolated across member switches.
+ */
+function useEffectiveGuardAccountId(accountId?: string): string {
+	const observed = useObservedRadientAuthority().accountId;
+	return accountId || observed || "";
+}
+
+/**
+ * Host state of the purpose for one org (`GET /v1/desktop/guard/work-false-positive`).
+ * `null` data = the host answered something this app will not claim anything from.
+ * It never carries a usable OFFER: the member-facing offer is always the separate,
+ * fresh `useOfferGuardWorkFalsePositive` read made when the section is opened.
+ */
+export function useGuardWorkFalsePositive(
+	tenantId: string | undefined,
+	{ enabled = true, accountId }: { enabled?: boolean; accountId?: string } = {},
+) {
+	const routes = useGuardWorkFalsePositiveRoutes();
+	const effectiveAccountId = useEffectiveGuardAccountId(accountId);
+	const active = routes && enabled && Boolean(tenantId);
+	return useQuery<GuardWorkFalsePositive | null>({
+		queryKey: guardKeys.workChoice(tenantId ?? "", effectiveAccountId),
+		enabled: active,
+		queryFn: async () =>
+			tenantId
+				? readWorkFalsePositive(
+						tenantId,
+						await desktopResult<unknown>({
+							op: "guard.workFalsePositive.get",
+							tenantId,
+						}),
+					)
+				: null,
+		retry: false,
+		staleTime: 10_000,
+		refetchOnMount: "always",
+		// Never serve one open's answer (or another account's receipt) to the next: an
+		// unobserved entry is dropped at once, so each open reads fresh host state.
+		gcTime: 0,
+		refetchInterval: (query) =>
+			active &&
+			(guardWorkFalsePositiveMaySend(query.state.data) ||
+				query.state.data?.delivery?.status === "pending")
+				? GUARD_FALSE_POSITIVE_ACTIVE_POLL_MS
+				: false,
+		refetchOnWindowFocus: true,
+	});
+}
+
+/**
+ * Which limitation copy belongs beside privacy / Pause / Stop / Finish for `tenantId`.
+ * A failed or stale read is treated as UNKNOWN (never as "off"), so the sentence is
+ * the conditional one rather than silence.
+ */
+export function useGuardWorkFalsePositiveLimitsMode(
+	tenantId: string | undefined,
+	{ enabled = true, accountId }: { enabled?: boolean; accountId?: string } = {},
+): GuardWorkFalsePositiveLimitsMode {
+	const routes = useGuardWorkFalsePositiveRoutes();
+	const state = useGuardWorkFalsePositive(tenantId, { enabled, accountId });
+	return guardWorkFalsePositiveLimitsMode(
+		routes && enabled,
+		state.isError ? null : state.data,
+	);
+}
+
+/**
+ * Ask the host for a FRESH offer (`POST .../offer`). Deliberately a mutation, not a
+ * query: a query result is cached and shared, and an offer id must never be reused
+ * across opens or surfaces. The caller keeps the one result in its own state and
+ * drops it when the section closes.
+ */
+export function useOfferGuardWorkFalsePositive() {
+	return useMutation({
+		retry: false,
+		mutationFn: async (
+			tenantId: string,
+		): Promise<GuardWorkFalsePositive | null> =>
+			readWorkFalsePositive(
+				tenantId,
+				await desktopResult<unknown>({
+					op: "guard.workFalsePositive.offer",
+					tenantId,
+				}),
+			),
+	});
+}
+
+/**
+ * The member's single gesture for this purpose (`POST .../accept`). The offer id and
+ * digest are echoed exactly as the fresh offer served them; nothing is hashed or
+ * rewritten here. Fired only from the section's explicit confirm button.
+ */
+export function useAcceptGuardWorkFalsePositive(accountId?: string) {
+	const client = useQueryClient();
+	const effectiveAccountId = useEffectiveGuardAccountId(accountId);
+	return useMutation({
+		retry: false,
+		mutationFn: async ({
+			tenantId,
+			offerId,
+			disclosureDigest,
+		}: {
+			tenantId: string;
+			offerId: string;
+			disclosureDigest: string;
+		}): Promise<GuardWorkFalsePositive | null> =>
+			readWorkFalsePositive(
+				tenantId,
+				await desktopResult<unknown>({
+					op: "guard.workFalsePositive.accept",
+					tenantId,
+					offerId,
+					disclosureDigest,
+				}),
+			),
+		onSuccess: (updated, { tenantId }) => {
+			if (updated?.state === "active") {
+				client.setQueryData(
+					guardKeys.workChoice(tenantId, effectiveAccountId),
+					updated,
+				);
+			}
+		},
+		onSettled: (_data, _error, { tenantId }) => {
+			void client.invalidateQueries({
+				queryKey: guardKeys.workFalsePositive(tenantId),
+			});
+		},
+	});
+}
+
+/** Independent withdrawal (`POST .../withdraw`): the safe-direction undo, never gated on a fresh offer. */
+export function useWithdrawGuardWorkFalsePositive(accountId?: string) {
+	const client = useQueryClient();
+	const effectiveAccountId = useEffectiveGuardAccountId(accountId);
+	return useMutation({
+		retry: false,
+		mutationFn: async (
+			tenantId: string,
+		): Promise<GuardWorkFalsePositive | null> =>
+			readWorkFalsePositive(
+				tenantId,
+				await desktopResult<unknown>({
+					op: "guard.workFalsePositive.withdraw",
+					tenantId,
+				}),
+			),
+		onSuccess: (updated, tenantId) => {
+			// Only explicit off or withdrawal_pending replies may replace the cached
+			// choice: a daemon HTTP 200 `{ state: "unavailable" }` error fallback must
+			// not clobber cached `active`/`granting` and hide Withdraw + the failure alert.
+			if (
+				updated &&
+				(updated.state === "off" || updated.state === "withdrawal_pending")
+			) {
+				client.setQueryData(
+					guardKeys.workChoice(tenantId, effectiveAccountId),
+					updated,
+				);
+			}
+		},
+		onSettled: (_data, _error, tenantId) => {
+			void client.invalidateQueries({
+				queryKey: guardKeys.workFalsePositive(tenantId),
+			});
+		},
 	});
 }
 

@@ -1191,6 +1191,17 @@ export type DesktopFeature =
 	 */
 	| "guard"
 	/**
+	 * RADIENT GUARD "AGENT-REPORTED MISTAKEN BLOCKS" (`features.guard_work_false_positive`
+	 * >= 1, core `desktop_guard.py`, desktop-only): `GET`, `/offer`, `/accept` and
+	 * `/withdraw` under `/v1/desktop/guard/work-false-positive`.
+	 *
+	 * ITS OWN KEY, not a rider on `guard`: a daemon that predates the purpose has no
+	 * such routes and must never be offered a choice it cannot honour or describe.
+	 * Absent (or below 1) => the whole control is hidden, not drawn disabled; a host
+	 * that DOES advertise it but answers `unavailable` gets the plain disabled row.
+	 */
+	| "guard_work_false_positive"
+	/**
 	 * MESH PAIRING CARDS (`features.mesh_pairing`, core PR #4259):
 	 * `GET /v1/desktop/mesh/pairings`, the attested
 	 * `POST .../mesh/pairings/{side}/{invite_id}/answer`, and the feed's

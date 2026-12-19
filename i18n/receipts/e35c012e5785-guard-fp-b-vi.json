@@ -1,0 +1,46 @@
+{
+	"locale": "vi",
+	"namespace": "ui.guard",
+	"date": "2026-12-15",
+	"reviewed_head": "52ef0f8830d303b24dec5d97197284c541144e09",
+	"round": 1,
+	"scope": "Guard C4, secondary independent language audit, round 1. 52ef0f8830d..working: 31 new ui.guard.fp_* keys plus work_disclosure, session_private_status and session_readonly_not_shared only. No rendered, runtime, send or consent test.",
+	"core_reference_head": "b42471d3935cb7e95d64428af27c32626665f4c0",
+	"core_reference_repo": "damianvtran/local-operator",
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "2dc221aa1511",
+		"job": "d8769b73ea75",
+		"model": "openai/gpt-6.3-astra",
+		"date": "2026-12-15",
+		"fallback": null
+	},
+	"source_path": "src/i18n/catalogues/en/ui.guard.json",
+	"source_sha256": "4ac6afd288d48a87fe552744937686d5182b6a44eb74800713f6d0d3f09b0191",
+	"context_path": "src/i18n/catalogues/en/ui.guard.context.json",
+	"context_sha256": "d3282c43226f5c2dc491941be3d995ef91875fb57bf9e29d27b3f1d9bfb693d6",
+	"target_path": "src/i18n/catalogues/vi/ui.guard.json",
+	"target_sha256": "19cb751a75637ac3175b87094d1cb502f166f2df3a44cc27988ed5deb012dec4",
+	"glossary_path": "i18n/glossary.md",
+	"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+	"style_guide_path": "i18n/style-guides/vi.md",
+	"style_guide_sha256": "e4901497ed553e2b2ae4a2660bf776adb787b89e11d7eb0f8d08f3da4b227888",
+	"auditor": "i18n-auditor",
+	"instance": "e35c012e5785-guard-fp-b-vi",
+	"session": "e35c012e5785",
+	"model": "openai/gpt-6.3-astra",
+	"fallback": null,
+	"status": "passed",
+	"result": "clean-with-findings",
+	"findings": [
+		{
+			"id": "FP-B-vi-01",
+			"severity": "MINOR",
+			"key": "ui.guard.fp_delivery_quota",
+			"current": "Báo cáo cho ngày {day} (UTC) không được gửi vì đã đạt giới hạn báo cáo hằng ngày của tác nhân.",
+			"problem": "The final của tác nhân can attach to the daily limit, suggesting an individual agent’s quota. The sidecar describes an organization-wide limit on agent reports. Attach the limit to the report category instead.",
+			"replacement": "Báo cáo cho ngày {day} (UTC) không được gửi vì đã đạt giới hạn hằng ngày đối với báo cáo do tác nhân gửi.",
+			"disposition": "Non-blocking suggestion; not applied by auditor."
+		}
+	]
+}
