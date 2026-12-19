@@ -1,0 +1,355 @@
+{
+  "agent": "i18n-auditor",
+  "artifact_revision": {
+    "previous_audit": "35b02750e190-r3-hi",
+    "reason": "Independent r4 delta re-audit and provenance refresh after the English context sidecar changed for subscription_limit and subscription_limit_reset in fa92b4ceaa; r3 receipts remain immutable.",
+    "revision": 4
+  },
+  "artifacts": {
+    "receipt": {
+      "hash_binding": "The ledger row stores receipt_sha256; the immutable receipt also binds record.json, report.md, and verification.json hashes.",
+      "path": "i18n/receipts/006a365a91d6-r4-hi.json"
+    },
+    "report": {
+      "path": "i18n/audits/evidence/hi/ui.chat.canonical/006a365a91d6-r4-hi/report.md",
+      "sha256": "dc351a1104b75f23e4ed4d99189306ca579ca20e226481abe33c6423077c5512"
+    },
+    "verification": {
+      "path": "i18n/audits/evidence/hi/ui.chat.canonical/006a365a91d6-r4-hi/verification.json",
+      "sha256": "a5da2fbe3b104f975c7775ca62c2e1bc45ac0d7fa4041f717ac51617f1c72443"
+    }
+  },
+  "audited_keys": [
+    "ui.chat.canonical.notice.quota",
+    "ui.chat.canonical.notice.rate_limit",
+    "ui.chat.canonical.notice.subscription_limit",
+    "ui.chat.canonical.notice.subscription_limit_reset",
+    "ui.chat.canonical.notice.out_of_credits"
+  ],
+  "auditor": "i18n-auditor",
+  "base_head": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+  "changed_keys_from_focused_parent": [],
+  "changed_keys_from_round1": [],
+  "checks_not_performed": [
+    "Storybook, browser, native app, rendered pixel/font/geometry fit checks; no heavy rig was run.",
+    "Full local test suite; only the i18n validator was run, and code/UX QA belongs to the independent reviewer/designer streams.",
+    "New translation or wording edits; this is a read-only audit of existing target bytes.",
+    "Machine translation or any external translation service; linguistic judgment was independent reasoning only."
+  ],
+  "checks_performed": [
+    {
+      "command": "pnpm check-i18n",
+      "evidence": "generate.mjs --check byte-identical; check-duplicates 1908 files/0 duplicates; check-strings 2155 files/0 literals at or below baseline (13 allowed); ledger-check 1463 complete rows; context-parity 122 allowed gaps in 4 namespaces; check-added-strings PASS against a0c297cbeb34b37f73152beca06563e8fa348f18; check-coverage 7 gated languages over 209 namespaces, 0 allowed keys.",
+      "limitation": "ledger-check binds catalogue source/target hashes and receipt identity; it does not hash the English context sidecar.",
+      "result": "PASS"
+    },
+    {
+      "command": "Current-byte provenance comparison against r3 audit commit 4034bfd446",
+      "evidence": "English catalogue and all seven target catalogues are byte-identical to r3; the only i18n delta since r3 is the English context sidecar, changing role+note for subscription_limit and subscription_limit_reset.",
+      "result": "PASS"
+    },
+    {
+      "command": "Runtime Intl.RelativeTimeFormat render check for all seven locales",
+      "evidence": "28 renders (7 locales x 4 samples: 30 seconds, 59 minutes, 2 hours, 3 days) substituted into the current reset sentence; all grammatical and placeholder-exact.",
+      "result": "PASS"
+    },
+    {
+      "command": "Scoped key, placeholder, NFC and bidi inspection",
+      "evidence": "643/643 keys in every namespace target; all five scoped keys present; {time} and {brand} placeholder names/types match English; all values NFC; zero manual bidi control characters and no arrows in ur.",
+      "result": "PASS"
+    }
+  ],
+  "context_changed_keys": [
+    "ui.chat.canonical.notice.subscription_limit",
+    "ui.chat.canonical.notice.subscription_limit_reset"
+  ],
+  "context_sha256": "e9dda148e7a2788010c6ddade237ba63a95f90777625f13ea5da781681b486d1",
+  "context_sha256_at_r3": "33cf363734e4b014263fbc230505cb12ae27c1e0a6105dd32fb7ab77741cd0a0",
+  "current_equals_paused_head": true,
+  "date": "2026-12-19",
+  "findings": [],
+  "guides": {
+    "glossary": {
+      "path": "i18n/glossary.md",
+      "sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+    },
+    "guide_bytes_clean_at_head": true,
+    "head": "b42471d3935cb7e95d64428af27c32626665f4c0",
+    "repo": "damianvtran/local-operator",
+    "style": {
+      "es": {
+        "path": "i18n/style-guides/es.md",
+        "sha256": "77b9227213802d14c74d4298d6b346ad842bbf2a5ca3b9d46fc6144430d26c3e"
+      },
+      "fr": {
+        "path": "i18n/style-guides/fr.md",
+        "sha256": "ae1519ab7617d19aa826918d607de1d018595094166edbc18aa58f6a8f0a4226"
+      },
+      "hi": {
+        "path": "i18n/style-guides/hi.md",
+        "sha256": "82292dc8d13fcc93dc752457719264aed3cc20bb65ecfaba0f0e5a31f4cb40d5"
+      },
+      "ru": {
+        "path": "i18n/style-guides/ru.md",
+        "sha256": "f20e1cafaf70578c17ce072c71725628808d228e4be5604329f8da30386f1fb5"
+      },
+      "ur": {
+        "path": "i18n/style-guides/ur.md",
+        "sha256": "c0eecf7f7b5e89956b7de9ab7a9eb647ff1a7ef701ccf2a7f0264d5eea15ca60"
+      },
+      "vi": {
+        "path": "i18n/style-guides/vi.md",
+        "sha256": "e4901497ed553e2b2ae4a2660bf776adb787b89e11d7eb0f8d08f3da4b227888"
+      },
+      "zh-CN": {
+        "path": "i18n/style-guides/zh-CN.md",
+        "sha256": "8f95d89debbd0af848e72e4805e256ef9566632e520a5c6d9b37928cd617142c"
+      }
+    }
+  },
+  "head": "fbec257a0235d3146b387377742cbaa5060adf1e",
+  "independence": {
+    "auditor_session": "006a365a91d6",
+    "distinct_agent": true,
+    "distinct_session": true,
+    "independent": true,
+    "product_files_edited": false,
+    "statement": "Did not author or edit product translations, code, English source, or context. Performed independent reasoning and current-byte/runtime verification; wrote only new audit evidence. Different agent and session from the translator; no MT service used.",
+    "translator_session": "d7b20ab25770"
+  },
+  "independent": true,
+  "inputs": {
+    "context": {
+      "path": "src/i18n/catalogues/en/ui.chat.canonical.context.json",
+      "sha256": "e9dda148e7a2788010c6ddade237ba63a95f90777625f13ea5da781681b486d1"
+    },
+    "context_at_r3": {
+      "path": "src/i18n/catalogues/en/ui.chat.canonical.context.json",
+      "sha256": "33cf363734e4b014263fbc230505cb12ae27c1e0a6105dd32fb7ab77741cd0a0"
+    },
+    "focused_parent_target": {
+      "path": "src/i18n/catalogues/hi/ui.chat.canonical.json",
+      "sha256": "ce2260590cd984c953e60ec3c0ab8d6c7b93a93ff519ab64ac4f4ac37add9e9d"
+    },
+    "round1_target": {
+      "path": "src/i18n/catalogues/hi/ui.chat.canonical.json",
+      "sha256": "ce2260590cd984c953e60ec3c0ab8d6c7b93a93ff519ab64ac4f4ac37add9e9d"
+    },
+    "source": {
+      "path": "src/i18n/catalogues/en/ui.chat.canonical.json",
+      "sha256": "567897707c7e3bcf02bf0d34c283f25f8f798996f17d58edd0b820827c51a6cc"
+    },
+    "target": {
+      "path": "src/i18n/catalogues/hi/ui.chat.canonical.json",
+      "sha256": "ce2260590cd984c953e60ec3c0ab8d6c7b93a93ff519ab64ac4f4ac37add9e9d"
+    }
+  },
+  "instance": "006a365a91d6-r4-hi",
+  "key_completeness": {
+    "context_extra": [],
+    "context_keys": 643,
+    "context_missing": [],
+    "english_keys": 643,
+    "extra": [],
+    "missing": [],
+    "scoped_present": 5,
+    "scoped_total": 5,
+    "target_keys": 643
+  },
+  "keys_audited": [
+    "ui.chat.canonical.notice.quota",
+    "ui.chat.canonical.notice.rate_limit",
+    "ui.chat.canonical.notice.subscription_limit",
+    "ui.chat.canonical.notice.subscription_limit_reset",
+    "ui.chat.canonical.notice.out_of_credits"
+  ],
+  "language_manifest": {
+    "path": "i18n/languages.json",
+    "sha256": "7fd056b916fc3d56ddf36991a09b29864ea0b0f825d938aead1ed165926f8d63"
+  },
+  "ledger_preservation": {
+    "base_head": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+    "canonicalization": "Per-row UTF-8 JSON with sorted keys and compact separators; set hash uses the sorted row array.",
+    "path": "i18n/ledger.json",
+    "post_assembly_comparison": "pending at immutable receipt issuance; required after ledger assembly and before final approval",
+    "previous_auditor_instance_preserved": "35b02750e190-r3-hi",
+    "sha256_before_assembly": "f8b2b9d3a2b66ceef06226fc998f90eb584bcf01c553ab4f2d096e1fdf42ca71"
+  },
+  "limitations": [
+    "Rendered fit remains unverified. All five English context entries declare no width, maxCells, or maxChars field; static JSON/ICU/Intl checks do not prove native layout.",
+    "This r4 audit covers the five provider-limit keys in ui.chat.canonical; it does not re-audit the other 638 keys in the namespace.",
+    "r3 receipts and evidence remain immutable with their original context hash; r4 adds new instances rather than rewriting history.",
+    "Ledger assembly and post-assembly checks are subsequent to this immutable evidence and are not claimed inside the receipt."
+  ],
+  "locale": "hi",
+  "method": {
+    "judgment": "Independent linguistic reasoning from the English source, revised context sidecars, glossary, locale style guides, current bytes, and actual Intl.RelativeTimeFormat output.",
+    "mt_service_used": false,
+    "runtime_formatting": "Node built-in Intl.RelativeTimeFormat only; no translation API or MT service."
+  },
+  "model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+  "namespace": "ui.chat.canonical",
+  "note": "R4 delta re-audit (revised context e9dda148): 5 provider-limit keys across 7 locales; 0 findings. r3 retained; r4 binds current English, context and target bytes.",
+  "previous_audit": {
+    "context_sha256": "33cf363734e4b014263fbc230505cb12ae27c1e0a6105dd32fb7ab77741cd0a0",
+    "evidence_dir": "i18n/audits/evidence/hi/ui.chat.canonical/35b02750e190-r3-hi",
+    "instance": "35b02750e190-r3-hi",
+    "receipt": "i18n/receipts/35b02750e190-r3-hi.json",
+    "receipt_sha256": "aa700820999c5a85971547a5eda68d456b6c6fb27b75d98760cf3bceee0d7656",
+    "stale_context_sha256": true
+  },
+  "record_hash_binding": "record.json SHA-256 is recorded in the adjacent immutable receipt; no circular self-hash is stored here.",
+  "repo": "damianvtran/local-operator-ui",
+  "result": "clean",
+  "reviewed_commit": "fbec257a0235d3146b387377742cbaa5060adf1e",
+  "round1_head": "a9a2fa2fd387e2a19f0cd16c768f987e9a1bfaa6",
+  "schema": 1,
+  "scope": "Context-only delta 4034bfd446..fbec257a0235d3146b387377742cbaa5060adf1e within full PR a0c297cbeb34b37f73152beca06563e8fa348f18..fbec257a0235d3146b387377742cbaa5060adf1e: revised English context for subscription_limit and subscription_limit_reset; 5 provider-limit keys re-audited; targets and English catalogue byte-identical since r3.",
+  "scopes": {
+    "context_change_commit": "fa92b4ceaa0f7fb69bf7a9816e74770d9b5a5730",
+    "delta_since_r3_audit": "4034bfd446..fbec257a0235d3146b387377742cbaa5060adf1e",
+    "full_current_pr": "a0c297cbeb34b37f73152beca06563e8fa348f18..fbec257a0235d3146b387377742cbaa5060adf1e",
+    "scope_kind": "independent_delta_reaudit_and_provenance_refresh"
+  },
+  "session": "006a365a91d6",
+  "severity_counts": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 0,
+    "nit": 0
+  },
+  "sha256": {
+    "en": "567897707c7e3bcf02bf0d34c283f25f8f798996f17d58edd0b820827c51a6cc",
+    "hi": "ce2260590cd984c953e60ec3c0ab8d6c7b93a93ff519ab64ac4f4ac37add9e9d"
+  },
+  "source_sha256": "567897707c7e3bcf02bf0d34c283f25f8f798996f17d58edd0b820827c51a6cc",
+  "status": "passed",
+  "target_sha256": "ce2260590cd984c953e60ec3c0ab8d6c7b93a93ff519ab64ac4f4ac37add9e9d",
+  "translator": {
+    "agent": "i18n-translator",
+    "date": "2026-12-18",
+    "identity_source": "i18n/ledger.json row and immutable r3 receipt metadata.",
+    "model": "openrouter/mistralai/mistral-5-flash",
+    "session": "d7b20ab25770"
+  },
+  "values": [
+    {
+      "context": {
+        "length": "Two short sentences.",
+        "note": "Do not claim a subscription, credit balance, or reset time without structured evidence. The original error remains available separately.",
+        "placeholders": {},
+        "role": "headline above the original provider error in a transcript notice when account-limit evidence is absent or uncertain",
+        "tone": "cautious plain-language sentence, no blame"
+      },
+      "context_changed_since_r3": false,
+      "current": "हो सकता है कि आपके खाते की सीमा पूरी हो गई हो। बाद में फिर से कोशिश करें।",
+      "current_equals_r3": true,
+      "current_value_sha256": "ef478a75218fbb765d982f4f38270b03e65a790e1dae66f6d937db6db49d7d22",
+      "disposition": "reaudited_clean_r4_context_unchanged",
+      "english": "You may have reached an account limit. Try again later.",
+      "english_arguments": [],
+      "english_value_sha256": "eff8a077c6f0fb68d57c1e4efa6212c8dbe5b25dce049d607f6e0223825c3afb",
+      "manual_bidi_controls": [],
+      "nfc": true,
+      "placeholder_parity": true,
+      "target_arguments": []
+    },
+    {
+      "context": {
+        "length": "Two short sentences.",
+        "note": "Use only when no definite subscription or balance evidence exists. Do not say that quota or credits are exhausted. This is distinct from the failed-highlights cause phrase.",
+        "placeholders": {},
+        "role": "transcript-specific summary of a plain provider rate-limit or throttling failure",
+        "tone": "neutral plain-language explanation and gentle next step"
+      },
+      "context_changed_since_r3": false,
+      "current": "अभी बहुत ज़्यादा अनुरोध आ रहे हैं। बाद में फिर से कोशिश करें।",
+      "current_equals_r3": true,
+      "current_value_sha256": "3da9b540391e001d216ab03b08a47ee043d94487cc18978ba1deb18b02268db3",
+      "disposition": "reaudited_clean_r4_context_unchanged",
+      "english": "Too many requests right now. Try again later.",
+      "english_arguments": [],
+      "english_value_sha256": "3dd19ebee8f7a0200569b0ddb3c3ccfe2bcdd147e68e607de6f1436add601dbe",
+      "manual_bidi_controls": [],
+      "nfc": true,
+      "placeholder_parity": true,
+      "target_arguments": []
+    },
+    {
+      "context": {
+        "length": "One short sentence.",
+        "note": "Use only for valid cached subscription evidence whose finite reset was strictly after observation but is past at render; in that case omit only the reset clause. Missing, malformed, or ambiguous evidence, including a missing reset, must use the neutral fallback rather than this definite subscription sentence.",
+        "placeholders": {},
+        "role": "transcript summary when valid cached subscription evidence confirms a limit whose reset was future at observation but has elapsed by render",
+        "tone": "direct factual sentence, no blame"
+      },
+      "context_changed_since_r3": true,
+      "current": "आपके सब्सक्रिप्शन की सीमा पूरी हो गई है।",
+      "current_equals_r3": true,
+      "current_value_sha256": "9918ea43e01a9aed1e30cec3ec3bc8d099c219ec1a6480ad9eb12c461f446a44",
+      "disposition": "reaudited_clean_r4_after_context_revision",
+      "english": "Your subscription limit has been reached.",
+      "english_arguments": [],
+      "english_value_sha256": "6fa80100c0c863a1bc9b8f418c8103d2f4b786e9e4315741a787145782269292",
+      "manual_bidi_controls": [],
+      "nfc": true,
+      "placeholder_parity": true,
+      "target_arguments": []
+    },
+    {
+      "context": {
+        "length": "Two short sentences.",
+        "note": "Use only for valid cached subscription evidence whose reset was strictly after observation and remains future at render. The reset clause comes from structured evidence, never from parsing the diagnostic prose or fetching account state at render.",
+        "placeholders": {
+          "time": "Locale-aware relative time until the reset, such as 'in 59 minutes'."
+        },
+        "role": "transcript summary when valid cached subscription evidence confirms a limit and its reset remains future at render",
+        "tone": "direct factual sentence with a helpful reset clause"
+      },
+      "context_changed_since_r3": true,
+      "current": "आपके सब्सक्रिप्शन की सीमा पूरी हो गई है। यह सीमा {time} रीसेट हो जाएगी।",
+      "current_equals_r3": true,
+      "current_value_sha256": "36cac89c769d197a7bba72fdfc6d70e6cd8c662024ae439954e65eb755898afe",
+      "disposition": "reaudited_clean_r4_after_context_revision",
+      "english": "Your subscription limit has been reached. It resets {time}.",
+      "english_arguments": [
+        "time"
+      ],
+      "english_value_sha256": "c7d4bcd2d7e1222583ce164a06d945cbb71a3a5dfb38ffc701b2968b5108ead9",
+      "manual_bidi_controls": [],
+      "nfc": true,
+      "placeholder_parity": true,
+      "target_arguments": [
+        "time"
+      ]
+    },
+    {
+      "context": {
+        "length": "One short sentence.",
+        "note": "Use only for definite matching balance evidence. The brand comes from core metadata and is not a translation key.",
+        "placeholders": {
+          "brand": "Provider brand supplied by structured core metadata; preserve it exactly and do not translate or infer it."
+        },
+        "role": "transcript summary when structured evidence confirms a provider account balance is depleted",
+        "tone": "direct plain-language sentence, no blame"
+      },
+      "context_changed_since_r3": false,
+      "current": "आपके {brand} खाते में क्रेडिट खत्म हो गए हैं।",
+      "current_equals_r3": true,
+      "current_value_sha256": "359a339a47cc77221c246390a6b788f2628df0679e714b5b33c0575bad6e5f4b",
+      "disposition": "reaudited_clean_r4_context_unchanged",
+      "english": "You've run out of credits on your {brand} account.",
+      "english_arguments": [
+        "brand"
+      ],
+      "english_value_sha256": "5590501386f6f67323e543ae4a86b9c359d40c7f01bff100e5533be04dcb0a7e",
+      "manual_bidi_controls": [],
+      "nfc": true,
+      "placeholder_parity": true,
+      "target_arguments": [
+        "brand"
+      ]
+    }
+  ],
+  "verdict": "clean"
+}

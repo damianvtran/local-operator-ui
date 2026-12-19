@@ -1,0 +1,224 @@
+{
+  "audit_id": "006a365a91d6-r4-hi",
+  "base_head": "a0c297cbeb34b37f73152beca06563e8fa348f18",
+  "context_change_summary": {
+    "ui.chat.canonical.notice.subscription_limit": {
+      "changed_fields": [
+        "note",
+        "role"
+      ],
+      "new": {
+        "length": "One short sentence.",
+        "note": "Use only for valid cached subscription evidence whose finite reset was strictly after observation but is past at render; in that case omit only the reset clause. Missing, malformed, or ambiguous evidence, including a missing reset, must use the neutral fallback rather than this definite subscription sentence.",
+        "placeholders": {},
+        "role": "transcript summary when valid cached subscription evidence confirms a limit whose reset was future at observation but has elapsed by render",
+        "tone": "direct factual sentence, no blame"
+      },
+      "old": {
+        "length": "One short sentence.",
+        "note": "Use only for definite matching subscription evidence. Do not add a reset clause when the reset is absent, past, or invalid.",
+        "placeholders": {},
+        "role": "transcript summary when structured evidence confirms a subscription limit without a future reset time",
+        "tone": "direct factual sentence, no blame"
+      }
+    },
+    "ui.chat.canonical.notice.subscription_limit_reset": {
+      "changed_fields": [
+        "note",
+        "role"
+      ],
+      "new": {
+        "length": "Two short sentences.",
+        "note": "Use only for valid cached subscription evidence whose reset was strictly after observation and remains future at render. The reset clause comes from structured evidence, never from parsing the diagnostic prose or fetching account state at render.",
+        "placeholders": {
+          "time": "Locale-aware relative time until the reset, such as 'in 59 minutes'."
+        },
+        "role": "transcript summary when valid cached subscription evidence confirms a limit and its reset remains future at render",
+        "tone": "direct factual sentence with a helpful reset clause"
+      },
+      "old": {
+        "length": "Two short sentences.",
+        "note": "The reset clause comes from structured incident evidence, never from parsing the diagnostic prose.",
+        "placeholders": {
+          "time": "Locale-aware relative time until the reset, such as 'in 59 minutes'."
+        },
+        "role": "transcript summary when structured evidence confirms a subscription limit and a future reset time",
+        "tone": "direct factual sentence with a helpful reset clause"
+      }
+    }
+  },
+  "context_changed_keys": [
+    "ui.chat.canonical.notice.subscription_limit",
+    "ui.chat.canonical.notice.subscription_limit_reset"
+  ],
+  "context_sha256_at_r3": "33cf363734e4b014263fbc230505cb12ae27c1e0a6105dd32fb7ab77741cd0a0",
+  "context_sha256_current": "e9dda148e7a2788010c6ddade237ba63a95f90777625f13ea5da781681b486d1",
+  "current_equals_paused_head": true,
+  "current_equals_r3": true,
+  "current_equals_round1": true,
+  "current_head": "fbec257a0235d3146b387377742cbaa5060adf1e",
+  "current_rerender_performed": true,
+  "english_catalogue_sha256": "567897707c7e3bcf02bf0d34c283f25f8f798996f17d58edd0b820827c51a6cc",
+  "english_catalogue_unchanged_since_r3": true,
+  "intl_reset_renders": [
+    {
+      "runtime_sentence": "आपके सब्सक्रिप्शन की सीमा पूरी हो गई है। यह सीमा 30 सेकंड में रीसेट हो जाएगी।",
+      "time": "30 सेकंड में",
+      "unit": "second",
+      "value": 30
+    },
+    {
+      "runtime_sentence": "आपके सब्सक्रिप्शन की सीमा पूरी हो गई है। यह सीमा 59 मिनट में रीसेट हो जाएगी।",
+      "time": "59 मिनट में",
+      "unit": "minute",
+      "value": 59
+    },
+    {
+      "runtime_sentence": "आपके सब्सक्रिप्शन की सीमा पूरी हो गई है। यह सीमा 2 घंटे में रीसेट हो जाएगी।",
+      "time": "2 घंटे में",
+      "unit": "hour",
+      "value": 2
+    },
+    {
+      "runtime_sentence": "आपके सब्सक्रिप्शन की सीमा पूरी हो गई है। यह सीमा 3 दिन में रीसेट हो जाएगी।",
+      "time": "3 दिन में",
+      "unit": "day",
+      "value": 3
+    }
+  ],
+  "key_completeness": {
+    "context_extra": [],
+    "context_keys": 643,
+    "context_missing": [],
+    "english_keys": 643,
+    "extra": [],
+    "missing": [],
+    "scoped_present": 5,
+    "scoped_total": 5,
+    "target_keys": 643
+  },
+  "kind": "delta_context_refresh_current_byte_runtime_verification",
+  "locale": "hi",
+  "measurement": {
+    "all_grammatical": true,
+    "command": "node inline: new Intl.RelativeTimeFormat(locale).format(value, unit) substituted into current target string",
+    "sample_count": 4
+  },
+  "mechanical_checks": {
+    "check_added_strings": "PASS against a0c297cbeb34b37f73152beca06563e8fa348f18; no newly added literal copy in 3 changed files",
+    "check_coverage": "PASS; 7 gated languages over 209 namespaces; 0 allowed keys",
+    "check_duplicates": "PASS; 1908 files scanned, 0 duplicate keys",
+    "check_strings": "PASS; 2155 files scanned, 0 literals at or below baseline; 13 allowed data-shape literals",
+    "context_parity": "PASS; every English key covered apart from 122 allowed gaps in 4 namespaces",
+    "generate_check": "PASS; src/i18n/keys.gen.ts byte-identical to fresh generation",
+    "key_parity": "643/643 keys; 0 missing, 0 extra, 5/5 scoped keys present",
+    "ledger_check": "PASS; 1463 complete rows (binds catalogue hashes only, not context_sha256)",
+    "manual_bidi_controls": [],
+    "nfc": true,
+    "placeholder_parity_scoped_keys": true,
+    "pnpm_check_i18n": "PASS"
+  },
+  "previous_audit": {
+    "context_sha256": "33cf363734e4b014263fbc230505cb12ae27c1e0a6105dd32fb7ab77741cd0a0",
+    "evidence_dir": "i18n/audits/evidence/hi/ui.chat.canonical/35b02750e190-r3-hi",
+    "instance": "35b02750e190-r3-hi",
+    "receipt": "i18n/receipts/35b02750e190-r3-hi.json",
+    "receipt_sha256": "aa700820999c5a85971547a5eda68d456b6c6fb27b75d98760cf3bceee0d7656",
+    "stale_context_sha256": true
+  },
+  "rtl_check": null,
+  "scoped_values": [
+    {
+      "context": {
+        "length": "Two short sentences.",
+        "note": "Do not claim a subscription, credit balance, or reset time without structured evidence. The original error remains available separately.",
+        "placeholders": {},
+        "role": "headline above the original provider error in a transcript notice when account-limit evidence is absent or uncertain",
+        "tone": "cautious plain-language sentence, no blame"
+      },
+      "context_changed_since_r3": false,
+      "current": "हो सकता है कि आपके खाते की सीमा पूरी हो गई हो। बाद में फिर से कोशिश करें।",
+      "current_value_sha256": "ef478a75218fbb765d982f4f38270b03e65a790e1dae66f6d937db6db49d7d22",
+      "english": "You may have reached an account limit. Try again later.",
+      "key": "ui.chat.canonical.notice.quota",
+      "manual_bidi_controls": [],
+      "nfc": true,
+      "placeholder_parity": true
+    },
+    {
+      "context": {
+        "length": "Two short sentences.",
+        "note": "Use only when no definite subscription or balance evidence exists. Do not say that quota or credits are exhausted. This is distinct from the failed-highlights cause phrase.",
+        "placeholders": {},
+        "role": "transcript-specific summary of a plain provider rate-limit or throttling failure",
+        "tone": "neutral plain-language explanation and gentle next step"
+      },
+      "context_changed_since_r3": false,
+      "current": "अभी बहुत ज़्यादा अनुरोध आ रहे हैं। बाद में फिर से कोशिश करें।",
+      "current_value_sha256": "3da9b540391e001d216ab03b08a47ee043d94487cc18978ba1deb18b02268db3",
+      "english": "Too many requests right now. Try again later.",
+      "key": "ui.chat.canonical.notice.rate_limit",
+      "manual_bidi_controls": [],
+      "nfc": true,
+      "placeholder_parity": true
+    },
+    {
+      "context": {
+        "length": "One short sentence.",
+        "note": "Use only for valid cached subscription evidence whose finite reset was strictly after observation but is past at render; in that case omit only the reset clause. Missing, malformed, or ambiguous evidence, including a missing reset, must use the neutral fallback rather than this definite subscription sentence.",
+        "placeholders": {},
+        "role": "transcript summary when valid cached subscription evidence confirms a limit whose reset was future at observation but has elapsed by render",
+        "tone": "direct factual sentence, no blame"
+      },
+      "context_changed_since_r3": true,
+      "current": "आपके सब्सक्रिप्शन की सीमा पूरी हो गई है।",
+      "current_value_sha256": "9918ea43e01a9aed1e30cec3ec3bc8d099c219ec1a6480ad9eb12c461f446a44",
+      "english": "Your subscription limit has been reached.",
+      "key": "ui.chat.canonical.notice.subscription_limit",
+      "manual_bidi_controls": [],
+      "nfc": true,
+      "placeholder_parity": true
+    },
+    {
+      "context": {
+        "length": "Two short sentences.",
+        "note": "Use only for valid cached subscription evidence whose reset was strictly after observation and remains future at render. The reset clause comes from structured evidence, never from parsing the diagnostic prose or fetching account state at render.",
+        "placeholders": {
+          "time": "Locale-aware relative time until the reset, such as 'in 59 minutes'."
+        },
+        "role": "transcript summary when valid cached subscription evidence confirms a limit and its reset remains future at render",
+        "tone": "direct factual sentence with a helpful reset clause"
+      },
+      "context_changed_since_r3": true,
+      "current": "आपके सब्सक्रिप्शन की सीमा पूरी हो गई है। यह सीमा {time} रीसेट हो जाएगी।",
+      "current_value_sha256": "36cac89c769d197a7bba72fdfc6d70e6cd8c662024ae439954e65eb755898afe",
+      "english": "Your subscription limit has been reached. It resets {time}.",
+      "key": "ui.chat.canonical.notice.subscription_limit_reset",
+      "manual_bidi_controls": [],
+      "nfc": true,
+      "placeholder_parity": true
+    },
+    {
+      "context": {
+        "length": "One short sentence.",
+        "note": "Use only for definite matching balance evidence. The brand comes from core metadata and is not a translation key.",
+        "placeholders": {
+          "brand": "Provider brand supplied by structured core metadata; preserve it exactly and do not translate or infer it."
+        },
+        "role": "transcript summary when structured evidence confirms a provider account balance is depleted",
+        "tone": "direct plain-language sentence, no blame"
+      },
+      "context_changed_since_r3": false,
+      "current": "आपके {brand} खाते में क्रेडिट खत्म हो गए हैं।",
+      "current_value_sha256": "359a339a47cc77221c246390a6b788f2628df0679e714b5b33c0575bad6e5f4b",
+      "english": "You've run out of credits on your {brand} account.",
+      "key": "ui.chat.canonical.notice.out_of_credits",
+      "manual_bidi_controls": [],
+      "nfc": true,
+      "placeholder_parity": true
+    }
+  ],
+  "target_sha256": "ce2260590cd984c953e60ec3c0ab8d6c7b93a93ff519ab64ac4f4ac37add9e9d",
+  "target_sha256_at_r3": "ce2260590cd984c953e60ec3c0ab8d6c7b93a93ff519ab64ac4f4ac37add9e9d",
+  "target_unchanged_since_r3": true
+}
