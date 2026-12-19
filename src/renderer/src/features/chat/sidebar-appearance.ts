@@ -48,6 +48,14 @@ export type SidebarNavStyle = "list" | "icons";
  */
 export type SidebarBadgeStyle = "count" | "dot" | "off";
 
+/**
+ * How the Pinned section is arranged in Time sections. `today` is today's rule: it
+ * splits by tag exactly when the time sections do. `list` is one flat list in the
+ * user's own pin order, never split. `tag` is always split by tag. Tag, Agent and
+ * the flat arrangements have no Pinned section and ignore it.
+ */
+export type SidebarPinnedChats = "today" | "list" | "tag";
+
 export type SidebarAppearance = {
 	/** Row height. `comfortable` is today's `min-h-8` (32px). */
 	density: SidebarDensity;
@@ -74,6 +82,8 @@ export type SidebarAppearance = {
 	navStyle: SidebarNavStyle;
 	/** `count` is today's numbered pill. */
 	badgeStyle: SidebarBadgeStyle;
+	/** `today` is today's Pinned section. */
+	pinnedChats: SidebarPinnedChats;
 };
 
 export const DEFAULT_SIDEBAR_APPEARANCE: SidebarAppearance = {
@@ -86,6 +96,7 @@ export const DEFAULT_SIDEBAR_APPEARANCE: SidebarAppearance = {
 	foldHeadings: false,
 	navStyle: "list",
 	badgeStyle: "count",
+	pinnedChats: "today",
 };
 
 const isDensity = (value: unknown): value is SidebarDensity =>
@@ -133,6 +144,12 @@ export function sanitizeSidebarAppearance(
 			raw.badgeStyle === "off"
 				? raw.badgeStyle
 				: fallback.badgeStyle,
+		pinnedChats:
+			raw.pinnedChats === "today" ||
+			raw.pinnedChats === "list" ||
+			raw.pinnedChats === "tag"
+				? raw.pinnedChats
+				: fallback.pinnedChats,
 	};
 }
 

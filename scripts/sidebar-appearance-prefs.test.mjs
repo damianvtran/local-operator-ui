@@ -79,6 +79,7 @@ const TODAY = {
 	foldHeadings: false,
 	navStyle: "list",
 	badgeStyle: "count",
+	pinnedChats: "today",
 };
 
 // What the store needs to be merged over; the same shape font-family.test.mjs uses.
@@ -172,6 +173,17 @@ test("hand-edited values fall back FIELD BY FIELD, not all at once", () => {
 			{ navStyle: "icons", density: "huge", badgeStyle: "off" },
 			{ ...TODAY, navStyle: "icons", badgeStyle: "off" },
 		],
+		// The Pinned field is judged on its own too.
+		[{ pinnedChats: "grid" }, TODAY],
+		[{ pinnedChats: 2 }, TODAY],
+		[
+			{ pinnedChats: "list", density: "huge" },
+			{ ...TODAY, pinnedChats: "list" },
+		],
+		[
+			{ pinnedChats: "tag", navStyle: "grid", badgeStyle: "dot" },
+			{ ...TODAY, pinnedChats: "tag", badgeStyle: "dot" },
+		],
 		["compact", TODAY],
 		[null, TODAY],
 		[[], TODAY],
@@ -212,6 +224,7 @@ test("a non-default value survives write -> JSON -> read", () => {
 		foldHeadings: true,
 		navStyle: "icons",
 		badgeStyle: "dot",
+		pinnedChats: "tag",
 	};
 	const persisted = mod.persistedUiPreferences({
 		...current(),
@@ -267,6 +280,7 @@ test("the live store starts at the defaults, and the setter merges one field", (
 		foldHeadings: true,
 		navStyle: "list",
 		badgeStyle: "count",
+		pinnedChats: "today",
 	});
 	useUiPreferencesStore.getState().setSidebarAppearance({ navStyle: "icons" });
 	useUiPreferencesStore.getState().setSidebarAppearance({ badgeStyle: "off" });
@@ -293,6 +307,27 @@ test("the live store starts at the defaults, and the setter merges one field", (
 		navStyle: "list",
 		badgeStyle: "count",
 	});
+	// The Pinned setting takes each of its three values, and a bad write cannot undo one.
+	for (const value of ["list", "tag", "today"]) {
+		useUiPreferencesStore
+			.getState()
+			.setSidebarAppearance({ pinnedChats: value });
+		assert.equal(
+			useUiPreferencesStore.getState().sidebarAppearance.pinnedChats,
+			value,
+		);
+	}
+	useUiPreferencesStore.getState().setSidebarAppearance({ pinnedChats: "tag" });
+	useUiPreferencesStore
+		.getState()
+		.setSidebarAppearance({ pinnedChats: "grid" });
+	assert.equal(
+		useUiPreferencesStore.getState().sidebarAppearance.pinnedChats,
+		"tag",
+	);
+	useUiPreferencesStore
+		.getState()
+		.setSidebarAppearance({ pinnedChats: "today" });
 	// A bad write to one of them cannot undo the good ones.
 	useUiPreferencesStore.getState().setSidebarAppearance({ rowDots: "x" });
 	useUiPreferencesStore.getState().setSidebarAppearance({ colourful: "yes" });
