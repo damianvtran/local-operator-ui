@@ -5195,6 +5195,16 @@ export const ChatSidebar = memo(function ChatSidebar({
 			pinnedByTag,
 		],
 	);
+	/*
+	 * "By tag" over pins that are ALL Untagged (a registry exists, no pin carries a
+	 * tag): the only group would be a lone "Untagged N" heading above the list, so
+	 * the Pinned section draws without it. Only "By tag" - "As today" keeps the lone
+	 * Untagged it has always drawn, and a single REAL tag keeps its heading.
+	 */
+	const pinnedLoneUntagged =
+		pinnedChats === "tag" &&
+		pinnedTagGroups?.length === 1 &&
+		pinnedTagGroups[0]?.id === "untagged";
 	const sectionTagGroups = useMemo(() => {
 		if (groupBy !== "section" || !tagRowsGrouped) return null;
 		// In Time sections, optional tag folders can reorder or even hide
@@ -5219,6 +5229,14 @@ export const ChatSidebar = memo(function ChatSidebar({
 		scope: string,
 		topLevel = false,
 		pregrouped?: TagGroup<CanonicalSessionRow>[] | null,
+		/*
+		 * `false` draws each group's wrapper and body WITHOUT its header: Pinned under
+		 * "By tag" when every pin is Untagged, where a lone "Untagged N" heading would
+		 * label the whole list with the absence of a tag. The wrapper stays because the
+		 * row drag arms from it (`use-chat-tag-drag`), and the fold is ignored because
+		 * the header that would undo it is not drawn.
+		 */
+		headed = true,
 	) => {
 		const loaded =
 			pregrouped !== undefined
@@ -5253,7 +5271,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 			 * folded group still lands, and the rising count confirms it (the fold
 			 * is not sprung open under the pointer - `toggleTagDisclosure` says why).
 			 */
-			const collapsed = tagGroupCollapsed(expanded, bucket.id);
+			const collapsed = headed && tagGroupCollapsed(expanded, bucket.id);
 			const bodyId = tagGroupBodyId(scope, bucket.id);
 			const headingId = topLevel ? `${bodyId}-heading` : undefined;
 			/*
@@ -5306,37 +5324,40 @@ export const ChatSidebar = memo(function ChatSidebar({
 					{...(collapsed ? { "data-chat-tag-collapsed": "" } : {})}
 					className="[&[data-tag-drop-preview]_[data-chat-row]]:bg-row-selected [&[data-tag-drop-preview]_[data-session-row]]:bg-row-selected"
 				>
-					<ChatTagHeader
-						id={bucket.id}
-						name={bucket.name}
-						count={bucket.rows.length}
-						above={visibleTags[visibleTags.indexOf(bucket.id) - 1] ?? null}
-						below={visibleTags[visibleTags.indexOf(bucket.id) + 1] ?? null}
-						announce={announcePinMove}
-						headingId={headingId}
-						look={tagHeaderLook}
-						live={topLevel ? foldedLiveCue(bucket.rows, collapsed) : null}
-						attentionCount={
-							collapsed ? bucket.rows.filter(needsSidebarAttention).length : 0
-						}
-						disclosure={{
-							collapsed,
-							bodyId,
-							onToggle: () =>
-								setExpanded((current) =>
-									toggleTagDisclosure(current, bucket.id),
-								),
-						}}
-					/>
+					{headed ? (
+						<ChatTagHeader
+							id={bucket.id}
+							name={bucket.name}
+							count={bucket.rows.length}
+							above={visibleTags[visibleTags.indexOf(bucket.id) - 1] ?? null}
+							below={visibleTags[visibleTags.indexOf(bucket.id) + 1] ?? null}
+							announce={announcePinMove}
+							headingId={headingId}
+							look={tagHeaderLook}
+							live={topLevel ? foldedLiveCue(bucket.rows, collapsed) : null}
+							attentionCount={
+								collapsed ? bucket.rows.filter(needsSidebarAttention).length : 0
+							}
+							disclosure={{
+								collapsed,
+								bodyId,
+								onToggle: () =>
+									setExpanded((current) =>
+										toggleTagDisclosure(current, bucket.id),
+									),
+							}}
+						/>
+					) : null}
 					<div
 						id={bodyId}
 						hidden={collapsed}
 						data-tag-drop-target={bucket.id}
 						data-tag-drop-body
 					>
-						{tagGroupBodyRows(bucket.rows, expanded, bucket.id).map((row) =>
-							sessionRow(row, false, true),
-						)}
+						{(headed
+							? tagGroupBodyRows(bucket.rows, expanded, bucket.id)
+							: bucket.rows
+						).map((row) => sessionRow(row, false, true))}
 					</div>
 				</div>
 			);
@@ -10062,7 +10083,13 @@ export const ChatSidebar = memo(function ChatSidebar({
 								false,
 								null,
 							)
-						: taggedRows(orderedPinned, "pinned", false, pinnedTagGroups)}
+						: taggedRows(
+								orderedPinned,
+								"pinned",
+								false,
+								pinnedTagGroups,
+								!pinnedLoneUntagged,
+							)}
 					{/*
 					 * THE INSERTION INDICATOR, and it exists ONLY while a drag does: a 2px line in
 					 * the gap the row would land in, `bg-accent`'s colour step and nothing else -

@@ -129,6 +129,16 @@ const selected = (container, id) =>
 		.filter((node) => node.getAttribute("aria-selected") === "true")
 		.map((node) => node.textContent);
 
+/**
+ * The user's own "Split time sections by tag" on: the preview's Pinned splits by
+ * tag under "As today" only then. Tests about the tag headings start from it.
+ */
+const splitSectionsOn = () =>
+	act(async () => {
+		store.setState({
+			chatSidebarView: { ...lib.DEFAULT_SIDEBAR_VIEW, tagsEnabled: true },
+		});
+	});
 const settings = (tagsAvailable) =>
 	React.createElement(lib.SidebarAppearanceSettingsFor, { tagsAvailable });
 
@@ -279,6 +289,7 @@ test("the preview is ONE DOM node, updated in place, whichever setting changes",
 	reset();
 	tagsOn();
 	const { container } = await mount(t, settings(true));
+	await splitSectionsOn();
 	const root = container.querySelector("[data-sidebar-appearance-preview]");
 	const samples = root.querySelector("[inert]");
 	const rowNodes = [...root.querySelectorAll("[data-preview-row]")];
@@ -434,13 +445,12 @@ test("pinned chats writes its own field, and the preview's Pinned sample splits 
 		);
 	const today = () => ({ ...lib.DEFAULT_SIDEBAR_APPEARANCE });
 	assert.deepEqual(store.getState().sidebarAppearance, today());
-	// "As today": Pinned follows the sample's own split by tag.
-	assert.deepEqual(order().slice(0, 5), [
+	// "As today" with the time sections unsplit (the default): Pinned is flat.
+	assert.deepEqual(order().slice(0, 4), [
 		"Pinned",
-		"Work",
-		"launch",
-		"Home",
 		"report",
+		"launch",
+		"Today",
 	]);
 	await press(tab(container, "appearance.sidebar-pinned", "One list"));
 	same();
@@ -475,6 +485,88 @@ test("pinned chats writes its own field, and the preview's Pinned sample splits 
 	await press(tab(container, "appearance.sidebar-pinned", "As today"));
 	same();
 	assert.deepEqual(store.getState().sidebarAppearance, today());
+});
+
+test("the preview's Pinned follows the user's own Split time sections by tag: As today is One list when unsplit and By tag when split", async (t) => {
+	reset();
+	const { container } = await mount(t, settings(true));
+	const root = container.querySelector("[data-sidebar-appearance-preview]");
+	const rowNodes = [...root.querySelectorAll("[data-preview-row]")];
+	const order = () =>
+		[...root.querySelectorAll("[data-preview-heading], [data-preview-row]")]
+			.map(
+				(node) =>
+					node.getAttribute("data-preview-row") ??
+					node.textContent.replace(TRAILING_COUNT, ""),
+			)
+			.slice(0, 5)
+			.join(",");
+	const same = () => {
+		// `ok(a === b)`, never `equal(a, b)`: see the first preview test.
+		assert.ok(
+			container.querySelector("[data-sidebar-appearance-preview]") === root,
+			"the preview root was replaced",
+		);
+		for (const node of rowNodes)
+			assert.ok(root.contains(node), "a row node was replaced");
+	};
+	const pick = (label) =>
+		press(tab(container, "appearance.sidebar-pinned", label));
+	const FLAT = "Pinned,report,launch,Today,Work";
+	const SPLIT = "Pinned,Work,launch,Home,report";
+	const split = (tagsEnabled) =>
+		act(async () => {
+			store.setState({
+				chatSidebarView: { ...lib.DEFAULT_SIDEBAR_VIEW, tagsEnabled },
+			});
+		});
+	await split(false);
+	assert.equal(order(), FLAT, "unsplit: As today is flat");
+	await pick("By tag");
+	same();
+	assert.equal(order(), SPLIT, "unsplit: By tag still splits");
+	await pick("One list");
+	assert.equal(order(), FLAT);
+	await pick("As today");
+	await split(true);
+	same();
+	assert.equal(order(), SPLIT, "split: As today is By tag");
+	await pick("By tag");
+	assert.equal(order(), SPLIT);
+	await pick("One list");
+	same();
+	assert.equal(order(), FLAT, "split: One list is always flat");
+	await pick("As today");
+	await split(false);
+	same();
+	assert.equal(
+		order(),
+		FLAT,
+		"turning the split off flattens As today in place",
+	);
+});
+
+test("the appearance rows stack the control under the label at 480px or narrower, in the row's own container", async (t) => {
+	reset();
+	const { container } = await mount(t, settings(true));
+	const rows = [...container.querySelectorAll("[data-search-row]")];
+	assert.ok(rows.length >= 10, "the sidebar rows are present");
+	for (const el of rows) {
+		const id = el.getAttribute("data-search-row");
+		// The row is the container; the flex line is inside it, so a container query
+		// on the line resolves against the row and not the settings page.
+		assert.match(el.className, /(^|\s)@container\/choicerow(\s|$)/, id);
+		const line = el.firstElementChild;
+		assert.match(line.className, /(^|\s)flex(\s|$)/, id);
+		assert.match(line.className, /@max-\[480px\]\/choicerow:flex-col/, id);
+		// The tablist still sits after the label column, so stacking puts it below.
+		assert.ok(
+			line.querySelector('[role="tablist"]') !== null &&
+				line.children.length === 2 &&
+				line.children[1].querySelector('[role="tablist"]') !== null,
+			`${id}: the control is the second flex child`,
+		);
+	}
 });
 
 test("the preview has no tab stop, and nothing but the running mark's own spinner moves", async (t) => {
@@ -580,6 +672,7 @@ test("colour, row dots, tag headings and fold update the SAME preview nodes, and
 	reset();
 	tagsOn();
 	const { container } = await mount(t, settings(true));
+	await splitSectionsOn();
 	const root = container.querySelector("[data-sidebar-appearance-preview]");
 	const rowNodes = [...root.querySelectorAll("[data-preview-row]")];
 	// Headings are keyed by group, so a REGROUPING replaces them (rows are moved);

@@ -1648,11 +1648,18 @@ const pinnedShape = (container) => {
 				"[data-sidebar-heading-count], [data-chat-tag-count]",
 			)?.textContent,
 			rows: ids(group),
+			heading:
+				group.querySelector(
+					"[data-tag-drop-target]:not([data-tag-drop-body])",
+				) !== null,
 		}),
 	);
 	return {
 		rows: ids(section),
 		groups: groups.map((group) => group.id),
+		// The tag headings drawn, which a group's wrapper does not imply.
+		// (Untagged has no `data-chat-tag-header` stop: the header is the drop target that is not the body.)
+		headers: groups.filter((group) => group.heading).map((group) => group.id),
 		grouped: groups.map((group) => group.rows),
 		// Every tag group anywhere in the list, by the section it sits in.
 		allGroups: [...container.querySelectorAll("[data-chat-tag-group]")].map(
@@ -1839,13 +1846,45 @@ test("pinned chats 'tag' with no tags at all is the flat list Today draws, with 
 	}
 });
 
-test("pinned chats 'tag' with tags in the registry but every pin untagged draws what Today draws with tags on", async () => {
+test("pinned chats 'tag' with tags in the registry but every pin untagged draws Pinned flat, with no lone Untagged heading; 'today' keeps today's", async () => {
 	const rows = pinnedFixtureRows().map(({ tags, primary, ...row }) => row);
 	const today = await pinnedOf(PINNED("today"), TAGS_ON, SECTION, { rows });
-	const tag = await pinnedOf(PINNED("tag"), TAGS_OFF, SECTION, { rows });
-	assert.deepEqual(tag.shape.groups, ["untagged"]);
-	assert.deepEqual(tag.shape.groups, today.shape.groups);
-	assert.equal(tag.shape.html, today.shape.html);
+	assert.deepEqual(
+		today.shape.headers,
+		["untagged"],
+		"control: As today keeps its lone Untagged heading",
+	);
+	const list = await pinnedOf(PINNED("list"), TAGS_ON, SECTION, { rows });
+	assert.deepEqual(list.shape.headers, [], "control: One list has none");
+	for (const view of [TAGS_ON, TAGS_OFF]) {
+		const tag = await pinnedOf(PINNED("tag"), view, SECTION, { rows });
+		assert.deepEqual(tag.shape.headers, [], JSON.stringify(view));
+		assert.deepEqual(tag.shape.rows, PIN_ORDER_FLAT, "the pin order");
+		// The wrapper stays: the row drag arms from it, and the footer's unused-tag
+		// slots take the FIRST tag assignment through it.
+		assert.deepEqual(tag.shape.groups, ["untagged"]);
+	}
+	// A folded Untagged elsewhere cannot hide a body whose header is not drawn.
+	values.set(FOLD_KEY, JSON.stringify({ "tag:untagged": false }));
+	try {
+		const folded = await pinnedOf(PINNED("tag"), TAGS_ON, SECTION, { rows });
+		assert.deepEqual(folded.shape.rows, PIN_ORDER_FLAT);
+		assert.deepEqual(folded.shape.headers, []);
+	} finally {
+		values.delete(FOLD_KEY);
+	}
+});
+
+test("pinned chats 'tag': a single REAL tag keeps its heading, and one pin in Untagged keeps the Untagged heading", async () => {
+	const rows = pinnedFixtureRows().map((row) =>
+		row.pinned && row.session_id !== "aa0000000009"
+			? { ...row, ...tagged("tag-project") }
+			: row,
+	);
+	const one = await pinnedOf(PINNED("tag"), TAGS_ON, SECTION, { rows });
+	assert.deepEqual(one.shape.headers, ["tag-project"]);
+	const mixed = await pinnedOf(PINNED("tag"), TAGS_ON);
+	assert.deepEqual(mixed.shape.headers, BY_TAG.groups);
 });
 
 test("pinned chats: a search is flat and in the pin order under every value", async () => {

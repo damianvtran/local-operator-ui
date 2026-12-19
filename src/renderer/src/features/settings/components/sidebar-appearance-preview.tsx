@@ -419,9 +419,10 @@ export const SidebarAppearancePreview: FC<{
 	 * Pinned is a Time-section thing (Tag mode has no Pinned section), so the two
 	 * pinned samples leave their time section only there. In the user's pin order
 	 * they read Home then Work; split by tag they read Work then Home, which is what
-	 * lets the Pinned chats setting show. The sample's time sections always split by
-	 * tag, so "As today" and "By tag" look the same here, and "One list" is the one
-	 * that differs.
+	 * lets the Pinned chats setting show. "As today" follows `tagsInSections`, so with
+	 * the time sections unsplit it is the flat list "One list" is, and "By tag"
+	 * splits whatever that setting says. Today splits by tag likewise only when
+	 * `tagsInSections` is on.
 	 */
 	const pinned = all
 		.filter((s) => s.pin !== undefined)
@@ -435,6 +436,9 @@ export const SidebarAppearancePreview: FC<{
 			const held = rows.filter((s) => s.tag === tag);
 			return held.length > 0 ? [tagGroup(`${prefix}-${tag}`, tag, held)] : [];
 		});
+	const pinnedFlat =
+		appearance.pinnedChats === "list" ||
+		(appearance.pinnedChats === "today" && !tagsInSections);
 	const groups: Group[] =
 		groupBy === "tag"
 			? tagGroups("tag", all)
@@ -461,19 +465,17 @@ export const SidebarAppearancePreview: FC<{
 								label: t(SIDEBAR_SECTION_LABEL.pinned),
 								section: "pinned",
 								count: pinned.length,
-								rows: appearance.pinnedChats === "list" ? pinned : [],
+								rows: pinnedFlat ? pinned : [],
 							},
-							...(appearance.pinnedChats === "list"
-								? []
-								: tagGroups("pinned-tag", pinned)),
+							...(pinnedFlat ? [] : tagGroups("pinned-tag", pinned)),
 							{
 								key: "today",
 								label: t("ui.chat.sidebar_view.section.today"),
 								section: "today",
 								count: today.length,
-								rows: [],
+								rows: tagsInSections ? [] : today,
 							},
-							...tagGroups("today-tag", today),
+							...(tagsInSections ? tagGroups("today-tag", today) : []),
 							{
 								key: "week",
 								label: t("ui.chat.sidebar_view.section.week"),
