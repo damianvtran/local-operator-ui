@@ -1089,11 +1089,16 @@ export function measureControls(selectors, views, zoom) {
 				range.selectNodeContents(node);
 				for (const line of range.getClientRects()) {
 					if (!line.width) continue;
+					// Under fractional shell zoom (< 1), Range.getClientRects() snaps
+					// inline text vertically to physical device pixels independently of
+					// el.getBoundingClientRect() (up to 1/zoom CSS px). Keep horizontal
+					// checks strict and keep slack 0 at zoom >= 1.
+					const ySlack = zoom && zoom < 1 ? 1 / zoom + 0.05 : 0;
 					if (
 						line.left < r.left ||
-						line.top < r.top ||
+						line.top < r.top - ySlack ||
 						line.right > r.right ||
-						line.bottom > r.bottom
+						line.bottom > r.bottom + ySlack
 					)
 						issues.push(`${key}: text overflows control`);
 					// A descendant can truncate its own text even when the button
@@ -3041,6 +3046,14 @@ async function driveCandidate({ A, B, setup }) {
 					["pending", "pending"],
 				);
 				const before = await currentCounters();
+				// Mirror a real OS click on `[Open in browser]`: CDP click did not move
+				// AppKit `firstResponder` off A's child view, so detaching A reset it to
+				// `NSWindow` and macOS dropped Cmd chords before any `before-input-event`.
+				await mainEval(`${w}w.webContents.focus();return true;`);
+				await until(
+					async () => (await see()).ownerFocused,
+					`${phase}: owner webContents did not take native focus before OS chords`,
+				);
 				const observedKeys = [];
 				for (const key of ["[", "r", "="]) observedKeys.push(await chord(key));
 				await paint();

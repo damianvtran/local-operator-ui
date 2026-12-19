@@ -568,7 +568,13 @@ function makeRect(x, y, width, height) {
  * Run the serialized `measureControls.toString()` against a tiny synthetic DOM,
  * proving both standalone renderer evaluation and `.sr-only` vs clipped-text rules.
  */
-function runMeasureControlsScene({ buttonRect, nodes, hitForPoint }) {
+function runMeasureControlsScene({
+	buttonRect,
+	nodes,
+	hitForPoint,
+	key = "cue",
+	zoom = 1,
+}) {
 	const visibleStyle = {
 		visibility: "visible",
 		opacity: "1",
@@ -659,7 +665,7 @@ function runMeasureControlsScene({ buttonRect, nodes, hitForPoint }) {
 	try {
 		// Evaluate via `.toString()` just like the Electron renderer injection does.
 		const serialized = new Function(`return (${measureControls.toString()})`)();
-		return serialized({ cue: "[data-lo-ask-browser-handoff]" }, [], 1);
+		return serialized({ [key]: "[data-lo-ask-browser-handoff]" }, [], zoom);
 	} finally {
 		for (const [key, value] of Object.entries(saved)) {
 			if (value === undefined) delete globalThis[key];
@@ -810,6 +816,67 @@ test("measureControls skips intentional .sr-only text while still flagging clipp
 		],
 	});
 	assert.ok(overflowing.issues.includes("cue: text overflows control"));
+});
+
+test("measureControls allows 1-devpx vertical Range quantization at zoom < 1 while staying strict otherwise", () => {
+	const markerRect = makeRect(200, 12.55859375, 24, 16);
+	const markerScene = (lineRect, zoom) =>
+		runMeasureControlsScene({
+			buttonRect: markerRect,
+			key: "marker",
+			zoom,
+			nodes: [
+				{
+					tagName: "BDI",
+					innerText: "#2",
+					rect: markerRect,
+					children: [{ text: "#2", rects: [lineRect] }],
+				},
+			],
+		});
+
+	// (a) At zoom = 0.8 (1 devpx = 1.25 CSS px), a 1.25px vertical Range ascent
+	// (or descent) snap on `marker` produces zero issues.
+	const ascentAt08 = markerScene(makeRect(200, 11.30859375, 24, 16), 0.8);
+	assert.deepEqual(ascentAt08.issues, []);
+	const descentAt08 = markerScene(makeRect(200, 13.80859375, 24, 16), 0.8);
+	assert.deepEqual(descentAt08.issues, []);
+
+	// (b) At zoom = 0.8, a 2.0px vertical overflow OR a 1.0px horizontal overflow
+	// still reports `"marker: text overflows control"`.
+	const verticalOverflowTop = markerScene(
+		makeRect(200, 10.55859375, 24, 16),
+		0.8,
+	);
+	assert.ok(
+		verticalOverflowTop.issues.includes("marker: text overflows control"),
+	);
+	const verticalOverflowBottom = markerScene(
+		makeRect(200, 14.55859375, 24, 16),
+		0.8,
+	);
+	assert.ok(
+		verticalOverflowBottom.issues.includes("marker: text overflows control"),
+	);
+	const horizontalOverflowRight = markerScene(
+		makeRect(200, 12.55859375, 25, 16),
+		0.8,
+	);
+	assert.ok(
+		horizontalOverflowRight.issues.includes("marker: text overflows control"),
+	);
+	const horizontalOverflowLeft = markerScene(
+		makeRect(199, 12.55859375, 24, 16),
+		0.8,
+	);
+	assert.ok(
+		horizontalOverflowLeft.issues.includes("marker: text overflows control"),
+	);
+
+	// (c) At zoom = 1, vertical slack is 0 so a 1.25px vertical difference still
+	// reports `"marker: text overflows control"`.
+	const ascentAt1 = markerScene(makeRect(200, 11.30859375, 24, 16), 1);
+	assert.ok(ascentAt1.issues.includes("marker: text overflows control"));
 });
 
 test("armMediaTripwire traps preexisting runner camera grants and OS media prompts when serialized", () => {
