@@ -242,7 +242,7 @@ test("a host that fails to load or render degrades to the Settings destination",
 			throw new Error("host render fault");
 		},
 	];
-	// React and the shared boundary both log a caught render error.
+	// React and the local boundary both log a caught render error.
 	const logged = console.error;
 	console.error = () => {};
 	try {
@@ -267,6 +267,87 @@ test("a host that fails to load or render degrades to the Settings destination",
 				),
 			);
 			assert.equal(host.querySelector("[data-provider-adapter]"), null);
+			await act(async () => root.unmount());
+			host.remove();
+		}
+
+		// Boundary resets in place when target.id or target.kind changes.
+		function FailsForOneTarget({ value: card }) {
+			if (
+				card.target.kind === "model_provider" &&
+				card.target.id === "broken-provider"
+			) {
+				throw new Error("broken target render fault");
+			}
+			return h(StubHost, { value: card });
+		}
+		const renderCard = (card) =>
+			withHost(
+				FailsForOneTarget,
+				h(
+					m.InlineUiProvider,
+					{ providerLoginEnabled: true },
+					h(m.InlineUiHost, { value: card }),
+				),
+			);
+		const host = document.createElement("div");
+		document.body.append(host);
+		const root = createRoot(host);
+		try {
+			await act(async () => {
+				root.render(
+					renderCard({
+						type: "provider-login",
+						target: { kind: "model_provider", id: "broken-provider" },
+					}),
+				);
+			});
+			assert.ok(
+				host.querySelector('[data-provider-login-fallback="model_provider"]'),
+				"faulty target degrades to Settings fallback",
+			);
+			assert.equal(host.querySelector("[data-provider-adapter]"), null);
+
+			await act(async () => {
+				root.render(
+					renderCard({
+						type: "provider-login",
+						target: { kind: "model_provider", id: "healthy-provider" },
+					}),
+				);
+			});
+			assert.equal(host.querySelector("[data-provider-login-fallback]"), null);
+			assert.ok(
+				host.querySelector('[data-provider-adapter="healthy-provider"]'),
+				"changing target.id resets the error boundary in place",
+			);
+
+			await act(async () => {
+				root.render(
+					renderCard({
+						type: "provider-login",
+						target: { kind: "model_provider", id: "broken-provider" },
+					}),
+				);
+			});
+			assert.ok(
+				host.querySelector('[data-provider-login-fallback="model_provider"]'),
+			);
+
+			await act(async () => {
+				root.render(
+					renderCard({
+						type: "provider-login",
+						target: { kind: "mcp_plugin", id: "broken-provider" },
+					}),
+				);
+			});
+			assert.equal(host.querySelector("[data-provider-login-fallback]"), null);
+			assert.ok(
+				host.querySelector('[data-provider-adapter="broken-provider"]'),
+				"changing target.kind with the same id also resets the boundary",
+			);
+		} finally {
 			await act(async () => root.unmount());
 			host.remove();
 		}

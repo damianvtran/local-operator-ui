@@ -1,6 +1,13 @@
-import { ErrorBoundary } from "@shared/components/common/error-boundary";
+import { formatBoundaryError } from "@shared/components/common/error-boundary-log";
 import { useI18nLocale } from "@shared/i18n/use-locale";
-import { Suspense, memo, useId } from "react";
+import {
+	Component,
+	type ErrorInfo,
+	type ReactNode,
+	Suspense,
+	memo,
+	useId,
+} from "react";
 import { InlineCartesianChart } from "./inline-cartesian-chart";
 import { InlineDonutChart } from "./inline-donut-chart";
 import { InlineHeatmapChart } from "./inline-heatmap-chart";
@@ -125,6 +132,53 @@ function InlineTable({ value }: { value: Table }) {
 	);
 }
 
+type ProviderLoginErrorBoundaryProps = {
+	resetKey: string;
+	fallback: ReactNode;
+	children: ReactNode;
+};
+
+type ProviderLoginErrorBoundaryState = {
+	hasError: boolean;
+};
+
+/**
+ * Native React error boundary for the lazy provider-login host.
+ *
+ * WHY NOT `@shared/components/common/error-boundary` (`react-error-boundary`).
+ * `react-error-boundary@5` resolves to its CJS entry when esbuild bundles
+ * `CanonicalTranscript` into a Node ESM test module, throwing
+ * `Dynamic require of "react" is not supported`. A local class boundary keeps
+ * the transcript graph pure ESM while preserving bounded `formatBoundaryError`
+ * logging, fail-closed Settings degradation, and reset on target change.
+ */
+class ProviderLoginErrorBoundary extends Component<
+	ProviderLoginErrorBoundaryProps,
+	ProviderLoginErrorBoundaryState
+> {
+	state: ProviderLoginErrorBoundaryState = { hasError: false };
+
+	static getDerivedStateFromError(): ProviderLoginErrorBoundaryState {
+		return { hasError: true };
+	}
+
+	componentDidCatch(error: Error, info: ErrorInfo): void {
+		// One preformatted string: the shipped log only keeps Chromium's
+		// flattened console text (see `formatBoundaryError`).
+		console.error(formatBoundaryError(error, info));
+	}
+
+	componentDidUpdate(prevProps: ProviderLoginErrorBoundaryProps): void {
+		if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+			this.setState({ hasError: false });
+		}
+	}
+
+	render(): ReactNode {
+		return this.state.hasError ? this.props.fallback : this.props.children;
+	}
+}
+
 function ProviderLoginGate({ value }: { value: InlineProviderLogin }) {
 	const { providerLoginEnabled = false } = useInlineUiContext();
 	const Host = useInlineProviderLoginHost();
@@ -143,13 +197,16 @@ function ProviderLoginGate({ value }: { value: InlineProviderLogin }) {
 	// update replaced the chunk under a running window) or a render fault degrades
 	// to the same Settings destination instead of taking the pane down.
 	return (
-		<ErrorBoundary fallback={settings}>
+		<ProviderLoginErrorBoundary
+			resetKey={`${value.target.kind}:${value.target.id}`}
+			fallback={settings}
+		>
 			<Suspense
 				fallback={<InlineProviderLoginPlaceholder kind={value.target.kind} />}
 			>
 				<Host value={value} />
 			</Suspense>
-		</ErrorBoundary>
+		</ProviderLoginErrorBoundary>
 	);
 }
 

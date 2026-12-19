@@ -236,28 +236,32 @@ document.addEventListener("DOMContentLoaded", () => {
 						<ErrorBoundary>
 							<HashRouter>
 								{/*
-								 * Radix reads direction from this context, not from `<html dir>`:
-								 * its content portals leave the DOM subtree that inherits the root
-								 * attribute. Mounted here so every route's menus inherit the locale
-								 * direction (see the provider's own note).
+								 * THE TRUSTED PROVIDER-LOGIN HOST IS SUPPLIED FROM HERE, and lazily.
+								 * The transcript renders the card but must not import its adapter
+								 * (plugin shelf, integrations, brand artwork): the shell hands it
+								 * over, and the chunk loads when the first card renders. Windows
+								 * that do not mount this provider (the mini view, the installer)
+								 * get the Settings destination instead of an adapter.
+								 *
+								 * Kept outside `<LocaleDirectionProvider>` so the direction
+								 * provider stays directly around `<DesktopNavigationRouter>` /
+								 * `<App />` (guarded by `scripts/rtl-layout.test.mjs`).
 								 */}
-								<LocaleDirectionProvider>
+								<InlineProviderLoginHostProvider
+									value={LazyInlineProviderLoginHost}
+								>
 									{/*
-									 * THE TRUSTED PROVIDER-LOGIN HOST IS SUPPLIED FROM HERE, and lazily.
-									 * The transcript renders the card but must not import its adapter
-									 * (plugin shelf, integrations, brand artwork): the shell hands it
-									 * over, and the chunk loads when the first card renders. Windows
-									 * that do not mount this provider (the mini view, the installer)
-									 * get the Settings destination instead of an adapter.
+									 * Radix reads direction from this context, not from `<html dir>`:
+									 * its content portals leave the DOM subtree that inherits the root
+									 * attribute. Mounted here so every route's menus inherit the locale
+									 * direction (see the provider's own note).
 									 */}
-									<InlineProviderLoginHostProvider
-										value={LazyInlineProviderLoginHost}
-									>
+									<LocaleDirectionProvider>
 										<DesktopNavigationRouter>
 											<App />
 										</DesktopNavigationRouter>
-									</InlineProviderLoginHostProvider>
-								</LocaleDirectionProvider>
+									</LocaleDirectionProvider>
+								</InlineProviderLoginHostProvider>
 							</HashRouter>
 						</ErrorBoundary>
 						<ThemedToastContainer />
