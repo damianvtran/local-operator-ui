@@ -100,7 +100,7 @@ export function AskDictation({
 		isPreparing,
 		isRecording,
 		isPaused,
-		elapsedSeconds,
+		getElapsedMs,
 		silenceSkippedSecs,
 		isTranscribing,
 		stream,
@@ -260,7 +260,7 @@ export function AskDictation({
 					wrapHints
 					isRecording={isRecording}
 					isPaused={isPaused}
-					elapsedSeconds={elapsedSeconds}
+					getElapsedMs={getElapsedMs}
 					silenceSkippedSecs={silenceSkippedSecs}
 					stream={stream}
 					preparingLabel={

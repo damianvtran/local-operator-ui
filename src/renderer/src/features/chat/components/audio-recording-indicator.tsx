@@ -24,9 +24,15 @@ type AudioRecordingIndicatorProps = {
 	stream: MediaStream | null;
 	/**
 	 * Active recording duration in whole seconds (excludes paused intervals).
-	 * When omitted during recording, an isolated 1 Hz leaf timer counts locally.
+	 * When omitted during recording, an isolated 1 Hz leaf timer counts locally
+	 * (reading `getElapsedMs` when provided).
 	 */
 	elapsedSeconds?: number;
+	/**
+	 * Lazy active-duration getter in ms (excludes paused intervals) polled inside
+	 * the isolated 1 Hz leaf timer so ticking never re-renders the host composer.
+	 */
+	getElapsedMs?: () => number;
 	/** Cumulative server-side VAD silence skipped in seconds; shown at >= 5 s. */
 	silenceSkippedSecs?: number;
 	/**
@@ -57,10 +63,31 @@ const ELAPSED_POLL_MS = 250;
  * Isolated leaf timer: commits only when the displayed whole second changes
  * (1 Hz) so ticking never re-renders the composer or waveform canvas.
  */
-function FallbackElapsedReadout({ paused }: { paused: boolean }) {
-	const [seconds, setSeconds] = useState(0);
+function FallbackElapsedReadout({
+	paused,
+	getElapsedMs,
+}: {
+	paused: boolean;
+	getElapsedMs?: () => number;
+}) {
+	const [seconds, setSeconds] = useState(() =>
+		getElapsedMs ? Math.floor(getElapsedMs() / 1000) : 0,
+	);
 	const accumulatedRef = useRef(0);
 	useEffect(() => {
+		if (getElapsedMs) {
+			let lastSeconds = Math.floor(getElapsedMs() / 1000);
+			setSeconds((prev) => (prev === lastSeconds ? prev : lastSeconds));
+			if (paused) return;
+			const tick = window.setInterval(() => {
+				const next = Math.floor(getElapsedMs() / 1000);
+				if (next !== lastSeconds) {
+					lastSeconds = next;
+					setSeconds(next);
+				}
+			}, ELAPSED_POLL_MS);
+			return () => window.clearInterval(tick);
+		}
 		if (paused) return;
 		const segmentStart = performance.now();
 		const baseSeconds = accumulatedRef.current;
@@ -78,7 +105,7 @@ function FallbackElapsedReadout({ paused }: { paused: boolean }) {
 			accumulatedRef.current = lastSeconds;
 			window.clearInterval(tick);
 		};
-	}, [paused]);
+	}, [paused, getElapsedMs]);
 	return (
 		<span
 			data-dictation-elapsed=""
@@ -113,6 +140,7 @@ export const AudioRecordingIndicator = ({
 	isPaused = false,
 	stream,
 	elapsedSeconds,
+	getElapsedMs,
 	silenceSkippedSecs = 0,
 	sendsNow = false,
 	wrapHints = false,
@@ -216,7 +244,10 @@ export const AudioRecordingIndicator = ({
 							{formatLongDuration(elapsedSeconds)}
 						</span>
 					) : (
-						<FallbackElapsedReadout paused={paused} />
+						<FallbackElapsedReadout
+							paused={paused}
+							getElapsedMs={getElapsedMs}
+						/>
 					))}
 				{showSilenceSkipped && (
 					<span

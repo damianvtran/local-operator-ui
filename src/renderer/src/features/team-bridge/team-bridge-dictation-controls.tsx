@@ -36,20 +36,42 @@ const ELAPSED_POLL_MS = 200;
 const formatElapsedSeconds = (totalSeconds: number): string =>
 	formatLongDuration(totalSeconds);
 
+type RecordingElapsedReadoutProps = {
+	getElapsedMs?: () => number;
+	elapsedSeconds?: number;
+	paused?: boolean;
+};
+
 /**
  * Isolated leaf timer: commits only when the displayed whole second changes
  * (1 Hz) so ticking never re-renders the composer, waveform, or thread pane.
  */
 function RecordingElapsedReadout({
+	getElapsedMs,
 	elapsedSeconds,
 	paused,
-}: {
-	elapsedSeconds?: number;
-	paused?: boolean;
-}) {
-	const [seconds, setSeconds] = useState(0);
+}: RecordingElapsedReadoutProps) {
+	const [seconds, setSeconds] = useState(() =>
+		elapsedSeconds !== undefined
+			? elapsedSeconds
+			: Math.floor((getElapsedMs?.() ?? 0) / 1000),
+	);
 	useEffect(() => {
-		if (elapsedSeconds !== undefined || paused) return;
+		if (elapsedSeconds !== undefined) return;
+		if (getElapsedMs) {
+			let lastSeconds = Math.floor(getElapsedMs() / 1000);
+			setSeconds((prev) => (prev === lastSeconds ? prev : lastSeconds));
+			if (paused) return;
+			const tick = window.setInterval(() => {
+				const next = Math.floor(getElapsedMs() / 1000);
+				if (next !== lastSeconds) {
+					lastSeconds = next;
+					setSeconds(next);
+				}
+			}, ELAPSED_POLL_MS);
+			return () => window.clearInterval(tick);
+		}
+		if (paused) return;
 		const started = performance.now();
 		let lastSeconds = 0;
 		const tick = window.setInterval(() => {
@@ -60,7 +82,7 @@ function RecordingElapsedReadout({
 			}
 		}, ELAPSED_POLL_MS);
 		return () => window.clearInterval(tick);
-	}, [elapsedSeconds, paused]);
+	}, [elapsedSeconds, getElapsedMs, paused]);
 	return (
 		<span
 			data-dictation-elapsed=""
@@ -175,6 +197,7 @@ export function TeamBridgeRecordingStrip({
 				{dictation.isRecording && (
 					<>
 						<RecordingElapsedReadout
+							getElapsedMs={dictation.getElapsedMs}
 							elapsedSeconds={dictation.elapsedSeconds}
 							paused={dictation.isPaused}
 						/>

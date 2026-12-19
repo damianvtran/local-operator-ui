@@ -654,7 +654,7 @@ export class LongDictationController {
 		}
 
 		if (this.sessionOpenStrategy === "eager") {
-			void this.openSession();
+			void this.openTranscriptionSession();
 		} else {
 			const openDelay = Math.max(
 				0,
@@ -663,7 +663,7 @@ export class LongDictationController {
 			this.preRotationTimer = this.setTimeoutFn(() => {
 				this.preRotationTimer = null;
 				if (this.state === "recording" && this.mode === "pending") {
-					void this.openSession();
+					void this.openTranscriptionSession();
 				}
 			}, openDelay);
 		}
@@ -707,7 +707,7 @@ export class LongDictationController {
 						// Ignore if mock/platform refuses pause.
 					}
 				}
-				await this.openSession();
+				await this.openTranscriptionSession();
 				if (this.state !== "paused" || this.abortController.signal.aborted) {
 					return;
 				}
@@ -891,9 +891,9 @@ export class LongDictationController {
 			await this.rotationPromise;
 		}
 
-		// If `openSession()` is already in flight (e.g. eager open), wait for its
+		// If `openTranscriptionSession()` is already in flight (e.g. eager open), wait for its
 		// answer so a newly created session is completed rather than orphaned.
-		// In `pre-rotation` mode when `openSession()` never started, skip straight
+		// In `pre-rotation` mode when `openTranscriptionSession()` never started, skip straight
 		// to the 1-RTT single-shot path.
 		if (this.sessionOpenPromise && this.mode === "pending") {
 			await this.sessionOpenPromise;
@@ -1001,7 +1001,7 @@ export class LongDictationController {
 		};
 	}
 
-	private openSession(): Promise<string | null> {
+	private openTranscriptionSession(): Promise<string | null> {
 		if (this.sessionOpenPromise) return this.sessionOpenPromise;
 		if (this.mode === "single-shot") return Promise.resolve(null);
 		if (this.sessionId) return Promise.resolve(this.sessionId);
@@ -1092,7 +1092,7 @@ export class LongDictationController {
 			if (this.state !== "recording" || this.mode === "single-shot") return;
 
 			if (this.sessionId === null) {
-				const sid = await this.openSession();
+				const sid = await this.openTranscriptionSession();
 				if (
 					!sid ||
 					this.state !== "recording" ||

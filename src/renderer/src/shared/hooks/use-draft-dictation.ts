@@ -64,8 +64,10 @@ export type DraftDictation = {
 	isRecording: boolean;
 	/** The active take is paused (mic tracks stay open, timer frozen). */
 	isPaused: boolean;
-	/** Active recording duration in whole seconds (excludes paused intervals). */
-	elapsedSeconds: number;
+	/** Active recording duration in ms (excludes paused intervals), read lazily by leaf timers so ticking never re-renders the host composer. */
+	getElapsedMs: () => number;
+	/** Optional static elapsed override for tests/stories; live takes tick inside the leaf readout. */
+	elapsedSeconds?: number;
 	/** Cumulative silence skipped by server-side VAD during a chunked session. */
 	silenceSkippedSecs: number;
 	/** The microphone is still being acquired: said out loud, never silent. */
@@ -125,7 +127,6 @@ export function useDraftDictation(args: {
 	const [isPreparing, setIsPreparing] = useState(false);
 	const [isRecording, setIsRecording] = useState(false);
 	const [isPaused, setIsPaused] = useState(false);
-	const [elapsedSeconds, setElapsedSeconds] = useState(0);
 	const [silenceSkippedSecs, setSilenceSkippedSecs] = useState(0);
 	const [isTranscribing, setIsTranscribing] = useState(false);
 	const [failure, setFailure] = useState<string | null>(null);
@@ -311,7 +312,6 @@ export function useDraftDictation(args: {
 		setIsPreparing(false);
 		setIsRecording(false);
 		setIsPaused(false);
-		setElapsedSeconds(0);
 		setSilenceSkippedSecs(0);
 		setStream(null);
 		setIsTranscribing(false);
@@ -556,7 +556,6 @@ export function useDraftDictation(args: {
 			setIsPreparing(false);
 			setIsRecording(true);
 			setIsPaused(false);
-			setElapsedSeconds(0);
 			setSilenceSkippedSecs(0);
 			setStream(mediaStream);
 		} catch (error) {
@@ -613,23 +612,10 @@ export function useDraftDictation(args: {
 		void transcribe(take);
 	}, [canRecord, isTranscribing, transcribe]);
 
-	useEffect(() => {
-		if (!isRecording || isPaused) return;
-		let lastSeconds = Math.floor(
-			(controllerRef.current?.getElapsedMs() ?? 0) / 1000,
-		);
-		setElapsedSeconds(lastSeconds);
-		const timer = window.setInterval(() => {
-			const next = Math.floor(
-				(controllerRef.current?.getElapsedMs() ?? 0) / 1000,
-			);
-			if (next !== lastSeconds) {
-				lastSeconds = next;
-				setElapsedSeconds(next);
-			}
-		}, 250);
-		return () => window.clearInterval(timer);
-	}, [isRecording, isPaused]);
+	const getElapsedMs = useCallback(
+		() => controllerRef.current?.getElapsedMs() ?? 0,
+		[],
+	);
 
 	/*
 	 * THE PRESENCE COVERS THE PRESS, NOT THE TAKE, and it is keyed by this
@@ -644,7 +630,7 @@ export function useDraftDictation(args: {
 	return {
 		isRecording,
 		isPaused,
-		elapsedSeconds,
+		getElapsedMs,
 		silenceSkippedSecs,
 		isPreparing,
 		isTranscribing,
