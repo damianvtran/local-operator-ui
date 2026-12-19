@@ -522,6 +522,10 @@ export const MODEL_SECTION =
  *   - `keys`        named keys (`KEY_CODES`) dispatched to whatever holds focus,
  *                   with a settle after each.
  *   - `type`        text inserted through `Input.insertText`.
+ *   - `typeToFilter` the chat sidebar's type-to-filter door: focuses the first
+ *                   `[data-chat-row]`, presses the text's first character as a
+ *                   real key (which opens the list's filter field and focuses it)
+ *                   and inserts the rest through `Input.insertText`.
  *   - `dir`         the directory the frame is written to, when a story has more
  *                   than one state.
  *   - `expectPresent` / `expectGone`  one-shot claims read AT SHUTTER TIME, so a
@@ -7855,9 +7859,9 @@ export const STORIES = [
 	/*
 	 * THE LIST QUERY'S OWN PRESS (UX round 1's U2, in the shape the finding
 	 * measured: a LIST query in force, not the section's own filter). The query is
-	 * driven from here through the real input pipeline - `[data-sidebar-search]`
-	 * opens the list's field and focuses it, then `insertText` types into the caret,
-	 * which is the path the query-while-collapsed entry documents. The press after
+	 * driven from here through the real input pipeline - `typeToFilter` presses a
+	 * printable key on a focused row, which opens the list's field and focuses it
+	 * (the band has no search button), then types the rest into the caret. The press after
 	 * it is the ONE gesture that has to happen in that order, so it is driven as a
 	 * keyboard activation: `tabTo` lands the focus on the section toggle and
 	 * `pressKey` activates it, which is the reader's own Enter on the heading.
@@ -7870,10 +7874,8 @@ export const STORIES = [
 			dir: "cap/list-query-resting",
 			/* The frame must not inherit a previous entry's chevron press. */
 			resetDisclosures: true,
-			press: "[data-sidebar-search]",
-			pressSettleMs: 400,
-			insertText: "b",
-			insertTextSettleMs: 900,
+			typeToFilter: "b",
+			typeToFilterSettleMs: 900,
 			expectPresent: 'input[aria-label="Filter agents"]',
 		},
 	],
@@ -7885,10 +7887,8 @@ export const STORIES = [
 			dir: "cap/list-query-pressed",
 			/* The frame must not inherit a previous entry's chevron press. */
 			resetDisclosures: true,
-			press: "[data-sidebar-search]",
-			pressSettleMs: 400,
-			insertText: "b",
-			insertTextSettleMs: 900,
+			typeToFilter: "b",
+			typeToFilterSettleMs: 900,
 			tabTo: '[data-sidebar-region="entities"] [data-chat-section="agents"]',
 			/*
 			 * THE PRESS HAS TO COME AFTER THE TYPE, and `pressKey` cannot spell it:
@@ -7928,10 +7928,8 @@ export const STORIES = [
 			dir: "cap/filter-query-resting",
 			/* The frame must not inherit a previous entry's chevron press. */
 			resetDisclosures: true,
-			press: "[data-sidebar-search]",
-			pressSettleMs: 400,
-			insertText: "b",
-			insertTextSettleMs: 900,
+			typeToFilter: "b",
+			typeToFilterSettleMs: 900,
 			expectPresent: 'input[aria-label="Filter agents"]',
 		},
 	],
@@ -7943,10 +7941,8 @@ export const STORIES = [
 			dir: "cap/filter-query-pressed",
 			/* The frame must not inherit a previous entry's chevron press. */
 			resetDisclosures: true,
-			press: "[data-sidebar-search]",
-			pressSettleMs: 400,
-			insertText: "b",
-			insertTextSettleMs: 900,
+			typeToFilter: "b",
+			typeToFilterSettleMs: 900,
 			tabTo: '[data-sidebar-region="entities"] [data-chat-section="agents"]',
 			/*
 			 * THE PRESS HAS TO COME AFTER THE TYPE, and `pressKey` cannot spell it:
@@ -8013,7 +8009,7 @@ export const STORIES = [
 	 * and a direct native-setter plus `input` dispatch on the same field - and BOTH
 	 * left the panel unfiltered at the shutter while the play was still asserting:
 	 * both frames came back at 18642 bytes, `Rows drawn: 10 entity - 8 chats`, with
-	 * no field drawn. `press` + `insertText` is the path this rig has always used for
+	 * no field drawn. a real key press then `insertText` is the path this rig has always used for
 	 * typed states (the rename and token frames), it goes through the real input
 	 * pipeline, and it is what produced this state's first shipped frame.
 	 *
@@ -8026,16 +8022,15 @@ export const STORIES = [
 		741,
 		460,
 		{
-			press: "[data-sidebar-search]",
 			/*
-			 * The field mounts on the frame after the press and focuses itself in a
-			 * `requestAnimationFrame`, so `insertText` - which types into whatever holds
-			 * the caret - lands in the body if it runs immediately: measured, the frame
-			 * came back with the field OPEN and EMPTY beside an unfiltered list.
+			 * The field mounts on the frame after the key and focuses itself in a
+			 * `requestAnimationFrame`, so the rest of the query - typed into whatever
+			 * holds the caret - lands in the body if it runs immediately: measured, the
+			 * frame came back with the field OPEN and EMPTY beside an unfiltered list.
+			 * `typeToFilter` opens it with the first letter and then types the rest.
 			 */
-			pressSettleMs: 400,
-			insertText: "helpdesk",
-			insertTextSettleMs: 900,
+			typeToFilter: "helpdesk",
+			typeToFilterSettleMs: 900,
 			expectPresent: "[data-chat-row] [data-team-bubble]",
 		},
 	],
@@ -8312,16 +8307,6 @@ export const STORIES = [
 		620,
 		{ dir: "section-gap-before/both-expanded" },
 	],
-	[
-		"chat-sidebar-view-menu--band-resting",
-		741,
-		360,
-		{
-			hover: "[data-sidebar-search]",
-			hoverSettleMs: 900,
-			dir: "band-search-hover",
-		},
-	],
 	/* AFTER the spacing fix: Agents collapsed above Teams expanded, the operator's own case. */
 	[
 		"chat-sidebar-view-menu--agents-collapsed-teams-expanded",
@@ -8351,32 +8336,6 @@ export const STORIES = [
 			hover: "[data-sidebar-view-options]",
 			hoverSettleMs: 900,
 			dir: "band-view-hover",
-		},
-	],
-	[
-		"chat-sidebar-view-menu--band-resting",
-		741,
-		360,
-		{
-			hover: "[data-sidebar-create]",
-			hoverSettleMs: 900,
-			dir: "band-create-hover",
-		},
-	],
-	/*
-	 * THE FOURTH BAND CONTROL (issue #663), hovered the way the three above are:
-	 * `Open agent…` opens the command palette seeded to its agents scope, so a
-	 * roster of any length is two keystrokes from the column. The tooltip is the
-	 * control's own open delay, as the siblings' entries state for theirs.
-	 */
-	[
-		"chat-sidebar-view-menu--band-resting",
-		741,
-		360,
-		{
-			hover: "[data-sidebar-open-agent]",
-			hoverSettleMs: 900,
-			dir: "band-open-agent-hover",
 		},
 	],
 	["chat-sidebar-view-menu--off-route-voice", 741, 760],
@@ -15016,6 +14975,37 @@ const main = async () => {
 			 * the prefilled name rather than appending to it, and that it landed is
 			 * verifiable in the frame itself (`rename-edit-typed`).
 			 */
+			if (options?.typeToFilter) {
+				const [first, ...rest] = options.typeToFilter;
+				const focusedRow = await cdp.send("Runtime.evaluate", {
+					returnByValue: true,
+					expression: `(() => {
+						const row = document.querySelector("[data-chat-row]");
+						if (row === null) return false;
+						row.focus();
+						return document.activeElement === row;
+					})()`,
+				});
+				if (focusedRow.result.value !== true) {
+					throw new Error(
+						`${story} @ ${theme}: typeToFilter found no \`[data-chat-row]\` to focus - the filter opens on a printable key pressed on a row`,
+					);
+				}
+				await cdp.send("Input.dispatchKeyEvent", {
+					type: "keyDown",
+					key: first,
+					text: first,
+					unmodifiedText: first,
+				});
+				await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: first });
+				// The field focuses itself on the next frame; typing before it lands in the body.
+				await sleep(400);
+				if (rest.length > 0) {
+					await cdp.send("Input.insertText", { text: rest.join("") });
+				}
+				if (options?.typeToFilterSettleMs)
+					await sleep(options.typeToFilterSettleMs);
+			}
 			if (options?.insertText !== undefined) {
 				await cdp.send("Input.insertText", { text: options.insertText });
 				if (options?.insertTextSettleMs)
