@@ -66,15 +66,34 @@ public enum FrameGeometryError: Error, Equatable, Sendable, LocalizedError {
 public struct FrameGeometry: Codable, Equatable, Hashable, Sendable {
     public let native: FrameSize
     public let modelVisible: FrameSize
+    public let captureBounds: Rect?
+    public let cropRect: Rect?
 
     enum CodingKeys: String, CodingKey {
         case native
         case modelVisible = "model_visible"
+        case captureBounds = "capture_bounds"
+        case cropRect = "crop_rect"
     }
 
-    public init(native: FrameSize, modelVisible: FrameSize) {
+    public init(
+        native: FrameSize,
+        modelVisible: FrameSize,
+        captureBounds: Rect? = nil,
+        cropRect: Rect? = nil
+    ) {
         self.native = native
         self.modelVisible = modelVisible
+        self.captureBounds = captureBounds
+        self.cropRect = cropRect
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(native, forKey: .native)
+        try c.encode(modelVisible, forKey: .modelVisible)
+        try c.encodeIfPresent(captureBounds, forKey: .captureBounds)
+        try c.encodeIfPresent(cropRect, forKey: .cropRect)
     }
 
     /// Maps a model-visible integer pixel into the native captured frame's integer pixel space.

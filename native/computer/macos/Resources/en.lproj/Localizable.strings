@@ -2,7 +2,9 @@
 
 /* HUD Pill */
 "pill.input.a11y_label" = "Instruction input";
+"pill.input.a11y_user" = "Your instruction: %@";
 "pill.placeholder.idle" = "Ask or give an instruction…";
+"pill.placeholder.user" = "You: %@";
 "pill.placeholder.listening" = "Listening…";
 "pill.placeholder.steer" = "Steer this task…";
 "pill.placeholder.sending" = "Sending…";
@@ -11,7 +13,11 @@
 "pill.mic.a11y_label" = "Continuous listening";
 "pill.mic.a11y_off" = "off";
 "pill.mic.a11y_listening" = "on, listening";
+"pill.mic.a11y_continuous" = "on, continuous listening";
+"pill.mic.a11y_muted" = "muted, click to unmute";
 "pill.mic.a11y_speech" = "on, speech detected";
+"pill.compact.menu_expand" = "Show input bar";
+"pill.compact.menu_dismiss" = "Stop listening and close";
 
 /* HUD Pill: Voice Lock live listening. Shown while the microphone is on. */
 "pill.placeholder.verifying" = "Checking your voice…";
@@ -23,6 +29,9 @@
 "card.a11y_label" = "Assistant response";
 "card.a11y_speaking" = "Speaking";
 "card.status.sending" = "Sending instruction…";
+"card.status.thinking" = "Thinking…";
+"card.status.steering" = "Updating…";
+"card.status.full_answer" = "Open Local Operator to read the full answer.";
 "card.status.paused" = "Paused. Enter a new instruction to resume.";
 "card.error.send_failed" = "Could not send instruction. Edit and press Enter to retry.";
 

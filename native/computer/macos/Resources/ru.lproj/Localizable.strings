@@ -2,7 +2,9 @@
 
 /* HUD Pill */
 "pill.input.a11y_label" = "Ввод инструкции";
+"pill.input.a11y_user" = "Ваша инструкция: %@";
 "pill.placeholder.idle" = "Спросите или дайте инструкцию…";
+"pill.placeholder.user" = "Вы: %@";
 "pill.placeholder.listening" = "Слушаю…";
 "pill.placeholder.steer" = "Скорректируйте задачу…";
 "pill.placeholder.sending" = "Отправка…";
@@ -11,7 +13,11 @@
 "pill.mic.a11y_label" = "Непрерывное прослушивание";
 "pill.mic.a11y_off" = "выключено";
 "pill.mic.a11y_listening" = "включено, идёт прослушивание";
+"pill.mic.a11y_continuous" = "включено, непрерывное прослушивание";
+"pill.mic.a11y_muted" = "микрофон выключен, нажмите, чтобы включить";
 "pill.mic.a11y_speech" = "включено, обнаружена речь";
+"pill.compact.menu_expand" = "Показать строку ввода";
+"pill.compact.menu_dismiss" = "Остановить прослушивание и закрыть";
 
 /* HUD Pill: Voice Lock live listening. Shown while the microphone is on. */
 "pill.placeholder.verifying" = "Проверяю ваш голос…";
@@ -23,6 +29,9 @@
 "card.a11y_label" = "Ответ ассистента";
 "card.a11y_speaking" = "Говорит";
 "card.status.sending" = "Отправка инструкции…";
+"card.status.thinking" = "Думает…";
+"card.status.steering" = "Обновление…";
+"card.status.full_answer" = "Откройте Local Operator, чтобы дочитать ответ.";
 "card.status.paused" = "На паузе. Введите новую инструкцию для продолжения.";
 "card.error.send_failed" = "Не удалось отправить инструкцию. Измените её и нажмите Enter для повтора.";
 

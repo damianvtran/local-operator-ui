@@ -145,7 +145,7 @@ export interface ByokVoicePort {
 	retry(): void;
 	stop(): void;
 	/** Interrupt active spoken playback without tearing down the voice session. */
-	cancelPlayback?(): void;
+	cancelPlayback?(sessionId?: string | null): void;
 }
 
 export type ByokVoiceDeps = {
@@ -327,7 +327,12 @@ export class ByokVoice implements ByokVoicePort {
 	}
 
 	/** Immediately interrupt any active spoken reply without tearing down the voice session. */
-	cancelPlayback(): void {
+	cancelPlayback(sessionId?: string | null): void {
+		if (sessionId === null) return;
+		if (typeof sessionId === "string" && sessionId.length > 0) {
+			const activeSession = this.reply?.sessionId ?? this.slot;
+			if (activeSession !== sessionId) return;
+		}
 		this.stopReply();
 	}
 

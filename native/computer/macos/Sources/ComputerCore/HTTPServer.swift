@@ -119,6 +119,7 @@ public protocol ComputerHostHandler: Sendable {
     func handleAct(context: AuthenticatedRequestContext, params: ActParams) async throws -> ActionReceipt
     func handleBatch(context: AuthenticatedRequestContext, params: BatchParams) async throws -> BatchResult
     func handleLease(context: AuthenticatedRequestContext, params: LeaseParams) async throws -> LeaseResult
+    func handleLeaseUpdate(context: AuthenticatedRequestContext, params: LeaseUpdateParams) async throws -> LeaseUpdateResult
     func handlePermissionsGuide(context: AuthenticatedRequestContext, params: PermissionsGuideParams) async throws -> PermissionsGuideResult
     func handleHUDShow(context: AuthenticatedRequestContext, params: HUDShowParams) async throws -> HUDVisibilityResult
     func handleHUDHide(context: AuthenticatedRequestContext, params: HUDHideParams) async throws -> HUDVisibilityResult
@@ -175,6 +176,9 @@ public extension ComputerHostHandler {
     }
     func handleVoiceCue(context: AuthenticatedRequestContext, params: VoiceCueParams) async throws -> VoiceCueResult {
         throw ComputerAPIError(httpStatus: 501, code: "unsupported", message: "Voice cues are not supported by this handler.")
+    }
+    func handleLeaseUpdate(context: AuthenticatedRequestContext, params: LeaseUpdateParams) async throws -> LeaseUpdateResult {
+        throw ComputerAPIError(httpStatus: 501, code: "unsupported", message: "Lease updates are not supported by this handler.")
     }
     func didFlushRestartResponse(params: RestartParams) {}
     func serverDidStop() {}
@@ -1122,6 +1126,15 @@ public final class ComputerHTTPServer: @unchecked Sendable {
             case "/lease":
                 let params = try decodeParams(LeaseParams.self, from: headerEnvelope.params)
                 let res = try await handler.handleLease(context: context, params: params)
+                return DispatchOutcome(
+                    responseData: makeSuccessHTTPResponse(requestId: context.requestId, result: res, keepAlive: keepAlive),
+                    keepAlive: keepAlive,
+                    postFlush: nil
+                )
+
+            case "/lease/update":
+                let params = try decodeParams(LeaseUpdateParams.self, from: headerEnvelope.params)
+                let res = try await handler.handleLeaseUpdate(context: context, params: params)
                 return DispatchOutcome(
                     responseData: makeSuccessHTTPResponse(requestId: context.requestId, result: res, keepAlive: keepAlive),
                     keepAlive: keepAlive,

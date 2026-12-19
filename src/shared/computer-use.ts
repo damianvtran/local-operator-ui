@@ -114,7 +114,10 @@ export interface ComputerDirectEvent {
 		| "shortcut_delivered"
 		| "restart_requested"
 		/** The Pill mic was pressed while main has declared Voice Lock live mode available. */
-		| "voice_toggle";
+		| "voice_toggle"
+		/** One-click mute/unmute from Pill or 40x40 compact mic (preserves warm lease & running task). */
+		| "voice_mute"
+		| "voice_unmute";
 	request_id: string | null;
 	binding_id: string | null;
 	text: string | null;

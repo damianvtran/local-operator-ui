@@ -234,6 +234,27 @@ private final class CenteredPillTextFieldCell: NSTextFieldCell {
         centeredRect(forBounds: rect)
     }
 
+    /// D6: Draw empty-field placeholderAttributedString directly inside `drawingRect(forBounds:)`
+    /// with `.truncatesLastVisibleLine` + `.byTruncatingTail` so long `"You: %@"` user lines
+    /// always end with a crisp `…` ellipsis instead of hard mid-glyph clipping!
+    override func drawInterior(withFrame cellFrame: NSRect, in controlView: NSView) {
+        let isEditing = (controlView as? NSTextField)?.currentEditor() != nil
+            && controlView.window?.firstResponder === (controlView as? NSTextField)?.currentEditor()
+        if stringValue.isEmpty, !isEditing, let placeholder = placeholderAttributedString, placeholder.length > 0 {
+            let drawRect = drawingRect(forBounds: cellFrame)
+            let mutable = NSMutableAttributedString(attributedString: placeholder)
+            let fullRange = NSRange(location: 0, length: mutable.length)
+            let existingPara = (mutable.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)
+                .map { $0.mutableCopy() as! NSMutableParagraphStyle }
+                ?? NSMutableParagraphStyle()
+            existingPara.lineBreakMode = .byTruncatingTail
+            mutable.addAttribute(.paragraphStyle, value: existingPara, range: fullRange)
+            mutable.draw(with: drawRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+            return
+        }
+        super.drawInterior(withFrame: cellFrame, in: controlView)
+    }
+
     override func edit(
         withFrame rect: NSRect,
         in controlView: NSView,
@@ -277,18 +298,25 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
     public var onToggleMic: (() -> Void)?
     public var onStop: (() -> Void)?
     public var onEscape: (() -> Void)?
+    public var onExpandFromCompact: (() -> Void)?
+    public var onDismissFromCompact: (() -> Void)?
 
     private let brandView = BrandMotifView(frame: .zero)
     public let inputField = PillTextField(frame: .zero)
     public let stopButton = PillIconButton(frame: .zero)
     public let micButton = PillIconButton(frame: .zero)
 
+    private var fullModeConstraints: [NSLayoutConstraint] = []
     private var inputTrailingToMic: NSLayoutConstraint?
     private var inputTrailingToStop: NSLayoutConstraint?
 
+    private var isCompactMicMode: Bool = false
     private var micState: MicCaptureState = .off
     private var taskState: PillTaskState = .idle
     private var partialSpeechText: String?
+    /// Distinct finalized user instruction shown solely in the empty input field as `"You: %@"`
+    /// (typed drafts always take precedence; never clobbered by generic `update()` pushes).
+    private var finalizedUserLine: String?
     private var liveCue: PillLiveCue?
     private var isSendingDraft: Bool = false
 
@@ -342,21 +370,18 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
 
         // Leading/trailing Auto Layout constraints preserve exact 352×40 LTR pixel coordinates
         // while mirroring automatically under RTL locales (e.g. Urdu).
+        // In 40×40 compact mic mode, only `micButton`'s 4pt inset constraints remain active so
+        // `micButton` sits at exact `(4, 4) 32×32` with zero Auto Layout conflicts.
         let toMic = inputField.trailingAnchor.constraint(equalTo: micButton.leadingAnchor, constant: -8)
         let toStop = inputField.trailingAnchor.constraint(equalTo: stopButton.leadingAnchor, constant: -8)
         self.inputTrailingToMic = toMic
         self.inputTrailingToStop = toStop
 
-        NSLayoutConstraint.activate([
+        let fullConstraints: [NSLayoutConstraint] = [
             brandView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             brandView.topAnchor.constraint(equalTo: topAnchor, constant: 12),
             brandView.widthAnchor.constraint(equalToConstant: 16),
             brandView.heightAnchor.constraint(equalToConstant: 16),
-
-            micButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
-            micButton.topAnchor.constraint(equalTo: topAnchor, constant: 4),
-            micButton.widthAnchor.constraint(equalToConstant: 32),
-            micButton.heightAnchor.constraint(equalToConstant: 32),
 
             stopButton.trailingAnchor.constraint(equalTo: micButton.leadingAnchor, constant: -8),
             stopButton.topAnchor.constraint(equalTo: topAnchor, constant: 4),
@@ -366,8 +391,15 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
             inputField.leadingAnchor.constraint(equalTo: brandView.trailingAnchor, constant: 8),
             inputField.topAnchor.constraint(equalTo: topAnchor, constant: 4),
             inputField.heightAnchor.constraint(equalToConstant: 32),
-            toMic,
-        ])
+        ]
+        self.fullModeConstraints = fullConstraints
+
+        NSLayoutConstraint.activate([
+            micButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            micButton.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            micButton.widthAnchor.constraint(equalToConstant: 32),
+            micButton.heightAnchor.constraint(equalToConstant: 32),
+        ] + fullConstraints + [toMic])
 
         // Tab order: field -> Stop (if visible) -> mic
         inputField.nextKeyView = micButton
@@ -392,9 +424,61 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
         self.micState = micState
         self.taskState = taskState
         self.partialSpeechText = partialSpeech
-        // A live cue describes an open microphone; with the mic off it would be a lie.
-        self.liveCue = micState == .off ? nil : liveCue
+        // A live cue describes an open microphone; with the mic off/muted it would be a lie.
+        self.liveCue = (micState == .off || micState == .muted) ? nil : liveCue
         applyState()
+    }
+
+    /// Sets or clears the finalized spoken user line shown ONLY when the input field is empty.
+    /// Generic `update(...)` pushes never overwrite this value; callers clear it on settle/new turn.
+    public func setFinalizedUserLine(_ line: String?) {
+        let trimmed = line?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.finalizedUserLine = (trimmed?.isEmpty == false) ? trimmed : nil
+        applyState()
+    }
+
+    /// Switches between full `352×40` pill row and `40×40` compact mic pill (reusing `micButton` at `(4, 4)`).
+    public func setCompactMicMode(_ compact: Bool) {
+        guard isCompactMicMode != compact else {
+            applyState()
+            return
+        }
+        isCompactMicMode = compact
+        applyState()
+    }
+
+    public var isCompactMode: Bool { isCompactMicMode }
+
+    public override func menu(for event: NSEvent) -> NSMenu? {
+        guard isCompactMicMode else { return super.menu(for: event) }
+        return buildCompactContextMenu()
+    }
+
+    private func buildCompactContextMenu() -> NSMenu {
+        let menu = NSMenu()
+        let expandItem = NSMenuItem(
+            title: L10n.t("pill.compact.menu_expand"),
+            action: #selector(handleExpandFromCompactMenu),
+            keyEquivalent: ""
+        )
+        expandItem.target = self
+        menu.addItem(expandItem)
+        let dismissItem = NSMenuItem(
+            title: L10n.t("pill.compact.menu_dismiss"),
+            action: #selector(handleDismissFromCompactMenu),
+            keyEquivalent: ""
+        )
+        dismissItem.target = self
+        menu.addItem(dismissItem)
+        return menu
+    }
+
+    @objc private func handleExpandFromCompactMenu() {
+        onExpandFromCompact?()
+    }
+
+    @objc private func handleDismissFromCompactMenu() {
+        onDismissFromCompact?()
     }
 
     /// Marks draft as in-flight awaiting `/direct/ack` without wiping user text.
@@ -431,18 +515,35 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
     public func applyState() {
         let tokens = HUDPalette.tokens(for: effectiveAppearance)
 
-        // Determine Stop visibility and Tab chain.
-        let showStop: Bool
-        switch taskState {
-        case .thinking, .speaking:
-            showStop = true
-        case .idle, .paused:
-            showStop = false
+        if isCompactMicMode {
+            // 40×40 compact mic: hide brand/input/stop and deactivate full-row constraints so
+            // `micButton` sits at exact `(4, 4) 32×32` without Auto Layout constraint tension.
+            inputTrailingToMic?.isActive = false
+            inputTrailingToStop?.isActive = false
+            NSLayoutConstraint.deactivate(fullModeConstraints)
+            brandView.isHidden = true
+            inputField.isHidden = true
+            stopButton.isHidden = true
+            micButton.menu = buildCompactContextMenu()
+        } else {
+            micButton.menu = nil
+            brandView.isHidden = false
+            inputField.isHidden = false
+            NSLayoutConstraint.activate(fullModeConstraints)
+
+            // Determine Stop visibility and Tab chain.
+            let showStop: Bool
+            switch taskState {
+            case .thinking, .speaking:
+                showStop = true
+            case .idle, .paused:
+                showStop = false
+            }
+            stopButton.isHidden = !showStop
+            inputTrailingToMic?.isActive = !showStop
+            inputTrailingToStop?.isActive = showStop
+            inputField.nextKeyView = showStop ? stopButton : micButton
         }
-        stopButton.isHidden = !showStop
-        inputTrailingToMic?.isActive = !showStop
-        inputTrailingToStop?.isActive = showStop
-        inputField.nextKeyView = showStop ? stopButton : micButton
 
         updateIcons(tokens)
         updateInput(tokens)
@@ -481,7 +582,7 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
                 figureColor = tokens.liveInk
                 figureOpacity = 0.36
             }
-        case .off:
+        case .off, .muted:
             switch taskState {
             case .thinking, .speaking:
                 figureColor = tokens.primaryInk
@@ -502,6 +603,10 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
             micSymbol = "mic.slash"
             micTint = tokens.hintInk
             micAccessValue = L10n.t("pill.mic.a11y_off")
+        case .muted:
+            micSymbol = "mic.slash"
+            micTint = tokens.hintInk
+            micAccessValue = L10n.t("pill.mic.a11y_muted")
         case .listening where liveCue == .reconnecting:
             // Still `mic.fill` because the microphone really is open; only the live colour goes.
             micSymbol = "mic.fill"
@@ -514,7 +619,9 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
         case .listening:
             micSymbol = "mic.fill"
             micTint = tokens.liveInk
-            micAccessValue = L10n.t("pill.mic.a11y_listening")
+            micAccessValue = isCompactMicMode
+                ? L10n.t("pill.mic.a11y_continuous")
+                : L10n.t("pill.mic.a11y_listening")
         case .speechDetected:
             micSymbol = "waveform"
             micTint = tokens.liveInk
@@ -546,30 +653,43 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
         {
             placeholderText = partial
             placeholderColor = tokens.primaryInk.withAlphaComponent(0.85)
+            inputField.setAccessibilityLabel(L10n.t("pill.input.a11y_label"))
+        } else if let userLine = finalizedUserLine, !userLine.isEmpty {
+            // Finalized admitted spoken words rendered ONLY in the empty field (typed drafts always win!).
+            placeholderText = L10n.f("pill.placeholder.user", userLine)
+            placeholderColor = tokens.primaryInk.withAlphaComponent(0.82)
+            inputField.setAccessibilityLabel(L10n.f("pill.input.a11y_user", userLine))
         } else if isSendingDraft {
             placeholderText = L10n.t("pill.placeholder.sending")
             placeholderColor = tokens.hintInk
+            inputField.setAccessibilityLabel(L10n.t("pill.input.a11y_label"))
         } else if case .thinking = taskState {
             placeholderText = L10n.t("pill.placeholder.steer")
             placeholderColor = tokens.hintInk
+            inputField.setAccessibilityLabel(L10n.t("pill.input.a11y_label"))
         } else if case .speaking = taskState {
             placeholderText = L10n.t("pill.placeholder.steer")
             placeholderColor = tokens.hintInk
+            inputField.setAccessibilityLabel(L10n.t("pill.input.a11y_label"))
         } else if micState == .listening, liveCue == .reconnecting {
             placeholderText = L10n.t("pill.placeholder.reconnecting")
             placeholderColor = tokens.hintInk
+            inputField.setAccessibilityLabel(L10n.t("pill.input.a11y_label"))
         } else if micState == .listening, liveCue == .verifying {
             placeholderText = L10n.t("pill.placeholder.verifying")
             placeholderColor = tokens.hintInk
+            inputField.setAccessibilityLabel(L10n.t("pill.input.a11y_label"))
         } else if micState == .listening || micState == .speechDetected {
             // Speech with no partial text is the normal case in Voice Lock live mode, which never
             // shows unverified words. It must keep saying "Listening…": falling through to the
             // idle hint made the Pill look switched off for exactly as long as the user spoke.
             placeholderText = L10n.t("pill.placeholder.listening")
             placeholderColor = tokens.hintInk
+            inputField.setAccessibilityLabel(L10n.t("pill.input.a11y_label"))
         } else {
             placeholderText = L10n.t("pill.placeholder.idle")
             placeholderColor = tokens.hintInk
+            inputField.setAccessibilityLabel(L10n.t("pill.input.a11y_label"))
         }
 
         let isRTL = (userInterfaceLayoutDirection == .rightToLeft)
@@ -577,6 +697,7 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
         let para = NSMutableParagraphStyle()
         para.alignment = isRTL ? .right : .left
         para.baseWritingDirection = isRTL ? .rightToLeft : .leftToRight
+        para.lineBreakMode = .byTruncatingTail
         inputField.placeholderAttributedString = NSAttributedString(
             string: placeholderText,
             attributes: [

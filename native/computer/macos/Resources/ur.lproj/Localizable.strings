@@ -2,7 +2,9 @@
 
 /* HUD Pill */
 "pill.input.a11y_label" = "ہدایت کا خانہ";
+"pill.input.a11y_user" = "آپ کی ہدایت: %@";
 "pill.placeholder.idle" = "پوچھیں یا کوئی ہدایت دیں…";
+"pill.placeholder.user" = "آپ: %@";
 "pill.placeholder.listening" = "سن رہا ہے…";
 "pill.placeholder.steer" = "اس کام کو ہدایت دیں…";
 "pill.placeholder.sending" = "بھیجا جا رہا ہے…";
@@ -11,7 +13,11 @@
 "pill.mic.a11y_label" = "مسلسل سننا";
 "pill.mic.a11y_off" = "بند";
 "pill.mic.a11y_listening" = "آن، سن رہا ہے";
+"pill.mic.a11y_continuous" = "آن، مسلسل سن رہا ہے";
+"pill.mic.a11y_muted" = "خاموش ہے، آن کرنے کے لیے کلک کریں";
 "pill.mic.a11y_speech" = "آن، بولنے کی آواز ملی";
+"pill.compact.menu_expand" = "ان پٹ بار دکھائیں";
+"pill.compact.menu_dismiss" = "سننا روکیں اور بند کریں";
 
 /* HUD Pill: Voice Lock live listening. Shown while the microphone is on. */
 "pill.placeholder.verifying" = "آپ کی آواز کی تصدیق ہو رہی ہے…";
@@ -23,6 +29,9 @@
 "card.a11y_label" = "معاون کا جواب";
 "card.a11y_speaking" = "بول رہا ہے";
 "card.status.sending" = "ہدایت بھیجی جا رہی ہے…";
+"card.status.thinking" = "سوچ رہا ہے…";
+"card.status.steering" = "اپ ڈیٹ ہو رہا ہے…";
+"card.status.full_answer" = "مکمل جواب پڑھنے کے لیے Local Operator کھولیں۔";
 "card.status.paused" = "موقوف ہے۔ جاری رکھنے کے لیے نئی ہدایت درج کریں۔";
 "card.error.send_failed" = "ہدایت بھیجی نہیں جا سکی۔ ترمیم کر کے دوبارہ کوشش کے لیے Enter دبائیں۔";
 

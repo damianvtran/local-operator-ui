@@ -37,7 +37,7 @@ public struct CursorFeedback: Sendable {
         guard !remaining.isEmpty else { return 0 }
         let reserved = remaining.reduce(0.0) { total, action in
             switch action {
-            case let .wait(_, ms), let .drag(_, _, _, _, _, _, _, ms, _): return total + Double(ms) / 1000
+            case let .wait(_, ms), let .drag(_, _, _, _, _, _, _, ms, _, _): return total + Double(ms) / 1000
             default: return total
             }
         }

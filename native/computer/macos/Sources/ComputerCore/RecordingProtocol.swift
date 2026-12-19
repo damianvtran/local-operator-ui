@@ -649,7 +649,7 @@ public struct RecordingActionEvent: Codable, Equatable, Sendable {
                 tMs: tMs, kind: "double_click", appId: appId, windowId: windowId,
                 x: px, y: py, captureBounds: captureBounds, button: button.rawValue
             )
-        case let .drag(_, _, _, _, _, _, button, _, _):
+        case let .drag(_, _, _, _, _, _, button, _, _, _):
             return RecordingActionEvent(
                 tMs: tMs, kind: "drag", appId: appId, windowId: windowId,
                 x: px, y: py, captureBounds: captureBounds, button: button.rawValue
@@ -672,7 +672,7 @@ public struct RecordingActionEvent: Codable, Equatable, Sendable {
                 x: px, y: py, captureBounds: captureBounds,
                 textLen: text.count, key: keys.isEmpty ? nil : keys.joined(separator: "+")
             )
-        case let .key(_, keys):
+        case let .key(_, keys, _):
             return RecordingActionEvent(
                 tMs: tMs, kind: "key", appId: appId, windowId: windowId,
                 x: px, y: py, captureBounds: captureBounds,

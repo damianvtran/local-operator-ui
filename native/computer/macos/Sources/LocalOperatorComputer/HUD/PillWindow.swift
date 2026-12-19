@@ -46,11 +46,23 @@ public final class PillPanel: NSPanel {
     }
 }
 
+/// Presentation mode for the floating summon/steer pill surface (zero extra windows).
+/// - `.hidden`: ordered out (hard privacy invariant: never listening while hidden).
+/// - `.full`: `352 × 40`, radius `20`, full input row.
+/// - `.compactMic`: `40 × 40`, radius `20`, centered at exact midpoint of full pill, showing only
+///   the `32 × 32` mic button at `(4, 4)` for always-on listening or 1-click mute/unmute.
+public enum PillPresentationMode: Equatable, Sendable {
+    case hidden
+    case full
+    case compactMic
+}
+
 /// Manages the lifecycle and exact screen placement of `PillPanel`.
 @MainActor
 public final class PillWindowController {
     public static let nominalWidth: CGFloat = 352
     public static let pillHeight: CGFloat = 40
+    public static let compactSize: CGFloat = 40
     public static let cornerRadius: CGFloat = 20
     public static let topMargin: CGFloat = 8
 
@@ -58,6 +70,8 @@ public final class PillWindowController {
     public var onToggleMic: (() -> Void)?
     public var onStop: (() -> Void)?
     public var onEscape: (() -> Void)?
+    public var onExpandFromCompact: (() -> Void)?
+    public var onDismissFromCompact: (() -> Void)?
     public var onFrameChanged: ((NSRect) -> Void)?
 
     private var panel: PillPanel?
@@ -65,13 +79,14 @@ public final class PillWindowController {
     private var rowView: PillRowView?
     private var pinnedScreenID: CGDirectDisplayID?
 
+    public private(set) var presentationMode: PillPresentationMode = .hidden
     private var micState: MicCaptureState = .off
     private var taskState: PillTaskState = .idle
     private var partialSpeech: String?
     private var liveCue: PillLiveCue?
 
     public var isVisible: Bool {
-        panel?.isVisible ?? false
+        presentationMode != .hidden && (panel?.isVisible ?? false)
     }
 
     public var currentFrame: NSRect? {
@@ -102,40 +117,83 @@ public final class PillWindowController {
         NSWorkspace.shared.notificationCenter.removeObserver(self)
     }
 
+    /// Pre-warms `L10n`, `BrandMotifView`, and constructs `PillPanel` offscreen without ordering
+    /// front so even the very first hotkey press opens in `<15ms`. Only invoked when hotkey is enabled.
+    public func prewarmOffscreen() {
+        L10n.prewarm()
+        BrandMotifView.prewarm()
+        guard panel == nil else { return }
+        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+        let frame = Self.computePillFrame(for: screen)
+        buildPanel(frame: frame)
+        panel?.orderOut(nil)
+    }
+
     /// Shows the pill ONLY when `source == .directUI`. Refuses `agent_tool` unconditionally
     /// with ZERO windows created and ZERO focus changes.
     public func show(source: InvocationSource, focusField: Bool) {
+        setPresentationMode(.full, source: source, focusField: focusField)
+    }
+
+    /// Transitions the single `PillPanel` between `.hidden`, `.full` (`352×40`), and `.compactMic`
+    /// (`40×40` centered on the full pill's exact midpoint). Instant geometry swap (Reduce Motion clean).
+    public func setPresentationMode(
+        _ mode: PillPresentationMode,
+        source: InvocationSource,
+        focusField: Bool = false
+    ) {
         guard source == .directUI else { return }
 
-        let targetScreen = selectSummonScreen()
-        let frame = Self.computePillFrame(for: targetScreen)
+        if mode == .hidden {
+            presentationMode = .hidden
+            panel?.orderOut(nil)
+            pinnedScreenID = nil
+            return
+        }
+
+        let targetScreen = resolvePinnedOrSummonScreen()
+        let fullFrame = Self.computePillFrame(for: targetScreen)
         pinnedScreenID = Self.displayID(for: targetScreen)
 
-        if panel == nil {
-            buildPanel(frame: frame)
+        let targetFrame: NSRect
+        if mode == .compactMic {
+            targetFrame = Self.computeCompactMicFrame(
+                from: fullFrame,
+                backingScale: max(1.0, targetScreen.backingScaleFactor)
+            )
         } else {
-            panel?.setFrame(frame, display: true)
+            targetFrame = fullFrame
         }
-        onFrameChanged?(frame)
 
+        if panel == nil {
+            buildPanel(frame: targetFrame)
+        } else if panel?.frame != targetFrame {
+            panel?.setFrame(targetFrame, display: true)
+        }
+        presentationMode = mode
+        rowView?.setCompactMicMode(mode == .compactMic)
         rowView?.update(micState: micState, taskState: taskState, partialSpeech: partialSpeech, liveCue: liveCue)
+        onFrameChanged?(targetFrame)
 
-        if focusField {
+        if mode == .full && focusField {
             // Explicit shortcut focuses the field WITHOUT activating the main app.
             panel?.makeKeyAndOrderFront(nil)
             if let field = rowView?.inputField {
                 panel?.makeFirstResponder(field)
             }
         } else {
-            // Voice event or status update NEVER steals focus.
+            // Compact mic, voice event, or status update NEVER steals focus.
             panel?.orderFrontRegardless()
         }
     }
 
     public func hide(source: InvocationSource) {
+        setPresentationMode(.hidden, source: source, focusField: false)
+    }
+
+    public func setFinalizedUserLine(source: InvocationSource, _ line: String?) {
         guard source == .directUI else { return }
-        panel?.orderOut(nil)
-        pinnedScreenID = nil
+        rowView?.setFinalizedUserLine(line)
     }
 
     public func updateState(
@@ -181,6 +239,16 @@ public final class PillWindowController {
         }
     }
 
+    /// Pure geometry helper computing the `40×40` compact mic frame centered on `fullFrame`'s
+    /// exact horizontal midpoint (`fullFrame.midX - 20`), aligned to backing pixels.
+    public static func computeCompactMicFrame(from fullFrame: NSRect, backingScale: CGFloat = 2.0) -> NSRect {
+        let size = compactSize
+        let scale = max(1.0, backingScale)
+        let rawX = fullFrame.midX - (size / 2.0)
+        let alignedX = round(rawX * scale) / scale
+        return NSRect(x: alignedX, y: fullFrame.origin.y, width: size, height: size)
+    }
+
     /// Pure geometry helper computing exact AppKit frame per Native UX Spec §1:
     /// `V = screen.visibleFrame`, `top = min(V.maxY, screen.frame.maxY - screen.safeAreaInsets.top)`,
     /// `W = min(352, V.width - 24)`, origin `(V.midX - W/2, top - 8 - 40)` aligned to backing pixels.
@@ -214,6 +282,8 @@ public final class PillWindowController {
         row.onToggleMic = { [weak self] in self?.onToggleMic?() }
         row.onStop = { [weak self] in self?.onStop?() }
         row.onEscape = { [weak self] in self?.onEscape?() }
+        row.onExpandFromCompact = { [weak self] in self?.onExpandFromCompact?() }
+        row.onDismissFromCompact = { [weak self] in self?.onDismissFromCompact?() }
 
         surface.contentHostView.addSubview(row)
         p.contentView = surface
@@ -244,6 +314,16 @@ public final class PillWindowController {
         NSApp.mainMenu = mainMenu
     }
 
+    private func resolvePinnedOrSummonScreen() -> NSScreen {
+        if presentationMode != .hidden,
+           let pinnedID = pinnedScreenID,
+           let matched = NSScreen.screens.first(where: { Self.displayID(for: $0) == pinnedID })
+        {
+            return matched
+        }
+        return selectSummonScreen()
+    }
+
     private func selectSummonScreen() -> NSScreen {
         let mouse = NSEvent.mouseLocation
         if let underMouse = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) {
@@ -263,7 +343,10 @@ public final class PillWindowController {
             targetScreen = NSScreen.main ?? NSScreen.screens.first!
             pinnedScreenID = Self.displayID(for: targetScreen)
         }
-        let updatedFrame = Self.computePillFrame(for: targetScreen)
+        let fullFrame = Self.computePillFrame(for: targetScreen)
+        let updatedFrame = (presentationMode == .compactMic)
+            ? Self.computeCompactMicFrame(from: fullFrame, backingScale: max(1.0, targetScreen.backingScaleFactor))
+            : fullFrame
         panel.setFrame(updatedFrame, display: panel.isVisible)
         if panel.isVisible {
             onFrameChanged?(updatedFrame)

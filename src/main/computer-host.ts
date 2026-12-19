@@ -44,6 +44,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { t } from "../i18n/index";
 import {
 	COMPUTER_BUNDLE_ID,
 	COMPUTER_HARD_DENIED_APP_IDS,
@@ -84,17 +85,82 @@ import {
 	normalizeComputerAppId,
 	validateComputerShortcut,
 } from "../shared/computer-use";
+import {
+	type BackendRelay,
+	type BindSessionOptions,
+	type BoundSessionInfo,
+	type ComputerResidentReleaseResult,
+	type ComputerSessionLease,
+	ComputerSessionLeaseManager,
+	ComputerSessionRelayError,
+	DEFAULT_RESIDENT_LEASE_TTL_S,
+	isRetryableSessionError,
+	safeDirectAckError,
+} from "./computer/session-lease";
+import {
+	ComputerSessionStreamManager,
+	HUD_TEXT_MAX_CHARS,
+	compactHudText,
+	extractTextFromContent,
+	sanitizeHudDisplayText,
+} from "./computer/session-stream";
+import {
+	type ActiveDirectTask,
+	ComputerTurnDispatcher,
+	DEFAULT_HUD_STEP_LABELS,
+	type HudDisplayOptions,
+	type HudStepLabels,
+	THINKING_FALLBACK_DELAY_MS,
+	mapHudDisplayToSwift,
+} from "./computer/turn-dispatcher";
 import { quickSendConfigDir, readQuickSendValue } from "./local-config";
 import {
 	VOICE_LOCK_LIVE_STAGE_A_FALLBACK_CODE,
 	VoiceLockLiveBridge,
 	type VoiceLockLiveClosedOutcome,
 	type VoiceLockLiveStatusCue,
-	type VoiceLockLiveTranscriptAdmittedEvent,
 	type VoiceLockLiveTranscriptRefusedEvent,
 	type VoiceLockLiveWebSocketFactory,
 	mapLiveCloseToFailClosedNotice,
 } from "./voice-lock-live-bridge";
+
+export {
+	ComputerSessionRelayError,
+	DEFAULT_HUD_STEP_LABELS,
+	DEFAULT_RESIDENT_LEASE_TTL_S,
+	HUD_TEXT_MAX_CHARS,
+	THINKING_FALLBACK_DELAY_MS,
+	compactHudText,
+	extractTextFromContent,
+	mapHudDisplayToSwift,
+	safeDirectAckError,
+	sanitizeHudDisplayText,
+};
+
+/** Resolve localized HUD step fallback labels via main-process i18n, degrading cleanly to English defaults. */
+export function resolveLocalizedHudStepLabels(): HudStepLabels {
+	try {
+		const thinking = t("ui.browser.presence.thinking");
+		const working = t("ui.chat.voice.working_row");
+		const updating = t("ui.chat.hub_update.updating");
+		return {
+			thinking:
+				thinking && thinking !== "ui.browser.presence.thinking"
+					? thinking
+					: DEFAULT_HUD_STEP_LABELS.thinking,
+			working:
+				working && working !== "ui.chat.voice.working_row"
+					? working
+					: DEFAULT_HUD_STEP_LABELS.working,
+			updating:
+				updating && updating !== "ui.chat.hub_update.updating"
+					? updating
+					: DEFAULT_HUD_STEP_LABELS.updating,
+		};
+	} catch {
+		return DEFAULT_HUD_STEP_LABELS;
+	}
+}
 
 const HEADER_SESSION_KEY = "X-Local-Operator-Computer-Key";
 const HEADER_INSTANCE_ID = "X-Local-Operator-Computer-Instance";
@@ -132,6 +198,34 @@ const VOICE_LIVE_PROBE_TTL_MS = 60_000;
 const VOICE_LIVE_DARK_LATCH_MS = 5 * 60_000;
 /** `direct_cancel` reasons that mean "drop what I was saying", not "I am speaking over you". */
 const LIVE_DISCARD_CANCEL_REASONS = new Set(["esc_stop_voice", "hud_hidden"]);
+/** Explicit user-initiated Stop reasons allowed to interrupt the backend even when no task object is tracked.
+ * Includes canonical machine codes AND legacy Swift prose strings for backward compatibility with older companions. */
+const EXPLICIT_STOP_CANCEL_REASONS = new Set([
+	"stop_button",
+	"emergency_stop",
+	"escape_while_thinking",
+	"user_escape",
+	"user_stop",
+	"esc_stop_voice",
+	"Stopped by user from pill.",
+	"Emergency stop (⌘.) pressed by user.",
+	"Interrupted via Esc.",
+]);
+/** Hard stop reasons that also immediately cancel any running `ComputerUseWorker`. */
+const HARD_WORKER_STOP_REASONS = new Set([
+	"stop_button",
+	"emergency_stop",
+	"escape_while_thinking",
+	"Stopped by user from pill.",
+	"Emergency stop (⌘.) pressed by user.",
+	"Interrupted via Esc.",
+]);
+/** Passive cancel reasons that must NEVER send `POST /interrupt` to the backend. */
+const PASSIVE_NO_INTERRUPT_REASONS = new Set([
+	"barge_in",
+	"hud_hidden",
+	"mute",
+]);
 const VALID_PERMISSION_NAMES = new Set<ComputerPermissionName>([
 	"accessibility",
 	"screen_recording",
@@ -139,8 +233,6 @@ const VALID_PERMISSION_NAMES = new Set<ComputerPermissionName>([
 	"input",
 ]);
 const STALE_HEARTBEAT_S = 45;
-const ASSISTANT_REPLY_TIMEOUT_MS = 120_000;
-const ASSISTANT_POLL_INTERVAL_MS = 200;
 const UUID_RE =
 	/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PLACEHOLDER_BINDING_IDS = new Set([
@@ -930,211 +1022,6 @@ function ensureWavBuffer(raw: Buffer, sampleRate = 16_000): Buffer {
 	return Buffer.concat([header, raw]);
 }
 
-function compactHudText(raw: string): string {
-	const clean = raw.replace(/\s+/g, " ").trim();
-	return clean.length > 240 ? `${clean.slice(0, 237)}...` : clean;
-}
-
-function extractRawTextFromContent(content: unknown): string {
-	if (typeof content === "string") {
-		return content;
-	}
-	if (Array.isArray(content)) {
-		const parts: string[] = [];
-		for (const item of content) {
-			if (typeof item === "string") {
-				parts.push(item);
-			} else if (item && typeof item === "object") {
-				const block = item as Record<string, unknown>;
-				// Durable rows are dumped with Pydantic `exclude_defaults=True`,
-				// omitting the default `type: "text"` discriminant (desktop-session-contract.ts).
-				if (
-					(block.type === undefined || block.type === "text") &&
-					typeof block.text === "string"
-				) {
-					parts.push(block.text);
-				}
-			}
-		}
-		return parts.join(" ");
-	}
-	return "";
-}
-
-export function extractTextFromContent(content: unknown): string {
-	return compactHudText(extractRawTextFromContent(content));
-}
-
-function readSnapshotStreamingFlag(
-	payload: Record<string, unknown>,
-): boolean | undefined {
-	const frontend =
-		payload.frontend && typeof payload.frontend === "object"
-			? (payload.frontend as Record<string, unknown>)
-			: null;
-	const nestedSnapshot =
-		frontend?.snapshot && typeof frontend.snapshot === "object"
-			? (frontend.snapshot as Record<string, unknown>)
-			: null;
-	if (typeof nestedSnapshot?.streaming === "boolean") {
-		return nestedSnapshot.streaming;
-	}
-	if (typeof frontend?.streaming === "boolean") {
-		return frontend.streaming;
-	}
-	if (typeof payload.streaming === "boolean") {
-		return payload.streaming;
-	}
-	return undefined;
-}
-
-function readFrontendUpdateStreamingFlag(
-	payload: Record<string, unknown>,
-): boolean | undefined {
-	const changes =
-		payload.changes && typeof payload.changes === "object"
-			? (payload.changes as Record<string, unknown>)
-			: null;
-	if (typeof changes?.streaming === "boolean") {
-		return changes.streaming;
-	}
-	const frontend =
-		payload.frontend && typeof payload.frontend === "object"
-			? (payload.frontend as Record<string, unknown>)
-			: null;
-	if (typeof frontend?.streaming === "boolean") {
-		return frontend.streaming;
-	}
-	if (typeof payload.streaming === "boolean") {
-		return payload.streaming;
-	}
-	return undefined;
-}
-
-/**
- * Extract ONLY an explicit synchronous assistant answer (never `MessageAdmission.detail`,
- * never a user's own dictated transcript or prompt).
- */
-function extractSynchronousAssistantReply(
-	raw: unknown,
-	userPrompt?: string,
-): string {
-	if (!raw || typeof raw !== "object") return "";
-	const obj = raw as Record<string, unknown>;
-	const candidate =
-		(typeof obj.response === "string" && obj.response) ||
-		(typeof obj.reply === "string" && obj.reply) ||
-		(typeof obj.assistant_reply === "string" && obj.assistant_reply) ||
-		(typeof obj.answer === "string" && obj.answer) ||
-		"";
-	const clean = compactHudText(candidate);
-	if (!clean) return "";
-	if (userPrompt && clean === compactHudText(userPrompt)) {
-		return "";
-	}
-	return clean;
-}
-
-function extractHistoryEntries(body: unknown): Array<Record<string, unknown>> {
-	if (!body || typeof body !== "object") return [];
-	const root = body as Record<string, unknown>;
-	const result =
-		root.result && typeof root.result === "object"
-			? (root.result as Record<string, unknown>)
-			: root;
-	const payload =
-		result.payload && typeof result.payload === "object"
-			? (result.payload as Record<string, unknown>)
-			: result;
-	const history =
-		payload.history && typeof payload.history === "object"
-			? (payload.history as Record<string, unknown>)
-			: payload;
-	const list = Array.isArray(history.entries)
-		? history.entries
-		: Array.isArray(result.entries)
-			? result.entries
-			: Array.isArray(result.messages)
-				? result.messages
-				: [];
-	return list.filter(
-		(row): row is Record<string, unknown> =>
-			Boolean(row) && typeof row === "object",
-	);
-}
-
-function entryIdOf(entry: Record<string, unknown>): string {
-	if (typeof entry.id === "string" && entry.id) return entry.id;
-	const payload =
-		entry.payload && typeof entry.payload === "object"
-			? (entry.payload as Record<string, unknown>)
-			: null;
-	if (payload && typeof payload.id === "string" && payload.id) {
-		return payload.id;
-	}
-	return "";
-}
-
-function assistantTextOfEntry(entry: Record<string, unknown>): string {
-	const payload =
-		entry.payload && typeof entry.payload === "object"
-			? (entry.payload as Record<string, unknown>)
-			: entry;
-	if (payload.role !== "assistant") return "";
-	const fromContent = extractTextFromContent(payload.content);
-	if (fromContent) return fromContent;
-	if (typeof payload.text === "string") return compactHudText(payload.text);
-	if (typeof payload.response === "string") {
-		return compactHudText(payload.response);
-	}
-	return "";
-}
-
-function collectBaselineAssistantIds(body: unknown): Set<string> {
-	const ids = new Set<string>();
-	for (const entry of extractHistoryEntries(body)) {
-		const payload =
-			entry.payload && typeof entry.payload === "object"
-				? (entry.payload as Record<string, unknown>)
-				: entry;
-		if (payload.role !== "assistant") continue;
-		const id = entryIdOf(entry);
-		if (id) ids.add(id);
-	}
-	return ids;
-}
-
-function findNewAssistantReply(
-	body: unknown,
-	baselineIds: Set<string>,
-): string {
-	const entries = extractHistoryEntries(body);
-	for (let i = entries.length - 1; i >= 0; i -= 1) {
-		const entry = entries[i];
-		const id = entryIdOf(entry);
-		if (id && baselineIds.has(id)) continue;
-		const text = assistantTextOfEntry(entry);
-		if (text) return text;
-	}
-	return "";
-}
-
-function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
-	if (signal?.aborted) return Promise.resolve();
-	return new Promise<void>((resolvePromise) => {
-		const onAbort = () => {
-			clearTimeout(timer);
-			resolvePromise();
-		};
-		const timer = setTimeout(() => {
-			signal?.removeEventListener("abort", onAbort);
-			resolvePromise();
-		}, ms);
-		timer.unref?.();
-		signal?.addEventListener("abort", onAbort, { once: true });
-	});
-}
-
 export interface HostDiscoveryRecord {
 	host: "computer";
 	proto: number;
@@ -1563,7 +1450,7 @@ export interface ComputerHostManagerOptions {
 	env?: NodeJS.ProcessEnv;
 	/** Called when the backend HTTP daemon URL & bearer token are needed for direct HUD voice relay. */
 	getBackendRelay?: () => { url: string; token: string | null } | null;
-	/** Optional resolver for the active desktop session ID when a direct event omits a concrete session binding. */
+	/** Active desktop session ID used only for first-use cwd/model hints, never as the Computer identity. */
 	getActiveSessionId?: () => string | null;
 	/** Optional hook invoked immediately on `direct_cancel` or `voice_onset` to interrupt any active TTS/audio playback. */
 	onCancelPlayback?: (sessionId: string | null) => void;
@@ -1593,6 +1480,21 @@ export interface ComputerHostManagerOptions {
 	liveFlushDrainMs?: number;
 	/** Optional override for installed macOS `.app` discovery directories (used in tests). */
 	installedAppDirs?: string[];
+	/** Optional override for the 180 ms quiet `"Thinking…"`/`"Updating…"` fallback timer (used in tests). */
+	thinkingFallbackDelayMs?: number;
+	/** Optional override for bounded session ensure retry backoffs (used in tests). */
+	sessionRetryDelaysMs?: readonly number[];
+	/** Optional override for the 15 s companion health monitor cadence (used in tests). */
+	healthMonitorIntervalMs?: number;
+	/** Optional override for resident session lease TTL in seconds (default 90 s). */
+	residentLeaseTtlS?: number;
+	/** Optional predicate reporting whether desktop voice output is currently enabled (V8). */
+	isVoiceOutputEnabled?: () => boolean;
+	/** Optional server-verified voice speech hook (`voice.text` -> `qwenVoice.speak`, V8). */
+	onSpeakMessage?: (
+		sessionId: string,
+		messageId: string,
+	) => Promise<void> | void;
 }
 
 interface VoiceOwner {
@@ -1600,20 +1502,13 @@ interface VoiceOwner {
 	controller: AbortController;
 }
 
-interface ActiveDirectTask {
-	bindingId: string;
-	requestId: string;
-	sessionId: string | null;
-	controller: AbortController;
-	/** A live turn keeps its original wire identity even if the mic is restarted. */
-	voiceOwner?: VoiceOwner;
-	/** True once `/messages` or `/v1/desktop/voice/utterance` POST has been dispatched. */
-	submitted: boolean;
-}
-
-interface BoundSessionInfo {
-	sessionId: string;
-	baselineAssistantIds: Set<string>;
+interface CachedHostDiscovery {
+	record: HostDiscoveryRecord;
+	hostPath: string;
+	mtimeNs: bigint;
+	ctimeNs: bigint;
+	ino: bigint;
+	size: bigint;
 }
 
 export class ComputerHostManager {
@@ -1654,6 +1549,13 @@ export class ComputerHostManager {
 	private readonly createWebSocket?: VoiceLockLiveWebSocketFactory;
 	private readonly liveFlushDrainMs?: number;
 	private readonly installedAppDirs?: string[];
+	private readonly healthMonitorIntervalMs: number;
+	private readonly residentLeaseTtlS: number;
+	private readonly isVoiceOutputEnabled?: () => boolean;
+	private readonly onSpeakMessage?: (
+		sessionId: string,
+		messageId: string,
+	) => Promise<void> | void;
 	private installedAppsCache: {
 		fetchedAtMs: number;
 		apps: ComputerAppEntry[];
@@ -1669,12 +1571,16 @@ export class ComputerHostManager {
 	private ownedInstanceId: string | null = null;
 	private ownedPid: number | null = null;
 	private pendingControlTokenPath: string | null = null;
+	private started = false;
 	private stopping = false;
 	private healthTimer: ReturnType<typeof setInterval> | null = null;
+	private healthTickCount = 0;
 	private pidWatchTimer: ReturnType<typeof setInterval> | null = null;
 	private directPollTimer: ReturnType<typeof setTimeout> | null = null;
+	private directPollImmediate: ReturnType<typeof setImmediate> | null = null;
 	private directPollAbortController: AbortController | null = null;
 	private directPollRunning = false;
+	private cachedDiscovery: CachedHostDiscovery | null = null;
 	private consecutiveFastEmptyPolls = 0;
 	private legacyDirectEventsNoWaitMs = false;
 	private legacyDirectEventsInstanceId: string | null = null;
@@ -1695,17 +1601,20 @@ export class ComputerHostManager {
 		epoch: number;
 		sessionId: string;
 		ownedBackendSlot: boolean;
+		relay?: BackendRelay | null;
 	} | null = null;
 	/** Serializes `/v1/desktop/voice` enable/disable HTTP mutations so a delayed disable never clobbers a newer enable. */
 	private voiceSlotChain: Promise<void> = Promise.resolve();
 	private voiceLockLiveBridge: VoiceLockLiveBridge | null = null;
 	private voiceLockLiveCue: VoiceLockLiveStatusCue | null = null;
+	private voiceMuted = false;
+	private sessionRetryDelaysMs: readonly number[] | undefined;
 	private voiceLockLiveMode:
 		| "idle"
 		| "live"
 		| "stage_a_fallback"
-		| "failed_closed" = "idle";
-	private voiceLockLiveBaselineAssistantIds = new Set<string>();
+		| "failed_closed"
+		| "reconnecting" = "idle";
 	/** Last `voice_lock_live_supported` reading from `GET /v1/desktop/voice`. */
 	private voiceLiveSupported = false;
 	private voiceLiveProbeAtMs = 0;
@@ -1719,15 +1628,9 @@ export class ComputerHostManager {
 	private liveCueChain: Promise<unknown> = Promise.resolve();
 	private lastDirectEventSeq = 0;
 	private ackedDirectEventSeq = 0;
-	/** Tracked concurrent direct_submit / voice_utterance tasks keyed by bindingId so direct_cancel aborts immediately. */
-	private activeDirectTasks = new Map<string, ActiveDirectTask>();
-	/** Immutable binding_id -> verified real backend session_id ownership map (U3). */
-	private bindingSessions = new Map<string, string>();
-	/** Deduplicates in-flight initial bind verification per bindingId. */
-	private pendingBinds = new Map<
-		string,
-		{ promise: Promise<BoundSessionInfo | null>; signal?: AbortSignal }
-	>();
+	private readonly leaseManager: ComputerSessionLeaseManager;
+	private readonly sessionStream: ComputerSessionStreamManager;
+	private readonly turnDispatcher: ComputerTurnDispatcher;
 	private restartInFlight: Promise<ComputerRestartResponse> | null = null;
 	private shortcutState: ComputerShortcutState;
 	private pendingShortcutTestResolve: ((verified: boolean) => void) | null =
@@ -1762,6 +1665,11 @@ export class ComputerHostManager {
 		this.createWebSocket = options.createWebSocket;
 		this.liveFlushDrainMs = options.liveFlushDrainMs;
 		this.installedAppDirs = options.installedAppDirs;
+		this.healthMonitorIntervalMs = options.healthMonitorIntervalMs ?? 15_000;
+		this.residentLeaseTtlS =
+			options.residentLeaseTtlS ?? DEFAULT_RESIDENT_LEASE_TTL_S;
+		this.isVoiceOutputEnabled = options.isVoiceOutputEnabled;
+		this.onSpeakMessage = options.onSpeakMessage;
 
 		this.controlKey = randomBytes(32).toString("hex");
 		// U1 explicit opt-in invariant: fresh state defaults to enabled=false and NEVER
@@ -1789,6 +1697,312 @@ export class ComputerHostManager {
 					deliveryVerified: false,
 				};
 		this.lastStatus = this.buildOfflineStatus();
+
+		this.sessionRetryDelaysMs = options.sessionRetryDelaysMs;
+		this.sessionStream = new ComputerSessionStreamManager({
+			getFetch: () => this.fetchImpl,
+			onSessionDeleted: (lease) => {
+				void this.leaseManager
+					.revokeMatchingLease(lease.rootKey, lease.revision, lease.sessionId)
+					.catch(() => {});
+			},
+			log: this.log,
+		});
+
+		this.leaseManager = new ComputerSessionLeaseManager({
+			getBackendRelay: () => this.getBackendRelay?.() ?? null,
+			getActiveSessionId: () => this.getActiveSessionId?.() ?? null,
+			getFetch: () => this.fetchImpl,
+			isStreamConnectedForLease: (lease) =>
+				this.sessionStream.isConnectedForLease(lease),
+			onLeaseVerified: (lease) => {
+				this.sessionStream.attachLease(lease);
+			},
+			onLeaseRevoked: async (lease) => {
+				this.sessionStream.detachIfMatching(lease.key);
+				this.turnDispatcher.abortTasksForSession(lease.sessionId);
+				if (this.companionVoiceLease?.sessionId === lease.sessionId) {
+					await this.releaseOwnedVoiceSlot(
+						this.companionVoiceLease.epoch,
+						lease.relay,
+					);
+				}
+				const bridge = this.voiceLockLiveBridge;
+				if (bridge?.sessionId === lease.sessionId) {
+					const owner =
+						this.voiceOwner?.id.binding_id === bridge.bindingId
+							? this.voiceOwner
+							: null;
+					const bindingId = bridge.bindingId;
+					await this.stopVoiceLiveBridge({
+						flush: false,
+						disableCompanion: async () => {
+							// Close only the capture owned by the revoked generation. Never
+							// borrow or interrupt the mutable active work session.
+							await this.postDirectControl("/voice/toggle", {
+								enabled: false,
+								...(owner ? this.voiceScope(owner) : { binding_id: bindingId }),
+							}).catch(() => {});
+						},
+					}).catch(() => {});
+					if (owner && this.voiceOwner === owner) {
+						owner.controller.abort();
+						this.voiceOwner = null;
+					}
+					this.voiceLockLiveMode = "idle";
+					this.voiceLockLiveCue = null;
+				}
+			},
+			retryDelaysMs: options.sessionRetryDelaysMs,
+		});
+
+		this.turnDispatcher = new ComputerTurnDispatcher({
+			leaseManager: this.leaseManager,
+			streamManager: this.sessionStream,
+			getFetch: () => this.fetchImpl,
+			getBackendRelay: () => this.getBackendRelay?.() ?? null,
+			getVoiceOwner: () => this.voiceOwner,
+			displayHud: (
+				bindingId,
+				messageId,
+				text,
+				requestId,
+				state,
+				owner,
+				displayOpts,
+			) =>
+				this.displayHud(
+					bindingId,
+					messageId,
+					text,
+					requestId,
+					state,
+					owner,
+					displayOpts,
+				),
+			postVoiceCue: (bindingId, cue, extra) =>
+				this.postVoiceCue(bindingId, cue, extra),
+			ackDirectEvent: (requestId, accepted, error, partialTranscript) =>
+				this.ackDirectEvent(requestId, accepted, error, partialTranscript),
+			relayVoiceUtterance: (req, signal, pinnedRelay) =>
+				this.relayVoiceUtterance(req, signal, pinnedRelay),
+			handleVoiceLockRefusal: (bindingId, requestId, ackId, relayRes, task) =>
+				this.handleStageAVoiceLockRefusal(
+					bindingId,
+					requestId,
+					ackId,
+					relayRes,
+					task,
+				),
+			recordVoiceUtteranceMetrics: (event, receivedAtMs) => {
+				const queueToHostMs =
+					typeof event.timestamp === "number" &&
+					Number.isFinite(event.timestamp)
+						? Math.max(
+								0,
+								Math.round((receivedAtMs - event.timestamp * 1000) * 100) / 100,
+							)
+						: null;
+				const hostToDispatchMs = Math.max(0, Date.now() - receivedAtMs);
+				this.recordVoiceMetrics({
+					seq: event.seq,
+					kind: "voice_utterance",
+					queueToHostMs,
+					hostToDispatchMs,
+					voiceMetrics: sanitizeVoiceMetrics(event.voice_metrics),
+				});
+			},
+			onTaskLaunched: () => {
+				if (!this.directPollRunning) {
+					this.scheduleDirectEventPoll(0);
+				}
+			},
+			onMarkLiveCueConsumed: () => {
+				this.lastRelayedLiveCue = "listening";
+			},
+			isVoiceSpeakEligible: (_bindingId, sessionId) =>
+				!this.voiceMuted &&
+				(this.isVoiceOutputEnabled
+					? this.isVoiceOutputEnabled()
+					: this.companionVoiceLease?.sessionId === sessionId),
+			requestVoiceSpeak: ({ sessionId, messageId, relay }) =>
+				this.requestServerVoiceSpeak(sessionId, messageId, relay),
+			getHudStepLabels: () => resolveLocalizedHudStepLabels(),
+			thinkingFallbackDelayMs: options.thinkingFallbackDelayMs,
+			log: this.log,
+		});
+	}
+
+	/** Current verified dedicated session lease (exposed for diagnostics and contract tests). */
+	get sessionLease(): ComputerSessionLease | null {
+		return this.leaseManager.sessionLease;
+	}
+
+	/** Active tracked turn tasks keyed by native bindingId. */
+	get activeDirectTasks(): Map<string, ActiveDirectTask> {
+		return this.turnDispatcher.activeDirectTasks;
+	}
+
+	/** Delegate dedicated session bind to the single-authority lease manager. */
+	async bindSessionOnce(
+		bindingId: string,
+		signal?: AbortSignal,
+		create = false,
+		options?: BindSessionOptions,
+	): Promise<BoundSessionInfo | null> {
+		return await this.leaseManager.bindSessionOnce(
+			bindingId,
+			signal,
+			create,
+			options,
+		);
+	}
+
+	/** Eagerly attach the TTL-bounded resident Computer session (with 404 fallback). */
+	async ensureResidentSession(
+		signal?: AbortSignal,
+	): Promise<BoundSessionInfo | null> {
+		return await this.leaseManager.ensureResidentSession({
+			bindingId: "desktop-ui",
+			binding: "default",
+			signal,
+			leaseTtlS: this.residentLeaseTtlS,
+		});
+	}
+
+	/** Renew the active resident Computer session lease and re-attach SSE if needed. */
+	async renewResidentSession(
+		signal?: AbortSignal,
+	): Promise<BoundSessionInfo | null> {
+		return await this.leaseManager.renewResidentSession({
+			bindingId: "desktop-ui",
+			binding: "default",
+			signal,
+			leaseTtlS: this.residentLeaseTtlS,
+		});
+	}
+
+	/** Release the server-side resident lease with a bounded 1,000 ms timeout. */
+	async releaseResidentSession(): Promise<ComputerResidentReleaseResult> {
+		return await this.leaseManager.releaseResidentSession({
+			binding: "default",
+		});
+	}
+
+	/**
+	 * Invoked when the backend relay connects or restarts so the resident Computer
+	 * session re-attaches warmly off the hotkey critical path.
+	 */
+	onBackendConnected(): void {
+		if (this.stopping || (!this.started && this.ownedInstanceId === null)) {
+			return;
+		}
+		this.leaseManager.clearResidentUnsupportedCache();
+		void this.ensureResidentSession().catch((error) => {
+			this.log.warn(
+				`[computer] resident session attach after backend connect failed (${safeErrorReason(error)})`,
+			);
+		});
+	}
+
+	/**
+	 * V8 speech helper: routes `computer_hud_display(speak=true)` ONLY through the
+	 * server-side `/v1/desktop/voice/text` -> `voice/speakable.py` path using the
+	 * durable assistant `messageId` (never raw HUD prose).
+	 */
+	private async requestServerVoiceSpeak(
+		sessionId: string,
+		messageId: string,
+		relay: BackendRelay,
+	): Promise<void> {
+		if (this.voiceMuted) return;
+		if (this.onSpeakMessage) {
+			await this.onSpeakMessage(sessionId, messageId);
+			return;
+		}
+		const baseUrl = relay.url.replace(TRAILING_SLASH_RE, "");
+		try {
+			const res = await this.fetchImpl(`${baseUrl}/v1/desktop/voice/text`, {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					Authorization: `Bearer ${relay.token}`,
+				},
+				body: JSON.stringify({
+					session_id: sessionId,
+					source: {
+						kind: "message",
+						message_id: messageId,
+					},
+				}),
+				signal: AbortSignal.timeout(5_000),
+			});
+			await res.arrayBuffer().catch(() => {});
+		} catch {
+			// Best-effort speech hint; never disrupt HUD updates.
+		}
+	}
+
+	/**
+	 * Memory-cached `host.json` reader. Eliminates synchronous `readFileSync` +
+	 * `JSON.parse` on every steady-state companion RPC while remaining tamper-proof
+	 * via nanosecond `lstatSync` metadata verification (`mtimeNs`, `ctimeNs`, `ino`, `size`).
+	 */
+	private getDiscoveryRecord(
+		options: { forceReload?: boolean } = {},
+	): HostDiscoveryRecord | null {
+		const hostPath = join(
+			quickSendConfigDir(this.env),
+			"run",
+			"computer-use",
+			"host.json",
+		);
+		const nowUnixS = Date.now() / 1000;
+		let stat: ReturnType<typeof lstatSync>;
+		try {
+			stat = lstatSync(hostPath, { bigint: true });
+		} catch {
+			this.cachedDiscovery = null;
+			return null;
+		}
+		if (!stat.isFile()) {
+			this.cachedDiscovery = null;
+			return null;
+		}
+		const cached = this.cachedDiscovery;
+		if (
+			!options.forceReload &&
+			cached &&
+			cached.hostPath === hostPath &&
+			cached.mtimeNs === stat.mtimeNs &&
+			cached.ctimeNs === stat.ctimeNs &&
+			cached.ino === stat.ino &&
+			cached.size === stat.size
+		) {
+			if (nowUnixS - cached.record.heartbeat_at <= STALE_HEARTBEAT_S) {
+				return cached.record;
+			}
+			this.cachedDiscovery = null;
+			return null;
+		}
+		const record = readHostDiscoveryRecord(this.env, nowUnixS);
+		if (!record) {
+			this.cachedDiscovery = null;
+			return null;
+		}
+		this.cachedDiscovery = {
+			record,
+			hostPath,
+			mtimeNs: stat.mtimeNs,
+			ctimeNs: stat.ctimeNs,
+			ino: stat.ino,
+			size: stat.size,
+		};
+		return record;
+	}
+
+	private invalidateDiscoveryCache(): void {
+		this.cachedDiscovery = null;
 	}
 
 	private buildOfflineStatus(error?: string): ComputerCompanionStatus {
@@ -1880,6 +2094,7 @@ export class ComputerHostManager {
 		}
 
 		if (ready) {
+			this.started = true;
 			this.lastDirectEventSeq = 0;
 			this.ackedDirectEventSeq = 0;
 			this.legacyDirectEventsNoWaitMs = false;
@@ -1891,6 +2106,14 @@ export class ComputerHostManager {
 			await this.syncShortcutToCompanion();
 			this.startDirectEventPoller();
 			await this.refreshStatus();
+			await this.resetVoiceStateAfterRestart();
+			// Background, non-blocking to hotkey readiness: eagerly attach the resident session
+			// so persistent SSE opens before the first hotkey press (graceful 404 fallback).
+			void this.ensureResidentSession().catch((error) => {
+				this.log.warn(
+					`[computer] eager resident session attach failed (${safeErrorReason(error)})`,
+				);
+			});
 		} else if (launched.mode === "launchservices") {
 			this.ownedPid = null;
 			this.ownedInstanceId = null;
@@ -1999,6 +2222,7 @@ export class ComputerHostManager {
 			this.child = null;
 			this.ownedPid = null;
 			this.ownedInstanceId = null;
+			this.invalidateDiscoveryCache();
 
 			const openChild = this.spawnImpl
 				? this.spawnImpl("/usr/bin/open", openArgs, {
@@ -2137,13 +2361,17 @@ export class ComputerHostManager {
 		detail: string,
 	): void {
 		this.log.info(`[computer] companion exited (${detail})`);
+		this.started = false;
 		this.child = null;
 		this.ownedPid = null;
 		this.ownedInstanceId = null;
+		this.invalidateDiscoveryCache();
 		this.legacyDirectEventsNoWaitMs = false;
 		this.legacyDirectEventsInstanceId = null;
-		this.bindingSessions.clear();
-		this.pendingBinds.clear();
+		this.sessionStream.detach();
+		this.turnDispatcher.abortAll();
+		void this.releaseOwnedVoiceSlot();
+		this.leaseManager.reset();
 		this.stopDirectEventPoller();
 		this.stopPidWatch();
 		this.updateStatus(this.buildOfflineStatus());
@@ -2199,7 +2427,7 @@ export class ComputerHostManager {
 			if (launch.mode === "direct" && this.child === null) {
 				return false;
 			}
-			const record = readHostDiscoveryRecord(this.env);
+			const record = this.getDiscoveryRecord({ forceReload: true });
 			const matchesLaunch =
 				record !== null &&
 				(launch.mode === "direct"
@@ -2250,10 +2478,21 @@ export class ComputerHostManager {
 
 	private startHealthMonitor(): void {
 		if (this.healthTimer) return;
+		this.healthTickCount = 0;
 		this.healthTimer = setInterval(() => {
 			if (!this.checkOwnedPidLiveness()) return;
 			void this.refreshStatus();
-		}, 15_000);
+			this.healthTickCount += 1;
+			// Every 2nd tick (30 s — 3x safety margin inside 90 s TTL), renew the resident lease
+			// and re-attach persistent SSE if the daemon restarted or relay auth rotated.
+			if (this.healthTickCount % 2 === 0) {
+				void this.renewResidentSession().catch((error) => {
+					this.log.warn(
+						`[computer] resident session renewal failed (${safeErrorReason(error)})`,
+					);
+				});
+			}
+		}, this.healthMonitorIntervalMs);
 		this.healthTimer.unref?.();
 	}
 
@@ -2509,7 +2748,7 @@ export class ComputerHostManager {
 		| { ok: true; result: TResult }
 		| { ok: false; code: string; message: string; httpStatus?: number }
 	> {
-		const record = readHostDiscoveryRecord(this.env);
+		const record = this.getDiscoveryRecord();
 		if (!record) {
 			return {
 				ok: false,
@@ -2587,6 +2826,7 @@ export class ComputerHostManager {
 					message: "Companion RPC aborted.", // i18n: ignore main-process diagnostic
 				};
 			}
+			this.invalidateDiscoveryCache();
 			return {
 				ok: false,
 				code: "host_unavailable",
@@ -2643,7 +2883,7 @@ export class ComputerHostManager {
 			this.updateStatus(offline);
 			return offline;
 		}
-		const record = readHostDiscoveryRecord(this.env);
+		const record = this.getDiscoveryRecord();
 		const next: ComputerCompanionStatus = {
 			available: true,
 			running: true,
@@ -3521,11 +3761,17 @@ export class ComputerHostManager {
 	}
 
 	getVoiceLockLiveState(): {
-		mode: "idle" | "live" | "stage_a_fallback" | "failed_closed";
+		mode:
+			| "idle"
+			| "live"
+			| "stage_a_fallback"
+			| "failed_closed"
+			| "reconnecting";
 		cue: VoiceLockLiveStatusCue | null;
 		liveSessionId: string | null;
 		bindingId: string | null;
 		sessionId: string | null;
+		muted: boolean;
 	} {
 		return {
 			mode: this.voiceLockLiveMode,
@@ -3533,6 +3779,7 @@ export class ComputerHostManager {
 			liveSessionId: this.voiceLockLiveBridge?.currentLiveSessionId ?? null,
 			bindingId: this.voiceLockLiveBridge?.bindingId ?? null,
 			sessionId: this.voiceLockLiveBridge?.sessionId ?? null,
+			muted: this.voiceMuted,
 		};
 	}
 
@@ -3756,9 +4003,373 @@ export class ComputerHostManager {
 			: scope;
 	}
 
+	/**
+	 * One-click Mute: stops native capture + closes live WS (`flush: false` when idle,
+	 * bounded `<=150ms` tail when mid-speech) while PRESERVING the dedicated session lease,
+	 * persistent `/events` SSE, binding ownership, and any running Computer task/worker.
+	 */
+	async muteVoice(
+		bindingId: string,
+		options?: { flush?: boolean },
+	): Promise<{ muted: boolean; sessionId: string | null }> {
+		this.voiceMuted = true;
+		this.pendingVoiceClaim = null;
+		const owner = this.voiceOwner;
+		owner?.controller.abort();
+		if (owner && this.voiceOwner === owner) {
+			this.voiceOwner = null;
+		}
+		const midSpeech =
+			this.voiceLockLiveCue === "speech_detected" ||
+			this.voiceLockLiveCue === "verifying";
+		const shouldFlush = options?.flush ?? midSpeech;
+		const sessionId =
+			this.voiceLockLiveBridge?.sessionId ??
+			this.leaseManager.getBindingSessionId(bindingId) ??
+			this.leaseManager.sessionLease?.sessionId ??
+			null;
+		if (this.voiceLockLiveBridge) {
+			await this.stopVoiceLiveBridge({
+				flush: shouldFlush,
+				flushDrainMs: shouldFlush ? 150 : 0,
+				disableCompanion: async () => {
+					await this.postDirectControl("/voice/toggle", {
+						enabled: false,
+						binding_id: bindingId,
+						...(owner ? this.voiceScope(owner) : {}),
+					}).catch(() => {});
+				},
+			}).catch(() => {});
+		} else {
+			this.voiceLockLiveMode = "idle";
+			this.voiceLockLiveCue = null;
+			await this.postDirectControl("/voice/toggle", {
+				enabled: false,
+				binding_id: bindingId,
+				...(await this.userVoiceScope(bindingId, owner)),
+			}).catch(() => {});
+		}
+		// Disable the desktop voice slot on mute so no stray utterance can be admitted while
+		// muted; warm unmute re-enables the slot in <2ms while preserving the dedicated
+		// session lease, persistent /events SSE, binding ownership, and any running worker!
+		await this.releaseOwnedVoiceSlot();
+		return {
+			muted: true,
+			sessionId,
+		};
+	}
+
+	/**
+	 * One-click Unmute: re-arms capture on the warm dedicated lease (0 `ensure`/`verify`
+	 * HTTP calls when the persistent SSE stream is already open).
+	 */
+	async unmuteVoice(bindingId: string): Promise<ComputerVoiceToggleResponse> {
+		this.voiceMuted = false;
+		return await this.enableVoice(this.reserveVoice(bindingId));
+	}
+
+	/**
+	 * Activate the desktop voice slot (`POST /v1/desktop/voice { op: "enable", session_id }`)
+	 * using the operation-scoped pinned `relay` from `BoundSessionInfo` BEFORE opening
+	 * `WS /v1/desktop/voice/live` or Stage A capture, serialized through `voiceSlotChain`
+	 * and fenced by `voiceSlotEpoch` so fast hide -> re-enable never leaks or clobbers.
+	 *
+	 * Core contract (`desktop_voice.py:497-543`):
+	 * - `200`: slot enabled for `session_id`
+	 * - `404 unknown_session`: revoke matching lease revision and fail truthfully
+	 * - `409 voice_store_busy` / `5xx` / timeout: bounded abortable retry with `"reconnecting"`
+	 *   cue only while in flight; clears truthfully and emits `"ended"` when exhausted
+	 * - `401` / `403`: single retry if relay credentials rotated
+	 */
+	private async enableVoiceSlot(params: {
+		lease: ComputerSessionLease;
+		relay: BackendRelay;
+		bindingId: string;
+		signal: AbortSignal;
+		owner?: VoiceOwner;
+		activeSlotSessionId?: string | null;
+		onRetryStateChange?: (retrying: boolean, attempt: number) => void;
+	}): Promise<
+		| { ok: true; relay: BackendRelay; slotEpoch: number }
+		| { ok: false; code: string; status: number | null }
+	> {
+		const {
+			lease,
+			bindingId,
+			signal,
+			owner,
+			activeSlotSessionId,
+			onRetryStateChange,
+		} = params;
+		return this.enqueueVoiceSlotOp(async () => {
+			if (signal.aborted || (owner && this.voiceOwner !== owner)) {
+				return { ok: false as const, code: "aborted", status: null };
+			}
+			let activeRelay = params.relay;
+			let authRetried = false;
+			const retryDelaysMs = this.sessionRetryDelaysMs ?? [100, 250];
+			let retryAttempt = 0;
+			let emittedRetrying = false;
+
+			const epoch = ++this.voiceSlotEpoch;
+			this.notifyCompanionVoiceActive(true, lease.sessionId);
+
+			if (activeSlotSessionId === lease.sessionId) {
+				const alreadyOwned =
+					this.companionVoiceLease?.sessionId === lease.sessionId &&
+					this.companionVoiceLease.ownedBackendSlot;
+				this.companionVoiceLease = {
+					epoch,
+					sessionId: lease.sessionId,
+					ownedBackendSlot: alreadyOwned,
+					relay: activeRelay,
+				};
+				return { ok: true as const, relay: activeRelay, slotEpoch: epoch };
+			}
+
+			try {
+				while (
+					!signal.aborted &&
+					(!owner || this.voiceOwner === owner) &&
+					this.voiceSlotEpoch === epoch
+				) {
+					const baseUrl = activeRelay.url.replace(TRAILING_SLASH_RE, "");
+					let res: Response;
+					try {
+						// Do NOT wire the owner's `signal` into `POST enable` itself: aborting a
+						// loopback request mid-flight (`hideHud()` racing with `enable`) throws
+						// `AbortError` locally even after the daemon already enabled the slot,
+						// leaving an orphaned desktop voice slot. Let the short loopback timeout
+						// settle so we observe `res.ok` accurately and immediately issue `disable`
+						// below when the owner was aborted or superseded.
+						res = await this.fetchImpl(`${baseUrl}/v1/desktop/voice`, {
+							method: "POST",
+							headers: {
+								"Content-Type": "application/json",
+								Authorization: `Bearer ${activeRelay.token}`,
+							},
+							body: JSON.stringify({
+								op: "enable",
+								session_id: lease.sessionId,
+							}),
+							signal: AbortSignal.timeout(3_000),
+						});
+					} catch (error) {
+						if (
+							signal.aborted ||
+							(owner && this.voiceOwner !== owner) ||
+							this.voiceSlotEpoch !== epoch
+						) {
+							if (this.voiceSlotEpoch === epoch) {
+								this.notifyCompanionVoiceActive(false, null);
+							}
+							return { ok: false as const, code: "aborted", status: null };
+						}
+						if (retryAttempt < retryDelaysMs.length) {
+							const delayMs = retryDelaysMs[retryAttempt];
+							retryAttempt += 1;
+							emittedRetrying = true;
+							onRetryStateChange?.(true, retryAttempt);
+							const slept = await this.sleepAbortable(delayMs, signal);
+							if (!slept) {
+								if (this.voiceSlotEpoch === epoch) {
+									this.notifyCompanionVoiceActive(false, null);
+								}
+								return { ok: false as const, code: "aborted", status: null };
+							}
+							continue;
+						}
+						this.log.warn(
+							`[computer] POST /v1/desktop/voice enable failed: ${safeErrorReason(error)}`,
+						);
+						if (this.voiceSlotEpoch === epoch) {
+							this.notifyCompanionVoiceActive(false, null);
+						}
+						return {
+							ok: false as const,
+							code: "live_unavailable",
+							status: null,
+						};
+					}
+
+					if (res.ok) {
+						await res.text().catch(() => {});
+						if (
+							signal.aborted ||
+							(owner && this.voiceOwner !== owner) ||
+							this.voiceSlotEpoch !== epoch
+						) {
+							if (this.companionVoiceLease?.sessionId !== lease.sessionId) {
+								await this.fetchImpl(`${baseUrl}/v1/desktop/voice`, {
+									method: "POST",
+									headers: {
+										Authorization: `Bearer ${activeRelay.token}`,
+										"Content-Type": "application/json",
+									},
+									body: JSON.stringify({
+										op: "disable",
+										session_id: lease.sessionId,
+									}),
+									signal: AbortSignal.timeout(2_000),
+								})
+									.then((r) => r.text().catch(() => {}))
+									.catch(() => {});
+							}
+							if (this.voiceSlotEpoch === epoch) {
+								this.notifyCompanionVoiceActive(false, null);
+							}
+							return { ok: false as const, code: "aborted", status: null };
+						}
+						this.companionVoiceLease = {
+							epoch,
+							sessionId: lease.sessionId,
+							ownedBackendSlot: true,
+							relay: activeRelay,
+						};
+						return { ok: true as const, relay: activeRelay, slotEpoch: epoch };
+					}
+
+					const body = (await res.json().catch(() => null)) as {
+						detail?: string | { code?: string; message?: string };
+						code?: string;
+					} | null;
+					const detailObj =
+						body?.detail && typeof body.detail === "object"
+							? body.detail
+							: null;
+					const errCode =
+						(typeof detailObj?.code === "string" && detailObj.code) ||
+						(typeof body?.code === "string" && body.code) ||
+						(typeof body?.detail === "string" && body.detail) ||
+						`http_${res.status}`;
+
+					if (res.status === 404) {
+						this.log.warn(
+							`[computer] POST /v1/desktop/voice enable returned 404 (${errCode}) — revoking stale lease ${lease.sessionId}`,
+						);
+						await this.leaseManager
+							.revokeMatchingLease(
+								lease.rootKey,
+								lease.revision,
+								lease.sessionId,
+							)
+							.catch(() => {});
+						if (this.voiceSlotEpoch === epoch) {
+							this.notifyCompanionVoiceActive(false, null);
+						}
+						return {
+							ok: false as const,
+							code: "unknown_session",
+							status: 404,
+						};
+					}
+
+					if ((res.status === 401 || res.status === 403) && !authRetried) {
+						const latest = this.getBackendRelay?.();
+						if (
+							latest?.url &&
+							latest.token &&
+							(latest.url !== activeRelay.url ||
+								latest.token !== activeRelay.token)
+						) {
+							authRetried = true;
+							activeRelay = { url: latest.url, token: latest.token };
+							continue;
+						}
+						if (this.voiceSlotEpoch === epoch) {
+							this.notifyCompanionVoiceActive(false, null);
+						}
+						return {
+							ok: false as const,
+							code: "auth_error",
+							status: res.status,
+						};
+					}
+
+					const retryable =
+						(res.status === 409 && errCode === "voice_store_busy") ||
+						res.status >= 500;
+					if (retryable && retryAttempt < retryDelaysMs.length) {
+						const delayMs = retryDelaysMs[retryAttempt];
+						retryAttempt += 1;
+						emittedRetrying = true;
+						onRetryStateChange?.(true, retryAttempt);
+						const slept = await this.sleepAbortable(delayMs, signal);
+						if (!slept) {
+							if (this.voiceSlotEpoch === epoch) {
+								this.notifyCompanionVoiceActive(false, null);
+							}
+							return { ok: false as const, code: "aborted", status: null };
+						}
+						continue;
+					}
+
+					this.log.warn(
+						`[computer] POST /v1/desktop/voice enable refused status=${res.status} code=${errCode} binding=${bindingId}`,
+					);
+					if (this.voiceSlotEpoch === epoch) {
+						this.notifyCompanionVoiceActive(false, null);
+					}
+					return { ok: false as const, code: errCode, status: res.status };
+				}
+				if (this.voiceSlotEpoch === epoch) {
+					this.notifyCompanionVoiceActive(false, null);
+				}
+				return { ok: false as const, code: "aborted", status: null };
+			} finally {
+				if (emittedRetrying) {
+					onRetryStateChange?.(false, retryAttempt);
+				}
+			}
+		});
+	}
+
+	private sleepAbortable(ms: number, signal: AbortSignal): Promise<boolean> {
+		if (signal.aborted) return Promise.resolve(false);
+		if (ms <= 0) return Promise.resolve(true);
+		return new Promise<boolean>((resolve) => {
+			const onAbort = () => {
+				clearTimeout(timer);
+				resolve(false);
+			};
+			const timer = setTimeout(() => {
+				signal.removeEventListener("abort", onAbort);
+				resolve(true);
+			}, ms);
+			timer.unref?.();
+			signal.addEventListener("abort", onAbort, { once: true });
+		});
+	}
+
+	private assertCaptureOwnership(): void {
+		const record = this.getDiscoveryRecord();
+		if (!record) {
+			throw new Error(
+				"host_unavailable: Local Operator Computer companion is not running.",
+			);
+		}
+		if (!this.ownedInstanceId || record.instance_id !== this.ownedInstanceId) {
+			throw new Error(
+				"host_unowned: Companion instance is not owned by this desktop process.",
+			);
+		}
+	}
+
 	private async enableVoice(
 		owner: VoiceOwner,
 	): Promise<ComputerVoiceToggleResponse> {
+		// SEC-3 / D3: verify ownership before any backend ensure or new capture, AND
+		// always tear down any existing local live bridge (without sending `controlKey`
+		// to an unowned host) if ownership fails!
+		try {
+			this.assertCaptureOwnership();
+		} catch (error) {
+			await this.stopVoiceLiveBridge({ flush: false }).catch(() => {});
+			this.voiceLockLiveMode = "idle";
+			this.voiceLockLiveCue = null;
+			throw error;
+		}
+		this.voiceMuted = false;
 		const { binding_id: bindingId, request_id: routed } = owner.id;
 		const { signal } = owner.controller;
 		const off = { enabled: false, sessionId: null };
@@ -3774,121 +4385,202 @@ export class ComputerHostManager {
 			if (refreshed) capabilities = refreshed.capabilities;
 		}
 		const relay = this.getBackendRelay?.();
+		let backend: { url: string; token: string } | null = null;
+		let liveSupported = false;
+		let probeEpoch = this.voiceSlotEpoch;
+		let probedActiveSlotSessionId: string | null | undefined;
 		if (relay?.url && relay.token && capabilities.includes("voice_stream")) {
 			// Wait for any in-flight `/v1/desktop/voice` disable from a prior hide/stop
 			// before probing so fast hide -> re-enable never observes a stale slot.
 			await this.voiceSlotChain;
 			if (signal.aborted) return off;
-			const backend = { url: relay.url, token: relay.token };
-			const probeEpoch = this.voiceSlotEpoch;
+			backend = { url: relay.url, token: relay.token };
+			probeEpoch = this.voiceSlotEpoch;
+			// This capability read is side-effect free: it never ensures a session,
+			// opens capture, or borrows the active slot's session ID.
 			const info = await this.fetchVoiceLiveSupport(backend);
 			if (signal.aborted) return off;
 			this.voiceLiveProbeAtMs = Date.now();
 			if (info.liveSupported !== null)
 				this.applyVoiceLiveSupported(info.liveSupported);
-			if (info.liveSupported) {
-				const bound = await this.bindSessionOnce(bindingId, signal).catch(
-					() => null,
-				);
-				if (signal.aborted) return off;
-				const sessionId = bound?.sessionId ?? info.activeSlotSessionId;
-				if (sessionId && !isPlaceholderBindingId(sessionId)) {
-					const baseline =
-						bound?.baselineAssistantIds ??
-						(await this.readBaselineAssistantIds(sessionId, signal).catch(
-							() => new Set<string>(),
-						));
-					if (signal.aborted) return off;
-					const current = this.getBackendRelay?.();
-					if (current?.url !== backend.url || current.token !== backend.token)
-						return off;
-					if (!this.bindingSessions.has(bindingId))
-						this.bindingSessions.set(bindingId, sessionId);
-					if (this.bindingSessions.get(bindingId) !== sessionId) return off;
-					// Ensure the backend desktop voice slot is active for `sessionId` BEFORE opening
-					// `WS /v1/desktop/voice/live`, otherwise the daemon immediately closes with
-					// `4409 / voice_not_enabled` when the user clicked the Pill mic without first
-					// toggling voice in the main window.
-					const slotEpoch = await this.ensureVoiceSlotEnabled(
-						backend,
-						sessionId,
-						probeEpoch === this.voiceSlotEpoch
-							? info.activeSlotSessionId
-							: undefined,
-						signal,
-						owner,
-					);
-					if (signal.aborted) {
-						if (slotEpoch !== null) {
-							await this.releaseOwnedVoiceSlot(slotEpoch);
-						}
-						return off;
-					}
-					if (slotEpoch === null) {
-						this.log.warn(
-							`[computer] failed to enable desktop voice slot for ${sessionId}`,
-						);
-						if (routed) {
-							await this.postVoiceCue(bindingId, "ended", {
-								code: "live_unavailable",
-							});
-						}
-						return off;
-					}
-					this.voiceLockLiveBaselineAssistantIds = new Set(baseline);
-					try {
-						const started = await this.startVoiceLiveSession({
-							bindingId,
-							sessionId,
-							relay: backend,
-							owner,
-							slotEpoch,
-						});
-						if (!started.enabled) {
-							await this.releaseOwnedVoiceSlot(slotEpoch);
-						}
-						return started;
-					} catch (error) {
-						await this.releaseOwnedVoiceSlot(slotEpoch);
-						throw error;
-					}
-				}
-			}
+			liveSupported = info.liveSupported === true;
+			probedActiveSlotSessionId = info.activeSlotSessionId;
 		}
 		// A routed press was for live mode. Only the WS's explicit 4501 + stage_a
 		// outcome may switch it to local capture, never a failed or negative probe.
-		return routed ? off : this.enableStageAVoiceToggle(owner);
+		if (routed && !liveSupported) return off;
+
+		let emittedReconnecting = false;
+		const onRetryStateChange = (retrying: boolean) => {
+			if (signal.aborted || this.voiceOwner !== owner) return;
+			if (retrying) {
+				emittedReconnecting = true;
+				this.voiceLockLiveMode = "reconnecting";
+				this.voiceLockLiveCue = "reconnecting";
+				this.relayLiveCue(bindingId, "reconnecting");
+			} else if (this.voiceLockLiveMode === "reconnecting") {
+				this.voiceLockLiveMode = "idle";
+				this.voiceLockLiveCue = null;
+			}
+		};
+
+		let stageASlotEpoch: number | undefined;
+		try {
+			if (liveSupported && backend) {
+				// startVoiceLiveSession performs create=true (or warm-lease reuse) before WS.
+				return await this.startVoiceLiveSession({
+					bindingId,
+					owner,
+					probeEpoch,
+					activeSlotSessionId: probedActiveSlotSessionId,
+					onRetryStateChange,
+				});
+			}
+			if (relay?.url && relay.token) {
+				// Stage A capture is also explicit mic enable: ensure first, activate
+				// desktop voice slot so /v1/desktop/voice/utterance never 409s with
+				// voice_not_enabled, then toggle native capture.
+				const bound = await this.leaseManager.bindSessionOnce(
+					bindingId,
+					signal,
+					true,
+					{ onRetryStateChange },
+				);
+				if (!bound || signal.aborted) return off;
+				if (
+					!this.leaseManager.isLeaseStillCurrent(
+						bound.lease,
+						bindingId,
+						bound.requestSeq,
+					)
+				) {
+					return off;
+				}
+				const slotRes = await this.enableVoiceSlot({
+					lease: bound.lease,
+					relay: bound.relay,
+					bindingId,
+					signal,
+					owner,
+					activeSlotSessionId:
+						probeEpoch === this.voiceSlotEpoch
+							? probedActiveSlotSessionId
+							: undefined,
+					onRetryStateChange,
+				});
+				if (!slotRes.ok) {
+					if (!signal.aborted) {
+						this.voiceLockLiveMode = "idle";
+						this.voiceLockLiveCue = null;
+						this.lastRelayedLiveCue = null;
+						void this.postVoiceCue(bindingId, "ended", {
+							code: "live_unavailable",
+						});
+					}
+					return off;
+				}
+				stageASlotEpoch = slotRes.slotEpoch;
+				if (
+					signal.aborted ||
+					!this.leaseManager.isLeaseStillCurrent(
+						bound.lease,
+						bindingId,
+						bound.requestSeq,
+					)
+				) {
+					await this.releaseOwnedVoiceSlot(stageASlotEpoch);
+					return off;
+				}
+			}
+		} catch (error) {
+			if (stageASlotEpoch !== undefined) {
+				await this.releaseOwnedVoiceSlot(stageASlotEpoch);
+			}
+			if (signal.aborted) {
+				this.voiceLockLiveMode = "idle";
+				this.voiceLockLiveCue = null;
+				return off;
+			}
+			if (!(error instanceof ComputerSessionRelayError)) throw error;
+			if (isRetryableSessionError(error)) {
+				// CODE-1 / D1: bounded retries inside SessionLeaseManager have exhausted —
+				// clear `"reconnecting"` truthfully and never leave HUD stuck reconnecting!
+				this.voiceLockLiveMode = "idle";
+				this.voiceLockLiveCue = null;
+				if (emittedReconnecting) {
+					this.lastRelayedLiveCue = null;
+					void this.postVoiceCue(bindingId, "ended", {
+						code: "live_unavailable",
+					});
+				}
+				return {
+					enabled: false,
+					sessionId: this.leaseManager.sessionLease?.sessionId ?? null,
+				};
+			}
+			throw error;
+		}
+		if (routed) {
+			if (stageASlotEpoch !== undefined) {
+				await this.releaseOwnedVoiceSlot(stageASlotEpoch);
+			}
+			return off;
+		}
+		return this.enableStageAVoiceToggle(owner, false, stageASlotEpoch);
 	}
 
 	private async enableStageAVoiceToggle(
 		owner: VoiceOwner,
 		includeStreamModeFalse = false,
+		slotEpoch?: number,
 	): Promise<ComputerVoiceToggleResponse> {
-		const res = await this.postDirectControl<{
-			enabled?: boolean;
-			session_id?: string | null;
-			sessionId?: string | null;
-			binding_id?: string | null;
-		}>("/voice/toggle", {
-			enabled: true,
-			binding_id: owner.id.binding_id,
-			...this.voiceScope(owner),
-			...(includeStreamModeFalse ? { stream_mode: false } : {}),
-		});
-		if (!res.ok) {
-			throw new Error(`${res.code}: ${res.message}`);
+		try {
+			const res = await this.postDirectControl<{
+				enabled?: boolean;
+				session_id?: string | null;
+				sessionId?: string | null;
+				binding_id?: string | null;
+			}>("/voice/toggle", {
+				enabled: true,
+				binding_id: owner.id.binding_id,
+				...this.voiceScope(owner),
+				...(includeStreamModeFalse ? { stream_mode: false } : {}),
+			});
+			if (!res.ok) {
+				throw new Error(`${res.code}: ${res.message}`);
+			}
+			if (owner.controller.signal.aborted || this.voiceOwner !== owner) {
+				if (slotEpoch !== undefined) {
+					await this.releaseOwnedVoiceSlot(slotEpoch);
+				}
+				return { enabled: false, sessionId: null };
+			}
+			await this.refreshStatus();
+			const enabled = Boolean(res.result.enabled);
+			if (
+				!enabled ||
+				owner.controller.signal.aborted ||
+				this.voiceOwner !== owner
+			) {
+				if (slotEpoch !== undefined) {
+					await this.releaseOwnedVoiceSlot(slotEpoch);
+				}
+				return { enabled: false, sessionId: null };
+			}
+			return {
+				enabled,
+				sessionId:
+					res.result.session_id ??
+					res.result.sessionId ??
+					res.result.binding_id ??
+					null,
+			};
+		} catch (error) {
+			if (slotEpoch !== undefined) {
+				await this.releaseOwnedVoiceSlot(slotEpoch);
+			}
+			throw error;
 		}
-		if (owner.controller.signal.aborted)
-			return { enabled: false, sessionId: null };
-		await this.refreshStatus();
-		return {
-			enabled: Boolean(res.result.enabled),
-			sessionId:
-				res.result.session_id ??
-				res.result.sessionId ??
-				res.result.binding_id ??
-				null,
-		};
 	}
 
 	/**
@@ -4020,6 +4712,7 @@ export class ComputerHostManager {
 		extra: {
 			code?: string;
 			text?: string;
+			userText?: string;
 			requestId?: string;
 			task?: ActiveDirectTask;
 		} = {},
@@ -4032,11 +4725,12 @@ export class ComputerHostManager {
 			if (!owner || (owner !== this.voiceOwner && cue !== "settled"))
 				return "stale";
 			if (extra.task) {
-				const current = this.activeDirectTasks.get(bindingId);
+				const current = this.turnDispatcher.activeDirectTasks.get(bindingId);
 				if (
-					this.bindingSessions.get(bindingId) !== extra.task.sessionId ||
+					this.leaseManager.getBindingSessionId(bindingId) !==
+						extra.task.sessionId ||
 					(cue === "working"
-						? !this.isDirectTaskActive(bindingId, extra.task)
+						? !this.turnDispatcher.isDirectTaskActive(bindingId, extra.task)
 						: current && current !== extra.task)
 				)
 					return "stale";
@@ -4049,6 +4743,7 @@ export class ComputerHostManager {
 					cue,
 					...(extra.code ? { code: extra.code } : {}),
 					...(extra.text ? { text: extra.text } : {}),
+					...(extra.userText ? { user_text: extra.userText } : {}),
 					...(extra.requestId ? { request_id: extra.requestId } : {}),
 				},
 			).catch(() => null);
@@ -4080,11 +4775,12 @@ export class ComputerHostManager {
 	 * modes interrupt through one path.
 	 */
 	private cutPlaybackForSpeechOnset(bindingId: string, source: string): void {
-		const activeTask = this.activeDirectTasks.get(bindingId);
+		const activeTask = this.turnDispatcher.activeDirectTasks.get(bindingId);
+		// Never borrow the mutable work session for playback cancellation. An
+		// unbound Pill can only cancel its own task, not an unrelated active turn.
 		const sessionId =
-			this.bindingSessions.get(bindingId) ??
+			this.leaseManager.getBindingSessionId(bindingId) ??
 			activeTask?.sessionId ??
-			this.getActiveSessionId?.()?.trim() ??
 			null;
 		try {
 			this.onCancelPlayback?.(sessionId);
@@ -4302,7 +4998,10 @@ export class ComputerHostManager {
 	 * `expectedEpoch` fences stale teardowns so an older session can never release
 	 * or clear `companionMicActive` for a newer active session.
 	 */
-	private async releaseOwnedVoiceSlot(expectedEpoch?: number): Promise<void> {
+	private async releaseOwnedVoiceSlot(
+		expectedEpoch?: number,
+		relayOverride?: BackendRelay | null,
+	): Promise<void> {
 		const lease = this.companionVoiceLease;
 		if (expectedEpoch !== undefined) {
 			if (!lease || lease.epoch !== expectedEpoch) {
@@ -4313,6 +5012,9 @@ export class ComputerHostManager {
 			if (expectedEpoch === undefined) {
 				this.voiceSlotEpoch += 1;
 				this.notifyCompanionVoiceActive(false, null);
+				// Drain any in-flight `/v1/desktop/voice { op: "disable" }` already queued
+				// by a concurrent bridge `onClosed` callback before returning to callers.
+				await this.voiceSlotChain;
 			}
 			return;
 		}
@@ -4326,11 +5028,18 @@ export class ComputerHostManager {
 			return;
 		}
 		const sessionIdToDisable = lease.sessionId;
+		const storedRelay = lease.relay ?? null;
 		await this.enqueueVoiceSlotOp(async () => {
 			if (this.companionVoiceLease?.sessionId === sessionIdToDisable) {
 				return;
 			}
-			const relay = this.getBackendRelay?.();
+			const liveRelay = this.getBackendRelay?.();
+			const relay =
+				relayOverride ??
+				storedRelay ??
+				(liveRelay?.url && liveRelay.token
+					? { url: liveRelay.url, token: liveRelay.token }
+					: null);
 			if (relay?.url && relay.token) {
 				const endpoint = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/voice`;
 				await this.fetchImpl(endpoint, {
@@ -4344,7 +5053,9 @@ export class ComputerHostManager {
 						session_id: sessionIdToDisable,
 					}),
 					signal: AbortSignal.timeout(2_000),
-				}).catch(() => {});
+				})
+					.then((res) => res.text().catch(() => {}))
+					.catch(() => {});
 			}
 		});
 	}
@@ -4389,7 +5100,7 @@ export class ComputerHostManager {
 		signal: AbortSignal,
 	): Promise<Response> {
 		owner.controller.signal.throwIfAborted();
-		const record = readHostDiscoveryRecord(this.env);
+		const record = this.getDiscoveryRecord();
 		if (!record) {
 			throw new Error(
 				"host_unavailable: Local Operator Computer companion is not running.",
@@ -4438,11 +5149,72 @@ export class ComputerHostManager {
 	private async startVoiceLiveSession(params: {
 		owner: VoiceOwner;
 		bindingId: string;
-		sessionId: string;
-		relay: { url: string; token: string };
-		slotEpoch: number;
+		probeEpoch?: number;
+		activeSlotSessionId?: string | null;
+		onRetryStateChange?: (retrying: boolean, attempt: number) => void;
 	}): Promise<ComputerVoiceToggleResponse> {
-		const { bindingId, sessionId, relay, owner, slotEpoch } = params;
+		const {
+			bindingId,
+			owner,
+			probeEpoch,
+			activeSlotSessionId,
+			onRetryStateChange,
+		} = params;
+		const { signal } = owner.controller;
+		const off = { enabled: false, sessionId: null };
+		// Uses warm-lease fast path when persistent SSE is already open for this lease;
+		// otherwise runs ensure + verify and returns the operation-scoped pinned relay (SEC-1).
+		const bound = await this.leaseManager.bindSessionOnce(
+			bindingId,
+			signal,
+			true,
+			{ onRetryStateChange },
+		);
+		if (!bound || signal.aborted) return off;
+		const { sessionId, lease, requestSeq } = bound;
+		let relay = bound.relay;
+		// SEC-2: re-verify lease is still current before activating voice slot & WS!
+		if (!this.leaseManager.isLeaseStillCurrent(lease, bindingId, requestSeq)) {
+			return off;
+		}
+		// Activate desktop voice slot BEFORE WS /v1/desktop/voice/live so Core never
+		// rejects with 4409 `voice_not_enabled`! Uses the operation-scoped pinned relay
+		// and serializes through `voiceSlotChain` while suppressing competing BYOK mic.
+		const slotRes = await this.enableVoiceSlot({
+			lease,
+			relay,
+			bindingId,
+			signal,
+			owner,
+			activeSlotSessionId:
+				probeEpoch !== undefined && probeEpoch === this.voiceSlotEpoch
+					? activeSlotSessionId
+					: undefined,
+			onRetryStateChange,
+		});
+		if (!slotRes.ok) {
+			if (!signal.aborted) {
+				this.voiceLockLiveMode = "idle";
+				this.voiceLockLiveCue = null;
+				this.lastRelayedLiveCue = null;
+				void this.postVoiceCue(bindingId, "ended", {
+					code: "live_unavailable",
+				});
+			}
+			return off;
+		}
+		const slotEpoch = slotRes.slotEpoch;
+		relay = slotRes.relay;
+		// SEC-2: re-verify lease is still current immediately before WS construction!
+		if (
+			signal.aborted ||
+			!this.leaseManager.isLeaseStillCurrent(lease, bindingId, requestSeq)
+		) {
+			await this.releaseOwnedVoiceSlot(slotEpoch);
+			return off;
+		}
+		const effectiveBound: BoundSessionInfo =
+			relay === bound.relay ? bound : { ...bound, relay };
 		let startupSettledOutcome: VoiceLockLiveClosedOutcome | null = null;
 		let startupActive = true;
 
@@ -4451,8 +5223,8 @@ export class ComputerHostManager {
 			sessionId,
 			daemonBaseUrl: relay.url,
 			daemonToken: relay.token,
-			openCompanionStream: (signal) =>
-				this.openCompanionVoiceStream(owner, signal),
+			openCompanionStream: (streamSignal) =>
+				this.openCompanionVoiceStream(owner, streamSignal),
 			createWebSocket: this.createWebSocket,
 			flushDrainMs: this.liveFlushDrainMs,
 			log: this.log,
@@ -4470,29 +5242,16 @@ export class ComputerHostManager {
 				if (this.voiceLockLiveBridge !== bridge || this.voiceOwner !== owner)
 					return;
 				this.voiceLockLiveCue = ev.state;
-				// In live mode the companion's squelch (0.0025 RMS) only decides what to upload,
-				// and anyone in the room crosses it. So nothing local may interrupt the agent or
-				// light the Pill's speech state: both are driven from here, by the hub, which
-				// sends `speech_detected` only after its voiceprint pre-gate matched the enrolled
-				// user.
-				//
-				// Deliberate trade-off: that match needs about 0.8 s of voiced audio, so the
-				// interruption lands roughly 0.8 to 1.0 s after the user starts speaking, where
-				// Stage A's local onset takes about 20 ms. A bystander never being able to cut
-				// the agent off is worth that delay.
 				if (ev.state === "speech_detected") {
 					// Same interrupt path as Stage A's `voice_onset`, minus the STT pre-warm (the
-					// live socket is already open). The cue then runs the companion's own onset
-					// handling: Pill speech state, and `barge_in` if the agent is talking.
+					// live socket is already open). Also fence stale HUD deltas without calling /interrupt!
 					this.cutPlaybackForSpeechOnset(bindingId, "speech_detected");
+					this.turnDispatcher.markBargeInPending(bindingId);
+					this.sessionStream.fenceForBargeIn();
 					this.relayLiveCue(bindingId, "speech_detected");
 				} else if (ev.state === "listening" || ev.state === "verifying") {
 					this.relayLiveCue(bindingId, ev.state);
 				} else {
-					// `filtered_bystander` / `insufficient_audio`: counted, never shown. No toast,
-					// no card, and for a bystander-only sequence no request to the HUD at all,
-					// because the Pill never left listening. Only if the user's own speech had
-					// moved it (speech or verifying) does it need bringing back.
 					if (ev.state === "filtered_bystander") {
 						this.voiceLockStats.filteredCount += 1;
 					} else {
@@ -4501,13 +5260,20 @@ export class ComputerHostManager {
 					this.log.info(
 						`[computer] voice_lock_live ${ev.state} ${JSON.stringify(this.voiceLockStats)}`,
 					);
+					// D7: Unadmitted interrupting speech — release temporary barge-in hold so
+					// the still-running backend task resumes HUD updates cleanly!
 					this.relayLiveCue(bindingId, "listening");
+					this.turnDispatcher.releaseBargeInPending(bindingId);
 				}
 			},
 			onTranscriptAdmitted: (ev) => {
 				if (this.voiceLockLiveBridge !== bridge || this.voiceOwner !== owner)
 					return;
-				this.handleLiveTranscriptAdmitted(bindingId, sessionId, relay, ev);
+				this.turnDispatcher.dispatchLiveTranscriptAdmitted(
+					bindingId,
+					effectiveBound,
+					ev,
+				);
 			},
 			onTranscriptRefused: (ev) => {
 				if (this.voiceLockLiveBridge !== bridge || this.voiceOwner !== owner)
@@ -4533,8 +5299,13 @@ export class ComputerHostManager {
 			},
 		});
 
-		if (owner.controller.signal.aborted)
-			return { enabled: false, sessionId: null };
+		if (
+			owner.controller.signal.aborted ||
+			!this.leaseManager.isLeaseStillCurrent(lease, bindingId, requestSeq)
+		) {
+			await this.releaseOwnedVoiceSlot(slotEpoch);
+			return off;
+		}
 		this.voiceLockLiveBridge = bridge;
 		// `/voice/stream` itself puts the Pill into listening, so that is the cue the HUD
 		// starts from; the first `session.ready` then costs no request.
@@ -4545,6 +5316,7 @@ export class ComputerHostManager {
 			owner.controller.signal.aborted ||
 			this.voiceLockLiveBridge !== bridge
 		) {
+			await this.releaseOwnedVoiceSlot(slotEpoch);
 			return { enabled: false, sessionId: null };
 		}
 
@@ -4557,6 +5329,7 @@ export class ComputerHostManager {
 				if (this.voiceLockLiveBridge === null) {
 					this.voiceLockLiveMode = "idle";
 				}
+				await this.releaseOwnedVoiceSlot(slotEpoch);
 				throw new Error(
 					`${startRes.companionError.code}: ${startRes.companionError.message}`,
 				);
@@ -4566,10 +5339,6 @@ export class ComputerHostManager {
 				if (this.voiceLockLiveBridge === null) {
 					this.voiceLockLiveMode = "idle";
 				}
-				// A user stop during startup (`initiator: "local"`) already closed the
-				// microphone on its own path. A daemon `1000` landing while `/voice/stream`
-				// was opening did not: the companion may have started capturing for a session
-				// that no longer exists.
 				if (outcome.initiator === "remote") {
 					await this.closeCompanionMicAfterRemoteEnd(owner, slotEpoch);
 				} else {
@@ -4582,11 +5351,14 @@ export class ComputerHostManager {
 				outcome.closeCode === VOICE_LOCK_LIVE_STAGE_A_FALLBACK_CODE
 			) {
 				this.voiceLockLiveMode = "stage_a_fallback";
-				this.latchVoiceLiveDark();
 				this.log.info(
 					`[computer] voice_lock_live closed 4501 on startup (${outcome.reason ?? "live_transcription_disabled"}) — falling back to Stage A /v1/desktop/voice/utterance`,
 				);
-				return await this.enableStageAVoiceToggle(owner, true);
+				try {
+					return await this.enableStageAVoiceToggle(owner, true, slotEpoch);
+				} finally {
+					this.latchVoiceLiveDark();
+				}
 			}
 			await this.applyLiveBridgeFailClosed(owner, outcome, slotEpoch);
 			return { enabled: false, sessionId: null };
@@ -4604,8 +5376,11 @@ export class ComputerHostManager {
 				closedAfterStart.closeCode === VOICE_LOCK_LIVE_STAGE_A_FALLBACK_CODE
 			) {
 				this.voiceLockLiveMode = "stage_a_fallback";
-				this.latchVoiceLiveDark();
-				return await this.enableStageAVoiceToggle(owner, true);
+				try {
+					return await this.enableStageAVoiceToggle(owner, true, slotEpoch);
+				} finally {
+					this.latchVoiceLiveDark();
+				}
 			}
 			if (!closedAfterStart.normal) {
 				await this.applyLiveBridgeFailClosed(
@@ -4628,106 +5403,14 @@ export class ComputerHostManager {
 		// The hub accepted a live session, so any earlier `4501` no longer describes it.
 		this.voiceLiveDarkUntilMs = 0;
 		await this.refreshStatus().catch(() => {});
-		if (owner.controller.signal.aborted)
+		if (owner.controller.signal.aborted) {
+			await this.releaseOwnedVoiceSlot(slotEpoch);
 			return { enabled: false, sessionId: null };
+		}
 		return {
 			enabled: true,
 			sessionId,
 		};
-	}
-
-	private handleLiveTranscriptAdmitted(
-		bindingId: string,
-		sessionId: string,
-		relay: { url: string; token: string },
-		event: VoiceLockLiveTranscriptAdmittedEvent,
-	): void {
-		const owner = this.voiceOwner;
-		if (!owner) return;
-		const requestId = randomUUID();
-		const baselineSnapshot = new Set(this.voiceLockLiveBaselineAssistantIds);
-		// The hub's verdict is in, so the Pill leaves "checking your voice" whether or not a
-		// separate `listening` status follows.
-		this.relayLiveCue(bindingId, "listening");
-		this.launchDirectTask(bindingId, requestId, async (task) => {
-			task.voiceOwner = owner;
-			task.sessionId = sessionId;
-			task.submitted = true;
-			// Show the working state at once, exactly as a typed submit does. Without it the
-			// Pill sat on "Listening…" with no Stop button for the whole agent turn (up to two
-			// minutes), which looks the same as being ignored and invites repeating the
-			// request. The cue carries no text: the user's words are never shown.
-			// The answer clears working. Even a synchronous reply must not overtake it.
-			const working = await this.postVoiceCue(bindingId, "working", {
-				requestId,
-				task,
-			});
-			let answered = false;
-			try {
-				if (
-					working === "stale" ||
-					this.bindingSessions.get(bindingId) !== sessionId ||
-					!this.isDirectTaskActive(bindingId, task)
-				)
-					return;
-				// U2: Display ONLY the actual assistant answer on `/hud/display` — NEVER the user's own transcript!
-				const syncReply = extractSynchronousAssistantReply(
-					event.admission,
-					event.text,
-				);
-				const assistantReply =
-					syncReply ||
-					(await this.observeAssistantReply(
-						relay,
-						sessionId,
-						baselineSnapshot,
-						task.controller.signal,
-						event.text,
-					));
-				if (
-					assistantReply &&
-					this.isDirectTaskActive(bindingId, task) &&
-					this.bindingSessions.get(bindingId) === sessionId
-				) {
-					// The answer card ends the working state by itself (`/hud/display`).
-					answered = await this.displayHud(
-						bindingId,
-						randomUUID(),
-						assistantReply,
-						requestId,
-						undefined,
-						owner,
-					).then(
-						(result) => result.displayed !== false,
-						() => false,
-					);
-					const refreshedBaseline = await this.readBaselineAssistantIds(
-						sessionId,
-						task.controller.signal,
-					).catch(() => null);
-					if (
-						refreshedBaseline &&
-						owner === this.voiceOwner &&
-						this.isDirectTaskActive(bindingId, task)
-					) {
-						this.voiceLockLiveBaselineAssistantIds = refreshedBaseline;
-					}
-				}
-			} finally {
-				// No answer to show (timed out, cancelled, or the card was refused): clear the
-				// working state, or Stop would stay up for a turn that is over. Skipped when a
-				// newer request has taken over the binding, since the working state is now its.
-				const current = this.activeDirectTasks.get(bindingId);
-				if (
-					!answered &&
-					working !== "stale" &&
-					this.bindingSessions.get(bindingId) === sessionId &&
-					(current === undefined || current === task)
-				) {
-					await this.postVoiceCue(bindingId, "settled", { requestId, task });
-				}
-			}
-		});
 	}
 
 	private handleLiveTranscriptRefused(
@@ -4743,6 +5426,10 @@ export class ComputerHostManager {
 		// they said. It is absent for `admission_failed`; the HUD then localizes from `code`.
 		const daemonText = rawText && !rawText.startsWith("{") ? rawText : null;
 		const waitsOnUser = event.code === "approval_pending";
+		if (!waitsOnUser) {
+			// D7: Refused interrupting speech must not keep the still-running turn wedged!
+			this.turnDispatcher.releaseBargeInPending(bindingId);
+		}
 		const owner = this.voiceOwner;
 		void (async () => {
 			const relayed = await this.postVoiceCue(bindingId, "refused", {
@@ -4806,18 +5493,23 @@ export class ComputerHostManager {
 			outcome.closeCode === VOICE_LOCK_LIVE_STAGE_A_FALLBACK_CODE
 		) {
 			this.voiceLockLiveMode = "stage_a_fallback";
-			this.latchVoiceLiveDark();
 			this.log.info(
 				`[computer] voice_lock_live closed 4501 (${outcome.reason ?? "live_transcription_disabled"}) — falling back to Stage A /v1/desktop/voice/utterance`,
 			);
-			await this.enableStageAVoiceToggle(owner, true).catch(async () => {
-				if (owner.controller.signal.aborted) {
-					await this.releaseOwnedVoiceSlot(slotEpoch);
-					return;
-				}
-				this.voiceLockLiveMode = "idle";
-				await this.closeCompanionMicAfterRemoteEnd(owner, slotEpoch);
-			});
+			try {
+				await this.enableStageAVoiceToggle(owner, true, slotEpoch).catch(
+					async () => {
+						if (owner.controller.signal.aborted) {
+							await this.releaseOwnedVoiceSlot(slotEpoch);
+							return;
+						}
+						this.voiceLockLiveMode = "idle";
+						await this.closeCompanionMicAfterRemoteEnd(owner, slotEpoch);
+					},
+				);
+			} finally {
+				this.latchVoiceLiveDark();
+			}
 			return;
 		}
 
@@ -4884,6 +5576,7 @@ export class ComputerHostManager {
 
 	private async stopVoiceLiveBridge(options: {
 		flush: boolean;
+		flushDrainMs?: number;
 		disableCompanion?: () => Promise<void>;
 	}): Promise<void> {
 		const bridge = this.voiceLockLiveBridge;
@@ -4898,6 +5591,9 @@ export class ComputerHostManager {
 		try {
 			await bridge.stop({
 				flush: options.flush,
+				...(options.flushDrainMs !== undefined
+					? { flushDrainMs: options.flushDrainMs }
+					: {}),
 				disableCompanion: options.disableCompanion,
 			});
 		} finally {
@@ -4913,8 +5609,33 @@ export class ComputerHostManager {
 		}
 	}
 
+	private async resetVoiceStateAfterRestart(): Promise<void> {
+		// A reconnect/restart never resumes live capture automatically; the next
+		// explicit mic action must ensure again.
+		const owner = this.voiceOwner;
+		const bridge = this.voiceLockLiveBridge;
+		if (owner || bridge) {
+			const bindingId = bridge?.bindingId ?? owner?.id.binding_id;
+			await this.stopVoiceLiveBridge({
+				flush: false,
+				disableCompanion: async () => {
+					if (!bindingId) return;
+					await this.postDirectControl("/voice/toggle", {
+						enabled: false,
+						...(owner ? this.voiceScope(owner) : { binding_id: bindingId }),
+					}).catch(() => {});
+				},
+			}).catch(() => {});
+		}
+		owner?.controller.abort();
+		this.voiceOwner = null;
+		this.voiceLockLiveMode = "idle";
+		this.voiceLockLiveCue = null;
+	}
+
 	async showHud(bindingId: string): Promise<{ visible: boolean }> {
-		await this.bindSessionOnce(bindingId).catch(() => null);
+		// HUD presentation is local-immediate. Do not await or start an ensure /
+		// active-session lookup before showing an empty Pill.
 		const res = await this.postDirectControl<{ visible: boolean }>(
 			"/hud/show",
 			{ binding_id: bindingId },
@@ -4938,13 +5659,23 @@ export class ComputerHostManager {
 			owner.controller.abort();
 			this.voiceOwner = null;
 		}
-		this.bindingSessions.delete(bindingId);
-		this.pendingBinds.delete(bindingId);
+		this.voiceMuted = false;
+		const hiddenSessionId =
+			this.voiceLockLiveBridge?.bindingId === bindingId
+				? this.voiceLockLiveBridge.sessionId
+				: this.leaseManager.getBindingSessionId(bindingId);
+		this.leaseManager.clearBinding(bindingId);
+		this.turnDispatcher.abortBindingTask(bindingId);
 		const stopping =
 			this.voiceLockLiveBridge?.bindingId === bindingId
 				? this.stopVoiceLiveBridge({ flush: false })
 				: undefined;
-		if (owner || stopping) {
+		if (
+			owner ||
+			stopping ||
+			(hiddenSessionId &&
+				hiddenSessionId === this.companionVoiceLease?.sessionId)
+		) {
 			void this.releaseOwnedVoiceSlot();
 		}
 		const res = await this.postDirectControl<{ visible: boolean }>(
@@ -4970,6 +5701,7 @@ export class ComputerHostManager {
 		requestId?: string,
 		state?: string,
 		owner: VoiceOwner | null = null,
+		options?: HudDisplayOptions,
 	): Promise<{ displayed: boolean }> {
 		const res = await this.postDirectControl<{ displayed: boolean }>(
 			"/hud/display",
@@ -4979,6 +5711,13 @@ export class ComputerHostManager {
 				...this.voiceScope(owner),
 				...(requestId ? { request_id: requestId } : {}),
 				...(state ? { state } : {}),
+				...(typeof options?.announce === "boolean"
+					? { announce: options.announce }
+					: {}),
+				...(options?.step ? { step: options.step } : {}),
+				...(typeof options?.persist === "boolean"
+					? { persist: options.persist }
+					: {}),
 				text,
 			},
 		);
@@ -5048,7 +5787,12 @@ export class ComputerHostManager {
 	}
 
 	private startDirectEventPoller(): void {
-		if (this.directPollTimer || this.directPollRunning || !this.ownedInstanceId)
+		if (
+			this.directPollTimer ||
+			this.directPollImmediate ||
+			this.directPollRunning ||
+			!this.ownedInstanceId
+		)
 			return;
 		this.consecutiveFastEmptyPolls = 0;
 		this.lastDirectPollDelayMs = DIRECT_POLL_REARM_MS;
@@ -5060,6 +5804,19 @@ export class ComputerHostManager {
 		if (this.directPollTimer) {
 			clearTimeout(this.directPollTimer);
 			this.directPollTimer = null;
+		}
+		if (this.directPollImmediate) {
+			clearImmediate(this.directPollImmediate);
+			this.directPollImmediate = null;
+		}
+		if (delayMs <= 0) {
+			const imm = setImmediate(() => {
+				this.directPollImmediate = null;
+				void this.runDirectEventPollTick();
+			});
+			imm.unref?.();
+			this.directPollImmediate = imm;
+			return;
 		}
 		this.directPollTimer = setTimeout(() => {
 			this.directPollTimer = null;
@@ -5077,15 +5834,16 @@ export class ComputerHostManager {
 			clearTimeout(this.directPollTimer);
 			this.directPollTimer = null;
 		}
+		if (this.directPollImmediate) {
+			clearImmediate(this.directPollImmediate);
+			this.directPollImmediate = null;
+		}
 		if (this.directPollAbortController) {
 			this.directPollAbortController.abort();
 			this.directPollAbortController = null;
 		}
 		this.consecutiveFastEmptyPolls = 0;
-		for (const task of this.activeDirectTasks.values()) {
-			task.controller.abort();
-		}
-		this.activeDirectTasks.clear();
+		this.turnDispatcher.abortAll();
 	}
 
 	private async runDirectEventPollTick(): Promise<void> {
@@ -5210,15 +5968,18 @@ export class ComputerHostManager {
 				return false;
 			}
 			this.consecutiveFastEmptyPolls = 0;
+			// Rearm immediately (0ms via setImmediate) whenever events arrive on a Phase 2 companion.
 			this.lastDirectPollDelayMs = this.legacyDirectEventsNoWaitMs
 				? DIRECT_POLL_IDLE_MS
-				: DIRECT_POLL_REARM_MS;
+				: 0;
 			for (const ev of events) {
 				if (typeof ev.seq === "number" && ev.seq > this.lastDirectEventSeq) {
 					this.lastDirectEventSeq = ev.seq;
 				}
 				try {
-					await this.handleDirectEvent(ev, receivedAtMs);
+					// Synchronous state updates run immediately; slow network RPCs inside
+					// handleDirectEvent are dispatched asynchronously so the poller never stalls.
+					this.handleDirectEvent(ev, receivedAtMs);
 				} catch (error) {
 					this.log.warn(
 						`[computer] direct event ${ev.kind}#${ev.seq} handler failed: ${safeErrorReason(error)}`,
@@ -5307,422 +6068,6 @@ export class ComputerHostManager {
 	}
 
 	/**
-	 * U3 immutable binding ownership: bind `bindingId -> verified real session_id`
-	 * ONCE and NEVER re-query the mutable `/v1/desktop/sessions` list.
-	 * Placeholder binding IDs (`direct-local`, `desktop-ui`, `direct-*`, etc.) are
-	 * NEVER sent literally as backend session IDs; if no verified active session is
-	 * available, fails closed (`null`) so the companion preserves the user's draft.
-	 */
-	private async bindSessionOnce(
-		bindingId: string,
-		signal?: AbortSignal,
-	): Promise<BoundSessionInfo | null> {
-		if (signal?.aborted) return null;
-		const existingSessionId = this.bindingSessions.get(bindingId);
-		if (existingSessionId) {
-			const baselineAssistantIds = await this.readBaselineAssistantIds(
-				existingSessionId,
-				signal,
-			);
-			if (signal?.aborted) return null;
-			return { sessionId: existingSessionId, baselineAssistantIds };
-		}
-
-		const inFlight = this.pendingBinds.get(bindingId);
-		if (inFlight && !inFlight.signal?.aborted) {
-			return await inFlight.promise;
-		}
-
-		const work = (async (): Promise<BoundSessionInfo | null> => {
-			// Prefer the real active desktop session ID; only treat bindingId itself
-			// as a session ID if it is NOT a placeholder and getActiveSessionId is absent.
-			const fromCallback = this.getActiveSessionId?.()?.trim() || "";
-			let candidate = "";
-			if (fromCallback && !isPlaceholderBindingId(fromCallback)) {
-				candidate = fromCallback;
-			} else if (!isPlaceholderBindingId(bindingId)) {
-				candidate = bindingId.trim();
-			}
-			if (!candidate || signal?.aborted) {
-				return null;
-			}
-
-			// Propagate task abort signal into the initial session GET so direct_cancel aborts in 0 ms.
-			const verified = await this.verifySessionAndReadBaseline(
-				candidate,
-				signal,
-			);
-			if (!verified.ok || signal?.aborted) {
-				return null;
-			}
-
-			// Lock immutably for the lifetime of this binding_id.
-			this.bindingSessions.set(bindingId, candidate);
-			return {
-				sessionId: candidate,
-				baselineAssistantIds: verified.baselineAssistantIds,
-			};
-		})();
-
-		const entry = { promise: work, signal };
-		this.pendingBinds.set(bindingId, entry);
-		try {
-			return await work;
-		} finally {
-			if (this.pendingBinds.get(bindingId) === entry) {
-				this.pendingBinds.delete(bindingId);
-			}
-		}
-	}
-
-	private async verifySessionAndReadBaseline(
-		sessionId: string,
-		signal?: AbortSignal,
-	): Promise<{ ok: boolean; baselineAssistantIds: Set<string> }> {
-		if (signal?.aborted) {
-			return { ok: false, baselineAssistantIds: new Set() };
-		}
-		const relay = this.getBackendRelay?.();
-		if (!relay?.url || !relay.token) {
-			return { ok: false, baselineAssistantIds: new Set() };
-		}
-		try {
-			const url = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/sessions/${encodeURIComponent(sessionId)}`;
-			const res = await this.fetchImpl(url, {
-				method: "GET",
-				headers: { Authorization: `Bearer ${relay.token}` },
-				signal: signal
-					? AbortSignal.any([signal, AbortSignal.timeout(5_000)])
-					: AbortSignal.timeout(5_000),
-			});
-			// 404/400/422 proves session does not exist -> fail closed!
-			if (res.status === 404 || res.status === 400 || res.status === 422) {
-				return { ok: false, baselineAssistantIds: new Set() };
-			}
-			if (!res.ok) {
-				return { ok: false, baselineAssistantIds: new Set() };
-			}
-			const body = await res.json().catch(() => ({}));
-			return {
-				ok: true,
-				baselineAssistantIds: collectBaselineAssistantIds(body),
-			};
-		} catch {
-			return { ok: false, baselineAssistantIds: new Set() };
-		}
-	}
-
-	private async readBaselineAssistantIds(
-		sessionId: string,
-		signal?: AbortSignal,
-	): Promise<Set<string>> {
-		if (signal?.aborted) return new Set();
-		const relay = this.getBackendRelay?.();
-		if (!relay?.url || !relay.token) return new Set();
-		try {
-			const url = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/sessions/${encodeURIComponent(sessionId)}/history?limit=10`;
-			const res = await this.fetchImpl(url, {
-				method: "GET",
-				headers: { Authorization: `Bearer ${relay.token}` },
-				signal: signal
-					? AbortSignal.any([signal, AbortSignal.timeout(5_000)])
-					: AbortSignal.timeout(5_000),
-			});
-			if (!res.ok) return new Set();
-			const body = await res.json().catch(() => ({}));
-			return collectBaselineAssistantIds(body);
-		} catch {
-			return new Set();
-		}
-	}
-
-	/**
-	 * Observe the bound turn's actual concise assistant response via SSE
-	 * `GET /v1/desktop/sessions/{id}/events`, falling back to bounded `/history`
-	 * polling if the endpoint is non-SSE. Honors `signal` immediately on cancel.
-	 */
-	private async observeAssistantReply(
-		relay: { url: string; token: string },
-		sessionId: string,
-		baselineAssistantIds: Set<string>,
-		signal: AbortSignal,
-		userPrompt?: string,
-	): Promise<string> {
-		const baseUrl = relay.url.replace(TRAILING_SLASH_RE, "");
-		const sseAnswer = await this.observeAssistantReplyViaSSE(
-			baseUrl,
-			relay.token,
-			sessionId,
-			baselineAssistantIds,
-			signal,
-			userPrompt,
-		);
-		if (sseAnswer || signal.aborted) {
-			return sseAnswer;
-		}
-		return await this.observeAssistantReplyViaHistoryPoll(
-			baseUrl,
-			relay.token,
-			sessionId,
-			baselineAssistantIds,
-			signal,
-			userPrompt,
-		);
-	}
-
-	private async observeAssistantReplyViaSSE(
-		baseUrl: string,
-		token: string,
-		sessionId: string,
-		baselineAssistantIds: Set<string>,
-		signal: AbortSignal,
-		userPrompt?: string,
-	): Promise<string> {
-		const deadline = Date.now() + ASSISTANT_REPLY_TIMEOUT_MS;
-		const sseController = new AbortController();
-		const onParentAbort = () => sseController.abort();
-		signal.addEventListener("abort", onParentAbort, { once: true });
-		const timeoutTimer = setTimeout(
-			() => sseController.abort(),
-			ASSISTANT_REPLY_TIMEOUT_MS,
-		);
-		timeoutTimer.unref?.();
-
-		try {
-			const res = await this.fetchImpl(
-				`${baseUrl}/v1/desktop/sessions/${encodeURIComponent(sessionId)}/events`,
-				{
-					method: "GET",
-					headers: {
-						Accept: "text/event-stream",
-						Authorization: `Bearer ${token}`,
-					},
-					signal: sseController.signal,
-				},
-			);
-			const contentType = res.headers.get("content-type") ?? "";
-			if (!res.ok || !res.body || !contentType.includes("text/event-stream")) {
-				return "";
-			}
-
-			const reader = res.body.getReader();
-			const decoder = new TextDecoder();
-			let buffer = "";
-			let latestAssistantText = "";
-			let streamingText = "";
-			let sawStreamingTrue = false;
-			const cleanPrompt = userPrompt ? compactHudText(userPrompt) : "";
-
-			const acceptCandidate = (text: string): string => {
-				const clean = compactHudText(text);
-				if (!clean) return "";
-				if (cleanPrompt && clean === cleanPrompt) return "";
-				return clean;
-			};
-
-			while (!signal.aborted && Date.now() < deadline) {
-				const { done, value } = await reader.read();
-				if (done) break;
-				buffer += decoder.decode(value, { stream: true });
-
-				let boundary = buffer.indexOf("\n\n");
-				while (boundary !== -1) {
-					const rawBlock = buffer.slice(0, boundary);
-					buffer = buffer.slice(boundary + 2);
-					boundary = buffer.indexOf("\n\n");
-
-					const dataLines = rawBlock
-						.split("\n")
-						.filter((l) => l.startsWith("data:"))
-						.map((l) => l.slice(5).trim());
-					if (dataLines.length === 0) continue;
-
-					let frame: Record<string, unknown>;
-					try {
-						frame = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
-					} catch {
-						continue;
-					}
-
-					const frameType = String(frame.type ?? "");
-					const payload =
-						frame.payload && typeof frame.payload === "object"
-							? (frame.payload as Record<string, unknown>)
-							: {};
-
-					if (frameType === "snapshot") {
-						const isStreaming = readSnapshotStreamingFlag(payload) === true;
-						if (isStreaming) sawStreamingTrue = true;
-						const newFromSnap = acceptCandidate(
-							findNewAssistantReply(payload, baselineAssistantIds),
-						);
-						if (newFromSnap) {
-							latestAssistantText = newFromSnap;
-							if (!isStreaming) {
-								await reader.cancel().catch(() => {});
-								return latestAssistantText;
-							}
-						}
-						continue;
-					}
-
-					if (
-						frameType === "frontend.update" ||
-						frameType === "frontend.replace"
-					) {
-						const streamingFlag =
-							frameType === "frontend.update"
-								? readFrontendUpdateStreamingFlag(payload)
-								: readSnapshotStreamingFlag(payload);
-						if (streamingFlag === true) {
-							sawStreamingTrue = true;
-						} else if (streamingFlag === false) {
-							const finalAnswer =
-								acceptCandidate(streamingText) || latestAssistantText;
-							if (finalAnswer) {
-								await reader.cancel().catch(() => {});
-								return finalAnswer;
-							}
-						}
-						continue;
-					}
-
-					if (frameType === "event") {
-						const evType = String(payload.type ?? "");
-						if (evType === "message_start") {
-							const msg =
-								payload.message && typeof payload.message === "object"
-									? (payload.message as Record<string, unknown>)
-									: null;
-							if (msg?.role === "assistant") {
-								streamingText = extractRawTextFromContent(msg.content);
-							}
-						} else if (evType === "message_update" || evType === "text_delta") {
-							const msg =
-								payload.message && typeof payload.message === "object"
-									? (payload.message as Record<string, unknown>)
-									: null;
-							const delta =
-								typeof payload.delta === "string" ? payload.delta : "";
-							if (!msg || msg.role === "assistant") {
-								// Keep streaming delta concatenation raw/untrimmed so word
-								// boundary spaces across chunks ("Hello " + "world ") survive;
-								// compact/trim only when streaming finishes.
-								const base = msg ? extractRawTextFromContent(msg.content) : "";
-								streamingText = base
-									? `${base}${delta}`
-									: `${streamingText}${delta}`;
-							}
-						} else if (evType === "message_end") {
-							const msg =
-								payload.message && typeof payload.message === "object"
-									? (payload.message as Record<string, unknown>)
-									: null;
-							if (msg?.role === "assistant") {
-								const msgText = acceptCandidate(
-									extractRawTextFromContent(msg.content) || streamingText,
-								);
-								streamingText = "";
-								if (msgText) {
-									latestAssistantText = msgText;
-								}
-								const hasToolCalls =
-									Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0;
-								if (latestAssistantText && !hasToolCalls) {
-									await reader.cancel().catch(() => {});
-									return latestAssistantText;
-								}
-							}
-						} else if (evType === "history_delta") {
-							const msgs = Array.isArray(payload.messages)
-								? payload.messages
-								: [];
-							for (let i = msgs.length - 1; i >= 0; i -= 1) {
-								const row = msgs[i];
-								if (!row || typeof row !== "object") continue;
-								const rec = row as Record<string, unknown>;
-								const id = entryIdOf(rec);
-								if (id && baselineAssistantIds.has(id)) continue;
-								const candidate = acceptCandidate(assistantTextOfEntry(rec));
-								if (candidate) {
-									latestAssistantText = candidate;
-									break;
-								}
-							}
-						} else if (
-							evType === "turn_end" ||
-							evType === "agent_end" ||
-							evType === "turn_cancelled" ||
-							evType === "error"
-						) {
-							const direct =
-								typeof payload.response === "string"
-									? acceptCandidate(payload.response)
-									: typeof payload.text === "string"
-										? acceptCandidate(payload.text)
-										: "";
-							const finalAnswer =
-								direct || acceptCandidate(streamingText) || latestAssistantText;
-							await reader.cancel().catch(() => {});
-							return finalAnswer;
-						}
-					}
-				}
-			}
-
-			const finalStreaming = acceptCandidate(streamingText);
-			if (sawStreamingTrue && (finalStreaming || latestAssistantText)) {
-				return finalStreaming || latestAssistantText;
-			}
-			return latestAssistantText || finalStreaming;
-		} catch {
-			return "";
-		} finally {
-			clearTimeout(timeoutTimer);
-			signal.removeEventListener("abort", onParentAbort);
-			sseController.abort();
-		}
-	}
-
-	private async observeAssistantReplyViaHistoryPoll(
-		baseUrl: string,
-		token: string,
-		sessionId: string,
-		baselineAssistantIds: Set<string>,
-		signal: AbortSignal,
-		userPrompt?: string,
-	): Promise<string> {
-		const deadline = Date.now() + Math.min(ASSISTANT_REPLY_TIMEOUT_MS, 30_000);
-		const cleanPrompt = userPrompt ? compactHudText(userPrompt) : "";
-		while (!signal.aborted && Date.now() < deadline) {
-			try {
-				const res = await this.fetchImpl(
-					`${baseUrl}/v1/desktop/sessions/${encodeURIComponent(sessionId)}/history?limit=10`,
-					{
-						method: "GET",
-						headers: { Authorization: `Bearer ${token}` },
-						signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
-					},
-				);
-				if (res.status === 404 || res.status === 405) {
-					return "";
-				}
-				if (res.ok) {
-					const body = await res.json().catch(() => ({}));
-					const answer = findNewAssistantReply(body, baselineAssistantIds);
-					if (answer && (!cleanPrompt || answer !== cleanPrompt)) {
-						return answer;
-					}
-				}
-			} catch {
-				if (signal.aborted) return "";
-			}
-			await sleepAbortable(ASSISTANT_POLL_INTERVAL_MS, signal);
-		}
-		return "";
-	}
-
-	/**
 	 * Interrupt the bound session's current turn via `POST /v1/desktop/sessions/{id}/interrupt`
 	 * (falling back to `/sessions/{id}/stop` or `/v1/desktop/stop` ONLY if 404/405/501).
 	 */
@@ -5786,51 +6131,79 @@ export class ComputerHostManager {
 		}
 	}
 
-	private isDirectTaskActive(
-		bindingId: string,
-		task: ActiveDirectTask,
-	): boolean {
-		return (
-			!task.controller.signal.aborted &&
-			this.activeDirectTasks.get(bindingId) === task
-		);
+	private stopActiveWorker(
+		relay: { url: string; token: string },
+		workerId: string,
+	): void {
+		const endpoint = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/computer/workers/${encodeURIComponent(workerId)}/stop`;
+		void this.fetchImpl(endpoint, {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+				Authorization: `Bearer ${relay.token}`,
+			},
+			body: JSON.stringify({}),
+			signal: AbortSignal.timeout(5_000),
+		})
+			.then(async (res) => {
+				await res.arrayBuffer().catch(() => {});
+			})
+			.catch(() => {});
 	}
 
-	private launchDirectTask(
+	private async handleStageAVoiceLockRefusal(
 		bindingId: string,
 		requestId: string,
-		run: (task: ActiveDirectTask) => Promise<void>,
-	): void {
-		const previous = this.activeDirectTasks.get(bindingId);
-		if (previous) {
-			previous.controller.abort();
+		ackId: string,
+		relayRes: ComputerVoiceUtteranceResponse,
+		task: ActiveDirectTask,
+	): Promise<boolean> {
+		// Silent bystander rejection & quiet short-clip abstention: ack cleanly,
+		// NEVER pop up the response HUD error card, and keep Continuous Listening armed.
+		if (relayRes.ignoredReason === "voice_lock_filtered") {
+			this.voiceLockStats.filteredCount += 1;
+			this.log.info(
+				`[computer] voice_lock_filtered ${JSON.stringify(this.voiceLockStats)}`,
+			);
+			await this.ackDirectEvent(ackId, true, null, null);
+			return true;
 		}
-		const task: ActiveDirectTask = {
-			bindingId,
-			requestId,
-			sessionId: this.bindingSessions.get(bindingId) ?? null,
-			controller: new AbortController(),
-			submitted: false,
-		};
-		this.activeDirectTasks.set(bindingId, task);
-		if (!this.directPollRunning) {
-			this.scheduleDirectEventPoll(DIRECT_POLL_REARM_MS);
+		if (relayRes.ignoredReason === "voice_lock_insufficient_audio") {
+			this.voiceLockStats.insufficientAudioCount += 1;
+			this.log.info(
+				`[computer] voice_lock_insufficient_audio ${JSON.stringify(this.voiceLockStats)}`,
+			);
+			await this.ackDirectEvent(ackId, true, null, null);
+			return true;
 		}
-		void (async () => {
+		if (
+			!relayRes.ok &&
+			relayRes.errorCode &&
+			VOICE_LOCK_FAIL_CLOSED_CODES.has(relayRes.errorCode)
+		) {
+			this.voiceLockStats.failClosedCount += 1;
+			const statusLine = formatVoiceLockFailClosedStatus(relayRes.errorCode);
 			try {
-				await run(task);
-			} catch (error) {
-				if (!task.controller.signal.aborted) {
-					this.log.warn(
-						`[computer] direct task (${bindingId}/${requestId}) failed: ${String(error)}`,
-					);
-				}
-			} finally {
-				if (this.activeDirectTasks.get(bindingId) === task) {
-					this.activeDirectTasks.delete(bindingId);
-				}
+				this.onVoiceLockNotice?.({
+					code: relayRes.errorCode,
+					message: statusLine,
+					canOpenSettings: true,
+				});
+			} catch {
+				// Renderer notice delivery failure never blocks ack or HUD feedback.
 			}
-		})();
+			await this.ackDirectEvent(ackId, false, statusLine, null);
+			if (this.turnDispatcher.isDirectTaskActive(bindingId, task)) {
+				await this.displayHud(
+					bindingId,
+					randomUUID(),
+					statusLine,
+					requestId,
+				).catch(() => {});
+			}
+			return true;
+		}
+		return false;
 	}
 
 	private async ackDirectEvent(
@@ -5848,10 +6221,10 @@ export class ComputerHostManager {
 		}).catch(() => {});
 	}
 
-	private async handleDirectEvent(
+	private handleDirectEvent(
 		event: ComputerDirectEvent,
 		receivedAtMs: number = Date.now(),
-	): Promise<void> {
+	): void {
 		const bindingId = event.binding_id || "desktop-ui";
 		const requestId =
 			event.request_id && UUID_RE.test(event.request_id)
@@ -5901,13 +6274,41 @@ export class ComputerHostManager {
 				});
 				return;
 			}
+			case "voice_mute": {
+				// One-click mute: stop capture/WS asynchronously while keeping warm lease,
+				// persistent SSE, and any running task/worker alive!
+				void this.muteVoice(bindingId)
+					.then(() => this.ackDirectEvent(ackId, true, null, null))
+					.catch((error) => {
+						this.log.warn(
+							`[computer] voice_mute failed: ${safeErrorReason(error)}`,
+						);
+						void this.ackDirectEvent(ackId, false, null, null);
+					});
+				return;
+			}
+			case "voice_unmute": {
+				// One-click unmute: re-arm capture on warm lease (<150 ms, 0 ensure calls).
+				void this.unmuteVoice(bindingId)
+					.then((res) => this.ackDirectEvent(ackId, res.enabled, null, null))
+					.catch((error) => {
+						this.log.warn(
+							`[computer] voice_unmute failed: ${safeErrorReason(error)}`,
+						);
+						void this.ackDirectEvent(ackId, false, null, null);
+					});
+				return;
+			}
 			case "restart_requested": {
 				void this.restartCompanion(event.reason || "after_tcc_restart");
 				return;
 			}
 			case "voice_onset": {
-				// Immediately cut TTS playback (< 20 ms barge-in) the moment speech starts.
+				// Immediately cut scoped TTS playback (<20 ms barge-in) and fence stale deltas
+				// without calling POST /interrupt!
 				this.cutPlaybackForSpeechOnset(bindingId, "voice_onset");
+				this.turnDispatcher.markBargeInPending(bindingId);
+				this.sessionStream.fenceForBargeIn();
 				// Fire lightweight debounced (10 s) STT/voice connection pre-warm.
 				this.triggerVoicePrewarm();
 				const queueToHostMs =
@@ -5928,16 +6329,47 @@ export class ComputerHostManager {
 				return;
 			}
 			case "direct_cancel": {
-				// Esc mid-utterance and a dismissed HUD mean "drop what I was saying": end the
-				// live session WITHOUT `session.flush` before cancelling, so the half sentence
-				// cannot be admitted as a new turn behind the cancel. The companion also marks
-				// the stream itself (`stream.discard`), which covers the case where its EOF beats
-				// this event here. A `barge_in` cancel is the opposite case (the user is speaking
-				// the next request) and must leave the session alone.
+				const reason = event.reason ?? "";
+				const isBargeIn = reason === "barge_in";
+				const isPassiveNoInterrupt = PASSIVE_NO_INTERRUPT_REASONS.has(reason);
+				const existingTask =
+					this.turnDispatcher.activeDirectTasks.get(bindingId);
+				// U3 immutable ownership: read ONLY the bound session for this bindingId
+				// (never re-query /v1/desktop/sessions or active session on cancel!).
+				const sessionId =
+					this.leaseManager.getBindingSessionId(bindingId) ??
+					existingTask?.sessionId ??
+					null;
+
+				// Synchronous state transitions FIRST (never blocked behind slow RPCs!):
+				// 1. Cut scoped TTS playback immediately.
+				try {
+					this.onCancelPlayback?.(sessionId);
+				} catch (error) {
+					this.log.warn(
+						`[computer] onCancelPlayback hook failed: ${String(error)}`,
+					);
+				}
+
+				// 2. D7 non-destructive barge-in: cut local TTS playback + hold HUD updates
+				// WITHOUT aborting or deleting `existingTask`! `launchDirectTask` only replaces
+				// `existingTask` once a new turn is actually admitted, so unadmitted interrupting
+				// speech (`filtered_bystander`, `insufficient_audio`, `transcript.refused`) lets
+				// the still-running backend task resume and render its final answer cleanly.
+				if (isBargeIn) {
+					this.turnDispatcher.markBargeInPending(bindingId);
+					this.sessionStream.fenceForBargeIn();
+					void this.ackDirectEvent(ackId, true, null, null);
+					return;
+				}
+
+				// 3. Esc mid-utterance / hud_hidden / explicit capture discard: end the live
+				// session WITHOUT session.flush before cancelling.
+				let discardBridge: VoiceLockLiveBridge | null = null;
 				if (
-					event.reason &&
-					(LIVE_DISCARD_CANCEL_REASONS.has(event.reason) ||
-						(event.voice_capture && event.reason !== "barge_in"))
+					reason &&
+					(LIVE_DISCARD_CANCEL_REASONS.has(reason) ||
+						(event.voice_capture && !isBargeIn))
 				) {
 					const owner = this.voiceOwner;
 					const pending = this.pendingVoiceClaim;
@@ -5948,8 +6380,9 @@ export class ComputerHostManager {
 						(id.generation !== event.voice_capture.generation ||
 							id.binding_id !== bindingId ||
 							id.request_id !== event.voice_capture.request_id)
-					)
+					) {
 						return;
+					}
 					if (pending?.binding_id === bindingId) this.pendingVoiceClaim = null;
 					if (owner?.id.binding_id === bindingId) {
 						owner.controller.abort();
@@ -5957,322 +6390,89 @@ export class ComputerHostManager {
 					}
 					if (this.voiceLockLiveBridge?.bindingId === bindingId) {
 						this.voiceLockLiveBridge.requestDiscard();
-						await this.stopVoiceLiveBridge({ flush: false });
-						if (this.voiceOwner) return;
+						discardBridge = this.voiceLockLiveBridge;
 					}
-					await this.releaseOwnedVoiceSlot();
+					void this.releaseOwnedVoiceSlot();
 				}
-				const existingTask = this.activeDirectTasks.get(bindingId);
-				// U3 immutable ownership: read ONLY the bound session for this bindingId
-				// (never re-query /v1/desktop/sessions or active session on cancel!).
-				const sessionId =
-					this.bindingSessions.get(bindingId) ??
-					existingTask?.sessionId ??
-					null;
-				// If an active task was cancelled BEFORE its `/messages` or voice relay
-				// POST was dispatched, abort its verification GET and silence playback
-				// without sending `/interrupt` to an unrelated turn on that session.
-				const shouldInterruptBackend = existingTask
-					? existingTask.submitted
-					: sessionId !== null;
-				// U2: Abort the in-flight task AND silence active TTS/audio playback
-				// synchronously BEFORE awaiting any network I/O.
+
+				// 4. Only interrupt the backend on explicit user Stop OR an active submitted
+				// task on an explicit cancel — NEVER on passive `hud_hidden`, `barge_in`, or
+				// no-active-task idle cancels!
+				const shouldInterruptBackend =
+					!isPassiveNoInterrupt &&
+					(existingTask
+						? existingTask.submitted
+						: Boolean(
+								sessionId !== null &&
+									reason &&
+									EXPLICIT_STOP_CANCEL_REASONS.has(reason),
+							));
+
 				if (existingTask) {
 					existingTask.controller.abort();
-					this.activeDirectTasks.delete(bindingId);
+					this.turnDispatcher.activeDirectTasks.delete(bindingId);
 				}
-				try {
-					this.onCancelPlayback?.(sessionId);
-				} catch (error) {
-					this.log.warn(
-						`[computer] onCancelPlayback hook failed: ${String(error)}`,
-					);
-				}
-				const relay = this.getBackendRelay?.();
-				if (shouldInterruptBackend && sessionId && relay?.url && relay.token) {
-					await this.stopBoundSession(
-						{ url: relay.url, token: relay.token },
-						sessionId,
-					);
-				}
-				await this.ackDirectEvent(ackId, true, null, null);
+
+				const pinnedRelay =
+					this.leaseManager.sessionLease?.sessionId === sessionId
+						? this.leaseManager.sessionLease.relay
+						: null;
+				const currentRelay = this.getBackendRelay?.();
+				const relay =
+					pinnedRelay ??
+					(currentRelay?.url && currentRelay.token
+						? { url: currentRelay.url, token: currentRelay.token }
+						: null);
+
+				const activeWorkerId = this.sessionStream.activeWorkerId;
+				const shouldStopWorker =
+					Boolean(activeWorkerId && relay) &&
+					(HARD_WORKER_STOP_REASONS.has(reason) || shouldInterruptBackend);
+
+				// Dispatch slow network teardown asynchronously so the direct-event poller
+				// NEVER head-of-line blocks!
+				void (async () => {
+					if (discardBridge) {
+						await this.stopVoiceLiveBridge({ flush: false }).catch(() => {});
+						if (this.voiceOwner) return;
+					}
+					if (
+						(discardBridge || shouldInterruptBackend) &&
+						sessionId &&
+						sessionId === this.companionVoiceLease?.sessionId
+					) {
+						await this.releaseOwnedVoiceSlot(
+							this.companionVoiceLease.epoch,
+							relay,
+						);
+					}
+					if (shouldStopWorker && activeWorkerId && relay) {
+						this.stopActiveWorker(relay, activeWorkerId);
+					}
+					if (shouldInterruptBackend && sessionId && relay) {
+						await this.stopBoundSession(relay, sessionId).catch(() => {});
+					}
+					await this.ackDirectEvent(ackId, true, null, null);
+				})();
 				return;
 			}
 			case "voice_utterance": {
-				const relay = this.getBackendRelay?.();
-				if (!relay?.url || !relay.token) {
-					await this.ackDirectEvent(
-						ackId,
-						false,
-						"backend_unavailable",
-						event.text ?? null,
-					);
-					return;
-				}
-				const relayUrl = relay.url;
-				const relayToken = relay.token;
-				this.launchDirectTask(bindingId, requestId, async (task) => {
-					const bound = await this.bindSessionOnce(
-						bindingId,
-						task.controller.signal,
-					);
-					if (!this.isDirectTaskActive(bindingId, task)) return;
-					if (!bound) {
-						await this.ackDirectEvent(
-							ackId,
-							false,
-							"no_active_session",
-							event.text ?? null,
-						);
-						return;
-					}
-					const { sessionId, baselineAssistantIds } = bound;
-					task.sessionId = sessionId;
-					if (!this.isDirectTaskActive(bindingId, task)) return;
-
-					if (
-						String(event.text ?? "").trim() ||
-						String(event.audio_b64 ?? "").trim()
-					) {
-						task.submitted = true;
-					}
-					const queueToHostMs =
-						typeof event.timestamp === "number" &&
-						Number.isFinite(event.timestamp)
-							? Math.max(
-									0,
-									Math.round((receivedAtMs - event.timestamp * 1000) * 100) /
-										100,
-								)
-							: null;
-					const hostToDispatchMs = Math.max(0, Date.now() - receivedAtMs);
-					this.recordVoiceMetrics({
-						seq: event.seq,
-						kind: "voice_utterance",
-						queueToHostMs,
-						hostToDispatchMs,
-						voiceMetrics: sanitizeVoiceMetrics(event.voice_metrics),
-					});
-					const relayRes = await this.relayVoiceUtterance(
-						{
-							sessionId,
-							requestId,
-							text: event.text ?? "",
-							audioBase64: event.audio_b64 ?? undefined,
-							sampleRate: event.sample_rate ?? undefined,
-						},
-						task.controller.signal,
-					);
-					if (!this.isDirectTaskActive(bindingId, task)) return;
-
-					// Silent bystander rejection & quiet short-clip abstention: ack cleanly,
-					// NEVER pop up the response HUD error card, and keep Continuous Listening armed.
-					if (relayRes.ignoredReason === "voice_lock_filtered") {
-						this.voiceLockStats.filteredCount += 1;
-						this.log.info(
-							`[computer] voice_lock_filtered ${JSON.stringify(this.voiceLockStats)}`,
-						);
-						await this.ackDirectEvent(ackId, true, null, null);
-						return;
-					}
-					if (relayRes.ignoredReason === "voice_lock_insufficient_audio") {
-						this.voiceLockStats.insufficientAudioCount += 1;
-						this.log.info(
-							`[computer] voice_lock_insufficient_audio ${JSON.stringify(this.voiceLockStats)}`,
-						);
-						await this.ackDirectEvent(ackId, true, null, null);
-						return;
-					}
-
-					// Fail-closed Voice Lock configuration/availability refusal: notify main window
-					// with a 1-click jump to Settings › Speech and show a concise status line on HUD.
-					if (
-						!relayRes.ok &&
-						relayRes.errorCode &&
-						VOICE_LOCK_FAIL_CLOSED_CODES.has(relayRes.errorCode)
-					) {
-						this.voiceLockStats.failClosedCount += 1;
-						const statusLine = formatVoiceLockFailClosedStatus(
-							relayRes.errorCode,
-						);
-						try {
-							this.onVoiceLockNotice?.({
-								code: relayRes.errorCode,
-								message: statusLine,
-								canOpenSettings: true,
-							});
-						} catch {
-							// Renderer notice delivery failure never blocks ack or HUD feedback.
-						}
-						await this.ackDirectEvent(ackId, false, statusLine, null);
-						if (this.isDirectTaskActive(bindingId, task)) {
-							await this.displayHud(
-								bindingId,
-								randomUUID(),
-								statusLine,
-								requestId,
-							).catch(() => {});
-						}
-						return;
-					}
-
-					// U2: Pass dictated transcript ONLY as `partial_transcript` in `/direct/ack`
-					// — NEVER display the user's own transcript as the assistant answer on `/hud/display`!
-					await this.ackDirectEvent(
-						ackId,
-						relayRes.ok,
-						relayRes.ok
-							? null
-							: (relayRes.message ?? relayRes.errorCode ?? "voice_failed"),
-						relayRes.text ?? null,
-					);
-					if (!relayRes.ok) {
-						const errLine = relayRes.message ?? relayRes.errorCode ?? "";
-						if (errLine && this.isDirectTaskActive(bindingId, task)) {
-							await this.displayHud(
-								bindingId,
-								randomUUID(),
-								errLine,
-								requestId,
-							).catch(() => {});
-						}
-						return;
-					}
-
-					const syncReply = extractSynchronousAssistantReply(
-						relayRes.admission,
-						relayRes.text,
-					);
-					const assistantReply =
-						syncReply ||
-						(await this.observeAssistantReply(
-							{ url: relayUrl, token: relayToken },
-							sessionId,
-							baselineAssistantIds,
-							task.controller.signal,
-							relayRes.text,
-						));
-					if (
-						assistantReply &&
-						this.isDirectTaskActive(bindingId, task) &&
-						this.bindingSessions.get(bindingId) === sessionId
-					) {
-						await this.displayHud(
-							bindingId,
-							randomUUID(),
-							assistantReply,
-							requestId,
-						).catch(() => {});
-					}
-				});
+				this.turnDispatcher.dispatchVoiceUtterance(
+					bindingId,
+					requestId,
+					ackId,
+					event,
+					receivedAtMs,
+				);
 				return;
 			}
 			case "direct_submit": {
-				const promptText = String(event.text ?? "").trim();
-				if (!promptText) {
-					await this.ackDirectEvent(ackId, false, "empty_prompt", null);
-					return;
-				}
-				const relay = this.getBackendRelay?.();
-				if (!relay?.url || !relay.token) {
-					await this.ackDirectEvent(ackId, false, "backend_unavailable", null);
-					return;
-				}
-				const relayUrl = relay.url;
-				const relayToken = relay.token;
-				this.launchDirectTask(bindingId, requestId, async (task) => {
-					const bound = await this.bindSessionOnce(
-						bindingId,
-						task.controller.signal,
-					);
-					if (!this.isDirectTaskActive(bindingId, task)) return;
-					if (!bound) {
-						await this.ackDirectEvent(ackId, false, "no_active_session", null);
-						return;
-					}
-					const { sessionId, baselineAssistantIds } = bound;
-					task.sessionId = sessionId;
-					if (!this.isDirectTaskActive(bindingId, task)) return;
-
-					try {
-						const endpoint = `${relayUrl.replace(TRAILING_SLASH_RE, "")}/v1/desktop/sessions/${encodeURIComponent(sessionId)}/messages`;
-						task.submitted = true;
-						const res = await this.fetchImpl(endpoint, {
-							method: "POST",
-							headers: {
-								"Content-Type": "application/json",
-								Authorization: `Bearer ${relayToken}`,
-							},
-							body: JSON.stringify({
-								request_id: requestId,
-								text: promptText,
-								images: [],
-								mode: "prompt",
-							}),
-							signal: task.controller.signal,
-						});
-						if (!this.isDirectTaskActive(bindingId, task)) return;
-
-						const body = (await res.json().catch(() => ({}))) as {
-							result?: unknown;
-							detail?: { message?: string } | string;
-							response?: string;
-							reply?: string;
-						};
-						if (!res.ok) {
-							const errMsg =
-								typeof body.detail === "string"
-									? body.detail
-									: (body.detail?.message ?? `http_${res.status}`);
-							await this.ackDirectEvent(ackId, false, errMsg, null);
-							if (this.isDirectTaskActive(bindingId, task)) {
-								await this.displayHud(
-									bindingId,
-									randomUUID(),
-									errMsg,
-									requestId,
-								).catch(() => {});
-							}
-							return;
-						}
-
-						// Admit confirmed -> immediately clear pill draft via `/direct/ack`.
-						await this.ackDirectEvent(ackId, true, null, null);
-						if (!this.isDirectTaskActive(bindingId, task)) return;
-
-						// U2: Display the actual assistant answer (either explicit sync reply or
-						// observed from SSE `/events` / `/history`), NEVER silent ACK or user prompt.
-						const syncReply = extractSynchronousAssistantReply(
-							body.result ?? body,
-							promptText,
-						);
-						const assistantReply =
-							syncReply ||
-							(await this.observeAssistantReply(
-								{ url: relayUrl, token: relayToken },
-								sessionId,
-								baselineAssistantIds,
-								task.controller.signal,
-								promptText,
-							));
-						if (
-							assistantReply &&
-							this.isDirectTaskActive(bindingId, task) &&
-							this.bindingSessions.get(bindingId) === sessionId
-						) {
-							await this.displayHud(
-								bindingId,
-								randomUUID(),
-								assistantReply,
-								requestId,
-							).catch(() => {});
-						}
-					} catch (error) {
-						if (task.controller.signal.aborted) return;
-						const msg = error instanceof Error ? error.message : String(error);
-						await this.ackDirectEvent(ackId, false, msg, null);
-					}
-				});
+				this.turnDispatcher.dispatchDirectSubmit(
+					bindingId,
+					requestId,
+					ackId,
+					String(event.text ?? ""),
+				);
 				return;
 			}
 		}
@@ -6289,6 +6489,7 @@ export class ComputerHostManager {
 	async relayVoiceUtterance(
 		req: ComputerVoiceUtteranceRequest,
 		signal?: AbortSignal,
+		pinnedRelay?: BackendRelay,
 	): Promise<ComputerVoiceUtteranceResponse> {
 		const trimmed = String(req.text ?? "").trim();
 		const audioB64 = String(req.audioBase64 ?? "").trim();
@@ -6300,7 +6501,11 @@ export class ComputerHostManager {
 				message: "Voice utterance text must not be empty.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
 			};
 		}
-		if (!req.sessionId || typeof req.sessionId !== "string") {
+		if (
+			!req.sessionId ||
+			typeof req.sessionId !== "string" ||
+			isPlaceholderBindingId(req.sessionId)
+		) {
 			return {
 				ok: false,
 				status: 422,
@@ -6318,7 +6523,7 @@ export class ComputerHostManager {
 		}
 		const requestId = req.requestId;
 
-		const relay = this.getBackendRelay?.();
+		const relay = pinnedRelay ?? this.getBackendRelay?.();
 		if (!relay || !relay.url || !relay.token) {
 			return {
 				ok: false,
@@ -6457,6 +6662,56 @@ export class ComputerHostManager {
 	}
 
 	/**
+	 * Renderer IPC entry point for `computer:voice-utterance`. Always ensures and pins
+	 * the dedicated Computer session lease so an external IPC caller cannot bypass
+	 * `POST /v1/desktop/computer/session` with an arbitrary `sessionId`.
+	 */
+	async relayVoiceUtteranceForIpc(
+		req: ComputerVoiceUtteranceRequest,
+	): Promise<ComputerVoiceUtteranceResponse> {
+		let bound: BoundSessionInfo | null;
+		try {
+			bound = await this.leaseManager.bindSessionOnce(
+				"renderer-voice",
+				undefined,
+				true,
+			);
+		} catch (error) {
+			this.log.warn(
+				`[computer] renderer voice utterance session ensure failed (${safeErrorReason(error)})`,
+			);
+			return {
+				ok: false,
+				status:
+					error instanceof ComputerSessionRelayError && error.status
+						? error.status
+						: 503,
+				errorCode:
+					error instanceof ComputerSessionRelayError
+						? error.code
+						: "backend_unavailable",
+				message: "Local Operator session is temporarily unavailable.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+			};
+		}
+		if (!bound) {
+			return {
+				ok: false,
+				status: 404,
+				errorCode: "no_active_session",
+				message: "No dedicated Computer session is available.", // i18n: ignore main-process diagnostic, renderer keys copy on errorCode
+			};
+		}
+		return await this.relayVoiceUtterance(
+			{
+				...req,
+				sessionId: bound.sessionId,
+			},
+			undefined,
+			bound.relay,
+		);
+	}
+
+	/**
 	 * Clean shutdown on Electron app quit:
 	 * - Never kills an unowned companion process that another CLI/TUI session started.
 	 * - When we spawned the child, avoids interrupting an external session's active
@@ -6464,17 +6719,26 @@ export class ComputerHostManager {
 	 */
 	async stop(options: { force?: boolean } = {}): Promise<void> {
 		this.stopping = true;
+		this.started = false;
 		try {
 			if (this.healthTimer) {
 				clearInterval(this.healthTimer);
 				this.healthTimer = null;
 			}
+			this.healthTickCount = 0;
 			this.stopPidWatch();
 			this.stopDirectEventPoller();
 			await this.stopVoiceLiveBridge({ flush: false }).catch(() => {});
+			void this.releaseOwnedVoiceSlot();
 			this.cleanupPendingControlToken();
-			this.bindingSessions.clear();
-			this.pendingBinds.clear();
+			// Release server-side resident pin BEFORE detaching SSE and resetting the lease
+			// (bounded 1,000 ms AbortSignal.timeout; swallows network/404 errors cleanly).
+			await this.releaseResidentSession();
+			this.sessionStream.detach();
+			this.turnDispatcher.abortAll();
+			this.leaseManager.reset();
+			this.invalidateDiscoveryCache();
+			this.voiceMuted = false;
 			const child = this.child;
 			const ownedPid = this.ownedPid ?? child?.pid ?? null;
 			if (!child && ownedPid === null) return;
@@ -6557,16 +6821,24 @@ export class ComputerHostManager {
 
 	/** Synchronous emergency cleanup for `process.on("exit")`. */
 	stopNow(): void {
+		this.started = false;
 		if (this.healthTimer) {
 			clearInterval(this.healthTimer);
 			this.healthTimer = null;
 		}
+		this.healthTickCount = 0;
 		this.stopPidWatch();
 		this.stopDirectEventPoller();
 		this.voiceLockLiveBridge?.stopNow();
 		this.voiceLockLiveBridge = null;
 		this.voiceLockLiveCue = null;
 		this.cleanupPendingControlToken();
+		void this.releaseResidentSession();
+		this.sessionStream.detach();
+		this.turnDispatcher.abortAll();
+		this.leaseManager.reset();
+		this.invalidateDiscoveryCache();
+		this.voiceMuted = false;
 		const child = this.child;
 		const ownedPid = this.ownedPid;
 		this.child = null;
@@ -6765,7 +7037,7 @@ export function registerComputerHostIPC(options: {
 		COMPUTER_IPC_CHANNELS.voiceUtterance,
 		async (event, req: ComputerVoiceUtteranceRequest) => {
 			assertTrusted(event);
-			return await manager.relayVoiceUtterance(req);
+			return await manager.relayVoiceUtteranceForIpc(req);
 		},
 	);
 

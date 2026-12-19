@@ -46,14 +46,22 @@ public final class AccessibilityEngine: @unchecked Sendable {
 
     private let policy: PolicyEngine
     private let diffEngine: AXDiffEngine
+    private let focusEpoch: FocusEpochTracker
     private let lock = NSLock()
+    private let mutationCond = NSCondition()
+    private var axMutationSeq: UInt64 = 0
 
     /// Active AXObservers keyed by PID so we don't leak duplicate observers.
     private var observersByPID: [pid_t: (observer: AXObserver, target: Target)] = [:]
 
-    public init(policy: PolicyEngine, diffEngine: AXDiffEngine) {
+    public init(
+        policy: PolicyEngine,
+        diffEngine: AXDiffEngine,
+        focusEpoch: FocusEpochTracker = FocusEpochTracker()
+    ) {
         self.policy = policy
         self.diffEngine = diffEngine
+        self.focusEpoch = focusEpoch
     }
 
     deinit {
@@ -549,7 +557,33 @@ public final class AccessibilityEngine: @unchecked Sendable {
         case .axChange:
             guard let baselineSignature, let current = currentTreeSignature(for: target) else { return false }
             return current != baselineSignature
+
+        case .visualChange, .motionStop:
+            // Handled directly by ScreenCaptureEngine's HFR ring buffer in InputEngine.performWaitUntil.
+            return false
         }
+    }
+
+    public func currentAXMutationSeq() -> UInt64 {
+        mutationCond.lock()
+        defer { mutationCond.unlock() }
+        return axMutationSeq
+    }
+
+    /// Blocks until an `AXObserver` mutation notification advances `axMutationSeq` past
+    /// `afterSeq`, or until `timeoutMs` elapses. Wakes `settle: .change` in `<5 ms` instead
+    /// of fixed 50 ms polling.
+    public func waitForAXMutation(afterSeq: UInt64, timeoutMs: Int) -> Bool {
+        let clampedMs = max(1, min(timeoutMs, 1_500))
+        let deadline = Date().addingTimeInterval(Double(clampedMs) / 1000.0)
+        mutationCond.lock()
+        defer { mutationCond.unlock() }
+        while axMutationSeq <= afterSeq {
+            if !mutationCond.wait(until: deadline) {
+                break
+            }
+        }
+        return axMutationSeq > afterSeq
     }
 
     private func probe(target: Target, match: String? = nil) -> (signature: String?, found: Bool)? {
@@ -973,7 +1007,13 @@ public final class AccessibilityEngine: @unchecked Sendable {
             kAXWindowCreatedNotification as CFString,
             kAXUIElementDestroyedNotification as CFString,
             kAXFocusedWindowChangedNotification as CFString,
+            kAXFocusedUIElementChangedNotification as CFString,
             kAXTitleChangedNotification as CFString,
+            kAXWindowMovedNotification as CFString,
+            kAXWindowResizedNotification as CFString,
+            kAXValueChangedNotification as CFString,
+            kAXSelectedChildrenChangedNotification as CFString,
+            kAXLayoutChangedNotification as CFString,
         ]
         for notif in notifications {
             _ = AXObserverAddNotification(observer, axApp, notif, selfPtr)
@@ -987,9 +1027,13 @@ public final class AccessibilityEngine: @unchecked Sendable {
     }
 
     private func handleAXInvalidation() {
-        // Keep refs monotonic; observers notify us that trees may have mutated.
-        // We don't wipe cached observations aggressively on every title change so ax_diff
-        // stays useful, only on explicit window teardown or target invalidation.
+        // Immediately invalidate cached focus/window snapshots and wake any
+        // `settle: .change` waiter in <5 ms while keeping AX refs monotonic.
+        _ = focusEpoch.invalidate()
+        mutationCond.lock()
+        axMutationSeq &+= 1
+        mutationCond.broadcast()
+        mutationCond.unlock()
     }
 
     private func findRunningApp(bundleId: String) -> NSRunningApplication? {

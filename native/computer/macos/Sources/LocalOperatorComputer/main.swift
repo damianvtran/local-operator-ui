@@ -95,6 +95,34 @@ if args.contains("--verify-pill-editing") {
     exit(passed ? 0 : 1)
 }
 
+// 3b. `--benchmark-actions [--output-json <path>]`: reproducible, memory-efficient native SLO 1
+//     and hardware action benchmark suite running strictly headless (`.prohibited`) with zero focus theft.
+if args.contains("--benchmark-actions") {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.prohibited)
+    do {
+        let report = try MainActor.assumeIsolated {
+            try ActionBenchmarkRunner.runAll()
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let jsonData = try encoder.encode(report)
+        if let outPath = flagValue("--output-json"), !outPath.isEmpty {
+            let outURL = URL(fileURLWithPath: (outPath as NSString).expandingTildeInPath)
+            try FileManager.default.createDirectory(at: outURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try jsonData.write(to: outURL, options: .atomic)
+            print("BENCHMARK_ACTIONS_WRITTEN \(outURL.path)")
+        } else if let text = String(data: jsonData, encoding: .utf8) {
+            print(text)
+        }
+        fflush(stdout)
+        exit(0)
+    } catch {
+        fputs("Failed to run native benchmarks: \(error)\n", stderr)
+        exit(1)
+    }
+}
+
 // 4. Standard LSUIElement background companion daemon mode.
 //    Starts on pure CoreFoundation `CFRunLoopRun()` WITHOUT initializing `NSApplication.shared`
 //    so idle/agent_tool daemons stay < 20 MB RSS; transparently transitions into `NSApplication.shared.run()`

@@ -81,6 +81,10 @@ public final class VoiceCaptureManager: @unchecked Sendable {
         coordinator.setPlaybackSpeaking(speaking)
     }
 
+    public func setAgentBusy(_ busy: Bool) {
+        coordinator.setAgentBusy(busy)
+    }
+
     /// Enables continuous listening for the given `bindingId`.
     /// Requires prior Microphone permission grant and rejects cleanly with
     /// `409 calibration_in_progress` if a calibration sample capture is active.

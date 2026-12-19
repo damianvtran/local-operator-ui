@@ -741,7 +741,7 @@ struct ScreenRecordingTests {
                 desktopPoint: nil, captureBounds: bounds
             ),
             .fromAction(
-                .key(observationId: "o1", keys: ["meta", "enter"]),
+                .key(observationId: "o1", keys: ["meta", "enter"], phase: .press),
                 tMs: 70, appId: "com.apple.Safari", windowId: "12",
                 desktopPoint: nil, captureBounds: bounds
             ),
