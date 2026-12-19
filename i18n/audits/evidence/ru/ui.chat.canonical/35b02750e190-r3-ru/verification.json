@@ -1,0 +1,72 @@
+{
+  "artifact_revision": {
+    "previous_draft_committed": false,
+    "reason": "Removed an extra blank line at report.md EOF before the first artifact commit; regenerated immutable hashes and ledger rows with a new audit ID.",
+    "revision": 3,
+    "supersedes_uncommitted_draft": "35b02750e190-r2-ru"
+  },
+  "changed_keys_from_focused_parent": [
+    "ui.chat.canonical.notice.quota"
+  ],
+  "changed_keys_from_round1": [
+    "ui.chat.canonical.notice.quota"
+  ],
+  "current_equals_paused_head": true,
+  "current_head": "e5bd9a4af78c813b5d889a20dd9813fabedc118c",
+  "current_target_sha256": "d32461d9abfb1bcf60dca3685de7eec17174754c06103ddb5f7e7b7b0b19faff",
+  "exact_match": {
+    "hi": true,
+    "ru": true
+  },
+  "focused_parent_target_sha256": "1c9681235b048df4c4053fb62e17678525f40832dd999aa859a4d99851239130",
+  "focused_scope": "0c55132e92c2223a26b699000b86c8da502c907d..e5bd9a4af78c813b5d889a20dd9813fabedc118c",
+  "kind": "current_runtime_execution",
+  "locale": "ru",
+  "locales": {
+    "hi": {
+      "reset": {
+        "2 hour": "आपके सब्सक्रिप्शन की सीमा पूरी हो गई है। यह सीमा 2 घंटे में रीसेट हो जाएगी।",
+        "3 day": "आपके सब्सक्रिप्शन की सीमा पूरी हो गई है। यह सीमा 3 दिन में रीसेट हो जाएगी।",
+        "30 second": "आपके सब्सक्रिप्शन की सीमा पूरी हो गई है। यह सीमा 30 सेकंड में रीसेट हो जाएगी।",
+        "59 minute": "आपके सब्सक्रिप्शन की सीमा पूरी हो गई है। यह सीमा 59 मिनट में रीसेट हो जाएगी।"
+      },
+      "time_phrases": {
+        "2 hour": "2 घंटे में",
+        "3 day": "3 दिन में",
+        "30 second": "30 सेकंड में",
+        "59 minute": "59 मिनट में"
+      },
+      "values": {
+        "out_of_credits": "आपके Radient Console खाते में क्रेडिट खत्म हो गए हैं।",
+        "quota": "हो सकता है कि आपके खाते की सीमा पूरी हो गई हो। बाद में फिर से कोशिश करें।",
+        "rate_limit": "अभी बहुत ज़्यादा अनुरोध आ रहे हैं। बाद में फिर से कोशिश करें।",
+        "subscription_limit": "आपके सब्सक्रिप्शन की सीमा पूरी हो गई है।",
+        "subscription_limit_reset": "आपके सब्सक्रिप्शन की सीमा पूरी हो गई है। यह सीमा 59 मिनट में रीसेट हो जाएगी।"
+      }
+    },
+    "ru": {
+      "reset": {
+        "2 hour": "Лимит вашей подписки исчерпан. Он обновится через 2 часа.",
+        "3 day": "Лимит вашей подписки исчерпан. Он обновится через 3 дня.",
+        "30 second": "Лимит вашей подписки исчерпан. Он обновится через 30 секунд.",
+        "59 minute": "Лимит вашей подписки исчерпан. Он обновится через 59 минут."
+      },
+      "time_phrases": {
+        "2 hour": "через 2 часа",
+        "3 day": "через 3 дня",
+        "30 second": "через 30 секунд",
+        "59 minute": "через 59 минут"
+      },
+      "values": {
+        "out_of_credits": "Кредиты на вашем аккаунте Radient Console закончились.",
+        "quota": "Возможно, вы достигли лимита учётной записи. Повторите попытку позже.",
+        "rate_limit": "Сейчас слишком много запросов. Повторите попытку позже.",
+        "subscription_limit": "Лимит вашей подписки исчерпан.",
+        "subscription_limit_reset": "Лимит вашей подписки исчерпан. Он обновится через 59 минут."
+      }
+    }
+  },
+  "node": "v24.22.1",
+  "range_diff_output": "1:  dcde4335b4 = 1:  34337adf7f fix(chat): clarify provider limit warnings\n2:  eb81a69df6 = 2:  0c55132e92 fix(i18n): localize account limit warnings\n3:  cc30fa8655 = 3:  e5bd9a4af7 fix(i18n): remediate limit warning translations\n",
+  "render_count": 18
+}

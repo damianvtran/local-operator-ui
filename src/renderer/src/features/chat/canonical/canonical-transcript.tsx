@@ -80,7 +80,13 @@ import {
 } from "@shared/hooks/scroll-to-tail";
 import { useCompletionView } from "@shared/hooks/use-completion-view";
 import { useServerOffline } from "@shared/hooks/use-connectivity-status";
-import { formatDateTime, formatList, formatTime, t } from "@shared/i18n";
+import {
+	formatDateTime,
+	formatList,
+	formatRelativeTime,
+	formatTime,
+	t,
+} from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { scrollRegionToTop } from "@shared/lib/scroll";
 import { cn } from "@shared/lib/utils";
@@ -386,9 +392,11 @@ import {
 	transcriptPaneHoldsPlaceholder,
 } from "./transcript-pane";
 import {
+	type ProviderLimitEvidence,
 	type TranscriptImage,
 	type TranscriptRecord,
 	type TranscriptState,
+	isDefiniteProviderLimitEvidence,
 	isInterruptedFault,
 	isPictureRef,
 	streamDiagnostics,
@@ -3314,6 +3322,46 @@ const RETRY_DELAY =
 	/\b(?:please )?(?:try again|retry) in \d+(?:\.\d+)?\s*(?:seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h)\b\.?/i;
 const NETWORK_RETRY = /^(?:please )?try sending the message again\.?$/i;
 
+function resetRelativeTime(
+	resetsAtMs: number | null | undefined,
+	now: number,
+): string | null {
+	if (typeof resetsAtMs !== "number" || !Number.isFinite(resetsAtMs))
+		return null;
+	const remainingMs = resetsAtMs - now;
+	if (!Number.isFinite(remainingMs) || remainingMs <= 0) return null;
+	// Round to the nearest natural unit, never rounding a future reset down to zero.
+	const seconds = Math.max(1, Math.round(remainingMs / 1000));
+	if (seconds < 60) return formatRelativeTime(seconds, "second");
+	const minutes = Math.max(1, Math.round(remainingMs / 60_000));
+	if (minutes < 60) return formatRelativeTime(minutes, "minute");
+	const hours = Math.max(1, Math.round(remainingMs / 3_600_000));
+	if (hours < 24) return formatRelativeTime(hours, "hour");
+	const days = Math.max(1, Math.round(remainingMs / 86_400_000));
+	return formatRelativeTime(days, "day");
+}
+
+function providerLimitSummary(
+	evidence: ProviderLimitEvidence | undefined,
+): string | null {
+	// Records can be constructed outside the reducer; never let a bypassed or
+	// malformed object turn an uncertain diagnostic into a definite claim.
+	if (!isDefiniteProviderLimitEvidence(evidence)) return null;
+	if (evidence.source === "cached" && evidence.kind === "subscription") {
+		const time = resetRelativeTime(evidence.resets_at_ms, Date.now());
+		return time
+			? t("ui.chat.canonical.notice.subscription_limit_reset", { time })
+			: t("ui.chat.canonical.notice.subscription_limit");
+	}
+	if (evidence.source === "incident" && evidence.kind === "balance") {
+		return t("ui.chat.canonical.notice.out_of_credits", {
+			brand: evidence.brand,
+		});
+	}
+	// Radient keeps its existing account-specific classifier and guidance.
+	return null;
+}
+
 /** Present the entire first line of an error in prose. Only additional lines
  * are a disclosure, unless a specific, actionable summary (quota or a broken
  * watch) already explains the problem. Then the entire diagnostic is detail. */
@@ -3322,6 +3370,7 @@ function TranscriptNotice({
 	level,
 	provider,
 	providerFailure,
+	providerLimit,
 	category,
 	detail,
 	label,
@@ -3333,6 +3382,7 @@ function TranscriptNotice({
 	level: "info" | "warning" | "error";
 	provider?: string | null;
 	providerFailure?: ProviderFailureDetails | null;
+	providerLimit?: ProviderLimitEvidence;
 	category?: string | null;
 	detail?: string | null;
 	label?: string;
@@ -3364,18 +3414,32 @@ function TranscriptNotice({
 		: category === "network" && instruction && NETWORK_RETRY.test(instruction)
 			? instruction
 			: null;
+	// Radient's established wording wins before any generic metadata summary.
 	const wording = action && radientOutOfCreditsWording(incident);
-	const summarized = quota || !!label;
+	const limitFailure =
+		failure === "quota" || failure === "rate-limit" || failure === "billing";
+	const matchingProviderLimit =
+		providerLimit &&
+		`${providerLimit.provider}/${providerLimit.model_id}` === (provider ?? "")
+			? providerLimit
+			: undefined;
+	const limitSummary =
+		action && limitFailure && !wording
+			? providerLimitSummary(matchingProviderLimit)
+			: null;
+	const summarized = quota || !!label || !!limitSummary;
 	const tail = [summarized ? text : rest, detail].filter(Boolean).join("\n");
 	const heading =
 		label ??
-		(failure === "quota"
-			? t("ui.chat.canonical.notice.quota")
-			: level === "warning"
-				? t("ui.chat.canonical.notice.warning")
-				: level === "error"
-					? t("ui.chat.error_block.heading")
-					: null);
+		(limitSummary && failure !== "rate-limit"
+			? limitSummary
+			: failure === "quota"
+				? t("ui.chat.canonical.notice.quota")
+				: level === "warning"
+					? t("ui.chat.canonical.notice.warning")
+					: level === "error"
+						? t("ui.chat.error_block.heading")
+						: null);
 	return (
 		<>
 			<TraceLine
@@ -3383,7 +3447,9 @@ function TranscriptNotice({
 				object={provider ?? undefined}
 				narration={
 					failure === "rate-limit"
-						? t("ui.chat.canonical.supplement.cause.provider_quota")
+						? (wording?.headline ??
+							limitSummary ??
+							t("ui.chat.canonical.notice.rate_limit"))
 						: heading && !summarized
 							? (wording?.headline ?? headline)
 							: undefined
@@ -3581,6 +3647,7 @@ const NoticeRow = memo(function NoticeRow({
 					providerFailure={
 						record.monitorAlert ? undefined : record.providerFailure
 					}
+					providerLimit={record.providerLimit}
 					category={record.category}
 					suppressProviderActions={
 						record.customType === "job_result" ||

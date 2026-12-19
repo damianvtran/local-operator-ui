@@ -704,9 +704,33 @@ test("a Radient 402 filed as a rate limit reads as out of credits", () => {
 		!markup.includes("Open provider settings"),
 		"a balance failure is not repaired in the providers grid",
 	);
+	const withMetadata = renderRecord(
+		incident({
+			...RADIENT_402,
+			providerLimit: {
+				version: 1,
+				provider: "radient",
+				model_id: "auto",
+				brand: "Radient",
+				state: "depleted",
+				kind: "radient",
+				resets_at_ms: null,
+				observed_at_ms: 1_760_000_000_000,
+				evidence_at_ms: 1_760_000_000_000,
+				source: "incident",
+			},
+		}),
+	);
+	assert.equal(
+		withMetadata.replace(/<[^>]*>/g, ""),
+		text,
+		"matching Radient metadata leaves the established wording untouched",
+	);
+	assert.ok(withMetadata.includes('href="/settings?section=radient"'));
+	assert.ok(!withMetadata.includes("You've run out of credits"));
 });
 
-test("a transient rate limit does not claim quota exhaustion or print a category slug", () => {
+test("a transient rate limit explains throttling without claiming account exhaustion", () => {
 	const markup = renderRecord(
 		incident({
 			category: "rate-limit",
@@ -716,7 +740,11 @@ test("a transient rate limit does not claim quota exhaustion or print a category
 		}),
 	);
 	const text = markup.replace(/<[^>]*>/g, "");
-	assert.ok(text.includes("provider limit reached"), text);
+	assert.ok(
+		text.includes("Too many requests right now. Try again later."),
+		text,
+	);
+	assert.ok(!text.includes("provider limit reached"), text);
 	assert.ok(!text.includes("usage limit"), text);
 	assert.ok(!text.includes("rate-limit:"), text);
 	assert.ok(!text.includes("HTTP 429"), text);

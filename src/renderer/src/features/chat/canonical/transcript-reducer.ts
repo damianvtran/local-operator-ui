@@ -300,6 +300,23 @@ export type DeltaFrame = { epoch: string; seq: number };
 
 type TurnIdentity = { generation: number; ownerEpoch?: string };
 
+/**
+ * Structured account-limit evidence emitted by core on a session incident.
+ * Wire keys stay snake case so validation does not invent a second mapping.
+ */
+export type ProviderLimitEvidence = {
+	version: 1;
+	provider: string;
+	model_id: string;
+	brand: string;
+	state: "limit_reached" | "depleted";
+	kind: "subscription" | "balance" | "radient";
+	resets_at_ms: number | null;
+	observed_at_ms: number;
+	evidence_at_ms: number;
+	source: "cached" | "incident";
+};
+
 /** The § 7 tier a record renders at, decided once here rather than per view. */
 type TranscriptPayloadRecord =
 	| {
@@ -885,6 +902,8 @@ type TranscriptPayloadRecord =
 			 * cores and every non-incident custom row.
 			 */
 			providerFailure?: ProviderFailureDetails;
+			/** Validated account-limit evidence matching this incident's head. */
+			providerLimit?: ProviderLimitEvidence;
 			attribution: "user" | "agent" | "system";
 	  }
 	| {
@@ -3769,9 +3788,10 @@ function customRow(
 	customType: string,
 	text: string,
 	details: Record<string, unknown>,
+	previousProviderLimit?: ProviderLimitEvidence,
 ): Pick<
 	Extract<TranscriptRecord, { kind: "custom" }>,
-	"level" | "headline" | "detail" | "category" | "provider"
+	"level" | "headline" | "detail" | "category" | "provider" | "providerLimit"
 > {
 	if (customType === "audio_settle_v1") {
 		// Settlement arrives after the cancelled call as its own durable row.
@@ -3785,7 +3805,10 @@ function customRow(
 		};
 	}
 	if (customType === "session_incident") {
-		return { level: "error", ...incidentRow(text, details) };
+		return {
+			level: "error",
+			...incidentRow(text, details, previousProviderLimit),
+		};
 	}
 	/*
 	 * The statement's own bracket tag repeats the row's label, so the headline
@@ -3849,6 +3872,133 @@ function firstSentenceEnd(text: string): number {
 	return -1;
 }
 
+function finiteTimestamp(value: unknown): value is number {
+	return typeof value === "number" && Number.isFinite(value);
+}
+
+function nonemptyWireString(value: unknown): value is string {
+	return typeof value === "string" && value.trim().length > 0;
+}
+
+function positiveTimestamp(value: unknown): value is number {
+	return finiteTimestamp(value) && value > 0;
+}
+
+/**
+ * Accept only the version-1 source/state/kind/timestamp PAIR that can support
+ * definite account copy. Independent enum checks are insufficient: core emits
+ * direct metadata only for typed billing, and cached metadata only after its
+ * non-passive stored-OAuth subscription identity checks. This pure consumer
+ * guard preserves that distinction without an account or quota lookup.
+ *
+ * A cached reset is compared with the FAILURE observation, never Date.now.
+ * It may validly elapse before render; the summary then omits only the
+ * relative reset clause rather than retroactively invalidating the evidence.
+ */
+export function isDefiniteProviderLimitEvidence(
+	value: unknown,
+): value is ProviderLimitEvidence {
+	if (typeof value !== "object" || value === null || Array.isArray(value))
+		return false;
+	const candidate = value as Record<string, unknown>;
+	const {
+		provider,
+		model_id,
+		brand,
+		state,
+		kind,
+		resets_at_ms,
+		observed_at_ms,
+		evidence_at_ms,
+		source,
+	} = candidate;
+	if (
+		candidate.version !== 1 ||
+		!nonemptyWireString(provider) ||
+		!nonemptyWireString(model_id) ||
+		!nonemptyWireString(brand) ||
+		!positiveTimestamp(observed_at_ms) ||
+		!positiveTimestamp(evidence_at_ms)
+	)
+		return false;
+	if (source === "incident") {
+		return (
+			state === "depleted" &&
+			(kind === "balance" || kind === "radient") &&
+			resets_at_ms === null &&
+			evidence_at_ms === observed_at_ms
+		);
+	}
+	if (
+		source !== "cached" ||
+		state !== "limit_reached" ||
+		kind !== "subscription"
+	)
+		return false;
+	return (
+		evidence_at_ms <= observed_at_ms &&
+		finiteTimestamp(resets_at_ms) &&
+		resets_at_ms > observed_at_ms
+	);
+}
+
+function sameProviderLimit(
+	a: ProviderLimitEvidence,
+	b: ProviderLimitEvidence,
+): boolean {
+	return (
+		a.version === b.version &&
+		a.provider === b.provider &&
+		a.model_id === b.model_id &&
+		a.brand === b.brand &&
+		a.state === b.state &&
+		a.kind === b.kind &&
+		a.resets_at_ms === b.resets_at_ms &&
+		a.observed_at_ms === b.observed_at_ms &&
+		a.evidence_at_ms === b.evidence_at_ms &&
+		a.source === b.source
+	);
+}
+
+/**
+ * Admit only definite, well-formed evidence for the exact provider/model in the
+ * incident head. Prose never supplements a missing field. Keeping the previous
+ * equal object also preserves the reducer's no-change reference guarantee.
+ */
+function providerLimitEvidence(
+	value: unknown,
+	incidentProvider: string | null,
+	previous?: ProviderLimitEvidence,
+): ProviderLimitEvidence | undefined {
+	if (!isDefiniteProviderLimitEvidence(value)) return undefined;
+	const {
+		provider,
+		model_id,
+		brand,
+		state,
+		kind,
+		resets_at_ms,
+		observed_at_ms,
+		evidence_at_ms,
+		source,
+	} = value;
+	const head = incidentProvider?.trim() ?? "";
+	if (!head || `${provider}/${model_id}` !== head) return undefined;
+	const parsed: ProviderLimitEvidence = {
+		version: 1,
+		provider,
+		model_id,
+		brand,
+		state,
+		kind,
+		resets_at_ms,
+		observed_at_ms,
+		evidence_at_ms,
+		source,
+	};
+	return previous && sameProviderLimit(parsed, previous) ? previous : parsed;
+}
+
 /**
  * The three facts a `session_incident` row paints.
  *
@@ -3869,9 +4019,10 @@ function firstSentenceEnd(text: string): number {
 function incidentRow(
 	text: string,
 	details: Record<string, unknown>,
+	previousProviderLimit?: ProviderLimitEvidence,
 ): Pick<
 	Extract<TranscriptRecord, { kind: "custom" }>,
-	"headline" | "detail" | "category" | "provider"
+	"headline" | "detail" | "category" | "provider" | "providerLimit"
 > {
 	const lines = text.split("\n");
 	const head = lines[0].match(INCIDENT_HEAD);
@@ -3881,6 +4032,12 @@ function incidentRow(
 		(head ? lines[0].slice(head[0].length) : lines[0]).trim() ||
 		text.trim();
 	const tail = lines.slice(1).join("\n").trim();
+	const incidentProvider = (head?.[1] ?? "").trim() || null;
+	const providerLimit = providerLimitEvidence(
+		details.provider_limit,
+		incidentProvider,
+		previousProviderLimit,
+	);
 	return {
 		// The head's parenthetical is the `provider/model` that died, and the
 		// harness's own advice for a rate limit is "tell the user which provider
@@ -3888,10 +4045,11 @@ function incidentRow(
 		// `object` column rather than the message, which is the ledger's slot for
 		// a machine-voice identifier (a path, a URL, a command) and keeps the
 		// vendor's own error string intact as the sentence.
-		provider: (head?.[1] ?? "").trim() || null,
+		provider: incidentProvider,
 		category: (head?.[2] ?? "").trim() || null,
 		headline: message,
 		detail: tail || null,
+		...(providerLimit ? { providerLimit } : {}),
 	};
 }
 
@@ -4876,7 +5034,12 @@ function durableRecordBody(
 				: {}),
 			attribution:
 				(payload.attribution as "user" | "agent" | "system") ?? "system",
-			...customRow(customType, text, details),
+			...customRow(
+				customType,
+				text,
+				details,
+				previous?.kind === "custom" ? previous.providerLimit : undefined,
+			),
 		};
 	}
 	const role = String(payload.role ?? "");

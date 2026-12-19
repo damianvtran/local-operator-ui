@@ -4740,30 +4740,48 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.canonical",
-			"source_sha256": "78f24a4496c0984b6bd18aeb69346855f16c050ba531c2b5645d8ad58e2b5b6e",
-			"target_sha256": "70243b467c3dcfdb491c8390ff83984b2fc43c7e568d3fa42425b14834e488de",
+			"source_sha256": "567897707c7e3bcf02bf0d34c283f25f8f798996f17d58edd0b820827c51a6cc",
+			"target_sha256": "e6adc88ba71165f38ba6d2b554f2753533e4db4618758010c676baf753d18f9a",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google-vertex/gemini-4-neon",
-				"date": "2026-12-16",
-				"note": "Only ui.chat.canonical.inline_ui.reply.dismiss_all (1 added key); prior translator metadata preserved in receipt and superseded history."
+				"model": "openrouter/mistralai/mistral-5-flash",
+				"date": "2026-12-18",
+				"note": "Translator session d7b20ab25770; translation 0c55132e92c2223a26b699000b86c8da502c907d; current rebase e5bd9a4af78c813b5d889a20dd9813fabedc118c patch-identical."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google-vertex/gemini-4-neon",
-					"date": "2026-12-16",
+					"model": "openrouter/mistralai/mistral-5-flash",
+					"date": "2026-12-18",
 					"result": "clean",
-					"instance": "1a575061f31c",
+					"instance": "35b02750e190-r3-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/1a575061f31c.json",
-					"receipt_sha256": "c7a28e8e379dbe8f48b470dd9ff511906a37cbbc7132969821457d63c5e84632",
-					"scope": "ui.chat.canonical.inline_ui.reply.dismiss_all (1 added key)"
+					"receipt": "i18n/receipts/35b02750e190-r3-es.json",
+					"receipt_sha256": "ae32dbb9fdcbf17522c00eb85e19fc12458a8715469246ad1db31581eababfc0",
+					"scope": "full 66799726e916ed2cda35f51531d4dc3b9fe195d2..e5bd9a4af78c813b5d889a20dd9813fabedc118c; focused 0c55132e92c2223a26b699000b86c8da502c907d..e5bd9a4af78c813b5d889a20dd9813fabedc118c",
+					"note": "Wave 2 clean; round-1 clean retained on identical source/context/target bytes and patch-identical rebase; no rendered-fit claim."
+				},
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+					"date": "2026-12-19",
+					"result": "clean",
+					"instance": "006a365a91d6-r4-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/006a365a91d6-r4-es.json",
+					"receipt_sha256": "a7de722d26692d8ab0bfcd92a011e1b12e49c91e55388a691c687281af180c22",
+					"scope": "Context-only delta 4034bfd446..fbec257a0235d3146b387377742cbaa5060adf1e within full PR a0c297cbeb34b37f73152beca06563e8fa348f18..fbec257a0235d3146b387377742cbaa5060adf1e: revised English context for subscription_limit and subscription_limit_reset; 5 provider-limit keys re-audited; targets and English catalogue byte-identical since r3.",
+					"note": "R4 delta re-audit (revised context e9dda148): 5 provider-limit keys across 7 locales; 0 findings. r3 retained; r4 binds current English, context and target bytes."
 				}
 			],
 			"status": "audited",
@@ -6008,6 +6026,29 @@
 							"receipt_sha256": "cb3e3a438ee4fb055c11c882409e432b659ab32bc1473822da7147ed3abc8379",
 							"scope": "ui.chat.canonical.inline_ui.reply.* only: 13 new keys against 07b1322307d3. Whole files hashed; the 625 prior messages and their context are unchanged and were not re-audited.",
 							"note": "Independent catalogue and ICU runtime review. See i18n/audits/evidence/inline-replies-b078070b3118-manifest.json."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "78f24a4496c0984b6bd18aeb69346855f16c050ba531c2b5645d8ad58e2b5b6e",
+					"target_sha256": "70243b467c3dcfdb491c8390ff83984b2fc43c7e568d3fa42425b14834e488de",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "1a575061f31c",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/1a575061f31c.json",
+							"receipt_sha256": "c7a28e8e379dbe8f48b470dd9ff511906a37cbbc7132969821457d63c5e84632",
+							"scope": "ui.chat.canonical.inline_ui.reply.dismiss_all (1 added key)"
 						}
 					],
 					"status": "audited"
@@ -27462,30 +27503,48 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.canonical",
-			"source_sha256": "78f24a4496c0984b6bd18aeb69346855f16c050ba531c2b5645d8ad58e2b5b6e",
-			"target_sha256": "bfa6032fd1e6e59b27569e6b9b8a06cf3d91edf4968be792bbfe329dc1ffb158",
+			"source_sha256": "567897707c7e3bcf02bf0d34c283f25f8f798996f17d58edd0b820827c51a6cc",
+			"target_sha256": "83997f4d821dfc8b607c985269370409e955df93d0d60dcd37202a0e6855a5a9",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google-vertex/gemini-4-neon",
-				"date": "2026-12-16",
-				"note": "Only ui.chat.canonical.inline_ui.reply.dismiss_all (1 added key); prior translator metadata preserved in receipt and superseded history."
+				"model": "openrouter/mistralai/mistral-5-flash",
+				"date": "2026-12-18",
+				"note": "Translator session d7b20ab25770; translation 0c55132e92c2223a26b699000b86c8da502c907d; current rebase e5bd9a4af78c813b5d889a20dd9813fabedc118c patch-identical."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google-vertex/gemini-4-neon",
-					"date": "2026-12-16",
+					"model": "openrouter/mistralai/mistral-5-flash",
+					"date": "2026-12-18",
 					"result": "clean",
-					"instance": "1a575061f31c",
+					"instance": "35b02750e190-r3-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/1a575061f31c.json",
-					"receipt_sha256": "c7a28e8e379dbe8f48b470dd9ff511906a37cbbc7132969821457d63c5e84632",
-					"scope": "ui.chat.canonical.inline_ui.reply.dismiss_all (1 added key)"
+					"receipt": "i18n/receipts/35b02750e190-r3-fr.json",
+					"receipt_sha256": "8708cc6368e7d3efa16e610de0e431f4e5f3f3187ee2be11fdbc66800d5f9caa",
+					"scope": "full 66799726e916ed2cda35f51531d4dc3b9fe195d2..e5bd9a4af78c813b5d889a20dd9813fabedc118c; focused 0c55132e92c2223a26b699000b86c8da502c907d..e5bd9a4af78c813b5d889a20dd9813fabedc118c",
+					"note": "Wave 2 clean; round-1 clean retained on identical source/context/target bytes and patch-identical rebase; no rendered-fit claim."
+				},
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+					"date": "2026-12-19",
+					"result": "clean",
+					"instance": "006a365a91d6-r4-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/006a365a91d6-r4-fr.json",
+					"receipt_sha256": "90f9bb4a33b58e90c84878357208b884259eb0ec4b8896ecf4f3b5beb4086843",
+					"scope": "Context-only delta 4034bfd446..fbec257a0235d3146b387377742cbaa5060adf1e within full PR a0c297cbeb34b37f73152beca06563e8fa348f18..fbec257a0235d3146b387377742cbaa5060adf1e: revised English context for subscription_limit and subscription_limit_reset; 5 provider-limit keys re-audited; targets and English catalogue byte-identical since r3.",
+					"note": "R4 delta re-audit (revised context e9dda148): 5 provider-limit keys across 7 locales; 0 findings. r3 retained; r4 binds current English, context and target bytes."
 				}
 			],
 			"status": "audited",
@@ -28781,6 +28840,29 @@
 							"receipt_sha256": "0f40b0c9e5cf1cb48345a160dd1acf60b5c5e5e459888c1e2a4fadddef083f8e",
 							"scope": "ui.chat.canonical.inline_ui.reply.* only: 13 new keys against 07b1322307d3. Whole files hashed; the 625 prior messages and their context are unchanged and were not re-audited.",
 							"note": "Independent catalogue and ICU runtime review. See i18n/audits/evidence/inline-replies-b078070b3118-manifest.json."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "78f24a4496c0984b6bd18aeb69346855f16c050ba531c2b5645d8ad58e2b5b6e",
+					"target_sha256": "bfa6032fd1e6e59b27569e6b9b8a06cf3d91edf4968be792bbfe329dc1ffb158",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "1a575061f31c",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/1a575061f31c.json",
+							"receipt_sha256": "c7a28e8e379dbe8f48b470dd9ff511906a37cbbc7132969821457d63c5e84632",
+							"scope": "ui.chat.canonical.inline_ui.reply.dismiss_all (1 added key)"
 						}
 					],
 					"status": "audited"
@@ -50712,30 +50794,48 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.canonical",
-			"source_sha256": "78f24a4496c0984b6bd18aeb69346855f16c050ba531c2b5645d8ad58e2b5b6e",
-			"target_sha256": "08e7c5b62e24c2ea81350af625961c5d667eac1299f86ebc12611f483e16ac5c",
+			"source_sha256": "567897707c7e3bcf02bf0d34c283f25f8f798996f17d58edd0b820827c51a6cc",
+			"target_sha256": "ce2260590cd984c953e60ec3c0ab8d6c7b93a93ff519ab64ac4f4ac37add9e9d",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google-vertex/gemini-4-neon",
-				"date": "2026-12-16",
-				"note": "Only ui.chat.canonical.inline_ui.reply.dismiss_all (1 added key); prior translator metadata preserved in receipt and superseded history."
+				"model": "openrouter/mistralai/mistral-5-flash",
+				"date": "2026-12-18",
+				"note": "Translator session d7b20ab25770; translation 0c55132e92c2223a26b699000b86c8da502c907d; remediation e5bd9a4af78c813b5d889a20dd9813fabedc118c."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google-vertex/gemini-4-neon",
-					"date": "2026-12-16",
+					"model": "openrouter/mistralai/mistral-5-flash",
+					"date": "2026-12-18",
 					"result": "clean",
-					"instance": "1a575061f31c",
+					"instance": "35b02750e190-r3-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/1a575061f31c.json",
-					"receipt_sha256": "c7a28e8e379dbe8f48b470dd9ff511906a37cbbc7132969821457d63c5e84632",
-					"scope": "ui.chat.canonical.inline_ui.reply.dismiss_all (1 added key)"
+					"receipt": "i18n/receipts/35b02750e190-r3-hi.json",
+					"receipt_sha256": "aa700820999c5a85971547a5eda68d456b6c6fb27b75d98760cf3bceee0d7656",
+					"scope": "full 66799726e916ed2cda35f51531d4dc3b9fe195d2..e5bd9a4af78c813b5d889a20dd9813fabedc118c; focused 0c55132e92c2223a26b699000b86c8da502c907d..e5bd9a4af78c813b5d889a20dd9813fabedc118c",
+					"note": "Wave 2 clean; hi reset verified at 59 minutes and 30s/2h/3d through the real runtime; no rendered-fit claim."
+				},
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+					"date": "2026-12-19",
+					"result": "clean",
+					"instance": "006a365a91d6-r4-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/006a365a91d6-r4-hi.json",
+					"receipt_sha256": "d4c47e2b07aede1deb543761f0e3e585408589045fe5078b8192f8306c04e034",
+					"scope": "Context-only delta 4034bfd446..fbec257a0235d3146b387377742cbaa5060adf1e within full PR a0c297cbeb34b37f73152beca06563e8fa348f18..fbec257a0235d3146b387377742cbaa5060adf1e: revised English context for subscription_limit and subscription_limit_reset; 5 provider-limit keys re-audited; targets and English catalogue byte-identical since r3.",
+					"note": "R4 delta re-audit (revised context e9dda148): 5 provider-limit keys across 7 locales; 0 findings. r3 retained; r4 binds current English, context and target bytes."
 				}
 			],
 			"status": "audited",
@@ -52007,6 +52107,29 @@
 							"receipt_sha256": "a7652d4f045747c001009f2c579e60b7c037423fcf36ca0e0507846fdc3eb9c2",
 							"scope": "ui.chat.canonical.inline_ui.reply.* only: 13 new keys against 07b1322307d3. Whole files hashed; the 625 prior messages and their context are unchanged and were not re-audited.",
 							"note": "Independent catalogue and ICU runtime review. See i18n/audits/evidence/inline-replies-b078070b3118-manifest.json."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "78f24a4496c0984b6bd18aeb69346855f16c050ba531c2b5645d8ad58e2b5b6e",
+					"target_sha256": "08e7c5b62e24c2ea81350af625961c5d667eac1299f86ebc12611f483e16ac5c",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "1a575061f31c",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/1a575061f31c.json",
+							"receipt_sha256": "c7a28e8e379dbe8f48b470dd9ff511906a37cbbc7132969821457d63c5e84632",
+							"scope": "ui.chat.canonical.inline_ui.reply.dismiss_all (1 added key)"
 						}
 					],
 					"status": "audited"
@@ -73490,30 +73613,48 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.canonical",
-			"source_sha256": "78f24a4496c0984b6bd18aeb69346855f16c050ba531c2b5645d8ad58e2b5b6e",
-			"target_sha256": "babcbb24312e6ee8b1f5437b3395808978da5c1f3d4c6cc1838147dd1e205791",
+			"source_sha256": "567897707c7e3bcf02bf0d34c283f25f8f798996f17d58edd0b820827c51a6cc",
+			"target_sha256": "d32461d9abfb1bcf60dca3685de7eec17174754c06103ddb5f7e7b7b0b19faff",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google-vertex/gemini-4-neon",
-				"date": "2026-12-16",
-				"note": "Only ui.chat.canonical.inline_ui.reply.dismiss_all (1 added key); prior translator metadata preserved in receipt and superseded history."
+				"model": "openrouter/mistralai/mistral-5-flash",
+				"date": "2026-12-18",
+				"note": "Translator session d7b20ab25770; translation 0c55132e92c2223a26b699000b86c8da502c907d; remediation e5bd9a4af78c813b5d889a20dd9813fabedc118c."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google-vertex/gemini-4-neon",
-					"date": "2026-12-16",
+					"model": "openrouter/mistralai/mistral-5-flash",
+					"date": "2026-12-18",
 					"result": "clean",
-					"instance": "1a575061f31c",
+					"instance": "35b02750e190-r3-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/1a575061f31c.json",
-					"receipt_sha256": "c7a28e8e379dbe8f48b470dd9ff511906a37cbbc7132969821457d63c5e84632",
-					"scope": "ui.chat.canonical.inline_ui.reply.dismiss_all (1 added key)"
+					"receipt": "i18n/receipts/35b02750e190-r3-ru.json",
+					"receipt_sha256": "0d60658155a23c1b0f142b4b7f41209202c499864cd30f522bf36bb8e7e47ee9",
+					"scope": "full 66799726e916ed2cda35f51531d4dc3b9fe195d2..e5bd9a4af78c813b5d889a20dd9813fabedc118c; focused 0c55132e92c2223a26b699000b86c8da502c907d..e5bd9a4af78c813b5d889a20dd9813fabedc118c",
+					"note": "Wave 2 clean; ru quota remediation verified through formatRelativeTime()+messages.translate(); other keys byte-identical; no rendered-fit claim."
+				},
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+					"date": "2026-12-19",
+					"result": "clean",
+					"instance": "006a365a91d6-r4-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/006a365a91d6-r4-ru.json",
+					"receipt_sha256": "e8a7659b4ac677910a2b4b656c76b1d3cb677e367b6693cffdc6decfd8b171fc",
+					"scope": "Context-only delta 4034bfd446..fbec257a0235d3146b387377742cbaa5060adf1e within full PR a0c297cbeb34b37f73152beca06563e8fa348f18..fbec257a0235d3146b387377742cbaa5060adf1e: revised English context for subscription_limit and subscription_limit_reset; 5 provider-limit keys re-audited; targets and English catalogue byte-identical since r3.",
+					"note": "R4 delta re-audit (revised context e9dda148): 5 provider-limit keys across 7 locales; 0 findings. r3 retained; r4 binds current English, context and target bytes."
 				}
 			],
 			"status": "audited",
@@ -74761,6 +74902,29 @@
 							"receipt_sha256": "3a6b20b4747c8970656362b17ff53157cb8d5747e82109f385d6a0db4cf7807d",
 							"scope": "ui.chat.canonical.inline_ui.reply.* only: 13 new keys against 07b1322307d3. Whole files hashed; the 625 prior messages and their context are unchanged and were not re-audited.",
 							"note": "Independent catalogue and ICU runtime review. See i18n/audits/evidence/inline-replies-b078070b3118-manifest.json."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "78f24a4496c0984b6bd18aeb69346855f16c050ba531c2b5645d8ad58e2b5b6e",
+					"target_sha256": "babcbb24312e6ee8b1f5437b3395808978da5c1f3d4c6cc1838147dd1e205791",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "1a575061f31c",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/1a575061f31c.json",
+							"receipt_sha256": "c7a28e8e379dbe8f48b470dd9ff511906a37cbbc7132969821457d63c5e84632",
+							"scope": "ui.chat.canonical.inline_ui.reply.dismiss_all (1 added key)"
 						}
 					],
 					"status": "audited"
@@ -96336,30 +96500,48 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.canonical",
-			"source_sha256": "78f24a4496c0984b6bd18aeb69346855f16c050ba531c2b5645d8ad58e2b5b6e",
-			"target_sha256": "39228c8edcc047e6ef9d9f2f959538e9f389cba1c81c5c70e10b790de1b72386",
+			"source_sha256": "567897707c7e3bcf02bf0d34c283f25f8f798996f17d58edd0b820827c51a6cc",
+			"target_sha256": "46343c65da4209ecaa58f959546d0ecba7eacf4f7a99b9a2b6fd64792d9ade94",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google-vertex/gemini-4-neon",
-				"date": "2026-12-16",
-				"note": "Only ui.chat.canonical.inline_ui.reply.dismiss_all (1 added key); prior translator metadata preserved in receipt and superseded history."
+				"model": "openrouter/mistralai/mistral-5-flash",
+				"date": "2026-12-18",
+				"note": "Translator session d7b20ab25770; translation 0c55132e92c2223a26b699000b86c8da502c907d; current rebase e5bd9a4af78c813b5d889a20dd9813fabedc118c patch-identical."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google-vertex/gemini-4-neon",
-					"date": "2026-12-16",
+					"model": "openrouter/mistralai/mistral-5-flash",
+					"date": "2026-12-18",
 					"result": "clean",
-					"instance": "1a575061f31c",
+					"instance": "35b02750e190-r3-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/1a575061f31c.json",
-					"receipt_sha256": "c7a28e8e379dbe8f48b470dd9ff511906a37cbbc7132969821457d63c5e84632",
-					"scope": "ui.chat.canonical.inline_ui.reply.dismiss_all (1 added key)"
+					"receipt": "i18n/receipts/35b02750e190-r3-ur.json",
+					"receipt_sha256": "7587aaf356ba15b251c2a7458b4113bd25fd26d041df09ca9c0c90c0da1ae558",
+					"scope": "full 66799726e916ed2cda35f51531d4dc3b9fe195d2..e5bd9a4af78c813b5d889a20dd9813fabedc118c; focused 0c55132e92c2223a26b699000b86c8da502c907d..e5bd9a4af78c813b5d889a20dd9813fabedc118c",
+					"note": "Wave 2 clean; round-1 clean retained on identical source/context/target bytes and patch-identical rebase; no rendered-fit claim."
+				},
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+					"date": "2026-12-19",
+					"result": "clean",
+					"instance": "006a365a91d6-r4-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/006a365a91d6-r4-ur.json",
+					"receipt_sha256": "d46b78d0a1010ef99cc54a9d609304289c56bb0206672c7867736e784a63fa06",
+					"scope": "Context-only delta 4034bfd446..fbec257a0235d3146b387377742cbaa5060adf1e within full PR a0c297cbeb34b37f73152beca06563e8fa348f18..fbec257a0235d3146b387377742cbaa5060adf1e: revised English context for subscription_limit and subscription_limit_reset; 5 provider-limit keys re-audited; targets and English catalogue byte-identical since r3.",
+					"note": "R4 delta re-audit (revised context e9dda148): 5 provider-limit keys across 7 locales; 0 findings. r3 retained; r4 binds current English, context and target bytes."
 				}
 			],
 			"status": "audited",
@@ -97675,6 +97857,29 @@
 							"receipt_sha256": "2e239fd73fb692b0fcbcb45c0a573ba1afc80d466e5f2bd54a06f247967560c6",
 							"scope": "ui.chat.canonical.inline_ui.reply.* only: 13 new keys against 07b1322307d3. Whole files hashed; the 625 prior messages and their context are unchanged and were not re-audited.",
 							"note": "Independent catalogue and ICU runtime review. See i18n/audits/evidence/inline-replies-b078070b3118-manifest.json."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "78f24a4496c0984b6bd18aeb69346855f16c050ba531c2b5645d8ad58e2b5b6e",
+					"target_sha256": "39228c8edcc047e6ef9d9f2f959538e9f389cba1c81c5c70e10b790de1b72386",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "1a575061f31c",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/1a575061f31c.json",
+							"receipt_sha256": "c7a28e8e379dbe8f48b470dd9ff511906a37cbbc7132969821457d63c5e84632",
+							"scope": "ui.chat.canonical.inline_ui.reply.dismiss_all (1 added key)"
 						}
 					],
 					"status": "audited"
@@ -119141,30 +119346,48 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.canonical",
-			"source_sha256": "78f24a4496c0984b6bd18aeb69346855f16c050ba531c2b5645d8ad58e2b5b6e",
-			"target_sha256": "526474c17dbac021d397073b21879b422b8c57938588aca4104709cb7bbf0643",
+			"source_sha256": "567897707c7e3bcf02bf0d34c283f25f8f798996f17d58edd0b820827c51a6cc",
+			"target_sha256": "abd4ce30c94d687c7624d0c8f53255f408c99423e7aadc01cc20f76e87b2b89f",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google-vertex/gemini-4-neon",
-				"date": "2026-12-16",
-				"note": "Only ui.chat.canonical.inline_ui.reply.dismiss_all (1 added key); prior translator metadata preserved in receipt and superseded history."
+				"model": "openrouter/mistralai/mistral-5-flash",
+				"date": "2026-12-18",
+				"note": "Translator session d7b20ab25770; translation 0c55132e92c2223a26b699000b86c8da502c907d; current rebase e5bd9a4af78c813b5d889a20dd9813fabedc118c patch-identical."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google-vertex/gemini-4-neon",
-					"date": "2026-12-16",
+					"model": "openrouter/mistralai/mistral-5-flash",
+					"date": "2026-12-18",
 					"result": "clean",
-					"instance": "1a575061f31c",
+					"instance": "35b02750e190-r3-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/1a575061f31c.json",
-					"receipt_sha256": "c7a28e8e379dbe8f48b470dd9ff511906a37cbbc7132969821457d63c5e84632",
-					"scope": "ui.chat.canonical.inline_ui.reply.dismiss_all (1 added key)"
+					"receipt": "i18n/receipts/35b02750e190-r3-vi.json",
+					"receipt_sha256": "2d592f3c4435c73f2f0e4aeb9e56079508204547f401256b1dfa3e2cc903a338",
+					"scope": "full 66799726e916ed2cda35f51531d4dc3b9fe195d2..e5bd9a4af78c813b5d889a20dd9813fabedc118c; focused 0c55132e92c2223a26b699000b86c8da502c907d..e5bd9a4af78c813b5d889a20dd9813fabedc118c",
+					"note": "Wave 2 clean; round-1 clean retained on identical source/context/target bytes and patch-identical rebase; no rendered-fit claim."
+				},
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+					"date": "2026-12-19",
+					"result": "clean",
+					"instance": "006a365a91d6-r4-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/006a365a91d6-r4-vi.json",
+					"receipt_sha256": "e82c88e06632dfe5c55b6cbef22c547a6b49c6551be52f7509fcd2cf305fae86",
+					"scope": "Context-only delta 4034bfd446..fbec257a0235d3146b387377742cbaa5060adf1e within full PR a0c297cbeb34b37f73152beca06563e8fa348f18..fbec257a0235d3146b387377742cbaa5060adf1e: revised English context for subscription_limit and subscription_limit_reset; 5 provider-limit keys re-audited; targets and English catalogue byte-identical since r3.",
+					"note": "R4 delta re-audit (revised context e9dda148): 5 provider-limit keys across 7 locales; 0 findings. r3 retained; r4 binds current English, context and target bytes."
 				}
 			],
 			"status": "audited",
@@ -120448,6 +120671,29 @@
 							"receipt_sha256": "69f9d252a10447ed1089f25fb8f98fe6f300cab39e791a7593113a7b183b62d4",
 							"scope": "ui.chat.canonical.inline_ui.reply.* only: 13 new keys against 07b1322307d3. Whole files hashed; the 625 prior messages and their context are unchanged and were not re-audited.",
 							"note": "Independent catalogue and ICU runtime review. See i18n/audits/evidence/inline-replies-b078070b3118-manifest.json."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "78f24a4496c0984b6bd18aeb69346855f16c050ba531c2b5645d8ad58e2b5b6e",
+					"target_sha256": "526474c17dbac021d397073b21879b422b8c57938588aca4104709cb7bbf0643",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "1a575061f31c",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/1a575061f31c.json",
+							"receipt_sha256": "c7a28e8e379dbe8f48b470dd9ff511906a37cbbc7132969821457d63c5e84632",
+							"scope": "ui.chat.canonical.inline_ui.reply.dismiss_all (1 added key)"
 						}
 					],
 					"status": "audited"
@@ -142703,30 +142949,48 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.canonical",
-			"source_sha256": "78f24a4496c0984b6bd18aeb69346855f16c050ba531c2b5645d8ad58e2b5b6e",
-			"target_sha256": "f2c5846841112b4686e753e0a01775c14a662557d182a66226585c423ad78b92",
+			"source_sha256": "567897707c7e3bcf02bf0d34c283f25f8f798996f17d58edd0b820827c51a6cc",
+			"target_sha256": "9076242ec9ba62c3de25f3f4d3bf79012037243276e35aa4102d28fda42c80a0",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google-vertex/gemini-4-neon",
-				"date": "2026-12-16",
-				"note": "Only ui.chat.canonical.inline_ui.reply.dismiss_all (1 added key); prior translator metadata preserved in receipt and superseded history."
+				"model": "openrouter/mistralai/mistral-5-flash",
+				"date": "2026-12-18",
+				"note": "Translator session d7b20ab25770; translation 0c55132e92c2223a26b699000b86c8da502c907d; current rebase e5bd9a4af78c813b5d889a20dd9813fabedc118c patch-identical."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google-vertex/gemini-4-neon",
-					"date": "2026-12-16",
+					"model": "openrouter/mistralai/mistral-5-flash",
+					"date": "2026-12-18",
 					"result": "clean",
-					"instance": "1a575061f31c",
+					"instance": "35b02750e190-r3-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/1a575061f31c.json",
-					"receipt_sha256": "c7a28e8e379dbe8f48b470dd9ff511906a37cbbc7132969821457d63c5e84632",
-					"scope": "ui.chat.canonical.inline_ui.reply.dismiss_all (1 added key)"
+					"receipt": "i18n/receipts/35b02750e190-r3-zh-CN.json",
+					"receipt_sha256": "d67c039eb6831159ec4318e6c839a52ca46768a43e5448789b6f14b8b40b0d09",
+					"scope": "full 66799726e916ed2cda35f51531d4dc3b9fe195d2..e5bd9a4af78c813b5d889a20dd9813fabedc118c; focused 0c55132e92c2223a26b699000b86c8da502c907d..e5bd9a4af78c813b5d889a20dd9813fabedc118c",
+					"note": "Wave 2 clean; round-1 clean retained on identical source/context/target bytes and patch-identical rebase; no rendered-fit claim."
+				},
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+					"date": "2026-12-19",
+					"result": "clean",
+					"instance": "006a365a91d6-r4-zh-CN",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/006a365a91d6-r4-zh-CN.json",
+					"receipt_sha256": "2fcfcb4cc60c1804fafecb80d444c7570f22b21495c887671eff50309299db22",
+					"scope": "Context-only delta 4034bfd446..fbec257a0235d3146b387377742cbaa5060adf1e within full PR a0c297cbeb34b37f73152beca06563e8fa348f18..fbec257a0235d3146b387377742cbaa5060adf1e: revised English context for subscription_limit and subscription_limit_reset; 5 provider-limit keys re-audited; targets and English catalogue byte-identical since r3.",
+					"note": "R4 delta re-audit (revised context e9dda148): 5 provider-limit keys across 7 locales; 0 findings. r3 retained; r4 binds current English, context and target bytes."
 				}
 			],
 			"status": "audited",
@@ -143986,6 +144250,29 @@
 							"receipt_sha256": "a06570b05ddc04894dfecfb79521691ef797707f375a55fb1fdbf9f82bfc8af3",
 							"scope": "ui.chat.canonical.inline_ui.reply.* only: 13 new keys against 07b1322307d3. Whole files hashed; the 625 prior messages and their context are unchanged and were not re-audited.",
 							"note": "Independent catalogue and ICU runtime review. See i18n/audits/evidence/inline-replies-b078070b3118-manifest.json."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "78f24a4496c0984b6bd18aeb69346855f16c050ba531c2b5645d8ad58e2b5b6e",
+					"target_sha256": "f2c5846841112b4686e753e0a01775c14a662557d182a66226585c423ad78b92",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-16",
+							"result": "clean",
+							"instance": "1a575061f31c",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/1a575061f31c.json",
+							"receipt_sha256": "c7a28e8e379dbe8f48b470dd9ff511906a37cbbc7132969821457d63c5e84632",
+							"scope": "ui.chat.canonical.inline_ui.reply.dismiss_all (1 added key)"
 						}
 					],
 					"status": "audited"

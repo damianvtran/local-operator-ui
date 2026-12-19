@@ -1,0 +1,21 @@
+{
+  "artifact_revision": {
+    "previous_draft_committed": false,
+    "reason": "Removed an extra blank line at report.md EOF before the first artifact commit; regenerated immutable hashes and ledger rows with a new audit ID.",
+    "revision": 3,
+    "supersedes_uncommitted_draft": "35b02750e190-r2-fr"
+  },
+  "current_equals_paused_head": true,
+  "current_equals_round1": true,
+  "current_rerender_performed": false,
+  "current_target_sha256": "83997f4d821dfc8b607c985269370409e955df93d0d60dcd37202a0e6855a5a9",
+  "kind": "retained_round1_verification_manifest",
+  "range_diff_output": "1:  dcde4335b4 = 1:  34337adf7f fix(chat): clarify provider limit warnings\n2:  eb81a69df6 = 2:  0c55132e92 fix(i18n): localize account limit warnings\n3:  cc30fa8655 = 3:  e5bd9a4af7 fix(i18n): remediate limit warning translations\n",
+  "retention_basis": "Exact current/round-1 SHA-256 equality for English, context, and this target; current range-diff is patch-identical; format.ts and messages.ts are byte-identical; provider resetRelativeTime/providerLimitSummary sections are identical.",
+  "round1_all_locale_translate_renders": 63,
+  "round1_head": "a9a2fa2fd387e2a19f0cd16c768f987e9a1bfaa6",
+  "round1_session": "35b02750e190",
+  "round1_target_sha256": "83997f4d821dfc8b607c985269370409e955df93d0d60dcd37202a0e6855a5a9",
+  "round1_targeted_tests": "7/7 passed for ur-activation.test.mjs and vi-activation.test.mjs in the round-1 audit",
+  "round1_this_locale_translate_renders": 9
+}
