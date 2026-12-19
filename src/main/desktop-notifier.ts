@@ -761,13 +761,15 @@ export class DesktopNotifier {
 		 */
 		if (frame.type === "snapshot" || frame.type === "frontend.replace") {
 			this.epochs.set(sessionId, frame.payload.frontend.epoch);
-			const gate = frame.payload.frontend.snapshot.pending_gate;
+			const snapshot = frame.payload.frontend.snapshot;
+			const gate = snapshot.pending_gate ?? snapshot.pending_gates?.[0] ?? null;
 			if (gate) this.gate(sessionId, gate);
 			return;
 		}
 		if (frame.type === "frontend.update") {
 			this.epochs.set(sessionId, frame.payload.epoch);
-			const gate = frame.payload.changes.pending_gate;
+			const changes = frame.payload.changes;
+			const gate = changes.pending_gate ?? changes.pending_gates?.[0] ?? null;
 			if (gate) this.gate(sessionId, gate);
 			return;
 		}
@@ -1858,7 +1860,10 @@ export function extractSnapshotFrontendFast(
 	try {
 		const frontend = JSON.parse(data.slice(frontendBrace, endBrace + 1)) as {
 			epoch?: unknown;
-			snapshot?: { pending_gate?: unknown } | null;
+			snapshot?: {
+				pending_gate?: unknown;
+				pending_gates?: unknown;
+			} | null;
 		};
 		if (
 			typeof frontend?.epoch !== "string" ||
@@ -1867,9 +1872,12 @@ export function extractSnapshotFrontendFast(
 		) {
 			return null;
 		}
+		const hasPendingGates =
+			Array.isArray(frontend.snapshot.pending_gates) &&
+			frontend.snapshot.pending_gates.length > 0;
 		return {
 			epoch: frontend.epoch,
-			hasPendingGate: frontend.snapshot.pending_gate != null,
+			hasPendingGate: frontend.snapshot.pending_gate != null || hasPendingGates,
 		};
 	} catch {
 		return null;

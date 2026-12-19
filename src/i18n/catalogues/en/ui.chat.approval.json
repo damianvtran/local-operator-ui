@@ -1,4 +1,12 @@
 {
+	"ui.chat.approval.bulk.approve_all": "Approve all ({count, number, ::group-off})",
+	"ui.chat.approval.bulk.approving": "Approving…",
+	"ui.chat.approval.bulk.approving_progress": "Approving {done, number, ::group-off} of {total, number, ::group-off}…",
+	"ui.chat.approval.bulk.deny_all": "Deny all ({count, number, ::group-off})",
+	"ui.chat.approval.bulk.denying": "Denying…",
+	"ui.chat.approval.bulk.denying_progress": "Denying {done, number, ::group-off} of {total, number, ::group-off}…",
+	"ui.chat.approval.bulk.partial_refusal": "Stopped after {done, number, ::group-off} of {total, number, ::group-off}: {detail}",
+	"ui.chat.approval.bulk.truncated_title": "More approvals are queued than shown here; answer individually until all are visible.",
 	"ui.chat.approval.chip.label": "Approvals: {mode}",
 	"ui.chat.approval.chip.switch_to_ask": "Click to ask before every tool again.",
 	"ui.chat.approval.chip.switch_to_auto": "Click to auto-approve tools in this session.",
@@ -23,5 +31,12 @@
 	"ui.chat.approval.option.approve": "Approve",
 	"ui.chat.approval.option.approve_description": "Run the action and continue the turn.",
 	"ui.chat.approval.option.deny": "Deny",
-	"ui.chat.approval.option.deny_description": "Refuse the action; the turn continues."
+	"ui.chat.approval.option.deny_description": "Refuse the action; the turn continues.",
+	"ui.chat.approval.queue.expand": "Expand approvals",
+	"ui.chat.approval.queue.live_announcement": "Approval {current, number, ::group-off} of {total, number, ::group-off}: {headline}",
+	"ui.chat.approval.queue.minimize": "Minimize approvals",
+	"ui.chat.approval.queue.minimized_count": "{count, plural, one {# approval waiting} other {# approvals waiting}}",
+	"ui.chat.approval.queue.minimized_one_preview": "1 approval waiting — {preview}",
+	"ui.chat.approval.queue.next": "Next approval",
+	"ui.chat.approval.queue.prev": "Previous approval"
 }

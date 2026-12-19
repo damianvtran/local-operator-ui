@@ -135,9 +135,16 @@ import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { pairingHasRemedy } from "../../../../../shared/backend-status";
 import { consoleOwnerForView } from "../../../../../shared/console-owner";
 import { DESKTOP_REFUSAL_CODE } from "../../../../../shared/desktop-contract";
-import type { PendingAsk } from "../../../../../shared/desktop-session-contract";
+import type {
+	PendingAsk,
+	PendingDesktopGate,
+} from "../../../../../shared/desktop-session-contract";
 import { RemoteRunCards } from "../../remote-compute/remote-run-card";
 import { TURN_AVATAR_BOX, parseAgentAvatarSize } from "../agent-avatar-size";
+import {
+	type ApprovalCursor,
+	resolveApprovalIndex,
+} from "../approval-card-model";
 import {
 	asideAskBlockedReason,
 	askAside,
@@ -145,7 +152,9 @@ import {
 } from "../aside";
 import {
 	type AnswerOutcome,
+	type ApprovalGateAnswerState,
 	type SendLock,
+	answerForGateKey,
 	answerGateOption,
 	answerGateSecret,
 	answerOwnerIsBusy,
@@ -158,7 +167,10 @@ import {
 	declineQueuedAsk,
 	dismissQueuedAsk,
 	gateIsSecret,
+	gateKeyOf,
+	isApprovalStillPendingError,
 	reviseQueuedAsk,
+	runApprovalBatchAnswer,
 	secretAnswerDockedMessage,
 } from "../ask-answer";
 import {
@@ -180,6 +192,7 @@ import {
 	askRefusalSentence,
 	askWithLocalSettle,
 	effectiveGate,
+	pendingApprovalGates,
 } from "../ask-queue";
 import { type SentAsk, rememberSentAsk } from "../canonical/inline-asks";
 import { useInlineReplyRows } from "../canonical/inline-reply-delivery";
@@ -201,6 +214,7 @@ import {
 	resolveChatTitle,
 	resolveFirstSendDescription,
 } from "../chat-title";
+import { composerField } from "../composer-field";
 /* The ask band's machine anchor: its accessible name is translated, so the
  * keyboard probes below cannot query the English label they used to spell
  * (i18n audit, C2). */
@@ -304,17 +318,6 @@ import {
 } from "./use-session-composer-controls";
 
 const SESSION_ID = /^[a-f0-9]{12}$/;
-
-/**
- * Which gate a press belongs to.
- *
- * `request_id` alone is not enough: a multi-question ask advances through its
- * questions under ONE request id, and the second question is a fresh thing to
- * answer even though the id is unchanged. Both fields together are what an
- * answer addresses, so both together are what the card's own state is keyed by.
- */
-const gateKeyOf = (gate: { request_id: string; question_index: number }) =>
-	`${gate.request_id}:${gate.question_index}`;
 
 /** Each displayed identity owns its stream and composer. A candidate open is
  * prepared by the store first; changing rows never stops the outgoing runtime. */
@@ -859,25 +862,17 @@ function SessionPanel({
 	 * for a one-shot question (code review round 1, R-MINOR). Keyed by the gate
 	 * itself, so the next gate or the next question clears it by construction.
 	 */
-	const [answerState, setAnswerState] = useState<{
-		key: string;
-		sending: boolean;
-		refused: string | null;
-		/**
-		 * Whether a DEFINITE not-sent refusal leaves the kept value sendable again
-		 * (`answerReport`'s classification, on the card arm). The secret card is
-		 * the one reader: it releases its field for a retry on `true` and holds on
-		 * `false`, because an unknowable outcome may have landed and a retry could
-		 * send it twice (see `question-dock.tsx`).
-		 */
-		retryable: boolean;
-		/**
-		 * The arm's register, straight from `answerReport`: the retryable-busy
-		 * refusal is a failure the app is absorbing and paints muted, every other
-		 * arm is the user's to read as a failure (design round 1, D4).
-		 */
-		muted: boolean;
+	const [answerState, setAnswerState] =
+		useState<ApprovalGateAnswerState | null>(null);
+	const [batchStatus, setBatchStatus] = useState<{
+		verdict: boolean;
+		done: number;
+		total: number;
 	} | null>(null);
+	const [approvalCursor, setApprovalCursor] = useState<ApprovalCursor>({
+		index: 0,
+		requestId: null,
+	});
 	/**
 	 * The queued-ask outcomes, keyed by ASK ID.
 	 *
@@ -975,8 +970,22 @@ function SessionPanel({
 	 * construction, with no effect that has to notice the change and no window in
 	 * which a stale hold disables a card that is genuinely answerable.
 	 */
-	const pendingGate = canonical.frontend?.pending_gate ?? null;
+	const gateQueue = useMemo(
+		() => pendingApprovalGates(canonical.frontend),
+		[canonical.frontend],
+	);
+	const activeGateIndex = resolveApprovalIndex(gateQueue.gates, approvalCursor);
+	const pendingGate = gateQueue.gates[activeGateIndex] ?? null;
 	const gateKey = pendingGate ? gateKeyOf(pendingGate) : null;
+	const selectApprovalRequest = useCallback(
+		(requestId: string) => {
+			const idx = gateQueue.gates.findIndex(
+				(item) => item.request_id === requestId,
+			);
+			setApprovalCursor({ index: idx >= 0 ? idx : 0, requestId });
+		},
+		[gateQueue.gates],
+	);
 	/*
 	 * THE PRESSED CARD'S IDENTITY, READ LIVE (code review round 1, m2; design
 	 * round 1, D1).
@@ -1025,15 +1034,10 @@ function SessionPanel({
 		liveGateKey.current = gateKey;
 		liveOwnerEpoch.current = canonical.ownerEpoch;
 	});
-	const answerForThisGate =
-		pendingGate && answerState?.key === gateKey
-			? {
-					sending: answerState.sending,
-					refused: answerState.refused,
-					retryable: answerState.retryable,
-					muted: answerState.muted,
-				}
-			: null;
+	const answerForThisGate = answerForGateKey(
+		answerState,
+		pendingGate ? gateKey : null,
+	);
 	const lastCatalogueState = useRef<{
 		marker: string;
 		hydrated: boolean;
@@ -1246,7 +1250,7 @@ function SessionPanel({
 		source: canonical.transcript,
 		blocked: Boolean(
 			admitting ||
-				effectiveGate(canonical.frontend) ||
+				pendingGate ||
 				canonical.awaitingHydration ||
 				canonical.missing,
 		),
@@ -2586,7 +2590,7 @@ function SessionPanel({
 			setSendError(
 				queuedSend.current
 					? SEND_FAILURE_COPY.queuedSend
-					: pressLockCopy(canonical.frontend?.pending_gate),
+					: pressLockCopy(pendingGate ?? canonical.frontend?.pending_gate),
 			);
 			setSendErrorCode(undefined);
 			setSendErrorRetry(false);
@@ -2666,17 +2670,17 @@ function SessionPanel({
 			 * (QA round 2, Q4). Prose is prose: it goes to the model.
 			 */
 			if (!draftKey && !sessionId) return false;
-			// The ONE derivation (agent review F3): the mirror rule is applied in
-			// `effectiveGate`, so this door cannot answer a mirrored ask by index
-			// while the ask lane is live.
-			const gate = effectiveGate(canonical.frontend);
+			// The ONE derivation (agent review F3): target the currently selected
+			// blocking gate from the queue (or legacy single gate) so composer
+			// typed replies always answer the approval card on screen.
+			const gate = pendingGate ?? effectiveGate(canonical.frontend);
 			// An inline reply is ordinary conversation text, never an answer to a
 			// permission/Ask that arrived after the card rendered. Recheck after
 			// attachment encoding and any reconnect wait, immediately before admission.
 			const replyBlocked = () =>
 				options?.inlineReply &&
 				(hasOpenAsk.current ||
-					effectiveGate(streamRef.current.frontend) ||
+					pendingApprovalGates(streamRef.current.frontend).gates.length > 0 ||
 					(sessionId && useAsideStore.getState().attached[sessionId]));
 			if (replyBlocked() || (options?.inlineReply && gate)) return false;
 			if (gate && canonical.ownerEpoch && sessionId) {
@@ -3494,6 +3498,9 @@ function SessionPanel({
 					refused: report.refused,
 					retryable: report.retryable,
 					muted: report.muted,
+					keepInteractive:
+						outcome.status === "failed" &&
+						isApprovalStillPendingError(outcome.error),
 				});
 				return;
 			case "composer":
@@ -3545,8 +3552,11 @@ function SessionPanel({
 	 * review round 1). What stays here is what needs React: the busy flag, the
 	 * card's own hold, and the two places a refusal can land.
 	 */
-	const answerWithOption = async (label: string) => {
-		const gate = canonical.frontend?.pending_gate;
+	const answerWithOption = async (
+		label: string,
+		targetGate?: PendingDesktopGate,
+	) => {
+		const gate = targetGate ?? pendingGate ?? canonical.frontend?.pending_gate;
 		if (!gate || !canonical.ownerEpoch || !sessionId) return;
 		// The lock is checked here only to keep the busy flag honest; the claim
 		// itself is `answerGateOption`'s, and between this read and that claim
@@ -3554,12 +3564,20 @@ function SessionPanel({
 		if (sendLock.held) return;
 		const key = gateKeyOf(gate);
 		/*
-		 * Whether the press came from the keyboard, so focus can be put back where
-		 * a keyboard user left it. See the effect below.
+		 * Whether the press came from inside the card (not from the empty composer),
+		 * so focus returns cleanly to the next card or composer while leaving caret
+		 * in the composer when the user pressed `1`/`2` directly from there.
 		 */
+		const active = document.activeElement;
+		const fromComposer =
+			active !== null &&
+			composerField(sessionId) !== null &&
+			active === composerField(sessionId);
 		const fromKeyboard =
-			document.activeElement instanceof HTMLElement &&
-			document.activeElement.closest(ASK_OPTIONS_SELECTOR) !== null;
+			!fromComposer &&
+			active instanceof HTMLElement &&
+			active.closest(`${ASK_OPTIONS_SELECTOR}, [data-lo-question-dock]`) !==
+				null;
 		/*
 		 * The pressed option is `disabled` the moment this press lands, and a
 		 * disabled control cannot hold focus: the browser drops it to the document
@@ -3631,6 +3649,49 @@ function SessionPanel({
 			 */
 			if (gate.kind === "approval") input.current?.consumeApprovalAnswerDraft();
 		});
+	};
+
+	const answerWithBatch = async (
+		verdict: boolean,
+		gates: readonly PendingDesktopGate[],
+	) => {
+		await runApprovalBatchAnswer(
+			{
+				gates,
+				activeGateKey: gateKey,
+				sessionId,
+				epoch: canonical.ownerEpoch,
+				verdict,
+				lock: sendLock,
+				fallbackErrorMessage: t("ui.chat.ask_answer.request_failed"),
+				getLiveEpoch: () => liveOwnerEpoch.current,
+				onStart: () => {
+					const active = document.activeElement;
+					const fromCard =
+						active instanceof HTMLElement &&
+						active.closest("[data-lo-question-dock]") !== null;
+					if (fromCard) {
+						restoreFocus.current = true;
+						input.current?.focusInput();
+					}
+					setAdmitting(true);
+					setSendError(null);
+					setSendErrorCode(undefined);
+				},
+				onFinish: () => setAdmitting(false),
+				setAnswerState,
+				setBatchStatus,
+				onSelectFailedGate: setApprovalCursor,
+				onFallbackError: (refused, muted) => {
+					setSendError(refused);
+					setSendErrorCode(undefined);
+					setSendErrorRetry(false);
+					setSendErrorMuted(muted);
+				},
+				onSent: () => input.current?.consumeApprovalAnswerDraft(),
+			},
+			(request) => desktopResult(request),
+		);
 	};
 
 	/**
@@ -5385,7 +5446,7 @@ function SessionPanel({
 			!lockAnswerOutlived({
 				rowPending: draft?.pending === true,
 				admitting,
-				gatePending: canonical.frontend?.pending_gate != null,
+				gatePending: pendingGate != null,
 				muted: sendErrorMuted,
 				code: sendErrorCode,
 			})
@@ -5395,13 +5456,7 @@ function SessionPanel({
 		setSendErrorCode(undefined);
 		setSendErrorRetry(false);
 		setSendErrorMuted(false);
-	}, [
-		draft?.pending,
-		admitting,
-		canonical.frontend?.pending_gate,
-		sendErrorMuted,
-		sendErrorCode,
-	]);
+	}, [draft?.pending, admitting, pendingGate, sendErrorMuted, sendErrorCode]);
 	/*
 	 * MEMOISED FOR THE COMPOSER'S MEMO BOUNDARY (C1), with the registry read kept
 	 * OUTSIDE the memo: `retainsPendingSend` reads a non-reactive registry, and the
@@ -5644,6 +5699,7 @@ function SessionPanel({
 	// solely because async handler closures re-allocate on stream flushes.
 	const askHandlersRef = useRef({
 		answerWithOption,
+		answerWithBatch,
 		answerWithSecret,
 		answerAsk,
 		declineAsk,
@@ -5653,6 +5709,7 @@ function SessionPanel({
 	});
 	askHandlersRef.current = {
 		answerWithOption,
+		answerWithBatch,
 		answerWithSecret,
 		answerAsk,
 		declineAsk,
@@ -5661,7 +5718,13 @@ function SessionPanel({
 		dismissAsk,
 	};
 	const stableOnAnswer = useCallback(
-		(label: string) => void askHandlersRef.current.answerWithOption(label),
+		(label: string, targetGate?: PendingDesktopGate) =>
+			void askHandlersRef.current.answerWithOption(label, targetGate),
+		[],
+	);
+	const stableOnBatchAnswer = useCallback(
+		(verdict: boolean, gates: readonly PendingDesktopGate[]) =>
+			void askHandlersRef.current.answerWithBatch(verdict, gates),
 		[],
 	);
 	const stableOnAnswerSecret = useCallback(
@@ -5740,6 +5803,10 @@ function SessionPanel({
 			stopAvailable: interruptAvailable,
 			stopNotice: stopNoticeText,
 			onAnswer: stableOnAnswer,
+			onBatchAnswer: stableOnBatchAnswer,
+			batchStatus,
+			selectedApprovalRequestId: pendingGate?.request_id ?? null,
+			onSelectApprovalRequestId: selectApprovalRequest,
 			onAnswerSecret: stableOnAnswerSecret,
 			answer: answerForThisGate,
 			onAnswerAsk: stableOnAnswerAsk,
@@ -5772,6 +5839,10 @@ function SessionPanel({
 			interruptAvailable,
 			stopNoticeText,
 			stableOnAnswer,
+			stableOnBatchAnswer,
+			batchStatus,
+			pendingGate?.request_id,
+			selectApprovalRequest,
 			stableOnAnswerSecret,
 			answerForThisGate,
 			stableOnAnswerAsk,

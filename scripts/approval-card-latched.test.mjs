@@ -459,7 +459,16 @@ test("credential removal displays the literal name and store with only one-shot 
 				.querySelector("[data-lo-ask-scroll]")
 				.textContent.includes(gate.detail),
 		);
-		assert.equal(buttons().length, 2, "no sticky or mode-changing actions");
+		const optionButtons = [...document.querySelectorAll("[data-ask-option]")];
+		assert.equal(optionButtons.length, 2, "Approve and Deny only");
+		assert.ok(
+			!buttonNamed("Auto-approve"),
+			"no sticky or mode-changing actions",
+		);
+		assert.ok(
+			document.querySelector("[data-lo-approval-minimize]"),
+			"header minimize control stays available",
+		);
 		assert.ok(buttonNamed("Deny") && buttonNamed("Approve"));
 		await press(buttonNamed(label));
 		assert.deepEqual(await Promise.all(replies), [{ status: "sent" }]);
@@ -488,8 +497,9 @@ test("a refused credential decision stays held and reports the refusal", async (
 		retryable: true,
 	});
 	assert.equal(document.querySelector("section output").textContent, refused);
+	const optionButtons = [...document.querySelectorAll("[data-ask-option]")];
 	assert.deepEqual(
-		buttons().map((button) => button.disabled),
+		optionButtons.map((button) => button.disabled),
 		[true, true],
 	);
 	await press(buttonNamed("Approve"));

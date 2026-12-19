@@ -203,6 +203,66 @@ export const effectiveGate = (
 ): PendingDesktopGate | null =>
 	legacyAskMirrorSuppressed(frontend) ? null : (frontend?.pending_gate ?? null);
 
+export type PendingApprovalQueue = {
+	/** Ordered blocking gates to show in the dock (approvals FIFO, or a single legacy blocking ask). */
+	gates: PendingDesktopGate[];
+	/** Total count reported for the queue (wire total when truncated, otherwise `gates.length`). */
+	total: number;
+	/** True when a wire cap dropped queued approvals from `pending_gates`. */
+	truncated: boolean;
+};
+
+/**
+ * The ordered queue of blocking gates for the dock, skew-safe across cores
+ * that publish `pending_gates[]` and older cores that publish only `pending_gate`.
+ *
+ * - When `pending_gates` is an array: returns all `kind === "approval"` entries
+ *   in wire FIFO order (with `total` and `truncated` preserved when capped). If
+ *   that list is empty, falls back to `effectiveGate(frontend)` so a legacy
+ *   blocking `ask` gate still renders as `[gate]`.
+ * - When `pending_gates` is absent/null (older core): falls back to
+ *   `effectiveGate(frontend)` (`[gate]` when non-null, else `[]`).
+ */
+export const pendingApprovalGates = (
+	frontend:
+		| Pick<
+				CanonicalFrontendState,
+				| "asks"
+				| "pending_gate"
+				| "pending_gates"
+				| "pending_gates_total"
+				| "pending_gates_truncated"
+		  >
+		| null
+		| undefined,
+): PendingApprovalQueue => {
+	if (Array.isArray(frontend?.pending_gates)) {
+		const approvals = frontend.pending_gates.filter(
+			(gate) => gate.kind === "approval",
+		);
+		if (approvals.length > 0) {
+			const truncated = frontend.pending_gates_truncated === true;
+			const wireTotal = frontend.pending_gates_total;
+			const total =
+				typeof wireTotal === "number" &&
+				Number.isFinite(wireTotal) &&
+				wireTotal >= approvals.length &&
+				(truncated || approvals.length === frontend.pending_gates.length)
+					? wireTotal
+					: approvals.length;
+			return { gates: approvals, total, truncated };
+		}
+		const fallback = effectiveGate(frontend);
+		return fallback
+			? { gates: [fallback], total: 1, truncated: false }
+			: { gates: [], total: 0, truncated: false };
+	}
+	const single = effectiveGate(frontend);
+	return single
+		? { gates: [single], total: 1, truncated: false }
+		: { gates: [], total: 0, truncated: false };
+};
+
 /**
  * Whether this frame may state the waiting/moved-on SPLIT at all.
  *

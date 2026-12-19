@@ -1,4 +1,12 @@
 {
+	"ui.chat.approval.bulk.approve_all": "Aprobar todo ({count, number, ::group-off})",
+	"ui.chat.approval.bulk.approving": "Aprobando…",
+	"ui.chat.approval.bulk.approving_progress": "Aprobando {done, number, ::group-off} de {total, number, ::group-off}…",
+	"ui.chat.approval.bulk.deny_all": "Denegar todo ({count, number, ::group-off})",
+	"ui.chat.approval.bulk.denying": "Denegando…",
+	"ui.chat.approval.bulk.denying_progress": "Denegando {done, number, ::group-off} de {total, number, ::group-off}…",
+	"ui.chat.approval.bulk.partial_refusal": "Detenido tras {done, number, ::group-off} de {total, number, ::group-off}: {detail}",
+	"ui.chat.approval.bulk.truncated_title": "Hay más aprobaciones en cola que las mostradas aquí; responde una por una hasta que todas sean visibles.",
 	"ui.chat.approval.chip.label": "Aprobaciones: {mode}",
 	"ui.chat.approval.chip.switch_to_ask": "Haz clic para volver a preguntar antes de cada herramienta.",
 	"ui.chat.approval.chip.switch_to_auto": "Haz clic para aprobar automáticamente las herramientas en esta sesión.",
@@ -23,5 +31,12 @@
 	"ui.chat.approval.option.approve": "Aprobar",
 	"ui.chat.approval.option.approve_description": "Ejecuta la acción y continúa el turno.",
 	"ui.chat.approval.option.deny": "Denegar",
-	"ui.chat.approval.option.deny_description": "Rechaza la acción; el turno continúa."
+	"ui.chat.approval.option.deny_description": "Rechaza la acción; el turno continúa.",
+	"ui.chat.approval.queue.expand": "Expandir aprobaciones",
+	"ui.chat.approval.queue.live_announcement": "Aprobación {current, number, ::group-off} de {total, number, ::group-off}: {headline}",
+	"ui.chat.approval.queue.minimize": "Minimizar aprobaciones",
+	"ui.chat.approval.queue.minimized_count": "{count, plural, one {# aprobación en espera} many {# de aprobaciones en espera} other {# aprobaciones en espera}}",
+	"ui.chat.approval.queue.minimized_one_preview": "1 aprobación en espera — {preview}",
+	"ui.chat.approval.queue.next": "Aprobación siguiente",
+	"ui.chat.approval.queue.prev": "Aprobación anterior"
 }

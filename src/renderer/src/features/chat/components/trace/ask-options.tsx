@@ -142,6 +142,12 @@ export type AskOptionsProps = {
 	 * Rows stay full width and >= 36 px tall; above 760 px nothing changes.
 	 */
 	inlineDescriptions?: boolean;
+	/**
+	 * Ground tone of the card hosting these options:
+	 * - `"elevated"` (default, legacy ask card): rows step to `sunken` on hover/focus.
+	 * - `"surface"` (borderless approval card, matching AskBar): rows step to `row-hover`.
+	 */
+	tone?: "elevated" | "surface";
 };
 
 /**
@@ -157,11 +163,13 @@ export type AskOptionKeyIntent =
 	| { kind: "move"; index: number }
 	| { kind: "answer"; index: number };
 
+const OPTION_DIGIT_KEY = /^[1-9]$/;
+
 export const askOptionKeyIntent = (
 	event: Pick<
 		KeyboardEvent,
 		"key" | "altKey" | "ctrlKey" | "metaKey" | "shiftKey"
-	>,
+	> & { repeat?: boolean },
 	focused: number,
 	count: number,
 	busy: boolean,
@@ -175,7 +183,7 @@ export const askOptionKeyIntent = (
 			kind: "move",
 			index: focused <= 0 ? count - 1 : focused - 1,
 		};
-	if (/^[1-9]$/.test(event.key)) {
+	if (!event.shiftKey && !event.repeat && OPTION_DIGIT_KEY.test(event.key)) {
 		const index = Number(event.key) - 1;
 		return index < count ? { kind: "answer", index } : null;
 	}
@@ -191,6 +199,7 @@ export const AskOptions = ({
 	requestId,
 	display,
 	inlineDescriptions = false,
+	tone = "elevated",
 }: AskOptionsProps) => {
 	useI18nLocale();
 	if (options.length === 0) return null;
@@ -319,11 +328,12 @@ export const AskOptions = ({
 						"transition-colors duration-fast ease-out-quart",
 						// The roving selection IS focus, so the selected row takes the same
 						// ground as the hovered one: the eye reads one "this row" state.
-						// `sunken`, not `row-hover`: on the card's `elevated` ground
-						// `row-hover` is ΔE00 0.00 in some palettes, and `elevated` ->
-						// `sunken` is the measured step (`question dock option row hover
-						// fill` in scripts/contrast-contract.mjs).
-						"hover:bg-sunken focus-visible:bg-sunken",
+						// `sunken` on the legacy `elevated` card (`elevated` -> `sunken` is
+						// the measured step in scripts/contrast-contract.mjs), and
+						// `row-hover` on the borderless `surface` approval card to match AskBar.
+						tone === "surface"
+							? "hover:bg-row-hover focus-visible:bg-row-hover"
+							: "hover:bg-sunken focus-visible:bg-sunken",
 						// Disabled changes colour, never opacity.
 						"disabled:bg-transparent disabled:text-ink-disabled",
 					)}

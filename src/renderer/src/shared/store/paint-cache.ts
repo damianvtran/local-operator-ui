@@ -394,6 +394,10 @@ function frontendHasStrippedLiveState(
 	return (
 		frontend.streaming === true ||
 		frontend.pending_gate != null ||
+		(frontend.pending_gates?.length ?? 0) > 0 ||
+		(typeof frontend.pending_gates_total === "number" &&
+			frontend.pending_gates_total > 0) ||
+		frontend.pending_gates_truncated === true ||
 		(frontend.live_events?.length ?? 0) > 0 ||
 		(frontend.queued_steering?.length ?? 0) > 0 ||
 		(frontend.jobs?.length ?? 0) > 0 ||
@@ -454,6 +458,9 @@ export function sanitizeCachedFrontend(
 		asks: _asks,
 		asks_open: _asksOpen,
 		asks_truncated: _asksTruncated,
+		pending_gates: _pendingGates,
+		pending_gates_total: _pendingGatesTotal,
+		pending_gates_truncated: _pendingGatesTruncated,
 		...rest
 	} = frontend;
 	return {

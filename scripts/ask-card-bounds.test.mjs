@@ -976,14 +976,37 @@ test("Q1: dock - the pair is pinned outside every scroll region; secondary rows 
 		pinned.compareDocumentPosition(secondary) & 4,
 		"pair before secondary",
 	);
-	// Secondary holds the policy links and the key hint, and yields first.
-	// The loosening handles ("Auto-approve this session / all sessions"; the
-	// pre-one-click copy read "Set auto ...").
-	const setAuto = [...card.querySelectorAll("button")].filter((b) =>
+	// Policy escape handles appear on ordinary tool approvals (not person-only
+	// gates such as `account profile save`, which never auto-approve).
+	const ordinaryView = await mount(
+		h(M.QuestionDock, {
+			gate: gate({
+				kind: "approval",
+				title: "bash",
+				detail: "run: rm -rf ./dist",
+			}),
+			sessionId: "s-1",
+			onAnswer: () => undefined,
+		}),
+	);
+	const ordinaryCard = ordinaryView.host.querySelector("section");
+	const ordinarySecondary = ordinaryCard.querySelector(
+		"[data-lo-ask-secondary]",
+	);
+	const setAuto = [...ordinaryCard.querySelectorAll("button")].filter((b) =>
 		/Auto-approve/i.test(b.textContent),
 	);
 	assert.ok(setAuto.length >= 1, "the policy links are drawn with a session");
-	for (const link of setAuto) assert.ok(secondary.contains(link));
+	for (const link of setAuto) assert.ok(ordinarySecondary.contains(link));
+	await ordinaryView.unmount();
+	// Person-only proposals render no Auto-approve links.
+	assert.equal(
+		[...card.querySelectorAll("button")].filter((b) =>
+			/Auto-approve/i.test(b.textContent),
+		).length,
+		0,
+		"person-only proposal hides policy escape controls",
+	);
 	assert.ok(
 		secondary.textContent.includes(
 			M.questionDockHint(
@@ -1164,26 +1187,34 @@ test("S1: the transcript takes only leftover space (basis 0) above its 64 px flo
 	);
 });
 
-test("S2: the header row is pinned and carries Review changes; the key hint is last", async () => {
+test("S2: the header row is pinned and carries Review changes, key hint, and minimize", async () => {
 	const view = await mount(proposalDock());
 	const card = view.host.querySelector("section");
 	const header = card.firstElementChild;
 	const headerClasses = classesOf(header).split(/\s+/);
-	for (const cls of ["shrink-0", "flex-wrap", "overflow-clip", "max-h-[26px]"])
+	for (const cls of ["shrink-0", "h-9", "items-center"])
 		assert.ok(headerClasses.includes(cls), `header ${cls}`);
 	assert.equal(headerClasses.includes("overflow-y-auto"), false);
+	assert.equal(headerClasses.includes("max-h-[26px]"), false);
 	const review = card.querySelector("[data-lo-ask-proposal-review]");
 	assert.ok(header.contains(review), "Review changes is in the header row");
 	assert.equal(Boolean(insideScroller(review, card)), false, "never scrolls");
 	assert.ok(
-		classesOf(review).split(/\s+/).includes("min-h-6"),
-		"≥24 px target",
+		classesOf(review).split(/\s+/).includes("min-h-7"),
+		"≥28 px borderless ghost target",
 	);
-	// The hint is the header's LAST item, so a wrap takes it before the button.
-	const hint = header.lastElementChild;
-	assert.equal(hint.getAttribute("aria-hidden"), "true");
+	assert.equal(
+		/\bborder\b/.test(classesOf(review)),
+		false,
+		"Review changes is borderless inside the approval card",
+	);
+	// Header right group carries Review changes, key hint, and minimize button.
+	const hint = header.querySelector('[aria-hidden="true"]:not(svg)');
+	assert.ok(hint, "key hint renders in header");
 	assert.match(hint.textContent, /1.2/);
-	assert.equal(hint.contains(review), false);
+	const minimize = header.querySelector("[data-lo-approval-minimize]");
+	assert.ok(minimize, "minimize button renders at trailing edge");
+	assert.equal(header.lastElementChild.lastElementChild, minimize);
 	// The notice in the body keeps Changes/Origin but no second button.
 	assert.equal(
 		card.querySelectorAll("[data-lo-ask-proposal-review]").length,
@@ -1197,7 +1228,7 @@ test("S2: the header row is pinned and carries Review changes; the key hint is l
 	await view.unmount();
 });
 
-test("S3: a proposal's headline is line 1 verbatim, pinned; the gate title is not drawn", async () => {
+test("S3: a proposal's headline is line 1 verbatim, pinned; header carries quiet gate title", async () => {
 	const view = await mount(
 		proposalDock({ detail: `${PROPOSAL_TEXT}\n${LONG}` }),
 	);
@@ -1221,10 +1252,10 @@ test("S3: a proposal's headline is line 1 verbatim, pinned; the gate title is no
 		false,
 		"outside scrollers",
 	);
-	assert.equal(
-		card.textContent.includes("account profile save"),
-		false,
-		"no generic gate title on a proposal card (D6)",
+	const header = card.firstElementChild;
+	assert.ok(
+		header.textContent.includes("account profile save"),
+		"proposal header shows quiet gate label beside the shield icon",
 	);
 	const body = card.querySelector("[data-lo-ask-scroll]");
 	assert.equal(body.textContent.includes("Apply proposal"), false, "not twice");
@@ -1399,7 +1430,17 @@ test("S6: a collapsed secondary region takes no gap and is inert, so nothing hid
 						? { scrollHeight: 112, clientHeight }
 						: null,
 				async () => {
-					const v = await mount(proposalDock());
+					const v = await mount(
+						h(M.QuestionDock, {
+							gate: gate({
+								kind: "approval",
+								title: "bash",
+								detail: "run: rm -rf ./dist",
+							}),
+							sessionId: "s-1",
+							onAnswer: () => undefined,
+						}),
+					);
 					const card = v.host.querySelector("section");
 					const secondary = card.querySelector("[data-lo-ask-secondary]");
 					assert.equal(

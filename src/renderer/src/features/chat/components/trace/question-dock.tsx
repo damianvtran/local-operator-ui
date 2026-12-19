@@ -73,15 +73,39 @@
 import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
 import { Button, Input } from "@shared/components/ui";
 import { t } from "@shared/i18n";
+import { useTextDirection } from "@shared/i18n/use-document-direction";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
-import { ChevronUp, MessageCircleQuestion, Shield } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import {
+	ChevronDown,
+	ChevronLeft,
+	ChevronRight,
+	ChevronUp,
+	FileDiff,
+	Loader2,
+	MessageCircleQuestion,
+	Shield,
+} from "lucide-react";
+import {
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
+import { Link } from "react-router-dom";
 import type { PendingDesktopGate } from "../../../../../../shared/desktop-session-contract";
+import {
+	type ApprovalCursor,
+	approvalCardClaimsExternalKey,
+	approvalCardView,
+	isEditableEventTarget,
+	resolveApprovalIndex,
+} from "../../approval-card-model";
 import { approvalOptionDisplay } from "../../approval-words";
 import { APPROVAL_OPTIONS, gateIsSecret } from "../../ask-answer";
 import { composerField, focusComposer } from "../../composer-field";
-import { parseProfileProposalCard } from "../../profile-proposal-ask";
+import { profileProposalReviewPath } from "../../profile-proposal-ask";
 import {
 	ASK_CARD_MAX_H,
 	AskScrollBody,
@@ -90,17 +114,55 @@ import {
 	ProposalReviewNotice,
 } from "../asks/ask-bounds";
 import { MarkdownRenderer } from "../markdown-renderer";
-import {
-	ApprovalEscape,
-	ApprovalLatchedNote,
-	approvalGateIsBridgeLatched,
-} from "./approval-escape";
+import { ApprovalEscape, ApprovalLatchedNote } from "./approval-escape";
 import { AskOptions } from "./ask-options";
+
+const DIRECT_OPTION_DIGIT = /^[1-9]$/;
+
+type PagingFocusIntent =
+	| { targetRequestId: string; kind: "option"; optionIndex: number }
+	| { targetRequestId: string; kind: "chevron"; direction: "prev" | "next" }
+	| { targetRequestId: string; kind: "card" };
+
+export type QuestionDockBatchStatus = {
+	verdict: boolean;
+	done: number;
+	total: number;
+};
 
 export type QuestionDockProps = {
 	gate: PendingDesktopGate;
-	/** Submit an option's label; absent where the surface cannot answer. */
-	onAnswer?: (label: string) => void;
+	/**
+	 * Ordered FIFO queue of blocking gates. When provided and non-empty, drives
+	 * queue paging (`← 1 / N →`) and bulk actions (`Approve all` / `Deny all`);
+	 * defaults to `[gate]` for single-gate callers and stories.
+	 */
+	gates?: readonly PendingDesktopGate[];
+	/**
+	 * Controlled active approval `request_id` when the parent owns the cursor so
+	 * composer typed answers and the card always target the same queued item.
+	 */
+	selectedRequestId?: string | null;
+	/** Notify parent when the user steps to another queued approval. */
+	onSelectRequestId?: (requestId: string) => void;
+	/** Wire-reported total count when `pending_gates` may be truncated. */
+	totalCount?: number | null;
+	/** True when a wire bound dropped queued approvals; disables bulk buttons. */
+	truncated?: boolean;
+	/** Submit an option's label (with the displayed `gate`); absent where read-only. */
+	onAnswer?: (label: string, gate?: PendingDesktopGate) => void;
+	/**
+	 * Sequentially approve (`verdict = true`) or deny (`verdict = false`) the
+	 * snapshotted visible FIFO approval queue. Rendered only when `gates.length > 1`.
+	 */
+	onBatchAnswer?: (
+		verdict: boolean,
+		gates: readonly PendingDesktopGate[],
+	) => void;
+	/** Live progress while a bulk approve/deny batch is in flight. */
+	batchStatus?: QuestionDockBatchStatus | null;
+	/** Start rendered in the collapsed strip (for stories and deterministic visual checks). */
+	defaultCollapsed?: boolean;
 	/**
 	 * Submit the secret field's typed value; absent where the surface cannot
 	 * answer (the field then renders disabled rather than accepting a value
@@ -141,6 +203,11 @@ export type QuestionDockProps = {
 		 * downgrade its ink either.
 		 */
 		muted?: boolean;
+		/**
+		 * Keep Approve/Deny interactive alongside a definite 422 `still_pending`
+		 * batch refusal so the user can review details and answer the stopped gate.
+		 */
+		keepInteractive?: boolean;
 	} | null;
 	/**
 	 * The session this gate belongs to. `PendingDesktopGate` carries the request,
@@ -172,34 +239,14 @@ export const questionKeyOf = (gate: {
 export const questionDockHint = (
 	gate: PendingDesktopGate,
 	held = false,
+	queueCount = 1,
 ): string => {
-	if (gate.kind === "approval")
-		/*
-		 * THE THREE EXITS, IN THE ORDER A READER MEETS THEM (main's approval-options
-		 * copy, carried into this carrier by the fold): the pair this card now draws
-		 * above the sentence, the composer's typed path - yes/no kept from when it
-		 * was the only path, plus the `1`/`2` the rows print, which resolve through
-		 * `approvalAnswerValue` because digits that work but are unnameable are the
-		 * trap the ask hint records (UX round 1, U6) - and Escape, which aborts the
-		 * WHOLE turn. On a paired backend that predates the control Escape does
-		 * nothing, and the composer says so while the turn runs; the card stays
-		 * unconditional rather than reading the capability a second time.
-		 *
-		 * AND THE HELD SENTENCE IS THE COMPOSER'S (agent review round 1, finding 7;
-		 * UX round 1, U2/U3): while a refused or unconfirmed answer holds the card,
-		 * its options are disabled for the rest of the card's life, so the
-		 * buttons-first sentence would instruct the two controls that cannot send.
-		 *
-		 * THE ESCAPE CLAUSE KEEPS THIS DOCK'S SCOPE (design round 2, D26): Escape
-		 * means two things while a card is docked - inside the card it hides the
-		 * card; in the message box it is the turn's interrupt - and this sentence is
-		 * where both scopes are named (§F1). Main's card could say "press Escape to
-		 * stop the turn" bare because collapsing does not exist there; here the
-		 * scopes are the point, so the clause is the dock's own.
-		 */
-		return held
-			? t("ui.chat.question_dock.hint.approval_held")
+	if (gate.kind === "approval") {
+		if (held) return t("ui.chat.question_dock.hint.approval_held");
+		return queueCount > 1
+			? t("ui.chat.question_dock.hint.approval_queued")
 			: t("ui.chat.question_dock.hint.approval");
+	}
 	/*
 	 * The prefix is its own message so the numbering follows the locale’s
 	 * own `1 of N` idiom instead of being assembled here; every sentence below
@@ -364,8 +411,16 @@ const SecretAnswer = ({
 };
 
 export const QuestionDock = ({
-	gate,
+	gate: propGate,
+	gates,
+	selectedRequestId,
+	onSelectRequestId,
+	totalCount,
+	truncated = false,
 	onAnswer,
+	onBatchAnswer,
+	batchStatus = null,
+	defaultCollapsed = false,
 	onAnswerSecret,
 	answering = false,
 	answer = null,
@@ -373,28 +428,50 @@ export const QuestionDock = ({
 	className,
 }: QuestionDockProps) => {
 	useI18nLocale();
+	const textDirection = useTextDirection();
+	const queue = gates && gates.length > 0 ? gates : [propGate];
+	const [internalCursor, setInternalCursor] = useState<ApprovalCursor>({
+		index: 0,
+		requestId: propGate.request_id,
+	});
+	const activeIndex =
+		selectedRequestId !== undefined
+			? resolveApprovalIndex(queue, {
+					index: internalCursor.index,
+					requestId: selectedRequestId,
+				})
+			: resolveApprovalIndex(queue, internalCursor);
+	const gate = queue[activeIndex] ?? propGate;
 	const key = questionKeyOf(gate);
-	const isApproval = gate.kind === "approval";
-	// This existing tool ID suppresses unrelated mode switches: this action is
-	// person-only even in auto mode. Only the runtime can enforce that policy.
-	const credentialDelete = isApproval && gate.title === "credential delete";
+	const view = approvalCardView(gate);
+	const isApproval = view.isApproval;
 	const GateIcon = isApproval ? Shield : MessageCircleQuestion;
-	const [collapsedKey, setCollapsedKey] = useState<string | null>(null);
-	const collapsed = collapsedKey === key;
+	// For approval queues, key collapse on the sorted set of queued request IDs
+	// so minimizing stays minimized while paging or idle, and auto-expands when
+	// any new approval arrives. Legacy asks keep per-question keying.
+	const collapseKey = isApproval
+		? queue
+				.map((item) => item.request_id)
+				.sort()
+				.join(",")
+		: key;
+	const [collapsedKey, setCollapsedKey] = useState<string | null>(() =>
+		defaultCollapsed ? collapseKey : null,
+	);
+	const collapsed = collapsedKey === collapseKey;
+	const dockRef = useRef<HTMLDivElement>(null);
 	const cardRef = useRef<HTMLElement>(null);
-	/*
-	 * Re-expanding hands focus to the card's first live answer control: an option
-	 * when the card draws a live one, else THE SECRET FIELD, because the press
-	 * that expanded the pill was a request to see and answer the question and a
-	 * secret card has no option to take it. Without the second selector the
-	 * focus fell to `document.body` on every secret Show — the pill button that
-	 * was pressed had just unmounted (UX round 1, U4; the restore effect in
-	 * `chat-page.tsx` reads the same pair). Collapsing hands focus to the
-	 * composer (below), which is where the reader goes next. A HELD card has no
-	 * live control for this query to find at all; its landing is the held
-	 * hand-off below, which owns every focus move that state needs.
-	 */
+	const expandButtonRef = useRef<HTMLButtonElement>(null);
+	const focusExpandAfterCollapseRef = useRef(false);
+	const pagingFocusIntentRef = useRef<PagingFocusIntent | null>(null);
 	const [expandedByPress, setExpandedByPress] = useState(false);
+
+	useEffect(() => {
+		if (!collapsed || !focusExpandAfterCollapseRef.current) return;
+		focusExpandAfterCollapseRef.current = false;
+		expandButtonRef.current?.focus();
+	}, [collapsed]);
+
 	useEffect(() => {
 		if (!expandedByPress || collapsed) return;
 		setExpandedByPress(false);
@@ -405,32 +482,11 @@ export const QuestionDock = ({
 		(first ?? (isApproval ? cardRef.current : null))?.focus();
 	}, [expandedByPress, collapsed, isApproval]);
 
-	const busy = answering || answer !== null;
-	const sending = answering || Boolean(answer?.sending);
-	/*
-	 * Whether THIS panel's answer for this question was SENT — the signature the
-	 * secret field clears on (`SecretAnswer`), and only that: a non-null answer
-	 * with neither a send in flight nor a refusal is what the answer machinery
-	 * leaves behind once the owner took the answer. The other two states are the
-	 * send still out (`answer.sending`, or the shared `answering` flag) and a
-	 * refusal (`answer.refused`).
-	 */
+	const batchActive = batchStatus !== null;
+	const busy =
+		answering || batchActive || (answer !== null && !answer.keepInteractive);
+	const sending = answering || batchActive || Boolean(answer?.sending);
 	const sent = answer !== null && !answer.sending && answer.refused === null;
-	/*
-	 * THE SECRET DRAFT, OWNED BY THE DOCK (UX round 1, U3).
-	 *
-	 * It used to live in `SecretAnswer`'s own state; collapsing the card unmounts
-	 * that component (the pill is an early return), so Esc silently dropped a
-	 * typed or pasted secret and Show returned an empty field. Owning it here
-	 * fixes the cycle and keeps every other property:
-	 *
-	 * - a collapse/Show pair remounts `SecretAnswer` but only reads this record;
-	 * - the next question starts empty BY CONSTRUCTION rather than by an effect —
-	 *   the record is keyed, and a different key reads as "" (the shape
-	 *   `chat-page.tsx`'s `answerState` uses for its own hold);
-	 * - the clear below stays tied to the SENT outcome (the contract's "field
-	 *   cleared after submit"), never to the press.
-	 */
 	const [secretDraft, setSecretDraft] = useState<{
 		key: string;
 		value: string;
@@ -439,23 +495,7 @@ export const QuestionDock = ({
 	useEffect(() => {
 		if (sent) setSecretDraft((draft) => (draft?.key === key ? null : draft));
 	}, [sent, key]);
-	/*
-	 * HELD OR RELEASED (design round 1, D1; UX round 1, U1; QA round 1, Q-1).
-	 *
-	 * A refusal renders a sentence and holds the card disabled. For an OPTION
-	 * press that hold is for the card's whole life — the composer is the retry
-	 * path there, and the approval hint names it. The SECRET arm has no composer
-	 * (it refuses input while this question waits), so an unconditional hold
-	 * would strand the kept value with nothing able to send it — the reviewer's
-	 * repro was exactly that dead end. The split is driven by the outcome's own
-	 * classification, `answerReport`'s `retryable`: a DEFINITE not-sent refusal
-	 * releases the field (a retry carries the live epoch and cannot
-	 * double-settle), and an UNKNOWABLE outcome keeps the hold (a retry could
-	 * send the answer twice). `secretReleased` is gated on `gateIsSecret` so a
-	 * definite refusal of an OPTION press — whose report now also carries
-	 * `retryable` — cannot release anything, and the held hint below is false for
-	 * exactly the states whose controls work.
-	 */
+
 	const secretReleased =
 		gateIsSecret(gate) &&
 		answer !== null &&
@@ -466,29 +506,10 @@ export const QuestionDock = ({
 		answering ||
 		Boolean(answer?.sending) ||
 		(answer !== null && !secretReleased);
-	const held = Boolean(answer?.refused) && !secretReleased;
+	const held =
+		Boolean(answer?.refused) && !secretReleased && !answer?.keepInteractive;
 	const secretHeld = held && gateIsSecret(gate);
-	/*
-	 * A HELD SECRET CARD TAKES FOCUS WHEN ITS OUTCOME LANDS, AND WHEN IT IS
-	 * RE-SHOWN, from the place the press parked it (UX round 2, U5).
-	 *
-	 * Submitting parks focus in the composer, and a held outcome arrives later
-	 * with every control on the card disabled - so the card contributes no Tab
-	 * stop, the reader's focus sits where the hint's "Esc" did not reach
-	 * (measured: Escape did nothing until a click landed inside the card), and a
-	 * keyboard-only reader had no path to the card at all. The card IS the one
-	 * control that state offers, so it is handed the focus the same way a gate's
-	 * advance hands focus to its question (`chat-page.tsx`'s restore effect), and
-	 * "Esc in the card hides it" is then true from where the reader stands. The
-	 * collapse flip is why this effect, and not the expand query above, also
-	 * lands the focus after Show: a held card has no live control for that query
-	 * to find, and the pill that was pressed unmounts under the pointer.
-	 *
-	 * Scoped to the parked case on purpose: only nothing/`document.body` (a
-	 * story, a rig) and the composer the press parked it in are moved. A reader
-	 * who has deliberately focused anything else - the sidebar, a transcript
-	 * control - keeps it; this hand-off never steals a taken focus.
-	 */
+
 	useEffect(() => {
 		if (!secretHeld || collapsed) return;
 		const active = document.activeElement;
@@ -500,95 +521,230 @@ export const QuestionDock = ({
 		if (!parked) return;
 		cardRef.current?.focus();
 	}, [secretHeld, collapsed, sessionId]);
-	/*
-	 * The rows this card draws: an ask's model-authored set, or the client's own
-	 * approval pair (main's arm, carried into this carrier by the fold). ONE
-	 * expression for both, because the eyebrow below, the option band and the
-	 * hint's digit clause all have to count the same set.
-	 */
+
 	const options = isApproval ? APPROVAL_OPTIONS : gate.options;
-	/*
-	 * A profile/team/skill proposal (the core's `account profile save` approval)
-	 * gets its review link and its compact summary: the contract's lines are
-	 * read from the detail (an approval's text) or the title (an ask's question).
-	 * Its question then prints only what the summary does not draw (line 1, plus
-	 * anything an older runtime appended), at body size - the 3-line text set as
-	 * one heading-weight paragraph was design D2.
-	 */
-	const fromDetail = credentialDelete
-		? null
-		: parseProfileProposalCard(gate.detail);
-	const proposal =
-		fromDetail ??
-		(credentialDelete ? null : parseProfileProposalCard(gate.title));
-	// A proposal keeps its own full-width headline and separate review link.
-	const actionInHeader = isApproval && !proposal;
-	/*
-	 * THE PINNED HEADLINE (design round 2, D6/S3): what is being approved, kept
-	 * outside every scroller so no squeeze can take it.
-	 * - A proposal: line 1 of the contract VERBATIM ("Apply proposal pp_... to
-	 *   team 'x'?") - spoken approval matches its `pp_` id, so it is never
-	 *   reworded. The gate title (`account profile save`, the tool's generic
-	 *   name) is NOT drawn: at 1024x600 it was the one line the body kept, and
-	 *   it says nothing the header and this line do not.
-	 * - Any other approval: the gate title; its detail is the body.
-	 * - A plain ask: none - the question is the body, as before.
-	 */
-	const proposalRest = proposal
-		? proposal.body.split("\n").slice(1).join("\n").trim()
-		: "";
-	const headline = proposal
-		? (proposal.body.split("\n")[0] ?? "")
-		: gate.kind === "approval"
-			? gate.title
-			: null;
-	/*
-	 * THE BODY: everything the headline does not draw. For a proposal that is
-	 * what an older runtime appended after the contract (and, on an ask whose
-	 * question did not carry the proposal, that question), then the
-	 * Changes/Origin notice below; for an approval, its detail.
-	 */
-	// An ask title can itself contain Markdown blocks. Keep it separate from
-	// the detail instead of wrapping the source in `**`, which breaks fences.
-	const askTitle =
-		gate.kind === "ask" && !proposal && gate.detail ? gate.title : null;
-	const content = proposal
-		? [
-				fromDetail && gate.kind === "ask" ? gate.title : "",
-				proposalRest,
-				fromDetail ? "" : gate.detail,
-			]
-				.filter(Boolean)
-				.join("\n\n")
-		: gate.kind === "approval" || gate.detail
-			? gate.detail
-			: gate.title;
+	const displayTotal =
+		typeof totalCount === "number" &&
+		Number.isFinite(totalCount) &&
+		totalCount >= queue.length
+			? totalCount
+			: queue.length;
+	const isPaging = isApproval && queue.length > 1 && !sending;
+
+	const goToGate = useCallback(
+		(nextIndex: number) => {
+			if (queue.length <= 1) return;
+			const clamped = Math.max(0, Math.min(nextIndex, queue.length - 1));
+			const target = queue[clamped];
+			if (!target || target.request_id === gate.request_id) return;
+			/*
+			 * Retain focus inside `cardRef` whenever paging starts from inside the
+			 * card: option buttons unmount across key changes (`${requestId}-${i}`)
+			 * and boundary chevrons become `disabled`, both of which otherwise drop
+			 * `document.activeElement` to `document.body` and break keyboard paging,
+			 * `1`/`2`, and `Escape` (especially in `[data-side-session]` panes).
+			 * Never steal focus when paging started from the composer or outside.
+			 */
+			const card = cardRef.current;
+			const active = document.activeElement;
+			if (card && active instanceof HTMLElement && card.contains(active)) {
+				const optionBtn = active.closest<HTMLButtonElement>(
+					"button[data-ask-option]",
+				);
+				if (optionBtn) {
+					const optionButtons = Array.from(
+						card.querySelectorAll<HTMLButtonElement>("button[data-ask-option]"),
+					);
+					const optionIndex = optionButtons.indexOf(optionBtn);
+					pagingFocusIntentRef.current = {
+						targetRequestId: target.request_id,
+						kind: "option",
+						optionIndex: optionIndex >= 0 ? optionIndex : 0,
+					};
+				} else if (active.closest("[data-lo-approval-prev]") !== null) {
+					pagingFocusIntentRef.current = {
+						targetRequestId: target.request_id,
+						kind: "chevron",
+						direction: "prev",
+					};
+				} else if (active.closest("[data-lo-approval-next]") !== null) {
+					pagingFocusIntentRef.current = {
+						targetRequestId: target.request_id,
+						kind: "chevron",
+						direction: "next",
+					};
+				} else {
+					pagingFocusIntentRef.current = {
+						targetRequestId: target.request_id,
+						kind: "card",
+					};
+				}
+			} else {
+				pagingFocusIntentRef.current = null;
+			}
+			setInternalCursor({ index: clamped, requestId: target.request_id });
+			onSelectRequestId?.(target.request_id);
+		},
+		[queue, gate.request_id, onSelectRequestId],
+	);
+
+	useLayoutEffect(() => {
+		const intent = pagingFocusIntentRef.current;
+		if (!intent || collapsed) return;
+		if (gate.request_id !== intent.targetRequestId) return;
+		pagingFocusIntentRef.current = null;
+		const card = cardRef.current;
+		if (!card) return;
+		if (intent.kind === "option") {
+			const optionButtons = Array.from(
+				card.querySelectorAll<HTMLButtonElement>("button[data-ask-option]"),
+			);
+			const sameIndex = optionButtons[intent.optionIndex];
+			const landing =
+				(sameIndex && !sameIndex.disabled ? sameIndex : null) ??
+				optionButtons.find((btn) => !btn.disabled) ??
+				card;
+			landing.focus();
+			return;
+		}
+		if (intent.kind === "chevron") {
+			const prevBtn = card.querySelector<HTMLButtonElement>(
+				"[data-lo-approval-prev]",
+			);
+			const nextBtn = card.querySelector<HTMLButtonElement>(
+				"[data-lo-approval-next]",
+			);
+			const preferred = intent.direction === "prev" ? prevBtn : nextBtn;
+			const sibling = intent.direction === "prev" ? nextBtn : prevBtn;
+			if (preferred && !preferred.disabled) {
+				if (document.activeElement !== preferred) preferred.focus();
+			} else if (sibling && !sibling.disabled) {
+				sibling.focus();
+			} else {
+				card.focus();
+			}
+			return;
+		}
+		if (
+			!(document.activeElement instanceof HTMLElement) ||
+			!card.contains(document.activeElement)
+		) {
+			card.focus();
+		}
+	}, [gate.request_id, collapsed]);
+
+	const stepDirection = useCallback(
+		(keyName: "ArrowLeft" | "ArrowRight") => {
+			const rtl =
+				textDirection === "rtl" || document.documentElement.dir === "rtl";
+			const forward = rtl ? keyName === "ArrowLeft" : keyName === "ArrowRight";
+			if (forward) {
+				if (activeIndex < queue.length - 1) goToGate(activeIndex + 1);
+			} else if (activeIndex > 0) {
+				goToGate(activeIndex - 1);
+			}
+		},
+		[textDirection, activeIndex, queue.length, goToGate],
+	);
+
+	// External direct `1`/`2` selection and `←`/`→` queue paging (bubble phase
+	// on `window`, mirroring AskBar's listener so overlays, editable inputs, and
+	// card-local handlers always run first). Keeps caret in the composer when
+	// invoked from an empty composer so repeated `1`/`2` walks the queue smoothly.
+	// Digit claiming gates on `!busy && !held`, while arrow paging stays available
+	// whenever `isPaging` (`!sending`) so a single held/refused gate never traps
+	// the user away from other queued approvals.
+	const canAnswerExternally =
+		options.length > 0 &&
+		!busy &&
+		!held &&
+		!gateIsSecret(gate) &&
+		Boolean(onAnswer);
+	const externalKeyActive = !collapsed && (canAnswerExternally || isPaging);
+
+	useEffect(() => {
+		if (!externalKeyActive) return;
+		const onWindowKeyDown = (event: globalThis.KeyboardEvent) => {
+			if (
+				!approvalCardClaimsExternalKey({
+					event,
+					root: dockRef.current,
+					pairedComposer: composerField(sessionId),
+					optionCount: canAnswerExternally ? options.length : 0,
+					isPaging,
+				})
+			) {
+				return;
+			}
+			if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+				event.preventDefault();
+				stepDirection(event.key);
+				return;
+			}
+			if (!canAnswerExternally) return;
+			const index = Number(event.key) - 1;
+			const option = options[index];
+			if (!option) return;
+			event.preventDefault();
+			onAnswer?.(option.label, gate);
+		};
+		window.addEventListener("keydown", onWindowKeyDown);
+		return () => window.removeEventListener("keydown", onWindowKeyDown);
+	}, [
+		externalKeyActive,
+		canAnswerExternally,
+		sessionId,
+		options,
+		isPaging,
+		stepDirection,
+		onAnswer,
+		gate,
+	]);
+
+	const proposal = view.proposal;
+	const headline = view.headline;
+	const askTitle = view.askTitle;
+	const content = view.body;
 	const hasNotice = Boolean(proposal?.changes || proposal?.origin);
-	const keyHint = options.length > 0 && (
+	const keyHintText =
+		options.length === 1
+			? t("ui.chat.ask_panel.dock.keys_one")
+			: t("ui.chat.ask_panel.dock.keys_range", {
+					max: Math.min(options.length, 9),
+				});
+	const legacyKeyHint = options.length > 0 && (
 		<p aria-hidden="true" className="ml-auto shrink-0 text-ink-dim text-meta">
-			{options.length === 1
-				? t("ui.chat.ask_panel.dock.keys_one")
-				: t("ui.chat.ask_panel.dock.keys_range", {
-						max: Math.min(options.length, 9),
-					})}
+			{keyHintText}
 		</p>
 	);
 
 	if (collapsed) {
+		const collapsedApprovalLabel =
+			displayTotal > 1
+				? t("ui.chat.approval.queue.minimized_count", { count: displayTotal })
+				: view.minimizedPreview.length > 0
+					? t("ui.chat.approval.queue.minimized_one_preview", {
+							preview: view.minimizedPreview,
+						})
+					: t("ui.chat.approval.queue.minimized_count", { count: 1 });
 		return (
 			<div
+				ref={dockRef}
 				className={cn(
 					isApproval ? "rounded-md bg-surface" : "flex pb-2",
 					className,
 				)}
 				data-lo-question-dock="collapsed"
+				data-lo-approval-card={isApproval ? "collapsed" : undefined}
 				data-glass-panel={isApproval ? "subtle" : undefined}
 			>
 				<button
+					ref={expandButtonRef}
 					type="button"
+					data-lo-approval-expand={isApproval ? "" : undefined}
 					aria-label={
 						isApproval
-							? undefined
+							? t("ui.chat.approval.queue.expand")
 							: t("ui.chat.question_dock.show_question_label")
 					}
 					aria-expanded={isApproval ? false : undefined}
@@ -608,13 +764,11 @@ export const QuestionDock = ({
 						aria-hidden="true"
 						className={cn("size-3.5 text-accent", isApproval && "shrink-0")}
 					/>
-					{/* The minimized approval previews the action at the same measure as AskBar. */}
 					{isApproval ? (
 						<>
 							<span className="min-w-0 flex-1 truncate font-medium">
-								{headline || t("ui.chat.question_dock.asking")}
+								{collapsedApprovalLabel}
 							</span>
-							<span className="sr-only">{t("ui.chat.question_dock.show")}</span>
 							<ChevronUp
 								aria-hidden="true"
 								className="size-3.5 shrink-0 text-ink-muted"
@@ -642,8 +796,10 @@ export const QuestionDock = ({
 		 * `chat-content.tsx` is given (see the BOUNDED note on the card below).
 		 */
 		<div
+			ref={dockRef}
 			className={cn("flex min-h-0 flex-col", !isApproval && "pb-2", className)}
 			data-lo-question-dock="expanded"
+			data-lo-approval-card={isApproval ? "expanded" : undefined}
 		>
 			<section
 				ref={cardRef}
@@ -654,33 +810,56 @@ export const QuestionDock = ({
 				data-glass-panel={isApproval ? "subtle" : undefined}
 				/*
 				 * Focusable by pointer (`-1`, not in the Tab order): a press anywhere on
-				 * the card makes it the focus scope, so Escape reaches the handler
-				 * below even when the answer controls are held.
+				 * the card makes it the focus scope, so Escape, 1/2, and ←/→ reach the
+				 * handler below even when the answer controls are held or unfocused.
 				 */
 				tabIndex={-1}
 				onKeyDown={(event) => {
-					if (event.key !== "Escape" || event.defaultPrevented) return;
-					if (event.nativeEvent.isComposing) return;
-					event.preventDefault();
-					setCollapsedKey(key);
-					focusComposer(sessionId);
+					if (
+						event.defaultPrevented ||
+						event.nativeEvent.isComposing ||
+						event.nativeEvent.keyCode === 229
+					)
+						return;
+					if (event.key === "Escape") {
+						event.preventDefault();
+						setCollapsedKey(collapseKey);
+						focusComposer(sessionId);
+						return;
+					}
+					if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)
+						return;
+					if (isEditableEventTarget(event.target)) return;
+					if (
+						!busy &&
+						!held &&
+						!gateIsSecret(gate) &&
+						!event.repeat &&
+						options.length > 0 &&
+						DIRECT_OPTION_DIGIT.test(event.key)
+					) {
+						const index = Number(event.key) - 1;
+						const option = options[index];
+						if (index < Math.min(options.length, 9) && option) {
+							event.preventDefault();
+							onAnswer?.(option.label, gate);
+						}
+						return;
+					}
+					if (
+						isPaging &&
+						(event.key === "ArrowLeft" || event.key === "ArrowRight")
+					) {
+						event.preventDefault();
+						stepDirection(event.key);
+					}
 				}}
-				/*
-				 * BOUNDED (see `ask-bounds.tsx`) BY THE CHAT COLUMN, not the window
-				 * (design D1): the dock's wrapper is a shrinkable flex item of the column
-				 * beside a `shrink-0` composer, and this card (`min-h-0`) shrinks with it,
-				 * so the composer and its send row stay fully on screen at 1024x600. The
-				 * vh/rem cap is only the upper bound on a tall window. Inside, the
-				 * secondary rows give way first, then (after the transcript reaches
-				 * its floor) the question body, down to two lines; the header, the
-				 * headline and the answer controls never do. Only when those alone
-				 * outgrow the card does its own scroll take over (QA round 2, Q1;
-				 * design round 2, S1).
-				 */
 				className={cn(
 					"flex min-h-0 flex-col gap-2 overflow-y-auto overscroll-contain",
 					ASK_CARD_MAX_H,
-					// Match AskBar's in-flow ground step and inset, not its answer flow.
+					// Approval cards use AskBar's borderless `bg-surface` ground step
+					// (`rounded-md`, zero border, zero shadow). Legacy blocking
+					// asks keep their elevated accent-bordered card.
 					isApproval
 						? cn(
 								"rounded-md bg-surface px-3 pb-2 text-ink focus:outline-none",
@@ -689,69 +868,146 @@ export const QuestionDock = ({
 						: "rounded-lg border border-accent bg-elevated p-4 outline-none",
 				)}
 			>
-				{/*
-				 * The header keeps a proposal's review link outside the detail scroller.
-				 * Ordinary approvals put the action in this row, so it wraps rather
-				 * than clips. The other headers clip only the secondary key hint,
-				 * with room for the review link's focus outline.
-				 */}
-				<div
-					className={cn(
-						"flex shrink-0 flex-wrap items-center gap-x-2",
-						actionInHeader
-							? "min-h-9 py-1"
-							: "max-h-[26px] gap-y-2 overflow-clip [overflow-clip-margin:4px]",
-					)}
-				>
-					<div className="flex min-w-0 flex-1 items-center gap-2">
-						<GateIcon
-							aria-hidden="true"
-							className={cn(
-								"shrink-0 text-accent",
-								isApproval ? "size-3.5" : "size-4",
+				{isApproval ? (
+					<div className="flex h-9 shrink-0 items-center gap-2 [@media(max-height:760px)]:h-8">
+						<div className="flex min-w-0 flex-1 items-center gap-2">
+							<Shield
+								aria-hidden="true"
+								className="size-3.5 shrink-0 text-accent"
+							/>
+							{proposal ? (
+								<p
+									title={gate.title}
+									className="min-w-0 truncate text-ink-muted text-meta"
+								>
+									{gate.title}
+								</p>
+							) : (
+								<p
+									data-lo-ask-headline=""
+									title={headline || undefined}
+									className="min-w-0 truncate font-medium text-body-sm text-ink"
+								>
+									{headline || t("ui.chat.question_dock.asking")}
+								</p>
 							)}
-						/>
-						{actionInHeader ? (
-							<p
-								data-lo-ask-headline=""
-								className="min-w-0 font-medium text-body-sm text-ink [overflow-wrap:anywhere]"
+						</div>
+						<div className="flex shrink-0 items-center gap-1">
+							{proposal ? (
+								<Button variant="ghost" size="sm" asChild>
+									<Link
+										to={profileProposalReviewPath(proposal)}
+										data-lo-ask-proposal-review=""
+									>
+										<FileDiff aria-hidden="true" className="size-3.5" />
+										<span className="@max-[560px]/chatcol:sr-only">
+											{t("ui.chat.asks.proposal.review")}
+										</span>
+									</Link>
+								</Button>
+							) : null}
+							{queue.length > 1 ? (
+								<div className="flex shrink-0 items-center gap-0.5">
+									<Button
+										type="button"
+										variant="ghost"
+										size="icon-sm"
+										data-lo-approval-prev=""
+										aria-label={t("ui.chat.approval.queue.prev")}
+										title={t("ui.chat.approval.queue.prev")}
+										disabled={activeIndex <= 0 || sending}
+										onClick={() => goToGate(activeIndex - 1)}
+									>
+										<ChevronLeft
+											aria-hidden="true"
+											className="size-3.5 rtl:-scale-x-100"
+										/>
+									</Button>
+									<span
+										dir="ltr"
+										data-lo-approval-counter=""
+										className="min-w-[2.5rem] text-center font-medium text-ink-muted text-meta tabular-nums"
+									>
+										{t("ui.chat.ask_bar.step_counter", {
+											current: activeIndex + 1,
+											total: displayTotal,
+										})}
+									</span>
+									<Button
+										type="button"
+										variant="ghost"
+										size="icon-sm"
+										data-lo-approval-next=""
+										aria-label={t("ui.chat.approval.queue.next")}
+										title={t("ui.chat.approval.queue.next")}
+										disabled={activeIndex >= queue.length - 1 || sending}
+										onClick={() => goToGate(activeIndex + 1)}
+									>
+										<ChevronRight
+											aria-hidden="true"
+											className="size-3.5 rtl:-scale-x-100"
+										/>
+									</Button>
+								</div>
+							) : null}
+							{options.length > 0 && !sending ? (
+								<span
+									aria-hidden="true"
+									className="hidden shrink-0 text-ink-dim text-meta @min-[600px]/chatcol:inline"
+								>
+									{keyHintText}
+								</span>
+							) : null}
+							<Button
+								type="button"
+								variant="ghost"
+								size="icon-sm"
+								data-lo-approval-minimize=""
+								aria-label={t("ui.chat.approval.queue.minimize")}
+								title={t("ui.chat.approval.queue.minimize")}
+								onClick={() => {
+									focusExpandAfterCollapseRef.current = true;
+									setCollapsedKey(collapseKey);
+								}}
 							>
-								{headline || t("ui.chat.question_dock.asking")}
-							</p>
-						) : (
+								<ChevronDown aria-hidden="true" className="size-3.5" />
+							</Button>
+						</div>
+					</div>
+				) : (
+					<div className="flex max-h-[26px] shrink-0 flex-wrap items-center gap-x-2 gap-y-2 overflow-clip [overflow-clip-margin:4px]">
+						<div className="flex min-w-0 flex-1 items-center gap-2">
+							<GateIcon
+								aria-hidden="true"
+								className="size-4 shrink-0 text-accent"
+							/>
 							<p className="min-w-0 truncate font-medium text-ink-muted text-meta">
 								{sending
 									? t("ui.chat.ask_panel.dock.sending")
 									: t("ui.chat.ask_panel.dock.asking")}
 							</p>
-						)}
-						{proposal ? (
-							<ProposalReviewButton proposal={proposal} className="ml-auto" />
-						) : null}
+							{proposal ? (
+								<ProposalReviewButton proposal={proposal} className="ml-auto" />
+							) : null}
+						</div>
+						{legacyKeyHint}
 					</div>
-					{actionInHeader && sending ? (
-						<output className="text-ink-muted text-meta">
-							{t("ui.chat.ask_panel.dock.sending")}
-						</output>
-					) : (
-						keyHint
-					)}
-				</div>
-				{/*
-				 * THE HEADLINE (pinned, see above), then THE ONLY REGION THAT GIVES WAY
-				 * FOR THE ANSWER (design round 2, S4): the question and, on a proposal,
-				 * its Changes/Origin lines. Its floor on the dock is min(two lines,
-				 * content), which holds a proposal's two summary lines whole, and it
-				 * shrinks only after the secondary rows and the transcript have given
-				 * theirs. The review link is in the header row, never down here.
-				 */}
-				{!actionInHeader && headline ? (
+				)}
+				{proposal && headline ? (
 					<p
 						data-lo-ask-headline=""
 						title={headline}
 						className="line-clamp-2 shrink-0 font-medium text-body text-ink [overflow-wrap:anywhere]"
 					>
 						{headline}
+					</p>
+				) : null}
+				{view.bridgeNotice ? (
+					<p
+						data-lo-ask-bridge-notice=""
+						className="shrink-0 text-meta text-warning [overflow-wrap:anywhere]"
+					>
+						{view.bridgeNotice}
 					</p>
 				) : null}
 				{askTitle || content || hasNotice ? (
@@ -765,9 +1021,9 @@ export const QuestionDock = ({
 						{askTitle ? (
 							<MarkdownRenderer content={askTitle} className="mb-2 font-bold" />
 						) : null}
-						{credentialDelete ? (
-							// The owner describes the action, exact name and store as plain
-							// text. Markdown could reinterpret part of the identifier.
+						{view.plainText ? (
+							// Literal plain text so identifiers and payloads cannot be
+							// reinterpreted as Markdown.
 							<p className="whitespace-pre-wrap [overflow-wrap:anywhere]">
 								{content}
 							</p>
@@ -784,21 +1040,13 @@ export const QuestionDock = ({
 					</AskScrollBody>
 				) : null}
 				{/*
-				 * PINNED: the answer controls are `shrink-0` and outside every scroll
-				 * region, so whatever else gives way, they stay on the card.
+				 * PINNED: the answer controls, live status, bulk actions, and refusals
+				 * stay `shrink-0` outside every scroll region so short viewports never
+				 * clip them.
 				 */}
 				<div data-lo-ask-pinned="" className="flex shrink-0 flex-col gap-2">
 					{gate.kind === "ask" &&
 						(gateIsSecret(gate) ? (
-							/*
-							 * THE SECRET FIELD IS THIS CARD'S, not the composer's: the answer is
-							 * a credential, and this field is the only surface allowed to hold it
-							 * (see `SecretAnswer`). Keyed on the question as well as keyed at the
-							 * draft, so not even DOM state (focus, selection) survives into the
-							 * next question. `busy` is `secretBusy` rather than the options'
-							 * `busy`: a definite refusal RELEASES this field while it holds the
-							 * options band (see the split above).
-							 */
 							<SecretAnswer
 								key={key}
 								busy={secretBusy}
@@ -813,57 +1061,121 @@ export const QuestionDock = ({
 								recommendedAll={gate.recommended_all}
 								requestId={gate.request_id}
 								busy={busy}
-								onAnswer={(label) => onAnswer?.(label)}
+								onAnswer={(label) => onAnswer?.(label, gate)}
 							/>
 						))}
-					{/*
-					 * An approval gets the same affordance as an ask, and the SAME component
-					 * (main's approval-options arm, carried into this carrier by the fold):
-					 * `AskOptions` holds the contrast triple, the focus handling, the aria and
-					 * the busy semantics as one unit, so a forked copy would be a second
-					 * implementation of a control the design contract tests by the triple it
-					 * is built from. The options are the client's own pair - the wire carries
-					 * none for an approval - and the label a press submits is what
-					 * `approvalVerdict` turns into the boolean the request carries. `busy` is
-					 * the ask arm's own expression, so the two option bands hold identically
-					 * across the whole window between a press and the gate moving.
-					 */}
 					{gate.kind === "approval" && (
 						<AskOptions
 							options={APPROVAL_OPTIONS}
 							display={approvalOptionDisplay}
 							inlineDescriptions={true}
+							tone="surface"
 							requestId={gate.request_id}
 							busy={busy}
-							onAnswer={(label) => onAnswer?.(label)}
+							onAnswer={(label) => onAnswer?.(label, gate)}
 						/>
 					)}
+					{isApproval && sending ? (
+						<output
+							data-lo-approval-status=""
+							className="flex items-center gap-1.5 text-ink-muted text-meta tabular-nums"
+						>
+							<Loader2
+								aria-hidden="true"
+								className="size-3.5 shrink-0 animate-spin"
+							/>
+							<span>
+								{batchStatus
+									? batchStatus.verdict
+										? t("ui.chat.approval.bulk.approving_progress", {
+												done: batchStatus.done,
+												total: batchStatus.total,
+											})
+										: t("ui.chat.approval.bulk.denying_progress", {
+												done: batchStatus.done,
+												total: batchStatus.total,
+											})
+									: t("ui.chat.ask_panel.dock.sending")}
+							</span>
+						</output>
+					) : null}
+					{isApproval && queue.length > 1 && onBatchAnswer ? (
+						<div
+							data-lo-approval-bulk=""
+							className="flex shrink-0 items-center justify-end gap-1"
+						>
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								data-lo-approval-deny-all=""
+								disabled={busy || truncated}
+								title={
+									truncated
+										? t("ui.chat.approval.bulk.truncated_title")
+										: undefined
+								}
+								onClick={() => onBatchAnswer(false, queue)}
+							>
+								{batchStatus && !batchStatus.verdict ? (
+									<>
+										<Loader2
+											aria-hidden="true"
+											className="size-3.5 animate-spin"
+										/>
+										<span>{t("ui.chat.approval.bulk.denying")}</span>
+									</>
+								) : (
+									t("ui.chat.approval.bulk.deny_all", { count: queue.length })
+								)}
+							</Button>
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								data-lo-approval-approve-all=""
+								disabled={busy || truncated}
+								title={
+									truncated
+										? t("ui.chat.approval.bulk.truncated_title")
+										: undefined
+								}
+								onClick={() => onBatchAnswer(true, queue)}
+							>
+								{batchStatus?.verdict ? (
+									<>
+										<Loader2
+											aria-hidden="true"
+											className="size-3.5 animate-spin"
+										/>
+										<span>{t("ui.chat.approval.bulk.approving")}</span>
+									</>
+								) : (
+									t("ui.chat.approval.bulk.approve_all", {
+										count: queue.length,
+									})
+								)}
+							</Button>
+						</div>
+					) : null}
+					{answer?.refused && (
+						<output
+							data-lo-approval-refusal=""
+							className={cn(
+								"block shrink-0 text-body-sm",
+								answer.muted ? "text-ink-muted" : "text-danger",
+							)}
+						>
+							{answer.refused}
+						</output>
+					)}
 				</div>
-				{/*
-				 * SECONDARY, and the first thing to give way (see `AskSecondary`): the
-				 * policy handles and the key hint never push the pair out of the card.
-				 */}
 				<AskSecondary>
-					{/*
-					 * THE POLICY HANDLES, kept BELOW the pair the card exists for. They
-					 * own their own busy state, so a policy call in flight disables only
-					 * these two links; a policy failure never disables Approve or Deny.
-					 * They are absent where there is no session to address.
-					 */}
-					{isApproval && !credentialDelete && sessionId ? (
-						approvalGateIsBridgeLatched(gate) ? (
-							/*
-							 * A conversation holding a teammate agent's message cannot be
-							 * set to auto from here: the backend refuses it, and the "all
-							 * sessions" press would still have written the machine default
-							 * before the session half failed. So neither handle is mounted
-							 * and one line says why. Approve and Deny above are unchanged.
-							 */
+					{view.showPolicyEscape && sessionId ? (
+						view.showBridgeLatchedNote ? (
 							<ApprovalLatchedNote />
 						) : (
 							<ApprovalEscape
-								// The idle status slot's 2lh reserve was blank card height
-								// the bounded dock could not spare (design D1(c)).
 								compactIdle={true}
 								sessionId={sessionId}
 								approvalMode={gate.approval_mode}
@@ -873,29 +1185,23 @@ export const QuestionDock = ({
 						)
 					) : null}
 					<p className="text-ink-dim text-meta">
-						{questionDockHint(gate, held)}
+						{questionDockHint(gate, held, queue.length)}
 					</p>
 				</AskSecondary>
-				{/*
-				 * A refused answer lands on the card it was pressed on, outcome first,
-				 * and the card stays held so it cannot be pressed twice (QA round 1, Q3;
-				 * UX round 1, U4). `output` carries the status role implicitly.
-				 *
-				 * THE INK IS THE ARM'S, not this surface's: a retryable-busy refusal is a
-				 * moment the app is waiting out, so it takes the register the composer
-				 * band already uses for the send lock and a late delivery, and every other
-				 * arm keeps the danger band (design round 1, D4).
-				 */}
-				{answer?.refused && (
-					<output
-						className={cn(
-							"block shrink-0 text-body-sm",
-							answer.muted ? "text-ink-muted" : "text-danger",
-						)}
+				{isApproval && queue.length > 1 ? (
+					<div
+						aria-live="polite"
+						aria-atomic="true"
+						data-lo-approval-live=""
+						className="sr-only"
 					>
-						{answer.refused}
-					</output>
-				)}
+						{t("ui.chat.approval.queue.live_announcement", {
+							current: activeIndex + 1,
+							total: displayTotal,
+							headline: headline || gate.title,
+						})}
+					</div>
+				) : null}
 			</section>
 		</div>
 	);

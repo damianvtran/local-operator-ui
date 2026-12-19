@@ -1,0 +1,99 @@
+{
+	"auditor": "i18n-auditor",
+	"model": "google-vertex/gemini-4-neon",
+	"instance": "2ae64e56ceb2-ru",
+	"date": "2026-12-19",
+	"locale": "ru",
+	"base": "612741b82cebe3a877f27c5b4a973f195951d775",
+	"audited_commit": "a34124e810b5874ae65ba46c5e6c6fa81bd0a1c4",
+	"translator": {
+		"agent": "i18n-translator",
+		"model": "google-vertex/gemini-4-neon",
+		"commit": "a34124e810b5874ae65ba46c5e6c6fa81bd0a1c4"
+	},
+	"independence": "Independent single-pass delta audit by i18n-auditor (session 2ae64e56ceb2); no catalogue edits by auditor.",
+	"scope": "17 new/updated approval card keys (15 in ui.chat.approval, 2 in ui.chat) translated in a34124e810; unchanged catalogue keys byte-verified identical to 9da9c238c1.",
+	"references": {
+		"repo": "damianvtran/local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary": {
+			"path": "i18n/glossary.md",
+			"sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+		},
+		"style_guide": {
+			"path": "i18n/style-guides/ru.md",
+			"sha256": "f20e1cafaf70578c17ce072c71725628808d228e4be5604329f8da30386f1fb5"
+		}
+	},
+	"checks_performed": [
+		"Independent linguistic, register, glossary, and UI-behavior audit of all 17 keys against glossary.md, locale style guide, English context sidecars, and question-dock.tsx/chat-page.tsx call sites.",
+		"Exact ICU AST placeholder, ::group-off number skeleton, and CLDR plural-arm verification plus runtime IntlMessageFormat rendering across counts 0, 1, 2, 4, 5, 21, 1200, 1000000.",
+		"Unicode NFC normalization, bidi control character absence, and locale typography verification (plus runtime messages.translate bidi isolation check for ur).",
+		"Byte-level verification that unchanged keys in both catalogues remained identical to 9da9c238c1."
+	],
+	"checks_not_performed": [
+		"Rendered pixel/font/browser layout geometry checks (owned by independent reviewer/designer streams).",
+		"Machine translation or external translation APIs; linguistic judgment was independent reasoning only."
+	],
+	"namespaces": {
+		"ui.chat.approval": {
+			"status": "passed",
+			"audited_keys": [
+				"ui.chat.approval.bulk.approve_all",
+				"ui.chat.approval.bulk.approving",
+				"ui.chat.approval.bulk.approving_progress",
+				"ui.chat.approval.bulk.deny_all",
+				"ui.chat.approval.bulk.denying",
+				"ui.chat.approval.bulk.denying_progress",
+				"ui.chat.approval.bulk.partial_refusal",
+				"ui.chat.approval.bulk.truncated_title",
+				"ui.chat.approval.queue.expand",
+				"ui.chat.approval.queue.live_announcement",
+				"ui.chat.approval.queue.minimize",
+				"ui.chat.approval.queue.minimized_count",
+				"ui.chat.approval.queue.minimized_one_preview",
+				"ui.chat.approval.queue.next",
+				"ui.chat.approval.queue.prev"
+			],
+			"paths": {
+				"en": "src/i18n/catalogues/en/ui.chat.approval.json",
+				"en_context": "src/i18n/catalogues/en/ui.chat.approval.context.json",
+				"ru": "src/i18n/catalogues/ru/ui.chat.approval.json"
+			},
+			"sha256": {
+				"en": "36790a9215ebac7cce7c351bbed722159008d33f6d00fdbe5872630653ab0ddd",
+				"en_context": "8b2d3b593ac10171e97dac158753c93eff19533ae33bf9f8f3f0c8ed81864a54",
+				"ru": "4864f2209219b0c002d1a45f042ddf93a8828416abc763ea278108aae4f68e7c"
+			},
+			"findings": []
+		},
+		"ui.chat": {
+			"status": "passed",
+			"audited_keys": [
+				"ui.chat.question_dock.hint.approval",
+				"ui.chat.question_dock.hint.approval_queued"
+			],
+			"paths": {
+				"en": "src/i18n/catalogues/en/ui.chat.json",
+				"en_context": "src/i18n/catalogues/en/ui.chat.context.json",
+				"ru": "src/i18n/catalogues/ru/ui.chat.json"
+			},
+			"sha256": {
+				"en": "3da88cee6895bd8ea8962fa6b6958bf78223fb807e544aceecb704bf56c04e22",
+				"en_context": "38b60dc50a4f68d629495c5cc537c1abf7fcc782d4362bf6c821b6af54b7c833",
+				"ru": "94e1b28a51b43a4dfe5656c462b133774fe932d2d4aedcdc062accaab9752dc6"
+			},
+			"findings": [
+				{
+					"id": "ru-1",
+					"locale": "ru",
+					"severity": "MINOR",
+					"key": "ui.chat.question_dock.hint.approval",
+					"current": "Нажмите 1 или 2 для ответа, кнопку «Одобрить» или «Отклонить», введите yes или no — или нажмите Esc в поле сообщения, чтобы остановить ход.",
+					"problem": "«Нажмите» governs both «1 или 2 для ответа» and «кнопку «Одобрить» или «Отклонить»» across «для ответа», reading slightly abrupt; repeating a verb («выберите» or «нажмите кнопку») reads more smoothly.",
+					"replacement": "Нажмите 1 или 2 для ответа, выберите «Одобрить» или «Отклонить», введите yes или no — или нажмите Esc в поле сообщения, чтобы остановить ход."
+				}
+			]
+		}
+	}
+}

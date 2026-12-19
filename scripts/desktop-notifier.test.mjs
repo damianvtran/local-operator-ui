@@ -2200,3 +2200,59 @@ test("a ONE-MEMBER burst digest claims its member, and its click lands on it", a
 		"a banner naming one conversation opens THAT conversation, not the catalogue",
 	);
 });
+
+test("observe falls back to pending_gates[0] when pending_gate is null or absent", () => {
+	const { notifier } = harness();
+	const gate1 = {
+		request_id: "pg-snap-1",
+		kind: "approval",
+		title: "bash",
+		detail: "run: ls",
+		options: [],
+		secret: false,
+		question_index: 0,
+		question_total: 1,
+		session_name: "Snapshot Queue",
+	};
+	notifier.observe(SESSION, {
+		session_id: SESSION,
+		epoch: "e-snap",
+		seq: 1,
+		type: "snapshot",
+		payload: {
+			frontend: {
+				epoch: "e-snap",
+				snapshot: {
+					pending_gate: null,
+					pending_gates: [gate1],
+				},
+			},
+		},
+	});
+	assert.equal(globalThis.__toasts.at(-1)?.title, "Snapshot Queue");
+	assert.equal(globalThis.__toasts.at(-1)?.body, "bash: run: ls");
+
+	const gate2 = {
+		...gate1,
+		request_id: "pg-upd-1",
+		title: "write",
+		detail: "save notes.md",
+		session_name: "Update Queue",
+	};
+	notifier.observe(SESSION, {
+		session_id: SESSION,
+		epoch: "e-snap",
+		seq: 2,
+		type: "frontend.update",
+		payload: {
+			epoch: "e-snap",
+			sequence: 2,
+			changes: {
+				pending_gate: null,
+				pending_gates: [gate2],
+			},
+		},
+	});
+	assert.equal(globalThis.__toasts.at(-1)?.title, "Update Queue");
+	assert.equal(globalThis.__toasts.at(-1)?.body, "write: save notes.md");
+});

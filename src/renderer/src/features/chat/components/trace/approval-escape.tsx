@@ -387,11 +387,7 @@ const dropOurFailurePrefix = (text: string): string => {
  * composer and slash-command pickers can acknowledge an explicit session Auto
  * selection without answering the card. Absent or false flags read as not latched.
  */
-export const approvalGateIsBridgeLatched = (gate: {
-	bridge_latched?: boolean;
-	approval_suspended?: string;
-}): boolean =>
-	gate.bridge_latched === true || gate.approval_suspended === "bridge";
+export { approvalGateIsBridgeLatched } from "../../approval-card-model";
 
 /**
  * The one line that stands where the two handles would be on a latched card.

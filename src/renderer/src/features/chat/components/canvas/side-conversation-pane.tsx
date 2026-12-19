@@ -41,11 +41,18 @@ import {
 } from "@shared/store/ui-preferences-store";
 import { useQueryClient } from "@tanstack/react-query";
 import { GitBranch, Maximize2, MessageSquarePlus } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import type { PendingDesktopGate } from "../../../../../../shared/desktop-session-contract";
+import {
+	type ApprovalCursor,
+	resolveApprovalIndex,
+} from "../../approval-card-model";
 import {
 	APPROVAL_OPTIONS,
 	type AnswerOutcome,
+	type ApprovalGateAnswerState,
+	answerForGateKey,
 	answerGateOption,
 	answerGateSecret,
 	answerQueuedAsk,
@@ -55,6 +62,8 @@ import {
 	createSendLock,
 	declineQueuedAsk,
 	gateIsSecret,
+	gateKeyOf,
+	runApprovalBatchAnswer,
 } from "../../ask-answer";
 import {
 	type AskDraft,
@@ -63,6 +72,7 @@ import {
 	askSecretField,
 	effectiveGate,
 	fillSecretField,
+	pendingApprovalGates,
 } from "../../ask-queue";
 import { CanonicalTranscript } from "../../canonical/canonical-transcript";
 import { activityFingerprint } from "../../canonical/new-activity";
@@ -362,7 +372,35 @@ function SideSession({
 		"branch" | "promote" | "stop" | "answer" | null
 	>(null);
 	const [error, setError] = useState<string | null>(null);
-	const gate = effectiveGate(view.frontend);
+	const [approvalCursor, setApprovalCursor] = useState<ApprovalCursor>({
+		index: 0,
+		requestId: null,
+	});
+	const [batchStatus, setBatchStatus] = useState<{
+		verdict: boolean;
+		done: number;
+		total: number;
+	} | null>(null);
+	const [gateAnswer, setGateAnswer] = useState<ApprovalGateAnswerState | null>(
+		null,
+	);
+	const gateQueue = useMemo(
+		() => pendingApprovalGates(view.frontend),
+		[view.frontend],
+	);
+	const activeGateIndex = resolveApprovalIndex(gateQueue.gates, approvalCursor);
+	const gate = gateQueue.gates[activeGateIndex] ?? effectiveGate(view.frontend);
+	const selectApprovalRequest = useCallback(
+		(requestId: string) => {
+			const idx = gateQueue.gates.findIndex(
+				(item) => item.request_id === requestId,
+			);
+			setApprovalCursor({ index: idx >= 0 ? idx : 0, requestId });
+		},
+		[gateQueue.gates],
+	);
+	const liveOwnerEpochRef = useRef<string | null>(view.ownerEpoch);
+	liveOwnerEpochRef.current = view.ownerEpoch;
 	// Gate replies carry their own receipt and may be due before the POST
 	// returns. Only serialize another message behind attachment admission.
 	const [outbound] = useState(createSendLock);
@@ -506,13 +544,55 @@ function SideSession({
 			setAction(null);
 		}
 	}
-	function answerOption(label: string) {
-		if (!gate) return;
-		return answer(() =>
+	async function answerOption(label: string, targetGate?: PendingDesktopGate) {
+		const active = targetGate ?? gate;
+		if (!active) return;
+		setGateAnswer(null);
+		const result = await answer(() =>
 			answerGateOption(
-				{ sessionId, gate, epoch: view.ownerEpoch, label, lock },
+				{ sessionId, gate: active, epoch: view.ownerEpoch, label, lock },
 				(request) => desktopResult(request),
 			),
+		);
+		if (result?.status === "sent") {
+			setGateAnswer({
+				key: gateKeyOf(active),
+				sending: false,
+				refused: null,
+				retryable: false,
+				muted: false,
+				keepInteractive: false,
+			});
+		}
+		return result;
+	}
+	async function answerBatch(
+		verdict: boolean,
+		gates: readonly PendingDesktopGate[],
+	) {
+		if (action) return;
+		await runApprovalBatchAnswer(
+			{
+				gates,
+				activeGateKey: gate ? gateKeyOf(gate) : null,
+				sessionId,
+				epoch: view.ownerEpoch,
+				verdict,
+				lock,
+				fallbackErrorMessage: t("ui.chat.canonical.send_failure.generic"),
+				getLiveEpoch: () => liveOwnerEpochRef.current,
+				onStart: () => {
+					setAction("answer");
+					setError(null);
+				},
+				onFinish: () => setAction(null),
+				setAnswerState: setGateAnswer,
+				setBatchStatus,
+				onSelectFailedGate: setApprovalCursor,
+				onFallbackError: (refused) => setError(refused),
+				onSent: () => host.input.current?.consumeApprovalAnswerDraft(),
+			},
+			(request) => desktopResult(request),
 		);
 	}
 	function replyToAsk(taskId: string, answers: Record<string, string[]>) {
@@ -647,19 +727,28 @@ function SideSession({
 				>
 					<QuestionDock
 						className={CHAT_MEASURE}
-						key={gate.request_id}
+						key={gate.kind === "approval" ? sessionId : gate.request_id}
 						gate={gate}
+						gates={gateQueue.gates}
+						selectedRequestId={gate.request_id}
+						onSelectRequestId={selectApprovalRequest}
+						totalCount={gateQueue.total}
+						truncated={gateQueue.truncated}
 						sessionId={sessionId}
 						answering={Boolean(action)}
-						onAnswer={async (label) => {
+						batchStatus={batchStatus}
+						answer={answerForGateKey(gateAnswer, gateKeyOf(gate))}
+						onBatchAnswer={(verdict, gates) => void answerBatch(verdict, gates)}
+						onAnswer={async (label, targetGate) => {
+							const active = targetGate ?? gate;
 							const row = () =>
 								useConversationInputStore.getState().inputByConversation[
 									sessionId
 								];
 							const before = row();
-							const result = await answerOption(label);
+							const result = await answerOption(label, active);
 							if (
-								gate.kind === "approval" &&
+								active.kind === "approval" &&
 								result?.status === "sent" &&
 								row() === before
 							)

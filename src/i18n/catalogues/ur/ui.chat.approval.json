@@ -1,4 +1,12 @@
 {
+	"ui.chat.approval.bulk.approve_all": "سب منظور کریں ({count, number, ::group-off})",
+	"ui.chat.approval.bulk.approving": "منظور ہو رہا ہے…",
+	"ui.chat.approval.bulk.approving_progress": "منظور ہو رہا ہے: {total, number, ::group-off} میں سے {done, number, ::group-off}…",
+	"ui.chat.approval.bulk.deny_all": "سب مسترد کریں ({count, number, ::group-off})",
+	"ui.chat.approval.bulk.denying": "مسترد ہو رہا ہے…",
+	"ui.chat.approval.bulk.denying_progress": "مسترد ہو رہا ہے: {total, number, ::group-off} میں سے {done, number, ::group-off}…",
+	"ui.chat.approval.bulk.partial_refusal": "{total, number, ::group-off} میں سے {done, number, ::group-off} کے بعد رک گیا: {detail}",
+	"ui.chat.approval.bulk.truncated_title": "یہاں دکھائی گئی منظوریوں سے زیادہ قطار میں ہیں؛ سب نظر آنے تک ایک ایک کر کے جواب دیں۔",
 	"ui.chat.approval.chip.label": "منظوریاں: {mode}",
 	"ui.chat.approval.chip.switch_to_ask": "ہر ٹول سے پہلے دوبارہ پوچھنے کے لیے کلک کریں۔",
 	"ui.chat.approval.chip.switch_to_auto": "اس سیشن میں ٹولز کو خودکار منظوری دینے کے لیے کلک کریں۔",
@@ -23,5 +31,12 @@
 	"ui.chat.approval.option.approve": "منظور کریں",
 	"ui.chat.approval.option.approve_description": "عمل چلائیں اور باری جاری رکھیں۔",
 	"ui.chat.approval.option.deny": "مسترد کریں",
-	"ui.chat.approval.option.deny_description": "عمل کو مسترد کریں؛ باری جاری رہے گی۔"
+	"ui.chat.approval.option.deny_description": "عمل کو مسترد کریں؛ باری جاری رہے گی۔",
+	"ui.chat.approval.queue.expand": "منظوریاں پھیلائیں",
+	"ui.chat.approval.queue.live_announcement": "{total, number, ::group-off} میں سے منظوری {current, number, ::group-off}: {headline}",
+	"ui.chat.approval.queue.minimize": "منظوریاں سمیٹیں",
+	"ui.chat.approval.queue.minimized_count": "{count, plural, one {# منظوری منتظر} other {# منظوریاں منتظر}}",
+	"ui.chat.approval.queue.minimized_one_preview": "1 منظوری منتظر — {preview}",
+	"ui.chat.approval.queue.next": "اگلی منظوری",
+	"ui.chat.approval.queue.prev": "پچھلی منظوری"
 }

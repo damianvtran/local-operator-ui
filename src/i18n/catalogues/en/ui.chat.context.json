@@ -527,7 +527,10 @@
 		"note": "Error shown when an approval answer is neither yes/no nor a listed option."
 	},
 	"ui.chat.question_dock.hint.approval": {
-		"note": "Hint under an approval card naming all three exits."
+		"note": "Hint under a single approval card naming direct 1/2, buttons, typed answers, and Escape in the message box."
+	},
+	"ui.chat.question_dock.hint.approval_queued": {
+		"note": "Hint under a queued approval card when 2+ approvals wait, adding Left/Right browsing."
 	},
 	"ui.chat.question_dock.hint.approval_held": {
 		"note": "Held-state hint: the card's own buttons cannot send until the outcome is known."

@@ -1,4 +1,12 @@
 {
+	"ui.chat.approval.bulk.approve_all": "Одобрить все ({count, number, ::group-off})",
+	"ui.chat.approval.bulk.approving": "Одобрение…",
+	"ui.chat.approval.bulk.approving_progress": "Одобрение {done, number, ::group-off} из {total, number, ::group-off}…",
+	"ui.chat.approval.bulk.deny_all": "Отклонить все ({count, number, ::group-off})",
+	"ui.chat.approval.bulk.denying": "Отклонение…",
+	"ui.chat.approval.bulk.denying_progress": "Отклонение {done, number, ::group-off} из {total, number, ::group-off}…",
+	"ui.chat.approval.bulk.partial_refusal": "Остановлено после {done, number, ::group-off} из {total, number, ::group-off}: {detail}",
+	"ui.chat.approval.bulk.truncated_title": "В очереди больше одобрений, чем показано здесь; отвечайте по одному, пока не станут видны все.",
 	"ui.chat.approval.chip.label": "Одобрения: {mode}",
 	"ui.chat.approval.chip.switch_to_ask": "Нажмите, чтобы снова спрашивать перед каждым инструментом.",
 	"ui.chat.approval.chip.switch_to_auto": "Нажмите, чтобы автоматически одобрять инструменты в этой сессии.",
@@ -23,5 +31,12 @@
 	"ui.chat.approval.option.approve": "Одобрить",
 	"ui.chat.approval.option.approve_description": "Выполнить действие и продолжить ход.",
 	"ui.chat.approval.option.deny": "Отклонить",
-	"ui.chat.approval.option.deny_description": "Отклонить действие; ход продолжится."
+	"ui.chat.approval.option.deny_description": "Отклонить действие; ход продолжится.",
+	"ui.chat.approval.queue.expand": "Развернуть одобрения",
+	"ui.chat.approval.queue.live_announcement": "Одобрение {current, number, ::group-off} из {total, number, ::group-off}: {headline}",
+	"ui.chat.approval.queue.minimize": "Свернуть одобрения",
+	"ui.chat.approval.queue.minimized_count": "{count, plural, one {Ожидает # одобрение} few {Ожидают # одобрения} many {Ожидает # одобрений} other {Ожидает # одобрения}}",
+	"ui.chat.approval.queue.minimized_one_preview": "Ожидает 1 одобрение — {preview}",
+	"ui.chat.approval.queue.next": "Следующее одобрение",
+	"ui.chat.approval.queue.prev": "Предыдущее одобрение"
 }
