@@ -1,5 +1,5 @@
 /**
- * Settings > Appearance > Sidebar: the four row settings and the preview that
+ * Settings > Appearance > Sidebar: the row settings and the preview that
  * shows them.
  *
  * NOTHING HERE CHANGES THE SIDEBAR UNTIL A READER CHOOSES. Every control starts at
@@ -20,7 +20,9 @@ import {
 } from "@features/chat/chat-sidebar-view";
 import { sanitizeSidebarAppearance } from "@features/chat/sidebar-appearance";
 import type {
+	SidebarBadgeStyle,
 	SidebarDensity,
+	SidebarNavStyle,
 	SidebarRowDots,
 	SidebarTagHeadings,
 } from "@features/chat/sidebar-appearance";
@@ -311,6 +313,49 @@ export const SidebarFoldSetting: FC<{
 	);
 };
 
+export const SidebarNavStyleSetting: FC<{
+	value: SidebarNavStyle;
+	onChange: (next: SidebarNavStyle) => void;
+	searchRow?: string;
+}> = ({ value, onChange, searchRow = "appearance.sidebar-nav-style" }) => {
+	useI18nLocale();
+	return (
+		<ChoiceRow
+			label={t(`${BASE}.nav_style_label`)}
+			description={t(`${BASE}.nav_style_description`)}
+			choices={[
+				{ value: "list", label: t(`${BASE}.nav_style_list`) },
+				{ value: "icons", label: t(`${BASE}.nav_style_icons`) },
+			]}
+			value={value}
+			onChange={onChange}
+			searchRow={searchRow}
+		/>
+	);
+};
+
+export const SidebarBadgeStyleSetting: FC<{
+	value: SidebarBadgeStyle;
+	onChange: (next: SidebarBadgeStyle) => void;
+	searchRow?: string;
+}> = ({ value, onChange, searchRow = "appearance.sidebar-badges" }) => {
+	useI18nLocale();
+	return (
+		<ChoiceRow
+			label={t(`${BASE}.badges_label`)}
+			description={t(`${BASE}.badges_description`)}
+			choices={[
+				{ value: "count", label: t(`${BASE}.badges_count`) },
+				{ value: "dot", label: t(`${BASE}.badges_dot`) },
+				{ value: "off", label: t(`${BASE}.badges_off`) },
+			]}
+			value={value}
+			onChange={onChange}
+			searchRow={searchRow}
+		/>
+	);
+};
+
 /**
  * The Sidebar group of Settings > Appearance, bound to the real stores: the four
  * rows, then the preview that follows them.
@@ -375,6 +420,14 @@ export const SidebarAppearanceSettingsFor: FC<{ tagsAvailable: boolean }> = ({
 			<SidebarFoldSetting
 				value={appearance.foldHeadings}
 				onChange={(foldHeadings) => setAppearance({ foldHeadings })}
+			/>
+			<SidebarNavStyleSetting
+				value={appearance.navStyle}
+				onChange={(navStyle) => setAppearance({ navStyle })}
+			/>
+			<SidebarBadgeStyleSetting
+				value={appearance.badgeStyle}
+				onChange={(badgeStyle) => setAppearance({ badgeStyle })}
 			/>
 			<SidebarAppearancePreview groupBy={drawn} appearance={appearance} />
 		</fieldset>
