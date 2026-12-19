@@ -68,6 +68,7 @@ import { ArrowLeft, Trash2 } from "lucide-react";
 import type { FC } from "react";
 import { useCallback, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { BridgeMentionsEnabled } from "../../chat/components/bridge-mention-pill";
 import { openConversation } from "../../chat/open-conversation";
 import { encodeAttachments } from "../../chat/utils/attachment-encode";
 import {
@@ -196,6 +197,17 @@ export const ProjectDetailScreen: FC<ProjectDetailScreenProps> = ({
 		desktopFeatureEnabled(capabilities.data, "team_catalogue"),
 	);
 	const detail = useProjectDetail(projectKey, true);
+	// Pre-log `project.progress` shares `project-updates.tsx`'s provenance gate:
+	// only a known local reporting session activates `bridge://` chips;
+	// `"operator"`, `""`, remote, and unknown reporters stay plain text.
+	const localProgressReporter = useCanonicalSessionsStore((state) => {
+		const reporter = detail.data?.project.progress_reported_by;
+		return Boolean(
+			reporter &&
+				state.sessionsById[reporter]?.locality === "local" &&
+				state.placementFacts[reporter]?.locality !== "remote",
+		);
+	});
 	const update = useUpdateProject();
 	const remove = useDeleteProject();
 	const setMilestone = useSetProjectMilestone();
@@ -551,9 +563,11 @@ export const ProjectDetailScreen: FC<ProjectDetailScreenProps> = ({
 						<h2 className="text-title text-ink">
 							{t("ui.projects.project_detail.progress")}
 						</h2>
-						<ProjectMarkdown className="text-body">
-							{project.progress}
-						</ProjectMarkdown>
+						<BridgeMentionsEnabled.Provider value={localProgressReporter}>
+							<ProjectMarkdown className="text-body">
+								{project.progress}
+							</ProjectMarkdown>
+						</BridgeMentionsEnabled.Provider>
 						<p className="text-meta text-ink-muted">
 							{progressLine(project, nowMs)}
 						</p>

@@ -283,11 +283,15 @@ function useAuditRead(
 	return { read, authorityToken, enabled };
 }
 
-export function useOwnerAuditConversations(scope: OwnerAuditScope) {
-	const { read, authorityToken, enabled } = useAuditRead(
-		scope,
-		"conversations",
-	);
+export function useOwnerAuditConversations(
+	scope: OwnerAuditScope,
+	enabled = true,
+) {
+	const {
+		read,
+		authorityToken,
+		enabled: authEnabled,
+	} = useAuditRead(scope, "conversations");
 	const query = useInfiniteQuery({
 		queryKey: [
 			"team-bridge",
@@ -307,7 +311,7 @@ export function useOwnerAuditConversations(scope: OwnerAuditScope) {
 			last.has_more && last.next_cursor && last.next_cursor !== previous
 				? last.next_cursor
 				: undefined,
-		enabled,
+		enabled: enabled && authEnabled,
 		gcTime: 0,
 		retry: retryOwnerAuditRead,
 		retryDelay: AUDIT_RETRY_DELAY_MS,
@@ -315,7 +319,7 @@ export function useOwnerAuditConversations(scope: OwnerAuditScope) {
 		refetchOnReconnect: false,
 		retryOnMount: false,
 	});
-	return { ...query, auditAuthRequired: !enabled };
+	return { ...query, auditAuthRequired: enabled && !authEnabled };
 }
 
 export function useOwnerAuditMessages(
