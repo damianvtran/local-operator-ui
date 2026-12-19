@@ -259,7 +259,7 @@ export const SidebarAppearanceSettingsFor: FC<{ tagsAvailable: boolean }> = ({
 			data-sidebar-appearance-settings=""
 			className="m-0 flex min-w-0 flex-col gap-4 border-0 p-0"
 		>
-			<h3 id={headingId} className="px-1 text-meta text-ink-dim">
+			<h3 id={headingId} className="text-meta text-ink-dim">
 				{t(`${BASE}.heading`)}
 			</h3>
 			<SidebarGroupBySetting
