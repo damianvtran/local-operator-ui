@@ -42,8 +42,9 @@ import React, { act } from "react";
  * after an interaction (it renders once and never clicks); other fixtures, or
  * the live notification and Team Bridge counts of the navigation (no backend:
  * only the counts a cache-seeded Aida row yields). Time is frozen at NOW so the
- * time sections and relative-time labels are deterministic, and the process
- * zone is pinned to UTC; only React `useId` values are normalised away so a
+ * time sections and relative-time labels are deterministic, the process zone is
+ * pinned to UTC, and the platform is pinned to a Mac (the golden records the Mac
+ * spelling of platform-dependent copy, so it passes on any host); only React `useId` values are normalised away so a
  * hook-order change elsewhere does not read as a layout change.
  */
 
@@ -91,6 +92,29 @@ for (const key of Object.getOwnPropertyNames(DOM.window)) {
 }
 globalThis.window = DOM.window;
 globalThis.document = DOM.window.document;
+/*
+ * THE PLATFORM THIS HARNESS PINS. The golden records the Mac spelling of every
+ * platform-dependent string (the row menu hint says "Shift+F10 (with Fn on most
+ * Mac keyboards)", the shortcut caps use the Mac glyphs), and the components
+ * read the platform from node's own global `navigator`, whose `platform` is the
+ * HOST's (`MacIntel` on macOS, `Linux x64` on a Linux runner). Without this pin
+ * the same bytes pass on a Mac and fail on CI at the first platform-dependent
+ * string. `defineProperty`, not assignment: node's `navigator` is an accessor
+ * with no setter. Set before any sidebar module is built or imported, and put
+ * back in `after()` below so a file sharing this process sees the host again.
+ */
+const HOST_NAVIGATOR = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+Object.defineProperty(globalThis, "navigator", {
+	value: {
+		platform: "MacIntel",
+		userAgent:
+			"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+		language: "en-US",
+		languages: ["en-US"],
+	},
+	configurable: true,
+	writable: true,
+});
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 /*
  * THE FRAME LOOP THIS HARNESS OWNS, AND WHY IT QUEUES RATHER THAN RUNS.
@@ -841,6 +865,9 @@ test("negative control: changing a More label defeats the navigation golden", as
 });
 
 after(() => {
+	if (HOST_NAVIGATOR)
+		Object.defineProperty(globalThis, "navigator", HOST_NAVIGATOR);
+	else Reflect.deleteProperty(globalThis, "navigator");
 	if (!record) return;
 	writeFileSync(GOLDEN_PATH, `${JSON.stringify(golden, null, "\t")}\n`);
 });
