@@ -17,7 +17,7 @@
 "pill.mic.a11y_muted" = "म्यूट है, अनम्यूट करने के लिए क्लिक करें";
 "pill.mic.a11y_speech" = "चालू, बोलने की आवाज़ मिली";
 "pill.compact.menu_expand" = "इनपुट बार दिखाएँ";
-"pill.compact.menu_dismiss" = "सुनना बंद करें और बंद करें";
+"pill.compact.menu_dismiss" = "सुनना रोकें और बंद करें";
 
 /* HUD Pill: Voice Lock live listening. Shown while the microphone is on. */
 "pill.placeholder.verifying" = "आपकी आवाज़ की जाँच हो रही है…";
