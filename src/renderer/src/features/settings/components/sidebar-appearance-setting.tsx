@@ -70,37 +70,43 @@ const ChoiceRow = <V extends string>({
 		<div
 			data-search-row={searchRow}
 			data-search-control=""
-			className="flex items-start justify-between gap-4"
+			// The row is its own container, so it stacks by the width IT has (the
+			// settings column is narrower than the window): at 480px or less the control
+			// drops under the label and its help instead of squeezing them, which the
+			// longer Russian and Urdu labels did at 414px. Wider is unchanged.
+			className="@container/choicerow"
 		>
-			<div className="min-w-0 flex-1">
-				<span
-					id={labelId}
-					className="flex min-h-6 items-center text-body text-ink"
-				>
-					{label}
-				</span>
-				<p className="mt-0.5 max-w-2xl text-body-sm text-ink-muted">
-					{description}
-				</p>
-				{hint ? (
-					<p className="mt-0.5 max-w-2xl text-body-sm text-ink-dim">{hint}</p>
-				) : null}
-			</div>
-			{/* Fixed height, matching `ToggleSetting`, so the row's baseline holds. */}
-			<div className="flex min-h-6 shrink-0 items-center">
-				<Tabs value={value} onValueChange={(next) => onChange(next as V)}>
-					<TabsList aria-labelledby={labelId}>
-						{choices.map((choice) => (
-							<TabsTrigger
-								key={choice.value}
-								value={choice.value}
-								disabled={choice.disabled}
-							>
-								{choice.label}
-							</TabsTrigger>
-						))}
-					</TabsList>
-				</Tabs>
+			<div className="flex items-start justify-between gap-4 @max-[480px]/choicerow:flex-col @max-[480px]/choicerow:items-stretch @max-[480px]/choicerow:gap-2">
+				<div className="min-w-0 flex-1 @max-[480px]/choicerow:flex-none">
+					<span
+						id={labelId}
+						className="flex min-h-6 items-center text-body text-ink"
+					>
+						{label}
+					</span>
+					<p className="mt-0.5 max-w-2xl text-body-sm text-ink-muted">
+						{description}
+					</p>
+					{hint ? (
+						<p className="mt-0.5 max-w-2xl text-body-sm text-ink-dim">{hint}</p>
+					) : null}
+				</div>
+				{/* Fixed height, matching `ToggleSetting`, so the row's baseline holds. */}
+				<div className="flex min-h-6 shrink-0 items-center">
+					<Tabs value={value} onValueChange={(next) => onChange(next as V)}>
+						<TabsList aria-labelledby={labelId}>
+							{choices.map((choice) => (
+								<TabsTrigger
+									key={choice.value}
+									value={choice.value}
+									disabled={choice.disabled}
+								>
+									{choice.label}
+								</TabsTrigger>
+							))}
+						</TabsList>
+					</Tabs>
+				</div>
 			</div>
 		</div>
 	);

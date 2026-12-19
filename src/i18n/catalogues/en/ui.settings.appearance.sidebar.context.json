@@ -200,8 +200,8 @@
 	"ui.settings.appearance.sidebar.pinned_description": {
 		"role": "Help text under the Pinned chats control",
 		"tone": "Plain explanatory prose.",
-		"length": "Four short sentences; no length cap, keep every fact. English is 175 characters.",
-		"note": "\"As today\", \"One list\" and \"By tag\" are the labels of the three tabs; keep them matching. \"Pinned\" is the sidebar section's name. \"Tag groups\" are the headings that group chats by their tag. \"Grouped by time\" means the sidebar's Group by is Time section."
+		"length": "Four short sentences; no length cap, keep every fact. English is 241 characters.",
+		"note": "\"As today\", \"One list\" and \"By tag\" are the labels of the three tabs; keep them matching. \"Pinned\" is the sidebar section's name. \"Tag groups\" are the headings that group chats by their tag. \"Grouped by time\" means the sidebar's Group by is Time section. \"Time sections are split by tag\" refers to the Split time sections by tag switch in the sidebar's View options; keep that wording consistent with it."
 	},
 	"ui.settings.appearance.sidebar.pinned_today": {
 		"role": "Tab label: keep the Pinned section as it is now",
