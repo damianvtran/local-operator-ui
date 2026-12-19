@@ -79,8 +79,18 @@ package struct CursorExposure: Equatable, Sendable {
     package let covers: [CGRect]
     package let panelOrdered: Bool
 
+    /// Computes the visual clipping plane for the purely visual `AgentCursorOverlay`.
+    /// Zero physical clicks pass through `CursorExposure` (click dispatch enforces
+    /// system-wide `AXUIElementCopyElementAtPosition` hit-testing in `AccessibilityEngine`).
+    ///
+    /// When `visibleScreen` (the display's `NSScreen.visibleFrame` in top-left Quartz
+    /// coordinates) is provided, macOS 27+ full-display `Dock` / `Notification Centre`
+    /// shell canvases are excluded ONLY inside `visibleScreen` so the Dock icon strip and
+    /// menu-bar bands remain covered and mask the painted cursor without running AX IPC on
+    /// the 60 Hz paint tick.
     package init?(
         anchor: CursorAnchor, windows: [CursorWindow], screen: CGRect,
+        visibleScreen: CGRect? = nil,
         ignoringPanel: CGWindowID? = nil, displayBounds: [CGRect] = []
     ) {
         guard let index = windows.firstIndex(of: anchor.window), (0...3).contains(anchor.window.layer) else { return nil }
@@ -91,13 +101,60 @@ package struct CursorExposure: Equatable, Sendable {
         let above = windows[..<index]
         let panel = ignoringPanel.map { String($0) }
         panelOrdered = panel != nil && above.last?.id == panel
-        covers = above.compactMap { window in
-            if window.id == panel { return nil }
-            if window.isSystemCompositorBackdrop(displayBounds: displayBounds) { return nil }
+        var resolvedCovers: [CGRect] = []
+        for window in above {
+            if window.id == panel || window.isHardwareCursorSprite { continue }
             let overlap = window.bounds.integral.intersection(rect)
-            return overlap.isEmpty ? nil : overlap
+            guard !overlap.isEmpty else { continue }
+            if window.isFullDisplayShellCanvas(displayBounds: displayBounds) {
+                // Fail closed unless an explicit valid `visibleScreen` (`NSScreen.visibleFrame`
+                // in top-left Quartz coords) is provided.
+                guard let visibleScreen, CursorCaretGeometry.isValidElementRect(visibleScreen) else {
+                    if !resolvedCovers.contains(overlap) { resolvedCovers.append(overlap) }
+                    continue
+                }
+                // Round the excluded visible area *inward* so Dock/menubar cover bands round
+                // *outward* and never leak a fractional pixel over system chrome.
+                let inwardVisible = CGRect(
+                    x: ceil(visibleScreen.minX),
+                    y: ceil(visibleScreen.minY),
+                    width: floor(visibleScreen.maxX) - ceil(visibleScreen.minX),
+                    height: floor(visibleScreen.maxY) - ceil(visibleScreen.minY)
+                )
+                guard CursorCaretGeometry.isValidElementRect(inwardVisible) else {
+                    if !resolvedCovers.contains(overlap) { resolvedCovers.append(overlap) }
+                    continue
+                }
+                for strip in Self.subtract(inwardVisible, from: overlap) {
+                    if !resolvedCovers.contains(strip) { resolvedCovers.append(strip) }
+                }
+                continue
+            }
+            if !resolvedCovers.contains(overlap) { resolvedCovers.append(overlap) }
         }
+        covers = resolvedCovers
         guard CursorCaretGeometry.isValidElementRect(bounds), contains(anchor.point) else { return nil }
+    }
+
+    /// Returns the disjoint sub-rectangles of `rect` lying outside `hole` (`rect \ hole`).
+    private static func subtract(_ hole: CGRect, from rect: CGRect) -> [CGRect] {
+        let cut = rect.intersection(hole)
+        guard !cut.isNull, !cut.isEmpty else { return [rect] }
+        var strips: [CGRect] = []
+        strips.reserveCapacity(4)
+        if cut.minY > rect.minY {
+            strips.append(CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: cut.minY - rect.minY))
+        }
+        if rect.maxY > cut.maxY {
+            strips.append(CGRect(x: rect.minX, y: cut.maxY, width: rect.width, height: rect.maxY - cut.maxY))
+        }
+        if cut.minX > rect.minX {
+            strips.append(CGRect(x: rect.minX, y: cut.minY, width: cut.minX - rect.minX, height: cut.height))
+        }
+        if rect.maxX > cut.maxX {
+            strips.append(CGRect(x: cut.maxX, y: cut.minY, width: rect.maxX - cut.maxX, height: cut.height))
+        }
+        return strips
     }
 
     package func contains(_ point: CGPoint) -> Bool {

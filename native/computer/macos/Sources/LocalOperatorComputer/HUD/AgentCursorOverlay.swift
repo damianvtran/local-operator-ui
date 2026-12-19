@@ -1032,8 +1032,20 @@ public final class AgentCursorOverlay: @unchecked Sendable {
                 }
             }
         }
+        let primary = CGDisplayBounds(CGMainDisplayID())
+        let screens = NSScreen.screens
+        let visibleScreens: [CGRect] = screens.map { s in
+            let v = s.visibleFrame
+            return CGRect(x: v.minX, y: primary.height - v.maxY, width: v.width, height: v.height)
+        }
         var frame = playback.motion.frame(at: now)
-        if playback.mount.lostDesktopPoint(at: frame, click: playback.click, isVisible: AccessibilityEngine.isCursorAnchorVisible) {
+        // Visual-only 60 Hz overlay visibility check (zero physical clicks go through this
+        // overlay; actual click dispatch enforces `AccessibilityEngine.systemWideHitTestPID`).
+        // Never run system-wide AX Mach IPC on the main-thread paint loop — guard full-display
+        // shell canvases with `NSScreen.visibleFrame` so the Dock strip and menu bar stay covered.
+        if playback.mount.lostDesktopPoint(at: frame, click: playback.click, isVisible: { anchor in
+            AccessibilityEngine.isCursorAnchorVisible(anchor, visibleDisplayBounds: visibleScreens)
+        }) {
             let status = playback.click?.status ?? playback.label ?? L10n.t("cursor.wait")
             guard stateGate.dropAnchor(ifCurrent: playback.generation, status: status) else { return false }
             // Loss is final, even if the window later returns. Preserve the original
@@ -1045,24 +1057,40 @@ public final class AgentCursorOverlay: @unchecked Sendable {
             self.playback = playback
             frame = playback.motion.frame(at: now)
         }
-        let primary = CGDisplayBounds(CGMainDisplayID())
-        let screens = NSScreen.screens
         let visible = screens.first?.visibleFrame
         var anchor = frame.point ?? CGPoint(x: visible?.midX ?? primary.midX,
                                             y: primary.height - (visible?.maxY ?? primary.height) + 12)
         let target: CGPoint
         if case let .window(binding) = playback.mount { target = binding.point } else { target = anchor }
-        let screen = screens.lazy.map { screen in
-            let bounds = screen.frame
-            return CGRect(x: bounds.minX, y: primary.height - bounds.maxY, width: bounds.width, height: bounds.height)
-        }.first(where: { $0.contains(target) }) ?? primary
+        let matchedIndex = screens.firstIndex { s in
+            let bounds = s.frame
+            let cgFrame = CGRect(x: bounds.minX, y: primary.height - bounds.maxY, width: bounds.width, height: bounds.height)
+            return cgFrame.contains(target)
+        }
+        let screen: CGRect
+        let visibleScreen: CGRect?
+        if let matchedIndex {
+            let bounds = screens[matchedIndex].frame
+            screen = CGRect(x: bounds.minX, y: primary.height - bounds.maxY, width: bounds.width, height: bounds.height)
+            visibleScreen = visibleScreens[matchedIndex]
+        } else {
+            screen = primary
+            visibleScreen = nil
+        }
         var exposure: CursorExposure?
         var relativeTo: CGWindowID?
         var ordered = false
         if case let .window(binding) = playback.mount {
+            // `CursorExposure` is purely visual (zero input clicks pass through this overlay;
+            // real click dispatch enforces `AccessibilityEngine.systemWideHitTestPID(hotspot) == target.pid`).
+            // Passing `visibleScreen` (`NSScreen.visibleFrame` in Quartz coordinates) excludes
+            // macOS 27+ full-display Dock / Notification Centre canvases only inside the usable
+            // desktop area so the Dock strip and menu bar stay masked without running AX IPC on
+            // the 60 Hz paint tick.
             guard let id = CGWindowID(binding.window.id), id != kCGNullWindowID,
                   let stack = AccessibilityEngine.cursorWindows(aboveAndIncluding: id, includeOverlay: true),
                   let plane = CursorExposure(anchor: binding, windows: stack, screen: screen,
+                                             visibleScreen: visibleScreen,
                                              ignoringPanel: AgentCursorPanel.overlayWindowID,
                                              displayBounds: AccessibilityEngine.activeDisplayBounds()) else {
                 // Preserve the original clock on temporary occlusion, never
