@@ -30,5 +30,14 @@
 	"ui.settings.appearance.sidebar.tag_headings_standard": "Standard",
 	"ui.settings.appearance.sidebar.tag_headings_clear": "Clear",
 	"ui.settings.appearance.sidebar.fold_label": "Foldable headings",
-	"ui.settings.appearance.sidebar.fold_description": "Off keeps headings as plain labels, as today. On lets you fold Needs you, Pinned, Running and the time headings. What you fold is remembered."
+	"ui.settings.appearance.sidebar.fold_description": "Off keeps headings as plain labels, as today. On lets you fold Needs you, Pinned, Running and the time headings. What you fold is remembered.",
+	"ui.settings.appearance.sidebar.nav_style_label": "Navigation style",
+	"ui.settings.appearance.sidebar.nav_style_description": "List is how it looks today. Icons shows the destinations as one row of icons; hover or focus an icon to see its name.",
+	"ui.settings.appearance.sidebar.nav_style_list": "List",
+	"ui.settings.appearance.sidebar.nav_style_icons": "Icons",
+	"ui.settings.appearance.sidebar.badges_label": "Badges",
+	"ui.settings.appearance.sidebar.badges_description": "Count is how it looks today: a number. Dot shows a small dot instead. Off hides counts that only inform, and still shows a dot for anything waiting for your decision.",
+	"ui.settings.appearance.sidebar.badges_count": "Count",
+	"ui.settings.appearance.sidebar.badges_dot": "Dot",
+	"ui.settings.appearance.sidebar.badges_off": "Off"
 }

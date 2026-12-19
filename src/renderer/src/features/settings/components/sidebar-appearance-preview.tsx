@@ -41,11 +41,13 @@ import {
 	tagNameColour,
 	tagPlateColours,
 } from "@features/chat/sidebar-tag-colour";
+import { SidebarAttentionMark } from "@shared/components/navigation/sidebar-attention-mark";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import type { CanonicalSessionRow } from "@shared/store/canonical-sessions-store";
-import { Bot, ChevronRight, Tag } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { Bell, Bot, ChevronRight, Globe, LibraryBig, Tag } from "lucide-react";
 import type { FC } from "react";
 
 const BASE = "ui.settings.appearance.sidebar";
@@ -259,6 +261,110 @@ const PreviewHeading: FC<{
 	);
 };
 
+/*
+ * THE SAMPLE DESTINATIONS the navigation styles are shown on: the app's own labels
+ * (nothing new to translate), and one count of each kind a Badge style tells apart:
+ * two that wait on the reader (Agents, Browser), one that only informs
+ * (Notifications), and one with none (Library, which must draw no mark in any style).
+ */
+const NAV_SAMPLES: readonly {
+	id: string;
+	icon: LucideIcon;
+	label: () => string;
+	count: number;
+	needsYou: boolean;
+}[] = [
+	{
+		id: "agents",
+		icon: Bot,
+		label: () => t("ui.shell.sidebar_navigation.agents"),
+		count: 2,
+		needsYou: true,
+	},
+	{
+		id: "notifications",
+		icon: Bell,
+		label: () => t("ui.notifications.nav.label"),
+		count: 3,
+		needsYou: false,
+	},
+	{
+		id: "library",
+		icon: LibraryBig,
+		label: () => t("ui.library.page.title"),
+		count: 0,
+		needsYou: false,
+	},
+	{
+		id: "browser",
+		icon: Globe,
+		label: () => t("ui.shell.sidebar_navigation.browser"),
+		count: 1,
+		needsYou: true,
+	},
+];
+
+/**
+ * The destinations as the sidebar draws them for the chosen Navigation style and
+ * Badge style. One keyed list whose items keep their nodes when the style changes
+ * (the list's rows and the icon row are the same `<li>`s, restyled), like the chat
+ * rows below. The classes are the real rows' (`DESTINATION_ROW`, the 32px icon box).
+ */
+const PreviewNavigation: FC<{ appearance: SidebarAppearance }> = ({
+	appearance,
+}) => {
+	const icons = appearance.navStyle === "icons";
+	return (
+		<ul
+			data-preview-navigation={appearance.navStyle}
+			className={cn(
+				"mb-2 flex gap-0.5",
+				icons ? "flex-row flex-wrap items-center" : "flex-col",
+			)}
+		>
+			{NAV_SAMPLES.map((sample) => (
+				<li
+					key={sample.id}
+					data-preview-nav-item={sample.id}
+					className={cn(
+						"flex items-center rounded-md text-body-sm",
+						icons
+							? "size-8 justify-center"
+							: "min-h-[30px] w-full gap-2 px-2 py-1",
+						"text-ink-muted",
+					)}
+				>
+					<span className="relative flex size-7 shrink-0 items-center justify-center">
+						<sample.icon size={16} aria-hidden="true" />
+						{icons && (
+							<span className="absolute -top-1 -end-1.5 flex">
+								<SidebarAttentionMark
+									count={sample.count}
+									needsYou={sample.needsYou}
+									style={appearance.badgeStyle}
+									placement="corner"
+								/>
+							</span>
+						)}
+					</span>
+					{!icons && (
+						<>
+							<span className="min-w-0 flex-1 truncate">{sample.label()}</span>
+							<span className="inline-flex shrink-0 items-center pe-2">
+								<SidebarAttentionMark
+									count={sample.count}
+									needsYou={sample.needsYou}
+									style={appearance.badgeStyle}
+								/>
+							</span>
+						</>
+					)}
+				</li>
+			))}
+		</ul>
+	);
+};
+
 const setInert = (node: HTMLDivElement | null): void => {
 	node?.setAttribute("inert", "");
 };
@@ -394,6 +500,7 @@ export const SidebarAppearancePreview: FC<{
 				 * changes group is MOVED by React rather than unmounted under another
 				 * parent, so a regrouping keeps every row's node.
 				 */}
+				<PreviewNavigation appearance={appearance} />
 				{groups.flatMap((group) => [
 					...(group.label === null
 						? []

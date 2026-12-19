@@ -14620,6 +14620,11 @@ export type MessageParams = {
 	"ui.settings.appearance.transcript_display_mode_setting.by_turn": undefined;
 	"ui.settings.appearance.transcript_display_mode_setting.by_turn_condenses_each_turn_to_its_answer_by_response_keeps_every": undefined;
 	"ui.settings.appearance.transcript_display_mode_setting.transcript_display": undefined;
+	"ui.settings.appearance.sidebar.badges_count": undefined;
+	"ui.settings.appearance.sidebar.badges_description": undefined;
+	"ui.settings.appearance.sidebar.badges_dot": undefined;
+	"ui.settings.appearance.sidebar.badges_label": undefined;
+	"ui.settings.appearance.sidebar.badges_off": undefined;
 	"ui.settings.appearance.sidebar.colour_description": undefined;
 	"ui.settings.appearance.sidebar.colour_label": undefined;
 	"ui.settings.appearance.sidebar.density_comfortable": undefined;
@@ -14631,6 +14636,10 @@ export type MessageParams = {
 	"ui.settings.appearance.sidebar.group_by_description": undefined;
 	"ui.settings.appearance.sidebar.group_by_other_hint": undefined;
 	"ui.settings.appearance.sidebar.heading": undefined;
+	"ui.settings.appearance.sidebar.nav_style_description": undefined;
+	"ui.settings.appearance.sidebar.nav_style_icons": undefined;
+	"ui.settings.appearance.sidebar.nav_style_label": undefined;
+	"ui.settings.appearance.sidebar.nav_style_list": undefined;
 	"ui.settings.appearance.sidebar.off": undefined;
 	"ui.settings.appearance.sidebar.on": undefined;
 	"ui.settings.appearance.sidebar.pictures_description": undefined;

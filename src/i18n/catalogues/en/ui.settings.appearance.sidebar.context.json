@@ -190,5 +190,59 @@
 		"tone": "Plain explanatory prose.",
 		"length": "Three short sentences; no length cap, keep every fact. English is 141 characters.",
 		"note": "\"Needs you\", \"Pinned\" and \"Running\" are the sidebar's own heading names; keep them matching. \"Off\" and \"On\" are the labels of the two tabs."
+	},
+	"ui.settings.appearance.sidebar.nav_style_label": {
+		"role": "Row label for the choice between a list and a row of icons for the sidebar destinations (Agents, Library, Browser and the like)",
+		"tone": "Neutral noun phrase in sentence case.",
+		"length": "Field label beside a two-option control; one line. English is 16 characters.",
+		"note": "\"Navigation\" means the destination links at the top of the sidebar, not the chat list."
+	},
+	"ui.settings.appearance.sidebar.nav_style_description": {
+		"role": "Help text under the Navigation style control",
+		"tone": "Plain explanatory prose.",
+		"length": "Two short sentences; no length cap, keep every fact. English is 117 characters.",
+		"note": "\"List\" and \"Icons\" are the labels of the two tabs; keep them matching. Applies only while the sidebar is wide; the narrow icon strip is unchanged."
+	},
+	"ui.settings.appearance.sidebar.nav_style_list": {
+		"role": "Tab label: destinations as labelled rows, as today",
+		"tone": "Short option label, sentence case.",
+		"length": "Segmented-control tab; one word. English is 4 characters.",
+		"note": "Today's setting. Pairs with \"Icons\"."
+	},
+	"ui.settings.appearance.sidebar.nav_style_icons": {
+		"role": "Tab label: destinations as a row of icons",
+		"tone": "Short option label, sentence case.",
+		"length": "Segmented-control tab; one word. English is 5 characters.",
+		"note": "Pairs with \"List\"."
+	},
+	"ui.settings.appearance.sidebar.badges_label": {
+		"role": "Row label for how the waiting counts on sidebar destinations are shown",
+		"tone": "Neutral noun in sentence case.",
+		"length": "Field label beside a three-option control; one word. English is 6 characters.",
+		"note": "A badge is the small number or dot on a sidebar destination that says something is waiting."
+	},
+	"ui.settings.appearance.sidebar.badges_description": {
+		"role": "Help text under the Badges control",
+		"tone": "Plain explanatory prose.",
+		"length": "Three short sentences; no length cap, keep every fact. English is 166 characters.",
+		"note": "\"Count\", \"Dot\" and \"Off\" are the labels of the three tabs; keep them matching. \"Anything waiting for your decision\" means approvals, missed messages and proposals."
+	},
+	"ui.settings.appearance.sidebar.badges_count": {
+		"role": "Tab label: show the number",
+		"tone": "Short option label, sentence case.",
+		"length": "Segmented-control tab; one word. English is 5 characters.",
+		"note": "Today's setting. Pairs with \"Dot\" and \"Off\"."
+	},
+	"ui.settings.appearance.sidebar.badges_dot": {
+		"role": "Tab label: show a small dot instead of the number",
+		"tone": "Short option label, sentence case.",
+		"length": "Segmented-control tab; one word. English is 3 characters.",
+		"note": "A filled dot. Pairs with \"Count\" and \"Off\"."
+	},
+	"ui.settings.appearance.sidebar.badges_off": {
+		"role": "Tab label: hide counts that only inform",
+		"tone": "Short option label, sentence case.",
+		"length": "Segmented-control tab; one word. English is 3 characters.",
+		"note": "Pairs with \"Count\" and \"Dot\"."
 	}
 }
