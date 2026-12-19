@@ -1,4 +1,12 @@
 {
+	"ui.chat.approval.bulk.approve_all": "Phê duyệt tất cả ({count, number, ::group-off})",
+	"ui.chat.approval.bulk.approving": "Đang phê duyệt…",
+	"ui.chat.approval.bulk.approving_progress": "Đang phê duyệt {done, number, ::group-off} trên {total, number, ::group-off}…",
+	"ui.chat.approval.bulk.deny_all": "Từ chối tất cả ({count, number, ::group-off})",
+	"ui.chat.approval.bulk.denying": "Đang từ chối…",
+	"ui.chat.approval.bulk.denying_progress": "Đang từ chối {done, number, ::group-off} trên {total, number, ::group-off}…",
+	"ui.chat.approval.bulk.partial_refusal": "Đã dừng sau {done, number, ::group-off} trên {total, number, ::group-off}: {detail}",
+	"ui.chat.approval.bulk.truncated_title": "Có nhiều yêu cầu phê duyệt trong hàng đợi hơn số hiển thị ở đây; hãy trả lời từng yêu cầu cho đến khi tất cả đều hiện ra.",
 	"ui.chat.approval.chip.label": "Phê duyệt: {mode}",
 	"ui.chat.approval.chip.switch_to_ask": "Nhấp để lại hỏi trước mỗi công cụ.",
 	"ui.chat.approval.chip.switch_to_auto": "Nhấp để tự động phê duyệt công cụ trong phiên này.",
@@ -23,5 +31,12 @@
 	"ui.chat.approval.option.approve": "Phê duyệt",
 	"ui.chat.approval.option.approve_description": "Chạy hành động và tiếp tục lượt.",
 	"ui.chat.approval.option.deny": "Từ chối",
-	"ui.chat.approval.option.deny_description": "Từ chối hành động; lượt vẫn tiếp tục."
+	"ui.chat.approval.option.deny_description": "Từ chối hành động; lượt vẫn tiếp tục.",
+	"ui.chat.approval.queue.expand": "Mở rộng phê duyệt",
+	"ui.chat.approval.queue.live_announcement": "Yêu cầu phê duyệt {current, number, ::group-off} trên {total, number, ::group-off}: {headline}",
+	"ui.chat.approval.queue.minimize": "Thu gọn phê duyệt",
+	"ui.chat.approval.queue.minimized_count": "{count, plural, other {# yêu cầu phê duyệt đang chờ}}",
+	"ui.chat.approval.queue.minimized_one_preview": "1 yêu cầu phê duyệt đang chờ — {preview}",
+	"ui.chat.approval.queue.next": "Phê duyệt tiếp theo",
+	"ui.chat.approval.queue.prev": "Phê duyệt trước"
 }

@@ -1,4 +1,12 @@
 {
+	"ui.chat.approval.bulk.approve_all": "全部批准（{count, number, ::group-off}）",
+	"ui.chat.approval.bulk.approving": "正在批准……",
+	"ui.chat.approval.bulk.approving_progress": "正在批准（{done, number, ::group-off}/{total, number, ::group-off}）……",
+	"ui.chat.approval.bulk.deny_all": "全部拒绝（{count, number, ::group-off}）",
+	"ui.chat.approval.bulk.denying": "正在拒绝……",
+	"ui.chat.approval.bulk.denying_progress": "正在拒绝（{done, number, ::group-off}/{total, number, ::group-off}）……",
+	"ui.chat.approval.bulk.partial_refusal": "处理{done, number, ::group-off}/{total, number, ::group-off}项后停止：{detail}",
+	"ui.chat.approval.bulk.truncated_title": "排队的审批多于此处显示的数量；逐项回应，直至全部可见。",
 	"ui.chat.approval.chip.label": "审批：{mode}",
 	"ui.chat.approval.chip.switch_to_ask": "点击后将再次在每个工具运行前询问。",
 	"ui.chat.approval.chip.switch_to_auto": "点击后本会话将自动批准工具。",
@@ -23,5 +31,12 @@
 	"ui.chat.approval.option.approve": "批准",
 	"ui.chat.approval.option.approve_description": "执行该操作并继续本轮。",
 	"ui.chat.approval.option.deny": "拒绝",
-	"ui.chat.approval.option.deny_description": "不执行该操作；本轮继续。"
+	"ui.chat.approval.option.deny_description": "不执行该操作；本轮继续。",
+	"ui.chat.approval.queue.expand": "展开审批",
+	"ui.chat.approval.queue.live_announcement": "第{current, number, ::group-off}项审批，共{total, number, ::group-off}项：{headline}",
+	"ui.chat.approval.queue.minimize": "收起审批",
+	"ui.chat.approval.queue.minimized_count": "{count, plural, other {#项审批待处理}}",
+	"ui.chat.approval.queue.minimized_one_preview": "1项审批待处理——{preview}",
+	"ui.chat.approval.queue.next": "下一项审批",
+	"ui.chat.approval.queue.prev": "上一项审批"
 }

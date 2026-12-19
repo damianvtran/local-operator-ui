@@ -1,4 +1,12 @@
 {
+	"ui.chat.approval.bulk.approve_all": "सभी स्वीकृत करें ({count, number, ::group-off})",
+	"ui.chat.approval.bulk.approving": "स्वीकृत हो रहा है…",
+	"ui.chat.approval.bulk.approving_progress": "स्वीकृत हो रहा है: {done, number, ::group-off}/{total, number, ::group-off}…",
+	"ui.chat.approval.bulk.deny_all": "सभी अस्वीकार करें ({count, number, ::group-off})",
+	"ui.chat.approval.bulk.denying": "अस्वीकार हो रहा है…",
+	"ui.chat.approval.bulk.denying_progress": "अस्वीकार हो रहा है: {done, number, ::group-off}/{total, number, ::group-off}…",
+	"ui.chat.approval.bulk.partial_refusal": "{total, number, ::group-off} में से {done, number, ::group-off} के बाद रुक गया: {detail}",
+	"ui.chat.approval.bulk.truncated_title": "यहाँ दिख रही स्वीकृतियों से ज़्यादा कतार में हैं; सभी दिखने तक एक-एक करके जवाब दें।",
 	"ui.chat.approval.chip.label": "स्वीकृतियाँ: {mode}",
 	"ui.chat.approval.chip.switch_to_ask": "हर टूल से पहले फिर से पूछने के लिए क्लिक करें।",
 	"ui.chat.approval.chip.switch_to_auto": "इस सत्र में टूल अपने-आप स्वीकृत करने के लिए क्लिक करें।",
@@ -23,5 +31,12 @@
 	"ui.chat.approval.option.approve": "स्वीकृति दें",
 	"ui.chat.approval.option.approve_description": "कार्रवाई चलाएँ और टर्न जारी रखें।",
 	"ui.chat.approval.option.deny": "अस्वीकार करें",
-	"ui.chat.approval.option.deny_description": "कार्रवाई न चलाएँ; टर्न जारी रहता है।"
+	"ui.chat.approval.option.deny_description": "कार्रवाई न चलाएँ; टर्न जारी रहता है।",
+	"ui.chat.approval.queue.expand": "स्वीकृतियाँ फैलाएँ",
+	"ui.chat.approval.queue.live_announcement": "स्वीकृति {current, number, ::group-off}, कुल {total, number, ::group-off}: {headline}",
+	"ui.chat.approval.queue.minimize": "स्वीकृतियाँ समेटें",
+	"ui.chat.approval.queue.minimized_count": "{count, plural, one {# स्वीकृति इंतज़ार में} other {# स्वीकृतियाँ इंतज़ार में}}",
+	"ui.chat.approval.queue.minimized_one_preview": "1 स्वीकृति इंतज़ार में — {preview}",
+	"ui.chat.approval.queue.next": "अगली स्वीकृति",
+	"ui.chat.approval.queue.prev": "पिछली स्वीकृति"
 }
