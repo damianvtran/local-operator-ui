@@ -41,6 +41,10 @@ export const webFrameMain = { fromId: (processId, routingId) => f().frames?.get(
 export class Notification { static isSupported() { return false; } }
 export const safeStorage = { isEncryptionAvailable: () => false };
 export const protocol = { registerSchemesAsPrivileged() {} };
+// Tab favicon decoding (browser/tab-favicon-electron.ts) imports nativeImage at
+// module load; startup fetches no favicons, so empty image stubs satisfy the import.
+const emptyNativeImage = () => ({ isEmpty: () => true, getSize: () => ({ width: 0, height: 0 }), resize() { return this; }, toPNG: () => Buffer.alloc(0) });
+export const nativeImage = { createFromBuffer: emptyNativeImage, createFromBitmap: emptyNativeImage };
 export const ipcMain = {
  handle: (name, fn) => { if (f().handlers.has(name)) throw new Error("Attempted to register a second handler for '" + name + "'"); f().handlers.set(name, fn); },
  removeHandler: name => f().handlers.delete(name),
@@ -576,8 +580,12 @@ test("chrome focus is reset by a renderer reload or crash, and the listeners det
 		handle = await startBrowserHost(options(f));
 		const setFocus = f.handlers.get("browser-set-chord-focus");
 		const sender = { sender: contents, senderFrame: contents.mainFrame };
-		const reportFocus = (value) => setFocus(sender, value);
+		const fence = () =>
+			f.handlers.get("browser-state")(sender).handoffLayoutFence;
+		const reportFocus = (value, stamp = fence()) =>
+			setFocus(sender, value, stamp);
 		const ignoring = () => contents.ignoringMenu;
+		const first = fence();
 		reportFocus(true);
 		assert.equal(
 			handle.host.chordFocus,
@@ -622,6 +630,11 @@ test("chrome focus is reset by a renderer reload or crash, and the listeners det
 			"reload cannot authorize a menu",
 		);
 		assert.equal(ignoring(), false);
+		reportFocus(true, first);
+		assert.equal(handle.host.chordFocus, false, "stale pre-reload report");
+		setFocus(sender, true);
+		assert.equal(handle.host.chordFocus, false, "missing post-reload fence");
+		const reloaded = fence();
 		reportFocus(true);
 		assert.equal(
 			handle.host.chordFocus,
@@ -638,6 +651,16 @@ test("chrome focus is reset by a renderer reload or crash, and the listeners det
 			handle.chords.menu("close-tab"),
 			false,
 			"crash cannot authorize a menu",
+		);
+		reportFocus(true, reloaded);
+		assert.equal(handle.host.chordFocus, false, "stale pre-crash report");
+		reportFocus(true);
+		assert.equal(handle.host.chordFocus, true, "fresh report after crash");
+		f.window.emit("closed");
+		assert.equal(
+			handle.host.chordFocus,
+			false,
+			"window close dropped ownership",
 		);
 		assert.equal(contents.listenerCount("did-start-navigation") >= 1, true);
 	} finally {

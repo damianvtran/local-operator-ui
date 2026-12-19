@@ -41,13 +41,14 @@ import { siteOf } from "./browser-passkey-notice";
  */
 export interface BrowserMediaPermissionPromptProps {
 	view: MediaPermissionView | null | undefined;
+	/** A synchronous handler may omit the receipt; a resolved false is a refusal. */
 	onDecide: (
 		view: MediaPermissionView,
 		decision: MediaPermissionDecision,
 		trusted: boolean,
-	) => void;
-	/** The system-blocked notice's "Open System Settings". */
-	onOpenSystemSettings?: (view: MediaPermissionView) => void;
+	) => Promise<boolean> | undefined;
+	/** Only a positive host receipt can return focus to the page. */
+	onOpenSystemSettings?: (view: MediaPermissionView) => Promise<boolean>;
 	/** Return the keyboard to the page view after a keyboard answer. */
 	onReturnFocus?: () => void;
 }
@@ -86,21 +87,30 @@ export const BrowserMediaPermissionPrompt: FC<
 	const site = siteOf(view.origin);
 	/** A keyboard activation is a `click` with `detail === 0`; a pointer click
 	 * keeps the pointer's own focus behaviour. */
-	const finish = (event: SyntheticEvent, keyboard: boolean) => {
-		if (keyboard) onReturnFocus?.();
+	const answerFrom = (
+		event: SyntheticEvent,
+		decision: MediaPermissionDecision,
+		keyboard: boolean,
+	) => {
 		event.stopPropagation();
+		const result = onDecide(
+			view,
+			decision,
+			event.nativeEvent.isTrusted === true,
+		);
+		if (keyboard && onReturnFocus)
+			void Promise.resolve(result).then((accepted) => {
+				if (accepted !== false) onReturnFocus();
+			});
 	};
-	const answer = (decision: MediaPermissionDecision) => (event: MouseEvent) => {
-		onDecide(view, decision, event.nativeEvent.isTrusted === true);
-		finish(event, event.detail === 0);
-	};
+	const answer = (decision: MediaPermissionDecision) => (event: MouseEvent) =>
+		answerFrom(event, decision, event.detail === 0);
 	const onKeyDown = (event: KeyboardEvent) => {
 		if (event.key !== "Escape") return;
 		event.preventDefault();
 		// Esc = ✕: dismiss denies this one request (or hides a notice) and
 		// remembers nothing, so it can never grant.
-		onDecide(view, "dismiss", event.nativeEvent.isTrusted === true);
-		finish(event, true);
+		answerFrom(event, "dismiss", true);
 	};
 	const Icon =
 		view.kind === "system-blocked"
@@ -201,9 +211,11 @@ export const BrowserMediaPermissionPrompt: FC<
 					<Button
 						variant="outline"
 						size="sm"
-						onClick={(event) => {
-							onOpenSystemSettings(view);
-							finish(event, event.detail === 0);
+						onClick={async (event) => {
+							event.stopPropagation();
+							const keyboard = event.detail === 0;
+							const opened = await onOpenSystemSettings(view);
+							if (keyboard && opened === true) onReturnFocus?.();
 						}}
 						data-tour-tag="browser-media-permission-settings"
 					>

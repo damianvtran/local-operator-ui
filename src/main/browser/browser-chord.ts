@@ -4,6 +4,7 @@ import {
 	type BrowserChordMessage,
 	browserChordIntent,
 } from "../../shared/browser-chord";
+import type { BrowserPresentationIdentity } from "../../shared/browser-handoff";
 
 /** The one native window floor both ownership predicates share: a destroyed,
  * hidden or unfocused window authorizes nothing. Kept in one function so the
@@ -131,6 +132,8 @@ export function runBrowserMenuAction<
 
 export function createBrowserChordRouter(options: {
 	platform: string;
+	presentation?: () => BrowserPresentationIdentity | null;
+	handoffPending?: () => boolean;
 	ownsChrome: () => boolean;
 	ownsPage: () => boolean;
 	reload: (hard: boolean) => void;
@@ -140,6 +143,8 @@ export function createBrowserChordRouter(options: {
 	focusChrome: () => void;
 }) {
 	function dispatch(intent: BrowserChord, origin: "page" | "chrome"): void {
+		const presentation = options.presentation?.();
+		if (presentation === null) return;
 		if (intent === "reload" || intent === "hard-reload")
 			options.reload(intent === "hard-reload");
 		else if (intent === "back" || intent === "forward") options.history(intent);
@@ -150,10 +155,18 @@ export function createBrowserChordRouter(options: {
 				intent === "zoom-in" ? "in" : intent === "zoom-out" ? "out" : "reset",
 			);
 		} else {
-			// Moving DOM focus never shows or activates a window. The helper refuses
-			// an unfocused/hidden launch; the renderer still receives the intent.
-			options.focusChrome();
-			options.send({ intent, origin });
+			// Leave a page's tab commands on the page until the selection lands.
+			// Moving to the shell now would route the next rapid press to whatever
+			// DOM node last had focus (possibly chat), even if this press fails.
+			const pageSelection =
+				presentation &&
+				origin === "page" &&
+				(intent === "close-tab" ||
+					intent === "next-tab" ||
+					intent === "prev-tab" ||
+					intent.startsWith("tab-"));
+			if (!pageSelection) options.focusChrome();
+			options.send({ intent, origin, ...(presentation && { presentation }) });
 		}
 	}
 	function routeInput(
@@ -162,13 +175,15 @@ export function createBrowserChordRouter(options: {
 		origin: "page" | "chrome",
 		owns: boolean,
 	): boolean {
-		const intent = owns ? browserChordIntent(input, options.platform) : null;
+		const blocked = options.handoffPending?.() === true;
+		const intent =
+			owns || blocked ? browserChordIntent(input, options.platform) : null;
 		if (!intent) {
 			// Rejected action-repeat/composition must not fall through into the
 			// SAME menu accelerator. Consume only a recognized browser chord's
 			// rejected key-down, without executing it; ordinary text still passes.
 			const rejected =
-				owns &&
+				(owns || blocked) &&
 				input.type === "keyDown" &&
 				(input.isAutoRepeat || input.isComposing) &&
 				browserChordIntent(
@@ -185,7 +200,7 @@ export function createBrowserChordRouter(options: {
 		// per-input ignoreMenuShortcuts as a defensive second suppression, never
 		// a timestamp: rapid genuine presses must each execute exactly once.
 		event.preventDefault();
-		dispatch(intent, origin);
+		if (!blocked) dispatch(intent, origin);
 		return true;
 	}
 	return {
@@ -201,6 +216,9 @@ export function createBrowserChordRouter(options: {
 			return routeInput(event, input, "chrome", options.ownsChrome());
 		},
 		menu(intent: BrowserChord): boolean {
+			// A rejected browser press during the transition is not an app-window
+			// reload/close fallback. It was not authorized for either tab.
+			if (options.handoffPending?.()) return true;
 			const page = options.ownsPage();
 			if (!page && !options.ownsChrome()) return false;
 			dispatch(intent, page ? "page" : "chrome");

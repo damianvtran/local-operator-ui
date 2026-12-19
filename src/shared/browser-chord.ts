@@ -90,6 +90,7 @@ export function browserChordIntent(
  * is a separate fallback door (and can be exercised without OS focus), not a
  * second listener for the same physical press. Never debounce user commands. */
 export interface BrowserChordMessage {
+	presentation?: import("./browser-handoff").BrowserPresentationIdentity;
 	intent: BrowserChord;
 	origin: "page" | "chrome";
 }

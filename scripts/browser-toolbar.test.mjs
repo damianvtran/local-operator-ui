@@ -350,12 +350,25 @@ test("wiring pins: Home intent and the native context-menu handler stay connecte
 	const main = await readFile("src/main/browser/index.ts", "utf8");
 	const host = await readFile("src/main/browser/host.ts", "utf8");
 	// Home: surface -> chrome hook -> IPC -> host start state.
-	assert.match(surface, /onHome=\{\(\) => void chrome\.home\(\)\}/);
+	assert.match(
+		surface,
+		/const goHome = \(\) => runPageAction\(chrome\.home\);/,
+	);
+	assert.equal(
+		(surface.match(/onHome=\{goHome\}/g) ?? []).length,
+		2,
+		"both the permanent row and folded menu use the guarded Home action",
+	);
 	assert.match(urlBar, /data-site-info=\{siteInfo\.kind\}/);
 	assert.match(urlBar, /data-tour-tag="browser-home"/);
 	// U1/D1/m1-U2: failure reaches the register, warnings step to text-ink,
 	// and the mark is keyboard-reachable while staying read-only.
-	assert.match(surface, /loadFailure=\{state\?\.navFailure \?\? null\}/);
+	assert.match(
+		surface,
+		/const navFailure = handoff \? null : \(state\?\.navFailure \?\? null\);/,
+		"a staged tab cannot inherit the outgoing page's failure",
+	);
+	assert.match(surface, /loadFailure=\{navFailure\}/);
 	assert.match(urlBar, /siteInfoForUrl\(url, loadFailure\)/);
 	assert.match(urlBar, /siteInfoWarns \? "text-ink" : "text-ink-muted"/);
 	assert.doesNotMatch(

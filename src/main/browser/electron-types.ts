@@ -72,6 +72,8 @@ export interface DriveableWebContents {
 	readonly id: number;
 	readonly debugger: DebuggerLike;
 	isDestroyed(): boolean;
+	/** Real views keep the allocation after a renderer crash. */
+	isCrashed?(): boolean;
 	getURL(): string;
 	getTitle(): string;
 	loadURL(
@@ -122,6 +124,7 @@ export interface DriveableWebContents {
 	reloadIgnoringCache?(): void;
 	stop(): void;
 	isLoading(): boolean;
+	isLoadingMainFrame(): boolean;
 }
 
 /** One entry of a restore-able navigation stack, structurally: Electron's

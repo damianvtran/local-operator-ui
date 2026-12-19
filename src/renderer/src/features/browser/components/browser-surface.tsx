@@ -1,6 +1,7 @@
 import { useConsentAttention } from "@shared/browser-consent-attention";
 import {
 	registerBrowserViewRect,
+	suppressedOverlayIds,
 	suppressionNeedsInertCue,
 	useBrowserViewSuppressed,
 	useSuppressBrowserView,
@@ -33,6 +34,10 @@ import {
 	useState,
 } from "react";
 import { passwordManagerOf } from "../../../../../shared/browser-extensions";
+import type {
+	BrowserHandoff,
+	BrowserHandoffReservation,
+} from "../../../../../shared/browser-handoff";
 import {
 	EXTENSIONS_PAGE_URL,
 	parseInternalUrl,
@@ -48,6 +53,8 @@ import {
 } from "../hooks/use-browser-chords";
 import {
 	type BrowserTabView,
+	type ContentRect,
+	deliverHandoffContentRect,
 	useBrowserChrome,
 } from "../hooks/use-browser-chrome";
 import { useBrowserExtensions } from "../hooks/use-browser-extensions";
@@ -56,7 +63,11 @@ import {
 	requestsInScope,
 	useApprovalQueue,
 } from "../model/approval-queue-model";
-import { browserBridge } from "../model/browser-projection-store";
+import {
+	browserBridge,
+	readBrowserProjection,
+	refreshBrowserProjection,
+} from "../model/browser-projection-store";
 import { presenceFold } from "../model/presence-control";
 import { browserOverlaySuppressing } from "../model/self-suppression";
 import { browserOwnStateFor } from "../model/start-page";
@@ -192,6 +203,17 @@ const PasskeyNoticeWithExtensions: FC<PasskeyNoticeHostProps> = (props) => {
  * a UI lock, so there is nothing to render for it here.
  */
 
+export type BrowserSurfaceHandoff = {
+	sessionId: string;
+	tabId: number;
+	reservation: BrowserHandoffReservation;
+	proof: BrowserHandoff;
+	signal: AbortSignal;
+	isCurrent: () => boolean;
+	cancel: () => void;
+	settle: (attached: boolean) => boolean;
+};
+
 export interface BrowserSurfaceProps {
 	/** Which tabs this host shows. See the header comment. A host may pass a fresh
 	 * object on every render: the surface keys its filters on the scope's VALUE (see
@@ -272,6 +294,10 @@ export interface BrowserSurfaceProps {
 	 * nested tab strip.
 	 */
 	chromeMode?: "standalone" | "canvas-integrated";
+	/** Guard the first positive rect; only Canvas stages an Ask presentation. */
+	handoff?: BrowserSurfaceHandoff;
+	/** Live Canvas receipt check, including before the staged render commits. */
+	hasPendingBrowserHandoff?: () => boolean;
 	/** Whether this surface participates in Window glass (`false` in solid overlay panes). */
 	glassSurface?: boolean;
 	/** Ground role for the inset body, URL bar, find row, and empty states.
@@ -313,6 +339,8 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 	approvalHeaderLabel = DEFAULT_APPROVAL_HEADER,
 	onShowAllTabs,
 	chromeMode = "standalone",
+	handoff,
+	hasPendingBrowserHandoff,
 	glassSurface = true,
 	surfaceGround,
 	externalTabLabelledBy,
@@ -455,6 +483,25 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 	);
 
 	const state = chrome.state;
+	const layoutFence = state?.handoffLayoutFence;
+	const ordinaryLayoutFence = handoff ? undefined : layoutFence;
+	const acknowledgedHandoff = useRef<BrowserSurfaceHandoff | undefined>(
+		undefined,
+	);
+	const surfaceMounted = useRef(false);
+	useLayoutEffect(() => {
+		if (state?.handoffPending === false && !handoff)
+			acknowledgedHandoff.current = undefined;
+	}, [handoff, state?.handoffPending]);
+	useLayoutEffect(() => {
+		surfaceMounted.current = true;
+		return () => {
+			surfaceMounted.current = false;
+			queueMicrotask(() => {
+				if (!surfaceMounted.current) acknowledgedHandoff.current?.cancel();
+			});
+		};
+	}, []);
 	/**
 	 * WHICH SURFACE THE SHIELD DESCRIBES. The native card (S6b) is the product
 	 * path when the launch built it; the DOM dock is the fallback. One boolean
@@ -574,7 +621,8 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 		[allTabs, stableScope],
 	);
 	const activeTab =
-		tabs.find((tab) => tab.tabId === state?.activeTabId) ?? null;
+		tabs.find((tab) => tab.tabId === (handoff?.tabId ?? state?.activeTabId)) ??
+		null;
 	/**
 	 * STATE BUT NO ACTIVE TAB IN THIS SCOPE (operator report, 2026-12-17). The
 	 * single native page view follows the GLOBAL active tab, which can belong to
@@ -587,6 +635,29 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 	 * active tab is always in scope.
 	 */
 	const outOfScope = Boolean(state) && activeTab === null;
+	// In-scope rule (#2546) plus the handoff fence: no active tab in THIS scope
+	// means nothing here to control, even when other tabs are listed.
+	const controlsDisabled =
+		activeTab === null ||
+		handoff !== undefined ||
+		state?.handoffPending === true;
+	// Main can still have a different tab active while the visible row waits
+	// for its exact attach. Recheck at dispatch too, not just on the button.
+	const controlsBlocked = useCallback(
+		() =>
+			handoff !== undefined ||
+			hasPendingBrowserHandoff?.() === true ||
+			readBrowserProjection().state?.handoffPending === true,
+		[handoff, hasPendingBrowserHandoff],
+	);
+	const runPageAction = (action: () => unknown) => {
+		if (!controlsBlocked()) void action();
+	};
+	const navigatePage = (url: string, tabId?: number) =>
+		runPageAction(() => chrome.navigate(url, tabId));
+	const goForward = () => runPageAction(() => chrome.history("forward"));
+	const goHome = () => runPageAction(chrome.home);
+	const reloadPage = () => runPageAction(chrome.reload);
 	// The active tab's agent presence, when an agent may drive it. Absent on the
 	// person's own tabs and from a host that predates the overlay.
 	const activePresence = activeTab?.presence
@@ -622,8 +693,9 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 	 * particular `about:blank` while a submitted navigation is loading is NOT
 	 * own-state — the menu is enabled there, so the chords must be too.
 	 */
-	const navFailure = state?.navFailure ?? null;
-	const onStartPage = browserOwnStateFor(activeTab, chrome.pendingUrl);
+	const navFailure = handoff ? null : (state?.navFailure ?? null);
+	const onStartPage =
+		!handoff && browserOwnStateFor(activeTab, chrome.pendingUrl);
 	/* THE BROWSER'S OWN PAGES (lop://extensions). Main projects the tab's
 	   virtual URL (src/main/browser/internal-pages.ts); the page is DOM painted
 	   here in the tab's content rect with the view hidden by the same lever as the
@@ -649,31 +721,34 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 	 * chord root is still right. A committed navigation keeps the request-origin
 	 * rule; a main-decided dismissal never reaches this callback, because main
 	 * (or the press) has already put focus where it belongs. */
+	const renderedPresentation = state?.presentation;
 	const returnBrowserFocus = useCallback(
 		(intent?: AddressDismissIntent) => {
+			if (controlsBlocked()) return;
 			if (intent === "escape" || intent === "cancel") {
 				if (browserOwnState) {
 					chordRootRef.current?.focus({ preventScroll: true });
 					return;
 				}
 				void browserBridge()
-					?.focusPage()
+					?.focusPage(renderedPresentation ?? undefined)
 					.catch(() => {});
 				return;
 			}
 			if (returnTo.current === "page") {
 				void browserBridge()
-					?.focusPage()
+					?.focusPage(renderedPresentation ?? undefined)
 					.catch(() => {});
 				return;
 			}
 			chordRootRef.current?.focus({ preventScroll: true });
 		},
-		[browserOwnState],
+		[browserOwnState, controlsBlocked, renderedPresentation],
 	);
 
 	const raiseAddress = useCallback(
 		(options?: { origin?: "page" | "chrome"; seed?: string }) => {
+			if (controlsBlocked()) return;
 			returnTo.current = options?.origin ?? "chrome";
 			focusNonce.current += 1;
 			setFocusRequest({
@@ -682,7 +757,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 				selectAll: options?.seed === undefined,
 			});
 		},
-		[],
+		[controlsBlocked],
 	);
 
 	const addressController = useRef<AddressController>({
@@ -703,6 +778,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 		hostSessionId,
 		addressController,
 		browserOwnState,
+		controlsBlocked,
 	);
 
 	// The ROW's own band, remeasured on anything that can move it: the child list
@@ -772,7 +848,17 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 	}, [viewportReady, isRoutePage, glassSurface, chromeMode]);
 
 	useLayoutEffect(() => {
-		if (!viewportReady) return;
+		if (handoff?.signal.aborted) return;
+		if (!viewportReady) {
+			if (!handoff) return;
+			let disposed = false;
+			queueMicrotask(() => {
+				if (!disposed) handoff.settle(false);
+			});
+			return () => {
+				disposed = true;
+			};
+		}
 		const element = contentRef.current;
 		if (!element) return;
 		// Check live `[data-workspace-frame]` containment directly on `element`
@@ -792,12 +878,100 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			return measureBrowserRouteRect(element, borderRadiusRef.current);
 		};
 		const unregisterRect = registerBrowserViewRect(readRect);
-		const stop = trackBrowserRouteRect(readRect, chrome.setContentRect);
-		return () => {
-			unregisterRect();
-			stop();
+		if (!handoff) {
+			const stop = trackBrowserRouteRect(readRect, (rect) =>
+				chrome.setContentRect(
+					rect,
+					ordinaryLayoutFence,
+					acknowledgedHandoff.current?.reservation,
+				),
+			);
+			return () => {
+				unregisterRect();
+				stop();
+			};
+		}
+
+		// Main revoked the preceding native owner before returning the reservation.
+		// This mount may spend only that reservation, never ordinary geometry.
+		let disposed = false;
+		let issued = false;
+		let acknowledged = false;
+		let stop: (() => void) | undefined;
+		const retract = () => {
+			disposed = true;
 		};
-	}, [chrome.setContentRect, viewportReady]);
+		// Strip close must clear native geometry now, not wait for React to
+		// unmount after the selected row changes.
+		handoff.signal.addEventListener("abort", retract, { once: true });
+		const finish = (attached: boolean) => {
+			if (disposed) return;
+			if (attached) acknowledgedHandoff.current = handoff;
+			acknowledged = handoff.settle(attached);
+			if (!acknowledged && acknowledgedHandoff.current === handoff)
+				acknowledgedHandoff.current = undefined;
+			if (!acknowledged && !disposed) retract();
+		};
+		const report = (rect: ContentRect | null) => {
+			if (acknowledged || disposed) return;
+			if (!handoff.isCurrent()) {
+				finish(false);
+				return;
+			}
+			if (!rect) {
+				if (issued) finish(false);
+				return;
+			}
+			if (issued) return;
+			issued = true;
+			void deliverHandoffContentRect(handoff.reservation, rect)
+				.then(async (attached) => {
+					if (
+						!attached ||
+						disposed ||
+						!handoff.isCurrent() ||
+						browserOverlaySuppressing(suppressedOverlayIds().join(","))
+					)
+						return false;
+					const confirmed = await browserBridge()?.confirmHandoff?.(
+						handoff.reservation,
+					);
+					if (!confirmed || disposed || !handoff.isCurrent()) return false;
+					const current = await refreshBrowserProjection();
+					const ack = current?.handoffAcknowledgement;
+					const tab = current?.tabs.find((tab) => tab.tabId === handoff.tabId);
+					return (
+						!disposed &&
+						handoff.isCurrent() &&
+						ack?.sequence === handoff.reservation.sequence &&
+						ack.slot === handoff.reservation.slot &&
+						current?.activeTabId === handoff.tabId &&
+						tab?.sessionId === handoff.sessionId &&
+						tab.browserHandoff?.key === handoff.proof.key &&
+						tab.browserHandoff.origin === handoff.proof.origin
+					);
+				})
+				.then(finish, () => finish(false));
+		};
+		const frame = requestAnimationFrame(() => {
+			if (disposed) return;
+			stop = trackBrowserRouteRect(
+				() =>
+					browserOverlaySuppressing(suppressedOverlayIds().join(","))
+						? null
+						: readRect(),
+				report,
+			);
+		});
+		return () => {
+			handoff.signal.removeEventListener("abort", retract);
+			if (!acknowledged && !disposed) retract();
+			disposed = true;
+			cancelAnimationFrame(frame);
+			stop?.();
+			unregisterRect();
+		};
+	}, [chrome.setContentRect, handoff, ordinaryLayoutFence, viewportReady]);
 
 	// A banner click names the pending request; the band is already rendering it,
 	// so the only job here is to make sure this surface is showing current state.
@@ -1088,13 +1262,17 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 	// not read the hidden global page as "hidden by an overlay" and then stream
 	// its composited frames here or admit page controls on another conversation's tab.
 	useEffect(() => {
+		if (handoff) return; // The guarded rect owns visibility until it settles.
 		chrome.setViewVisible(
 			!suppressed,
 			suppressed && !overlaySuppressing,
 			suppressed && (browserOwnState || outOfScope),
+			layoutFence,
 		);
 	}, [
 		chrome.setViewVisible,
+		layoutFence,
+		handoff,
 		suppressed,
 		overlaySuppressing,
 		browserOwnState,
@@ -1156,6 +1334,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 		"browser-internal-page",
 	);
 	const openExtensionsPage = useCallback(() => {
+		if (controlsBlocked()) return;
 		if (activeTab?.owner === "user") {
 			void chrome.navigate(EXTENSIONS_PAGE_URL, activeTab.tabId);
 			return;
@@ -1165,13 +1344,14 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 		// NEW user tab, which newTab makes the active one.
 		void (async () => {
 			await chrome.newTab(hostSessionId);
-			await chrome.navigate(EXTENSIONS_PAGE_URL);
+			if (!controlsBlocked()) await chrome.navigate(EXTENSIONS_PAGE_URL);
 		})();
 	}, [
 		activeTab?.owner,
 		activeTab?.tabId,
 		chrome.navigate,
 		chrome.newTab,
+		controlsBlocked,
 		hostSessionId,
 	]);
 
@@ -1273,12 +1453,16 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 				rootRef={rowRef}
 				inputRef={addressRef}
 				tabId={activeTab?.tabId ?? null}
-				url={activeTab ? (state?.url ?? "") : ""}
-				pendingUrl={activeTab ? chrome.pendingUrl : null}
-				loading={activeTab ? Boolean(state?.loading) : false}
+				url={activeTab ? ((handoff ? activeTab.url : state?.url) ?? "") : ""}
+				pendingUrl={handoff || activeTab === null ? null : chrome.pendingUrl}
+				loading={
+					activeTab
+						? Boolean(handoff ? activeTab.loading : state?.loading)
+						: false
+				}
 				canGoBack={Boolean(state?.canGoBack)}
 				canGoForward={Boolean(state?.canGoForward)}
-				disabled={activeTab === null}
+				disabled={controlsDisabled}
 				hideForward={rowWidth > 0 && rowWidth < 300}
 				hideHome={rowWidth > 0 && rowWidth < 360}
 				startPage={onStartPage}
@@ -1297,14 +1481,14 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 					// the in-scope active tab, and main would otherwise fall back to the
 					// global active tab (another conversation's).
 					if (activeTab === null || expectedTabId !== activeTab.tabId) return;
-					void chrome.navigate(url, expectedTabId);
+					navigatePage(url, expectedTabId);
 				}}
-				onBack={() => void chrome.history("back")}
-				onForward={() => void chrome.history("forward")}
-				onReload={() => void chrome.reload()}
-				onStop={() => void chrome.stop()}
-				onHome={() => void chrome.home()}
-				loadFailure={state?.navFailure ?? null}
+				onBack={() => runPageAction(() => chrome.history("back"))}
+				onForward={goForward}
+				onReload={reloadPage}
+				onStop={() => runPageAction(chrome.stop)}
+				onHome={goHome}
+				loadFailure={navFailure}
 				overlayMode={overlayMode}
 				anchor={anchor}
 				focusRequest={focusRequest}
@@ -1397,22 +1581,22 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 							</Tooltip>
 						)}
 						<BrowserPageMenu
-							disabled={activeTab === null}
+							disabled={controlsDisabled}
 							canGoForward={Boolean(state?.canGoForward)}
 							pageZoom={state?.pageControls?.zoom ?? 1}
 							waitingCount={queue.count}
 							downloadsDir={chrome.state?.transfers?.dir ?? null}
 							showForward={rowWidth > 0 && rowWidth < 300}
 							showHome={rowWidth > 0 && rowWidth < 360}
-							onForward={() => void chrome.history("forward")}
-							onHome={() => void chrome.home()}
+							onForward={goForward}
+							onHome={goHome}
 							onFind={() => void openFind("chrome")}
 							onPrint={() => {
-								if (activeTab !== null)
+								if (!controlsBlocked() && activeTab !== null)
 									void chrome.pageControl(activeTab.tabId, "print");
 							}}
 							onResetZoom={() => {
-								if (activeTab !== null)
+								if (!controlsBlocked() && activeTab !== null)
 									void chrome.pageControl(activeTab.tabId, "reset");
 							}}
 							onOpenDownloads={() => void chrome.revealDownloads()}
@@ -1431,7 +1615,9 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 										}
 									: null
 							}
-							canControlPage={!browserOwnState && activeTab !== null}
+							canControlPage={
+								!controlsDisabled && !browserOwnState && activeTab !== null
+							}
 							onManageExtensions={openExtensionsPage}
 							surfaceGround={chromeGround}
 						/>
@@ -1439,16 +1625,20 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 				}
 				// Suggestions are one list for the field: persistent history is
 				// session-agnostic, so there is no display scope to pass.
-				addressHistory={(request) => chrome.addressHistory(request)}
+				addressHistory={
+					handoff ? undefined : (request) => chrome.addressHistory(request)
+				}
 				onStateChanged={chrome.onStateChanged}
 			/>
-			<BrowserFindRow
-				chrome={chrome}
-				returnToPage={findReturnToPage}
-				surfaceGround={chromeGround}
-				embedded={isCanvasIntegrated}
-				glassSurface={glassSurface}
-			/>
+			{!controlsDisabled && (
+				<BrowserFindRow
+					chrome={chrome}
+					returnToPage={findReturnToPage}
+					surfaceGround={chromeGround}
+					embedded={isCanvasIntegrated}
+					glassSurface={glassSurface}
+				/>
+			)}
 			{state?.pageControls?.notice && (
 				<output
 					aria-live="polite"
@@ -1479,23 +1669,45 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			/>
 			<BrowserExtensionInstallStrip />
 			<BrowserMediaPermissionPrompt
-				view={chrome.state?.mediaPermission}
-				onDecide={(view, decision, trusted) =>
-					void chrome.decideMediaPermission(
+				view={
+					!controlsDisabled && state?.presentation?.tabId === activeTab?.tabId
+						? state?.mediaPermission
+						: null
+				}
+				onDecide={async (view, decision, trusted) => {
+					const receipt = state?.presentation;
+					if (!receipt || controlsBlocked() || receipt.tabId !== view.tabId)
+						return false;
+					return chrome.decideMediaPermission(
 						view.tabId,
 						view.id,
 						decision,
 						trusted,
+						receipt,
+					);
+				}}
+				onOpenSystemSettings={async (view) => {
+					const receipt = state?.presentation;
+					if (!receipt || controlsBlocked() || receipt.tabId !== view.tabId)
+						return false;
+					return chrome.openMediaSystemSettings(view.tabId, view.id, receipt);
+				}}
+				onReturnFocus={() => {
+					// The answer may outlive this host or even a second visit to
+					// the same tab. Never redirect its focus to the new presentation.
+					const receipt = state?.presentation;
+					if (
+						!receipt ||
+						!surfaceMounted.current ||
+						controlsBlocked() ||
+						readBrowserProjection().state?.presentation?.generation !==
+							receipt.generation
 					)
-				}
-				onOpenSystemSettings={(view) =>
-					void chrome.openMediaSystemSettings(view.tabId, view.id)
-				}
-				onReturnFocus={() =>
+						return;
 					void browserBridge()
-						?.focusPage()
-						.catch(() => {})
-				}
+						?.focusPage(receipt)
+						.catch(() => {});
+				}}
 			/>
 			<PasskeyNoticeHost
 				notice={chrome.state?.passkeyNotice}
@@ -1846,14 +2058,11 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 						<BrowserExtensionsPage
 							key={activeTab.tabId}
 							page={internalPage}
-							onNavigate={(url) => void chrome.navigate(url, activeTab.tabId)}
+							onNavigate={(url) => navigatePage(url, activeTab.tabId)}
 						/>
 					)}
 					{showingFailure && navFailure && (
-						<BrowserLoadFailure
-							failure={navFailure}
-							onRetry={() => void chrome.reload()}
-						/>
+						<BrowserLoadFailure failure={navFailure} onRetry={reloadPage} />
 					)}
 				</div>
 				{/* The dock is the FALLBACK, not a hidden second surface: when the native

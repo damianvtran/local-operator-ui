@@ -48,6 +48,7 @@ import {
 } from "@shared/components/composer/message-input";
 import { desktopHistoryKeepsFocus } from "@shared/components/navigation/desktop-navigation-focus";
 import {
+	type CanonicalSessionView,
 	hasPendingSend,
 	pendingSendForView,
 	retainsPendingSend,
@@ -70,6 +71,7 @@ const selectPagePairingCause = (signal: ServerHealthSignal | undefined) =>
 	signal?.snapshot && !signal.snapshot.pairing.available
 		? (signal.snapshot.pairing.cause ?? "unpaired")
 		: null;
+import { readBrowserProjection } from "@features/browser/model/browser-projection-store";
 import { useDesktopWatchLease } from "@shared/hooks/use-desktop-watch-lease";
 import type { SendOutcome } from "@shared/hooks/use-message-input";
 import { useScrollToBottom } from "@shared/hooks/use-scroll-to-bottom";
@@ -107,7 +109,10 @@ import {
 	sessionUnvalidatedMessage,
 	useCanonicalSessionsStore,
 } from "@shared/store/canonical-sessions-store";
-import { useCanvasStore } from "@shared/store/canvas-store";
+import {
+	canvasSelectionRevision,
+	useCanvasStore,
+} from "@shared/store/canvas-store";
 import { useConversationInputStore } from "@shared/store/conversation-input-store";
 import {
 	type AskDrawerCloseOptions,
@@ -125,10 +130,11 @@ import {
 	useState,
 } from "react";
 import { flushSync } from "react-dom";
-import { useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { pairingHasRemedy } from "../../../../../shared/backend-status";
 import { consoleOwnerForView } from "../../../../../shared/console-owner";
 import { DESKTOP_REFUSAL_CODE } from "../../../../../shared/desktop-contract";
+import type { PendingAsk } from "../../../../../shared/desktop-session-contract";
 import { RemoteRunCards } from "../../remote-compute/remote-run-card";
 import { TURN_AVATAR_BOX, parseAgentAvatarSize } from "../agent-avatar-size";
 import {
@@ -154,6 +160,12 @@ import {
 	reviseQueuedAsk,
 	secretAnswerDockedMessage,
 } from "../ask-answer";
+import {
+	askBrowserHandoffOf,
+	askSelectionRevision,
+	askWindowForeground,
+	openAskBrowserHandoff,
+} from "../ask-browser-handoff";
 import { askBarMinimized } from "../ask-open-policy";
 import { typedAskAnswer } from "../ask-public-answers";
 import {
@@ -165,6 +177,7 @@ import {
 	askQueueView,
 	askRefusalIsOwner,
 	askRefusalSentence,
+	askWithLocalSettle,
 	effectiveGate,
 } from "../ask-queue";
 import { type SentAsk, rememberSentAsk } from "../canonical/inline-asks";
@@ -440,6 +453,117 @@ function SessionPanel({
 	 * id the stream carries, never when the panel remounts.
 	 */
 	const streamId = sessionId ?? draft?.warmId;
+	const location = useLocation();
+	const askView = useRef<symbol | null>(null);
+	const autoAttempts = useRef(new Set<string>());
+	const handoffChecks = useRef(new Set<() => void>());
+	const handoffSource = useRef<
+		| (Pick<CanonicalSessionView, "frontend" | "status"> & {
+				outcomes: Record<string, AskOutcome>;
+		  })
+		| null
+	>(null);
+	const recheckHandoff = useCallback(() => {
+		for (const check of handoffChecks.current) check();
+	}, []);
+	useLayoutEffect(() => {
+		if (
+			!sessionId ||
+			draftKey ||
+			(location.pathname !== "/chat" &&
+				location.pathname !== `/chat/${sessionId}`)
+		)
+			return;
+		// The shell's scoped useRoutes rebuilds the location object on every
+		// browser projection refresh. Only a new visit (even to the same path)
+		// should invalidate a handoff waiting on that very refresh.
+		askView.current = Symbol(location.key);
+		const invalidate = () => {
+			askView.current = Symbol();
+			recheckHandoff();
+		};
+		const hidden = () => {
+			if (!askWindowForeground()) invalidate();
+		};
+		const stopSelection = useCanonicalSessionsStore.subscribe(
+			(state, previous) => {
+				if (
+					viewIsOnThisSession(previous, sessionId) &&
+					!viewIsOnThisSession(state, sessionId)
+				)
+					invalidate();
+			},
+		);
+		const stopCanvas = useUiPreferencesStore.subscribe((state, previous) => {
+			if (previous.isRightCanvasOpen && !state.isRightCanvasOpen) invalidate();
+		});
+		window.addEventListener("blur", invalidate);
+		document.addEventListener("visibilitychange", hidden);
+		return () => {
+			askView.current = null;
+			recheckHandoff();
+			stopSelection();
+			stopCanvas();
+			window.removeEventListener("blur", invalidate);
+			document.removeEventListener("visibilitychange", hidden);
+		};
+	}, [draftKey, location.key, location.pathname, recheckHandoff, sessionId]);
+	const captureLiveAsks = useCallback(() => {
+		const view = askView.current;
+		const selection = canvasSelectionRevision();
+		const askSelection = askSelectionRevision();
+		const nativeSelection = readBrowserProjection().state?.handoffSelection;
+		const isCurrent = () =>
+			Boolean(
+				view &&
+					view === askView.current &&
+					canvasSelectionRevision() === selection &&
+					askSelectionRevision() === askSelection &&
+					askWindowForeground() &&
+					(nativeSelection === undefined ||
+						readBrowserProjection().state?.handoffSelection ===
+							nativeSelection) &&
+					viewIsOnThisSession(useCanonicalSessionsStore.getState(), sessionId),
+			);
+		if (!sessionId || !isCurrent()) return;
+		return (rows: readonly PendingAsk[], read: () => readonly PendingAsk[]) => {
+			if (!isCurrent()) return;
+			const actionable = rows.filter(
+				(row) =>
+					askBrowserHandoffOf(row, sessionId) &&
+					!autoAttempts.current.has(row.ask_id),
+			);
+			// One winner per accepted flush, never a queue that pops another tab on
+			// dismissal. Manual reopen remains available for every live Ask.
+			for (const row of actionable) autoAttempts.current.add(row.ask_id);
+			const ask = actionable.sort(
+				(a, b) =>
+					(b.created_at ?? 0) - (a.created_at ?? 0) ||
+					a.ask_id.localeCompare(b.ask_id),
+			)[0];
+			if (!ask) return;
+			void openAskBrowserHandoff({
+				sessionId,
+				ask,
+				readAsk: () => {
+					const current = read().find((row) => row.ask_id === ask.ask_id);
+					const outcome = handoffSource.current?.outcomes[ask.ask_id];
+					return current && !outcome?.sending
+						? askWithLocalSettle(current, outcome, sessionId)
+						: undefined;
+				},
+				automatic: {
+					isCurrent,
+					subscribe: (check) => {
+						handoffChecks.current.add(check);
+						return () => {
+							handoffChecks.current.delete(check);
+						};
+					},
+				},
+			});
+		};
+	}, [sessionId]);
 	/*
 	 * Read BEFORE the stream, because the stream is the first thing that needs it:
 	 * the open-frame negotiation is a request flag, and the open is the request
@@ -486,6 +610,7 @@ function SessionPanel({
 			 * answer is there.
 			 */
 			openFrame: desktopFeatureEnabled(panelCapabilities.data, "open_frame"),
+			captureLiveAsks,
 			condensedHistory: desktopFeatureEnabled(
 				panelCapabilities.data,
 				"condensed_history",
@@ -762,6 +887,24 @@ function SessionPanel({
 		{},
 	);
 	const [sentAsk, setSentAsk] = useState<SentAsk>();
+	useLayoutEffect(() => {
+		const previous = handoffSource.current;
+		const next = {
+			frontend: canonical.frontend,
+			status: canonical.status,
+			outcomes: askOutcomes,
+		};
+		handoffSource.current = next;
+		// Recheck on a wire update, connection transition, or local settle. The
+		// accepted stream reader above still supplies the authoritative live Ask.
+		if (
+			!previous ||
+			previous.frontend !== next.frontend ||
+			previous.status !== next.status ||
+			previous.outcomes !== next.outcomes
+		)
+			recheckHandoff();
+	}, [askOutcomes, canonical.frontend, canonical.status, recheckHandoff]);
 	/*
 	 * THE ASKS DRAWER'S ONE FLAG. It does NOT change what the composer does.
 	 *
@@ -797,6 +940,12 @@ function SessionPanel({
 	);
 	const hasOpenAsk = useRef(false);
 	hasOpenAsk.current = sessionOpenAskIds.length > 0;
+	// The live fold delivers before paint. Once an Ask has been rendered (even
+	// from a snapshot or fleet fallback), enriching it with a tab is an update,
+	// not a second arrival. Only a still-live user gesture may spend that hint.
+	useLayoutEffect(() => {
+		for (const id of sessionOpenAskIds) autoAttempts.current.add(id);
+	}, [sessionOpenAskIds]);
 	const askBarMode = useUiPreferencesStore((s) =>
 		sessionId ? s.askBarModeBySession[sessionId] : undefined,
 	);
@@ -3853,6 +4002,10 @@ function SessionPanel({
 			if (next) {
 				askBarMinimized.forget(sessionId);
 				setAskBarMode(sessionId, "expanded");
+				if (sessionOpenAskIds.length)
+					useUiPreferencesStore
+						.getState()
+						.requestAskBarFocus({ sessionId, focus: true });
 				return;
 			}
 			if (sessionOpenAskIds.length > 0) {

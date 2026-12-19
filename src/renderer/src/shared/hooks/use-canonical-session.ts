@@ -157,6 +157,11 @@ import type {
 import { forgetTurnCollapseOpen } from "@shared/store/turn-collapse-open";
 import { forgetWatchedRun } from "@shared/store/turn-collapse-watched";
 
+type LiveAskDelivery = (
+	rows: readonly PendingAsk[],
+	read: () => readonly PendingAsk[],
+) => void;
+
 const PERF_HUD_CACHE_TTL_MS = 2_000;
 let cachedPerfHud = false;
 let cachedPerfHudAt = -1;
@@ -184,6 +189,7 @@ const EMPTY_STRING_LIST: string[] = [];
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { desktopRequestTimeoutMs } from "../../../../shared/desktop-contract";
 import {
+	type PendingAsk,
 	acceptFrontendReplace,
 	isNewerDesktopFrame,
 	mergeCompletionAttention,
@@ -3062,8 +3068,12 @@ export function useCanonicalSessionStream(
 		displayMode?: DesktopDisplayMode;
 		hideCrossSession?: boolean;
 		sideConversation?: boolean;
+		/** Capture the actual chat view at frame receipt, before rAF (never on replay). */
+		captureLiveAsks?: () => LiveAskDelivery | undefined;
 	} = {},
 ): CanonicalSessionHandle {
+	const captureLiveAsks = useRef(options.captureLiveAsks);
+	captureLiveAsks.current = options.captureLiveAsks;
 	const sideConversation = options.sideConversation === true;
 	const openFrame = options.openFrame === true;
 	const inlineUi = options.inlineUi === true;
@@ -3749,6 +3759,12 @@ export function useCanonicalSessionStream(
 		 * only for frames accepted by this guard.
 		 */
 		let acceptedReceipt: { epoch: string; seq: number } | null = null;
+		let askReplayCutoff: (DesktopStreamCursor & { connection: number }) | null =
+			null;
+		const askIngress = new WeakMap<
+			object,
+			{ connection: number; deliver?: LiveAskDelivery }
+		>();
 		/*
 		 * WHETHER A SNAPSHOT'S HISTORY PAGE IS FENCED OUT - THE PAGE, NEVER THE
 		 * FRAME. A snapshot is tagged with the order revision current when it was
@@ -5545,6 +5561,9 @@ export function useCanonicalSessionStream(
 			let settleIdle = false;
 			let echoBeforeMs = 0;
 			let emptySnapshotCut: EmptySnapshotCut | undefined;
+			let liveAsks:
+				| { rows: PendingAsk[]; deliver: LiveAskDelivery }
+				| undefined;
 			commitView((current) => {
 				// Copy-on-write: keep `current` identity until a view field actually changes.
 				let next = current;
@@ -5583,6 +5602,8 @@ export function useCanonicalSessionStream(
 						 * mark rather than rejecting the reconnect's lower sequence.
 						 */
 						acceptedReceipt = null;
+						askReplayCutoff = null;
+						liveAsks = undefined;
 						// Receipt continuity broke: the authoritative snapshot that follows
 						// is the only thing that can say what happened in the interval, so
 						// painted FRONTEND state is dropped and the view says "reconnecting"
@@ -5644,6 +5665,19 @@ export function useCanonicalSessionStream(
 						reconnectRef.current.deltaResume === true &&
 						seedCursorRef.current.epoch === frame.epoch;
 					if (frame.type === "open") {
+						const source = askIngress.get(frame);
+						askReplayCutoff =
+							source &&
+							source.connection === connectionRef.current &&
+							frame.session_id === sessionId &&
+							Number.isSafeInteger(frame.seq)
+								? {
+										epoch: frame.epoch,
+										seq: frame.seq,
+										connection: source.connection,
+									}
+								: null;
+						liveAsks = undefined;
 						// On a verified zero-snapshot `delta_resume`, seed the high-water
 						// mark at the cached `afterSeq` (never the `open` frame's replay
 						// `cutoff`) so strictly-newer replayed frames `after_seq < seq <=
@@ -6206,6 +6240,7 @@ export function useCanonicalSessionStream(
 								liveUpdatesReloading: false,
 								transcript,
 							};
+							liveAsks = undefined;
 							// Track whether the latest snapshot was cold so the first
 							// subsequent `cold: true -> false` update/replace reconciles any
 							// durable rows written during `[cold_snapshot, bind]`. A direct
@@ -6377,6 +6412,42 @@ export function useCanonicalSessionStream(
 											fullState,
 										)
 									: next.transcript;
+							// A side effect may come only from an accepted live delta on the
+							// verified subscription. A resume can already have frontend state
+							// while replay is still arriving, so "has a snapshot" isn't enough.
+							const source = askIngress.get(frame);
+							if (
+								!fullState &&
+								!rollover &&
+								!next.cold &&
+								!nextAttaching &&
+								!next.liveUpdatesPaused &&
+								!update.degraded &&
+								!update.paused &&
+								next.verifiedSessionId === sessionId &&
+								frame.session_id === sessionId &&
+								source?.deliver &&
+								source.connection === connectionRef.current &&
+								askReplayCutoff?.connection === source.connection &&
+								frame.epoch === askReplayCutoff.epoch &&
+								frame.seq > askReplayCutoff.seq &&
+								Array.isArray(changes.asks) &&
+								(Array.isArray(next.frontend.asks) ||
+									next.frontend.asks_open === 0)
+							) {
+								const previous = Array.isArray(next.frontend.asks)
+									? next.frontend.asks
+									: [];
+								const rows = changes.asks.filter(
+									(row) =>
+										row?.browser_handoff &&
+										!previous.some(
+											(known) =>
+												known?.ask_id === row.ask_id && known.browser_handoff,
+										),
+								);
+								if (rows.length) liveAsks = { rows, deliver: source.deliver };
+							}
 							// Field deltas, not a full repaint: spread only the changed
 							// keys over the current state.
 							if (rollover) next = replaceHistorySource(next);
@@ -6474,6 +6545,7 @@ export function useCanonicalSessionStream(
 						continue;
 					}
 					if (frame.type === "frontend.replace") {
+						liveAsks = undefined;
 						/*
 						 * An accepted move's own authoritative repaint, and the reason it is
 						 * not a delta.
@@ -6763,6 +6835,20 @@ export function useCanonicalSessionStream(
 				}
 				return next;
 			});
+			// The fold above is synchronous; validate again against the latest queue
+			// when a delayed browser receipt comes back, not just this batch's rows.
+			const askConnection = connectionRef.current;
+			const readLiveAsks = () => {
+				const latest = viewRef.current;
+				return generationRef.current === generation &&
+					connectionRef.current === askConnection &&
+					latest.status === "live" &&
+					latest.verifiedSessionId === sessionId &&
+					!latest.liveUpdatesPaused
+					? (latest.frontend?.asks ?? [])
+					: [];
+			};
+			liveAsks?.deliver(liveAsks.rows, readLiveAsks);
 			hydratedFromColdRef.current = nextHydratedFromCold;
 			if (warmedFromCold) {
 				// Seed connection proof from already-held durable rows so a warm
@@ -7546,6 +7632,18 @@ export function useCanonicalSessionStream(
 							clearSnapshotTimer();
 							rechecked = false;
 						}
+						if (
+							frame.type === "open" ||
+							(frame.type === "frontend.update" &&
+								Array.isArray(frame.payload?.changes?.asks))
+						)
+							askIngress.set(frame, {
+								connection,
+								deliver:
+									frame.type === "frontend.update"
+										? captureLiveAsks.current?.()
+										: undefined,
+							});
 						pending.current.push(frame);
 						// One flush per animation frame while the window paints. A
 						// hidden or backgrounded window stops delivering animation

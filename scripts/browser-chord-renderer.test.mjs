@@ -8,8 +8,12 @@ import React, { act, useRef } from "react";
 
 const bundle = await build({
 	stdin: {
-		contents:
-			'export {useBrowserChords} from "./src/renderer/src/features/browser/hooks/use-browser-chords"; export {suppressBrowserView} from "./src/renderer/src/shared/browser-view-policy";',
+		contents: `
+			export {createBrowserChordRouter} from "./src/main/browser/browser-chord";
+			export {useBrowserChrome} from "./src/renderer/src/features/browser/hooks/use-browser-chrome";
+			export {useBrowserChords} from "./src/renderer/src/features/browser/hooks/use-browser-chords";
+			export {suppressBrowserView} from "./src/renderer/src/shared/browser-view-policy";
+		`,
 		resolveDir: process.cwd(),
 	},
 	bundle: true,
@@ -17,6 +21,9 @@ const bundle = await build({
 	platform: "node",
 	format: "cjs",
 	external: ["react"],
+	alias: {
+		"@shared/utils/ipc-error-message": `${process.cwd()}/src/renderer/src/shared/utils/ipc-error-message.ts`,
+	},
 	plugins: [
 		{
 			name: "projection-accessor",
@@ -25,9 +32,32 @@ const bundle = await build({
 					path: "projection",
 					namespace: "test",
 				}));
-				b.onLoad({ filter: /.*/, namespace: "test" }, () => ({
-					contents:
-						"export function browserBridge(){return window.api.browser}",
+				// No toast or catalogue is involved in a tab command. Keep those
+				// imports out of the hook bundle, but fail if either is called.
+				b.onResolve(
+					{ filter: /^@shared\/(i18n|utils\/toast-manager)$/ },
+					() => ({
+						path: "unused",
+						namespace: "test",
+					}),
+				);
+				b.onLoad({ filter: /^unused$/, namespace: "test" }, () => ({
+					contents: `export function t(){throw new Error("unexpected copy")}; export const showErrorToast=t;`,
+				}));
+				// Deliberately publish refreshes before React rerenders the strip.
+				b.onLoad({ filter: /^projection$/, namespace: "test" }, () => ({
+					contents: `
+						export function browserBridge(){return window.api.browser}
+						export function browserBridgeAvailable(){return !!browserBridge()}
+						export function readBrowserProjection(){return {state: browserBridge().projection ?? null, readError: null}}
+						export const useBrowserProjectionStore=readBrowserProjection;
+						export function clearBrowserProjectionReadError(){}
+						export async function refreshBrowserProjection(){
+							const api=browserBridge();
+							api.projection=await api.state();
+							return api.projection;
+						}
+					`,
 				}));
 			},
 		},
@@ -39,7 +69,12 @@ new Function("require", "module", "exports", bundle.outputFiles[0].text)(
 	module,
 	module.exports,
 );
-const { useBrowserChords, suppressBrowserView } = module.exports;
+const {
+	createBrowserChordRouter,
+	useBrowserChrome,
+	useBrowserChords,
+	suppressBrowserView,
+} = module.exports;
 
 /**
  * One mounted harness per scenario: the REAL hook against a surface whose tab
@@ -59,6 +94,8 @@ async function rig({
 	sessionId = "a",
 	platform = "MacIntel",
 	ownState = false,
+	controlsBlocked,
+	projection,
 } = {}) {
 	const dom = new JSDOM(
 		'<div id="mount"></div><button id="chat">Chat</button><input id="chat-editor" aria-label="Chat editor">',
@@ -108,6 +145,8 @@ async function rig({
 	};
 	dom.window.api = {
 		browser: {
+			projection,
+			state: async () => dom.window.api.browser.projection,
 			setChordFocus: async (f) => events.push(["focus", f]),
 			focusPage: async () => events.push(["page"]),
 			onChord: (fn) => {
@@ -164,7 +203,10 @@ async function rig({
 		reload: async (hard) => events.push(["reload", hard, active]),
 		history: async (d) => events.push(["history", d]),
 	};
+	let actions;
 	function Harness() {
+		const liveChrome = useBrowserChrome();
+		actions = projection ? liveChrome : chrome;
 		const [, render] = React.useState(0);
 		redraw = () => render((n) => n + 1);
 		chrome.state = { activeTabId: active, pageControls: { find } };
@@ -186,7 +228,14 @@ async function rig({
 			closeTab,
 			openFind,
 			findReturnToPage,
-		} = useBrowserChords(chrome, tabs, sessionId, address, ownState);
+		} = useBrowserChords(
+			actions,
+			tabs,
+			sessionId,
+			address,
+			ownState,
+			controlsBlocked,
+		);
 		closeFromStrip = closeTab;
 		returnRef = findReturnToPage;
 		const surface = React.createElement(
@@ -311,7 +360,9 @@ async function rig({
 		},
 		redraw: () => redraw(),
 		closeFromStrip: (id) => closeFromStrip(id),
-		chrome,
+		get chrome() {
+			return actions;
+		},
 		focus: (id) => act(async () => document.getElementById(id).focus()),
 		inSurface: () =>
 			document.getElementById("surface").contains(document.activeElement),
@@ -1469,17 +1520,25 @@ test("S5: the surface hands the chords the same own-state as the menu", () => {
 		"src/renderer/src/features/browser/hooks/use-browser-chords.ts",
 		"utf8",
 	);
-	assert.match(surface, /browserOwnState,\s*\);/, "the surface passes it in");
 	assert.match(
 		surface,
-		/canControlPage=\{!browserOwnState && activeTab !== null\}/,
-		"the menu reads the same fact",
+		/browserOwnState,\s*controlsBlocked,\s*\);/,
+		"the surface passes both guards in",
 	);
-	assert.equal(
-		(chords.match(/if \(latest\.current\.browserOwnState\) return;/g) ?? [])
-			.length,
-		2,
-		"Find and zoom both take the shared guard",
+	assert.match(
+		surface,
+		/canControlPage=\{\s*!controlsDisabled && !browserOwnState && activeTab !== null\s*\}/,
+		"the menu reads the same fact and also blocks pending handoffs",
+	);
+	assert.match(
+		chords,
+		/if \(latest\.current\.browserOwnState \|\| latest\.current\.controlsBlocked\?\.\(\)\)\s*return;/,
+		"Find takes both guards",
+	);
+	assert.match(
+		chords,
+		/intent\.startsWith\("zoom-"\)\) \{\s*if \(latest\.current\.browserOwnState\) return;/,
+		"zoom takes the shared guard",
 	);
 });
 
@@ -1494,6 +1553,295 @@ test("D5: useBrowserChords forwards trusted=true for main IPC chords and event.i
 		// Synthetic jsdom KeyboardEvent has `event.isTrusted === false` -> trusted = false.
 		await r.key("1", { metaKey: true });
 		assert.deepEqual(r.activateCalls.at(-1), [1, false]);
+	} finally {
+		await act(async () => r.root.unmount());
+		r.finish();
+	}
+});
+
+function stampedState(tabIds, activeTabId, step = 0) {
+	return {
+		tabs: tabIds.map((tabId) => ({ tabId, sessionId: "a" })),
+		activeTabId,
+		presentation: {
+			tabId: activeTabId,
+			generation: 20 + step,
+			origin: "https://same.example.test",
+		},
+		handoffSelection: 7 + step,
+		handoffLayoutFence: 3,
+		handoffPending: false,
+	};
+}
+
+test("native page bursts use each accepted selection once, even ahead of the strip render", async () => {
+	for (const closing of [true, false]) {
+		const ids = [1, 3, 5];
+		const first = stampedState(ids, closing ? 5 : 1);
+		const second = stampedState(closing ? [1, 3] : ids, 3, 1);
+		const third = stampedState(closing ? [1] : ids, closing ? 1 : 5, 2);
+		const r = await rig({
+			tabIds: ids,
+			activeId: first.activeTabId,
+			projection: first,
+		});
+		try {
+			const api = r.dom.window.api.browser;
+			const events = [];
+			let live = first;
+			const advance = () => {
+				live = live === first ? second : third;
+				return structuredClone(live);
+			};
+			api.state = async () => structuredClone(live);
+			api.closeTab = async (id, receipt) => {
+				events.push(["close", id, receipt]);
+				return advance();
+			};
+			api.activateTab = async (id, trusted, receipt) => {
+				events.push(["select", id, trusted, receipt]);
+				return advance();
+			};
+			api.focusPage = async (receipt) => events.push(["focus", receipt]);
+			const router = createBrowserChordRouter({
+				platform: "darwin",
+				presentation: () => live.presentation,
+				focusChrome: () => events.push(["shell"]),
+				send: r.incoming,
+			});
+			await act(async () => {
+				for (let i = 0; i < 2; i++) {
+					const key = closing
+						? { key: "w", meta: true }
+						: { key: "Tab", control: true };
+					assert.equal(
+						router.input(
+							{ preventDefault() {} },
+							{ type: "keyDown", ...key },
+							"page",
+							true,
+						),
+						true,
+					);
+				}
+				await new Promise(setImmediate);
+				// A late copy must not inherit an already completed burst.
+				r.incoming({
+					intent: closing ? "close-tab" : "next-tab",
+					origin: "page",
+					presentation: first.presentation,
+				});
+				await new Promise(setImmediate);
+			});
+			assert.deepEqual(events, [
+				closing
+					? ["close", 5, first.presentation]
+					: ["select", 3, true, first.presentation],
+				["focus", second.presentation],
+				closing
+					? ["close", 3, second.presentation]
+					: ["select", 5, true, second.presentation],
+				["focus", third.presentation],
+			]);
+		} finally {
+			await act(async () => r.root.unmount());
+			r.finish();
+		}
+	}
+});
+
+test("a refused, displaced or navigated close cannot advance a stamped burst or take focus", async () => {
+	const first = stampedState([1, 3, 5], 5);
+	const second = stampedState([1, 3], 3, 1);
+	const r = await rig({ tabIds: [1, 3, 5], activeId: 5, projection: first });
+	try {
+		const api = r.dom.window.api.browser;
+		const events = [];
+		api.focusPage = async (receipt) => events.push(["focus", receipt]);
+		for (const [reason, reply, refreshed] of [
+			["refused despite a coincident selection", false, second],
+			["no mutation receipt", true, second],
+			["refused with original still current", false, first],
+			["handoff", second, { ...second, handoffLayoutFence: 4 }],
+			["reselection", second, { ...second, handoffSelection: 9 }],
+			[
+				"same-origin navigation",
+				second,
+				{ ...second, presentation: { ...second.presentation, generation: 22 } },
+			],
+		]) {
+			api.projection = first;
+			api.state = async () => refreshed;
+			api.closeTab = async (id, receipt) => {
+				events.push(["close", id, receipt]);
+				return reply;
+			};
+			await act(async () => {
+				for (let i = 0; i < 2; i++)
+					r.incoming({
+						intent: "close-tab",
+						origin: "page",
+						presentation: first.presentation,
+					});
+				await new Promise(setImmediate);
+			});
+			assert.deepEqual(
+				events.splice(0),
+				[["close", 5, first.presentation]],
+				reason,
+			);
+		}
+	} finally {
+		await act(async () => r.root.unmount());
+		r.finish();
+	}
+});
+
+test("synthetic keys cannot inherit a successor and a new chat caret wins over a pending page press", async () => {
+	const ids = [1, 3, 5];
+	const first = stampedState(ids, 1);
+	const second = stampedState(ids, 3, 1);
+	const r = await rig({ tabIds: ids, projection: first });
+	try {
+		await r.focus("toolbar");
+		const api = r.dom.window.api.browser;
+		const events = [];
+		api.activateTab = async (...args) => {
+			events.push(args);
+			return second;
+		};
+		api.state = async () => second;
+		await act(async () => {
+			for (let i = 0; i < 2; i++)
+				document.activeElement.dispatchEvent(
+					new r.dom.window.KeyboardEvent("keydown", {
+						key: "Tab",
+						ctrlKey: true,
+						bubbles: true,
+						cancelable: true,
+					}),
+				);
+			await new Promise(setImmediate);
+		});
+		assert.deepEqual(events.splice(0), [[3, false, first.presentation]]);
+		api.projection = first;
+		api.focusPage = async (receipt) => events.push(["focus", receipt]);
+		api.state = async () => {
+			document.getElementById("chat-editor").focus();
+			return second;
+		};
+		await act(async () => {
+			for (let i = 0; i < 2; i++)
+				r.incoming({
+					intent: "next-tab",
+					origin: "page",
+					presentation: first.presentation,
+				});
+			await new Promise(setImmediate);
+		});
+		assert.deepEqual(events, [[3, true, first.presentation]]);
+		assert.equal(document.activeElement.id, "chat-editor");
+	} finally {
+		await act(async () => r.root.unmount());
+		r.finish();
+	}
+});
+
+test("settings focus may move only on an explicit true IPC reply", async () => {
+	const projection = stampedState([1, 3], 1);
+	const r = await rig({ projection });
+	try {
+		const api = r.dom.window.api.browser;
+		for (const value of [true, false, undefined, {}, new Error("refused")]) {
+			api.openMediaSystemSettings = async () => {
+				if (value instanceof Error) throw value;
+				return value;
+			};
+			await act(async () => {
+				assert.equal(
+					await r.chrome.openMediaSystemSettings(
+						1,
+						"notice",
+						projection.presentation,
+					),
+					value === true,
+				);
+			});
+		}
+	} finally {
+		await act(async () => r.root.unmount());
+		r.finish();
+	}
+});
+
+test("a queued tab chord needs both a live presentation and its own input provenance", async () => {
+	let blocked = false;
+	const r = await rig({ controlsBlocked: () => blocked });
+	try {
+		await r.focus("toolbar");
+		const api = r.dom.window.api.browser;
+		const origin = "https://example.test";
+		const a = { tabId: 1, generation: 7, origin };
+		const b = { tabId: 3, generation: 8, origin };
+		const before = {
+			tabs: r.tabs(),
+			activeTabId: a.tabId,
+			presentation: a,
+			handoffLayoutFence: 4,
+			handoffSelection: 2,
+		};
+		const after = {
+			...before,
+			activeTabId: b.tabId,
+			presentation: b,
+			handoffSelection: 3,
+		};
+		const message = { intent: "tab-2", origin: "page", presentation: a };
+		const focused = [];
+		api.focusPage = async (receipt) => focused.push(receipt);
+		api.projection = before;
+		// Flip the guard within one turn so only the arrival or execution
+		// check, respectively, can reject this press.
+		await act(async () => {
+			blocked = true;
+			r.incoming(message);
+			blocked = false;
+		});
+		await act(async () => {
+			r.incoming(message);
+			blocked = true;
+		});
+		blocked = false;
+		await act(async () => {
+			const newer = { ...a, generation: 8 };
+			// One mismatches at arrival, the other only at execution.
+			r.incoming({ ...message, presentation: newer });
+			r.incoming(message);
+			api.projection = { ...before, presentation: newer };
+		});
+		assert.deepEqual(r.activateCalls, []);
+		assert.deepEqual(focused, []);
+
+		// Store publication precedes the React update. A later handoff or
+		// deliberate reselection of the same target must not inherit focus.
+		for (const next of [
+			{ ...after, handoffLayoutFence: 5 },
+			{ ...after, handoffSelection: 4 },
+			after,
+		]) {
+			api.projection = before;
+			r.chrome.activateTab = async (...args) => {
+				r.activateCalls.push(args);
+				api.projection = next;
+				return after;
+			};
+			await act(async () => r.incoming(message));
+			assert.deepEqual(r.activateCalls.splice(0), [[3, true, a]]);
+			assert.deepEqual(focused, next === after ? [b] : []);
+		}
+		await r.key("1");
+		assert.deepEqual(r.activateCalls, [[1, false, b]]);
+		assert.deepEqual(focused, [b]);
 	} finally {
 		await act(async () => r.root.unmount());
 		r.finish();

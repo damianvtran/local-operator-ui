@@ -571,9 +571,9 @@ export class MediaPermissions {
 		tabId: number,
 		id: string,
 		decision: MediaPermissionDecision,
-		gesture: { trusted: boolean },
+		gesture: { trusted: boolean; isCurrent?: () => boolean },
 	): Promise<boolean> {
-		if (this.disposed) return false;
+		if (this.disposed || gesture.isCurrent?.() === false) return false;
 		const blocked = this.systemBlocked.get(tabId);
 		if (blocked && blocked.id === id) {
 			// The macOS notice has one action: dismiss. Nothing to grant.
@@ -642,6 +642,7 @@ export class MediaPermissions {
 					entry.kinds,
 					entry.callbacks,
 					generation,
+					gesture.isCurrent,
 				);
 				// Armed in the microtask after the callbacks ran: the page's own
 				// capture request, if any, is a later IPC task, so it always finds
@@ -714,9 +715,15 @@ export class MediaPermissions {
 		/** The document generation the request belongs to; `decide` passes the one
 		 * it read before any OS ask (R5), `request` the current one. */
 		generation: number = this.generation.get(tabId) ?? 0,
+		isCurrent?: () => boolean,
 	): Promise<boolean> {
+		const stale = () =>
+			this.disposed ||
+			(this.generation.get(tabId) ?? 0) !== generation ||
+			isCurrent?.() === false;
 		const refused: MediaKind[] = [];
 		for (const kind of kinds) {
+			if (stale()) break;
 			const status = this.options.system.status(kind);
 			if (status === "granted") continue;
 			if (status === "not-determined") {
@@ -733,7 +740,7 @@ export class MediaPermissions {
 		// R2: the OS ask may have outlived the document (navigation, tab close,
 		// stop). Its answer then belongs to nobody: deny, and raise no notice on a
 		// tab that has moved on.
-		if (this.disposed || (this.generation.get(tabId) ?? 0) !== generation) {
+		if (stale()) {
 			for (const callback of callbacks) callback(false);
 			return false;
 		}

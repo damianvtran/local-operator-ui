@@ -1,3 +1,5 @@
+import { openAskBrowserHandoff } from "@features/chat/ask-browser-handoff";
+import { FLEET_ASKS_QUERY_KEY, useFleetAsks } from "@features/chat/fleet-asks";
 import { openConversation } from "@features/chat/open-conversation";
 import { retryDesktopQuery } from "@shared/api/local-operator/backend-error";
 /**
@@ -80,12 +82,18 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import {
+	useLocation,
+	useNavigate,
+	useParams,
+	useSearchParams,
+} from "react-router-dom";
 import type {
 	DesktopNotificationItem,
 	DesktopNotificationsList,
 	DesktopNotificationsWriteResult,
 } from "../../../../../shared/desktop-control-contract";
+import type { PendingAsk } from "../../../../../shared/desktop-session-contract";
 import {
 	type FrozenNotificationSelection,
 	type NotificationSnapshot,
@@ -106,6 +114,7 @@ import {
 	notificationKeys,
 	prefetchNotificationDetail,
 	previewNotificationSelection,
+	readNotificationBrowserAsk,
 	readSessionDismissCounts,
 	sessionDismissCountsFromFacts,
 	tokensOf,
@@ -139,6 +148,7 @@ import {
 	sessionScopeCountsEnabled,
 } from "../notifications-model";
 import {
+	askIdOfItem,
 	conversationDeleted,
 	notificationSourceLabel,
 	withDeletedOwners,
@@ -151,7 +161,7 @@ import {
 	refreshAfterAskSettled,
 	useOpenedDetailRead,
 } from "./notification-detail";
-import { NotificationRow } from "./notification-row";
+import { NotificationRow, type NotificationRowProps } from "./notification-row";
 import { NotificationRowExit } from "./notification-row-exit";
 import { OperationProgressLine } from "./operation-progress-line";
 import { useNotificationUndo } from "./use-notification-undo";
@@ -310,6 +320,8 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 	useI18nLocale();
 	const { notificationId } = useParams<{ notificationId?: string }>();
 	const navigate = useNavigate();
+	const location = useLocation();
+	const fleetAsks = useFleetAsks();
 	const startChat = useStartNotificationChat();
 	const capabilities = useDesktopCapabilities();
 	const gate = desktopFeatureState(capabilities.data, "notifications", 1);
@@ -678,6 +690,88 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 		for (const item of [...waiting, ...items]) map.set(item.id, item);
 		return map;
 	}, [items, waiting]);
+	const indexedAsks = useMemo(() => {
+		const indexed = new Map<string, PendingAsk>();
+		for (const ask of fleetAsks.rows ?? []) {
+			if (ask.session_id && ask.browser_handoff)
+				indexed.set(`ask:${ask.session_id}:${ask.ask_id}`, ask);
+		}
+		return indexed;
+	}, [fleetAsks.rows]);
+	const rowVisit = useRef<symbol | null>(null);
+	const visibleRows = useRef(new Map<string, DesktopNotificationItem>());
+	useLayoutEffect(() => {
+		visibleRows.current = new Map(order.map((item) => [item.id, item]));
+	}, [order]);
+	// A new detail, filter or route is a later deliberate choice. An old row's
+	// read or begin reply may not replace it, even if that Ask still exists.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: these are the visit boundaries, not values read by the effect.
+	useLayoutEffect(() => {
+		rowVisit.current = Symbol();
+		return () => {
+			rowVisit.current = null;
+		};
+	}, [location.key, notificationId, filters]);
+	const openBrowserRoute = useCallback(
+		(browserHandoff: number) =>
+			navigate("/browser", { state: { browserHandoff } }),
+		[navigate],
+	);
+	const rowBrowserHandoff = (
+		item: DesktopNotificationItem,
+	): NotificationRowProps["browserHandoff"] => {
+		const askId = askIdOfItem(item);
+		const ask = indexedAsks.get(item.id);
+		const sessionId = item.session.id;
+		if (
+			!askId ||
+			!ask ||
+			ask.ask_id !== askId ||
+			ask.session_id !== sessionId ||
+			!isLiveAsk(item) ||
+			item.dismissed ||
+			conversationDeleted(item)
+		)
+			return;
+		return {
+			ask,
+			action: {
+				presentation: "route",
+				sessionIdOf: () => sessionId,
+				open: (chosen: PendingAsk) => {
+					const visit = rowVisit.current;
+					return openAskBrowserHandoff({
+						sessionId,
+						ask: chosen,
+						readAsk: () =>
+							client
+								.getQueryData<PendingAsk[]>(FLEET_ASKS_QUERY_KEY)
+								?.find(
+									(row) => row.ask_id === askId && row.session_id === sessionId,
+								),
+						route: {
+							isSourceCurrent: () => {
+								const current = visibleRows.current.get(item.id);
+								return (
+									visit !== null &&
+									rowVisit.current === visit &&
+									Boolean(
+										current &&
+											isLiveAsk(current) &&
+											!current.dismissed &&
+											!conversationDeleted(current),
+									)
+								);
+							},
+							navigate: openBrowserRoute,
+							refreshAsk: () =>
+								readNotificationBrowserAsk(item.id, sessionId, askId),
+						},
+					});
+				},
+			},
+		};
+	};
 	/* The From menu's conversations, sorted by count (design § 5 "high volume"). */
 	const sources = useMemo(() => {
 		const counts = new Map<string, [string, string, number]>();
@@ -1750,7 +1844,14 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 		const node = listRef.current?.querySelector<HTMLElement>(
 			`[data-notification-row="${CSS.escape(focusId)}"]`,
 		);
-		if (node && listRef.current?.contains(document.activeElement))
+		// Focus bubbles from the handoff button. Track its row for grid keys,
+		// but don't take Enter away from the button. Arrow moves to a different
+		// row still focus that row because it doesn't contain this control.
+		const active = document.activeElement;
+		const onHandoff =
+			node?.contains(active) &&
+			active?.matches("[data-lo-ask-browser-handoff]");
+		if (node && listRef.current?.contains(active) && !onHandoff)
 			node.focus({ preventScroll: keyboardFocusId.current !== focusId });
 		keyboardFocusId.current = null;
 	}, [focusId]);
@@ -2241,6 +2342,7 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 											onToggleRead={(item) => toggleRead([item])}
 											onDismiss={(item) => dismiss([item])}
 											onAnswer={answer}
+											browserHandoffFor={rowBrowserHandoff}
 											onFocusRow={(item) => setFocusId(item.id)}
 											onPrefetch={prefetchDetail}
 											onDismissSession={requestDismissSession}
@@ -2316,6 +2418,7 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 								sessionDismissCount={scopeCounts?.[openItem.session.id] ?? null}
 								onClose={closeDetail}
 								onOpenConversation={openSource}
+								onOpenBrowserHandoff={openBrowserRoute}
 								onStartChat={startChat}
 								onToggleRead={(item) => toggleRead([item])}
 								onDismiss={(item) => dismiss([item])}
@@ -2447,6 +2550,9 @@ const GroupBlock: FC<{
 	onAnswer: (item: DesktopNotificationItem) => void;
 	onFocusRow: (item: DesktopNotificationItem) => void;
 	onPrefetch: (item: DesktopNotificationItem) => void;
+	browserHandoffFor: (
+		item: DesktopNotificationItem,
+	) => NotificationRowProps["browserHandoff"];
 	onDismissSession: (sessionId: string, title: string) => void;
 	sessionCount: (sessionId: string) => number | null;
 }> = ({ group, onDismissSession, sessionCount, ...row }) => {
@@ -2566,6 +2672,7 @@ const GroupBlock: FC<{
 							onToggleRead={row.onToggleRead}
 							onDismiss={row.onDismiss}
 							onAnswer={row.onAnswer}
+							browserHandoff={row.browserHandoffFor(item)}
 							onFocusRow={row.onFocusRow}
 							onPrefetch={row.onPrefetch}
 						/>

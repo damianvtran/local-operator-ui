@@ -842,6 +842,205 @@ test("real loopback fixture refuses credentials and writes and serves canonical 
 		await fixture.close();
 	}
 });
+test("handoff fixture admits one title read and public prices via the desktop wire, never a row write or provider mutation", async (t) => {
+	// Use main's real serializer: the renderer bridge object is NOT the HTTP
+	// body. The distinction matters for both radient.request and read tokens.
+	const { build } = await import("esbuild");
+	const bundle = await build({
+		entryPoints: [join(REPO, "src/shared/desktop-contract.ts")],
+		bundle: true,
+		platform: "node",
+		format: "esm",
+		write: false,
+	});
+	const { desktopEndpoint, desktopRequestSchema } = await import(
+		`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`
+	);
+	const endpoint = (op) => desktopEndpoint(desktopRequestSchema.parse(op));
+	const root = mkdtempSync(
+		join(process.env.LOCAL_OPERATOR_SCRATCHPAD || tmpdir(), "asks-handoff-"),
+	);
+	const token = "synthetic-handoff-token";
+	const headers = { Authorization: `Bearer ${token}` };
+	const fixture = await startAsksAppFixture({
+		root,
+		port: 0,
+		token,
+		handoff: true,
+	});
+	try {
+		const ask = askFixture();
+		const first = fixture.publishHandoff(ask, "live");
+		const base = `${fixture.url}/v1/desktop`;
+		const session = `${base}/sessions/${ask.session_id}`;
+		const url = `${base}/notifications`;
+		const get = async (path) => {
+			const res = await fetch(path, { headers });
+			assert.equal(res.status, 200);
+			return (await res.json()).result;
+		};
+		const history = (await get(session)).payload.history;
+		assert.equal(history.entries.length, 1);
+		const [prior] = history.entries;
+		assert.equal(prior.type, "message");
+		assert.equal(prior.payload.role, "user");
+		assert.equal(prior.payload.content[0].type, "text");
+		assert(prior.payload.content[0].text.trim());
+		assert.deepEqual(
+			(await get(`${session}/history`)).entries,
+			history.entries,
+		);
+		const listUrl =
+			fixture.url +
+			endpoint({
+				op: "notifications.list",
+				state: "unread",
+				limit: 100,
+				includeSessionCounts: true,
+			}).path;
+		const list = await get(listUrl);
+		const listRequest = fixture.requests.at(-1);
+		const counts = await get(`${url}/count`);
+		const id = `ask:${ask.session_id}:${ask.ask_id}`;
+		assert.equal(list.waiting.length, 1);
+		const [row] = list.waiting;
+		assert.equal(row.id, id);
+		assert.equal(row.ask.status, "open");
+		assert.equal(row.actions.answer, true);
+		assert.equal(row.read, false);
+		assert.equal(row.read_via, null);
+		assert.equal(listRequest.notificationState, "unread");
+		assert.deepEqual(listRequest.notificationWaiting, [
+			{ id, revision: 1, read: false },
+		]);
+		assert.deepEqual(list.observed, [{ id, revision: row.revision }]);
+		for (const snapshot of [list, counts]) {
+			assert.equal(snapshot.waiting_count, 1);
+			assert.equal(snapshot.waiting_unread_count, 1);
+			assert.equal(snapshot.unread_count, 0);
+			assert.equal(snapshot.high_water, row.seq);
+		}
+		const detail = await get(`${url}/${encodeURIComponent(id)}`);
+		assert.deepEqual(detail.item, row);
+		assert.deepEqual(detail.asks, [ask]);
+		const send = (host, { path, method, body }) =>
+			fetch(host.url + path, { headers, method, body: JSON.stringify(body) });
+		const read = endpoint({
+			op: "notifications.read",
+			verb: "read",
+			target: { items: list.observed },
+		});
+		const seen = { id, revision: 1 };
+		assert.deepEqual(read.body, { op: "read", ids: [seen] });
+		assert.throws(() => fixture.expectHandoffRead(ask, 2));
+		fixture.expectHandoffRead(ask, row.revision);
+		assert.throws(() => fixture.expectHandoffRead(ask, row.revision));
+		const accepted = await send(fixture, read);
+		assert.equal(accepted.status, 200);
+		assert.deepEqual(fixture.requests.at(-1).acceptedHandoffDetailRead, seen);
+		assert.deepEqual((await accepted.json()).result, {
+			...counts,
+			waiting_unread_count: 0,
+			high_water: counts.high_water + 1,
+			changed: [id],
+			skipped: [],
+		});
+		assert.equal((await send(fixture, read)).status, 405);
+		assert.throws(() => fixture.expectHandoffRead(ask, row.revision));
+		const after = await get(`${url}/${encodeURIComponent(id)}`);
+		assert.equal(after.item.read, true);
+		assert.equal(after.item.read_via, "explicit");
+		assert.deepEqual(after.asks, [ask]);
+		assert.deepEqual((await get(listUrl)).waiting, [after.item]);
+		const next = fixture.publishHandoff(null, "replace");
+		assert.equal(
+			next.sequence,
+			first.sequence + 1,
+			"PATCH broke SSE continuity",
+		);
+		assert.equal((await get(`${url}/count`)).waiting_count, 0);
+		assert.deepEqual((await get(listUrl)).waiting, []);
+
+		const prices = endpoint({
+			op: "radient.request",
+			control: { operation: "prices" },
+		});
+		assert.deepEqual(prices.body, { operation: "prices" });
+		const publicRead = await send(fixture, prices);
+		assert.equal(publicRead.status, 200);
+		assert.equal(fixture.requests.at(-1).acceptedHandoffRead, "prices");
+		assert.deepEqual((await publicRead.json()).result.data.result, {
+			default_new_credits: 0,
+			default_registration_credits: 0,
+		});
+		for (const body of [
+			{},
+			{ control: prices.body },
+			{ ...prices.body, payload: {} },
+			{ ...prices.body, confirmed: true },
+			{ ...prices.body, request_id: "synthetic" },
+			{ operation: "quota.notice" },
+			{ operation: "credits", tenant_id: "fixture" },
+			{ operation: "provision", request_id: "synthetic" },
+			{ operation: "signup.resend", request_id: "synthetic" },
+		]) {
+			assert.equal((await send(fixture, { ...prices, body })).status, 405);
+			assert.equal(fixture.requests.at(-1).acceptedHandoffRead, undefined);
+		}
+		const signedOut = await send(fixture, {
+			...prices,
+			body: { operation: "account" },
+		});
+		assert.equal(signedOut.status, 409);
+		assert.equal((await signedOut.json()).detail.code, "radient_no_credential");
+		assert.equal(fixture.requests.at(-1).acceptedHandoffRead, undefined);
+		for (const path of [`${session}/answers`, `${url}/watch`]) {
+			const res = await fetch(path, { method: "POST", headers, body: "{}" });
+			assert.equal(res.status, 405);
+		}
+		assert(!fixture.requests.some((r) => r.acceptedHandoffAnswer));
+
+		// A forbidden attempt closes that leg's opportunity to arm or retry.
+		// Use a fresh isolated leg for each negative so the failure is specific.
+		for (const [name, body] of [
+			["row shortcut without title press", null],
+			["wrong revision", { op: "read", ids: [{ id, revision: 2 }] }],
+			["wrong notification", { op: "read", ids: [{ ...seen, id: "other" }] }],
+			["extra operation", { ...read.body, confirmed: true }],
+			["wrong verb", { ...read.body, op: "dismiss" }],
+			["bulk", { ...read.body, ids: [seen, seen] }],
+		]) {
+			await t.test(name, async () => {
+				const legRoot = mkdtempSync(join(root, "refusal-"));
+				const leg = await startAsksAppFixture({
+					root: legRoot,
+					port: 0,
+					token,
+					handoff: true,
+				});
+				try {
+					leg.publishHandoff(ask, "live");
+					if (body) leg.expectHandoffRead(ask, row.revision);
+					const rejected = await send(leg, {
+						...read,
+						body: body ?? read.body,
+					});
+					assert.equal(rejected.status, body ? 422 : 405);
+					assert.throws(() => leg.expectHandoffRead(ask, row.revision));
+					assert.equal((await send(leg, read)).status, 405);
+					assert(!leg.requests.some((r) => r.acceptedHandoffDetailRead));
+					const rows = await get(leg.url + read.path);
+					assert.deepEqual(rows.waiting, [row]);
+				} finally {
+					await leg.close();
+				}
+			});
+		}
+	} finally {
+		await fixture.close();
+		rmSync(root, { recursive: true, force: true });
+	}
+});
 test("real loopback fixture holds authenticated /v1/desktop/asks in loading, flushes on transition, suppresses loading SSE snapshots, and closes cleanly", async () => {
 	const root = mkdtempSync(
 		join(process.env.LOCAL_OPERATOR_SCRATCHPAD || tmpdir(), "asks-loading-"),

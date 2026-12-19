@@ -69,6 +69,7 @@ import {
 import {
 	browserChromeOwnsChord,
 	browserPageOwnsChord,
+	browserWindowForeground,
 	createBrowserChordRouter,
 } from "./browser-chord";
 import { observeBrowserLocale } from "./browser-locale";
@@ -204,6 +205,10 @@ import {
 	mintSessionKey,
 	stateFilePath,
 } from "./state-file";
+import {
+	makeFaviconFetch,
+	makeNativeImageDecoder,
+} from "./tab-favicon-electron";
 import { HeldPopups, holdsPopup } from "./user-attention";
 import {
 	configurePslRules,
@@ -603,12 +608,13 @@ export function startBrowserHost(
 			open: (tabId) => bindings.userAttention?.open(tabId) ?? false,
 		},
 		mediaPermission: {
-			decide: async (tabId, id, decision, trusted) =>
+			decide: async (tabId, id, decision, trusted, isCurrent) =>
 				(await bindings.mediaPermission?.decide(
 					tabId,
 					id,
 					decision,
 					trusted,
+					isCurrent,
 				)) ?? false,
 			openSystemSettings: async (tabId, id) =>
 				(await bindings.mediaPermission?.openSystemSettings(tabId, id)) ??
@@ -1523,6 +1529,7 @@ async function initializeBrowserHost(
 		let forgetPresence: (tabId: number) => void = () => {};
 		// Same late binding, for what a tab's page opened (`opened_tabs`).
 		let forgetOpenedTabs: (tabId: number) => void = () => {};
+		let invalidateHandoff: (tabId: number) => void = () => {};
 		let lastLayoutActiveTabId: number | null = null;
 		const registry = new TabRegistry(
 			(_createOptions, tabId) => {
@@ -1670,12 +1677,11 @@ async function initializeBrowserHost(
 			(view, presented) => {
 				// Closing a window can start host teardown after its native object is
 				// gone. Skip only parenting: every remaining tab must still be released.
-				if (options.window.isDestroyed()) return;
-				setBrowserViewPresented(
-					options.window.contentView,
-					view as unknown as WebContentsView,
-					presented,
-				);
+				if (options.window.isDestroyed()) return false;
+				const parent = options.window.contentView;
+				const nativeView = view as unknown as WebContentsView;
+				setBrowserViewPresented(parent, nativeView, presented);
+				return presented && parent.children.includes(nativeView);
 			},
 			// Before the views are hidden/detached: the composite must subscribe to a
 			// still-attached page (composite-bridge.ts, "SUBSCRIBE BEFORE DETACH").
@@ -1912,6 +1918,7 @@ async function initializeBrowserHost(
 		// R1-4: a hand-over away from the user re-applies the subframe rule to
 		// frames that loaded while the tab was the user's, by reloading it.
 		registry.ownerChanged = (record, departedDocumentEpoch) => {
+			invalidateHandoff(record.tabId);
 			// What the tab's page opened was the departing driver's news; whoever
 			// holds it now did not cause it. Unconditional: there is no later
 			// transition that would make the old counts true of the new owner.
@@ -1990,9 +1997,12 @@ async function initializeBrowserHost(
 		// temporal-dead-zone throw that skips the rest of the release; before the
 		// host exists there are no links to forget, so the no-op is exact.
 		let forgetPasskeyContinue: (tabId: number) => void = () => {};
+		let forgetFavicon: (tabId: number) => void = () => {};
 		function releaseTab(tabId: number, webContentsId: number): void {
+			// Revoke clipboard authority before handoff invalidation can publish.
 			humanClipboardActivations.clear(webContentsId);
 			clearHostClipboardArm(webContentsId);
+			invalidateHandoff(tabId);
 			webauthn.cancelForTab(tabId);
 			if (nativePasskeyNotice.clearTab(tabId)) syncPasskeyNotice();
 			// A closed tab has no request: the projection and the sweeper go with it,
@@ -2025,6 +2035,7 @@ async function initializeBrowserHost(
 			// harness composed for a call that is now over, and the arm exists only as long
 			// as the tab it belongs to (see `DownloadArmer`'s one-arm-per-tab rule).
 			downloads.forget(tabId);
+			forgetFavicon(tabId);
 			const release = cdp
 				.detach(webContentsId)
 				.finally(() => releaseView(options.window, view));
@@ -2190,8 +2201,13 @@ async function initializeBrowserHost(
 		presenceLayoutChanged = () => host.presenceController.renderingChanged();
 		forgetPresence = (tabId) => host.presenceController.forget(tabId);
 		forgetOpenedTabs = (tabId) => host.forgetOpenedTabs(tabId);
+		invalidateHandoff = (tabId) => host.invalidateBrowserHandoff(tabId);
+		registry.beforeSelection = () => host.invalidateBrowserHandoff();
 		forgetPasskeyContinue = (tabId) =>
 			host.passkeyContinueLinks.forgetTab(tabId);
+		forgetFavicon = (tabId) => host.tabFavicons.forget(tabId);
+		const fetchFaviconBytes = makeFaviconFetch(browserSession);
+		const faviconDecoder = makeNativeImageDecoder();
 		// Main can resolve language after renderer renegotiation. Publish from the
 		// actual locale owner, not from the renderer's earlier request or a timer.
 		const stopLocaleUpdates = observeBrowserLocale(options.window);
@@ -2212,14 +2228,17 @@ async function initializeBrowserHost(
 		const ownsChrome = () =>
 			browserChromeOwnsChord({
 				logicalFocus: host.chordFocus,
-				chromeVisible: registry.chromeVisible,
+				chromeVisible: host.browserPresentation() !== null,
 				window: options.window,
 			});
 		const chords = createBrowserChordRouter({
 			platform: process.platform,
+			presentation: () => host.browserPresentation(),
+			handoffPending: () =>
+				host.browserHandoffPending && browserWindowForeground(options.window),
 			ownsChrome,
 			ownsPage: () => {
-				const record = registry.activeTab;
+				const record = host.browserPresentation() ? registry.activeTab : null;
 				return browserPageOwnsChord({
 					activeTab: record
 						? {
@@ -2240,10 +2259,17 @@ async function initializeBrowserHost(
 				host.reloadActive(hard);
 			},
 			zoom: (command) => {
-				const tabId = registry.activeTab?.tabId;
-				if (tabId !== undefined)
+				const presentation = host.browserPresentation();
+				if (presentation?.tabId != null)
 					void host
-						.controlPage(tabId, command)
+						.controlPage(
+							presentation.tabId,
+							command,
+							"",
+							true,
+							false,
+							presentation,
+						)
 						.catch((error) =>
 							log(
 								`Page zoom refused: ${error instanceof Error ? error.message : "unavailable"}`,
@@ -2325,10 +2351,17 @@ async function initializeBrowserHost(
 			isMainFrame: boolean;
 			isSameDocument: boolean;
 		}): void => {
-			if (details.isMainFrame && !details.isSameDocument) resetChordFocus();
+			if (details.isMainFrame && !details.isSameDocument) {
+				resetChordFocus();
+				host.resetBrowserPresentation();
+			}
 		};
 		options.window.webContents.on("did-start-navigation", resetOnNavigation);
-		options.window.webContents.on("render-process-gone", resetChordFocus);
+		const resetHandoffOnCrash = () => {
+			resetChordFocus();
+			host.resetBrowserPresentation();
+		};
+		options.window.webContents.on("render-process-gone", resetHandoffOnCrash);
 		const detachChords = (): void => {
 			host.clearChordState();
 			// A WINDOW CLOSE DESTROYS THE WINDOW BEFORE THIS HOST STOPS: the `closed`
@@ -2352,7 +2385,7 @@ async function initializeBrowserHost(
 			);
 			options.window.webContents.removeListener(
 				"render-process-gone",
-				resetChordFocus,
+				resetHandoffOnCrash,
 			);
 		};
 		// An initialization failure after wiring must not leave an old input
@@ -2620,9 +2653,10 @@ async function initializeBrowserHost(
 				if (what === "everything") mediaPermissions.clearAll();
 			},
 			mediaPermission: {
-				decide: async (tabId, id, decision, trusted) => {
+				decide: async (tabId, id, decision, trusted, isCurrent) => {
 					const accepted = await mediaPermissions.decide(tabId, id, decision, {
 						trusted,
+						isCurrent,
 					});
 					if (accepted) notifyChanged();
 					return accepted;
@@ -3132,8 +3166,10 @@ async function initializeBrowserHost(
 					// route change or a hash rewrite while the field is raised must not
 					// discard the draft. The owner-level listener excludes it for the same
 					// reason (nit round 1, NIT-1 / UX U4).
-					if (isMainFrame && !isInPlace)
+					if (isMainFrame && !isInPlace) {
+						host.invalidateBrowserHandoff(tabId);
 						addressOverlay?.dismissForTab(tabId, "navigation");
+					}
 				},
 			);
 
@@ -3435,7 +3471,10 @@ async function initializeBrowserHost(
 				}
 				const record = registry.get(tabId);
 				const owns =
-					record === registry.activeTab && record?.presented === true;
+					record === registry.activeTab &&
+					record?.presented === true &&
+					host.browserPresentation()?.tabId === tabId &&
+					browserWindowForeground(options.window);
 				// Fence BOTH page chords and direct human key engagement against ALL
 				// in-flight CDP input so agent `Input.dispatchKeyEvent` (e.g.
 				// Control+Tab, Meta+2, or plain keys) can never fire chrome chords or
@@ -3458,6 +3497,7 @@ async function initializeBrowserHost(
 					(!dispatchingInput && chords.input(event, input, "page", owns));
 				contents.setIgnoreMenuShortcuts(handled);
 				if (
+					owns &&
 					input.type === "keyDown" &&
 					!dispatchingInput &&
 					!handled &&
@@ -3502,6 +3542,7 @@ async function initializeBrowserHost(
 				options.window.webContents.send("browser-state-changed");
 			};
 			contents.on("did-start-loading", () => {
+				if (contents.isLoadingMainFrame()) host.browserNavigationStarted(tabId);
 				// A navigation is under way, so the last refusal is stale — otherwise the
 				// failure panel would outlive the retry the user just pressed.
 				host.clearLoadFailure(tabId);
@@ -3520,7 +3561,10 @@ async function initializeBrowserHost(
 			// `destroyed` handler below never runs for it. The S1 overlay is bound to
 			// this tab's rectangle and must go with the renderer it was covering.
 			contents.on("render-process-gone", () => {
+				host.invalidateBrowserHandoff(tabId);
 				addressOverlay?.onPageGone(tabId);
+				if (host.tabFavicons.onGone(tabId) && !options.window.isDestroyed())
+					notifyChrome();
 			});
 			contents.on(
 				"did-fail-load",
@@ -3554,6 +3598,7 @@ async function initializeBrowserHost(
 			// (design 6.4). One place, so agent navigations, the user's own and
 			// page-initiated ones are all covered.
 			contents.on("did-navigate", (_event, url) => {
+				host.invalidateBrowserHandoff(tabId);
 				registry.bumpEpoch(tabId);
 				// A notice describes the document that asked; a new document is not it.
 				passkeyNotices.clearNotice(tabId);
@@ -3563,6 +3608,7 @@ async function initializeBrowserHost(
 				// The tab is on a document now, so whatever the last navigation was refused
 				// for no longer describes what is on screen.
 				host.clearLoadFailure(tabId);
+				host.tabFavicons.onNavigate(tabId, url);
 				webauthn.cancelForTab(tabId);
 				nativePasskeyNotice.clearTab(tabId);
 				// Every frame of the old document is gone, including a provider frame
@@ -3621,6 +3667,7 @@ async function initializeBrowserHost(
 				clearHostClipboardArm(contents.id);
 				passkeyNotices.forget(tabId);
 				mediaPermissions.forget(tabId);
+				host.tabFavicons.forget(tabId);
 				// A focus fact must not outlive the view whose focus it recorded.
 				host.setPageFocused(tabId, false);
 				// A failure recorded against a tab whose view died describes nothing.
@@ -3629,6 +3676,19 @@ async function initializeBrowserHost(
 				// already destroyed makes the detach's own `try` a no-op and the child-view
 				// removal a no-op too, so this is safe to run on a death we did not ask for.
 				releaseTab(tabId, contents.id);
+			});
+			contents.on("page-favicon-updated", (_event, favicons) => {
+				if (contents.isDestroyed() || !registry.get(tabId)) return;
+				void host.tabFavicons.handleUrls(tabId, favicons, contents.getURL(), {
+					fetchBytes: fetchFaviconBytes,
+					decodeBuffer: faviconDecoder.decodeBuffer,
+					decodeBitmap: faviconDecoder.decodeBitmap,
+					isLive: () => !contents.isDestroyed() && Boolean(registry.get(tabId)),
+					currentUrl: () => (contents.isDestroyed() ? "" : contents.getURL()),
+					onChange: () => {
+						if (!options.window.isDestroyed()) notifyChrome();
+					},
+				});
 			});
 		}
 

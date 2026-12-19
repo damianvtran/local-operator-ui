@@ -74,6 +74,7 @@ const bundle = await build({
 	stdin: {
 		contents: [
 			'export { AskPanel } from "./src/renderer/src/features/chat/components/asks/ask-panel";',
+			'export { askBrowserHandoffOf, openAskBrowserHandoff } from "./src/renderer/src/features/chat/ask-browser-handoff";',
 			'export { askQueueView } from "./src/renderer/src/features/chat/ask-queue";',
 			'export { ASK_COMMAND_MAX_CHARS, askCommandOf, askAgentPlacement, askApprovalIsRemote, askCommandRunnable, askCommandNotice, askCommandDialogDevice, isLoopbackBackendUrl } from "./src/renderer/src/features/chat/ask-command";',
 			'export { deliverConsoleCommand, waitForConsoleReady, CONSOLE_COMMAND_READY_CAP_MS, CONSOLE_COMMAND_QUIET_MS } from "./src/renderer/src/features/console/model/console-command";',
@@ -111,6 +112,8 @@ const lib = await import(bundlePath.href);
 await unlink(bundlePath);
 const {
 	AskPanel,
+	askBrowserHandoffOf,
+	openAskBrowserHandoff,
 	askQueueView,
 	ASK_COMMAND_MAX_CHARS,
 	askCommandOf,
@@ -588,6 +591,374 @@ const click = async (node) => {
 };
 const dialog = () => document.body.querySelector('[role="dialog"]');
 const here = () => ({ kind: "here" });
+
+const handoffOwner = "a110000001";
+const handoff = {
+	surface: "ui:7",
+	origin: "https://fixture.example.test",
+	key: "a".repeat(64),
+};
+const handoffAsk = (changes = {}) => ({
+	ask_id: "a-browser",
+	session_id: handoffOwner,
+	status: "open",
+	created_at: 1_760_000_000_000,
+	expires_at: Date.now() + 60000,
+	questions: [{ id: "done", question: "Synthetic browser step" }],
+	browser_handoff: handoff,
+	...changes,
+});
+const handoffTab = (changes = {}) => ({
+	tabId: 7,
+	sessionId: handoffOwner,
+	title: "Exact synthetic tab",
+	browserHandoff: { origin: handoff.origin, key: handoff.key },
+	...changes,
+});
+
+function handoffPress() {
+	const ask = handoffAsk();
+	const calls = [];
+	const owner = { path: `/chat/${handoffOwner}`, conversationId: handoffOwner };
+	const current = {
+		ask,
+		owner,
+		view: owner,
+		tab: handoffTab(),
+		placement: here(),
+		activeTabId: 1,
+	};
+	const request = { sessionId: handoffOwner, ask, readAsk: () => current.ask };
+	const services = {
+		view: () => current.view,
+		placement: () => current.placement,
+		refreshChatAsk: async () => ({ ...ask }),
+		refresh: async () => ({
+			activeTabId: current.activeTabId,
+			handoffSelection: 0,
+			handoffLayoutFence: 0,
+			tabs: current.tab ? [current.tab] : [],
+		}),
+		begin: async ({ sequence, slot }) => ({
+			sequence,
+			slot,
+			nonce: "test-main-reservation",
+		}),
+		cancel: () => {},
+		reveal: async (...args) => {
+			calls.push(["reveal", ...args]);
+			return true;
+		},
+	};
+	return { request, services, calls, current };
+}
+
+test("Ask browser handoff requires an explicit, canonical embedded identity on a waiting local Ask", () => {
+	assert.deepEqual(askBrowserHandoffOf(handoffAsk(), handoffOwner), {
+		...handoff,
+		tabId: 7,
+	});
+	for (const changes of [
+		{
+			browser_handoff: undefined,
+			questions: [{ id: "done", command: "git status" }],
+		},
+		{ status: "answered" },
+		{ status: "timed_out" },
+		{ expires_at: Date.now() - 1 },
+		{ expires_at: Number.NaN },
+		{ relay: { session_id: "other" } },
+		{ questions: [{ id: "bridge", bridge: { kind: "bridge" } }] },
+		{ session_id: "other" },
+	])
+		assert.equal(
+			askBrowserHandoffOf(handoffAsk(changes), handoffOwner),
+			null,
+			JSON.stringify(changes),
+		);
+	for (const changes of [
+		...[
+			"ui:0",
+			"ui:07",
+			"ui:+7",
+			"ui:7:nonce",
+			"ui:9007199254740992",
+			"bridge:7",
+			"ui:7\n",
+		].map((surface) => ({ surface })),
+		...[
+			`${handoff.origin}/`,
+			`${handoff.origin}?foo=1`,
+			`${handoff.origin}#x`,
+			"https://fixture.example.test:443",
+			"https://FIXTURE.example.test",
+			"https://foo@fixture.example.test",
+			"file:///login",
+			"blob:https://fixture.example.test/id",
+		].map((origin) => ({ origin })),
+		{ key: "A".repeat(64) },
+		{ key: `${"a".repeat(63)}\n` },
+	])
+		assert.equal(
+			askBrowserHandoffOf(
+				handoffAsk({ browser_handoff: { ...handoff, ...changes } }),
+				handoffOwner,
+			),
+			null,
+			JSON.stringify(changes),
+		);
+});
+
+test("Ask browser handoff stages one exact Canvas target without a selection IPC and awaits its result", async () => {
+	const { request, services, current, calls } = handoffPress();
+	const { promise: result, resolve: settle } = Promise.withResolvers();
+	const { promise: staged, resolve: markStaged } = Promise.withResolvers();
+	services.reveal = (...args) => {
+		calls.push(["reveal", ...args]);
+		markStaged();
+		return result;
+	};
+	assert.equal(askBrowserHandoffOf(request.ask, handoffOwner).tabId, 7);
+	assert.deepEqual(calls, []);
+	const open = openAskBrowserHandoff(request, services);
+	await staged;
+	assert.equal(calls.length, 1);
+	assert.deepEqual(calls[0].slice(0, 4), [
+		"reveal",
+		handoffOwner,
+		7,
+		current.tab.title,
+	]);
+	const receipt = calls[0][4];
+	assert.deepEqual(receipt.proof, handoff);
+	assert.equal(receipt.isEligible(), true);
+	assert.equal(receipt.controller.signal.aborted, false);
+	assert.equal(current.activeTabId, 1, "staging did not select a native tab");
+	settle(true);
+	assert.equal(await open, true);
+});
+
+test("Ask browser handoff refuses unknown/remote owners, replaced tabs, and stale context before native activation", async () => {
+	for (const compile of [
+		(current) => {
+			current.placement = { kind: "elsewhere" };
+		},
+		(current) => {
+			current.placement = { kind: "unknown" };
+		},
+		(current) => {
+			current.ask = handoffAsk({ status: "answered" });
+		},
+		(current) => {
+			current.ask = handoffAsk({ created_at: 10 });
+		},
+		(current) => {
+			current.ask = { ...current.ask, created_at: undefined };
+		},
+		(current) => {
+			current.view = { path: "/browser", conversationId: handoffOwner };
+		},
+		(current) => {
+			current.tab = null;
+		},
+		(current) => {
+			current.tab = handoffTab({ sessionId: "other" });
+		},
+		(current) => {
+			current.tab = handoffTab({ browserHandoff: undefined });
+		},
+		(current) => {
+			current.tab = handoffTab({
+				browserHandoff: { origin: handoff.origin, key: "b".repeat(64) },
+			});
+		},
+		(current) => {
+			current.tab = handoffTab({
+				browserHandoff: {
+					origin: "https://other.example.test",
+					key: handoff.key,
+				},
+			});
+		},
+	]) {
+		const { request, services, current, calls } = handoffPress();
+		compile(current);
+		assert.equal(
+			await openAskBrowserHandoff(request, services),
+			false,
+			compile.toString(),
+		);
+		assert.deepEqual(calls, []);
+	}
+});
+
+test("manual chat shortcut validates the painted Ask after projection and before native begin", async () => {
+	for (const mode of [
+		"withdrawn",
+		"unstamped",
+		"superseded",
+		"rebound",
+		"owner offline",
+		"left during read",
+		"settled during read",
+		"current",
+	]) {
+		const { request, services, current, calls } = handoffPress();
+		if (mode === "unstamped") request.ask.created_at = undefined;
+		const refresh = services.refresh;
+		services.refresh = async () => {
+			const projection = await refresh();
+			calls.push("projected");
+			return projection;
+		};
+		services.refreshChatAsk = async (owner, id) => {
+			calls.push([owner, id]);
+			const fresh = { ...request.ask };
+			if (mode === "withdrawn") return undefined;
+			if (mode === "superseded") fresh.created_at += 1;
+			if (mode === "rebound")
+				fresh.browser_handoff = { ...handoff, key: "b".repeat(64) };
+			if (mode === "owner offline") throw new Error("unavailable");
+			if (mode === "left during read")
+				current.view = { path: "/chat/other", conversationId: "other" };
+			if (mode === "settled during read") current.ask = undefined;
+			return fresh;
+		};
+		const begin = services.begin;
+		services.begin = (reservation) => {
+			calls.push("begin");
+			return begin(reservation);
+		};
+		services.reveal = async () => {
+			calls.push("reveal");
+			return true;
+		};
+		assert.equal(
+			await openAskBrowserHandoff(request, services),
+			mode === "current",
+			mode,
+		);
+		const expected =
+			mode === "unstamped"
+				? []
+				: ["projected", [handoffOwner, request.ask.ask_id]];
+		if (mode === "current") expected.push("begin", "reveal");
+		assert.deepEqual(calls, expected, mode);
+	}
+});
+
+test("fleet Ask browser handoff rechecks the target Ask and viewed conversation after switching", async () => {
+	for (const result of [
+		"ok",
+		"failed",
+		"left",
+		"closed",
+		"settled",
+		"expired",
+		"backend-ended",
+	]) {
+		const { request, services, current, calls } = handoffPress();
+		current.view = { path: "/chat/other", conversationId: "other" };
+		let drawerOpen = true;
+		let opening = false;
+		request.fleet = {
+			isOpen: () => drawerOpen,
+			openConversation: async () => {
+				opening = true;
+				if (result !== "left") current.view = current.owner;
+				if (result === "closed") drawerOpen = false;
+				return result !== "failed";
+			},
+			refreshAsk: async () => {
+				if (opening && result === "settled")
+					return handoffAsk({ status: "answered" });
+				if (opening && result === "expired")
+					return handoffAsk({ expires_at: 1 });
+				if (opening && result === "backend-ended") return undefined;
+				return current.ask;
+			},
+		};
+		assert.equal(
+			await openAskBrowserHandoff(request, services),
+			result === "ok",
+			result,
+		);
+		assert.deepEqual(
+			calls.map(([call]) => call),
+			result === "ok" ? ["reveal"] : [],
+			result,
+		);
+	}
+});
+
+test("fleet Ask browser handoff admits the owner on the source URL only during the synchronous switch", async (t) => {
+	const store = useCanonicalSessionsStore;
+	const { activeSessionId } = store.getState();
+	t.after(() => store.setState({ activeSessionId }));
+	for (const mode of ["ok", "wrong-owner", "wrong-path", "late", "replay"]) {
+		const { request, services, current, calls } = handoffPress();
+		const source = "/chat/other";
+		let path = source;
+		store.setState({ activeSessionId: "other" });
+		services.view = () => ({
+			path,
+			conversationId: store.getState().activeSessionId,
+		});
+		const begin = services.begin;
+		services.begin = (request) => {
+			calls.push(["begin"]);
+			return begin(request);
+		};
+		request.fleet = {
+			isOpen: () => true,
+			openConversation: async () => {
+				// Like openConversation, publish the store before writing the URL.
+				// Every case ends on the owner: a final-state-only check would pass.
+				if (mode === "wrong-owner")
+					store.setState({ activeSessionId: "third" });
+				if (mode === "wrong-path") path = "/settings";
+				store.setState({ activeSessionId: handoffOwner });
+				if (mode === "late") await Promise.resolve();
+				path = current.owner.path;
+				return true;
+			},
+			refreshAsk: async () => {
+				if (mode === "replay" && path === current.owner.path) {
+					path = source;
+					window.dispatchEvent(new window.Event("hashchange"));
+					path = current.owner.path;
+				}
+				return current.ask;
+			},
+		};
+		assert.equal(
+			await openAskBrowserHandoff(request, services),
+			mode === "ok",
+			mode,
+		);
+		assert.deepEqual(
+			calls.map(([call]) => call),
+			mode === "ok" ? ["begin", "reveal"] : [],
+			mode,
+		);
+	}
+});
+
+test("Ask browser handoff surfaces failure if the staged attempt is refused or cannot complete", async () => {
+	for (const reveal of [
+		async () => false,
+		async () => {
+			throw new Error("old host");
+		},
+	]) {
+		const { request, services, current } = handoffPress();
+		assert.equal(
+			await openAskBrowserHandoff(request, { ...services, reveal }),
+			false,
+		);
+		assert.equal(current.activeTabId, 1);
+	}
+});
 
 test("the row shows the command verbatim; Insert files it with no dialog and no Enter", async () => {
 	const calls = [];
@@ -1292,5 +1663,78 @@ test("askCommandStillRunnable: the pane's pickup guard, every refusal", () => {
 		],
 	]) {
 		assert.equal(askCommandStillRunnable(reading), false, label);
+	}
+});
+
+test("fresh automatic Ask and browser proof may arrive in either order; later choices cancel", async () => {
+	const restoreVisibility = Object.getOwnPropertyDescriptor(
+		document,
+		"visibilityState",
+	);
+	const restoreFocus = document.hasFocus;
+	Object.defineProperty(document, "visibilityState", {
+		configurable: true,
+		value: "visible",
+	});
+	document.hasFocus = () => true;
+	try {
+		for (const mode of [
+			"proof-first",
+			"ask-first",
+			"background",
+			"later-selection",
+			"cancel-after-begin",
+		]) {
+			const { request, services, current, calls } = handoffPress();
+			let paneCurrent = mode !== "background";
+			let invalidate;
+			const cancels = [];
+			request.automatic = {
+				isCurrent: () => paneCurrent,
+				subscribe: (fn) => {
+					invalidate = fn;
+					return () => {};
+				},
+			};
+			// A fresh frame is already fenced by its live reader. A delayed
+			// aggregate must not prevent it from revealing the exact tab.
+			services.refreshChatAsk = async () => {
+				calls.push(["unexpected aggregate read"]);
+				return undefined;
+			};
+			services.cancel = (...args) => cancels.push(args);
+			if (mode === "ask-first" || mode === "later-selection") {
+				current.tab = null;
+				services.wait = async (_session, _proof, signal) => {
+					if (mode === "later-selection") {
+						paneCurrent = false;
+						invalidate();
+					}
+					assert.equal(signal.aborted, mode === "later-selection");
+					current.tab = handoffTab();
+					return services.refresh();
+				};
+			}
+			if (mode === "cancel-after-begin")
+				services.begin = async ({ sequence, slot }) => {
+					paneCurrent = false;
+					invalidate();
+					return { sequence, slot, nonce: "late-reservation" };
+				};
+			const expected = mode === "proof-first" || mode === "ask-first";
+			assert.equal(
+				await openAskBrowserHandoff(request, services),
+				expected,
+				mode,
+			);
+			assert.equal(calls.length, Number(expected), mode);
+			assert.equal(cancels.length, Number(mode === "cancel-after-begin"), mode);
+		}
+	} finally {
+		document.hasFocus = restoreFocus;
+		if (restoreVisibility)
+			Object.defineProperty(document, "visibilityState", restoreVisibility);
+		else
+			assert.equal(Reflect.deleteProperty(document, "visibilityState"), true);
 	}
 });

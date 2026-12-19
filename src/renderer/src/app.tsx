@@ -21,6 +21,7 @@ import {
 	Route,
 	createRoutesFromElements,
 	matchRoutes,
+	useLocation,
 	useNavigate,
 	useRoutes,
 } from "react-router-dom";
@@ -39,6 +40,7 @@ import {
 } from "@features/aida/use-aida-target";
 import { BrowserRoutePending } from "@features/browser/components/browser-workspace";
 import { useConsentAttentionLifetime } from "@features/browser/hooks/use-consent-attention-lifetime";
+import { observeBrowserHandoffRoute } from "@features/chat/ask-browser-handoff";
 // ChatPage is the boot route (/ redirects to /chat), so it stays statically
 // imported: lazy-loading it would put a Suspense fallback on first paint.
 import { ArchiveConversationDialog } from "@features/chat/components/archive-conversation-dialog";
@@ -647,6 +649,13 @@ const App: FC = () => {
 	 * and remount the current view under the settings dialog.
 	 */
 	const routeContent = useRoutes(routes, backgroundLocation);
+	// Observe visits only to retract an outstanding handoff, even while the
+	// Browser route is lazy. A Settings visit must dismiss it before the shim
+	// replaces the URL; the view underneath still renders from the background.
+	const actualLocation = useLocation();
+	useLayoutEffect(() => {
+		observeBrowserHandoffRoute(actualLocation.pathname, actualLocation.state);
+	}, [actualLocation]);
 	/*
 	 * Team Bridge banners, watched in the SHELL because the page is the one place
 	 * a banner is not needed. The capability gate is the same one the route and

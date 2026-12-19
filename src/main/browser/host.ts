@@ -1,9 +1,17 @@
+import { createHash, randomUUID } from "node:crypto";
 import { t } from "../../i18n";
 import type {
 	AddressHistoryRequest,
 	AddressHistoryResponse,
 } from "../../shared/browser-address-history";
 import { isExtensionId } from "../../shared/browser-extensions";
+import {
+	type BrowserHandoffRequest,
+	type BrowserHandoffReservation,
+	type BrowserPresentationIdentity,
+	browserHandoffOrigin,
+	parseBrowserHandoff,
+} from "../../shared/browser-handoff";
 import type { MediaPermissionView } from "../../shared/browser-media-permission";
 import type {
 	PasskeyNoticeView,
@@ -68,6 +76,7 @@ import { redactToken, surfaceToken } from "./registry";
 import type { PersistedTab } from "./session-store";
 import { permittedScheme } from "./settle";
 import { TabAudioTracker } from "./tab-audio";
+import { TabFaviconStore } from "./tab-favicon";
 import type { UserAttentionEntry } from "./user-attention";
 import { ACCESS_RESULT_TTL_MS } from "./vendor/driver/access-queue";
 import { SCRIPTING_DEADLINE_MS, deadline } from "./vendor/driver/deadline";
@@ -653,6 +662,105 @@ export interface BrowserHostOptions {
 export class BrowserHost implements BrowserActionContext {
 	private readonly chromeTabOrder = new ChromeTabOrder();
 	readonly registry: BrowserActionContext["registry"];
+	private handoffSequences = new WeakMap<object, number>();
+	private handoff: {
+		sender: object;
+		request: BrowserHandoffRequest;
+		reservation: BrowserHandoffReservation;
+		record: TabRecord;
+		previousTabId: number | null;
+		isForeground: () => boolean;
+		phase: "pending" | "attached" | "acknowledged";
+	} | null = null;
+	// The receipt can retract its own mount during the terminal projection's
+	// transit, but it can never submit another positive rect after consumption.
+	private adoptedHandoff: {
+		reservation: BrowserHandoffReservation;
+		sender: object;
+		record: TabRecord;
+		selection: number;
+	} | null = null;
+	private handoffLayoutFence = 0;
+	private presentationGeneration = 0;
+	private presentationStamp = "";
+
+	get browserHandoffPending(): boolean {
+		return this.handoff !== null;
+	}
+
+	/** A provisional navigation can still report the old committed URL. Retire
+	 * that presentation as soon as the load starts, even if it later fails. */
+	browserNavigationStarted(tabId: number): void {
+		if (this.registry.activeTab?.tabId === tabId) this.presentationStamp = "";
+		this.invalidateBrowserHandoff(tabId);
+	}
+
+	/** Shared by native input, projected permission UI and permission IPC. */
+	browserPresentation(): BrowserPresentationIdentity | null {
+		if (this.browserHandoffPending || !this.registry.chromeVisible) return null;
+		const active = this.registry.activeTab;
+		if (
+			active?.view.webContents.isDestroyed() ||
+			active?.view.webContents.isCrashed?.()
+		)
+			return null;
+		const tabId = active?.tabId ?? null;
+		const origin = active
+			? browserHandoffOrigin(active.view.webContents.getURL())
+			: null;
+		// A queued key must not follow a navigation (including a same-document
+		// route change), even if the active tab and its origin are unchanged.
+		const stamp = `${this.registry.presentationRevision}:${this.registry.selectionRevision}:${this.handoffLayoutFence}:${active?.epoch ?? 0}:${origin ?? ""}`;
+		if (stamp !== this.presentationStamp) {
+			this.presentationStamp = stamp;
+			this.presentationGeneration += 1;
+		}
+		return { generation: this.presentationGeneration, tabId, origin };
+	}
+
+	matchesBrowserPresentation(value: unknown): boolean {
+		const current = this.browserPresentation();
+		if (!current || !value || typeof value !== "object") return false;
+		const received = value as Partial<BrowserPresentationIdentity>;
+		return (
+			received.generation === current.generation &&
+			received.tabId === current.tabId &&
+			received.origin === current.origin
+		);
+	}
+
+	acceptsBrowserAction(value: unknown): boolean {
+		return (
+			!this.browserHandoffPending &&
+			(value === undefined || this.matchesBrowserPresentation(value))
+		);
+	}
+
+	mediaPermissionForPresentation(
+		tabId: number,
+		id: string,
+		value: unknown,
+	): boolean {
+		return (
+			this.matchesBrowserPresentation(value) &&
+			this.presentedMediaPermission(this.browserPresentation())?.id === id &&
+			this.registry.activeTab?.tabId === tabId
+		);
+	}
+
+	private presentedMediaPermission(
+		presentation: BrowserPresentationIdentity | null,
+	) {
+		const active = this.registry.activeTab;
+		if (
+			!presentation?.origin ||
+			!active?.presented ||
+			active.tabId !== presentation.tabId
+		)
+			return null;
+		const view = this.mediaPermission?.(active.tabId);
+		return view?.origin === presentation.origin ? view : null;
+	}
 	readonly pageControls: PageControls;
 	/** Per-tab audio for the strip's mute control (LOH-13 slice C). Main owns
 	 * it for the reason `tabLoading` is read here: a background tab's sound
@@ -671,6 +779,9 @@ export class BrowserHost implements BrowserActionContext {
 	 * (`new X(() => ...)`) or sitting inside an object/array literal value is
 	 * refused by the same rule (2026-10-18). */
 	readonly tabAudio: TabAudioTracker;
+	/** Per-tab sanitized PNG favicon data URLs (`tab-favicon.ts`). Owned by main
+	 * so the renderer never fetches remote icon URLs or relaxes CSP. */
+	readonly tabFavicons = new TabFaviconStore();
 	/** Agent tab -> the user's passkey-continue copy, and the one safe refresh
 	 * the copy's finished sign-in earns the agent's tab
 	 * (`passkey-continue-link.ts`). Constructed in the constructor for the
@@ -1673,6 +1784,7 @@ export class BrowserHost implements BrowserActionContext {
 				? activeRecord
 				: null;
 		const navigation = active?.view.webContents.navigationHistory;
+		const presentation = this.browserPresentation();
 		// Audio tracking is pruned against the live set on every projection:
 		// the projection is the one enumeration of live tabs main already
 		// makes on each change, so a closed tab's listener cannot outlive it.
@@ -1701,6 +1813,8 @@ export class BrowserHost implements BrowserActionContext {
 						: this.titleForChrome(entry.title) ||
 							t("ui.browser.browser_tab_strip.new_tab"),
 					url: entry.url,
+					...this.tabFavicons.viewFor(entry.tabId),
+					browserHandoff: this.browserHandoffIdentity(entry.tabId) ?? undefined,
 					owner: entry.owner,
 					// WHICH CONVERSATION THIS TAB BELONGS TO, and the ONLY new field this
 					// change adds to the wire. `null` is a real and common value — a restored
@@ -1795,9 +1909,18 @@ export class BrowserHost implements BrowserActionContext {
 			// The ACTIVE tab's camera/microphone prompt only, scoped like the passkey
 			// notice: a background tab's request waits (its callback held) until the
 			// user switches to it, rather than asking about a page they cannot see.
-			mediaPermission: active
-				? (this.mediaPermission?.(active.tabId) ?? null)
-				: null,
+			mediaPermission: this.presentedMediaPermission(presentation),
+			presentation,
+			handoffLayoutFence: this.handoffLayoutFence,
+			handoffSelection: this.registry.selectionRevision,
+			handoffPending: this.browserHandoffPending,
+			handoffAcknowledgement:
+				this.handoff?.phase === "acknowledged"
+					? {
+							sequence: this.handoff.reservation.sequence,
+							slot: this.handoff.reservation.slot,
+						}
+					: null,
 			// Internal pages project their lop:// URL, never the nonce document.
 			url: active ? displayUrlFor(active.view.webContents) : "",
 			title: active
@@ -2153,8 +2276,10 @@ export class BrowserHost implements BrowserActionContext {
 		query = "",
 		forward = true,
 		next = false,
+		presentation?: unknown,
 	): Promise<Record<string, unknown>> {
 		return this.registry.lane(tabId, async () => {
+			if (!this.acceptsBrowserAction(presentation)) return this.chromeState();
 			const active = this.registry.activeTab;
 			if (
 				!active ||
@@ -2251,6 +2376,9 @@ export class BrowserHost implements BrowserActionContext {
 		return this.chromeState();
 	}
 	closeTab(tabId: number): Record<string, unknown> {
+		if (this.registry.activeTab?.tabId === tabId)
+			this.invalidateBrowserHandoff();
+		else this.invalidateBrowserHandoff(tabId);
 		this.rememberClosed(tabId);
 		this.dropReceipt(tabId);
 		this.loadFailures.delete(tabId);
@@ -2284,6 +2412,15 @@ export class BrowserHost implements BrowserActionContext {
 						.list()
 						.filter((record) => record.sessionId === intent.sessionId)
 						.map((record) => record.tabId);
+		if (
+			this.handoff &&
+			tabIds.some(
+				(id) =>
+					id === this.handoff?.record.tabId ||
+					id === this.registry.activeTab?.tabId,
+			)
+		)
+			this.invalidateBrowserHandoff();
 		for (const tabId of tabIds) {
 			this.rememberClosed(tabId);
 			// Per tab, before the batch drops them: a pending receipt and a last load
@@ -2609,9 +2746,237 @@ export class BrowserHost implements BrowserActionContext {
 		await this.restoreUnderTimeout(tabId, recorded);
 	}
 
-	activateTab(tabId: number): Record<string, unknown> {
+	private browserHandoffIdentity(tabId: number) {
+		const record = this.registry.get(tabId);
+		if (!record?.sessionId) return null;
+		const token = surfaceToken(record);
+		if (
+			!token ||
+			record.owner !== "agent" ||
+			(record.homeSessionId !== record.sessionId &&
+				record.handedTo !== record.sessionId)
+		)
+			return null;
+		const contents = record.view.webContents;
+		// Only a committed top-level page is eligible. The URL during a pending
+		// navigation may still be the previous site, before a redirect commits.
+		if (
+			contents.isDestroyed() ||
+			contents.isCrashed?.() ||
+			contents.isLoadingMainFrame() ||
+			this.loadFailures.has(tabId)
+		)
+			return null;
+		const origin = browserHandoffOrigin(contents.getURL());
+		if (!origin) return null;
+		// A proof of allocation for chrome only. Unlike the nonce this digest
+		// cannot drive the tab, and it changes even when a fresh host reuses an id.
+		return {
+			origin,
+			key: createHash("sha256").update(token, "utf8").digest("hex"),
+		};
+	}
+
+	beginBrowserHandoff(
+		sender: object,
+		value: unknown,
+		isForeground: () => boolean,
+	): BrowserHandoffReservation | null {
+		if (!value || typeof value !== "object") return null;
+		const request = value as BrowserHandoffRequest;
+		const {
+			sequence,
+			slot,
+			sessionId,
+			expectedSelection,
+			automatic,
+			expiresAt,
+		} = request;
+		const target = parseBrowserHandoff(request.proof);
+		if (
+			!Number.isSafeInteger(sequence) ||
+			sequence <= (this.handoffSequences.get(sender) ?? 0) ||
+			(slot !== "route" && slot !== "canvas") ||
+			typeof sessionId !== "string" ||
+			!sessionId ||
+			typeof automatic !== "boolean" ||
+			(automatic && (slot !== "canvas" || !isForeground())) ||
+			request.expectedFence !== this.handoffLayoutFence ||
+			(expiresAt !== undefined &&
+				(!Number.isFinite(expiresAt) || expiresAt <= Date.now())) ||
+			expectedSelection !== this.registry.selectionRevision ||
+			!target
+		)
+			return null;
+		this.handoffSequences.set(sender, sequence);
+		const record = this.registry.get(target.tabId);
+		const current = this.browserHandoffIdentity(target.tabId);
+		if (
+			record?.sessionId !== sessionId ||
+			current?.key !== target.key ||
+			current.origin !== target.origin
+		)
+			return null;
+
+		this.invalidateBrowserHandoff();
+		this.adoptedHandoff = null;
+		const reservation = { sequence, slot, nonce: randomUUID() };
+		const previousTabId = this.registry.activeTab?.tabId ?? null;
+		// Revoke both input owners and detach the old native page BEFORE returning
+		// a reservation the renderer can publish. No window or page focus call here.
+		this.handoffLayoutFence += 1;
+		this.setChordFocus(false);
+		this.clearPageFocus();
+		this.registry.setContentRect(null);
+		this.handoff = {
+			sender,
+			request,
+			reservation,
+			record,
+			previousTabId,
+			isForeground,
+			phase: "pending",
+		};
+		this.onChanged();
+		return reservation;
+	}
+
+	private liveBrowserHandoff(sender: object, value: unknown) {
+		const pending = this.handoff;
+		if (
+			!pending ||
+			pending.sender !== sender ||
+			!value ||
+			typeof value !== "object"
+		)
+			return null;
+		const token = value as Partial<BrowserHandoffReservation>;
+		const { sequence, slot, nonce } = pending.reservation;
+		if (
+			token.sequence !== sequence ||
+			token.slot !== slot ||
+			token.nonce !== nonce
+		)
+			return null;
+		const { request, record } = pending;
+		const current = this.browserHandoffIdentity(record.tabId);
+		if (
+			this.registry.selectionRevision !== request.expectedSelection ||
+			this.registry.get(record.tabId) !== record ||
+			record.sessionId !== request.sessionId ||
+			current?.key !== request.proof.key ||
+			current.origin !== request.proof.origin ||
+			(request.automatic && !pending.isForeground()) ||
+			(request.expiresAt !== undefined && request.expiresAt <= Date.now())
+		) {
+			this.invalidateBrowserHandoff();
+			return null;
+		}
+		return pending;
+	}
+
+	presentBrowserHandoff(
+		sender: object,
+		reservation: unknown,
+		rect: ContentRect | null,
+	): boolean {
+		const pending = this.liveBrowserHandoff(sender, reservation);
+		if (
+			pending?.phase !== "pending" ||
+			!rect ||
+			rect.width < 1 ||
+			rect.height < 1
+		)
+			return false;
+		if (!this.registry.presentHandoff(pending.record, rect)) {
+			this.invalidateBrowserHandoff();
+			return false;
+		}
+		pending.phase = "attached";
+		return true;
+	}
+
+	confirmBrowserHandoff(sender: object, reservation: unknown): boolean {
+		const pending = this.liveBrowserHandoff(sender, reservation);
+		if (pending?.phase !== "attached" || !pending.record.presented)
+			return false;
+		// Retractable until the receiving surface takes over with the post-ack
+		// layout fence. A cancel can race the reply even after this handler ran.
+		pending.phase = "acknowledged";
+		this.handoffLayoutFence += 1;
+		this.onChanged();
+		return true;
+	}
+
+	cancelBrowserHandoff(
+		sender: object,
+		sequence: unknown,
+		slot: unknown,
+		expectedFence: unknown,
+	): void {
+		if (
+			typeof sequence !== "number" ||
+			!Number.isSafeInteger(sequence) ||
+			sequence <= 0 ||
+			(slot !== "canvas" && slot !== "route")
+		)
+			return;
+		const pending = this.handoff;
+		if (
+			pending?.sender === sender &&
+			pending.reservation.sequence === sequence &&
+			pending.reservation.slot === slot &&
+			pending.request.expectedFence === expectedFence
+		) {
+			this.invalidateBrowserHandoff();
+		} else if (expectedFence === this.handoffLayoutFence) {
+			// Cancellation can precede begin. An old renderer, however, must not
+			// retire tickets in the new document's sequence domain after reload.
+			this.handoffSequences.set(
+				sender,
+				Math.max(sequence, this.handoffSequences.get(sender) ?? 0),
+			);
+		}
+	}
+
+	invalidateBrowserHandoff(tabId?: number): void {
+		const pending = this.handoff;
+		if (!pending || (tabId !== undefined && tabId !== pending.record.tabId))
+			return;
+		this.handoff = null;
+		this.handoffLayoutFence += 1;
+		this.setChordFocus(false);
+		this.clearPageFocus();
+		this.registry.cancelHandoff(pending.record, pending.previousTabId);
+		this.onChanged();
+	}
+
+	resetBrowserPresentation(): void {
+		this.invalidateBrowserHandoff();
+		this.handoffSequences = new WeakMap();
+		this.adoptedHandoff = null;
+		this.handoffLayoutFence += 1;
+		this.setChordFocus(false);
+		this.clearPageFocus();
+		this.registry.setContentRect(null);
+	}
+
+	acceptsBrowserLayout(fence: unknown): boolean {
+		return (
+			(!this.handoff || this.handoff.phase === "acknowledged") &&
+			(fence === this.handoffLayoutFence ||
+				(fence === undefined && this.handoffLayoutFence === 0))
+		);
+	}
+
+	private selectTab(tabId: number): void {
+		if (this.registry.get(tabId)) this.invalidateBrowserHandoff();
 		this.registry.activate(tabId);
 		this.onChanged();
+	}
+
+	activateTab(tabId: number): Record<string, unknown> {
+		this.selectTab(tabId);
 		return this.chromeState();
 	}
 
@@ -2893,8 +3258,51 @@ export class BrowserHost implements BrowserActionContext {
 
 	/** Layout authority is the renderer's (design 11.2): it measures the content
 	 * area and reports it, and main applies it to the active tab only. */
-	setContentRect(rect: ContentRect | null): Record<string, unknown> {
+	setContentRect(
+		rect: ContentRect | null,
+		fence?: unknown,
+		takeover?: unknown,
+		sender?: object,
+	): Record<string, unknown> {
+		if (!this.acceptsBrowserLayout(fence)) return this.chromeState();
+		const pending = this.handoff;
+		// A plain rectangle from a displaced surface cannot be the final ack.
+		// Only the surface that consumed the matching native reservation may
+		// return to the normal geometry lane.
+		if (pending && (!sender || !this.liveBrowserHandoff(sender, takeover)))
+			return this.chromeState();
+		if (pending) {
+			if (!rect || !this.registry.confirmHandoff(pending.record)) {
+				this.invalidateBrowserHandoff();
+				return this.chromeState();
+			}
+			this.adoptedHandoff = {
+				reservation: pending.reservation,
+				sender: pending.sender,
+				record: pending.record,
+				selection: this.registry.selectionRevision,
+			};
+			this.handoff = null;
+		} else if (takeover !== undefined) {
+			const adopted = this.adoptedHandoff;
+			const ticket = takeover as Partial<BrowserHandoffReservation> | null;
+			if (
+				rect ||
+				!adopted ||
+				adopted.sender !== sender ||
+				adopted.record !== this.registry.activeTab ||
+				adopted.selection !== this.registry.selectionRevision ||
+				ticket?.nonce !== adopted.reservation.nonce ||
+				ticket.sequence !== adopted.reservation.sequence ||
+				ticket.slot !== adopted.reservation.slot
+			)
+				return this.chromeState();
+			this.adoptedHandoff = null;
+		}
+		const revision = this.registry.presentationRevision;
 		this.registry.setContentRect(rect);
+		if (pending || revision !== this.registry.presentationRevision)
+			this.onChanged();
 		// A hidden surface is no longer the accelerator's owner; a view can keep a
 		// stale focus fact while it is not presented.
 		if (rect === null) this.clearPageFocus();
@@ -2912,8 +3320,12 @@ export class BrowserHost implements BrowserActionContext {
 		visible: boolean,
 		ownPage = false,
 		ownStatePage = ownPage,
+		fence?: unknown,
 	): Record<string, unknown> {
+		if (!this.acceptsBrowserLayout(fence)) return this.chromeState();
+		const revision = this.registry.presentationRevision;
 		this.registry.setViewVisible(visible, ownPage, ownStatePage);
+		if (revision !== this.registry.presentationRevision) this.onChanged();
 		// Suppressed by an overlay: the page must not keep the native key owner.
 		// True for a state page too - there is no presented page either way.
 		if (!visible) this.clearPageFocus();

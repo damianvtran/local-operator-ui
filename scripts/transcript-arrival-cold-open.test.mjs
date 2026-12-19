@@ -19,6 +19,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import { Profiler, createElement as h } from "react";
+import {
+	ASK_SESSION_IDS,
+	askFixture,
+	sessionFrontendReplace,
+	sessionSnapshot,
+} from "./asks-app-fixture.mjs";
 
 const bootstrapDOM = new JSDOM("<!doctype html>", {
 	url: "http://localhost/",
@@ -139,7 +145,9 @@ const bundle = await build({
 			'export { useCanonicalSessionsStore } from "./src/renderer/src/shared/store/canonical-sessions-store";',
 			'export { useUiPreferencesStore } from "./src/renderer/src/shared/store/ui-preferences-store";',
 			'export { useCanvasStore } from "./src/renderer/src/shared/store/canvas-store";',
-			'export { MemoryRouter, Route, Routes } from "react-router-dom";',
+			'export { MemoryRouter, Route, Routes, useLocation, useNavigate, useRoutes } from "react-router-dom";',
+			'export { useBrowserProjection } from "@features/browser/hooks/use-browser-chrome";',
+			'export { setDiscoveredBackendUrl } from "@shared/config/api-config";',
 		].join("\n"),
 		resolveDir: process.cwd(),
 	},
@@ -207,6 +215,11 @@ const {
 	registerRightCanvasOpenHandler,
 	desktopKeys,
 	MemoryRouter,
+	useLocation,
+	useNavigate,
+	useRoutes,
+	useBrowserProjection,
+	setDiscoveredBackendUrl,
 	paintPendingSend,
 	useCanonicalSessionStream,
 } = await import(bundlePath.href).finally(() => unlink(bundlePath));
@@ -312,6 +325,576 @@ const arrivingTexts = (container) =>
 	[...container.querySelectorAll(ARRIVAL)].map((node) => node.textContent);
 
 /* --------------------------------- tests -------------------------------- */
+
+test("live Ask survives a scoped browser projection rerender but not a same-path visit", async (t) => {
+	const [sessionId] = ASK_SESSION_IDS;
+	const path = `/chat/${sessionId}`;
+	const proof = { origin: "https://fixture.test", key: "b".repeat(64) };
+	const ask = (ask_id) => ({
+		...askFixture(),
+		ask_id,
+		browser_handoff: { surface: "ui:2", ...proof },
+	});
+	const snapshot = sessionSnapshot(sessionId, ask("mount"), 2);
+	snapshot.payload.history.entries = [user("Check the demo sign-in page.")];
+	const { epoch } = snapshot;
+	const caps = {
+		desktop_available: true,
+		features: { session_catalogue: 2, session_stream: 1, frontend_replace: 1 },
+	};
+	const ok = (result) => ({ status: 200, body: { result } });
+	const projection = () => ({
+		activeTabId: 1,
+		handoffSelection: 1,
+		handoffLayoutFence: 1,
+		pendingConsent: [],
+		approvals: [],
+		tabs: [
+			{ sessionId, tabId: 1, title: "Review" },
+			{ sessionId, tabId: 2, title: "Review", browserHandoff: proof },
+		],
+	});
+	const begins = [];
+	let receive;
+	let changed;
+	let heldRead;
+	let navigate;
+	let visit;
+	let painted;
+	const routes = [{ path: "/chat/:agentId", element: h(ChatPage) }];
+	function Shell() {
+		// App subscribes through useConsentAttentionLifetime and always passes
+		// the background location. Plain <Routes> would miss the fresh wrapper.
+		painted = useBrowserProjection().state;
+		const location = useLocation();
+		visit = location.key;
+		navigate = useNavigate();
+		return useRoutes(routes, location);
+	}
+	const { container, client, render } = await mount(t, () =>
+		h(
+			MemoryRouter,
+			{
+				initialEntries: [path],
+				future: { v7_startTransition: true, v7_relativeSplatPath: true },
+			},
+			h(Shell),
+		),
+	);
+	const stores = [
+		useCanonicalSessionsStore,
+		useConversationInputStore,
+		useCanvasStore,
+		useUiPreferencesStore,
+	];
+	const initial = stores.map((store) => store.getState());
+	const url = window.location.href;
+	const api = window.api;
+	t.after(() => {
+		window.api = api;
+		window.history.replaceState(null, "", url);
+		setDiscoveredBackendUrl(null);
+		stores.forEach((store, i) => store.setState(initial[i], true));
+	});
+	window.history.replaceState(null, "", `#${path}`);
+	setDiscoveredBackendUrl("http://127.0.0.1:1");
+	useCanonicalSessionsStore.setState({
+		activeDraftKey: null,
+		activeSessionId: sessionId,
+		sessions: [{ session_id: sessionId, locality: "local" }],
+		fetchSessions: async () => {},
+	});
+	window.api = {
+		desktop: {
+			request: async ({ op }) => {
+				if (op === "capabilities") return ok(caps);
+				if (op === "config.get") return ok({ values: {} });
+				if (op === "sessions.get") return ok(snapshot);
+				if (op === "sessions.history") return ok(snapshot.payload.history);
+				if (op === "sessions.checkpoints")
+					return ok({ index: { state: "ready" }, checkpoints: [] });
+				return ok({});
+			},
+			stream: {
+				subscribe: (_args, fn) => {
+					receive = fn;
+					return { dispose() {} };
+				},
+			},
+		},
+		browser: {
+			state: async () => {
+				const pending = heldRead;
+				heldRead = undefined;
+				return pending ?? projection();
+			},
+			onStateChanged: (fn) => {
+				changed = fn;
+				return () => {};
+			},
+			onConsentChanged: () => () => {},
+			// Stop at the native boundary: JSDOM has no layout to acknowledge.
+			beginHandoff: async (request) => {
+				begins.push(request);
+				return null;
+			},
+			presentHandoff: async () => false,
+			confirmHandoff: async () => false,
+			cancelHandoff: async () => {},
+		},
+	};
+	client.setQueryData(desktopKeys.capabilities, caps);
+	client.setQueryData(["server-health"], { online: true, snapshot: null });
+	client.setQueryData(["credentials"], { keys: [] });
+	await render({});
+	const deliver = async (frame) => {
+		await act(async () => {
+			receive({ kind: "data", data: JSON.stringify(frame) });
+		});
+		await flush();
+	};
+	await deliver({
+		session_id: sessionId,
+		epoch,
+		seq: 2,
+		type: "open",
+		payload: { subscription_id: "a".repeat(32), gap: false },
+	});
+	await deliver(snapshot);
+	await deliver(sessionFrontendReplace(sessionId, ask("replace"), 3));
+	await deliver(sessionFrontendReplace(sessionId, null, 4));
+	assert.equal(begins.length, 0);
+	const composer = container.querySelector('textarea[role="combobox"]');
+	await act(async () => composer.focus());
+	assert.ok(document.hasFocus());
+	for (const seq of [5, 6]) {
+		const read = Promise.withResolvers();
+		heldRead = read.promise;
+		await deliver({
+			session_id: sessionId,
+			epoch,
+			seq,
+			type: "frontend.update",
+			payload: {
+				epoch,
+				sequence: seq,
+				changes: { asks: [ask(`live-${seq}`)], asks_open: 1 },
+			},
+		});
+		assert.equal(heldRead, undefined, "live Ask started a projection read");
+		assert.equal(begins.length, seq - 5, "no begin before the read resolves");
+		const key = visit;
+		if (seq === 5) {
+			const before = painted;
+			await act(async () => changed());
+			assert.notEqual(painted, before, "the subscribed shell rerendered");
+			assert.equal(visit, key);
+		} else {
+			await act(async () => navigate(path, { replace: true }));
+			assert.notEqual(visit, key, "same URL, genuinely new history entry");
+		}
+		await act(async () => read.resolve(projection()));
+		await flush();
+		assert.equal(begins.length, 1, `native attempts after delta ${seq}`);
+		assert.ok(document.activeElement === composer, "composer still focused");
+	}
+	assert.equal(begins[0].automatic, true);
+	assert.equal(begins[0].sessionId, sessionId);
+	assert.equal(begins[0].slot, "canvas");
+	assert.deepEqual(begins[0].proof, { surface: "ui:2", ...proof });
+});
+
+const tick = () =>
+	act(async () => {
+		await new Promise((resolve) => setImmediate(resolve));
+	});
+
+async function mountPendingCanvasHandoff(t, sessionId = ASK_SESSION_IDS[1]) {
+	const path = `/chat/${sessionId}`;
+	const proof = { origin: "https://fixture.test", key: "b".repeat(64) };
+	const ask = (ask_id) => ({
+		...askFixture(),
+		session_id: sessionId,
+		ask_id,
+		browser_handoff: { surface: "ui:2", ...proof },
+	});
+	const snapshot = sessionSnapshot(sessionId, ask("mount"), 2);
+	snapshot.payload.history.entries = [user("Check the demo sign-in page.")];
+	const { epoch } = snapshot;
+	const caps = {
+		desktop_available: true,
+		features: { session_catalogue: 2, session_stream: 1, frontend_replace: 1 },
+	};
+	const ok = (result) => ({ status: 200, body: { result } });
+	const projection = () => ({
+		activeTabId: 1,
+		handoffSelection: 1,
+		handoffLayoutFence: 1,
+		pendingConsent: [],
+		approvals: [],
+		tabs: [
+			{ sessionId, tabId: 1, title: "Review" },
+			{ sessionId, tabId: 2, title: "Review", browserHandoff: proof },
+		],
+	});
+	let projectionState = projection();
+	const begins = [];
+	const cancels = [];
+	const presents = [];
+	const confirms = [];
+	let receive;
+	const stateListeners = new Set();
+	let beginReply;
+	let navigate;
+	let visit;
+	let painted;
+	const routes = [{ path: "/chat/:agentId", element: h(ChatPage) }];
+	function Shell() {
+		painted = useBrowserProjection().state;
+		const location = useLocation();
+		visit = location.key;
+		navigate = useNavigate();
+		return useRoutes(routes, location);
+	}
+	const container = document.createElement("div");
+	document.body.appendChild(container);
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+	});
+	const root = createRoot(container);
+	const render = async () => {
+		await act(async () =>
+			root.render(
+				h(
+					QueryClientProvider,
+					{ client },
+					h(
+						MemoryRouter,
+						{
+							initialEntries: [path],
+							future: {
+								v7_startTransition: true,
+								v7_relativeSplatPath: true,
+							},
+						},
+						h(Shell),
+					),
+				),
+			),
+		);
+		await flush();
+	};
+	const stores = [
+		useCanonicalSessionsStore,
+		useConversationInputStore,
+		useCanvasStore,
+		useUiPreferencesStore,
+	];
+	const initial = stores.map((store) => store.getState());
+	const url = window.location.href;
+	const api = window.api;
+	t.after(async () => {
+		if (beginReply) {
+			const pending = beginReply;
+			beginReply = undefined;
+			await act(async () => pending.resolve(null));
+			await tick();
+		}
+		for (const tab of useCanvasStore.getState().conversations[sessionId]
+			?.tabs ?? []) {
+			if (tab.kind === "browser" && tab.browserHandoff) {
+				await act(async () =>
+					useCanvasStore
+						.getState()
+						.settleBrowserHandoff(
+							sessionId,
+							tab.id,
+							tab.browserHandoff,
+							false,
+							true,
+						),
+				);
+			}
+		}
+		await tick();
+		await act(async () => root.unmount());
+		container.remove();
+		client.clear();
+		stateListeners.clear();
+		window.api = api;
+		window.history.replaceState(null, "", url);
+		setDiscoveredBackendUrl(null);
+		stores.forEach((store, i) => store.setState(initial[i], true));
+	});
+	window.history.replaceState(null, "", `#${path}`);
+	setDiscoveredBackendUrl("http://127.0.0.1:1");
+	useCanonicalSessionsStore.setState({
+		activeDraftKey: null,
+		activeSessionId: sessionId,
+		sessions: [{ session_id: sessionId, locality: "local" }],
+		fetchSessions: async () => {},
+	});
+	useCanvasStore.setState({ conversations: {} });
+	window.api = {
+		desktop: {
+			request: async ({ op }) => {
+				if (op === "capabilities") return ok(caps);
+				if (op === "config.get") return ok({ values: {} });
+				if (op === "sessions.get") return ok(snapshot);
+				if (op === "sessions.history") return ok(snapshot.payload.history);
+				if (op === "sessions.checkpoints")
+					return ok({ index: { state: "ready" }, checkpoints: [] });
+				return ok({});
+			},
+			stream: {
+				subscribe: (_args, fn) => {
+					receive = fn;
+					return { dispose() {} };
+				},
+			},
+		},
+		browser: {
+			state: async () => projectionState,
+			onStateChanged: (fn) => {
+				stateListeners.add(fn);
+				return () => stateListeners.delete(fn);
+			},
+			onConsentChanged: () => () => {},
+			onConsentAttention: () => () => {},
+			onChord: () => () => {},
+			setChordFocus: async () => {},
+			setContentRect: async () => {},
+			setViewVisible: async () => {},
+			activateTab: async () => {},
+			closeTab: async () => {},
+			focusPage: async () => {},
+			beginHandoff: (request) => {
+				begins.push(request);
+				assert.equal(beginReply, undefined, "overlapping begin attempt");
+				const deferred = Promise.withResolvers();
+				beginReply = deferred;
+				return deferred.promise;
+			},
+			presentHandoff: async (...args) => {
+				presents.push(args);
+				return true;
+			},
+			confirmHandoff: async (...args) => {
+				confirms.push(args);
+				return true;
+			},
+			cancelHandoff: async (...args) => {
+				cancels.push(args);
+			},
+		},
+	};
+	client.setQueryData(desktopKeys.capabilities, caps);
+	client.setQueryData(["server-health"], { online: true, snapshot: null });
+	client.setQueryData(["credentials"], { keys: [] });
+	await render({});
+	const deliver = async (frame) => {
+		await act(async () => {
+			receive({ kind: "data", data: JSON.stringify(frame) });
+		});
+		await flush();
+	};
+	await deliver({
+		session_id: sessionId,
+		epoch,
+		seq: 2,
+		type: "open",
+		payload: { subscription_id: "a".repeat(32), gap: false },
+	});
+	await deliver(snapshot);
+	await deliver(sessionFrontendReplace(sessionId, ask("replace"), 3));
+	await deliver(sessionFrontendReplace(sessionId, null, 4));
+	assert.equal(begins.length, 0);
+	const composer = container.querySelector('textarea[role="combobox"]');
+	await act(async () => composer.focus());
+	assert.ok(document.hasFocus());
+	await deliver({
+		session_id: sessionId,
+		epoch,
+		seq: 5,
+		type: "frontend.update",
+		payload: {
+			epoch,
+			sequence: 5,
+			changes: { asks: [ask("post-begin-5")], asks_open: 1 },
+		},
+	});
+	const until = async (read, message) => {
+		for (let attempt = 0; attempt < 40; attempt++) {
+			await flush();
+			await tick();
+			const value = await read();
+			if (value) return value;
+		}
+		assert.fail(message);
+	};
+	await until(
+		() => begins.length > 0 && beginReply,
+		`live Ask did not reach the held beginHandoff (begins=${begins.length}, reply=${Boolean(beginReply)})`,
+	);
+	return {
+		sessionId,
+		path,
+		proof,
+		container,
+		begins,
+		cancels,
+		presents,
+		confirms,
+		request: begins[0],
+		get visit() {
+			return visit;
+		},
+		get painted() {
+			return painted;
+		},
+		get changed() {
+			return [...stateListeners];
+		},
+		async refreshProjection() {
+			projectionState = { ...projectionState };
+			await act(async () => {
+				for (const listener of [...stateListeners]) listener();
+			});
+		},
+		async openCanvas() {
+			await act(async () =>
+				useUiPreferencesStore.setState({ isRightCanvasOpen: true }),
+			);
+			await tick();
+		},
+		navigate: (...args) => navigate(...args),
+		async resolveBegin(value) {
+			const pending = beginReply;
+			assert.ok(pending, "no held begin reply to resolve");
+			beginReply = undefined;
+			await act(async () => pending.resolve(value));
+			await flush();
+			await tick();
+		},
+	};
+}
+
+test("POST-BEGIN Canvas handoff survives a projection rerender but not a same-path visit", async (t) => {
+	await t.test(
+		"projection-only rerender preserves the attempt through acknowledgement once",
+		async (t) => {
+			const rig = await mountPendingCanvasHandoff(t);
+			const { sessionId, request } = rig;
+			await rig.openCanvas();
+			const key = rig.visit;
+			const before = rig.painted;
+			assert.ok(rig.changed.length > 0, "projection subscription installed");
+			await rig.refreshProjection();
+			await flush();
+			await act(async () => {
+				await new Promise((resolve) => setImmediate(resolve));
+			});
+			assert.notEqual(rig.painted, before, "the enrolled shell rerendered");
+			assert.equal(rig.visit, key, "projection rerender kept the visit key");
+			assert.deepEqual(rig.cancels, [], "projection rerender must not cancel");
+			assert.equal(rig.begins.length, 1);
+
+			let revealed = 0;
+			let acknowledged = 0;
+			const stop = useCanvasStore.subscribe((state, previous) => {
+				const nextTab = state.conversations[sessionId]?.tabs.find(
+					(tab) => tab.id === "browser:2",
+				);
+				const priorTab = previous.conversations[sessionId]?.tabs.find(
+					(tab) => tab.id === "browser:2",
+				);
+				if (!priorTab?.browserHandoff && nextTab?.browserHandoff) revealed += 1;
+				if (priorTab?.browserHandoff && !nextTab?.browserHandoff)
+					acknowledged += 1;
+			});
+			try {
+				await rig.resolveBegin({
+					sequence: request.sequence,
+					slot: request.slot,
+					nonce: "test-main-reservation",
+				});
+				const canvas = useCanvasStore.getState().conversations[sessionId];
+				assert.equal(canvas?.activeTabId, "browser:2");
+				const staged = canvas.tabs.find((tab) => tab.id === "browser:2");
+				const guard = staged?.browserHandoff;
+				assert.ok(guard, "Canvas received the handoff guard");
+				assert.deepEqual(guard.proof, { surface: "ui:2", ...rig.proof });
+				assert.equal(guard.reservation.sequence, request.sequence);
+				assert.equal(guard.reservation.slot, request.slot);
+				assert.equal(guard.reservation.nonce, "test-main-reservation");
+				assert.equal(guard.isEligible(), true);
+				await act(async () => {
+					useCanvasStore
+						.getState()
+						.settleBrowserHandoff(sessionId, staged.id, guard, true);
+				});
+				await flush();
+				await tick();
+				const settled = useCanvasStore.getState().conversations[sessionId];
+				assert.equal(settled.activeTabId, staged.id);
+				assert.equal(
+					settled.tabs.find((tab) => tab.id === staged.id)?.browserHandoff,
+					undefined,
+				);
+				assert.equal(revealed, 1, "one Canvas revelation");
+				assert.equal(acknowledged, 1, "one Canvas acknowledgement");
+				assert.deepEqual(rig.cancels, []);
+				// JSDOM has no native layout: the store acknowledgement stops at that
+				// boundary and no native present/confirm is attempted.
+				assert.deepEqual(rig.presents, []);
+				assert.deepEqual(rig.confirms, []);
+			} finally {
+				stop();
+			}
+		},
+	);
+
+	await t.test(
+		"same-path visit cancels exactly and refuses a late reservation",
+		async (t) => {
+			const rig = await mountPendingCanvasHandoff(t, "fa1107000003");
+			const { sessionId, request } = rig;
+			await rig.openCanvas();
+			const key = rig.visit;
+			await act(async () => rig.navigate(rig.path, { replace: true }));
+			await flush();
+			await act(async () => {
+				await new Promise((resolve) => setImmediate(resolve));
+			});
+			assert.notEqual(rig.visit, key, "same-path navigation made a new visit");
+			assert.deepEqual(rig.cancels, [[request.sequence, "canvas", 1]]);
+			assert.equal(request.expectedFence, 1);
+			const beforeLateReply = useCanvasStore.getState().conversations;
+			await rig.resolveBegin({
+				sequence: request.sequence,
+				slot: request.slot,
+				nonce: "test-main-reservation",
+			});
+			await flush();
+			await tick();
+			assert.equal(
+				useCanvasStore.getState().conversations,
+				beforeLateReply,
+				"late valid reservation did not alter Canvas",
+			);
+			assert.equal(
+				useCanvasStore
+					.getState()
+					.conversations[sessionId]?.tabs?.some((tab) => tab.browserHandoff),
+				false,
+				"no staged Canvas handoff survived the new visit",
+			);
+			assert.deepEqual(rig.cancels, [[request.sequence, "canvas", 1]]);
+			assert.deepEqual(rig.presents, []);
+			assert.deepEqual(rig.confirms, []);
+		},
+	);
+});
 
 test("a cold side pane keeps one pending bubble and the parent's sole watch lease", async (t) => {
 	const sessionId = "abc123def789";

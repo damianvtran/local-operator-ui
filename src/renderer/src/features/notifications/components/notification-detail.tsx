@@ -4,6 +4,10 @@ import {
 	dismissQueuedAsk,
 	reviseQueuedAsk,
 } from "@features/chat/ask-answer";
+import {
+	type AskBrowserHandoffAction,
+	openAskBrowserHandoff,
+} from "@features/chat/ask-browser-handoff";
 import type {
 	AskDismissReason,
 	AskDraft,
@@ -14,6 +18,7 @@ import {
 	askQueueView,
 	askRevisionEvidence,
 	askStatusWord,
+	askWithLocalSettle,
 } from "@features/chat/ask-queue";
 /**
  * The detail pane (design.md § 2 "Detail", contract § 5.2 `GET …/{id}`).
@@ -70,13 +75,24 @@ import {
 	MoreHorizontal,
 	X,
 } from "lucide-react";
-import { type FC, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+	type FC,
+	useEffect,
+	useId,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import type {
 	DesktopNotificationDetail,
 	DesktopNotificationItem,
 } from "../../../../../shared/desktop-control-contract";
 import type { PendingAsk } from "../../../../../shared/desktop-session-contract";
-import { notificationKeys } from "../notifications-api";
+import {
+	notificationKeys,
+	readNotificationBrowserAsk,
+} from "../notifications-api";
 import { isLiveAsk } from "../notifications-model";
 import { rowTimeOf } from "../notifications-model";
 import {
@@ -149,6 +165,7 @@ export type NotificationDetailProps = {
 	onDismissSession?: (sessionId: string, title: string) => void;
 	onCopyLink: (item: DesktopNotificationItem) => void;
 	onOpenProject: (key: string) => void;
+	onOpenBrowserHandoff?: (sequence: number) => void;
 	onAsksSettled: (
 		askId: string,
 		status: "answered" | "declined" | "dismissed",
@@ -180,6 +197,7 @@ export const NotificationDetail: FC<NotificationDetailProps> = ({
 	onDismissSession,
 	onCopyLink,
 	onOpenProject,
+	onOpenBrowserHandoff,
 	onAsksSettled,
 }) => {
 	const item = detail?.item ?? rowItem;
@@ -653,6 +671,10 @@ export const NotificationDetail: FC<NotificationDetailProps> = ({
 				<DetailSection title={waitingTitle}>
 					<DetailAsks
 						sessionId={item.session.id}
+						itemId={item.id}
+						onOpenBrowserHandoff={
+							!gone && !deleted && !error ? onOpenBrowserHandoff : undefined
+						}
 						asks={(detail?.asks ?? []) as PendingAsk[]}
 						nowMs={nowMs}
 						onSettled={onAsksSettled}
@@ -859,13 +881,15 @@ const DetailSection: FC<{ title: string; children: React.ReactNode }> = ({
  */
 const DetailAsks: FC<{
 	sessionId: string;
+	itemId: string;
+	onOpenBrowserHandoff?: (sequence: number) => void;
 	asks: PendingAsk[];
 	nowMs: number;
 	onSettled: (
 		askId: string,
 		status: "answered" | "declined" | "dismissed",
 	) => void;
-}> = ({ sessionId, asks, nowMs, onSettled }) => {
+}> = ({ sessionId, itemId, asks, nowMs, onSettled, onOpenBrowserHandoff }) => {
 	const { client } = useOptionalQueryClient();
 	const { lock, outcomes, answering, run } = useAskOutcomes({
 		onAccepted: (act) => {
@@ -902,8 +926,49 @@ const DetailAsks: FC<{
 			),
 		[rows, outcomes, sessionId],
 	);
+	const source = useRef<symbol | null>(null);
+	const current = useRef({ view, outcomes });
+	useLayoutEffect(() => {
+		current.current = { view, outcomes };
+	}, [view, outcomes]);
+	useLayoutEffect(() => {
+		source.current = Symbol(`notification Ask visit ${itemId} (${sessionId})`);
+		return () => {
+			source.current = null;
+		};
+	}, [itemId, sessionId]);
+	const browserHandoff = useMemo<AskBrowserHandoffAction | undefined>(() => {
+		if (!onOpenBrowserHandoff) return;
+		return {
+			presentation: "route",
+			sessionIdOf: () => sessionId,
+			open: (ask) => {
+				const visit = source.current;
+				return openAskBrowserHandoff({
+					sessionId,
+					ask,
+					readAsk: () => {
+						const { view, outcomes } = current.current;
+						const row = view.rows.find(
+							(current) => current.ask.ask_id === ask.ask_id,
+						)?.ask;
+						return (
+							row && askWithLocalSettle(row, outcomes[ask.ask_id], sessionId)
+						);
+					},
+					route: {
+						isSourceCurrent: () => visit !== null && source.current === visit,
+						navigate: onOpenBrowserHandoff,
+						refreshAsk: () =>
+							readNotificationBrowserAsk(itemId, sessionId, ask.ask_id),
+					},
+				});
+			},
+		};
+	}, [itemId, onOpenBrowserHandoff, sessionId]);
 	return (
 		<AskPanel
+			browserHandoff={browserHandoff}
 			view={view}
 			nowMs={nowMs}
 			answering={answering}

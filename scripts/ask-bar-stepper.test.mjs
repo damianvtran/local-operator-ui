@@ -111,6 +111,10 @@ const bundle = await build({
 				nextUnansweredStepIndex,
 			} from "./src/renderer/src/features/chat/components/asks/ask-bar-model";
 			export { AskBar } from "./src/renderer/src/features/chat/components/asks/ask-bar";
+			export { isAskBrowserCanvas, openAskBrowserHandoff } from "./src/renderer/src/features/chat/ask-browser-handoff";
+			export { useCanvasStore } from "@shared/store/canvas-store";
+			export { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
+			export { setDiscoveredBackendUrl } from "@shared/config/api-config";
 			export { AskPanel } from "./src/renderer/src/features/chat/components/asks/ask-panel";
 			export { TranscriptionApi } from "@shared/api/local-operator/transcription-api";
 			export { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -120,6 +124,7 @@ const bundle = await build({
 			export { ASK_ANSWER_MAX_CHARS } from "./src/renderer/src/features/chat/ask-queue";
 			export { eligibility } from "ask-speech-fixture";
 			export { askQueueView } from "./src/renderer/src/features/chat/ask-queue";
+			export { resolveSessionAskFrame } from "./src/renderer/src/features/chat/session-asks";
 			export {
 				askBarMinimized,
 				createAskBarMinimizedMemory,
@@ -201,6 +206,8 @@ const {
 // Register real English catalogues used by AskBar and ask policy.
 for (const file of [
 	"src/i18n/catalogues/en/ui.chat.ask_bar.json",
+	"src/i18n/catalogues/en/ui.chat.canonical.json",
+	"src/i18n/catalogues/en/ui.canvas.json",
 	"src/i18n/catalogues/en/ui.chat.composer.json",
 	"src/i18n/catalogues/en/ui.chat.composer_media.json",
 	"src/i18n/catalogues/en/ui.chat.ask_panel.json",
@@ -218,6 +225,8 @@ const RE_SHADOW_OVERLAY = /\bshadow-overlay\b/;
 const RE_BORDER_UTILITY = /(?:^|\s)border(?:-[a-z0-9[\]-]+)?(?:\s|$)/;
 const RE_ASK_DRAWER_MOUNT = /<AskDrawer\b/;
 const RE_ASK_BAR_MOUNT = /<AskBar\b/;
+const RE_ASK_BAR_COMPACT_WRAPPER =
+	/"w-full shrink-0 pt-2 \[@media\(max-height:760px\)\]:pt-1"[\s\S]{0,120}<AskBar\b/;
 const RE_BACKEND_REJECTED = /Backend rejected token/;
 const RE_FIRST_QUESTION = /First question/;
 
@@ -829,6 +838,541 @@ test("buildAskSteps flattens multi-ask queue in FIFO order and ignores non-answe
 });
 
 /* ------------------------------------------- Multi-ask stepper & secrets ---- */
+
+// Use the real queue resolution, Ask Bar, projection subscription, reservation
+// path and Canvas store. Model the owner's index separately from the painted
+// canonical queue: a paused session can keep the latter indefinitely.
+function mountBrowserAsks(
+	t,
+	{ metadata = true, projected = true, cold = false } = {},
+) {
+	const owner = "aaaaaaaaaaa1";
+	const sessions = mod.useCanonicalSessionsStore;
+	const canvas = mod.useCanvasStore;
+	const savedSessions = sessions.getState();
+	const savedCanvas = canvas.getState().conversations;
+	const savedApi = window.api;
+	const savedVisibility = Object.getOwnPropertyDescriptor(
+		document,
+		"visibilityState",
+	);
+	const hasFocus = document.hasFocus;
+	let foreground = true;
+	Object.defineProperty(document, "visibilityState", {
+		configurable: true,
+		get: () => (foreground ? "visible" : "hidden"),
+	});
+	document.hasFocus = () => foreground;
+	mod.setDiscoveredBackendUrl("http://127.0.0.1:1");
+	sessions.setState({
+		sessions: [{ session_id: owner, locality: "local" }],
+		activeSessionId: owner,
+		activeDraftKey: null,
+		placementFacts: {},
+	});
+	canvas.setState({ conversations: {} });
+	const proof = (id) => ({
+		surface: `ui:${id}`,
+		origin: "https://fixture.test",
+		key: String(id).repeat(64),
+	});
+	const tab = (id) => ({
+		tabId: id,
+		title: "Review",
+		sessionId: owner,
+		browserHandoff: { origin: proof(id).origin, key: proof(id).key },
+	});
+	const makeRow = (id) =>
+		makeAsk(
+			`a-${id}`,
+			[{ ...other, question: "Which review should continue? ".repeat(16) }],
+			{
+				created_at: TS + id,
+				expires_at: undefined,
+				browser_handoff: id === 9 || !metadata ? undefined : proof(id),
+			},
+		);
+	let rows = [makeRow(7), makeRow(8), makeRow(9)];
+	let painted = rows;
+	let aggregate;
+	const ownerRows = () =>
+		aggregate ??
+		rows.map((row) => ({ ...row, session_id: row.session_id ?? owner }));
+	const reads = [];
+	let outcomes = {};
+	let chrome = {
+		tabs: projected ? [tab(8), tab(7)] : [tab(8)],
+		activeTabId: 8,
+		handoffSelection: 1,
+		handoffLayoutFence: 1,
+	};
+	const calls = [];
+	const answers = [];
+	const watchers = new Set();
+	window.api = {
+		desktop: {
+			request: async (request) => {
+				reads.push(request);
+				if (request.op !== "asks.list") throw new Error(request.op);
+				return {
+					status: 200,
+					body: { result: { asks: structuredClone(ownerRows()) } },
+				};
+			},
+		},
+		browser: {
+			state: async () => chrome,
+			onStateChanged: (fn) => {
+				watchers.add(fn);
+				return () => watchers.delete(fn);
+			},
+			onConsentChanged: () => () => {},
+			beginHandoff: async (request) => {
+				calls.push(request);
+				return {
+					sequence: request.sequence,
+					slot: request.slot,
+					nonce: "fixture",
+				};
+			},
+			presentHandoff: async () => true,
+			confirmHandoff: async () => true,
+			cancelHandoff: async () => {},
+		},
+	};
+	const ui = useUiPreferencesStore;
+	ui.setState({
+		rightSlotRoute: {
+			mounted: true,
+			session: true,
+			sessionOpenAsks: rows.length,
+		},
+	});
+	const action = {
+		sessionIdOf: () => owner,
+		open: (ask, automatic) =>
+			mod.openAskBrowserHandoff({
+				sessionId: owner,
+				ask,
+				automatic,
+				readAsk: () => painted.find((row) => row.ask_id === ask.ask_id),
+			}),
+	};
+	function Harness() {
+		const [drafts, setDrafts] = useState({});
+		const intent = ui((state) => state.askBarFocusIntent);
+		const expanded = ui(
+			(state) => state.askBarModeBySession[owner] !== "minimized",
+		);
+		const frame = mod.resolveSessionAskFrame(
+			owner,
+			cold ? null : { asks: rows },
+			{ rows: ownerRows(), capability: "live" },
+		);
+		painted = frame?.asks ?? [];
+		return createElement(AskBar, {
+			sessionId: owner,
+			openRows: makeOpenRows(painted),
+			expanded,
+			drafts,
+			outcomes,
+			browserHandoff: action,
+			focusIntent: intent,
+			onConsumeFocusIntent: ui.getState().clearAskBarFocusIntent,
+			onSetExpanded: (next) =>
+				ui.getState().setAskBarMode(owner, next ? "expanded" : "minimized"),
+			onDraftChange: (id, draft) =>
+				setDrafts((previous) => ({ ...previous, [id]: draft })),
+			onAnswer: async (id, values) => {
+				answers.push([id, values]);
+				return { status: "failed" };
+			},
+		});
+	}
+	let view = mount(createElement(Harness));
+	const get = (selector) => view.host.querySelector(selector);
+	const press = (name) => clickEl(get(`[data-lo-ask-bar-${name}]`));
+	const focus = (askId, extra) =>
+		act(() =>
+			ui
+				.getState()
+				.requestAskBarFocus({ sessionId: owner, askId, focus: true, ...extra }),
+		);
+	const update = (change, outcome) => {
+		rows = [{ ...rows[0], ...change }, ...rows.slice(1)];
+		outcomes = outcome ? { "a-7": outcome } : {};
+		view.rerender(createElement(Harness));
+	};
+	const flush = () => act(async () => {});
+	const acknowledge = async (id) => {
+		await flush();
+		const state = canvas.getState().conversations[owner];
+		assert.equal(state?.activeTabId, `browser:${id}`);
+		const staged = state.tabs.find((entry) => entry.id === state.activeTabId);
+		const guard = staged.browserHandoff;
+		assert.equal(guard.isEligible(), true);
+		assert.deepEqual(guard.proof, proof(id));
+		const ask = rows.find((row) => row.ask_id === `a-${id}`);
+		assert.equal(mod.isAskBrowserCanvas(owner, ask, staged, null), true);
+		await act(async () => {
+			chrome = { ...chrome, activeTabId: id };
+			canvas.getState().settleBrowserHandoff(owner, staged.id, guard, true);
+		});
+		const settled = canvas
+			.getState()
+			.conversations[owner].tabs.find((entry) => entry.id === staged.id);
+		assert.equal(settled.browserHandoff, undefined);
+		assert.equal(mod.isAskBrowserCanvas(owner, ask, settled, chrome), true);
+		assert.equal(
+			mod.isAskBrowserCanvas(owner, ask, settled, {
+				...chrome,
+				tabs: [tab(9)],
+			}),
+			false,
+		);
+		assert.equal(mod.isAskBrowserCanvas("other", ask, settled, chrome), false);
+	};
+	t.after(() => {
+		view.unmount();
+		window.api = savedApi;
+		document.hasFocus = hasFocus;
+		if (savedVisibility)
+			Object.defineProperty(document, "visibilityState", savedVisibility);
+		else Reflect.deleteProperty(document, "visibilityState");
+		mod.setDiscoveredBackendUrl(null);
+		sessions.setState(savedSessions);
+		canvas.setState({ conversations: savedCanvas });
+	});
+	return {
+		get,
+		press,
+		focus,
+		calls,
+		answers,
+		flush,
+		update,
+		acknowledge,
+		owner,
+		proof,
+		reads,
+		ownerRows,
+		publish: (next) => {
+			aggregate = next;
+			view.rerender(createElement(Harness));
+		},
+		remount: () => {
+			view.unmount();
+			view = mount(createElement(Harness));
+		},
+		foreground: (value) => {
+			foreground = value;
+			document.dispatchEvent(new Event("visibilitychange"));
+		},
+		project: () =>
+			act(async () => {
+				chrome = { ...chrome, tabs: [tab(8), tab(7)] };
+				for (const fn of watchers) fn();
+			}),
+	};
+}
+
+const BORDER_UTILITY_RE = /(^|\s)border(-|\s|$)/;
+const HOVER_BG_RE = /hover:bg-/;
+const OPACITY_UTILITY_RE = /opacity-/;
+const TEXT_ACCENT_RE = /text-accent/;
+
+test("pending Ask: deliberate expansion, addressed focus and stack navigation each select the exact same-title tab once", async (t) => {
+	const rig = mountBrowserAsks(t);
+	const { press, get, focus, calls, acknowledge } = rig;
+	await rig.flush();
+	rig.remount();
+	rig.update({ user_messages_since: 2 });
+	await rig.flush();
+	assert.equal(calls.length, 0, "default expansion and refresh are passive");
+	assert.deepEqual(rig.reads, [], "passive paint did not start a validation");
+	press("minimize");
+	press("expand");
+	await acknowledge(7);
+	const cue = get("[data-lo-ask-browser-handoff]");
+	assert.equal(cue.tagName, "BUTTON");
+	assert.equal(cue.tabIndex, 0);
+	assert.equal(cue.dataset.density, "card");
+	assert.doesNotMatch(cue.className, BORDER_UTILITY_RE);
+	assert.doesNotMatch(cue.className, HOVER_BG_RE);
+	assert.doesNotMatch(cue.className, OPACITY_UTILITY_RE);
+	assert.doesNotMatch(cue.className, TEXT_ACCENT_RE);
+	assert.deepEqual(
+		Array.from(
+			cue.querySelectorAll('bdi[dir="ltr"]'),
+			(run) => run.textContent,
+		),
+		["fixture.test", "#7"],
+	);
+	assert.equal(cue.textContent, "Open in browser Review fixture.test · #7");
+	assert.ok(!cue.outerHTML.includes(rig.proof(7).key));
+	press("next");
+	await acknowledge(8);
+	keyDown(get("[data-lo-ask-bar]"), "ArrowLeft");
+	await acknowledge(7);
+	focus("a-8");
+	await acknowledge(8);
+	assert.equal(document.activeElement, get("[data-ask-option]"));
+	focus("a-8");
+	await acknowledge(8);
+	press("prev");
+	await acknowledge(7);
+	assert.equal(document.activeElement, get("[data-ask-option]"));
+	act(() =>
+		runWorkspacePanelAction("ask", {
+			sessionId: rig.owner,
+			askScope: "session",
+			via: "chord",
+		}),
+	);
+	await rig.flush();
+	assert.equal(
+		useUiPreferencesStore.getState().askBarModeBySession[rig.owner],
+		"minimized",
+	);
+	assert.equal(calls.length, 6, "chord minimize is passive");
+	act(() =>
+		runWorkspacePanelAction("ask", {
+			sessionId: rig.owner,
+			askScope: "session",
+			via: "chord",
+		}),
+	);
+	await acknowledge(7);
+	assert.equal(
+		useUiPreferencesStore.getState().askBarModeBySession[rig.owner],
+		"expanded",
+	);
+	assert.equal(document.activeElement, get("[data-ask-option]"));
+	document.activeElement.blur();
+	assert.equal(document.activeElement, document.body);
+	act(() =>
+		runWorkspacePanelAction("ask", {
+			sessionId: rig.owner,
+			askScope: "session",
+			via: "chord",
+		}),
+	);
+	await acknowledge(7);
+	assert.equal(document.activeElement, get("[data-ask-option]"));
+	assert.deepEqual(
+		calls.map((request) => request.proof.surface),
+		["ui:7", "ui:8", "ui:7", "ui:8", "ui:8", "ui:7", "ui:7", "ui:7"],
+	);
+	assert.ok(
+		calls.every((request) => request.automatic && request.slot === "canvas"),
+	);
+	act(() => useUiPreferencesStore.getState().setRightCanvasOpen(false));
+	focus("missing");
+	focus("a-7", { focus: false, secret: true });
+	rig.update({ user_messages_since: 3 });
+	await rig.flush();
+	assert.equal(calls.length, 8);
+	assert.equal(useUiPreferencesStore.getState().isRightCanvasOpen, false);
+	clickEl(get("[data-lo-ask-browser-handoff]"));
+	await acknowledge(7);
+	assert.equal(calls.length, 9);
+	assert.equal(calls.at(-1).automatic, false, "manual cue remains independent");
+	assert.deepEqual(
+		rig.reads,
+		calls.map(() => ({ op: "asks.list" })),
+	);
+});
+
+for (const source of ["Other", "free text", "checked radio", "bar"]) {
+	test(`Enter from ${source} selects only the next pending Ask's exact tab`, async (t) => {
+		const rig = mountBrowserAsks(t);
+		if (source === "free text") rig.update({ questions: [note] });
+		await rig.flush();
+		let target = rig.get("[data-lo-ask-bar]");
+		if (source === "Other" || source === "free text") {
+			if (source === "Other") clickEl(rig.get("[data-ask-option-other]"));
+			target = rig.get("textarea[data-ask-other]");
+			setInputValue(target, "Please review");
+		} else if (source === "checked radio") {
+			clickEl(rig.get("[data-ask-option]"));
+			target = rig.get('[data-ask-option][aria-checked="true"]');
+		}
+		assert.equal(keyDown(target, "Enter").defaultPrevented, true);
+		await rig.acknowledge(8);
+		assert.equal(rig.calls.length, 1);
+		assert.equal(rig.calls[0].automatic, true);
+		assert.deepEqual(rig.answers, []);
+	});
+}
+
+test("a cold aggregate-only pending Ask can still be deliberately expanded", async (t) => {
+	const rig = mountBrowserAsks(t, { cold: true });
+	await rig.flush();
+	assert.deepEqual(rig.reads, []);
+	rig.press("minimize");
+	rig.press("expand");
+	await rig.acknowledge(7);
+	assert.deepEqual(rig.reads, [{ op: "asks.list" }]);
+});
+
+test("a retained canonical Ask cannot overrule withdrawal, replacement or a foreign aggregate row", async (t) => {
+	const rig = mountBrowserAsks(t);
+	const [row] = rig.ownerRows();
+	for (const next of [
+		[],
+		[{ ...row, session_id: "other" }],
+		[{ ...row, session_id: undefined }],
+		[{ ...row, ask_id: "replacement" }],
+		[{ ...row, created_at: row.created_at + 1 }],
+		[{ ...row, browser_handoff: rig.proof(8) }],
+		[{ ...row, status: "answered" }],
+		[{ ...row, expires_at: 1 }],
+		[row, { ...row, status: "dismissed" }],
+	]) {
+		rig.publish(next);
+		const before = rig.reads.length;
+		rig.press("minimize");
+		rig.press("expand");
+		await rig.flush();
+		assert.deepEqual(rig.reads.slice(before), [{ op: "asks.list" }]);
+		assert.ok(
+			rig.get("[data-lo-ask-browser-handoff]"),
+			"old row still painted",
+		);
+		assert.equal(rig.calls.length, 0);
+		assert.equal(useUiPreferencesStore.getState().isRightCanvasOpen, false);
+	}
+	rig.publish([row]);
+	await rig.flush();
+	assert.equal(rig.calls.length, 0, "recovery does not replay a refused press");
+	rig.focus(row.ask_id);
+	await rig.acknowledge(7);
+});
+
+test("withdrawal while the exact browser tab is late invalidates an otherwise unchanged selection", async (t) => {
+	const rig = mountBrowserAsks(t, { projected: false });
+	rig.focus("a-7");
+	await rig.flush();
+	assert.deepEqual(rig.reads, [{ op: "asks.list" }]);
+	rig.publish([]);
+	await rig.project();
+	await rig.flush();
+	assert.deepEqual(rig.reads, [{ op: "asks.list" }, { op: "asks.list" }]);
+	assert.ok(rig.get("[data-lo-ask-browser-handoff]"));
+	assert.deepEqual(rig.calls, []);
+	assert.equal(useUiPreferencesStore.getState().isRightCanvasOpen, false);
+});
+
+test("late Ask metadata then projection leave an edited Other focused; retry expansion does not reopen", async (t) => {
+	const rig = mountBrowserAsks(t, { metadata: false, projected: false });
+	rig.focus("a-7");
+	clickEl(rig.get("[data-ask-option-other]"));
+	const field = rig.get("textarea[data-ask-other]");
+	setInputValue(field, "Review separately");
+	rig.update({ browser_handoff: rig.proof(7) });
+	await rig.flush();
+	assert.equal(rig.calls.length, 0);
+	await rig.project();
+	await rig.acknowledge(7);
+	assert.equal(document.activeElement, field);
+	assert.equal(field.value, "Review separately");
+	rig.focus("a-9");
+	await act(async () => rig.get("[data-lo-ask-bar-primary]").click());
+	assert.deepEqual(rig.answers, [["a-7", { note: ["Review separately"] }]]);
+	assert.equal(
+		rig.calls.length,
+		1,
+		"failed submission jumped back without a new gesture",
+	);
+	assert.equal(rig.get("textarea[data-ask-other]").value, "Review separately");
+});
+
+test("unavailable, hidden, superseded, dismissed or locally settled Ask gestures never spend a late hint", async (t) => {
+	const rig = mountBrowserAsks(t, { metadata: false });
+	const enriched = { browser_handoff: rig.proof(7) };
+	for (const cancel of [
+		() => rig.focus("a-9"),
+		() => rig.focus("missing"),
+		() => rig.press("minimize"),
+		() => rig.remount(),
+		() => window.dispatchEvent(new Event("blur")),
+		() => {
+			rig.foreground(false);
+			rig.foreground(true);
+		},
+		() => rig.update({}, { settled: { status: "dismissed", at: TS + 100 } }),
+		() => rig.update({ created_at: TS + 100 }),
+		() => rig.update({ session_id: "other" }),
+		() =>
+			rig.update({ browser_handoff: { ...rig.proof(7), surface: "paired:7" } }),
+		() =>
+			act(() => {
+				useUiPreferencesStore.getState().setRightCanvasOpen(true);
+				useUiPreferencesStore.getState().setRightCanvasOpen(false);
+			}),
+	]) {
+		act(() =>
+			useUiPreferencesStore.getState().setAskBarMode(rig.owner, "expanded"),
+		);
+		rig.update({
+			created_at: TS + 7,
+			session_id: undefined,
+			browser_handoff: undefined,
+		});
+		rig.focus("a-7");
+		cancel();
+		rig.update({ ...enriched, created_at: TS + 7, session_id: undefined });
+		await rig.flush();
+		assert.equal(rig.calls.length, 0);
+	}
+	rig.foreground(false);
+	rig.focus("a-7");
+	rig.foreground(true);
+	await rig.flush();
+	assert.equal(rig.calls.length, 0);
+});
+
+test("a timed digit pick carries focus only; the next arrow selects the tab without disturbing Other", async (t) => {
+	const rig = mountBrowserAsks(t, { projected: false });
+	await rig.flush();
+	const press = (key) => keyDown(document.activeElement, key);
+	rig.get("[data-ask-option]").focus();
+	press("1");
+	await act(async () => sleep(ASK_BAR_AUTO_ADVANCE_MS + 60));
+	assert.equal(counterText(rig.get("[data-lo-ask-bar]")), "2 / 3");
+	assert.equal(document.activeElement, rig.get("[data-ask-option]"));
+	assert.deepEqual(rig.reads, [], "focus carry is not a browser gesture");
+	assert.deepEqual(rig.calls, []);
+
+	press("ArrowLeft");
+	assert.equal(counterText(rig.get("[data-lo-ask-bar]")), "1 / 3");
+	assert.equal(document.activeElement, rig.get("[data-ask-option]"));
+	assert.equal(press("2").defaultPrevented, true);
+	const field = rig.get("textarea[data-ask-other]");
+	assert.equal(document.activeElement, field);
+	setInputValue(field, "Review separately");
+	await rig.flush();
+	await rig.project();
+	await rig.acknowledge(7);
+	assert.equal(rig.calls.length, 1);
+	assert.equal(document.activeElement, field);
+	assert.equal(field.value, "Review separately");
+	assert.deepEqual(rig.answers, []);
+});
+
+test("an answer-driven auto-advance and a cancelled projection wait cannot select their own tab", async (t) => {
+	const rig = mountBrowserAsks(t, { projected: false });
+	rig.focus("a-7");
+	await rig.flush();
+	clickEl(rig.get("[data-ask-option]"));
+	await act(async () => sleep(ASK_BAR_AUTO_ADVANCE_MS + 60));
+	assert.equal(
+		rig.get("[data-lo-ask-bar-counter]").textContent.startsWith("2 / 3"),
+		true,
+	);
+	await rig.project();
+	assert.equal(rig.calls.length, 0);
+});
 
 test("AskBar navigates across 2+ asks preserving drafts and keeping secrets strictly ephemeral", () => {
 	const openRows = makeOpenRows([
@@ -2470,5 +3014,205 @@ test("chat-content.tsx mounts AskBar and no longer mounts session AskDrawer", ()
 		RE_ASK_BAR_MOUNT.test(content),
 		true,
 		"AskBar mounted in chat-content.tsx",
+	);
+});
+
+test("AskBrowserHandoffButton renders sanitized PNG favicon with TabMark fallback, deduplicates non-distinct titles, and keeps same-title tab indices distinct", async (t) => {
+	const rig = mountBrowserAsks(t);
+	await rig.flush();
+	const validPng =
+		"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==";
+
+	const pushTabs = async (tabs) => {
+		// Override the browser projection read and trigger onStateChanged subscribers.
+		const currentState = await window.api.browser.state();
+		window.api.browser.state = async () => ({ ...currentState, tabs });
+		await rig.project();
+	};
+
+	// Two tabs with identical titles show distinct #7 vs #8 indices.
+	const cue7 = rig.get("[data-lo-ask-browser-handoff]");
+	assert.equal(cue7.textContent, "Open in browser Review fixture.test · #7");
+	assert.ok(
+		cue7.querySelector('[data-tour-tag="browser-tab-mark"]'),
+		"absent favicon renders TabMark fallback",
+	);
+	assert.equal(cue7.querySelector("[data-lo-ask-browser-favicon]"), null);
+
+	rig.press("next");
+	await rig.acknowledge(8);
+	const cue8 = rig.get("[data-lo-ask-browser-handoff]");
+	assert.equal(cue8.textContent, "Open in browser Review fixture.test · #8");
+	rig.press("prev");
+	await rig.acknowledge(7);
+
+	const baseTab = {
+		tabId: 7,
+		title: "Review",
+		url: "https://fixture.test/private/path?secret=1",
+		sessionId: rig.owner,
+		owner: "agent",
+		active: false,
+		restored: false,
+		handedOver: false,
+		failed: false,
+		loading: false,
+		audible: false,
+		muted: false,
+		browserHandoff: { origin: rig.proof(7).origin, key: rig.proof(7).key },
+	};
+
+	// Valid PNG data URL renders favicon img; error falls back to TabMark.
+	await pushTabs([{ ...baseTab, favicon: validPng }]);
+	const img = rig.get(
+		"[data-lo-ask-browser-handoff] [data-lo-ask-browser-favicon]",
+	);
+	assert.equal(img?.tagName, "IMG");
+	assert.equal(img.getAttribute("src"), validPng);
+	assert.equal(img.getAttribute("alt"), "");
+	assert.ok(
+		!rig.get("[data-lo-ask-browser-handoff]").outerHTML.includes(baseTab.url),
+	);
+	await act(async () => {
+		img.dispatchEvent(new window.Event("error"));
+	});
+	assert.equal(
+		rig.get("[data-lo-ask-browser-handoff] [data-lo-ask-browser-favicon]"),
+		null,
+		"broken favicon falls back to TabMark",
+	);
+	assert.ok(
+		rig.get('[data-lo-ask-browser-handoff] [data-tour-tag="browser-tab-mark"]'),
+	);
+
+	// Non-PNG-data-URL favicons (remote URL or SVG data URL) are rejected defensively.
+	for (const badFavicon of [
+		"https://fixture.test/favicon.png",
+		"data:image/svg+xml;base64,PHN2Zy8+",
+	]) {
+		await pushTabs([{ ...baseTab, favicon: badFavicon }]);
+		assert.equal(
+			rig.get("[data-lo-ask-browser-handoff] [data-lo-ask-browser-favicon]"),
+			null,
+			`must reject non-PNG-data-URL favicon ${badFavicon}`,
+		);
+		assert.ok(
+			rig.get(
+				'[data-lo-ask-browser-handoff] [data-tour-tag="browser-tab-mark"]',
+			),
+		);
+	}
+
+	// Empty, generic "New tab", host-equal, url-equal, and Chromium scheme-stripped
+	// URL titles fall back to host without duplicating host or leaking path/query.
+	for (const title of [
+		"",
+		"   ",
+		"New tab",
+		"fixture.test",
+		baseTab.url,
+		"fixture.test/oauth/callback?code=secret123",
+		"fixture.test/",
+		"https://fixture.test/sign-in?token=abc",
+		"fixture.test?code=secret123",
+		"fixture.test#frag",
+	]) {
+		await pushTabs([{ ...baseTab, title, favicon: validPng }]);
+		const cue = rig.get("[data-lo-ask-browser-handoff]");
+		assert.equal(cue.textContent, "Open in browser fixture.test #7");
+		assert.deepEqual(
+			Array.from(
+				cue.querySelectorAll('bdi[dir="ltr"]'),
+				(run) => run.textContent,
+			),
+			["fixture.test", "#7"],
+		);
+		for (const leaked of [
+			baseTab.url,
+			"/oauth/callback",
+			"secret123",
+			"fixture.test/",
+			"/sign-in",
+			"token=abc",
+			"?code=",
+			"#frag",
+		]) {
+			assert.ok(
+				!cue.outerHTML.includes(leaked),
+				`cue outerHTML must not leak ${leaked} for title ${JSON.stringify(title)}`,
+			);
+		}
+	}
+
+	// Trailing-slash mismatch against a scheme-stripped tab.url is also rejected.
+	await pushTabs([
+		{
+			...baseTab,
+			url: "https://fixture.test/oauth/callback?code=secret123/",
+			title: "fixture.test/oauth/callback?code=secret123",
+			favicon: validPng,
+		},
+	]);
+	const slashCue = rig.get("[data-lo-ask-browser-handoff]");
+	assert.equal(slashCue.textContent, "Open in browser fixture.test #7");
+	assert.ok(!slashCue.outerHTML.includes("/oauth/callback"));
+	assert.ok(!slashCue.outerHTML.includes("secret123"));
+	assert.ok(
+		slashCue.classList.contains("relative"),
+		"handoff button anchors .sr-only children via position: relative",
+	);
+	assert.ok(
+		slashCue.innerHTML.includes("@[22rem]/handoff:not-sr-only"),
+		"card density reveals 'Open in browser' only at >= 22rem",
+	);
+});
+
+test("AskBar and card-density AskBrowserHandoffButton apply compact-height (<= 760px) spacing budget", async (t) => {
+	const rig = mountBrowserAsks(t);
+	await rig.flush();
+	const bar = rig.get("[data-lo-ask-bar]");
+	const cue = rig.get("[data-lo-ask-browser-handoff]");
+	const body = rig.get("[data-lo-ask-bar-body]");
+	const header = rig.get("[data-lo-ask-bar-counter]")?.parentElement
+		?.parentElement;
+	const footer = rig.get("[data-lo-ask-bar-status]")?.parentElement
+		?.parentElement;
+
+	assert.ok(bar.contains(header), "header belongs to AskBar");
+	assert.ok(bar.contains(footer), "footer belongs to AskBar");
+	assert.equal(
+		cue.classList.contains("my-1"),
+		false,
+		"card-density handoff button drops redundant outer my-1",
+	);
+	assert.equal(
+		cue.classList.contains("[@media(max-height:760px)]:py-1"),
+		true,
+		"card-density handoff button tightens vertical padding at <= 760px",
+	);
+	assert.equal(
+		header?.classList.contains("[@media(max-height:760px)]:h-8"),
+		true,
+		"AskBar header row compacts from h-9 to h-8 at <= 760px",
+	);
+	assert.equal(
+		body.classList.contains("[@media(max-height:760px)]:pb-1"),
+		true,
+		"AskBar scroll body compacts bottom padding at <= 760px",
+	);
+	assert.equal(
+		footer?.classList.contains("[@media(max-height:760px)]:py-1"),
+		true,
+		"AskBar footer row compacts vertical padding at <= 760px",
+	);
+
+	const chatContent = readFileSync(
+		"src/renderer/src/features/chat/components/chat-content.tsx",
+		"utf8",
+	);
+	assert.equal(
+		RE_ASK_BAR_COMPACT_WRAPPER.test(chatContent),
+		true,
+		"chat-content.tsx AskBar outer wrapper compacts top padding at <= 760px",
 	);
 });

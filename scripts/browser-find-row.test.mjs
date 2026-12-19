@@ -231,8 +231,23 @@ test("find row uses main counts, accessible status, next/previous/Escape and no 
 				),
 			);
 		assert.deepEqual(calls, [
-			[1, "search", "hello", true, true],
-			[1, "search", "hello", false, true],
+			[1, "search", "hello", true, true, undefined],
+			[1, "search", "hello", false, true, undefined],
+		]);
+		// An older host can omit presentation. Once projected, every search,
+		// close and focus return must name the exact document that was shown.
+		const presentation = { tabId: 1, generation: 5, origin: "https://a.test" };
+		chrome.state.presentation = presentation;
+		await act(async () =>
+			root.render(React.createElement(mod.exports.BrowserFindRow, { chrome })),
+		);
+		await act(async () => {
+			document.querySelector('[aria-label="Next match"]').click();
+			document.querySelector('[aria-label="Previous match"]').click();
+		});
+		assert.deepEqual(calls.slice(-2), [
+			[1, "search", "hello", true, true, presentation],
+			[1, "search", "hello", false, true, presentation],
 		]);
 		await act(async () =>
 			field.dispatchEvent(
@@ -258,7 +273,7 @@ test("find row uses main counts, accessible status, next/previous/Escape and no 
 				}),
 			),
 		);
-		assert.deepEqual(calls.at(-1), [1, "close"]);
+		assert.deepEqual(calls.at(-1), [1, "close", "", true, false, presentation]);
 		assert.equal(document.activeElement.id, "before");
 		for (const label of ["Previous match", "Next match", "Close find"]) {
 			const button = document.querySelector(`[aria-label="${label}"]`);
@@ -300,8 +315,8 @@ test("find row uses main counts, accessible status, next/previous/Escape and no 
 		assert.deepEqual(
 			calls.slice(-2),
 			[
-				[1, "search", "rapid-a"],
-				[1, "search", "rapid-ab"],
+				[1, "search", "rapid-a", true, false, presentation],
+				[1, "search", "rapid-ab", true, false, presentation],
 			],
 			"the real editor event door must send both queries to main",
 		);
@@ -337,11 +352,11 @@ test("find row uses main counts, accessible status, next/previous/Escape and no 
 			document.querySelector("output").textContent,
 			"No result reported. Press Enter to search again.",
 		);
-		let pageFocus = 0;
+		const pageFocus = [];
 		window.api = {
 			browser: {
-				focusPage: async () => {
-					pageFocus++;
+				focusPage: async (receipt) => {
+					pageFocus.push(receipt);
 				},
 			},
 		};
@@ -362,14 +377,33 @@ test("find row uses main counts, accessible status, next/previous/Escape and no 
 				}),
 			),
 		);
-		assert.equal(
+		assert.deepEqual(
 			pageFocus,
-			1,
+			[presentation],
 			"native-page find returns through guarded page-focus IPC, not stale chrome activeElement",
 		);
-		chrome.state.pageControls.find = null;
+		const close = Promise.withResolvers();
+		chrome.pageControl = (...args) => {
+			calls.push(args);
+			return close.promise;
+		};
+		await act(async () =>
+			document.querySelector('[aria-label="Close find"]').click(),
+		);
+		assert.deepEqual(calls.at(-1), [1, "close", "", true, false, presentation]);
+		chrome.state = {
+			...chrome.state,
+			presentation: { ...presentation, generation: 6 },
+			pageControls: { find: null },
+		};
 		await act(async () =>
 			root.render(React.createElement(mod.exports.BrowserFindRow, { chrome })),
+		);
+		await act(async () => close.resolve());
+		assert.deepEqual(
+			pageFocus,
+			[presentation],
+			"a late close cannot refocus a new visit",
 		);
 		assert.equal(
 			document.querySelector('[data-tour-tag="browser-find-row"]'),

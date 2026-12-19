@@ -90,9 +90,13 @@ test("the Browser route rejoins its rect transport after React 18 StrictMode rep
 	const bundle = await build({
 		stdin: {
 			contents: [
+				'export { MemoryRouter } from "react-router-dom";',
 				'export { BrowserPage } from "./src/renderer/src/features/browser/components/browser-page";',
+				'export { BrowserSurface } from "./src/renderer/src/features/browser/components/browser-surface";',
+				'export { observeBrowserHandoffRoute, openAskBrowserHandoff, readBrowserRouteHandoff } from "./src/renderer/src/features/chat/ask-browser-handoff";',
+				'export { nextSettingsBackground } from "./src/renderer/src/shared/hooks/use-settings-route";',
 				'export { useBrowserChrome } from "./src/renderer/src/features/browser/hooks/use-browser-chrome";',
-				'export { overlapsBrowserView } from "./src/renderer/src/shared/browser-view-policy";',
+				'export { overlapsBrowserView, suppressBrowserView } from "./src/renderer/src/shared/browser-view-policy";',
 			].join("\n"),
 			resolveDir: process.cwd(),
 		},
@@ -116,13 +120,18 @@ test("the Browser route rejoins its rect transport after React 18 StrictMode rep
 		module.exports,
 		require,
 	);
-	const { BrowserPage, overlapsBrowserView, useBrowserChrome } = module.exports;
+	const { BrowserPage, MemoryRouter, overlapsBrowserView, useBrowserChrome } =
+		module.exports;
 
 	const root = createRoot(document.getElementById("root"));
 	const route = React.createElement(
 		React.StrictMode,
 		null,
-		React.createElement(BrowserPage),
+		React.createElement(
+			MemoryRouter,
+			{ initialEntries: ["/browser"] },
+			React.createElement(BrowserPage),
+		),
 	);
 	const overlay = { x: 10, y: 20, width: 1, height: 1 };
 	const first = { x: 10, y: 20, width: 100, height: 100, borderRadius: 10 };
@@ -254,6 +263,198 @@ test("the Browser route rejoins its rect transport after React 18 StrictMode rep
 			"transport cleanup allows a new frame without caller cleanup",
 			first,
 		);
+
+		await t.test("Settings cancels a lazy Browser visit", async () => {
+			const {
+				nextSettingsBackground,
+				observeBrowserHandoffRoute,
+				openAskBrowserHandoff,
+				readBrowserRouteHandoff,
+			} = module.exports;
+			const sessionId = "alice";
+			const proof = {
+				surface: "ui:7",
+				origin: "https://a.test",
+				key: "a".repeat(64),
+			};
+			const ask = {
+				ask_id: "step",
+				session_id: sessionId,
+				status: "open",
+				created_at: Date.now(),
+				questions: [{ id: "done", question: "Done?" }],
+				browser_handoff: proof,
+			};
+			const entered = Promise.withResolvers();
+			const cancellations = [];
+			const opening = openAskBrowserHandoff(
+				{
+					sessionId,
+					ask,
+					readAsk: () => ask,
+					route: {
+						isSourceCurrent: () => true,
+						refreshAsk: async () => ({ ...ask }),
+						navigate: entered.resolve,
+					},
+				},
+				{
+					view: () => ({ path: "/notifications", conversationId: null }),
+					placement: () => ({ kind: "here" }),
+					refresh: async () => ({
+						tabs: [{ tabId: 7, sessionId, browserHandoff: proof }],
+						handoffSelection: 1,
+						handoffLayoutFence: 3,
+					}),
+					begin: async ({ sequence, slot }) => ({ sequence, slot, nonce: "n" }),
+					cancel: (...args) => cancellations.push(args),
+				},
+			);
+			const sequence = await Promise.race([entered.promise, opening]);
+			assert.equal(typeof sequence, "number", "a real route request is live");
+			const visit = {
+				pathname: "/browser",
+				state: { browserHandoff: sequence },
+			};
+			observeBrowserHandoffRoute(visit.pathname, visit.state);
+			assert.equal(readBrowserRouteHandoff(visit.state)?.tabId, 7);
+			// Before BrowserPage loads, only the shell can see this detour.
+			const actual = { pathname: "/settings", state: null };
+			const { background } = nextSettingsBackground(visit, actual);
+			assert.equal(background, visit, "the displayed route must not change");
+			observeBrowserHandoffRoute(actual.pathname, actual.state);
+			assert.equal(readBrowserRouteHandoff(visit.state), undefined);
+			assert.equal(await opening, false);
+			observeBrowserHandoffRoute(background.pathname, background.state);
+			assert.equal(readBrowserRouteHandoff(background.state), undefined);
+			assert.deepEqual(cancellations, [[sequence, "route", 3]]);
+		});
+
+		// Reuse this renderer and bridge after the route exits. The incoming
+		// Canvas can learn of an Ask *before* React commits the disabled row.
+		await t.test("Canvas controls honor live handoff fences", async () => {
+			const { BrowserSurface, suppressBrowserView } = module.exports;
+			const url = "https://a.test/";
+			const receipt = { tabId: 7, generation: 2, origin: "https://a.test" };
+			const tab = {
+				tabId: 7,
+				title: "A",
+				url,
+				active: true,
+				owner: "user",
+				sessionId: "alice",
+			};
+			Object.assign(state, {
+				activeTabId: 7,
+				tabs: [tab],
+				url,
+				handoffLayoutFence: 4,
+				presentation: receipt,
+				mediaPermission: {
+					kind: "system-blocked",
+					tabId: 7,
+					id: "s-1",
+					origin: receipt.origin,
+					kinds: ["video"],
+					at: 0,
+				},
+			});
+			let pending = false;
+			const actions = [];
+			const visibility = [];
+			let accepted = false;
+			Object.assign(window.api.browser, {
+				home: async () => actions.push(["home"]),
+				openMediaSystemSettings: async (...args) => {
+					actions.push(["settings", ...args]);
+					return accepted;
+				},
+				focusPage: async (value) => actions.push(["focus", value]),
+				setViewVisible: async (...args) => visibility.push(args),
+			});
+			await act(async () =>
+				root.render(
+					React.createElement(BrowserSurface, {
+						tabScope: "all",
+						requestScope: { sessionId: "alice" },
+						hostSessionId: "alice",
+						chromeMode: "canvas-integrated",
+						surfaceTag: "browser-pane-surface",
+						dockSurfaceTag: "browser-pane-dock",
+						hasPendingBrowserHandoff: () => pending,
+					}),
+				),
+			);
+			const home = document.querySelector('[data-tour-tag="browser-home"]');
+			const settings = document.querySelector(
+				'[data-tour-tag="browser-media-permission-settings"]',
+			);
+			assert.equal(home.disabled, false);
+			assert.ok(settings);
+			pending = true;
+			await act(async () => {
+				home.click();
+				settings.click();
+			});
+			assert.deepEqual(
+				actions,
+				[],
+				"neither an enabled Home nor a stale notice can act across a live reservation",
+			);
+			pending = false;
+			await act(async () => home.click());
+			assert.deepEqual(actions, [["home"]]);
+			await act(async () => settings.click());
+			assert.deepEqual(
+				actions,
+				[["home"], ["settings", 7, "s-1", receipt]],
+				"main refused the stale notice: no focus return",
+			);
+			accepted = true;
+			await act(async () => settings.click());
+			assert.deepEqual(actions.slice(2), [
+				["settings", 7, "s-1", receipt],
+				["focus", receipt],
+			]);
+			// A successful reply to the old document cannot focus a new one,
+			// even if its tab number and origin happen to be the same.
+			const late = Promise.withResolvers();
+			accepted = late.promise;
+			await act(async () => settings.click());
+			state.presentation = { ...receipt, generation: 3 };
+			await act(async () => notifyState());
+			await act(async () => late.resolve(true));
+			assert.deepEqual(actions.slice(4), [["settings", 7, "s-1", receipt]]);
+
+			state.navFailure = {
+				url,
+				code: -102,
+				description: "ERR_CONNECTION_REFUSED",
+			};
+			state.mediaPermission = null;
+			await act(async () => notifyState());
+			assert.deepEqual(visibility.at(-1), [false, true, true, 4]);
+			let dismiss;
+			await act(async () => {
+				dismiss = suppressBrowserView("menu:browser-actions");
+			});
+			try {
+				assert.deepEqual(
+					visibility.at(-1),
+					[false, false, true, 4],
+					"a menu over a failure removes shortcut ownership but not own-state",
+				);
+				state.handoffLayoutFence = 5;
+				await act(async () => notifyState());
+				assert.deepEqual(visibility.at(-1), [false, false, true, 5]);
+				state.navFailure = null;
+				await act(async () => notifyState());
+				assert.deepEqual(visibility.at(-1), [false, false, false, 5]);
+			} finally {
+				await act(async () => dismiss());
+			}
+			assert.deepEqual(visibility.at(-1), [true, false, false, 5]);
+		});
 	} finally {
 		await act(async () => root.unmount());
 		dom.window.close();

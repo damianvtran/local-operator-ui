@@ -17,6 +17,7 @@
  */
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import {
 	chmodSync,
@@ -42,6 +43,8 @@ const bundle = await build({
 	stdin: {
 		contents: [
 			'export * from "./src/main/browser/registry";',
+			'export { createBrowserChordRouter } from "./src/main/browser/browser-chord";',
+			'export { setBrowserViewPresented } from "./src/main/browser/view-presentation";',
 			'export * from "./src/main/browser/lifecycle";',
 			// `session-store` is here for the capture rule alone: what a change capture
 			// contains is a property of `captureTabs`, and a restore's own capture is what
@@ -142,6 +145,8 @@ const {
 	MAX_START_ATTEMPTS,
 	INSTANCE_HEADER,
 	TabRegistry,
+	createBrowserChordRouter,
+	setBrowserViewPresented,
 	MAX_AGENT_TABS,
 	captureTabs,
 	readSession,
@@ -286,6 +291,11 @@ class FakeWebContents extends EventEmitter {
 		return false;
 	}
 
+	isLoadingMainFrame() {
+		this.#assertAlive();
+		return this.mainFrameLoading === true;
+	}
+
 	reload() {}
 
 	stop() {}
@@ -376,7 +386,7 @@ class FakeView {
 	}
 }
 
-function makeRegistry() {
+function makeRegistry(presentView) {
 	const views = new Map();
 	const removed = [];
 	/** Every `onChanged` the registry fired, so a test can count NOTIFICATIONS rather than
@@ -390,8 +400,13 @@ function makeRegistry() {
 			views.set(tabId, view);
 			return view;
 		},
-		(tabId, webContentsId) => removed.push({ tabId, webContentsId }),
+		(tabId, webContentsId) => {
+			presentView?.(views.get(tabId), false);
+			removed.push({ tabId, webContentsId });
+		},
 		() => notified.push(Date.now()),
+		undefined,
+		presentView,
 	);
 	return { registry, views, removed, notified };
 }
@@ -725,7 +740,11 @@ test("the key comparison is length-safe and exact", () => {
 
 test("an agent tab never becomes the active tab, and a user tab does", () => {
 	const { registry, views } = makeRegistry();
+	let selections = 0;
+	registry.beforeSelection = () => selections++;
 	const user = registry.create({ owner: "user" });
+	assert.equal(registry.selectionRevision, 1);
+	assert.equal(selections, 1);
 	assert.equal(
 		registry.activeTab?.tabId,
 		user.tabId,
@@ -737,11 +756,17 @@ test("an agent tab never becomes the active tab, and a user tab does", () => {
 		user.tabId,
 		"an agent open must not steal the active tab (design 11.4)",
 	);
+	assert.equal(registry.selectionRevision, 1);
+	const background = registry.create({ owner: "user", activate: false });
+	assert.equal(registry.activeTab?.tabId, user.tabId);
+	assert.equal(registry.selectionRevision, 1);
+	assert.equal(selections, 1, "neither background open announces a selection");
 	// Only the ACTIVE tab is visible; the background one keeps its own bounds but
 	// paints nothing, which is what stops an agent's page covering the app's UI.
 	registry.setContentRect({ x: 0, y: 0, width: 800, height: 600 });
 	assert.equal(views.get(user.tabId)?.visibility.at(-1), true);
 	assert.equal(views.get(agent.tabId)?.visibility.at(-1), false);
+	assert.equal(views.get(background.tabId)?.visibility.at(-1), false);
 	assert.equal(views.get(user.tabId)?.bounds.at(-1)?.width, 800);
 	registry.setViewVisible(false);
 	assert.equal(
@@ -2247,6 +2272,7 @@ test("hand-over and revoke settle only departing chooser generations", (t) => {
 	const clearedActivations = [];
 	const clearedArms = [];
 	registry.ownerChanged = replay(changed[1], {
+		invalidateHandoff: (tabId) => host.invalidateBrowserHandoff(tabId),
 		engagement: { clear: () => {} },
 		// What the tab's page opened was the departing driver's news
 		// (`opened_tabs`): the wiring drops it on every change of owner.
@@ -3188,12 +3214,12 @@ test("LOH-13: Home returns the active tab to the start state and open-link creat
 	);
 });
 
-function makeHost(overrides = {}) {
+function makeHost(overrides = {}, presentView = undefined) {
 	// `removed` and `notified` travel too: the batch-close tests count the webContents
 	// RELEASES and the registry's own NOTIFICATIONS, which are the two things the design's
 	// §6.1 asks for by name, and reaching for either separately would test a different path
 	// from the one `destroyMany` goes through.
-	const { registry, views, removed, notified } = makeRegistry();
+	const { registry, views, removed, notified } = makeRegistry(presentView);
 	const cdp = {
 		attach: async () => {},
 		send: async (_contents, method, params) => {
@@ -3279,6 +3305,394 @@ function makeHost(overrides = {}) {
 		downloads,
 	};
 }
+
+test("Ask handoff IPC atomically fences two native tabs, permissions and physical commands", async () => {
+	let canAttach = true;
+	const attached = new Set();
+	const parent = {
+		get children() {
+			return [...attached];
+		},
+		addChildView(view) {
+			if (canAttach) attached.add(view);
+		},
+		removeChildView(view) {
+			attached.delete(view);
+		},
+	};
+	const presentView = (view, presented) => {
+		setBrowserViewPresented(parent, view, presented);
+		return attached.has(view);
+	};
+	const permissions = new Map();
+	const performed = [];
+	const { host, registry } = makeHost(
+		{ mediaPermission: (id) => permissions.get(id) },
+		presentView,
+	);
+	registry.beforeSelection = () => host.invalidateBrowserHandoff();
+	const sessionId = "synthetic-ask-owner";
+	const target = registry.create({ owner: "agent", sessionId });
+	const prior = registry.create({ owner: "user" });
+	const origin = "https://handoff.example.test";
+	const contents = target.view.webContents;
+	contents.url = `${origin}/login`;
+	prior.view.webContents.url = "https://decoy.example.test/start";
+	const capability = surfaceToken(target);
+	const proof = {
+		surface: `ui:${target.tabId}`,
+		origin,
+		key: createHash("sha256").update(capability, "utf8").digest("hex"),
+	};
+	const projected = host
+		.chromeState()
+		.tabs.find((row) => row.tabId === target.tabId);
+	assert.deepEqual(projected.browserHandoff, { key: proof.key, origin });
+	assert.ok(!JSON.stringify(projected).includes(capability));
+	for (const [tab, suffix] of [
+		[prior, "A"],
+		[target, "B"],
+	]) {
+		tab.view.webContents.reload = () => performed.push(["reload", suffix]);
+		permissions.set(tab.tabId, {
+			kind: "prompt",
+			id: `device-${suffix}`,
+			origin: new URL(tab.view.webContents.url).origin,
+			tabId: tab.tabId,
+			kinds: ["video"],
+			at: 1,
+			ownerKind: tab.owner,
+		});
+	}
+	const frame = { url: "http://localhost:5173/index.html" };
+	const sender = { id: 1, mainFrame: frame };
+	let foreground = true;
+	const window = {
+		isDestroyed: () => false,
+		isVisible: () => true,
+		isFocused: () => foreground,
+		webContents: sender,
+	};
+	const event = { sender, senderFrame: frame };
+	ipcMain.reset();
+	registerBrowserIpc({
+		window: () => window,
+		expectedUrl: "http://localhost:5173",
+		headless: true,
+		host: () => host,
+		onTrustedTabSelection: (id) => performed.push(["selected", id]),
+		focusPage: () => performed.push(["focus", registry.activeTab?.tabId]),
+		clearData: async () => {},
+		log: () => {},
+		mediaPermission: {
+			decide: async (id, prompt, decision, trusted, isCurrent) => {
+				if (!trusted || !isCurrent()) return false;
+				performed.push(["permission", id, prompt, decision]);
+				return true;
+			},
+		},
+	});
+	const invoke = (name, ...args) =>
+		ipcMain.handlers.get(`browser-${name}`)(event, ...args);
+	const rect = { x: 20, y: 50, width: 500, height: 600, borderRadius: 9 };
+	let sequence = 0;
+	const request = (changes = {}) => ({
+		sequence: ++sequence,
+		slot: "canvas",
+		sessionId,
+		proof,
+		expectedSelection: host.chromeState().handoffSelection,
+		expectedFence: host.chromeState().handoffLayoutFence,
+		automatic: false,
+		...changes,
+	});
+	const begin = (changes) => invoke("begin-handoff", request(changes));
+	const rectOn = (...args) => invoke("set-content-rect", ...args);
+	const attach = (ticket, geometry = rect) =>
+		invoke("present-handoff-v2", ticket, geometry);
+	const confirm = (ticket) => invoke("confirm-handoff", ticket);
+	const cancel = ({ sequence, slot, expectedFence }) =>
+		invoke("cancel-handoff", sequence, slot, expectedFence);
+	const decide = (tab, prompt, identity) =>
+		invoke(
+			"media-permission-decide",
+			tab.tabId,
+			prompt,
+			"block",
+			true,
+			identity,
+		);
+	const chords = createBrowserChordRouter({
+		platform: "darwin",
+		presentation: () => host.browserPresentation(),
+		handoffPending: () => host.browserHandoffPending,
+		ownsPage: () => host.browserPresentation() !== null,
+		ownsChrome: () => host.browserPresentation() !== null,
+		reload: (hard) => host.reloadActive(hard),
+		history: () =>
+			performed.push(["history", host.browserPresentation()?.tabId]),
+		send: (message) => performed.push(["sent", message]),
+		focusChrome: () => {},
+	});
+	try {
+		assert.equal(
+			ipcMain.handlers.has("browser-present-handoff"),
+			false,
+			"old mixed-version presentation is absent",
+		);
+		assert.throws(
+			() =>
+				ipcMain.handlers.get("browser-begin-handoff")(
+					{ ...event, senderFrame: { ...frame } },
+					request(),
+				),
+			/cannot use/,
+		);
+		assert.equal(begin({ sessionId: "other" }), null);
+		assert.equal(
+			begin({ proof: { ...proof, origin: `${origin}/path` } }),
+			null,
+		);
+		assert.equal(begin({ expiresAt: Date.now() - 1 }), null);
+		foreground = false;
+		assert.equal(begin({ automatic: true }), null);
+		foreground = true;
+		assert.equal(begin({ automatic: true, slot: "route" }), null);
+		contents.mainFrameLoading = true;
+		assert.equal(begin(), null, "old URL on a provisional load isn't proof");
+		contents.mainFrameLoading = false;
+		contents.url = "https://redirected.example.test/";
+		assert.equal(begin(), null);
+		contents.url = `${origin}/other-path`;
+
+		rectOn(rect);
+		assert.deepEqual([...attached], [prior.view]);
+		const priorIdentity = host.chromeState().presentation;
+		assert.equal(host.chromeState().mediaPermission.id, "device-A");
+		assert.equal(chords.menu("reload"), true);
+		assert.deepEqual(performed.splice(0), [["reload", "A"]]);
+
+		const future = request();
+		cancel(future);
+		assert.equal(
+			invoke("begin-handoff", future),
+			null,
+			"cancel before begin retires the sequence",
+		);
+		const staleSelection = request();
+		host.activateTab(prior.tabId);
+		assert.equal(
+			invoke("begin-handoff", staleSelection),
+			null,
+			"even deliberate reselection wins",
+		);
+		const started = request();
+		const ticket = invoke("begin-handoff", started);
+		assert.ok(ticket);
+		for (const options of [
+			{ owner: "agent", sessionId },
+			{ owner: "user", activate: false },
+		]) {
+			const background = registry.create(options);
+			assert.equal(background.presented, false);
+			assert.equal(registry.activeTab.tabId, prior.tabId);
+			assert.equal(registry.selectionRevision, started.expectedSelection);
+			assert.equal(host.browserHandoffPending, true);
+		}
+		assert.deepEqual(
+			[...attached],
+			[],
+			"begin detached A before any selection publication",
+		);
+		assert.equal(registry.activeTab.tabId, prior.tabId);
+		assert.equal(host.chromeState().mediaPermission, null);
+		assert.equal(
+			chords.menu("reload"),
+			true,
+			"consume; do not fall back to reloading the window",
+		);
+		assert.equal(chords.menu("focus-address"), true);
+		assert.equal(
+			chords.chromeInput(
+				{ preventDefault() {} },
+				{ type: "keyDown", key: "r", meta: true },
+			),
+			true,
+		);
+		assert.equal(await decide(prior, "device-A", priorIdentity), false);
+		assert.equal(await decide(target, "device-B", priorIdentity), false);
+		assert.deepEqual(performed, []);
+		rectOn(rect, started.expectedFence);
+		assert.equal(attached.size, 0);
+		assert.equal(attach({ ...ticket, slot: "route" }), false);
+		assert.equal(attach({ ...ticket, nonce: "wrong" }), false);
+		assert.equal(attach(ticket, { ...rect, width: 0 }), false);
+		assert.equal(confirm(ticket), false);
+		assert.equal(attach(ticket), true);
+		assert.deepEqual([...attached], [target.view]);
+		assert.equal(
+			host.chromeState().presentation,
+			null,
+			"attached but not received is not action authority",
+		);
+		assert.equal(chords.menu("reload"), true);
+		assert.equal(
+			invoke("activate-tab", prior.tabId, true, priorIdentity),
+			false,
+			"a trusted chord cannot supersede an unconfirmed attachment",
+		);
+		assert.equal(await decide(prior, "device-A", priorIdentity), false);
+		assert.deepEqual(performed, []);
+		assert.equal(confirm(ticket), true);
+		assert.equal(confirm(ticket), false);
+		assert.equal(host.chromeState().mediaPermission, null);
+		const ackFence = host.chromeState().handoffLayoutFence;
+		rectOn({ ...rect, width: 200 }, ackFence);
+		assert.deepEqual(
+			registry.presentationContentRect,
+			rect,
+			"unscoped rect cannot consume a reservation",
+		);
+		cancel(started); // Receiver chose something else while the confirm reply was in flight.
+		assert.deepEqual([...attached], []);
+		assert.equal(registry.activeTab.tabId, prior.tabId);
+		rectOn(rect, ackFence, ticket);
+		assert.deepEqual([...attached], []);
+		assert.equal(attach(ticket), false);
+		assert.equal(confirm(ticket), false);
+
+		canAttach = false;
+		const rejected = begin();
+		assert.equal(
+			attach(rejected),
+			false,
+			"layout without native parenting cannot acknowledge",
+		);
+		assert.equal(registry.activeTab.tabId, prior.tabId);
+		canAttach = true;
+		const pendingDrift = begin();
+		contents.url = "https://drifted.example.test/";
+		assert.equal(attach(pendingDrift), false);
+		assert.deepEqual([...attached], []);
+		contents.url = `${origin}/login`;
+
+		const live = begin({ slot: "route" });
+		assert.equal(attach(live), true);
+		assert.equal(confirm(live), true);
+		rectOn(rect, host.chromeState().handoffLayoutFence, live);
+		// A consumed ticket cannot reuse guarded geometry, even while B stays current.
+		rectOn(
+			{ ...rect, width: 123 },
+			host.chromeState().handoffLayoutFence,
+			live,
+		);
+		assert.deepEqual(registry.presentationContentRect, rect);
+		const targetIdentity = host.chromeState().presentation;
+		assert.equal(targetIdentity.tabId, target.tabId);
+		assert.equal(targetIdentity.origin, origin);
+		assert.equal(host.chromeState().mediaPermission.id, "device-B");
+		assert.equal(await decide(prior, "device-A", priorIdentity), false);
+		assert.equal(
+			invoke("activate-tab", prior.tabId, true, priorIdentity),
+			false,
+			"a delayed chord cannot select or engage the previous tab",
+		);
+		assert.deepEqual(performed, []);
+		assert.equal(await decide(target, "device-B", targetIdentity), true);
+		assert.equal(
+			invoke("reload", false, priorIdentity),
+			false,
+			"late renderer shortcut must not reload B",
+		);
+		assert.equal(chords.menu("reload"), true);
+		assert.equal(chords.menu("close-tab"), true);
+		assert.deepEqual(performed.splice(0), [
+			["permission", target.tabId, "device-B", "block"],
+			["reload", "B"],
+			[
+				"sent",
+				{ intent: "close-tab", origin: "page", presentation: targetIdentity },
+			],
+		]);
+		assert.deepEqual(
+			contents.loaded,
+			[],
+			"presentation never navigates the tab",
+		);
+		invoke("activate-tab", prior.tabId, true, targetIdentity);
+		assert.equal(registry.activeTab, prior);
+		assert.deepEqual(performed.splice(0), [["selected", prior.tabId]]);
+		assert.equal(await decide(target, "device-B", targetIdentity), false);
+		const doomed = begin();
+		host.closeTab(target.tabId);
+		assert.equal(attach(doomed), false);
+		assert.equal(begin(), null);
+		assert.deepEqual([...attached], []);
+		rectOn(rect, host.chromeState().handoffLayoutFence);
+		assert.deepEqual(
+			[...attached],
+			[prior.view],
+			"ordinary acknowledged geometry remains usable",
+		);
+
+		// The receipt on the invoke itself must be usable once, but never
+		// after navigation or even a deliberate reselection of that same row.
+		const next = registry.create({ owner: "user", activate: false });
+		const initial = host.browserPresentation();
+		assert.equal(
+			invoke("close-tab", next.tabId, initial),
+			false,
+			"a valid page stamp cannot close a different tab",
+		);
+		const selected = invoke("activate-tab", next.tabId, true, initial);
+		assert.equal(selected.presentation.tabId, next.tabId);
+		assert.equal(invoke("close-tab", next.tabId, initial), false);
+		const closed = invoke("close-tab", next.tabId, selected.presentation);
+		assert.equal(closed.handoffSelection, selected.handoffSelection + 1);
+		const successor = closed.presentation;
+		assert.equal(successor.tabId, registry.activeTab.tabId);
+		invoke("focus-page", successor);
+		assert.deepEqual(performed.splice(0), [
+			["selected", next.tabId],
+			["focus", successor.tabId],
+		]);
+		for (const interrupt of [
+			() => host.browserNavigationStarted(successor.tabId),
+			() => registry.bumpEpoch(successor.tabId, false),
+			() => registry.bumpEpoch(successor.tabId),
+			() => host.activateTab(successor.tabId),
+		]) {
+			const old = host.browserPresentation();
+			interrupt();
+			invoke("focus-page", old);
+			assert.equal(invoke("close-tab", successor.tabId, old), false);
+			assert.equal(invoke("activate-tab", prior.tabId, true, old), false);
+			assert.equal(registry.activeTab.tabId, successor.tabId);
+			assert.deepEqual(performed, []);
+		}
+	} finally {
+		unregisterBrowserIpc();
+	}
+
+	const restarted = makeHost();
+	const replacement = restarted.registry.create({ owner: "agent", sessionId });
+	replacement.view.webContents.url = `${origin}/login`;
+	assert.equal(replacement.tabId, target.tabId);
+	assert.notEqual(surfaceToken(replacement), capability);
+	assert.equal(
+		restarted.host.beginBrowserHandoff(
+			frame,
+			{
+				...request(),
+				expectedSelection: 0,
+				expectedFence: 0,
+			},
+			() => true,
+		),
+		null,
+		"another host's allocation cannot be presented",
+	);
+});
 
 test("address history refuses a stale expected tab and reads the live snapshot", async () => {
 	const { host } = makeHost();
@@ -17857,4 +18271,59 @@ test("S1-2: click file-chooser intercept fails closed, omits userGesture in chil
 		await new Promise((r) => setImmediate(r));
 		assert.equal(pool.isFileChooserInterceptActive(wc.id), false);
 	}
+});
+
+test("chromeState omits favicon when absent and projects it when populated in host.tabFavicons", async () => {
+	const { host, registry } = makeHost();
+	const record = registry.create("user", "https://favicon.example/", null);
+	const initialTab = host
+		.chromeState()
+		.tabs.find((tab) => tab.tabId === record.tabId);
+	assert.ok(initialTab);
+	assert.equal(
+		Object.hasOwn(initialTab, "favicon"),
+		false,
+		"tabs without a favicon must omit the key entirely",
+	);
+
+	// Minimal 1x1 PNG header + valid IHDR for the fake decoder.
+	const png1x1 = new Uint8Array([
+		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+		0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+	]);
+	const dataUrl = `data:image/png;base64,${Buffer.from(png1x1).toString("base64")}`;
+	let changed = 0;
+	await host.tabFavicons.handleUrls(
+		record.tabId,
+		[dataUrl],
+		"https://favicon.example/",
+		{
+			fetchBytes: async () => null,
+			decodeBuffer: () => ({
+				isEmpty: () => false,
+				getSize: () => ({ width: 1, height: 1 }),
+				resize: function () {
+					return this;
+				},
+				toPNG: () => png1x1,
+			}),
+			isLive: () => true,
+			currentUrl: () => "https://favicon.example/",
+			onChange: () => {
+				changed += 1;
+			},
+		},
+	);
+	assert.equal(changed, 1);
+
+	const populatedTab = host
+		.chromeState()
+		.tabs.find((tab) => tab.tabId === record.tabId);
+	assert.equal(populatedTab?.favicon, dataUrl);
+
+	host.tabFavicons.forget(record.tabId);
+	const clearedTab = host
+		.chromeState()
+		.tabs.find((tab) => tab.tabId === record.tabId);
+	assert.equal(Object.hasOwn(clearedTab, "favicon"), false);
 });

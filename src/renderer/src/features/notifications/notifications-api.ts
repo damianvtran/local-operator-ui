@@ -53,6 +53,7 @@ import type {
 	DesktopNotificationsList,
 	DesktopNotificationsWriteResult,
 } from "../../../../shared/desktop-control-contract";
+import type { PendingAsk } from "../../../../shared/desktop-session-contract";
 import {
 	type FrozenNotificationSelection,
 	type NotificationSelectionPreview,
@@ -647,6 +648,26 @@ export function touchNotificationDetail(client: QueryClient, id: string) {
 
 const readNotificationDetail = (id: string) =>
 	desktopResult<DesktopNotificationDetail>({ op: "notifications.get", id });
+
+/** Click-time read of the same detail, independent of a cache that can retain a
+ * formerly open item after the owner withdraws it. No row opens a new poll. */
+export async function readNotificationBrowserAsk(
+	id: string,
+	sessionId: string,
+	askId: string,
+) {
+	const fresh = await readNotificationDetail(id);
+	if (
+		fresh.item.id !== id ||
+		fresh.item.session.id !== sessionId ||
+		fresh.session.id !== sessionId ||
+		fresh.item.dismissed ||
+		fresh.item.conversation_deleted ||
+		!Array.isArray(fresh.asks)
+	)
+		return;
+	return (fresh.asks as PendingAsk[]).find((row) => row?.ask_id === askId);
+}
 
 /**
  * A list row only carries an excerpt. Join its hover prefetch or reuse a

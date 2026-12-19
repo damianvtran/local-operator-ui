@@ -1708,6 +1708,91 @@ const turnSnapshot = (seq, row, state = {}, envelope = {}) => {
 		frame.payload.frontend.sequence = state.sequence;
 	return frame;
 };
+test("browser handoff notification is admitted only from a live verified Ask delta", async () => {
+	const row = userRow("handoff-witness", 100, "Finish the local browser step.");
+	reset({ transcript: makeTranscript([row]) });
+	const runtime = makeRuntime();
+	const admitted = [];
+	let foreground = true;
+	let visit = 0;
+	const ask = (id) => ({
+		ask_id: id,
+		session_id: SESSION_A,
+		status: "open",
+		created_at: 100,
+		questions: [{ id: "q", question: "Finish the synthetic step" }],
+		browser_handoff: {
+			surface: "ui:7",
+			origin: "https://fixture.example.test",
+			key: "a".repeat(64),
+		},
+	});
+	runtime.render = () =>
+		useCanonicalSessionStream(SESSION_A, true, true, SESSION_A, {
+			captureLiveAsks: () => {
+				const ingress = visit;
+				if (!foreground) return;
+				return (rows, read) => {
+					if (ingress === visit && foreground)
+						admitted.push({ ids: rows.map((row) => row.ask_id), read });
+				};
+			},
+		});
+	runtime.rerender();
+	deliver(openFrame(5, true));
+	deliver(turnPatch(4, 4, { asks: [ask("replay")] }));
+	deliver(turnSnapshot(5, row, { sequence: 5, asks: [ask("snapshot")] }));
+	await pump();
+	assert.deepEqual(
+		admitted,
+		[],
+		"neither replay nor the first snapshot is a new Ask action",
+	);
+	foreground = false;
+	deliver(turnPatch(6, 6, { asks: [ask("background")] }));
+	foreground = true;
+	await pump();
+	assert.deepEqual(
+		admitted,
+		[],
+		"paint after refocus does not change the receipt's provenance",
+	);
+	deliver(turnPatch(7, 7, { asks: [ask("later-selection")] }));
+	visit++;
+	await pump();
+	assert.deepEqual(
+		admitted,
+		[],
+		"a choice made between ingress and paint supersedes the Ask",
+	);
+	deliver({
+		...turnPatch(8, 8, { asks: [ask("foreign-frame")] }),
+		session_id: SESSION_B,
+	});
+	deliver(
+		turnPatch(9, 9, { epoch: "owner-epoch", asks: [ask("full-refresh")] }),
+	);
+	await pump();
+	assert.deepEqual(
+		admitted,
+		[],
+		"foreign frames and replace/refresh payloads cannot open a tab",
+	);
+	deliver(turnPatch(10, 10, { asks: [ask("live-A"), ask("live-B")] }));
+	await pump();
+	assert.deepEqual(
+		admitted.map(({ ids }) => ids),
+		[["live-A", "live-B"]],
+	);
+	deliver(turnPatch(11, 11, { asks: [] }));
+	await pump();
+	assert.deepEqual(
+		admitted[0].read(),
+		[],
+		"settlement withdraws delayed presentation eligibility",
+	);
+});
+
 const idleTurnProjection = { streaming: false, activity_started_at: null };
 const waitStart = (tool_call_id) => ({
 	type: "tool_execution_start",

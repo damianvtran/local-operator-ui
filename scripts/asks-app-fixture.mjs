@@ -7,8 +7,11 @@ import { mkdirSync, writeFileSync } from "node:fs";
  */
 import { createServer } from "node:http";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 export const ASK_SESSION_IDS = ["fa1107000001", "fa1107000002"];
+const SESSION_ROUTE =
+	/^\/v1\/desktop\/sessions\/(fa110700000[12])(?:\/(events|history|children))?$/;
 /*
  * THE FIXTURE'S MODES.
  *
@@ -112,9 +115,13 @@ export function longAskFixture(now = Date.now()) {
 		questions,
 	};
 }
+// Legacy cases pass one row. A handoff stack must survive hydration, aggregate
+// reads, replacement and live deltas in the same order, including withdrawal.
+const askRows = (ask) => (Array.isArray(ask) ? ask : ask ? [ask] : []);
 export function sessionSnapshot(id, ask, sequence = 1, claimless = false) {
 	const index = ASK_SESSION_IDS.indexOf(id);
-	const askless = index !== 0 || !ask;
+	const rows = askRows(ask);
+	const askless = index !== 0 || rows.length === 0;
 	/*
 	 * THE WIRE SHAPE, NOT THE STORED ONE (review R1-5). The checkpoint stores
 	 * None, but the serializer POPS the null ask fields
@@ -132,7 +139,7 @@ export function sessionSnapshot(id, ask, sequence = 1, claimless = false) {
 		? { asks: [], asks_open: 0, asks_truncated: false }
 		: claimless
 			? {}
-			: { asks: [ask], asks_open: 1, asks_truncated: false };
+			: { asks: rows, asks_open: rows.length, asks_truncated: false };
 	const frontend = {
 		state_version: 1,
 		session_id: id,
@@ -226,7 +233,37 @@ export function sessionFrontendReplace(
 		},
 	};
 }
-export async function startAsksAppFixture({ root, port = 8080, token }) {
+// Unlike frontend.replace, a verified live delta is allowed to cause a handoff.
+function sessionLiveAskUpdate(id, rows, sequence) {
+	return {
+		session_id: id,
+		epoch: "ci-asks",
+		seq: sequence,
+		type: "frontend.update",
+		payload: {
+			epoch: "ci-asks",
+			sequence,
+			changes: { asks: rows, asks_open: rows.length },
+		},
+	};
+}
+
+async function readJsonBody(req) {
+	const chunks = [];
+	for await (const chunk of req) chunks.push(chunk);
+	try {
+		return JSON.parse(Buffer.concat(chunks).toString());
+	} catch {
+		return null;
+	}
+}
+
+export async function startAsksAppFixture({
+	root,
+	port = 8080,
+	token,
+	handoff = false,
+}) {
 	if (!token || !root)
 		throw new Error("Explicit isolated root and synthetic token required");
 	const requests = [];
@@ -238,8 +275,20 @@ export async function startAsksAppFixture({ root, port = 8080, token }) {
 	const now = Date.now();
 	const ask = askFixture(now);
 	const longAsk = longAskFixture(now);
+	// Only the explicit hosted handoff case can publish fresh owner deltas or
+	// render a notification. Legacy cases retain their existing wire behavior.
+	let handoffAsks = [];
+	let handoffLive = null;
+	let expectedAnswer = null;
+	let expectedRead = null;
+	let readAsk = null;
+	const notificationsBase = "/v1/desktop/notifications";
+	const handoffFrames = [];
 	let mode = "populated";
 	let sequence = 1;
+	// Notification writes are not session publications. Sharing this cursor
+	// with SSE would look like a dropped event on the next owner delta.
+	let notificationSequence = 1;
 	const identity = {
 		pid: process.pid,
 		instance_id: instance,
@@ -257,34 +306,13 @@ export async function startAsksAppFixture({ root, port = 8080, token }) {
 		pending: null,
 		active: false,
 		pinned: false,
-		asks_open: i === 0 ? 1 : 0,
+		asks_open: i === 0 && !handoff ? 1 : 0,
 		cwd: "/synthetic/ci",
 		status: { code: "idle", label: "Idle" },
 	}));
-	/*
-	 * The Radient operations this scene's own reads reach, and the synthetic answer
-	 * each gets. Their shapes are the wire envelopes the renderer's Radient clients
-	 * unwrap - `{msg, result}` inside the desktop result - so the app parses them
-	 * exactly as it would parse the real control plane's.
-	 *
-	 * The set is deliberately this narrow: the fixture models the reads the asks
-	 * scene performs (the model picker's quota notice) and refuses every other
-	 * operation by name, so a new caller is visible as a named refusal rather than
-	 * as an accidental pass. No operation here writes anything upstream.
-	 */
-	const READ_RADIENT_OPERATIONS = new Set(["quota.notice"]);
-	const radientReadResult = (operation) => {
-		if (operation === "quota.notice")
-			return {
-				provider: "radient",
-				state: "ok",
-				credit_balance: 2500,
-				credit_limit: 5000,
-				reset_at: 1_800_000_000,
-				signup_resent_at: null,
-			};
-		throw new Error(`no synthetic radient answer for ${operation}`);
-	};
+	// The shell mounts LowCreditsDialog even when closed. Its public price
+	// catalogue is the only Radient read needed without a signed-in account.
+	const READ_RADIENT_OPERATIONS = new Set(["prices"]);
 
 	const envelope = (result) => ({
 		status: 200,
@@ -297,7 +325,65 @@ export async function startAsksAppFixture({ root, port = 8080, token }) {
 	 * modern Ask Bar reading from either source never sees the short `ci-ask`
 	 * while running the long-ask scroll scenario.
 	 */
-	const servedAsk = () => (mode === "long" ? longAsk : ask);
+	const currentAsks = () =>
+		mode === "empty"
+			? []
+			: handoff
+				? handoffAsks
+				: [mode === "long" ? longAsk : ask];
+	// A handoff happens in an existing conversation. An empty journal instead
+	// mounts the New Chat greeting below the Ask, pushing the composer off the
+	// compact viewport. Serve the same prior message on snapshot and reconcile.
+	const entriesFor = (id) =>
+		handoff && id === ASK_SESSION_IDS[0]
+			? [
+					{
+						id: "ci-handoff-request",
+						ts: now / 1000,
+						type: "message",
+						payload: {
+							role: "user",
+							content: [{ type: "text", text: "Check the demo sign-in page." }],
+						},
+					},
+				]
+			: [];
+	const snapshotFor = (id) => {
+		const frame = sessionSnapshot(
+			id,
+			currentAsks(),
+			sequence,
+			CLAIMLESS_MODES.has(mode),
+		);
+		frame.payload.history.entries = entriesFor(id);
+		return frame;
+	};
+	const notificationFor = (row) => ({
+		id: `ask:${row.session_id}:${row.ask_id}`,
+		source: "ask",
+		priority: "normal",
+		title: row.questions[0].question,
+		excerpt: row.questions[0].question,
+		created_at: row.created_at,
+		updated_at: row.created_at,
+		seq: notificationSequence,
+		revision: 1,
+		read: row === readAsk,
+		read_via: row === readAsk ? "explicit" : null,
+		dismissed: false,
+		repeat_count: 1,
+		session: { id: row.session_id, title: sessions[0].name, live: true },
+		ask: { status: "open", question_count: row.questions.length },
+		actions: { read: row !== readAsk, dismiss: false, answer: true },
+	});
+	const countsFor = (waiting) => ({
+		// Updates and pending Asks contribute to separate counters. A read
+		// changes only the latter's unread contribution, never its open status.
+		unread_count: 0,
+		waiting_count: waiting.length,
+		waiting_unread_count: waiting.filter((row) => !row.read).length,
+		high_water: notificationSequence,
+	});
 	const sendJson = (res, body, status = 200) => {
 		if (res.writableEnded || res.destroyed) return;
 		res.writeHead(status, { "Content-Type": "application/json" });
@@ -311,11 +397,18 @@ export async function startAsksAppFixture({ root, port = 8080, token }) {
 	function publishStreamFrame(stream) {
 		if (stream.res.writableEnded || stream.res.destroyed) return;
 		const claimless = CLAIMLESS_MODES.has(mode);
-		const currentAsk = mode === "empty" ? null : servedAsk();
+		const rows = currentAsks();
 		const frame = stream.snapshotted
-			? sessionFrontendReplace(stream.id, currentAsk, sequence, claimless)
-			: sessionSnapshot(stream.id, currentAsk, sequence, claimless);
+			? sessionFrontendReplace(stream.id, rows, sequence, claimless)
+			: snapshotFor(stream.id);
 		stream.res.write(`data: ${JSON.stringify(frame)}\n\n`);
+		if (handoff && !stream.snapshotted && stream.id === ASK_SESSION_IDS[0]) {
+			handoffFrames.push({
+				delivery: "snapshot",
+				sequence,
+				askIds: rows.map((row) => row.ask_id),
+			});
+		}
 		stream.snapshotted = true;
 	}
 	/*
@@ -376,10 +469,7 @@ export async function startAsksAppFixture({ root, port = 8080, token }) {
 					sendJson(res, { detail: "Synthetic: no asks aggregate route" }, 404);
 					return;
 				}
-				sendJson(
-					res,
-					envelope({ asks: mode === "empty" ? [] : [servedAsk()] }),
-				);
+				sendJson(res, envelope({ asks: currentAsks() }));
 			}, 1500);
 			slowTimers.add(delay);
 			res.once("close", () => {
@@ -388,7 +478,7 @@ export async function startAsksAppFixture({ root, port = 8080, token }) {
 			});
 			return;
 		}
-		sendJson(res, envelope({ asks: mode === "empty" ? [] : [servedAsk()] }));
+		sendJson(res, envelope({ asks: currentAsks() }));
 	}
 	/*
 	 * Single mode transition handler shared by `POST /__fixture/state` and
@@ -416,11 +506,12 @@ export async function startAsksAppFixture({ root, port = 8080, token }) {
 	const server = createServer(async (req, res) => {
 		const url = new URL(req.url, "http://127.0.0.1");
 		const path = url.pathname;
-		requests.push({
+		const request = {
 			method: req.method,
 			path,
 			authenticated: req.headers.authorization === `Bearer ${token}`,
-		});
+		};
+		requests.push(request);
 		const json = (body, status = 200) => sendJson(res, body, status);
 		if (path === "/health") return json(envelope(identity));
 		if (path === "/qa-native-page") {
@@ -437,12 +528,16 @@ export async function startAsksAppFixture({ root, port = 8080, token }) {
 					desktop_available: true,
 					desktop_auth: "bearer",
 					language: "en",
-					features: { session_catalogue: 2, queued_asks: 1 },
+					features: {
+						session_catalogue: 2,
+						queued_asks: 1,
+						...(handoff ? { notifications: 1 } : {}),
+					},
 				}),
 			);
 		if (req.headers.authorization !== `Bearer ${token}`)
 			return json({ detail: "Unauthorized synthetic fixture" }, 401);
-		if (req.method === "POST" && path === "/__fixture/state") {
+		if (!handoff && req.method === "POST" && path === "/__fixture/state") {
 			const chunks = [];
 			for await (const chunk of req) chunks.push(chunk);
 			const next = JSON.parse(Buffer.concat(chunks).toString()).mode;
@@ -451,7 +546,15 @@ export async function startAsksAppFixture({ root, port = 8080, token }) {
 			applyMode(next);
 			return json(envelope({ mode }));
 		}
-		if (req.method === "POST" && path.endsWith("/watch"))
+		if (
+			req.method === "POST" &&
+			path.endsWith("/watch") &&
+			(!handoff ||
+				ASK_SESSION_IDS.some(
+					(id) => path === `/v1/desktop/sessions/${id}/watch`,
+				))
+		) {
+			if (handoff) request.acceptedHandoffRead = "watch";
 			return json(
 				envelope({
 					ok: true,
@@ -459,36 +562,116 @@ export async function startAsksAppFixture({ root, port = 8080, token }) {
 					watch_ttl_seconds: 60,
 				}),
 			);
-		/*
-		 * The Radient proxy the renderer actually calls (`POST /v1/desktop/radient`,
-		 * the control plane's narrow door to account/credits/usage/agents). It is a
-		 * READ door for the operations this scene reaches - the quota notice's
-		 * `quota.notice` and the credit census - so it is answered with a synthetic
-		 * envelope rather than refused, which is what the 405 below would have done.
-		 * Still no provider write: only the read operations are modelled, and any
-		 * other operation is refused with the fixture's own words so a new caller
-		 * shows up as a named refusal rather than as a silent success.
-		 */
-		if (req.method === "POST" && path === "/v1/desktop/radient") {
-			const chunks = [];
-			for await (const chunk of req) chunks.push(chunk);
-			const operation = JSON.parse(Buffer.concat(chunks).toString() || "{}")
-				?.control?.operation;
-			if (READ_RADIENT_OPERATIONS.has(operation))
+		}
+		// desktopEndpoint serializes request.control itself, NOT {control}.
+		// quota.notice is a separate GET. No query, payload, tenant, credential,
+		// confirmation or mutation id belongs on the anonymous prices request.
+		if (
+			req.method === "POST" &&
+			path === "/v1/desktop/radient" &&
+			!url.search
+		) {
+			const body = await readJsonBody(req);
+			const operation = body?.operation;
+			if (
+				READ_RADIENT_OPERATIONS.has(operation) &&
+				isDeepStrictEqual(body, { operation })
+			) {
+				if (handoff) request.acceptedHandoffRead = operation;
 				return json(
 					envelope({
 						data: {
-							msg: "Synthetic radient read.",
-							result: radientReadResult(operation),
+							msg: "Synthetic public prices.",
+							result: {
+								default_new_credits: 0,
+								default_registration_credits: 0,
+							},
 						},
 					}),
 				);
+			}
+			if (handoff)
+				request.refusedRadientRead =
+					operation === "account" ? "signed-out" : "not-public-prices";
+			if (isDeepStrictEqual(body, { operation: "account" }))
+				return json(
+					{ detail: { code: "radient_no_credential", message: "Signed out" } },
+					409,
+				);
 			return json(
-				{
-					detail: `Fixture models no radient operation ${String(operation)}; turns, answers and provider writes stay forbidden`,
-				},
+				{ detail: "Fixture models no radient operation with this body" },
 				405,
 			);
+		}
+		// A GET (including hover prefetch or the row shortcut's freshness
+		// read) cannot arm a write. Spend the expectation before any await so
+		// duplicate, malformed and racing PATCHes cannot use the same press.
+		if (
+			handoff &&
+			req.method === "PATCH" &&
+			path === notificationsBase &&
+			expectedRead
+		) {
+			const { row, token: seen, issued } = expectedRead;
+			expectedRead = null;
+			const body = await readJsonBody(req);
+			if (
+				url.search ||
+				issued !== notificationSequence ||
+				currentAsks().length !== 1 ||
+				currentAsks()[0] !== row ||
+				row.status !== "open" ||
+				readAsk ||
+				!isDeepStrictEqual(body, { op: "read", ids: [seen] })
+			)
+				return json({ detail: "Unexpected synthetic detail read" }, 422);
+			readAsk = row;
+			notificationSequence++;
+			request.acceptedHandoffDetailRead = seen;
+			return json(
+				envelope({
+					...countsFor(currentAsks().map(notificationFor)),
+					changed: [seen.id],
+					skipped: [],
+				}),
+			);
+		}
+		// No HTTP operation can arm this door. Only the hosted driver's explicit
+		// Submit may settle its one synthetic, non-secret row; any extra field,
+		// different answer, second POST or earlier attempt still fails the leg.
+		if (
+			handoff &&
+			expectedAnswer &&
+			req.method === "POST" &&
+			path === `/v1/desktop/sessions/${ASK_SESSION_IDS[0]}/answers`
+		) {
+			const expected = expectedAnswer;
+			expectedAnswer = null;
+			const chunks = [];
+			for await (const chunk of req) chunks.push(chunk);
+			let body;
+			try {
+				body = JSON.parse(Buffer.concat(chunks).toString());
+			} catch {
+				return json({ detail: "Invalid synthetic answer" }, 422);
+			}
+			if (
+				currentAsks().length !== 1 ||
+				currentAsks()[0] !== expected.row ||
+				!isDeepStrictEqual(body, expected.body)
+			)
+				return json({ detail: "Unexpected synthetic answer" }, 422);
+			request.acceptedHandoffAnswer = true;
+			handoffAsks = [];
+			notificationSequence++;
+			sessions[0].asks_open = 0;
+			applyMode(mode);
+			handoffFrames.push({
+				delivery: "answered",
+				sequence,
+				askId: expected.row.ask_id,
+			});
+			return json(envelope({ detail: "answered" }));
 		}
 		if (req.method !== "GET")
 			return json(
@@ -496,8 +679,53 @@ export async function startAsksAppFixture({ root, port = 8080, token }) {
 				405,
 			);
 		if (path === "/v1/desktop/asks") {
+			if (handoff)
+				request.handoffAskIds = currentAsks().map((row) => row.ask_id);
 			answerAsksAggregate(res);
 			return;
+		}
+		if (
+			handoff &&
+			(path === notificationsBase || path.startsWith(`${notificationsBase}/`))
+		) {
+			const waiting = currentAsks().map(notificationFor);
+			const counts = countsFor(waiting);
+			if (path === `${notificationsBase}/count`) return json(envelope(counts));
+			if (path === notificationsBase) {
+				// A shared sidebar may already have populated the All query. Keep
+				// only the facts needed to attest the reel's own Unread refresh.
+				const state = url.searchParams.get("state");
+				request.notificationState =
+					state === "unread" || state === "all" ? state : null;
+				request.notificationWaiting = waiting.map(({ id, revision, read }) => ({
+					id,
+					revision,
+					read,
+				}));
+				return json(
+					envelope({
+						...counts,
+						items: [],
+						observed: waiting.map(({ id, revision }) => ({ id, revision })),
+						waiting,
+						next_cursor: null,
+					}),
+				);
+			}
+			const item = waiting.find(
+				(row) => path === `${notificationsBase}/${encodeURIComponent(row.id)}`,
+			);
+			if (item)
+				return json(
+					envelope({
+						item,
+						session: item.session,
+						history: [],
+						anchor: null,
+						projects: [],
+						asks: currentAsks(),
+					}),
+				);
 		}
 		if (path === "/v1/desktop/sessions")
 			return json(
@@ -509,10 +737,7 @@ export async function startAsksAppFixture({ root, port = 8080, token }) {
 					total: 2,
 				}),
 			);
-		const match =
-			/^\/v1\/desktop\/sessions\/(fa110700000[12])(?:\/(events|history|children))?$/.exec(
-				path,
-			);
+		const match = SESSION_ROUTE.exec(path);
 		if (match) {
 			if (match[2] === "events") {
 				if (mode === "error")
@@ -525,7 +750,7 @@ export async function startAsksAppFixture({ root, port = 8080, token }) {
 				const isReconnect =
 					url.searchParams.has("after_seq") || url.searchParams.has("epoch");
 				res.write(
-					`data: ${JSON.stringify({ session_id: match[1], epoch: "ci-asks", seq: 0, type: "open", payload: { subscription_id: "ci-watch", gap: isReconnect, watch_ttl_seconds: 60 } })}\n\n`,
+					`data: ${JSON.stringify({ session_id: match[1], epoch: "ci-asks", seq: handoff ? sequence : 0, type: "open", payload: { subscription_id: "ci-watch", gap: isReconnect, watch_ttl_seconds: 60 } })}\n\n`,
 				);
 				const stream = { res, id: match[1], snapshotted: false };
 				streams.add(stream);
@@ -535,19 +760,14 @@ export async function startAsksAppFixture({ root, port = 8080, token }) {
 			}
 			if (match[2] === "history")
 				return json(
-					envelope({ entries: [], has_more: false, cursor_missing: false }),
+					envelope({
+						entries: entriesFor(match[1]),
+						has_more: false,
+						cursor_missing: false,
+					}),
 				);
 			if (match[2] === "children") return json(envelope({ children: [] }));
-			return json(
-				envelope(
-					sessionSnapshot(
-						match[1],
-						mode === "empty" ? null : servedAsk(),
-						sequence,
-						CLAIMLESS_MODES.has(mode),
-					),
-				),
-			);
+			return json(envelope(snapshotFor(match[1])));
 		}
 		if (path.endsWith("/profiles")) return json(envelope({ profiles: [] }));
 		if (path.endsWith("/teams")) return json(envelope({ teams: [] }));
@@ -584,11 +804,117 @@ export async function startAsksAppFixture({ root, port = 8080, token }) {
 		);
 	heartbeat();
 	const timer = setInterval(heartbeat, 1000);
+	const primaryStreams = () =>
+		[...streams].filter(
+			({ id, res }) =>
+				id === ASK_SESSION_IDS[0] && !res.writableEnded && !res.destroyed,
+		);
 	return {
 		url: `http://127.0.0.1:${actualPort}`,
 		records,
 		requests,
 		ask,
+		...(handoff
+			? {
+					handoffFrames,
+					expectHandoffRead(row, revision) {
+						if (
+							currentAsks().length !== 1 ||
+							currentAsks()[0] !== row ||
+							row.status !== "open" ||
+							revision !== notificationFor(row).revision ||
+							readAsk ||
+							expectedRead ||
+							requests.some((r) => r.method === "PATCH")
+						)
+							throw new Error(
+								"Expected one unread synthetic detail title press",
+							);
+						expectedRead = {
+							row,
+							issued: notificationSequence,
+							token: { id: notificationFor(row).id, revision },
+						};
+					},
+					expectHandoffAnswer(row, text) {
+						if (
+							currentAsks().length !== 1 ||
+							currentAsks()[0] !== row ||
+							row.status !== "open" ||
+							row.questions.length !== 1 ||
+							row.questions[0].secret ||
+							!row.questions[0].allow_other ||
+							!text.trim() ||
+							expectedAnswer ||
+							requests.some((r) => r.path.endsWith("/answers"))
+						)
+							throw new Error(
+								"Expected one unanswered synthetic Other question",
+							);
+						expectedAnswer = {
+							row,
+							body: {
+								ask_id: row.ask_id,
+								answers: { [row.questions[0].id]: [text] },
+							},
+						};
+					},
+					handoffStreams: () =>
+						primaryStreams().filter((s) => s.snapshotted).length,
+					replayHandoff() {
+						if (!handoffLive)
+							throw new Error("No live fixture delivery to replay");
+						const targets = primaryStreams().filter((s) => s.snapshotted);
+						for (const { res } of targets) {
+							res.write(`data: ${JSON.stringify(handoffLive)}\n\n`);
+						}
+						const receipt = {
+							delivery: "replay",
+							sequence: handoffLive.seq,
+							delivered: targets.length,
+						};
+						handoffFrames.push(receipt);
+						return receipt;
+					},
+					publishHandoff(ask, delivery) {
+						const rows = askRows(ask);
+						if (rows.some((row) => row.session_id !== ASK_SESSION_IDS[0]))
+							throw new Error(
+								"Handoff fixture only issues Asks for its primary session",
+							);
+						if (delivery !== "replace" && delivery !== "live")
+							throw new Error(
+								"Handoff fixture requires explicit replace or live delivery",
+							);
+						handoffAsks = rows;
+						notificationSequence++;
+						sessions[0].asks_open = rows.length;
+						sequence++;
+						if (delivery === "live") {
+							handoffLive = sessionLiveAskUpdate(
+								ASK_SESSION_IDS[0],
+								rows,
+								sequence,
+							);
+						}
+						const targets = primaryStreams();
+						for (const stream of targets) {
+							if (delivery === "live" && stream.snapshotted) {
+								stream.res.write(`data: ${JSON.stringify(handoffLive)}\n\n`);
+							} else publishStreamFrame(stream);
+						}
+						const receipt = {
+							delivery,
+							sequence,
+							delivered: targets.length,
+							askId: rows[0]?.ask_id ?? null,
+							askIds: rows.map((row) => row.ask_id),
+						};
+						handoffFrames.push(receipt);
+						return receipt;
+					},
+				}
+			: {}),
 		setMode(next) {
 			if (!MODES.includes(next)) throw new Error("Unknown fixture state");
 			applyMode(next);
