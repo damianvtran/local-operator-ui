@@ -5412,6 +5412,18 @@ export type MessageParams = {
 	"ui.chat.analytics.title": undefined;
 	"ui.chat.analytics.toolbar.refreshing": undefined;
 	"ui.chat.analytics.toolbar.this_session_only": undefined;
+	"ui.chat.approval.bulk.approve_all": { count: number };
+	"ui.chat.approval.bulk.approving": undefined;
+	"ui.chat.approval.bulk.approving_progress": { done: number; total: number };
+	"ui.chat.approval.bulk.deny_all": { count: number };
+	"ui.chat.approval.bulk.denying": undefined;
+	"ui.chat.approval.bulk.denying_progress": { done: number; total: number };
+	"ui.chat.approval.bulk.partial_refusal": {
+		done: number;
+		total: number;
+		detail: string;
+	};
+	"ui.chat.approval.bulk.truncated_title": undefined;
 	"ui.chat.approval.chip.label": { mode: string };
 	"ui.chat.approval.chip.switch_to_ask": undefined;
 	"ui.chat.approval.chip.switch_to_auto": undefined;
@@ -5440,6 +5452,17 @@ export type MessageParams = {
 	"ui.chat.approval.option.approve_description": undefined;
 	"ui.chat.approval.option.deny": undefined;
 	"ui.chat.approval.option.deny_description": undefined;
+	"ui.chat.approval.queue.expand": undefined;
+	"ui.chat.approval.queue.live_announcement": {
+		current: number;
+		total: number;
+		headline: string;
+	};
+	"ui.chat.approval.queue.minimize": undefined;
+	"ui.chat.approval.queue.minimized_count": { count: number };
+	"ui.chat.approval.queue.minimized_one_preview": { preview: string };
+	"ui.chat.approval.queue.next": undefined;
+	"ui.chat.approval.queue.prev": undefined;
 	"ui.chat.aside.adopt.confirm": { cap: string };
 	"ui.chat.aside.adopt.failed": undefined;
 	"ui.chat.aside.adopt.not_landed": undefined;
@@ -7042,6 +7065,7 @@ export type MessageParams = {
 	"ui.chat.question_dock.from_agent_label": undefined;
 	"ui.chat.question_dock.hint.approval": undefined;
 	"ui.chat.question_dock.hint.approval_held": undefined;
+	"ui.chat.question_dock.hint.approval_queued": undefined;
 	"ui.chat.question_dock.hint.options": { prefix: string; digits: string };
 	"ui.chat.question_dock.hint.prefix": { index: string; total: string };
 	"ui.chat.question_dock.hint.secret": { prefix: string };

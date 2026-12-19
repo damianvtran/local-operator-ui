@@ -1858,7 +1858,10 @@ export function extractSnapshotFrontendFast(
 	try {
 		const frontend = JSON.parse(data.slice(frontendBrace, endBrace + 1)) as {
 			epoch?: unknown;
-			snapshot?: { pending_gate?: unknown } | null;
+			snapshot?: {
+				pending_gate?: unknown;
+				pending_gates?: unknown;
+			} | null;
 		};
 		if (
 			typeof frontend?.epoch !== "string" ||
@@ -1867,9 +1870,12 @@ export function extractSnapshotFrontendFast(
 		) {
 			return null;
 		}
+		const hasPendingGates =
+			Array.isArray(frontend.snapshot.pending_gates) &&
+			frontend.snapshot.pending_gates.length > 0;
 		return {
 			epoch: frontend.epoch,
-			hasPendingGate: frontend.snapshot.pending_gate != null,
+			hasPendingGate: frontend.snapshot.pending_gate != null || hasPendingGates,
 		};
 	} catch {
 		return null;

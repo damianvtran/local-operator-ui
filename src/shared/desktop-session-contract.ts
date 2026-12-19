@@ -852,6 +852,30 @@ export type PendingDesktopGate = {
 	 */
 	approval_suspended?: "bridge";
 	/**
+	 * Inherently person-only gate (never auto-approved by session/global Auto
+	 * mode); distinct from `bridge_latched`. Absent on older cores, where the
+	 * client falls back to `LEGACY_PERSON_ONLY_GATES`.
+	 */
+	person_only?: boolean;
+	/**
+	 * Render `detail` as literal plain text (`whitespace-pre-wrap`) with no
+	 * Markdown parsing, so identifiers and payloads cannot be reinterpreted.
+	 * Absent on older cores, where the client falls back to
+	 * `LEGACY_PLAIN_TEXT_GATES`.
+	 */
+	plain_text_detail?: boolean;
+	/**
+	 * Backend requires explicit detail review before approving this gate.
+	 */
+	detail_review_required?: boolean;
+	/**
+	 * Exact Team Bridge warning notice line when `bridge_latched` is true. The
+	 * backend keeps this prefix inside `detail` for older clients; newer clients
+	 * lift it out into its own warning slot so structured cards (such as profile
+	 * proposals) still parse their body cleanly.
+	 */
+	bridge_notice?: string;
+	/**
 	 * The session's display name, for the notification banner only.
 	 *
 	 * ADDITIVE and OPTIONAL: absent on any backend older than the composed
@@ -1770,6 +1794,21 @@ export type CanonicalFrontendState = {
 	 * rule is applied, so no surface has to remember it.
 	 */
 	pending_gate: PendingDesktopGate | null;
+	/**
+	 * FIFO queue of blocking gates (approvals, or legacy blocking asks when the
+	 * queued-ask engine is off; excludes the queued-ask legacy mirror). Absent or
+	 * `null` on older cores, where clients fall back to `pending_gate`.
+	 */
+	pending_gates?: PendingDesktopGate[] | null;
+	/**
+	 * Total blocking gates pending in this session when `pending_gates` is
+	 * published, including any dropped by a wire cap.
+	 */
+	pending_gates_total?: number | null;
+	/**
+	 * True only when a wire bound dropped blocking gates from `pending_gates`.
+	 */
+	pending_gates_truncated?: boolean | null;
 	/**
 	 * The session's queued asks, newest first with open ones ahead of settled
 	 * ones, or absent when this backend does not publish them.

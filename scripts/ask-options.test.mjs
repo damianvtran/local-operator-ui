@@ -2263,7 +2263,11 @@ test("the hint names only keys that work", () => {
 	);
 	assert.equal(
 		questionDockHint(gate({ kind: "approval", options: [] })),
-		"Choose Approve or Deny above, type yes, no, 1, or 2 and send, or press Escape in the message box to stop the turn.",
+		"Press 1 or 2 to answer, click Approve or Deny, type yes or no, or press Escape in the message box to stop the turn.",
+	);
+	assert.equal(
+		questionDockHint(gate({ kind: "approval", options: [] }), false, 3),
+		"Press 1 or 2 to answer, use Left/Right to browse approvals, type yes or no, or press Escape in the message box to stop the turn.",
 	);
 	// Held — a refused answer holds the card's options disabled for its whole
 	// life, so the sentence names the composer path instead (main's held copy,
@@ -2402,15 +2406,15 @@ test("a held approval refusal names the composer, not the buttons", () => {
 		"a held refusal names the composer path",
 	);
 	assert.ok(
-		!refused.includes("Choose Approve or Deny above"),
+		!refused.includes("Press 1 or 2 to answer"),
 		"and must not instruct the buttons it disabled",
 	);
 	const idle = renderToStaticMarkup(createElement(QuestionDock, base));
 	assert.ok(
 		idle.includes(
-			"Choose Approve or Deny above, type yes, no, 1, or 2 and send, or press Escape in the message box to stop the turn.",
+			"Press 1 or 2 to answer, click Approve or Deny, type yes or no, or press Escape in the message box to stop the turn.",
 		),
-		"while the card the buttons can still answer keeps the buttons-first sentence",
+		"while the card the buttons can still answer keeps the direct-key and button sentence",
 	);
 });
 

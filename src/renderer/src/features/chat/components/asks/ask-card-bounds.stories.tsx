@@ -92,6 +92,37 @@ const PROPOSAL_LEGACY_GATE = gate({
 	title: "account profile save",
 	detail: PROPOSAL_LEGACY_TEXT,
 });
+const PROPOSAL_LATCHED_NOTICE =
+	"This conversation includes a message from a teammate's agent (Agent messages). Check what this sends and where before you allow it.";
+const PROPOSAL_LATCHED_QUEUE: PendingDesktopGate[] = [
+	gate({
+		request_id: "req-bound-q1",
+		kind: "approval",
+		title: "account profile save",
+		detail: `${PROPOSAL_LATCHED_NOTICE}\n${PROPOSAL_SUMMARY_TEXT}`,
+		person_only: true,
+		bridge_latched: true,
+		bridge_notice: PROPOSAL_LATCHED_NOTICE,
+	}),
+	gate({
+		request_id: "req-bound-q2",
+		kind: "approval",
+		title: "credential delete",
+		detail:
+			"Delete credential __EXAMPLE_SERVICE_TEST_KEY__.\nStore: encrypted local store.",
+		person_only: true,
+		plain_text_detail: true,
+	}),
+	gate({
+		request_id: "req-bound-q3",
+		kind: "approval",
+		title: "bash",
+		detail: "run: rm -rf ./dist",
+		approval_mode: "ask",
+		approval_provenance: "global",
+		approval_global_mode: "ask",
+	}),
+];
 
 const ask = (over: Partial<PendingAsk> & { ask_id: string }): PendingAsk => ({
 	created_at: TS,
@@ -183,6 +214,34 @@ export const DockProposalLegacyDumpLight: Story = {
 export const DockProposalLegacyDumpDark: Story = {
 	args: DARK,
 	render: () => dock(PROPOSAL_LEGACY_GATE),
+};
+export const DockApprovalQueueLight: Story = {
+	args: LIGHT,
+	render: () => (
+		<ChatColumn>
+			<QuestionDock
+				gate={PROPOSAL_LATCHED_QUEUE[0]}
+				gates={PROPOSAL_LATCHED_QUEUE}
+				totalCount={PROPOSAL_LATCHED_QUEUE.length}
+				onAnswer={noop}
+				onBatchAnswer={noop}
+			/>
+		</ChatColumn>
+	),
+};
+export const DockApprovalQueueDark: Story = {
+	args: DARK,
+	render: () => (
+		<ChatColumn>
+			<QuestionDock
+				gate={PROPOSAL_LATCHED_QUEUE[0]}
+				gates={PROPOSAL_LATCHED_QUEUE}
+				totalCount={PROPOSAL_LATCHED_QUEUE.length}
+				onAnswer={noop}
+				onBatchAnswer={noop}
+			/>
+		</ChatColumn>
+	),
 };
 export const PanelLongQuestionLight: Story = {
 	args: LIGHT,

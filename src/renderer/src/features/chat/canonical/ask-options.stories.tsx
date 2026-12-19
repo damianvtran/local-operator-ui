@@ -119,6 +119,12 @@ const Frame = ({
 	answer = null,
 	onAnswerSecret,
 	sessionId = SESSION,
+	gates,
+	totalCount,
+	truncated,
+	onBatchAnswer,
+	batchStatus,
+	defaultCollapsed,
 }: {
 	pending: PendingDesktopGate;
 	/** The user turn the question is an answer to. See `transcriptWith`. */
@@ -146,6 +152,12 @@ const Frame = ({
 	 * stories pass a no-op so the field photographs as the app wires it.
 	 */
 	onAnswerSecret?: (value: string) => void;
+	gates?: readonly PendingDesktopGate[];
+	totalCount?: number | null;
+	truncated?: boolean;
+	onBatchAnswer?: QuestionDockProps["onBatchAnswer"];
+	batchStatus?: QuestionDockProps["batchStatus"];
+	defaultCollapsed?: boolean;
 }) => {
 	const containerRef = useRef<HTMLDivElement>(null);
 	return (
@@ -194,9 +206,15 @@ const Frame = ({
 			 */}
 			<QuestionDock
 				gate={pending}
+				gates={gates}
+				totalCount={totalCount}
+				truncated={truncated}
 				answering={answering}
 				answer={answer}
 				onAnswer={() => {}}
+				onBatchAnswer={onBatchAnswer}
+				batchStatus={batchStatus}
+				defaultCollapsed={defaultCollapsed}
 				onAnswerSecret={onAnswerSecret}
 				sessionId={sessionId}
 				className="pt-2"
@@ -870,5 +888,165 @@ export const ApprovalEscapeNarrowStates: Story = {
 				</section>
 			))}
 		</div>
+	),
+};
+
+const QUEUED_PROPOSAL_NOTICE =
+	"This conversation includes a message from a teammate's agent (Agent messages). Check what this sends and where before you allow it.";
+
+const QUEUED_APPROVALS: PendingDesktopGate[] = [
+	gate({
+		request_id: "req-queue-1",
+		kind: "approval",
+		title: "account profile save",
+		detail: [
+			QUEUED_PROPOSAL_NOTICE,
+			"Apply proposal pp_7abf6b3116c87a99 to team 'lopdev'?",
+			"Changes: instructions +12 −3 lines; description changed",
+			"Origin: agent. Review changes in Agents → lopdev.",
+		].join("\n"),
+		options: [],
+		person_only: true,
+		bridge_latched: true,
+		bridge_notice: QUEUED_PROPOSAL_NOTICE,
+	}),
+	gate({
+		request_id: "req-queue-2",
+		kind: "approval",
+		title: "credential delete",
+		detail:
+			"Delete credential __EXAMPLE_SERVICE_TEST_KEY__.\nStore: encrypted local store.",
+		options: [],
+		person_only: true,
+		plain_text_detail: true,
+	}),
+	gate({
+		request_id: "req-queue-3",
+		kind: "approval",
+		title: "bash",
+		detail: "run: pnpm check-types",
+		options: [],
+		approval_mode: "ask",
+		approval_provenance: "global",
+		approval_global_mode: "ask",
+	}),
+];
+
+/** Queued approval cards (1 / 3) with paging and subtle Approve all / Deny all. */
+export const ApprovalQueue: Story = {
+	render: () => (
+		<Frame
+			asked="Apply the three queued updates."
+			height={540}
+			pending={QUEUED_APPROVALS[0]}
+			gates={QUEUED_APPROVALS}
+			totalCount={QUEUED_APPROVALS.length}
+			onBatchAnswer={() => {}}
+		/>
+	),
+};
+
+/** Bridge-latched account profile proposal showing Review changes, warning slot, and no Auto escape. */
+export const ApprovalProposalBridgeLatched: Story = {
+	render: () => (
+		<Frame
+			asked="Apply the proposed team update."
+			height={520}
+			pending={QUEUED_APPROVALS[0]}
+		/>
+	),
+};
+
+/** Plain-text person-only approval (`credential delete`) with zero Auto escape controls. */
+export const ApprovalPlainTextPersonOnly: Story = {
+	render: () => (
+		<Frame
+			asked="Remove the retired credential."
+			height={480}
+			pending={QUEUED_APPROVALS[1]}
+		/>
+	),
+};
+
+/** Plain-text person-only `vault share` approval. */
+export const ApprovalVaultShare: Story = {
+	render: () => (
+		<Frame
+			asked="Share the vault entry."
+			height={480}
+			pending={gate({
+				request_id: "req-vault-1",
+				kind: "approval",
+				title: "vault share",
+				detail:
+					"Share secret STAGING_API_KEY_V2 with peer workstation-b.\nScope: read-only, expires in 15m.",
+				options: [],
+				person_only: true,
+				plain_text_detail: true,
+			})}
+		/>
+	),
+};
+
+/** Collapsed approval strip for a single waiting approval. */
+export const ApprovalCollapsedSingle: Story = {
+	render: () => (
+		<Frame
+			asked="Run the check."
+			height={320}
+			pending={QUEUED_APPROVALS[2]}
+			defaultCollapsed={true}
+		/>
+	),
+};
+
+/** Collapsed approval strip for multiple queued approvals. */
+export const ApprovalCollapsedQueue: Story = {
+	render: () => (
+		<Frame
+			asked="Apply the three queued updates."
+			height={320}
+			pending={QUEUED_APPROVALS[0]}
+			gates={QUEUED_APPROVALS}
+			totalCount={QUEUED_APPROVALS.length}
+			onBatchAnswer={() => {}}
+			defaultCollapsed={true}
+		/>
+	),
+};
+
+/** Batch approval in progress (`Approving 1 of 3…`). */
+export const ApprovalBatchInFlight: Story = {
+	render: () => (
+		<Frame
+			asked="Apply the three queued updates."
+			height={540}
+			pending={QUEUED_APPROVALS[0]}
+			gates={QUEUED_APPROVALS}
+			totalCount={QUEUED_APPROVALS.length}
+			onBatchAnswer={() => {}}
+			batchStatus={{ verdict: true, done: 1, total: 3 }}
+		/>
+	),
+};
+
+/** Batch partial failure: stopped on gate 2 of 3 with refusal visible inside pinned controls. */
+export const ApprovalBatchPartialFailure: Story = {
+	render: () => (
+		<Frame
+			asked="Apply the three queued updates."
+			height={540}
+			pending={QUEUED_APPROVALS[1]}
+			gates={QUEUED_APPROVALS}
+			totalCount={QUEUED_APPROVALS.length}
+			onBatchAnswer={() => {}}
+			answer={{
+				sending: false,
+				refused:
+					"Stopped after 1 of 3: Open Review changes before approving this proposal.",
+				retryable: true,
+				keepInteractive: true,
+			}}
+		/>
 	),
 };

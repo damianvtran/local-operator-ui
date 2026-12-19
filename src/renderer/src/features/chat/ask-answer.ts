@@ -1087,6 +1087,130 @@ export const answerGateOption = async (
 	}
 };
 
+export type BatchAnswerOutcome =
+	| { status: "sent"; done: number; total: number }
+	| { status: "refused" }
+	| {
+			status: "partial";
+			done: number;
+			total: number;
+			failedRequestId: string;
+			error: unknown;
+	  };
+
+/**
+ * Sequentially approve or deny a snapshotted FIFO batch of pending approval
+ * gates (`Approve all (N)` / `Deny all (N)`).
+ *
+ * - Snapshots ONLY the passed `gates` (filtering `kind === "approval"`) before
+ *   sending, never re-reading live queue state, so late-arriving approvals are
+ *   never settled without the user seeing them.
+ * - Acquires `lock` once for the entire batch and releases it in `finally`.
+ * - Loops sequentially FIFO calling `withBusyResends(() => send(...))`:
+ *   - `2xx`: increments `done`, reports `onProgress(done, total)`, continues.
+ *   - `422` or `still_pending: true` (e.g. `ApprovalDetailReviewRequired` /
+ *     `OperatorAuthorityRequired`): stops immediately and returns `partial` with
+ *     `failedRequestId` so the card can jump to that gate and show the refusal.
+ *   - `409`: stops when `getLiveEpoch` reports a moved epoch or when the 409 is
+ *     coded; skips and continues on a same-epoch bare 409 (already settled
+ *     elsewhere).
+ *   - Any other failure (transport, timeout, exhausted `runtime_busy`): stops
+ *     immediately and returns `partial` rather than compounding unknown outcomes.
+ */
+/**
+ * Whether an answer refusal is a definite 422 / `still_pending: true` backend
+ * check (such as `ApprovalDetailReviewRequired` or `OperatorAuthorityRequired`)
+ * that left the gate open for an individual follow-up answer.
+ */
+export const isApprovalStillPendingError = (error: unknown): boolean =>
+	error instanceof DesktopControlError &&
+	(error.status === 422 ||
+		(typeof error.detail === "object" &&
+			error.detail !== null &&
+			(error.detail as { still_pending?: unknown }).still_pending === true));
+
+export const answerGateBatch = async (
+	deps: {
+		gates: readonly Pick<
+			PendingDesktopGate,
+			"kind" | "request_id" | "question_index"
+		>[];
+		sessionId?: string | null;
+		epoch?: string | null;
+		verdict: boolean;
+		lock: SendLock;
+		onProgress?: (done: number, total: number) => void;
+		getLiveEpoch?: () => string | null;
+	},
+	send: (request: GateAnswerRequest) => Promise<unknown>,
+): Promise<BatchAnswerOutcome> => {
+	const { sessionId, epoch, verdict, lock, onProgress, getLiveEpoch } = deps;
+	const snapshot = deps.gates
+		.filter((gate) => gate.kind === "approval")
+		.map((gate) => ({ request_id: gate.request_id }));
+	if (snapshot.length < 2 || !sessionId || !epoch) return { status: "refused" };
+	if (!lock.tryAcquire()) return { status: "refused" };
+	const total = snapshot.length;
+	let done = 0;
+	try {
+		for (const item of snapshot) {
+			const request: GateAnswerRequest = {
+				op: "sessions.answer",
+				sessionId,
+				epoch,
+				requestId: item.request_id,
+				approved: verdict,
+			};
+			try {
+				await withBusyResends(() => send(request));
+				done += 1;
+				onProgress?.(done, total);
+			} catch (error) {
+				const is422 =
+					error instanceof DesktopControlError && error.status === 422;
+				const isStillPending =
+					error instanceof DesktopControlError &&
+					typeof error.detail === "object" &&
+					error.detail !== null &&
+					(error.detail as { still_pending?: unknown }).still_pending === true;
+				if (is422 || isStillPending) {
+					return {
+						status: "partial",
+						done,
+						total,
+						failedRequestId: item.request_id,
+						error,
+					};
+				}
+				if (error instanceof DesktopControlError && error.status === 409) {
+					const epochMoved =
+						getLiveEpoch !== undefined && getLiveEpoch() !== epoch;
+					if (!epochMoved && error.code === undefined) {
+						continue;
+					}
+					return {
+						status: "partial",
+						done,
+						total,
+						failedRequestId: item.request_id,
+						error,
+					};
+				}
+				return {
+					status: "partial",
+					done,
+					total,
+					failedRequestId: item.request_id,
+					error,
+				};
+			}
+		}
+		return { status: "sent", done, total };
+	} finally {
+		lock.release();
+	}
+};
+
 /**
  * Send a TYPED secret as the answer to a pending `secret` ask gate.
  *

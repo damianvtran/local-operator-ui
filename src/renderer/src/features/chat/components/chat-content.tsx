@@ -93,6 +93,7 @@ import {
 	type CanonicalFrontendState,
 	type CanonicalGoalHistoryEntry,
 	type CanonicalModel,
+	type PendingDesktopGate,
 	goalCapability,
 } from "../../../../../shared/desktop-session-contract";
 import {
@@ -101,6 +102,7 @@ import {
 } from "../../projects/hooks/use-projects-queries";
 import { projectDisplayName } from "../../projects/project-model";
 import { DelegatedCleanupNoticeBand } from "../../settings/components/delegated-cleanup-notice";
+import { resolveApprovalIndex } from "../approval-card-model";
 import { settleQueuedAdoption } from "../aside";
 import { gateIsSecret } from "../ask-answer";
 import {
@@ -130,6 +132,7 @@ import {
 	askWithLocalSettle,
 	effectiveGate,
 	fillSecretField,
+	pendingApprovalGates,
 } from "../ask-queue";
 import { CanonicalTranscript } from "../canonical/canonical-transcript";
 import type { UndeliveredTurn } from "../canonical/canonical-transcript";
@@ -765,7 +768,14 @@ type ChatContentProps = {
 		 * the send lock and the error surface, so the answer has to be raised to
 		 * it rather than posted from the row that was clicked.
 		 */
-		onAnswer?: (label: string) => void;
+		onAnswer?: (label: string, gate?: PendingDesktopGate) => void;
+		onBatchAnswer?: (
+			verdict: boolean,
+			gates: readonly PendingDesktopGate[],
+		) => void;
+		batchStatus?: { verdict: boolean; done: number; total: number } | null;
+		selectedApprovalRequestId?: string | null;
+		onSelectApprovalRequestId?: (requestId: string) => void;
 		/**
 		 * Answer the pending `secret` gate with the dock's typed value.
 		 *
@@ -781,7 +791,13 @@ type ChatContentProps = {
 		 * untouched: the card's hold and its refusal sentence are decided where the
 		 * request and its failure are, not re-derived here.
 		 */
-		answer?: { sending: boolean; refused: string | null } | null;
+		answer?: {
+			sending: boolean;
+			refused: string | null;
+			retryable?: boolean;
+			muted?: boolean;
+			keepInteractive?: boolean;
+		} | null;
 		/**
 		 * Answer a QUEUED ask from a completed whole-ask draft (design §4/§5.2).
 		 *
@@ -1319,7 +1335,17 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		 * terms and the working line - sees the same value, so a mirrored ask cannot
 		 * be drawn once, named as a gate, and answered by index all at the same time.
 		 */
-		const gate = effectiveGate(canonical?.view.frontend);
+		const gateQueue = useMemo(
+			() => pendingApprovalGates(canonical?.view.frontend),
+			[canonical?.view.frontend],
+		);
+		const activeGateIndex = resolveApprovalIndex(gateQueue.gates, {
+			index: 0,
+			requestId: canonical?.selectedApprovalRequestId ?? null,
+		});
+		const gate =
+			gateQueue.gates[activeGateIndex] ??
+			effectiveGate(canonical?.view.frontend);
 		const undeliveredOnScreen =
 			undelivered !== null &&
 			canonical.view.transcript.records.some(
@@ -3447,11 +3473,22 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 									)}
 								>
 									<QuestionDock
-										key={gate.request_id}
+										key={
+											gate.kind === "approval"
+												? (sessionId ?? "approval-queue")
+												: gate.request_id
+										}
 										className={CHAT_MEASURE}
 										gate={gate}
+										gates={gateQueue.gates}
+										selectedRequestId={canonical.selectedApprovalRequestId}
+										onSelectRequestId={canonical.onSelectApprovalRequestId}
+										totalCount={gateQueue.total}
+										truncated={gateQueue.truncated}
 										sessionId={sessionId}
 										onAnswer={canonical.onAnswer}
+										onBatchAnswer={canonical.onBatchAnswer}
+										batchStatus={canonical.batchStatus ?? null}
 										/*
 										 * The secret field's own door, forwarded untouched like `onAnswer`:
 										 * the dock decides WHEN a secret is answered from its field, and the

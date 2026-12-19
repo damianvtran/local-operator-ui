@@ -1,4 +1,74 @@
 {
+	"ui.chat.approval.bulk.approve_all": {
+		"length": "short action with count",
+		"note": "Approves every currently queued approval card shown in the dock.",
+		"placeholders": {
+			"count": "number of queued approvals that will be approved"
+		},
+		"role": "borderless ghost button on a queued approval card that approves all visible queued approvals in FIFO order",
+		"tone": "short imperative action with parenthesized count, sentence case, no trailing period"
+	},
+	"ui.chat.approval.bulk.approving": {
+		"length": "1 word",
+		"note": "Shown on the Approve all button while the batch is running.",
+		"placeholders": {},
+		"role": "in-progress label on the Approve all button while a batch approval is in flight",
+		"tone": "short progress verb with ellipsis"
+	},
+	"ui.chat.approval.bulk.approving_progress": {
+		"length": "short status line",
+		"note": "Live status line while Approve all processes queued approvals one by one.",
+		"placeholders": {
+			"done": "number of approvals already sent",
+			"total": "total approvals in this batch"
+		},
+		"role": "live progress line on the approval card during a bulk approve batch",
+		"tone": "short progress phrase with ellipsis"
+	},
+	"ui.chat.approval.bulk.deny_all": {
+		"length": "short action with count",
+		"note": "Denies every currently queued approval card shown in the dock.",
+		"placeholders": {
+			"count": "number of queued approvals that will be denied"
+		},
+		"role": "borderless ghost button on a queued approval card that denies all visible queued approvals in FIFO order",
+		"tone": "short imperative action with parenthesized count, sentence case, no trailing period"
+	},
+	"ui.chat.approval.bulk.denying": {
+		"length": "1 word",
+		"note": "Shown on the Deny all button while the batch is running.",
+		"placeholders": {},
+		"role": "in-progress label on the Deny all button while a batch denial is in flight",
+		"tone": "short progress verb with ellipsis"
+	},
+	"ui.chat.approval.bulk.denying_progress": {
+		"length": "short status line",
+		"note": "Live status line while Deny all processes queued approvals one by one.",
+		"placeholders": {
+			"done": "number of approvals already sent",
+			"total": "total approvals in this batch"
+		},
+		"role": "live progress line on the approval card during a bulk deny batch",
+		"tone": "short progress phrase with ellipsis"
+	},
+	"ui.chat.approval.bulk.partial_refusal": {
+		"length": "one sentence",
+		"note": "Shown when Approve all or Deny all stops partway through on a refused or failed gate.",
+		"placeholders": {
+			"done": "number of approvals completed before stopping",
+			"total": "total approvals in the batch",
+			"detail": "backend or transport refusal reason for the gate where the batch stopped"
+		},
+		"role": "error status line on the approval card after a bulk action stops partway through",
+		"tone": "factual consequence-first sentence"
+	},
+	"ui.chat.approval.bulk.truncated_title": {
+		"length": "one sentence",
+		"note": "Tooltip explaining why Approve all and Deny all are disabled when the backend truncated the approval queue.",
+		"placeholders": {},
+		"role": "tooltip on disabled bulk buttons when more approvals exist than were transmitted",
+		"tone": "plain factual sentence"
+	},
 	"ui.chat.approval.chip.label": {
 		"length": "2-3 words",
 		"note": "{mode} is the localized mode word (Auto / Ask).",
@@ -188,5 +258,62 @@
 		"placeholders": {},
 		"role": "consequence line under the Deny button on an approval request",
 		"tone": "short imperative sentence, ends with a full stop"
+	},
+	"ui.chat.approval.queue.expand": {
+		"length": "2 words",
+		"note": "Accessible label for expanding the collapsed approval strip.",
+		"placeholders": {},
+		"role": "accessible label on the collapsed approval bar button",
+		"tone": "short imperative phrase"
+	},
+	"ui.chat.approval.queue.live_announcement": {
+		"length": "short announcement",
+		"note": "Polite screen-reader announcement when paging between queued approval cards.",
+		"placeholders": {
+			"current": "1-based index of the displayed approval",
+			"total": "total queued approvals",
+			"headline": "title or proposal summary of the displayed approval"
+		},
+		"role": "polite sr-only live region announcement when stepping through queued approvals",
+		"tone": "concise factual announcement"
+	},
+	"ui.chat.approval.queue.minimize": {
+		"length": "2 words",
+		"note": "Accessible label and tooltip for minimizing the approval card to a one-line strip.",
+		"placeholders": {},
+		"role": "accessible label on the header minimize icon button of the approval card",
+		"tone": "short imperative phrase"
+	},
+	"ui.chat.approval.queue.minimized_count": {
+		"length": "3 words",
+		"note": "Label on the minimized approval bar when multiple approvals are waiting (or when single approval has no preview).",
+		"placeholders": {
+			"count": "number of queued approvals waiting"
+		},
+		"role": "text on the collapsed approval strip showing how many approvals are waiting",
+		"tone": "short status count"
+	},
+	"ui.chat.approval.queue.minimized_one_preview": {
+		"length": "short line",
+		"note": "Label on the minimized approval bar when exactly one approval is waiting, paired with a truncated title/headline preview.",
+		"placeholders": {
+			"preview": "short single-line preview of the waiting approval"
+		},
+		"role": "text on the collapsed approval strip when one approval is waiting",
+		"tone": "short status with em-dash preview"
+	},
+	"ui.chat.approval.queue.next": {
+		"length": "2 words",
+		"note": "Accessible label and tooltip for stepping forward to the next queued approval.",
+		"placeholders": {},
+		"role": "accessible label on the next-approval chevron button in the approval card header",
+		"tone": "short imperative phrase"
+	},
+	"ui.chat.approval.queue.prev": {
+		"length": "2 words",
+		"note": "Accessible label and tooltip for stepping back to the previous queued approval.",
+		"placeholders": {},
+		"role": "accessible label on the previous-approval chevron button in the approval card header",
+		"tone": "short imperative phrase"
 	}
 }

@@ -584,8 +584,8 @@ test("the parked card names both exits", () => {
 	);
 	assert.equal(
 		copy[key],
-		"Choose Approve or Deny above, type yes, no, 1, or 2 and send, or press Escape in the message box to stop the turn.",
-		"the English hint must still name all three exits: the buttons, the typed answers and Escape",
+		"Press 1 or 2 to answer, click Approve or Deny, type yes or no, or press Escape in the message box to stop the turn.",
+		"the English hint must still name all three exits: the buttons/digits, the typed answers and Escape",
 	);
 });
 
