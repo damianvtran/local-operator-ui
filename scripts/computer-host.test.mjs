@@ -9,6 +9,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
 import {
 	chmodSync,
 	existsSync,
@@ -15260,6 +15261,254 @@ test("isolated --user-data-dir and LOCAL_OPERATOR_COMPUTER_DISABLE skip companio
 				"every resolveComputerHostAutoStart call in src/main/index.ts must read pre-dotenv launchEnv",
 			);
 		}
+	} finally {
+		cleanup();
+	}
+});
+
+const RE_EXTERNAL_LEASE_SESSION = /cli-agent-session-42/;
+
+test("Stale same-configDir companion cleanup: kills same-configDir daemon/old-version, preserves other --config-dir, probes, unrelated PIDs, and external active leases", async () => {
+	const { host, cleanup } = await loadModules();
+	try {
+		await withTempDir(async (dir) => {
+			const fakeHome = join(dir, "home");
+			const defaultConfigDir = join(fakeHome, ".local-operator");
+			const isolatedConfigDir = join(dir, "isolated-config");
+			const otherConfigDir = join(dir, "other-config");
+
+			const psEntries = [
+				{
+					pid: 1001,
+					command:
+						"/Users/damian/.local/share/lop/computer/Local Operator Computer.app/Contents/MacOS/LocalOperatorComputer --daemon",
+				},
+				{
+					pid: 1002,
+					command: `/Users/damian/.local/share/lop/computer/Local Operator Computer.app/Contents/MacOS/LocalOperatorComputer --config-dir ${defaultConfigDir} --managed`,
+				},
+				{
+					pid: 1003,
+					command: `/Users/damian/.local/share/lop/computer/Local Operator Computer.app/Contents/MacOS/LocalOperatorComputer --config-dir ${isolatedConfigDir} --managed`,
+				},
+				{
+					pid: 1004,
+					command: `/Users/damian/.local/share/lop/computer/Local Operator Computer.app/Contents/MacOS/LocalOperatorComputer --config-dir ${otherConfigDir} --daemon`,
+				},
+				{
+					pid: 1005,
+					command:
+						"/Users/damian/.local/share/lop/computer/Local Operator Computer.app/Contents/MacOS/LocalOperatorComputer --lo-computer-probe",
+				},
+				{
+					pid: 1006,
+					command: `/Users/damian/.local/share/lop/computer/Local Operator Computer.app/Contents/MacOS/LocalOperatorComputer --config-dir ${isolatedConfigDir} --verify-pill-editing`,
+				},
+				{
+					pid: 1007,
+					command:
+						"/bin/bash -c echo /Users/damian/LocalOperatorComputer --daemon",
+				},
+				{
+					pid: 1008,
+					command: "node /tmp/unrelated.mjs LocalOperatorComputer",
+				},
+			];
+
+			// 1. Default configDir matches omitted --config-dir daemon (1001) + explicit default --config-dir (1002),
+			//    never other --config-dir (1003, 1004), transient probes (1005, 1006), or unrelated processes (1007, 1008).
+			const defaultMatches = host.findStaleCompanionPidsForConfigDir({
+				configDir: defaultConfigDir,
+				defaultConfigDir,
+				home: fakeHome,
+				selfPid: 9999,
+				platform: "darwin",
+				listProcesses: () => psEntries,
+			});
+			assert.deepEqual(
+				defaultMatches.sort((a, b) => a - b),
+				[1001, 1002],
+			);
+
+			// 2. Isolated configDir matches ONLY pid 1003 (NEVER omitted --config-dir daemon 1001 or other 1004!).
+			const isolatedMatches = host.findStaleCompanionPidsForConfigDir({
+				configDir: isolatedConfigDir,
+				defaultConfigDir,
+				home: fakeHome,
+				selfPid: 9999,
+				platform: "darwin",
+				listProcesses: () => psEntries,
+			});
+			assert.deepEqual(isolatedMatches, [1003]);
+
+			// 3. terminateStaleCompanionsForConfigDir sends SIGTERM and escalates stubborn PID to SIGKILL.
+			const alive = new Set([1001, 1002]);
+			const signals = [];
+			const res1 = await host.terminateStaleCompanionsForConfigDir({
+				configDir: defaultConfigDir,
+				defaultConfigDir,
+				home: fakeHome,
+				selfPid: 9999,
+				platform: "darwin",
+				termWaitMs: 60,
+				killWaitMs: 40,
+				sleepMs: async () => {
+					await new Promise((r) => setTimeout(r, 15));
+				},
+				listProcesses: () => psEntries,
+				isAlive: (pid) => alive.has(pid),
+				killProcess: (pid, sig) => {
+					signals.push({ pid, sig });
+					if (pid === 1001 && sig === "SIGTERM") {
+						alive.delete(1001);
+					}
+					if (pid === 1002 && sig === "SIGKILL") {
+						alive.delete(1002);
+					}
+				},
+			});
+			assert.deepEqual(
+				res1.terminatedPids.sort((a, b) => a - b),
+				[1001, 1002],
+			);
+			assert.deepEqual(res1.skippedLeasePids, []);
+			assert.equal(
+				signals.some((s) => s.pid === 1001 && s.sig === "SIGTERM"),
+				true,
+			);
+			assert.equal(
+				signals.some((s) => s.pid === 1001 && s.sig === "SIGKILL"),
+				false,
+				"pid 1001 exited cleanly on SIGTERM and must not receive SIGKILL",
+			);
+			assert.equal(
+				signals.some((s) => s.pid === 1002 && s.sig === "SIGTERM"),
+				true,
+			);
+			assert.equal(
+				signals.some((s) => s.pid === 1002 && s.sig === "SIGKILL"),
+				true,
+				"stubborn pid 1002 escalates to SIGKILL after termWaitMs",
+			);
+
+			// 4. Same-version companion holding an active external agent_tool lease is preserved when bundleWillUpdate === false.
+			const leaseSignals = [];
+			const warnings = [];
+			const hostRecord = {
+				host: "computer",
+				proto: 1,
+				instance_id: "inst-ext-lease",
+				pid: 1003,
+				port: 49123,
+				session_key: "a".repeat(64),
+				platform: "darwin",
+				arch: "arm64",
+				app_version: "0.79.30",
+				bundle_id: "com.local-operator.computer",
+				started_at: Date.now() / 1000,
+				heartbeat_at: Date.now() / 1000,
+				capabilities: ["ax", "hud", "voice"],
+			};
+			const resLeaseSkip = await host.terminateStaleCompanionsForConfigDir({
+				configDir: isolatedConfigDir,
+				defaultConfigDir,
+				home: fakeHome,
+				selfPid: 9999,
+				platform: "darwin",
+				hostRecord,
+				appVersion: "0.79.30",
+				bundleWillUpdate: false,
+				listProcesses: () => psEntries,
+				fetchImpl: async () =>
+					new Response(
+						JSON.stringify({
+							ok: true,
+							active_lease: { session_id: "cli-agent-session-42" },
+						}),
+						{ status: 200, headers: { "content-type": "application/json" } },
+					),
+				killProcess: (pid, sig) => leaseSignals.push({ pid, sig }),
+				isAlive: () => false,
+				log: {
+					info: () => {},
+					warn: (msg) => warnings.push(msg),
+					error: () => {},
+				},
+			});
+			assert.deepEqual(resLeaseSkip.terminatedPids, []);
+			assert.deepEqual(resLeaseSkip.skippedLeasePids, [1003]);
+			assert.equal(leaseSignals.length, 0);
+			assert.equal(warnings.length, 1);
+			assert.match(warnings[0], RE_EXTERNAL_LEASE_SESSION);
+
+			// 5. Same companion IS terminated when bundleWillUpdate === true (must stop before replacing .app bundle on disk!).
+			const resBundleUpdate = await host.terminateStaleCompanionsForConfigDir({
+				configDir: isolatedConfigDir,
+				defaultConfigDir,
+				home: fakeHome,
+				selfPid: 9999,
+				platform: "darwin",
+				hostRecord,
+				appVersion: "0.79.30",
+				bundleWillUpdate: true,
+				listProcesses: () => psEntries,
+				killProcess: (pid, sig) => leaseSignals.push({ pid, sig }),
+				isAlive: () => false,
+			});
+			assert.deepEqual(resBundleUpdate.terminatedPids, [1003]);
+			assert.deepEqual(leaseSignals, [{ pid: 1003, sig: "SIGTERM" }]);
+
+			// 6. ComputerHostManager.start() terminates stale same-configDir companion BEFORE staging & spawning.
+			const events = [];
+			const bundleSrc = join(dir, "Local Operator Computer.app");
+			const execDir = join(bundleSrc, "Contents", "MacOS");
+			mkdirSync(execDir, { recursive: true });
+			writeFileSync(join(execDir, "LocalOperatorComputer"), "#!/bin/sh\n", {
+				mode: 0o755,
+			});
+			const mgrConfigDir = join(dir, "mgr-cfg");
+			mkdirSync(join(mgrConfigDir, "run", "computer-use"), { recursive: true });
+			const staleAlive = new Set([2026]);
+			const manager = new host.ComputerHostManager({
+				isPackaged: false,
+				platform: "darwin",
+				arch: "arm64",
+				appRoot: REPO_ROOT,
+				resourcesPath: join(REPO_ROOT, "resources"),
+				appVersion: "0.79.30",
+				home: fakeHome,
+				env: {
+					LOCAL_OPERATOR_CONFIG_DIR: mgrConfigDir,
+					LOCAL_OPERATOR_COMPUTER_BIN: bundleSrc,
+				},
+				listProcesses: () => [
+					{
+						pid: 2026,
+						command: `/Users/damian/.local/share/lop/computer/Local Operator Computer.app/Contents/MacOS/LocalOperatorComputer --config-dir ${mgrConfigDir} --daemon`,
+					},
+					{
+						pid: 2027,
+						command: `/Users/damian/.local/share/lop/computer/Local Operator Computer.app/Contents/MacOS/LocalOperatorComputer --config-dir ${otherConfigDir} --daemon`,
+					},
+				],
+				killProcess: (pid, sig) => {
+					events.push(`kill:${pid}:${sig}`);
+					staleAlive.delete(pid);
+				},
+				isProcessAliveImpl: (pid) => staleAlive.has(pid),
+				spawnImpl: (cmd, args) => {
+					events.push(`spawn:${cmd}:${args[0]}`);
+					const child = new EventEmitter();
+					child.stderr = new EventEmitter();
+					queueMicrotask(() => child.emit("exit", 1, null));
+					return child;
+				},
+				log: { info: () => {}, warn: () => {}, error: () => {} },
+			});
+			const started = await manager.start();
+			assert.equal(started, false);
+			assert.deepEqual(events, ["kill:2026:SIGTERM", "spawn:/usr/bin/open:-g"]);
+		});
 	} finally {
 		cleanup();
 	}

@@ -8,6 +8,9 @@ import Security
 /// - Directory `<config_dir>/run/computer-use`: `0700`
 /// - `host.json` & `wizard-resume.json`: `0600` written via atomic temp file + `rename(2)`
 public final class DiscoveryStore: @unchecked Sendable {
+    public typealias SupersededHandler = @Sendable () -> Void
+    public typealias PidLivenessProbe = @Sendable (Int32) -> Bool
+
     public let configDir: URL
     public let runDir: URL
     public let hostFileURL: URL
@@ -20,8 +23,21 @@ public final class DiscoveryStore: @unchecked Sendable {
     private var heartbeatTimer: DispatchSourceTimer?
     private let timerQueue = DispatchQueue(label: "com.local-operator.computer.discovery-heartbeat")
     private var currentRecord: DiscoveryRecord?
+    private var supersededHandler: SupersededHandler?
+    private let isPidAlive: PidLivenessProbe
 
-    public init(configDir: URL) {
+    public static func defaultIsPidAlive(_ pid: Int32) -> Bool {
+        guard pid > 0 else { return false }
+        if kill(pid, 0) == 0 {
+            return true
+        }
+        return errno == EPERM
+    }
+
+    public init(
+        configDir: URL,
+        isPidAlive: @escaping PidLivenessProbe = DiscoveryStore.defaultIsPidAlive
+    ) {
         self.configDir = configDir
         self.runDir = configDir
             .appendingPathComponent("run", isDirectory: true)
@@ -31,6 +47,7 @@ public final class DiscoveryStore: @unchecked Sendable {
         self.restartCheckpointURL = runDir.appendingPathComponent("restart-checkpoint.json")
         self.restartIntentURL = runDir.appendingPathComponent("restart-intent.json")
         self.shortcutConfigURL = runDir.appendingPathComponent("shortcut.json")
+        self.isPidAlive = isPidAlive
     }
 
     /// Resolves the default Local Operator config directory (`$LOCAL_OPERATOR_CONFIG_DIR`
@@ -73,22 +90,51 @@ public final class DiscoveryStore: @unchecked Sendable {
     }
 
     /// Writes `host.json` atomically (`0600`) and starts the 15s heartbeat updater.
-    public func publish(record: DiscoveryRecord) throws {
+    /// When `onSuperseded` is provided, it is invoked at most once if `refreshHeartbeat` detects
+    /// that a newer live companion instance has replaced `host.json`.
+    public func publish(record: DiscoveryRecord, onSuperseded: SupersededHandler? = nil) throws {
         try writeAtomicJSON(record, to: hostFileURL)
         lock.lock()
         currentRecord = record
+        supersededHandler = onSuperseded
         startHeartbeatLocked()
         lock.unlock()
     }
 
-    /// Updates `heartbeat_at` immediately on disk.
+    /// Updates `heartbeat_at` immediately on disk unless another live companion instance has
+    /// superseded `host.json`, in which case this instance yields without clobbering `host.json`.
     public func refreshHeartbeat(now: Double = Date().timeIntervalSince1970) throws {
         lock.lock()
         guard let existing = currentRecord else {
             lock.unlock()
             return
         }
-        let updated = existing.withHeartbeat(now)
+        lock.unlock()
+
+        if let data = try? Data(contentsOf: hostFileURL),
+           let onDisk = try? JSONDecoder().decode(DiscoveryRecord.self, from: data),
+           onDisk.instanceId != existing.instanceId,
+           onDisk.pid != existing.pid,
+           onDisk.pid > 0,
+           isPidAlive(onDisk.pid)
+        {
+            lock.lock()
+            heartbeatTimer?.cancel()
+            heartbeatTimer = nil
+            currentRecord = nil
+            let handler = supersededHandler
+            supersededHandler = nil
+            lock.unlock()
+            handler?()
+            return
+        }
+
+        lock.lock()
+        guard let stillOwned = currentRecord, stillOwned.instanceId == existing.instanceId else {
+            lock.unlock()
+            return
+        }
+        let updated = stillOwned.withHeartbeat(now)
         currentRecord = updated
         lock.unlock()
         try writeAtomicJSON(updated, to: hostFileURL)
@@ -100,6 +146,7 @@ public final class DiscoveryStore: @unchecked Sendable {
         heartbeatTimer?.cancel()
         heartbeatTimer = nil
         currentRecord = nil
+        supersededHandler = nil
         lock.unlock()
 
         guard let data = try? Data(contentsOf: hostFileURL),

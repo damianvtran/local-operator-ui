@@ -1054,6 +1054,357 @@ function clearRestartIntent(env: NodeJS.ProcessEnv = process.env): void {
 	}
 }
 
+export interface ProcessListEntry {
+	pid: number;
+	command: string;
+}
+
+const RE_PS_NEWLINE = /\r?\n/;
+const RE_PS_ENTRY = /^(\d+)\s+(.+)$/;
+const RE_COMPANION_EXEC =
+	/^((?:\/[^\n]+)?\/LocalOperatorComputer|LocalOperatorComputer)(?:\s+(.*))?$/;
+const RE_EXEC_HAS_FLAG = /\s-[a-zA-Z-]/;
+const RE_CONFIG_DIR_ARG =
+	/(?:^|\s)--config-dir(?:=|\s+)(?:"([^"]+)"|'([^']+)'|(.+?))(?=\s+--|$)/;
+
+const TRANSIENT_COMPANION_FLAG_RES: readonly RegExp[] = [
+	/(?:^|\s)--lo-computer-probe(?:$|\s|=)/,
+	/(?:^|\s)--render-qa-snapshots(?:$|\s|=)/,
+	/(?:^|\s)--verify-pill-editing(?:$|\s|=)/,
+	/(?:^|\s)--benchmark-actions(?:$|\s|=)/,
+	/(?:^|\s)--qa-render-cursor(?:$|\s|=)/,
+];
+
+function expandTildePath(inputPath: string, home: string): string {
+	if (inputPath === "~") return home;
+	if (inputPath.startsWith("~/")) {
+		return join(home, inputPath.slice(2));
+	}
+	return inputPath;
+}
+
+/** Resolve the canonical Computer config dir matching Swift's `DiscoveryStore.defaultConfigDir`. */
+export function resolveComputerConfigDir(
+	env: NodeJS.ProcessEnv = process.env,
+	home: string = homedir(),
+): string {
+	const raw = env.LOCAL_OPERATOR_CONFIG_DIR?.trim();
+	if (raw) {
+		return resolve(expandTildePath(raw, home));
+	}
+	return resolve(join(home, ".local-operator"));
+}
+
+/** Parse POSIX `ps -ww -axo pid=,command=` output into structured entries. */
+export function parsePsProcessList(stdout: string): ProcessListEntry[] {
+	const entries: ProcessListEntry[] = [];
+	for (const rawLine of stdout.split(RE_PS_NEWLINE)) {
+		const line = rawLine.trim();
+		if (!line) continue;
+		const match = RE_PS_ENTRY.exec(line);
+		if (!match) continue;
+		const pid = Number.parseInt(match[1], 10);
+		if (!Number.isInteger(pid) || pid <= 0) continue;
+		entries.push({ pid, command: match[2] });
+	}
+	return entries;
+}
+
+function defaultListPosixProcesses(): ProcessListEntry[] {
+	try {
+		const out = execFileSync("/bin/ps", ["-ww", "-axo", "pid=,command="], {
+			encoding: "utf8",
+			timeout: 3_000,
+			maxBuffer: 4 * 1024 * 1024,
+		});
+		return parsePsProcessList(out);
+	} catch {
+		return [];
+	}
+}
+
+interface ParsedCompanionCommand {
+	explicitConfigDir: string | null;
+	effectiveConfigDir: string;
+}
+
+/**
+ * Parses a POSIX process command line if and only if it runs a persistent
+ * `LocalOperatorComputer` companion (excluding transient probe/QA/benchmark flags
+ * and unrelated processes that happen to mention `LocalOperatorComputer`).
+ */
+function parsePersistentCompanionCommand(
+	command: string,
+	options: { defaultConfigDir: string; home: string },
+): ParsedCompanionCommand | null {
+	const trimmed = command.trim();
+	const execMatch = RE_COMPANION_EXEC.exec(trimmed);
+	if (!execMatch) return null;
+	const execPath = execMatch[1];
+	// Reject shell wrappers like `/bin/bash -c /path/LocalOperatorComputer` or quoted argv strings.
+	if (
+		execPath !== COMPUTER_MACOS_EXECUTABLE &&
+		(RE_EXEC_HAS_FLAG.test(execPath) ||
+			execPath.includes('"') ||
+			execPath.includes("'"))
+	) {
+		return null;
+	}
+	const argsPart = execMatch[2] ?? "";
+	for (const flagRe of TRANSIENT_COMPANION_FLAG_RES) {
+		if (flagRe.test(argsPart)) {
+			return null;
+		}
+	}
+
+	let explicitConfigDir: string | null = null;
+	const cfgMatch = RE_CONFIG_DIR_ARG.exec(argsPart);
+	if (cfgMatch) {
+		const rawDir = (cfgMatch[1] ?? cfgMatch[2] ?? cfgMatch[3] ?? "").trim();
+		if (rawDir && !rawDir.startsWith("--")) {
+			explicitConfigDir = resolve(expandTildePath(rawDir, options.home));
+		}
+	}
+	return {
+		explicitConfigDir,
+		effectiveConfigDir: explicitConfigDir ?? options.defaultConfigDir,
+	};
+}
+
+/**
+ * Returns PIDs of stale persistent `LocalOperatorComputer` companions bound to THIS exact
+ * `configDir` (never touches companions bound to any other `--config-dir`, transient probe/QA
+ * runs, `selfPid`, or unrelated processes).
+ */
+export function findStaleCompanionPidsForConfigDir(options: {
+	configDir: string;
+	defaultConfigDir?: string;
+	home?: string;
+	selfPid?: number;
+	hostRecord?: HostDiscoveryRecord | null;
+	platform?: string;
+	listProcesses?: () => ProcessListEntry[];
+}): number[] {
+	const platform = options.platform ?? process.platform;
+	if (platform === "win32") return [];
+	const home = options.home ?? homedir();
+	const selfPid = options.selfPid ?? process.pid;
+	const targetConfigDir = resolve(expandTildePath(options.configDir, home));
+	const defaultConfigDir = resolve(
+		expandTildePath(
+			options.defaultConfigDir ?? join(home, ".local-operator"),
+			home,
+		),
+	);
+	const listProcesses = options.listProcesses ?? defaultListPosixProcesses;
+	const processes = listProcesses();
+	const matched = new Set<number>();
+
+	for (const entry of processes) {
+		if (
+			!Number.isInteger(entry.pid) ||
+			entry.pid <= 0 ||
+			entry.pid === selfPid
+		) {
+			continue;
+		}
+		const parsed = parsePersistentCompanionCommand(entry.command, {
+			defaultConfigDir,
+			home,
+		});
+		if (!parsed) continue;
+		if (parsed.effectiveConfigDir === targetConfigDir) {
+			matched.add(entry.pid);
+			continue;
+		}
+		// Handle env-configured companions (`LOCAL_OPERATOR_CONFIG_DIR=<target>`) that omitted
+		// `--config-dir` on argv but explicitly published `host.json` inside `targetConfigDir`.
+		if (
+			options.hostRecord &&
+			entry.pid === options.hostRecord.pid &&
+			parsed.explicitConfigDir === null
+		) {
+			matched.add(entry.pid);
+		}
+	}
+
+	return [...matched].sort((a, b) => a - b);
+}
+
+/**
+ * Terminates stale same-`configDir` `LocalOperatorComputer` processes cleanly (`SIGTERM`,
+ * waiting up to `termWaitMs`, then `SIGKILL` fallback) BEFORE staging replaces the `.app`
+ * bundle on disk or LaunchServices spawns a fresh `--managed` companion.
+ *
+ * Preserves an active external (`session_id !== "desktop-ui"`) `agent_tool` lease holder
+ * when running the same version and the `.app` bundle does not need restaging.
+ */
+export async function terminateStaleCompanionsForConfigDir(options: {
+	configDir: string;
+	defaultConfigDir?: string;
+	home?: string;
+	selfPid?: number;
+	hostRecord?: HostDiscoveryRecord | null;
+	appVersion?: string;
+	bundleWillUpdate?: boolean;
+	platform?: string;
+	fetchImpl?: typeof fetch;
+	listProcesses?: () => ProcessListEntry[];
+	killProcess?: (pid: number, signal: NodeJS.Signals) => void;
+	isAlive?: (pid: number) => boolean;
+	sleepMs?: (ms: number) => Promise<void>;
+	termWaitMs?: number;
+	killWaitMs?: number;
+	log?: { info: (msg: string) => void; warn: (msg: string) => void };
+}): Promise<{ terminatedPids: number[]; skippedLeasePids: number[] }> {
+	const candidates = findStaleCompanionPidsForConfigDir({
+		configDir: options.configDir,
+		defaultConfigDir: options.defaultConfigDir,
+		home: options.home,
+		selfPid: options.selfPid,
+		hostRecord: options.hostRecord,
+		platform: options.platform,
+		listProcesses: options.listProcesses,
+	});
+	if (candidates.length === 0) {
+		return { terminatedPids: [], skippedLeasePids: [] };
+	}
+
+	const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+	const killProcess =
+		options.killProcess ??
+		((pid: number, signal: NodeJS.Signals) => {
+			process.kill(pid, signal);
+		});
+	const isAlive = options.isAlive ?? isProcessAlive;
+	const sleepMs =
+		options.sleepMs ??
+		((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+	const termWaitMs = options.termWaitMs ?? 1_500;
+	const killWaitMs = options.killWaitMs ?? 300;
+	const skippedLeasePids: number[] = [];
+	const toTerminate: number[] = [];
+
+	for (const pid of candidates) {
+		if (
+			options.hostRecord &&
+			pid === options.hostRecord.pid &&
+			!options.bundleWillUpdate &&
+			options.appVersion &&
+			options.hostRecord.app_version === options.appVersion
+		) {
+			let externalLeaseSessionId: string | null = null;
+			try {
+				const res = await fetchImpl(
+					`http://127.0.0.1:${options.hostRecord.port}/status`,
+					{
+						method: "GET",
+						headers: { [HEADER_SESSION_KEY]: options.hostRecord.session_key },
+						signal: AbortSignal.timeout(1_000),
+					},
+				);
+				if (res.ok) {
+					const body = (await res.json()) as {
+						active_lease?: { session_id?: string | null } | null;
+					};
+					const sid = body.active_lease?.session_id;
+					if (
+						typeof sid === "string" &&
+						sid.length > 0 &&
+						sid !== "desktop-ui"
+					) {
+						externalLeaseSessionId = sid;
+					}
+				}
+			} catch {
+				// Unreachable status means stale companion — proceed with cleanup.
+			}
+			if (externalLeaseSessionId) {
+				options.log?.warn(
+					`[computer] skipping displacement of same-version companion pid=${pid} holding external lease ${externalLeaseSessionId}`,
+				);
+				skippedLeasePids.push(pid);
+				continue;
+			}
+		}
+		toTerminate.push(pid);
+	}
+
+	if (toTerminate.length === 0) {
+		return { terminatedPids: [], skippedLeasePids };
+	}
+
+	for (const pid of toTerminate) {
+		try {
+			killProcess(pid, "SIGTERM");
+		} catch {
+			// Process may have already exited.
+		}
+	}
+
+	const termDeadline = Date.now() + termWaitMs;
+	let remaining = toTerminate.filter((pid) => isAlive(pid));
+	while (remaining.length > 0 && Date.now() < termDeadline) {
+		await sleepMs(50);
+		remaining = remaining.filter((pid) => isAlive(pid));
+	}
+
+	if (remaining.length > 0) {
+		for (const pid of remaining) {
+			try {
+				killProcess(pid, "SIGKILL");
+			} catch {
+				// Already exited.
+			}
+		}
+		const killDeadline = Date.now() + killWaitMs;
+		while (remaining.some((pid) => isAlive(pid)) && Date.now() < killDeadline) {
+			await sleepMs(25);
+		}
+	}
+
+	options.log?.info(
+		`[computer] terminated stale same-configDir companion pid(s): ${toTerminate.join(", ")}`,
+	);
+	return { terminatedPids: toTerminate, skippedLeasePids };
+}
+
+/** Check whether `stageMacosCompanion` will replace the staged `.app` bundle on disk. */
+function willMacosCompanionRestage(options: {
+	bundledAppPath: string;
+	appVersion: string;
+	home?: string;
+	run?: ExecRunner;
+	requireSignature?: boolean;
+}): boolean {
+	const home = options.home ?? homedir();
+	const run = options.run ?? defaultExecRunner;
+	const requireSignature = options.requireSignature ?? true;
+	const root = macosStagingRoot(home);
+	const destApp = join(root, COMPUTER_MACOS_APP_NAME);
+	const receiptPath = join(root, "receipt.json");
+	const execRel = join("Contents", "MacOS", COMPUTER_MACOS_EXECUTABLE);
+	if (!existsSync(destApp) || !existsSync(receiptPath)) return true;
+	if (!existsSync(join(destApp, execRel))) return true;
+	try {
+		const receipt = JSON.parse(
+			readFileSync(receiptPath, "utf8"),
+		) as StagedReceipt;
+		if (receipt.version !== options.appVersion) return true;
+		if (!requireSignature) return false;
+		const srcSig = verifyMacosBundleSignature(options.bundledAppPath, run);
+		if (!srcSig.ok) return true;
+		if (srcSig.cdhash !== null && receipt.cdhash !== srcSig.cdhash) return true;
+		const stagedSig = verifyMacosBundleSignature(destApp, run);
+		return (
+			!stagedSig.ok ||
+			(srcSig.cdhash !== null && stagedSig.cdhash !== srcSig.cdhash)
+		);
+	} catch {
+		return true;
+	}
+}
+
 /** Check whether a numeric POSIX PID still refers to a live process via signal 0. */
 function isProcessAlive(pid: number): boolean {
 	if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -1571,6 +1922,10 @@ export interface ComputerHostManagerOptions {
 	execRunner?: ExecRunner;
 	spawnImpl?: typeof spawn;
 	fetchImpl?: typeof fetch;
+	/** Optional process list / signal hooks for stale companion cleanup tests. */
+	listProcesses?: () => ProcessListEntry[];
+	killProcess?: (pid: number, signal: NodeJS.Signals) => void;
+	isProcessAliveImpl?: (pid: number) => boolean;
 	/** Optional WebSocket factory override for Stage B live bridge tests (defaults to native WebSocket). */
 	createWebSocket?: VoiceLockLiveWebSocketFactory;
 	/** Optional drain timeout after `session.flush` on continuous-listening stop (default 1200 ms). */
@@ -1643,6 +1998,9 @@ export class ComputerHostManager {
 	private readonly execRunner: ExecRunner;
 	private readonly spawnImpl?: typeof spawn;
 	private readonly fetchImpl: typeof fetch;
+	private readonly listProcesses?: () => ProcessListEntry[];
+	private readonly killProcess?: (pid: number, signal: NodeJS.Signals) => void;
+	private readonly isProcessAliveImpl?: (pid: number) => boolean;
 	private readonly createWebSocket?: VoiceLockLiveWebSocketFactory;
 	private readonly liveFlushDrainMs?: number;
 	private readonly installedAppDirs?: string[];
@@ -1759,6 +2117,9 @@ export class ComputerHostManager {
 		this.execRunner = options.execRunner ?? defaultExecRunner;
 		this.spawnImpl = options.spawnImpl;
 		this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
+		this.listProcesses = options.listProcesses;
+		this.killProcess = options.killProcess;
+		this.isProcessAliveImpl = options.isProcessAliveImpl;
 		this.createWebSocket = options.createWebSocket;
 		this.liveFlushDrainMs = options.liveFlushDrainMs;
 		this.installedAppDirs = options.installedAppDirs;
@@ -2153,8 +2514,39 @@ export class ComputerHostManager {
 			return false;
 		}
 
+		const isMacosBundle =
+			this.platform === "darwin" && this.bundledPath.endsWith(".app");
+		const bundleWillUpdate = isMacosBundle
+			? willMacosCompanionRestage({
+					bundledAppPath: this.bundledPath,
+					appVersion: this.appVersion,
+					home: this.home,
+					run: this.execRunner,
+					requireSignature: this.isPackaged,
+				})
+			: false;
+
+		// Terminate stale same-configDir companions BEFORE replacing the staged `.app` bundle
+		// on disk (so CoreAudio never silently mutes an old running companion to -120 dBFS) and
+		// BEFORE LaunchServices spawns the fresh `--managed` instance (preventing duplicate
+		// companions fighting over host.json and hotkeys).
+		await terminateStaleCompanionsForConfigDir({
+			configDir: resolveComputerConfigDir(this.env, this.home),
+			defaultConfigDir: join(this.home, ".local-operator"),
+			home: this.home,
+			hostRecord: readHostDiscoveryRecord(this.env),
+			appVersion: this.appVersion,
+			bundleWillUpdate,
+			platform: this.platform,
+			fetchImpl: this.fetchImpl,
+			listProcesses: this.listProcesses,
+			killProcess: this.killProcess,
+			isAlive: this.isProcessAliveImpl,
+			log: this.log,
+		});
+
 		try {
-			if (this.platform === "darwin" && this.bundledPath.endsWith(".app")) {
+			if (isMacosBundle) {
 				const staged = stageMacosCompanion({
 					bundledAppPath: this.bundledPath,
 					appVersion: this.appVersion,

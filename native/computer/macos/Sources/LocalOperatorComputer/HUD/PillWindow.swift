@@ -77,6 +77,7 @@ public final class PillWindowController {
     private var panel: PillPanel?
     private var glassSurface: NativeGlassSurfaceView?
     private var rowView: PillRowView?
+    private var levelProvider: (() -> Float)?
     private var pinnedScreenID: CGDirectDisplayID?
 
     public private(set) var presentationMode: PillPresentationMode = .hidden
@@ -135,6 +136,19 @@ public final class PillWindowController {
         setPresentationMode(.full, source: source, focusField: focusField)
     }
 
+    public func setLevelProvider(_ provider: (() -> Float)?) {
+        self.levelProvider = provider
+        rowView?.waveformView.levelProvider = provider
+    }
+
+    public func setWaveformPreview(level: CGFloat?, phase: CGFloat?, reducedMotion: Bool = false) {
+        rowView?.waveformView.setPreview(level: level, phase: phase, reducedMotion: reducedMotion)
+    }
+
+    public func resignEmptyInputFocusForVoice() {
+        rowView?.resignEmptyInputFocusForVoice()
+    }
+
     /// Transitions the single `PillPanel` between `.hidden`, `.full` (`352×40`), and `.compactMic`
     /// (`40×40` centered on the full pill's exact midpoint). Instant geometry swap (Reduce Motion clean).
     public func setPresentationMode(
@@ -146,6 +160,7 @@ public final class PillWindowController {
 
         if mode == .hidden {
             presentationMode = .hidden
+            rowView?.stopWaveformAnimation()
             panel?.orderOut(nil)
             pinnedScreenID = nil
             return
@@ -175,7 +190,11 @@ public final class PillWindowController {
         rowView?.update(micState: micState, taskState: taskState, partialSpeech: partialSpeech, liveCue: liveCue)
         onFrameChanged?(targetFrame)
 
-        if mode == .full && focusField {
+        let shouldFocus = focusField && !(
+            (micState == .listening || micState == .speechDetected)
+                && (rowView?.currentDraft().isEmpty ?? true)
+        )
+        if mode == .full && shouldFocus {
             // Explicit shortcut focuses the field WITHOUT activating the main app.
             panel?.makeKeyAndOrderFront(nil)
             if let field = rowView?.inputField {
@@ -185,6 +204,8 @@ public final class PillWindowController {
             // Compact mic, voice event, or status update NEVER steals focus.
             panel?.orderFrontRegardless()
         }
+        // Re-sync display link AFTER ordering front so `window.isVisible` is already true.
+        rowView?.waveformView.syncDisplayLinkState()
     }
 
     public func hide(source: InvocationSource) {
@@ -203,6 +224,8 @@ public final class PillWindowController {
         partialSpeech: String? = nil
     ) {
         guard source == .directUI else { return }
+        let enteringVoice = (self.micState == .off || self.micState == .muted)
+            && (micState == .listening || micState == .speechDetected)
         self.micState = micState
         self.taskState = taskState
         self.partialSpeech = partialSpeech
@@ -211,6 +234,9 @@ public final class PillWindowController {
         // user is verified speaking, so no caller has to remember to clear it.
         if micState != .listening {
             liveCue = nil
+        }
+        if enteringVoice {
+            rowView?.resignEmptyInputFocusForVoice()
         }
         rowView?.update(micState: micState, taskState: taskState, partialSpeech: partialSpeech, liveCue: liveCue)
     }
@@ -278,6 +304,7 @@ public final class PillWindowController {
 
         let row = PillRowView(frame: NSRect(origin: .zero, size: frame.size))
         row.autoresizingMask = [.width, .height]
+        row.waveformView.levelProvider = levelProvider
         row.onSubmit = { [weak self] text in self?.onSubmit?(text) }
         row.onToggleMic = { [weak self] in self?.onToggleMic?() }
         row.onStop = { [weak self] in self?.onStop?() }
@@ -355,7 +382,7 @@ public final class PillWindowController {
 
     @objc private func handleAccessibilityDisplayChanged() {
         glassSurface?.refreshMaterial()
-        rowView?.applyState()
+        rowView?.refreshAccessibilityMotion()
     }
 
     private static func displayID(for screen: NSScreen) -> CGDirectDisplayID? {
