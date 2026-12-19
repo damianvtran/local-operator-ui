@@ -1032,11 +1032,22 @@ test("the rail draws the shared accent badge, and the bordered mark is left wher
 
 test("zero draws no mark of either kind, and the name states one only when it is drawn", () => {
 	const nav = code(NAV);
-	assert.match(nav, /\{attention > 0 && \(/, "zero draws no badge");
+	/* The marks are gated on `sidebarBadgeMark`, which answers null for a count of
+	   zero in every Badge style (pinned in sidebar-navigation-style.test.mjs). */
+	assert.match(
+		nav,
+		/\{cornerMark !== null && \(/,
+		"zero draws no corner badge",
+	);
+	assert.match(
+		nav,
+		/\{trailingMark !== null && \(/,
+		"zero draws no trailing badge",
+	);
 	assert.match(nav, /\{item\.working && \(/, "and zero draws no working mark");
 	assert.match(
 		nav,
-		/aria-label=\{\s*expanded && markLabel === item\.label \? undefined : markLabel,?\s*\}/,
+		/aria-label=\{\s*expanded && !icon && markLabel === item\.label\s*\? undefined\s*: markLabel,?\s*\}/,
 		"the accessible name states whichever mark is drawn, in BOTH widths, and only when one is",
 	);
 });
