@@ -3880,6 +3880,68 @@ function nonemptyWireString(value: unknown): value is string {
 	return typeof value === "string" && value.trim().length > 0;
 }
 
+function positiveTimestamp(value: unknown): value is number {
+	return finiteTimestamp(value) && value > 0;
+}
+
+/**
+ * Accept only the version-1 source/state/kind/timestamp PAIR that can support
+ * definite account copy. Independent enum checks are insufficient: core emits
+ * direct metadata only for typed billing, and cached metadata only after its
+ * non-passive stored-OAuth subscription identity checks. This pure consumer
+ * guard preserves that distinction without an account or quota lookup.
+ *
+ * A cached reset is compared with the FAILURE observation, never Date.now.
+ * It may validly elapse before render; the summary then omits only the
+ * relative reset clause rather than retroactively invalidating the evidence.
+ */
+export function isDefiniteProviderLimitEvidence(
+	value: unknown,
+): value is ProviderLimitEvidence {
+	if (typeof value !== "object" || value === null || Array.isArray(value))
+		return false;
+	const candidate = value as Record<string, unknown>;
+	const {
+		provider,
+		model_id,
+		brand,
+		state,
+		kind,
+		resets_at_ms,
+		observed_at_ms,
+		evidence_at_ms,
+		source,
+	} = candidate;
+	if (
+		candidate.version !== 1 ||
+		!nonemptyWireString(provider) ||
+		!nonemptyWireString(model_id) ||
+		!nonemptyWireString(brand) ||
+		!positiveTimestamp(observed_at_ms) ||
+		!positiveTimestamp(evidence_at_ms)
+	)
+		return false;
+	if (source === "incident") {
+		return (
+			state === "depleted" &&
+			(kind === "balance" || kind === "radient") &&
+			resets_at_ms === null &&
+			evidence_at_ms === observed_at_ms
+		);
+	}
+	if (
+		source !== "cached" ||
+		state !== "limit_reached" ||
+		kind !== "subscription"
+	)
+		return false;
+	return (
+		evidence_at_ms <= observed_at_ms &&
+		finiteTimestamp(resets_at_ms) &&
+		resets_at_ms > observed_at_ms
+	);
+}
+
 function sameProviderLimit(
 	a: ProviderLimitEvidence,
 	b: ProviderLimitEvidence,
@@ -3908,9 +3970,7 @@ function providerLimitEvidence(
 	incidentProvider: string | null,
 	previous?: ProviderLimitEvidence,
 ): ProviderLimitEvidence | undefined {
-	if (typeof value !== "object" || value === null || Array.isArray(value))
-		return undefined;
-	const candidate = value as Record<string, unknown>;
+	if (!isDefiniteProviderLimitEvidence(value)) return undefined;
 	const {
 		provider,
 		model_id,
@@ -3921,30 +3981,7 @@ function providerLimitEvidence(
 		observed_at_ms,
 		evidence_at_ms,
 		source,
-	} = candidate;
-	if (
-		candidate.version !== 1 ||
-		!nonemptyWireString(provider) ||
-		!nonemptyWireString(model_id) ||
-		!nonemptyWireString(brand)
-	)
-		return undefined;
-	if (state !== "limit_reached" && state !== "depleted") return undefined;
-	if (kind !== "subscription" && kind !== "balance" && kind !== "radient")
-		return undefined;
-	if (source !== "cached" && source !== "incident") return undefined;
-	const resetsAtMs =
-		resets_at_ms === null
-			? null
-			: finiteTimestamp(resets_at_ms)
-				? resets_at_ms
-				: undefined;
-	if (
-		resetsAtMs === undefined ||
-		!finiteTimestamp(observed_at_ms) ||
-		!finiteTimestamp(evidence_at_ms)
-	)
-		return undefined;
+	} = value;
 	const head = incidentProvider?.trim() ?? "";
 	if (!head || `${provider}/${model_id}` !== head) return undefined;
 	const parsed: ProviderLimitEvidence = {
@@ -3954,7 +3991,7 @@ function providerLimitEvidence(
 		brand,
 		state,
 		kind,
-		resets_at_ms: resetsAtMs,
+		resets_at_ms,
 		observed_at_ms,
 		evidence_at_ms,
 		source,

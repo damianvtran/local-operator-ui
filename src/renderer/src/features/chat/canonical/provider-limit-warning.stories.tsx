@@ -104,32 +104,49 @@ export default meta;
 type Story = StoryObj;
 
 export const SubscriptionLimitWithReset: Story = {
-	render: () => (
-		<Frame
-			transcript={warningState({
-				id: "story-subscription-reset",
-				providerLimit: evidence({
-					kind: "subscription",
-					state: "limit_reached",
-					resets_at_ms: Date.now() + 59 * 60_000,
-				}),
-			})}
-		/>
-	),
+	render: () => {
+		const renderedAt = Date.now();
+		const observedAt = renderedAt - 60_000;
+		return (
+			<Frame
+				transcript={warningState({
+					id: "story-subscription-reset",
+					providerLimit: evidence({
+						kind: "subscription",
+						state: "limit_reached",
+						source: "cached",
+						observed_at_ms: observedAt,
+						evidence_at_ms: observedAt - 60_000,
+						resets_at_ms: renderedAt + 59 * 60_000,
+					}),
+				})}
+			/>
+		);
+	},
 };
 
-export const SubscriptionLimitWithoutReset: Story = {
-	render: () => (
-		<Frame
-			transcript={warningState({
-				id: "story-subscription-no-reset",
-				providerLimit: evidence({
-					kind: "subscription",
-					state: "depleted",
-				}),
-			})}
-		/>
-	),
+export const SubscriptionResetElapsed: Story = {
+	render: () => {
+		const renderedAt = Date.now();
+		const observedAt = renderedAt - 2 * 60_000;
+		return (
+			<Frame
+				transcript={warningState({
+					id: "story-subscription-reset-elapsed",
+					providerLimit: evidence({
+						kind: "subscription",
+						state: "limit_reached",
+						source: "cached",
+						observed_at_ms: observedAt,
+						evidence_at_ms: observedAt - 60_000,
+						// Future at observation, elapsed at render: keep the definite
+						// subscription sentence but omit only the relative clause.
+						resets_at_ms: renderedAt - 60_000,
+					}),
+				})}
+			/>
+		);
+	},
 };
 
 export const DeepSeekBalance: Story = {
@@ -138,6 +155,25 @@ export const DeepSeekBalance: Story = {
 			transcript={warningState({
 				id: "story-deepseek-balance",
 				providerLimit: evidence(),
+			})}
+		/>
+	),
+};
+
+export const RadientBalance: Story = {
+	render: () => (
+		<Frame
+			transcript={warningState({
+				id: "story-radient-balance",
+				category: "billing",
+				provider: "radient/auto",
+				raw: "HTTP 402: insufficient credits",
+				providerLimit: evidence({
+					provider: "radient",
+					model_id: "auto",
+					brand: "Radient",
+					kind: "radient",
+				}),
 			})}
 		/>
 	),

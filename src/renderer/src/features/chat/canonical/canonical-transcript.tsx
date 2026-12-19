@@ -396,6 +396,7 @@ import {
 	type TranscriptImage,
 	type TranscriptRecord,
 	type TranscriptState,
+	isDefiniteProviderLimitEvidence,
 	isInterruptedFault,
 	isPictureRef,
 	streamDiagnostics,
@@ -3343,17 +3344,16 @@ function resetRelativeTime(
 function providerLimitSummary(
 	evidence: ProviderLimitEvidence | undefined,
 ): string | null {
-	if (!evidence) return null;
-	if (
-		evidence.kind === "subscription" &&
-		(evidence.state === "limit_reached" || evidence.state === "depleted")
-	) {
+	// Records can be constructed outside the reducer; never let a bypassed or
+	// malformed object turn an uncertain diagnostic into a definite claim.
+	if (!isDefiniteProviderLimitEvidence(evidence)) return null;
+	if (evidence.source === "cached" && evidence.kind === "subscription") {
 		const time = resetRelativeTime(evidence.resets_at_ms, Date.now());
 		return time
 			? t("ui.chat.canonical.notice.subscription_limit_reset", { time })
 			: t("ui.chat.canonical.notice.subscription_limit");
 	}
-	if (evidence.kind === "balance" && evidence.state === "depleted") {
+	if (evidence.source === "incident" && evidence.kind === "balance") {
 		return t("ui.chat.canonical.notice.out_of_credits", {
 			brand: evidence.brand,
 		});

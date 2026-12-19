@@ -3271,17 +3271,17 @@
 		"placeholders": {}
 	},
 	"ui.chat.canonical.notice.subscription_limit": {
-		"role": "transcript summary when structured evidence confirms a subscription limit without a future reset time",
+		"role": "transcript summary when valid cached subscription evidence confirms a limit whose reset was future at observation but has elapsed by render",
 		"tone": "direct factual sentence, no blame",
 		"length": "One short sentence.",
-		"note": "Use only for definite matching subscription evidence. Do not add a reset clause when the reset is absent, past, or invalid.",
+		"note": "Use only for valid cached subscription evidence whose finite reset was strictly after observation but is past at render; in that case omit only the reset clause. Missing, malformed, or ambiguous evidence, including a missing reset, must use the neutral fallback rather than this definite subscription sentence.",
 		"placeholders": {}
 	},
 	"ui.chat.canonical.notice.subscription_limit_reset": {
-		"role": "transcript summary when structured evidence confirms a subscription limit and a future reset time",
+		"role": "transcript summary when valid cached subscription evidence confirms a limit and its reset remains future at render",
 		"tone": "direct factual sentence with a helpful reset clause",
 		"length": "Two short sentences.",
-		"note": "The reset clause comes from structured incident evidence, never from parsing the diagnostic prose.",
+		"note": "Use only for valid cached subscription evidence whose reset was strictly after observation and remains future at render. The reset clause comes from structured evidence, never from parsing the diagnostic prose or fetching account state at render.",
 		"placeholders": {
 			"time": "Locale-aware relative time until the reset, such as 'in 59 minutes'."
 		}
