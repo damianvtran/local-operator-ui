@@ -71,3 +71,8 @@ export const ColourAndHeadings: Story = {
 		/>
 	),
 };
+
+/** A row of icons, with a dot for what needs you and nothing for what only informs. */
+export const IconsAndDots: Story = {
+	render: () => <Frame startAt={{ navStyle: "icons", badgeStyle: "off" }} />,
+};
