@@ -2619,6 +2619,7 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			op: z.literal("sessions.get"),
 			sessionId,
 			inlineUi: z.boolean().optional(),
+			inlineUiProviderLogin: z.boolean().optional(),
 			journalOrder: z.boolean().optional(),
 			orderIds: z.array(z.string().min(1).max(128)).max(512).optional(),
 			/*
@@ -2709,6 +2710,7 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			op: z.literal("sessions.history"),
 			sessionId,
 			inlineUi: z.boolean().optional(),
+			inlineUiProviderLogin: z.boolean().optional(),
 			beforeId: id.optional(),
 			aroundId: id.optional(),
 			limit: z.number().int().min(1).max(500).optional(),
@@ -2816,6 +2818,7 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			limit: z.number().int().min(1).max(500).optional(),
 			maxBytes: z.number().int().min(65_536).max(4_194_304).optional(),
 			inlineUi: z.boolean().optional(),
+			inlineUiProviderLogin: z.boolean().optional(),
 			journalOrder: z.boolean().optional(),
 		})
 		.strict(),
@@ -10939,6 +10942,7 @@ export type DesktopAPI = {
 				 */
 				openFrame?: boolean;
 				inlineUi?: boolean;
+				inlineUiProviderLogin?: boolean;
 				journalOrder?: boolean;
 				orderIds?: string[];
 				peerJournalSource?: boolean;
@@ -11209,6 +11213,12 @@ export type DesktopProvider = {
 	credential_optional: boolean;
 	/** A credential is actually present, in the store or the environment. */
 	has_credential: boolean;
+	/**
+	 * Core's current authoritative sign-in requirement, when negotiated.
+	 * Optional for older rows; absence never proves that sign-in is unnecessary.
+	 * Emission belongs to the Core provider-login contract, not this Desktop adapter.
+	 */
+	sign_in_required?: boolean;
 	stored_credentials: number;
 	base_url: string | null;
 	/** See `ProviderMethod.suggested_model`; optional for older backends. */
@@ -12650,7 +12660,11 @@ export function desktopEndpoint(request: DesktopRequest): {
 			};
 		case "sessions.get": {
 			const query = new URLSearchParams();
-			if (request.inlineUi === true) query.set("inline_ui", "1");
+			if (request.inlineUi === true) {
+				query.set("inline_ui", "1");
+				if (request.inlineUiProviderLogin === true)
+					query.set("inline_ui_provider_login", "1");
+			}
 			if (request.condensed === true) {
 				query.set("condensed", "1");
 				if (request.displayMode) query.set("display_mode", request.displayMode);
@@ -12723,7 +12737,11 @@ export function desktopEndpoint(request: DesktopRequest): {
 
 		case "sessions.history": {
 			const query = new URLSearchParams();
-			if (request.inlineUi === true) query.set("inline_ui", "1");
+			if (request.inlineUi === true) {
+				query.set("inline_ui", "1");
+				if (request.inlineUiProviderLogin === true)
+					query.set("inline_ui_provider_login", "1");
+			}
 			query.set(
 				"limit",
 				String(request.limit ?? (request.condensed ? 12 : 100)),
@@ -12837,7 +12855,11 @@ export function desktopEndpoint(request: DesktopRequest): {
 			if (request.journalOrder !== false) query.set("journal_order", "1");
 			query.set("supplements", "1");
 			query.set("diff_bindings", "1");
-			if (request.inlineUi === true) query.set("inline_ui", "1");
+			if (request.inlineUi === true) {
+				query.set("inline_ui", "1");
+				if (request.inlineUiProviderLogin === true)
+					query.set("inline_ui_provider_login", "1");
+			}
 			return {
 				path: `/v1/desktop/sessions/${request.sessionId}/history/span?${query}`,
 				method: "GET",

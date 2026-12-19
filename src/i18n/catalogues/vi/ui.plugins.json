@@ -9,6 +9,7 @@
 	"ui.plugins.loading": "Đang tải phần bổ trợ…",
 	"ui.plugins.load_error": "Không tải được phần bổ trợ.",
 	"ui.plugins.install": "Cài đặt",
+	"ui.plugins.install_and_sign_in": "Cài đặt và đăng nhập",
 	"ui.plugins.installing": "Đang cài…",
 	"ui.plugins.install_error": "Không cài được {name}. Thử lại.",
 	"ui.plugins.manage_sign_in": "Quản lý đăng nhập",

@@ -12900,6 +12900,7 @@ export type MessageParams = {
 	"ui.plugins.gcloud_setup_with_chief": { name: string };
 	"ui.plugins.google_verification": undefined;
 	"ui.plugins.install": undefined;
+	"ui.plugins.install_and_sign_in": undefined;
 	"ui.plugins.install_error": { name: string };
 	"ui.plugins.installed": undefined;
 	"ui.plugins.installed_empty": undefined;

@@ -1,0 +1,336 @@
+{
+  "schema": 1,
+  "date": "2026-12-18",
+  "namespace": "ui.plugins",
+  "reviewed_worktree_base": "6d680ad11e0a88bb8ff82a21f077886336b8e0fa",
+  "reviewed_worktree_head": "3c77c7a24657f7380f5c44997873fd2d33236d52",
+  "briefed_worktree_head": "35cd07738e11a7a1c65bfdedae1bffb0afbfceb9",
+  "scope": "Only ui.plugins.install_and_sign_in and its English context against 6d680ad11e0a. Full catalogue hashes bound by the receipts; 46 other messages byte-identical to base and not re-audited. Round 1, retest none.",
+  "canonical_evidence_root": "i18n/audits/evidence/<locale>/ui.plugins/<audit-id>/",
+  "equivalent_evidence_root": "i18n/receipts/",
+  "mapping": "Each immutable receipt is the audit record. canonical_record is its logical path, not a second copy. Locale suffixes distinguish records from one independent audit session.",
+  "translator": {
+    "agent": "i18n-translator",
+    "session": "54cd6894aabe",
+    "model": "openrouter/mistralai/mistral-5-flash",
+    "date": "2026-12-17",
+    "method": "Direct LLM; fallback null as recorded in each translator receipt (translation-only receipts, status translated)."
+  },
+  "auditor": {
+    "agent": "i18n-auditor",
+    "session": "534cbd904618",
+    "model": "anthropic/claude-sonnet-5-5",
+    "date": "2026-12-18",
+    "independent": true,
+    "fallback": null,
+    "model_identity_source": "Harness session header for this run. A cross-check against the session transcript was refused by the guardrail, so identity is not independently confirmed beyond the header."
+  },
+  "guide_revision": "fd71bf2921c59c074f6eac7cc7840a4282bc51e2",
+  "translator_guide_revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+  "records": [
+    {
+      "locale": "es",
+      "namespace": "ui.plugins",
+      "canonical_record": "i18n/audits/evidence/es/ui.plugins/534cbd904618-provider-login-es-plugins/record.json",
+      "agent": "i18n-auditor",
+      "model": "anthropic/claude-sonnet-5-5",
+      "date": "2026-12-18",
+      "result": "clean",
+      "instance": "534cbd904618-provider-login-es-plugins",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "receipt": "i18n/receipts/534cbd904618-provider-login-es-plugins.json",
+      "receipt_sha256": "c8e45d087e92901ce0e750271df9ef30fbcfc2a3f980cd77efee57f61c2a5b22",
+      "source_sha256": "beb894f65a978ffeafead612e6a208d6d49d4399fa0fd14089b8d1a50fe234f7",
+      "target_path": "src/i18n/catalogues/es/ui.plugins.json",
+      "target_sha256": "8bd49ef69487de0c5383c504507cc6b9a5dc2f5929db4688afce2e1381683250",
+      "string": {
+        "key": "ui.plugins.install_and_sign_in",
+        "source": "Install & sign in",
+        "target": "Instalar e iniciar sesión",
+        "verdict": "clean"
+      },
+      "translator_receipt": "i18n/receipts/generative-provider-login-translator-es-ui.plugins-54cd6894aabe.json",
+      "translator_receipt_sha256": "24c0b9f71ca720c30a112296ca69702f4e6aaf357e95f8831ecc82e86674f965",
+      "ledger_row": "i18n/ledger.json -> entries[locale=es, namespace=ui.plugins].auditors[instance=534cbd904618-provider-login-es-plugins]",
+      "scope": "Scope: 6d680ad11e0a88bb8ff82a21f077886336b8e0fa..3c77c7a24657f7380f5c44997873fd2d33236d52; independent 1-key delta audit of es/ui.plugins (ui.plugins.install_and_sign_in); 46 prior keys byte-identical to base; English context and translator receipt verified.",
+      "note": "Clean: 1 key, 0 findings. Install-then-sign-in meaning, register, neighbour/card wording, ICU/NFC and receipt hashes passed. Rendered fit remains with designer/QA."
+    },
+    {
+      "locale": "fr",
+      "namespace": "ui.plugins",
+      "canonical_record": "i18n/audits/evidence/fr/ui.plugins/534cbd904618-provider-login-fr-plugins/record.json",
+      "agent": "i18n-auditor",
+      "model": "anthropic/claude-sonnet-5-5",
+      "date": "2026-12-18",
+      "result": "clean",
+      "instance": "534cbd904618-provider-login-fr-plugins",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "receipt": "i18n/receipts/534cbd904618-provider-login-fr-plugins.json",
+      "receipt_sha256": "cab6783431d94098c984aa7ac1f21deeed07191650452a8ce9256c1ef649075d",
+      "source_sha256": "beb894f65a978ffeafead612e6a208d6d49d4399fa0fd14089b8d1a50fe234f7",
+      "target_path": "src/i18n/catalogues/fr/ui.plugins.json",
+      "target_sha256": "9737a0ccda153cf1fb2d5bddac5c1fce404a7902aacd0b5ddf3b5f4b20fa6518",
+      "string": {
+        "key": "ui.plugins.install_and_sign_in",
+        "source": "Install & sign in",
+        "target": "Installer et se connecter",
+        "verdict": "clean"
+      },
+      "translator_receipt": "i18n/receipts/generative-provider-login-translator-fr-ui.plugins-54cd6894aabe.json",
+      "translator_receipt_sha256": "6980b00e6aafcc61f63c27b6afcd7666ad37806f4b4f6fab4e5869bc3a1a446b",
+      "ledger_row": "i18n/ledger.json -> entries[locale=fr, namespace=ui.plugins].auditors[instance=534cbd904618-provider-login-fr-plugins]",
+      "scope": "Scope: 6d680ad11e0a88bb8ff82a21f077886336b8e0fa..3c77c7a24657f7380f5c44997873fd2d33236d52; independent 1-key delta audit of fr/ui.plugins (ui.plugins.install_and_sign_in); 46 prior keys byte-identical to base; English context and translator receipt verified.",
+      "note": "Clean: 1 key, 0 findings. Install-then-sign-in meaning, register, neighbour/card wording, ICU/NFC and receipt hashes passed. Rendered fit remains with designer/QA."
+    },
+    {
+      "locale": "hi",
+      "namespace": "ui.plugins",
+      "canonical_record": "i18n/audits/evidence/hi/ui.plugins/534cbd904618-provider-login-hi-plugins/record.json",
+      "agent": "i18n-auditor",
+      "model": "anthropic/claude-sonnet-5-5",
+      "date": "2026-12-18",
+      "result": "clean",
+      "instance": "534cbd904618-provider-login-hi-plugins",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "receipt": "i18n/receipts/534cbd904618-provider-login-hi-plugins.json",
+      "receipt_sha256": "c7303a392ceb49a7e67c3bce4a482737ae338438e39a32b1cbff99c2f7b44fb8",
+      "source_sha256": "beb894f65a978ffeafead612e6a208d6d49d4399fa0fd14089b8d1a50fe234f7",
+      "target_path": "src/i18n/catalogues/hi/ui.plugins.json",
+      "target_sha256": "da11e7a25b8a7704c532b439fc961b825dacb4cd3f54e71db6742e0929953de4",
+      "string": {
+        "key": "ui.plugins.install_and_sign_in",
+        "source": "Install & sign in",
+        "target": "इंस्टॉल करें और साइन इन करें",
+        "verdict": "clean"
+      },
+      "translator_receipt": "i18n/receipts/generative-provider-login-translator-hi-ui.plugins-54cd6894aabe.json",
+      "translator_receipt_sha256": "fa7953a178e62c1c5ff67a2889bccde15855c5a470fa9e2ae6d9ecdccbca526e",
+      "ledger_row": "i18n/ledger.json -> entries[locale=hi, namespace=ui.plugins].auditors[instance=534cbd904618-provider-login-hi-plugins]",
+      "scope": "Scope: 6d680ad11e0a88bb8ff82a21f077886336b8e0fa..3c77c7a24657f7380f5c44997873fd2d33236d52; independent 1-key delta audit of hi/ui.plugins (ui.plugins.install_and_sign_in); 46 prior keys byte-identical to base; English context and translator receipt verified.",
+      "note": "Clean: 1 key, 0 findings. Install-then-sign-in meaning, register, neighbour/card wording, ICU/NFC and receipt hashes passed. Rendered fit remains with designer/QA."
+    },
+    {
+      "locale": "ru",
+      "namespace": "ui.plugins",
+      "canonical_record": "i18n/audits/evidence/ru/ui.plugins/534cbd904618-provider-login-ru-plugins/record.json",
+      "agent": "i18n-auditor",
+      "model": "anthropic/claude-sonnet-5-5",
+      "date": "2026-12-18",
+      "result": "clean",
+      "instance": "534cbd904618-provider-login-ru-plugins",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "receipt": "i18n/receipts/534cbd904618-provider-login-ru-plugins.json",
+      "receipt_sha256": "10e2acc6aa8cce57b0b9c7593d86fb6069fc87b381a12acd13faffb124358b34",
+      "source_sha256": "beb894f65a978ffeafead612e6a208d6d49d4399fa0fd14089b8d1a50fe234f7",
+      "target_path": "src/i18n/catalogues/ru/ui.plugins.json",
+      "target_sha256": "d6e78b3abfba676cf9af94c7ec810ad4ab58f69ea52783ced465fca0336aad67",
+      "string": {
+        "key": "ui.plugins.install_and_sign_in",
+        "source": "Install & sign in",
+        "target": "Установить и войти",
+        "verdict": "clean"
+      },
+      "translator_receipt": "i18n/receipts/generative-provider-login-translator-ru-ui.plugins-54cd6894aabe.json",
+      "translator_receipt_sha256": "16a612e865389124a3df0bb9b3c77abba125f2fb106452b11c62252fda0e64e1",
+      "ledger_row": "i18n/ledger.json -> entries[locale=ru, namespace=ui.plugins].auditors[instance=534cbd904618-provider-login-ru-plugins]",
+      "scope": "Scope: 6d680ad11e0a88bb8ff82a21f077886336b8e0fa..3c77c7a24657f7380f5c44997873fd2d33236d52; independent 1-key delta audit of ru/ui.plugins (ui.plugins.install_and_sign_in); 46 prior keys byte-identical to base; English context and translator receipt verified.",
+      "note": "Clean: 1 key, 0 findings. Install-then-sign-in meaning, register, neighbour/card wording, ICU/NFC and receipt hashes passed. Rendered fit remains with designer/QA."
+    },
+    {
+      "locale": "ur",
+      "namespace": "ui.plugins",
+      "canonical_record": "i18n/audits/evidence/ur/ui.plugins/534cbd904618-provider-login-ur-plugins/record.json",
+      "agent": "i18n-auditor",
+      "model": "anthropic/claude-sonnet-5-5",
+      "date": "2026-12-18",
+      "result": "clean",
+      "instance": "534cbd904618-provider-login-ur-plugins",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "receipt": "i18n/receipts/534cbd904618-provider-login-ur-plugins.json",
+      "receipt_sha256": "6150eb4538400b292690df59c85e8e6f4b434b547ca4952ffa2058ebc6bd92e4",
+      "source_sha256": "beb894f65a978ffeafead612e6a208d6d49d4399fa0fd14089b8d1a50fe234f7",
+      "target_path": "src/i18n/catalogues/ur/ui.plugins.json",
+      "target_sha256": "a52cc1feae5e17e77ea42ecd9b81530c0d73583c90fcbc273501c5ebfddf75e8",
+      "string": {
+        "key": "ui.plugins.install_and_sign_in",
+        "source": "Install & sign in",
+        "target": "انسٹال کریں اور سائن ان کریں",
+        "verdict": "clean"
+      },
+      "translator_receipt": "i18n/receipts/generative-provider-login-translator-ur-ui.plugins-54cd6894aabe.json",
+      "translator_receipt_sha256": "c600560a16a9059d0288d36bf23b420b40886f56f9b5f7f8fbdfe3d2752d1efd",
+      "ledger_row": "i18n/ledger.json -> entries[locale=ur, namespace=ui.plugins].auditors[instance=534cbd904618-provider-login-ur-plugins]",
+      "scope": "Scope: 6d680ad11e0a88bb8ff82a21f077886336b8e0fa..3c77c7a24657f7380f5c44997873fd2d33236d52; independent 1-key delta audit of ur/ui.plugins (ui.plugins.install_and_sign_in); 46 prior keys byte-identical to base; English context and translator receipt verified.",
+      "note": "Clean: 1 key, 0 findings. Install-then-sign-in meaning, register, neighbour/card wording, ICU/NFC and receipt hashes passed; RTL string-level checks passed (no bidi controls). Rendered RTL/fit remain with designer/QA."
+    },
+    {
+      "locale": "vi",
+      "namespace": "ui.plugins",
+      "canonical_record": "i18n/audits/evidence/vi/ui.plugins/534cbd904618-provider-login-vi-plugins/record.json",
+      "agent": "i18n-auditor",
+      "model": "anthropic/claude-sonnet-5-5",
+      "date": "2026-12-18",
+      "result": "clean",
+      "instance": "534cbd904618-provider-login-vi-plugins",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "receipt": "i18n/receipts/534cbd904618-provider-login-vi-plugins.json",
+      "receipt_sha256": "a25d2937e166df1ede4fed50b62ef922185bfd1030a78c6b88ddd2f91096b4c9",
+      "source_sha256": "beb894f65a978ffeafead612e6a208d6d49d4399fa0fd14089b8d1a50fe234f7",
+      "target_path": "src/i18n/catalogues/vi/ui.plugins.json",
+      "target_sha256": "44cba9ae01337045df280cacf8da4ef78e447f5bf65693a164d2f842f6ce257a",
+      "string": {
+        "key": "ui.plugins.install_and_sign_in",
+        "source": "Install & sign in",
+        "target": "Cài đặt và đăng nhập",
+        "verdict": "clean"
+      },
+      "translator_receipt": "i18n/receipts/generative-provider-login-translator-vi-ui.plugins-54cd6894aabe.json",
+      "translator_receipt_sha256": "63322c3624ee6ef43685fdcbe9657ce8b57cd874683bf089f5418055e0358440",
+      "ledger_row": "i18n/ledger.json -> entries[locale=vi, namespace=ui.plugins].auditors[instance=534cbd904618-provider-login-vi-plugins]",
+      "scope": "Scope: 6d680ad11e0a88bb8ff82a21f077886336b8e0fa..3c77c7a24657f7380f5c44997873fd2d33236d52; independent 1-key delta audit of vi/ui.plugins (ui.plugins.install_and_sign_in); 46 prior keys byte-identical to base; English context and translator receipt verified.",
+      "note": "Clean: 1 key, 0 findings. Install-then-sign-in meaning, register, neighbour/card wording, ICU/NFC and receipt hashes passed. Rendered fit remains with designer/QA."
+    },
+    {
+      "locale": "zh-CN",
+      "namespace": "ui.plugins",
+      "canonical_record": "i18n/audits/evidence/zh-CN/ui.plugins/534cbd904618-provider-login-zh-CN-plugins/record.json",
+      "agent": "i18n-auditor",
+      "model": "anthropic/claude-sonnet-5-5",
+      "date": "2026-12-18",
+      "result": "clean",
+      "instance": "534cbd904618-provider-login-zh-CN-plugins",
+      "findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      },
+      "receipt": "i18n/receipts/534cbd904618-provider-login-zh-CN-plugins.json",
+      "receipt_sha256": "9ac6e9cca95b8e1d6ffe3f92b663058a3f0792fb7c2144cce98a05431a20fda8",
+      "source_sha256": "beb894f65a978ffeafead612e6a208d6d49d4399fa0fd14089b8d1a50fe234f7",
+      "target_path": "src/i18n/catalogues/zh-CN/ui.plugins.json",
+      "target_sha256": "e51819c3d45883865b554e3d620d8bda7231a9f23f2043ad827a4da4ffaa946c",
+      "string": {
+        "key": "ui.plugins.install_and_sign_in",
+        "source": "Install & sign in",
+        "target": "安装并登录",
+        "verdict": "clean"
+      },
+      "translator_receipt": "i18n/receipts/generative-provider-login-translator-zh-CN-ui.plugins-54cd6894aabe.json",
+      "translator_receipt_sha256": "0082a809c7b04348c825cc86554928ad1dda956e89b8a8a34601e54df18f5f5e",
+      "ledger_row": "i18n/ledger.json -> entries[locale=zh-CN, namespace=ui.plugins].auditors[instance=534cbd904618-provider-login-zh-CN-plugins]",
+      "scope": "Scope: 6d680ad11e0a88bb8ff82a21f077886336b8e0fa..3c77c7a24657f7380f5c44997873fd2d33236d52; independent 1-key delta audit of zh-CN/ui.plugins (ui.plugins.install_and_sign_in); 46 prior keys byte-identical to base; English context and translator receipt verified.",
+      "note": "Clean: 1 key, 0 findings. Meaning, register, card wording, ICU/NFC and hashes passed. 2 pre-existing 请-rule observations (OOS-1/2) are out of scope and not counted; see receipt. Rendered fit remains with designer/QA."
+    }
+  ],
+  "verdict": "7/7 clean: zero BLOCKER, MAJOR, MINOR or NIT in the audited delta.",
+  "out_of_scope_observations": [
+    {
+      "id": "OOS-1",
+      "severity_if_in_scope": "MINOR",
+      "disposition": "out of scope - pre-existing (value is byte-identical to base); not counted; optional translator follow-up",
+      "key": "ui.plugins.install_error",
+      "current": "无法安装{name}。重试。",
+      "problem": "Inline error body whose next step is a bare imperative; the current zh-CN guide wants 请 on the first next-step clause of an error body.",
+      "proposed": "无法安装{name}。请重试。"
+    },
+    {
+      "id": "OOS-2",
+      "severity_if_in_scope": "MINOR",
+      "disposition": "out of scope - pre-existing (value is byte-identical to base); not counted; optional translator follow-up",
+      "key": "ui.plugins.setup_draft_busy",
+      "current": "首席助理的对话中已有草稿。完成或清除草稿后重试。",
+      "problem": "Status line that carries a next step is an error body under the current guide; the bare 重试 lacks 请 (head of clause after a short lead-in, as in “恢复连接后请重试”).",
+      "proposed": "首席助理的对话中已有草稿。完成或清除草稿后请重试。"
+    }
+  ],
+  "not_assessed": [
+    "Rendered fit, native frames and button wrapping (designer/QA stream); only source reading of the card's Button classes was done.",
+    "ur rendered RTL order and shaping (designer/QA stream); only string-level RTL checks were done.",
+    "A second independent audit for high-visibility groups (docs/I18N.md 'Add or extend a locale' step 4) is not claimed by this single routine-delta pass."
+  ],
+  "execution_log": [
+    {
+      "command": "node scripts/i18n/ledger-check.mjs  (BEFORE this audit; saved output of the run made at the start of the audit)",
+      "exit": 1,
+      "observed": "ledger-check: es/ui.plugins: stale source_sha256 (ledger f626ea432f4d…, file beb894f65a97…) — the English source moved since translation\nledger-check: es/ui.plugins: stale target_sha256 (ledger dc2e3cfdf265…, file 8bd49ef69487…) — the translated file changed since it was audited\nledger-check: es/ui.plugins: auditor 1: the receipt does not name the English source bytes on disk - it audited a different file\n... (18 more lines: the same three findings for fr, hi, ru, ur, vi, zh-CN) ...\nledger-check: FAILED — 21 finding(s) across 1463 ledger entr(ies)",
+      "observed_summary": "21 findings = 7 locales x {stale source_sha256, stale target_sha256, auditor 1: the receipt does not name the English source bytes on disk}"
+    },
+    {
+      "command": "node scripts/i18n/generate.mjs --check",
+      "exit": 0,
+      "observed": "~/local-operator-ui/.worktrees/generative-provider-login/src/i18n/keys.gen.ts is byte-identical to a fresh generation."
+    },
+    {
+      "command": "node scripts/i18n/check-duplicates.mjs",
+      "exit": 0,
+      "observed": "check-duplicates: ok — 1908 file(s) scanned, 0 duplicate key(s)"
+    },
+    {
+      "command": "node scripts/i18n/context-parity.mjs",
+      "exit": 0,
+      "observed": "context-parity: ok — every English key is covered, apart from 122 allowed gap(s) in 4 namespace(s) (shrink-only; see i18n/context-allowance.json)."
+    },
+    {
+      "command": "node --input-type=module -e <ICU parse of the new key in en + 7 targets with @formatjs/icu-messageformat-parser>",
+      "exit": 0,
+      "observed": "en     \"Install & sign in\" ast: literal args: 0\nes     \"Instalar e iniciar sesión\" ast: literal args: 0\nfr     \"Installer et se connecter\" ast: literal args: 0\nhi     \"इंस्टॉल करें और साइन इन करें\" ast: literal args: 0\nru     \"Установить и войти\" ast: literal args: 0\nur     \"انسٹال کریں اور سائن ان کریں\" ast: literal args: 0\nvi     \"Cài đặt và đăng nhập\" ast: literal args: 0\nzh-CN  \"安装并登录\" ast: literal args: 0"
+    },
+    {
+      "command": "node --input-type=module -e <deriveReceiptAudit (scripts/i18n/ledger-rules.mjs) over the 7 new receipts against catalogue bytes on disk>",
+      "exit": 0,
+      "observed": "es     534cbd904618-provider-login-es-plugins -> clean {\"blocker\":0,\"major\":0,\"minor\":0,\"nit\":0}\nfr     534cbd904618-provider-login-fr-plugins -> clean {\"blocker\":0,\"major\":0,\"minor\":0,\"nit\":0}\nhi     534cbd904618-provider-login-hi-plugins -> clean {\"blocker\":0,\"major\":0,\"minor\":0,\"nit\":0}\nru     534cbd904618-provider-login-ru-plugins -> clean {\"blocker\":0,\"major\":0,\"minor\":0,\"nit\":0}\nur     534cbd904618-provider-login-ur-plugins -> clean {\"blocker\":0,\"major\":0,\"minor\":0,\"nit\":0}\nvi     534cbd904618-provider-login-vi-plugins -> clean {\"blocker\":0,\"major\":0,\"minor\":0,\"nit\":0}\nzh-CN  534cbd904618-provider-login-zh-CN-plugins -> clean {\"blocker\":0,\"major\":0,\"minor\":0,\"nit\":0}"
+    },
+    {
+      "command": "node --test scripts/i18n/locale-parity.test.mjs",
+      "exit": null,
+      "observed": "NOT RUN. The machine-wide heavy-job queue refused the slot after a 900 s wait (HEAVY JOB QUEUE FULL); the queue was not bypassed."
+    },
+    {
+      "command": "python3 $SCRATCH/assemble_all.py  (14 invocations of node scripts/i18n/ledger-assemble.mjs: per locale one audit write, one --update-translator write)",
+      "exit": 0,
+      "observed": "Each of the 14 invocations exited 0; e.g. 'ledger-assemble: es/ui.plugins -> status audited (prior audits were of older bytes: moved to superseded) | clean, 0 blocker, 0 major, 0 minor, 0 nit' then 'ledger-assemble: es/ui.plugins -> status audited | clean, 0 blocker, 0 major, 0 minor, 0 nit'. Same shape for fr, hi, ru, ur, vi, zh-CN."
+    },
+    {
+      "command": "node scripts/i18n/ledger-check.mjs  (AFTER the ledger rows were written; re-run at manifest time)",
+      "exit": 0,
+      "observed": "ledger-check: ok — 1463 entr(ies) complete, fresh and independently audited"
+    }
+  ],
+  "notes": [
+    "Notes are prose and are not command output; the execution_log above is.",
+    "The worktree head advanced from the briefed 35cd07738e11 during the audit through the worktree owner's commits (tests, repairs, formatting). git diff --name-only over src/i18n and i18n between the briefed head and the head recorded here was empty when the receipts were written, and the receipts bind catalogue bytes by sha256, so the audit does not depend on the head.",
+    "The translator pinned Core revision b42471d3935c; the Core style inputs read for this audit are newer (guide_revision). The differing rules do not concern install / sign-in / conjunction wording on a button (see each receipt, check 3).",
+    "zh-CN: the current Core zh-CN guide tells whoever touches a namespace to re-audit its 请 usage; two pre-existing values deviate (out_of_scope_observations). They are byte-identical to base, outside the one-key delta, not counted and not gating."
+  ]
+}

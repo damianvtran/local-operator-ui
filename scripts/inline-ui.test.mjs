@@ -20,7 +20,8 @@ export { MarkdownRenderer } from './src/renderer/src/features/chat/components/ma
 export { DesktopStreamRelay } from './src/main/desktop-stream';
 export { requestDesktop } from './src/main/desktop-transport';
 export { desktopRequest, subscribeDesktopStream } from './src/renderer/src/shared/api/local-operator/desktop-api';
-export { recordStreamCapabilityFlags } from './src/renderer/src/shared/api/local-operator/desktop-stream-capabilities';`,
+export { recordStreamCapabilityFlags, recordedStreamCapabilityFlags } from './src/renderer/src/shared/api/local-operator/desktop-stream-capabilities';
+export { desktopInlineUiProviderLoginEnabled, streamCapabilityFlags } from './src/renderer/src/shared/api/local-operator/desktop-hooks';`,
 		resolveDir: root,
 	},
 	bundle: true,
@@ -29,7 +30,12 @@ export { recordStreamCapabilityFlags } from './src/renderer/src/shared/api/local
 	write: false,
 	jsx: "automatic",
 	mainFields: ["module", "main"],
-	loader: { ".css": "empty", ".svg": "text" },
+	loader: {
+		".css": "empty",
+		".svg": "text",
+		".png": "dataurl",
+		".webp": "dataurl",
+	},
 	alias: {
 		"@shared": `${root}/src/renderer/src/shared`,
 		"@assets": `${root}/src/renderer/src/assets`,
@@ -58,6 +64,9 @@ const {
 	paintsSomething,
 	readInlineUi,
 	recordStreamCapabilityFlags,
+	recordedStreamCapabilityFlags,
+	desktopInlineUiProviderLoginEnabled,
+	streamCapabilityFlags,
 	requestDesktop,
 	subscribeDesktopStream,
 } = loaded.exports;
@@ -394,6 +403,159 @@ test("list items on either side of a widget paint separately without losing whol
 	}
 });
 
+const readSinglePayload = (payload) =>
+	readInlineUi(sidecar(text, [{ ...widget, payload }]).messages[id], text);
+
+test("provider-login decodes both closed target kinds without a title", () => {
+	for (const [kind, id] of [
+		["mcp_plugin", "notion"],
+		["model_provider", "openai"],
+	]) {
+		const payload = { type: "provider-login", target: { kind, id } };
+		const overlay = readSinglePayload(payload);
+		assert.equal(overlay.text, text);
+		assert.deepEqual(overlay.widgets, [
+			{ offset: before.length, value: payload },
+		]);
+		assert.notStrictEqual(overlay.widgets[0].value, payload);
+		assert.notStrictEqual(overlay.widgets[0].value.target, payload.target);
+	}
+	const id = "a".repeat(64);
+	assert.equal(
+		readSinglePayload({
+			type: "provider-login",
+			target: { kind: "mcp_plugin", id },
+		})?.widgets[0]?.value.target.id,
+		id,
+	);
+});
+
+test("provider-login rejects malformed targets and non-canonical ids", () => {
+	const valid = {
+		type: "provider-login",
+		target: { kind: "mcp_plugin", id: "notion" },
+	};
+	const { target: _target, ...missingTarget } = valid;
+	const { type: _type, ...missingType } = valid;
+	const { kind: _kind, ...missingKind } = valid.target;
+	const { id: _id, ...missingId } = valid.target;
+	for (const payload of [
+		missingTarget,
+		missingType,
+		[],
+		{ ...valid, target: [] },
+		{ ...valid, target: null },
+		{ ...valid, target: missingKind },
+		{ ...valid, target: missingId },
+		{ ...valid, target: { kind: "mcp", id: "notion" } },
+	]) {
+		assert.equal(readSinglePayload(payload), undefined);
+	}
+	for (const id of [
+		undefined,
+		null,
+		42,
+		[],
+		{},
+		"",
+		" ",
+		" notion",
+		"notion ",
+		"Notion",
+		"notion.io",
+		"notion/plugin",
+		"-notion",
+		"_notion",
+		"a".repeat(65),
+	]) {
+		assert.equal(
+			readSinglePayload({
+				type: "provider-login",
+				target: { kind: "mcp_plugin", id },
+			}),
+			undefined,
+			`accepted malformed id: ${String(id)}`,
+		);
+	}
+});
+
+test("provider-login rejects every presentation, auth, operation, and extra field", () => {
+	const valid = {
+		type: "provider-login",
+		target: { kind: "model_provider", id: "openai" },
+	};
+	const extraFields = [
+		"title",
+		"description",
+		"icon",
+		"url",
+		"URL",
+		"scope",
+		"cwd",
+		"operation",
+		"account",
+		"state",
+		"extra",
+	];
+	for (const field of extraFields) {
+		assert.equal(
+			readSinglePayload({ ...valid, [field]: "model-supplied" }),
+			undefined,
+			`accepted top-level ${field}`,
+		);
+		assert.equal(
+			readSinglePayload({
+				...valid,
+				target: { ...valid.target, [field]: "model-supplied" },
+			}),
+			undefined,
+			`accepted target ${field}`,
+		);
+	}
+});
+
+test("provider-login preserves sibling widgets and prose and stays host-unavailable", () => {
+	const first = { ...bar, title: "First sibling" };
+	const last = { ...bar, title: "Last sibling" };
+	const provider = {
+		type: "provider-login",
+		target: { kind: "mcp_plugin", id: "notion" },
+	};
+	const widgets = [
+		{ offset: 0, payload: first },
+		{ offset: before.length, payload: provider },
+		{ offset: text.length, payload: last },
+	];
+	const overlay = readInlineUi(sidecar(text, widgets).messages[id], text);
+	assert.equal(overlay.text, text);
+	assert.deepEqual(
+		overlay.widgets.map((placement) => placement.value),
+		[first, provider, last],
+	);
+	assert.equal(
+		renderToStaticMarkup(
+			React.createElement(InlineUiHost, { value: overlay.widgets[1].value }),
+		),
+		"",
+	);
+	const preserved = readInlineUi(
+		sidecar(text, [
+			widgets[0],
+			{
+				offset: before.length,
+				payload: { ...provider, title: "Rejected presentation" },
+			},
+			widgets[2],
+		]).messages[id],
+		text,
+	);
+	assert.equal(preserved.text, text);
+	assert.deepEqual(
+		preserved.widgets.map((placement) => placement.value),
+		[first, last],
+	);
+});
+
 test("decimal strings stay exact and unsafe numeric inputs never reach a plot or exact grid", () => {
 	const distinct = ["9007199254740993", "9007199254740992"];
 	for (const type of ["table", "spreadsheet"]) {
@@ -504,6 +666,47 @@ test("decimal strings stay exact and unsafe numeric inputs never reach a plot or
 			),
 			undefined,
 		);
+	}
+});
+
+test("interactive pane/context derivation requires inline UI and records only enabled flags", () => {
+	const answer = (inlineUi, providerLogin) => ({
+		desktop_available: true,
+		features: {
+			...(inlineUi === undefined ? {} : { inline_ui: inlineUi }),
+			...(providerLogin === undefined
+				? {}
+				: { inline_ui_provider_login: providerLogin }),
+		},
+	});
+	try {
+		for (const [inlineUi, providerLogin, expected] of [
+			[1, 1, true],
+			[0, 1, false],
+			[1, 0, false],
+			[1, undefined, false],
+			[undefined, 1, false],
+		]) {
+			const capabilities = answer(inlineUi, providerLogin);
+			assert.equal(desktopInlineUiProviderLoginEnabled(capabilities), expected);
+			const flags = streamCapabilityFlags(capabilities);
+			assert.equal(flags.inlineUiProviderLogin, expected);
+			recordStreamCapabilityFlags(flags);
+			const recorded = recordedStreamCapabilityFlags();
+			assert.equal(Object.hasOwn(recorded, "inlineUiProviderLogin"), expected);
+			assert.equal(recorded.inlineUiProviderLogin, expected ? true : undefined);
+		}
+		recordStreamCapabilityFlags({
+			inlineUi: true,
+			inlineUiProviderLogin: false,
+		});
+		assert.equal(
+			Object.hasOwn(recordedStreamCapabilityFlags(), "inlineUiProviderLogin"),
+			false,
+			"false is omitted rather than serialized into later requests",
+		);
+	} finally {
+		recordStreamCapabilityFlags(null);
 	}
 });
 
@@ -646,7 +849,7 @@ test("sanitized validation retries once only after a fresh authoritative legacy 
 });
 
 test(
-	"renderer → main → loopback preserves legacy audit queries and opts only transcript reads into inline UI",
+	"renderer → main → loopback negotiates provider reads without changing legacy queries or prompt bodies",
 	{ timeout: 5000 },
 	async () => {
 		const requests = [];
@@ -699,14 +902,48 @@ test(
 				images: [],
 				mode: "prompt",
 			};
-			for (const inlineUi of [false, true]) {
-				recordStreamCapabilityFlags(inlineUi ? { inlineUi } : null);
+			for (const [inlineUi, providerLogin] of [
+				[false, false],
+				[true, false],
+				[true, true],
+			]) {
+				recordStreamCapabilityFlags(
+					inlineUi || providerLogin
+						? {
+								...(inlineUi ? { inlineUi: true } : {}),
+								...(providerLogin ? { inlineUiProviderLogin: true } : {}),
+							}
+						: null,
+				);
 				for (const op of ["sessions.get", "sessions.history"]) {
 					assert.equal(
 						(await desktopRequest({ op, sessionId, inlineUi: true })).status,
 						200,
 					);
 				}
+				assert.equal(
+					(
+						await desktopRequest({
+							op: "sessions.historySpan",
+							sessionId,
+							fromId: "entry-a",
+							toId: "entry-b",
+							inlineUi: true,
+						})
+					).status,
+					200,
+				);
+				assert.equal(
+					(
+						await desktopRequest({
+							op: "sessions.get",
+							sessionId,
+							inlineUi: true,
+							inlineUiProviderLogin: false,
+						})
+					).status,
+					200,
+				);
 				assert.equal(
 					(await desktopRequest({ op: "sessions.get", sessionId })).status,
 					200,
@@ -730,12 +967,40 @@ test(
 					});
 				});
 				dispose();
-				const query = inlineUi ? { inline_ui: "1" } : {};
+				const query = {
+					...(inlineUi ? { inline_ui: "1" } : {}),
+					...(inlineUi && providerLogin
+						? { inline_ui_provider_login: "1" }
+						: {}),
+				};
+				const optedOutQuery = inlineUi ? { inline_ui: "1" } : {};
 				assert.deepEqual(requests.splice(0), [
 					{ path: basePath, query, method: "GET", json: undefined },
 					{
 						path: `${basePath}/history`,
 						query: { ...query, limit: "100" },
+						method: "GET",
+						json: undefined,
+					},
+					{
+						path: `${basePath}/history/span`,
+						query: {
+							...query,
+							from_id: "entry-a",
+							to_id: "entry-b",
+							limit: "400",
+							max_bytes: "1572864",
+							entry_ts: "1",
+							journal_order: "1",
+							supplements: "1",
+							diff_bindings: "1",
+						},
+						method: "GET",
+						json: undefined,
+					},
+					{
+						path: basePath,
+						query: optedOutQuery,
 						method: "GET",
 						json: undefined,
 					},

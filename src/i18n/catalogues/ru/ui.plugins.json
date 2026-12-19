@@ -9,6 +9,7 @@
 	"ui.plugins.loading": "Загрузка плагинов…",
 	"ui.plugins.load_error": "Не удалось загрузить плагины.",
 	"ui.plugins.install": "Установить",
+	"ui.plugins.install_and_sign_in": "Установить и войти",
 	"ui.plugins.installing": "Установка…",
 	"ui.plugins.install_error": "Не удалось установить {name}. Попробуйте ещё раз.",
 	"ui.plugins.manage_sign_in": "Управлять входом",

@@ -9,6 +9,7 @@
 	"ui.plugins.loading": "Loading plugins…",
 	"ui.plugins.load_error": "Couldn’t load plugins.",
 	"ui.plugins.install": "Install",
+	"ui.plugins.install_and_sign_in": "Install & sign in",
 	"ui.plugins.installing": "Installing…",
 	"ui.plugins.install_error": "Couldn’t install {name}. Try again.",
 	"ui.plugins.manage_sign_in": "Manage sign-in",

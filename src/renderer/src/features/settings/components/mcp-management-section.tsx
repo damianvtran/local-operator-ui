@@ -1,3 +1,11 @@
+import {
+	type McpPluginLoginIntent,
+	consumeCurrentProviderLoginIntent,
+} from "@features/chat/canonical/inline-provider-login-intent";
+import {
+	mcpPluginLoginIdentity,
+	resolveMcpPluginLogin,
+} from "@features/chat/canonical/inline-provider-login-model";
 import { wrapPluginAction } from "@features/plugins/plugin-tile";
 import {
 	pluginGridClass,
@@ -64,6 +72,7 @@ import {
 	useState,
 } from "react";
 import { useNavigate } from "react-router-dom";
+import type { DesktopPlugin } from "../../../../../shared/desktop-control-contract";
 import type { McpFailurePhase } from "../../chat/components/run-details/mcp-failure";
 import { resolveMcpServerTarget } from "../mcp-settings-target";
 import { closeSettingsDialog } from "../settings-dialog-store";
@@ -102,7 +111,23 @@ import {
 import { useIntegrations } from "./integrations/use-integrations";
 
 /** The dialog open over the list, if any. */
-type DeclarationTarget = { name: string; identity: string; grouped: boolean };
+type DeclarationTarget = {
+	name: string;
+	identity: string;
+	grouped: boolean;
+	/** Inline intents also pin credential state and the currently allowed actions. */
+	providerLoginIdentity?: string;
+};
+
+const declarationMatches = (
+	row: IntegrationRowData,
+	target: DeclarationTarget,
+): boolean =>
+	row.name === target.name &&
+	visibleIntegrationIdentity(row) === target.identity &&
+	(target.providerLoginIdentity === undefined ||
+		mcpPluginLoginIdentity(row) === target.providerLoginIdentity);
+
 type Dialog = DeclarationTarget &
 	(
 		| { kind: "sign_in"; action: "login" | "reauth" }
@@ -160,6 +185,8 @@ type ManagementProps = {
 	/** The verbatim `/mcp <argument>`, not a catalogue id. */
 	highlightServer?: string;
 	requestNonce?: number;
+	/** Trusted inline intent; the current catalog must prove it again here. */
+	providerLoginIntent?: McpPluginLoginIntent | null;
 };
 
 export const McpManagementSection: FC<ManagementProps> = ({
@@ -167,6 +194,7 @@ export const McpManagementSection: FC<ManagementProps> = ({
 	home = false,
 	highlightServer,
 	requestNonce,
+	providerLoginIntent = null,
 }) => {
 	const setupController = useProviderSetupController();
 	return (
@@ -177,6 +205,7 @@ export const McpManagementSection: FC<ManagementProps> = ({
 			home={home}
 			highlightServer={highlightServer}
 			requestNonce={requestNonce}
+			providerLoginIntent={providerLoginIntent}
 			setupController={setupController}
 		/>
 	);
@@ -188,7 +217,13 @@ const PluginsManagement: FC<
 	ManagementProps & {
 		setupController: ProviderSetupController;
 	}
-> = ({ sessionId, highlightServer, requestNonce, setupController }) => {
+> = ({
+	sessionId,
+	highlightServer,
+	requestNonce,
+	providerLoginIntent = null,
+	setupController,
+}) => {
 	useI18nLocale();
 	const heading = useId();
 	const queryClient = useQueryClient();
@@ -240,6 +275,10 @@ const PluginsManagement: FC<
 	>(null);
 	const [keyFailure, setKeyFailure] = useState<string | null>(null);
 	const [keySaving, setKeySaving] = useState(false);
+	const handledProviderLogin = useRef<number | null>(null);
+	const [pendingInstallSignIn, setPendingInstallSignIn] = useState<
+		string | null
+	>(null);
 
 	/*
 	 * FOCUS PLUMBING (U5, Q3). Round 1 found the page returning focus to
@@ -424,14 +463,9 @@ const PluginsManagement: FC<
 	const revealed = useRef<{ name: string; nonce?: number } | null>(null);
 
 	const dialogRow =
-		dialog &&
-		servers.find(
-			(server) =>
-				server.name === dialog.name &&
-				visibleIntegrationIdentity(server) === dialog.identity,
-		);
-	// Dismiss a prompt when the public row changes under it. This is only a
-	// renderer guard; it cannot detect changes the MCP document does not expose.
+		dialog && servers.find((server) => declarationMatches(server, dialog));
+	// Dismiss a prompt when its row or pinned credential identity changes under it.
+	// Unprojected auth headers remain invisible to this renderer guard.
 	useEffect(() => {
 		if (dialog && !dialogRow) closeDialog();
 	}, [dialog, dialogRow, closeDialog]);
@@ -549,10 +583,8 @@ const PluginsManagement: FC<
 	// stays reachable.
 	useEffect(() => {
 		if (!directSignIn) return;
-		const matchingRow = servers.find(
-			(server) =>
-				server.name === directSignIn.name &&
-				visibleIntegrationIdentity(server) === directSignIn.identity,
+		const matchingRow = servers.find((server) =>
+			declarationMatches(server, directSignIn),
 		);
 		if (!matchingRow) {
 			setDirectSignIn(null);
@@ -654,10 +686,9 @@ const PluginsManagement: FC<
 		return { operationId, failed };
 	};
 
-	const isCurrentDeclaration = ({ name, identity }: DeclarationTarget) =>
-		(readDocument() ?? document)?.servers.some(
-			(server) =>
-				server.name === name && visibleIntegrationIdentity(server) === identity,
+	const isCurrentDeclaration = (target: DeclarationTarget) =>
+		(readDocument() ?? document)?.servers.some((server) =>
+			declarationMatches(server, target),
 		) ?? false;
 
 	const openConfig = (row: IntegrationRowData) => {
@@ -696,6 +727,14 @@ const PluginsManagement: FC<
 		action: "login" | "reauth",
 		target: DeclarationTarget,
 	) => {
+		// Pre-start credential pinning was verified in `onPrimary`; once control
+		// fires, match only static row identity so `status -> connecting` does not
+		// tear down the fallback dialog or direct watcher (M2).
+		const activeTarget: DeclarationTarget = {
+			name: target.name,
+			identity: target.identity,
+			grouped: target.grouped,
+		};
 		setPending(row.name);
 		setFailures(({ [row.name]: _cleared, ...rest }) => rest);
 		let openedFallback = false;
@@ -709,12 +748,12 @@ const PluginsManagement: FC<
 				openedFallback = true;
 				setSignIn({ kind: "running", operation: op });
 				setSignInOperation(op.id);
-				openDialog({ kind: "sign_in", ...target, action });
+				openDialog({ kind: "sign_in", ...activeTarget, action });
 				return;
 			}
 			if (!op || op.status === "running") {
 				setDirectSignIn({
-					...target,
+					...activeTarget,
 					action,
 					operationId: id ?? op?.id ?? null,
 				});
@@ -768,7 +807,9 @@ const PluginsManagement: FC<
 					setSignInOperation(running.id);
 					openDialog({
 						kind: "sign_in",
-						...target,
+						name: target.name,
+						identity: target.identity,
+						grouped: target.grouped,
 						action: actionKind,
 					});
 					return;
@@ -804,6 +845,170 @@ const PluginsManagement: FC<
 			}
 		}
 	};
+	// Intent effects follow the latest controller without re-arming on every render.
+	const onPrimaryRef = useRef(onPrimary);
+	onPrimaryRef.current = onPrimary;
+
+	useEffect(() => {
+		const intent = providerLoginIntent;
+		if (
+			!intent ||
+			handledProviderLogin.current === intent.nonce ||
+			directory.pluginsCapabilitiesPending
+		) {
+			return;
+		}
+		if (
+			!directory.pluginsEnabled ||
+			directory.list.isError ||
+			integrations.isError ||
+			!integrations.enabled ||
+			integrations.noConversation
+		) {
+			// A capability/read failure consumes and rejects; it never arms a late auth.
+			handledProviderLogin.current = intent.nonce;
+			consumeCurrentProviderLoginIntent(
+				intent,
+				resolveMcpPluginLogin(intent.id, [], [], []),
+			);
+			return;
+		}
+		if (
+			directory.list.isPending ||
+			directory.list.isFetching ||
+			directory.list.isPlaceholderData ||
+			integrations.resolvingCwd
+		) {
+			return;
+		}
+		const currentDocument = readDocument() ?? document;
+		if (!currentDocument) return;
+		const currentPlugins =
+			queryClient.getQueryData<DesktopPlugin[]>(directory.queryKey) ??
+			directory.items;
+		handledProviderLogin.current = intent.nonce;
+		const resolution = resolveMcpPluginLogin(
+			intent.id,
+			currentPlugins,
+			currentDocument.servers,
+			currentDocument.operations,
+			integrations.memories,
+		);
+		const current = consumeCurrentProviderLoginIntent(intent, resolution);
+		if (!current || current.kind !== "mcp_plugin") return;
+		if (current.action === "install") {
+			// The session fallback cannot install; consumption still prevents a late replay.
+			if (!directory.catalogManagementAvailable) return;
+			// A duplicate click was consumed above; the original pending install keeps
+			// its sign-in handoff and must not be mutated a second time.
+			if (directory.install.isPending) return;
+			setPendingInstallSignIn(current.id);
+			directory.install.mutate(current.id);
+			return;
+		}
+		const row = resolution.row;
+		if (!row) return;
+		const target = {
+			name: row.name,
+			identity: visibleIntegrationIdentity(row),
+			grouped: resolution.grouped,
+			providerLoginIdentity: resolution.identity ?? undefined,
+		};
+		if (current.action === "reauth") {
+			// Reauth replaces a grant. The existing dialog must confirm before control runs.
+			setSignIn({ kind: "confirm_reauth" });
+			setSignInOperation(null);
+			openDialog({ kind: "sign_in", ...target, action: "reauth" });
+			return;
+		}
+		if (current.action !== "login") return;
+		onPrimaryRef.current(
+			row,
+			{
+				kind: "sign_in",
+				label: t("ui.settings.integrations.integration_model.sign_in"),
+			},
+			target,
+		);
+	}, [
+		providerLoginIntent,
+		directory.pluginsEnabled,
+		directory.pluginsCapabilitiesPending,
+		directory.list.isError,
+		directory.list.isPending,
+		directory.list.isFetching,
+		directory.list.isPlaceholderData,
+		directory.queryKey,
+		directory.items,
+		directory.catalogManagementAvailable,
+		directory.install.isPending,
+		directory.install.mutate,
+		integrations.resolvingCwd,
+		integrations.isError,
+		integrations.enabled,
+		integrations.noConversation,
+		integrations.memories,
+		readDocument,
+		document,
+		queryClient,
+		openDialog,
+	]);
+
+	useEffect(() => {
+		if (!pendingInstallSignIn) return;
+		if (directory.install.isError) {
+			// A later manual retry is a new decision, not a replay of this consent.
+			setPendingInstallSignIn(null);
+			return;
+		}
+		if (!directory.install.isSuccess) return;
+		const currentDocument = readDocument() ?? document;
+		if (!currentDocument) return;
+		const currentPlugins =
+			queryClient.getQueryData<DesktopPlugin[]>(directory.queryKey) ??
+			directory.install.data ??
+			directory.items;
+		const resolution = resolveMcpPluginLogin(
+			pendingInstallSignIn,
+			currentPlugins,
+			currentDocument.servers,
+			currentDocument.operations,
+			integrations.memories,
+		);
+		setPendingInstallSignIn(null);
+		if (
+			resolution.fallback ||
+			resolution.action?.kind !== "login" ||
+			!resolution.row
+		) {
+			return;
+		}
+		const row = resolution.row;
+		onPrimaryRef.current(
+			row,
+			{
+				kind: "sign_in",
+				label: t("ui.settings.integrations.integration_model.sign_in"),
+			},
+			{
+				name: row.name,
+				identity: visibleIntegrationIdentity(row),
+				grouped: resolution.grouped,
+				providerLoginIdentity: resolution.identity ?? undefined,
+			},
+		);
+	}, [
+		pendingInstallSignIn,
+		directory.install.isError,
+		directory.install.isSuccess,
+		directory.install.data,
+		directory.queryKey,
+		directory.items,
+		integrations.memories,
+		readDocument,
+		document,
+		queryClient,
+	]);
 
 	const onOverflow = (
 		row: IntegrationRowData,
@@ -1537,9 +1742,18 @@ const PluginsManagement: FC<
 					keyRoute={offersKey(dialogRow)}
 					phase={signIn}
 					onStart={() => {
-						if (isCurrentDeclaration(dialog))
+						if (isCurrentDeclaration(dialog)) {
+							// After confirmation passes, drop volatile credential pinning so
+							// `row.status -> connecting` never dismisses the active dialog (M2).
+							if (dialog.providerLoginIdentity !== undefined) {
+								setDialog((current) =>
+									current && current.providerLoginIdentity !== undefined
+										? { ...current, providerLoginIdentity: undefined }
+										: current,
+								);
+							}
 							void startSignIn(dialog.name, dialog.action);
-						else closeDialog();
+						} else closeDialog();
 					}}
 					onCancel={(operationId) =>
 						void control({ action: "cancel", operationId }).catch(

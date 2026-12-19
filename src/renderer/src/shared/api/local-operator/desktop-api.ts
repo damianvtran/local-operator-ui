@@ -132,16 +132,32 @@ export async function desktopRequest(
 	const signal = options?.signal;
 	const capabilities = recordedStreamCapabilityFlags();
 	const inlineUi = capabilities?.inlineUi === true;
+	const inlineUiProviderLogin =
+		inlineUi && capabilities?.inlineUiProviderLogin === true;
 	if (
 		request.op === "sessions.get" ||
 		request.op === "sessions.history" ||
 		request.op === "sessions.historySpan"
 	) {
 		// Only transcript consumers opt in. Readings/command audits keep their
-		// exact GET shape even when paired to a capable backend.
-		const { inlineUi: wantsOverlay, ...base } = request;
+		// exact GET shape even when paired to a capable backend. The dependent
+		// provider read inherits that opt-in unless this pane explicitly refuses it.
+		const {
+			inlineUi: wantsOverlay,
+			inlineUiProviderLogin: paneProviderLogin,
+			...base
+		} = request;
+		const negotiatedInlineUi = inlineUi && wantsOverlay === true;
 		return sendDesktopRequest(
-			inlineUi && wantsOverlay === true ? { ...base, inlineUi } : base,
+			{
+				...base,
+				...(negotiatedInlineUi ? { inlineUi: true } : {}),
+				...(negotiatedInlineUi &&
+				inlineUiProviderLogin &&
+				paneProviderLogin !== false
+					? { inlineUiProviderLogin: true }
+					: {}),
+			},
 			signal,
 		);
 	}
@@ -179,7 +195,11 @@ export async function desktopRequest(
 		(await confirmsLegacyInlineUiSchema(signal))
 	) {
 		if (capabilities && recordedStreamCapabilityFlags() === capabilities) {
-			recordStreamCapabilityFlags({ ...capabilities, inlineUi: false });
+			recordStreamCapabilityFlags({
+				...capabilities,
+				inlineUi: false,
+				inlineUiProviderLogin: false,
+			});
 		}
 		return sendDesktopRequest(base, signal);
 	}
@@ -980,13 +1000,21 @@ export function subscribeDesktopStream(
 ): () => void {
 	// Re-evaluate for every connection, including automatic reconnects after a
 	// downgrade. The pane rebinds when its capabilities answer changes.
-	const { inlineUi: paneInlineUi, ...base } = request;
+	const {
+		inlineUi: paneInlineUi,
+		inlineUiProviderLogin: paneProviderLogin,
+		...base
+	} = request;
+	const capabilities = recordedStreamCapabilityFlags();
+	const inlineUi = paneInlineUi !== false && capabilities?.inlineUi === true;
+	const inlineUiProviderLogin =
+		inlineUi &&
+		paneProviderLogin !== false &&
+		capabilities?.inlineUiProviderLogin === true;
 	const args: DesktopStreamArgs = {
 		...base,
-		...(paneInlineUi !== false &&
-		recordedStreamCapabilityFlags()?.inlineUi === true
-			? { inlineUi: true }
-			: {}),
+		...(inlineUi ? { inlineUi: true } : {}),
+		...(inlineUiProviderLogin ? { inlineUiProviderLogin: true } : {}),
 	};
 	// A canvas pane is not a primary navigation: never adopt an observed
 	// main stream for it or retire the primary pane's pending prewarm.
@@ -1076,6 +1104,8 @@ export type DesktopStreamArgs = {
 	openFrame?: boolean;
 	/** The transcript pane can withhold a declaration; true still needs the current capability. */
 	inlineUi?: boolean;
+	/** Dependent read opt-in; forwarded only beside a negotiated inlineUi declaration. */
+	inlineUiProviderLogin?: boolean;
 	journalOrder?: boolean;
 	orderIds?: string[];
 	/**
@@ -1162,6 +1192,7 @@ const PREWARM_MAX_EVENTS = 512;
  * module's own rule says must not declare it (agent review round 1, MINOR 1). */
 type StreamNegotiation = {
 	inlineUi: boolean;
+	inlineUiProviderLogin: boolean;
 	openFrame: boolean;
 	journalOrder: boolean;
 	peerJournalSource: boolean;
@@ -1173,6 +1204,8 @@ type StreamNegotiation = {
 function negotiationOf(args: DesktopStreamArgs): StreamNegotiation {
 	return {
 		inlineUi: args.inlineUi === true,
+		inlineUiProviderLogin:
+			args.inlineUi === true && args.inlineUiProviderLogin === true,
 		openFrame: args.openFrame === true,
 		journalOrder: args.journalOrder === true,
 		peerJournalSource: args.peerJournalSource === true,
@@ -1398,6 +1431,9 @@ export function prewarmSessionStream(
 		capabilities?.condensedHistory === true && options?.remoteOwned !== true;
 	const negotiation: StreamNegotiation = {
 		inlineUi: capabilities?.inlineUi === true,
+		inlineUiProviderLogin:
+			capabilities?.inlineUi === true &&
+			capabilities?.inlineUiProviderLogin === true,
 		openFrame: capabilities?.openFrame === true,
 		journalOrder: capabilities?.journalOrder === true,
 		peerJournalSource:
@@ -1440,6 +1476,9 @@ export function prewarmSessionStream(
 			...(afterSeq !== undefined ? { afterSeq } : {}),
 			...(deltaResume ? { deltaResume: true } : {}),
 			...(negotiation.inlineUi ? { inlineUi: true } : {}),
+			...(negotiation.inlineUiProviderLogin
+				? { inlineUiProviderLogin: true }
+				: {}),
 			...(negotiation.openFrame ? { openFrame: true } : {}),
 			...(negotiation.journalOrder ? { journalOrder: true } : {}),
 			...(negotiation.peerJournalSource ? { peerJournalSource: true } : {}),
@@ -1579,6 +1618,7 @@ function takePrewarmedStream(args: DesktopStreamArgs):
 	}
 	if (
 		wanted.inlineUi !== record.negotiation.inlineUi ||
+		wanted.inlineUiProviderLogin !== record.negotiation.inlineUiProviderLogin ||
 		wanted.openFrame !== record.negotiation.openFrame ||
 		wanted.journalOrder !== record.negotiation.journalOrder ||
 		wanted.peerJournalSource !== record.negotiation.peerJournalSource ||
@@ -1654,6 +1694,13 @@ function logPrewarmDecision(
 			if (asked.inlineUi !== prewarmedNegotiation.inlineUi)
 				parts.push(
 					`inline=${Number(asked.inlineUi)}/${Number(prewarmedNegotiation.inlineUi)}`,
+				);
+			if (
+				asked.inlineUiProviderLogin !==
+				prewarmedNegotiation.inlineUiProviderLogin
+			)
+				parts.push(
+					`provider=${Number(asked.inlineUiProviderLogin)}/${Number(prewarmedNegotiation.inlineUiProviderLogin)}`,
 				);
 			if (asked.condensed !== prewarmedNegotiation.condensed)
 				parts.push(
@@ -1762,7 +1809,11 @@ function openStreamTransport(
 	 * The proxy forwards it; an older backend ignores it.
 	 */
 	query.set("frontend_replace", "1");
-	if (args.inlineUi === true) query.set("inline_ui", "1");
+	if (args.inlineUi === true) {
+		query.set("inline_ui", "1");
+		if (args.inlineUiProviderLogin === true)
+			query.set("inline_ui_provider_login", "1");
+	}
 	/*
 	 * The same forwarded open-frame negotiation main's relay sends, and forwarded
 	 * for the same reason: this proxy must not claim on a renderer's behalf that

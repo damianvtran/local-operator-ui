@@ -26,6 +26,7 @@
  */
 
 import { aidaStatusKey } from "@features/aida/use-aida-target";
+import { resolveModelProviderLogin } from "@features/chat/canonical/inline-provider-login-census";
 import { categorizeProviderFailure } from "@shared/analytics/first-run-reasons";
 import { trackProductEvent } from "@shared/analytics/product-events";
 import { pollAuthOperation } from "@shared/api/local-operator/auth-operation";
@@ -298,6 +299,19 @@ type ProviderDetailProps = {
 	 * so remounting never restarts a sign-in the user is midway through.
 	 */
 	autoStart?: boolean;
+	/**
+	 * Method bound by a trusted inline intent. Unlike the panel's ordinary primary
+	 * method fallback, a stale/missing bound method must start nothing.
+	 */
+	autoStartMethodId?: string;
+	/** Full redacted row identity rechecked immediately before the start effect. */
+	autoStartIdentity?: string;
+	/**
+	 * Monotonic intent nonce for a deliberate provider-login click. Unlike plain
+	 * mount-time `autoStart`, a nonced intent may retry from a settled session
+	 * (failed or stale re-auth) while still consuming once across remounts (M1).
+	 */
+	autoStartNonce?: number;
 	/**
 	 * Told every time the sign-in flow's phase CHANGES (never the mount-time idle;
 	 * see the effect), so a surface that owns the
@@ -888,6 +902,9 @@ const GoogleAiUltraAccounts: FC<{
 	);
 };
 
+/** Module-level consume-once set so remounting ProviderDetail never replays a click nonce (M1). */
+const consumedAutoStartNonces = new Set<number>();
+
 export const ProviderDetail: FC<ProviderDetailProps> = ({
 	provider,
 	onConnected,
@@ -897,6 +914,9 @@ export const ProviderDetail: FC<ProviderDetailProps> = ({
 	readiness: readinessProp,
 	onUseHosted,
 	autoStart = false,
+	autoStartMethodId,
+	autoStartIdentity,
+	autoStartNonce,
 	onFlowPhase,
 }) => {
 	useI18nLocale();
@@ -1278,17 +1298,60 @@ export const ProviderDetail: FC<ProviderDetailProps> = ({
 	);
 
 	/*
-	 * `autoStart` (see the prop): one start per mount, and only from idle, so a
-	 * re-attach to a running or settled session keeps what it holds.
+	 * `autoStart` (see the prop): plain mount-time autoStart fires once per mount
+	 * and only from idle, so a re-attach keeps what it holds. A nonced click
+	 * intent may also restart from `settled` (deliberate retry after failure or
+	 * stale re-auth after a prior login), tracked in a module-level consumed set
+	 * so a remount can never replay the same click nonce (M1).
 	 */
 	const autoStarted = useRef(false);
+	const startMethod = autoStartMethodId
+		? (methods.find((candidate) => candidate.method_id === autoStartMethodId) ??
+			null)
+		: method;
 	useEffect(() => {
-		if (!autoStart || autoStarted.current) return;
-		autoStarted.current = true;
-		if (flow.phase !== "idle") return;
-		if (method?.kind !== "browser" && method?.kind !== "device") return;
-		void flowHandle.start(method.method_id);
-	}, [autoStart, flow.phase, method, flowHandle]);
+		if (!autoStart) return;
+		if (autoStartNonce !== undefined) {
+			if (consumedAutoStartNonces.has(autoStartNonce)) return;
+			consumedAutoStartNonces.add(autoStartNonce);
+			if (consumedAutoStartNonces.size > 128) {
+				const oldest = consumedAutoStartNonces.values().next().value;
+				if (oldest !== undefined) consumedAutoStartNonces.delete(oldest);
+			}
+			if (flow.phase !== "idle" && flow.phase !== "settled") return;
+		} else {
+			if (autoStarted.current) return;
+			autoStarted.current = true;
+			if (flow.phase !== "idle") return;
+		}
+		if (autoStartIdentity) {
+			// Re-resolve state and verdict at the actual start, not only at intent consume.
+			const current = resolveModelProviderLogin(provider.id, [provider], claim);
+			if (
+				current.identity !== autoStartIdentity ||
+				current.action?.kind !== "sign_in" ||
+				current.action.methodId !== autoStartMethodId ||
+				current.action.startId !== startMethod?.id
+			) {
+				return;
+			}
+		}
+		if (startMethod?.kind !== "browser" && startMethod?.kind !== "device") {
+			return;
+		}
+		// `auth.start` takes `method.id`, not the chooser's `method_id` (m3).
+		void flowHandle.start(startMethod.id);
+	}, [
+		autoStart,
+		autoStartMethodId,
+		autoStartIdentity,
+		autoStartNonce,
+		flow.phase,
+		startMethod,
+		flowHandle,
+		provider,
+		claim,
+	]);
 	const onFlowPhaseRef = useRef(onFlowPhase);
 	onFlowPhaseRef.current = onFlowPhase;
 	const flowSucceeded = flow.operation?.state === "succeeded";

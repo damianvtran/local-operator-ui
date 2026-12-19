@@ -227,6 +227,7 @@ export type RelaySubscribeArgs = {
 	 */
 	openFrame?: boolean;
 	inlineUi?: boolean;
+	inlineUiProviderLogin?: boolean;
 	journalOrder?: boolean;
 	orderIds?: string[];
 	/**
@@ -425,7 +426,11 @@ export class DesktopStreamRelay {
 		 */
 		query.set("supplements", "1");
 		// Do not add a query key to the legacy owner audit envelope.
-		if (args.inlineUi === true) query.set("inline_ui", "1");
+		if (args.inlineUi === true) {
+			query.set("inline_ui", "1");
+			if (args.inlineUiProviderLogin === true)
+				query.set("inline_ui_provider_login", "1");
+		}
 		if (args.journalOrder === true)
 			appendJournalOrderIds(
 				query,

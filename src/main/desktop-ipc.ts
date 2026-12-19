@@ -992,6 +992,7 @@ export function registerDesktopIPC(
 				deltaResume?: unknown;
 				openFrame?: unknown;
 				inlineUi?: unknown;
+				inlineUiProviderLogin?: unknown;
 				journalOrder?: unknown;
 				orderIds?: unknown;
 				peerJournalSource?: unknown;
@@ -1009,6 +1010,8 @@ export function registerDesktopIPC(
 				(input.openFrame !== undefined &&
 					typeof input.openFrame !== "boolean") ||
 				(input.inlineUi !== undefined && typeof input.inlineUi !== "boolean") ||
+				(input.inlineUiProviderLogin !== undefined &&
+					typeof input.inlineUiProviderLogin !== "boolean") ||
 				(input.journalOrder !== undefined &&
 					typeof input.journalOrder !== "boolean") ||
 				(input.peerJournalSource !== undefined &&
@@ -1084,6 +1087,9 @@ export function registerDesktopIPC(
 					deltaResume: input.deltaResume as boolean | undefined,
 					openFrame: input.openFrame as boolean | undefined,
 					inlineUi: input.inlineUi as boolean | undefined,
+					...(input.inlineUiProviderLogin === true
+						? { inlineUiProviderLogin: true }
+						: {}),
 					journalOrder: input.journalOrder as boolean | undefined,
 					orderIds: input.orderIds as string[] | undefined,
 					peerJournalSource: input.peerJournalSource as boolean | undefined,

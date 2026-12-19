@@ -1,6 +1,10 @@
 import { aidaControlFailureCopy } from "@features/aida/aida-control";
 import { useAidaOpener, useAidaTarget } from "@features/aida/use-aida-target";
 import { parseAgentAvatarSize } from "@features/chat/agent-avatar-size";
+import {
+	clearProviderLoginIntent,
+	useProviderLoginIntentStore,
+} from "@features/chat/canonical/inline-provider-login-intent";
 import { attachableSessions } from "@features/chat/chat-temporary";
 import { openConversation } from "@features/chat/open-conversation";
 import { formatDayBucket } from "@features/chat/pickers/panels/formatters";
@@ -582,9 +586,21 @@ export const SettingsPage: FC = () => {
 	 */
 	const panel = useSettingsDialogStore((state) => state.panel);
 	const request = useSettingsDialogStore((state) => state.request);
+	const dialogOpen = useSettingsDialogStore((state) => state.open);
+	const providerLoginIntent = useProviderLoginIntentStore(
+		(state) => state.current,
+	);
 	const showPanel = useSettingsDialogStore((state) => state.showPanel);
 	const closeSettings = useSettingsDialogStore((state) => state.closeSettings);
 	const contentContainerRef = useRef<HTMLDivElement>(null);
+
+	useEffect(() => {
+		if (!providerLoginIntent) return;
+		const expectedPanel =
+			providerLoginIntent.kind === "model_provider" ? "models" : "integrations";
+		// Closing Settings or changing rails cancels the handoff; it cannot fire later.
+		if (!dialogOpen || panel !== expectedPanel) clearProviderLoginIntent();
+	}, [dialogOpen, panel, providerLoginIntent]);
 
 	const navigate = useNavigate();
 	const openAida = useAidaOpener();
@@ -1653,6 +1669,13 @@ export const SettingsPage: FC = () => {
 							 */
 							key={providerRequestKey}
 							initialProviderId={providerFromQuery}
+							providerLoginIntent={
+								dialogOpen &&
+								panel === "models" &&
+								providerLoginIntent?.kind === "model_provider"
+									? providerLoginIntent
+									: null
+							}
 							/*
 							 * The model defaults share this panel now, so "change
 							 * model" is a jump up the panel, not across the page.
@@ -1681,6 +1704,13 @@ export const SettingsPage: FC = () => {
 						home={request?.mcpHome}
 						highlightServer={panel === "integrations" ? mcpTarget : undefined}
 						requestNonce={request?.nonce}
+						providerLoginIntent={
+							dialogOpen &&
+							panel === "integrations" &&
+							providerLoginIntent?.kind === "mcp_plugin"
+								? providerLoginIntent
+								: null
+						}
 					/>
 				</SettingsPanel>
 

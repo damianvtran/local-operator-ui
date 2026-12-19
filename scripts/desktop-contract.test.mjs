@@ -993,6 +993,23 @@ test("canonical session operations preserve identity, arguments and main-owned a
 			digest: "a".repeat(32),
 		},
 		{
+			op: "sessions.get",
+			sessionId,
+			inlineUiProviderLogin: 1,
+		},
+		{
+			op: "sessions.history",
+			sessionId,
+			inlineUiProviderLogin: "true",
+		},
+		{
+			op: "sessions.historySpan",
+			sessionId,
+			fromId: "entry-a",
+			toId: "entry-b",
+			inlineUiProviderLogin: "1",
+		},
+		{
 			op: "subagents.diff",
 			sessionId,
 			childId: "../config",

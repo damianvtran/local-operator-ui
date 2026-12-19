@@ -34,6 +34,12 @@
 		"role": "Button to install a plugin, not sign in",
 		"length": "short"
 	},
+	"ui.plugins.install_and_sign_in": {
+		"role": "Button that installs a plugin and starts its provider sign-in flow",
+		"tone": "Plain, explicit consent",
+		"note": "This combined first-install action starts authentication; it is distinct from Install alone and Manage sign-in. Installing by itself does not sign the user in.",
+		"length": "short"
+	},
 	"ui.plugins.installing": {
 		"role": "Pending state of the Install button",
 		"length": "short"

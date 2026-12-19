@@ -65,7 +65,13 @@ import zapierOnLight from "./zapier-on-light.png";
 import zoomOnLight from "./zoom-on-light.png";
 
 type Scheme = "light" | "dark";
-const png = (light: string, dark = light) => ({ light, dark });
+// A shared light file remains the legacy dark fallback, but it is not a dedicated
+// dark asset. Keep that distinction as metadata rather than inferring it from pixels.
+const png = (light: string, dark?: string) => ({
+	light,
+	dark: dark ?? light,
+	hasDedicatedDark: dark !== undefined,
+});
 
 // Wire IDs are exact keys, never filenames or editable MCP names. Import each
 // mark explicitly to keep the catalog independent of provider requests.
@@ -127,4 +133,15 @@ export function hasPluginArtwork(id: string): boolean {
 /** Choose the mark for the surface behind it, not the system color preference. */
 export function pluginArtwork(id: string, scheme: Scheme) {
 	return marks.get(id)?.[scheme];
+}
+
+/**
+ * Return an asset dedicated to this scheme, without the legacy shared-light fallback.
+ * Existing pluginArtwork callers keep their behavior; new surfaces opt into this API.
+ */
+export function dedicatedPluginArtwork(id: string, scheme: Scheme) {
+	const mark = marks.get(id);
+	if (!mark) return undefined;
+	if (scheme === "light") return mark.light;
+	return mark.hasDedicatedDark ? mark.dark : undefined;
 }

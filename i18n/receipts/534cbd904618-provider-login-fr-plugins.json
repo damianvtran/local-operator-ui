@@ -1,0 +1,74 @@
+{
+	"auditor": "i18n-auditor",
+	"session": "534cbd904618",
+	"model": "anthropic/claude-sonnet-5-5",
+	"fallback": null,
+	"model_identity_source": "Harness session header for this run (Model: anthropic/claude-sonnet-5-5). A cross-check against the session transcript was refused by the guardrail, so identity is not independently confirmed beyond the header.",
+	"instance": "534cbd904618-provider-login-fr-plugins",
+	"locale": "fr",
+	"namespace": "ui.plugins",
+	"date": "2026-12-18",
+	"round": 1,
+	"status": "passed",
+	"independent": true,
+	"independence": "Fresh independent auditor session 534cbd904618; separate translator session 54cd6894aabe (i18n-translator, openrouter/mistralai/mistral-5-flash). The auditor authored no catalogue text, edited no catalogue, and used reasoning only with no MT service.",
+	"base": "6d680ad11e0a88bb8ff82a21f077886336b8e0fa",
+	"working_tree_head": "3c77c7a24657f7380f5c44997873fd2d33236d52",
+	"brief_head": "35cd07738e11a7a1c65bfdedae1bffb0afbfceb9",
+	"scope": "Scope: 6d680ad11e0a88bb8ff82a21f077886336b8e0fa..3c77c7a24657f7380f5c44997873fd2d33236d52; independent 1-key delta audit of fr/ui.plugins (ui.plugins.install_and_sign_in); 46 prior keys byte-identical to base; English source and context reviewed; no catalogue edited.",
+	"translator_receipt": "i18n/receipts/generative-provider-login-translator-fr-ui.plugins-54cd6894aabe.json",
+	"translator_receipt_sha256": "6980b00e6aafcc61f63c27b6afcd7666ad37806f4b4f6fab4e5869bc3a1a446b",
+	"translator_session": "54cd6894aabe",
+	"source_path": "src/i18n/catalogues/en/ui.plugins.json",
+	"context_path": "src/i18n/catalogues/en/ui.plugins.context.json",
+	"target_path": "src/i18n/catalogues/fr/ui.plugins.json",
+	"sha256": {
+		"en": "beb894f65a978ffeafead612e6a208d6d49d4399fa0fd14089b8d1a50fe234f7",
+		"fr": "9737a0ccda153cf1fb2d5bddac5c1fce404a7902aacd0b5ddf3b5f4b20fa6518"
+	},
+	"context_sha256": "a6832df81d74318383c2f5a42b4aaf695631cecce25a3882befa2550dadfe450",
+	"style_inputs": {
+		"repository": "local-operator",
+		"revision": "6cf7cb24a5ef1daad7c3bd615587460bbda2701a",
+		"revision_first_read": "506751e7835eeb83ee1260c7c5040a6230397fed",
+		"glossary_path": "i18n/glossary.md",
+		"glossary_sha256": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7",
+		"style_guide_path": "i18n/style-guides/fr.md",
+		"style_guide_sha256": "5315e1ac10c2ce57aac631ba653d08de680ee70c9a022ed3a8345ce2f9902ee7"
+	},
+	"translator_style_inputs": {
+		"repository": "local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+		"style_guide_sha256": "ae1519ab7617d19aa826918d607de1d018595094166edbc18aa58f6a8f0a4226"
+	},
+	"keys_audited": [
+		"ui.plugins.install_and_sign_in"
+	],
+	"keys_retired_since_base": [],
+	"strings": [
+		{
+			"key": "ui.plugins.install_and_sign_in",
+			"source": "Install & sign in",
+			"target": "Installer et se connecter",
+			"verdict": "clean"
+		}
+	],
+	"checks": [
+		"Read the committed English source/context and fr target at 3c77c7a24657 against base 6d680ad11e0a (the base bytes hash to the ledger’s previous source/target hashes, so the old row was fresh; the briefed head 35cd07738e11 advanced to 3c77c7a24657 during the audit through commits by the worktree owner (tests, repairs and formatting; nothing under src/i18n or i18n), and git diff --name-only over src/i18n and i18n between them is empty, so every audited byte is unchanged): exactly one key was added to en and fr, ui.plugins.install_and_sign_in, at the same position; 47/47 keys present with identical key order; the other 46 fr values are byte-identical to base; JSON parses with no duplicate member names.",
+		"Verified the in-tree translator receipt i18n/receipts/generative-provider-login-translator-fr-ui.plugins-54cd6894aabe.json (sha256 6980b00e6aafcc61f63c27b6afcd7666ad37806f4b4f6fab4e5869bc3a1a446b) against disk: identity i18n-translator / session 54cd6894aabe / openrouter/mistralai/mistral-5-flash / fallback null; keys_translated is exactly [ui.plugins.install_and_sign_in]; its English, context and fr hashes equal the bytes on disk; its pinned glossary/style hashes equal the Core files at b42471d3935c. Translator and auditor differ by agent, session and model.",
+		"Audited against Core i18n/glossary.md (sha256 5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7) and i18n/style-guides/fr.md (sha256 5315e1ac10c2ce57aac631ba653d08de680ee70c9a022ed3a8345ce2f9902ee7) as read from local-operator origin/main (506751e7835e at first read; re-verified byte-identical at 6cf7cb24a5ef). The translator pinned b42471d3935c; delta: fr guide ae1519ab7617d19aa826918d607de1d018595094166edbc18aa58f6a8f0a4226 -> 5315e1ac10c2ce57aac631ba653d08de680ee70c9a022ed3a8345ce2f9902ee7 adds only a relay.chrome width exception; glossary 0eb34437a8c3 -> 5de3929198c3 adds the Radient Console brand and temporary-chat rows. No differing rule concerns install / sign-in / conjunction wording on a button, and the label complies with both versions.",
+		"French verdict: “Installer et se connecter” is ui.plugins.install “Installer” + “et” + “se connecter”, the catalogue’s sign-in action (ui.settings.integrations.integration_model.sign_in “Se connecter”, ui.ownerAudit.sign_in, ui.plugins.gcloud_note “Se connecter à Google Cloud CLI…”). Infinitive action label per the fr guide (no “Veuillez”), the coordinated pronominal infinitive is grammatical, no U+202F needed (no colon or guillemet), sentence case, no final period. Same connector as “Approuver et envoyer” and “Accepter et rejoindre le canal”. No BLOCKER, MAJOR, MINOR or NIT.",
+		"Meaning and consent: one label names both actions in install-then-sign-in order, matching the context note (combined first-install action that starts authentication; distinct from Install alone and Manage sign-in). The value differs from this locale’s ui.plugins.install and ui.plugins.manage_sign_in, so the three card/button states stay distinguishable. No negation, permission or destructive wording to invert.",
+		"Byte-level consistency: the value starts with this locale’s ui.plugins.install string and, after the connector, equals the sign-in label the same card shows for its login action (ui.settings.integrations.integration_model.sign_in; as committed at 35cd07738e11 and the same at 3c77c7a24657, inline-provider-login-host.tsx picks install_and_sign_in / sign_in / sign_in_again by action kind). Compound-action buttons in other namespaces (ui.agents.proposals.edit, ui.teamBridgeCrossing.accept_dialog.confirm, ui.teamBridgeCrossing.outbound.approve_send) use the same connector in this locale.",
+		"Mechanical: the value contains no ICU, placeholder, markup, backtick or apostrophe characters; the repo’s @formatjs/icu-messageformat-parser (run directly in node, no build) parses all eight values (en + 7 targets) as a single literal with 0 arguments; NFC; zero Unicode control/format/bidi/NBSP characters; no leading, trailing or doubled spaces; no sentence-final punctuation on a label. No plural/select, so no CLDR categories apply.",
+		"English source/context: “Install & sign in” is sentence case, has no emoji and no final period; “&” follows existing compound-action buttons (Approve & send, Accept & join channel, Edit & accept); “sign in” is the verb form (the noun stays hyphenated, as in Manage sign-in). The sidecar entry (role, tone, note, length: short) is accurate and sufficient; the ui.plugins sidecar has no numeric maxCells/width for any key. No English problem found; none edited.",
+		"Repo checks run before this receipt was written, with Node 22.18 and a 1 GB heap cap, one process at a time: node scripts/i18n/ledger-check.mjs -> 21 findings (7 locales x stale source_sha256, stale target_sha256, auditor receipt names the old English source); generate.mjs --check -> keys.gen.ts byte-identical; check-duplicates.mjs -> 1908 files, 0 duplicate keys; context-parity.mjs -> ok (ui.plugins has no allowance entry). Not run: locale-parity.test.mjs (node --test was refused a heavy-job slot after a 900 s queue wait; the same ICU parse was done directly above), esbuild/vitest/tsc/pnpm (barred by the brief)."
+	],
+	"rendered_fit": {
+		"status": "not-assessed",
+		"owner": "designer/QA",
+		"evidence": "No rendered frame captured by this audit. Static facts only: 25 chars vs English 17; same-locale siblings ui.plugins.install 9 chars, ui.plugins.manage_sign_in 18 chars; the sidecar gives length: short and no numeric budget. inline-provider-login-card.tsx (as committed at 35cd07738e11 and the same at 3c77c7a24657) renders the label in a Button with max-w-full whitespace-normal text-start, so a long label wraps instead of truncating (source reading, not a rendered claim)."
+	},
+	"findings": []
+}

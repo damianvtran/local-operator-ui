@@ -3,13 +3,12 @@
  * path can ask for exactly what the pane is about to ask for.
  *
  * WHY THIS MODULE EXISTS, AND WHY IT IS NOT `desktop-api`'s MODULE STATE. A
- * stream subscription negotiates three request flags - `open_frame`,
- * `journal_order` and `peer_journal_source` - and every one of them is the
+ * stream subscription negotiates request flags, and every one of them is the
  * PROJECTION OF ONE ANSWER: the desktop capabilities read (`useDesktopCapabilities`
- * -> `features.*`, through `desktopFeatureEnabled`). The pane derives its flags
- * from that answer in `chat-page.tsx` and nowhere else.
+ * -> `features.*`, through `desktopFeatureEnabled`). Interactive chat panes derive
+ * their flags from that same answer.
  *
- * The prewarm (`prewarmSessionStream`) has to send the same three flags from the
+ * The prewarm (`prewarmSessionStream`) has to send the same flags from the
  * CLICK's task, outside React, before the pane exists. It used to read them off
  * `lastNegotiation` - whatever the previous subscription happened to send - and
  * that is all-`false` until some subscription has already run. So on the FIRST
@@ -34,13 +33,15 @@
  * which is the only direction that stays acyclic.
  */
 
-/** The three request flags a session-stream subscription negotiates. */
+/** The request flags a session-stream subscription negotiates. */
 export type StreamCapabilityFlags = {
 	openFrame: boolean;
 	journalOrder: boolean;
 	peerJournalSource: boolean;
 	/** Unlike read-side query negotiation, a strict POST needs backend support. */
 	inlineUi?: boolean;
+	/** Dependent read opt-in; recorded only when the inline-ui gate is also true. */
+	inlineUiProviderLogin?: boolean;
 	/** `features.condensed_history >= 1`: server-projected collapsed spans + lazy expand. */
 	condensedHistory?: boolean;
 };
@@ -73,6 +74,9 @@ export function recordStreamCapabilityFlags(
 		journalOrder: flags.journalOrder === true,
 		peerJournalSource: flags.peerJournalSource === true,
 		...(flags.inlineUi === true ? { inlineUi: true } : {}),
+		...(flags.inlineUi === true && flags.inlineUiProviderLogin === true
+			? { inlineUiProviderLogin: true }
+			: {}),
 		...(flags.condensedHistory === true ? { condensedHistory: true } : {}),
 	};
 }
