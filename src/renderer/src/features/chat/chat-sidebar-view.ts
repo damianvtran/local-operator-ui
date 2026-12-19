@@ -352,6 +352,45 @@ export function toggleTagDisclosure(
 }
 
 /**
+ * A SECTION HEADING'S FOLD (Settings > Appearance > Sidebar > "Fold headings"):
+ * the key it is recorded under in the same `chat-sidebar-disclosures` map.
+ *
+ * WHAT WRITES THAT MAP TODAY, verified in `chat-sidebar.tsx`: the Agents / Teams
+ * ROWS (`agent:<name>` / `team:<name>`, through `toggleSectionDisclosure`) and the
+ * tag groups (`tag:<id>`, `toggleTagDisclosure`). The Needs you / Pinned / Running
+ * / time headings are static labels and write nothing; the "section headings
+ * write" wording on `tagDisclosureKey` is older than that.
+ *
+ * `section:<key>` cannot collide with those: `tag:` and the scope kinds are their
+ * own prefixes, a tag id is a uuid, and no section key contains a colon. Same
+ * rules as the tag fold: ABSENT MEANS OPEN (so every existing profile, and every
+ * reader with the setting off, draws exactly what it did), an unfold REMOVES the
+ * key, and no preference and no migration is involved.
+ */
+export function sectionFoldKey(sectionKey: string): string {
+	return `section:${sectionKey}`;
+}
+
+export function sectionFolded(
+	expanded: Record<string, boolean>,
+	sectionKey: string,
+): boolean {
+	return expanded[sectionFoldKey(sectionKey)] === false;
+}
+
+export function toggleSectionFold(
+	expanded: Record<string, boolean>,
+	sectionKey: string,
+): Record<string, boolean> {
+	const key = sectionFoldKey(sectionKey);
+	if (sectionFolded(expanded, sectionKey)) {
+		const { [key]: _open, ...rest } = expanded;
+		return rest;
+	}
+	return { ...expanded, [key]: false };
+}
+
+/**
  * The rows a tag group's body draws: none while folded. The header (name + count) is
  * drawn either way by the caller, so the count stays the group's whole size.
  */

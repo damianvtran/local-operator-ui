@@ -1,3 +1,5 @@
+import { AttentionBadge } from "@shared/components/ui/attention-badge";
+import { t } from "@shared/i18n";
 import { cn } from "@shared/lib/utils";
 import type { ReactNode } from "react";
 
@@ -17,6 +19,15 @@ export function SidebarSectionHeading({
 		open: boolean;
 		toggle: () => void;
 		glyph: ReactNode;
+		/**
+		 * A chat section's own fold ("Fold headings"): the button then carries
+		 * `data-chat-heading-fold` instead of `data-chat-section`, because the
+		 * `<section>` it sits in already owns that marker and the pin and tag drags
+		 * resolve a pointer to its section by it. `count` is the section's whole
+		 * size (kept while folded) and `attention` the rows in it that need the
+		 * reader, shown only while folded.
+		 */
+		fold?: { count: number; attention: number };
 	};
 	/** Stick to the top of the sidebar scroller while its section scrolls. */
 	sticky?: boolean;
@@ -58,14 +69,37 @@ export function SidebarSectionHeading({
 					<button
 						type="button"
 						data-chat-row
-						data-chat-section={disclosure.key}
+						{...(disclosure.fold
+							? { "data-chat-heading-fold": disclosure.key }
+							: { "data-chat-section": disclosure.key })}
 						aria-expanded={disclosure.open}
+						{...(disclosure.fold &&
+						!disclosure.open &&
+						disclosure.fold.attention > 0
+							? {
+									"aria-label": `${label}, ${t("ui.chat.sidebar.groups.attention", { count: disclosure.fold.attention })}`,
+								}
+							: {})}
 						onClick={disclosure.toggle}
 						className="flex h-6 w-full min-w-0 items-center gap-1 rounded-sm text-start focus-visible:-outline-offset-2!"
 					>
 						<span className={labelStyle} {...toneStyle}>
 							{label}
 						</span>
+						{disclosure.fold &&
+							(!disclosure.open && disclosure.fold.attention > 0 ? (
+								<AttentionBadge
+									count={disclosure.fold.attention}
+									aria-hidden="true"
+								/>
+							) : (
+								<span
+									data-sidebar-heading-count=""
+									className="shrink-0 text-ink-dim text-meta"
+								>
+									{disclosure.fold.count}
+								</span>
+							))}
 						{disclosure.glyph}
 					</button>
 				</h3>
