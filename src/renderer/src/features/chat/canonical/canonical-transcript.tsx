@@ -319,6 +319,8 @@ import {
 import type { OpenFrameFacts } from "./open-frame";
 import { paintKeepsTopAnchor } from "./paint-top-anchor";
 import {
+	type ProviderFailureDetails,
+	canSwitchModelOnNotice,
 	providerErrorGuidance,
 	providerFailureClass,
 	radientOutOfCredits,
@@ -3317,27 +3319,40 @@ function TranscriptNotice({
 	text,
 	level,
 	provider,
+	providerFailure,
 	category,
 	detail,
 	label,
 	sourceText,
 	connect = false,
+	suppressProviderActions = false,
 }: {
 	text: string;
 	level: "info" | "warning" | "error";
 	provider?: string | null;
+	providerFailure?: ProviderFailureDetails | null;
 	category?: string | null;
 	detail?: string | null;
 	label?: string;
 	sourceText?: string;
 	connect?: boolean;
+	suppressProviderActions?: boolean;
 }) {
 	const { headline, rest } = splitFirstLine(text);
-	const incident = { text: sourceText ?? text, headline, provider, category };
+	const incident = {
+		text: sourceText ?? text,
+		headline,
+		provider,
+		category,
+		providerFailure,
+	};
 	// A quoted message or a monitor's diff isn't a provider failure. This path
 	// only classifies actual failures and explicitly flagged warnings.
-	const action =
-		level === "info" || label ? null : providerErrorGuidance(incident);
+	const allowProviderFailure =
+		level !== "info" && !label && !suppressProviderActions && !connect;
+	const action = allowProviderFailure ? providerErrorGuidance(incident) : null;
+	const canSwitchModel =
+		allowProviderFailure && canSwitchModelOnNotice(incident);
 	const failure = action && providerFailureClass(incident);
 	const quota = failure === "quota" || failure === "rate-limit";
 	const instruction = (rest ?? detail)?.split("\n", 1)[0].trim();
@@ -3398,12 +3413,14 @@ function TranscriptNotice({
 					</Button>
 				</div>
 			) : null}
-			{action ? (
-				radientOutOfCredits(incident) ? (
-					<RadientCreditsGuidance action={action} />
-				) : (
-					<ProviderActions action={action} quota={quota} />
-				)
+			{action && radientOutOfCredits(incident) ? (
+				<RadientCreditsGuidance action={action} switchModel={canSwitchModel} />
+			) : action || canSwitchModel ? (
+				<ProviderActions
+					action={action}
+					quota={quota}
+					switchModel={canSwitchModel}
+				/>
 			) : null}
 		</>
 	);
@@ -3559,7 +3576,14 @@ const NoticeRow = memo(function NoticeRow({
 							: undefined
 					}
 					provider={record.monitorAlert ? record.monitorName : record.provider}
+					providerFailure={
+						record.monitorAlert ? undefined : record.providerFailure
+					}
 					category={record.category}
+					suppressProviderActions={
+						record.customType === "job_result" ||
+						record.customType === "monitor_prompt"
+					}
 				/>
 				{record.music && <MusicResult receipt={record.music} scope={scope} />}
 			</MessageContainer>
@@ -3572,6 +3596,11 @@ const NoticeRow = memo(function NoticeRow({
 				text={text}
 				level={record.kind === "notice" ? record.level : "info"}
 				connect={NO_PROVIDER_NOTICE.test(text)}
+				suppressProviderActions={
+					record.kind === "compaction" ||
+					record.complete === true ||
+					record.copy?.id === "compaction_not_run"
+				}
 			/>
 		</MessageContainer>
 	);

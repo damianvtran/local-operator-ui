@@ -1,6 +1,6 @@
 {
 	"_": "The GENERATED condense parity fixture's identity. `sha256` is over fixtures/condense.parity.json exactly as committed; a relay copy pins this entry, so a desktop model change the phone has not ported is a NAMED divergence instead of the silent drift that let the quiet-group clause fixtures diverge for nine days.",
 	"file": "fixtures/condense.parity.json",
-	"sha256": "1cd41ccba5d8c87b06d2d8d89d39a3f8caa9429bff9ea59ed749d68ecd89bf17",
-	"sourceHash": "2d9832e29b0055e4c9b1d169f13977f3de5bcf17d1bba6e66b51d98abfd84d16"
+	"sha256": "33a773c9d9d3fbcdcc40138367a67e0ea7f0752946281005fd3e97e820527cc8",
+	"sourceHash": "df960d79054f7c3173db326cad885d5b967a1caf9ad154d3d77edee4fdf6edb9"
 }

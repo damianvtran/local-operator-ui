@@ -29,8 +29,12 @@
 import type { Meta, StoryObj } from "@storybook/react";
 import { type FC, useRef } from "react";
 import "../../../styles/index.css";
-import type { DesktopHistoryPage } from "../../../../../shared/desktop-session-contract";
+import type {
+	CanonicalFrontendState,
+	DesktopHistoryPage,
+} from "../../../../../shared/desktop-session-contract";
 import { CanonicalTranscript } from "./canonical-transcript";
+import type { ProviderRecovery } from "./provider-recovery";
 import {
 	EMPTY_TRANSCRIPT,
 	type TranscriptRecord,
@@ -202,11 +206,29 @@ const recordsOf = (
 		cursor_missing: false,
 	}).records;
 
+const STORY_SESSION_ID = "story-radient-credits";
+const STORY_FRONTEND = {
+	session_id: STORY_SESSION_ID,
+	cwd: "/workspace/demo",
+	epoch: 1,
+} as unknown as CanonicalFrontendState;
+const STORY_RECOVERY: ProviderRecovery = {
+	sessionId: STORY_SESSION_ID,
+	switchModel: () => {},
+	askFailover: () => {},
+};
+
 const Frame: FC<{
 	verification: Verification;
 	entry?: DesktopHistoryPage["entries"][number];
 	height?: number;
-}> = ({ verification, entry = RADIENT_402, height = 260 }) => {
+	writable?: boolean;
+}> = ({
+	verification,
+	entry = RADIENT_402,
+	height = 260,
+	writable = false,
+}) => {
 	/* Installed as the story RENDERS, not from an effect: the account read can
 	   fire before a parent effect runs (`radient-account-section.stories.tsx`). */
 	installBridge(verification);
@@ -215,6 +237,8 @@ const Frame: FC<{
 	return (
 		<div className="overflow-y-auto p-6" style={{ height }} ref={containerRef}>
 			<CanonicalTranscript
+				frontend={writable ? STORY_FRONTEND : undefined}
+				providerRecovery={writable ? STORY_RECOVERY : null}
 				transcript={{
 					...EMPTY_TRANSCRIPT,
 					records,
@@ -284,4 +308,19 @@ export const NonRadientRateLimit: Story = {
 	render: () => (
 		<Frame verification={VERIFIED(false)} entry={ANTHROPIC_429} height={160} />
 	),
+};
+
+/** Writable pane, unverified: Switch model (primary) + verify link (secondary) + Open Radient account (ghost). */
+export const WritableUnverifiedPending: Story = {
+	render: () => <Frame verification={UNVERIFIED("pending")} writable />,
+};
+
+/** Writable pane, verified: Switch model (primary) + Top up (secondary) + Open Radient account (ghost). */
+export const WritableVerifiedBonusAvailable: Story = {
+	render: () => <Frame verification={VERIFIED(false)} writable />,
+};
+
+/** Writable pane, unreadable account: capped at Switch model (primary) + Open Radient account (ghost). */
+export const WritableAccountUnreadable: Story = {
+	render: () => <Frame verification="signed-out" height={300} writable />,
 };
