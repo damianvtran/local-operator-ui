@@ -2057,6 +2057,128 @@ html[data-glass~="sidebar"] [data-sidebar-sticky-heading] {
 		color-mix(in oklab, var(--lo-ink-dim) 85%, var(--lo-canvas))
 	);
 }
+/*
+ * The sidebar's TAG COLOURS (Settings > Appearance > Sidebar > Colourful). A tag
+ * has no colour of its own: `sidebar-tag-colour.ts` puts its rank in the tag list
+ * (by `order`, modulo eight) onto one of these eight slots, so the first eight
+ * tags never share one. Hand-written, not part of any theme: the lightness and
+ * chroma are per light and dark (`light-dark()`, resolved by each theme's
+ * `color-scheme`), the hue is the slot's, and no value here is a hex.
+ *
+ *   --lo-tag-<n>       the dot, used as is. Held to 3:1 against the sidebar's
+ *                      grounds on all 59 themes.
+ *   --lo-tag-ink-<n>   the name: the slot mixed halfway toward the theme's ink.
+ *                      Held to 4.5:1.
+ *   --lo-tag-plate-<n> a fallback picture plate: a quarter of the dot over
+ *                      `sunken`. Its glyph is the name's colour, held to 3:1.
+ *
+ * `scripts/check-sidebar-tag-contrast.mjs` reads THESE declarations and fails on
+ * a miss, so a number changed here is measured, not trusted. The script also
+ * floors each slot's distance from the theme's accent and status colours; the
+ * tag's dot is a rounded square, so it never relies on that distance to differ
+ * from the round unread dot. A warning or an error never takes a tag colour (it
+ * keeps `--lo-warning` / `--lo-danger`).
+ */
+:root {
+	--lo-tag-0: light-dark(oklch(0.52 0.15 10), oklch(0.72 0.15 10));
+	--lo-tag-1: light-dark(oklch(0.52 0.11 55), oklch(0.72 0.14 55));
+	--lo-tag-2: light-dark(oklch(0.52 0.09 100), oklch(0.72 0.12 100));
+	--lo-tag-3: light-dark(oklch(0.52 0.12 150), oklch(0.72 0.15 150));
+	--lo-tag-4: light-dark(oklch(0.52 0.075 195), oklch(0.72 0.1 195));
+	--lo-tag-5: light-dark(oklch(0.52 0.1 240), oklch(0.72 0.13 240));
+	--lo-tag-6: light-dark(oklch(0.52 0.14 285), oklch(0.72 0.12 285));
+	--lo-tag-7: light-dark(oklch(0.52 0.14 330), oklch(0.72 0.15 330));
+	--lo-tag-ink-0: color-mix(in oklab, var(--lo-tag-0) 50%, var(--color-ink));
+	--lo-tag-ink-1: color-mix(in oklab, var(--lo-tag-1) 50%, var(--color-ink));
+	--lo-tag-ink-2: color-mix(in oklab, var(--lo-tag-2) 50%, var(--color-ink));
+	--lo-tag-ink-3: color-mix(in oklab, var(--lo-tag-3) 50%, var(--color-ink));
+	--lo-tag-ink-4: color-mix(in oklab, var(--lo-tag-4) 50%, var(--color-ink));
+	--lo-tag-ink-5: color-mix(in oklab, var(--lo-tag-5) 50%, var(--color-ink));
+	--lo-tag-ink-6: color-mix(in oklab, var(--lo-tag-6) 50%, var(--color-ink));
+	--lo-tag-ink-7: color-mix(in oklab, var(--lo-tag-7) 50%, var(--color-ink));
+	--lo-tag-plate-0: color-mix(
+		in oklab,
+		var(--lo-tag-0) 25%,
+		var(--color-sunken)
+	);
+	--lo-tag-plate-1: color-mix(
+		in oklab,
+		var(--lo-tag-1) 25%,
+		var(--color-sunken)
+	);
+	--lo-tag-plate-2: color-mix(
+		in oklab,
+		var(--lo-tag-2) 25%,
+		var(--color-sunken)
+	);
+	--lo-tag-plate-3: color-mix(
+		in oklab,
+		var(--lo-tag-3) 25%,
+		var(--color-sunken)
+	);
+	--lo-tag-plate-4: color-mix(
+		in oklab,
+		var(--lo-tag-4) 25%,
+		var(--color-sunken)
+	);
+	--lo-tag-plate-5: color-mix(
+		in oklab,
+		var(--lo-tag-5) 25%,
+		var(--color-sunken)
+	);
+	--lo-tag-plate-6: color-mix(
+		in oklab,
+		var(--lo-tag-6) 25%,
+		var(--color-sunken)
+	);
+	--lo-tag-plate-7: color-mix(
+		in oklab,
+		var(--lo-tag-7) 25%,
+		var(--color-sunken)
+	);
+}
+/*
+ * The sidebar's SECTION HEADING COLOURS (Colourful sidebar), kept OUT of the tag
+ * palette on purpose: a heading that borrowed a tag slot read as that tag, and
+ * Unread borrowed amber from the warning. Each hue sits halfway BETWEEN two tag
+ * slots and off the warning and danger hues, with a low chroma so it tints rather
+ * than competes. `--lo-section-ink-<name>` is the heading's text colour (held to
+ * 4.5:1); `scripts/check-sidebar-tag-contrast.mjs` reads these and also floors each
+ * one's OKLab distance from every tag slot, the accent and the status colours.
+ * The time headings share one hue so they read as one family.
+ */
+:root {
+	--lo-section-pinned: light-dark(oklch(0.52 0.04 307), oklch(0.72 0.04 307));
+	--lo-section-unread: light-dark(oklch(0.52 0.04 217), oklch(0.72 0.04 217));
+	--lo-section-running: light-dark(oklch(0.52 0.04 172), oklch(0.72 0.04 172));
+	--lo-section-time: light-dark(oklch(0.52 0.04 262), oklch(0.72 0.04 262));
+	--lo-section-ink-pinned: color-mix(
+		in oklab,
+		var(--lo-section-pinned) 65%,
+		var(--color-ink)
+	);
+	--lo-section-ink-unread: color-mix(
+		in oklab,
+		var(--lo-section-unread) 65%,
+		var(--color-ink)
+	);
+	--lo-section-ink-running: color-mix(
+		in oklab,
+		var(--lo-section-running) 65%,
+		var(--color-ink)
+	);
+	--lo-section-ink-time: color-mix(
+		in oklab,
+		var(--lo-section-time) 65%,
+		var(--color-ink)
+	);
+}
+@media (forced-colors: active) {
+	/* A dot is decoration beside the name; the system palette keeps today's rows. */
+	[data-sidebar-tag-dot] {
+		display: none;
+	}
+}
 /* Window Glass canvas alphas are solved against full --lo-ink-dim; never attenuate
  * further over translucent desktop backdrops. */
 html[data-glass~="canvas"] {

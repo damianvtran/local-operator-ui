@@ -18,5 +18,17 @@
 	"ui.settings.appearance.sidebar.preview_chat_question": "Pregunta rápida",
 	"ui.settings.appearance.sidebar.preview_chat_budget": "Notas del presupuesto",
 	"ui.settings.appearance.sidebar.preview_tag_work": "Trabajo",
-	"ui.settings.appearance.sidebar.preview_tag_home": "Casa"
+	"ui.settings.appearance.sidebar.preview_tag_home": "Casa",
+	"ui.settings.appearance.sidebar.colour_label": "Barra lateral con color",
+	"ui.settings.appearance.sidebar.colour_description": "Desactivado mantiene los colores de la barra lateral como ahora. Activado añade color a los encabezados de sección, los nombres de etiqueta y las fotos predeterminadas de los agentes. Las advertencias y los errores conservan sus propios colores.",
+	"ui.settings.appearance.sidebar.row_dots_label": "Puntos de las filas",
+	"ui.settings.appearance.sidebar.row_dots_description": "Solo sin leer es el aspecto actual de las filas: un punto para un chat sin leer. Sin leer + etiqueta muestra además un punto del color de la etiqueta del chat.",
+	"ui.settings.appearance.sidebar.row_dots_unread": "Solo sin leer",
+	"ui.settings.appearance.sidebar.row_dots_unread_tag": "Sin leer + etiqueta",
+	"ui.settings.appearance.sidebar.tag_headings_label": "Encabezados de etiqueta",
+	"ui.settings.appearance.sidebar.tag_headings_description": "Estándar es el aspecto actual de los encabezados de etiqueta. Destacado añade un icono de etiqueta y una línea fina para que el grupo de una etiqueta se distinga de los encabezados de tiempo.",
+	"ui.settings.appearance.sidebar.tag_headings_standard": "Estándar",
+	"ui.settings.appearance.sidebar.tag_headings_clear": "Destacado",
+	"ui.settings.appearance.sidebar.fold_label": "Encabezados plegables",
+	"ui.settings.appearance.sidebar.fold_description": "Desactivado mantiene los encabezados como simples rótulos, como ahora. Activado permite plegar “Acción requerida”, “Fijadas”, “En curso” y los encabezados de tiempo. Lo que plegues se recuerda."
 }

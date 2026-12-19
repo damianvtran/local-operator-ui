@@ -1,0 +1,102 @@
+{
+	"schema": 1,
+	"auditor": "i18n-auditor",
+	"agent": "i18n-auditor",
+	"model": "anthropic/claude-opus-5-5",
+	"instance": "e611c8bf3321-sbapp3-fr",
+	"session": "e611c8bf3321",
+	"team": "lopdev",
+	"date": "2026-12-18",
+	"locale": "fr",
+	"namespace": "ui.settings.appearance.sidebar",
+	"independence": "Independent of the translator (the i18n-translator pass delegated by the lopdev manager for the 12 new keys); this auditor did not write the translation. Supersedes receipt 4c34a5d5de68-sbapp-fr because the file bytes changed.",
+	"worktree": ".worktrees/sidebar-appearance-3 @ c7ada15ef1 + uncommitted catalogue files",
+	"status": "passed",
+	"result": "clean-with-findings",
+	"sha256": {
+		"en": "25fb98fda44b3380fa16e6851474a6fcf87a9d7f3f1b91d6802024f9220ac641",
+		"fr": "71263d7f3f7e44eaad07a588b0300061ccbf822f2f593b161798a5e2f8ccc719"
+	},
+	"inputs": {
+		"source": {
+			"path": "src/i18n/catalogues/en/ui.settings.appearance.sidebar.json",
+			"sha256": "25fb98fda44b3380fa16e6851474a6fcf87a9d7f3f1b91d6802024f9220ac641"
+		},
+		"context": {
+			"path": "src/i18n/catalogues/en/ui.settings.appearance.sidebar.context.json",
+			"sha256": "335a23af88644d333c296af6f90687e9fbcc48ee23c78de8d02730c3afa0f2f8"
+		},
+		"target": {
+			"path": "src/i18n/catalogues/fr/ui.settings.appearance.sidebar.json",
+			"sha256": "71263d7f3f7e44eaad07a588b0300061ccbf822f2f593b161798a5e2f8ccc719"
+		}
+	},
+	"coverage": {
+		"keys": [
+			"ui.settings.appearance.sidebar.heading",
+			"ui.settings.appearance.sidebar.group_by_description",
+			"ui.settings.appearance.sidebar.group_by_other_hint",
+			"ui.settings.appearance.sidebar.density_label",
+			"ui.settings.appearance.sidebar.density_description",
+			"ui.settings.appearance.sidebar.density_comfortable",
+			"ui.settings.appearance.sidebar.density_compact",
+			"ui.settings.appearance.sidebar.time_label",
+			"ui.settings.appearance.sidebar.time_description",
+			"ui.settings.appearance.sidebar.pictures_label",
+			"ui.settings.appearance.sidebar.pictures_description",
+			"ui.settings.appearance.sidebar.on",
+			"ui.settings.appearance.sidebar.off",
+			"ui.settings.appearance.sidebar.preview_caption",
+			"ui.settings.appearance.sidebar.preview_chat_launch",
+			"ui.settings.appearance.sidebar.preview_chat_report",
+			"ui.settings.appearance.sidebar.preview_chat_question",
+			"ui.settings.appearance.sidebar.preview_chat_budget",
+			"ui.settings.appearance.sidebar.preview_tag_work",
+			"ui.settings.appearance.sidebar.preview_tag_home",
+			"ui.settings.appearance.sidebar.colour_label",
+			"ui.settings.appearance.sidebar.colour_description",
+			"ui.settings.appearance.sidebar.row_dots_label",
+			"ui.settings.appearance.sidebar.row_dots_description",
+			"ui.settings.appearance.sidebar.row_dots_unread",
+			"ui.settings.appearance.sidebar.row_dots_unread_tag",
+			"ui.settings.appearance.sidebar.tag_headings_label",
+			"ui.settings.appearance.sidebar.tag_headings_description",
+			"ui.settings.appearance.sidebar.tag_headings_standard",
+			"ui.settings.appearance.sidebar.tag_headings_clear",
+			"ui.settings.appearance.sidebar.fold_label",
+			"ui.settings.appearance.sidebar.fold_description"
+		],
+		"new_keys": [
+			"ui.settings.appearance.sidebar.colour_label",
+			"ui.settings.appearance.sidebar.colour_description",
+			"ui.settings.appearance.sidebar.row_dots_label",
+			"ui.settings.appearance.sidebar.row_dots_description",
+			"ui.settings.appearance.sidebar.row_dots_unread",
+			"ui.settings.appearance.sidebar.row_dots_unread_tag",
+			"ui.settings.appearance.sidebar.tag_headings_label",
+			"ui.settings.appearance.sidebar.tag_headings_description",
+			"ui.settings.appearance.sidebar.tag_headings_standard",
+			"ui.settings.appearance.sidebar.tag_headings_clear",
+			"ui.settings.appearance.sidebar.fold_label",
+			"ui.settings.appearance.sidebar.fold_description"
+		],
+		"carried_forward": "The 20 keys audited by receipt 4c34a5d5de68-sbapp-fr are value-identical to HEAD c7ada15ef1 (checked by script); only the 12 new keys were reviewed for meaning in this pass."
+	},
+	"verification": "Read the 12 new values against English and .context.json; terms compared with this file's 20 existing keys (on/off, pictures/default-picture wording, density tab pattern) and the locale's ui.chat.sidebar*.json (section.needs_you/pinned/running/unread, tag, entity.collapse_chats). Checked: key set and order equal English; no ICU placeholders; NFC; no C0/C1, zero-width or bidi control chars (incl. ur); every description keeps the ‘off/first tab = as today’ meaning; ‘+’ kept; tab-label character lengths measured against the existing density tabs (no rendered measurement). Notes, not an execution log.",
+	"findings": [
+		{
+			"severity": "NIT",
+			"id": "FR-1",
+			"key": "ui.settings.appearance.sidebar.row_dots_description",
+			"issue": "New values used plain spaces before “:” and inside « »; the fr catalogues (and this file's PR2 values, see FR-4 of receipt 4c34a5d5de68-sbapp-fr) use U+202F narrow no-break space.",
+			"fix": "U+202F before “:” in row_dots_description and inside the three « » pairs in fold_description.",
+			"disposition": "fixed in this audit pass (minimal edit to the uncommitted catalogue); final bytes hashed below"
+		},
+		{
+			"severity": "INFO",
+			"key": "ui.settings.appearance.sidebar.tag_headings_standard",
+			"issue": "Decision on the known question: keep “Normal”. “Standard” is a valid French word but byte-identical to English, so locale-parity rightly cannot tell it from an English stub; “Normal” is ordinary French UI wording for the default look (masc., agrees with “titre”), is shorter, reads well against “Distinct”, and follows the PR2 precedent density_compact “Dense”. No fr-scoped allowance in scripts/i18n/locale-parity.test.mjs is needed or recommended.",
+			"disposition": "no action; decision reported to manager"
+		}
+	]
+}

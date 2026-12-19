@@ -229,7 +229,7 @@ export const desktopResult = request => globalThis.__desktop(request);
  * log about the control under test. mediaError is the shipped, pure one.
  */
 export const desktopControlResponse = async () => new Response(JSON.stringify({ result: { agents: [] } }), { status: 200, headers: { "Content-Type": "application/json" } });
-export const desktopMedia = async () => ({ status: 404, kind: "error", detail: "no media in this fixture" });`,
+export const desktopMedia = async (...args) => globalThis.__media ? globalThis.__media(...args) : ({ status: 404, kind: "error", detail: "no media in this fixture" });`,
 	/*
 	 * Capabilities: the gate the section's own reads ride, so
 	 * `session_catalogue: 2` is present as it is in `mark-all-read`'s harness,
@@ -513,7 +513,7 @@ const normalise = (html) =>
 async function renderToday(
 	rows,
 	{ groupBy, orderBy },
-	{ appearance, withDom } = {},
+	{ appearance, withDom, selected, view } = {},
 ) {
 	globalThis.__tags = TAGS;
 	globalThis.__rows = rows;
@@ -530,9 +530,12 @@ async function renderToday(
 			groupBy,
 			orderBy,
 			pins: PINS_ORDER,
+			...view,
 		},
 	});
 	lib.useCanonicalSessionsStore.setState({
+		// A viewed chat is the current row only when no draft holds the focus.
+		...(selected === undefined ? {} : { activeDraftKey: null }),
 		sessions: rows,
 		loading: false,
 		error: null,
@@ -553,7 +556,7 @@ async function renderToday(
 					lib.QueryClientProvider,
 					{ client: queryClient },
 					React.createElement(lib.ChatSidebar, {
-						selectedConversation: undefined,
+						selectedConversation: selected,
 						onSelectConversation: () => undefined,
 						onStageDraft: () => undefined,
 					}),
@@ -580,6 +583,10 @@ const DEFAULTS = {
 	density: "comfortable",
 	timeOnRows: true,
 	agentPictures: false,
+	colourful: false,
+	rowDots: "unread",
+	tagHeadings: "standard",
+	foldHeadings: false,
 };
 const MODES = ["section", "tag", "agent", "flat"].flatMap((groupBy) =>
 	["active-first", "recent"].map((orderBy) => ({ groupBy, orderBy })),
@@ -603,7 +610,15 @@ for (const mode of MODES) {
 
 test("a store holding something unusable draws Today's sidebar too", async () => {
 	const html = await renderToday(fixtureRows(), SECTION, {
-		appearance: { density: "huge", timeOnRows: "no", agentPictures: 1 },
+		appearance: {
+			density: "huge",
+			timeOnRows: "no",
+			agentPictures: 1,
+			colourful: "yes",
+			rowDots: "all",
+			tagHeadings: 3,
+			foldHeadings: null,
+		},
 	});
 	assert.equal(html, golden["section|active-first"]);
 });
@@ -833,3 +848,735 @@ test("a setting changed while the sidebar is mounted updates the SAME rows: time
 	});
 	assert.ok(checked, "the in-mount checks ran");
 });
+
+/* ------------------------------------- colour, row dots and tag headings */
+
+/*
+ * The slots the fixture's tags take (`sidebar-tag-colour.test.mjs` freezes the
+ * mapping): a tag's slot is its rank in the registry, so Review (order 0) is 0 and
+ * Project (order 1) is 1, and two tags never share one.
+ */
+const SECTION_INK_VAR =
+	/^var\(--lo-section-ink-(pinned|unread|running|time)\)$/;
+const DIGITS = /^\d+$/;
+const NEEDS_YOU_LABEL = /Needs you, /;
+const A_DIGIT = /\d/;
+const SLOT = { "tag-review": 0, "tag-project": 1 };
+const FLAT = MODES.find((m) => m.groupBy === "flat");
+const TAG = MODES.find((m) => m.groupBy === "tag");
+
+/** What these cases read out of one mounted sidebar. */
+const WHITESPACE = /\s+/;
+// Any radius utility but `rounded-none`: the tag mark must be a sharp square.
+const ANY_RADIUS = /(^|\s)rounded(-|\s|$)(?!none)/;
+async function look(appearance, mode = SECTION) {
+	let seen;
+	const html = await renderToday(agentRows(), mode, {
+		appearance,
+		withDom: (container) => {
+			const rows = [...container.querySelectorAll("[data-chat-row]")].filter(
+				(node) =>
+					node.hasAttribute("data-session-label-fade") ||
+					node.querySelector("[data-session-label-fade]"),
+			);
+			seen = {
+				tagDots: [...container.querySelectorAll("[data-sidebar-tag-dot]")].map(
+					(dot) => ({
+						shape: dot.className,
+						colour: dot.style.backgroundColor,
+						hidden: dot.getAttribute("aria-hidden"),
+						title: dot
+							.closest("[data-chat-row]")
+							?.querySelector("[data-session-label-fade] span span:last-child")
+							?.textContent,
+					}),
+				),
+				unreadDots: container.querySelectorAll("[data-unread-dot]").length,
+				glyphs: [...container.querySelectorAll("[data-chat-tag-glyph]")].map(
+					(glyph) =>
+						glyph
+							.closest("[data-chat-tag-group]")
+							?.getAttribute("data-chat-tag-group"),
+				),
+				tagNames: [...container.querySelectorAll("[data-chat-tag-group]")].map(
+					(group) => ({
+						id: group.getAttribute("data-chat-tag-group"),
+						colour:
+							group.querySelector("h3[title], span[title]")?.style?.color ?? "",
+					}),
+				),
+				headings: [
+					...container.querySelectorAll("[data-sidebar-section-heading] h3"),
+				].map((h3) => ({
+					text: h3.textContent,
+					colour: h3.style.color,
+					inSection: h3
+						.closest("[data-chat-section]")
+						?.getAttribute("data-chat-section"),
+				})),
+				plates: [
+					...container.querySelectorAll(
+						"[data-session-mark='plate'] [data-agent-mark] > *",
+					),
+				].map((plate) => plate.getAttribute("style") ?? ""),
+				srOnly: rows.map((row) =>
+					[...row.querySelectorAll(".sr-only")].map((n) => n.textContent),
+				),
+			};
+		},
+	});
+	return { html, ...seen };
+}
+
+test("the tag colour, dot and heading settings each draw NOTHING at their defaults", async () => {
+	const base = await look({ ...DEFAULTS }, SECTION);
+	assert.equal(base.html, golden["section|active-first"]);
+	assert.equal(base.tagDots.length, 0);
+	assert.equal(base.glyphs.length, 0);
+	assert.ok(!base.html.includes("--lo-tag"), "no tag token anywhere");
+	assert.ok(!base.html.includes("data-sidebar-tag-dot"));
+	assert.ok(!base.html.includes("data-chat-tag-glyph"));
+	assert.ok(base.headings.every((h) => h.colour === ""));
+});
+
+test("colourful: section headings take their accent, Needs you never does, tag names take the tag's colour", async () => {
+	const on = await look({ ...DEFAULTS, colourful: true }, SECTION);
+	const by = Object.fromEntries(
+		on.headings.map((h) => [h.inSection, h.colour]),
+	);
+	assert.equal(by.needs_you, "", "the warning section keeps its ink");
+	// Section headings take their OWN tokens, never a tag slot's: Pinned must not
+	// read as a tag, nor Unread as the warning's amber.
+	assert.equal(by.pinned, "var(--lo-section-ink-pinned)");
+	assert.equal(by.unread, "var(--lo-section-ink-unread)");
+	assert.equal(by.running, "var(--lo-section-ink-running)");
+	assert.equal(by.today, "var(--lo-section-ink-time)");
+	for (const colour of Object.values(by).filter(Boolean))
+		assert.match(colour, SECTION_INK_VAR);
+	assert.ok(!on.html.includes("--lo-tag-ink"), "no heading borrows a tag slot");
+	// Tag names are drawn by Tag grouping (time sections draw no tag headers here).
+	const grouped = await look({ ...DEFAULTS, colourful: true }, TAG);
+	const names = Object.fromEntries(
+		grouped.tagNames.map((n) => [n.id, n.colour]),
+	);
+	for (const [id, slot] of Object.entries(SLOT))
+		assert.equal(names[id], `var(--lo-tag-ink-${slot})`, id);
+	assert.equal(names.untagged, "", "Untagged has no colour");
+	// Only colour: the same rows, in the same order, with the same spoken text.
+	const off = await look({ ...DEFAULTS }, SECTION);
+	assert.deepEqual(on.srOnly, off.srOnly);
+	assert.equal(on.unreadDots, off.unreadDots);
+});
+
+test("colourful: the default plate takes the agent's colour, and only then", async () => {
+	const off = await look({ ...DEFAULTS, agentPictures: true }, FLAT);
+	const on = await look(
+		{ ...DEFAULTS, agentPictures: true, colourful: true },
+		FLAT,
+	);
+	assert.ok(off.plates.length > 0, "the fixture draws plates");
+	assert.ok(off.plates.every((style) => style === ""));
+	assert.ok(on.plates.length === off.plates.length);
+	assert.ok(
+		on.plates.every(
+			(style) =>
+				style.includes("--lo-tag-plate-") && style.includes("--lo-tag-ink-"),
+		),
+	);
+});
+
+test("row dots 'unread + tag': one aria-hidden dot per tagged row in the primary tag's colour; untagged none; unread dot kept", async () => {
+	const off = await look({ ...DEFAULTS }, FLAT);
+	const on = await look({ ...DEFAULTS, rowDots: "unread-tag" }, FLAT);
+	const tagged = agentRows().filter((r) => r.primary).length;
+	assert.equal(on.tagDots.length, tagged);
+	assert.ok(on.tagDots.every((d) => d.hidden === "true"));
+	for (const d of on.tagDots)
+		assert.ok(
+			Object.values(SLOT).some((slot) => d.colour === `var(--lo-tag-${slot})`),
+			d.colour,
+		);
+	// A sharp SQUARE, so a read chat with a tag never looks unread: the unread
+	// dot is the round one, whatever the two colours are. Any radius at all (the
+	// 2px it once had was 32/36 pixels identical to the dot) fails.
+	for (const d of on.tagDots) {
+		assert.ok(d.shape.split(WHITESPACE).includes("rounded-none"), d.shape);
+		assert.ok(!ANY_RADIUS.test(d.shape), d.shape);
+		assert.ok(!d.shape.includes("rounded-full"), d.shape);
+	}
+	assert.equal(
+		on.unreadDots,
+		off.unreadDots,
+		"the accent unread dot is untouched",
+	);
+	assert.deepEqual(on.srOnly, off.srOnly, "no second announcement");
+});
+
+test("row dots: the Row dots setting alone decides, in a tag group too, whether or not the header is coloured", async () => {
+	const none = await look({ ...DEFAULTS }, TAG);
+	const plain = await look({ ...DEFAULTS, rowDots: "unread-tag" }, TAG);
+	const colourful = await look(
+		{ ...DEFAULTS, rowDots: "unread-tag", colourful: true },
+		TAG,
+	);
+	assert.equal(none.tagDots.length, 0, "Unread only: no tag dot");
+	assert.ok(plain.tagDots.length > 0, "Unread + tag: the dot is drawn");
+	assert.equal(
+		colourful.tagDots.length,
+		plain.tagDots.length,
+		"Colourful does not take the dots away",
+	);
+});
+
+test("tag colours are the registry rank's slot: the first eight tags never collide", async () => {
+	const tags = Array.from({ length: 9 }, (_, i) => ({
+		id: `tag-${i}`,
+		name: `Tag ${i}`,
+		// Registry order, not insertion order: the list below is reversed.
+		order: i,
+		conversations: 1,
+	})).reverse();
+	const rows = tags.map((tag, i) => ({
+		session_id: `bb00000000${String(i).padStart(2, "0")}`,
+		title: `Chat ${tag.name}`,
+		updated_at: ago(60 * (i + 1)),
+		created_at: ago(60 * (i + 1)),
+		tags: [{ id: tag.id, name: tag.name }],
+		primary: tag.id,
+	}));
+	const saved = TAGS.splice(0, TAGS.length, ...tags);
+	try {
+		let seen;
+		await renderToday(rows, TAG, {
+			appearance: { ...DEFAULTS, colourful: true },
+			withDom: (container) => {
+				seen = Object.fromEntries(
+					[...container.querySelectorAll("[data-chat-tag-group]")].map(
+						(group) => [
+							group.getAttribute("data-chat-tag-group"),
+							group.querySelector("h3[title], span[title]")?.style?.color,
+						],
+					),
+				);
+			},
+		});
+		for (let rank = 0; rank < 9; rank++)
+			assert.equal(
+				seen[`tag-${rank}`],
+				`var(--lo-tag-ink-${rank % 8})`,
+				`tag-${rank}`,
+			);
+		const firstEight = new Set(
+			Array.from({ length: 8 }, (_, rank) => seen[`tag-${rank}`]),
+		);
+		assert.equal(firstEight.size, 8, "eight tags, eight colours");
+	} finally {
+		TAGS.splice(0, TAGS.length, ...saved);
+	}
+});
+
+test("tag headings 'clear': a glyph on every tag group, never on Untagged", async () => {
+	const clear = await look({ ...DEFAULTS, tagHeadings: "clear" }, TAG);
+	assert.ok(clear.glyphs.length > 0);
+	assert.ok(clear.glyphs.every((id) => id !== "untagged"));
+	assert.ok(
+		clear.tagNames.some((n) => n.id === "untagged"),
+		"Untagged still draws",
+	);
+	const standard = await look({ ...DEFAULTS }, TAG);
+	assert.equal(standard.glyphs.length, 0);
+	assert.equal(standard.html, golden["tag|active-first"]);
+});
+
+/* ------------------------------------------------------ foldable headings */
+
+const FOLD_KEY = "chat-sidebar-disclosures";
+const FOLD_ON = { ...DEFAULTS, foldHeadings: true };
+
+/** Mount with the fold map preset, read what a case asks, return the saved map. */
+async function folded(appearance, preset, read, selected, view) {
+	values.set(FOLD_KEY, JSON.stringify(preset));
+	let out;
+	await renderToday(fixtureRows(), SECTION, {
+		appearance,
+		selected,
+		view,
+		withDom: async (container) => {
+			out = await read(container);
+		},
+	});
+	const saved = JSON.parse(values.get(FOLD_KEY) ?? "{}");
+	values.delete(FOLD_KEY);
+	return { out, saved };
+}
+const headingFacts = (container) =>
+	[...container.querySelectorAll("[data-chat-heading-fold]")].map((button) => ({
+		key: button.getAttribute("data-chat-heading-fold"),
+		expanded: button.getAttribute("aria-expanded"),
+		count:
+			button.querySelector("[data-sidebar-heading-count]")?.textContent ?? null,
+		name: button.getAttribute("aria-label"),
+		isRow: button.hasAttribute("data-chat-row"),
+		rows: [
+			...(button
+				.closest("[data-chat-section]")
+				?.querySelectorAll("[data-chat-row]:not([data-chat-heading-fold])") ??
+				[]),
+		].length,
+	}));
+
+test("fold headings off: no heading is a button, whatever the saved map holds", async () => {
+	const { out } = await folded(DEFAULTS, { "section:pinned": false }, (c) => ({
+		buttons: c.querySelectorAll("[data-chat-heading-fold]").length,
+		pinnedRows: c.querySelectorAll(
+			'[data-chat-section="pinned"] [data-chat-row]',
+		).length,
+	}));
+	assert.equal(out.buttons, 0);
+	assert.ok(
+		out.pinnedRows > 0,
+		"a stale fold key does nothing while the setting is off",
+	);
+});
+
+test("fold headings on: Needs you, Pinned and the time headings are open disclosures with a count", async () => {
+	const { out } = await folded(FOLD_ON, {}, headingFacts);
+	const keys = out.map((h) => h.key);
+	for (const key of ["needs_you", "pinned"]) assert.ok(keys.includes(key), key);
+	assert.ok(
+		keys.some((k) =>
+			["today", "yesterday", "week", "older", "unread", "running"].includes(k),
+		),
+	);
+	for (const h of out) {
+		assert.equal(h.expanded, "true");
+		assert.equal(h.isRow, true, "in the up/down walk like a tag header");
+		assert.ok(DIGITS.test(h.count), `${h.key} count ${h.count}`);
+		assert.equal(
+			h.rows,
+			Number(h.count),
+			`${h.key}: open section draws all its rows`,
+		);
+	}
+});
+
+test("a folded section draws no rows, keeps its count, and the choice is the saved map's", async () => {
+	const open = await folded(FOLD_ON, {}, headingFacts);
+	const pinnedOpen = open.out.find((h) => h.key === "pinned");
+	const { out, saved } = await folded(
+		FOLD_ON,
+		{ "section:pinned": false },
+		headingFacts,
+	);
+	const pinned = out.find((h) => h.key === "pinned");
+	assert.equal(pinned.expanded, "false");
+	assert.equal(
+		pinned.rows,
+		0,
+		"the folded rows are not drawn, so the walk skips them",
+	);
+	assert.equal(
+		pinned.count,
+		pinnedOpen.count,
+		"the whole section's count survives the fold",
+	);
+	for (const h of out.filter((x) => x.key !== "pinned"))
+		assert.equal(h.expanded, "true");
+	// Reload keeps it: the same map is read and written back unchanged.
+	assert.deepEqual(saved, { "section:pinned": false });
+});
+
+test("pressing a heading folds it, writes section:<key>, and an unfold removes the key", async () => {
+	const { out, saved } = await folded(
+		FOLD_ON,
+		{ "tag:keep": false, "agent:a": true },
+		async (container) => {
+			const button = container.querySelector(
+				'[data-chat-heading-fold="pinned"]',
+			);
+			await act(async () => button.click());
+			const after = headingFacts(container).find((h) => h.key === "pinned");
+			const mid = JSON.parse(values.get(FOLD_KEY) ?? "{}");
+			await act(async () =>
+				container.querySelector('[data-chat-heading-fold="pinned"]').click(),
+			);
+			return {
+				after,
+				mid,
+				reopened: headingFacts(container).find((h) => h.key === "pinned"),
+			};
+		},
+	);
+	assert.equal(out.after.expanded, "false");
+	assert.equal(out.after.rows, 0);
+	assert.equal(out.mid["section:pinned"], false);
+	assert.equal(out.reopened.expanded, "true");
+	assert.ok(out.reopened.rows > 0);
+	// Other writers' keys are untouched, and the unfold left no `true` behind.
+	assert.deepEqual(saved, { "tag:keep": false, "agent:a": true });
+});
+
+test("a folded Needs you keeps its attention count on the heading", async () => {
+	const { out } = await folded(FOLD_ON, { "section:needs_you": false }, (c) => {
+		const button = c.querySelector('[data-chat-heading-fold="needs_you"]');
+		return {
+			label: button.getAttribute("aria-label"),
+			badge: button.textContent,
+			rows: c.querySelectorAll(
+				'[data-chat-section="needs_you"] [data-chat-row]:not([data-chat-heading-fold])',
+			).length,
+		};
+	});
+	assert.equal(out.rows, 0);
+	assert.match(out.label, NEEDS_YOU_LABEL);
+	assert.match(out.badge, A_DIGIT);
+});
+
+test("the current row stays reachable inside a folded section", async () => {
+	const { out } = await folded(
+		FOLD_ON,
+		{ "section:pinned": false },
+		(c) => ({
+			rows: [
+				...c.querySelectorAll(
+					'[data-chat-section="pinned"] [data-chat-row]:not([data-chat-heading-fold])',
+				),
+			].length,
+			count: c.querySelector(
+				'[data-chat-heading-fold="pinned"] [data-sidebar-heading-count]',
+			)?.textContent,
+		}),
+		"aa0000000002",
+	);
+	assert.equal(out.rows, 1, "only the viewed chat is kept");
+	assert.ok(Number(out.count) > 1, "the count is still the whole section's");
+});
+
+test("folding keeps the mark-all-read control and the heading is still sticky", async () => {
+	const off = await folded(
+		DEFAULTS,
+		{},
+		(c) => c.querySelectorAll("[data-mark-all-read]").length,
+	);
+	const on = await folded(
+		FOLD_ON,
+		{ "section:needs_you": false, "section:pinned": false },
+		(c) => ({
+			control: c.querySelectorAll("[data-mark-all-read]").length,
+			sticky: c.querySelectorAll("[data-sidebar-sticky-heading]").length,
+		}),
+	);
+	assert.equal(
+		on.out.control,
+		off.out,
+		"the bulk read control is where it was",
+	);
+	assert.ok(on.out.sticky >= 3);
+});
+
+/* ------------------------------------------- review round 1: fold and pins */
+
+/** Type into the list's filter field the way a reader does: a change event. */
+async function typeQuery(container, text) {
+	const input = [...container.querySelectorAll("input")].find((node) =>
+		/search/i.test(node.getAttribute("aria-label") ?? ""),
+	);
+	assert.ok(input, "the list's filter field is mounted");
+	const set = Object.getOwnPropertyDescriptor(
+		DOM.window.HTMLInputElement.prototype,
+		"value",
+	).set;
+	await act(async () => {
+		set.call(input, text);
+		input.dispatchEvent(new DOM.window.Event("input", { bubbles: true }));
+	});
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 60));
+	});
+}
+const pinnedFacts = (container) => ({
+	buttons: container.querySelectorAll("[data-chat-heading-fold]").length,
+	pinnedTitles: [
+		...container.querySelectorAll(
+			'[data-chat-section="pinned"] [data-session-row]',
+		),
+	].map((node) => node.getAttribute("data-session-row")),
+});
+
+test("a query unfolds every section: the folded heading never hides a match, and clearing restores the fold", async () => {
+	const { out, saved } = await folded(
+		FOLD_ON,
+		{ "section:pinned": false, "section:needs_you": false },
+		async (container) => {
+			const before = pinnedFacts(container);
+			// "Design" is the pinned row aa0000000002 only.
+			await typeQuery(container, "Design");
+			const during = pinnedFacts(container);
+			await typeQuery(container, "");
+			return { before, during, after: pinnedFacts(container) };
+		},
+	);
+	assert.ok(out.before.buttons >= 2, "folding is on and the headings fold");
+	assert.deepEqual(out.before.pinnedTitles, []);
+	assert.equal(out.during.buttons, 0, "no heading is a button under a query");
+	assert.ok(
+		out.during.pinnedTitles.includes("aa0000000002"),
+		"the match in the folded section is drawn",
+	);
+	assert.deepEqual(out.after, out.before, "the fold is back once it clears");
+	assert.deepEqual(saved, {
+		"section:pinned": false,
+		"section:needs_you": false,
+	});
+});
+
+test("a query unfolds a folded time section and a folded Needs you, and clearing restores both folds", async () => {
+	const sectionRows = (container, key) =>
+		[
+			...container.querySelectorAll(
+				`[data-chat-section="${key}"] [data-session-row]`,
+			),
+		].map((node) => node.getAttribute("data-session-row"));
+	const { out, saved } = await folded(
+		FOLD_ON,
+		{ "section:today": false, "section:needs_you": false },
+		async (container) => {
+			const read = () => ({
+				today: sectionRows(container, "today"),
+				needs: sectionRows(container, "needs_you"),
+				buttons: container.querySelectorAll("[data-chat-heading-fold]").length,
+			});
+			const before = read();
+			// Today holds aa0000000006 only; Needs you holds aa0000000001 (and a pin).
+			await typeQuery(container, "scratch");
+			const today = read();
+			await typeQuery(container, "deploy plan");
+			const needs = read();
+			await typeQuery(container, "");
+			return { before, today, needs, after: read() };
+		},
+	);
+	assert.deepEqual(out.before.today, [], "control: Today is folded");
+	assert.deepEqual(out.before.needs, [], "control: Needs you is folded");
+	assert.ok(out.before.buttons >= 2, "folding is on and the headings fold");
+	assert.ok(
+		out.today.today.includes("aa0000000006"),
+		"the match in the folded Today is drawn",
+	);
+	assert.ok(
+		out.needs.needs.includes("aa0000000001"),
+		"the match in the folded Needs you is drawn",
+	);
+	assert.equal(out.today.buttons, 0, "no heading is a button under a query");
+	assert.deepEqual(out.after, out.before, "both folds are back once it clears");
+	assert.deepEqual(saved, {
+		"section:today": false,
+		"section:needs_you": false,
+	});
+});
+
+const chord = (container, id, key) => {
+	const row = container.querySelector(
+		`[data-session-row="${id}"] [data-chat-row]`,
+	);
+	assert.ok(row, `row ${id} is drawn`);
+	return act(async () => {
+		row.dispatchEvent(
+			new DOM.window.KeyboardEvent("keydown", {
+				key,
+				ctrlKey: true,
+				shiftKey: true,
+				bubbles: true,
+				cancelable: true,
+			}),
+		);
+	});
+};
+const pinOrder = () => [
+	...lib.useUiPreferencesStore.getState().chatSidebarView.pins,
+];
+
+test("a folded Pinned section offers no pin reordering and leaves the saved order alone", async () => {
+	const open = await folded(
+		FOLD_ON,
+		{},
+		async (container) => {
+			const grips = container.querySelectorAll(
+				"[data-session-pin-grip]",
+			).length;
+			await chord(container, "aa0000000002", "ArrowDown");
+			return { grips, order: pinOrder() };
+		},
+		"aa0000000002",
+	);
+	assert.ok(open.out.grips > 0, "control: an open Pinned section has grips");
+	assert.deepEqual(
+		open.out.order,
+		["aa0000000009", "aa0000000003", "aa0000000002"],
+		"control: the chord moves the row when Pinned is open",
+	);
+	const closed = await folded(
+		FOLD_ON,
+		{ "section:pinned": false },
+		async (container) => {
+			const grips = container.querySelectorAll(
+				"[data-session-pin-grip]",
+			).length;
+			await chord(container, "aa0000000002", "ArrowUp");
+			await chord(container, "aa0000000002", "ArrowDown");
+			return { grips, order: pinOrder() };
+		},
+		"aa0000000002",
+	);
+	assert.equal(closed.out.grips, 0, "no grip while Pinned is folded");
+	assert.deepEqual(
+		closed.out.order,
+		PINS_ORDER,
+		"the saved order is untouched",
+	);
+});
+
+/** Hold the pointer on a row's button past the drag's hold time, then release it. */
+async function holdAndDrop(container, id) {
+	const button = container.querySelector(
+		`[data-session-row="${id}"] [data-chat-row]`,
+	);
+	assert.ok(button, `row ${id} is drawn`);
+	// jsdom ships no PointerEvent: a MouseEvent carrying the pointer fields the
+	// hook reads.
+	const pointer = (type) => {
+		const event = new DOM.window.MouseEvent(type, {
+			bubbles: true,
+			cancelable: true,
+			button: 0,
+			clientX: 40,
+			clientY: 40,
+		});
+		Object.defineProperties(event, {
+			pointerId: { value: 7 },
+			isPrimary: { value: true },
+		});
+		return event;
+	};
+	// Nor pointer capture or hit testing: the hook asks for both.
+	Object.assign(button, {
+		setPointerCapture: () => undefined,
+		releasePointerCapture: () => undefined,
+		hasPointerCapture: () => false,
+	});
+	document.elementFromPoint = () => null;
+	await act(async () => {
+		button.dispatchEvent(pointer("pointerdown"));
+	});
+	// Real timers: the hold is 180 ms, so wait it out.
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 260));
+	});
+	const indicator = container.querySelectorAll(
+		"[data-session-pin-indicator]",
+	).length;
+	await act(async () => {
+		window.dispatchEvent(pointer("pointerup"));
+	});
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 60));
+	});
+	return { indicator, order: pinOrder() };
+}
+
+test("a folded Pinned section arms no pin drag from a hold, and a drop leaves the saved order alone", async () => {
+	// Tags on, so the pinned rows sit in tag groups and a hold CAN arm a drag.
+	const open = await folded(
+		FOLD_ON,
+		{},
+		(container) => holdAndDrop(container, "aa0000000002"),
+		"aa0000000002",
+		{ tagsEnabled: true },
+	);
+	assert.equal(
+		open.out.indicator,
+		1,
+		"control: a hold on a pinned row arms the pin drag while Pinned is open",
+	);
+	const closed = await folded(
+		FOLD_ON,
+		{ "section:pinned": false },
+		(container) => holdAndDrop(container, "aa0000000002"),
+		"aa0000000002",
+		{ tagsEnabled: true },
+	);
+	assert.equal(closed.out.indicator, 0, "no pin drag while Pinned is folded");
+	assert.deepEqual(
+		closed.out.order,
+		PINS_ORDER,
+		"the saved order is untouched",
+	);
+});
+
+test("a folded heading's name keeps the section's size beside the attention count", async () => {
+	const { out } = await folded(FOLD_ON, { "section:needs_you": false }, (c) => {
+		const button = c.querySelector('[data-chat-heading-fold="needs_you"]');
+		return {
+			label: button.getAttribute("aria-label"),
+			count: button.querySelector("[data-sidebar-heading-count]"),
+			open: headingFacts(c).find((h) => h.key === "pinned").count,
+		};
+	});
+	assert.match(out.label, /^Needs you, \d+, /);
+	assert.equal(out.count, null, "the badge replaces the visible count");
+});
+
+test("a foldable heading puts its chevron first, washes on hover, and keeps its ring clear of the text", async () => {
+	const { out } = await folded(FOLD_ON, {}, (c) => {
+		const button = c.querySelector('[data-chat-heading-fold="pinned"]');
+		return {
+			first: button.firstElementChild.tagName.toLowerCase(),
+			label: button.children[1].tagName.toLowerCase(),
+			chevronFirst: button.firstElementChild.classList.contains("rotate-90"),
+			className: button.className,
+		};
+	});
+	assert.equal(out.first, "svg", "the chevron leads, as a tag header's does");
+	assert.ok(out.chevronFirst, "open: pointing down");
+	assert.ok(out.className.includes("hover:bg-row-hover"), out.className);
+	assert.ok(
+		out.className.includes("px-1"),
+		"padding keeps the ring off the text",
+	);
+});
+
+test("a row whose agent HAS a picture draws the same markup at the defaults", async () => {
+	const rows = [
+		{
+			session_id: "aa0000000099",
+			title: "Pictured agent chat",
+			updated_at: ago(60),
+			created_at: ago(60),
+			agent_id: "agent-pictured",
+			avatar_sha256: "a".repeat(64),
+		},
+	];
+	/*
+	 * The picture's bytes never arrive (a read that does not settle), which is the
+	 * state where the row draws the picture's PLATE: the markup under test.
+	 */
+	globalThis.__media = () => new Promise(() => undefined);
+	let markup;
+	try {
+		await renderToday(rows, SECTION, {
+			appearance: { ...DEFAULTS },
+			withDom: (container) => {
+				markup = container
+					.querySelector(
+						'[data-session-row="aa0000000099"] [data-session-mark="avatar"]',
+					)
+					?.outerHTML.replace(/\s+/g, " ");
+			},
+		});
+	} finally {
+		globalThis.__media = undefined;
+	}
+	assert.equal(markup, PICTURED_ROW_DEFAULT);
+});
+const PICTURED_ROW_DEFAULT =
+	'<span data-session-mark="avatar" class="relative flex shrink-0 size-4"><span class="relative flex shrink-0 overflow-hidden border border-control bg-sunken size-4 rounded-full" aria-hidden="true" data-agent-mark=""><span class="flex size-full items-center justify-center rounded-full bg-sunken font-medium text-ink-muted text-meta"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-bot size-2.5" aria-hidden="true"><path d="M12 8V4H8"></path><rect width="16" height="12" x="4" y="8" rx="2"></rect><path d="M2 14h2"></path><path d="M20 14h2"></path><path d="M15 13v2"></path><path d="M9 13v2"></path></svg></span></span></span>';

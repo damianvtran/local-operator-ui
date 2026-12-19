@@ -312,6 +312,7 @@ import {
 	parseSidebarView,
 	raiseSectionCap,
 	rosterFieldShown,
+	sectionFolded,
 	sectionIsGrown,
 	sectionMoreLabel,
 	sectionMoreName,
@@ -321,6 +322,7 @@ import {
 	tagGroupCollapsed,
 	tagSurfaceOn,
 	toggleSectionDisclosure,
+	toggleSectionFold,
 	toggleTagDisclosure,
 	withholdPastHorizon,
 } from "../chat-sidebar-view";
@@ -382,6 +384,11 @@ import {
 	tailExtendDue,
 } from "../sidebar-scope-paging";
 import { sidebarScrollerSpaceIsDead } from "../sidebar-space-dead";
+import {
+	sectionHeadingColour,
+	tagDotColour,
+	tagRank,
+} from "../sidebar-tag-colour";
 import { mergeSidebarCallouts } from "../use-sidebar-callout-visit";
 import { builtinOfferSentence } from "./builtin-offer-sentence";
 import { ChatRemoteMark } from "./chat-remote-mark";
@@ -1960,7 +1967,19 @@ export const ChatSidebar = memo(function ChatSidebar({
 		density: rowDensity,
 		timeOnRows,
 		agentPictures,
+		colourful,
+		rowDots,
+		tagHeadings,
+		foldHeadings,
 	} = sanitizeSidebarAppearance(rawSidebarAppearance);
+	/*
+	 * Tag headers and tag dots read these. `undefined` at the defaults, so the
+	 * header gets no prop and draws today's markup.
+	 */
+	const tagHeaderLook =
+		colourful || tagHeadings === "clear"
+			? { colourful, clear: tagHeadings === "clear" }
+			: undefined;
 	const rowDensityClass = sidebarRowDensityClass(rowDensity);
 	const [viewOpen, setViewOpen] = useState(false);
 	const [expanded, setExpanded] = useState<Record<string, boolean>>(() => {
@@ -1972,6 +1991,20 @@ export const ChatSidebar = memo(function ChatSidebar({
 			return {};
 		}
 	});
+	/*
+	 * UNDER A QUERY NOTHING FOLDS, for the reason a tag group does not
+	 * (`toggleTagDisclosure`): the filtered rows flow into the same sections, and a
+	 * folded heading would hide the very matches the reader asked for. The saved
+	 * fold waits for the query to clear; the heading is then the plain one.
+	 */
+	const foldActive = foldHeadings && query.trim().length === 0;
+	/*
+	 * A FOLDED PINNED SECTION DRAWS ONLY THE CURRENT ROW, so its pin order cannot be
+	 * edited from it: a slot counted over the one drawn row is 0, and applying it to
+	 * the hidden list would move that row to the top of every pin the reader
+	 * cannot see.
+	 */
+	const pinsFolded = foldActive && sectionFolded(expanded, "pinned");
 	/*
 	 * THE ROW A PIN JUST MOVED, AND WHERE THE READER LEFT IT (QA round 1, U1/U2/U3).
 	 *
@@ -3622,6 +3655,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 		pinsEnabled &&
 		groupBy === "section" &&
 		!nested &&
+		!pinsFolded &&
 		pinnedIndex.has(sessionId);
 	/*
 	 * DRAG TO REORDER (issue #697, item 1), and it writes the SAME model the menu's
@@ -4011,7 +4045,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 			 * Pinned section in Tag mode, so a pinned row's drag there is a tag move
 			 * only and must not arm the pin-order gesture.
 			 */
-			if (groupBy === "section" && pinnedDrawnIds.includes(id)) {
+			if (groupBy === "section" && !pinsFolded && pinnedDrawnIds.includes(id)) {
 				pinDragRef.current = {
 					id,
 					label: rowLabel(id),
@@ -5231,6 +5265,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 						below={visibleTags[visibleTags.indexOf(bucket.id) + 1] ?? null}
 						announce={announcePinMove}
 						headingId={headingId}
+						look={tagHeaderLook}
 					/>
 					<div
 						id={bodyId}
@@ -5268,6 +5303,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 						below={visibleTags[visibleTags.indexOf(bucket.id) + 1] ?? null}
 						announce={announcePinMove}
 						headingId={headingId}
+						look={tagHeaderLook}
 						live={topLevel ? foldedLiveCue(bucket.rows, collapsed) : null}
 						attentionCount={
 							collapsed ? bucket.rows.filter(needsSidebarAttention).length : 0
@@ -5426,6 +5462,18 @@ export const ChatSidebar = memo(function ChatSidebar({
 		 * name the same row differently. */
 		const label =
 			firstSendTitle(start, row) ?? conversationTitleForDisplay(row.title);
+		/*
+		 * THE ROW'S TAG DOT (Settings > Appearance > Sidebar > "Row dots"). Only the
+		 * PRIMARY tag, and none for an untagged chat. Drawn under a tag's own header
+		 * too, coloured or not: the setting alone decides, so the preview and the list
+		 * agree. The tag's name is already in the row's spoken text and its group, so
+		 * the dot is `aria-hidden` and adds no second announcement.
+		 */
+		const rowTagBucket =
+			rowDots === "unread-tag" ? chatTagBucket(row, tagCategories) : "untagged";
+		/* The Row dots setting alone decides: a tag header's colour does not hide it. */
+		const tagDotRank =
+			rowTagBucket !== "untagged" ? tagRank(tagCategories, rowTagBucket) : -1;
 		if (start && !start.sessionId) {
 			// Same footprint as the session button. Before create, no server
 			// action (including hover prewarm) has a session to address.
@@ -6032,7 +6080,11 @@ export const ChatSidebar = memo(function ChatSidebar({
 					className="flex min-w-0 flex-1 items-center gap-1.5 [@media(hover:none)]:pe-8"
 				>
 					<span className="flex min-w-0 flex-1 items-center gap-1.5">
-						<ChatSessionPicture row={row} always={agentPictures} />
+						<ChatSessionPicture
+							row={row}
+							always={agentPictures}
+							colourful={colourful}
+						/>
 						<ChatRowTitle text={label} />
 					</span>
 					{/*
@@ -6056,6 +6108,15 @@ export const ChatSidebar = memo(function ChatSidebar({
 							menuOpen && "pointer-events-none opacity-0",
 						)}
 					>
+						{tagDotRank >= 0 && (
+							<span
+								aria-hidden="true"
+								data-sidebar-tag-dot=""
+								/* A sharp SQUARE (radius 0): the unread dot is round, so a read chat with a tag never looks unread whatever the two colours are. */
+								className="size-1.5 shrink-0 rounded-none"
+								style={{ backgroundColor: tagDotColour(tagDotRank) }}
+							/>
+						)}
 						{voiceEnabled && activeVoiceSessionId === row.session_id && (
 							<VoiceRowMarker sessionId={row.session_id} />
 						)}
@@ -7660,9 +7721,66 @@ export const ChatSidebar = memo(function ChatSidebar({
 			</>
 		);
 	};
-	const sectionLabel = (label: string, action?: ReactNode) => (
-		<SidebarSectionHeading label={label} action={action} />
-	);
+	/*
+	 * `key` is the section's own key, passed only by the chat sections. With the
+	 * Colourful sidebar on it picks the heading's accent (`sectionHeadingColour`,
+	 * which has no entry for Needs you). With "Fold headings" on, `fold` makes the
+	 * heading a disclosure for that key (`section:<key>` in the same
+	 * `chat-sidebar-disclosures` map the tag groups use). Both off, or no key:
+	 * today's static heading.
+	 */
+	const sectionLabel = (
+		label: string,
+		action?: ReactNode,
+		key?: string,
+		fold?: readonly CanonicalSessionRow[],
+	) => {
+		const open = !(key && foldActive && sectionFolded(expanded, key));
+		return (
+			<SidebarSectionHeading
+				label={label}
+				action={action}
+				tone={colourful && key ? sectionHeadingColour(key) : undefined}
+				disclosure={
+					foldActive && key && fold
+						? {
+								key,
+								open,
+								toggle: () => setExpanded((cur) => toggleSectionFold(cur, key)),
+								glyph: (
+									<ChevronRight
+										aria-hidden="true"
+										className={cn(
+											"size-3.5 shrink-0 text-ink-dim rtl:-scale-x-100",
+											open && "rotate-90 rtl:-rotate-90",
+										)}
+									/>
+								),
+								fold: {
+									count: fold.length,
+									attention: fold.filter(needsSidebarAttention).length,
+								},
+							}
+						: undefined
+				}
+			/>
+		);
+	};
+	/*
+	 * THE ROWS A FOLDED SECTION STILL DRAWS: none, except the CURRENT row. Folding
+	 * must not make the chat the reader is in unreachable (the sidebar's own
+	 * keyboard walk and "where am I" both read the drawn rows), so a folded section
+	 * keeps that one row, and the count on its heading stays the whole section's.
+	 * Collapsed rows are not in the DOM, so the up/down walk skips them by itself.
+	 * With the setting off this returns `rows` untouched.
+	 */
+	const foldedBody = <T extends { session_id: string }>(
+		rows: readonly T[],
+		key: string,
+	): readonly T[] =>
+		foldActive && sectionFolded(expanded, key)
+			? rows.filter((row) => row.session_id === currentRowId)
+			: rows;
 	/*
 	 * THE LIST'S ONE TAB STOP (§C4 and UX-BASELINE U6; the U2 walk's 70 presses).
 	 *
@@ -9893,8 +10011,13 @@ export const ChatSidebar = memo(function ChatSidebar({
 			)}
 			{needsYouShown && needsYouRows.length > 0 && (
 				<section ref={needsYouSectionRef} data-chat-section="needs_you">
-					{sectionLabel(t(SIDEBAR_SECTION_LABEL.needs_you))}
-					{needsYouRows.map((row) =>
+					{sectionLabel(
+						t(SIDEBAR_SECTION_LABEL.needs_you),
+						undefined,
+						"needs_you",
+						needsYouRows,
+					)}
+					{foldedBody(needsYouRows, "needs_you").map((row) =>
 						sessionRow(row, false, false, "needs_you"),
 					)}
 				</section>
@@ -9915,8 +10038,17 @@ export const ChatSidebar = memo(function ChatSidebar({
 					{sectionLabel(
 						t(SIDEBAR_SECTION_LABEL.pinned),
 						firstSection === null ? markAllReadControl : undefined,
+						"pinned",
+						orderedPinned,
 					)}
-					{taggedRows(orderedPinned, "pinned", false, pinnedTagGroups)}
+					{pinsFolded
+						? taggedRows(
+								[...foldedBody(orderedPinned, "pinned")],
+								"pinned",
+								false,
+								null,
+							)
+						: taggedRows(orderedPinned, "pinned", false, pinnedTagGroups)}
 					{/*
 					 * THE INSERTION INDICATOR, and it exists ONLY while a drag does: a 2px line in
 					 * the gap the row would land in, `bg-accent`'s colour step and nothing else -
@@ -9948,7 +10080,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 						 */
 						return (
 							<section key={key}>
-								{sectionLabel(t(CHAT_LIST_SECTION_LABEL[key]))}
+								{sectionLabel(t(CHAT_LIST_SECTION_LABEL[key]), undefined, key)}
 								<p className="px-2 text-meta text-ink-dim">
 									{livenessUnread
 										? t("ui.chat.sidebar_notes.running_unread")
@@ -9971,16 +10103,24 @@ export const ChatSidebar = memo(function ChatSidebar({
 								 * One gesture, one control, never on a row.
 								 */
 								key === firstSection ? markAllReadControl : undefined,
-							)}
-							{key === "unread" &&
-								sectionTagGroups?.questions.map((row) => sessionRow(row))}
-							{taggedRows(
-								key === "unread" && sectionTagGroups
-									? sectionTagGroups.ordinary
-									: rows,
 								key,
-								false,
-								sectionTagGroups?.groups[key] ?? null,
+								rows,
+							)}
+							{foldActive && sectionFolded(expanded, key) ? (
+								taggedRows([...foldedBody(rows, key)], key, false, null)
+							) : (
+								<>
+									{key === "unread" &&
+										sectionTagGroups?.questions.map((row) => sessionRow(row))}
+									{taggedRows(
+										key === "unread" && sectionTagGroups
+											? sectionTagGroups.ordinary
+											: rows,
+										key,
+										false,
+										sectionTagGroups?.groups[key] ?? null,
+									)}
+								</>
 							)}
 						</section>
 					);

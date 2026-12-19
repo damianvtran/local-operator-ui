@@ -716,17 +716,28 @@ test("the move is a row control: a menu, a chord, and a live region", () => {
 	);
 	assert.match(
 		source,
-		/const offersPinnedMove = \(sessionId: string, nested = false\) =>\s*pinsEnabled &&\s*groupBy === "section" &&\s*!nested &&\s*pinnedIndex\.has\(sessionId\)/,
+		/const offersPinnedMove = \(sessionId: string, nested = false\) =>\s*pinsEnabled &&\s*groupBy === "section" &&\s*!nested &&\s*!pinsFolded &&\s*pinnedIndex\.has\(sessionId\)/,
 	);
 	// Tags subdivide the ranked input, never replace it with catalogue order.
 	// The flat path and every occupied bucket still use the same row renderer;
 	// the tag grouping lane separately pins stable order within each bucket.
 	// Accepts pre-memoized `pinnedTagGroups` argument alongside `orderedPinned`.
+	// "Fold headings" adds a ternary: the folded arm draws only the rows a fold
+	// keeps (`foldedBody` over the SAME ranked `orderedPinned`, never catalogue
+	// order), and the unfolded arm is still the one original call.
 	assert.ok(
 		source.includes(`{taggedRows(orderedPinned, "pinned")}`) ||
 			source.includes(
 				`{taggedRows(orderedPinned, "pinned", false, pinnedTagGroups)}`,
+			) ||
+			source.includes(
+				`: taggedRows(orderedPinned, "pinned", false, pinnedTagGroups)}`,
 			),
+	);
+	assert.match(
+		source,
+		/\{pinsFolded\s*\?\s*taggedRows\(\s*\[\.\.\.foldedBody\(orderedPinned, "pinned"\)\]/,
+		"the folded pinned arm must fold the ranked pinned rows",
 	);
 	const grouping = source.slice(
 		source.indexOf("const taggedRows = ("),
@@ -919,6 +930,25 @@ test("the grip is a drag handle: pointer-only, hover-revealed, and one write per
  * or a live reading failed on the round-1 head - so the fix is pinned where it is
  * written, and the frames and the driver's walk are what show it working.
  */
+/*
+ * A folded Pinned section draws its rows flat, outside any tag group, so a hold on one
+ * cannot start a gesture today and no rendered case can reach the arm callback's gate.
+ * The gate is what keeps it so if that drawing ever changes (a slot counted over the one
+ * drawn row would move it to the top of every pin the reader cannot see), so it is pinned
+ * here, with the offered-move predicate that already carries the same term.
+ */
+test("a hold never arms a pin drag while Pinned is folded", () => {
+	const source = SOURCE(SIDEBAR);
+	assert.match(
+		source,
+		/if \(\s*groupBy === "section" &&\s*!pinsFolded &&\s*pinnedDrawnIds\.includes\(id\)\s*\) \{\s*pinDragRef\.current = \{/,
+	);
+	assert.match(
+		source,
+		/!nested &&\s*!pinsFolded &&\s*pinnedIndex\.has\(sessionId\)/,
+	);
+});
+
 test("round 1's fixes are where they are written", () => {
 	const source = SOURCE(SIDEBAR);
 
