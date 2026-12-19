@@ -25,6 +25,19 @@ import React, { Profiler, act } from "react";
 const ROOT = resolve(import.meta.dirname, "..");
 
 const bootstrap = new JSDOM("<!doctype html>", { url: "http://localhost/" });
+/*
+ * Answer top-layer pseudo-classes directly (same workaround as
+ * `checkpoint-rail.test.mjs` and `user-attachments-render.test.mjs`):
+ * @floating-ui probes `:modal`/`:fullscreen`/`:popover-open` on every
+ * HoverCard open, and jsdom 26.1.0 + nwsapi 2.2.27 recurses until stack
+ * overflow (~10s/open, tripping THREAD_POLL_MS=8s mid-test).
+ */
+const TOP_LAYER_QUERIES = new Set([":modal", ":fullscreen", ":popover-open"]);
+const nativeElementMatches = bootstrap.window.Element.prototype.matches;
+bootstrap.window.Element.prototype.matches = function matches(selector) {
+	if (TOP_LAYER_QUERIES.has(selector)) return false;
+	return nativeElementMatches.call(this, selector);
+};
 const savedGlobals = {
 	Event: globalThis.Event,
 	CustomEvent: globalThis.CustomEvent,
@@ -421,12 +434,20 @@ test("Bridge references accept only canonical opaque IDs and never become extern
 
 async function mountBridgeMentions(
 	t,
-	{ paged = false, hold = null, nextPage } = {},
+	{
+		paged = false,
+		hold = null,
+		nextPage,
+		messageLookupCapability = 0,
+		content: customContent,
+		onRequest,
+	} = {},
 ) {
 	const {
 		QueryClient,
 		QueryClientProvider,
 		MemoryRouter,
+		useLocation,
 		teamBridgeKeys,
 		radientUserKeys,
 	} = uiMod;
@@ -465,6 +486,9 @@ async function mountBridgeMentions(
 			team_bridge_conversations: 1,
 			team_bridge_threads: 1,
 			team_bridge_conversation_owner_guard: 1,
+			...(messageLookupCapability
+				? { team_bridge_message_lookup: messageLookupCapability }
+				: {}),
 			radient: 1,
 		},
 	});
@@ -545,15 +569,45 @@ async function mountBridgeMentions(
 							},
 						},
 					};
+				if (onRequest) {
+					const custom = await onRequest(req, { msg, wire });
+					if (custom) {
+						if (wire.hold) await wire.hold;
+						return custom;
+					}
+				}
 				if (wire.denied)
 					return { status: 403, body: { detail: "Not a member" } };
+				if (req.op === "team_bridge.messages.get") {
+					const selected =
+						req.message_id === msg.id
+							? msg
+							: wire.replies.find((reply) => reply.id === req.message_id);
+					if (!selected)
+						return {
+							status: 404,
+							body: {
+								detail: { code: "message_not_found", message: "Not found" },
+							},
+						};
+					const result = structuredClone({ root: msg, message: selected });
+					if (wire.hold) await wire.hold;
+					return { status: 200, body: { result } };
+				}
 				const result = structuredClone({ root: msg, replies: wire.replies });
 				if (wire.hold) await wire.hold;
 				return { status: 200, body: { result } };
 			},
 		},
 	};
-	const content = `[**Checkout**](bridge://${id}/${root}) [reply](bridge://${id}/${root}/bcmsg_a) [foreign](bridge://bcv_00000000/${root}) [wrong org](bridge://bcv_11111111/${root})`;
+	let latestLocation = null;
+	function LocationTracker() {
+		latestLocation = useLocation();
+		return null;
+	}
+	const content =
+		customContent ??
+		`[**Checkout**](bridge://${id}/${root}) [reply](bridge://${id}/${root}/bcmsg_a) [foreign](bridge://bcv_00000000/${root}) [wrong org](bridge://bcv_11111111/${root})`;
 	const markdown = (props) =>
 		React.createElement(MarkdownRenderer, { content, ...props });
 	seedSessions([
@@ -573,6 +627,7 @@ async function mountBridgeMentions(
 			React.createElement(
 				MemoryRouter,
 				{ future: { v7_startTransition: true, v7_relativeSplatPath: true } },
+				React.createElement(LocationTracker),
 				markdown({ bridgeMentions: true }),
 				markdown({}),
 				markdown({ bridgeMentions: true, linkify: false }),
@@ -612,6 +667,7 @@ async function mountBridgeMentions(
 		settle,
 		observe,
 		key,
+		location: () => latestLocation,
 	};
 }
 
@@ -847,10 +903,508 @@ test("visible local Bridge references share guarded reads, track the root, and l
 		assert.ok(!node.textContent.includes(text));
 });
 
+test("O(1) message lookup resolves 2-segment reply links (member alert + human thread), previews reply excerpt, and navigates to true root", async (t) => {
+	const id = "bcv_1234abcd";
+	const alertRootId = "bcmsg_alert";
+	const alertReplyId = "bcmsg_540a";
+	const humanRootId = "bcmsg_humanroot";
+	const humanReplyId = "bcmsg_humanreply";
+	const humanRoot = {
+		id: humanRootId,
+		conversation_id: id,
+		seq: 10,
+		body: "Thread root body",
+		sender: {
+			account_id: "acct_lead",
+			kind: "human",
+			display_label: "Damian",
+		},
+		origin: "human",
+		created_at: "2026-12-16T20:40:00Z",
+		reply_count: 4,
+	};
+	const humanReply = {
+		id: humanReplyId,
+		conversation_id: id,
+		seq: 11,
+		thread_root_id: humanRootId,
+		body: "Deployed patch to staging cluster.",
+		sender: {
+			account_id: "acct_mira",
+			kind: "human",
+			display_label: "Mira",
+		},
+		origin: "human",
+		created_at: "2026-12-16T20:41:00Z",
+	};
+	const alertReply = {
+		id: alertReplyId,
+		conversation_id: id,
+		seq: 549,
+		thread_root_id: alertRootId,
+		body: "Root cause isolated to pool exhaustion.",
+		sender: {
+			account_id: "acct_aida",
+			kind: "agent",
+			display_label: "Aida",
+		},
+		origin: "agent",
+		created_at: "2026-12-16T20:42:00Z",
+	};
+	const { tenant, calls, client, pills, settle, location } =
+		await mountBridgeMentions(t, {
+			messageLookupCapability: 1,
+			content: `[seq 549](bridge://${id}/${alertReplyId}) [staging note](bridge://${id}/${humanReplyId})`,
+			onRequest: (req, { msg }) => {
+				if (req.op !== "team_bridge.messages.get") return null;
+				if (req.message_id === alertReplyId) {
+					return {
+						status: 200,
+						body: {
+							result: structuredClone({ root: msg, message: alertReply }),
+						},
+					};
+				}
+				if (req.message_id === humanReplyId) {
+					return {
+						status: 200,
+						body: {
+							result: structuredClone({
+								root: humanRoot,
+								message: humanReply,
+							}),
+						},
+					};
+				}
+				return null;
+			},
+		});
+	assert.equal(
+		calls.filter((c) => c.op === "team_bridge.messages.replies").length,
+		0,
+		"O(1) lookup capability bypasses /replies",
+	);
+	assert.equal(
+		calls.filter((c) => c.op === "team_bridge.messages.get").length,
+		2,
+	);
+	// Alert 2-segment reply chip carries the root's live alert status and resolves its click target to the true root + reply.
+	assert.equal(pills()[0].dataset.alertStatus, "firing");
+	const expectedAlertHref = `#/team-bridge?tenant=${tenant}&conversation=${id}&thread=${alertRootId}&message=${alertReplyId}`;
+	assert.equal(pills()[0].getAttribute("href"), expectedAlertHref);
+	const expectedHumanHref = `#/team-bridge?tenant=${tenant}&conversation=${id}&thread=${humanRootId}&message=${humanReplyId}`;
+	assert.equal(pills()[1].getAttribute("href"), expectedHumanHref);
+
+	// Hovering 2-segment alert reply renders sender + reply excerpt + live alert status, never error copy.
+	act(() => pills()[0].focus());
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 300));
+	});
+	await settle();
+	const card0 = document.querySelector("[data-lo-floating]");
+	assert.ok(card0, "hover card opens for 2-segment reply chip");
+	assert.ok(card0.textContent.includes(alertReply.body));
+	assert.ok(card0.textContent.includes("Aida"));
+	assert.ok(card0.textContent.includes("Elevated latency"));
+	assert.ok(!card0.textContent.includes("Messages could not be loaded."));
+	act(() => pills()[0].blur());
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 200));
+	});
+
+	// Hovering non-alert 2-segment human reply shows reply excerpt + sender + reply count and Reply icon.
+	assert.ok(
+		pills()[1].querySelector("svg.lucide-reply"),
+		"2-segment human reply pill uses Reply icon once resolved",
+	);
+	act(() => pills()[1].focus());
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 300));
+	});
+	await settle();
+	const card1 = document.querySelector("[data-lo-floating]");
+	assert.ok(card1?.textContent.includes(humanReply.body));
+	assert.ok(card1?.textContent.includes("Mira"));
+	act(() => pills()[1].blur());
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 200));
+	});
+
+	// Clicking 2-segment reply chip navigates to true root thread + reply message!
+	await act(async () => {
+		pills()[0].dispatchEvent(
+			new window.MouseEvent("click", { bubbles: true, cancelable: true }),
+		);
+	});
+	assert.equal(
+		`${location().pathname}${location().search}`,
+		`/team-bridge?tenant=${tenant}&conversation=${id}&thread=${alertRootId}&message=${alertReplyId}`,
+	);
+
+	// Message bodies and excerpts never enter React Query cache.
+	const cached = JSON.stringify(
+		client.getQueriesData({ queryKey: uiMod.teamBridgeKeys.all }),
+	);
+	assert.ok(!cached.includes(alertReply.body));
+	assert.ok(!cached.includes(humanReply.body));
+});
+
+test("O(1) lookup resolves 3-segment deep-thread reply in 1 call, keeps duplicate-pill status synced, and rejects root mismatch", async (t) => {
+	const id = "bcv_1234abcd";
+	const root = "bcmsg_alert";
+	const deepReplyId = "bcmsg_deep549";
+	const mismatchReplyId = "bcmsg_wrongroot";
+	const deepReply = {
+		id: deepReplyId,
+		conversation_id: id,
+		seq: 549,
+		thread_root_id: root,
+		body: "Reply #549 resolved via single O(1) lookup.",
+		sender: { account_id: "acct_mira", kind: "human", display_label: "Mira" },
+		origin: "human",
+		created_at: "2026-12-16T21:00:00Z",
+	};
+	let returnMismatchedRoot = false;
+	const { msg, calls, pills, settle } = await mountBridgeMentions(t, {
+		messageLookupCapability: 1,
+		content: `[Alert A](bridge://${id}/${root}) [Alert B](bridge://${id}/${root}) [seq 549](bridge://${id}/${root}/${deepReplyId}) [bad link](bridge://${id}/${root}/${mismatchReplyId})`,
+		onRequest: (req, { msg: rootMsg, wire: liveWire }) => {
+			if (req.op !== "team_bridge.messages.get") return null;
+			if (liveWire.denied)
+				return { status: 403, body: { detail: "Not a member" } };
+			if (req.message_id === root) {
+				return {
+					status: 200,
+					body: {
+						result: structuredClone({ root: rootMsg, message: rootMsg }),
+					},
+				};
+			}
+			if (req.message_id === deepReplyId) {
+				return {
+					status: 200,
+					body: {
+						result: structuredClone({ root: rootMsg, message: deepReply }),
+					},
+				};
+			}
+			if (req.message_id === mismatchReplyId && returnMismatchedRoot) {
+				return {
+					status: 200,
+					body: {
+						result: structuredClone({
+							root: { ...rootMsg, id: "bcmsg_foreignroot" },
+							message: {
+								...deepReply,
+								id: mismatchReplyId,
+								thread_root_id: "bcmsg_foreignroot",
+								body: "FOREIGN THREAD SECRET",
+							},
+						}),
+					},
+				};
+			}
+			return null;
+		},
+	});
+	// All 4 pills share ONE root scope -> ONE initial lookup call!
+	assert.equal(calls.length, 1);
+	assert.equal(calls[0].op, "team_bridge.messages.get");
+	assert.equal(calls[0].message_id, root);
+	const rootHrefBefore = pills()[0].getAttribute("href");
+	assert.ok(rootHrefBefore?.endsWith(`thread=${root}&message=${root}`));
+	assert.deepEqual(
+		pills()
+			.slice(0, 3)
+			.map((p) => p.dataset.alertStatus),
+		["firing", "firing", "firing"],
+	);
+
+	// Hovering 3-segment deep reply fetches ONLY deepReplyId (1 O(1) call), syncs status across all sibling pills, and keeps root pill href unchanged!
+	msg.alert_meta.status = "resolved";
+	act(() => pills()[2].focus());
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 300));
+	});
+	await settle();
+	assert.equal(calls.length, 2);
+	assert.equal(calls[1].op, "team_bridge.messages.get");
+	assert.equal(calls[1].message_id, deepReplyId);
+	const card = document.querySelector("[data-lo-floating]");
+	assert.ok(card?.textContent.includes(deepReply.body));
+	assert.ok(card?.textContent.includes("Mira"));
+	assert.deepEqual(
+		pills()
+			.slice(0, 3)
+			.map((p) => p.dataset.alertStatus),
+		["resolved", "resolved", "resolved"],
+	);
+	assert.equal(
+		pills()[0].getAttribute("href"),
+		rootHrefBefore,
+		"hovering a 3-segment reply pill must never rewrite a sibling root pill's href",
+	);
+	act(() => pills()[2].blur());
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 200));
+	});
+	// Blur keeps resolved status and triggers zero extra calls!
+	assert.equal(calls.length, 2);
+	assert.deepEqual(
+		pills()
+			.slice(0, 3)
+			.map((p) => p.dataset.alertStatus),
+		["resolved", "resolved", "resolved"],
+	);
+
+	// Mismatched root.id !== link.rootId on a 3-segment link fails closed and never leaks foreign body!
+	returnMismatchedRoot = true;
+	act(() => pills()[3].focus());
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 300));
+	});
+	await settle();
+	const errCard = document.querySelector("[data-lo-floating]");
+	assert.ok(errCard?.textContent.includes("Messages could not be loaded."));
+	assert.ok(!errCard?.textContent.includes("FOREIGN THREAD SECRET"));
+	act(() => pills()[3].blur());
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 200));
+	});
+});
+
+test("Fallback thread reader handles member 422 legacy retry, bounded multi-page walk, and cursor cycles without team_bridge_message_lookup", async (t) => {
+	const id = "bcv_1234abcd";
+	const root = "bcmsg_alert";
+	const targetReplyId = "bcmsg_page3";
+	const makeReply = (seq, replyId, body) => ({
+		id: replyId,
+		conversation_id: id,
+		seq,
+		thread_root_id: root,
+		body,
+		sender: { account_id: "acct_mira", kind: "human", display_label: "Mira" },
+		origin: "human",
+		created_at: "2026-12-16T21:00:00Z",
+	});
+
+	// 1. Descending walk across >50-reply pages (finds reply on page 3).
+	const descRun = await mountBridgeMentions(t, {
+		messageLookupCapability: 0,
+		content: `[page 3 reply](bridge://${id}/${root}/${targetReplyId})`,
+		onRequest: (req, { msg }) => {
+			if (req.op !== "team_bridge.messages.replies") return null;
+			if (req.limit === 1) {
+				return {
+					status: 200,
+					body: { result: structuredClone({ root: msg, replies: [] }) },
+				};
+			}
+			if (req.order === "desc" && req.before_seq === undefined) {
+				return {
+					status: 200,
+					body: {
+						result: structuredClone({
+							root: msg,
+							replies: [makeReply(260, "bcmsg_p1", "Page 1 reply")],
+							order: "desc",
+							has_more: true,
+							next_before_seq: 251,
+						}),
+					},
+				};
+			}
+			if (req.order === "desc" && req.before_seq === 251) {
+				return {
+					status: 200,
+					body: {
+						result: structuredClone({
+							root: msg,
+							replies: [makeReply(210, "bcmsg_p2", "Page 2 reply")],
+							order: "desc",
+							has_more: true,
+							next_before_seq: 201,
+						}),
+					},
+				};
+			}
+			if (req.order === "desc" && req.before_seq === 201) {
+				return {
+					status: 200,
+					body: {
+						result: structuredClone({
+							root: msg,
+							replies: [
+								makeReply(180, targetReplyId, "Located on descending page 3."),
+							],
+							order: "desc",
+							has_more: false,
+						}),
+					},
+				};
+			}
+			return null;
+		},
+	});
+	act(() => descRun.pills()[0].focus());
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 300));
+	});
+	await descRun.settle();
+	assert.ok(
+		document
+			.querySelector("[data-lo-floating]")
+			?.textContent.includes("Located on descending page 3."),
+	);
+	assert.deepEqual(
+		descRun.calls
+			.filter((c) => c.op === "team_bridge.messages.replies" && c.limit === 50)
+			.map((c) => ({ order: c.order, before_seq: c.before_seq })),
+		[
+			{ order: "desc", before_seq: undefined },
+			{ order: "desc", before_seq: 251 },
+			{ order: "desc", before_seq: 201 },
+		],
+	);
+	act(() => descRun.pills()[0].blur());
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 200));
+	});
+	await unmountAll();
+
+	// 2. Member 422 invalid_request on order=desc retries without order and walks ascending pages via after_seq.
+	const legacyRun = await mountBridgeMentions(t, {
+		messageLookupCapability: 0,
+		content: `[legacy reply](bridge://${id}/${root}/${targetReplyId})`,
+		onRequest: (req, { msg }) => {
+			if (req.op !== "team_bridge.messages.replies") return null;
+			if (req.limit === 1) {
+				return {
+					status: 200,
+					body: { result: structuredClone({ root: msg, replies: [] }) },
+				};
+			}
+			if (req.order === "desc") {
+				return {
+					status: 422,
+					body: {
+						detail: { code: "invalid_request", message: "Unknown order" },
+					},
+				};
+			}
+			if (req.after_seq === undefined) {
+				return {
+					status: 200,
+					body: {
+						result: structuredClone({
+							root: msg,
+							replies: [makeReply(10, "bcmsg_l1", "Legacy page 1")],
+							has_more: true,
+							next_after_seq: 51,
+						}),
+					},
+				};
+			}
+			if (req.after_seq === 51) {
+				return {
+					status: 200,
+					body: {
+						result: structuredClone({
+							root: msg,
+							replies: [
+								makeReply(75, targetReplyId, "Located on legacy page 2."),
+							],
+							has_more: false,
+						}),
+					},
+				};
+			}
+			return null;
+		},
+	});
+	act(() => legacyRun.pills()[0].focus());
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 300));
+	});
+	await legacyRun.settle();
+	assert.ok(
+		document
+			.querySelector("[data-lo-floating]")
+			?.textContent.includes("Located on legacy page 2."),
+	);
+	assert.deepEqual(
+		legacyRun.calls
+			.filter((c) => c.op === "team_bridge.messages.replies" && c.limit === 50)
+			.map((c) => ({ order: c.order, after_seq: c.after_seq })),
+		[
+			{ order: "desc", after_seq: undefined },
+			{ order: undefined, after_seq: undefined },
+			{ order: undefined, after_seq: 51 },
+		],
+	);
+	act(() => legacyRun.pills()[0].blur());
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 200));
+	});
+	await unmountAll();
+
+	// 3. Bounded cap (6 pages max) + cycle guard stop runaway fallback walks cleanly.
+	for (const cycle of [false, true]) {
+		const cappedRun = await mountBridgeMentions(t, {
+			messageLookupCapability: 0,
+			content: `[missing reply](bridge://${id}/${root}/bcmsg_neverfound)`,
+			onRequest: (req, { msg }) => {
+				if (req.op !== "team_bridge.messages.replies") return null;
+				if (req.limit === 1) {
+					return {
+						status: 200,
+						body: { result: structuredClone({ root: msg, replies: [] }) },
+					};
+				}
+				const cursor = req.before_seq ?? 600;
+				const next = cycle && cursor === 550 ? 550 : cursor - 50;
+				return {
+					status: 200,
+					body: {
+						result: structuredClone({
+							root: msg,
+							replies: [],
+							order: "desc",
+							has_more: true,
+							next_before_seq: next,
+						}),
+					},
+				};
+			},
+		});
+		act(() => cappedRun.pills()[0].focus());
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 300));
+		});
+		await cappedRun.settle();
+		const pagedCalls = cappedRun.calls.filter(
+			(c) => c.op === "team_bridge.messages.replies" && c.limit === 50,
+		);
+		assert.deepEqual(
+			pagedCalls.map((c) => c.before_seq ?? null),
+			cycle ? [null, 550] : [null, 550, 500, 450, 400, 350],
+			cycle
+				? "fallback walk halts on repeated cursor"
+				: "fallback walk stops at THREAD_WINDOW_PAGES (6 pages)",
+		);
+		act(() => cappedRun.pills()[0].blur());
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 200));
+		});
+		await unmountAll();
+	}
+});
+
 async function mountOwnerAuditMentions(
 	t,
 	{
 		ownerAuditCapability = 1,
+		messageLookupCapability = 0,
 		tenants,
 		memberList = { conversations: [] },
 		memberListPromise = null,
@@ -858,6 +1412,7 @@ async function mountOwnerAuditMentions(
 		auditConversationsByTenant,
 		auditNextPage,
 		auditRepliesByRoot,
+		auditMessageById,
 		projectsByKey,
 		content,
 		extraElements = [],
@@ -911,6 +1466,9 @@ async function mountOwnerAuditMentions(
 			team_bridge_conversation_owner_guard: 1,
 			...(ownerAuditCapability
 				? { team_bridge_owner_audit: ownerAuditCapability }
+				: {}),
+			...(messageLookupCapability
+				? { team_bridge_message_lookup: messageLookupCapability }
 				: {}),
 			radient: 1,
 		},
@@ -1042,6 +1600,34 @@ async function mountOwnerAuditMentions(
 					return {
 						status: 200,
 						body: { result: { conversations: rows, has_more: false } },
+					};
+				}
+				if (req.op === "team_bridge.owner_audit.message") {
+					if (wire.denied)
+						return { status: 403, body: { detail: "Forbidden" } };
+					if (auditMessageById) {
+						const custom = await auditMessageById(req, wire);
+						if (custom) return custom;
+					}
+					const selected =
+						req.message_id === wire.root.id
+							? wire.root
+							: wire.replies.find((reply) => reply.id === req.message_id);
+					if (!selected)
+						return {
+							status: 404,
+							body: {
+								detail: { code: "message_not_found", message: "Not found" },
+							},
+						};
+					return {
+						status: 200,
+						body: {
+							result: structuredClone({
+								root: wire.root,
+								message: selected,
+							}),
+						},
 					};
 				}
 				if (req.op === "team_bridge.owner_audit.replies") {
@@ -1493,6 +2079,99 @@ test("Owner Audit lookup caps paging at six pages and stops on cursor cycle", as
 		assert.equal(pills().length, 0);
 		await unmountAll();
 	}
+});
+
+test("Owner Audit 2-segment reply link resolves via O(1) lookup, navigates to true root, and redacts unadmitted reply body", async (t) => {
+	const dmId = "bcv_1f343049e46f4a548e394282628c5511";
+	const dmMsgId = "bcmsg_3b0a206ea6f64282a271ae792c49b868";
+	const dmReplyId = "bcmsg_reply0001";
+	const { tenant, calls, wire, client, pills, settle, location } =
+		await mountOwnerAuditMentions(t, {
+			messageLookupCapability: 1,
+			content: `[seq 6](bridge://${dmId}/${dmReplyId})`,
+		});
+	assert.equal(pills().length, 1);
+	assert.equal(
+		calls.filter((c) => c.op === "team_bridge.owner_audit.replies").length,
+		0,
+		"Owner Audit O(1) lookup bypasses owner_audit.replies",
+	);
+	assert.equal(
+		calls.filter((c) => c.op === "team_bridge.owner_audit.message").length,
+		1,
+	);
+	const expectedPath = uiMod.teamBridgeAuditOpenPath({
+		tenantId: tenant,
+		conversationId: dmId,
+		threadId: dmMsgId,
+		messageId: dmReplyId,
+	});
+	assert.equal(pills()[0].getAttribute("href"), `#${expectedPath}`);
+	assert.ok(
+		pills()[0].querySelector("svg.lucide-reply"),
+		"2-segment Owner Audit reply pill uses Reply icon",
+	);
+
+	// Admitted reply previews sender + body excerpt on hover without error copy.
+	act(() => pills()[0].focus());
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 300));
+	});
+	await settle();
+	const card = document.querySelector("[data-lo-floating]");
+	assert.ok(card?.textContent.includes(wire.replies[0].body));
+	assert.ok(card?.textContent.includes("Aida"));
+	assert.ok(!card?.textContent.includes("Messages could not be loaded."));
+	act(() => pills()[0].blur());
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 200));
+	});
+
+	// Cache isolation: no bodies in Owner Audit cache, zero entries in member cache.
+	const auditQueries = client.getQueriesData({
+		queryKey: ["team-bridge", "owner-audit"],
+	});
+	assert.ok(!JSON.stringify(auditQueries).includes(wire.replies[0].body));
+	assert.equal(
+		client.getQueriesData({ queryKey: ["team-bridge", "mention"] }).length,
+		0,
+	);
+
+	// Held/unadmitted audit reply body MUST stay redacted on O(1) lookup hover!
+	wire.replies[0] = {
+		...wire.replies[0],
+		sender: {
+			account_id: "acct_sana_agent",
+			kind: "agent",
+			display_label: "Aida (Sana)",
+		},
+		body: "HELD AUDIT REPLY SECRET",
+		agent_delivery_status: "held",
+		hold_class: "awaiting_review",
+	};
+	act(() => pills()[0].focus());
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 300));
+	});
+	await settle();
+	assert.ok(
+		!document
+			.querySelector("[data-lo-floating]")
+			?.textContent.includes("HELD AUDIT REPLY SECRET"),
+		"held audit reply text never leaks via O(1) lookup",
+	);
+	act(() => pills()[0].blur());
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 200));
+	});
+
+	// Click navigates to Owner Audit path with true root thread + reply message!
+	await act(async () => {
+		pills()[0].dispatchEvent(
+			new window.MouseEvent("click", { bubbles: true, cancelable: true }),
+		);
+	});
+	assert.equal(`${location().pathname}${location().search}`, expectedPath);
 });
 
 test("NotificationDetail renders interactive bridge:// chips only for positive local-session provenance", async (t) => {

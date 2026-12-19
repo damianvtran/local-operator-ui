@@ -11,7 +11,7 @@ import { build } from "esbuild";
 const bundle = await build({
 	stdin: {
 		contents:
-			'export { desktopEndpoint, desktopRequestSchema } from "./src/shared/desktop-contract";',
+			'export { desktopEndpoint, desktopRequestDeadlineDetail, desktopRequestSchema } from "./src/shared/desktop-contract";',
 		resolveDir: process.cwd(),
 	},
 	bundle: true,
@@ -19,9 +19,10 @@ const bundle = await build({
 	platform: "neutral",
 	write: false,
 });
-const { desktopEndpoint, desktopRequestSchema } = await import(
-	`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`
-);
+const { desktopEndpoint, desktopRequestDeadlineDetail, desktopRequestSchema } =
+	await import(
+		`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`
+	);
 
 const OWNER = "acct_captured";
 const TENANT = "tnt_target";
@@ -146,4 +147,56 @@ test("a top-level send keeps the legacy optional receipt without weakening the t
 		}).success,
 		false,
 	);
+});
+
+test("single-message O(1) lookup ops require captured receipts, dispatch exact GET routes, and stay read-only", () => {
+	const cases = [
+		{
+			op: "team_bridge.messages.get",
+			expectedPrefix:
+				"/v1/desktop/team-bridge/conversations/bcv_one/messages/bcmsg_reply?",
+		},
+		{
+			op: "team_bridge.owner_audit.message",
+			expectedPrefix:
+				"/v1/desktop/team-bridge/owner-audit/conversations/bcv_one/messages/bcmsg_reply?",
+		},
+	];
+	for (const { op, expectedPrefix } of cases) {
+		const valid = {
+			op,
+			conversation_id: "bcv_one",
+			message_id: "bcmsg_reply",
+			expected_account_id: OWNER,
+			tenant_id: TENANT,
+		};
+		for (const receipt of ["expected_account_id", "tenant_id"]) {
+			for (const bad of [undefined, ""]) {
+				assert.equal(
+					desktopRequestSchema.safeParse({ ...valid, [receipt]: bad }).success,
+					false,
+					`${op} must reject missing/empty ${receipt}`,
+				);
+			}
+		}
+		assert.equal(
+			desktopRequestSchema.safeParse({ ...valid, extra: true }).success,
+			false,
+			`${op} must reject unknown fields`,
+		);
+		const get = endpoint(valid);
+		assert.equal(get.method, "GET");
+		assert.equal(get.body, undefined);
+		assert.ok(get.path.startsWith(expectedPrefix), get.path);
+		assert.deepEqual(query(get.path), {
+			expected_account_id: OWNER,
+			tenant_id: TENANT,
+		});
+		assert.ok(
+			desktopRequestDeadlineDetail(op, 30_000).message.includes(
+				"Nothing was read",
+			),
+			`${op} must be classified in READ_ONLY_OPS`,
+		);
+	}
 });

@@ -5224,6 +5224,19 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			order: z.enum(["asc", "desc"]).optional(),
 		})
 		.strict(),
+	/*
+	 * Single-message O(1) owner-audit lookup returning `{ root, message }`
+	 * under the same captured-account + target-tenant fence as `owner_audit.replies`.
+	 */
+	z
+		.object({
+			op: z.literal("team_bridge.owner_audit.message"),
+			expected_account_id: id,
+			tenant_id: id,
+			conversation_id: id,
+			message_id: id,
+		})
+		.strict(),
 	z
 		.object({
 			op: z.literal("team_bridge.messages.list"),
@@ -5338,6 +5351,19 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			after_seq: z.number().int().nonnegative().optional(),
 			before_seq: z.number().int().positive().optional(),
 			order: z.enum(["asc", "desc"]).optional(),
+		})
+		.strict(),
+	/*
+	 * Single-message O(1) member lookup returning `{ root, message }` under
+	 * the same captured-account + target-tenant fence as `messages.replies`.
+	 */
+	z
+		.object({
+			op: z.literal("team_bridge.messages.get"),
+			conversation_id: id,
+			message_id: id,
+			expected_account_id: id,
+			tenant_id: id,
 		})
 		.strict(),
 	z
@@ -9675,9 +9701,11 @@ const READ_ONLY_OPS: ReadonlySet<string> = new Set([
 	"team_bridge.conversations.list",
 	"team_bridge.conversations.get",
 	"team_bridge.messages.list",
+	"team_bridge.messages.get",
 	"team_bridge.messages.replies",
 	"team_bridge.owner_audit.conversations",
 	"team_bridge.owner_audit.messages",
+	"team_bridge.owner_audit.message",
 	"team_bridge.owner_audit.replies",
 	"team_bridge.unread",
 	"team_bridge.requests.list",
@@ -14165,6 +14193,16 @@ export function desktopEndpoint(request: DesktopRequest): {
 			}
 			return { path: `${path}?${query}`, method: "GET" };
 		}
+		case "team_bridge.owner_audit.message": {
+			const query = new URLSearchParams({
+				expected_account_id: request.expected_account_id,
+				tenant_id: request.tenant_id,
+			});
+			return {
+				path: `/v1/desktop/team-bridge/owner-audit/conversations/${encodeURIComponent(request.conversation_id)}/messages/${encodeURIComponent(request.message_id)}?${query}`,
+				method: "GET",
+			};
+		}
 		case "team_bridge.messages.list": {
 			const query = new URLSearchParams();
 			if (request.tenant_id) query.set("tenant_id", request.tenant_id);
@@ -14339,6 +14377,16 @@ export function desktopEndpoint(request: DesktopRequest): {
 			const suffix = query.size > 0 ? `?${query.toString()}` : "";
 			return {
 				path: `/v1/desktop/team-bridge/conversations/${encodeURIComponent(request.conversation_id)}/messages/${encodeURIComponent(request.message_id)}/replies${suffix}`,
+				method: "GET",
+			};
+		}
+		case "team_bridge.messages.get": {
+			const query = new URLSearchParams({
+				expected_account_id: request.expected_account_id,
+				tenant_id: request.tenant_id,
+			});
+			return {
+				path: `/v1/desktop/team-bridge/conversations/${encodeURIComponent(request.conversation_id)}/messages/${encodeURIComponent(request.message_id)}?${query}`,
 				method: "GET",
 			};
 		}

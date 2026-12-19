@@ -1,6 +1,7 @@
 import { t } from "../../../../../i18n/messages";
 import {
 	ownerAuditConversationPageSchema,
+	ownerAuditMessageLookupSchema,
 	ownerAuditMessagePageSchema,
 	ownerAuditThreadSchema,
 } from "../../../../../shared/team-bridge-owner-audit-contract";
@@ -121,6 +122,20 @@ export const TeamBridgeOwnerAuditApi = {
 					? {}
 					: { before_seq: window.beforeSeq }),
 				...(window?.order === undefined ? {} : { order: window.order }),
+			}),
+		);
+	},
+	async message(
+		scope: OwnerAuditScope,
+		conversationId: string,
+		messageId: string,
+	) {
+		return ownerAuditMessageLookupSchema.parse(
+			await desktopResult<unknown>({
+				op: "team_bridge.owner_audit.message",
+				...owner(scope),
+				conversation_id: conversationId,
+				message_id: messageId,
 			}),
 		);
 	},

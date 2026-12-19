@@ -380,6 +380,14 @@ export type DesktopFeature =
 	 */
 	| "team_bridge_thread_reads"
 	/**
+	 * Single-message O(1) lookup (`team_bridge.messages.get` and
+	 * `team_bridge.owner_audit.message`) returning `{ root, message }`. Lets
+	 * inline mention chips resolve 2-segment reply links and deep 3-segment
+	 * thread links in one read instead of paging `/replies`; absent falls back
+	 * to bounded reply-window paging.
+	 */
+	| "team_bridge_message_lookup"
+	/**
 	 * The admitted body behind an inbound Team Bridge transcript card:
 	 * `sessions.bridgeCardBody`, core's entry-keyed display-store read (bridge-body
 	 * design §4). Absent (an older backend): the card keeps "Message body
