@@ -929,7 +929,9 @@ function createApplicationMenu(): void {
 									resolveComputerHostAutoStart({
 										hotkeysEnabled: hotkeysAllowed(windowLaunch.mode),
 										argv: process.argv,
-										env: process.env,
+										// Read launchEnv (pre-dotenv snapshot) so a cwd .env cannot
+										// alter companion disable/isolated-launch policy.
+										env: launchEnv,
 									}).allow
 								) {
 									void computerHost?.showHud("desktop-ui").catch(() => {});
@@ -950,7 +952,7 @@ function createApplicationMenu(): void {
 									resolveComputerHostAutoStart({
 										hotkeysEnabled: hotkeysAllowed(windowLaunch.mode),
 										argv: process.argv,
-										env: process.env,
+										env: launchEnv,
 									}).allow
 								) {
 									void computerHost
@@ -1440,11 +1442,12 @@ function createWindow(
 			headless: windowLaunch.mode === "headless",
 			// Match ComputerHostManager.start's ownership gate and config root.
 			// A headless/inactive, disabled, or isolated `--user-data-dir` profile
-			// must not recolour a live companion.
+			// must not recolour a live companion. Read `launchEnv` (pre-dotenv) so
+			// a cwd `.env` cannot alter companion auto-start policy.
 			computerConfigDir: resolveComputerHostAutoStart({
 				hotkeysEnabled: hotkeysAllowed(windowLaunch.mode),
 				argv: process.argv,
-				env: process.env,
+				env: launchEnv,
 			}).allow
 				? quickSendConfigDir()
 				: undefined,
@@ -4508,10 +4511,12 @@ app
 				);
 			},
 		});
+		// Read `launchEnv` (pre-dotenv snapshot) so a cwd `.env` can never disable
+		// or alter LOCAL_OPERATOR_COMPUTER_DISABLE / LOCAL_OPERATOR_COMPUTER_ALLOW_ISOLATED.
 		const computerAutoStart = resolveComputerHostAutoStart({
 			hotkeysEnabled: hotkeysAllowed(windowLaunch.mode),
 			argv: process.argv,
-			env: process.env,
+			env: launchEnv,
 		});
 		if (computerAutoStart.allow) {
 			void computerHost.start().catch((error) => {

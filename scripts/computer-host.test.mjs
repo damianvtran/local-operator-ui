@@ -47,9 +47,12 @@ const RE_INVALID_RESPONSE = /invalid_response/;
 const RE_HOST_UNOWNED = /host_unowned/;
 const RE_BEARER_PREFIX = /^Bearer /;
 const RE_COMPUTER_CONFIG_DIR_GATE =
-	/computerConfigDir:\s*resolveComputerHostAutoStart\(/;
+	/computerConfigDir:\s*resolveComputerHostAutoStart\(\{\s*hotkeysEnabled:\s*hotkeysAllowed\(windowLaunch\.mode\),\s*argv:\s*process\.argv,\s*env:\s*launchEnv,\s*\}\)/;
 const RE_COMPUTER_HOST_START_GATE =
-	/const computerAutoStart = resolveComputerHostAutoStart\([\s\S]*?if \(computerAutoStart\.allow\) \{\s*void computerHost\.start\(\)/;
+	/const computerAutoStart = resolveComputerHostAutoStart\(\{\s*hotkeysEnabled:\s*hotkeysAllowed\(windowLaunch\.mode\),\s*argv:\s*process\.argv,\s*env:\s*launchEnv,\s*\}\);[\s\S]*?if \(computerAutoStart\.allow\) \{\s*void computerHost\.start\(\)/;
+const RE_COMPUTER_AUTOSTART_CALL =
+	/resolveComputerHostAutoStart\(\{[\s\S]*?\}\)/g;
+const RE_ENV_LAUNCH_ENV = /\benv:\s*launchEnv\b/;
 
 let cachedHostModulesPromise = null;
 let cachedHostOutDir = null;
@@ -15228,8 +15231,9 @@ test("isolated --user-data-dir and LOCAL_OPERATOR_COMPUTER_DISABLE skip companio
 			);
 		});
 
-		// Main entry-point wiring invariant: both `computerConfigDir` and `computerHost.start()`
-		// are gated through `resolveComputerHostAutoStart`.
+		// Main entry-point wiring invariant: `computerConfigDir`, `computerHost.start()`,
+		// and menu actions are all gated through `resolveComputerHostAutoStart` using
+		// the pre-dotenv `launchEnv` snapshot.
 		const mainSource = readFileSync(
 			join(REPO_ROOT, "src/main/index.ts"),
 			"utf8",
@@ -15237,13 +15241,25 @@ test("isolated --user-data-dir and LOCAL_OPERATOR_COMPUTER_DISABLE skip companio
 		assert.match(
 			mainSource,
 			RE_COMPUTER_CONFIG_DIR_GATE,
-			"attachWindowSurface must gate computerConfigDir with resolveComputerHostAutoStart",
+			"attachWindowSurface must gate computerConfigDir with resolveComputerHostAutoStart(..., env: launchEnv)",
 		);
 		assert.match(
 			mainSource,
 			RE_COMPUTER_HOST_START_GATE,
-			"main startup must gate computerHost.start() with resolveComputerHostAutoStart",
+			"main startup must gate computerHost.start() with resolveComputerHostAutoStart(..., env: launchEnv)",
 		);
+		const autoStartCalls = mainSource.match(RE_COMPUTER_AUTOSTART_CALL) ?? [];
+		assert.ok(
+			autoStartCalls.length >= 4,
+			`expected at least 4 resolveComputerHostAutoStart calls in src/main/index.ts, found ${autoStartCalls.length}`,
+		);
+		for (const call of autoStartCalls) {
+			assert.match(
+				call,
+				RE_ENV_LAUNCH_ENV,
+				"every resolveComputerHostAutoStart call in src/main/index.ts must read pre-dotenv launchEnv",
+			);
+		}
 	} finally {
 		cleanup();
 	}
