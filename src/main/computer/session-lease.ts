@@ -21,6 +21,7 @@
  *   credentials have not rotated.
  */
 
+import { t } from "../../i18n/index";
 import { collectBaselineAssistantIds, sleepAbortable } from "./session-stream";
 
 const TRAILING_SLASH_RE = /\/$/;
@@ -42,12 +43,16 @@ export const DEFAULT_RESIDENT_LEASE_TTL_S = 90;
 /** Bounded shutdown release timeout for `DELETE /v1/desktop/computer/session/resident`. */
 export const DEFAULT_RESIDENT_RELEASE_TIMEOUT_MS = 1_000;
 
-/** Safe allowlisted error codes permitted to cross `/direct/ack` to HUD copy (D4). */
-const SAFE_DIRECT_ACK_ERROR_CODES = new Set([
-	"no_active_session",
-	"empty_prompt",
-	"approval_pending",
-]);
+/**
+ * Safe machine error codes that have a dedicated localized user-facing sentence for
+ * Swift's `/direct/ack` `error` text field (`AppDelegate.swift:2442/2464/2473` renders
+ * `params.error ?? L10n.t("card.error.send_failed")` verbatim as visible card copy).
+ *
+ * Every other code (`no_active_session`, `empty_prompt`, `session_unavailable`,
+ * `invalid_response`, `backend_timeout`, etc.) returns `null` so Swift displays its
+ * own 8-locale localized `card.error.send_failed` copy — NEVER a raw snake_case code.
+ */
+const APPROVAL_PENDING_ERROR_CODE = "approval_pending";
 
 export interface BackendRelay {
 	url: string;
@@ -241,18 +246,34 @@ export function sessionThrowableError(
 }
 
 /**
- * D4 boundary sanitizer: NEVER forward raw HTTP `detail.message` or internal
- * error codes (`invalid_response`, `backend_timeout`, `stale_session_generation`)
- * to `/direct/ack` or Response Card HUD copy. Returning `null` lets Swift render
- * its localized `card.error.send_failed` string while full details stay in main logs.
+ * D4 + i18n boundary sanitizer for Swift `/direct/ack` (`error` field):
+ * - NEVER forwards raw HTTP `detail.message`, internal error codes (`invalid_response`,
+ *   `backend_timeout`, `stale_session_generation`), or raw English snake_case codes
+ *   (`no_active_session`, `empty_prompt`, `approval_pending`, `session_unavailable`)
+ *   to Swift `AppDelegate.swift:2442/2464/2473` (which renders `params.error` verbatim
+ *   as visible Response Card copy).
+ * - Maps `"approval_pending"` to the localized `ui.chat.voice.card_pending` string
+ *   (falling back to `null` if the translator is unavailable).
+ * - Returns `null` for all other codes so Swift renders its own 8-locale localized
+ *   `L10n.t("card.error.send_failed")` copy while full diagnostics stay in main logs.
  */
 export function safeDirectAckError(error: unknown): string | null {
+	let code = "";
 	if (typeof error === "string") {
-		const trimmed = error.trim();
-		return SAFE_DIRECT_ACK_ERROR_CODES.has(trimmed) ? trimmed : null;
+		code = error.trim();
+	} else if (error instanceof ComputerSessionRelayError) {
+		code = error.code.trim();
 	}
-	if (error instanceof ComputerSessionRelayError) {
-		return SAFE_DIRECT_ACK_ERROR_CODES.has(error.code) ? error.code : null;
+	if (code === APPROVAL_PENDING_ERROR_CODE) {
+		try {
+			const localized = t("ui.chat.voice.card_pending");
+			if (localized && localized !== "ui.chat.voice.card_pending") {
+				return localized;
+			}
+		} catch {
+			// Fall through to null so Swift uses its own localized fallback copy.
+		}
+		return null;
 	}
 	return null;
 }

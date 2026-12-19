@@ -49,7 +49,7 @@ export interface HudStepLabels {
 	updating: string;
 }
 
-const DEFAULT_HUD_STEP_LABELS: HudStepLabels = {
+export const DEFAULT_HUD_STEP_LABELS: HudStepLabels = {
 	thinking: "Thinking\u2026",
 	working: "Working\u2026",
 	updating: "Updating\u2026",
@@ -728,7 +728,12 @@ export class ComputerTurnDispatcher {
 	): void {
 		const promptText = rawText.trim();
 		if (!promptText) {
-			void this.deps.ackDirectEvent(ackId, false, "empty_prompt", null);
+			void this.deps.ackDirectEvent(
+				ackId,
+				false,
+				safeDirectAckError("empty_prompt"),
+				null,
+			);
 			return;
 		}
 		const initialRelay = this.deps.getBackendRelay();
@@ -763,7 +768,12 @@ export class ComputerTurnDispatcher {
 			}
 			if (!this.isDirectTaskActive(bindingId, task)) return;
 			if (!bound) {
-				await this.deps.ackDirectEvent(ackId, false, "no_active_session", null);
+				await this.deps.ackDirectEvent(
+					ackId,
+					false,
+					safeDirectAckError("no_active_session"),
+					null,
+				);
 				return;
 			}
 			const { sessionId, lease, relay, requestSeq } = bound;
@@ -857,7 +867,7 @@ export class ComputerTurnDispatcher {
 					await this.deps.ackDirectEvent(
 						ackId,
 						false,
-						"no_active_session",
+						safeDirectAckError("no_active_session"),
 						null,
 					);
 					return;
@@ -967,7 +977,7 @@ export class ComputerTurnDispatcher {
 				await this.deps.ackDirectEvent(
 					ackId,
 					false,
-					"no_active_session",
+					safeDirectAckError("no_active_session"),
 					event.text ?? null,
 				);
 				return;

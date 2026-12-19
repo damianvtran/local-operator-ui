@@ -44,6 +44,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { t } from "../i18n/index";
 import {
 	COMPUTER_BUNDLE_ID,
 	COMPUTER_HARD_DENIED_APP_IDS,
@@ -94,6 +95,7 @@ import {
 	ComputerSessionRelayError,
 	DEFAULT_RESIDENT_LEASE_TTL_S,
 	isRetryableSessionError,
+	safeDirectAckError,
 } from "./computer/session-lease";
 import {
 	ComputerSessionStreamManager,
@@ -105,7 +107,9 @@ import {
 import {
 	type ActiveDirectTask,
 	ComputerTurnDispatcher,
+	DEFAULT_HUD_STEP_LABELS,
 	type HudDisplayOptions,
+	type HudStepLabels,
 	THINKING_FALLBACK_DELAY_MS,
 	mapHudDisplayToSwift,
 } from "./computer/turn-dispatcher";
@@ -122,14 +126,41 @@ import {
 
 export {
 	ComputerSessionRelayError,
+	DEFAULT_HUD_STEP_LABELS,
 	DEFAULT_RESIDENT_LEASE_TTL_S,
 	HUD_TEXT_MAX_CHARS,
 	THINKING_FALLBACK_DELAY_MS,
 	compactHudText,
 	extractTextFromContent,
 	mapHudDisplayToSwift,
+	safeDirectAckError,
 	sanitizeHudDisplayText,
 };
+
+/** Resolve localized HUD step fallback labels via main-process i18n, degrading cleanly to English defaults. */
+export function resolveLocalizedHudStepLabels(): HudStepLabels {
+	try {
+		const thinking = t("ui.browser.presence.thinking");
+		const working = t("ui.chat.voice.working_row");
+		const updating = t("ui.chat.hub_update.updating");
+		return {
+			thinking:
+				thinking && thinking !== "ui.browser.presence.thinking"
+					? thinking
+					: DEFAULT_HUD_STEP_LABELS.thinking,
+			working:
+				working && working !== "ui.chat.voice.working_row"
+					? working
+					: DEFAULT_HUD_STEP_LABELS.working,
+			updating:
+				updating && updating !== "ui.chat.hub_update.updating"
+					? updating
+					: DEFAULT_HUD_STEP_LABELS.updating,
+		};
+	} catch {
+		return DEFAULT_HUD_STEP_LABELS;
+	}
+}
 
 const HEADER_SESSION_KEY = "X-Local-Operator-Computer-Key";
 const HEADER_INSTANCE_ID = "X-Local-Operator-Computer-Instance";
@@ -1789,6 +1820,7 @@ export class ComputerHostManager {
 					: this.companionVoiceLease?.sessionId === sessionId),
 			requestVoiceSpeak: ({ sessionId, messageId, relay }) =>
 				this.requestServerVoiceSpeak(sessionId, messageId, relay),
+			getHudStepLabels: () => resolveLocalizedHudStepLabels(),
 			thinkingFallbackDelayMs: options.thinkingFallbackDelayMs,
 			log: this.log,
 		});

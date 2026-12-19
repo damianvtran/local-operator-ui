@@ -1606,7 +1606,9 @@ server.listen(0, "127.0.0.1", () => {
 			);
 			assert.ok(rejectedAck);
 			assert.equal(rejectedAck.params.accepted, false);
-			assert.equal(rejectedAck.params.error, "no_active_session");
+			// Never send raw snake_case "no_active_session" to Swift /direct/ack error text:
+			// null lets Swift render its own 8-locale localized card.error.send_failed copy.
+			assert.equal(rejectedAck.params.error, null);
 			assert.equal(
 				backendRequests.some((r) => r.url?.includes("direct-local")),
 				false,
@@ -13828,5 +13830,110 @@ test("Wave E-6/E-7: Swift /hud/display non-terminal streaming mapping (0 409 sta
 		await closeServer(backendServer);
 		await closeServer(compServer);
 		cleanup();
+	}
+});
+
+test("Wave E i18n: localized getHudStepLabels via main-process t() and localized/null /direct/ack error copy across locales", async () => {
+	const cacheBase = join(REPO_ROOT, "node_modules", ".cache");
+	mkdirSync(cacheBase, { recursive: true });
+	const i18nOutDir = mkdtempSync(join(cacheBase, "lo-computer-i18n-"));
+	try {
+		const i18nOut = join(i18nOutDir, "i18n.mjs");
+		await esbuild.build({
+			stdin: {
+				contents: [
+					'export { setLocale, t } from "./src/i18n/index";',
+					'export { ComputerSessionRelayError, resolveLocalizedHudStepLabels, safeDirectAckError, mapHudDisplayToSwift } from "./src/main/computer-host";',
+				].join("\n"),
+				resolveDir: REPO_ROOT,
+				loader: "ts",
+			},
+			outfile: i18nOut,
+			bundle: true,
+			format: "esm",
+			platform: "node",
+			packages: "external",
+		});
+		const mod = await import(pathToFileURL(i18nOut).href);
+
+		try {
+			// English baseline: audited keys match expected labels and never echo snake_case codes.
+			mod.setLocale("en");
+			const enLabels = mod.resolveLocalizedHudStepLabels();
+			assert.deepEqual(enLabels, {
+				thinking: mod.t("ui.browser.presence.thinking"),
+				working: mod.t("ui.chat.voice.working_row"),
+				updating: mod.t("ui.chat.hub_update.updating"),
+			});
+			assert.equal(enLabels.thinking, "Thinking\u2026");
+			assert.equal(enLabels.working, "Working\u2026");
+			assert.equal(enLabels.updating, "Updating\u2026");
+
+			// French locale: main-process HUD step labels and approval_pending error localize dynamically!
+			mod.setLocale("fr");
+			const frLabels = mod.resolveLocalizedHudStepLabels();
+			assert.deepEqual(frLabels, {
+				thinking: mod.t("ui.browser.presence.thinking"),
+				working: mod.t("ui.chat.voice.working_row"),
+				updating: mod.t("ui.chat.hub_update.updating"),
+			});
+			assert.notEqual(
+				frLabels.thinking,
+				enLabels.thinking,
+				"fr thinking step label must localize via ui.browser.presence.thinking",
+			);
+			assert.notEqual(
+				frLabels.working,
+				enLabels.working,
+				"fr working step label must localize via ui.chat.voice.working_row",
+			);
+			assert.notEqual(
+				frLabels.updating,
+				enLabels.updating,
+				"fr updating step label must localize via ui.chat.hub_update.updating",
+			);
+
+			// mapHudDisplayToSwift uses the localized labels when ev.step is absent.
+			const frMappedAck = mod.mapHudDisplayToSwift(
+				{
+					text: "",
+					state: "ack",
+					step: null,
+					speak: false,
+					mode: "replace",
+					turnId: "",
+					messageId: "",
+					generation: 1,
+					hudSeq: 1,
+					source: "system1",
+					isTerminal: false,
+				},
+				frLabels,
+			);
+			assert.equal(frMappedAck.step, frLabels.thinking);
+
+			// /direct/ack error copy NEVER passes raw snake_case error codes to Swift!
+			const frApprovalCopy = mod.safeDirectAckError("approval_pending");
+			assert.equal(frApprovalCopy, mod.t("ui.chat.voice.card_pending"));
+			assert.notEqual(frApprovalCopy, "approval_pending");
+			assert.equal(mod.safeDirectAckError("no_active_session"), null);
+			assert.equal(mod.safeDirectAckError("empty_prompt"), null);
+			assert.equal(mod.safeDirectAckError("session_unavailable"), null);
+			assert.equal(mod.safeDirectAckError("invalid_response"), null);
+			assert.equal(
+				mod.safeDirectAckError(
+					new mod.ComputerSessionRelayError(
+						"approval_pending",
+						"raw backend text",
+						409,
+					),
+				),
+				mod.t("ui.chat.voice.card_pending"),
+			);
+		} finally {
+			mod.setLocale("en");
+		}
+	} finally {
+		rmSync(i18nOutDir, { recursive: true, force: true });
 	}
 });
