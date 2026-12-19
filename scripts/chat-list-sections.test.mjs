@@ -706,8 +706,8 @@ test("the sidebar draws those sections, and a label is not a control", () => {
 	);
 	assert.match(
 		label,
-		/disclosure=\{\s*foldHeadings && key && fold\s*\?\s*\{[\s\S]*?\}\s*:\s*undefined\s*\}/,
-		"a section label may be a control only behind the Fold headings setting; ungated, pressing a heading acts again",
+		/disclosure=\{\s*foldActive && key && fold\s*\?\s*\{[\s\S]*?\}\s*:\s*undefined\s*\}/,
+		"a section label may be a control only behind the Fold headings setting and no query; ungated, pressing a heading acts again",
 	);
 	const heading = readFileSync(
 		join(

@@ -17,6 +17,15 @@
  * sidebar's own `surface`, the row's `row-hover` and `row-selected` fills, and
  * `canvas` (the page rung a narrow window can show the sidebar over).
  *
+ * Then, per theme, three DISTANCES in OKLab x100 (`DISTANCE_FLOOR`, which says why
+ * each floor is what it is): every tag slot's dot from the theme's accent (so a
+ * slot cannot BE the unread dot's colour), from its warning and danger, and every
+ * tag name from each section heading's colour (`--lo-section-*`, which are not tag
+ * slots), and each section heading's own 4.5:1. The output prints the nearest
+ * pair of each kind and, with `--per-theme`, every theme's own nearest. The unread
+ * dot (round) and a tag's dot (a rounded square) differ in SHAPE, so these floors
+ * guard against identity, not against resemblance.
+ *
  * THE TOKENS ARE READ FROM THE STYLESHEET, never restated here: `--lo-tag-<n>` is
  * `light-dark(oklch(...), oklch(...))` and `--lo-tag-ink-<n>` is a `color-mix` in
  * oklab toward `--color-ink`, so a number changed in `index.css` is the number
@@ -52,6 +61,25 @@ export const NAME_FLOOR = 4.5;
 /** The glyph on a fallback picture plate: a non-text mark, so the dot's floor. */
 export const GLYPH_FLOOR = 3;
 export const GROUNDS = ["surface", "row-hover", "row-selected", "canvas"];
+/** The section headings' own colours (`--lo-section-<name>`), outside the tag slots. */
+export const SECTIONS = ["pinned", "unread", "running", "time"];
+/**
+ * The distance floors, in OKLab x100 (the unit a designer reads: 1 is the least a
+ * trained eye separates, 2.3 a just-noticeable difference, 10 clearly another colour).
+ * `accent`: a tag's DOT against the theme's accent (the unread dot is `bg-accent`);
+ * `status`: against `--lo-warning` and `--lo-danger`; `section`: a tag's NAME against a
+ * section heading's colour. They are floors on the WORST theme and slot, set from what
+ * the 59 themes measure (the output prints the minimum of each), because eight
+ * evenly spaced hues cannot all clear every theme's accent: the unread dot is a
+ * round dot and a tag's is a rounded square, so shape carries the difference and
+ * these floors only stop a slot from becoming the SAME colour as the thing it must
+ * not be mistaken for.
+ */
+export const DISTANCE_FLOOR = {
+	accent: 1,
+	status: 1.5,
+	section: 2,
+};
 
 /* ------------------------------------------------------------ colour maths */
 
@@ -95,6 +123,13 @@ const oklchToOklab = ([L, C, H]) => {
 	const h = (H * Math.PI) / 180;
 	return [L, C * Math.cos(h), C * Math.sin(h)];
 };
+
+/** OKLab distance x100 between two linear sRGB colours. */
+export function oklabDistance(a, b) {
+	const [l1, a1, b1] = linearToOklab(a);
+	const [l2, a2, b2] = linearToOklab(b);
+	return 100 * Math.hypot(l1 - l2, a1 - a2, b1 - b2);
+}
 
 /** Linear sRGB -> the 8-bit colour a display gets, back as linear; `gamut` says if it was inside. */
 function quantise(linear) {
@@ -152,6 +187,43 @@ export function readSlots(indexCss) {
 	return slots;
 }
 
+/** The section tokens: `--lo-section-<name>` and the share its `--lo-section-ink-<name>` keeps. */
+export function readSections(indexCss) {
+	const OKLCH = "oklch\\(\\s*([\\d.]+)\\s+([\\d.]+)\\s+([\\d.]+)\\s*\\)";
+	return SECTIONS.map((name) => {
+		const dot = new RegExp(
+			`--lo-section-${name}:\\s*light-dark\\(\\s*${OKLCH}\\s*,\\s*${OKLCH}\\s*\\)\\s*;`,
+		).exec(indexCss);
+		if (!dot)
+			throw new Error(`--lo-section-${name} is not light-dark(oklch, oklch)`);
+		const nums = dot.slice(1).map(Number);
+		const ink = new RegExp(
+			`--lo-section-ink-${name}:\\s*color-mix\\(\\s*in oklab,\\s*var\\(--lo-section-${name}\\)\\s+([\\d.]+)%,\\s*var\\(--color-ink\\)\\s*\\)\\s*;`,
+		).exec(indexCss);
+		if (!ink)
+			throw new Error(
+				`--lo-section-ink-${name} is not a color-mix toward --color-ink`,
+			);
+		return {
+			name,
+			light: nums.slice(0, 3),
+			dark: nums.slice(3, 6),
+			share: Number(ink[1]) / 100,
+		};
+	});
+}
+
+/** A section heading's text colour in one scheme, as `slotColours` does a tag's name. */
+export function sectionColour(section, scheme, ink) {
+	const lab = oklchToOklab(section[scheme]);
+	const inkLab = linearToOklab(ink);
+	return quantise(
+		oklabToLinear(
+			lab.map((v, i) => v * section.share + inkLab[i] * (1 - section.share)),
+		),
+	);
+}
+
 /** Every `[data-theme="x"] { ... }` block: its colour-scheme and hex tokens. */
 export function readThemes(themesCss) {
 	const themes = [];
@@ -196,12 +268,37 @@ export function measure(
 	themesCss = readFileSync(join(STYLES, "themes.generated.css"), "utf8"),
 ) {
 	const slots = readSlots(indexCss);
+	const sections = readSections(indexCss);
 	const themes = readThemes(themesCss);
 	const misses = [];
+	/** The least distance of each kind, over every theme, slot and section. */
+	const nearest = {};
+	/** The same per theme: `perTheme[theme][kind]` is that theme's worst slot. */
+	const perTheme = {};
+	let distances = 0;
+	const note = (theme, kind, value, who) => {
+		distances++;
+		if (!(kind in nearest) || value < nearest[kind].value)
+			nearest[kind] = { value, theme: theme.name, ...who };
+		perTheme[theme.name] ??= {};
+		const own = perTheme[theme.name];
+		if (!(kind in own) || value < own[kind].value)
+			own[kind] = { value, ...who };
+		const floor = DISTANCE_FLOOR[kind.split(":")[0]];
+		if (value < floor)
+			misses.push({
+				theme: theme.name,
+				kind,
+				...who,
+				value: Number(value.toFixed(2)),
+				floor,
+			});
+	};
 	const min = {
 		dot: { ratio: Number.POSITIVE_INFINITY },
 		name: { ratio: Number.POSITIVE_INFINITY },
 		glyph: { ratio: Number.POSITIVE_INFINITY },
+		section: { ratio: Number.POSITIVE_INFINITY },
 	};
 	const minBy = {
 		light: { dot: Number.POSITIVE_INFINITY, name: Number.POSITIVE_INFINITY },
@@ -258,8 +355,65 @@ export function measure(
 				}
 			}
 		});
+		/* DISTANCES: a tag must not be mistaken for the things it sits beside. */
+		const status = {
+			warning: hexToLinear(theme.tokens.warning),
+			danger: hexToLinear(theme.tokens.danger),
+		};
+		const accent = hexToLinear(theme.tokens.accent);
+		const sectionInks = sections.map((section) => ({
+			name: section.name,
+			colour: sectionColour(section, theme.scheme, ink),
+		}));
+		for (const { name, colour } of sectionInks) {
+			if (!colour.gamut)
+				misses.push({
+					theme: theme.name,
+					section: name,
+					kind: "section",
+					why: "out of gamut",
+				});
+			for (const ground of GROUNDS) {
+				const ratio = contrast(
+					colour.linear,
+					hexToLinear(theme.tokens[ground]),
+				);
+				pairs++;
+				if (ratio < min.section.ratio)
+					min.section = { ratio, theme: theme.name, section: name, ground };
+				if (ratio < NAME_FLOOR)
+					misses.push({
+						theme: theme.name,
+						section: name,
+						kind: "section",
+						ground,
+						ratio: Number(ratio.toFixed(2)),
+						floor: NAME_FLOOR,
+					});
+			}
+			for (const [kind, token] of Object.entries(status))
+				note(theme, `status:${kind}`, oklabDistance(colour.linear, token), {
+					section: name,
+				});
+		}
+		slots.forEach((slot, n) => {
+			const { dot, name } = slotColours(slot, theme.scheme, ink, sunken);
+			note(theme, "accent", oklabDistance(dot.linear, accent), { slot: n });
+			for (const [kind, token] of Object.entries(status))
+				note(theme, `status:${kind}`, oklabDistance(dot.linear, token), {
+					slot: n,
+				});
+			for (const { name: section, colour } of sectionInks)
+				note(theme, "section", oklabDistance(name.linear, colour.linear), {
+					slot: n,
+					section,
+				});
+		});
 	}
 	return {
+		distances,
+		nearest,
+		perTheme,
 		themes: themes.length,
 		light: themes.filter((t) => t.scheme === "light").length,
 		dark: themes.filter((t) => t.scheme === "dark").length,
@@ -286,6 +440,28 @@ if (isEntryPoint(import.meta.url)) {
 	console.log(
 		`min glyph ${r(result.min.glyph.ratio)}:1 (floor ${GLYPH_FLOOR}) at ${result.min.glyph.theme} slot ${result.min.glyph.slot}`,
 	);
+	console.log(
+		`min section heading ${r(result.min.section.ratio)}:1 (floor ${NAME_FLOOR}) at ${result.min.section.theme} ${result.min.section.section} on ${result.min.section.ground}`,
+	);
+	console.log(
+		`${result.distances} distances (OKLab x100), nearest of each kind:`,
+	);
+	for (const kind of Object.keys(result.nearest).sort()) {
+		const n = result.nearest[kind];
+		const floor = DISTANCE_FLOOR[kind.split(":")[0]];
+		console.log(
+			`  ${kind.padEnd(15)} ${r(n.value)} (floor ${floor}) at ${n.theme} ${n.slot === undefined ? "" : `slot ${n.slot}`} ${n.section ? `section ${n.section}` : ""}`.trimEnd(),
+		);
+	}
+	if (process.argv.includes("--per-theme")) {
+		for (const [theme, kinds] of Object.entries(result.perTheme))
+			console.log(
+				`  ${theme.padEnd(22)} ${Object.keys(kinds)
+					.sort()
+					.map((k) => `${k} ${r(kinds[k].value)}`)
+					.join("  ")}`,
+			);
+	}
 	if (result.misses.length > 0) {
 		console.error(`${result.misses.length} misses, first 15:`);
 		for (const miss of result.misses.slice(0, 15))

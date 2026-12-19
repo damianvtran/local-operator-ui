@@ -791,7 +791,7 @@ test("tag mode: a pinned row's drag is a tag move, never a pin reorder", () => {
 	);
 	assert.match(
 		source,
-		/if \(groupBy === "section" && pinnedDrawnIds\.includes\(id\)\) \{/,
+		/if \(\s*groupBy === "section" &&\s*!pinsFolded &&\s*pinnedDrawnIds\.includes\(id\)\s*\) \{/,
 	);
 	assert.match(source, /pinsEnabled &&\s*groupBy === "section" &&\s*!nested/);
 });

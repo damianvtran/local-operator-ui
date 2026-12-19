@@ -40,7 +40,7 @@ import {
 	useState,
 } from "react";
 import type { TagCategory } from "../../../../../shared/desktop-contract";
-import { tagDotColour, tagNameColour } from "../sidebar-tag-colour";
+import { tagDotColour, tagNameColour, tagRank } from "../sidebar-tag-colour";
 import { ChatSessionStatus } from "./chat-session-status";
 
 /**
@@ -438,7 +438,10 @@ export function ChatTagHeader({
 	const NameTag = headingId ? "h3" : "span";
 	const styled = look !== undefined && managed && !unused;
 	const clear = styled && look.clear;
-	const nameColour = styled && look.colourful ? tagNameColour(id) : undefined;
+	// The colour is the tag's rank in the registry, not its id: eight tags, eight colours.
+	const rank = useSessionTagsStore((state) => tagRank(state.categories, id));
+	const nameColour =
+		styled && look.colourful && rank >= 0 ? tagNameColour(rank) : undefined;
 	const activity = live
 		? `${foldLabel}, ${t("ui.chat.tag_mode.live", { count: live.count })}`
 		: foldLabel;
@@ -566,7 +569,9 @@ export function ChatTagHeader({
 								data-chat-tag-glyph=""
 								className="-me-1 size-3 shrink-0"
 								style={
-									look?.colourful ? { color: tagDotColour(id) } : undefined
+									look?.colourful && rank >= 0
+										? { color: tagDotColour(rank) }
+										: undefined
 								}
 							/>
 						)}
