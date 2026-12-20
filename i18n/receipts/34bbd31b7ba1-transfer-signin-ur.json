@@ -1,0 +1,53 @@
+{
+	"schema": 1,
+	"audit_kind": "independent-translation-audit",
+	"auditor": "i18n-auditor",
+	"model": "openai/gpt-6.3-astra",
+	"session": "34bbd31b7ba1",
+	"instance": "34bbd31b7ba1-transfer-signin-ur",
+	"locale": "ur",
+	"namespace": "ui.teamBridge.vault",
+	"status": "passed",
+	"result": "clean",
+	"date": "2026-12-20",
+	"pr": "damianvtran/local-operator-ui#2610",
+	"head": "2d1508adb5c65d85960938793cad50fdf1ee4765",
+	"translator": {
+		"agent": "i18n-translator (lopdev), session 328076b2b45c",
+		"model": "anthropic/claude-opus-5-5",
+		"commit": "12c9f6772a0af4845c436b4181b785b1d2d3c529"
+	},
+	"independent": true,
+	"paths": {
+		"en": "src/i18n/catalogues/en/ui.teamBridge.vault.json",
+		"ur": "src/i18n/catalogues/ur/ui.teamBridge.vault.json",
+		"en_context": "src/i18n/catalogues/en/ui.teamBridge.vault.context.json"
+	},
+	"sha256": {
+		"en": "27864aab1ad6338ee06b1b2b9eb6bae6c1dcb539b99926fb8e04ea51bd93ba0f",
+		"ur": "34d2a91e9b56e1529d6b6aa92e684b82fb41919444537b340d7a85c65e2413b3",
+		"en_context": "88566f45cee45fcc2d11431da39ce944bba9bf71ddbad2992fbf76fad985a055"
+	},
+	"core_glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+	"core_style_guide_sha256": "c0eecf7f7b5e89956b7de9ab7a9eb647ff1a7ef701ccf2a7f0264d5eea15ca60",
+	"scope": "PR #2610: 7 ui.teamBridge.vault.transfer_signin.* keys (one-time Team sign-in)",
+	"audited_keys": [
+		"ui.teamBridge.vault.transfer_signin.label",
+		"ui.teamBridge.vault.transfer_signin.body",
+		"ui.teamBridge.vault.transfer_signin.sign_in",
+		"ui.teamBridge.vault.transfer_signin.signing_in",
+		"ui.teamBridge.vault.transfer_signin.finishing",
+		"ui.teamBridge.vault.transfer_signin.browser_step",
+		"ui.teamBridge.vault.transfer_signin.not_cleared"
+	],
+	"method": "Reviewed source, sidecar, glossary, style and Team Bridge usage. Verified only seven new messages, team vs. computer, normal browser sign-in and retry after successful sign-in, ICU parse/format, NFC and no bidi controls. Measured AppKit system-font advances (13px medium buttons, 14px body), not browser frames.",
+	"fit": {
+		"primary_text_px": {
+			"sign_in": 69.74,
+			"signing_in": 97.48,
+			"finishing": 86.68
+		},
+		"max_body_token_px": 41.06
+	},
+	"findings": []
+}
