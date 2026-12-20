@@ -175,6 +175,10 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
     // AVAudioEngine may call the tap before start() returns. Keep that prefix private until
     // startup succeeds and the matching subscriber is installed. Never publish provisional PCM.
     private var startupPCM: [Int16]?
+    // A visible, explicitly selected voice summon may open the local tap immediately.
+    // Until an authenticated enable for this exact generation, startupPCM is the only
+    // destination. No VAD, stream, turn, speaker inference, or calibration may read it.
+    private var preroll: VoiceCaptureID?
     private var nextStreamSubscriberId: UInt64 = 0
 
     // Bounded memory-only single-clip calibration sample state (`POST /voice/sample`).
@@ -299,12 +303,26 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
     ///   40 ms PCM chunks + 5 s `silenceGap` frames for `POST /voice/stream`) instead of emitting WAV utterances.
     ///   Defaults `false` so legacy per-utterance Stage A behavior is unchanged.
     /// Rejects cleanly with `409 calibration_in_progress` if a calibration sample capture is active.
-    public func enable(bindingId: String, streamMode: Bool = false) throws {
-        try enable(bindingId: bindingId, streamMode: streamMode, subscriber: nil)
+    public func prepareInput(for id: VoiceCaptureID) throws {
+        try enable(bindingId: id.bindingId, streamMode: false, subscriber: nil, capture: id, preparing: true)
     }
 
-    private func enable(bindingId: String, streamMode: Bool, subscriber: Subscriber?) throws {
-        try requireMicrophonePermission("Microphone permission is required before enabling continuous listening.")
+    public func discardPreparedInput(for id: VoiceCaptureID) {
+        disable(discardStream: true, failedGeneration: nil, onlyPreroll: id)
+    }
+
+    public func enable(bindingId: String, streamMode: Bool = false, capture: VoiceCaptureID? = nil) throws {
+        try enable(bindingId: bindingId, streamMode: streamMode, subscriber: nil, capture: capture)
+    }
+
+    private func enable(bindingId: String, streamMode: Bool, subscriber: Subscriber?,
+                        capture: VoiceCaptureID?, preparing: Bool = false) throws {
+        do {
+            try requireMicrophonePermission("Microphone permission is required before enabling continuous listening.")
+        } catch {
+            if let capture { discardPreparedInput(for: capture) }
+            throw error
+        }
 
         let startGen: UInt64
         lock.lock()
@@ -315,6 +333,25 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
                 code: "calibration_in_progress",
                 message: "Cannot enable continuous listening while a calibration sample capture is in progress."
             )
+        }
+        if preparing && (enabled || capture?.requestId == nil) {
+            lock.unlock()
+            throw ComputerAPIError(httpStatus: 409, code: "stale_binding", message: "Cannot replace an active microphone.")
+        }
+        if let id = preroll {
+            guard id == capture, bindingId == id.bindingId, let handle = engineHandle else {
+                lock.unlock()
+                throw ComputerAPIError(httpStatus: 409, code: "stale_binding", message: "Voice press no longer matches.")
+            }
+            let generation = engineGeneration
+            preroll = nil
+            activeStreamMode = streamMode
+            activeStreamSubscriber = subscriber
+            armInputWatchdogLocked()
+            lock.unlock()
+            observeInput(handle, generation: generation)
+            drainStartupPCM(generation: generation)
+            return
         }
         if enabled, engineHandle != nil {
             var wasInSpeech = false
@@ -356,6 +393,10 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         engineGeneration &+= 1
         startGen = engineGeneration
         startupPCM = []
+        // A tap may fire synchronously inside startAudioEngine. Arm the local
+        // meter now and never zero out the first callback when start returns.
+        preroll = preparing ? capture : nil
+        _latestInputRMS = 0.0
         lock.unlock()
 
         let handle: any VoiceAudioEngineHandle
@@ -368,6 +409,8 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
                 if engineGeneration == startGen {
                     engineGeneration &+= 1
                     startupPCM = nil
+                    preroll = nil
+                    _latestInputRMS = 0.0
                 }
             }
             throw error
@@ -399,12 +442,12 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         enabled = true
         activeStreamMode = streamMode
         activeBindingId = bindingId
-        _latestInputRMS = 0.0
         hasFallenBackFromVoiceProcessing = false
         loggedSignal = false
-        armInputWatchdogLocked()
+        if !preparing { armInputWatchdogLocked() }
         lock.unlock()
         previous?.finish()
+        if preparing { return }
         observeInput(handle, generation: startGen)
         drainStartupPCM(generation: startGen)
     }
@@ -430,7 +473,7 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
     /// Automatically enables continuous listening in stream-squelch mode (`streamMode = true` by default)
     /// and yields encoded `[1-byte type][4-byte uint32 BE len][payload]` frames from `ingestPCM`.
     /// Any prior subscriber is cleanly finished so at most one consumer streams at a time.
-    public func openVoiceStream(bindingId: String, streamMode: Bool = true) throws -> AsyncStream<Data> {
+    public func openVoiceStream(bindingId: String, streamMode: Bool = true, capture: VoiceCaptureID? = nil) throws -> AsyncStream<Data> {
         let (stream, continuation) = AsyncStream<Data>.makeStream(bufferingPolicy: .bufferingNewest(Self.streamBufferFrames))
         let id = lock.withLock {
             nextStreamSubscriberId &+= 1
@@ -443,7 +486,7 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
             }
         }
         do {
-            try enable(bindingId: bindingId, streamMode: streamMode, subscriber: (id, continuation))
+            try enable(bindingId: bindingId, streamMode: streamMode, subscriber: (id, continuation), capture: capture)
         } catch {
             continuation.finish()
             throw error
@@ -474,6 +517,10 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         var startGen: UInt64 = 0
 
         lock.lock()
+        guard preroll == nil else {
+            lock.unlock()
+            throw ComputerAPIError(httpStatus: 409, code: "stale_binding", message: "Listening is starting.")
+        }
         // Replace any stale sample capture so a crashed renderer can never wedge the mic.
         activeSampleWatchdog?.handle.cancel()
         activeSampleWatchdog = nil
@@ -689,9 +736,13 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         lock.withLock { !enabled && engineGeneration == generation }
     }
 
-    private func disable(discardStream: Bool, failedGeneration: UInt64?) {
+    private func disable(discardStream: Bool, failedGeneration: UInt64?, onlyPreroll: VoiceCaptureID? = nil) {
         var flushedFrames: [Data] = []
         lock.lock()
+        if let onlyPreroll, preroll != onlyPreroll {
+            lock.unlock()
+            return
+        }
         if let failedGeneration, engineGeneration != failedGeneration || !enabled || activeSample != nil {
             lock.unlock()
             return
@@ -700,6 +751,7 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         let reportFailure = inputFailure
         engineGeneration &+= 1
         let stoppedGeneration = engineGeneration
+        preroll = nil
         startupPCM = nil
         let handle = engineHandle
         engineHandle = nil
@@ -853,6 +905,7 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
             // Use the stream's existing FIFO budget even if a backend stalls in start().
             let capacity = Self.streamBufferFrames * streamVadEngine.config.streamChunkSamples
             startupPCM?.append(contentsOf: buffer.prefix(max(0, capacity - count)))
+            if preroll != nil { _latestInputRMS = bufferRMS }
             lock.unlock()
             return
         }

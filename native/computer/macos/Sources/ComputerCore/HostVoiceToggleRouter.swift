@@ -11,12 +11,10 @@ import Foundation
 /// must claim through `/direct/ack` before it starts anything.
 ///
 /// The claim is what makes "never start an unintended mode" enforceable. A request main has not
-/// claimed within `claimTimeoutMs` is dead: a late claim is refused and main starts
-/// nothing, so the microphone cannot come on seconds after the user saw it stay off. The companion
-/// is the single arbiter because both the press and the claim pass through this lock.
-///
-/// It deliberately does not fall back to local capture on timeout: with Voice Lock on, local
-/// capture is a different mode from the one the user asked for.
+/// claimed within `claimTimeoutMs` is dead: a late claim is refused. A visible Pill can
+/// meter a bounded, memory-only prefix while waiting, but the claim and host enable
+/// are required before either VAD sees it. Expiry drops it, never silently downgrades
+/// Voice Lock to a local utterance. Both the press and claim pass through this lock.
 public final class HostVoiceToggleRouter: @unchecked Sendable {
     /// How long main has to claim a request. Its long-poll wakes in under 25 ms, so two seconds
     /// only ever elapses when main is gone or wedged.
@@ -29,6 +27,7 @@ public final class HostVoiceToggleRouter: @unchecked Sendable {
     private struct Pending {
         let id: VoiceCaptureID
         let createdAtMs: Double
+        let stageAResume: Bool
         var claimed = false
     }
 
@@ -49,6 +48,13 @@ public final class HostVoiceToggleRouter: @unchecked Sendable {
     }
 
     public var isHostRouted: Bool { lock.withLock { hostRouted == true } }
+    public var hasHostDeclaration: Bool { lock.withLock { hostRouted != nil } }
+
+    /// Pin the route at the press, not at a later poll. This is a hint to recheck
+    /// support, never authority to downgrade a failed Voice Lock probe.
+    public func requestReason(for id: VoiceCaptureID) -> String? {
+        lock.withLock { pending?.id == id && pending?.stageAResume == true ? "stage_a_resume" : nil }
+    }
 
     public func setHostRouting(_ declared: Bool?) {
         guard let declared else { return }
@@ -65,7 +71,7 @@ public final class HostVoiceToggleRouter: @unchecked Sendable {
             // of a standalone unmute that could arrive after the HUD has been dismissed.
             guard hostRouted == true || (resuming && hostRouted != nil) else { return .local }
             let id = VoiceCaptureID(bindingId: bindingId, requestId: UUID().uuidString.lowercased(), generation: UUID().uuidString.lowercased())
-            pending = Pending(id: id, createdAtMs: nowMs)
+            pending = Pending(id: id, createdAtMs: nowMs, stageAResume: hostRouted == false)
             return .requested(id)
         }
     }
@@ -77,9 +83,13 @@ public final class HostVoiceToggleRouter: @unchecked Sendable {
             // Darwin libuv hrtime and MONOTONIC_RAW both use mach_continuous_time. A host
             // command issued before this press must not adopt it via a delayed snapshot.
             let generation = String(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW))
-            try enable()
-            if hostRouted != nil {
-                active = VoiceCaptureID(bindingId: bindingId, requestId: nil, generation: generation)
+            let id = hostRouted == nil ? nil : VoiceCaptureID(bindingId: bindingId, requestId: nil, generation: generation)
+            do {
+                try enable()
+                active = id
+            } catch {
+                ended = id
+                throw error
             }
         }
     }
@@ -89,6 +99,15 @@ public final class HostVoiceToggleRouter: @unchecked Sendable {
         lock.withLock {
             guard let id = active ?? ended, id.requestId == nil, id.standalone == nil else { return nil }
             return id
+        }
+    }
+
+    /// Local-only preroll is revocable under the same lock as a claimed enable.
+    /// No host access, stream subscription or VAD is allowed here.
+    public func prepare(_ capture: VoiceCaptureID, input: () throws -> Void) rethrows {
+        try lock.withLock {
+            guard pending?.id == capture else { return }
+            try input()
         }
     }
 
@@ -168,11 +187,14 @@ public final class HostVoiceToggleRouter: @unchecked Sendable {
 
     /// The native input ended before the host could send its terminal cue. Keep only
     /// teardown ownership, not permission for a delayed mode change to restart capture.
-    public func retireFailedInput(bindingId: String) {
+    @discardableResult
+    public func retireFailedInput(bindingId: String) -> VoiceCaptureID? {
         lock.withLock {
-            guard active?.bindingId == bindingId else { return }
-            ended = active
+            guard let id = active ?? pending?.id ?? ended, id.bindingId == bindingId else { return nil }
+            ended = id
+            pending = nil
             active = nil
+            return id
         }
     }
 

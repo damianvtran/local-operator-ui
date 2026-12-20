@@ -776,6 +776,25 @@ public final class AgentCursorOverlay: @unchecked Sendable {
         return present(mode: params.mode, cgPoint: resolvedPoint, label: params.label, ttlMs: ttlMs)
     }
 
+    /// A launch is in progress, not a click or evidence of a destination. Begin
+    /// beside the Computer HUD (not on the user's mouse or an unverified app).
+    /// A verified receipt supersedes this generation; a failure removes only it.
+    @MainActor
+    func showActivationIntent(lease: LeaseInfo, manager: LeaseManager, origin: CGPoint,
+                              label: String) -> (@Sendable () -> Void)? {
+        guard lease.mode == .input, lease.cursorScope == .desktop, !Task.isCancelled else { return nil }
+        var started: UInt64?
+        LeaseBoundCursorEmitter.emitIfLeaseValid(leaseManager: manager, lease: lease) { valid in
+            _ = publish(mode: .pointer, cgPoint: origin, label: label, ttlMs: Self.defaultTTLMs,
+                        leaseGuard: valid, onPublished: { started = $0 })
+        }
+        guard let generation = started else { return nil }
+        return { [weak self] in
+            guard let self, let hidden = self.stateGate.expireIfCurrentGeneration(generation), !self.isHeadless else { return }
+            self.onMain(generation: hidden) { $0.hidePanelImmediatelyOnMain() }
+        }
+    }
+
     /// A resolved action on the main actor must get its first frame before a short
     /// lease can finish. Only explicit desktop tasks may show a status chip.
     func showAction(
@@ -869,7 +888,8 @@ public final class AgentCursorOverlay: @unchecked Sendable {
     private func publish(
         mode: CursorMode, cgPoint: CGPoint?, label: String?, ttlMs: Int,
         leaseGuard: (@Sendable () -> Bool)? = nil, onlyIfVisible: Bool = false, unanchored: Bool = false,
-        expectedGeneration: UInt64? = nil, purpose: Purpose = .explicit, mount: CursorMount? = .desktop
+        expectedGeneration: UInt64? = nil, purpose: Purpose = .explicit, mount: CursorMount? = .desktop,
+        onPublished: ((UInt64) -> Void)? = nil
     ) -> StateSnapshot {
         let effectiveLeaseGuard: (@Sendable () -> Bool)? = mode == .hidden ? nil : leaseGuard
         guard let transition = stateGate.beginPresentation(
@@ -878,6 +898,7 @@ public final class AgentCursorOverlay: @unchecked Sendable {
             expectedGeneration: expectedGeneration, suppress: mount == nil, leaseCheck: effectiveLeaseGuard
         ) else { return snapshot }
         let expectedGen = transition.generation
+        onPublished?(expectedGen)
         guard let mount else {
             // A missing app anchor supersedes an earlier receipt but must
             // never create a desktop status chip (including in headless state).

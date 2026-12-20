@@ -67,6 +67,7 @@ public final class PillWindowController {
     public static let topMargin: CGFloat = 8
 
     public var onSubmit: ((String) -> Void)?
+    public var onDraftEdited: (() -> Void)?
     public var onToggleMic: (() -> Void)?
     public var onStop: (() -> Void)?
     public var onEscape: (() -> Void)?
@@ -134,6 +135,14 @@ public final class PillWindowController {
     /// with ZERO windows created and ZERO focus changes.
     public func show(source: InvocationSource, focusField: Bool) {
         setPresentationMode(.full, source: source, focusField: focusField)
+    }
+
+    /// A resumed voice shortcut must still own Escape. Ordering a passive voice
+    /// update front isn't enough: this is an explicit user summon, not a cue.
+    func presentFromShortcut(typing: Bool) -> Bool {
+        setPresentationMode(.full, source: .directUI, focusField: true)
+        if !typing { resignEmptyInputFocusForVoice() }
+        return isVisible
     }
 
     public func setLevelProvider(_ provider: (() -> Float)?) {
@@ -311,6 +320,7 @@ public final class PillWindowController {
         row.autoresizingMask = [.width, .height]
         row.waveformView.levelProvider = levelProvider
         row.onSubmit = { [weak self] text in self?.onSubmit?(text) }
+        row.onDraftEdited = { [weak self] in self?.onDraftEdited?() }
         row.onToggleMic = { [weak self] in self?.onToggleMic?() }
         row.onStop = { [weak self] in self?.onStop?() }
         row.onEscape = { [weak self] in self?.onEscape?() }

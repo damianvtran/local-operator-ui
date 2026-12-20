@@ -2898,7 +2898,7 @@ struct ComputerCoreTests {
         switch phase {
         case "passive":
             _ = try await app.handleHUDHide(context: context, params: HUDHideParams(bindingId: binding))
-        case "working": pill.onStop?()
+        case "working": pill.onEscape?()
         case "speaking": pill.onDismissFromCompact?()
         default: pill.onEscape?()
         }
@@ -2925,7 +2925,50 @@ struct ComputerCoreTests {
         #expect(idle.latestSeq == polled.latestSeq, "An idle summon must not send an interrupt")
     }
 
-    @Test("Stage B D1: a Pill mic press goes to Electron main only while main declares host voice routing, and an unclaimed press never starts anything")
+    @Test("Square Stop preserves editable pending/unsent drafts, cancels only the old turn, and never hides",
+          arguments: ["pending", "working", "speaking"])
+    @MainActor
+    func squareStopKeepsDraft(phase: String) async throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let app = CompanionAppDelegate(options: CompanionLaunchOptions(disableHotkey: true, isHeadless: true))
+        let context = AuthenticatedRequestContext(requestId: "synthetic", invocationSource: .directUI,
+            sessionId: "fixture", turnId: nil, workerId: nil, leaseId: nil, hasValidControlKey: true)
+        let pill = app.prepareDirectSummon()
+        pill.prewarmOffscreen()
+        let field = try #require(pill.inputField)
+        let row = try #require(field.superview as? PillRowView)
+        pill.onSubmit?("pending draft")
+        let events = try await app.handleDirectEvents(context: context, params: DirectEventsParams())
+        let first = try #require(events.events.first)
+        let binding = try #require(first.bindingId)
+        let request = try #require(first.requestId)
+        if phase != "pending" {
+            _ = try await app.handleDirectAck(context: context, params: DirectAckParams(requestId: request, accepted: true))
+            field.stringValue = "unsent edit"
+        }
+        if phase == "speaking" {
+            _ = try await app.handleHUDDisplay(context: context, params: HUDDisplayParams(bindingId: binding,
+                messageId: "synthetic", requestId: request, text: "synthetic response", speaking: true))
+        }
+        // Drive the production row -> window -> delegate binding, not an isolated button spy.
+        row.onStop?()
+        _ = try await app.handleDirectAck(context: context, params: DirectAckParams(requestId: request, accepted: true))
+        #expect(field.stringValue == (phase == "pending" ? "pending draft" : "unsent edit"))
+        #expect(field.isEditable && field.isEnabled && row.stopButton.isHidden)
+        let after = try await app.handleDirectEvents(context: context, params: DirectEventsParams(afterSeq: events.latestSeq))
+        #expect(after.events.count == 1)
+        let stop = try #require(after.events.first)
+        #expect(stop.kind == .directCancel && stop.reason == "stop_button" && stop.bindingId == binding)
+        #expect(stop.requestId == request)
+        // No onscreen panel in this fixture. Verify logical visibility: the very
+        // next shortcut must *dismiss* (and clear), not open a new HUD.
+        app.toggleOrSummonPillFromHotkey { _, _ in Issue.record("Stop hid the HUD"); return false }
+        #expect(field.stringValue.isEmpty)
+        let idle = try await app.handleDirectEvents(context: context, params: DirectEventsParams())
+        #expect(idle.latestSeq == after.latestSeq)
+    }
+
+    @Test("Stage B D1: a Pill mic press goes to Electron main only while main declares host voice routing, and an unclaimed press never starts a stream")
     func stageBHostVoiceToggleRouting() throws {
         // --- Live unavailable (Voice Lock off, older daemon, dark hub): today's path, every time.
         let router = HostVoiceToggleRouter()

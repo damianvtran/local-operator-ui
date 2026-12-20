@@ -336,6 +336,7 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
     public override var isFlipped: Bool { true }
 
     public var onSubmit: ((String) -> Void)?
+    public var onDraftEdited: (() -> Void)?
     public var onToggleMic: (() -> Void)?
     public var onStop: (() -> Void)?
     public var onEscape: (() -> Void)?
@@ -852,6 +853,8 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
     }
 
     public func controlTextDidChange(_ obj: Notification) {
+        // Focus alone is not a mode selection: the shortcut focuses an empty field.
+        onDraftEdited?()
         applyState()
     }
 

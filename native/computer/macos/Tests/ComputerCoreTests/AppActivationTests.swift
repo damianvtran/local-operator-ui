@@ -95,6 +95,65 @@ struct AppActivationTests {
         }
     }
 
+    @Test("Launch rechecks both the foreground process and secure input immediately before dispatch")
+    func renewedForegroundPolicy() throws {
+        typealias Source = AccessibilityEngine.Activation.Foreground
+        let from = Source(pid: 11, bundleId: "com.example.Editor")
+        let action = AccessibilityEngine.Activation(target: target, policy: PolicyEngine(), checkLease: {})
+        func authorize(_ source: Source, _ current: Source?, title: String? = nil,
+                       secure: Bool = false, focused: Bool = false) throws {
+            try action.authorizeDispatch(from: source, current: current, sourceTitle: title,
+                                         targetTitle: nil, focusedSecure: focused, secureInput: secure)
+        }
+        try authorize(from, from)
+        let protected = Source(pid: 12, bundleId: ComputerProtocol.bundleID)
+        #expect(throws: ComputerAPIError.self) { try authorize(from, nil) }
+        #expect(throws: ComputerAPIError.self) { try authorize(from, Source(pid: 13, bundleId: from.bundleId)) }
+        #expect(throws: ComputerAPIError.self) { try authorize(from, protected) }
+        #expect(throws: ComputerAPIError.self) { try authorize(protected, protected) }
+        #expect(throws: ComputerAPIError.self) { try authorize(from, from, title: "Enter your password") }
+        #expect(throws: ComputerAPIError.self) { try authorize(from, from, secure: true) }
+        #expect(throws: ComputerAPIError.self) { try authorize(from, from, focused: true) }
+    }
+
+    @Test("Only desktop input leases may show an immediate pointer; failed and interrupted intents yield")
+    @MainActor
+    func desktopActivationIntent() throws {
+        let overlay = AgentCursorOverlay(isHeadless: true)
+        let manager = LeaseManager()
+        manager.setRevocationHandler { _, _ in overlay.hideImmediately() }
+        let origin = CGPoint(x: 940, y: 64)
+        func start(_ mode: LeaseMode, _ scope: CursorScope) throws -> LeaseInfo {
+            try manager.acquire(sessionId: "fixture", turnId: nil, workerId: nil, mode: mode,
+                target: mode == .background ? Target(appId: target.appId, windowId: "41") : target,
+                ttlSeconds: nil, cursorScope: scope, backgroundPID: mode == .background ? 42 : nil)
+        }
+        func show(_ lease: LeaseInfo) -> (@Sendable () -> Void)? {
+            overlay.showActivationIntent(lease: lease, manager: manager, origin: origin, label: "Open spreadsheet")
+        }
+        for (mode, scope) in [(LeaseMode.input, CursorScope.app), (.background, .desktop), (.stream, .desktop)] {
+            let lease = try start(mode, scope)
+            #expect(show(lease) == nil && !overlay.snapshot.visible)
+            _ = manager.interruptByUser(reason: "yield")
+        }
+        let lease = try start(.input, .desktop)
+        let failed = try #require(show(lease))
+        #expect(overlay.snapshot.mode == .pointer && overlay.snapshot.cgPoint == origin)
+        #expect(overlay.snapshot.visible && overlay.snapshot.label == "Open spreadsheet")
+        failed()
+        #expect(!overlay.snapshot.visible)
+        let finished = try #require(show(lease))
+        let window = CursorWindow(pid: 17, id: "41", bounds: CGRect(x: 30, y: 50, width: 600, height: 400))
+        let anchor = try #require(CursorAnchor.resolve(pid: 17, frontmostPID: 17, windowID: nil,
+            windowBounds: nil, point: nil, windows: [window], onDisplay: { _ in true }))
+        overlay.showAction(mode: .hover, at: anchor.point, label: "Open spreadsheet", scope: .desktop,
+                           target: target, anchor: anchor)
+        finished()
+        #expect(overlay.snapshot.mode == .hover && overlay.snapshot.cgPoint == anchor.point)
+        _ = manager.interruptByUser(reason: "yield")
+        #expect(!overlay.snapshot.visible && show(lease) == nil)
+    }
+
     @Test("Launch and pinned focus return only the foreground owner; other instances and wrong pins fail")
     func targetedReceipts() throws {
         let window = WindowInfo(windowId: "41", title: "", bounds: Rect(x: 0, y: 0, width: 640, height: 480),

@@ -42,6 +42,8 @@ public final class VoiceCaptureManager: @unchecked Sendable {
         )
     }
 
+    init(coordinator: VoiceCaptureCoordinator) { self.coordinator = coordinator }
+
     deinit {
         disable()
     }
@@ -102,9 +104,12 @@ public final class VoiceCaptureManager: @unchecked Sendable {
     /// Enables continuous listening for the given `bindingId`.
     /// Requires prior Microphone permission grant and rejects cleanly with
     /// `409 calibration_in_progress` if a calibration sample capture is active.
-    public func enable(bindingId: String, streamMode: Bool = false) throws {
-        try coordinator.enable(bindingId: bindingId, streamMode: streamMode)
+    public func enable(bindingId: String, streamMode: Bool = false, capture: VoiceCaptureID? = nil) throws {
+        try coordinator.enable(bindingId: bindingId, streamMode: streamMode, capture: capture)
     }
+
+    func prepareInput(for id: VoiceCaptureID) throws { try coordinator.prepareInput(for: id) }
+    func discardPreparedInput(for id: VoiceCaptureID) { coordinator.discardPreparedInput(for: id) }
 
     /// Applies the hub's verified speech state in stream mode (speech state plus barge-in); see
     /// `VoiceCaptureCoordinator.applyVerifiedSpeech`.
@@ -114,8 +119,8 @@ public final class VoiceCaptureManager: @unchecked Sendable {
     }
 
     /// Opens the Stage B chunked binary loopback stream (`POST /voice/stream`) for `bindingId`.
-    public func openVoiceStream(bindingId: String, streamMode: Bool = true) throws -> AsyncStream<Data> {
-        try coordinator.openVoiceStream(bindingId: bindingId, streamMode: streamMode)
+    public func openVoiceStream(bindingId: String, streamMode: Bool = true, capture: VoiceCaptureID? = nil) throws -> AsyncStream<Data> {
+        try coordinator.openVoiceStream(bindingId: bindingId, streamMode: streamMode, capture: capture)
     }
 
     /// Starts a bounded, memory-only 16 kHz mono PCM16 calibration capture (`POST /voice/sample`).

@@ -1,4 +1,6 @@
+import AppKit
 import ComputerCore
+@testable import LocalOperatorComputer
 import CoreGraphics
 import Foundation
 import Testing
@@ -124,6 +126,188 @@ struct PillWaveformAndLifecycleTests {
     }
 
     // MARK: - 3. VoiceCaptureCoordinator RMS Metering & VoiceProcessingIO Silent-Stream Fallback
+
+    @Test("A private prefix reaches only the exact admitted generation; rejection, revoke and late taps discard")
+    func gatedPreroll() async throws {
+        let pcm = (0..<1280).map { Int16(sin(2 * .pi * 440 * Double($0) / 16_000) * 8_000) }
+        let backend = TestVoiceFallbackBackend(supportsFallback: true)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: TestVoiceClock())
+        let published = TestAtomicCounter()
+        coordinator.setCallbacks(onSpeechStateChanged: { _ in published.increment() }, onBargeIn: { published.increment() },
+            onUtterance: { _ in published.increment() }, onPCMChunk: { _, _ in published.increment() })
+        let old = VoiceCaptureID(bindingId: "pill", requestId: "old", generation: "a")
+        let fresh = VoiceCaptureID(bindingId: "pill", requestId: "new", generation: "b")
+        try coordinator.prepareInput(for: old)
+        let retired = try #require(backend.handles.first)
+        backend.pushPCM(pcm)
+        #expect(coordinator.latestInputRMS > 0 && published.value == 0)
+        #expect(throws: ComputerAPIError.self) { try coordinator.enable(bindingId: "pill") }
+        #expect(throws: ComputerAPIError.self) { _ = try coordinator.openVoiceStream(bindingId: "pill", capture: fresh) }
+        #expect(throws: ComputerAPIError.self) { _ = try coordinator.startSampleCapture() }
+        #expect(published.value == 0)
+        coordinator.discardPreparedInput(for: old)
+        #expect(retired.stopped && !coordinator.listeningRequested)
+        try coordinator.prepareInput(for: fresh)
+        coordinator.discardPreparedInput(for: old)
+        pcm.withUnsafeBufferPointer { retired.onPCM($0) }
+        #expect(coordinator.latestInputRMS == 0)
+        backend.pushPCM(pcm)
+        #expect(published.value == 0)
+        let stream = try coordinator.openVoiceStream(bindingId: "pill", capture: fresh)
+        coordinator.discardPreparedInput(for: fresh)
+        #expect(coordinator.isStreamMode && backend.handles.count == 2)
+        coordinator.disable()
+        var frames: [Data] = []
+        for await frame in stream { frames.append(frame) }
+        #expect(frames == [VoiceStreamWireCodec.encodePCMChunk(sampleOffset: 0, pcm16: Array(pcm.prefix(640))),
+                           VoiceStreamWireCodec.encodePCMChunk(sampleOffset: 640, pcm16: Array(pcm.suffix(640)))])
+        try coordinator.prepareInput(for: old)
+        backend.pushPCM(pcm)
+        backend.permission = .denied
+        #expect(throws: ComputerAPIError.self) { try coordinator.enable(bindingId: "pill", capture: old) }
+        #expect(!coordinator.listeningRequested && coordinator.latestInputRMS == 0)
+    }
+
+    @Test("A claimed Stage A resume adopts the local prefix exactly once and only on its scoped enable")
+    func stageAClaimedPreroll() throws {
+        let backend = TestVoiceFallbackBackend(supportsFallback: false)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: TestVoiceClock())
+        defer { coordinator.disable(discardStream: true) }
+        let router = HostVoiceToggleRouter()
+        router.setHostRouting(false)
+        guard case let .requested(id) = router.beginEnable(bindingId: "pill", resuming: true) else {
+            Issue.record("A Stage A resumption must not bypass the host claim")
+            return
+        }
+        let onsets = TestAtomicCounter()
+        coordinator.setCallbacks(onSpeechStateChanged: { _ in }, onSpeechOnset: { _, _ in onsets.increment() },
+                                 onBargeIn: {}, onUtterance: { _ in })
+        try router.prepare(id) { try coordinator.prepareInput(for: id) }
+        backend.pushPCM((0..<6400).map { Int16(sin(2 * .pi * 220 * Double($0) / 16_000) * 8_000) })
+        func enable() throws {
+            try router.start(bindingId: "pill", capture: id) {
+                try coordinator.enable(bindingId: "pill", streamMode: false, capture: id)
+            }
+        }
+        #expect(throws: ComputerAPIError.self) { try enable() }
+        let ack = DirectAckParams(requestId: try #require(id.requestId), accepted: true, voiceCapture: id)
+        #expect(router.acknowledge(ack).voiceClaim == id)
+        #expect(onsets.value == 0)
+        try enable()
+        try enable()
+        #expect(onsets.value == 1 && backend.handles.count == 1 && !coordinator.isStreamMode)
+        #expect(router.abandonPending() == id)
+        #expect(throws: ComputerAPIError.self) { try enable() }
+    }
+
+    @Test("The shortcut restores only chosen voice, after presentation and before a remote claim")
+    @MainActor
+    func hotkeyVoiceLifecycle() async throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let pcm = Array(repeating: Int16(3210), count: 640)
+        let backend = TestVoiceFallbackBackend(supportsFallback: false, startupPCM: pcm)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: TestVoiceClock())
+        let app = CompanionAppDelegate(options: CompanionLaunchOptions(disableHotkey: true, isHeadless: true),
+                                       voiceManager: VoiceCaptureManager(coordinator: coordinator))
+        let context = AuthenticatedRequestContext(requestId: "sim", invocationSource: .directUI,
+            sessionId: "fixture", turnId: nil, workerId: nil, leaseId: nil, hasValidControlKey: true)
+        let poll = DirectEventsParams(hostVoiceRouting: false)
+        _ = try await app.handleDirectEvents(context: context, params: poll)
+        var cached: PillWindowController?
+        func summon(typing: Bool) {
+            app.toggleOrSummonPillFromHotkey { pill, focus in
+                #expect(focus == typing && !coordinator.listeningRequested)
+                if cached == nil { pill.prewarmOffscreen() }
+                cached = pill
+                return true // Offscreen presenter + purely synthetic audio backend.
+            }
+        }
+        summon(typing: true)
+        let pill = try #require(cached)
+        let row = try #require(pill.inputField?.superview as? PillRowView)
+        #expect(backend.handles.isEmpty)
+        row.onToggleMic?()
+        #expect(coordinator.isListening && row.showsWaveform)
+        row.onEscape?()
+        #expect(!coordinator.listeningRequested && backend.handles.last?.stopped == true)
+        app.toggleOrSummonPillFromHotkey { _, _ in false }
+        #expect(backend.handles.count == 1)
+        backend.permission = .notDetermined
+        summon(typing: true)
+        #expect(backend.handles.count == 1)
+        row.onEscape?()
+        backend.permission = .granted
+        var times: [Double] = []
+        for _ in 0..<15 {
+            let start = ProcessInfo.processInfo.systemUptime
+            summon(typing: false)
+            let rms = coordinator.latestInputRMS
+            times.append((ProcessInfo.processInfo.systemUptime - start) * 1000)
+            #expect(rms > 0 && row.showsWaveform)
+            app.toggleOrSummonPillFromHotkey { _, _ in Issue.record("Shortcut did not dismiss"); return false }
+            #expect(!coordinator.listeningRequested && backend.handles.last?.stopped == true)
+        }
+        times.sort()
+        print("Offscreen hotkey to synthetic startup PCM (ms) n=\(times.count) median=\(times[times.count / 2]) max=\(times.last!)")
+        let prior = try await app.handleDirectEvents(context: context, params: poll)
+        let toggles = prior.events.filter { $0.kind == .voiceToggle }
+        #expect(toggles.count == times.count && toggles.allSatisfy { $0.reason == "stage_a_resume" })
+        #expect(!prior.events.contains { $0.kind == .voiceUtterance || $0.audioB64 != nil })
+        let last = try #require(toggles.last?.voiceCapture)
+        let stale = try await app.handleDirectAck(context: context, params: DirectAckParams(
+            requestId: try #require(last.requestId), accepted: true, voiceCapture: last))
+        #expect(stale.voiceClaim == nil)
+        summon(typing: false)
+        row.onToggleMic?()
+        row.onEscape?()
+        summon(typing: true)
+        #expect(!coordinator.listeningRequested)
+        row.onToggleMic?()
+        row.onToggleMic?()
+        row.onToggleMic?()
+        let warm = try await app.handleDirectEvents(context: context, params: poll)
+        let event = try #require(warm.events.last)
+        #expect(event.kind == .voiceToggle && event.reason == "stage_a_resume" && coordinator.isListening)
+        _ = try await app.handleDirectAck(context: context, params: DirectAckParams(
+            requestId: try #require(event.requestId), accepted: false, voiceCapture: event.voiceCapture))
+        #expect(!coordinator.listeningRequested && !row.showsWaveform)
+        row.onToggleMic?()
+        row.inputField.stringValue = "typing"
+        row.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+        #expect(!coordinator.listeningRequested)
+        row.onEscape?()
+        summon(typing: true)
+        #expect(!coordinator.listeningRequested)
+        row.onEscape?()
+    }
+
+    @Test("Stage A sends a scoped failure after retiring a silent input, without a stream marker")
+    @MainActor
+    func stageAInputFailureEvent() async throws {
+        let clock = TestVoiceClock()
+        let backend = TestVoiceFallbackBackend(supportsFallback: true)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: clock)
+        let app = CompanionAppDelegate(options: CompanionLaunchOptions(disableHotkey: true, isHeadless: true),
+                                       voiceManager: VoiceCaptureManager(coordinator: coordinator))
+        let context = AuthenticatedRequestContext(requestId: "sim", invocationSource: .directUI,
+            sessionId: "fixture", turnId: nil, workerId: nil, leaseId: nil, hasValidControlKey: true)
+        _ = try await app.handleDirectEvents(context: context, params: DirectEventsParams(hostVoiceRouting: false))
+        let pill = app.prepareDirectSummon()
+        pill.onToggleMic?()
+        let before = try await app.handleDirectEvents(context: context, params: DirectEventsParams())
+        let id = try #require(before.localVoiceCapture)
+        for _ in 0..<2 { clock.advance(byMs: Int64(VoiceCaptureCoordinator.voiceProcessingSilenceFallbackMs)) }
+        let after = try await app.handleDirectEvents(context: context, params: DirectEventsParams(
+            afterSeq: before.latestSeq, waitMs: Int(HostVoiceToggleRouter.claimTimeoutMs)))
+        // Only the non-waiting /direct/events snapshot used by host teardown
+        // carries localVoiceCapture; the event long-poll carries its own scope.
+        let snapshot = try await app.handleDirectEvents(context: context, params: DirectEventsParams())
+        #expect(!coordinator.listeningRequested && snapshot.localVoiceCapture == id)
+        let event = try #require(after.events.first)
+        #expect(event.kind == .voiceMute && event.reason == "input_failed" && event.voiceCapture == id)
+        #expect(event.bindingId == id.bindingId && event.audioB64 == nil)
+        pill.onEscape?()
+    }
 
     @Test("A short command beginning inside engine.start reaches the stream; a retired tap cannot feed a new press")
     func speechAtStreamStartup() async throws {
@@ -636,7 +820,8 @@ private final class TestVoiceFallbackBackend: VoiceCaptureBackend, @unchecked Se
         lock.withLock { _flags }
     }
 
-    func microphonePermissionState() -> PermissionState { .granted }
+    var permission: PermissionState = .granted
+    func microphonePermissionState() -> PermissionState { permission }
 
     func startAudioEngine(onPCM: @escaping @Sendable (UnsafeBufferPointer<Int16>) -> Void) throws -> any VoiceAudioEngineHandle {
         try startAudioEngine(voiceProcessing: true, onPCM: onPCM)

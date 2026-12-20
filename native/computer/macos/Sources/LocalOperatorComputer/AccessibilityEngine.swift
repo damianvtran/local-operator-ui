@@ -455,6 +455,30 @@ public final class AccessibilityEngine: @unchecked Sendable {
             try checkLease()
         }
 
+        struct Foreground: Equatable, Sendable {
+            let pid: pid_t
+            let bundleId: String
+
+            static var current: Self? {
+                guard let app = NSWorkspace.shared.frontmostApplication, !app.isTerminated,
+                      app.processIdentifier > 0, let id = app.bundleIdentifier, !id.isEmpty else { return nil }
+                return Self(pid: app.processIdentifier, bundleId: id)
+            }
+        }
+
+        /// Resolving an installation or hopping to AppKit may outlive the foreground
+        /// we examined. Never activate over a different process, even a sibling with
+        /// the same bundle ID. Check the source surface as well as the destination.
+        func authorizeDispatch(from source: Foreground, current: Foreground?, sourceTitle: String?,
+                               targetTitle: String?, focusedSecure: Bool, secureInput: Bool) throws {
+            guard current == source else { throw Self.stale }
+            if case let .deny(code, message) = policy.evaluateInput(
+                bundleId: source.bundleId, windowTitle: sourceTitle,
+                isSecureInputEnabled: secureInput, isFocusedFieldSecure: focusedSecure
+            ) { throw ComputerAPIError(httpStatus: 403, code: code, message: message) }
+            try authorize(title: targetTitle, secureInput: secureInput)
+        }
+
         static var stale: ComputerAPIError {
             ComputerAPIError(httpStatus: 409, code: "stale_observation",
                              message: "Could not verify the requested foreground application or window.")
@@ -496,23 +520,40 @@ public final class AccessibilityEngine: @unchecked Sendable {
         }
     }
 
+    private func authorizeActivation(_ activation: Activation, from source: Activation.Foreground,
+                                     title: String?, focusedSecure: Bool) throws {
+        // WindowServer metadata must belong to this PID, not another instance.
+        let sourceTitle = findWindowMetadata(pid: source.pid, windowId: nil)?.title
+        try activation.authorizeDispatch(from: source, current: .current, sourceTitle: sourceTitle,
+                                         targetTitle: title, focusedSecure: focusedSecure,
+                                         secureInput: IsSecureEventInputEnabled())
+    }
+
     public func focusApp(
         target: Target, scope: CursorScope = .app,
+        onStarting: @Sendable () async -> (@Sendable () -> Void)? = { nil },
         checkLease: @escaping @Sendable () throws -> Void = {},
         onActivated: @Sendable (CursorAnchor?) async -> Void = { _ in }
     ) async throws -> AppsResult {
         let activation = Activation(target: target, policy: policy, checkLease: checkLease)
         try activation.authorize()
+        guard let source = Activation.Foreground.current else { throw Activation.stale }
         let app = try resolveRunningApp(target: target)
         let pid = app.processIdentifier
         let title = findWindowMetadata(target: target)?.title
+        try authorizeActivation(activation, from: source, title: title, focusedSecure: false)
+        let finishIntent = scope == .desktop ? await onStarting() : nil
+        defer { finishIntent?() }
+        // Keep AX messaging off the main thread. Recheck owner, title, Secure Input
+        // and the input lease on main after the final potentially slow AX read.
+        let secureField = isFocusedElementSecureField()
         let activated = try await MainActor.run {
             try activation.verify(app)
+            try authorizeActivation(activation, from: source, title: title, focusedSecure: secureField)
             if app.isHidden {
-                try activation.authorize(title: title)
                 app.unhide()
+                try activation.authorize(title: title)
             }
-            try activation.authorize(title: title)
             return app.activate(options: [.activateAllWindows])
         }
 
@@ -533,12 +574,16 @@ public final class AccessibilityEngine: @unchecked Sendable {
 
     public func launchApp(
         target: Target, scope: CursorScope = .app,
+        onStarting: @Sendable () async -> (@Sendable () -> Void)? = { nil },
         checkLease: @escaping @Sendable () throws -> Void = {},
         onActivated: @Sendable (CursorAnchor?) async -> Void = { _ in }
     ) async throws -> AppsResult {
         let activation = Activation(target: target, policy: policy, checkLease: checkLease)
         try activation.authorize()
-        guard target.windowId == nil else { throw Activation.stale }
+        guard target.windowId == nil, let source = Activation.Foreground.current else { throw Activation.stale }
+        try authorizeActivation(activation, from: source, title: nil, focusedSecure: false)
+        let finishIntent = scope == .desktop ? await onStarting() : nil
+        defer { finishIntent?() }
         let existing = findRunningApp(bundleId: target.appId)
         let workspace = NSWorkspace.shared
         let url = existing == nil ? workspace.urlForApplication(withBundleIdentifier: target.appId) : existing?.bundleURL
@@ -550,7 +595,10 @@ public final class AccessibilityEngine: @unchecked Sendable {
         // handle reopen itself; activate() alone won't, and synthesizing New is not authorized.
         let config = try activation.launchConfiguration(at: url)
         if let existing { try activation.verify(existing) }
-        try activation.authorize(title: existing == nil ? nil : findWindowMetadata(target: target)?.title)
+        let secureField = isFocusedElementSecureField()
+        try authorizeActivation(activation, from: source,
+                                 title: existing == nil ? nil : findWindowMetadata(target: target)?.title,
+                                 focusedSecure: secureField)
         let opened = try await workspace.openApplication(at: url, configuration: config)
         guard existing == nil || existing == opened else { throw Activation.stale }
         return try await finishActivation(activation, app: opened, scope: scope, onActivated: onActivated)
@@ -1407,7 +1455,10 @@ public final class AccessibilityEngine: @unchecked Sendable {
     /// Locates window metadata (title & bounds) from `CGWindowListCopyWindowInfo` (no AX or Screen Recording needed).
     public func findWindowMetadata(target: Target) -> (windowId: String, title: String, bounds: Rect?)? {
         guard let app = findRunningApp(bundleId: target.appId, windowId: target.windowId) else { return nil }
-        let pid = app.processIdentifier
+        return findWindowMetadata(pid: app.processIdentifier, windowId: target.windowId)
+    }
+
+    private func findWindowMetadata(pid: pid_t, windowId: String?) -> (windowId: String, title: String, bounds: Rect?)? {
         let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
         for dict in list {
             guard let ownerPID = (dict[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
@@ -1415,7 +1466,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
                   let winNum = dict[kCGWindowNumber as String] as? NSNumber
             else { continue }
             let winId = String(winNum.uint32Value)
-            if let wanted = target.windowId, wanted != winId {
+            if let wanted = windowId, wanted != winId {
                 continue
             }
             let layer = (dict[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0

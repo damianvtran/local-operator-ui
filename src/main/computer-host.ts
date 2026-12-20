@@ -310,15 +310,6 @@ const EXPLICIT_STOP_CANCEL_REASONS = new Set([
 	"Emergency stop (⌘.) pressed by user.",
 	"Interrupted via Esc.",
 ]);
-/** Hard stop reasons that also immediately cancel any running `ComputerUseWorker`. */
-const HARD_WORKER_STOP_REASONS = new Set([
-	"stop_button",
-	"emergency_stop",
-	"escape_while_thinking",
-	"Stopped by user from pill.",
-	"Emergency stop (⌘.) pressed by user.",
-	"Interrupted via Esc.",
-]);
 /** Passive cancel reasons that must NEVER send `POST /interrupt` to the backend. */
 const PASSIVE_NO_INTERRUPT_REASONS = new Set([
 	"barge_in",
@@ -2389,6 +2380,8 @@ function liveTrace(
 
 interface VoiceOwner {
 	trace?: ReturnType<typeof liveTrace>;
+	/** Survives bridge EOF until its backend disable settles. */
+	slotEpoch?: number;
 	id: ComputerVoiceCaptureId;
 	controller: AbortController;
 }
@@ -2503,6 +2496,9 @@ export class ComputerHostManager {
 	} | null = null;
 	/** Serializes `/v1/desktop/voice` enable/disable HTTP mutations so a delayed disable never clobbers a newer enable. */
 	private voiceSlotChain: Promise<void> = Promise.resolve();
+	// onClosed can detach the lease before the initiating mute/stop resumes.
+	// Join that exact disable, never a later press's slot queue.
+	private readonly voiceSlotReleases = new Map<number, Promise<void>>();
 	private voiceLockLiveBridge: VoiceLockLiveBridge | null = null;
 	private voiceLockLiveCue: VoiceLockLiveStatusCue | null = null;
 	private voiceMuted = false;
@@ -2729,8 +2725,8 @@ export class ComputerHostManager {
 				(this.isVoiceOutputEnabled
 					? this.isVoiceOutputEnabled()
 					: this.companionVoiceLease?.sessionId === sessionId),
-			requestVoiceSpeak: ({ sessionId, messageId, relay }) =>
-				this.requestServerVoiceSpeak(sessionId, messageId, relay),
+			requestVoiceSpeak: ({ sessionId, messageId, relay, signal }) =>
+				this.requestServerVoiceSpeak(sessionId, messageId, relay, signal),
 			getHudStepLabels: () => resolveLocalizedHudStepLabels(),
 			thinkingFallbackDelayMs: options.thinkingFallbackDelayMs,
 			log: this.log,
@@ -2818,22 +2814,22 @@ export class ComputerHostManager {
 		sessionId: string,
 		messageId: string,
 		relay: BackendRelay,
+		taskSignal?: AbortSignal,
 	): Promise<void> {
-		if (this.voiceMuted) return;
-		if (this.onSpeakMessage) {
-			// The turn may already have settled by the time verified text comes back.
-			// Stop must invalidate this pending playback as well as the audible one.
-			const pending = new AbortController();
-			this.pendingSpeech.set(pending, sessionId);
-			try {
-				await this.onSpeakMessage(sessionId, messageId, pending.signal);
-			} finally {
-				this.pendingSpeech.delete(pending);
-			}
-			return;
-		}
-		const baseUrl = relay.url.replace(TRAILING_SLASH_RE, "");
+		if (this.voiceMuted || taskSignal?.aborted) return;
+		// A replacement task aborts its predecessor; mute/stop can arrive even
+		// after that task has settled. Neither may resurrect late verified audio.
+		const pending = new AbortController();
+		const signal = taskSignal
+			? AbortSignal.any([taskSignal, pending.signal])
+			: pending.signal;
+		this.pendingSpeech.set(pending, sessionId);
 		try {
+			if (this.onSpeakMessage) {
+				await this.onSpeakMessage(sessionId, messageId, signal);
+				return;
+			}
+			const baseUrl = relay.url.replace(TRAILING_SLASH_RE, "");
 			const res = await this.fetchImpl(`${baseUrl}/v1/desktop/voice/text`, {
 				method: "POST",
 				headers: {
@@ -2847,11 +2843,13 @@ export class ComputerHostManager {
 						message_id: messageId,
 					},
 				}),
-				signal: AbortSignal.timeout(5_000),
+				signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
 			});
 			await res.arrayBuffer().catch(() => {});
 		} catch {
 			// Best-effort speech hint; never disrupt HUD updates.
+		} finally {
+			this.pendingSpeech.delete(pending);
 		}
 	}
 
@@ -4846,7 +4844,7 @@ export class ComputerHostManager {
 		this.pendingVoiceClaim = null;
 		if (!enabled) {
 			const owner = this.voiceOwner;
-			const epoch = this.voiceSlotEpoch;
+			const epoch = owner?.slotEpoch ?? this.voiceSlotEpoch;
 			// Revoke pending starts now, while still delivering an intentional flush.
 			owner?.controller.abort();
 			if (this.voiceLockLiveBridge) {
@@ -4983,13 +4981,13 @@ export class ComputerHostManager {
 	 */
 	async muteVoice(
 		bindingId: string,
-		options?: { flush?: boolean },
+		options?: { flush?: boolean; inputFailed?: boolean },
 	): Promise<{ muted: boolean; sessionId: string | null }> {
 		this.voiceMuted = true;
 		this.pendingVoiceClaim = null;
 		const owner = this.voiceOwner;
-		const epoch = this.voiceSlotEpoch;
-		owner?.trace?.end("mute");
+		const epoch = owner?.slotEpoch ?? this.voiceSlotEpoch;
+		owner?.trace?.end(options?.inputFailed ? "input_failed" : "mute");
 		this.turnDispatcher.releaseBargeInPending(bindingId);
 		owner?.controller.abort();
 		if (owner && this.voiceOwner === owner) {
@@ -4998,12 +4996,11 @@ export class ComputerHostManager {
 		const midSpeech =
 			this.voiceLockLiveCue === "speech_detected" ||
 			this.voiceLockLiveCue === "verifying";
-		const shouldFlush = options?.flush ?? midSpeech;
+		const shouldFlush = !options?.inputFailed && (options?.flush ?? midSpeech);
 		const sessionId =
 			this.voiceLockLiveBridge?.sessionId ??
-			this.leaseManager.getBindingSessionId(bindingId) ??
-			this.leaseManager.sessionLease?.sessionId ??
-			null;
+			this.leaseManager.getBindingSessionId(bindingId);
+		if (sessionId) this.cancelVoicePlayback(sessionId, "mute");
 		if (this.voiceLockLiveBridge) {
 			await this.stopVoiceLiveBridge({
 				flush: shouldFlush,
@@ -5022,7 +5019,11 @@ export class ComputerHostManager {
 			await this.postDirectControl("/voice/toggle", {
 				enabled: false,
 				binding_id: bindingId,
-				...(await this.userVoiceScope(bindingId, owner)),
+				// A failed generation is already retired on the native side. A
+				// snapshot here could select a local re-press instead of that owner.
+				...(options?.inputFailed
+					? this.voiceScope(owner)
+					: await this.userVoiceScope(bindingId, owner)),
 			}).catch(() => {});
 		}
 		// Never let an old mute completion disable a subsequent warm re-press.
@@ -5086,6 +5087,7 @@ export class ComputerHostManager {
 			let emittedRetrying = false;
 
 			const epoch = ++this.voiceSlotEpoch;
+			if (owner) owner.slotEpoch = epoch;
 			this.notifyCompanionVoiceActive(true, lease.sessionId);
 
 			if (activeSlotSessionId === lease.sessionId) {
@@ -5331,6 +5333,7 @@ export class ComputerHostManager {
 
 	private async enableVoice(
 		owner: VoiceOwner,
+		stageAResume = false,
 	): Promise<ComputerVoiceToggleResponse> {
 		// SEC-3 / D3: verify ownership before any backend ensure or new capture, AND
 		// always tear down any existing local live bridge (without sending `controlKey`
@@ -5360,7 +5363,7 @@ export class ComputerHostManager {
 		}
 		const relay = this.getBackendRelay?.();
 		let backend: { url: string; token: string } | null = null;
-		let liveSupported = false;
+		let liveSupported: boolean | null = null;
 		let probeEpoch = this.voiceSlotEpoch;
 		let probedActiveSlotSessionId: string | null | undefined;
 		if (relay?.url && relay.token && capabilities.includes("voice_stream")) {
@@ -5377,12 +5380,14 @@ export class ComputerHostManager {
 			this.voiceLiveProbeAtMs = Date.now();
 			if (info.liveSupported !== null)
 				this.applyVoiceLiveSupported(info.liveSupported);
-			liveSupported = info.liveSupported === true;
+			liveSupported = info.liveSupported;
 			probedActiveSlotSessionId = info.activeSlotSessionId;
 		}
-		// A routed press was for live mode. Only the WS's explicit 4501 + stage_a
-		// outcome may switch it to local capture, never a failed or negative probe.
-		if (routed && !liveSupported) return off;
+		// Only an explicitly claimed local resume plus a fresh, affirmative
+		// non-live report can start Stage A here. A live press losing support
+		// still fails closed, as does a missing/failed probe in either mode.
+		if (routed && !liveSupported && !(stageAResume && liveSupported === false))
+			return off;
 
 		let emittedReconnecting = false;
 		const onRetryStateChange = (retrying: boolean) => {
@@ -5496,13 +5501,7 @@ export class ComputerHostManager {
 			}
 			throw error;
 		}
-		if (routed) {
-			if (stageASlotEpoch !== undefined) {
-				await this.releaseOwnedVoiceSlot(stageASlotEpoch);
-			}
-			return off;
-		}
-		return this.enableStageAVoiceToggle(owner, false, stageASlotEpoch);
+		return this.enableStageAVoiceToggle(owner, stageAResume, stageASlotEpoch);
 	}
 
 	private async enableStageAVoiceToggle(
@@ -5802,7 +5801,10 @@ export class ComputerHostManager {
 		);
 	}
 
-	private async routeVoicePress(id: ComputerVoiceCaptureId): Promise<void> {
+	private async routeVoicePress(
+		id: ComputerVoiceCaptureId,
+		stageAResume: boolean,
+	): Promise<void> {
 		// Reserve pending work before the ack. A rejected or forgotten request cannot
 		// replace the current capture's teardown identity, even on the same binding.
 		this.pendingVoiceClaim = id;
@@ -5816,7 +5818,7 @@ export class ComputerHostManager {
 		const owner = this.reserveVoice(id.binding_id, id);
 		let enabled = false;
 		try {
-			enabled = (await this.enableVoice(owner)).enabled;
+			enabled = (await this.enableVoice(owner, stageAResume)).enabled;
 		} catch {
 			if (owner.controller.signal.aborted) return;
 			this.log.warn("[computer] routed voice press failed");
@@ -5982,10 +5984,9 @@ export class ComputerHostManager {
 		relayOverride?: BackendRelay | null,
 	): Promise<void> {
 		const lease = this.companionVoiceLease;
-		if (expectedEpoch !== undefined) {
-			if (!lease || lease.epoch !== expectedEpoch) {
-				return;
-			}
+		if (expectedEpoch !== undefined && lease?.epoch !== expectedEpoch) {
+			await this.voiceSlotReleases.get(expectedEpoch);
+			return;
 		}
 		if (!lease) {
 			if (expectedEpoch === undefined) {
@@ -6008,7 +6009,7 @@ export class ComputerHostManager {
 		}
 		const sessionIdToDisable = lease.sessionId;
 		const storedRelay = lease.relay ?? null;
-		await this.enqueueVoiceSlotOp(async () => {
+		const release = this.enqueueVoiceSlotOp(async () => {
 			if (this.companionVoiceLease?.sessionId === sessionIdToDisable) {
 				return;
 			}
@@ -6037,6 +6038,12 @@ export class ComputerHostManager {
 					.catch(() => {});
 			}
 		});
+		this.voiceSlotReleases.set(lease.epoch, release);
+		try {
+			await release;
+		} finally {
+			this.voiceSlotReleases.delete(lease.epoch);
+		}
 	}
 
 	/**
@@ -7326,17 +7333,31 @@ export class ComputerHostManager {
 				)
 					return;
 				// Keep polling during the claim and probe so Esc/Stop can revoke either.
-				void this.routeVoicePress({
-					request_id: id.request_id,
-					binding_id: bindingId,
-					generation: id.generation,
-				});
+				void this.routeVoicePress(
+					{
+						request_id: id.request_id,
+						binding_id: bindingId,
+						generation: id.generation,
+					},
+					event.reason === "stage_a_resume",
+				);
 				return;
 			}
 			case "voice_mute": {
 				// One-click mute: stop capture/WS asynchronously while keeping warm lease,
 				// persistent SSE, and any running task/worker alive!
-				void this.muteVoice(bindingId)
+				const inputFailed = event.reason === "input_failed";
+				// stream.discard and the event queue can race. Only a matching
+				// claimed or standalone owner can still have a host slot to release.
+				if (
+					inputFailed &&
+					(!event.voice_capture || this.pendingVoiceClaim || !this.voiceOwner)
+				) {
+					if (event.voice_capture) this.pendingVoiceClaim = null;
+					void this.ackDirectEvent(ackId, false, null, null);
+					return;
+				}
+				void this.muteVoice(bindingId, { inputFailed })
 					.then(() => this.ackDirectEvent(ackId, true, null, null))
 					.catch((error) => {
 						this.log.warn(
@@ -7405,9 +7426,14 @@ export class ComputerHostManager {
 					existingTask?.sessionId ??
 					null;
 
+				// A previous HUD and its replacement can both be mapped to the same
+				// warm session. A delayed dismissal must not stop the new binding.
+				const ownsWork =
+					!sessionId || this.turnDispatcher.canStopWork(bindingId, sessionId);
+
 				// Synchronous state transitions FIRST (never blocked behind slow RPCs!):
 				// 1. Cut scoped TTS playback immediately.
-				this.cancelVoicePlayback(sessionId, "direct_cancel");
+				if (ownsWork) this.cancelVoicePlayback(sessionId, "direct_cancel");
 
 				// 2. D7 non-destructive barge-in: cut local TTS playback + hold HUD updates
 				// WITHOUT aborting or deleting `existingTask`! `launchDirectTask` only replaces
@@ -7444,46 +7470,27 @@ export class ComputerHostManager {
 					if (!this.voiceOwner) void this.releaseOwnedVoiceSlot();
 				}
 
-				// 4. Only interrupt the backend on explicit user Stop OR an active submitted
-				// task on an explicit cancel — NEVER on passive `hud_hidden`, `barge_in`, or
-				// no-active-task idle cancels!
-				const shouldInterruptBackend =
-					!isPassiveNoInterrupt &&
-					(existingTask
-						? existingTask.submitted
-						: Boolean(
-								sessionId !== null &&
-									reason &&
-									EXPLICIT_STOP_CANCEL_REASONS.has(reason),
-							));
-
-				this.turnDispatcher.abortBindingTask(bindingId);
-
-				const pinnedRelay =
-					this.leaseManager.sessionLease?.sessionId === sessionId
-						? this.leaseManager.sessionLease.relay
-						: null;
-				const currentRelay = this.getBackendRelay?.();
-				const relay =
-					pinnedRelay ??
-					(currentRelay?.url && currentRelay.token
-						? { url: currentRelay.url, token: currentRelay.token }
-						: null);
-
+				// The SSE worker may outlive the acknowledged task. Both interrupts
+				// require its dedicated binding + pinned lease; never borrow the
+				// current work session or stop a global worker for an unknown Pill.
+				const lease = this.leaseManager.sessionLease;
+				const relay = lease?.sessionId === sessionId ? lease.relay : null;
 				const activeWorkerId = this.sessionStream.activeWorkerId;
-				const shouldStopWorker =
-					Boolean(activeWorkerId && relay) &&
-					(HARD_WORKER_STOP_REASONS.has(reason) || shouldInterruptBackend);
+				const shouldInterruptBackend =
+					ownsWork &&
+					!isPassiveNoInterrupt &&
+					(existingTask?.submitted ||
+						(EXPLICIT_STOP_CANCEL_REASONS.has(reason) &&
+							(!existingTask || activeWorkerId !== null)));
+				this.turnDispatcher.abortBindingTask(bindingId);
 
 				// Dispatch slow network teardown asynchronously so the direct-event poller
 				// NEVER head-of-line blocks!
 				void (async () => {
 					// Never delay interruption behind capture teardown: a new press
 					// could own the same dedicated session by the time that resolves.
-					if (shouldStopWorker && activeWorkerId && relay) {
-						this.stopActiveWorker(relay, activeWorkerId);
-					}
 					if (shouldInterruptBackend && sessionId && relay) {
+						if (activeWorkerId) this.stopActiveWorker(relay, activeWorkerId);
 						await this.stopBoundSession(relay, sessionId).catch(() => {});
 					}
 					await this.ackDirectEvent(ackId, true, null, null);

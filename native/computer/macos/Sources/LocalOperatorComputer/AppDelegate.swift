@@ -107,6 +107,9 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     private var directTaskState: PillTaskState = .idle
     private var currentMicState: MicCaptureState = .off
     private var currentLiveCue: PillLiveCue?
+    // Only the operator's direct Computer controls select a mode. A routed enable,
+    // live cue, permission grant, HUD show or a hotkey dismissal is not a selection.
+    private var prefersDirectVoice = false
     private var voiceMuted = false
     private var hasWarmVoiceSession = false
     /// Monotonic generation bumped on every barge-in, new turn, or dismiss so stale late
@@ -145,7 +148,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     private var supersededByNewerInstance = false
     private var didShutdown = false
 
-    public init(options: CompanionLaunchOptions) {
+    public init(options: CompanionLaunchOptions, voiceManager: VoiceCaptureManager = VoiceCaptureManager()) {
         self.options = options
         self.supportsAccessibilityRepair = Task {
             guard !options.isHeadless else { return false }
@@ -200,10 +203,11 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             focusEpoch: focusEpoch
         )
         self.hotkeyManager = HotkeyManager(disabledByLaunchFlag: options.disableHotkey)
-        self.voiceManager = VoiceCaptureManager()
+        self.voiceManager = voiceManager
         self.directEventQueue = DirectEventQueue()
 
         super.init()
+        wireVoiceCallbacks()
     }
 
     // MARK: - Lazy AppKit Daemon Lifecycle (M2)
@@ -591,9 +595,11 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             self?.cardController?.reposition(relativeTo: newFrame)
         }
 
+        pill.onDraftEdited = { [weak self] in self?.selectTypingMode() }
         // Preserve user draft until `/direct/ack` returns `accepted: true` (U2).
         pill.onSubmit = { [weak self] text in
             guard let self else { return }
+            self.selectTypingMode()
             let requestId = UUID().uuidString.lowercased()
             let (binding, mic, gen, wasBusy) = self.stateLock.withLock { () -> (String, MicCaptureState, UInt64, Bool) in
                 let b = self.activeDirectBindingId ?? "direct-\(UUID().uuidString.lowercased())"
@@ -631,9 +637,10 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             self?.toggleDirectVoiceFromUI()
         }
 
-        // A user dismissal is a stop, never a request to keep listening in the background.
-        let close: () -> Void = { [weak self] in self?.dismissHUDCompletely(userInitiated: true) }
-        pill.onStop = close
+        // Stop and Close share cancellation, not presentation: the square is a chance
+        // to revise the draft, including a submission still awaiting its first ACK.
+        let close: () -> Void = { [weak self] in self?.stopDirectHUD(userInitiated: true) }
+        pill.onStop = { [weak self] in self?.stopDirectHUD(userInitiated: true, keepEditing: true) }
         pill.onEscape = close
         pill.onDismissFromCompact = close
         pill.onExpandFromCompact = { [weak self] in
@@ -794,8 +801,10 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 )
             }
         )
+    }
 
-        // 4. VoiceCaptureManager callbacks: speech envelope + early voice_onset + non-destructive barge-in + Stage A immediate ack.
+    // Keep audio wiring independent of registering global shortcuts and monitors.
+    private func wireVoiceCallbacks() {
         voiceManager.setCallbacks(
             onSpeechStateChanged: { [weak self] detected in
                 guard let self else { return }
@@ -901,9 +910,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                     guard let self, self.voiceManager.isCurrentInputFailure(generation),
                           self.stateLock.withLock({ self.hudVisible && self.activeDirectBindingId == binding
                               && !self.voiceMuted && self.currentMicState != .starting }) else { return }
-                    // Native feedback cannot depend on a host recognizing the new discard reason.
-                    self.voiceToggleRouter.retireFailedInput(bindingId: binding)
-                    self.finishFailedVoicePress(inputFailed: true)
+                    self.reportFailedInput(binding: binding)
                 }
             }
         )
@@ -1095,13 +1102,22 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     // MARK: - Direct UI Control Actions
 
     @MainActor
-    private func toggleOrSummonPillFromHotkey() {
-        let pill = ensurePillController()
-        guard pill.presentationMode == .hidden else {
-            dismissHUDCompletely(userInitiated: true)
+    func toggleOrSummonPillFromHotkey(present: (PillWindowController, Bool) -> Bool = { pill, typing in
+        pill.presentFromShortcut(typing: typing)
+    }) {
+        guard !stateLock.withLock({ hudVisible }) else {
+            stopDirectHUD(userInitiated: true)
             return
         }
-        prepareDirectSummon().setPresentationMode(.full, source: .directUI, focusField: true)
+        // No passive re-arm, no legacy fallback and no permission prompt. Check
+        // permission again after ordering the panel and before opening the tap.
+        let resume = stateLock.withLock { prefersDirectVoice } && voiceToggleRouter.hasHostDeclaration
+            && voiceManager.microphonePermissionState() == .granted
+        guard present(prepareDirectSummon(), !resume) else {
+            stopDirectHUD(userInitiated: false)
+            return
+        }
+        if resume { toggleDirectVoiceFromUI(automatic: true) }
     }
 
     /// Mint the new binding before presentation. Separate the state transition from
@@ -1116,13 +1132,24 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     }
 
     @MainActor
-    private func toggleDirectVoiceFromUI() {
+    private func selectTypingMode() {
+        stateLock.withLock { prefersDirectVoice = false }
+        if stateLock.withLock({ currentMicState == .starting }) || voiceManager.listeningRequested {
+            toggleDirectVoiceFromUI(typing: true)
+        }
+    }
+
+    @MainActor
+    private func toggleDirectVoiceFromUI(automatic: Bool = false, typing: Bool = false) {
+        guard stateLock.withLock({ hudVisible }) else { return }
         // This includes an unclaimed/claimed enable and the gap between watchdog engines.
         // A second press withdraws the first, rather than requesting another microphone.
         let starting = stateLock.withLock { currentMicState == .starting }
         if starting || voiceManager.listeningRequested {
+            guard !automatic else { return }
             let midSpeech = stateLock.withLock {
-                currentMicState == .speechDetected || currentLiveCue == .verifying
+                prefersDirectVoice = false
+                return !typing && (currentMicState == .speechDetected || currentLiveCue == .verifying)
             }
             let capture = voiceToggleRouter.abandonPending(flush: midSpeech)
             fputs("[voice] input_muted\n", stderr)
@@ -1144,8 +1171,10 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             return
         }
 
-        let micPerm = PermissionCoordinator.permissionState(for: .microphone)
+        guard !typing else { return }
+        let micPerm = voiceManager.microphonePermissionState()
         if micPerm != .granted {
+            guard !automatic else { return }
             // Deliberate voice enable opens standalone Microphone onboarding step.
             ensurePermissionCoordinator().openOnboarding(for: .microphone, openSystemSettings: micPerm == .denied)
             return
@@ -1167,9 +1196,10 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             hudVisible = true
             hasWarmVoiceSession = true
             let muted = voiceMuted
+            if !automatic { prefersDirectVoice = true }
             voiceMuted = false
             currentLiveCue = nil
-            return (b, muted)
+            return (b, muted || automatic)
         }
         cardController?.clearVoiceNotice()
         switch voiceToggleRouter.beginEnable(bindingId: binding, resuming: resuming) {
@@ -1184,16 +1214,39 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             pillController?.updateState(source: .directUI, micState: .starting, taskState: task)
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .milliseconds(HostVoiceToggleRouter.claimTimeoutMs))
-                guard let self, self.voiceToggleRouter.expireUnclaimed(id) else { return }
-                self.finishFailedVoicePress()
+                guard let self else { return }
+                // Bound *local-only* capture by the existing claim window even when a
+                // claimed host stalls. Never stop a successfully adopted generation.
+                self.voiceManager.discardPreparedInput(for: id)
+                if self.voiceToggleRouter.expireUnclaimed(id) {
+                    self.finishFailedVoicePress()
+                } else if self.voiceToggleRouter.isPending(id) {
+                    let task = self.stateLock.withLock {
+                        self.currentMicState = .starting
+                        return self.directTaskState
+                    }
+                    self.pillController?.updateState(source: .directUI, micState: .starting, taskState: task)
+                }
             }
             directEventQueue.enqueue(
                 kind: .voiceToggle,
                 requestId: id.requestId,
                 bindingId: binding,
+                reason: voiceToggleRouter.requestReason(for: id),
                 enabled: true,
                 voiceCapture: id
             )
+            do {
+                try voiceToggleRouter.prepare(id) { try voiceManager.prepareInput(for: id) }
+                // The tap is now really on: show its local meter, not a slashed mic.
+                // This says nothing about the claim, speaker identity or admission.
+                if voiceToggleRouter.isPending(id), voiceManager.isListening {
+                    stateLock.withLock { currentMicState = .listening }
+                    pillController?.updateState(source: .directUI, micState: .listening, taskState: task)
+                }
+            } catch {
+                if voiceToggleRouter.isPending(id) { reportFailedInput(binding: binding) }
+            }
             return
         }
 
@@ -1209,8 +1262,19 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             pill.resignEmptyInputFocusForVoice()
             pill.updateState(source: .directUI, micState: .listening, taskState: task)
         } catch {
-            finishFailedVoicePress(inputFailed: true)
+            reportFailedInput(binding: binding)
         }
+    }
+
+    @MainActor
+    private func reportFailedInput(binding: String) {
+        // Stage A has no stream.discard. The same scoped notice is idempotent
+        // when a stream has already terminated or the engine retired first.
+        if let id = voiceToggleRouter.retireFailedInput(bindingId: binding) {
+            directEventQueue.enqueue(kind: .voiceMute, requestId: UUID().uuidString.lowercased(),
+                                     bindingId: binding, reason: "input_failed", voiceCapture: id)
+        }
+        finishFailedVoicePress(inputFailed: true)
     }
 
     @MainActor
@@ -1221,9 +1285,10 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             currentLiveCue = nil
             return directTaskState
         }
-        guard let pill = pillController, pill.isVisible else { return }
+        guard let pill = pillController else { return }
+        // Clear the cached row even when the panel isn't currently ordered front.
         pill.updateState(source: .directUI, micState: .off, taskState: task)
-        if let frame = pill.currentFrame, !task.isWorking {
+        if pill.isVisible, let frame = pill.currentFrame, !task.isWorking {
             let key = inputFailed ? "voice_lock.ended.microphone_unavailable" : "voice_lock.ended.unavailable"
             ensureCardController().display(
                 source: .directUI, pillFrame: frame, text: L10n.t(key),
@@ -1260,6 +1325,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             bargeInBlockedRequestId = nil
             bargeInPending = false
             hudGeneration &+= 1
+            prefersDirectVoice = false
             voiceMuted = false
             currentMicState = .off
             currentLiveCue = nil
@@ -1324,20 +1390,24 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     }
 
     @MainActor
-    private func dismissHUDCompletely(userInitiated: Bool) {
+    private func stopDirectHUD(userInitiated: Bool, keepEditing: Bool = false) {
         // Invalidate the press and the UI before teardown. Neither an audio callback nor a
         // synchronous lease-revocation callback may schedule a fresh turn or Paused card.
         cancelThinkingFallbackTimer()
         let capture = voiceToggleRouter.abandonPending()
         let listening = voiceManager.listeningRequested
-        let (request, binding, stop) = stateLock.withLock {
+        let (request, binding, stop, draft) = stateLock.withLock {
             let request = activeDirectRequestId ?? pendingSubmitRequestId ?? pendingVoiceUtteranceRequestId
             let binding = activeDirectBindingId
             let stop = request != nil || capture != nil || listening || voiceMuted || hasWarmVoiceSession
                 || directTaskState != .idle || bargeInPending
-            hudVisible = false
+            let draft = pendingSubmitDraft
+            if keepEditing { prefersDirectVoice = false }
+            hudVisible = keepEditing
             hudGeneration &+= 1
-            activeDirectBindingId = nil
+            // Even an unscoped late Hide or card for the stopped turn must not clear
+            // an edit made after Stop. Keep the panel, never the old binding.
+            activeDirectBindingId = keepEditing ? "direct-\(UUID().uuidString.lowercased())" : nil
             activeDirectRequestId = nil
             pendingSubmitRequestId = nil
             pendingSubmitDraft = nil
@@ -1351,7 +1421,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             currentMicState = .off
             currentLiveCue = nil
             directTaskState = .idle
-            return (request, binding, stop)
+            return (request, binding, stop, draft)
         }
         // Leave an unrelated calibration alone. Discard on the audio channel before EOF,
         // independently of when the host receives direct_cancel on its long poll.
@@ -1359,7 +1429,14 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         voiceManager.setPlaybackSpeaking(false)
         voiceManager.setAgentBusy(false)
         cardController?.hide(source: .directUI)
-        pillController?.hide(source: .directUI)
+        if keepEditing {
+            pillController?.setFinalizedUserLine(source: .directUI, nil)
+            pillController?.updateState(source: .directUI, micState: .off, taskState: .idle)
+            // restoreDraft never replaces a newer edit already in the field.
+            pillController?.restoreDraft(draft ?? "", focusField: true)
+        } else {
+            pillController?.hide(source: .directUI)
+        }
 
         guard stop else { return }
         if userInitiated {
@@ -1464,19 +1541,31 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         let checkLease: @Sendable () throws -> Void = { [leaseManager] in
             _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: .input)
         }
+        let label = context.cursorIntent ?? L10n.t(params.operation == .focus ? "cursor.focus" : "cursor.launch")
+        let onStarting: @Sendable () async -> (@Sendable () -> Void)? = { [self] in
+            guard !options.isHeadless, lease.cursorScope == .desktop else { return nil }
+            await ensureAppKitBooted()
+            return await MainActor.run {
+                guard let screen = NSScreen.main else { return nil }
+                let frame = pillController.flatMap { $0.isVisible ? $0.currentFrame : nil }
+                    ?? PillWindowController.computePillFrame(for: screen)
+                let point = CGPoint(x: frame.maxX + PillWindowController.topMargin,
+                                    y: CGDisplayBounds(CGMainDisplayID()).height - frame.midY)
+                return cursorOverlay.showActivationIntent(lease: lease, manager: leaseManager, origin: point, label: label)
+            }
+        }
         let onActivated: @Sendable (CursorAnchor?) async -> Void = { [self] anchor in
             guard !options.isHeadless else { return }
             await ensureAppKitBooted()
             // Revalidate the original exposed point, not a new window chosen by bundle ID.
             // A windowless foreground app can only receive an unanchored receipt.
-            let label = context.cursorIntent ?? L10n.t(params.operation == .focus ? "cursor.focus" : "cursor.launch")
             await inputEngine.showCursor(mode: .hover, anchor: anchor, label: label, target: target, lease: lease)
         }
         if params.operation == .focus {
-            return try await axEngine.focusApp(target: target, scope: lease.cursorScope,
+            return try await axEngine.focusApp(target: target, scope: lease.cursorScope, onStarting: onStarting,
                                                checkLease: checkLease, onActivated: onActivated)
         }
-        return try await axEngine.launchApp(target: target, scope: lease.cursorScope,
+        return try await axEngine.launchApp(target: target, scope: lease.cursorScope, onStarting: onStarting,
                                             checkLease: checkLease, onActivated: onActivated)
     }
 
@@ -2172,7 +2261,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             )
         }
 
-        self.dismissHUDCompletely(userInitiated: false)
+        self.stopDirectHUD(userInitiated: false)
         return HUDVisibilityResult(visible: false)
     }
 
@@ -2328,7 +2417,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         if params.enabled {
             await ensureAppKitBooted()
             try voiceToggleRouter.start(bindingId: params.bindingId, capture: params.voiceCapture) {
-                try voiceManager.enable(bindingId: params.bindingId, streamMode: params.streamMode ?? false)
+                try voiceManager.enable(bindingId: params.bindingId, streamMode: params.streamMode ?? false, capture: params.voiceCapture)
             }
             let task = stateLock.withLock { () -> PillTaskState in
                 hudVisible = true
@@ -2377,7 +2466,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         }
         await ensureAppKitBooted()
         let stream = try voiceToggleRouter.start(bindingId: params.bindingId, capture: params.voiceCapture) {
-            try voiceManager.openVoiceStream(bindingId: params.bindingId, streamMode: params.streamMode ?? true)
+            try voiceManager.openVoiceStream(bindingId: params.bindingId, streamMode: params.streamMode ?? true, capture: params.voiceCapture)
         }
         let task = stateLock.withLock { () -> PillTaskState in
             hudVisible = true
@@ -2726,7 +2815,8 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             let matched = voiceToggleRouter.isPending(capture)
             let result = voiceToggleRouter.acknowledge(params)
             if matched, result.voiceClaim == nil, !voiceToggleRouter.isPending(capture),
-               stateLock.withLock({ hudVisible && activeDirectBindingId == capture.bindingId && currentMicState == .starting }) {
+               stateLock.withLock({ hudVisible && activeDirectBindingId == capture.bindingId }) {
+                voiceManager.discardPreparedInput(for: capture)
                 finishFailedVoicePress()
             }
             return result
