@@ -337,6 +337,7 @@ before(async () => {
 					req.url === "/v1/capabilities"
 						? {
 								desktop_available: true,
+								team_setup_revision: "synthetic-revision",
 								features: { auth: 1, settings: 1 },
 							}
 						: { saved: true },
@@ -473,6 +474,27 @@ test("plugin reads and stable-ID installs use the paired desktop API", async () 
 		assert.equal(desktopRequestSchema.safeParse(invalid).success, false);
 	}
 	assert.equal(seen.length, before);
+});
+
+test("Team setup revision reaches the renderer through paired capability negotiation only", async () => {
+	const priorWindow = globalThis.window;
+	try {
+		for (const bearer of [token, null]) {
+			globalThis.window = {
+				api: {
+					desktop: { request: (input) => requestDesktop(input, url, bearer) },
+				},
+			};
+			const caps = await desktopResult({ op: "capabilities" });
+			assert.equal(seen.at(-1).path, "/v1/capabilities");
+			assert.equal(
+				caps.team_setup_revision,
+				bearer ? "synthetic-revision" : undefined,
+			);
+		}
+	} finally {
+		globalThis.window = priorWindow;
+	}
 });
 
 test("unpaired desktop fails closed but public negotiation explains unavailable controls", async () => {

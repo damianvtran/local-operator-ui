@@ -3716,6 +3716,85 @@ test("Guard Settings and notice require verified account-bound status, even with
 	}
 });
 
+const UNSUPPORTED_ASSURANCE = /at least|never|only how many/i;
+const terminalStatus = (scopes = ["decisions", "task_time"]) =>
+	waitingStatus({
+		prompt: {
+			...waitingStatus().orgs[0].prompt,
+			approval_id: null,
+			asked_scopes: scopes,
+			grant_scopes: scopes,
+		},
+	});
+
+for (const scopes of [
+	["decisions", "task_time"],
+	["reports", "trace_detail", "admin_share"],
+])
+	test(`Terminal Guard Review names only ${scopes} and defers disclosure to /guard`, async () => {
+		script = {
+			capabilities: caps(GUARD_PLANE),
+			"approvals.list": list(),
+			"guard.status": ok(terminalStatus(scopes)),
+		};
+		await render(createElement(GuardPromptEntries));
+		await click(q('[data-testid="guard-review"]'));
+		const dialog = q('[role="dialog"]');
+		assert.ok(dialog.textContent.includes("/guard"));
+		assert.doesNotMatch(dialog.textContent, UNSUPPORTED_ASSURANCE);
+		assert.deepEqual(
+			Array.from(dialog.querySelectorAll("li"), (li) => li.textContent),
+			scopes.map(
+				(scope) =>
+					({
+						decisions: "guardrail results",
+						task_time: "task time",
+						reports: "reports",
+						trace_detail: "step-by-step timing",
+						admin_share: "admin view of your timing",
+					})[scope],
+			),
+		);
+		assert.equal(dialog.querySelectorAll("button").length, 1);
+		focusIs(dialog.querySelector("button"));
+		await press("Escape");
+		assert.deepEqual(choicesSent(), []);
+	});
+
+for (const later of [false, true])
+	test(`An unchanged empty approvals refresh retires terminal Guard state (Later: ${later})`, async () => {
+		script = {
+			capabilities: caps(GUARD_PLANE),
+			"approvals.list": list(),
+			"guard.status": ok(terminalStatus()),
+		};
+		const Gear = () =>
+			createElement("span", { id: "gear" }, useGuardWaitingCount());
+		await render(
+			createElement(
+				React.Fragment,
+				null,
+				createElement(Gear),
+				createElement(GuardRequestNotice, { blocked: false }),
+			),
+		);
+		assert.ok(requestNotice());
+		assert.equal(q("#gear").textContent, "1");
+		if (later) {
+			await click(requestNotice().querySelector("button"));
+			await pollNotice();
+			assert.equal(requestNotice(), null);
+			assert.equal(q("#gear").textContent, "1");
+		}
+		const reads = statusReads();
+		script["guard.status"] = ok({ mode: "none", orgs: [] });
+		await pollNotice();
+		assert.equal(statusReads(), reads + 1);
+		assert.equal(requestNotice(), null);
+		assert.equal(q("#gear").textContent, "0");
+		assert.deepEqual(choicesSent(), []);
+	});
+
 test("Guard without a local approval offers information only, including after Review", async (t) => {
 	await noticeHost();
 	await pollNotice();
@@ -3746,7 +3825,81 @@ test("Guard without a local approval offers information only, including after Re
 	);
 });
 
+for (const terminal of [true, false])
+	test(`Duplicate Guard Review waits for one fresh read and never reopens (terminal: ${terminal})`, async () => {
+		const current = terminal ? terminalStatus() : waitingStatus();
+		script = {
+			capabilities: caps(GUARD_PLANE),
+			"approvals.list": terminal ? list() : list(guardRow()),
+			"guard.status": ok(current),
+		};
+		await render(createElement(GuardPromptEntries));
+		const pending = HELD();
+		const before = statusReads();
+		script["guard.status"] = () => pending.promise;
+		const review = q('[data-testid="guard-review"]');
+		await click(review);
+		await click(review);
+		try {
+			assert.equal(statusReads(), before + 1);
+			assert.equal(!!q('[role="dialog"]'), false);
+		} finally {
+			await act(async () => pending.release(ok(current)));
+			await settle();
+		}
+		assert.ok(q('[role="dialog"]'));
+		await press("Escape");
+		assert.equal(!!q('[role="dialog"]'), false);
+		// Escape may also arrive before the read returns and before a dialog
+		// exists to handle it. The late positive must not open one then either.
+		const dismissed = HELD();
+		script["guard.status"] = () => dismissed.promise;
+		await click(review);
+		await click(review);
+		await press("Escape");
+		await act(async () => dismissed.release(ok(current)));
+		await settle();
+		assert.equal(!!q('[role="dialog"]'), false);
+		assert.deepEqual(choicesSent(), []);
+	});
+
 for (const point of ["review", "guard-no", "guard-yes"]) {
+	test(`Superseding a held Guard ${point} cannot reuse an earlier success`, async (t) => {
+		let now = Date.now();
+		t.mock.method(Date, "now", () => now);
+		await noticeHost();
+		await identify("member");
+		await mountNoticeReview();
+		const review = q('[data-testid="guard-review"]');
+		if (point !== "review") {
+			await click(review);
+			now += 501;
+		}
+		const pending = HELD();
+		const replacement = HELD();
+		script["guard.status"] = () => pending.promise;
+		await click(point === "review" ? review : q(`[data-testid="${point}"]`));
+		script["guard.status"] = () => replacement.promise;
+		let refresh;
+		await act(async () => {
+			refresh = client.refetchQueries({ queryKey: guardKeys.status });
+		});
+		await settle();
+		try {
+			assert.deepEqual(choicesSent(), []);
+			assert.equal(!!q('[role="dialog"]'), false);
+		} finally {
+			await act(async () => {
+				pending.release(ok(waitingStatus()));
+				replacement.release(ok({ mode: "none", orgs: [] }));
+				await refresh;
+			});
+			await settle();
+		}
+		assert.deepEqual(choicesSent(), []);
+		assert.equal(!!q('[role="dialog"]'), false);
+	});
+
 	test(`Direct Guard Settings rechecks the exact live request on ${point}`, async (t) => {
 		let now = Date.now();
 		t.mock.method(Date, "now", () => now);

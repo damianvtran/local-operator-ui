@@ -239,6 +239,7 @@ export function isGuardNoticeCurrent(
 	client: QueryClient,
 	scope: string,
 	view: GuardOffer,
+	completed?: GuardStatus | null,
 ): boolean {
 	const capabilities = client.getQueryState<DesktopCapabilities | null>(
 		desktopKeys.capabilities,
@@ -254,6 +255,8 @@ export function isGuardNoticeCurrent(
 		capabilities?.status !== "success" ||
 		prompts?.status !== "success" ||
 		status?.status !== "success" ||
+		(completed !== undefined &&
+			(status.fetchStatus !== "idle" || status.data !== completed)) ||
 		status.isInvalidated ||
 		prompts.isInvalidated
 	)

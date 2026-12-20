@@ -85,22 +85,25 @@ function PendingRequests({
 	const lastApprovalRead = useRef(approvalsUpdatedAt);
 	const section = useRef<HTMLElement>(null);
 	const returnFocus = useRef<HTMLElement | null>(null);
-	// Only an existing successful gear refresh can retry a failed read. Consume
-	// each edge once, even if the retry also fails; never poll or retry Later.
+	// A terminal choice or a plan lapse can retire a no-key offer while the
+	// approvals list is still empty. Reuse the gear's successful refresh edge
+	// for that local read, including after Later (the gear still counts it).
 	const { isFetching, refetch } = status;
-	const failed =
+	const terminal = guardTerminalOffers(status.data);
+	const reconcile =
 		status.isError ||
 		status.data === null ||
-		status.data?.mode === "unavailable";
+		status.data?.mode === "unavailable" ||
+		terminal.length > 0;
 	useEffect(() => {
 		if (lastApprovalRead.current === approvalsUpdatedAt) return;
 		lastApprovalRead.current = approvalsUpdatedAt;
-		if (failed && !isFetching) void refetch();
-	}, [approvalsUpdatedAt, failed, isFetching, refetch]);
+		if (reconcile && !isFetching) void refetch({ cancelRefetch: false });
+	}, [approvalsUpdatedAt, reconcile, isFetching, refetch]);
 	const title = useId();
 	const reason = useId();
 	if (blocked || !status.isSuccess || !status.isFetchedAfterMount) return null;
-	const view = [...offers, ...guardTerminalOffers(status.data)].find(
+	const view = [...offers, ...terminal].find(
 		(offer) => !isDismissed(offer) && isPendingGuardOffer(offer, status.data),
 	);
 	if (!view) return null;

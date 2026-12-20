@@ -311,7 +311,6 @@ export type GuardTerminalOffer = {
 	reasonLine: string;
 	laterLabel: string;
 	scopeLines: GuardScopeLine[];
-	visibility: string;
 };
 export type GuardOffer = GuardPromptView | GuardTerminalOffer;
 
@@ -374,10 +373,11 @@ export function guardTerminalOffers(
 			title: t("ui.guard.prompt_title", { org: ORG_MARK }),
 			reasonLine: t("ui.guardRequest.admin_request", { org: ORG_MARK }),
 			laterLabel: t("ui.guard.button_decide_later"),
+			// This handoff has no signed disclosure. Summarise the request by
+			// name only; /guard owns the full, current terms and the decision.
 			scopeLines: GUARD_SCOPE_ORDER.filter((scope) =>
 				prompt.asked_scopes.includes(scope),
-			).map((scope) => ({ scope, text: scopeLine(scope, ORG_MARK) })),
-			visibility: guardVisibilityLine(new Set(prompt.grant_scopes)),
+			).map((scope) => ({ scope, text: scopeLabel(scope) })),
 		});
 	}
 	return offers;

@@ -60,6 +60,7 @@ import {
 	useCallback,
 	useEffect,
 	useId,
+	useLayoutEffect,
 	useRef,
 	useState,
 } from "react";
@@ -262,13 +263,9 @@ function TerminalReview({
 					<p>{t("ui.guard.prompt_would_send")}</p>
 					<ul className="list-disc space-y-1 ps-5">
 						{view.scopeLines.map((line) => (
-							<li key={line.scope}>
-								<OrgText text={line.text} org={view.org} />
-							</li>
+							<li key={line.scope}>{line.text}</li>
 						))}
 					</ul>
-					<p>{t("ui.guard.prompt_never_sent")}</p>
-					<p>{view.visibility}</p>
 					<p>{t("ui.guardRequest.terminal_review")}</p>
 				</div>
 				<DialogFooter className="shrink-0">
@@ -350,7 +347,24 @@ const AccountEntries: FC<{ authority: string }> = ({ authority }) => {
 	/** The control that opened the dialog, and whether a close is awaiting focus. */
 	const opener = useRef<HTMLElement | null>(null);
 	const restoreFocus = useRef(false);
+	// A dialog may leave while its status query stays mounted in the shell.
+	// Dismissal must retire the user's intent, not cancel that shared query.
+	const verification = useRef<symbol | null>(null);
+	const dialogOpen = !!session || !!terminal;
+	useLayoutEffect(() => {
+		// Until the modal mounts it cannot receive Escape itself. Once open,
+		// leave dismissal and the working-state lock to the dialog.
+		const dismiss = (event: KeyboardEvent) => {
+			if (event.key === "Escape") verification.current = null;
+		};
+		if (!dialogOpen) document.addEventListener("keydown", dismiss, true);
+		return () => {
+			document.removeEventListener("keydown", dismiss, true);
+			verification.current = null;
+		};
+	}, [dialogOpen]);
 	const closeSession = useCallback(() => {
+		verification.current = null;
 		restoreFocus.current = true;
 		setSession(null);
 		setTerminal(null);
@@ -483,7 +497,6 @@ const AccountEntries: FC<{ authority: string }> = ({ authority }) => {
 		);
 	}, [status.data]);
 
-	const dialogOpen = !!session || !!terminal;
 	useEffect(
 		() => () => {
 			// A credential change unmounts this entire subtree, including the opener.
@@ -610,6 +623,26 @@ const AccountEntries: FC<{ authority: string }> = ({ authority }) => {
 		return true;
 	};
 
+	// A superseded refetch otherwise resolves to the observer's previous
+	// success. Neither that cache hit nor a different scope can verify a click.
+	const verify = async (view: GuardOffer) => {
+		if (!scope || verification.current) return false;
+		const attempt = Symbol();
+		verification.current = attempt;
+		try {
+			const fresh = await status.refetch({ throwOnError: true });
+			return (
+				verification.current === attempt &&
+				fresh.isSuccess &&
+				isGuardNoticeCurrent(client, scope, view, fresh.data)
+			);
+		} catch {
+			return false;
+		} finally {
+			if (verification.current === attempt) verification.current = null;
+		}
+	};
+
 	const settle = async (
 		phase: GuardDialogPhase,
 		request: GuardPromptView["declineRequest"],
@@ -625,12 +658,13 @@ const AccountEntries: FC<{ authority: string }> = ({ authority }) => {
 		// the same synchronous latch before awaiting so double clicks coalesce.
 		answersInFlight.add(current.view.approvalId);
 		setSession({ ...current, phase: "working" });
-		const fresh = await status.refetch();
-		answersInFlight.delete(current.view.approvalId);
-		if (
-			!fresh.isSuccess ||
-			!isGuardNoticeCurrent(client, scope, current.view)
-		) {
+		let confirmed: boolean;
+		try {
+			confirmed = await verify(current.view);
+		} finally {
+			answersInFlight.delete(current.view.approvalId);
+		}
+		if (!confirmed || !isGuardNoticeCurrent(client, scope, current.view)) {
 			closeSession();
 			return;
 		}
@@ -734,15 +768,17 @@ const AccountEntries: FC<{ authority: string }> = ({ authority }) => {
 	};
 
 	const open = async (view: GuardOffer, from: HTMLElement) => {
-		if (!scope || !isGuardNoticeCurrent(client, scope, view)) return;
-		const fresh = await status.refetch();
-		if (!fresh.isSuccess || !isGuardNoticeCurrent(client, scope, view)) return;
+		if (dialogOpen || !scope || !isGuardNoticeCurrent(client, scope, view))
+			return;
+		if (!(await verify(view)) || !isGuardNoticeCurrent(client, scope, view))
+			return;
 		opener.current = from;
 		if (view.approvalId === null) setTerminal(view);
 		else setSession({ view, phase: "idle" });
 	};
 	const openUnsent = (view: GuardPromptView, from: HTMLElement) => {
 		if (radientAuthoritySnapshot(client) !== authority) return;
+		verification.current = null;
 		opener.current = from;
 		const unsent = unsentCards.find(
 			(c) => c.view.approvalId === view.approvalId,

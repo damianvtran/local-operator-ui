@@ -3,8 +3,10 @@ import { planEntitlesOrgFeatures } from "@features/agent-hub/org-access";
 import { guardKeys } from "@features/guard/guard-hooks";
 import { teamBridgeKeys } from "@features/team-bridge/team-bridge-keys";
 import { agentMessagesApi } from "@shared/api/local-operator/agent-messages-api";
+import type { DesktopCapabilities } from "@shared/api/local-operator/desktop-api";
 import {
 	desktopFeatureEnabled,
+	desktopKeys,
 	useDesktopCapabilities,
 } from "@shared/api/local-operator/desktop-hooks";
 import type { MembershipsResult } from "@shared/api/radient/types";
@@ -18,7 +20,11 @@ import { useAgentMessagesOnboardingStore } from "@shared/store/agent-messages-on
 import { useUserStore } from "@shared/store/user-store";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import { AgentMessagesModel } from "./agent-messages-model";
+import type { AgentMessagesStatus } from "../../../../shared/agent-messages-contract";
+import {
+	AgentMessagesModel,
+	isNegativeTeamStatus,
+} from "./agent-messages-model";
 import { agentMessagesRefusal } from "./agent-messages-refusal";
 
 // One app-owned instance: later settings callers use checkAgentMessagesSurface,
@@ -32,6 +38,32 @@ export const agentMessagesModel = new AgentMessagesModel({
 export const checkAgentMessagesSurface = () =>
 	agentMessagesModel.check("surface_open");
 
+// Invalidation alone can join the very first in-flight read and retain its
+// stale answer. Let Bridge finish first so a throttle still owns its retry.
+async function refreshTeamReads(
+	client: QueryClient,
+	accountId: string,
+	authority: string,
+) {
+	const queryKey = teamBridgeKeys.statusFor(accountId);
+	const bridge = client.getQueryCache().find<AgentMessagesStatus>({ queryKey });
+	// An initial local Guard read has no result to protect. Drop that in-flight
+	// observation before invalidating; a later refetch already replaces it.
+	void client.cancelQueries({
+		queryKey: guardKeys.status,
+		predicate: (query) =>
+			query.state.status === "pending" &&
+			query.state.fetchStatus === "fetching",
+	});
+	void client.invalidateQueries({ queryKey: guardKeys.status });
+	if (bridge?.state.fetchStatus === "fetching")
+		await bridge.promise?.catch(() => undefined);
+	if (radientAuthoritySnapshot(client) !== authority) return;
+	const state = client.getQueryState<AgentMessagesStatus>(queryKey);
+	if (state?.status === "success" && isNegativeTeamStatus(state.data))
+		void client.invalidateQueries({ queryKey });
+}
+
 // Only observe successful, owner-checked responses already made by the app.
 // No membership request, focus polling or consent write originates here.
 function watchTeamActivation(
@@ -42,8 +74,37 @@ function watchTeamActivation(
 	const cache = client.getQueryCache();
 	const userKey = radientUserKeys.user();
 	const memberKey = membershipKeys.account(accountId);
+	// Capabilities is global. A read started before a login transition does
+	// not belong to the newly mounted observer, even for the same account.
+	let currentRead = false;
 	return cache.subscribe((event) => {
-		if (event.type !== "updated" || event.action.type !== "success") return;
+		if (
+			event.type !== "updated" ||
+			(event.action.type !== "success" && event.action.type !== "fetch")
+		)
+			return;
+		if (event.query === cache.find({ queryKey: desktopKeys.capabilities })) {
+			if (event.action.type === "fetch") {
+				currentRead = radientAuthoritySnapshot(client) === authority;
+				return;
+			}
+			const caps = event.query.state.data as DesktopCapabilities | null;
+			const revision = caps?.team_setup_revision;
+			if (
+				!currentRead ||
+				radientAuthoritySnapshot(client) !== authority ||
+				caps?.desktop_contract !== 1 ||
+				caps.desktop_auth !== "bearer" ||
+				!desktopFeatureEnabled(caps, "team_bridge", 1) ||
+				typeof revision !== "string" ||
+				!revision.trim() ||
+				!agentMessagesModel.observeSetupRevision(accountId, revision)
+			)
+				return;
+			void refreshTeamReads(client, accountId, authority);
+			return;
+		}
+		if (event.action.type !== "success") return;
 		if (
 			event.query !== cache.find({ queryKey: userKey }) &&
 			event.query !== cache.find({ queryKey: memberKey })
@@ -65,11 +126,7 @@ function watchTeamActivation(
 				.map((row) => row.tenant_id),
 		);
 		if (!agentMessagesModel.observeTeams(accountId, teams)) return;
-		// The Bridge page and no-key Guard notice have separate read caches.
-		void client.invalidateQueries({
-			queryKey: teamBridgeKeys.statusFor(accountId),
-		});
-		void client.invalidateQueries({ queryKey: guardKeys.status });
+		void refreshTeamReads(client, accountId, authority);
 	});
 }
 

@@ -262,7 +262,9 @@ export async function requestDesktopOutcome(
 		if (request.op === "capabilities" && !token && result?.result) {
 			// A backend may support the protocol while this app does not own its
 			// lifetime capability. Never turn that into an unauthenticated fallback.
-			result.result.desktop_available = false;
+			// A login-scoped hint has no place in public negotiation either.
+			const { team_setup_revision: _revision, ...publicCaps } = result.result;
+			result.result = { ...publicCaps, desktop_available: false };
 		}
 		return {
 			response: { status: response.status, body: result },

@@ -11,6 +11,16 @@ import {
 import { sessionIdPattern } from "../../../../shared/desktop-contract";
 
 export const AGENT_MESSAGES_STATUS_CACHE_MS = 5 * 60 * 1000;
+
+// Setup can obsolete a negative eligibility verdict, not a refusal or the
+// host's retry policy. The Bridge page consumes the same status contract.
+export function isNegativeTeamStatus(status?: AgentMessagesStatus | null) {
+	return (
+		status?.state === "ready" &&
+		!status.error &&
+		(status.surface_state === "A" || status.surface_state === "F")
+	);
+}
 export type AgentMessagesConsentIdentity = {
 	accountId: string;
 	tenantId: string;
@@ -63,6 +73,7 @@ export class AgentMessagesModel {
 	private accountId: string | null = null;
 	private authority: string | null = null;
 	private activeTeams = new Set<string>();
+	private setupRevision: string | undefined;
 	private blocked = false;
 	/**
 	 * Round-2 R2: set when the app became busy WHILE a status check was in
@@ -127,6 +138,16 @@ export class AgentMessagesModel {
 		if (activated) void this.teamActivated(accountId);
 		return activated;
 	}
+	/** Membership can arrive before setup finishes. The opaque completion is
+	 * a second, per-login freshness edge, never an entitlement or a grant. */
+	observeSetupRevision(accountId: string, revision: string) {
+		if (accountId !== this.accountId || revision === this.setupRevision)
+			return false;
+		this.setupRevision = revision;
+		void this.teamActivated(accountId);
+		return true;
+	}
+
 	/** A verified Team activation is a sign-in boundary for a previously
 	 * ineligible account, not a request to change a local or hub setting.
 	 * If a pre-activation check is still running, let it finish before deciding
@@ -135,9 +156,7 @@ export class AgentMessagesModel {
 		const generation = this.generation;
 		if (this.inFlight) await this.inFlight.promise;
 		if (!this.isCurrent(accountId, generation)) return;
-		const cached = this.lastChecks.get(accountId);
-		const surface = cached?.status?.surface_state;
-		if (!cached || (surface && surface !== "A" && surface !== "F")) return;
+		if (!isNegativeTeamStatus(this.lastChecks.get(accountId)?.status)) return;
 		this.invalidateStatus();
 		await this.check("sign_in");
 	}
@@ -149,6 +168,7 @@ export class AgentMessagesModel {
 		this.authority = authority;
 		this.lastChecks.clear();
 		this.activeTeams.clear();
+		this.setupRevision = undefined;
 		// In-flight IPC cannot be unsent; generation fences discard its response
 		// and prevent ANY subsequent local enable/designation for the next account.
 		this.generation += 1;
