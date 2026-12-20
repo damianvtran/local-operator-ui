@@ -230,11 +230,23 @@ async function fixture(run) {
 	});
 	window.HTMLElement.prototype.getBoundingClientRect = function () {
 		if (this.dataset.testBand !== undefined) return rect(0, window.innerHeight);
+		if (this.dataset.loComposerSplash !== undefined) {
+			const top = Number(this.dataset.loComposerSplash);
+			// Actual flex slot: workspace gutter, small-view band insets, quota
+			// margins and dock are not available to the greeting or its chips.
+			return rect(top, window.innerHeight - 8 - top - 4 - 16 - 110);
+		}
 		if (this.dataset.testFoot !== undefined)
 			return rect(0, Number.parseFloat(this.dataset.testFoot) || 0);
 		if (this.dataset.testSplash !== undefined) {
 			const stack = this.querySelector("[data-lo-suggestion-stack]");
-			return rect(0, 90 + (Number.parseFloat(stack?.style.maxHeight) || 156));
+			const fixed = this.parentElement?.hasAttribute("data-lo-composer-splash")
+				? 206
+				: 90;
+			return rect(
+				0,
+				fixed + (Number.parseFloat(stack?.style.maxHeight) || 156),
+			);
 		}
 		if (this.dataset.loSuggestionStack !== undefined)
 			return rect(90, Number.parseFloat(this.style.maxHeight) || 156);
@@ -256,6 +268,7 @@ async function fixture(run) {
 		generation = 0,
 		disabled = false,
 		footHeight = null,
+		slotTop,
 	}) {
 		const [band, setBand] = useState(null);
 		const [splash, setSplash] = useState(null);
@@ -273,17 +286,21 @@ async function fixture(run) {
 				messages === 0 &&
 				h(
 					"div",
-					{ key: generation, ref: setSplash, "data-test-splash": "" },
-					h(MeasuredSuggestionStack, {
-						band,
-						splash,
-						foot: footHeight === null ? undefined : foot,
-						suggestions,
-						disabled,
-						onSelect: (suggestion) => sent.push(suggestion),
-						focusComposer: () =>
-							window.document.querySelector("textarea").focus(),
-					}),
+					{ "data-lo-composer-splash": slotTop },
+					h(
+						"div",
+						{ key: generation, ref: setSplash, "data-test-splash": "" },
+						h(MeasuredSuggestionStack, {
+							band,
+							splash,
+							foot: footHeight === null ? undefined : foot,
+							suggestions,
+							disabled,
+							onSelect: (suggestion) => sent.push(suggestion),
+							focusComposer: () =>
+								window.document.querySelector("textarea").focus(),
+						}),
+					),
 				),
 			footHeight !== null &&
 				h("div", { ref: setFoot, "data-test-foot": String(footHeight) }),
@@ -477,6 +494,47 @@ test("the docked composer's foot is part of the budget, and is observed", async 
 		);
 		await api.render();
 		assertCapped(api);
+	});
+});
+
+test("Other expansion resizes only the splash slot: cap whole rows, recover focus and restore without oscillating", async () => {
+	await fixture(async (api) => {
+		// Hosted 1380x900: the 222px bar starts at 149.625, then Other adds
+		// 46.0625px. Use a fixed four-row sample with a wrapped label and
+		// 206px of greeting, gaps and tip. No window, foot or font change.
+		api.window.innerHeight = 900;
+		const slotTop = 149.625 + 222 + 2;
+		await api.render({ footHeight: 110, slotTop });
+		const slot = api.stack().closest("[data-lo-composer-splash]");
+		const observer = api.liveObservers()[0];
+		const resizeSlot = async (top) => {
+			slot.dataset.loComposerSplash = String(top);
+			if (observer.nodes.has(slot)) await act(() => observer.callback());
+		};
+		assert.equal(api.stack().style.maxHeight, "");
+		api.buttons()[3].focus();
+		await resizeSlot(slotTop + 46.0625);
+		assert.equal(api.stack().style.maxHeight, "120px");
+		assert.equal(api.window.document.activeElement.tagName, "TEXTAREA");
+		assert.equal(api.buttons()[3].disabled, true);
+		api.buttons()[3].focus();
+		assert.equal(api.window.document.activeElement.tagName, "TEXTAREA");
+		await act(() => observer.callback());
+		assert.equal(
+			api.stack().style.maxHeight,
+			"120px",
+			"capping the group cannot change its budget",
+		);
+		await resizeSlot(slotTop + 160);
+		assert.equal(
+			api.stack().style.maxHeight,
+			"28px",
+			"retain the first row on short panes",
+		);
+		await resizeSlot(slotTop);
+		assert.equal(api.stack().style.maxHeight, "");
+		assert.equal(api.buttons()[3].disabled, false);
+		assert.equal(api.buttons()[3].tabIndex, 0);
 	});
 });
 

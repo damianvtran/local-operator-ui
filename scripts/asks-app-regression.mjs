@@ -20,7 +20,11 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { ASK_SESSION_IDS, startAsksAppFixture } from "./asks-app-fixture.mjs";
+import {
+	ASK_SESSION_IDS,
+	RESIDENT_RELEASE_DOOR,
+	startAsksAppFixture,
+} from "./asks-app-fixture.mjs";
 import { isEntryPoint } from "./entry-point.mjs";
 import {
 	modelUncertaintyCase,
@@ -1299,8 +1303,43 @@ async function driveModernAskBarAsks(ctx) {
 		`${kind}: expanding Ask Bar must not displace the open browser canvas`,
 	);
 
+	// Capture both legs before the same real press. A reachable textarea centre
+	// alone missed a clipped action row on the three-row control. Measure the
+	// entire dock against the visible chat column, not just the window height.
+	await frame("ask-bar-other-expanded");
+	const dock = await cdp.evaluate(`(() => {
+		const input = document.querySelector(${JSON.stringify(COMPOSER)});
+		const foot = input.closest("[data-lo-composer-foot]");
+		const column = input.closest('[data-tour-tag="chat-column"]');
+		const box = el => {
+			const { top, bottom, left, right } = el.getBoundingClientRect();
+			return { top, bottom, left, right };
+		};
+		const bounds = box(column);
+		return {
+			viewport: {width: innerWidth, height: innerHeight}, column: bounds,
+			ask: box(column.querySelector('[data-lo-ask-bar="expanded"]')),
+			foot: box(foot), input: box(input), rail: box(foot.querySelector("[data-lo-composer-rail]")),
+		};
+	})()`);
+	stamp("expandedComposer", dock);
+
 	/* 5. Cross-conversation draft persistence/isolation + A->B->A minimized Ask Bar retention. */
 	await press(COMPOSER);
+	if (kind === "candidate") {
+		for (const part of ["foot", "input", "rail"]) {
+			const rect = dock[part];
+			assert(
+				rect.bottom > rect.top &&
+					rect.right > rect.left &&
+					rect.top >= Math.max(0, dock.column.top, dock.ask.bottom) &&
+					rect.bottom <= Math.min(dock.viewport.height, dock.column.bottom) &&
+					rect.left >= Math.max(0, dock.column.left) &&
+					rect.right <= Math.min(dock.viewport.width, dock.column.right),
+				`expanded Other draft clips composer ${part}: ${JSON.stringify(dock)}`,
+			);
+		}
+	}
 	await insertText(COMPOSER_DRAFT_A);
 	await wait(
 		`document.querySelector(${JSON.stringify(COMPOSER)})?.value === ${JSON.stringify(COMPOSER_DRAFT_A)}`,
@@ -4435,6 +4474,7 @@ export const CASES = {
 					"before-browser",
 					"populated-asks",
 					"ask-bar-minimized",
+					"ask-bar-other-expanded",
 					"session-a-b-a",
 					"escape-to-composer",
 					"header-menu",
@@ -4446,6 +4486,7 @@ export const CASES = {
 					"before-browser",
 					"populated-asks",
 					"ask-bar-minimized",
+					"ask-bar-other-expanded",
 					"session-a-b-a",
 					"escape-to-composer",
 					"header-menu",
@@ -6309,6 +6350,23 @@ async function main() {
 }
 
 /**
+ * releaseResidentSession() can run more than once during shutdown: even the
+ * interrupted control recorded two authenticated DELETEs. The fixture has no
+ * resident pin and still replies 405 (unsupported relay in session-lease.ts).
+ * Admit only that exact request, not an arbitrary release or another binding.
+ */
+function isResidentRelease(request) {
+	return (
+		request.method === RESIDENT_RELEASE_DOOR.method &&
+		request.path === RESIDENT_RELEASE_DOOR.path &&
+		// The fixture's own classification of the exact `?binding=default` query;
+		// a record that never carried it (or carried `false`) is not this door.
+		request.residentRelease === true &&
+		request.authenticated === true
+	);
+}
+
+/**
  * Every request this run made of the fixture, against what the fixture is
  * allowed to have served.
  *
@@ -6317,9 +6375,10 @@ async function main() {
  * proxy (`POST /v1/desktop/radient`) is a POST the app legitimately makes for its
  * quota notice and the fixture answers for the READ operations only, so it is
  * admitted here as a read door - the forbidden-write pattern below is what keeps
- * the turn and answer routes shut, and it is checked first.
+ * the turn and answer routes shut, and it is checked first. Shutdown releases must
+ * match `RESIDENT_RELEASE_DOOR` above.
  */
-function assertTrafficAllowed(requests) {
+export function assertTrafficAllowed(requests) {
 	const forbidden =
 		/\/(send|answer|answers|interrupt|steer|messages|turns)(\/|$|\?)/;
 	for (const request of requests) {
@@ -6327,13 +6386,13 @@ function assertTrafficAllowed(requests) {
 			!forbidden.test(request.path),
 			`fixture traffic reached a forbidden write: ${request.method} ${request.path}`,
 		);
-		const allowedPost = [
-			"/watch",
-			"/__fixture/state",
-			"/v1/desktop/radient",
-		].some((suffix) => request.path.endsWith(suffix));
+		const allowedPost =
+			request.method === "POST" &&
+			["/watch", "/__fixture/state", "/v1/desktop/radient"].some((suffix) =>
+				request.path.endsWith(suffix),
+			);
 		assert(
-			request.method === "GET" || allowedPost,
+			request.method === "GET" || allowedPost || isResidentRelease(request),
 			`fixture traffic used an unmodelled method: ${request.method} ${request.path}`,
 		);
 		/*

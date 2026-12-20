@@ -258,6 +258,17 @@ async function readJsonBody(req) {
 	}
 }
 
+/**
+ * The product's shutdown release of the resident computer-session pin
+ * (`releaseResidentSession()`, #2569): `DELETE <relay>/v1/desktop/computer/session/resident?binding=default`.
+ * The fixture classifies it; `asks-app-regression.mjs` decides whether to admit it.
+ */
+export const RESIDENT_RELEASE_DOOR = Object.freeze({
+	method: "DELETE",
+	path: "/v1/desktop/computer/session/resident",
+	search: "?binding=default",
+});
+
 export async function startAsksAppFixture({
 	root,
 	port = 8080,
@@ -511,6 +522,15 @@ export async function startAsksAppFixture({
 			path,
 			authenticated: req.headers.authorization === `Bearer ${token}`,
 		};
+		// Match the original target, not a normalized path or the first of several
+		// binding values. Only the classification belongs in the uploaded manifest.
+		if (
+			req.method === RESIDENT_RELEASE_DOOR.method &&
+			path === RESIDENT_RELEASE_DOOR.path
+		)
+			request.residentRelease =
+				req.url ===
+				`${RESIDENT_RELEASE_DOOR.path}${RESIDENT_RELEASE_DOOR.search}`;
 		requests.push(request);
 		const json = (body, status = 200) => sendJson(res, body, status);
 		if (path === "/health") return json(envelope(identity));

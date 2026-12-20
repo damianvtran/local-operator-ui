@@ -83,24 +83,31 @@ const MeasuredSuggestionStackBase = ({
 	useLayoutEffect(() => {
 		const stack = stackRef.current;
 		if (!band || !splash || !stack || suggestions.length === 0) return;
+		// The flex slot already excludes the dock, quota line and in-flow content
+		// above the band. An expanding Ask Bar can resize just this slot without
+		// resizing the window, the content group or the dock. Its zero flex basis
+		// keeps that allocation independent of the cap and optical spacer.
+		const slot = splash.closest<HTMLElement>("[data-lo-composer-splash]");
 		let disposed = false;
 		const measure = () => {
 			if (disposed) return;
-			const style = window.getComputedStyle(band);
-			const room =
-				window.innerHeight -
-				band.getBoundingClientRect().top -
-				Number.parseFloat(style.paddingTop) -
-				Number.parseFloat(style.paddingBottom);
-			// Subtracting the current stack box cancels its current cap. The budget
-			// depends on fixed content, not on the answer being measured: the rest of
-			// the splash group (mark, greeting, tip) plus the docked composer foot the
-			// group shares the band with. Without the foot term the chips were allowed
-			// the composer's whole height again and ran under it at the window floor.
+			let room: number;
+			if (slot) {
+				room = slot.getBoundingClientRect().height;
+			} else {
+				// Standalone stacks have no independently allocated splash slot.
+				const style = window.getComputedStyle(band);
+				room =
+					window.innerHeight -
+					band.getBoundingClientRect().top -
+					Number.parseFloat(style.paddingTop) -
+					Number.parseFloat(style.paddingBottom) -
+					(foot?.getBoundingClientRect().height ?? 0);
+			}
+			// Cancel the current cap; only the greeting, gaps and tip are fixed.
 			const fixed =
 				splash.getBoundingClientRect().height -
-				stack.getBoundingClientRect().height +
-				(foot?.getBoundingClientRect().height ?? 0);
+				stack.getBoundingClientRect().height;
 			const top = stack.getBoundingClientRect().top;
 			const buttons = Array.from(stack.children) as HTMLButtonElement[];
 			const boxes = buttons.map((button) => button.getBoundingClientRect());
@@ -131,6 +138,7 @@ const MeasuredSuggestionStackBase = ({
 		window.addEventListener("resize", measure);
 		const observer = new ResizeObserver(measure);
 		observer.observe(splash);
+		if (slot) observer.observe(slot);
 		if (foot) observer.observe(foot);
 		const rootObserver =
 			typeof MutationObserver !== "undefined"

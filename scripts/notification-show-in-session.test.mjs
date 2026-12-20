@@ -164,6 +164,7 @@ const bundle = await build({
 			'export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";',
 			'export { DrawerUpdates } from "./src/renderer/src/features/notifications/components/drawer-updates";',
 			'export { createNotificationFixture } from "./src/renderer/src/features/notifications/notifications-fixture";',
+			'export { IN_VIEW_DWELL_MS } from "./src/renderer/src/features/notifications/in-view-read";',
 			'export { __resetTurnCollapseOpen } from "./src/renderer/src/shared/store/turn-collapse-open";',
 		].join("\n"),
 		resolveDir: process.cwd(),
@@ -212,6 +213,7 @@ const {
 	CanonicalTranscript,
 	DrawerUpdates,
 	createNotificationFixture,
+	IN_VIEW_DWELL_MS,
 	__resetTurnCollapseOpen,
 } = await import(bundlePath.href);
 await unlink(bundlePath);
@@ -635,41 +637,88 @@ test("lifted [data-notification-owner] encloses transcript and composer without 
 		}
 	};
 
-	// Input in sidebar (outside [data-notification-owner]) must NOT acknowledge.
-	dispatchTrustedKey(container.querySelector("[data-test-sidebar-btn]"));
-	await new Promise((resolve) => setTimeout(resolve, 1_150));
-	assert.equal(
-		seenRequests.length,
-		0,
-		"keydown in sidebar outside [data-notification-owner] never posts seen",
-	);
-
-	// Input in composer (sibling of transcript INSIDE [data-notification-owner]) DOES acknowledge.
-	// Return the element matching whichever flag is queried by coordinates.
-	notifyFlag.getBoundingClientRect = () => ({
-		left: 10,
-		top: 10,
-		width: 200,
-		height: 20,
-		right: 210,
-		bottom: 30,
-	});
-	assistantFlag.getBoundingClientRect = () => ({
-		left: 10,
-		top: 60,
-		width: 200,
-		height: 20,
-		right: 210,
-		bottom: 80,
-	});
-	window.document.elementFromPoint = (_x, y) =>
-		y < 40 ? notifyFlag : assistantFlag;
-
-	dispatchTrustedKey(container.querySelector("[data-test-composer]"));
+	/*
+	 * THE DWELL IS DRIVEN, NOT WAITED ON.
+	 *
+	 * The product holds an input edge for IN_VIEW_DWELL_MS (contract § 6.4 d)
+	 * before it posts. This used to sleep a wall-clock 1.15 s and then `settle` up
+	 * to 2.5 s for the post, which is two bounds on a clock the test does not own:
+	 * the red nightlies (2026-12-09, 2026-12-20) were that `settle` seeing no
+	 * request. The cause was in the product's own timer (an early wake read as a
+	 * failed dwell and the edge dropped, see `in-view-read.ts`), and a wall-clock
+	 * wait cannot tell that from a slow runner. A fake `setTimeout` + `Date` makes
+	 * the elapsed time the test's to choose, so both halves are exact: nothing
+	 * posts one millisecond short of the dwell, and the post lands at the dwell.
+	 * Enabled only now, after the mount, because mounting `settle`s on real timers.
+	 */
 	assert.ok(
-		await settle(() => seenRequests.length > 0, 2_500),
-		"keydown in composer inside [data-notification-owner] posts notifications.seen after dwell",
+		IN_VIEW_DWELL_MS >= 1_000,
+		"the dwell this test drives is the contract's 1 s floor or more, never shortened to make the test pass",
 	);
+	t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+	// Advance the fake clock inside `act` (the post's cache write is a React
+	// update), then let the post's promise chain run: the fixture bridge resolves
+	// in microtasks, so a few macrotask turns settle it with no clock involved.
+	const advance = (ms) =>
+		act(async () => {
+			t.mock.timers.tick(ms);
+			for (let turn = 0; turn < 20; turn += 1)
+				await new Promise((resolve) => setImmediate(resolve));
+		});
+	try {
+		// Input in sidebar (outside [data-notification-owner]) must NOT acknowledge,
+		// however long the fake clock runs on afterwards.
+		const beforeSidebar = Date.now();
+		dispatchTrustedKey(container.querySelector("[data-test-sidebar-btn]"));
+		await advance(IN_VIEW_DWELL_MS * 3);
+		assert.equal(
+			Date.now() - beforeSidebar,
+			IN_VIEW_DWELL_MS * 3,
+			"the fake clock really ran three dwells past the sidebar key",
+		);
+		assert.equal(
+			seenRequests.length,
+			0,
+			"keydown in sidebar outside [data-notification-owner] never posts seen",
+		);
+
+		// Input in composer (sibling of transcript INSIDE [data-notification-owner]) DOES acknowledge.
+		// Return the element matching whichever flag is queried by coordinates.
+		notifyFlag.getBoundingClientRect = () => ({
+			left: 10,
+			top: 10,
+			width: 200,
+			height: 20,
+			right: 210,
+			bottom: 30,
+		});
+		assistantFlag.getBoundingClientRect = () => ({
+			left: 10,
+			top: 60,
+			width: 200,
+			height: 20,
+			right: 210,
+			bottom: 80,
+		});
+		window.document.elementFromPoint = (_x, y) =>
+			y < 40 ? notifyFlag : assistantFlag;
+
+		dispatchTrustedKey(container.querySelector("[data-test-composer]"));
+		await advance(IN_VIEW_DWELL_MS - 1);
+		assert.equal(
+			seenRequests.length,
+			0,
+			"nothing is posted before the dwell has elapsed (a scroll-past or a half-second glance is not a read)",
+		);
+		await advance(1);
+		assert.equal(
+			seenRequests.length,
+			1,
+			"keydown in composer inside [data-notification-owner] posts notifications.seen once the dwell has elapsed",
+		);
+	} finally {
+		t.mock.timers.reset();
+	}
 	const postedIds = seenRequests
 		.flatMap((req) => req.items.map((entryItem) => entryItem.id))
 		.sort();

@@ -14013,7 +14013,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					 * band. A switch into a session that really is empty is the only case
 					 * that then moves, and that is the honest move.
 					 */
-					bandCentred ? "grow" : "shrink-0",
+					bandCentred ? "min-h-0 grow" : "shrink-0",
 					/*
 					 * NO TRANSITION ON THE BAND'S LAYOUT, stated because reduced motion
 					 * otherwise adds one (QA round 1, Q3). The global cap in
@@ -14094,13 +14094,10 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				<div
 					data-lo-composer-splash=""
 					className={cn(
-						"flex w-full flex-col items-center justify-center",
-						// Counterbalance the bottom-docked composer's height on normal/tall
-						// windows so the splash reads optically centered while collapsing
-						// smoothly toward 0 on short viewports.
-						bandCentred
-							? "grow pt-[clamp(0px,calc((100vh-560px)*0.45),116px)]"
-							: null,
+						"flex w-full flex-col items-center justify-center-safe",
+						// Only the splash may scroll if even the greeting, first row and
+						// tip cannot fit. The foot and its popup stay outside this slot.
+						bandCentred && "min-h-0 grow basis-0 overflow-y-auto",
 						// The band's reason, for the same `grow` flip (Q3, see the band).
 						"transition-none",
 					)}
@@ -14109,7 +14106,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 						ref={setSplash}
 						className={cn(
 							showSplash
-								? "flex w-full flex-col items-center gap-6 py-4"
+								? "flex w-full shrink-0 flex-col items-center gap-6 py-4"
 								: "hidden",
 						)}
 					>
@@ -14193,6 +14190,16 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 							</>
 						) : null}
 					</div>
+					{/* The optical counterweight belongs to free space, not the
+					    group's minimum height. Its inner padding sizes a shrinkable
+					    spacer: when an Ask Bar grows, this yields before any chips.
+					    Keep the measured group the stable first child of the paper. */}
+					{bandCentred && (
+						<div
+							aria-hidden="true"
+							className="order-first min-h-0 overflow-clip before:block before:pt-[clamp(0px,calc((100vh-560px)*0.45),116px)]"
+						/>
+					)}
 				</div>
 				{/*
 				 * THE PRE-EMPTIVE QUOTA NOTICE (design §6). One quiet line on the
@@ -14240,10 +14247,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					</div>
 				) : null}
 				{/*
-				 * THE FOOT: the composer's form, docked. Its node is handed to the
-				 * suggestion cap as the third term of its budget, because the chips now
-				 * share the band's height with the composer below them rather than
-				 * containing it (`measured-suggestion-stack.tsx`).
+				 * THE FOOT: the docked form. Its growth reduces the flex slot above
+				 * it; the chip cap observes both, without subtracting the foot twice.
 				 */}
 				<div ref={setFoot} data-lo-composer-foot="" className="w-full">
 					{inputContent}

@@ -2237,6 +2237,7 @@ function stubModernAskBarContext(
 		step9WrongHeader = false,
 		step9WrongActiveSession = false,
 		connectionErrorVisible = true,
+		composerBottom = 888,
 	} = {},
 ) {
 	const state = {
@@ -2479,6 +2480,18 @@ function stubModernAskBarContext(
 	});
 
 	const evaluate = async (expr) => {
+		if (expr.includes("data-lo-composer-rail")) {
+			assert.ok(state.otherDraft && state.barExpanded && state.browserOpen);
+			const box = (top, bottom) => ({ top, bottom, left: 292, right: 788 });
+			return {
+				viewport: { width: 1380, height: 900 },
+				column: box(40, 892),
+				ask: box(149.625, 417.6875),
+				foot: box(composerBottom - 110, composerBottom),
+				input: box(composerBottom - 72, composerBottom - 38),
+				rail: box(composerBottom - 36, composerBottom),
+			};
+		}
 		if (expr.includes("data-workspace-canvas-trigger")) {
 			if (state.browserOpen) return { state: "open", action: null };
 			return {
@@ -2694,7 +2707,18 @@ test("modern Ask Bar drive proves collapse/expand, drafts, Escape composer focus
 		const minFrame = run.frames.find((f) => f.label === "ask-bar-minimized");
 		assert.equal(minFrame?.askBarPolicy?.surface, "ask-bar");
 		assert.equal(minFrame?.askBarPolicy?.browserCoexisted, true);
+		const expanded = run.frames.find(
+			(f) => f.label === "ask-bar-other-expanded",
+		);
+		assert.equal(expanded.expandedComposer.rail.bottom, 888);
 	}
+
+	// Textarea centre still fits, but the toolbar would be clipped by the pane.
+	const clipped = stubModernAskBarContext("candidate", { composerBottom: 920 });
+	await assert.rejects(
+		() => CASES.asks.drive(clipped.ctx),
+		/clips composer foot/,
+	);
 
 	// Reopen variant of WorkspaceCanvasTrigger also works.
 	const reopenRun = stubModernAskBarContext("candidate", {

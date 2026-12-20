@@ -70,7 +70,7 @@ const DRAFT_STAGE_DISPATCHER_GATE =
 const SPLASH_YIELDS_TO_PICKER =
 	/showEmptyChatPrompt && !\(slash\.open && slash\.phase === "argument"\)/;
 const SPLASH_CLASS_READS_YIELD =
-	/showSplash\s*\?\s*"flex w-full flex-col items-center gap-6 py-4"/;
+	/showSplash\s*\?\s*"flex w-full shrink-0 flex-col items-center gap-6 py-4"\s*:\s*"hidden"/;
 const DRAFT_ROSTER_EMPTY_COPY_GUARD =
 	/emptyCopy:\s*rows\.length === 0\s*\?\s*draftRosterSource/;
 /* The one predicate's call sites (agent review round 1, F5). */
