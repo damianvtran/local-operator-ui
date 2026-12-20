@@ -1303,8 +1303,43 @@ async function driveModernAskBarAsks(ctx) {
 		`${kind}: expanding Ask Bar must not displace the open browser canvas`,
 	);
 
+	// Capture both legs before the same real press. A reachable textarea centre
+	// alone missed a clipped action row on the three-row control. Measure the
+	// entire dock against the visible chat column, not just the window height.
+	await frame("ask-bar-other-expanded");
+	const dock = await cdp.evaluate(`(() => {
+		const input = document.querySelector(${JSON.stringify(COMPOSER)});
+		const foot = input.closest("[data-lo-composer-foot]");
+		const column = input.closest('[data-tour-tag="chat-column"]');
+		const box = el => {
+			const { top, bottom, left, right } = el.getBoundingClientRect();
+			return { top, bottom, left, right };
+		};
+		const bounds = box(column);
+		return {
+			viewport: {width: innerWidth, height: innerHeight}, column: bounds,
+			ask: box(column.querySelector('[data-lo-ask-bar="expanded"]')),
+			foot: box(foot), input: box(input), rail: box(foot.querySelector("[data-lo-composer-rail]")),
+		};
+	})()`);
+	stamp("expandedComposer", dock);
+
 	/* 5. Cross-conversation draft persistence/isolation + A->B->A minimized Ask Bar retention. */
 	await press(COMPOSER);
+	if (kind === "candidate") {
+		for (const part of ["foot", "input", "rail"]) {
+			const rect = dock[part];
+			assert(
+				rect.bottom > rect.top &&
+					rect.right > rect.left &&
+					rect.top >= Math.max(0, dock.column.top, dock.ask.bottom) &&
+					rect.bottom <= Math.min(dock.viewport.height, dock.column.bottom) &&
+					rect.left >= Math.max(0, dock.column.left) &&
+					rect.right <= Math.min(dock.viewport.width, dock.column.right),
+				`expanded Other draft clips composer ${part}: ${JSON.stringify(dock)}`,
+			);
+		}
+	}
 	await insertText(COMPOSER_DRAFT_A);
 	await wait(
 		`document.querySelector(${JSON.stringify(COMPOSER)})?.value === ${JSON.stringify(COMPOSER_DRAFT_A)}`,
@@ -4439,6 +4474,7 @@ export const CASES = {
 					"before-browser",
 					"populated-asks",
 					"ask-bar-minimized",
+					"ask-bar-other-expanded",
 					"session-a-b-a",
 					"escape-to-composer",
 					"header-menu",
@@ -4450,6 +4486,7 @@ export const CASES = {
 					"before-browser",
 					"populated-asks",
 					"ask-bar-minimized",
+					"ask-bar-other-expanded",
 					"session-a-b-a",
 					"escape-to-composer",
 					"header-menu",
