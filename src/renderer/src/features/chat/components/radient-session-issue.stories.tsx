@@ -53,6 +53,7 @@ const Frame = ({
 			onSignIn={noop}
 			onCancel={noop}
 			onDismiss={noop}
+			onSnooze={noop}
 			isSmallView={isSmallView}
 		/>
 	</div>
@@ -61,13 +62,24 @@ const Frame = ({
 /** The login is dead: one action, and (since 2026-11-06) no terminal line under it. */
 export const NeedsSignIn: Story = {
 	render: () => (
-		<Frame issue={{ kind: "needs-sign-in", remedy: REMEDY }} width={720} />
+		<Frame
+			issue={{
+				kind: "needs-sign-in",
+				remedy: REMEDY,
+				reason: null,
+				orgName: null,
+				hasTunnel: true,
+			}}
+			width={720}
+		/>
 	),
 };
 
 /** A sign-in from this callout is in flight (also what the bounded re-read shows). */
 export const SigningIn: Story = {
-	render: () => <Frame issue={{ kind: "signing-in" }} width={720} />,
+	render: () => (
+		<Frame issue={{ kind: "signing-in", hasTunnel: true }} width={720} />
+	),
 };
 
 /**
@@ -76,7 +88,16 @@ export const SigningIn: Story = {
  */
 export const NotCleared: Story = {
 	render: () => (
-		<Frame issue={{ kind: "not-cleared", remedy: REMEDY }} width={720} />
+		<Frame
+			issue={{
+				kind: "not-cleared",
+				remedy: REMEDY,
+				reason: null,
+				orgName: null,
+				hasTunnel: true,
+			}}
+			width={720}
+		/>
 	),
 };
 
@@ -84,7 +105,13 @@ export const NotCleared: Story = {
 export const NotClearedNarrow: Story = {
 	render: () => (
 		<Frame
-			issue={{ kind: "not-cleared", remedy: REMEDY }}
+			issue={{
+				kind: "not-cleared",
+				remedy: REMEDY,
+				reason: null,
+				orgName: null,
+				hasTunnel: true,
+			}}
 			width={440}
 			isSmallView
 		/>
@@ -99,6 +126,79 @@ export const Failed: Story = {
 				kind: "settled",
 				message: "Sign-in failed: the browser step was not completed.",
 				canRetry: true,
+			}}
+			width={720}
+		/>
+	),
+};
+
+/** Non-tunnel org-MFA enrollment required: quiet "Not now" sits beside the primary link. */
+export const NeedsSignInMfaEnrollment: Story = {
+	render: () => (
+		<Frame
+			issue={{
+				kind: "needs-sign-in",
+				remedy: null,
+				reason: "mfa_enrollment_required",
+				orgName: "Acme Corp",
+				hasTunnel: false,
+			}}
+			width={720}
+		/>
+	),
+};
+
+/** Narrow viewport with an unbroken 80-char org name, pinning wrap behaviour without horizontal overflow. */
+export const NeedsSignInMfaEnrollmentNarrowLongOrg: Story = {
+	render: () => (
+		<Frame
+			issue={{
+				kind: "needs-sign-in",
+				remedy: null,
+				reason: "mfa_enrollment_required",
+				orgName: "A".repeat(80),
+				hasTunnel: false,
+			}}
+			width={390}
+			isSmallView
+		/>
+	),
+};
+
+/** Tunnel-configured org-MFA fresh re-authentication required (no "Not now" dismissal). */
+export const NeedsSignInMfaReauth: Story = {
+	render: () => (
+		<Frame
+			issue={{
+				kind: "needs-sign-in",
+				remedy: REMEDY,
+				reason: "mfa_reauth_required",
+				orgName: "Acme Corp",
+				hasTunnel: true,
+			}}
+			width={720}
+		/>
+	),
+};
+
+/** Non-tunnel sign-in in flight: models resume copy with 10-minute expiry. */
+export const SigningInNoTunnel: Story = {
+	render: () => (
+		<Frame issue={{ kind: "signing-in", hasTunnel: false }} width={720} />
+	),
+};
+
+/** Browser-canceled OAuth flow: neutral calm treatment with retryable Sign in and quiet Not now. */
+export const BrowserCancelled: Story = {
+	render: () => (
+		<Frame
+			issue={{
+				kind: "settled",
+				message:
+					"Sign-in was canceled in your browser. Start again when you are ready.",
+				canRetry: true,
+				cancelled: true,
+				hasTunnel: false,
 			}}
 			width={720}
 		/>

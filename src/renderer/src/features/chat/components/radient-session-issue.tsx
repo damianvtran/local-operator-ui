@@ -57,6 +57,8 @@
  * (`DesktopAuth.start` refuses a concurrent one with 409).
  */
 
+import { ORG_MARK } from "@features/guard/guard-org-mark";
+import { OrgText } from "@features/guard/guard-org-text";
 import { Spinner } from "@shared/components/common/spinner";
 import {
 	Alert,
@@ -65,6 +67,7 @@ import {
 	Button,
 } from "@shared/components/ui";
 import type {
+	RadientOrgMfaReason,
 	RadientRefusal,
 	RadientSessionIssue,
 } from "@shared/hooks/use-radient-session-issue";
@@ -77,7 +80,7 @@ import {
 	openConsolePage,
 } from "@shared/utils/radient-account-copy";
 import { ArrowUpRight } from "lucide-react";
-import { type FC, useEffect, useRef } from "react";
+import { type FC, type ReactNode, useEffect, useRef } from "react";
 import { CHAT_MEASURE } from "../chat-measure";
 import { shouldRestoreComposerFocus } from "./composer-focus";
 
@@ -90,6 +93,11 @@ export type RadientSessionIssueCalloutProps = {
 	onCancel: () => void;
 	/** Clear a settled refusal this surface cannot act on. */
 	onDismiss: () => void;
+	/**
+	 * Session-scoped "Not now" handler for non-tunnel sessions (`!hasTunnel`).
+	 * Omitted or ignored when a tunnel connector is configured on this machine.
+	 */
+	onSnooze?: () => void;
 	/** Whether the composer band is in its narrow-window layout. */
 	isSmallView?: boolean;
 	/**
@@ -104,6 +112,48 @@ export type RadientSessionIssueCalloutProps = {
 	onFocusComposer?: () => void;
 };
 
+/** Localized alert title for an org-MFA dead-grant reason. */
+export function radientOrgMfaTitle(reason: RadientOrgMfaReason): string {
+	return reason === "mfa_reauth_required"
+		? t("ui.chat.radient_session.title.mfa_reauth_required")
+		: t("ui.chat.radient_session.title.mfa_enrollment_required");
+}
+
+/**
+ * Localized alert prose for an org-MFA dead-grant reason, isolating any
+ * sanitized `orgName` in `<bdi>` via `OrgText` so untrusted admin-chosen org
+ * names cannot disturb RTL/LTR sentence flow or ICU formatting.
+ */
+export function radientOrgMfaProse(
+	reason: RadientOrgMfaReason,
+	orgName: string | null,
+): ReactNode {
+	if (reason === "mfa_reauth_required") {
+		if (orgName) {
+			return (
+				<OrgText
+					text={t("ui.chat.radient_session.prose.mfa_reauth_required", {
+						org_name: ORG_MARK,
+					})}
+					org={orgName}
+				/>
+			);
+		}
+		return t("ui.chat.radient_session.prose.mfa_reauth_required_generic");
+	}
+	if (orgName) {
+		return (
+			<OrgText
+				text={t("ui.chat.radient_session.prose.mfa_enrollment_required", {
+					org_name: ORG_MARK,
+				})}
+				org={orgName}
+			/>
+		);
+	}
+	return t("ui.chat.radient_session.prose.mfa_enrollment_required_generic");
+}
+
 /**
  * The issue's own sentence, per state.
  *
@@ -111,9 +161,12 @@ export type RadientSessionIssueCalloutProps = {
  * differ only in tone cannot drift into saying different things about the same
  * situation.
  */
-function issueProse(issue: RadientSessionIssue): string | null {
+function issueProse(issue: RadientSessionIssue): ReactNode {
 	switch (issue.kind) {
 		case "needs-sign-in":
+			if (issue.reason) {
+				return radientOrgMfaProse(issue.reason, issue.orgName);
+			}
 			/*
 			 * TWO CLAUSES THIS SENTENCE USED TO CARRY, REMOVED ON MEASUREMENT
 			 * (design round 1's D3/D4, agent review round 1's MIN-3).
@@ -135,16 +188,14 @@ function issueProse(issue: RadientSessionIssue): string | null {
 			return t("ui.chat.radient_session.prose.needs_sign_in");
 		case "signing-in":
 			/*
-			 * The second clause is what actually ends an unfinished attempt, and
-			 * it is stated here rather than when it fires (UX round 1, U4): the
-			 * browser leg gives up on its own after about five minutes, well
-			 * before the operation's 900 s bound, and the sentence the backend
-			 * then sends sends the operator to inspect a provider that is fine.
-			 * "A few minutes" rather than the rig's seconds figure: the bound is
-			 * the backend's, this surface does not own it, and a number written
-			 * here is a number that goes stale silently.
+			 * Split by `hasTunnel`: non-tunnel users never see "connector" jargon,
+			 * and both variants name the 10-minute browser callback window (raised
+			 * from 5 minutes in Slice S4 so first-time MFA enrollment fits in one
+			 * pass).
 			 */
-			return t("ui.chat.radient_session.prose.signing_in");
+			return issue.hasTunnel
+				? t("ui.chat.radient_session.prose.signing_in")
+				: t("ui.chat.radient_session.prose.signing_in_no_tunnel");
 		case "input-required":
 			return t("ui.chat.radient_session.prose.input_required", {
 				message: issue.message,
@@ -193,6 +244,7 @@ export const RadientSessionIssueCallout: FC<
 	onSignIn,
 	onCancel,
 	onDismiss,
+	onSnooze,
 	isSmallView = false,
 	onFocusComposer,
 }) => {
@@ -277,16 +329,16 @@ export const RadientSessionIssueCallout: FC<
 
 	const signingIn = issue.kind === "signing-in";
 	/*
-	 * A FAILED attempt and a REFUSAL are two different severities, and that is
-	 * what the variant now says (UX round 1's N1). It used to key on
-	 * retryability: the benign "a sign-in is already active" took `danger` while
-	 * a genuine failure took `warning`, so the loudest treatment landed on the
-	 * least severe message. A refusal this surface cannot clear is a state with
-	 * its own remedy elsewhere - a warning - whereas a failed or expired attempt
-	 * is a failure of the action the user just took, which is the band's own
-	 * `danger` (the send-error alert's ink).
+	 * A FAILED attempt, a browser CANCEL, and a REFUSAL are three different
+	 * severities (UX round 1's N1 + Slice S4b):
+	 * - a browser-side cancel (`state === "cancelled"`, e.g. `?error=access_denied`)
+	 *   is an intentional user choice, so it takes calm `neutral` treatment while
+	 *   keeping the retry button;
+	 * - a refusal this surface cannot clear (`409`/`422`) takes `warning`;
+	 * - a failed or expired attempt takes `danger`.
 	 */
-	const failed = issue.kind === "settled" && issue.canRetry;
+	const cancelled = issue.kind === "settled" && issue.cancelled === true;
+	const failed = issue.kind === "settled" && issue.canRetry && !cancelled;
 	const refusing = issue.kind === "settled" && !issue.canRetry;
 	/*
 	 * `not-cleared` keeps the sign-in: the re-read that decided it is bounded, so
@@ -294,7 +346,8 @@ export const RadientSessionIssueCallout: FC<
 	 * user nothing the console link would not.
 	 */
 	const notCleared = issue.kind === "not-cleared";
-	const actionable = issue.kind === "needs-sign-in" || failed || notCleared;
+	const actionable =
+		issue.kind === "needs-sign-in" || failed || cancelled || notCleared;
 	/*
 	 * The console page the backend names (`tunnel_remedy.url`), through the same
 	 * scheme guard every console button uses - the URL arrives in a payload the
@@ -307,6 +360,19 @@ export const RadientSessionIssueCallout: FC<
 	const pointer =
 		issue.kind === "settled" ? refusalPointer(issue.refusal) : null;
 	/*
+	 * Non-tunnel users (`!hasTunnel`) can dismiss the composer callout for the
+	 * rest of this session via "Not now" (returning focus to the composer while
+	 * keeping Settings -> Providers reachable). Tunnel-configured machines keep
+	 * the standing reminder with no "Not now" escape hatch.
+	 */
+	const canSnooze =
+		onSnooze !== undefined &&
+		((issue.kind === "needs-sign-in" && !issue.hasTunnel) ||
+			(issue.kind === "not-cleared" && !issue.hasTunnel) ||
+			(issue.kind === "settled" &&
+				issue.canRetry &&
+				issue.hasTunnel === false));
+	/*
 	 * THE ROW IS RENDERED ONLY WHEN IT HAS SOMETHING IN IT (agent review round
 	 * 1's NIT-2). It used to render unconditionally with `min-h-6`, so the one
 	 * state that offers no control at all - a refusal this surface cannot clear,
@@ -314,7 +380,11 @@ export const RadientSessionIssueCallout: FC<
 	 */
 	// `consoleTarget` is set only in `not-cleared`, which `actionable` already
 	// covers - there is no console-only state (agent review round 1, n-1).
-	const hasActions = actionable || cancellable || refusing;
+	const hasActions = actionable || cancellable || refusing || canSnooze;
+	const issueReason =
+		issue.kind === "needs-sign-in" || issue.kind === "not-cleared"
+			? (issue.reason ?? undefined)
+			: undefined;
 
 	return (
 		<Alert
@@ -327,7 +397,15 @@ export const RadientSessionIssueCallout: FC<
 				 */
 				previouslyFocused.current = event.target as HTMLElement;
 			}}
-			variant={signingIn ? "info" : failed ? "danger" : "warning"}
+			variant={
+				signingIn
+					? "info"
+					: cancelled
+						? "neutral"
+						: failed
+							? "danger"
+							: "warning"
+			}
 			/*
 			 * The kind as an attribute, in the shape this repository's other
 			 * surfaces use (`data-lo-composer-band`), so a driver scene can read
@@ -335,6 +413,7 @@ export const RadientSessionIssueCallout: FC<
 			 * contract a scene should key on.
 			 */
 			data-lo-radient-issue={issue.kind}
+			data-lo-radient-reason={issueReason}
 			/*
 			 * `not-cleared` is the one state this block enters AS THE RESULT of the
 			 * user's own action (their sign-in finished), so it is announced - `Alert`
@@ -348,7 +427,9 @@ export const RadientSessionIssueCallout: FC<
 		>
 			{issue.kind === "needs-sign-in" && (
 				<AlertTitle>
-					{t("ui.chat.radient_session.title.needs_sign_in")}
+					{issue.reason
+						? radientOrgMfaTitle(issue.reason)
+						: t("ui.chat.radient_session.title.needs_sign_in")}
 				</AlertTitle>
 			)}
 			{signingIn && (
@@ -364,9 +445,13 @@ export const RadientSessionIssueCallout: FC<
 					{t("ui.chat.radient_session.title.not_cleared")}
 				</AlertTitle>
 			)}
-			<AlertDescription>{issueProse(issue)}</AlertDescription>
+			<AlertDescription className="break-words [overflow-wrap:anywhere]">
+				{issueProse(issue)}
+			</AlertDescription>
 			{pointer ? (
-				<AlertDescription className={cn("text-ink-muted")}>
+				<AlertDescription
+					className={cn("break-words [overflow-wrap:anywhere] text-ink-muted")}
+				>
 					{pointer}
 				</AlertDescription>
 			) : null}
@@ -421,6 +506,21 @@ export const RadientSessionIssueCallout: FC<
 							onClick={onCancel}
 						>
 							{t("ui.common.actions.cancel")}
+						</Button>
+					)}
+					{canSnooze && (
+						<Button
+							type="button"
+							variant="linkQuiet"
+							size="sm"
+							className={cn("cursor-pointer text-body-sm underline")}
+							onClick={() => {
+								previouslyFocused.current = null;
+								onSnooze();
+								onFocusComposer?.();
+							}}
+						>
+							{t("ui.chat.radient_session.action.not_now")}
 						</Button>
 					)}
 					{refusing && (

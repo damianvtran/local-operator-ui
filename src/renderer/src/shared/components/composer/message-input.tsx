@@ -139,6 +139,7 @@ import {
 	stageImagePreviewUpload,
 	stagedImagePreviewPromise,
 } from "@features/chat/utils/attachment-encode";
+import { CONFIG_QUERY_KEY } from "@features/providers/use-provider-status";
 import { useVoiceCapability } from "@features/voice/use-voice-status";
 import {
 	ComposerVoiceButton,
@@ -160,6 +161,7 @@ import {
 } from "@shared/api/local-operator/transcription-failure";
 import type {
 	AgentDetails,
+	ConfigResponse,
 	RadientTranscriptionResponseData,
 } from "@shared/api/local-operator/types";
 import { ErrorBoundary } from "@shared/components/common/error-boundary";
@@ -239,6 +241,7 @@ import {
 	showSuccessToast,
 	showWarningToast,
 } from "@shared/utils/toast-manager";
+import { useQuery } from "@tanstack/react-query";
 import {
 	ArrowUp,
 	Check,
@@ -578,6 +581,7 @@ import {
 	activeModelForDefault,
 	writeModelDefaultSettings,
 } from "@features/chat/pickers/model-default-settings";
+import { isNonTunnelCalloutRelevant } from "../../../../../shared/radient-org-mfa";
 import { NewChatHorizon } from "./new-chat-horizon";
 
 /**
@@ -11066,6 +11070,34 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		}, [sendError, newMessage, replies, attachments, noProvider, locale]);
 
 		/*
+		 * THE SESSION'S MODEL-ACCESS BAND: the runtime says the model this session
+		 * runs is not signed in (`model_access: signed_out`), so the session cannot
+		 * answer until a credential exists. Computed ahead of `useRadientSessionIssue`
+		 * so non-tunnel scoping can also recognize a Radient `model_access` reading.
+		 */
+		const modelAccess = composerModelAccessReading(sessionStatus);
+
+		/*
+		 * Passive cache subscription to the machine default hosting (`enabled: false`
+		 * issues zero network reads, keeping providerless mounts untouched) so
+		 * non-tunnel Radient dead-grant callouts stay scoped to Radient chats.
+		 */
+		const cachedConfig = useQuery<ConfigResponse | null>(
+			{
+				queryKey: CONFIG_QUERY_KEY,
+				queryFn: () => null,
+				enabled: false,
+			},
+			skillReadClient,
+		);
+		const nonTunnelRadientRelevant = isNonTunnelCalloutRelevant({
+			activeProvider: quotaNoticeSelection?.provider ?? null,
+			modelAccessProvider: modelAccess?.provider ?? null,
+			defaultHosting: cachedConfig.data?.values?.hosting ?? null,
+			sendErrorCode: sendError?.code ?? null,
+		});
+
+		/*
 		 * The session issue: the state of this machine's Radient sign-in, and the one
 		 * action that starts it again when it is dead.
 		 *
@@ -11080,7 +11112,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 * capability gate), so a healthy machine and an older server both draw the
 		 * composer exactly as they did before.
 		 */
-		const radientIssue = useRadientSessionIssue();
+		const radientIssue = useRadientSessionIssue({
+			relevantForNonTunnel: nonTunnelRadientRelevant,
+		});
 
 		/*
 		 * No `iconSize` here. Every glyph below sits inside a `Button`, and the
@@ -11202,6 +11236,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					onSignIn={radientIssue.start}
 					onCancel={radientIssue.cancel}
 					onDismiss={radientIssue.dismiss}
+					onSnooze={radientIssue.snooze}
 					isSmallView={isSmallView}
 					/*
 					 * Every control in this block is REPLACED by its own press (the action by
@@ -11216,24 +11251,6 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			</output>
 		);
 
-		/*
-		 * THE SESSION'S MODEL-ACCESS BAND: the runtime says the model this session
-		 * runs is not signed in (`model_access: signed_out`), so the session cannot
-		 * answer until a credential exists. It sits in the band with the other
-		 * STANDING statements rather than beside the transient send alert — the
-		 * state outlives any one send — and it renders NOTHING unless the host
-		 * published the field and it says `signed_out`: an older host's silence is
-		 * not a state (`modelAccessReading`, the one place that rule lives).
-		 *
-		 * A DRAFT is excluded, deliberately: a draft pane's snapshot is a
-		 * `sessions.preview` resolution for a session that does not exist yet, so a
-		 * `signed_out` there could only describe a model the draft would run —
-		 * which is the PICKER's question, answerable by its own scope control, not
-		 * this band's. The two actions keep their one entrance each (`/model` via
-		 * the dispatcher, Connect via the connect store), so this block cannot
-		 * become a second way to reach either.
-		 */
-		const modelAccess = composerModelAccessReading(sessionStatus);
 		/*
 		 * ONE MISSING SIGN-IN, ONE BLOCK (agent review round 1, R1-6; narrowed by
 		 * design round 2, D7). A `radient/auto` session whose connector verdict says

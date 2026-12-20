@@ -14,23 +14,50 @@
  * presser re-read and clear its own state.
  */
 
-import { useRadientSessionIssue } from "@shared/hooks/use-radient-session-issue";
-import { type FC, useEffect, useRef } from "react";
+import {
+	type RadientSignInOutcome,
+	useRadientSessionIssue,
+} from "@shared/hooks/use-radient-session-issue";
+import { type FC, type MutableRefObject, useEffect, useRef } from "react";
 
-export const RemoteSignIn: FC<{ onSettled: () => void }> = ({ onSettled }) => {
-	const { issue, start } = useRadientSessionIssue();
+export type RemoteSignInProps = {
+	onSettled: (outcome?: RadientSignInOutcome) => void;
+	/** Optional imperative cancel handle updated while this flow is mounted. */
+	cancelRef?: MutableRefObject<(() => void) | null>;
+};
+
+export const RemoteSignIn: FC<RemoteSignInProps> = ({
+	onSettled,
+	cancelRef,
+}) => {
+	const { start, cancel, lastOutcome } = useRadientSessionIssue();
 	const started = useRef(false);
-	const signingIn =
-		issue.kind === "signing-in" || issue.kind === "input-required";
+	const settledSeq = useRef(0);
+	const onSettledRef = useRef(onSettled);
+	onSettledRef.current = onSettled;
+
+	useEffect(() => {
+		if (!cancelRef) return;
+		cancelRef.current = cancel;
+		return () => {
+			if (cancelRef.current === cancel) cancelRef.current = null;
+		};
+	}, [cancel, cancelRef]);
+
 	useEffect(() => {
 		if (started.current) return;
 		started.current = true;
 		start();
 	}, [start]);
+
 	useEffect(() => {
-		// The settle edge, not the state: a mount that begins outside the flow must
-		// not report an outcome nobody asked about.
-		if (started.current && !signingIn) onSettled();
-	}, [signingIn, onSettled]);
+		// Settle ONLY when the flow started by this mount records a real terminal
+		// outcome (`succeeded`, `cancelled`, or `failed`), never on initial mount
+		// before `start()`'s queued state transition has committed.
+		if (!lastOutcome || lastOutcome.seq === settledSeq.current) return;
+		settledSeq.current = lastOutcome.seq;
+		onSettledRef.current(lastOutcome.outcome);
+	}, [lastOutcome]);
+
 	return null;
 };

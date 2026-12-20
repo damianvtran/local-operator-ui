@@ -8300,8 +8300,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.radient_session",
-			"source_sha256": "8866b91d57c2dc5733dd228c71e2352e7798c7847d62f27006d016fe66d7bd22",
-			"target_sha256": "53c57972b3da1ad207bbeb8f0be2cec5591d718d90cc1f5afd9034205a719218",
+			"source_sha256": "0e30cc7b18c447ab83bde1aaf40884d8482d64ccd0d7cbd12a3f34f1e5bdcb7f",
+			"target_sha256": "662dc15a88dec0ce897e0856cb2832f4769a158c64e3fbd0c7f8299a8f6d2674",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -8309,21 +8309,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-06",
+					"agent": "i18n-auditor",
+					"model": "google/gemini",
+					"date": "2026-12-20",
 					"result": "clean",
-					"instance": "c1cd6f2dbdc9-pr1732-r2-es",
+					"instance": "2eec2a839ef3-org-mfa-s4-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/c1cd6f2dbdc9-pr1732-r2-es.json",
-					"receipt_sha256": "c56885e729a470b31f70c4f844d68339fdedabdac3d8d5ec15727b66f9d1fabb",
-					"scope": "PR #1732 round 2: delta re-audit of title.not_cleared, prose.not_cleared",
-					"note": "Round-2 delta; evidence i18n/audits/evidence/es/ui.chat.radient_session/rs1732-es-r2-c1cd6f2dbdc9/. Unchanged values byte-identical to dee5636."
+					"receipt": "i18n/receipts/2eec2a839ef3-org-mfa-s4-es.json",
+					"receipt_sha256": "e5e87271030f9e456ecb44238f2b8f5b8c318e1a6e85f0911fb2bd527d1cf53c",
+					"scope": "Wave 1 delta audit of 10 changed keys (feat/org-mfa-s4-session-callout vs ab68b7fbe7)",
+					"note": "Wave 1 independent delta audit (10 changed keys; 10 unchanged byte-identical to ab68b7fbe7). Clean: 0 BLOCKER/MAJOR/MINOR/NIT."
 				}
 			],
 			"status": "audited",
@@ -8372,6 +8372,30 @@
 							"receipt_sha256": "29f61f361399b54650c68efac02be3d8e9029d294358e7549ed1174416fe0372",
 							"scope": "PR #1732 round 1: delta audit of title.not_cleared, prose.not_cleared, action.open_console",
 							"note": "Delta audit; evidence i18n/audits/evidence/es/ui.chat.radient_session/rs1732-es-r1-a95ac1ad0cc7/. Unchanged values byte-identical to ec09bc17aff."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8866b91d57c2dc5733dd228c71e2352e7798c7847d62f27006d016fe66d7bd22",
+					"target_sha256": "53c57972b3da1ad207bbeb8f0be2cec5591d718d90cc1f5afd9034205a719218",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-06",
+							"result": "clean",
+							"instance": "c1cd6f2dbdc9-pr1732-r2-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c1cd6f2dbdc9-pr1732-r2-es.json",
+							"receipt_sha256": "c56885e729a470b31f70c4f844d68339fdedabdac3d8d5ec15727b66f9d1fabb",
+							"scope": "PR #1732 round 2: delta re-audit of title.not_cleared, prose.not_cleared",
+							"note": "Round-2 delta; evidence i18n/audits/evidence/es/ui.chat.radient_session/rs1732-es-r2-c1cd6f2dbdc9/. Unchanged values byte-identical to dee5636."
 						}
 					],
 					"status": "audited"
@@ -31386,8 +31410,8 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.radient_session",
-			"source_sha256": "8866b91d57c2dc5733dd228c71e2352e7798c7847d62f27006d016fe66d7bd22",
-			"target_sha256": "a9a641da6c4be5cbb7ab2ad6a91ef5ccd2e876b37ba02f03ab89ae281cc16c0d",
+			"source_sha256": "0e30cc7b18c447ab83bde1aaf40884d8482d64ccd0d7cbd12a3f34f1e5bdcb7f",
+			"target_sha256": "9be01f5bcecc66ddcba321935fe5b22d6e68cb657c132750183c57761db37665",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "radient/auto",
@@ -31395,21 +31419,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-06",
+					"agent": "i18n-auditor",
+					"model": "google/gemini",
+					"date": "2026-12-20",
 					"result": "clean-with-findings",
-					"instance": "c1cd6f2dbdc9-pr1732-r2-fr",
+					"instance": "2eec2a839ef3-org-mfa-s4-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 1
 					},
-					"receipt": "i18n/receipts/c1cd6f2dbdc9-pr1732-r2-fr.json",
-					"receipt_sha256": "1e759d13882b0537175947293ca16c5021bf9467be4c2c119ad82376dc34407f",
-					"scope": "PR #1732 round 2: delta re-audit of title.not_cleared, prose.not_cleared",
-					"note": "Round-2 delta; evidence i18n/audits/evidence/fr/ui.chat.radient_session/rs1732-fr-r2-c1cd6f2dbdc9/. Unchanged values byte-identical to dee5636."
+					"receipt": "i18n/receipts/2eec2a839ef3-org-mfa-s4-fr.json",
+					"receipt_sha256": "3b84ddfbe1d1293071e4ae12af3da48af87fe3f56f0b7418ef849af3f5603d14",
+					"scope": "Wave 1 delta audit of 10 changed keys (feat/org-mfa-s4-session-callout vs ab68b7fbe7)",
+					"note": "Wave 1 independent delta audit (10 changed keys; 10 unchanged byte-identical to ab68b7fbe7). Passed: 0 BLOCKER/MAJOR/MINOR, 1 NIT (FR-N1)."
 				}
 			],
 			"status": "audited",
@@ -31458,6 +31482,30 @@
 							"receipt_sha256": "5e037da20f2ab25a9525343ecd90209445968166ce708c57c9bd602a4b64b4a8",
 							"scope": "PR #1732 round 1: delta audit of title.not_cleared, prose.not_cleared, action.open_console",
 							"note": "Delta audit; evidence i18n/audits/evidence/fr/ui.chat.radient_session/rs1732-fr-r1-a95ac1ad0cc7/. Unchanged values byte-identical to ec09bc17aff."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8866b91d57c2dc5733dd228c71e2352e7798c7847d62f27006d016fe66d7bd22",
+					"target_sha256": "a9a641da6c4be5cbb7ab2ad6a91ef5ccd2e876b37ba02f03ab89ae281cc16c0d",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-06",
+							"result": "clean-with-findings",
+							"instance": "c1cd6f2dbdc9-pr1732-r2-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/c1cd6f2dbdc9-pr1732-r2-fr.json",
+							"receipt_sha256": "1e759d13882b0537175947293ca16c5021bf9467be4c2c119ad82376dc34407f",
+							"scope": "PR #1732 round 2: delta re-audit of title.not_cleared, prose.not_cleared",
+							"note": "Round-2 delta; evidence i18n/audits/evidence/fr/ui.chat.radient_session/rs1732-fr-r2-c1cd6f2dbdc9/. Unchanged values byte-identical to dee5636."
 						}
 					],
 					"status": "audited"
@@ -54692,8 +54740,8 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.radient_session",
-			"source_sha256": "8866b91d57c2dc5733dd228c71e2352e7798c7847d62f27006d016fe66d7bd22",
-			"target_sha256": "e1915d3f9b46666166710e6034b51cc64ceb8a3b30651174648277210139f3be",
+			"source_sha256": "0e30cc7b18c447ab83bde1aaf40884d8482d64ccd0d7cbd12a3f34f1e5bdcb7f",
+			"target_sha256": "f2ca4a2e3c43360afd72f01e965c6ecef0b92e7f09b8cbdc8f19ac62d43ef9d9",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -54701,21 +54749,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-06",
+					"agent": "i18n-auditor",
+					"model": "google/gemini",
+					"date": "2026-12-20",
 					"result": "clean",
-					"instance": "c1cd6f2dbdc9-pr1732-r2-hi",
+					"instance": "2eec2a839ef3-org-mfa-s4-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/c1cd6f2dbdc9-pr1732-r2-hi.json",
-					"receipt_sha256": "3520ec34d64cc3204ee593aa8322fa8a103b212e6ac49484d4fa960d30f04f49",
-					"scope": "PR #1732 round 2: delta re-audit of title.not_cleared, prose.not_cleared",
-					"note": "Round-2 delta; evidence i18n/audits/evidence/hi/ui.chat.radient_session/rs1732-hi-r2-c1cd6f2dbdc9/. Unchanged values byte-identical to dee5636."
+					"receipt": "i18n/receipts/2eec2a839ef3-org-mfa-s4-hi.json",
+					"receipt_sha256": "2a19db77593f0b2ff9e210bfdc14da49286b1bdd388d8a41c171b58338ac2aa5",
+					"scope": "Wave 1 delta audit of 10 changed keys (feat/org-mfa-s4-session-callout vs ab68b7fbe7)",
+					"note": "Wave 1 independent delta audit (10 changed keys; 10 unchanged byte-identical to ab68b7fbe7). Clean: 0 BLOCKER/MAJOR/MINOR/NIT."
 				}
 			],
 			"status": "audited",
@@ -54764,6 +54812,30 @@
 							"receipt_sha256": "73f65c2a7baa31ad6d6771cab103fad5e01dfb75056d369b25b84d260a476080",
 							"scope": "PR #1732 round 1: delta audit of title.not_cleared, prose.not_cleared, action.open_console",
 							"note": "Delta audit; evidence i18n/audits/evidence/hi/ui.chat.radient_session/rs1732-hi-r1-a95ac1ad0cc7/. Unchanged values byte-identical to ec09bc17aff."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8866b91d57c2dc5733dd228c71e2352e7798c7847d62f27006d016fe66d7bd22",
+					"target_sha256": "e1915d3f9b46666166710e6034b51cc64ceb8a3b30651174648277210139f3be",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-06",
+							"result": "clean",
+							"instance": "c1cd6f2dbdc9-pr1732-r2-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c1cd6f2dbdc9-pr1732-r2-hi.json",
+							"receipt_sha256": "3520ec34d64cc3204ee593aa8322fa8a103b212e6ac49484d4fa960d30f04f49",
+							"scope": "PR #1732 round 2: delta re-audit of title.not_cleared, prose.not_cleared",
+							"note": "Round-2 delta; evidence i18n/audits/evidence/hi/ui.chat.radient_session/rs1732-hi-r2-c1cd6f2dbdc9/. Unchanged values byte-identical to dee5636."
 						}
 					],
 					"status": "audited"
@@ -77642,8 +77714,8 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.radient_session",
-			"source_sha256": "8866b91d57c2dc5733dd228c71e2352e7798c7847d62f27006d016fe66d7bd22",
-			"target_sha256": "e05028ab097ded8b3c3d9018738709ca45beaccf669aaeb07755f18bb2fb1213",
+			"source_sha256": "0e30cc7b18c447ab83bde1aaf40884d8482d64ccd0d7cbd12a3f34f1e5bdcb7f",
+			"target_sha256": "19a7812586a21d61c45844a09b52c503402c5f2e806b72c8b68f83d90fbebd99",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "radient/auto",
@@ -77651,21 +77723,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-06",
-					"result": "clean-with-findings",
-					"instance": "c1cd6f2dbdc9-pr1732-r2-ru",
+					"agent": "i18n-auditor",
+					"model": "google/gemini",
+					"date": "2026-12-20",
+					"result": "clean",
+					"instance": "2eec2a839ef3-org-mfa-s4-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/c1cd6f2dbdc9-pr1732-r2-ru.json",
-					"receipt_sha256": "c72ae8b62ee92e39d7607eb585b8d609eba98086e62e07291f155fd9dcb25a3e",
-					"scope": "PR #1732 round 2: delta re-audit of title.not_cleared, prose.not_cleared",
-					"note": "Round-2 delta; evidence i18n/audits/evidence/ru/ui.chat.radient_session/rs1732-ru-r2-c1cd6f2dbdc9/. Unchanged values byte-identical to dee5636."
+					"receipt": "i18n/receipts/2eec2a839ef3-org-mfa-s4-ru.json",
+					"receipt_sha256": "d5344b6f175fbdc011fb968f5f4a923486ba691c68dddc3b4d6a58dbd0079f56",
+					"scope": "Wave 1 delta audit of 10 changed keys (feat/org-mfa-s4-session-callout vs ab68b7fbe7)",
+					"note": "Wave 1 independent delta audit (10 changed keys; 10 unchanged byte-identical to ab68b7fbe7). Clean: 0 BLOCKER/MAJOR/MINOR/NIT."
 				}
 			],
 			"status": "audited",
@@ -77714,6 +77786,30 @@
 							"receipt_sha256": "e5eba70559747ea2a621094f916c74b436cb9cbc822aac6c052277f833cddc06",
 							"scope": "PR #1732 round 1: delta audit of title.not_cleared, prose.not_cleared, action.open_console",
 							"note": "Delta audit; evidence i18n/audits/evidence/ru/ui.chat.radient_session/rs1732-ru-r1-a95ac1ad0cc7/. Unchanged values byte-identical to ec09bc17aff."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8866b91d57c2dc5733dd228c71e2352e7798c7847d62f27006d016fe66d7bd22",
+					"target_sha256": "e05028ab097ded8b3c3d9018738709ca45beaccf669aaeb07755f18bb2fb1213",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-06",
+							"result": "clean-with-findings",
+							"instance": "c1cd6f2dbdc9-pr1732-r2-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/c1cd6f2dbdc9-pr1732-r2-ru.json",
+							"receipt_sha256": "c72ae8b62ee92e39d7607eb585b8d609eba98086e62e07291f155fd9dcb25a3e",
+							"scope": "PR #1732 round 2: delta re-audit of title.not_cleared, prose.not_cleared",
+							"note": "Round-2 delta; evidence i18n/audits/evidence/ru/ui.chat.radient_session/rs1732-ru-r2-c1cd6f2dbdc9/. Unchanged values byte-identical to dee5636."
 						}
 					],
 					"status": "audited"
@@ -100694,8 +100790,8 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.radient_session",
-			"source_sha256": "8866b91d57c2dc5733dd228c71e2352e7798c7847d62f27006d016fe66d7bd22",
-			"target_sha256": "7e81e654211663298a5b9be7a6df0e95264eeddebeb0694e35e0d32a8c7b39b4",
+			"source_sha256": "0e30cc7b18c447ab83bde1aaf40884d8482d64ccd0d7cbd12a3f34f1e5bdcb7f",
+			"target_sha256": "ffc008464f26e79e2d18a0b38900172783010e1bf161669205eac3a92dd79966",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -100703,21 +100799,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-06",
+					"agent": "i18n-auditor",
+					"model": "google/gemini",
+					"date": "2026-12-20",
 					"result": "clean",
-					"instance": "c1cd6f2dbdc9-pr1732-r2-ur",
+					"instance": "2eec2a839ef3-org-mfa-s4-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/c1cd6f2dbdc9-pr1732-r2-ur.json",
-					"receipt_sha256": "e1c83628b7302a8c36166b5eb6f8eb16451dcc8b77ed0de20049fc612b2ad5b5",
-					"scope": "PR #1732 round 2: delta re-audit of title.not_cleared, prose.not_cleared",
-					"note": "Round-2 delta; evidence i18n/audits/evidence/ur/ui.chat.radient_session/rs1732-ur-r2-c1cd6f2dbdc9/. Unchanged values byte-identical to dee5636."
+					"receipt": "i18n/receipts/2eec2a839ef3-org-mfa-s4-ur.json",
+					"receipt_sha256": "7a18f5aa03a2155c41902910fb766e48b9b035846b7f64b33267f7a08ee65679",
+					"scope": "Wave 1 delta audit of 10 changed keys (feat/org-mfa-s4-session-callout vs ab68b7fbe7)",
+					"note": "Wave 1 independent delta audit (10 changed keys; 10 unchanged byte-identical to ab68b7fbe7). Clean: 0 BLOCKER/MAJOR/MINOR/NIT; RTL fribidi verified."
 				}
 			],
 			"status": "audited",
@@ -100766,6 +100862,30 @@
 							"receipt_sha256": "d44a070ec8f4e4aaadde76189adc4aac372bbe4a79f3dcc120a9d081ebcf0813",
 							"scope": "PR #1732 round 1: delta audit of title.not_cleared, prose.not_cleared, action.open_console",
 							"note": "Delta audit; evidence i18n/audits/evidence/ur/ui.chat.radient_session/rs1732-ur-r1-a95ac1ad0cc7/. Unchanged values byte-identical to ec09bc17aff."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8866b91d57c2dc5733dd228c71e2352e7798c7847d62f27006d016fe66d7bd22",
+					"target_sha256": "7e81e654211663298a5b9be7a6df0e95264eeddebeb0694e35e0d32a8c7b39b4",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-06",
+							"result": "clean",
+							"instance": "c1cd6f2dbdc9-pr1732-r2-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c1cd6f2dbdc9-pr1732-r2-ur.json",
+							"receipt_sha256": "e1c83628b7302a8c36166b5eb6f8eb16451dcc8b77ed0de20049fc612b2ad5b5",
+							"scope": "PR #1732 round 2: delta re-audit of title.not_cleared, prose.not_cleared",
+							"note": "Round-2 delta; evidence i18n/audits/evidence/ur/ui.chat.radient_session/rs1732-ur-r2-c1cd6f2dbdc9/. Unchanged values byte-identical to dee5636."
 						}
 					],
 					"status": "audited"
@@ -123681,8 +123801,8 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.radient_session",
-			"source_sha256": "8866b91d57c2dc5733dd228c71e2352e7798c7847d62f27006d016fe66d7bd22",
-			"target_sha256": "c7c180bd07e33546e99cab5e77f72c294352e088cc246592c3833459ab6b489e",
+			"source_sha256": "0e30cc7b18c447ab83bde1aaf40884d8482d64ccd0d7cbd12a3f34f1e5bdcb7f",
+			"target_sha256": "e4ad6e9c87c1e6a877fc5d6e398de02e50998dd3b771fbfa8f8a487efc0d149b",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -123690,21 +123810,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-06",
-					"result": "clean-with-findings",
-					"instance": "c1cd6f2dbdc9-pr1732-r2-vi",
+					"agent": "i18n-auditor",
+					"model": "google/gemini",
+					"date": "2026-12-20",
+					"result": "clean",
+					"instance": "2eec2a839ef3-org-mfa-s4-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/c1cd6f2dbdc9-pr1732-r2-vi.json",
-					"receipt_sha256": "60f589fb748bc352bb6c98de836edb5e8d05fad5da4cc7f8d9ec7eff4e968bf9",
-					"scope": "PR #1732 round 2: delta re-audit of title.not_cleared, prose.not_cleared, action.open_console",
-					"note": "Round-2 delta; evidence i18n/audits/evidence/vi/ui.chat.radient_session/rs1732-vi-r2-c1cd6f2dbdc9/. Unchanged values byte-identical to dee5636."
+					"receipt": "i18n/receipts/2eec2a839ef3-org-mfa-s4-vi.json",
+					"receipt_sha256": "843a03c52a0f20ba06925aef0893cd44674a22aed0a572761ca543306ead909d",
+					"scope": "Wave 1 delta audit of 10 changed keys (feat/org-mfa-s4-session-callout vs ab68b7fbe7)",
+					"note": "Wave 1 independent delta audit (10 changed keys; 10 unchanged byte-identical to ab68b7fbe7). Clean: 0 BLOCKER/MAJOR/MINOR/NIT."
 				}
 			],
 			"status": "audited",
@@ -123770,6 +123890,30 @@
 							"receipt_sha256": "b47a354733e31520e43a97f040dbf7ab62ae902861169d7c555ed7aa640a6859",
 							"scope": "PR #1732 round 1: delta audit of title.not_cleared, prose.not_cleared, action.open_console",
 							"note": "Delta audit; evidence i18n/audits/evidence/vi/ui.chat.radient_session/rs1732-vi-r1-a95ac1ad0cc7/. Unchanged values byte-identical to ec09bc17aff."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8866b91d57c2dc5733dd228c71e2352e7798c7847d62f27006d016fe66d7bd22",
+					"target_sha256": "c7c180bd07e33546e99cab5e77f72c294352e088cc246592c3833459ab6b489e",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-06",
+							"result": "clean-with-findings",
+							"instance": "c1cd6f2dbdc9-pr1732-r2-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/c1cd6f2dbdc9-pr1732-r2-vi.json",
+							"receipt_sha256": "60f589fb748bc352bb6c98de836edb5e8d05fad5da4cc7f8d9ec7eff4e968bf9",
+							"scope": "PR #1732 round 2: delta re-audit of title.not_cleared, prose.not_cleared, action.open_console",
+							"note": "Round-2 delta; evidence i18n/audits/evidence/vi/ui.chat.radient_session/rs1732-vi-r2-c1cd6f2dbdc9/. Unchanged values byte-identical to dee5636."
 						}
 					],
 					"status": "audited"
@@ -147377,8 +147521,8 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.radient_session",
-			"source_sha256": "8866b91d57c2dc5733dd228c71e2352e7798c7847d62f27006d016fe66d7bd22",
-			"target_sha256": "ef9ed1611b9c0c4904bc588cddcffe061e715a6538b95f3f1eacfa99f18f01f7",
+			"source_sha256": "0e30cc7b18c447ab83bde1aaf40884d8482d64ccd0d7cbd12a3f34f1e5bdcb7f",
+			"target_sha256": "09ae9554b66d1f825789f23db140ca7ac4d7a00e7bbc0cd395c13e3508bfacb1",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -147386,21 +147530,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-06",
+					"agent": "i18n-auditor",
+					"model": "google/gemini",
+					"date": "2026-12-20",
 					"result": "clean-with-findings",
-					"instance": "c1cd6f2dbdc9-pr1732-r2-zh-cn",
+					"instance": "2eec2a839ef3-org-mfa-s4-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 1
 					},
-					"receipt": "i18n/receipts/c1cd6f2dbdc9-pr1732-r2-zh-cn.json",
-					"receipt_sha256": "e581787230877ed0cb336771fa960c0689a8cd7778784075b5b513d6e3d799ff",
-					"scope": "PR #1732 round 2: delta re-audit of title.not_cleared, prose.not_cleared",
-					"note": "Round-2 delta; evidence i18n/audits/evidence/zh-CN/ui.chat.radient_session/rs1732-zh-cn-r2-c1cd6f2dbdc9/. Unchanged values byte-identical to dee5636."
+					"receipt": "i18n/receipts/2eec2a839ef3-org-mfa-s4-zh-CN.json",
+					"receipt_sha256": "5264e22a072c1fc97e839a4fd5985325f79a82dcad8e80ffaf31e33a4c2645f6",
+					"scope": "Wave 1 delta audit of 10 changed keys (feat/org-mfa-s4-session-callout vs ab68b7fbe7)",
+					"note": "Wave 1 independent delta audit (10 changed keys; 10 unchanged byte-identical to ab68b7fbe7). Passed: 0 BLOCKER/MAJOR/MINOR, 1 NIT (ZH-N1)."
 				}
 			],
 			"status": "audited",
@@ -147449,6 +147593,30 @@
 							"receipt_sha256": "7147011f2e16b3417e6d0e7ea08020df871a802364f228244a7be14c09e94780",
 							"scope": "PR #1732 round 1: delta audit of title.not_cleared, prose.not_cleared, action.open_console",
 							"note": "Delta audit; evidence i18n/audits/evidence/zh-CN/ui.chat.radient_session/rs1732-zh-cn-r1-a95ac1ad0cc7/. Unchanged values byte-identical to ec09bc17aff."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8866b91d57c2dc5733dd228c71e2352e7798c7847d62f27006d016fe66d7bd22",
+					"target_sha256": "ef9ed1611b9c0c4904bc588cddcffe061e715a6538b95f3f1eacfa99f18f01f7",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-06",
+							"result": "clean-with-findings",
+							"instance": "c1cd6f2dbdc9-pr1732-r2-zh-cn",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/c1cd6f2dbdc9-pr1732-r2-zh-cn.json",
+							"receipt_sha256": "e581787230877ed0cb336771fa960c0689a8cd7778784075b5b513d6e3d799ff",
+							"scope": "PR #1732 round 2: delta re-audit of title.not_cleared, prose.not_cleared",
+							"note": "Round-2 delta; evidence i18n/audits/evidence/zh-CN/ui.chat.radient_session/rs1732-zh-cn-r2-c1cd6f2dbdc9/. Unchanged values byte-identical to dee5636."
 						}
 					],
 					"status": "audited"

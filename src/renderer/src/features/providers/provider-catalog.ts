@@ -573,10 +573,19 @@ export function unfinishedMessage(
 			"This sign-in is no longer available. Start again."
 			? t("ui.providers.provider_catalog.this_sign_in_is_no_longer_available")
 			: t("ui.providers.provider_catalog.the_sign_in_link_expired");
-	if (operation.state === "cancelled")
-		return operation.message === SUPERSEDED_MESSAGE
-			? t("ui.providers.provider_catalog.a_newer_sign_in_replaced_this_one")
-			: t("ui.providers.provider_catalog.you_cancelled_sign_in");
+	if (operation.state === "cancelled") {
+		if (operation.message === SUPERSEDED_MESSAGE)
+			return t(
+				"ui.providers.provider_catalog.a_newer_sign_in_replaced_this_one",
+			);
+		// Preserve backend-authored neutral browser-cancel copy (e.g.
+		// `?error=access_denied` / `LoginDeniedError`) while keeping the
+		// local Cancel button's generic `"Sign-in cancelled."` mapped to the
+		// existing localized string.
+		const trimmed = (operation.message ?? "").trim();
+		if (trimmed && trimmed !== "Sign-in cancelled.") return trimmed;
+		return t("ui.providers.provider_catalog.you_cancelled_sign_in");
+	}
 	return operation.message && operation.message !== "Sign-in failed."
 		? operation.message
 		: t("ui.providers.provider_catalog.didn_t_confirm_the_sign_in", { brand });

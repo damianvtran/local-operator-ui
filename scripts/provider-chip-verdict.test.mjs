@@ -270,6 +270,18 @@ const LOGIN_ANSWERS = {
 			radient_login: { credential_id: 7, state: "login_required" },
 		},
 	},
+	mfa_enrollment: {
+		result: {
+			accounts: [],
+			radient_login: {
+				credential_id: 7,
+				state: "login_required",
+				reason: "mfa_enrollment_required",
+				org_name: "Acme Corp",
+			},
+			tunnel_remedy: null,
+		},
+	},
 	ok: {
 		result: {
 			accounts: [],
@@ -390,6 +402,7 @@ let verdictFails = false;
  * is the absent-verdict floor reached by a different road: no read at all.
  */
 let tunnelCapability = true;
+let verdictFeatures = null;
 /** Whether the census itself fails, so the grid's own error branch is reached. */
 let censusFails = false;
 /** How many times the bridge was asked for the verdict route, per case. */
@@ -458,6 +471,7 @@ beforeEach(() => {
 	holdVerdict = false;
 	verdictFails = false;
 	tunnelCapability = true;
+	verdictFeatures = null;
 	verdictRequests = 0;
 	accountRequests = 0;
 	authPollStates = [];
@@ -546,15 +560,17 @@ globalThis.window.api = {
 			}
 			if (request?.op === "capabilities") {
 				// Both reads the chip joins are gated on this answer: the account read
-				// on `radient`, and the verdict (the callout's shared query) on `tunnel`.
+				// on `radient`, and the verdict (the callout's shared query) on `auth || tunnel`.
 				return {
 					status: 200,
 					body: {
 						result: {
 							desktop_available: true,
-							features: tunnelCapability
-								? { auth: 1, radient: 1, tunnel: 1 }
-								: { auth: 1, radient: 1 },
+							features:
+								verdictFeatures ??
+								(tunnelCapability
+									? { auth: 1, radient: 1, tunnel: 1 }
+									: { radient: 1 }),
 						},
 					},
 				};
@@ -1719,6 +1735,7 @@ test("the card list is never held behind the verdict read", async () => {
 		gated.root.unmount();
 	});
 	tunnelCapability = true;
+	verdictFeatures = null;
 
 	censusFails = true;
 	holdVerdict = true;
@@ -1783,6 +1800,25 @@ test("the detail panel states a refused verdict in its own words, with no badge"
 	 * one here is the duplication this round removed; a count of one there is the fix.
 	 */
 	assert.equal(occurrences(healthyText, "Signed in"), 0, healthyText);
+});
+
+test("non-tunnel auth-only backend surfaces org-MFA guidance in ProviderDetail with <bdi>", async () => {
+	verdictFeatures = { auth: 1, radient: 1 };
+	loginAnswer = "mfa_enrollment";
+	accountAnswer = "ready";
+	const detail = await renderDetail();
+	await awaitReads(detail.container, detail.queryClient);
+	const detailText = text(detail.container);
+	assert.match(detailText, /Set up two-step verification for Radient/);
+	assert.match(
+		detailText,
+		/Your Radient session ended because Acme Corp requires two-step verification/,
+	);
+	assert.equal(detail.container.querySelector("bdi")?.textContent, "Acme Corp");
+	await act(async () => {
+		detail.root.unmount();
+	});
+	verdictFeatures = null;
 });
 
 /**

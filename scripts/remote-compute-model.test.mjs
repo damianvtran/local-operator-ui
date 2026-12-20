@@ -934,6 +934,8 @@ test("each refusal code chooses an affordance and never a wording", () => {
 	 */
 	assert.equal(remoteRemedy("signed_out"), "sign-in");
 	assert.equal(remoteRemedy("radient_no_credential"), "sign-in");
+	assert.equal(remoteRemedy("org_mfa_enrollment_required"), "sign-in");
+	assert.equal(remoteRemedy("org_mfa_reauth_required"), "sign-in");
 	// `not_configured` is the OFF SWITCH (403) or an unconfigured model pair (409):
 	// neither is an auth problem, so the one button that cannot fix it is wrong here.
 	assert.equal(remoteRemedy("not_configured"), "none");
