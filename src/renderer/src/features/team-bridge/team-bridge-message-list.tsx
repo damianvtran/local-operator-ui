@@ -589,9 +589,7 @@ const TeamBridgeMessageListImpl: FC<TeamBridgeMessageListProps> = ({
 			messages,
 		);
 		if (!party) return null;
-		return (
-			labelFor(party as TeamBridgeMessage["sender"]) ?? party.display_label
-		);
+		return labelFor(party) ?? party.display_label;
 	};
 	const rowFor = (
 		item: Extract<ThreadItem, { type: "message" }>,

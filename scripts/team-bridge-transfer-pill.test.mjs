@@ -411,3 +411,121 @@ test("an owner-audit style decoration does not paint the withheld copy over a tr
 	assert.ok(view.host.querySelector("[data-transfer-pill]"));
 	await view.unmount();
 });
+
+/*
+ * BIDI (i18n audit MAJOR / design review D1, round 1). A per-line `dir="auto"`
+ * resolved Urdu's name-first From/To lines from the Latin name, laying them
+ * out LTR against the RTL panel. The lines must inherit the locale direction
+ * and only the interpolated names may carry their own (`<bdi dir="auto">`).
+ */
+async function openTooltip(props) {
+	const view = await mount(
+		React.createElement(m.TeamBridgeTransferPill, {
+			direction: "received",
+			senderLabel: "Aida (Ola Fagbemi)",
+			recipientLabel: "Santa Claus (Ben Tran)",
+			createdAt: "2026-12-01T11:55:00Z",
+			...props,
+		}),
+	);
+	const pill = view.host.querySelector("[data-transfer-pill]");
+	await act(async () => {
+		pill.focus();
+	});
+	await flushMicrotasks();
+	return { view, pill };
+}
+
+/** Any bidi isolate control (LRI, RLI, FSI, PDI). */
+const ISOLATE_CONTROLS = /[\u2066-\u2069]/g;
+const SPOKEN_LITERAL_NAMES = /From \{recipient\} <b>x<\/b> · To \{sender\}/;
+
+const lineOf = (id) => document.querySelector(`[data-transfer-line='${id}']`);
+
+/** The nearest ancestor-or-self carrying a `dir` attribute, and its value. */
+function resolvedDirSource(element) {
+	const source = element.closest("[dir]");
+	return source
+		? { tag: source.tagName, dir: source.getAttribute("dir") }
+		: null;
+}
+
+test("ur tooltip: lines inherit the RTL locale direction; only the names are isolated", async () => {
+	m.setLocale("ur");
+	document.documentElement.setAttribute("dir", "rtl");
+	let view;
+	try {
+		const opened = await openTooltip();
+		view = opened.view;
+		const from = lineOf("from");
+		const to = lineOf("to");
+		assert.ok(from && to, "the tooltip opens on focus with From and To lines");
+		// No line decides its own direction any more.
+		assert.equal(
+			document.querySelectorAll("[data-transfer-line][dir]").length,
+			0,
+		);
+		for (const line of document.querySelectorAll("[data-transfer-line]")) {
+			// Every line resolves from <html dir="rtl">, not from its own text.
+			assert.deepEqual(resolvedDirSource(line), { tag: "HTML", dir: "rtl" });
+		}
+		// The names, and only the names, are isolated with their own direction.
+		const fromName = from.querySelectorAll("bdi");
+		assert.equal(fromName.length, 1);
+		assert.equal(fromName[0].getAttribute("dir"), "auto");
+		assert.equal(fromName[0].textContent, "Aida (Ola Fagbemi)");
+		assert.equal(
+			to.querySelector("bdi[dir='auto']").textContent,
+			"Santa Claus (Ben Tran)",
+		);
+		// The catalogue's Urdu phrase stays outside the isolate, after the name
+		// in logical order, exactly as `{sender} کی طرف سے` authors it - and
+		// translate()'s FSI/PDI pair around the token is not left around the
+		// <bdi> (it is that isolation).
+		assert.equal(from.textContent, "Aida (Ola Fagbemi) کی طرف سے");
+		assert.equal(from.firstChild.tagName, "BDI");
+		assert.equal(to.textContent, "Santa Claus (Ben Tran) کے لیے");
+		assert.equal(
+			(from.textContent + to.textContent).match(ISOLATE_CONTROLS),
+			null,
+		);
+		// The time and state lines carry no isolate (nothing interpolated).
+		assert.equal(lineOf("state").querySelector("bdi"), null);
+		// The spoken copy is still the ordinary translated sentence.
+		const spoken = opened.pill
+			.querySelector(".sr-only")
+			.textContent.replace(ISOLATE_CONTROLS, "");
+		assert.ok(spoken.includes("Aida (Ola Fagbemi) کی طرف سے"), spoken);
+		assert.ok(spoken.includes("Santa Claus (Ben Tran) کے لیے"), spoken);
+	} finally {
+		await view?.unmount();
+		document.documentElement.removeAttribute("dir");
+		m.setLocale("en");
+	}
+});
+
+test("en tooltip: names isolated after the template's words; a name that looks like a field stays literal", async () => {
+	const { view, pill } = await openTooltip({
+		senderLabel: "{recipient} <b>x</b>",
+		recipientLabel: "{sender}",
+	});
+	const from = lineOf("from");
+	const to = lineOf("to");
+	assert.equal(
+		document.querySelectorAll("[data-transfer-line][dir]").length,
+		0,
+	);
+	assert.equal(from.textContent, "From {recipient} <b>x</b>");
+	assert.equal(
+		from.querySelector("bdi[dir='auto']").textContent,
+		"{recipient} <b>x</b>",
+	);
+	assert.equal(from.querySelector("b"), null, "a name is text, never markup");
+	assert.equal(to.textContent, "To {sender}");
+	assert.equal(to.querySelectorAll("bdi").length, 1);
+	assert.match(
+		pill.querySelector(".sr-only").textContent,
+		SPOKEN_LITERAL_NAMES,
+	);
+	await view.unmount();
+});

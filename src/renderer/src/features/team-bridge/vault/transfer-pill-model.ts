@@ -42,8 +42,16 @@ export function isTeamBridgeTransfer(
  * An agent posts under its owner's account (the directory's agent is an
  * endpoint of that account, not an account of its own), so the owner of the
  * sending agent reads "Credential sent" and everyone else "Credential
- * received". A caller that renders without a viewer (the owner audit omits
- * `accountId` on purpose) gets the neutral reading rather than a guess.
+ * received". A caller that renders without a viewer gets the neutral reading
+ * ("Credential shared") rather than a guess.
+ *
+ * NOT THE OWNER AUDIT, TODAY. The audit omits `accountId` on purpose, but its
+ * wire schema carries no `transfer` field and `ownerAuditToBridgeMessage`
+ * copies none, so an audited transfer is never a transfer row here: it keeps
+ * the audit's withheld ("body unavailable") line. That fails toward saying
+ * less and leaks nothing; the neutral reading is reached only by viewer-less
+ * callers that do pass the marker (stories, tests). Mapping `transfer` through
+ * the audit adapter waits until the audit wire carries it.
  */
 export function teamBridgeTransferDirection(
 	senderAccountId: string,
