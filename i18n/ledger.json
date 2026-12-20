@@ -163266,6 +163266,223 @@
 				}
 			],
 			"status": "audited"
+		},
+		{
+			"locale": "fr",
+			"namespace": "ui.teamBridge.transferDetails",
+			"source_sha256": "0f6e32dff8cd1f95de1ab583fff5639dca147fdb4e48e849c6c81b008f2ebcc1",
+			"target_sha256": "d58a812cf9baf6e1416aeb09d170cad8d837e0d9f5728f0e602ff31d83b8747e",
+			"translator": {
+				"agent": "i18n-translator (lopdev), session 6bc99a1bc4c5",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-20"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-20",
+					"result": "clean",
+					"instance": "a2d9f980fffc-transfer-details-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/a2d9f980fffc-transfer-details-fr.json",
+					"receipt_sha256": "f4d3b1f7df89cea5542d1e54050a2978a22f3b245ed6fd1001c0340efb0b1978",
+					"scope": "PR #2611: all 5 ui.teamBridge.transferDetails keys (pill, tooltip, read-only dialog)",
+					"note": "PR #2611: 5/5 keys reviewed; conditional agent use, saved-copy persistence and issuer rotation, no delivery claim."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "es",
+			"namespace": "ui.teamBridge.transferDetails",
+			"source_sha256": "0f6e32dff8cd1f95de1ab583fff5639dca147fdb4e48e849c6c81b008f2ebcc1",
+			"target_sha256": "632b731af30310eb7f301f3c34d0812e52b526d7d1a6f05963e501520b41bb0a",
+			"translator": {
+				"agent": "i18n-translator (lopdev), session 6bc99a1bc4c5",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-20"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-20",
+					"result": "clean",
+					"instance": "a2d9f980fffc-transfer-details-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/a2d9f980fffc-transfer-details-es.json",
+					"receipt_sha256": "14e1ad99e603b291771ff37d89992e8afbbc59e8deff4e50931540a498c46a1e",
+					"scope": "PR #2611: all 5 ui.teamBridge.transferDetails keys (pill, tooltip, read-only dialog)",
+					"note": "PR #2611: 5/5 keys reviewed; conditional agent use, saved-copy persistence and issuer rotation, no delivery claim."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "zh-CN",
+			"namespace": "ui.teamBridge.transferDetails",
+			"source_sha256": "0f6e32dff8cd1f95de1ab583fff5639dca147fdb4e48e849c6c81b008f2ebcc1",
+			"target_sha256": "44ff9c08730b0dc4f941e9eb55a7c8841a1d2ffc3d39a34212daada3b2f8ff45",
+			"translator": {
+				"agent": "i18n-translator (lopdev), session 6bc99a1bc4c5",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-20"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-20",
+					"result": "clean-with-findings",
+					"instance": "a2d9f980fffc-transfer-details-zh-cn",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 1,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/a2d9f980fffc-transfer-details-zh-cn.json",
+					"receipt_sha256": "62ecf44332de18b3fc4508f806dc2c38766ac791b286f0d6b9c4cae805725a33",
+					"scope": "PR #2611: all 5 ui.teamBridge.transferDetails keys (pill, tooltip, read-only dialog)",
+					"note": "PR #2611: 5/5 keys reviewed; conditional agent use, saved-copy persistence and issuer rotation, no delivery claim. MINOR ZH-1: prefer 请智能体 for “ask it”; non-blocking."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ru",
+			"namespace": "ui.teamBridge.transferDetails",
+			"source_sha256": "0f6e32dff8cd1f95de1ab583fff5639dca147fdb4e48e849c6c81b008f2ebcc1",
+			"target_sha256": "9295b3c6258f7cc77030dd470addddf66c546f551eeff4a882e2bffa9db3b8bb",
+			"translator": {
+				"agent": "i18n-translator (lopdev), session 6bc99a1bc4c5",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-20"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-20",
+					"result": "clean",
+					"instance": "a2d9f980fffc-transfer-details-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/a2d9f980fffc-transfer-details-ru.json",
+					"receipt_sha256": "db27b72168e7b6846af447b99858239108a51d0248c47271fe0448f69f4a5b4f",
+					"scope": "PR #2611: all 5 ui.teamBridge.transferDetails keys (pill, tooltip, read-only dialog)",
+					"note": "PR #2611: 5/5 keys reviewed; conditional agent use, saved-copy persistence and issuer rotation, no delivery claim."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "vi",
+			"namespace": "ui.teamBridge.transferDetails",
+			"source_sha256": "0f6e32dff8cd1f95de1ab583fff5639dca147fdb4e48e849c6c81b008f2ebcc1",
+			"target_sha256": "b5c97ba7ac3d761a72634e2abc00d88cec2756f3000a930c565eb5305b35d64d",
+			"translator": {
+				"agent": "i18n-translator (lopdev), session 6bc99a1bc4c5",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-20"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-20",
+					"result": "clean",
+					"instance": "a2d9f980fffc-transfer-details-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/a2d9f980fffc-transfer-details-vi.json",
+					"receipt_sha256": "7305884aeb042ff569bdb23cd06147b4015fbfab4aa53e3e280ff379ad0ba23d",
+					"scope": "PR #2611: all 5 ui.teamBridge.transferDetails keys (pill, tooltip, read-only dialog)",
+					"note": "PR #2611: 5/5 keys reviewed; conditional agent use, saved-copy persistence and issuer rotation, no delivery claim."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ur",
+			"namespace": "ui.teamBridge.transferDetails",
+			"source_sha256": "0f6e32dff8cd1f95de1ab583fff5639dca147fdb4e48e849c6c81b008f2ebcc1",
+			"target_sha256": "50c3386fe1dc306c97b37519f8c88dd03e03b88a2828e79ba217da808d82c208",
+			"translator": {
+				"agent": "i18n-translator (lopdev), session 6bc99a1bc4c5",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-20"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-20",
+					"result": "clean",
+					"instance": "a2d9f980fffc-transfer-details-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/a2d9f980fffc-transfer-details-ur.json",
+					"receipt_sha256": "e41acff40d5300c3785c6e1279164c83fd1a0b0752c7fc8ccc898f339345e5aa",
+					"scope": "PR #2611: all 5 ui.teamBridge.transferDetails keys (pill, tooltip, read-only dialog)",
+					"note": "PR #2611: 5/5 keys reviewed; conditional agent use, saved-copy persistence and issuer rotation, no delivery claim."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "hi",
+			"namespace": "ui.teamBridge.transferDetails",
+			"source_sha256": "0f6e32dff8cd1f95de1ab583fff5639dca147fdb4e48e849c6c81b008f2ebcc1",
+			"target_sha256": "81a0f8419e610f8b6c3a56f8eef513c410ce938479e0cdbe042a8f5ad19bcf2c",
+			"translator": {
+				"agent": "i18n-translator (lopdev), session 6bc99a1bc4c5",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-20"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-20",
+					"result": "clean",
+					"instance": "a2d9f980fffc-transfer-details-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/a2d9f980fffc-transfer-details-hi.json",
+					"receipt_sha256": "7a7c3e7757e87e9ea37c897169709b910f271e8d743d92538e589b0ed9afd7dc",
+					"scope": "PR #2611: all 5 ui.teamBridge.transferDetails keys (pill, tooltip, read-only dialog)",
+					"note": "PR #2611: 5/5 keys reviewed; conditional agent use, saved-copy persistence and issuer rotation, no delivery claim."
+				}
+			],
+			"status": "audited"
 		}
 	]
 }

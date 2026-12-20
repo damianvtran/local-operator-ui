@@ -1,0 +1,47 @@
+{
+	"schema": 1,
+	"audit_kind": "independent-translation-audit",
+	"auditor": "i18n-auditor",
+	"model": "openai/gpt-6.3-astra",
+	"session": "a2d9f980fffc",
+	"instance": "a2d9f980fffc-transfer-details-es",
+	"locale": "es",
+	"namespace": "ui.teamBridge.transferDetails",
+	"status": "passed",
+	"result": "clean",
+	"date": "2026-12-20",
+	"pr": "damianvtran/local-operator-ui#2611",
+	"head": "d54362668930a55b37f9ef05844a8b11109369a1",
+	"translator": {
+		"agent": "i18n-translator (lopdev), session 6bc99a1bc4c5",
+		"model": "openai/gpt-6.3-astra",
+		"commit": "d54362668930a55b37f9ef05844a8b11109369a1"
+	},
+	"paths": {
+		"source": "src/i18n/catalogues/en/ui.teamBridge.transferDetails.json",
+		"context": "src/i18n/catalogues/en/ui.teamBridge.transferDetails.context.json",
+		"target": "src/i18n/catalogues/es/ui.teamBridge.transferDetails.json"
+	},
+	"sha256": {
+		"en": "0f6e32dff8cd1f95de1ab583fff5639dca147fdb4e48e849c6c81b008f2ebcc1",
+		"es": "632b731af30310eb7f301f3c34d0812e52b526d7d1a6f05963e501520b41bb0a",
+		"en_context": "6a750ec2445c369c560e2bdf1e30009e36f71f48e69120ac52ebb475f89154d3"
+	},
+	"guidance": {
+		"repo": "damianvtran/local-operator",
+		"ref": "904ae0facdd0f61fff85d258c967a7b978c527bc",
+		"glossary": "i18n/glossary.md",
+		"style_guide": "i18n/style-guides/es.md"
+	},
+	"scope": "PR #2611: all 5 ui.teamBridge.transferDetails keys (pill, tooltip, read-only dialog)",
+	"audited_keys": [
+		"ui.teamBridge.transferDetails.incoming",
+		"ui.teamBridge.transferDetails.title",
+		"ui.teamBridge.transferDetails.view_details",
+		"ui.teamBridge.transferDetails.access",
+		"ui.teamBridge.transferDetails.invalidate"
+	],
+	"method": "Compared source, sidecar, existing Vault labels and each target against the glossary and current locale guide. Checked duplicate keys, parameterless ICU, Vault spelling, controls, RTL order and punctuation, label fit in source and generated imports. No rendered-frame claim.",
+	"assessment": "Direction, not delivery. A separate copy grants no sender Vault access; use through the agent depends on saving. Expiry or revocation does not remove a saved copy; replace the credential at its issuer.",
+	"findings": []
+}

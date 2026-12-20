@@ -6,8 +6,8 @@ import type {
 /**
  * CREDENTIAL TRANSFER BUBBLES (Transfer Inbox v1).
  *
- * One agent hands another a Vault credential; the receiving agent saves it as
- * a local secret without either agent, or the hub, showing its value. On the
+ * One agent offers another a copy of a Vault credential; the receiving agent
+ * can save it as a local secret without exposing the value here. On the
  * wire that is an EMPTY-body DM carrying `transfer: {v, id, receipt_digest}`.
  * Before this model the message list drew that as an empty bubble.
  *
@@ -41,9 +41,9 @@ export function isTeamBridgeTransfer(
  *
  * An agent posts under its owner's account (the directory's agent is an
  * endpoint of that account, not an account of its own), so the owner of the
- * sending agent reads "Credential sent" and everyone else "Credential
- * received". A caller that renders without a viewer gets the neutral reading
- * ("Credential shared") rather than a guess.
+ * sending agent reads "Credential sent". A non-sender sees the incoming
+ * direction, not confirmation of delivery or a save. Without a viewer the
+ * label is neutral ("Credential transfer").
  *
  * NOT THE OWNER AUDIT, TODAY. The audit omits `accountId` on purpose, but its
  * wire schema carries no `transfer` field and `ownerAuditToBridgeMessage`

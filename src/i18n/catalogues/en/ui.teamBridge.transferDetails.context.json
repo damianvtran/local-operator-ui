@@ -1,0 +1,32 @@
+{
+	"ui.teamBridge.transferDetails.incoming": {
+		"role": "compact button for an incoming credential transfer in a Team Bridge message",
+		"tone": "plain",
+		"note": "Name the direction only. The message does not confirm receipt, delivery, storage or use.",
+		"placeholders": {}
+	},
+	"ui.teamBridge.transferDetails.title": {
+		"role": "title of the transfer details dialog and neutral pill label for an unknown viewer",
+		"tone": "plain",
+		"note": "Short, one line. Neither a direction nor a delivery status.",
+		"placeholders": {}
+	},
+	"ui.teamBridge.transferDetails.view_details": {
+		"role": "last line of a transfer button tooltip and part of its accessible name",
+		"tone": "plain",
+		"note": "Opens a read-only dialog, not the credential or a Vault item.",
+		"placeholders": {}
+	},
+	"ui.teamBridge.transferDetails.access": {
+		"role": "explanation below the sender, recipient and time in the transfer dialog",
+		"tone": "plain",
+		"note": "A credential is addressed to one recipient. Saving and using the copy are conditional, not confirmed by a message. Vault is the product name.",
+		"placeholders": {}
+	},
+	"ui.teamBridge.transferDetails.invalidate": {
+		"role": "guidance on invalidating a saved copy in the transfer dialog",
+		"tone": "plain",
+		"note": "Expiry and revocation apply to the transfer, not a copy already saved. Rotation means replacing the credential at the issuing service so the old one no longer works.",
+		"placeholders": {}
+	}
+}
