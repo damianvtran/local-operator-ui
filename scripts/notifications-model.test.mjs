@@ -726,6 +726,173 @@ test("in-view coordinator refuses covered input, missing anchors, synthetic inpu
 });
 
 /*
+ * THE DWELL TIMER IS A WAKE-UP, NOT THE CLOCK (CI: Desktop Tests, the lifted-owner
+ * case in `notification-show-in-session.test.mjs`, red in two nightlies).
+ *
+ * `setTimeout` and `now` are independent clocks, and a timer can wake while `now`
+ * has not yet moved a full dwell (Node starts it from a truncated, cached loop
+ * time, so a loaded host wakes it 1 ms - or a stale turn - early). The coordinator
+ * used to read that wake as "the dwell failed" and drop the edge, with the timer
+ * spent and nothing left to retry: 94, 62, 29 and 35 of 3000 real-clock edges
+ * were lost across four runs on an unquiet host, and a reader who typed in a
+ * composer was never credited. The fake host here owns the clock AND the timers,
+ * so the wake is placed exactly where the race puts it.
+ */
+test("in-view dwell: an early timer wake re-arms for the remainder, never posts short and stops without progress", () => {
+	const originals = Object.fromEntries(
+		[
+			"window",
+			"document",
+			"IntersectionObserver",
+			"setTimeout",
+			"clearTimeout",
+		].map((key) => [key, globalThis[key]]),
+	);
+	let clock = 10_000;
+	let observer;
+	const listeners = new Map();
+	const timers = new Map();
+	const armed = [];
+	let timerId = 0;
+	const registerEvent = (name, callback) => listeners.set(name, callback);
+	globalThis.window = {
+		addEventListener: registerEvent,
+		removeEventListener: (name) => listeners.delete(name),
+	};
+	globalThis.document = {
+		visibilityState: "visible",
+		hasFocus: () => true,
+		elementFromPoint: () => element,
+		addEventListener: registerEvent,
+		removeEventListener: (name) => listeners.delete(name),
+	};
+	globalThis.IntersectionObserver = class {
+		constructor(callback) {
+			observer = callback;
+		}
+		observe() {}
+		unobserve() {}
+		disconnect() {}
+	};
+	globalThis.setTimeout = (callback, delay) => {
+		const id = ++timerId;
+		timers.set(id, callback);
+		armed.push(delay);
+		return id;
+	};
+	globalThis.clearTimeout = (id) => timers.delete(id);
+	const owner = { id: "owner-a" };
+	const element = {
+		getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 20 }),
+		contains: () => false,
+		closest: (selector) =>
+			selector === "[data-notification-owner]" ? owner : null,
+	};
+	const posts = [];
+	const reader = createInViewReader(
+		(batch) => posts.push(batch),
+		() => clock,
+	);
+	// The host wakes whatever is armed, with `now` moved to `at` (ms since the key).
+	const wake = (at, keyAt) => {
+		clock = keyAt + at;
+		const callbacks = [...timers.values()];
+		timers.clear();
+		for (const callback of callbacks) callback();
+	};
+	const press = () => {
+		const keyAt = clock;
+		armed.length = 0;
+		listeners.get("keydown")?.({ isTrusted: true, target: element });
+		return keyAt;
+	};
+	try {
+		reader.register({
+			id: "n_dwellrace0001",
+			revision: 1,
+			anchorId: "call-1",
+			updatedAtMs: 1,
+			unread: true,
+			element,
+			owner,
+		});
+		observer([{ target: element, intersectionRatio: 1 }]);
+
+		// 1 ms early: the loaded-host shape. Nothing is posted at the wake, the
+		// remainder is armed, and the post lands when `now` reaches the dwell.
+		let keyAt = press();
+		assert.deepEqual(armed, [IN_VIEW_DWELL_MS], "armed for the full dwell");
+		wake(IN_VIEW_DWELL_MS - 1, keyAt);
+		assert.equal(
+			posts.length,
+			0,
+			"a wake 1 ms short of the dwell posts nothing",
+		);
+		assert.deepEqual(
+			armed,
+			[IN_VIEW_DWELL_MS, 1],
+			"the 1 ms remainder is armed",
+		);
+		wake(IN_VIEW_DWELL_MS, keyAt);
+		assert.equal(
+			posts.length,
+			1,
+			"the edge is not lost: it posts at the dwell",
+		);
+		assert.equal(posts[0].inputAtMs, keyAt);
+		reader.forget(posts[0].items);
+		posts.length = 0;
+
+		// A stale timer clock (a turn that ran long before the timer was set) wakes
+		// hundreds of ms early; the remainder is the exact shortfall, not a guess.
+		keyAt = press();
+		wake(IN_VIEW_DWELL_MS - 400, keyAt);
+		assert.equal(posts.length, 0, "400 ms short posts nothing");
+		assert.deepEqual(armed, [IN_VIEW_DWELL_MS, 400]);
+		wake(IN_VIEW_DWELL_MS, keyAt);
+		assert.equal(posts.length, 1, "posts once the remainder has elapsed");
+		reader.forget(posts[0].items);
+		posts.length = 0;
+
+		// The dwell is not shortened by any of this: a clock that stops short of it
+		// posts nothing, and the re-arm is bounded by progress, not by a count. The
+		// first wake saw `now` move (re-armed); the second saw it stand still (judged).
+		keyAt = press();
+		wake(IN_VIEW_DWELL_MS - 1, keyAt);
+		wake(IN_VIEW_DWELL_MS - 1, keyAt);
+		assert.equal(
+			posts.length,
+			0,
+			"a clock stuck short of the dwell never posts",
+		);
+		assert.deepEqual(
+			armed,
+			[IN_VIEW_DWELL_MS, 1],
+			"no third timer: no progress",
+		);
+		assert.equal(timers.size, 0, "nothing is left armed");
+
+		// A frozen clock (no progress since the edge) is never re-armed at all.
+		keyAt = press();
+		wake(0, keyAt);
+		assert.equal(posts.length, 0, "a clock that never moved posts nothing");
+		assert.deepEqual(armed, [IN_VIEW_DWELL_MS], "and arms nothing more");
+
+		// A wall clock stepped BACK past the edge is not a remainder to wait out.
+		keyAt = press();
+		wake(-5, keyAt);
+		assert.equal(posts.length, 0, "a clock before the edge posts nothing");
+		assert.deepEqual(armed, [IN_VIEW_DWELL_MS], "and arms nothing more");
+	} finally {
+		reader.dispose();
+		for (const [key, value] of Object.entries(originals)) {
+			if (value === undefined) delete globalThis[key];
+			else globalThis[key] = value;
+		}
+	}
+});
+
+/*
  * DECISIONS D12 / CODE AUDIT DC1 — A FOCUS GAIN IS NEVER AN INPUT EDGE.
  *
  * The app raises its own window (a notification click, a hotkey, a second

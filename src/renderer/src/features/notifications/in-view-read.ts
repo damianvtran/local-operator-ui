@@ -195,56 +195,81 @@ export function createInViewReader(post: InViewPost, now = () => Date.now()) {
 				});
 		}
 		if (candidates.size === 0) return;
-		const timer = setTimeout(() => {
-			timers.delete(timer);
-			if (!foreground()) return;
-			const firedAt = now();
-			const batch: {
-				id: string;
-				revision: number;
-				anchorId: string;
-				visibleSinceMs: number;
-			}[] = [];
-			let latestVisible = 0;
-			for (const [element, anchor] of anchors) {
-				const token = `${anchor.id}@${anchor.revision}`;
-				if (posted.has(token)) continue;
-				const since = visibleSince.get(element) ?? null;
-				if (
-					since === null ||
-					candidates.get(element)?.since !== since ||
-					candidates.get(element)?.token !== token
-				)
-					continue;
-				const ok = qualifiesInView(
-					{
+		/*
+		 * THE DWELL TIMER IS A WAKE-UP, NOT THE CLOCK. `setTimeout` counts on the
+		 * host's timer clock; rule (d) and the receipt's `inputAtMs` are read from
+		 * `now`. Independent clocks can disagree by a tick: Node starts a timer from
+		 * its cached loop time (whole ms, and as stale as the running turn is long),
+		 * so a loaded host wakes it when `now` has moved 999 ms, not 1000 (measured:
+		 * 1.13 % of 4000 timers on an idle-ish host, scripts/notifications-model.test.mjs
+		 * pins the shape). The old code read that wake as "the dwell failed": the
+		 * timer was spent and the batch empty, so a reader who stayed put and typed
+		 * was never credited and the line stayed unread until their NEXT input.
+		 * Early is not short: sleep the remainder and re-check. The dwell is never
+		 * shortened - `qualifiesInView` still refuses anything under
+		 * `IN_VIEW_DWELL_MS` by `now`. The re-arm is bounded by PROGRESS, not by a
+		 * count: it needs `now` to have moved since the last look (`seenAt`), so a
+		 * frozen or stepped-back clock is judged as it stands instead of looping, and
+		 * a moving one converges because every re-arm closes the gap by what elapsed.
+		 */
+		const arm = (delayMs: number, seenAt: number): void => {
+			const timer = setTimeout(() => {
+				timers.delete(timer);
+				if (!foreground()) return;
+				const firedAt = now();
+				const shortByMs = IN_VIEW_DWELL_MS - (firedAt - inputAtMs);
+				if (shortByMs > 0 && firedAt > seenAt) {
+					arm(shortByMs, firedAt);
+					return;
+				}
+				const batch: {
+					id: string;
+					revision: number;
+					anchorId: string;
+					visibleSinceMs: number;
+				}[] = [];
+				let latestVisible = 0;
+				for (const [element, anchor] of anchors) {
+					const token = `${anchor.id}@${anchor.revision}`;
+					if (posted.has(token)) continue;
+					const since = visibleSince.get(element) ?? null;
+					if (
+						since === null ||
+						candidates.get(element)?.since !== since ||
+						candidates.get(element)?.token !== token
+					)
+						continue;
+					const ok = qualifiesInView(
+						{
+							visibleSinceMs: since,
+							uncovered: since !== null && anchorUncovered(element),
+							updatedAtMs: anchor.updatedAtMs,
+							unread: anchor.unread,
+						},
+						inputAtMs,
+						firedAt,
+					);
+					if (!ok || since === null) continue;
+					posted.add(token);
+					latestVisible = Math.max(latestVisible, since);
+					batch.push({
+						id: anchor.id,
+						revision: anchor.revision,
+						anchorId: anchor.anchorId,
 						visibleSinceMs: since,
-						uncovered: since !== null && anchorUncovered(element),
-						updatedAtMs: anchor.updatedAtMs,
-						unread: anchor.unread,
-					},
-					inputAtMs,
-					firedAt,
-				);
-				if (!ok || since === null) continue;
-				posted.add(token);
-				latestVisible = Math.max(latestVisible, since);
-				batch.push({
-					id: anchor.id,
-					revision: anchor.revision,
-					anchorId: anchor.anchorId,
-					visibleSinceMs: since,
-				});
-			}
-			if (batch.length > 0)
-				post({
-					items: batch,
-					inputKind,
-					inputAtMs,
-					visibleSinceMs: latestVisible,
-				});
-		}, IN_VIEW_DWELL_MS);
-		timers.add(timer);
+					});
+				}
+				if (batch.length > 0)
+					post({
+						items: batch,
+						inputKind,
+						inputAtMs,
+						visibleSinceMs: latestVisible,
+					});
+			}, delayMs);
+			timers.add(timer);
+		};
+		arm(IN_VIEW_DWELL_MS, inputAtMs);
 	};
 	const onPointer = (event: PointerEvent) => {
 		if (event.isTrusted) onEdge("pointer", event.target);
