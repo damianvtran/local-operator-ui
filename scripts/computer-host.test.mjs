@@ -2338,7 +2338,10 @@ test("U2: direct_cancel during stalled initial session GET aborts in <50 ms, can
 			const pushCompanionEvent = (ev) => {
 				const queue = JSON.parse(readFileSync(eventQueueFile, "utf8"));
 				queue.push({ seq: nextSeq++, timestamp: Date.now() / 1000, ...ev });
-				writeFileSync(eventQueueFile, JSON.stringify(queue));
+				// A background /direct/events poll can read mid-write in the other
+				// process. Publish whole snapshots or JSON.parse kills the companion.
+				writeFileSync(`${eventQueueFile}.new`, JSON.stringify(queue));
+				renameSync(`${eventQueueFile}.new`, eventQueueFile);
 			};
 
 			const fakeCompPath = join(dir, "fake-u2-companion.mjs");
