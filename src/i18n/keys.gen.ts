@@ -433,6 +433,7 @@ import esUiTeamBridgeLeave from "./catalogues/es/ui.teamBridge.leave.json";
 import esUiTeamBridgeMessageEdit from "./catalogues/es/ui.teamBridge.messageEdit.json";
 import esUiTeamBridgeRename from "./catalogues/es/ui.teamBridge.rename.json";
 import esUiTeamBridgeThreadRow from "./catalogues/es/ui.teamBridge.threadRow.json";
+import esUiTeamBridgeTransferDetails from "./catalogues/es/ui.teamBridge.transferDetails.json";
 import esUiTeamBridgeVault from "./catalogues/es/ui.teamBridge.vault.json";
 import esUiTeamBridgeCrossing from "./catalogues/es/ui.teamBridgeCrossing.json";
 import esUiTeamBridgeTrial from "./catalogues/es/ui.teamBridgeTrial.json";
@@ -642,6 +643,7 @@ import frUiTeamBridgeLeave from "./catalogues/fr/ui.teamBridge.leave.json";
 import frUiTeamBridgeMessageEdit from "./catalogues/fr/ui.teamBridge.messageEdit.json";
 import frUiTeamBridgeRename from "./catalogues/fr/ui.teamBridge.rename.json";
 import frUiTeamBridgeThreadRow from "./catalogues/fr/ui.teamBridge.threadRow.json";
+import frUiTeamBridgeTransferDetails from "./catalogues/fr/ui.teamBridge.transferDetails.json";
 import frUiTeamBridgeVault from "./catalogues/fr/ui.teamBridge.vault.json";
 import frUiTeamBridgeCrossing from "./catalogues/fr/ui.teamBridgeCrossing.json";
 import frUiTeamBridgeTrial from "./catalogues/fr/ui.teamBridgeTrial.json";
@@ -851,6 +853,7 @@ import hiUiTeamBridgeLeave from "./catalogues/hi/ui.teamBridge.leave.json";
 import hiUiTeamBridgeMessageEdit from "./catalogues/hi/ui.teamBridge.messageEdit.json";
 import hiUiTeamBridgeRename from "./catalogues/hi/ui.teamBridge.rename.json";
 import hiUiTeamBridgeThreadRow from "./catalogues/hi/ui.teamBridge.threadRow.json";
+import hiUiTeamBridgeTransferDetails from "./catalogues/hi/ui.teamBridge.transferDetails.json";
 import hiUiTeamBridgeVault from "./catalogues/hi/ui.teamBridge.vault.json";
 import hiUiTeamBridgeCrossing from "./catalogues/hi/ui.teamBridgeCrossing.json";
 import hiUiTeamBridgeTrial from "./catalogues/hi/ui.teamBridgeTrial.json";
@@ -1060,6 +1063,7 @@ import ruUiTeamBridgeLeave from "./catalogues/ru/ui.teamBridge.leave.json";
 import ruUiTeamBridgeMessageEdit from "./catalogues/ru/ui.teamBridge.messageEdit.json";
 import ruUiTeamBridgeRename from "./catalogues/ru/ui.teamBridge.rename.json";
 import ruUiTeamBridgeThreadRow from "./catalogues/ru/ui.teamBridge.threadRow.json";
+import ruUiTeamBridgeTransferDetails from "./catalogues/ru/ui.teamBridge.transferDetails.json";
 import ruUiTeamBridgeVault from "./catalogues/ru/ui.teamBridge.vault.json";
 import ruUiTeamBridgeCrossing from "./catalogues/ru/ui.teamBridgeCrossing.json";
 import ruUiTeamBridgeTrial from "./catalogues/ru/ui.teamBridgeTrial.json";
@@ -1269,6 +1273,7 @@ import urUiTeamBridgeLeave from "./catalogues/ur/ui.teamBridge.leave.json";
 import urUiTeamBridgeMessageEdit from "./catalogues/ur/ui.teamBridge.messageEdit.json";
 import urUiTeamBridgeRename from "./catalogues/ur/ui.teamBridge.rename.json";
 import urUiTeamBridgeThreadRow from "./catalogues/ur/ui.teamBridge.threadRow.json";
+import urUiTeamBridgeTransferDetails from "./catalogues/ur/ui.teamBridge.transferDetails.json";
 import urUiTeamBridgeVault from "./catalogues/ur/ui.teamBridge.vault.json";
 import urUiTeamBridgeCrossing from "./catalogues/ur/ui.teamBridgeCrossing.json";
 import urUiTeamBridgeTrial from "./catalogues/ur/ui.teamBridgeTrial.json";
@@ -1478,6 +1483,7 @@ import viUiTeamBridgeLeave from "./catalogues/vi/ui.teamBridge.leave.json";
 import viUiTeamBridgeMessageEdit from "./catalogues/vi/ui.teamBridge.messageEdit.json";
 import viUiTeamBridgeRename from "./catalogues/vi/ui.teamBridge.rename.json";
 import viUiTeamBridgeThreadRow from "./catalogues/vi/ui.teamBridge.threadRow.json";
+import viUiTeamBridgeTransferDetails from "./catalogues/vi/ui.teamBridge.transferDetails.json";
 import viUiTeamBridgeVault from "./catalogues/vi/ui.teamBridge.vault.json";
 import viUiTeamBridgeCrossing from "./catalogues/vi/ui.teamBridgeCrossing.json";
 import viUiTeamBridgeTrial from "./catalogues/vi/ui.teamBridgeTrial.json";
@@ -1687,6 +1693,7 @@ import zhCNUiTeamBridgeLeave from "./catalogues/zh-CN/ui.teamBridge.leave.json";
 import zhCNUiTeamBridgeMessageEdit from "./catalogues/zh-CN/ui.teamBridge.messageEdit.json";
 import zhCNUiTeamBridgeRename from "./catalogues/zh-CN/ui.teamBridge.rename.json";
 import zhCNUiTeamBridgeThreadRow from "./catalogues/zh-CN/ui.teamBridge.threadRow.json";
+import zhCNUiTeamBridgeTransferDetails from "./catalogues/zh-CN/ui.teamBridge.transferDetails.json";
 import zhCNUiTeamBridgeVault from "./catalogues/zh-CN/ui.teamBridge.vault.json";
 import zhCNUiTeamBridgeCrossing from "./catalogues/zh-CN/ui.teamBridgeCrossing.json";
 import zhCNUiTeamBridgeTrial from "./catalogues/zh-CN/ui.teamBridgeTrial.json";
@@ -2117,6 +2124,7 @@ export const bundledCatalogues: Readonly<
 		...esUiTeamBridgeMessageEdit,
 		...esUiTeamBridgeRename,
 		...esUiTeamBridgeThreadRow,
+		...esUiTeamBridgeTransferDetails,
 		...esUiTeamBridgeVault,
 		...esUiTeamBridgeCrossing,
 		...esUiTeamBridgeTrial,
@@ -2328,6 +2336,7 @@ export const bundledCatalogues: Readonly<
 		...frUiTeamBridgeMessageEdit,
 		...frUiTeamBridgeRename,
 		...frUiTeamBridgeThreadRow,
+		...frUiTeamBridgeTransferDetails,
 		...frUiTeamBridgeVault,
 		...frUiTeamBridgeCrossing,
 		...frUiTeamBridgeTrial,
@@ -2539,6 +2548,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiTeamBridgeMessageEdit,
 		...hiUiTeamBridgeRename,
 		...hiUiTeamBridgeThreadRow,
+		...hiUiTeamBridgeTransferDetails,
 		...hiUiTeamBridgeVault,
 		...hiUiTeamBridgeCrossing,
 		...hiUiTeamBridgeTrial,
@@ -2750,6 +2760,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiTeamBridgeMessageEdit,
 		...ruUiTeamBridgeRename,
 		...ruUiTeamBridgeThreadRow,
+		...ruUiTeamBridgeTransferDetails,
 		...ruUiTeamBridgeVault,
 		...ruUiTeamBridgeCrossing,
 		...ruUiTeamBridgeTrial,
@@ -2961,6 +2972,7 @@ export const bundledCatalogues: Readonly<
 		...urUiTeamBridgeMessageEdit,
 		...urUiTeamBridgeRename,
 		...urUiTeamBridgeThreadRow,
+		...urUiTeamBridgeTransferDetails,
 		...urUiTeamBridgeVault,
 		...urUiTeamBridgeCrossing,
 		...urUiTeamBridgeTrial,
@@ -3172,6 +3184,7 @@ export const bundledCatalogues: Readonly<
 		...viUiTeamBridgeMessageEdit,
 		...viUiTeamBridgeRename,
 		...viUiTeamBridgeThreadRow,
+		...viUiTeamBridgeTransferDetails,
 		...viUiTeamBridgeVault,
 		...viUiTeamBridgeCrossing,
 		...viUiTeamBridgeTrial,
@@ -3383,6 +3396,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiTeamBridgeMessageEdit,
 		...zhCNUiTeamBridgeRename,
 		...zhCNUiTeamBridgeThreadRow,
+		...zhCNUiTeamBridgeTransferDetails,
 		...zhCNUiTeamBridgeVault,
 		...zhCNUiTeamBridgeCrossing,
 		...zhCNUiTeamBridgeTrial,
