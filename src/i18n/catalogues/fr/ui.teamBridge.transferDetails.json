@@ -1,0 +1,7 @@
+{
+	"ui.teamBridge.transferDetails.incoming": "Identifiant entrant",
+	"ui.teamBridge.transferDetails.title": "Transfert d’identifiant",
+	"ui.teamBridge.transferDetails.view_details": "Voir les détails du transfert",
+	"ui.teamBridge.transferDetails.access": "Ce transfert propose une copie distincte de l’identifiant, sans donner accès au Vault de l’expéditeur. Si l’agent du destinataire enregistre la copie, le destinataire peut lui demander d’utiliser l’identifiant.",
+	"ui.teamBridge.transferDetails.invalidate": "Une copie déjà enregistrée est conservée même si le transfert expire ou est révoqué. Pour la rendre inutilisable, remplacez l’identifiant auprès du service qui l’a émis."
+}

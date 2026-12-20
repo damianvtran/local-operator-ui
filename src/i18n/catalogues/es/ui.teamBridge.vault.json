@@ -80,5 +80,12 @@
 	"ui.teamBridge.vault.transfer.shared": "Credencial compartida",
 	"ui.teamBridge.vault.transfer.from": "De {sender}",
 	"ui.teamBridge.vault.transfer.to": "Para {recipient}",
-	"ui.teamBridge.vault.transfer.delivered": "Entregada de forma segura — el contenido nunca se muestra"
+	"ui.teamBridge.vault.transfer.delivered": "Entregada de forma segura — el contenido nunca se muestra",
+	"ui.teamBridge.vault.transfer_signin.label": "Transferencias de credenciales",
+	"ui.teamBridge.vault.transfer_signin.body": "Inicia sesión una vez más para enviar y recibir credenciales dentro de tu equipo en este ordenador.",
+	"ui.teamBridge.vault.transfer_signin.sign_in": "Iniciar sesión",
+	"ui.teamBridge.vault.transfer_signin.signing_in": "Iniciando sesión…",
+	"ui.teamBridge.vault.transfer_signin.finishing": "Finalizando…",
+	"ui.teamBridge.vault.transfer_signin.browser_step": "Termina de iniciar sesión en tu navegador.",
+	"ui.teamBridge.vault.transfer_signin.not_cleared": "Iniciaste sesión, pero las transferencias de credenciales aún no están configuradas en este ordenador. Vuelve a intentarlo."
 }

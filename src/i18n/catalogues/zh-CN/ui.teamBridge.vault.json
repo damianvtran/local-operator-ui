@@ -80,5 +80,12 @@
 	"ui.teamBridge.vault.transfer.shared": "凭据已共享",
 	"ui.teamBridge.vault.transfer.from": "来自{sender}",
 	"ui.teamBridge.vault.transfer.to": "发给{recipient}",
-	"ui.teamBridge.vault.transfer.delivered": "已安全送达——内容不会显示"
+	"ui.teamBridge.vault.transfer.delivered": "已安全送达——内容不会显示",
+	"ui.teamBridge.vault.transfer_signin.label": "凭据传输",
+	"ui.teamBridge.vault.transfer_signin.body": "再登录一次，即可在这台电脑上与团队收发凭据。",
+	"ui.teamBridge.vault.transfer_signin.sign_in": "登录",
+	"ui.teamBridge.vault.transfer_signin.signing_in": "正在登录……",
+	"ui.teamBridge.vault.transfer_signin.finishing": "正在完成……",
+	"ui.teamBridge.vault.transfer_signin.browser_step": "请在浏览器中完成登录。",
+	"ui.teamBridge.vault.transfer_signin.not_cleared": "已登录，但这台电脑上的凭据传输仍未设置好。请重试。"
 }
