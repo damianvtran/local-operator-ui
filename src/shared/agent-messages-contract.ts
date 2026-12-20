@@ -98,6 +98,39 @@ export const agentMessagesDefaultOnSchema = z
 	.catch(undefined);
 
 /**
+ * Whether THIS computer can send and receive Team Bridge credential transfers.
+ *
+ * WHY: a transfer needs a per-device transfer key, and the runtime creates it
+ * ONLY during a fresh Radient browser sign-in - that binding is the approved
+ * trust boundary, so nothing may create it silently. A member who signed in
+ * before transfers went live therefore has no key, and their agent quietly
+ * falls back to the heavier Vault share. The runtime reports the gap here so
+ * the page can offer the one sign-in that closes it.
+ *
+ * - `ready`: this computer holds a transfer key; nothing to say.
+ * - `signin_required`: Team Bridge is on here, the hub serves transfers, and
+ *   this computer has no key yet. The ONLY state that draws the banner.
+ * - `unavailable`: transfers cannot be set up here (hub without the feature,
+ *   bridge off, signed out); signing in would not help, so nothing is drawn.
+ *
+ * CONSTRAINTS: additive and optional. A runtime older than the field omits it,
+ * and an unknown or malformed state degrades the whole block to absent
+ * (`.catch`) - never a failed status read, because that read gates every Team
+ * Bridge surface, and "I cannot tell" must read as "say nothing" rather than
+ * as a prompt to sign in again.
+ */
+export const agentMessagesTransferSetupSchema = z
+	.object({
+		state: z.enum(["ready", "signin_required", "unavailable"]),
+	})
+	.passthrough()
+	.optional()
+	.catch(undefined);
+export type AgentMessagesTransferSetup = NonNullable<
+	z.infer<typeof agentMessagesTransferSetupSchema>
+>;
+
+/**
  * The local desktop projection, not a second Radient eligibility policy.
  * Unknown additive fields survive; missing or unfamiliar required state fails
  * closed. The backend alone selects the v1 organization (HOME-first, then ID).
@@ -183,9 +216,26 @@ export const agentMessagesStatusSchema = z
 		default_on: agentMessagesDefaultOnSchema,
 		/* Team Bridge Crossing top-level flag mirror; optional & backwards-compatible. */
 		crossing_enabled: z.boolean().optional().catch(undefined),
+		transfer: agentMessagesTransferSetupSchema,
 	})
 	.passthrough();
 export type AgentMessagesStatus = z.infer<typeof agentMessagesStatusSchema>;
+
+/**
+ * Does this computer still need the one-time sign-in for credential transfers?
+ *
+ * True ONLY for an explicit `signin_required` on a ready status: absent (older
+ * runtime), `ready`, `unavailable` and any status that is not `ready` (signed
+ * out, update required) all say no, so a client can never nag a member whose
+ * runtime did not ask for it.
+ */
+export function agentMessagesTransferSigninRequired(
+	status: Pick<AgentMessagesStatus, "state" | "transfer"> | null | undefined,
+): boolean {
+	return (
+		status?.state === "ready" && status.transfer?.state === "signin_required"
+	);
+}
 
 /**
  * What a REQUEST may claim about where consent was collected.

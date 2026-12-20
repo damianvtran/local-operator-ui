@@ -663,20 +663,16 @@ test("Team Bridge page: the view mounts the banner in its notice slot", () => {
 		"src/renderer/src/features/team-bridge/team-bridge-page.tsx",
 		"utf8",
 	);
-	// The slot is a fragment since the Team trial note shares it (the trial
-	// note first, then this banner), so the pin asserts the banner is INSIDE
-	// the `notice` prop rather than its only child. The Team Bridge rate-limit
-	// note (PR #1958) sits between the two, so the pin anchors the fragment's
-	// start and end and requires the banner as its LAST child, without spelling
-	// out every sibling note: `[\s\S]*?` stays inside this one fragment because it
-	// must reach the banner before the first `</>`.
+	// The trial and rate-limit notes precede both setup bands. Keep the
+	// default-on notice first in that pair, then the lighter transfer offer,
+	// inside the same fragment so neither drifts out of the reading column.
 	const slot = source.match(
 		/notice=\{\s*<>\s*\{trialNote\.note\}([\s\S]*?)<\/>\s*\}/,
 	);
 	assert.ok(slot, "the notice prop is a fragment led by the trial note");
 	assert.match(
 		slot[1],
-		/<TeamBridgeDefaultOnBanner status=\{status\.data\} \/>\s*$/,
+		/<TeamBridgeDefaultOnBanner status=\{status\.data\} \/>\s*(?:\{\/\*[\s\S]*?\*\/\}\s*)?<TeamBridgeTransferSigninBanner status=\{status\.data\} \/>\s*$/,
 	);
 	assert.match(source, /\{notice\}/);
 });

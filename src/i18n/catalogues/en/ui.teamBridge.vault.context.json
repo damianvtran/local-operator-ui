@@ -621,5 +621,54 @@
 		"length": "One short phrase.",
 		"placeholders": {},
 		"note": "States that the credential reached the other agent through Vault and that nobody in the conversation can see its value. Keep the dash or use the locale's equivalent separator."
+	},
+	"ui.teamBridge.vault.transfer_signin.label": {
+		"role": "accessible name of the notice band that offers the one-time sign-in for credential transfers",
+		"tone": "plain",
+		"length": "Two or three words.",
+		"placeholders": {},
+		"note": "Screen-reader landmark name only; not shown on screen. 'Credential transfers' is the Team Bridge feature that lets one teammate's agent hand a saved login or key to another teammate's agent without anyone seeing its value."
+	},
+	"ui.teamBridge.vault.transfer_signin.body": {
+		"role": "body sentence of a notice band at the top of the Team Bridge page",
+		"tone": "plain, reassuring; a setup step, not a warning",
+		"length": "One sentence; keep it short, the band sits beside a button.",
+		"placeholders": {},
+		"note": "Shown only when Team Bridge is on but this computer has not yet been set up to send or receive credentials with teammates. Signing in again with the same Radient account fixes it once; nothing is wrong with the account. 'once more' means the member has signed in before. Do not mention passwords, Vault or security products."
+	},
+	"ui.teamBridge.vault.transfer_signin.sign_in": {
+		"role": "primary button label in the credential-transfer setup notice",
+		"tone": "plain",
+		"length": "One or two words; button.",
+		"placeholders": {},
+		"note": "Starts the normal Radient browser sign-in. Shares a fixed-width cell with the 'Signing in…' and 'Finishing…' labels."
+	},
+	"ui.teamBridge.vault.transfer_signin.signing_in": {
+		"role": "primary button label while the sign-in runs in the browser",
+		"tone": "plain",
+		"length": "One or two words plus the ellipsis; button.",
+		"placeholders": {},
+		"note": "The button is inactive in this state. Keep the single ellipsis character."
+	},
+	"ui.teamBridge.vault.transfer_signin.finishing": {
+		"role": "primary button label after the browser sign-in succeeded, while the app checks that credential transfers are now set up",
+		"tone": "plain",
+		"length": "One word plus the ellipsis; button.",
+		"placeholders": {},
+		"note": "Usually shown for under a second. Keep the single ellipsis character."
+	},
+	"ui.teamBridge.vault.transfer_signin.browser_step": {
+		"role": "secondary line under the notice sentence while the sign-in is waiting on the browser",
+		"tone": "plain, instructive",
+		"length": "One short sentence.",
+		"placeholders": {},
+		"note": "The browser has opened the Radient sign-in page; the member completes it there and comes back. A Cancel button sits beside it."
+	},
+	"ui.teamBridge.vault.transfer_signin.not_cleared": {
+		"role": "secondary line under the notice sentence after a sign-in that did not finish the setup",
+		"tone": "plain, calm",
+		"length": "Two short sentences.",
+		"placeholders": {},
+		"note": "Rare: the browser sign-in succeeded, yet the app still reports this computer cannot send or receive credentials. 'Try again' points at the Sign in button beside it."
 	}
 }

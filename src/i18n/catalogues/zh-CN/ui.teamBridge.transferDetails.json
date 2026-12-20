@@ -1,0 +1,7 @@
+{
+	"ui.teamBridge.transferDetails.incoming": "传入的凭据",
+	"ui.teamBridge.transferDetails.title": "凭据传输",
+	"ui.teamBridge.transferDetails.view_details": "查看传输详情",
+	"ui.teamBridge.transferDetails.access": "本次传输仅提供一份独立的凭据副本，不会授予访问发送者Vault的权限。如果接收者的智能体保存了副本，接收者就可以让它使用该凭据。",
+	"ui.teamBridge.transferDetails.invalidate": "即使传输过期或被撤销，已保存的副本也会保留。要使副本失效，需在签发凭据的服务中更换该凭据。"
+}

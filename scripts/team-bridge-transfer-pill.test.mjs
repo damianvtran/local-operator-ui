@@ -16,8 +16,8 @@ import React, { act } from "react";
  *  - the wire contract (`transfer` parsed, stripped, caught when malformed);
  *  - `transfer-pill-model` (which rows qualify, direction, counterpart);
  *  - `TeamBridgeMessageList` drawing the pill: sent/received/neutral labels,
- *    From/To/state details, a focusable non-button readout with no link and
- *    no id or digest anywhere in the markup, the external-channel refusal and
+ *    a keyboard-accessible metadata dialog with no links, identifiers or
+ *    actions on the credential, the external-channel refusal and
  *    the null-body (withheld) case left untouched.
  */
 
@@ -180,7 +180,7 @@ beforeEach(() => {
 	document.body.innerHTML = "";
 	dom.window.api = {
 		openExternal: async () => {
-			throw new Error("a transfer pill must never open anything");
+			throw new Error("a transfer pill must never navigate");
 		},
 		desktop: {
 			request: async () => ({ status: 200, body: { result: {} } }),
@@ -193,7 +193,7 @@ function assertNoIdentifiers(host) {
 	const html = host.innerHTML;
 	assert.ok(!html.includes(TRANSFER_ID), "transfer id leaked into markup");
 	assert.ok(!html.includes(DIGEST), "receipt digest leaked into markup");
-	assert.ok(!/vix_/.test(html), "a vix_ reference leaked into markup");
+	assert.ok(!html.includes("vix_"), "a vix_ reference leaked into markup");
 }
 
 test("teamBridgeMessageSchema parses `transfer`, strips extra keys, and catches a malformed marker without dropping the message", () => {
@@ -295,6 +295,12 @@ test("transfer-pill-model: only a blank body qualifies; direction follows the vi
 	);
 });
 
+const UNCONFIRMED_STATUS = /received|delivered|saved|used/i;
+const ADDRESS_TO = /\bTo\b/;
+const USE_THROUGH_AGENT = /If the recipient’s agent saves.*ask it to use/i;
+const INVALIDATE_AT_SOURCE = /expires.*revoked.*rotate.*issued/i;
+const NOT_A_VAULT_LINK = /delivered|received|reveal|console/i;
+
 test("TeamBridgeMessageList draws a 'Credential sent' pill for the sender's owner instead of an empty bubble", async () => {
 	const participants = [
 		{
@@ -323,24 +329,24 @@ test("TeamBridgeMessageList draws a 'Credential sent' pill for the sender's owne
 	assert.ok(pill, "a pill replaces the empty bubble");
 	assert.equal(pill.getAttribute("data-transfer-pill"), "sent");
 	assert.ok(pill.textContent.startsWith("Credential sent"));
-	// Not a control: no button, no link, nothing to click into a value.
-	assert.equal(pill.tagName, "SPAN");
+	// A native button supplies Enter and Space; the marker is never a URL.
+	assert.equal(pill.tagName, "BUTTON");
+	assert.equal(pill.type, "button");
+	assert.equal(pill.getAttribute("aria-haspopup"), "dialog");
 	assert.equal(row.querySelector("[data-transfer-pills] a"), null);
-	assert.equal(row.querySelector("[data-transfer-pills] button"), null);
-	// Keyboard-reachable, and its details are spoken without the tooltip.
-	assert.equal(pill.getAttribute("tabindex"), "0");
+	assert.equal(pill.tabIndex, 0);
 	const spoken = pill.querySelector(".sr-only").textContent;
-	assert.match(spoken, /From Aida \(Ola Fagbemi\)/);
-	assert.match(spoken, /To Santa Claus \(Ben Tran\)/);
-	assert.match(spoken, /Delivered securely — contents never shown/);
-	assert.match(spoken, /2026/);
+	assert.ok(spoken.includes("From Aida (Ola Fagbemi)"));
+	assert.ok(spoken.includes("To Santa Claus (Ben Tran)"));
+	assert.doesNotMatch(spoken, UNCONFIRMED_STATUS);
+	assert.ok(spoken.includes("2026"));
 	// The lock glyph is decorative.
 	assert.equal(pill.querySelector("svg").getAttribute("aria-hidden"), "true");
 	assertNoIdentifiers(view.host);
 	await view.unmount();
 });
 
-test("the recipient's view reads 'Credential received'; the To line comes from the timeline when no members are passed", async () => {
+test("the recipient's view indicates direction, not delivery; To falls back to the timeline", async () => {
 	const reply = {
 		...transferMessage(),
 		id: "bcmsg_reply",
@@ -354,8 +360,9 @@ test("the recipient's view reads 'Credential received'; the To line comes from t
 	);
 	const pill = view.host.querySelector("[data-transfer-pill]");
 	assert.equal(pill.getAttribute("data-transfer-pill"), "received");
-	assert.ok(pill.textContent.startsWith("Credential received"));
-	assert.match(pill.textContent, /To Santa Claus \(Ben Tran\)/);
+	assert.ok(pill.textContent.startsWith("Incoming credential"));
+	assert.doesNotMatch(pill.textContent, UNCONFIRMED_STATUS);
+	assert.ok(pill.textContent.includes("To Santa Claus (Ben Tran)"));
 	// Exactly one pill: the ordinary reply is untouched.
 	assert.equal(view.host.querySelectorAll("[data-transfer-pill]").length, 1);
 	assert.ok(view.host.textContent.includes("Thanks, saved."));
@@ -367,10 +374,79 @@ test("an unnameable recipient omits the To line; a viewer-less caller gets the n
 	const view = await mount(list({ messages: [transferMessage()] }));
 	const pill = view.host.querySelector("[data-transfer-pill]");
 	assert.equal(pill.getAttribute("data-transfer-pill"), "unknown");
-	assert.ok(pill.textContent.startsWith("Credential shared"));
-	assert.ok(!/\bTo\b/.test(pill.textContent), pill.textContent);
-	assert.match(pill.textContent, /From Aida/);
+	assert.ok(pill.textContent.startsWith("Credential transfer"));
+	assert.doesNotMatch(pill.textContent, ADDRESS_TO);
+	assert.ok(pill.textContent.includes("From Aida"));
 	await view.unmount();
+});
+
+test("transfer details stay local to the chosen row and return focus on Escape or Close", async (t) => {
+	const fetch = t.mock.method(globalThis, "fetch", async () => {
+		throw new Error("transfer details need no network");
+	});
+	const request = t.mock.method(dom.window.api.desktop, "request");
+	const navigate = t.mock.method(dom.window.api, "openExternal");
+	const other = transferMessage({
+		id: "bcmsg_other",
+		seq: 4,
+		sender: { account_id: BEN, kind: "agent", display_label: "Ben" },
+		transfer: { v: 1, id: "vix_legacy_without_digest" },
+	});
+	const view = await mount(
+		list({ messages: [transferMessage(), other], accountId: BEN }),
+	);
+	t.after(view.unmount);
+	const pills = view.host.querySelectorAll("[data-transfer-pill]");
+	assert.equal(pills.length, 2);
+	for (const [index, pill] of pills.entries()) {
+		await act(async () => pill.focus());
+		assert.ok(document.querySelector('[role="tooltip"]'));
+		await act(async () => pill.click());
+		const dialogs = document.querySelectorAll('[role="dialog"]');
+		assert.equal(dialogs.length, 1);
+		const dialog = dialogs[0];
+		assert.equal(pill.getAttribute("aria-controls"), dialog.id);
+		assert.equal(document.querySelector('[role="tooltip"]'), null);
+		assert.equal(
+			document.getElementById(dialog.getAttribute("aria-labelledby"))
+				.textContent,
+			"Credential transfer",
+		);
+		const parties = Array.from(
+			dialog.querySelectorAll("bdi"),
+			(name) => name.textContent,
+		);
+		const sender = labels[`${OLA}:agent`];
+		const recipient = labels[`${BEN}:agent`];
+		assert.deepEqual(
+			parties,
+			index === 0 ? [sender, recipient] : [recipient, sender],
+		);
+		assert.ok(dialog.textContent.includes("2026"));
+		assert.ok(dialog.textContent.includes("separate copy"));
+		assert.match(dialog.textContent, USE_THROUGH_AGENT);
+		assert.match(dialog.textContent, INVALIDATE_AT_SOURCE);
+		assert.doesNotMatch(dialog.textContent, NOT_A_VAULT_LINK);
+		assert.ok(!dialog.querySelector("a, input"));
+		assert.equal(dialog.querySelectorAll("button").length, 1);
+		assertNoIdentifiers(document.body);
+		const close = dialog.querySelector('button[aria-label="Close"]');
+		assert.ok(close && document.activeElement === close);
+		await act(async () => {
+			if (index === 0) {
+				close.dispatchEvent(
+					new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+				);
+			} else close.click();
+		});
+		// Radix FocusScope restores the opener in the task after unmount.
+		await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+		assert.equal(document.querySelector('[role="dialog"]'), null);
+		assert.ok(document.activeElement === pill);
+	}
+	assert.equal(fetch.mock.callCount(), 0);
+	assert.equal(request.mock.callCount(), 0);
+	assert.equal(navigate.mock.callCount(), 0);
 });
 
 test("external channels never claim a delivery, and a null (withheld) body keeps its withheld line", async () => {
@@ -489,8 +565,8 @@ test("ur tooltip: lines inherit the RTL locale direction; only the names are iso
 			(from.textContent + to.textContent).match(ISOLATE_CONTROLS),
 			null,
 		);
-		// The time and state lines carry no isolate (nothing interpolated).
-		assert.equal(lineOf("state").querySelector("bdi"), null);
+		// The time carries no isolate (nothing interpolated).
+		assert.equal(lineOf("time").querySelector("bdi"), null);
 		// The spoken copy is still the ordinary translated sentence.
 		const spoken = opened.pill
 			.querySelector(".sr-only")
@@ -527,5 +603,28 @@ test("en tooltip: names isolated after the template's words; a name that looks l
 		pill.querySelector(".sr-only").textContent,
 		SPOKEN_LITERAL_NAMES,
 	);
+	await act(async () => pill.click());
+	const dialog = document.querySelector('[role="dialog"]');
+	assert.equal(dialog.querySelector("b, a"), null);
+	assert.equal(dialog.querySelector("bdi").textContent, "{recipient} <b>x</b>");
+	await view.unmount();
+});
+
+test("unknown viewer and missing metadata do not invent a recipient, time or delivery", async () => {
+	const { view, pill } = await openTooltip({
+		direction: "unknown",
+		recipientLabel: null,
+		createdAt: "bad-date",
+	});
+	await act(async () => pill.click());
+	const dialog = document.querySelector('[role="dialog"]');
+	assert.ok(dialog.textContent.includes("From Aida"));
+	assert.ok(
+		!dialog.querySelector(
+			'[data-transfer-line="to"], [data-transfer-line="time"]',
+		),
+	);
+	assert.doesNotMatch(dialog.textContent, NOT_A_VAULT_LINK);
+	assert.equal(dialog.querySelectorAll("bdi").length, 1);
 	await view.unmount();
 });

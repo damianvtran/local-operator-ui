@@ -1,0 +1,7 @@
+{
+	"ui.teamBridge.transferDetails.incoming": "Credencial entrante",
+	"ui.teamBridge.transferDetails.title": "Transferencia de credencial",
+	"ui.teamBridge.transferDetails.view_details": "Ver detalles de la transferencia",
+	"ui.teamBridge.transferDetails.access": "Esta transferencia ofrece una copia independiente de la credencial. No da acceso al Vault del remitente. Si el agente del destinatario guarda la copia, el destinatario puede pedirle que use la credencial.",
+	"ui.teamBridge.transferDetails.invalidate": "La copia guardada se conserva aunque la transferencia caduque o se revoque. Para invalidarla, sustituye la credencial por una nueva en el servicio que la emitió."
+}
