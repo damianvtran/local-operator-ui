@@ -47,7 +47,7 @@ import {
 	useCanonicalSessionsStore,
 } from "@shared/store/canonical-sessions-store";
 import {
-	reportMcpConnections,
+	reportMcpConnectionAttempt,
 	reportMcpTest,
 } from "@shared/utils/mcp-connection-warning";
 import { type QueryKey, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -942,12 +942,7 @@ export function useIntegrations({
 				if (data && "servers" in data && Array.isArray(data.servers)) {
 					queryClient.setQueryData(key, data);
 					if (request.action === "connect" || request.action === "test")
-						reportMcpConnections(
-							queryClient,
-							readSessionId,
-							data,
-							request.name,
-						);
+						reportMcpConnectionAttempt(readSessionId, data, request.name);
 					return null;
 				}
 				void queryClient.invalidateQueries({ queryKey: key });
@@ -986,8 +981,7 @@ export function useIntegrations({
 						},
 					});
 					if (request.action === "connect")
-						answered = reportMcpConnections(
-							queryClient,
+						answered = reportMcpConnectionAttempt(
 							overlay,
 							envelope?.data,
 							request.name,
@@ -1019,12 +1013,7 @@ export function useIntegrations({
 				if (!answered && request.action === "connect") {
 					const after = queryClient.getQueryState<McpCatalog>(catalogKey);
 					if (after?.status === "success" && after.dataUpdateCount !== before)
-						reportMcpConnections(
-							queryClient,
-							overlay,
-							after.data,
-							request.name,
-						);
+						reportMcpConnectionAttempt(overlay, after.data, request.name);
 				}
 				return null;
 			}
