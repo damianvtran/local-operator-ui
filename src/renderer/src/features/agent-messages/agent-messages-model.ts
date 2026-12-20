@@ -61,6 +61,8 @@ const empty = (): AgentMessagesSnapshot => ({
  */
 export class AgentMessagesModel {
 	private accountId: string | null = null;
+	private authority: string | null = null;
+	private activeTeams = new Set<string>();
 	private blocked = false;
 	/**
 	 * Round-2 R2: set when the app became busy WHILE a status check was in
@@ -84,6 +86,11 @@ export class AgentMessagesModel {
 
 	constructor(private readonly ports: AgentMessagesModelPorts) {}
 	getSnapshot = () => this.snapshot;
+	// During a credential change render precedes the effect that changes the
+	// model. Do not paint the old account's status in that gap.
+	snapshotFor(authority: string | null, snapshot: AgentMessagesSnapshot) {
+		return this.authority === authority ? snapshot : empty();
+	}
 	subscribe = (listener: () => void) => {
 		this.listeners.add(listener);
 		return () => {
@@ -111,8 +118,37 @@ export class AgentMessagesModel {
 		if (this.accountId) this.lastChecks.delete(this.accountId);
 	}
 
-	setAccount(accountId: string | null) {
-		if (this.accountId === accountId) return;
+	/** Multiple mounted surfaces observe the same membership response. Consume
+	 * each actual activation once, never every cache update or component mount. */
+	observeTeams(accountId: string, teams: Set<string>) {
+		if (accountId !== this.accountId) return false;
+		const activated = [...teams].some((team) => !this.activeTeams.has(team));
+		this.activeTeams = teams;
+		if (activated) void this.teamActivated(accountId);
+		return activated;
+	}
+	/** A verified Team activation is a sign-in boundary for a previously
+	 * ineligible account, not a request to change a local or hub setting.
+	 * If a pre-activation check is still running, let it finish before deciding
+	 * whether to replace its negative result. Multiple observers share the read. */
+	private async teamActivated(accountId: string) {
+		const generation = this.generation;
+		if (this.inFlight) await this.inFlight.promise;
+		if (!this.isCurrent(accountId, generation)) return;
+		const cached = this.lastChecks.get(accountId);
+		const surface = cached?.status?.surface_state;
+		if (!cached || (surface && surface !== "A" && surface !== "F")) return;
+		this.invalidateStatus();
+		await this.check("sign_in");
+	}
+
+	setAccount(accountId: string | null, authority: string | null = accountId) {
+		if (this.accountId === accountId && this.authority === authority) return;
+		// The same member may sign in again after accepting an invitation. The
+		// old five-minute answer is no more valid than an old in-flight reply.
+		this.authority = authority;
+		this.lastChecks.clear();
+		this.activeTeams.clear();
 		// In-flight IPC cannot be unsent; generation fences discard its response
 		// and prevent ANY subsequent local enable/designation for the next account.
 		this.generation += 1;

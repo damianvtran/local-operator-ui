@@ -316,6 +316,7 @@ const org = (over = {}) => ({
 	...over,
 });
 const status = (over = {}) => ({
+	prompt_account_bound: true,
 	mode: "orgs",
 	badge: "sharing",
 	orgs: [org()],
@@ -365,7 +366,7 @@ async function wall(ms) {
 		await new Promise((resolve) => setTimeout(resolve, ms));
 	});
 }
-async function render(element) {
+async function render(element, account = "member-one") {
 	client?.clear();
 	client = new QueryClient({
 		defaultOptions: {
@@ -373,6 +374,8 @@ async function render(element) {
 			mutations: { retry: false, gcTime: Number.POSITIVE_INFINITY },
 		},
 	});
+	if (account)
+		client.setQueryData(radientUserKeys.user(), { account: { id: account } });
 	root = createRoot(container);
 	await act(async () => {
 		root.render(createElement(QueryClientProvider, { client }, element));
@@ -431,7 +434,7 @@ async function noticeHost(blocked = false) {
 		"approvals.list": list(guardRow()),
 		"guard.status": ok(waitingStatus()),
 	};
-	await render(createElement(GuardRequestNotice, { blocked }));
+	await render(createElement(GuardRequestNotice, { blocked }), null);
 }
 async function identify(id) {
 	await act(async () => {
@@ -647,7 +650,7 @@ for (const change of ["credential epoch", "request digest"]) {
 				!q('[role="dialog"]'),
 				"a new confirmation needs its own Review",
 			);
-			assert.equal(statusReads(), 2);
+			assert.equal(statusReads(), 3);
 		} finally {
 			await act(async () => useSettingsDialogStore.getState().closeSettings());
 		}
@@ -716,7 +719,7 @@ for (const [change, withdraw] of Object.entries({
 	account: async () => {
 		script["guard.status"] = ok({ mode: "none", orgs: [], can_answer: false });
 		await identify("member-two");
-		assert.equal(statusReads(), 2);
+		assert.equal(statusReads(), 3);
 	},
 	"credential epoch": () =>
 		act(async () => {
@@ -749,7 +752,7 @@ for (const [change, withdraw] of Object.entries({
 test("Guard notice retires the mounted disclosure when the stale confirmation refetch denies it", async (t) => {
 	const key = [...guardKeys.status, await reviewFromNotice(t)];
 	// Age only the confirmation beyond Settings' 10 s stale time. Let mount
-	// start the real refetch while its previous successful result is visible.
+	// start the real refetch without showing the previous result.
 	client.setQueryData(key, client.getQueryData(key), {
 		updatedAt: Date.now() - 10_001,
 	});
@@ -757,7 +760,10 @@ test("Guard notice retires the mounted disclosure when the stale confirmation re
 	script["guard.status"] = () => fresh.promise;
 	await mountNoticeReview();
 	assert.equal(statusReads(), 2);
-	focusIs(q('[data-testid="guard-no"]'));
+	assert.ok(
+		!q('[role="dialog"]'),
+		"no disclosure while the fresh check is pending",
+	);
 	const paused = waitingStatus({ state: "paused", prompt: null });
 	await act(async () => fresh.release(ok({ ...paused, can_answer: false })));
 	await settle();
@@ -827,6 +833,7 @@ test("Guard notice opens the Radient settings review without answering or repeat
 		"capabilities",
 		"approvals.list",
 		"guard.status",
+		"guard.status",
 		"approvals.list",
 	]);
 });
@@ -842,7 +849,11 @@ test("Guard notice rejects expired, opaque, non-local, settled and revoked reque
 	);
 	await identify("member-one");
 	assert.equal(requestNotice(), null);
-	assert.ok(!ops().includes("guard.status"));
+	assert.equal(
+		statusReads(),
+		1,
+		"a no-key request is discoverable only from status",
+	);
 	await pollNotice(guardRow());
 	await until(requestNotice, "confirmed pending request");
 	for (const next of [
@@ -1272,7 +1283,12 @@ async function openOptional(t, raw) {
 	script = {
 		capabilities: caps(GUARD_PLANE),
 		"approvals.list": list(raw),
-		"guard.status": ok(status({ this_computer: "Studio\u202e Mac" })),
+		"guard.status": ok(
+			status({
+				this_computer: "Studio\u202e Mac",
+				orgs: [org({ org: raw.typed_approval.disclosure.org_display_name })],
+			}),
+		),
 		"approvals.approveOperation": ok(SIGNED_AND_SENT),
 		"approvals.deny": ok({ state: "denied" }),
 	};
@@ -1434,6 +1450,10 @@ test("v2: Escape, a replacement sibling and loss of signing never answer the car
 			await client.invalidateQueries();
 		});
 		await until(() => !q('[role="dialog"]'), "explicit review required again");
+		await until(
+			() => q('[data-testid="guard-entry"]'),
+			"new account confirmation",
+		);
 		assert.ok(
 			q('[data-testid="guard-entry"]').textContent.includes(
 				"Also allow AI summaries?",
@@ -1546,6 +1566,9 @@ test("v2: only a replacement for the same tenant and purpose retires a signed re
 	await click(q('[data-testid="guard-done"]'));
 	const sibling = optionalRow(SAFETY, {}, {}, "ap_sibling");
 	const other = optionalRow(AI, { tenant: "ten_other" }, {}, "ap_other");
+	script["guard.status"] = ok(
+		status({ orgs: [org(), org({ tenant: "ten_other" })] }),
+	);
 	await pollOptional(sibling, other);
 	const count = () =>
 		document.querySelectorAll('[data-testid="guard-entry"]').length;
@@ -1580,7 +1603,7 @@ test("a prompt arriving moves no focus and opens nothing; Review opens it on the
 	script = {
 		capabilities: caps(GUARD_PLANE),
 		"approvals.list": list(),
-		"guard.status": ok(status({ mode: "none", orgs: [] })),
+		"guard.status": ok(waitingStatus()),
 	};
 	const composer = document.createElement("textarea");
 	document.body.append(composer);
@@ -1627,7 +1650,7 @@ test("Esc is Decide later: nothing is sent and the card is still pending", async
 	script = {
 		capabilities: caps(GUARD_PLANE),
 		"approvals.list": list(guardRow()),
-		"guard.status": ok(status({ mode: "none", orgs: [] })),
+		"guard.status": ok(waitingStatus()),
 	};
 	await render(createElement(GuardPromptEntries));
 	await until(() => q('[data-testid="guard-review"]'), "the entry");
@@ -1654,7 +1677,7 @@ test("Esc while an answer is in flight keeps the dialog, so its outcome is read"
 	script = {
 		capabilities: caps(GUARD_PLANE),
 		"approvals.list": list(guardRow()),
-		"guard.status": ok(status({ mode: "none", orgs: [] })),
+		"guard.status": ok(waitingStatus()),
 		"approvals.approveOperation": () =>
 			new Promise((resolve) => {
 				release = () => resolve(ok(SIGNED_AND_SENT));
@@ -1681,7 +1704,7 @@ test("input inside the first 500 ms is ignored; Share then sends the one typed a
 	script = {
 		capabilities: caps(GUARD_PLANE),
 		"approvals.list": list(guardRow()),
-		"guard.status": ok(status({ mode: "none", orgs: [] })),
+		"guard.status": ok(waitingStatus()),
 		"approvals.approveOperation": ok(SIGNED_AND_SENT),
 	};
 	await render(createElement(GuardPromptEntries));
@@ -1728,7 +1751,7 @@ test("Don't share is the generic deny and nothing else", async () => {
 	script = {
 		capabilities: caps(GUARD_PLANE),
 		"approvals.list": list(guardRow()),
-		"guard.status": ok(status({ mode: "none", orgs: [] })),
+		"guard.status": ok(waitingStatus()),
 		"approvals.deny": ok({ state: "denied" }),
 	};
 	await render(createElement(GuardPromptEntries));
@@ -1754,7 +1777,7 @@ test("a failed accept says nothing changed and keeps the card answerable", async
 	script = {
 		capabilities: caps(GUARD_PLANE),
 		"approvals.list": list(guardRow()),
-		"guard.status": ok(status({ mode: "none", orgs: [] })),
+		"guard.status": ok(waitingStatus()),
 		"approvals.approveOperation": {
 			status: 409,
 			body: { detail: { code: "x", text: "no" } },
@@ -1777,7 +1800,7 @@ test("a card the host will not sign draws no Share control", async () => {
 	script = {
 		capabilities: caps(GUARD_PLANE),
 		"approvals.list": list(guardRow({}, {}, { signable_here: false })),
-		"guard.status": ok(status({ mode: "none", orgs: [] })),
+		"guard.status": ok(waitingStatus()),
 	};
 	await render(createElement(GuardPromptEntries));
 	await until(() => q('[data-testid="guard-review"]'), "the entry");
@@ -1791,12 +1814,13 @@ test("a card another surface answered closes with Answered on <surface>", async 
 	script = {
 		capabilities: caps(GUARD_PLANE),
 		"approvals.list": list(guardRow()),
-		"guard.status": ok(status({ orgs: [org({ answered_via: "tui" })] })),
+		"guard.status": ok(waitingStatus()),
 	};
 	await render(createElement(GuardPromptEntries));
 	await until(() => q('[data-testid="guard-review"]'), "the entry");
 	await click(q('[data-testid="guard-review"]'));
 	await until(() => q('[data-testid="guard-consent-dialog"]'), "the dialog");
+	script["guard.status"] = ok(status({ orgs: [org({ answered_via: "tui" })] }));
 	script["approvals.list"] = list();
 	await act(async () => {
 		await client.invalidateQueries();
@@ -1812,12 +1836,21 @@ test("a newer prompt for the same org replaces the open one with a notice", asyn
 	script = {
 		capabilities: caps(GUARD_PLANE),
 		"approvals.list": list(guardRow()),
-		"guard.status": ok(status({ mode: "none", orgs: [] })),
+		"guard.status": ok(waitingStatus()),
 	};
 	await render(createElement(GuardPromptEntries));
 	await until(() => q('[data-testid="guard-review"]'), "the entry");
 	await click(q('[data-testid="guard-review"]'));
 	await until(() => q('[data-testid="guard-consent-dialog"]'), "the dialog");
+	script["guard.status"] = ok(
+		waitingStatus({
+			prompt: {
+				...waitingStatus().orgs[0].prompt,
+				approval_id: "ap_newer",
+				collection_rev: 4,
+			},
+		}),
+	);
 	script["approvals.list"] = list(
 		guardRow(
 			{ approval_id: "ap_newer" },
@@ -1838,7 +1871,7 @@ test("a prompt swapped in under an open dialog re-arms the 500 ms window", async
 	script = {
 		capabilities: caps(GUARD_PLANE),
 		"approvals.list": list(guardRow()),
-		"guard.status": ok(status({ mode: "none", orgs: [] })),
+		"guard.status": ok(waitingStatus()),
 		"approvals.approveOperation": ok(SIGNED_AND_SENT),
 	};
 	await render(createElement(GuardPromptEntries));
@@ -1847,6 +1880,15 @@ test("a prompt swapped in under an open dialog re-arms the 500 ms window", async
 	await until(() => q('[data-testid="guard-yes"]'), "the dialog");
 	// Past the first window: a press now WOULD be accepted for the first card.
 	await wall(600);
+	script["guard.status"] = ok(
+		waitingStatus({
+			prompt: {
+				...waitingStatus().orgs[0].prompt,
+				approval_id: "ap_newer",
+				collection_rev: 4,
+			},
+		}),
+	);
 	script["approvals.list"] = list(
 		guardRow(
 			{ approval_id: "ap_newer" },
@@ -1878,6 +1920,7 @@ test("a prompt swapped in under an open dialog re-arms the 500 ms window", async
 
 test("the gear's count is the number of reviewable prompts", async () => {
 	script = {
+		"guard.status": ok(waitingStatus()),
 		capabilities: caps(GUARD_PLANE),
 		"approvals.list": list(
 			guardRow(),
@@ -2358,7 +2401,7 @@ for (const locale of ["ur", "en"]) {
 			script = {
 				capabilities: caps(GUARD_PLANE),
 				"approvals.list": list(guardRow()),
-				"guard.status": ok(status({ mode: "none", orgs: [] })),
+				"guard.status": ok(waitingStatus()),
 			};
 			await render(createElement(GuardPromptEntries));
 			await until(() => q('[data-testid="guard-entry"]'), "the entry");
@@ -2451,7 +2494,7 @@ test("S-1: a 200 with applied.ok=false is not a grant: the host's reason shows, 
 	script = {
 		capabilities: caps(GUARD_PLANE),
 		"approvals.list": list(guardRow()),
-		"guard.status": ok(status({ mode: "none", orgs: [] })),
+		"guard.status": ok(waitingStatus()),
 		// The card leaves `requested` once signed (state failed), exactly as the host does.
 		"approvals.approveOperation": () => {
 			script["approvals.list"] = list();
@@ -2524,7 +2567,7 @@ test("S-1: a non-retryable apply refusal draws no Try again; a retry that fails 
 	script = {
 		capabilities: caps(GUARD_PLANE),
 		"approvals.list": list(guardRow()),
-		"guard.status": ok(status({ mode: "none", orgs: [] })),
+		"guard.status": ok(waitingStatus()),
 		"approvals.approveOperation": () => {
 			script["approvals.list"] = list();
 			return ok(
@@ -2557,7 +2600,7 @@ test("S-1: a retry the host refuses (409 with apply_outcome) stays on the host's
 	script = {
 		capabilities: caps(GUARD_PLANE),
 		"approvals.list": list(guardRow()),
-		"guard.status": ok(status({ mode: "none", orgs: [] })),
+		"guard.status": ok(waitingStatus()),
 		"approvals.approveOperation": () => {
 			script["approvals.list"] = list();
 			return ok(SIGNED_NOT_SENT());
@@ -2607,7 +2650,7 @@ test("S-1: a 200 this build cannot read as signed-and-sent is never 'Sharing' (n
 		script = {
 			capabilities: caps(GUARD_PLANE),
 			"approvals.list": list(guardRow()),
-			"guard.status": ok(status({ mode: "none", orgs: [] })),
+			"guard.status": ok(waitingStatus()),
 			"approvals.approveOperation": ok(reply),
 		};
 		await render(createElement(GuardPromptEntries));
@@ -2682,7 +2725,15 @@ test("S-2: the org name is in <bdi> in the entry and the dialog (title, reason, 
 				},
 			),
 		),
-		"guard.status": ok(status({ mode: "none", orgs: [] })),
+		"guard.status": ok(
+			waitingStatus({
+				org: "Evil Acme",
+				prompt: {
+					...waitingStatus().orgs[0].prompt,
+					asked_scopes: ["decisions", "reports"],
+				},
+			}),
+		),
 		"approvals.approveOperation": ok(SIGNED_AND_SENT),
 	};
 	await render(createElement(GuardPromptEntries));
@@ -2749,7 +2800,7 @@ test("S-4: a failed accept whose re-read ALSO fails says it could not confirm, n
 	script = {
 		capabilities: caps(GUARD_PLANE),
 		"approvals.list": list(guardRow()),
-		"guard.status": ok(status({ mode: "none", orgs: [] })),
+		"guard.status": ok(waitingStatus()),
 		"approvals.approveOperation": () => {
 			script["approvals.list"] = { status: 500, body: { detail: "down" } };
 			return { status: 504, body: { detail: "timed out" } };
@@ -2786,15 +2837,13 @@ test("S-4: after a failed accept the record is re-read first: still waiting says
 	script = {
 		capabilities: caps(GUARD_PLANE),
 		"approvals.list": list(guardRow()),
-		"guard.status": ok(
-			status({
-				mode: "orgs",
-				orgs: [org({ answered_via: "desktop", state: "sharing" })],
-			}),
-		),
+		"guard.status": ok(waitingStatus()),
 		// The host signed and sent, then the response was lost: the card is gone.
 		"approvals.approveOperation": () => {
 			script["approvals.list"] = list();
+			script["guard.status"] = ok(
+				status({ orgs: [org({ answered_via: "desktop" })] }),
+			);
 			return { status: 504, body: { detail: "timed out" } };
 		},
 	};
@@ -2823,7 +2872,7 @@ test("S-5: two Share clicks in one tick send exactly one accept", async () => {
 	script = {
 		capabilities: caps(GUARD_PLANE),
 		"approvals.list": list(guardRow()),
-		"guard.status": ok(status({ mode: "none", orgs: [] })),
+		"guard.status": ok(waitingStatus()),
 		"approvals.approveOperation": ok(SIGNED_AND_SENT),
 	};
 	await render(createElement(GuardPromptEntries));
@@ -2851,7 +2900,7 @@ test("S-6: a card whose window ended sends nothing and says the request changed;
 	script = {
 		capabilities: caps(GUARD_PLANE),
 		"approvals.list": list(guardRow({}, { expires_at: past })),
-		"guard.status": ok(status({ mode: "none", orgs: [] })),
+		"guard.status": ok(waitingStatus()),
 		"approvals.approveOperation": ok(SIGNED_AND_SENT),
 	};
 	await render(createElement(GuardPromptEntries));
@@ -2891,7 +2940,7 @@ test("D1/D7: the dialog caps to the viewport with a pinned header and footer and
 	script = {
 		capabilities: caps(GUARD_PLANE),
 		"approvals.list": list(guardRow()),
-		"guard.status": ok(status({ mode: "none", orgs: [] })),
+		"guard.status": ok(waitingStatus()),
 	};
 	await render(createElement(GuardPromptEntries));
 	await until(() => q('[data-testid="guard-entry"]'), "the entry");
@@ -2973,7 +3022,7 @@ test("U2/U3: Esc returns focus to Review; Share moves focus to Close; closing pu
 	script = {
 		capabilities: caps(GUARD_PLANE),
 		"approvals.list": list(guardRow()),
-		"guard.status": ok(status({ mode: "none", orgs: [] })),
+		"guard.status": ok(waitingStatus()),
 		"approvals.approveOperation": () => {
 			script["approvals.list"] = list();
 			return ok(SIGNED_AND_SENT);
@@ -3025,7 +3074,7 @@ test("U3: a failed accept is announced (role=alert) and focus returns to the NON
 	script = {
 		capabilities: caps(GUARD_PLANE),
 		"approvals.list": list(guardRow()),
-		"guard.status": ok(status({ mode: "none", orgs: [] })),
+		"guard.status": ok(waitingStatus()),
 		"approvals.approveOperation": {
 			status: 409,
 			body: { detail: { code: "x", text: "no" } },
@@ -3154,7 +3203,7 @@ test("S-7: a not-sent card with no host reason says the choice is unconfirmed, n
 	script = {
 		capabilities: caps(GUARD_PLANE),
 		"approvals.list": list(guardRow()),
-		"guard.status": ok(status({ mode: "none", orgs: [] })),
+		"guard.status": ok(waitingStatus()),
 		"approvals.approveOperation": () => {
 			script["approvals.list"] = list();
 			return ok(SIGNED_NOT_SENT({ reason: "", remedy: "" }));
@@ -3203,7 +3252,7 @@ test("S-8: Esc is ignored while Try again is in flight, and a late result never 
 	script = {
 		capabilities: caps(GUARD_PLANE),
 		"approvals.list": list(guardRow()),
-		"guard.status": ok(status({ mode: "none", orgs: [] })),
+		"guard.status": ok(waitingStatus()),
 		"approvals.approveOperation": () => {
 			script["approvals.list"] = list();
 			return ok(SIGNED_NOT_SENT());
@@ -3255,7 +3304,7 @@ test("M-2: a Try again whose answer cannot be read, or that fails outright, says
 		script = {
 			capabilities: caps(GUARD_PLANE),
 			"approvals.list": list(guardRow()),
-			"guard.status": ok(status({ mode: "none", orgs: [] })),
+			"guard.status": ok(waitingStatus()),
 			"approvals.approveOperation": () => {
 				script["approvals.list"] = list();
 				return ok(SIGNED_NOT_SENT());
@@ -3296,12 +3345,7 @@ test("N-1: an unconfirmed dialog recovers when the list does: gone is worded by 
 		script = {
 			capabilities: caps(GUARD_PLANE),
 			"approvals.list": list(guardRow()),
-			"guard.status": ok(
-				status({
-					mode: "orgs",
-					orgs: [org({ answered_via: "desktop", state: "sharing" })],
-				}),
-			),
+			"guard.status": ok(waitingStatus()),
 			"approvals.approveOperation": () => {
 				script["approvals.list"] = { status: 500, body: { detail: "down" } };
 				return { status: 504, body: { detail: "timed out" } };
@@ -3313,6 +3357,10 @@ test("N-1: an unconfirmed dialog recovers when the list does: gone is worded by 
 		await until(() => q('[data-testid="guard-unconfirmed"]'), "unconfirmed");
 		// The host is reachable again.
 		script["approvals.list"] = cardGone ? list() : list(guardRow());
+		if (cardGone)
+			script["guard.status"] = ok(
+				status({ orgs: [org({ answered_via: "desktop" })] }),
+			);
 		await act(async () => {
 			await qc.refetchQueries({ queryKey: meshApprovalKeys.approvals });
 		});
@@ -3427,7 +3475,7 @@ test("NIT-3: a second Share after the card's dialog was remounted mid-answer sen
 	script = {
 		capabilities: caps(GUARD_PLANE),
 		"approvals.list": list(guardRow()),
-		"guard.status": ok(status({ mode: "none", orgs: [] })),
+		"guard.status": ok(waitingStatus()),
 		"approvals.approveOperation": () => held.promise,
 	};
 	await render(createElement(GuardPromptEntries));
@@ -3464,7 +3512,7 @@ test("D8: the host's English reason and remedy are isolated in <bdi> so an RTL p
 	script = {
 		capabilities: caps(GUARD_PLANE),
 		"approvals.list": list(guardRow()),
-		"guard.status": ok(status({ mode: "none", orgs: [] })),
+		"guard.status": ok(waitingStatus()),
 		"approvals.approveOperation": () => {
 			script["approvals.list"] = list();
 			return ok(SIGNED_NOT_SENT());
@@ -3509,7 +3557,7 @@ const RETRY_REFUSED = {
 const notSent = (retryReply) => ({
 	capabilities: caps(GUARD_PLANE),
 	"approvals.list": list(guardRow()),
-	"guard.status": ok(status({ mode: "none", orgs: [] })),
+	"guard.status": ok(waitingStatus()),
 	"approvals.approveOperation": () => {
 		script["approvals.list"] = list();
 		return ok(SIGNED_NOT_SENT());
@@ -3651,4 +3699,99 @@ test("S-12: a blank org name falls back to the SANITISED tenant id, and to a neu
 		"bidi controls and the renderer's marker never reach the sentence slot",
 	);
 	assert.equal(read(org({ org: "", tenant: "\u2800\u200b" })), "\u2014");
+});
+
+test("Guard Settings and notice require verified account-bound status, even with a matching cached approval", async () => {
+	await noticeHost();
+	await identify("first");
+	await mountNoticeReview();
+	for (const prompt_account_bound of [undefined, false, "true", 1]) {
+		script["guard.status"] = ok({ ...waitingStatus(), prompt_account_bound });
+		await act(async () =>
+			client.invalidateQueries({ queryKey: guardKeys.status }),
+		);
+		await settle();
+		assert.equal(!!requestNotice(), false);
+		assert.equal(!!q('[data-testid="guard-review"]'), false);
+	}
+});
+
+test("Guard without a local approval offers information only, including after Review", async (t) => {
+	await noticeHost();
+	await pollNotice();
+	script["guard.status"] = ok({
+		...waitingStatus({
+			prompt: { ...waitingStatus().orgs[0].prompt, approval_id: null },
+		}),
+		prompt_account_bound: true,
+	});
+	await identify("fresh");
+	assert.ok(requestNotice());
+	await click(requestNotice().querySelector('[aria-haspopup="dialog"]'));
+	t.after(() =>
+		act(async () => useSettingsDialogStore.getState().closeSettings()),
+	);
+	await mountNoticeReview();
+	const dialog = q('[role="dialog"]');
+	assert.ok(dialog?.textContent.includes("/guard"));
+	assert.ok(dialog?.textContent.includes("Acme"));
+	assert.equal(dialog.querySelectorAll("button").length, 1);
+	focusIs(dialog.querySelector("button"));
+	await click(dialog.querySelector("button"));
+	assert.ok(!q('[role="dialog"]'));
+	assert.ok(
+		ops().every((op) =>
+			["capabilities", "approvals.list", "guard.status"].includes(op),
+		),
+	);
+});
+
+for (const point of ["review", "guard-no", "guard-yes"]) {
+	test(`Direct Guard Settings rechecks the exact live request on ${point}`, async (t) => {
+		let now = Date.now();
+		t.mock.method(Date, "now", () => now);
+		await noticeHost();
+		await identify("member");
+		await mountNoticeReview();
+		const review = q('[data-testid="guard-review"]');
+		assert.ok(review);
+		if (point !== "review") {
+			await click(review);
+			focusIs(q('[data-testid="guard-no"]'));
+			now += 501;
+		}
+		// Same account, tenant and approval id. Only the scopes have changed.
+		script["guard.status"] = ok(
+			waitingStatus({
+				prompt: {
+					...waitingStatus().orgs[0].prompt,
+					asked_scopes: ["posture"],
+				},
+			}),
+		);
+		await click(point === "review" ? review : q(`[data-testid="${point}"]`));
+		assert.equal(!!q('[role="dialog"]'), false);
+		assert.equal(!!q('[data-testid="guard-review"]'), false);
+		assert.deepEqual(choicesSent(), []);
+	});
+}
+
+test("Guard Settings hides another member's same-Team request through a credential change", async () => {
+	await noticeHost();
+	await identify("first");
+	await mountNoticeReview();
+	await click(q('[data-testid="guard-review"]'));
+	assert.ok(q('[data-testid="guard-no"]'));
+	await act(async () => beginRadientAuthorityTransition(client));
+	assert.equal(!!q('[role="dialog"]'), false);
+	assert.equal(!!q('[data-testid="guard-review"]'), false);
+	script["guard.status"] = ok(
+		status({ orgs: [org({ state: "not_sharing" })] }),
+	);
+	await act(async () => settleRadientAuthority(client, 1, "second"));
+	await identify("second");
+	await pollNotice(guardRow());
+	assert.equal(!!requestNotice(), false);
+	assert.equal(!!q('[data-testid="guard-review"]'), false);
+	assert.deepEqual(choicesSent(), []);
 });

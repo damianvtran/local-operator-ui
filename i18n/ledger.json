@@ -163266,6 +163266,223 @@
 				}
 			],
 			"status": "audited"
+		},
+		{
+			"locale": "es",
+			"namespace": "ui.guardRequest",
+			"source_sha256": "3c9467fd9fa6db218c62c7379946c2b17dc5d7644b0178ab6871dcfa0abcf312",
+			"target_sha256": "5e698c450e7d35f99934783291018393b4df019b3ba70bfcc56b83cc260a24a6",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-20"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-20",
+					"result": "clean",
+					"instance": "1e46a3725c01-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/1e46a3725c01-es.json",
+					"receipt_sha256": "08936bb5138dc54c5648375ec03f83c6fcdc54e1a5a09f866078ed2c3276f772",
+					"scope": "ui.guardRequest.admin_request and ui.guardRequest.terminal_review (entire namespace)",
+					"note": "Translator 487e41e32132. Optional admin request; review does not change sharing. Verified ICU {org}, isolated org rendering, literal Guard, Local Operator and /guard, and runtime Urdu command direction."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "fr",
+			"namespace": "ui.guardRequest",
+			"source_sha256": "3c9467fd9fa6db218c62c7379946c2b17dc5d7644b0178ab6871dcfa0abcf312",
+			"target_sha256": "aed3fefa1b1b4384d790396368593ed55a3ad3807ee30e330cfa27b64feac61b",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-20"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-20",
+					"result": "clean",
+					"instance": "1e46a3725c01-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/1e46a3725c01-fr.json",
+					"receipt_sha256": "6b909382222690d753149b3dd44c114d3e420406bc0ea2a5ac253ef41c911bbe",
+					"scope": "ui.guardRequest.admin_request and ui.guardRequest.terminal_review (entire namespace)",
+					"note": "Translator 487e41e32132. Optional admin request; review does not change sharing. Verified ICU {org}, isolated org rendering, literal Guard, Local Operator and /guard, and runtime Urdu command direction."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "hi",
+			"namespace": "ui.guardRequest",
+			"source_sha256": "3c9467fd9fa6db218c62c7379946c2b17dc5d7644b0178ab6871dcfa0abcf312",
+			"target_sha256": "fd415079a88faba2fdc40b9bf19abd5c105468f02966c2eb71b044336d43a70e",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-20"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-20",
+					"result": "clean",
+					"instance": "1e46a3725c01-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/1e46a3725c01-hi.json",
+					"receipt_sha256": "6d6bdc41408238bb292e8bd193d24c1200b2dcebecd9956f3092808c0f22f8d0",
+					"scope": "ui.guardRequest.admin_request and ui.guardRequest.terminal_review (entire namespace)",
+					"note": "Translator 487e41e32132. Optional admin request; review does not change sharing. Verified ICU {org}, isolated org rendering, literal Guard, Local Operator and /guard, and runtime Urdu command direction."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ru",
+			"namespace": "ui.guardRequest",
+			"source_sha256": "3c9467fd9fa6db218c62c7379946c2b17dc5d7644b0178ab6871dcfa0abcf312",
+			"target_sha256": "9a832d05bc21e6efaa8500816ea8a9e9cbc98a2ab049a170f76e500a0b569092",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-20"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-20",
+					"result": "clean",
+					"instance": "1e46a3725c01-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/1e46a3725c01-ru.json",
+					"receipt_sha256": "2aab1b828178485ac36225bcbb093aa63374cde9262984181307c8a2d5825d87",
+					"scope": "ui.guardRequest.admin_request and ui.guardRequest.terminal_review (entire namespace)",
+					"note": "Translator 487e41e32132. Optional admin request; review does not change sharing. Verified ICU {org}, isolated org rendering, literal Guard, Local Operator and /guard, and runtime Urdu command direction."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ur",
+			"namespace": "ui.guardRequest",
+			"source_sha256": "3c9467fd9fa6db218c62c7379946c2b17dc5d7644b0178ab6871dcfa0abcf312",
+			"target_sha256": "86853b69bfb3cec548f195fc5043fa756ca4bf4bfb5ba3a6f275984589fe7213",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-20"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-20",
+					"result": "clean",
+					"instance": "1e46a3725c01-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/1e46a3725c01-ur.json",
+					"receipt_sha256": "b4487cf2d324e8c10a8c96a92719afb897957f5977c70d6063981152244c3a5f",
+					"scope": "ui.guardRequest.admin_request and ui.guardRequest.terminal_review (entire namespace)",
+					"note": "Translator 487e41e32132. Optional admin request; review does not change sharing. Verified ICU {org}, isolated org rendering, literal Guard, Local Operator and /guard, and runtime Urdu command direction."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "vi",
+			"namespace": "ui.guardRequest",
+			"source_sha256": "3c9467fd9fa6db218c62c7379946c2b17dc5d7644b0178ab6871dcfa0abcf312",
+			"target_sha256": "769354677fd1fd574515c00b13cc9d3a8101019eebbd770c125355666a0b624a",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-20"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-20",
+					"result": "clean",
+					"instance": "1e46a3725c01-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/1e46a3725c01-vi.json",
+					"receipt_sha256": "34863c6d3e825209b652fe0e383f69e139c5f2977d74462636f899e8a1e4aced",
+					"scope": "ui.guardRequest.admin_request and ui.guardRequest.terminal_review (entire namespace)",
+					"note": "Translator 487e41e32132. Optional admin request; review does not change sharing. Verified ICU {org}, isolated org rendering, literal Guard, Local Operator and /guard, and runtime Urdu command direction."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "zh-CN",
+			"namespace": "ui.guardRequest",
+			"source_sha256": "3c9467fd9fa6db218c62c7379946c2b17dc5d7644b0178ab6871dcfa0abcf312",
+			"target_sha256": "c0183e52c331ffe70f1ffdf6400ad1579ae4c028c5c9adee802f2ec669fa1ba2",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-20"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-20",
+					"result": "clean-with-findings",
+					"instance": "1e46a3725c01-zh-CN",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 1,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/1e46a3725c01-zh-CN.json",
+					"receipt_sha256": "82690f231416f41dbbc8263b5283faa95697a36e937d39e330b39b4b9dc011ca",
+					"scope": "ui.guardRequest.admin_request and ui.guardRequest.terminal_review (entire namespace)",
+					"note": "Translator 487e41e32132. Optional admin request; review does not change sharing. Verified ICU {org}, isolated org rendering, literal Guard, Local Operator and /guard, and runtime Urdu command direction."
+				}
+			],
+			"status": "audited"
 		}
 	]
 }

@@ -38,7 +38,19 @@
  */
 
 import { useSettingsDialogStore } from "@features/settings/settings-dialog-store";
-import { Button } from "@shared/components/ui";
+import {
+	Button,
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogFooter,
+	DialogHeader,
+	DialogTitle,
+} from "@shared/components/ui";
+import {
+	radientAuthoritySnapshot,
+	useObservedRadientAuthority,
+} from "@shared/hooks/radient-account-authority";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { useQueryClient } from "@tanstack/react-query";
@@ -73,8 +85,11 @@ import {
 import { ORG_MARK } from "./guard-org-mark";
 import { OrgText } from "./guard-org-text";
 import {
+	type GuardOffer,
 	type GuardPromptView,
+	type GuardTerminalOffer,
 	guardApplyRequest,
+	guardTerminalOffers,
 	guardWaitingViews,
 	isPendingGuardOffer,
 } from "./guard-prompt-model";
@@ -101,7 +116,7 @@ export const GUARD_HEADING_SELECTOR = '[data-guard-heading="true"]';
  * sent, where "Share Guard stats with Acme?" would ask a question already answered.
  */
 export const GuardPromptEntry: FC<{
-	view: GuardPromptView;
+	view: GuardOffer;
 	onReview: (opener: HTMLElement) => void;
 	summary?: { title: string; line: string };
 }> = ({ view, onReview, summary }) => {
@@ -141,7 +156,9 @@ export const GuardPromptEntry: FC<{
 				size="sm"
 				data-testid="guard-review"
 				aria-describedby={
-					view.optional ? `${headingId} ${contextId}` : undefined
+					view.approvalId === null || view.optional
+						? `${headingId} ${contextId}`
+						: undefined
 				}
 				onClick={(event) => onReview(event.currentTarget)}
 			>
@@ -209,44 +226,135 @@ function sameOptionalCard(
 	);
 }
 
+/** No approval id means no signing path. The only control closes the summary. */
+function TerminalReview({
+	view,
+	close,
+}: { view: GuardTerminalOffer; close: () => void }) {
+	return (
+		<Dialog
+			open
+			onOpenChange={(open) => {
+				if (!open) close();
+			}}
+		>
+			<DialogContent
+				showClose={false}
+				className="max-h-[calc(100dvh-2rem)] max-w-[min(32rem,calc(100vw-2rem))] [overflow-wrap:anywhere] max-sm:p-4"
+				onOpenAutoFocus={(event) => {
+					event.preventDefault();
+					(event.currentTarget as HTMLElement)
+						.querySelector<HTMLButtonElement>("button")
+						?.focus();
+				}}
+			>
+				<DialogHeader className="shrink-0">
+					<DialogTitle>{t("ui.guard.screen_title")}</DialogTitle>
+				</DialogHeader>
+				<div
+					className="min-h-0 space-y-3 overflow-y-auto text-body-sm text-ink"
+					// biome-ignore lint/a11y/noNoninteractiveTabindex: the scrollable disclosure must be keyboard reachable
+					tabIndex={0}
+				>
+					<DialogDescription>
+						<OrgText text={view.reasonLine} org={view.org} />
+					</DialogDescription>
+					<p>{t("ui.guard.prompt_would_send")}</p>
+					<ul className="list-disc space-y-1 ps-5">
+						{view.scopeLines.map((line) => (
+							<li key={line.scope}>
+								<OrgText text={line.text} org={view.org} />
+							</li>
+						))}
+					</ul>
+					<p>{t("ui.guard.prompt_never_sent")}</p>
+					<p>{view.visibility}</p>
+					<p>{t("ui.guardRequest.terminal_review")}</p>
+				</div>
+				<DialogFooter className="shrink-0">
+					<Button variant="tonal" onClick={close}>
+						{t("ui.guard.screen_close")}
+					</Button>
+				</DialogFooter>
+			</DialogContent>
+		</Dialog>
+	);
+}
+
 export const GuardPromptEntries: FC = () => {
+	// A late answer, retry or review must never land in the next member's UI,
+	// even if a new credential resolves to the same account and tenant.
+	const { accountId, token } = useObservedRadientAuthority();
+	return accountId ? <AccountEntries key={token} authority={token} /> : null;
+};
+
+const AccountEntries: FC<{ authority: string }> = ({ authority }) => {
 	useI18nLocale();
 	const client = useQueryClient();
 	const prompts = useGuardPrompts();
 	// Localized views also change when the language changes without a new poll.
-	const views = guardWaitingViews(prompts.data ?? []);
-	const { enabled, scope, offers } = useGuardNoticeContext(views);
-	const status = useGuardStatus({ scope });
+	const rows = guardWaitingViews(prompts.data ?? []);
+	const { enabled, scope, offers } = useGuardNoticeContext(rows);
+	const status = useGuardStatus({
+		scope,
+		active: enabled && !!scope && prompts.isSuccess,
+		refreshOnMount: true,
+	});
 	const answer = useGuardAnswer();
 	const computer = sanitizeOrgName(status.data?.this_computer ?? "");
-	// Only a press on the in-app Review button can supply this intent. Resolve
-	// it once on Settings mount, never in response to a poll. A changed account
-	// or retired offer lands on the ordinary account panel instead.
-	const [session, setSession] = useState<Session | null>(() => {
-		const target = useSettingsDialogStore.getState().request?.guardReview;
-		if (
-			!target ||
-			// A disabled query retains success. Recheck both live capability
-			// gates and the exact confirmation scope at lazy mount.
-			!enabled ||
-			!scope ||
-			target.scope !== scope ||
-			!prompts.isSuccess ||
-			!status.isSuccess
-		)
-			return null;
-		const view = offers.find(
+	const verified =
+		enabled &&
+		scope &&
+		prompts.isSuccess &&
+		status.isSuccess &&
+		status.isFetchedAfterMount
+			? status.data
+			: null;
+	const views = rows.filter((view) => isPendingGuardOffer(view, verified));
+	const terminalOffers = guardTerminalOffers(verified);
+	const [terminal, setTerminal] = useState<GuardTerminalOffer | null>(null);
+	const [session, setSession] = useState<Session | null>(null);
+	// This intent is consumed once, only after the lazy mount's own read. A
+	// cached success, late poll or different account must never open a dialog.
+	const intent = useRef(useSettingsDialogStore.getState().request?.guardReview);
+	useEffect(() => {
+		const target = intent.current;
+		if (!target) return;
+		if (!enabled || !scope || target.scope !== scope || !prompts.isSuccess) {
+			intent.current = undefined;
+			return;
+		}
+		if (!status.isFetchedAfterMount) return;
+		intent.current = undefined;
+		const view = [...offers, ...terminalOffers].find(
 			(item) =>
 				item.approvalId === target.approvalId && item.tenant === target.tenant,
 		);
-		return view && isPendingGuardOffer(view, status.data)
-			? { view, phase: "idle", noticeScope: scope }
-			: null;
-	});
+		if (!view || !isGuardNoticeCurrent(client, scope, view)) {
+			document.querySelector<HTMLElement>(GUARD_HEADING_SELECTOR)?.focus();
+			return;
+		}
+		if (view.approvalId === null) {
+			if (view.proof === target.terminalProof) setTerminal(view);
+		} else setSession({ view, phase: "idle", noticeScope: scope });
+	}, [
+		client,
+		enabled,
+		scope,
+		offers,
+		terminalOffers,
+		prompts.isSuccess,
+		status.isFetchedAfterMount,
+	]);
 	const [unsentCards, setUnsentCards] = useState<UnsentCard[]>([]);
 	/** The control that opened the dialog, and whether a close is awaiting focus. */
 	const opener = useRef<HTMLElement | null>(null);
 	const restoreFocus = useRef(false);
+	const closeSession = useCallback(() => {
+		restoreFocus.current = true;
+		setSession(null);
+		setTerminal(null);
+	}, []);
 
 	// Suppress a withdrawn handoff in this render, before reconciliation can
 	// return focus. A successful cache hit can still be denied by the mount
@@ -255,6 +363,19 @@ export const GuardPromptEntries: FC = () => {
 		session?.phase === "idle" ||
 		session?.phase === "failed" ||
 		session?.phase === "unconfirmed";
+	const lost =
+		actionable &&
+		session.phase !== "unconfirmed" &&
+		(!enabled ||
+			!prompts.isSuccess ||
+			!status.isSuccess ||
+			!isPendingGuardOffer(session.view, verified) ||
+			!views.some(
+				(view) =>
+					view.approvalId === session.view.approvalId &&
+					JSON.stringify(view.shareRequest) ===
+						JSON.stringify(session.view.shareRequest),
+			));
 	const withdrawn =
 		actionable &&
 		session.noticeScope !== undefined &&
@@ -280,7 +401,18 @@ export const GuardPromptEntries: FC = () => {
 			closeSession();
 			return;
 		}
-		if (!prompts.isSuccess) return;
+		if (!prompts.isSuccess || !enabled || status.isError) {
+			if (session.phase !== "unconfirmed") closeSession();
+			return;
+		}
+		if (!status.isFetchedAfterMount) return;
+		if (
+			lost &&
+			rows.some((row) => row.approvalId === session.view.approvalId)
+		) {
+			closeSession();
+			return;
+		}
 		const live = views.find((v) => v.approvalId === session.view.approvalId);
 		if (
 			(session.view.optional || live?.optional) &&
@@ -317,7 +449,20 @@ export const GuardPromptEntries: FC = () => {
 			return;
 		}
 		setSession({ ...session, phase: "answered_elsewhere", notice: via });
-	}, [actionable, withdrawn, views, prompts.isSuccess, session, status.data]);
+	}, [
+		actionable,
+		closeSession,
+		withdrawn,
+		lost,
+		enabled,
+		rows,
+		views,
+		prompts.isSuccess,
+		session,
+		status.isError,
+		status.isFetchedAfterMount,
+		status.data,
+	]);
 
 	/*
 	 * A SIGNED CARD IS DONE WITH ONCE THE ORG SHOWS AS SHARING (the retry worked, or
@@ -338,6 +483,16 @@ export const GuardPromptEntries: FC = () => {
 		);
 	}, [status.data]);
 
+	const dialogOpen = !!session || !!terminal;
+	useEffect(
+		() => () => {
+			// A credential change unmounts this entire subtree, including the opener.
+			if (dialogOpen && radientAuthoritySnapshot(client) !== authority)
+				document.querySelector<HTMLElement>(GUARD_HEADING_SELECTOR)?.focus();
+		},
+		[authority, client, dialogOpen],
+	);
+
 	const moveFocusAfterClose = useCallback(() => {
 		if (!restoreFocus.current) return;
 		restoreFocus.current = false;
@@ -348,16 +503,21 @@ export const GuardPromptEntries: FC = () => {
 		target?.focus();
 	}, []);
 
-	function closeSession() {
-		restoreFocus.current = true;
-		setSession(null);
-	}
-
 	// Radix's own return-focus (onCloseFocus) can lose the race with the unmount; this
 	// effect is the deterministic half and both paths are idempotent.
 	useEffect(() => {
-		if (session === null) moveFocusAfterClose();
-	}, [session, moveFocusAfterClose]);
+		if (!session && !terminal) moveFocusAfterClose();
+	}, [session, terminal, moveFocusAfterClose]);
+	const showTerminal =
+		terminal &&
+		isPendingGuardOffer(terminal, verified) &&
+		terminalOffers.some(
+			(view) =>
+				view.tenant === terminal.tenant && view.proof === terminal.proof,
+		);
+	useEffect(() => {
+		if (terminal && !showTerminal) closeSession();
+	}, [terminal, showTerminal, closeSession]);
 
 	// A fresh offer for the same workspace and choice supersedes the old signed
 	// card. Retire it from state, not just the rendered list: once the replacement
@@ -381,7 +541,8 @@ export const GuardPromptEntries: FC = () => {
 	const unsentOnly = unsentCards.filter(
 		(card) => !views.some((v) => v.approvalId === card.view.approvalId),
 	);
-	if (views.length === 0 && unsentOnly.length === 0 && !session) return null;
+	if (!views.length && !terminalOffers.length && !unsentOnly.length && !session)
+		return null;
 
 	/**
 	 * Re-read the host's record BEFORE wording a failure (S-4). A refused or timed-out
@@ -449,21 +610,31 @@ export const GuardPromptEntries: FC = () => {
 		return true;
 	};
 
-	const settle = (
+	const settle = async (
 		phase: GuardDialogPhase,
 		request: GuardPromptView["declineRequest"],
 	) => {
 		if (!session || answersInFlight.has(session.view.approvalId)) return;
 		const current = session;
+		if (expired(current)) return;
+		if (!scope || !isGuardNoticeCurrent(client, scope, current.view)) {
+			closeSession();
+			return;
+		}
+		// Fence both decisions across IPC, not just the previous render. Take
+		// the same synchronous latch before awaiting so double clicks coalesce.
+		answersInFlight.add(current.view.approvalId);
+		setSession({ ...current, phase: "working" });
+		const fresh = await status.refetch();
+		answersInFlight.delete(current.view.approvalId);
 		if (
-			current.noticeScope &&
-			!isGuardNoticeCurrent(client, current.noticeScope, current.view)
+			!fresh.isSuccess ||
+			!isGuardNoticeCurrent(client, scope, current.view)
 		) {
 			closeSession();
 			return;
 		}
-		if ((current.view.optional || phase === "shared") && expired(current))
-			return;
+		if (expired(current)) return;
 		if (current.view.optional) {
 			const live = views.find((v) => v.approvalId === current.view.approvalId);
 			if (
@@ -474,7 +645,6 @@ export const GuardPromptEntries: FC = () => {
 				return;
 			}
 		}
-		setSession({ ...current, phase: "working" });
 		send(
 			current.view.approvalId,
 			request,
@@ -503,6 +673,7 @@ export const GuardPromptEntries: FC = () => {
 	const retry = () => {
 		if (
 			!session ||
+			radientAuthoritySnapshot(client) !== authority ||
 			session.phase !== "not_applied" ||
 			answersInFlight.has(session.view.approvalId)
 		)
@@ -562,7 +733,16 @@ export const GuardPromptEntries: FC = () => {
 		);
 	};
 
-	const open = (view: GuardPromptView, from: HTMLElement) => {
+	const open = async (view: GuardOffer, from: HTMLElement) => {
+		if (!scope || !isGuardNoticeCurrent(client, scope, view)) return;
+		const fresh = await status.refetch();
+		if (!fresh.isSuccess || !isGuardNoticeCurrent(client, scope, view)) return;
+		opener.current = from;
+		if (view.approvalId === null) setTerminal(view);
+		else setSession({ view, phase: "idle" });
+	};
+	const openUnsent = (view: GuardPromptView, from: HTMLElement) => {
+		if (radientAuthoritySnapshot(client) !== authority) return;
 		opener.current = from;
 		const unsent = unsentCards.find(
 			(c) => c.view.approvalId === view.approvalId,
@@ -583,9 +763,13 @@ export const GuardPromptEntries: FC = () => {
 
 	return (
 		<div className="flex flex-col gap-3" data-testid="guard-entries">
-			{views.map((view) => (
+			{[...views, ...terminalOffers].map((view) => (
 				<GuardPromptEntry
-					key={view.approvalId}
+					key={
+						view.approvalId === null
+							? JSON.stringify([view.tenant, view.proof])
+							: view.approvalId
+					}
 					view={view}
 					onReview={(from) => open(view, from)}
 				/>
@@ -603,10 +787,13 @@ export const GuardPromptEntries: FC = () => {
 								? t("ui.guard.screen_unconfirmed")
 								: card.unsent.reason,
 					}}
-					onReview={(from) => open(card.view, from)}
+					onReview={(from) => openUnsent(card.view, from)}
 				/>
 			))}
-			{session && !withdrawn ? (
+			{terminal && showTerminal ? (
+				<TerminalReview view={terminal} close={closeSession} />
+			) : null}
+			{session && !withdrawn && !lost ? (
 				<GuardConsentDialog
 					view={session.view}
 					computer={computer}

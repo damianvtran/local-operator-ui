@@ -19,7 +19,7 @@ import {
 	useGuardStatus,
 } from "./guard-hooks";
 import { GuardPromptEntries } from "./guard-prompt-entries";
-import { guardWaitingViews } from "./guard-prompt-model";
+import { guardWaitingViews, isPendingGuardOffer } from "./guard-prompt-model";
 import { GuardSettingsView, guardViewerRole } from "./guard-settings-view";
 import { GuardFalsePositiveLimitsFor } from "./guard-work-false-positive-section";
 import { GuardOrgWorkSessions } from "./guard-work-sessions-card";
@@ -36,12 +36,15 @@ export const GuardSettingsSection: FC = () => {
 	const routes = useGuardRoutes();
 	const prompts = useGuardPrompts({ poll: false });
 	const views = guardWaitingViews(prompts.data ?? []);
-	const { scope } = useGuardNoticeContext(views);
-	const status = useGuardStatus({ poll: false, scope });
+	const { scope, accountId: observed } = useGuardNoticeContext(views);
+	const status = useGuardStatus({ poll: false, scope, active: !!observed });
 	const revoke = useGuardRevoke();
 	const shareAgain = useGuardShareAgain();
 	const { user } = useRadientAuth();
-	const waiting = views.length;
+	const waiting =
+		scope && status.isSuccess
+			? views.filter((view) => isPendingGuardOffer(view, status.data)).length
+			: 0;
 	const nonTeam = routes && status.data?.mode === "non_team";
 	const memberships = useMembershipsQuery({ enabled: nonTeam === true });
 	const tenantId = user?.radientUser?.account.tenant_id;
@@ -61,7 +64,8 @@ export const GuardSettingsSection: FC = () => {
 	const [failed, setFailed] = useState<string | null>(null);
 	const [revoked, setRevoked] = useState<GuardRevokeResult | null>(null);
 
-	if (!routes && waiting === 0) return null;
+	if (!observed || observed !== accountId || (!routes && waiting === 0))
+		return null;
 	// A non-Team MEMBER has nothing Guard to see or do (the card is the owner's and
 	// admin's call to action), and a non-Team account has no consent card to wait on.
 	if (

@@ -9,16 +9,19 @@ import {
 import { Button } from "@shared/components/ui";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
+import { useQueryClient } from "@tanstack/react-query";
 import { Shield } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import {
+	isGuardNoticeCurrent,
 	useGuardNoticeContext,
 	useGuardPrompts,
 	useGuardStatus,
 } from "./guard-hooks";
 import { OrgText } from "./guard-org-text";
 import {
-	type GuardPromptView,
+	type GuardOffer,
+	guardTerminalOffers,
 	guardWaitingViews,
 	isPendingGuardOffer,
 } from "./guard-prompt-model";
@@ -36,15 +39,20 @@ export function GuardRequestNotice({ blocked }: { blocked: boolean }) {
 	const browserPresent = useBrowserViewPresent();
 	const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
 	if (!enabled || !scope || !prompts.isSuccess) return null;
-	const keyFor = (view: GuardPromptView) =>
-		JSON.stringify([accountId, view.tenant, view.approvalId]);
+	const keyFor = (view: GuardOffer) =>
+		JSON.stringify([
+			accountId,
+			view.tenant,
+			view.approvalId === null ? view.proof : view.approvalId,
+		]);
 	return (
 		<div aria-live="polite" aria-atomic="true">
 			<PendingRequests
 				key={scope}
 				scope={scope}
 				approvalsUpdatedAt={prompts.dataUpdatedAt}
-				offers={offers.filter((view) => !dismissed.has(keyFor(view)))}
+				offers={offers}
+				isDismissed={(view) => dismissed.has(keyFor(view))}
 				blocked={blocked || settingsOpen || overlayOpen || browserPresent}
 				onDismiss={(view) =>
 					setDismissed((prior) => new Set(prior).add(keyFor(view)))
@@ -59,17 +67,20 @@ export function GuardRequestNotice({ blocked }: { blocked: boolean }) {
  * not merely the presence of a stale, previously signable approval. */
 function PendingRequests({
 	offers,
+	isDismissed,
 	blocked,
 	scope,
 	approvalsUpdatedAt,
 	onDismiss,
 }: {
-	offers: GuardPromptView[];
+	offers: GuardOffer[];
+	isDismissed: (view: GuardOffer) => boolean;
 	scope: string;
 	approvalsUpdatedAt: number;
 	blocked: boolean;
-	onDismiss: (view: GuardPromptView) => void;
+	onDismiss: (view: GuardOffer) => void;
 }) {
+	const client = useQueryClient();
 	const status = useGuardStatus({ poll: false, refreshOnMount: true, scope });
 	const lastApprovalRead = useRef(approvalsUpdatedAt);
 	const section = useRef<HTMLElement>(null);
@@ -84,12 +95,14 @@ function PendingRequests({
 	useEffect(() => {
 		if (lastApprovalRead.current === approvalsUpdatedAt) return;
 		lastApprovalRead.current = approvalsUpdatedAt;
-		if (offers.length && failed && !isFetching) void refetch();
-	}, [approvalsUpdatedAt, offers.length, failed, isFetching, refetch]);
+		if (failed && !isFetching) void refetch();
+	}, [approvalsUpdatedAt, failed, isFetching, refetch]);
 	const title = useId();
 	const reason = useId();
 	if (blocked || !status.isSuccess || !status.isFetchedAfterMount) return null;
-	const view = offers.find((offer) => isPendingGuardOffer(offer, status.data));
+	const view = [...offers, ...guardTerminalOffers(status.data)].find(
+		(offer) => !isDismissed(offer) && isPendingGuardOffer(offer, status.data),
+	);
 	if (!view) return null;
 	return (
 		<section
@@ -147,6 +160,7 @@ function PendingRequests({
 					aria-haspopup="dialog"
 					aria-describedby={`${title} ${reason}`}
 					onClick={() => {
+						if (!isGuardNoticeCurrent(client, scope, view)) return;
 						onDismiss(view);
 						openSettings({
 							panel: "radient",
@@ -154,6 +168,8 @@ function PendingRequests({
 								scope,
 								tenant: view.tenant,
 								approvalId: view.approvalId,
+								terminalProof:
+									view.approvalId === null ? view.proof : undefined,
 							},
 						});
 					}}

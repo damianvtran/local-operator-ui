@@ -90,7 +90,9 @@ import {
 	readApprovalRows,
 } from "../mesh/mesh-approvals";
 import {
+	type GuardOffer,
 	type GuardPromptView,
+	guardTerminalOffers,
 	guardWaitingViews,
 	isPendingGuardOffer,
 } from "./guard-prompt-model";
@@ -167,7 +169,18 @@ export function useGuardPrompts({ poll = true }: { poll?: boolean } = {}) {
 /** How many consent prompts wait: the one number the rail's gear mark states. */
 export function useGuardWaitingCount(): number {
 	const prompts = useGuardPrompts();
-	return guardWaitingViews(prompts.data ?? []).length;
+	const views = guardWaitingViews(prompts.data ?? []);
+	const { enabled, scope } = useGuardNoticeContext(views);
+	const status = useGuardStatus({
+		poll: false,
+		scope,
+		active: !!scope && enabled && prompts.isSuccess,
+	});
+	if (!enabled || !scope || !prompts.isSuccess || !status.isSuccess) return 0;
+	return (
+		views.filter((view) => isPendingGuardOffer(view, status.data)).length +
+		guardTerminalOffers(status.data).length
+	);
 }
 
 /** A confirmation belongs to the credential epoch and the signable base offers
@@ -189,17 +202,21 @@ function guardNoticeContext(
 			view.shareRequest &&
 			!guardCardExpired(view.expiresAt, now),
 	);
-	const scope =
-		token && offers.length
-			? JSON.stringify([
-					token,
-					offers.map(({ tenant, shareRequest, expiresAt }) => [
-						tenant,
-						shareRequest,
-						expiresAt,
-					]),
-				])
-			: undefined;
+	// A fresh computer may have no approval at all. Scope that empty list too:
+	// the local status read is the only place a terminal-only request exists.
+	const scope = token
+		? JSON.stringify([
+				token,
+				views.map((view) => [
+					view.tenant,
+					view.org,
+					view.approvalId,
+					view.optional ? view.optional : view.proof,
+					view.shareRequest,
+					view.expiresAt,
+				]),
+			])
+		: undefined;
 	return { enabled, offers, scope };
 }
 
@@ -221,7 +238,7 @@ export function useGuardNoticeContext(views: GuardPromptView[]) {
 export function isGuardNoticeCurrent(
 	client: QueryClient,
 	scope: string,
-	view: GuardPromptView,
+	view: GuardOffer,
 ): boolean {
 	const capabilities = client.getQueryState<DesktopCapabilities | null>(
 		desktopKeys.capabilities,
@@ -236,7 +253,9 @@ export function isGuardNoticeCurrent(
 	if (
 		capabilities?.status !== "success" ||
 		prompts?.status !== "success" ||
-		status?.status !== "success"
+		status?.status !== "success" ||
+		status.isInvalidated ||
+		prompts.isInvalidated
 	)
 		return false;
 	const current = guardNoticeContext(
@@ -254,9 +273,15 @@ export function isGuardNoticeCurrent(
 export function useGuardStatus({
 	poll = true,
 	refreshOnMount = false,
+	active = true,
 	scope,
-}: { poll?: boolean; refreshOnMount?: boolean; scope?: string } = {}) {
-	const enabled = useGuardRoutes();
+}: {
+	poll?: boolean;
+	refreshOnMount?: boolean;
+	active?: boolean;
+	scope?: string;
+} = {}) {
+	const enabled = useGuardRoutes() && active;
 	return useQuery<GuardStatus | null>({
 		// Prefix invalidations still reach every active status observer. An old
 		// account or offer cannot supply the new observer's value, even if some
@@ -275,7 +300,8 @@ export function useGuardStatus({
 		// account or a previous offer. This is a local read, not another timer.
 		refetchOnMount: refreshOnMount ? "always" : true,
 		retry: false,
-		staleTime: poll ? 10_000 : Number.POSITIVE_INFINITY,
+		staleTime:
+			refreshOnMount && poll ? 0 : poll ? 10_000 : Number.POSITIVE_INFINITY,
 		refetchInterval: enabled && poll ? GUARD_POLL_MS : false,
 		refetchOnWindowFocus: poll,
 	});
