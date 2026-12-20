@@ -13087,6 +13087,403 @@ test("Wave E-2: graceful 404/405 fallback on /resident for older Core daemons wi
 	}
 });
 
+// Use the production frame parser and Swift dispatcher, but control the exact
+// reader.read() boundaries: loopback HTTP writes can silently coalesce.
+async function settlementRig(t) {
+	const { host } = await loadModules();
+	const relay = { url: "https://fixture.invalid", token: "synthetic" };
+	const sessionId = "f3f4f5f6f702";
+	const lease = {
+		sessionId,
+		key: "test",
+		relay,
+		baselineAssistantIds: new Set(),
+	};
+	const calls = [];
+	let reader;
+	const manager = new host.ComputerHostManager({
+		isPackaged: false,
+		appRoot: REPO_ROOT,
+		resourcesPath: REPO_ROOT,
+		home: tmpdir(),
+		getBackendRelay: () => relay,
+		fetchImpl: async (url, { signal }) => {
+			calls.push(url);
+			if (!url.endsWith("/events")) return new Response("{}");
+			return new Response(
+				new ReadableStream({
+					start(controller) {
+						reader = controller;
+						signal.addEventListener("abort", () => controller.close(), {
+							once: true,
+						});
+					},
+				}),
+				{ headers: { "content-type": "text/event-stream" } },
+			);
+		},
+	});
+	const stream = manager.sessionStream;
+	const dispatcher = manager.turnDispatcher;
+	t.after(() => {
+		dispatcher.abortAll();
+		stream.detach();
+	});
+	stream.attachLease(lease);
+	const controller = new AbortController();
+	assert.equal(
+		await stream.waitForInitialConnect(controller.signal),
+		"connected",
+	);
+	const bound = { lease, sessionId, relay, baselineAssistantIds: new Set() };
+	const observe = (options) =>
+		stream.observeTurn({
+			...bound,
+			requestId: "test",
+			signal: controller.signal,
+			...options,
+		});
+	const feed = (...events) =>
+		stream.drainSseBuffer(
+			events
+				.map((event) => {
+					const frame = event.payload
+						? event
+						: { type: "event", payload: event };
+					return `data: ${JSON.stringify(frame)}\n\n`;
+				})
+				.join(""),
+			lease,
+			(rest) => assert.equal(rest, ""),
+		);
+	const ack = {
+		type: "computer_hud_display",
+		source: "system1",
+		state: "ack",
+		text: "",
+		step: "On it",
+		generation: 1,
+		hud_seq: 1,
+		turn_id: "T",
+		await_settlement: true,
+	};
+	const done = {
+		type: "computer_hud_display",
+		source: "system2",
+		state: "done",
+		text: "7 apps",
+		generation: 1,
+		hud_seq: 2,
+		turn_id: "T",
+	};
+	const marker = {
+		type: "computer_turn_settled",
+		turn_id: "T",
+		generation: 1,
+		outcome: "complete",
+	};
+	return {
+		stream,
+		dispatcher,
+		feed,
+		observe,
+		ack,
+		done,
+		marker,
+		bound,
+		controller,
+		calls,
+		reader,
+	};
+}
+
+for (const packet of ["split", "coalesced"]) {
+	test(`Computer settlement: ${packet} lifecycle frames wait for the matching host marker`, async (t) => {
+		const { feed, observe, ack, done, marker, bound, stream } =
+			await settlementRig(t);
+		const cards = [];
+		const raw = [];
+		const settlements = [];
+		const result = observe({
+			onStreamingDelta: (text) => raw.push(text),
+			onHudDisplay: (card) => cards.push(card.text),
+			onTurnSettled: (s) => settlements.push(s),
+		});
+		const message = { role: "assistant", content: "**7** apps", id: "reply" };
+		const events = [
+			ack,
+			{ type: "message_start", message },
+			{ type: "text_delta", delta: " raw" },
+			{ type: "message_end", message: { ...message, tool_calls: [{}] } },
+			{ type: "turn_end" },
+			{ type: "message_end", message },
+			{ type: "snapshot", payload: { streaming: false } },
+			{ type: "frontend.update", payload: { changes: { streaming: false } } },
+			{ type: "frontend.replace", payload: { streaming: false } },
+			{ type: "error", text: "private error" },
+			{ type: "agent_end" },
+			{ ...marker, generation: 0 },
+			{ ...marker, turn_id: "wrong" },
+			{ ...marker, outcome: "wrong" },
+			{ type: "worker_started", worker_id: "worker" },
+		];
+		if (packet === "split") {
+			for (const event of events) await feed(event);
+		} else {
+			await feed(...events);
+		}
+		assert.deepEqual(raw, []);
+		assert.deepEqual(cards, [""]);
+		assert.deepEqual(settlements, []);
+		assert.equal(stream.activeWorkerId, "worker");
+		assert.ok(bound.lease.baselineAssistantIds.has("reply"));
+		await feed(done, marker, marker);
+		assert.equal(await withTimeout(result), "7 apps");
+		assert.deepEqual(cards, ["", "7 apps"]);
+		assert.equal(settlements.length, 1);
+		assert.equal(settlements[0].latestAssistantMessageId, "reply");
+	});
+}
+
+for (const isSteer of [false, true]) {
+	test(`Computer settlement: ${isSteer ? "steer" : "prompt"} burst before POST retains ACK, final and marker`, async (t) => {
+		const { feed, observe, ack, done, marker, stream } = await settlementRig(t);
+		if (isSteer) {
+			const previous = observe();
+			await feed(ack, done, marker);
+			await previous;
+		}
+		stream.armPreObserveBuffer({ isSteer });
+		const noise = Array.from({ length: 40 }, () => ({
+			type: "text_delta",
+			delta: "unsafe",
+		}));
+		await feed(...noise, { ...ack, generation: 2 }, ...noise, {
+			type: "turn_end",
+		});
+		await feed(
+			done,
+			marker,
+			{ ...done, generation: 2, text: "Safe" },
+			{ ...marker, generation: 2 },
+		);
+		const cards = [];
+		const result = observe({
+			isSteer,
+			onHudDisplay: (card) => cards.push(card.text),
+		});
+		assert.deepEqual(cards, ["", "Safe"]);
+		assert.equal(await withTimeout(result), "Safe");
+	});
+}
+
+test("Computer settlement: generation changes and a refused barge-in keep only the current terminal", async (t) => {
+	const { feed, observe, ack, done, marker, stream } = await settlementRig(t);
+	const cards = [];
+	const result = observe({ onHudDisplay: (card) => cards.push(card.text) });
+	await feed(ack, { ...ack, generation: 2, text: "Updating" });
+	stream.fenceForBargeIn();
+	await feed(marker, done, { ...done, generation: 2, turn_id: "wrong" });
+	await feed(
+		{ ...done, generation: 2, text: "Safe" },
+		{ ...marker, generation: 2 },
+	);
+	assert.deepEqual(cards, ["", "Updating"]);
+	stream.releaseBargeInFence();
+	assert.equal(await withTimeout(result), "Safe");
+	assert.deepEqual(cards, ["", "Updating", "Safe"]);
+});
+
+for (const reason of ["abort", "detach", "deleted", "eof", "reader error"]) {
+	test(`Computer settlement: ${reason} neither replays raw text nor polls chat history`, async (t) => {
+		const { feed, observe, ack, stream, controller, calls, reader } =
+			await settlementRig(t);
+		const result = observe();
+		await feed(ack, { type: "text_delta", delta: "unsafe" });
+		if (reason === "abort") controller.abort();
+		if (reason === "detach") stream.detach();
+		if (reason === "deleted") await feed({ type: "session_deleted" });
+		if (reason === "eof") reader.close();
+		if (reason === "reader error") reader.error(new Error("synthetic"));
+		assert.equal(await withTimeout(result), "");
+		assert.equal(
+			calls.some((url) => url.includes("/history")),
+			false,
+		);
+	});
+}
+
+test("Computer settlement: old Core and incomplete ACKs keep legacy completion", async (t) => {
+	const { feed, observe, ack, marker } = await settlementRig(t);
+	for (const patch of [
+		{ await_settlement: undefined },
+		{ await_settlement: false },
+		{ turn_id: " " },
+		{ state: "acting" },
+	]) {
+		const result = observe();
+		await feed({ ...ack, ...patch }, marker);
+		await feed({ type: "turn_end", response: "Legacy" });
+		assert.equal(await withTimeout(result), "Legacy");
+	}
+});
+
+for (const end of ["done", "error", "stopped"]) {
+	test(`Computer settlement: ${end} respects direct ACK and sends Swift exactly one terminal`, async (t) => {
+		const { feed, dispatcher, ack, done, marker, bound, controller } =
+			await settlementRig(t);
+		const calls = [];
+		const task = {
+			bindingId: "b",
+			requestId: "r",
+			sessionId: bound.sessionId,
+			controller,
+			submitted: true,
+		};
+		dispatcher.activeDirectTasks.set("b", task);
+		dispatcher.deps.leaseManager.getBindingSessionId = () => bound.sessionId;
+		dispatcher.deps.displayHud = async (
+			_binding,
+			_message,
+			text,
+			_request,
+			state,
+			_owner,
+			options,
+		) => {
+			calls.push({ text, state, ...options });
+			return { displayed: true };
+		};
+		const direct = Promise.withResolvers();
+		const result = dispatcher.observeAndDisplayTurn({
+			...task,
+			bound,
+			task,
+			syncReply: "",
+			isSteer: false,
+			owner: null,
+			beforeFirstDisplay: direct.promise,
+		});
+		await feed(ack, { ...done, state: "answering", text: "partial" });
+		await feed({ type: "agent_end", response: "unsafe" });
+		if (end !== "stopped")
+			await feed({ ...done, hud_seq: 3, state: end, step: "ignore" });
+		await feed({
+			...marker,
+			outcome: end === "stopped" ? "stopped" : "complete",
+		});
+		assert.deepEqual(calls, []);
+		direct.resolve();
+		await withTimeout(result);
+		const terminals = calls.filter((call) => call.state !== "streaming");
+		assert.deepEqual(terminals, [
+			{
+				text: end === "stopped" ? "" : "7 apps",
+				state: end === "error" ? "error" : undefined,
+				announce: end !== "stopped",
+				persist: end === "error",
+			},
+		]);
+		if (end === "stopped") assert.deepEqual(calls, terminals);
+		else assert.equal(calls[0].step, "On it");
+	});
+}
+
+for (const entry of ["typed", "voice", "barge", "superseded POST"]) {
+	test(`Computer settlement: ${entry} consumes an early ACK and marker before admission returns`, async (t) => {
+		const { feed, dispatcher, ack, done, marker, bound, observe, controller } =
+			await settlementRig(t);
+		const { deps } = dispatcher;
+		deps.leaseManager.bindSessionOnce = async () => bound;
+		deps.leaseManager.getBindingSessionId = () => bound.sessionId;
+		deps.leaseManager.isLeaseStillCurrent = () => true;
+		const accepted = Promise.withResolvers();
+		const terminal = Promise.withResolvers();
+		const calls = [];
+		deps.ackDirectEvent = async (_id, ok) => {
+			calls.push(ok);
+			return accepted.promise;
+		};
+		deps.displayHud = async (_binding, _message, text, request, state) => {
+			calls.push([request, text]);
+			if (!state) terminal.resolve();
+			return { displayed: true };
+		};
+		const old = Promise.withResolvers();
+		const admission = async () => {
+			await feed({ ...ack, generation: 2 });
+			if (entry === "superseded POST") old.reject(new Error("superseded"));
+			await feed({ type: "turn_end", response: "unsafe" });
+			await feed({ ...done, generation: 2 }, { ...marker, generation: 2 });
+			return { response: "unsafe" };
+		};
+		deps.getFetch = () => async (_url, init) => {
+			if (JSON.parse(init.body).request_id === "old") return old.promise;
+			return Response.json(await admission());
+		};
+		deps.relayVoiceUtterance = async () => ({
+			ok: true,
+			text: "Count",
+			admission: await admission(),
+		});
+		deps.handleVoiceLockRefusal = async () => false;
+		if (entry === "barge") {
+			dispatcher.activeDirectTasks.set("b", {
+				requestId: "old",
+				sessionId: bound.sessionId,
+				controller,
+			});
+			const previous = observe({
+				onHudDisplay: (card) => calls.push(["old", card.text]),
+			});
+			await feed(ack);
+			calls.length = 0;
+			dispatcher.markBargeInPending("b");
+			t.after(() => previous);
+		}
+		if (entry === "superseded POST") {
+			dispatcher.dispatchDirectSubmit("b", "old", "id", "Before");
+			await new Promise((resolve) => setImmediate(resolve));
+		}
+		if (entry === "typed" || entry === "superseded POST")
+			dispatcher.dispatchDirectSubmit("b", "new", "id", "Count");
+		else
+			dispatcher.dispatchVoiceUtterance(
+				"b",
+				"new",
+				"id",
+				{ text: "Count" },
+				Date.now(),
+			);
+		await new Promise((resolve) => setImmediate(resolve));
+		assert.deepEqual(calls, [true]);
+		accepted.resolve();
+		await withTimeout(terminal.promise);
+		assert.deepEqual(calls, [true, ["new", ""], ["new", "7 apps"]]);
+	});
+}
+
+test("Computer settlement: early explicit terminal survives a full burst before the marker", async (t) => {
+	const { stream, feed, ack, done, marker, observe } = await settlementRig(t);
+	stream.armPreObserveBuffer();
+	await feed(
+		ack,
+		done,
+		...Array.from({ length: 40 }, () => ({ type: "turn_end" })),
+		marker,
+	);
+	assert.equal(await withTimeout(observe()), "7 apps");
+});
+
+test("Computer settlement: a reconnect during admission cannot strand a buffered ACK", async (t) => {
+	const { stream, feed, ack, reader, observe } = await settlementRig(t);
+	stream.armPreObserveBuffer();
+	await feed(ack, { type: "text_delta", delta: "unsafe" });
+	reader.close();
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(await withTimeout(observe()), "");
+});
+
 test("Wave E-3/E-4/E-5: computer_hud_display monotonic fencing, System-2 supremacy, append/clear/U2/D4, chatter suppression vs fallback, and mid-turn steer generation bump", async () => {
 	const { host, cleanup } = await loadModules();
 	let backendServer = null;

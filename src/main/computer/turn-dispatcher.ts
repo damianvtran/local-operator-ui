@@ -148,6 +148,8 @@ export interface ActiveDirectTask {
 	controller: AbortController;
 	/** A live turn keeps its original wire identity even if the mic is restarted. */
 	voiceOwner?: TurnVoiceOwner;
+	/** Never let a superseded POST's cleanup discard the next turn's early ACK. */
+	preObserveSeq?: number;
 	/** True once `/messages` or `/v1/desktop/voice/utterance` POST has been dispatched. */
 	submitted: boolean;
 }
@@ -443,6 +445,9 @@ export class ComputerTurnDispatcher {
 					);
 				}
 			} finally {
+				if (task.preObserveSeq !== undefined) {
+					this.deps.streamManager.clearPreObserveBuffer(task.preObserveSeq);
+				}
 				if (this.activeDirectTasks.get(bindingId) === task) {
 					this.clearThinkingTimer(bindingId);
 					this.activeDirectTasks.delete(bindingId);
@@ -527,7 +532,8 @@ export class ComputerTurnDispatcher {
 		} = params;
 		const messageId = randomUUID();
 
-		if (syncReply) {
+		if (syncReply && !this.deps.streamManager.hasBufferedSettlementAck) {
+			await beforeFirstDisplay;
 			if (beforeFinalDisplay) {
 				const ok = await beforeFinalDisplay();
 				if (!ok) return false;
@@ -674,6 +680,10 @@ export class ComputerTurnDispatcher {
 						terminalHudDisplayed = false;
 					}
 					enqueueHudWrite(async () => {
+						// A stop can overtake a queued progress write while /direct/ack
+						// is still in flight. Never flash that partial card on release.
+						if (!ev.isTerminal && settlementRef.current?.outcome === "stopped")
+							return;
 						if (ev.isTerminal && beforeFinalDisplay) {
 							const ok = await beforeFinalDisplay();
 							if (!ok) return;
@@ -746,7 +756,12 @@ export class ComputerTurnDispatcher {
 				return false;
 			}
 
-			if (pendingSpeakAfterMessageId && settled?.latestAssistantMessageId) {
+			const stopped = settled?.outcome === "stopped";
+			if (
+				!stopped &&
+				pendingSpeakAfterMessageId &&
+				settled?.latestAssistantMessageId
+			) {
 				tryRequestServerVoiceSpeak(settled.latestAssistantMessageId);
 			}
 
@@ -758,9 +773,13 @@ export class ComputerTurnDispatcher {
 				// Terminal safety net on `turn_end`/`agent_end`: emit ONE final `.idle` frame
 				// carrying `lastHudText` (or fallback assistant text) so Swift never stays stuck
 				// in `.thinking` / holding a stale `activeDirectRequestId`.
-				const safetyText = settled.system2HudOwned
-					? settled.lastHudText || assistantReply
-					: assistantReply || settled.lastHudText;
+				// On a negotiated turn the stream returns only safe card text, or
+				// empty on stop/loss (Swift's silent clear, not a new card).
+				const safetyText = settled.outcome
+					? assistantReply
+					: settled.system2HudOwned
+						? settled.lastHudText || assistantReply
+						: assistantReply || settled.lastHudText;
 				if (beforeFinalDisplay) {
 					const ok = await beforeFinalDisplay();
 					if (!ok) return false;
@@ -779,7 +798,7 @@ export class ComputerTurnDispatcher {
 						requestId,
 						undefined,
 						owner,
-						{ announce: true, persist: false },
+						{ announce: !stopped, persist: false },
 					)
 					.then(
 						(result) => result.displayed !== false,
@@ -933,32 +952,25 @@ export class ComputerTurnDispatcher {
 				};
 
 				let effectiveMode = initialMode;
-				const preObserveSeq = this.deps.streamManager.armPreObserveBuffer({
+				task.preObserveSeq = this.deps.streamManager.armPreObserveBuffer({
 					isSteer: effectiveMode === "steer",
 				});
 				let { res, body } = await postMessage(effectiveMode, requestId);
-				if (!this.isDirectTaskActive(bindingId, task)) {
-					this.deps.streamManager.clearPreObserveBuffer(preObserveSeq);
-					return;
-				}
+				if (!this.isDirectTaskActive(bindingId, task)) return;
 
 				// Single automatic 409 state-flip retry (`prompt <-> steer`) when turn state
 				// flipped between client check and Core admission (never retries approval_pending).
 				if (res.status === 409 && shouldFlipModeOn409(body)) {
-					this.deps.streamManager.clearPreObserveBuffer(preObserveSeq);
 					effectiveMode = effectiveMode === "steer" ? "prompt" : "steer";
-					this.deps.streamManager.armPreObserveBuffer({
+					task.preObserveSeq = this.deps.streamManager.armPreObserveBuffer({
 						isSteer: effectiveMode === "steer",
 					});
 					({ res, body } = await postMessage(effectiveMode, randomUUID()));
-					if (!this.isDirectTaskActive(bindingId, task)) {
-						this.deps.streamManager.clearPreObserveBuffer();
-						return;
-					}
+					if (!this.isDirectTaskActive(bindingId, task)) return;
 				}
 
 				if (res.status === 404 || res.status === 410) {
-					this.deps.streamManager.clearPreObserveBuffer();
+					this.deps.streamManager.clearPreObserveBuffer(task.preObserveSeq);
 					await this.deps.leaseManager.revokeMatchingLease(
 						lease.rootKey,
 						lease.revision,
@@ -974,7 +986,7 @@ export class ComputerTurnDispatcher {
 				}
 
 				if (!res.ok) {
-					this.deps.streamManager.clearPreObserveBuffer();
+					this.deps.streamManager.clearPreObserveBuffer(task.preObserveSeq);
 					const detailCode = extractBodyErrorCode(body);
 					this.deps.log.warn(
 						`[computer] direct_submit /messages rejected status=${res.status} code=${detailCode || "unknown"}`,
@@ -996,7 +1008,6 @@ export class ComputerTurnDispatcher {
 					.ackDirectEvent(ackId, true, null, null)
 					.catch(() => {});
 				if (!this.isDirectTaskActive(bindingId, task)) {
-					this.deps.streamManager.clearPreObserveBuffer();
 					await ackPromise;
 					return;
 				}
@@ -1026,7 +1037,6 @@ export class ComputerTurnDispatcher {
 					await ackPromise;
 				}
 			} catch (error) {
-				this.deps.streamManager.clearPreObserveBuffer();
 				if (task.controller.signal.aborted) return;
 				this.deps.log.warn(
 					`[computer] direct_submit transport error: ${error instanceof Error ? error.message : String(error)}`,
@@ -1164,7 +1174,7 @@ export class ComputerTurnDispatcher {
 						this.fireBackupWorkerSteer(relay, activeWorkerId, steerText);
 					}
 					// Admitted -> supersede held turn cleanly and observe the steered turn!
-					this.deps.streamManager.advanceTurnSequence();
+					this.deps.streamManager.advanceTurnSequence({ admitBargeIn: true });
 					this.launchDirectTask(bindingId, requestId, async (task) => {
 						task.sessionId = sessionId;
 						task.submitted = true;
@@ -1269,6 +1279,11 @@ export class ComputerTurnDispatcher {
 				this.fireBackupWorkerSteer(relay, activeWorkerId, event.text);
 			}
 
+			// Like typed submissions, voice can receive both the HUD ACK and
+			// finalizer before the admission response or companion ACK lands.
+			task.preObserveSeq = this.deps.streamManager.armPreObserveBuffer({
+				isSteer,
+			});
 			// SEC-1: Pass the pinned operation relay into `relayVoiceUtterance`.
 			const relayRes = await this.deps.relayVoiceUtterance(
 				{
@@ -1367,7 +1382,7 @@ export class ComputerTurnDispatcher {
 			this.activeDirectTasks.has(bindingId);
 
 		// Synchronously advance turnSeq so late deltas from a superseded turn drop immediately.
-		this.deps.streamManager.advanceTurnSequence();
+		this.deps.streamManager.advanceTurnSequence({ admitBargeIn: true });
 		// Collapse listening+working into ONE cue: mark live cue consumed without emitting a separate `"listening"` POST!
 		this.deps.onMarkLiveCueConsumed();
 
