@@ -46,8 +46,7 @@ const { outputFiles } = await build({
 			export { useMcpRemedy } from './src/renderer/src/features/chat/components/run-details/use-mcp-remedy';
 			export { useRunPanelMcpServers } from './src/renderer/src/features/chat/components/run-details/use-mcp-servers';
 			export { mcpKeys } from './src/renderer/src/shared/api/local-operator/mcp-list';
-			export { desktopKeys } from './src/renderer/src/shared/api/local-operator/desktop-hooks';
-			export { reportMcpConnections } from './src/renderer/src/shared/utils/mcp-connection-warning';
+			export { reportMcpConnectionAttempt } from './src/renderer/src/shared/utils/mcp-connection-warning';
 		`,
 		resolveDir: process.cwd(),
 	},
@@ -84,7 +83,6 @@ const {
 	RunDetailMcp,
 	SESSION,
 	catalogue,
-	desktopKeys,
 	makeBridge,
 	managedRow,
 	mcpKeys,
@@ -98,7 +96,7 @@ const {
 	flushComposerDraftPersist,
 	pluginDocsUrl,
 	pluginsQueryKey,
-	reportMcpConnections,
+	reportMcpConnectionAttempt,
 	useMcpRemedy,
 	useRunPanelMcpServers,
 	useSettingsDialogStore,
@@ -1724,18 +1722,24 @@ test("Plugins only falls back to an exact legacy reason on a fresh live remote o
 		actions: ["connect"],
 		status_reason: "the server returned no token",
 	});
-	const { replaceManaged } = await mount(t, {
+	let outcome = liveServer(name, { status: "connected" });
+	const { replaceManaged, requests } = await mount(t, {
 		sessionId: OUTAGE_SESSION,
 		servers: [server],
-		connectOutcome: () => snapshot(liveServer(name)),
+		connectOutcome: () => snapshot(outcome),
 	});
 	const connect = () => actionFor(name, "connect");
 	await settle(connect);
-	assert.equal(
-		calls().length,
-		0,
-		"opening Plugins must not replay old failures",
-	);
+	assert.ok(configured(name).textContent.includes(server.status_reason));
+	assert.deepEqual(calls(), [], "opening Plugins must not replay old failures");
+	// A successful Connect answers the press even if the refreshed overlay
+	// still carries a previous failure for this very server.
+	const reads = () => requests.filter((r) => r.op === "mcp.catalog").length;
+	const before = reads();
+	await click(connect());
+	await settle(() => reads() > before && connect()?.disabled === false);
+	assert.deepEqual(calls(), []);
+	outcome = liveServer(name);
 	await click(connect());
 	await settle(() => calls().length === 1);
 	assert.equal(calls()[0].description, checkStatus);
@@ -1856,9 +1860,10 @@ function LiveInventory() {
 	return h(RunDetailMcp, { ...inventory, paneWidth: 360, remedy });
 }
 
-const reminderPeriod = 30 * 60 * 1000;
+const serverStatus = (name) =>
+	document.querySelector(`li span[title="${name}"] + span`)?.textContent;
 
-test("MCP warnings follow the server across chats and inventory eviction, not every session", async (t) => {
+test("MCP inventory shows outages without toasting on open, chat switch or return after eviction", async (t) => {
 	const calls = warningCalls(t);
 	const failed = liveServer("shared", { connection_failure: badGateway });
 	const inventory = snapshot(failed);
@@ -1868,16 +1873,14 @@ test("MCP warnings follow the server across chats and inventory eviction, not ev
 		withRun: true,
 		legacySession: inventory,
 	});
-	await settle(() => calls().length === 1);
+	await settle(() => serverStatus("shared") === "disconnected");
+	assert.deepEqual(calls(), []);
 	inventory.servers = [failed, { ...failed, name: "another" }];
 	await act(async () =>
 		useCanonicalSessionsStore.getState().setActiveSession(AIDA_SESSION),
 	);
-	await settle(() => document.querySelector('li span[title="another"]'));
-	assert.deepEqual(
-		calls().map((call) => call.title),
-		["Couldn’t connect to shared.", "Couldn’t connect to another."],
-	);
+	await settle(() => serverStatus("another") === "disconnected");
+	assert.deepEqual(calls(), []);
 	// Another runtime can be healthy or even have a local server by that name.
 	for (const patch of [{ status: "connected" }, { transport: "stdio" }]) {
 		inventory.servers = [{ ...failed, ...patch }];
@@ -1885,9 +1888,7 @@ test("MCP warnings follow the server across chats and inventory eviction, not ev
 			client.invalidateQueries({ queryKey: mcpKeys.list(AIDA_SESSION) }),
 		);
 		await settle(
-			() =>
-				document.querySelector('li span[title="shared"] + span')
-					?.textContent === (patch.status ?? "disconnected"),
+			() => serverStatus("shared") === (patch.status ?? "disconnected"),
 		);
 	}
 	client.removeQueries({ queryKey: mcpKeys.list(OUTAGE_SESSION) });
@@ -1897,35 +1898,38 @@ test("MCP warnings follow the server across chats and inventory eviction, not ev
 	);
 	await settle(
 		() =>
-			client.getQueryState(mcpKeys.list(OUTAGE_SESSION))?.status === "success",
+			client.getQueryState(mcpKeys.list(OUTAGE_SESSION))?.status ===
+				"success" && serverStatus("shared") === "disconnected",
 	);
 	assert.deepEqual(
 		requests.filter((r) => r.op === "mcp.list").map((r) => r.sessionId),
 		[OUTAGE_SESSION, AIDA_SESSION, AIDA_SESSION, AIDA_SESSION, OUTAGE_SESSION],
 	);
-	assert.equal(calls().length, 2);
+	assert.deepEqual(calls(), []);
 });
 
-test("MCP warnings rearm in the recovered chat without replaying another chat's ongoing failure", (t) => {
+test("MCP feedback needs an explicit matching target and a warm, live result from this session", (t) => {
 	const calls = warningCalls(t);
-	const client = new QueryClient();
-	t.after(() => client.clear());
-	const failed = liveServer("shared", { connection_failure: badGateway });
+	const name = "shared";
+	const failed = liveServer(name, { connection_failure: badGateway });
 	const down = snapshot(failed);
-	const up = snapshot({ ...failed, status: "connected" });
-	reportMcpConnections(client, OUTAGE_SESSION, down);
-	reportMcpConnections(client, AIDA_SESSION, down);
-	reportMcpConnections(client, OUTAGE_SESSION, up);
-	reportMcpConnections(client, AIDA_SESSION, down);
-	assert.equal(calls().length, 1);
-	reportMcpConnections(client, OUTAGE_SESSION, down);
-	assert.equal(calls().length, 2);
+	const report = (state, target) =>
+		reportMcpConnectionAttempt(OUTAGE_SESSION, state, target);
+	for (const target of [undefined, "", "another"]) {
+		assert.equal(report(down, target), false);
+	}
+	for (const state of [
+		{ ...down, cold: true },
+		{ ...down, session_id: AIDA_SESSION },
+		snapshot({ ...failed, status_basis: "probe" }),
+	]) {
+		assert.equal(report(state, name), false);
+	}
+	assert.deepEqual(calls(), []);
 });
 
 async function mountPersistentOutage(t) {
 	const calls = warningCalls(t);
-	let now = Date.now();
-	t.mock.method(Date, "now", () => now);
 	const failed = liveServer("persistent", { connection_failure: badGateway });
 	const inventory = snapshot(failed);
 	const { client } = await mount(t, {
@@ -1935,134 +1939,114 @@ async function mountPersistentOutage(t) {
 		legacySession: inventory,
 	});
 	const key = mcpKeys.list(OUTAGE_SESSION);
-	const poll = (elapsed = 0) => {
-		now += elapsed;
-		return act(async () => client.invalidateQueries({ queryKey: key }));
-	};
-	await settle(() => calls().length === 1);
+	const poll = () =>
+		act(async () => client.invalidateQueries({ queryKey: key }));
+	await settle(() => serverStatus(failed.name) === "disconnected");
 	return { calls, client, key, inventory, failed, poll };
 }
 
-test("MCP warnings recur on an identical successful poll 30 minutes from publication, not the last poll", async (t) => {
+test("persistent MCP failures stay quiet across identical successful polls", async (t) => {
+	let now = Date.now();
+	t.mock.method(Date, "now", () => now);
 	const { calls, client, key, poll } = await mountPersistentOutage(t);
-	const original = client.getQueryData(key);
-	await poll(reminderPeriod - 1);
-	assert.equal(calls().length, 1);
-	await poll(1);
+	const initial = client.getQueryState(key);
+	await poll();
+	// Even beyond the former half-hour reminder, a fresh read isn't a retry.
+	now += 60 * 60 * 1000;
+	await poll();
+	const latest = client.getQueryState(key);
+	assert.equal(latest.status, "success");
+	assert.equal(latest.dataUpdateCount, initial.dataUpdateCount + 2);
 	assert.equal(
-		client.getQueryData(key),
-		original,
+		latest.data,
+		initial.data,
 		"structural sharing retained the inventory",
 	);
-	await settle(() => calls().length === 2);
+	assert.deepEqual(calls(), []);
 });
 
-test("MCP warnings ignore stale, manually cached and cold inventory after expiry", async (t) => {
+test("stale, manually cached and cold MCP inventory stays quiet through a fresh read", async (t) => {
 	const { calls, client, key, inventory, failed, poll } =
 		await mountPersistentOutage(t);
 	const request = t.mock.method(window.api.desktop, "request");
 	request.mock.mockImplementationOnce(async () => ({ status: 503, body: {} }));
-	await poll(reminderPeriod);
+	await poll();
 	assert.equal(client.getQueryState(key).status, "error");
 	assert.equal(client.getQueryData(key).servers[0].name, failed.name);
 	await act(async () => {
 		client.setQueryData(key, snapshot({ ...failed, name: "cached" }));
 	});
 	await settle(() => document.querySelector('li span[title="cached"]'));
-	assert.equal(calls().length, 1);
 	inventory.cold = true;
 	await poll();
 	assert.equal(client.getQueryData(key).cold, true);
-	assert.equal(calls().length, 1);
 	inventory.cold = false;
 	await poll();
-	await settle(() => calls().length === 2);
+	await settle(() => serverStatus(failed.name) === "disconnected");
+	assert.equal(client.getQueryData(key).cold, false);
+	assert.deepEqual(calls(), []);
 });
 
-test("MCP warnings stay within the current backend and query client", (t) => {
-	const calls = warningCalls(t);
-	const failure = snapshot(
-		liveServer("same", { connection_failure: badGateway }),
-	);
-	const a = new QueryClient();
-	const b = new QueryClient();
-	const previous = window.api;
-	t.after(() => {
-		window.api = previous;
-		a.clear();
-		b.clear();
-	});
-	function report(client) {
-		client.setQueryData(desktopKeys.capabilities, { features: { mcp: 1 } });
-		reportMcpConnections(client, OUTAGE_SESSION, failure);
-	}
-	report(a);
-	report(b);
-	report(a);
-	assert.equal(calls().length, 2);
-	a.clear();
-	report(a);
-	assert.equal(calls().length, 3);
-	window.api = makeBridge().bridge;
-	report(a);
-	assert.equal(calls().length, 4);
-});
-
-test("active inventory warns on startup and re-outage, and Run Reconnect reuses the same inventory", async (t) => {
+test("Run Reconnect reports only the attempted server; recovery and re-outage update the row silently", async (t) => {
 	const calls = warningCalls(t);
 	const name = "session-provider";
 	const failed = liveServer(name, { connection_failure: badGateway });
-	const inventory = snapshot(
-		failed,
-		liveServer("auth", { status: "auth-required" }),
-		liveServer("local", { transport: "stdio", connection_failure: badGateway }),
-	);
+	const other = liveServer("another", {
+		connection_failure: { kind: "network" },
+	});
+	const inventory = snapshot(failed, other);
+	let outcome = { ...failed, status: "connecting" };
 	const { client, requests } = await mount(t, {
 		features: { mcp: 1, mcp_auth: 1 },
 		path: "/chat",
 		withRun: true,
 		legacySession: inventory,
-		connectOutcome: () => snapshot({ ...failed, status: "connecting" }),
+		connectOutcome: () => snapshot(other, outcome),
 	});
 	const poll = async (row) => {
-		inventory.servers = [row];
+		inventory.servers = [row, other];
 		await act(async () =>
 			client.invalidateQueries({ queryKey: mcpKeys.list(OUTAGE_SESSION) }),
 		);
 	};
-	await settle(() => calls().length === 1);
-	assert.ok(calls()[0].title.includes(name));
-	await poll({ ...failed, tool_count: 2 });
-	const reconnect = '[data-mcp-remedy="reconnect"]';
-	await settle(() => document.querySelectorAll(reconnect).length === 1);
-	assert.equal(calls().length, 1);
-	await click(document.querySelector(reconnect));
-	await settle(() => calls().length === 2);
-	assert.equal(
-		requests.find((r) => r.op === "mcp.control")?.control.name,
+	const reconnect = () =>
+		document
+			.querySelector(`li span[title="${name}"]`)
+			?.closest("li")
+			?.querySelector('[data-mcp-remedy="reconnect"]');
+	await settle(reconnect);
+	assert.deepEqual(calls(), []);
+	await click(reconnect());
+	await settle(() => serverStatus(name) === "connecting");
+	assert.deepEqual(requests.find((r) => r.op === "mcp.control")?.control, {
+		action: "connect",
 		name,
-	);
-	// The tally says “0 of 1 connected” even while reconnecting. Wait for
-	// this server's status to render before each poll replaces the snapshot.
-	const serverStatus = () =>
-		document.querySelector(`li span[title="${name}"] + span`)?.textContent;
-	await settle(() => serverStatus() === "connecting");
+	});
+	assert.equal(calls().length, 1);
+	assert.equal(calls()[0].title, "Couldn’t connect to session-provider.");
+	assert.ok(calls()[0].description.startsWith("HTTP 502:"));
 	await poll(failed);
-	await settle(() => serverStatus() === "disconnected");
+	await settle(() => serverStatus(name) === "disconnected");
 	await poll({ ...failed, status: "connected" });
-	await settle(
-		() => serverStatus() === "connected" && !document.querySelector(reconnect),
-	);
-	assert.equal(calls().length, 2);
-	await poll({
+	await settle(() => serverStatus(name) === "connected" && !reconnect());
+	outcome = {
 		...failed,
 		connection_failure: {
 			kind: "provider",
 			http_status: "502 https://untrusted.invalid",
 		},
-	});
-	await settle(() => serverStatus() === "disconnected" && calls().length === 3);
-	assert.equal(calls()[2].description, checkStatus);
+	};
+	await poll(outcome);
+	await settle(() => serverStatus(name) === "disconnected" && reconnect());
+	assert.equal(calls().length, 1);
+	await click(reconnect());
+	await settle(() => calls().length === 2);
+	assert.equal(calls()[1].description, checkStatus);
+	outcome = liveServer(name, { status: "connected" });
+	await click(reconnect());
+	await settle(() => serverStatus(name) === "connected" && !reconnect());
+	assert.equal(serverStatus(other.name), "disconnected");
+	assert.equal(calls().length, 2);
 });
 
 test("a capability-less shelf retains session-route MCP management", async (t) => {

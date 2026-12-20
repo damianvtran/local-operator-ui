@@ -68,7 +68,7 @@
 		"role": "MCP connection warning toast title",
 		"tone": "Brief and factual. Do not blame the user or provider.",
 		"length": "One short sentence.",
-		"note": "Describes the last failed connection to a remote MCP server. The warning may be shown again without a new request.",
+		"note": "Shown when the user tries to connect, reconnect or test a remote MCP server and that attempt fails.",
 		"placeholders": {
 			"server": "Configured MCP server name, verbatim."
 		}
@@ -84,7 +84,7 @@
 		"role": "MCP connection warning toast body with an HTTP status",
 		"tone": "Explain the last response in plain language, then suggest what to do.",
 		"length": "One compact explanation and one sentence of advice.",
-		"note": "Show the numeric code before selecting its explanation: 408 request timeout, 429 rate limit, 502 bad gateway, 503 service unavailable, 504 gateway timeout, other for remaining server errors. Keep the advice consistent with mcp_check_status. Do not imply a new request was sent.",
+		"note": "Show the numeric code before selecting its explanation: 408 request timeout, 429 rate limit, 502 bad gateway, 503 service unavailable, 504 gateway timeout, other for remaining server errors. Keep the advice consistent with mcp_check_status. Do not imply an automatic retry.",
 		"placeholders": {
 			"status": "Numeric HTTP response code from the last failed attempt. Keep the number first for numeric typing and preserve all select arms."
 		}
