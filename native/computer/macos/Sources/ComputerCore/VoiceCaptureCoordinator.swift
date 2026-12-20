@@ -103,6 +103,7 @@ public final class SystemVoiceCaptureClock: VoiceCaptureClock, @unchecked Sendab
 public final class VoiceCaptureCoordinator: @unchecked Sendable {
     public struct Utterance: Sendable {
         public let bindingId: String
+        public let voiceCapture: VoiceCaptureID?
         public let wavData: Data
         public let durationSeconds: Double
         public let peakRMS: Float
@@ -113,9 +114,11 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
             wavData: Data,
             durationSeconds: Double,
             peakRMS: Float,
-            metrics: VoiceLatencyMetrics
+            metrics: VoiceLatencyMetrics,
+            voiceCapture: VoiceCaptureID? = nil
         ) {
             self.bindingId = bindingId
+            self.voiceCapture = voiceCapture
             self.wavData = wavData
             self.durationSeconds = durationSeconds
             self.peakRMS = peakRMS
@@ -124,7 +127,7 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
     }
 
     public typealias SpeechStateCallback = @Sendable (_ speechDetected: Bool) -> Void
-    public typealias SpeechOnsetCallback = @Sendable (_ bindingId: String, _ onsetDetectMs: Double) -> Void
+    public typealias SpeechOnsetCallback = @Sendable (_ bindingId: String, _ onsetDetectMs: Double, _ capture: VoiceCaptureID?) -> Void
     public typealias BargeInCallback = @Sendable () -> Void
     public typealias UtteranceCallback = @Sendable (Utterance) -> Void
     public typealias InputFailureCallback = @Sendable (_ bindingId: String, _ generation: UInt64) -> Void
@@ -149,6 +152,7 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
     private var enabled = false
     private var activeStreamMode = false
     private var activeBindingId: String?
+    private var activeCapture: VoiceCaptureID?
     private var isSpeakingPlayback = false
     /// `true` while an agent turn is actively thinking/working so verified speech onset
     /// triggers non-destructive barge-in / steering during BOTH `.thinking` and `.speaking`.
@@ -172,6 +176,13 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
     private typealias Subscriber = (id: UInt64, continuation: AsyncStream<Data>.Continuation)
     private var activeStreamSubscriber: Subscriber?
     private static let streamBufferFrames = 512
+    // A claimed host can spend several seconds acquiring a voice slot and opening
+    // its socket. Even if it dies or the tap stalls, never wait longer than the
+    // audio we can actually retain in the existing bounded startup FIFO.
+    public static let prerollBudgetMs: Double = {
+        let config = VoiceVADEngine.Configuration.streamSquelch
+        return 1_000 * Double(streamBufferFrames * config.streamChunkSamples) / Double(config.sampleRate)
+    }()
     // AVAudioEngine may call the tap before start() returns. Keep that prefix private until
     // startup succeeds and the matching subscriber is installed. Never publish provisional PCM.
     private var startupPCM: [Int16]?
@@ -255,6 +266,11 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
 
     /// Remains true across the watchdog's brief handoff between input engines.
     public var listeningRequested: Bool { lock.withLock { enabled } }
+
+    /// A callback can outlive mute and a new press on the very same binding.
+    public func isCurrentCapture(_ capture: VoiceCaptureID?) -> Bool {
+        lock.withLock { enabled && activeCapture == capture }
+    }
 
     public var isStreamMode: Bool {
         lock.lock()
@@ -357,7 +373,7 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
             var wasInSpeech = false
             var stateCb: SpeechStateCallback?
             var streamToFinish: AsyncStream<Data>.Continuation?
-            if activeBindingId != bindingId || activeStreamMode != streamMode {
+            if activeBindingId != bindingId || activeStreamMode != streamMode || activeCapture != capture {
                 // In stream mode the squelch is not a speech signal, so only a verified cue
                 // can have put the HUD into its speech state.
                 wasInSpeech = activeStreamMode ? verifiedSpeechActive : vadEngine.isInSpeech
@@ -377,6 +393,7 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
                 streamVadEngine.transitionBinding(to: bindingId)
                 _latestInputRMS = 0.0
                 activeBindingId = bindingId
+                activeCapture = capture
                 activeStreamMode = streamMode
             }
             if let subscriber {
@@ -442,6 +459,7 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         enabled = true
         activeStreamMode = streamMode
         activeBindingId = bindingId
+        activeCapture = capture
         hasFallenBackFromVoiceProcessing = false
         loggedSignal = false
         if !preparing { armInputWatchdogLocked() }
@@ -780,6 +798,7 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         enabled = false
         activeStreamMode = false
         activeBindingId = nil
+        activeCapture = nil
         _latestInputRMS = 0.0
         tapState = .absent
         hasFallenBackFromVoiceProcessing = false
@@ -944,6 +963,9 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         silenceGapCb = onSilenceGap
         streamContinuation = activeStreamSubscriber?.continuation
 
+        // Snapshot under the audio lock, not from the router during publication:
+        // startup replay can synchronously call us while the router is locked.
+        let capture = activeCapture
         let streamMode = activeStreamMode
         let activeVad = streamMode ? streamVadEngine : vadEngine
         let vadEvents = activeVad.process(buffer)
@@ -972,7 +994,8 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
                         wavData: u.wavData,
                         durationSeconds: u.durationSeconds,
                         peakRMS: u.peakRMS,
-                        metrics: u.metrics
+                        metrics: u.metrics,
+                        voiceCapture: capture
                     )
                 )
             case let .pcmChunk(chunk):
@@ -1012,7 +1035,7 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
             bargeInCb?()
         }
         for onset in onsetEvents {
-            onsetCb?(onset.bindingId, onset.onsetDetectMs)
+            onsetCb?(onset.bindingId, onset.onsetDetectMs, capture)
         }
         for transition in speechTransitions {
             stateCb?(transition)

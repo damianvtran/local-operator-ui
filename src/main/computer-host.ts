@@ -2382,6 +2382,8 @@ interface VoiceOwner {
 	trace?: ReturnType<typeof liveTrace>;
 	/** Survives bridge EOF until its backend disable settles. */
 	slotEpoch?: number;
+	/** A failed input can race the Stage A retry's non-abortable enable. */
+	slotRetry?: Promise<number | null>;
 	id: ComputerVoiceCaptureId;
 	controller: AbortController;
 }
@@ -2683,8 +2685,8 @@ export class ComputerHostManager {
 				this.postVoiceCue(bindingId, cue, extra),
 			ackDirectEvent: (requestId, accepted, error, partialTranscript) =>
 				this.ackDirectEvent(requestId, accepted, error, partialTranscript),
-			relayVoiceUtterance: (req, signal, pinnedRelay) =>
-				this.relayVoiceUtterance(req, signal, pinnedRelay),
+			relayVoiceUtterance: (req, signal, pinnedRelay, owner) =>
+				this.relayVoiceUtterance(req, signal, pinnedRelay, owner),
 			handleVoiceLockRefusal: (bindingId, requestId, ackId, relayRes, task) =>
 				this.handleStageAVoiceLockRefusal(
 					bindingId,
@@ -4986,7 +4988,9 @@ export class ComputerHostManager {
 		this.voiceMuted = true;
 		this.pendingVoiceClaim = null;
 		const owner = this.voiceOwner;
-		const epoch = owner?.slotEpoch ?? this.voiceSlotEpoch;
+		// A cold local capture may not have requested a slot yet. Never borrow
+		// an unrelated lease's epoch while its first utterance is in flight.
+		const epoch = owner ? owner.slotEpoch : this.voiceSlotEpoch;
 		owner?.trace?.end(options?.inputFailed ? "input_failed" : "mute");
 		this.turnDispatcher.releaseBargeInPending(bindingId);
 		owner?.controller.abort();
@@ -5026,8 +5030,10 @@ export class ComputerHostManager {
 					: await this.userVoiceScope(bindingId, owner)),
 			}).catch(() => {});
 		}
-		// Never let an old mute completion disable a subsequent warm re-press.
-		await this.releaseOwnedVoiceSlot(epoch);
+		// Join only this capture's in-flight enable (including its compensating
+		// disable), never a subsequent warm re-press's slot queue.
+		if (owner?.slotRetry) await owner.slotRetry;
+		if (epoch !== undefined) await this.releaseOwnedVoiceSlot(epoch);
 		return {
 			muted: true,
 			sessionId,
@@ -5888,6 +5894,7 @@ export class ComputerHostManager {
 			}
 
 			const epoch = ++this.voiceSlotEpoch;
+			if (owner) owner.slotEpoch = epoch;
 			this.notifyCompanionVoiceActive(true, sessionId);
 
 			if (currentActive === sessionId) {
@@ -5967,6 +5974,7 @@ export class ComputerHostManager {
 			this.companionVoiceLease = {
 				epoch,
 				sessionId,
+				relay,
 				ownedBackendSlot: true,
 			};
 			return epoch;
@@ -7281,6 +7289,8 @@ export class ComputerHostManager {
 		if (
 			event.kind === "direct_cancel" ||
 			event.kind === "voice_mute" ||
+			(event.voice_capture &&
+				(event.kind === "voice_onset" || event.kind === "voice_utterance")) ||
 			(event.kind === "voice_toggle" && event.enabled === false)
 		) {
 			const current = this.pendingVoiceClaim ?? this.voiceOwner?.id;
@@ -7347,8 +7357,8 @@ export class ComputerHostManager {
 				// One-click mute: stop capture/WS asynchronously while keeping warm lease,
 				// persistent SSE, and any running task/worker alive!
 				const inputFailed = event.reason === "input_failed";
-				// stream.discard and the event queue can race. Only a matching
-				// claimed or standalone owner can still have a host slot to release.
+				// stream.discard and the event queue can race. Only the matching
+				// capture may release a slot; a pending claim has not acquired one.
 				if (
 					inputFailed &&
 					(!event.voice_capture || this.pendingVoiceClaim || !this.voiceOwner)
@@ -7475,7 +7485,7 @@ export class ComputerHostManager {
 				// current work session or stop a global worker for an unknown Pill.
 				const lease = this.leaseManager.sessionLease;
 				const relay = lease?.sessionId === sessionId ? lease.relay : null;
-				const activeWorkerId = this.sessionStream.activeWorkerId;
+				const activeWorkerId = this.sessionStream.workerIdForStop;
 				const shouldInterruptBackend =
 					ownsWork &&
 					!isPassiveNoInterrupt &&
@@ -7490,7 +7500,10 @@ export class ComputerHostManager {
 					// Never delay interruption behind capture teardown: a new press
 					// could own the same dedicated session by the time that resolves.
 					if (shouldInterruptBackend && sessionId && relay) {
-						if (activeWorkerId) this.stopActiveWorker(relay, activeWorkerId);
+						if (activeWorkerId) {
+							this.sessionStream.clearStopOnlyWorker();
+							this.stopActiveWorker(relay, activeWorkerId);
+						}
 						await this.stopBoundSession(relay, sessionId).catch(() => {});
 					}
 					await this.ackDirectEvent(ackId, true, null, null);
@@ -7498,6 +7511,26 @@ export class ComputerHostManager {
 				return;
 			}
 			case "voice_utterance": {
+				// Cold local Stage A never sent a voice_toggle. Record its existing
+				// native generation before binding, without opening a mic or slot.
+				// A routed press can only get an owner via its acknowledged claim.
+				const capture = event.voice_capture;
+				if (capture && this.pendingVoiceClaim) {
+					void this.ackDirectEvent(ackId, false, null, null);
+					return;
+				}
+				if (capture && !this.voiceOwner) {
+					if (
+						capture.request_id != null ||
+						capture.standalone != null ||
+						typeof capture.generation !== "string" ||
+						!LOCAL_VOICE_GENERATION_RE.test(capture.generation)
+					) {
+						void this.ackDirectEvent(ackId, false, null, null);
+						return;
+					}
+					this.reserveVoice(bindingId, capture);
+				}
 				this.turnDispatcher.dispatchVoiceUtterance(
 					bindingId,
 					requestId,
@@ -7531,6 +7564,7 @@ export class ComputerHostManager {
 		req: ComputerVoiceUtteranceRequest,
 		signal?: AbortSignal,
 		pinnedRelay?: BackendRelay,
+		owner?: VoiceOwner,
 	): Promise<ComputerVoiceUtteranceResponse> {
 		const trimmed = String(req.text ?? "").trim();
 		const audioB64 = String(req.audioBase64 ?? "").trim();
@@ -7633,13 +7667,22 @@ export class ComputerHostManager {
 				body.detail !== null &&
 				body.detail.code === "voice_not_enabled"
 			) {
-				const slotEpoch = await this.ensureVoiceSlotEnabled(
+				const retry = this.ensureVoiceSlotEnabled(
 					{ url: relay.url, token: relay.token },
 					req.sessionId,
 					null,
-					signal,
+					owner && signal
+						? AbortSignal.any([signal, owner.controller.signal])
+						: (owner?.controller.signal ?? signal),
+					owner,
 				);
-				if (slotEpoch !== null && !signal?.aborted) {
+				if (owner) owner.slotRetry = retry;
+				const slotEpoch = await retry;
+				if (
+					slotEpoch !== null &&
+					!signal?.aborted &&
+					!owner?.controller.signal.aborted
+				) {
 					res = await postUtterance();
 					body = (await res.json().catch(() => ({}))) as typeof body;
 				}

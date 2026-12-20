@@ -603,7 +603,7 @@ export class ComputerSessionStreamManager {
 	private warmSentForLeaseKey: string | null = null;
 
 	private streaming = false;
-	private activeWorker: string | null = null;
+	private activeWorker: { id: string; stopOnly: boolean } | null = null;
 	// Speech onset can precede WS admission even on an idle lease. Never
 	// share this candidate with the current POST's unobserved response.
 	private bargeInBuffer: EarlyTurnBuffer | null = null;
@@ -628,7 +628,16 @@ export class ComputerSessionStreamManager {
 	}
 
 	get activeWorkerId(): string | null {
-		return this.activeWorker;
+		return this.activeWorker?.stopOnly ? null : this.workerIdForStop;
+	}
+
+	get workerIdForStop(): string | null {
+		return this.activeWorker?.id ?? null;
+	}
+
+	/** A later submission must never inherit the previous answer's Stop target. */
+	clearStopOnlyWorker(): void {
+		if (this.activeWorker?.stopOnly) this.activeWorker = null;
 	}
 
 	get isConnected(): boolean {
@@ -1707,7 +1716,17 @@ export class ComputerSessionStreamManager {
 					evType === "error"
 				) {
 					this.streaming = false;
-					this.activeWorker = null;
+					// An answer can finish before its computer worker. End steering
+					// immediately, but keep Stop scoped to that worker until its own
+					// terminal event, lease loss, or a subsequent submission.
+					if (
+						this.activeWorker &&
+						(evType === "turn_end" || evType === "agent_end")
+					) {
+						this.activeWorker.stopOnly = true;
+					} else {
+						this.activeWorker = null;
+					}
 					if (turn) {
 						const direct =
 							typeof payload.response === "string"
@@ -1776,7 +1795,7 @@ export class ComputerSessionStreamManager {
 		) {
 			const wid = extractWorkerIdFromRecord(source);
 			if (wid) {
-				this.activeWorker = wid;
+				this.activeWorker = { id: wid, stopOnly: false };
 			}
 			return;
 		}
@@ -1789,7 +1808,7 @@ export class ComputerSessionStreamManager {
 			evType === "worker_stopped"
 		) {
 			const wid = extractWorkerIdFromRecord(source);
-			if (!wid || wid === this.activeWorker) {
+			if (!wid || wid === this.activeWorker?.id) {
 				this.activeWorker = null;
 			}
 			return;
@@ -1818,7 +1837,7 @@ export class ComputerSessionStreamManager {
 					const val = container.active_worker_id;
 					this.activeWorker =
 						typeof val === "string" && val.trim().length > 0
-							? val.trim()
+							? { id: val.trim(), stopOnly: false }
 							: null;
 					break;
 				}

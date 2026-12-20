@@ -75,6 +75,8 @@ public final class VoiceCaptureManager: @unchecked Sendable {
 
     var listeningRequested: Bool { coordinator.listeningRequested }
 
+    func isCurrentCapture(_ capture: VoiceCaptureID?) -> Bool { coordinator.isCurrentCapture(capture) }
+
     func isCurrentInputFailure(_ generation: UInt64) -> Bool {
         coordinator.isCurrentInputFailure(generation)
     }

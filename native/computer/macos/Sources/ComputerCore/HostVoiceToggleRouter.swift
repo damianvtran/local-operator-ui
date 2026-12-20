@@ -78,14 +78,14 @@ public final class HostVoiceToggleRouter: @unchecked Sendable {
 
     /// A local press needs a teardown identity too, but never a claim or a main-initiated
     /// start. Leave legacy hosts (no routing declaration) on their unscoped protocol.
-    public func startLocal(bindingId: String, _ enable: () throws -> Void) rethrows {
+    public func startLocal(bindingId: String, _ enable: (VoiceCaptureID?) throws -> Void) rethrows {
         try lock.withLock {
             // Darwin libuv hrtime and MONOTONIC_RAW both use mach_continuous_time. A host
             // command issued before this press must not adopt it via a delayed snapshot.
             let generation = String(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW))
             let id = hostRouted == nil ? nil : VoiceCaptureID(bindingId: bindingId, requestId: nil, generation: generation)
             do {
-                try enable()
+                try enable(id)
                 active = id
             } catch {
                 ended = id
@@ -115,12 +115,22 @@ public final class HostVoiceToggleRouter: @unchecked Sendable {
         lock.withLock { pending?.id == capture }
     }
 
-    /// A lost long-poll must not leave the mic permanently starting. A claimed request
-    /// belongs to main until it enables, rejects or the user withdraws it.
+    /// Only a lost long-poll expires here. A successful claim keeps the same
+    /// private prefix through host setup, up to the startup FIFO's budget.
     public func expireUnclaimed(_ id: VoiceCaptureID, nowMs: Double = HostVoiceToggleRouter.monotonicNowMs()) -> Bool {
         lock.withLock {
             guard let current = pending, current.id == id, !current.claimed,
                   nowMs - current.createdAtMs >= Self.claimTimeoutMs else { return false }
+            pending = nil
+            return true
+        }
+    }
+
+    /// Revoke only the unadopted claim. A late deadline or failed start must not
+    /// retire an adopted engine, a replacement press, or a different binding.
+    public func retirePendingClaim(_ id: VoiceCaptureID) -> Bool {
+        lock.withLock {
+            guard pending?.id == id, pending?.claimed == true else { return false }
             pending = nil
             return true
         }

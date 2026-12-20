@@ -2872,8 +2872,8 @@ struct ComputerCoreTests {
         coordinator.disable()
     }
 
-    @Test("Dismissal fences pending, admitted, steering and speaking requests before a new summon",
-          arguments: ["pending", "working", "steering", "speaking", "passive"])
+    @Test("Dismissal fences active turns and workers surviving a final answer before a new summon",
+          arguments: ["pending", "working", "steering", "speaking", "passive", "answered", "answered-compact", "answered-shortcut"])
     @MainActor
     func waveBOffscreenDismissal(phase: String) async throws {
         // Exercise the real controller callbacks and direct-event queue without calling
@@ -2895,17 +2895,23 @@ struct ComputerCoreTests {
             _ = try await app.handleHUDDisplay(context: context, params: HUDDisplayParams(bindingId: binding,
                 messageId: "synthetic", requestId: request, text: "synthetic response", speaking: true))
         }
+        let settled = phase.hasPrefix("answered")
+        if settled {
+            _ = try await app.handleHUDDisplay(context: context, params: HUDDisplayParams(bindingId: binding,
+                messageId: "synthetic", requestId: request, text: "synthetic final answer"))
+        }
         switch phase {
         case "passive":
             _ = try await app.handleHUDHide(context: context, params: HUDHideParams(bindingId: binding))
         case "working": pill.onEscape?()
-        case "speaking": pill.onDismissFromCompact?()
+        case "speaking", "answered-compact": pill.onDismissFromCompact?()
+        case "answered-shortcut": app.toggleOrSummonPillFromHotkey { _, _ in Issue.record("Should dismiss"); return false }
         default: pill.onEscape?()
         }
         let polled = try await app.handleDirectEvents(context: context, params: DirectEventsParams())
         let cancels = polled.events.filter { $0.kind == .directCancel }
         #expect(cancels.count == 1)
-        #expect(cancels.first?.bindingId == binding && cancels.first?.requestId == request)
+        #expect(cancels.first?.bindingId == binding && cancels.first?.requestId == (settled ? nil : request))
         #expect(cancels.first?.reason == (phase == "passive" ? "hud_hidden" : "stop_button"))
         #expect(!pill.isVisible)
         let next = app.prepareDirectSummon()
@@ -3099,7 +3105,7 @@ struct ComputerCoreTests {
         #expect(router.localCapture == nil)
         #expect(router.abandonPending(flush: true) == a)
         #expect(router.beginEnable(bindingId: "b") == .local)
-        router.startLocal(bindingId: "b") {}
+        router.startLocal(bindingId: "b") { _ in }
         let b = try #require(router.localCapture)
         let snapshot = DirectEventsResult(events: [], latestSeq: 1, localVoiceCapture: b)
         let wire = try JSONEncoder().encode(snapshot)
@@ -3112,7 +3118,7 @@ struct ComputerCoreTests {
         #expect(router.finish(bindingId: "b", capture: b) {})
         #expect(router.localCapture == b)
         #expect(router.beginEnable(bindingId: "b") == .local)
-        router.startLocal(bindingId: "b") {}
+        router.startLocal(bindingId: "b") { _ in }
         let c = try #require(router.localCapture)
         #expect(c != b)
         #expect(!router.permitsHide(b, bindingId: "b"))
@@ -3145,7 +3151,7 @@ struct ComputerCoreTests {
         let bargeIns = LockedArrayBox<Int>()
         coordinator.setCallbacks(
             onSpeechStateChanged: { states.append($0) },
-            onSpeechOnset: { bindingId, _ in onsets.append(bindingId) },
+            onSpeechOnset: { bindingId, _, _ in onsets.append(bindingId) },
             onBargeIn: { bargeIns.append(1) },
             onUtterance: { _ in }
         )

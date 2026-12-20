@@ -209,6 +209,7 @@ export interface TurnDispatcherDeps {
 		req: ComputerVoiceUtteranceRequest,
 		signal?: AbortSignal,
 		pinnedRelay?: BackendRelay,
+		owner?: TurnVoiceOwner,
 	) => Promise<ComputerVoiceUtteranceResponse>;
 	handleVoiceLockRefusal: (
 		bindingId: string,
@@ -277,6 +278,7 @@ export class ComputerTurnDispatcher {
 	}
 
 	private markSubmitted(task: ActiveDirectTask, sessionId: string): void {
+		this.deps.streamManager.clearStopOnlyWorker();
 		task.submitted = true;
 		this.lastSubmission = { bindingId: task.bindingId, sessionId };
 	}
@@ -1110,6 +1112,12 @@ export class ComputerTurnDispatcher {
 			return;
 		}
 
+		// Pin the capture before either bind awaits. Its 409 retry must not
+		// acquire the slot on behalf of a re-press or a retired microphone.
+		const owner = event.voice_capture
+			? (this.deps.getVoiceOwner() ?? undefined)
+			: undefined;
+
 		// D7: If a Stage A voice utterance arrives while an active turn is paused under
 		// a temporary barge-in hold, evaluate admission BEFORE superseding the existing
 		// task so bystander / insufficient-audio clips restore the original turn cleanly!
@@ -1177,6 +1185,7 @@ export class ComputerTurnDispatcher {
 						},
 						probeController.signal,
 						relay,
+						owner,
 					);
 					if (probeController.signal.aborted) return;
 					if (relayRes.status === 404 || relayRes.status === 410) {
@@ -1346,6 +1355,7 @@ export class ComputerTurnDispatcher {
 				},
 				task.controller.signal,
 				relay,
+				owner,
 			);
 			if (!this.isDirectTaskActive(bindingId, task)) return;
 
