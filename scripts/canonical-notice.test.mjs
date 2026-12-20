@@ -1680,3 +1680,82 @@ test("writable pane NEVER renders Switch model on excluded failure classes, non-
 		);
 	}
 });
+
+/*
+ * THE CREDENTIAL TRANSFER NOTICE (`team_bridge_transfer_notice`).
+ *
+ * The harness writes it to the RECEIVING agent's session when another agent's
+ * Team Bridge credential transfer was saved as a local secret. Before its arm
+ * the generic custom path painted the model-facing `details.text` (an
+ * instruction to the agent) or, with no text, dropped the row. It must be one
+ * localized line built from the structured facts, and never an unrendered row.
+ */
+test("a credential transfer notice is one localized line from its structured facts", () => {
+	const MODEL_FACING =
+		"[transfer notice] MODEL-FACING-SENTINEL: a credential was saved as $SYNTHETIC_SECRET; use it from bash, never print it.";
+	const entry = (id, details) => ({
+		id,
+		ts: 1_760_000_000,
+		type: "message",
+		payload: {
+			kind: "custom",
+			custom_type: "team_bridge_transfer_notice",
+			details,
+		},
+	});
+	const page = applyHistoryPage(EMPTY_TRANSCRIPT, {
+		entries: [
+			entry("transfer-saved", {
+				text: MODEL_FACING,
+				sender_label: "Aida (Ola\u001b[31m Fagbemi)",
+				status: "saved",
+			}),
+			// No text at all: the generic arm used to drop this row entirely.
+			entry("transfer-neutral", { sender: { name: "Santa Claus" } }),
+			entry("transfer-unnamed", { status: "failed" }),
+		],
+		has_more: false,
+		cursor_missing: false,
+	});
+	const [saved, neutral, unnamed] = page.records;
+	assert.equal(page.records.length, 3, "no transfer notice is dropped");
+	assert.deepEqual(saved.transferNotice, {
+		sender: "Aida (Ola Fagbemi)",
+		saved: true,
+	});
+	assert.deepEqual(neutral.transferNotice, {
+		sender: "Santa Claus",
+		saved: false,
+	});
+	assert.deepEqual(unnamed.transferNotice, { sender: null, saved: false });
+
+	const savedMarkup = renderRecord(saved);
+	assert.ok(
+		savedMarkup.includes(
+			"Credential received from Aida (Ola Fagbemi) · saved securely",
+		),
+		savedMarkup,
+	);
+	assert.ok(savedMarkup.includes('data-transfer-notice="saved"'));
+	// The model-facing sentence is the row's source only, never its words.
+	assert.ok(!savedMarkup.includes("MODEL-FACING-SENTINEL"));
+	assert.ok(!savedMarkup.includes("SYNTHETIC_SECRET"));
+	// An informational notice is never dressed as a provider failure.
+	assert.ok(!savedMarkup.includes("Switch model"));
+
+	const neutralMarkup = renderRecord(neutral);
+	assert.ok(neutralMarkup.includes("Credential received from Santa Claus"));
+	assert.ok(!neutralMarkup.includes("saved securely"));
+	assert.ok(neutralMarkup.includes('data-transfer-notice="received"'));
+	// Only `status: "saved"` earns the claim; an unnamed sender gets the
+	// Bridge receipt's own fallback name.
+	const unnamedMarkup = renderRecord(unnamed);
+	assert.ok(unnamedMarkup.includes("Credential received from Team Bridge"));
+	assert.ok(!unnamedMarkup.includes("saved securely"));
+
+	// Copy resolves the same words the row shows.
+	assert.equal(
+		copyTextForRecord(saved),
+		"Credential received from Aida (Ola Fagbemi) · saved securely",
+	);
+});

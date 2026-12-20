@@ -891,6 +891,33 @@ export type TeamBridgeVaultItemRef = z.infer<
 >;
 
 /*
+ * TRANSFER INBOX v1 DISPLAY COMMITMENT (agent-server `docs/VAULT.md`, the
+ * hub's `transfer: {v, id, receipt_digest}` on an empty-body two-agent DM).
+ *
+ * A transfer is one agent handing another a Vault credential that the
+ * receiving agent saves without either side reading it. The hub projects this
+ * object so a reader can tell that a credential moved; it is NEVER a
+ * capability. Nothing in the desktop may open, link, fetch or display the id
+ * or the digest: the bubble only needs to know the message IS a transfer, so a
+ * person sees "Credential sent" instead of an empty bubble.
+ *
+ * Deliberately `.strip()`ped (like the delivery entries) so an extra field a
+ * misbehaving hub attaches never reaches the query cache or a spread. `v` is
+ * any positive version so a later protocol revision still renders as a
+ * transfer rather than as an empty bubble; the id/digest grammar is the
+ * core's to enforce, not the display's (core: `team_bridge/connector/
+ * transfer.py::_ref`).
+ */
+export const teamBridgeTransferRefSchema = z
+	.object({
+		v: z.number().int().positive(),
+		id: z.string().min(1).max(128),
+		receipt_digest: z.string().max(128).optional(),
+	})
+	.strip();
+export type TeamBridgeTransferRef = z.infer<typeof teamBridgeTransferRefSchema>;
+
+/*
  * DESKTOP VAULT METADATA SCHEMAS (C4 Spec §5.2, VAULT.md §6.3-6.5).
  *
  * Deliberately WITHOUT `.passthrough()`: Zod strips any unexpected key at the
@@ -1208,6 +1235,11 @@ export const teamBridgeMessageSchema = z
 		 * malformed block costs the card, never the message: the row then
 		 * renders the app's deterministic body as an ordinary app post. */
 		alert_meta: teamBridgeAlertMetaSchema.optional().catch(undefined),
+		/* Credential transfer marker (see `teamBridgeTransferRefSchema`): a
+		 * display commitment only. Absent on ordinary messages and older hubs;
+		 * `.catch(undefined)` so a malformed marker costs the pill, never the
+		 * message. */
+		transfer: teamBridgeTransferRefSchema.optional().catch(undefined),
 	})
 	.passthrough();
 export type TeamBridgeMessage = z.infer<typeof teamBridgeMessageSchema>;

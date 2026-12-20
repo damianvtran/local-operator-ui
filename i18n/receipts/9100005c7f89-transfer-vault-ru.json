@@ -1,0 +1,47 @@
+{
+	"schema": 1,
+	"audit_kind": "independent-translation-audit",
+	"auditor": "i18n-auditor",
+	"agent": "i18n-auditor",
+	"model": "anthropic/claude-opus-5-5",
+	"session": "9100005c7f89",
+	"instance": "9100005c7f89-transfer-vault-ru",
+	"locale": "ru",
+	"namespace": "ui.teamBridge.vault",
+	"status": "passed",
+	"result": "clean-with-findings",
+	"date": "2026-12-19",
+	"pr": "damianvtran/local-operator-ui#2606",
+	"head": "34a0c278e496e320ace24e363bb4eead4b9311e4",
+	"translator": {
+		"agent": "i18n-translator (lopdev), session 544b5ab56a9f",
+		"model": "anthropic/claude-opus-5-5",
+		"commit": "34a0c278e4"
+	},
+	"sha256": {
+		"en": "019246dfd36a3a37a85b327f46cce89cd59975b0723fbb4aabbdb9a2bf1687de",
+		"ru": "e7a1db03e24dacbec2d2f5da710bab5bb47b824989ea77c9319de7c146faa4f4",
+		"en_context": "d3f48d589ae49ca33029870efc8bf0e5b2f956eadcb9ad1b5c063c34b555e1e2"
+	},
+	"scope": "6 keys added by PR #2606 (credential transfer pill / notice) in ui.teamBridge.vault",
+	"audited_keys": [
+		"ui.teamBridge.vault.transfer.sent",
+		"ui.teamBridge.vault.transfer.received",
+		"ui.teamBridge.vault.transfer.shared",
+		"ui.teamBridge.vault.transfer.from",
+		"ui.teamBridge.vault.transfer.to",
+		"ui.teamBridge.vault.transfer.delivered"
+	],
+	"method": "Read the en values and context sidecars, glossary.md and the locale style guide (core repo), and the shipped Vault pill and Team Bridge delivered/received precedents. Checked placeholders byte-for-byte, NFC, no bidi controls, and separators (U+2014, U+00B7). Ran generate --check, check-duplicates, check-strings, context-parity, check-coverage and 13 i18n node test files (134/134 pass). Measured pill widths in the app font in the 300px column, and ur direction in the real story.",
+	"findings": [
+		{
+			"id": "RU-1",
+			"severity": "MINOR",
+			"key": "ui.teamBridge.vault.transfer.sent",
+			"current": "Учётные данные отправлены",
+			"problem": "Measured in the app font (system-ui 13px/500): 187.9px against a 176px label budget in the 300px thread column (row 212px measured in the ReceivedNarrow story, ru; pill chrome 36px). It truncates by about two glyphs there. The tooltip header and the sr-only text carry the full label. received is 173.7px and shared 174.7px, so both fit.",
+			"suggestion": "No glossary-compliant shorter wording (credentials → учётные данные is locked). Accept the designed truncation.",
+			"disposition": "accepted — graceful truncation at the narrowest column only"
+		}
+	]
+}

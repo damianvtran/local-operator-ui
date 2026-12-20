@@ -1,0 +1,47 @@
+{
+	"schema": 1,
+	"audit_kind": "independent-translation-audit",
+	"auditor": "i18n-auditor",
+	"agent": "i18n-auditor",
+	"model": "anthropic/claude-opus-5-5",
+	"session": "9100005c7f89",
+	"instance": "9100005c7f89-transfer-vault-ur",
+	"locale": "ur",
+	"namespace": "ui.teamBridge.vault",
+	"status": "passed",
+	"result": "clean",
+	"date": "2026-12-19",
+	"pr": "damianvtran/local-operator-ui#2606",
+	"head": "34a0c278e496e320ace24e363bb4eead4b9311e4",
+	"translator": {
+		"agent": "i18n-translator (lopdev), session 544b5ab56a9f",
+		"model": "anthropic/claude-opus-5-5",
+		"commit": "34a0c278e4"
+	},
+	"sha256": {
+		"en": "019246dfd36a3a37a85b327f46cce89cd59975b0723fbb4aabbdb9a2bf1687de",
+		"ur": "70e59ff8371846c8ae7b2d828a41d6445338a4ce8993a0d3fec71ec8cca1e128",
+		"en_context": "d3f48d589ae49ca33029870efc8bf0e5b2f956eadcb9ad1b5c063c34b555e1e2"
+	},
+	"scope": "6 keys added by PR #2606 (credential transfer pill / notice) in ui.teamBridge.vault",
+	"audited_keys": [
+		"ui.teamBridge.vault.transfer.sent",
+		"ui.teamBridge.vault.transfer.received",
+		"ui.teamBridge.vault.transfer.shared",
+		"ui.teamBridge.vault.transfer.from",
+		"ui.teamBridge.vault.transfer.to",
+		"ui.teamBridge.vault.transfer.delivered"
+	],
+	"method": "Read the en values and context sidecars, glossary.md and the locale style guide (core repo), and the shipped Vault pill and Team Bridge delivered/received precedents. Checked placeholders byte-for-byte, NFC, no bidi controls, and separators (U+2014, U+00B7). Ran generate --check, check-duplicates, check-strings, context-parity, check-coverage and 13 i18n node test files (134/134 pass). Measured pill widths in the app font in the 300px column, and ur direction in the real story.",
+	"findings": [
+		{
+			"id": "UR-CODE-1",
+			"severity": "INFO",
+			"key": "ui.teamBridge.vault.transfer.from",
+			"also_key": "ui.teamBridge.vault.transfer.to",
+			"problem": "Not a catalogue defect. src/renderer/src/features/team-bridge/vault/transfer-credential-pill.tsx:76 sets dir=\"auto\" on each localized tooltip line. For '{sender} کی طرف سے' and '{recipient} کے لیے' with a Latin-led display name, Chromium resolves the line as LTR even though t() FSI-isolates the name. Measured in the ReceivedTooltipOpen story with ?args=locale:ur: lines 1-2 have computed direction ltr and lines 3-4 rtl. The name paints on the left and the postposition on the right, so an RTL reader reads 'کی طرف سے … Aida'. Probe page: dir=auto puts the name at x=1082 (left); inherited rtl puts it at x=1180 (right).",
+			"fix": "Drop dir=\"auto\" from the tooltip line spans so they inherit the locale direction (t() already isolates Latin arguments in RTL). The same change also fixes hi '{sender} की ओर से' with an Arabic-script name. The catalogue is unchanged.",
+			"reported_to": "manager (code lane)"
+		}
+	]
+}

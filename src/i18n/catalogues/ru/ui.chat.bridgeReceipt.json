@@ -17,5 +17,7 @@
 	"ui.chat.bridgeReceipt.show_more": "Показать больше",
 	"ui.chat.bridgeReceipt.show_less": "Свернуть",
 	"ui.chat.bridgeReceipt.more": "{count, plural, one {И ещё {count, number} сообщение} few {И ещё {count, number} сообщения} many {И ещё {count, number} сообщений} other {И ещё {count, number} сообщения}}",
-	"ui.chat.bridgeReceipt.thread_reply": "Ответ в ветке"
+	"ui.chat.bridgeReceipt.thread_reply": "Ответ в ветке",
+	"ui.chat.bridgeReceipt.transfer_saved": "Получены учётные данные от {sender} · надёжно сохранены",
+	"ui.chat.bridgeReceipt.transfer_received": "Получены учётные данные от {sender}"
 }

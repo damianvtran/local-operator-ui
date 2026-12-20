@@ -74,5 +74,11 @@
 	"ui.teamBridge.vault.picker.open_console": "Ouvrir Vault dans la console",
 	"ui.teamBridge.vault.staged.list_label": "Éléments Vault ajoutés",
 	"ui.teamBridge.vault.staged.remove": "Retirer l’élément Vault",
-	"ui.teamBridge.vault.staged.no_schedule": "Les messages contenant des éléments Vault ne peuvent pas encore être programmés."
+	"ui.teamBridge.vault.staged.no_schedule": "Les messages contenant des éléments Vault ne peuvent pas encore être programmés.",
+	"ui.teamBridge.vault.transfer.sent": "Identifiant envoyé",
+	"ui.teamBridge.vault.transfer.received": "Identifiant reçu",
+	"ui.teamBridge.vault.transfer.shared": "Identifiant partagé",
+	"ui.teamBridge.vault.transfer.from": "De {sender}",
+	"ui.teamBridge.vault.transfer.to": "À {recipient}",
+	"ui.teamBridge.vault.transfer.delivered": "Transmis en toute sécurité — contenu jamais affiché"
 }

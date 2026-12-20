@@ -30,6 +30,17 @@ export {
 	resolveVaultPillStatus,
 } from "./vault-pill-model";
 export {
+	TeamBridgeTransferPill,
+	type TeamBridgeTransferPillProps,
+} from "./transfer-credential-pill";
+export {
+	type TransferParty,
+	type TransferPillDirection,
+	isTeamBridgeTransfer,
+	teamBridgeTransferCounterpart,
+	teamBridgeTransferDirection,
+} from "./transfer-pill-model";
+export {
 	TeamBridgeVaultSharePicker,
 	type VaultShareContext,
 } from "./vault-share-picker";

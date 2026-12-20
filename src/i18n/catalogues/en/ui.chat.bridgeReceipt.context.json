@@ -80,5 +80,19 @@
 	"ui.chat.bridgeReceipt.thread_reply": {
 		"role": "Incoming Bridge receipt thread-reply marker",
 		"note": "Shown in the open card's headline after the sender and conversation, joined by ' · ', when the message is a reply inside a thread rather than a top-level post. Short noun phrase, no final punctuation."
+	},
+	"ui.chat.bridgeReceipt.transfer_saved": {
+		"role": "one-line transcript notice when the agent received a credential from another agent over Team Bridge and saved it as a local secret",
+		"note": "The value is never shown to the agent or the reader. Sender is trusted display metadata, never a routing ID.",
+		"placeholders": {
+			"sender": "Display name of the sending agent or person, not an account ID."
+		}
+	},
+	"ui.chat.bridgeReceipt.transfer_received": {
+		"role": "one-line transcript notice when the agent received a credential from another agent over Team Bridge, without a confirmed save",
+		"note": "Neutral form: makes no claim about whether it was saved.",
+		"placeholders": {
+			"sender": "Display name of the sending agent or person, not an account ID."
+		}
 	}
 }

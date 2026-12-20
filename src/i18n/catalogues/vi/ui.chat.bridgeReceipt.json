@@ -17,5 +17,7 @@
 	"ui.chat.bridgeReceipt.show_more": "Hiện thêm",
 	"ui.chat.bridgeReceipt.show_less": "Thu gọn",
 	"ui.chat.bridgeReceipt.more": "{count, plural, other {Và {count, number} tin nhắn khác}}",
-	"ui.chat.bridgeReceipt.thread_reply": "Trả lời trong luồng"
+	"ui.chat.bridgeReceipt.thread_reply": "Trả lời trong luồng",
+	"ui.chat.bridgeReceipt.transfer_saved": "Đã nhận thông tin xác thực từ {sender} · đã lưu an toàn",
+	"ui.chat.bridgeReceipt.transfer_received": "Đã nhận thông tin xác thực từ {sender}"
 }

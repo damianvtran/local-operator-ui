@@ -4733,29 +4733,31 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.bridgeReceipt",
-			"source_sha256": "ea1c08c4b5482f77e0a8b85fe09c8599294c730d9ce8a55e99b1939abb3a9ec8",
-			"target_sha256": "6e75e0a7a2f3924fb5e0dd1d9593b23de6ac7a7674af4d85181d832a34915d0b",
+			"source_sha256": "931cce47321b13d56926a372d164d9a8f0b3366d7cabbceb06326ab0dd0e1c48",
+			"target_sha256": "32bbba7c09194a029ff09b2d5641d5665049d1634c92b38045599e6c1eab8e93",
 			"translator": {
-				"agent": "i18n-translator (lopdev translation pass), session e896d2db9139",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-11-21"
+				"agent": "i18n-translator (lopdev), session 544b5ab56a9f",
+				"model": "anthropic/claude-opus-5-5",
+				"date": "2026-12-19",
+				"note": "PR #2606: 2 transfer keys audited clean (es)."
 			},
 			"auditors": [
 				{
-					"agent": "independent-translation-auditor",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-11-21",
+					"agent": "i18n-auditor",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-12-19",
 					"result": "clean",
-					"instance": "9af46213ad99",
+					"instance": "9100005c7f89-transfer-receipt-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/9af46213ad99.json",
-					"receipt_sha256": "4485a1a13baaca3c1655a0307de002a31557ba2aebeecdb24c820f2581ba8898",
-					"scope": "Bridge-card changed keys: pending, held, offline, thread_reply; untouched values retain historical audits"
+					"receipt": "i18n/receipts/9100005c7f89-transfer-receipt-es.json",
+					"receipt_sha256": "07165e2bb235fb985596d89f0c1ddb2653c75a0175d473ea137f7e71903deede",
+					"scope": "PR #2606 transfer pill/notice: 2 keys in ui.chat.bridgeReceipt",
+					"note": "PR #2606: 2 transfer keys audited clean (es)."
 				}
 			],
 			"status": "audited",
@@ -4779,6 +4781,29 @@
 							"receipt": "i18n/receipts/7a964b27683c.json",
 							"receipt_sha256": "9cc8d468d5e3f308fb055183925030ec90461114b3354d387d49c6bfdf34dc11",
 							"scope": "18 bridge-receipt keys incl. card-body states; R18-R24 deferred in PR #1977 (core+UI screening term follow-up)"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "ea1c08c4b5482f77e0a8b85fe09c8599294c730d9ce8a55e99b1939abb3a9ec8",
+					"target_sha256": "6e75e0a7a2f3924fb5e0dd1d9593b23de6ac7a7674af4d85181d832a34915d0b",
+					"auditors": [
+						{
+							"agent": "independent-translation-auditor",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-11-21",
+							"result": "clean",
+							"instance": "9af46213ad99",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9af46213ad99.json",
+							"receipt_sha256": "4485a1a13baaca3c1655a0307de002a31557ba2aebeecdb24c820f2581ba8898",
+							"scope": "Bridge-card changed keys: pending, held, offline, thread_reply; untouched values retain historical audits"
 						}
 					],
 					"status": "audited"
@@ -22318,28 +22343,31 @@
 		{
 			"locale": "es",
 			"namespace": "ui.teamBridge.vault",
-			"source_sha256": "8d171f3cf44c5a39b2647fd52a08359c2786ef3433d5796c3ba182243829be32",
-			"target_sha256": "b6f28b0a211071ec5c728ad3631b62ca6f15aae2ef1d2dfc11068008b2d7eec5",
+			"source_sha256": "019246dfd36a3a37a85b327f46cce89cd59975b0723fbb4aabbdb9a2bf1687de",
+			"target_sha256": "f0478babb9d917d7289e604f0eb14e55ed39c6b647a7285eb049f3862fcbdf81",
 			"translator": {
-				"agent": "i18n-translator",
-				"model": "google/gemini-4-neon-xhigh",
-				"date": "2026-12-01"
+				"agent": "i18n-translator (lopdev), session 544b5ab56a9f",
+				"model": "anthropic/claude-opus-5-5",
+				"date": "2026-12-19",
+				"note": "PR #2606: 6 transfer keys audited clean (es)."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-09",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-12-19",
 					"result": "clean",
-					"instance": "09234d3551da-vault-p1-es",
+					"instance": "9100005c7f89-transfer-vault-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/09234d3551da-vault-p1-es.json",
-					"receipt_sha256": "aaa50c5a86ef38ca31389c7a578e19ea79350acc6644b464af472db3c70b588d"
+					"receipt": "i18n/receipts/9100005c7f89-transfer-vault-es.json",
+					"receipt_sha256": "fb2ccb01de5ebe416544a4858f1236c177b89ba1c46a4151819ec82acb3269a4",
+					"scope": "PR #2606 transfer pill/notice: 6 keys in ui.teamBridge.vault",
+					"note": "PR #2606: 6 transfer keys audited clean (es)."
 				}
 			],
 			"status": "audited",
@@ -22410,6 +22438,28 @@
 							"receipt_sha256": "da74b1399888cea356fb70429161715dbcc1371a23b33a2d9cc0326b2e0a9a68",
 							"scope": "4 updated/added keys in ui.teamBridge.vault (PR #2279 Wave 1 delta)",
 							"note": "4 changed keys verified clean: neutral es, tú/infinitive, matches bóvedas compartidas, plan Team, la consola, secret."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8d171f3cf44c5a39b2647fd52a08359c2786ef3433d5796c3ba182243829be32",
+					"target_sha256": "b6f28b0a211071ec5c728ad3631b62ca6f15aae2ef1d2dfc11068008b2d7eec5",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-09",
+							"result": "clean",
+							"instance": "09234d3551da-vault-p1-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/09234d3551da-vault-p1-es.json",
+							"receipt_sha256": "aaa50c5a86ef38ca31389c7a578e19ea79350acc6644b464af472db3c70b588d"
 						}
 					],
 					"status": "audited"
@@ -27544,29 +27594,31 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.bridgeReceipt",
-			"source_sha256": "ea1c08c4b5482f77e0a8b85fe09c8599294c730d9ce8a55e99b1939abb3a9ec8",
-			"target_sha256": "3d0bbbc9c4be12a740cfe52ccbc29b00779db51451c680ceba0b175b2cf53224",
+			"source_sha256": "931cce47321b13d56926a372d164d9a8f0b3366d7cabbceb06326ab0dd0e1c48",
+			"target_sha256": "33faee978acf46fa42779a7e4de18828ef68138c994c34e4baca8e2092ab1405",
 			"translator": {
-				"agent": "i18n-translator (lopdev translation pass), session e896d2db9139",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-11-21"
+				"agent": "i18n-translator (lopdev), session 544b5ab56a9f",
+				"model": "anthropic/claude-opus-5-5",
+				"date": "2026-12-19",
+				"note": "PR #2606: 2 transfer notice keys pass. NIT FR-2: 'reçu de {sender}' elision, kept to match the shipped 'Reçu de {sender}'."
 			},
 			"auditors": [
 				{
-					"agent": "independent-translation-auditor",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-11-21",
-					"result": "clean",
-					"instance": "9af46213ad99",
+					"agent": "i18n-auditor",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-12-19",
+					"result": "clean-with-findings",
+					"instance": "9100005c7f89-transfer-receipt-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 0
+						"nit": 1
 					},
-					"receipt": "i18n/receipts/9af46213ad99.json",
-					"receipt_sha256": "4485a1a13baaca3c1655a0307de002a31557ba2aebeecdb24c820f2581ba8898",
-					"scope": "Bridge-card changed keys: pending, held, offline, thread_reply; untouched values retain historical audits"
+					"receipt": "i18n/receipts/9100005c7f89-transfer-receipt-fr.json",
+					"receipt_sha256": "1f685461ec5db653a5419fdc055e8b50e001a226ea8ca2b202011ef62650f310",
+					"scope": "PR #2606 transfer pill/notice: 2 keys in ui.chat.bridgeReceipt",
+					"note": "PR #2606: 2 transfer notice keys pass. NIT FR-2: 'reçu de {sender}' elision, kept to match the shipped 'Reçu de {sender}'."
 				}
 			],
 			"status": "audited",
@@ -27590,6 +27642,29 @@
 							"receipt": "i18n/receipts/7a964b27683c.json",
 							"receipt_sha256": "9cc8d468d5e3f308fb055183925030ec90461114b3354d387d49c6bfdf34dc11",
 							"scope": "18 bridge-receipt keys incl. card-body states; R18-R24 deferred in PR #1977 (core+UI screening term follow-up)"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "ea1c08c4b5482f77e0a8b85fe09c8599294c730d9ce8a55e99b1939abb3a9ec8",
+					"target_sha256": "3d0bbbc9c4be12a740cfe52ccbc29b00779db51451c680ceba0b175b2cf53224",
+					"auditors": [
+						{
+							"agent": "independent-translation-auditor",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-11-21",
+							"result": "clean",
+							"instance": "9af46213ad99",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9af46213ad99.json",
+							"receipt_sha256": "4485a1a13baaca3c1655a0307de002a31557ba2aebeecdb24c820f2581ba8898",
+							"scope": "Bridge-card changed keys: pending, held, offline, thread_reply; untouched values retain historical audits"
 						}
 					],
 					"status": "audited"
@@ -45701,28 +45776,31 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.teamBridge.vault",
-			"source_sha256": "8d171f3cf44c5a39b2647fd52a08359c2786ef3433d5796c3ba182243829be32",
-			"target_sha256": "1913122cc26086a19024966bce7bd83f7d80169422133520ef1c1652246017bb",
+			"source_sha256": "019246dfd36a3a37a85b327f46cce89cd59975b0723fbb4aabbdb9a2bf1687de",
+			"target_sha256": "4ae6acc178d514f9e10136d6e4cecb7fc089a04d56814e45ef2de94af4285528",
 			"translator": {
-				"agent": "i18n-translator",
-				"model": "google/gemini-4-neon-xhigh",
-				"date": "2026-12-01"
+				"agent": "i18n-translator (lopdev), session 544b5ab56a9f",
+				"model": "anthropic/claude-opus-5-5",
+				"date": "2026-12-19",
+				"note": "PR #2606: 6 transfer keys pass. MINOR FR-1: From/To could read 'De : {sender}' / 'À : {recipient}' (elision). Receipt lists the findings."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-09",
-					"result": "clean",
-					"instance": "09234d3551da-vault-p1-fr",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-12-19",
+					"result": "clean-with-findings",
+					"instance": "9100005c7f89-transfer-vault-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/09234d3551da-vault-p1-fr.json",
-					"receipt_sha256": "8c4e293b8db9007374b5d9df05e4e04e02ef374f4d91c0c8bff090bc55a86dde"
+					"receipt": "i18n/receipts/9100005c7f89-transfer-vault-fr.json",
+					"receipt_sha256": "b796c1a446fed74055b4e7d147c0a4437357042677521ab26dad1c8e8ef64554",
+					"scope": "PR #2606 transfer pill/notice: 6 keys in ui.teamBridge.vault",
+					"note": "PR #2606: 6 transfer keys pass. MINOR FR-1: From/To could read 'De : {sender}' / 'À : {recipient}' (elision). Receipt lists the findings."
 				}
 			],
 			"status": "audited",
@@ -45793,6 +45871,28 @@
 							"receipt_sha256": "cfe4019193ab122dbd0cb19cafae5e3be1e93aac420481c1fd9ac80b5cb730bc",
 							"scope": "4 updated/added keys in ui.teamBridge.vault (PR #2279 Wave 1 delta)",
 							"note": "4 changed keys verified clean: vous/infinitive, U+2019 apostrophes, matches coffres partagés, offre Team, la console, secret."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8d171f3cf44c5a39b2647fd52a08359c2786ef3433d5796c3ba182243829be32",
+					"target_sha256": "1913122cc26086a19024966bce7bd83f7d80169422133520ef1c1652246017bb",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-09",
+							"result": "clean",
+							"instance": "09234d3551da-vault-p1-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/09234d3551da-vault-p1-fr.json",
+							"receipt_sha256": "8c4e293b8db9007374b5d9df05e4e04e02ef374f4d91c0c8bff090bc55a86dde"
 						}
 					],
 					"status": "audited"
@@ -50883,29 +50983,31 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.bridgeReceipt",
-			"source_sha256": "ea1c08c4b5482f77e0a8b85fe09c8599294c730d9ce8a55e99b1939abb3a9ec8",
-			"target_sha256": "31b3fca0fa6b83f9a51a0dec8dc41c3aacc3336ba0feb2d2a61d1b0436e32d11",
+			"source_sha256": "931cce47321b13d56926a372d164d9a8f0b3366d7cabbceb06326ab0dd0e1c48",
+			"target_sha256": "4262646ca47a0ab7ea2fabe8746220f69ab2fe5fc0c69c834e044487190bf4ea",
 			"translator": {
-				"agent": "i18n-translator (lopdev translation pass), session e896d2db9139",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-11-21"
+				"agent": "i18n-translator (lopdev), session 544b5ab56a9f",
+				"model": "anthropic/claude-opus-5-5",
+				"date": "2026-12-19",
+				"note": "PR #2606: 2 transfer keys audited clean (hi)."
 			},
 			"auditors": [
 				{
-					"agent": "independent-translation-auditor",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-11-21",
+					"agent": "i18n-auditor",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-12-19",
 					"result": "clean",
-					"instance": "9af46213ad99",
+					"instance": "9100005c7f89-transfer-receipt-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/9af46213ad99.json",
-					"receipt_sha256": "4485a1a13baaca3c1655a0307de002a31557ba2aebeecdb24c820f2581ba8898",
-					"scope": "Bridge-card changed keys: pending, held, offline, thread_reply; untouched values retain historical audits"
+					"receipt": "i18n/receipts/9100005c7f89-transfer-receipt-hi.json",
+					"receipt_sha256": "9d201f273c99f214c1c2e7e1234db5d1b72e3e32b2181a08e02df129eb09691c",
+					"scope": "PR #2606 transfer pill/notice: 2 keys in ui.chat.bridgeReceipt",
+					"note": "PR #2606: 2 transfer keys audited clean (hi)."
 				}
 			],
 			"status": "audited",
@@ -50929,6 +51031,29 @@
 							"receipt": "i18n/receipts/7a964b27683c.json",
 							"receipt_sha256": "9cc8d468d5e3f308fb055183925030ec90461114b3354d387d49c6bfdf34dc11",
 							"scope": "18 bridge-receipt keys incl. card-body states; R18-R24 deferred in PR #1977 (core+UI screening term follow-up)"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "ea1c08c4b5482f77e0a8b85fe09c8599294c730d9ce8a55e99b1939abb3a9ec8",
+					"target_sha256": "31b3fca0fa6b83f9a51a0dec8dc41c3aacc3336ba0feb2d2a61d1b0436e32d11",
+					"auditors": [
+						{
+							"agent": "independent-translation-auditor",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-11-21",
+							"result": "clean",
+							"instance": "9af46213ad99",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9af46213ad99.json",
+							"receipt_sha256": "4485a1a13baaca3c1655a0307de002a31557ba2aebeecdb24c820f2581ba8898",
+							"scope": "Bridge-card changed keys: pending, held, offline, thread_reply; untouched values retain historical audits"
 						}
 					],
 					"status": "audited"
@@ -68661,28 +68786,31 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.teamBridge.vault",
-			"source_sha256": "8d171f3cf44c5a39b2647fd52a08359c2786ef3433d5796c3ba182243829be32",
-			"target_sha256": "47dc9b1f5e714125fe4a214d48de74cf1a86d6e55dc13bac431cb13b8083fcac",
+			"source_sha256": "019246dfd36a3a37a85b327f46cce89cd59975b0723fbb4aabbdb9a2bf1687de",
+			"target_sha256": "159eabae521dada25a22c8aa409ddec17efe8a3c2e9aa011402bbb47239dd977",
 			"translator": {
-				"agent": "i18n-translator",
-				"model": "google/gemini-4-neon-xhigh",
-				"date": "2026-12-01"
+				"agent": "i18n-translator (lopdev), session 544b5ab56a9f",
+				"model": "anthropic/claude-opus-5-5",
+				"date": "2026-12-19",
+				"note": "PR #2606: 6 transfer keys audited clean (hi)."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-09",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-12-19",
 					"result": "clean",
-					"instance": "93e5f14c7d58-vault-p1-hi",
+					"instance": "9100005c7f89-transfer-vault-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/93e5f14c7d58-vault-p1-hi.json",
-					"receipt_sha256": "a8d8e6ee374a810019899f121b03a9d7a7d1a33678def03f3eb9069b44e6b68e"
+					"receipt": "i18n/receipts/9100005c7f89-transfer-vault-hi.json",
+					"receipt_sha256": "b47922489f84f37cc450948fd82394ecc18359ca32f73773475888785ee3e28d",
+					"scope": "PR #2606 transfer pill/notice: 6 keys in ui.teamBridge.vault",
+					"note": "PR #2606: 6 transfer keys audited clean (hi)."
 				}
 			],
 			"status": "audited",
@@ -68753,6 +68881,28 @@
 							"receipt_sha256": "8ae5b6bec0b18851512a9e16d73eb877285e7450167f644de4a95021d327581b",
 							"scope": "4 updated/added keys in ui.teamBridge.vault (PR #2279 Wave 1 delta)",
 							"note": "4 changed keys verified clean: polite आप imperative, nuktas & danda preserved, matches साझा Vault, Team प्लान, Radient Console, secret."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8d171f3cf44c5a39b2647fd52a08359c2786ef3433d5796c3ba182243829be32",
+					"target_sha256": "47dc9b1f5e714125fe4a214d48de74cf1a86d6e55dc13bac431cb13b8083fcac",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-09",
+							"result": "clean",
+							"instance": "93e5f14c7d58-vault-p1-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/93e5f14c7d58-vault-p1-hi.json",
+							"receipt_sha256": "a8d8e6ee374a810019899f121b03a9d7a7d1a33678def03f3eb9069b44e6b68e"
 						}
 					],
 					"status": "audited"
@@ -73750,29 +73900,31 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.bridgeReceipt",
-			"source_sha256": "ea1c08c4b5482f77e0a8b85fe09c8599294c730d9ce8a55e99b1939abb3a9ec8",
-			"target_sha256": "64efc51facdec555df2e05e9cd8126c39bd0f303772b711d2a6edde29c51d926",
+			"source_sha256": "931cce47321b13d56926a372d164d9a8f0b3366d7cabbceb06326ab0dd0e1c48",
+			"target_sha256": "f0c04186c4ded468f032cc0707da51b602d26744313b69d9233a36b973ce0a71",
 			"translator": {
-				"agent": "i18n-translator (lopdev translation pass), session e896d2db9139",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-11-21"
+				"agent": "i18n-translator (lopdev), session 544b5ab56a9f",
+				"model": "anthropic/claude-opus-5-5",
+				"date": "2026-12-19",
+				"note": "PR #2606: 2 transfer keys audited clean (ru)."
 			},
 			"auditors": [
 				{
-					"agent": "independent-translation-auditor",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-11-21",
+					"agent": "i18n-auditor",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-12-19",
 					"result": "clean",
-					"instance": "9af46213ad99",
+					"instance": "9100005c7f89-transfer-receipt-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/9af46213ad99.json",
-					"receipt_sha256": "4485a1a13baaca3c1655a0307de002a31557ba2aebeecdb24c820f2581ba8898",
-					"scope": "Bridge-card changed keys: pending, held, offline, thread_reply; untouched values retain historical audits"
+					"receipt": "i18n/receipts/9100005c7f89-transfer-receipt-ru.json",
+					"receipt_sha256": "7655a38f2076458b3a6bdda7ebf6185d21d6595e4870923861bb9603a43b5751",
+					"scope": "PR #2606 transfer pill/notice: 2 keys in ui.chat.bridgeReceipt",
+					"note": "PR #2606: 2 transfer keys audited clean (ru)."
 				}
 			],
 			"status": "audited",
@@ -73796,6 +73948,29 @@
 							"receipt": "i18n/receipts/7a964b27683c.json",
 							"receipt_sha256": "9cc8d468d5e3f308fb055183925030ec90461114b3354d387d49c6bfdf34dc11",
 							"scope": "18 bridge-receipt keys incl. card-body states; R18-R24 deferred in PR #1977 (core+UI screening term follow-up)"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "ea1c08c4b5482f77e0a8b85fe09c8599294c730d9ce8a55e99b1939abb3a9ec8",
+					"target_sha256": "64efc51facdec555df2e05e9cd8126c39bd0f303772b711d2a6edde29c51d926",
+					"auditors": [
+						{
+							"agent": "independent-translation-auditor",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-11-21",
+							"result": "clean",
+							"instance": "9af46213ad99",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9af46213ad99.json",
+							"receipt_sha256": "4485a1a13baaca3c1655a0307de002a31557ba2aebeecdb24c820f2581ba8898",
+							"scope": "Bridge-card changed keys: pending, held, offline, thread_reply; untouched values retain historical audits"
 						}
 					],
 					"status": "audited"
@@ -91494,28 +91669,31 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.teamBridge.vault",
-			"source_sha256": "8d171f3cf44c5a39b2647fd52a08359c2786ef3433d5796c3ba182243829be32",
-			"target_sha256": "622673d4ffbb8903dd0f664b5c44b1f5ed552700ef2ceb458f870bdf59017d56",
+			"source_sha256": "019246dfd36a3a37a85b327f46cce89cd59975b0723fbb4aabbdb9a2bf1687de",
+			"target_sha256": "e7a1db03e24dacbec2d2f5da710bab5bb47b824989ea77c9319de7c146faa4f4",
 			"translator": {
-				"agent": "i18n-translator",
-				"model": "google/gemini-4-neon-xhigh",
-				"date": "2026-12-01"
+				"agent": "i18n-translator (lopdev), session 544b5ab56a9f",
+				"model": "anthropic/claude-opus-5-5",
+				"date": "2026-12-19",
+				"note": "PR #2606: 6 transfer keys pass. MINOR RU-1: 'sent' label is 188px vs 176px in the 300px column and truncates gracefully; accepted."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-09",
-					"result": "clean",
-					"instance": "09234d3551da-vault-p1-ru",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-12-19",
+					"result": "clean-with-findings",
+					"instance": "9100005c7f89-transfer-vault-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/09234d3551da-vault-p1-ru.json",
-					"receipt_sha256": "30ad6a6439540f07cc2ba1afc2957a1f174c0485298d301d3d384092f4028850"
+					"receipt": "i18n/receipts/9100005c7f89-transfer-vault-ru.json",
+					"receipt_sha256": "cc6de24e00b6681375d6e2522f31f39c2cabc5a063f99071c042eeccfe0ba34a",
+					"scope": "PR #2606 transfer pill/notice: 6 keys in ui.teamBridge.vault",
+					"note": "PR #2606: 6 transfer keys pass. MINOR RU-1: 'sent' label is 188px vs 176px in the 300px column and truncates gracefully; accepted."
 				}
 			],
 			"status": "audited",
@@ -91586,6 +91764,28 @@
 							"receipt_sha256": "9f786fd2cf61f379afecffbb66fd63d185410b065945f44572ad15b7a54f63e5",
 							"scope": "4 updated/added keys in ui.teamBridge.vault (PR #2279 Wave 2 delta)",
 							"note": "Wave 2 clean: RU-1 fixed (\"повысить тариф\" in plan_required_body); all 4 changed keys in ui.teamBridge.vault verified idiomatic, вы/infinitive, matches тариф Team, консоль, secret."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8d171f3cf44c5a39b2647fd52a08359c2786ef3433d5796c3ba182243829be32",
+					"target_sha256": "622673d4ffbb8903dd0f664b5c44b1f5ed552700ef2ceb458f870bdf59017d56",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-09",
+							"result": "clean",
+							"instance": "09234d3551da-vault-p1-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/09234d3551da-vault-p1-ru.json",
+							"receipt_sha256": "30ad6a6439540f07cc2ba1afc2957a1f174c0485298d301d3d384092f4028850"
 						}
 					],
 					"status": "audited"
@@ -96685,29 +96885,31 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.bridgeReceipt",
-			"source_sha256": "ea1c08c4b5482f77e0a8b85fe09c8599294c730d9ce8a55e99b1939abb3a9ec8",
-			"target_sha256": "00ba12d813af11fe4ddcc3e5783fa3a021e0bb748cc13b4635ec4d18cac5fb70",
+			"source_sha256": "931cce47321b13d56926a372d164d9a8f0b3366d7cabbceb06326ab0dd0e1c48",
+			"target_sha256": "88eb2388dc0529477c924eac8ca786154f57645e504a2ddccfc6e43c568ca323",
 			"translator": {
-				"agent": "i18n-translator (lopdev translation pass), session e896d2db9139",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-11-21"
+				"agent": "i18n-translator (lopdev), session 544b5ab56a9f",
+				"model": "anthropic/claude-opus-5-5",
+				"date": "2026-12-19",
+				"note": "PR #2606: 2 transfer notice keys pass; the notice inherits rtl (measured). NIT UR-1: بحفاظت محفوظ doublet."
 			},
 			"auditors": [
 				{
-					"agent": "independent-translation-auditor",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-11-21",
-					"result": "clean",
-					"instance": "9af46213ad99",
+					"agent": "i18n-auditor",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-12-19",
+					"result": "clean-with-findings",
+					"instance": "9100005c7f89-transfer-receipt-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 0
+						"nit": 1
 					},
-					"receipt": "i18n/receipts/9af46213ad99.json",
-					"receipt_sha256": "4485a1a13baaca3c1655a0307de002a31557ba2aebeecdb24c820f2581ba8898",
-					"scope": "Bridge-card changed keys: pending, held, offline, thread_reply; untouched values retain historical audits"
+					"receipt": "i18n/receipts/9100005c7f89-transfer-receipt-ur.json",
+					"receipt_sha256": "bfb9c06fc22cc1fc46e14423b639bf176c5356378897301193be7cacce068ce4",
+					"scope": "PR #2606 transfer pill/notice: 2 keys in ui.chat.bridgeReceipt",
+					"note": "PR #2606: 2 transfer notice keys pass; the notice inherits rtl (measured). NIT UR-1: بحفاظت محفوظ doublet."
 				}
 			],
 			"status": "audited",
@@ -96731,6 +96933,29 @@
 							"receipt": "i18n/receipts/7a964b27683c.json",
 							"receipt_sha256": "9cc8d468d5e3f308fb055183925030ec90461114b3354d387d49c6bfdf34dc11",
 							"scope": "18 bridge-receipt keys incl. card-body states; R18-R24 deferred in PR #1977 (core+UI screening term follow-up)"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "ea1c08c4b5482f77e0a8b85fe09c8599294c730d9ce8a55e99b1939abb3a9ec8",
+					"target_sha256": "00ba12d813af11fe4ddcc3e5783fa3a021e0bb748cc13b4635ec4d18cac5fb70",
+					"auditors": [
+						{
+							"agent": "independent-translation-auditor",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-11-21",
+							"result": "clean",
+							"instance": "9af46213ad99",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9af46213ad99.json",
+							"receipt_sha256": "4485a1a13baaca3c1655a0307de002a31557ba2aebeecdb24c820f2581ba8898",
+							"scope": "Bridge-card changed keys: pending, held, offline, thread_reply; untouched values retain historical audits"
 						}
 					],
 					"status": "audited"
@@ -114402,28 +114627,31 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.teamBridge.vault",
-			"source_sha256": "8d171f3cf44c5a39b2647fd52a08359c2786ef3433d5796c3ba182243829be32",
-			"target_sha256": "52b665c2fe77e3e340113174c726f25c69ee4f9514c9c6f453e308150d936283",
+			"source_sha256": "019246dfd36a3a37a85b327f46cce89cd59975b0723fbb4aabbdb9a2bf1687de",
+			"target_sha256": "70e59ff8371846c8ae7b2d828a41d6445338a4ce8993a0d3fec71ec8cca1e128",
 			"translator": {
-				"agent": "i18n-translator",
-				"model": "google/gemini-4-neon-xhigh",
-				"date": "2026-12-01"
+				"agent": "i18n-translator (lopdev), session 544b5ab56a9f",
+				"model": "anthropic/claude-opus-5-5",
+				"date": "2026-12-19",
+				"note": "PR #2606: 6 transfer keys pass, logical order correct. Code issue (not catalogue): pill tooltip dir=auto flips From/To lines to LTR for Latin names; reported to manager."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-09",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-12-19",
 					"result": "clean",
-					"instance": "09234d3551da-vault-p1-ur",
+					"instance": "9100005c7f89-transfer-vault-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/09234d3551da-vault-p1-ur.json",
-					"receipt_sha256": "193497df61ec91ce646c766661e01bfd28d3f50b486a72b46445744450e2dc5d"
+					"receipt": "i18n/receipts/9100005c7f89-transfer-vault-ur.json",
+					"receipt_sha256": "0135b95e067b4661533040e7cc5c13530340363005ee49a3aa767109d57ad40c",
+					"scope": "PR #2606 transfer pill/notice: 6 keys in ui.teamBridge.vault",
+					"note": "PR #2606: 6 transfer keys pass, logical order correct. Code issue (not catalogue): pill tooltip dir=auto flips From/To lines to LTR for Latin names; reported to manager."
 				}
 			],
 			"status": "audited",
@@ -114494,6 +114722,28 @@
 							"receipt_sha256": "5f1295c25dea16a6a8b1aea12b53da3d3b8186e1de46f96caeb6a6af13b1f24c",
 							"scope": "4 updated/added keys in ui.teamBridge.vault (PR #2279 Wave 2 delta)",
 							"note": "Wave 2 clean: UR-1 fixed (Radient Team and Vault separated by Urdu text; fribidi --rtl verified clean alternating runs & mirrored parens); all 4 changed keys clean, آپ register, zero manual bidi."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8d171f3cf44c5a39b2647fd52a08359c2786ef3433d5796c3ba182243829be32",
+					"target_sha256": "52b665c2fe77e3e340113174c726f25c69ee4f9514c9c6f453e308150d936283",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-09",
+							"result": "clean",
+							"instance": "09234d3551da-vault-p1-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/09234d3551da-vault-p1-ur.json",
+							"receipt_sha256": "193497df61ec91ce646c766661e01bfd28d3f50b486a72b46445744450e2dc5d"
 						}
 					],
 					"status": "audited"
@@ -119579,29 +119829,31 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.bridgeReceipt",
-			"source_sha256": "ea1c08c4b5482f77e0a8b85fe09c8599294c730d9ce8a55e99b1939abb3a9ec8",
-			"target_sha256": "0e33a8f0ff949b869db97ccd329e4d396615b81fd2ecfc412b758ab9249afa2b",
+			"source_sha256": "931cce47321b13d56926a372d164d9a8f0b3366d7cabbceb06326ab0dd0e1c48",
+			"target_sha256": "8cec74fd744f2b799618fc5069b65a9f3d4d37203b41df738077a71d30df777f",
 			"translator": {
-				"agent": "i18n-translator (lopdev translation pass), session e896d2db9139",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-11-21"
+				"agent": "i18n-translator (lopdev), session 544b5ab56a9f",
+				"model": "anthropic/claude-opus-5-5",
+				"date": "2026-12-19",
+				"note": "PR #2606: 2 transfer keys audited clean (vi)."
 			},
 			"auditors": [
 				{
-					"agent": "independent-translation-auditor",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-11-21",
+					"agent": "i18n-auditor",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-12-19",
 					"result": "clean",
-					"instance": "9af46213ad99",
+					"instance": "9100005c7f89-transfer-receipt-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/9af46213ad99.json",
-					"receipt_sha256": "4485a1a13baaca3c1655a0307de002a31557ba2aebeecdb24c820f2581ba8898",
-					"scope": "Bridge-card changed keys: pending, held, offline, thread_reply; untouched values retain historical audits"
+					"receipt": "i18n/receipts/9100005c7f89-transfer-receipt-vi.json",
+					"receipt_sha256": "8d7285c2eb673f053f1715a2565123f4897cde82ae0064bc4a4d2d10c6674de7",
+					"scope": "PR #2606 transfer pill/notice: 2 keys in ui.chat.bridgeReceipt",
+					"note": "PR #2606: 2 transfer keys audited clean (vi)."
 				}
 			],
 			"status": "audited",
@@ -119625,6 +119877,29 @@
 							"receipt": "i18n/receipts/7a964b27683c.json",
 							"receipt_sha256": "9cc8d468d5e3f308fb055183925030ec90461114b3354d387d49c6bfdf34dc11",
 							"scope": "18 bridge-receipt keys incl. card-body states; R18-R24 deferred in PR #1977 (core+UI screening term follow-up)"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "ea1c08c4b5482f77e0a8b85fe09c8599294c730d9ce8a55e99b1939abb3a9ec8",
+					"target_sha256": "0e33a8f0ff949b869db97ccd329e4d396615b81fd2ecfc412b758ab9249afa2b",
+					"auditors": [
+						{
+							"agent": "independent-translation-auditor",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-11-21",
+							"result": "clean",
+							"instance": "9af46213ad99",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9af46213ad99.json",
+							"receipt_sha256": "4485a1a13baaca3c1655a0307de002a31557ba2aebeecdb24c820f2581ba8898",
+							"scope": "Bridge-card changed keys: pending, held, offline, thread_reply; untouched values retain historical audits"
 						}
 					],
 					"status": "audited"
@@ -137875,28 +138150,31 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.teamBridge.vault",
-			"source_sha256": "8d171f3cf44c5a39b2647fd52a08359c2786ef3433d5796c3ba182243829be32",
-			"target_sha256": "d1a39110a37bc11ba3e78c8b4aff07980389e0ed53c73421062c66e4e23d3634",
+			"source_sha256": "019246dfd36a3a37a85b327f46cce89cd59975b0723fbb4aabbdb9a2bf1687de",
+			"target_sha256": "5eac2bafeaf1246f70ec186eed58150eaabca0ddb91c98f52309cc69b0b82269",
 			"translator": {
-				"agent": "i18n-translator",
-				"model": "google/gemini-4-neon-xhigh",
-				"date": "2026-12-01"
+				"agent": "i18n-translator (lopdev), session 544b5ab56a9f",
+				"model": "anthropic/claude-opus-5-5",
+				"date": "2026-12-19",
+				"note": "PR #2606: 6 transfer keys pass. NIT VI-1: 'shared' label is 179px vs 176px in the 300px column; accepted."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-09",
-					"result": "clean",
-					"instance": "93e5f14c7d58-vault-p1-vi",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-12-19",
+					"result": "clean-with-findings",
+					"instance": "9100005c7f89-transfer-vault-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 0
+						"nit": 1
 					},
-					"receipt": "i18n/receipts/93e5f14c7d58-vault-p1-vi.json",
-					"receipt_sha256": "ccc46c96743b766c4e7b669b8b62e84a1d215f99df4dcb533b0107bc4bdcc15a"
+					"receipt": "i18n/receipts/9100005c7f89-transfer-vault-vi.json",
+					"receipt_sha256": "cf45f03cb6d2120f71cf7010ae9bd8a3301866a7e285d5feab51e6d3e913b52f",
+					"scope": "PR #2606 transfer pill/notice: 6 keys in ui.teamBridge.vault",
+					"note": "PR #2606: 6 transfer keys pass. NIT VI-1: 'shared' label is 179px vs 176px in the 300px column; accepted."
 				}
 			],
 			"status": "audited",
@@ -137967,6 +138245,28 @@
 							"receipt_sha256": "018634ec945dd9f4547431729784b25e0f8151a2a7b4fb1c2e908b94352626ac",
 							"scope": "4 updated/added keys in ui.teamBridge.vault (PR #2279 Wave 1 delta)",
 							"note": "4 changed keys verified clean: NFC, direct verb-led copy, matches kho dùng chung, gói Team, Radient Console, thông tin xác thực, secret."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8d171f3cf44c5a39b2647fd52a08359c2786ef3433d5796c3ba182243829be32",
+					"target_sha256": "d1a39110a37bc11ba3e78c8b4aff07980389e0ed53c73421062c66e4e23d3634",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-09",
+							"result": "clean",
+							"instance": "93e5f14c7d58-vault-p1-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/93e5f14c7d58-vault-p1-vi.json",
+							"receipt_sha256": "ccc46c96743b766c4e7b669b8b62e84a1d215f99df4dcb533b0107bc4bdcc15a"
 						}
 					],
 					"status": "audited"
@@ -143230,29 +143530,31 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.bridgeReceipt",
-			"source_sha256": "ea1c08c4b5482f77e0a8b85fe09c8599294c730d9ce8a55e99b1939abb3a9ec8",
-			"target_sha256": "38b49f168f40e529680ec208fb7d59392597d33ace2dea7eee6e0e034f761545",
+			"source_sha256": "931cce47321b13d56926a372d164d9a8f0b3366d7cabbceb06326ab0dd0e1c48",
+			"target_sha256": "5cdd101d472110a7edacfc8862d43ffc6907a96b76cbcbc814bbe5a7b78d5c7f",
 			"translator": {
-				"agent": "i18n-translator (lopdev translation pass), session e896d2db9139",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-11-21"
+				"agent": "i18n-translator (lopdev), session 544b5ab56a9f",
+				"model": "anthropic/claude-opus-5-5",
+				"date": "2026-12-19",
+				"note": "PR #2606: 2 transfer notice keys pass. NIT ZH-1: optional 已安全保存 for 已安全存储."
 			},
 			"auditors": [
 				{
-					"agent": "independent-translation-auditor",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-11-21",
-					"result": "clean",
-					"instance": "9af46213ad99",
+					"agent": "i18n-auditor",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-12-19",
+					"result": "clean-with-findings",
+					"instance": "9100005c7f89-transfer-receipt-zh-cn",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 0
+						"nit": 1
 					},
-					"receipt": "i18n/receipts/9af46213ad99.json",
-					"receipt_sha256": "4485a1a13baaca3c1655a0307de002a31557ba2aebeecdb24c820f2581ba8898",
-					"scope": "Bridge-card changed keys: pending, held, offline, thread_reply; untouched values retain historical audits"
+					"receipt": "i18n/receipts/9100005c7f89-transfer-receipt-zh-cn.json",
+					"receipt_sha256": "942aad116009da522112a0798272accc78e10205dee2e80c374c35e4a8c44c6b",
+					"scope": "PR #2606 transfer pill/notice: 2 keys in ui.chat.bridgeReceipt",
+					"note": "PR #2606: 2 transfer notice keys pass. NIT ZH-1: optional 已安全保存 for 已安全存储."
 				}
 			],
 			"status": "audited",
@@ -143276,6 +143578,29 @@
 							"receipt": "i18n/receipts/7a964b27683c.json",
 							"receipt_sha256": "9cc8d468d5e3f308fb055183925030ec90461114b3354d387d49c6bfdf34dc11",
 							"scope": "18 bridge-receipt keys incl. card-body states; R18-R24 deferred in PR #1977 (core+UI screening term follow-up)"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "ea1c08c4b5482f77e0a8b85fe09c8599294c730d9ce8a55e99b1939abb3a9ec8",
+					"target_sha256": "38b49f168f40e529680ec208fb7d59392597d33ace2dea7eee6e0e034f761545",
+					"auditors": [
+						{
+							"agent": "independent-translation-auditor",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-11-21",
+							"result": "clean",
+							"instance": "9af46213ad99",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9af46213ad99.json",
+							"receipt_sha256": "4485a1a13baaca3c1655a0307de002a31557ba2aebeecdb24c820f2581ba8898",
+							"scope": "Bridge-card changed keys: pending, held, offline, thread_reply; untouched values retain historical audits"
 						}
 					],
 					"status": "audited"
@@ -161749,28 +162074,31 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.teamBridge.vault",
-			"source_sha256": "8d171f3cf44c5a39b2647fd52a08359c2786ef3433d5796c3ba182243829be32",
-			"target_sha256": "e828b26aef2fe0056e166b1e26ecdb41aec440892755f97278585942973c802c",
+			"source_sha256": "019246dfd36a3a37a85b327f46cce89cd59975b0723fbb4aabbdb9a2bf1687de",
+			"target_sha256": "d9bff7efaf53ef4e0de402de7b037c0ce3e7b57a0522f22790f2de3e2b0c5257",
 			"translator": {
-				"agent": "i18n-translator",
-				"model": "google/gemini-4-neon-xhigh",
-				"date": "2026-12-01"
+				"agent": "i18n-translator (lopdev), session 544b5ab56a9f",
+				"model": "anthropic/claude-opus-5-5",
+				"date": "2026-12-19",
+				"note": "PR #2606: 6 transfer keys audited clean (zh-CN)."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-09",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-12-19",
 					"result": "clean",
-					"instance": "93e5f14c7d58-vault-p1-zh-CN",
+					"instance": "9100005c7f89-transfer-vault-zh-cn",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/93e5f14c7d58-vault-p1-zh-CN.json",
-					"receipt_sha256": "f20d63983763c344bc17989e07faa60d08be9ce17dd5a051e5a36ef476c12d74"
+					"receipt": "i18n/receipts/9100005c7f89-transfer-vault-zh-cn.json",
+					"receipt_sha256": "a15055b5e65eb165a43be7109a100f4ed5a1e8a87fd0319ca398b26731c13001",
+					"scope": "PR #2606 transfer pill/notice: 6 keys in ui.teamBridge.vault",
+					"note": "PR #2606: 6 transfer keys audited clean (zh-CN)."
 				}
 			],
 			"status": "audited",
@@ -161841,6 +162169,28 @@
 							"receipt_sha256": "ddaa4da3fa7571887ddfea7b54fe9ccec6738ba69f8f4436c005c1a6281e2c80",
 							"scope": "4 updated/added keys in ui.teamBridge.vault (PR #2279 Wave 1 delta)",
 							"note": "4 changed keys verified clean: 你 register, no CJK-Latin spaces, —— and full-width punctuation, matches 共享保险库, Team套餐, Radient Console, secret."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8d171f3cf44c5a39b2647fd52a08359c2786ef3433d5796c3ba182243829be32",
+					"target_sha256": "e828b26aef2fe0056e166b1e26ecdb41aec440892755f97278585942973c802c",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-09",
+							"result": "clean",
+							"instance": "93e5f14c7d58-vault-p1-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/93e5f14c7d58-vault-p1-zh-CN.json",
+							"receipt_sha256": "f20d63983763c344bc17989e07faa60d08be9ce17dd5a051e5a36ef476c12d74"
 						}
 					],
 					"status": "audited"

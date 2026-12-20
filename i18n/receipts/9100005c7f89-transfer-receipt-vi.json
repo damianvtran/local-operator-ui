@@ -1,0 +1,33 @@
+{
+	"schema": 1,
+	"audit_kind": "independent-translation-audit",
+	"auditor": "i18n-auditor",
+	"agent": "i18n-auditor",
+	"model": "anthropic/claude-opus-5-5",
+	"session": "9100005c7f89",
+	"instance": "9100005c7f89-transfer-receipt-vi",
+	"locale": "vi",
+	"namespace": "ui.chat.bridgeReceipt",
+	"status": "passed",
+	"result": "clean",
+	"date": "2026-12-19",
+	"pr": "damianvtran/local-operator-ui#2606",
+	"head": "34a0c278e496e320ace24e363bb4eead4b9311e4",
+	"translator": {
+		"agent": "i18n-translator (lopdev), session 544b5ab56a9f",
+		"model": "anthropic/claude-opus-5-5",
+		"commit": "34a0c278e4"
+	},
+	"sha256": {
+		"en": "931cce47321b13d56926a372d164d9a8f0b3366d7cabbceb06326ab0dd0e1c48",
+		"vi": "8cec74fd744f2b799618fc5069b65a9f3d4d37203b41df738077a71d30df777f",
+		"en_context": "36b0653d08e355ce223eeac7c391d78d85e316f6fd361db7f4ef1f9ee0866628"
+	},
+	"scope": "2 keys added by PR #2606 (credential transfer pill / notice) in ui.chat.bridgeReceipt",
+	"audited_keys": [
+		"ui.chat.bridgeReceipt.transfer_saved",
+		"ui.chat.bridgeReceipt.transfer_received"
+	],
+	"method": "Read the en values and context sidecars, glossary.md and the locale style guide (core repo), and the shipped Vault pill and Team Bridge delivered/received precedents. Checked placeholders byte-for-byte, NFC, no bidi controls, and separators (U+2014, U+00B7). Ran generate --check, check-duplicates, check-strings, context-parity, check-coverage and 13 i18n node test files (134/134 pass). Measured pill widths in the app font in the 300px column, and ur direction in the real story.",
+	"findings": []
+}

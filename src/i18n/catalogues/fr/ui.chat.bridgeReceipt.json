@@ -17,5 +17,7 @@
 	"ui.chat.bridgeReceipt.show_more": "Afficher plus",
 	"ui.chat.bridgeReceipt.show_less": "Afficher moins",
 	"ui.chat.bridgeReceipt.more": "{count, plural, one {Et {count, number} autre message} many {Et {count, number} d’autres messages} other {Et {count, number} autres messages}}",
-	"ui.chat.bridgeReceipt.thread_reply": "Réponse dans un fil"
+	"ui.chat.bridgeReceipt.thread_reply": "Réponse dans un fil",
+	"ui.chat.bridgeReceipt.transfer_saved": "Identifiant reçu de {sender} · stocké en lieu sûr",
+	"ui.chat.bridgeReceipt.transfer_received": "Identifiant reçu de {sender}"
 }

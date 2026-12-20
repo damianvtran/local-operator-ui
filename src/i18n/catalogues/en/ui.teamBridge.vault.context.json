@@ -575,5 +575,51 @@
 		"length": "One short sentence.",
 		"placeholders": {},
 		"note": "Mirrors ui.teamBridge.files.no_schedule."
+	},
+	"ui.teamBridge.vault.transfer.sent": {
+		"role": "label on a compact pill that replaces an empty Team Bridge message when the reader's own agent sent a credential to another agent",
+		"tone": "plain",
+		"length": "Two or three words; one line.",
+		"placeholders": {},
+		"note": "A credential transfer moves a Vault secret between two agents without anyone reading it. The pill is not clickable and never shows the secret or any ID."
+	},
+	"ui.teamBridge.vault.transfer.received": {
+		"role": "label on a compact pill that replaces an empty Team Bridge message when another agent sent a credential to the reader's agent",
+		"tone": "plain",
+		"length": "Two or three words; one line.",
+		"placeholders": {},
+		"note": "Counterpart of ui.teamBridge.vault.transfer.sent."
+	},
+	"ui.teamBridge.vault.transfer.shared": {
+		"role": "neutral label on a credential transfer pill when the app cannot tell whether the reader sent or received it",
+		"tone": "plain",
+		"length": "Two or three words; one line.",
+		"placeholders": {},
+		"note": "Used in read-only views such as an owner's audit of their agent's conversation."
+	},
+	"ui.teamBridge.vault.transfer.from": {
+		"role": "line in the hover/focus tooltip of a credential transfer pill naming who sent it",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"sender": "Display name of the sending agent or person, never an ID."
+		},
+		"note": "Shown above the To line and the delivery state."
+	},
+	"ui.teamBridge.vault.transfer.to": {
+		"role": "line in the hover/focus tooltip of a credential transfer pill naming who received it",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"recipient": "Display name of the receiving agent or person, never an ID."
+		},
+		"note": "Omitted when the recipient cannot be named."
+	},
+	"ui.teamBridge.vault.transfer.delivered": {
+		"role": "state line in the tooltip of a credential transfer pill",
+		"tone": "plain, reassuring",
+		"length": "One short phrase.",
+		"placeholders": {},
+		"note": "States that the credential reached the other agent through Vault and that nobody in the conversation can see its value. Keep the dash or use the locale's equivalent separator."
 	}
 }

@@ -74,5 +74,11 @@
 	"ui.teamBridge.vault.picker.open_console": "Mở Vault trong Radient Console",
 	"ui.teamBridge.vault.staged.list_label": "Các mục Vault đã đính kèm",
 	"ui.teamBridge.vault.staged.remove": "Gỡ mục Vault",
-	"ui.teamBridge.vault.staged.no_schedule": "Hiện chưa thể lên lịch gửi tin nhắn có mục Vault."
+	"ui.teamBridge.vault.staged.no_schedule": "Hiện chưa thể lên lịch gửi tin nhắn có mục Vault.",
+	"ui.teamBridge.vault.transfer.sent": "Đã gửi thông tin xác thực",
+	"ui.teamBridge.vault.transfer.received": "Đã nhận thông tin xác thực",
+	"ui.teamBridge.vault.transfer.shared": "Đã chia sẻ thông tin xác thực",
+	"ui.teamBridge.vault.transfer.from": "Từ {sender}",
+	"ui.teamBridge.vault.transfer.to": "Đến {recipient}",
+	"ui.teamBridge.vault.transfer.delivered": "Đã chuyển an toàn — nội dung không bao giờ hiển thị"
 }

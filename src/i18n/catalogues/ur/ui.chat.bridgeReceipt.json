@@ -17,5 +17,7 @@
 	"ui.chat.bridgeReceipt.show_more": "مزید دکھائیں",
 	"ui.chat.bridgeReceipt.show_less": "کم دکھائیں",
 	"ui.chat.bridgeReceipt.more": "{count, plural, one {اور {count, number} مزید پیغام} other {اور {count, number} مزید پیغامات}}",
-	"ui.chat.bridgeReceipt.thread_reply": "تھریڈ میں جواب"
+	"ui.chat.bridgeReceipt.thread_reply": "تھریڈ میں جواب",
+	"ui.chat.bridgeReceipt.transfer_saved": "{sender} سے سند موصول ہوئی · بحفاظت محفوظ کر لی گئی",
+	"ui.chat.bridgeReceipt.transfer_received": "{sender} سے سند موصول ہوئی"
 }
