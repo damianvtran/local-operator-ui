@@ -16,14 +16,15 @@
  *   runtime's word; a re-read that still says `signin_required` says so;
  * - no dismiss control, and no Guard copy in any state.
  *
- * Real components over a fake sign-in transport and a real React Query cache.
+ * Real account authority, Team Bridge queries, provider session and polling.
+ * Only the desktop preload is faked; analytics are disconnected.
  * jsdom has no layout; nothing here claims geometry (the Storybook frames do).
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
@@ -45,6 +46,7 @@ globalThis.window = dom.window;
 globalThis.document = dom.window.document;
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const { createRoot } = await import("react-dom/client");
+after(() => dom.window.close());
 const require = createRequire(import.meta.url);
 
 const EXTERNAL = /^(react|react-dom|@tanstack\/react-query)(\/.*)?$/;
@@ -54,26 +56,17 @@ const OFFER_SENTENCE =
 // Guard stays an explicit opt-in: this band must never name it.
 const GUARD_WORD = /guard/i;
 const NOT_CLEARED_SENTENCE = /still not set up on this computer/;
-/*
- * The app-shell modules the banner calls after a sign-in are replaced by
- * recorders: what is under test is THAT the banner asks for those re-reads, not
- * the account/verdict machinery they drive (pinned by their own suites).
- */
-const STUBS = {
-	"use-agent-messages":
-		"export const agentMessagesModel = { invalidateStatus: () => { window.__calls.push('agent-messages-status'); } };",
-	"use-radient-session-issue":
-		"export const rereadVerdictAfterSignIn = async () => { window.__calls.push('verdict'); };",
-	"use-radient-user-query":
-		"export const commissionAccountRead = async () => { window.__calls.push('account'); };",
-	"product-events": "export const trackProductEvent = () => {};",
-	"desktop-hooks":
-		'export const desktopKeys = { providers: ["desktop","auth","providers"], catalogue: ["desktop","catalogue"] };',
-};
+const PRODUCT_EVENTS = /\/product-events$/;
 const bundled = await build({
 	stdin: {
 		contents: `
-			export {QueryClient, QueryClientProvider, useQuery} from "@tanstack/react-query";
+			export {QueryClient, QueryClientProvider} from "@tanstack/react-query";
+			export {useTeamBridgeStatus} from "./src/renderer/src/features/team-bridge/use-team-bridge";
+			export {useTeamBridgeAccount} from "./src/renderer/src/features/team-bridge/team-bridge-owner";
+			export {useRadientLoginVerdict} from "./src/renderer/src/shared/hooks/use-radient-session-issue";
+			export {commissionAccountRead} from "./src/renderer/src/shared/hooks/use-radient-user-query";
+			export {ProviderDetail} from "./src/renderer/src/features/providers/provider-detail";
+			export {agentMessagesModel} from "./src/renderer/src/features/agent-messages/use-agent-messages";
 			export {TeamBridgeTransferSigninBanner} from "./src/renderer/src/features/team-bridge/vault/transfer-signin-banner";
 			export {transferSigninView} from "./src/renderer/src/features/team-bridge/vault/transfer-signin-model";
 			export {resetSignInSessions} from "./src/renderer/src/features/providers/sign-in-sessions";
@@ -89,6 +82,8 @@ const bundled = await build({
 	write: false,
 	jsx: "automatic",
 	mainFields: ["module", "main"],
+	define: { "import.meta.env": "{}" },
+	loader: { ".css": "empty" },
 	alias: {
 		"@shared": resolve("src/renderer/src/shared"),
 		"@features": resolve("src/renderer/src/features"),
@@ -97,13 +92,12 @@ const bundled = await build({
 		{
 			name: "isolated-dependencies",
 			setup(builder) {
-				const names = Object.keys(STUBS).join("|");
-				builder.onResolve({ filter: new RegExp(`/(${names})$`) }, (args) => ({
-					path: args.path.split("/").pop(),
+				builder.onResolve({ filter: PRODUCT_EVENTS }, () => ({
+					path: "product-events",
 					namespace: "stub",
 				}));
-				builder.onLoad({ filter: ANY_PATH, namespace: "stub" }, (args) => ({
-					contents: STUBS[args.path],
+				builder.onLoad({ filter: ANY_PATH, namespace: "stub" }, () => ({
+					contents: "export const trackProductEvent = () => {};",
 					loader: "js",
 				}));
 				builder.onResolve({ filter: EXTERNAL }, (args) => ({
@@ -120,7 +114,12 @@ const mod = await import(
 const {
 	QueryClient,
 	QueryClientProvider,
-	useQuery,
+	useTeamBridgeStatus,
+	useTeamBridgeAccount,
+	useRadientLoginVerdict,
+	commissionAccountRead,
+	ProviderDetail,
+	agentMessagesModel,
 	TeamBridgeTransferSigninBanner,
 	transferSigninView,
 	resetSignInSessions,
@@ -206,12 +205,12 @@ const flowState = (phase, extra = {}) => ({
 });
 
 test("model: every reading of the flow", () => {
-	const attempt = { checkedOperation: null };
+	const attempt = { attemptedHere: true, checking: false };
 	assert.deepEqual(
 		transferSigninView({
 			required: false,
 			flow: flowState("active", { operation: op("a", "waiting") }),
-			attempt,
+			...attempt,
 		}),
 		{ kind: "hidden" },
 	);
@@ -219,7 +218,8 @@ test("model: every reading of the flow", () => {
 		transferSigninView({
 			required: true,
 			flow: INITIAL_SIGN_IN_STATE,
-			attempt: null,
+			attemptedHere: false,
+			checking: false,
 		}),
 		{ kind: "idle", failure: null, notCleared: false },
 	);
@@ -231,7 +231,8 @@ test("model: every reading of the flow", () => {
 				operation: op("a", "waiting"),
 				openFailed: true,
 			}),
-			attempt: null,
+			attemptedHere: false,
+			checking: false,
 		}),
 		{ kind: "signing_in", openFailed: true },
 	);
@@ -240,7 +241,8 @@ test("model: every reading of the flow", () => {
 		transferSigninView({
 			required: true,
 			flow: flowState("settled", { operation: op("old", "succeeded") }),
-			attempt: null,
+			attemptedHere: false,
+			checking: false,
 		}),
 		{ kind: "idle", failure: null, notCleared: false },
 	);
@@ -248,7 +250,8 @@ test("model: every reading of the flow", () => {
 		transferSigninView({
 			required: true,
 			flow: flowState("settled", { operation: op("a", "succeeded") }),
-			attempt: { checkedOperation: null },
+			attemptedHere: true,
+			checking: true,
 		}),
 		{ kind: "finishing" },
 	);
@@ -256,7 +259,7 @@ test("model: every reading of the flow", () => {
 		transferSigninView({
 			required: true,
 			flow: flowState("settled", { operation: op("a", "succeeded") }),
-			attempt: { checkedOperation: "a" },
+			...attempt,
 		}),
 		{ kind: "idle", failure: null, notCleared: true },
 	);
@@ -266,7 +269,7 @@ test("model: every reading of the flow", () => {
 			flow: flowState("settled", {
 				operation: op("a", "expired", { message: "Sign-in expired." }),
 			}),
-			attempt,
+			...attempt,
 		}),
 		{ kind: "idle", failure: "Sign-in expired.", notCleared: false },
 	);
@@ -274,7 +277,7 @@ test("model: every reading of the flow", () => {
 		transferSigninView({
 			required: true,
 			flow: flowState("settled", { error: "A sign-in is already active." }),
-			attempt,
+			...attempt,
 		}),
 		{
 			kind: "idle",
@@ -286,60 +289,119 @@ test("model: every reading of the flow", () => {
 
 /* --------------------------------------------------------------- component */
 
-/** A scripted sign-in transport: the test decides when the browser finishes. */
-function fakeTransport() {
-	const calls = { start: [], open: [], cancel: [] };
-	let push = null;
+const radientProvider = JSON.parse(
+	readFileSync("scripts/fixtures/auth-providers-first-run.json", "utf8"),
+).providers.find((row) => row.id === "radient");
+
+// Hold the first real poll, account resolution and status reply independently.
+// The assertions can see each transition without waiting on a polling interval.
+function fakeDesktop(answers, openFailed) {
+	const calls = {
+		start: [],
+		open: [],
+		cancel: [],
+		owners: [],
+		accounts: 0,
+		verdicts: 0,
+		settings: 0,
+	};
+	const auth = Promise.withResolvers();
+	const account = Promise.withResolvers();
+	const status = Promise.withResolvers();
+	let owner = "account-a";
+	const ok = (result) => ({ status: 200, body: { result } });
+	window.api = {
+		desktop: {
+			async request(request) {
+				switch (request.op) {
+					case "capabilities":
+						return ok({
+							desktop_available: true,
+							features: {
+								radient: 1,
+								team_bridge: 9,
+								agent_messages: 9,
+								tunnel: 1,
+								auth: 1,
+							},
+						});
+					case "radient.request":
+						if (++calls.accounts === 2) owner = await account.promise;
+						return ok({
+							data: {
+								msg: "ok",
+								result: { account: { id: owner, name: "Member" } },
+							},
+						});
+					case "accounts.list":
+						calls.verdicts++;
+						return ok({ accounts: [], radient_login: { state: "ok" } });
+					case "team_bridge.status": {
+						const index = calls.owners.length;
+						calls.owners.push(owner);
+						if (index === 1) await status.promise;
+						return ok({
+							...answers[Math.min(index, answers.length - 1)],
+							account_id: owner,
+						});
+					}
+					case "agent_messages.status":
+						calls.settings++;
+						return ok(answers[0]);
+					case "auth.start":
+						calls.start.push(request.provider);
+						return ok(op("op-1", "waiting"));
+					case "auth.status":
+						return ok(await auth.promise);
+					case "auth.cancel":
+						calls.cancel.push(request.id);
+						return ok({});
+					default:
+						throw new Error(`Unexpected desktop request: ${request.op}`);
+				}
+			},
+			async openAuthorization(id, reopen) {
+				calls.open.push([id, reopen]);
+				if (openFailed && !reopen) throw new Error("Browser unavailable");
+			},
+		},
+	};
 	return {
 		calls,
-		deps: () => ({
-			start: async (provider) => {
-				calls.start.push(provider);
-				return op("op-1", "waiting");
-			},
-			read: async (id) => op(id, "waiting"),
-			cancel: async (id) => {
-				calls.cancel.push(id);
-			},
-			open: async (id, reopen) => {
-				calls.open.push([id, reopen]);
-			},
-			poll: (_id, onUpdate) => {
-				push = onUpdate;
-				return () => {
-					push = null;
-				};
-			},
-		}),
-		finish: (state, extra) => push?.(op("op-1", state, extra)),
+		account,
+		status,
+		finish: (state, extra) => auth.resolve(op("op-1", state, extra)),
 	};
 }
 
-/*
- * React Query delivers results through its notify scheduler, a `setTimeout(0)`,
- * so a microtask-only `act` returns before the status lands. One short
- * macrotask inside `act` flushes the fetch, the notify and the effects after.
- */
 const settle = () => act(() => new Promise((done) => setTimeout(done, 5)));
+async function until(predicate, what) {
+	for (let i = 0; i < 150; i++) {
+		if (predicate()) return;
+		await settle();
+	}
+	assert.fail(`Missing ${what}`);
+}
 
-async function mount(t, { answers }) {
+async function mount(t, { answers, openFailed = false }) {
 	resetSignInSessions();
 	resetSignInRegistry();
-	window.__calls = [];
-	const transport = fakeTransport();
+	const transport = fakeDesktop(answers, openFailed);
 	const client = new QueryClient({
-		defaultOptions: { queries: { retry: false } },
+		defaultOptions: { queries: { retry: false }, mutations: { gcTime: 0 } },
 	});
-	let reads = 0;
-	const Host = () => {
-		const status = useQuery({
-			queryKey: teamBridgeKeys.statusFor("account-a"),
-			queryFn: async () => answers[Math.min(reads++, answers.length - 1)],
-		});
+	// Mirror the page: not just the band but its whole parent remounts on
+	// authority changes. No fixed account key or stubbed account read.
+	const OwnedPage = () => {
+		const status = useTeamBridgeStatus();
 		return React.createElement(TeamBridgeTransferSigninBanner, {
 			status: status.data,
-			deps: transport.deps,
 		});
+	};
+	const Host = () => {
+		const authority = useTeamBridgeAccount();
+		useRadientLoginVerdict();
+		return React.createElement(OwnedPage, { key: authority.token });
 	};
 	const container = document.createElement("div");
 	document.body.append(container);
@@ -349,21 +411,37 @@ async function mount(t, { answers }) {
 		container.remove();
 		client.clear();
 		resetSignInSessions();
+		// Release the transport's real IPC deadlines even if an assertion failed.
+		transport.finish("cancelled");
+		transport.account.resolve("account-a");
+		transport.status.resolve();
+		agentMessagesModel.setAccount(null);
+		window.api = undefined;
 	});
-	await act(async () =>
-		root.render(
-			React.createElement(
-				QueryClientProvider,
-				{ client },
-				React.createElement(Host),
-			),
-		),
+	const render = (settings) =>
+		act(async () => {
+			root.render(
+				React.createElement(
+					QueryClientProvider,
+					{ client },
+					React.createElement(Host),
+					settings &&
+						React.createElement(ProviderDetail, { provider: radientProvider }),
+				),
+			);
+		});
+	await render(false);
+	await until(
+		() => client.getQueryData(teamBridgeKeys.statusFor("account-a")),
+		"initial status",
 	);
 	await settle();
 	return {
 		container,
+		client,
 		transport,
-		reads: () => reads,
+		settings: () => render(true),
+		reads: () => transport.calls.owners.length,
 		band: () => container.querySelector("[data-team-bridge-transfer-signin]"),
 		action: (name) =>
 			container.querySelector(
@@ -414,6 +492,56 @@ test("banner: signin_required draws the band with Sign in and no dismiss or Guar
 	);
 });
 
+async function finishAndRecheck(page, accountId = "account-a") {
+	const { calls, account, status } = page.transport;
+	await act(async () => page.transport.finish("succeeded"));
+	assert.equal(calls.accounts, 2, "a new account read was commissioned");
+	assert.equal(
+		page.band(),
+		null,
+		"no old account's CTA during a pending transition",
+	);
+	assert.equal(page.reads(), 1, "no read under unresolved authority");
+	await act(async () => account.resolve(accountId));
+	await until(() => page.reads() === 2, "immediate status re-read");
+	if (accountId === "account-a") {
+		await until(
+			() => page.band()?.dataset.teamBridgeTransferSignin === "finishing",
+			"finishing on the remounted page",
+		);
+		assertProgress(page);
+		await act(async () => page.action("sign_in").click());
+		assert.deepEqual(
+			calls.start,
+			["radient"],
+			"no second sign-in while finishing",
+		);
+	} else {
+		assert.equal(
+			page.band(),
+			null,
+			"no old account's receipt under a new owner",
+		);
+	}
+	await act(async () => status.resolve());
+	await settle();
+	assert.deepEqual(calls.owners, ["account-a", accountId]);
+}
+
+function assertProgress(page) {
+	const button = page.action("sign_in");
+	assert.equal(button.getAttribute("aria-disabled"), "true");
+	assert.ok(button.classList.contains("aria-disabled:text-ink-muted"));
+	assert.ok(button.classList.contains("aria-disabled:bg-sunken"));
+	assert.ok(!button.classList.contains("bg-accent"));
+	assert.ok(
+		page
+			.band()
+			.querySelector("[data-alert-mark]")
+			.parentElement.classList.contains("items-start"),
+	);
+}
+
 test("banner: Sign in starts the radient sign-in, then the status re-read hides the band", async (t) => {
 	const page = await mount(t, {
 		answers: [
@@ -422,7 +550,15 @@ test("banner: Sign in starts the radient sign-in, then the status re-read hides 
 		],
 	});
 	assert.equal(page.reads(), 1);
-	await act(async () => page.action("sign_in").click());
+	agentMessagesModel.setAccount("account-a");
+	await agentMessagesModel.check("surface_open", true);
+	const primary = page.action("sign_in");
+	primary.focus();
+	await act(async () => {
+		primary.click();
+		primary.click();
+	});
+	assert.equal(document.activeElement, primary);
 	await page.settle();
 	assert.deepEqual(page.transport.calls.start, ["radient"]);
 	assert.deepEqual(page.transport.calls.open, [["op-1", false]]);
@@ -430,7 +566,7 @@ test("banner: Sign in starts the radient sign-in, then the status re-read hides 
 		page.band().getAttribute("data-team-bridge-transfer-signin"),
 		"signing_in",
 	);
-	assert.equal(page.action("sign_in").getAttribute("aria-disabled"), "true");
+	assertProgress(page);
 	assert.ok(
 		page.action("cancel"),
 		"cancel offered while the browser step runs",
@@ -440,32 +576,93 @@ test("banner: Sign in starts the radient sign-in, then the status re-read hides 
 	await act(async () => page.action("sign_in").click());
 	assert.deepEqual(page.transport.calls.start, ["radient"]);
 
-	await act(async () => page.transport.finish("succeeded"));
-	await page.settle();
-	await page.settle();
-	assert.equal(page.reads(), 2, "status re-read after the sign-in");
+	await finishAndRecheck(page);
 	assert.equal(page.band(), null, "band gone once the runtime says ready");
-	for (const call of ["account", "verdict", "agent-messages-status"]) {
-		assert.ok(window.__calls.includes(call), `${call} refreshed`);
-	}
+	assert.equal(page.transport.calls.verdicts, 2, "verdict re-read");
+	await agentMessagesModel.check("surface_open");
+	assert.equal(
+		page.transport.calls.settings,
+		2,
+		"the Settings cache was invalidated",
+	);
 });
 
-test("banner: a sign-in after which the runtime still has no key says so", async (t) => {
+test("banner: an identical no-key status still completes the attempt", async (t) => {
 	const page = await mount(t, {
 		answers: [statusWith({ state: "signin_required" })],
 	});
 	await act(async () => page.action("sign_in").click());
-	await page.settle();
-	await act(async () => page.transport.finish("succeeded"));
-	await page.settle();
-	await page.settle();
-	assert.equal(page.reads(), 2);
-	assert.equal(
-		page.band().getAttribute("data-team-bridge-transfer-signin"),
-		"idle",
-	);
+	await finishAndRecheck(page);
 	assert.match(page.detail(), NOT_CLEARED_SENTENCE);
 	assert.equal(page.action("sign_in").getAttribute("aria-disabled"), null);
+	// The same operation must not supply a receipt after another write.
+	await act(async () => commissionAccountRead(page.client));
+	await until(() => page.reads() === 3 && page.action("sign_in"), "next epoch");
+	assert.equal(page.detail(), "");
+});
+
+test("banner: Settings taking over a running flow preserves the banner's receipt", async (t) => {
+	const page = await mount(t, {
+		answers: [statusWith({ state: "signin_required" })],
+	});
+	await act(async () => page.action("sign_in").click());
+	await page.settings();
+	await finishAndRecheck(page);
+	assert.match(page.detail(), NOT_CLEARED_SENTENCE);
+});
+
+test("banner: a different account does not inherit the attempt", async (t) => {
+	const page = await mount(t, {
+		answers: [statusWith({ state: "signin_required" })],
+	});
+	await act(async () => page.action("sign_in").click());
+	await finishAndRecheck(page, "account-b");
+	await until(() => page.action("sign_in"), "new owner's offer");
+	assert.equal(page.detail(), "");
+	assert.equal(page.action("sign_in").getAttribute("aria-disabled"), null);
+});
+
+for (const state of ["ready", "signin_required"]) {
+	test(`banner: Settings attaches last and completes sign-in (${state})`, async (t) => {
+		const page = await mount(t, {
+			answers: [
+				statusWith({ state: "signin_required" }),
+				statusWith({ state }),
+			],
+		});
+		await page.settings();
+		const start = [...page.container.querySelectorAll("button")].find(
+			(button) => button.textContent.includes("Continue in browser"),
+		);
+		assert.ok(start, "real Radient provider action");
+		await act(async () => start.click());
+		assertProgress(page);
+		await finishAndRecheck(page);
+		if (state === "ready") assert.equal(page.band(), null);
+		else {
+			assert.equal(page.detail(), "", "no receipt for a Settings attempt");
+			assert.equal(page.action("sign_in").getAttribute("aria-disabled"), null);
+		}
+	});
+}
+
+test("banner: browser failure promotes reopen without restarting the flow", async (t) => {
+	const page = await mount(t, {
+		answers: [statusWith({ state: "signin_required" })],
+		openFailed: true,
+	});
+	await act(async () => page.action("sign_in").click());
+	assertProgress(page);
+	assert.ok(page.action("reopen").classList.contains("bg-accent"));
+	assert.equal(page.band().querySelectorAll("button.bg-accent").length, 1);
+	assert.ok(page.action("cancel"));
+	await act(async () => page.action("reopen").click());
+	assert.equal(page.action("reopen"), null);
+	assert.deepEqual(page.transport.calls.open, [
+		["op-1", false],
+		["op-1", true],
+	]);
+	assert.deepEqual(page.transport.calls.start, ["radient"]);
 });
 
 test("banner: a failed sign-in shows the backend's sentence and offers Sign in again", async (t) => {
@@ -492,6 +689,9 @@ test("banner: Cancel ends the running sign-in and returns to the offer", async (
 	await act(async () => page.action("cancel").click());
 	await page.settle();
 	assert.deepEqual(page.transport.calls.cancel, ["op-1"]);
+	await act(async () => page.transport.finish("succeeded"));
+	assert.equal(page.reads(), 1, "late success after cancellation is inert");
+	assert.equal(page.transport.calls.accounts, 1);
 	assert.equal(
 		page.band().getAttribute("data-team-bridge-transfer-signin"),
 		"idle",

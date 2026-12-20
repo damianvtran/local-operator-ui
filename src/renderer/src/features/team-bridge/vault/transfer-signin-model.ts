@@ -18,23 +18,6 @@ import type { SignInState } from "@features/providers/sign-in-flow";
 /** The Radient provider id: the backend's `POST /v1/auth/login` key. */
 export const TRANSFER_SIGNIN_PROVIDER = "radient";
 
-/**
- * What THIS banner has done since it mounted.
- *
- * `null` until the member presses Sign in here. A settled state the shared
- * session already held (a sign-in finished in Settings an hour ago) is not this
- * banner's to explain, so without a press the banner reads idle.
- *
- * `checkedOperation` is the id of the successful operation whose status
- * re-read has answered. It is what separates "finishing" (the re-read is in
- * flight) from "signed in, but the runtime still says no key" - the second is a
- * real state (the key publish failed) and must not loop back to a bare "Sign in"
- * as if nothing had happened.
- */
-export type TransferSigninAttempt = {
-	checkedOperation: string | null;
-} | null;
-
 export type TransferSigninView =
 	/** Nothing to draw: the runtime did not ask for the sign-in. */
 	| { kind: "hidden" }
@@ -52,9 +35,12 @@ export type TransferSigninView =
 export function transferSigninView(input: {
 	required: boolean;
 	flow: SignInState;
-	attempt: TransferSigninAttempt;
+	/** Show only this banner's own failure or no-key receipt. */
+	attemptedHere: boolean;
+	/** Even a sign-in in Settings can make the cached offer stale. */
+	checking: boolean;
 }): TransferSigninView {
-	const { required, flow, attempt } = input;
+	const { required, flow, attemptedHere, checking } = input;
 	if (!required) return { kind: "hidden" };
 	/*
 	 * A RUNNING FLOW IS SHOWN WHOEVER STARTED IT. It is the one Radient sign-in
@@ -64,14 +50,13 @@ export function transferSigninView(input: {
 	if (flow.phase === "starting" || flow.phase === "active") {
 		return { kind: "signing_in", openFailed: flow.openFailed };
 	}
-	if (flow.phase !== "settled" || attempt === null) {
+	if (checking) return { kind: "finishing" };
+	if (flow.phase !== "settled" || !attemptedHere) {
 		return { kind: "idle", failure: null, notCleared: false };
 	}
 	const operation = flow.operation;
 	if (operation?.state === "succeeded") {
-		return attempt.checkedOperation === operation.id
-			? { kind: "idle", failure: null, notCleared: true }
-			: { kind: "finishing" };
+		return { kind: "idle", failure: null, notCleared: true };
 	}
 	return {
 		kind: "idle",

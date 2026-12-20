@@ -9,14 +9,20 @@ import {
 import { desktopKeys } from "@shared/api/local-operator/desktop-hooks";
 import { NOTICE_BAND } from "@shared/components/common/notice-band";
 import { Alert, Button } from "@shared/components/ui";
+import { radientAuthorityEpoch } from "@shared/hooks/radient-account-authority";
 import { rereadVerdictAfterSignIn } from "@shared/hooks/use-radient-session-issue";
 import { commissionAccountRead } from "@shared/hooks/use-radient-user-query";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
-import { type QueryClient, useQueryClient } from "@tanstack/react-query";
+import {
+	type QueryClient,
+	matchQuery,
+	notifyManager,
+	useQueryClient,
+} from "@tanstack/react-query";
 import { KeyRound } from "lucide-react";
-import { type FC, useEffect, useRef, useState } from "react";
+import { type FC, useCallback, useSyncExternalStore } from "react";
 import {
 	type AgentMessagesStatus,
 	agentMessagesTransferSigninRequired,
@@ -25,7 +31,6 @@ import { agentMessagesModel } from "../../agent-messages/use-agent-messages";
 import { teamBridgeKeys } from "../team-bridge-keys";
 import {
 	TRANSFER_SIGNIN_PROVIDER,
-	type TransferSigninAttempt,
 	type TransferSigninView,
 	transferSigninView,
 } from "./transfer-signin-model";
@@ -54,12 +59,13 @@ const desktopTransferSigninDeps = (): TransferSigninDeps => ({
  * The sign-in rewrites the Radient credential, and `provider-detail.tsx` is
  * explicit that EVERY surface completing a Radient sign-in must commission the
  * account read (and drop the provider/catalogue reads and the login verdict),
- * or the sidebar foot keeps whatever the old credential recorded. This banner
- * is such a surface, so it does the same four things - nothing more.
+ * or the sidebar foot keeps whatever the old credential recorded. The shared
+ * account transition also refreshes Team Bridge, even if Settings attached last.
  */
 function refreshAfterRadientSignIn(queryClient: QueryClient): void {
 	void queryClient.invalidateQueries({ queryKey: desktopKeys.providers });
 	void queryClient.invalidateQueries({ queryKey: desktopKeys.catalogue });
+	agentMessagesModel.invalidateStatus();
 	void commissionAccountRead(queryClient);
 	void rereadVerdictAfterSignIn(queryClient);
 }
@@ -130,7 +136,7 @@ export const TransferSigninBannerView: FC<TransferSigninBannerViewProps> = ({
 				<Alert
 					variant="info"
 					icon={<KeyRound className="size-4" aria-hidden={true} />}
-					className={cn(NOTICE_BAND, "border-transparent")}
+					className={cn(NOTICE_BAND, "items-start border-transparent")}
 				>
 					<div className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
 						{/*
@@ -151,10 +157,10 @@ export const TransferSigninBannerView: FC<TransferSigninBannerViewProps> = ({
 								{detail}
 							</p>
 						</div>
-						<span className="ms-auto flex min-h-7 shrink-0 flex-wrap items-center gap-2">
+						<span className="ms-auto flex min-h-7 max-w-full flex-wrap items-center gap-2 self-center">
 							{view.kind === "signing_in" && view.openFailed && (
 								<Button
-									variant="secondary"
+									variant="primary"
 									size="sm"
 									onClick={onReopen}
 									data-team-bridge-transfer-signin-action="reopen"
@@ -173,12 +179,12 @@ export const TransferSigninBannerView: FC<TransferSigninBannerViewProps> = ({
 								</Button>
 							)}
 							<Button
-								variant="primary"
+								variant={busy ? "ghost" : "primary"}
 								size="sm"
 								aria-disabled={busy || undefined}
-								// Disabled changes colour, never opacity: the `disabled:` pair the
-								// primary variant uses, keyed on the attribute this node carries.
-								className="aria-disabled:pointer-events-none aria-disabled:bg-sunken aria-disabled:text-ink-disabled"
+								// This label is the progress message, not disabled chrome. Keep
+								// it readable and reserve the accent for the available action.
+								className="aria-disabled:pointer-events-none aria-disabled:bg-sunken aria-disabled:text-ink-muted"
 								onClick={busy ? undefined : onSignIn}
 								data-team-bridge-transfer-signin-action="sign_in"
 							>
@@ -206,14 +212,18 @@ export const TransferSigninBannerView: FC<TransferSigninBannerViewProps> = ({
 };
 
 /**
- * The live banner: one shared Radient sign-in session, and a status re-read
- * after it succeeds so the band goes away on the runtime's word, not ours.
+ * The page remounts on every authority change, including A → pending → A.
+ * Keep only the latest press, never the operation body. Its receipt belongs
+ * to the original account and only the immediately succeeding write epoch.
  */
+type Attempt = { accountId: string; epoch: number; operationId?: string };
+const attempts = new WeakMap<QueryClient, Attempt>();
+
 const TransferSigninBannerLive: FC<{
+	accountId: string;
 	deps: () => TransferSigninDeps;
-}> = ({ deps }) => {
+}> = ({ accountId, deps }) => {
 	const queryClient = useQueryClient();
-	const [attempt, setAttempt] = useState<TransferSigninAttempt>(null);
 	/*
 	 * THE SAME SESSION THE PROVIDERS PANEL USES, keyed by provider id. A Radient
 	 * sign-in started in Settings shows here as running, and one started here
@@ -225,35 +235,48 @@ const TransferSigninBannerLive: FC<{
 		...deps(),
 		onSucceeded: () => refreshAfterRadientSignIn(queryClient),
 	}));
-	const succeededId =
-		state.phase === "settled" && state.operation?.state === "succeeded"
-			? state.operation.id
-			: null;
-	/*
-	 * THE STATUS RE-READ, once per successful operation this banner started.
-	 * The runtime publishes the transfer key inside the sign-in itself, so the
-	 * next status read says `ready` and the gate above unmounts the band. The
-	 * re-read is an invalidation of the page's own status query (it refetches
-	 * the active one), plus the shared model's, so Settings agrees on its next
-	 * boundary. When it answers and the band is still here, the runtime did NOT
-	 * get a key from that sign-in, and the view says so rather than offering the
-	 * same button as if nothing happened.
-	 */
-	const reread = useRef<string | null>(null);
-	useEffect(() => {
-		if (attempt === null || succeededId === null) return;
-		if (reread.current === succeededId) return;
-		reread.current = succeededId;
-		agentMessagesModel.invalidateStatus();
-		void queryClient
-			.invalidateQueries({ queryKey: teamBridgeKeys.status })
-			.finally(() => {
-				setAttempt((current) =>
-					current === null ? current : { checkedOperation: succeededId },
-				);
+	// An inactive invalidation resolves before any read. Observe the answer
+	// itself: an identical signin_required result can retain its data reference,
+	// and ready can land before the page's next render of the status prop.
+	const subscribe = useCallback(
+		(listener: () => void) => {
+			// Match useIsFetching's scheduler: observer attachment itself can
+			// emit cache events while the next owned page is rendering.
+			const changed = notifyManager.batchCalls(listener);
+			const filter = {
+				queryKey: teamBridgeKeys.statusFor(accountId),
+				exact: true,
+			};
+			return queryClient.getQueryCache().subscribe((event) => {
+				if (
+					(event.type === "updated" || event.type === "removed") &&
+					matchQuery(filter, event.query)
+				)
+					changed();
 			});
-	}, [attempt, succeededId, queryClient]);
-	const view = transferSigninView({ required: true, flow: state, attempt });
+		},
+		[queryClient, accountId],
+	);
+	const snapshot = () =>
+		queryClient.getQueryState<AgentMessagesStatus>(
+			teamBridgeKeys.statusFor(accountId),
+		);
+	const status = useSyncExternalStore(subscribe, snapshot, snapshot);
+	const attempt = attempts.get(queryClient);
+	const succeeded = state.operation?.state === "succeeded";
+	const checking = succeeded && status?.isInvalidated === true;
+	const view = transferSigninView({
+		required:
+			(!status || agentMessagesTransferSigninRequired(status.data)) &&
+			!(checking && status?.status === "error"),
+		flow: state,
+		attemptedHere:
+			attempt?.accountId === accountId &&
+			attempt.operationId === state.operation?.id &&
+			attempt.epoch + (succeeded ? 1 : 0) ===
+				radientAuthorityEpoch(queryClient),
+		checking,
+	});
 	if (view.kind === "hidden") return null;
 	return (
 		<TransferSigninBannerView
@@ -261,12 +284,25 @@ const TransferSigninBannerLive: FC<{
 			onSignIn={() => {
 				// Read the live phase: two presses in one tick must not start twice.
 				const live = flow.getState();
-				if (live.phase === "starting" || live.phase === "active") return;
-				reread.current = null;
-				setAttempt({ checkedOperation: null });
-				void flow.start(TRANSFER_SIGNIN_PROVIDER);
+				if (
+					live !== state ||
+					live.phase === "starting" ||
+					live.phase === "active"
+				)
+					return;
+				const press: Attempt = {
+					accountId,
+					epoch: radientAuthorityEpoch(queryClient),
+				};
+				attempts.set(queryClient, press);
+				void flow.start(TRANSFER_SIGNIN_PROVIDER).then(() => {
+					press.operationId = flow.getState().operation?.id;
+				});
 			}}
-			onCancel={() => void flow.cancel()}
+			onCancel={() => {
+				attempts.delete(queryClient);
+				void flow.cancel();
+			}}
 			onReopen={() => void flow.reopen()}
 		/>
 	);
@@ -285,6 +321,7 @@ export const TeamBridgeTransferSigninBanner: FC<{
 	/** Test/story seam; the app uses the real desktop transport. */
 	deps?: () => TransferSigninDeps;
 }> = ({ status, deps = desktopTransferSigninDeps }) => {
-	if (!agentMessagesTransferSigninRequired(status)) return null;
-	return <TransferSigninBannerLive deps={deps} />;
+	if (!status?.account_id || !agentMessagesTransferSigninRequired(status))
+		return null;
+	return <TransferSigninBannerLive accountId={status.account_id} deps={deps} />;
 };

@@ -31,10 +31,12 @@ import {
 	useQueryClient,
 } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
+import { teamBridgeKeys } from "../../features/team-bridge/team-bridge-keys";
 
 import {
 	beginRadientAuthoritySignOut,
 	beginRadientAuthorityTransition,
+	observedRadientAuthority,
 	radientAuthorityEpoch,
 	radientUserKeys,
 	settleRadientAuthority,
@@ -326,9 +328,30 @@ export async function commissionAccountRead(
 	// The previous account query remains cached for profile continuity, but may
 	// no longer authorize private Team Bridge data or asynchronous continuations.
 	beginRadientAuthorityTransition(queryClient);
+	const epoch = radientAuthorityEpoch(queryClient);
 	forgetAccountReadFailure();
+	// A Radient sign-in can publish a transfer key, including from Settings.
+	// The pending authority unmounts the entire owned page. Fence any old
+	// status read and mark even inactive answers stale *without* fetching
+	// under the departing account. The settled owner's observer re-reads.
+	const status = { queryKey: teamBridgeKeys.status };
+	void queryClient.cancelQueries(status);
+	void queryClient.invalidateQueries({ ...status, refetchType: "none" });
 	await queryClient.cancelQueries({ queryKey: radientUserKeys.all });
 	await queryClient.invalidateQueries({ queryKey: radientUserKeys.all });
+	// A fast same-account transition can be batched into one render, with
+	// no observer re-key. Join a re-read already in flight, never repeat one.
+	const owner = observedRadientAuthority(queryClient);
+	if (owner.epoch === epoch && owner.accountId) {
+		void queryClient.refetchQueries(
+			{
+				queryKey: teamBridgeKeys.statusFor(owner.accountId),
+				type: "active",
+				predicate: (query) => query.state.isInvalidated,
+			},
+			{ cancelRefetch: false },
+		);
+	}
 }
 
 /**
