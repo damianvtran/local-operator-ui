@@ -90,6 +90,12 @@ export type BackendSettingRowProps = {
 	saving: boolean;
 	/** The sentence from the last failed save, shown beside the row it is about. */
 	error: string | null;
+	/**
+	 * A line that is neither a success nor a failure: the backend's own
+	 * "Cancelled. No settings were changed." after the notice was declined. It is
+	 * announced politely and has no Retry, because nothing failed.
+	 */
+	notice?: string | null;
 	onDraftChange: (draft: SettingDraft) => void;
 	onSave: () => void;
 	onReset: () => void;
@@ -102,6 +108,7 @@ export const BackendSettingRow: FC<BackendSettingRowProps> = ({
 	gate,
 	saving,
 	error,
+	notice = null,
 	onDraftChange,
 	onSave,
 	onReset,
@@ -393,6 +400,12 @@ export const BackendSettingRow: FC<BackendSettingRowProps> = ({
 						)}
 					</div>
 				</div>
+
+				{notice && !error && (
+					<Alert variant="info" aria-live="polite" className="w-full">
+						{notice}
+					</Alert>
+				)}
 
 				{error && (
 					// `role="alert"` because this appears in response to an ACTION: the
