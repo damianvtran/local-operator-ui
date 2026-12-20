@@ -162,6 +162,25 @@ export function useChatTagDrag(options: Options) {
 		refresh();
 		frame.current = requestAnimationFrame(tick);
 	};
+	// setTimeout is allowed to fire a fraction of a millisecond before the
+	// performance.now() clock that stamped `started` reaches the hold, and the
+	// phase check then reads "pending". Without a retry that hold is lost until
+	// the next pointer event, so wait out the remainder instead.
+	const holdTimer = useRef<(gesture: Gesture, delay: number) => void>(() => {});
+	holdTimer.current = (gesture, delay) => {
+		gesture.timer = setTimeout(() => {
+			gesture.timer = null;
+			if (live.current !== gesture || gesture.armed) return;
+			const elapsed = performance.now() - gesture.started;
+			const phase = tagDragPhase(
+				elapsed,
+				Math.hypot(gesture.lastX - gesture.x, gesture.lastY - gesture.y),
+			);
+			if (phase === "armed") armGesture.current(gesture);
+			else if (phase === "pending")
+				holdTimer.current(gesture, Math.max(1, TAG_DRAG_HOLD_MS - elapsed));
+		}, delay);
+	};
 	finish.current = (commit) => {
 		const gesture = live.current;
 		if (!gesture) return;
@@ -349,16 +368,8 @@ export function useChatTagDrag(options: Options) {
 				capture: event.currentTarget,
 				timer: null,
 			};
-			gesture.timer = setTimeout(() => {
-				if (
-					tagDragPhase(
-						performance.now() - gesture.started,
-						Math.hypot(gesture.lastX - gesture.x, gesture.lastY - gesture.y),
-					) === "armed"
-				)
-					armGesture.current(gesture);
-			}, TAG_DRAG_HOLD_MS);
 			live.current = gesture;
+			holdTimer.current(gesture, TAG_DRAG_HOLD_MS);
 		},
 	};
 }
