@@ -223,6 +223,7 @@ import enUiTeamBridgeLeave from "./catalogues/en/ui.teamBridge.leave.json";
 import enUiTeamBridgeMessageEdit from "./catalogues/en/ui.teamBridge.messageEdit.json";
 import enUiTeamBridgeRename from "./catalogues/en/ui.teamBridge.rename.json";
 import enUiTeamBridgeThreadRow from "./catalogues/en/ui.teamBridge.threadRow.json";
+import enUiTeamBridgeTransferDetails from "./catalogues/en/ui.teamBridge.transferDetails.json";
 import enUiTeamBridgeVault from "./catalogues/en/ui.teamBridge.vault.json";
 import enUiTeamBridgeCrossing from "./catalogues/en/ui.teamBridgeCrossing.json";
 import enUiTeamBridgeTrial from "./catalogues/en/ui.teamBridgeTrial.json";
@@ -1898,6 +1899,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiTeamBridgeMessageEdit,
 	...enUiTeamBridgeRename,
 	...enUiTeamBridgeThreadRow,
+	...enUiTeamBridgeTransferDetails,
 	...enUiTeamBridgeVault,
 	...enUiTeamBridgeCrossing,
 	...enUiTeamBridgeTrial,
@@ -16646,6 +16648,11 @@ export type MessageParams = {
 	};
 	"ui.teamBridge.threadRow.last": { when: string; time: string };
 	"ui.teamBridge.threadRow.unread_badge": { count: number; label: string };
+	"ui.teamBridge.transferDetails.access": undefined;
+	"ui.teamBridge.transferDetails.incoming": undefined;
+	"ui.teamBridge.transferDetails.invalidate": undefined;
+	"ui.teamBridge.transferDetails.title": undefined;
+	"ui.teamBridge.transferDetails.view_details": undefined;
 	"ui.teamBridge.vault.card.canceled_hint": undefined;
 	"ui.teamBridge.vault.card.confirm_freeze": undefined;
 	"ui.teamBridge.vault.card.confirm_freeze_aria": { last4: string };

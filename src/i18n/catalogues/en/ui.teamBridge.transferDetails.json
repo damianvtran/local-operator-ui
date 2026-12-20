@@ -1,0 +1,7 @@
+{
+	"ui.teamBridge.transferDetails.incoming": "Incoming credential",
+	"ui.teamBridge.transferDetails.title": "Credential transfer",
+	"ui.teamBridge.transferDetails.view_details": "View transfer details",
+	"ui.teamBridge.transferDetails.access": "This transfer offers a separate copy, not access to the sender’s Vault. If the recipient’s agent saves the copy, the recipient can ask it to use the credential.",
+	"ui.teamBridge.transferDetails.invalidate": "A saved copy remains after the transfer expires or is revoked. To invalidate it, rotate the credential where it was issued."
+}

@@ -1,3 +1,12 @@
+import { Button } from "@shared/components/ui/button";
+import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogHeader,
+	DialogTitle,
+	DialogTrigger,
+} from "@shared/components/ui/dialog";
 import { Tooltip } from "@shared/components/ui/tooltip";
 import { formatDate, t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
@@ -17,8 +26,8 @@ export type TeamBridgeTransferPillProps = {
 
 const LABEL_KEY = {
 	sent: "ui.teamBridge.vault.transfer.sent",
-	received: "ui.teamBridge.vault.transfer.received",
-	unknown: "ui.teamBridge.vault.transfer.shared",
+	received: "ui.teamBridge.transferDetails.incoming",
+	unknown: "ui.teamBridge.transferDetails.title",
 } as const;
 
 /** First-strong isolate / pop directional isolate (see `partyLine`). */
@@ -76,21 +85,10 @@ function partyLine(
 }
 
 /**
- * The compact pill a credential transfer draws instead of an empty bubble.
- *
- * Visual language is the Vault pill's (`VaultCredentialPill`): `sunken`
- * tonal ground, accent lock, `meta` type, the same 28px row. It deliberately
- * DIFFERS in one way: it is not a button and has no trailing external-link
- * glyph. A transfer marker is a display commitment, not a capability - there
- * is no Console page for it and nothing a click could open without becoming
- * a path to the value - so the pill offers no hover step and no action.
- *
- * It is still a tab stop: every detail (who, to whom, when, the delivery
- * state) lives in the tooltip, and a reading reachable only by pointer
- * strands keyboard users (same idiom as the session-status readout). The
- * same details ride in a visually hidden span so a screen reader gets them on
- * focus without waiting for the tooltip; the tooltip copy is then hidden from
- * the accessibility tree so nothing is announced twice.
+ * A transfer records a post, not delivery or a save. Unlike an ordinary Vault
+ * item it has no Console link or status lookup. The dialog has exactly the
+ * same inputs as the tooltip: display names and the message time, never a
+ * transfer reference. The native trigger handles both keyboard and pointer.
  */
 export const TeamBridgeTransferPill: FC<TeamBridgeTransferPillProps> = ({
 	direction,
@@ -104,7 +102,7 @@ export const TeamBridgeTransferPill: FC<TeamBridgeTransferPillProps> = ({
 	const time = Number.isNaN(at.getTime())
 		? null
 		: formatDate(at, { dateStyle: "medium", timeStyle: "short" }, locale);
-	const delivered = t("ui.teamBridge.vault.transfer.delivered");
+	const viewDetails = t("ui.teamBridge.transferDetails.view_details");
 	const lines = [
 		partyLine(
 			"from",
@@ -123,46 +121,63 @@ export const TeamBridgeTransferPill: FC<TeamBridgeTransferPillProps> = ({
 				)
 			: null,
 		time ? { id: "time", text: time, content: time } : null,
-		{ id: "state", text: delivered, content: delivered },
 	].filter((line): line is TooltipLine => line !== null);
+	// Inherit the locale direction in both portals; isolate only the names.
+	const metadata = lines.map((line) => (
+		<span key={line.id} data-transfer-line={line.id}>
+			{line.content}
+		</span>
+	));
 	return (
 		<div data-transfer-pills="" className="mt-0.5 flex min-w-0">
-			<Tooltip
-				disableHoverableContent
-				align="start"
-				collisionPadding={8}
-				className="max-w-72 whitespace-normal wrap-anywhere px-3 py-2"
-				content={
-					<span aria-hidden="true" className="flex flex-col gap-1">
-						<span className="font-medium">{label}</span>
-						{lines.map((line, index) => (
-							<span
-								key={line.id}
-								/* No `dir` here: every line inherits the locale's
-								   direction so they share one inline-start edge; only
-								   the names are isolated (see `partyLine`). */
-								data-transfer-line={line.id}
-								className={
-									index === lines.length - 1 ? "text-ink" : "text-ink-muted"
-								}
-							>
-								{line.content}
+			<Dialog>
+				<Tooltip
+					disableHoverableContent
+					align="start"
+					collisionPadding={8}
+					className="max-w-72 whitespace-normal wrap-anywhere px-3 py-2"
+					content={
+						<span aria-hidden="true" className="flex flex-col gap-1">
+							<span className="font-medium">{label}</span>
+							<span className="flex flex-col gap-1 text-ink-muted">
+								{metadata}
 							</span>
-						))}
-					</span>
-				}
-			>
-				<span
-					/* biome-ignore lint/a11y/noNoninteractiveTabindex: a focusable readout is the honest form for a reading that can never open; its details live in the tooltip */
-					tabIndex={0}
-					data-transfer-pill={direction}
-					className="inline-flex min-h-7 max-w-full min-w-0 cursor-default items-center gap-1.5 rounded-sm bg-sunken px-2 py-1 align-middle font-medium text-ink text-meta focus-visible:outline-offset-1"
+							<span>{viewDetails}</span>
+						</span>
+					}
 				>
-					<Lock size={14} aria-hidden="true" className="shrink-0 text-accent" />
-					<span className="min-w-0 truncate">{label}</span>
-					<span className="sr-only">{` · ${lines.map((line) => line.text).join(" · ")}`}</span>
-				</span>
-			</Tooltip>
+					<DialogTrigger asChild>
+						<Button
+							type="button"
+							variant="tonal"
+							size="sm"
+							data-transfer-pill={direction}
+							className="max-w-full min-w-0 cursor-pointer gap-1.5 text-start align-middle"
+						>
+							<Lock aria-hidden="true" className="text-accent" />
+							<span className="min-w-0 truncate">{label}</span>
+							<span className="sr-only">{` · ${[...lines.map((line) => line.text), viewDetails].join(" · ")}`}</span>
+						</Button>
+					</DialogTrigger>
+				</Tooltip>
+				<DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md overflow-y-auto wrap-anywhere text-start text-body-sm text-ink">
+					<DialogHeader>
+						<DialogTitle className="flex items-center gap-2 text-title">
+							<Lock
+								size={18}
+								aria-hidden="true"
+								className="shrink-0 text-accent"
+							/>
+							{t("ui.teamBridge.transferDetails.title")}
+						</DialogTitle>
+						<DialogDescription asChild>
+							<span className="flex flex-col gap-0.5">{metadata}</span>
+						</DialogDescription>
+					</DialogHeader>
+					<p>{t("ui.teamBridge.transferDetails.access")}</p>
+					<p>{t("ui.teamBridge.transferDetails.invalidate")}</p>
+				</DialogContent>
+			</Dialog>
 		</div>
 	);
 };

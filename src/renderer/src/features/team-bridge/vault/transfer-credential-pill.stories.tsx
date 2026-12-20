@@ -14,7 +14,7 @@ import { TeamBridgeMessageList } from "../team-bridge-message-list";
  * messages around it. A transfer is an empty-body agent DM carrying
  * `transfer: {v, id, receipt_digest}`; before this pill it drew an empty
  * bubble. Every reading a reviewer has to see: the sender's owner ("Credential
- * sent"), the recipient's owner ("Credential received"), a viewer-less caller
+ * sent"), the recipient's owner ("Incoming credential"), a viewer-less caller
  * (the neutral reading), and the tooltip OPEN through the keyboard path.
  * Switch the toolbar theme to check light and dark.
  *
@@ -129,7 +129,7 @@ const openByKeyboard = async ({
 	canvasElement.querySelector<HTMLElement>("[data-transfer-pill]")?.focus();
 	await waitFor(() =>
 		expect(screen.getByRole("tooltip")).toHaveTextContent(
-			t("ui.teamBridge.vault.transfer.delivered"),
+			t("ui.teamBridge.transferDetails.view_details"),
 		),
 	);
 };
