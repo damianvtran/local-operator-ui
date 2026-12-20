@@ -1,4 +1,9 @@
 {
+	"ui.chat.radient_session.action.not_now": {
+		"role": "action",
+		"tone": "plain, calm",
+		"note": "Session-scoped dismissal on the non-tunnel composer callout. Hides the callout for this session and returns focus to the composer; Settings -> Providers remains reachable."
+	},
 	"ui.chat.radient_session.action.open_console": {
 		"role": "action",
 		"tone": "plain",
@@ -14,6 +19,11 @@
 		"tone": "plain",
 		"note": "Names the place, not the verb: the backend's sentence above it already carries the instruction. Name the Settings page and its Providers section with the locale's OWN terms from the shipped navigation (es Ajustes, zh-CN 设置 / 提供商, fr Paramètres, and so on) -- never the English labels, which the app itself does not show in that locale. Only product names (Radient, Local Operator) stay in Latin. Corrected 2026-10-29: an earlier note said to keep Settings and Providers in Latin, which contradicted every shipped locale's navigation and produced one Latin string per locale in an otherwise localized sentence."
 	},
+	"ui.chat.radient_session.prose.cancelled": {
+		"role": "alert body",
+		"tone": "plain, calm, neutral",
+		"note": "Fallback shown when the browser OAuth flow settles as cancelled (e.g. user canceled consent or backed out of inline MFA setup) without an explicit backend sentence. Must stay neutral and never blame the user or claim MFA failed."
+	},
 	"ui.chat.radient_session.prose.input_required": {
 		"role": "alert body",
 		"tone": "plain",
@@ -21,6 +31,32 @@
 		"placeholders": {
 			"message": "The backend's sentence, already in the active language."
 		}
+	},
+	"ui.chat.radient_session.prose.mfa_enrollment_required": {
+		"role": "alert body",
+		"tone": "plain, calm",
+		"note": "Shown when the Radient session ended because an organization enforces two-step verification and the user has not set up an authenticator app yet. Keep Radient in Latin and preserve {org_name} verbatim; do not add manual bidi control characters (the renderer isolates {org_name} in <bdi>). Never mention terminal commands.",
+		"placeholders": {
+			"org_name": "Sanitized name of the organization requiring two-step verification."
+		}
+	},
+	"ui.chat.radient_session.prose.mfa_enrollment_required_generic": {
+		"role": "alert body",
+		"tone": "plain, calm",
+		"note": "Generic fallback for mfa_enrollment_required when no organization name is available. Keep Radient in Latin; never mention terminal commands."
+	},
+	"ui.chat.radient_session.prose.mfa_reauth_required": {
+		"role": "alert body",
+		"tone": "plain, calm",
+		"note": "Shown when the Radient session ended because an organization requires a sign-in verified with two-step verification and the user must sign in again with an authenticator code. Keep Radient in Latin and preserve {org_name} verbatim; do not add manual bidi control characters (the renderer isolates {org_name} in <bdi>). Never mention terminal commands.",
+		"placeholders": {
+			"org_name": "Sanitized name of the organization requiring a two-step-verified sign-in."
+		}
+	},
+	"ui.chat.radient_session.prose.mfa_reauth_required_generic": {
+		"role": "alert body",
+		"tone": "plain, calm",
+		"note": "Generic fallback for mfa_reauth_required when no organization name is available. Keep Radient in Latin; never mention terminal commands."
 	},
 	"ui.chat.radient_session.prose.needs_sign_in": {
 		"role": "alert body",
@@ -33,11 +69,27 @@
 	},
 	"ui.chat.radient_session.prose.signing_in": {
 		"role": "alert body",
-		"tone": "plain"
+		"tone": "plain",
+		"note": "In-flight sign-in status when a tunnel connector is configured on this machine. Mentions the 10-minute browser callback window."
+	},
+	"ui.chat.radient_session.prose.signing_in_no_tunnel": {
+		"role": "alert body",
+		"tone": "plain",
+		"note": "In-flight sign-in status when no tunnel connector is configured on this machine. Must NOT mention a connector or tunnel; keep Radient in Latin. Mentions the 10-minute browser callback window."
 	},
 	"ui.chat.radient_session.title.input_required": {
 		"role": "alert title",
 		"tone": "plain"
+	},
+	"ui.chat.radient_session.title.mfa_enrollment_required": {
+		"role": "alert title",
+		"tone": "plain",
+		"note": "Alert title when the user needs to set up two-step verification for Radient. Keep Radient in Latin."
+	},
+	"ui.chat.radient_session.title.mfa_reauth_required": {
+		"role": "alert title",
+		"tone": "plain",
+		"note": "Alert title when the user needs to confirm two-step verification by signing in to Radient again with an authenticator code. Keep Radient in Latin."
 	},
 	"ui.chat.radient_session.title.needs_sign_in": {
 		"role": "alert title",

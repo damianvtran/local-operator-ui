@@ -31,6 +31,7 @@ import {
 	useQueryClient,
 } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
+import { isOrgMfaRefusalCode } from "../../../../shared/radient-org-mfa";
 import { teamBridgeKeys } from "../../features/team-bridge/team-bridge-keys";
 
 import {
@@ -120,7 +121,11 @@ export function classifyRadientAccountFailure(
 ): Exclude<RadientAccountRead, "checking" | "ready"> {
 	if (error instanceof DesktopControlError) {
 		if (error.code === RADIENT_NO_CREDENTIAL_CODE) return "signed-out";
-		if (error.code === RADIENT_CREDENTIAL_REFUSED_CODE) return "refused";
+		if (
+			error.code === RADIENT_CREDENTIAL_REFUSED_CODE ||
+			isOrgMfaRefusalCode(error.code)
+		)
+			return "refused";
 		if (error.code === RADIENT_UPSTREAM_FAILED_CODE) return "unavailable";
 		if (error.status === 409 && /sign in to radient/i.test(error.message)) {
 			return "signed-out";

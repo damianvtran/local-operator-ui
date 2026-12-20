@@ -1,4 +1,5 @@
 import type { AgentMessagesStatus } from "../../../../shared/agent-messages-contract";
+import { isOrgMfaRefusalCode } from "../../../../shared/radient-org-mfa";
 import { teamBridgeAgentSessionSchema } from "../../../../shared/team-bridge-contract";
 import type {
 	TeamBridgeConversation,
@@ -1259,6 +1260,7 @@ export function visibleConversationRows(
  */
 export type TeamBridgeEligibility =
 	| "signed_out"
+	| "mfa_required"
 	| "update_required"
 	| "rate_limited"
 	| "unavailable"
@@ -1293,6 +1295,8 @@ export function teamBridgeEligibility(
 	 */
 	if (status.state === "unavailable" && isRateLimitedCode(status.error?.code))
 		return "rate_limited";
+	if (status.state === "unavailable" && isOrgMfaRefusalCode(status.error?.code))
+		return "mfa_required";
 	if (status.state === "unavailable") return "unavailable";
 	if (status.surface_state === "A") return "plan_required";
 	/*
@@ -1361,6 +1365,7 @@ export function personDisplayLabel(
  */
 export type DirectoryFailureKind =
 	| "sign_in"
+	| "mfa_required"
 	| "plan"
 	| "invalid"
 	| "outdated"
@@ -1374,6 +1379,7 @@ export function directoryFailureKind(error: unknown): DirectoryFailureKind {
 		typeof candidate?.status === "number" ? candidate.status : null;
 	const code = typeof candidate?.code === "string" ? candidate.code : null;
 	if (status === 401) return "sign_in";
+	if (status === 403 && isOrgMfaRefusalCode(code)) return "mfa_required";
 	if (status === 403 && code === "bridge_not_available") return "plan";
 	if (status === 403) return "refused";
 	// A 422 from the LOCAL route is a client-side grammar refusal, not an old

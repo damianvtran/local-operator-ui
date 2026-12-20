@@ -23,6 +23,7 @@
  * number is the host's, never a literal here.
  */
 
+import { Spinner } from "@shared/components/common/spinner";
 import {
 	Alert,
 	Button,
@@ -219,6 +220,18 @@ export type GuardSettingsViewProps = {
 	busyTenant: string | null;
 	/** The last write that failed, by tenant: the calm "nothing changed" line. */
 	failedTenant: string | null;
+	/** Optional desktop-authored refusal guidance (e.g. 403 org-MFA) for `failedTenant`. */
+	failedMessage?: string | null;
+	/** True when `failedTenant` requires a fresh Radient sign-in (403 org-MFA). */
+	failedNeedsSignIn?: boolean;
+	/** True while a browser Radient sign-in started from the org-MFA alert is in flight. */
+	signingIn?: boolean;
+	/** Feedback from a canceled or failed sign-in attempt, kept beside the retryable guidance. */
+	signInFeedback?: string | null;
+	/** Launches the Radient OAuth sign-in flow when `failedNeedsSignIn` is true. */
+	onSignIn?: () => void;
+	/** Cancels an in-flight Radient OAuth sign-in started from the org-MFA alert. */
+	onCancelSignIn?: () => void;
 	/** What the last Stop sharing answered, by tenant (never an error for revoke_pending). */
 	revoked: Pick<GuardRevokeResult, "tenant" | "status"> | null;
 	onRevoke: (tenant: string) => void;
@@ -240,6 +253,12 @@ const OrgBlock: FC<{
 	status: GuardStatus;
 	busy: boolean;
 	failed: boolean;
+	failedMessage?: string | null;
+	failedNeedsSignIn?: boolean;
+	signingIn?: boolean;
+	signInFeedback?: string | null;
+	onSignIn?: () => void;
+	onCancelSignIn?: () => void;
 	revoked: GuardSettingsViewProps["revoked"];
 	workSessions?: React.ReactNode;
 	onAskRevoke: (tenant: string, opener: HTMLElement) => void;
@@ -249,6 +268,12 @@ const OrgBlock: FC<{
 	status,
 	busy,
 	failed,
+	failedMessage,
+	failedNeedsSignIn,
+	signingIn,
+	signInFeedback,
+	onSignIn,
+	onCancelSignIn,
 	revoked,
 	workSessions,
 	onAskRevoke,
@@ -339,7 +364,51 @@ const OrgBlock: FC<{
 			) : null}
 			{failed ? (
 				<Alert variant="warning" role="alert" data-testid="guard-write-failed">
-					{t("ui.guard.screen_failed")}
+					<div className="flex min-w-0 flex-col items-start gap-2">
+						<span className="max-w-full break-words [overflow-wrap:anywhere]">
+							{failedMessage || t("ui.guard.screen_failed")}
+						</span>
+						{signInFeedback ? (
+							<span
+								className="max-w-full break-words [overflow-wrap:anywhere] text-meta text-ink-muted"
+								data-testid="guard-sign-in-feedback"
+							>
+								{signInFeedback}
+							</span>
+						) : null}
+						{failedNeedsSignIn && signingIn ? (
+							<div
+								className="flex flex-wrap items-center gap-3"
+								data-testid="guard-signing-in"
+							>
+								<Spinner size="sm" />
+								<output className="text-body-sm text-ink-muted">
+									{t("ui.chat.radient_session.title.signing_in")}
+								</output>
+								{onCancelSignIn ? (
+									<Button
+										type="button"
+										variant="linkQuiet"
+										size="sm"
+										className="cursor-pointer text-body-sm underline"
+										onClick={onCancelSignIn}
+									>
+										{t("ui.common.actions.cancel")}
+									</Button>
+								) : null}
+							</div>
+						) : failedNeedsSignIn && onSignIn ? (
+							<Button
+								type="button"
+								variant="link"
+								size="sm"
+								className="cursor-pointer text-body-sm underline"
+								onClick={onSignIn}
+							>
+								{t("ui.chat.radient_session.action.sign_in")}
+							</Button>
+						) : null}
+					</div>
 				</Alert>
 			) : null}
 			<div className="flex items-center gap-2">
@@ -383,6 +452,12 @@ export const GuardSettingsView: FC<GuardSettingsViewProps> = ({
 	nonTeamLoading,
 	busyTenant,
 	failedTenant,
+	failedMessage,
+	failedNeedsSignIn,
+	signingIn,
+	signInFeedback,
+	onSignIn,
+	onCancelSignIn,
 	revoked,
 	onRevoke,
 	onShareAgain,
@@ -463,6 +538,20 @@ export const GuardSettingsView: FC<GuardSettingsViewProps> = ({
 						status={status}
 						busy={busyTenant === org.tenant}
 						failed={failedTenant === org.tenant}
+						failedMessage={
+							failedTenant === org.tenant ? failedMessage : undefined
+						}
+						failedNeedsSignIn={
+							failedTenant === org.tenant ? failedNeedsSignIn : undefined
+						}
+						signingIn={failedTenant === org.tenant ? signingIn : undefined}
+						signInFeedback={
+							failedTenant === org.tenant ? signInFeedback : undefined
+						}
+						onSignIn={failedTenant === org.tenant ? onSignIn : undefined}
+						onCancelSignIn={
+							failedTenant === org.tenant ? onCancelSignIn : undefined
+						}
 						revoked={revoked}
 						workSessions={renderWorkSessions?.(org)}
 						onAskRevoke={(tenant, opener) => {

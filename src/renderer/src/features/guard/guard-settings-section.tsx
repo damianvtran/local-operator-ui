@@ -5,10 +5,15 @@
  */
 
 import { useMembershipsQuery } from "@features/agent-hub/hooks/use-memberships-query";
+import { RemoteSignIn } from "@features/remote-compute/remote-sign-in";
+import { DesktopControlError } from "@shared/api/local-operator/desktop-api";
 import { useRadientAuth } from "@shared/hooks";
-import { type FC, useState } from "react";
+import type { RadientSignInOutcome } from "@shared/hooks/use-radient-session-issue";
+import { t } from "@shared/i18n";
+import { type FC, useCallback, useRef, useState } from "react";
 import type { GuardRevokeResult } from "../../../../shared/guard-status";
 import { isGuardOrgSharing } from "../../../../shared/guard-work-scope";
+import { isOrgMfaRefusalCode } from "../../../../shared/radient-org-mfa";
 import {
 	useGuardNonTeamCard,
 	useGuardNoticeContext,
@@ -61,8 +66,60 @@ export const GuardSettingsSection: FC = () => {
 	const card = useGuardNonTeamCard(
 		nonTeam === true && roleKnown && viewerRole !== "member",
 	);
-	const [failed, setFailed] = useState<string | null>(null);
+	const [failed, setFailed] = useState<{
+		tenant: string;
+		message: string | null;
+		needsSignIn: boolean;
+	} | null>(null);
+	const [signingIn, setSigningIn] = useState(false);
+	const [signInFeedback, setSignInFeedback] = useState<string | null>(null);
 	const [revoked, setRevoked] = useState<GuardRevokeResult | null>(null);
+	const signInCancelRef = useRef<(() => void) | null>(null);
+
+	const handleStartSignIn = useCallback(() => {
+		setSignInFeedback(null);
+		setSigningIn(true);
+	}, []);
+
+	const handleCancelSignIn = useCallback(() => {
+		signInCancelRef.current?.();
+	}, []);
+
+	const handleSignInSettled = useCallback((outcome?: RadientSignInOutcome) => {
+		setSigningIn(false);
+		if (outcome?.kind === "succeeded" && outcome.healed) {
+			setFailed(null);
+			setSignInFeedback(null);
+			return;
+		}
+		if (outcome?.kind === "succeeded") {
+			setSignInFeedback(t("ui.chat.radient_session.prose.not_cleared"));
+			return;
+		}
+		if (outcome?.kind === "cancelled") {
+			setSignInFeedback(outcome.source === "browser" ? outcome.message : null);
+			return;
+		}
+		if (outcome?.kind === "failed") {
+			setSignInFeedback(outcome.message);
+		}
+	}, []);
+
+	const recordFailure = (tenant: string, error: unknown) => {
+		setSignInFeedback(null);
+		if (
+			error instanceof DesktopControlError &&
+			isOrgMfaRefusalCode(error.code)
+		) {
+			setFailed({
+				tenant,
+				message: error.message.trim() || null,
+				needsSignIn: true,
+			});
+			return;
+		}
+		setFailed({ tenant, message: null, needsSignIn: false });
+	};
 
 	if (!observed || observed !== accountId || (!routes && waiting === 0))
 		return null;
@@ -88,46 +145,64 @@ export const GuardSettingsSection: FC = () => {
 			? (shareAgain.variables ?? null)
 			: null;
 	return (
-		<GuardSettingsView
-			load={load}
-			status={status.data ?? null}
-			role={viewerRole}
-			nonTeamCard={card.data ?? null}
-			nonTeamLoading={card.isPending && card.fetchStatus !== "idle"}
-			busyTenant={busyTenant}
-			failedTenant={failed}
-			revoked={revoked}
-			prompts={<GuardPromptEntries />}
-			renderWorkSessions={(org) =>
-				isGuardOrgSharing(org) ? (
-					<GuardOrgWorkSessions
-						accountId={accountId}
-						org={org}
-						canAnswer={status.data?.can_answer === true}
-					/>
-				) : null
-			}
-			renderRevokeNote={(org) => (
-				<GuardFalsePositiveLimitsFor
-					tenantId={org.tenant}
-					accountId={accountId}
-					testId="guard-revoke-fp-limits"
-					className="text-body-sm text-ink-muted"
+		<>
+			{signingIn ? (
+				<RemoteSignIn
+					cancelRef={signInCancelRef}
+					onSettled={handleSignInSettled}
 				/>
-			)}
-			onRevoke={(tenant) => {
-				setFailed(null);
-				setRevoked(null);
-				revoke.mutate(tenant, {
-					onSuccess: (result) => setRevoked(result),
-					onError: () => setFailed(tenant),
-				});
-			}}
-			onShareAgain={(tenant) => {
-				setFailed(null);
-				setRevoked(null);
-				shareAgain.mutate(tenant, { onError: () => setFailed(tenant) });
-			}}
-		/>
+			) : null}
+			<GuardSettingsView
+				load={load}
+				status={status.data ?? null}
+				role={viewerRole}
+				nonTeamCard={card.data ?? null}
+				nonTeamLoading={card.isPending && card.fetchStatus !== "idle"}
+				busyTenant={busyTenant}
+				failedTenant={failed?.tenant ?? null}
+				failedMessage={failed?.message ?? null}
+				failedNeedsSignIn={failed?.needsSignIn ?? false}
+				signingIn={signingIn}
+				signInFeedback={signInFeedback}
+				onSignIn={failed?.needsSignIn ? handleStartSignIn : undefined}
+				onCancelSignIn={signingIn ? handleCancelSignIn : undefined}
+				revoked={revoked}
+				prompts={<GuardPromptEntries />}
+				renderWorkSessions={(org) =>
+					isGuardOrgSharing(org) ? (
+						<GuardOrgWorkSessions
+							accountId={accountId}
+							org={org}
+							canAnswer={status.data?.can_answer === true}
+						/>
+					) : null
+				}
+				renderRevokeNote={(org) => (
+					<GuardFalsePositiveLimitsFor
+						tenantId={org.tenant}
+						accountId={accountId}
+						testId="guard-revoke-fp-limits"
+						className="text-body-sm text-ink-muted"
+					/>
+				)}
+				onRevoke={(tenant) => {
+					setFailed(null);
+					setSignInFeedback(null);
+					setRevoked(null);
+					revoke.mutate(tenant, {
+						onSuccess: (result) => setRevoked(result),
+						onError: (error) => recordFailure(tenant, error),
+					});
+				}}
+				onShareAgain={(tenant) => {
+					setFailed(null);
+					setSignInFeedback(null);
+					setRevoked(null);
+					shareAgain.mutate(tenant, {
+						onError: (error) => recordFailure(tenant, error),
+					});
+				}}
+			/>
+		</>
 	);
 };

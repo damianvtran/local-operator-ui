@@ -93,7 +93,7 @@ export function teamBridgeGateAction(
 	trialStartEnabled: boolean,
 ): TeamBridgeGateAction | null {
 	if (reason === "off" || reason === "off_local") return "settings";
-	if (reason === "signed_out") return "sign_in";
+	if (reason === "signed_out" || reason === "mfa_required") return "sign_in";
 	if (reason === "plan_required") return trialStartEnabled ? null : "see_plan";
 	// `update_required` and `unavailable`: nothing this panel can open helps.
 	return null;

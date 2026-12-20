@@ -71,7 +71,21 @@ import {
 import { useOptionalQueryClient } from "@shared/hooks/use-optional-query-client";
 import { commissionAccountRead } from "@shared/hooks/use-radient-user-query";
 import { type QueryClient, useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+	useCallback,
+	useEffect,
+	useRef,
+	useState,
+	useSyncExternalStore,
+} from "react";
+import {
+	type RadientOrgMfaReason,
+	parseRadientOrgMfaReason,
+	sanitizeVerdictOrgName,
+} from "../../../../shared/radient-org-mfa";
+
+export type { RadientOrgMfaReason };
+export { parseRadientOrgMfaReason, sanitizeVerdictOrgName };
 
 /**
  * How often the verdict is re-read while the window is in the foreground.
@@ -94,12 +108,25 @@ export const TUNNEL_VERDICT_POLL_MS = 60_000;
  */
 export const TUNNEL_LOGIN_PROVIDER = "radient";
 
-/** The tunnel-owning login's state, as the backend decides it. */
+/** The Radient login verdict, as `GET /v1/auth/status` decides it. */
 export type RadientLoginState = "ok" | "login_required" | "unknown";
+
+/**
+ * Known `radient_login.reason` values emitted alongside `login_required`, while
+ * still accepting future strings without breaking legacy or forward parsers.
+ */
+export type RadientLoginReason =
+	| RadientOrgMfaReason
+	| "session_policy"
+	| (string & {});
 
 export type RadientLoginVerdict = {
 	credential_id: number | null;
 	state: RadientLoginState;
+	/** Why the stored Radient grant can no longer renew, when known. */
+	reason?: RadientLoginReason | null;
+	/** Sanitized enforcing organization name (1..80 chars), omitted when absent. */
+	org_name?: string | null;
 };
 
 /** The command that clears the condition, or `null` when none exists. */
@@ -236,7 +263,16 @@ export type RadientRefusal = "sign-in-active" | "no-browser-flow";
  */
 export type RadientSessionIssue =
 	| { kind: "hidden" }
-	| { kind: "needs-sign-in"; remedy: TunnelRemedy }
+	| {
+			kind: "needs-sign-in";
+			remedy: TunnelRemedy;
+			/** Narrowed org-MFA reason, or `null` for generic / legacy dead grants. */
+			reason: RadientOrgMfaReason | null;
+			/** Sanitized org display name (only populated when `reason !== null`). */
+			orgName: string | null;
+			/** Whether this machine has a configured remote tunnel (`tunnel_remedy != null`). */
+			hasTunnel: boolean;
+	  }
 	/**
 	 * A sign-in from this app COMPLETED and the verdict still reads
 	 * `login_required` after the bounded re-read: the backend could not heal the
@@ -246,13 +282,28 @@ export type RadientSessionIssue =
 	 * account - never a terminal, and not Settings, whose Radient panel offers
 	 * only the same sign-in (design round 1, D1).
 	 */
-	| { kind: "not-cleared"; remedy: TunnelRemedy }
-	| { kind: "signing-in" }
+	| {
+			kind: "not-cleared";
+			remedy: TunnelRemedy;
+			reason: RadientOrgMfaReason | null;
+			orgName: string | null;
+			hasTunnel: boolean;
+	  }
+	| { kind: "signing-in"; hasTunnel: boolean }
 	| { kind: "input-required"; message: string }
 	| {
 			kind: "settled";
 			message: string;
 			canRetry: boolean;
+			/**
+			 * True when the backend settled the flow as `cancelled` (e.g. user
+			 * canceled consent or inline MFA setup in the browser via
+			 * `?error=access_denied`). Keeps retryable Sign in with calm neutral
+			 * treatment rather than `danger`.
+			 */
+			cancelled?: boolean;
+			/** Whether this machine has a configured remote tunnel (`tunnel_remedy != null`). */
+			hasTunnel?: boolean;
 			/**
 			 * Set only for the refusals the surface cannot clear itself: it is what
 			 * lets the callout offer an exit (a dismissal) where it offers no action,
@@ -302,12 +353,29 @@ type Phase =
 			kind: "settled";
 			message: string;
 			canRetry: boolean;
+			cancelled?: boolean;
 			refusal?: RadientRefusal;
 	  };
+
+/**
+ * Terminal outcome reported for a sign-in flow started by this hook.
+ *
+ * Carried beside `issue` so surfaces triggered from hybrid accounts (where
+ * `radient_login.state` may still be `"ok"` while an org-scoped endpoint
+ * returned `403 org_mfa_*`) can tell a successful heal apart from a browser
+ * cancellation, a local cancel, or a start/runtime failure even when `issue`
+ * remains `"hidden"`.
+ */
+export type RadientSignInOutcome =
+	| { kind: "succeeded"; healed: boolean }
+	| { kind: "cancelled"; source: "browser" | "local"; message: string }
+	| { kind: "failed"; message: string; refusal?: RadientRefusal };
 
 export type UseRadientSessionIssue = {
 	/** What to render, or `hidden`. */
 	issue: RadientSessionIssue;
+	/** Most recent terminal outcome for a flow started by this hook instance. */
+	lastOutcome: { seq: number; outcome: RadientSignInOutcome } | null;
 	/** Start a Radient sign-in. A no-op while one is running. */
 	start: () => void;
 	/** Cancel the sign-in this app started. */
@@ -323,7 +391,50 @@ export type UseRadientSessionIssue = {
 	 * describes the login, which is where the operator's next move belongs.
 	 */
 	dismiss: () => void;
+	/**
+	 * Session-scoped "Not now" dismissal for non-tunnel users (`!hasTunnel`).
+	 *
+	 * Hides the composer callout for the current verdict across conversation
+	 * switches in this renderer session while keeping Settings -> Providers
+	 * truthful and reachable. Clears automatically if the verdict heals and
+	 * later fails again, or if the user starts a sign-in.
+	 */
+	snooze: () => void;
 };
+
+/**
+ * Session-scoped non-tunnel dismissal, keyed by the dead verdict's
+ * `(credential_id, reason, org_name)` signature.
+ *
+ * Held in module memory (never `localStorage`) via `useSyncExternalStore` so
+ * pressing "Not now" stays quiet across conversation switches in the same app
+ * session, re-surfaces on a fresh app launch or a different dead grant, and
+ * never suppresses `useRadientLoginVerdict` in Settings -> Providers.
+ */
+let snoozedVerdictSignature: string | null = null;
+const snoozeListeners = new Set<() => void>();
+
+function subscribeSnooze(listener: () => void): () => void {
+	snoozeListeners.add(listener);
+	return () => {
+		snoozeListeners.delete(listener);
+	};
+}
+
+function readSnoozedSignature(): string | null {
+	return snoozedVerdictSignature;
+}
+
+function setSnoozedSignature(next: string | null): void {
+	if (snoozedVerdictSignature === next) return;
+	snoozedVerdictSignature = next;
+	for (const listener of snoozeListeners) listener();
+}
+
+/** Test hook: clear the session-scoped non-tunnel "Not now" dismissal. */
+export function resetRadientSessionSnooze(): void {
+	setSnoozedSignature(null);
+}
 
 /**
  * The ONE read of `GET /v1/auth/status` for the tunnel's login verdict, and its
@@ -376,12 +487,15 @@ function useRadientAuthStatus({
 	const capabilities = useDesktopCapabilities();
 	const { client, provided } = useOptionalQueryClient();
 	/*
-	 * Fail closed on the capability, which is a NEW key the backend advertises
-	 * only once it answers `radient_login` at all. A backend that predates it
-	 * would return a payload with no verdict, and reading that absence as "the
-	 * login is fine" is the one thing the key was added to prevent - so with no
-	 * `tunnel` feature there is no read and no callout, rather than a callout
-	 * that can never appear.
+	 * Fail closed on desktop auth/tunnel capability, NOT on `tunnel` alone.
+	 *
+	 * `GET /v1/auth/status` is an `auth` route and now emits `radient_login` for
+	 * both tunnel-configured machines AND non-tunnel machines whose stored
+	 * Radient OAuth grant died (for example under org-enforced two-step
+	 * verification, with `tunnel_remedy: null`). Gating on `auth || tunnel`
+	 * unlocks non-tunnel backends while remaining safe against older
+	 * pre-`radient_login` backends: an absent `radient_login` field renders as
+	 * `hidden` here and falls through to the account-read arm in Settings.
 	 *
 	 * AND FAIL CLOSED ON THE PROVIDER TOO, through this same fold rather than
 	 * only at the query below: a document with no `QueryClientProvider` (the
@@ -392,7 +506,9 @@ function useRadientAuthStatus({
 	 * the read is off.
 	 */
 	const enabled =
-		provided && desktopFeatureEnabled(capabilities.data, "tunnel");
+		provided &&
+		(desktopFeatureEnabled(capabilities.data, "auth") ||
+			desktopFeatureEnabled(capabilities.data, "tunnel"));
 
 	const status = useQuery(
 		{
@@ -466,12 +582,11 @@ export type RadientLoginVerdictOptions = {
  * The verdict alone, for a surface that renders it but does not start a sign-in
  * (the provider chip).
  *
- * `data` is `null` whenever nothing is known: no `tunnel` capability, a failed
- * read, or a payload without the key. Gating on the capability costs the chip
- * nothing it could otherwise have learned, because the backend shipped the
- * `tunnel` key and the `radient_login` field in one change (backend `5ebd6a53`,
- * `v0.61.2`): every runtime that can answer the verdict advertises the key. A
- * runtime without it is exactly the chip's absent-verdict floor, which
+ * `data` is `null` whenever nothing is known: neither `auth` nor `tunnel`
+ * capability is advertised, the read failed, or the payload predates
+ * `radient_login`. Gating on `auth || tunnel` lets non-tunnel machines read the
+ * org-MFA / dead-grant verdict emitted by `GET /v1/auth/status`, while older
+ * runtimes without the key still hit the chip's absent-verdict floor, which
  * `loginState` in `provider-labels.ts` handles from the app's own account read.
  *
  * `enabled` is re-applied to `data` for the reason the callout re-applies it: a
@@ -499,10 +614,20 @@ export type RadientSessionIssueOptions = {
 	 * same `setTimeout`, and a frozen clock would stall the flow under test.
 	 */
 	rereadDelayMs?: number;
+	/**
+	 * Whether a non-tunnel composer (`tunnel_remedy == null`) is actively using
+	 * Radient or just hit a Radient/org-MFA dead-grant refusal.
+	 *
+	 * Ignored when a tunnel IS configured (a dead tunnel-owning login affects the
+	 * whole machine's connector). Defaults to `true` for standalone callers and
+	 * tests without a conversation model scope.
+	 */
+	relevantForNonTunnel?: boolean;
 };
 
 export function useRadientSessionIssue({
 	rereadDelayMs = VERDICT_HEAL_REREAD_MS,
+	relevantForNonTunnel = true,
 }: RadientSessionIssueOptions = {}): UseRadientSessionIssue {
 	/*
 	 * The provider's client where there is one, an inert private instance where
@@ -512,11 +637,35 @@ export function useRadientSessionIssue({
 	 */
 	const { client: queryClient } = useOptionalQueryClient();
 	const { status, enabled } = useRadientAuthStatus();
+	const activeSnooze = useSyncExternalStore(
+		subscribeSnooze,
+		readSnoozedSignature,
+		readSnoozedSignature,
+	);
 
 	const [phase, setPhase] = useState<Phase>({ kind: "idle" });
+	const [lastOutcome, setLastOutcome] = useState<{
+		seq: number;
+		outcome: RadientSignInOutcome;
+	} | null>(null);
 	/** The sign-in this hook started; the poll and the cancel both need it. */
 	const operationRef = useRef<string | null>(null);
 	const stopPollRef = useRef<(() => void) | null>(null);
+	/**
+	 * Live-mount guard plus monotonic attempt token: if this hook unmounts or is
+	 * cancelled while `auth.start` or a post-sign-in re-read is in flight, its
+	 * late resolution must never start an unowned `pollAuthOperation` loop or
+	 * stamp state onto a newer flow.
+	 */
+	const mountedRef = useRef(true);
+	const startAttemptRef = useRef(0);
+	const cancelledAttemptRef = useRef(0);
+	const outcomeSeqRef = useRef(0);
+	const recordOutcome = useCallback((outcome: RadientSignInOutcome) => {
+		if (!mountedRef.current) return;
+		outcomeSeqRef.current += 1;
+		setLastOutcome({ seq: outcomeSeqRef.current, outcome });
+	}, []);
 	/**
 	 * Whether the browser hand-off has already been made for the current
 	 * operation. Main dedupes a repeat of the same URL itself, so this only
@@ -537,13 +686,16 @@ export function useRadientSessionIssue({
 
 	// A poll must not outlive the surface that owns it. The flow itself belongs
 	// to the backend, which is why this stops polling rather than cancelling.
-	useEffect(
-		() => () => {
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+			startAttemptRef.current += 1;
 			stopPollRef.current?.();
+			stopPollRef.current = null;
 			abortReread();
-		},
-		[abortReread],
-	);
+		};
+	}, [abortReread]);
 
 	const refreshVerdict = useCallback(() => {
 		abortReread();
@@ -556,7 +708,8 @@ export function useRadientSessionIssue({
 	}, [queryClient, rereadDelayMs, abortReread]);
 
 	const onOperation = useCallback(
-		async (update: AuthOperation) => {
+		async (update: AuthOperation, attempt: number) => {
+			if (!mountedRef.current || startAttemptRef.current !== attempt) return;
 			if (update.state === "input_required") {
 				// Radient's desktop flow has no paste step of its own, but the
 				// callback server falls back to one when its loopback port cannot
@@ -582,18 +735,25 @@ export function useRadientSessionIssue({
 					try {
 						await openAuthorization(update.id);
 					} catch (error) {
+						if (!mountedRef.current || startAttemptRef.current !== attempt) {
+							return;
+						}
 						// A URL the backend did offer and this app could not open is a
 						// real failure of the flow, not a transient: retrying the
 						// ACTION starts a fresh operation, which is the remedy.
 						stopPollRef.current?.();
+						stopPollRef.current = null;
+						operationRef.current = null;
+						const message = userFacingMessage(
+							error,
+							t("ui.common.account.sign_in_page_failed"),
+						);
 						setPhase({
 							kind: "settled",
-							message: userFacingMessage(
-								error,
-								t("ui.common.account.sign_in_page_failed"),
-							),
+							message,
 							canRetry: true,
 						});
+						recordOutcome({ kind: "failed", message });
 					}
 				}
 				return;
@@ -654,6 +814,7 @@ export function useRadientSessionIssue({
 				 */
 				void commissionAccountRead(queryClient);
 				const after = await refreshVerdict();
+				if (!mountedRef.current || startAttemptRef.current !== attempt) return;
 				/*
 				 * A completed sign-in the backend could not turn into a working login
 				 * is NOT "needs sign-in" again: offering the same action as the only
@@ -674,26 +835,47 @@ export function useRadientSessionIssue({
 						? { kind: "not-cleared" }
 						: { kind: "idle" };
 				});
+				recordOutcome({
+					kind: "succeeded",
+					healed: after !== "login_required",
+				});
 				return;
 			}
 			// `failed`, `expired` and `cancelled` each carry the backend's own
 			// sentence, which is reused rather than paraphrased: it is written
-			// where the state is decided.
+			// where the state is decided. `cancelled` (e.g. browser `?error=access_denied`)
+			// is flagged so the callout keeps calm neutral treatment instead of danger.
 			operationRef.current = null;
+			stopPollRef.current = null;
+			const cancelled = update.state === "cancelled";
+			const message =
+				update.message?.trim() ||
+				(cancelled
+					? t("ui.chat.radient_session.prose.cancelled")
+					: t("ui.common.account.sign_in_start_failed"));
 			setPhase({
 				kind: "settled",
-				message: update.message,
+				message,
 				canRetry: true,
+				cancelled,
 			});
+			recordOutcome(
+				cancelled
+					? { kind: "cancelled", source: "browser", message }
+					: { kind: "failed", message },
+			);
 		},
-		[refreshVerdict, queryClient],
+		[refreshVerdict, queryClient, recordOutcome],
 	);
 
 	const start = useCallback(() => {
 		if (phase.kind === "starting" || phase.kind === "running") return;
+		const attempt = ++startAttemptRef.current;
+		setSnoozedSignature(null);
 		setPhase({ kind: "starting" });
 		openedRef.current = false;
 		stopPollRef.current?.();
+		stopPollRef.current = null;
 		abortReread();
 		void (async () => {
 			try {
@@ -701,23 +883,38 @@ export function useRadientSessionIssue({
 					op: "auth.start",
 					provider: TUNNEL_LOGIN_PROVIDER,
 				});
+				if (!mountedRef.current || startAttemptRef.current !== attempt) {
+					// If the user explicitly pressed Cancel while `auth.start` was in
+					// flight, release the newly created loopback flow even if the caller
+					// already unmounted on the cancel settle; on a passive unmount, stop
+					// locally without cancelling the backend flow.
+					if (cancelledAttemptRef.current === attempt) {
+						void desktopResult({
+							op: "auth.cancel",
+							id: started.id,
+						}).catch(() => {});
+					}
+					return;
+				}
 				operationRef.current = started.id;
 				setPhase({ kind: "running" });
 				stopPollRef.current = pollAuthOperation(started.id, (update) => {
-					void onOperation(update);
+					void onOperation(update, attempt);
 				});
 			} catch (error) {
+				if (!mountedRef.current || startAttemptRef.current !== attempt) return;
 				const refusal = refusalKind(error);
+				const message = userFacingMessage(
+					error,
+					t("ui.common.account.sign_in_start_failed"),
+				);
 				setPhase({
 					kind: "settled",
 					// The backend's own refusal sentence, verbatim: a 409 ("A sign-in
 					// is already active. Finish or cancel it first.") and a 422 ("This
 					// provider has no browser sign-in flow.") are different states
 					// with different remedies, and both already say which they are.
-					message: userFacingMessage(
-						error,
-						t("ui.common.account.sign_in_start_failed"),
-					),
+					message,
 					/*
 					 * A refusal is retryable only when retrying can differ. A conflict
 					 * is another flow's hold on the one loopback port and a missing
@@ -729,18 +926,40 @@ export function useRadientSessionIssue({
 					canRetry: refusal === null,
 					refusal: refusal ?? undefined,
 				});
+				recordOutcome({
+					kind: "failed",
+					message,
+					refusal: refusal ?? undefined,
+				});
 			}
 		})();
-	}, [onOperation, phase.kind, abortReread]);
+	}, [onOperation, phase.kind, abortReread, recordOutcome]);
 
 	const cancel = useCallback(() => {
 		const id = operationRef.current;
+		const hadFlow =
+			id !== null ||
+			phase.kind === "starting" ||
+			phase.kind === "running" ||
+			phase.kind === "settling" ||
+			phase.kind === "input-required";
+		if (hadFlow) {
+			cancelledAttemptRef.current = startAttemptRef.current;
+		}
+		startAttemptRef.current += 1;
 		abortReread();
 		stopPollRef.current?.();
 		stopPollRef.current = null;
 		operationRef.current = null;
 		if (!id) {
 			setPhase({ kind: "idle" });
+			if (hadFlow) {
+				recordOutcome({
+					kind: "cancelled",
+					source: "local",
+					message: t("ui.chat.radient_session.prose.cancelled"),
+				});
+			}
 			return;
 		}
 		void (async () => {
@@ -749,9 +968,17 @@ export function useRadientSessionIssue({
 			} catch {
 				// The flow may already be terminal; the local state closes either way.
 			}
+			if (!mountedRef.current) return;
 			setPhase({ kind: "idle" });
+			if (hadFlow) {
+				recordOutcome({
+					kind: "cancelled",
+					source: "local",
+					message: t("ui.chat.radient_session.prose.cancelled"),
+				});
+			}
 		})();
-	}, [abortReread]);
+	}, [abortReread, phase.kind, recordOutcome]);
 
 	/**
 	 * The exit for a refusal this surface cannot act on.
@@ -768,13 +995,27 @@ export function useRadientSessionIssue({
 	}, []);
 
 	const verdict = status.data?.radient_login ?? null;
+	const remedy = status.data?.tunnel_remedy ?? null;
+	const hasTunnel = remedy !== null;
+	const reason = parseRadientOrgMfaReason(verdict?.reason);
+	const orgName = reason ? sanitizeVerdictOrgName(verdict?.org_name) : null;
+	const verdictSignature =
+		verdict?.state === "login_required"
+			? `${verdict.credential_id ?? ""}|${reason ?? ""}|${orgName ?? ""}`
+			: null;
+
+	const snooze = useCallback(() => {
+		if (verdictSignature !== null) {
+			setSnoozedSignature(verdictSignature);
+		}
+		setPhase({ kind: "idle" });
+	}, [verdictSignature]);
+
 	/*
 	 * `not-cleared` is a statement about the verdict AT THE END of this app's
 	 * sign-in, so it must not outlive that verdict: once a later read (the 60 s
 	 * poll, a window focus, a fix made from the CLI) no longer says
-	 * `login_required`, the phase returns to idle. Without this a login that
-	 * healed and then died AGAIN would come back as "signing in did not clear
-	 * this" about a sign-in nobody just made.
+	 * `login_required`, the phase returns to idle.
 	 */
 	const verdictState = verdict?.state;
 	useEffect(() => {
@@ -784,6 +1025,32 @@ export function useRadientSessionIssue({
 			);
 		}
 	}, [verdictState]);
+
+	/*
+	 * Session-scoped non-tunnel snooze lifecycle.
+	 *
+	 * Kept separate from `not-cleared` above so neither a providerless /
+	 * unhydrated mount (`!enabled`, e.g. the mini composer) nor a transient
+	 * `"unknown"` / failed read can wipe another composer's snooze. Clear the
+	 * module-level snooze ONLY when an enabled observer sees either:
+	 *  - `verdictState === "ok"` (truly healed), or
+	 *  - a DIFFERENT dead verdict signature (`A -> B`), retiring `A`'s snooze so
+	 *    a later return to `A` (`A -> B -> A`) resurfaces cleanly.
+	 */
+	useEffect(() => {
+		if (!enabled) return;
+		if (verdictState === "ok") {
+			setSnoozedSignature(null);
+			return;
+		}
+		if (
+			verdictSignature !== null &&
+			activeSnooze !== null &&
+			activeSnooze !== verdictSignature
+		) {
+			setSnoozedSignature(null);
+		}
+	}, [enabled, verdictState, verdictSignature, activeSnooze]);
 	const issue: RadientSessionIssue = (() => {
 		/*
 		 * THE PHASES THAT DESCRIBE THIS APP'S OWN FLOW COME FIRST, and they are
@@ -797,7 +1064,7 @@ export function useRadientSessionIssue({
 			phase.kind === "running" ||
 			phase.kind === "settling"
 		) {
-			return { kind: "signing-in" };
+			return { kind: "signing-in", hasTunnel };
 		}
 		if (phase.kind === "input-required") {
 			return { kind: "input-required", message: phase.message };
@@ -823,31 +1090,48 @@ export function useRadientSessionIssue({
 		 */
 		if (!enabled) return { kind: "hidden" };
 		if (verdict?.state !== "login_required") return { kind: "hidden" };
+		if (
+			!hasTunnel &&
+			(!relevantForNonTunnel ||
+				(verdictSignature !== null && activeSnooze === verdictSignature))
+		) {
+			return { kind: "hidden" };
+		}
 		if (phase.kind === "settled") {
 			return {
 				kind: "settled",
 				message: phase.message,
 				canRetry: phase.canRetry,
+				cancelled: phase.cancelled,
+				hasTunnel,
 				refusal: phase.refusal,
 			};
 		}
 		if (phase.kind === "not-cleared") {
 			return {
 				kind: "not-cleared",
-				remedy: status.data?.tunnel_remedy ?? null,
+				remedy,
+				reason,
+				orgName,
+				hasTunnel,
 			};
 		}
 		return {
 			kind: "needs-sign-in",
-			remedy: status.data?.tunnel_remedy ?? null,
+			remedy,
+			reason,
+			orgName,
+			hasTunnel,
 		};
 	})();
 
 	return {
 		issue,
+		lastOutcome,
 		start,
 		cancel,
 		dismiss,
+		snooze,
 	};
 }
 

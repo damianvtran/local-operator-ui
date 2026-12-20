@@ -4,6 +4,7 @@ import { CommunityJoinDialog } from "@features/community/community-join-dialog";
 import { COMMUNITY_WELCOME_CHANNEL } from "@features/community/community-model";
 import { CommunityNoPlanEntry } from "@features/community/community-no-plan";
 import { TEAM_BRIDGE_ENABLED_SETTING_KEY } from "@features/settings/promoted-setting-sections";
+import { DesktopControlError } from "@shared/api/local-operator/desktop-api";
 import {
 	type DesktopFeatureState,
 	desktopFeatureEnabled,
@@ -72,6 +73,10 @@ import {
 	useSyncExternalStore,
 } from "react";
 import { useSearchParams } from "react-router-dom";
+import {
+	ORG_MFA_REAUTH_REQUIRED_CODE,
+	isOrgMfaRefusalCode,
+} from "../../../../shared/radient-org-mfa";
 import type { TeamBridgeFilesCapability } from "../../../../shared/team-bridge-contract";
 import type {
 	TeamBridgeAttachmentCapability,
@@ -565,6 +570,14 @@ const STAGED_FAILURE_COPY = {
  */
 
 /**
+ * Deep link to Settings -> Providers with Radient preselected, where
+ * `ProviderDetail` always offers "Continue in browser" even when the user's
+ * personal Radient account is already signed in (hybrid org-MFA re-auth).
+ */
+const RADIENT_PROVIDER_SETTINGS_ROUTE =
+	"/settings?section=providers&provider=radient";
+
+/**
  * A failed directory read, with the cause named.
  *
  * The People section is the one place a reader goes to find a colleague, so a
@@ -574,7 +587,7 @@ const STAGED_FAILURE_COPY = {
  * failure earns a retry. The status/code classification lives in the model so
  * the view does not parse errors.
  */
-const PeopleFailure: FC<{
+export const PeopleFailure: FC<{
 	error?: unknown;
 	onRetry?: () => void;
 }> = ({ error, onRetry }) => {
@@ -583,23 +596,40 @@ const PeopleFailure: FC<{
 	const rawMessage = (error as { message?: unknown } | null | undefined)
 		?.message;
 	const detail = typeof rawMessage === "string" ? rawMessage.trim() : "";
+	const rawCode = (error as { code?: unknown } | null | undefined)?.code;
 	const reason =
-		kind === "sign_in"
-			? t("ui.teamBridge.plan.sign_in_reason")
-			: kind === "plan"
-				? t("ui.teamBridge.plan.reason")
-				: kind === "invalid"
-					? detail || t("ui.teamBridge.scope.error")
-					: kind === "outdated"
-						? t("ui.teamBridge.plan.update_reason")
-						: t("ui.teamBridge.plan.unavailable_reason");
+		kind === "mfa_required"
+			? detail ||
+				t(
+					rawCode === ORG_MFA_REAUTH_REQUIRED_CODE
+						? "ui.chat.radient_session.prose.mfa_reauth_required_generic"
+						: "ui.chat.radient_session.prose.mfa_enrollment_required_generic",
+				)
+			: kind === "sign_in"
+				? t("ui.teamBridge.plan.sign_in_reason")
+				: kind === "plan"
+					? t("ui.teamBridge.plan.reason")
+					: kind === "invalid"
+						? detail || t("ui.teamBridge.scope.error")
+						: kind === "outdated"
+							? t("ui.teamBridge.plan.update_reason")
+							: t("ui.teamBridge.plan.unavailable_reason");
 	const retryable = kind === "unreachable" || kind === "server";
 	return (
-		<div className="flex flex-col items-start gap-2 px-2 py-1">
+		<div className="flex min-w-0 flex-col items-start gap-2 px-2 py-1">
 			<p className="text-meta leading-snug text-ink-muted">
 				{t("ui.teamBridge.people.error")}
 			</p>
-			<p className="text-meta leading-snug text-ink-dim">{reason}</p>
+			<p className="max-w-full break-words [overflow-wrap:anywhere] text-meta leading-snug text-ink-dim">
+				{reason}
+			</p>
+			{kind === "mfa_required" && (
+				<Button asChild size="sm" variant="secondary">
+					<SettingsAwareLink to={RADIENT_PROVIDER_SETTINGS_ROUTE}>
+						{t("ui.teamBridge.plan.sign_in_title")}
+					</SettingsAwareLink>
+				</Button>
+			)}
 			{retryable && onRetry && (
 				<Button type="button" size="sm" variant="outline" onClick={onRetry}>
 					{t("ui.teamBridge.list.retry")}
@@ -686,14 +716,27 @@ const chiefLabelCopy = (): ChiefLabels => ({
 export const TeamBridgeEligibilityPanel: FC<{
 	reason: TeamBridgeEligibility;
 	/**
+	 * Optional desktop-authored refusal detail (e.g. from a 403 org-MFA status
+	 * error) rendered verbatim in place of the generic reason copy.
+	 */
+	detail?: string | null;
+	/** Optional backend error code paired with `reason` (e.g. `org_mfa_reauth_required`). */
+	errorCode?: string | null;
+	/**
 	 * Whether this build may start Team trials. Defaults to the release
 	 * constant; a parameter only so the plan link's deferral to the trial
 	 * on-ramp can be rendered both ways (`teamBridgeGateAction`).
 	 */
 	trialStartEnabled?: boolean;
-}> = ({ reason, trialStartEnabled = TEAM_TRIAL_START_ENABLED }) => {
+}> = ({
+	reason,
+	detail,
+	errorCode,
+	trialStartEnabled = TEAM_TRIAL_START_ENABLED,
+}) => {
 	useI18nLocale();
 	const action = teamBridgeGateAction(reason, trialStartEnabled);
+	const isMfaReauth = errorCode === ORG_MFA_REAUTH_REQUIRED_CODE;
 	const copy = {
 		// Member opt-out is a plain state, not an organization-plan upsell.
 		off: {
@@ -719,6 +762,14 @@ export const TeamBridgeEligibilityPanel: FC<{
 			title: "ui.teamBridge.plan.sign_in_title",
 			reason: "ui.teamBridge.plan.sign_in_reason",
 		},
+		mfa_required: {
+			title: isMfaReauth
+				? "ui.chat.radient_session.title.mfa_reauth_required"
+				: "ui.chat.radient_session.title.mfa_enrollment_required",
+			reason: isMfaReauth
+				? "ui.chat.radient_session.prose.mfa_reauth_required_generic"
+				: "ui.chat.radient_session.prose.mfa_enrollment_required_generic",
+		},
 		update_required: {
 			title: "ui.teamBridge.plan.update_title",
 			reason: "ui.teamBridge.plan.update_reason",
@@ -737,6 +788,10 @@ export const TeamBridgeEligibilityPanel: FC<{
 		TeamBridgeEligibility,
 		{ title: string; reason: string }
 	>;
+	const resolvedReason =
+		reason === "mfa_required" && detail?.trim()
+			? detail.trim()
+			: t(copy[reason].reason);
 	return (
 		<div
 			data-glass-region="canvas"
@@ -776,19 +831,23 @@ export const TeamBridgeEligibilityPanel: FC<{
 					    (copy round 1, C2). */}
 					{reason !== "off" &&
 						reason !== "off_local" &&
-						reason !== "rate_limited" && (
+						reason !== "rate_limited" &&
+						reason !== "mfa_required" && (
 							<p className="text-pretty text-body-sm leading-relaxed text-ink-muted">
 								{t("ui.teamBridge.plan.body")}
 							</p>
 						)}
 					<p
 						className={cn(
-							"text-meta leading-snug text-ink-dim",
+							reason === "mfa_required"
+								? "text-pretty text-body-sm leading-relaxed text-ink-muted"
+								: "text-meta leading-snug text-ink-dim",
+							"break-words [overflow-wrap:anywhere]",
 							// With the pitch gone, the reason sits right under the heading.
-							reason !== "rate_limited" && "mt-4",
+							reason !== "rate_limited" && reason !== "mfa_required" && "mt-4",
 						)}
 					>
-						{t(copy[reason].reason)}
+						{resolvedReason}
 					</p>
 					{action === "settings" && (
 						<Button asChild variant="secondary" size="sm" className="mt-4">
@@ -801,15 +860,21 @@ export const TeamBridgeEligibilityPanel: FC<{
 						</Button>
 					)}
 					{/*
-					 * Navigation to the account section that owns the sign-in control,
-					 * the same route the sidebar's signed-out row uses. Not a second
-					 * sign-in implementation on this page: the browser hand-off, its
-					 * pending state and its errors already live there.
+					 * Navigation to the settings surface that owns the sign-in control.
+					 * `signed_out` lands on the Radient account section (matching the
+					 * sidebar's signed-out row); `mfa_required` lands on Providers ->
+					 * Radient because a signed-in hybrid user sees account details rather
+					 * than a sign-in button on `/settings?section=radient`, whereas
+					 * `ProviderDetail` always exposes "Continue in browser".
 					 */}
 					{action === "sign_in" && (
 						<Button asChild variant="secondary" size="sm" className="mt-4">
 							<SettingsAwareLink
-								to={RADIENT_ACCOUNT_SETTINGS_ROUTE}
+								to={
+									reason === "mfa_required"
+										? RADIENT_PROVIDER_SETTINGS_ROUTE
+										: RADIENT_ACCOUNT_SETTINGS_ROUTE
+								}
 								data-team-bridge-gate-action="sign-in"
 							>
 								{t("ui.teamBridge.plan.sign_in_title")}
@@ -1185,6 +1250,8 @@ export type TeamBridgePageViewProps = {
 	peopleIncomplete?: boolean;
 	onRetryPeople?: () => void;
 	eligibility?: TeamBridgeEligibility | null;
+	eligibilityDetail?: string | null;
+	eligibilityErrorCode?: string | null;
 	gatePending?: boolean;
 	readOnly?: boolean;
 	/**
@@ -1395,6 +1462,8 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 	onRetryPeople,
 	onRetryMembers,
 	eligibility = null,
+	eligibilityDetail = null,
+	eligibilityErrorCode = null,
 	gatePending = false,
 	readOnly = false,
 	notice = null,
@@ -3130,7 +3199,11 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 		return (
 			<>
 				{earlyColumn}
-				<TeamBridgeEligibilityPanel reason={eligibility} />
+				<TeamBridgeEligibilityPanel
+					reason={eligibility}
+					detail={eligibilityDetail}
+					errorCode={eligibilityErrorCode}
+				/>
 			</>
 		);
 
@@ -6290,20 +6363,41 @@ const TeamBridgeOwnedPage: FC<{
 	const ownerGuard =
 		(capabilities.data?.features?.team_bridge_conversation_owner_guard ?? 0) >=
 		1;
+	const mfaRefusalError =
+		status.data?.error && isOrgMfaRefusalCode(status.data.error.code)
+			? {
+					code: status.data.error.code,
+					message: status.data.error.message ?? null,
+				}
+			: status.error instanceof DesktopControlError &&
+					isOrgMfaRefusalCode(status.error.code)
+				? {
+						code: status.error.code,
+						message: status.error.message || null,
+					}
+				: auth.error instanceof DesktopControlError &&
+						isOrgMfaRefusalCode(auth.error.code)
+					? {
+							code: auth.error.code,
+							message: auth.error.message || null,
+						}
+					: null;
 	const eligibility =
 		(status.data ? teamBridgeEligibility(status.data) : null) ??
-		(!accountId && auth.accountRead === "signed-out"
-			? "signed_out"
-			: auth.unavailable
-				? "update_required"
-				: status.isError && teamBridgeRateLimit(null, status.error)
-					? // A throttled status read is "slowing down", never "unavailable".
-						"rate_limited"
-					: auth.error || status.isError || capabilities.isError
-						? "unavailable"
-						: capabilities.data && !ownerGuard
-							? "update_required"
-							: null);
+		(mfaRefusalError
+			? "mfa_required"
+			: !accountId && auth.accountRead === "signed-out"
+				? "signed_out"
+				: auth.unavailable
+					? "update_required"
+					: status.isError && teamBridgeRateLimit(null, status.error)
+						? // A throttled status read is "slowing down", never "unavailable".
+							"rate_limited"
+						: auth.error || status.isError || capabilities.isError
+							? "unavailable"
+							: capabilities.data && !ownerGuard
+								? "update_required"
+								: null);
 	const gatePending =
 		eligibility === null &&
 		(!accountId || status.isPending || capabilities.isPending);
@@ -9017,6 +9111,8 @@ const TeamBridgeOwnedPage: FC<{
 					void directory.refetch();
 				}}
 				eligibility={eligibility}
+				eligibilityDetail={mfaRefusalError?.message ?? null}
+				eligibilityErrorCode={mfaRefusalError?.code ?? null}
 				gatePending={
 					(gatePending && !cachedPaint) ||
 					openingHeld ||
