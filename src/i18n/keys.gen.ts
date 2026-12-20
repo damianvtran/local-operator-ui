@@ -16756,6 +16756,13 @@ export type MessageParams = {
 	"ui.teamBridge.vault.transfer.sent": undefined;
 	"ui.teamBridge.vault.transfer.shared": undefined;
 	"ui.teamBridge.vault.transfer.to": { recipient: string };
+	"ui.teamBridge.vault.transfer_signin.body": undefined;
+	"ui.teamBridge.vault.transfer_signin.browser_step": undefined;
+	"ui.teamBridge.vault.transfer_signin.finishing": undefined;
+	"ui.teamBridge.vault.transfer_signin.label": undefined;
+	"ui.teamBridge.vault.transfer_signin.not_cleared": undefined;
+	"ui.teamBridge.vault.transfer_signin.sign_in": undefined;
+	"ui.teamBridge.vault.transfer_signin.signing_in": undefined;
 	"ui.teamBridgeCrossing.accept_dialog.accepting": undefined;
 	"ui.teamBridgeCrossing.accept_dialog.channel_label": undefined;
 	"ui.teamBridgeCrossing.accept_dialog.confirm": undefined;

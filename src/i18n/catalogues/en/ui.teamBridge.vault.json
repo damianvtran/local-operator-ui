@@ -80,5 +80,12 @@
 	"ui.teamBridge.vault.transfer.shared": "Credential shared",
 	"ui.teamBridge.vault.transfer.from": "From {sender}",
 	"ui.teamBridge.vault.transfer.to": "To {recipient}",
-	"ui.teamBridge.vault.transfer.delivered": "Delivered securely — contents never shown"
+	"ui.teamBridge.vault.transfer.delivered": "Delivered securely — contents never shown",
+	"ui.teamBridge.vault.transfer_signin.label": "Credential transfers",
+	"ui.teamBridge.vault.transfer_signin.body": "Sign in once more to send and receive credentials with your team on this computer.",
+	"ui.teamBridge.vault.transfer_signin.sign_in": "Sign in",
+	"ui.teamBridge.vault.transfer_signin.signing_in": "Signing in…",
+	"ui.teamBridge.vault.transfer_signin.finishing": "Finishing…",
+	"ui.teamBridge.vault.transfer_signin.browser_step": "Finish signing in in your browser.",
+	"ui.teamBridge.vault.transfer_signin.not_cleared": "You signed in, but credential transfers are still not set up on this computer. Try again."
 }
