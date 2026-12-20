@@ -39,6 +39,7 @@ export type ImportSource = {
 	label: string;
 	root: string;
 	detected: boolean;
+	supportsSubagentExpansion?: boolean;
 	// Presence-only discovery has not inspected any conversation bodies.
 	sessionCount: number | null;
 	availability: ImportAvailability | null;
@@ -62,6 +63,7 @@ export type ImportSession = {
 export type ImportRequest = {
 	sources: ImportSourceName[];
 	sessionIds: Record<string, string[]>;
+	includeSubagents?: boolean;
 	includeMemory?: boolean;
 	includeInstructions?: boolean;
 };
@@ -74,6 +76,10 @@ export type ImportWarning = {
 };
 
 export type ImportPreview = {
+	sessions?: Pick<
+		ImportSession,
+		"source" | "sourceId" | "kind" | "parentSourceId"
+	>[];
 	totalSessions: number;
 	totalMessages: number;
 	messageCountsEstimated: boolean;
@@ -143,6 +149,7 @@ type RawSource = {
 	label: string;
 	root: string;
 	detected: boolean;
+	supports_subagent_expansion?: boolean;
 	session_count: number | null;
 	availability: ImportAvailability | null;
 	detail: string;
@@ -170,6 +177,7 @@ type RawWarning = {
 };
 
 type RawPreview = {
+	sessions?: RawSession[];
 	total_sessions: number;
 	total_messages: number;
 	message_counts_estimated: boolean;
@@ -307,6 +315,9 @@ export async function fetchImportSources() {
 				label: source.label,
 				root: source.root,
 				detected: source.detected,
+				...(source.supports_subagent_expansion === true
+					? { supportsSubagentExpansion: true }
+					: {}),
 				sessionCount: source.session_count,
 				availability: source.availability,
 				detail: source.detail,
@@ -382,6 +393,7 @@ export async function checkImportSessions(
 const desktopImportFields = (request: ImportRequest) => ({
 	sources: request.sources,
 	sessionIds: request.sessionIds,
+	...(request.includeSubagents ? { includeSubagents: true } : {}),
 	includeMemory: request.includeMemory ?? true,
 	includeInstructions: request.includeInstructions ?? true,
 	...(request.sources.length > 1
@@ -397,6 +409,7 @@ export async function previewImport(
 		...desktopImportFields(request),
 	});
 	return {
+		...(result.sessions ? { sessions: result.sessions.map(mapSession) } : {}),
 		totalSessions: result.total_sessions,
 		totalMessages: result.total_messages,
 		messageCountsEstimated: result.message_counts_estimated,

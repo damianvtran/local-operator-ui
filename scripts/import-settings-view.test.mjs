@@ -74,7 +74,7 @@ const bundle = await build({
 	stdin: {
 		contents: `
 			export { ImportSettingsView } from "./src/renderer/src/features/settings/components/import-settings-view";
-			export { cleanSessionTitle, filterSessions, MAX_IMPORT_SESSIONS, selectAllWithinCap, importSelectionScope, mergeSessionPages } from "./src/renderer/src/features/settings/components/imports-model";
+			export { cleanSessionTitle, filterSessions, MAX_IMPORT_SESSIONS, selectAllWithinCap, importSelectionScope, reviewedScope, mergeSessionPages } from "./src/renderer/src/features/settings/components/imports-model";
 			export { desktopEndpoint, desktopRequestSchema, desktopRequestByteBudget, IMPORT_SESSIONS_DEFAULT_LIMIT, IMPORT_SESSIONS_MAX_LIMIT, IMPORT_SEARCH_MAX_CHARS } from "./src/shared/desktop-contract";
 			export { fetchImportSources, fetchImportSessions, checkImportSessions, previewImport, startImport, fetchImportJob, IMPORT_SESSIONS_PAGE_SIZE } from "./src/renderer/src/features/settings/components/imports-api";
 		`,
@@ -98,6 +98,7 @@ const {
 	MAX_IMPORT_SESSIONS,
 	selectAllWithinCap,
 	importSelectionScope,
+	reviewedScope,
 	mergeSessionPages,
 	desktopEndpoint,
 	desktopRequestSchema,
@@ -438,7 +439,7 @@ test("mixed progress distinguishes a finished ID from the same ID running in ano
 		/1 of 2 sessions · Claude Code/,
 	);
 	assert.match(details(host).textContent, /Importing: Claude Code: omp-one/);
-	assert.equal(host.querySelector('[role="combobox"]'), null);
+	assert.equal(host.querySelector('[role="radiogroup"]'), null);
 	await click(buttonByText(host, "Cancel import"));
 	assert.deepEqual(calls, [["cancel"]]);
 });
@@ -709,6 +710,90 @@ test("source and preview failures keep diagnostic text collapsed and Retry in co
 	assert.equal(buttonByText(gate, "Import 1 session").disabled, true);
 	await click(buttonByText(gate, "Retry"));
 	assert.deepEqual(calls.at(-1), ["retry-preview"]);
+});
+
+test("preview authorization rejects missing, duplicate, cross-source and disconnected children", () => {
+	const root = sessions[0];
+	const scope = importSelectionScope(
+		new Map([[root.source, new Set([root.sourceId])]]),
+		null,
+		true,
+		true,
+	);
+	const child = {
+		...root,
+		kind: "subagent",
+		sourceId: "child",
+		parentSourceId: root.sourceId,
+	};
+	const check = (rows, count = rows?.length ?? 1) =>
+		reviewedScope(
+			scope,
+			{ ...preview, sessions: rows, totalSessions: count },
+			new Set([root.source]),
+		);
+	for (const rows of [
+		undefined,
+		[child],
+		[root, child, child],
+		[root, { ...child, source: "claude" }],
+		[root, { ...child, kind: "conversation" }],
+		[root, { ...child, parentSourceId: "child" }],
+		[
+			root,
+			{ ...child, parentSourceId: "other" },
+			{ ...child, sourceId: "other", parentSourceId: "child" },
+		],
+	]) {
+		assert.equal(check(rows), null);
+	}
+	assert.equal(check([root, child], 1), null);
+	const plain = importSelectionScope(
+		new Map([[root.source, new Set([root.sourceId])]]),
+		null,
+		true,
+	);
+	assert.equal(
+		reviewedScope(
+			plain,
+			{ ...preview, sessions: [child] },
+			new Set([root.source]),
+		),
+		null,
+		"same count cannot substitute a different session",
+	);
+	assert.deepEqual(check([child, root]).request.sessionIds, {
+		omp: [root.sourceId, child.sourceId],
+	});
+});
+
+test("large reports defer diagnostics and group exact repeats without losing session context", async () => {
+	const repeated = {
+		source: "omp",
+		sessionId: "first",
+		code: "partial",
+		message: "Tool result missing",
+	};
+	const { host, click } = await render({
+		result: {
+			...result,
+			warnings: [
+				...Array(662).fill(repeated),
+				{ ...repeated, sessionId: "second" },
+			],
+		},
+	});
+	const disclosure = details(host);
+	assert.ok(
+		disclosure.querySelector("summary").textContent.includes("663 warnings"),
+	);
+	assert.equal(disclosure.textContent.includes(repeated.message), false);
+	await click(disclosure.querySelector("summary"));
+	await act(async () => {
+		disclosure.dispatchEvent(new dom.window.Event("toggle"));
+	});
+	assert.ok(disclosure.textContent.includes("first: Tool result missing×662"));
+	assert.ok(disclosure.textContent.includes("second: Tool result missing"));
 });
 
 test("private-use title glyphs are stripped at the display boundary", () => {
@@ -1307,13 +1392,19 @@ test("view renders pagination controls, shown count, searching state, load-more 
 			totalCount: 120,
 			hasMore: true,
 		});
-		assert.match(searchingFrame.host.textContent, /Reading omp sessions/);
+		assert.match(searchingFrame.host.textContent, /Searching conversations/);
 		assert.doesNotMatch(searchingFrame.host.textContent, /No sessions match/);
 		assert.doesNotMatch(searchingFrame.host.textContent, /Showing 2 of 120/);
-		// D4: existing rows stay rendered (locked) while a debounced search runs,
-		// and pagination footer stays hidden until search settles.
-		assert.equal(rowBoxes(searchingFrame.host).length, 2);
-		assert.equal(rowBoxes(searchingFrame.host)[0].disabled, true);
+		// An unmatched draft never claims the previous results or flashes an
+		// empty state. Matching cached rows are provisional until confirmed.
+		assert.equal(rowBoxes(searchingFrame.host).length, 0);
+		const partial = await render({
+			query: "First",
+			searching: true,
+			serverFiltered: true,
+		});
+		assert.equal(rowBoxes(partial.host).length, 1);
+		assert.equal(rowBoxes(partial.host)[0].disabled, true);
 		assert.equal(
 			searchingFrame.host.querySelector("[data-import-pagination]"),
 			null,
@@ -1333,7 +1424,10 @@ test("view renders pagination controls, shown count, searching state, load-more 
 			searching: true,
 			serverFiltered: true,
 		});
-		assert.match(emptySearchingFrame.host.textContent, /Reading omp sessions/);
+		assert.match(
+			emptySearchingFrame.host.textContent,
+			/Searching conversations/,
+		);
 		assert.doesNotMatch(
 			emptySearchingFrame.host.textContent,
 			/No sessions match/,

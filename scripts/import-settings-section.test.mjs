@@ -321,29 +321,12 @@ const setFilter = async (value) => {
 	});
 };
 const chooseSource = async (label) => {
-	const picker = host.querySelector('[role="combobox"]');
-	await act(async () => {
-		picker.dispatchEvent(
-			new dom.window.KeyboardEvent("keydown", {
-				key: "Enter",
-				bubbles: true,
-				cancelable: true,
-			}),
-		);
-	});
-	const option = [...document.body.querySelectorAll('[role="option"]')].find(
-		(node) => text(node).trim() === label,
+	const button = [...host.querySelectorAll('[role="radio"]')].find(
+		(node) => node.querySelector("bdi")?.textContent === label,
 	);
-	assert.ok(option, `the source picker offers ${label}`);
-	await act(async () => {
-		option.dispatchEvent(
-			new dom.window.KeyboardEvent("keydown", {
-				key: "Enter",
-				bubbles: true,
-				cancelable: true,
-			}),
-		);
-	});
+	assert.ok(button, `the source switcher offers ${label}`);
+	await click(button);
+	assert.equal(button.getAttribute("aria-checked"), "true");
 };
 const jointRequest = {
 	sources: ["claude", "omp"],
@@ -397,7 +380,7 @@ test("one approval starts exactly the reviewed collection even on a double click
 	});
 	assert.deepEqual(calls.start, [jointRequest]);
 	assert.equal(
-		host.querySelector('[role="combobox"]').disabled,
+		host.querySelector('[role="radio"]').disabled,
 		true,
 		"writing locks the browse controls before a job ID returns",
 	);
@@ -433,7 +416,7 @@ const bridgeBody = (sessionIds) => ({
 });
 const ok = (result) => ({ status: 200, body: { result } });
 
-const mountBridge = async ({ support, partial = false } = {}) => {
+const mountBridge = async ({ support, partial = false, descendants } = {}) => {
 	const calls = { preview: [], start: [], acceptedStarts: [] };
 	const capabilities = { support };
 	const oldCoreRefuses = (body) =>
@@ -460,6 +443,8 @@ const mountBridge = async ({ support, partial = false } = {}) => {
 							sources: sources.map(({ sessionCount, ...source }) => ({
 								...source,
 								session_count: capabilities.support ? null : sessionCount,
+								supports_subagent_expansion:
+									source.source === "omp" && Boolean(descendants),
 								availability: capabilities.support ? null : source.availability,
 							})),
 							...(capabilities.support === undefined
@@ -467,6 +452,10 @@ const mountBridge = async ({ support, partial = false } = {}) => {
 								: { supports_source_scoped_batches: capabilities.support }),
 						});
 					case "imports.sessions":
+						assert.equal(
+							endpoint.path,
+							`/v1/desktop/imports/sessions?source=${request.source}`,
+						);
 						return ok({
 							sessions: wireSessions.filter(
 								(row) => row.source === request.source,
@@ -479,6 +468,12 @@ const mountBridge = async ({ support, partial = false } = {}) => {
 						return ok({
 							total_sessions: Object.values(endpoint.body.session_ids).flat()
 								.length,
+							...(endpoint.body.include_subagents && descendants
+								? {
+										sessions: [wireSessions[0], ...descendants],
+										total_sessions: 1 + descendants.length,
+									}
+								: {}),
 							total_messages: 4,
 							message_counts_estimated: true,
 							total_compactions: 1,
@@ -560,8 +555,82 @@ const chooseClaude = async () => {
 	await waitFor(() => row("Claude conversation"), "Claude sessions");
 };
 
+test("expansion is per-source, opt-in and pins the previewed descendants through the real bridge", async () => {
+	const descendants = Array.from({ length: 98 }, (_, index) => ({
+		...wireSessions[0],
+		kind: "subagent",
+		source_id: `child-${index}`,
+		parent_source_id: index === 0 ? "child-1" : "omp-one",
+	}));
+	const { calls } = await mountBridge({ support: true, descendants });
+	const toggle = () => host.querySelector('[role="switch"]');
+	assert.equal(toggle().getAttribute("aria-checked"), "false");
+	await chooseClaude();
+	assert.equal(toggle(), null, "a source that cannot expand has no switch");
+	await chooseSource("omp");
+	await selectFirst();
+	await ready();
+	const parents = bridgeBody({ omp: ["omp-one"] });
+	assert.deepEqual(calls.preview, [parents]);
+	await click(toggle());
+	assert.equal(
+		importButton().disabled,
+		true,
+		"an earlier approval never authorizes a larger import",
+	);
+	await ready();
+	assert.deepEqual(calls.preview.at(-1), {
+		...parents,
+		include_subagents: true,
+	});
+	assert.ok(actionText().includes("99 sessions from omp"));
+	assert.ok(toggle().closest("label").textContent.includes("(+98)"));
+	assert.equal(text(importButton()), "Import 99 sessions");
+	await click(importButton());
+	assert.equal(calls.start.length, 1);
+	const body = calls.start[0];
+	assert.deepEqual(body, {
+		...parents,
+		include_subagents: true,
+		session_ids: { omp: body.session_ids.omp },
+	});
+	assert.deepEqual(
+		[...body.session_ids.omp].sort(),
+		["omp-one", ...descendants.map((row) => row.source_id)].sort(),
+	);
+	assert.ok(actionText().includes("0 of 99 sessions"));
+});
+
+test("a disconnected child cannot authorize a write and toggling off restores the parent-only request", async () => {
+	const { calls } = await mountBridge({
+		support: true,
+		descendants: [
+			{
+				...wireSessions[0],
+				kind: "subagent",
+				source_id: "other",
+				parent_source_id: "unselected",
+			},
+		],
+	});
+	const toggle = host.querySelector('[role="switch"]');
+	await click(toggle);
+	await selectFirst();
+	await waitFor(
+		() => actionText().includes("no longer available"),
+		"unsafe preview rejected",
+	);
+	assert.equal(importButton().disabled, true);
+	assert.deepEqual(calls.start, []);
+	await click(toggle);
+	await ready();
+	await click(importButton());
+	assert.deepEqual(calls.start, [bridgeBody({ omp: ["omp-one"] })]);
+});
+
 test("older bridge never previews or starts duplicate IDs across sources", async () => {
 	const { calls } = await mountBridge();
+	assert.equal(host.querySelector('[role="switch"]'), null);
 	await selectFirst();
 	await ready();
 	await chooseClaude();
@@ -958,7 +1027,7 @@ test("a failed job read keeps the running monitor and Retry reads progress only"
 	);
 	assert.match(text(host), /Cancel import/);
 	assert.equal(
-		host.querySelector('[role="combobox"]'),
+		host.querySelector('[role="radiogroup"]'),
 		null,
 		"browsing cannot drop the running monitor",
 	);
@@ -1081,6 +1150,144 @@ const claudeOlder = {
 	title: "Older Claude conversation",
 	updatedTs: 1_759_700_000,
 };
+
+const page = (rows, more = false) => ({
+	sessions: rows,
+	complete: true,
+	paginated: true,
+	hasMore: more,
+	nextCursor: more ? "next" : null,
+	totalCount: rows.length + Number(more),
+});
+const paginatedDiscovery = async () => ({
+	sources,
+	supportsSessionPagination: true,
+	supportsSourceScopedBatches: true,
+});
+
+test("search accepts typing during discovery, filters a complete page locally, and refresh invalidates it", async () => {
+	const discovery = deferred();
+	const reads = [];
+	const { mock } = makeMock({
+		fetchImportSources: () => discovery.promise,
+		fetchImportSessions: async (_, options) => {
+			reads.push(options);
+			return page(
+				reads.length === 1 ? [sessions[0], secondSession] : [sessions[0]],
+			);
+		},
+	});
+	await mount(mock);
+	const input = host.querySelector('input[type="search"]');
+	assert.equal(input.disabled, false);
+	await setFilter("Sec");
+	// No query or base page should start until the first source is known.
+	assert.equal(reads.length, 0);
+	await setFilter("");
+	await act(async () => discovery.resolve(await paginatedDiscovery()));
+	await setFilter("secON");
+	assert.ok(row("Second conversation"));
+	assert.equal(row("First conversation"), undefined);
+	assert.equal(input.getAttribute("aria-busy"), "false");
+	assert.deepEqual(reads, [{ limit: 50 }]);
+	await click(buttonContaining("Refresh"));
+	await waitFor(
+		() => text(host).includes("No sessions match"),
+		"refreshed matches",
+	);
+	assert.equal(input.value, "secON");
+	await click(host.querySelector('[aria-label="Clear search"]'));
+	assert.equal(input.value, "");
+	assert.equal(document.activeElement, input);
+	await act(async () => {
+		input.dispatchEvent(
+			new dom.window.KeyboardEvent("keydown", {
+				key: "ArrowDown",
+				bubbles: true,
+				cancelable: true,
+			}),
+		);
+	});
+	assert.equal(document.activeElement, row("First conversation"));
+	assert.equal(row("Second conversation"), undefined);
+});
+
+test("an off-page query is cancellable; return to a source restores only its own hits, and Refresh rereads", async () => {
+	const stale = deferred();
+	const switched = deferred();
+	const queries = [];
+	const { mock } = makeMock({
+		fetchImportSources: paginatedDiscovery,
+		fetchImportSessions: async (source, options) => {
+			if (options.query) {
+				queries.push(options.query);
+				if (options.query === "abandoned") return stale.promise;
+				if (options.query === "switch") return switched.promise;
+				return page([{ ...fourthSession, source }]);
+			}
+			return page([source === "omp" ? sessions[0] : claudeSession], true);
+		},
+	});
+	await mounted(mock);
+	const input = host.querySelector('input[type="search"]');
+	await setFilter("abandoned");
+	assert.deepEqual(queries, ["abandoned"]);
+	assert.equal(input.getAttribute("aria-busy"), "true");
+	assert.ok(text(host).includes("Searching conversations"));
+	await act(async () =>
+		input.dispatchEvent(
+			new dom.window.KeyboardEvent("keydown", {
+				key: "Escape",
+				bubbles: true,
+				cancelable: true,
+			}),
+		),
+	);
+	assert.equal(input.value, "");
+	await act(async () => stale.resolve(page([thirdSession])));
+	assert.ok(row("First conversation"));
+	assert.equal(row("Third conversation"), undefined);
+	await setFilter("switch");
+	await chooseClaude();
+	await act(async () => switched.resolve(page([thirdSession])));
+	assert.equal(input.value, "");
+	assert.equal(row("Third conversation"), undefined);
+	await setFilter("four");
+	await waitFor(() => row("Fourth conversation"), "off-page partial title");
+	await chooseSource("omp");
+	assert.equal(input.value, "switch");
+	await chooseSource("Claude Code");
+	assert.equal(input.value, "four");
+	assert.ok(row("Fourth conversation"));
+	assert.equal(queries.filter((query) => query === "four").length, 1);
+	await click(buttonContaining("Refresh"));
+	await waitFor(
+		() => queries.filter((query) => query === "four").length === 2,
+		"refreshed server query",
+	);
+});
+
+test("a rapid return reuses the first page in flight, never an old scan after refresh", async () => {
+	const pending = deferred();
+	let reads = 0;
+	const { mock } = makeMock({
+		fetchImportSources: paginatedDiscovery,
+		fetchImportSessions: async (source) => {
+			if (source !== "omp") return page([claudeSession]);
+			reads++;
+			return reads === 1 ? pending.promise : page([fourthSession]);
+		},
+	});
+	await mount(mock);
+	await chooseClaude();
+	await chooseSource("omp");
+	assert.equal(reads, 1);
+	await click(buttonContaining("Refresh"));
+	await waitFor(() => row("Fourth conversation"), "fresh first page");
+	await act(async () => pending.resolve(page([thirdSession])));
+	assert.ok(row("Fourth conversation"));
+	assert.equal(row("Third conversation"), undefined);
+});
 
 test("paginated load fetches limit=50, appends older pages with dedupe, and recovers from load-more errors", async () => {
 	const sessionCalls = [];
@@ -1246,7 +1453,7 @@ test("server-side search debounces, discards stale replies, supports search pagi
 
 	// Rapid typing debounces before firing without collapsing the visible list (D4).
 	await setFilter("o");
-	assert.match(text(host), /Reading omp sessions/);
+	assert.match(text(host), /Searching conversations/);
 	assert.doesNotMatch(text(host), /No sessions match/);
 	assert.ok(row("First conversation"));
 	assert.equal(row("First conversation").disabled, true);
