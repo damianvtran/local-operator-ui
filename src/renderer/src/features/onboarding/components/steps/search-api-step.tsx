@@ -31,6 +31,7 @@
  */
 
 import { ProviderDetail } from "@features/providers/provider-detail";
+import { ProviderMark } from "@features/providers/provider-row";
 import {
 	SEARCH_CREDENTIALS,
 	type SearchCredential,
@@ -302,7 +303,10 @@ const SearchKeyRow: FC<{
 	return (
 		<div className="flex flex-col gap-2" data-search-key={credential.key}>
 			<div className="flex items-center justify-between gap-2">
-				<Label htmlFor={inputId}>{credential.name}</Label>
+				<Label htmlFor={inputId} className="flex items-center gap-3">
+					<ProviderMark id={credential.providerId} brand={credential.brand} />
+					{credential.name}
+				</Label>
 				<span className="flex items-center gap-2">
 					{isSaving ? (
 						<Spinner

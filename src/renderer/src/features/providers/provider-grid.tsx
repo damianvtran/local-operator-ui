@@ -69,7 +69,7 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
 import { showErrorToast } from "@shared/utils/toast-manager";
 import { useQueryClient } from "@tanstack/react-query";
 import { MoreHorizontal, Search, X } from "lucide-react";
-import type { FC, ReactNode } from "react";
+import type { FC } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { voiceKeys } from "../voice/use-voice-status";
 import {
@@ -86,7 +86,6 @@ import {
 	connectedRows,
 	featuredRowTitle,
 	modelDisplayName,
-	monogramOf,
 	moreProvidersSummary,
 	providerGroup,
 	rowActionLabel,
@@ -98,6 +97,7 @@ import {
 	providerLoadErrorMessage,
 	providerReadiness,
 } from "./provider-labels";
+import { ProviderRowHeader, RowList } from "./provider-row";
 import { CONFIG_QUERY_KEY, useDefaultModel } from "./use-provider-status";
 
 /**
@@ -237,37 +237,6 @@ export function visibleProviders(
 	if (index <= 0) return rows;
 	return [rows[index], ...rows.slice(0, index), ...rows.slice(index + 1)];
 }
-
-/** The 32px tile: two letters on the elevated step (design § 2, P1 monograms). */
-const Monogram: FC<{ provider: DesktopProvider; title?: string }> = ({
-	provider,
-	title,
-}) => (
-	<span
-		aria-hidden="true"
-		className="flex size-8 shrink-0 items-center justify-center rounded-md bg-elevated font-medium text-body-sm text-ink"
-	>
-		{/* The tile abbreviates the title printed beside it, so a suggested row
-		    titled "Claude" does not carry Anthropic's letters. */}
-		{monogramOf(title ?? brandOf(provider))}
-	</span>
-);
-
-/** A list container: the surface step, rows split by hairlines, no border. */
-const RowList: FC<{ children: ReactNode; label?: string }> = ({
-	children,
-	label,
-}) => {
-	useI18nLocale();
-	return (
-		<ul
-			aria-label={label}
-			className="flex flex-col divide-y divide-hairline overflow-hidden rounded-[14px] bg-surface"
-		>
-			{children}
-		</ul>
-	);
-};
 
 type ProviderGridProps = {
 	/** Called once any provider reports a stored credential. */
@@ -745,47 +714,51 @@ export const ProviderGrid: FC<ProviderGridProps> = ({
 				data-search-row={`providers.${provider.id}`}
 				data-search-control
 			>
-				<div className="flex min-h-14 items-center gap-3 px-4 py-2">
-					<Monogram provider={provider} title={title} />
-					<div className="flex min-w-0 flex-1 flex-col">
-						<span className="flex flex-wrap items-baseline gap-x-2 text-body text-ink">
-							{title}
-							{isRecommended ? (
-								<>
-									{/*
-									 * The `·` is what keeps the row from reading as one string: the brand
-									 * and the cue share a baseline, a size and an ink, so without a
-									 * separator the line reads as "Radient Recommended". #436's design
-									 * round 1 recorded exactly that (D5) and remedied it with the app's
-									 * own separator, taken from the transcript's
-									 * `never sent · N composed`; #494's rebuild of this list dropped it and
-									 * nothing in that change records the substitution, so it is restored
-									 * here as the same two nodes. `aria-hidden` because a screen reader
-									 * announcing a punctuation mark would read it as content.
-									 */}
-									<span
-										aria-hidden="true"
-										className="shrink-0 text-ink-dim text-meta"
-									>
-										·
+				<ProviderRowHeader
+					id={provider.id}
+					brand={title}
+					identity={
+						<>
+							<span className="flex flex-wrap items-baseline gap-x-2 text-body text-ink">
+								{title}
+								{isRecommended ? (
+									<>
+										{/*
+										 * The `·` is what keeps the row from reading as one string: the brand
+										 * and the cue share a baseline, a size and an ink, so without a
+										 * separator the line reads as "Radient Recommended". #436's design
+										 * round 1 recorded exactly that (D5) and remedied it with the app's
+										 * own separator, taken from the transcript's
+										 * `never sent · N composed`; #494's rebuild of this list dropped it and
+										 * nothing in that change records the substitution, so it is restored
+										 * here as the same two nodes. `aria-hidden` because a screen reader
+										 * announcing a punctuation mark would read it as content.
+										 */}
+										<span
+											aria-hidden="true"
+											className="shrink-0 text-ink-dim text-meta"
+										>
+											·
+										</span>
+										<span className="shrink-0 font-medium text-ink text-meta">
+											{t("ui.providers.provider_grid.recommended")}
+										</span>
+									</>
+								) : null}
+							</span>
+							<span className="text-ink-muted text-meta">
+								{isRecommended ? recommendedReason() : addRowMeta(provider)}
+								{suggestion ? (
+									<span className="text-ink-dim">
+										{" "}
+										{t("ui.providers.provider_grid.suggests")}
+										{suggestion}
 									</span>
-									<span className="shrink-0 font-medium text-ink text-meta">
-										{t("ui.providers.provider_grid.recommended")}
-									</span>
-								</>
-							) : null}
-						</span>
-						<span className="text-ink-muted text-meta">
-							{isRecommended ? recommendedReason() : addRowMeta(provider)}
-							{suggestion ? (
-								<span className="text-ink-dim">
-									{" "}
-									{t("ui.providers.provider_grid.suggests")}
-									{suggestion}
-								</span>
-							) : null}
-						</span>
-					</div>
+								) : null}
+							</span>
+						</>
+					}
+				>
 					<Button
 						/*
 						 * ADD ROWS REGISTER TOO. The focus pass below restores the user's place
@@ -827,7 +800,7 @@ export const ProviderGrid: FC<ProviderGridProps> = ({
 							? t("ui.providers.provider_grid.close")
 							: rowActionLabel(provider)}
 					</Button>
-				</div>
+				</ProviderRowHeader>
 				{panelFor(provider)}
 			</li>
 		);
@@ -883,50 +856,54 @@ export const ProviderGrid: FC<ProviderGridProps> = ({
 				data-search-row={`providers.${provider.id}`}
 				data-search-control
 			>
-				<div className="flex min-h-14 items-center gap-3 px-4 py-2">
-					<Monogram provider={provider} />
-					<div className="flex min-w-0 flex-1 flex-col">
-						<span className="text-body text-ink">{brandOf(provider)}</span>
-						{/*
-						 * The claim is this line's first word, and it carries the three
-						 * things the chip carried before it (design round 1, D2): the long form
-						 * on `title`, so a refusal's own sentence is still reachable where the
-						 * short label had to be; the withheld state as `data-claim`, so a rig
-						 * can tell a claim that has not arrived from a row that is not there;
-						 * and the LINE itself, kept when there is no claim to make.
-						 *
-						 * WHY THE LINE IS KEPT RATHER THAN DROPPED: the claim lands in it
-						 * moments later, and a row whose name moves when it does reads as the
-						 * correction D6 removed. The non-breaking space states nothing and
-						 * paints nothing, and the row is `min-h-14`, so the geometry is the
-						 * same in every window.
-						 */}
-						<span
-							/*
-							 * THE CLAIM CARRIES ITS TONE WHERE THE TONE SAYS SOMETHING: a
-							 * refusal keeps the warning ink the badge used to carry, so a dead
-							 * sign-in is not one more quiet grey line (UX round 4, U16; design
-							 * round 4, D14) -- and every other verdict stays in the row's own
-							 * register. `success` is NOT painted here: `loginClaim` answers
-							 * `working` for every provider that is not Radient, so a success
-							 * ink on this line paints all 18 healthy rows green and spends the
-							 * status colour on the state the user already expects. Measured
-							 * against the committed frame: that mistake moved 3.9% of the
-							 * connected list's pixels, and this version of the line is
-							 * byte-identical to it.
-							 */
-							className={`truncate text-meta ${
-								readiness?.tone === "attention"
-									? "text-warning"
-									: "text-ink-muted"
-							}`}
-							title={readiness?.detail}
-							data-claim={claim === null ? "withheld" : undefined}
-							data-claim-tone={readiness?.tone}
-						>
-							{meta ?? "\u00a0"}
-						</span>
-					</div>
+				<ProviderRowHeader
+					id={provider.id}
+					brand={brandOf(provider)}
+					identity={
+						<>
+							<span className="text-body text-ink">{brandOf(provider)}</span>
+							{/*
+							 * The claim is this line's first word, and it carries the three
+							 * things the chip carried before it (design round 1, D2): the long form
+							 * on `title`, so a refusal's own sentence is still reachable where the
+							 * short label had to be; the withheld state as `data-claim`, so a rig
+							 * can tell a claim that has not arrived from a row that is not there;
+							 * and the LINE itself, kept when there is no claim to make.
+							 *
+							 * WHY THE LINE IS KEPT RATHER THAN DROPPED: the claim lands in it
+							 * moments later, and a row whose name moves when it does reads as the
+							 * correction D6 removed. The non-breaking space states nothing and
+							 * paints nothing, and the row is `min-h-14`, so the geometry is the
+							 * same in every window.
+							 */}
+							<span
+								/*
+								 * THE CLAIM CARRIES ITS TONE WHERE THE TONE SAYS SOMETHING: a
+								 * refusal keeps the warning ink the badge used to carry, so a dead
+								 * sign-in is not one more quiet grey line (UX round 4, U16; design
+								 * round 4, D14) -- and every other verdict stays in the row's own
+								 * register. `success` is NOT painted here: `loginClaim` answers
+								 * `working` for every provider that is not Radient, so a success
+								 * ink on this line paints all 18 healthy rows green and spends the
+								 * status colour on the state the user already expects. Measured
+								 * against the committed frame: that mistake moved 3.9% of the
+								 * connected list's pixels, and this version of the line is
+								 * byte-identical to it.
+								 */
+								className={`truncate text-meta ${
+									readiness?.tone === "attention"
+										? "text-warning"
+										: "text-ink-muted"
+								}`}
+								title={readiness?.detail}
+								data-claim={claim === null ? "withheld" : undefined}
+								data-claim-tone={readiness?.tone}
+							>
+								{meta ?? "\u00a0"}
+							</span>
+						</>
+					}
+				>
 					{/*
 					 * A plain label, not a bordered one: `border-control` is the boundary
 					 * of things you can press, and the bordered chip measured the same
@@ -1073,7 +1050,7 @@ export const ProviderGrid: FC<ProviderGridProps> = ({
 							</DropdownMenuContent>
 						</DropdownMenu>
 					)}
-				</div>
+				</ProviderRowHeader>
 				{open ? panelFor(provider, readiness) : null}
 			</li>
 		);

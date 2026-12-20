@@ -463,11 +463,16 @@ test("the keys branch lists every provider, and leaving a field saves its own ke
 			declared.map((cred) => cred.key),
 			"every catalogue row gets its own field, in the manifest's order",
 		);
-		for (const cred of declared)
+		for (const cred of declared) {
 			assert.ok(
 				rowFor(cred.key)?.textContent.includes(cred.name),
 				`the ${cred.key} row names its provider`,
 			);
+			assert.ok(
+				rowFor(cred.key).querySelector('img[alt=""]')?.getAttribute("src"),
+				`${cred.key} carries its brand mark`,
+			);
+		}
 
 		const brave = inputFor("BRAVE_API_KEY");
 		await type(brave, "brave-test-key");
@@ -1073,6 +1078,24 @@ test("Settings discovers every onboarding key, saves without revealing it, repla
 	const app = await mount({ active: true }, SearchProviders);
 	try {
 		await ready("serpapi", "Remove key");
+		const list = app.container.querySelector(
+			'ul[aria-label="Search providers"]',
+		);
+		assert.equal(list.children.length, searchRows().length);
+		const marks = new Set();
+		for (const { providerId, brand } of searchRows()) {
+			const item = settingsRow(providerId);
+			assert.equal(item.tagName, "LI");
+			assert.equal(item.parentElement, list);
+			const mark = item.querySelector('[aria-hidden="true"] img[alt=""]');
+			assert.ok(mark?.getAttribute("src"), brand);
+			marks.add(mark.src);
+			assert.ok(
+				item.querySelector("output")?.textContent.trim(),
+				`${brand} has a visible method or status`,
+			);
+		}
+		assert.equal(marks.size, searchRows().length);
 		assert.deepEqual(
 			buildRenderedEntries(app.container).map((e) => e.label),
 			searchRows().map((c) => c.brand),

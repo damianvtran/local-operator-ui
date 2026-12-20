@@ -1,3 +1,4 @@
+import { ProviderRowHeader, RowList } from "@features/providers/provider-row";
 import { Spinner } from "@shared/components/common/spinner";
 import { Button, Input } from "@shared/components/ui";
 import { useUpdateCredential } from "@shared/hooks/use-update-credential";
@@ -53,9 +54,12 @@ function SearchProviderRow({
 	const busy = update.isPending || state.pending;
 	const actionLabel = (action: string) =>
 		t("ui.providers.provider_grid.row_action", { action, brand });
-	const keyAction = stored
-		? t("ui.providers.stored_key.replace")
-		: t("ui.providers.provider_catalog.add_key");
+	const keyAction =
+		editor === "key"
+			? t("ui.providers.provider_grid.close")
+			: stored
+				? t("ui.providers.stored_key.replace")
+				: t("ui.providers.provider_catalog.add_key");
 	const signIn = t("ui.providers.provider_catalog.sign_in");
 	const signOut = t("ui.providers.provider_grid.sign_out");
 	const remove = t("ui.providers.stored_key.remove");
@@ -112,35 +116,45 @@ function SearchProviderRow({
 	}
 
 	return (
-		<div
+		<li
 			data-search-row={`search.${providerId}`}
 			data-search-terms={`${name} ${credential.key}`}
-			className="flex min-w-0 flex-col gap-2 py-2"
 		>
-			<div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-				<div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-					<span
-						id={id}
-						data-search-label
-						className="font-medium text-body text-ink"
-					>
-						{brand}
-					</span>
-					<output className="flex flex-wrap gap-x-2 text-ink-muted text-meta">
-						{row?.oauth_signed_in && (
-							<span>{t("ui.providers.provider_grid.connected")}</span>
-						)}
-						{stored && (
-							<span>{t("ui.providers.provider_catalog.api_key_saved")}</span>
-						)}
-						{row?.key_from_env && (
-							<span>
-								{t("ui.settings.integrations.search_providers.environment")}
-							</span>
-						)}
-					</output>
-				</div>
-				<div data-search-control className="flex flex-wrap items-center gap-2">
+			<ProviderRowHeader
+				id={providerId}
+				brand={brand}
+				wrapActions
+				identity={
+					<>
+						<span id={id} data-search-label className="text-body text-ink">
+							{brand}
+						</span>
+						<output className="flex flex-wrap gap-x-2 text-ink-muted text-meta">
+							{row?.oauth_signed_in && (
+								<span>{t("ui.providers.provider_grid.connected")}</span>
+							)}
+							{stored && (
+								<span>{t("ui.providers.provider_catalog.api_key_saved")}</span>
+							)}
+							{row?.key_from_env && (
+								<span>
+									{t("ui.settings.integrations.search_providers.environment")}
+								</span>
+							)}
+							{!row?.oauth_signed_in &&
+								!stored &&
+								!row?.key_from_env &&
+								(row?.oauth_supported
+									? t("ui.providers.provider_labels.sign_in_or_api_key")
+									: t("ui.providers.provider_catalog.paste_an_api_key"))}
+						</output>
+					</>
+				}
+			>
+				<div
+					data-search-control
+					className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-2"
+				>
 					{operation ? (
 						<>
 							<Spinner size="sm" />
@@ -161,7 +175,7 @@ function SearchProviderRow({
 						row?.oauth_supported && (
 							<Button
 								type="button"
-								variant="ghost"
+								variant={row.oauth_signed_in ? "ghost" : "secondary"}
 								size="sm"
 								aria-label={actionLabel(row.oauth_signed_in ? signOut : signIn)}
 								disabled={busy || !!editor}
@@ -178,7 +192,7 @@ function SearchProviderRow({
 					<Button
 						ref={trigger}
 						type="button"
-						variant="tonal"
+						variant="secondary"
 						size="sm"
 						disabled={
 							busy ||
@@ -205,9 +219,9 @@ function SearchProviderRow({
 						</Button>
 					)}
 				</div>
-			</div>
+			</ProviderRowHeader>
 			{progress && (
-				<output className="flex flex-wrap items-baseline gap-x-2 text-body-sm text-ink-muted">
+				<output className="flex flex-wrap items-baseline gap-x-2 px-4 pb-3 text-body-sm text-ink-muted">
 					{progress.message}
 					{progress.link && (
 						<a
@@ -226,7 +240,7 @@ function SearchProviderRow({
 			{editor && (
 				<form
 					data-settings-escape-owner=""
-					className="flex flex-col gap-2"
+					className="flex flex-col gap-2 border-hairline border-t bg-surface px-4 py-4"
 					aria-labelledby={id}
 					onKeyDown={(event) => {
 						if (event.key !== "Escape") return;
@@ -309,11 +323,11 @@ function SearchProviderRow({
 				</form>
 			)}
 			{(error || failure) && (
-				<p role="alert" className="text-danger text-meta">
+				<p role="alert" className="px-4 pb-3 text-danger text-meta">
 					{error ?? failure}
 				</p>
 			)}
-		</div>
+		</li>
 	);
 }
 
@@ -353,13 +367,15 @@ export function SearchProviders({ active }: { active: boolean }) {
 					</Button>
 				</div>
 			)}
-			{SEARCH_CREDENTIALS.map((credential) => (
-				<SearchProviderRow
-					key={`${credential.key}:${active}`}
-					credential={credential}
-					state={state}
-				/>
-			))}
+			<RowList label={t("ui.settings.integrations.search_providers.title")}>
+				{SEARCH_CREDENTIALS.map((credential) => (
+					<SearchProviderRow
+						key={`${credential.key}:${active}`}
+						credential={credential}
+						state={state}
+					/>
+				))}
+			</RowList>
 		</div>
 	);
 }
