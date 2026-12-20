@@ -1,0 +1,7 @@
+{
+	"ui.teamBridge.transferDetails.incoming": "Thông tin xác thực gửi đến",
+	"ui.teamBridge.transferDetails.title": "Lượt chuyển thông tin xác thực",
+	"ui.teamBridge.transferDetails.view_details": "Xem chi tiết lượt chuyển",
+	"ui.teamBridge.transferDetails.access": "Lượt chuyển này cung cấp một bản sao riêng, không cấp quyền truy cập vào Vault của người gửi. Nếu tác nhân của người nhận lưu bản sao, người nhận có thể yêu cầu tác nhân dùng thông tin xác thực này.",
+	"ui.teamBridge.transferDetails.invalidate": "Bản sao đã lưu vẫn còn ngay cả khi lượt chuyển hết hạn hoặc bị thu hồi. Để vô hiệu hóa bản sao, hãy thay thông tin xác thực bằng thông tin mới tại dịch vụ đã cấp."
+}

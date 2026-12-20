@@ -1,0 +1,7 @@
+{
+	"ui.teamBridge.transferDetails.incoming": "آنے والی سند",
+	"ui.teamBridge.transferDetails.title": "سند کی منتقلی",
+	"ui.teamBridge.transferDetails.view_details": "منتقلی کی تفصیلات دیکھیں",
+	"ui.teamBridge.transferDetails.access": "اس منتقلی کے ذریعے سند کی ایک الگ نقل حاصل کی جا سکتی ہے، لیکن بھیجنے والے کے Vault تک رسائی نہیں ملتی۔ اگر وصول کنندہ کا ایجنٹ یہ نقل محفوظ کر لے تو وصول کنندہ اس سے سند استعمال کرنے کو کہہ سکتا ہے۔",
+	"ui.teamBridge.transferDetails.invalidate": "منتقلی کی مدت ختم ہونے یا منتقلی منسوخ ہونے کے بعد بھی محفوظ کی گئی نقل باقی رہتی ہے۔ اس نقل کو غیر مؤثر بنانے کے لیے سند اسی سروس پر بدلیں جس نے اسے جاری کیا تھا۔"
+}
