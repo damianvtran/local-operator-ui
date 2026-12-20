@@ -186,7 +186,8 @@ const ModeOption: FC<{
  * it was added.
  */
 const SearchKeyRow: FC<{
-	credential: SearchCredential;
+	credential: Pick<SearchCredential, "key" | "name" | "description" | "url"> &
+		Partial<Pick<SearchCredential, "providerId" | "brand">>;
 	showDescription: boolean;
 	isStored: boolean;
 	save: (key: string, value: string) => Promise<void>;
@@ -229,6 +230,11 @@ const SearchKeyRow: FC<{
 		value: string;
 		promise: Promise<void>;
 	} | null>(null);
+	// Older callers supply only the credential fields. Recover artwork from
+	// the shared manifest without replacing their localized label or link.
+	const provider = credential.providerId
+		? credential
+		: SEARCH_CREDENTIALS.find(({ key }) => key === credential.key);
 	const inputId = keyInputId(credential.key);
 	const showSaved = isStored || savedLocally;
 	const hasUnsavedInput = value.trim().length > 0 && value.trim() !== lastSaved;
@@ -304,7 +310,10 @@ const SearchKeyRow: FC<{
 		<div className="flex flex-col gap-2" data-search-key={credential.key}>
 			<div className="flex items-center justify-between gap-2">
 				<Label htmlFor={inputId} className="flex items-center gap-3">
-					<ProviderMark id={credential.providerId} brand={credential.brand} />
+					<ProviderMark
+						id={provider?.providerId ?? ""}
+						brand={credential.brand ?? provider?.brand ?? credential.name}
+					/>
 					{credential.name}
 				</Label>
 				<span className="flex items-center gap-2">

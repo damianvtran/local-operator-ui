@@ -1,6 +1,10 @@
 // The desktop census also synthesizes chooser IDs for API-key methods.
 const API_KEY_SUFFIX = /:api-key$/;
 
+// An inline module has no directory for relative artwork. Use the same
+// monogram as an unknown provider rather than failing the entire row.
+const canResolveArtwork = URL.canParse("./", import.meta.url);
+
 /**
  * Keep artwork local and independent of the plugin catalog. Vite bundles each
  * literal URL; callers never supply a path, and don't need an image loader.
@@ -8,6 +12,7 @@ const API_KEY_SUFFIX = /:api-key$/;
  * custom provider or generic search term (e.g. "local") has no brand to infer.
  */
 export function providerLogo(id: string): string | undefined {
+	if (!canResolveArtwork) return undefined;
 	const key = id.trim().toLowerCase().replace(API_KEY_SUFFIX, "");
 	switch (key) {
 		case "alibaba":
