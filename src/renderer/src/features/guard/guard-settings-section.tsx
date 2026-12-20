@@ -5,10 +5,13 @@
  */
 
 import { useMembershipsQuery } from "@features/agent-hub/hooks/use-memberships-query";
+import { RemoteSignIn } from "@features/remote-compute/remote-sign-in";
+import { DesktopControlError } from "@shared/api/local-operator/desktop-api";
 import { useRadientAuth } from "@shared/hooks";
 import { type FC, useState } from "react";
 import type { GuardRevokeResult } from "../../../../shared/guard-status";
 import { isGuardOrgSharing } from "../../../../shared/guard-work-scope";
+import { isOrgMfaRefusalCode } from "../../../../shared/radient-org-mfa";
 import {
 	useGuardNonTeamCard,
 	useGuardNoticeContext,
@@ -58,8 +61,28 @@ export const GuardSettingsSection: FC = () => {
 	const card = useGuardNonTeamCard(
 		nonTeam === true && roleKnown && viewerRole !== "member",
 	);
-	const [failed, setFailed] = useState<string | null>(null);
+	const [failed, setFailed] = useState<{
+		tenant: string;
+		message: string | null;
+		needsSignIn: boolean;
+	} | null>(null);
+	const [signingIn, setSigningIn] = useState(false);
 	const [revoked, setRevoked] = useState<GuardRevokeResult | null>(null);
+
+	const recordFailure = (tenant: string, error: unknown) => {
+		if (
+			error instanceof DesktopControlError &&
+			isOrgMfaRefusalCode(error.code)
+		) {
+			setFailed({
+				tenant,
+				message: error.message.trim() || null,
+				needsSignIn: true,
+			});
+			return;
+		}
+		setFailed({ tenant, message: null, needsSignIn: false });
+	};
 
 	if (!routes && waiting === 0) return null;
 	// A non-Team MEMBER has nothing Guard to see or do (the card is the owner's and
@@ -84,46 +107,61 @@ export const GuardSettingsSection: FC = () => {
 			? (shareAgain.variables ?? null)
 			: null;
 	return (
-		<GuardSettingsView
-			load={load}
-			status={status.data ?? null}
-			role={viewerRole}
-			nonTeamCard={card.data ?? null}
-			nonTeamLoading={card.isPending && card.fetchStatus !== "idle"}
-			busyTenant={busyTenant}
-			failedTenant={failed}
-			revoked={revoked}
-			prompts={<GuardPromptEntries />}
-			renderWorkSessions={(org) =>
-				isGuardOrgSharing(org) ? (
-					<GuardOrgWorkSessions
-						accountId={accountId}
-						org={org}
-						canAnswer={status.data?.can_answer === true}
-					/>
-				) : null
-			}
-			renderRevokeNote={(org) => (
-				<GuardFalsePositiveLimitsFor
-					tenantId={org.tenant}
-					accountId={accountId}
-					testId="guard-revoke-fp-limits"
-					className="text-body-sm text-ink-muted"
+		<>
+			{signingIn ? (
+				<RemoteSignIn
+					onSettled={() => {
+						setSigningIn(false);
+						setFailed(null);
+					}}
 				/>
-			)}
-			onRevoke={(tenant) => {
-				setFailed(null);
-				setRevoked(null);
-				revoke.mutate(tenant, {
-					onSuccess: (result) => setRevoked(result),
-					onError: () => setFailed(tenant),
-				});
-			}}
-			onShareAgain={(tenant) => {
-				setFailed(null);
-				setRevoked(null);
-				shareAgain.mutate(tenant, { onError: () => setFailed(tenant) });
-			}}
-		/>
+			) : null}
+			<GuardSettingsView
+				load={load}
+				status={status.data ?? null}
+				role={viewerRole}
+				nonTeamCard={card.data ?? null}
+				nonTeamLoading={card.isPending && card.fetchStatus !== "idle"}
+				busyTenant={busyTenant}
+				failedTenant={failed?.tenant ?? null}
+				failedMessage={failed?.message ?? null}
+				failedNeedsSignIn={failed?.needsSignIn ?? false}
+				onSignIn={failed?.needsSignIn ? () => setSigningIn(true) : undefined}
+				revoked={revoked}
+				prompts={<GuardPromptEntries />}
+				renderWorkSessions={(org) =>
+					isGuardOrgSharing(org) ? (
+						<GuardOrgWorkSessions
+							accountId={accountId}
+							org={org}
+							canAnswer={status.data?.can_answer === true}
+						/>
+					) : null
+				}
+				renderRevokeNote={(org) => (
+					<GuardFalsePositiveLimitsFor
+						tenantId={org.tenant}
+						accountId={accountId}
+						testId="guard-revoke-fp-limits"
+						className="text-body-sm text-ink-muted"
+					/>
+				)}
+				onRevoke={(tenant) => {
+					setFailed(null);
+					setRevoked(null);
+					revoke.mutate(tenant, {
+						onSuccess: (result) => setRevoked(result),
+						onError: (error) => recordFailure(tenant, error),
+					});
+				}}
+				onShareAgain={(tenant) => {
+					setFailed(null);
+					setRevoked(null);
+					shareAgain.mutate(tenant, {
+						onError: (error) => recordFailure(tenant, error),
+					});
+				}}
+			/>
+		</>
 	);
 };

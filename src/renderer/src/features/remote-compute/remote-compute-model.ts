@@ -725,9 +725,10 @@ function statusLabel(status: string, phase: RemoteRunPhase): string {
  * affordance is worth drawing beside it:
  *
  * - `sign-in` - the account is the problem: `signed_out` (401, the account's own
- *   `LoginRequired`) and `radient_no_credential` (409, this device holds no
- *   credential to hand the provider). Both mean the same thing to a user, and the
- *   app names the second one elsewhere already (`quota-notice.ts`).
+ *   `LoginRequired`), `radient_no_credential` (409, this device holds no
+ *   credential to hand the provider), and the hybrid org-MFA 403 codes
+ *   (`org_mfa_enrollment_required`, `org_mfa_reauth_required`), all of which are
+ *   cleared by signing in to Radient again.
  * - `add-credits` - the account exists and cannot pay.
  * - `retry` - a capacity or busy answer, which is time-shaped: the route's own
  *   `Retry-After` is what the countdown reads.
@@ -756,6 +757,8 @@ export function remoteRemedy(code: string): RemoteRemedy {
 	switch (code) {
 		case "signed_out":
 		case "radient_no_credential":
+		case "org_mfa_enrollment_required":
+		case "org_mfa_reauth_required":
 			return "sign-in";
 		case "insufficient_credits":
 			return "add-credits";

@@ -61,13 +61,24 @@ const Frame = ({
 /** The login is dead: one action, and (since 2026-11-06) no terminal line under it. */
 export const NeedsSignIn: Story = {
 	render: () => (
-		<Frame issue={{ kind: "needs-sign-in", remedy: REMEDY }} width={720} />
+		<Frame
+			issue={{
+				kind: "needs-sign-in",
+				remedy: REMEDY,
+				reason: null,
+				orgName: null,
+				hasTunnel: true,
+			}}
+			width={720}
+		/>
 	),
 };
 
 /** A sign-in from this callout is in flight (also what the bounded re-read shows). */
 export const SigningIn: Story = {
-	render: () => <Frame issue={{ kind: "signing-in" }} width={720} />,
+	render: () => (
+		<Frame issue={{ kind: "signing-in", hasTunnel: true }} width={720} />
+	),
 };
 
 /**
@@ -76,7 +87,16 @@ export const SigningIn: Story = {
  */
 export const NotCleared: Story = {
 	render: () => (
-		<Frame issue={{ kind: "not-cleared", remedy: REMEDY }} width={720} />
+		<Frame
+			issue={{
+				kind: "not-cleared",
+				remedy: REMEDY,
+				reason: null,
+				orgName: null,
+				hasTunnel: true,
+			}}
+			width={720}
+		/>
 	),
 };
 
@@ -84,7 +104,13 @@ export const NotCleared: Story = {
 export const NotClearedNarrow: Story = {
 	render: () => (
 		<Frame
-			issue={{ kind: "not-cleared", remedy: REMEDY }}
+			issue={{
+				kind: "not-cleared",
+				remedy: REMEDY,
+				reason: null,
+				orgName: null,
+				hasTunnel: true,
+			}}
 			width={440}
 			isSmallView
 		/>

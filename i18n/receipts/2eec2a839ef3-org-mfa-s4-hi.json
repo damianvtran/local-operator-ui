@@ -1,0 +1,45 @@
+{
+	"schema": 1,
+	"kind": "translation-audit",
+	"round": 1,
+	"auditor": "i18n-auditor",
+	"model": "google/gemini",
+	"model_note": "Actual served version slug not exposed by Antigravity subagent harness; recorded as google/gemini without guessing.",
+	"session": "2eec2a83-9ef3-4a45-b2d1-1fae939e33e8",
+	"instance": "2eec2a839ef3-org-mfa-s4-hi",
+	"locale": "hi",
+	"namespace": "ui.chat.radient_session",
+	"independent_from_translator_session": true,
+	"independence": "Independent fresh-context Wave 1 audit (conversation 2eec2a83-9ef3-4a45-b2d1-1fae939e33e8) on branch feat/org-mfa-s4-session-callout (base ab68b7fbe7). Did not author or edit any catalogue file.",
+	"date": "2026-12-20",
+	"branch": "feat/org-mfa-s4-session-callout",
+	"comparison_base": "ab68b7fbe7",
+	"scope": "Wave 1 delta audit of 10 changed keys (9 added, 1 updated) in ui.chat.radient_session (hi); 10 unchanged keys verified byte-identical to ab68b7fbe7.",
+	"keys_audited": [
+		"ui.chat.radient_session.action.not_now",
+		"ui.chat.radient_session.prose.cancelled",
+		"ui.chat.radient_session.prose.mfa_enrollment_required",
+		"ui.chat.radient_session.prose.mfa_enrollment_required_generic",
+		"ui.chat.radient_session.prose.mfa_reauth_required",
+		"ui.chat.radient_session.prose.mfa_reauth_required_generic",
+		"ui.chat.radient_session.prose.signing_in",
+		"ui.chat.radient_session.prose.signing_in_no_tunnel",
+		"ui.chat.radient_session.title.mfa_enrollment_required",
+		"ui.chat.radient_session.title.mfa_reauth_required"
+	],
+	"context_sha256": "e8c878996701497fa144dd218db4c932319e0a7d209c808ae650d4d3fe1967bf",
+	"sha256": {
+		"en": "0e30cc7b18c447ab83bde1aaf40884d8482d64ccd0d7cbd12a3f34f1e5bdcb7f",
+		"hi": "f2ca4a2e3c43360afd72f01e965c6ecef0b92e7f09b8cbdc8f19ac62d43ef9d9"
+	},
+	"references": {
+		"core_repository": "damianvtran/local-operator",
+		"core_revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+		"style_guide_sha256": "82292dc8d13fcc93dc752457719264aed3cc20bb65ecfaba0f0e5a31f4cb40d5"
+	},
+	"checks": "Hindi आप polite register; glossary सत्र & दो-चरणीय सत्यापन across all 6 MFA keys (zero raw MFA/2FA/TOTP); अभी नहीं matches repo precedents; consistent nuktas (ज़रूरी, ख़त्म, ब्राउज़र) and danda । punctuation; {org_name} and Radient verbatim; Latin digits 10; no connector in signing_in_no_tunnel; no terminal commands; NFC; fit ok.",
+	"status": "passed",
+	"result": "clean",
+	"findings": []
+}

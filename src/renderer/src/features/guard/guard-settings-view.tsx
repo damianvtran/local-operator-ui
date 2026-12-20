@@ -219,6 +219,12 @@ export type GuardSettingsViewProps = {
 	busyTenant: string | null;
 	/** The last write that failed, by tenant: the calm "nothing changed" line. */
 	failedTenant: string | null;
+	/** Optional desktop-authored refusal guidance (e.g. 403 org-MFA) for `failedTenant`. */
+	failedMessage?: string | null;
+	/** True when `failedTenant` requires a fresh Radient sign-in (403 org-MFA). */
+	failedNeedsSignIn?: boolean;
+	/** Launches the Radient OAuth sign-in flow when `failedNeedsSignIn` is true. */
+	onSignIn?: () => void;
 	/** What the last Stop sharing answered, by tenant (never an error for revoke_pending). */
 	revoked: Pick<GuardRevokeResult, "tenant" | "status"> | null;
 	onRevoke: (tenant: string) => void;
@@ -240,6 +246,9 @@ const OrgBlock: FC<{
 	status: GuardStatus;
 	busy: boolean;
 	failed: boolean;
+	failedMessage?: string | null;
+	failedNeedsSignIn?: boolean;
+	onSignIn?: () => void;
 	revoked: GuardSettingsViewProps["revoked"];
 	workSessions?: React.ReactNode;
 	onAskRevoke: (tenant: string, opener: HTMLElement) => void;
@@ -249,6 +258,9 @@ const OrgBlock: FC<{
 	status,
 	busy,
 	failed,
+	failedMessage,
+	failedNeedsSignIn,
+	onSignIn,
 	revoked,
 	workSessions,
 	onAskRevoke,
@@ -339,7 +351,20 @@ const OrgBlock: FC<{
 			) : null}
 			{failed ? (
 				<Alert variant="warning" role="alert" data-testid="guard-write-failed">
-					{t("ui.guard.screen_failed")}
+					<div className="flex flex-col items-start gap-2">
+						<span>{failedMessage || t("ui.guard.screen_failed")}</span>
+						{failedNeedsSignIn && onSignIn ? (
+							<Button
+								type="button"
+								variant="link"
+								size="sm"
+								className="cursor-pointer text-body-sm underline"
+								onClick={onSignIn}
+							>
+								{t("ui.chat.radient_session.action.sign_in")}
+							</Button>
+						) : null}
+					</div>
 				</Alert>
 			) : null}
 			<div className="flex items-center gap-2">
@@ -383,6 +408,9 @@ export const GuardSettingsView: FC<GuardSettingsViewProps> = ({
 	nonTeamLoading,
 	busyTenant,
 	failedTenant,
+	failedMessage,
+	failedNeedsSignIn,
+	onSignIn,
 	revoked,
 	onRevoke,
 	onShareAgain,
@@ -463,6 +491,13 @@ export const GuardSettingsView: FC<GuardSettingsViewProps> = ({
 						status={status}
 						busy={busyTenant === org.tenant}
 						failed={failedTenant === org.tenant}
+						failedMessage={
+							failedTenant === org.tenant ? failedMessage : undefined
+						}
+						failedNeedsSignIn={
+							failedTenant === org.tenant ? failedNeedsSignIn : undefined
+						}
+						onSignIn={failedTenant === org.tenant ? onSignIn : undefined}
 						revoked={revoked}
 						workSessions={renderWorkSessions?.(org)}
 						onAskRevoke={(tenant, opener) => {

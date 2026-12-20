@@ -12,6 +12,7 @@ import { GuardSettingsSection } from "@features/guard/guard-settings-section";
 import { PhonePairingSettings } from "@features/phone-pairing/paired-phones-section";
 import { PhoneAccessBlock } from "@features/providers/phone-access-block";
 import { subscribeUrlFor } from "@features/team-bridge-trial/team-bridge-trial-model";
+import { DesktopControlError } from "@shared/api/local-operator/desktop-api";
 import type { AccountVerification } from "@shared/api/radient";
 import { RadientAuthButtons } from "@shared/components/auth";
 import { Spinner } from "@shared/components/common/spinner";
@@ -30,6 +31,7 @@ import {
 } from "@shared/utils/radient-account-copy";
 import { Info, LogOut } from "lucide-react";
 import { type FC, useCallback } from "react";
+import { isOrgMfaRefusalCode } from "../../../../../shared/radient-org-mfa";
 import { AccountProfileSection } from "./account-profile-section";
 import { InfoGrid, InfoItem } from "./settings-section";
 
@@ -89,7 +91,7 @@ export const RadientAccountSection: FC<RadientAccountSectionProps> = ({
 	onAfterCredentialUpdate,
 }) => {
 	useI18nLocale();
-	const { isAuthenticated, user, isLoading, accountRead, signOut } =
+	const { isAuthenticated, user, isLoading, accountRead, error, signOut } =
 		useRadientAuth();
 	const isSigningOut = useUserStore((state) => state.isSigningOut);
 
@@ -281,8 +283,16 @@ export const RadientAccountSection: FC<RadientAccountSectionProps> = ({
 	 * does next - the rule `backend-error.ts` records for the same mistake on the
 	 * settings surface.
 	 */
+	const orgMfaErrorMessage =
+		error instanceof DesktopControlError &&
+		isOrgMfaRefusalCode(error.code) &&
+		error.message.trim()
+			? error.message.trim()
+			: null;
+
 	const signInLead = (() => {
 		if (accountRead === "refused") {
+			if (orgMfaErrorMessage) return orgMfaErrorMessage;
 			return t(
 				"ui.settings.account.radient_account_section.radient_refused_the_sign_in_this_app_is_holding_so_your_account_d",
 			);

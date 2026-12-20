@@ -27,6 +27,10 @@
 
 import { aidaStatusKey } from "@features/aida/use-aida-target";
 import { resolveModelProviderLogin } from "@features/chat/canonical/inline-provider-login-census";
+import {
+	radientOrgMfaProse,
+	radientOrgMfaTitle,
+} from "@features/chat/components/radient-session-issue";
 import { categorizeProviderFailure } from "@shared/analytics/first-run-reasons";
 import { trackProductEvent } from "@shared/analytics/product-events";
 import { pollAuthOperation } from "@shared/api/local-operator/auth-operation";
@@ -70,7 +74,9 @@ import { apiConfig } from "@shared/config/api-config";
  * instant (see `useRadientAuthStatus`).
  */
 import {
+	parseRadientOrgMfaReason,
 	rereadVerdictAfterSignIn,
+	sanitizeVerdictOrgName,
 	useRadientLoginVerdict,
 } from "@shared/hooks/use-radient-session-issue";
 /*
@@ -1800,6 +1806,14 @@ export const ProviderDetail: FC<ProviderDetailProps> = ({
 		operation?.input_optional ??
 		(method.paste_fallback && !method.requires_secret_input);
 
+	const radientOrgMfaReason =
+		provider.id === "radient" && login.data?.state === "login_required"
+			? parseRadientOrgMfaReason(login.data.reason)
+			: null;
+	const radientOrgMfaName = radientOrgMfaReason
+		? sanitizeVerdictOrgName(login.data?.org_name)
+		: null;
+
 	let body: ReactNode;
 	if (flow.phase === "idle") {
 		body = (
@@ -1815,18 +1829,25 @@ export const ProviderDetail: FC<ProviderDetailProps> = ({
 					 * so without this the row said "Needs sign-in" and the panel offered a
 					 * frictionless "Continue in browser" as if it were ready (QA round 4,
 					 * Q4-2). The sentence is the row's own detail, so the two surfaces
-					 * spell one verdict one way.
+					 * spell one verdict one way; when Radient reported an org-MFA reason,
+					 * the panel uses the exact org-MFA title and `<bdi>`-isolated prose.
 					 */
 					<Alert
 						variant={readiness.tone === "attention" ? "warning" : "neutral"}
 					>
-						<AlertTitle>{readiness.label}</AlertTitle>
+						<AlertTitle>
+							{radientOrgMfaReason
+								? radientOrgMfaTitle(radientOrgMfaReason)
+								: readiness.label}
+						</AlertTitle>
 						<AlertDescription>
-							{readiness.detail ??
-								t(
-									"ui.providers.provider_detail.is_no_longer_accepting_the_sign_in",
-									{ brand },
-								)}
+							{radientOrgMfaReason
+								? radientOrgMfaProse(radientOrgMfaReason, radientOrgMfaName)
+								: (readiness.detail ??
+									t(
+										"ui.providers.provider_detail.is_no_longer_accepting_the_sign_in",
+										{ brand },
+									))}
 						</AlertDescription>
 					</Alert>
 				) : null}

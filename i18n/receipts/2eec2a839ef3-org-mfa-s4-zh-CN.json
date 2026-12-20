@@ -1,0 +1,55 @@
+{
+	"schema": 1,
+	"kind": "translation-audit",
+	"round": 1,
+	"auditor": "i18n-auditor",
+	"model": "google/gemini",
+	"model_note": "Actual served version slug not exposed by Antigravity subagent harness; recorded as google/gemini without guessing.",
+	"session": "2eec2a83-9ef3-4a45-b2d1-1fae939e33e8",
+	"instance": "2eec2a839ef3-org-mfa-s4-zh-CN",
+	"locale": "zh-CN",
+	"namespace": "ui.chat.radient_session",
+	"independent_from_translator_session": true,
+	"independence": "Independent fresh-context Wave 1 audit (conversation 2eec2a83-9ef3-4a45-b2d1-1fae939e33e8) on branch feat/org-mfa-s4-session-callout (base ab68b7fbe7). Did not author or edit any catalogue file.",
+	"date": "2026-12-20",
+	"branch": "feat/org-mfa-s4-session-callout",
+	"comparison_base": "ab68b7fbe7",
+	"scope": "Wave 1 delta audit of 10 changed keys (9 added, 1 updated) in ui.chat.radient_session (zh-CN); 10 unchanged keys verified byte-identical to ab68b7fbe7.",
+	"keys_audited": [
+		"ui.chat.radient_session.action.not_now",
+		"ui.chat.radient_session.prose.cancelled",
+		"ui.chat.radient_session.prose.mfa_enrollment_required",
+		"ui.chat.radient_session.prose.mfa_enrollment_required_generic",
+		"ui.chat.radient_session.prose.mfa_reauth_required",
+		"ui.chat.radient_session.prose.mfa_reauth_required_generic",
+		"ui.chat.radient_session.prose.signing_in",
+		"ui.chat.radient_session.prose.signing_in_no_tunnel",
+		"ui.chat.radient_session.title.mfa_enrollment_required",
+		"ui.chat.radient_session.title.mfa_reauth_required"
+	],
+	"context_sha256": "e8c878996701497fa144dd218db4c932319e0a7d209c808ae650d4d3fe1967bf",
+	"sha256": {
+		"en": "0e30cc7b18c447ab83bde1aaf40884d8482d64ccd0d7cbd12a3f34f1e5bdcb7f",
+		"zh-CN": "09ae9554b66d1f825789f23db140ca7ac4d7a00e7bbc0cd395c13e3508bfacb1"
+	},
+	"references": {
+		"core_repository": "damianvtran/local-operator",
+		"core_revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+		"style_guide_sha256": "8f95d89debbd0af848e72e4805e256ef9566632e520a5c6d9b37928cd617142c"
+	},
+	"checks": "Simplified Chinese 你 register (zero 您; no unwarranted 请 in new strings); glossary 会话 & 两步验证 across all 6 MFA keys (zero raw MFA/2FA/TOTP); 暂不 matches repo precedents; full-width punctuation and zero CJK-Latin spaces verified; {org_name} and Radient verbatim; 10分钟 updated; no connector in signing_in_no_tunnel; no terminal commands; fit ok.",
+	"status": "passed",
+	"result": "clean-with-findings",
+	"findings": [
+		{
+			"id": "ZH-N1",
+			"severity": "NIT",
+			"key": "ui.chat.radient_session.prose.mfa_enrollment_required_generic",
+			"also_key": "ui.chat.radient_session.prose.mfa_reauth_required_generic",
+			"current": "你的Radient会话已结束，因为你的组织要求使用两步验证。登录并在浏览器中设置身份验证器应用即可恢复Radient访问权限。",
+			"problem": "Repeats 你的 twice in the opening sentence; zh-CN.md prefers dropping redundant 你 pronouns where natural.",
+			"suggestion": "Radient会话已结束，因为你的组织要求使用两步验证。登录并在浏览器中设置身份验证器应用即可恢复Radient访问权限。"
+		}
+	]
+}

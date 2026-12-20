@@ -57,9 +57,18 @@ after(() => {
 const bundle = await build({
 	stdin: {
 		contents: `
-			export { radientSessionIssueKey, useRadientSessionIssue } from "./src/renderer/src/shared/hooks/use-radient-session-issue";
+			export {
+				radientSessionIssueKey,
+				resetRadientSessionSnooze,
+				useRadientSessionIssue,
+			} from "./src/renderer/src/shared/hooks/use-radient-session-issue";
 			export { radientUserKeys } from "./src/renderer/src/shared/hooks/use-radient-user-query";
 			export { RadientSessionIssueCallout } from "./src/renderer/src/features/chat/components/radient-session-issue";
+			export {
+				bandYieldsToRadientIssue,
+				radientCalloutOwnsTheSignIn,
+			} from "./src/renderer/src/features/chat/session-status/session-model";
+			export { isNonTunnelCalloutRelevant } from "./src/shared/radient-org-mfa";
 			export { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 		`,
 		loader: "ts",
@@ -167,8 +176,12 @@ const {
 	QueryClient,
 	QueryClientProvider,
 	RadientSessionIssueCallout,
+	bandYieldsToRadientIssue,
+	isNonTunnelCalloutRelevant,
+	radientCalloutOwnsTheSignIn,
 	radientSessionIssueKey,
 	radientUserKeys,
+	resetRadientSessionSnooze,
 	useRadientSessionIssue,
 } = bundled;
 
@@ -216,6 +229,9 @@ const appliedStamp = (state) =>
  * what the surface does across that change, not about one reading of it.
  */
 async function mount(world = {}) {
+	if (world.preserveSnooze !== true) {
+		resetRadientSessionSnooze();
+	}
 	const dom = new JSDOM("<!doctype html><div id='root'></div>", {
 		pretendToBeVisual: true,
 		url: "http://localhost/",
@@ -246,6 +262,7 @@ async function mount(world = {}) {
 		requests: [],
 		opens: [],
 		rereadDelayMs: 150,
+		relevantForNonTunnel: true,
 		...world,
 	};
 
@@ -355,6 +372,7 @@ async function mount(world = {}) {
 		 */
 		const probe = useRadientSessionIssue({
 			rereadDelayMs: state.rereadDelayMs,
+			relevantForNonTunnel: state.relevantForNonTunnel,
 		});
 		latest = probe;
 		// `useSyncExternalStore` is what makes this honest rather than a guess:
@@ -369,6 +387,7 @@ async function mount(world = {}) {
 				onSignIn: probe.start,
 				onCancel: probe.cancel,
 				onDismiss: probe.dismiss,
+				onSnooze: probe.snooze,
 				onFocusComposer: () => composer?.focus(),
 			}),
 			h("div", {
@@ -885,7 +904,7 @@ test("the action starts the documented flow, and the page is opened by MAIN", as
 	);
 	assert.match(
 		surface.text(),
-		/an attempt left unfinished ends after a few minutes/,
+		/an attempt left unfinished ends after 10 minutes/,
 	);
 
 	/*
@@ -965,10 +984,11 @@ test("a completed sign-in refetches the verdict, and never flashes the issue bac
 	 * `refreshProviders`) are pinned by source in `picker-feedback.test.mjs`;
 	 * this asserts the shipped hook actually reaches the shipped key.
 	 */
-	assert.equal(
-		surface.client.getQueryState(radientUserKeys.user())?.isInvalidated,
-		true,
-		"the completed sign-in must commission the account read",
+	await surface.waitFor(
+		() =>
+			surface.client.getQueryState(radientUserKeys.user())?.isInvalidated ===
+			true,
+		"the completed sign-in to commission the account read",
 	);
 
 	surface.state.hold = null;
@@ -1360,4 +1380,350 @@ test("a control that unmounts hands focus back to the composer, not to `<body>`"
 	} finally {
 		for (const surface of surfaces) await surface.close();
 	}
+});
+
+/* ----------------------------------------------------- Slice S4b: org MFA */
+
+test("non-tunnel org-MFA enrollment required renders org copy in <bdi>, offers Not now, and omits connector jargon", async () => {
+	const surface = await mount({
+		// Auth-only backend (no `tunnel` capability) and no tunnel configured.
+		features: { auth: 1 },
+		remedy: null,
+		verdict: {
+			credential_id: 1,
+			state: "login_required",
+			reason: "mfa_enrollment_required",
+			org_name: "Acme Corp",
+		},
+	});
+	await surface.expectKind("needs-sign-in");
+	assert.equal(surface.latest().issue.hasTunnel, false);
+	assert.equal(surface.latest().issue.reason, "mfa_enrollment_required");
+	assert.equal(surface.latest().issue.orgName, "Acme Corp");
+	assert.match(surface.text(), /Set up two-step verification for Radient/);
+	assert.match(
+		surface.text(),
+		/Your Radient session ended because Acme Corp requires two-step verification\. Sign in to set up an authenticator app in your browser and restore Radient access\./,
+	);
+	assert.equal(
+		surface.container.querySelector("bdi")?.textContent,
+		"Acme Corp",
+		"untrusted org_name must be isolated inside <bdi>",
+	);
+	assert.doesNotMatch(surface.text(), /lop login radient|terminal/i);
+	const labels = [...surface.container.querySelectorAll("button")].map(
+		(button) => button.textContent?.trim(),
+	);
+	assert.deepEqual(labels, ["Sign in to Radient", "Not now"]);
+
+	// Starting sign-in uses non-tunnel copy (no "connector" jargon, 10-minute window).
+	await surface.press("Sign in to Radient");
+	await surface.expectKind("signing-in");
+	assert.match(
+		surface.text(),
+		/Radient models resume once sign-in finishes; an unfinished attempt expires after 10 minutes\./,
+	);
+	assert.doesNotMatch(surface.text(), /connector/i);
+	await surface.close();
+});
+
+test("non-tunnel org-MFA enrollment required falls back cleanly without org_name and strips control/bidi chars", async () => {
+	const generic = await mount({
+		features: { auth: 1 },
+		remedy: null,
+		verdict: {
+			credential_id: 1,
+			state: "login_required",
+			reason: "mfa_enrollment_required",
+		},
+	});
+	await generic.expectKind("needs-sign-in");
+	assert.match(
+		generic.text(),
+		/Your Radient session ended because your organization requires two-step verification\. Sign in to set up an authenticator app in your browser and restore Radient access\./,
+	);
+	assert.equal(generic.container.querySelector("bdi"), null);
+	await generic.close();
+
+	// Control/bidi-only org_name sanitizes to null -> generic fallback.
+	const hostileOnly = await mount({
+		features: { auth: 1 },
+		remedy: null,
+		verdict: {
+			credential_id: 1,
+			state: "login_required",
+			reason: "mfa_enrollment_required",
+			org_name: "\u202E\u0007\u2066\u200E\uE000",
+		},
+	});
+	await hostileOnly.expectKind("needs-sign-in");
+	assert.equal(hostileOnly.latest().issue.orgName, null);
+	assert.match(
+		hostileOnly.text(),
+		/because your organization requires two-step verification/,
+	);
+	await hostileOnly.close();
+
+	// Mixed control/bidi + overlong org_name is sanitized and capped at 80 code points.
+	const overlong = `\u202E${"A".repeat(95)}\u0000\u2069`;
+	const sanitized = await mount({
+		features: { auth: 1 },
+		remedy: null,
+		verdict: {
+			credential_id: 1,
+			state: "login_required",
+			reason: "mfa_enrollment_required",
+			org_name: overlong,
+		},
+	});
+	await sanitized.expectKind("needs-sign-in");
+	assert.equal(sanitized.latest().issue.orgName, "A".repeat(80));
+	assert.equal(
+		sanitized.container.querySelector("bdi")?.textContent,
+		"A".repeat(80),
+	);
+	await sanitized.close();
+});
+
+test("non-tunnel org-MFA reauth required renders with org_name and generic fallback", async () => {
+	const named = await mount({
+		features: { auth: 1 },
+		remedy: null,
+		verdict: {
+			credential_id: 2,
+			state: "login_required",
+			reason: "mfa_reauth_required",
+			org_name: "Northwind LLC",
+		},
+	});
+	await named.expectKind("needs-sign-in");
+	assert.match(named.text(), /Confirm two-step verification for Radient/);
+	assert.match(
+		named.text(),
+		/Your Radient session ended because Northwind LLC requires a sign-in verified with two-step verification\. Sign in again with your authenticator code to restore Radient access\./,
+	);
+	assert.equal(
+		named.container.querySelector("bdi")?.textContent,
+		"Northwind LLC",
+	);
+	await named.close();
+
+	const generic = await mount({
+		features: { auth: 1 },
+		remedy: null,
+		verdict: {
+			credential_id: 2,
+			state: "login_required",
+			reason: "mfa_reauth_required",
+			org_name: null,
+		},
+	});
+	await generic.expectKind("needs-sign-in");
+	assert.match(
+		generic.text(),
+		/Your Radient session ended because your organization requires a sign-in verified with two-step verification\. Sign in again with your authenticator code to restore Radient access\./,
+	);
+	await generic.close();
+});
+
+test("non-tunnel session_policy, null, and unknown reasons fall back to calm copy while state=unknown stays silent", async () => {
+	for (const reason of ["session_policy", null, "future_reason"]) {
+		const surface = await mount({
+			features: { auth: 1 },
+			remedy: null,
+			verdict: {
+				credential_id: 3,
+				state: "login_required",
+				reason,
+				org_name: "Should Not Appear",
+			},
+		});
+		await surface.expectKind("needs-sign-in");
+		assert.equal(surface.latest().issue.reason, null);
+		assert.equal(surface.latest().issue.orgName, null);
+		assert.match(surface.text(), /Radient needs re-authentication/);
+		assert.doesNotMatch(surface.text(), /Should Not Appear/);
+		await surface.close();
+	}
+
+	const unknown = await mount({
+		features: { auth: 1 },
+		remedy: null,
+		verdict: UNKNOWN,
+	});
+	await unknown.verdictApplied();
+	assert.equal(unknown.latest().issue.kind, "hidden");
+	assert.equal(unknown.text(), "");
+	await unknown.close();
+});
+
+test("non-tunnel scoping suppresses non-Radient chats, and Not now snoozes for the session and restores focus", async () => {
+	// Pure relevance helper coverage.
+	assert.equal(isNonTunnelCalloutRelevant({ activeProvider: "radient" }), true);
+	assert.equal(
+		isNonTunnelCalloutRelevant({
+			activeProvider: "anthropic",
+			defaultHosting: "radient",
+		}),
+		false,
+	);
+	assert.equal(
+		isNonTunnelCalloutRelevant({
+			activeProvider: "anthropic",
+			sendErrorCode: "org_mfa_enrollment_required",
+		}),
+		true,
+	);
+	assert.equal(
+		isNonTunnelCalloutRelevant({
+			activeProvider: "openai",
+			modelAccessProvider: "radient",
+		}),
+		true,
+	);
+	assert.equal(isNonTunnelCalloutRelevant({ defaultHosting: "radient" }), true);
+	assert.equal(isNonTunnelCalloutRelevant({ defaultHosting: "ollama" }), false);
+
+	// Non-tunnel hidden when conversation is not Radient-relevant.
+	const nonRadient = await mount({
+		features: { auth: 1 },
+		remedy: null,
+		relevantForNonTunnel: false,
+		verdict: {
+			credential_id: 4,
+			state: "login_required",
+			reason: "mfa_enrollment_required",
+			org_name: "Acme Corp",
+		},
+	});
+	await nonRadient.verdictApplied();
+	assert.equal(nonRadient.latest().issue.kind, "hidden");
+	assert.equal(nonRadient.text(), "");
+	await nonRadient.close();
+
+	// Non-tunnel Not now hides the callout, restores composer focus, persists across remounts,
+	// and resurfaces if the verdict heals and later breaks again.
+	const surface = await mount({
+		features: { auth: 1 },
+		remedy: null,
+		verdict: {
+			credential_id: 4,
+			state: "login_required",
+			reason: "mfa_enrollment_required",
+			org_name: "Acme Corp",
+		},
+	});
+	await surface.expectKind("needs-sign-in");
+	await act(async () => {
+		surface.controls("Not now")[0].focus();
+	});
+	await surface.press("Not now");
+	await surface.expectKind("hidden");
+	assert.equal(surface.text(), "");
+	assert.ok(
+		document.activeElement === surface.composer(),
+		"pressing Not now must hand focus back to the composer",
+	);
+
+	// Remounting (e.g. switching conversations) stays snoozed during the same session.
+	await surface.remount();
+	assert.equal(surface.latest().issue.kind, "hidden");
+
+	// Healing and breaking again clears the snooze cleanly.
+	surface.state.verdict = HEALTHY;
+	await surface.refresh();
+	await surface.verdictApplied();
+	assert.equal(surface.query()?.data?.radient_login?.state, "ok");
+	assert.equal(surface.latest().issue.kind, "hidden");
+	surface.state.verdict = {
+		credential_id: 4,
+		state: "login_required",
+		reason: "mfa_enrollment_required",
+		org_name: "Acme Corp",
+	};
+	await surface.refresh();
+	await surface.expectKind("needs-sign-in");
+	await surface.close();
+});
+
+test("tunnel-configured org-MFA renders one deduped callout with no Not now and yields the model-access band", async () => {
+	const surface = await mount({
+		features: { auth: 1, tunnel: 1 },
+		remedy: REMEDY,
+		relevantForNonTunnel: false,
+		verdict: {
+			credential_id: 7,
+			state: "login_required",
+			reason: "mfa_enrollment_required",
+			org_name: "Acme Corp",
+		},
+	});
+	await surface.expectKind("needs-sign-in");
+	assert.equal(surface.latest().issue.hasTunnel, true);
+	assert.equal(
+		surface.container.querySelectorAll("[data-lo-radient-issue]").length,
+		1,
+		"must render exactly one callout with no duplicate tunnel banner",
+	);
+	assert.equal(
+		surface.controls("Not now").length,
+		0,
+		"tunnel-configured callout must not offer Not now",
+	);
+	assert.equal(radientCalloutOwnsTheSignIn(surface.latest().issue), true);
+	assert.equal(
+		bandYieldsToRadientIssue(
+			{ provider: "radient", effectiveState: "absent", connectHere: true },
+			radientCalloutOwnsTheSignIn(surface.latest().issue),
+		),
+		true,
+	);
+	await surface.close();
+});
+
+test("OAuth browser cancel renders neutral cancel copy without danger styling or getting stuck", async () => {
+	const surface = await mount({
+		features: { auth: 1 },
+		remedy: null,
+		verdict: {
+			credential_id: 8,
+			state: "login_required",
+			reason: "mfa_enrollment_required",
+			org_name: "Acme Corp",
+		},
+	});
+	await surface.expectKind("needs-sign-in");
+	await surface.press("Sign in to Radient");
+	await surface.expectKind("signing-in");
+
+	surface.state.operation = operation({
+		state: "cancelled",
+		message:
+			"Sign-in was canceled in your browser. Start again when you are ready.",
+	});
+	await surface.expectKind("settled");
+	assert.equal(surface.latest().issue.canRetry, true);
+	assert.equal(surface.latest().issue.cancelled, true);
+	assert.match(
+		surface.text(),
+		/Sign-in was canceled in your browser\. Start again when you are ready\./,
+	);
+	assert.match(
+		surface.variant(),
+		/bg-sunken/,
+		"browser cancel must use neutral treatment, not danger",
+	);
+	assert.doesNotMatch(surface.variant(), /bg-danger-wash/);
+	assert.equal(surface.controls("Sign in to Radient").length, 1);
+	assert.equal(surface.controls("Not now").length, 1);
+
+	// Pressing Sign in again starts a fresh flow (never stuck).
+	surface.state.operation = operation({
+		id: "op-2",
+		state: "waiting",
+		message: "Complete sign-in in your browser.",
+	});
+	await surface.press("Sign in to Radient");
+	await surface.expectKind("signing-in");
+	await surface.close();
 });

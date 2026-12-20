@@ -29,6 +29,7 @@ import type {
 	QuotaNotice,
 	QuotaNoticeAction,
 } from "../../../../../shared/desktop-contract";
+import { isOrgMfaRefusalCode } from "../../../../../shared/radient-org-mfa";
 
 /**
  * The wire states that make the line visible.
@@ -298,7 +299,8 @@ export function classifyResendFailure(error: unknown): QuotaResendFailure {
 			 */
 			error.status === 422 ||
 			error.code === RADIENT_CREDENTIAL_REFUSED_CODE ||
-			error.code === RADIENT_NO_CREDENTIAL_CODE
+			error.code === RADIENT_NO_CREDENTIAL_CODE ||
+			isOrgMfaRefusalCode(error.code)
 		)
 			return { kind: "degraded" };
 	}
