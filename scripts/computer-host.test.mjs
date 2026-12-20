@@ -13484,6 +13484,355 @@ test("Computer settlement: a reconnect during admission cannot strand a buffered
 	assert.equal(await withTimeout(observe()), "");
 });
 
+// Exercise real SSE reads across both independent admission channels. The
+// controlled promises are transport barriers, not guesses about packet timing.
+const drainAdmission = () => new Promise((resolve) => setImmediate(resolve));
+async function admissionRig(t) {
+	const r = await settlementRig(t);
+	const { dispatcher, bound, reader, ack, done, marker } = r;
+	const { deps } = dispatcher;
+	deps.leaseManager.bindSessionOnce = async () => bound;
+	deps.leaseManager.getBindingSessionId = () => bound.sessionId;
+	deps.leaseManager.isLeaseStillCurrent = () => true;
+	deps.getVoiceOwner = () => ({ id: "owner" });
+	deps.postVoiceCue = async () => "applied";
+	deps.onMarkLiveCueConsumed = () => {};
+	deps.ackDirectEvent = async () => {};
+	deps.handleVoiceLockRefusal = async () => false;
+	deps.getFetch = () => async () => Response.json({});
+	const admitted = { ok: true, text: "Count", admission: {} };
+	deps.relayVoiceUtterance = async () => admitted;
+	const cards = [];
+	deps.displayHud = async (
+		_binding,
+		_message,
+		text,
+		request,
+		state,
+		_owner,
+		options,
+	) => {
+		cards.push([request, state ?? "idle", text, options.announce]);
+		return { displayed: true };
+	};
+	const send = async (...events) => {
+		for (const payload of events) {
+			reader.enqueue(
+				Buffer.from(`data: ${JSON.stringify({ type: "event", payload })}\n\n`),
+			);
+		}
+		await drainAdmission();
+	};
+	const typed = async (id) => {
+		dispatcher.dispatchDirectSubmit("b", id, id, "Count");
+		await drainAdmission();
+	};
+	const voice = async (id) => {
+		dispatcher.dispatchVoiceUtterance(
+			"b",
+			id,
+			id,
+			{ text: "Count" },
+			Date.now(),
+		);
+		await drainAdmission();
+	};
+	const hold = () => dispatcher.markBargeInPending("b");
+	const next = [ack, { ...done, text: "New" }, marker].map((e) => ({
+		...e,
+		turn_id: "new",
+		generation: 2,
+	}));
+	const finished = () => {
+		assert.equal(dispatcher.activeDirectTasks.size, 0);
+		assert.equal(r.stream.activeTurn, null);
+		assert.equal(
+			r.calls.some((url) => url.includes("/history")),
+			false,
+		);
+	};
+	return {
+		...r,
+		deps,
+		cards,
+		next,
+		send,
+		typed,
+		voice,
+		hold,
+		admitted,
+		finished,
+	};
+}
+
+for (const early of [true, false]) {
+	test(`Computer admission: no transfer of the held POST's settled HUD (early successor: ${early})`, async (t) => {
+		const {
+			deps,
+			cards,
+			send,
+			voice,
+			hold,
+			admitted,
+			ack,
+			done,
+			marker,
+			next,
+			finished,
+		} = await admissionRig(t);
+		const companion = Promise.withResolvers();
+		deps.ackDirectEvent = async (id) =>
+			id === "old" ? companion.promise : undefined;
+		await voice("old");
+		await send(ack, done, marker);
+		hold();
+		const relay = Promise.withResolvers();
+		deps.relayVoiceUtterance = () => relay.promise;
+		await voice("new");
+		if (early) await send(...next);
+		relay.resolve(admitted);
+		await drainAdmission();
+		if (!early) await send(...next);
+		companion.resolve();
+		await drainAdmission();
+		assert.deepEqual(cards, [
+			["new", "streaming", "", false],
+			["new", "idle", "New", true],
+		]);
+		finished();
+	});
+
+	test(`Computer admission: refusal restores the original first ACK (early terminal: ${early})`, async (t) => {
+		const {
+			dispatcher,
+			hold,
+			typed,
+			send,
+			ack,
+			done,
+			marker,
+			cards,
+			finished,
+		} = await admissionRig(t);
+		await typed("old");
+		hold();
+		await send(ack);
+		const tail = [{ type: "turn_end", response: "**unsafe**" }, done, marker];
+		if (early) await send(...tail);
+		assert.deepEqual(cards, []);
+		dispatcher.releaseBargeInPending("b");
+		if (!early) await send(...tail);
+		await drainAdmission();
+		assert.deepEqual(cards.at(-1), ["old", "idle", "7 apps", true]);
+		assert.equal(
+			cards.some((card) => card[2].includes("unsafe")),
+			false,
+		);
+		finished();
+	});
+
+	test(`Computer admission: idle live onset stages only admitted traffic (whole burst: ${early})`, async (t) => {
+		const {
+			dispatcher,
+			bound,
+			hold,
+			send,
+			ack,
+			done,
+			marker,
+			cards,
+			finished,
+		} = await admissionRig(t);
+		hold();
+		await send(ack, { ...done, text: "discard" }, marker);
+		dispatcher.releaseBargeInPending("b");
+		hold();
+		const tail = [
+			{ type: "turn_end", response: "**unsafe**" },
+			{ ...done, state: "error", text: "Erreur" },
+			marker,
+		];
+		await send(ack);
+		if (early) await send(...tail);
+		assert.deepEqual(cards, []);
+		dispatcher.dispatchLiveTranscriptAdmitted("b", bound, {
+			text: "Count",
+			admission: {},
+		});
+		if (!early) await send(...tail);
+		await drainAdmission();
+		assert.deepEqual(
+			cards.map((card) => card.slice(1)),
+			[
+				["streaming", "", false],
+				["error", "Erreur", true],
+			],
+		);
+		finished();
+	});
+}
+
+test("Computer admission: newer host ACK replaces a completed generation before POST returns", async (t) => {
+	const { typed, send, deps, ack, done, marker, next, cards, finished } =
+		await admissionRig(t);
+	const old = Promise.withResolvers();
+	const current = Promise.withResolvers();
+	deps.getFetch = () => async (_url, init) =>
+		JSON.parse(init.body).request_id === "old" ? old.promise : current.promise;
+	await typed("old");
+	await typed("new");
+	await send(ack, done, marker, ...next, ack, done, marker);
+	old.resolve(Response.json({}));
+	current.resolve(Response.json({}));
+	await drainAdmission();
+	assert.deepEqual(cards, [
+		["new", "streaming", "", false],
+		["new", "idle", "New", true],
+	]);
+	finished();
+});
+
+test("Computer admission: a legacy tail during STT cannot finish the next voice request", async (t) => {
+	const {
+		typed,
+		voice,
+		send,
+		deps,
+		hold,
+		cards,
+		ack,
+		next,
+		admitted,
+		finished,
+	} = await admissionRig(t);
+	await typed("old");
+	await send(
+		{ ...ack, await_settlement: false },
+		{
+			type: "message_end",
+			message: { id: "old", role: "assistant", content: "Old" },
+		},
+	);
+	finished();
+	cards.length = 0;
+	hold();
+	const relay = Promise.withResolvers();
+	deps.relayVoiceUtterance = () => relay.promise;
+	await voice("new");
+	await send({ type: "turn_end", response: "Old" }, { type: "agent_end" });
+	relay.resolve(admitted);
+	await drainAdmission();
+	await send({ ...next[0], await_settlement: false }, next[1], {
+		type: "turn_end",
+	});
+	assert.deepEqual(cards, [
+		["new", "streaming", "", false],
+		["new", "idle", "New", true],
+	]);
+	finished();
+});
+
+for (const when of ["stopped", "EOF", "already sent"]) {
+	test(`Computer admission: queued terminal on ${when} does not announce stale text or duplicate`, async (t) => {
+		const { typed, deps, cards, send, ack, done, marker, reader, finished } =
+			await admissionRig(t);
+		const companion = Promise.withResolvers();
+		deps.ackDirectEvent = () => companion.promise;
+		await typed("typed");
+		if (when === "already sent") companion.resolve();
+		await send(ack, done);
+		if (when === "EOF") reader.close();
+		else await send({ ...marker, outcome: "stopped" });
+		await drainAdmission();
+		companion.resolve();
+		await drainAdmission();
+		assert.deepEqual(
+			cards,
+			when === "already sent"
+				? [
+						["typed", "streaming", "", false],
+						["typed", "idle", "7 apps", true],
+					]
+				: [["typed", "idle", "", false]],
+		);
+		finished();
+	});
+}
+
+test("Computer admission: disconnect of a buffered voice response cannot flash after companion ACK", async (t) => {
+	const { voice, deps, cards, send, ack, done, reader, finished, stream } =
+		await admissionRig(t);
+	const companion = Promise.withResolvers();
+	deps.ackDirectEvent = () => companion.promise;
+	await voice("voice");
+	await send(ack, done);
+	reader.close();
+	await drainAdmission();
+	companion.resolve();
+	await drainAdmission();
+	assert.deepEqual(cards, [["voice", "idle", "", false]]);
+	assert.equal(stream.isStreaming, false);
+	finished();
+});
+
+test("Computer admission: a stopped terminal rechecks after the last display barrier", async (t) => {
+	const { dispatcher, bound, cards, send, ack, done, marker, controller } =
+		await admissionRig(t);
+	const gate = Promise.withResolvers();
+	const task = {
+		bindingId: "b",
+		requestId: "live",
+		sessionId: bound.sessionId,
+		controller,
+		submitted: true,
+	};
+	dispatcher.activeDirectTasks.set("b", task);
+	const displayed = dispatcher.observeAndDisplayTurn({
+		...task,
+		task,
+		bound,
+		syncReply: "",
+		isSteer: false,
+		owner: null,
+		beforeFinalDisplay: () => gate.promise,
+	});
+	await send(ack, done);
+	await send({ ...marker, outcome: "stopped" });
+	gate.resolve(true);
+	await withTimeout(displayed);
+	assert.deepEqual(cards, [
+		["live", "streaming", "", false],
+		["live", "idle", "", false],
+	]);
+});
+
+test("Computer admission: refusal after the held POST unblocks restores its own pending response", async (t) => {
+	const {
+		voice,
+		deps,
+		dispatcher,
+		cards,
+		send,
+		ack,
+		done,
+		marker,
+		hold,
+		finished,
+	} = await admissionRig(t);
+	const companion = Promise.withResolvers();
+	deps.ackDirectEvent = () => companion.promise;
+	await voice("old");
+	hold();
+	await send(ack, done, marker);
+	companion.resolve();
+	await drainAdmission();
+	assert.deepEqual(cards, []);
+	dispatcher.releaseBargeInPending("b");
+	await drainAdmission();
+	assert.deepEqual(cards.at(-1), ["old", "idle", "7 apps", true]);
+	finished();
+});
+
 test("Wave E-3/E-4/E-5: computer_hud_display monotonic fencing, System-2 supremacy, append/clear/U2/D4, chatter suppression vs fallback, and mid-turn steer generation bump", async () => {
 	const { host, cleanup } = await loadModules();
 	let backendServer = null;

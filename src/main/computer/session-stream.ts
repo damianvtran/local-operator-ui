@@ -564,6 +564,20 @@ interface ActiveTurnObserver {
 	cleanupAbort: () => void;
 }
 
+interface EarlyTurnBuffer {
+	turnSeq: number;
+	minHudGeneration: number;
+	hudOnly: boolean;
+	frames: Array<{ frame: Record<string, unknown>; hud: boolean }>;
+	managed?: {
+		id: string;
+		generation: number;
+		settled: boolean;
+		disconnected?: boolean;
+	};
+	requireAck?: boolean;
+}
+
 export interface ComputerSessionStreamManagerDeps {
 	getFetch: () => typeof fetch;
 	onSessionDeleted: (lease: ComputerSessionLease) => Promise<void> | void;
@@ -590,7 +604,9 @@ export class ComputerSessionStreamManager {
 
 	private streaming = false;
 	private activeWorker: string | null = null;
-	private bargeInPending = false;
+	// Speech onset can precede WS admission even on an idle lease. Never
+	// share this candidate with the current POST's unobserved response.
+	private bargeInBuffer: EarlyTurnBuffer | null = null;
 
 	private connectController: AbortController | null = null;
 	private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -599,23 +615,8 @@ export class ComputerSessionStreamManager {
 
 	private turnSeqCounter = 0;
 	private activeTurn: ActiveTurnObserver | null = null;
-	/**
-	 * Bounded pre-observe buffer capturing ultra-fast (<1 ms) Lane-1 SSE frames emitted
-	 * by Core while `POST /messages` HTTP 200 is still decoding, before `observeTurn()`
-	 * registers `this.activeTurn`. Cleared on turn advance, barge-in, detach, or failure.
-	 */
-	private preObserveBuffer: {
-		turnSeq: number;
-		minHudGeneration: number;
-		hudOnly: boolean;
-		frames: Array<{ frame: Record<string, unknown>; hud: boolean }>;
-		managed?: {
-			id: string;
-			generation: number;
-			settled: boolean;
-			disconnected?: boolean;
-		};
-	} | null = null;
+	/** Bounded early frames belonging to the current POST until its observer attaches. */
+	private preObserveBuffer: EarlyTurnBuffer | null = null;
 	private lastObservedHudGeneration = -1;
 
 	constructor(deps: ComputerSessionStreamManagerDeps) {
@@ -651,11 +652,14 @@ export class ComputerSessionStreamManager {
 	 * user starts speaking a barge-in steer (without closing SSE or interrupting Core).
 	 */
 	fenceForBargeIn(): void {
-		if (this.bargeInPending) return;
-		this.bargeInPending = true;
-		// /utterance (or a live admission) can race the session SSE. Stage
-		// only the next generation, separately from the paused turn.
-		if (this.activeTurn) this.armPreObserveBuffer({ isSteer: true });
+		if (this.bargeInBuffer) return;
+		this.bargeInBuffer = {
+			turnSeq: this.turnSeqCounter,
+			minHudGeneration: this.lastObservedHudGeneration + 1,
+			hudOnly: true,
+			requireAck: true,
+			frames: [],
+		};
 		if (this.activeTurn?.coalesceTimer) {
 			clearTimeout(this.activeTurn.coalesceTimer);
 			this.activeTurn.coalesceTimer = null;
@@ -668,12 +672,10 @@ export class ComputerSessionStreamManager {
 	 * latest held HUD update or streaming delta so the still-running turn resumes cleanly.
 	 */
 	releaseBargeInFence(): void {
-		if (!this.bargeInPending) return;
-		this.bargeInPending = false;
-		const turn =
-			this.activeTurn && !this.activeTurn.finished ? this.activeTurn : null;
+		if (!this.bargeInBuffer) return;
+		this.bargeInBuffer = null;
+		const turn = this.activeTurn;
 		if (!turn) return;
-		this.clearPreObserveBuffer();
 		const heldHud = turn.heldHudDisplay;
 		turn.heldHudDisplay = null;
 		if (heldHud && turn.managed?.outcome !== "stopped") {
@@ -692,16 +694,19 @@ export class ComputerSessionStreamManager {
 	/** Synchronously advance turn sequence so late deltas from an older turn are dropped. */
 	advanceTurnSequence(options: { admitBargeIn?: boolean } = {}): number {
 		this.turnSeqCounter += 1;
-		if (
-			options.admitBargeIn &&
-			this.bargeInPending &&
-			this.preObserveBuffer?.managed
-		) {
-			this.preObserveBuffer.turnSeq = this.turnSeqCounter;
-		} else {
-			this.preObserveBuffer = null;
+		const candidate = options.admitBargeIn ? this.bargeInBuffer : null;
+		if (candidate && this.preObserveBuffer?.managed) {
+			// Even a completed held POST can still be waiting on /direct/ack.
+			// Fence its generation, but never reassign its frames to the next task.
+			this.lastObservedHudGeneration = Math.max(
+				this.lastObservedHudGeneration,
+				this.preObserveBuffer.managed.generation,
+			);
 		}
-		this.bargeInPending = false;
+		this.preObserveBuffer = candidate?.managed
+			? { ...candidate, turnSeq: this.turnSeqCounter }
+			: null;
+		this.bargeInBuffer = null;
 		if (this.activeTurn && !this.activeTurn.finished) {
 			this.settleActiveTurn(this.activeTurn, "", false);
 		}
@@ -712,13 +717,16 @@ export class ComputerSessionStreamManager {
 	 * Arm bounded pre-observe buffering right before `POST /messages` so 0 ms Lane-1
 	 * `computer_hud_display` frames arriving while HTTP 200 decodes are never missed.
 	 */
-	armPreObserveBuffer(options: { isSteer?: boolean } = {}): number {
+	armPreObserveBuffer(
+		options: { isSteer?: boolean; requireAck?: boolean } = {},
+	): number {
 		const turnSeq = this.turnSeqCounter;
 		const isSteer = options.isSteer === true;
 		this.preObserveBuffer = {
 			turnSeq,
 			minHudGeneration: isSteer ? this.lastObservedHudGeneration + 1 : 0,
 			hudOnly: isSteer,
+			requireAck: options.requireAck,
 			frames: [],
 		};
 		return turnSeq;
@@ -729,17 +737,19 @@ export class ComputerSessionStreamManager {
 	}
 
 	private bufferBeforeObservation(
+		buf: EarlyTurnBuffer,
 		frame: Record<string, unknown>,
 		payload: Record<string, unknown>,
 	): void {
-		const buf = this.preObserveBuffer;
-		if (!buf || buf.managed?.settled) return;
 		const type = frame.type === "event" ? payload.type : null;
 		const hud =
 			type === "computer_hud_display"
 				? parseComputerHudDisplayPayload(payload)
 				: null;
 		if (hud && hud.generation < buf.minHudGeneration) return;
+		// STT can span the previous legacy turn's trailing agent_end. Only
+		// a HUD ACK can establish a new boundary before voice admission.
+		if (buf.requireAck && !buf.frames.length && hud?.state !== "ack") return;
 		if (
 			hud &&
 			isSettlementAck(hud) &&
@@ -754,6 +764,9 @@ export class ComputerSessionStreamManager {
 				settled: false,
 			};
 		}
+		// A superseded POST can finish inside the next POST's window. Freeze
+		// only that generation, not the newer host ACK handled above.
+		if (buf.managed?.settled) return;
 		if (type === "computer_turn_settled") {
 			if (
 				!buf.managed ||
@@ -834,7 +847,7 @@ export class ComputerSessionStreamManager {
 		this.reconnectAttempt = 0;
 		this.streaming = false;
 		this.activeWorker = null;
-		this.bargeInPending = false;
+		this.bargeInBuffer = null;
 		void this.startConnectLoop(
 			this.attachedGeneration,
 			lease,
@@ -865,7 +878,7 @@ export class ComputerSessionStreamManager {
 		this.warmSentForLeaseKey = null;
 		this.streaming = false;
 		this.activeWorker = null;
-		this.bargeInPending = false;
+		this.bargeInBuffer = null;
 		this.preObserveBuffer = null;
 		this.lastObservedHudGeneration = -1;
 		this.attachedLease = null;
@@ -898,6 +911,10 @@ export class ComputerSessionStreamManager {
 				? this.preObserveBuffer
 				: null;
 		const pendingPreObserve = matchingPreObserve?.frames ?? [];
+		const early = matchingPreObserve?.managed;
+		// The interrupted POST still participates in generation/ID bookkeeping,
+		// but its buffered cards must never be queued for Swift on admission.
+		const interrupted = early?.disconnected && !early.settled;
 		const minHudGeneration = Math.max(
 			0,
 			options.minHudGeneration ??
@@ -960,7 +977,7 @@ export class ComputerSessionStreamManager {
 				coalesceTimer: null,
 				timeoutTimer,
 				onStreamingDelta: options.onStreamingDelta,
-				onHudDisplay: options.onHudDisplay,
+				onHudDisplay: interrupted ? undefined : options.onHudDisplay,
 				onTurnSettled: options.onTurnSettled,
 				finished: false,
 				resolve,
@@ -976,10 +993,8 @@ export class ComputerSessionStreamManager {
 				.map(({ frame }) => `data: ${JSON.stringify(frame)}\n\n`)
 				.join("");
 			await this.drainSseBuffer(replayRaw, lease, () => {});
-			if (
-				matchingPreObserve?.managed?.disconnected &&
-				this.activeTurn?.turnSeq === turnSeq
-			) {
+			if (interrupted && this.activeTurn?.turnSeq === turnSeq) {
+				this.streaming = false;
 				this.settleActiveTurn(this.activeTurn, "", false);
 			}
 		}
@@ -1250,6 +1265,9 @@ export class ComputerSessionStreamManager {
 					if (this.preObserveBuffer?.managed) {
 						this.preObserveBuffer.managed.disconnected = true;
 					}
+					if (this.bargeInBuffer?.managed) {
+						this.bargeInBuffer.managed.disconnected = true;
+					}
 					this.scheduleReconnect(generation, lease, relay);
 				}
 			}
@@ -1372,15 +1390,27 @@ export class ComputerSessionStreamManager {
 			// Worker lifecycle tracking on both top-level frames and nested `event` frames.
 			this.updateWorkerTracking(frameType, frame, payload);
 
-			if (this.preObserveBuffer && (!this.activeTurn || this.bargeInPending)) {
-				this.bufferBeforeObservation(frame, payload);
+			// An existing request owns its first ACK even if speech interrupted
+			// before it arrived. Only a later generation (or an idle onset)
+			// can belong to the pending admission, which may still be refused.
+			const candidate = this.bargeInBuffer;
+			const pending = this.preObserveBuffer;
+			if (
+				candidate &&
+				(!this.activeTurn || this.activeTurn.explicitHudSeen) &&
+				(!pending || pending.managed)
+			) {
+				candidate.minHudGeneration = Math.max(
+					candidate.minHudGeneration,
+					this.lastObservedHudGeneration + 1,
+					(pending?.managed?.generation ?? -1) + 1,
+				);
+				this.bufferBeforeObservation(candidate, frame, payload);
 			}
-			// The newer ACK belongs to the pending admission, not the held
-			// observer. Continue lease-level bookkeeping for both generations.
-			const turn =
-				this.bargeInPending && this.hasBufferedSettlementAck
-					? null
-					: this.activeTurn;
+			if (pending && !candidate?.managed) {
+				this.bufferBeforeObservation(pending, frame, payload);
+			}
+			const turn = candidate?.managed ? null : this.activeTurn;
 
 			if (frameType === "snapshot") {
 				const snapStreaming = readSnapshotStreamingFlag(payload);
@@ -1447,7 +1477,7 @@ export class ComputerSessionStreamManager {
 						turn.managed.outcome = payload.outcome;
 						// Hold the matching card with its marker while voice admission
 						// is pending. Refusal replays it; supersession discards it.
-						if (!this.bargeInPending) this.settleActiveTurn(turn, "", false);
+						if (!this.bargeInBuffer) this.settleActiveTurn(turn, "", false);
 					}
 					continue;
 				}
@@ -1550,7 +1580,7 @@ export class ComputerSessionStreamManager {
 						source: hud.source,
 						isTerminal,
 					};
-					if (this.bargeInPending) {
+					if (this.bargeInBuffer) {
 						// D7: Hold HUD emission while interrupting speech is evaluated; if speech
 						// is rejected/bystander, `releaseBargeInFence()` replays the latest frame.
 						turn.heldHudDisplay = hudEvent;
@@ -1717,7 +1747,7 @@ export class ComputerSessionStreamManager {
 			if (chunkFinishedAnswer !== null) {
 				this.settleActiveTurn(turn, chunkFinishedAnswer, false);
 			} else if (chunkTextUpdated && !turn.system2HudOwned) {
-				if (this.bargeInPending) {
+				if (this.bargeInBuffer) {
 					turn.heldStreamingDirty = true;
 				} else {
 					this.emitStreamingDelta(turn);
@@ -1820,7 +1850,7 @@ export class ComputerSessionStreamManager {
 			if (
 				turn.finished ||
 				turn.system2HudOwned ||
-				this.bargeInPending ||
+				this.bargeInBuffer ||
 				this.activeTurn?.turnSeq !== capturedSeq
 			) {
 				return;
@@ -1856,6 +1886,7 @@ export class ComputerSessionStreamManager {
 		// No raw reply or legacy history fallback on disconnect, timeout,
 		// cancel or deletion. Only host-filtered card text may leave here.
 		const outcome = turn.managed && (turn.managed.outcome ?? "stopped");
+		if (outcome === "stopped" && !this.connected) this.streaming = false;
 		const answer = outcome
 			? outcome === "complete"
 				? turn.lastHudText

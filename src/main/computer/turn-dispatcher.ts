@@ -530,6 +530,13 @@ export class ComputerTurnDispatcher {
 			beforeFirstDisplay,
 			beforeFinalDisplay,
 		} = params;
+		// An old POST can finish while the next utterance is being evaluated.
+		// Keep its own early frames fenced until refusal, or exit on supersession.
+		if (
+			this.bargeInPendingBindings.has(bindingId) &&
+			!(await this.waitForBargeInRelease(bindingId, task.controller.signal))
+		)
+			return false;
 		const messageId = randomUUID();
 
 		if (syncReply && !this.deps.streamManager.hasBufferedSettlementAck) {
@@ -580,8 +587,12 @@ export class ComputerTurnDispatcher {
 		let pendingSpeakAfterMessageId = false;
 		const spokenMessageIds = new Set<string>();
 
+		// Stop or stream loss may overtake any queued write, including a
+		// terminal, while the companion registers the active request.
+		const isStopped = () => settlementRef.current?.outcome === "stopped";
 		const enqueueHudWrite = (work: () => Promise<void>): void => {
-			hudChain = hudChain.then(work, work);
+			const deliver = () => (isStopped() ? undefined : work());
+			hudChain = hudChain.then(deliver, deliver);
 		};
 
 		// Arm 180ms `"Thinking…"` / `"Updating…"` fallback timer; cancelled immediately on
@@ -680,13 +691,9 @@ export class ComputerTurnDispatcher {
 						terminalHudDisplayed = false;
 					}
 					enqueueHudWrite(async () => {
-						// A stop can overtake a queued progress write while /direct/ack
-						// is still in flight. Never flash that partial card on release.
-						if (!ev.isTerminal && settlementRef.current?.outcome === "stopped")
-							return;
 						if (ev.isTerminal && beforeFinalDisplay) {
 							const ok = await beforeFinalDisplay();
-							if (!ok) return;
+							if (!ok || isStopped()) return;
 						}
 						if (
 							!this.isDirectTaskActive(bindingId, task) ||
@@ -767,7 +774,12 @@ export class ComputerTurnDispatcher {
 
 			if (settled?.explicitHudSeen) {
 				// Terminal `done`/`error`/`clear` already transitioned Swift cleanly to `.idle`.
-				if (settled.lastHudTerminal && terminalHudDispatched) {
+				// A queued terminal isn't proof of delivery. After Stop, only a
+				// terminal that actually landed makes the silent clear redundant.
+				if (
+					settled.lastHudTerminal &&
+					(stopped ? terminalHudDisplayed : terminalHudDispatched)
+				) {
 					return terminalHudDisplayed;
 				}
 				// Terminal safety net on `turn_end`/`agent_end`: emit ONE final `.idle` frame
@@ -1283,6 +1295,7 @@ export class ComputerTurnDispatcher {
 			// finalizer before the admission response or companion ACK lands.
 			task.preObserveSeq = this.deps.streamManager.armPreObserveBuffer({
 				isSteer,
+				requireAck: true,
 			});
 			// SEC-1: Pass the pinned operation relay into `relayVoiceUtterance`.
 			const relayRes = await this.deps.relayVoiceUtterance(
