@@ -569,6 +569,14 @@ const STAGED_FAILURE_COPY = {
  */
 
 /**
+ * Deep link to Settings -> Providers with Radient preselected, where
+ * `ProviderDetail` always offers "Continue in browser" even when the user's
+ * personal Radient account is already signed in (hybrid org-MFA re-auth).
+ */
+const RADIENT_PROVIDER_SETTINGS_ROUTE =
+	"/settings?section=providers&provider=radient";
+
+/**
  * A failed directory read, with the cause named.
  *
  * The People section is the one place a reader goes to find a colleague, so a
@@ -578,7 +586,7 @@ const STAGED_FAILURE_COPY = {
  * failure earns a retry. The status/code classification lives in the model so
  * the view does not parse errors.
  */
-const PeopleFailure: FC<{
+export const PeopleFailure: FC<{
 	error?: unknown;
 	onRetry?: () => void;
 }> = ({ error, onRetry }) => {
@@ -607,14 +615,16 @@ const PeopleFailure: FC<{
 							: t("ui.teamBridge.plan.unavailable_reason");
 	const retryable = kind === "unreachable" || kind === "server";
 	return (
-		<div className="flex flex-col items-start gap-2 px-2 py-1">
+		<div className="flex min-w-0 flex-col items-start gap-2 px-2 py-1">
 			<p className="text-meta leading-snug text-ink-muted">
 				{t("ui.teamBridge.people.error")}
 			</p>
-			<p className="text-meta leading-snug text-ink-dim">{reason}</p>
+			<p className="max-w-full break-words [overflow-wrap:anywhere] text-meta leading-snug text-ink-dim">
+				{reason}
+			</p>
 			{kind === "mfa_required" && (
-				<Button asChild type="button" size="sm" variant="secondary">
-					<SettingsAwareLink to={RADIENT_ACCOUNT_SETTINGS_ROUTE}>
+				<Button asChild size="sm" variant="secondary">
+					<SettingsAwareLink to={RADIENT_PROVIDER_SETTINGS_ROUTE}>
 						{t("ui.teamBridge.plan.sign_in_title")}
 					</SettingsAwareLink>
 				</Button>
@@ -828,7 +838,10 @@ export const TeamBridgeEligibilityPanel: FC<{
 						)}
 					<p
 						className={cn(
-							"text-meta leading-snug text-ink-dim",
+							reason === "mfa_required"
+								? "text-pretty text-body-sm leading-relaxed text-ink-muted"
+								: "text-meta leading-snug text-ink-dim",
+							"break-words [overflow-wrap:anywhere]",
 							// With the pitch gone, the reason sits right under the heading.
 							reason !== "rate_limited" && reason !== "mfa_required" && "mt-4",
 						)}
@@ -846,15 +859,21 @@ export const TeamBridgeEligibilityPanel: FC<{
 						</Button>
 					)}
 					{/*
-					 * Navigation to the account section that owns the sign-in control,
-					 * the same route the sidebar's signed-out row uses. Not a second
-					 * sign-in implementation on this page: the browser hand-off, its
-					 * pending state and its errors already live there.
+					 * Navigation to the settings surface that owns the sign-in control.
+					 * `signed_out` lands on the Radient account section (matching the
+					 * sidebar's signed-out row); `mfa_required` lands on Providers ->
+					 * Radient because a signed-in hybrid user sees account details rather
+					 * than a sign-in button on `/settings?section=radient`, whereas
+					 * `ProviderDetail` always exposes "Continue in browser".
 					 */}
 					{action === "sign_in" && (
 						<Button asChild variant="secondary" size="sm" className="mt-4">
 							<SettingsAwareLink
-								to={RADIENT_ACCOUNT_SETTINGS_ROUTE}
+								to={
+									reason === "mfa_required"
+										? RADIENT_PROVIDER_SETTINGS_ROUTE
+										: RADIENT_ACCOUNT_SETTINGS_ROUTE
+								}
 								data-team-bridge-gate-action="sign-in"
 							>
 								{t("ui.teamBridge.plan.sign_in_title")}

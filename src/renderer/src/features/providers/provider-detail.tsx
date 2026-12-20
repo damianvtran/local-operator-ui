@@ -1840,7 +1840,7 @@ export const ProviderDetail: FC<ProviderDetailProps> = ({
 								? radientOrgMfaTitle(radientOrgMfaReason)
 								: readiness.label}
 						</AlertTitle>
-						<AlertDescription>
+						<AlertDescription className="break-words [overflow-wrap:anywhere]">
 							{radientOrgMfaReason
 								? radientOrgMfaProse(radientOrgMfaReason, radientOrgMfaName)
 								: (readiness.detail ??

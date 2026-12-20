@@ -312,10 +312,16 @@ export const RadientAccountSection: FC<RadientAccountSectionProps> = ({
 
 		return (
 			<div>
-				<p className="text-body-sm text-ink-muted">
-					{signInLead}{" "}
-					{t(
-						"ui.settings.account.radient_account_section.sign_in_to_access_your_account_details_or_sign_up_to_get_free_cre",
+				<p className="break-words [overflow-wrap:anywhere] text-body-sm text-ink-muted">
+					{accountRead === "refused" && orgMfaErrorMessage ? (
+						orgMfaErrorMessage
+					) : (
+						<>
+							{signInLead}{" "}
+							{t(
+								"ui.settings.account.radient_account_section.sign_in_to_access_your_account_details_or_sign_up_to_get_free_cre",
+							)}
+						</>
 					)}
 				</p>
 				<div className="mt-6">

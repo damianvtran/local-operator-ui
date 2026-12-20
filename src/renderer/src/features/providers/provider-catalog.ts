@@ -582,7 +582,7 @@ export function unfinishedMessage(
 		// `?error=access_denied` / `LoginDeniedError`) while keeping the
 		// local Cancel button's generic `"Sign-in cancelled."` mapped to the
 		// existing localized string.
-		const trimmed = operation.message.trim();
+		const trimmed = (operation.message ?? "").trim();
 		if (trimmed && trimmed !== "Sign-in cancelled.") return trimmed;
 		return t("ui.providers.provider_catalog.you_cancelled_sign_in");
 	}

@@ -445,9 +445,13 @@ export const RadientSessionIssueCallout: FC<
 					{t("ui.chat.radient_session.title.not_cleared")}
 				</AlertTitle>
 			)}
-			<AlertDescription>{issueProse(issue)}</AlertDescription>
+			<AlertDescription className="break-words [overflow-wrap:anywhere]">
+				{issueProse(issue)}
+			</AlertDescription>
 			{pointer ? (
-				<AlertDescription className={cn("text-ink-muted")}>
+				<AlertDescription
+					className={cn("break-words [overflow-wrap:anywhere] text-ink-muted")}
+				>
 					{pointer}
 				</AlertDescription>
 			) : null}
@@ -507,7 +511,7 @@ export const RadientSessionIssueCallout: FC<
 					{canSnooze && (
 						<Button
 							type="button"
-							variant="link"
+							variant="linkQuiet"
 							size="sm"
 							className={cn("cursor-pointer text-body-sm underline")}
 							onClick={() => {

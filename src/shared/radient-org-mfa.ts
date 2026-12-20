@@ -29,6 +29,16 @@ export const ORG_MFA_REAUTH_REQUIRED_CODE = "org_mfa_reauth_required" as const;
 
 const RADIENT_PROVIDER_ID = "radient";
 
+/**
+ * Terminal escape sequences (7-bit and 8-bit ANSI CSI, OSC terminated by BEL,
+ * ST, or end-of-string, and 2-byte ESC sequences) stripped before
+ * `sanitizeOrgName` so stripping the bare ESC byte alone never leaks printable
+ * sequence payloads (e.g. `[31m` or `]8;;https://...`) into rendered prose.
+ */
+const ANSI_ESCAPE_SEQUENCES =
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: stripping ANSI escape sequences is the purpose of this pattern.
+	/\u001b\[[0-?]*[ -/]*[@-~]|\u009b[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\|$)|\u009d[^\u0007\u001b\u009c]*(?:\u0007|\u001b\\|\u009c|$)|\u001b[@-Z\\-_]/g;
+
 /** Narrow an arbitrary backend `radient_login.reason` to a known org-MFA reason, or `null`. */
 export function parseRadientOrgMfaReason(
 	reason: unknown,
@@ -62,19 +72,22 @@ export function orgMfaReasonForRefusalCode(
 /**
  * Defensively sanitize an organization name from an auth status payload.
  *
- * Strips C0/C1 controls, bidi overrides/isolates, invisible format code points,
- * and private-use markers via `sanitizeOrgName`, then caps by Unicode code
- * points to `MAX_VERDICT_ORG_NAME_RUNES` so surrogate pairs are never split.
+ * Strips ANSI CSI/OSC/ESC terminal sequences first, then C0/C1 controls, bidi
+ * overrides/isolates, invisible format code points, and private-use markers via
+ * `sanitizeOrgName`, then caps by Unicode code points to
+ * `MAX_VERDICT_ORG_NAME_RUNES` without splitting surrogate pairs and re-validates
+ * visible characters so mark-only truncation collapses to `null`.
  */
 export function sanitizeVerdictOrgName(value: unknown): string | null {
 	if (typeof value !== "string") return null;
-	const cleaned = sanitizeOrgName(value);
+	const stripped = value.replace(ANSI_ESCAPE_SEQUENCES, "");
+	const cleaned = sanitizeOrgName(stripped);
 	if (!cleaned) return null;
 	const capped = Array.from(cleaned)
 		.slice(0, MAX_VERDICT_ORG_NAME_RUNES)
-		.join("")
-		.trim();
-	return capped || null;
+		.join("");
+	const visible = sanitizeOrgName(capped);
+	return visible || null;
 }
 
 export type NonTunnelCalloutRelevanceInput = {

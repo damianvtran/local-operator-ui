@@ -292,6 +292,11 @@ test("an unfinished sign-in names its cause", () => {
 		),
 		"Sign-in was canceled in your browser. Start again when you are ready.",
 	);
+	assert.match(
+		unfinishedMessage({ state: "cancelled", message: undefined }, "Radient"),
+		/You cancelled/,
+		"missing cancel message must not throw and falls back cleanly",
+	);
 	assert.equal(
 		unfinishedMessage(
 			{ state: "failed", message: "Sign-in failed." },

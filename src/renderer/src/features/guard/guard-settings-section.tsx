@@ -8,7 +8,9 @@ import { useMembershipsQuery } from "@features/agent-hub/hooks/use-memberships-q
 import { RemoteSignIn } from "@features/remote-compute/remote-sign-in";
 import { DesktopControlError } from "@shared/api/local-operator/desktop-api";
 import { useRadientAuth } from "@shared/hooks";
-import { type FC, useState } from "react";
+import type { RadientSignInOutcome } from "@shared/hooks/use-radient-session-issue";
+import { t } from "@shared/i18n";
+import { type FC, useCallback, useRef, useState } from "react";
 import type { GuardRevokeResult } from "../../../../shared/guard-status";
 import { isGuardOrgSharing } from "../../../../shared/guard-work-scope";
 import { isOrgMfaRefusalCode } from "../../../../shared/radient-org-mfa";
@@ -67,9 +69,41 @@ export const GuardSettingsSection: FC = () => {
 		needsSignIn: boolean;
 	} | null>(null);
 	const [signingIn, setSigningIn] = useState(false);
+	const [signInFeedback, setSignInFeedback] = useState<string | null>(null);
 	const [revoked, setRevoked] = useState<GuardRevokeResult | null>(null);
+	const signInCancelRef = useRef<(() => void) | null>(null);
+
+	const handleStartSignIn = useCallback(() => {
+		setSignInFeedback(null);
+		setSigningIn(true);
+	}, []);
+
+	const handleCancelSignIn = useCallback(() => {
+		signInCancelRef.current?.();
+	}, []);
+
+	const handleSignInSettled = useCallback((outcome?: RadientSignInOutcome) => {
+		setSigningIn(false);
+		if (outcome?.kind === "succeeded" && outcome.healed) {
+			setFailed(null);
+			setSignInFeedback(null);
+			return;
+		}
+		if (outcome?.kind === "succeeded") {
+			setSignInFeedback(t("ui.chat.radient_session.prose.not_cleared"));
+			return;
+		}
+		if (outcome?.kind === "cancelled") {
+			setSignInFeedback(outcome.source === "browser" ? outcome.message : null);
+			return;
+		}
+		if (outcome?.kind === "failed") {
+			setSignInFeedback(outcome.message);
+		}
+	}, []);
 
 	const recordFailure = (tenant: string, error: unknown) => {
+		setSignInFeedback(null);
 		if (
 			error instanceof DesktopControlError &&
 			isOrgMfaRefusalCode(error.code)
@@ -110,10 +144,8 @@ export const GuardSettingsSection: FC = () => {
 		<>
 			{signingIn ? (
 				<RemoteSignIn
-					onSettled={() => {
-						setSigningIn(false);
-						setFailed(null);
-					}}
+					cancelRef={signInCancelRef}
+					onSettled={handleSignInSettled}
 				/>
 			) : null}
 			<GuardSettingsView
@@ -126,7 +158,10 @@ export const GuardSettingsSection: FC = () => {
 				failedTenant={failed?.tenant ?? null}
 				failedMessage={failed?.message ?? null}
 				failedNeedsSignIn={failed?.needsSignIn ?? false}
-				onSignIn={failed?.needsSignIn ? () => setSigningIn(true) : undefined}
+				signingIn={signingIn}
+				signInFeedback={signInFeedback}
+				onSignIn={failed?.needsSignIn ? handleStartSignIn : undefined}
+				onCancelSignIn={signingIn ? handleCancelSignIn : undefined}
 				revoked={revoked}
 				prompts={<GuardPromptEntries />}
 				renderWorkSessions={(org) =>
@@ -148,6 +183,7 @@ export const GuardSettingsSection: FC = () => {
 				)}
 				onRevoke={(tenant) => {
 					setFailed(null);
+					setSignInFeedback(null);
 					setRevoked(null);
 					revoke.mutate(tenant, {
 						onSuccess: (result) => setRevoked(result),
@@ -156,6 +192,7 @@ export const GuardSettingsSection: FC = () => {
 				}}
 				onShareAgain={(tenant) => {
 					setFailed(null);
+					setSignInFeedback(null);
 					setRevoked(null);
 					shareAgain.mutate(tenant, {
 						onError: (error) => recordFailure(tenant, error),

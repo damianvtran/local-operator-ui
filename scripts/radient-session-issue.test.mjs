@@ -1727,3 +1727,97 @@ test("OAuth browser cancel renders neutral cancel copy without danger styling or
 	await surface.expectKind("signing-in");
 	await surface.close();
 });
+
+test("non-tunnel snooze retires on A -> B -> A, survives providerless mounts, and survives transient unknown", async () => {
+	const VERDICT_A = {
+		credential_id: 11,
+		state: "login_required",
+		reason: "mfa_enrollment_required",
+		org_name: "Acme Corp",
+	};
+	const VERDICT_B = {
+		credential_id: 11,
+		state: "login_required",
+		reason: "mfa_reauth_required",
+		org_name: "Beta LLC",
+	};
+	const surface = await mount({
+		features: { auth: 1 },
+		remedy: null,
+		verdict: VERDICT_A,
+	});
+	await surface.expectKind("needs-sign-in");
+
+	// D3 / D4: prose wraps unbroken 80-char org names and Not now uses linkQuiet (not accent).
+	const description = surface.container.querySelector(
+		"[data-lo-radient-issue] p:nth-of-type(2)",
+	);
+	assert.ok(description, "callout description paragraph must render");
+	assert.match(description.className, /break-words/);
+	assert.match(description.className, /\[overflow-wrap:anywhere\]/);
+	const [notNowBtn] = surface.controls("Not now");
+	assert.ok(notNowBtn, "Not now control must render for non-tunnel users");
+	assert.match(
+		notNowBtn.className,
+		/text-ink-dim/,
+		"Not now must use quiet linkQuiet ink instead of competing accent ink",
+	);
+	assert.doesNotMatch(notNowBtn.className, /\btext-accent\b/);
+
+	// Snooze verdict A.
+	await surface.press("Not now");
+	await surface.expectKind("hidden");
+
+	// Mounting a providerless observer (mini-composer, enabled === false) must NOT wipe snooze.
+	const miniContainer = document.createElement("div");
+	document.body.appendChild(miniContainer);
+	let miniRoot;
+	const MiniProbe = () => {
+		useRadientSessionIssue();
+		return null;
+	};
+	await act(async () => {
+		miniRoot = createRoot(miniContainer);
+		miniRoot.render(h(MiniProbe));
+	});
+	await act(async () => {
+		miniRoot.unmount();
+	});
+	miniContainer.remove();
+	assert.equal(
+		surface.latest().issue.kind,
+		"hidden",
+		"providerless mount must not wipe an active non-tunnel snooze",
+	);
+
+	// A transient `unknown` verdict (e.g. offline blip) must preserve the snooze for A.
+	surface.state.verdict = UNKNOWN;
+	await surface.refresh();
+	await surface.verdictApplied();
+	assert.equal(surface.query()?.data?.radient_login?.state, "unknown");
+	surface.state.verdict = VERDICT_A;
+	await surface.refresh();
+	await surface.verdictApplied();
+	assert.equal(
+		surface.latest().issue.kind,
+		"hidden",
+		"transient unknown must not wipe snooze when verdict A returns",
+	);
+
+	// A different dead verdict B surfaces AND retires A's snooze, so A -> B -> A shows A again.
+	surface.state.verdict = VERDICT_B;
+	await surface.refresh();
+	await surface.expectKind("needs-sign-in");
+	assert.match(surface.text(), /Beta LLC/);
+
+	surface.state.verdict = VERDICT_A;
+	await surface.refresh();
+	await surface.verdictApplied();
+	assert.equal(
+		surface.latest().issue.kind,
+		"needs-sign-in",
+		"returning to verdict A after seeing verdict B must resurface A",
+	);
+	assert.match(surface.text(), /Acme Corp/);
+	await surface.close();
+});
