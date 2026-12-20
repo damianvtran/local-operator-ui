@@ -345,6 +345,7 @@ import {
 	useUpdateCrossingChannel,
 	useUpdateCrossingPolicy,
 } from "./use-team-bridge-crossing";
+import { TeamBridgeTransferSigninBanner } from "./vault/transfer-signin-banner";
 
 /*
  * Org-level app administration lives in the Radient console (RFC §10 item 2:
@@ -9034,6 +9035,11 @@ const TeamBridgeOwnedPage: FC<{
 								<TeamBridgeRateLimitNote />
 							)}
 						<TeamBridgeDefaultOnBanner status={status.data} />
+						{/* The one-time sign-in that gives this computer a credential-
+						    transfer key. Here, not in chat or the sidebar: this page is
+						    where transfers are sent and shown, and it is the slot the
+						    other Team Bridge setup notice already uses. */}
+						<TeamBridgeTransferSigninBanner status={status.data} />
 					</>
 				}
 				noOrgBanner={
