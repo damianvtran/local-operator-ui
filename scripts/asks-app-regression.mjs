@@ -20,7 +20,11 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { ASK_SESSION_IDS, startAsksAppFixture } from "./asks-app-fixture.mjs";
+import {
+	ASK_SESSION_IDS,
+	RESIDENT_RELEASE_DOOR,
+	startAsksAppFixture,
+} from "./asks-app-fixture.mjs";
 import { isEntryPoint } from "./entry-point.mjs";
 import {
 	modelUncertaintyCase,
@@ -6309,6 +6313,23 @@ async function main() {
 }
 
 /**
+ * releaseResidentSession() can run more than once during shutdown: even the
+ * interrupted control recorded two authenticated DELETEs. The fixture has no
+ * resident pin and still replies 405 (unsupported relay in session-lease.ts).
+ * Admit only that exact request, not an arbitrary release or another binding.
+ */
+function isResidentRelease(request) {
+	return (
+		request.method === RESIDENT_RELEASE_DOOR.method &&
+		request.path === RESIDENT_RELEASE_DOOR.path &&
+		// The fixture's own classification of the exact `?binding=default` query;
+		// a record that never carried it (or carried `false`) is not this door.
+		request.residentRelease === true &&
+		request.authenticated === true
+	);
+}
+
+/**
  * Every request this run made of the fixture, against what the fixture is
  * allowed to have served.
  *
@@ -6317,9 +6338,10 @@ async function main() {
  * proxy (`POST /v1/desktop/radient`) is a POST the app legitimately makes for its
  * quota notice and the fixture answers for the READ operations only, so it is
  * admitted here as a read door - the forbidden-write pattern below is what keeps
- * the turn and answer routes shut, and it is checked first.
+ * the turn and answer routes shut, and it is checked first. Shutdown releases must
+ * match `RESIDENT_RELEASE_DOOR` above.
  */
-function assertTrafficAllowed(requests) {
+export function assertTrafficAllowed(requests) {
 	const forbidden =
 		/\/(send|answer|answers|interrupt|steer|messages|turns)(\/|$|\?)/;
 	for (const request of requests) {
@@ -6327,13 +6349,13 @@ function assertTrafficAllowed(requests) {
 			!forbidden.test(request.path),
 			`fixture traffic reached a forbidden write: ${request.method} ${request.path}`,
 		);
-		const allowedPost = [
-			"/watch",
-			"/__fixture/state",
-			"/v1/desktop/radient",
-		].some((suffix) => request.path.endsWith(suffix));
+		const allowedPost =
+			request.method === "POST" &&
+			["/watch", "/__fixture/state", "/v1/desktop/radient"].some((suffix) =>
+				request.path.endsWith(suffix),
+			);
 		assert(
-			request.method === "GET" || allowedPost,
+			request.method === "GET" || allowedPost || isResidentRelease(request),
 			`fixture traffic used an unmodelled method: ${request.method} ${request.path}`,
 		);
 		/*
