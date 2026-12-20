@@ -33,6 +33,7 @@ import {
 	type LinkPreviewBridge,
 } from "./link-preview";
 import { orgAutoSyncWriteSchema } from "./org-auto-sync";
+import { searchProviderControl } from "./search-providers";
 import type {
 	TeamBridgeNotificationSender,
 	TeamBridgeNotifyAuthority,
@@ -193,17 +194,6 @@ const settingKey = z
 	.min(1)
 	.max(256)
 	.regex(/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/);
-/*
- * The backend's opaque confirmation for turning Keenable web search on: bounded
- * and URL-safe so a renderer value can never make main serialize anything but a
- * token, and deliberately NOT pinned to one digest length - the backend owns the
- * format and only ever compares it for equality.
- */
-const keenableConfirmationToken = z
-	.string()
-	.min(16)
-	.max(256)
-	.regex(/^[A-Za-z0-9_-]+$/);
 const secret = z.string().min(1).max(32768);
 
 /*
@@ -5946,24 +5936,9 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 				.unknown()
 				.refine((value) => value !== undefined, "A setting value is required."),
 			base: chains.optional(),
-			/*
-			 * The operator's yes to FIRST turning Keenable web search on: the opaque
-			 * `confirmation` token the backend's 409 carried
-			 * (`keenable_activation_requires_confirmation`), sent back ONLY after the
-			 * operator pressed Confirm on that notice. The backend binds it to this
-			 * operation, the normalized value and the provider state it was issued
-			 * for, so it is never invented, stored or reused here.
-			 */
-			keenableConfirmation: keenableConfirmationToken.optional(),
 		})
 		.strict(),
-	z
-		.object({
-			op: z.literal("settings.reset"),
-			key: settingKey,
-			keenableConfirmation: keenableConfirmationToken.optional(),
-		})
-		.strict(),
+	z.object({ op: z.literal("settings.reset"), key: settingKey }).strict(),
 	/*
 	 * THE VOICING SURFACE's read (`features.tts`), and the twin of the STT
 	 * cascade report: every rung in order with its availability and the reason a
@@ -6014,6 +5989,13 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 		.object({
 			op: z.literal("instructions.update"),
 			content: z.string().max(64000),
+		})
+		.strict(),
+	z.object({ op: z.literal("searchProviders.list") }).strict(),
+	z
+		.object({
+			op: z.literal("searchProviders.control"),
+			control: searchProviderControl,
 		})
 		.strict(),
 	z.object({ op: z.literal("credentials.list") }).strict(),
@@ -9828,6 +9810,7 @@ const READ_ONLY_OPS: ReadonlySet<string> = new Set([
 	"commands.list",
 	"config.get",
 	"credentials.list",
+	"searchProviders.list",
 	"hub.updates",
 	"hub.links",
 	"info.get",
@@ -15037,24 +15020,10 @@ export function desktopEndpoint(request: DesktopRequest): {
 			return {
 				path: `/v1/settings/${request.key}`,
 				method: "PATCH",
-				body: {
-					value: request.value,
-					base: request.base,
-					// Absent unless the operator confirmed: the key itself is not sent.
-					...(request.keenableConfirmation
-						? { keenable_confirmation: request.keenableConfirmation }
-						: {}),
-				},
+				body: { value: request.value, base: request.base },
 			};
 		case "settings.reset":
-			return {
-				path: `/v1/settings/${request.key}/reset`,
-				method: "POST",
-				// No body at all for an ordinary reset, exactly as before.
-				...(request.keenableConfirmation
-					? { body: { keenable_confirmation: request.keenableConfirmation } }
-					: {}),
-			};
+			return { path: `/v1/settings/${request.key}/reset`, method: "POST" };
 		/*
 		 * The synthesis availability report. A plain GET with no query at all: the
 		 * resolver reads this machine's credential store, so there is no parameter a
@@ -15090,6 +15059,14 @@ export function desktopEndpoint(request: DesktopRequest): {
 				path: "/v1/config/system-prompt",
 				method: "PATCH",
 				body: { content: request.content },
+			};
+		case "searchProviders.list":
+			return { path: "/v1/desktop/search-providers", method: "GET" };
+		case "searchProviders.control":
+			return {
+				path: "/v1/desktop/search-providers",
+				method: "POST",
+				body: request.control,
 			};
 		case "credentials.list":
 			return { path: "/v1/credentials", method: "GET" };

@@ -83,8 +83,8 @@ globalThis.__RIG_ENV__ = {
 /*
  * The desktop bridge, installed before the module graph is evaluated: without
  * `window.api.desktop` the renderer takes its browser-dev HTTP branch, which is
- * not the code that ships. Three ops are answered - the credentials list, the
- * credential update, and nothing else. `storedKeys` is the bridge's own store,
+ * not the code that ships. Both surfaces share the credential list and update;
+ * the settings cases also negotiate sessionless search controls. `storedKeys` is the bridge's own store,
  * so an update is visible to the refetch the mutation starts, the way a real
  * backend's answer would be.
  */
@@ -97,10 +97,62 @@ const updates = [];
  */
 let failUpdate = false;
 let pendingUpdateGate = null;
+let pendingCatalogRequest = null;
+let catalog = null;
+const controls = [];
+let failCatalog = false;
 globalThis.window.api = {
 	desktop: {
 		request: async (request) => {
 			switch (request?.op) {
+				case "capabilities":
+					return {
+						status: 200,
+						body: {
+							result: {
+								desktop_available: true,
+								features: catalog ? { search_providers: 1 } : {},
+							},
+						},
+					};
+				case "searchProviders.control":
+				case "searchProviders.list": {
+					const cmd = request.control;
+					controls.push(cmd ?? "list");
+					if (pendingCatalogRequest) await pendingCatalogRequest;
+					if (!catalog || failCatalog)
+						return { status: 503, body: { detail: "private diagnostic" } };
+					if (cmd?.action === "login")
+						catalog.operations = [
+							{
+								id: "a".repeat(32),
+								action: "login",
+								name: cmd.provider,
+								status: "running",
+								created_at: 1,
+								credential_removed: false,
+								authorization_url: "https://example.invalid/login",
+								browser_opened: false,
+							},
+						];
+					if (cmd?.action === "cancel") catalog.operations = [];
+					if (cmd?.action === "remove_key")
+						storedKeys = storedKeys.filter(
+							(key) =>
+								key !==
+								catalog.providers.find((r) => r.id === cmd.provider).key_name,
+						);
+					if (cmd?.action === "logout")
+						catalog.providers.find(
+							(r) => r.id === cmd.provider,
+						).oauth_signed_in = false;
+					for (const r of catalog.providers)
+						r.key_stored = storedKeys.includes(r.key_name);
+					return {
+						status: 200,
+						body: { result: { data: structuredClone(catalog) } },
+					};
+				}
 				case "credentials.list":
 					return {
 						status: 200,
@@ -136,7 +188,11 @@ const bundle = await build({
 		contents: `
 			import { createElement } from "react";
 			export { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-			export { SearchApiStep } from "./src/renderer/src/features/onboarding/components/steps/search-api-step";
+			export { SearchProviders } from "./src/renderer/src/features/settings/components/search-providers";
+			export { readSearchCatalog } from "./src/renderer/src/features/settings/components/use-search-providers";
+            export { desktopRequestSchema, desktopEndpoint } from "./src/shared/desktop-contract";
+            export { buildRenderedEntries } from "./src/renderer/src/features/settings/search/settings-search-index";
+            export { SearchApiStep } from "./src/renderer/src/features/onboarding/components/steps/search-api-step";
 			export { CREDENTIAL_MANIFEST } from "./src/renderer/src/features/settings/components/credential-manifest";
 			export { createElement };
 		`,
@@ -188,6 +244,11 @@ const {
 	QueryClient,
 	QueryClientProvider,
 	SearchApiStep,
+	SearchProviders,
+	readSearchCatalog,
+	desktopRequestSchema,
+	desktopEndpoint,
+	buildRenderedEntries,
 	CREDENTIAL_MANIFEST,
 	createElement,
 } = await import(bundlePath.href);
@@ -237,7 +298,7 @@ const until = async (check, what, timeoutMs = 5000) => {
 	}
 };
 
-const mount = async (props = {}) => {
+const mount = async (props = {}, Component = SearchApiStep) => {
 	const client = new QueryClient({
 		defaultOptions: {
 			queries: {
@@ -266,20 +327,28 @@ const mount = async (props = {}) => {
 			createElement(
 				QueryClientProvider,
 				{ client },
-				createElement(SearchApiStep, props),
+				createElement(Component, props),
 			),
 		);
 	});
 	// The first credentials read is a query; the assertions below assume it has
 	// landed, so the mount waits for the list to have been answered.
 	await until(
-		() => Boolean(document.querySelector("input[type='radio']")),
+		() =>
+			Boolean(
+				document.querySelector(
+					Component === SearchApiStep
+						? "input[type='radio']"
+						: "[data-search-row]",
+				),
+			),
 		"the step to render",
 	);
 	return {
 		container,
 		teardown: async () => {
 			await act(async () => root.unmount());
+			client.clear();
 			container.remove();
 		},
 	};
@@ -306,6 +375,7 @@ const EXPECTED_NAMES = [
 	"Exa API key",
 	"Parallel API key",
 	"Perplexity API key",
+	"Keenable API key",
 ];
 
 const settle = async (ms = 60) => {
@@ -381,8 +451,8 @@ test("the keys branch lists every provider, and leaving a field saves its own ke
 		const declared = searchRows();
 		assert.equal(
 			declared.length,
-			6,
-			"the catalogue carries six search providers",
+			7,
+			"the catalogue carries seven search providers",
 		);
 		assert.deepEqual(
 			declared.map((cred) => cred.name),
@@ -397,11 +467,16 @@ test("the keys branch lists every provider, and leaving a field saves its own ke
 			declared.map((cred) => cred.key),
 			"every catalogue row gets its own field, in the manifest's order",
 		);
-		for (const cred of declared)
+		for (const cred of declared) {
 			assert.ok(
 				rowFor(cred.key)?.textContent.includes(cred.name),
 				`the ${cred.key} row names its provider`,
 			);
+			assert.ok(
+				rowFor(cred.key).querySelector('img[alt=""]')?.getAttribute("src"),
+				`${cred.key} carries its brand mark`,
+			);
+		}
 
 		const brave = inputFor("BRAVE_API_KEY");
 		await type(brave, "brave-test-key");
@@ -611,7 +686,7 @@ test("a successful save stays silent, a failed one still raises the backstop", a
 ` +
 			`\t\tupdateCredential: async () => {
 ` +
-			`\t\t\tif (globalThis.__SEAM_FAIL__) throw new Error("the transport refused this write");
+			`\t\t\tif (globalThis.__SEAM_FAIL__) throw new Error("refused: seam-value-2");
 ` +
 			`\t\t\treturn { status: 200, message: "ok" };
 ` +
@@ -714,7 +789,9 @@ test("a successful save stays silent, a failed one still raises the backstop", a
 		globalThis.__SEAM_FAIL__ = false;
 		let mutation = null;
 		const client = new SeamClient({
-			defaultOptions: { mutations: { gcTime: 0 } },
+			// Production retries mutations by default. A rejected key must leave
+			// only one receipt and wait for the user to explicitly resubmit it.
+			defaultOptions: { mutations: { gcTime: 0, retry: 1, retryDelay: 0 } },
 		});
 		const container = document.createElement("div");
 		document.body.appendChild(container);
@@ -761,8 +838,8 @@ test("a successful save stays silent, a failed one still raises the backstop", a
 			});
 			assert.deepEqual(
 				globalThis.__TOAST_CALLS__,
-				[["error", "the transport refused this write"]],
-				"a failed save must reach the shared toast even with successes silenced",
+				[["error", "The key could not be saved."]],
+				"a failed save reaches the shared toast without echoing the key",
 			);
 		} finally {
 			await act(async () => root.unmount());
@@ -931,5 +1008,412 @@ test("F5: clicking Sign in with Radient after a failed attempt never locks aria-
 		);
 	} finally {
 		await mounted.teardown();
+	}
+});
+
+// The desktop request boundary accepts service IDs, never a URL, raw secret
+// or arbitrary credential name. Settings edits and resets have no retry token.
+test("search requests are scoped and ordinary settings writes stay token-free", () => {
+	const control = {
+		action: "remove_key",
+		provider: "keenable",
+		confirmed: true,
+	};
+	const request = { op: "searchProviders.control", control };
+	assert.deepEqual(desktopEndpoint(desktopRequestSchema.parse(request)), {
+		method: "POST",
+		path: "/v1/desktop/search-providers",
+		body: control,
+	});
+	for (const invalid of [
+		{ ...control, confirmed: false },
+		{ ...control, provider: "openai" },
+		{ ...control, key: "OTHER" },
+		{ action: "login", provider: "tavily", url: "https://example.invalid" },
+		{ action: "cancel", operation_id: "unknown" },
+	])
+		assert.equal(
+			desktopRequestSchema.safeParse({ ...request, control: invalid }).success,
+			false,
+		);
+	const key = "web_search.providers";
+	for (const write of [
+		{ op: "settings.edit", key, value: ["keenable"] },
+		{ op: "settings.reset", key },
+	]) {
+		const endpoint = desktopEndpoint(desktopRequestSchema.parse(write));
+		assert.equal(
+			JSON.stringify(endpoint.body),
+			write.value ? JSON.stringify({ value: write.value }) : undefined,
+		);
+		assert.equal(
+			desktopRequestSchema.safeParse({
+				...write,
+				keenableConfirmation: "a".repeat(32),
+			}).success,
+			false,
+		);
+	}
+});
+
+const searchFixture = () => ({
+	providers: searchRows().map(({ key, providerId }) => ({
+		id: providerId,
+		key_name: providerId === "serpapi" ? "SERPAPI_API_KEY" : key,
+		key_stored: false,
+		key_from_env: providerId === "brave",
+		oauth_supported: ["tavily", "keenable"].includes(providerId),
+		oauth_signed_in: providerId === "keenable",
+	})),
+	operations: [],
+});
+const settingsRow = (id) =>
+	document.querySelector(`[data-search-row="search.${id}"]`);
+const action = (id, label) =>
+	[...settingsRow(id).querySelectorAll("button")].find(
+		(b) => b.textContent === label && !b.disabled,
+	);
+const ready = (id, label) => until(() => action(id, label), `${id}: ${label}`);
+
+test("Settings discovers every onboarding key, saves without revealing it, replaces, confirms removal and honors aliases", async () => {
+	catalog = searchFixture();
+	storedKeys = ["SERPAPI_API_KEY"];
+	updates.length = controls.length = 0;
+	const app = await mount({ active: true }, SearchProviders);
+	try {
+		await ready("serpapi", "Remove key");
+		const list = app.container.querySelector(
+			'ul[aria-label="Search providers"]',
+		);
+		assert.equal(list.children.length, searchRows().length);
+		const marks = new Set();
+		for (const { providerId, brand } of searchRows()) {
+			const item = settingsRow(providerId);
+			assert.equal(item.tagName, "LI");
+			assert.equal(item.parentElement, list);
+			const mark = item.querySelector('[aria-hidden="true"] img[alt=""]');
+			assert.ok(mark?.getAttribute("src"), brand);
+			marks.add(mark.src);
+			assert.ok(
+				item.querySelector("output")?.textContent.trim(),
+				`${brand} has a visible method or status`,
+			);
+		}
+		assert.equal(marks.size, searchRows().length);
+		assert.deepEqual(
+			buildRenderedEntries(app.container).map((e) => e.label),
+			searchRows().map((c) => c.brand),
+		);
+		assert.ok(
+			settingsRow("brave").textContent.includes("Key from environment"),
+		);
+		assert.equal(action("brave", "Sign in"), undefined);
+		assert.equal(action("brave", "Remove key"), undefined);
+		for (const [id, label, key] of [
+			["serpapi", "Replace key", "SERPAPI_API_KEY"],
+			["keenable", "Add key", "KEENABLE_API_KEY"],
+			["keenable", "Replace key", "KEENABLE_API_KEY"],
+		]) {
+			await click(await ready(id, label));
+			const field = settingsRow(id).querySelector("input");
+			assert.equal(field.type, "password");
+			assert.equal(field.value, "");
+			assert.equal(document.activeElement, field);
+			await type(field, "  secret-placeholder  ");
+			await click(action(id, "Save"));
+			await until(
+				() => !settingsRow(id).querySelector("input"),
+				"key editor closed",
+			);
+			assert.deepEqual(updates.at(-1), { key, value: "secret-placeholder" });
+			assert(!app.container.innerHTML.includes("secret-placeholder"));
+			await ready(id, "Replace key");
+		}
+		await click(action("keenable", "Remove key"));
+		await click(action("keenable", "Cancel"));
+		assert(storedKeys.includes("KEENABLE_API_KEY"));
+		await click(action("keenable", "Remove key"));
+		await click(action("keenable", "Remove"));
+		await ready("keenable", "Add key");
+		assert.deepEqual(storedKeys, ["SERPAPI_API_KEY"]);
+		assert(
+			controls.some(
+				(c) =>
+					c.action === "remove_key" && c.provider === "keenable" && c.confirmed,
+			),
+		);
+	} finally {
+		await app.teardown();
+		catalog = null;
+	}
+});
+
+const pressEscape = (field) =>
+	act(async () => {
+		field.dispatchEvent(
+			new bootstrapDOM.window.KeyboardEvent("keydown", {
+				key: "Escape",
+				bubbles: true,
+				cancelable: true,
+			}),
+		);
+	});
+
+test("a search key remains locked from the first submit through the catalog read", async () => {
+	catalog = searchFixture();
+	storedKeys = [];
+	updates.length = 0;
+	const read = Promise.withResolvers();
+	const app = await mount({ active: true }, SearchProviders);
+	try {
+		await ready("tavily", "Sign in");
+		await click(action("tavily", "Add key"));
+		const field = settingsRow("tavily").querySelector("input");
+		await type(field, "first-draft");
+		controls.length = 0;
+		pendingCatalogRequest = read.promise;
+		await act(async () => {
+			// Submit twice in the same turn, before React can disable Save.
+			field.form.requestSubmit();
+			field.form.requestSubmit();
+		});
+		await until(() => controls.includes("list"), "post-write catalog refresh");
+		assert.equal(updates.length, 1);
+		assert(field.readOnly);
+		for (const label of ["Save", "Close", "Cancel"])
+			assert.equal(action("tavily", label), undefined, label);
+		await type(field, "later-draft");
+		await pressEscape(field);
+		assert.equal(settingsRow("tavily").querySelector("input"), field);
+		assert.equal(field.value, "first-draft");
+		await act(async () => field.form.requestSubmit());
+		await act(async () => read.resolve());
+		await ready("tavily", "Replace key");
+		assert.equal(settingsRow("tavily").querySelector("input"), null);
+		assert.deepEqual(updates, [
+			{ key: "TAVILY_API_KEY", value: "first-draft" },
+		]);
+	} finally {
+		read.resolve();
+		pendingCatalogRequest = null;
+		await app.teardown();
+		catalog = null;
+	}
+});
+
+const grant = (name, created_at, status, action = "login") => ({
+	name,
+	created_at,
+	status,
+	action,
+	id: created_at.toString(16).padStart(32, "0"),
+	credential_removed: false,
+});
+
+test("a POST settles its own stale grant but does not outrank newer history", async () => {
+	catalog = searchFixture();
+	const running = grant("tavily", 1, "running");
+	catalog.operations = [running];
+	catalog.operation = { ...running, status: "cancelled" };
+	const request = { action: "status", operation_id: running.id };
+	try {
+		const settled = await readSearchCatalog(request);
+		assert.deepEqual(
+			settled.operations.map((op) => op.status),
+			["cancelled"],
+		);
+		catalog.operations.push(grant("tavily", 2, "failed"));
+		const newer = await readSearchCatalog(request);
+		assert.deepEqual(
+			newer.operations.map((op) => op.status),
+			["failed"],
+		);
+	} finally {
+		catalog = null;
+	}
+});
+
+test("a refresh and remount show each account's newest outcome, not its first failure or cancellation", async () => {
+	catalog = searchFixture();
+	storedKeys = ["SERPAPI_API_KEY"];
+	catalog.providers.find((row) => row.id === "exa").oauth_supported = true;
+	catalog.operations = [
+		grant("tavily", 1, "cancelled"),
+		grant("tavily", 2, "failed"),
+		grant("keenable", 3, "complete"),
+		grant("keenable", 4, "failed", "logout"),
+		grant("exa", 5, "failed"),
+		grant("exa", 6, "complete"),
+		grant("exa", 7, "complete", "logout"),
+	];
+	const alert = (id) => settingsRow(id).querySelector('[role="alert"]');
+	const check = () => {
+		assert.equal(alert("tavily")?.textContent, "Couldn’t sign in. Try again.");
+		assert.equal(alert("keenable")?.textContent, "Sign-out did not complete.");
+		assert.equal(alert("exa"), null);
+	};
+	let app = await mount({ active: true }, SearchProviders);
+	try {
+		await ready("tavily", "Sign in");
+		check();
+		// A write in another row replaces the catalog, not the outcome here.
+		catalog.operations.reverse();
+		await click(action("serpapi", "Remove key"));
+		await click(action("serpapi", "Remove"));
+		await ready("serpapi", "Add key");
+		check();
+		await app.teardown();
+		catalog.operations.reverse();
+		app = await mount({ active: true }, SearchProviders);
+		await ready("keenable", "Sign out");
+		check();
+	} finally {
+		await app.teardown();
+		catalog = null;
+	}
+});
+
+test("grant focus stays in the initiating row; other grants wait but independent keys remain editable", async () => {
+	catalog = searchFixture();
+	catalog.providers.find((row) => row.id === "exa").oauth_supported = true;
+	controls.length = 0;
+	storedKeys = [];
+	const app = await mount({ active: true }, SearchProviders);
+	try {
+		const start = await ready("tavily", "Sign in");
+		await click(action("brave", "Add key"));
+		const field = settingsRow("brave").querySelector("input");
+		await type(field, "keep-draft");
+		start.focus();
+		await click(start);
+		const cancel = await ready("tavily", "Cancel");
+		assert.equal(document.activeElement, cancel);
+		assert(!action("exa", "Sign in"));
+		assert(!action("keenable", "Sign out"));
+		assert(action("exa", "Add key"));
+		assert(action("brave", "Save"));
+		assert(!field.readOnly);
+		await click(cancel);
+		const retry = await ready("tavily", "Sign in");
+		assert.equal(document.activeElement, retry);
+		assert.equal(field.value, "keep-draft");
+		assert.equal(controls.filter((c) => c.action === "login").length, 1);
+		const signOut = await ready("keenable", "Sign out");
+		for (const dismiss of [pressEscape, click]) {
+			signOut.focus();
+			await click(signOut);
+			const keep = action("keenable", "Cancel");
+			assert.equal(document.activeElement, keep);
+			await dismiss(keep);
+			assert.equal(document.activeElement, signOut);
+		}
+		// A confirmation already open when the grant starts cannot bypass the
+		// lock, and moving to a link during the POST must win over restoration.
+		await click(signOut);
+		const post = Promise.withResolvers();
+		pendingCatalogRequest = post.promise;
+		retry.focus();
+		await click(retry);
+		const link = field.form.querySelector("a");
+		link.focus();
+		pendingCatalogRequest = null;
+		await act(async () => post.resolve());
+		await ready("tavily", "Cancel");
+		assert.equal(document.activeElement, link);
+		const logout = settingsRow("keenable").querySelector("form");
+		assert(logout.querySelector('button[type="submit"]').disabled);
+		await act(async () => logout.requestSubmit());
+		assert(!controls.some((c) => c.action === "logout"));
+	} finally {
+		pendingCatalogRequest = null;
+		await app.teardown();
+		catalog = null;
+	}
+});
+
+test("capability-driven search sign-in resumes without another login and permits cancel and confirmed sign-out", async () => {
+	catalog = searchFixture();
+	controls.length = 0;
+	storedKeys = [];
+	let app = await mount({ active: true }, SearchProviders);
+	try {
+		await click(await ready("tavily", "Sign in"));
+		await ready("tavily", "Cancel");
+		assert.equal(
+			settingsRow("tavily").querySelector("a").href,
+			"https://example.invalid/login",
+		);
+		await app.teardown();
+		catalog.operations[0].authorization_url = "javascript:void(0)";
+		app = await mount({ active: true }, SearchProviders);
+		await ready("tavily", "Cancel");
+		assert.equal(settingsRow("tavily").querySelector("a"), null);
+		await click(action("tavily", "Cancel"));
+		await ready("tavily", "Sign in");
+		assert.equal(controls.filter((c) => c.action === "login").length, 1);
+		assert(
+			controls.some(
+				(c) => c.action === "cancel" && c.operation_id === "a".repeat(32),
+			),
+		);
+		await click(action("keenable", "Sign out"));
+		assert.ok(
+			settingsRow("keenable").textContent.includes("Other integrations"),
+		);
+		await click(settingsRow("keenable").querySelector('button[type="submit"]'));
+		await ready("keenable", "Sign in");
+		assert(controls.some((c) => c.action === "logout" && c.confirmed));
+	} finally {
+		await app.teardown();
+		catalog = null;
+	}
+});
+
+test("old core keeps ordinary search key entry, no unsupported sign-in or deletion", async () => {
+	storedKeys = ["KEENABLE_API_KEY"];
+	controls.length = 0;
+	const app = await mount({ active: true }, SearchProviders);
+	try {
+		await ready("keenable", "Replace key");
+		await ready("tavily", "Add key");
+		assert(!action("keenable", "Remove key"));
+		assert(!action("tavily", "Sign in"));
+		assert.deepEqual(controls, []);
+	} finally {
+		await app.teardown();
+	}
+});
+
+test("search service failures do not expose diagnostics or retire independent API key controls", async () => {
+	catalog = searchFixture();
+	storedKeys = [];
+	failCatalog = true;
+	failUpdate = true;
+	const app = await mount({ active: true }, SearchProviders);
+	try {
+		await until(
+			() => app.container.querySelector('[role="alert"]'),
+			"sign-in load failure",
+		);
+		await click(await ready("tavily", "Add key"));
+		const field = settingsRow("tavily").querySelector("input");
+		await type(field, "secret-placeholder");
+		await click(action("tavily", "Save"));
+		await until(
+			() => settingsRow("tavily").querySelector('[role="alert"]'),
+			"save failure",
+		);
+		assert(!app.container.textContent.includes("private diagnostic"));
+		assert(!app.container.textContent.includes(field.value));
+		assert.equal(field.value, "secret-placeholder");
+		await click(action("tavily", "Cancel"));
+		assert.equal(settingsRow("tavily").querySelector("input"), null);
+		failCatalog = false;
+		await click(app.container.querySelector('[role="alert"] button'));
+		await ready("tavily", "Sign in");
+	} finally {
+		await app.teardown();
+		catalog = null;
+		failCatalog = failUpdate = false;
 	}
 });

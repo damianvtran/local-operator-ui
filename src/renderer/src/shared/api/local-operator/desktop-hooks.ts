@@ -648,6 +648,7 @@ export type DesktopFeature =
 	 * the user to update for a page that still works.
 	 */
 	| "mcp_catalog"
+	| "search_providers"
 	/** Engine-owned plugin catalogue and global MCP configuration installs. */
 	| "plugins"
 	/** The engine can authorize curated native account setup from an owner turn. */

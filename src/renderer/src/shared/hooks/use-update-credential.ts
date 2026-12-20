@@ -36,29 +36,24 @@ export const useUpdateCredential = (options?: { successToasts?: boolean }) => {
 	const client = createLocalOperatorClient(apiConfig.baseUrl);
 
 	return useMutation({
+		// Retire submitted values immediately once the row releases this mutation.
+		gcTime: 0,
+		// One explicit submission, one write. The app's default retry would
+		// silently send a refused secret twice before offering the user Retry.
+		retry: false,
 		mutationFn: async (credentialUpdate: CredentialUpdate) => {
 			try {
 				const response =
 					await client.credentials.updateCredential(credentialUpdate);
 
-				if (response.status >= 400) {
-					throw new Error(
-						response.message || t("ui.common.errors.credential_update"),
-					);
-				}
-
-				return response;
-			} catch (error) {
-				const errorMessage =
-					error instanceof Error
-						? error.message
-						: t("ui.common.errors.credential_update_unknown");
-
-				// Not gated by `successToasts`: the deduped toast is the failure's
-				// backstop once the row's own register unmounts with the step (U5).
-				showErrorToast(errorMessage);
-				throw error;
+				if (response.status >= 200 && response.status < 300) return;
+			} catch {
+				// A transport exception (or refusal body) can echo the submitted
+				// secret. Never forward it to logs, toasts or a query observer.
 			}
+			const errorMessage = t("ui.onboarding.search.row.save_failed");
+			showErrorToast(errorMessage);
+			throw new Error(errorMessage);
 		},
 		onSuccess: async (_data, variables) => {
 			// Use a single batch update to prevent multiple UI refreshes
@@ -100,9 +95,6 @@ export const useUpdateCredential = (options?: { successToasts?: boolean }) => {
 				showSuccessToast(
 					t("ui.notices.credentials.updated", { key: variables.key }),
 				);
-		},
-		onError: (error) => {
-			console.error("Error updating credential:", error);
 		},
 	});
 };

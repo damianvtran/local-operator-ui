@@ -26,14 +26,15 @@
  *
  * Keys are saved one per provider, on blur, through the same mutation the
  * settings credential surface uses; a stored key shows as a Saved badge rather
- * than as a sentence, because six rows each saying "saved" is a wall of text
+ * than as a sentence, because several rows each saying "saved" is a wall of text
  * that answers nothing.
  */
 
 import { ProviderDetail } from "@features/providers/provider-detail";
+import { ProviderMark } from "@features/providers/provider-row";
 import {
-	CREDENTIAL_MANIFEST,
-	CredentialType,
+	SEARCH_CREDENTIALS,
+	type SearchCredential,
 } from "@features/settings/components/credential-manifest";
 import {
 	type DesktopProvider,
@@ -49,13 +50,6 @@ import { CircleCheck, ExternalLink } from "lucide-react";
 import type { FC, ReactNode } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SearchChoice } from "../onboarding-analytics";
-
-/** The providers a key can be added for, in the catalogue's own order. */
-const SEARCH_CREDENTIALS = CREDENTIAL_MANIFEST.filter(
-	(cred) => cred.type === CredentialType.Search,
-);
-
-type SearchCredential = (typeof SEARCH_CREDENTIALS)[number];
 
 /**
  * The three ways this step can set search up. `free` is the default; it writes
@@ -192,7 +186,8 @@ const ModeOption: FC<{
  * it was added.
  */
 const SearchKeyRow: FC<{
-	credential: SearchCredential;
+	credential: Pick<SearchCredential, "key" | "name" | "description" | "url"> &
+		Partial<Pick<SearchCredential, "providerId" | "brand">>;
 	showDescription: boolean;
 	isStored: boolean;
 	save: (key: string, value: string) => Promise<void>;
@@ -235,6 +230,11 @@ const SearchKeyRow: FC<{
 		value: string;
 		promise: Promise<void>;
 	} | null>(null);
+	// Older callers supply only the credential fields. Recover artwork from
+	// the shared manifest without replacing their localized label or link.
+	const provider = credential.providerId
+		? credential
+		: SEARCH_CREDENTIALS.find(({ key }) => key === credential.key);
 	const inputId = keyInputId(credential.key);
 	const showSaved = isStored || savedLocally;
 	const hasUnsavedInput = value.trim().length > 0 && value.trim() !== lastSaved;
@@ -309,7 +309,13 @@ const SearchKeyRow: FC<{
 	return (
 		<div className="flex flex-col gap-2" data-search-key={credential.key}>
 			<div className="flex items-center justify-between gap-2">
-				<Label htmlFor={inputId}>{credential.name}</Label>
+				<Label htmlFor={inputId} className="flex items-center gap-3">
+					<ProviderMark
+						id={provider?.providerId ?? ""}
+						brand={credential.brand ?? provider?.brand ?? credential.name}
+					/>
+					{credential.name}
+				</Label>
 				<span className="flex items-center gap-2">
 					{isSaving ? (
 						<Spinner
@@ -331,6 +337,8 @@ const SearchKeyRow: FC<{
 					id={inputId}
 					inputSize="lg"
 					type="password"
+					autoComplete="off"
+					spellCheck={false}
 					value={value}
 					onChange={(event) => {
 						setValue(event.target.value);

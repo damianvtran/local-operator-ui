@@ -1,4 +1,61 @@
 {
+	"ui.settings.integrations.credential_manifest.name_keenable_api_key": {
+		"role": "Credential label in the optional search key list in onboarding and Settings. Keep the brand name Keenable as written; translate “API key”.",
+		"tone": "Neutral, concise. Sentence case.",
+		"length": "Short field label next to a provider mark or above a key input. English is 16 characters.",
+		"note": "Names the key, not an action. Use the same terminology as the other search services."
+	},
+	"ui.settings.integrations.credential_manifest.keenable_description": {
+		"role": "Neutral description of the key, like the other search providers. Keep Keenable as written.",
+		"tone": "Neutral, concise. Sentence case.",
+		"length": "One short sentence below the input; can wrap. English is 39 characters.",
+		"note": "Describe what the key is for without recommending this service or implying that setup is required."
+	},
+	"ui.settings.integrations.search_providers.title": {
+		"role": "Section heading and jump link in Settings → Providers. A noun phrase for services agents use to search the web; not an instruction to filter a provider list.",
+		"tone": "Neutral, concise. Sentence case.",
+		"length": "Short heading that must also fit a compact navigation button. English is 16 characters.",
+		"note": "Use a category name parallel to the heading for model providers. The button jumps to this section on the same page."
+	},
+	"ui.settings.integrations.search_providers.description": {
+		"role": "Description under the search providers heading. Setup is optional; some services support keys only, others also support browser sign-in.",
+		"tone": "Neutral, concise. Sentence case.",
+		"length": "One sentence across the section width; can wrap on narrow screens. English is 83 characters.",
+		"note": "Present adding a key and signing in as alternatives. The availability qualifier applies only to sign-in."
+	},
+	"ui.settings.integrations.search_providers.keys_unavailable": {
+		"role": "Inline error when the local service cannot list saved API keys. Followed by a Retry button.",
+		"tone": "Neutral, concise. Sentence case.",
+		"length": "Two short sentences sharing a wrapping row with Retry. English is 41 characters.",
+		"note": "The app could not check which keys are saved. Do not imply that keys are invalid or have been deleted."
+	},
+	"ui.settings.integrations.search_providers.accounts_unavailable": {
+		"role": "Inline error when the local service cannot list search sign-ins. The API key controls are independent.",
+		"tone": "Neutral, concise. Sentence case.",
+		"length": "Two short sentences sharing a wrapping row with Retry. English is 45 characters.",
+		"note": "This is a failure to read account status, not a failed sign-in attempt. It may appear alongside the saved-key error."
+	},
+	"ui.settings.integrations.search_providers.sign_in_failed": {
+		"role": "Inline error for a failed search provider browser sign-in. Does not imply a bad key.",
+		"tone": "Neutral, concise. Sentence case.",
+		"length": "Two brief sentences below a single provider row. English is 28 characters.",
+		"note": "The row identifies the service. Invite another attempt without speculating about why sign-in failed."
+	},
+	"ui.settings.integrations.search_providers.environment": {
+		"role": "Status beside the service name when a key is supplied by an environment variable, not by this control.",
+		"tone": "Neutral, concise. Sentence case.",
+		"length": "Compact status that can share a line with other account and key states. English is 20 characters.",
+		"note": "Environment means the process environment, not a deployment tier. This describes the key source, not an action."
+	},
+	"ui.settings.integrations.search_providers.logout_confirm": {
+		"role": "Inline confirmation before signing out of a search provider. It may share an account with integrations using that URL.",
+		"tone": "Neutral, concise. Sentence case.",
+		"length": "A question and a short warning above the confirmation buttons; can wrap. English is 93 characters including {name}.",
+		"note": "Keep the warning conditional: signing out may affect other integrations at the same service address, not every integration.",
+		"placeholders": {
+			"name": "Provider brand name, e.g. Tavily. Do not translate."
+		}
+	},
 	"ui.settings.integrations.add_integration_form.add_integration": {
 		"role": "Accessible name of the add-integration form",
 		"tone": "Neutral noun phrase in sentence case.",

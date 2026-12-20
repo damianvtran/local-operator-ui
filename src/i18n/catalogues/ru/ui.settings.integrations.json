@@ -1,4 +1,13 @@
 {
+	"ui.settings.integrations.credential_manifest.name_keenable_api_key": "Ключ API Keenable",
+	"ui.settings.integrations.credential_manifest.keenable_description": "Ключ API для поиска в интернете через Keenable.",
+	"ui.settings.integrations.search_providers.title": "Сервисы веб-поиска",
+	"ui.settings.integrations.search_providers.description": "Для поиска в интернете со своей учётной записью добавьте ключ API или войдите, если сервис поддерживает вход.",
+	"ui.settings.integrations.search_providers.keys_unavailable": "Не удалось загрузить список сохранённых ключей API. Повторите попытку.",
+	"ui.settings.integrations.search_providers.accounts_unavailable": "Не удалось проверить, в какие учётные записи выполнен вход. Повторите попытку.",
+	"ui.settings.integrations.search_providers.sign_in_failed": "Не удалось войти. Повторите попытку.",
+	"ui.settings.integrations.search_providers.environment": "Ключ из переменной окружения",
+	"ui.settings.integrations.search_providers.logout_confirm": "Выйти из {name}? В других интеграциях с тем же адресом сервиса тоже может завершиться сессия.",
 	"ui.settings.integrations.add_integration_form.add_integration": "Добавить интеграцию",
 	"ui.settings.integrations.add_integration_form.all_chats": "Все чаты",
 	"ui.settings.integrations.add_integration_form.arguments": "Аргументы",

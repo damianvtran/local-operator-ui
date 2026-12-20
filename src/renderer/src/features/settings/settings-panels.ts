@@ -143,7 +143,7 @@ export const SETTINGS_PANELS: readonly SettingsPanelDef[] = [
 		},
 		icon: Bot,
 		group: "models",
-		sections: ["model-settings", "providers"],
+		sections: ["model-settings", "providers", "search-providers"],
 	},
 	{
 		id: "instructions",

@@ -101,6 +101,7 @@ export const LEGACY_SECTION_PANEL: Readonly<Record<string, SettingsPanelId>> = {
 	speech: "voice",
 	keyboard: "shortcuts",
 	providers: "models",
+	"search-providers": "models",
 	"model-settings": "models",
 	radient: "account",
 	backend: "advanced",

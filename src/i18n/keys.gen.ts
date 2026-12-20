@@ -14888,6 +14888,7 @@ export type MessageParams = {
 	"ui.settings.integrations.credential_manifest.api_key_for_tavily_a_search_api_designed_specifically_for_ai_appl": undefined;
 	"ui.settings.integrations.credential_manifest.api_key_for_xai_providing_access_to_grok_and_other_advanced_xai_m": undefined;
 	"ui.settings.integrations.credential_manifest.api_key_for_your_radient_pass_radient_pass_provides_you_unified_a": undefined;
+	"ui.settings.integrations.credential_manifest.keenable_description": undefined;
 	"ui.settings.integrations.credential_manifest.name_alibaba_cloud_api_key": undefined;
 	"ui.settings.integrations.credential_manifest.name_anthropic_api_key": undefined;
 	"ui.settings.integrations.credential_manifest.name_brave_api_key": undefined;
@@ -14898,6 +14899,7 @@ export type MessageParams = {
 	"ui.settings.integrations.credential_manifest.name_google_ai_studio_api_key": undefined;
 	"ui.settings.integrations.credential_manifest.name_google_refresh_token": undefined;
 	"ui.settings.integrations.credential_manifest.name_google_token_expiry_timestamp": undefined;
+	"ui.settings.integrations.credential_manifest.name_keenable_api_key": undefined;
 	"ui.settings.integrations.credential_manifest.name_kimi_api_key": undefined;
 	"ui.settings.integrations.credential_manifest.name_mistral_api_key": undefined;
 	"ui.settings.integrations.credential_manifest.name_openai_api_key": undefined;
@@ -15114,6 +15116,13 @@ export type MessageParams = {
 	"ui.settings.integrations.mcp_management_section.start_a_chat": undefined;
 	"ui.settings.integrations.mcp_management_section.this_chat_s_folder_no_longer_exists_so_only_global_integrations_a": undefined;
 	"ui.settings.integrations.mcp_management_section.updating_local_operator_removes_this_step": undefined;
+	"ui.settings.integrations.search_providers.accounts_unavailable": undefined;
+	"ui.settings.integrations.search_providers.description": undefined;
+	"ui.settings.integrations.search_providers.environment": undefined;
+	"ui.settings.integrations.search_providers.keys_unavailable": undefined;
+	"ui.settings.integrations.search_providers.logout_confirm": { name: string };
+	"ui.settings.integrations.search_providers.sign_in_failed": undefined;
+	"ui.settings.integrations.search_providers.title": undefined;
 	"ui.settings.integrations.use_integrations.a_saved_value_already_exists_for_this_key_tick_label_to_overwrite": {
 		label: string;
 	};

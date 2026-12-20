@@ -1,4 +1,13 @@
 {
+	"ui.settings.integrations.credential_manifest.name_keenable_api_key": "Keenable API کلید",
+	"ui.settings.integrations.credential_manifest.keenable_description": "Keenable کے ذریعے ویب پر تلاش کے لیے API کلید۔",
+	"ui.settings.integrations.search_providers.title": "ویب سرچ سروسز",
+	"ui.settings.integrations.search_providers.description": "اپنے اکاؤنٹ سے ویب پر تلاش کرنے کے لیے API کلید شامل کریں یا سائن ان کا اختیار ہو تو سائن ان کریں۔",
+	"ui.settings.integrations.search_providers.keys_unavailable": "محفوظ شدہ API کلیدوں کی فہرست لوڈ نہیں ہو سکی۔ دوبارہ کوشش کریں۔",
+	"ui.settings.integrations.search_providers.accounts_unavailable": "جن اکاؤنٹس میں آپ سائن ان ہیں، ان کی فہرست لوڈ نہیں ہو سکی۔ دوبارہ کوشش کریں۔",
+	"ui.settings.integrations.search_providers.sign_in_failed": "سائن ان نہیں ہو سکا۔ دوبارہ کوشش کریں۔",
+	"ui.settings.integrations.search_providers.environment": "ماحول کے متغیر سے ملی کلید",
+	"ui.settings.integrations.search_providers.logout_confirm": "کیا {name} سے سائن آؤٹ کریں؟ سروس کا یہی پتا استعمال کرنے والی دوسری انٹیگریشنز سے بھی آپ سائن آؤٹ ہو سکتے ہیں۔",
 	"ui.settings.integrations.add_integration_form.add_integration": "انٹیگریشن شامل کریں",
 	"ui.settings.integrations.add_integration_form.name": "نام",
 	"ui.settings.integrations.add_integration_form.e_g_notion": "مثلاً notion",

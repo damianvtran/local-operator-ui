@@ -24,6 +24,7 @@ import { readFileSync } from "node:fs";
 import { unlink, writeFile } from "node:fs/promises";
 import { test } from "node:test";
 import { build } from "esbuild";
+import { JSDOM } from "jsdom";
 
 import { withAbsentLocale } from "./i18n/absent-locale.mjs";
 
@@ -357,6 +358,96 @@ test("the rendered grid carries the cue, the reason, and the rig's hooks", () =>
 			html.indexOf('data-provider-id="openai"'),
 		true,
 	);
+});
+
+test("the shipped model census, its aliases and search services resolve to local PNGs", async () => {
+	// The component bundle above is emitted under scripts/, so import the actual
+	// registry here to resolve artwork relative to the module Vite builds.
+	const { providerLogo } = await import(
+		"../src/renderer/src/assets/provider-logos/index.ts"
+	);
+	const directory = new URL(
+		"../src/renderer/src/assets/provider-logos/",
+		import.meta.url,
+	);
+	const checkLogo = (id) => {
+		const url = providerLogo(id);
+		assert.ok(url?.startsWith(directory.href), id);
+		const file = readFileSync(new URL(url));
+		assert.equal(file.subarray(0, 8).toString("hex"), "89504e470d0a1a0a", id);
+		return url;
+	};
+	for (const { id, storage_id, search_aliases } of JSON.parse(
+		readFileSync("scripts/fixtures/auth-providers-first-run.json", "utf8"),
+	).providers) {
+		const mark = checkLogo(id);
+		assert.equal(providerLogo(storage_id), mark);
+		assert.equal(providerLogo(`${id}:api-key`), mark);
+		for (const alias of search_aliases) {
+			// These describe multiple local runtimes, not one service. Vertex
+			// has a Google Cloud mark distinct from the consumer Google one.
+			if (alias === "local" || alias === "self-hosted")
+				assert.equal(providerLogo(alias), undefined);
+			else if (alias === "vertex") checkLogo(alias);
+			else assert.equal(providerLogo(alias), mark, alias);
+		}
+	}
+	for (const id of [
+		"serpapi",
+		"tavily",
+		"brave",
+		"exa",
+		"parallel",
+		"perplexity",
+		"keenable",
+	]) {
+		assert.equal(checkLogo(id), new URL(`${id}.png`, directory).href);
+	}
+	assert.equal(providerLogo("my-private-provider"), undefined);
+});
+
+test("connected and available providers use decorative local logos, including onboarding", () => {
+	const rows = [
+		...census(),
+		...[
+			["mistral", "Mistral"],
+			["google", "Google"],
+			["custom-test", "Custom test"],
+		].map(([id, name]) =>
+			row(id, name, [], [method(id, `${id}-key`, "API key", "api_key")]),
+		),
+	];
+	const images = new Map();
+	for (const html of [
+		render(rows),
+		render(rows.map((r) => ({ ...r, has_credential: true, configured: true }))),
+		renderFeatured(rows),
+	]) {
+		const doc = JSDOM.fragment(html);
+		for (const { id } of rows) {
+			const item = doc.querySelector(`[data-provider-id="${id}"]`);
+			assert.ok(item, id);
+			const img = item.querySelector("img");
+			if (id === "custom-test") {
+				assert.equal(img, null);
+				assert.equal(
+					item.querySelector('[aria-hidden="true"]').textContent,
+					"CT",
+				);
+				continue;
+			}
+			assert.ok(img?.getAttribute("src"), `${id} needs its own mark`);
+			assert.equal(
+				img.getAttribute("alt"),
+				"",
+				"the adjacent name is already spoken",
+			);
+			assert.ok(img.closest('[aria-hidden="true"]'));
+			if (images.has(id)) assert.equal(img.src, images.get(id));
+			images.set(id, img.src);
+		}
+	}
+	assert.equal(new Set(images.values()).size, rows.length - 1);
 });
 
 test("the signed-in census renders no cue anywhere", () => {
