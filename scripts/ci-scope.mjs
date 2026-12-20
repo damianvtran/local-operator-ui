@@ -405,6 +405,7 @@ export const PARITY_MODEL_SOURCES = new Set([
 	"src/shared/link-preview.ts",
 	"src/shared/org-auto-sync.ts",
 	"src/shared/profile-consent.ts",
+	"src/shared/search-providers.ts",
 ]);
 
 /**

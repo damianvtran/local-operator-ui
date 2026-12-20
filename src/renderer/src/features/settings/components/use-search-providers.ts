@@ -8,7 +8,7 @@ import {
 	useCredentials,
 } from "@shared/hooks/use-credentials";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { z } from "zod";
 import type { DesktopControlResult } from "../../../../../shared/desktop-control-contract";
 import {
@@ -94,15 +94,23 @@ export async function readSearchCatalog(control?: SearchProviderControl) {
 		operations,
 		operation: current,
 	} = searchCatalog.parse(result.data);
-	// POST may have a fresher operation than the list snapshot. Never keep a
-	// stale running record (or its authorization link) beside a settled one.
-	return {
-		providers,
-		operations: current
-			? [current, ...operations.filter((op) => op.id !== current.id)]
-			: operations,
-	};
+	// POST can replace a stale running record (including its handoff URL).
+	// GET returns history oldest first; neither its position nor the provider
+	// targeted by the last POST determines another row's current outcome.
+	const history = current
+		? [...operations.filter((op) => op.id !== current.id), current]
+		: operations;
+	const latest = new Map<string, z.infer<typeof operation>>();
+	for (const op of history) {
+		const previous = latest.get(op.name);
+		if (!previous || op.created_at >= previous.created_at)
+			latest.set(op.name, op);
+	}
+	return { providers, operations: [...latest.values()] };
 }
+
+const runningGrant = (catalog?: SearchCatalog) =>
+	catalog?.operations.find((op) => op.status === "running");
 
 export function useSearchProviders(active: boolean) {
 	const capabilities = useDesktopCapabilities();
@@ -110,6 +118,7 @@ export function useSearchProviders(active: boolean) {
 	const credentials = useCredentials();
 	const client = useQueryClient();
 	const [pending, setPending] = useState(false);
+	const controlLock = useRef(false);
 	const catalog = useQuery({
 		queryKey: catalogKey,
 		enabled: active && enabled && !pending,
@@ -121,15 +130,13 @@ export function useSearchProviders(active: boolean) {
 			// A missing/expired operation should not strand Retry on its old ID.
 			const previous = client.getQueryState<SearchCatalog>(catalogKey);
 			const running =
-				previous?.status === "success" &&
-				previous.data?.operations.find((op) => op.status === "running");
+				previous?.status === "success" && runningGrant(previous.data);
 			return readSearchCatalog(
 				running ? { action: "status", operation_id: running.id } : undefined,
 			);
 		},
 		refetchInterval: (query) =>
-			!query.state.error &&
-			query.state.data?.operations.some((op) => op.status === "running")
+			!query.state.error && runningGrant(query.state.data)
 				? INTEGRATIONS_POLL_MS
 				: false,
 	});
@@ -137,6 +144,15 @@ export function useSearchProviders(active: boolean) {
 	// Operations return a complete snapshot. A read started before a write must
 	// not win a race and restore the signed-out (or pre-removal) document.
 	async function control(request: SearchProviderControl) {
+		// The host has one OAuth slot. Check the cache as well as the rendered
+		// buttons: a second event can arrive before the observer repaints.
+		if (controlLock.current) return false;
+		if (
+			(request.action === "login" || request.action === "logout") &&
+			runningGrant(client.getQueryData<SearchCatalog>(catalogKey))
+		)
+			return false;
+		controlLock.current = true;
 		setPending(true);
 		try {
 			await client.cancelQueries({ queryKey: catalogKey });
@@ -145,7 +161,9 @@ export function useSearchProviders(active: boolean) {
 			if (request.action === "remove_key") {
 				await client.invalidateQueries({ queryKey: credentialsQueryKey });
 			}
+			return true;
 		} finally {
+			controlLock.current = false;
 			setPending(false);
 		}
 	}
@@ -157,6 +175,7 @@ export function useSearchProviders(active: boolean) {
 		keys,
 		control,
 		pending,
+		grantRunning: Boolean(runningGrant(data)),
 		accountError: enabled && catalog.isError,
 		keyError:
 			!data &&

@@ -4,7 +4,7 @@ import { Button, Input } from "@shared/components/ui";
 import { useUpdateCredential } from "@shared/hooks/use-update-credential";
 import { t } from "@shared/i18n";
 import { ExternalLink } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { SearchProviderControl } from "../../../../../shared/search-providers";
 import {
 	SEARCH_CREDENTIALS,
@@ -26,16 +26,14 @@ function SearchProviderRow({
 		searchKeyMatches(credential, key),
 	);
 	const stored = row?.key_stored ?? Boolean(legacyKey);
-	const operation = state.data?.operations.find(
-		(op) => op.name === providerId && op.status === "running",
-	);
+	const latest = state.data?.operations.find((op) => op.name === providerId);
+	const operation = latest?.status === "running" ? latest : null;
 	const progress =
 		operation?.action === "login"
 			? signInProgress(brand, operation, true)
 			: null;
-	const latest = state.data?.operations.find((op) => op.name === providerId);
 	const failure =
-		latest?.status !== "failed" || operation
+		latest?.status !== "failed"
 			? null
 			: latest.action === "logout" && row?.oauth_signed_in
 				? t("ui.providers.provider_grid.sign_out_did_not_complete")
@@ -47,11 +45,16 @@ function SearchProviderRow({
 	const [draft, setDraft] = useState("");
 	const keyInput = useRef<HTMLInputElement>(null);
 	const cancel = useRef<HTMLButtonElement>(null);
-	const trigger = useRef<HTMLButtonElement>(null);
-	const returnFocus = useRef(false);
+	const keyButton = useRef<HTMLButtonElement>(null);
+	const removeButton = useRef<HTMLButtonElement>(null);
+	const accountButton = useRef<HTMLButtonElement>(null);
+	const returnFocus = useRef<HTMLButtonElement | null>(null);
+	const saveLock = useRef(false);
+	const [saving, setSaving] = useState(false);
 	const update = useUpdateCredential({ successToasts: false });
 	const id = useId();
-	const busy = update.isPending || state.pending;
+	const busy = saving || state.pending;
+	const blockedLogout = editor === "logout" && state.grantRunning;
 	const actionLabel = (action: string) =>
 		t("ui.providers.provider_grid.row_action", { action, brand });
 	const keyAction =
@@ -63,25 +66,54 @@ function SearchProviderRow({
 	const signIn = t("ui.providers.provider_catalog.sign_in");
 	const signOut = t("ui.providers.provider_grid.sign_out");
 	const remove = t("ui.providers.stored_key.remove");
+	const accountAction = operation
+		? t("ui.common.actions.cancel")
+		: row?.oauth_signed_in
+			? signOut
+			: signIn;
 
 	useEffect(() => {
 		if (editor === "key") keyInput.current?.focus();
 		else if (editor) cancel.current?.focus();
-		else if (returnFocus.current && !busy) {
-			returnFocus.current = false;
-			trigger.current?.focus();
-		}
-	}, [editor, busy]);
+	}, [editor]);
+
+	// Disabled triggers can lose focus to the body or Radix's dialog fallback.
+	// Restore before paint, but never take focus back from another control.
+	useLayoutEffect(() => {
+		const button = returnFocus.current;
+		if (editor || busy || !button) return;
+		returnFocus.current = null;
+		const active = document.activeElement;
+		if (
+			active === document.body ||
+			active === keyButton.current?.closest("[data-settings-dialog]")
+		)
+			(button.isConnected && !button.disabled
+				? button
+				: keyButton.current
+			)?.focus();
+	}, [busy, editor]);
 
 	function edit(next: Editor | null) {
+		if (saveLock.current) return;
+		if (!next)
+			returnFocus.current =
+				(editor === "logout"
+					? accountButton.current
+					: editor === "remove_key"
+						? removeButton.current
+						: null) ?? keyButton.current;
 		setDraft("");
 		setError(null);
 		setEditor(next);
-		returnFocus.current = !next;
 	}
 
 	async function save() {
-		if (!draft.trim() || busy) return;
+		// Mutation pending starts after the submit event and ends before the
+		// catalog refresh. Own the draft synchronously across both gaps.
+		if (!draft.trim() || busy || saveLock.current) return;
+		saveLock.current = true;
+		setSaving(true);
 		setError(null);
 		try {
 			await update.mutateAsync({
@@ -89,20 +121,24 @@ function SearchProviderRow({
 				value: draft.trim(),
 			});
 			await state.refresh();
-			edit(null);
 		} catch {
 			setError(t("ui.onboarding.search.row.save_failed"));
+			return;
 		} finally {
-			// Discard React Query's mutation variables as well as the editor value.
+			// Never retain mutation variables, even when the draft stays for retry.
 			update.reset();
+			saveLock.current = false;
+			setSaving(false);
 		}
+		edit(null);
 	}
 
 	async function run(request: SearchProviderControl) {
+		if (accountButton.current === document.activeElement)
+			returnFocus.current = accountButton.current;
 		setError(null);
 		try {
-			await state.control(request);
-			if (editor) edit(null);
+			if ((await state.control(request)) && editor) edit(null);
 		} catch {
 			// Never put a transport exception, URL or echoed value in the search index.
 			setError(
@@ -155,42 +191,31 @@ function SearchProviderRow({
 					data-search-control
 					className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-2"
 				>
-					{operation ? (
-						<>
-							<Spinner size="sm" />
-							<Button
-								type="button"
-								variant="ghost"
-								size="sm"
-								disabled={busy}
-								aria-label={actionLabel(t("ui.common.actions.cancel"))}
-								onClick={() =>
-									void run({ action: "cancel", operation_id: operation.id })
-								}
-							>
-								{t("ui.common.actions.cancel")}
-							</Button>
-						</>
-					) : (
-						row?.oauth_supported && (
-							<Button
-								type="button"
-								variant={row.oauth_signed_in ? "ghost" : "secondary"}
-								size="sm"
-								aria-label={actionLabel(row.oauth_signed_in ? signOut : signIn)}
-								disabled={busy || !!editor}
-								onClick={() =>
-									row.oauth_signed_in
-										? edit("logout")
-										: void run({ action: "login", provider: providerId })
-								}
-							>
-								{row.oauth_signed_in ? signOut : signIn}
-							</Button>
-						)
+					{operation && <Spinner size="sm" />}
+					{(operation || row?.oauth_supported) && (
+						<Button
+							ref={accountButton}
+							type="button"
+							variant={
+								operation || row?.oauth_signed_in ? "ghost" : "secondary"
+							}
+							size="sm"
+							aria-label={actionLabel(accountAction)}
+							disabled={
+								busy || (!operation && (!!editor || state.grantRunning))
+							}
+							onClick={() => {
+								if (operation)
+									void run({ action: "cancel", operation_id: operation.id });
+								else if (row?.oauth_signed_in) edit("logout");
+								else void run({ action: "login", provider: providerId });
+							}}
+						>
+							{accountAction}
+						</Button>
 					)}
 					<Button
-						ref={trigger}
+						ref={keyButton}
 						type="button"
 						variant="secondary"
 						size="sm"
@@ -208,6 +233,7 @@ function SearchProviderRow({
 					</Button>
 					{row?.key_stored && (
 						<Button
+							ref={removeButton}
 							type="button"
 							variant="ghost"
 							size="sm"
@@ -250,7 +276,7 @@ function SearchProviderRow({
 					}}
 					onSubmit={(event) => {
 						event.preventDefault();
-						if (busy) return;
+						if (busy || blockedLogout) return;
 						if (editor === "key") void save();
 						else if (row)
 							void run({
@@ -271,6 +297,7 @@ function SearchProviderRow({
 							value={draft}
 							readOnly={busy}
 							onChange={(event) => {
+								if (saveLock.current) return;
 								setDraft(event.target.value);
 								setError(null);
 							}}
@@ -310,7 +337,11 @@ function SearchProviderRow({
 						<Button
 							type="submit"
 							size="sm"
-							disabled={busy || (editor === "key" ? !draft.trim() : !row)}
+							disabled={
+								busy ||
+								blockedLogout ||
+								(editor === "key" ? !draft.trim() : !row)
+							}
 						>
 							{busy && <Spinner size="sm" />}
 							{editor === "key"
