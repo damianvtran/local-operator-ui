@@ -80,5 +80,12 @@
 	"ui.teamBridge.vault.transfer.shared": "Đã chia sẻ thông tin xác thực",
 	"ui.teamBridge.vault.transfer.from": "Từ {sender}",
 	"ui.teamBridge.vault.transfer.to": "Đến {recipient}",
-	"ui.teamBridge.vault.transfer.delivered": "Đã chuyển an toàn — nội dung không bao giờ hiển thị"
+	"ui.teamBridge.vault.transfer.delivered": "Đã chuyển an toàn — nội dung không bao giờ hiển thị",
+	"ui.teamBridge.vault.transfer_signin.label": "Chuyển thông tin xác thực",
+	"ui.teamBridge.vault.transfer_signin.body": "Đăng nhập lại một lần để gửi và nhận thông tin xác thực với nhóm của bạn trên máy tính này.",
+	"ui.teamBridge.vault.transfer_signin.sign_in": "Đăng nhập",
+	"ui.teamBridge.vault.transfer_signin.signing_in": "Đang đăng nhập…",
+	"ui.teamBridge.vault.transfer_signin.finishing": "Đang hoàn tất…",
+	"ui.teamBridge.vault.transfer_signin.browser_step": "Hoàn tất đăng nhập trong trình duyệt.",
+	"ui.teamBridge.vault.transfer_signin.not_cleared": "Đã đăng nhập, nhưng máy tính này vẫn chưa được thiết lập để chuyển thông tin xác thực. Hãy thử lại."
 }

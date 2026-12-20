@@ -80,5 +80,12 @@
 	"ui.teamBridge.vault.transfer.shared": "سند شیئر کی گئی",
 	"ui.teamBridge.vault.transfer.from": "{sender} کی طرف سے",
 	"ui.teamBridge.vault.transfer.to": "{recipient} کے لیے",
-	"ui.teamBridge.vault.transfer.delivered": "بحفاظت پہنچا دی گئی — مواد کبھی نہیں دکھایا جاتا"
+	"ui.teamBridge.vault.transfer.delivered": "بحفاظت پہنچا دی گئی — مواد کبھی نہیں دکھایا جاتا",
+	"ui.teamBridge.vault.transfer_signin.label": "اسناد کی منتقلی",
+	"ui.teamBridge.vault.transfer_signin.body": "اس کمپیوٹر پر اپنی ٹیم کے ساتھ اسناد بھیجنے اور وصول کرنے کے لیے ایک بار پھر سائن ان کریں۔",
+	"ui.teamBridge.vault.transfer_signin.sign_in": "سائن ان کریں",
+	"ui.teamBridge.vault.transfer_signin.signing_in": "سائن ان ہو رہا ہے…",
+	"ui.teamBridge.vault.transfer_signin.finishing": "مکمل ہو رہا ہے…",
+	"ui.teamBridge.vault.transfer_signin.browser_step": "اپنے براؤزر میں سائن ان مکمل کریں۔",
+	"ui.teamBridge.vault.transfer_signin.not_cleared": "آپ نے سائن ان کر لیا، لیکن اس کمپیوٹر پر اسناد کی منتقلی ابھی تک سیٹ اپ نہیں ہوئی۔ دوبارہ کوشش کریں۔"
 }

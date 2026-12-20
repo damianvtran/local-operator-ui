@@ -80,5 +80,12 @@
 	"ui.teamBridge.vault.transfer.shared": "Identifiant partagé",
 	"ui.teamBridge.vault.transfer.from": "De {sender}",
 	"ui.teamBridge.vault.transfer.to": "À {recipient}",
-	"ui.teamBridge.vault.transfer.delivered": "Transmis en toute sécurité — contenu jamais affiché"
+	"ui.teamBridge.vault.transfer.delivered": "Transmis en toute sécurité — contenu jamais affiché",
+	"ui.teamBridge.vault.transfer_signin.label": "Transferts d’identifiants",
+	"ui.teamBridge.vault.transfer_signin.body": "Connectez-vous encore une fois pour envoyer et recevoir des identifiants au sein de votre équipe sur cet ordinateur.",
+	"ui.teamBridge.vault.transfer_signin.sign_in": "Se connecter",
+	"ui.teamBridge.vault.transfer_signin.signing_in": "Connexion…",
+	"ui.teamBridge.vault.transfer_signin.finishing": "Finalisation…",
+	"ui.teamBridge.vault.transfer_signin.browser_step": "Terminez la connexion dans votre navigateur.",
+	"ui.teamBridge.vault.transfer_signin.not_cleared": "Connexion réussie, mais les transferts d’identifiants ne sont toujours pas configurés sur cet ordinateur. Réessayez."
 }

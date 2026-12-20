@@ -80,5 +80,12 @@
 	"ui.teamBridge.vault.transfer.shared": "Учётные данные переданы",
 	"ui.teamBridge.vault.transfer.from": "От: {sender}",
 	"ui.teamBridge.vault.transfer.to": "Кому: {recipient}",
-	"ui.teamBridge.vault.transfer.delivered": "Доставлено безопасно — содержимое не отображается"
+	"ui.teamBridge.vault.transfer.delivered": "Доставлено безопасно — содержимое не отображается",
+	"ui.teamBridge.vault.transfer_signin.label": "Передача учётных данных",
+	"ui.teamBridge.vault.transfer_signin.body": "Войдите ещё раз, чтобы обмениваться учётными данными с командой на этом компьютере.",
+	"ui.teamBridge.vault.transfer_signin.sign_in": "Войти",
+	"ui.teamBridge.vault.transfer_signin.signing_in": "Вход…",
+	"ui.teamBridge.vault.transfer_signin.finishing": "Завершение…",
+	"ui.teamBridge.vault.transfer_signin.browser_step": "Завершите вход в браузере.",
+	"ui.teamBridge.vault.transfer_signin.not_cleared": "Вход выполнен, но передача учётных данных на этом компьютере по-прежнему не настроена. Попробуйте ещё раз."
 }
