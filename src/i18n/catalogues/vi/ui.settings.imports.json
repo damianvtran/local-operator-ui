@@ -1,6 +1,6 @@
 {
 	"ui.settings.imports.title": "Nhập cuộc trò chuyện",
-	"ui.settings.imports.description": "Sao chép cuộc trò chuyện và bộ nhớ đã chọn lọc từ Claude Code, Codex hoặc omp vào Local Operator. Kho dữ liệu nguồn chỉ được đọc.",
+	"ui.settings.imports.description": "Sao chép các cuộc trò chuyện và nội dung bộ nhớ đã chọn lọc vào Local Operator. Dữ liệu gốc không thay đổi.",
 	"ui.settings.imports.source_heading": "Nguồn",
 	"ui.settings.imports.source_not_found": "Không tìm thấy",
 	"ui.settings.imports.source_sessions": "{count, plural, other {# phiên}}",
@@ -21,6 +21,7 @@
 	"ui.settings.imports.search_placeholder": "Tìm cuộc trò chuyện",
 	"ui.settings.imports.select_all": "Chọn mọi mục đang hiện",
 	"ui.settings.imports.clear_all": "Bỏ chọn mục đang hiện",
+	"ui.settings.imports.include_subagents": "Bao gồm các tác nhân con đã liên kết",
 	"ui.settings.imports.selected": "{count, plural, other {Đã chọn #}}",
 	"ui.settings.imports.selection_limit": "Chỉ có thể chọn {max, number} phiên mỗi lần. Chọn ít phiên hơn hoặc nhập theo lô.",
 	"ui.settings.imports.session_meta": "{messages, plural, other {# tin nhắn}} · {compactions, plural, other {# lần nén}}",

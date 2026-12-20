@@ -1,6 +1,6 @@
 {
 	"ui.settings.imports.title": "导入对话",
-	"ui.settings.imports.description": "将Claude Code、Codex或omp中的对话和精选记忆复制到Local Operator。源存储仅供读取，不会被修改。",
+	"ui.settings.imports.description": "将对话和精选记忆复制到Local Operator。原始数据保持不变。",
 	"ui.settings.imports.source_heading": "来源",
 	"ui.settings.imports.source_not_found": "未找到",
 	"ui.settings.imports.source_sessions": "{count, plural, other {#个会话}}",
@@ -21,6 +21,7 @@
 	"ui.settings.imports.search_placeholder": "搜索对话",
 	"ui.settings.imports.select_all": "全选可见项",
 	"ui.settings.imports.clear_all": "取消勾选可见项",
+	"ui.settings.imports.include_subagents": "包含关联的子智能体",
 	"ui.settings.imports.selected": "{count, plural, other {已选#个}}",
 	"ui.settings.imports.selection_limit": "一次最多选择{max, number}个会话。请减少所选会话，或分批导入。",
 	"ui.settings.imports.session_meta": "{messages, plural, other {#条消息}} · {compactions, plural, other {#次上下文压缩}}",

@@ -1,0 +1,90 @@
+{
+	"schema": 1,
+	"kind": "translation-audit",
+	"round": 1,
+	"locale": "es",
+	"namespace": "ui.settings.imports",
+	"date": "2026-12-20",
+	"head": "67226aecec6517e9247ec7a31c54cfea2cc5138e",
+	"snapshot": "Uncommitted copy and context delta against the reviewed head. File hashes bind the exact worktree bytes.",
+	"auditor": "i18n-auditor",
+	"session": "3296e203dd9f",
+	"instance": "3296e203dd9f-import-linked-es",
+	"model": "openai/gpt-6.3-astra",
+	"fallback": null,
+	"independence": "Independent session and role, not the translator. No changes to the source, context or translations.",
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "6610445b75d8",
+		"job": "b281120755b8",
+		"model": "openai/gpt-6.3-astra",
+		"fallback": null,
+		"date": "2026-12-20",
+		"provenance_source": "Manager confirmed session, job, served model, date and no fallback for this two-key delta."
+	},
+	"prior_namespace_provenance": {
+		"ledger_revision": "67226aecec6517e9247ec7a31c54cfea2cc5138e",
+		"ledger_path": "i18n/ledger.json",
+		"translator": {
+			"agent": "i18n-translator",
+			"model": "openai/gpt-6.2-sol",
+			"date": "2026-12-10",
+			"note": "Nine-key delta, translator job 372d595de266; prior namespace provenance in i18n/audits/evidence/es/ui.settings.imports/ebeb0decd80f-import-settings-ux-es/record.json"
+		}
+	},
+	"scope": "Two-key delta: description and include_subagents in Settings > Import conversations. Catalogue and formatter only; no native layout or interaction claim.",
+	"audited_keys": [
+		"ui.settings.imports.description",
+		"ui.settings.imports.include_subagents"
+	],
+	"source": {
+		"path": "src/i18n/catalogues/en/ui.settings.imports.json",
+		"sha256": "91899bb8164d80cd8358787cb86cd59450946f2ffb8d3c0c03b45534433f676e"
+	},
+	"context": {
+		"path": "src/i18n/catalogues/en/ui.settings.imports.context.json",
+		"sha256": "ab07942a49ec0b22e23eb91b92c40574b2fe6284ffa385016e8312831d9051de"
+	},
+	"target": {
+		"path": "src/i18n/catalogues/es/ui.settings.imports.json",
+		"sha256": "ecc36fd3be073d4625d0b12f5f0a38ea097c3ca960d987e00266b5b51848fb85"
+	},
+	"sha256": {
+		"en": "91899bb8164d80cd8358787cb86cd59450946f2ffb8d3c0c03b45534433f676e",
+		"es": "ecc36fd3be073d4625d0b12f5f0a38ea097c3ca960d987e00266b5b51848fb85"
+	},
+	"glossary": {
+		"repository": "damianvtran/local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"path": "i18n/glossary.md",
+		"sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+	},
+	"source_style_guide": {
+		"repository": "damianvtran/local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"path": "i18n/style-guides/en.md",
+		"sha256": "c967c91037be79a7b184b3288b8c0326a261e4adae95b7db06d83e96f8ea6ec7"
+	},
+	"style_guide": {
+		"repository": "damianvtran/local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"path": "i18n/style-guides/es.md",
+		"sha256": "77b9227213802d14c74d4298d6b346ad842bbf2a5ca3b9d46fc6144430d26c3e"
+	},
+	"status": "passed",
+	"result": "clean",
+	"findings": [],
+	"finding_counts": {
+		"blocker": 0,
+		"major": 0,
+		"minor": 0,
+		"nit": 0
+	},
+	"note": "Copia addresses tú; Incluir is an infinitive. Vinculados retains the relationship rather than suggesting all subagents. The selection of memory records is copied, not moved.",
+	"checks": {
+		"exact_desktop_t_matches": 2,
+		"direction": "ltr",
+		"label_graphemes": 29,
+		"namespace_key_parity": 82
+	}
+}

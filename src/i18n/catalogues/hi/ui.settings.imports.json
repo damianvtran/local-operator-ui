@@ -1,6 +1,6 @@
 {
 	"ui.settings.imports.title": "बातचीत आयात करें",
-	"ui.settings.imports.description": "Claude Code, Codex या omp से बातचीत और चुनी हुई मेमोरी Local Operator में कॉपी करें। स्रोत स्टोर सिर्फ़ पढ़े जाते हैं।",
+	"ui.settings.imports.description": "बातचीत और मेमोरी के चुने हुए रिकॉर्ड Local Operator में कॉपी करें। मूल डेटा नहीं बदलेगा।",
 	"ui.settings.imports.source_heading": "स्रोत",
 	"ui.settings.imports.source_not_found": "नहीं मिला",
 	"ui.settings.imports.source_sessions": "{count, plural, one {# सत्र} other {# सत्र}}",
@@ -21,6 +21,7 @@
 	"ui.settings.imports.search_placeholder": "बातचीत खोजें",
 	"ui.settings.imports.select_all": "दिख रहे सभी सत्र चुनें",
 	"ui.settings.imports.clear_all": "दिख रहे सत्रों का चयन हटाएँ",
+	"ui.settings.imports.include_subagents": "जुड़े हुए उप-एजेंट भी शामिल करें",
 	"ui.settings.imports.selected": "{count, plural, one {# चुना गया} other {# चुने गए}}",
 	"ui.settings.imports.selection_limit": "एक बार में सिर्फ़ {max, number} सत्र चुने जा सकते हैं। कम सत्र चुनें या उन्हें कई बार में आयात करें।",
 	"ui.settings.imports.session_meta": "{messages, plural, one {# संदेश} other {# संदेश}} · {compactions, plural, one {# संपीडन} other {# संपीडन}}",

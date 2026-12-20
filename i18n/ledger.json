@@ -18129,30 +18129,31 @@
 		{
 			"locale": "es",
 			"namespace": "ui.settings.imports",
-			"source_sha256": "3096626ab234f1208525e0421efdc861c85ada189e696e96f27c5191ef52ecf3",
-			"target_sha256": "469bde4c7a1842dc3cf00f9b9c4ddacea196903f33f856a8b42878b38abfd937",
+			"source_sha256": "91899bb8164d80cd8358787cb86cd59450946f2ffb8d3c0c03b45534433f676e",
+			"target_sha256": "ecc36fd3be073d4625d0b12f5f0a38ea097c3ca960d987e00266b5b51848fb85",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10",
-				"note": "Nine-key delta, translator job 372d595de266; prior namespace provenance in i18n/audits/evidence/es/ui.settings.imports/ebeb0decd80f-import-settings-ux-es/record.json"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-20",
+				"note": "Two-key delta by session 6610445b75d8, job b281120755b8. Prior namespace provenance: i18n/audits/evidence/es/ui.settings.imports/3296e203dd9f-import-linked-es/record.json"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-13",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-20",
 					"result": "clean",
-					"instance": "cf3c9ff4ba02-import-pagination-es",
+					"instance": "3296e203dd9f-import-linked-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/cf3c9ff4ba02-import-pagination-es.json",
-					"receipt_sha256": "aa736bd690024f446c14e37e55a0cd62db4c11c1b921acde11e7e1ea9a377980",
-					"scope": "Round 1 delta: 3 new pagination keys in ui.settings.imports (load_more, loading_more, shown_count)."
+					"receipt": "i18n/receipts/3296e203dd9f-import-linked-es.json",
+					"receipt_sha256": "470411896400c033fd61dfb9ce6997b5f188aa73cf4661b50bee94293c4f1a72",
+					"scope": "Two-key delta: description and include_subagents in Settings > Import conversations. Catalogue and formatter only; no native layout or interaction claim.",
+					"note": "Two-key delta; linked-only opt-in and unchanged originals. i18n/audits/evidence/es/ui.settings.imports/3296e203dd9f-import-linked-es/record.json"
 				}
 			],
 			"status": "audited",
@@ -18200,6 +18201,29 @@
 							"receipt_sha256": "1f19fe5b8732058de583dfa2bf35a26807edf96f176e6e987db2dd596cd0081c",
 							"scope": "Nine changed settings import messages; round 1 delta only",
 							"note": "Record: i18n/audits/evidence/es/ui.settings.imports/ebeb0decd80f-import-settings-ux-es/record.json"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "3096626ab234f1208525e0421efdc861c85ada189e696e96f27c5191ef52ecf3",
+					"target_sha256": "469bde4c7a1842dc3cf00f9b9c4ddacea196903f33f856a8b42878b38abfd937",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-13",
+							"result": "clean",
+							"instance": "cf3c9ff4ba02-import-pagination-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/cf3c9ff4ba02-import-pagination-es.json",
+							"receipt_sha256": "aa736bd690024f446c14e37e55a0cd62db4c11c1b921acde11e7e1ea9a377980",
+							"scope": "Round 1 delta: 3 new pagination keys in ui.settings.imports (load_more, loading_more, shown_count)."
 						}
 					],
 					"status": "audited"
@@ -41465,30 +41489,31 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.settings.imports",
-			"source_sha256": "3096626ab234f1208525e0421efdc861c85ada189e696e96f27c5191ef52ecf3",
-			"target_sha256": "68aa1738bd0e64ef0804fef15ea7a96739911aabd2853344d20cd77518fd5775",
+			"source_sha256": "91899bb8164d80cd8358787cb86cd59450946f2ffb8d3c0c03b45534433f676e",
+			"target_sha256": "c767c2b946a7cbe69409bbdb80826e9d77215f9bd4795834c932cc4f177e8ed5",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10",
-				"note": "Nine-key delta, translator job 372d595de266; prior namespace provenance in i18n/audits/evidence/fr/ui.settings.imports/ebeb0decd80f-import-settings-ux-fr/record.json"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-20",
+				"note": "Two-key delta by session 6610445b75d8, job b281120755b8. Prior namespace provenance: i18n/audits/evidence/fr/ui.settings.imports/3296e203dd9f-import-linked-fr/record.json"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-13",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-20",
 					"result": "clean",
-					"instance": "cf3c9ff4ba02-import-pagination-fr",
+					"instance": "3296e203dd9f-import-linked-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/cf3c9ff4ba02-import-pagination-fr.json",
-					"receipt_sha256": "d01e46b165b7bacfb6642b9c13d385e920d9c399c7ff76d741aa1bda9ba800d4",
-					"scope": "Round 1 delta: 3 new pagination keys in ui.settings.imports (load_more, loading_more, shown_count)."
+					"receipt": "i18n/receipts/3296e203dd9f-import-linked-fr.json",
+					"receipt_sha256": "c5131c47a377fa65f3c12deb9fcd47fe924d2e408e23a01323aca5e34259ed67",
+					"scope": "Two-key delta: description and include_subagents in Settings > Import conversations. Catalogue and formatter only; no native layout or interaction claim.",
+					"note": "Two-key delta; linked-only opt-in and unchanged originals. i18n/audits/evidence/fr/ui.settings.imports/3296e203dd9f-import-linked-fr/record.json"
 				}
 			],
 			"status": "audited",
@@ -41537,6 +41562,29 @@
 							"receipt_sha256": "fd5297e726114aff52033af252fa93eafbcd509cc97f4c1e17dc52b7eadfdc81",
 							"scope": "Nine changed settings import messages; round 1 delta only",
 							"note": "Record: i18n/audits/evidence/fr/ui.settings.imports/ebeb0decd80f-import-settings-ux-fr/record.json"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "3096626ab234f1208525e0421efdc861c85ada189e696e96f27c5191ef52ecf3",
+					"target_sha256": "68aa1738bd0e64ef0804fef15ea7a96739911aabd2853344d20cd77518fd5775",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-13",
+							"result": "clean",
+							"instance": "cf3c9ff4ba02-import-pagination-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/cf3c9ff4ba02-import-pagination-fr.json",
+							"receipt_sha256": "d01e46b165b7bacfb6642b9c13d385e920d9c399c7ff76d741aa1bda9ba800d4",
+							"scope": "Round 1 delta: 3 new pagination keys in ui.settings.imports (load_more, loading_more, shown_count)."
 						}
 					],
 					"status": "audited"
@@ -64788,30 +64836,31 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.settings.imports",
-			"source_sha256": "3096626ab234f1208525e0421efdc861c85ada189e696e96f27c5191ef52ecf3",
-			"target_sha256": "03bae63800adcb645d537bfe367478b3b09d7b29b722cc1037f3172f8e7e05c1",
+			"source_sha256": "91899bb8164d80cd8358787cb86cd59450946f2ffb8d3c0c03b45534433f676e",
+			"target_sha256": "ccfb30dfae5c89ac8fce6484019c8f72d1f041c73a70564009f69f47c7e49b4f",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10",
-				"note": "Nine-key delta, translator job 372d595de266; prior namespace provenance in i18n/audits/evidence/hi/ui.settings.imports/ebeb0decd80f-import-settings-ux-hi/record.json"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-20",
+				"note": "Two-key delta by session 6610445b75d8, job b281120755b8. Prior namespace provenance: i18n/audits/evidence/hi/ui.settings.imports/3296e203dd9f-import-linked-hi/record.json"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-13",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-20",
 					"result": "clean",
-					"instance": "cf3c9ff4ba02-import-pagination-hi",
+					"instance": "3296e203dd9f-import-linked-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/cf3c9ff4ba02-import-pagination-hi.json",
-					"receipt_sha256": "d49c09140b9a0f15833c91fc44bd3891cbcd679eb433f84a0142168073536059",
-					"scope": "Round 1 delta: 3 new pagination keys in ui.settings.imports (load_more, loading_more, shown_count)."
+					"receipt": "i18n/receipts/3296e203dd9f-import-linked-hi.json",
+					"receipt_sha256": "235ac4f082d5fafba3a45bb3f7d79881661a96ab9f8100d3be3bd3b5421ed4d0",
+					"scope": "Two-key delta: description and include_subagents in Settings > Import conversations. Catalogue and formatter only; no native layout or interaction claim.",
+					"note": "Two-key delta; linked-only opt-in and unchanged originals. i18n/audits/evidence/hi/ui.settings.imports/3296e203dd9f-import-linked-hi/record.json"
 				}
 			],
 			"status": "audited",
@@ -64860,6 +64909,29 @@
 							"receipt_sha256": "ef5fc159ffdf0ffe18d4a566a1cb73960f1b20f8e864ebf4e44f58e07f121186",
 							"scope": "Nine changed settings import messages; round 1 delta only",
 							"note": "Record: i18n/audits/evidence/hi/ui.settings.imports/ebeb0decd80f-import-settings-ux-hi/record.json"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "3096626ab234f1208525e0421efdc861c85ada189e696e96f27c5191ef52ecf3",
+					"target_sha256": "03bae63800adcb645d537bfe367478b3b09d7b29b722cc1037f3172f8e7e05c1",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-13",
+							"result": "clean",
+							"instance": "cf3c9ff4ba02-import-pagination-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/cf3c9ff4ba02-import-pagination-hi.json",
+							"receipt_sha256": "d49c09140b9a0f15833c91fc44bd3891cbcd679eb433f84a0142168073536059",
+							"scope": "Round 1 delta: 3 new pagination keys in ui.settings.imports (load_more, loading_more, shown_count)."
 						}
 					],
 					"status": "audited"
@@ -87640,30 +87712,31 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.settings.imports",
-			"source_sha256": "3096626ab234f1208525e0421efdc861c85ada189e696e96f27c5191ef52ecf3",
-			"target_sha256": "4af3259ad8971a02a1e2f5fae7bffbc6505a7c18c7898b245c2f4b91b115a456",
+			"source_sha256": "91899bb8164d80cd8358787cb86cd59450946f2ffb8d3c0c03b45534433f676e",
+			"target_sha256": "42effe2a151cc8f6c54c8af2a4b1f31e27fed9ec504262fbbbb70822e569527e",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10",
-				"note": "Nine-key delta, translator job 372d595de266; prior namespace provenance in i18n/audits/evidence/ru/ui.settings.imports/ebeb0decd80f-import-settings-ux-ru/record.json"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-20",
+				"note": "Two-key delta by session 6610445b75d8, job b281120755b8. Prior namespace provenance: i18n/audits/evidence/ru/ui.settings.imports/3296e203dd9f-import-linked-ru/record.json"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-13",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-20",
 					"result": "clean",
-					"instance": "cf3c9ff4ba02-import-pagination-ru",
+					"instance": "3296e203dd9f-import-linked-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/cf3c9ff4ba02-import-pagination-ru.json",
-					"receipt_sha256": "cd8ea4c048937652e85c722e3eb34bc3dd8405bdb32eae8a55c13e2c53d4151c",
-					"scope": "Round 1 delta: 3 new pagination keys in ui.settings.imports (load_more, loading_more, shown_count)."
+					"receipt": "i18n/receipts/3296e203dd9f-import-linked-ru.json",
+					"receipt_sha256": "8689029314d3d488be68f1f0ebfcd7b9a36af91a55606c411bd63139ac46c764",
+					"scope": "Two-key delta: description and include_subagents in Settings > Import conversations. Catalogue and formatter only; no native layout or interaction claim.",
+					"note": "Two-key delta; linked-only opt-in and unchanged originals. i18n/audits/evidence/ru/ui.settings.imports/3296e203dd9f-import-linked-ru/record.json"
 				}
 			],
 			"status": "audited",
@@ -87712,6 +87785,29 @@
 							"receipt_sha256": "7a6f672f73a63cc5a08020b7d2d778442afb9347257f0c28d55bf533778eb648",
 							"scope": "Nine changed settings import messages; round 1 delta only",
 							"note": "Record: i18n/audits/evidence/ru/ui.settings.imports/ebeb0decd80f-import-settings-ux-ru/record.json"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "3096626ab234f1208525e0421efdc861c85ada189e696e96f27c5191ef52ecf3",
+					"target_sha256": "4af3259ad8971a02a1e2f5fae7bffbc6505a7c18c7898b245c2f4b91b115a456",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-13",
+							"result": "clean",
+							"instance": "cf3c9ff4ba02-import-pagination-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/cf3c9ff4ba02-import-pagination-ru.json",
+							"receipt_sha256": "cd8ea4c048937652e85c722e3eb34bc3dd8405bdb32eae8a55c13e2c53d4151c",
+							"scope": "Round 1 delta: 3 new pagination keys in ui.settings.imports (load_more, loading_more, shown_count)."
 						}
 					],
 					"status": "audited"
@@ -110742,30 +110838,31 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.settings.imports",
-			"source_sha256": "3096626ab234f1208525e0421efdc861c85ada189e696e96f27c5191ef52ecf3",
-			"target_sha256": "628be6f04d6144e4d13870a4bc1a4dd38d68f0865fe743c445157b39c7cce36b",
+			"source_sha256": "91899bb8164d80cd8358787cb86cd59450946f2ffb8d3c0c03b45534433f676e",
+			"target_sha256": "7969d16b254d15e8236e03445662381c5bad7f95e4f5d0f124e709c1dc79d99c",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10",
-				"note": "Nine-key delta, translator job 372d595de266; prior namespace provenance in i18n/audits/evidence/ur/ui.settings.imports/ebeb0decd80f-import-settings-ux-ur/record.json"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-20",
+				"note": "Two-key delta by session 6610445b75d8, job b281120755b8. Prior namespace provenance: i18n/audits/evidence/ur/ui.settings.imports/3296e203dd9f-import-linked-ur/record.json"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-13",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-20",
 					"result": "clean",
-					"instance": "cf3c9ff4ba02-import-pagination-ur",
+					"instance": "3296e203dd9f-import-linked-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/cf3c9ff4ba02-import-pagination-ur.json",
-					"receipt_sha256": "7a4c9d85cab7be9f2e9cc313a7ffef1c261715c6319e0181285ff10f3f5a18a0",
-					"scope": "Round 1 delta: 3 new pagination keys in ui.settings.imports (load_more, loading_more, shown_count)."
+					"receipt": "i18n/receipts/3296e203dd9f-import-linked-ur.json",
+					"receipt_sha256": "45f997d72109ec6eda136d685f389a78a6726d67ecb33a1e83b888a4eb7a3e96",
+					"scope": "Two-key delta: description and include_subagents in Settings > Import conversations. Catalogue and formatter only; no native layout or interaction claim.",
+					"note": "Two-key delta; linked-only opt-in and unchanged originals. i18n/audits/evidence/ur/ui.settings.imports/3296e203dd9f-import-linked-ur/record.json"
 				}
 			],
 			"status": "audited",
@@ -110838,6 +110935,29 @@
 							"receipt_sha256": "cbb8f604c93cf46fe278e5485c69eeb02e74e5b226a7e20f26951429bbf56255",
 							"scope": "R2 Urdu-only: UR-1/2/3; prior adverse record retained",
 							"note": "R2 record: i18n/audits/evidence/ur/ui.settings.imports/ebeb0decd80f-import-settings-ux-r2-ur/record.json"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "3096626ab234f1208525e0421efdc861c85ada189e696e96f27c5191ef52ecf3",
+					"target_sha256": "628be6f04d6144e4d13870a4bc1a4dd38d68f0865fe743c445157b39c7cce36b",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-13",
+							"result": "clean",
+							"instance": "cf3c9ff4ba02-import-pagination-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/cf3c9ff4ba02-import-pagination-ur.json",
+							"receipt_sha256": "7a4c9d85cab7be9f2e9cc313a7ffef1c261715c6319e0181285ff10f3f5a18a0",
+							"scope": "Round 1 delta: 3 new pagination keys in ui.settings.imports (load_more, loading_more, shown_count)."
 						}
 					],
 					"status": "audited"
@@ -134187,30 +134307,31 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.settings.imports",
-			"source_sha256": "3096626ab234f1208525e0421efdc861c85ada189e696e96f27c5191ef52ecf3",
-			"target_sha256": "fdf4c26a5dc7f7498195d729d5e1702aeac3e7b851d70e9f34360d1413cb57da",
+			"source_sha256": "91899bb8164d80cd8358787cb86cd59450946f2ffb8d3c0c03b45534433f676e",
+			"target_sha256": "dc054856316eb91fd07c142b39fbef12eb525608a804d735b96ca718529ba6b0",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10",
-				"note": "Nine-key delta, translator job 372d595de266; prior namespace provenance in i18n/audits/evidence/vi/ui.settings.imports/ebeb0decd80f-import-settings-ux-vi/record.json"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-20",
+				"note": "Two-key delta by session 6610445b75d8, job b281120755b8. Prior namespace provenance: i18n/audits/evidence/vi/ui.settings.imports/3296e203dd9f-import-linked-vi/record.json"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-13",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-20",
 					"result": "clean",
-					"instance": "cf3c9ff4ba02-import-pagination-vi",
+					"instance": "3296e203dd9f-import-linked-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/cf3c9ff4ba02-import-pagination-vi.json",
-					"receipt_sha256": "468b7835b908ee5b29c8d1598c145be28d682495bd258e0a301285d9618e3dbf",
-					"scope": "Round 1 delta: 3 new pagination keys in ui.settings.imports (load_more, loading_more, shown_count)."
+					"receipt": "i18n/receipts/3296e203dd9f-import-linked-vi.json",
+					"receipt_sha256": "96e39486f73849c36c73e5834b193f31c75918e0bdfb05a59b9c2b7f924a1c01",
+					"scope": "Two-key delta: description and include_subagents in Settings > Import conversations. Catalogue and formatter only; no native layout or interaction claim.",
+					"note": "Two-key delta; linked-only opt-in and unchanged originals. i18n/audits/evidence/vi/ui.settings.imports/3296e203dd9f-import-linked-vi/record.json"
 				}
 			],
 			"status": "audited",
@@ -134259,6 +134380,29 @@
 							"receipt_sha256": "ccc210caa6e391037ea911b1211a2bc89b0a94aac58659843b6475530981cc75",
 							"scope": "Nine changed settings import messages; round 1 delta only",
 							"note": "Record: i18n/audits/evidence/vi/ui.settings.imports/ebeb0decd80f-import-settings-ux-vi/record.json"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "3096626ab234f1208525e0421efdc861c85ada189e696e96f27c5191ef52ecf3",
+					"target_sha256": "fdf4c26a5dc7f7498195d729d5e1702aeac3e7b851d70e9f34360d1413cb57da",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-13",
+							"result": "clean",
+							"instance": "cf3c9ff4ba02-import-pagination-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/cf3c9ff4ba02-import-pagination-vi.json",
+							"receipt_sha256": "468b7835b908ee5b29c8d1598c145be28d682495bd258e0a301285d9618e3dbf",
+							"scope": "Round 1 delta: 3 new pagination keys in ui.settings.imports (load_more, loading_more, shown_count)."
 						}
 					],
 					"status": "audited"
@@ -158136,30 +158280,31 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.settings.imports",
-			"source_sha256": "3096626ab234f1208525e0421efdc861c85ada189e696e96f27c5191ef52ecf3",
-			"target_sha256": "3607d503cb6f4661232f91e918cf599177fe11bed3e24e085f6ee3c398196185",
+			"source_sha256": "91899bb8164d80cd8358787cb86cd59450946f2ffb8d3c0c03b45534433f676e",
+			"target_sha256": "0001ae9a83064bf493c2c9d9c4860a5549e65ffda571ed3f804ace7bd90a0a86",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10",
-				"note": "Nine-key delta, translator job 372d595de266; prior namespace provenance in i18n/audits/evidence/zh-CN/ui.settings.imports/ebeb0decd80f-import-settings-ux-zh-CN/record.json"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-20",
+				"note": "Two-key delta by session 6610445b75d8, job b281120755b8. Prior namespace provenance: i18n/audits/evidence/zh-CN/ui.settings.imports/3296e203dd9f-import-linked-zh-CN/record.json"
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-13",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-20",
 					"result": "clean",
-					"instance": "cf3c9ff4ba02-import-pagination-zh-CN",
+					"instance": "3296e203dd9f-import-linked-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/cf3c9ff4ba02-import-pagination-zh-CN.json",
-					"receipt_sha256": "018d4ff7c1253a29e7d7ccbc26abfbac979c905945c104806f1a2f91fc02ef07",
-					"scope": "Round 1 delta: 3 new pagination keys in ui.settings.imports (load_more, loading_more, shown_count)."
+					"receipt": "i18n/receipts/3296e203dd9f-import-linked-zh-CN.json",
+					"receipt_sha256": "b7feeeff47359baade37bebab4369ddce85f5242361ae64d06d553d263c13fc1",
+					"scope": "Two-key delta: description and include_subagents in Settings > Import conversations. Catalogue and formatter only; no native layout or interaction claim.",
+					"note": "Two-key delta; linked-only opt-in and unchanged originals. i18n/audits/evidence/zh-CN/ui.settings.imports/3296e203dd9f-import-linked-zh-CN/record.json"
 				}
 			],
 			"status": "audited",
@@ -158208,6 +158353,29 @@
 							"receipt_sha256": "c84ccee6214c1b1f34751c10eb7d9236aaa77a95160b60431c8d6d1ea64682ac",
 							"scope": "Nine changed settings import messages; round 1 delta only",
 							"note": "Record: i18n/audits/evidence/zh-CN/ui.settings.imports/ebeb0decd80f-import-settings-ux-zh-CN/record.json"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "3096626ab234f1208525e0421efdc861c85ada189e696e96f27c5191ef52ecf3",
+					"target_sha256": "3607d503cb6f4661232f91e918cf599177fe11bed3e24e085f6ee3c398196185",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-13",
+							"result": "clean",
+							"instance": "cf3c9ff4ba02-import-pagination-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/cf3c9ff4ba02-import-pagination-zh-CN.json",
+							"receipt_sha256": "018d4ff7c1253a29e7d7ccbc26abfbac979c905945c104806f1a2f91fc02ef07",
+							"scope": "Round 1 delta: 3 new pagination keys in ui.settings.imports (load_more, loading_more, shown_count)."
 						}
 					],
 					"status": "audited"

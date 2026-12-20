@@ -14776,6 +14776,7 @@ export type MessageParams = {
 	"ui.settings.imports.import_another": undefined;
 	"ui.settings.imports.import_button": { count: number };
 	"ui.settings.imports.importing": undefined;
+	"ui.settings.imports.include_subagents": undefined;
 	"ui.settings.imports.load_more": undefined;
 	"ui.settings.imports.loading_more": undefined;
 	"ui.settings.imports.loading_preview": undefined;

@@ -1,6 +1,6 @@
 {
 	"ui.settings.imports.title": "گفتگو درآمد کریں",
-	"ui.settings.imports.description": "Claude Code، Codex یا omp سے گفتگو اور منتخب یادداشت Local Operator میں نقل کریں۔ اصل ذخیرے صرف پڑھے جاتے ہیں۔",
+	"ui.settings.imports.description": "گفتگو اور یادداشت کے منتخب ریکارڈ Local Operator میں نقل کریں۔ اصل ڈیٹا میں کوئی تبدیلی نہیں ہوگی۔",
 	"ui.settings.imports.source_heading": "ذرائع",
 	"ui.settings.imports.source_not_found": "نہیں ملا",
 	"ui.settings.imports.source_sessions": "{count, plural, one {# سیشن} other {# سیشن}}",
@@ -21,6 +21,7 @@
 	"ui.settings.imports.search_placeholder": "گفتگو تلاش کریں",
 	"ui.settings.imports.select_all": "تمام دکھائے گئے سیشن چنیں",
 	"ui.settings.imports.clear_all": "دکھائے گئے سیشنوں سے نشان ہٹائیں",
+	"ui.settings.imports.include_subagents": "منسلک ذیلی ایجنٹ بھی شامل کریں",
 	"ui.settings.imports.selected": "{count, plural, one {# منتخب} other {# منتخب}}",
 	"ui.settings.imports.selection_limit": "ایک وقت میں صرف {max, number} سیشن منتخب ہو سکتے ہیں۔ کم سیشن منتخب کریں یا انہیں حصوں میں درآمد کریں۔",
 	"ui.settings.imports.session_meta": "{messages, plural, one {# پیغام} other {# پیغامات}} · {compactions, plural, one {# کمپریشن} other {# کمپریشن}}",
