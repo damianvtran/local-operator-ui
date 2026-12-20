@@ -94,7 +94,7 @@ const bundle = await build({
 			export { MemoryRouter } from "react-router-dom";
 			export { DesktopControlError } from "./src/renderer/src/shared/api/local-operator/desktop-api";
 			export { desktopKeys } from "./src/renderer/src/shared/api/local-operator/desktop-hooks";
-			export { classifyRadientAccountFailure } from "./src/renderer/src/shared/hooks/use-radient-user-query";
+			export { classifyRadientAccountFailure, commissionAccountRead } from "./src/renderer/src/shared/hooks/use-radient-user-query";
 			export { radientPricesKeys } from "./src/renderer/src/shared/hooks/use-radient-prices-query";
 			export { radientSessionIssueKey } from "./src/renderer/src/shared/hooks/use-radient-session-issue";
 			export { classifyResendFailure } from "./src/renderer/src/features/chat/quota-notice/quota-notice";
@@ -187,6 +187,7 @@ const {
 	TeamBridgeEligibilityPanel,
 	classifyRadientAccountFailure,
 	classifyResendFailure,
+	commissionAccountRead,
 	desktopKeys,
 	directoryFailureKind,
 	isNonTunnelCalloutRelevant,
@@ -619,6 +620,12 @@ test("GuardSettingsSection keeps RemoteSignIn mounted during deferred auth.start
 	let startAction = null;
 	let pollReply = null;
 	let verdictState = "ok";
+	let verdictGate;
+	const signedIn = (id) => {
+		const account = { id, tenant_id: "tenant-acme", name: "Acme Member" };
+		return { status: 200, body: { result: { data: { result: { account } } } } };
+	};
+	let accountRead = () => signedIn("member-one");
 
 	desktopHandler = async (request) => {
 		requests.push(request);
@@ -633,6 +640,9 @@ test("GuardSettingsSection keeps RemoteSignIn mounted during deferred auth.start
 						},
 					},
 				};
+			case "radient.request":
+				assert.equal(request.control.operation, "account");
+				return accountRead();
 			case "guard.status":
 				return { status: 200, body: { result: readyStatus } };
 			case "approvals.list":
@@ -648,6 +658,7 @@ test("GuardSettingsSection keeps RemoteSignIn mounted during deferred auth.start
 					},
 				};
 			case "accounts.list":
+				if (verdictGate) await verdictGate.promise;
 				return {
 					status: 200,
 					body: {
@@ -728,7 +739,28 @@ test("GuardSettingsSection keeps RemoteSignIn mounted during deferred auth.start
 			container.remove();
 			queryClient.clear();
 		};
-		return { container, trigger403, buttonByText, unmount };
+		const refreshAccount = async (id) => {
+			const gate = deferred();
+			accountRead = () => gate.promise;
+			let refresh;
+			await act(async () => {
+				refresh = commissionAccountRead(queryClient);
+			});
+			assert.equal(
+				container.textContent,
+				"",
+				"hide all Guard content while pending",
+			);
+			await act(async () => {
+				gate.resolve(signedIn(id));
+				await refresh;
+			});
+			await waitFor(
+				() => container.querySelector('[data-testid="guard-share-again"]'),
+				"Guard status for the settled account",
+			);
+		};
+		return { container, trigger403, buttonByText, refreshAccount, unmount };
 	};
 
 	// Scenario 1: Deferred auth.start stays mounted with spinner + Cancel; browser cancel keeps retryable alert.
@@ -830,6 +862,22 @@ test("GuardSettingsSection keeps RemoteSignIn mounted during deferred auth.start
 			"Sign in to Radient must stay retryable after auth.start fails",
 		);
 
+		// A temporary authority gap must preserve retry for this member, but
+		// another member of the same tenant must not inherit their failure.
+		await run1.refreshAccount("member-one");
+		assert.ok(run1.buttonByText("Sign in to Radient"));
+		assert.match(run1.container.textContent, START_FAILED_COPY);
+		for (const id of ["member-two", "member-one"]) {
+			await run1.refreshAccount(id);
+			assert.ok(
+				!run1.container.querySelector('[data-testid="guard-write-failed"]'),
+				"an account switch must discard the previous member's alert",
+			);
+			assert.ok(!run1.buttonByText("Sign in to Radient"));
+			assert.doesNotMatch(run1.container.textContent, START_FAILED_COPY);
+		}
+		await run1.trigger403();
+
 		// Scenario 3: Pressing local Cancel during deferred auth.start restores Sign in, cancels the late op, and never polls.
 		const cancelDeferred = deferred();
 		const pollsBeforeCancel = requests.filter(
@@ -879,7 +927,11 @@ test("GuardSettingsSection keeps RemoteSignIn mounted during deferred auth.start
 			"cancelled deferred auth.start must never start polling",
 		);
 
-		// Scenario 4: Successful healed sign-in clears the failed alert.
+		// Scenario 4: Auth success commissions a fresh account read. The identity
+		// is unknown until that read answers, even when the same member returns.
+		const accountGate = deferred();
+		accountRead = () => accountGate.promise;
+		const startsBefore = requests.filter((r) => r.op === "auth.start").length;
 		verdictState = "ok";
 		startAction = async () => ({
 			status: 200,
@@ -887,21 +939,45 @@ test("GuardSettingsSection keeps RemoteSignIn mounted during deferred auth.start
 				result: { id: "guard-op-2", state: "waiting", message: "Waiting" },
 			},
 		});
-		pollReply = async () => ({
-			status: 200,
-			body: {
-				result: { id: "guard-op-2", state: "succeeded", message: "Signed in." },
-			},
-		});
+		pollReply = async () => {
+			// Hold the verdict independently so the account settles first.
+			verdictGate = deferred();
+			return {
+				status: 200,
+				body: {
+					result: {
+						id: "guard-op-2",
+						state: "succeeded",
+						message: "Signed in.",
+					},
+				},
+			};
+		};
 		await act(async () => {
 			run1
 				.buttonByText("Sign in to Radient")
 				.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
 		});
 		await waitFor(
+			() => verdictGate && !run1.container.textContent,
+			"Guard content to hide during the commissioned account read",
+		);
+		await act(async () => accountGate.resolve(signedIn("member-one")));
+		await waitFor(
+			() => run1.container.querySelector('[data-testid="guard-signing-in"]'),
+			"original sign-in to continue while waiting for the verdict",
+		);
+		assert.equal(
+			requests.filter((r) => r.op === "auth.start").length,
+			startsBefore + 1,
+			"restoring account authority must not start a second sign-in",
+		);
+		await act(async () => verdictGate.resolve());
+		await waitFor(
 			() =>
+				run1.container.querySelector('[data-testid="guard-share-again"]') &&
 				run1.container.querySelector('[data-testid="guard-write-failed"]') ===
-				null,
+					null,
 			"org-MFA alert to clear after successful healed sign-in",
 		);
 	} finally {
@@ -941,6 +1017,11 @@ test("GuardSettingsSection keeps RemoteSignIn mounted during deferred auth.start
 			requests.filter((r) => r.op === "auth.status").length,
 			pollsBefore,
 			"late auth.start resolution after unmount must never start pollAuthOperation",
+		);
+		assert.equal(
+			requests.filter((r) => r.op === "auth.start").length,
+			5,
+			"exactly one auth.start per Sign in press across all five scenarios",
 		);
 	} finally {
 		await run2.unmount();
