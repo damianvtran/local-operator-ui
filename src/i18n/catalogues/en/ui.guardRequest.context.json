@@ -1,0 +1,14 @@
+{
+	"ui.guardRequest.admin_request": {
+		"role": "Explanation below the Guard request title, in the notice, Settings and read-only review.",
+		"tone": "Neutral. The request is optional, not a command.",
+		"placeholders": {
+			"org": "Organization name, rendered separately and directionally isolated."
+		}
+	},
+	"ui.guardRequest.terminal_review": {
+		"role": "Instructions in the read-only Guard request dialog when this computer cannot answer from the desktop.",
+		"tone": "Reassuring and direct. Reviewing or closing never grants consent.",
+		"note": "Keep /guard and Local Operator literal. The terminal is a separate surface on this computer."
+	}
+}

@@ -1,0 +1,4 @@
+{
+	"ui.guardRequest.admin_request": "Tu administrador en {org} te ha pedido que compartas las estadísticas de Guard.",
+	"ui.guardRequest.terminal_review": "Revisar esta solicitud no cambia lo que compartes. Para aceptarla o rechazarla, escribe /guard en el terminal de Local Operator de este equipo."
+}

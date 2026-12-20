@@ -1,0 +1,20 @@
+{
+	"auditor": "i18n-auditor",
+	"model": "openai/gpt-6.3-astra",
+	"instance": "1e46a3725c01-ur",
+	"locale": "ur",
+	"namespace": "ui.guardRequest",
+	"status": "passed",
+	"sha256": {
+		"en": "3c9467fd9fa6db218c62c7379946c2b17dc5d7644b0178ab6871dcfa0abcf312",
+		"ur": "86853b69bfb3cec548f195fc5043fa756ca4bf4bfb5ba3a6f275984589fe7213"
+	},
+	"scope": "ui.guardRequest.admin_request and ui.guardRequest.terminal_review (entire namespace)",
+	"translator": {
+		"agent": "i18n-translator",
+		"model": "openai/gpt-6.3-astra",
+		"instance": "487e41e32132"
+	},
+	"note": "Translator 487e41e32132. Optional admin request; review does not change sharing. Verified ICU {org}, isolated org rendering, literal Guard, Local Operator and /guard, and runtime Urdu command direction.",
+	"findings": []
+}

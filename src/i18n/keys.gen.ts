@@ -145,6 +145,7 @@ import enUiComputer from "./catalogues/en/ui.computer.json";
 import enUiConsoleErrors from "./catalogues/en/ui.console.errors.json";
 import enUiConsole from "./catalogues/en/ui.console.json";
 import enUiGuard from "./catalogues/en/ui.guard.json";
+import enUiGuardRequest from "./catalogues/en/ui.guardRequest.json";
 import enUiHubAdoption from "./catalogues/en/ui.hub.adoption.json";
 import enUiHubCard from "./catalogues/en/ui.hub.card.json";
 import enUiHubComments from "./catalogues/en/ui.hub.comments.json";
@@ -355,6 +356,7 @@ import esUiComputer from "./catalogues/es/ui.computer.json";
 import esUiConsoleErrors from "./catalogues/es/ui.console.errors.json";
 import esUiConsole from "./catalogues/es/ui.console.json";
 import esUiGuard from "./catalogues/es/ui.guard.json";
+import esUiGuardRequest from "./catalogues/es/ui.guardRequest.json";
 import esUiHubAdoption from "./catalogues/es/ui.hub.adoption.json";
 import esUiHubCard from "./catalogues/es/ui.hub.card.json";
 import esUiHubComments from "./catalogues/es/ui.hub.comments.json";
@@ -565,6 +567,7 @@ import frUiComputer from "./catalogues/fr/ui.computer.json";
 import frUiConsoleErrors from "./catalogues/fr/ui.console.errors.json";
 import frUiConsole from "./catalogues/fr/ui.console.json";
 import frUiGuard from "./catalogues/fr/ui.guard.json";
+import frUiGuardRequest from "./catalogues/fr/ui.guardRequest.json";
 import frUiHubAdoption from "./catalogues/fr/ui.hub.adoption.json";
 import frUiHubCard from "./catalogues/fr/ui.hub.card.json";
 import frUiHubComments from "./catalogues/fr/ui.hub.comments.json";
@@ -775,6 +778,7 @@ import hiUiComputer from "./catalogues/hi/ui.computer.json";
 import hiUiConsoleErrors from "./catalogues/hi/ui.console.errors.json";
 import hiUiConsole from "./catalogues/hi/ui.console.json";
 import hiUiGuard from "./catalogues/hi/ui.guard.json";
+import hiUiGuardRequest from "./catalogues/hi/ui.guardRequest.json";
 import hiUiHubAdoption from "./catalogues/hi/ui.hub.adoption.json";
 import hiUiHubCard from "./catalogues/hi/ui.hub.card.json";
 import hiUiHubComments from "./catalogues/hi/ui.hub.comments.json";
@@ -985,6 +989,7 @@ import ruUiComputer from "./catalogues/ru/ui.computer.json";
 import ruUiConsoleErrors from "./catalogues/ru/ui.console.errors.json";
 import ruUiConsole from "./catalogues/ru/ui.console.json";
 import ruUiGuard from "./catalogues/ru/ui.guard.json";
+import ruUiGuardRequest from "./catalogues/ru/ui.guardRequest.json";
 import ruUiHubAdoption from "./catalogues/ru/ui.hub.adoption.json";
 import ruUiHubCard from "./catalogues/ru/ui.hub.card.json";
 import ruUiHubComments from "./catalogues/ru/ui.hub.comments.json";
@@ -1195,6 +1200,7 @@ import urUiComputer from "./catalogues/ur/ui.computer.json";
 import urUiConsoleErrors from "./catalogues/ur/ui.console.errors.json";
 import urUiConsole from "./catalogues/ur/ui.console.json";
 import urUiGuard from "./catalogues/ur/ui.guard.json";
+import urUiGuardRequest from "./catalogues/ur/ui.guardRequest.json";
 import urUiHubAdoption from "./catalogues/ur/ui.hub.adoption.json";
 import urUiHubCard from "./catalogues/ur/ui.hub.card.json";
 import urUiHubComments from "./catalogues/ur/ui.hub.comments.json";
@@ -1405,6 +1411,7 @@ import viUiComputer from "./catalogues/vi/ui.computer.json";
 import viUiConsoleErrors from "./catalogues/vi/ui.console.errors.json";
 import viUiConsole from "./catalogues/vi/ui.console.json";
 import viUiGuard from "./catalogues/vi/ui.guard.json";
+import viUiGuardRequest from "./catalogues/vi/ui.guardRequest.json";
 import viUiHubAdoption from "./catalogues/vi/ui.hub.adoption.json";
 import viUiHubCard from "./catalogues/vi/ui.hub.card.json";
 import viUiHubComments from "./catalogues/vi/ui.hub.comments.json";
@@ -1615,6 +1622,7 @@ import zhCNUiComputer from "./catalogues/zh-CN/ui.computer.json";
 import zhCNUiConsoleErrors from "./catalogues/zh-CN/ui.console.errors.json";
 import zhCNUiConsole from "./catalogues/zh-CN/ui.console.json";
 import zhCNUiGuard from "./catalogues/zh-CN/ui.guard.json";
+import zhCNUiGuardRequest from "./catalogues/zh-CN/ui.guardRequest.json";
 import zhCNUiHubAdoption from "./catalogues/zh-CN/ui.hub.adoption.json";
 import zhCNUiHubCard from "./catalogues/zh-CN/ui.hub.card.json";
 import zhCNUiHubComments from "./catalogues/zh-CN/ui.hub.comments.json";
@@ -1828,6 +1836,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiConsoleErrors,
 	...enUiConsole,
 	...enUiGuard,
+	...enUiGuardRequest,
 	...enUiHubAdoption,
 	...enUiHubCard,
 	...enUiHubComments,
@@ -2046,6 +2055,7 @@ export const bundledCatalogues: Readonly<
 		...esUiConsoleErrors,
 		...esUiConsole,
 		...esUiGuard,
+		...esUiGuardRequest,
 		...esUiHubAdoption,
 		...esUiHubCard,
 		...esUiHubComments,
@@ -2258,6 +2268,7 @@ export const bundledCatalogues: Readonly<
 		...frUiConsoleErrors,
 		...frUiConsole,
 		...frUiGuard,
+		...frUiGuardRequest,
 		...frUiHubAdoption,
 		...frUiHubCard,
 		...frUiHubComments,
@@ -2470,6 +2481,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiConsoleErrors,
 		...hiUiConsole,
 		...hiUiGuard,
+		...hiUiGuardRequest,
 		...hiUiHubAdoption,
 		...hiUiHubCard,
 		...hiUiHubComments,
@@ -2682,6 +2694,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiConsoleErrors,
 		...ruUiConsole,
 		...ruUiGuard,
+		...ruUiGuardRequest,
 		...ruUiHubAdoption,
 		...ruUiHubCard,
 		...ruUiHubComments,
@@ -2894,6 +2907,7 @@ export const bundledCatalogues: Readonly<
 		...urUiConsoleErrors,
 		...urUiConsole,
 		...urUiGuard,
+		...urUiGuardRequest,
 		...urUiHubAdoption,
 		...urUiHubCard,
 		...urUiHubComments,
@@ -3106,6 +3120,7 @@ export const bundledCatalogues: Readonly<
 		...viUiConsoleErrors,
 		...viUiConsole,
 		...viUiGuard,
+		...viUiGuardRequest,
 		...viUiHubAdoption,
 		...viUiHubCard,
 		...viUiHubComments,
@@ -3318,6 +3333,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiConsoleErrors,
 		...zhCNUiConsole,
 		...zhCNUiGuard,
+		...zhCNUiGuardRequest,
 		...zhCNUiHubAdoption,
 		...zhCNUiHubCard,
 		...zhCNUiHubComments,
@@ -10954,6 +10970,8 @@ export type MessageParams = {
 	"ui.guard.work_teams_saved": undefined;
 	"ui.guard.work_unavailable_checker": undefined;
 	"ui.guard.work_unavailable_generic": undefined;
+	"ui.guardRequest.admin_request": { org: string };
+	"ui.guardRequest.terminal_review": undefined;
 	"ui.hub.adoption.applied": undefined;
 	"ui.hub.adoption.cancel": undefined;
 	"ui.hub.adoption.confirm": undefined;

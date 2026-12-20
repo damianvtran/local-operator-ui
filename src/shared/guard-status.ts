@@ -84,7 +84,8 @@ export const guardOrgSchema = z
 		scopes_shared: z.array(scope).max(16).default([]),
 		prompt: z
 			.object({
-				approval_id: z.string().max(64).nullable().default(null),
+				// Only an explicit null denotes a terminal-only offer.
+				approval_id: z.string().max(64).nullable().optional(),
 				collection_rev: z.number().int(),
 				reason: z.string().max(32),
 				widening: z.boolean(),
@@ -100,6 +101,9 @@ export const guardOrgSchema = z
 export type GuardOrg = z.infer<typeof guardOrgSchema>;
 
 export const guardStatusSchema = z.object({
+	/** Older hosts could return the last member's prompt, even in the same Team.
+	 * A bad capability must not take down unrelated status or revoke controls. */
+	prompt_account_bound: z.literal(true).optional().catch(undefined),
 	mode: z.enum(["none", "orgs", "non_team", "unavailable"]),
 	badge: z
 		.enum(["", "waiting", "report_waiting", "sharing_pending", "sharing"])
@@ -127,7 +131,21 @@ export type GuardStatus = z.infer<typeof guardStatusSchema>;
 
 export function guardStatus(value: unknown): GuardStatus | null {
 	const parsed = guardStatusSchema.safeParse(value);
-	return parsed.success ? parsed.data : null;
+	if (!parsed.success) return null;
+	const status = parsed.data;
+	if (status.prompt_account_bound !== true) {
+		// An older host's waiting indicator can itself disclose another member's
+		// request. Preserve real sharing and all stop controls independently.
+		status.orgs = status.orgs.filter(
+			(org) => org.state !== "waiting" || org.can_revoke,
+		);
+		for (const org of status.orgs) {
+			org.prompt = null;
+			if (org.state === "sharing_pending") org.state = "sharing";
+		}
+		if (status.badge === "waiting") status.badge = "";
+	}
+	return status;
 }
 
 export const guardNonTeamCardSchema = z.object({

@@ -24,7 +24,7 @@ import {
 	useGuardStatus,
 } from "./guard-hooks";
 import { GuardPromptEntries } from "./guard-prompt-entries";
-import { guardWaitingViews } from "./guard-prompt-model";
+import { guardWaitingViews, isPendingGuardOffer } from "./guard-prompt-model";
 import { GuardSettingsView, guardViewerRole } from "./guard-settings-view";
 import { GuardFalsePositiveLimitsFor } from "./guard-work-false-positive-section";
 import { GuardOrgWorkSessions } from "./guard-work-sessions-card";
@@ -38,19 +38,36 @@ import { GuardOrgWorkSessions } from "./guard-work-sessions-card";
  * error toast, and never a claim about what was shared.
  */
 export const GuardSettingsSection: FC = () => {
+	const { user } = useRadientAuth();
+	const account = user?.radientUser?.account;
+	// The profile survives a commissioned re-read, unlike observed authority.
+	// Key only the lifetime of local feedback and mutations to it, never access.
+	return account?.id ? (
+		<GuardAccountSettings
+			key={account.id}
+			accountId={account.id}
+			tenantId={account.tenant_id}
+		/>
+	) : null;
+};
+
+const GuardAccountSettings: FC<{ accountId: string; tenantId: string }> = ({
+	accountId,
+	tenantId,
+}) => {
 	const routes = useGuardRoutes();
 	const prompts = useGuardPrompts({ poll: false });
 	const views = guardWaitingViews(prompts.data ?? []);
-	const { scope } = useGuardNoticeContext(views);
-	const status = useGuardStatus({ poll: false, scope });
+	const { scope, accountId: observed } = useGuardNoticeContext(views);
+	const status = useGuardStatus({ poll: false, scope, active: !!observed });
 	const revoke = useGuardRevoke();
 	const shareAgain = useGuardShareAgain();
-	const { user } = useRadientAuth();
-	const waiting = views.length;
+	const waiting =
+		scope && status.isSuccess
+			? views.filter((view) => isPendingGuardOffer(view, status.data)).length
+			: 0;
 	const nonTeam = routes && status.data?.mode === "non_team";
 	const memberships = useMembershipsQuery({ enabled: nonTeam === true });
-	const tenantId = user?.radientUser?.account.tenant_id;
-	const accountId = user?.radientUser?.account.id;
 	// While the membership read is in flight the role is UNKNOWN: the section draws
 	// nothing until it settles (design D2), so a member never sees an empty "Radient
 	// Guard" heading and an owner never sees one that then jumps when the card loads.
@@ -118,7 +135,14 @@ export const GuardSettingsSection: FC = () => {
 		setFailed({ tenant, message: null, needsSignIn: false });
 	};
 
-	if (!routes && waiting === 0) return null;
+	// Successful sign-in temporarily clears authority before its verdict settles.
+	// Keep the headless controller first even when the view is hidden: mounting
+	// it again would start a second login without another press.
+	const controller = signingIn ? (
+		<RemoteSignIn cancelRef={signInCancelRef} onSettled={handleSignInSettled} />
+	) : null;
+	if (!observed || observed !== accountId || (!routes && waiting === 0))
+		return controller;
 	// A non-Team MEMBER has nothing Guard to see or do (the card is the owner's and
 	// admin's call to action), and a non-Team account has no consent card to wait on.
 	if (
@@ -126,7 +150,7 @@ export const GuardSettingsSection: FC = () => {
 		waiting === 0 &&
 		(!roleKnown || viewerRole === "member")
 	)
-		return null;
+		return controller;
 
 	const load = !routes
 		? "unavailable"
@@ -142,12 +166,7 @@ export const GuardSettingsSection: FC = () => {
 			: null;
 	return (
 		<>
-			{signingIn ? (
-				<RemoteSignIn
-					cancelRef={signInCancelRef}
-					onSettled={handleSignInSettled}
-				/>
-			) : null}
+			{controller}
 			<GuardSettingsView
 				load={load}
 				status={status.data ?? null}

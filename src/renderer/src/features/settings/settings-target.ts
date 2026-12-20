@@ -71,7 +71,12 @@ export type SettingsTarget = {
 	/** A panel id OR a legacy `?section=` id (resolved through the alias table). */
 	panel?: string;
 	/** In-memory only, never parsed from a URL: a member pressed Review on this offer. */
-	guardReview?: { scope: string; tenant: string; approvalId: string };
+	guardReview?: {
+		scope: string;
+		tenant: string;
+		approvalId: string | null;
+		terminalProof?: string;
+	};
 	/** A registry key to reveal and focus (`?setting=`). */
 	setting?: string;
 	/** The Advanced (backend registry) filter text (`?filter=`). */

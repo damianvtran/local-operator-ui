@@ -11045,6 +11045,8 @@ export type DesktopCapabilities = {
 	desktop_available: boolean;
 	desktop_auth: "bearer";
 	features: Record<string, number>;
+	/** Opaque freshness edge for this login, never a feature or authorization. */
+	team_setup_revision?: string;
 	/**
 	 * The backend's RESOLVED locale tag (RFC §2.5): config `language` ->
 	 * `LOP_LANG` -> OS -> `en`, normalised and filtered to SHIPPED locales.

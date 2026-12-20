@@ -1,0 +1,4 @@
+{
+	"ui.guardRequest.admin_request": "{org}的管理员询问你是否愿意共享Guard统计数据。",
+	"ui.guardRequest.terminal_review": "查看此请求不会改变你共享的内容。要接受或拒绝此请求，在这台电脑的Local Operator终端中输入/guard。"
+}

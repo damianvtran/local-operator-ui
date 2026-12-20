@@ -1,0 +1,4 @@
+{
+	"ui.guardRequest.admin_request": "Quản trị viên của {org} đã đề nghị bạn chia sẻ số liệu Guard.",
+	"ui.guardRequest.terminal_review": "Xem đề nghị này không làm thay đổi những gì bạn chia sẻ. Để chấp nhận hoặc từ chối, nhập /guard trong terminal của Local Operator trên máy tính này."
+}

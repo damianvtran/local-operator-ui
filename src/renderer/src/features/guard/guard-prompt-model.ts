@@ -23,11 +23,12 @@ import { t } from "@shared/i18n";
 import type { DesktopRequest } from "../../../../shared/desktop-contract";
 import {
 	GUARD_CONSENT_OPERATION,
+	GUARD_REASONS,
 	GUARD_SCOPE_ORDER,
 	type GuardReason,
 	type GuardScope,
 } from "../../../../shared/guard-consent";
-import type { GuardStatus } from "../../../../shared/guard-status";
+import type { GuardOrg, GuardStatus } from "../../../../shared/guard-status";
 import type { MeshApprovalRow } from "../mesh/mesh-approvals";
 import { optionalGuardCopy } from "./guard-optional-copy";
 import { ORG_MARK } from "./guard-org-mark";
@@ -62,6 +63,7 @@ export type GuardPromptView = {
 } & (
 	| {
 			optional?: undefined;
+			proof: string;
 			wouldSend: string;
 			scopeLines: GuardScopeLine[];
 			neverSent: string;
@@ -203,7 +205,12 @@ export function guardApplyRequest(
  */
 export function guardPromptView(row: MeshApprovalRow): GuardPromptView | null {
 	const disclosure = row.guard?.disclosure;
-	if (row.kind !== "guard" || !disclosure) return null;
+	if (
+		row.kind !== "guard" ||
+		!disclosure ||
+		disclosure.approval_id !== row.approvalId
+	)
+		return null;
 	const common = {
 		approvalId: row.approvalId,
 		tenant: disclosure.tenant,
@@ -216,7 +223,6 @@ export function guardPromptView(row: MeshApprovalRow): GuardPromptView | null {
 		} as const,
 	};
 	if (disclosure.version === 2) {
-		if (disclosure.approval_id !== row.approvalId) return null;
 		const choice = optionalGuardCopy(disclosure.item);
 		if (!choice) return null;
 		return {
@@ -233,6 +239,7 @@ export function guardPromptView(row: MeshApprovalRow): GuardPromptView | null {
 	return {
 		...common,
 		widening,
+		proof: offerProof(disclosure),
 		title: t("ui.guard.prompt_title", { org: ORG_MARK }),
 		reasonLine: reasonLine(disclosure.reason, ORG_MARK, labels),
 		wouldSend: t("ui.guard.prompt_would_send"),
@@ -273,24 +280,107 @@ export function guardWaitingViews(
 	return views;
 }
 
-/**
- * The local status read must name this very offer. A revoked or superseded
- * request can briefly remain in the independently updated approvals list.
- */
+type Prompt = NonNullable<GuardOrg["prompt"]>;
+
+// Bind the actual disclosure, not just the id in an independently cached list.
+// Status sorts the scope sets; disclosure order is not part of their meaning.
+function offerProof({
+	collection_rev,
+	reason,
+	asked_scopes,
+	grant_scopes,
+}: Pick<
+	Prompt,
+	"collection_rev" | "reason" | "asked_scopes" | "grant_scopes"
+>) {
+	return JSON.stringify([
+		collection_rev,
+		reason,
+		[...asked_scopes].sort(),
+		[...grant_scopes].sort(),
+	]);
+}
+
+/** Deliberately not a GuardPromptView: there is no approval to answer or retry. */
+export type GuardTerminalOffer = {
+	approvalId: null;
+	tenant: string;
+	org: string;
+	proof: string;
+	title: string;
+	reasonLine: string;
+	laterLabel: string;
+	scopeLines: GuardScopeLine[];
+};
+export type GuardOffer = GuardPromptView | GuardTerminalOffer;
+
 export function isPendingGuardOffer(
-	view: GuardPromptView,
+	view: GuardOffer,
 	status: GuardStatus | null | undefined,
 ): boolean {
+	if (
+		status?.prompt_account_bound !== true ||
+		status.mode !== "orgs" ||
+		!status.can_answer
+	)
+		return false;
+	const org = status.orgs.find((row) => row.tenant === view.tenant);
+	if (!org || org.org !== view.org) return false;
+	// Optional V2 choices are independent of the base prompt, which can be
+	// absent precisely because the member is already sharing. Never infer
+	// optional consent from a base offer or expose it in the shell notice.
+	if (view.approvalId !== null && view.optional)
+		return org.state === "sharing" || org.state === "sharing_pending";
+	const prompt = org.prompt;
 	return (
-		status?.mode === "orgs" &&
-		status.can_answer &&
-		status.orgs.some(
-			(org) =>
-				org.tenant === view.tenant &&
-				org.prompt?.approval_id === view.approvalId &&
-				(org.state === "waiting" || org.state === "sharing_pending"),
-		)
+		!!prompt &&
+		prompt.approval_id === view.approvalId &&
+		(org.state === "waiting" || org.state === "sharing_pending") &&
+		prompt.widening === (prompt.reason === "widened") &&
+		view.proof === offerProof(prompt)
 	);
+}
+
+/** Only a first, explicit no-key request can use this read-only fallback.
+ * A missing, opaque or non-signable approval is never a substitute. */
+export function guardTerminalOffers(
+	status: GuardStatus | null | undefined,
+): GuardTerminalOffer[] {
+	if (
+		status?.prompt_account_bound !== true ||
+		status.mode !== "orgs" ||
+		!status.can_answer
+	)
+		return [];
+	const offers: GuardTerminalOffer[] = [];
+	for (const { tenant, org, state, prompt } of status.orgs) {
+		if (
+			state !== "waiting" ||
+			prompt?.approval_id !== null ||
+			prompt.widening ||
+			prompt.reason === "widened" ||
+			!GUARD_REASONS.some((reason) => reason === prompt.reason) ||
+			prompt.collection_rev < 0 ||
+			!prompt.asked_scopes.length ||
+			!prompt.asked_scopes.every((scope) => prompt.grant_scopes.includes(scope))
+		)
+			continue;
+		offers.push({
+			approvalId: null,
+			tenant,
+			org,
+			proof: offerProof(prompt),
+			title: t("ui.guard.prompt_title", { org: ORG_MARK }),
+			reasonLine: t("ui.guardRequest.admin_request", { org: ORG_MARK }),
+			laterLabel: t("ui.guard.button_decide_later"),
+			// This handoff has no signed disclosure. Summarise the request by
+			// name only; /guard owns the full, current terms and the decision.
+			scopeLines: GUARD_SCOPE_ORDER.filter((scope) =>
+				prompt.asked_scopes.includes(scope),
+			).map((scope) => ({ scope, text: scopeLabel(scope) })),
+		});
+	}
+	return offers;
 }
 
 /**
