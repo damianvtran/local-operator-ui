@@ -1,0 +1,58 @@
+# Diagnosing a Computer voice turn on Desktop
+
+Start with the dedicated **Computer** session, not the selected chat. Use its existing access controls. Desktop does not create a second transcript, send an analytics event, or grant remote access. A filtered attempt has no admitted message to look up.
+
+For an authorized local inspection on macOS, the default hidden Computer binding is `~/.local-operator/computer-use/session-registry/default.json`. Its `session_id` addresses `sessions(op="info", session=...)` and a bounded `sessions(op="peek", session=..., steps=5)` in Local Operator, even when the session is not listed in the sidebar. Treat those results as private. Do not share a transcript, session ID or digest, log file, or adjacent log lines.
+
+This read-only command derives the lookup digest from the default binding. It prints only the local timestamp, fixed stage labels and numeric counters for that session. Use the corresponding config and log roots if your app overrides them.
+
+```sh
+python3 - <<'PY'
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+
+home = Path.home()
+registry = home / '.local-operator/computer-use/session-registry/default.json'
+try:
+    binding = json.loads(registry.read_text())
+    sid = binding.get('session_id') if isinstance(binding, dict) else None
+except (OSError, ValueError):
+    sid = None
+if not isinstance(sid, str) or not re.fullmatch('[a-f0-9]{12}', sid):
+    raise SystemExit('No valid default Computer session found.')
+session = sha256(sid.encode()).hexdigest()
+path = home / 'Library/Application Support/Local Operator/logs/backend-service.log'
+stages = set('''start ready first_audio first_gap input_failed reconnecting speech verifying
+filtered refused admitted dispatch working_applied working_stale working_unsupported
+first_hud terminal undelivered cancelled mute stop hide closed fallback failed_closed'''.split())
+keys = 'stream attempt episode_id segment_seq elapsed_ms attempt_ms'.split()
+print('local_time', *keys, 'stage')
+with path.open(errors='replace') as log:
+    for line in log:
+        prefix, marker, data = line.partition('[computer] voice_flow ')
+        stamp = re.match(r'^\[([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:.]+)\]', prefix)
+        if not marker or not stamp:
+            continue
+        try:
+            row = json.loads(data)
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(row, dict) or row.get('computer') != session:
+            continue
+        stage = row.get('stage')
+        if not isinstance(stage, str) or stage not in stages:
+            continue
+        values = [row.get(k) for k in keys]
+        if all(v is None or type(v) is int and 0 <= v < 2**53 for v in values):
+            print(stamp[1], *('-' if v is None else v for v in values), stage)
+PY
+```
+
+- `stream` counts live bridges in this Desktop process. Use the local timestamp to separate restarts. `start` follows session binding and voice-slot acquisition. `elapsed_ms` is monotonic from the start of live setup. The first forwarded PCM frame (`first_audio`) and server `ready` are independent; either can be first. Neither proves audible speech.
+- No `first_audio` means Desktop did not report forwarding PCM. `first_gap` means a silence-gap control passed through, not that Voice Lock rejected speech. If neither appears, check the input device and capture path. `input_failed` is a native input shutdown; the bridge discards the unfinished utterance without requesting a flush. Retry with a working mic. None of these is a speaker verdict.
+- `attempt` is local to this stream. `attempt_ms` starts at the first observed cue or verdict, not at the start of microphone input. `episode_id` and `segment_seq` are optional numeric upstream counters; use them to distinguish closely spaced segments. A reconnect can reset numbering.
+- `filtered` covers both unsuccessful checks. It requests a generic retry hint, without identifying a speaker. `refused` means admission was declined. Neither should dispatch a turn. No audio, text, speaker details, URLs, tokens or raw session IDs belong in these records.
+- `admitted` → `dispatch` → `working_applied` shows the handoff to Desktop and the companion. `working_stale` or `working_unsupported` means the companion did not confirm the cue. `first_hud` is a confirmed display response, not proof that an action executed. `terminal`, `undelivered` or `cancelled` closes the local display attempt. Compare these timings with the existing Computer session’s action history, not the time the mic animation ended.
+- `mute`, `hide` and `stop` are local controls. `closed`, `fallback` and `failed_closed` describe bridge shutdown. A native discard may close the stream before its control event arrives. A muted mic need not end an already running task. Only the daemon’s explicit Stage A fallback permits switching modes. Leave Voice Lock enabled throughout diagnosis.

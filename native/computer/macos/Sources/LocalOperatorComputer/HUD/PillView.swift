@@ -80,6 +80,10 @@ public final class PillIconButton: NSButton {
         needsDisplay = true
     }
 
+    // The HUD is intentionally nonactivating. The very first click while another
+    // application is frontmost must operate the control, not just focus its panel.
+    public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     public override func mouseDown(with event: NSEvent) {
         isPressedState = true
         needsDisplay = true
@@ -326,9 +330,8 @@ private final class CenteredPillTextFieldCell: NSTextFieldCell {
 
 /// Exact `352 × 40` pill content row per Native UX Spec §1 (Auto Layout leading/trailing for RTL):
 /// - Figure: `(12, 12) 16×16`
-/// - Input: `(36, 4) 272×32` (contracts to `232×32` when Stop is visible; mark & mic never move)
-/// - Stop (only during work/playback): `(276, 4) 32×32`
-/// - Mic: `(316, 4) 32×32`
+/// - Input: `(36, 4) 232×32` (contracts to `192×32` during work/playback).
+/// - Stop, mic and close: 32 pt targets at x = 236, 276 and 316, mirrored for RTL.
 public final class PillRowView: NSView, NSTextFieldDelegate {
     public override var isFlipped: Bool { true }
 
@@ -344,6 +347,8 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
     public let inputField = PillTextField(frame: .zero)
     public let stopButton = PillIconButton(frame: .zero)
     public let micButton = PillIconButton(frame: .zero)
+    public let closeButton = PillIconButton(frame: .zero)
+    private var micTrailing: NSLayoutConstraint?
 
     private var fullModeConstraints: [NSLayoutConstraint] = []
     private var inputTrailingToMic: NSLayoutConstraint?
@@ -416,6 +421,11 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
         micButton.translatesAutoresizingMaskIntoConstraints = false
         addSubview(micButton)
 
+        closeButton.target = self
+        closeButton.action = #selector(handleCloseClick)
+        closeButton.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(closeButton)
+
         // Leading/trailing Auto Layout constraints preserve exact 352×40 LTR pixel coordinates
         // while mirroring automatically under RTL locales (e.g. Urdu).
         // In 40×40 compact mic mode, only `micButton`'s 4pt inset constraints remain active so
@@ -426,6 +436,11 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
         self.inputTrailingToStop = toStop
 
         let fullConstraints: [NSLayoutConstraint] = [
+            closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            closeButton.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            closeButton.widthAnchor.constraint(equalToConstant: 32),
+            closeButton.heightAnchor.constraint(equalToConstant: 32),
+
             brandView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             brandView.topAnchor.constraint(equalTo: topAnchor, constant: 12),
             brandView.widthAnchor.constraint(equalToConstant: 16),
@@ -447,17 +462,20 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
         ]
         self.fullModeConstraints = fullConstraints
 
+        let trailing = micButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -44)
+        micTrailing = trailing
         NSLayoutConstraint.activate([
-            micButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            trailing,
             micButton.topAnchor.constraint(equalTo: topAnchor, constant: 4),
             micButton.widthAnchor.constraint(equalToConstant: 32),
             micButton.heightAnchor.constraint(equalToConstant: 32),
         ] + fullConstraints + [toMic])
 
-        // Tab order: field -> Stop (if visible) -> mic
+        // Tab order: field -> Stop (if visible) -> mic -> close
         inputField.nextKeyView = micButton
         stopButton.nextKeyView = micButton
-        micButton.nextKeyView = inputField
+        micButton.nextKeyView = closeButton
+        closeButton.nextKeyView = inputField
 
         applyState()
     }
@@ -512,7 +530,7 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
         self.taskState = taskState
         self.partialSpeechText = partialSpeech
         // A live cue describes an open microphone; with the mic off/muted it would be a lie.
-        self.liveCue = (micState == .off || micState == .muted) ? nil : liveCue
+        self.liveCue = micState == .listening && !taskState.isWorking ? liveCue : nil
         applyState()
     }
 
@@ -602,6 +620,8 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
     public func applyState() {
         let tokens = HUDPalette.tokens(for: effectiveAppearance)
 
+        closeButton.isHidden = isCompactMicMode
+        micTrailing?.constant = isCompactMicMode ? -4 : -44
         if isCompactMicMode {
             // 40×40 compact mic: hide brand/input/stop and deactivate full-row constraints so
             // `micButton` sits at exact `(4, 4) 32×32` without Auto Layout constraint tension.
@@ -621,16 +641,12 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
             NSLayoutConstraint.activate(fullModeConstraints)
 
             // Determine Stop visibility and Tab chain.
-            let showStop: Bool
-            switch taskState {
-            case .thinking, .speaking:
-                showStop = true
-            case .idle, .paused:
-                showStop = false
-            }
+            let showStop = taskState.isWorking
             stopButton.isHidden = !showStop
-            inputTrailingToMic?.isActive = !showStop
-            inputTrailingToStop?.isActive = showStop
+            let inactive = showStop ? inputTrailingToMic : inputTrailingToStop
+            let active = showStop ? inputTrailingToStop : inputTrailingToMic
+            inactive?.isActive = false
+            active?.isActive = true
             inputField.nextKeyView = showStop ? stopButton : micButton
         }
 
@@ -672,7 +688,7 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
                 figureColor = tokens.liveInk
                 figureOpacity = 0.36
             }
-        case .off, .muted:
+        case .off, .muted, .starting:
             switch taskState {
             case .thinking, .speaking:
                 figureColor = tokens.primaryInk
@@ -689,6 +705,10 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
         let micTint: NSColor
         let micAccessValue: String
         switch micState {
+        case .starting:
+            micSymbol = "mic.slash"
+            micTint = tokens.hintInk
+            micAccessValue = L10n.t("pill.mic.a11y_starting")
         case .off:
             micSymbol = "mic.slash"
             micTint = tokens.hintInk
@@ -726,6 +746,11 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
             accessibilityValue: micAccessValue
         )
 
+        closeButton.configure(
+            symbol: "xmark", tint: tokens.hintInk, tokens: tokens,
+            accessibilityLabel: L10n.t("pill.close")
+        )
+        closeButton.toolTip = L10n.t("pill.close")
         stopButton.configure(
             symbol: "stop.fill",
             tint: tokens.primaryInk,
@@ -777,6 +802,14 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
             placeholderText = L10n.t("pill.placeholder.steer")
             placeholderColor = tokens.hintInk
             inputField.setAccessibilityLabel(L10n.t("pill.input.a11y_label"))
+        } else if micState == .starting {
+            placeholderText = L10n.t("pill.placeholder.starting")
+            placeholderColor = tokens.hintInk
+            inputField.setAccessibilityLabel(L10n.t("pill.input.a11y_label"))
+        } else if micState == .listening, liveCue == .retry {
+            placeholderText = L10n.t("pill.placeholder.retry")
+            placeholderColor = tokens.hintInk
+            inputField.setAccessibilityLabel(placeholderText)
         } else if micState == .listening, liveCue == .reconnecting {
             placeholderText = L10n.t("pill.placeholder.reconnecting")
             placeholderColor = tokens.hintInk
@@ -850,6 +883,10 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
             resignEmptyInputFocusForVoice()
         }
         onToggleMic?()
+    }
+
+    @objc private func handleCloseClick() {
+        onEscape?()
     }
 
     @objc private func handleStopClick() {

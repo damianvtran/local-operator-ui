@@ -8,6 +8,7 @@
 "pill.placeholder.listening" = "Escuchando…";
 "pill.placeholder.steer" = "Orienta esta tarea…";
 "pill.placeholder.sending" = "Enviando…";
+"pill.close" = "Detener y cerrar";
 "pill.stop.task" = "Detener tarea";
 "pill.stop.speaking" = "Dejar de hablar";
 "pill.mic.a11y_label" = "Escucha continua";
@@ -20,6 +21,9 @@
 "pill.compact.menu_dismiss" = "Dejar de escuchar y cerrar";
 
 /* HUD Pill: Voice Lock live listening. Shown while the microphone is on. */
+"pill.placeholder.starting" = "Activando el micrófono…";
+"pill.mic.a11y_starting" = "desactivada, iniciando la escucha";
+"pill.placeholder.retry" = "Intenta decirlo de nuevo…";
 "pill.placeholder.verifying" = "Verificando tu voz…";
 "pill.placeholder.reconnecting" = "Volviendo a conectar…";
 "pill.mic.a11y_verifying" = "activada, verificando tu voz";
@@ -42,6 +46,7 @@
 "voice_lock.ended.voice_not_enabled" = "La voz ya no está activada en esta conversación.";
 "voice_lock.ended.profile_needed" = "Voice Lock necesita un perfil de voz calibrado. Calibra tu voz en Ajustes → Voz del asistente.";
 "voice_lock.ended.personal_auth" = "Para usar Voice Lock, inicia sesión con tu cuenta personal de Radient en Ajustes.";
+"voice_lock.ended.microphone_unavailable" = "No hay señal del micrófono. Revisa el dispositivo de entrada y vuelve a intentarlo.";
 "voice_lock.ended.unavailable" = "Voice Lock no pudo verificar tu voz y dejó de escuchar. Vuelve a intentarlo en un momento.";
 
 /* Direct Response Card: one spoken request was not accepted. The microphone stays on and the note dismisses itself. */

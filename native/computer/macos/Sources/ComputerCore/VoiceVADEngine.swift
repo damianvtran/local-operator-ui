@@ -355,6 +355,14 @@ public final class VoiceVADEngine {
         guard inSpeech else { return [] }
         var events: [Event] = []
         if config.streamMode {
+            // Once already in speech, a user flush owns the final sub-10ms fragment too.
+            // It must not start speech on its own or be padded with invented silence.
+            if !residual.isEmpty {
+                streamClockSamples += UInt64(residual.count)
+                streamChunkBuffer.append(contentsOf: residual)
+                residual.removeAll(keepingCapacity: true)
+                drainFullStreamChunks(events: &events)
+            }
             flushRemainingStreamChunk(events: &events)
             inSpeech = false
             trailingSilenceSamples = 0

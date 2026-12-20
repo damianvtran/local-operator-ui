@@ -8,6 +8,7 @@
 "pill.placeholder.listening" = "Слушаю…";
 "pill.placeholder.steer" = "Скорректируйте задачу…";
 "pill.placeholder.sending" = "Отправка…";
+"pill.close" = "Остановить и закрыть";
 "pill.stop.task" = "Остановить задачу";
 "pill.stop.speaking" = "Остановить озвучивание";
 "pill.mic.a11y_label" = "Непрерывное прослушивание";
@@ -20,6 +21,9 @@
 "pill.compact.menu_dismiss" = "Остановить прослушивание и закрыть";
 
 /* HUD Pill: Voice Lock live listening. Shown while the microphone is on. */
+"pill.placeholder.starting" = "Включение микрофона…";
+"pill.mic.a11y_starting" = "выключено, подготовка к прослушиванию";
+"pill.placeholder.retry" = "Попробуйте повторить…";
 "pill.placeholder.verifying" = "Проверяю ваш голос…";
 "pill.placeholder.reconnecting" = "Переподключение…";
 "pill.mic.a11y_verifying" = "включено, идёт проверка вашего голоса";
@@ -42,6 +46,7 @@
 "voice_lock.ended.voice_not_enabled" = "В этом разговоре голос теперь отключён.";
 "voice_lock.ended.profile_needed" = "Для Voice Lock нужен откалиброванный голосовой профиль. Откалибруйте голос в разделе «Настройки → Озвучивание».";
 "voice_lock.ended.personal_auth" = "Чтобы использовать Voice Lock, войдите в личную учётную запись Radient в настройках.";
+"voice_lock.ended.microphone_unavailable" = "Нет сигнала с микрофона. Проверьте устройство ввода и попробуйте снова.";
 "voice_lock.ended.unavailable" = "Voice Lock не смог проверить ваш голос и перестал слушать. Попробуйте чуть позже.";
 
 /* Direct Response Card: one spoken request was not accepted. The microphone stays on and the note dismisses itself. */

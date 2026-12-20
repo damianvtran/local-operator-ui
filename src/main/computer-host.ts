@@ -111,6 +111,7 @@ import {
 	DEFAULT_HUD_STEP_LABELS,
 	type HudDisplayOptions,
 	type HudStepLabels,
+	type LiveTurnStage,
 	THINKING_FALLBACK_DELAY_MS,
 	mapHudDisplayToSwift,
 } from "./computer/turn-dispatcher";
@@ -2291,10 +2292,103 @@ export interface ComputerHostManagerOptions {
 	onSpeakMessage?: (
 		sessionId: string,
 		messageId: string,
+		signal: AbortSignal,
 	) => Promise<void> | void;
 }
 
+type LiveStage =
+	| LiveTurnStage
+	| "start"
+	| "ready"
+	| "first_audio"
+	| "first_gap"
+	| "input_failed"
+	| "reconnecting"
+	| "speech"
+	| "verifying"
+	| "filtered"
+	| "refused"
+	| "admitted"
+	| "mute"
+	| "stop"
+	| "hide"
+	| "closed"
+	| "fallback"
+	| "failed_closed";
+
+/** Only local clocks, ordinals and public numeric counters, never payloads,
+ * voice identifiers or speaker metadata. Derive the same join key locally
+ * from an existing dedicated Computer session, not the mutable work session. */
+function liveTrace(
+	sessionId: string,
+	stream: number,
+	start: number,
+	log: (line: string) => void,
+) {
+	const computer = createHash("sha256").update(sessionId).digest("hex");
+	type Attempt = {
+		attempt: number;
+		since: number;
+		episode?: number;
+		segment?: number;
+	};
+	let seq = 0;
+	let current: Attempt | undefined;
+	const counter = (n?: number | null) =>
+		n != null && Number.isSafeInteger(n) && n >= 0 ? n : undefined;
+	const record = (stage: LiveStage, item?: Attempt) => {
+		const now = performance.now();
+		const row = {
+			computer,
+			stream,
+			stage,
+			elapsed_ms: Math.round(now - start),
+			attempt: item?.attempt,
+			attempt_ms: item ? Math.round(now - item.since) : undefined,
+			episode_id: item?.episode,
+			segment_seq: item?.segment,
+		};
+		try {
+			log(`[computer] voice_flow ${JSON.stringify(row)}`);
+		} catch {
+			// Diagnostic I/O must never prevent admission, cancellation, or teardown.
+		}
+	};
+	const utterance = (episodeId?: number | null) => {
+		const episode = counter(episodeId);
+		if (
+			!current ||
+			(episode !== undefined &&
+				current.episode !== undefined &&
+				episode !== current.episode)
+		) {
+			current = { attempt: ++seq, since: performance.now() };
+		}
+		current.episode ??= episode;
+		return current;
+	};
+	return {
+		record,
+		status: (stage: "speech" | "verifying", episode?: number | null) =>
+			record(stage, utterance(episode)),
+		finish: (
+			stage: "filtered" | "refused" | "admitted",
+			episode?: number | null,
+			segment?: number,
+		) => {
+			// A dispatched turn can outlive this capture and overlap later utterances.
+			const item = utterance(episode);
+			item.segment = counter(segment);
+			current = undefined;
+			record(stage, item);
+			return (next: LiveTurnStage) => record(next, item);
+		},
+		end: (stage: LiveStage) => record(stage, current),
+	};
+}
+
 interface VoiceOwner {
+	trace?: ReturnType<typeof liveTrace>;
 	id: ComputerVoiceCaptureId;
 	controller: AbortController;
 }
@@ -2357,10 +2451,8 @@ export class ComputerHostManager {
 	private readonly healthMonitorIntervalMs: number;
 	private readonly residentLeaseTtlS: number;
 	private readonly isVoiceOutputEnabled?: () => boolean;
-	private readonly onSpeakMessage?: (
-		sessionId: string,
-		messageId: string,
-	) => Promise<void> | void;
+	private readonly onSpeakMessage?: ComputerHostManagerOptions["onSpeakMessage"];
+	private readonly pendingSpeech = new Map<AbortController, string>();
 	private installedAppsCache: {
 		fetchedAtMs: number;
 		apps: ComputerAppEntry[];
@@ -2401,6 +2493,7 @@ export class ComputerHostManager {
 	private voiceOwner: VoiceOwner | null = null;
 	/** Monotonic epoch fencing companion mic ownership and desktop voice slot mutations. */
 	private voiceSlotEpoch = 0;
+	private liveTraceSequence = 0;
 	/** Active companion voice lease (`ownedBackendSlot` tracks whether THIS manager enabled `/v1/desktop/voice`). */
 	private companionVoiceLease: {
 		epoch: number;
@@ -2628,6 +2721,7 @@ export class ComputerHostManager {
 				}
 			},
 			onMarkLiveCueConsumed: () => {
+				this.voiceLockLiveCue = "listening";
 				this.lastRelayedLiveCue = "listening";
 			},
 			isVoiceSpeakEligible: (_bindingId, sessionId) =>
@@ -2727,7 +2821,15 @@ export class ComputerHostManager {
 	): Promise<void> {
 		if (this.voiceMuted) return;
 		if (this.onSpeakMessage) {
-			await this.onSpeakMessage(sessionId, messageId);
+			// The turn may already have settled by the time verified text comes back.
+			// Stop must invalidate this pending playback as well as the audible one.
+			const pending = new AbortController();
+			this.pendingSpeech.set(pending, sessionId);
+			try {
+				await this.onSpeakMessage(sessionId, messageId, pending.signal);
+			} finally {
+				this.pendingSpeech.delete(pending);
+			}
 			return;
 		}
 		const baseUrl = relay.url.replace(TRAILING_SLASH_RE, "");
@@ -4744,6 +4846,7 @@ export class ComputerHostManager {
 		this.pendingVoiceClaim = null;
 		if (!enabled) {
 			const owner = this.voiceOwner;
+			const epoch = this.voiceSlotEpoch;
 			// Revoke pending starts now, while still delivering an intentional flush.
 			owner?.controller.abort();
 			if (this.voiceLockLiveBridge) {
@@ -4773,7 +4876,7 @@ export class ComputerHostManager {
 					},
 				});
 				await this.refreshStatus().catch(() => {});
-				await this.releaseOwnedVoiceSlot();
+				await this.releaseOwnedVoiceSlot(epoch);
 				const r = toggleResult as {
 					enabled?: boolean;
 					session_id?: string | null;
@@ -4811,7 +4914,7 @@ export class ComputerHostManager {
 						null,
 				};
 			} finally {
-				await this.releaseOwnedVoiceSlot();
+				await this.releaseOwnedVoiceSlot(epoch);
 			}
 		}
 
@@ -4885,6 +4988,9 @@ export class ComputerHostManager {
 		this.voiceMuted = true;
 		this.pendingVoiceClaim = null;
 		const owner = this.voiceOwner;
+		const epoch = this.voiceSlotEpoch;
+		owner?.trace?.end("mute");
+		this.turnDispatcher.releaseBargeInPending(bindingId);
 		owner?.controller.abort();
 		if (owner && this.voiceOwner === owner) {
 			this.voiceOwner = null;
@@ -4919,10 +5025,8 @@ export class ComputerHostManager {
 				...(await this.userVoiceScope(bindingId, owner)),
 			}).catch(() => {});
 		}
-		// Disable the desktop voice slot on mute so no stray utterance can be admitted while
-		// muted; warm unmute re-enables the slot in <2ms while preserving the dedicated
-		// session lease, persistent /events SSE, binding ownership, and any running worker!
-		await this.releaseOwnedVoiceSlot();
+		// Never let an old mute completion disable a subsequent warm re-press.
+		await this.releaseOwnedVoiceSlot(epoch);
 		return {
 			muted: true,
 			sessionId,
@@ -5367,8 +5471,10 @@ export class ComputerHostManager {
 				await this.releaseOwnedVoiceSlot(stageASlotEpoch);
 			}
 			if (signal.aborted) {
-				this.voiceLockLiveMode = "idle";
-				this.voiceLockLiveCue = null;
+				if (this.voiceOwner === owner) {
+					this.voiceLockLiveMode = "idle";
+					this.voiceLockLiveCue = null;
+				}
 				return off;
 			}
 			if (!(error instanceof ComputerSessionRelayError)) throw error;
@@ -5652,12 +5758,17 @@ export class ComputerHostManager {
 			this.leaseManager.getBindingSessionId(bindingId) ??
 			activeTask?.sessionId ??
 			null;
+		this.cancelVoicePlayback(sessionId, source);
+	}
+
+	private cancelVoicePlayback(sessionId: string | null, source: string): void {
+		for (const [pending, session] of this.pendingSpeech) {
+			if (session === sessionId) pending.abort();
+		}
 		try {
 			this.onCancelPlayback?.(sessionId);
-		} catch (error) {
-			this.log.warn(
-				`[computer] onCancelPlayback hook failed on ${source}: ${String(error)}`,
-			);
+		} catch {
+			this.log.warn(`[computer] onCancelPlayback hook failed on ${source}`);
 		}
 	}
 
@@ -5706,11 +5817,9 @@ export class ComputerHostManager {
 		let enabled = false;
 		try {
 			enabled = (await this.enableVoice(owner)).enabled;
-		} catch (error) {
+		} catch {
 			if (owner.controller.signal.aborted) return;
-			this.log.warn(
-				`[computer] voice_toggle for ${id.binding_id} failed: ${safeErrorReason(error)}`,
-			);
+			this.log.warn("[computer] routed voice press failed");
 			await this.closeCompanionMicAfterRemoteEnd(owner);
 		} finally {
 			if (!enabled) {
@@ -6023,6 +6132,7 @@ export class ComputerHostManager {
 		activeSlotSessionId?: string | null;
 		onRetryStateChange?: (retrying: boolean, attempt: number) => void;
 	}): Promise<ComputerVoiceToggleResponse> {
+		const started = performance.now();
 		const {
 			bindingId,
 			owner,
@@ -6087,6 +6197,15 @@ export class ComputerHostManager {
 			relay === bound.relay ? bound : { ...bound, relay };
 		let startupSettledOutcome: VoiceLockLiveClosedOutcome | null = null;
 		let startupActive = true;
+		const finishedEpisodes = new Set<number>();
+		const trace = liveTrace(
+			sessionId,
+			++this.liveTraceSequence,
+			started,
+			(line) => this.log.info(line),
+		);
+		owner.trace = trace;
+		trace.record("start");
 
 		const bridge = new VoiceLockLiveBridge({
 			bindingId,
@@ -6098,69 +6217,96 @@ export class ComputerHostManager {
 			createWebSocket: this.createWebSocket,
 			flushDrainMs: this.liveFlushDrainMs,
 			log: this.log,
-			onReady: (ev) => {
+			onFirstAudio: () => trace.record("first_audio"),
+			onFirstGap: () => trace.record("first_gap"),
+			onReady: () => {
 				if (this.voiceLockLiveBridge !== bridge || this.voiceOwner !== owner)
 					return;
+				trace.record("ready");
+				// Upstream episode numbering can restart after reconnect.
+				finishedEpisodes.clear();
 				this.voiceLockLiveCue = "listening";
-				// Also the way back from `session.reconnecting`: the Pill returns to listening.
 				this.relayLiveCue(bindingId, "listening");
-				this.log.info(
-					`[computer] voice_lock_live ready live_session_id=${ev.live_session_id} sensitivity=${ev.sensitivity} resumed=${Boolean(ev.resumed)}`,
-				);
 			},
 			onStatus: (ev) => {
 				if (this.voiceLockLiveBridge !== bridge || this.voiceOwner !== owner)
 					return;
-				this.voiceLockLiveCue = ev.state;
+				// A final verdict owns the end of a check. Delayed progress cannot
+				// replace its retry hint or a working cue with another spinner.
+				if (ev.episode_id != null && finishedEpisodes.has(ev.episode_id))
+					return;
 				if (ev.state === "speech_detected") {
-					// Same interrupt path as Stage A's `voice_onset`, minus the STT pre-warm (the
-					// live socket is already open). Also fence stale HUD deltas without calling /interrupt!
+					trace.status("speech", ev.episode_id);
+					this.voiceLockLiveCue = ev.state;
 					this.cutPlaybackForSpeechOnset(bindingId, "speech_detected");
 					this.turnDispatcher.markBargeInPending(bindingId);
-					this.sessionStream.fenceForBargeIn();
-					this.relayLiveCue(bindingId, "speech_detected");
-				} else if (ev.state === "listening" || ev.state === "verifying") {
 					this.relayLiveCue(bindingId, ev.state);
-				} else {
-					if (ev.state === "filtered_bystander") {
-						this.voiceLockStats.filteredCount += 1;
-					} else {
-						this.voiceLockStats.insufficientAudioCount += 1;
-					}
-					this.log.info(
-						`[computer] voice_lock_live ${ev.state} ${JSON.stringify(this.voiceLockStats)}`,
-					);
-					// D7: Unadmitted interrupting speech — release temporary barge-in hold so
-					// the still-running backend task resumes HUD updates cleanly!
+				} else if (ev.state === "verifying") {
+					// The first signal may be verification alone. Stage an early SSE ACK
+					// on an idle lease, but never interrupt playback or an existing task.
+					if (!this.turnDispatcher.activeDirectTasks.has(bindingId)) {
+						this.turnDispatcher.markBargeInPending(bindingId);
+					} else if (this.voiceLockLiveCue !== "speech_detected") return;
+					trace.status("verifying", ev.episode_id);
+					this.voiceLockLiveCue = ev.state;
+					this.relayLiveCue(bindingId, ev.state);
+				} else if (ev.state === "listening") {
+					this.voiceLockLiveCue = "listening";
 					this.relayLiveCue(bindingId, "listening");
+				} else {
+					if (ev.episode_id != null) finishedEpisodes.add(ev.episode_id);
+					if (ev.state === "filtered_bystander")
+						this.voiceLockStats.filteredCount += 1;
+					else this.voiceLockStats.insufficientAudioCount += 1;
+					trace.finish("filtered", ev.episode_id);
+					// No onset is required for a retry. Don't dedupe this against the
+					// initial listening state or reveal why the gate didn't admit audio.
+					this.voiceLockLiveCue = "listening";
+					this.lastRelayedLiveCue = "listening";
+					void this.postVoiceCue(bindingId, "listening", { code: "try_again" });
 					this.turnDispatcher.releaseBargeInPending(bindingId);
 				}
 			},
 			onTranscriptAdmitted: (ev) => {
 				if (this.voiceLockLiveBridge !== bridge || this.voiceOwner !== owner)
 					return;
+				if (ev.episode_id != null) finishedEpisodes.add(ev.episode_id);
 				this.turnDispatcher.dispatchLiveTranscriptAdmitted(
 					bindingId,
 					effectiveBound,
 					ev,
+					trace.finish("admitted", ev.episode_id, ev.segment_seq),
 				);
 			},
 			onTranscriptRefused: (ev) => {
 				if (this.voiceLockLiveBridge !== bridge || this.voiceOwner !== owner)
 					return;
+				if (ev.episode_id != null) finishedEpisodes.add(ev.episode_id);
+				this.voiceLockLiveCue = "listening";
+				trace.finish("refused", ev.episode_id, ev.segment_seq);
 				this.handleLiveTranscriptRefused(bindingId, ev);
 			},
-			onReconnecting: (ev) => {
+			onReconnecting: () => {
 				if (this.voiceLockLiveBridge !== bridge || this.voiceOwner !== owner)
 					return;
-				// Nothing said now is being checked, so the Pill must not look live. It returns
-				// to listening on the next `session.ready`.
+				trace.record("reconnecting");
+				this.voiceLockLiveCue = "reconnecting";
 				this.relayLiveCue(bindingId, "reconnecting");
-				this.log.info(
-					`[computer] voice_lock_live reconnecting reason=${ev.reason ?? "unknown"} code=${ev.close_code ?? 0} attempt=${ev.attempt ?? 0}`,
-				);
 			},
 			onClosed: (outcome) => {
+				if (
+					outcome.initiator === "companion" &&
+					outcome.reason === "input_failed"
+				)
+					trace.end("input_failed");
+				else
+					trace.end(
+						outcome.normal
+							? "closed"
+							: outcome.fallbackToStageA
+								? "fallback"
+								: "failed_closed",
+					);
 				if (startupActive) {
 					startupSettledOutcome = outcome;
 					return;
@@ -6221,9 +6367,7 @@ export class ComputerHostManager {
 				outcome.closeCode === VOICE_LOCK_LIVE_STAGE_A_FALLBACK_CODE
 			) {
 				this.voiceLockLiveMode = "stage_a_fallback";
-				this.log.info(
-					`[computer] voice_lock_live closed 4501 on startup (${outcome.reason ?? "live_transcription_disabled"}) — falling back to Stage A /v1/desktop/voice/utterance`,
-				);
+
 				try {
 					return await this.enableStageAVoiceToggle(owner, true, slotEpoch);
 				} finally {
@@ -6287,9 +6431,6 @@ export class ComputerHostManager {
 		bindingId: string,
 		event: VoiceLockLiveTranscriptRefusedEvent,
 	): void {
-		this.log.info(
-			`[computer] voice_lock_live transcript.refused code=${event.code} status=${event.status}`,
-		);
 		this.relayLiveCue(bindingId, "listening");
 		const rawText = (event.text ?? "").trim();
 		// The daemon's sentence is already in the user's language and never contains what
@@ -6363,9 +6504,7 @@ export class ComputerHostManager {
 			outcome.closeCode === VOICE_LOCK_LIVE_STAGE_A_FALLBACK_CODE
 		) {
 			this.voiceLockLiveMode = "stage_a_fallback";
-			this.log.info(
-				`[computer] voice_lock_live closed 4501 (${outcome.reason ?? "live_transcription_disabled"}) — falling back to Stage A /v1/desktop/voice/utterance`,
-			);
+
 			try {
 				await this.enableStageAVoiceToggle(owner, true, slotEpoch).catch(
 					async () => {
@@ -6401,13 +6540,29 @@ export class ComputerHostManager {
 		}
 		const bindingId = owner.id.binding_id;
 		this.voiceLockLiveMode = "failed_closed";
+		this.turnDispatcher.releaseBargeInPending(bindingId);
+		if (
+			outcome.initiator === "companion" &&
+			outcome.reason === "input_failed"
+		) {
+			// Swift already stopped capture. Use the original generation to end its
+			// visible mic only; never reopen a hidden HUD or blame Voice Lock.
+			try {
+				await this.postVoiceCue(bindingId, "ended", {
+					code: "microphone_unavailable",
+				});
+			} finally {
+				await this.releaseOwnedVoiceSlot(slotEpoch);
+			}
+			return;
+		}
 		this.voiceLockStats.failClosedCount += 1;
 		const notice = mapLiveCloseToFailClosedNotice(
 			outcome.closeCode,
 			outcome.reason,
 		);
 		this.log.warn(
-			`[computer] voice_lock_live failed closed code=${outcome.closeCode} reason=${outcome.reason ?? "unknown"} notice=${notice.code}`,
+			`[computer] voice_lock_live failed closed code=${outcome.closeCode} notice=${notice.code}`,
 		);
 		try {
 			await this.postDirectControl("/voice/toggle", {
@@ -6469,6 +6624,7 @@ export class ComputerHostManager {
 		} finally {
 			if (this.voiceLockLiveBridge === bridge) {
 				this.voiceLockLiveBridge = null;
+				this.voiceLockLiveCue = null;
 			}
 			if (
 				this.voiceLockLiveMode === "live" &&
@@ -6526,6 +6682,7 @@ export class ComputerHostManager {
 		const owner =
 			this.voiceOwner?.id.binding_id === bindingId ? this.voiceOwner : null;
 		if (owner) {
+			owner.trace?.end("hide");
 			owner.controller.abort();
 			this.voiceOwner = null;
 		}
@@ -6534,6 +6691,7 @@ export class ComputerHostManager {
 			this.voiceLockLiveBridge?.bindingId === bindingId
 				? this.voiceLockLiveBridge.sessionId
 				: this.leaseManager.getBindingSessionId(bindingId);
+		if (hiddenSessionId) this.cancelVoicePlayback(hiddenSessionId, "hide");
 		this.leaseManager.clearBinding(bindingId);
 		this.turnDispatcher.abortBindingTask(bindingId);
 		const stopping =
@@ -6592,6 +6750,15 @@ export class ComputerHostManager {
 			},
 		);
 		if (!res.ok) throw new Error(`${res.code}: ${res.message}`);
+		const task = this.turnDispatcher.activeDirectTasks.get(bindingId);
+		if (
+			task?.onFirstHud &&
+			task.requestId === requestId &&
+			res.result.displayed !== false
+		) {
+			task.onFirstHud();
+			task.onFirstHud = undefined;
+		}
 		return res.result;
 	}
 
@@ -6696,6 +6863,7 @@ export class ComputerHostManager {
 	}
 
 	private stopDirectEventPoller(): void {
+		for (const pending of this.pendingSpeech.keys()) pending.abort();
 		this.pendingVoiceClaim = null;
 		this.voiceOwner?.controller.abort();
 		this.voiceOwner = null;
@@ -7101,6 +7269,27 @@ export class ComputerHostManager {
 				? event.request_id
 				: randomUUID();
 		const ackId = event.request_id || requestId;
+		// The long-poll can deliver old events after a new mic is claimed. Fence
+		// *before* touching playback, a pending claim, or the shared voice slot.
+		if (
+			event.kind === "direct_cancel" ||
+			event.kind === "voice_mute" ||
+			(event.kind === "voice_toggle" && event.enabled === false)
+		) {
+			const current = this.pendingVoiceClaim ?? this.voiceOwner?.id;
+			const capture = event.voice_capture;
+			if (
+				(current && current.binding_id !== bindingId) ||
+				(capture &&
+					(capture.binding_id !== bindingId ||
+						(current &&
+							(current.generation !== capture.generation ||
+								current.request_id !== capture.request_id))))
+			) {
+				void this.ackDirectEvent(ackId, false, null, null);
+				return;
+			}
+		}
 
 		switch (event.kind) {
 			case "shortcut_delivered": {
@@ -7158,7 +7347,12 @@ export class ComputerHostManager {
 				return;
 			}
 			case "voice_unmute": {
-				// One-click unmute: re-arm capture on warm lease (<150 ms, 0 ensure calls).
+				// New companions use a claimed voice_toggle. A late legacy unmute
+				// must not manufacture a fresh standalone capture after dismissal.
+				if (!this.voiceMuted || this.pendingVoiceClaim || this.voiceOwner) {
+					void this.ackDirectEvent(ackId, false, null, null);
+					return;
+				}
 				void this.unmuteVoice(bindingId)
 					.then((res) => this.ackDirectEvent(ackId, res.enabled, null, null))
 					.catch((error) => {
@@ -7213,13 +7407,7 @@ export class ComputerHostManager {
 
 				// Synchronous state transitions FIRST (never blocked behind slow RPCs!):
 				// 1. Cut scoped TTS playback immediately.
-				try {
-					this.onCancelPlayback?.(sessionId);
-				} catch (error) {
-					this.log.warn(
-						`[computer] onCancelPlayback hook failed: ${String(error)}`,
-					);
-				}
+				this.cancelVoicePlayback(sessionId, "direct_cancel");
 
 				// 2. D7 non-destructive barge-in: cut local TTS playback + hold HUD updates
 				// WITHOUT aborting or deleting `existingTask`! `launchDirectTask` only replaces
@@ -7233,36 +7421,27 @@ export class ComputerHostManager {
 					return;
 				}
 
-				// 3. Esc mid-utterance / hud_hidden / explicit capture discard: end the live
-				// session WITHOUT session.flush before cancelling.
-				let discardBridge: VoiceLockLiveBridge | null = null;
+				// User Stop also discards the mic when there is no capture id (pending
+				// press or older companion). A passive hide only ends local work.
 				if (
-					reason &&
-					(LIVE_DISCARD_CANCEL_REASONS.has(reason) ||
-						(event.voice_capture && !isBargeIn))
+					LIVE_DISCARD_CANCEL_REASONS.has(reason) ||
+					EXPLICIT_STOP_CANCEL_REASONS.has(reason) ||
+					event.voice_capture
 				) {
 					const owner = this.voiceOwner;
-					const pending = this.pendingVoiceClaim;
-					const id = pending ?? owner?.id;
-					if (
-						event.voice_capture &&
-						id &&
-						(id.generation !== event.voice_capture.generation ||
-							id.binding_id !== bindingId ||
-							id.request_id !== event.voice_capture.request_id)
-					) {
-						return;
-					}
-					if (pending?.binding_id === bindingId) this.pendingVoiceClaim = null;
+					this.pendingVoiceClaim = null;
+					this.voiceMuted = false;
+					this.voiceLockLiveMode = "idle";
+					this.voiceLockLiveCue = null;
 					if (owner?.id.binding_id === bindingId) {
+						owner.trace?.end(reason === "hud_hidden" ? "hide" : "stop");
 						owner.controller.abort();
 						this.voiceOwner = null;
 					}
 					if (this.voiceLockLiveBridge?.bindingId === bindingId) {
-						this.voiceLockLiveBridge.requestDiscard();
-						discardBridge = this.voiceLockLiveBridge;
+						void this.stopVoiceLiveBridge({ flush: false });
 					}
-					void this.releaseOwnedVoiceSlot();
+					if (!this.voiceOwner) void this.releaseOwnedVoiceSlot();
 				}
 
 				// 4. Only interrupt the backend on explicit user Stop OR an active submitted
@@ -7278,10 +7457,7 @@ export class ComputerHostManager {
 									EXPLICIT_STOP_CANCEL_REASONS.has(reason),
 							));
 
-				if (existingTask) {
-					existingTask.controller.abort();
-					this.turnDispatcher.activeDirectTasks.delete(bindingId);
-				}
+				this.turnDispatcher.abortBindingTask(bindingId);
 
 				const pinnedRelay =
 					this.leaseManager.sessionLease?.sessionId === sessionId
@@ -7302,20 +7478,8 @@ export class ComputerHostManager {
 				// Dispatch slow network teardown asynchronously so the direct-event poller
 				// NEVER head-of-line blocks!
 				void (async () => {
-					if (discardBridge) {
-						await this.stopVoiceLiveBridge({ flush: false }).catch(() => {});
-						if (this.voiceOwner) return;
-					}
-					if (
-						(discardBridge || shouldInterruptBackend) &&
-						sessionId &&
-						sessionId === this.companionVoiceLease?.sessionId
-					) {
-						await this.releaseOwnedVoiceSlot(
-							this.companionVoiceLease.epoch,
-							relay,
-						);
-					}
+					// Never delay interruption behind capture teardown: a new press
+					// could own the same dedicated session by the time that resolves.
 					if (shouldStopWorker && activeWorkerId && relay) {
 						this.stopActiveWorker(relay, activeWorkerId);
 					}

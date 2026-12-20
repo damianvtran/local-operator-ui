@@ -141,6 +141,17 @@ export interface TurnVoiceOwner {
 	controller: AbortController;
 }
 
+/** Fixed vocabulary only. No prompt, worker, request, or server-supplied string enters a trace. */
+export type LiveTurnStage =
+	| "dispatch"
+	| "working_applied"
+	| "working_stale"
+	| "working_unsupported"
+	| "first_hud"
+	| "terminal"
+	| "undelivered"
+	| "cancelled";
+
 export interface ActiveDirectTask {
 	bindingId: string;
 	requestId: string;
@@ -148,6 +159,8 @@ export interface ActiveDirectTask {
 	controller: AbortController;
 	/** A live turn keeps its original wire identity even if the mic is restarted. */
 	voiceOwner?: TurnVoiceOwner;
+	/** One observation of an actual companion display, not just a queued write. */
+	onFirstHud?: () => void;
 	/** Never let a superseded POST's cleanup discard the next turn's early ACK. */
 	preObserveSeq?: number;
 	/** True once `/messages` or `/v1/desktop/voice/utterance` POST has been dispatched. */
@@ -323,13 +336,15 @@ export class ComputerTurnDispatcher {
 	/** Abort and remove any active task for `bindingId` synchronously. */
 	abortBindingTask(bindingId: string): ActiveDirectTask | undefined {
 		this.clearThinkingTimer(bindingId);
-		this.bargeInPendingBindings.delete(bindingId);
+		const held = this.bargeInPendingBindings.delete(bindingId);
 		this.bargeInReleaseWaiters.delete(bindingId);
 		const existing = this.activeDirectTasks.get(bindingId);
 		if (existing) {
 			existing.controller.abort();
 			this.activeDirectTasks.delete(bindingId);
 		}
+		// Release only after abort: no held delta may repaint a dismissed task.
+		if (held) this.deps.streamManager.releaseBargeInFence();
 		return existing;
 	}
 
@@ -441,7 +456,9 @@ export class ComputerTurnDispatcher {
 			} catch (error) {
 				if (!task.controller.signal.aborted) {
 					this.deps.log.warn(
-						`[computer] direct task (${bindingId}/${requestId}) failed: ${String(error)}`,
+						task.voiceOwner
+							? "[computer] live voice turn failed"
+							: `[computer] direct task (${bindingId}/${requestId}) failed: ${String(error)}`,
 					);
 				}
 			} finally {
@@ -1383,6 +1400,7 @@ export class ComputerTurnDispatcher {
 		bindingId: string,
 		bound: BoundSessionInfo,
 		event: VoiceLockLiveTranscriptAdmittedEvent,
+		trace?: (stage: LiveTurnStage) => void,
 	): void {
 		const owner = this.deps.getVoiceOwner();
 		if (!owner) return;
@@ -1406,16 +1424,25 @@ export class ComputerTurnDispatcher {
 
 		this.launchDirectTask(bindingId, requestId, async (task) => {
 			task.voiceOwner = owner;
+			task.onFirstHud = () => trace?.("first_hud");
+			trace?.("dispatch");
 			task.sessionId = bound.sessionId;
 			task.submitted = true;
 
 			// Fire ONE single non-blocking `/voice/cue` (`working` + `user_text`) in
 			// parallel with activating the SSE turn observer!
-			const workingCuePromise = this.deps.postVoiceCue(bindingId, "working", {
-				requestId,
-				...(trimmedUserText ? { userText: trimmedUserText } : {}),
-				task,
-			});
+			const workingCuePromise = this.deps
+				.postVoiceCue(bindingId, "working", {
+					requestId,
+					...(trimmedUserText ? { userText: trimmedUserText } : {}),
+					task,
+				})
+				.then((result) => {
+					trace?.(`working_${result}`);
+					// A rejected request cannot own a subsequent SSE write or speech hint.
+					if (result === "stale") task.controller.abort();
+					return result;
+				});
 
 			let answered = false;
 			let workingResult: "applied" | "stale" | "unsupported" = "applied";
@@ -1446,8 +1473,16 @@ export class ComputerTurnDispatcher {
 				workingResult = await workingCuePromise;
 			} finally {
 				workingResult = await workingCuePromise.catch(() => "unsupported");
+				trace?.(
+					task.controller.signal.aborted
+						? "cancelled"
+						: answered
+							? "terminal"
+							: "undelivered",
+				);
 				const current = this.activeDirectTasks.get(bindingId);
 				if (
+					!task.controller.signal.aborted &&
 					!answered &&
 					workingResult !== "stale" &&
 					this.deps.leaseManager.getBindingSessionId(bindingId) ===

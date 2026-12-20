@@ -162,6 +162,12 @@ public final class PillWindowController {
             presentationMode = .hidden
             rowView?.stopWaveformAnimation()
             panel?.orderOut(nil)
+            // The panel is cached across summons; end editing before removing the old draft
+            // so AppKit cannot commit the field editor's previous contents on the next show.
+            panel?.makeFirstResponder(nil)
+            rowView?.clearDraftAfterAcceptance()
+            rowView?.setFinalizedUserLine(nil)
+            updateState(source: source, micState: .off, taskState: .idle)
             pinnedScreenID = nil
             return
         }
@@ -224,15 +230,14 @@ public final class PillWindowController {
         partialSpeech: String? = nil
     ) {
         guard source == .directUI else { return }
-        let enteringVoice = (self.micState == .off || self.micState == .muted)
+        let enteringVoice = (self.micState == .off || self.micState == .muted || self.micState == .starting)
             && (micState == .listening || micState == .speechDetected)
         self.micState = micState
         self.taskState = taskState
         self.partialSpeech = partialSpeech
-        // The cue is sticky across the many state pushes that do not know about it (task and
-        // partial-speech updates), and ends by itself the moment the microphone closes or the
-        // user is verified speaking, so no caller has to remember to clear it.
-        if micState != .listening {
+        // A check belongs to one utterance. An admitted request retires it even though
+        // the microphone remains open, including after the working state settles.
+        if micState != .listening || taskState.isWorking {
             liveCue = nil
         }
         if enteringVoice {
@@ -246,7 +251,7 @@ public final class PillWindowController {
         guard source == .directUI else { return }
         // Stored while the Pill still shows speech too: the speech-ended state push and this call
         // hop to the main actor separately, and the cue must survive either order.
-        liveCue = micState == .off ? nil : cue
+        liveCue = micState == .off || micState == .muted || micState == .starting || taskState.isWorking ? nil : cue
         rowView?.update(micState: micState, taskState: taskState, partialSpeech: partialSpeech, liveCue: liveCue)
     }
 

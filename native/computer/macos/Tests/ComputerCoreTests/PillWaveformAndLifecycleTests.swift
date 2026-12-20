@@ -125,6 +125,188 @@ struct PillWaveformAndLifecycleTests {
 
     // MARK: - 3. VoiceCaptureCoordinator RMS Metering & VoiceProcessingIO Silent-Stream Fallback
 
+    @Test("A short command beginning inside engine.start reaches the stream; a retired tap cannot feed a new press")
+    func speechAtStreamStartup() async throws {
+        let pcm = (0..<1280).map { Int16(sin(2 * .pi * 440 * Double($0) / 16_000) * 8_000) }
+        let backend = TestVoiceFallbackBackend(supportsFallback: false, startupPCM: pcm)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: TestVoiceClock())
+        let first = try coordinator.openVoiceStream(bindingId: "first")
+        let retired = try #require(backend.handles.first)
+        coordinator.disable()
+        #expect(retired.stopped)
+        var frames: [Data] = []
+        for await frame in first { frames.append(frame) }
+        #expect(frames.count == 2)
+        #expect(frames == [
+            VoiceStreamWireCodec.encodePCMChunk(sampleOffset: 0, pcm16: Array(pcm.prefix(640))),
+            VoiceStreamWireCodec.encodePCMChunk(sampleOffset: 640, pcm16: Array(pcm.suffix(640))),
+        ])
+
+        let second = try coordinator.openVoiceStream(bindingId: "second")
+        backend.pushPCM([Int16](repeating: 0, count: 160))
+        pcm.withUnsafeBufferPointer { retired.onPCM($0) }
+        #expect(coordinator.latestInputRMS == 0)
+        coordinator.disable(discardStream: true)
+        var tail: Data?
+        for await frame in second { tail = frame }
+        #expect(tail == VoiceStreamWireCodec.encodeDiscard())
+    }
+
+    @Test("Stream flush preserves the sub-frame tail without admitting residual noise before speech")
+    func shortStreamTail() {
+        let vad = VoiceVADEngine(config: .streamSquelch)
+        let pcm = (0..<713).map { Int16(sin(2 * .pi * 440 * Double($0) / 16_000) * 8_000) }
+        let events = vad.process(pcm) + vad.flushIfSpeaking()
+        let chunks = events.compactMap { event -> VoiceVADEngine.PCMChunk? in
+            if case let .pcmChunk(chunk) = event { return chunk }
+            return nil
+        }
+        #expect(chunks.map(\.sampleOffset) == [0, 640])
+        #expect(chunks.flatMap(\.pcm16).count == pcm.count)
+        #expect(vad.flushIfSpeaking().isEmpty)
+        #expect(vad.process(Array(pcm.suffix(73))).isEmpty)
+        #expect(vad.flushIfSpeaking().isEmpty)
+    }
+
+    @Test("Both a stalled tap and persistent digital zeros fail closed after standard fallback", arguments: [false, true])
+    func inputFailureStopsCapture(zeros: Bool) async throws {
+        let clock = TestVoiceClock()
+        let backend = TestVoiceFallbackBackend(supportsFallback: true)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: clock)
+        let failures = TestAtomicCounter()
+        coordinator.setCallbacks(onSpeechStateChanged: { _ in }, onBargeIn: {}, onUtterance: { _ in },
+            onInputFailure: { [weak coordinator] binding, stopped in
+                if binding == "synthetic", coordinator?.isCurrentInputFailure(stopped) == true { failures.increment() }
+            })
+        let stream = try coordinator.openVoiceStream(bindingId: "synthetic")
+        defer { coordinator.disable(discardStream: true) }
+        for _ in 0..<2 {
+            if zeros { backend.pushPCM(Array(repeating: 0, count: 320)) }
+            clock.advance(byMs: 1200)
+        }
+        #expect(backend.startVoiceProcessingFlags == [true, false])
+        try #require(!coordinator.listeningRequested && !coordinator.hasRunningEngine)
+        #expect(backend.handles.allSatisfy { $0.stopped })
+        #expect(failures.value == 1)
+        var frames: [Data] = []
+        for await frame in stream { frames.append(frame) }
+        let last = try #require(frames.last)
+        #expect(last.first == 3)
+        #expect(String(decoding: last.dropFirst(5), as: UTF8.self) == #"{"type":"stream.discard","reason":"input_failed"}"#)
+    }
+
+    @Test("A route rebuild preserves offsets, ignores retired notifications, and cannot reopen a stopped mic")
+    func routeRebuildKeepsStream() async throws {
+        let clock = TestVoiceClock()
+        let backend = TestVoiceFallbackBackend(supportsFallback: true)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: clock)
+        let stream = try coordinator.openVoiceStream(bindingId: "synthetic-route")
+        let pcm = (0..<640).map { Int16(sin(2 * .pi * 440 * Double($0) / 16_000) * 8_000) }
+        backend.pushPCM(pcm)
+        let original = try #require(backend.handles.first)
+        original.changeRoute()
+        original.changeRoute() // already queued before detachment
+        #expect(original.stopped && coordinator.isListening)
+        #expect(backend.startVoiceProcessingFlags == [true, true])
+        backend.pushPCM(pcm)
+        coordinator.disable(discardStream: true)
+        backend.handles.last?.changeRoute()
+        clock.advance(byMs: 2400)
+        #expect(!coordinator.hasRunningEngine && backend.handles.count == 2)
+        var frames: [Data] = []
+        for await frame in stream { frames.append(frame) }
+        #expect(frames == [
+            VoiceStreamWireCodec.encodePCMChunk(sampleOffset: 0, pcm16: pcm),
+            VoiceStreamWireCodec.encodePCMChunk(sampleOffset: 640, pcm16: pcm),
+            VoiceStreamWireCodec.encodeDiscard(),
+        ])
+    }
+
+    @Test("A route change racing Stop tears down the replacement, never reconnects or reports input failure")
+    func routeChangeRacingStop() throws {
+        let backend = TestVoiceFallbackBackend(supportsFallback: true)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: TestVoiceClock())
+        let failures = TestAtomicCounter()
+        coordinator.setCallbacks(onSpeechStateChanged: { _ in }, onBargeIn: {}, onUtterance: { _ in },
+                                 onInputFailure: { _, _ in failures.increment() })
+        try coordinator.enable(bindingId: "route-stop")
+        backend.beforeReturn = { [weak coordinator] in coordinator?.disable(discardStream: true) }
+        backend.handles.first?.changeRoute()
+        #expect(!coordinator.listeningRequested && backend.handles.count == 2)
+        #expect(backend.handles.allSatisfy { $0.stopped })
+        #expect(failures.value == 0)
+    }
+
+    @Test("A failed or withdrawn startup cannot publish or retain early PCM", arguments: [true, false])
+    func startupCancellationAndFailure(backendFails: Bool) async throws {
+        let pcm = (0..<640).map { Int16(sin(2 * .pi * 440 * Double($0) / 16_000) * 8_000) }
+        let backend = TestVoiceFallbackBackend(supportsFallback: false, startupPCM: pcm)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: TestVoiceClock())
+        let published = TestAtomicCounter()
+        coordinator.setStreamCallbacks(onPCMChunk: { _, _ in published.increment() }, onSilenceGap: nil)
+        backend.beforeReturn = { [weak coordinator] in
+            if backendFails { throw ComputerAPIError(httpStatus: 500, code: "unavailable", message: "synthetic") }
+            coordinator?.disable(discardStream: true)
+        }
+        #expect(throws: ComputerAPIError.self) { try coordinator.openVoiceStream(bindingId: "old") }
+        #expect(!coordinator.isListening && published.value == 0)
+        backend.beforeReturn = nil
+        let next = try coordinator.openVoiceStream(bindingId: "new")
+        coordinator.disable()
+        var frames: [Data] = []
+        for await frame in next { frames.append(frame) }
+        #expect(frames == [VoiceStreamWireCodec.encodePCMChunk(sampleOffset: 0, pcm16: pcm)])
+        #expect(published.value == 1)
+    }
+
+    @Test("Muted warm sessions need a live claim on both routes; close revokes even an acknowledged press", arguments: [false, true])
+    func mutedWarmClaimCannotRevive(hostRouted: Bool) throws {
+        let router = HostVoiceToggleRouter()
+        router.setHostRouting(hostRouted)
+        func resume() throws -> VoiceCaptureID {
+            guard case let .requested(id) = router.beginEnable(bindingId: "synthetic", resuming: true, nowMs: 0) else {
+                throw RequestValidationError.invalidParams("Expected a routed warm press")
+            }
+            return id
+        }
+        let lost = try resume()
+        #expect(router.expireUnclaimed(lost, nowMs: HostVoiceToggleRouter.claimTimeoutMs))
+        #expect(!router.isPending(lost))
+        let press = try resume()
+        let ack = DirectAckParams(requestId: try #require(press.requestId), accepted: true, voiceCapture: press)
+        #expect(router.acknowledge(ack, nowMs: 1).voiceClaim == press)
+        #expect(!router.expireUnclaimed(press, nowMs: HostVoiceToggleRouter.claimTimeoutMs))
+        #expect(router.abandonPending() == press)
+        #expect(throws: ComputerAPIError.self) { try router.start(bindingId: "synthetic", capture: press) {} }
+        #expect(!router.owns(press, bindingId: "synthetic", allowEnded: true))
+    }
+
+    @Test("After dismissal a standalone mode-change cannot restart the exact retired capture")
+    func standaloneDismissal() throws {
+        let router = HostVoiceToggleRouter()
+        let previous = VoiceCaptureID(bindingId: "hud", requestId: nil, generation: "old", standalone: true)
+        try router.start(bindingId: "hud", capture: previous) {}
+        #expect(router.abandonPending() == previous)
+        #expect(throws: ComputerAPIError.self) { try router.start(bindingId: "hud", capture: previous) {} }
+        let next = VoiceCaptureID(bindingId: "hud", requestId: nil, generation: "new", standalone: true)
+        try router.start(bindingId: "hud", capture: next) {}
+        router.retireFailedInput(bindingId: "hud")
+        #expect(!router.owns(next, bindingId: "hud"))
+        #expect(router.owns(next, bindingId: "hud", allowEnded: true))
+        #expect(throws: ComputerAPIError.self) { try router.start(bindingId: "hud", capture: next) {} }
+    }
+
+    @Test("A stale HUD close cannot revoke the next input lease")
+    func scopedClose() throws {
+        let manager = LeaseManager()
+        let lease = try manager.acquire(sessionId: "synthetic", turnId: nil, workerId: nil, mode: .input,
+                                        target: Target(appId: "example.synthetic"), ttlSeconds: 30)
+        #expect(manager.interruptByUser(matchingLeaseId: "old") == nil)
+        #expect(manager.currentLease()?.leaseId == lease.leaseId)
+        #expect(manager.interruptByUser(matchingLeaseId: lease.leaseId)?.interrupted == true)
+        #expect(manager.currentLease() == nil)
+    }
+
     @Test("VoiceCaptureCoordinator meters live PCM RMS and resets cleanly on disable")
     func voiceCoordinatorMetersLiveRMS() throws {
         let clock = TestVoiceClock()
@@ -212,13 +394,13 @@ struct PillWaveformAndLifecycleTests {
         try coordinator.enable(bindingId: "b-vp-healthy", streamMode: true)
         #expect(backend.startVoiceProcessingFlags == [true])
 
-        // Even subtle non-zero room noise cancels the silent-VP watchdog.
+        // Even subtle non-zero room noise is a healthy input, not a stalled tap.
         let roomNoise: [Int16] = (0..<320).map { i in Int16((i % 2 == 0) ? 18 : -18) }
         backend.pushPCM(roomNoise)
 
         // Advance well past 1.2 s -> still on the original VoiceProcessingIO engine.
         clock.advance(byMs: 5_000)
-        #expect(backend.startVoiceProcessingFlags == [true], "Healthy non-zero audio must cancel VP fallback watchdog")
+        #expect(backend.startVoiceProcessingFlags == [true], "Healthy non-zero audio must not trigger fallback")
         #expect(backend.handles.count == 1 && backend.handles[0].stopped == false)
         coordinator.disable()
     }
@@ -414,6 +596,10 @@ private final class TestVoiceEngineHandle: VoiceAudioEngineHandle, @unchecked Se
     private let lock = NSLock()
     private var _stopped = false
     let onPCM: @Sendable (UnsafeBufferPointer<Int16>) -> Void
+    private var notify: (@Sendable () -> Void)?
+
+    func observeInputChanges(_ notify: @escaping @Sendable () -> Void) { lock.withLock { self.notify = notify } }
+    func changeRoute() { lock.withLock { notify }?() }
 
     init(onPCM: @escaping @Sendable (UnsafeBufferPointer<Int16>) -> Void) {
         self.onPCM = onPCM
@@ -434,7 +620,11 @@ private final class TestVoiceFallbackBackend: VoiceCaptureBackend, @unchecked Se
     private var _handles: [TestVoiceEngineHandle] = []
     private var _flags: [Bool] = []
 
-    init(supportsFallback: Bool) {
+    private let startupPCM: [Int16]
+    var beforeReturn: (@Sendable () throws -> Void)?
+
+    init(supportsFallback: Bool, startupPCM: [Int16] = []) {
+        self.startupPCM = startupPCM
         self.supportsVoiceProcessingFallback = supportsFallback
     }
 
@@ -461,6 +651,8 @@ private final class TestVoiceFallbackBackend: VoiceCaptureBackend, @unchecked Se
             _handles.append(handle)
             _flags.append(voiceProcessing)
         }
+        if !startupPCM.isEmpty { startupPCM.withUnsafeBufferPointer(onPCM) }
+        try beforeReturn?()
         return handle
     }
 

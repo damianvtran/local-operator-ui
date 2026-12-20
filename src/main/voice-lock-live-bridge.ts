@@ -406,6 +406,8 @@ export interface VoiceLockLiveBridgeOptions {
 	wsOpenTimeoutMs?: number;
 	flushDrainMs?: number;
 	onReady?: (event: VoiceLockLiveSessionReadyEvent) => void;
+	onFirstAudio?: () => void;
+	onFirstGap?: () => void;
 	onStatus?: (event: VoiceLockLiveStatusEvent) => void;
 	onTranscriptAdmitted?: (event: VoiceLockLiveTranscriptAdmittedEvent) => void;
 	onTranscriptRefused?: (event: VoiceLockLiveTranscriptRefusedEvent) => void;
@@ -447,6 +449,8 @@ export class VoiceLockLiveBridge {
 	private readonly wsOpenTimeoutMs: number;
 	private readonly defaultFlushDrainMs: number;
 	private readonly onReady?: (event: VoiceLockLiveSessionReadyEvent) => void;
+	private onFirstAudio?: () => void;
+	private onFirstGap?: () => void;
 	private readonly onStatus?: (event: VoiceLockLiveStatusEvent) => void;
 	private readonly onTranscriptAdmitted?: (
 		event: VoiceLockLiveTranscriptAdmittedEvent,
@@ -502,6 +506,8 @@ export class VoiceLockLiveBridge {
 			options.wsOpenTimeoutMs ?? DEFAULT_WS_OPEN_TIMEOUT_MS;
 		this.defaultFlushDrainMs = options.flushDrainMs ?? DEFAULT_FLUSH_DRAIN_MS;
 		this.onReady = options.onReady;
+		this.onFirstAudio = options.onFirstAudio;
+		this.onFirstGap = options.onFirstGap;
 		this.onStatus = options.onStatus;
 		this.onTranscriptAdmitted = options.onTranscriptAdmitted;
 		this.onTranscriptRefused = options.onTranscriptRefused;
@@ -753,14 +759,10 @@ export class VoiceLockLiveBridge {
 		flushDrainMs?: number;
 		disableCompanion?: () => Promise<void>;
 	}): Promise<void> {
+		if (!options.flush) this.requestDiscard();
 		if (this.stopping) {
-			// A stop is already draining after `session.flush`. A second caller that
-			// wants a discard (`flush: false`: the HUD was dismissed) must not sit out
-			// that drain, so it cuts it short; the first call then closes at once.
-			if (!options.flush) {
-				this.discardRequested = true;
-				this.cancelDrain?.();
-			}
+			// A second stop must not wait behind a companion disable or a flush drain.
+			if (!options.flush && !this.closedNotified) this.stopNow();
 			await this.closedPromise.catch(() => {});
 			return;
 		}
@@ -825,6 +827,7 @@ export class VoiceLockLiveBridge {
 	requestDiscard(): void {
 		this.discardRequested = true;
 		this.cancelDrain?.();
+		this.streamController?.abort();
 	}
 
 	/** Synchronous teardown for `process.on("exit")`. */
@@ -856,15 +859,14 @@ export class VoiceLockLiveBridge {
 				if (!value || value.byteLength === 0) continue;
 				const frames = decoder.push(value);
 				for (const frame of frames) {
-					if (this.closedNotified) break;
+					if (this.closedNotified || this.discardRequested || signal.aborted)
+						break;
 					this.forwardCompanionFrame(frame, textDecoder);
 				}
 			}
-		} catch (error) {
+		} catch {
 			if (!signal.aborted && !this.stopping && !this.closedNotified) {
-				this.log.warn(
-					`[computer] /voice/stream reader ended with error: ${String(error)}`,
-				);
+				this.log.warn("[computer] /voice/stream reader ended with error");
 			}
 		} finally {
 			try {
@@ -931,9 +933,24 @@ export class VoiceLockLiveBridge {
 				try {
 					const control = JSON.parse(textDecoder.decode(frame.payload)) as {
 						type?: unknown;
+						reason?: unknown;
 					};
 					if (control?.type === "stream.discard") {
-						this.discardRequested = true;
+						// This marker, not a later EOF or long-poll, is the discard boundary.
+						// Even a trailing frame in this same read must never leave Desktop.
+						this.closeInitiator ??= "companion";
+						this.requestDiscard();
+						if (control.reason === "input_failed" && !this.stopping) {
+							// A device failure is not a deliberate end-of-speech. Close
+							// without session.flush, even when EOF follows in this read.
+							this.finalizeClosed(1006, "input_failed");
+							this.closeWsQuietly(
+								VOICE_LOCK_LIVE_NORMAL_CLOSE_CODE,
+								"input_failed",
+							);
+						} else {
+							this.stopNow();
+						}
 					}
 				} catch {
 					// A malformed keepalive is still only a keepalive.
@@ -970,10 +987,10 @@ export class VoiceLockLiveBridge {
 			this.lastSentOffset = sampleOffset;
 			try {
 				ws.send(payload);
-			} catch (error) {
-				this.log.warn(
-					`[computer] failed forwarding PCM frame to daemon WS: ${String(error)}`,
-				);
+				this.onFirstAudio?.();
+				this.onFirstAudio = undefined;
+			} catch {
+				this.log.warn("[computer] failed forwarding PCM frame to daemon WS");
 			}
 			return;
 		}
@@ -1020,15 +1037,18 @@ export class VoiceLockLiveBridge {
 						pcm_offset_samples: Math.trunc(parsed.pcm_offset_samples),
 					}),
 				);
-			} catch (error) {
-				this.log.warn(
-					`[computer] failed forwarding silence_gap to daemon WS: ${String(error)}`,
-				);
+				this.onFirstGap?.();
+				this.onFirstGap = undefined;
+			} catch {
+				this.log.warn("[computer] failed forwarding silence_gap to daemon WS");
 			}
 		}
 	}
 
 	private handleDaemonMessage(raw: unknown): void {
+		// Only an intentional flush may still deliver a tail. WS messages can
+		// already be queued locally when Stop/Hide aborts the HTTP capture.
+		if (this.discardRequested || this.closedNotified) return;
 		let text: string;
 		if (typeof raw === "string") {
 			text = raw;
@@ -1058,7 +1078,7 @@ export class VoiceLockLiveBridge {
 					typeof parsed.session_id === "string" ? parsed.session_id.trim() : "";
 				if (!readySessionId || readySessionId !== this.sessionId) {
 					this.log.warn(
-						`[computer] voice_lock_live session.ready session_id mismatch (expected=${this.sessionId} got=${readySessionId || "missing"})`,
+						"[computer] voice_lock_live session.ready session_id mismatch",
 					);
 					this.closeWsQuietly(4409, "session_mismatch");
 					this.finalizeClosed(4409, "session_mismatch");
