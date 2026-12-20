@@ -1,4 +1,13 @@
 {
+	"ui.settings.integrations.credential_manifest.name_keenable_api_key": "Khóa API Keenable",
+	"ui.settings.integrations.credential_manifest.keenable_description": "Khóa API để tìm kiếm trên web bằng Keenable.",
+	"ui.settings.integrations.search_providers.title": "Dịch vụ tìm kiếm",
+	"ui.settings.integrations.search_providers.description": "Để tìm kiếm trên web bằng tài khoản của mình, hãy thêm khóa API hoặc đăng nhập nếu dịch vụ hỗ trợ.",
+	"ui.settings.integrations.search_providers.keys_unavailable": "Không tải được danh sách khóa API đã lưu. Hãy thử lại.",
+	"ui.settings.integrations.search_providers.accounts_unavailable": "Không tải được danh sách tài khoản đã đăng nhập. Hãy thử lại.",
+	"ui.settings.integrations.search_providers.sign_in_failed": "Không đăng nhập được. Hãy thử lại.",
+	"ui.settings.integrations.search_providers.environment": "Khóa từ biến môi trường",
+	"ui.settings.integrations.search_providers.logout_confirm": "Đăng xuất khỏi {name}? Bạn cũng có thể bị đăng xuất khỏi các tích hợp khác dùng cùng địa chỉ dịch vụ.",
 	"ui.settings.integrations.add_integration_form.add_integration": "Thêm tích hợp",
 	"ui.settings.integrations.add_integration_form.name": "Tên",
 	"ui.settings.integrations.add_integration_form.e_g_notion": "VD: notion",

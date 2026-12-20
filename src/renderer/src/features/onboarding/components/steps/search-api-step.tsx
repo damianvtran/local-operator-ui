@@ -26,14 +26,14 @@
  *
  * Keys are saved one per provider, on blur, through the same mutation the
  * settings credential surface uses; a stored key shows as a Saved badge rather
- * than as a sentence, because six rows each saying "saved" is a wall of text
+ * than as a sentence, because several rows each saying "saved" is a wall of text
  * that answers nothing.
  */
 
 import { ProviderDetail } from "@features/providers/provider-detail";
 import {
-	CREDENTIAL_MANIFEST,
-	CredentialType,
+	SEARCH_CREDENTIALS,
+	type SearchCredential,
 } from "@features/settings/components/credential-manifest";
 import {
 	type DesktopProvider,
@@ -49,13 +49,6 @@ import { CircleCheck, ExternalLink } from "lucide-react";
 import type { FC, ReactNode } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SearchChoice } from "../onboarding-analytics";
-
-/** The providers a key can be added for, in the catalogue's own order. */
-const SEARCH_CREDENTIALS = CREDENTIAL_MANIFEST.filter(
-	(cred) => cred.type === CredentialType.Search,
-);
-
-type SearchCredential = (typeof SEARCH_CREDENTIALS)[number];
 
 /**
  * The three ways this step can set search up. `free` is the default; it writes
@@ -331,6 +324,8 @@ const SearchKeyRow: FC<{
 					id={inputId}
 					inputSize="lg"
 					type="password"
+					autoComplete="off"
+					spellCheck={false}
 					value={value}
 					onChange={(event) => {
 						setValue(event.target.value);

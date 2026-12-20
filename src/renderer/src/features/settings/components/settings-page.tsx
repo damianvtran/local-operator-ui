@@ -56,6 +56,7 @@ import {
 	Contrast,
 	CreditCard,
 	ExternalLink,
+	Globe,
 	Info,
 	MessageSquare,
 	Plug,
@@ -135,6 +136,7 @@ import { KeyboardShortcutsSection } from "./keyboard-shortcuts-section";
 import { McpManagementSection } from "./mcp-management-section";
 import { NotificationsSection } from "./notifications-section";
 import { RadientAccountSection } from "./radient-account-section";
+import { SearchProviders } from "./search-providers";
 import { SettingsCloseButton } from "./settings-close-surface";
 import { SettingsPanel } from "./settings-panel";
 import {
@@ -642,6 +644,7 @@ export const SettingsPage: FC = () => {
 	// The two Models-panel blocks the callout and "change model" jump between.
 	const modelSettingsRef = useRef<HTMLDivElement>(null);
 	const providersRef = useRef<HTMLDivElement>(null);
+	const searchProvidersRef = useRef<HTMLDivElement>(null);
 
 	/*
 	 * The pending focus intent, as the props each panel's own focus effect
@@ -1661,6 +1664,20 @@ export const SettingsPage: FC = () => {
 						 */
 						className="focus-visible:outline-none!"
 					>
+						{/* The model grid can run for several screens. Keep a direct route past it. */}
+						<Button
+							type="button"
+							variant="link"
+							size="sm"
+							className="mb-3 px-0"
+							onClick={() => {
+								revealInPanel(searchProvidersRef.current);
+								searchProvidersRef.current?.focus({ preventScroll: true });
+							}}
+						>
+							<Globe size={14} aria-hidden="true" />
+							{t("ui.settings.integrations.search_providers.title")}
+						</Button>
 						<ProviderGrid
 							/*
 							 * Keyed on the request nonce so a second "open this
@@ -1685,6 +1702,22 @@ export const SettingsPage: FC = () => {
 								modelSettingsRef.current?.focus({ preventScroll: true });
 							}}
 						/>
+					</SettingsSection>
+					<SettingsSection
+						title={t("ui.settings.integrations.search_providers.title")}
+						description={t(
+							"ui.settings.integrations.search_providers.description",
+						)}
+						icon={Globe}
+						id="search-providers"
+						sectionRef={searchProvidersRef}
+						className="focus-visible:outline-none!"
+						searchSection="search-providers"
+						searchSectionLabel={t(
+							"ui.settings.integrations.search_providers.title",
+						)}
+					>
+						<SearchProviders active={dialogOpen && panel === "models"} />
 					</SettingsSection>
 				</SettingsPanel>
 

@@ -1,4 +1,13 @@
 {
+	"ui.settings.integrations.credential_manifest.name_keenable_api_key": "Keenable API key",
+	"ui.settings.integrations.credential_manifest.keenable_description": "API key for web searches with Keenable.",
+	"ui.settings.integrations.search_providers.title": "Search providers",
+	"ui.settings.integrations.search_providers.description": "Add an API key or sign in where available to use your own account for web searches.",
+	"ui.settings.integrations.search_providers.keys_unavailable": "Couldn’t check saved API keys. Try again.",
+	"ui.settings.integrations.search_providers.accounts_unavailable": "Couldn’t check signed-in accounts. Try again.",
+	"ui.settings.integrations.search_providers.sign_in_failed": "Couldn’t sign in. Try again.",
+	"ui.settings.integrations.search_providers.environment": "Key from environment",
+	"ui.settings.integrations.search_providers.logout_confirm": "Sign out of {name}? Other integrations using the same service address may also be signed out.",
 	"ui.settings.integrations.add_integration_form.add_integration": "Add integration",
 	"ui.settings.integrations.add_integration_form.name": "Name",
 	"ui.settings.integrations.add_integration_form.e_g_notion": "e.g. notion",

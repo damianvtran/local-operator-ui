@@ -1,4 +1,13 @@
 {
+	"ui.settings.integrations.credential_manifest.name_keenable_api_key": "Clave de API de Keenable",
+	"ui.settings.integrations.credential_manifest.keenable_description": "Clave de API para buscar en la web con Keenable.",
+	"ui.settings.integrations.search_providers.title": "Proveedores de búsqueda",
+	"ui.settings.integrations.search_providers.description": "Para buscar en la web con tu propia cuenta, añade una clave de API o inicia sesión si el servicio lo permite.",
+	"ui.settings.integrations.search_providers.keys_unavailable": "No se pudo cargar la lista de claves de API guardadas. Vuelve a intentarlo.",
+	"ui.settings.integrations.search_providers.accounts_unavailable": "No se pudo cargar la lista de cuentas con sesión iniciada. Vuelve a intentarlo.",
+	"ui.settings.integrations.search_providers.sign_in_failed": "No se pudo iniciar sesión. Vuelve a intentarlo.",
+	"ui.settings.integrations.search_providers.environment": "Clave del entorno",
+	"ui.settings.integrations.search_providers.logout_confirm": "¿Cerrar sesión en {name}? También podría cerrarse la sesión en otras integraciones que usen la misma dirección del servicio.",
 	"ui.settings.integrations.add_integration_form.add_integration": "Añadir integración",
 	"ui.settings.integrations.add_integration_form.name": "Nombre",
 	"ui.settings.integrations.add_integration_form.e_g_notion": "p. ej., notion",

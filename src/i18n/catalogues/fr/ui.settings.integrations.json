@@ -1,4 +1,13 @@
 {
+	"ui.settings.integrations.credential_manifest.name_keenable_api_key": "Clé API Keenable",
+	"ui.settings.integrations.credential_manifest.keenable_description": "Clé API pour les recherches sur le web avec Keenable.",
+	"ui.settings.integrations.search_providers.title": "Services de recherche web",
+	"ui.settings.integrations.search_providers.description": "Pour rechercher sur le web avec votre compte, ajoutez une clé API ou connectez-vous si le service le permet.",
+	"ui.settings.integrations.search_providers.keys_unavailable": "Impossible de charger la liste des clés API enregistrées. Réessayez.",
+	"ui.settings.integrations.search_providers.accounts_unavailable": "Impossible de charger la liste des comptes connectés. Réessayez.",
+	"ui.settings.integrations.search_providers.sign_in_failed": "Connexion impossible. Réessayez.",
+	"ui.settings.integrations.search_providers.environment": "Clé issue de l’environnement",
+	"ui.settings.integrations.search_providers.logout_confirm": "Se déconnecter de {name} ? Cette action peut aussi déconnecter les autres intégrations qui utilisent la même adresse de service.",
 	"ui.settings.integrations.add_integration_form.add_integration": "Ajouter une intégration",
 	"ui.settings.integrations.add_integration_form.name": "Nom",
 	"ui.settings.integrations.add_integration_form.e_g_notion": "Ex. : notion",

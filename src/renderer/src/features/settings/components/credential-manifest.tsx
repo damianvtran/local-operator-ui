@@ -190,6 +190,8 @@ export const CREDENTIAL_MANIFEST = [
 	},
 	{
 		key: "SERP_API_KEY",
+		providerId: "serpapi",
+		brand: "SerpApi",
 		get name() {
 			return t(
 				"ui.settings.integrations.credential_manifest.name_serp_api_key",
@@ -205,6 +207,8 @@ export const CREDENTIAL_MANIFEST = [
 	},
 	{
 		key: "TAVILY_API_KEY",
+		providerId: "tavily",
+		brand: "Tavily",
 		get name() {
 			return t(
 				"ui.settings.integrations.credential_manifest.name_tavily_api_key",
@@ -220,6 +224,8 @@ export const CREDENTIAL_MANIFEST = [
 	},
 	{
 		key: "BRAVE_API_KEY",
+		providerId: "brave",
+		brand: "Brave",
 		get name() {
 			return t(
 				"ui.settings.integrations.credential_manifest.name_brave_api_key",
@@ -235,6 +241,8 @@ export const CREDENTIAL_MANIFEST = [
 	},
 	{
 		key: "EXA_API_KEY",
+		providerId: "exa",
+		brand: "Exa",
 		get name() {
 			return t("ui.settings.integrations.credential_manifest.name_exa_api_key");
 		},
@@ -248,6 +256,8 @@ export const CREDENTIAL_MANIFEST = [
 	},
 	{
 		key: "PARALLEL_API_KEY",
+		providerId: "parallel",
+		brand: "Parallel",
 		get name() {
 			return t(
 				"ui.settings.integrations.credential_manifest.name_parallel_api_key",
@@ -263,6 +273,8 @@ export const CREDENTIAL_MANIFEST = [
 	},
 	{
 		key: "PERPLEXITY_API_KEY",
+		providerId: "perplexity",
+		brand: "Perplexity",
 		get name() {
 			return t(
 				"ui.settings.integrations.credential_manifest.name_perplexity_api_key",
@@ -274,6 +286,23 @@ export const CREDENTIAL_MANIFEST = [
 			);
 		},
 		url: "https://console.perplexity.ai/",
+		type: CredentialType.Search,
+	},
+	{
+		key: "KEENABLE_API_KEY",
+		providerId: "keenable",
+		brand: "Keenable",
+		get name() {
+			return t(
+				"ui.settings.integrations.credential_manifest.name_keenable_api_key",
+			);
+		},
+		get description() {
+			return t(
+				"ui.settings.integrations.credential_manifest.keenable_description",
+			);
+		},
+		url: "https://app.keenable.ai/console/api-keys",
 		type: CredentialType.Search,
 	},
 	{
@@ -302,4 +331,10 @@ export const CREDENTIAL_MANIFEST = [
 		url: "https://docs.x.ai/docs/overview",
 		type: CredentialType.Hosting,
 	},
-];
+] as const;
+
+/** Keep optional onboarding and Settings in the same order, with no preferred service. */
+export const SEARCH_CREDENTIALS = CREDENTIAL_MANIFEST.filter(
+	(credential) => credential.type === CredentialType.Search,
+);
+export type SearchCredential = (typeof SEARCH_CREDENTIALS)[number];

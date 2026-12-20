@@ -1,4 +1,13 @@
 {
+	"ui.settings.integrations.credential_manifest.name_keenable_api_key": "Keenable API密钥",
+	"ui.settings.integrations.credential_manifest.keenable_description": "通过Keenable搜索网页时使用的API密钥。",
+	"ui.settings.integrations.search_providers.title": "搜索服务商",
+	"ui.settings.integrations.search_providers.description": "添加API密钥，即可用自己的账户搜索网页。如果服务支持登录，也可以直接登录。",
+	"ui.settings.integrations.search_providers.keys_unavailable": "无法加载已保存的API密钥列表。再试一次。",
+	"ui.settings.integrations.search_providers.accounts_unavailable": "无法加载已登录的账户列表。再试一次。",
+	"ui.settings.integrations.search_providers.sign_in_failed": "登录失败。再试一次。",
+	"ui.settings.integrations.search_providers.environment": "密钥来自环境变量",
+	"ui.settings.integrations.search_providers.logout_confirm": "要退出当前登录的{name}账户吗？使用同一服务地址的其他集成也可能会退出登录。",
 	"ui.settings.integrations.add_integration_form.add_integration": "添加集成",
 	"ui.settings.integrations.add_integration_form.name": "名称",
 	"ui.settings.integrations.add_integration_form.e_g_notion": "例如：notion",

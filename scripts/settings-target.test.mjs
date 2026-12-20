@@ -66,6 +66,7 @@ test("every old page section id resolves to the panel that now holds it", () => 
 		speech: "voice",
 		keyboard: "shortcuts",
 		providers: "models",
+		"search-providers": "models",
 		"model-settings": "models",
 		integrations: "integrations",
 		plugins: "integrations",
