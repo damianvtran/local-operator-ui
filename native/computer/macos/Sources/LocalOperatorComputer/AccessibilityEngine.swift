@@ -272,6 +272,12 @@ public final class AccessibilityEngine: @unchecked Sendable {
     /// `has_ax_window` and `is_main`, filters out empty non-AX child overlays (such as
     /// Electron inset backdrops), and sorts so index 0 is always the real primary window.
     public func listApps() -> AppsResult {
+        listApps(onlyPID: nil)
+    }
+
+    /// Activation receipts describe just the process we acted on. Don't wait on unrelated
+    /// applications' AX servers (or return their windows) after a targeted foreground action.
+    private func listApps(onlyPID: pid_t?) -> AppsResult {
         let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let windowList = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
 
@@ -286,6 +292,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
 
         for dict in windowList {
             guard let pidNum = dict[kCGWindowOwnerPID as String] as? NSNumber,
+                  onlyPID == nil || pidNum.int32Value == onlyPID,
                   let winNum = dict[kCGWindowNumber as String] as? NSNumber
             else { continue }
             let layer = (dict[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0
@@ -320,6 +327,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
         let runningApps = NSWorkspace.shared.runningApplications
             .compactMap { app -> AppInfo? in
                 let pid = app.processIdentifier
+                guard onlyPID == nil || pid == onlyPID else { return nil }
                 let rawWindows = rawWindowsByPID[pid] ?? []
                 guard WindowPIDResolver.shouldListApp(
                     bundleId: app.bundleIdentifier,
@@ -430,137 +438,251 @@ public final class AccessibilityEngine: @unchecked Sendable {
         )
     }
 
-    public func focusApp(target: Target) async throws -> AppsResult {
-        if case let .deny(code, msg) = policy.evaluateInput(target: target, isSecureEventInputEnabled: false) {
-            throw ComputerAPIError(httpStatus: 403, code: code, message: msg)
-        }
-        if let winId = target.windowId, !winId.isEmpty, windowPresence(target: target) == .notFound {
-            throw ComputerAPIError(
-                httpStatus: 404,
-                code: "window_not_found",
-                message: "Window '\(winId)' not found in '\(target.appId)'."
-            )
+    /// The input lease can be revoked while resolving the application, switching Spaces, or
+    /// waiting on AX. Check again on the dispatching queue, not just at the RPC boundary.
+    struct Activation: Sendable {
+        let target: Target
+        let policy: PolicyEngine
+        let checkLease: @Sendable () throws -> Void
+
+        func authorize(title: String? = nil, secureInput: Bool = IsSecureEventInputEnabled()) throws {
+            try Task.checkCancellation()
+            if case let .deny(code, message) = policy.evaluateInput(
+                target: target, windowTitle: title, isSecureEventInputEnabled: secureInput
+            ) {
+                throw ComputerAPIError(httpStatus: 403, code: code, message: message)
+            }
+            try checkLease()
         }
 
+        struct Foreground: Equatable, Sendable {
+            let pid: pid_t
+            let bundleId: String
+
+            static var current: Self? {
+                guard let app = NSWorkspace.shared.frontmostApplication, !app.isTerminated,
+                      app.processIdentifier > 0, let id = app.bundleIdentifier, !id.isEmpty else { return nil }
+                return Self(pid: app.processIdentifier, bundleId: id)
+            }
+        }
+
+        /// Resolving an installation or hopping to AppKit may outlive the foreground
+        /// we examined. Never activate over a different process, even a sibling with
+        /// the same bundle ID. Check the source surface as well as the destination.
+        func authorizeDispatch(from source: Foreground, current: Foreground?, sourceTitle: String?,
+                               targetTitle: String?, focusedSecure: Bool, secureInput: Bool) throws {
+            guard current == source else { throw Self.stale }
+            if case let .deny(code, message) = policy.evaluateInput(
+                bundleId: source.bundleId, windowTitle: sourceTitle,
+                isSecureInputEnabled: secureInput, isFocusedFieldSecure: focusedSecure
+            ) { throw ComputerAPIError(httpStatus: 403, code: code, message: message) }
+            try authorize(title: targetTitle, secureInput: secureInput)
+        }
+
+        static var stale: ComputerAPIError {
+            ComputerAPIError(httpStatus: 409, code: "stale_observation",
+                             message: "Could not verify the requested foreground application or window.")
+        }
+
+        func verify(_ app: NSRunningApplication) throws {
+            guard !app.isTerminated, app.processIdentifier > 0, app.bundleIdentifier == target.appId else {
+                throw Self.stale
+            }
+            if let id = target.windowId, AccessibilityEngine.windowOwnerPIDMap()[id] != app.processIdentifier {
+                throw ComputerAPIError(httpStatus: 404, code: "window_not_found",
+                                       message: "Window '\(id)' not found in '\(target.appId)'.")
+            }
+        }
+
+        /// Both launch and focus acknowledge just the observed owner. A sibling instance or
+        /// a merely visible window of the same process is not proof of the requested focus.
+        func receipt(_ snapshot: AppsResult, pid: pid_t) throws -> AppsResult {
+            guard let app = snapshot.apps.first(where: { $0.pid == pid }), app.appId == target.appId, app.frontmost else {
+                throw Self.stale
+            }
+            let focusedID = app.windows.first(where: \.focused)?.windowId
+            guard target.windowId == nil || focusedID == target.windowId else { throw Self.stale }
+            return AppsResult(apps: [app], focusedWindowId: focusedID)
+        }
+
+        /// LaunchServices resolves bundle IDs case-insensitively and may otherwise substitute a
+        /// different running installation. Only open the exact bundle we checked, never a document.
+        func launchConfiguration(at url: URL) throws -> NSWorkspace.OpenConfiguration {
+            guard target.windowId == nil, url.isFileURL, Bundle(url: url)?.bundleIdentifier == target.appId else {
+                throw Self.stale
+            }
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            config.promptsUserIfNeeded = false
+            config.createsNewApplicationInstance = false
+            config.allowsRunningApplicationSubstitution = false
+            return config
+        }
+    }
+
+    private func authorizeActivation(_ activation: Activation, from source: Activation.Foreground,
+                                     title: String?, focusedSecure: Bool) throws {
+        // WindowServer metadata must belong to this PID, not another instance.
+        let sourceTitle = findWindowMetadata(pid: source.pid, windowId: nil)?.title
+        try activation.authorizeDispatch(from: source, current: .current, sourceTitle: sourceTitle,
+                                         targetTitle: title, focusedSecure: focusedSecure,
+                                         secureInput: IsSecureEventInputEnabled())
+    }
+
+    public func focusApp(
+        target: Target, scope: CursorScope = .app,
+        onStarting: @Sendable () async -> (@Sendable () -> Void)? = { nil },
+        checkLease: @escaping @Sendable () throws -> Void = {},
+        onActivated: @Sendable (CursorAnchor?) async -> Void = { _ in }
+    ) async throws -> AppsResult {
+        let activation = Activation(target: target, policy: policy, checkLease: checkLease)
+        try activation.authorize()
+        guard let source = Activation.Foreground.current else { throw Activation.stale }
         let app = try resolveRunningApp(target: target)
         let pid = app.processIdentifier
-
-        // Activate owning app on MainActor (works across macOS Spaces when combined with AX raise).
-        let activated = await MainActor.run { () -> Bool in
+        let title = findWindowMetadata(target: target)?.title
+        try authorizeActivation(activation, from: source, title: title, focusedSecure: false)
+        let finishIntent = scope == .desktop ? await onStarting() : nil
+        defer { finishIntent?() }
+        // Keep AX messaging off the main thread. Recheck owner, title, Secure Input
+        // and the input lease on main after the final potentially slow AX read.
+        let secureField = isFocusedElementSecureField()
+        let activated = try await MainActor.run {
+            try activation.verify(app)
+            try authorizeActivation(activation, from: source, title: title, focusedSecure: secureField)
             if app.isHidden {
                 app.unhide()
+                try activation.authorize(title: title)
             }
             return app.activate(options: [.activateAllWindows])
         }
 
-        let axTrusted = AXIsProcessTrusted()
-        if axTrusted {
-            await Self.runOnAXQueue { [self] in
-                let axApp = AXUIElementCreateApplication(pid)
-                AXUIElementSetMessagingTimeout(axApp, Self.messagingTimeoutSeconds)
-                let isAlreadyFrontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
-                if !activated || !isAlreadyFrontmost || self.windowPresence(target: target) == .offSpace {
+        if AXIsProcessTrusted() {
+            try await Self.runOnAXQueue { [self] in
+                let isFrontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+                if !activated || !isFrontmost || self.windowPresence(target: target) == .offSpace {
+                    let axApp = AXUIElementCreateApplication(pid)
+                    AXUIElementSetMessagingTimeout(axApp, Self.messagingTimeoutSeconds)
+                    try activation.verify(app)
+                    try activation.authorize(title: self.findWindowMetadata(target: target)?.title)
                     _ = AXUIElementSetAttributeValue(axApp, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
                 }
             }
         }
-
-        var raisedTargetWindow = false
-        func attemptRaiseTargetWindow() async {
-            guard axTrusted, let windowId = target.windowId, !windowId.isEmpty else { return }
-            let didRaise = await Self.runOnAXQueue { [self] () -> Bool in
-                guard let windowEl = self.findAXWindow(pid: pid, windowId: windowId) else { return false }
-                if self.copyBoolAttribute(windowEl, attribute: kAXMinimizedAttribute as CFString) == true {
-                    _ = AXUIElementSetAttributeValue(windowEl, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
-                }
-                _ = AXUIElementPerformAction(windowEl, kAXRaiseAction as CFString)
-                _ = AXUIElementSetAttributeValue(windowEl, kAXMainAttribute as CFString, kCFBooleanTrue)
-                return true
-            }
-            if didRaise {
-                raisedTargetWindow = true
-            }
-        }
-        await attemptRaiseTargetWindow()
-
-        func realActivationObserved() async -> Bool {
-            await Self.runOnAXQueue { [self] in
-                guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
-                    return false
-                }
-                guard target.windowId != nil else { return true }
-                guard self.windowPresence(target: target) == .onScreen else { return false }
-                return !axTrusted || self.isFocusedInputWindow(target: target)
-            }
-        }
-
-        // Bounded settle up to ~400 ms (16 × 25 ms) off MainActor so macOS Space switches
-        // and window raises complete before returning, while already-focused windows exit in 0 ms.
-        if await !realActivationObserved() {
-            for _ in 0..<16 {
-                try await Task.sleep(nanoseconds: 25_000_000)
-                if !raisedTargetWindow && target.windowId != nil {
-                    await attemptRaiseTargetWindow()
-                }
-                if await realActivationObserved() {
-                    break
-                }
-            }
-        }
-
-        if let winId = target.windowId, !winId.isEmpty {
-            let presence = await Self.runOnAXQueue { [self] in self.windowPresence(target: target) }
-            switch presence {
-            case .onScreen:
-                break
-            case .offSpace:
-                throw ScreenCaptureErrorClassifier.makeWindowOffSpaceError(
-                    appId: target.appId,
-                    windowId: winId,
-                    reason: "window_off_space"
-                )
-            case .notFound:
-                throw ComputerAPIError(
-                    httpStatus: 404,
-                    code: "window_not_found",
-                    message: "Window '\(winId)' not found in '\(target.appId)'."
-                )
-            }
-        }
-
-        return await listAppsAsync()
+        return try await finishActivation(activation, app: app, scope: scope, onActivated: onActivated)
     }
 
-    public func launchApp(target: Target) async throws -> AppsResult {
-        if case let .deny(code, msg) = policy.evaluateInput(target: target, isSecureEventInputEnabled: false) {
-            throw ComputerAPIError(httpStatus: 403, code: code, message: msg)
+    public func launchApp(
+        target: Target, scope: CursorScope = .app,
+        onStarting: @Sendable () async -> (@Sendable () -> Void)? = { nil },
+        checkLease: @escaping @Sendable () throws -> Void = {},
+        onActivated: @Sendable (CursorAnchor?) async -> Void = { _ in }
+    ) async throws -> AppsResult {
+        let activation = Activation(target: target, policy: policy, checkLease: checkLease)
+        try activation.authorize()
+        guard target.windowId == nil, let source = Activation.Foreground.current else { throw Activation.stale }
+        try authorizeActivation(activation, from: source, title: nil, focusedSecure: false)
+        let finishIntent = scope == .desktop ? await onStarting() : nil
+        defer { finishIntent?() }
+        let existing = findRunningApp(bundleId: target.appId)
+        let workspace = NSWorkspace.shared
+        let url = existing == nil ? workspace.urlForApplication(withBundleIdentifier: target.appId) : existing?.bundleURL
+        guard let url else {
+            throw ComputerAPIError(httpStatus: 404, code: "app_not_found",
+                                   message: "No installed macOS application found for bundle ID '\(target.appId)'.")
         }
-        if let winId = target.windowId, !winId.isEmpty {
-            let existing = try resolveRunningApp(target: target)
-            await MainActor.run {
-                existing.unhide()
-                existing.activate(options: [.activateAllWindows])
+        // A running document app may have no windows. A single normal open lets the app
+        // handle reopen itself; activate() alone won't, and synthesizing New is not authorized.
+        let config = try activation.launchConfiguration(at: url)
+        if let existing { try activation.verify(existing) }
+        let secureField = isFocusedElementSecureField()
+        try authorizeActivation(activation, from: source,
+                                 title: existing == nil ? nil : findWindowMetadata(target: target)?.title,
+                                 focusedSecure: secureField)
+        let opened = try await workspace.openApplication(at: url, configuration: config)
+        guard existing == nil || existing == opened else { throw Activation.stale }
+        return try await finishActivation(activation, app: opened, scope: scope, onActivated: onActivated)
+    }
+
+    enum ActivationFrame: Equatable {
+        case pending
+        case foreground(CursorAnchor?)
+    }
+
+    /// Share focus's existing 16 × 25 ms settle budget with launch. A visible app exits on
+    /// its first exposed frame; a genuinely windowless foreground app gets a nil receipt.
+    /// Bound by elapsed time so a slow AX provider can't cost 16 messaging timeouts.
+    static func settleActivation(sample: () async throws -> ActivationFrame) async throws -> ActivationFrame {
+        let clock = ContinuousClock()
+        let interval = Duration.milliseconds(25)
+        let deadline = clock.now + interval * 16
+        while true {
+            try Task.checkCancellation()
+            let frame = try await sample()
+            if case .foreground(.some) = frame { return frame }
+            guard clock.now < deadline else { return frame }
+            try await clock.sleep(until: min(deadline, clock.now + interval))
+        }
+    }
+
+    private func finishActivation(
+        _ activation: Activation, app: NSRunningApplication, scope: CursorScope,
+        onActivated: @Sendable (CursorAnchor?) async -> Void
+    ) async throws -> AppsResult {
+        let target = activation.target
+        let pid = app.processIdentifier
+        let axTrusted = AXIsProcessTrusted()
+        var needsRaise = axTrusted && target.windowId != nil
+        let frame = try await Self.settleActivation { [self] in
+            try activation.checkLease()
+            if needsRaise, let windowId = target.windowId {
+                // A Space switch can delay AXWindow discovery. Raise once, only when the
+                // pinned handle becomes available; never send a second activation on a timer.
+                needsRaise = try await Self.runOnAXQueue { [self] in
+                    guard let window = self.findAXWindow(pid: pid, windowId: windowId) else { return true }
+                    let title = self.copyStringAttribute(window, attribute: kAXTitleAttribute as CFString)
+                    if self.copyBoolAttribute(window, attribute: kAXMinimizedAttribute as CFString) == true {
+                        try activation.verify(app)
+                        try activation.authorize(title: title)
+                        _ = AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+                    }
+                    try activation.verify(app)
+                    try activation.authorize(title: title)
+                    _ = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+                    try activation.authorize(title: title)
+                    _ = AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
+                    return false
+                }
             }
-            return await listAppsAsync()
-        }
-        if let existing = findRunningApp(bundleId: target.appId) {
-            await MainActor.run {
-                existing.unhide()
-                existing.activate(options: [.activateAllWindows])
+            return try await Self.runOnAXQueue { [self] in
+                try activation.verify(app)
+                guard NSWorkspace.shared.frontmostApplication == app else { return .pending }
+                if target.windowId != nil {
+                    guard self.windowPresence(target: target) == .onScreen,
+                          !axTrusted || self.isFocusedInputWindow(target: target) else { return .pending }
+                } else if Self.windowIDs(forPID: pid, options: [.optionOnScreenOnly, .excludeDesktopElements]).isEmpty {
+                    // Avoid AX IPC against an app that hasn't published its first window yet.
+                    return .foreground(nil)
+                }
+                let anchor = self.cursorAnchor(target: target, scope: scope)
+                guard anchor == nil || anchor?.window.pid == pid else { throw Activation.stale }
+                return .foreground(anchor)
             }
-            return await listAppsAsync()
         }
-        guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: target.appId) else {
-            throw ComputerAPIError(
-                httpStatus: 404,
-                code: "app_not_found",
-                message: "No installed macOS application found for bundle ID '\(target.appId)'."
-            )
+        guard case let .foreground(anchor) = frame, NSWorkspace.shared.frontmostApplication == app else {
+            if let id = target.windowId, windowPresence(target: target) == .offSpace {
+                throw ScreenCaptureErrorClassifier.makeWindowOffSpaceError(
+                    appId: target.appId, windowId: id, reason: "window_off_space"
+                )
+            }
+            throw Activation.stale
         }
-        let config = NSWorkspace.OpenConfiguration()
-        config.activates = true
-        _ = try await NSWorkspace.shared.openApplication(at: appURL, configuration: config)
-        return await listAppsAsync()
+        try activation.authorize(title: anchor?.window.title)
+        await onActivated(anchor)
+        let result = await Self.runOnAXQueue { [self] in self.listApps(onlyPID: pid) }
+        try activation.checkLease()
+        guard NSWorkspace.shared.frontmostApplication == app else { throw Activation.stale }
+        return try activation.receipt(result, pid: pid)
     }
 
     // MARK: - AX Observation (Tier 0)
@@ -1333,7 +1455,10 @@ public final class AccessibilityEngine: @unchecked Sendable {
     /// Locates window metadata (title & bounds) from `CGWindowListCopyWindowInfo` (no AX or Screen Recording needed).
     public func findWindowMetadata(target: Target) -> (windowId: String, title: String, bounds: Rect?)? {
         guard let app = findRunningApp(bundleId: target.appId, windowId: target.windowId) else { return nil }
-        let pid = app.processIdentifier
+        return findWindowMetadata(pid: app.processIdentifier, windowId: target.windowId)
+    }
+
+    private func findWindowMetadata(pid: pid_t, windowId: String?) -> (windowId: String, title: String, bounds: Rect?)? {
         let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
         for dict in list {
             guard let ownerPID = (dict[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
@@ -1341,7 +1466,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
                   let winNum = dict[kCGWindowNumber as String] as? NSNumber
             else { continue }
             let winId = String(winNum.uint32Value)
-            if let wanted = target.windowId, wanted != winId {
+            if let wanted = windowId, wanted != winId {
                 continue
             }
             let layer = (dict[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0

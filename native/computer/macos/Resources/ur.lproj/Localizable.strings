@@ -8,6 +8,7 @@
 "pill.placeholder.listening" = "سن رہا ہے…";
 "pill.placeholder.steer" = "اس کام کو ہدایت دیں…";
 "pill.placeholder.sending" = "بھیجا جا رہا ہے…";
+"pill.close" = "روکیں اور بند کریں";
 "pill.stop.task" = "کام روکیں";
 "pill.stop.speaking" = "بولنا روکیں";
 "pill.mic.a11y_label" = "مسلسل سننا";
@@ -20,6 +21,9 @@
 "pill.compact.menu_dismiss" = "سننا روکیں اور بند کریں";
 
 /* HUD Pill: Voice Lock live listening. Shown while the microphone is on. */
+"pill.placeholder.starting" = "مائیکروفون آن ہو رہا ہے…";
+"pill.mic.a11y_starting" = "بند، سننے کی تیاری ہو رہی ہے";
+"pill.placeholder.retry" = "دوبارہ کہیں…";
 "pill.placeholder.verifying" = "آپ کی آواز کی تصدیق ہو رہی ہے…";
 "pill.placeholder.reconnecting" = "دوبارہ منسلک ہو رہا ہے…";
 "pill.mic.a11y_verifying" = "آن، آپ کی آواز کی تصدیق ہو رہی ہے";
@@ -42,6 +46,7 @@
 "voice_lock.ended.voice_not_enabled" = "اس گفتگو کے لیے آواز اب بند ہے۔";
 "voice_lock.ended.profile_needed" = "Voice Lock کے لیے کیلیبریٹ شدہ آواز کا پروفائل درکار ہے۔ ترتیبات → تقریر کی آواز میں اپنی آواز کیلیبریٹ کریں۔";
 "voice_lock.ended.personal_auth" = "Voice Lock استعمال کرنے کے لیے ترتیبات میں اپنے ذاتی Radient اکاؤنٹ سے سائن ان کریں۔";
+"voice_lock.ended.microphone_unavailable" = "مائیکروفون سے سگنل نہیں مل رہا۔ ان پٹ ڈیوائس چیک کریں اور دوبارہ کوشش کریں۔";
 "voice_lock.ended.unavailable" = "آپ کی آواز کی تصدیق نہیں ہو سکی، اس لیے Voice Lock نے سننا بند کر دیا۔ کچھ دیر بعد دوبارہ کوشش کریں۔";
 
 /* Direct Response Card: one spoken request was not accepted. The microphone stays on and the note dismisses itself. */

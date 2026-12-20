@@ -17,6 +17,7 @@ import {
 	mkdtempSync,
 	readFileSync,
 	readdirSync,
+	renameSync,
 	rmSync,
 	statSync,
 	symlinkSync,
@@ -1876,7 +1877,10 @@ test("R3-1 + R3-2: durable exclude_defaults text blocks, real SSE nested streami
 			const pushCompanionEvent = (ev) => {
 				const queue = JSON.parse(readFileSync(eventQueueFile, "utf8"));
 				queue.push({ seq: nextSeq++, timestamp: Date.now() / 1000, ...ev });
-				writeFileSync(eventQueueFile, JSON.stringify(queue));
+				// The companion is a separate process already polling this file.
+				// Reading between truncate and write would crash its JSON parser.
+				writeFileSync(`${eventQueueFile}.new`, JSON.stringify(queue));
+				renameSync(`${eventQueueFile}.new`, eventQueueFile);
 			};
 
 			const fakeCompPath = join(dir, "fake-r3-companion.mjs");
@@ -1949,6 +1953,9 @@ server.listen(0, "127.0.0.1", () => {
 			chmodSync(fakeCompPath, 0o755);
 
 			let sseMode = "durable-snapshot";
+			let snapshotStream;
+			let deliverSnapshot;
+			let historyReads = 0;
 			const sseSnapshotSent = () =>
 				new Promise((resolveWait) => {
 					releaseStreamingDeltas = resolveWait;
@@ -2009,6 +2016,7 @@ server.listen(0, "127.0.0.1", () => {
 						req.url?.startsWith("/v1/desktop/sessions/b1b2c3d4e503/history")
 					) {
 						res.writeHead(200, { "content-type": "application/json" });
+						historyReads += 1;
 						const entries =
 							sseMode === "durable-history"
 								? [
@@ -2054,34 +2062,38 @@ server.listen(0, "127.0.0.1", () => {
 							connection: "keep-alive",
 						});
 						if (sseMode === "durable-snapshot") {
-							res.write(
-								`data: ${JSON.stringify({
-									type: "snapshot",
-									payload: {
-										history: {
-											entries: [
-												{
-													id: "asst-old",
-													payload: {
-														role: "assistant",
-														content: [{ text: "Old baseline reply" }],
+							// The resident attach can precede /messages. Do not publish the
+							// answer or force a reconnect until this turn is observing it.
+							res.flushHeaders();
+							snapshotStream = res;
+							deliverSnapshot = () =>
+								res.write(
+									`data: ${JSON.stringify({
+										type: "snapshot",
+										payload: {
+											history: {
+												entries: [
+													{
+														id: "asst-old",
+														payload: {
+															role: "assistant",
+															content: [{ text: "Old baseline reply" }],
+														},
 													},
-												},
-												{
-													id: "asst-durable-snap",
-													payload: {
-														role: "assistant",
-														// Real exclude_defaults=True durable block: no `type` key!
-														content: [{ text: "Final reply" }],
+													{
+														id: "asst-durable-snap",
+														payload: {
+															role: "assistant",
+															// Real exclude_defaults=True durable block: no `type` key!
+															content: [{ text: "Final reply" }],
+														},
 													},
-												},
-											],
+												],
+											},
+											frontend: { snapshot: { streaming: false } },
 										},
-										frontend: { snapshot: { streaming: false } },
-									},
-								})}\n\n`,
-							);
-							res.end();
+									})}\n\n`,
+								);
 							return;
 						}
 						if (sseMode === "streaming-deltas") {
@@ -2182,6 +2194,13 @@ server.listen(0, "127.0.0.1", () => {
 				log: { info: () => {}, warn: () => {}, error: () => {} },
 			});
 			assert.equal(await manager.start(), true);
+			// This fixture doesn't implement /resident. Let the startup read-only
+			// bind finish before switching between the three transport cases.
+			await waitUntil(
+				() => manager.sessionLease?.verified,
+				5_000,
+				"R3 startup lease",
+			);
 
 			const readDisplays = () => {
 				if (!existsSync(logFile)) return [];
@@ -2202,6 +2221,12 @@ server.listen(0, "127.0.0.1", () => {
 				text: "Check durable snapshot",
 			});
 			await manager.pollDirectEventsOnce();
+			await waitUntil(
+				() => deliverSnapshot && manager.sessionStream.activeTurn,
+				5_000,
+				"R3 durable snapshot observer",
+			);
+			deliverSnapshot();
 			let displays = await waitUntil(
 				() => {
 					const found = readDisplays();
@@ -2214,7 +2239,15 @@ server.listen(0, "127.0.0.1", () => {
 			assert.equal(displays[0].params.text, "Final reply");
 
 			// Case 2 (R3-1 /history fallback): durable block `{ text: "Final reply" }` with no `type`.
+			assert.equal(historyReads, 0);
 			sseMode = "durable-history";
+			// /hud/display is logged before the companion response and SSE EOF.
+			// Drain both before submitting to the deliberately non-SSE server.
+			snapshotStream.end();
+			await waitUntil(
+				() =>
+					!manager.activeDirectTasks.size && !manager.sessionStream.isConnected,
+			);
 			pushCompanionEvent({
 				kind: "direct_submit",
 				request_id: "11111111-1111-4111-8111-111111111102",
@@ -2234,6 +2267,8 @@ server.listen(0, "127.0.0.1", () => {
 			);
 			assert.equal(displays.length, 2);
 			assert.equal(displays[1].params.text, "Final reply");
+			assert.equal(historyReads, 1);
+			await waitUntil(() => !manager.activeDirectTasks.size);
 
 			// Case 3 (R3-2): `frontend.snapshot.streaming: true` holds off narration,
 			// raw deltas preserve spaces, and `changes.streaming: false` resolves final text.
@@ -6538,6 +6573,9 @@ async function startLiveRound2Harness(host, dir, bearer, options = {}) {
 		liveSupported: options.liveSupported ?? true,
 		upgradeHoldGate: null,
 		warns: [],
+		info: [],
+		interrupts: 0,
+		workerStops: [],
 		ackOk: true,
 		eventPolls: [],
 		ackCalls: [],
@@ -6735,6 +6773,10 @@ async function startLiveRound2Harness(host, dir, bearer, options = {}) {
 			if (req.url === "/voice/cue") {
 				h.cueCalls.push(params);
 				h.delivery.push(params.cue);
+				if (params.cue === "working" && h.holdWorking) {
+					h.holdWorking((applied) => reply(res, env, { applied }));
+					return;
+				}
 				reply(res, env, { applied: true });
 				return;
 			}
@@ -6813,6 +6855,8 @@ async function startLiveRound2Harness(host, dir, bearer, options = {}) {
 				);
 				return;
 			}
+			if (req.url === "/v1/desktop/voice/utterance" && h.utterance)
+				return h.utterance(res);
 			if (req.method === "GET" && req.url === "/v1/desktop/voice" && h.probe)
 				return h.probe(res);
 			if (req.url?.endsWith("/events") && h.holdAnswer) {
@@ -6840,7 +6884,9 @@ async function startLiveRound2Harness(host, dir, bearer, options = {}) {
 				);
 				return;
 			}
+			if (req.url?.endsWith("/stop")) h.workerStops.push(req.url);
 			if (req.url?.includes("/v1/desktop/sessions/")) {
+				if (req.url.endsWith("/interrupt")) h.interrupts++;
 				res.end(JSON.stringify({ result: { messages: [] } }));
 				return;
 			}
@@ -6933,7 +6979,7 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 		onVoiceLockNotice: (notice) => h.notices.push(notice),
 		liveFlushDrainMs: options.liveFlushDrainMs ?? 600,
 		log: {
-			info: () => {},
+			info: (line) => h.info.push(line),
 			warn: (line) => h.warns.push(String(line)),
 			error: (line) => h.warns.push(String(line)),
 		},
@@ -6986,20 +7032,25 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 	return h;
 }
 
-async function withRoutedMic(run) {
+async function withRoutedMic(run, liveSupported = true) {
 	const { host, cleanup } = await loadModules();
 	try {
 		await withTempDir(async (dir) => {
-			const h = await startLiveRound2Harness(host, dir, "test-routed-mic");
+			const h = await startLiveRound2Harness(host, dir, "test-routed-mic", {
+				liveSupported,
+			});
 			try {
 				assert.equal(await h.manager.start(), true);
-				await waitUntil(() => h.eventPolls.some((p) => p.host_voice_routing));
+				await waitUntil(() =>
+					h.eventPolls.some((p) => p.host_voice_routing === liveSupported),
+				);
 				// Discard pre-declaration startup polls so post-4501 assertions wait for the real drop.
 				h.eventPolls.length = 0;
 				let seq = 0;
-				const press = () =>
+				const press = (reason = null) =>
 					h.pushEvent({
 						kind: "voice_toggle",
+						reason,
 						enabled: true,
 						binding_id: "direct-round3",
 						request_id: `11111111-1111-4111-8111-${String(++seq).padStart(12, "0")}`,
@@ -7013,6 +7064,766 @@ async function withRoutedMic(run) {
 		cleanup();
 	}
 }
+
+for (const failure of ["before 409", "during enable", "after admission"]) {
+	test(`Voice resume: cold local input failure ${failure} retires only the retry slot`, async () => {
+		await withRoutedMic(async (h, press) => {
+			const binding_id = "direct-round3";
+			const voice_capture = { binding_id, generation: "12345678" };
+			const scope = { binding_id, voice_capture };
+			let rejectFirst;
+			let finishEnable;
+			let attempts = 0;
+			h.utterance = (res) => {
+				if (++attempts === 1) {
+					rejectFirst = () => {
+						res.writeHead(409);
+						res.end(JSON.stringify({ detail: { code: "voice_not_enabled" } }));
+					};
+					if (failure !== "before 409") rejectFirst();
+					return;
+				}
+				res.end(
+					JSON.stringify({
+						result: {
+							text: "synthetic",
+							admission: { assistant_reply: "Done" },
+						},
+					}),
+				);
+			};
+			if (failure === "during enable") {
+				h.voiceSlotHandler = (body, _req, res) => {
+					h.activeVoiceSlotSessionId = body.session_id;
+					h.voiceSlotHandler = null;
+					finishEnable = () => res.end("{}");
+				};
+			}
+			h.pushEvent({ kind: "voice_onset", ...scope });
+			h.pushEvent({
+				kind: "voice_utterance",
+				...scope,
+				request_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+				audio_b64: "AAAAAA==",
+				sample_rate: 16000,
+			});
+			await waitUntil(() => rejectFirst);
+			if (failure === "during enable") await waitUntil(() => finishEnable);
+			const lease = h.manager.sessionLease;
+			const fail = (request_id, capture = voice_capture) =>
+				h.pushEvent({
+					kind: "voice_mute",
+					reason: "input_failed",
+					binding_id,
+					request_id,
+					voice_capture: capture,
+				});
+			const ack = (id) => h.ackCalls.find((a) => a.request_id === id);
+			if (failure === "after admission") {
+				await waitUntil(
+					() => h.hudDisplayCalls.length && !h.manager.activeDirectTasks.size,
+				);
+				assert.equal(h.activeVoiceSlotSessionId, lease.sessionId);
+				fail("wrong-generation", { ...voice_capture, generation: "12345677" });
+				await waitUntil(() => ack("wrong-generation"));
+				assert.equal(ack("wrong-generation").accepted, false);
+				assert.equal(h.activeVoiceSlotSessionId, lease.sessionId);
+			}
+			fail("failure");
+			if (finishEnable) {
+				// Use the next event poll as a barrier: failure arrived before enable resolved.
+				await waitUntil(() => h.eventPolls.some((p) => p.after_seq === 3));
+				finishEnable();
+			}
+			await waitUntil(() => ack("failure"));
+			if (failure === "before 409") rejectFirst();
+			await waitUntil(() => !h.manager.activeDirectTasks.size);
+			assert.equal(ack("failure").accepted, true);
+			assert.equal(attempts, failure === "after admission" ? 2 : 1);
+			assert.deepEqual(
+				h.voiceSlotCalls.map((c) => c.body.op),
+				failure === "before 409" ? [] : ["enable", "disable"],
+			);
+			assert.equal(h.activeVoiceSlotSessionId, null);
+			assert.equal(h.manager.companionVoiceLease, null);
+			assert.equal(h.manager.sessionLease, lease);
+			assert.equal(h.interrupts, 0);
+			assert.deepEqual(h.workerStops, []);
+			assert.equal(h.wsConnections.length, 0);
+			if (failure === "after admission") {
+				const next = press("stage_a_resume");
+				fail("retired");
+				await waitUntil(
+					() => ack("retired") && h.voiceToggleCalls.some((p) => p.enabled),
+				);
+				assert.equal(ack("retired").accepted, false);
+				assert.deepEqual(
+					h.voiceToggleCalls.at(-1).voice_capture,
+					next.voice_capture,
+				);
+				assert.equal(h.activeVoiceSlotSessionId, lease.sessionId);
+			}
+		}, false);
+	});
+}
+
+test("Voice resume: a claimed Stage A hotkey reuses the warm lease; input failure releases only its generation", async () => {
+	await withRoutedMic(async (h, press) => {
+		h.holdAnswer = () => {};
+		const bindingId = "direct-round3";
+		const bound = await h.manager.bindSessionOnce(bindingId, undefined, true);
+		await waitUntil(() => h.manager.sessionStream.isConnected);
+		const ensures = h.ensureCalls.length;
+		const first = press("stage_a_resume");
+		await waitUntil(() => h.voiceToggleCalls.length);
+		assert.equal(h.ackCalls[0].accepted, true);
+		assert.deepEqual(h.ackCalls[0].voice_capture, first.voice_capture);
+		assert.deepEqual(h.voiceToggleCalls[0], {
+			binding_id: bindingId,
+			voice_capture: first.voice_capture,
+			enabled: true,
+			stream_mode: false,
+		});
+		assert.equal(h.activeVoiceSlotSessionId, bound.sessionId);
+		assert.equal(h.wsConnections.length, 0);
+		const fail = (request_id) =>
+			h.pushEvent({
+				kind: "voice_mute",
+				reason: "input_failed",
+				request_id,
+				binding_id: bindingId,
+				voice_capture: first.voice_capture,
+			});
+		fail("input-failed");
+		await waitUntil(() =>
+			h.ackCalls.some((a) => a.request_id === "input-failed"),
+		);
+		assert.equal(h.activeVoiceSlotSessionId, null);
+		assert.equal(h.voiceToggleCalls[1].enabled, false);
+		assert.deepEqual(h.voiceToggleCalls[1].voice_capture, first.voice_capture);
+		const next = press("stage_a_resume");
+		await waitUntil(() => h.voiceToggleCalls.length === 3);
+		fail("input-failed-late");
+		await waitUntil(() =>
+			h.ackCalls.some((a) => a.request_id === "input-failed-late"),
+		);
+		assert.deepEqual(
+			h.voiceToggleCalls.at(-1).voice_capture,
+			next.voice_capture,
+		);
+		assert.equal(h.activeVoiceSlotSessionId, bound.sessionId);
+		assert.equal(h.ensureCalls.length, ensures);
+		assert.deepEqual(
+			h.voiceSlotCalls.map((c) => c.body.op),
+			["enable", "disable", "enable"],
+		);
+		assert.equal(h.interrupts, 0);
+	}, false);
+});
+
+test("Voice resume: an unclaimed, failed, unknown or revoked probe cannot authorize Stage A", async () => {
+	await withRoutedMic(async (h, press) => {
+		for (const failure of ["unclaimed", "unavailable", "unknown", "revoked"]) {
+			h.ackOk = failure !== "unclaimed";
+			let held;
+			h.probe = (res) => {
+				if (failure === "revoked") {
+					held = res;
+					return;
+				}
+				if (failure === "unavailable") res.writeHead(503);
+				res.end(JSON.stringify({ result: {} }));
+			};
+			const event = press("stage_a_resume");
+			if (failure === "revoked") {
+				await waitUntil(() => held);
+				h.pushEvent({
+					kind: "direct_cancel",
+					binding_id: event.binding_id,
+					voice_capture: event.voice_capture,
+					reason: "stop_button",
+				});
+				await waitUntil(() => h.cancelPlaybackCalls);
+				held.end(
+					JSON.stringify({ result: { voice_lock_live_supported: false } }),
+				);
+			}
+			await waitUntil(() =>
+				h.ackCalls.some(
+					(a) => a.request_id === event.request_id && !a.accepted,
+				),
+			);
+			assert.equal(h.voiceSlotCalls.length, 0, failure);
+			assert.equal(h.voiceToggleCalls.length, 0, failure);
+			assert.equal(h.wsConnections.length, 0, failure);
+		}
+	}, false);
+});
+
+test("Voice resume: live input failure while verifying discards without flush or worker interrupt", async () => {
+	await withRoutedMic(async (h, press) => {
+		const event = press();
+		await waitUntil(() => h.manager.getVoiceLockLiveState().mode === "live");
+		const conn = h.lastConn();
+		conn.sendJson({ type: "status", state: "verifying", episode_id: 1 });
+		await waitUntil(() => h.cues().includes("verifying"));
+		h.pushEvent({
+			kind: "voice_mute",
+			reason: "input_failed",
+			request_id: "input-failed-live",
+			binding_id: event.binding_id,
+			voice_capture: event.voice_capture,
+		});
+		await waitUntil(
+			() =>
+				conn.closedByClient &&
+				h.ackCalls.some((a) => a.request_id === "input-failed-live"),
+		);
+		assert.equal(h.flushed(conn), false);
+		assert.equal(h.activeVoiceSlotSessionId, null);
+		assert.equal(h.interrupts, 0);
+		assert.deepEqual(h.notices, []);
+	});
+});
+
+test("Voice slot: mute and full off join onClosed's exact pending disable, not the next press", async () => {
+	await withRoutedMic(async (h) => {
+		const bindingId = "owned-slot";
+		for (const mute of [true, false]) {
+			await h.startLive(bindingId);
+			let disable;
+			h.voiceSlotHandler = (body, _req, res) => {
+				if (body.op === "disable") disable = res;
+			};
+			let settled = false;
+			const stop = (
+				mute
+					? h.manager.muteVoice(bindingId)
+					: h.manager.toggleVoice({ bindingId, enabled: false })
+			).then(() => {
+				settled = true;
+			});
+			await waitUntil(() => disable);
+			assert.equal(settled, false);
+			const next = Promise.withResolvers();
+			// Deliberately hold the next queued operation to catch a whole-chain drain.
+			const queued = h.manager.enqueueVoiceSlotOp(() => next.promise);
+			try {
+				h.activeVoiceSlotSessionId = null;
+				h.voiceSlotHandler = null;
+				disable.end(JSON.stringify({ result: { active: null } }));
+				await withTimeout(stop, 5_000, "old epoch finished before next op");
+			} finally {
+				next.resolve();
+				await queued;
+			}
+		}
+		assert.deepEqual(
+			h.voiceSlotCalls.map((c) => c.body.op),
+			["enable", "disable", "enable", "disable"],
+		);
+	});
+});
+
+test("Live feedback: a cold verifying-only onset stages an early ACK, then dispatches only after admission", async () => {
+	await withRoutedMic(async (h) => {
+		let events;
+		h.holdAnswer = (res) => {
+			events = res;
+		};
+		const conn = await h.startLive("synthetic-cold");
+		conn.sendJson({ type: "status", state: "verifying", episode_id: 1 });
+		await waitUntil(() => events && h.cues().includes("verifying"));
+		const feed = (payload) =>
+			events.write(`data: ${JSON.stringify({ type: "event", payload })}\n\n`);
+		const turn = { turn_id: "cold", generation: 1 };
+		feed({
+			...turn,
+			type: "computer_hud_display",
+			source: "system1",
+			state: "ack",
+			text: "",
+			step: "Starting",
+			hud_seq: 1,
+			await_settlement: true,
+		});
+		feed({
+			...turn,
+			type: "computer_hud_display",
+			source: "system2",
+			state: "done",
+			text: "Finished",
+			hud_seq: 2,
+		});
+		feed({ ...turn, type: "computer_turn_settled", outcome: "complete" });
+		// A subsequent SSE event proves these frames arrived before WS admission.
+		feed({ type: "computer_worker_started", worker_id: "barrier" });
+		await waitUntil(() => h.manager.sessionStream.activeWorkerId === "barrier");
+		feed({ type: "computer_worker_done", worker_id: "barrier" });
+		await waitUntil(() => !h.manager.sessionStream.activeWorkerId);
+		assert.equal(h.cancelPlaybackCalls, 0);
+		assert.deepEqual(h.hudDisplayCalls, []);
+		conn.sendJson({
+			type: "transcript.admitted",
+			episode_id: 1,
+			segment_seq: 1,
+			text: "synthetic",
+			admission: { assistant_reply: "Unsettled fallback" },
+		});
+		await waitUntil(() =>
+			h.hudDisplayCalls.some((c) => c.state !== "streaming"),
+		);
+		assert.deepEqual(
+			h.hudDisplayCalls.map((c) => c.text),
+			["", "Finished"],
+		);
+		assert.equal(h.cues().at(-1), "working");
+	});
+});
+
+test("Live feedback: stale working never requests speech; replacement and post-terminal mute fence pending speech without stopping work", async () => {
+	await withRoutedMic(async (h, press) => {
+		let sse;
+		h.holdAnswer = (res) => {
+			sse = res;
+		};
+		const { binding_id: bindingId } = press();
+		await waitUntil(
+			() => sse && h.manager.getVoiceLockLiveState().mode === "live",
+		);
+		const send = (payload) =>
+			sse.write(`data: ${JSON.stringify({ type: "event", payload })}\n\n`);
+		const verification = Promise.withResolvers();
+		const requests = [];
+		const played = [];
+		h.manager.onSpeakMessage = async (session, id, signal) => {
+			requests.push({ session, id, signal });
+			await verification.promise;
+			if (!signal.aborted) played.push(id);
+		};
+		let release;
+		h.holdWorking = (resume) => {
+			release = resume;
+		};
+		const hint = async (generation, state) => {
+			h.lastConn().sendJson({
+				type: "transcript.admitted",
+				episode_id: generation,
+				segment_seq: generation,
+				text: "synthetic prompt",
+				admission: { admitted: true },
+			});
+			await waitUntil(
+				() => h.cues().filter((c) => c === "working").length === generation,
+			);
+			send({
+				type: "computer_hud_display",
+				source: "system2",
+				generation,
+				hud_seq: 1,
+				text: "Not the speech source",
+				state,
+				speak: true,
+				message_id: `msg-${generation}`,
+			});
+			await waitUntil(
+				() => h.manager.sessionStream.lastObservedHudGeneration === generation,
+			);
+		};
+		try {
+			await hint(1, "acting");
+			assert.deepEqual(requests, []);
+			release(false);
+			h.holdWorking = null;
+			await waitUntil(() => !h.manager.activeDirectTasks.size);
+			assert.deepEqual(requests, []);
+			assert.deepEqual(h.hudDisplayCalls, []);
+			await hint(2, "acting");
+			await waitUntil(() => requests.length === 1);
+			assert.equal(requests[0].signal.aborted, false);
+			await hint(3, "done");
+			send({ type: "turn_end" });
+			send({ type: "computer_worker_started", worker_id: "late-worker" });
+			await waitUntil(
+				() =>
+					!h.manager.activeDirectTasks.size &&
+					requests.length === 2 &&
+					h.manager.sessionStream.activeWorkerId === "late-worker",
+			);
+			assert.deepEqual(
+				requests.map((r) => r.id),
+				["msg-2", "msg-3"],
+			);
+			assert.equal(requests[0].signal.aborted, true);
+			assert.equal(requests[1].signal.aborted, false);
+			const session = h.manager.sessionLease.sessionId;
+			assert.equal(requests[1].session, session);
+			await h.manager.muteVoice(bindingId);
+			assert.equal(requests[1].signal.aborted, true);
+			verification.resolve();
+			await waitUntil(() => h.manager.pendingSpeech.size === 0);
+			assert.deepEqual(played, []);
+			assert.equal(h.interrupts, 0);
+			assert.deepEqual(h.workerStops, []);
+			// Even a second binding mapped to that same dedicated lease doesn't
+			// own the acknowledged request. Neither can stop it by guessing the ID.
+			await h.manager.bindSessionOnce("other-bound", undefined, true);
+			for (const other of ["unknown", "other-bound", bindingId]) {
+				const request_id = `stop-${other}`;
+				h.pushEvent({
+					kind: "direct_cancel",
+					binding_id: other,
+					request_id,
+					reason: "stop_button",
+				});
+				await waitUntil(() =>
+					h.ackCalls.some((a) => a.request_id === request_id),
+				);
+				assert.equal(h.interrupts, other === bindingId ? 1 : 0);
+				assert.deepEqual(
+					h.workerStops,
+					other === bindingId
+						? ["/v1/desktop/computer/workers/late-worker/stop"]
+						: [],
+				);
+			}
+			assert.equal(h.manager.sessionLease.sessionId, session);
+			assert.deepEqual(h.hudHideCalls, []);
+		} finally {
+			verification.resolve();
+		}
+	});
+});
+
+test("Live feedback: passive hide aborts pending voice.text, queued activation and legacy unmute without interrupt", async () => {
+	await withRoutedMic(async (h, press) => {
+		const first = press();
+		await waitUntil(() => h.manager.getVoiceLockLiveState().mode === "live");
+		const conn = h.lastConn();
+		const gate = Promise.withResolvers();
+		let speechSignal;
+		h.manager.onSpeakMessage = async (_session, _message, signal) => {
+			speechSignal = signal;
+			await gate.promise;
+		};
+		const speech = h.manager.requestServerVoiceSpeak(
+			h.manager.sessionLease.sessionId,
+			"synthetic",
+			h.manager.sessionLease.relay,
+		);
+		try {
+			h.pushEvent({
+				kind: "direct_cancel",
+				reason: "hud_hidden",
+				binding_id: first.binding_id,
+				voice_capture: first.voice_capture,
+			});
+			await waitUntil(() => conn.closedByClient);
+			assert.equal(speechSignal.aborted, true);
+			assert.equal(h.flushed(conn), false);
+			let held;
+			h.probe = (res) => {
+				held = res;
+			};
+			const pending = press();
+			await waitUntil(() => held);
+			h.pushEvent({
+				kind: "direct_cancel",
+				reason: "hud_hidden",
+				binding_id: pending.binding_id,
+				voice_capture: pending.voice_capture,
+			});
+			await waitUntil(() => h.cancelPlaybackCalls === 2);
+			h.probe = null;
+			held.end(JSON.stringify({ result: { voice_lock_live_supported: true } }));
+			h.pushEvent({
+				kind: "voice_unmute",
+				binding_id: pending.binding_id,
+				request_id: "stale-unmute",
+			});
+			await waitUntil(() =>
+				h.ackCalls.some((a) => a.request_id === "stale-unmute" && !a.accepted),
+			);
+			assert.equal(h.interrupts, 0);
+			assert.equal(h.streamRequests.length, 1);
+			assert.equal(h.manager.getVoiceLockLiveState().mode, "idle");
+		} finally {
+			gate.resolve();
+			await speech;
+		}
+	});
+});
+
+test("Live feedback: admission ends checking and late verification cannot replace a task", async () => {
+	await withRoutedMic(async (h) => {
+		const binding = "synthetic-live";
+		const conn = await h.startLive(binding);
+		const send = (state) =>
+			conn.sendJson({ type: "status", state, episode_id: 7 });
+		send("verifying");
+		conn.sendJson({
+			type: "transcript.admitted",
+			episode_id: 7,
+			segment_seq: 1,
+			text: "synthetic prompt",
+			admission: { assistant_reply: "Synthetic reply" },
+		});
+		send("verifying");
+		await waitUntil(() => h.hudDisplayCalls.length === 1);
+		assert.equal(h.manager.getVoiceLockLiveState().cue, "listening");
+		assert.deepEqual(h.cues(), ["verifying", "working"]);
+		const prefix = "[computer] voice_flow ";
+		const rows = () =>
+			h.info
+				.filter((line) => line.startsWith(prefix))
+				.map((line) => JSON.parse(line.slice(prefix.length)));
+		await waitUntil(() => rows().some((row) => row.stage === "terminal"));
+		// Non-numeric and unsafe counters and arbitrary remote payloads are not telemetry.
+		conn.sendJson({
+			type: "transcript.refused",
+			episode_id: "secret-id",
+			segment_seq: 1e99,
+			code: "secret-code",
+			text: "secret-text",
+		});
+		await waitUntil(() => rows().some((row) => row.stage === "refused"));
+		const digest = createHash("sha256")
+			.update(h.manager.sessionLease.sessionId)
+			.digest("hex");
+		const trace = rows();
+		assert.deepEqual(
+			trace.map((r) => r.stage),
+			[
+				"start",
+				"ready",
+				"verifying",
+				"admitted",
+				"dispatch",
+				"working_applied",
+				"first_hud",
+				"terminal",
+				"refused",
+			],
+		);
+		for (const row of trace) {
+			assert.equal(row.computer, digest);
+			assert.equal(row.stream, 1);
+			for (const [key, value] of Object.entries(row)) {
+				if (key === "stage" || key === "computer") continue;
+				assert.ok(
+					[
+						"stream",
+						"elapsed_ms",
+						"attempt",
+						"attempt_ms",
+						"episode_id",
+						"segment_seq",
+					].includes(key),
+				);
+				assert.ok(Number.isSafeInteger(value) && value >= 0);
+			}
+		}
+		assert.deepEqual(
+			trace.filter((r) => r.attempt === 1).map((r) => r.episode_id),
+			Array(6).fill(7),
+		);
+		assert.equal(trace.at(-2).segment_seq, 1);
+		assert.equal(trace.at(-1).attempt, 2);
+		assert.equal(trace.at(-1).segment_seq, undefined);
+		assert.equal(trace.at(-1).episode_id, undefined);
+		for (const needle of [
+			binding,
+			"synthetic prompt",
+			"Synthetic reply",
+			"vls_r2_",
+			"secret-",
+			h.manager.sessionLease.sessionId,
+			h.capture.generation,
+		]) {
+			assert.ok(!h.info.concat(h.warns).some((line) => line.includes(needle)));
+		}
+	});
+});
+
+test("Live feedback: silent input failure discards without flushing or blaming Voice Lock", async () => {
+	await withRoutedMic(async (h, press) => {
+		const pressEvent = press();
+		await waitUntil(() => h.manager.getVoiceLockLiveState().mode === "live");
+		const conn = h.lastConn();
+		const frame = (type, message) =>
+			encodeVoiceStreamFrame(type, Buffer.from(JSON.stringify(message)));
+		h.activeStreamRes.end(
+			Buffer.concat([
+				frame(0x02, {
+					type: "audio.silence_gap",
+					duration_ms: 500,
+					pcm_offset_samples: 0,
+				}),
+				frame(0x03, { type: "stream.discard", reason: "input_failed" }),
+			]),
+		);
+		await waitUntil(() => conn.closedByClient && !h.activeVoiceSlotSessionId);
+		assert.equal(h.flushed(conn), false);
+		assert.deepEqual(h.notices, []);
+		assert.equal(h.manager.getVoiceLockLiveState().mode, "failed_closed");
+		assert.deepEqual(h.cueCalls, [
+			{
+				cue: "ended",
+				code: "microphone_unavailable",
+				binding_id: pressEvent.binding_id,
+				voice_capture: pressEvent.voice_capture,
+			},
+		]);
+		const stages = h.info
+			.filter((line) => line.includes("voice_flow "))
+			.map((line) => JSON.parse(line.split("voice_flow ")[1]).stage);
+		assert.equal(stages.includes("first_audio"), false);
+		assert.ok(stages.includes("first_gap"));
+		assert.ok(stages.includes("input_failed"));
+	});
+});
+
+test("Live feedback: in-band discard stops the pump without waiting for EOF or long-poll cancellation", async () => {
+	await withRoutedMic(async (h) => {
+		const conn = await h.startLive("synthetic-discard");
+		const pcm = encodeVoiceStreamFrame(0x01, Buffer.alloc(10));
+		h.activeStreamRes.write(
+			Buffer.concat([
+				pcm,
+				encodeVoiceStreamFrame(0x03, Buffer.from('{"type":"stream.discard"}')),
+				pcm,
+			]),
+		);
+		await waitUntil(
+			() => conn.closedByClient || conn.receivedBinary.length > 1,
+		);
+		assert.equal(conn.receivedBinary.length, 1);
+		assert.equal(conn.closedByClient, true);
+		assert.equal(h.flushed(conn), false);
+	});
+});
+
+test("Typed dismissal: a terminal answer ends steering, not the bound worker's Stop target", async () => {
+	await withRoutedMic(async (h) => {
+		let sse;
+		h.holdAnswer = (stream) => {
+			sse = stream;
+		};
+		const send = (payload) =>
+			sse.write(`data: ${JSON.stringify({ type: "event", payload })}\n\n`);
+		const submit = async (binding_id, request_id, generation) => {
+			h.pushEvent({
+				kind: "direct_submit",
+				binding_id,
+				request_id,
+				text: "Synthetic job",
+			});
+			await waitUntil(
+				() =>
+					sse &&
+					h.ackCalls.some((a) => a.request_id === request_id && a.accepted),
+			);
+			send({
+				type: "computer_worker_started",
+				worker_id: `worker-${generation}`,
+			});
+			send({
+				type: "computer_hud_display",
+				source: "system2",
+				generation,
+				hud_seq: 1,
+				text: "Done",
+				state: "done",
+			});
+			send({ type: "turn_end" });
+			await waitUntil(
+				() =>
+					h.hudDisplayCalls.length >= generation &&
+					!h.manager.activeDirectTasks.size &&
+					!h.manager.sessionStream.activeWorkerId,
+			);
+		};
+		const stop = async (binding_id) => {
+			const request_id = `stop-${h.ackCalls.length}`;
+			h.pushEvent({
+				kind: "direct_cancel",
+				binding_id,
+				request_id,
+				reason: "stop_button",
+			});
+			await waitUntil(() =>
+				h.ackCalls.some((a) => a.request_id === request_id),
+			);
+		};
+		await submit("typed-a", "11111111-1111-4111-8111-111111111111", 1);
+		const session = h.manager.sessionLease.sessionId;
+		await submit("typed-b", "22222222-2222-4222-8222-222222222222", 2);
+		send({ type: "computer_worker_done", worker_id: "worker-1" });
+		await stop("typed-a");
+		assert.equal(h.interrupts, 0);
+		assert.deepEqual(h.workerStops, []);
+		await stop("typed-b");
+		await waitUntil(() => h.workerStops.length === 1);
+		assert.equal(h.interrupts, 1);
+		assert.deepEqual(h.workerStops, [
+			"/v1/desktop/computer/workers/worker-2/stop",
+		]);
+		await submit("typed-c", "33333333-3333-4333-8333-333333333333", 3);
+		assert.equal(h.manager.sessionStream.workerIdForStop, "worker-3");
+		send({ type: "computer_worker_done", worker_id: "worker-3" });
+		await waitUntil(() => !h.manager.sessionStream.workerIdForStop);
+		await stop("typed-c");
+		assert.equal(h.workerStops.length, 1);
+		assert.equal(h.manager.sessionLease.sessionId, session);
+	}, false);
+});
+
+test("Live feedback: stale dismissal leaves a re-press untouched, Stop discards verification", async () => {
+	await withRoutedMic(async (h, press) => {
+		const old = press();
+		await waitUntil(() => h.manager.getVoiceLockLiveState().mode === "live");
+		const first = h.lastConn();
+		h.pushEvent({
+			kind: "voice_mute",
+			binding_id: old.binding_id,
+			voice_capture: old.voice_capture,
+		});
+		await waitUntil(() => first.closedByClient);
+		const current = press();
+		await waitUntil(
+			() =>
+				h.manager.getVoiceLockLiveState().mode === "live" &&
+				h.lastConn() !== first,
+		);
+		const conn = h.lastConn();
+		conn.sendJson({ type: "status", state: "verifying", episode_id: 1 });
+		await waitUntil(() => h.cues().includes("verifying"));
+		h.reset();
+		const cancel = (event, reason) =>
+			h.pushEvent({
+				kind: "direct_cancel",
+				binding_id: event.binding_id,
+				voice_capture: event.voice_capture,
+				reason,
+			});
+		cancel(old, "hud_hidden");
+		cancel({ binding_id: "retired-binding" }, "stop_button");
+		// Acknowledgements are a barrier on the real direct-event channel.
+		await waitUntil(() => h.cancelPlaybackCalls || h.ackCalls.length >= 2);
+		assert.equal(h.cancelPlaybackCalls, 0);
+		assert.equal(conn.closedByClient, false);
+		assert.ok(h.activeVoiceSlotSessionId);
+		cancel(current, "stop_button");
+		await waitUntil(
+			() =>
+				conn.closedByClient &&
+				h.manager.getVoiceLockLiveState().mode === "idle",
+		);
+		assert.equal(h.flushed(conn), false);
+		assert.equal(h.manager.getVoiceLockLiveState().cue, null);
+		assert.equal(h.cancelPlaybackCalls, 1);
+	});
+});
 
 for (const command of ["stop", "hide"]) {
 	test(`Stage B: first ${command} after 4501 and a local re-press targets that generation`, async () => {
@@ -7575,7 +8386,7 @@ test("Stage B round 2 (D2/D3/D5): only server-verified speech interrupts; verify
 			h = await startLiveRound2Harness(host, dir, "unit-test-r2-cues");
 			assert.equal(await h.manager.start(), true);
 			const bindingId = "r2-cues";
-			const conn = await h.startLive(bindingId);
+			let conn = await h.startLive(bindingId);
 			await new Promise((ok) => setTimeout(ok, 150));
 			assert.deepEqual(
 				h.cues(),
@@ -7584,7 +8395,8 @@ test("Stage B round 2 (D2/D3/D5): only server-verified speech interrupts; verify
 			);
 			h.reset();
 
-			// --- A bystander-only sequence never interrupts and never touches the HUD ---
+			// The first failed attempt needs feedback even without an onset. Both outcomes
+			// carry the same neutral mic hint, never a speaker label, popup or interruption.
 			const statsBefore = h.manager.getVoiceLockStats();
 			conn.sendJson({
 				type: "status",
@@ -7619,7 +8431,13 @@ test("Stage B round 2 (D2/D3/D5): only server-verified speech interrupts; verify
 				0,
 				"a bystander must not cut playback",
 			);
-			assert.deepEqual(h.cues(), [], "a bystander must not change the Pill");
+			assert.deepEqual(h.cues(), ["listening", "listening", "listening"]);
+			for (const cue of h.cueCalls) {
+				assert.equal(cue.code, "try_again");
+				assert.equal(cue.text, undefined);
+				assert.equal(cue.user_text, undefined);
+			}
+			h.reset();
 			assert.equal(h.hudDisplayCalls.length, 0);
 			assert.equal(h.notices.length, 0);
 
@@ -7639,14 +8457,15 @@ test("Stage B round 2 (D2/D3/D5): only server-verified speech interrupts; verify
 				1,
 				"speech_detected runs the voice_onset interrupt path exactly once",
 			);
-			conn.sendJson({ type: "status", state: "verifying", episode_id: "e4" });
-			// It turned out not to be the user after all: the Pill returns, silently.
+			conn.sendJson({ type: "status", state: "verifying", episode_id: 4 });
+			// A negative verdict ends verification even if the old cue arrives again.
 			conn.sendJson({
 				type: "status",
 				state: "filtered_bystander",
-				episode_id: "e4",
+				episode_id: 4,
 			});
-			conn.sendJson({ type: "status", state: "listening", episode_id: "e4" });
+			conn.sendJson({ type: "status", state: "listening", episode_id: 4 });
+			conn.sendJson({ type: "status", state: "verifying", episode_id: 4 });
 			await waitUntil(
 				() => h.cues().length >= 3,
 				WAIT_MS,
@@ -7662,6 +8481,7 @@ test("Stage B round 2 (D2/D3/D5): only server-verified speech interrupts; verify
 			for (const cue of h.cueCalls) {
 				assert.deepEqual(Object.keys(cue).sort(), [
 					"binding_id",
+					...(cue.cue === "listening" ? ["code"] : []),
 					"cue",
 					"voice_capture",
 				]);
@@ -7704,21 +8524,23 @@ test("Stage B round 2 (D2/D3/D5): only server-verified speech interrupts; verify
 
 			// Queue a cue directly before a synchronous answer. Working must not arrive last.
 			h.reset();
-			conn.sendJson({ type: "status", state: "verifying", episode_id: "e5" });
+			conn.sendJson({ type: "status", state: "verifying", episode_id: 5 });
 			conn.sendJson({
 				type: "transcript.admitted",
 				segment_seq: 1,
-				episode_id: "e5",
+				episode_id: 5,
 				text: USER_WORDS,
 				path: "radient_voice_lock_live",
 				admission: { admitted: true, assistant_reply: "Opened Calendar." },
 				speaker_isolation: {},
 			});
+			conn.sendJson({ type: "status", state: "verifying", episode_id: 5 });
 			await waitUntil(
 				() => h.hudDisplayCalls.length === 1,
 				WAIT_MS,
 				"answer card after an admitted transcript",
 			);
+			assert.equal(h.manager.getVoiceLockLiveState().cue, "listening");
 			assert.deepEqual(h.delivery, ["verifying", "working", "answer"]);
 			const working = h.cueCalls.filter((c) => c.cue === "working");
 			assert.equal(
@@ -7784,7 +8606,7 @@ test("Stage B round 2 (D2/D3/D5): only server-verified speech interrupts; verify
 			assert.equal(conn.closedByClient, false);
 			assert.equal(h.flushed(conn), false);
 
-			// Explicit stop button cancels the held turn and emits `settled` with pendingRequestId.
+			// Stop now dismisses locally. No late settled cue may revive the removed HUD.
 			h.pushEvent({
 				kind: "direct_cancel",
 				request_id: pendingRequestId,
@@ -7792,16 +8614,18 @@ test("Stage B round 2 (D2/D3/D5): only server-verified speech interrupts; verify
 				reason: "stop_button",
 			});
 			await waitUntil(
-				() => h.cues().includes("settled"),
+				() =>
+					conn.closedByClient &&
+					h.interrupts === 1 &&
+					!h.manager.activeDirectTasks.size,
 				WAIT_MS,
-				"explicit stop clears the working state",
+				"explicit stop discards capture and interrupts the held turn",
 			);
-			assert.equal(
-				h.cueCalls.find((c) => c.cue === "settled").request_id,
-				pendingRequestId,
-			);
+			assert.equal(h.flushed(conn), false);
+			assert.equal(h.cues().includes("settled"), false);
 
-			// --- Refused: a note by code, localized on the HUD; the daemon's own sentence if any ---
+			// --- Refusal on a fresh press, not a late event on the abandoned socket. ---
+			conn = await h.startLive(bindingId);
 			h.reset();
 			conn.sendJson({
 				type: "transcript.refused",
@@ -14780,6 +15604,7 @@ test("Wave 2 (ARCH-1): delayed stale POST /resident resolving after newer foregr
 			let releaseStaleResident = null;
 			let residentInFlight = false;
 			let sseAttachCount = 0;
+			let foregroundAttached = false;
 
 			backendServer = createServer((req, res) => {
 				const chunks = [];
@@ -14844,6 +15669,9 @@ test("Wave 2 (ARCH-1): delayed stale POST /resident resolving after newer foregr
 						return;
 					}
 					if (req.url?.endsWith("/events")) {
+						if (req.url === "/v1/desktop/sessions/bb0000000002/events") {
+							foregroundAttached = true;
+						}
 						sseAttachCount += 1;
 						res.writeHead(200, {
 							"content-type": "text/event-stream",
@@ -14884,6 +15712,10 @@ test("Wave 2 (ARCH-1): delayed stale POST /resident resolving after newer foregr
 				const fg = await manager.bindSessionOnce("desktop-ui", undefined, true);
 				assert.equal(fg?.sessionId, "bb0000000002");
 				assert.equal(manager.sessionLease?.sessionId, "bb0000000002");
+				// Binding returns before the async SSE GET reaches the server. Count
+				// only attachments after that foreground stream actually exists.
+				await waitUntil(() => foregroundAttached, 3_000, "foreground SSE");
+				assert.equal(sseAttachCount, 1);
 				const sseBeforeStaleResolves = sseAttachCount;
 
 				// Now let the delayed stale POST /resident resolve!

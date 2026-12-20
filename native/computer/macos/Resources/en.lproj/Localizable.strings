@@ -8,6 +8,7 @@
 "pill.placeholder.listening" = "Listening…";
 "pill.placeholder.steer" = "Steer this task…";
 "pill.placeholder.sending" = "Sending…";
+"pill.close" = "Stop and close";
 "pill.stop.task" = "Stop task";
 "pill.stop.speaking" = "Stop speaking";
 "pill.mic.a11y_label" = "Continuous listening";
@@ -20,6 +21,9 @@
 "pill.compact.menu_dismiss" = "Stop listening and close";
 
 /* HUD Pill: Voice Lock live listening. Shown while the microphone is on. */
+"pill.placeholder.starting" = "Starting microphone…";
+"pill.mic.a11y_starting" = "off, starting listening";
+"pill.placeholder.retry" = "Try saying it again…";
 "pill.placeholder.verifying" = "Checking your voice…";
 "pill.placeholder.reconnecting" = "Reconnecting…";
 "pill.mic.a11y_verifying" = "on, checking your voice";
@@ -42,6 +46,7 @@
 "voice_lock.ended.voice_not_enabled" = "Voice is no longer on for this conversation.";
 "voice_lock.ended.profile_needed" = "Voice Lock needs a calibrated voice profile. Calibrate your voice in Settings → Speech voicing.";
 "voice_lock.ended.personal_auth" = "Voice Lock requires a personal Radient sign-in. Sign in to Radient in Settings.";
+"voice_lock.ended.microphone_unavailable" = "No microphone signal. Check your input device and try again.";
 "voice_lock.ended.unavailable" = "Voice Lock couldn’t verify your voice, so listening stopped. Try again in a moment.";
 
 /* Direct Response Card: one spoken request was not accepted. The microphone stays on and the note dismisses itself. */

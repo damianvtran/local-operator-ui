@@ -67,6 +67,7 @@ public final class PillWindowController {
     public static let topMargin: CGFloat = 8
 
     public var onSubmit: ((String) -> Void)?
+    public var onDraftEdited: (() -> Void)?
     public var onToggleMic: (() -> Void)?
     public var onStop: (() -> Void)?
     public var onEscape: (() -> Void)?
@@ -136,6 +137,14 @@ public final class PillWindowController {
         setPresentationMode(.full, source: source, focusField: focusField)
     }
 
+    /// A resumed voice shortcut must still own Escape. Ordering a passive voice
+    /// update front isn't enough: this is an explicit user summon, not a cue.
+    func presentFromShortcut(typing: Bool) -> Bool {
+        setPresentationMode(.full, source: .directUI, focusField: true)
+        if !typing { resignEmptyInputFocusForVoice() }
+        return isVisible
+    }
+
     public func setLevelProvider(_ provider: (() -> Float)?) {
         self.levelProvider = provider
         rowView?.waveformView.levelProvider = provider
@@ -162,6 +171,12 @@ public final class PillWindowController {
             presentationMode = .hidden
             rowView?.stopWaveformAnimation()
             panel?.orderOut(nil)
+            // The panel is cached across summons; end editing before removing the old draft
+            // so AppKit cannot commit the field editor's previous contents on the next show.
+            panel?.makeFirstResponder(nil)
+            rowView?.clearDraftAfterAcceptance()
+            rowView?.setFinalizedUserLine(nil)
+            updateState(source: source, micState: .off, taskState: .idle)
             pinnedScreenID = nil
             return
         }
@@ -224,15 +239,14 @@ public final class PillWindowController {
         partialSpeech: String? = nil
     ) {
         guard source == .directUI else { return }
-        let enteringVoice = (self.micState == .off || self.micState == .muted)
+        let enteringVoice = (self.micState == .off || self.micState == .muted || self.micState == .starting)
             && (micState == .listening || micState == .speechDetected)
         self.micState = micState
         self.taskState = taskState
         self.partialSpeech = partialSpeech
-        // The cue is sticky across the many state pushes that do not know about it (task and
-        // partial-speech updates), and ends by itself the moment the microphone closes or the
-        // user is verified speaking, so no caller has to remember to clear it.
-        if micState != .listening {
+        // A check belongs to one utterance. An admitted request retires it even though
+        // the microphone remains open, including after the working state settles.
+        if micState != .listening || taskState.isWorking {
             liveCue = nil
         }
         if enteringVoice {
@@ -246,7 +260,7 @@ public final class PillWindowController {
         guard source == .directUI else { return }
         // Stored while the Pill still shows speech too: the speech-ended state push and this call
         // hop to the main actor separately, and the cue must survive either order.
-        liveCue = micState == .off ? nil : cue
+        liveCue = micState == .off || micState == .muted || micState == .starting || taskState.isWorking ? nil : cue
         rowView?.update(micState: micState, taskState: taskState, partialSpeech: partialSpeech, liveCue: liveCue)
     }
 
@@ -306,6 +320,7 @@ public final class PillWindowController {
         row.autoresizingMask = [.width, .height]
         row.waveformView.levelProvider = levelProvider
         row.onSubmit = { [weak self] text in self?.onSubmit?(text) }
+        row.onDraftEdited = { [weak self] in self?.onDraftEdited?() }
         row.onToggleMic = { [weak self] in self?.onToggleMic?() }
         row.onStop = { [weak self] in self?.onStop?() }
         row.onEscape = { [weak self] in self?.onEscape?() }

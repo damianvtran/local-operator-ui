@@ -82,6 +82,8 @@ public enum HUDPalette {
 /// Only an actually open mic gets the live tint; task state never repurposes the mic icon to mean Stop.
 public enum MicCaptureState: Equatable, Sendable {
     case off
+    /// A routed press is still waiting for main. Capture is not yet live.
+    case starting
     /// One-click muted while keeping a warm voice session / running Computer task alive.
     case muted
     case listening
@@ -89,11 +91,13 @@ public enum MicCaptureState: Equatable, Sendable {
 }
 
 /// Voice Lock live states that sit between "listening" and "speech" and have no capture meaning
-/// of their own: the microphone is on in both. They only change the hint text and how lit the
+/// of their own: the microphone is on. They only change the hint text and how lit the
 /// microphone looks, reusing the Pill's existing glyphs and inks (no new artwork, no animation).
 public enum PillLiveCue: Equatable, Sendable {
     /// The user stopped speaking and the hub is deciding whether it was them.
     case verifying
+    /// Neutral retry: never distinguish who spoke or reveal unverified text.
+    case retry
     /// The upstream session is reconnecting, so nothing said right now is being checked.
     case reconnecting
 }
@@ -103,6 +107,13 @@ public enum PillTaskState: Equatable, Sendable {
     case thinking(step: String?)
     case speaking
     case paused
+
+    var isWorking: Bool {
+        switch self {
+        case .thinking, .speaking: return true
+        case .idle, .paused: return false
+        }
+    }
 }
 
 /// Renders the standalone waving person motif from bundled `brand-mark.png` (`96×96`)

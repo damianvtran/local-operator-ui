@@ -408,6 +408,12 @@ public final class ResponseCardController {
     private var isHovered = false
     private var isAccessibilityFocused = false
     private var pendingAutoDismiss = false
+    private var voiceNotice = false
+
+    /// A retry retires its own guidance, not a newer answer or a pending approval.
+    public func clearVoiceNotice() {
+        if voiceNotice { hide(source: .directUI) }
+    }
     private var lastText: String = ""
     private var lastStep: String?
     private var lastSpeaking: Bool = false
@@ -438,7 +444,8 @@ public final class ResponseCardController {
         step: String? = nil,
         speaking: Bool = false,
         persist: Bool = false,
-        announce: Bool = true
+        announce: Bool = true,
+        voiceNotice: Bool = false
     ) {
         guard source == .directUI else { return }
 
@@ -450,6 +457,7 @@ public final class ResponseCardController {
             return
         }
 
+        self.voiceNotice = voiceNotice
         lastText = text
         lastStep = step
         lastSpeaking = speaking
@@ -533,6 +541,7 @@ public final class ResponseCardController {
         dismissTimer?.invalidate()
         dismissTimer = nil
         pendingAutoDismiss = false
+        voiceNotice = false
         panel?.orderOut(nil)
     }
 

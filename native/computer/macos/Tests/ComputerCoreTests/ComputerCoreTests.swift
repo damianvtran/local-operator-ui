@@ -2872,7 +2872,109 @@ struct ComputerCoreTests {
         coordinator.disable()
     }
 
-    @Test("Stage B D1: a Pill mic press goes to Electron main only while main declares host voice routing, and an unclaimed press never starts anything")
+    @Test("Dismissal fences active turns and workers surviving a final answer before a new summon",
+          arguments: ["pending", "working", "steering", "speaking", "passive", "answered", "answered-compact", "answered-shortcut"])
+    @MainActor
+    func waveBOffscreenDismissal(phase: String) async throws {
+        // Exercise the real controller callbacks and direct-event queue without calling
+        // NSApplication.run, registering hotkeys or ordering either window onscreen.
+        let app = CompanionAppDelegate(options: CompanionLaunchOptions(disableHotkey: true, isHeadless: true))
+        let context = AuthenticatedRequestContext(requestId: "synthetic", invocationSource: .directUI,
+            sessionId: "fixture", turnId: nil, workerId: nil, leaseId: nil, hasValidControlKey: true)
+        let pill = app.prepareDirectSummon()
+        pill.onSubmit?("synthetic instruction")
+        let submitted = try await app.handleDirectEvents(context: context, params: DirectEventsParams())
+        let first = try #require(submitted.events.first)
+        let binding = try #require(first.bindingId)
+        let request = try #require(first.requestId)
+        if phase != "pending" {
+            _ = try await app.handleDirectAck(context: context, params: DirectAckParams(requestId: request, accepted: true))
+        }
+        if phase == "steering" { pill.onSubmit?("synthetic steer") }
+        if phase == "speaking" {
+            _ = try await app.handleHUDDisplay(context: context, params: HUDDisplayParams(bindingId: binding,
+                messageId: "synthetic", requestId: request, text: "synthetic response", speaking: true))
+        }
+        let settled = phase.hasPrefix("answered")
+        if settled {
+            _ = try await app.handleHUDDisplay(context: context, params: HUDDisplayParams(bindingId: binding,
+                messageId: "synthetic", requestId: request, text: "synthetic final answer"))
+        }
+        switch phase {
+        case "passive":
+            _ = try await app.handleHUDHide(context: context, params: HUDHideParams(bindingId: binding))
+        case "working": pill.onEscape?()
+        case "speaking", "answered-compact": pill.onDismissFromCompact?()
+        case "answered-shortcut": app.toggleOrSummonPillFromHotkey { _, _ in Issue.record("Should dismiss"); return false }
+        default: pill.onEscape?()
+        }
+        let polled = try await app.handleDirectEvents(context: context, params: DirectEventsParams())
+        let cancels = polled.events.filter { $0.kind == .directCancel }
+        #expect(cancels.count == 1)
+        #expect(cancels.first?.bindingId == binding && cancels.first?.requestId == (settled ? nil : request))
+        #expect(cancels.first?.reason == (phase == "passive" ? "hud_hidden" : "stop_button"))
+        #expect(!pill.isVisible)
+        let next = app.prepareDirectSummon()
+        _ = try await app.handleDirectAck(context: context, params: DirectAckParams(requestId: request, accepted: false))
+        let stale = try await app.handleVoiceCue(context: context, params: VoiceCueParams(bindingId: binding,
+            cue: .working, requestId: request))
+        #expect(!stale.applied)
+        do {
+            _ = try await app.handleHUDDisplay(context: context, params: HUDDisplayParams(bindingId: binding,
+                messageId: "late", requestId: request, text: "stale response"))
+            Issue.record("A late card must not be accepted under a new binding")
+        } catch let error as ComputerAPIError {
+            #expect(error.code == "stale_binding")
+        }
+        next.onEscape?()
+        let idle = try await app.handleDirectEvents(context: context, params: DirectEventsParams())
+        #expect(idle.latestSeq == polled.latestSeq, "An idle summon must not send an interrupt")
+    }
+
+    @Test("Square Stop preserves editable pending/unsent drafts, cancels only the old turn, and never hides",
+          arguments: ["pending", "working", "speaking"])
+    @MainActor
+    func squareStopKeepsDraft(phase: String) async throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let app = CompanionAppDelegate(options: CompanionLaunchOptions(disableHotkey: true, isHeadless: true))
+        let context = AuthenticatedRequestContext(requestId: "synthetic", invocationSource: .directUI,
+            sessionId: "fixture", turnId: nil, workerId: nil, leaseId: nil, hasValidControlKey: true)
+        let pill = app.prepareDirectSummon()
+        pill.prewarmOffscreen()
+        let field = try #require(pill.inputField)
+        let row = try #require(field.superview as? PillRowView)
+        pill.onSubmit?("pending draft")
+        let events = try await app.handleDirectEvents(context: context, params: DirectEventsParams())
+        let first = try #require(events.events.first)
+        let binding = try #require(first.bindingId)
+        let request = try #require(first.requestId)
+        if phase != "pending" {
+            _ = try await app.handleDirectAck(context: context, params: DirectAckParams(requestId: request, accepted: true))
+            field.stringValue = "unsent edit"
+        }
+        if phase == "speaking" {
+            _ = try await app.handleHUDDisplay(context: context, params: HUDDisplayParams(bindingId: binding,
+                messageId: "synthetic", requestId: request, text: "synthetic response", speaking: true))
+        }
+        // Drive the production row -> window -> delegate binding, not an isolated button spy.
+        row.onStop?()
+        _ = try await app.handleDirectAck(context: context, params: DirectAckParams(requestId: request, accepted: true))
+        #expect(field.stringValue == (phase == "pending" ? "pending draft" : "unsent edit"))
+        #expect(field.isEditable && field.isEnabled && row.stopButton.isHidden)
+        let after = try await app.handleDirectEvents(context: context, params: DirectEventsParams(afterSeq: events.latestSeq))
+        #expect(after.events.count == 1)
+        let stop = try #require(after.events.first)
+        #expect(stop.kind == .directCancel && stop.reason == "stop_button" && stop.bindingId == binding)
+        #expect(stop.requestId == request)
+        // No onscreen panel in this fixture. Verify logical visibility: the very
+        // next shortcut must *dismiss* (and clear), not open a new HUD.
+        app.toggleOrSummonPillFromHotkey { _, _ in Issue.record("Stop hid the HUD"); return false }
+        #expect(field.stringValue.isEmpty)
+        let idle = try await app.handleDirectEvents(context: context, params: DirectEventsParams())
+        #expect(idle.latestSeq == after.latestSeq)
+    }
+
+    @Test("Stage B D1: a Pill mic press goes to Electron main only while main declares host voice routing, and an unclaimed press never starts a stream")
     func stageBHostVoiceToggleRouting() throws {
         // --- Live unavailable (Voice Lock off, older daemon, dark hub): today's path, every time.
         let router = HostVoiceToggleRouter()
@@ -3003,7 +3105,7 @@ struct ComputerCoreTests {
         #expect(router.localCapture == nil)
         #expect(router.abandonPending(flush: true) == a)
         #expect(router.beginEnable(bindingId: "b") == .local)
-        router.startLocal(bindingId: "b") {}
+        router.startLocal(bindingId: "b") { _ in }
         let b = try #require(router.localCapture)
         let snapshot = DirectEventsResult(events: [], latestSeq: 1, localVoiceCapture: b)
         let wire = try JSONEncoder().encode(snapshot)
@@ -3016,7 +3118,7 @@ struct ComputerCoreTests {
         #expect(router.finish(bindingId: "b", capture: b) {})
         #expect(router.localCapture == b)
         #expect(router.beginEnable(bindingId: "b") == .local)
-        router.startLocal(bindingId: "b") {}
+        router.startLocal(bindingId: "b") { _ in }
         let c = try #require(router.localCapture)
         #expect(c != b)
         #expect(!router.permitsHide(b, bindingId: "b"))
@@ -3049,7 +3151,7 @@ struct ComputerCoreTests {
         let bargeIns = LockedArrayBox<Int>()
         coordinator.setCallbacks(
             onSpeechStateChanged: { states.append($0) },
-            onSpeechOnset: { bindingId, _ in onsets.append(bindingId) },
+            onSpeechOnset: { bindingId, _, _ in onsets.append(bindingId) },
             onBargeIn: { bargeIns.append(1) },
             onUtterance: { _ in }
         )
@@ -3238,8 +3340,10 @@ struct ComputerCoreTests {
         keys.formUnion([
             "pill.placeholder.verifying", "pill.placeholder.reconnecting",
             "pill.mic.a11y_verifying", "pill.mic.a11y_reconnecting",
+            "pill.close", "pill.placeholder.starting", "pill.placeholder.retry", "pill.mic.a11y_starting",
         ])
-        #expect(keys.count == 13)
+        #expect(VoiceLockHUDCopy.endedKey(forCode: "microphone_unavailable") == "voice_lock.ended.microphone_unavailable")
+        #expect(keys.count == 18)
         for key in keys.sorted() {
             let value = try #require(table[key], "Missing English HUD string for \(key)")
             #expect(!value.isEmpty && !value.contains("\u{2014}"), "\(key) must not use an em dash")

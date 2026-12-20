@@ -530,10 +530,15 @@ public final class LeaseManager: @unchecked Sendable {
     /// Immediately yields desktop control upon physical user mouse/keyboard input or emergency stop.
     /// Revokes the active lease, invokes teardown synchronously, and never auto-resumes.
     @discardableResult
-    public func interruptByUser(reason: String = "Physical user input detected; desktop control yielded.") -> LeaseInfo? {
+    public func interruptByUser(
+        reason: String = "Physical user input detected; desktop control yielded.",
+        matchingLeaseId: String? = nil
+    ) -> LeaseInfo? {
         var revoked: (LeaseInfo, RevocationCallback?)?
         lock.lock()
-        if let existing = active {
+        // A HUD close is scoped: it must not interrupt another lease acquired after the
+        // direct-UI ownership check. Global emergency stop still interrupts unconditionally.
+        if let existing = active, matchingLeaseId == nil || existing.leaseId == matchingLeaseId {
             active = nil
             expiryTimer?.cancel()
             expiryTimer = nil

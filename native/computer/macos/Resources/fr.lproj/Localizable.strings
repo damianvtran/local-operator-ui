@@ -8,6 +8,7 @@
 "pill.placeholder.listening" = "À l’écoute…";
 "pill.placeholder.steer" = "Orientez cette tâche…";
 "pill.placeholder.sending" = "Envoi…";
+"pill.close" = "Arrêter et fermer";
 "pill.stop.task" = "Arrêter la tâche";
 "pill.stop.speaking" = "Arrêter de parler";
 "pill.mic.a11y_label" = "Écoute continue";
@@ -20,6 +21,9 @@
 "pill.compact.menu_dismiss" = "Arrêter l’écoute et fermer";
 
 /* HUD Pill: Voice Lock live listening. Shown while the microphone is on. */
+"pill.placeholder.starting" = "Activation du micro…";
+"pill.mic.a11y_starting" = "désactivée, démarrage de l’écoute en cours";
+"pill.placeholder.retry" = "Essayez de répéter…";
 "pill.placeholder.verifying" = "Vérification de votre voix…";
 "pill.placeholder.reconnecting" = "Reconnexion…";
 "pill.mic.a11y_verifying" = "activée, vérification de votre voix en cours";
@@ -42,6 +46,7 @@
 "voice_lock.ended.voice_not_enabled" = "La voix n’est plus activée pour cette conversation.";
 "voice_lock.ended.profile_needed" = "Voice Lock nécessite un profil vocal calibré. Calibrez votre voix dans Paramètres → Voix de l’assistant.";
 "voice_lock.ended.personal_auth" = "Pour utiliser Voice Lock, connectez-vous à votre compte Radient personnel dans les paramètres.";
+"voice_lock.ended.microphone_unavailable" = "Aucun signal du micro. Vérifiez le périphérique d’entrée et réessayez.";
 "voice_lock.ended.unavailable" = "L’écoute s’est arrêtée : Voice Lock n’a pas pu vérifier votre voix. Réessayez dans un instant.";
 
 /* Direct Response Card: one spoken request was not accepted. The microphone stays on and the note dismisses itself. */

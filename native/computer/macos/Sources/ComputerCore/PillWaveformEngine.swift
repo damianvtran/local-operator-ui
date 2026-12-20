@@ -49,8 +49,8 @@ public struct PillWaveformLevel: Sendable, Equatable {
 
 /// Pure geometric layout and capsule-height model for the full-width Pill waveform bar.
 ///
-/// Always selects an odd capsule count symmetric around the lane midpoint (`33` capsules across
-/// the nominal `272 pt` input lane, `27` capsules across the `232 pt` lane when Stop is shown)
+/// Always selects an odd capsule count symmetric around the lane midpoint (`27` capsules across
+/// the nominal `232 pt` input lane, `23` capsules across the `192 pt` lane when Stop is shown)
 /// with `8 pt` leading/trailing inset and `3...22 pt` vertical capsule heights inside the `32 pt`
 /// lane. Opacity remains `1.0` across all capsules so foreground/background contrast never drops
 /// below 4.5:1 on light or dark surfaces; spatial tapering is purely geometric.

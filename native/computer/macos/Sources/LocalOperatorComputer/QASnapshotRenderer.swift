@@ -185,7 +185,7 @@ public final class QASnapshotRenderer {
             taskState: .thinking(step: "Step 1 · Opening Numbers"),
             partialSpeech: nil,
             draft: nil,
-            description: "Pill while listening + thinking (Stop visible, 232pt lane shows 'Steer this task…', waveform hidden)"
+            description: "Pill while listening + thinking (Stop visible, 192pt lane shows 'Steer this task…', waveform hidden)"
         ))
 
         // 3. Pill — Speech detected (44% live motif + waveform + partial)
@@ -201,7 +201,7 @@ public final class QASnapshotRenderer {
             description: "Liquid Glass Pill in Speech Detected state (waveform, 44% live motif, partial text)"
         ))
 
-        // 4. Pill — Thinking / Acting (Stop button appears at 276,4; input contracts to 232; mic stays truthful)
+        // 4. Pill — Thinking / Acting (Stop button appears at 236,4; input contracts to 192; mic stays truthful)
         artifacts.append(try renderPillSnapshot(
             to: outputDir,
             filename: "pill-thinking-dark.png",
@@ -211,7 +211,7 @@ public final class QASnapshotRenderer {
             taskState: .thinking(step: "Step 3 · Opening Calendar"),
             partialSpeech: nil,
             draft: nil,
-            description: "Liquid Glass Pill in Thinking state (Stop button at x=276, input=232pt, truthful mic.fill)"
+            description: "Liquid Glass Pill in Thinking state (Stop button at x=236, input=192pt, truthful mic.fill)"
         ))
 
         // 5. Pill + Direct Response Card (Dark backdrop, Light backdrop, Busy backdrop)
@@ -389,6 +389,14 @@ public final class QASnapshotRenderer {
                 waveformPreview: (level: 0.62, phase: 0.35, reducedMotion: false),
                 description: "Voice Lock live: verified speech with no partial text renders full-width liveInk waveform + mic.fill"
             ))
+            for (suffix, mic, cue) in [("starting", MicCaptureState.starting, nil), ("retry", .listening, PillLiveCue.retry)] {
+                artifacts.append(try renderPillSnapshot(
+                    to: outputDir, filename: "pill-live-\(suffix)-\(variant.suffix).png",
+                    appearance: variant.name, backdrop: variant.backdrop, micState: mic,
+                    taskState: .idle, partialSpeech: nil, draft: nil, liveCue: cue,
+                    description: "Voice Lock: \(suffix) with separate mic and close targets"
+                ))
+            }
             artifacts.append(try renderPillSnapshot(
                 to: outputDir,
                 filename: "pill-live-verifying-\(variant.suffix).png",
@@ -423,6 +431,18 @@ public final class QASnapshotRenderer {
                 partialSpeech: nil,
                 draft: nil,
                 description: "Voice Lock live: working after transcript.admitted (Stop visible, steer hint, mic stays truthful)"
+            ))
+            artifacts.append(try renderPillAndCardSnapshot(
+                to: outputDir,
+                filename: "response-card-input-failed-\(variant.suffix).png",
+                appearance: variant.name,
+                backdrop: variant.backdrop,
+                micState: .off,
+                taskState: .idle,
+                cardText: L10n.t(VoiceLockHUDCopy.endedKey(forCode: "microphone_unavailable")),
+                cardStep: nil,
+                speaking: false,
+                description: "No input after fallback: microphone off and actionable retry"
             ))
             artifacts.append(try renderPillAndCardSnapshot(
                 to: outputDir,
@@ -1058,8 +1078,8 @@ public final class QASnapshotRenderer {
         rtlRow.userInterfaceLayoutDirection = .rightToLeft
         rtlRow.update(micState: .listening, taskState: .thinking(step: "Working"))
         rtlRow.layoutSubtreeIfNeeded()
-        check(rtlRow.micButton.frame.minX < 20, "RTL PillRowView mirrors micButton to left edge (x=\(rtlRow.micButton.frame.minX))")
-        check(rtlRow.stopButton.frame.minX < 60, "RTL PillRowView mirrors stopButton next to micButton (x=\(rtlRow.stopButton.frame.minX))")
+        check(rtlRow.micButton.frame.minX == 44 && rtlRow.closeButton.frame.minX == 4, "RTL PillRowView mirrors mic and close to left edge (x=\(rtlRow.micButton.frame.minX))")
+        check(rtlRow.stopButton.frame.minX == 84, "RTL PillRowView mirrors stopButton next to micButton (x=\(rtlRow.stopButton.frame.minX))")
 
         let micDeniedView = SystemSettingsAccessoryContentView(frame: NSRect(x: 0, y: 0, width: 304, height: 244))
         _ = micDeniedView.configure(step: .microphone, state: .denied)
@@ -1279,11 +1299,11 @@ public final class QASnapshotRenderer {
             liveRow.showsWaveform
                 && !liveRow.waveformView.isHidden
                 && placeholder(liveRow).isEmpty
-                && liveRow.waveformView.currentCapsuleCount == 33
+                && liveRow.waveformView.currentCapsuleCount == 27
                 && liveRow.waveformView.currentFillColor == darkTokens.hintInk
                 && liveRow.micButton.currentSymbolName == "mic.fill"
                 && !liveRow.waveformView.isDisplayLinkActive,
-            "Listening state shows 33-capsule hintInk waveform with empty placeholder, mic.fill, and inactive offscreen displayLink (placeholder='\(placeholder(liveRow))', capsules=\(liveRow.waveformView.currentCapsuleCount))"
+            "Listening state shows 27-capsule hintInk waveform with empty placeholder, mic.fill, and inactive offscreen displayLink (placeholder='\(placeholder(liveRow))', capsules=\(liveRow.waveformView.currentCapsuleCount))"
         )
 
         liveRow.update(micState: .speechDetected, taskState: .idle, partialSpeech: nil)
@@ -1292,11 +1312,11 @@ public final class QASnapshotRenderer {
             liveRow.showsWaveform
                 && !liveRow.waveformView.isHidden
                 && placeholder(liveRow).isEmpty
-                && liveRow.waveformView.currentCapsuleCount == 33
+                && liveRow.waveformView.currentCapsuleCount == 27
                 && liveRow.waveformView.currentFillColor == darkTokens.liveInk
                 && liveRow.micButton.currentSymbolName == "mic.fill"
                 && !liveRow.waveformView.isDisplayLinkActive,
-            "Speech detected with no partial text shows 33-capsule liveInk waveform, empty placeholder, and mic.fill (symbol='\(liveRow.micButton.currentSymbolName)')"
+            "Speech detected with no partial text shows 27-capsule liveInk waveform, empty placeholder, and mic.fill (symbol='\(liveRow.micButton.currentSymbolName)')"
         )
 
         // Focusing the empty input field immediately hides the waveform; resignEmptyInputFocusForVoice restores it.
@@ -1362,6 +1382,16 @@ public final class QASnapshotRenderer {
             !liveRow.showsWaveform && liveRow.waveformView.isHidden && !liveRow.waveformView.isDisplayLinkActive,
             "Muted mic hides waveform and keeps displayLink inactive"
         )
+        liveRow.update(micState: .starting, taskState: .idle)
+        check(placeholder(liveRow) == L10n.t("pill.placeholder.starting") && !liveRow.showsWaveform
+            && micValue(liveRow) == L10n.t("pill.mic.a11y_starting") && liveRow.micButton.currentSymbolName == "mic.slash",
+            "Unclaimed press shows cancellable startup, never a live microphone")
+        liveRow.update(micState: .listening, taskState: .idle, liveCue: .retry)
+        check(placeholder(liveRow) == L10n.t("pill.placeholder.retry") && !liveRow.showsWaveform,
+              "A refused command gets a neutral retry hint, never a transcript")
+        liveRow.update(micState: .listening, taskState: .thinking(step: nil), liveCue: .verifying)
+        check(placeholder(liveRow) == L10n.t("pill.placeholder.steer") && micValue(liveRow) == L10n.t("pill.mic.a11y_listening"),
+              "A subsequent check cannot obscure working or replace its VoiceOver cue")
         liveRow.update(micState: .listening, taskState: .thinking(step: L10n.t("card.status.sending")), partialSpeech: nil)
         liveRow.layoutSubtreeIfNeeded()
         check(
@@ -1371,9 +1401,23 @@ public final class QASnapshotRenderer {
                 && !liveRow.waveformView.isDisplayLinkActive
                 && placeholder(liveRow) == L10n.t("pill.placeholder.steer")
                 && micValue(liveRow) == L10n.t("pill.mic.a11y_listening")
-                && PillWaveformGeometry(laneWidth: liveRow.waveformView.bounds.width).capsuleCount == 27,
-            "Working after an admitted transcript shows Stop (232pt lane -> 27-capsule geometry), hides waveform, shows steer hint, and keeps truthful listening mic"
+                && PillWaveformGeometry(laneWidth: liveRow.waveformView.bounds.width).capsuleCount == 23,
+            "Working after an admitted transcript shows Stop (192pt lane -> 23-capsule geometry), hides waveform, shows steer hint, and keeps truthful listening mic"
         )
+        let controls = liveRow.subviews.compactMap { $0 as? PillIconButton }.filter { !$0.isHidden }
+        check(controls.count == 3 && controls.allSatisfy { button in
+            let center = NSPoint(x: button.frame.midX, y: button.frame.midY)
+            return button.acceptsFirstMouse(for: nil) && liveRow.hitTest(center) === button
+        }, "Working pill has three separately hittable first-click controls: stop, microphone and close (actual: \(controls.count))")
+        var clicks: [String] = []
+        liveRow.onEscape = { clicks.append("close") }
+        liveRow.onToggleMic = { clicks.append("mic") }
+        liveRow.onStop = { clicks.append("stop") }
+        liveRow.micButton.performClick(nil)
+        liveRow.stopButton.performClick(nil)
+        liveRow.closeButton.performClick(nil)
+        check(clicks == ["mic", "stop", "close"] && liveRow.closeButton.accessibilityLabel() == L10n.t("pill.close"),
+              "First clicks route separate microphone, stop and close actions")
         liveRow.update(micState: .listening, taskState: .speaking, partialSpeech: nil)
         check(
             !liveRow.showsWaveform && liveRow.waveformView.isHidden
@@ -1390,6 +1434,34 @@ public final class QASnapshotRenderer {
         )
         liveRow.waveformView.setPreview(level: nil, phase: nil, reducedMotion: false)
         // Every code main can send must resolve to a real sentence: a missing key renders its own name.
+        let cached = PillWindowController()
+        cached.prewarmOffscreen()
+        if let row = cached.inputField?.superview as? PillRowView {
+            cached.updateState(source: .directUI, micState: .listening, taskState: .idle)
+            cached.setLiveCue(source: .directUI, .verifying)
+            check(placeholder(row) == L10n.t("pill.placeholder.verifying"), "Offscreen controller entered checking")
+            cached.updateState(source: .directUI, micState: .listening, taskState: .thinking(step: nil))
+            cached.setLiveCue(source: .directUI, .verifying)
+            cached.updateState(source: .directUI, micState: .listening, taskState: .idle)
+            check(row.showsWaveform && placeholder(row).isEmpty, "Checking cannot return when a working turn settles")
+            cached.setLiveCue(source: .directUI, .retry)
+            cached.updateState(source: .directUI, micState: .speechDetected, taskState: .idle)
+            check(row.showsWaveform && placeholder(row).isEmpty, "Speech clears retry without disclosing words")
+            cached.onEscape = { [weak cached] in cached?.hide(source: .directUI) }
+            for mic in [MicCaptureState.starting, .listening, .speechDetected, .muted, .off] {
+                cached.updateState(source: .directUI, micState: mic, taskState: .thinking(step: nil))
+                row.inputField.stringValue = "synthetic draft"
+                cached.setSendingDraft(true)
+                cached.setFinalizedUserLine(source: .directUI, "synthetic request")
+                row.closeButton.performClick(nil)
+                check(!cached.isVisible && row.currentDraft().isEmpty && !row.showsWaveform && row.stopButton.isHidden
+                    && placeholder(row) == L10n.t("pill.placeholder.idle") && micValue(row) == L10n.t("pill.mic.a11y_off"),
+                    "Close resets cached pill for a clean summon from \(mic)")
+            }
+        } else {
+            check(false, "Offscreen controller has its real row")
+        }
+
         // The card truncates at three body lines, and `computeHeight` clamps to that cap, so it
         // cannot tell "fits" from "cut off". Measure the unclamped wrap independently instead.
         let cardBodyFont = NSFont.systemFont(ofSize: 14, weight: .regular)
@@ -1419,7 +1491,7 @@ public final class QASnapshotRenderer {
         }
 
         // 5. Wave B: Compact 40×40 mic geometry, 352 pt ResponseCard width preservation, finalized user line,
-        //    overflow exit cue, and 8-locale parity for all 7 new Wave B keys.
+        //    overflow exit cue, and 8-locale parity for HUD control and feedback keys.
         let fullSample = NSRect(x: 544, y: 820, width: 352, height: 40)
         let compactSample = PillWindowController.computeCompactMicFrame(from: fullSample, backingScale: 2.0)
         check(
@@ -1455,6 +1527,11 @@ public final class QASnapshotRenderer {
                 && !compactRow.waveformView.isDisplayLinkActive,
             "Compact mic row positions 32×32 micButton at (4,4) with muted accessibility value and hidden waveform"
         )
+        var toggles = 0
+        compactRow.onToggleMic = { toggles += 1 }
+        compactRow.micButton.performClick(nil)
+        check(toggles == 1 && compactRow.closeButton.isHidden && compactRow.micButton.acceptsFirstMouse(for: nil),
+              "Compact mic toggles directly on first click without expanding or closing")
         compactRow.update(micState: .listening, taskState: .idle)
         check(
             !compactRow.showsWaveform && compactRow.waveformView.isHidden && !compactRow.waveformView.isDisplayLinkActive,
@@ -1489,6 +1566,11 @@ public final class QASnapshotRenderer {
             "pill.input.a11y_user",
             "pill.mic.a11y_continuous",
             "pill.mic.a11y_muted",
+            "pill.close",
+            "pill.placeholder.starting",
+            "pill.mic.a11y_starting",
+            "pill.placeholder.retry",
+            "voice_lock.ended.microphone_unavailable",
         ]
         for locale in ["en", "es", "fr", "hi", "ru", "ur", "vi", "zh-Hans"] {
             for key in waveBKeys {

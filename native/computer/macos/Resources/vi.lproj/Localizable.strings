@@ -8,6 +8,7 @@
 "pill.placeholder.listening" = "Đang nghe…";
 "pill.placeholder.steer" = "Điều hướng tác vụ này…";
 "pill.placeholder.sending" = "Đang gửi…";
+"pill.close" = "Dừng và đóng";
 "pill.stop.task" = "Dừng tác vụ";
 "pill.stop.speaking" = "Dừng nói";
 "pill.mic.a11y_label" = "Nghe liên tục";
@@ -20,6 +21,9 @@
 "pill.compact.menu_dismiss" = "Dừng nghe và đóng";
 
 /* HUD Pill: Voice Lock live listening. Shown while the microphone is on. */
+"pill.placeholder.starting" = "Đang bật micrô…";
+"pill.mic.a11y_starting" = "tắt, đang chuẩn bị nghe";
+"pill.placeholder.retry" = "Thử nói lại…";
 "pill.placeholder.verifying" = "Đang xác minh giọng của bạn…";
 "pill.placeholder.reconnecting" = "Đang kết nối lại…";
 "pill.mic.a11y_verifying" = "bật, đang xác minh giọng nói của bạn";
@@ -42,6 +46,7 @@
 "voice_lock.ended.voice_not_enabled" = "Chế độ giọng nói đã tắt trong cuộc trò chuyện này.";
 "voice_lock.ended.profile_needed" = "Voice Lock cần hồ sơ giọng nói đã hiệu chỉnh. Hiệu chỉnh giọng nói trong Cài đặt → Giọng đọc.";
 "voice_lock.ended.personal_auth" = "Để dùng Voice Lock, hãy đăng nhập bằng tài khoản Radient cá nhân trong Cài đặt.";
+"voice_lock.ended.microphone_unavailable" = "Không có tín hiệu từ micrô. Kiểm tra thiết bị đầu vào rồi thử lại.";
 "voice_lock.ended.unavailable" = "Voice Lock không xác minh được giọng nói của bạn nên đã ngừng nghe. Thử lại sau giây lát.";
 
 /* Direct Response Card: one spoken request was not accepted. The microphone stays on and the note dismisses itself. */

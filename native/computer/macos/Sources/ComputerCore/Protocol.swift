@@ -1704,6 +1704,8 @@ public struct StatusResult: Codable, Equatable, Sendable {
     public let capabilities: [String]
     public let permissions: PermissionsStatus
     public let frontmostAppId: String?
+    /// Absence means an older host, never an affirmative secure-input clearance.
+    public let secureInput: Bool?
     public let displays: [DisplayInfo]
     public let activeLease: LeaseInfo?
     public let listening: Bool
@@ -1716,6 +1718,7 @@ public struct StatusResult: Codable, Equatable, Sendable {
         case capabilities
         case permissions
         case frontmostAppId = "frontmost_app_id"
+        case secureInput = "secure_input"
         case displays
         case activeLease = "active_lease"
         case listening
@@ -1729,6 +1732,7 @@ public struct StatusResult: Codable, Equatable, Sendable {
         capabilities: [String] = ComputerProtocol.defaultCapabilities,
         permissions: PermissionsStatus,
         frontmostAppId: String?,
+        secureInput: Bool? = nil,
         displays: [DisplayInfo],
         activeLease: LeaseInfo?,
         listening: Bool,
@@ -1740,6 +1744,7 @@ public struct StatusResult: Codable, Equatable, Sendable {
         self.capabilities = capabilities
         self.permissions = permissions
         self.frontmostAppId = frontmostAppId
+        self.secureInput = secureInput
         self.displays = displays
         self.activeLease = activeLease
         self.listening = listening
@@ -1754,6 +1759,7 @@ public struct StatusResult: Codable, Equatable, Sendable {
         try c.encode(capabilities, forKey: .capabilities)
         try c.encode(permissions, forKey: .permissions)
         try c.encode(frontmostAppId, forKey: .frontmostAppId)
+        try c.encodeIfPresent(secureInput, forKey: .secureInput)
         try c.encode(displays, forKey: .displays)
         try c.encode(activeLease, forKey: .activeLease)
         try c.encode(listening, forKey: .listening)
@@ -2525,8 +2531,8 @@ public struct VoiceStreamParams: Codable, Equatable, Sendable {
 ///   — identical to Hop 1 binary WS payload so Electron main forwards verbatim with zero re-encoding.
 /// - `0x02` (`silenceGap`): UTF-8 JSON `{"type":"audio.silence_gap","duration_ms":...,"pcm_offset_samples":...}`
 /// - `0x03` (`keepalive`): UTF-8 JSON loopback control, never forwarded upstream:
-///   `{"type":"keepalive","ts_ms":...}` (liveness) or `{"type":"stream.discard"}` (the user
-///   abandoned the utterance, so the consumer must end without committing it).
+///   `{"type":"keepalive","ts_ms":...}` (liveness) or `{"type":"stream.discard"}` (never
+///   commit the abandoned utterance). Only a failed input adds `"reason":"input_failed"`.
 public enum VoiceStreamFrameType: UInt8, Sendable, Equatable {
     case pcm16 = 0x01
     case silenceGap = 0x02
@@ -2589,8 +2595,13 @@ public enum VoiceStreamWireCodec {
     /// `session.flush` and committed the half sentence. A marker on the stream itself is ordered
     /// before the EOF by construction. It reuses type `0x03` so a consumer that predates it reads
     /// it as a keepalive instead of failing the stream on an unknown frame type.
-    public static func encodeDiscard() -> Data {
-        encodeFrame(type: .keepalive, payload: Data(#"{"type":"stream.discard"}"#.utf8))
+    public static func encodeDiscard(inputFailed: Bool = false) -> Data {
+        // Keep the original marker byte-identical for a user stop. Only this fixed code
+        // may cross the wire, never an audio device name or a platform error string.
+        let marker = inputFailed
+            ? #"{"type":"stream.discard","reason":"input_failed"}"#
+            : #"{"type":"stream.discard"}"#
+        return encodeFrame(type: .keepalive, payload: Data(marker.utf8))
     }
 
     /// Wraps raw frame bytes in a single HTTP/1.1 `Transfer-Encoding: chunked` chunk.
@@ -2665,7 +2676,7 @@ public struct VoiceCueParams: Codable, Equatable, Sendable {
     public let voiceCapture: VoiceCaptureID?
     public let bindingId: String
     public let cue: VoiceLiveCue
-    /// Machine code for `refused` / `ended`; the HUD localizes from it, never from English prose.
+    /// Machine code for `refused` / `ended` or a neutral `listening` retry hint. No speech text.
     public let code: String?
     /// Refusal sentence already localized by the daemon (`refused` only); never the user's words.
     public let text: String?
@@ -2761,6 +2772,7 @@ public enum VoiceLockHUDCopy {
         "voice_profile_not_found",
         "voice_profile_recalibration_required",
         "personal_auth_required",
+        "microphone_unavailable",
         "live_unavailable",
     ]
 
@@ -2774,6 +2786,7 @@ public enum VoiceLockHUDCopy {
         case "stream_limit_reached": return "voice_lock.ended.stream_limit_reached"
         case "superseded": return "voice_lock.ended.superseded"
         case "voice_not_enabled": return "voice_lock.ended.voice_not_enabled"
+        case "microphone_unavailable": return "voice_lock.ended.microphone_unavailable"
         case "voice_profile_not_found", "voice_profile_recalibration_required":
             return "voice_lock.ended.profile_needed"
         case "personal_auth_required": return "voice_lock.ended.personal_auth"
