@@ -310,6 +310,39 @@ test("the preview is ONE DOM node, updated in place, whichever setting changes",
 	assert.equal(marks(), 0);
 });
 
+test("the preview under Agent and team grouping shows agent headings, never the time sections", async (t) => {
+	reset();
+	store.setState({
+		chatSidebarView: { ...lib.DEFAULT_SIDEBAR_VIEW, groupBy: "agent" },
+	});
+	const { container } = await mount(t, settings(true));
+	const root = container.querySelector("[data-sidebar-appearance-preview]");
+	assert.equal(root.getAttribute("data-preview-group-by"), "agent");
+	const heads = [
+		...root.querySelectorAll("[data-sidebar-section-heading]"),
+	].map((n) => n.textContent);
+	assert.deepEqual(heads, ["Default agent", "Ungrouped"]);
+	// The same four sample rows, all drawn, none lost to the new arm.
+	assert.deepEqual(
+		[...root.querySelectorAll("[data-preview-row]")]
+			.map((n) => n.getAttribute("data-preview-row"))
+			.sort(),
+		["budget", "launch", "question", "report"],
+	);
+	// Leaving Agent and team for the stored default restores Today / This week.
+	await act(async () => {
+		store.setState({
+			chatSidebarView: { ...lib.DEFAULT_SIDEBAR_VIEW, groupBy: "section" },
+		});
+	});
+	assert.deepEqual(
+		[...root.querySelectorAll("[data-sidebar-section-heading]")].map(
+			(n) => n.textContent,
+		),
+		["Today", "This week"],
+	);
+});
+
 test("the preview has no tab stop, and nothing but the running mark's own spinner moves", async (t) => {
 	reset();
 	const { container } = await mount(t, settings(true));
