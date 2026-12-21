@@ -1403,16 +1403,12 @@ public final class ComputerHTTPServer: @unchecked Sendable {
 
     private func leaseErrorBody(_ error: LeaseError) -> ErrorBody {
         switch error {
-        case let .desktopBusy(holder, remaining):
+        case let .desktopBusy(_, remaining):
             return ErrorBody(
                 code: "desktop_busy",
-                message: "Desktop lease is currently held by session '\(holder.sessionId)'.",
+                message: "Another desktop lease conflicts with this request.",
                 retryable: true,
-                details: [
-                    "holder_session_id": .string(holder.sessionId),
-                    "holder_lease_id": .string(holder.leaseId),
-                    "expires_in_s": .number(remaining),
-                ]
+                details: ["expires_in_s": .number(remaining)]
             )
         case .leaseRequired:
             return ErrorBody(
@@ -1426,10 +1422,10 @@ public final class ComputerHTTPServer: @unchecked Sendable {
                 message: "Desktop lease '\(leaseId ?? "")' is invalid or has expired.",
                 retryable: true
             )
-        case let .leaseOwnerMismatch(expected, actual):
+        case .leaseOwnerMismatch:
             return ErrorBody(
                 code: "lease_owner_mismatch",
-                message: "Lease belongs to session '\(expected)', not '\(actual)'.",
+                message: "Lease belongs to another session.",
                 retryable: false
             )
         case let .userInterrupted(reason):

@@ -782,7 +782,7 @@ public final class QASnapshotRenderer {
     }
 
     /// Synthetic WindowServer order, real cursor views and production clip.
-    /// Top: same tip, focus flip, then covered. Bottom: split edge, badge
+    /// Top: same tip, focus flip, then covered. Bottom: two app planes, badge
     /// with no room, explicit desktop glide across the divider.
     private static func renderScopeSheet(to dir: URL) throws -> RenderedArtifact {
         let name = "cursor-scope.png"
@@ -830,6 +830,20 @@ public final class QASnapshotRenderer {
                              animationProgress: index == 5 ? frame.progress : 0.54, at: tip, in: bounds, exposure: plane)
             cursor.setFrameOrigin(CGPoint(x: tip.x - cursor.canvasHotspot.x, y: tip.y - cursor.canvasHotspot.y))
             addSubview(cursor)
+            // Two independent app-local tips on the same screen. The right
+            // intent remains visible while the left one hugs the split edge.
+            if index == 3 {
+                let point = CGPoint(x: sibling.bounds.midX, y: 44)
+                guard let anchor = CursorAnchor.resolve(pid: sibling.pid, frontmostPID: sibling.pid, windowID: sibling.id,
+                                                        windowBounds: sibling.bounds, point: point, windows: stack,
+                                                        scope: .app, onDisplay: bounds.contains),
+                      let plane = CursorExposure(anchor: anchor, windows: stack, screen: bounds) else { return }
+                let peer = AgentCursorView(frame: CGRect(origin: .zero, size: AgentCursorView.canvasSize))
+                peer.configure(mode: .thinking, label: L10n.t("cursor.observe"), animationProgress: 0.54,
+                               at: point, in: bounds, exposure: plane)
+                peer.setFrameOrigin(CGPoint(x: point.x - peer.canvasHotspot.x, y: point.y - peer.canvasHotspot.y))
+                addSubview(peer)
+            }
         }
 
         override func draw(_ dirtyRect: NSRect) {

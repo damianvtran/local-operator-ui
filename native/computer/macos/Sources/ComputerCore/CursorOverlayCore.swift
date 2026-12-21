@@ -91,7 +91,7 @@ package struct CursorExposure: Equatable, Sendable {
     package init?(
         anchor: CursorAnchor, windows: [CursorWindow], screen: CGRect,
         visibleScreen: CGRect? = nil,
-        ignoringPanel: CGWindowID? = nil, displayBounds: [CGRect] = []
+        ignoringPanel: CGWindowID? = nil, cursorPanels: Set<String> = [], displayBounds: [CGRect] = []
     ) {
         guard let index = windows.firstIndex(of: anchor.window), (0...3).contains(anchor.window.layer) else { return nil }
         let rect = screen.intersection(anchor.window.bounds)
@@ -103,7 +103,9 @@ package struct CursorExposure: Equatable, Sendable {
         panelOrdered = panel != nil && above.last?.id == panel
         var resolvedCovers: [CGRect] = []
         for window in above {
-            if window.id == panel || window.isHardwareCursorSprite { continue }
+            // A peer cursor has a large transparent canvas; its own window
+            // plane is clipped independently. Keep all other HUD windows opaque.
+            if window.id == panel || cursorPanels.contains(window.id) || window.isHardwareCursorSprite { continue }
             let overlap = window.bounds.integral.intersection(rect)
             guard !overlap.isEmpty else { continue }
             if window.isFullDisplayShellCanvas(displayBounds: displayBounds) {

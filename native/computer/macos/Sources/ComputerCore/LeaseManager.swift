@@ -11,6 +11,16 @@ public enum LeaseError: Error, Equatable, Sendable {
 }
 
 extension LeaseInfo {
+    /// A client may only write one application at a time. Also reject aliases
+    /// of the same process/window; different bundle strings alone aren't proof.
+    package func conflicts(with other: LeaseInfo) -> Bool {
+        mode != .background || other.mode != .background ||
+        (other.sessionId == sessionId && other.workerId == workerId) ||
+        other.target.appId.caseInsensitiveCompare(target.appId) == .orderedSame ||
+        other.target.windowId == target.windowId ||
+        (backgroundPID != nil && other.backgroundPID == backgroundPID)
+    }
+
     /// An app-wide grant may be narrowed to a window. Omitting a pinned window
     /// never redirects an input operation to the app's current/default window.
     package func dispatchTarget(_ requested: Target?) throws -> Target {
@@ -100,15 +110,9 @@ extension LeaseInfo {
     }
 }
 
-/// Manages single-writer desktop leases (`input`, semantic `background` and Tier 2 `stream`).
-///
-/// Hard invariants:
-/// 1. At most ONE active lease exists at a time so concurrent sessions never fight over the desktop.
-/// 2. Stream leases default to 60s TTL and are strictly capped at 300s (zero idle recording).
-/// 3. Physical user input (`interruptByUser()`) IMMEDIATELY revokes the active lease, invokes
-///    the teardown callback (stopping any Tier 2 `SCStream` and releasing held inputs), records
-///    the interruption against that lease ID so in-flight actions receive `user_interrupted`,
-///    and NEVER auto-resumes.
+/// Foreground input and stream own the desktop exclusively. Semantic AX may run in
+/// parallel only on different, pinned applications. All changes linearize under one
+/// lock; synchronous teardown runs after unlocking so callbacks can inspect survivors.
 public final class LeaseManager: @unchecked Sendable {
     public static let defaultInputTTLSeconds = 30
     public static let defaultStreamTTLSeconds = 60
@@ -120,7 +124,7 @@ public final class LeaseManager: @unchecked Sendable {
 
     private let lock = NSLock()
     private let clock: Clock
-    private var active: LeaseInfo?
+    private var active: [String: LeaseInfo] = [:]
     private var interruptedLeaseIDs: [String: String] = [:]
     private var interruptedOrder: [String] = []
     private var onRevoke: RevocationCallback?
@@ -128,7 +132,7 @@ public final class LeaseManager: @unchecked Sendable {
     // validity check, post and registration against revoke; both ordinary defer and
     // emergency cleanup consume the same entry exactly once, in reverse order.
     private var held: [(id: UUID, leaseID: String, keyIdentity: String?, release: () -> Void)] = []
-    private var expiryTimer: DispatchSourceTimer?
+    private var timers: [String: DispatchSourceTimer] = [:]
     private let timerQueue = DispatchQueue(label: "com.local-operator.computer.lease-timer")
 
     public init(clock: @escaping Clock = { Date().timeIntervalSince1970 }) {
@@ -136,10 +140,7 @@ public final class LeaseManager: @unchecked Sendable {
     }
 
     deinit {
-        lock.lock()
-        expiryTimer?.cancel()
-        expiryTimer = nil
-        lock.unlock()
+        for timer in timers.values { timer.cancel() }
     }
 
     /// Registers a synchronous teardown callback invoked whenever a lease expires,
@@ -150,22 +151,48 @@ public final class LeaseManager: @unchecked Sendable {
         lock.unlock()
     }
 
-    /// Returns the currently active non-expired lease, pruning an expired one first.
-    public func currentLease() -> LeaseInfo? {
-        var revoked: (LeaseInfo, RevocationCallback?)?
-        let result: LeaseInfo?
+    /// Expiry is checked on every request, not just when the timer queue runs.
+    /// Even a rejected request must perform all pending teardown before returning.
+    private func withLiveLeases<T>(_ body: (Double) throws -> T) rethrows -> T {
         lock.lock()
-        revoked = pruneExpiredLocked()
-        result = active
-        lock.unlock()
-        if let (lease, callback) = revoked {
-            releaseHeldInputs(leaseId: lease.leaseId)
-            callback?(lease, "expired")
+        let now = clock()
+        let expired = active.values.filter { now >= $0.expiresAt }
+        let callback = onRevoke
+        for lease in expired { removeLocked(lease) }
+        defer {
+            lock.unlock()
+            for lease in expired { callback?(lease, "expired") }
         }
-        return result
+        return try body(now)
     }
 
-    /// Acquires a new single-writer desktop lease.
+    private func removeLocked(_ lease: LeaseInfo) {
+        active.removeValue(forKey: lease.leaseId)
+        timers.removeValue(forKey: lease.leaseId)?.cancel()
+        // A new writer must never inherit held inputs, even briefly.
+        for index in held.indices.reversed() where held[index].leaseID == lease.leaseId {
+            held.remove(at: index).release()
+        }
+    }
+
+    /// Unscoped queries are only an occupancy signal, not an authorization check.
+    public func currentLease() -> LeaseInfo? {
+        withLiveLeases { _ in active.values.first }
+    }
+
+    /// proto:1 status has a single nullable slot. Preserve the busy signal for
+    /// older clients without giving out another client's identity or lease ID.
+    package func statusLease(for context: AuthenticatedRequestContext) -> LeaseInfo? {
+        withLiveLeases { _ in
+            if let own = active.values.first(where: { $0.sessionId == context.sessionId && $0.workerId == context.workerId }) {
+                return own
+            }
+            guard let other = active.values.first else { return nil }
+            return LeaseInfo(leaseId: "busy", mode: other.mode, sessionId: "busy", turnId: nil,
+                             target: Target(appId: "busy"), acquiredAt: other.acquiredAt, expiresAt: other.expiresAt)
+        }
+    }
+
     public func acquire(
         sessionId: String,
         turnId: String?,
@@ -187,187 +214,63 @@ public final class LeaseManager: @unchecked Sendable {
             throw LeaseError.invalidTTL(requested: ttl, min: Self.minTTLSeconds, max: Self.maxTTLSeconds)
         }
 
-        var revoked: (LeaseInfo, RevocationCallback?)?
-        let created: LeaseInfo
-
-        lock.lock()
-        revoked = pruneExpiredLocked()
-        let now = clock()
-
-        if let existing = active {
-            let remaining = max(0.0, existing.expiresAt - now)
-            lock.unlock()
-            if let (lease, callback) = revoked {
-                callback?(lease, "expired")
+        return try withLiveLeases { now in
+            let created = LeaseInfo(
+                leaseId: UUID().uuidString.lowercased(), mode: mode, sessionId: sessionId,
+                turnId: turnId, workerId: workerId, target: target, acquiredAt: now,
+                expiresAt: now + Double(ttl), cursorScope: cursorScope, backgroundPID: backgroundPID
+            )
+            if let conflict = active.values.first(where: created.conflicts) {
+                throw LeaseError.desktopBusy(holder: conflict, expiresInSeconds: conflict.expiresAt - now)
             }
-            throw LeaseError.desktopBusy(holder: existing, expiresInSeconds: remaining)
+            installLocked(created, now: now)
+            return created
         }
-
-        created = LeaseInfo(
-            leaseId: UUID().uuidString.lowercased(),
-            mode: mode,
-            sessionId: sessionId,
-            turnId: turnId,
-            workerId: workerId,
-            target: target,
-            acquiredAt: now,
-            expiresAt: now + Double(ttl),
-            interrupted: false,
-            cursorScope: cursorScope,
-            backgroundPID: backgroundPID
-        )
-        active = created
-        scheduleExpiryTimerLocked(for: created, now: now)
-        lock.unlock()
-
-        if let (lease, callback) = revoked {
-            releaseHeldInputs(leaseId: lease.leaseId)
-            callback?(lease, "expired")
-        }
-        return created
     }
 
-    /// Renews an existing active lease held by the same session.
-    public func renew(
-        leaseId: String?,
-        sessionId: String,
-        ttlSeconds: Int?
-    ) throws -> LeaseInfo {
-        var revoked: (LeaseInfo, RevocationCallback?)?
-        lock.lock()
-        revoked = pruneExpiredLocked()
-        let now = clock()
-
-        guard let leaseId, !leaseId.isEmpty else {
-            lock.unlock()
-            if let (lease, callback) = revoked { callback?(lease, "expired") }
-            throw LeaseError.leaseRequired
-        }
-        if let reason = interruptedLeaseIDs[leaseId] {
-            lock.unlock()
-            if let (lease, callback) = revoked { callback?(lease, "expired") }
-            throw LeaseError.userInterrupted(reason: reason)
-        }
-        guard let existing = active, existing.leaseId == leaseId else {
-            lock.unlock()
-            if let (lease, callback) = revoked { callback?(lease, "expired") }
+    private func lookupLocked(_ leaseId: String?, sessionId: String, requiredMode: LeaseMode? = nil) throws -> LeaseInfo {
+        guard let leaseId, !leaseId.isEmpty else { throw LeaseError.leaseRequired }
+        if let reason = interruptedLeaseIDs[leaseId] { throw LeaseError.userInterrupted(reason: reason) }
+        guard let existing = active[leaseId], requiredMode == nil || existing.mode == requiredMode else {
             throw LeaseError.leaseInvalidOrExpired(leaseId: leaseId)
         }
         guard existing.sessionId == sessionId else {
-            lock.unlock()
-            if let (lease, callback) = revoked { callback?(lease, "expired") }
             throw LeaseError.leaseOwnerMismatch(expectedSession: existing.sessionId, actualSession: sessionId)
         }
-
-        let defaultTTL = (existing.mode == .stream) ? Self.defaultStreamTTLSeconds : Self.defaultInputTTLSeconds
-        let ttl = ttlSeconds ?? defaultTTL
-        guard ttl >= Self.minTTLSeconds, ttl <= Self.maxTTLSeconds else {
-            lock.unlock()
-            if let (lease, callback) = revoked { callback?(lease, "expired") }
-            throw LeaseError.invalidTTL(requested: ttl, min: Self.minTTLSeconds, max: Self.maxTTLSeconds)
-        }
-
-        let renewed = LeaseInfo(
-            leaseId: existing.leaseId,
-            mode: existing.mode,
-            sessionId: existing.sessionId,
-            turnId: existing.turnId,
-            workerId: existing.workerId,
-            target: existing.target,
-            acquiredAt: existing.acquiredAt,
-            expiresAt: now + Double(ttl),
-            interrupted: false,
-            cursorScope: existing.cursorScope,
-            backgroundPID: existing.backgroundPID
-        )
-        active = renewed
-        scheduleExpiryTimerLocked(for: renewed, now: now)
-        lock.unlock()
-
-        if let (lease, callback) = revoked { callback?(lease, "expired") }
-        return renewed
+        return existing
     }
 
-    /// Releases an active lease cleanly and invokes the teardown callback before returning.
+    public func renew(leaseId: String?, sessionId: String, ttlSeconds: Int?) throws -> LeaseInfo {
+        try withLiveLeases { now in
+            let existing = try lookupLocked(leaseId, sessionId: sessionId)
+            let ttl = ttlSeconds ?? (existing.mode == .stream ? Self.defaultStreamTTLSeconds : Self.defaultInputTTLSeconds)
+            guard ttl >= Self.minTTLSeconds, ttl <= Self.maxTTLSeconds else {
+                throw LeaseError.invalidTTL(requested: ttl, min: Self.minTTLSeconds, max: Self.maxTTLSeconds)
+            }
+            let renewed = LeaseInfo(
+                leaseId: existing.leaseId, mode: existing.mode, sessionId: sessionId,
+                turnId: existing.turnId, workerId: existing.workerId, target: existing.target,
+                acquiredAt: existing.acquiredAt, expiresAt: now + Double(ttl),
+                cursorScope: existing.cursorScope, backgroundPID: existing.backgroundPID
+            )
+            installLocked(renewed, now: now)
+            return renewed
+        }
+    }
+
     @discardableResult
     public func release(leaseId: String?, sessionId: String) throws -> LeaseInfo {
-        var expiredRevoked: (LeaseInfo, RevocationCallback?)?
-        var releasedRevoked: (LeaseInfo, RevocationCallback?)?
-
-        lock.lock()
-        expiredRevoked = pruneExpiredLocked()
-        guard let leaseId, !leaseId.isEmpty else {
-            lock.unlock()
-            if let (lease, cb) = expiredRevoked { cb?(lease, "expired") }
-            throw LeaseError.leaseRequired
+        let (lease, callback) = try withLiveLeases { _ in
+            let lease = try lookupLocked(leaseId, sessionId: sessionId)
+            removeLocked(lease)
+            return (lease, onRevoke)
         }
-        guard let existing = active, existing.leaseId == leaseId else {
-            lock.unlock()
-            if let (lease, cb) = expiredRevoked { cb?(lease, "expired") }
-            throw LeaseError.leaseInvalidOrExpired(leaseId: leaseId)
-        }
-        guard existing.sessionId == sessionId else {
-            lock.unlock()
-            if let (lease, cb) = expiredRevoked { cb?(lease, "expired") }
-            throw LeaseError.leaseOwnerMismatch(expectedSession: existing.sessionId, actualSession: sessionId)
-        }
-        active = nil
-        expiryTimer?.cancel()
-        expiryTimer = nil
-        releasedRevoked = (existing, onRevoke)
-        lock.unlock()
-
-        if let (lease, cb) = expiredRevoked {
-            releaseHeldInputs(leaseId: lease.leaseId)
-            cb?(lease, "expired")
-        }
-        // Invoke teardown synchronously BEFORE acknowledging release so Tier 2 SCStream & held keys are dead.
-        if let (lease, cb) = releasedRevoked {
-            releaseHeldInputs(leaseId: lease.leaseId)
-            cb?(lease, "released")
-        }
-        return existing
+        callback?(lease, "released")
+        return lease
     }
 
-    /// Verifies that a caller holds a valid, unexpired, non-interrupted lease.
-    public func validate(
-        leaseId: String?,
-        sessionId: String,
-        requiredMode: LeaseMode? = nil
-    ) throws -> LeaseInfo {
-        var expiredRevoked: (LeaseInfo, RevocationCallback?)?
-        lock.lock()
-        expiredRevoked = pruneExpiredLocked()
-
-        guard let leaseId, !leaseId.isEmpty else {
-            lock.unlock()
-            if let (lease, cb) = expiredRevoked { cb?(lease, "expired") }
-            throw LeaseError.leaseRequired
-        }
-        if let reason = interruptedLeaseIDs[leaseId] {
-            lock.unlock()
-            if let (lease, cb) = expiredRevoked { cb?(lease, "expired") }
-            throw LeaseError.userInterrupted(reason: reason)
-        }
-        guard let existing = active, existing.leaseId == leaseId else {
-            lock.unlock()
-            if let (lease, cb) = expiredRevoked { cb?(lease, "expired") }
-            throw LeaseError.leaseInvalidOrExpired(leaseId: leaseId)
-        }
-        guard existing.sessionId == sessionId else {
-            lock.unlock()
-            if let (lease, cb) = expiredRevoked { cb?(lease, "expired") }
-            throw LeaseError.leaseOwnerMismatch(expectedSession: existing.sessionId, actualSession: sessionId)
-        }
-        if let requiredMode, existing.mode != requiredMode {
-            lock.unlock()
-            if let (lease, cb) = expiredRevoked { cb?(lease, "expired") }
-            throw LeaseError.leaseInvalidOrExpired(leaseId: leaseId)
-        }
-        lock.unlock()
-
-        if let (lease, cb) = expiredRevoked { cb?(lease, "expired") }
-        return existing
+    public func validate(leaseId: String?, sessionId: String, requiredMode: LeaseMode? = nil) throws -> LeaseInfo {
+        try withLiveLeases { _ in try lookupLocked(leaseId, sessionId: sessionId, requiredMode: requiredMode) }
     }
 
     /// Transport boundary. The daemon can recheck a lease by immutable ID, but an
@@ -454,8 +357,7 @@ public final class LeaseManager: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard interruptedLeaseIDs[leaseId] == nil else { return false }
-        guard let existing = active,
-              existing.leaseId == leaseId,
+        guard let existing = active[leaseId],
               existing.sessionId == sessionId,
               clock() < existing.expiresAt
         else {
@@ -478,7 +380,7 @@ public final class LeaseManager: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         if let reason = interruptedLeaseIDs[lease.leaseId] { throw LeaseError.userInterrupted(reason: reason) }
-        guard let active, active.mode == .input, active.leaseId == lease.leaseId,
+        guard let active = active[lease.leaseId], active.mode == .input,
               active.sessionId == lease.sessionId, active.workerId == lease.workerId, clock() < active.expiresAt
         else { throw LeaseError.leaseInvalidOrExpired(leaseId: lease.leaseId) }
         post()
@@ -528,20 +430,19 @@ public final class LeaseManager: @unchecked Sendable {
     }
 
     /// Immediately yields desktop control upon physical user mouse/keyboard input or emergency stop.
-    /// Revokes the active lease, invokes teardown synchronously, and never auto-resumes.
+    /// Revokes every matching lease, invokes teardown synchronously, and never auto-resumes.
     @discardableResult
     public func interruptByUser(
         reason: String = "Physical user input detected; desktop control yielded.",
         matchingLeaseId: String? = nil
     ) -> LeaseInfo? {
-        var revoked: (LeaseInfo, RevocationCallback?)?
         lock.lock()
-        // A HUD close is scoped: it must not interrupt another lease acquired after the
-        // direct-UI ownership check. Global emergency stop still interrupts unconditionally.
-        if let existing = active, matchingLeaseId == nil || existing.leaseId == matchingLeaseId {
-            active = nil
-            expiryTimer?.cancel()
-            expiryTimer = nil
+        // Remove every matching grant before the first callback: a physical
+        // interruption is a single barrier even if stream teardown takes time.
+        let callback = onRevoke
+        let matches = active.values.filter { matchingLeaseId == nil || $0.leaseId == matchingLeaseId }
+        let revoked = matches.map { existing in
+            removeLocked(existing)
             interruptedLeaseIDs[existing.leaseId] = reason
             interruptedOrder.append(existing.leaseId)
             while interruptedOrder.count > 128 {
@@ -561,16 +462,11 @@ public final class LeaseManager: @unchecked Sendable {
                 cursorScope: existing.cursorScope,
                 backgroundPID: existing.backgroundPID
             )
-            revoked = (interruptedLease, onRevoke)
+            return interruptedLease
         }
         lock.unlock()
-
-        if let (lease, callback) = revoked {
-            releaseHeldInputs(leaseId: lease.leaseId)
-            callback?(lease, "user_interrupted")
-            return lease
-        }
-        return nil
+        for lease in revoked { callback?(lease, "user_interrupted") }
+        return revoked.first
     }
 
     /// Checks whether a specific lease was previously yielded due to physical user interruption.
@@ -580,40 +476,15 @@ public final class LeaseManager: @unchecked Sendable {
         return interruptedLeaseIDs[leaseId]
     }
 
-    private func pruneExpiredLocked() -> (LeaseInfo, RevocationCallback?)? {
-        guard let existing = active else { return nil }
-        if clock() >= existing.expiresAt {
-            active = nil
-            expiryTimer?.cancel()
-            expiryTimer = nil
-            return (existing, onRevoke)
-        }
-        return nil
-    }
-
-    private func scheduleExpiryTimerLocked(for lease: LeaseInfo, now: Double) {
-        expiryTimer?.cancel()
-        let delay = max(0.05, lease.expiresAt - now)
+    private func installLocked(_ lease: LeaseInfo, now: Double) {
+        active[lease.leaseId] = lease
         let timer = DispatchSource.makeTimerSource(queue: timerQueue)
-        timer.schedule(deadline: .now() + delay)
-        let expectedLeaseId = lease.leaseId
+        timer.schedule(deadline: .now() + (lease.expiresAt - now))
         timer.setEventHandler { [weak self] in
-            guard let self else { return }
-            var expired: (LeaseInfo, RevocationCallback?)?
-            self.lock.lock()
-            if let current = self.active, current.leaseId == expectedLeaseId, self.clock() >= current.expiresAt {
-                self.active = nil
-                self.expiryTimer?.cancel()
-                self.expiryTimer = nil
-                expired = (current, self.onRevoke)
-            }
-            self.lock.unlock()
-            if let (expiredLease, callback) = expired {
-                self.releaseHeldInputs(leaseId: expiredLease.leaseId)
-                callback?(expiredLease, "expired")
-            }
+            // A queued callback from a replaced timer cannot revoke a renewal.
+            self?.withLiveLeases { _ in () }
         }
+        timers.updateValue(timer, forKey: lease.leaseId)?.cancel()
         timer.resume()
-        expiryTimer = timer
     }
 }

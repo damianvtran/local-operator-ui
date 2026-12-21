@@ -20,6 +20,7 @@ public final class InputEngine: @unchecked Sendable {
     private let captureEngine: ScreenCaptureEngine
     private let physicalMonitor: PhysicalInputMonitor
     private let cursorOverlay: AgentCursorOverlay?
+    private let cursorForLease: @Sendable (LeaseInfo) -> AgentCursorOverlay?
     private let focusEpoch: FocusEpochTracker
 
     /// Canonical key -> macOS virtual key code table.
@@ -102,6 +103,7 @@ public final class InputEngine: @unchecked Sendable {
         captureEngine: ScreenCaptureEngine,
         physicalMonitor: PhysicalInputMonitor,
         cursorOverlay: AgentCursorOverlay? = nil,
+        cursorForLease: (@Sendable (LeaseInfo) -> AgentCursorOverlay?)? = nil,
         observations: AXDiffEngine? = nil,
         focusEpoch: FocusEpochTracker = FocusEpochTracker()
     ) {
@@ -112,6 +114,7 @@ public final class InputEngine: @unchecked Sendable {
         self.captureEngine = captureEngine
         self.physicalMonitor = physicalMonitor
         self.cursorOverlay = cursorOverlay
+        self.cursorForLease = cursorForLease ?? { _ in cursorOverlay }
         self.focusEpoch = focusEpoch
     }
 
@@ -176,7 +179,7 @@ public final class InputEngine: @unchecked Sendable {
             do {
                 // Only pace adjacent visible steps. Never delay an individual action, a drag
                 // sample, or a headless call. All input/lease gates run *after* any suspension.
-                if let lastPresentation, let lastLease, cursorOverlay?.snapshot.visible == true {
+                if let lastPresentation, let lastLease, cursorForLease(lastLease)?.snapshot.visible == true {
                     let pause = CursorFeedback.batchPause(
                         elapsed: ProcessInfo.processInfo.systemUptime - lastPresentation,
                         leaseRemaining: lastLease.expiresAt - Date().timeIntervalSince1970,
@@ -854,7 +857,7 @@ public final class InputEngine: @unchecked Sendable {
 
     @discardableResult
     private func emitCursor(mode: CursorMode, anchor: CursorAnchor?, label: String, target: Target, lease: LeaseInfo) -> TimeInterval? {
-        guard let cursorOverlay, canContinue(lease) else { return nil }
+        guard let cursorOverlay = cursorForLease(lease), canContinue(lease) else { return nil }
         let isClick = mode == .click || mode == .doubleClick
         // Prepare the public fallback once, never resolve app names in the frame loop.
         let scope = lease.cursorScope
