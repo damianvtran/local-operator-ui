@@ -157,7 +157,7 @@ const setInert = (node: HTMLDivElement | null): void => {
 };
 
 export const SidebarAppearancePreview: FC<{
-	/** What the list draws; only Tag and One list change the sample's headings. */
+	/** What the list draws; every mode but Time section changes the sample's headings. */
 	groupBy: SidebarGroupBy;
 	appearance: SidebarAppearance;
 }> = ({ groupBy, appearance }) => {
@@ -179,18 +179,34 @@ export const SidebarAppearancePreview: FC<{
 				]
 			: groupBy === "flat"
 				? [{ key: "flat", label: null, rows: all }]
-				: [
-						{
-							key: "today",
-							label: t("ui.chat.sidebar_view.section.today"),
-							rows: all.filter((s) => s.section === "today"),
-						},
-						{
-							key: "week",
-							label: t("ui.chat.sidebar_view.section.week"),
-							rows: all.filter((s) => s.section === "week"),
-						},
-					];
+				: groupBy === "agent"
+					? // The real list's own two kinds of heading: a bound agent's name
+						// (stood in for by the Default agent) and the residual Ungrouped,
+						// last. A chat with an agent is bound; the no-agent chat is not.
+						[
+							{
+								key: "agent-default",
+								label: t("ui.chat.draft_target.default_agent"),
+								rows: all.filter((s) => s.agent !== null),
+							},
+							{
+								key: "agent-ungrouped",
+								label: t("ui.chat.sidebar_view.ungrouped"),
+								rows: all.filter((s) => s.agent === null),
+							},
+						]
+					: [
+							{
+								key: "today",
+								label: t("ui.chat.sidebar_view.section.today"),
+								rows: all.filter((s) => s.section === "today"),
+							},
+							{
+								key: "week",
+								label: t("ui.chat.sidebar_view.section.week"),
+								rows: all.filter((s) => s.section === "week"),
+							},
+						];
 	return (
 		<div
 			data-sidebar-appearance-preview=""
