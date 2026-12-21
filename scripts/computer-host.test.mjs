@@ -6571,6 +6571,7 @@ async function startLiveRound2Harness(host, dir, bearer, options = {}) {
 		"voice_sample",
 		"voice_stream",
 		"voice_host_routing",
+		...(options.reviewDraft ? ["voice_review_draft"] : []),
 	];
 	const h = {
 		liveSupported: options.liveSupported ?? true,
@@ -6579,6 +6580,7 @@ async function startLiveRound2Harness(host, dir, bearer, options = {}) {
 		info: [],
 		interrupts: 0,
 		workerStops: [],
+		steers: [],
 		ackOk: true,
 		eventPolls: [],
 		ackCalls: [],
@@ -6859,7 +6861,8 @@ async function startLiveRound2Harness(host, dir, bearer, options = {}) {
 				return;
 			}
 			if (req.url === "/v1/desktop/voice/utterance" && h.utterance)
-				return h.utterance(res);
+				return h.utterance(res, raw);
+			if (req.url?.endsWith("/steer")) h.steers.push(JSON.parse(raw));
 			if (req.method === "GET" && req.url === "/v1/desktop/voice" && h.probe)
 				return h.probe(res);
 			if (req.url?.endsWith("/events") && h.holdAnswer) {
@@ -7035,11 +7038,12 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 	return h;
 }
 
-async function withRoutedMic(run, liveSupported = true) {
+async function withRoutedMic(run, liveSupported = true, options = {}) {
 	const { host, cleanup } = await loadModules();
 	try {
 		await withTempDir(async (dir) => {
 			const h = await startLiveRound2Harness(host, dir, "test-routed-mic", {
+				...options,
 				liveSupported,
 			});
 			try {
@@ -7067,6 +7071,185 @@ async function withRoutedMic(run, liveSupported = true) {
 		cleanup();
 	}
 }
+
+const reviewText = "synthetic-review-only";
+const optIn = 'name="review_draft"\r\n\r\ntrue';
+const draftResponse = JSON.stringify({
+	detail: { code: "voice_review_draft", review_draft: reviewText },
+});
+
+async function stageAMic(h, press) {
+	let stream;
+	h.holdAnswer = (sse) => {
+		stream = sse;
+	};
+	const { binding_id, voice_capture } = press("stage_a_resume");
+	await waitUntil(() => h.voiceToggleCalls.length && stream);
+	stream.write(
+		`data: ${JSON.stringify({ type: "event", payload: { type: "computer_worker_started", worker_id: "synthetic" } })}\n\n`,
+	);
+	await waitUntil(() => h.manager.sessionStream.activeWorkerId === "synthetic");
+	let seq = 0;
+	return (fields = {}) => {
+		const request_id = `aaaaaaaa-aaaa-4aaa-8aaa-${String(++seq).padStart(12, "0")}`;
+		h.pushEvent({
+			kind: "voice_utterance",
+			binding_id,
+			voice_capture,
+			request_id,
+			audio_b64: "AAAAAA==",
+			sample_rate: 16000,
+			...fields,
+		});
+		return () => h.ackCalls.find((a) => a.request_id === request_id);
+	};
+}
+
+test("Stage A passive: ambient and empty audio settle cleanly; text steers only after admission", async () => {
+	await withRoutedMic(async (h, press) => {
+		const send = await stageAMic(h, press);
+		const forms = [];
+		for (const code of [
+			"computer_ambient",
+			"empty_transcript",
+			"voice_lock_filtered",
+			"voice_lock_insufficient_audio",
+			"approval_pending",
+			"voice_review_draft",
+		]) {
+			h.utterance = (res, form) => {
+				forms.push(form);
+				res.writeHead(code === "approval_pending" ? 409 : 422);
+				res.end(JSON.stringify({ detail: { code, review_draft: reviewText } }));
+			};
+			const ack = send(
+				code === "approval_pending" ? { text: "not approved" } : {},
+			);
+			await waitUntil(ack);
+			assert.equal(
+				ack().accepted,
+				!["approval_pending", "voice_review_draft"].includes(code),
+				code,
+			);
+			assert.equal(ack().review_draft, undefined);
+			assert.equal(ack().partial_transcript, null);
+		}
+		assert.ok(
+			forms.every((form) => !form.includes(optIn)),
+			"no capability, no opt-in",
+		);
+		assert.deepEqual(h.hudDisplayCalls, []);
+		assert.deepEqual(h.notices, []);
+		assert.deepEqual(h.steers, []);
+		// A 2xx without an admission, or an explicitly negative admission,
+		// cannot promote a raw native transcript to a worker instruction.
+		for (const admission of [undefined, { admitted: false }]) {
+			h.utterance = (res) =>
+				res.end(
+					JSON.stringify({ result: { text: "not admitted", admission } }),
+				);
+			const refused = send({ text: "not admitted" });
+			await waitUntil(refused);
+			assert.equal(refused().accepted, false);
+			assert.deepEqual(h.steers, []);
+		}
+		let pending;
+		h.utterance = (res) => {
+			pending = res;
+		};
+		const accepted = send({ text: "open calendar" });
+		await waitUntil(() => pending);
+		assert.deepEqual(h.steers, [], "no speculative steer during admission");
+		pending.end(
+			JSON.stringify({
+				result: {
+					text: "open calendar",
+					admission: { admitted: true, assistant_reply: "Done" },
+				},
+			}),
+		);
+		await waitUntil(() => accepted() && h.steers.length);
+		assert.deepEqual(h.steers, [
+			{ command: "instruct", instruction: "open calendar" },
+		]);
+	}, false);
+});
+
+test("Stage A passive: review draft is an opt-in, native-only ACK, never a turn or renderer result", async () => {
+	await withRoutedMic(
+		async (h, press) => {
+			const send = await stageAMic(h, press);
+			const forms = [];
+			h.utterance = (res, raw) => {
+				forms.push(raw);
+				res.writeHead(422);
+				res.end(draftResponse);
+			};
+			const ack = send();
+			await waitUntil(ack);
+			assert.ok(forms[0].includes(optIn));
+			assert.deepEqual(ack(), {
+				request_id: "aaaaaaaa-aaaa-4aaa-8aaa-000000000001",
+				accepted: true,
+				review_draft: reviewText,
+			});
+			const textAck = send({ text: "non-audio" });
+			await waitUntil(textAck);
+			assert.equal(textAck().accepted, false);
+			assert.equal(textAck().review_draft, undefined);
+			// A synthesized relay UUID cannot identify a native editor receipt.
+			const previous = h.ackCalls.length;
+			send({ request_id: null });
+			await waitUntil(() => h.ackCalls.length > previous);
+			assert.equal(h.ackCalls.at(-1).review_draft, undefined);
+			const result = await h.manager.relayVoiceUtteranceForIpc({
+				sessionId: "renderer",
+				requestId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+				text: "",
+				audioBase64: "AAAAAA==",
+				review_draft: true,
+			});
+			assert.equal(result.ok, false);
+			assert.equal(JSON.stringify(result).includes(reviewText), false);
+			assert.equal(forms.length, 4, "one POST each; no draft retry");
+			assert.ok(forms.slice(1).every((form) => !form.includes(optIn)));
+			assert.deepEqual(h.steers, []);
+			assert.deepEqual(h.notices, []);
+			assert.deepEqual(h.hudDisplayCalls, []);
+			assert.deepEqual(h.cueCalls, []);
+			assert.equal(
+				JSON.stringify([...h.info, ...h.warns]).includes(reviewText),
+				false,
+			);
+		},
+		false,
+		{ reviewDraft: true },
+	);
+});
+
+test("Stage A passive: a delayed draft cannot escape its original capture after a re-press", async () => {
+	await withRoutedMic(
+		async (h, press) => {
+			const send = await stageAMic(h, press);
+			let pending;
+			h.utterance = (res) => {
+				pending = res;
+			};
+			const ack = send();
+			await waitUntil(() => pending);
+			press("stage_a_resume");
+			await waitUntil(() => h.voiceToggleCalls.length === 2);
+			pending.writeHead(422);
+			pending.end(draftResponse);
+			await waitUntil(() => !h.manager.activeDirectTasks.size);
+			assert.equal(ack()?.review_draft, undefined);
+			assert.deepEqual(h.steers, []);
+			assert.deepEqual(h.hudDisplayCalls, []);
+		},
+		false,
+		{ reviewDraft: true },
+	);
+});
 
 for (const failure of ["before 409", "during enable", "after admission"]) {
 	test(`Voice resume: cold local input failure ${failure} retires only the retry slot`, async () => {
@@ -8056,6 +8239,93 @@ test("Stage B D1: losing live support after declaration releases the press, neve
 	});
 });
 
+const transientLiveClose = {
+	type: "session.closed",
+	close_code: 4503,
+	reason: "live_transport_unavailable",
+	fallback: "stage_a",
+};
+
+test("Live transport: only paired daemon authorization switches this press to Stage A, without replay or a dark latch", async () => {
+	await withRoutedMic(async (h, press) => {
+		let utterances = 0;
+		h.utterance = (res) => {
+			utterances++;
+			res.end("{}");
+		};
+		const fallback = (conn) => {
+			conn.sendJson(transientLiveClose);
+			conn.closeWithCode(4503, transientLiveClose.reason);
+		};
+		for (const startup of [true, false]) {
+			h.reset();
+			if (startup) h.onWsConnection = fallback;
+			const event = press();
+			if (!startup) {
+				await waitUntil(
+					() => h.manager.getVoiceLockLiveState().mode === "live",
+				);
+				fallback(h.wsConnections.at(-1));
+			}
+			await waitUntil(() => h.voiceToggleCalls.length);
+			assert.deepEqual(h.voiceToggleCalls, [
+				{
+					binding_id: event.binding_id,
+					voice_capture: event.voice_capture,
+					enabled: true,
+					stream_mode: false,
+				},
+			]);
+			assert.equal(h.manager.getVoiceLockLiveState().mode, "stage_a_fallback");
+			assert.equal(utterances, 0);
+			assert.deepEqual(h.notices, []);
+			assert.deepEqual(h.hudDisplayCalls, []);
+			await h.manager.toggleVoice({
+				enabled: false,
+				bindingId: event.binding_id,
+			});
+			// userVoiceScope also takes non-declaring (wait_ms: 0) snapshots.
+			const declarations = h.eventPolls.filter((p) => p.wait_ms !== 0);
+			assert.ok(
+				declarations.length &&
+					declarations.every((p) => p.host_voice_routing === true),
+			);
+		}
+	});
+});
+
+test("Live transport: bare, conflicting, malformed or ambiguous 4503 closes cannot start Stage A", async () => {
+	await withRoutedMic(async (h, press) => {
+		for (const [changes, code, reason] of [
+			[null],
+			[{ reason: "isolation_unavailable" }],
+			[{ reason: undefined }],
+			[{ fallback: null }],
+			[{ close_code: 4402 }],
+			[{}, 4402],
+			[{}, 4503, "personal_auth_required"],
+			["duplicate"],
+			[
+				{ close_code: 4501, reason: "personal_auth_required" },
+				4501,
+				"live_transcription_disabled",
+			],
+		]) {
+			h.reset();
+			h.onWsConnection = (conn) => {
+				if (changes === "duplicate")
+					conn.sendJson({ ...transientLiveClose, fallback: null });
+				if (changes) conn.sendJson({ ...transientLiveClose, ...changes });
+				conn.closeWithCode(code ?? 4503, reason ?? transientLiveClose.reason);
+			};
+			press();
+			await waitUntil(() => h.voiceToggleCalls.length);
+			assert.equal(h.voiceToggleCalls[0].enabled, false);
+			await waitUntil(() => h.cues().includes("ended"));
+		}
+	});
+});
+
 test("Stage B D1: a bare 4501 or a conflicting close frame never authorizes local capture", async () => {
 	await withRoutedMic(async (h, press) => {
 		for (const conflicting of [false, true]) {
@@ -8398,8 +8668,7 @@ test("Stage B round 2 (D2/D3/D5): only server-verified speech interrupts; verify
 			);
 			h.reset();
 
-			// The first failed attempt needs feedback even without an onset. Both outcomes
-			// carry the same neutral mic hint, never a speaker label, popup or interruption.
+			// Ambient checks without an onset must not flash a retry or re-send listening.
 			const statsBefore = h.manager.getVoiceLockStats();
 			conn.sendJson({
 				type: "status",
@@ -8434,12 +8703,7 @@ test("Stage B round 2 (D2/D3/D5): only server-verified speech interrupts; verify
 				0,
 				"a bystander must not cut playback",
 			);
-			assert.deepEqual(h.cues(), ["listening", "listening", "listening"]);
-			for (const cue of h.cueCalls) {
-				assert.equal(cue.code, "try_again");
-				assert.equal(cue.text, undefined);
-				assert.equal(cue.user_text, undefined);
-			}
+			assert.deepEqual(h.cues(), []);
 			h.reset();
 			assert.equal(h.hudDisplayCalls.length, 0);
 			assert.equal(h.notices.length, 0);
@@ -8484,7 +8748,6 @@ test("Stage B round 2 (D2/D3/D5): only server-verified speech interrupts; verify
 			for (const cue of h.cueCalls) {
 				assert.deepEqual(Object.keys(cue).sort(), [
 					"binding_id",
-					...(cue.cue === "listening" ? ["code"] : []),
 					"cue",
 					"voice_capture",
 				]);
@@ -8584,6 +8847,28 @@ test("Stage B round 2 (D2/D3/D5): only server-verified speech interrupts; verify
 			const pendingRequestId = h.cueCalls.find(
 				(c) => c.cue === "working",
 			).request_id;
+			// No-onset ambient noise must leave the active working HUD alone.
+			const before = h.cues();
+			for (const code of [
+				"computer_ambient",
+				"empty_transcript",
+				"voice_lock_filtered",
+				"voice_lock_insufficient_audio",
+			]) {
+				conn.sendJson({ type: "transcript.refused", code, text: USER_WORDS });
+			}
+			conn.sendJson({ type: "status", state: "filtered_bystander" });
+			await waitUntil(
+				() =>
+					h.manager.getVoiceLockStats().filteredCount >
+					statsBefore.filteredCount + 3,
+			);
+			await h.manager.liveCueChain;
+			assert.deepEqual(h.cues(), before);
+			assert.equal(
+				h.manager.activeDirectTasks.get(bindingId)?.requestId,
+				pendingRequestId,
+			);
 			h.pushEvent({
 				kind: "direct_cancel",
 				request_id: pendingRequestId,
@@ -11407,6 +11692,76 @@ test("a committed-create timeout replays to one session ID", async () => {
 	}
 });
 
+test("Voice cold start: overlap the live probe and dedicated bind, never slot or capture", async (t) => {
+	await withRoutedMic(async (h) => {
+		const fetchImpl = h.manager.fetchImpl;
+		const pending = new Set();
+		let overlap = false;
+		let earlyCapture = false;
+		h.manager.fetchImpl = async (url, init) => {
+			const path = new URL(url).pathname;
+			const probe = path === "/v1/desktop/voice" && init.method === "GET";
+			const bind =
+				path === "/v1/desktop/computer/session" && JSON.parse(init.body).create;
+			if (probe || bind) {
+				pending.add(path);
+				overlap ||= pending.size === 2;
+				// Equal synthetic network legs. Assert concurrent work, not wall time:
+				// a loaded CI worker can legitimately exceed the diagnostic duration.
+				await new Promise((resolve) => setTimeout(resolve, 80));
+				const result = await fetchImpl(url, init);
+				pending.delete(path);
+				return result;
+			}
+			if (path === "/voice/stream" || path === "/v1/desktop/voice")
+				earlyCapture ||= pending.size > 0;
+			return fetchImpl(url, init);
+		};
+		const start = performance.now();
+		await h.startLive("cold");
+		t.diagnostic(
+			`cold toggle to live (2 x 80ms simulated legs): ${Math.round(performance.now() - start)}ms`,
+		);
+		assert.equal(earlyCapture, false);
+		assert.ok(overlap, "the probe and cold bind were serialized");
+	});
+});
+
+test("Voice cold start: a failed handshake ends the press without a Voice Lock verdict", async () => {
+	await withRoutedMic(async (h) => {
+		h.manager.createWebSocket = () => {
+			throw new Error("synthetic startup transport failure");
+		};
+		const result = await h.manager.toggleVoice({
+			enabled: true,
+			bindingId: "handshake",
+		});
+		assert.equal(result.enabled, false);
+		assert.deepEqual(h.notices, []);
+		assert.equal(h.cueCalls.at(-1)?.code, "startup_failed");
+		assert.deepEqual(h.streamRequests, []);
+		assert.equal(h.activeVoiceSlotSessionId, null);
+	});
+});
+
+test("Voice cold start: unknown support is not Stage A permission, even for renderer enable", async () => {
+	await withRoutedMic(async (h) => {
+		h.probe = (res) => res.end(JSON.stringify({ result: {} }));
+		const result = await h.manager.toggleVoice({
+			enabled: true,
+			bindingId: "missing-support",
+		});
+		assert.equal(result.enabled, false);
+		assert.deepEqual(h.voiceToggleCalls, []);
+		assert.deepEqual(h.voiceSlotCalls, []);
+		assert.deepEqual(h.streamRequests, []);
+		assert.deepEqual(h.wsConnections, []);
+		assert.deepEqual(h.notices, []);
+		await waitUntil(() => h.cueCalls.length);
+		assert.equal(h.cueCalls[0].code, "startup_failed");
+	});
+});
+
 test("offline HUD open, capability probe, explicit enable ordering, and upstream reconnect preserve the lease", async () => {
 	const { host, cleanup } = await loadModules();
 	try {
@@ -12100,6 +12455,8 @@ test("Wave A CODE-1 / D1: bounded same-body retry recovers on attempt 2, exhaust
 					2_000,
 					"reconnecting emitted during retries then cleared with ended",
 				);
+				assert.equal(h.cueCalls.at(-1).code, "startup_failed");
+				assert.deepEqual(h.notices, []);
 			} finally {
 				await h.close();
 			}
@@ -13174,6 +13531,7 @@ test("Wave A Voice Slot Activation: POST /v1/desktop/voice enable with pinned/ro
 					2_000,
 					"truthful ended cue after 404 voice slot refusal",
 				);
+				assert.equal(h.cueCalls.at(-1).code, "startup_failed");
 				h.voiceSlotHandler = null;
 			} finally {
 				await h.close();

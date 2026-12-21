@@ -9,12 +9,10 @@
  * external npm dependencies.
  *
  * CRITICAL FAIL-CLOSED INVARIANT:
- * - WS close code `4501` (`live_transcription_disabled` / `live_disabled_locally`)
- *   is the ONLY close code after which Electron main may fall back to Stage A
- *   `POST /v1/desktop/voice/utterance`.
- * - Every other error close code (`4400`, `4401`, `4402`, `4403`, `4404`, `4408`,
- *   `4409`, `4429`, `4503`, abnormal `1006`, handshake refusal) MUST fail closed
- *   without falling forward to unfiltered STT, Stage A, or an infinite retry loop.
+ * Only an explicit session.closed instruction paired with the matching WS
+ * close can authorize fresh, per-utterance Stage A capture: live disabled
+ * (4501), or a daemon-classified transient transport outage (4503). A bare
+ * code, another service error, or a lost transport never grants permission.
  */
 
 export const VOICE_STREAM_FRAME_PCM16 = 0x01;
@@ -29,11 +27,15 @@ export const VOICE_STREAM_MAX_PAYLOAD_BYTES =
 
 /** Clean user-initiated shutdown close code. */
 export const VOICE_LOCK_LIVE_NORMAL_CLOSE_CODE = 1000;
-/**
- * THE ONLY close code after which Electron main may fall back to Stage A
- * `POST /v1/desktop/voice/utterance` (daemon contract `desktop_voice.py:155-157`).
- */
+/** Live disabled: unlike a transport outage, this also suspends host routing. */
 export const VOICE_LOCK_LIVE_STAGE_A_FALLBACK_CODE = 4501;
+const LIVE_TRANSPORT_UNAVAILABLE = "live_transport_unavailable";
+// Older daemons may omit a reason on 4501, but a contrary reason is never consent.
+const LIVE_DISABLED_REASONS = new Set([
+	null,
+	"live_transcription_disabled",
+	"live_disabled_locally",
+]);
 
 const DEFAULT_WS_OPEN_TIMEOUT_MS = 5_000;
 const DEFAULT_FLUSH_DRAIN_MS = 1_200;
@@ -412,7 +414,7 @@ export interface VoiceLockLiveBridgeOptions {
 	onTranscriptAdmitted?: (event: VoiceLockLiveTranscriptAdmittedEvent) => void;
 	onTranscriptRefused?: (event: VoiceLockLiveTranscriptRefusedEvent) => void;
 	onReconnecting?: (event: VoiceLockLiveReconnectingEvent) => void;
-	/** Called ONCE when the live session terminates (normal, 4501 Stage A fallback, or fail-closed). */
+	/** Called ONCE when the live session terminates (normal, authorized Stage A fallback, or fail-closed). */
 	onClosed?: (outcome: VoiceLockLiveClosedOutcome) => void;
 	log?: {
 		info: (msg: string) => void;
@@ -640,10 +642,9 @@ export class VoiceLockLiveBridge {
 							? event.code
 							: 1006;
 					const rawReason =
-						this.lastSessionClosed?.reason ??
-						(typeof event.reason === "string" && event.reason.trim().length > 0
-							? event.reason.trim()
-							: null);
+						typeof event.reason === "string" && event.reason.length > 0
+							? event.reason
+							: null;
 					const outcome = this.finalizeClosed(rawCode, rawReason);
 					settle({ ok: false, outcome });
 				},
@@ -1049,6 +1050,12 @@ export class VoiceLockLiveBridge {
 		// Only an intentional flush may still deliver a tail. WS messages can
 		// already be queued locally when Stop/Hide aborts the HTTP capture.
 		if (this.discardRequested || this.closedNotified) return;
+		if (this.lastSessionClosed) {
+			// There is no valid message after a terminal verdict. In particular,
+			// a second close frame must never override a refusal or grant fallback.
+			this.lastSessionClosed.fallback = null;
+			return;
+		}
 		let text: string;
 		if (typeof raw === "string") {
 			text = raw;
@@ -1192,7 +1199,10 @@ export class VoiceLockLiveBridge {
 					typeof parsed.close_code === "number" ? parsed.close_code : null;
 				const reason = typeof parsed.reason === "string" ? parsed.reason : null;
 				const fallback =
-					parsed.fallback === "stage_a" ? ("stage_a" as const) : null;
+					parsed.fallback === "stage_a" &&
+					(parsed.reason == null || typeof parsed.reason === "string")
+						? ("stage_a" as const)
+						: null;
 				this.lastSessionClosed = { reason, closeCode, fallback };
 				return;
 			}
@@ -1263,11 +1273,18 @@ export class VoiceLockLiveBridge {
 			this.stopping || effectiveCode === VOICE_LOCK_LIVE_NORMAL_CLOSE_CODE;
 		// A bare close, a contradictory frame or a transport loss is not consent to
 		// switch capture modes. Require both the WS code and the daemon's instruction.
+		const closed = this.lastSessionClosed;
 		const fallbackToStageA =
 			!this.stopping &&
-			isStageAFallbackCloseCode(rawCloseCode) &&
-			this.lastSessionClosed?.closeCode === rawCloseCode &&
-			this.lastSessionClosed.fallback === "stage_a";
+			this.closeInitiator === null &&
+			closed?.closeCode === rawCloseCode &&
+			closed.fallback === "stage_a" &&
+			((isStageAFallbackCloseCode(rawCloseCode) &&
+				LIVE_DISABLED_REASONS.has(closed.reason) &&
+				LIVE_DISABLED_REASONS.has(reason)) ||
+				(rawCloseCode === 4503 &&
+					closed.reason === LIVE_TRANSPORT_UNAVAILABLE &&
+					(reason === null || reason === LIVE_TRANSPORT_UNAVAILABLE)));
 
 		const outcome: VoiceLockLiveClosedOutcome = {
 			closeCode: effectiveCode,
