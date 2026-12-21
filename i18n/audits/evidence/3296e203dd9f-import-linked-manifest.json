@@ -1,0 +1,181 @@
+{
+	"schema": 1,
+	"namespace": "ui.settings.imports",
+	"round": 1,
+	"scope": "Two-key delta: description and include_subagents in Settings > Import conversations. Catalogue and formatter only; no native layout or interaction claim.",
+	"reviewed_head": "67226aecec6517e9247ec7a31c54cfea2cc5138e",
+	"snapshot": "Uncommitted copy and context delta against the reviewed head. File hashes bind the exact worktree bytes.",
+	"date": "2026-12-20",
+	"auditor": "i18n-auditor",
+	"session": "3296e203dd9f",
+	"actual_model": "openai/gpt-6.3-astra",
+	"fallback": null,
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "6610445b75d8",
+		"job": "b281120755b8",
+		"model": "openai/gpt-6.3-astra",
+		"fallback": null,
+		"date": "2026-12-20",
+		"provenance_source": "Manager confirmed session, job, served model, date and no fallback for this two-key delta."
+	},
+	"source": {
+		"path": "src/i18n/catalogues/en/ui.settings.imports.json",
+		"sha256": "91899bb8164d80cd8358787cb86cd59450946f2ffb8d3c0c03b45534433f676e"
+	},
+	"context": {
+		"path": "src/i18n/catalogues/en/ui.settings.imports.context.json",
+		"sha256": "ab07942a49ec0b22e23eb91b92c40574b2fe6284ffa385016e8312831d9051de"
+	},
+	"audited_keys": [
+		"ui.settings.imports.description",
+		"ui.settings.imports.include_subagents"
+	],
+	"canonical_evidence_root": "i18n/audits/evidence/",
+	"equivalent_evidence_root": "i18n/receipts/",
+	"checks": {
+		"namespace_keys_per_catalogue": 82,
+		"context_keys": 82,
+		"formatter": "Real desktop applyCapabilities + t() using bundled catalogues, with exact string equality and manifest direction checks. Both changed keys are parameterless ICU literals.",
+		"formatter_matches": 16,
+		"desktop_tests": {
+			"files": [
+				"scripts/i18n/typed-keys.test.mjs",
+				"scripts/i18n/locale-parity.test.mjs",
+				"scripts/i18n/bidi-isolation.test.mjs"
+			],
+			"passed": 69,
+			"failed": 0
+		},
+		"generated_types": "Live generated MessageParams: two accepted calls; rejected argument objects for both keys and one misspelling.",
+		"fit": "No hard maxCells/maxChars in the two context entries. Label lengths are grapheme counts, not pixel measurements."
+	},
+	"records": [
+		{
+			"locale": "es",
+			"instance": "3296e203dd9f-import-linked-es",
+			"canonical_record": "i18n/audits/evidence/es/ui.settings.imports/3296e203dd9f-import-linked-es/record.json",
+			"receipt": "i18n/receipts/3296e203dd9f-import-linked-es.json",
+			"sha256": "470411896400c033fd61dfb9ce6997b5f188aa73cf4661b50bee94293c4f1a72",
+			"target": {
+				"path": "src/i18n/catalogues/es/ui.settings.imports.json",
+				"sha256": "ecc36fd3be073d4625d0b12f5f0a38ea097c3ca960d987e00266b5b51848fb85"
+			},
+			"result": "clean",
+			"finding_counts": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "fr",
+			"instance": "3296e203dd9f-import-linked-fr",
+			"canonical_record": "i18n/audits/evidence/fr/ui.settings.imports/3296e203dd9f-import-linked-fr/record.json",
+			"receipt": "i18n/receipts/3296e203dd9f-import-linked-fr.json",
+			"sha256": "c5131c47a377fa65f3c12deb9fcd47fe924d2e408e23a01323aca5e34259ed67",
+			"target": {
+				"path": "src/i18n/catalogues/fr/ui.settings.imports.json",
+				"sha256": "c767c2b946a7cbe69409bbdb80826e9d77215f9bd4795834c932cc4f177e8ed5"
+			},
+			"result": "clean",
+			"finding_counts": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "hi",
+			"instance": "3296e203dd9f-import-linked-hi",
+			"canonical_record": "i18n/audits/evidence/hi/ui.settings.imports/3296e203dd9f-import-linked-hi/record.json",
+			"receipt": "i18n/receipts/3296e203dd9f-import-linked-hi.json",
+			"sha256": "235ac4f082d5fafba3a45bb3f7d79881661a96ab9f8100d3be3bd3b5421ed4d0",
+			"target": {
+				"path": "src/i18n/catalogues/hi/ui.settings.imports.json",
+				"sha256": "ccfb30dfae5c89ac8fce6484019c8f72d1f041c73a70564009f69f47c7e49b4f"
+			},
+			"result": "clean",
+			"finding_counts": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "ru",
+			"instance": "3296e203dd9f-import-linked-ru",
+			"canonical_record": "i18n/audits/evidence/ru/ui.settings.imports/3296e203dd9f-import-linked-ru/record.json",
+			"receipt": "i18n/receipts/3296e203dd9f-import-linked-ru.json",
+			"sha256": "8689029314d3d488be68f1f0ebfcd7b9a36af91a55606c411bd63139ac46c764",
+			"target": {
+				"path": "src/i18n/catalogues/ru/ui.settings.imports.json",
+				"sha256": "42effe2a151cc8f6c54c8af2a4b1f31e27fed9ec504262fbbbb70822e569527e"
+			},
+			"result": "clean",
+			"finding_counts": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "ur",
+			"instance": "3296e203dd9f-import-linked-ur",
+			"canonical_record": "i18n/audits/evidence/ur/ui.settings.imports/3296e203dd9f-import-linked-ur/record.json",
+			"receipt": "i18n/receipts/3296e203dd9f-import-linked-ur.json",
+			"sha256": "45f997d72109ec6eda136d685f389a78a6726d67ecb33a1e83b888a4eb7a3e96",
+			"target": {
+				"path": "src/i18n/catalogues/ur/ui.settings.imports.json",
+				"sha256": "7969d16b254d15e8236e03445662381c5bad7f95e4f5d0f124e709c1dc79d99c"
+			},
+			"result": "clean",
+			"finding_counts": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "vi",
+			"instance": "3296e203dd9f-import-linked-vi",
+			"canonical_record": "i18n/audits/evidence/vi/ui.settings.imports/3296e203dd9f-import-linked-vi/record.json",
+			"receipt": "i18n/receipts/3296e203dd9f-import-linked-vi.json",
+			"sha256": "96e39486f73849c36c73e5834b193f31c75918e0bdfb05a59b9c2b7f924a1c01",
+			"target": {
+				"path": "src/i18n/catalogues/vi/ui.settings.imports.json",
+				"sha256": "dc054856316eb91fd07c142b39fbef12eb525608a804d735b96ca718529ba6b0"
+			},
+			"result": "clean",
+			"finding_counts": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		},
+		{
+			"locale": "zh-CN",
+			"instance": "3296e203dd9f-import-linked-zh-CN",
+			"canonical_record": "i18n/audits/evidence/zh-CN/ui.settings.imports/3296e203dd9f-import-linked-zh-CN/record.json",
+			"receipt": "i18n/receipts/3296e203dd9f-import-linked-zh-CN.json",
+			"sha256": "b7feeeff47359baade37bebab4369ddce85f5242361ae64d06d553d263c13fc1",
+			"target": {
+				"path": "src/i18n/catalogues/zh-CN/ui.settings.imports.json",
+				"sha256": "0001ae9a83064bf493c2c9d9c4860a5549e65ffda571ed3f804ace7bd90a0a86"
+			},
+			"result": "clean",
+			"finding_counts": {
+				"blocker": 0,
+				"major": 0,
+				"minor": 0,
+				"nit": 0
+			}
+		}
+	]
+}

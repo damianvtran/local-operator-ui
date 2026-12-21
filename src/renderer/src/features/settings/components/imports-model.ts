@@ -1,9 +1,11 @@
 /** Pure selection/search policy for the import screen, kept out of the view. */
 
 import type {
+	ImportPreview,
 	ImportRequest,
 	ImportSession,
 	ImportSourceName,
+	ImportStartRequest,
 } from "./imports-api";
 
 export type ImportSelection = ReadonlyMap<
@@ -34,12 +36,12 @@ export const filterSessions = (
 	sessions: ImportSession[],
 	query: string,
 ): ImportSession[] => {
-	const needle = query.trim().toLocaleLowerCase();
+	const needle = query.trim().toLowerCase();
 	if (!needle) return sessions;
 	// A match must be explainable from the row: foreign paths and internal IDs
 	// aren't searchable unless the ID is itself the row's fallback title.
 	return sessions.filter((session) =>
-		sessionLabel(session).toLocaleLowerCase().includes(needle),
+		sessionLabel(session).toLowerCase().includes(needle),
 	);
 };
 
@@ -48,6 +50,7 @@ export const importSelectionScope = (
 	selection: ImportSelection,
 	activeSource: ImportSourceName | null,
 	supportsSourceScopedBatches: boolean,
+	includeSubagents = false,
 ) => {
 	const candidates = supportsSourceScopedBatches
 		? [...selection.keys()]
@@ -63,13 +66,18 @@ export const importSelectionScope = (
 	const request: ImportRequest = {
 		sources,
 		sessionIds: Object.fromEntries(entries),
+		...(includeSubagents ? { includeSubagents: true } : {}),
 	};
 	return {
 		request,
 		count: entries.reduce((count, [, ids]) => count + ids.length, 0),
 		// Even identical IDs need fresh review after a capability change. JSON
 		// keeps scope and foreign identifiers separate without custom delimiters.
-		signature: JSON.stringify([supportsSourceScopedBatches, entries]),
+		signature: JSON.stringify([
+			supportsSourceScopedBatches,
+			includeSubagents,
+			entries,
+		]),
 	};
 };
 
@@ -79,6 +87,80 @@ export const importSelectionScope = (
  * built, rather than as a start failure after the user has waited.
  */
 export const MAX_IMPORT_SESSIONS = 5000;
+
+/**
+ * A preview can add descendants, never replace a pick. Walk from the picked
+ * roots per source, not by bare ID or response order: a disconnected cycle,
+ * a sibling from a different project, or a count-only legacy response cannot
+ * authorize a wider write. Start sends the resulting IDs, not a fresh expansion.
+ */
+export function reviewedScope(
+	scope: ReturnType<typeof importSelectionScope>,
+	preview: ImportPreview,
+	expandable: ReadonlySet<string>,
+): (typeof scope & { request: ImportStartRequest }) | null {
+	const { request } = scope;
+	// Even an unchanged ID list can now resolve to a different transcript. Only
+	// the serving core can pin the snapshot reviewed with expansion enabled.
+	if (request.includeSubagents && !preview.previewToken?.trim()) return null;
+	// A legacy count-only preview can approve only the unchanged parent IDs.
+	if (!request.includeSubagents && !preview.sessions)
+		return preview.totalSessions === scope.count ? scope : null;
+	if (!preview.sessions || preview.sessions.length !== preview.totalSessions)
+		return null;
+	const groups = new Map(
+		request.sources.map((name) => [
+			name,
+			{
+				ids: new Set<string>(),
+				children: new Map<string, string[]>(),
+			},
+		]),
+	);
+	for (const row of preview.sessions) {
+		const group = groups.get(row.source);
+		if (
+			!group ||
+			typeof row.sourceId !== "string" ||
+			!row.sourceId.trim() ||
+			group.ids.has(row.sourceId)
+		)
+			return null;
+		group.ids.add(row.sourceId);
+		if (
+			request.includeSubagents &&
+			expandable.has(row.source) &&
+			row.kind === "subagent" &&
+			row.parentSourceId
+		) {
+			const children = group.children.get(row.parentSourceId) ?? [];
+			children.push(row.sourceId);
+			group.children.set(row.parentSourceId, children);
+		}
+	}
+	const sessionIds = { ...request.sessionIds };
+	for (const [name, { ids, children }] of groups) {
+		const reachable = new Set(request.sessionIds[name]);
+		// Set iteration visits newly added children and terminates on repeats.
+		for (const id of reachable) {
+			if (!ids.has(id)) return null;
+			for (const child of children.get(id) ?? []) reachable.add(child);
+		}
+		if (reachable.size !== ids.size) return null;
+		sessionIds[name] = [...reachable];
+	}
+	return {
+		...scope,
+		count: preview.totalSessions,
+		request: {
+			...request,
+			sessionIds,
+			...(request.includeSubagents
+				? { previewToken: preview.previewToken }
+				: {}),
+		},
+	};
+}
 
 export const selectAllWithinCap = (
 	sessions: ImportSession[],

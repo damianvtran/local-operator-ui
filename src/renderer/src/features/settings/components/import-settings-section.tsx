@@ -3,6 +3,7 @@
  * then start exactly the explicit selection the user approved.
  */
 
+import { DesktopControlError } from "@shared/api/local-operator/desktop-api";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import type { FC } from "react";
@@ -34,12 +35,16 @@ import {
 	importSelectionScope,
 	isImportableSession,
 	mergeSessionPages,
+	reviewedScope,
 	selectAllWithinCap,
 } from "./imports-model";
 import type { ImportSelection } from "./imports-model";
 
 type SessionRead = {
 	sessions: ImportSession[];
+	// Only an entire inventory from one consistent response can stand in for
+	// a server search. Appended pages can straddle a change in the store.
+	completeInventory?: boolean;
 	issue: ImportIssue | null;
 	// Previous picks are for display and removal only, never approval.
 	retained?: ImportSession[];
@@ -143,6 +148,12 @@ const readSessions = async (
 			if (read.complete) {
 				return emptyRead({
 					sessions,
+					completeInventory:
+						!options?.query &&
+						paginated &&
+						!hasMore &&
+						!nextCursor &&
+						totalCount === sessions.length,
 					hasMore,
 					nextCursor,
 					totalCount,
@@ -331,6 +342,13 @@ const reconcilePaginatedSource = async (
 		source,
 		read: emptyRead({
 			sessions: page1.sessions,
+			completeInventory:
+				allComplete &&
+				page1.paginated &&
+				!page1.hasMore &&
+				!page1.nextCursor &&
+				page1.totalCount === page1.sessions.length &&
+				!checkedSessions.length,
 			retained: allComplete
 				? undefined
 				: retainedPicks(previous, verifiedIds, ids),
@@ -401,12 +419,21 @@ export const ImportSettingsSection: FC = () => {
 	);
 	const pickedSourceRef = useRef<ImportSourceName | null>(null);
 	pickedSourceRef.current = pickedSource;
-	const [search, setSearch] = useState<{
-		source: ImportSourceName | null;
-		value: string;
-	} | null>(null);
-	const [searchView, setSearchView] = useState<SearchView | null>(null);
-	const searchGeneration = useRef(0);
+	// One draft and one settled query per source, never an unbounded history of
+	// foreign titles. Refresh and locale changes invalidate every settled read.
+	// Before discovery, queue typing under null. Once picked, the source owns
+	// its draft even while a Refresh is deciding which sources still exist.
+	const [drafts, setDrafts] = useState(
+		() => new Map<ImportSourceName | null, string>(),
+	);
+	const query = drafts.get(pickedSource) ?? "";
+	const [searchViews, setSearchViews] = useState(
+		new Map<ImportSourceName, SearchView>(),
+	);
+	const immediateSearch = useRef(false);
+	const submitSearch = useRef<(() => void) | null>(null);
+	const firstPages = useRef(new Map<ImportSourceName, Promise<SessionRead>>());
+	const [includeSubagents, setIncludeSubagents] = useState(false);
 	const [selection, setSelection] = useState<ImportSelection>(() => new Map());
 	const selectionRef = useRef(selection);
 	const reviewGeneration = useRef(0);
@@ -414,9 +441,10 @@ export const ImportSettingsSection: FC = () => {
 	const [review, setReview] = useState<Review | null>(null);
 	const [starting, setStarting] = useState(false);
 	const [progress, setProgress] = useState<ImportProgress | null>(null);
-	const [approvedScope, setApprovedScope] = useState<ReturnType<
-		typeof importSelectionScope
-	> | null>(null);
+	const [approvedScope, setApprovedScope] = useState<{
+		sources: ImportSourceName[];
+		count: number;
+	} | null>(null);
 	const [jobIssue, setJobIssue] = useState<ImportJobIssue | null>(null);
 	const [cancelling, setCancelling] = useState(false);
 	const [selectionNotice, setSelectionNotice] = useState<string | null>(null);
@@ -451,9 +479,12 @@ export const ImportSettingsSection: FC = () => {
 	const supportsSourceScopedBatches =
 		scan?.supportsSourceScopedBatches === true;
 	const supportsSessionPagination = scan?.supportsSessionPagination === true;
-	const query = search?.source === activeSource ? search.value : "";
+	const searchView = activeSource ? searchViews.get(activeSource) : null;
 	const trimmedQuery = query.trim();
-	const serverFiltered = Boolean(supportsSessionPagination && trimmedQuery);
+	const browseRead = activeSource ? scan?.checked.get(activeSource) : null;
+	const serverFiltered = Boolean(
+		supportsSessionPagination && trimmedQuery && !browseRead?.completeInventory,
+	);
 	const serverSearchActive = Boolean(
 		serverFiltered && activeDetected && !discovering && !scan?.issue,
 	);
@@ -466,30 +497,19 @@ export const ImportSettingsSection: FC = () => {
 			? searchView
 			: null;
 	const searching = Boolean(serverSearchActive && !matchingSearchView);
-	const browseRead = activeSource ? scan?.checked.get(activeSource) : null;
-	// While a debounced server search is pending, keep showing the most recent
-	// settled rows (previous search for this source/revision, else browse) locked
-	// instead of collapsing the list at 0ms.
-	const retainedSearchRead =
-		serverSearchActive &&
-		searchView &&
-		searchView.revision === scan?.revision &&
-		searchView.source === activeSource
+	const activeRead = matchingSearchView?.read ?? browseRead;
+	// Provisional hits are display-only until the server confirms the query.
+	// Do not attribute old, unrelated titles to a new search.
+	const displayRead =
+		searching && searchView && trimmedQuery.startsWith(searchView.query)
 			? searchView.read
-			: null;
-	const activeRead = matchingSearchView ? matchingSearchView.read : browseRead;
-	const displayRead = matchingSearchView
-		? matchingSearchView.read
-		: searching
-			? (retainedSearchRead ?? browseRead)
-			: browseRead;
+			: activeRead;
 	const loadingSessions = Boolean(
 		!discovering &&
 			activeDetected &&
 			!scan?.issue &&
-			!browseRead &&
-			!matchingSearchView &&
-			!retainedSearchRead,
+			!displayRead &&
+			!searching,
 	);
 	const sessions = useMemo(() => {
 		if (discovering || !displayRead || !activeSource) return NO_SESSIONS;
@@ -550,16 +570,39 @@ export const ImportSettingsSection: FC = () => {
 	// Browsing is independent of approval on a modern core. On a legacy core,
 	// dormant selections stay checked without ever joining the active request.
 	const scopedSource = supportsSourceScopedBatches ? null : activeSource;
+	const expandable = useMemo(
+		() =>
+			new Set(
+				sources
+					.filter(
+						(source) => source.detected && source.supportsSubagentExpansion,
+					)
+					.map((source) => source.source),
+			),
+		[sources],
+	);
 	const effectiveScope = useCallback(
 		(picks: ImportSelection) =>
-			importSelectionScope(picks, scopedSource, supportsSourceScopedBatches),
-		[scopedSource, supportsSourceScopedBatches],
+			importSelectionScope(
+				picks,
+				scopedSource,
+				supportsSourceScopedBatches,
+				includeSubagents,
+			),
+		[scopedSource, supportsSourceScopedBatches, includeSubagents],
 	);
 	const scope = useMemo(
 		() => effectiveScope(selection),
 		[effectiveScope, selection],
 	);
-	const overCap = scope.count > MAX_IMPORT_SESSIONS;
+	// The switch controls this batch, not the currently visible rows. Don't
+	// silently carry an old opt-in into a new selection or an older runtime.
+	const canExpand = scope.count
+		? scope.request.sources.some((source) => expandable.has(source))
+		: Boolean(activeSource && expandable.has(activeSource));
+	useEffect(() => {
+		if (!canExpand) setIncludeSubagents(false);
+	}, [canExpand]);
 	// A source can be inactive while its picks still belong to a mixed job.
 	const blocked = useMemo(() => {
 		for (const name of scope.request.sources) {
@@ -583,12 +626,17 @@ export const ImportSettingsSection: FC = () => {
 			? review
 			: null;
 	const preview = currentReview?.preview ?? null;
-	const previewChanged =
-		preview !== null && preview.totalSessions !== scope.count;
+	const reviewed = useMemo(
+		() => preview && reviewedScope(scope, preview, expandable),
+		[scope, preview, expandable],
+	);
+	const previewChanged = preview !== null && !reviewed;
+	const overCap = (reviewed ?? scope).count > MAX_IMPORT_SESSIONS;
 	const result = useMemo(() => settledResult(progress), [progress]);
 
 	const invalidateReview = useCallback(() => {
 		setReviewRevision(++reviewGeneration.current);
+		setReview(null);
 	}, []);
 
 	const replaceSelection = useCallback(
@@ -596,6 +644,7 @@ export const ImportSettingsSection: FC = () => {
 			// Build every mutation from the latest map even before a new render. This
 			// also invalidates an approval before an ensuing click can use it.
 			selectionRef.current = next;
+			if (!next.size) setIncludeSubagents(false);
 			setSelection(next);
 			invalidateReview();
 			setSelectionNotice(null);
@@ -607,6 +656,8 @@ export const ImportSettingsSection: FC = () => {
 	useEffect(() => {
 		let live = true;
 		searchVerifiedBySourceRef.current.clear();
+		firstPages.current.clear();
+		setSearchViews(new Map());
 		const load = async () => {
 			try {
 				const {
@@ -709,13 +760,23 @@ export const ImportSettingsSection: FC = () => {
 						if (next !== before) replaceSelection(next);
 					}
 				}
-				setPickedSource((current) => {
-					const nextPicked = found.some((row) => row.source === current)
-						? current
-						: ((found.find((row) => row.detected) ?? found[0])?.source ?? null);
-					pickedSourceRef.current = nextPicked;
-					return nextPicked;
-				});
+				const current = pickedSourceRef.current;
+				const nextPicked = found.some((row) => row.source === current)
+					? current
+					: ((found.find((row) => row.detected) ?? found[0])?.source ?? null);
+				if (current === null && nextPicked !== null) {
+					setDrafts((previous) => {
+						const queued = previous.get(null);
+						if (queued === undefined) return previous;
+						const next = new Map(previous);
+						next.delete(null);
+						return next.set(nextPicked, queued);
+					});
+				} else if (current !== nextPicked) {
+					immediateSearch.current = true;
+				}
+				pickedSourceRef.current = nextPicked;
+				setPickedSource(nextPicked);
 				setScan({
 					locale,
 					revision: sourceRevision,
@@ -786,7 +847,13 @@ export const ImportSettingsSection: FC = () => {
 		const options = supportsSessionPagination
 			? { limit: IMPORT_SESSIONS_PAGE_SIZE }
 			: undefined;
-		void readSessions(source, undefined, options).then((read) => {
+		// A quick A → B → A switch must not pay twice for the same scan. Keep
+		// even an in-flight first page; the subscriber still owns its live check.
+		const first =
+			firstPages.current.get(activeSource) ??
+			readSessions(source, undefined, options);
+		firstPages.current.set(activeSource, first);
+		void first.then((read) => {
 			// Keep the result (including uncertainty) across source switches.
 			// Update functionally against the matching revision so rapid source
 			// switches never clobber another source's completed fetch, and merge
@@ -841,46 +908,50 @@ export const ImportSettingsSection: FC = () => {
 	]);
 
 	useEffect(() => {
-		const generation = ++searchGeneration.current;
-		if (!serverSearchActive || !activeSource || scanRevision === null) {
-			setSearchView(null);
+		if (
+			!serverSearchActive ||
+			!active ||
+			scanRevision === null ||
+			matchingSearchView
+		)
 			return;
-		}
 		let live = true;
-		const source: ImportSource = {
-			source: activeSource,
-			label: activeLabel,
-			root: "",
-			detected: true,
-			sessionCount: null,
-			availability: null,
-			detail: "",
-		};
-		const timer = setTimeout(() => {
-			if (!live || searchGeneration.current !== generation) return;
-			void readSessions(source, undefined, {
+		const run = () => {
+			if (!live) return;
+			submitSearch.current = null;
+			clearTimeout(timer);
+			void readSessions(active, undefined, {
 				limit: IMPORT_SESSIONS_PAGE_SIZE,
 				query: trimmedQuery,
 			}).then((read) => {
-				if (!live || searchGeneration.current !== generation) return;
-				setSearchView({
-					revision: scanRevision,
-					source: activeSource,
-					query: trimmedQuery,
-					read,
-				});
+				// A slow response must not resurrect a cleared query, or displace a
+				// newer query, source or scan. Navigation cancels only our subscription.
+				if (!live) return;
+				setSearchViews((current) =>
+					new Map(current).set(active.source, {
+						revision: scanRevision,
+						source: active.source,
+						query: trimmedQuery,
+						read,
+					}),
+				);
 			});
-		}, SEARCH_DEBOUNCE_MS);
+		};
+		// Debounce consecutive keystrokes, not pastes or an explicit Enter.
+		const timer = setTimeout(run, SEARCH_DEBOUNCE_MS);
+		submitSearch.current = run;
+		if (immediateSearch.current) run();
 		return () => {
 			live = false;
+			submitSearch.current = null;
 			clearTimeout(timer);
 		};
 	}, [
 		serverSearchActive,
-		activeSource,
-		activeLabel,
+		active,
 		scanRevision,
 		trimmedQuery,
+		matchingSearchView,
 	]);
 
 	const recordVerifiedInBrowse = useCallback(
@@ -942,14 +1013,19 @@ export const ImportSettingsSection: FC = () => {
 
 		const updateTarget = (updater: (existing: SessionRead) => SessionRead) => {
 			if (isSearch) {
-				setSearchView((current) =>
-					current &&
-					current.revision === targetRevision &&
-					current.source === targetSource &&
-					current.query === targetQuery
-						? { ...current, read: updater(current.read) }
-						: current,
-				);
+				setSearchViews((current) => {
+					const view = current.get(targetSource);
+					if (
+						!view ||
+						view.revision !== targetRevision ||
+						view.query !== targetQuery
+					)
+						return current;
+					return new Map(current).set(targetSource, {
+						...view,
+						read: updater(view.read),
+					});
+				});
 			} else {
 				setScan((current) => {
 					if (!current || current.revision !== targetRevision) return current;
@@ -1029,8 +1105,7 @@ export const ImportSettingsSection: FC = () => {
 		if (!supportsSourceScopedBatches) invalidateReview();
 		pickedSourceRef.current = source;
 		setPickedSource(source);
-		setSearch(null);
-		setSearchView(null);
+		immediateSearch.current = true;
 		setSelectionNotice(null);
 	};
 
@@ -1117,6 +1192,7 @@ export const ImportSettingsSection: FC = () => {
 	useEffect(() => {
 		if (
 			!scope.count ||
+			(scope.request.includeSubagents && !canExpand) ||
 			overCap ||
 			blocked ||
 			currentReview ||
@@ -1158,6 +1234,7 @@ export const ImportSettingsSection: FC = () => {
 		};
 	}, [
 		scope,
+		canExpand,
 		overCap,
 		blocked,
 		currentReview,
@@ -1182,6 +1259,7 @@ export const ImportSettingsSection: FC = () => {
 	const onImport = async () => {
 		if (
 			!canImport ||
+			!reviewed ||
 			jobLocked.current ||
 			reviewGeneration.current !== reviewRevision
 		)
@@ -1191,10 +1269,14 @@ export const ImportSettingsSection: FC = () => {
 		setJobIssue(null);
 		setPollAttempt(0);
 		try {
-			const jobId = await startImport(scope.request);
-			// Keep the approved scope while polling, even if a locale rescan
-			// discovers different sources or capabilities behind the result.
-			setApprovedScope(scope);
+			const jobId = await startImport(reviewed.request);
+			// Only the approved count and sources survive admission. Polling and
+			// retries must never reuse the consumed snapshot handle.
+			setApprovedScope({
+				sources: reviewed.request.sources,
+				count: reviewed.count,
+			});
+			if (reviewed.request.includeSubagents) setReview(null);
 			const now = Date.now() / 1000;
 			setProgress({
 				jobId,
@@ -1203,7 +1285,7 @@ export const ImportSettingsSection: FC = () => {
 				source: "",
 				sessionId: "",
 				completed: 0,
-				total: scope.count,
+				total: reviewed.count,
 				results: [],
 				warnings: [],
 				error: "",
@@ -1212,6 +1294,15 @@ export const ImportSettingsSection: FC = () => {
 			});
 		} catch (cause) {
 			jobLocked.current = false;
+			// A 422 invalidates this snapshot; rebuild only the read-only preview.
+			// A busy (409) writer leaves the review intact. Both need another click.
+			if (
+				reviewed.request.includeSubagents &&
+				cause instanceof DesktopControlError &&
+				cause.status === 422
+			) {
+				invalidateReview();
+			}
 			setJobIssue({
 				stage: "start",
 				message: t("ui.settings.imports.error_start", { reason: "" }).trim(),
@@ -1300,8 +1391,7 @@ export const ImportSettingsSection: FC = () => {
 		if (!retry) {
 			const next = new Map(selectionRef.current);
 			// Legacy jobs leave other sources untouched, including their picks.
-			for (const source of approvedScope?.request.sources ?? [])
-				next.delete(source);
+			for (const source of approvedScope?.sources ?? []) next.delete(source);
 			replaceSelection(next);
 		}
 		// Retry means review the retained IDs again, not write without approval.
@@ -1324,8 +1414,19 @@ export const ImportSettingsSection: FC = () => {
 			sessions={sessions}
 			query={query}
 			selection={selection}
-			scopeSources={(approvedScope ?? scope).request.sources}
-			selectedCount={(approvedScope ?? scope).count}
+			scopeSources={approvedScope?.sources ?? scope.request.sources}
+			selectedCount={(approvedScope ?? reviewed ?? scope).count}
+			includeSubagents={includeSubagents}
+			onIncludeSubagents={
+				canExpand
+					? (checked) => {
+							if (jobLocked.current || discovering) return;
+							invalidateReview();
+							setJobIssue(null);
+							setIncludeSubagents(checked);
+						}
+					: undefined
+			}
 			preview={previewChanged ? null : preview}
 			previewChanged={previewChanged}
 			previewIssue={currentReview?.issue ?? null}
@@ -1364,7 +1465,11 @@ export const ImportSettingsSection: FC = () => {
 			serverFiltered={serverFiltered}
 			onLoadMore={onLoadMore}
 			onSelectSource={onSelectSource}
-			onQueryChange={(value) => setSearch({ source: activeSource, value })}
+			onQueryChange={(value) => {
+				immediateSearch.current = value.length > query.length + 1;
+				setDrafts((previous) => new Map(previous).set(pickedSource, value));
+			}}
+			onSubmitQuery={() => submitSearch.current?.()}
 			onToggleSession={onToggleSession}
 			onSelectAll={onSelectAll}
 			onClearSelection={onClearSelection}

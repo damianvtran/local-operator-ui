@@ -15,11 +15,7 @@ import {
 	Checkbox,
 	Input,
 	Progress,
-	Select,
-	SelectContent,
-	SelectItem,
-	SelectTrigger,
-	SelectValue,
+	Switch,
 } from "@shared/components/ui";
 import {
 	formatDate,
@@ -31,9 +27,24 @@ import {
 } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
-import { Check, Copy, RefreshCw, Search, TriangleAlert } from "lucide-react";
+import {
+	Check,
+	ChevronRight,
+	CircleAlert,
+	CircleCheck,
+	CircleMinus,
+	Copy,
+	LoaderCircle,
+	RefreshCw,
+	Search,
+	SearchX,
+	TriangleAlert,
+	X,
+} from "lucide-react";
+import { RadioGroup } from "radix-ui";
 import type { FC, ReactNode } from "react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { clearSearch } from "../../chat/clear-search";
 import type {
 	ImportOutcome,
 	ImportPreview,
@@ -45,6 +56,7 @@ import type {
 	ImportSourceName,
 	ImportWarning,
 } from "./imports-api";
+import { IMPORT_SESSIONS_PAGE_SIZE } from "./imports-api";
 import type { ImportSelection } from "./imports-model";
 import {
 	EMPTY_IMPORT_IDS,
@@ -84,6 +96,9 @@ export type ImportSettingsViewProps = {
 	cancelling: boolean;
 	onSelectSource: (source: ImportSourceName) => void;
 	onQueryChange: (value: string) => void;
+	onSubmitQuery?: () => void;
+	includeSubagents?: boolean;
+	onIncludeSubagents?: (checked: boolean) => void;
 	onToggleSession: (sourceId: string) => void;
 	onSelectAll: () => void;
 	onClearSelection: () => void;
@@ -202,19 +217,35 @@ const actionLine =
 	"flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2";
 const actionButton = "h-auto min-h-8 max-w-full whitespace-normal py-1.5";
 
-const Details: FC<{ children: ReactNode; label?: string }> = ({
+const Details: FC<{ children: ReactNode; label?: string; defer?: boolean }> = ({
 	children,
 	label,
-}) => (
-	<details className="min-w-0">
-		<summary className="w-fit max-w-full cursor-pointer rounded-sm py-1 text-body-sm text-ink-muted hover:text-ink">
-			{label ?? t("ui.settings.imports.details")}
-		</summary>
-		<div className="flex min-w-0 flex-col gap-2 pt-1 pb-2 text-body-sm text-ink-muted">
-			{children}
-		</div>
-	</details>
-);
+	defer,
+}) => {
+	// A single import can emit hundreds of diagnostic rows. Do not reconcile
+	// those on every search keystroke or progress tick while Details is closed.
+	const [open, setOpen] = useState(false);
+	return (
+		<details
+			className="min-w-0"
+			onToggle={(event) => setOpen(event.currentTarget.open)}
+		>
+			<summary className="flex min-h-8 w-fit max-w-full cursor-pointer list-none items-center gap-1.5 rounded-sm px-2 py-1 text-body-sm text-ink-muted hover:bg-row-hover hover:text-ink focus-visible:-outline-offset-2! pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
+				<ChevronRight
+					size={15}
+					aria-hidden="true"
+					className={cn("shrink-0", open ? "rotate-90" : "rtl:rotate-180")}
+				/>
+				{label ?? t("ui.settings.imports.details")}
+			</summary>
+			{(!defer || open) && (
+				<div className="flex min-w-0 flex-col gap-3 pt-1 ps-2 pb-2 text-body-sm text-ink-muted">
+					{children}
+				</div>
+			)}
+		</details>
+	);
+};
 
 const IssueLine: FC<{
 	issue: ImportIssue;
@@ -224,8 +255,9 @@ const IssueLine: FC<{
 	<div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
 		<p
 			role="alert"
-			className="min-w-0 text-body-sm text-warning [overflow-wrap:anywhere]"
+			className="flex min-w-0 items-start gap-2 text-body-sm text-warning [overflow-wrap:anywhere]"
 		>
+			<CircleAlert size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
 			{issue.message}
 		</p>
 		{onRetry && (
@@ -294,28 +326,44 @@ const ReviewPath: FC<{
 	);
 };
 
+// Collapse only exact repeats. Never combine two sessions or different codes
+// just because a harness reused the same diagnostic text.
+function groupWarnings<T>(warnings: T[], keyOf: (warning: T) => string) {
+	const groups = new Map<string, { warning: T; count: number }>();
+	for (const warning of warnings) {
+		const key = keyOf(warning);
+		const existing = groups.get(key);
+		if (existing) existing.count++;
+		else groups.set(key, { warning, count: 1 });
+	}
+	return [...groups];
+}
+
 const WarningRows: FC<{
 	warnings: ImportWarning[];
 	sources: ImportSource[];
 }> = ({ warnings, sources }) => (
-	<ul className="flex min-w-0 flex-col gap-1">
-		{warnings.map((warning, index) => (
-			<li
-				key={JSON.stringify([
-					warning.source,
-					warning.sessionId,
-					warning.code,
-					index,
-				])}
-				className="text-warning [overflow-wrap:anywhere]"
-			>
+	<ul className="flex min-w-0 flex-col gap-2">
+		{groupWarnings(warnings, (w) =>
+			JSON.stringify([w.source, w.sessionId, w.code, w.message]),
+		).map(([key, { warning, count }]) => (
+			<li key={key} className="text-warning [overflow-wrap:anywhere]">
 				{warning.source && (
 					<>
 						<bdi>{sourceLabel(sources, warning.source)}</bdi>
 						{": "}
 					</>
 				)}
+				{warning.sessionId && (
+					<>
+						<bdi>{warning.sessionId}</bdi>
+						{": "}
+					</>
+				)}
 				<bdi>{warning.message}</bdi>
+				{count > 1 && (
+					<span className="ms-1 tabular-nums">×{formatNumber(count)}</span>
+				)}
 			</li>
 		))}
 	</ul>
@@ -421,11 +469,16 @@ export const SessionResultRow: FC<{
 						})}
 					</p>
 				)}
-			{row.warnings.map((warning) => (
-				<p key={warning} className="text-meta text-warning">
-					<bdi>{warning}</bdi>
-				</p>
-			))}
+			{groupWarnings(row.warnings, (warning) => warning).map(
+				([warning, { count }]) => (
+					<p key={warning} className="text-meta text-warning">
+						<bdi>{warning}</bdi>
+						{count > 1 && (
+							<span className="ms-1 tabular-nums">×{formatNumber(count)}</span>
+						)}
+					</p>
+				),
+			)}
 		</li>
 	);
 };
@@ -434,10 +487,18 @@ const ResultRows: FC<{
 	rows: ImportSessionResult[];
 	sources: ImportSource[];
 	cancelled?: boolean;
-}> = ({ rows, sources, cancelled }) =>
-	rows.length ? (
+}> = ({ rows, sources, cancelled }) => {
+	// Surface the affected sessions first when one failure is buried in a
+	// large batch. Preserve the source order within each group.
+	const ordered = rows.some((row) => row.outcome === "failed")
+		? [
+				...rows.filter((row) => row.outcome === "failed"),
+				...rows.filter((row) => row.outcome !== "failed"),
+			]
+		: rows;
+	return rows.length ? (
 		<ul className="flex min-w-0 flex-col gap-1">
-			{rows.map((row) => (
+			{ordered.map((row) => (
 				<SessionResultRow
 					key={rowKey(row.source, row.sourceId)}
 					row={row}
@@ -447,13 +508,14 @@ const ResultRows: FC<{
 			))}
 		</ul>
 	) : null;
+};
 
 const PreviewDetails: FC<{
 	preview: ImportPreview;
 	sources: ImportSource[];
 	onCopyPath: (path: string) => Promise<boolean>;
 }> = ({ preview, sources, onCopyPath }) => (
-	<Details>
+	<Details defer={preview.warnings.length > IMPORT_SESSIONS_PAGE_SIZE}>
 		<p>
 			{t("ui.settings.imports.session_meta", {
 				messages: preview.totalMessages,
@@ -498,6 +560,9 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 		cancelling,
 		onSelectSource,
 		onQueryChange,
+		onSubmitQuery,
+		includeSubagents,
+		onIncludeSubagents,
 		onToggleSession,
 		onSelectAll,
 		onClearSelection,
@@ -541,12 +606,15 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 		: [];
 	const locale = useI18nLocale();
 	const direction = textDirectionFor(locale);
+	const subagentsId = useId();
+	const searchRef = useRef<HTMLInputElement>(null);
 	const active = sources.find((source) => source.source === activeSource);
 	const selected =
 		(activeSource && selection.get(activeSource)) || EMPTY_IMPORT_IDS;
 	const visibleSessions = useMemo(
-		() => (serverFiltered ? sessions : filterSessions(sessions, query)),
-		[query, serverFiltered, sessions],
+		() =>
+			serverFiltered && !searching ? sessions : filterSessions(sessions, query),
+		[query, serverFiltered, sessions, searching],
 	);
 	const sentinelRef = useRef<HTMLDivElement | null>(null);
 	const listRef = useRef<HTMLUListElement | null>(null);
@@ -654,6 +722,18 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 		).length ?? 0;
 	const hasSources = sources.some((source) => source.detected);
 	const browseIssue = sourceIssue ?? sessionIssue;
+	const shownCount =
+		totalCount !== null &&
+		hasMore &&
+		totalCount > visibleSessions.length &&
+		visibleSessions.length > 0 &&
+		!loadingSessions &&
+		!searching
+			? t("ui.settings.imports.shown_count", {
+					shown: visibleSessions.length,
+					total: totalCount,
+				})
+			: null;
 	const reviewIssue =
 		previewIssue ?? (jobIssue?.stage === "start" ? jobIssue : null);
 	const progressTotal = progress?.total || selectedCount;
@@ -686,74 +766,156 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 		result?.sessions.length ?? 0,
 	);
 	const unreported = Boolean(result && result.sessions.length < resultTotal);
+	const failed =
+		result?.state === "failed" ||
+		outcomes.has("failed") ||
+		Boolean(result?.error);
+	const retryable = failed || result?.state === "cancelled" || unreported;
+	const hasWarnings = Boolean(
+		result?.warnings.length ||
+			outcomes.has("metadata_only") ||
+			result?.sessions.some((row) => row.warnings.length),
+	);
+	const addedSubagents =
+		includeSubagents && preview
+			? preview.totalSessions -
+				scopeSources.reduce(
+					(total, source) => total + (selection.get(source)?.size ?? 0),
+					0,
+				)
+			: 0;
 
 	return (
 		<SettingsSection
 			title={t("ui.settings.imports.title")}
+			description={t("ui.settings.imports.description")}
 			dataTourTag="settings-import-section"
 		>
 			{!progress && !result && (
 				<div className="min-w-0">
-					<div className="flex min-w-0 flex-col gap-1 pb-3">
-						<div className="flex min-w-0 flex-wrap items-center gap-2">
-							{sources.length > 0 && (
-								<Select
+					<div className="flex min-w-0 flex-col gap-2">
+						{discovering && !hasSources ? (
+							<output className="flex min-h-8 items-center gap-2 text-body-sm text-ink-muted">
+								<LoaderCircle
+									size={16}
+									aria-hidden="true"
+									className="motion-safe:animate-spin"
+								/>
+								{t("ui.settings.imports.loading_sources")}
+							</output>
+						) : (
+							hasSources && (
+								<RadioGroup.Root
 									dir={direction}
+									aria-label={t("ui.settings.imports.source_heading")}
+									className="flex min-w-0 flex-wrap gap-1"
 									value={active?.source ?? ""}
 									disabled={browseLocked}
-									onValueChange={(name) => {
-										const source = sources.find((row) => row.source === name);
-										if (source) onSelectSource(source.source);
-									}}
+									onValueChange={onSelectSource}
 								>
-									<SelectTrigger
-										aria-label={t("ui.settings.imports.source_heading")}
-										className="w-auto min-w-36 max-w-full"
-									>
-										<SelectValue>
-											{active?.label && <bdi>{active.label}</bdi>}
-										</SelectValue>
-									</SelectTrigger>
-									<SelectContent>
-										{sources.map((source) => (
-											<SelectItem
+									{sources.map((source) => {
+										const count = selection.get(source.source)?.size ?? 0;
+										// A missing store is still reachable if a retained selection needs clearing.
+										if (!source.detected && !count && source !== active)
+											return null;
+										return (
+											<RadioGroup.Item
 												key={source.source}
 												value={source.source}
-												textValue={source.label}
+												asChild
 											>
-												<bdi>{source.label}</bdi>
-												{!source.detected && (
-													<span className="ms-2 text-meta text-ink-muted">
-														{t("ui.settings.imports.source_not_found")}
-													</span>
-												)}
-											</SelectItem>
-										))}
-									</SelectContent>
-								</Select>
-							)}
-							{active?.detected && (
+												<Button
+													variant="ghost"
+													data-import-source={source.source}
+													className={cn(
+														actionButton,
+														"min-w-0 gap-1.5 rounded-md px-3 text-ink-muted data-[state=checked]:bg-row-selected data-[state=checked]:font-semibold data-[state=checked]:text-ink",
+													)}
+												>
+													<bdi className="[overflow-wrap:anywhere]">
+														{source.label}
+													</bdi>
+													{count > 0 && (
+														<span className="text-meta tabular-nums text-ink-muted">
+															<span aria-hidden="true">
+																{formatNumber(count)}
+															</span>
+															<span className="sr-only">
+																{t("ui.settings.imports.selected", { count })}
+															</span>
+														</span>
+													)}
+												</Button>
+											</RadioGroup.Item>
+										);
+									})}
+								</RadioGroup.Root>
+							)
+						)}
+						<div className="flex min-w-0 flex-wrap items-center gap-2">
+							{(active?.detected || discovering) && (
 								<div className="relative min-w-0 flex-1 basis-44">
-									<Search
-										aria-hidden="true"
-										size={16}
-										className="pointer-events-none absolute top-1/2 start-2.5 -translate-y-1/2 text-ink-dim"
-									/>
+									{searching ? (
+										<LoaderCircle
+											aria-hidden="true"
+											size={16}
+											className="pointer-events-none absolute top-1/2 start-3 -translate-y-1/2 text-ink-muted motion-safe:animate-spin"
+										/>
+									) : (
+										<Search
+											aria-hidden="true"
+											size={16}
+											className="pointer-events-none absolute top-1/2 start-3 -translate-y-1/2 text-ink-dim"
+										/>
+									)}
 									<Input
+										ref={searchRef}
 										type="search"
 										aria-label={t("ui.settings.imports.search_placeholder")}
 										placeholder={t("ui.settings.imports.search_placeholder")}
 										value={query}
 										maxLength={256}
+										aria-busy={searching}
 										dir={userTextDir(query)}
-										disabled={
-											browseLocked ||
-											Boolean(sourceIssue) ||
-											(!serverFiltered && Boolean(sessionIssue))
-										}
+										autoComplete="off"
+										spellCheck={false}
+										disabled={starting || Boolean(sourceIssue)}
 										onChange={(event) => onQueryChange(event.target.value)}
-										className="ps-8"
+										onKeyDown={(event) => {
+											if (event.nativeEvent.isComposing) return;
+											if (event.key === "Enter") onSubmitQuery?.();
+											if (event.key === "ArrowDown") {
+												const first =
+													listRef.current?.querySelector<HTMLElement>(
+														'[role="checkbox"]:not(:disabled)',
+													);
+												if (first) {
+													event.preventDefault();
+													first.focus();
+												}
+											}
+											if (event.key === "Escape" && query) {
+												event.preventDefault();
+												event.stopPropagation();
+												onQueryChange("");
+											}
+										}}
+										className="h-9 rounded-md border-0 bg-surface px-9 forced-colors:border [&::-webkit-search-cancel-button]:hidden"
 									/>
+									{query && (
+										<Button
+											variant="ghost"
+											size="icon-sm"
+											disabled={starting}
+											className="absolute top-1/2 end-1 -translate-y-1/2"
+											aria-label={t("ui.settings.search.no_results.clear")}
+											onClick={() =>
+												clearSearch(searchRef.current, onQueryChange)
+											}
+										>
+											<X aria-hidden="true" />
+										</Button>
+									)}
 								</div>
 							)}
 							<Button
@@ -766,9 +928,9 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 								{t("ui.settings.imports.refresh")}
 							</Button>
 						</div>
-						{active?.detected && !browseIssue && (
-							<div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-								<div className="flex flex-wrap items-center gap-1">
+						{active?.detected && !sourceIssue && (
+							<div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+								<div className="flex min-w-0 flex-wrap items-center gap-1">
 									<Button
 										variant="ghost"
 										size="sm"
@@ -788,30 +950,61 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 										{t("ui.settings.imports.clear_all")}
 									</Button>
 								</div>
-								{totalCount !== null &&
-									hasMore &&
-									totalCount > visibleSessions.length &&
-									!searching &&
-									!loadingSessions &&
-									visibleSessions.length > 0 && (
-										<span className="px-2 text-meta text-ink-muted tabular-nums">
-											{t("ui.settings.imports.shown_count", {
-												shown: visibleSessions.length,
-												total: Math.max(totalCount, visibleSessions.length),
-											})}
+								{onIncludeSubagents && (
+									<label
+										className="inline-flex min-h-8 min-w-0 cursor-pointer items-center gap-2 py-1 text-body-sm text-ink-muted [overflow-wrap:anywhere] pointer-coarse:min-h-11"
+										htmlFor={subagentsId}
+									>
+										<Switch
+											id={subagentsId}
+											data-import-subagents
+											checked={includeSubagents}
+											onCheckedChange={onIncludeSubagents}
+											disabled={browseLocked}
+										/>
+										<span>
+											{t("ui.settings.imports.include_subagents")}
+											{addedSubagents > 0 && (
+												<bdi className="ms-1 font-medium text-ink tabular-nums">
+													(
+													{formatNumber(addedSubagents, {
+														signDisplay: "always",
+													})}
+													)
+												</bdi>
+											)}
 										</span>
-									)}
+									</label>
+								)}
 							</div>
 						)}
 					</div>
 
+					{active && (searching || loadingSessions) && (
+						<output className="flex items-center gap-2 py-2 text-body-sm text-ink-muted">
+							{!searching && (
+								<LoaderCircle
+									size={16}
+									aria-hidden="true"
+									className="motion-safe:animate-spin"
+								/>
+							)}
+							{searching
+								? t(
+										"ui.command_palette.command_palette.searching_conversations",
+									)
+								: t("ui.settings.imports.loading_sessions", {
+										source: active.label,
+									})}
+						</output>
+					)}
 					<div data-import-actions className={actionBand}>
 						<div className={actionLine}>
 							<output className="flex min-w-0 flex-1 basis-44 flex-col gap-1 text-body-sm text-ink-muted [overflow-wrap:anywhere]">
 								{starting ? (
 									t("ui.settings.imports.importing")
 								) : discovering ? (
-									t("ui.settings.imports.loading_sources")
+									hasSources && t("ui.settings.imports.loading_sources")
 								) : selectedCount > 0 ? (
 									<>
 										<span className="text-ink">
@@ -848,8 +1041,14 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 												</span>
 											) : null)}
 									</>
-								) : hasSources && !browseIssue ? (
-									t("ui.settings.imports.preview_required")
+								) : hasSources &&
+									!browseIssue &&
+									!searching &&
+									!loadingSessions &&
+									visibleSessions.length > 0 ? (
+									<span className="text-meta tabular-nums">
+										{shownCount ?? t("ui.settings.imports.preview_required")}
+									</span>
 								) : null}
 							</output>
 							{selectedCount > 0 && (
@@ -896,7 +1095,11 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 							!sourceIssue &&
 							(sessionIssue ? (
 								<>
-									<IssueLine issue={sessionIssue} />
+									<IssueLine
+										issue={sessionIssue}
+										onRetry={onRefresh}
+										retryDisabled={browseLocked}
+									/>
 									<IssueDetails issue={sessionIssue} />
 								</>
 							) : !hasSources ? (
@@ -907,32 +1110,37 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 								<p className="text-body-sm text-warning">
 									{t("ui.settings.imports.source_not_found")}
 								</p>
-							) : active &&
-								(loadingSessions ||
-									(searching && visibleSessions.length === 0)) ? (
-								<output className="block text-body-sm text-ink-muted">
-									{t("ui.settings.imports.loading_sessions", {
-										source: active.label,
-									})}
-								</output>
-							) : active && sessions.length === 0 && !serverFiltered ? (
-								<p className="text-body-sm text-ink-muted">
+							) : loadingSessions ||
+								(searching && visibleSessions.length === 0) ? null : active &&
+								sessions.length === 0 &&
+								!serverFiltered ? (
+								<p className="py-4 text-body-sm text-ink-muted">
 									{t("ui.settings.imports.empty_sessions", {
 										source: active.label,
 									})}
 								</p>
 							) : visibleSessions.length === 0 ? (
-								<p className="text-body-sm text-ink-muted">
-									{t("ui.settings.imports.empty_filter")}
-								</p>
+								<div className="flex flex-wrap items-center gap-2 py-4 text-body-sm text-ink-muted">
+									<SearchX aria-hidden="true" size={18} />
+									<output>{t("ui.settings.imports.empty_filter")}</output>
+									<Button
+										variant="tonal"
+										size="sm"
+										disabled={starting}
+										className={actionButton}
+										onClick={() =>
+											clearSearch(searchRef.current, onQueryChange)
+										}
+									>
+										{t("ui.settings.search.no_results.clear")}
+									</Button>
+								</div>
 							) : (
 								<>
-									{active && searching && (
-										<output className="block text-body-sm text-ink-muted">
-											{t("ui.settings.imports.loading_sessions", {
-												source: active.label,
-											})}
-										</output>
+									{selectedCount > 0 && shownCount && (
+										<span className="text-meta text-ink-muted tabular-nums">
+											{shownCount}
+										</span>
 									)}
 									<div className="min-w-0">
 										<ul ref={listRef} className="min-w-0" data-import-sessions>
@@ -998,10 +1206,15 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 					<div data-import-actions className={actionBand}>
 						<div className={actionLine}>
 							<div className="min-w-0 flex-1 basis-44 [overflow-wrap:anywhere]">
-								<h3 className="text-heading text-ink">
+								<h3 className="flex items-center gap-2 text-heading text-ink">
+									<LoaderCircle
+										size={18}
+										className="shrink-0 text-ink-muted motion-safe:animate-spin"
+										aria-hidden="true"
+									/>
 									{t("ui.settings.imports.progress_heading")}
 								</h3>
-								<output className="block text-body-sm text-ink-muted">
+								<output className="mt-1 block text-body-sm text-ink-muted tabular-nums">
 									{t("ui.settings.imports.progress_count", {
 										completed: progress.completed,
 										total: progressTotal,
@@ -1012,6 +1225,8 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 											<bdi>{progressSource}</bdi>
 										</>
 									)}
+									{" · "}
+									{t(phaseKey(progress.phase))}
 								</output>
 							</div>
 							<Button
@@ -1032,7 +1247,7 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 							value={
 								progressTotal ? (progress.completed / progressTotal) * 100 : 0
 							}
-							className="h-1"
+							className="h-1.5"
 						/>
 						{jobIssue && (
 							<IssueLine
@@ -1043,14 +1258,17 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 					</div>
 					<div className="flex flex-col gap-2 pt-1">
 						<IssueDetails issue={jobIssue} />
-						<Details>
+						<Details
+							defer={
+								progress.results.length + progress.warnings.length >
+								IMPORT_SESSIONS_PAGE_SIZE
+							}
+						>
 							<p>
 								{t("ui.settings.imports.progress_job", {
 									job: progress.jobId,
 									state: t(stateKey(progress.state)),
 								})}
-								{" · "}
-								{t(phaseKey(progress.phase))}
 							</p>
 							{progressCurrent && (
 								<p className="[overflow-wrap:anywhere]">
@@ -1075,42 +1293,72 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 					<div data-import-actions className={actionBand}>
 						<div className={actionLine}>
 							<div className="min-w-0 flex-1 basis-44 [overflow-wrap:anywhere]">
-								<h3 className="text-heading text-ink">
+								<h3 className="flex items-center gap-2 text-heading text-ink">
+									{failed ? (
+										<CircleAlert
+											size={18}
+											className="shrink-0 text-danger"
+											aria-hidden="true"
+										/>
+									) : result.state === "cancelled" ? (
+										<CircleMinus
+											size={18}
+											className="shrink-0 text-ink-muted"
+											aria-hidden="true"
+										/>
+									) : hasWarnings || unreported ? (
+										<TriangleAlert
+											size={18}
+											className="shrink-0 text-warning"
+											aria-hidden="true"
+										/>
+									) : (
+										<CircleCheck
+											size={18}
+											className="shrink-0 text-success"
+											aria-hidden="true"
+										/>
+									)}
 									{t("ui.settings.imports.result_heading")}
 								</h3>
-								<output className="flex min-w-0 flex-col gap-1 text-body-sm text-ink-muted">
-									<span>{formatList(outcomeSummary, locale)}</span>
-									{(result.state !== "done" ||
-										unreported ||
-										selectedSources) && (
-										<span>
-											{result.state !== "done"
-												? t("ui.settings.imports.result_summary_cancelled", {
-														state: t(stateKey(result.state)),
-														sessions: result.sessions.length,
-														total: resultTotal,
-														messages: result.messages,
-													})
-												: unreported
-													? t("ui.settings.imports.progress_count", {
-															completed: result.sessions.length,
-															total: resultTotal,
-														})
-													: null}
-											{selectedSources && (
-												<>
-													{(result.state !== "done" || unreported) && " · "}
-													<bdi>{selectedSources}</bdi>
-												</>
-											)}
+								<output className="mt-1 block text-body-sm text-ink-muted tabular-nums">
+									<span
+										className={cn(
+											"font-medium",
+											failed ? "text-danger" : "text-ink",
+										)}
+									>
+										{formatList(outcomeSummary, locale)}
+									</span>
+									{selectedSources && (
+										<>
+											{" · "}
+											<bdi>{selectedSources}</bdi>
+										</>
+									)}
+									{result.state !== "done" ? (
+										<span className="mt-1 block">
+											{t("ui.settings.imports.result_summary_cancelled", {
+												state: t(stateKey(result.state)),
+												sessions: result.sessions.length,
+												total: resultTotal,
+												messages: result.messages,
+											})}
 										</span>
+									) : (
+										unreported && (
+											<span className="mt-1 block">
+												{t("ui.settings.imports.progress_count", {
+													completed: result.sessions.length,
+													total: resultTotal,
+												})}
+											</span>
+										)
 									)}
 								</output>
 							</div>
 							<div className="flex min-w-0 flex-wrap items-center gap-2">
-								{(result.state !== "done" ||
-									outcomes.has("failed") ||
-									unreported) && (
+								{retryable && (
 									<Button
 										variant="tonal"
 										className={actionButton}
@@ -1120,7 +1368,7 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 									</Button>
 								)}
 								<Button
-									variant="ghost"
+									variant={retryable ? "ghost" : "tonal"}
 									className={actionButton}
 									onClick={onImportAnother}
 								>
@@ -1134,6 +1382,10 @@ export const ImportSettingsView: FC<ImportSettingsViewProps> = (props) => {
 						result.error ||
 						reviewPaths.length > 0) && (
 						<Details
+							defer={
+								result.sessions.length + result.warnings.length >
+								IMPORT_SESSIONS_PAGE_SIZE
+							}
 							label={
 								result.warnings.length
 									? t("ui.settings.imports.warnings_heading", {

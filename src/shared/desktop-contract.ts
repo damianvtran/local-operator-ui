@@ -696,6 +696,9 @@ export const IMPORT_SESSIONS_MAX_LIMIT = 200;
 export const IMPORT_SEARCH_MAX_CHARS = 256;
 /** Opaque backward-pagination cursor echoed back to `imports.sessions`. */
 const importSessionsCursor = z.string().min(1).max(512);
+// Like other opaque desktop handles, bound it without rewriting it. Apply the
+// same check when receiving a preview and admitting its matching job.
+export const importPreviewTokenSchema = z.string().max(512).regex(/\S/);
 /*
  * A selected-session map keyed by source. The backend caps the whole job at
  * 5,000 rows; the client states the same ceiling so a selection cannot grow a
@@ -1989,7 +1992,13 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 	z
 		.object({ op: z.literal("imports.preview"), ...importRequestFields })
 		.strict(),
-	z.object({ op: z.literal("imports.start"), ...importRequestFields }).strict(),
+	z
+		.object({
+			op: z.literal("imports.start"),
+			...importRequestFields,
+			previewToken: importPreviewTokenSchema.optional(),
+		})
+		.strict(),
 	z
 		.object({
 			op: z.literal("imports.status"),
@@ -7143,6 +7152,29 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
  */
 export const desktopRequestSchema = desktopRequestUnion.superRefine(
 	(request, ctx) => {
+		if (request.op === "imports.start") {
+			// The runtime checks exact snapshot membership. Refuse unscoped jobs
+			// and handles on the legacy path here, before crossing the bridge.
+			if (
+				Boolean(request.includeSubagents) !==
+				(request.previewToken !== undefined)
+			) {
+				ctx.addIssue({ code: "custom", path: ["previewToken"] });
+			}
+			if (request.includeSubagents) {
+				const sources = new Set(request.sources);
+				const groups = Object.entries(request.sessionIds ?? {});
+				if (
+					request.all ||
+					!sources.size ||
+					sources.size !== request.sources?.length ||
+					sources.size !== groups.length ||
+					groups.some(([source, ids]) => !sources.has(source) || !ids.length)
+				) {
+					ctx.addIssue({ code: "custom", path: ["sessionIds"] });
+				}
+			}
+		}
 		if (
 			request.op === "team_bridge.conversations.update" &&
 			request.name === undefined &&
@@ -11673,6 +11705,9 @@ function harnessImportBody(
 		session_ids: request.sessionIds ?? {},
 		all: request.all ?? false,
 		include_subagents: request.includeSubagents ?? false,
+		...(request.op === "imports.start" && request.includeSubagents
+			? { preview_token: request.previewToken }
+			: {}),
 		include_cleared_segments: request.includeClearedSegments ?? false,
 		include_memory: request.includeMemory ?? true,
 		include_instructions: request.includeInstructions ?? true,

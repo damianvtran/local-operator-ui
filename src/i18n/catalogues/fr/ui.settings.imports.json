@@ -1,6 +1,6 @@
 {
 	"ui.settings.imports.title": "Importer des conversations",
-	"ui.settings.imports.description": "Copiez des conversations et de la mémoire organisée depuis Claude Code, Codex ou omp vers Local Operator. Les sources sont en lecture seule.",
+	"ui.settings.imports.description": "Copiez des conversations et une sélection d’éléments de mémoire dans Local Operator. Les données d’origine restent intactes.",
 	"ui.settings.imports.source_heading": "Sources",
 	"ui.settings.imports.source_not_found": "Introuvable",
 	"ui.settings.imports.source_sessions": "{count, plural, one {# session} many {# de sessions} other {# sessions}}",
@@ -21,6 +21,7 @@
 	"ui.settings.imports.search_placeholder": "Rechercher des conversations",
 	"ui.settings.imports.select_all": "Cocher les lignes affichées",
 	"ui.settings.imports.clear_all": "Décocher les lignes affichées",
+	"ui.settings.imports.include_subagents": "Inclure les sous-agents liés",
 	"ui.settings.imports.selected": "{count, plural, one {# sélectionnée} many {# de sélectionnées} other {# sélectionnées}}",
 	"ui.settings.imports.selection_limit": "Seules {max, number} sessions peuvent être sélectionnées à la fois. Sélectionnez moins de sessions ou importez-les par lots.",
 	"ui.settings.imports.session_meta": "{messages, plural, one {# message} many {# de messages} other {# messages}} · {compactions, plural, one {# compactage} many {# de compactages} other {# compactages}}",

@@ -9,7 +9,7 @@
 		"role": "Settings import surface",
 		"tone": "Plain, factual sentence case; no exclamation, no blame.",
 		"length": "Short settings copy; wraps in the 896px content column.",
-		"note": "One-paragraph explanation under the heading: sources, read-only promise."
+		"note": "Intro below the heading. Copy conversations and curated memory records without changing the originals. Source choices are listed separately."
 	},
 	"ui.settings.imports.source_heading": {
 		"role": "Settings import surface",
@@ -130,6 +130,12 @@
 		"tone": "Plain, factual sentence case; no exclamation, no blame.",
 		"length": "Short settings copy; wraps in the 896px content column.",
 		"note": "Compact bulk action: deselects only matching conversations in the current source. Hidden and other-source selections remain."
+	},
+	"ui.settings.imports.include_subagents": {
+		"role": "Settings import surface",
+		"tone": "Plain, factual sentence case; no exclamation, no blame.",
+		"length": "Short opt-in label in the conversation picker.",
+		"note": "Adds subagent transcripts to the preview and import only when their link to a selected parent conversation is verified. No live activity is included and no agents are started or resumed."
 	},
 	"ui.settings.imports.selected": {
 		"role": "Settings import surface",
