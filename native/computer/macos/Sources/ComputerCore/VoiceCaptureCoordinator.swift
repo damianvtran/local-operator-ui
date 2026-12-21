@@ -190,6 +190,9 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
     // Until an authenticated enable for this exact generation, startupPCM is the only
     // destination. No VAD, stream, turn, speaker inference, or calibration may read it.
     private var preroll: VoiceCaptureID?
+    // Once a capture downgrades from live Voice Lock to Stage A (`discardLivePrefix`),
+    // it cannot be flipped back to stream mode by a late `/voice/stream` request.
+    private var stageAFallbackLocked = false
     private var nextStreamSubscriberId: UInt64 = 0
 
     // Bounded memory-only single-clip calibration sample state (`POST /voice/sample`).
@@ -346,12 +349,36 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         disable(discardStream: true, failedGeneration: nil, onlyPreroll: id)
     }
 
-    public func enable(bindingId: String, streamMode: Bool = false, capture: VoiceCaptureID? = nil) throws {
-        try enable(bindingId: bindingId, streamMode: streamMode, subscriber: nil, capture: capture)
+    public func enable(
+        bindingId: String,
+        streamMode: Bool = false,
+        capture: VoiceCaptureID? = nil,
+        discardLivePrefix: Bool = false
+    ) throws {
+        try enable(
+            bindingId: bindingId,
+            streamMode: streamMode,
+            subscriber: nil,
+            capture: capture,
+            discardLivePrefix: discardLivePrefix
+        )
     }
 
-    private func enable(bindingId: String, streamMode: Bool, subscriber: Subscriber?,
-                        capture: VoiceCaptureID?, preparing: Bool = false) throws {
+    private func enable(
+        bindingId: String,
+        streamMode: Bool,
+        subscriber: Subscriber?,
+        capture: VoiceCaptureID?,
+        preparing: Bool = false,
+        discardLivePrefix: Bool = false
+    ) throws {
+        if discardLivePrefix && streamMode {
+            throw ComputerAPIError(
+                httpStatus: 400,
+                code: "invalid_voice_request",
+                message: "discard_live_prefix cannot be combined with stream_mode."
+            )
+        }
         do {
             try requireMicrophonePermission("Microphone permission is required before enabling continuous listening.")
         } catch {
@@ -382,16 +409,40 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
             preroll = nil
             activeStreamMode = streamMode
             activeStreamSubscriber = subscriber
+            if discardLivePrefix {
+                // Cold live -> Stage A fallback: discard all pre-fallback PCM instead of
+                // draining it into local batch VAD, and fence late `/voice/stream` adoption.
+                startupPCM = nil
+                vadEngine.reset()
+                vadEngine.transitionBinding(to: bindingId)
+                streamVadEngine.reset()
+                streamVadEngine.transitionBinding(to: bindingId)
+                _latestInputRMS = 0.0
+                stageAFallbackLocked = true
+            }
             armInputWatchdogLocked()
             lock.unlock()
             observeInput(handle, generation: generation)
-            drainStartupPCM(generation: generation)
+            if !discardLivePrefix {
+                drainStartupPCM(generation: generation)
+            }
             return
         }
         if enabled, engineHandle != nil {
+            if streamMode, stageAFallbackLocked, activeBindingId == bindingId, activeCapture == capture {
+                lock.unlock()
+                throw ComputerAPIError(
+                    httpStatus: 409,
+                    code: "stale_binding",
+                    message: "Voice capture already fell back to Stage A."
+                )
+            }
             var wasInSpeech = false
             var stateCb: SpeechStateCallback?
             var streamToFinish: AsyncStream<Data>.Continuation?
+            if activeBindingId != bindingId || activeCapture != capture {
+                stageAFallbackLocked = false
+            }
             if activeBindingId != bindingId || activeStreamMode != streamMode || activeCapture != capture {
                 // In stream mode the squelch is not a speech signal, so only a verified cue
                 // can have put the HUD into its speech state.
@@ -415,6 +466,10 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
                 activeCapture = capture
                 activeStreamMode = streamMode
             }
+            if discardLivePrefix {
+                startupPCM = nil
+                stageAFallbackLocked = true
+            }
             if let subscriber {
                 streamToFinish = streamToFinish ?? activeStreamSubscriber?.continuation
                 activeStreamSubscriber = subscriber
@@ -427,9 +482,20 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
             return
         }
         startGen = reserveInputLocked(preroll: preparing ? capture : nil)
+        if discardLivePrefix {
+            stageAFallbackLocked = true
+        }
         lock.unlock()
-        try startInput(startGen, bindingId: bindingId, streamMode: streamMode, subscriber: subscriber,
-                       capture: capture, preparing: preparing, recheckPermission: false)
+        try startInput(
+            startGen,
+            bindingId: bindingId,
+            streamMode: streamMode,
+            subscriber: subscriber,
+            capture: capture,
+            preparing: preparing,
+            recheckPermission: false,
+            discardLivePrefix: discardLivePrefix
+        )
     }
 
     private func reserveInputLocked(preroll: VoiceCaptureID?) -> UInt64 {
@@ -438,12 +504,21 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         // meter or discard that first callback when start returns.
         startupPCM = []
         self.preroll = preroll
+        stageAFallbackLocked = false
         _latestInputRMS = 0.0
         return engineGeneration
     }
 
-    private func startInput(_ startGen: UInt64, bindingId: String, streamMode: Bool, subscriber: Subscriber?,
-                            capture: VoiceCaptureID?, preparing: Bool, recheckPermission: Bool) throws {
+    private func startInput(
+        _ startGen: UInt64,
+        bindingId: String,
+        streamMode: Bool,
+        subscriber: Subscriber?,
+        capture: VoiceCaptureID?,
+        preparing: Bool,
+        recheckPermission: Bool,
+        discardLivePrefix: Bool = false
+    ) throws {
         let handle: any VoiceAudioEngineHandle
         do {
             if recheckPermission {
@@ -494,12 +569,19 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         activeCapture = capture
         hasFallenBackFromVoiceProcessing = false
         loggedSignal = false
-        if !preparing { armInputWatchdogLocked() }
+        if !preparing {
+            if discardLivePrefix {
+                startupPCM = nil
+            }
+            armInputWatchdogLocked()
+        }
         lock.unlock()
         previous?.finish()
         if preparing { return }
         observeInput(handle, generation: startGen)
-        drainStartupPCM(generation: startGen)
+        if !discardLivePrefix {
+            drainStartupPCM(generation: startGen)
+        }
     }
 
     // Keep collecting callbacks during replay: switching to live dispatch before the prefix
@@ -803,6 +885,7 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         let stoppedGeneration = engineGeneration
         preroll = nil
         startupPCM = nil
+        stageAFallbackLocked = false
         let handle = engineHandle
         engineHandle = nil
         let wasStream = activeStreamMode

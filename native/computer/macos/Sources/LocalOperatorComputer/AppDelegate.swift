@@ -2447,6 +2447,21 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     }
 
     @MainActor
+    func enableHostVoice(params: VoiceToggleParams) throws {
+        let streamMode = params.streamMode ?? false
+        let discardPrefix = (params.discardLivePrefix ?? false)
+            || (!streamMode && voiceToggleRouter.isLiveCapture(params.voiceCapture))
+        try startHostVoice(bindingId: params.bindingId, capture: params.voiceCapture) {
+            try voiceManager.enable(
+                bindingId: params.bindingId,
+                streamMode: streamMode,
+                capture: params.voiceCapture,
+                discardLivePrefix: discardPrefix
+            )
+        }
+    }
+
+    @MainActor
     public func handleVoiceToggle(context: AuthenticatedRequestContext, params: VoiceToggleParams) async throws -> VoiceToggleResult {
         guard context.invocationSource == .directUI, context.hasValidControlKey else {
             throw ComputerAPIError(httpStatus: 403, code: "source_forbidden", message: "Voice requires direct_ui authorization.")
@@ -2455,9 +2470,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         if params.enabled {
             await ensureAppKitBooted()
             if let id = params.voiceCapture, voiceToggleRouter.isPending(id) { await waitForVoiceStartup() }
-            try startHostVoice(bindingId: params.bindingId, capture: params.voiceCapture) {
-                try voiceManager.enable(bindingId: params.bindingId, streamMode: params.streamMode ?? false, capture: params.voiceCapture)
-            }
+            try enableHostVoice(params: params)
             let task = stateLock.withLock { () -> PillTaskState in
                 hudVisible = true
                 activeDirectBindingId = params.bindingId

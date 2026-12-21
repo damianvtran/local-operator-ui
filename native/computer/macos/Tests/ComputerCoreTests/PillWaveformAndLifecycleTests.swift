@@ -352,6 +352,56 @@ struct PillWaveformAndLifecycleTests {
         #expect(!coordinator.listeningRequested && coordinator.latestInputRMS == 0)
     }
 
+    @Test("A live fallback cuts off all earlier PCM and cannot be undone by late stream adoption", arguments: [false, true])
+    @MainActor
+    func liveFallbackDiscardsPrefix(streamFirst: Bool) async throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let backend = TestVoiceFallbackBackend(supportsFallback: false)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: TestVoiceClock())
+        let manager = VoiceCaptureManager(coordinator: coordinator)
+        let app = CompanionAppDelegate(options: CompanionLaunchOptions(disableHotkey: true, isHeadless: true),
+                                       voiceManager: manager)
+        let context = AuthenticatedRequestContext(requestId: "sim", invocationSource: .directUI,
+            sessionId: "fixture", turnId: nil, workerId: nil, leaseId: nil, hasValidControlKey: true)
+        let poll = DirectEventsParams(hostVoiceRouting: true)
+        _ = try await app.handleDirectEvents(context: context, params: poll)
+        let pill = app.prepareDirectSummon()
+        defer { pill.onEscape?() }
+        pill.onToggleMic?()
+        await app.waitForVoiceStartup()
+        let events = try await app.handleDirectEvents(context: context, params: poll)
+        let id = try #require(events.events.first?.voiceCapture)
+        let ack = DirectAckParams(requestId: try #require(id.requestId), accepted: true, voiceCapture: id)
+        let claim = try await app.handleDirectAck(context: context, params: ack)
+        #expect(claim.voiceClaim == id)
+        let speech = (0..<12_800).map { Int16(6500 * sin(Double($0) * 0.137)) }
+        let silence = [Int16](repeating: 0, count: 26_000)
+        func takes() async throws -> Int {
+            let batch = try await app.handleDirectEvents(context: context, params: poll)
+            return batch.events.filter { $0.kind == .voiceUtterance && $0.audioB64 != nil }.count
+        }
+        func adopt() throws -> AsyncStream<Data> {
+            try app.startHostVoice(bindingId: id.bindingId, capture: id) {
+                try manager.openVoiceStream(bindingId: id.bindingId, capture: id)
+            }
+        }
+        backend.pushPCM(speech + silence)
+        #expect(try await takes() == 0)
+        if streamFirst { _ = try adopt() }
+        let capture = String(decoding: try JSONEncoder().encode(id), as: UTF8.self)
+        let wire = #"{"enabled":true,"binding_id":"\#(id.bindingId)","voice_capture":\#(capture),"stream_mode":false,"discard_live_prefix":true}"#
+        let params = try JSONDecoder().decode(VoiceToggleParams.self, from: Data(wire.utf8))
+        #expect(params.discardLivePrefix == true)
+        try app.enableHostVoice(params: params)
+        backend.pushPCM(silence)
+        #expect(try await takes() == 0)
+        #expect(throws: ComputerAPIError.self) { _ = try adopt() }
+        #expect(!coordinator.isStreamMode && backend.handles.count == 1)
+        backend.pushPCM(speech + silence)
+        #expect(try await takes() == 1)
+        #expect(ComputerProtocol.defaultCapabilities.contains("voice_discard_live_prefix"))
+    }
+
     @Test("A claimed Stage A resume adopts the local prefix exactly once and only on its scoped enable")
     func stageAClaimedPreroll() throws {
         let backend = TestVoiceFallbackBackend(supportsFallback: false)

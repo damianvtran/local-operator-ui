@@ -287,6 +287,8 @@ const LEGACY_FAST_EMPTY_STREAK_LIMIT = 2;
 const VOICE_PREWARM_DEBOUNCE_MS = 10_000;
 /** Companion capability covering host-routed mic presses, `POST /voice/cue` and `stream.discard`. */
 const VOICE_HOST_ROUTING_CAPABILITY = "voice_host_routing";
+/** Companion capability covering `discard_live_prefix` on `POST /voice/toggle` for safe live -> Stage A downgrade. */
+const VOICE_DISCARD_LIVE_PREFIX_CAPABILITY = "voice_discard_live_prefix";
 const LOCAL_VOICE_GENERATION_RE = /^\d+$/;
 /** How long one `voice_lock_live_supported` reading is trusted before it is re-read. */
 const VOICE_LIVE_PROBE_TTL_MS = 60_000;
@@ -2189,8 +2191,36 @@ export interface ComputerVoiceLockStats {
 	failClosedCount: number;
 }
 
+const ADMITTED_UTTERANCE_STATUSES = new Set(["admitted", "queued"]);
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Validate `/v1/desktop/voice/utterance` admission objects before treating an
+ * HTTP 2xx as an admitted turn. Rejects missing/empty/malformed objects and any
+ * contradictory or unknown status so raw native transcripts cannot steer a worker.
+ */
+function isUtteranceAdmitted(admission: unknown): boolean {
+	if (!isPlainRecord(admission)) return false;
+	if ("admitted" in admission && typeof admission.admitted !== "boolean") {
+		return false;
+	}
+	if (admission.admitted === false) return false;
+	if ("status" in admission && admission.status !== undefined) {
+		return (
+			typeof admission.status === "string" &&
+			ADMITTED_UTTERANCE_STATUSES.has(admission.status)
+		);
+	}
+	if (admission.admitted === true) return true;
+	return (
+		(typeof admission.assistant_reply === "string" &&
+			admission.assistant_reply.trim().length > 0) ||
+		(typeof admission.response === "string" &&
+			admission.response.trim().length > 0)
+	);
 }
 
 /**
@@ -2392,6 +2422,8 @@ interface VoiceOwner {
 	slotEpoch?: number;
 	/** A failed input can race the Stage A retry's non-abortable enable. */
 	slotRetry?: Promise<number | null>;
+	/** Pinned when this press downgraded from live Voice Lock to Stage A fallback. */
+	requireVoiceprint?: boolean;
 	id: ComputerVoiceCaptureId;
 	controller: AbortController;
 }
@@ -5519,6 +5551,7 @@ export class ComputerHostManager {
 		owner: VoiceOwner,
 		includeStreamModeFalse = false,
 		slotEpoch?: number,
+		discardLivePrefix = false,
 	): Promise<ComputerVoiceToggleResponse> {
 		try {
 			const res = await this.postDirectControl<{
@@ -5531,6 +5564,7 @@ export class ComputerHostManager {
 				binding_id: owner.id.binding_id,
 				...this.voiceScope(owner),
 				...(includeStreamModeFalse ? { stream_mode: false } : {}),
+				...(discardLivePrefix ? { discard_live_prefix: true } : {}),
 			});
 			if (!res.ok) {
 				throw new Error(`${res.code}: ${res.message}`);
@@ -6423,10 +6457,28 @@ export class ComputerHostManager {
 		outcome: VoiceLockLiveClosedOutcome,
 		slotEpoch: number,
 	): Promise<ComputerVoiceToggleResponse> {
-		this.voiceLockLiveMode = "stage_a_fallback";
+		const canDiscardPrefix = this.lastStatus.capabilities.includes(
+			VOICE_DISCARD_LIVE_PREFIX_CAPABILITY,
+		);
+		const requiresPrefixDiscard =
+			outcome.closeCode === 4503 ||
+			owner.id.request_id != null ||
+			this.lastStatus.capabilities.includes(VOICE_HOST_ROUTING_CAPABILITY);
 		this.turnDispatcher.releaseBargeInPending(owner.id.binding_id);
 		try {
-			return await this.enableStageAVoiceToggle(owner, true, slotEpoch);
+			if (!canDiscardPrefix && requiresPrefixDiscard) {
+				this.voiceLockLiveMode = "idle";
+				await this.closeCompanionMicAfterRemoteEnd(owner, slotEpoch);
+				return { enabled: false, sessionId: null };
+			}
+			this.voiceLockLiveMode = "stage_a_fallback";
+			owner.requireVoiceprint = true;
+			return await this.enableStageAVoiceToggle(
+				owner,
+				true,
+				slotEpoch,
+				canDiscardPrefix,
+			);
 		} finally {
 			if (outcome.closeCode === VOICE_LOCK_LIVE_STAGE_A_FALLBACK_CODE)
 				this.latchVoiceLiveDark();
@@ -7608,6 +7660,7 @@ export class ComputerHostManager {
 				form.append("text", trimmed);
 			} else {
 				if (reviewOptIn) form.append("review_draft", "true");
+				if (owner?.requireVoiceprint) form.append("require_voiceprint", "true");
 				const rawAudio = Buffer.from(audioB64, "base64");
 				const wav = ensureWavBuffer(rawAudio, req.sampleRate);
 				form.append(
@@ -7655,12 +7708,18 @@ export class ComputerHostManager {
 			// If Stage A continuous listening is active from the native Pill without the
 			// main window having toggled voice on first, enable the desktop voice slot once
 			// and retry the utterance instead of failing silently with `voice_not_enabled`.
-			if (
+			// Never auto-enable or replay once a capture has already owned a slot, lost
+			// ownership, or received terminal `voice_capture_stale`.
+			const canRetryPreflightSlot =
 				res.status === 409 &&
 				typeof body.detail === "object" &&
 				body.detail !== null &&
-				body.detail.code === "voice_not_enabled"
-			) {
+				body.detail.code === "voice_not_enabled" &&
+				(!owner ||
+					(owner.slotEpoch === undefined &&
+						this.voiceOwner === owner &&
+						!owner.controller.signal.aborted));
+			if (canRetryPreflightSlot) {
 				const retry = this.ensureVoiceSlotEnabled(
 					{ url: relay.url, token: relay.token },
 					req.sessionId,
@@ -7675,7 +7734,8 @@ export class ComputerHostManager {
 				if (
 					slotEpoch !== null &&
 					!signal?.aborted &&
-					!owner?.controller.signal.aborted
+					!owner?.controller.signal.aborted &&
+					(!owner || this.voiceOwner === owner)
 				) {
 					res = await postUtterance();
 					body = (await res.json().catch(() => ({}))) as typeof body;
@@ -7685,14 +7745,9 @@ export class ComputerHostManager {
 				// FastAPI wraps responses in `CRUDResponse { status, message, result: { text, path, admission, speaker_isolation } }`.
 				const data =
 					body.result && typeof body.result === "object" ? body.result : body;
-				// A transport success without a turn admission must never turn raw
+				// A transport success without a valid turn admission must never turn raw
 				// companion text into a backup worker instruction.
-				if (
-					nativeAckId &&
-					(!isPlainRecord(data.admission) ||
-						data.admission.admitted === false ||
-						data.admission.status === "refused")
-				) {
+				if (nativeAckId && !isUtteranceAdmitted(data.admission)) {
 					return {
 						ok: false,
 						status: res.status,
@@ -7724,6 +7779,8 @@ export class ComputerHostManager {
 				// a partial transcript, or an admission. Match Swift's maxTextLength.
 				const valid =
 					reviewOptIn &&
+					(!owner ||
+						(this.voiceOwner === owner && !owner.controller.signal.aborted)) &&
 					res.status === 422 &&
 					detailObj?.code === errorCode &&
 					typeof draft === "string" &&

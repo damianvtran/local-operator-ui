@@ -313,7 +313,7 @@ export function mapLiveCloseToFailClosedNotice(
 		};
 	}
 
-	if (token === "voice_not_enabled") {
+	if (token === "voice_not_enabled" || token === "voice_capture_stale") {
 		return {
 			code: "voice_not_enabled",
 			message: "Voice is no longer on for this conversation.", // i18n: ignore main-process HUD fallback, renderer and HUD localize by notice.code

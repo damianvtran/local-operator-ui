@@ -40,6 +40,8 @@ public enum ComputerProtocol {
         "voice_host_routing",
         // A host must not send editable, unadmitted words to older companions.
         "voice_review_draft",
+        // Safe live -> Stage A downgrade: discard pre-fallback buffered PCM and fence late stream adoption.
+        "voice_discard_live_prefix",
         "cursor",
         "screen_recording_video",
         "key_phases",
@@ -2463,19 +2465,29 @@ public struct VoiceToggleParams: Codable, Equatable, Sendable {
     public let bindingId: String
     /// Optional Stage B stream-squelch mode flag; defaults `nil`/`false` so legacy per-utterance WAV mode is preserved.
     public let streamMode: Bool?
+    /// Live -> Stage A fallback only: discard pre-fallback buffered PCM and fence late `/voice/stream` adoption.
+    public let discardLivePrefix: Bool?
 
     enum CodingKeys: String, CodingKey {
         case voiceCapture = "voice_capture"
         case enabled
         case bindingId = "binding_id"
         case streamMode = "stream_mode"
+        case discardLivePrefix = "discard_live_prefix"
     }
 
-    public init(enabled: Bool, bindingId: String, streamMode: Bool? = nil, voiceCapture: VoiceCaptureID? = nil) {
+    public init(
+        enabled: Bool,
+        bindingId: String,
+        streamMode: Bool? = nil,
+        voiceCapture: VoiceCaptureID? = nil,
+        discardLivePrefix: Bool? = nil
+    ) {
         self.voiceCapture = voiceCapture
         self.enabled = enabled
         self.bindingId = bindingId
         self.streamMode = streamMode
+        self.discardLivePrefix = discardLivePrefix
     }
 }
 

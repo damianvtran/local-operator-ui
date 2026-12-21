@@ -109,8 +109,18 @@ public final class VoiceCaptureManager: @unchecked Sendable {
     /// Enables continuous listening for the given `bindingId`.
     /// Requires prior Microphone permission grant and rejects cleanly with
     /// `409 calibration_in_progress` if a calibration sample capture is active.
-    public func enable(bindingId: String, streamMode: Bool = false, capture: VoiceCaptureID? = nil) throws {
-        try coordinator.enable(bindingId: bindingId, streamMode: streamMode, capture: capture)
+    public func enable(
+        bindingId: String,
+        streamMode: Bool = false,
+        capture: VoiceCaptureID? = nil,
+        discardLivePrefix: Bool = false
+    ) throws {
+        try coordinator.enable(
+            bindingId: bindingId,
+            streamMode: streamMode,
+            capture: capture,
+            discardLivePrefix: discardLivePrefix
+        )
     }
 
     func beginInput(bindingId: String, capture: VoiceCaptureID?) throws -> Task<Void, Error> {

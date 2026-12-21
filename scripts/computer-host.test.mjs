@@ -6571,6 +6571,7 @@ async function startLiveRound2Harness(host, dir, bearer, options = {}) {
 		"voice_sample",
 		"voice_stream",
 		"voice_host_routing",
+		...(options.legacyFallback ? [] : ["voice_discard_live_prefix"]),
 		...(options.reviewDraft ? ["voice_review_draft"] : []),
 	];
 	const h = {
@@ -7105,6 +7106,38 @@ async function stageAMic(h, press) {
 	};
 }
 
+for (const code of ["voice_not_enabled", "voice_capture_stale"]) {
+	test(`Stage A passive: ${code} on an owned slot never re-enables or replays the take`, async () => {
+		await withRoutedMic(async (h, press) => {
+			const send = await stageAMic(h, press);
+			const enables = () =>
+				h.voiceSlotCalls.filter((c) => c.body.op === "enable").length;
+			assert.equal(enables(), 1);
+			let posts = 0;
+			h.utterance = (res) => {
+				if (++posts === 1) {
+					h.activeVoiceSlotSessionId = null;
+					res.writeHead(409);
+					res.end(JSON.stringify({ detail: { code } }));
+				} else {
+					res.end(
+						JSON.stringify({
+							result: { text: "stale", admission: { status: "admitted" } },
+						}),
+					);
+				}
+			};
+			const ack = send({ text: "stale" });
+			await waitUntil(ack);
+			assert.deepEqual([enables(), posts], [1, 1]);
+			assert.equal(ack().accepted, false);
+			assert.equal(ack().partial_transcript, null);
+			assert.deepEqual(h.steers, []);
+			assert.deepEqual(h.hudDisplayCalls, []);
+		}, false);
+	});
+}
+
 test("Stage A passive: ambient and empty audio settle cleanly; text steers only after admission", async () => {
 	await withRoutedMic(async (h, press) => {
 		const send = await stageAMic(h, press);
@@ -7143,7 +7176,16 @@ test("Stage A passive: ambient and empty audio settle cleanly; text steers only 
 		assert.deepEqual(h.steers, []);
 		// A 2xx without an admission, or an explicitly negative admission,
 		// cannot promote a raw native transcript to a worker instruction.
-		for (const admission of [undefined, { admitted: false }]) {
+		for (const admission of [
+			undefined,
+			{},
+			{ admitted: false },
+			{ admitted: "yes" },
+			{ status: "unexpected" },
+			{ status: "refused", admitted: true },
+			{ status: "queued", admitted: false },
+			{ status: "failed", assistant_reply: "No" },
+		]) {
 			h.utterance = (res) =>
 				res.end(
 					JSON.stringify({ result: { text: "not admitted", admission } }),
@@ -8274,6 +8316,7 @@ test("Live transport: only paired daemon authorization switches this press to St
 					voice_capture: event.voice_capture,
 					enabled: true,
 					stream_mode: false,
+					discard_live_prefix: true,
 				},
 			]);
 			assert.equal(h.manager.getVoiceLockLiveState().mode, "stage_a_fallback");
@@ -8292,6 +8335,27 @@ test("Live transport: only paired daemon authorization switches this press to St
 			);
 		}
 	});
+});
+
+test("Live transport: a companion without prefix discard cannot safely downgrade", async () => {
+	await withRoutedMic(
+		async (h, press) => {
+			press();
+			await waitUntil(() => h.manager.getVoiceLockLiveState().mode === "live");
+			const conn = h.lastConn();
+			conn.sendJson(transientLiveClose);
+			conn.closeWithCode(4503, transientLiveClose.reason);
+			await waitUntil(() => h.voiceToggleCalls.length);
+			assert.deepEqual(
+				h.voiceToggleCalls.map((c) => c.enabled),
+				[false],
+			);
+			await waitUntil(() => h.activeVoiceSlotSessionId === null);
+			assert.equal(h.manager.getVoiceLockLiveState().mode, "idle");
+		},
+		true,
+		{ legacyFallback: true },
+	);
 });
 
 test("Live transport: bare, conflicting, malformed or ambiguous 4503 closes cannot start Stage A", async () => {
