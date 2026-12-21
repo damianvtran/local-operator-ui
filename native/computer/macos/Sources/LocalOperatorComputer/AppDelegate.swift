@@ -77,7 +77,8 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     private let captureEngine: ScreenCaptureEngine
     private let recordingEngine: ScreenRecordingEngine
     private let physicalMonitor: PhysicalInputMonitor
-    private let cursorOverlay: AgentCursorOverlay
+    private let leaseClients: LeaseClients
+    private var cursorOverlay: AgentCursorOverlay { leaseClients.unleased.overlay }
     private let inputEngine: InputEngine
     private let hotkeyManager: HotkeyManager
     private let voiceManager: VoiceCaptureManager
@@ -132,9 +133,9 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     /// Routes a Pill mic press to Electron main while main has declared Voice Lock live mode
     /// available (`host_voice_routing`); otherwise the press enables capture locally as before.
     private let voiceToggleRouter = HostVoiceToggleRouter()
-    private var leaseOriginByLeaseId: [String: InvocationSource] = [:]
-    // Lease-free observations can be in flight when a human takes over or presses Stop.
-    private var cursorEpoch: UInt64 = 0
+    /// Test hook invoked right after `ensureAppKitBooted()` in `handleCursorState` to exercise
+    /// mid-boot lease revocation deterministically without requiring live AppKit startup.
+    package var beforeDirectLeaseCursorApplyForTesting: (@Sendable () async -> Void)?
 
     // Lock-protected hot snapshot for sub-millisecond off-MainActor `/status`.
     private let statusCacheLock = NSLock()
@@ -206,14 +207,17 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         )
         self.recordingEngine = ScreenRecordingEngine(policy: policyEngine)
         self.physicalMonitor = PhysicalInputMonitor()
-        self.cursorOverlay = AgentCursorOverlay(isHeadless: options.isHeadless)
+        let clients = LeaseClients(headless: options.isHeadless)
+        let isHeadless = options.isHeadless
+        self.leaseClients = clients
         self.inputEngine = InputEngine(
             policy: policyEngine,
             leaseManager: leaseManager,
             axEngine: axEngine,
             captureEngine: captureEngine,
             physicalMonitor: physicalMonitor,
-            cursorOverlay: options.isHeadless ? nil : cursorOverlay,
+            cursorOverlay: isHeadless ? nil : clients.unleased.overlay,
+            cursorForLease: { isHeadless ? nil : clients.client(for: $0.leaseId)?.overlay },
             observations: diffEngine,
             focusEpoch: focusEpoch
         )
@@ -568,10 +572,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             }
             guard stillCurrent else { return }
             // Avoid duplicate step-only card when AgentCursorOverlay already displays a public intent.
-            let cursorSnap = self.cursorOverlay.snapshot
-            if cursorSnap.visible, let label = cursorSnap.label, !label.isEmpty {
-                return
-            }
+            if self.leaseClients.directIntentVisible { return }
             guard let pill = self.pillController, pill.isVisible, let frame = pill.currentFrame else { return }
             self.ensureCardController().display(
                 source: .directUI,
@@ -745,33 +746,24 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         // 1. Synchronous lease revocation teardown (Tier 2 stream stop + held input release + disarm monitors).
         leaseManager.setRevocationHandler { [weak self] lease, reason in
             guard let self else { return }
-            let origin = self.stateLock.withLock {
-                self.cursorEpoch &+= 1
-                return self.leaseOriginByLeaseId.removeValue(forKey: lease.leaseId)
+            let origin = self.leaseClients.revoke(lease, reason: reason) {
+                self.physicalMonitor.setLeaseActive(false)
+                self.hotkeyManager.setEmergencyStopActive(false)
             }
-
-            // Only an explicit successful input release can leave a short visual receipt.
-            // This does not extend input authority, event monitoring or held modifiers.
-            if reason == "released", lease.mode.controlsInput, origin != nil {
-                self.cursorOverlay.finishNormally()
-            } else {
-                self.cursorOverlay.hideImmediately()
+            // Semantic grants own no held keys, focus cache or HFR stream. A
+            // late expiry must never tear down a different client's resources.
+            if lease.mode != .background {
+                self.focusEpoch.invalidate()
+                self.captureEngine.invalidateFilterCache()
+                if self.captureEngine.isStreamActiveForLease(lease.leaseId) {
+                    self.captureEngine.stopTier2StreamSync()
+                }
             }
-
-            // Stop any active Tier 2 / input-lease HFR stream synchronously BEFORE acknowledging
-            // lease revocation, expiry, or user interruption, and invalidate cached focus snapshots.
-            self.focusEpoch.invalidate()
-            self.captureEngine.invalidateFilterCache()
-            if lease.mode == .stream || self.captureEngine.isStreamActive {
-                self.captureEngine.stopTier2StreamSync()
-            }
-            // An AX-only lease never owned a hardware input. In particular, do not
-            // synthesize modifier or mouse releases into the operator's application.
             if lease.mode == .input {
                 self.inputEngine.releaseAllHeldInputs(leaseId: lease.leaseId)
+            } else {
+                self.inputEngine.clearCursorMemory(for: lease.leaseId)
             }
-            self.physicalMonitor.setLeaseActive(false)
-            self.hotkeyManager.setEmergencyStopActive(false)
 
             // U3 isolation invariant: ONLY pause the direct HUD if the interrupted lease
             // actually belonged to `direct_ui`. An `agent_tool` lease interruption MUST NEVER
@@ -785,9 +777,8 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         physicalMonitor.setInterruptHandler { [weak self] reason in
             guard let self else { return }
             self.focusEpoch.invalidate()
-            self.stateLock.withLock { self.cursorEpoch &+= 1 }
-            self.cursorOverlay.hideImmediately()
             self.leaseManager.interruptByUser(reason: reason)
+            self.leaseClients.hidePassiveCues()
         }
 
         // 3. Carbon HotkeyManager: toggle/summon pill directly on MainActor without extra Task hop,
@@ -1075,7 +1066,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         // Invalidate outstanding input guards before removing the last visual. A queued
         // drag or slow launch must not repopulate the panel during shutdown.
         leaseManager.interruptByUser(reason: "Computer service shutting down.")
-        cursorOverlay.hideImmediately()
+        leaseClients.hidePassiveCues()
         directEventQueue.shutdown()
         voiceToggleRouter.abandonPending()
         voiceManager.disable()
@@ -1339,12 +1330,10 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         voiceManager.setAgentBusy(false)
 
         // 2. Yield any active desktop lease & tear down capture/held inputs + agent cursor.
-        stateLock.withLock { cursorEpoch &+= 1 }
-        cursorOverlay.hideImmediately()
-        // The synchronous revocation callback handles only inputs this lease held.
+        // Revoke before touching presentation. The scoped callbacks disarm the
+        // last client; a later acquisition must keep its own stop hotkey.
         leaseManager.interruptByUser(reason: reason)
-        captureEngine.stopTier2StreamSync()
-        hotkeyManager.setEmergencyStopActive(false)
+        leaseClients.hidePassiveCues()
 
         // 3. Emit direct_cancel for active/pending request so Electron stops the turn cleanly.
         let (reqId, bindingId, draftToRestore) = stateLock.withLock { () -> (String?, String?, String?) in
@@ -1473,11 +1462,11 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
 
         guard stop else { return }
         if userInitiated {
-            let lease = leaseManager.currentLease()
-            if let lease, stateLock.withLock({ leaseOriginByLeaseId[lease.leaseId] == .directUI }) {
-                leaseManager.interruptByUser(reason: "stop_button", matchingLeaseId: lease.leaseId)
-            } else if lease == nil {
-                stateLock.withLock { cursorEpoch &+= 1 }
+            for id in leaseClients.directIDs {
+                leaseManager.interruptByUser(reason: "stop_button", matchingLeaseId: id)
+            }
+            if leaseManager.currentLease() == nil {
+                leaseClients.unleased.invalidateReads()
                 cursorOverlay.hideImmediately()
             }
         }
@@ -1531,7 +1520,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             frontmostAppId: frontmost,
             secureInput: IsSecureEventInputEnabled(),
             displays: displays,
-            activeLease: leaseManager.currentLease(),
+            activeLease: leaseManager.statusLease(for: context),
             listening: voiceManager.isListening,
             captureTier: captureEngine.currentCaptureTier
         )
@@ -1624,7 +1613,9 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 let cgX = min(screenRight, frame.maxX + PillWindowController.topMargin)
                 let cgY = primaryHeight - frame.midY
                 let point = CGPoint(x: cgX, y: cgY)
-                return cursorOverlay.showActivationIntent(lease: lease, manager: leaseManager, origin: point, label: label)
+                return leaseClients.client(for: lease.leaseId)?.overlay.showActivationIntent(
+                    lease: lease, manager: leaseManager, origin: point, label: label
+                )
             }
         }
         let onActivated: @Sendable (CursorAnchor?) async -> Void = { [self] anchor in
@@ -1647,8 +1638,9 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     private func showReadingCue(
         context: AuthenticatedRequestContext, target: Target, bounds: Rect?, ticket: CursorReadTicket
     ) async {
-        let active = leaseManager.currentLease()
+        let active = leaseManager.statusLease(for: context)
         guard !options.isHeadless, !Task.isCancelled, ticket.permits(active: active),
+              let client = leaseClients.client(for: context.leaseId),
               axEngine.runningAppPID(target: target) != nil else { return }
         let scope = active?.cursorScope ?? context.presentationScope
         await ensureAppKitBooted()
@@ -1656,20 +1648,19 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         await MainActor.run {
             // Check before replacing the slot too: a slower, older capture can
             // finish after the latest eligible read is already waiting there.
-            guard !Task.isCancelled, ticket.isCurrent(epoch: stateLock.withLock { cursorEpoch },
-                                                      generation: cursorOverlay.stateGeneration) else { return }
-            cursorOverlay.afterReceipt { [weak self] in
-                guard let self, !Task.isCancelled,
-                      ticket.isCurrent(epoch: self.stateLock.withLock { self.cursorEpoch },
-                                       generation: self.cursorOverlay.stateGeneration),
-                      ticket.permits(active: self.leaseManager.currentLease()),
+            guard !Task.isCancelled, ticket.isCurrent(epoch: client.readEpoch,
+                                                      generation: client.overlay.stateGeneration) else { return }
+            client.overlay.afterReceipt { [weak self, weak client] in
+                guard let self, let client, !Task.isCancelled,
+                      ticket.isCurrent(epoch: client.readEpoch, generation: client.overlay.stateGeneration),
+                      ticket.permits(active: self.leaseManager.statusLease(for: context)),
                       self.axEngine.runningAppPID(target: target) != nil else { return }
                 let anchor = self.axEngine.cursorAnchor(target: target, windowBounds: bounds?.cgRect, scope: scope)
                 let text = anchor == nil && scope == .desktop ? self.axEngine.appScopedIntent(target: target, label: label) : label
-                self.cursorOverlay.showReading(at: anchor?.point, label: text, ticket: ticket,
-                                               scope: scope, target: target, anchor: anchor) { [weak self] in
-                    guard let self else { return false }
-                    return self.stateLock.withLock { self.ready && self.cursorEpoch == ticket.epoch }
+                client.overlay.showReading(at: anchor?.point, label: text, ticket: ticket,
+                                           scope: scope, target: target, anchor: anchor) { [weak self, weak client] in
+                    guard let self, let client, client.readEpoch == ticket.epoch else { return false }
+                    return self.stateLock.withLock { self.ready }
                 }
             }
         }
@@ -1681,8 +1672,12 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         let normalizedDisplayId = (trimmedDisplayId?.isEmpty == false) ? trimmedDisplayId : nil
 
         let started = ProcessInfo.processInfo.systemUptime
+        // A lease-free desktop observation may precede input acquisition. Once
+        // leased, the bound scope wins over any later request header.
+        var includeMenus = context.cursorScope == .desktop
         if context.leaseId != nil {
             let lease = try leaseManager.validateRequest(context)
+            includeMenus = lease.mode == .input && lease.cursorScope == .desktop
             let isDisplayScopedCapture = (params.mode == .screenshot) || (params.mode == .ocr && normalizedDisplayId != nil)
             if lease.mode == .background && isDisplayScopedCapture {
                 throw ComputerAPIError(httpStatus: 409, code: "stale_observation",
@@ -1705,8 +1700,15 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         }
         // Only an authorized request may supersede an older deferred cue. An
         // actual read is announced only after capture and policy checks succeed.
-        let epoch = stateLock.withLock { cursorEpoch &+= 1; return cursorEpoch }
-        let ticket = CursorReadTicket(context: context, epoch: epoch, generation: cursorOverlay.stateGeneration, started: started)
+        guard let client = leaseClients.client(for: context.leaseId) else {
+            throw LeaseError.leaseInvalidOrExpired(leaseId: context.leaseId)
+        }
+        let ticket = CursorReadTicket(
+            context: context,
+            epoch: client.invalidateReads(),
+            generation: client.overlay.stateGeneration,
+            started: started
+        )
         let obsId = "obs_\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16).lowercased())"
         let now = Date().timeIntervalSince1970
         let secureActive = IsSecureEventInputEnabled()
@@ -1727,7 +1729,8 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 mode: params.mode,
                 baseObservationId: params.baseObservationId,
                 maxDepth: params.maxDepth,
-                lineBudget: params.lineBudget
+                lineBudget: params.lineBudget,
+                includeMenus: includeMenus
             )
             await showReadingCue(context: context, target: target, bounds: axRes.windowBounds, ticket: ticket)
             return ObservationResult(
@@ -1960,6 +1963,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         if recordingEngine.isRecording {
             emitRecordingTelemetry(
                 for: params.action,
+                context: context,
                 requestedTarget: params.target,
                 executedUptime: ProcessInfo.processInfo.systemUptime
             )
@@ -1983,6 +1987,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 guard let self, self.recordingEngine.isRecording else { return }
                 self.emitRecordingTelemetry(
                     for: action,
+                    context: context,
                     requestedTarget: requestedTarget,
                     executedUptime: completedUptime
                 )
@@ -1993,10 +1998,11 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
 
     private func emitRecordingTelemetry(
         for action: ComputerAction,
+        context: AuthenticatedRequestContext,
         requestedTarget: Target?,
         executedUptime: TimeInterval
     ) {
-        let fallbackTarget = requestedTarget ?? leaseManager.currentLease()?.target
+        let fallbackTarget = requestedTarget ?? (try? leaseManager.validateRequest(context))?.target
         var resolvedAppId = fallbackTarget?.appId
         var resolvedWindowId = fallbackTarget?.windowId
         var desktopPoint: CGPoint?
@@ -2059,34 +2065,29 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     }
 
     public func handleCursorState(context: AuthenticatedRequestContext, params: CursorStateParams) async throws -> CursorStateResult {
+        let hidden = CursorStateResult(ok: true, visible: false, mode: .hidden)
         if context.invocationSource == .agentTool {
+            // Resolve ONLY the caller's own active lease and per-lease overlay client so
+            // concurrent clients can never read, overwrite, or hide another lease's cursor.
+            let lease: LeaseInfo
+            if context.leaseId != nil {
+                lease = try leaseManager.validateRequest(context)
+            } else if let own = leaseManager.activeLease(for: context) {
+                lease = own
+            } else {
+                return hidden
+            }
+            guard let leaseOverlay = leaseClients.client(for: lease.leaseId)?.overlay else {
+                return hidden
+            }
+
             if params.mode == .hidden {
-                if context.leaseId != nil {
-                    _ = try leaseManager.validateRequest(context)
-                } else if let current = leaseManager.currentLease(),
-                          current.sessionId != context.sessionId || current.workerId != context.workerId
-                {
-                    return CursorStateResult(ok: true, visible: false, mode: .hidden)
-                }
-                let snap = cursorOverlay.apply(params: params)
+                let snap = leaseOverlay.apply(params: params)
                 return CursorStateResult(ok: true, visible: snap.visible, mode: snap.mode)
             }
 
             // Lease-authenticated agent cursor updates (e.g. `.thinking` heartbeat across LLM rounds).
-            // Strictly validates active lease ownership and allowlisted `label_key` (never arbitrary
-            // untrusted free-form text from an agent tool call).
-            let lease: LeaseInfo
-            if context.leaseId != nil {
-                lease = try leaseManager.validateRequest(context)
-            } else if let current = leaseManager.currentLease(),
-                      current.sessionId == context.sessionId,
-                      current.workerId == context.workerId
-            {
-                lease = current
-            } else {
-                return CursorStateResult(ok: true, visible: false, mode: .hidden)
-            }
-
+            // Strictly validates allowlisted `label_key` (never arbitrary untrusted free-form text).
             let resolvedLabel: String?
             if let key = params.labelKey {
                 guard CursorStateParams.allowedAgentLabelKeys.contains(key) else {
@@ -2119,13 +2120,13 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             let requestedTTL = params.ttlMs ?? AgentCursorOverlay.activeLeaseThinkingTTLMs
             let effectiveTTL = min(AgentCursorOverlay.activeLeaseThinkingTTLMs, min(requestedTTL, remainingMs))
 
-            var resultSnap = cursorOverlay.snapshot
+            var resultSnap = leaseOverlay.snapshot
             LeaseBoundCursorEmitter.emitIfLeaseValid(
                 leaseManager: leaseManager,
                 lease: lease,
                 requiredMode: lease.mode
             ) { leaseGuard in
-                resultSnap = cursorOverlay.showLeaseState(
+                resultSnap = leaseOverlay.showLeaseState(
                     mode: params.mode,
                     at: explicitPoint ?? anchor?.point ?? anchorPoint,
                     label: resolvedLabel,
@@ -2139,13 +2140,54 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             return CursorStateResult(ok: true, visible: resultSnap.visible, mode: resultSnap.mode)
         }
 
-        if !options.isHeadless && params.mode != .hidden {
-            // Direct UI control requires valid control key and cannot override a window-bound task.
-            guard context.invocationSource == .directUI, context.hasValidControlKey,
-                  leaseManager.currentLease()?.cursorScope != .app else {
-                return CursorStateResult(ok: true, visible: false, mode: .hidden)
+        // Direct UI callers with an explicit leaseId update ONLY their own lease overlay.
+        if context.leaseId != nil {
+            let lease = try leaseManager.validateRequest(context)
+            // Never promote a window-bound (`.app`-scoped) direct_ui lease to `.desktop` level.
+            guard params.mode == .hidden || lease.cursorScope != .app else {
+                return hidden
             }
+            guard leaseClients.client(for: lease.leaseId) != nil else {
+                return hidden
+            }
+            if !options.isHeadless && params.mode != .hidden {
+                guard context.invocationSource == .directUI, context.hasValidControlKey else { return hidden }
+                await ensureAppKitBooted()
+            }
+            if let hook = beforeDirectLeaseCursorApplyForTesting {
+                await hook()
+            }
+            // Revalidate lease ownership & client registration AFTER any AppKit boot hop so
+            // a lease revoked mid-boot can never paint onto a stale overlay.
+            guard let liveLease = try? leaseManager.validateRequest(context),
+                  liveLease.leaseId == lease.leaseId,
+                  let liveOverlay = leaseClients.client(for: liveLease.leaseId)?.overlay
+            else {
+                return hidden
+            }
+            if params.mode == .hidden {
+                let snap = liveOverlay.apply(params: params)
+                return CursorStateResult(ok: true, visible: snap.visible, mode: snap.mode)
+            }
+            var resultSnap = AgentCursorOverlay.StateSnapshot(visible: false, mode: .hidden, cgPoint: nil, label: nil)
+            let emitted = LeaseBoundCursorEmitter.emitIfLeaseValid(
+                leaseManager: leaseManager,
+                lease: liveLease,
+                requiredMode: liveLease.mode
+            ) { leaseGuard in
+                resultSnap = liveOverlay.apply(params: params, leaseGuard: leaseGuard)
+            }
+            guard emitted else { return hidden }
+            return CursorStateResult(ok: true, visible: resultSnap.visible, mode: resultSnap.mode)
+        }
+
+        // Legacy unleased manual endpoint has no target. It may never create a second
+        // desktop pointer or hide a client-owned window receipt while any lease is active.
+        guard leaseManager.currentLease() == nil else { return hidden }
+        if !options.isHeadless && params.mode != .hidden {
+            guard context.invocationSource == .directUI, context.hasValidControlKey else { return hidden }
             await ensureAppKitBooted()
+            guard leaseManager.currentLease() == nil else { return hidden }
         }
         let snap = cursorOverlay.apply(params: params)
         return CursorStateResult(ok: true, visible: snap.visible, mode: snap.mode)
@@ -2197,58 +2239,37 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 cursorScope: context.presentationScope,
                 backgroundPID: backgroundPID
             )
-            stateLock.withLock {
-                cursorEpoch &+= 1
-                leaseOriginByLeaseId[lease.leaseId] = context.invocationSource
-            }
-
-            if mode.controlsInput {
-                physicalMonitor.setLeaseActive(true)
-                if !options.disableHotkey {
-                    let emergencyOutcome = hotkeyManager.setEmergencyStopActive(true)
-                    if emergencyOutcome.status != .registered {
-                        physicalMonitor.setLeaseActive(false)
-                        // Setup rollback uses the same release API but is not normal completion.
-                        _ = stateLock.withLock { leaseOriginByLeaseId.removeValue(forKey: lease.leaseId) }
-                        _ = try? leaseManager.release(leaseId: lease.leaseId, sessionId: context.sessionId)
-                        throw ComputerAPIError(
-                            httpStatus: 503,
-                            code: "emergency_stop_unavailable",
-                            message: emergencyOutcome.message
-                        )
+            do {
+                try leaseClients.register(lease, origin: context.invocationSource, manager: leaseManager) {
+                    physicalMonitor.setLeaseActive(true)
+                    if !options.disableHotkey {
+                        let outcome = hotkeyManager.setEmergencyStopActive(true)
+                        guard outcome.status == .registered else {
+                            physicalMonitor.setLeaseActive(false)
+                            throw ComputerAPIError(
+                                httpStatus: 503,
+                                code: "emergency_stop_unavailable",
+                                message: outcome.message
+                            )
+                        }
                     }
                 }
-                // Human input can win the race with monitor / hotkey setup.
+                // Human input can win setup, or arrive while ScreenCaptureKit starts.
+                try Task.checkCancellation()
                 _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: context.sessionId, requiredMode: mode)
-
-                // Opt-in watch-and-act HFR capture stream on a single-writer `input` lease
-                // (never allowed on semantic `background` leases).
-                if mode == .input, let streamConfig = params.captureStream, streamConfig.enabled {
-                    do {
-                        try await captureEngine.startTier2Stream(
-                            leaseId: lease.leaseId,
-                            target: target,
-                            config: streamConfig
-                        )
-                    } catch {
-                        physicalMonitor.setLeaseActive(false)
-                        hotkeyManager.setEmergencyStopActive(false)
-                        _ = stateLock.withLock { leaseOriginByLeaseId.removeValue(forKey: lease.leaseId) }
-                        _ = try? leaseManager.release(leaseId: lease.leaseId, sessionId: context.sessionId)
-                        throw error
-                    }
-                }
-            } else if mode == .stream {
-                do {
+                if mode == .stream || (mode == .input && params.captureStream?.enabled == true) {
                     try await captureEngine.startTier2Stream(
                         leaseId: lease.leaseId,
                         target: target,
                         config: params.captureStream ?? CaptureStreamConfig(enabled: true)
                     )
-                } catch {
-                    _ = try? leaseManager.release(leaseId: lease.leaseId, sessionId: context.sessionId)
-                    throw error
+                    try Task.checkCancellation()
+                    _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: context.sessionId, requiredMode: mode)
                 }
+            } catch {
+                if captureEngine.isStreamActiveForLease(lease.leaseId) { captureEngine.stopTier2StreamSync() }
+                _ = try? leaseManager.release(leaseId: lease.leaseId, sessionId: context.sessionId)
+                throw error
             }
             if !options.isHeadless && mode == .input {
                 // Show the visible agent cursor immediately on lease acquisition (Skydive parity)
@@ -2285,21 +2306,23 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 let startPoint = initialAnchor?.point ?? fallbackPoint
                 let remainingMs = Int(max(200, (lease.expiresAt - Date().timeIntervalSince1970) * 1000.0))
                 let thinkingTTL = min(AgentCursorOverlay.activeLeaseThinkingTTLMs, remainingMs)
-                LeaseBoundCursorEmitter.emitIfLeaseValid(
-                    leaseManager: leaseManager,
-                    lease: lease,
-                    requiredMode: .input
-                ) { leaseGuard in
-                    _ = cursorOverlay.showLeaseState(
-                        mode: .thinking,
-                        at: startPoint,
-                        label: L10n.t("cursor.thinking"),
-                        ttlMs: thinkingTTL,
-                        scope: lease.cursorScope,
-                        target: target,
-                        anchor: initialAnchor,
-                        leaseGuard: leaseGuard
-                    )
+                if let leaseOverlay = leaseClients.client(for: lease.leaseId)?.overlay {
+                    LeaseBoundCursorEmitter.emitIfLeaseValid(
+                        leaseManager: leaseManager,
+                        lease: lease,
+                        requiredMode: .input
+                    ) { leaseGuard in
+                        _ = leaseOverlay.showLeaseState(
+                            mode: .thinking,
+                            at: startPoint,
+                            label: L10n.t("cursor.thinking"),
+                            ttlMs: thinkingTTL,
+                            scope: lease.cursorScope,
+                            target: target,
+                            anchor: initialAnchor,
+                            leaseGuard: leaseGuard
+                        )
+                    }
                 }
             }
             return LeaseResult(leaseId: lease.leaseId, lease: lease)
@@ -2601,8 +2624,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
 
         // Suppress duplicate step-only card when AgentCursorOverlay already displays a public intent.
         if trimmedText.isEmpty, !trimmedStep.isEmpty {
-            let cursorSnap = cursorOverlay.snapshot
-            if cursorSnap.visible, let label = cursorSnap.label, !label.isEmpty {
+            if leaseClients.directIntentVisible {
                 return HUDDisplayResult(displayed: true)
             }
         }

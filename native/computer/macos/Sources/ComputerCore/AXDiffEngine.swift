@@ -152,6 +152,23 @@ public struct RawAXNode: Equatable, Hashable, Sendable {
 /// tree position and a native view (e.g. a virtualized row). Require the same
 /// AX object AND purpose; moving it, changing focus or editing text is fine.
 public struct AXControl: Equatable {
+    /// Only the foreground `AXMenuBar` walk mints these. Role names and provider-supplied
+    /// action strings (including those in web content) grant no menu pointer authority.
+    package struct Menu: Equatable, Sendable {
+        package let path: [Int]
+        package let titles: [String]
+        package let bounds: Rect
+        package let anchor: CursorAnchor
+
+        package init(path: [Int], titles: [String], bounds: Rect, anchor: CursorAnchor) {
+            self.path = path
+            self.titles = titles
+            self.bounds = bounds
+            self.anchor = anchor
+        }
+    }
+
+    package let menu: Menu?
     package let element: AXUIElement
     private let role: String
     private let subrole: String?
@@ -164,7 +181,9 @@ public struct AXControl: Equatable {
     private let buttonLabel: String?
 
     package init(element: AXUIElement, role: String, subrole: String?, title: String?,
-                 description: String?, identifier: String?, placeholder: String?, buttonLabel: String? = nil) {
+                 description: String?, identifier: String?, placeholder: String?, buttonLabel: String? = nil,
+                 menu: Menu? = nil) {
+        self.menu = menu
         self.element = element
         self.role = role
         self.subrole = subrole
@@ -179,7 +198,7 @@ public struct AXControl: Equatable {
         CFEqual(lhs.element, rhs.element) && lhs.role == rhs.role && lhs.subrole == rhs.subrole
             && lhs.title == rhs.title && lhs.description == rhs.description
             && lhs.identifier == rhs.identifier && lhs.placeholder == rhs.placeholder
-            && lhs.buttonLabel == rhs.buttonLabel
+            && lhs.buttonLabel == rhs.buttonLabel && lhs.menu == rhs.menu
     }
 }
 
@@ -374,6 +393,20 @@ public final class AXDiffEngine: @unchecked Sendable {
 
     package func control(target: Target, ref: String) -> AXControl? {
         lock.withLock { scopes[target]?.controls[ref] }
+    }
+
+    /// Transient menu refs require the latest *published* observation. A
+    /// line-budgeted-away item is not addressable even if we hold its handle.
+    package func menuControl(target: Target, observationId: String, ref: String) -> AXControl? {
+        lock.withLock {
+            guard let scope = scopes[target], scope.observationOrder.last == observationId,
+                  let node = scope.observations[observationId]?.nodesByRef[ref],
+                  let control = scope.controls[ref], let menu = control.menu,
+                  node.enabled, !node.redacted, node.bounds == menu.bounds,
+                  node.role == kAXMenuBarItemRole || node.role == kAXMenuItemRole,
+                  node.actions.contains(AXOperation.press.rawValue) else { return nil }
+            return control
+        }
     }
 
     /// A private read never mints refs or publishes a new tree. Both sides
