@@ -48,6 +48,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
     public enum InputDestinationResolution: Sendable {
         case valid(anchor: CursorAnchor?, windowBounds: Rect?)
         case stale(message: String, details: [String: JSONValue])
+        case policyDenied(code: String, message: String)
     }
 
     private typealias AXUIElementGetWindowFn = @convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError
@@ -167,6 +168,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
     private let policy: PolicyEngine
     private let diffEngine: AXDiffEngine
     private let focusEpoch: FocusEpochTracker
+    private let axWindowTitleResolver: (@Sendable (pid_t, String?) -> String?)?
     private let lock = NSLock()
     private let mutationCond = NSCondition()
     private var axMutationSeq: UInt64 = 0
@@ -180,11 +182,13 @@ public final class AccessibilityEngine: @unchecked Sendable {
     public init(
         policy: PolicyEngine,
         diffEngine: AXDiffEngine,
-        focusEpoch: FocusEpochTracker = FocusEpochTracker()
+        focusEpoch: FocusEpochTracker = FocusEpochTracker(),
+        axWindowTitleResolver: (@Sendable (pid_t, String?) -> String?)? = nil
     ) {
         self.policy = policy
         self.diffEngine = diffEngine
         self.focusEpoch = focusEpoch
+        self.axWindowTitleResolver = axWindowTitleResolver
     }
 
     deinit {
@@ -296,8 +300,9 @@ public final class AccessibilityEngine: @unchecked Sendable {
                   let winNum = dict[kCGWindowNumber as String] as? NSNumber
             else { continue }
             let layer = (dict[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0
-            // Include standard application windows (layer 0) and sheets/panels (layer 0..3).
-            if layer < 0 || layer > 3 { continue }
+            // Include standard application windows (layer 0), floating panels/popovers (1..3),
+            // and modal panels up to kCGModalPanelWindowLevel (8).
+            if layer < 0 || layer > 8 { continue }
 
             let pid = pid_t(pidNum.int32Value)
             let winId = String(winNum.uint32Value)
@@ -445,11 +450,21 @@ public final class AccessibilityEngine: @unchecked Sendable {
         let policy: PolicyEngine
         let checkLease: @Sendable () throws -> Void
 
-        func authorize(title: String? = nil, secureInput: Bool = IsSecureEventInputEnabled()) throws {
+        func authorize(
+            title: String? = nil,
+            allowPendingWindow: Bool = false,
+            secureInput: Bool = IsSecureEventInputEnabled()
+        ) throws {
             try Task.checkCancellation()
-            if case let .deny(code, message) = policy.evaluateInput(
-                target: target, windowTitle: title, isSecureEventInputEnabled: secureInput
-            ) {
+            let decision: PolicyDecision
+            if allowPendingWindow && AccessibilityEngine.nonEmptyTitle(title) == nil {
+                decision = policy.evaluateAppAccess(bundleId: target.appId, secureInputActive: secureInput)
+            } else {
+                decision = policy.evaluateInput(
+                    target: target, windowTitle: title, isSecureEventInputEnabled: secureInput
+                )
+            }
+            if case let .deny(code, message) = decision {
                 throw ComputerAPIError(httpStatus: 403, code: code, message: message)
             }
             try checkLease()
@@ -470,13 +485,14 @@ public final class AccessibilityEngine: @unchecked Sendable {
         /// we examined. Never activate over a different process, even a sibling with
         /// the same bundle ID. Check the source surface as well as the destination.
         func authorizeDispatch(from source: Foreground, current: Foreground?, sourceTitle: String?,
-                               targetTitle: String?, focusedSecure: Bool, secureInput: Bool) throws {
+                               targetTitle: String?, allowPendingTargetWindow: Bool = false,
+                               focusedSecure: Bool, secureInput: Bool) throws {
             guard current == source else { throw Self.stale }
             if case let .deny(code, message) = policy.evaluateInput(
                 bundleId: source.bundleId, windowTitle: sourceTitle,
                 isSecureInputEnabled: secureInput, isFocusedFieldSecure: focusedSecure
             ) { throw ComputerAPIError(httpStatus: 403, code: code, message: message) }
-            try authorize(title: targetTitle, secureInput: secureInput)
+            try authorize(title: targetTitle, allowPendingWindow: allowPendingTargetWindow, secureInput: secureInput)
         }
 
         static var stale: ComputerAPIError {
@@ -521,11 +537,14 @@ public final class AccessibilityEngine: @unchecked Sendable {
     }
 
     private func authorizeActivation(_ activation: Activation, from source: Activation.Foreground,
-                                     title: String?, focusedSecure: Bool) throws {
+                                     title: String?, allowPendingTargetWindow: Bool = false,
+                                     focusedSecure: Bool) throws {
         // WindowServer metadata must belong to this PID, not another instance.
-        let sourceTitle = findWindowMetadata(pid: source.pid, windowId: nil)?.title
+        let sourceTitle = findWindowMetadata(pid: source.pid, windowId: nil, bundleId: source.bundleId)?.title
         try activation.authorizeDispatch(from: source, current: .current, sourceTitle: sourceTitle,
-                                         targetTitle: title, focusedSecure: focusedSecure,
+                                         targetTitle: title,
+                                         allowPendingTargetWindow: allowPendingTargetWindow,
+                                         focusedSecure: focusedSecure,
                                          secureInput: IsSecureEventInputEnabled())
     }
 
@@ -536,7 +555,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
         onActivated: @Sendable (CursorAnchor?) async -> Void = { _ in }
     ) async throws -> AppsResult {
         let activation = Activation(target: target, policy: policy, checkLease: checkLease)
-        try activation.authorize()
+        try activation.authorize(allowPendingWindow: true)
         guard let source = Activation.Foreground.current else { throw Activation.stale }
         let app = try resolveRunningApp(target: target)
         let pid = app.processIdentifier
@@ -579,9 +598,9 @@ public final class AccessibilityEngine: @unchecked Sendable {
         onActivated: @Sendable (CursorAnchor?) async -> Void = { _ in }
     ) async throws -> AppsResult {
         let activation = Activation(target: target, policy: policy, checkLease: checkLease)
-        try activation.authorize()
+        try activation.authorize(allowPendingWindow: true)
         guard target.windowId == nil, let source = Activation.Foreground.current else { throw Activation.stale }
-        try authorizeActivation(activation, from: source, title: nil, focusedSecure: false)
+        try authorizeActivation(activation, from: source, title: nil, allowPendingTargetWindow: true, focusedSecure: false)
         let finishIntent = scope == .desktop ? await onStarting() : nil
         defer { finishIntent?() }
         let existing = findRunningApp(bundleId: target.appId)
@@ -596,8 +615,12 @@ public final class AccessibilityEngine: @unchecked Sendable {
         let config = try activation.launchConfiguration(at: url)
         if let existing { try activation.verify(existing) }
         let secureField = isFocusedElementSecureField()
+        let existingMeta = existing.flatMap {
+            findWindowMetadata(pid: $0.processIdentifier, windowId: target.windowId, bundleId: target.appId)
+        }
         try authorizeActivation(activation, from: source,
-                                 title: existing == nil ? nil : findWindowMetadata(target: target)?.title,
+                                 title: existingMeta?.title,
+                                 allowPendingTargetWindow: existingMeta == nil,
                                  focusedSecure: secureField)
         let opened = try await workspace.openApplication(at: url, configuration: config)
         guard existing == nil || existing == opened else { throw Activation.stale }
@@ -677,12 +700,164 @@ public final class AccessibilityEngine: @unchecked Sendable {
             }
             throw Activation.stale
         }
-        try activation.authorize(title: anchor?.window.title)
+        let finalTitle = Self.nonEmptyTitle(findWindowMetadata(pid: pid, windowId: target.windowId, bundleId: target.appId)?.title)
+            ?? Self.nonEmptyTitle(anchor?.window.title)
+        let noOnScreenWindows = (anchor == nil)
+            && Self.windowIDs(forPID: pid, options: [.optionOnScreenOnly, .excludeDesktopElements]).isEmpty
+        try activation.authorize(title: finalTitle, allowPendingWindow: noOnScreenWindows)
         await onActivated(anchor)
         let result = await Self.runOnAXQueue { [self] in self.listApps(onlyPID: pid) }
         try activation.checkLease()
         guard NSWorkspace.shared.frontmostApplication == app else { throw Activation.stale }
         return try activation.receipt(result, pid: pid)
+    }
+
+    /// Performs AX window management operations (`move`, `resize`, `minimize`, `zoom`, `close`)
+    /// on the target application's window while enforcing Accessibility trust, `PolicyEngine`,
+    /// and active lease validation immediately before mutation.
+    public func manageWindow(
+        target: Target,
+        operation: AppsOperation,
+        x: Double?,
+        y: Double?,
+        width: Double?,
+        height: Double?,
+        checkLease: @escaping @Sendable () throws -> Void
+    ) async throws -> AppsResult {
+        guard operation.isWindowManagement else {
+            throw ComputerAPIError(
+                httpStatus: 400,
+                code: "invalid_params",
+                message: "Operation '\(operation.rawValue)' is not a window management operation."
+            )
+        }
+        guard AXIsProcessTrusted() else {
+            throw ComputerAPIError(
+                httpStatus: 403,
+                code: "permission_denied",
+                message: "Accessibility permission is required to manage application windows.",
+                details: ["permission": .string("accessibility")]
+            )
+        }
+        try checkLease()
+        return try await Self.runOnAXQueue { [self] () throws -> AppsResult in
+            try checkLease()
+            guard let app = self.findRunningApp(bundleId: target.appId, windowId: target.windowId) else {
+                throw ComputerAPIError(
+                    httpStatus: 404,
+                    code: "target_not_found",
+                    message: "Application '\(target.appId)' is not running."
+                )
+            }
+            let pid = app.processIdentifier
+            let window: AXUIElement
+            if let winId = target.windowId, !winId.isEmpty {
+                guard let matched = self.findAXWindow(pid: pid, windowId: winId) else {
+                    throw ComputerAPIError(
+                        httpStatus: 404,
+                        code: "window_not_found",
+                        message: "Window '\(winId)' not found in '\(target.appId)'."
+                    )
+                }
+                window = matched
+            } else {
+                let axApp = AXUIElementCreateApplication(pid)
+                AXUIElementSetMessagingTimeout(axApp, Self.messagingTimeoutSeconds)
+                var focusedOrMain: CFTypeRef?
+                if AXUIElementCopyAttributeValue(axApp, kAXFocusedWindowAttribute as CFString, &focusedOrMain) == .success,
+                   let el = focusedOrMain, CFGetTypeID(el) == AXUIElementGetTypeID()
+                {
+                    window = (el as! AXUIElement)
+                } else if AXUIElementCopyAttributeValue(axApp, kAXMainWindowAttribute as CFString, &focusedOrMain) == .success,
+                          let el = focusedOrMain, CFGetTypeID(el) == AXUIElementGetTypeID()
+                {
+                    window = (el as! AXUIElement)
+                } else {
+                    var winsObj: CFTypeRef?
+                    guard AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &winsObj) == .success,
+                          let wins = winsObj as? [AXUIElement],
+                          let firstWin = wins.first
+                    else {
+                        throw ComputerAPIError(
+                            httpStatus: 404,
+                            code: "window_not_found",
+                            message: "No manageable window found in '\(target.appId)'."
+                        )
+                    }
+                    window = firstWin
+                }
+            }
+
+            let liveTitle = self.copyStringAttribute(window, attribute: kAXTitleAttribute as CFString)
+            if case let .deny(code, message) = self.policy.evaluateInput(
+                bundleId: target.appId,
+                windowTitle: liveTitle,
+                isSecureInputEnabled: IsSecureEventInputEnabled()
+            ) {
+                throw ComputerAPIError(httpStatus: 403, code: code, message: message)
+            }
+            try checkLease()
+
+            let axErr: AXError
+            switch operation {
+            case .move:
+                guard let x, let y, x.isFinite, y.isFinite else {
+                    throw ComputerAPIError(httpStatus: 400, code: "invalid_params", message: "apps move requires finite 'x' and 'y'.")
+                }
+                var pt = CGPoint(x: x, y: y)
+                guard let axVal = AXValueCreate(.cgPoint, &pt) else {
+                    throw ComputerAPIError(httpStatus: 500, code: "ax_action_failed", message: "Failed to construct AXPosition value.")
+                }
+                axErr = AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, axVal)
+            case .resize:
+                guard let width, let height, width.isFinite, height.isFinite, width > 0, height > 0 else {
+                    throw ComputerAPIError(httpStatus: 400, code: "invalid_params", message: "apps resize requires positive finite 'width' and 'height'.")
+                }
+                var sz = CGSize(width: width, height: height)
+                guard let axVal = AXValueCreate(.cgSize, &sz) else {
+                    throw ComputerAPIError(httpStatus: 500, code: "ax_action_failed", message: "Failed to construct AXSize value.")
+                }
+                axErr = AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, axVal)
+            case .minimize:
+                axErr = AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanTrue)
+            case .zoom:
+                var btnRef: CFTypeRef?
+                let btnErr = AXUIElementCopyAttributeValue(window, kAXZoomButtonAttribute as CFString, &btnRef)
+                guard btnErr == .success, let btnRef, CFGetTypeID(btnRef) == AXUIElementGetTypeID() else {
+                    throw ComputerAPIError(
+                        httpStatus: 409,
+                        code: "ax_action_failed",
+                        message: "Target window does not expose an AXZoomButton.",
+                        retryable: false
+                    )
+                }
+                axErr = AXUIElementPerformAction(btnRef as! AXUIElement, kAXPressAction as CFString)
+            case .close:
+                var btnRef: CFTypeRef?
+                let btnErr = AXUIElementCopyAttributeValue(window, kAXCloseButtonAttribute as CFString, &btnRef)
+                guard btnErr == .success, let btnRef, CFGetTypeID(btnRef) == AXUIElementGetTypeID() else {
+                    throw ComputerAPIError(
+                        httpStatus: 409,
+                        code: "ax_action_failed",
+                        message: "Target window does not expose an AXCloseButton.",
+                        retryable: false
+                    )
+                }
+                axErr = AXUIElementPerformAction(btnRef as! AXUIElement, kAXPressAction as CFString)
+            case .list, .focus, .launch:
+                axErr = .failure
+            }
+
+            if axErr != .success {
+                throw ComputerAPIError(
+                    httpStatus: 409,
+                    code: "ax_action_failed",
+                    message: "Window operation '\(operation.rawValue)' on '\(target.appId)' failed with AXError \(axErr.rawValue).",
+                    retryable: true
+                )
+            }
+            return self.listApps(onlyPID: pid)
+        }
     }
 
     // MARK: - AX Observation (Tier 0)
@@ -866,7 +1041,8 @@ public final class AccessibilityEngine: @unchecked Sendable {
         }
 
         // Check actual AX window title against consent/security sheet policy too.
-        let resolvedTitle = copyStringAttribute(rootElement, attribute: kAXTitleAttribute as CFString) ?? windowMeta?.title
+        let resolvedTitle = Self.nonEmptyTitle(copyStringAttribute(rootElement, attribute: kAXTitleAttribute as CFString))
+            ?? Self.nonEmptyTitle(windowMeta?.title)
         if case let .deny(code, msg) = policy.evaluateObservation(target: target, windowTitle: resolvedTitle) {
             throw ComputerAPIError(httpStatus: 403, code: code, message: msg)
         }
@@ -1005,9 +1181,24 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 throw staleRef()
             }
             if case let .deny(code, message) = policy.evaluateInput(
-                target: target, windowTitle: copyStringAttribute(window, attribute: kAXTitleAttribute as CFString),
+                target: target,
+                windowTitle: Self.nonEmptyTitle(copyStringAttribute(window, attribute: kAXTitleAttribute as CFString)),
                 isSecureEventInputEnabled: IsSecureEventInputEnabled()
             ) { throw ComputerAPIError(httpStatus: 403, code: code, message: message) }
+        } else {
+            // Re-verify the live owning AX window title immediately before foreground AX dispatch
+            // so switching System Settings panes between pre-flight and action never fails open
+            // (and works authoritatively even without Screen Recording where kCGWindowName is nil).
+            let owningTitle = owningWindow(element).flatMap {
+                Self.nonEmptyTitle(copyStringAttribute($0, attribute: kAXTitleAttribute as CFString))
+            } ?? Self.nonEmptyTitle(windowMeta?.title)
+            if case let .deny(code, message) = policy.evaluateInput(
+                target: target,
+                windowTitle: owningTitle,
+                isSecureEventInputEnabled: operation == .setValue ? IsSecureEventInputEnabled() : false
+            ) {
+                throw ComputerAPIError(httpStatus: 403, code: code, message: message)
+            }
         }
         try beforeDispatch()
         if background {
@@ -1285,21 +1476,36 @@ public final class AccessibilityEngine: @unchecked Sendable {
         return anchor
     }
 
+    /// Resolves the current cursor anchor for an observed AX element `ref` without performing
+    /// any action, enabling pre-action cursor glide before `AXPress` / `AXShowMenu` / `AXSetValue`.
+    func axElementCursorAnchor(target: Target, ref: String, scope: CursorScope = .app) -> CursorAnchor? {
+        guard let control = diffEngine.control(target: target, ref: ref) else { return nil }
+        return cursorAnchor(target: target, element: control.element, caret: false, scope: scope)
+    }
+
     /// Include other windows of the same PID, sheets and higher layers as
-    /// occluders. Only companion windows and confirmed same-PID non-AX child
-    /// overlays are transparent to this test.
+    /// occluders when `allowInteractiveOverlays == false`; when `true`, permits
+    /// popup menus, same-PID sheets/popovers/modal panels, sandboxed Open/Save file pickers,
+    /// and (in `.desktop` scope) non-denied OS chrome after `PolicyEngine` verification.
     func cursorAnchor(target: Target, point: CGPoint? = nil, windowBounds: CGRect? = nil,
-                      scope: CursorScope = .app) -> CursorAnchor? {
+                      scope: CursorScope = .app, allowInteractiveOverlays: Bool = false) -> CursorAnchor? {
         guard let app = findRunningApp(bundleId: target.appId, windowId: target.windowId), !app.isHidden,
               let rawWindows = Self.cursorWindows() else { return nil }
         let pid = app.processIdentifier
         let windows = annotateAXWindowMembership(in: rawWindows, forPID: pid)
-        if let windowBounds, CursorWindow.matchingAXWindow(pid: pid, id: target.windowId, bounds: windowBounds,
-                                                          windows: windows) == nil { return nil }
+        if !allowInteractiveOverlays, let windowBounds,
+           CursorWindow.matchingAXWindow(pid: pid, id: target.windowId, bounds: windowBounds, windows: windows) == nil
+        {
+            return nil
+        }
         return CursorAnchor.resolve(
             pid: pid, frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
-            windowID: target.windowId, windowBounds: windowBounds, point: point, windows: windows, scope: scope,
+            windowID: target.windowId, windowBounds: allowInteractiveOverlays ? nil : windowBounds,
+            point: point, windows: windows, scope: scope,
             displayBounds: Self.activeDisplayBounds(), hotspotHitPID: Self.systemWideHitTestPID,
+            allowInteractiveOverlays: allowInteractiveOverlays,
+            policy: allowInteractiveOverlays ? policy : nil,
+            targetBundleId: target.appId,
             onDisplay: Self.onDisplay
         )
     }
@@ -1452,13 +1658,88 @@ public final class AccessibilityEngine: @unchecked Sendable {
         return AgentCursorView.appScopedIntent(name: name, intent: label)
     }
 
-    /// Locates window metadata (title & bounds) from `CGWindowListCopyWindowInfo` (no AX or Screen Recording needed).
-    public func findWindowMetadata(target: Target) -> (windowId: String, title: String, bounds: Rect?)? {
-        guard let app = findRunningApp(bundleId: target.appId, windowId: target.windowId) else { return nil }
-        return findWindowMetadata(pid: app.processIdentifier, windowId: target.windowId)
+    package static func nonEmptyTitle(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
     }
 
-    private func findWindowMetadata(pid: pid_t, windowId: String?) -> (windowId: String, title: String, bounds: Rect?)? {
+    /// Resolves the live AX window title (`kAXTitleAttribute`) for `pid` (and optional `windowId`).
+    /// Serves as the authoritative title source for System Settings when `kCGWindowName` is nil or
+    /// omitted (e.g., when Screen Recording is not granted).
+    public func liveAXWindowTitle(pid: pid_t, windowId: String? = nil) -> String? {
+        guard pid > 0 else { return nil }
+        if let resolver = axWindowTitleResolver {
+            return Self.nonEmptyTitle(resolver(pid, windowId))
+        }
+        guard AXIsProcessTrusted() else { return nil }
+        let axApp = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(axApp, Self.messagingTimeoutSeconds)
+        let window: AXUIElement?
+        if let windowId, !windowId.isEmpty {
+            window = findAXWindow(pid: pid, windowId: windowId)
+        } else {
+            window = focusedOrMainAXWindow(axApp: axApp)
+        }
+        guard let window else { return nil }
+        return Self.nonEmptyTitle(copyStringAttribute(window, attribute: kAXTitleAttribute as CFString))
+    }
+
+    /// Enriches any System Settings windows in `windows` with their live AX window title so
+    /// display-point and interactive-overlay policy checks enforce the sensitive-pane boundary
+    /// accurately even when Screen Recording is not granted (`kCGWindowName == nil`).
+    package func enrichSystemSettingsWindowTitles(in windows: [CursorWindow]) -> [CursorWindow] {
+        guard windows.contains(where: { win in
+            win.ownerBundleId.map { policy.isSystemSettings(bundleId: $0) } == true
+        }) else {
+            return windows
+        }
+        var focusedTitleByPID: [pid_t: String?] = [:]
+        return windows.map { win in
+            guard let bundleId = win.ownerBundleId, policy.isSystemSettings(bundleId: bundleId) else {
+                return win
+            }
+            let exactAXTitle = liveAXWindowTitle(pid: win.pid, windowId: win.id)
+            let resolvedTitle: String?
+            if let exactAXTitle {
+                resolvedTitle = exactAXTitle
+            } else {
+                let fallback: String?
+                if let cached = focusedTitleByPID[win.pid] {
+                    fallback = cached
+                } else {
+                    let measured = liveAXWindowTitle(pid: win.pid, windowId: nil)
+                    focusedTitleByPID[win.pid] = .some(measured)
+                    fallback = measured
+                }
+                resolvedTitle = fallback ?? Self.nonEmptyTitle(win.title)
+            }
+            guard resolvedTitle != win.title else { return win }
+            return CursorWindow(
+                pid: win.pid,
+                id: win.id,
+                bounds: win.bounds,
+                layer: win.layer,
+                isAXWindow: win.isAXWindow,
+                title: resolvedTitle,
+                alpha: win.alpha,
+                ownerName: win.ownerName,
+                ownerBundleId: win.ownerBundleId
+            )
+        }
+    }
+
+    /// Locates window metadata (title & bounds) from `CGWindowListCopyWindowInfo`, resolving the
+    /// live AX window title as the authoritative primary source for System Settings so sensitive
+    /// panes cannot fail open when `kCGWindowName` is omitted without Screen Recording.
+    public func findWindowMetadata(target: Target) -> (windowId: String, title: String, bounds: Rect?)? {
+        guard let app = findRunningApp(bundleId: target.appId, windowId: target.windowId) else { return nil }
+        return findWindowMetadata(pid: app.processIdentifier, windowId: target.windowId, bundleId: target.appId)
+    }
+
+    private func findWindowMetadata(pid: pid_t, windowId: String?, bundleId: String? = nil) -> (windowId: String, title: String, bounds: Rect?)? {
+        let isSettings = bundleId.map { policy.isSystemSettings(bundleId: $0) } ?? false
         let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
         for dict in list {
             guard let ownerPID = (dict[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
@@ -1470,8 +1751,15 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 continue
             }
             let layer = (dict[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0
-            if layer < 0 || layer > 3 { continue }
-            let title = (dict[kCGWindowName as String] as? String) ?? ""
+            if layer < 0 || layer > 8 { continue }
+            var title = (dict[kCGWindowName as String] as? String) ?? ""
+            if isSettings {
+                if let axTitle = liveAXWindowTitle(pid: pid, windowId: winId)
+                    ?? liveAXWindowTitle(pid: pid, windowId: nil)
+                {
+                    title = axTitle
+                }
+            }
             var rect: Rect?
             if let boundsDict = dict[kCGWindowBounds as String] as? NSDictionary {
                 var cgRect = CGRect.zero
@@ -1907,11 +2195,91 @@ public final class AccessibilityEngine: @unchecked Sendable {
         return checkFocusedAXWindow(pid: expectedPID, windowId: id) == nil
     }
 
+    /// Validates a display-frame click (`meta.target == nil`) in `.desktop` scope against the top
+    /// visible window at `point` and `PolicyEngine` so denied/sensitive windows can never be clicked.
+    public func diagnoseDisplayPointDestination(at point: CGPoint) -> InputDestinationResolution {
+        guard let rawStack = Self.cursorWindows() else {
+            return .stale(
+                message: "Unable to verify window z-order before display-frame input dispatch.",
+                details: ["reason": .string("window_list_unavailable")]
+            )
+        }
+        let enrichedStack = enrichSystemSettingsWindowTitles(in: rawStack)
+        switch CursorAnchor.diagnoseDisplayPoint(
+            point: point,
+            windows: enrichedStack,
+            displayBounds: Self.activeDisplayBounds(),
+            hotspotHitPID: Self.systemWideHitTestPID,
+            onDisplay: Self.onDisplay,
+            policy: policy,
+            secureInputActive: IsSecureEventInputEnabled(),
+            frontmostBundleId: frontmostAppId()
+        ) {
+        case let .anchored(anchor):
+            let b = anchor.window.bounds
+            let bounds = Rect(x: Double(b.origin.x), y: Double(b.origin.y), width: Double(b.size.width), height: Double(b.size.height))
+            return .valid(anchor: anchor, windowBounds: bounds)
+        case .desktopSurface:
+            return .valid(anchor: nil, windowBounds: nil)
+        case let .policyDenied(code, message):
+            return .policyDenied(code: code, message: message)
+        case .offDisplay:
+            return .stale(
+                message: "Display coordinate lies outside active displays.",
+                details: ["reason": .string("point_off_display")]
+            )
+        }
+    }
+
     /// Validates frontmost PID, focused AX window, and z-order occlusion for physical input,
-    /// returning structured `stale_observation` diagnostics when focus is lost or occluded.
-    public func diagnoseInputDestination(target: Target, at point: CGPoint?) -> InputDestinationResolution {
+    /// allowing context/popup menus, same-PID sheets/popovers/modal panels, sandboxed Open/Save
+    /// file pickers, and (in `.desktop` scope) non-denied OS chrome after `PolicyEngine` verification.
+    public func diagnoseInputDestination(
+        target: Target,
+        at point: CGPoint?,
+        scope: CursorScope = .desktop
+    ) -> InputDestinationResolution {
         let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        guard let expectedApp = findRunningApp(bundleId: target.appId, windowId: target.windowId) else {
+        let expectedApp = findRunningApp(bundleId: target.appId, windowId: target.windowId)
+
+        // In `.desktop` scope, allow pointer hits on non-denied OS chrome (Dock, Spotlight,
+        // Control Center, SystemUIServer menu bar) even if `expectedApp` is not currently frontmost.
+        if scope == .desktop, let point, let rawStack = Self.cursorWindows() {
+            let expectedPIDForChrome = expectedApp?.processIdentifier ?? -1
+            if frontPID != expectedPIDForChrome {
+                let enrichedStack = enrichSystemSettingsWindowTitles(in: rawStack)
+                let diag = CursorAnchor.diagnose(
+                    pid: expectedPIDForChrome,
+                    frontmostPID: frontPID,
+                    windowID: target.windowId,
+                    windowBounds: nil,
+                    point: point,
+                    windows: enrichedStack,
+                    scope: .desktop,
+                    displayBounds: Self.activeDisplayBounds(),
+                    hotspotHitPID: Self.systemWideHitTestPID,
+                    allowInteractiveOverlays: true,
+                    policy: policy,
+                    targetBundleId: target.appId,
+                    onDisplay: Self.onDisplay
+                )
+                switch diag {
+                case let .anchored(anchor) where anchor.window.isInteractiveOSChrome:
+                    let b = anchor.window.bounds
+                    let bounds = Rect(x: Double(b.origin.x), y: Double(b.origin.y), width: Double(b.size.width), height: Double(b.size.height))
+                    return .valid(anchor: anchor, windowBounds: bounds)
+                case let .failed(failure) where failure.reason == "policy_denied":
+                    return .policyDenied(
+                        code: "policy_denied",
+                        message: "Input to protected or sensitive window is prohibited."
+                    )
+                default:
+                    break
+                }
+            }
+        }
+
+        guard let expectedApp else {
             var details: [String: JSONValue] = [
                 "reason": .string("target_not_running"),
             ]
@@ -1945,21 +2313,29 @@ public final class AccessibilityEngine: @unchecked Sendable {
             )
         }
 
+        var focusMismatchReason: String?
         if let winId = target.windowId, !winId.isEmpty,
            let focusFailureReason = checkFocusedAXWindow(pid: expectedPID, windowId: winId)
         {
-            var details: [String: JSONValue] = [
-                "reason": .string(focusFailureReason),
-                "target_pid": .int(Int64(expectedPID)),
-                "target_window_id": .string(winId),
-            ]
-            if let currentFront = NSWorkspace.shared.frontmostApplication?.processIdentifier {
-                details["frontmost_pid"] = .int(Int64(currentFront))
+            // When `frontPID == expectedPID`, an attached sheet, modal dialog, popover, context menu,
+            // or sandboxed Open/Save file picker legitimately takes AX focus while belonging to the
+            // leased app's interaction flow. Defer hard failure until overlay / sheet verification.
+            if focusFailureReason == "focused_window_mismatch" || focusFailureReason == "main_window_mismatch" {
+                focusMismatchReason = focusFailureReason
+            } else {
+                var details: [String: JSONValue] = [
+                    "reason": .string(focusFailureReason),
+                    "target_pid": .int(Int64(expectedPID)),
+                    "target_window_id": .string(winId),
+                ]
+                if let currentFront = NSWorkspace.shared.frontmostApplication?.processIdentifier {
+                    details["frontmost_pid"] = .int(Int64(currentFront))
+                }
+                return .stale(
+                    message: "Input target window '\(winId)' is not the focused window (\(focusFailureReason)); no input sent to another window.",
+                    details: details
+                )
             }
-            return .stale(
-                message: "Input target window '\(winId)' is not the focused window (\(focusFailureReason)); no input sent to another window.",
-                details: details
-            )
         }
 
         if let point {
@@ -1979,7 +2355,9 @@ public final class AccessibilityEngine: @unchecked Sendable {
                     details: details
                 )
             }
-            let annotatedStack = annotateAXWindowMembership(in: rawStack, forPID: expectedPID)
+            let annotatedStack = enrichSystemSettingsWindowTitles(
+                in: annotateAXWindowMembership(in: rawStack, forPID: expectedPID)
+            )
             let liveFrontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
             switch CursorAnchor.diagnose(
                 pid: expectedPID,
@@ -1988,9 +2366,12 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 windowBounds: nil,
                 point: point,
                 windows: annotatedStack,
-                scope: .desktop,
+                scope: scope,
                 displayBounds: Self.activeDisplayBounds(),
                 hotspotHitPID: Self.systemWideHitTestPID,
+                allowInteractiveOverlays: true,
+                policy: policy,
+                targetBundleId: target.appId,
                 onDisplay: Self.onDisplay
             ) {
             case let .anchored(anchor):
@@ -1998,6 +2379,12 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 let bounds = Rect(x: Double(b.origin.x), y: Double(b.origin.y), width: Double(b.size.width), height: Double(b.size.height))
                 return .valid(anchor: anchor, windowBounds: bounds)
             case let .failed(failure):
+                if failure.reason == "policy_denied" {
+                    return .policyDenied(
+                        code: "policy_denied",
+                        message: "Input to protected or sensitive window is prohibited."
+                    )
+                }
                 let occluderSummary: String
                 if let occId = failure.occluderWindowID {
                     let owner = failure.occluderOwner ?? "pid \(failure.occluderPID.map(String.init) ?? "?")"
@@ -2010,6 +2397,45 @@ public final class AccessibilityEngine: @unchecked Sendable {
                     details: failure.toErrorDetails()
                 )
             }
+        }
+
+        // Keyboard / unpointed dispatch with a pinned window whose AX focus moved to a same-PID
+        // sheet/modal dialog or sandboxed Open/Save file picker while `expectedPID` stays frontmost.
+        if let focusMismatchReason, let winId = target.windowId, !winId.isEmpty {
+            let activeOverlay: CursorWindow? = Self.cursorWindows().flatMap { rawStack in
+                let annotated = annotateAXWindowMembership(in: rawStack, forPID: expectedPID)
+                let enriched = enrichSystemSettingsWindowTitles(in: annotated)
+                return CursorAnchor.activePinnedWindowKeyboardOverlay(
+                    pid: expectedPID,
+                    pinnedWindowID: winId,
+                    windows: enriched
+                )
+            }
+            if let overlay = activeOverlay {
+                let overlayBundle = overlay.ownerBundleId ?? target.appId
+                if case let .deny(code, message) = policy.evaluateInput(
+                    bundleId: overlayBundle,
+                    windowTitle: overlay.title,
+                    isSecureInputEnabled: IsSecureEventInputEnabled()
+                ) {
+                    return .policyDenied(code: code, message: message)
+                }
+                let b = overlay.bounds
+                let bounds = Rect(x: Double(b.origin.x), y: Double(b.origin.y), width: Double(b.size.width), height: Double(b.size.height))
+                return .valid(anchor: nil, windowBounds: bounds)
+            }
+            var details: [String: JSONValue] = [
+                "reason": .string(focusMismatchReason),
+                "target_pid": .int(Int64(expectedPID)),
+                "target_window_id": .string(winId),
+            ]
+            if let currentFront = NSWorkspace.shared.frontmostApplication?.processIdentifier {
+                details["frontmost_pid"] = .int(Int64(currentFront))
+            }
+            return .stale(
+                message: "Input target window '\(winId)' is not the focused window (\(focusMismatchReason)); no input sent to another window.",
+                details: details
+            )
         }
 
         return .valid(anchor: nil, windowBounds: findWindowMetadata(target: target)?.bounds)

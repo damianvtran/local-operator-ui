@@ -529,9 +529,13 @@ struct ComputerCoreTests {
             #expect(inputDecision != .allow, "Expected input denial for \(blocked)")
         }
 
-        // System Settings observation and input are ALWAYS denied (agents must never toggle TCC consent switches).
-        #expect(policy.evaluateObservation(bundleId: "com.apple.systempreferences", windowTitle: nil) != .allow)
+        // System Settings ordinary panes are allowed, while sensitive security/TCC/credential
+        // panes are ALWAYS denied (agents must never toggle TCC consent or credential switches).
+        #expect(policy.evaluateObservation(bundleId: "com.apple.systempreferences", windowTitle: "Displays") == .allow)
+        #expect(policy.evaluateInput(bundleId: "com.apple.systempreferences", windowTitle: "Desktop & Dock") == .allow)
+        #expect(policy.evaluateObservation(bundleId: "com.apple.systempreferences", windowTitle: "Privacy & Security") != .allow)
         #expect(policy.evaluateInput(bundleId: "com.apple.systempreferences", windowTitle: "Privacy & Security") != .allow)
+        #expect(policy.evaluateInput(bundleId: "com.apple.SystemSettings", windowTitle: "Touch ID & Password") != .allow)
 
         // Password managers are unconditionally hard-denied (no allow_sensitive_apps override).
         #expect(policy.evaluateObservation(bundleId: "com.1password.1password", windowTitle: "Vault") != .allow)

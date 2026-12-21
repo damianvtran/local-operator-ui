@@ -80,7 +80,13 @@ enum CursorScopeHeader {
         guard header == "desktop", case .object(let fields) = params else { return .app }
         switch path {
         case "/act", "/batch", "/observe": return .desktop
-        case "/apps" where fields["operation"] == .string("launch") || fields["operation"] == .string("focus"):
+        case "/apps" where fields["operation"] == .string("launch")
+            || fields["operation"] == .string("focus")
+            || fields["operation"] == .string("move")
+            || fields["operation"] == .string("resize")
+            || fields["operation"] == .string("minimize")
+            || fields["operation"] == .string("zoom")
+            || fields["operation"] == .string("close"):
             return .desktop
         case "/lease" where fields["operation"] == .string("acquire") && fields["mode"] == .string("input"):
             return .desktop

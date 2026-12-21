@@ -1770,7 +1770,7 @@ struct DogfoodFixesTests {
         for deniedBundle in [
             "com.apple.SecurityAgent",
             "com.agilebits.onepassword7",
-            "com.apple.systempreferences",
+            "com.apple.Passwords",
             "com.example.user-blocked-app",
         ] {
             for includeData in [false, true] {
@@ -2072,13 +2072,17 @@ struct DogfoodFixesTests {
 
         #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.apple.SecurityAgent") == true)
         #expect(policy.shouldExcludeFromDisplayCapture(bundleId: ComputerProtocol.bundleID) == true)
-        #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.apple.systempreferences") == true)
-        #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.apple.SystemSettings") == true)
+        #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.apple.systempreferences", windowTitle: "Displays") == false)
+        #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.apple.systempreferences", windowTitle: "Privacy & Security") == true)
+        #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.apple.SystemSettings", windowTitle: "Touch ID & Password") == true)
         #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.1password.1password") == true)
         #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.example.user-blocked") == true)
-        #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.example.SafeApp", windowTitle: "Enter your password") == true)
-        #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.example.SafeApp", windowTitle: "Touch ID") == true)
-        #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.apple.Finder", windowTitle: "Privacy & Security") == true)
+        #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.apple.coreservices.uiagent", windowTitle: "Enter your password") == true)
+        #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.apple.coreautha", windowTitle: "Touch ID") == true)
+        #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.apple.systemuiserver", windowTitle: "Screen Recording") == true)
+        // Normal user apps viewing documents/pages with security terms are NOT falsely excluded.
+        #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.example.SafeApp", windowTitle: "Enter your password") == false)
+        #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.apple.finder", windowTitle: "Privacy & Security") == false)
         #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.example.SafeApp", windowTitle: "Release Notes") == false)
 
         // 2. ScreenCaptureEngine with target == nil + windowScoped == true refuses with 400 invalid_params.

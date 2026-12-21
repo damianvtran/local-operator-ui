@@ -91,8 +91,8 @@ struct CursorDispatchTests {
     func batchPacing() {
         let action = ComputerAction.key(observationId: "synthetic", keys: ["tab"])
         let wait = ComputerAction.wait(observationId: "synthetic", durationMs: 1200)
-        #expect(CursorFeedback.batchPause(elapsed: 0, leaseRemaining: 30, remaining: [action]) == 0.2)
-        #expect(CursorFeedback.batchPause(elapsed: 0.1, leaseRemaining: 5, remaining: [action]) == 0.1)
+        #expect(CursorFeedback.batchPause(elapsed: 0, leaseRemaining: 30, remaining: [action]) == 0.06)
+        #expect(abs(CursorFeedback.batchPause(elapsed: 0.02, leaseRemaining: 5, remaining: [action]) - 0.04) < 1e-9)
         #expect(CursorFeedback.batchPause(elapsed: 1.2, leaseRemaining: 5, remaining: [action]) == 0)
         #expect(CursorFeedback.batchPause(elapsed: 0, leaseRemaining: 1, remaining: [wait, action]) == 0)
         #expect(CursorFeedback.batchPause(elapsed: 0, leaseRemaining: 10, remaining: []) == 0)

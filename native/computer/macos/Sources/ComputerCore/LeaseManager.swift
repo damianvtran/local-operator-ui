@@ -391,7 +391,8 @@ public final class LeaseManager: @unchecked Sendable {
         resolvedPoint: PixelPoint?, targetRef: String?, settle: SettleMode,
         extraDetails: [String: JSONValue] = [:],
         feedback: () async -> TimeInterval?, settleAction: () async throws -> Bool,
-        postObservation: () async -> ObservationResult?
+        postObservation: () async -> ObservationResult?,
+        postScreenshot: () async -> InlineScreenshot? = { nil }
     ) async throws -> (receipt: ActionReceipt, presentedAt: TimeInterval?) {
         func check() throws {
             _ = try validateRequest(context)
@@ -400,6 +401,7 @@ public final class LeaseManager: @unchecked Sendable {
         var presentedAt: TimeInterval?
         var settled = false
         var post: ObservationResult?
+        var shot: InlineScreenshot?
         do {
             try check()
             presentedAt = await feedback()
@@ -409,6 +411,7 @@ public final class LeaseManager: @unchecked Sendable {
                 try check()
             }
             post = await postObservation()
+            shot = await postScreenshot()
         } catch {
             guard error is LeaseError || error is CancellationError else { throw error }
             switch action {
@@ -420,7 +423,11 @@ public final class LeaseManager: @unchecked Sendable {
             actionKind: action.kind, observationId: action.observationId,
             elapsedMs: max(0, Date().timeIntervalSince(started) * 1000),
             resolvedPoint: resolvedPoint, targetRef: targetRef, settled: settled,
-            settleMode: settle.rawValue, newObservationId: post?.observationId, postObservation: post,
+            settleMode: settle.rawValue,
+            newObservationId: post?.observationId ?? shot?.observationId,
+            postObservation: post,
+            screenshot: shot,
+            screenshotUnchanged: shot?.unchanged == true ? true : nil,
             extraDetails: extraDetails
         )
         return (receipt, presentedAt)
@@ -468,10 +475,15 @@ public final class LeaseManager: @unchecked Sendable {
     }
 
     /// The closures must only post prepared events, never query AX or reenter this manager.
+    /// When `discardKeyIdentity` is non-nil, the matching held-input emergency release is removed
+    /// atomically AFTER `post()` succeeds while still holding `lock` — so a failed or refused
+    /// `postGlobalInput` NEVER drops a stuck button's emergency release, and a successful release
+    /// cannot race an interrupt to double-fire.
     @discardableResult
     public func postGlobalInput(
         lease: LeaseInfo,
         keyIdentity: String? = nil,
+        discardKeyIdentity: String? = nil,
         post: () -> Void,
         release: (() -> Void)? = nil
     ) throws -> UUID? {
@@ -482,6 +494,12 @@ public final class LeaseManager: @unchecked Sendable {
               active.sessionId == lease.sessionId, active.workerId == lease.workerId, clock() < active.expiresAt
         else { throw LeaseError.leaseInvalidOrExpired(leaseId: lease.leaseId) }
         post()
+        if let discardKeyIdentity {
+            let canonical = discardKeyIdentity.lowercased()
+            if let index = held.lastIndex(where: { $0.leaseID == active.leaseId && $0.keyIdentity == canonical }) {
+                held.remove(at: index)
+            }
+        }
         guard let release else { return nil }
         let id = UUID()
         held.append((id, active.leaseId, keyIdentity?.lowercased(), release))
@@ -506,6 +524,21 @@ public final class LeaseManager: @unchecked Sendable {
             return false
         }
         held.remove(at: index).release()
+        return true
+    }
+
+    /// Removes the most recent held-input entry matching `keyIdentity` on `leaseId` WITHOUT
+    /// invoking its fallback release closure (used when `mouse_up` explicitly posts a fresh
+    /// release event at its own target coordinates).
+    @discardableResult
+    public func discardHeldKey(leaseId: String, keyIdentity: String) -> Bool {
+        let canonical = keyIdentity.lowercased()
+        lock.lock()
+        defer { lock.unlock() }
+        guard let index = held.lastIndex(where: { $0.leaseID == leaseId && $0.keyIdentity == canonical }) else {
+            return false
+        }
+        held.remove(at: index)
         return true
     }
 

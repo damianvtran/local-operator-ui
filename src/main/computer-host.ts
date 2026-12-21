@@ -284,6 +284,7 @@ const DIRECT_POLL_IDLE_MS = 200;
 const LEGACY_FAST_EMPTY_THRESHOLD_MS = 100;
 const LEGACY_FAST_EMPTY_STREAK_LIMIT = 2;
 const VOICE_PREWARM_DEBOUNCE_MS = 10_000;
+const DESKTOP_COMPUTER_PREWARM_DEBOUNCE_MS = 1_500;
 /** Companion capability covering host-routed mic presses, `POST /voice/cue` and `stream.discard`. */
 const VOICE_HOST_ROUTING_CAPABILITY = "voice_host_routing";
 const LOCAL_VOICE_GENERATION_RE = /^\d+$/;
@@ -2478,6 +2479,7 @@ export class ComputerHostManager {
 	private legacyDirectEventsInstanceId: string | null = null;
 	private lastDirectPollDelayMs = DIRECT_POLL_REARM_MS;
 	private lastVoicePrewarmAtMs = 0;
+	private lastDesktopPrewarmAtMs = 0;
 	private lastVoiceDispatchMetrics: ComputerVoiceDispatchMetrics | null = null;
 	private voiceLockStats: ComputerVoiceLockStats = {
 		filteredCount: 0,
@@ -6255,6 +6257,7 @@ export class ComputerHostManager {
 					this.voiceLockLiveCue = ev.state;
 					this.cutPlaybackForSpeechOnset(bindingId, "speech_detected");
 					this.turnDispatcher.markBargeInPending(bindingId);
+					this.triggerDesktopComputerPrewarm();
 					this.relayLiveCue(bindingId, ev.state);
 				} else if (ev.state === "verifying") {
 					// The first signal may be verification alone. Stage an early SSE ACK
@@ -7086,6 +7089,44 @@ export class ComputerHostManager {
 			});
 	}
 
+	/**
+	 * Fire-and-forget debounced (1.5 s) desktop computer-use context pre-warm on speech onset
+	 * (`voice_onset` and Voice Lock `speech_detected`). Warms desktop context in Core while the
+	 * user is still speaking so speech-end -> first action lands in ~1 s; silently ignores 404
+	 * on older Core builds.
+	 */
+	private triggerDesktopComputerPrewarm(): void {
+		const now = Date.now();
+		if (
+			now - this.lastDesktopPrewarmAtMs <
+			DESKTOP_COMPUTER_PREWARM_DEBOUNCE_MS
+		) {
+			return;
+		}
+		const relay = this.getBackendRelay?.();
+		if (!relay?.url || !relay.token) {
+			return;
+		}
+		this.lastDesktopPrewarmAtMs = now;
+		const endpoint = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/computer/prewarm`;
+		void this.fetchImpl(endpoint, {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+				Authorization: `Bearer ${relay.token}`,
+			},
+			body: "{}",
+			signal: AbortSignal.timeout(2_500),
+		})
+			.then(async (res) => {
+				// Drain body (including 404 on older Core) so keep-alive socket returns cleanly.
+				await res.arrayBuffer().catch(() => {});
+			})
+			.catch(() => {
+				// Best-effort desktop context pre-warm; never disrupts active voice turns.
+			});
+	}
+
 	private recordVoiceMetrics(metrics: ComputerVoiceDispatchMetrics): void {
 		const safeMetrics: ComputerVoiceDispatchMetrics = {
 			seq: Number.isFinite(metrics.seq) ? metrics.seq : 0,
@@ -7404,8 +7445,10 @@ export class ComputerHostManager {
 				this.cutPlaybackForSpeechOnset(bindingId, "voice_onset");
 				this.turnDispatcher.markBargeInPending(bindingId);
 				this.sessionStream.fenceForBargeIn();
-				// Fire lightweight debounced (10 s) STT/voice connection pre-warm.
+				// Fire lightweight debounced (10 s) STT/voice connection pre-warm and
+				// debounced (1.5 s) desktop computer context pre-warm while the user speaks.
 				this.triggerVoicePrewarm();
+				this.triggerDesktopComputerPrewarm();
 				const queueToHostMs =
 					typeof event.timestamp === "number" &&
 					Number.isFinite(event.timestamp)

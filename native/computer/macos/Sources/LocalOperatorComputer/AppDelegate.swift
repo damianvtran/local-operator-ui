@@ -194,8 +194,15 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         self.diffEngine = AXDiffEngine()
         self.leaseManager = LeaseManager()
         self.focusEpoch = FocusEpochTracker()
-        self.axEngine = AccessibilityEngine(policy: policyEngine, diffEngine: diffEngine, focusEpoch: focusEpoch)
-        self.captureEngine = ScreenCaptureEngine(policy: policyEngine, focusEpoch: focusEpoch)
+        let axEngine = AccessibilityEngine(policy: policyEngine, diffEngine: diffEngine, focusEpoch: focusEpoch)
+        self.axEngine = axEngine
+        self.captureEngine = ScreenCaptureEngine(
+            policy: policyEngine,
+            focusEpoch: focusEpoch,
+            windowTitleResolver: { [weak axEngine] pid, windowId in
+                axEngine?.liveAXWindowTitle(pid: pid, windowId: windowId)
+            }
+        )
         self.recordingEngine = ScreenRecordingEngine(policy: policyEngine)
         self.physicalMonitor = PhysicalInputMonitor()
         self.cursorOverlay = AgentCursorOverlay(isHeadless: options.isHeadless)
@@ -1534,6 +1541,39 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             throw ComputerAPIError(httpStatus: 400, code: "invalid_params", message: "apps \(params.operation.rawValue) requires a target.")
         }
         let lease = try leaseManager.validateRequest(context)
+        if params.operation.isWindowManagement {
+            guard lease.mode == .input || lease.mode == .background else {
+                throw ComputerAPIError(httpStatus: 403, code: "unsupported", message: "Window management requires an active input or background lease.")
+            }
+            let target = try lease.dispatchTarget(requested)
+            let metadata = axEngine.findWindowMetadata(target: target)
+            if lease.mode == .background {
+                try lease.validateBackgroundOwner(pid: axEngine.runningAppPID(target: target), window: metadata?.windowId)
+            }
+            if case let .deny(code, message) = policyEngine.evaluateInput(
+                bundleId: target.appId,
+                windowTitle: metadata?.title,
+                isSecureInputEnabled: IsSecureEventInputEnabled()
+            ) {
+                throw ComputerAPIError(httpStatus: 403, code: code, message: message)
+            }
+            let checkLease: @Sendable () throws -> Void = { [leaseManager] in
+                _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: lease.mode)
+            }
+            defer {
+                focusEpoch.invalidate()
+                captureEngine.invalidateFilterCache()
+            }
+            return try await axEngine.manageWindow(
+                target: target,
+                operation: params.operation,
+                x: params.x,
+                y: params.y,
+                width: params.width,
+                height: params.height,
+                checkLease: checkLease
+            )
+        }
         guard lease.mode == .input else {
             throw ComputerAPIError(httpStatus: 403, code: "unsupported", message: "App activation requires a foreground input lease.")
         }
@@ -1568,11 +1608,18 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             guard !options.isHeadless, lease.cursorScope == .desktop else { return nil }
             await ensureAppKitBooted()
             return await MainActor.run {
-                guard let screen = NSScreen.main else { return nil }
-                let frame = pillController.flatMap { $0.isVisible ? $0.currentFrame : nil }
-                    ?? PillWindowController.computePillFrame(for: screen)
-                let point = CGPoint(x: frame.maxX + PillWindowController.topMargin,
-                                    y: CGDisplayBounds(CGMainDisplayID()).height - frame.midY)
+                let screens = NSScreen.screens
+                let primaryHeight = screens.first?.frame.height ?? CGDisplayBounds(CGMainDisplayID()).height
+                let visiblePillFrame = pillController.flatMap { $0.isVisible ? $0.currentFrame : nil }
+                let targetScreen = visiblePillFrame.flatMap { pillRect in
+                    screens.first { $0.frame.intersects(pillRect) }
+                } ?? NSScreen.main ?? screens.first
+                guard let screen = targetScreen else { return nil }
+                let frame = visiblePillFrame ?? PillWindowController.computePillFrame(for: screen)
+                let screenRight = screen.frame.maxX - 24
+                let cgX = min(screenRight, frame.maxX + PillWindowController.topMargin)
+                let cgY = primaryHeight - frame.midY
+                let point = CGPoint(x: cgX, y: cgY)
                 return cursorOverlay.showActivationIntent(lease: lease, manager: leaseManager, origin: point, label: label)
             }
         }
@@ -1903,7 +1950,8 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             action: params.action,
             settle: params.settle ?? .none,
             requestedTarget: params.target,
-            returnDiff: params.returnDiff ?? false
+            returnDiff: params.returnDiff ?? false,
+            returnScreenshot: params.returnScreenshot ?? false
         )
         if recordingEngine.isRecording {
             emitRecordingTelemetry(
@@ -1926,6 +1974,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             settle: params.settle ?? .none,
             requestedTarget: requestedTarget,
             returnDiff: params.returnDiff ?? false,
+            returnScreenshot: params.returnScreenshot ?? false,
             onActionCompleted: { [weak self] action, _, completedUptime in
                 guard let self, self.recordingEngine.isRecording else { return }
                 self.emitRecordingTelemetry(
@@ -1951,6 +2000,10 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         switch action {
         case let .click(obsId, frameId, x, y, _, _),
              let .doubleClick(obsId, frameId, x, y, _, _),
+             let .tripleClick(obsId, frameId, x, y, _, _),
+             let .hover(obsId, frameId, x, y),
+             let .mouseDown(obsId, frameId, x, y, _, _),
+             let .mouseUp(obsId, frameId, x, y, _, _),
              let .scroll(obsId, frameId, x, y, _, _, _):
             if let meta = captureEngine.lookupFrame(observationId: obsId, frameId: frameId) {
                 resolvedAppId = resolvedAppId ?? meta.target?.appId
@@ -2002,9 +2055,88 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     }
 
     public func handleCursorState(context: AuthenticatedRequestContext, params: CursorStateParams) async throws -> CursorStateResult {
+        if context.invocationSource == .agentTool {
+            if params.mode == .hidden {
+                if context.leaseId != nil {
+                    _ = try leaseManager.validateRequest(context)
+                } else if let current = leaseManager.currentLease(),
+                          current.sessionId != context.sessionId || current.workerId != context.workerId
+                {
+                    return CursorStateResult(ok: true, visible: false, mode: .hidden)
+                }
+                let snap = cursorOverlay.apply(params: params)
+                return CursorStateResult(ok: true, visible: snap.visible, mode: snap.mode)
+            }
+
+            // Lease-authenticated agent cursor updates (e.g. `.thinking` heartbeat across LLM rounds).
+            // Strictly validates active lease ownership and allowlisted `label_key` (never arbitrary
+            // untrusted free-form text from an agent tool call).
+            let lease: LeaseInfo
+            if context.leaseId != nil {
+                lease = try leaseManager.validateRequest(context)
+            } else if let current = leaseManager.currentLease(),
+                      current.sessionId == context.sessionId,
+                      current.workerId == context.workerId
+            {
+                lease = current
+            } else {
+                return CursorStateResult(ok: true, visible: false, mode: .hidden)
+            }
+
+            let resolvedLabel: String?
+            if let key = params.labelKey {
+                guard CursorStateParams.allowedAgentLabelKeys.contains(key) else {
+                    throw ComputerAPIError(
+                        httpStatus: 400,
+                        code: "invalid_params",
+                        message: "Unsupported agent cursor 'label_key': '\(key)'."
+                    )
+                }
+                resolvedLabel = L10n.t(key)
+            } else if params.mode == .thinking {
+                resolvedLabel = L10n.t("cursor.thinking")
+            } else {
+                resolvedLabel = nil
+            }
+
+            if !options.isHeadless {
+                await ensureAppKitBooted()
+            }
+
+            let explicitPoint: CGPoint? = if let x = params.x, let y = params.y { CGPoint(x: x, y: y) } else { nil }
+            let anchorPoint = explicitPoint ?? inputEngine.lastCursorPoint(for: lease.leaseId)
+            let anchor = axEngine.cursorAnchor(
+                target: lease.target,
+                point: anchorPoint,
+                scope: lease.cursorScope,
+                allowInteractiveOverlays: true
+            )
+            let remainingMs = Int(max(200, (lease.expiresAt - Date().timeIntervalSince1970) * 1000.0))
+            let requestedTTL = params.ttlMs ?? AgentCursorOverlay.activeLeaseThinkingTTLMs
+            let effectiveTTL = min(AgentCursorOverlay.activeLeaseThinkingTTLMs, min(requestedTTL, remainingMs))
+
+            var resultSnap = cursorOverlay.snapshot
+            LeaseBoundCursorEmitter.emitIfLeaseValid(
+                leaseManager: leaseManager,
+                lease: lease,
+                requiredMode: lease.mode
+            ) { leaseGuard in
+                resultSnap = cursorOverlay.showLeaseState(
+                    mode: params.mode,
+                    at: explicitPoint ?? anchor?.point ?? anchorPoint,
+                    label: resolvedLabel,
+                    ttlMs: effectiveTTL,
+                    scope: lease.cursorScope,
+                    target: lease.target,
+                    anchor: anchor,
+                    leaseGuard: leaseGuard
+                )
+            }
+            return CursorStateResult(ok: true, visible: resultSnap.visible, mode: resultSnap.mode)
+        }
+
         if !options.isHeadless && params.mode != .hidden {
-            // This legacy manual endpoint has neither an app nor a window. It
-            // cannot safely paint a tool cue, or override a window-bound task.
+            // Direct UI control requires valid control key and cannot override a window-bound task.
             guard context.invocationSource == .directUI, context.hasValidControlKey,
                   leaseManager.currentLease()?.cursorScope != .app else {
                 return CursorStateResult(ok: true, visible: false, mode: .hidden)
@@ -2025,9 +2157,11 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                     message: "lease acquire requires 'mode' and 'target'."
                 )
             }
-            let decision = mode.controlsInput
-                ? policyEngine.evaluateInput(bundleId: target.appId, windowTitle: nil)
-                : policyEngine.evaluateObservation(bundleId: target.appId, windowTitle: nil)
+            // Bundle-level gate on lease acquire allows acquiring a lease to launch/navigate
+            // System Settings while still refusing hard-denied, credential, and user-blocked apps;
+            // every actual observation/input/window-management/background-lease check enforces the
+            // live per-pane title boundary fail-closed.
+            let decision = policyEngine.evaluateAppAccess(bundleId: target.appId)
             if case let .deny(code, message) = decision {
                 throw ComputerAPIError(httpStatus: 403, code: code, message: message)
             }
@@ -2112,6 +2246,58 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                     throw error
                 }
             }
+            if !options.isHeadless && mode == .input {
+                // Show the visible agent cursor immediately on lease acquisition (Skydive parity)
+                // instead of waiting until after the first click finishes.
+                await ensureAppKitBooted()
+                let initialAnchor = axEngine.cursorAnchor(
+                    target: target,
+                    scope: lease.cursorScope,
+                    allowInteractiveOverlays: true
+                )
+                let fallbackPoint: CGPoint?
+                if initialAnchor == nil && lease.cursorScope == .desktop {
+                    fallbackPoint = await MainActor.run {
+                        let screens = NSScreen.screens
+                        let primaryHeight = screens.first?.frame.height ?? CGDisplayBounds(CGMainDisplayID()).height
+                        if let pillFrame = pillController.flatMap({ $0.isVisible ? $0.currentFrame : nil }),
+                           let screen = screens.first(where: { $0.frame.intersects(pillFrame) }) ?? NSScreen.main ?? screens.first
+                        {
+                            return CGPoint(
+                                x: min(screen.frame.maxX - 24, pillFrame.maxX + PillWindowController.topMargin),
+                                y: primaryHeight - pillFrame.midY
+                            )
+                        }
+                        let screen = NSScreen.main ?? screens.first
+                        if let frame = screen?.visibleFrame {
+                            return CGPoint(x: frame.midX, y: primaryHeight - frame.midY)
+                        }
+                        let mainBounds = CGDisplayBounds(CGMainDisplayID())
+                        return CGPoint(x: mainBounds.midX, y: mainBounds.midY)
+                    }
+                } else {
+                    fallbackPoint = nil
+                }
+                let startPoint = initialAnchor?.point ?? fallbackPoint
+                let remainingMs = Int(max(200, (lease.expiresAt - Date().timeIntervalSince1970) * 1000.0))
+                let thinkingTTL = min(AgentCursorOverlay.activeLeaseThinkingTTLMs, remainingMs)
+                LeaseBoundCursorEmitter.emitIfLeaseValid(
+                    leaseManager: leaseManager,
+                    lease: lease,
+                    requiredMode: .input
+                ) { leaseGuard in
+                    _ = cursorOverlay.showLeaseState(
+                        mode: .thinking,
+                        at: startPoint,
+                        label: L10n.t("cursor.thinking"),
+                        ttlMs: thinkingTTL,
+                        scope: lease.cursorScope,
+                        target: target,
+                        anchor: initialAnchor,
+                        leaseGuard: leaseGuard
+                    )
+                }
+            }
             return LeaseResult(leaseId: lease.leaseId, lease: lease)
 
         case .renew:
@@ -2186,10 +2372,11 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                     message: "No active capture stream to resume on this lease."
                 )
             }
-            // Re-verify visual policy (including Secure Input) before resuming stream frames.
+            // Re-verify visual policy (including live window title & Secure Input) before resuming stream frames.
+            let liveTitle = axEngine.findWindowMetadata(target: active.target)?.title
             let decision = policyEngine.evaluateVisualObservation(
                 bundleId: active.target.appId,
-                windowTitle: nil,
+                windowTitle: liveTitle,
                 secureInputActive: IsSecureEventInputEnabled()
             )
             if case let .deny(code, message) = decision {

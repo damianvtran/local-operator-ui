@@ -12908,7 +12908,13 @@ test("Wave A Steering, Worker Steer, Barge-In Preservation, Passive Cancel, Mute
 			assert.deepEqual(workerSteers[0], {
 				command: "instruct",
 				instruction: "Make it dark blue instead",
+				steer_id: "55555555-5555-4555-8555-555555555501",
 			});
+			assert.equal(
+				workerSteers[0].steer_id,
+				messages[0].request_id,
+				"backup worker steer must share request_id as steer_id so Core deduplicates cleanly",
+			);
 
 			// 2. barge_in cuts scoped TTS without calling POST /interrupt!
 			manager.handleDirectEvent({
@@ -18006,4 +18012,315 @@ test("Round 2 BLOCKER-2: no---config-dir live host daemon is NEVER matched/kille
 	} finally {
 		cleanup();
 	}
+});
+
+test("Skydive-parity: speech-onset desktop prewarm (debounced 1.5s, 404-tolerant) and active-worker progress passes through barge-in fence", async () => {
+	const { host, cleanup } = await loadModules();
+	const dir = mkdtempSync(join(tmpdir(), "lop-prewarm-worker-"));
+	let backendServer = null;
+	let manager = null;
+	try {
+		const desktopPrewarms = [];
+		backendServer = createServer((req, res) => {
+			const chunks = [];
+			req.on("data", (c) => chunks.push(c));
+			req.on("end", () => {
+				if (
+					req.method === "POST" &&
+					req.url === "/v1/desktop/computer/prewarm"
+				) {
+					desktopPrewarms.push({
+						auth: req.headers.authorization,
+						body: Buffer.concat(chunks).toString("utf8"),
+					});
+					// Return 404 to verify older Core builds are tolerated silently.
+					res.writeHead(404, { "content-type": "application/json" });
+					res.end(JSON.stringify({ detail: "Not Found" }));
+					return;
+				}
+				res.writeHead(200, { "content-type": "application/json" });
+				res.end(JSON.stringify({ result: { ok: true } }));
+			});
+		});
+		await new Promise((ok) => backendServer.listen(0, "127.0.0.1", ok));
+		const backendUrl = `http://127.0.0.1:${backendServer.address().port}`;
+
+		manager = new host.ComputerHostManager({
+			isPackaged: false,
+			platform: "linux",
+			arch: process.arch,
+			appRoot: REPO_ROOT,
+			resourcesPath: join(REPO_ROOT, "resources"),
+			appVersion: "0.79.30",
+			home: dir,
+			env: { LOCAL_OPERATOR_CONFIG_DIR: join(dir, "config") },
+			getBackendRelay: () => ({
+				url: backendUrl,
+				token: "prewarm-tok",
+			}),
+			getActiveSessionId: () => null,
+			log: { info: () => {}, warn: () => {}, error: () => {} },
+		});
+		manager.ownedInstanceId = "test-owned-prewarm";
+
+		// 1. voice_onset triggers POST /v1/desktop/computer/prewarm once and debounces rapid repeats.
+		manager.handleDirectEvent({
+			seq: 1,
+			kind: "voice_onset",
+			request_id: "77777777-7777-4777-8777-777777777701",
+			binding_id: "prewarm-bind",
+			text: null,
+			audio_b64: null,
+			sample_rate: null,
+			reason: null,
+			shortcut: null,
+			delivery_count: null,
+			timestamp: Date.now() / 1000,
+		});
+		await waitUntil(
+			() => desktopPrewarms.length === 1,
+			2_000,
+			"voice_onset fires POST /v1/desktop/computer/prewarm",
+		);
+		assert.equal(desktopPrewarms[0].auth, "Bearer prewarm-tok");
+
+		manager.handleDirectEvent({
+			seq: 2,
+			kind: "voice_onset",
+			request_id: "77777777-7777-4777-8777-777777777702",
+			binding_id: "prewarm-bind",
+			text: null,
+			audio_b64: null,
+			sample_rate: null,
+			reason: null,
+			shortcut: null,
+			delivery_count: null,
+			timestamp: Date.now() / 1000,
+		});
+		await new Promise((r) => setTimeout(r, 40));
+		assert.equal(
+			desktopPrewarms.length,
+			1,
+			"desktop prewarm must be debounced within 1.5 s window",
+		);
+
+		// Reset debounce window and verify Stage B `speech_detected` also triggers desktop prewarm.
+		manager.lastDesktopPrewarmAtMs = 0;
+		manager.triggerDesktopComputerPrewarm();
+		await waitUntil(
+			() => desktopPrewarms.length === 2,
+			2_000,
+			"prewarm fires again once debounce window elapses",
+		);
+
+		// 2. While a ComputerUseWorker is active, non-terminal worker HUD progress
+		//    passes through the barge-in fence instead of hiding worker updates.
+		const stream = manager.sessionStream;
+		const receivedHuds = [];
+		const ac = new AbortController();
+		const relay = { url: backendUrl, token: "prewarm-tok" };
+		const fakeLease = {
+			key: "prewarm-lease-key",
+			rootKey: "prewarm-root",
+			revision: 1,
+			sessionId: "sess-prewarm-worker",
+			baselineAssistantIds: new Set(),
+			relay,
+		};
+		stream.connected = true;
+		stream.attachedLease = fakeLease;
+		stream.attachedRelay = relay;
+		const observePromise = stream.observeTurn({
+			lease: fakeLease,
+			relay,
+			requestId: "req-prewarm-worker-1",
+			baselineAssistantIds: new Set(),
+			signal: ac.signal,
+			userPrompt: "Edit video",
+			onHudDisplay: (ev) => receivedHuds.push(ev),
+		});
+		const feed = async (...events) =>
+			stream.drainSseBuffer(
+				events
+					.map(
+						(payload) =>
+							`data: ${JSON.stringify({ type: "event", payload })}\n\n`,
+					)
+					.join(""),
+				fakeLease,
+				(rest) => assert.equal(rest, ""),
+			);
+		// Start active worker + fence for barge-in speech.
+		await feed({ type: "computer_worker_started", worker_id: "cw_live_1" });
+		assert.equal(stream.activeWorkerId, "cw_live_1");
+		stream.fenceForBargeIn();
+
+		// Non-terminal acting update MUST display immediately during active worker barge-in.
+		await feed({
+			type: "computer_hud_display",
+			text: "Trimming clip in CapCut",
+			state: "acting",
+			generation: 1,
+			hud_seq: 1,
+			source: "system2",
+		});
+		assert.equal(receivedHuds.length, 1);
+		assert.equal(receivedHuds[0].text, "Trimming clip in CapCut");
+		assert.equal(receivedHuds[0].state, "acting");
+
+		// Terminal frame still respects barge-in hold until fence releases.
+		await feed({
+			type: "computer_hud_display",
+			text: "Finished clip",
+			state: "done",
+			generation: 1,
+			hud_seq: 2,
+			source: "system2",
+		});
+		assert.equal(
+			receivedHuds.length,
+			1,
+			"terminal HUD frame stays held until barge-in fence releases",
+		);
+		stream.releaseBargeInFence();
+		assert.equal(receivedHuds.length, 2);
+		assert.equal(receivedHuds[1].state, "done");
+
+		// Cleanly finish observer.
+		stream.advanceTurnSequence();
+		ac.abort();
+		await observePromise;
+	} finally {
+		await manager?.stop().catch(() => {});
+		if (backendServer) {
+			await new Promise((ok) => backendServer.close(ok));
+		}
+		rmSync(dir, { recursive: true, force: true });
+		cleanup();
+	}
+});
+
+test("D1 & R-MINOR-4: ComputerTurnDispatcher keeps live active-worker HUD progress visible during barge-in without TTS or stale heldHudDisplay replay, and prefers Core admission request_id for Stage B steer_id", async (t) => {
+	const r = await admissionRig(t);
+	const { stream, dispatcher, feed, bound } = r;
+	const { deps } = dispatcher;
+	const displayed = [];
+	const spoken = [];
+	const steerRequests = [];
+
+	deps.displayHud = async (_bindingId, _messageId, text, _requestId, state) => {
+		displayed.push({ text, state });
+		return { displayed: true };
+	};
+	deps.requestServerVoiceSpeak = async (_relay, _sessionId, messageId) => {
+		spoken.push(messageId);
+	};
+	deps.getFetch = () => async (url, init) => {
+		const urlStr = String(url);
+		if (
+			urlStr.includes("/v1/desktop/computer/workers/") &&
+			urlStr.endsWith("/steer")
+		) {
+			steerRequests.push(JSON.parse(init.body));
+			return Response.json({ ok: true });
+		}
+		return Response.json({ request_id: "req_initial" });
+	};
+
+	// Launch a live direct turn so ComputerTurnDispatcher is actively observing SSE.
+	dispatcher.dispatchDirectSubmit("b", "req_initial", "ack_1", "Edit video");
+	await drainAdmission();
+
+	// 1. Fence barge-in BEFORE worker starts and emit an older pre-worker HUD frame (populates heldHudDisplay).
+	dispatcher.markBargeInPending("b");
+	await feed({
+		type: "computer_hud_display",
+		text: "Old pre-worker step",
+		state: "working",
+		speak: true,
+		message_id: "msg_old",
+		generation: 1,
+		hud_seq: 1,
+		source: "system2",
+	});
+	await drainAdmission();
+	assert.equal(
+		displayed.length,
+		0,
+		"pre-worker HUD frame must stay held behind barge-in fence",
+	);
+
+	// 2. Worker starts while user is speaking a non-stopping steer.
+	await feed({ type: "computer_worker_started", worker_id: "cw_live_steer" });
+	assert.equal(stream.activeWorkerId, "cw_live_steer");
+
+	// 3. Non-terminal active-worker HUD frame MUST pass through ComputerTurnDispatcher immediately,
+	//    MUST NOT trigger TTS while barge-in is pending, and MUST clear stale heldHudDisplay.
+	await feed({
+		type: "computer_hud_display",
+		text: "Trimming clip in CapCut",
+		state: "acting",
+		speak: true,
+		message_id: "msg_acting",
+		generation: 1,
+		hud_seq: 2,
+		source: "system2",
+	});
+	await drainAdmission();
+	assert.deepEqual(displayed, [
+		{ text: "Trimming clip in CapCut", state: "streaming" },
+	]);
+	assert.deepEqual(
+		spoken,
+		[],
+		"TTS must remain suppressed while barge-in speech is pending",
+	);
+
+	// 4. Releasing barge-in (e.g., bystander / non-stopping) MUST NOT replay the older pre-worker held frame!
+	dispatcher.releaseBargeInPending("b");
+	await drainAdmission();
+	assert.deepEqual(
+		displayed,
+		[{ text: "Trimming clip in CapCut", state: "streaming" }],
+		"stale pre-worker heldHudDisplay must not overwrite newer live worker progress on releaseBargeInFence",
+	);
+
+	// 5. Re-fence barge-in and verify terminal HUD frame stays held until release, then replays!
+	dispatcher.markBargeInPending("b");
+	await feed({
+		type: "computer_hud_display",
+		text: "Finished clip",
+		state: "done",
+		speak: false,
+		generation: 1,
+		hud_seq: 3,
+		source: "system2",
+	});
+	await drainAdmission();
+	assert.equal(
+		displayed.length,
+		1,
+		"terminal HUD frame must remain held during barge-in even with active worker",
+	);
+	dispatcher.releaseBargeInPending("b");
+	await drainAdmission();
+	assert.deepEqual(displayed, [
+		{ text: "Trimming clip in CapCut", state: "streaming" },
+		{ text: "Finished clip", state: undefined },
+	]);
+
+	// 6. R-MINOR-4: Stage B live transcript admitted prefers Core's admission.request_id for backup steer_id.
+	dispatcher.dispatchLiveTranscriptAdmitted("b", bound, {
+		type: "transcript.admitted",
+		segment_seq: 1,
+		text: "Keep the intro music",
+		path: "live",
+		admission: { request_id: "core_admitted_req_42" },
+	});
+	await drainAdmission();
+	assert.equal(steerRequests.length, 1);
+	assert.equal(steerRequests[0].steer_id, "core_admitted_req_42");
+	assert.equal(steerRequests[0].instruction, "Keep the intro music");
+
+	dispatcher.abortAll();
 });

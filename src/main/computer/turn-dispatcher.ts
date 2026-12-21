@@ -497,13 +497,15 @@ export class ComputerTurnDispatcher {
 
 	/**
 	 * Fire non-blocking backup worker steer when a `ComputerUseWorker` is active.
-	 * Core's `mode="steer"` forwards in-process once Wave D is live; this backup
-	 * guarantees `<300ms` mid-flight steering without blocking the turn pipeline.
+	 * Carries `steer_id` matching the turn's `request_id` so Core deduplicates
+	 * cleanly against in-process `POST /messages` (`mode="steer"`) forwarding while
+	 * keeping `<300ms` mid-flight steering responsive.
 	 */
 	private fireBackupWorkerSteer(
 		relay: BackendRelay,
 		workerId: string | null,
 		instruction: string,
+		steerId: string,
 	): void {
 		if (!workerId) return;
 		const trimmed = instruction.trim();
@@ -521,6 +523,7 @@ export class ComputerTurnDispatcher {
 				body: JSON.stringify({
 					command: "instruct",
 					instruction: trimmed,
+					steer_id: steerId,
 				}),
 				signal: AbortSignal.timeout(3_000),
 			},
@@ -714,9 +717,15 @@ export class ComputerTurnDispatcher {
 				onHudDisplay: (ev) => {
 					// Cancel generic `"Thinking…"` timer immediately on the VERY FIRST HUD event!
 					this.clearThinkingTimer(bindingId);
+					// While a ComputerUseWorker is actively running, let live non-terminal HUD
+					// progress flow through during non-stopping steering speech; keep terminal
+					// frames and non-worker turns held behind the barge-in fence.
+					const suppressForBargeIn =
+						this.bargeInPendingBindings.has(bindingId) &&
+						(ev.isTerminal || this.deps.streamManager.activeWorkerId === null);
 					if (
 						!this.isDirectTaskActive(bindingId, task) ||
-						this.bargeInPendingBindings.has(bindingId) ||
+						suppressForBargeIn ||
 						this.deps.leaseManager.getBindingSessionId(bindingId) !== sessionId
 					) {
 						return;
@@ -735,9 +744,13 @@ export class ComputerTurnDispatcher {
 							const ok = await beforeFinalDisplay();
 							if (!ok || isStopped()) return;
 						}
+						const suppressQueuedForBargeIn =
+							this.bargeInPendingBindings.has(bindingId) &&
+							(ev.isTerminal ||
+								this.deps.streamManager.activeWorkerId === null);
 						if (
 							!this.isDirectTaskActive(bindingId, task) ||
-							this.bargeInPendingBindings.has(bindingId) ||
+							suppressQueuedForBargeIn ||
 							this.deps.leaseManager.getBindingSessionId(bindingId) !==
 								sessionId
 						) {
@@ -765,8 +778,15 @@ export class ComputerTurnDispatcher {
 							terminalHudDisplayed = true;
 						}
 						// Speech is an effect of an accepted display, not of receiving SSE.
-						// Stay behind working/ack even for a buffered frame with a durable ID.
-						if (displayed && !isStopped() && ev.speak && ev.mode !== "clear") {
+						// Stay behind working/ack even for a buffered frame with a durable ID,
+						// and never speak over active barge-in speech even when visual progress stays live.
+						if (
+							displayed &&
+							!isStopped() &&
+							!this.bargeInPendingBindings.has(bindingId) &&
+							ev.speak &&
+							ev.mode !== "clear"
+						) {
 							if (ev.messageId) {
 								tryRequestServerVoiceSpeak(ev.messageId);
 							} else {
@@ -974,8 +994,14 @@ export class ComputerTurnDispatcher {
 				this.markSubmitted(task, sessionId);
 
 				// Parallel backup steer for an active ComputerUseWorker while Core processes /messages.
+				// Uses matching `steer_id: requestId` so Core deduplicates cleanly against /messages.
 				if (activeWorkerId) {
-					this.fireBackupWorkerSteer(relay, activeWorkerId, promptText);
+					this.fireBackupWorkerSteer(
+						relay,
+						activeWorkerId,
+						promptText,
+						requestId,
+					);
 				}
 
 				const postMessage = async (
@@ -1230,7 +1256,12 @@ export class ComputerTurnDispatcher {
 					const activeWorkerId = this.deps.streamManager.activeWorkerId;
 					const steerText = event.text?.trim() || relayRes.text?.trim() || "";
 					if (activeWorkerId && steerText) {
-						this.fireBackupWorkerSteer(relay, activeWorkerId, steerText);
+						this.fireBackupWorkerSteer(
+							relay,
+							activeWorkerId,
+							steerText,
+							requestId,
+						);
 					}
 					// Admitted -> supersede held turn cleanly and observe the steered turn!
 					this.deps.streamManager.advanceTurnSequence({ admitBargeIn: true });
@@ -1335,7 +1366,12 @@ export class ComputerTurnDispatcher {
 			const isSteer =
 				this.deps.streamManager.isStreaming || activeWorkerId !== null;
 			if (activeWorkerId && event.text?.trim()) {
-				this.fireBackupWorkerSteer(relay, activeWorkerId, event.text);
+				this.fireBackupWorkerSteer(
+					relay,
+					activeWorkerId,
+					event.text,
+					requestId,
+				);
 			}
 
 			// Like typed submissions, voice can receive both the HUD ACK and
@@ -1395,7 +1431,12 @@ export class ComputerTurnDispatcher {
 
 			// If STT produced text while a worker is active, steer it too!
 			if (activeWorkerId && !event.text?.trim() && relayRes.text?.trim()) {
-				this.fireBackupWorkerSteer(relay, activeWorkerId, relayRes.text);
+				this.fireBackupWorkerSteer(
+					relay,
+					activeWorkerId,
+					relayRes.text,
+					requestId,
+				);
 			}
 
 			// U2: Pass dictated transcript ONLY as `partial_transcript` in `/direct/ack`.
@@ -1449,8 +1490,23 @@ export class ComputerTurnDispatcher {
 		this.deps.onMarkLiveCueConsumed();
 
 		// Backup worker steer in parallel if a ComputerUseWorker is currently active.
+		// Prefer Core's admitted `request_id` as `steer_id` so Core deduplicates cleanly.
 		if (activeWorkerId && trimmedUserText) {
-			this.fireBackupWorkerSteer(bound.relay, activeWorkerId, trimmedUserText);
+			const admissionObj =
+				event.admission && typeof event.admission === "object"
+					? (event.admission as Record<string, unknown>)
+					: null;
+			const admissionRequestId =
+				typeof admissionObj?.request_id === "string" &&
+				admissionObj.request_id.trim()
+					? admissionObj.request_id.trim()
+					: null;
+			this.fireBackupWorkerSteer(
+				bound.relay,
+				activeWorkerId,
+				trimmedUserText,
+				admissionRequestId ?? requestId,
+			);
 		}
 
 		this.launchDirectTask(bindingId, requestId, async (task) => {
