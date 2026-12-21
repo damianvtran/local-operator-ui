@@ -54,7 +54,7 @@ const bundle = await build({
 	],
 });
 const bundlePath = new URL(
-	`./_ask-attest-card-${process.pid}.bundle.mjs`,
+	`./.ask-attest-card-${process.pid}.bundle.mjs`,
 	import.meta.url,
 );
 await writeFile(bundlePath, bundle.outputFiles[0].text);

@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 
 /*
@@ -76,7 +77,9 @@ const bundle = await build({
 		},
 	],
 });
-const bundlePath = new URL(`./_ask-attest-${process.pid}.mjs`, import.meta.url);
+const bundlePath = pathToFileURL(
+	join(tmpdir(), `ask-attest-${process.pid}.mjs`),
+);
 await writeFile(bundlePath, bundle.outputFiles[0].text);
 globalThis.__handlers = new Map();
 const {
