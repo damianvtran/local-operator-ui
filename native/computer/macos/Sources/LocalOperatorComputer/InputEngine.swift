@@ -1581,6 +1581,21 @@ public final class InputEngine: @unchecked Sendable {
 
     // MARK: - Agent Cursor Overlay
 
+    /// When a menu click receipt's `menuSurface` has already closed (`anchor?.menuSurface != nil`
+    /// and `visibleAnchor == nil`), drop the coordinate to `nil` so the overlay falls back cleanly
+    /// to an unanchored status chip rather than painting a ghost click ripple over underlying
+    /// content behind the closed menu. Non-menu desktop actions retain `fallbackPoint`.
+    package static func resolvedMenuReceiptPoint(
+        anchor: CursorAnchor?,
+        visibleAnchor: CursorAnchor?,
+        fallbackPoint: CGPoint?
+    ) -> CGPoint? {
+        if anchor?.menuSurface != nil && visibleAnchor == nil {
+            return nil
+        }
+        return fallbackPoint ?? visibleAnchor?.point
+    }
+
     /// Enter the renderer on main before acknowledging the action. Otherwise an immediate
     /// explicit release (or the next batch step) can invalidate a still-queued presentation.
     @MainActor
@@ -1636,10 +1651,15 @@ public final class InputEngine: @unchecked Sendable {
         } else {
             visibleAnchor = anchor
         }
+        let emitPoint = Self.resolvedMenuReceiptPoint(
+            anchor: anchor,
+            visibleAnchor: visibleAnchor,
+            fallbackPoint: effectivePoint
+        )
         return emitCursor(
             mode: mode,
             anchor: visibleAnchor,
-            point: effectivePoint ?? visibleAnchor?.point,
+            point: emitPoint,
             label: label,
             target: target,
             lease: lease,

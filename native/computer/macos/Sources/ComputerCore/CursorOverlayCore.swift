@@ -75,6 +75,11 @@ package enum CursorMount: Equatable, Sendable {
         return nil
     }
 
+    package var hasMenuSurface: Bool {
+        if case let .desktopPoint(anchor) = self { return anchor.menuSurface != nil }
+        return false
+    }
+
     package func lostDesktopPoint(at frame: CursorMotion.Frame, click: CursorClickTarget?,
                                   isVisible: (CursorAnchor) -> Bool) -> Bool {
         guard case let .desktopPoint(anchor) = self else { return false }

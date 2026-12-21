@@ -12,9 +12,9 @@ final class LeaseClients: @unchecked Sendable {
         private let lock = NSLock()
         private var epoch: UInt64 = 0
 
-        init(headless: Bool, origin: InvocationSource, lease: LeaseInfo? = nil) {
+        init(overlay: AgentCursorOverlay, origin: InvocationSource, lease: LeaseInfo? = nil) {
             self.lease = lease
-            self.overlay = AgentCursorOverlay(isHeadless: headless)
+            self.overlay = overlay
             self.origin = origin
         }
 
@@ -25,6 +25,7 @@ final class LeaseClients: @unchecked Sendable {
 
     private let lock = NSLock()
     private let headless: Bool
+    private let makeOverlay: @Sendable (Bool) -> AgentCursorOverlay
     private var clients: [String: Client] = [:]
     // The main run loop owns a painted receipt until its release fade completes.
     // Keep only a weak handle so a new writer can supersede it cleanly.
@@ -35,13 +36,19 @@ final class LeaseClients: @unchecked Sendable {
     private var tails: [Tail] = []
     let unleased: Client
 
-    init(headless: Bool) {
+    init(
+        headless: Bool,
+        makeOverlay: @escaping @Sendable (Bool) -> AgentCursorOverlay = { AgentCursorOverlay(isHeadless: $0) }
+    ) {
         self.headless = headless
-        self.unleased = Client(headless: headless, origin: .directUI)
+        self.makeOverlay = makeOverlay
+        self.unleased = Client(overlay: makeOverlay(headless), origin: .directUI)
     }
 
     /// Arm and disarm are serialized with client membership, not with the entire RPC.
     /// Re-arming on every concurrent app would reset the monitor's physical pointer baseline.
+    /// Read-only `.stream` leases (`!lease.mode.controlsInput`) NEVER arm `PhysicalInputMonitor`
+    /// or require Carbon emergency-stop hotkey registration.
     func register(
         _ lease: LeaseInfo,
         origin: InvocationSource,
@@ -59,10 +66,12 @@ final class LeaseClients: @unchecked Sendable {
                 throw LeaseError.leaseInvalidOrExpired(leaseId: lease.leaseId)
             }
             // A monitor trips before its revocation callbacks run. A stale client still in
-            // teardown must not prevent a newly acquired grant from re-arming monitors.
-            let previous = clients.values.compactMap(\.lease)
-            if !previous.contains(where: live) { try arm() }
-            clients[lease.leaseId] = Client(headless: headless, origin: origin, lease: lease)
+            // teardown must not prevent a newly acquired input grant from re-arming monitors.
+            if lease.mode.controlsInput {
+                let previous = clients.values.compactMap(\.lease)
+                if !previous.contains(where: { $0.mode.controlsInput && live($0) }) { try arm() }
+            }
+            clients[lease.leaseId] = Client(overlay: makeOverlay(headless), origin: origin, lease: lease)
             var replaced: [AgentCursorOverlay] = []
             tails.removeAll { tail in
                 guard let overlay = tail.overlay else { return true }
@@ -73,6 +82,13 @@ final class LeaseClients: @unchecked Sendable {
             return replaced
         }
         for overlay in replaced { overlay.hideImmediately() }
+        if !headless, !replaced.isEmpty, !Thread.isMainThread {
+            DispatchQueue.main.async {
+                withExtendedLifetime(replaced) {
+                    for overlay in replaced { overlay.disposeOnMain() }
+                }
+            }
+        }
         unleased.invalidateReads()
         unleased.overlay.hideImmediately()
     }
@@ -83,6 +99,13 @@ final class LeaseClients: @unchecked Sendable {
             return tails.compactMap(\.overlay)
         }
         for overlay in visible { overlay.hideImmediately() }
+        if !headless, !visible.isEmpty, !Thread.isMainThread {
+            DispatchQueue.main.async {
+                withExtendedLifetime(visible) {
+                    for overlay in visible { overlay.disposeOnMain() }
+                }
+            }
+        }
         unleased.invalidateReads()
         unleased.overlay.hideImmediately()
     }
@@ -92,7 +115,11 @@ final class LeaseClients: @unchecked Sendable {
         var finish = false
         let retired = lock.withLock { () -> Client? in
             guard let client = clients.removeValue(forKey: lease.leaseId) else { return nil }
-            if clients.isEmpty { disarm() }
+            if lease.mode.controlsInput,
+               !clients.values.compactMap(\.lease).contains(where: \.mode.controlsInput)
+            {
+                disarm()
+            }
             if reason == "released", lease.mode.controlsInput,
                !clients.values.compactMap(\.lease).contains(where: lease.conflicts)
             {
@@ -110,6 +137,20 @@ final class LeaseClients: @unchecked Sendable {
             retired.overlay.finishNormally()
         } else {
             retired.overlay.hideImmediately()
+        }
+        // Guarantee final release of the retired client (and any lazily created AppKit
+        // NSPanel / NSView owned by its AgentCursorOverlay) occurs on the main thread,
+        // even when `revoke` runs from a lease timer or HTTP worker thread.
+        if !headless {
+            if Thread.isMainThread {
+                if !finish { retired.overlay.disposeOnMain() }
+            } else {
+                DispatchQueue.main.async {
+                    withExtendedLifetime(retired) {
+                        if !finish { retired.overlay.disposeOnMain() }
+                    }
+                }
+            }
         }
         return retired.origin
     }

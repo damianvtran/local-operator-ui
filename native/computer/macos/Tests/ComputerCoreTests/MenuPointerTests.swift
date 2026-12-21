@@ -1,4 +1,5 @@
 import AppKit
+import os
 import Testing
 @testable import ComputerCore
 @testable import LocalOperatorComputer
@@ -125,7 +126,6 @@ struct MenuPointerTests {
                             enabled: item.isEnabled,
                             hidden: item.isHidden,
                             selected: hovered && itemIdx == 0,
-                            hasURL: itemIdx == 9 || itemIdx == 4,
                             bounds: Rect(x: 120, y: Double(24 + 24 * itemIdx), width: 320, height: 24)
                         )
                     }
@@ -383,5 +383,82 @@ struct MenuPointerTests {
         c.title = "Workspace"
         c.policy = PolicyEngine(userConfig: UserPolicyConfig(blockedApps: [target.appId]))
         denied()
+    }
+
+    @Test("R4: Only top-level AXApplication fallback depth-1 AXMenuBar is skipped; nested WAI-ARIA menubars stay intact")
+    func systemMenuBarPruningPreservesNestedWebAreaMenubars() {
+        // App-root fallback (no window found) skips macOS retained system menu bar at depth 1.
+        #expect(AccessibilityEngine.shouldSkipSystemMenuBarNode(role: kAXMenuBarRole, depth: 1, isApplicationRoot: true) == true)
+        #expect(AccessibilityEngine.shouldSkipSystemMenuBarNode(role: kAXMenuBarItemRole, depth: 1, isApplicationRoot: true) == true)
+        // Non-menubar children of AXApplication (e.g., AXWindow) are never skipped.
+        #expect(AccessibilityEngine.shouldSkipSystemMenuBarNode(role: kAXWindowRole, depth: 1, isApplicationRoot: true) == false)
+        // WAI-ARIA role="menubar" inside a window or AXWebArea (e.g., Google Docs) is ALWAYS preserved.
+        for depth in [0, 1, 2, 4, 8] {
+            #expect(AccessibilityEngine.shouldSkipSystemMenuBarNode(role: kAXMenuBarRole, depth: depth, isApplicationRoot: false) == false)
+            #expect(AccessibilityEngine.shouldSkipSystemMenuBarNode(role: kAXMenuBarItemRole, depth: depth, isApplicationRoot: false) == false)
+        }
+        // Even under AXApplication root fallback, nested WAI-ARIA menubars (depth > 1) stay intact.
+        for depth in [2, 3, 6] {
+            #expect(AccessibilityEngine.shouldSkipSystemMenuBarNode(role: kAXMenuBarRole, depth: depth, isApplicationRoot: true) == false)
+            #expect(AccessibilityEngine.shouldSkipSystemMenuBarNode(role: kAXMenuBarItemRole, depth: depth, isApplicationRoot: true) == false)
+        }
+    }
+
+    @MainActor @Test("D1: Closed menu drops post-action and mid-ripple point to unanchored status chip without affecting non-menu desktop cursors")
+    func closedMenuReceiptDropsPointWithoutAffectingNonMenuDesktopCursor() {
+        let win = CursorWindow(pid: 55, id: "42", bounds: CGRect(x: 60, y: 100, width: 640, height: 400))
+        let popup = CursorWindow(
+            pid: 55, id: "78", bounds: CGRect(x: 120, y: 24, width: 320, height: 350),
+            layer: Int(CGWindowLevelForKey(.popUpMenuWindow))
+        )
+        let menuPt = CGPoint(x: 280, y: 36)
+        let menuAnchor = CursorAnchor(point: menuPt, window: win, menuSurface: popup)
+        let regularPt = CGPoint(x: 240, y: 220)
+        let regularAnchor = CursorAnchor(point: regularPt, window: win)
+
+        // 1. Post-action helper: closed menu drops point to nil; still-open menu keeps point;
+        //    non-menu desktop cursor keeps fallbackPoint.
+        #expect(InputEngine.resolvedMenuReceiptPoint(anchor: menuAnchor, visibleAnchor: nil, fallbackPoint: menuPt) == nil)
+        #expect(InputEngine.resolvedMenuReceiptPoint(anchor: menuAnchor, visibleAnchor: menuAnchor, fallbackPoint: menuPt) == menuPt)
+        #expect(InputEngine.resolvedMenuReceiptPoint(anchor: regularAnchor, visibleAnchor: nil, fallbackPoint: regularPt) == regularPt)
+
+        // 2. Mid-ripple paint-time drop: menu surface closes mid-ripple -> transitions cleanly
+        //    to unanchored `.thinking` status chip (`cgPoint == nil`).
+        let isMenuVisible = OSAllocatedUnfairLock(initialState: true)
+        let overlay = AgentCursorOverlay(
+            isHeadless: true,
+            menuVisibilityChecker: { _ in isMenuVisible.withLock { $0 } }
+        )
+        let menuClick = CursorClickTarget(anchor: menuAnchor, status: "Browser · Click")
+        overlay.seedPlaybackForTesting(
+            mount: .desktopPoint(menuAnchor),
+            mode: .click,
+            point: menuPt,
+            label: "Click",
+            click: menuClick,
+            at: 1.0
+        )
+        #expect(overlay.evaluateMenuDropForTesting(now: 1.02) == false)
+        #expect(overlay.snapshot.cgPoint == menuPt && overlay.snapshot.mode == .click)
+
+        isMenuVisible.withLock { $0 = false }
+        #expect(overlay.evaluateMenuDropForTesting(now: 1.04) == true)
+        #expect(overlay.snapshot.visible == true)
+        #expect(overlay.snapshot.cgPoint == nil)
+        #expect(overlay.snapshot.mode == .thinking)
+        #expect(overlay.snapshot.label == "Browser · Click")
+
+        // 3. Non-menu desktop click receipt is NEVER dropped even when checker returns false.
+        let regularClick = CursorClickTarget(anchor: regularAnchor, status: "Browser · Click")
+        overlay.seedPlaybackForTesting(
+            mount: .desktopPoint(regularAnchor),
+            mode: .click,
+            point: regularPt,
+            label: "Click",
+            click: regularClick,
+            at: 2.0
+        )
+        #expect(overlay.evaluateMenuDropForTesting(now: 2.02) == false)
+        #expect(overlay.snapshot.cgPoint == regularPt && overlay.snapshot.mode == .click)
     }
 }

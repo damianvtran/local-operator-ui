@@ -323,6 +323,220 @@ struct ScopedComputerTests {
         manager.interruptByUser()
         #expect(!cursors[1].snapshot.visible)
     }
+
+    @Test("R1: Read-only .stream leases never arm or disarm input monitors, while .input/.background arm once until last release")
+    func streamLeaseNeverArmsOrDisarmsMonitors() throws {
+        let manager = LeaseManager()
+        let clients = LeaseClients(headless: true)
+        let events = OSAllocatedUnfairLock(initialState: [String]())
+        manager.setRevocationHandler { lease, reason in
+            clients.revoke(lease, reason: reason) { events.withLock { $0.append("disarm") } }
+        }
+        defer { manager.interruptByUser() }
+
+        // 1. Read-only .stream lease MUST NOT call arm (would throw 503 if invoked) or disarm.
+        let streamLease = try manager.acquire(
+            sessionId: "s-stream", turnId: nil, workerId: nil, mode: .stream,
+            target: Target(appId: "com.apple.Safari"), ttlSeconds: 60
+        )
+        try clients.register(streamLease, origin: .agentTool, manager: manager) {
+            events.withLock { $0.append("arm-unexpected") }
+            throw ComputerAPIError(httpStatus: 503, code: "emergency_stop_unavailable", message: "hotkey blocked")
+        }
+        _ = try manager.release(leaseId: streamLease.leaseId, sessionId: "s-stream")
+        #expect(events.withLock { $0 }.isEmpty)
+
+        // 2. Concurrent .background leases arm once on first and disarm only when the last ends.
+        let bg1 = try acquire(manager, "s1", "test.app1", 11, mode: .background)
+        try clients.register(bg1, origin: .agentTool, manager: manager) { events.withLock { $0.append("arm") } }
+        let bg2 = try acquire(manager, "s2", "test.app2", 22, mode: .background)
+        try clients.register(bg2, origin: .agentTool, manager: manager) { events.withLock { $0.append("arm") } }
+        #expect(events.withLock { $0 } == ["arm"])
+        _ = try manager.release(leaseId: bg1.leaseId, sessionId: "s1")
+        #expect(events.withLock { $0 } == ["arm"])
+        _ = try manager.release(leaseId: bg2.leaseId, sessionId: "s2")
+        #expect(events.withLock { $0 } == ["arm", "disarm"])
+
+        // 3. Foreground .input lease arms once and disarms on release.
+        let fg = try acquire(manager, "s3", "test.app3", 33, mode: .input)
+        try clients.register(fg, origin: .agentTool, manager: manager) { events.withLock { $0.append("arm") } }
+        _ = try manager.release(leaseId: fg.leaseId, sessionId: "s3")
+        #expect(events.withLock { $0 } == ["arm", "disarm", "arm", "disarm"])
+    }
+
+    @Test("R2: Off-main lease release and interruption deallocate non-headless AgentCursorOverlay strictly on main thread")
+    func offMainReleaseDeallocatesOverlayOnMainThread() async throws {
+        let deinitOnMain = OSAllocatedUnfairLock(initialState: [Bool]())
+        let manager = LeaseManager()
+        let clients = LeaseClients(headless: false) { headless in
+            AgentCursorOverlay(
+                isHeadless: headless,
+                onDeinitForTesting: { isMain in
+                    deinitOnMain.withLock { $0.append(isMain) }
+                }
+            )
+        }
+        manager.setRevocationHandler { lease, reason in
+            clients.revoke(lease, reason: reason) {}
+        }
+        defer { manager.interruptByUser() }
+
+        // Acquire + explicitly release (finish == true while logically hidden) from a background queue.
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    #expect(!Thread.isMainThread)
+                    let l1 = try manager.acquire(
+                        sessionId: "bg-offmain-1", turnId: nil, workerId: nil, mode: .background,
+                        target: Target(appId: "test.offmain.A", windowId: "101"), ttlSeconds: 30, backgroundPID: 101
+                    )
+                    try clients.register(l1, origin: .agentTool, manager: manager) {}
+                    _ = try manager.release(leaseId: l1.leaseId, sessionId: "bg-offmain-1")
+
+                    // Also exercise immediate interruption (finish == false) from a background queue.
+                    let l2 = try manager.acquire(
+                        sessionId: "bg-offmain-2", turnId: nil, workerId: nil, mode: .background,
+                        target: Target(appId: "test.offmain.B", windowId: "102"), ttlSeconds: 30, backgroundPID: 102
+                    )
+                    try clients.register(l2, origin: .agentTool, manager: manager) {}
+                    _ = manager.interruptByUser(reason: "physical", matchingLeaseId: l2.leaseId)
+                    cont.resume()
+                } catch {
+                    cont.resume(throwing: error)
+                }
+            }
+        }
+
+        // Wait for queued main-thread teardown closures to run and release both retired overlays.
+        let deadline = Date().addingTimeInterval(2.0)
+        while deinitOnMain.withLock({ $0.count }) < 2 && Date() < deadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        let observed = deinitOnMain.withLock { $0 }
+        #expect(observed.count == 2)
+        #expect(observed.allSatisfy { $0 == true })
+    }
+
+    @Test("R3+D2: direct_ui /cursor/state refuses to promote .app-scoped lease and drops paint when lease revokes mid-boot")
+    func directUICursorStateRespectsAppScopeAndMidBootRevocation() async throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lop-r3-d2-\(UUID().uuidString.lowercased())")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let delegate = CompanionAppDelegate(
+            options: CompanionLaunchOptions(
+                configDirOverride: tmpDir.path,
+                controlKeyOverride: "ctrl-r3-d2",
+                disableHotkey: true,
+                isHeadless: true
+            )
+        )
+
+        // 1. Acquire an `.app`-scoped input lease and verify `direct_ui` POST /cursor/state
+        //    cannot promote it to `.desktop` level.
+        let appAcquireCtx = AuthenticatedRequestContext(
+            requestId: "req-app-acq",
+            invocationSource: .agentTool,
+            sessionId: "sess-r3",
+            turnId: nil,
+            workerId: nil,
+            leaseId: nil,
+            hasValidControlKey: false,
+            cursorScope: .app
+        )
+        let appLease = try #require(try await delegate.handleLease(
+            context: appAcquireCtx,
+            params: LeaseParams(operation: .acquire, mode: .input, target: Target(appId: "com.apple.Notes"), ttlSeconds: 30)
+        ).lease)
+        #expect(appLease.cursorScope == .app)
+
+        let directOnAppCtx = AuthenticatedRequestContext(
+            requestId: "req-app-cur",
+            invocationSource: .directUI,
+            sessionId: "sess-r3",
+            turnId: nil,
+            workerId: nil,
+            leaseId: appLease.leaseId,
+            hasValidControlKey: true,
+            cursorScope: .desktop
+        )
+        let blockedRes = try await delegate.handleCursorState(
+            context: directOnAppCtx,
+            params: CursorStateParams(mode: .click, x: 100, y: 120, label: "Should not paint")
+        )
+        #expect(blockedRes.visible == false && blockedRes.mode == .hidden)
+        _ = try await delegate.handleLease(
+            context: AuthenticatedRequestContext(
+                requestId: "req-app-rel", invocationSource: .agentTool, sessionId: "sess-r3",
+                turnId: nil, workerId: nil, leaseId: appLease.leaseId, hasValidControlKey: false
+            ),
+            params: LeaseParams(operation: .release)
+        )
+
+        // 2. Acquire a `.desktop`-scoped direct_ui lease and revoke it mid-boot via test hook;
+        //    verify handleCursorState drops the stale presentation cleanly.
+        let desktopAcquireCtx = AuthenticatedRequestContext(
+            requestId: "req-desk-acq",
+            invocationSource: .directUI,
+            sessionId: "sess-d2",
+            turnId: nil,
+            workerId: nil,
+            leaseId: nil,
+            hasValidControlKey: true,
+            cursorScope: .desktop
+        )
+        let desktopLease = try #require(try await delegate.handleLease(
+            context: desktopAcquireCtx,
+            params: LeaseParams(operation: .acquire, mode: .input, target: Target(appId: "com.apple.Notes"), ttlSeconds: 30)
+        ).lease)
+        #expect(desktopLease.cursorScope == .desktop)
+
+        let directOnDeskCtx = AuthenticatedRequestContext(
+            requestId: "req-desk-cur",
+            invocationSource: .directUI,
+            sessionId: "sess-d2",
+            turnId: nil,
+            workerId: nil,
+            leaseId: desktopLease.leaseId,
+            hasValidControlKey: true,
+            cursorScope: .desktop
+        )
+        delegate.beforeDirectLeaseCursorApplyForTesting = {
+            _ = try? await delegate.handleLease(
+                context: directOnDeskCtx,
+                params: LeaseParams(operation: .release)
+            )
+        }
+        let revokedMidBootRes = try await delegate.handleCursorState(
+            context: directOnDeskCtx,
+            params: CursorStateParams(mode: .click, x: 200, y: 240, label: "Mid-boot revoked")
+        )
+        #expect(revokedMidBootRes.visible == false && revokedMidBootRes.mode == .hidden)
+
+        // 3. Without mid-boot revocation, a valid `.desktop`-scoped direct_ui lease succeeds.
+        delegate.beforeDirectLeaseCursorApplyForTesting = nil
+        let liveLease = try #require(try await delegate.handleLease(
+            context: desktopAcquireCtx,
+            params: LeaseParams(operation: .acquire, mode: .input, target: Target(appId: "com.apple.Notes"), ttlSeconds: 30)
+        ).lease)
+        let liveCtx = AuthenticatedRequestContext(
+            requestId: "req-desk-live",
+            invocationSource: .directUI,
+            sessionId: "sess-d2",
+            turnId: nil,
+            workerId: nil,
+            leaseId: liveLease.leaseId,
+            hasValidControlKey: true,
+            cursorScope: .desktop
+        )
+        let okRes = try await delegate.handleCursorState(
+            context: liveCtx,
+            params: CursorStateParams(mode: .click, x: 200, y: 240, label: "Desktop ok")
+        )
+        #expect(okRes.visible == true && okRes.mode == .click)
+        _ = try await delegate.handleLease(context: liveCtx, params: LeaseParams(operation: .release))
+    }
 }
 
 private final class MockAnonymizeHandler: ComputerHostHandler, @unchecked Sendable {

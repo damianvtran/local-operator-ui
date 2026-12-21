@@ -21,7 +21,6 @@ struct ApplicationMenu {
         var enabled = false
         var hidden = false
         var selected: Bool?
-        var hasURL = false
         var bounds: Rect?
         var children: [AXUIElement] = []
     }

@@ -946,6 +946,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
                         pathPrefix: "0",
                         depth: 0,
                         maxDepth: depthLimit,
+                        isApplicationRoot: CFEqual(rootElement, axApp),
                         rawNodes: &retryNodes,
                         identityToElement: &retryControls,
                         truncated: &retryTruncated
@@ -1066,6 +1067,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
             pathPrefix: "0",
             depth: 0,
             maxDepth: depthLimit,
+            isApplicationRoot: CFEqual(rootElement, axApp),
             rawNodes: &rawNodes,
             identityToElement: &identityToElement,
             truncated: &truncated
@@ -1164,7 +1166,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
     private static let menuAttributes = [
         kAXRoleAttribute, kAXSubroleAttribute, kAXIdentifierAttribute,
         kAXTitleAttribute, kAXEnabledAttribute, kAXHiddenAttribute,
-        kAXSelectedAttribute, kAXURLAttribute, kAXPositionAttribute,
+        kAXSelectedAttribute, kAXPositionAttribute,
         kAXSizeAttribute, kAXChildrenAttribute, kAXVisibleChildrenAttribute,
     ]
 
@@ -1178,15 +1180,15 @@ public final class AccessibilityEngine: @unchecked Sendable {
         var point = CGPoint.zero
         var size = CGSize.zero
         var bounds: Rect?
-        if CFGetTypeID(values[8] as CFTypeRef) == AXValueGetTypeID(),
-           CFGetTypeID(values[9] as CFTypeRef) == AXValueGetTypeID(),
-           AXValueGetValue(values[8] as! AXValue, .cgPoint, &point),
-           AXValueGetValue(values[9] as! AXValue, .cgSize, &size)
+        if CFGetTypeID(values[7] as CFTypeRef) == AXValueGetTypeID(),
+           CFGetTypeID(values[8] as CFTypeRef) == AXValueGetTypeID(),
+           AXValueGetValue(values[7] as! AXValue, .cgPoint, &point),
+           AXValueGetValue(values[8] as! AXValue, .cgSize, &size)
         {
             bounds = Rect(x: point.x, y: point.y, width: size.width, height: size.height)
         }
-        let children = values[10] as? [AXUIElement] ?? []
-        let visible = values[11] as? [AXUIElement]
+        let children = values[9] as? [AXUIElement] ?? []
+        let visible = values[10] as? [AXUIElement]
         return ApplicationMenu.Item(
             pid: pid,
             role: role,
@@ -1196,7 +1198,6 @@ public final class AccessibilityEngine: @unchecked Sendable {
             enabled: values[4] as? Bool == true,
             hidden: values[5] as? Bool == true,
             selected: values[6] as? Bool,
-            hasURL: values[7] is URL || values[7] is String,
             bounds: bounds,
             children: role == kAXMenuRole ? (visible ?? children) : children
         )
@@ -1918,6 +1919,18 @@ public final class AccessibilityEngine: @unchecked Sendable {
 
     // MARK: - Private AX Helpers
 
+    /// Only skip the macOS system `AXMenuBar` directly attached to an `AXApplication` root
+    /// fallback (`isApplicationRoot && depth == 1`), which retains closed OS menu trees and
+    /// is handled by `ApplicationMenu`. Never prune WAI-ARIA `role="menubar"` toolbars nested
+    /// inside `AXWindow` or `AXWebArea` subtrees (e.g., Google Docs).
+    package static func shouldSkipSystemMenuBarNode(
+        role: String,
+        depth: Int,
+        isApplicationRoot: Bool
+    ) -> Bool {
+        isApplicationRoot && depth == 1 && (role == kAXMenuBarRole || role == kAXMenuBarItemRole)
+    }
+
     private func traverse(
         element: AXUIElement,
         parentIdentity: String?,
@@ -1925,6 +1938,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
         pathPrefix: String,
         depth: Int,
         maxDepth: Int,
+        isApplicationRoot: Bool,
         rawNodes: inout [RawAXNode],
         identityToElement: inout [String: AXControl],
         truncated: inout Bool
@@ -2014,9 +2028,12 @@ public final class AccessibilityEngine: @unchecked Sendable {
             batchChildrenResolved = true
         }
 
-        // App fallback can contain the entire retained menu hierarchy. Only
-        // the scoped, hit-tested menu pass may publish application menus.
-        if role == kAXMenuBarRole || role == kAXMenuBarItemRole { return }
+        // App fallback can contain the entire retained OS menu hierarchy at depth 1.
+        // Only the scoped, hit-tested ApplicationMenu pass publishes system menus,
+        // while WAI-ARIA menubars inside AXWindow/AXWebArea subtrees stay intact.
+        if Self.shouldSkipSystemMenuBarNode(role: role, depth: depth, isApplicationRoot: isApplicationRoot) {
+            return
+        }
         let actions = copyActionNames(element)
         let name = Self.nonEmpty(title) ?? Self.nonEmpty(desc)
         let bounds: Rect?
@@ -2081,6 +2098,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 pathPrefix: "\(pathPrefix).\(childIdx)",
                 depth: depth + 1,
                 maxDepth: maxDepth,
+                isApplicationRoot: isApplicationRoot,
                 rawNodes: &rawNodes,
                 identityToElement: &identityToElement,
                 truncated: &truncated

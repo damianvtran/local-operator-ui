@@ -133,6 +133,9 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     /// Routes a Pill mic press to Electron main while main has declared Voice Lock live mode
     /// available (`host_voice_routing`); otherwise the press enables capture locally as before.
     private let voiceToggleRouter = HostVoiceToggleRouter()
+    /// Test hook invoked right after `ensureAppKitBooted()` in `handleCursorState` to exercise
+    /// mid-boot lease revocation deterministically without requiring live AppKit startup.
+    package var beforeDirectLeaseCursorApplyForTesting: (@Sendable () async -> Void)?
 
     // Lock-protected hot snapshot for sub-millisecond off-MainActor `/status`.
     private let statusCacheLock = NSLock()
@@ -2140,15 +2143,42 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         // Direct UI callers with an explicit leaseId update ONLY their own lease overlay.
         if context.leaseId != nil {
             let lease = try leaseManager.validateRequest(context)
-            guard let leaseOverlay = leaseClients.client(for: lease.leaseId)?.overlay else {
+            // Never promote a window-bound (`.app`-scoped) direct_ui lease to `.desktop` level.
+            guard params.mode == .hidden || lease.cursorScope != .app else {
+                return hidden
+            }
+            guard leaseClients.client(for: lease.leaseId) != nil else {
                 return hidden
             }
             if !options.isHeadless && params.mode != .hidden {
                 guard context.invocationSource == .directUI, context.hasValidControlKey else { return hidden }
                 await ensureAppKitBooted()
             }
-            let snap = leaseOverlay.apply(params: params)
-            return CursorStateResult(ok: true, visible: snap.visible, mode: snap.mode)
+            if let hook = beforeDirectLeaseCursorApplyForTesting {
+                await hook()
+            }
+            // Revalidate lease ownership & client registration AFTER any AppKit boot hop so
+            // a lease revoked mid-boot can never paint onto a stale overlay.
+            guard let liveLease = try? leaseManager.validateRequest(context),
+                  liveLease.leaseId == lease.leaseId,
+                  let liveOverlay = leaseClients.client(for: liveLease.leaseId)?.overlay
+            else {
+                return hidden
+            }
+            if params.mode == .hidden {
+                let snap = liveOverlay.apply(params: params)
+                return CursorStateResult(ok: true, visible: snap.visible, mode: snap.mode)
+            }
+            var resultSnap = AgentCursorOverlay.StateSnapshot(visible: false, mode: .hidden, cgPoint: nil, label: nil)
+            let emitted = LeaseBoundCursorEmitter.emitIfLeaseValid(
+                leaseManager: leaseManager,
+                lease: liveLease,
+                requiredMode: liveLease.mode
+            ) { leaseGuard in
+                resultSnap = liveOverlay.apply(params: params, leaseGuard: leaseGuard)
+            }
+            guard emitted else { return hidden }
+            return CursorStateResult(ok: true, visible: resultSnap.visible, mode: resultSnap.mode)
         }
 
         // Legacy unleased manual endpoint has no target. It may never create a second
