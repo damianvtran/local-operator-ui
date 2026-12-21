@@ -393,7 +393,7 @@ test("the preview under Agent and team grouping shows agent headings, never the 
 			.sort(),
 		["budget", "launch", "question", "report"],
 	);
-	// Leaving Agent and team for the stored default restores Today / This week.
+	// Leaving Agent and team for the stored default restores the time sections.
 	await act(async () => {
 		store.setState({
 			chatSidebarView: { ...lib.DEFAULT_SIDEBAR_VIEW, groupBy: "section" },
@@ -403,7 +403,7 @@ test("the preview under Agent and team grouping shows agent headings, never the 
 		[...root.querySelectorAll("[data-sidebar-section-heading]")].map(
 			(n) => n.textContent,
 		),
-		["Today", "This week"],
+		["Pinned", "Today", "This week"],
 	);
 });
 
@@ -458,14 +458,14 @@ test("pinned chats writes its own field, and the preview's Pinned sample splits 
 		...today(),
 		pinnedChats: "list",
 	});
-	// One list: the pin order, no tag heading inside Pinned; Today still splits.
+	// One list: the pin order, no tag heading inside Pinned; Today stays unsplit.
 	assert.deepEqual(order().slice(0, 4), [
 		"Pinned",
 		"report",
 		"launch",
 		"Today",
 	]);
-	assert.deepEqual(names(), ["Pinned", "Today", "Work", "This week"]);
+	assert.deepEqual(names(), ["Pinned", "Today", "This week"]);
 	await press(tab(container, "appearance.sidebar-pinned", "By tag"));
 	same();
 	assert.equal(store.getState().sidebarAppearance.pinnedChats, "tag");
@@ -512,7 +512,8 @@ test("the preview's Pinned follows the user's own Split time sections by tag: As
 	};
 	const pick = (label) =>
 		press(tab(container, "appearance.sidebar-pinned", label));
-	const FLAT = "Pinned,report,launch,Today,Work";
+	const FLAT_OFF = "Pinned,report,launch,Today,question";
+	const FLAT_ON = "Pinned,report,launch,Today,Work";
 	const SPLIT = "Pinned,Work,launch,Home,report";
 	const split = (tagsEnabled) =>
 		act(async () => {
@@ -521,12 +522,12 @@ test("the preview's Pinned follows the user's own Split time sections by tag: As
 			});
 		});
 	await split(false);
-	assert.equal(order(), FLAT, "unsplit: As today is flat");
+	assert.equal(order(), FLAT_OFF, "unsplit: As today is flat");
 	await pick("By tag");
 	same();
 	assert.equal(order(), SPLIT, "unsplit: By tag still splits");
 	await pick("One list");
-	assert.equal(order(), FLAT);
+	assert.equal(order(), FLAT_OFF);
 	await pick("As today");
 	await split(true);
 	same();
@@ -535,13 +536,13 @@ test("the preview's Pinned follows the user's own Split time sections by tag: As
 	assert.equal(order(), SPLIT);
 	await pick("One list");
 	same();
-	assert.equal(order(), FLAT, "split: One list is always flat");
+	assert.equal(order(), FLAT_ON, "split: One list is always flat");
 	await pick("As today");
 	await split(false);
 	same();
 	assert.equal(
 		order(),
-		FLAT,
+		FLAT_OFF,
 		"turning the split off flattens As today in place",
 	);
 });
@@ -816,27 +817,38 @@ test("the preview's Time section splits Today by tag only where the real list do
 			rows: root.querySelectorAll("[data-preview-row]").length,
 		};
 	};
-	// The default view has tags off: the real list draws Today's rows under Today.
+	// The default view has tags off: the real list draws Pinned and Today's rows flat.
 	const off = await drawn(true, false);
-	assert.deepEqual(off.heads, ["Today", "This week"]);
+	assert.deepEqual(off.heads, ["Pinned", "Today", "This week"]);
 	assert.deepEqual(off.order, [
-		"Today",
-		"launch",
+		"Pinned",
 		"report",
+		"launch",
+		"Today",
 		"question",
 		"This week",
 		"budget",
 	]);
-	// Switch on, with the capability: the tag sub-headings split Today.
+	// Switch on, with the capability: the tag sub-headings split Pinned (As today)
+	// and Today alike.
 	const on = await drawn(true, true);
-	assert.deepEqual(on.heads, ["Today", "Work", "Home", "This week"]);
-	assert.deepEqual(on.order, [
+	assert.deepEqual(on.heads, [
+		"Pinned",
+		"Work",
+		"Home",
 		"Today",
 		"Work",
+		"This week",
+	]);
+	assert.deepEqual(on.order, [
+		"Pinned",
+		"Work",
 		"launch",
-		"question",
 		"Home",
 		"report",
+		"Today",
+		"Work",
+		"question",
 		"This week",
 		"budget",
 	]);
