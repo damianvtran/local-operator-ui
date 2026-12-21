@@ -26,7 +26,7 @@
 	"ui.settings.speech.voice_lock.sensitivity_option": "{preset, select, relaxed {Relajada} standard {Estándar} strict {Estricta} other {Estándar}}",
 	"ui.settings.speech.voice_lock.fail_mode_label": "Cuando Voice Lock no puede verificar",
 	"ui.settings.speech.voice_lock.fail_mode_closed": "Estricto (cierre seguro) — bloquear dictado sin filtro",
-	"ui.settings.speech.voice_lock.fail_mode_passthrough": "Mejor esfuerzo (recomendado) — avisar e insertar (solo dictado supervisado)",
+	"ui.settings.speech.voice_lock.fail_mode_passthrough": "Mejor esfuerzo (recomendado) — añadir el texto sin filtrar a tu borrador. Sin avisos para clips cortos.",
 	"ui.settings.speech.voice_lock.profile_summary": "{label} · {samples, plural, one {# muestra} many {# de muestras} other {# muestras}} · Calibrado: {date}",
 	"ui.settings.speech.voice_lock.no_profile": "Aún no hay ningún perfil de voz calibrado.",
 	"ui.settings.speech.voice_lock.calibrate": "Calibrar voz",

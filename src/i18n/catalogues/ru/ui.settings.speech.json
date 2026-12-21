@@ -26,7 +26,7 @@
 	"ui.settings.speech.voice_lock.sensitivity_option": "{preset, select, relaxed {Мягкая} standard {Стандартная} strict {Строгая} other {Стандартная}}",
 	"ui.settings.speech.voice_lock.fail_mode_label": "Если Voice Lock не может проверить голос",
 	"ui.settings.speech.voice_lock.fail_mode_closed": "Строгий (отказ по умолчанию) — блокировать диктовку без фильтра",
-	"ui.settings.speech.voice_lock.fail_mode_passthrough": "По возможности (рекомендуется) — предупредить и вставить (только при вашем участии)",
+	"ui.settings.speech.voice_lock.fail_mode_passthrough": "По возможности (рекомендуется) — добавлять в черновик текст без фильтрации. Для коротких записей — без предупреждения.",
 	"ui.settings.speech.voice_lock.profile_summary": "{label} · {samples, plural, one {# образец} few {# образца} many {# образцов} other {# образца}} · Калибровка: {date}",
 	"ui.settings.speech.voice_lock.no_profile": "Голосовой профиль ещё не откалиброван.",
 	"ui.settings.speech.voice_lock.calibrate": "Откалибровать голос",

@@ -1,0 +1,46 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "openai/gpt-6.3-astra",
+  "instance": "328d55ef2292-fr",
+  "session": "328d55ef2292",
+  "date": "2026-12-21",
+  "provider_fallback": null,
+  "repo": "damianvtran/local-operator-ui",
+  "base_head": "5f8de2fce8e7d2cbe4e822ac4505f19114412388",
+  "locale": "fr",
+  "namespace": "ui.settings.speech",
+  "status": "passed",
+  "scope": "One-key delta: ui.settings.speech.voice_lock.fail_mode_passthrough (recommended radio option; short-clip warning exception and unfiltered draft insertion).",
+  "reviewed_keys": [
+    "ui.settings.speech.voice_lock.fail_mode_passthrough"
+  ],
+  "translator": {
+    "agent": "i18n-translator",
+    "session": "913e4f542911",
+    "model": "openai/gpt-6.3-astra",
+    "provenance": "Manager-provided candidate handoff."
+  },
+  "independence": "Different agent and session from translator. Independently reviewed supplied bytes; no translation edits or MT service. Locale suffix identifies the receipt within one consolidated pass.",
+  "source_path": "src/i18n/catalogues/en/ui.settings.speech.json",
+  "target_path": "src/i18n/catalogues/fr/ui.settings.speech.json",
+  "context_path": "src/i18n/catalogues/en/ui.settings.speech.context.json",
+  "sha256": {
+    "en": "0795235d6f43daa18b05db2834a11feb732904c868a8390ff89849a769696cae",
+    "fr": "427283ab19321ed668942e8f63e0859517ce154fac0d7379c5e887bef4e6cb0a"
+  },
+  "context_sha256": "bb3a0df2ba57259e67fa6ec9c2b736169419fcb7f2d13584cd962645e29d4eb8",
+  "reference_repo": "damianvtran/local-operator",
+  "reference_sha256": {
+    "i18n/glossary.md": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+    "i18n/style-guides/en.md": "c967c91037be79a7b184b3288b8c0326a261e4adae95b7db06d83e96f8ea6ec7",
+    "i18n/style-guides/fr.md": "ae1519ab7617d19aa826918d607de1d018595094166edbc18aa58f6a8f0a4226"
+  },
+  "review": "Infinitive with «votre»; «non filtré» applies to draft text and «Pas d’avertissement» is limited to short extracts.",
+  "checks": [
+    "Compared with pinned base: only the reviewed key changed; all 92 message keys match English and the sidecar.",
+    "Generator freshness, duplicate scan, context parity, manifest coverage and locale parity tests passed in isolated candidate export.",
+    "Bundled t() and translate() returned the exact label, legend and strict alternative. ICU literal; no arguments, markup, manual bidi controls or hard cell limit. NFC checked.",
+    "Static fit check: the fieldset allows wrapping. No rendered pixel or behavior claim."
+  ],
+  "findings": []
+}

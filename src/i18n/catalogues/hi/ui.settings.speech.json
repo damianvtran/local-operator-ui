@@ -26,7 +26,7 @@
 	"ui.settings.speech.voice_lock.sensitivity_option": "{preset, select, relaxed {नरम} standard {मानक} strict {सख़्त} other {मानक}}",
 	"ui.settings.speech.voice_lock.fail_mode_label": "जब Voice Lock सत्यापित न कर सके",
 	"ui.settings.speech.voice_lock.fail_mode_closed": "सख़्त (विफल होने पर ब्लॉक) — बिना फ़िल्टर डिक्टेशन रोकें",
-	"ui.settings.speech.voice_lock.fail_mode_passthrough": "यथासंभव प्रयास (सुझाया गया) — चेतावनी दें और जोड़ें (केवल प्रत्यक्ष डिक्टेशन)",
+	"ui.settings.speech.voice_lock.fail_mode_passthrough": "यथासंभव प्रयास (सुझाया गया) — टेक्स्ट को बिना फ़िल्टर किए ड्राफ़्ट में जोड़ें। छोटी क्लिप पर चेतावनी नहीं दिखेगी।",
 	"ui.settings.speech.voice_lock.profile_summary": "{label} · {samples, plural, one {# नमूना} other {# नमूने}} · कैलिब्रेट: {date}",
 	"ui.settings.speech.voice_lock.no_profile": "अभी कोई वॉइस प्रोफ़ाइल कैलिब्रेट नहीं हुई है।",
 	"ui.settings.speech.voice_lock.calibrate": "आवाज़ कैलिब्रेट करें",

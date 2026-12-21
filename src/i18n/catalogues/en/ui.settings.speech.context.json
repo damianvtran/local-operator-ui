@@ -173,9 +173,9 @@
 	},
 	"ui.settings.speech.voice_lock.fail_mode_passthrough": {
 		"role": "Radio option label for default best-effort attended passthrough mode",
-		"tone": "Plain, trustworthy recommendation, explicit about attended scope.",
-		"length": "One line beside a radio button. English is 69 characters.",
-		"note": "Recommended default option: shows a warning banner before inserting unfiltered text on attended human composers only (autonomous surfaces still fail closed)."
+		"tone": "Plain recommendation. Limit the no-warning promise to short clips.",
+		"length": "Two short sentences beside a radio button. May wrap. English is 90 characters.",
+		"note": "When Voice Lock cannot verify the speaker, best effort adds unfiltered text to an editable draft without sending it. A successful short-clip fallback shows no composer warning or toast. Other issues may still trigger warnings. Autonomous surfaces still fail closed."
 	},
 	"ui.settings.speech.voice_lock.profile_summary": {
 		"role": "Active voice profile metadata summary line",
