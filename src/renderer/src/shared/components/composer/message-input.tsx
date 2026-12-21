@@ -287,6 +287,15 @@ import {
 	syncGatedPlaceholderFit,
 } from "./textarea-autosize";
 
+// Chromium can fit both drafts and placeholders at layout precision. Reading
+// scrollHeight and writing it back loses the fractional part of a line (e.g.
+// 34.398px becomes 34px), enough for a scrollbar even when the integer
+// scrollHeight and clientHeight agree. Never mix the two sizing paths.
+const NATIVE_TEXTAREA_SIZING = globalThis.CSS?.supports?.(
+	"field-sizing",
+	"content",
+);
+
 /**
  * The capture's words, in the shape the planner takes them.
  *
@@ -8199,9 +8208,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			newMessage.trim().length > 0;
 
 		/*
-		 * Grow with the draft up to `max-h`, then scroll. Runs on every value
-		 * change — typed, transcribed, or restored from the draft store —
-		 * because a native textarea does not grow on its own.
+		 * Fallback for hosts without `field-sizing: content`. In Electron the
+		 * browser handles edits, wrapping, font loads and placeholder changes
+		 * up to `max-h`, without a measurement or an inline height override.
 		 *
 		 * `newMessage`, `isRecording`, `isTranscribing` and `isPreparing` are
 		 * triggers, not reads: the body only touches the ref, so the linter sees
@@ -8243,6 +8252,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			fontScale,
 		});
 		useEffect(() => {
+			if (NATIVE_TEXTAREA_SIZING) return;
 			const el = textareaRef.current;
 			if (!el) return;
 			// On a fresh mount with an empty idle composer, CSS already sizes the
@@ -8308,7 +8318,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			fontFamily,
 			fontScale,
 		]);
-		// Run *after* the autosize effect above. Consume once; neither a later
+		// Run *after* any fallback autosize. Consume once; neither a later
 		// keystroke nor a resize should undo a reader's scroll or grab focus.
 		useEffect(() => {
 			const tail = transcriptTail.current;
@@ -8331,22 +8341,20 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				field.scrollTop = tail.restoreSelection.scrollTop;
 			}
 		}, [conversationId, newMessage, textareaRef, transcriptTail]);
-		useEffect(
-			() =>
-				// Cold bundled WOFF2 faces decode asynchronously after the initial
-				// autosize pass; re-measure once `loadingdone` fires so wrapped drafts
-				// are never left clipped at fallback OS glyph height while still
-				// preserving zero-reflow empty idle mounts.
-				attachTextareaFontLoadRefit({
-					getTextarea: () => textareaRef.current,
-					shouldMeasure: () =>
-						!autosizeStateRef.current.gatedEmpty &&
-						(!autosizeStateRef.current.emptyIdle ||
-							hasMeasuredNonEmpty.current),
-					measure: measureTextareaAutosize,
-				}),
-			[textareaRef],
-		);
+		useEffect(() => {
+			if (NATIVE_TEXTAREA_SIZING) return;
+			// Cold bundled WOFF2 faces decode asynchronously after the initial
+			// autosize pass; re-measure once `loadingdone` fires so wrapped drafts
+			// are never left clipped at fallback OS glyph height while still
+			// preserving zero-reflow empty idle mounts.
+			return attachTextareaFontLoadRefit({
+				getTextarea: () => textareaRef.current,
+				shouldMeasure: () =>
+					!autosizeStateRef.current.gatedEmpty &&
+					(!autosizeStateRef.current.emptyIdle || hasMeasuredNonEmpty.current),
+				measure: measureTextareaAutosize,
+			});
+		}, [textareaRef]);
 
 		/*
 		 * A HOST-GATED EMPTY BOX FITS ITS SENTENCE (#1458 design r1 D3 / UX U9).
@@ -8364,6 +8372,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 */
 		const fittedPlaceholder = useRef<string | null>(null);
 		useLayoutEffect(() => {
+			if (NATIVE_TEXTAREA_SIZING) return;
 			syncGatedPlaceholderFit(
 				textareaRef.current,
 				gatedEmpty,
@@ -8373,8 +8382,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			);
 		});
 		useEffect(() => {
+			if (NATIVE_TEXTAREA_SIZING || !gatedEmpty) return;
 			const el = textareaRef.current;
-			if (!el || !gatedEmpty) return;
+			if (!el) return;
 			let observer: ResizeObserver | null = null;
 			if (typeof ResizeObserver !== "undefined") {
 				let width = el.clientWidth;
@@ -12419,7 +12429,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 												: isSmallView
 													? "max-h-24"
 													: "max-h-28",
-											"resize-none overflow-y-auto bg-transparent",
+											"field-sizing-content resize-none overflow-y-auto bg-transparent",
 											/*
 											 * THE HIGHLIGHT'S OWN SWITCH. `caret-ink` is explicit because `caret-color: auto`
 											 * follows `color`, which is transparent here - an invisible caret in the app's primary input.
@@ -14097,9 +14107,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 						"flex w-full flex-col items-center justify-center-safe",
 						// Only the splash may scroll if even the greeting, first row and
 						// tip cannot fit. The foot and its popup stay outside this slot.
+						// The shared scroller rule keeps `grow` instant even before
+						// first scroll, without suppressing the scrollbar fade (Q3).
 						bandCentred && "min-h-0 grow basis-0 overflow-y-auto",
-						// The band's reason, for the same `grow` flip (Q3, see the band).
-						"transition-none",
 					)}
 				>
 					<div
