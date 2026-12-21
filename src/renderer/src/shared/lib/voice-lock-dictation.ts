@@ -134,9 +134,8 @@ export function hasVoiceLockRegistrySettings(
 /**
  * The dictation surface receiving the transcript.
  *
- * `degraded_passthrough` is ONLY permitted on an attended human composer where
- * the warning banner renders before insertion — NEVER on an autonomous surface
- * (RFC §10.1 / B3).
+ * `degraded_passthrough` is only permitted in an attended human draft, never
+ * on an autonomous surface, even when a short take needs no warning.
  */
 export type VoiceLockDictationSurface = "attended_composer" | "autonomous";
 
@@ -213,7 +212,9 @@ export type VoiceLockDictationVerdict =
 			text: string;
 			/** Subtle non-blocking hint (e.g. background words filtered). */
 			hint: string | null;
-			/** Visible warning banner that MUST be displayed before text insertion. */
+			/** Unverified text must stay in the attended draft, never auto-send. */
+			draftOnly: boolean;
+			/** When present, the warning must paint before text insertion. */
 			degradedWarning: string | null;
 	  }
 	| {
@@ -229,20 +230,14 @@ export type VoiceLockDictationVerdict =
 	  };
 
 /**
- * Map a validated `speaker_isolation.degraded_reason` token to calm,
- * reason-specific pre-insertion warning copy.
- *
- * S-4 safety invariant: MUST ALWAYS return a non-null string for every
- * `degraded_passthrough` reason (including short clips), because callers
- * (`message-input.tsx`, `inline-edit.tsx`, `use-draft-dictation.ts`) key
- * away-delivery refusal (`failAway`), one-press auto-send cancellation
- * (`endDictatedSend`), and `waitForWarningPaint` on `degradedWarning !== null`.
+ * Only the server can identify a short-clip fallback. Missing, malformed or
+ * unfamiliar reasons keep the generic warning; none change delivery policy.
  */
-function degradedWarningForReason(reason: string | undefined): string {
+function degradedWarningForReason(reason: string | undefined): string | null {
 	switch (reason) {
 		case "insufficient_audio":
 		case "low_confidence_short_audio":
-			return t("ui.common.speech.voice_lock.degraded_warning_short_audio");
+			return null;
 		case "profile_not_found":
 		case "profile_recalibration_required":
 		case "personal_auth_required":
@@ -268,6 +263,35 @@ export function evaluateTranscriptionVoiceLock(
 	const text = typeof result?.text === "string" ? result.text : "";
 	const hasText = text.trim().length > 0;
 	const isolation = parseSpeakerIsolation(result?.speaker_isolation);
+
+	// The daemon can enforce Voice Lock before this window refreshes its "off"
+	// setting. Apply the same draft-only rule, but never accept a mode mismatch
+	// when the client explicitly requested isolation.
+	if (
+		isolation?.outcome === "degraded_passthrough" &&
+		isolation.degraded &&
+		!isolation.applied &&
+		(config.mode === "off" || isolation.mode === config.mode)
+	) {
+		if (
+			config.failMode !== "degraded_passthrough" ||
+			surface !== "attended_composer"
+		) {
+			return {
+				kind: "reject",
+				code: "isolation_unavailable",
+				message: t("ui.common.speech.voice_lock.error_unavailable"),
+			};
+		}
+		if (!hasText) return { kind: "empty", hint: emptyTranscriptionMessage() };
+		return {
+			kind: "insert",
+			text,
+			hint: null,
+			draftOnly: true,
+			degradedWarning: degradedWarningForReason(isolation.degraded_reason),
+		};
+	}
 
 	if (config.mode === "voiceprint" || config.mode === "first_speaker") {
 		if (isolation === null) {
@@ -312,6 +336,7 @@ export function evaluateTranscriptionVoiceLock(
 						isolation.background_words_filtered > 0
 							? t("ui.common.speech.voice_lock.ignored_background")
 							: null,
+					draftOnly: false,
 					degradedWarning: null,
 				};
 			}
@@ -319,36 +344,6 @@ export function evaluateTranscriptionVoiceLock(
 				kind: "reject",
 				code: "isolation_unacknowledged",
 				message: t("ui.common.speech.voice_lock.error_unacknowledged"),
-			};
-		}
-
-		if (
-			isolation.mode === config.mode &&
-			isolation.applied === false &&
-			isolation.degraded === true &&
-			isolation.outcome === "degraded_passthrough"
-		) {
-			if (
-				config.failMode === "degraded_passthrough" &&
-				surface === "attended_composer"
-			) {
-				if (!hasText) {
-					return {
-						kind: "empty",
-						hint: emptyTranscriptionMessage(),
-					};
-				}
-				return {
-					kind: "insert",
-					text,
-					hint: null,
-					degradedWarning: degradedWarningForReason(isolation.degraded_reason),
-				};
-			}
-			return {
-				kind: "reject",
-				code: "isolation_unavailable",
-				message: t("ui.common.speech.voice_lock.error_unavailable"),
 			};
 		}
 
@@ -377,34 +372,6 @@ export function evaluateTranscriptionVoiceLock(
 			};
 		}
 		if (
-			isolation.outcome === "degraded_passthrough" &&
-			isolation.degraded &&
-			!isolation.applied
-		) {
-			if (
-				config.failMode !== "degraded_passthrough" ||
-				surface !== "attended_composer"
-			) {
-				return {
-					kind: "reject",
-					code: "isolation_unavailable",
-					message: t("ui.common.speech.voice_lock.error_unavailable"),
-				};
-			}
-			if (!hasText) {
-				return {
-					kind: "empty",
-					hint: emptyTranscriptionMessage(),
-				};
-			}
-			return {
-				kind: "insert",
-				text,
-				hint: null,
-				degradedWarning: degradedWarningForReason(isolation.degraded_reason),
-			};
-		}
-		if (
 			hasText &&
 			isolation.applied &&
 			!isolation.degraded &&
@@ -416,6 +383,7 @@ export function evaluateTranscriptionVoiceLock(
 				kind: "insert",
 				text,
 				hint: t("ui.common.speech.voice_lock.ignored_background"),
+				draftOnly: false,
 				degradedWarning: null,
 			};
 		}
@@ -431,6 +399,7 @@ export function evaluateTranscriptionVoiceLock(
 		kind: "insert",
 		text,
 		hint: null,
+		draftOnly: false,
 		degradedWarning: null,
 	};
 }
