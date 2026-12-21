@@ -402,6 +402,7 @@ const bundle = await build({
 				resetDictatedSendsForTests,
 			} from "./src/renderer/src/features/chat/dictated-send";
 			export { t } from "@shared/i18n";
+			export { toast } from "sonner";
 		`,
 		resolveDir: worktree,
 		loader: "tsx",
@@ -453,6 +454,7 @@ const {
 	composerPlaceholder,
 	isDictationActive,
 	t,
+	toast,
 	resolvePushToTalkBinding,
 	useConversationInputStore,
 	useAsideStore,
@@ -4501,6 +4503,77 @@ test("a transcript parked behind a send reveals the tail only after its text is 
 		mic.next = null;
 	}
 });
+
+// A server-side Voice Lock decision still applies when this window's local
+// settings say "off". Arm a genuine one-press send before the receipt arrives.
+for (const reason of ["insufficient_audio", "low_confidence_short_audio"]) {
+	for (const away of [false, true]) {
+		test(`Send recording: ${reason} ${away ? "cannot follow a switch" : "lands silently as a draft"}`, async () => {
+			useConversationInputStore.setState(RESET);
+			resetDictatedSendsForTests();
+			mic.next = async () => fakeStream();
+			const { calls, spy } = spySends();
+			const response = OK_TRANSCRIPT("yes");
+			response.body.result.speaker_isolation = {
+				mode: "voiceprint",
+				applied: false,
+				degraded: true,
+				outcome: "degraded_passthrough",
+				degraded_reason: reason,
+			};
+			transcription.install([response]);
+			const release = transcription.hold();
+			const frame = await mountAt(A, {
+				dictatedAwayDelivery: true,
+				onSendMessage: spy,
+				recordingProbe: {
+					canUseRadientSpeech: true,
+					speechBlock: "could-not-check",
+				},
+			});
+			try {
+				await startTake(frame);
+				await sendRecording(frame);
+				assert.equal(transcription.calls.length, 1);
+				assert.equal(dictatedSends.has(A), true, "one-press send armed");
+				if (away) await frame.rerender({ conversationId: B });
+				const before = toast.getHistory().length;
+				await act(async () => release());
+				await settle();
+
+				assert.deepEqual(calls, [], "unverified words must never auto-send");
+				assert.equal(dictatedSends.has(A), false);
+				const drafts = useConversationInputStore.getState();
+				assert.equal(drafts.getCurrentInput(B), "");
+				assert.equal(drafts.getCurrentInput(A), away ? "" : "yes");
+				assert.equal(frame.textarea().value, away ? "" : "yes");
+				if (away) {
+					assert.equal(
+						useDictatedSendStore.getState().refused[A]?.reason,
+						"transcription",
+					);
+				} else {
+					assert.deepEqual(
+						{
+							toasts: toast
+								.getHistory()
+								.slice(before)
+								.map(({ title }) => title),
+							banner: frame.container.querySelector("[data-voice-lock-notice]")
+								?.textContent,
+						},
+						{ toasts: [], banner: undefined },
+					);
+				}
+			} finally {
+				release();
+				await frame.unmount();
+				transcription.restore();
+				mic.next = null;
+			}
+		});
+	}
+}
 
 test("a transcript that lands after the panel was unmounted is sent from the origin's own composer (case 1)", async () => {
 	useConversationInputStore.setState(RESET);

@@ -49,7 +49,20 @@ package enum CursorMount: Equatable, Sendable {
     case desktopPoint(CursorAnchor)
     case window(CursorAnchor)
 
-    package init?(scope: CursorScope, target: Target?, anchor: CursorAnchor?, point: CGPoint?) {
+    package init?(
+        scope: CursorScope,
+        target: Target?,
+        anchor: CursorAnchor?,
+        point: CGPoint?,
+        allowDesktopFreePoint: Bool = false
+    ) {
+        if allowDesktopFreePoint && scope == .desktop {
+            // Top-level desktop cursor MUST stay visible across display-frame clicks,
+            // context menus, sheets, popovers, sandboxed file pickers, Dock/Spotlight,
+            // and lease-start positioning without being suppressed by pinned window IDs.
+            self = anchor.map(Self.desktopPoint) ?? .desktop
+            return
+        }
         guard let target, !target.appId.isEmpty, anchor?.point == point else { return nil }
         if let anchor, let id = target.windowId, anchor.window.id != id { return nil }
         if scope == .desktop { self = anchor.map(Self.desktopPoint) ?? .desktop }
@@ -93,7 +106,9 @@ package struct CursorExposure: Equatable, Sendable {
         visibleScreen: CGRect? = nil,
         ignoringPanel: CGWindowID? = nil, displayBounds: [CGRect] = []
     ) {
-        guard let index = windows.firstIndex(of: anchor.window), (0...3).contains(anchor.window.layer) else { return nil }
+        guard let index = windows.firstIndex(of: anchor.window),
+              anchor.window.isStandardOrModalLayer || anchor.window.isPopupMenuWindow
+        else { return nil }
         let rect = screen.intersection(anchor.window.bounds)
         guard CursorCaretGeometry.isValidElementRect(rect) else { return nil }
         bounds = CGRect(x: ceil(rect.minX), y: ceil(rect.minY), width: floor(rect.maxX) - ceil(rect.minX),
@@ -266,6 +281,8 @@ package struct CursorMotion {
         switch mode {
         case .click, .doubleClick:
             let phase = landed / (reduced ? 0.24 : (mode == .click ? 0.34 : 0.46))
+            // Keep Reduce Motion static progress (0.36) comfortably past both concentric
+            // ripple ring thresholds (0.14 and 0.26) so double- and triple-click stay distinct.
             let progress = reduced && phase < 1 ? 0.36 : min(1, phase)
             return Frame(point: target, mode: mode, progress: progress, animating: phase < 1)
         case .thinking, .typing:

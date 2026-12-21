@@ -26,7 +26,7 @@
 	"ui.settings.speech.voice_lock.sensitivity_option": "{preset, select, relaxed {Nới lỏng} standard {Chuẩn} strict {Nghiêm ngặt} other {Chuẩn}}",
 	"ui.settings.speech.voice_lock.fail_mode_label": "Khi Voice Lock không thể xác minh",
 	"ui.settings.speech.voice_lock.fail_mode_closed": "Nghiêm ngặt (từ chối mặc định) — chặn đọc chính tả chưa lọc",
-	"ui.settings.speech.voice_lock.fail_mode_passthrough": "Lọc khi có thể (đề xuất) — cảnh báo và chèn (chỉ khi đọc chính tả trực tiếp)",
+	"ui.settings.speech.voice_lock.fail_mode_passthrough": "Lọc khi có thể (đề xuất) — thêm văn bản chưa lọc vào bản nháp. Không cảnh báo với đoạn ghi âm ngắn.",
 	"ui.settings.speech.voice_lock.profile_summary": "{label} · {samples, plural, other {# mẫu}} · Đã hiệu chỉnh {date}",
 	"ui.settings.speech.voice_lock.no_profile": "Chưa hiệu chỉnh hồ sơ giọng nói nào.",
 	"ui.settings.speech.voice_lock.calibrate": "Hiệu chỉnh giọng nói",

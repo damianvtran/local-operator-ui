@@ -26,7 +26,7 @@
 	"ui.settings.speech.voice_lock.sensitivity_option": "{preset, select, relaxed {نرم} standard {معیاری} strict {سخت} other {معیاری}}",
 	"ui.settings.speech.voice_lock.fail_mode_label": "جب Voice Lock تصدیق نہ کر سکے",
 	"ui.settings.speech.voice_lock.fail_mode_closed": "سخت (ناکامی پر بلاک) — بغیر فلٹر ڈکٹیشن روکیں",
-	"ui.settings.speech.voice_lock.fail_mode_passthrough": "ممکنہ حد تک (تجویز کردہ) — انتباہ دیں اور شامل کریں (صرف براہِ راست ڈکٹیشن)",
+	"ui.settings.speech.voice_lock.fail_mode_passthrough": "ممکنہ حد تک (تجویز کردہ) — متن کو فلٹر کیے بغیر مسودے میں شامل کریں۔ مختصر کلپس پر کوئی انتباہ نہیں آئے گا۔",
 	"ui.settings.speech.voice_lock.profile_summary": "{label} · {samples, plural, one {# نمونہ} other {# نمونے}} · کیلیبریٹ: {date}",
 	"ui.settings.speech.voice_lock.no_profile": "ابھی تک آواز کا کوئی پروفائل کیلیبریٹ نہیں ہوا۔",
 	"ui.settings.speech.voice_lock.calibrate": "آواز کیلیبریٹ کریں",

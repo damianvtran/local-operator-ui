@@ -108,7 +108,7 @@ public final class ScreenRecordingEngine: NSObject, @unchecked Sendable, SCStrea
             )
         }
         if let appId = params.appId {
-            let preDecision = policy.evaluateObservation(bundleId: appId, windowTitle: nil)
+            let preDecision = policy.evaluateAppAccess(bundleId: appId)
             if case let .deny(code, message) = preDecision {
                 throw ComputerAPIError(httpStatus: 403, code: code, message: message)
             }

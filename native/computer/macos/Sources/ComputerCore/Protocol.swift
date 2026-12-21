@@ -8,11 +8,11 @@ public enum ComputerProtocol {
     public static let bundleID: String = "com.local-operator.computer"
     public static let defaultAppVersion: String = "0.1.0"
     public static let maxEnvelopeBytes: Int = 16 * 1024 * 1024
-    public static let maxBatchSize: Int = 64
+    public static let maxBatchSize: Int = 1_024
     public static let maxWaitMs: Int = 60_000
     public static let maxDirectEventsWaitMs: Int = 30_000
-    public static let minDragMs: Int = 100
-    public static let maxDragMs: Int = 5_000
+    public static let minDragMs: Int = 0
+    public static let maxDragMs: Int = Int.max
     public static let maxTextLength: Int = 100_000
     public static let heartbeatIntervalSeconds: TimeInterval = 15.0
     public static let staleThresholdSeconds: TimeInterval = 45.0
@@ -1218,6 +1218,10 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
 
     case click(observationId: String, frameId: String, x: Int, y: Int, button: MouseButton, modifiers: [String])
     case doubleClick(observationId: String, frameId: String, x: Int, y: Int, button: MouseButton, modifiers: [String])
+    case tripleClick(observationId: String, frameId: String, x: Int, y: Int, button: MouseButton, modifiers: [String])
+    case hover(observationId: String, frameId: String, x: Int, y: Int)
+    case mouseDown(observationId: String, frameId: String, x: Int, y: Int, button: MouseButton, modifiers: [String])
+    case mouseUp(observationId: String, frameId: String, x: Int, y: Int, button: MouseButton, modifiers: [String])
     case drag(
         observationId: String,
         frameId: String,
@@ -1257,6 +1261,10 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
         switch self {
         case .click: return "click"
         case .doubleClick: return "double_click"
+        case .tripleClick: return "triple_click"
+        case .hover: return "hover"
+        case .mouseDown: return "mouse_down"
+        case .mouseUp: return "mouse_up"
         case .drag: return "drag"
         case .scroll: return "scroll"
         case .type: return "type"
@@ -1272,6 +1280,10 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
         switch self {
         case let .click(obs, _, _, _, _, _),
              let .doubleClick(obs, _, _, _, _, _),
+             let .tripleClick(obs, _, _, _, _, _),
+             let .hover(obs, _, _, _),
+             let .mouseDown(obs, _, _, _, _, _),
+             let .mouseUp(obs, _, _, _, _, _),
              let .drag(obs, _, _, _, _, _, _, _, _, _),
              let .scroll(obs, _, _, _, _, _, _),
              let .type(obs, _),
@@ -1376,19 +1388,56 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
                 button: try optionalButton(default: .left, allowed: [.left]),
                 modifiers: try optionalModifiers()
             )
+        case "triple_click":
+            try checkAllowedKeys(["kind", "observation_id", "frame_id", "x", "y", "button", "modifiers"])
+            return .tripleClick(
+                observationId: observationId,
+                frameId: try requireFrameId(),
+                x: try requireInt("x"),
+                y: try requireInt("y"),
+                button: try optionalButton(),
+                modifiers: try optionalModifiers()
+            )
+        case "hover":
+            try checkAllowedKeys(["kind", "observation_id", "frame_id", "x", "y"])
+            return .hover(
+                observationId: observationId,
+                frameId: try requireFrameId(),
+                x: try requireInt("x"),
+                y: try requireInt("y")
+            )
+        case "mouse_down":
+            try checkAllowedKeys(["kind", "observation_id", "frame_id", "x", "y", "button", "modifiers"])
+            return .mouseDown(
+                observationId: observationId,
+                frameId: try requireFrameId(),
+                x: try requireInt("x"),
+                y: try requireInt("y"),
+                button: try optionalButton(),
+                modifiers: try optionalModifiers()
+            )
+        case "mouse_up":
+            try checkAllowedKeys(["kind", "observation_id", "frame_id", "x", "y", "button", "modifiers"])
+            return .mouseUp(
+                observationId: observationId,
+                frameId: try requireFrameId(),
+                x: try requireInt("x"),
+                y: try requireInt("y"),
+                button: try optionalButton(),
+                modifiers: try optionalModifiers()
+            )
         case "drag":
             try checkAllowedKeys(["kind", "observation_id", "frame_id", "start_x", "start_y", "end_x", "end_y", "button", "duration_ms", "modifiers", "waypoints"])
             let duration = try optionalInt("duration_ms", default: 500)
-            guard (ComputerProtocol.minDragMs...ComputerProtocol.maxDragMs).contains(duration) else {
-                throw RequestValidationError.invalidParams(
-                    "Drag 'duration_ms' must be in \(ComputerProtocol.minDragMs)...\(ComputerProtocol.maxDragMs)."
-                )
+            guard duration >= 0 else {
+                throw RequestValidationError.invalidParams("Drag 'duration_ms' must be >= 0.")
             }
             var waypoints: [PixelPoint] = []
             if let wpVal = dict["waypoints"], wpVal != .null {
-                guard case let .array(arr) = wpVal, arr.count <= 64 else {
-                    throw RequestValidationError.invalidParams("Drag 'waypoints' must be an array of at most 64 points.")
+                guard case let .array(arr) = wpVal else {
+                    throw RequestValidationError.invalidParams("Drag 'waypoints' must be an array of points.")
                 }
+                waypoints.reserveCapacity(arr.count)
                 for item in arr {
                     guard case let .object(ptObj) = item,
                           case let .int(px) = ptObj["x"],
@@ -1480,8 +1529,8 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
         case "wait":
             try checkAllowedKeys(["kind", "observation_id", "duration_ms"])
             let ms = try requireInt("duration_ms")
-            guard (0...ComputerProtocol.maxWaitMs).contains(ms) else {
-                throw RequestValidationError.invalidParams("Wait 'duration_ms' must be in 0...\(ComputerProtocol.maxWaitMs).")
+            guard ms >= 0 else {
+                throw RequestValidationError.invalidParams("Wait 'duration_ms' must be >= 0.")
             }
             return .wait(observationId: observationId, durationMs: ms)
         case "ax_action":
@@ -1511,8 +1560,8 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
                 throw RequestValidationError.invalidParams("wait_until requires valid 'until'.")
             }
             let timeoutMs = try requireInt("timeout_ms")
-            guard (1...ComputerProtocol.maxWaitMs).contains(timeoutMs) else {
-                throw RequestValidationError.invalidParams("wait_until 'timeout_ms' must be in 1...\(ComputerProtocol.maxWaitMs).")
+            guard timeoutMs >= 1 else {
+                throw RequestValidationError.invalidParams("wait_until 'timeout_ms' must be >= 1.")
             }
             let matchStr: String?
             if let m = dict["match"], m != .null {
@@ -1591,17 +1640,20 @@ public struct ActParams: Decodable, Equatable, Sendable {
     public let settle: SettleMode?
     public let target: Target?
     public let returnDiff: Bool?
+    public let returnScreenshot: Bool?
 
     public init(
         action: ComputerAction,
         settle: SettleMode? = nil,
         target: Target? = nil,
-        returnDiff: Bool? = nil
+        returnDiff: Bool? = nil,
+        returnScreenshot: Bool? = nil
     ) {
         self.action = action
         self.settle = settle
         self.target = target
         self.returnDiff = returnDiff
+        self.returnScreenshot = returnScreenshot
     }
 
     public init(from decoder: Decoder) throws {
@@ -1609,7 +1661,7 @@ public struct ActParams: Decodable, Equatable, Sendable {
         guard case let .object(dict) = value else {
             throw RequestValidationError.invalidParams("/act params must be a JSON object.")
         }
-        let allowed: Set<String> = ["action", "settle", "target", "return_diff"]
+        let allowed: Set<String> = ["action", "settle", "target", "return_diff", "return_screenshot"]
         for key in dict.keys where !allowed.contains(key) {
             throw RequestValidationError.unknownField("params.\(key)")
         }
@@ -1638,6 +1690,14 @@ public struct ActParams: Decodable, Equatable, Sendable {
         } else {
             self.returnDiff = nil
         }
+        if let shotVal = dict["return_screenshot"], shotVal != .null {
+            guard case let .bool(flag) = shotVal else {
+                throw RequestValidationError.invalidParams("/act 'return_screenshot' must be a boolean.")
+            }
+            self.returnScreenshot = flag
+        } else {
+            self.returnScreenshot = nil
+        }
     }
 }
 
@@ -1646,17 +1706,20 @@ public struct BatchParams: Decodable, Equatable, Sendable {
     public let settle: SettleMode?
     public let target: Target?
     public let returnDiff: Bool?
+    public let returnScreenshot: Bool?
 
     public init(
         actions: [ComputerAction],
         settle: SettleMode? = nil,
         target: Target? = nil,
-        returnDiff: Bool? = nil
+        returnDiff: Bool? = nil,
+        returnScreenshot: Bool? = nil
     ) {
         self.actions = actions
         self.settle = settle
         self.target = target
         self.returnDiff = returnDiff
+        self.returnScreenshot = returnScreenshot
     }
 
     public init(from decoder: Decoder) throws {
@@ -1664,7 +1727,7 @@ public struct BatchParams: Decodable, Equatable, Sendable {
         guard case let .object(dict) = value else {
             throw RequestValidationError.invalidParams("/batch params must be a JSON object.")
         }
-        let allowed: Set<String> = ["actions", "settle", "target", "return_diff"]
+        let allowed: Set<String> = ["actions", "settle", "target", "return_diff", "return_screenshot"]
         for key in dict.keys where !allowed.contains(key) {
             throw RequestValidationError.unknownField("params.\(key)")
         }
@@ -1697,6 +1760,14 @@ public struct BatchParams: Decodable, Equatable, Sendable {
             self.returnDiff = flag
         } else {
             self.returnDiff = nil
+        }
+        if let shotVal = dict["return_screenshot"], shotVal != .null {
+            guard case let .bool(flag) = shotVal else {
+                throw RequestValidationError.invalidParams("/batch 'return_screenshot' must be a boolean.")
+            }
+            self.returnScreenshot = flag
+        } else {
+            self.returnScreenshot = nil
         }
     }
 }
@@ -1775,15 +1846,119 @@ public enum AppsOperation: String, Codable, Equatable, Sendable {
     case list
     case focus
     case launch
+    case move
+    case resize
+    case minimize
+    case zoom
+    case close
+
+    public var isWindowManagement: Bool {
+        switch self {
+        case .move, .resize, .minimize, .zoom, .close:
+            return true
+        case .list, .focus, .launch:
+            return false
+        }
+    }
 }
 
 public struct AppsParams: Codable, Equatable, Sendable {
     public let operation: AppsOperation
     public let target: Target?
+    public let x: Double?
+    public let y: Double?
+    public let width: Double?
+    public let height: Double?
 
-    public init(operation: AppsOperation, target: Target? = nil) {
+    public init(
+        operation: AppsOperation,
+        target: Target? = nil,
+        x: Double? = nil,
+        y: Double? = nil,
+        width: Double? = nil,
+        height: Double? = nil
+    ) {
         self.operation = operation
         self.target = target
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+
+    public init(from decoder: Decoder) throws {
+        let value = try JSONValue(from: decoder)
+        guard case let .object(dict) = value else {
+            throw RequestValidationError.invalidParams("/apps params must be a JSON object.")
+        }
+        let allowed: Set<String> = ["operation", "target", "x", "y", "width", "height"]
+        for key in dict.keys where !allowed.contains(key) {
+            throw RequestValidationError.unknownField("params.\(key)")
+        }
+        guard case let .string(rawOp) = dict["operation"], let op = AppsOperation(rawValue: rawOp) else {
+            throw RequestValidationError.invalidParams("/apps requires valid 'operation'.")
+        }
+        self.operation = op
+        if let targetVal = dict["target"], targetVal != .null {
+            self.target = try targetVal.decode(as: Target.self)
+        } else {
+            self.target = nil
+        }
+
+        func parseOptionalFiniteDouble(_ key: String) throws -> Double? {
+            guard let v = dict[key], v != .null else { return nil }
+            switch v {
+            case let .double(d):
+                guard d.isFinite else {
+                    throw RequestValidationError.invalidParams("/apps '\(key)' must be a finite number.")
+                }
+                return d
+            case let .int(i):
+                return Double(i)
+            default:
+                throw RequestValidationError.invalidParams("/apps '\(key)' must be a number or null.")
+            }
+        }
+
+        let parsedX = try parseOptionalFiniteDouble("x")
+        let parsedY = try parseOptionalFiniteDouble("y")
+        let parsedWidth = try parseOptionalFiniteDouble("width")
+        let parsedHeight = try parseOptionalFiniteDouble("height")
+
+        if op == .move {
+            guard parsedX != nil, parsedY != nil else {
+                throw RequestValidationError.invalidParams("/apps 'move' requires finite 'x' and 'y'.")
+            }
+        }
+        if op == .resize {
+            guard let w = parsedWidth, let h = parsedHeight, w > 0, h > 0 else {
+                throw RequestValidationError.invalidParams("/apps 'resize' requires positive finite 'width' and 'height'.")
+            }
+        }
+
+        self.x = parsedX
+        self.y = parsedY
+        self.width = parsedWidth
+        self.height = parsedHeight
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(operation, forKey: .operation)
+        try c.encodeIfPresent(target, forKey: .target)
+        try c.encodeIfPresent(x, forKey: .x)
+        try c.encodeIfPresent(y, forKey: .y)
+        try c.encodeIfPresent(width, forKey: .width)
+        try c.encodeIfPresent(height, forKey: .height)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case operation
+        case target
+        case x
+        case y
+        case width
+        case height
     }
 }
 
@@ -2067,6 +2242,141 @@ public struct ObservationResult: Codable, Equatable, Sendable {
     }
 }
 
+/// Inline post-action screenshot returned directly in `/act` or `/batch` responses when
+/// `return_screenshot: true`, eliminating an extra `observe` round-trip per step.
+/// When consecutive frames for the same lease/target have identical pixel content,
+/// `unchanged == true`, `imageBase64` is omitted (`nil`), and `observationId`/`frameId`
+/// point to the reusable cached frame.
+public struct InlineScreenshot: Codable, Equatable, Sendable {
+    public let observationId: String
+    public let frameId: String
+    public let mimeType: String
+    public let imageBase64: String?
+    public let width: Int
+    public let height: Int
+    public let geometry: FrameGeometry
+    public let windowTitle: String?
+    public let sha256: String?
+    public let unchanged: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case observationId = "observation_id"
+        case frameId = "frame_id"
+        case mimeType = "mime_type"
+        case imageBase64 = "image_base64"
+        case width
+        case height
+        case geometry
+        case windowTitle = "window_title"
+        case sha256
+        case unchanged
+    }
+
+    public init(
+        observationId: String,
+        frameId: String,
+        mimeType: String,
+        imageBase64: String?,
+        width: Int,
+        height: Int,
+        geometry: FrameGeometry,
+        windowTitle: String? = nil,
+        sha256: String? = nil,
+        unchanged: Bool? = nil
+    ) {
+        self.observationId = observationId
+        self.frameId = frameId
+        self.mimeType = mimeType
+        self.imageBase64 = imageBase64
+        self.width = width
+        self.height = height
+        self.geometry = geometry
+        self.windowTitle = windowTitle
+        self.sha256 = sha256
+        self.unchanged = unchanged
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(observationId, forKey: .observationId)
+        try c.encode(frameId, forKey: .frameId)
+        try c.encode(mimeType, forKey: .mimeType)
+        try c.encodeIfPresent(imageBase64, forKey: .imageBase64)
+        try c.encode(width, forKey: .width)
+        try c.encode(height, forKey: .height)
+        try c.encode(geometry, forKey: .geometry)
+        try c.encodeIfPresent(windowTitle, forKey: .windowTitle)
+        try c.encodeIfPresent(sha256, forKey: .sha256)
+        try c.encodeIfPresent(unchanged, forKey: .unchanged)
+    }
+}
+
+/// Thread-safe per-(lease, target) content-digest deduplicator for inline post-action
+/// screenshots. When a newly captured frame's SHA-256 matches the previous frame for the
+/// same lease/target AND that previous `(observation_id, frame_id)` is still cached for
+/// pointer coordinate resolution, omits `image_base64` and returns `unchanged = true`.
+public final class InlineScreenshotDeduplicator: @unchecked Sendable {
+    private struct Entry {
+        let leaseId: String
+        let sha256: String
+        let screenshot: InlineScreenshot
+    }
+
+    private let lock = NSLock()
+    private var entriesByKey: [String: Entry] = [:]
+
+    public init() {}
+
+    public func resolve(
+        leaseId: String,
+        scopeKey: String,
+        captured: InlineScreenshot,
+        isFrameStillCached: (String, String) -> Bool
+    ) -> (screenshot: InlineScreenshot, unchanged: Bool) {
+        let digest = captured.sha256?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !digest.isEmpty else {
+            return (captured, false)
+        }
+        let key = "\(leaseId)::\(scopeKey)"
+        return lock.withLock {
+            if let existing = entriesByKey[key],
+               existing.sha256 == digest,
+               isFrameStillCached(existing.screenshot.observationId, existing.screenshot.frameId)
+            {
+                let deduped = InlineScreenshot(
+                    observationId: existing.screenshot.observationId,
+                    frameId: existing.screenshot.frameId,
+                    mimeType: existing.screenshot.mimeType,
+                    imageBase64: nil,
+                    width: existing.screenshot.width,
+                    height: existing.screenshot.height,
+                    geometry: existing.screenshot.geometry,
+                    windowTitle: captured.windowTitle ?? existing.screenshot.windowTitle,
+                    sha256: existing.sha256,
+                    unchanged: true
+                )
+                return (deduped, true)
+            }
+            // Keep memory tightly bounded across long sessions.
+            if entriesByKey.count > 16 {
+                entriesByKey = entriesByKey.filter { $0.value.leaseId == leaseId }
+            }
+            entriesByKey[key] = Entry(leaseId: leaseId, sha256: digest, screenshot: captured)
+            return (captured, false)
+        }
+    }
+
+    public func clear(leaseId: String? = nil) {
+        lock.withLock {
+            if let leaseId {
+                entriesByKey = entriesByKey.filter { $0.value.leaseId != leaseId }
+            } else {
+                entriesByKey.removeAll()
+            }
+        }
+    }
+}
+
 public struct Receipt: Codable, Equatable, Sendable {
     public let actionKind: String
     public let observationId: String
@@ -2076,6 +2386,8 @@ public struct Receipt: Codable, Equatable, Sendable {
     public let newObservationId: String?
     public let details: [String: JSONValue]
     public let postObservation: ObservationResult?
+    public let screenshot: InlineScreenshot?
+    public let screenshotUnchanged: Bool?
 
     enum CodingKeys: String, CodingKey {
         case actionKind = "action_kind"
@@ -2086,6 +2398,8 @@ public struct Receipt: Codable, Equatable, Sendable {
         case newObservationId = "new_observation_id"
         case details
         case postObservation = "post_observation"
+        case screenshot
+        case screenshotUnchanged = "screenshot_unchanged"
     }
 
     public init(
@@ -2096,7 +2410,9 @@ public struct Receipt: Codable, Equatable, Sendable {
         settled: Bool = false,
         newObservationId: String? = nil,
         details: [String: JSONValue] = [:],
-        postObservation: ObservationResult? = nil
+        postObservation: ObservationResult? = nil,
+        screenshot: InlineScreenshot? = nil,
+        screenshotUnchanged: Bool? = nil
     ) {
         self.actionKind = actionKind
         self.observationId = observationId
@@ -2106,6 +2422,8 @@ public struct Receipt: Codable, Equatable, Sendable {
         self.newObservationId = newObservationId
         self.details = details
         self.postObservation = postObservation
+        self.screenshot = screenshot
+        self.screenshotUnchanged = screenshotUnchanged
     }
 
     public init(
@@ -2120,6 +2438,8 @@ public struct Receipt: Codable, Equatable, Sendable {
         settleMode: String? = nil,
         newObservationId: String? = nil,
         postObservation: ObservationResult? = nil,
+        screenshot: InlineScreenshot? = nil,
+        screenshotUnchanged: Bool? = nil,
         extraDetails: [String: JSONValue] = [:]
     ) {
         var extra = extraDetails
@@ -2146,6 +2466,8 @@ public struct Receipt: Codable, Equatable, Sendable {
         self.newObservationId = newObservationId
         self.details = extra
         self.postObservation = postObservation
+        self.screenshot = screenshot
+        self.screenshotUnchanged = screenshotUnchanged
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -2157,8 +2479,10 @@ public struct Receipt: Codable, Equatable, Sendable {
         try c.encode(settled, forKey: .settled)
         try c.encodeIfPresent(newObservationId, forKey: .newObservationId)
         try c.encode(details, forKey: .details)
-        // Only emit `post_observation` when explicitly requested via `return_diff: true`.
+        // Only emit `post_observation` / `screenshot` / `screenshot_unchanged` when requested/set.
         try c.encodeIfPresent(postObservation, forKey: .postObservation)
+        try c.encodeIfPresent(screenshot, forKey: .screenshot)
+        try c.encodeIfPresent(screenshotUnchanged, forKey: .screenshotUnchanged)
     }
 }
 
@@ -2168,6 +2492,8 @@ public struct BatchResult: Codable, Equatable, Sendable {
     public let failedIndex: Int?
     public let remaining: Int
     public let postObservation: ObservationResult?
+    public let screenshot: InlineScreenshot?
+    public let screenshotUnchanged: Bool?
 
     enum CodingKeys: String, CodingKey {
         case receipts
@@ -2175,6 +2501,8 @@ public struct BatchResult: Codable, Equatable, Sendable {
         case failedIndex = "failed_index"
         case remaining
         case postObservation = "post_observation"
+        case screenshot
+        case screenshotUnchanged = "screenshot_unchanged"
     }
 
     public init(
@@ -2182,13 +2510,17 @@ public struct BatchResult: Codable, Equatable, Sendable {
         completed: Int,
         failedIndex: Int?,
         remaining: Int,
-        postObservation: ObservationResult? = nil
+        postObservation: ObservationResult? = nil,
+        screenshot: InlineScreenshot? = nil,
+        screenshotUnchanged: Bool? = nil
     ) {
         self.receipts = receipts
         self.completed = completed
         self.failedIndex = failedIndex
         self.remaining = remaining
         self.postObservation = postObservation
+        self.screenshot = screenshot
+        self.screenshotUnchanged = screenshotUnchanged
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -2198,6 +2530,8 @@ public struct BatchResult: Codable, Equatable, Sendable {
         try c.encode(failedIndex, forKey: .failedIndex)
         try c.encode(remaining, forKey: .remaining)
         try c.encodeIfPresent(postObservation, forKey: .postObservation)
+        try c.encodeIfPresent(screenshot, forKey: .screenshot)
+        try c.encodeIfPresent(screenshotUnchanged, forKey: .screenshotUnchanged)
     }
 }
 
@@ -3489,11 +3823,34 @@ public enum CursorMode: String, Codable, Equatable, CaseIterable, Sendable {
 }
 
 public struct CursorStateParams: Codable, Equatable, Sendable {
+    /// Strict allowlist of safe generic localization keys permitted from `agent_tool`
+    /// callers on `POST /cursor/state` (never arbitrary untrusted text).
+    public static let allowedAgentLabelKeys: Set<String> = [
+        "cursor.thinking",
+        "cursor.observe",
+        "cursor.wait",
+        "cursor.click",
+        "cursor.right_click",
+        "cursor.double_click",
+        "cursor.triple_click",
+        "cursor.hover",
+        "cursor.mouse_down",
+        "cursor.mouse_up",
+        "cursor.scroll",
+        "cursor.drag",
+        "cursor.type",
+        "cursor.paste",
+        "cursor.key",
+        "cursor.launch",
+        "cursor.focus",
+    ]
+
     public let mode: CursorMode
     public let x: Double?
     public let y: Double?
     public let displayId: String?
     public let label: String?
+    public let labelKey: String?
     public let ttlMs: Int?
 
     enum CodingKeys: String, CodingKey {
@@ -3502,6 +3859,7 @@ public struct CursorStateParams: Codable, Equatable, Sendable {
         case y
         case displayId = "display_id"
         case label
+        case labelKey = "label_key"
         case ttlMs = "ttl_ms"
     }
 
@@ -3511,6 +3869,7 @@ public struct CursorStateParams: Codable, Equatable, Sendable {
         y: Double? = nil,
         displayId: String? = nil,
         label: String? = nil,
+        labelKey: String? = nil,
         ttlMs: Int? = nil
     ) {
         self.mode = mode
@@ -3518,6 +3877,7 @@ public struct CursorStateParams: Codable, Equatable, Sendable {
         self.y = y
         self.displayId = displayId
         self.label = label
+        self.labelKey = labelKey
         self.ttlMs = ttlMs
     }
 
@@ -3526,7 +3886,7 @@ public struct CursorStateParams: Codable, Equatable, Sendable {
         guard case let .object(dict) = value else {
             throw RequestValidationError.invalidParams("/cursor/state params must be a JSON object.")
         }
-        let allowed: Set<String> = ["mode", "x", "y", "display_id", "label", "ttl_ms"]
+        let allowed: Set<String> = ["mode", "x", "y", "display_id", "label", "label_key", "ttl_ms"]
         for key in dict.keys where !allowed.contains(key) {
             throw RequestValidationError.unknownField("params.\(key)")
         }
@@ -3571,6 +3931,15 @@ public struct CursorStateParams: Codable, Equatable, Sendable {
             self.label = nil
         }
 
+        if let labelKeyVal = dict["label_key"], labelKeyVal != .null {
+            guard case let .string(s) = labelKeyVal else {
+                throw RequestValidationError.invalidParams("/cursor/state 'label_key' must be a string or null.")
+            }
+            self.labelKey = s
+        } else {
+            self.labelKey = nil
+        }
+
         if let ttlVal = dict["ttl_ms"], ttlVal != .null {
             guard case let .int(v) = ttlVal, v >= 0 else {
                 throw RequestValidationError.invalidParams("/cursor/state 'ttl_ms' must be a non-negative integer.")
@@ -3588,6 +3957,7 @@ public struct CursorStateParams: Codable, Equatable, Sendable {
         try c.encodeIfPresent(y, forKey: .y)
         try c.encodeIfPresent(displayId, forKey: .displayId)
         try c.encodeIfPresent(label, forKey: .label)
+        try c.encodeIfPresent(labelKey, forKey: .labelKey)
         try c.encodeIfPresent(ttlMs, forKey: .ttlMs)
     }
 }

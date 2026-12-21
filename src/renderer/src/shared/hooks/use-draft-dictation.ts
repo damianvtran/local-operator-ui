@@ -235,18 +235,15 @@ export function useDraftDictation(args: {
 					showWarningToast(verdict.degradedWarning);
 					setIsTranscribing(false);
 					const painted = await waitForWarningPaint(controller.signal);
-					if (!painted || controller.signal.aborted || !canRecordRef.current) {
-						return;
-					}
-					onTranscriptRef.current(verdict.text);
-					return;
-				}
-				if (verdict.hint !== null) {
+					if (!painted || controller.signal.aborted) return;
+				} else if (verdict.hint !== null) {
 					setVoiceLockNotice({ kind: "info", message: verdict.hint });
 					showInfoToast(verdict.hint);
 				} else {
 					setVoiceLockNotice(null);
 				}
+				// A silent short-clip fallback still needs an attended draft.
+				if (verdict.draftOnly && !canRecordRef.current) return;
 				onTranscriptRef.current(verdict.text);
 			} else {
 				/*

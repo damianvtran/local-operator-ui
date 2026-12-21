@@ -89,16 +89,21 @@ public struct UserPolicyConfig: Codable, Equatable, Sendable {
 ///
 /// Hard invariants:
 /// 1. Hard-blocked OS security/auth/TCC/consent surfaces, credential/password
-///    managers, System Settings, and the companion's own bundle
-///    (`com.local-operator.computer`) can NEVER be observed or controlled by
-///    automation, regardless of user policy configuration.
-/// 2. System Settings privacy/security consent sheets are blocked so agents can
-///    never click TCC permission toggles on behalf of the human user.
+///    managers, and the companion's own bundle (`com.local-operator.computer`)
+///    can NEVER be observed or controlled by automation, regardless of user
+///    policy configuration.
+/// 2. Ordinary System Settings panes (Displays, Desktop & Dock, Sound, Wi-Fi,
+///    Appearance, etc.) are permitted for observation and input, while sensitive
+///    security/TCC/credential panes (Privacy & Security, Accessibility, Screen
+///    Recording, Input Monitoring, Full Disk Access, Touch ID & Password,
+///    Passwords, FileVault, Lock Screen, Login Password, Users & Groups) and
+///    system permission/consent sheets are unconditionally blocked.
 /// 3. Password / secure text fields (`AXSecureTextField`, `AXSubrole == AXSecureTextField`,
 ///    or `IsSecureEventInputEnabled()`) are strictly redacted during AX observation
 ///    and refused for all keyboard injection.
 /// 4. Blanket access with user blocklist: missing `computer-use-policy.json`
-///    means an empty user blocklist (all non-hard-denied apps allowed). An
+///    means an empty user blocklist (all non-hard-denied apps allowed, and
+///    `com.apple.systempreferences` remains user-blockable via `blocked_apps`). An
 ///    existing policy file is hot-reloaded on mtime/inode/size changes; if the
 ///    file is a symlink, non-regular file, unreadable, or corrupt JSON, the
 ///    engine fails closed (`policy_denied`) so file corruption can never bypass
@@ -145,17 +150,71 @@ public final class PolicyEngine: @unchecked Sendable {
         "com.dashlane.",
         "com.authy.",
         "com.yubico.",
+        "com.nordpass.",
+        "me.proton.pass.",
+        "ch.protonmail.pass.",
+        "ch.proton.pass.",
     ]
 
-    /// System Settings bundle IDs where Privacy & Security / TCC consent controls live.
+    /// System Settings bundle IDs where ordinary panes are allowed while sensitive
+    /// security/TCC/credential panes are blocked at the pane/window-title boundary.
     public static let systemSettingsBundleIDs: Set<String> = [
         "com.apple.systempreferences",
         "com.apple.SystemSettings",
     ]
 
-    /// Window title keywords indicating TCC / consent / password / keychain sheets.
+    /// Sensitive System Settings panes containing TCC, credential, encryption, or account-lock
+    /// controls that automation must never observe or manipulate.
+    public static let sensitiveSystemSettingsPaneKeywords: [String] = [
+        "privacy & security",
+        "privacy and security",
+        "security & privacy",
+        "accessibility",
+        "screen & system audio recording",
+        "screen recording",
+        "input monitoring",
+        "full disk access",
+        "touch id & password",
+        "touch id",
+        "passwords",
+        "filevault",
+        "lock screen",
+        "login password",
+        "users & groups",
+        "users and groups",
+    ]
+
+    /// macOS system dialog / consent agent bundle IDs eligible for consent-sheet title matching.
+    /// Normal user-facing Apple apps (Safari, Notes, Mail, Preview, Finder, Xcode) are deliberately
+    /// NOT in this set so viewing documents or web pages about "Accessibility" or "Authentication"
+    /// is never falsely blocked.
+    public static let systemConsentProcessBundleIDs: Set<String> = [
+        "com.apple.systempreferences",
+        "com.apple.systemsettings",
+        "com.apple.coreautha",
+        "com.apple.coreservices.uiagent",
+        "com.apple.coreservicesuiagent",
+        "com.apple.systemuiserver",
+        "com.apple.usernotificationcenter",
+        "com.apple.tcc",
+        "com.apple.loginwindow",
+        "com.apple.osascript",
+    ]
+
+    /// Bundle ID prefixes for macOS security/TCC/auth daemon processes eligible for consent-sheet
+    /// window title detection.
+    public static let systemConsentProcessPrefixes: [String] = [
+        "com.apple.security",
+        "com.apple.tcc.",
+        "com.apple.coreauth",
+        "com.apple.localauthentication.",
+    ]
+
+    /// Window title keywords indicating TCC / consent / password / keychain sheets when owned by
+    /// a macOS system consent process.
     public static let sensitiveSheetKeywords: [String] = [
         "privacy & security",
+        "privacy and security",
         "accessibility",
         "screen & system audio recording",
         "screen recording",
@@ -168,6 +227,14 @@ public final class PolicyEngine: @unchecked Sendable {
         "enter your password",
         "administrator",
         "authentication",
+    ]
+
+    /// Explicit OS consent sheet prompt phrases matched for unknown/unbundled system sheets.
+    public static let explicitUnbundledConsentPhrases: [String] = [
+        "would like to control",
+        "would like to record",
+        "would like to access",
+        "enter your password to allow",
     ]
 
     /// AX roles / subroles that represent password or secret text entry fields.
@@ -270,10 +337,10 @@ public final class PolicyEngine: @unchecked Sendable {
                 message: "Observation of protected security surface '\(bundleId)' is prohibited."
             )
         }
-        if isSystemSettings(bundleId: normalized) {
+        if isSensitiveSystemSettingsPane(bundleId: normalized, windowTitle: windowTitle) {
             return .deny(
                 code: "policy_denied",
-                message: "Observation of System Settings is prohibited."
+                message: "Observation of sensitive or unverified System Settings security, privacy, or credential panes is prohibited."
             )
         }
         if isSensitiveConsentWindow(bundleId: normalized, windowTitle: windowTitle) {
@@ -380,8 +447,8 @@ public final class PolicyEngine: @unchecked Sendable {
     }
 
     /// Returns true if an application or specific window title must be excluded from a
-    /// display-scoped visual capture (hard-denied, System Settings, credential apps,
-    /// user-blocked apps, fail-closed policy, or sensitive consent/password sheets).
+    /// display-scoped visual capture (hard-denied, sensitive System Settings panes,
+    /// credential apps, user-blocked apps, fail-closed policy, or system consent sheets).
     public func shouldExcludeFromDisplayCapture(
         bundleId: String,
         windowTitle: String? = nil
@@ -393,6 +460,39 @@ public final class PolicyEngine: @unchecked Sendable {
             return true
         }
         return false
+    }
+
+    /// Evaluates bundle-level eligibility before a specific window exists or has been enumerated
+    /// (e.g., `/lease acquire`, `apps(launch)` when not yet running, or preflight checks
+    /// immediately followed by per-window title verification).
+    ///
+    /// Enforces malformed bundle ID validation, hard-denied bundles, credential/password managers,
+    /// user blocklist, fail-closed policy state, and Secure Input; defers only per-pane System
+    /// Settings title enforcement to window-level `evaluateObservation` / `evaluateInput`.
+    public func evaluateAppAccess(
+        bundleId: String,
+        secureInputActive: Bool = false
+    ) -> PolicyDecision {
+        if let invalid = validateBundleId(bundleId) {
+            return invalid
+        }
+        let normalized = normalizeBundleId(bundleId)
+        if isHardDenied(bundleId: normalized) {
+            return .deny(
+                code: "policy_denied",
+                message: "Access to protected security surface '\(bundleId)' is prohibited."
+            )
+        }
+        if secureInputActive {
+            return .deny(
+                code: "secure_input_active",
+                message: "Action refused because macOS Secure Event Input is active (password or secure field focused)."
+            )
+        }
+        if let denial = checkUserAndSensitivePolicy(normalized: normalized, original: bundleId) {
+            return denial
+        }
+        return .allow
     }
 
     /// Evaluates whether synthetic input or AX actions may be sent to a target.
@@ -413,12 +513,13 @@ public final class PolicyEngine: @unchecked Sendable {
                 message: "Input to protected security surface '\(bundleId)' is prohibited."
             )
         }
-        // System Settings is hard-blocked from synthetic input so agents can never
-        // toggle Privacy & Security / TCC switches or click permission approvals.
-        if isSystemSettings(bundleId: normalized) {
+        // Sensitive System Settings panes (Privacy & Security, TCC, Touch ID, Passwords,
+        // FileVault, Lock Screen, Users & Groups) are blocked from automated input while
+        // ordinary preference panes (Displays, Sound, Desktop & Dock, etc.) remain accessible.
+        if isSensitiveSystemSettingsPane(bundleId: normalized, windowTitle: windowTitle) {
             return .deny(
                 code: "policy_denied",
-                message: "Automated input to System Settings is prohibited; human interaction is required for system preferences and TCC permissions."
+                message: "Automated input to sensitive or unverified System Settings security, privacy, or credential panes is prohibited."
             )
         }
         if isSensitiveConsentWindow(bundleId: normalized, windowTitle: windowTitle) {
@@ -480,31 +581,44 @@ public final class PolicyEngine: @unchecked Sendable {
         return false
     }
 
+    /// Returns true when `bundleId` is System Settings AND either `windowTitle` is missing/empty
+    /// (fail closed: active pane could not be verified when `kCGWindowName` is unavailable and live
+    /// AX title could not be read) OR `windowTitle` matches a sensitive security, TCC, credential,
+    /// encryption, or account-lock pane.
+    public func isSensitiveSystemSettingsPane(bundleId: String, windowTitle: String?) -> Bool {
+        let normalized = normalizeBundleId(bundleId)
+        guard isSystemSettings(bundleId: normalized) else { return false }
+        guard let title = windowTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else {
+            return true
+        }
+        let lower = title.lowercased()
+        return Self.sensitiveSystemSettingsPaneKeywords.contains { lower.contains($0) }
+    }
+
     /// Checks whether a window title indicates an OS consent/TCC/auth sheet.
+    ///
+    /// Scoped strictly to actual macOS system dialog/agent processes (and unknown/unbundled
+    /// system sheets matching explicit OS consent phrases) so normal user apps (Safari, Chrome,
+    /// Arc, Notes, Mail, Preview, Finder, Xcode, CapCut) are NEVER blocked by web page or
+    /// document titles containing words like "Accessibility", "Authentication", or "Keychain".
     public func isSensitiveConsentWindow(bundleId: String, windowTitle: String?) -> Bool {
         guard let title = windowTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else {
             return false
         }
-        let lower = title.lowercased()
-        if isSystemSettings(bundleId: normalizeBundleId(bundleId)) {
+        let normalized = normalizeBundleId(bundleId)
+        let lowerTitle = title.lowercased()
+        let lowerBundle = normalized.lowercased()
+
+        if isSensitiveSystemSettingsPane(bundleId: normalized, windowTitle: title) {
             return true
         }
-        for keyword in Self.sensitiveSheetKeywords {
-            if lower.contains(keyword) {
-                // Only treat generic words like "accessibility" as consent sheets when in System Settings
-                // or Apple system daemons, whereas explicit prompt strings ("would like to control", etc.)
-                // are always blocked.
-                if keyword.hasPrefix("would like to")
-                    || keyword == "touch id"
-                    || keyword == "enter your password"
-                    || keyword == "keychain"
-                {
-                    return true
-                }
-                if bundleId.lowercased().hasPrefix("com.apple.") {
-                    return true
-                }
-            }
+        if isSystemConsentProcess(lowerBundleId: lowerBundle) {
+            return Self.sensitiveSheetKeywords.contains { lowerTitle.contains($0) }
+        }
+        // Unbundled / unknown system sheets (no reverse-DNS bundle identifier) still catch
+        // explicit macOS consent prompt titles.
+        if !lowerBundle.contains(".") {
+            return Self.explicitUnbundledConsentPhrases.contains { lowerTitle.contains($0) }
         }
         return false
     }
@@ -564,9 +678,17 @@ public final class PolicyEngine: @unchecked Sendable {
         id.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private func isSystemSettings(bundleId: String) -> Bool {
-        let lower = bundleId.lowercased()
+    /// Returns true when `bundleId` identifies macOS System Settings / System Preferences.
+    public func isSystemSettings(bundleId: String) -> Bool {
+        let lower = normalizeBundleId(bundleId).lowercased()
         return Self.systemSettingsBundleIDs.contains { $0.lowercased() == lower }
+    }
+
+    private func isSystemConsentProcess(lowerBundleId: String) -> Bool {
+        if Self.systemConsentProcessBundleIDs.contains(lowerBundleId) {
+            return true
+        }
+        return Self.systemConsentProcessPrefixes.contains { lowerBundleId.hasPrefix($0) }
     }
 
     private func isSensitiveCredentialApp(normalized: String) -> Bool {

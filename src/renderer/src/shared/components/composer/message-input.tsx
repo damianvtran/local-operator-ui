@@ -9528,12 +9528,15 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					if (verdict.kind === "insert") {
 						const newText = verdict.text;
 						if (target) {
+							if (
+								verdict.draftOnly &&
+								(!mountedRef.current || target !== inlineOwner.current)
+							) {
+								setDictationFailure(null);
+								setAudioBlob(null);
+								return;
+							}
 							if (verdict.degradedWarning !== null) {
-								if (!mountedRef.current || target !== inlineOwner.current) {
-									setDictationFailure(null);
-									setAudioBlob(null);
-									return;
-								}
 								setVoiceLockNotice({
 									kind: "warning",
 									message: verdict.degradedWarning,
@@ -9578,7 +9581,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 						if (!alive && pending?.intentId) {
 							// Degraded unfiltered dictation must never auto-deliver unattended
 							// across a conversation switch (RFC §10.1).
-							if (verdict.degradedWarning !== null) {
+							if (verdict.draftOnly) {
 								dictatedSends.failAway(pending.intentId, "transcription");
 								return;
 							}
@@ -9602,21 +9605,20 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 							);
 							return;
 						}
-						if (verdict.degradedWarning !== null) {
-							// Degraded unfiltered dictation is only permitted while this exact
-							// attended composer is still mounted on the origin conversation.
+						if (verdict.draftOnly) {
+							// A short fallback has no warning to paint, but it is still
+							// unverified. Cancel one-press Send and require the same live draft.
+							endDictatedSend();
 							if (
 								!mountedRef.current ||
 								conversationIdRef.current !== destination
 							) {
-								endDictatedSend();
 								setDictationFailure(null);
 								setAudioBlob(null);
 								return;
 							}
-							// Paint the persistent warning banner FIRST on frame N (and cancel
-							// one-press auto-send) BEFORE committing unfiltered text on frame N+1.
-							endDictatedSend();
+						}
+						if (verdict.degradedWarning !== null) {
 							setVoiceLockNotice({
 								kind: "warning",
 								message: verdict.degradedWarning,
@@ -9663,7 +9665,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 						// A first Send can promote this draft while the upload waits.
 						// Follow only its resolved session, never the active pane.
 						appendTranscriptText(newText, Boolean(chatDictation), destination);
-						if (dictatedSendRef.current) {
+						if (!verdict.draftOnly && dictatedSendRef.current) {
 							// The words are in (or parked for a send's clear); the check
 							// effect below decides whether the box is exactly what the press
 							// would have sent.

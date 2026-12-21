@@ -648,7 +648,29 @@ public final class QASnapshotRenderer {
             let mode: CursorMode
             let label: String?
             let progress: CGFloat
+            let secondaryClick: Bool
+            let rippleCount: Int
             let description: String
+
+            init(
+                filename: String,
+                title: String,
+                mode: CursorMode,
+                label: String?,
+                progress: CGFloat,
+                secondaryClick: Bool = false,
+                rippleCount: Int = 1,
+                description: String
+            ) {
+                self.filename = filename
+                self.title = title
+                self.mode = mode
+                self.label = label
+                self.progress = progress
+                self.secondaryClick = secondaryClick
+                self.rippleCount = rippleCount
+                self.description = description
+            }
         }
 
         let specs: [CursorSpec] = [
@@ -682,7 +704,28 @@ public final class QASnapshotRenderer {
                 mode: .doubleClick,
                 label: nil,
                 progress: 0.44,
+                rippleCount: 2,
                 description: "Double-click dual concentric expanding accent ripple rings centered on click hotspot on dark & light backdrops"
+            ),
+            CursorSpec(
+                filename: "cursor-right-click-ripple.png",
+                title: "Right-Click Ripple",
+                mode: .click,
+                label: "Right-clicking",
+                progress: 0.36,
+                secondaryClick: true,
+                rippleCount: 1,
+                description: "Warm amber secondary-click ripple, badge, and matching amber micro-pill dot on dark & light backdrops"
+            ),
+            CursorSpec(
+                filename: "cursor-triple-click-ripple.png",
+                title: "Triple-Click Ripple",
+                mode: .doubleClick,
+                label: "Selecting line",
+                progress: 0.44,
+                secondaryClick: false,
+                rippleCount: 3,
+                description: "Triple-click three concentric expanding accent ripple rings centered on click hotspot on dark & light backdrops"
             ),
             CursorSpec(
                 filename: "cursor-typing-ibeam.png",
@@ -734,15 +777,17 @@ public final class QASnapshotRenderer {
                 mode: spec.mode,
                 label: spec.label,
                 progress: spec.progress,
+                secondaryClick: spec.secondaryClick,
+                rippleCount: spec.rippleCount,
                 description: spec.description
             ))
         }
 
-        // Labeled composite sheet of all 9 visible cursor states on both dark and light backdrops.
+        // Labeled composite sheet of all 11 visible cursor states on both dark and light backdrops.
         artifacts.append(try renderCursorCompositeSheet(
             to: outputDir,
             filename: "cursor-states-sheet.png",
-            specs: specs.map { ($0.title, $0.mode, $0.label, $0.progress) }
+            specs: specs.map { ($0.title, $0.mode, $0.label, $0.progress, $0.secondaryClick, $0.rippleCount) }
         ))
 
         // Sample the same path as the production frame clock. A moving click is a
@@ -852,6 +897,8 @@ public final class QASnapshotRenderer {
         mode: CursorMode,
         label: String?,
         progress: CGFloat,
+        secondaryClick: Bool = false,
+        rippleCount: Int = 1,
         description: String,
         location: CursorLocation = .standard,
         width: CGFloat = 480
@@ -865,6 +912,8 @@ public final class QASnapshotRenderer {
                 mode: mode,
                 label: label,
                 progress: progress,
+                secondaryClick: secondaryClick,
+                rippleCount: rippleCount,
                 location: location
             )
         }
@@ -883,7 +932,7 @@ public final class QASnapshotRenderer {
     private static func renderCursorCompositeSheet(
         to dir: URL,
         filename: String,
-        specs: [(title: String, mode: CursorMode, label: String?, progress: CGFloat)]
+        specs: [(title: String, mode: CursorMode, label: String?, progress: CGFloat, secondaryClick: Bool, rippleCount: Int)]
     ) throws -> RenderedArtifact {
         let cols = 3
         let rows = Int(ceil(Double(specs.count) / Double(cols)))
@@ -909,7 +958,9 @@ public final class QASnapshotRenderer {
                     title: "\(item.title) (\(item.mode.rawValue))",
                     mode: item.mode,
                     label: item.label,
-                    progress: item.progress
+                    progress: item.progress,
+                    secondaryClick: item.secondaryClick,
+                    rippleCount: item.rippleCount
                 )
                 root.addSubview(tile)
             }
@@ -924,7 +975,7 @@ public final class QASnapshotRenderer {
             pixelWidth: Int(size.width) * 2,
             pixelHeight: Int(size.height) * 2,
             scale: 2,
-            description: "Composite 2x Retina showcase sheet of all 9 visible AgentCursorOverlay modes across dark & light backdrops"
+            description: "Composite 2x Retina showcase sheet of all \(specs.count) visible AgentCursorOverlay modes across dark & light backdrops"
         )
     }
 
@@ -2109,15 +2160,20 @@ public final class QASnapshotRenderer {
         private let mode: CursorMode
         private let label: String?
         private let progress: CGFloat
+        private let secondaryClick: Bool
+        private let rippleCount: Int
         private let location: CursorLocation
         override var isFlipped: Bool { true }
 
         init(frame: NSRect, title: String, mode: CursorMode, label: String?, progress: CGFloat,
+             secondaryClick: Bool = false, rippleCount: Int = 1,
              location: CursorLocation = .standard) {
             self.title = title
             self.mode = mode
             self.label = label
             self.progress = progress
+            self.secondaryClick = secondaryClick
+            self.rippleCount = rippleCount
             self.location = location
             super.init(frame: frame)
             wantsLayer = false
@@ -2140,7 +2196,15 @@ public final class QASnapshotRenderer {
             let anchor = point ?? CGPoint(x: screen.midX, y: screen.midY - 11)
             for x in [0, screen.width] {
                 let cursor = AgentCursorView(frame: NSRect(origin: .zero, size: AgentCursorView.canvasSize))
-                cursor.configure(mode: mode, label: label, animationProgress: progress, at: point, in: screen)
+                cursor.configure(
+                    mode: mode,
+                    label: label,
+                    animationProgress: progress,
+                    at: point,
+                    in: screen,
+                    secondaryClick: secondaryClick,
+                    rippleCount: rippleCount
+                )
                 cursor.setFrameOrigin(CGPoint(x: x + anchor.x - cursor.canvasHotspot.x,
                                              y: headerH + anchor.y - cursor.canvasHotspot.y))
                 addSubview(cursor)

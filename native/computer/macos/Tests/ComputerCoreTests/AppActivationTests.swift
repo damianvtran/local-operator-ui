@@ -79,8 +79,24 @@ struct AppActivationTests {
         } catch let error as ComputerAPIError {
             #expect(error.code == "secure_input_active")
         }
+        // Sensitive System Settings panes and OS consent agent sheets MUST refuse activation,
+        // while normal apps viewing documents titled "Enter your password" are NOT falsely blocked.
+        try activation.authorize(title: "Enter your password", secureInput: false)
+        let settingsActivation = AccessibilityEngine.Activation(
+            target: Target(appId: "com.apple.systempreferences"),
+            policy: PolicyEngine(),
+            checkLease: {}
+        )
         #expect(throws: ComputerAPIError.self) {
-            try activation.authorize(title: "Enter your password", secureInput: false)
+            try settingsActivation.authorize(title: "Privacy & Security", secureInput: false)
+        }
+        let consentAgentActivation = AccessibilityEngine.Activation(
+            target: Target(appId: "com.apple.coreservices.uiagent"),
+            policy: PolicyEngine(),
+            checkLease: {}
+        )
+        #expect(throws: ComputerAPIError.self) {
+            try consentAgentActivation.authorize(title: "Enter your password", secureInput: false)
         }
         let engine = AccessibilityEngine(policy: PolicyEngine(), diffEngine: AXDiffEngine())
         let denied = Target(appId: ComputerProtocol.bundleID)
@@ -111,7 +127,10 @@ struct AppActivationTests {
         #expect(throws: ComputerAPIError.self) { try authorize(from, Source(pid: 13, bundleId: from.bundleId)) }
         #expect(throws: ComputerAPIError.self) { try authorize(from, protected) }
         #expect(throws: ComputerAPIError.self) { try authorize(protected, protected) }
-        #expect(throws: ComputerAPIError.self) { try authorize(from, from, title: "Enter your password") }
+        let consentAgent = Source(pid: 14, bundleId: "com.apple.coreservices.uiagent")
+        let sensitiveSettings = Source(pid: 15, bundleId: "com.apple.systempreferences")
+        #expect(throws: ComputerAPIError.self) { try authorize(consentAgent, consentAgent, title: "Enter your password") }
+        #expect(throws: ComputerAPIError.self) { try authorize(sensitiveSettings, sensitiveSettings, title: "Privacy & Security") }
         #expect(throws: ComputerAPIError.self) { try authorize(from, from, secure: true) }
         #expect(throws: ComputerAPIError.self) { try authorize(from, from, focused: true) }
     }
