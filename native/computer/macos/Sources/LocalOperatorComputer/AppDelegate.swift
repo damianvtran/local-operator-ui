@@ -77,6 +77,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     private let captureEngine: ScreenCaptureEngine
     private let recordingEngine: ScreenRecordingEngine
     private let physicalMonitor: PhysicalInputMonitor
+    private let sharedPointer: SharedPointerCoordinator
     private let leaseClients: LeaseClients
     private var cursorOverlay: AgentCursorOverlay { leaseClients.unleased.overlay }
     private let inputEngine: InputEngine
@@ -210,12 +211,18 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         let clients = LeaseClients(headless: options.isHeadless)
         let isHeadless = options.isHeadless
         self.leaseClients = clients
+        let sharedPointer = SharedPointerCoordinator(
+            physicalMonitor: physicalMonitor,
+            driver: isHeadless ? NoOpSharedPointerDriver() : SystemSharedPointerDriver()
+        )
+        self.sharedPointer = sharedPointer
         self.inputEngine = InputEngine(
             policy: policyEngine,
             leaseManager: leaseManager,
             axEngine: axEngine,
             captureEngine: captureEngine,
             physicalMonitor: physicalMonitor,
+            sharedPointer: sharedPointer,
             cursorOverlay: isHeadless ? nil : clients.unleased.overlay,
             cursorForLease: { isHeadless ? nil : clients.client(for: $0.leaseId)?.overlay },
             observations: diffEngine,
@@ -398,6 +405,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         let updated = CompanionAppDelegate.queryDisplaysViaCoreGraphics()
         delegate.focusEpoch.invalidate()
         delegate.captureEngine.invalidateFilterCache()
+        delegate.physicalMonitor.invalidateDisplayBoundsCache()
         delegate.statusCacheLock.withLock {
             delegate.cachedDisplays = updated
         }
@@ -1066,6 +1074,8 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         // Invalidate outstanding input guards before removing the last visual. A queued
         // drag or slow launch must not repopulate the panel during shutdown.
         leaseManager.interruptByUser(reason: "Computer service shutting down.")
+        inputEngine.releaseAllHeldInputs(leaseId: nil)
+        sharedPointer.shutdown()
         leaseClients.hidePassiveCues()
         directEventQueue.shutdown()
         voiceToggleRouter.abandonPending()

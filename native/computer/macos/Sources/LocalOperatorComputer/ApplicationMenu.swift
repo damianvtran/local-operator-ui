@@ -37,6 +37,13 @@ struct ApplicationMenu {
     let bar: AXUIElement
     let read: (AXUIElement) -> Item?
     let hitTest: (CGPoint) -> AXUIElement?
+    var parentOf: (AXUIElement) -> AXUIElement? = { _ in nil }
+
+    private func hitMatchesElement(_ hit: AXUIElement, expected element: AXUIElement) -> Bool {
+        if CFEqual(hit, element) { return true }
+        guard let parent = parentOf(hit), CFEqual(parent, element) else { return false }
+        return true
+    }
 
     /// Paint-time visibility check for a menu-anchored click receipt.
     /// Physical input additionally requires an exact system-wide AX hit via `resolve(_:)`.
@@ -97,14 +104,15 @@ struct ApplicationMenu {
                 guard remaining > 0 else { return }
                 remaining -= 1
                 guard let item = read(element), item.role == (top ? kAXMenuBarItemRole : kAXMenuItemRole),
-                      item.enabled, permitted(item), let name = item.title, let bounds = item.bounds,
+                      item.enabled, permitted(item), let name = item.title, let bounds = item.bounds, bounds.isFinite,
                       let point = CursorCaretGeometry.resolveInsertionPoint(caretBounds: nil, elementBounds: bounds.cgRect),
                       displays.contains(where: { $0.contains(point) }),
                       let plane = windows.first(where: { !$0.isHardwareCursorSprite && $0.bounds.contains(point) }),
                       top ? (plane.layer == mainMenuLevel &&
                               (plane.pid == pid || (plane.ownerBundleId == nil && (plane.ownerName == "Window Server" || plane.ownerName == "WindowServer"))))
-                          : (plane.pid == pid && plane.layer > mainMenuLevel),
-                      let hit = hitTest(point), CFEqual(hit, element) else { continue }
+                          : (plane.layer > mainMenuLevel &&
+                              (plane.pid == pid || (plane.ownerBundleId == nil && (plane.ownerName == "Window Server" || plane.ownerName == "WindowServer")))),
+                      let hit = hitTest(point), hitMatchesElement(hit, expected: element) else { continue }
                 let route = indices + [index]
                 let labels = titles + [name]
                 let key = "menu." + route.map(String.init).joined(separator: ".")
@@ -135,9 +143,10 @@ struct ApplicationMenu {
                 result.append((node, control))
                 // AXSelected is optional. If the provider explicitly says this heading
                 // is closed (`selected == false`), never enumerate its retained submenu.
-                guard depth + 1 < maxDepth, item.selected != false, item.children.count == 1,
-                      let child = item.children.first, let submenu = read(child), submenu.pid == pid,
-                      submenu.role == kAXMenuRole, !submenu.hidden else { continue }
+                guard depth + 1 < maxDepth, item.selected != false,
+                      let submenu = item.children.lazy.compactMap(read).first(where: {
+                          $0.pid == pid && $0.role == kAXMenuRole && !$0.hidden
+                      }) else { continue }
                 walk(submenu, indices: route, titles: labels, parent: key)
             }
         }

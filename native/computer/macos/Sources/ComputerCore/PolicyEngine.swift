@@ -647,7 +647,7 @@ public final class PolicyEngine: @unchecked Sendable {
             value: secure ? nil : value,
             enabled: enabled,
             focused: focused,
-            bounds: bounds,
+            bounds: bounds.flatMap { $0.isFinite ? $0 : nil },
             actions: secure ? [] : actions,
             redacted: secure
         )

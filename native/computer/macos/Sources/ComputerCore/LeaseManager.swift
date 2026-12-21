@@ -401,7 +401,7 @@ public final class LeaseManager: @unchecked Sendable {
         extraDetails: [String: JSONValue] = [:],
         feedback: () async -> TimeInterval?, settleAction: () async throws -> Bool,
         postObservation: () async -> ObservationResult?,
-        postScreenshot: () async -> InlineScreenshot? = { nil }
+        postScreenshot: (String?) async -> InlineScreenshot? = { _ in nil }
     ) async throws -> (receipt: ActionReceipt, presentedAt: TimeInterval?) {
         func check() throws {
             _ = try validateRequest(context)
@@ -420,7 +420,7 @@ public final class LeaseManager: @unchecked Sendable {
                 try check()
             }
             post = await postObservation()
-            shot = await postScreenshot()
+            shot = await postScreenshot(post?.observationId)
         } catch {
             guard error is LeaseError || error is CancellationError else { throw error }
             switch action {
@@ -435,8 +435,9 @@ public final class LeaseManager: @unchecked Sendable {
             settleMode: settle.rawValue,
             newObservationId: post?.observationId ?? shot?.observationId,
             postObservation: post,
-            screenshot: shot,
-            screenshotUnchanged: shot?.unchanged == true ? true : nil,
+            screenshot: shot?.wireFrame,
+            frameId: shot?.frameId,
+            screenshotUnchanged: shot.map { $0.unchanged == true },
             extraDetails: extraDetails
         )
         return (receipt, presentedAt)

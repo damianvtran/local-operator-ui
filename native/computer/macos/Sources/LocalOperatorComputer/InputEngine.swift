@@ -19,6 +19,7 @@ public final class InputEngine: @unchecked Sendable {
     private let observations: AXDiffEngine?
     private let captureEngine: ScreenCaptureEngine
     private let physicalMonitor: PhysicalInputMonitor
+    private let sharedPointer: SharedPointerCoordinator
     private let cursorOverlay: AgentCursorOverlay?
     private let cursorForLease: @Sendable (LeaseInfo) -> AgentCursorOverlay?
     private let focusEpoch: FocusEpochTracker
@@ -113,6 +114,7 @@ public final class InputEngine: @unchecked Sendable {
         axEngine: AccessibilityEngine,
         captureEngine: ScreenCaptureEngine,
         physicalMonitor: PhysicalInputMonitor,
+        sharedPointer: SharedPointerCoordinator? = nil,
         cursorOverlay: AgentCursorOverlay? = nil,
         cursorForLease: (@Sendable (LeaseInfo) -> AgentCursorOverlay?)? = nil,
         observations: AXDiffEngine? = nil,
@@ -124,6 +126,10 @@ public final class InputEngine: @unchecked Sendable {
         self.observations = observations
         self.captureEngine = captureEngine
         self.physicalMonitor = physicalMonitor
+        self.sharedPointer = sharedPointer ?? SharedPointerCoordinator(
+            physicalMonitor: physicalMonitor,
+            driver: NoOpSharedPointerDriver()
+        )
         self.cursorOverlay = cursorOverlay
         self.cursorForLease = cursorForLease ?? { _ in cursorOverlay }
         self.focusEpoch = focusEpoch
@@ -137,6 +143,7 @@ public final class InputEngine: @unchecked Sendable {
         axEngine: AccessibilityEngine,
         captureEngine: ScreenCaptureEngine,
         physicalMonitor: PhysicalInputMonitor,
+        sharedPointer: SharedPointerCoordinator? = nil,
         cursorOverlay: AgentCursorOverlay? = nil,
         cursorForLease: (@Sendable (LeaseInfo) -> AgentCursorOverlay?)? = nil,
         observations: AXDiffEngine? = nil,
@@ -150,11 +157,28 @@ public final class InputEngine: @unchecked Sendable {
         self.observations = observations
         self.captureEngine = captureEngine
         self.physicalMonitor = physicalMonitor
+        self.sharedPointer = sharedPointer ?? SharedPointerCoordinator(
+            physicalMonitor: physicalMonitor,
+            driver: NoOpSharedPointerDriver()
+        )
         self.cursorOverlay = cursorOverlay
         self.cursorForLease = cursorForLease ?? { _ in cursorOverlay }
         self.focusEpoch = focusEpoch
         self.destinationDiagnoser = destinationDiagnoser
         self.eventPoster = eventPoster
+    }
+
+    deinit {
+        sharedPointer.releaseAll(forLease: nil)
+    }
+
+    /// Creates a CoreGraphics synthetic event source with zero local event suppression
+    /// (`localEventsSuppressionInterval = 0.0`) so synthetic pointer/keyboard events never
+    /// freeze or stall the operator's physical mouse or keyboard (Skydive parity).
+    package static func makeSyntheticEventSource() -> CGEventSource? {
+        let source = CGEventSource(stateID: .hidSystemState)
+        source?.localEventsSuppressionInterval = 0.0
+        return source
     }
 
     /// Read-only Input / Accessibility synthesis capability check.
@@ -167,6 +191,7 @@ public final class InputEngine: @unchecked Sendable {
     /// session (including an ordinary input lease that used AX) has none.
     public func releaseAllHeldInputs(leaseId: String? = nil) {
         leaseManager.releaseHeldInputs(leaseId: leaseId)
+        sharedPointer.releaseAll(forLease: leaseId)
         clearCursorMemory(for: leaseId)
     }
 
@@ -417,7 +442,12 @@ public final class InputEngine: @unchecked Sendable {
                 )
                 : nil
             postShot = returnScreenshot
-                ? await captureInlineScreenshot(lease: lease, target: resolvedTarget, usedDisplayFrame: lastUsedDisplayFrame)
+                ? await captureInlineScreenshot(
+                    lease: lease,
+                    target: resolvedTarget,
+                    usedDisplayFrame: lastUsedDisplayFrame,
+                    preferredObservationId: postObs?.observationId
+                )
                 : nil
         } else {
             postObs = nil
@@ -430,8 +460,10 @@ public final class InputEngine: @unchecked Sendable {
             failedIndex: nil,
             remaining: 0,
             postObservation: postObs,
-            screenshot: postShot,
-            screenshotUnchanged: postShot?.unchanged == true ? true : nil
+            observationId: postObs?.observationId ?? postShot?.observationId,
+            screenshot: postShot?.wireFrame,
+            frameId: postShot?.frameId,
+            screenshotUnchanged: postShot.map { $0.unchanged == true }
         )
     }
 
@@ -912,6 +944,7 @@ public final class InputEngine: @unchecked Sendable {
                 axAnchor = try await Self.pressMenu(
                     lease: lease,
                     manager: leaseManager,
+                    sharedPointer: sharedPointer,
                     resolve: {
                         try revalidate()
                         // Still validate the focused document; only a proven menu can
@@ -1001,8 +1034,15 @@ public final class InputEngine: @unchecked Sendable {
                     ? await buildPostDiffObservation(target: target, baseObservationId: action.observationId, includeMenus: includeMenus)
                     : nil
             },
-            postScreenshot: {
-                returnScreenshot ? await captureInlineScreenshot(lease: lease, target: target, usedDisplayFrame: usedDisplayFrame) : nil
+            postScreenshot: { preferredObsId in
+                returnScreenshot
+                    ? await captureInlineScreenshot(
+                        lease: lease,
+                        target: target,
+                        usedDisplayFrame: usedDisplayFrame,
+                        preferredObservationId: preferredObsId
+                    )
+                    : nil
             }
         )
         return (finishRes.receipt, finishRes.presentedAt, usedDisplayFrame)
@@ -1034,10 +1074,12 @@ public final class InputEngine: @unchecked Sendable {
     private func captureInlineScreenshot(
         lease: LeaseInfo,
         target: Target,
-        usedDisplayFrame: Bool
+        usedDisplayFrame: Bool,
+        preferredObservationId: String? = nil
     ) async -> InlineScreenshot? {
         guard lease.mode != .background, canContinue(lease) else { return nil }
-        let obsId = "obs_\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16).lowercased())"
+        let obsId = preferredObservationId
+            ?? "obs_\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16).lowercased())"
         let resolvedDisplayId: String? = (lease.cursorScope == .app)
             ? nil
             : resolveInlineDisplayId(lease: lease, target: target)
@@ -1069,14 +1111,58 @@ public final class InputEngine: @unchecked Sendable {
             windowTitle: captured.windowTitle,
             sha256: captured.frame.sha256
         )
+        return resolveInlineScreenshot(
+            lease: lease,
+            scopeKey: scopeSpec.scopeKey,
+            captured: rawShot,
+            preferredObservationId: preferredObservationId
+        )
+    }
+
+    /// Deduplicates an inline screenshot and, when `preferredObservationId` comes from a combined
+    /// `return_diff=True` + `return_screenshot=True` call, aliases the cached frame under
+    /// `(preferredObservationId, frameId)` so pointer actions referencing the receipt's
+    /// `new_observation_id` / `observation_id` never fail with `409 stale_observation` (M3).
+    package func resolveInlineScreenshot(
+        lease: LeaseInfo,
+        scopeKey: String,
+        captured rawShot: InlineScreenshot,
+        preferredObservationId: String? = nil
+    ) -> InlineScreenshot {
         let resolved = screenshotDeduplicator.resolve(
             leaseId: lease.leaseId,
-            scopeKey: scopeSpec.scopeKey,
+            scopeKey: scopeKey,
             captured: rawShot,
             isFrameStillCached: { prevObs, prevFrame in
                 self.captureEngine.lookupFrame(observationId: prevObs, frameId: prevFrame) != nil
             }
         )
+        if resolved.unchanged,
+           let preferredObsId = preferredObservationId,
+           resolved.screenshot.observationId != preferredObsId
+        {
+            if captureEngine.aliasCachedFrame(
+                fromObservationId: resolved.screenshot.observationId,
+                frameId: resolved.screenshot.frameId,
+                toObservationId: preferredObsId
+            ) {
+                return InlineScreenshot(
+                    observationId: preferredObsId,
+                    frameId: resolved.screenshot.frameId,
+                    mimeType: resolved.screenshot.mimeType,
+                    imageBase64: nil,
+                    width: resolved.screenshot.width,
+                    height: resolved.screenshot.height,
+                    geometry: resolved.screenshot.geometry,
+                    windowTitle: resolved.screenshot.windowTitle,
+                    sha256: resolved.screenshot.sha256,
+                    unchanged: true
+                )
+            }
+            // Prior cached frame was evicted concurrently; fall back to the freshly captured frame
+            // already cached under `(rawShot.observationId, rawShot.frameId)`.
+            return rawShot
+        }
         return resolved.screenshot
     }
 
@@ -1176,6 +1262,7 @@ public final class InputEngine: @unchecked Sendable {
     static func pressMenu(
         lease: LeaseInfo,
         manager: LeaseManager,
+        sharedPointer: SharedPointerCoordinator? = nil,
         isolation: isolated (any Actor)? = #isolation,
         resolve: () throws -> CursorAnchor,
         hover: (CursorAnchor) async throws -> Void,
@@ -1189,7 +1276,7 @@ public final class InputEngine: @unchecked Sendable {
                 retryable: true
             )
         }
-        let source = CGEventSource(stateID: .hidSystemState)
+        let source = Self.makeSyntheticEventSource()
         let anchor = try resolve()
         guard anchor.menuSurface != nil else {
             throw ComputerAPIError(httpStatus: 409, code: "stale_ref", message: "No visible application menu.", retryable: true)
@@ -1212,6 +1299,12 @@ public final class InputEngine: @unchecked Sendable {
         let down = try event(.leftMouseDown)
         let up = try event(.leftMouseUp)
         try Task.checkCancellation()
+        let injectionToken = sharedPointer?.beginInjection(forLease: lease.leaseId)
+        defer {
+            if let injectionToken {
+                sharedPointer?.endInjection(injectionToken)
+            }
+        }
         try manager.postGlobalInput(lease: lease, post: { post(move) })
         try await hover(anchor)
         guard try resolve() == anchor else {
@@ -1226,13 +1319,15 @@ public final class InputEngine: @unchecked Sendable {
         return anchor
     }
 
-    private func performHover(input: InputDestination, at point: CGPoint) throws {
+    package func performHover(input: InputDestination, at point: CGPoint) throws {
         try validateDestination(input, at: point, allowEpochCache: false)
-        let source = CGEventSource(stateID: .hidSystemState)
+        let source = Self.makeSyntheticEventSource()
         guard let moveEv = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) else {
             throw ComputerAPIError(httpStatus: 500, code: "event_failed", message: "Failed to synthesize hover event.")
         }
-        try post(moveEv, input: input, at: point, allowEpochCache: true)
+        try sharedPointer.withInjection(forLease: input.lease.leaseId) {
+            try post(moveEv, input: input, at: point, allowEpochCache: true)
+        }
     }
 
     package func performMouseDown(
@@ -1242,11 +1337,18 @@ public final class InputEngine: @unchecked Sendable {
         modifiers: [String]
     ) throws {
         try validateDestination(input, at: point, allowEpochCache: false)
-        let source = CGEventSource(stateID: .hidSystemState)
+        let source = Self.makeSyntheticEventSource()
         let modFlags = try modifierFlags(for: modifiers)
         let (downType, upType, cgBtn) = mouseEventTypes(for: button)
         let modEntries = try modifiers.map { ($0, try keyCode(for: $0)) }
         var pushedMods: [UUID] = []
+        let injectionToken = sharedPointer.beginInjection(forLease: input.lease.leaseId)
+        var transferredToHeld = false
+        defer {
+            if !transferredToHeld {
+                sharedPointer.endInjection(injectionToken)
+            }
+        }
         do {
             for mod in modEntries {
                 guard let down = CGEvent(keyboardEventSource: source, virtualKey: mod.1, keyDown: true),
@@ -1270,15 +1372,24 @@ public final class InputEngine: @unchecked Sendable {
             }
             down.flags = modFlags
             emergencyUp.flags = modFlags
-            // Register paired mouseUp on LeaseManager so lease release/expiry/interrupt never leaves a button stuck down.
+            let coordinator = sharedPointer
+            let leaseId = input.lease.leaseId
+            // Register paired mouseUp on LeaseManager capturing `injectionToken` directly (M2)
+            // so a concurrent interrupt between `post(down)` and `storeHeldButtonToken` still
+            // releases the exact token and balances hide/show cleanly.
             _ = try post(
                 down,
                 input: input,
                 at: point,
                 keyIdentity: "mouse:\(button.rawValue)",
                 release: emergencyUp,
+                onRelease: {
+                    coordinator.endInjection(injectionToken)
+                },
                 allowEpochCache: true
             )
+            sharedPointer.storeHeldButtonToken(injectionToken, forLease: leaseId, button: button)
+            transferredToHeld = true
         } catch {
             // Roll back any modifiers pushed before `moveEv` or `down` failed.
             pushedMods.reversed().forEach { leaseManager.finishInput($0) }
@@ -1293,38 +1404,41 @@ public final class InputEngine: @unchecked Sendable {
         modifiers: [String]
     ) throws {
         try validateDestination(input, at: point, allowEpochCache: false)
-        let source = CGEventSource(stateID: .hidSystemState)
+        let source = Self.makeSyntheticEventSource()
         let modFlags = try modifierFlags(for: modifiers)
         let (_, upType, cgBtn) = mouseEventTypes(for: button)
-        if let moveEv = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: cgBtn) {
-            moveEv.flags = modFlags
-            try post(moveEv, input: input, at: point, allowEpochCache: true)
-        }
-        guard let up = CGEvent(mouseEventSource: source, mouseType: upType, mouseCursorPosition: point, mouseButton: cgBtn) else {
-            throw ComputerAPIError(httpStatus: 500, code: "event_failed", message: "Failed to synthesize mouse_up event.")
-        }
-        up.flags = modFlags
-        // Atomically discard the emergency release ONLY after `post(up)` succeeds inside LeaseManager,
-        // so a failed or refused `mouse_up` never leaves a held button without emergency release.
-        _ = try post(
-            up,
-            input: input,
-            at: point,
-            discardKeyIdentity: "mouse:\(button.rawValue)",
-            allowEpochCache: true
-        )
-        for mod in modifiers.reversed() {
-            if !leaseManager.releaseHeldKey(leaseId: input.lease.leaseId, keyIdentity: mod) {
-                if let code = try? keyCode(for: mod),
-                   let modUp = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)
-                {
-                    _ = try? post(modUp, input: input, at: point, allowEpochCache: true)
+        try sharedPointer.withInjection(forLease: input.lease.leaseId) {
+            if let moveEv = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: cgBtn) {
+                moveEv.flags = modFlags
+                try post(moveEv, input: input, at: point, allowEpochCache: true)
+            }
+            guard let up = CGEvent(mouseEventSource: source, mouseType: upType, mouseCursorPosition: point, mouseButton: cgBtn) else {
+                throw ComputerAPIError(httpStatus: 500, code: "event_failed", message: "Failed to synthesize mouse_up event.")
+            }
+            up.flags = modFlags
+            // Atomically discard the emergency release ONLY after `post(up)` succeeds inside LeaseManager,
+            // so a failed or refused `mouse_up` never leaves a held button without emergency release.
+            _ = try post(
+                up,
+                input: input,
+                at: point,
+                discardKeyIdentity: "mouse:\(button.rawValue)",
+                allowEpochCache: true
+            )
+            for mod in modifiers.reversed() {
+                if !leaseManager.releaseHeldKey(leaseId: input.lease.leaseId, keyIdentity: mod) {
+                    if let code = try? keyCode(for: mod),
+                       let modUp = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)
+                    {
+                        _ = try? post(modUp, input: input, at: point, allowEpochCache: true)
+                    }
                 }
             }
+            sharedPointer.releaseHeldButtonToken(forLease: input.lease.leaseId, button: button)
         }
     }
 
-    private func performClick(
+    package func performClick(
         input: InputDestination,
         at point: CGPoint,
         button: MouseButton,
@@ -1334,32 +1448,40 @@ public final class InputEngine: @unchecked Sendable {
         // ARCH-2: Always run fresh frontmost point hit-testing BEFORE click synthesis
         // (matching `performDrag`), so obscured points never skip destination validation.
         try validateDestination(input, at: point, allowEpochCache: false)
-        let source = CGEventSource(stateID: .hidSystemState)
+        let source = Self.makeSyntheticEventSource()
         let modFlags = try modifierFlags(for: modifiers)
         let (downType, upType, cgBtn) = mouseEventTypes(for: button)
+        let modEntries = try modifiers.map { ($0, try keyCode(for: $0)) }
 
-        let held = try pressModifiers(modifiers.map { ($0, try keyCode(for: $0)) }, source: source, input: input, at: point)
-        defer { held.reversed().forEach { leaseManager.finishInput($0) } }
-        if let moveEv = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: cgBtn) {
-            moveEv.flags = modFlags
-            try post(moveEv, input: input, at: point, allowEpochCache: true)
-        }
-        for step in 1...clickCount {
-            guard let down = CGEvent(mouseEventSource: source, mouseType: downType, mouseCursorPosition: point, mouseButton: cgBtn),
-                  let up = CGEvent(mouseEventSource: source, mouseType: upType, mouseCursorPosition: point, mouseButton: cgBtn)
-            else {
-                throw ComputerAPIError(httpStatus: 500, code: "event_failed", message: "Failed to synthesize mouse event.")
+        try await sharedPointer.withInjection(forLease: input.lease.leaseId) {
+            let held = try pressModifiers(modEntries, source: source, input: input, at: point)
+            defer { held.reversed().forEach { leaseManager.finishInput($0) } }
+            if let moveEv = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: cgBtn) {
+                moveEv.flags = modFlags
+                try post(moveEv, input: input, at: point, allowEpochCache: true)
             }
-            down.setIntegerValueField(.mouseEventClickState, value: Int64(step))
-            up.setIntegerValueField(.mouseEventClickState, value: Int64(step))
-            down.flags = modFlags
-            up.flags = modFlags
-            let press = try post(down, input: input, at: point, release: up, allowEpochCache: true)
-            // Async cooperative sleep instead of blocking POSIX usleep so Swift's pool is never stalled.
-            try await Task.sleep(nanoseconds: 12_000_000)
-            leaseManager.finishInput(press)
-            if step < clickCount {
-                try await Task.sleep(nanoseconds: 40_000_000)
+            for step in 1...clickCount {
+                guard let down = CGEvent(mouseEventSource: source, mouseType: downType, mouseCursorPosition: point, mouseButton: cgBtn),
+                      let up = CGEvent(mouseEventSource: source, mouseType: upType, mouseCursorPosition: point, mouseButton: cgBtn)
+                else {
+                    throw ComputerAPIError(httpStatus: 500, code: "event_failed", message: "Failed to synthesize mouse event.")
+                }
+                down.setIntegerValueField(.mouseEventClickState, value: Int64(step))
+                up.setIntegerValueField(.mouseEventClickState, value: Int64(step))
+                down.flags = modFlags
+                up.flags = modFlags
+                let press = try post(down, input: input, at: point, release: up, allowEpochCache: true)
+                do {
+                    // Async cooperative sleep instead of blocking POSIX usleep so Swift's pool is never stalled.
+                    try await Task.sleep(nanoseconds: 12_000_000)
+                } catch {
+                    leaseManager.finishInput(press)
+                    throw error
+                }
+                leaseManager.finishInput(press)
+                if step < clickCount {
+                    try await Task.sleep(nanoseconds: 40_000_000)
+                }
             }
         }
     }
@@ -1442,8 +1564,9 @@ public final class InputEngine: @unchecked Sendable {
         durationMs: Int,
         modifiers: [String]
     ) async throws -> Int {
-        let source = CGEventSource(stateID: .hidSystemState)
+        let source = Self.makeSyntheticEventSource()
         let modFlags = try modifierFlags(for: modifiers)
+        let modEntries = try modifiers.map { ($0, try keyCode(for: $0)) }
         let (downType, upType, cgBtn) = mouseEventTypes(for: button)
         let lease = input.lease
         let target = input.target
@@ -1504,79 +1627,82 @@ public final class InputEngine: @unchecked Sendable {
         }
         try Task.checkCancellation()
         _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: .input)
-        let held = try pressModifiers(modifiers.map { ($0, try keyCode(for: $0)) }, source: source, input: input, at: start)
-        defer { held.reversed().forEach { leaseManager.finishInput($0) } }
-        if let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: start, mouseButton: cgBtn) {
-            move.flags = modFlags
-            try post(move, input: input, at: start, allowEpochCache: true)
-        }
-        guard let down = CGEvent(mouseEventSource: source, mouseType: downType, mouseCursorPosition: start, mouseButton: cgBtn),
-              let up = CGEvent(mouseEventSource: source, mouseType: upType, mouseCursorPosition: start, mouseButton: cgBtn) else {
-            throw ComputerAPIError(httpStatus: 500, code: "event_failed", message: "Failed to synthesize drag events.")
-        }
-        down.flags = modFlags
-        let press = try post(down, input: input, at: start, release: up, allowEpochCache: true)
-        defer { leaseManager.finishInput(press) }
 
-        // While the button is down, sample the actual path without waiting for rendering,
-        // throttling cursor updates to <=60 Hz and reusing the epoch-validated window anchor.
-        var lastCursorEmitUptime: Double = 0
-        func showDrag(at point: CGPoint, force: Bool = false) {
-            guard cursorForLease(lease) != nil else { return }
-            let now = ProcessInfo.processInfo.systemUptime
-            if !force && (now - lastCursorEmitUptime) < (1.0 / 60.0) { return }
-            lastCursorEmitUptime = now
-            recordCursorLocation(leaseId: lease.leaseId, point: point, anchor: initialAnchor)
-            let visible: CursorAnchor?
-            if input.allowDisplayWideDispatch {
-                visible = initialAnchor.map { CursorAnchor(point: point, window: $0.window) }
-            } else if let base = initialAnchor,
-                      focusEpoch.validSnapshot(leaseId: lease.leaseId, target: target, at: (Double(point.x), Double(point.y))) != nil
-            {
-                visible = axEngine.cursorAnchor(target: target, point: point, windowBounds: base.window.bounds, scope: scope, allowInteractiveOverlays: true)
-            } else {
-                visible = axEngine.cursorAnchor(target: target, point: point, scope: scope, allowInteractiveOverlays: true)
+        return try await sharedPointer.withInjection(forLease: lease.leaseId) {
+            let held = try pressModifiers(modEntries, source: source, input: input, at: start)
+            defer { held.reversed().forEach { leaseManager.finishInput($0) } }
+            if let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: start, mouseButton: cgBtn) {
+                move.flags = modFlags
+                try post(move, input: input, at: start, allowEpochCache: true)
             }
-            emitCursor(mode: .dragClosed, anchor: visible, point: point, label: label, target: target, lease: lease)
-        }
-        showDrag(at: start, force: true)
+            guard let down = CGEvent(mouseEventSource: source, mouseType: downType, mouseCursorPosition: start, mouseButton: cgBtn),
+                  let up = CGEvent(mouseEventSource: source, mouseType: upType, mouseCursorPosition: start, mouseButton: cgBtn) else {
+                throw ComputerAPIError(httpStatus: 500, code: "event_failed", message: "Failed to synthesize drag events.")
+            }
+            down.flags = modFlags
+            let press = try post(down, input: input, at: start, release: up, allowEpochCache: true)
+            defer { leaseManager.finishInput(press) }
 
-        var stepsExecuted = 0
-        for pt in samples {
-            // Re-check cancellation, lease, and Secure Input on EVERY drag sample so long drags
-            // yield immediately on user interrupt or stop!
-            try Task.checkCancellation()
+            // While the button is down, sample the actual path without waiting for rendering,
+            // throttling cursor updates to <=60 Hz and reusing the epoch-validated window anchor.
+            var lastCursorEmitUptime: Double = 0
+            func showDrag(at point: CGPoint, force: Bool = false) {
+                guard cursorForLease(lease) != nil else { return }
+                let now = ProcessInfo.processInfo.systemUptime
+                if !force && (now - lastCursorEmitUptime) < (1.0 / 60.0) { return }
+                lastCursorEmitUptime = now
+                recordCursorLocation(leaseId: lease.leaseId, point: point, anchor: initialAnchor)
+                let visible: CursorAnchor?
+                if input.allowDisplayWideDispatch {
+                    visible = initialAnchor.map { CursorAnchor(point: point, window: $0.window) }
+                } else if let base = initialAnchor,
+                          focusEpoch.validSnapshot(leaseId: lease.leaseId, target: target, at: (Double(point.x), Double(point.y))) != nil
+                {
+                    visible = axEngine.cursorAnchor(target: target, point: point, windowBounds: base.window.bounds, scope: scope, allowInteractiveOverlays: true)
+                } else {
+                    visible = axEngine.cursorAnchor(target: target, point: point, scope: scope, allowInteractiveOverlays: true)
+                }
+                emitCursor(mode: .dragClosed, anchor: visible, point: point, label: label, target: target, lease: lease)
+            }
+            showDrag(at: start, force: true)
+
+            var stepsExecuted = 0
+            for pt in samples {
+                // Re-check cancellation, lease, and Secure Input on EVERY drag sample so long drags
+                // yield immediately on user interrupt or stop!
+                try Task.checkCancellation()
+                _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: .input)
+                if IsSecureEventInputEnabled() {
+                    throw ComputerAPIError(httpStatus: 403, code: "secure_input_active", message: "Secure input activated mid-drag.")
+                }
+                if let dragEv = CGEvent(mouseEventSource: source, mouseType: dragType, mouseCursorPosition: pt, mouseButton: cgBtn) {
+                    dragEv.flags = modFlags
+                    // Update the paired up under the same lock as the sample; an
+                    // interruption must release at the last accepted position.
+                    // Never skip destination validation via epoch cache on display-wide or 0ms drags.
+                    try post(
+                        dragEv,
+                        input: input,
+                        at: pt,
+                        dragRelease: up,
+                        allowEpochCache: !input.allowDisplayWideDispatch && durationMs > 0
+                    )
+                    stepsExecuted += 1
+                    showDrag(at: pt)
+                }
+                if stepNs > 100_000_000 {
+                    // Slice long per-step drag sleeps through `sleepCheckingLease` so physical user
+                    // interrupts or lease revocations abort within <= 100 ms.
+                    try await sleepCheckingLease(lease: lease, durationNs: stepNs, checkSecureInput: true)
+                } else if stepNs > 0 {
+                    try await Task.sleep(nanoseconds: stepNs)
+                }
+            }
+            // Re-validate lease AFTER the final drag sleep so interrupting or releasing the lease
+            // during the last step NEVER resurrects the cursor with `.pointer`!
             _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: .input)
-            if IsSecureEventInputEnabled() {
-                throw ComputerAPIError(httpStatus: 403, code: "secure_input_active", message: "Secure input activated mid-drag.")
-            }
-            if let dragEv = CGEvent(mouseEventSource: source, mouseType: dragType, mouseCursorPosition: pt, mouseButton: cgBtn) {
-                dragEv.flags = modFlags
-                // Update the paired up under the same lock as the sample; an
-                // interruption must release at the last accepted position.
-                // Never skip destination validation via epoch cache on display-wide or 0ms drags.
-                try post(
-                    dragEv,
-                    input: input,
-                    at: pt,
-                    dragRelease: up,
-                    allowEpochCache: !input.allowDisplayWideDispatch && durationMs > 0
-                )
-                stepsExecuted += 1
-                showDrag(at: pt)
-            }
-            if stepNs > 100_000_000 {
-                // Slice long per-step drag sleeps through `sleepCheckingLease` so physical user
-                // interrupts or lease revocations abort within <= 100 ms.
-                try await sleepCheckingLease(lease: lease, durationNs: stepNs, checkSecureInput: true)
-            } else if stepNs > 0 {
-                try await Task.sleep(nanoseconds: stepNs)
-            }
+            return stepsExecuted
         }
-        // Re-validate lease AFTER the final drag sleep so interrupting or releasing the lease
-        // during the last step NEVER resurrects the cursor with `.pointer`!
-        _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: .input)
-        return stepsExecuted
     }
 
     // MARK: - Agent Cursor Overlay
@@ -1710,7 +1836,7 @@ public final class InputEngine: @unchecked Sendable {
         return emitted ? ProcessInfo.processInfo.systemUptime : nil
     }
 
-    private func performScroll(
+    package func performScroll(
         input: InputDestination,
         at point: CGPoint,
         deltaX: Int,
@@ -1720,30 +1846,33 @@ public final class InputEngine: @unchecked Sendable {
         // ARCH-2: Always run fresh frontmost point hit-testing BEFORE scroll synthesis
         // (matching `performDrag`), so obscured points never skip destination validation.
         try validateDestination(input, at: point, allowEpochCache: false)
-        let source = CGEventSource(stateID: .hidSystemState)
+        let source = Self.makeSyntheticEventSource()
         let modFlags = try modifierFlags(for: modifiers)
-        let held = try pressModifiers(modifiers.map { ($0, try keyCode(for: $0)) }, source: source, input: input, at: point)
-        defer { held.reversed().forEach { leaseManager.finishInput($0) } }
-        if let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) {
-            move.flags = modFlags
-            try post(move, input: input, at: point, allowEpochCache: true)
+        let modEntries = try modifiers.map { ($0, try keyCode(for: $0)) }
+        try sharedPointer.withInjection(forLease: input.lease.leaseId) {
+            let held = try pressModifiers(modEntries, source: source, input: input, at: point)
+            defer { held.reversed().forEach { leaseManager.finishInput($0) } }
+            if let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) {
+                move.flags = modFlags
+                try post(move, input: input, at: point, allowEpochCache: true)
+            }
+            // Contract: delta_y > 0 scrolls UP, delta_x > 0 scrolls RIGHT.
+            // CGEventCreateScrollWheelEvent2 with .line units uses positive wheel1 = up,
+            // and negative wheel2 = right (positive wheel2 = left on macOS Quartz).
+            guard let scroll = CGEvent(
+                scrollWheelEvent2Source: source,
+                units: .line,
+                wheelCount: 2,
+                wheel1: Int32(deltaY),
+                wheel2: Int32(-deltaX),
+                wheel3: 0
+            ) else {
+                throw ComputerAPIError(httpStatus: 500, code: "event_failed", message: "Failed to create scroll wheel event.")
+            }
+            scroll.location = point
+            scroll.flags = modFlags
+            try post(scroll, input: input, at: point, allowEpochCache: true)
         }
-        // Contract: delta_y > 0 scrolls UP, delta_x > 0 scrolls RIGHT.
-        // CGEventCreateScrollWheelEvent2 with .line units uses positive wheel1 = up,
-        // and negative wheel2 = right (positive wheel2 = left on macOS Quartz).
-        guard let scroll = CGEvent(
-            scrollWheelEvent2Source: source,
-            units: .line,
-            wheelCount: 2,
-            wheel1: Int32(deltaY),
-            wheel2: Int32(-deltaX),
-            wheel3: 0
-        ) else {
-            throw ComputerAPIError(httpStatus: 500, code: "event_failed", message: "Failed to create scroll wheel event.")
-        }
-        scroll.location = point
-        scroll.flags = modFlags
-        try post(scroll, input: input, at: point, allowEpochCache: true)
     }
 
     // MARK: - Keyboard Primitives
@@ -1815,7 +1944,7 @@ public final class InputEngine: @unchecked Sendable {
     }
 
     private func performType(input: InputDestination, text: String) async throws {
-        let source = CGEventSource(stateID: .hidSystemState)
+        let source = Self.makeSyntheticEventSource()
         let segments = Self.splitTypeSegments(for: text)
 
         // Batch safe Unicode BMP/surrogate runs (up to 8 UTF-16 code units per CGEvent) while
@@ -1883,7 +2012,7 @@ public final class InputEngine: @unchecked Sendable {
     }
 
     private func performKey(input: InputDestination, keys: [String], phase: KeyPhase) async throws {
-        let source = CGEventSource(stateID: .hidSystemState)
+        let source = Self.makeSyntheticEventSource()
         var modEntries: [(identity: String, code: CGKeyCode)] = []
         var nonModEntries: [(identity: String, code: CGKeyCode, needsShift: Bool)] = []
         var flags: CGEventFlags = []
@@ -2276,6 +2405,7 @@ public final class InputEngine: @unchecked Sendable {
         keyIdentity: String? = nil,
         discardKeyIdentity: String? = nil,
         release: CGEvent? = nil,
+        onRelease: (@Sendable () -> Void)? = nil,
         dragRelease: CGEvent? = nil,
         allowEpochCache: Bool = true
     ) throws -> UUID? {
@@ -2292,7 +2422,12 @@ public final class InputEngine: @unchecked Sendable {
                 }
                 poster(event)
             },
-            release: release.map { up in { poster(up) } }
+            release: release.map { up in
+                {
+                    poster(up)
+                    onRelease?()
+                }
+            }
         )
     }
 

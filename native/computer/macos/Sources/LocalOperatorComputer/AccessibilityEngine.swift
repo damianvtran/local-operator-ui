@@ -227,12 +227,14 @@ public final class AccessibilityEngine: @unchecked Sendable {
             // CGDisplayBounds is already in top-left Quartz global display space!
             // Keep mainHeight referenced to document the single-point normalization invariant.
             _ = mainHeight
-            let rect = Rect(
-                x: Double(cgBounds.origin.x),
+            guard let rect = Rect(
+                finiteX: Double(cgBounds.origin.x),
                 y: Double(cgBounds.origin.y),
                 width: Double(cgBounds.size.width),
                 height: Double(cgBounds.size.height)
-            )
+            ) else {
+                return nil
+            }
             return Display(
                 displayId: String(displayID),
                 bounds: rect,
@@ -313,7 +315,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 if CGRectMakeWithDictionaryRepresentation(boundsDict, &cgRect) {
                     if cgRect.width < 1 || cgRect.height < 1 { continue }
                     bounds = Rect(
-                        x: Double(cgRect.origin.x),
+                        finiteX: Double(cgRect.origin.x),
                         y: Double(cgRect.origin.y),
                         width: Double(cgRect.size.width),
                         height: Double(cgRect.size.height)
@@ -1159,8 +1161,25 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
                       let hit, AXUIElementGetPid(hit, &owner) == .success, owner == pid else { return nil }
                 return hit
+            },
+            parentOf: { hit in
+                var hitOwner: pid_t = 0
+                guard AXUIElementGetPid(hit, &hitOwner) == .success, hitOwner == pid else { return nil }
+                var parentRef: CFTypeRef?
+                guard AXUIElementCopyAttributeValue(hit, kAXParentAttribute as CFString, &parentRef) == .success,
+                      let parentRef, CFGetTypeID(parentRef) == AXUIElementGetTypeID() else { return nil }
+                let parentEl = parentRef as! AXUIElement
+                var parentOwner: pid_t = 0
+                guard AXUIElementGetPid(parentEl, &parentOwner) == .success, parentOwner == pid else { return nil }
+                return parentEl
             }
         )
+    }
+
+    /// Resolves children for menu elements: on macOS 15/26 AppKit, an open `AXMenu` can report
+    /// an empty non-nil `AXVisibleChildren` array `[]` while `AXChildren` contains all menu items.
+    package static func resolvedMenuChildren<T>(role: String, visible: [T]?, children: [T]) -> [T] {
+        role == kAXMenuRole ? ((visible?.isEmpty == false ? visible : nil) ?? children) : children
     }
 
     private static let menuAttributes = [
@@ -1185,7 +1204,12 @@ public final class AccessibilityEngine: @unchecked Sendable {
            AXValueGetValue(values[7] as! AXValue, .cgPoint, &point),
            AXValueGetValue(values[8] as! AXValue, .cgSize, &size)
         {
-            bounds = Rect(x: point.x, y: point.y, width: size.width, height: size.height)
+            bounds = Rect(
+                finiteX: Double(point.x),
+                y: Double(point.y),
+                width: Double(size.width),
+                height: Double(size.height)
+            )
         }
         let children = values[9] as? [AXUIElement] ?? []
         let visible = values[10] as? [AXUIElement]
@@ -1199,7 +1223,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
             hidden: values[5] as? Bool == true,
             selected: values[6] as? Bool,
             bounds: bounds,
-            children: role == kAXMenuRole ? (visible ?? children) : children
+            children: Self.resolvedMenuChildren(role: role, visible: visible, children: children)
         )
     }
 
@@ -1567,7 +1591,12 @@ public final class AccessibilityEngine: @unchecked Sendable {
             return nil
         }
         var cgRect = CGRect.zero
-        guard AXValueGetValue(boundsRef as! AXValue, .cgRect, &cgRect) else {
+        guard AXValueGetValue(boundsRef as! AXValue, .cgRect, &cgRect),
+              !cgRect.isNull, !cgRect.isInfinite,
+              cgRect.origin.x.isFinite, cgRect.origin.y.isFinite,
+              cgRect.size.width.isFinite, cgRect.size.height.isFinite,
+              cgRect.size.width >= 0, cgRect.size.height >= 0
+        else {
             return nil
         }
         return cgRect
@@ -1737,7 +1766,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
             if id == number && (row[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue != true { return nil }
             var rect = CGRect.zero
             guard CGRectMakeWithDictionaryRepresentation(raw, &rect) else { return nil }
-            if rect.isEmpty { continue }
+            guard CursorCaretGeometry.isValidElementRect(rect) else { continue }
             let ownerName = row[kCGWindowOwnerName as String] as? String
             let title = row[kCGWindowName as String] as? String
             let cachedBundleID: String
@@ -1905,7 +1934,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 var cgRect = CGRect.zero
                 if CGRectMakeWithDictionaryRepresentation(boundsDict, &cgRect) {
                     rect = Rect(
-                        x: Double(cgRect.origin.x),
+                        finiteX: Double(cgRect.origin.x),
                         y: Double(cgRect.origin.y),
                         width: Double(cgRect.size.width),
                         height: Double(cgRect.size.height)
@@ -1986,12 +2015,12 @@ public final class AccessibilityEngine: @unchecked Sendable {
             if CFGetTypeID(arr[7] as CFTypeRef) == AXValueGetTypeID() {
                 let axVal = arr[7] as! AXValue
                 var pt = CGPoint.zero
-                if AXValueGetValue(axVal, .cgPoint, &pt) { pos = pt }
+                if AXValueGetValue(axVal, .cgPoint, &pt), pt.x.isFinite, pt.y.isFinite { pos = pt }
             }
             if CFGetTypeID(arr[8] as CFTypeRef) == AXValueGetTypeID() {
                 let axVal = arr[8] as! AXValue
                 var sz = CGSize.zero
-                if AXValueGetValue(axVal, .cgSize, &sz) { size = sz }
+                if AXValueGetValue(axVal, .cgSize, &sz), sz.width.isFinite, sz.height.isFinite, sz.width >= 0, sz.height >= 0 { size = sz }
             }
             if let childArray = arr[9] as? [AXUIElement] {
                 children = childArray
@@ -2037,9 +2066,9 @@ public final class AccessibilityEngine: @unchecked Sendable {
         let actions = copyActionNames(element)
         let name = Self.nonEmpty(title) ?? Self.nonEmpty(desc)
         let bounds: Rect?
-        if let pos, let size, size.width >= 0, size.height >= 0 {
+        if let pos, let size {
             bounds = Rect(
-                x: Double(pos.x),
+                finiteX: Double(pos.x),
                 y: Double(pos.y),
                 width: Double(size.width),
                 height: Double(size.height)
@@ -2377,7 +2406,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
         ) {
         case let .anchored(anchor):
             let b = anchor.window.bounds
-            let bounds = Rect(x: Double(b.origin.x), y: Double(b.origin.y), width: Double(b.size.width), height: Double(b.size.height))
+            let bounds = Rect(finiteX: Double(b.origin.x), y: Double(b.origin.y), width: Double(b.size.width), height: Double(b.size.height))
             return .valid(anchor: anchor, windowBounds: bounds)
         case .desktopSurface:
             return .valid(anchor: nil, windowBounds: nil)
@@ -2426,7 +2455,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 switch diag {
                 case let .anchored(anchor) where anchor.window.isInteractiveOSChrome:
                     let b = anchor.window.bounds
-                    let bounds = Rect(x: Double(b.origin.x), y: Double(b.origin.y), width: Double(b.size.width), height: Double(b.size.height))
+                    let bounds = Rect(finiteX: Double(b.origin.x), y: Double(b.origin.y), width: Double(b.size.width), height: Double(b.size.height))
                     return .valid(anchor: anchor, windowBounds: bounds)
                 case let .failed(failure) where failure.reason == "policy_denied":
                     return .policyDenied(
@@ -2536,7 +2565,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
             ) {
             case let .anchored(anchor):
                 let b = anchor.window.bounds
-                let bounds = Rect(x: Double(b.origin.x), y: Double(b.origin.y), width: Double(b.size.width), height: Double(b.size.height))
+                let bounds = Rect(finiteX: Double(b.origin.x), y: Double(b.origin.y), width: Double(b.size.width), height: Double(b.size.height))
                 return .valid(anchor: anchor, windowBounds: bounds)
             case let .failed(failure):
                 if failure.reason == "policy_denied" {
@@ -2581,7 +2610,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
                     return .policyDenied(code: code, message: message)
                 }
                 let b = overlay.bounds
-                let bounds = Rect(x: Double(b.origin.x), y: Double(b.origin.y), width: Double(b.size.width), height: Double(b.size.height))
+                let bounds = Rect(finiteX: Double(b.origin.x), y: Double(b.origin.y), width: Double(b.size.width), height: Double(b.size.height))
                 return .valid(anchor: nil, windowBounds: bounds)
             }
             var details: [String: JSONValue] = [
@@ -2989,7 +3018,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
               let obj, CFGetTypeID(obj) == AXValueGetTypeID()
         else { return nil }
         var pt = CGPoint.zero
-        guard AXValueGetValue(obj as! AXValue, .cgPoint, &pt) else { return nil }
+        guard AXValueGetValue(obj as! AXValue, .cgPoint, &pt), pt.x.isFinite, pt.y.isFinite else { return nil }
         return pt
     }
 
@@ -2999,7 +3028,9 @@ public final class AccessibilityEngine: @unchecked Sendable {
               let obj, CFGetTypeID(obj) == AXValueGetTypeID()
         else { return nil }
         var sz = CGSize.zero
-        guard AXValueGetValue(obj as! AXValue, .cgSize, &sz) else { return nil }
+        guard AXValueGetValue(obj as! AXValue, .cgSize, &sz),
+              sz.width.isFinite, sz.height.isFinite, sz.width >= 0, sz.height >= 0
+        else { return nil }
         return sz
     }
 
@@ -3025,7 +3056,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
         guard AXValueGetValue(posRef as! AXValue, .cgPoint, &pt),
               AXValueGetValue(sizeRef as! AXValue, .cgSize, &sz)
         else { return nil }
-        return Rect(x: Double(pt.x), y: Double(pt.y), width: Double(sz.width), height: Double(sz.height))
+        return Rect(finiteX: Double(pt.x), y: Double(pt.y), width: Double(sz.width), height: Double(sz.height))
     }
 
     private func copyActionNames(_ element: AXUIElement) -> [String] {

@@ -17,6 +17,7 @@ public final class AgentCursorPanel: NSPanel {
     private static let panels = NSHashTable<AgentCursorPanel>.weakObjects()
     static var visibleIDs: Set<String> {
         Set(panels.allObjects.compactMap { $0.isVisible ? String($0.windowNumber) : nil })
+            .union(UserCursorMirrorPanel.visibleIDs)
     }
 
     public override var canBecomeKey: Bool { false }

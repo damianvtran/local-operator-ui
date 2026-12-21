@@ -1457,7 +1457,7 @@ public final class ComputerHTTPServer: @unchecked Sendable {
 
     // MARK: - HTTP Response Formatting
 
-    private func makeSuccessHTTPResponse<R: Encodable & Sendable>(
+    package func makeSuccessHTTPResponse<R: Encodable & Sendable>(
         requestId: String,
         result: R,
         keepAlive: Bool
@@ -1468,10 +1468,10 @@ public final class ComputerHTTPServer: @unchecked Sendable {
             requestId: requestId,
             result: result
         )
-        return makeJSONHTTPResponse(status: 200, body: envelope, keepAlive: keepAlive)
+        return makeJSONHTTPResponse(status: 200, body: envelope, keepAlive: keepAlive, requestId: requestId)
     }
 
-    private func makeErrorHTTPResponse(
+    package func makeErrorHTTPResponse(
         status: Int,
         requestId: String,
         error: ErrorBody,
@@ -1483,7 +1483,7 @@ public final class ComputerHTTPServer: @unchecked Sendable {
             requestId: requestId,
             error: error
         )
-        return makeJSONHTTPResponse(status: status, body: envelope, keepAlive: keepAlive)
+        return makeJSONHTTPResponse(status: status, body: envelope, keepAlive: keepAlive, requestId: requestId)
     }
 
     private func makeChunkedBinaryStreamHeaders(requestId: String) -> Data {
@@ -1501,13 +1501,47 @@ public final class ComputerHTTPServer: @unchecked Sendable {
         return Data(headerLines.joined(separator: "\r\n").utf8)
     }
 
-    private func makeJSONHTTPResponse<T: Encodable>(status: Int, body: T, keepAlive: Bool) -> Data {
+    package func makeJSONHTTPResponse<T: Encodable>(
+        status: Int,
+        body: T,
+        keepAlive: Bool,
+        requestId: String = "unknown"
+    ) -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.withoutEscapingSlashes]
-        let payload = (try? encoder.encode(body)) ?? Data("{\"ok\":false}".utf8)
-        let reason = Self.httpReasonPhrase(for: status)
+        let effectiveStatus: Int
+        let payload: Data
+        do {
+            payload = try encoder.encode(body)
+            effectiveStatus = status
+        } catch {
+            fputs(
+                "[computer] JSON encoding failed (status=\(status), request_id=\(requestId)): \(error)\n",
+                stderr
+            )
+            effectiveStatus = 500
+            let fallbackEnvelope = ErrorEnvelope(
+                proto: ComputerProtocol.version,
+                instanceId: instanceId,
+                requestId: requestId,
+                error: ErrorBody(
+                    code: "encoding_failed",
+                    message: "Failed to encode response payload.",
+                    retryable: false
+                )
+            )
+            if let encodedFallback = try? encoder.encode(fallbackEnvelope) {
+                payload = encodedFallback
+            } else {
+                let safeInstance = Self.jsonEscapedString(instanceId)
+                let safeReq = Self.jsonEscapedString(requestId)
+                let raw = #"{"proto":\#(ComputerProtocol.version),"instance_id":"\#(safeInstance)","request_id":"\#(safeReq)","ok":false,"error":{"code":"encoding_failed","message":"Failed to encode response payload.","retryable":false,"details":{}}}"#
+                payload = Data(raw.utf8)
+            }
+        }
+        let reason = Self.httpReasonPhrase(for: effectiveStatus)
         var headerLines = [
-            "HTTP/1.1 \(status) \(reason)",
+            "HTTP/1.1 \(effectiveStatus) \(reason)",
             "Content-Type: application/json; charset=utf-8",
             "Content-Length: \(payload.count)",
             "Cache-Control: no-store",
@@ -1521,6 +1555,27 @@ public final class ComputerHTTPServer: @unchecked Sendable {
         let headers = headerLines.joined(separator: "\r\n")
         var out = Data(headers.utf8)
         out.append(payload)
+        return out
+    }
+
+    private static func jsonEscapedString(_ value: String) -> String {
+        var out = ""
+        out.reserveCapacity(value.count)
+        for scalar in value.unicodeScalars {
+            switch scalar.value {
+            case 0x22: out += "\\\""
+            case 0x5C: out += "\\\\"
+            case 0x08: out += "\\b"
+            case 0x0C: out += "\\f"
+            case 0x0A: out += "\\n"
+            case 0x0D: out += "\\r"
+            case 0x09: out += "\\t"
+            case 0x00..<0x20:
+                out += String(format: "\\u%04x", scalar.value)
+            default:
+                out.unicodeScalars.append(scalar)
+            }
+        }
         return out
     }
 
