@@ -376,7 +376,12 @@ export const SidebarAppearanceSettingsFor: FC<{ tagsAvailable: boolean }> = ({
 				value={appearance.foldHeadings}
 				onChange={(foldHeadings) => setAppearance({ foldHeadings })}
 			/>
-			<SidebarAppearancePreview groupBy={drawn} appearance={appearance} />
+			<SidebarAppearancePreview
+				groupBy={drawn}
+				// The real list's term for tag sub-headings inside a time section.
+				tagsInSections={tagsAvailable && view.tagsEnabled}
+				appearance={appearance}
+			/>
 		</fieldset>
 	);
 };
