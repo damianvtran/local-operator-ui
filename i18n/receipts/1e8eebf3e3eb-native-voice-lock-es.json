@@ -1,0 +1,45 @@
+{
+	"schema": 1,
+	"receipt_kind": "native-source-audit",
+	"locale": "es",
+	"namespace": "native.voice_lock",
+	"auditor": {
+		"agent": "i18n-auditor",
+		"session": "1e8eebf3e3eb",
+		"instance": "1e8eebf3e3eb-native-voice-lock-es",
+		"model": "openai/gpt-6.3-astra",
+		"fallback": null,
+		"date": "2026-12-21",
+		"independent": true
+	},
+	"translator_delta": {
+		"agent": "i18n-translator",
+		"session": "48a133776523",
+		"job": "bddb58324bcf",
+		"model": "openai/gpt-6.3-astra",
+		"fallback": null,
+		"date": "2026-12-21",
+		"source": "Manager-provided identity for the one-key delta only."
+	},
+	"base_commit": "5f8de2fce8e7d2cbe4e822ac4505f19114412388",
+	"source_path": "native/computer/macos/Resources/en.lproj/Localizable.strings",
+	"context_path": "native/computer/macos/Resources/en.lproj/Localizable.strings",
+	"context_lines": [42, 51],
+	"target_path": "native/computer/macos/Resources/es.lproj/Localizable.strings",
+	"sha256": {
+		"en": "563e81c137485b2294ed8a3cb4ab505591bf84c83c99af5a3812ac41fd6964e4",
+		"context": "ec64a90958aa53509f602e6c63fcb0a9192896fa0b5446adcb84250d62095a24",
+		"es": "43f5e4ab4e9f179eb0f67085d9a92c4d89f6130d6058ced961d5a514622d00fc"
+	},
+	"style_inputs": {
+		"repository": "local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+		"style_guide_sha256": "77b9227213802d14c74d4298d6b346ad842bbf2a5ca3b9d46fc6144430d26c3e"
+	},
+	"keys_reviewed": ["voice_lock.ended.startup_failed"],
+	"note": "Impersonal «No se pudo» and a natural tú retry, «Vuelve a intentarlo en un momento». No cause or blame added.",
+	"status": "passed",
+	"result": "clean",
+	"findings": []
+}

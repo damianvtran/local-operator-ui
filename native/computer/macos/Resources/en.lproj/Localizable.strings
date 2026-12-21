@@ -47,6 +47,7 @@
 "voice_lock.ended.profile_needed" = "Voice Lock needs a calibrated voice profile. Calibrate your voice in Settings → Speech voicing.";
 "voice_lock.ended.personal_auth" = "Voice Lock requires a personal Radient sign-in. Sign in to Radient in Settings.";
 "voice_lock.ended.microphone_unavailable" = "No microphone signal. Check your input device and try again.";
+"voice_lock.ended.startup_failed" = "Couldn’t start listening. Try again in a moment.";
 "voice_lock.ended.unavailable" = "Voice Lock couldn’t verify your voice, so listening stopped. Try again in a moment.";
 
 /* Direct Response Card: one spoken request was not accepted. The microphone stays on and the note dismisses itself. */

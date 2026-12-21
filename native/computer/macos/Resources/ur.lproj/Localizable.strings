@@ -47,6 +47,7 @@
 "voice_lock.ended.profile_needed" = "Voice Lock کے لیے کیلیبریٹ شدہ آواز کا پروفائل درکار ہے۔ ترتیبات → تقریر کی آواز میں اپنی آواز کیلیبریٹ کریں۔";
 "voice_lock.ended.personal_auth" = "Voice Lock استعمال کرنے کے لیے ترتیبات میں اپنے ذاتی Radient اکاؤنٹ سے سائن ان کریں۔";
 "voice_lock.ended.microphone_unavailable" = "مائیکروفون سے سگنل نہیں مل رہا۔ ان پٹ ڈیوائس چیک کریں اور دوبارہ کوشش کریں۔";
+"voice_lock.ended.startup_failed" = "سننے کا موڈ آن نہیں ہو سکا۔ کچھ دیر بعد دوبارہ کوشش کریں۔";
 "voice_lock.ended.unavailable" = "آپ کی آواز کی تصدیق نہیں ہو سکی، اس لیے Voice Lock نے سننا بند کر دیا۔ کچھ دیر بعد دوبارہ کوشش کریں۔";
 
 /* Direct Response Card: one spoken request was not accepted. The microphone stays on and the note dismisses itself. */

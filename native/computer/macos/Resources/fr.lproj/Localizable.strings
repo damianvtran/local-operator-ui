@@ -47,6 +47,7 @@
 "voice_lock.ended.profile_needed" = "Voice Lock nécessite un profil vocal calibré. Calibrez votre voix dans Paramètres → Voix de l’assistant.";
 "voice_lock.ended.personal_auth" = "Pour utiliser Voice Lock, connectez-vous à votre compte Radient personnel dans les paramètres.";
 "voice_lock.ended.microphone_unavailable" = "Aucun signal du micro. Vérifiez le périphérique d’entrée et réessayez.";
+"voice_lock.ended.startup_failed" = "Impossible de démarrer l’écoute. Réessayez dans un instant.";
 "voice_lock.ended.unavailable" = "L’écoute s’est arrêtée : Voice Lock n’a pas pu vérifier votre voix. Réessayez dans un instant.";
 
 /* Direct Response Card: one spoken request was not accepted. The microphone stays on and the note dismisses itself. */

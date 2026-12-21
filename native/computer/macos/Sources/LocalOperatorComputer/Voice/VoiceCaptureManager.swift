@@ -31,6 +31,9 @@ public final class VoiceCaptureManager: @unchecked Sendable {
     public typealias UtteranceCallback = VoiceCaptureCoordinator.UtteranceCallback
 
     private let coordinator: VoiceCaptureCoordinator
+    // Serialize successive clicks so a cancelled, slow AUVoiceIO start unwinds
+    // before its replacement allocates hardware. This queue never pre-warms it.
+    private let inputQueue = DispatchQueue(label: "com.local-operator.computer.input-start", qos: .userInitiated)
 
     public init() {
         let backend = AVFoundationVoiceBackend(targetSampleRate: 16_000.0, tapBufferSize: 512)
@@ -106,11 +109,23 @@ public final class VoiceCaptureManager: @unchecked Sendable {
     /// Enables continuous listening for the given `bindingId`.
     /// Requires prior Microphone permission grant and rejects cleanly with
     /// `409 calibration_in_progress` if a calibration sample capture is active.
-    public func enable(bindingId: String, streamMode: Bool = false, capture: VoiceCaptureID? = nil) throws {
-        try coordinator.enable(bindingId: bindingId, streamMode: streamMode, capture: capture)
+    public func enable(
+        bindingId: String,
+        streamMode: Bool = false,
+        capture: VoiceCaptureID? = nil,
+        discardLivePrefix: Bool = false
+    ) throws {
+        try coordinator.enable(
+            bindingId: bindingId,
+            streamMode: streamMode,
+            capture: capture,
+            discardLivePrefix: discardLivePrefix
+        )
     }
 
-    func prepareInput(for id: VoiceCaptureID) throws { try coordinator.prepareInput(for: id) }
+    func beginInput(bindingId: String, capture: VoiceCaptureID?) throws -> Task<Void, Error> {
+        try coordinator.beginInput(bindingId: bindingId, capture: capture, queue: inputQueue)
+    }
     func discardPreparedInput(for id: VoiceCaptureID) { coordinator.discardPreparedInput(for: id) }
 
     /// Applies the hub's verified speech state in stream mode (speech state plus barge-in); see

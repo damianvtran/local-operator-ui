@@ -35,6 +35,7 @@ public final class HostVoiceToggleRouter: @unchecked Sendable {
     private var hostRouted: Bool?
     private var pending: Pending?
     private var active: VoiceCaptureID?
+    private var activeIsLivePress = false
     // An ended generation may receive its terminal card or flushed reply, never another start.
     private var ended: VoiceCaptureID?
     // Standalone starts carry a host-generated identity instead of a claim. Forgetting
@@ -61,11 +62,23 @@ public final class HostVoiceToggleRouter: @unchecked Sendable {
         lock.withLock { hostRouted = declared }
     }
 
+    /// True when `capture` originated from a live-routed mic press (`hostVoiceRouting == true`),
+    /// as opposed to a deliberate Stage A resume (`hostVoiceRouting == false`).
+    public func isLiveCapture(_ capture: VoiceCaptureID?) -> Bool {
+        lock.withLock {
+            guard let capture else { return false }
+            if let current = pending, current.id == capture { return !current.stageAResume }
+            if active == capture { return activeIsLivePress }
+            return false
+        }
+    }
+
     /// A physical press supersedes any in-flight enable, even on the same HUD binding.
     public func beginEnable(bindingId: String, resuming: Bool = false, nowMs: Double = HostVoiceToggleRouter.monotonicNowMs()) -> Decision {
         lock.withLock {
             pending = nil
             active = nil
+            activeIsLivePress = false
             ended = nil
             // Even Stage A needs main to re-arm a muted warm session. Use a claim instead
             // of a standalone unmute that could arrive after the HUD has been dismissed.
@@ -158,6 +171,7 @@ public final class HostVoiceToggleRouter: @unchecked Sendable {
             if let retired = id ?? ended, retired.standalone == true { withdrawnStandalone = retired }
             pending = nil
             active = nil
+            activeIsLivePress = false
             ended = flush ? id : nil
             return id
         }
@@ -188,6 +202,12 @@ public final class HostVoiceToggleRouter: @unchecked Sendable {
                 )
             }
             let result = try enable()
+            let wasPendingLive = pending?.id == capture && pending?.stageAResume == false
+            if active != capture {
+                activeIsLivePress = wasPendingLive
+            } else if wasPendingLive {
+                activeIsLivePress = true
+            }
             pending = nil
             active = capture
             ended = nil
@@ -204,6 +224,7 @@ public final class HostVoiceToggleRouter: @unchecked Sendable {
             ended = id
             pending = nil
             active = nil
+            activeIsLivePress = false
             return id
         }
     }
@@ -217,6 +238,7 @@ public final class HostVoiceToggleRouter: @unchecked Sendable {
             } else if active != nil || pending != nil { return false }
             pending = nil
             active = nil
+            activeIsLivePress = false
             ended = capture
             disable()
             return true

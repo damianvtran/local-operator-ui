@@ -136,6 +136,11 @@ export function mapHudDisplayToSwift(
 	}
 }
 
+/** Review text stays on the native acknowledgment path, never the shared IPC contract. */
+export interface DirectVoiceResponse extends ComputerVoiceUtteranceResponse {
+	reviewDraft?: string;
+}
+
 export interface TurnVoiceOwner {
 	id: ComputerVoiceCaptureId;
 	controller: AbortController;
@@ -210,13 +215,15 @@ export interface TurnDispatcherDeps {
 		signal?: AbortSignal,
 		pinnedRelay?: BackendRelay,
 		owner?: TurnVoiceOwner,
-	) => Promise<ComputerVoiceUtteranceResponse>;
+		nativeAckId?: string,
+	) => Promise<DirectVoiceResponse>;
 	handleVoiceLockRefusal: (
 		bindingId: string,
 		requestId: string,
 		ackId: string,
-		relayRes: ComputerVoiceUtteranceResponse,
+		relayRes: DirectVoiceResponse,
 		task: ActiveDirectTask,
+		owner?: TurnVoiceOwner,
 	) => Promise<boolean>;
 	recordVoiceUtteranceMetrics: (
 		event: ComputerDirectEvent,
@@ -1212,8 +1219,18 @@ export class ComputerTurnDispatcher {
 						probeController.signal,
 						relay,
 						owner,
+						event.request_id ?? undefined,
 					);
-					if (probeController.signal.aborted) return;
+					if (
+						probeController.signal.aborted ||
+						owner?.controller.signal.aborted ||
+						!this.deps.leaseManager.isLeaseStillCurrent(
+							lease,
+							bindingId,
+							requestSeq,
+						)
+					)
+						return;
 					if (relayRes.status === 404 || relayRes.status === 410) {
 						await this.deps.leaseManager.revokeMatchingLease(
 							lease.rootKey,
@@ -1235,6 +1252,7 @@ export class ComputerTurnDispatcher {
 							ackId,
 							relayRes,
 							probeTask,
+							owner,
 						)
 					) {
 						this.releaseBargeInPending(bindingId);
@@ -1254,7 +1272,7 @@ export class ComputerTurnDispatcher {
 						return;
 					}
 					const activeWorkerId = this.deps.streamManager.activeWorkerId;
-					const steerText = event.text?.trim() || relayRes.text?.trim() || "";
+					const steerText = relayRes.text?.trim();
 					if (activeWorkerId && steerText) {
 						this.fireBackupWorkerSteer(
 							relay,
@@ -1365,14 +1383,6 @@ export class ComputerTurnDispatcher {
 			const activeWorkerId = this.deps.streamManager.activeWorkerId;
 			const isSteer =
 				this.deps.streamManager.isStreaming || activeWorkerId !== null;
-			if (activeWorkerId && event.text?.trim()) {
-				this.fireBackupWorkerSteer(
-					relay,
-					activeWorkerId,
-					event.text,
-					requestId,
-				);
-			}
 
 			// Like typed submissions, voice can receive both the HUD ACK and
 			// finalizer before the admission response or companion ACK lands.
@@ -1392,8 +1402,18 @@ export class ComputerTurnDispatcher {
 				task.controller.signal,
 				relay,
 				owner,
+				event.request_id ?? undefined,
 			);
-			if (!this.isDirectTaskActive(bindingId, task)) return;
+			if (
+				!this.isDirectTaskActive(bindingId, task) ||
+				owner?.controller.signal.aborted ||
+				!this.deps.leaseManager.isLeaseStillCurrent(
+					lease,
+					bindingId,
+					requestSeq,
+				)
+			)
+				return;
 
 			if (relayRes.status === 404 || relayRes.status === 410) {
 				await this.deps.leaseManager.revokeMatchingLease(
@@ -1410,6 +1430,7 @@ export class ComputerTurnDispatcher {
 					ackId,
 					relayRes,
 					task,
+					owner,
 				)
 			) {
 				return;
@@ -1429,8 +1450,14 @@ export class ComputerTurnDispatcher {
 				return;
 			}
 
-			// If STT produced text while a worker is active, steer it too!
-			if (activeWorkerId && !event.text?.trim() && relayRes.text?.trim()) {
+			// Both native text and uploaded audio require daemon admission. Never
+			// steer with the raw event or retarget a worker that has since changed.
+			// Carries `steer_id: requestId` so Core deduplicates cleanly against /messages.
+			if (
+				activeWorkerId &&
+				this.deps.streamManager.activeWorkerId === activeWorkerId &&
+				relayRes.text?.trim()
+			) {
 				this.fireBackupWorkerSteer(
 					relay,
 					activeWorkerId,

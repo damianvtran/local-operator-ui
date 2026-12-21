@@ -1,0 +1,45 @@
+{
+	"schema": 1,
+	"receipt_kind": "native-source-audit",
+	"locale": "vi",
+	"namespace": "native.voice_lock",
+	"auditor": {
+		"agent": "i18n-auditor",
+		"session": "1e8eebf3e3eb",
+		"instance": "1e8eebf3e3eb-native-voice-lock-vi",
+		"model": "openai/gpt-6.3-astra",
+		"fallback": null,
+		"date": "2026-12-21",
+		"independent": true
+	},
+	"translator_delta": {
+		"agent": "i18n-translator",
+		"session": "48a133776523",
+		"job": "bddb58324bcf",
+		"model": "openai/gpt-6.3-astra",
+		"fallback": null,
+		"date": "2026-12-21",
+		"source": "Manager-provided identity for the one-key delta only."
+	},
+	"base_commit": "5f8de2fce8e7d2cbe4e822ac4505f19114412388",
+	"source_path": "native/computer/macos/Resources/en.lproj/Localizable.strings",
+	"context_path": "native/computer/macos/Resources/en.lproj/Localizable.strings",
+	"context_lines": [42, 51],
+	"target_path": "native/computer/macos/Resources/vi.lproj/Localizable.strings",
+	"sha256": {
+		"en": "563e81c137485b2294ed8a3cb4ab505591bf84c83c99af5a3812ac41fd6964e4",
+		"context": "ec64a90958aa53509f602e6c63fcb0a9192896fa0b5446adcb84250d62095a24",
+		"vi": "89ff6431927978c939ecc36f18e302de27129c918a339c972f3bb5b4982c4485"
+	},
+	"style_inputs": {
+		"repository": "local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+		"style_guide_sha256": "e4901497ed553e2b2ae4a2660bf776adb787b89e11d7eb0f8d08f3da4b227888"
+	},
+	"keys_reviewed": ["voice_lock.ended.startup_failed"],
+	"note": "“Không bật được chế độ nghe” describes listening not starting. Direct, pronoun-free “Thử lại sau giây lát.” is natural, NFC and neutral.",
+	"status": "passed",
+	"result": "clean",
+	"findings": []
+}

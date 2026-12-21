@@ -1,0 +1,156 @@
+{
+	"schema": 1,
+	"locale": "mul",
+	"namespace": "native.voice_lock",
+	"date": "2026-12-21",
+	"auditor": "i18n-auditor",
+	"model": "openai/gpt-6.3-astra",
+	"fallback": null,
+	"session": "1e8eebf3e3eb",
+	"independent": true,
+	"status": "passed",
+	"result": "clean",
+	"scope": "Native macOS Direct Response Card only: one added startup failure notice in seven target languages. English is the control. No renderer catalogue or ledger rows.",
+	"keys_reviewed": ["voice_lock.ended.startup_failed"],
+	"base_commit": "5f8de2fce8e7d2cbe4e822ac4505f19114412388",
+	"translator_delta": {
+		"agent": "i18n-translator",
+		"session": "48a133776523",
+		"job": "bddb58324bcf",
+		"model": "openai/gpt-6.3-astra",
+		"fallback": null,
+		"date": "2026-12-21",
+		"source": "Manager-provided identity for the one-key delta only."
+	},
+	"source": {
+		"path": "native/computer/macos/Resources/en.lproj/Localizable.strings",
+		"sha256": "563e81c137485b2294ed8a3cb4ab505591bf84c83c99af5a3812ac41fd6964e4"
+	},
+	"context": {
+		"path": "native/computer/macos/Resources/en.lproj/Localizable.strings",
+		"lines": [42, 51],
+		"sha256": "ec64a90958aa53509f602e6c63fcb0a9192896fa0b5446adcb84250d62095a24",
+		"note": "English inline context, inclusive with line endings. Reviewed working-tree bytes pinned by whole-file hashes, not by the unchanged base commit."
+	},
+	"language_manifest": {
+		"path": "i18n/languages.json",
+		"sha256": "7fd056b916fc3d56ddf36991a09b29864ea0b0f825d938aead1ed165926f8d63"
+	},
+	"checks": [
+		"On each of eight tables, removing exactly the added line reproduced the base file byte for byte. plutil lint and JSON conversion passed; 106 unique keys per table with exact parity. NFC; no placeholders, ICU branches, markup, code or manual bidi controls in this message.",
+		"Each target describes failure to begin listening, not a lost signal, a failed voice check or a rejected request. No blame, cause, permission instruction or claim about sent or recorded audio. The retry sentence matches the adjacent unavailable notice in each language.",
+		"Existing Swift test waveBProtocolAndSteeringBargeIn passed with --skip-build (table parity). The UI ledger does not cover native strings; per-locale receipts bind these bytes instead."
+	],
+	"offscreen": {
+		"notes_not_log": true,
+		"method": "Isolated AppKit probe using the checkout’s L10n, ResponseCardContentView and relevant HUDPalette definitions. Localized table bytes copied unchanged. Opaque, 2× bitmap, no step or speaker, explicit RTL for Urdu. No packaged app, microphone, VoiceOver or end-to-end routing claim.",
+		"inputs": [
+			{
+				"path": "native/computer/macos/Sources/LocalOperatorComputer/Localization.swift",
+				"sha256": "ea1bc3394f0f9b94666b4a9233253b463fb8efc6044661b3863ba76796378205"
+			},
+			{
+				"path": "native/computer/macos/Sources/LocalOperatorComputer/HUD/ResponseCardWindow.swift",
+				"sha256": "f16764f069d38406f6c19f59e2abbd35135f2b46168763f0860fdaa1a854d2be"
+			},
+			{
+				"path": "native/computer/macos/Sources/LocalOperatorComputer/HUD/BrandMotif.swift",
+				"sha256": "7c0639224f939934336e2832fbbc1799b5bac56c595db3dbfa17cd7df508532a"
+			}
+		],
+		"card_width_pt": 352,
+		"text_width_pt": 320,
+		"font": "System regular 14 pt",
+		"line_height_pt": 20,
+		"line_limit": 3,
+		"measurements": [
+			{
+				"locale": "en",
+				"lproj": "en",
+				"lines": 1,
+				"height_pt": 44
+			},
+			{
+				"locale": "fr",
+				"lproj": "fr",
+				"lines": 2,
+				"height_pt": 64
+			},
+			{
+				"locale": "es",
+				"lproj": "es",
+				"lines": 2,
+				"height_pt": 64
+			},
+			{
+				"locale": "zh-CN",
+				"lproj": "zh-Hans",
+				"lines": 1,
+				"height_pt": 44
+			},
+			{
+				"locale": "ru",
+				"lproj": "ru",
+				"lines": 2,
+				"height_pt": 64
+			},
+			{
+				"locale": "vi",
+				"lproj": "vi",
+				"lines": 1,
+				"height_pt": 44
+			},
+			{
+				"locale": "ur",
+				"lproj": "ur",
+				"lines": 2,
+				"height_pt": 64
+			},
+			{
+				"locale": "hi",
+				"lproj": "hi",
+				"lines": 2,
+				"height_pt": 64
+			}
+		],
+		"observations": "Inspected all eight renders: complete visible text, no ellipses or clipping; Urdu shaped and right-aligned. Accessibility values matched lookup text. Missing-locale lookup returned English. Expanded accented pseudo-copy fit in two lines. Nine repeats of English measured nine lines and triggered the overflow cue."
+	},
+	"findings": [],
+	"receipts": [
+		{
+			"locale": "fr",
+			"path": "i18n/receipts/1e8eebf3e3eb-native-voice-lock-fr.json",
+			"sha256": "e3146f4b2cc9177222505270aadd2b10254074d5fefeaba22c24cb1069f62d73"
+		},
+		{
+			"locale": "es",
+			"path": "i18n/receipts/1e8eebf3e3eb-native-voice-lock-es.json",
+			"sha256": "fe74c5ffbad9e89b907fde7544b9676cda57d5e1bf0db066b7e8544b7498487b"
+		},
+		{
+			"locale": "zh-CN",
+			"path": "i18n/receipts/1e8eebf3e3eb-native-voice-lock-zh-CN.json",
+			"sha256": "cacef1fcee7fe65d976827eef6e2ffedf4a790f5a15ffa78b37aef20e951a13b"
+		},
+		{
+			"locale": "ru",
+			"path": "i18n/receipts/1e8eebf3e3eb-native-voice-lock-ru.json",
+			"sha256": "92d95e61e8eb980fc0d8b2e5c1f341e3820c71874d4a2ba86c2782de76f22c5a"
+		},
+		{
+			"locale": "vi",
+			"path": "i18n/receipts/1e8eebf3e3eb-native-voice-lock-vi.json",
+			"sha256": "fe922cd925ce59ad65a051bf0dbd76747fc64ad2bdaa91dec6f01d56c682a286"
+		},
+		{
+			"locale": "ur",
+			"path": "i18n/receipts/1e8eebf3e3eb-native-voice-lock-ur.json",
+			"sha256": "86c3622fbc998c7fc8dc21dbd6ae415e4d03ee8f26ba9cd05f02d65fca8a1a57"
+		},
+		{
+			"locale": "hi",
+			"path": "i18n/receipts/1e8eebf3e3eb-native-voice-lock-hi.json",
+			"sha256": "0c994761324c12c3e1d87f936e15a67c581c2dc2a72bc70186ecad28a2e2e24d"
+		}
+	]
+}
