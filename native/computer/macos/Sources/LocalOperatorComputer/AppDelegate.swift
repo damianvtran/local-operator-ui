@@ -210,12 +210,17 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         let clients = LeaseClients(headless: options.isHeadless)
         let isHeadless = options.isHeadless
         self.leaseClients = clients
+        let sharedPointer = SharedPointerCoordinator(
+            physicalMonitor: physicalMonitor,
+            driver: isHeadless ? NoOpSharedPointerDriver() : SystemSharedPointerDriver()
+        )
         self.inputEngine = InputEngine(
             policy: policyEngine,
             leaseManager: leaseManager,
             axEngine: axEngine,
             captureEngine: captureEngine,
             physicalMonitor: physicalMonitor,
+            sharedPointer: sharedPointer,
             cursorOverlay: isHeadless ? nil : clients.unleased.overlay,
             cursorForLease: { isHeadless ? nil : clients.client(for: $0.leaseId)?.overlay },
             observations: diffEngine,
@@ -1066,6 +1071,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         // Invalidate outstanding input guards before removing the last visual. A queued
         // drag or slow launch must not repopulate the panel during shutdown.
         leaseManager.interruptByUser(reason: "Computer service shutting down.")
+        inputEngine.releaseAllHeldInputs(leaseId: nil)
         leaseClients.hidePassiveCues()
         directEventQueue.shutdown()
         voiceToggleRouter.abandonPending()

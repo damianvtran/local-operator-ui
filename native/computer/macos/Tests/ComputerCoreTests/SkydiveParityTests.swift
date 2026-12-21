@@ -859,20 +859,46 @@ struct SkydiveParityTests {
         #expect(r2.screenshot.observationId == "obs_1")
         #expect(r2.screenshot.frameId == "frame_1")
 
-        // Verify JSON encoding omits image_base64 and sets screenshot_unchanged: true on Receipt.
-        let receipt = ActionReceipt(
+        // Verify JSON encoding aligns with lop v0.130.0 `Receipt` wire schema:
+        // - Changed frame emits `Frame` keys (`frame_id`, `mime_type`, `data_b64`, `sha256`, `geometry`) with ZERO extra keys.
+        // - Unchanged dedup omits `screenshot` (`nil`), emits top-level `new_observation_id`, `frame_id`, and `screenshot_unchanged: true`.
+        let changedReceipt = ActionReceipt(
+            actionKind: "click",
+            observationId: "obs_0",
+            newObservationId: r1.screenshot.observationId,
+            screenshot: r1.screenshot.wireFrame,
+            frameId: r1.screenshot.frameId,
+            screenshotUnchanged: false
+        )
+        let changedEncoded = try JSONEncoder().encode(changedReceipt)
+        let changedObj = try #require(try JSONSerialization.jsonObject(with: changedEncoded) as? [String: Any])
+        #expect(changedObj["screenshot_unchanged"] as? Bool == false)
+        #expect(changedObj["new_observation_id"] as? String == "obs_1")
+        #expect(changedObj["frame_id"] as? String == "frame_1")
+        let changedShotObj = try #require(changedObj["screenshot"] as? [String: Any])
+        #expect(changedShotObj["frame_id"] as? String == "frame_1")
+        #expect(changedShotObj["data_b64"] as? String == "AAAA")
+        #expect(changedShotObj["image_base64"] == nil)
+        #expect(changedShotObj["width"] == nil)
+        #expect(changedShotObj["height"] == nil)
+        #expect(changedShotObj["observation_id"] == nil)
+        #expect(changedShotObj["unchanged"] == nil)
+        #expect(changedShotObj["window_title"] == nil)
+
+        let unchangedReceipt = ActionReceipt(
             actionKind: "click",
             observationId: "obs_1",
-            screenshot: r2.screenshot,
+            newObservationId: r2.screenshot.observationId,
+            screenshot: r2.screenshot.wireFrame,
+            frameId: r2.screenshot.frameId,
             screenshotUnchanged: true
         )
-        let encoded = try JSONEncoder().encode(receipt)
+        let encoded = try JSONEncoder().encode(unchangedReceipt)
         let obj = try #require(try JSONSerialization.jsonObject(with: encoded) as? [String: Any])
         #expect(obj["screenshot_unchanged"] as? Bool == true)
-        let shotObj = try #require(obj["screenshot"] as? [String: Any])
-        #expect(shotObj["image_base64"] == nil)
-        #expect(shotObj["observation_id"] as? String == "obs_1")
-        #expect(shotObj["frame_id"] as? String == "frame_1")
+        #expect(obj["new_observation_id"] as? String == "obs_1")
+        #expect(obj["frame_id"] as? String == "frame_1")
+        #expect(obj["screenshot"] == nil)
 
         // If frame was evicted from cache, emit full pixels instead of handing out a stale frame_id.
         let r3Evicted = dedup.resolve(leaseId: "lease_1", scopeKey: "com.lemon.lvoverseas::1", captured: secondSamePixels, isFrameStillCached: { _, _ in false })

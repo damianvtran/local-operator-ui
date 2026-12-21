@@ -575,7 +575,23 @@ public struct Rect: Codable, Equatable, Hashable, Sendable {
     public let width: Double
     public let height: Double
 
+    /// True iff all four components are finite IEEE-754 doubles and dimensions are non-negative.
+    public var isFinite: Bool {
+        x.isFinite && y.isFinite && width.isFinite && height.isFinite && width >= 0 && height >= 0
+    }
+
     public init(x: Double, y: Double, width: Double, height: Double) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+
+    /// Failable initializer rejecting `NaN`, `±Infinity`, and negative dimensions from AX/SwiftUI geometry.
+    public init?(finiteX x: Double, y: Double, width: Double, height: Double) {
+        guard x.isFinite, y.isFinite, width.isFinite, height.isFinite, width >= 0, height >= 0 else {
+            return nil
+        }
         self.x = x
         self.y = y
         self.width = width
@@ -2309,6 +2325,21 @@ public struct InlineScreenshot: Codable, Equatable, Sendable {
         try c.encodeIfPresent(sha256, forKey: .sha256)
         try c.encodeIfPresent(unchanged, forKey: .unchanged)
     }
+
+    /// Converts this internal inline screenshot into the strict wire `FramePayload` (`Frame`)
+    /// when pixels changed, or returns `nil` when `unchanged == true` so callers omit
+    /// `screenshot` on the wire and emit top-level observation/frame IDs + `screenshot_unchanged: true`.
+    public var wireFrame: FramePayload? {
+        guard unchanged != true else { return nil }
+        return FramePayload(
+            frameId: frameId,
+            mimeType: mimeType,
+            dataB64: imageBase64,
+            artifactPath: nil,
+            sha256: sha256,
+            geometry: geometry
+        )
+    }
 }
 
 /// Thread-safe per-(lease, target) content-digest deduplicator for inline post-action
@@ -2386,7 +2417,8 @@ public struct Receipt: Codable, Equatable, Sendable {
     public let newObservationId: String?
     public let details: [String: JSONValue]
     public let postObservation: ObservationResult?
-    public let screenshot: InlineScreenshot?
+    public let screenshot: FramePayload?
+    public let frameId: String?
     public let screenshotUnchanged: Bool?
 
     enum CodingKeys: String, CodingKey {
@@ -2399,6 +2431,7 @@ public struct Receipt: Codable, Equatable, Sendable {
         case details
         case postObservation = "post_observation"
         case screenshot
+        case frameId = "frame_id"
         case screenshotUnchanged = "screenshot_unchanged"
     }
 
@@ -2411,7 +2444,8 @@ public struct Receipt: Codable, Equatable, Sendable {
         newObservationId: String? = nil,
         details: [String: JSONValue] = [:],
         postObservation: ObservationResult? = nil,
-        screenshot: InlineScreenshot? = nil,
+        screenshot: FramePayload? = nil,
+        frameId: String? = nil,
         screenshotUnchanged: Bool? = nil
     ) {
         self.actionKind = actionKind
@@ -2423,6 +2457,7 @@ public struct Receipt: Codable, Equatable, Sendable {
         self.details = details
         self.postObservation = postObservation
         self.screenshot = screenshot
+        self.frameId = frameId
         self.screenshotUnchanged = screenshotUnchanged
     }
 
@@ -2438,7 +2473,8 @@ public struct Receipt: Codable, Equatable, Sendable {
         settleMode: String? = nil,
         newObservationId: String? = nil,
         postObservation: ObservationResult? = nil,
-        screenshot: InlineScreenshot? = nil,
+        screenshot: FramePayload? = nil,
+        frameId: String? = nil,
         screenshotUnchanged: Bool? = nil,
         extraDetails: [String: JSONValue] = [:]
     ) {
@@ -2467,6 +2503,7 @@ public struct Receipt: Codable, Equatable, Sendable {
         self.details = extra
         self.postObservation = postObservation
         self.screenshot = screenshot
+        self.frameId = frameId
         self.screenshotUnchanged = screenshotUnchanged
     }
 
@@ -2479,9 +2516,10 @@ public struct Receipt: Codable, Equatable, Sendable {
         try c.encode(settled, forKey: .settled)
         try c.encodeIfPresent(newObservationId, forKey: .newObservationId)
         try c.encode(details, forKey: .details)
-        // Only emit `post_observation` / `screenshot` / `screenshot_unchanged` when requested/set.
+        // Only emit `post_observation` / `screenshot` / `frame_id` / `screenshot_unchanged` when requested/set.
         try c.encodeIfPresent(postObservation, forKey: .postObservation)
         try c.encodeIfPresent(screenshot, forKey: .screenshot)
+        try c.encodeIfPresent(frameId, forKey: .frameId)
         try c.encodeIfPresent(screenshotUnchanged, forKey: .screenshotUnchanged)
     }
 }
@@ -2492,7 +2530,9 @@ public struct BatchResult: Codable, Equatable, Sendable {
     public let failedIndex: Int?
     public let remaining: Int
     public let postObservation: ObservationResult?
-    public let screenshot: InlineScreenshot?
+    public let observationId: String?
+    public let screenshot: FramePayload?
+    public let frameId: String?
     public let screenshotUnchanged: Bool?
 
     enum CodingKeys: String, CodingKey {
@@ -2501,7 +2541,9 @@ public struct BatchResult: Codable, Equatable, Sendable {
         case failedIndex = "failed_index"
         case remaining
         case postObservation = "post_observation"
+        case observationId = "observation_id"
         case screenshot
+        case frameId = "frame_id"
         case screenshotUnchanged = "screenshot_unchanged"
     }
 
@@ -2511,7 +2553,9 @@ public struct BatchResult: Codable, Equatable, Sendable {
         failedIndex: Int?,
         remaining: Int,
         postObservation: ObservationResult? = nil,
-        screenshot: InlineScreenshot? = nil,
+        observationId: String? = nil,
+        screenshot: FramePayload? = nil,
+        frameId: String? = nil,
         screenshotUnchanged: Bool? = nil
     ) {
         self.receipts = receipts
@@ -2519,7 +2563,9 @@ public struct BatchResult: Codable, Equatable, Sendable {
         self.failedIndex = failedIndex
         self.remaining = remaining
         self.postObservation = postObservation
+        self.observationId = observationId
         self.screenshot = screenshot
+        self.frameId = frameId
         self.screenshotUnchanged = screenshotUnchanged
     }
 
@@ -2530,7 +2576,9 @@ public struct BatchResult: Codable, Equatable, Sendable {
         try c.encode(failedIndex, forKey: .failedIndex)
         try c.encode(remaining, forKey: .remaining)
         try c.encodeIfPresent(postObservation, forKey: .postObservation)
+        try c.encodeIfPresent(observationId, forKey: .observationId)
         try c.encodeIfPresent(screenshot, forKey: .screenshot)
+        try c.encodeIfPresent(frameId, forKey: .frameId)
         try c.encodeIfPresent(screenshotUnchanged, forKey: .screenshotUnchanged)
     }
 }

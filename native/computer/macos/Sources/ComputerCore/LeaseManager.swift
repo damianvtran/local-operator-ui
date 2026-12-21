@@ -435,8 +435,9 @@ public final class LeaseManager: @unchecked Sendable {
             settleMode: settle.rawValue,
             newObservationId: post?.observationId ?? shot?.observationId,
             postObservation: post,
-            screenshot: shot,
-            screenshotUnchanged: shot?.unchanged == true ? true : nil,
+            screenshot: shot?.wireFrame,
+            frameId: shot?.frameId,
+            screenshotUnchanged: shot.map { $0.unchanged == true },
             extraDetails: extraDetails
         )
         return (receipt, presentedAt)
