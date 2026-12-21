@@ -9,6 +9,7 @@
  */
 
 import { desktopResult } from "@shared/api/local-operator/desktop-api";
+import { importPreviewTokenSchema } from "../../../../../shared/desktop-contract";
 
 // IDs and labels come from discovery; the bridge validates the source token.
 export type ImportSourceName = string;
@@ -68,6 +69,10 @@ export type ImportRequest = {
 	includeInstructions?: boolean;
 };
 
+// One admission only. Never fold the handle into selection identity, discovery,
+// or the fields reused when requesting a fresh preview.
+export type ImportStartRequest = ImportRequest & { previewToken?: string };
+
 export type ImportWarning = {
 	source: string;
 	sessionId: string;
@@ -76,6 +81,7 @@ export type ImportWarning = {
 };
 
 export type ImportPreview = {
+	previewToken?: string;
 	sessions?: Pick<
 		ImportSession,
 		"source" | "sourceId" | "kind" | "parentSourceId"
@@ -177,6 +183,7 @@ type RawWarning = {
 };
 
 type RawPreview = {
+	preview_token?: unknown;
 	sessions?: RawSession[];
 	total_sessions: number;
 	total_messages: number;
@@ -408,7 +415,11 @@ export async function previewImport(
 		op: "imports.preview",
 		...desktopImportFields(request),
 	});
+	const handle = request.includeSubagents
+		? importPreviewTokenSchema.safeParse(result.preview_token)
+		: null;
 	return {
+		...(handle?.success ? { previewToken: handle.data } : {}),
 		...(result.sessions ? { sessions: result.sessions.map(mapSession) } : {}),
 		totalSessions: result.total_sessions,
 		totalMessages: result.total_messages,
@@ -422,10 +433,13 @@ export async function previewImport(
 	};
 }
 
-export async function startImport(request: ImportRequest): Promise<string> {
+export async function startImport(
+	request: ImportStartRequest,
+): Promise<string> {
 	const result = await desktopResult<{ job_id: string }>({
 		op: "imports.start",
 		...desktopImportFields(request),
+		...(request.includeSubagents ? { previewToken: request.previewToken } : {}),
 	});
 	return result.job_id;
 }

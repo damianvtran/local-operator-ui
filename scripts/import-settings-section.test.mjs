@@ -418,7 +418,7 @@ const ok = (result) => ({ status: 200, body: { result } });
 
 const mountBridge = async ({ support, partial = false, descendants } = {}) => {
 	const calls = { preview: [], start: [], acceptedStarts: [] };
-	const capabilities = { support };
+	const capabilities = { support, startFailures: [], issueToken: true };
 	const oldCoreRefuses = (body) =>
 		capabilities.support !== true &&
 		Object.hasOwn(body, "require_source_scoped_batches");
@@ -470,6 +470,9 @@ const mountBridge = async ({ support, partial = false, descendants } = {}) => {
 								.length,
 							...(endpoint.body.include_subagents && descendants
 								? {
+										...(capabilities.issueToken && {
+											preview_token: `review-${calls.preview.length}`,
+										}),
 										sessions: [wireSessions[0], ...descendants],
 										total_sessions: 1 + descendants.length,
 									}
@@ -488,6 +491,9 @@ const mountBridge = async ({ support, partial = false, descendants } = {}) => {
 						assert.equal(endpoint.path, "/v1/desktop/imports/jobs");
 						calls.start.push(endpoint.body);
 						if (oldCoreRefuses(endpoint.body)) return unrecognizedMarker;
+						if (capabilities.startFailures.length) {
+							return { status: capabilities.startFailures.shift(), body: {} };
+						}
 						calls.acceptedStarts.push(endpoint.body);
 						started = wireSessions.filter((row) =>
 							endpoint.body.session_ids[row.source]?.includes(row.source_id),
@@ -592,6 +598,7 @@ test("expansion is per-source, opt-in and pins the previewed descendants through
 	assert.deepEqual(body, {
 		...parents,
 		include_subagents: true,
+		preview_token: "review-2",
 		session_ids: { omp: body.session_ids.omp },
 	});
 	assert.deepEqual(
@@ -599,6 +606,76 @@ test("expansion is per-source, opt-in and pins the previewed descendants through
 		["omp-one", ...descendants.map((row) => row.source_id)].sort(),
 	);
 	assert.ok(actionText().includes("0 of 99 sessions"));
+});
+
+test("an opted-in preview needs a token even when no children were found", async () => {
+	const { calls, capabilities } = await mountBridge({
+		support: true,
+		descendants: [],
+	});
+	capabilities.issueToken = false;
+	await click(host.querySelector('[role="switch"]'));
+	await selectFirst();
+	await waitFor(() => calls.preview.length === 1, "tokenless preview");
+	assert.equal(importButton().disabled, true);
+	await click(importButton());
+	assert.deepEqual(calls.start, []);
+	capabilities.issueToken = true;
+	await click(buttonContaining("Refresh"));
+	await ready();
+	await click(importButton());
+	assert.deepEqual(calls.start, [
+		{
+			...bridgeBody({ omp: ["omp-one"] }),
+			include_subagents: true,
+			preview_token: "review-2",
+		},
+	]);
+});
+
+test("busy admission retains a review; stale admission requires a fresh preview and another click", async () => {
+	const descendants = [];
+	const { calls, capabilities } = await mountBridge({
+		support: true,
+		descendants,
+	});
+	capabilities.startFailures.push(409, 422);
+	await click(host.querySelector('[role="switch"]'));
+	await selectFirst();
+	await ready();
+	await click(importButton());
+	assert.equal(importButton().disabled, false);
+	assert.equal(calls.preview.length, 1);
+	descendants.push({
+		...wireSessions[0],
+		source_id: "new-child",
+		kind: "subagent",
+		parent_source_id: "omp-one",
+	});
+	await click(importButton());
+	assert.equal(importButton().disabled, true);
+	await ready();
+	assert.equal(text(importButton()), "Import 2 sessions");
+	assert.deepEqual(
+		calls.preview,
+		Array(2).fill({
+			...bridgeBody({ omp: ["omp-one"] }),
+			include_subagents: true,
+		}),
+	);
+	assert.deepEqual(
+		calls.start.map((body) => body.preview_token),
+		["review-1", "review-1"],
+	);
+	assert.deepEqual(calls.acceptedStarts, []);
+	await click(importButton());
+	assert.deepEqual(calls.acceptedStarts, [
+		{
+			...bridgeBody({ omp: ["omp-one", "new-child"] }),
+			include_subagents: true,
+			preview_token: "review-2",
+		},
+	]);
 });
 
 test("a disconnected child cannot authorize a write and toggling off restores the parent-only request", async () => {
@@ -1210,6 +1287,48 @@ test("search accepts typing during discovery, filters a complete page locally, a
 	});
 	assert.equal(document.activeElement, row("First conversation"));
 	assert.equal(row("Second conversation"), undefined);
+});
+
+test("queued discovery typing follows the first source and Refresh fallback restores only its draft", async () => {
+	const first = deferred();
+	const refresh = deferred();
+	const scans = [first, refresh];
+	const queries = [];
+	const { mock } = makeMock({
+		fetchImportSources: () => scans.shift()?.promise ?? paginatedDiscovery(),
+		fetchImportSessions: async (source, options) => {
+			if (options.query) queries.push([source, options.query]);
+			return page([source === "omp" ? sessions[0] : claudeSession], true);
+		},
+	});
+	await mount(mock);
+	const input = host.querySelector('input[type="search"]');
+	await setFilter("rootneedle");
+	assert.deepEqual(queries, []);
+	await act(async () => first.resolve(await paginatedDiscovery()));
+	await waitFor(() => queries.length === 1, "initial queued query");
+	await chooseClaude();
+	assert.equal(input.value, "");
+	await setFilter("other");
+	await click(buttonContaining("Refresh"));
+	await setFilter("otherdraft");
+	await act(async () =>
+		refresh.resolve({
+			...(await paginatedDiscovery()),
+			sources: [sources[0]],
+		}),
+	);
+	await waitFor(() => queries.length === 3, "fallback search");
+	assert.equal(input.value, "rootneedle");
+	assert.deepEqual(queries, [
+		["omp", "rootneedle"],
+		["claude", "other"],
+		["omp", "rootneedle"],
+	]);
+	await click(buttonContaining("Refresh"));
+	await chooseSource("Claude Code");
+	assert.equal(input.value, "otherdraft");
+	assert.deepEqual(queries.at(-1), ["claude", "otherdraft"]);
 });
 
 test("an off-page query is cancellable; return to a source restores only its own hits, and Refresh rereads", async () => {

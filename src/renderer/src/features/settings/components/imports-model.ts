@@ -5,6 +5,7 @@ import type {
 	ImportRequest,
 	ImportSession,
 	ImportSourceName,
+	ImportStartRequest,
 } from "./imports-api";
 
 export type ImportSelection = ReadonlyMap<
@@ -97,8 +98,11 @@ export function reviewedScope(
 	scope: ReturnType<typeof importSelectionScope>,
 	preview: ImportPreview,
 	expandable: ReadonlySet<string>,
-): typeof scope | null {
+): (typeof scope & { request: ImportStartRequest }) | null {
 	const { request } = scope;
+	// Even an unchanged ID list can now resolve to a different transcript. Only
+	// the serving core can pin the snapshot reviewed with expansion enabled.
+	if (request.includeSubagents && !preview.previewToken?.trim()) return null;
 	// A legacy count-only preview can approve only the unchanged parent IDs.
 	if (!request.includeSubagents && !preview.sessions)
 		return preview.totalSessions === scope.count ? scope : null;
@@ -148,7 +152,13 @@ export function reviewedScope(
 	return {
 		...scope,
 		count: preview.totalSessions,
-		request: { ...request, sessionIds },
+		request: {
+			...request,
+			sessionIds,
+			...(request.includeSubagents
+				? { previewToken: preview.previewToken }
+				: {}),
+		},
 	};
 }
 

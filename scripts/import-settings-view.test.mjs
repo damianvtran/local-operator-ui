@@ -729,7 +729,12 @@ test("preview authorization rejects missing, duplicate, cross-source and disconn
 	const check = (rows, count = rows?.length ?? 1) =>
 		reviewedScope(
 			scope,
-			{ ...preview, sessions: rows, totalSessions: count },
+			{
+				...preview,
+				sessions: rows,
+				totalSessions: count,
+				previewToken: "review",
+			},
 			new Set([root.source]),
 		);
 	for (const rows of [
@@ -762,8 +767,10 @@ test("preview authorization rejects missing, duplicate, cross-source and disconn
 		null,
 		"same count cannot substitute a different session",
 	);
-	assert.deepEqual(check([child, root]).request.sessionIds, {
-		omp: [root.sourceId, child.sourceId],
+	assert.deepEqual(check([child, root]).request, {
+		...scope.request,
+		sessionIds: { omp: [root.sourceId, child.sourceId] },
+		previewToken: "review",
 	});
 });
 
@@ -936,6 +943,42 @@ test("desktop import validation permits a new discovered token and caps the whol
 	assert.equal(desktopRequestSchema.safeParse(request).success, true);
 	request.sessionIds.omp = ["a"];
 	assert.equal(desktopRequestSchema.safeParse(request).success, false);
+});
+
+test("only opted-in jobs accept a preview token and require explicit IDs", () => {
+	const preview = {
+		op: "imports.preview",
+		sources: ["omp"],
+		sessionIds: { omp: ["parent"] },
+		includeSubagents: true,
+	};
+	const job = {
+		...preview,
+		op: "imports.start",
+		sessionIds: { omp: ["parent", "child"] },
+		previewToken: "opaque-review_1",
+	};
+	assert.equal(desktopRequestSchema.safeParse(preview).success, true);
+	assert.deepEqual(desktopEndpoint(desktopRequestSchema.parse(job)).body, {
+		...desktopEndpoint(preview).body,
+		session_ids: job.sessionIds,
+		preview_token: job.previewToken,
+	});
+	for (const bad of [
+		{ ...preview, previewToken: job.previewToken },
+		{ ...preview, op: "imports.start" },
+		{ ...job, previewToken: "   " },
+		{ ...job, previewToken: 42 },
+		{ ...job, previewToken: "x".repeat(513) },
+		{ ...job, includeSubagents: false },
+		{ ...job, sources: ["pi"] },
+		{ ...job, sources: ["omp", "omp"] },
+		{ ...job, sessionIds: {} },
+		{ ...job, sessionIds: { omp: [] } },
+		{ ...job, all: true },
+	]) {
+		assert.equal(desktopRequestSchema.safeParse(bad).success, false);
+	}
 });
 
 test("the API client maps the control-plane envelope and keeps the request explicit", async () => {

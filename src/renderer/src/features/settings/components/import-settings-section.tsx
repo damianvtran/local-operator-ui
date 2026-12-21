@@ -3,6 +3,7 @@
  * then start exactly the explicit selection the user approved.
  */
 
+import { DesktopControlError } from "@shared/api/local-operator/desktop-api";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import type { FC } from "react";
@@ -420,8 +421,12 @@ export const ImportSettingsSection: FC = () => {
 	pickedSourceRef.current = pickedSource;
 	// One draft and one settled query per source, never an unbounded history of
 	// foreign titles. Refresh and locale changes invalidate every settled read.
-	const [query, setQuery] = useState("");
-	const drafts = useRef(new Map<ImportSourceName, string>());
+	// Before discovery, queue typing under null. Once picked, the source owns
+	// its draft even while a Refresh is deciding which sources still exist.
+	const [drafts, setDrafts] = useState(
+		() => new Map<ImportSourceName | null, string>(),
+	);
+	const query = drafts.get(pickedSource) ?? "";
 	const [searchViews, setSearchViews] = useState(
 		new Map<ImportSourceName, SearchView>(),
 	);
@@ -436,9 +441,10 @@ export const ImportSettingsSection: FC = () => {
 	const [review, setReview] = useState<Review | null>(null);
 	const [starting, setStarting] = useState(false);
 	const [progress, setProgress] = useState<ImportProgress | null>(null);
-	const [approvedScope, setApprovedScope] = useState<ReturnType<
-		typeof importSelectionScope
-	> | null>(null);
+	const [approvedScope, setApprovedScope] = useState<{
+		sources: ImportSourceName[];
+		count: number;
+	} | null>(null);
 	const [jobIssue, setJobIssue] = useState<ImportJobIssue | null>(null);
 	const [cancelling, setCancelling] = useState(false);
 	const [selectionNotice, setSelectionNotice] = useState<string | null>(null);
@@ -630,6 +636,7 @@ export const ImportSettingsSection: FC = () => {
 
 	const invalidateReview = useCallback(() => {
 		setReviewRevision(++reviewGeneration.current);
+		setReview(null);
 	}, []);
 
 	const replaceSelection = useCallback(
@@ -753,13 +760,23 @@ export const ImportSettingsSection: FC = () => {
 						if (next !== before) replaceSelection(next);
 					}
 				}
-				setPickedSource((current) => {
-					const nextPicked = found.some((row) => row.source === current)
-						? current
-						: ((found.find((row) => row.detected) ?? found[0])?.source ?? null);
-					pickedSourceRef.current = nextPicked;
-					return nextPicked;
-				});
+				const current = pickedSourceRef.current;
+				const nextPicked = found.some((row) => row.source === current)
+					? current
+					: ((found.find((row) => row.detected) ?? found[0])?.source ?? null);
+				if (current === null && nextPicked !== null) {
+					setDrafts((previous) => {
+						const queued = previous.get(null);
+						if (queued === undefined) return previous;
+						const next = new Map(previous);
+						next.delete(null);
+						return next.set(nextPicked, queued);
+					});
+				} else if (current !== nextPicked) {
+					immediateSearch.current = true;
+				}
+				pickedSourceRef.current = nextPicked;
+				setPickedSource(nextPicked);
 				setScan({
 					locale,
 					revision: sourceRevision,
@@ -1088,9 +1105,7 @@ export const ImportSettingsSection: FC = () => {
 		if (!supportsSourceScopedBatches) invalidateReview();
 		pickedSourceRef.current = source;
 		setPickedSource(source);
-		if (activeSource) drafts.current.set(activeSource, query);
 		immediateSearch.current = true;
-		setQuery(drafts.current.get(source) ?? "");
 		setSelectionNotice(null);
 	};
 
@@ -1255,9 +1270,13 @@ export const ImportSettingsSection: FC = () => {
 		setPollAttempt(0);
 		try {
 			const jobId = await startImport(reviewed.request);
-			// Keep the approved scope while polling, even if a locale rescan
-			// discovers different sources or capabilities behind the result.
-			setApprovedScope(reviewed);
+			// Only the approved count and sources survive admission. Polling and
+			// retries must never reuse the consumed snapshot handle.
+			setApprovedScope({
+				sources: reviewed.request.sources,
+				count: reviewed.count,
+			});
+			if (reviewed.request.includeSubagents) setReview(null);
 			const now = Date.now() / 1000;
 			setProgress({
 				jobId,
@@ -1275,6 +1294,15 @@ export const ImportSettingsSection: FC = () => {
 			});
 		} catch (cause) {
 			jobLocked.current = false;
+			// A 422 invalidates this snapshot; rebuild only the read-only preview.
+			// A busy (409) writer leaves the review intact. Both need another click.
+			if (
+				reviewed.request.includeSubagents &&
+				cause instanceof DesktopControlError &&
+				cause.status === 422
+			) {
+				invalidateReview();
+			}
 			setJobIssue({
 				stage: "start",
 				message: t("ui.settings.imports.error_start", { reason: "" }).trim(),
@@ -1363,8 +1391,7 @@ export const ImportSettingsSection: FC = () => {
 		if (!retry) {
 			const next = new Map(selectionRef.current);
 			// Legacy jobs leave other sources untouched, including their picks.
-			for (const source of approvedScope?.request.sources ?? [])
-				next.delete(source);
+			for (const source of approvedScope?.sources ?? []) next.delete(source);
 			replaceSelection(next);
 		}
 		// Retry means review the retained IDs again, not write without approval.
@@ -1387,7 +1414,7 @@ export const ImportSettingsSection: FC = () => {
 			sessions={sessions}
 			query={query}
 			selection={selection}
-			scopeSources={(approvedScope ?? scope).request.sources}
+			scopeSources={approvedScope?.sources ?? scope.request.sources}
 			selectedCount={(approvedScope ?? reviewed ?? scope).count}
 			includeSubagents={includeSubagents}
 			onIncludeSubagents={
@@ -1440,7 +1467,7 @@ export const ImportSettingsSection: FC = () => {
 			onSelectSource={onSelectSource}
 			onQueryChange={(value) => {
 				immediateSearch.current = value.length > query.length + 1;
-				setQuery(value);
+				setDrafts((previous) => new Map(previous).set(pickedSource, value));
 			}}
 			onSubmitQuery={() => submitSearch.current?.()}
 			onToggleSession={onToggleSession}
