@@ -631,35 +631,156 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
         )
     }
 
-    /// Evaluates a native local visual trigger (`visual_change` | `motion_stop`) directly
-    /// over the zero-copy `CVPixelBuffer` ring buffer (`<1 ms` per frame).
+    /// Evaluates a native local visual trigger (`visual_change` | `motion_stop`).
+    ///
+    /// Fast path: when a Tier 2 HFR stream is active (or ring buffer has frames), scans the
+    /// zero-copy `CVPixelBuffer` ring buffer directly (`<1 ms` per frame).
+    /// Fallback path: when no HFR stream is active, polls lightweight single-shot screenshots
+    /// at ~150 ms intervals up to `timeoutMs` (respecting `shouldContinue` and `secureInputProvider`
+    /// before every sample) so `wait_until(visual_change)` / `motion_stop` works out of the box
+    /// without starting an HFR stream.
     public func waitForVisualTrigger(
         kind: WaitUntilCondition,
+        target: Target? = nil,
         region: Rect?,
         threshold: Double?,
         timeoutMs: Int,
-        shouldContinue: () -> Bool
-    ) throws -> VisualTriggerOutcome {
-        guard isStreamActive || ringBuffer.telemetrySnapshot().latestSeq > 0 else {
-            throw ComputerAPIError(
-                httpStatus: 409,
-                code: "stream_not_active",
-                message: "Visual wait trigger '\(kind.rawValue)' requires an active capture_stream on the lease."
+        pollIntervalMs: Int = 150,
+        singleShotSampler: (@Sendable () async throws -> CGImage)? = nil,
+        shouldContinue: @escaping @Sendable () -> Bool
+    ) async throws -> VisualTriggerOutcome {
+        if isStreamActive || ringBuffer.telemetrySnapshot().latestSeq > 0 {
+            return ringBuffer.waitForVisualTrigger(
+                kind: kind,
+                region: region,
+                threshold: threshold,
+                timeoutMs: timeoutMs,
+                shouldContinue: {
+                    if self.secureInputProvider() {
+                        self.ringBuffer.handleSecureInputActivation()
+                        self.stopTier2StreamSync()
+                        return false
+                    }
+                    return shouldContinue()
+                }
             )
         }
-        return ringBuffer.waitForVisualTrigger(
-            kind: kind,
-            region: region,
-            threshold: threshold,
-            timeoutMs: timeoutMs,
-            shouldContinue: {
-                if self.secureInputProvider() {
-                    self.ringBuffer.handleSecureInputActivation()
-                    self.stopTier2StreamSync()
-                    return false
-                }
-                return shouldContinue()
+
+        // Single-shot fallback polling when no Tier 2 HFR stream is active.
+        let clampedTimeoutMs = max(1, min(60_000, timeoutMs))
+        let clampedPollMs = max(10, min(1_000, pollIntervalMs))
+        let deadline = Date(timeIntervalSinceNow: Double(clampedTimeoutMs) / 1000.0)
+        let resolvedThreshold = threshold ?? (kind == .motionStop ? 0.008 : 0.02)
+
+        func captureOneImage(sampleIndex: UInt64) async throws -> CGImage {
+            if secureInputProvider() {
+                throw ComputerAPIError(
+                    httpStatus: 403,
+                    code: "secure_input_active",
+                    message: "Visual capture refused while macOS Secure Event Input (password entry) is active."
+                )
             }
+            if let singleShotSampler {
+                return try await singleShotSampler()
+            }
+            let out = try await captureSingleFrame(
+                observationId: "obs_viswait_\(sampleIndex)",
+                target: target,
+                windowScoped: target != nil,
+                maxEdge: 640,
+                includeImageData: false
+            )
+            guard let img = out.cgImage else {
+                throw ComputerAPIError(
+                    httpStatus: 500,
+                    code: "capture_failed",
+                    message: "Single-shot visual wait failed to obtain CGImage."
+                )
+            }
+            return img
+        }
+
+        var baselineLuma: [UInt8]?
+        var previousLuma: [UInt8]?
+        var quietStreak = 0
+        var framesScanned = 0
+        var totalScanMs = 0.0
+        var lastDelta = 0.0
+        var sampleSeq: UInt64 = 0
+
+        while shouldContinue() && !Task.isCancelled {
+            if secureInputProvider() {
+                throw ComputerAPIError(
+                    httpStatus: 403,
+                    code: "secure_input_active",
+                    message: "Visual capture refused while macOS Secure Event Input (password entry) is active."
+                )
+            }
+            sampleSeq += 1
+            let t0 = ProcessInfo.processInfo.systemUptime
+            let image = try await captureOneImage(sampleIndex: sampleSeq)
+            let current = HFRFrameRingBuffer.sampleLumaGrid(cgImage: image, region: region)
+            let sampleMs = (ProcessInfo.processInfo.systemUptime - t0) * 1000.0
+            totalScanMs += sampleMs
+            framesScanned += 1
+
+            if baselineLuma == nil {
+                baselineLuma = current
+                previousLuma = current
+            } else {
+                let reference = (kind == .visualChange) ? baselineLuma! : previousLuma!
+                let delta = HFRFrameRingBuffer.meanNormalizedDelta(reference, current)
+                lastDelta = delta
+                previousLuma = current
+
+                switch kind {
+                case .visualChange:
+                    if delta >= resolvedThreshold {
+                        return VisualTriggerOutcome(
+                            matched: true,
+                            triggeredSeq: sampleSeq,
+                            frameId: "single_shot_\(sampleSeq)",
+                            deltaScore: delta,
+                            framesScanned: framesScanned,
+                            meanScanMs: totalScanMs / Double(max(1, framesScanned))
+                        )
+                    }
+                case .motionStop:
+                    if delta <= resolvedThreshold {
+                        quietStreak += 1
+                        if quietStreak >= 2 {
+                            return VisualTriggerOutcome(
+                                matched: true,
+                                triggeredSeq: sampleSeq,
+                                frameId: "single_shot_\(sampleSeq)",
+                                deltaScore: delta,
+                                framesScanned: framesScanned,
+                                meanScanMs: totalScanMs / Double(max(1, framesScanned))
+                            )
+                        }
+                    } else {
+                        quietStreak = 0
+                    }
+                default:
+                    break
+                }
+            }
+
+            let remainingSec = deadline.timeIntervalSinceNow
+            if remainingSec <= 0 || !shouldContinue() || Task.isCancelled {
+                break
+            }
+            let sleepSec = min(remainingSec, Double(clampedPollMs) / 1000.0)
+            try await Task.sleep(nanoseconds: UInt64(max(1_000_000, sleepSec * 1_000_000_000)))
+        }
+
+        return VisualTriggerOutcome(
+            matched: false,
+            triggeredSeq: sampleSeq,
+            frameId: nil,
+            deltaScore: lastDelta,
+            framesScanned: framesScanned,
+            meanScanMs: totalScanMs / Double(max(1, framesScanned))
         )
     }
 

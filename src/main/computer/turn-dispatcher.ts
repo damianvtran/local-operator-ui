@@ -497,13 +497,15 @@ export class ComputerTurnDispatcher {
 
 	/**
 	 * Fire non-blocking backup worker steer when a `ComputerUseWorker` is active.
-	 * Core's `mode="steer"` forwards in-process once Wave D is live; this backup
-	 * guarantees `<300ms` mid-flight steering without blocking the turn pipeline.
+	 * Carries `steer_id` matching the turn's `request_id` so Core deduplicates
+	 * cleanly against in-process `POST /messages` (`mode="steer"`) forwarding while
+	 * keeping `<300ms` mid-flight steering responsive.
 	 */
 	private fireBackupWorkerSteer(
 		relay: BackendRelay,
 		workerId: string | null,
 		instruction: string,
+		steerId: string,
 	): void {
 		if (!workerId) return;
 		const trimmed = instruction.trim();
@@ -521,6 +523,7 @@ export class ComputerTurnDispatcher {
 				body: JSON.stringify({
 					command: "instruct",
 					instruction: trimmed,
+					steer_id: steerId,
 				}),
 				signal: AbortSignal.timeout(3_000),
 			},
@@ -974,8 +977,14 @@ export class ComputerTurnDispatcher {
 				this.markSubmitted(task, sessionId);
 
 				// Parallel backup steer for an active ComputerUseWorker while Core processes /messages.
+				// Uses matching `steer_id: requestId` so Core deduplicates cleanly against /messages.
 				if (activeWorkerId) {
-					this.fireBackupWorkerSteer(relay, activeWorkerId, promptText);
+					this.fireBackupWorkerSteer(
+						relay,
+						activeWorkerId,
+						promptText,
+						requestId,
+					);
 				}
 
 				const postMessage = async (
@@ -1230,7 +1239,12 @@ export class ComputerTurnDispatcher {
 					const activeWorkerId = this.deps.streamManager.activeWorkerId;
 					const steerText = event.text?.trim() || relayRes.text?.trim() || "";
 					if (activeWorkerId && steerText) {
-						this.fireBackupWorkerSteer(relay, activeWorkerId, steerText);
+						this.fireBackupWorkerSteer(
+							relay,
+							activeWorkerId,
+							steerText,
+							requestId,
+						);
 					}
 					// Admitted -> supersede held turn cleanly and observe the steered turn!
 					this.deps.streamManager.advanceTurnSequence({ admitBargeIn: true });
@@ -1335,7 +1349,12 @@ export class ComputerTurnDispatcher {
 			const isSteer =
 				this.deps.streamManager.isStreaming || activeWorkerId !== null;
 			if (activeWorkerId && event.text?.trim()) {
-				this.fireBackupWorkerSteer(relay, activeWorkerId, event.text);
+				this.fireBackupWorkerSteer(
+					relay,
+					activeWorkerId,
+					event.text,
+					requestId,
+				);
 			}
 
 			// Like typed submissions, voice can receive both the HUD ACK and
@@ -1395,7 +1414,12 @@ export class ComputerTurnDispatcher {
 
 			// If STT produced text while a worker is active, steer it too!
 			if (activeWorkerId && !event.text?.trim() && relayRes.text?.trim()) {
-				this.fireBackupWorkerSteer(relay, activeWorkerId, relayRes.text);
+				this.fireBackupWorkerSteer(
+					relay,
+					activeWorkerId,
+					relayRes.text,
+					requestId,
+				);
 			}
 
 			// U2: Pass dictated transcript ONLY as `partial_transcript` in `/direct/ack`.
@@ -1450,7 +1474,12 @@ export class ComputerTurnDispatcher {
 
 		// Backup worker steer in parallel if a ComputerUseWorker is currently active.
 		if (activeWorkerId && trimmedUserText) {
-			this.fireBackupWorkerSteer(bound.relay, activeWorkerId, trimmedUserText);
+			this.fireBackupWorkerSteer(
+				bound.relay,
+				activeWorkerId,
+				trimmedUserText,
+				requestId,
+			);
 		}
 
 		this.launchDirectTask(bindingId, requestId, async (task) => {

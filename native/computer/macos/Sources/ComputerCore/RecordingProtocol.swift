@@ -708,6 +708,26 @@ public struct RecordingActionEvent: Codable, Equatable, Sendable {
                 tMs: tMs, kind: "double_click", appId: appId, windowId: windowId,
                 x: px, y: py, captureBounds: captureBounds, button: button.rawValue
             )
+        case let .tripleClick(_, _, _, _, button, _):
+            return RecordingActionEvent(
+                tMs: tMs, kind: "triple_click", appId: appId, windowId: windowId,
+                x: px, y: py, captureBounds: captureBounds, button: button.rawValue
+            )
+        case .hover:
+            return RecordingActionEvent(
+                tMs: tMs, kind: "hover", appId: appId, windowId: windowId,
+                x: px, y: py, captureBounds: captureBounds
+            )
+        case let .mouseDown(_, _, _, _, button, _):
+            return RecordingActionEvent(
+                tMs: tMs, kind: "mouse_down", appId: appId, windowId: windowId,
+                x: px, y: py, captureBounds: captureBounds, button: button.rawValue
+            )
+        case let .mouseUp(_, _, _, _, button, _):
+            return RecordingActionEvent(
+                tMs: tMs, kind: "mouse_up", appId: appId, windowId: windowId,
+                x: px, y: py, captureBounds: captureBounds, button: button.rawValue
+            )
         case let .drag(_, _, _, _, _, _, button, _, _, _):
             return RecordingActionEvent(
                 tMs: tMs, kind: "drag", appId: appId, windowId: windowId,

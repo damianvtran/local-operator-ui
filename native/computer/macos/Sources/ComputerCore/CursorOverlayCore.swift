@@ -49,7 +49,20 @@ package enum CursorMount: Equatable, Sendable {
     case desktopPoint(CursorAnchor)
     case window(CursorAnchor)
 
-    package init?(scope: CursorScope, target: Target?, anchor: CursorAnchor?, point: CGPoint?) {
+    package init?(
+        scope: CursorScope,
+        target: Target?,
+        anchor: CursorAnchor?,
+        point: CGPoint?,
+        allowDesktopFreePoint: Bool = false
+    ) {
+        if allowDesktopFreePoint && scope == .desktop {
+            // Top-level desktop cursor MUST stay visible across display-frame clicks,
+            // context menus, sheets, popovers, sandboxed file pickers, Dock/Spotlight,
+            // and lease-start positioning without being suppressed by pinned window IDs.
+            self = anchor.map(Self.desktopPoint) ?? .desktop
+            return
+        }
         guard let target, !target.appId.isEmpty, anchor?.point == point else { return nil }
         if let anchor, let id = target.windowId, anchor.window.id != id { return nil }
         if scope == .desktop { self = anchor.map(Self.desktopPoint) ?? .desktop }
@@ -93,7 +106,9 @@ package struct CursorExposure: Equatable, Sendable {
         visibleScreen: CGRect? = nil,
         ignoringPanel: CGWindowID? = nil, displayBounds: [CGRect] = []
     ) {
-        guard let index = windows.firstIndex(of: anchor.window), (0...3).contains(anchor.window.layer) else { return nil }
+        guard let index = windows.firstIndex(of: anchor.window),
+              anchor.window.isStandardOrModalLayer || anchor.window.isPopupMenuWindow
+        else { return nil }
         let rect = screen.intersection(anchor.window.bounds)
         guard CursorCaretGeometry.isValidElementRect(rect) else { return nil }
         bounds = CGRect(x: ceil(rect.minX), y: ceil(rect.minY), width: floor(rect.maxX) - ceil(rect.minX),

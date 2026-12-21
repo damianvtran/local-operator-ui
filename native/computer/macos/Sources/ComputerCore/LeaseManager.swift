@@ -391,7 +391,8 @@ public final class LeaseManager: @unchecked Sendable {
         resolvedPoint: PixelPoint?, targetRef: String?, settle: SettleMode,
         extraDetails: [String: JSONValue] = [:],
         feedback: () async -> TimeInterval?, settleAction: () async throws -> Bool,
-        postObservation: () async -> ObservationResult?
+        postObservation: () async -> ObservationResult?,
+        postScreenshot: () async -> InlineScreenshot? = { nil }
     ) async throws -> (receipt: ActionReceipt, presentedAt: TimeInterval?) {
         func check() throws {
             _ = try validateRequest(context)
@@ -400,6 +401,7 @@ public final class LeaseManager: @unchecked Sendable {
         var presentedAt: TimeInterval?
         var settled = false
         var post: ObservationResult?
+        var shot: InlineScreenshot?
         do {
             try check()
             presentedAt = await feedback()
@@ -409,6 +411,7 @@ public final class LeaseManager: @unchecked Sendable {
                 try check()
             }
             post = await postObservation()
+            shot = await postScreenshot()
         } catch {
             guard error is LeaseError || error is CancellationError else { throw error }
             switch action {
@@ -420,7 +423,11 @@ public final class LeaseManager: @unchecked Sendable {
             actionKind: action.kind, observationId: action.observationId,
             elapsedMs: max(0, Date().timeIntervalSince(started) * 1000),
             resolvedPoint: resolvedPoint, targetRef: targetRef, settled: settled,
-            settleMode: settle.rawValue, newObservationId: post?.observationId, postObservation: post,
+            settleMode: settle.rawValue,
+            newObservationId: post?.observationId ?? shot?.observationId,
+            postObservation: post,
+            screenshot: shot,
+            screenshotUnchanged: shot?.unchanged == true ? true : nil,
             extraDetails: extraDetails
         )
         return (receipt, presentedAt)
@@ -506,6 +513,21 @@ public final class LeaseManager: @unchecked Sendable {
             return false
         }
         held.remove(at: index).release()
+        return true
+    }
+
+    /// Removes the most recent held-input entry matching `keyIdentity` on `leaseId` WITHOUT
+    /// invoking its fallback release closure (used when `mouse_up` explicitly posts a fresh
+    /// release event at its own target coordinates).
+    @discardableResult
+    public func discardHeldKey(leaseId: String, keyIdentity: String) -> Bool {
+        let canonical = keyIdentity.lowercased()
+        lock.lock()
+        defer { lock.unlock() }
+        guard let index = held.lastIndex(where: { $0.leaseID == leaseId && $0.keyIdentity == canonical }) else {
+            return false
+        }
+        held.remove(at: index)
         return true
     }
 

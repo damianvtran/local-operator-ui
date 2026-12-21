@@ -161,6 +161,22 @@ public struct VisualTriggerOutcome: Equatable, Sendable {
     public let framesScanned: Int
     public let meanScanMs: Double
 
+    public init(
+        matched: Bool,
+        triggeredSeq: UInt64,
+        frameId: String?,
+        deltaScore: Double,
+        framesScanned: Int,
+        meanScanMs: Double
+    ) {
+        self.matched = matched
+        self.triggeredSeq = triggeredSeq
+        self.frameId = frameId
+        self.deltaScore = deltaScore
+        self.framesScanned = framesScanned
+        self.meanScanMs = meanScanMs
+    }
+
     public var matchedSeq: UInt64 { triggeredSeq }
     public var delta: Double { deltaScore }
     public var elapsedMs: Double { meanScanMs * Double(max(1, framesScanned)) }
@@ -754,5 +770,59 @@ public final class HFRFrameRingBuffer: @unchecked Sendable {
             sum += diff >= 0 ? diff : -diff
         }
         return Double(sum) / (Double(count) * 255.0)
+    }
+
+    /// Subsamples a `CGImage` directly into a compact grayscale luma grid (<=64x64 bytes)
+    /// matching `sampleLumaGrid(pixelBuffer:region:)` so single-shot `wait_until(visual_change)`
+    /// and `motion_stop` polling works without an active HFR `SCStream`.
+    public static func sampleLumaGrid(cgImage: CGImage, region: Rect?) -> [UInt8] {
+        let width = cgImage.width
+        let height = cgImage.height
+        guard width > 0, height > 0 else { return [] }
+
+        let sourceImage: CGImage
+        if let region, region.width > 0, region.height > 0 {
+            let cropRect: CGRect
+            if region.x >= 0, region.y >= 0, region.width <= 1.0, region.height <= 1.0,
+               (region.x + region.width) <= 1.001, (region.y + region.height) <= 1.001
+            {
+                let rx = max(0, min(width - 1, Int((region.x * Double(width)).rounded(.down))))
+                let ry = max(0, min(height - 1, Int((region.y * Double(height)).rounded(.down))))
+                let rw = max(1, min(width - rx, Int((region.width * Double(width)).rounded(.up))))
+                let rh = max(1, min(height - ry, Int((region.height * Double(height)).rounded(.up))))
+                cropRect = CGRect(x: rx, y: ry, width: rw, height: rh)
+            } else {
+                let rx = max(0, min(width - 1, Int(region.x.rounded(.down))))
+                let ry = max(0, min(height - 1, Int(region.y.rounded(.down))))
+                let rw = max(1, min(width - rx, Int(region.width.rounded(.up))))
+                let rh = max(1, min(height - ry, Int(region.height.rounded(.up))))
+                cropRect = CGRect(x: rx, y: ry, width: rw, height: rh)
+            }
+            sourceImage = cgImage.cropping(to: cropRect) ?? cgImage
+        } else {
+            sourceImage = cgImage
+        }
+
+        let cols = max(1, min(64, sourceImage.width))
+        let rows = max(1, min(64, sourceImage.height))
+        var pixels = [UInt8](repeating: 0, count: cols * rows)
+        let colorSpace = CGColorSpaceCreateDeviceGray()
+        let ok = pixels.withUnsafeMutableBytes { buf -> Bool in
+            guard let ptr = buf.baseAddress,
+                  let ctx = CGContext(
+                      data: ptr,
+                      width: cols,
+                      height: rows,
+                      bitsPerComponent: 8,
+                      bytesPerRow: cols,
+                      space: colorSpace,
+                      bitmapInfo: CGImageAlphaInfo.none.rawValue
+                  )
+            else { return false }
+            ctx.interpolationQuality = .low
+            ctx.draw(sourceImage, in: CGRect(x: 0, y: 0, width: cols, height: rows))
+            return true
+        }
+        return ok ? pixels : []
     }
 }

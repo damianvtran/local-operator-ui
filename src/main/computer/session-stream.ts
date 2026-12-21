@@ -1590,9 +1590,16 @@ export class ComputerSessionStreamManager {
 						isTerminal,
 					};
 					if (this.bargeInBuffer) {
-						// D7: Hold HUD emission while interrupting speech is evaluated; if speech
-						// is rejected/bystander, `releaseBargeInFence()` replays the latest frame.
-						turn.heldHudDisplay = hudEvent;
+						// When a ComputerUseWorker is actively running, keep live non-terminal
+						// worker progress visible instead of hiding it behind the barge-in fence
+						// while the user speaks a non-stopping steering instruction.
+						if (this.activeWorkerId !== null && !isTerminal) {
+							turn.onHudDisplay?.(hudEvent);
+						} else {
+							// D7: Hold HUD emission while interrupting speech is evaluated; if speech
+							// is rejected/bystander, `releaseBargeInFence()` replays the latest frame.
+							turn.heldHudDisplay = hudEvent;
+						}
 					} else {
 						turn.onHudDisplay?.(hudEvent);
 					}
@@ -1796,6 +1803,10 @@ export class ComputerSessionStreamManager {
 			const wid = extractWorkerIdFromRecord(source);
 			if (wid) {
 				this.activeWorker = { id: wid, stopOnly: false };
+			} else if (evType === "computer_worker_steered" && this.activeWorker) {
+				// Preserve active worker ownership across in-place steering even when the
+				// steer acknowledgement omits an explicit worker_id field.
+				this.activeWorker = { id: this.activeWorker.id, stopOnly: false };
 			}
 			return;
 		}

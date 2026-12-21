@@ -6,24 +6,50 @@ import Foundation
 public struct CursorFeedback: Sendable {
     public let mode: CursorMode
     public let labelKey: String
+    /// True for secondary/context clicks (`button == .right`) so the overlay renders
+    /// a distinct ripple accent rather than looking identical to a primary left-click.
+    public let isSecondaryClick: Bool
+    /// Concentric ripple ring count (`1` for click, `2` for double_click, `3` for triple_click).
+    public let rippleCount: Int
 
     public init(_ action: ComputerAction) {
         switch action {
-        case .click: (mode, labelKey) = (.click, "cursor.click")
-        case .doubleClick: (mode, labelKey) = (.doubleClick, "cursor.double_click")
-        case .scroll: (mode, labelKey) = (.scroll, "cursor.scroll")
-        case .drag: (mode, labelKey) = (.dragOpen, "cursor.drag")
-        case .type: (mode, labelKey) = (.typing, "cursor.type")
-        case .pasteText: (mode, labelKey) = (.typing, "cursor.paste")
-        case .key: (mode, labelKey) = (.typing, "cursor.key")
-        case .wait, .waitUntil: (mode, labelKey) = (.thinking, "cursor.wait")
+        case let .click(_, _, _, _, button, _):
+            if button == .right {
+                (mode, labelKey, isSecondaryClick, rippleCount) = (.click, "cursor.right_click", true, 1)
+            } else {
+                (mode, labelKey, isSecondaryClick, rippleCount) = (.click, "cursor.click", false, 1)
+            }
+        case let .doubleClick(_, _, _, _, button, _):
+            (mode, labelKey, isSecondaryClick, rippleCount) = (.doubleClick, "cursor.double_click", button == .right, 2)
+        case let .tripleClick(_, _, _, _, button, _):
+            (mode, labelKey, isSecondaryClick, rippleCount) = (.doubleClick, "cursor.triple_click", button == .right, 3)
+        case .hover:
+            (mode, labelKey, isSecondaryClick, rippleCount) = (.hover, "cursor.hover", false, 0)
+        case .mouseDown:
+            (mode, labelKey, isSecondaryClick, rippleCount) = (.dragClosed, "cursor.mouse_down", false, 0)
+        case .mouseUp:
+            (mode, labelKey, isSecondaryClick, rippleCount) = (.dragOpen, "cursor.mouse_up", false, 0)
+        case .scroll:
+            (mode, labelKey, isSecondaryClick, rippleCount) = (.scroll, "cursor.scroll", false, 0)
+        case .drag:
+            (mode, labelKey, isSecondaryClick, rippleCount) = (.dragOpen, "cursor.drag", false, 0)
+        case .type:
+            (mode, labelKey, isSecondaryClick, rippleCount) = (.typing, "cursor.type", false, 0)
+        case .pasteText:
+            (mode, labelKey, isSecondaryClick, rippleCount) = (.typing, "cursor.paste", false, 0)
+        case .key:
+            (mode, labelKey, isSecondaryClick, rippleCount) = (.typing, "cursor.key", false, 0)
+        case .wait, .waitUntil:
+            (mode, labelKey, isSecondaryClick, rippleCount) = (.thinking, "cursor.wait", false, 0)
         case let .axAction(_, _, operation, _):
+            isSecondaryClick = false
             switch operation {
-            case .press: (mode, labelKey) = (.click, "cursor.press")
-            case .showMenu: (mode, labelKey) = (.click, "cursor.show_menu")
-            case .setValue: (mode, labelKey) = (.typing, "cursor.set_value")
-            case .focus: (mode, labelKey) = (.pointer, "cursor.focus_element")
-            case .raise: (mode, labelKey) = (.pointer, "cursor.raise")
+            case .press: (mode, labelKey, rippleCount) = (.click, "cursor.press", 1)
+            case .showMenu: (mode, labelKey, rippleCount) = (.click, "cursor.show_menu", 1)
+            case .setValue: (mode, labelKey, rippleCount) = (.typing, "cursor.set_value", 0)
+            case .focus: (mode, labelKey, rippleCount) = (.pointer, "cursor.focus_element", 0)
+            case .raise: (mode, labelKey, rippleCount) = (.pointer, "cursor.raise", 0)
             }
         }
     }
@@ -41,10 +67,10 @@ public struct CursorFeedback: Sendable {
             default: return total
             }
         }
-        // 200ms is the native cursor's travel + initial acknowledgement budget. Share spare
-        // lease time with the remaining actions themselves, not just the gaps between them.
+        // 60ms keeps multi-step batches crisp while still animating visibly between steps.
+        // Share spare lease time with the remaining actions themselves, not just gaps.
         let sparePerStep = (leaseRemaining - reserved) / Double(remaining.count * 2)
-        return max(0, min(0.2, sparePerStep) - elapsed)
+        return max(0, min(0.06, sparePerStep) - elapsed)
     }
 
     /// App names can be much wider than the entire badge. Fit the *localized composition*,
@@ -245,6 +271,54 @@ public struct CursorWindow: Equatable, Sendable {
         }
     }
 
+    /// Returns `true` for standard app windows, floating panels, popovers, and modal panels
+    /// (`0...kCGModalPanelWindowLevel == 8`).
+    public var isStandardOrModalLayer: Bool {
+        (0...8).contains(self.layer)
+    }
+
+    /// Returns `true` for macOS popup / context menu layers (`kCGPopUpMenuWindowLevel == 101`,
+    /// bounded strictly to `100...105` so high-privilege layers such as `SecurityAgent` at 1000
+    /// are NEVER matched).
+    public var isPopupMenuWindow: Bool {
+        (100...105).contains(self.layer)
+    }
+
+    /// Returns `true` when this window is owned by macOS's Window Server or SystemUIServer
+    /// menu host (which renders native AppKit/Carbon popup and menu-bar menus).
+    public var isMenuServerOwner: Bool {
+        if let bid = self.ownerBundleId?.lowercased() {
+            if bid == "com.apple.windowserver" || bid == "com.apple.systemuiserver" {
+                return true
+            }
+        }
+        let trimmedBundleID = (self.ownerBundleId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmedBundleID.isEmpty && self.ownerName == "Window Server"
+    }
+
+    /// Returns `true` for sandboxed macOS Open/Save file picker panels
+    /// (`com.apple.appkit.xpc.openAndSavePanelService`), which run out-of-process with a
+    /// different PID while the host application remains frontmost.
+    public var isSandboxedFilePanel: Bool {
+        self.ownerBundleId?.lowercased() == "com.apple.appkit.xpc.openandsavepanelservice"
+    }
+
+    /// Returns `true` for non-denied macOS desktop chrome windows interactable in `.desktop` scope:
+    /// Dock (`layer 20`), Spotlight (`layer 23-25`), Control Center (`layer 24-25`), and
+    /// SystemUIServer menu bar (`layer 24-25`). SecurityAgent, UserNotificationCenter, and
+    /// LocalAuthentication are NEVER matched.
+    public var isInteractiveOSChrome: Bool {
+        guard let bid = self.ownerBundleId?.lowercased() else { return false }
+        switch bid {
+        case "com.apple.dock":
+            return (19...21).contains(self.layer)
+        case "com.apple.spotlight", "com.apple.controlcenter", "com.apple.systemuiserver":
+            return (20...26).contains(self.layer)
+        default:
+            return false
+        }
+    }
+
     /// AX doesn't expose a public CGWindowID bridge. A title (or the first
     /// window in the list) is not identity. Reject ambiguous stacked windows
     /// even when a requested ID would have picked one of the two, while ignoring
@@ -253,7 +327,7 @@ public struct CursorWindow: Equatable, Sendable {
         guard CursorCaretGeometry.isValidElementRect(bounds) else { return nil }
         let matches = windows.filter {
             $0.pid == pid
-                && (0...3).contains($0.layer)
+                && $0.isStandardOrModalLayer
                 && !$0.isSamePIDNonAXChildOverlay(pid: pid, containingBounds: bounds)
                 && $0.bounds.integral == bounds.integral
         }
@@ -354,19 +428,285 @@ public enum CursorAnchorResolution: Equatable, Sendable {
     case failed(CursorAnchorFailure)
 }
 
+/// Resolution for clicking directly on a desktop-scoped full-display screenshot (`meta.target == nil`),
+/// verifying the top visible window at `(x, y)` against `PolicyEngine` before dispatching input.
+public enum DisplayPointResolution: Equatable, Sendable {
+    case anchored(CursorAnchor)
+    case desktopSurface(point: CGPoint)
+    case policyDenied(code: String, message: String)
+    case offDisplay
+}
+
 /// An AX point alone is not enough: an app can be activated in the background, covered by a
 /// different window of the same app, or moved by the very action we are about to acknowledge.
 public struct CursorAnchor: Equatable, Sendable {
     public let point: CGPoint
     public let window: CursorWindow
 
+    public init(point: CGPoint, window: CursorWindow) {
+        self.point = point
+        self.window = window
+    }
+
+    /// Evaluates whether a targetless display-screenshot click at `point` may proceed in `.desktop`
+    /// scope by checking the top visible non-passthrough window at `point` against `PolicyEngine`.
+    /// Never allows clicks on hard-denied surfaces, password managers, sensitive System Settings
+    /// panes, user-blocked apps, or unidentifiable non-menu windows.
+    public static func diagnoseDisplayPoint(
+        point: CGPoint,
+        windows: [CursorWindow],
+        displayBounds: [CGRect] = [],
+        hotspotHitPID: ((CGPoint) -> pid_t?)? = nil,
+        onDisplay: (CGPoint) -> Bool,
+        policy: PolicyEngine,
+        secureInputActive: Bool = false,
+        frontmostBundleId: String? = nil,
+        ownPID: Int32 = getpid()
+    ) -> DisplayPointResolution {
+        guard point.x.isFinite, point.y.isFinite, onDisplay(point) else {
+            return .offDisplay
+        }
+        if case let .deny(code, message) = policy.evaluateDisplayVisualObservation(secureInputActive: secureInputActive) {
+            return .policyDenied(code: code, message: message)
+        }
+
+        var cachedHotspotHitPID: pid_t?? = nil
+        let topHit = windows.first { candidate in
+            guard candidate.bounds.contains(point),
+                  CursorCaretGeometry.isValidElementRect(candidate.bounds)
+            else { return false }
+            if candidate.isHardwareCursorSprite { return false }
+            if candidate.pid == ownPID { return false }
+            if candidate.isFullDisplayShellCanvas(displayBounds: displayBounds) {
+                if let hitProbe = hotspotHitPID {
+                    let hitPID: pid_t?
+                    if let cached = cachedHotspotHitPID {
+                        hitPID = cached
+                    } else {
+                        let measured = hitProbe(point)
+                        cachedHotspotHitPID = .some(measured)
+                        hitPID = measured
+                    }
+                    // If the AX hit-test resolves to a different app underneath this full-display
+                    // shell canvas, treat the canvas as transparent pass-through and inspect the
+                    // real window below. If it hits the canvas itself (e.g. Dock strip / NC banner),
+                    // keep it as `topHit`.
+                    if let hitPID, hitPID > 0, hitPID != candidate.pid {
+                        return false
+                    }
+                }
+            }
+            return true
+        }
+
+        guard let topHit else {
+            return .desktopSurface(point: point)
+        }
+
+        // Resolve policy subject for the top visible window.
+        let effectiveBundleId: String
+        if let bid = topHit.ownerBundleId?.trimmingCharacters(in: .whitespacesAndNewlines), !bid.isEmpty {
+            effectiveBundleId = bid
+        } else if topHit.isMenuServerOwner {
+            // Window Server popup menus and standard macOS menu bar have no bundle ID; evaluate
+            // against frontmost app (for app popup menus) or SystemUIServer (for the menu bar).
+            if topHit.isPopupMenuWindow, let front = frontmostBundleId, !front.isEmpty {
+                effectiveBundleId = front
+            } else if (20...26).contains(topHit.layer) || topHit.isPopupMenuWindow {
+                effectiveBundleId = "com.apple.SystemUIServer"
+            } else {
+                return .policyDenied(
+                    code: "policy_denied",
+                    message: "Input to unidentified system window at display point is prohibited."
+                )
+            }
+        } else {
+            // Fail closed on unidentifiable bundle-less processes.
+            return .policyDenied(
+                code: "policy_denied",
+                message: "Input to window '\(topHit.ownerName ?? topHit.id)' without a verified bundle identifier is prohibited."
+            )
+        }
+
+        if case let .deny(code, message) = policy.evaluateInput(
+            bundleId: effectiveBundleId,
+            windowTitle: topHit.title,
+            isSecureInputEnabled: secureInputActive,
+            isFocusedFieldSecure: false
+        ) {
+            return .policyDenied(code: code, message: message)
+        }
+
+        return .anchored(CursorAnchor(point: point, window: topHit))
+    }
+
     public static func diagnose(
         pid: Int32, frontmostPID: Int32?, windowID: String?, windowBounds: CGRect?,
         point: CGPoint?, windows: [CursorWindow], scope: CursorScope = .desktop,
         displayBounds: [CGRect] = [],
         hotspotHitPID: ((CGPoint) -> pid_t?)? = nil,
+        allowInteractiveOverlays: Bool = false,
+        policy: PolicyEngine? = nil,
+        targetBundleId: String? = nil,
         onDisplay: (CGPoint) -> Bool
     ) -> CursorAnchorResolution {
+        // Cache the system-wide AX hit-test result per `diagnose` call so multiple full-display
+        // shell canvases above `window` (e.g. `Notification Centre` at layer 23 and `Dock` at
+        // layer 20 on macOS 27+) trigger at most ONE Mach IPC round-trip.
+        var cachedHotspotHitPID: pid_t?? = nil
+        func probeHotspotPID(_ pt: CGPoint) -> pid_t? {
+            guard let hitProbe = hotspotHitPID else { return nil }
+            if let cached = cachedHotspotHitPID {
+                return cached
+            }
+            let measured = hitProbe(pt)
+            cachedHotspotHitPID = .some(measured)
+            return measured
+        }
+
+        // Interactive overlay fast-path (context menus, same-PID sheets/popovers/modal panels,
+        // sandboxed Open/Save file pickers, and desktop-scope OS chrome) used by physical input
+        // hit-testing (`allowInteractiveOverlays == true`) while keeping strict single-window
+        // geometry checks intact for callers with `allowInteractiveOverlays == false`.
+        if allowInteractiveOverlays, let point {
+            guard point.x.isFinite, point.y.isFinite, onDisplay(point) else {
+                return .failed(CursorAnchorFailure(
+                    reason: (point.x.isFinite && point.y.isFinite) ? "point_off_display" : "invalid_point",
+                    targetPID: pid,
+                    frontmostPID: frontmostPID,
+                    targetWindowID: windowID
+                ))
+            }
+
+            let targetBoundsHint = windows.first {
+                $0.pid == pid && $0.isStandardOrModalLayer && (windowID == nil || $0.id == windowID)
+            }?.bounds
+
+            if let topHit = windows.first(where: { candidate in
+                guard candidate.bounds.contains(point),
+                      CursorCaretGeometry.isValidElementRect(candidate.bounds)
+                else { return false }
+                if candidate.isHardwareCursorSprite { return false }
+                if let hint = targetBoundsHint,
+                   candidate.isSamePIDNonAXChildOverlay(pid: pid, containingBounds: hint)
+                {
+                    return false
+                }
+                if candidate.isFullDisplayShellCanvas(displayBounds: displayBounds) {
+                    // Transparent pass-through ONLY when system-wide AX hit-test confirms a
+                    // different app (such as `pid`) receives the event underneath. If the hit-test
+                    // hits the canvas itself (e.g. visible Dock strip), keep `candidate` as `topHit`.
+                    if let hitPID = probeHotspotPID(point), hitPID > 0, hitPID != candidate.pid {
+                        return false
+                    }
+                }
+                return true
+            }) {
+                let policyAllows: (String?, String?) -> Bool = { bid, title in
+                    guard let policy else { return true }
+                    guard let bid, !bid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                        return false
+                    }
+                    return policy.evaluateInput(bundleId: bid, windowTitle: title) == .allow
+                }
+                let isTargetFrontmost = (frontmostPID == pid)
+
+                // 1. Popup / context menus (`layer 100...105`, e.g. kCGPopUpMenuWindowLevel == 101)
+                //    owned by the target PID OR macOS menu server while target is frontmost.
+                if topHit.isPopupMenuWindow && (scope == .app || isTargetFrontmost) {
+                    if topHit.pid == pid {
+                        let bid = topHit.ownerBundleId ?? targetBundleId
+                        guard policy == nil || policyAllows(bid, topHit.title) else {
+                            return .failed(CursorAnchorFailure(
+                                reason: "policy_denied",
+                                targetPID: pid,
+                                frontmostPID: frontmostPID,
+                                targetWindowID: windowID,
+                                occluderWindowID: topHit.id,
+                                occluderPID: topHit.pid,
+                                occluderOwner: topHit.ownerName,
+                                occluderLayer: topHit.layer,
+                                occluderAlpha: topHit.alpha
+                            ))
+                        }
+                        return .anchored(CursorAnchor(point: point, window: topHit))
+                    } else if isTargetFrontmost && topHit.isMenuServerOwner {
+                        let bid = targetBundleId ?? topHit.ownerBundleId ?? "com.apple.SystemUIServer"
+                        guard policy == nil || policyAllows(bid, topHit.title) else {
+                            return .failed(CursorAnchorFailure(
+                                reason: "policy_denied",
+                                targetPID: pid,
+                                frontmostPID: frontmostPID,
+                                targetWindowID: windowID,
+                                occluderWindowID: topHit.id,
+                                occluderPID: topHit.pid,
+                                occluderOwner: topHit.ownerName,
+                                occluderLayer: topHit.layer,
+                                occluderAlpha: topHit.alpha
+                            ))
+                        }
+                        return .anchored(CursorAnchor(point: point, window: topHit))
+                    }
+                }
+
+                // 2. Same-PID sheets, popovers, and modal panels (`layer 0...8`).
+                if topHit.pid == pid && topHit.isStandardOrModalLayer && (scope == .app || isTargetFrontmost) {
+                    let bid = topHit.ownerBundleId ?? targetBundleId
+                    guard policy == nil || policyAllows(bid, topHit.title) else {
+                        return .failed(CursorAnchorFailure(
+                            reason: "policy_denied",
+                            targetPID: pid,
+                            frontmostPID: frontmostPID,
+                            targetWindowID: windowID,
+                            occluderWindowID: topHit.id,
+                            occluderPID: topHit.pid,
+                            occluderOwner: topHit.ownerName,
+                            occluderLayer: topHit.layer,
+                            occluderAlpha: topHit.alpha
+                        ))
+                    }
+                    return .anchored(CursorAnchor(point: point, window: topHit))
+                }
+
+                // 3. Sandboxed macOS Open/Save file pickers (`com.apple.appkit.xpc.openAndSavePanelService`)
+                //    while the leased target application is frontmost.
+                if isTargetFrontmost && topHit.isSandboxedFilePanel && (topHit.isStandardOrModalLayer || topHit.isPopupMenuWindow) {
+                    guard policy == nil || policyAllows(topHit.ownerBundleId, topHit.title) else {
+                        return .failed(CursorAnchorFailure(
+                            reason: "policy_denied",
+                            targetPID: pid,
+                            frontmostPID: frontmostPID,
+                            targetWindowID: windowID,
+                            occluderWindowID: topHit.id,
+                            occluderPID: topHit.pid,
+                            occluderOwner: topHit.ownerName,
+                            occluderLayer: topHit.layer,
+                            occluderAlpha: topHit.alpha
+                        ))
+                    }
+                    return .anchored(CursorAnchor(point: point, window: topHit))
+                }
+
+                // 4. Desktop-scope OS chrome (Dock, Spotlight, Control Center, SystemUIServer menu bar).
+                if scope == .desktop && topHit.isInteractiveOSChrome {
+                    guard policy == nil || policyAllows(topHit.ownerBundleId, topHit.title) else {
+                        return .failed(CursorAnchorFailure(
+                            reason: "policy_denied",
+                            targetPID: pid,
+                            frontmostPID: frontmostPID,
+                            targetWindowID: windowID,
+                            occluderWindowID: topHit.id,
+                            occluderPID: topHit.pid,
+                            occluderOwner: topHit.ownerName,
+                            occluderLayer: topHit.layer,
+                            occluderAlpha: topHit.alpha
+                        ))
+                    }
+                    return .anchored(CursorAnchor(point: point, window: topHit))
+                }
+            }
+        }
+
         // App feedback is relative to that window's own plane. It doesn't
         // require application focus, but never bypasses the z-order test.
         guard scope == .app || pid == frontmostPID else {
@@ -380,7 +720,7 @@ public struct CursorAnchor: Equatable, Sendable {
 
         let candidates = windows.filter {
             $0.pid == pid
-                && (0...3).contains($0.layer)
+                && (allowInteractiveOverlays ? ($0.isStandardOrModalLayer || $0.isPopupMenuWindow) : (0...3).contains($0.layer))
                 && (windowID == nil || $0.id == windowID)
                 && (windowBounds == nil || $0.bounds.integral == windowBounds?.integral)
                 && (point.map($0.bounds.contains) ?? true)
@@ -393,7 +733,9 @@ public struct CursorAnchor: Equatable, Sendable {
             : candidates.first
         guard let window = chosen else {
             let hasTargetWindow = windows.contains {
-                $0.pid == pid && (0...3).contains($0.layer) && (windowID == nil || $0.id == windowID)
+                $0.pid == pid
+                    && (allowInteractiveOverlays ? ($0.isStandardOrModalLayer || $0.isPopupMenuWindow) : (0...3).contains($0.layer))
+                    && (windowID == nil || $0.id == windowID)
             }
             let reason: String
             if let point, hasTargetWindow {
@@ -421,11 +763,6 @@ public struct CursorAnchor: Equatable, Sendable {
             ))
         }
 
-        // Cache the system-wide AX hit-test result per `diagnose` call so multiple full-display
-        // shell canvases above `window` (e.g. `Notification Centre` at layer 23 and `Dock` at
-        // layer 20 on macOS 27+) trigger at most ONE Mach IPC round-trip.
-        var cachedHotspotHitPID: pid_t?? = nil
-
         guard let firstHit = windows.first(where: { candidate in
             if candidate == window { return true }
             guard candidate.bounds.contains(hotspot) else { return false }
@@ -441,21 +778,10 @@ public struct CursorAnchor: Equatable, Sendable {
                 // absent, fails (`nil`), returns the canvas PID (painted Notification Centre
                 // banner, Dock icon strip, or Mission Control), or returns any other PID,
                 // treat the canvas as an occluder.
-                guard let hitProbe = hotspotHitPID else {
+                guard let hitPID = probeHotspotPID(hotspot), hitPID > 0, hitPID == window.pid else {
                     return true
                 }
-                let hitPID: pid_t?
-                if let cached = cachedHotspotHitPID {
-                    hitPID = cached
-                } else {
-                    let measured = hitProbe(hotspot)
-                    cachedHotspotHitPID = .some(measured)
-                    hitPID = measured
-                }
-                if let hitPID, hitPID > 0, hitPID == window.pid {
-                    return false
-                }
-                return true
+                return false
             }
             return true
         }) else {
@@ -488,12 +814,16 @@ public struct CursorAnchor: Equatable, Sendable {
         point: CGPoint?, windows: [CursorWindow], scope: CursorScope = .desktop,
         displayBounds: [CGRect] = [],
         hotspotHitPID: ((CGPoint) -> pid_t?)? = nil,
+        allowInteractiveOverlays: Bool = false,
+        policy: PolicyEngine? = nil,
+        targetBundleId: String? = nil,
         onDisplay: (CGPoint) -> Bool
     ) -> CursorAnchor? {
         switch diagnose(
             pid: pid, frontmostPID: frontmostPID, windowID: windowID, windowBounds: windowBounds,
             point: point, windows: windows, scope: scope, displayBounds: displayBounds,
-            hotspotHitPID: hotspotHitPID, onDisplay: onDisplay
+            hotspotHitPID: hotspotHitPID, allowInteractiveOverlays: allowInteractiveOverlays,
+            policy: policy, targetBundleId: targetBundleId, onDisplay: onDisplay
         ) {
         case let .anchored(anchor): return anchor
         case .failed: return nil

@@ -21,6 +21,15 @@ public final class InputEngine: @unchecked Sendable {
     private let physicalMonitor: PhysicalInputMonitor
     private let cursorOverlay: AgentCursorOverlay?
     private let focusEpoch: FocusEpochTracker
+    /// Token-optimal inline post-action screenshot encoding defaults (`1280` px longest edge,
+    /// JPEG quality `0.78`), cutting vision-tile tokens and loopback transfer time by 4-6x vs
+    /// uncompressed Retina PNGs while `FrameGeometry` maps coordinates back to full Retina scale.
+    public static let inlineScreenshotMaxEdge: Int = 1_280
+    public static let inlineScreenshotJpegQuality: Double = 0.78
+
+    private let cursorMemoryLock = NSLock()
+    private var lastCursorPointByLease: [String: (point: CGPoint, anchor: CursorAnchor?)] = [:]
+    private let screenshotDeduplicator = InlineScreenshotDeduplicator()
 
     /// Canonical key -> macOS virtual key code table.
     /// Explicitly rejects `cmd`/`command` (callers must use `meta`) and F21–F24
@@ -125,11 +134,61 @@ public final class InputEngine: @unchecked Sendable {
     /// session (including an ordinary input lease that used AX) has none.
     public func releaseAllHeldInputs(leaseId: String? = nil) {
         leaseManager.releaseHeldInputs(leaseId: leaseId)
+        clearCursorMemory(for: leaseId)
+    }
+
+    public func clearCursorMemory(for leaseId: String? = nil) {
+        cursorMemoryLock.withLock {
+            if let leaseId {
+                lastCursorPointByLease.removeValue(forKey: leaseId)
+            } else {
+                lastCursorPointByLease.removeAll()
+            }
+        }
+        screenshotDeduplicator.clear(leaseId: leaseId)
+    }
+
+    private func recordCursorLocation(leaseId: String, point: CGPoint, anchor: CursorAnchor?) {
+        cursorMemoryLock.withLock {
+            // Retain only the active lease's last known point so map stays O(1).
+            if lastCursorPointByLease.count > 4 {
+                lastCursorPointByLease.removeAll(keepingCapacity: true)
+            }
+            lastCursorPointByLease[leaseId] = (point, anchor)
+        }
+    }
+
+    public func lastCursorPoint(for leaseId: String) -> CGPoint? {
+        cursorMemoryLock.withLock { lastCursorPointByLease[leaseId]?.point }
+    }
+
+    /// Action-specific AX-change settle budget under `settle == .change`.
+    ///
+    /// Native AppKit/SwiftUI controls still exit in `<5 ms` via `AXObserver` when the AX tree
+    /// mutates; non-AX GPU/canvas apps (e.g. CapCut) cap at 180 ms instead of burning 1,000 ms
+    /// on every click/drag/scroll. Passive/split pointer events (`hover`, `mouse_down`, `mouse_up`)
+    /// and explicit waits settle immediately (0 ms).
+    public static func settleChangeTimeoutSeconds(for action: ComputerAction) -> TimeInterval {
+        switch action {
+        case .hover, .mouseDown, .mouseUp, .wait, .waitUntil:
+            return 0.0
+        case .axAction:
+            return 0.40
+        case .click, .doubleClick, .tripleClick, .drag, .scroll, .type, .key, .pasteText:
+            return 0.18
+        }
     }
 
     private struct InputDestination {
         let lease: LeaseInfo
         let target: Target
+        let allowDisplayWideDispatch: Bool
+
+        init(lease: LeaseInfo, target: Target, allowDisplayWideDispatch: Bool = false) {
+            self.lease = lease
+            self.target = target
+            self.allowDisplayWideDispatch = allowDisplayWideDispatch
+        }
     }
 
     // MARK: - Single Action & Batch Execution
@@ -139,7 +198,8 @@ public final class InputEngine: @unchecked Sendable {
         action: ComputerAction,
         settle: SettleMode,
         requestedTarget: Target? = nil,
-        returnDiff: Bool = false
+        returnDiff: Bool = false,
+        returnScreenshot: Bool = false
     ) async throws -> ActionReceipt {
         let lease = try validateLeaseAndSafety(context: context, action: action, requestedTarget: requestedTarget)
         return try await executeSingleValidated(
@@ -148,7 +208,8 @@ public final class InputEngine: @unchecked Sendable {
             action: action,
             settle: settle,
             requestedTarget: requestedTarget,
-            returnDiff: returnDiff
+            returnDiff: returnDiff,
+            returnScreenshot: returnScreenshot
         ).receipt
     }
 
@@ -161,6 +222,7 @@ public final class InputEngine: @unchecked Sendable {
         settle: SettleMode,
         requestedTarget: Target? = nil,
         returnDiff: Bool = false,
+        returnScreenshot: Bool = false,
         onActionCompleted: (@Sendable (ComputerAction, ActionReceipt, TimeInterval) -> Void)? = nil
     ) async throws -> BatchResult {
         let batchLease = try leaseManager.validateRequest(context)
@@ -171,6 +233,7 @@ public final class InputEngine: @unchecked Sendable {
         receipts.reserveCapacity(actions.count)
         var lastLease: LeaseInfo?
         var lastPresentation: TimeInterval?
+        var lastUsedDisplayFrame = false
 
         for (index, action) in actions.enumerated() {
             do {
@@ -201,10 +264,12 @@ public final class InputEngine: @unchecked Sendable {
                     action: action,
                     settle: stepSettle,
                     requestedTarget: requestedTarget,
-                    returnDiff: false
+                    returnDiff: false,
+                    returnScreenshot: false
                 )
                 receipts.append(result.receipt)
                 lastPresentation = result.presentedAt
+                lastUsedDisplayFrame = result.usedDisplayFrame
                 onActionCompleted?(action, result.receipt, ProcessInfo.processInfo.systemUptime)
             } catch let apiErr as ComputerAPIError {
                 throw Self.wrapBatchFailure(
@@ -242,10 +307,18 @@ public final class InputEngine: @unchecked Sendable {
         }
 
         let postObs: ObservationResult?
-        if returnDiff, let lease = lastLease, let lastAction = actions.last, canContinue(lease) {
-            postObs = await buildPostDiffObservation(target: try lease.dispatchTarget(requestedTarget), baseObservationId: lastAction.observationId)
+        let postShot: InlineScreenshot?
+        if let lease = lastLease, let lastAction = actions.last, canContinue(lease) {
+            let resolvedTarget = try lease.dispatchTarget(requestedTarget)
+            postObs = returnDiff
+                ? await buildPostDiffObservation(target: resolvedTarget, baseObservationId: lastAction.observationId)
+                : nil
+            postShot = returnScreenshot
+                ? await captureInlineScreenshot(lease: lease, target: resolvedTarget, usedDisplayFrame: lastUsedDisplayFrame)
+                : nil
         } else {
             postObs = nil
+            postShot = nil
         }
 
         return BatchResult(
@@ -253,7 +326,9 @@ public final class InputEngine: @unchecked Sendable {
             completed: receipts.count,
             failedIndex: nil,
             remaining: 0,
-            postObservation: postObs
+            postObservation: postObs,
+            screenshot: postShot,
+            screenshotUnchanged: postShot?.unchanged == true ? true : nil
         )
     }
 
@@ -277,10 +352,28 @@ public final class InputEngine: @unchecked Sendable {
             )
         }
 
+        let actionFrameId: String?
+        switch action {
+        case let .click(_, fid, _, _, _, _),
+             let .doubleClick(_, fid, _, _, _, _),
+             let .tripleClick(_, fid, _, _, _, _),
+             let .hover(_, fid, _, _),
+             let .mouseDown(_, fid, _, _, _, _),
+             let .mouseUp(_, fid, _, _, _, _),
+             let .drag(_, fid, _, _, _, _, _, _, _, _),
+             let .scroll(_, fid, _, _, _, _, _):
+            actionFrameId = fid
+        default:
+            actionFrameId = nil
+        }
+        let isDisplayFramePointer = lease.cursorScope == .desktop
+            && actionFrameId.flatMap({ captureEngine.lookupFrame(observationId: action.observationId, frameId: $0) })?.target == nil
+            && actionFrameId.flatMap({ captureEngine.lookupFrame(observationId: action.observationId, frameId: $0) }) != nil
+
         let metadata = axEngine.findWindowMetadata(target: target)
         if lease.mode == .background {
             try lease.validateBackgroundOwner(pid: axEngine.runningAppPID(target: target), window: metadata?.windowId)
-        } else if let pinnedWindowId = target.windowId, metadata?.windowId != pinnedWindowId {
+        } else if !isDisplayFramePointer, let pinnedWindowId = target.windowId, metadata?.windowId != pinnedWindowId {
             if axEngine.windowPresence(target: target) == .offSpace {
                 throw ScreenCaptureErrorClassifier.makeWindowOffSpaceError(
                     appId: target.appId,
@@ -288,7 +381,9 @@ public final class InputEngine: @unchecked Sendable {
                     reason: "window_off_space"
                 )
             }
-            switch axEngine.diagnoseInputDestination(target: target, at: nil) {
+            switch axEngine.diagnoseInputDestination(target: target, at: nil, scope: lease.cursorScope) {
+            case let .policyDenied(code, message):
+                throw ComputerAPIError(httpStatus: 403, code: code, message: message)
             case let .stale(message, details):
                 var enriched = details
                 enriched["app_id"] = .string(target.appId)
@@ -331,7 +426,9 @@ public final class InputEngine: @unchecked Sendable {
             isKeyboardAction = false
         }
 
-        // Check both lease target and current frontmost app against PolicyEngine + Secure Input.
+        // Check both lease target and current frontmost app (including its live window title
+        // so sensitive System Settings panes are blocked even if opened mid-lease) against
+        // PolicyEngine + Secure Input.
         let checkSecure = isKeyboardAction || lease.mode == .background
         let secureEnabled = IsSecureEventInputEnabled()
         let focusedSecure = checkSecure && axEngine.isFocusedElementSecure(target: target)
@@ -346,10 +443,13 @@ public final class InputEngine: @unchecked Sendable {
             throw ComputerAPIError(httpStatus: 403, code: code, message: message)
         }
 
-        if let frontmost = axEngine.frontmostAppId() {
+        if !isDisplayFramePointer, let frontmost = axEngine.frontmostAppId() {
+            let frontTitle: String? = (frontmost == target.appId)
+                ? metadata?.title
+                : axEngine.findWindowMetadata(target: Target(appId: frontmost))?.title
             let frontDecision = policy.evaluateInput(
                 bundleId: frontmost,
-                windowTitle: nil,
+                windowTitle: frontTitle,
                 isSecureInputEnabled: checkSecure && secureEnabled,
                 isFocusedFieldSecure: focusedSecure
             )
@@ -371,95 +471,236 @@ public final class InputEngine: @unchecked Sendable {
         action: ComputerAction,
         settle: SettleMode,
         requestedTarget: Target?,
-        returnDiff: Bool
-    ) async throws -> (receipt: ActionReceipt, presentedAt: TimeInterval?) {
+        returnDiff: Bool,
+        returnScreenshot: Bool = false
+    ) async throws -> (receipt: ActionReceipt, presentedAt: TimeInterval?, usedDisplayFrame: Bool) {
         let startTime = Date()
         let target = try lease.dispatchTarget(requestedTarget)
         let scope = lease.cursorScope
-        let input = InputDestination(lease: lease, target: target)
-        // Only a change predicate needs a baseline. Both samples are private
-        // probes of identical depth, independent of the published observation.
-        let beforeSig = settle == .change ? axEngine.currentTreeSignature(for: target) : nil
-        let beforeMutationSeq = settle == .change ? axEngine.currentAXMutationSeq() : 0
-        if settle == .change { _ = try leaseManager.validateRequest(context) }
+        let settleTimeoutSec = Self.settleChangeTimeoutSeconds(for: action)
+        // Only a change predicate with a positive settle budget needs an AX baseline probe.
+        let needsChangeBaseline = (settle == .change && settleTimeoutSec > 0)
+        let beforeSig = needsChangeBaseline ? axEngine.currentTreeSignature(for: target) : nil
+        let beforeMutationSeq = needsChangeBaseline ? axEngine.currentAXMutationSeq() : 0
+        if needsChangeBaseline { _ = try leaseManager.validateRequest(context) }
 
         var resolvedPoint: PixelPoint?
         var targetRef: String?
         var axAnchor: CursorAnchor?
         var presentedAt: TimeInterval?
         var extraDetails: [String: JSONValue] = [:]
+        var usedDisplayFrame = false
         let feedback = CursorFeedback(action)
         let label = context.cursorIntent ?? L10n.t(feedback.labelKey)
 
-        func show(_ anchor: CursorAnchor?) async -> TimeInterval? {
+        func show(_ anchor: CursorAnchor?, point: CGPoint? = nil, revalidateGeometry: Bool = true) async -> TimeInterval? {
             guard cursorOverlay != nil else { return nil }
-            return await showCursor(mode: feedback.mode, anchor: anchor, label: label, target: target, lease: lease)
+            let effectivePoint = point ?? anchor?.point
+            if let effectivePoint {
+                recordCursorLocation(leaseId: lease.leaseId, point: effectivePoint, anchor: anchor)
+            }
+            return await showCursor(
+                mode: feedback.mode,
+                anchor: anchor,
+                point: effectivePoint,
+                label: label,
+                target: target,
+                lease: lease,
+                secondaryClick: feedback.isSecondaryClick,
+                rippleCount: feedback.rippleCount,
+                revalidateGeometry: revalidateGeometry
+            )
         }
 
-        // Resolving an AX anchor can span a user interruption or a secure-input transition.
-        // Don't let this otherwise passive display feature widen the input race window.
+        // Glides the visible agent cursor to `point` BEFORE firing the OS input event so the
+        // user literally sees the cursor arrive at the target and then click/scroll/press.
+        func glideBeforeEvent(to point: CGPoint, anchor: CursorAnchor?, mode: CursorMode = .pointer) async throws {
+            guard let overlay = cursorOverlay else { return }
+            let prevPoint = overlay.snapshot.cgPoint ?? lastCursorPoint(for: lease.leaseId)
+            recordCursorLocation(leaseId: lease.leaseId, point: point, anchor: anchor)
+            _ = await showCursor(
+                mode: mode,
+                anchor: anchor,
+                point: point,
+                label: label,
+                target: target,
+                lease: lease,
+                secondaryClick: false,
+                rippleCount: 1,
+                revalidateGeometry: false
+            )
+            if !overlay.isHeadlessMode,
+               !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+               let prev = prevPoint
+            {
+                let dist = hypot(point.x - prev.x, point.y - prev.y)
+                if dist > 24.0 {
+                    let glideMs = min(80, max(30, Int(30.0 + 50.0 * dist / (dist + 420.0))))
+                    try await sleepCheckingLease(lease: lease, durationMs: glideMs)
+                }
+            }
+        }
+
+        // Resolving an AX anchor or waiting a pre-action glide can span a user interruption
+        // or a secure-input transition. Always revalidate right before OS event dispatch.
         func revalidate() throws {
             try Task.checkCancellation()
             _ = try validateLeaseAndSafety(context: context, action: action, requestedTarget: requestedTarget)
         }
 
+        func resolvePreAnchor(desktopPt: CGPoint, isDisplayFrame: Bool) -> CursorAnchor? {
+            guard cursorOverlay != nil else { return nil }
+            if isDisplayFrame {
+                if case let .valid(anchor, _) = axEngine.diagnoseDisplayPointDestination(at: desktopPt) {
+                    return anchor
+                }
+                return nil
+            }
+            return axEngine.cursorAnchor(target: target, point: desktopPt, scope: scope, allowInteractiveOverlays: true)
+        }
+
         switch action {
         case let .click(observationId, frameId, x, y, button, modifiers):
-            let (nativePt, desktopPt) = try resolveDesktopPoint(
+            let (nativePt, desktopPt, isDisplayFrame) = try resolveDesktopPoint(
                 observationId: observationId,
                 frameId: frameId,
                 x: x,
                 y: y,
-                expectedTarget: target
+                expectedTarget: target,
+                lease: lease
             )
+            usedDisplayFrame = isDisplayFrame
             resolvedPoint = nativePt
-            let anchor = cursorOverlay.flatMap { _ in axEngine.cursorAnchor(target: target, point: desktopPt, scope: scope) }
+            let input = InputDestination(lease: lease, target: target, allowDisplayWideDispatch: isDisplayFrame)
+            let anchor = resolvePreAnchor(desktopPt: desktopPt, isDisplayFrame: isDisplayFrame)
+            try await glideBeforeEvent(to: desktopPt, anchor: anchor)
             try revalidate()
             try await performClick(input: input, at: desktopPt, button: button, clickCount: 1, modifiers: modifiers)
-            presentedAt = await show(anchor)
+            presentedAt = await show(anchor, point: desktopPt)
 
         case let .doubleClick(observationId, frameId, x, y, button, modifiers):
-            let (nativePt, desktopPt) = try resolveDesktopPoint(
+            let (nativePt, desktopPt, isDisplayFrame) = try resolveDesktopPoint(
                 observationId: observationId,
                 frameId: frameId,
                 x: x,
                 y: y,
-                expectedTarget: target
+                expectedTarget: target,
+                lease: lease
             )
+            usedDisplayFrame = isDisplayFrame
             resolvedPoint = nativePt
-            let anchor = cursorOverlay.flatMap { _ in axEngine.cursorAnchor(target: target, point: desktopPt, scope: scope) }
+            let input = InputDestination(lease: lease, target: target, allowDisplayWideDispatch: isDisplayFrame)
+            let anchor = resolvePreAnchor(desktopPt: desktopPt, isDisplayFrame: isDisplayFrame)
+            try await glideBeforeEvent(to: desktopPt, anchor: anchor)
             try revalidate()
             try await performClick(input: input, at: desktopPt, button: button, clickCount: 2, modifiers: modifiers)
-            presentedAt = await show(anchor)
+            presentedAt = await show(anchor, point: desktopPt)
+
+        case let .tripleClick(observationId, frameId, x, y, button, modifiers):
+            let (nativePt, desktopPt, isDisplayFrame) = try resolveDesktopPoint(
+                observationId: observationId,
+                frameId: frameId,
+                x: x,
+                y: y,
+                expectedTarget: target,
+                lease: lease
+            )
+            usedDisplayFrame = isDisplayFrame
+            resolvedPoint = nativePt
+            let input = InputDestination(lease: lease, target: target, allowDisplayWideDispatch: isDisplayFrame)
+            let anchor = resolvePreAnchor(desktopPt: desktopPt, isDisplayFrame: isDisplayFrame)
+            try await glideBeforeEvent(to: desktopPt, anchor: anchor)
+            try revalidate()
+            try await performClick(input: input, at: desktopPt, button: button, clickCount: 3, modifiers: modifiers)
+            presentedAt = await show(anchor, point: desktopPt)
+
+        case let .hover(observationId, frameId, x, y):
+            let (nativePt, desktopPt, isDisplayFrame) = try resolveDesktopPoint(
+                observationId: observationId,
+                frameId: frameId,
+                x: x,
+                y: y,
+                expectedTarget: target,
+                lease: lease
+            )
+            usedDisplayFrame = isDisplayFrame
+            resolvedPoint = nativePt
+            let input = InputDestination(lease: lease, target: target, allowDisplayWideDispatch: isDisplayFrame)
+            let anchor = resolvePreAnchor(desktopPt: desktopPt, isDisplayFrame: isDisplayFrame)
+            try await glideBeforeEvent(to: desktopPt, anchor: anchor, mode: .hover)
+            try revalidate()
+            try performHover(input: input, at: desktopPt)
+            presentedAt = await show(anchor, point: desktopPt)
+
+        case let .mouseDown(observationId, frameId, x, y, button, modifiers):
+            let (nativePt, desktopPt, isDisplayFrame) = try resolveDesktopPoint(
+                observationId: observationId,
+                frameId: frameId,
+                x: x,
+                y: y,
+                expectedTarget: target,
+                lease: lease
+            )
+            usedDisplayFrame = isDisplayFrame
+            resolvedPoint = nativePt
+            let input = InputDestination(lease: lease, target: target, allowDisplayWideDispatch: isDisplayFrame)
+            let anchor = resolvePreAnchor(desktopPt: desktopPt, isDisplayFrame: isDisplayFrame)
+            try await glideBeforeEvent(to: desktopPt, anchor: anchor, mode: .dragOpen)
+            try revalidate()
+            try performMouseDown(input: input, at: desktopPt, button: button, modifiers: modifiers)
+            presentedAt = await show(anchor, point: desktopPt)
+
+        case let .mouseUp(observationId, frameId, x, y, button, modifiers):
+            let (nativePt, desktopPt, isDisplayFrame) = try resolveDesktopPoint(
+                observationId: observationId,
+                frameId: frameId,
+                x: x,
+                y: y,
+                expectedTarget: target,
+                lease: lease
+            )
+            usedDisplayFrame = isDisplayFrame
+            resolvedPoint = nativePt
+            let input = InputDestination(lease: lease, target: target, allowDisplayWideDispatch: isDisplayFrame)
+            let anchor = resolvePreAnchor(desktopPt: desktopPt, isDisplayFrame: isDisplayFrame)
+            try await glideBeforeEvent(to: desktopPt, anchor: anchor, mode: .dragClosed)
+            try revalidate()
+            try performMouseUp(input: input, at: desktopPt, button: button, modifiers: modifiers)
+            presentedAt = await show(anchor, point: desktopPt)
 
         case let .drag(observationId, frameId, startX, startY, endX, endY, button, durationMs, modifiers, waypoints):
-            let (startNative, startDesktop) = try resolveDesktopPoint(
+            let (startNative, startDesktop, isDisplayFrame) = try resolveDesktopPoint(
                 observationId: observationId,
                 frameId: frameId,
                 x: startX,
                 y: startY,
-                expectedTarget: target
+                expectedTarget: target,
+                lease: lease
             )
+            usedDisplayFrame = isDisplayFrame
             var waypointDesktops: [CGPoint] = []
             waypointDesktops.reserveCapacity(waypoints.count)
             for wp in waypoints {
-                let (_, wpDesktop) = try resolveDesktopPoint(
+                let (_, wpDesktop, _) = try resolveDesktopPoint(
                     observationId: observationId,
                     frameId: frameId,
                     x: wp.x,
                     y: wp.y,
-                    expectedTarget: target
+                    expectedTarget: target,
+                    lease: lease
                 )
                 waypointDesktops.append(wpDesktop)
             }
-            let (endNative, endDesktop) = try resolveDesktopPoint(
+            let (endNative, endDesktop, _) = try resolveDesktopPoint(
                 observationId: observationId,
                 frameId: frameId,
                 x: endX,
                 y: endY,
-                expectedTarget: target
+                expectedTarget: target,
+                lease: lease
             )
             resolvedPoint = endNative
+            let input = InputDestination(lease: lease, target: target, allowDisplayWideDispatch: isDisplayFrame)
             let stepsExecuted = try await performDrag(
                 input: input,
                 label: label,
@@ -480,27 +721,61 @@ public final class InputEngine: @unchecked Sendable {
             // Commit the final frame only *after* the held mouse and modifiers are up. We
             // never await rendering while dragging, or leave a queued last sample at release.
             if cursorOverlay != nil {
-                let anchor = axEngine.cursorAnchor(target: target, point: endDesktop, scope: scope)
-                await showCursor(mode: .pointer, anchor: anchor, label: label, target: target, lease: lease)
+                let endAnchor = resolvePreAnchor(desktopPt: endDesktop, isDisplayFrame: isDisplayFrame)
+                recordCursorLocation(leaseId: lease.leaseId, point: endDesktop, anchor: endAnchor)
+                presentedAt = await showCursor(
+                    mode: .pointer,
+                    anchor: endAnchor,
+                    point: endDesktop,
+                    label: label,
+                    target: target,
+                    lease: lease
+                )
             }
 
         case let .scroll(observationId, frameId, x, y, deltaX, deltaY, modifiers):
-            let (nativePt, desktopPt) = try resolveDesktopPoint(
+            let (nativePt, desktopPt, isDisplayFrame) = try resolveDesktopPoint(
                 observationId: observationId,
                 frameId: frameId,
                 x: x,
                 y: y,
-                expectedTarget: target
+                expectedTarget: target,
+                lease: lease
             )
+            usedDisplayFrame = isDisplayFrame
             resolvedPoint = nativePt
-            let anchor = cursorOverlay.flatMap { _ in axEngine.cursorAnchor(target: target, point: desktopPt, scope: scope) }
+            let input = InputDestination(lease: lease, target: target, allowDisplayWideDispatch: isDisplayFrame)
+            let anchor = resolvePreAnchor(desktopPt: desktopPt, isDisplayFrame: isDisplayFrame)
+            try await glideBeforeEvent(to: desktopPt, anchor: anchor)
             try revalidate()
             try performScroll(input: input, at: desktopPt, deltaX: deltaX, deltaY: deltaY, modifiers: modifiers)
-            presentedAt = await show(anchor)
+            presentedAt = await show(anchor, point: desktopPt)
 
         case .type, .key, .pasteText:
+            let input = InputDestination(lease: lease, target: target)
             try validateDestination(input, at: nil, allowEpochCache: false)
-            presentedAt = await show(cursorOverlay.flatMap { _ in axEngine.focusedCursorAnchor(target: target, scope: scope) })
+            // Never vanish on non-AX typing (CapCut, canvas apps, games, custom UIs):
+            // 1. Prefer exact AX insertion caret when exposed.
+            // 2. Fall back to the last known action point inside the target window.
+            // 3. Fall back to the target window center.
+            let typingAnchor: CursorAnchor? = cursorOverlay.flatMap { _ in
+                if let focused = axEngine.focusedCursorAnchor(target: target, scope: scope) {
+                    return focused
+                }
+                if let lastPt = lastCursorPoint(for: lease.leaseId),
+                   let lastAnchored = axEngine.cursorAnchor(
+                       target: target,
+                       point: lastPt,
+                       scope: scope,
+                       allowInteractiveOverlays: true
+                   )
+                {
+                    return lastAnchored
+                }
+                return axEngine.cursorAnchor(target: target, point: nil, scope: scope, allowInteractiveOverlays: true)
+            }
+            let typingPoint = typingAnchor?.point ?? (scope == .desktop ? lastCursorPoint(for: lease.leaseId) : nil)
+            presentedAt = await show(typingAnchor, point: typingPoint, revalidateGeometry: false)
             try revalidate()
             switch action {
             case let .type(_, text): try await performType(input: input, text: text)
@@ -510,11 +785,25 @@ public final class InputEngine: @unchecked Sendable {
             }
 
         case let .wait(_, durationMs):
-            presentedAt = await show(cursorOverlay.flatMap { _ in axEngine.cursorAnchor(target: target, scope: scope) })
+            let waitAnchor = cursorOverlay.flatMap { _ in
+                if let lastPt = lastCursorPoint(for: lease.leaseId),
+                   let anchored = axEngine.cursorAnchor(target: target, point: lastPt, scope: scope, allowInteractiveOverlays: true)
+                {
+                    return anchored
+                }
+                return axEngine.cursorAnchor(target: target, scope: scope, allowInteractiveOverlays: true)
+            }
+            let waitPoint = waitAnchor?.point ?? (scope == .desktop ? lastCursorPoint(for: lease.leaseId) : nil)
+            presentedAt = await show(waitAnchor, point: waitPoint, revalidateGeometry: false)
             try await sleepCheckingLease(lease: lease, durationMs: durationMs)
 
         case let .axAction(_, ref, axOp, value):
             targetRef = ref
+            if cursorOverlay != nil,
+               let preAXAnchor = axEngine.axElementCursorAnchor(target: target, ref: ref, scope: lease.mode == .background ? .app : scope)
+            {
+                try await glideBeforeEvent(to: preAXAnchor.point, anchor: preAXAnchor)
+            }
             axAnchor = try axEngine.performAXAction(
                 target: target, ref: ref, operation: axOp, value: value,
                 captureAnchor: cursorOverlay != nil, beforeDispatch: revalidate,
@@ -524,9 +813,21 @@ public final class InputEngine: @unchecked Sendable {
                 },
                 backgroundPID: lease.backgroundPID, background: lease.mode == .background, scope: scope
             )
+            if let axAnchor {
+                recordCursorLocation(leaseId: lease.leaseId, point: axAnchor.point, anchor: axAnchor)
+            }
 
         case let .waitUntil(_, until, match, timeoutMs, region, threshold):
-            presentedAt = await show(cursorOverlay.flatMap { _ in axEngine.cursorAnchor(target: target, scope: scope) })
+            let waitAnchor = cursorOverlay.flatMap { _ in
+                if let lastPt = lastCursorPoint(for: lease.leaseId),
+                   let anchored = axEngine.cursorAnchor(target: target, point: lastPt, scope: scope, allowInteractiveOverlays: true)
+                {
+                    return anchored
+                }
+                return axEngine.cursorAnchor(target: target, scope: scope, allowInteractiveOverlays: true)
+            }
+            let waitPoint = waitAnchor?.point ?? (scope == .desktop ? lastCursorPoint(for: lease.leaseId) : nil)
+            presentedAt = await show(waitAnchor, point: waitPoint, revalidateGeometry: false)
             if let trigger = try await performWaitUntil(
                 lease: lease,
                 target: target,
@@ -546,23 +847,71 @@ public final class InputEngine: @unchecked Sendable {
             }
         }
 
-        return try await leaseManager.finishAction(
+        let finishRes = try await leaseManager.finishAction(
             context: context, action: action, started: startTime, resolvedPoint: resolvedPoint,
             targetRef: targetRef, settle: settle, extraDetails: extraDetails,
-            feedback: { targetRef == nil ? presentedAt : await show(axAnchor) },
+            feedback: { targetRef == nil ? presentedAt : await show(axAnchor, point: axAnchor?.point) },
             settleAction: {
                 try await settleAfterAction(
                     lease: lease,
                     target: target,
                     mode: settle,
                     priorSignature: beforeSig,
-                    priorMutationSeq: beforeMutationSeq
+                    priorMutationSeq: beforeMutationSeq,
+                    changeTimeoutSeconds: settleTimeoutSec
                 )
             },
             postObservation: {
                 returnDiff ? await buildPostDiffObservation(target: target, baseObservationId: action.observationId) : nil
+            },
+            postScreenshot: {
+                returnScreenshot ? await captureInlineScreenshot(lease: lease, target: target, usedDisplayFrame: usedDisplayFrame) : nil
             }
         )
+        return (finishRes.receipt, finishRes.presentedAt, usedDisplayFrame)
+    }
+
+    private func captureInlineScreenshot(
+        lease: LeaseInfo,
+        target: Target,
+        usedDisplayFrame: Bool
+    ) async -> InlineScreenshot? {
+        guard lease.mode != .background, canContinue(lease) else { return nil }
+        let obsId = "obs_\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16).lowercased())"
+        let windowScoped = (lease.cursorScope == .app)
+        let captureTarget: Target? = usedDisplayFrame ? nil : target
+        guard let captured = try? await captureEngine.captureSingleFrame(
+            observationId: obsId,
+            target: captureTarget,
+            windowScoped: windowScoped,
+            maxEdge: Self.inlineScreenshotMaxEdge,
+            format: "jpeg",
+            jpegQuality: Self.inlineScreenshotJpegQuality,
+            includeImageData: true
+        ), let b64 = captured.frame.dataB64 else {
+            return nil
+        }
+        let rawShot = InlineScreenshot(
+            observationId: obsId,
+            frameId: captured.frame.frameId,
+            mimeType: captured.frame.mimeType,
+            imageBase64: b64,
+            width: captured.frame.geometry.modelVisible.width,
+            height: captured.frame.geometry.modelVisible.height,
+            geometry: captured.frame.geometry,
+            windowTitle: captured.windowTitle,
+            sha256: captured.frame.sha256
+        )
+        let scopeKey = usedDisplayFrame ? "display" : "\(target.appId)::\(target.windowId ?? "")"
+        let resolved = screenshotDeduplicator.resolve(
+            leaseId: lease.leaseId,
+            scopeKey: scopeKey,
+            captured: rawShot,
+            isFrameStillCached: { prevObs, prevFrame in
+                self.captureEngine.lookupFrame(observationId: prevObs, frameId: prevFrame) != nil
+            }
+        )
+        return resolved.screenshot
     }
 
     private func canContinue(_ lease: LeaseInfo) -> Bool {
@@ -597,13 +946,18 @@ public final class InputEngine: @unchecked Sendable {
 
     // MARK: - Coordinate Resolution
 
-    private func resolveDesktopPoint(
+    /// Resolves `(x, y)` in a cached observation frame to native & global desktop logical points.
+    /// Accepts full-display `mode="screenshot"` frames (`meta.target == nil`) when
+    /// `lease.cursorScope == .desktop`; callers must enforce `PolicyEngine` on the resolved
+    /// desktop point before dispatching input.
+    package func resolveDesktopPoint(
         observationId: String,
         frameId: String,
         x: Int,
         y: Int,
-        expectedTarget: Target
-    ) throws -> (PixelPoint, CGPoint) {
+        expectedTarget: Target,
+        lease: LeaseInfo
+    ) throws -> (nativePoint: PixelPoint, desktopPoint: CGPoint, isDisplayFrame: Bool) {
         guard let meta = captureEngine.lookupFrame(observationId: observationId, frameId: frameId) else {
             throw ComputerAPIError(
                 httpStatus: 409,
@@ -612,18 +966,32 @@ public final class InputEngine: @unchecked Sendable {
                 retryable: true
             )
         }
-        if meta.target != expectedTarget {
-            throw ComputerAPIError(
-                httpStatus: 409,
-                code: "stale_observation",
-                message: "Frame belongs to a different application or window.",
-                retryable: false
-            )
+        let isDisplayFrame: Bool
+        if let metaTarget = meta.target {
+            if metaTarget != expectedTarget {
+                throw ComputerAPIError(
+                    httpStatus: 409,
+                    code: "stale_observation",
+                    message: "Frame belongs to a different application or window.",
+                    retryable: false
+                )
+            }
+            isDisplayFrame = false
+        } else {
+            guard lease.cursorScope == .desktop else {
+                throw ComputerAPIError(
+                    httpStatus: 409,
+                    code: "stale_observation",
+                    message: "Display-wide screenshot frames require a desktop-scoped lease for pointer actions.",
+                    retryable: false
+                )
+            }
+            isDisplayFrame = true
         }
         do {
             let nativePt = try meta.geometry.modelToNative(x: x, y: y)
             let desktop = try meta.geometry.modelToDesktopLogical(x: x, y: y, captureBounds: meta.captureBounds)
-            return (nativePt, CGPoint(x: desktop.x, y: desktop.y))
+            return (nativePt, CGPoint(x: desktop.x, y: desktop.y), isDisplayFrame)
         } catch let geoErr as FrameGeometryError {
             throw ComputerAPIError(
                 httpStatus: 400,
@@ -634,6 +1002,89 @@ public final class InputEngine: @unchecked Sendable {
     }
 
     // MARK: - Pointer Primitives
+
+    private func performHover(input: InputDestination, at point: CGPoint) throws {
+        try validateDestination(input, at: point, allowEpochCache: false)
+        let source = CGEventSource(stateID: .hidSystemState)
+        guard let moveEv = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) else {
+            throw ComputerAPIError(httpStatus: 500, code: "event_failed", message: "Failed to synthesize hover event.")
+        }
+        try post(moveEv, input: input, at: point, allowEpochCache: true)
+    }
+
+    private func performMouseDown(
+        input: InputDestination,
+        at point: CGPoint,
+        button: MouseButton,
+        modifiers: [String]
+    ) throws {
+        try validateDestination(input, at: point, allowEpochCache: false)
+        let source = CGEventSource(stateID: .hidSystemState)
+        let modFlags = try modifierFlags(for: modifiers)
+        let (downType, upType, cgBtn) = mouseEventTypes(for: button)
+        let modEntries = try modifiers.map { ($0, try keyCode(for: $0)) }
+        for mod in modEntries {
+            guard let down = CGEvent(keyboardEventSource: source, virtualKey: mod.1, keyDown: true),
+                  let up = CGEvent(keyboardEventSource: source, virtualKey: mod.1, keyDown: false)
+            else {
+                throw ComputerAPIError(httpStatus: 500, code: "event_failed", message: "Failed to synthesize modifier.")
+            }
+            down.flags = modFlags
+            _ = try post(down, input: input, at: point, keyIdentity: mod.0, release: up, allowEpochCache: true)
+        }
+        if let moveEv = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: cgBtn) {
+            moveEv.flags = modFlags
+            try post(moveEv, input: input, at: point, allowEpochCache: true)
+        }
+        guard let down = CGEvent(mouseEventSource: source, mouseType: downType, mouseCursorPosition: point, mouseButton: cgBtn),
+              let emergencyUp = CGEvent(mouseEventSource: source, mouseType: upType, mouseCursorPosition: point, mouseButton: cgBtn)
+        else {
+            throw ComputerAPIError(httpStatus: 500, code: "event_failed", message: "Failed to synthesize mouse_down event.")
+        }
+        down.flags = modFlags
+        emergencyUp.flags = modFlags
+        // Register paired mouseUp on LeaseManager so lease release/expiry/interrupt never leaves a button stuck down.
+        _ = try post(
+            down,
+            input: input,
+            at: point,
+            keyIdentity: "mouse:\(button.rawValue)",
+            release: emergencyUp,
+            allowEpochCache: true
+        )
+    }
+
+    private func performMouseUp(
+        input: InputDestination,
+        at point: CGPoint,
+        button: MouseButton,
+        modifiers: [String]
+    ) throws {
+        try validateDestination(input, at: point, allowEpochCache: false)
+        let source = CGEventSource(stateID: .hidSystemState)
+        let modFlags = try modifierFlags(for: modifiers)
+        let (_, upType, cgBtn) = mouseEventTypes(for: button)
+        if let moveEv = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: cgBtn) {
+            moveEv.flags = modFlags
+            try post(moveEv, input: input, at: point, allowEpochCache: true)
+        }
+        guard let up = CGEvent(mouseEventSource: source, mouseType: upType, mouseCursorPosition: point, mouseButton: cgBtn) else {
+            throw ComputerAPIError(httpStatus: 500, code: "event_failed", message: "Failed to synthesize mouse_up event.")
+        }
+        up.flags = modFlags
+        // Discard any pending emergency release for this button so we post cleanly at `point` once.
+        _ = leaseManager.discardHeldKey(leaseId: input.lease.leaseId, keyIdentity: "mouse:\(button.rawValue)")
+        _ = try post(up, input: input, at: point, allowEpochCache: true)
+        for mod in modifiers.reversed() {
+            if !leaseManager.releaseHeldKey(leaseId: input.lease.leaseId, keyIdentity: mod) {
+                if let code = try? keyCode(for: mod),
+                   let modUp = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)
+                {
+                    _ = try? post(modUp, input: input, at: point, allowEpochCache: true)
+                }
+            }
+        }
+    }
 
     private func performClick(
         input: InputDestination,
@@ -766,14 +1217,49 @@ public final class InputEngine: @unchecked Sendable {
         case .middle: dragType = .otherMouseDragged
         }
 
-        let requestedSteps = max(8, min(120, durationMs / 16))
+        let requestedSteps: Int
+        let stepNs: UInt64
+        if durationMs <= 0 {
+            requestedSteps = max(1, waypoints.count + 1)
+            stepNs = 0
+        } else {
+            requestedSteps = max(8, min(1_000, max(waypoints.count + 1, durationMs / 16)))
+            stepNs = UInt64(max(2_000_000, (durationMs * 1_000_000) / max(1, requestedSteps)))
+        }
         let samples = Self.interpolatePolyline(start: start, waypoints: waypoints, end: end, totalSteps: requestedSteps)
-        let stepNs = UInt64(max(4_000_000, (durationMs * 1_000_000) / max(1, samples.count)))
 
         try validateDestination(input, at: start, allowEpochCache: false)
-        let initialAnchor = cursorOverlay.flatMap { _ in axEngine.cursorAnchor(target: target, point: start, scope: scope) }
-        if cursorOverlay != nil {
-            await showCursor(mode: .dragOpen, anchor: initialAnchor, label: label, target: target, lease: lease)
+        let initialAnchor: CursorAnchor? = cursorOverlay.flatMap { _ in
+            if input.allowDisplayWideDispatch {
+                if case let .valid(anchor, _) = axEngine.diagnoseDisplayPointDestination(at: start) {
+                    return anchor
+                }
+                return nil
+            }
+            return axEngine.cursorAnchor(target: target, point: start, scope: scope, allowInteractiveOverlays: true)
+        }
+        if let overlay = cursorOverlay {
+            let prevPoint = overlay.snapshot.cgPoint ?? lastCursorPoint(for: lease.leaseId)
+            recordCursorLocation(leaseId: lease.leaseId, point: start, anchor: initialAnchor)
+            await showCursor(
+                mode: .dragOpen,
+                anchor: initialAnchor,
+                point: start,
+                label: label,
+                target: target,
+                lease: lease,
+                revalidateGeometry: false
+            )
+            if !overlay.isHeadlessMode,
+               !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+               let prev = prevPoint
+            {
+                let dist = hypot(start.x - prev.x, start.y - prev.y)
+                if dist > 24.0 {
+                    let glideMs = min(80, max(30, Int(30.0 + 50.0 * dist / (dist + 420.0))))
+                    try await sleepCheckingLease(lease: lease, durationMs: glideMs)
+                }
+            }
         }
         try Task.checkCancellation()
         _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: .input)
@@ -799,21 +1285,26 @@ public final class InputEngine: @unchecked Sendable {
             let now = ProcessInfo.processInfo.systemUptime
             if !force && (now - lastCursorEmitUptime) < (1.0 / 60.0) { return }
             lastCursorEmitUptime = now
+            recordCursorLocation(leaseId: lease.leaseId, point: point, anchor: initialAnchor)
             let visible: CursorAnchor?
-            if let base = initialAnchor,
-               focusEpoch.validSnapshot(leaseId: lease.leaseId, target: target, at: (Double(point.x), Double(point.y))) != nil
+            if input.allowDisplayWideDispatch {
+                visible = initialAnchor.map { CursorAnchor(point: point, window: $0.window) }
+            } else if let base = initialAnchor,
+                      focusEpoch.validSnapshot(leaseId: lease.leaseId, target: target, at: (Double(point.x), Double(point.y))) != nil
             {
-                visible = axEngine.cursorAnchor(target: target, point: point, windowBounds: base.window.bounds, scope: scope)
+                visible = axEngine.cursorAnchor(target: target, point: point, windowBounds: base.window.bounds, scope: scope, allowInteractiveOverlays: true)
             } else {
-                visible = axEngine.cursorAnchor(target: target, point: point, scope: scope)
+                visible = axEngine.cursorAnchor(target: target, point: point, scope: scope, allowInteractiveOverlays: true)
             }
-            emitCursor(mode: .dragClosed, anchor: visible, label: label, target: target, lease: lease)
+            emitCursor(mode: .dragClosed, anchor: visible, point: point, label: label, target: target, lease: lease)
         }
         showDrag(at: start, force: true)
 
         var stepsExecuted = 0
         for pt in samples {
-            // Re-check lease, Secure Input, and focusEpoch mid-drag!
+            // Re-check cancellation, lease, and Secure Input on EVERY drag sample so long drags
+            // yield immediately on user interrupt or stop!
+            try Task.checkCancellation()
             _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: .input)
             if IsSecureEventInputEnabled() {
                 throw ComputerAPIError(httpStatus: 403, code: "secure_input_active", message: "Secure input activated mid-drag.")
@@ -826,7 +1317,9 @@ public final class InputEngine: @unchecked Sendable {
                 stepsExecuted += 1
                 showDrag(at: pt)
             }
-            try await Task.sleep(nanoseconds: stepNs)
+            if stepNs > 0 {
+                try await Task.sleep(nanoseconds: stepNs)
+            }
         }
         // Re-validate lease AFTER the final drag sleep so interrupting or releasing the lease
         // during the last step NEVER resurrects the cursor with `.pointer`!
@@ -840,33 +1333,103 @@ public final class InputEngine: @unchecked Sendable {
     /// explicit release (or the next batch step) can invalidate a still-queued presentation.
     @MainActor
     @discardableResult
-    func showCursor(mode: CursorMode, anchor: CursorAnchor?, label: String, target: Target, lease: LeaseInfo) -> TimeInterval? {
+    func showCursor(
+        mode: CursorMode,
+        anchor: CursorAnchor?,
+        point: CGPoint? = nil,
+        label: String,
+        target: Target,
+        lease: LeaseInfo,
+        secondaryClick: Bool = false,
+        rippleCount: Int = 1,
+        revalidateGeometry: Bool = true
+    ) -> TimeInterval? {
         guard cursorOverlay != nil, canContinue(lease) else { return nil }
-        // Re-check the same window after synthesis and the hop to main. A moved window or
-        // a newly obscured point must not leave a click on the app now occupying that spot.
-        let visible = anchor.flatMap { candidate -> CursorAnchor? in
-            let current = axEngine.cursorAnchor(target: target, point: candidate.point, windowBounds: candidate.window.bounds,
-                                                scope: lease.cursorScope)
-            return current == candidate ? candidate : nil
+        let scope = lease.cursorScope
+        let effectivePoint = point ?? anchor?.point
+        // Post-action revalidation: NEVER discard cursor visibility merely because a click
+        // opened a sheet/popover/context menu or moved/resized the target window. Only suppress
+        // if the lease was interrupted/revoked (checked above) or the target app terminated
+        // (for non-display-wide app-scoped actions).
+        let visibleAnchor: CursorAnchor?
+        if revalidateGeometry {
+            if scope == .desktop {
+                if let pt = effectivePoint {
+                    visibleAnchor = axEngine.cursorAnchor(
+                        target: target,
+                        point: pt,
+                        scope: .desktop,
+                        allowInteractiveOverlays: true
+                    ) ?? anchor
+                } else {
+                    visibleAnchor = anchor
+                }
+            } else {
+                guard axEngine.runningAppPID(target: target) != nil else { return nil }
+                if let candidate = anchor {
+                    visibleAnchor = axEngine.cursorAnchor(
+                        target: target,
+                        point: candidate.point,
+                        scope: .app,
+                        allowInteractiveOverlays: true
+                    ) ?? candidate
+                } else {
+                    visibleAnchor = nil
+                }
+            }
+        } else {
+            visibleAnchor = anchor
         }
-        return emitCursor(mode: mode, anchor: visible, label: label, target: target, lease: lease)
+        return emitCursor(
+            mode: mode,
+            anchor: visibleAnchor,
+            point: effectivePoint ?? visibleAnchor?.point,
+            label: label,
+            target: target,
+            lease: lease,
+            secondaryClick: secondaryClick,
+            rippleCount: rippleCount
+        )
     }
 
     @discardableResult
-    private func emitCursor(mode: CursorMode, anchor: CursorAnchor?, label: String, target: Target, lease: LeaseInfo) -> TimeInterval? {
+    private func emitCursor(
+        mode: CursorMode,
+        anchor: CursorAnchor?,
+        point: CGPoint? = nil,
+        label: String,
+        target: Target,
+        lease: LeaseInfo,
+        secondaryClick: Bool = false,
+        rippleCount: Int = 1
+    ) -> TimeInterval? {
         guard let cursorOverlay, canContinue(lease) else { return nil }
         let isClick = mode == .click || mode == .doubleClick
-        // Prepare the public fallback once, never resolve app names in the frame loop.
         let scope = lease.cursorScope
-        let status = scope == .desktop && (anchor == nil || isClick) ? axEngine.appScopedIntent(target: target, label: label) : label
+        let effectivePoint = point ?? anchor?.point
+        // Prepare the public fallback once, never resolve app names in the frame loop.
+        let status = scope == .desktop && (effectivePoint == nil || isClick) ? axEngine.appScopedIntent(target: target, label: label) : label
         let click = isClick ? anchor.map { CursorClickTarget(anchor: $0, status: status) } : nil
+        let remainingMs = max(
+            AgentCursorOverlay.defaultTTLMs,
+            min(AgentCursorOverlay.activeLeaseThinkingTTLMs, Int((lease.expiresAt - Date().timeIntervalSince1970) * 1000))
+        )
         let emitted = LeaseBoundCursorEmitter.emitIfLeaseValid(
             leaseManager: leaseManager, lease: lease, requiredMode: lease.mode
         ) { leaseGuard in
-            // A nil point is an explicitly unanchored app receipt, never the last point or
-            // the physical pointer. It must not display a pointer, caret, or click ripple.
-            cursorOverlay.showAction(mode: mode, at: anchor?.point, label: anchor == nil ? status : label,
-                                     click: click, scope: scope, target: target, anchor: anchor, leaseGuard: leaseGuard)
+            cursorOverlay.showAction(
+                mode: mode,
+                at: effectivePoint,
+                label: effectivePoint == nil ? status : label,
+                ttlMs: remainingMs,
+                click: click,
+                scope: scope,
+                target: target,
+                anchor: anchor,
+                secondaryClick: secondaryClick,
+                rippleCount: rippleCount,
+                leaseGuard: leaseGuard
+            )
         }
         return emitted ? ProcessInfo.processInfo.systemUptime : nil
     }
@@ -919,10 +1482,16 @@ public final class InputEngine: @unchecked Sendable {
         case returnKey
     }
 
+    /// PeriodSubstitutionGuard: keeps consecutive ASCII spaces (`0x0020`, e.g. `"  "`)
+    /// together inside one atomic Unicode `CGEvent` chunk (up to macOS's 20-UTF-16 limit)
+    /// so macOS `NSAutomaticPeriodSubstitutionEnabled` never mangles double spaces into `". "`
+    /// across chunk boundaries while preserving fast Unicode typing and surrogate pairs.
     public static func splitTypeSegments(for text: String) -> [TypeSegment] {
         let utf16 = Array(text.utf16)
         var segments: [TypeSegment] = []
         var idx = 0
+        let normalChunkLimit = 8
+        let atomicSpaceRunLimit = 20
         while idx < utf16.count {
             let unit = utf16[idx]
             if unit == 0x000A || unit == 0x000D {
@@ -931,15 +1500,28 @@ public final class InputEngine: @unchecked Sendable {
             } else if unit == 0x0009 {
                 segments.append(.tab)
                 idx += 1
+            } else if unit == 0x0020, idx + 1 < utf16.count, utf16[idx + 1] == 0x0020 {
+                // Consecutive space run: emit atomically so macOS never treats two back-to-back
+                // separate space events as a double-space period substitution.
+                var spaces: [UniChar] = []
+                while idx < utf16.count && utf16[idx] == 0x0020 && spaces.count < atomicSpaceRunLimit {
+                    spaces.append(0x0020)
+                    idx += 1
+                }
+                segments.append(.text(spaces))
             } else {
                 var chunk: [UniChar] = []
-                chunk.reserveCapacity(8)
-                while idx < utf16.count && chunk.count < 8 {
+                chunk.reserveCapacity(normalChunkLimit)
+                while idx < utf16.count && chunk.count < normalChunkLimit {
                     let u = utf16[idx]
                     if u == 0x000A || u == 0x000D || u == 0x0009 { break }
+                    // Do not split a run of consecutive spaces across two separate CGEvent chunks.
+                    if u == 0x0020, idx + 1 < utf16.count, utf16[idx + 1] == 0x0020 {
+                        if !chunk.isEmpty { break }
+                    }
                     if (0xD800...0xDBFF).contains(u), idx + 1 < utf16.count {
                         // Never split a surrogate pair across chunks.
-                        if chunk.count + 2 > 8 && !chunk.isEmpty { break }
+                        if chunk.count + 2 > normalChunkLimit && !chunk.isEmpty { break }
                         chunk.append(u)
                         chunk.append(utf16[idx + 1])
                         idx += 2
@@ -1112,15 +1694,68 @@ public final class InputEngine: @unchecked Sendable {
         }
     }
 
+    /// Lossless snapshot of an `NSPasteboard`'s items/types so `paste_text` restores the
+    /// operator's original clipboard after the target app reads the pasted text (unless
+    /// another process modified the pasteboard in the meantime).
+    public struct PasteboardSnapshot: Sendable {
+        public let items: [[(typeRawValue: String, data: Data)]]
+
+        @MainActor
+        public static func capture(from pasteboard: NSPasteboard) -> PasteboardSnapshot {
+            let captured: [[(String, Data)]] = (pasteboard.pasteboardItems ?? []).compactMap { item in
+                let pairs: [(String, Data)] = item.types.compactMap { type in
+                    guard let data = item.data(forType: type) else { return nil }
+                    return (type.rawValue, data)
+                }
+                return pairs.isEmpty ? nil : pairs
+            }
+            return PasteboardSnapshot(items: captured)
+        }
+
+        @MainActor
+        @discardableResult
+        public func restore(to pasteboard: NSPasteboard, expectedChangeCount: Int) -> Bool {
+            guard pasteboard.changeCount == expectedChangeCount else {
+                return false
+            }
+            pasteboard.clearContents()
+            guard !items.isEmpty else { return true }
+            let restoredItems: [NSPasteboardItem] = items.map { pairs in
+                let pbItem = NSPasteboardItem()
+                for (rawType, data) in pairs {
+                    pbItem.setData(data, forType: NSPasteboard.PasteboardType(rawType))
+                }
+                return pbItem
+            }
+            return pasteboard.writeObjects(restoredItems)
+        }
+    }
+
     private func performPasteText(input: InputDestination, text: String, keys: [String]) async throws {
-        // Policy is strictly "overwrite": write text onto general pasteboard and dispatch explicit chord.
-        try await MainActor.run {
+        // Snapshot the user's current clipboard, write text, dispatch Cmd+V, wait briefly
+        // for the target app to read the pasteboard, then restore the user's original
+        // clipboard contents if nothing else overwrote it in the meantime.
+        let (snapshot, writtenChangeCount): (PasteboardSnapshot, Int) = try await MainActor.run {
             try validateDestination(input, at: nil, allowEpochCache: false)
             let pb = NSPasteboard.general
+            let snap = PasteboardSnapshot.capture(from: pb)
             pb.clearContents()
             pb.setString(text, forType: .string)
+            return (snap, pb.changeCount)
         }
-        try await performKey(input: input, keys: keys, phase: .press)
+        do {
+            try await performKey(input: input, keys: keys, phase: .press)
+            // Allow 80 ms for the target app to pull the pasted string asynchronously.
+            try? await Task.sleep(nanoseconds: 80_000_000)
+            await MainActor.run {
+                _ = snapshot.restore(to: NSPasteboard.general, expectedChangeCount: writtenChangeCount)
+            }
+        } catch {
+            await MainActor.run {
+                _ = snapshot.restore(to: NSPasteboard.general, expectedChangeCount: writtenChangeCount)
+            }
+            throw error
+        }
     }
 
     // MARK: - Wait & WaitUntil & Settle
@@ -1148,8 +1783,9 @@ public final class InputEngine: @unchecked Sendable {
         _ = try leaseManager.validateLease(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: lease.mode)
 
         if until == .visualChange || until == .motionStop {
-            let outcome = try captureEngine.waitForVisualTrigger(
+            let outcome = try await captureEngine.waitForVisualTrigger(
                 kind: until,
+                target: target,
                 region: region,
                 threshold: threshold,
                 timeoutMs: timeoutMs,
@@ -1202,14 +1838,15 @@ public final class InputEngine: @unchecked Sendable {
         target: Target,
         mode: SettleMode,
         priorSignature: String?,
-        priorMutationSeq: UInt64
+        priorMutationSeq: UInt64,
+        changeTimeoutSeconds: TimeInterval = 0.18
     ) async throws -> Bool {
         switch mode {
         case .none:
             return false
         case .change:
-            guard let priorSignature else { return false }
-            let deadline = Date().addingTimeInterval(1.0)
+            guard changeTimeoutSeconds > 0, let priorSignature else { return false }
+            let deadline = Date().addingTimeInterval(changeTimeoutSeconds)
             var lastSeenSeq = priorMutationSeq
             while Date() < deadline {
                 _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: lease.mode)
@@ -1300,21 +1937,37 @@ public final class InputEngine: @unchecked Sendable {
         if point == nil && axEngine.isFocusedElementSecure(target: target) {
             throw ComputerAPIError(httpStatus: 403, code: "secure_input_active", message: "Secure input is active.")
         }
-        // Use the stricter frontmost hit test for physical dispatch regardless of
-        // presentation scope. An exposed sibling or another app under a point fails
-        // with structured focus/occlusion diagnostics.
         let windowBounds: Rect?
-        switch axEngine.diagnoseInputDestination(target: target, at: point) {
-        case let .valid(_, bounds):
-            windowBounds = bounds
-        case let .stale(message, details):
-            throw ComputerAPIError(
-                httpStatus: 409,
-                code: "stale_observation",
-                message: message,
-                retryable: true,
-                details: details
-            )
+        if input.allowDisplayWideDispatch, let point {
+            switch axEngine.diagnoseDisplayPointDestination(at: point) {
+            case let .valid(_, bounds):
+                windowBounds = bounds
+            case let .policyDenied(code, message):
+                throw ComputerAPIError(httpStatus: 403, code: code, message: message)
+            case let .stale(message, details):
+                throw ComputerAPIError(
+                    httpStatus: 409,
+                    code: "stale_observation",
+                    message: message,
+                    retryable: true,
+                    details: details
+                )
+            }
+        } else {
+            switch axEngine.diagnoseInputDestination(target: target, at: point, scope: lease.cursorScope) {
+            case let .valid(_, bounds):
+                windowBounds = bounds
+            case let .policyDenied(code, message):
+                throw ComputerAPIError(httpStatus: 403, code: code, message: message)
+            case let .stale(message, details):
+                throw ComputerAPIError(
+                    httpStatus: 409,
+                    code: "stale_observation",
+                    message: message,
+                    retryable: true,
+                    details: details
+                )
+            }
         }
         focusEpoch.recordValidated(
             leaseId: lease.leaseId,
