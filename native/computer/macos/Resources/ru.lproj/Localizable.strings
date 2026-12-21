@@ -47,6 +47,7 @@
 "voice_lock.ended.profile_needed" = "Для Voice Lock нужен откалиброванный голосовой профиль. Откалибруйте голос в разделе «Настройки → Озвучивание».";
 "voice_lock.ended.personal_auth" = "Чтобы использовать Voice Lock, войдите в личную учётную запись Radient в настройках.";
 "voice_lock.ended.microphone_unavailable" = "Нет сигнала с микрофона. Проверьте устройство ввода и попробуйте снова.";
+"voice_lock.ended.startup_failed" = "Не удалось начать прослушивание. Попробуйте чуть позже.";
 "voice_lock.ended.unavailable" = "Voice Lock не смог проверить ваш голос и перестал слушать. Попробуйте чуть позже.";
 
 /* Direct Response Card: one spoken request was not accepted. The microphone stays on and the note dismisses itself. */

@@ -47,6 +47,7 @@
 "voice_lock.ended.profile_needed" = "Voice Lock cần hồ sơ giọng nói đã hiệu chỉnh. Hiệu chỉnh giọng nói trong Cài đặt → Giọng đọc.";
 "voice_lock.ended.personal_auth" = "Để dùng Voice Lock, hãy đăng nhập bằng tài khoản Radient cá nhân trong Cài đặt.";
 "voice_lock.ended.microphone_unavailable" = "Không có tín hiệu từ micrô. Kiểm tra thiết bị đầu vào rồi thử lại.";
+"voice_lock.ended.startup_failed" = "Không bật được chế độ nghe. Thử lại sau giây lát.";
 "voice_lock.ended.unavailable" = "Voice Lock không xác minh được giọng nói của bạn nên đã ngừng nghe. Thử lại sau giây lát.";
 
 /* Direct Response Card: one spoken request was not accepted. The microphone stays on and the note dismisses itself. */

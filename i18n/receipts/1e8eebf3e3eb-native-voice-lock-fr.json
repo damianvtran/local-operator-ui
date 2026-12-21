@@ -1,0 +1,45 @@
+{
+	"schema": 1,
+	"receipt_kind": "native-source-audit",
+	"locale": "fr",
+	"namespace": "native.voice_lock",
+	"auditor": {
+		"agent": "i18n-auditor",
+		"session": "1e8eebf3e3eb",
+		"instance": "1e8eebf3e3eb-native-voice-lock-fr",
+		"model": "openai/gpt-6.3-astra",
+		"fallback": null,
+		"date": "2026-12-21",
+		"independent": true
+	},
+	"translator_delta": {
+		"agent": "i18n-translator",
+		"session": "48a133776523",
+		"job": "bddb58324bcf",
+		"model": "openai/gpt-6.3-astra",
+		"fallback": null,
+		"date": "2026-12-21",
+		"source": "Manager-provided identity for the one-key delta only."
+	},
+	"base_commit": "5f8de2fce8e7d2cbe4e822ac4505f19114412388",
+	"source_path": "native/computer/macos/Resources/en.lproj/Localizable.strings",
+	"context_path": "native/computer/macos/Resources/en.lproj/Localizable.strings",
+	"context_lines": [42, 51],
+	"target_path": "native/computer/macos/Resources/fr.lproj/Localizable.strings",
+	"sha256": {
+		"en": "563e81c137485b2294ed8a3cb4ab505591bf84c83c99af5a3812ac41fd6964e4",
+		"context": "ec64a90958aa53509f602e6c63fcb0a9192896fa0b5446adcb84250d62095a24",
+		"fr": "38bbe60327cd8faf800161d6369f8e907fe5694a49f21377ba4bd872b9a156c4"
+	},
+	"style_inputs": {
+		"repository": "local-operator",
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+		"style_guide_sha256": "ae1519ab7617d19aa826918d607de1d018595094166edbc18aa58f6a8f0a4226"
+	},
+	"keys_reviewed": ["voice_lock.ended.startup_failed"],
+	"note": "Impersonal « Impossible de démarrer l’écoute » followed by a concise vous imperative. U+2019 apostrophe, no suggested fault or diagnosis.",
+	"status": "passed",
+	"result": "clean",
+	"findings": []
+}

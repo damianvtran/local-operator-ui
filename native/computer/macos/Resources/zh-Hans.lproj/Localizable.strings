@@ -47,6 +47,7 @@
 "voice_lock.ended.profile_needed" = "Voice Lock需要已校准的语音档案。在“设置”→“语音播报”中校准你的声音。";
 "voice_lock.ended.personal_auth" = "要使用Voice Lock，需在“设置”中登录你的Radient个人账户。";
 "voice_lock.ended.microphone_unavailable" = "麦克风无信号。请检查输入设备后重试。";
+"voice_lock.ended.startup_failed" = "无法开始聆听。稍后再试。";
 "voice_lock.ended.unavailable" = "Voice Lock未能验证你的声纹，已停止聆听。稍后再试。";
 
 /* Direct Response Card: one spoken request was not accepted. The microphone stays on and the note dismisses itself. */
