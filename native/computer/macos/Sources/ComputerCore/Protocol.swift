@@ -27,6 +27,7 @@ public enum ComputerProtocol {
         "window_screenshot",
         "input",
         "background_ax",
+        "menu_pointer_press",
         "batch",
         "lease",
         "permissions_guide",
@@ -1186,6 +1187,7 @@ public enum SettleMode: String, Codable, Equatable, Sendable {
 
 public enum AXOperation: String, Codable, Equatable, Sendable {
     case press
+    case pointerPress = "pointer_press"
     case setValue = "set_value"
     case focus
     case showMenu = "show_menu"
@@ -1496,6 +1498,9 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
                 val = s
             } else {
                 val = nil
+            }
+            if op == .pointerPress && val != nil {
+                throw RequestValidationError.invalidParams("pointer_press does not accept a value.")
             }
             if op == .setValue && val == nil {
                 throw RequestValidationError.invalidParams("ax_action 'set_value' requires 'value'.")

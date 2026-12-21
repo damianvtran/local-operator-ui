@@ -62,17 +62,33 @@ extension LeaseInfo {
 
     /// Validate the full operation list before a batch's first mutation. An unsupported
     /// step never falls through to foreground synthesis, even on a foreground window.
-    package func validateActions(_ actions: [ComputerAction], observations: AXDiffEngine?) throws {
-        switch mode {
-        case .input: return
-        case .stream: throw LeaseError.leaseInvalidOrExpired(leaseId: leaseId)
-        case .background: break
-        }
+    package func validateActions(_ actions: [ComputerAction], observations: AXDiffEngine?,
+                                 requestedTarget: Target? = nil) throws {
+        if mode == .stream { throw LeaseError.leaseInvalidOrExpired(leaseId: leaseId) }
+        let destination = try dispatchTarget(requestedTarget)
         for (index, action) in actions.enumerated() {
             let details: [String: JSONValue] = [
                 "receipts": .array([]), "completed": .integer(0), "failed_index": .integer(index),
                 "remaining": .integer(actions.count),
             ]
+            if mode == .input {
+                guard case let .axAction(id, ref, operation, value) = action else { continue }
+                if operation == .pointerPress {
+                    // The request header cannot widen an existing app-scoped grant.
+                    guard cursorScope == .desktop, value == nil else {
+                        throw ComputerAPIError(httpStatus: 403, code: "unsupported",
+                                               message: "Menu clicks require desktop input.", details: details)
+                    }
+                    guard observations?.menuControl(target: destination, observationId: id, ref: ref) != nil else {
+                        throw ComputerAPIError(httpStatus: 409, code: "stale_ref",
+                                               message: "Observe the visible menu again.", details: details)
+                    }
+                } else if observations?.control(target: destination, ref: ref)?.menu != nil {
+                    throw ComputerAPIError(httpStatus: 403, code: "unsupported",
+                                           message: "Visible menus require pointer_press.", details: details)
+                }
+                continue
+            }
             guard let snapshot = observations?.backgroundSnapshot(target: target, observationId: action.observationId) else {
                 throw ComputerAPIError(httpStatus: 409, code: "stale_observation",
                                        message: "Observe the leased window with AX first.", details: details)
@@ -97,7 +113,9 @@ extension LeaseInfo {
                 }
                 // AXValue is a settable attribute, not an AX action name. The
                 // engine checks writability against the actual handle at dispatch.
-                guard node.enabled, live.enabled, operation != .press ||
+                guard !node.actions.contains(AXOperation.pointerPress.rawValue),
+                      !live.actions.contains(AXOperation.pointerPress.rawValue),
+                      node.enabled, live.enabled, operation != .press ||
                         (node.actions.contains("AXPress") && live.actions.contains("AXPress")) else {
                     throw ComputerAPIError(httpStatus: 403, code: "unsupported",
                                            message: "Control does not support background input.", details: details)

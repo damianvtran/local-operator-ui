@@ -696,9 +696,10 @@ public final class AccessibilityEngine: @unchecked Sendable {
         mode: ObserveMode,
         baseObservationId: String?,
         maxDepth: Int?,
-        lineBudget: Int?
+        lineBudget: Int?,
+        includeMenus: Bool = false
     ) async throws -> (tree: AXTree, windowTitle: String?, windowBounds: Rect?) {
-        let capture = try await captureAXAsync(target: target, maxDepth: maxDepth)
+        let capture = try await captureAXAsync(target: target, maxDepth: maxDepth, includeMenus: includeMenus)
         let (tree, _) = diffEngine.buildTree(
             target: target, observationId: observationId, rawNodes: capture.nodes,
             requestedDiff: mode == .axDiff, baseObservationId: mode == .axDiff ? baseObservationId : nil,
@@ -733,7 +734,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
         let truncated: Bool
     }
 
-    private func captureAXAsync(target: Target, maxDepth: Int?) async throws -> Capture {
+    private func captureAXAsync(target: Target, maxDepth: Int?, includeMenus: Bool) async throws -> Capture {
         let initial = try await Self.runOnAXQueue { [self] () throws -> InitialAXPass in
             try self.prepareAndRunInitialAXPass(target: target, maxDepth: maxDepth, probe: false)
         }
@@ -793,26 +794,31 @@ public final class AccessibilityEngine: @unchecked Sendable {
         let resolvedBounds = await Self.runOnAXQueue { [self] () -> Rect? in
             self.copyBounds(rootBox.value) ?? fallbackBounds
         }
-        return Capture(
+        let capture = Capture(
             nodes: rawNodes,
             controls: identityToElement,
             truncated: truncated,
             title: initial.resolvedTitle,
             bounds: resolvedBounds
         )
+        guard includeMenus else { return capture }
+        return await Self.runOnAXQueue { [self] in
+            addingMenus(to: capture, target: target, root: initial.rootElement, depth: initial.depthLimit)
+        }
     }
 
     // Polling is a private read: synchronous single-pass with zero sleeps, no public observation,
     // new ref, cache replacement, observer registration or AX-enablement write.
-    private func captureAXProbe(target: Target, maxDepth: Int?) throws -> Capture {
+    private func captureAXProbe(target: Target, maxDepth: Int?, includeMenus: Bool) throws -> Capture {
         let pass = try prepareAndRunInitialAXPass(target: target, maxDepth: maxDepth, probe: true)
-        return Capture(
+        let capture = Capture(
             nodes: pass.nodes,
             controls: pass.controls,
             truncated: pass.truncated,
             title: pass.resolvedTitle,
             bounds: nil
         )
+        return includeMenus ? addingMenus(to: capture, target: target, root: pass.rootElement, depth: pass.depthLimit) : capture
     }
 
     private func prepareAndRunInitialAXPass(target: Target, maxDepth: Int?, probe: Bool) throws -> InitialAXPass {
@@ -927,6 +933,104 @@ public final class AccessibilityEngine: @unchecked Sendable {
         return policy.isSecureAXField(role: role, subrole: subrole)
     }
 
+    // MARK: - Desktop application menus
+
+    /// An application's AXMenuBar is separate from its focused window. Never
+    /// fall back to the first/main window for this window-external privilege.
+    private func applicationMenu(target: Target, expectedWindow: AXUIElement? = nil) -> ApplicationMenu? {
+        guard AXIsProcessTrusted(), let app = findRunningApp(bundleId: target.appId, windowId: target.windowId),
+              app.activationPolicy == .regular, !app.isHidden, app.bundleIdentifier == target.appId,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier else { return nil }
+        let pid = app.processIdentifier
+        let axApp = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(axApp, Self.messagingTimeoutSeconds)
+        func handle(_ key: String) -> AXUIElement? {
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(axApp, key as CFString, &value) == .success,
+                  let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+            return (value as! AXUIElement)
+        }
+        guard let window = handle(kAXFocusedWindowAttribute), let winID = Self.cgWindowID(for: window),
+              expectedWindow.map({ Self.axWindowsEqual($0, window) }) ?? true,
+              copyStringAttribute(window, attribute: kAXRoleAttribute as CFString) == kAXWindowRole,
+              copyBoolAttribute(window, attribute: kAXModalAttribute as CFString) != true,
+              copyElementArrayAttribute(window, attribute: "AXSheets" as CFString).isEmpty,
+              !copyElementArrayAttribute(window, attribute: kAXChildrenAttribute as CFString).contains(where: {
+                  copyStringAttribute($0, attribute: kAXRoleAttribute as CFString) == kAXSheetRole
+              }),
+              let bar = handle(kAXMenuBarAttribute), let windows = Self.cursorWindows() else { return nil }
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, Self.messagingTimeoutSeconds)
+        return ApplicationMenu(target: target, policy: policy, pid: pid,
+            frontmost: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+            focusedWindow: String(winID), title: copyStringAttribute(window, attribute: kAXTitleAttribute as CFString),
+            secure: IsSecureEventInputEnabled() || isFocusedElementSecure(target: target),
+            windows: windows, displays: Self.activeDisplayBounds(), bar: bar,
+            read: Self.readMenuItem, hitTest: { point in
+                var hit: AXUIElement?
+                var owner: pid_t = 0
+                guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
+                      let hit, AXUIElementGetPid(hit, &owner) == .success, owner == pid else { return nil }
+                return hit
+            })
+    }
+
+    private static let menuAttributes = [kAXRoleAttribute, kAXSubroleAttribute, kAXIdentifierAttribute,
+        kAXTitleAttribute, kAXEnabledAttribute, kAXHiddenAttribute, kAXSelectedAttribute, kAXURLAttribute,
+        kAXPositionAttribute, kAXSizeAttribute, kAXChildrenAttribute, kAXVisibleChildrenAttribute]
+
+    private static func readMenuItem(_ element: AXUIElement) -> ApplicationMenu.Item? {
+        var pid: pid_t = 0
+        var result: CFArray?
+        guard AXUIElementGetPid(element, &pid) == .success,
+              AXUIElementCopyMultipleAttributeValues(element, menuAttributes as CFArray, [], &result) == .success,
+              let values = result as? [Any], values.count == menuAttributes.count,
+              let role = values[0] as? String else { return nil }
+        var point = CGPoint.zero, size = CGSize.zero
+        var bounds: Rect?
+        if CFGetTypeID(values[8] as CFTypeRef) == AXValueGetTypeID(),
+           CFGetTypeID(values[9] as CFTypeRef) == AXValueGetTypeID(),
+           AXValueGetValue(values[8] as! AXValue, .cgPoint, &point),
+           AXValueGetValue(values[9] as! AXValue, .cgSize, &size) {
+            bounds = Rect(x: point.x, y: point.y, width: size.width, height: size.height)
+        }
+        let children = values[10] as? [AXUIElement] ?? []
+        let visible = values[11] as? [AXUIElement]
+        return ApplicationMenu.Item(pid: pid, role: role, subrole: values[1] as? String,
+            identifier: values[2] as? String, title: values[3] as? String, enabled: values[4] as? Bool == true,
+            hidden: values[5] as? Bool == true, selected: values[6] as? Bool,
+            hasURL: values[7] is URL || values[7] is String, bounds: bounds,
+            children: role == kAXMenuRole ? (visible ?? children) : children)
+    }
+
+    private func addingMenus(to capture: Capture, target: Target, root: AXUIElement, depth: Int) -> Capture {
+        guard let menu = applicationMenu(target: target, expectedWindow: root) else { return capture }
+        let rows = menu.rows(maxDepth: depth)
+        guard !rows.isEmpty, isFocusedInputWindow(target: target), !IsSecureEventInputEnabled() else { return capture }
+        var nodes = capture.nodes
+        var controls = capture.controls
+        // Keep the document root first, but don't bury the menu behind an
+        // entire browser document when the caller requests a small line budget.
+        nodes.insert(contentsOf: rows.map(\.node), at: min(nodes.count, 1))
+        for row in rows { controls[row.node.identityKey] = row.control }
+        return Capture(nodes: Array(nodes.prefix(Self.maxNodeTraversalCap)), controls: controls,
+                       truncated: capture.truncated || nodes.count > Self.maxNodeTraversalCap,
+                       title: capture.title, bounds: capture.bounds)
+    }
+
+    /// Resolve from the current regular menu bar again, not from a retained
+    /// menu item's frame. Mouse movement itself may switch or dismiss a menu.
+    func menuAnchor(target: Target, observationId: String, ref: String) throws -> CursorAnchor {
+        guard let control = diffEngine.menuControl(target: target, observationId: observationId, ref: ref),
+              let menu = applicationMenu(target: target), let anchor = menu.resolve(control),
+              diffEngine.menuControl(target: target, observationId: observationId, ref: ref) == control,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == anchor.window.pid,
+              !IsSecureEventInputEnabled() else {
+            throw ComputerAPIError(httpStatus: 409, code: "stale_ref", message: "Observe the visible menu again.", retryable: true)
+        }
+        return anchor
+    }
+
     // MARK: - AX Actions
 
     @discardableResult
@@ -968,7 +1072,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 retryable: true
             )
         }
-        guard let control = diffEngine.control(target: target, ref: ref) else { throw staleRef() }
+        guard let control = diffEngine.control(target: target, ref: ref), control.menu == nil else { throw staleRef() }
         let element = control.element
 
         // Refuse setting or pressing secure password fields.
@@ -1021,6 +1125,9 @@ public final class AccessibilityEngine: @unchecked Sendable {
         }
         let err: AXError
         switch operation {
+        case .pointerPress:
+            // Only InputEngine can perform a physical, revalidated menu click.
+            throw ComputerAPIError(httpStatus: 403, code: "unsupported", message: "Not a semantic AX operation.")
         case .press:
             err = AXUIElementPerformAction(element, kAXPressAction as CFString)
         case .showMenu:
@@ -1077,7 +1184,8 @@ public final class AccessibilityEngine: @unchecked Sendable {
         target: Target,
         until: WaitCondition,
         match: String?,
-        baselineSignature: String?
+        baselineSignature: String?,
+        includeMenus: Bool = false
     ) -> Bool {
         switch until {
         case .windowTitle:
@@ -1089,10 +1197,10 @@ public final class AccessibilityEngine: @unchecked Sendable {
 
         case .elementPresent:
             guard let match else { return false }
-            return probe(target: target, match: match)?.found == true
+            return probe(target: target, match: match, includeMenus: includeMenus)?.found == true
 
         case .axChange:
-            guard let baselineSignature, let current = currentTreeSignature(for: target) else { return false }
+            guard let baselineSignature, let current = currentTreeSignature(for: target, includeMenus: includeMenus) else { return false }
             return current != baselineSignature
 
         case .visualChange, .motionStop:
@@ -1123,15 +1231,15 @@ public final class AccessibilityEngine: @unchecked Sendable {
         return axMutationSeq > afterSeq
     }
 
-    private func probe(target: Target, match: String? = nil) -> (signature: String?, found: Bool)? {
+    private func probe(target: Target, match: String? = nil, includeMenus: Bool) -> (signature: String?, found: Bool)? {
         try? diffEngine.probe(target: target, match: match) { depth in
-            let capture = try captureAXProbe(target: target, maxDepth: depth)
+            let capture = try captureAXProbe(target: target, maxDepth: depth, includeMenus: includeMenus)
             return (capture.nodes, capture.controls)
         }
     }
 
-    public func currentTreeSignature(for target: Target) -> String? {
-        probe(target: target)?.signature
+    public func currentTreeSignature(for target: Target, includeMenus: Bool = false) -> String? {
+        probe(target: target, includeMenus: includeMenus)?.signature
     }
 
     public func frontmostAppId() -> String? {
@@ -1435,6 +1543,10 @@ public final class AccessibilityEngine: @unchecked Sendable {
     static func isCursorAnchorVisible(_ anchor: CursorAnchor, visibleDisplayBounds: [CGRect] = []) -> Bool {
         let window = anchor.window
         guard let id = CGWindowID(window.id), let windows = cursorWindows(aboveAndIncluding: id) else { return false }
+        if anchor.menuSurface != nil {
+            return ApplicationMenu.visible(anchor, frontmost: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                                           windows: windows)
+        }
         let visualPassThrough: ((CGPoint) -> pid_t?)? = visibleDisplayBounds.isEmpty
             ? nil
             : { point in
@@ -1587,7 +1699,10 @@ public final class AccessibilityEngine: @unchecked Sendable {
             batchChildrenResolved = true
         }
 
-        let actions = copyActionNames(element)
+        // App fallback can contain the entire retained menu hierarchy. Only
+        // the scoped, hit-tested menu pass may publish application menus.
+        if role == kAXMenuBarRole || role == kAXMenuBarItemRole { return }
+        let actions = copyActionNames(element).filter { $0 != AXOperation.pointerPress.rawValue }
         let name = Self.nonEmpty(title) ?? Self.nonEmpty(desc)
         let bounds: Rect?
         if let pos, let size, size.width >= 0, size.height >= 0 {

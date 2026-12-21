@@ -1615,8 +1615,12 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         let normalizedDisplayId = (trimmedDisplayId?.isEmpty == false) ? trimmedDisplayId : nil
 
         let started = ProcessInfo.processInfo.systemUptime
+        // A lease-free desktop observation may precede input acquisition. Once
+        // leased, the bound scope wins over any later request header.
+        var includeMenus = context.cursorScope == .desktop
         if context.leaseId != nil {
             let lease = try leaseManager.validateRequest(context)
+            includeMenus = lease.mode == .input && lease.cursorScope == .desktop
             let isDisplayScopedCapture = (params.mode == .screenshot) || (params.mode == .ocr && normalizedDisplayId != nil)
             if lease.mode == .background && isDisplayScopedCapture {
                 throw ComputerAPIError(httpStatus: 409, code: "stale_observation",
@@ -1664,7 +1668,8 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 mode: params.mode,
                 baseObservationId: params.baseObservationId,
                 maxDepth: params.maxDepth,
-                lineBudget: params.lineBudget
+                lineBudget: params.lineBudget,
+                includeMenus: includeMenus
             )
             await showReadingCue(context: context, target: target, bounds: axRes.windowBounds, ticket: ticket)
             return ObservationResult(

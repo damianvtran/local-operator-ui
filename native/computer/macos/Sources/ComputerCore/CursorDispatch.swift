@@ -20,6 +20,7 @@ public struct CursorFeedback: Sendable {
         case let .axAction(_, _, operation, _):
             switch operation {
             case .press: (mode, labelKey) = (.click, "cursor.press")
+            case .pointerPress: (mode, labelKey) = (.click, "cursor.click")
             case .showMenu: (mode, labelKey) = (.click, "cursor.show_menu")
             case .setValue: (mode, labelKey) = (.typing, "cursor.set_value")
             case .focus: (mode, labelKey) = (.pointer, "cursor.focus_element")
@@ -359,6 +360,15 @@ public enum CursorAnchorResolution: Equatable, Sendable {
 public struct CursorAnchor: Equatable, Sendable {
     public let point: CGPoint
     public let window: CursorWindow
+    /// Desktop receipt only. Keep the real document window pinned and do not
+    /// broaden the window-layer rules for ordinary coordinates.
+    package let menuSurface: CursorWindow?
+
+    package init(point: CGPoint, window: CursorWindow, menuSurface: CursorWindow? = nil) {
+        self.point = point
+        self.window = window
+        self.menuSurface = menuSurface
+    }
 
     public static func diagnose(
         pid: Int32, frontmostPID: Int32?, windowID: String?, windowBounds: CGRect?,

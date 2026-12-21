@@ -167,8 +167,7 @@ public final class InputEngine: @unchecked Sendable {
         onActionCompleted: (@Sendable (ComputerAction, ActionReceipt, TimeInterval) -> Void)? = nil
     ) async throws -> BatchResult {
         let batchLease = try leaseManager.validateRequest(context)
-        _ = try batchLease.dispatchTarget(requestedTarget)
-        try batchLease.validateActions(actions, observations: observations)
+        try batchLease.validateActions(actions, observations: observations, requestedTarget: requestedTarget)
 
         var receipts: [ActionReceipt] = []
         receipts.reserveCapacity(actions.count)
@@ -246,7 +245,7 @@ public final class InputEngine: @unchecked Sendable {
 
         let postObs: ObservationResult?
         if returnDiff, let lease = lastLease, let lastAction = actions.last, canContinue(lease) {
-            postObs = await buildPostDiffObservation(target: try lease.dispatchTarget(requestedTarget), baseObservationId: lastAction.observationId)
+            postObs = await buildPostDiffObservation(target: try lease.dispatchTarget(requestedTarget), baseObservationId: lastAction.observationId, scope: lease.cursorScope)
         } else {
             postObs = nil
         }
@@ -269,7 +268,7 @@ public final class InputEngine: @unchecked Sendable {
     ) throws -> LeaseInfo {
         let lease = try leaseManager.validateRequest(context)
         let target = try lease.dispatchTarget(requestedTarget)
-        try lease.validateActions([action], observations: observations)
+        try lease.validateActions([action], observations: observations, requestedTarget: requestedTarget)
 
         guard AXIsProcessTrusted() else {
             throw ComputerAPIError(
@@ -328,7 +327,7 @@ public final class InputEngine: @unchecked Sendable {
         }
         let isKeyboardAction: Bool
         switch action {
-        case .type, .key, .pasteText, .axAction(_, _, .setValue, _):
+        case .type, .key, .pasteText, .axAction(_, _, .setValue, _), .axAction(_, _, .pointerPress, _):
             isKeyboardAction = true
         default:
             isKeyboardAction = false
@@ -382,7 +381,7 @@ public final class InputEngine: @unchecked Sendable {
         let input = InputDestination(lease: lease, target: target)
         // Only a change predicate needs a baseline. Both samples are private
         // probes of identical depth, independent of the published observation.
-        let beforeSig = settle == .change ? axEngine.currentTreeSignature(for: target) : nil
+        let beforeSig = settle == .change ? axEngine.currentTreeSignature(for: target, includeMenus: lease.cursorScope == .desktop) : nil
         let beforeMutationSeq = settle == .change ? axEngine.currentAXMutationSeq() : 0
         if settle == .change { _ = try leaseManager.validateRequest(context) }
 
@@ -516,6 +515,21 @@ public final class InputEngine: @unchecked Sendable {
             presentedAt = await show(cursorOverlay.flatMap { _ in axEngine.cursorAnchor(target: target, scope: scope) })
             try await sleepCheckingLease(lease: lease, durationMs: durationMs)
 
+        case let .axAction(observationId, ref, .pointerPress, _):
+            targetRef = ref
+            axAnchor = try await Self.pressMenu(lease: lease, manager: leaseManager, resolve: {
+                try revalidate()
+                // Still validate the focused document; only a proven menu can
+                // supply the separate on-screen click destination.
+                try validateDestination(input, at: nil, allowEpochCache: false)
+                return try axEngine.menuAnchor(target: target, observationId: observationId, ref: ref)
+            }, hover: { anchor in
+                await showCursor(mode: .pointer, anchor: anchor, label: label, target: target, lease: lease)
+            }, post: { [physicalMonitor] event in
+                if event.type != .leftMouseUp { physicalMonitor.noteSyntheticPointerTarget(event.location) }
+                event.post(tap: .cghidEventTap)
+            })
+
         case let .axAction(_, ref, axOp, value):
             targetRef = ref
             axAnchor = try axEngine.performAXAction(
@@ -563,7 +577,7 @@ public final class InputEngine: @unchecked Sendable {
                 )
             },
             postObservation: {
-                returnDiff ? await buildPostDiffObservation(target: target, baseObservationId: action.observationId) : nil
+                returnDiff ? await buildPostDiffObservation(target: target, baseObservationId: action.observationId, scope: scope) : nil
             }
         )
     }
@@ -574,7 +588,7 @@ public final class InputEngine: @unchecked Sendable {
         )
     }
 
-    private func buildPostDiffObservation(target: Target, baseObservationId: String) async -> ObservationResult? {
+    private func buildPostDiffObservation(target: Target, baseObservationId: String, scope: CursorScope) async -> ObservationResult? {
         let obsId = "obs_\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16).lowercased())"
         guard let axRes = try? await axEngine.observeAX(
             target: target,
@@ -582,7 +596,8 @@ public final class InputEngine: @unchecked Sendable {
             mode: .axDiff,
             baseObservationId: baseObservationId,
             maxDepth: 10,
-            lineBudget: 400
+            lineBudget: 400,
+            includeMenus: scope == .desktop
         ) else {
             return nil
         }
@@ -637,6 +652,47 @@ public final class InputEngine: @unchecked Sendable {
     }
 
     // MARK: - Pointer Primitives
+
+    /// Physical menu clicks have no caller-supplied coordinate or AX action
+    /// fallback. Movement can switch an open menu; validate the exact same
+    /// observed handle *again* after hover and before committing the down.
+    static func pressMenu(lease: LeaseInfo, manager: LeaseManager,
+                          isolation: isolated (any Actor)? = #isolation,
+                          resolve: () throws -> CursorAnchor, hover: (CursorAnchor) async -> Void,
+                          post: @escaping (CGEvent) -> Void) async throws -> CursorAnchor {
+        guard lease.mode == .input, lease.cursorScope == .desktop else {
+            throw ComputerAPIError(httpStatus: 403, code: "unsupported", message: "Menu clicks require desktop input.")
+        }
+        let source = CGEventSource(stateID: .hidSystemState)
+        let anchor = try resolve()
+        guard anchor.menuSurface != nil else {
+            throw ComputerAPIError(httpStatus: 409, code: "stale_ref", message: "No visible application menu.")
+        }
+        func event(_ type: CGEventType) throws -> CGEvent {
+            guard let event = CGEvent(mouseEventSource: source, mouseType: type,
+                                      mouseCursorPosition: anchor.point, mouseButton: .left) else {
+                throw ComputerAPIError(httpStatus: 500, code: "event_failed", message: "Failed to synthesize mouse event.")
+            }
+            event.flags = []
+            event.setIntegerValueField(.eventSourceUserData, value: PhysicalInputMonitor.syntheticEventTag)
+            if type != .mouseMoved { event.setIntegerValueField(.mouseEventClickState, value: 1) }
+            return event
+        }
+        let move = try event(.mouseMoved), down = try event(.leftMouseDown), up = try event(.leftMouseUp)
+        try Task.checkCancellation()
+        try manager.postGlobalInput(lease: lease, post: { post(move) })
+        await hover(anchor)
+        guard try resolve() == anchor else {
+            throw ComputerAPIError(httpStatus: 409, code: "stale_ref", message: "Menu changed during hover.", retryable: true)
+        }
+        try Task.checkCancellation()
+        let held = try manager.postGlobalInput(lease: lease, post: { post(down) }, release: { post(up) })
+        defer { manager.finishInput(held) }
+        // Match the ordinary click dwell. Revocation drains held inputs under
+        // the same lock; cancellation after down cannot strand the button.
+        try? await Task.sleep(nanoseconds: 12_000_000)
+        return anchor
+    }
 
     private func performClick(
         input: InputDestination,
@@ -848,6 +904,11 @@ public final class InputEngine: @unchecked Sendable {
         // Re-check the same window after synthesis and the hop to main. A moved window or
         // a newly obscured point must not leave a click on the app now occupying that spot.
         let visible = anchor.flatMap { candidate -> CursorAnchor? in
+            if candidate.menuSurface != nil {
+                guard lease.mode == .input, lease.cursorScope == .desktop,
+                      AccessibilityEngine.isCursorAnchorVisible(candidate) else { return nil }
+                return candidate
+            }
             let current = axEngine.cursorAnchor(target: target, point: candidate.point, windowBounds: candidate.window.bounds,
                                                 scope: lease.cursorScope)
             return current == candidate ? candidate : nil
@@ -1177,7 +1238,7 @@ public final class InputEngine: @unchecked Sendable {
         }
 
         let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000.0)
-        let baselineSig = until == .axChange ? axEngine.currentTreeSignature(for: target) : nil
+        let baselineSig = until == .axChange ? axEngine.currentTreeSignature(for: target, includeMenus: lease.cursorScope == .desktop) : nil
 
         while Date() < deadline {
             _ = try leaseManager.validateLease(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: lease.mode)
@@ -1185,7 +1246,8 @@ public final class InputEngine: @unchecked Sendable {
                 target: target,
                 until: until,
                 match: match,
-                baselineSignature: baselineSig
+                baselineSignature: baselineSig,
+                includeMenus: lease.cursorScope == .desktop
             ) {
                 return nil
             }
@@ -1216,7 +1278,7 @@ public final class InputEngine: @unchecked Sendable {
             var lastSeenSeq = priorMutationSeq
             while Date() < deadline {
                 _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: lease.mode)
-                let current = axEngine.currentTreeSignature(for: target)
+                let current = axEngine.currentTreeSignature(for: target, includeMenus: lease.cursorScope == .desktop)
                 if let current, current != priorSignature { return true }
                 let remainingMs = max(1, Int(deadline.timeIntervalSinceNow * 1000.0))
                 let sliceMs = min(50, remainingMs)
@@ -1237,11 +1299,11 @@ public final class InputEngine: @unchecked Sendable {
         case .idle:
             // Wait up to 1.5s until two consecutive 120ms samples have identical AX tree signatures.
             let deadline = Date().addingTimeInterval(1.5)
-            var last = axEngine.currentTreeSignature(for: target)
+            var last = axEngine.currentTreeSignature(for: target, includeMenus: lease.cursorScope == .desktop)
             while Date() < deadline {
                 try await Task.sleep(nanoseconds: 120_000_000)
                 _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: lease.mode)
-                let current = axEngine.currentTreeSignature(for: target)
+                let current = axEngine.currentTreeSignature(for: target, includeMenus: lease.cursorScope == .desktop)
                 if let current, current == last { return true }
                 last = current
             }
