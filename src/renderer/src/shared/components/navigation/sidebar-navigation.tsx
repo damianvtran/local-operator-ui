@@ -935,6 +935,15 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 	 */
 	const [dragFoldOpen, setDragFoldOpen] = useState(false);
 	/*
+	 * THE ROW A RESET SENT INTO A CLOSED MORE: the fold shows it for that visit so
+	 * the reader's focus has somewhere to be, without writing the preference they
+	 * saved (a reset is not a request to keep More open). It ends with the next
+	 * row action or the More press, and only counts while the row is still there.
+	 */
+	const [landedInMore, setLandedInMore] = useState<SidebarDestinationId | null>(
+		null,
+	);
+	/*
 	 * THE ICON ROW'S MORE POPOVER, transient on purpose: the list's More is a
 	 * disclosure PREFERENCE the reader saved (`overflowExpanded`), and a popover
 	 * that re-opened itself on every launch because of it would be a dialog nobody
@@ -955,7 +964,13 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 	const overflowRevealed =
 		overflowExpanded ||
 		dragFoldOpen ||
+		(landedInMore !== null && moreRows.includes(landedInMore)) ||
 		moreRows.some((id) => destinationItems.get(id)?.isActive);
+
+	const toggleOverflow = () => {
+		setLandedInMore(null);
+		setOverflowExpanded(!overflowRevealed);
+	};
 
 	/*
 	 * THE COLUMN'S ONE LIVE REGION (design § 6). Every move made through the menu
@@ -1470,6 +1485,7 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 	 */
 	const runRowAction = (id: SidebarDestinationId, action: SidebarRowAction) => {
 		if (!canCustomise) return;
+		setLandedInMore(null);
 		/*
 		 * Where the row ends up decides whether it is mounted afterwards. The icon
 		 * row's More is a transient host the row is not in yet: the popover is opened
@@ -1493,6 +1509,12 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 		if (action.kind === "reset") {
 			resetSidebarLayout();
 			setAnnouncement(t("ui.shell.sidebar_navigation.reset_note"));
+			if (
+				!iconMode &&
+				!overflowRevealed &&
+				renderedRegion(DEFAULT_SIDEBAR_LAYOUT, "more", available).includes(id)
+			)
+				setLandedInMore(id);
 			landIn(DEFAULT_SIDEBAR_LAYOUT);
 			return;
 		}
@@ -2443,7 +2465,7 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 						aria-expanded={overflowRevealed}
 						aria-controls="sidebar-more-destinations"
 						aria-label={moreName}
-						onClick={() => setOverflowExpanded(!overflowRevealed)}
+						onClick={toggleOverflow}
 						className={cn(
 							STANDALONE_ROW,
 							"text-ink-muted hover:bg-row-hover hover:text-ink",
@@ -2489,7 +2511,7 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 					</button>
 				) : (
 					stripButton(Ellipsis, moreName, {
-						onClick: () => setOverflowExpanded(!overflowRevealed),
+						onClick: toggleOverflow,
 						attention: moreMark,
 						attentionTag: "nav-more-badge",
 						working: moreWorking,
