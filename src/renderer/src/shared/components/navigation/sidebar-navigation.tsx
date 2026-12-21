@@ -982,6 +982,14 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 	const focusDestinationRow = (id: SidebarDestinationId) => {
 		requestAnimationFrame(() => rowButtonsRef.current.get(id)?.focus());
 	};
+	/*
+	 * A ROW THAT LANDS WHERE NOTHING IS MOUNTED YET (#2593): in the icon row a
+	 * row moved into More is drawn only inside the transient popover, and the
+	 * popover's content mounts after the write that opened it. A frame armed by
+	 * the action could run before that, so the wish is held here and met by the
+	 * row's own ref callback the moment its button first mounts.
+	 */
+	const pendingFocusRef = useRef<SidebarDestinationId | null>(null);
 
 	/*
 	 * DRAG STATE (design § 5). `dragId` is the RENDERED fact - the armed row, the
@@ -1462,12 +1470,30 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 	 */
 	const runRowAction = (id: SidebarDestinationId, action: SidebarRowAction) => {
 		if (!canCustomise) return;
+		/*
+		 * Where the row ends up decides whether it is mounted afterwards. The icon
+		 * row's More is a transient host the row is not in yet: the popover is opened
+		 * for the landing (never written as the saved list disclosure) and the focus
+		 * waits for the row to mount in it.
+		 */
+		const landIn = (after: SidebarLayout) => {
+			if (
+				iconMode &&
+				!moreRows.includes(id) &&
+				renderedRegion(after, "more", available).includes(id)
+			) {
+				setIconMoreOpen(true);
+				pendingFocusRef.current = id;
+				return;
+			}
+			focusDestinationRow(id);
+		};
 		const item = destinationItems.get(id);
 		if (item === undefined) return;
 		if (action.kind === "reset") {
 			resetSidebarLayout();
 			setAnnouncement(t("ui.shell.sidebar_navigation.reset_note"));
-			focusDestinationRow(id);
+			landIn(DEFAULT_SIDEBAR_LAYOUT);
 			return;
 		}
 		if (action.kind === "move") {
@@ -1482,12 +1508,13 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 			if (next === null) return;
 			saveSidebarLayout(next);
 			announceMove(next, id);
-			focusDestinationRow(id);
+			landIn(next);
 			return;
 		}
 		const next = moveToRegion(effectiveLayout, id, action.region);
 		if (layoutEquals(next, effectiveLayout)) return;
-		if (action.region === "more") setOverflowExpanded(true);
+		/* The list's More is a saved disclosure; the icon row's popover is not. */
+		if (action.region === "more" && !iconMode) setOverflowExpanded(true);
 		saveSidebarLayout(next);
 		setAnnouncement(
 			action.region === "more"
@@ -1498,7 +1525,7 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 						name: item.label,
 					}),
 		);
-		focusDestinationRow(id);
+		landIn(next);
 	};
 
 	/*
@@ -1681,8 +1708,14 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 				 * a row that MOVED is focused where it landed.
 				 */
 				ref={(node) => {
-					if (node) rowButtonsRef.current.set(id, node);
-					else rowButtonsRef.current.delete(id);
+					if (node) {
+						const mounting = rowButtonsRef.current.get(id) !== node;
+						rowButtonsRef.current.set(id, node);
+						if (mounting && pendingFocusRef.current === id) {
+							pendingFocusRef.current = null;
+							focusDestinationRow(id);
+						}
+					} else rowButtonsRef.current.delete(id);
 				}}
 				onClick={() => {
 					/*

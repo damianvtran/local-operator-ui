@@ -1000,6 +1000,149 @@ test("the row menu is reachable from each icon (right-click and the menu keys), 
 	assert.ok(read.byKey > 0, "Shift+F10 opens the same menu");
 });
 
+/*
+ * THE FOCUS A MOVE INTO MORE HANDS BACK (#2593). The row leaves the line and is
+ * mounted only where its fold shows it: in the icon row that is the transient
+ * popover, which a move from the menu has to open itself, or the row the reader
+ * just moved unmounts and focus falls to <body>. Frames are queued by this
+ * harness and never run on their own, so a case drains them where a browser would.
+ */
+/** The shipped order, STORED: a menu is offered only when a layout was read. */
+const defaultLayout = () => ({
+	visible: [...nav.DEFAULT_SIDEBAR_LAYOUT.visible],
+	more: [...nav.DEFAULT_SIDEBAR_LAYOUT.more],
+});
+const drainFrames = (act) =>
+	act(async () => {
+		while (queuedFrames.length > 0) queuedFrames.shift()();
+	});
+const openRowMenu = (act, row) =>
+	act(async () =>
+		row.dispatchEvent(
+			new window.KeyboardEvent("keydown", {
+				key: "F10",
+				shiftKey: true,
+				bubbles: true,
+				cancelable: true,
+			}),
+		),
+	);
+const chooseItem = async (act, label) => {
+	const item = [...document.querySelectorAll('[role="menuitem"]')].find((n) =>
+		n.textContent.includes(label),
+	);
+	assert.ok(item, `${label} is in the menu`);
+	await click(act, item);
+	await act(async () => {});
+	await drainFrames(act);
+};
+const focusedRow = () =>
+	document.activeElement?.closest?.("[data-sidebar-row]")?.dataset.sidebarRow ??
+	document.activeElement?.tagName;
+
+test("icons: Move to More from the menu opens the More popover and focuses the row where it landed", async () => {
+	const read = await withNavigation(
+		{ appearance: ICONS, layout: defaultLayout(), features: FEATURES },
+		async (container, { act }) => {
+			const line = container.querySelector("[data-sidebar-destinations]");
+			const more = container.querySelector("[data-sidebar-more]");
+			const button = line.querySelector('[data-tour-tag="nav-item-aida"]');
+			button.focus();
+			await openRowMenu(act, button);
+			await chooseItem(act, "Move to More");
+			return {
+				popover: more.getAttribute("aria-expanded"),
+				inLine: ids(line).includes("aida"),
+				mounted: !!document.body.querySelector(
+					'#sidebar-more-destinations [data-sidebar-row="aida"]',
+				),
+				focus: focusedRow(),
+				saved: nav.useUiPreferencesStore.getState().sidebarOverflowExpanded,
+			};
+		},
+	);
+	assert.equal(read.inLine, false, "Aida left the line");
+	assert.equal(read.popover, "true", "the popover opened");
+	assert.equal(read.mounted, true, "the row is mounted in the popover");
+	assert.equal(read.focus, "aida", "focus is on the moved row, not <body>");
+	assert.equal(read.saved, false, "the saved list disclosure is not rewritten");
+});
+
+test("icons: Reset that sends a moved row back into More opens the popover and focuses it", async () => {
+	const layout = () => ({
+		visible: [...nav.DEFAULT_SIDEBAR_LAYOUT.visible, "schedules"],
+		more: nav.DEFAULT_SIDEBAR_LAYOUT.more.filter((id) => id !== "schedules"),
+	});
+	assert.ok(
+		nav.DEFAULT_SIDEBAR_LAYOUT.more.includes("schedules"),
+		"Schedules defaults to More",
+	);
+	const read = await withNavigation(
+		{ appearance: ICONS, layout: layout(), features: FEATURES },
+		async (container, { act }) => {
+			const line = container.querySelector("[data-sidebar-destinations]");
+			const more = container.querySelector("[data-sidebar-more]");
+			const button = line.querySelector('[data-tour-tag="nav-item-schedules"]');
+			assert.ok(button, "Schedules starts on the line");
+			button.focus();
+			await openRowMenu(act, button);
+			await chooseItem(act, "Reset");
+			return {
+				popover: more.getAttribute("aria-expanded"),
+				inLine: ids(line).includes("schedules"),
+				focus: focusedRow(),
+			};
+		},
+	);
+	assert.equal(read.inLine, false, "Schedules went back to More");
+	assert.equal(read.popover, "true");
+	assert.equal(read.focus, "schedules");
+});
+
+test("icons: a move that stays on the line keeps focus on the row and leaves the popover closed", async () => {
+	const read = await withNavigation(
+		{ appearance: ICONS, layout: CUSTOM_LAYOUT(), features: FEATURES },
+		async (container, { act }) => {
+			const line = container.querySelector("[data-sidebar-destinations]");
+			const more = container.querySelector("[data-sidebar-more]");
+			const button = line.querySelector('[data-tour-tag="nav-item-library"]');
+			button.focus();
+			await openRowMenu(act, button);
+			await chooseItem(act, "Move down");
+			return {
+				popover: more.getAttribute("aria-expanded"),
+				order: ids(line).slice(0, 3),
+				focus: focusedRow(),
+			};
+		},
+	);
+	assert.deepEqual(read.order, ["aida", "library", "notifications"]);
+	assert.equal(read.popover, "false");
+	assert.equal(read.focus, "library");
+});
+
+test("list: Move to More still opens the saved fold and focuses the row where it landed", async () => {
+	const read = await withNavigation(
+		{ appearance: withDefaults(), layout: defaultLayout(), features: FEATURES },
+		async (container, { act }) => {
+			const button = container.querySelector('[data-tour-tag="nav-item-aida"]');
+			button.focus();
+			await openRowMenu(act, button);
+			await chooseItem(act, "Move to More");
+			return {
+				mounted: !!container.querySelector(
+					'[data-sidebar-row="aida"][data-sidebar-region="more"]',
+				),
+				focus: focusedRow(),
+				saved: nav.useUiPreferencesStore.getState().sidebarOverflowExpanded,
+			};
+		},
+	);
+	assert.equal(read.saved, true, "the list's disclosure is written, as before");
+	assert.equal(read.mounted, true);
+	assert.equal(read.focus, "aida");
+});
+
 test("there is no drag in the icon row: a pointer drag arms nothing", async () => {
 	const read = await withNavigation(
 		{ appearance: ICONS, layout: CUSTOM_LAYOUT(), features: FEATURES },
