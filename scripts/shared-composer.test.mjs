@@ -3234,6 +3234,8 @@ test("the Start recording chord replaces a hold that is already recording", asyn
 	mic.next = null;
 });
 
+const SPLASH_LAYOUT_RULE = /\[data-lo-composer-splash\][^{]*\{[^}]*\}/;
+
 test("the band and splash never transition their layout, so reduced motion paints the first send's final frame (QA round 1, Q3)", async () => {
 	/*
 	 * The reduced-motion cap (styles/index.css) gives EVERY element a 0.01 ms
@@ -3242,28 +3244,38 @@ test("the band and splash never transition their layout, so reduced motion paint
 	 * `shrink-0` flip painted its START value for one frame: the band still
 	 * greeting-tall, the echo laid out 104 px up under the header, then dropped
 	 * (built app, 3/3 reduced-motion runs). jsdom has no layout, so the reading is
-	 * the class both elements carry in BOTH states the flip moves between.
+	 * the band's utility and the splash's shipped CSS in BOTH states. Before
+	 * first scroll there is no activity attribute to constrain the property list.
 	 */
 	const frame = await mount({ messages: [] });
+	const sheet = window.document.createElement("style");
 	try {
-		const host = () =>
-			frame.container.querySelector("[data-lo-composer-splash]");
+		sheet.textContent = readFileSync(
+			"src/renderer/src/styles/index.css",
+			"utf8",
+		).match(SPLASH_LAYOUT_RULE)[0];
+		window.document.head.append(sheet);
+		const assertInstantLayout = () => {
+			assert.ok(frame.band().classList.contains("transition-none"));
+			const splash = frame.container.querySelector("[data-lo-composer-splash]");
+			assert.ok(!splash.className.includes("transition"));
+			assert.equal(getComputedStyle(splash).transitionProperty, "--lo-sb");
+		};
 		assert.match(
 			frame.band().className,
 			/\bgrow\b/,
 			"the empty chat claims the column",
 		);
-		for (const node of [frame.band(), host()])
-			assert.match(node.className, /\btransition-none\b/);
+		assertInstantLayout();
 		await frame.rerender({ messages: [{ id: "m1" }] });
 		assert.match(
 			frame.band().className,
 			/\bshrink-0\b/,
 			"the conversation docks the band",
 		);
-		for (const node of [frame.band(), host()])
-			assert.match(node.className, /\btransition-none\b/);
+		assertInstantLayout();
 	} finally {
+		sheet.remove();
 		await act(async () => root.unmount());
 	}
 });

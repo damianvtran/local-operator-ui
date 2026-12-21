@@ -14107,9 +14107,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 						"flex w-full flex-col items-center justify-center-safe",
 						// Only the splash may scroll if even the greeting, first row and
 						// tip cannot fit. The foot and its popup stay outside this slot.
+						// The shared scroller rule keeps `grow` instant even before
+						// first scroll, without suppressing the scrollbar fade (Q3).
 						bandCentred && "min-h-0 grow basis-0 overflow-y-auto",
-						// The band's reason, for the same `grow` flip (Q3, see the band).
-						"transition-none",
 					)}
 				>
 					<div
