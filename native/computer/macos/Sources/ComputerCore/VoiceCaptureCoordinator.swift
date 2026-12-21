@@ -264,8 +264,9 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         return enabled && engineHandle != nil
     }
 
-    /// Remains true across the watchdog's brief handoff between input engines.
-    public var listeningRequested: Bool { lock.withLock { enabled } }
+    /// Include a reserved cold start and the watchdog's handoff between engines:
+    /// dismiss must revoke ownership even before a handle has been installed.
+    public var listeningRequested: Bool { lock.withLock { enabled || startupPCM != nil } }
 
     /// A callback can outlive mute and a new press on the very same binding.
     public func isCurrentCapture(_ capture: VoiceCaptureID?) -> Bool {
@@ -314,11 +315,29 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         lock.unlock()
     }
 
-    /// Enables continuous listening for `bindingId`.
-    /// - Parameter streamMode: When `true`, routes audio through `streamVadEngine` (relaxed 0.0025 squelch +
-    ///   40 ms PCM chunks + 5 s `silenceGap` frames for `POST /voice/stream`) instead of emitting WAV utterances.
-    ///   Defaults `false` so legacy per-utterance Stage A behavior is unchanged.
-    /// Rejects cleanly with `409 calibration_in_progress` if a calibration sample capture is active.
+    /// Reserve synchronously under the press router, but never hold it (or the main
+    /// thread) across CoreAudio initialization. A cancelled queued start cannot
+    /// touch the device; a cancelled in-flight start cannot install or publish.
+    public func beginInput(bindingId: String, capture: VoiceCaptureID?, queue: DispatchQueue) throws -> Task<Void, Error> {
+        let preparing = capture?.requestId != nil
+        let generation = try lock.withLock {
+            guard !enabled, startupPCM == nil, activeSample == nil else {
+                throw ComputerAPIError(httpStatus: 409, code: "stale_binding", message: "Microphone already in use.")
+            }
+            return reserveInputLocked(preroll: preparing ? capture : nil)
+        }
+        return Task {
+            try await withCheckedThrowingContinuation { continuation in
+                queue.async {
+                    continuation.resume(with: Result {
+                        try self.startInput(generation, bindingId: bindingId, streamMode: false, subscriber: nil,
+                                            capture: capture, preparing: preparing, recheckPermission: true)
+                    })
+                }
+            }
+        }
+    }
+
     public func prepareInput(for id: VoiceCaptureID) throws {
         try enable(bindingId: id.bindingId, streamMode: false, subscriber: nil, capture: id, preparing: true)
     }
@@ -350,7 +369,7 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
                 message: "Cannot enable continuous listening while a calibration sample capture is in progress."
             )
         }
-        if preparing && (enabled || capture?.requestId == nil) {
+        if (!enabled && startupPCM != nil) || (preparing && (enabled || capture?.requestId == nil)) {
             lock.unlock()
             throw ComputerAPIError(httpStatus: 409, code: "stale_binding", message: "Cannot replace an active microphone.")
         }
@@ -407,17 +426,30 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
             }
             return
         }
-        engineGeneration &+= 1
-        startGen = engineGeneration
-        startupPCM = []
-        // A tap may fire synchronously inside startAudioEngine. Arm the local
-        // meter now and never zero out the first callback when start returns.
-        preroll = preparing ? capture : nil
-        _latestInputRMS = 0.0
+        startGen = reserveInputLocked(preroll: preparing ? capture : nil)
         lock.unlock()
+        try startInput(startGen, bindingId: bindingId, streamMode: streamMode, subscriber: subscriber,
+                       capture: capture, preparing: preparing, recheckPermission: false)
+    }
 
+    private func reserveInputLocked(preroll: VoiceCaptureID?) -> UInt64 {
+        engineGeneration &+= 1
+        // A tap can fire synchronously inside startAudioEngine. Never reset the
+        // meter or discard that first callback when start returns.
+        startupPCM = []
+        self.preroll = preroll
+        _latestInputRMS = 0.0
+        return engineGeneration
+    }
+
+    private func startInput(_ startGen: UInt64, bindingId: String, streamMode: Bool, subscriber: Subscriber?,
+                            capture: VoiceCaptureID?, preparing: Bool, recheckPermission: Bool) throws {
         let handle: any VoiceAudioEngineHandle
         do {
+            if recheckPermission {
+                try requireMicrophonePermission("Microphone unavailable.")
+                guard lock.withLock({ engineGeneration == startGen }) else { throw CancellationError() }
+            }
             handle = try backend.startAudioEngine(voiceProcessing: true) { [weak self] pcm in
                 self?.ingestPCM(pcm, generation: startGen)
             }
@@ -535,7 +567,7 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         var startGen: UInt64 = 0
 
         lock.lock()
-        guard preroll == nil else {
+        guard preroll == nil, enabled || startupPCM == nil else {
             lock.unlock()
             throw ComputerAPIError(httpStatus: 409, code: "stale_binding", message: "Listening is starting.")
         }

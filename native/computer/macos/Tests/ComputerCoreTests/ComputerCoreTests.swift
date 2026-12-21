@@ -1483,7 +1483,7 @@ struct ComputerCoreTests {
         }
         let expectedPreRoll = Array(leadIn[(leadInCount - 4_000)..<leadInCount])
 
-        // 600 ms of speech (440 Hz tone, amplitude ~0.18 -> RMS ~0.127, triggers on first 10 ms strong frame!)
+        // 600 ms of speech (440 Hz tone, amplitude ~0.18 -> RMS ~0.127, requires the second frame to rule out a click)
         let speechCount = 9_600
         var speech = [Int16](repeating: 0, count: speechCount)
         for i in 0..<speechCount {
@@ -1513,7 +1513,7 @@ struct ComputerCoreTests {
             return nil
         }
 
-        #expect(onsets == [10.0], "Strong speech onset should trigger in 10 ms, got \(onsets)")
+        #expect(onsets == [20.0], "Strong speech needs 20 ms of acoustic evidence, got \(onsets)")
         #expect(utterances.count == 1)
         let u = try #require(utterances.first)
 
@@ -1616,7 +1616,7 @@ struct ComputerCoreTests {
 
         #expect(longUtterances.count == 1, "220 ms mid-sentence breath must stay in one multi-clause utterance")
         let longU = try #require(longUtterances.first)
-        #expect(longU.metrics.onsetDetectMs == 10.0)
+        #expect(longU.metrics.onsetDetectMs == 20.0)
         #expect(longU.metrics.eosDetectMs == 340.0)
         #expect(longU.metrics.trimSavedMs == 280.0)
         // Untrimmed: 250 + 1200 + 220 + 1200 + 340 = 3210 ms; trimmed: 2930 ms.
@@ -2113,7 +2113,7 @@ struct ComputerCoreTests {
         #expect(Array(firstB.pcm16[1_600..<(1_600 + 160)]) == Array(bindingBSpeech.prefix(160)))
 
         // 5. Also verify binding switch while MID-SPEECH clears inSpeech and leaks zero samples into binding C.
-        _ = vad.process([Int16](repeating: -9_000, count: 3_200)) // triggers active speech under binding B
+        _ = vad.process(bindingBSpeech.map { -$0 }) // Distinguishable voiced audio, not a DC offset.
         #expect(vad.isInSpeech == true)
         let (didResetC, wasInSpeechC) = vad.transitionBinding(to: "binding-C")
         #expect(didResetC == true && wasInSpeechC == true && !vad.isInSpeech)
@@ -3266,6 +3266,7 @@ struct ComputerCoreTests {
 
     @Test("Stage B D4/D5: POST /voice/cue is direct_ui only, strictly decoded, and every ended/refused code has English HUD copy")
     func stageBVoiceCueRouteAndCopy() async throws {
+        #expect(VoiceLockHUDCopy.endedKey(forCode: "startup_failed") == "voice_lock.ended.startup_failed")
         // --- Strict params: every cue name decodes, anything else is refused.
         for cue in VoiceLiveCue.allCases {
             let decoded = try JSONDecoder().decode(
@@ -3343,7 +3344,7 @@ struct ComputerCoreTests {
             "pill.close", "pill.placeholder.starting", "pill.placeholder.retry", "pill.mic.a11y_starting",
         ])
         #expect(VoiceLockHUDCopy.endedKey(forCode: "microphone_unavailable") == "voice_lock.ended.microphone_unavailable")
-        #expect(keys.count == 18)
+        #expect(keys.count == 19)
         for key in keys.sorted() {
             let value = try #require(table[key], "Missing English HUD string for \(key)")
             #expect(!value.isEmpty && !value.contains("\u{2014}"), "\(key) must not use an em dash")

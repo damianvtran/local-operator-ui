@@ -10,7 +10,7 @@ import Foundation
 /// - **250 ms circular pre-speech ring buffer** (`4,000` Int16 samples = 8 KB) continuously filled
 ///   during silence and prepended verbatim on speech onset -> zero clipped first syllables.
 /// - **Adaptive noise-floor EMA** (`alpha = 0.04`, clamped `[0.002, 0.025]`): ignores steady fan/AC
-///   hum and single-frame keyboard clicks while firing onset in `10–20 ms`.
+///   hum and single-frame keyboard clicks. Confirm onset in 20 ms (40 ms for low pitches).
 /// - **Adaptive dual-threshold hangover endpointing**:
 ///   - Short crisp commands (`voicedDurationMs < 2000`): endpoint after `260 ms` (`4,160` samples)
 ///     vs legacy `700 ms` -> cuts `440 ms` directly off turnaround latency.
@@ -200,6 +200,7 @@ public final class VoiceVADEngine {
     private var preRollRing: PreSpeechRingBuffer
     private var residual: [Int16] = []
     private var pendingOnsetFrames: [[Int16]] = []
+    private var pendingPlosive = false
     private var inSpeech = false
     private var speechFrames: [Int16] = []
     private var voicedSamplesSinceOnset: Int = 0
@@ -259,6 +260,7 @@ public final class VoiceVADEngine {
         inSpeech = false
         residual.removeAll(keepingCapacity: true)
         pendingOnsetFrames.removeAll(keepingCapacity: true)
+        pendingPlosive = false
         speechFrames.removeAll(keepingCapacity: false)
         streamChunkBuffer.removeAll(keepingCapacity: true)
         preRollRing.clear()
@@ -377,44 +379,75 @@ public final class VoiceVADEngine {
 
     // MARK: - Deterministic 10 ms Frame Processing
 
+    /// Both routes must reject a transient *before* any barge-in, UI or upload. Energy
+    /// alone cannot do that, however strong: one key click opens 1.5 s of stream tail.
+    /// Use the existing speech band and plosive follow-through rule, not a louder floor.
+    /// Keep every rejected frame in pre-roll so a real opening consonant survives.
+    private func confirmOnset(_ frame: [Int16], rms: Float) -> Bool {
+        let aboveFloor = rms >= currentOnsetThreshold
+        let zcr = aboveFloor ? Self.computeZCR(frame) : 0
+        let inBand = aboveFloor && zcr >= config.minSpeechZCR && zcr <= config.maxSpeechZCR
+        if inBand && Self.computeCrestFactor(frame, rms: rms) <= config.maxImpulseCrestFactor {
+            pendingOnsetFrames.append(frame)
+            let voicedCount = pendingOnsetFrames.count - (pendingPlosive ? 1 : 0)
+            guard voicedCount >= config.consecutiveOnsetFramesRequired else { return false }
+            if zcr >= 0.020 { return true }
+            // A 10 ms mean-removed half-cycle looks voiced. Use the same 40 ms
+            // low-register check as the utterance classifier before publishing it.
+            guard voicedCount >= 4 else { return false }
+            if Self.computeZCR(pendingOnsetFrames.suffix(4).flatMap { $0 }) >= 0.0085 { return true }
+            // Release failed candidates as a unit. Holding a sliding window open
+            // indefinitely would also suppress the stream's silence keepalives.
+            droppedTransientCount += 1
+            returnPendingToPreRoll()
+            return false
+        }
+        returnPendingToPreRoll()
+        if inBand {
+            // Keep one opening burst for the utterance classifier. It never counts
+            // as onset evidence, but can be credited after voiced follow-through.
+            pendingOnsetFrames.append(frame)
+            pendingPlosive = true
+            return false
+        }
+        if !aboveFloor {
+            let updated = noiseFloorEMA * (1.0 - config.noiseFloorAlpha) + rms * config.noiseFloorAlpha
+            noiseFloorEMA = Self.clamp(updated, min: config.noiseFloorMin, max: config.noiseFloorMax)
+        } else {
+            droppedTransientCount += 1
+        }
+        preRollRing.push(frame)
+        return false
+    }
+
+    private func returnPendingToPreRoll() {
+        guard !pendingOnsetFrames.isEmpty else { return }
+        for pending in pendingOnsetFrames { preRollRing.push(pending) }
+        pendingOnsetFrames.removeAll(keepingCapacity: true)
+        pendingPlosive = false
+    }
+
     private func processExactFrame(_ frame: [Int16], events: inout [Event]) {
-        if config.streamMode {
-            processStreamSquelchFrame(frame, events: &events)
+        let rms = Self.computeRMS(frame)
+        if config.streamMode { streamClockSamples += UInt64(frame.count) }
+        if !inSpeech {
+            if confirmOnset(frame, rms: rms) {
+                let onsetMs = Double(pendingOnsetFrames.count * frame.count) * 1000.0 / Double(config.sampleRate)
+                if config.streamMode {
+                    triggerStreamOnset(pendingFrames: pendingOnsetFrames, rms: rms, onsetMs: onsetMs,
+                                       endOffset: streamClockSamples, events: &events)
+                } else {
+                    triggerOnset(pendingFrames: pendingOnsetFrames, rms: rms, onsetMs: onsetMs, events: &events)
+                }
+                pendingOnsetFrames.removeAll(keepingCapacity: true)
+                pendingPlosive = false
+            } else if config.streamMode && pendingOnsetFrames.isEmpty {
+                emitSilenceGapIfDue(events: &events)
+            }
             return
         }
-        let rms = Self.computeRMS(frame)
-        let frameMs = Double(frame.count) * 1000.0 / Double(config.sampleRate)
-
-        if !inSpeech {
-            let onsetThreshold = currentOnsetThreshold
-            let strongThreshold = currentStrongOnsetThreshold
-
-            if rms >= strongThreshold {
-                // Single strong speech frame triggers immediately in ~10 ms (or 20 ms if following a pending frame).
-                let onsetMs = Double(pendingOnsetFrames.count + 1) * frameMs
-                triggerOnset(pendingFrames: pendingOnsetFrames, currentFrame: frame, rms: rms, onsetMs: onsetMs, events: &events)
-                pendingOnsetFrames.removeAll(keepingCapacity: true)
-            } else if rms >= onsetThreshold {
-                pendingOnsetFrames.append(frame)
-                if pendingOnsetFrames.count >= config.consecutiveOnsetFramesRequired {
-                    let onsetMs = Double(pendingOnsetFrames.count) * frameMs
-                    let frames = pendingOnsetFrames
-                    pendingOnsetFrames.removeAll(keepingCapacity: true)
-                    triggerOnset(pendingFrames: frames, currentFrame: nil, rms: rms, onsetMs: onsetMs, events: &events)
-                }
-            } else {
-                // Silence frame: return any single-frame transient back into the ring buffer,
-                // update ambient noise-floor EMA, and push this frame into the pre-roll ring.
-                if !pendingOnsetFrames.isEmpty {
-                    for pending in pendingOnsetFrames {
-                        preRollRing.push(pending)
-                    }
-                    pendingOnsetFrames.removeAll(keepingCapacity: true)
-                }
-                let updated = noiseFloorEMA * (1.0 - config.noiseFloorAlpha) + rms * config.noiseFloorAlpha
-                noiseFloorEMA = Self.clamp(updated, min: config.noiseFloorMin, max: config.noiseFloorMax)
-                preRollRing.push(frame)
-            }
+        if config.streamMode {
+            processStreamSquelchFrame(frame, rms: rms, events: &events)
             return
         }
 
@@ -450,71 +483,18 @@ public final class VoiceVADEngine {
 
     // MARK: - Stage B Stream-Squelch State Machine (Zero ML, 0 KB/s Idle Uplink)
 
-    private func processStreamSquelchFrame(_ frame: [Int16], events: inout [Event]) {
-        let rms = Self.computeRMS(frame)
-        let frameMs = Double(frame.count) * 1000.0 / Double(config.sampleRate)
-        let frameEndOffset = streamClockSamples + UInt64(frame.count)
-        streamClockSamples = frameEndOffset
+    private func emitSilenceGapIfDue(events: inout [Event]) {
+        guard streamClockSamples >= lastSilenceAnchorOffset else { return }
+        let elapsed = streamClockSamples - lastSilenceAnchorOffset
+        guard elapsed >= UInt64(config.streamSilenceGapIntervalSamples) else { return }
+        let gapMs = max(1, Int((elapsed * 1000) / UInt64(config.sampleRate)))
+        let offset = max(streamClockSamples, lastEmittedEndOffset)
+        events.append(.silenceGap(SilenceGap(durationMs: gapMs, pcmOffsetSamples: offset)))
+        lastEmittedEndOffset = offset
+        lastSilenceAnchorOffset = offset
+    }
 
-        if !inSpeech {
-            let onsetThreshold = currentOnsetThreshold
-            let strongThreshold = currentStrongOnsetThreshold
-
-            if rms >= strongThreshold {
-                let onsetMs = Double(pendingOnsetFrames.count + 1) * frameMs
-                let pending = pendingOnsetFrames
-                pendingOnsetFrames.removeAll(keepingCapacity: true)
-                triggerStreamOnset(
-                    pendingFrames: pending,
-                    currentFrame: frame,
-                    rms: rms,
-                    onsetMs: onsetMs,
-                    endOffset: frameEndOffset,
-                    events: &events
-                )
-            } else if rms >= onsetThreshold {
-                pendingOnsetFrames.append(frame)
-                if pendingOnsetFrames.count >= config.consecutiveOnsetFramesRequired {
-                    let onsetMs = Double(pendingOnsetFrames.count) * frameMs
-                    let pending = pendingOnsetFrames
-                    pendingOnsetFrames.removeAll(keepingCapacity: true)
-                    triggerStreamOnset(
-                        pendingFrames: pending,
-                        currentFrame: nil,
-                        rms: rms,
-                        onsetMs: onsetMs,
-                        endOffset: frameEndOffset,
-                        events: &events
-                    )
-                }
-            } else {
-                // Squelched silence frame: return any single-frame transient to pre-roll ring,
-                // update noise-floor EMA, and emit periodic `silenceGap` every 5 s with 0 PCM bytes.
-                if !pendingOnsetFrames.isEmpty {
-                    for pending in pendingOnsetFrames {
-                        preRollRing.push(pending)
-                    }
-                    pendingOnsetFrames.removeAll(keepingCapacity: true)
-                }
-                let updated = noiseFloorEMA * (1.0 - config.noiseFloorAlpha) + rms * config.noiseFloorAlpha
-                noiseFloorEMA = Self.clamp(updated, min: config.noiseFloorMin, max: config.noiseFloorMax)
-                preRollRing.push(frame)
-
-                let silenceInterval = UInt64(config.streamSilenceGapIntervalSamples)
-                if streamClockSamples >= lastSilenceAnchorOffset {
-                    let elapsedSilence = streamClockSamples - lastSilenceAnchorOffset
-                    if elapsedSilence >= silenceInterval {
-                        let gapMs = max(1, Int((elapsedSilence * 1000) / UInt64(config.sampleRate)))
-                        let gapOffset = max(streamClockSamples, lastEmittedEndOffset)
-                        events.append(.silenceGap(SilenceGap(durationMs: gapMs, pcmOffsetSamples: gapOffset)))
-                        lastEmittedEndOffset = gapOffset
-                        lastSilenceAnchorOffset = gapOffset
-                    }
-                }
-            }
-            return
-        }
-
+    private func processStreamSquelchFrame(_ frame: [Int16], rms: Float, events: inout [Event]) {
         // Active stream: forward 40 ms PCM16 chunks continuously; server Silero VAD + scribe_v3_live own endpointing.
         peakRMS = max(peakRMS, rms)
         streamChunkBuffer.append(contentsOf: frame)
@@ -541,7 +521,6 @@ public final class VoiceVADEngine {
 
     private func triggerStreamOnset(
         pendingFrames: [[Int16]],
-        currentFrame: [Int16]?,
         rms: Float,
         onsetMs: Double,
         endOffset: UInt64,
@@ -559,9 +538,7 @@ public final class VoiceVADEngine {
             burstSamples.append(contentsOf: pending)
             peakRMS = max(peakRMS, Self.computeRMS(pending))
         }
-        if let currentFrame {
-            burstSamples.append(contentsOf: currentFrame)
-        }
+
 
         // Clamp burst start against `lastEmittedEndOffset` so offsets are strictly monotonic non-decreasing
         // and no samples are ever duplicated across resume boundaries.
@@ -612,7 +589,6 @@ public final class VoiceVADEngine {
 
     private func triggerOnset(
         pendingFrames: [[Int16]],
-        currentFrame: [Int16]?,
         rms: Float,
         onsetMs: Double,
         events: inout [Event]
@@ -640,12 +616,7 @@ public final class VoiceVADEngine {
             peakRMS = max(peakRMS, pendingRMS)
             recordVoicedFramePlausibility(pending, rms: pendingRMS)
         }
-        if let currentFrame {
-            speechFrames.append(contentsOf: currentFrame)
-            voicedSamplesSinceOnset += currentFrame.count
-            samplesSinceOnset += currentFrame.count
-            recordVoicedFramePlausibility(currentFrame, rms: rms)
-        }
+
 
         events.append(.speechOnset(onsetDetectMs: onsetMs))
     }

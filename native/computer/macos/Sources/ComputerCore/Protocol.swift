@@ -38,6 +38,8 @@ public enum ComputerProtocol {
         // direct event, `POST /voice/cue`, and the in-band `stream.discard` marker. Electron main
         // only declares host routing to a companion that advertises this capability.
         "voice_host_routing",
+        // A host must not send editable, unadmitted words to older companions.
+        "voice_review_draft",
         "cursor",
         "screen_recording_video",
         "key_phases",
@@ -2773,6 +2775,7 @@ public enum VoiceLockHUDCopy {
         "voice_profile_recalibration_required",
         "personal_auth_required",
         "microphone_unavailable",
+        "startup_failed",
         "live_unavailable",
     ]
 
@@ -2787,6 +2790,7 @@ public enum VoiceLockHUDCopy {
         case "superseded": return "voice_lock.ended.superseded"
         case "voice_not_enabled": return "voice_lock.ended.voice_not_enabled"
         case "microphone_unavailable": return "voice_lock.ended.microphone_unavailable"
+        case "startup_failed": return "voice_lock.ended.startup_failed"
         case "voice_profile_not_found", "voice_profile_recalibration_required":
             return "voice_lock.ended.profile_needed"
         case "personal_auth_required": return "voice_lock.ended.personal_auth"
@@ -3370,6 +3374,9 @@ public struct DirectAckParams: Decodable, Equatable, Sendable {
     public let accepted: Bool
     public let error: String?
     public let partialTranscript: String?
+    /// An unsent Stage A draft, never a transcript or a command. The companion
+    /// must also check ownership against the current utterance at delivery.
+    public let reviewDraft: String?
 
     private enum CodingKeys: String, CodingKey { case voiceCapture = "voice_capture" }
 
@@ -3378,6 +3385,7 @@ public struct DirectAckParams: Decodable, Equatable, Sendable {
         accepted: Bool,
         error: String? = nil,
         partialTranscript: String? = nil,
+        reviewDraft: String? = nil,
         voiceCapture: VoiceCaptureID? = nil
     ) {
         self.voiceCapture = voiceCapture
@@ -3385,6 +3393,7 @@ public struct DirectAckParams: Decodable, Equatable, Sendable {
         self.accepted = accepted
         self.error = error
         self.partialTranscript = partialTranscript
+        self.reviewDraft = reviewDraft
     }
 
     public init(from decoder: Decoder) throws {
@@ -3393,7 +3402,7 @@ public struct DirectAckParams: Decodable, Equatable, Sendable {
             throw RequestValidationError.invalidParams("/direct/ack params must be a JSON object.")
         }
         self.voiceCapture = try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(VoiceCaptureID.self, forKey: .voiceCapture)
-        let allowed: Set<String> = ["voice_capture", "request_id", "accepted", "error", "partial_transcript"]
+        let allowed: Set<String> = ["voice_capture", "request_id", "accepted", "error", "partial_transcript", "review_draft"]
         for key in dict.keys where !allowed.contains(key) {
             throw RequestValidationError.unknownField("params.\(key)")
         }
@@ -3420,6 +3429,16 @@ public struct DirectAckParams: Decodable, Equatable, Sendable {
             self.partialTranscript = partialStr
         } else {
             self.partialTranscript = nil
+        }
+        if let draft = dict["review_draft"], draft != .null {
+            guard case let .string(text) = draft, accepted, voiceCapture == nil, error == nil,
+                  partialTranscript == nil, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  text.count <= ComputerProtocol.maxTextLength else {
+                throw RequestValidationError.invalidParams("Invalid /direct/ack review_draft.")
+            }
+            self.reviewDraft = text
+        } else {
+            self.reviewDraft = nil
         }
     }
 }

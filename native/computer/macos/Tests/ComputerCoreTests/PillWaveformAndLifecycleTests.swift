@@ -127,6 +127,190 @@ struct PillWaveformAndLifecycleTests {
 
     // MARK: - 3. VoiceCaptureCoordinator RMS Metering & VoiceProcessingIO Silent-Stream Fallback
 
+    @Test("A blocked input start does not block claim, cancel or dismissal", arguments: [false, true])
+    @MainActor
+    func voiceStartupOverlap(cancel: Bool) async throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let backend = TestVoiceFallbackBackend(supportsFallback: false, startupPCM: [123])
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: TestVoiceClock())
+        let app = CompanionAppDelegate(options: CompanionLaunchOptions(disableHotkey: true, isHeadless: true),
+                                       voiceManager: VoiceCaptureManager(coordinator: coordinator))
+        let context = AuthenticatedRequestContext(requestId: "sim", invocationSource: .directUI,
+            sessionId: "fixture", turnId: nil, workerId: nil, leaseId: nil, hasValidControlKey: true)
+        let poll = DirectEventsParams(hostVoiceRouting: true)
+        _ = try await app.handleDirectEvents(context: context, params: poll)
+        let pill = app.prepareDirectSummon()
+        pill.prewarmOffscreen()
+        let row = try #require(pill.inputField?.superview as? PillRowView)
+        let (entered, signal) = AsyncStream<Void>.makeStream()
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal(); pill.onEscape?() }
+        backend.beforeReturn = {
+            signal.yield(())
+            signal.finish()
+            if Thread.isMainThread { Issue.record("CoreAudio startup blocked AppKit") }
+            else { release.wait() }
+        }
+        row.onToggleMic?()
+        for await _ in entered { break }
+        let events = try await app.handleDirectEvents(context: context, params: poll)
+        let id = try #require(events.events.first?.voiceCapture)
+        let claim = try await app.handleDirectAck(context: context, params: DirectAckParams(
+            requestId: try #require(id.requestId), accepted: true, voiceCapture: id))
+        #expect(claim.voiceClaim == id && coordinator.listeningRequested && !coordinator.isListening)
+        #expect(!row.showsWaveform)
+        if cancel { row.onEscape?() }
+        release.signal()
+        await app.waitForVoiceStartup()
+        #expect(coordinator.isListening == !cancel && row.showsWaveform == !cancel)
+        let engine = try #require(backend.handles.first)
+        #expect(engine.stopped == cancel)
+        if cancel {
+            #expect(throws: ComputerAPIError.self) {
+                _ = try app.startHostVoice(bindingId: id.bindingId, capture: id) {
+                    try coordinator.openVoiceStream(bindingId: id.bindingId, capture: id)
+                }
+            }
+            #expect(backend.handles.count == 1 && coordinator.latestInputRMS == 0)
+            return
+        }
+        _ = try app.startHostVoice(bindingId: id.bindingId, capture: id) {
+            try coordinator.openVoiceStream(bindingId: id.bindingId, capture: id)
+        }
+        func cue(_ cue: VoiceLiveCue, _ code: String? = nil) async throws {
+            let result = try await app.handleVoiceCue(context: context, params: VoiceCueParams(
+                bindingId: id.bindingId, cue: cue, code: code, voiceCapture: id))
+            #expect(result.applied)
+        }
+        try await cue(.listening, "try_again") // passive filter from an older host
+        #expect(row.showsWaveform)
+        try await cue(.verifying)
+        #expect(!row.showsWaveform)
+        try await cue(.listening, "try_again") // Verification alone does not imply an attempted command either.
+        #expect(row.showsWaveform)
+        try await cue(.listening)
+        #expect(row.showsWaveform)
+    }
+
+    @Test("Only the current Stage A utterance can become an editable, unsent draft",
+          arguments: ["review", "empty", "edit", "typed", "partial", "hidden", "muted", "wrong",
+                      "superseded", "admitted", "rebound", "restarted"])
+    @MainActor
+    func voiceReviewDraft(phase: String) async throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let backend = TestVoiceFallbackBackend(supportsFallback: false)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: TestVoiceClock())
+        let app = CompanionAppDelegate(options: CompanionLaunchOptions(disableHotkey: true, isHeadless: true),
+                                       voiceManager: VoiceCaptureManager(coordinator: coordinator))
+        let context = AuthenticatedRequestContext(requestId: "sim", invocationSource: .directUI,
+            sessionId: "fixture", turnId: nil, workerId: nil, leaseId: nil, hasValidControlKey: true)
+        let poll = DirectEventsParams(hostVoiceRouting: phase == "restarted" ? nil : false)
+        _ = try await app.handleDirectEvents(context: context, params: poll)
+        let pill = app.prepareDirectSummon()
+        pill.prewarmOffscreen()
+        defer { pill.onEscape?() }
+        let row = try #require(pill.inputField?.superview as? PillRowView)
+        row.onToggleMic?()
+        await app.waitForVoiceStartup()
+        let command = (0..<3_200).map { Int16(6500 * sin(Double($0) * 0.137)) } + [Int16](repeating: 0, count: 6_400)
+        backend.pushPCM(command)
+        let events = try await app.handleDirectEvents(context: context, params: poll)
+        let request = try #require(events.events.last?.requestId)
+        #expect(events.events.last?.kind == .voiceUtterance && row.showsWaveform)
+        var target = request
+        switch phase {
+        case "hidden": row.onEscape?()
+        case "muted": row.onToggleMic?()
+        case "rebound": _ = app.prepareDirectSummon()
+        case "restarted": // A legacy host does not supply a capture id for either press.
+            row.onToggleMic?()
+            row.onToggleMic?()
+            await app.waitForVoiceStartup()
+            #expect(coordinator.isListening)
+        case "wrong": target = "not-an-utterance"
+        case "superseded": backend.pushPCM(command)
+        case "edit", "typed":
+            row.inputField.stringValue = "newer edit"
+            row.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+            if phase == "typed" {
+                pill.onSubmit?("newer edit")
+                let submits = try await app.handleDirectEvents(context: context, params: poll)
+                target = try #require(submits.events.last?.requestId)
+            }
+        default: break
+        }
+        let ack = DirectAckParams(requestId: target, accepted: true,
+            partialTranscript: ["partial", "admitted"].contains(phase) ? "admitted" : nil,
+            reviewDraft: ["empty", "admitted"].contains(phase) ? nil : "review me")
+        _ = try await app.handleDirectAck(context: context, params: ack)
+        let after = try await app.handleDirectEvents(context: context, params: DirectEventsParams(afterSeq: events.latestSeq))
+        if phase == "review" {
+            #expect(!coordinator.listeningRequested && backend.handles.first?.stopped == true)
+            #expect(row.inputField.stringValue == "review me" && row.inputField.isEditable)
+            #expect(after.events.map(\.kind) == [.voiceMute])
+            row.inputField.stringValue = "explicit edit"
+            _ = try await app.handleDirectAck(context: context, params: ack)
+            #expect(row.inputField.stringValue == "explicit edit")
+        } else if phase == "edit" || phase == "typed" {
+            #expect(row.inputField.stringValue == "newer edit")
+        } else {
+            #expect(row.inputField.stringValue.isEmpty)
+            if phase == "empty" { #expect(row.showsWaveform && coordinator.isListening && after.events.isEmpty) }
+            if phase == "admitted" { #expect(!row.showsWaveform && coordinator.isListening) }
+        }
+    }
+
+    @Test("Draft acknowledgement is capability gated and cannot double as admission")
+    func voiceReviewWire() throws {
+        #expect(ComputerProtocol.defaultCapabilities.contains("voice_review_draft"))
+        func decode(_ fields: String) throws -> DirectAckParams {
+            try JSONDecoder().decode(DirectAckParams.self, from: Data("{\"request_id\":\"x\",\(fields)}".utf8))
+        }
+        #expect(try decode(#""accepted":true,"review_draft":"review""#).reviewDraft == "review")
+        for bad in [#""accepted":false,"review_draft":"review""#, #""accepted":true,"review_draft":1"#,
+                    #""accepted":true,"review_draft":" ""#, #""accepted":true,"review_draft":"review","partial_transcript":"draft""#] {
+            #expect(throws: RequestValidationError.self) { _ = try decode(bad) }
+        }
+    }
+
+    @Test("A click, key clack, hum, DC or hiss cannot open the stream, signal onset or interrupt playback")
+    func passiveAcousticGate() throws {
+        func tone(_ hz: Double, _ frames: Int, amp: Double = 5400) -> [Int16] {
+            (0..<(160 * frames)).map { Int16(amp * sin(2 * .pi * hz * Double($0) / 16_000)) }
+        }
+        var click = [Int16](repeating: 0, count: 160)
+        click[15] = 28_000
+        let tail = [Int16](repeating: 0, count: 25_600)
+        // The 10 ms plosive is part of a minimum-length (100 ms) utterance, not
+        // a reason to lose either the command or the earliest 10 ms of pre-roll.
+        let command = [Int16](repeating: 2, count: 4_000) + click + tone(220, 9)
+        let spoken = VoiceVADEngine().process(command + tail).compactMap { event -> VoiceVADEngine.Utterance? in
+            if case let .utterance(utterance) = event { return utterance }
+            return nil
+        }
+        #expect(spoken.count == 1 && spoken.first?.pcm16.starts(with: command) == true)
+        let hum = VoiceVADEngine(config: .streamSquelch).process(tone(60, 500))
+        #expect(hum.count == 1)
+        guard case .silenceGap = hum.first else { Issue.record("Missing keepalive during hum"); return }
+        let noise = [click, click + tone(6_000, 3), click + tone(50, 12), tone(60, 40),
+                     tone(440, 1), [Int16](repeating: 4_000, count: 1_600), tone(5_500, 20)]
+        for stream in [false, true] {
+            let backend = TestVoiceFallbackBackend(supportsFallback: false)
+            let coordinator = VoiceCaptureCoordinator(backend: backend, clock: TestVoiceClock())
+            defer { coordinator.disable(discardStream: true) }
+            let reactions = TestAtomicCounter()
+            coordinator.setCallbacks(onSpeechStateChanged: { _ in reactions.increment() },
+                onSpeechOnset: { _, _, _ in reactions.increment() }, onBargeIn: { reactions.increment() },
+                onUtterance: { _ in reactions.increment() }, onPCMChunk: { _, _ in reactions.increment() })
+            try coordinator.enable(bindingId: "test", streamMode: stream)
+            coordinator.setPlaybackSpeaking(true)
+            for clip in noise { backend.pushPCM(clip + tail) }
+            #expect(reactions.value == 0)
+            backend.pushPCM(click + tone(85, 10, amp: stream ? 155 : 5400) + tail)
+            #expect(reactions.value > 0)
+        }
+    }
+
     @Test("A private prefix reaches only the exact admitted generation; rejection, revoke and late taps discard")
     func gatedPreroll() async throws {
         let pcm = (0..<1280).map { Int16(sin(2 * .pi * 440 * Double($0) / 16_000) * 8_000) }
@@ -219,6 +403,7 @@ struct PillWaveformAndLifecycleTests {
         let pill = app.prepareDirectSummon()
         defer { pill.onEscape?() }
         pill.onToggleMic?()
+        await app.waitForVoiceStartup()
         let events = try await app.handleDirectEvents(context: context, params: poll)
         let id = try #require(events.events.first?.voiceCapture)
         let ack = DirectAckParams(requestId: try #require(id.requestId), accepted: true, voiceCapture: id)
@@ -267,6 +452,7 @@ struct PillWaveformAndLifecycleTests {
             #expect(failure.kind == .voiceMute && failure.voiceCapture == id && failure.reason == "input_failed")
         }
         pill.onToggleMic?()
+        await app.waitForVoiceStartup()
         app.failPendingClaim(id)
         #expect(throws: ComputerAPIError.self) { _ = try adopt() }
         #expect(backend.handles.count == 2 && coordinator.isListening)
@@ -299,6 +485,7 @@ struct PillWaveformAndLifecycleTests {
         let row = try #require(pill.inputField?.superview as? PillRowView)
         #expect(backend.handles.isEmpty)
         row.onToggleMic?()
+        await app.waitForVoiceStartup()
         #expect(coordinator.isListening && row.showsWaveform)
         row.onEscape?()
         #expect(!coordinator.listeningRequested && backend.handles.last?.stopped == true)
@@ -313,6 +500,7 @@ struct PillWaveformAndLifecycleTests {
         for _ in 0..<15 {
             let start = ProcessInfo.processInfo.systemUptime
             summon(typing: false)
+            await app.waitForVoiceStartup()
             let rms = coordinator.latestInputRMS
             times.append((ProcessInfo.processInfo.systemUptime - start) * 1000)
             #expect(rms > 0 && row.showsWaveform)
@@ -337,6 +525,7 @@ struct PillWaveformAndLifecycleTests {
         row.onToggleMic?()
         row.onToggleMic?()
         row.onToggleMic?()
+        await app.waitForVoiceStartup()
         let warm = try await app.handleDirectEvents(context: context, params: poll)
         let event = try #require(warm.events.last)
         #expect(event.kind == .voiceToggle && event.reason == "stage_a_resume" && coordinator.isListening)
@@ -366,6 +555,7 @@ struct PillWaveformAndLifecycleTests {
         _ = try await app.handleDirectEvents(context: context, params: DirectEventsParams(hostVoiceRouting: false))
         let pill = app.prepareDirectSummon()
         pill.onToggleMic?()
+        await app.waitForVoiceStartup()
         if spoken {
             backend.pushPCM(Array(repeating: 0, count: 3200))
             backend.pushPCM((0..<12_800).map { Int16(6500 * sin(Double($0) * 0.137)) })

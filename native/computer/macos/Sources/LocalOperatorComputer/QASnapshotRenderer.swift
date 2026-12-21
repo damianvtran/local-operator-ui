@@ -1571,6 +1571,7 @@ public final class QASnapshotRenderer {
             "pill.mic.a11y_starting",
             "pill.placeholder.retry",
             "voice_lock.ended.microphone_unavailable",
+            "voice_lock.ended.startup_failed",
         ]
         for locale in ["en", "es", "fr", "hi", "ru", "ur", "vi", "zh-Hans"] {
             for key in waveBKeys {
