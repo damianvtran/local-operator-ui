@@ -934,3 +934,53 @@ test("navigation style and badges update the SAME preview nodes: list by default
 	assert.equal(q("[data-attention-dot]"), 0);
 	assert.equal(q("button, a, input, [tabindex]"), 0, "still nothing to focus");
 });
+
+test("Agent and team draws only agent headings, pinned first inside a group, whatever Pinned chats or the tag switch say", async (t) => {
+	const drawn = async (groupBy, pinnedChats, tagsEnabled) => {
+		reset();
+		store.setState({
+			chatSidebarView: { ...lib.DEFAULT_SIDEBAR_VIEW, groupBy, tagsEnabled },
+			sidebarAppearance: { ...lib.DEFAULT_SIDEBAR_APPEARANCE, pinnedChats },
+		});
+		const { container } = await mount(t, settings(true));
+		const root = container.querySelector("[data-sidebar-appearance-preview]");
+		return [
+			...root.querySelectorAll("[data-preview-heading], [data-preview-row]"),
+		].map(
+			(node) =>
+				node.getAttribute("data-preview-row") ??
+				node.textContent.replace(TRAILING_COUNT, ""),
+		);
+	};
+	const agent = [
+		"Default agent",
+		// Pin order (report, then launch) leads; then the unpinned bound chat.
+		"report",
+		"launch",
+		"budget",
+		"Ungrouped",
+		"question",
+	];
+	const flat = ["launch", "report", "question", "budget"];
+	const tag = ["Work", "launch", "question", "Home", "report", "budget"];
+	for (const pinnedChats of ["today", "list", "tag"]) {
+		for (const tagsEnabled of [false, true]) {
+			const label = `pinnedChats=${pinnedChats} tagsEnabled=${tagsEnabled}`;
+			assert.deepEqual(
+				await drawn("agent", pinnedChats, tagsEnabled),
+				agent,
+				label,
+			);
+			assert.deepEqual(
+				await drawn("flat", pinnedChats, tagsEnabled),
+				flat,
+				label,
+			);
+			assert.deepEqual(
+				await drawn("tag", pinnedChats, tagsEnabled),
+				tag,
+				label,
+			);
+		}
+	}
+});
