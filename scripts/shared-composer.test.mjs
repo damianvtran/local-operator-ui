@@ -162,6 +162,12 @@ for (const [key, value] of Object.entries({
 	InputEvent: window.InputEvent,
 	MouseEvent: window.MouseEvent,
 	ClipboardEvent: window.ClipboardEvent,
+	// Exercise Electron's native sizing path; font-family.test covers the
+	// measured fallback. jsdom itself does not implement layout.
+	CSS: {
+		supports: (property, value) =>
+			property === "field-sizing" && value === "content",
+	},
 	getComputedStyle: window.getComputedStyle.bind(window),
 	IS_REACT_ACT_ENVIRONMENT: true,
 	ResizeObserver: class {
@@ -878,6 +884,48 @@ test("the composer notice renders the keyed connect-provider action", async () =
 /* ------------------------------------------------------------------ */
 /* 1. The mount blocker: no QueryClient provider, no throw              */
 /* ------------------------------------------------------------------ */
+
+test("the composer leaves fractional line heights and capped overflow to native field sizing", async () => {
+	try {
+		const frame = await mount({ autoFocus: false });
+		const field = frame.textarea();
+		// The real one-line box is 34.398px. Both DOM height getters return
+		// 34, but writing that integer back creates a half-pixel scroll range.
+		Object.defineProperties(field, {
+			clientHeight: { value: 34 },
+			scrollHeight: { get: () => (field.value.includes("\n") ? 124 : 34) },
+		});
+		const check = (cap) => {
+			assert.equal(field.style.height, "");
+			assert.equal(field.style.overflowY, "");
+			assert.ok(field.classList.contains("field-sizing-content"));
+			assert.ok(field.classList.contains("overflow-y-auto"));
+			assert.ok(field.classList.contains(cap));
+		};
+		check("max-h-28");
+		for (const draft of ["Hi", "a\nb\nc\nd\ne", "Short again", ""]) {
+			await editField(field, draft);
+			assert.equal(field.value, draft);
+			check("max-h-28");
+		}
+		await frame.rerender({
+			isSmallView: true,
+			hostNotice: {
+				id: "gate",
+				node: null,
+				blocksInput: true,
+				placeholder: "A host explanation that can wrap in a narrow column.",
+			},
+		});
+		assert.ok(field.readOnly);
+		check("max-h-24");
+		await frame.rerender({});
+		assert.equal(field.readOnly, false);
+		check("max-h-28");
+	} finally {
+		await act(async () => root?.unmount());
+	}
+});
 
 test("session metadata rerenders preserve the composer's existing draft caret", async () => {
 	try {
