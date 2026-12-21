@@ -2,7 +2,6 @@ import AppKit
 import CoreGraphics
 import Foundation
 import QuartzCore
-import os
 import ComputerCore
 
 /// Borderless, click-through, non-activating `NSPanel` hosting the visible agent cursor overlay.
@@ -13,10 +12,12 @@ import ComputerCore
 /// - `sharingType = .none`: NEVER contaminates Tier 1 / Tier 2 vision screenshots (`SCScreenshotManager` / `SCStream`).
 /// - Only an explicit desktop presentation floats. App feedback stays at its target's level.
 public final class AgentCursorPanel: NSPanel {
-    // AX lookups off main must ignore exactly our panel, not every window
-    // belonging to the same process or sharing its (now ordinary) level.
-    private nonisolated static let cursorID = OSAllocatedUnfairLock<CGWindowID?>(initialState: nil)
-    nonisolated static var overlayWindowID: CGWindowID? { cursorID.withLock { $0 } }
+    // Only the MainActor paint path reads these. Weak entries cannot survive
+    // destruction of a panel and accidentally hide a reused window number.
+    private static let panels = NSHashTable<AgentCursorPanel>.weakObjects()
+    static var visibleIDs: Set<String> {
+        Set(panels.allObjects.compactMap { $0.isVisible ? String($0.windowNumber) : nil })
+    }
 
     public override var canBecomeKey: Bool { false }
     public override var canBecomeMain: Bool { false }
@@ -38,8 +39,7 @@ public final class AgentCursorPanel: NSPanel {
         backgroundColor = .clear
         hasShadow = false
         ignoresMouseEvents = true
-        let number = CGWindowID(exactly: windowNumber)
-        Self.cursorID.withLock { $0 = number }
+        Self.panels.add(self)
         level = .normal
         isMovable = false
         animationBehavior = .none // Never add an implicit window fade to an immediate yield.
@@ -760,7 +760,9 @@ public final class AgentCursorOverlay: @unchecked Sendable {
     @MainActor private var panel: AgentCursorPanel?
     @MainActor private var cursorView: AgentCursorView?
     @MainActor private var ttlTimer: Timer?
-    @MainActor private var animTimer: Timer?
+    // The main run loop retains the animation through its last visible frame,
+    // even after its lease is removed. The overlay must not own a timer cycle.
+    @MainActor private weak var animTimer: Timer?
     private enum Purpose: Sendable {
         case explicit
         case action(CursorClickTarget?)
@@ -1016,8 +1018,10 @@ public final class AgentCursorOverlay: @unchecked Sendable {
     }
 
     private func onMain(generation: UInt64, _ work: @escaping @MainActor @Sendable (AgentCursorOverlay) -> Void) {
-        let apply: @MainActor @Sendable () -> Void = { [weak self] in
-            guard let self, self.stateGate.isCurrentGeneration(generation) else { return }
+        // A released client's registry entry has already gone away. Keep its
+        // panel alive until main performs the generation-checked teardown.
+        let apply: @MainActor @Sendable () -> Void = {
+            guard self.stateGate.isCurrentGeneration(generation) else { return }
             work(self)
         }
         if Thread.isMainThread {
@@ -1223,8 +1227,7 @@ public final class AgentCursorOverlay: @unchecked Sendable {
             let interval = resting ? CursorVisualTail.fadeDuration : 1.0 / 60
             guard animTimer?.timeInterval != interval else { return }
             animTimer?.invalidate()
-            let timer = Timer(timeInterval: interval, repeats: true) { [weak self] timer in
-                guard let self else { timer.invalidate(); return }
+            let timer = Timer(timeInterval: interval, repeats: true) { _ in
                 MainActor.assumeIsolated {
                     self.updateAnimationOnMain(now: ProcessInfo.processInfo.systemUptime)
                 }
@@ -1305,7 +1308,8 @@ public final class AgentCursorOverlay: @unchecked Sendable {
                   let stack = AccessibilityEngine.cursorWindows(aboveAndIncluding: id, includeOverlay: true),
                   let plane = CursorExposure(anchor: binding, windows: stack, screen: screen,
                                              visibleScreen: visibleScreen,
-                                             ignoringPanel: AgentCursorPanel.overlayWindowID,
+                                             ignoringPanel: panel.flatMap { CGWindowID(exactly: $0.windowNumber) },
+                                             cursorPanels: AgentCursorPanel.visibleIDs,
                                              displayBounds: AccessibilityEngine.activeDisplayBounds()) else {
                 // Only end playback if the lease already finished (tail active). During an
                 // active lease, transiently pause visibility while occluded so a 1-frame menu
