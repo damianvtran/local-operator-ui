@@ -324,11 +324,13 @@ export const SidebarAppearancePreview: FC<{
 							{
 								key: "agent-default",
 								label: t("ui.chat.draft_target.default_agent"),
+								count: all.filter((s) => s.agent !== null).length,
 								rows: all.filter((s) => s.agent !== null),
 							},
 							{
 								key: "agent-ungrouped",
 								label: t("ui.chat.sidebar_view.ungrouped"),
+								count: all.filter((s) => s.agent === null).length,
 								rows: all.filter((s) => s.agent === null),
 							},
 						]
