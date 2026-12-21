@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { unlink, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 
 /*
@@ -76,9 +77,23 @@ const bundle = await build({
 		},
 	],
 });
-const bundlePath = new URL(`./_ask-attest-${process.pid}.mjs`, import.meta.url);
+const bundleDir = mkdtempSync(join(tmpdir(), "ask-attest-bundle-"));
+const bundlePath = join(bundleDir, "bundle.mjs");
+process.once("exit", () => {
+	try {
+		rmSync(bundleDir, { recursive: true, force: true });
+	} catch {
+		/* An exit path must not mask the failure it is running past. */
+	}
+});
 await writeFile(bundlePath, bundle.outputFiles[0].text);
 globalThis.__handlers = new Map();
+let shipped;
+try {
+	shipped = await import(pathToFileURL(bundlePath).href);
+} finally {
+	rmSync(bundleDir, { recursive: true, force: true });
+}
 const {
 	ASK_ATTEST_REFUSED,
 	ASK_ATTEST_PROBE_WORLD_ID,
@@ -99,8 +114,7 @@ const {
 	registerDesktopIPC,
 	desktopEndpoint,
 	desktopRequestSchema,
-} = await import(bundlePath.href);
-await unlink(bundlePath);
+} = shipped;
 
 /*
  * AF_UNIX paths cap at 104 bytes on macOS. The scratch dir is the operator's
