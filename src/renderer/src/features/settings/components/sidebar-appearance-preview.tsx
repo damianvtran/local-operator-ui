@@ -439,51 +439,60 @@ export const SidebarAppearancePreview: FC<{
 	const pinnedFlat =
 		appearance.pinnedChats === "list" ||
 		(appearance.pinnedChats === "today" && !tagsInSections);
-	const groups: Group[] =
+	const arrangedGroups: Group[] =
 		groupBy === "tag"
 			? tagGroups("tag", all)
 			: groupBy === "flat"
 				? [{ key: "flat", label: null, count: all.length, rows: all }]
-				: groupBy === "agent"
-					? [
-							{
-								key: "agent-default",
-								label: t("ui.chat.draft_target.default_agent"),
-								count: all.filter((s) => s.agent !== null).length,
-								rows: all.filter((s) => s.agent !== null),
-							},
-							{
-								key: "agent-ungrouped",
-								label: t("ui.chat.sidebar_view.ungrouped"),
-								count: all.filter((s) => s.agent === null).length,
-								rows: all.filter((s) => s.agent === null),
-							},
-						]
-					: [
-							{
-								key: "pinned",
-								label: t(SIDEBAR_SECTION_LABEL.pinned),
-								section: "pinned",
-								count: pinned.length,
-								rows: pinnedFlat ? pinned : [],
-							},
-							...(pinnedFlat ? [] : tagGroups("pinned-tag", pinned)),
-							{
-								key: "today",
-								label: t("ui.chat.sidebar_view.section.today"),
-								section: "today",
-								count: today.length,
-								rows: tagsInSections ? [] : today,
-							},
-							...(tagsInSections ? tagGroups("today-tag", today) : []),
-							{
-								key: "week",
-								label: t("ui.chat.sidebar_view.section.week"),
-								section: "week",
-								count: week.length,
-								rows: week,
-							},
-						];
+				: [
+						{
+							key: "pinned",
+							label: t(SIDEBAR_SECTION_LABEL.pinned),
+							section: "pinned",
+							count: pinned.length,
+							rows: pinnedFlat ? pinned : [],
+						},
+						...(pinnedFlat ? [] : tagGroups("pinned-tag", pinned)),
+						{
+							key: "today",
+							label: t("ui.chat.sidebar_view.section.today"),
+							section: "today",
+							count: today.length,
+							rows: tagsInSections ? [] : today,
+						},
+						...(tagsInSections ? tagGroups("today-tag", today) : []),
+						{
+							key: "week",
+							label: t("ui.chat.sidebar_view.section.week"),
+							section: "week",
+							count: week.length,
+							rows: week,
+						},
+					];
+	/*
+	 * AGENT AND TEAM is its own arrangement, not a Time section: the real list draws
+	 * `groupRows`' headings (a bound agent's name, then the residual Ungrouped) with
+	 * no time, Pinned or tag heading, and pinned chats lead their own agent's group
+	 * in the pin order. So no Pinned chats or tag setting reaches it; the first
+	 * heading stands in for a named agent with the Default agent's label.
+	 */
+	const byAgent = (bound: boolean): Group["rows"] =>
+		[...pinned, ...timed].filter((s) => (s.agent !== null) === bound);
+	const agentGroups: Group[] = [
+		{
+			key: "agent-default",
+			label: t("ui.chat.draft_target.default_agent"),
+			count: byAgent(true).length,
+			rows: byAgent(true),
+		},
+		{
+			key: "agent-ungrouped",
+			label: t("ui.chat.sidebar_view.ungrouped"),
+			count: byAgent(false).length,
+			rows: byAgent(false),
+		},
+	];
+	const groups = groupBy === "agent" ? agentGroups : arrangedGroups;
 	const tagDot = appearance.rowDots === "unread-tag";
 	const clear = appearance.tagHeadings === "clear";
 	return (
