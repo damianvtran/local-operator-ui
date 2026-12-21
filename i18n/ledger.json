@@ -19106,30 +19106,30 @@
 		{
 			"locale": "es",
 			"namespace": "ui.settings.speech",
-			"source_sha256": "be8013413aed75448cedddf9e5cba8dc703bf76b92a777c53a2df79878e97827",
-			"target_sha256": "474d958559a755f30ce6ffc1242340f20fe1325a6377ab4660a38df79c75f85f",
+			"source_sha256": "0795235d6f43daa18b05db2834a11feb732904c868a8390ff89849a769696cae",
+			"target_sha256": "5c3541e91b9215c4f02777b94d95dc1402dc8220b9c7c895775179b48d42610a",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google-vertex/gemini-4-neon",
-				"date": "2026-12-16",
-				"note": "Voice Lock walkthrough keys translated in 5b2d1307ed8 and remediated in e7fd65bb9e5 (PR #2521); 45 prior keys unchanged."
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-21",
+				"note": "Voice Lock best-effort settings label, translator session 913e4f542911; independently audited in i18n/receipts/328d55ef2292-es.json."
 			},
 			"auditors": [
 				{
-					"agent": "copy-reviewer",
-					"model": "google-vertex/gemini-4-neon",
-					"date": "2026-12-18",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-21",
 					"result": "clean",
-					"instance": "vl20261218-es",
+					"instance": "328d55ef2292-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/vl20261218-es.json",
-					"receipt_sha256": "261f872deb98458cfd56a271cec6491b24ac0eb88278cfd00aada316ff78d6a2",
-					"scope": "7 Voice Lock best-effort & short-clip notice keys"
+					"receipt": "i18n/receipts/328d55ef2292-es.json",
+					"receipt_sha256": "2f126ed8eba91dc68adb8685508265194f8acf0db5bc02eee2ebab45f8797c97",
+					"scope": "One-key delta: ui.settings.speech.voice_lock.fail_mode_passthrough (recommended radio option; short-clip warning exception and unfiltered draft insertion)."
 				}
 			],
 			"status": "audited",
@@ -19273,6 +19273,29 @@
 							"receipt_sha256": "f36f282c6bfb4473859bb8d2e46c16bf4fec9ac07c88118c82b39fa4ce7e3835",
 							"scope": "ui.settings.speech: delta audit of 3 new keys at d50d36648722 (+ worktree edits); findings 1 (minor, fixed)",
 							"note": "Same model family (anthropic/claude-sonnet-5-5) as the translator row, different agent role and session; disclosed in receipt. New-key translator i18n-translator (model not recorded); row translator left as recorded."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "be8013413aed75448cedddf9e5cba8dc703bf76b92a777c53a2df79878e97827",
+					"target_sha256": "474d958559a755f30ce6ffc1242340f20fe1325a6377ab4660a38df79c75f85f",
+					"auditors": [
+						{
+							"agent": "copy-reviewer",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-18",
+							"result": "clean",
+							"instance": "vl20261218-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/vl20261218-es.json",
+							"receipt_sha256": "261f872deb98458cfd56a271cec6491b24ac0eb88278cfd00aada316ff78d6a2",
+							"scope": "7 Voice Lock best-effort & short-clip notice keys"
 						}
 					],
 					"status": "audited"
@@ -42560,30 +42583,30 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.settings.speech",
-			"source_sha256": "be8013413aed75448cedddf9e5cba8dc703bf76b92a777c53a2df79878e97827",
-			"target_sha256": "3dd6d4725db0997cad4c0549285ae60fb8897ca068edac7e44f75fa9ee1b3d84",
+			"source_sha256": "0795235d6f43daa18b05db2834a11feb732904c868a8390ff89849a769696cae",
+			"target_sha256": "427283ab19321ed668942e8f63e0859517ce154fac0d7379c5e887bef4e6cb0a",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google-vertex/gemini-4-neon",
-				"date": "2026-12-16",
-				"note": "Voice Lock walkthrough keys translated in 5b2d1307ed8 and remediated in e7fd65bb9e5 (PR #2521); 45 prior keys unchanged."
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-21",
+				"note": "Voice Lock best-effort settings label, translator session 913e4f542911; independently audited in i18n/receipts/328d55ef2292-fr.json."
 			},
 			"auditors": [
 				{
-					"agent": "copy-reviewer",
-					"model": "google-vertex/gemini-4-neon",
-					"date": "2026-12-18",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-21",
 					"result": "clean",
-					"instance": "vl20261218-fr",
+					"instance": "328d55ef2292-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/vl20261218-fr.json",
-					"receipt_sha256": "a9f3c4ee98aa52f563a010f7869df7ef1a5d4ee5fc951dfb3f8bd290dc5f7ea4",
-					"scope": "7 Voice Lock best-effort & short-clip notice keys"
+					"receipt": "i18n/receipts/328d55ef2292-fr.json",
+					"receipt_sha256": "deb5b1d16ddbad275ec5fbf349322bf3977e14ab92bd5ab3b2927b82e2ba0fcd",
+					"scope": "One-key delta: ui.settings.speech.voice_lock.fail_mode_passthrough (recommended radio option; short-clip warning exception and unfiltered draft insertion)."
 				}
 			],
 			"status": "audited",
@@ -42751,6 +42774,29 @@
 							"receipt_sha256": "7383b245dfaf46481318531a5ae3c6c6ca2b9b0736a2c9a916e37be89ab42ebf",
 							"scope": "ui.settings.speech: delta audit of 3 new keys at d50d36648722 (+ worktree edits); findings 0 (minor, fixed)",
 							"note": "Same model family (anthropic/claude-sonnet-5-5) as the translator row, different agent role and session; disclosed in receipt. New-key translator i18n-translator (model not recorded); row translator left as recorded."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "be8013413aed75448cedddf9e5cba8dc703bf76b92a777c53a2df79878e97827",
+					"target_sha256": "3dd6d4725db0997cad4c0549285ae60fb8897ca068edac7e44f75fa9ee1b3d84",
+					"auditors": [
+						{
+							"agent": "copy-reviewer",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-18",
+							"result": "clean",
+							"instance": "vl20261218-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/vl20261218-fr.json",
+							"receipt_sha256": "a9f3c4ee98aa52f563a010f7869df7ef1a5d4ee5fc951dfb3f8bd290dc5f7ea4",
+							"scope": "7 Voice Lock best-effort & short-clip notice keys"
 						}
 					],
 					"status": "audited"
@@ -65832,30 +65878,30 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.settings.speech",
-			"source_sha256": "be8013413aed75448cedddf9e5cba8dc703bf76b92a777c53a2df79878e97827",
-			"target_sha256": "42c1c2292d3de898e635a7884f62ecf643d68779836befa8df96812eebea5e04",
+			"source_sha256": "0795235d6f43daa18b05db2834a11feb732904c868a8390ff89849a769696cae",
+			"target_sha256": "806f42418e8c9be914fa6ec03b376e5cd28db05e62a9cbd49a93edc96d60219d",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google-vertex/gemini-4-neon",
-				"date": "2026-12-16",
-				"note": "Voice Lock walkthrough keys translated in 5b2d1307ed8 and remediated in e7fd65bb9e5 (PR #2521); 45 prior keys unchanged."
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-21",
+				"note": "Voice Lock best-effort settings label, translator session 913e4f542911; independently audited in i18n/receipts/328d55ef2292-hi.json."
 			},
 			"auditors": [
 				{
-					"agent": "copy-reviewer",
-					"model": "google-vertex/gemini-4-neon",
-					"date": "2026-12-18",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-21",
 					"result": "clean",
-					"instance": "vl20261218-hi",
+					"instance": "328d55ef2292-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/vl20261218-hi.json",
-					"receipt_sha256": "041d9f197adcd155bd0b9ba6b75f19506b87974ce648fe2e159a46940a2d66f6",
-					"scope": "7 Voice Lock best-effort & short-clip notice keys"
+					"receipt": "i18n/receipts/328d55ef2292-hi.json",
+					"receipt_sha256": "477dcc6b574aae194282831bc193cc84bab97562c9867f815aef20477e1ab890",
+					"scope": "One-key delta: ui.settings.speech.voice_lock.fail_mode_passthrough (recommended radio option; short-clip warning exception and unfiltered draft insertion)."
 				}
 			],
 			"status": "audited",
@@ -66000,6 +66046,29 @@
 							"receipt_sha256": "675637dccbb659fb3653d2ad87633333aea94d20dc9dc1e9b026b5c574ef07ce",
 							"scope": "ui.settings.speech: delta audit of 3 new keys at d50d36648722 (+ worktree edits); findings 1 (minor, fixed)",
 							"note": "Same model family (anthropic/claude-sonnet-5-5) as the translator row, different agent role and session; disclosed in receipt. New-key translator i18n-translator (model not recorded); row translator left as recorded."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "be8013413aed75448cedddf9e5cba8dc703bf76b92a777c53a2df79878e97827",
+					"target_sha256": "42c1c2292d3de898e635a7884f62ecf643d68779836befa8df96812eebea5e04",
+					"auditors": [
+						{
+							"agent": "copy-reviewer",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-18",
+							"result": "clean",
+							"instance": "vl20261218-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/vl20261218-hi.json",
+							"receipt_sha256": "041d9f197adcd155bd0b9ba6b75f19506b87974ce648fe2e159a46940a2d66f6",
+							"scope": "7 Voice Lock best-effort & short-clip notice keys"
 						}
 					],
 					"status": "audited"
@@ -88720,30 +88789,30 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.settings.speech",
-			"source_sha256": "be8013413aed75448cedddf9e5cba8dc703bf76b92a777c53a2df79878e97827",
-			"target_sha256": "ee66e53ca58eff43751d71f845ab1187ab31e1b044bd28453e6e4d8fd77965c1",
+			"source_sha256": "0795235d6f43daa18b05db2834a11feb732904c868a8390ff89849a769696cae",
+			"target_sha256": "6df062facf8dde24384ab155e5605e9e2dcf709980ca0593b1b8ad16e07f08dd",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google-vertex/gemini-4-neon",
-				"date": "2026-12-16",
-				"note": "Voice Lock walkthrough keys translated in 5b2d1307ed8 and remediated in e7fd65bb9e5 (PR #2521); 45 prior keys unchanged."
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-21",
+				"note": "Voice Lock best-effort settings label, translator session 913e4f542911; independently audited in i18n/receipts/328d55ef2292-ru.json."
 			},
 			"auditors": [
 				{
-					"agent": "copy-reviewer",
-					"model": "google-vertex/gemini-4-neon",
-					"date": "2026-12-18",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-21",
 					"result": "clean",
-					"instance": "vl20261218-ru",
+					"instance": "328d55ef2292-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/vl20261218-ru.json",
-					"receipt_sha256": "17f89adf9bbbb266bbe9c305e624606875e41f33e9b95a5348d4d0d675f05327",
-					"scope": "7 Voice Lock best-effort & short-clip notice keys"
+					"receipt": "i18n/receipts/328d55ef2292-ru.json",
+					"receipt_sha256": "382cef694f033474c535cebe019bac129d411ac015543a5319240c5d7e51a978",
+					"scope": "One-key delta: ui.settings.speech.voice_lock.fail_mode_passthrough (recommended radio option; short-clip warning exception and unfiltered draft insertion)."
 				}
 			],
 			"status": "audited",
@@ -88888,6 +88957,29 @@
 							"receipt_sha256": "7a7f75425df42c2e88366f7b7d88d50ec82d2dfc5b5e8916151ae1764a4c0f2d",
 							"scope": "ui.settings.speech: delta audit of 3 new keys at d50d36648722 (+ worktree edits); findings 2 (minor, fixed)",
 							"note": "Same model family (anthropic/claude-sonnet-5-5) as the translator row, different agent role and session; disclosed in receipt. New-key translator i18n-translator (model not recorded); row translator left as recorded."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "be8013413aed75448cedddf9e5cba8dc703bf76b92a777c53a2df79878e97827",
+					"target_sha256": "ee66e53ca58eff43751d71f845ab1187ab31e1b044bd28453e6e4d8fd77965c1",
+					"auditors": [
+						{
+							"agent": "copy-reviewer",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-18",
+							"result": "clean",
+							"instance": "vl20261218-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/vl20261218-ru.json",
+							"receipt_sha256": "17f89adf9bbbb266bbe9c305e624606875e41f33e9b95a5348d4d0d675f05327",
+							"scope": "7 Voice Lock best-effort & short-clip notice keys"
 						}
 					],
 					"status": "audited"
@@ -111866,30 +111958,30 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.settings.speech",
-			"source_sha256": "be8013413aed75448cedddf9e5cba8dc703bf76b92a777c53a2df79878e97827",
-			"target_sha256": "49e21799f6aa763e878c2e18beb12a773c27eb151f2a4891499555f7e0507cb1",
+			"source_sha256": "0795235d6f43daa18b05db2834a11feb732904c868a8390ff89849a769696cae",
+			"target_sha256": "f06dd69d09e24647114459c8b793e64ef1f9fd25a7539394734c0572df24883d",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google-vertex/gemini-4-neon",
-				"date": "2026-12-16",
-				"note": "Voice Lock walkthrough keys translated in 5b2d1307ed8 and remediated in e7fd65bb9e5 (PR #2521); 45 prior keys unchanged."
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-21",
+				"note": "Voice Lock best-effort settings label, translator session 913e4f542911; independently audited in i18n/receipts/328d55ef2292-ur.json."
 			},
 			"auditors": [
 				{
-					"agent": "copy-reviewer",
-					"model": "google-vertex/gemini-4-neon",
-					"date": "2026-12-18",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-21",
 					"result": "clean",
-					"instance": "vl20261218-ur",
+					"instance": "328d55ef2292-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/vl20261218-ur.json",
-					"receipt_sha256": "6480e4851111b0d6649166e4d27fef0e17b2a2ca4802bc59955e896d291dfc12",
-					"scope": "7 Voice Lock best-effort & short-clip notice keys"
+					"receipt": "i18n/receipts/328d55ef2292-ur.json",
+					"receipt_sha256": "021179ddbf15b328ad453a1a5f8f8ecd58d6cdd07d37b5515dc2eff9e9b7536e",
+					"scope": "One-key delta: ui.settings.speech.voice_lock.fail_mode_passthrough (recommended radio option; short-clip warning exception and unfiltered draft insertion)."
 				}
 			],
 			"status": "audited",
@@ -112034,6 +112126,29 @@
 							"receipt_sha256": "675fabf8add7172d721c9e499fb3829fed52b8a33a6aff8d460d07dd04fafc69",
 							"scope": "ui.settings.speech: delta audit of 3 new keys at d50d36648722 (+ worktree edits); findings 2 (minor, fixed)",
 							"note": "Same model family (anthropic/claude-sonnet-5-5) as the translator row, different agent role and session; disclosed in receipt. New-key translator i18n-translator (model not recorded); row translator left as recorded."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "be8013413aed75448cedddf9e5cba8dc703bf76b92a777c53a2df79878e97827",
+					"target_sha256": "49e21799f6aa763e878c2e18beb12a773c27eb151f2a4891499555f7e0507cb1",
+					"auditors": [
+						{
+							"agent": "copy-reviewer",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-18",
+							"result": "clean",
+							"instance": "vl20261218-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/vl20261218-ur.json",
+							"receipt_sha256": "6480e4851111b0d6649166e4d27fef0e17b2a2ca4802bc59955e896d291dfc12",
+							"scope": "7 Voice Lock best-effort & short-clip notice keys"
 						}
 					],
 					"status": "audited"
@@ -135357,30 +135472,30 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.settings.speech",
-			"source_sha256": "be8013413aed75448cedddf9e5cba8dc703bf76b92a777c53a2df79878e97827",
-			"target_sha256": "a7a0435dbb5ec0fe4ffa7003cb2e6ea39de92f4363166bab1a6546cc0eb25a6d",
+			"source_sha256": "0795235d6f43daa18b05db2834a11feb732904c868a8390ff89849a769696cae",
+			"target_sha256": "66627b7defa261b756d4e657a7f724cd112318d629ab0d8fecb4c40e748c2f33",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google-vertex/gemini-4-neon",
-				"date": "2026-12-16",
-				"note": "Voice Lock walkthrough keys translated in 5b2d1307ed8 and remediated in e7fd65bb9e5 (PR #2521); 45 prior keys unchanged."
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-21",
+				"note": "Voice Lock best-effort settings label, translator session 913e4f542911; independently audited in i18n/receipts/328d55ef2292-vi.json."
 			},
 			"auditors": [
 				{
-					"agent": "copy-reviewer",
-					"model": "google-vertex/gemini-4-neon",
-					"date": "2026-12-18",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-21",
 					"result": "clean",
-					"instance": "vl20261218-vi",
+					"instance": "328d55ef2292-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/vl20261218-vi.json",
-					"receipt_sha256": "af931108091292042c6ee7eb3f3662e7b8ae874616cd4cd262f00cc11d1bcf09",
-					"scope": "7 Voice Lock best-effort & short-clip notice keys"
+					"receipt": "i18n/receipts/328d55ef2292-vi.json",
+					"receipt_sha256": "faf17fbeb6b9132119b0768cf555dc10ceaa785902c19f00ea2479f9fec18b57",
+					"scope": "One-key delta: ui.settings.speech.voice_lock.fail_mode_passthrough (recommended radio option; short-clip warning exception and unfiltered draft insertion)."
 				}
 			],
 			"status": "audited",
@@ -135525,6 +135640,29 @@
 							"receipt_sha256": "b588aed96fbd4555b58708c1ff682a93b1561d14889b996518d5b71bb42a6d23",
 							"scope": "ui.settings.speech: delta audit of 3 new keys at d50d36648722 (+ worktree edits); findings 1 (minor, fixed)",
 							"note": "Same model family (anthropic/claude-sonnet-5-5) as the translator row, different agent role and session; disclosed in receipt. New-key translator i18n-translator (model not recorded); row translator left as recorded."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "be8013413aed75448cedddf9e5cba8dc703bf76b92a777c53a2df79878e97827",
+					"target_sha256": "a7a0435dbb5ec0fe4ffa7003cb2e6ea39de92f4363166bab1a6546cc0eb25a6d",
+					"auditors": [
+						{
+							"agent": "copy-reviewer",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-18",
+							"result": "clean",
+							"instance": "vl20261218-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/vl20261218-vi.json",
+							"receipt_sha256": "af931108091292042c6ee7eb3f3662e7b8ae874616cd4cd262f00cc11d1bcf09",
+							"scope": "7 Voice Lock best-effort & short-clip notice keys"
 						}
 					],
 					"status": "audited"
@@ -159401,30 +159539,30 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.settings.speech",
-			"source_sha256": "be8013413aed75448cedddf9e5cba8dc703bf76b92a777c53a2df79878e97827",
-			"target_sha256": "0ae518114c5dc7a5442bf9d0ec71054e5b7bb74a17d8b53d2c73313f39a27e1b",
+			"source_sha256": "0795235d6f43daa18b05db2834a11feb732904c868a8390ff89849a769696cae",
+			"target_sha256": "466e40695d0c7e56ef8e2b42fafb1546f9e1581cf12114e7a64aa2c9b779e11d",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google-vertex/gemini-4-neon",
-				"date": "2026-12-16",
-				"note": "Voice Lock walkthrough keys translated in 5b2d1307ed8 and remediated in e7fd65bb9e5 (PR #2521); 45 prior keys unchanged."
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-21",
+				"note": "Voice Lock best-effort settings label, translator session 913e4f542911; independently audited in i18n/receipts/328d55ef2292-zh-CN.json."
 			},
 			"auditors": [
 				{
-					"agent": "copy-reviewer",
-					"model": "google-vertex/gemini-4-neon",
-					"date": "2026-12-18",
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-21",
 					"result": "clean",
-					"instance": "vl20261218-zh-CN",
+					"instance": "328d55ef2292-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/vl20261218-zh-CN.json",
-					"receipt_sha256": "930dc884ed45b5944c0203cf05c15a703cb91360941d5a59d98f61450a6cf584",
-					"scope": "7 Voice Lock best-effort & short-clip notice keys"
+					"receipt": "i18n/receipts/328d55ef2292-zh-CN.json",
+					"receipt_sha256": "af40694bab4d65b6ee51f3283bcbdaf70e5edd043671f9b394e4b54b86f36787",
+					"scope": "One-key delta: ui.settings.speech.voice_lock.fail_mode_passthrough (recommended radio option; short-clip warning exception and unfiltered draft insertion)."
 				}
 			],
 			"status": "audited",
@@ -159569,6 +159707,29 @@
 							"receipt_sha256": "47213720a7080e1c24fa549a5acbb8b517957e67ff5171e2dc626aa7335eb40d",
 							"scope": "ui.settings.speech: delta audit of 3 new keys at d50d36648722 (+ worktree edits); findings 1 (minor, fixed)",
 							"note": "Same model family (anthropic/claude-sonnet-5-5) as the translator row, different agent role and session; disclosed in receipt. New-key translator i18n-translator (model not recorded); row translator left as recorded."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "be8013413aed75448cedddf9e5cba8dc703bf76b92a777c53a2df79878e97827",
+					"target_sha256": "0ae518114c5dc7a5442bf9d0ec71054e5b7bb74a17d8b53d2c73313f39a27e1b",
+					"auditors": [
+						{
+							"agent": "copy-reviewer",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-18",
+							"result": "clean",
+							"instance": "vl20261218-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/vl20261218-zh-CN.json",
+							"receipt_sha256": "930dc884ed45b5944c0203cf05c15a703cb91360941d5a59d98f61450a6cf584",
+							"scope": "7 Voice Lock best-effort & short-clip notice keys"
 						}
 					],
 					"status": "audited"

@@ -26,7 +26,7 @@
 	"ui.settings.speech.voice_lock.sensitivity_option": "{preset, select, relaxed {Souple} standard {Standard} strict {Stricte} other {Standard}}",
 	"ui.settings.speech.voice_lock.fail_mode_label": "Si Voice Lock ne peut pas vérifier",
 	"ui.settings.speech.voice_lock.fail_mode_closed": "Mode strict (refus en cas d’échec) — bloquer la dictée non filtrée",
-	"ui.settings.speech.voice_lock.fail_mode_passthrough": "Au mieux (recommandé) — avertir et insérer (dictée supervisée uniquement)",
+	"ui.settings.speech.voice_lock.fail_mode_passthrough": "Au mieux (recommandé) — ajouter le texte non filtré à votre brouillon. Pas d’avertissement pour les extraits courts.",
 	"ui.settings.speech.voice_lock.profile_summary": "{label} · {samples, plural, one {# échantillon} many {# d’échantillons} other {# échantillons}} · Calibré : {date}",
 	"ui.settings.speech.voice_lock.no_profile": "Aucun profil vocal calibré pour le moment.",
 	"ui.settings.speech.voice_lock.calibrate": "Calibrer la voix",
