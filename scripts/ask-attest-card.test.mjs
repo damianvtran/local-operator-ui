@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { unlink, writeFile } from "node:fs/promises";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 
 /*
@@ -53,13 +54,26 @@ const bundle = await build({
 		"@tanstack/react-query",
 	],
 });
-const bundlePath = new URL(
-	`./.ask-attest-card-${process.pid}.bundle.mjs`,
-	import.meta.url,
-);
+const cacheRoot = join(process.cwd(), "node_modules", ".cache");
+mkdirSync(cacheRoot, { recursive: true });
+const bundleDir = mkdtempSync(join(cacheRoot, "ask-attest-card-"));
+const bundlePath = join(bundleDir, "bundle.mjs");
+process.once("exit", () => {
+	try {
+		rmSync(bundleDir, { recursive: true, force: true });
+	} catch {
+		/* An exit path must not mask the failure it is running past. */
+	}
+});
 await writeFile(bundlePath, bundle.outputFiles[0].text);
 const { createElement } = await import("react");
 const { renderToStaticMarkup } = await import("react-dom/server");
+let shipped;
+try {
+	shipped = await import(pathToFileURL(bundlePath).href);
+} finally {
+	rmSync(bundleDir, { recursive: true, force: true });
+}
 const {
 	AskPanel,
 	askQueueView,
@@ -71,8 +85,7 @@ const {
 	createSendLock,
 	DesktopControlError,
 	desktopRequestSchema,
-} = await import(bundlePath.href);
-await unlink(bundlePath);
+} = shipped;
 
 const SESSION = "0f9c1e2d3a4b";
 const NOW = 1_700_000_000_000;
