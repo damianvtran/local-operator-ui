@@ -266,8 +266,14 @@ const setInert = (node: HTMLDivElement | null): void => {
 export const SidebarAppearancePreview: FC<{
 	/** What the list draws; every mode but Time section changes the sample's headings. */
 	groupBy: SidebarGroupBy;
+	/**
+	 * Whether the Time section draws tag sub-headings inside Today: the real list's
+	 * own term, `tagsAvailable && view.tagsEnabled` (a backend without the tag
+	 * registry, or the View options switch off, draws Today's rows under one heading).
+	 */
+	tagsInSections: boolean;
 	appearance: SidebarAppearance;
-}> = ({ groupBy, appearance }) => {
+}> = ({ groupBy, tagsInSections, appearance }) => {
 	useI18nLocale();
 	const all = samples();
 	/*
@@ -332,18 +338,22 @@ export const SidebarAppearancePreview: FC<{
 								label: t("ui.chat.sidebar_view.section.today"),
 								section: "today",
 								count: today.length,
-								rows: [],
+								rows: tagsInSections ? [] : today,
 							},
-							tagGroup(
-								"today-tag-work",
-								"work",
-								today.filter((s) => s.tag === "work"),
-							),
-							tagGroup(
-								"today-tag-home",
-								"home",
-								today.filter((s) => s.tag === "home"),
-							),
+							...(tagsInSections
+								? [
+										tagGroup(
+											"today-tag-work",
+											"work",
+											today.filter((s) => s.tag === "work"),
+										),
+										tagGroup(
+											"today-tag-home",
+											"home",
+											today.filter((s) => s.tag === "home"),
+										),
+									]
+								: []),
 							{
 								key: "week",
 								label: t("ui.chat.sidebar_view.section.week"),

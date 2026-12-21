@@ -105,6 +105,11 @@ const reset = () => {
 		sidebarAppearance: lib.DEFAULT_SIDEBAR_APPEARANCE,
 	});
 };
+/** The stored view with the tag sub-headings switched on, as View options writes it. */
+const tagsOn = () =>
+	store.setState({
+		chatSidebarView: { ...lib.DEFAULT_SIDEBAR_VIEW, tagsEnabled: true },
+	});
 /** Radix tabs activate on a primary-button mousedown. */
 async function press(trigger) {
 	await act(async () => {
@@ -269,6 +274,7 @@ test("a list grouped another way is shown truthfully, unselectable here, and nev
 
 test("the preview is ONE DOM node, updated in place, whichever setting changes", async (t) => {
 	reset();
+	tagsOn();
 	const { container } = await mount(t, settings(true));
 	const root = container.querySelector("[data-sidebar-appearance-preview]");
 	const samples = root.querySelector("[inert]");
@@ -474,6 +480,7 @@ test("the preview is drawn like the sidebar: its rows' classes and height pitch,
 
 test("colour, row dots, tag headings and fold update the SAME preview nodes, and defaults draw none of them", async (t) => {
 	reset();
+	tagsOn();
 	const { container } = await mount(t, settings(true));
 	const root = container.querySelector("[data-sidebar-appearance-preview]");
 	const rowNodes = [...root.querySelectorAll("[data-preview-row]")];
@@ -591,4 +598,82 @@ test("colour, row dots, tag headings and fold update the SAME preview nodes, and
 		"tag headings only",
 	);
 	assert.equal(root.innerHTML.includes("--lo-tag"), false);
+});
+
+test("the preview's Time section splits Today by tag only where the real list does: tagsAvailable AND tagsEnabled", async (t) => {
+	const drawn = async (tagsAvailable, tagsEnabled) => {
+		reset();
+		store.setState({
+			chatSidebarView: { ...lib.DEFAULT_SIDEBAR_VIEW, tagsEnabled },
+		});
+		const { container } = await mount(t, settings(tagsAvailable));
+		const root = container.querySelector("[data-sidebar-appearance-preview]");
+		return {
+			heads: [...root.querySelectorAll("[data-sidebar-section-heading]")].map(
+				(n) => n.textContent.replace(TRAILING_COUNT, ""),
+			),
+			// Heading and row nodes in drawn order: where each row sits.
+			order: [
+				...root.querySelectorAll(
+					"[data-sidebar-section-heading], [data-preview-row]",
+				),
+			].map((n) =>
+				n.hasAttribute("data-preview-row")
+					? n.getAttribute("data-preview-row")
+					: n.textContent.replace(TRAILING_COUNT, ""),
+			),
+			rows: root.querySelectorAll("[data-preview-row]").length,
+		};
+	};
+	// The default view has tags off: the real list draws Today's rows under Today.
+	const off = await drawn(true, false);
+	assert.deepEqual(off.heads, ["Today", "This week"]);
+	assert.deepEqual(off.order, [
+		"Today",
+		"launch",
+		"report",
+		"question",
+		"This week",
+		"budget",
+	]);
+	// Switch on, with the capability: the tag sub-headings split Today.
+	const on = await drawn(true, true);
+	assert.deepEqual(on.heads, ["Today", "Work", "Home", "This week"]);
+	assert.deepEqual(on.order, [
+		"Today",
+		"Work",
+		"launch",
+		"question",
+		"Home",
+		"report",
+		"This week",
+		"budget",
+	]);
+	// Capability absent (an older backend): a stored tagsEnabled draws nothing.
+	const absent = await drawn(false, true);
+	assert.deepEqual(absent, off);
+	assert.equal(on.rows, 4);
+	assert.equal(off.rows, 4);
+});
+
+test("Tag mode's preview does not depend on the Time section's tag switch", async (t) => {
+	for (const tagsEnabled of [false, true]) {
+		reset();
+		store.setState({
+			chatSidebarView: {
+				...lib.DEFAULT_SIDEBAR_VIEW,
+				groupBy: "tag",
+				tagsEnabled,
+			},
+		});
+		const { container } = await mount(t, settings(true));
+		const root = container.querySelector("[data-sidebar-appearance-preview]");
+		assert.deepEqual(
+			[...root.querySelectorAll("[data-sidebar-section-heading]")].map((n) =>
+				n.textContent.replace(TRAILING_COUNT, ""),
+			),
+			["Work", "Home"],
+			`tagsEnabled=${tagsEnabled}`,
+		);
+	}
 });
